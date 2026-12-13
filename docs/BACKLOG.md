@@ -22,7 +22,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | # | Area | P0 | P1 | P2 | P3 | Done | Open |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 0 | 17 | 0 |
-| 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 1 | 14 | 1 |
+| 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 0 | 16 | 0 |
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 3 | 0 | 9 | 4 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 11 | 4 |
 | 20 | Tooling and project | 0 | 0 | 9 | 3 | 19 | 12 |
-| | **Total** | **0** | **10** | **40** | **21** | **194** | **71** |
+| | **Total** | **0** | **10** | **40** | **20** | **196** | **70** |
 
 <!-- backlog-dashboard:end -->
 
@@ -51,9 +51,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 ---
 
 ## 2. Parser (`src/frontend/parser.cpp`)
-
-11. **[P3]** `parseFullExpression` accepts an optional `;` then requires `Eof`;
-    in the REPL this can mask errors.
 
 ---
 
@@ -117,14 +114,17 @@ closed item and a `§N #M` reference that is not in this file resolves there.
    constant divisor (the leaf body has no error path); a variable divisor stays
    interpreted.
 
-7. **[P2]** `emitProto` does not handle `POW`, a float `DIV` or `MOD` with a
+7. **[P2]** `emitProto` does not handle a float `DIV` or `MOD` with a
    variable divisor, `CALL`, `SETGLOBAL` or
    `NEWTABLE`/`GETTABLE`/`SETTABLE`; any function using a builtin, assigning a
    module-level global or a collection is not compiled. The integer `MOD` landed: a power-of-two divisor
    takes a mask path, any other constant one `idiv`, and a zero divisor or -1
    is refused (the interpreter raises on the first and `idiv` traps on
    `INT64_MIN % -1`, where the interpreter answers 0), so `i % 2` in a loop
-   compiles now.
+   compiles now. Integer `POW` landed too: a constant, non-negative exponent
+   is unrolled as exponentiation by squaring over unsigned arithmetic, the
+   same wrapping as `intPow`; a negative or variable exponent and a float base
+   stay interpreted.
 
 10. **[P2]** `successors` adds `in.jump` even when it is negative or beyond the
     end; filtered later in the fixpoint, but fragile.

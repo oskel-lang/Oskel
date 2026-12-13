@@ -10,6 +10,13 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.zip`, the ZIP archive layer.** `entries`, `names`, `has` and
+  `extract` read an archive's central directory (stored and deflated entries,
+  CRC-32 and size verified); `create` writes one from `name`/`data` maps.
+  Encrypted entries, ZIP64 archives and other methods are refused by name.
+  `std.compress.deflate` exposes the raw DEFLATE stream the entries use, and
+  `tests/check_zip_interop.py` checks both directions against Python's
+  `zipfile`.
 - **arm64: array literals, indexing, appends and `for-in`.** `NEWTABLE`
   allocates an `AotArray` with an in-line items block, `SETTABLE` normalizes a
   negative index and appends at `index == length` (growing the block by
@@ -27,9 +34,44 @@ may change between minor versions.
   more (`head() expects 1 argument or more, got 0`). `arm64_runtime_test`
   runs a `sum(rest...)` and a `head(first, rest...)` fixture on an arm64 macOS
   host.
+- NetBeans: a Test run ends with a summary. The module reads `oskelp test`'s
+  own output back, prints `N passed, M failed` and one clickable line per
+  failure that opens the test at the line that raised -- naming the test's
+  source rather than the runner the tool generates under `target/`.
+- NetBeans: **Preview UI** runs an Oskel file with `--dump` and paints its
+  display list (`std.ui.commands`) in a tab, with the widget tree
+  (`std.ui.describe`) beside it. The dump is the program's own output, so the
+  preview shows what the file lays out without the IDE re-implementing
+  `std.ui`; `--dump` is the convention the UI examples follow.
+- `std.ui.describe(root)` answers the laid-out widget tree as plain data --
+  each node's kind, its frame and its children -- so a tool can show the
+  structure the display list does not name. Every UI example now prints it
+  beside its commands in the `--dump` document.
+- **`memSize()` in every native image.** The builtin was bare-metal only, so a
+  freestanding or hosted `oskel build` rejected it with a message naming the
+  target. Every prelude now binds `entry.memSize` from its own source --
+  `sysinfo(2)` (`totalram * mem_unit`) on Linux, `GlobalMemoryStatusEx` on
+  Windows in both modes, `sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGE_SIZE)` in
+  the hosted POSIX mode, the multiboot map on bare metal -- so the image
+  answers the same number the VM's platform layer reports (16 767 217 664 bytes
+  on the development host, identical in all three Linux engines). A failed
+  query answers 0 instead of an invented value.
 - NetBeans: a project answers *Rebuild* (`clean` then `build`) and the project
   menu has **Check Project**, which runs `oskelp check` over the whole project
   -- the one project command the platform has no standard action for.
+- **`args()` in the freestanding Windows image.** The image's entry point used
+  to reach the program with no arguments, so `oskel build` rejected `args()` by
+  name there (only the hosted mode and freestanding Linux had a vector). The PE
+  entry point now parses the process command line with `msvcrt.dll`'s
+  `__getmainargs` -- the UCRT does not export it -- and hands `(argc, argv)` to
+  the program in `rdi`/`rsi`, so a compiled Windows program sees the same
+  arguments as the VM, with Windows' own quoting rules (`"two words"` is one
+  element). The static `.idata` now carries one descriptor per DLL, each with
+  its own terminated ILT/IAT run, because the loader resolves `__getmainargs`
+  from `msvcrt.dll` and everything else from `kernel32.dll`. A bare-metal boot
+  still has no command line and still rejects the name, and
+  `oskel.build_examples` builds `full.oskl` on Windows instead of pinning its
+  refusal.
 - NetBeans: *New Project -> Oskel -> Oskel Application* creates a project. The
   wizard writes an `oskel.toml` whose entry is `src/main.oskl` and a program
   that prints a line, and the suite builds a project through the same code,
@@ -775,6 +817,13 @@ may change between minor versions.
 
 ### Changed
 
+- **One builtin vocabulary for every engine.** `include/native/builtin_catalogue.h` lists
+  the 91 builtins and the family each one belongs to (`Core`, `Files`,
+  `Threads`, `Loader`, `Errno`, `HostAddress`), which is what decides whether
+  the WebAssembly backend has it. The x86-64 backend's bare-metal and
+  freestanding rejection loops take their names from the table, and the new
+  `builtin_catalogue` check verifies the VM, the x86-64 backend and the
+  WebAssembly backend against it in both directions. No program-visible change.
 - **A `;` after a `}` is a syntax error.** The parser used to accept a
   terminator after the closing brace of a declaration (`struct`, `class`,
   `enum`, `interface`, `@interface`, `asm fn`, `fn`) and of a block statement
@@ -836,6 +885,16 @@ may change between minor versions.
   portable surface, and the VM, AOT and WebAssembly fixtures still agree.
 
 ### Fixed
+
+- **A `;` inside a string interpolation is rejected.** A `${...}` holds an
+  expression, not a statement, but `parseFullExpression` consumed an optional
+  `;` for every caller, so `"${1;}"` compiled and printed `1`. The terminator
+  is now the caller's decision (`parseFullExpression(bool allowTerminator)`):
+  the REPL asks for it, so an entry typed with its `;` (`x + 1;`) still prints
+  its value instead of running as a statement that prints nothing, and
+  interpolation leaves it off, which makes the `;` an error at its own position.
+  `tests/filecheck/interp_semicolon.oskl` and `tests/repl/entries.in` pin both
+  halves.
 
 - **Three UI examples fit their content.** `sparkline.oskl` grows to 480
   pixels so the P95 panel is no longer cut at the window edge,

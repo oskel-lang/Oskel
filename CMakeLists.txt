@@ -1521,6 +1521,15 @@ if(BUILD_TESTING)
       "-DOSKEL_THEIRS=${CMAKE_CURRENT_SOURCE_DIR}/tests/zstd_interop_theirs.oskl"
       "-DOSKEL_CHECK=${CMAKE_CURRENT_SOURCE_DIR}/tests/check_zstd_interop.py"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_zstd_interop.cmake")
+  # Python's `zipfile` is the reference for the archive layer: our archives
+  # must read there, and its archives must read here.
+  add_test(NAME oskel.zip_interop_python
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_OURS=${CMAKE_CURRENT_SOURCE_DIR}/tests/zip_interop_ours.oskl"
+      "-DOSKEL_THEIRS=${CMAKE_CURRENT_SOURCE_DIR}/tests/zip_interop_theirs.oskl"
+      "-DOSKEL_CHECK=${CMAKE_CURRENT_SOURCE_DIR}/tests/check_zip_interop.py"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_zip_interop.cmake")
   # The encoder's streams are decoded by Python's gzip/zlib, an independent
   # implementation: a round trip through our own decoder cannot see a bitstream
   # that is valid only to us.
@@ -1610,6 +1619,15 @@ if(BUILD_TESTING)
     COMMAND ${CMAKE_COMMAND}
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_message_parity.cmake")
+
+  # --- The builtin catalogue and the three engines ---
+  # `include/native/builtins.h` is the single name list; every engine writes
+  # those names by hand, and a name added to one engine only is a run-time
+  # failure on the other (WebAssembly seeds a missing builtin as a trap).
+  add_test(NAME builtin_catalogue
+    COMMAND ${CMAKE_COMMAND}
+      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_builtin_catalogue.cmake")
 
   # --- `oskelc --dump-liveness` is a front-end-only query ---
   add_test(NAME dump_liveness
@@ -1951,6 +1969,17 @@ if(BUILD_TESTING)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
     set_tests_properties(oskel.build_hosted_thread PROPERTIES TIMEOUT 60)
 
+    # `memSize()` in a hosted image: libc `sysconf` on POSIX and
+    # `GlobalMemoryStatusEx` on Windows, against the VM's own platform layer.
+    # The freestanding half is `oskel.build_binary_native_build_memsize`.
+    add_test(NAME oskel.build_hosted_memsize
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_memsize"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_memsize.oskl"
+        "-DOSKEL_BUILD_MODE=hosted"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # A fatal error inside a function, in a hosted image. The trace walk reads
     # the frame chain from rbp, and the root chunk's prologue saves its
     # callee-saved registers before it establishes rbp: in a hosted image the
@@ -2063,29 +2092,14 @@ if(BUILD_TESTING)
     # reads the terminal through `extern "C"`, so it is a hosted-only program and
     # its VM test is the only portable coverage.
     #
-    # `full.oskl` calls `args()`, which the freestanding Windows image cannot back
-    # -- it has no command line (PHASE 10.3b) -- so there the guard pins the
-    # documented refusal instead of building it, and fails once the argument
-    # vector lands so the exception cannot outlive the gap.
     file(GLOB oskel_aot_examples CONFIGURE_DEPENDS
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/*.oskl")
     list(FILTER oskel_aot_examples EXCLUDE REGEX "tui_editor[.]oskl$")
-    if(WIN32)
-      add_test(NAME oskel.build_examples
-        COMMAND ${CMAKE_COMMAND}
-          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-          "-DOSKEL_EXAMPLES=${oskel_aot_examples}"
-          "-DOSKEL_ARGV_EXAMPLES=full"
-          "-DOSKEL_EXPECT_NO_ARGV=ON"
-          "-DOSKEL_NO_ARGV_MESSAGE=args[(][)] needs a process argument vector"
-          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_examples.cmake")
-    else()
-      add_test(NAME oskel.build_examples
-        COMMAND ${CMAKE_COMMAND}
-          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-          "-DOSKEL_EXAMPLES=${oskel_aot_examples}"
-          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_examples.cmake")
-    endif()
+    add_test(NAME oskel.build_examples
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_EXAMPLES=${oskel_aot_examples}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_examples.cmake")
 
     # `std.test` is ordinary Oskel, so the framework itself must compile and
     # agree with the VM. The fixture covers suites, hooks, `pcall`-based
@@ -3312,6 +3326,13 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_zstd.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    add_test(NAME oskel.build_binary_zip
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_zip"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_zip.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # `std.date` is the class wrapper over `std.datetime`, so it must build and
     # agree with the VM too.
     add_test(NAME oskel.build_binary_date
@@ -4080,27 +4101,29 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_os_sys.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
-    # `args()` reads the array the entry point builds from `(argc, argv)`, so it
-    # is seeded only where the entry receives one: Linux freestanding and hosted.
-    # Windows calls the entry with no arguments and bare metal has no command
-    # line, and there the build must reject it by name instead.
-    if(NOT WIN32)
-      add_test(NAME oskel.build_binary_args
-        COMMAND ${CMAKE_COMMAND}
-          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-          "-DOSKEL_TEST_NAME=oskel.build_binary_args"
-          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_args.oskl"
-          "-DOSKEL_ARGS=alpha;beta;two words"
-          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
-    else()
-      add_test(NAME oskel.build_args_error
-        COMMAND ${CMAKE_COMMAND}
-          "-DOSKEL_TEST_NAME=oskel.build_args_error"
-          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_args_error.oskl"
-          "-DEXPECTED_MESSAGE=args\\(\\) needs a process argument vector"
-          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
-    endif()
+    # `args()` reads the array the entry point builds from `(argc, argv)`, and
+    # every prelude but bare metal's provides one: the Linux `_start` reads the
+    # initial stack and the Windows entry point parses the command line with
+    # `__getmainargs`. The same fixture runs on both, so the Windows quoting
+    # rules (an argument with a space) are compared with the VM's.
+    add_test(NAME oskel.build_binary_args
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_args"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_args.oskl"
+        "-DOSKEL_ARGS=alpha;beta;two words"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    # A bare-metal boot has no command line, so the build must reject `args()`
+    # by name instead of leaving it as the "read but never assigned" a typo
+    # produces.
+    add_test(NAME oskel.build_args_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_args_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_args_error.oskl"
+        "-DOSKEL_TARGET=x86_64-freestanding-sysv"
+        "-DEXPECTED_MESSAGE=args\\(\\) needs a process argument vector"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
     # Dynamic FFI needs a host loader at run time (BACKLOG §20 item 10), and a
     # native image has none: its C symbols are link-time relocations, which is
@@ -4312,7 +4335,7 @@ if(BUILD_TESTING)
       native_build_net native_build_regex native_build_semver native_build_shared_methods native_build_string_iteration native_build_terminal native_build_url native_build_uuid
       103_lambda_inference native_build_concat_chain 105_language_features 106_labeled_loops
       109_annotations_import 110_union_narrowing 147_module_public 149_match 150_match_expr
-      151_imported_struct statement_terminator
+      151_imported_struct statement_terminator native_build_memsize
     )
     foreach(oskel_parity_fixture IN LISTS oskel_aot_parity_fixtures)
       add_test(NAME oskel.build_binary_${oskel_parity_fixture}
@@ -5566,6 +5589,16 @@ endif()
         "-DOSKEL_TEST_NAME=oskel.build_wasm_zstd"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_zstd.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    add_test(NAME oskel.build_wasm_zip
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_zip"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_zip.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"

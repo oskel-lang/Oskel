@@ -2339,20 +2339,23 @@ reassignment and a class whose method is read as a value (not shared).
     development VM it comes from the platform (`Platform::physicalMemory`:
     `sysconf(_SC_PHYS_PAGES)` on POSIX, `GlobalMemoryStatusEx` on Windows, and
     `0` for a platform with no view of the machine, so the value is never
-    invented). The AOT backend implements it for the bare-metal target only:
-    the multiboot header now sets flag bit 1 (`kMultibootFlagMemory`), the
-    prelude captures the multiboot info pointer that the boot loader passes in
-    `EBX`, and `oskel_mem_size` walks the memory map (`mmap_addr`/`mmap_length`)
-    summing the entries of type 1 (available), with the older
-    `mem_lower`/`mem_upper` fields as a fallback. On any hosted target the
-    lowerer rejects a call with `memSize() is only available on the bare-metal
-    target (x86_64-freestanding-sysv)` instead of emitting a binary that reads
-    a nil handle -- but only when the name is the builtin, so a user binding
-    (`var memSize = 5`) still shadows it exactly as it shadows `print`. Covered
-    by `tests/bare_metal_test.cpp` (`test_multiboot_requests_memory`,
-    `test_qemu_mem_size`, which boots `-m 256M` and asserts `255 MiB`),
-    `tests/lower_test.cpp` (`testMemSizeTargetGate`) and `tests/vm_test.cpp`
-    (`testMemSizeReadsThePlatform`).
+    invented). The AOT backend binds `entry.memSize` in every prelude, so the
+    builtin is seeded for every native target: `sysinfo(2)` and
+    `totalram * mem_unit` on Linux, `GlobalMemoryStatusEx` on Windows (both
+    modes), `sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGE_SIZE)` in the hosted
+    POSIX mode, and the multiboot map on bare metal -- the multiboot header
+    sets flag bit 1 (`kMultibootFlagMemory`), the prelude captures the info
+    pointer the boot loader passes in `EBX`, and `oskel_mem_size` walks the map
+    (`mmap_addr`/`mmap_length`) summing the type-1 entries, with the older
+    `mem_lower`/`mem_upper` fields as a fallback. A failed query answers 0, and
+    a user binding (`var memSize = 5`) still shadows the builtin exactly as it
+    shadows `print`. Covered by `tests/bare_metal_test.cpp`
+    (`test_multiboot_requests_memory`, `test_qemu_mem_size`, which boots
+    `-m 256M` and asserts `255 MiB`), `tests/lower_test.cpp`
+    (`testMemSizeSeededEverywhere`), `tests/vm_test.cpp`
+    (`testMemSizeReadsThePlatform`) and the `native_build_memsize` fixture
+    (`oskel.build_binary_native_build_memsize` freestanding and
+    `oskel.build_hosted_memsize`).
   - **7g.2/7g.3** (done) — AOT runtime diagnostics. A generated binary reports
     `oskel: FILE:LINE:COL: <message>`, the VM's `stack trace:` block, and the
     source snippet with its caret. The default carries a PC → line/column side
@@ -2423,7 +2426,11 @@ reassignment and a class whose method is read as a value (not shared).
   command reports an unsupported target rather than emitting bytes for an ABI
   the backend cannot produce, and the emitted binary embeds only the runtime,
   never the compiler (DEVELOPMENT.md §3, the GraalVM pitfall).
-  **The runtime's text follows the same rule.** `include/native/messages.h`
+  **The builtins follow it too.** `include/native/builtin_catalogue.h` owns the 91
+  names and the family each belongs to (`Core` for all three engines,
+  `Files`/`Threads`/`Loader`/`Errno` for the hosted surfaces, `HostAddress` for
+  `cstrAt`); `builtin_catalogue` verifies the three engines against it. **The
+  runtime's text follows the same rule.** `include/native/messages.h`
   owns the 143 sentences and fragments a runtime error is worded with, because
   the three engines must word the same failure identically (a `pcall` handler
   compares what it catches); `message_parity` fails when a quoted copy comes
@@ -2589,6 +2596,16 @@ the call to the interpreter, which is what keeps the compiled body from reading 
 string's payload as an integer. The loop above now runs in 16 ms, and the
 fixtures are `tests/jit_test.cpp`'s module-global block and
 `vm_test.cpp::testJitGlobalKindChangeFallsBack`.
+
+Slice 8 (done) teaches the body **integer `POW` with a constant, non-negative
+exponent**. The interpreter's `intPow` is exponentiation by squaring over
+unsigned 64-bit arithmetic, so the emitter unrolls the same sequence over the
+exponent's bits (`x ** 2` is two `imul`s, `x ** 5` is four) and the low 64 bits
+wrap identically. A negative exponent answers a double through `std::pow`, and
+a variable exponent needs a loop the leaf body does not have, so both stay
+interpreted, as does a float or double base. Constant propagation folds a power
+whose base is constant too. The fixtures are `tests/jit_test.cpp`'s power block
+and its three rejections.
 
 Later slices widen the subset (strings, then the boxed value runtime, then calls
 and guards), following LuaJIT as the reference. Everything stays 1:1 with the
@@ -3330,7 +3347,7 @@ Phase 11: ✅ completed (11.1 `async fn`/`await`/`Future` surface done; 11.2.1 c
 Phase 9: ✅ completed (the scalar core, arrays/maps, the array/string/map/range methods, pointers, `pcall`, the range and pointer builtins, the full-range double formatter and the portable `std` modules, on the Node and WASI hosts; a target that cannot host a feature refuses it by name -- `std.thread`, `std.os.process`, `std.internal.net`, SQLite, a used `extern "C"` or `asm fn` -- and the shared method table stays per-instance there, BACKLOG §6)
 Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `class ... implements`, imported interfaces, and `extends`/`super`; see the sections above)
 Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF and PE images, the embedded runtime with every builtin it can back without the host, bare metal, and FFI in the hosted link mode -- scalars, `cstring`/`ptr`, a struct by value in both ABI classes, a callback with a struct parameter or return, and a C variadic, on Linux, macOS x86-64 and Windows; callback stubs are pooled in shared executable pages (7f.16); a struct in a variadic's fixed prefix is accepted by both engines, and a prefix that spills to the stack is rejected with a dedicated message, pinned by `tests/errors/variadic_prefix_spill.oskl`, BACKLOG §6 item 45)
-Phase 8: 🔶 in progress (JIT for the development VM, slices 1-6 done: integer and float/double leaf protos with constant folding, strength reduction, compare-branch fusion, web-based register allocation with copy coalescing and hot-call tiering)
+Phase 8: 🔶 in progress (JIT for the development VM, slices 1-8 done: integer and float/double leaf protos with constant folding, strength reduction, compare-branch fusion, web-based register allocation with copy coalescing, hot-call tiering, scalar module-global reads and integer `POW` with a constant exponent)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d done for x86-64 (`-r`, ad-hoc signature and `LC_FUNCTION_STARTS`; ARM64 has the encoder, the container, the runtime prelude/entry, the scalar lowering with `print`, and functions and captures; collections/float remain); 10.5 closes the library object into a shared library through the host C compiler (`--emit-shared`; the own linker has no `ET_DYN` yet) and writes its C header (`--emit-header`))
 Phase 13: ✅ completed (13.1: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v9 round trip; 13.2 adds the 32-bit sub-registers, 13.3 the 16-bit and low-byte sub-registers, 13.4 the high-byte registers, 13.5 the XMM registers and scalar double arithmetic, 13.6 explicit memory widths, 13.7 floating-point parameters/returns and 13.8 struct/callback parameters plus a C variadic; labels/branches and indexed memory operands landed)
 Phase 14: ✅ completed (14.1 `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; 14.2 `Reader`/`Writer` cursors and the `f32`/`f64` bit-cast accessors; 14.3 borrowed pointers for C writes)
