@@ -176,10 +176,7 @@ what is not true rather than reporting it as a caveat:
   never-assigned global, which `oskel build` refuses) fails the suite. It does
   not *run* the images -- several examples are interactive -- so the VM output is
   the reference. `tui_editor.oskl` is excluded from the build guard: it reads the
-  terminal through `extern "C"`, so it is a hosted-only program. On Windows the
-  guard *pins* the `args()` refusal for `full.oskl` (the freestanding image has no
-  command line, PHASE 10.3b) instead of skipping it, and fails once the argument
-  vector lands, so the exception cannot outlive the gap.
+  terminal through `extern "C"`, so it is a hosted-only program.
 - Full projects under `examples/<name>/` are outside the `examples/*.oskl`
   glob. `examples/ledger` is driven by `oskelp.example_ledger`;
   `examples/baremetal-hello` is driven by `oskelp.example_baremetal`
@@ -390,6 +387,21 @@ what is not true rather than reporting it as a caveat:
   label". A new non-label field must trip the `static_assert`, not shift every
   handle by one. `RuntimeHandles` (`include/native/entry.h`, the prelude's
   handles) had the same hand-written list and now uses the same sweep.
+- **The builtin vocabulary has one owner: `include/native/builtin_catalogue.h`.** Every
+  engine writes the same 91 names by hand -- the VM's `addNative` registry, the
+  x86-64 lowerer's seed table and the WebAssembly backend's `name == "..."`
+  dispatch -- so a builtin added to one and forgotten in another only fails when
+  a program runs on the other engine (the WebAssembly backend seeds a missing
+  name as a trapping closure, a run-time failure on Node and WASI alone). The
+  table gives each name a family that says *why* a destination lacks it:
+  `Core` (all three), `Files`, `Threads`, `Loader`, `Errno` (hosted surfaces
+  WebAssembly has none of) and `HostAddress` (`cstrAt`, which dereferences a raw
+  address and is meaningless in linear memory). The x86-64 backend's bare-metal
+  and freestanding rejection loops read their names from
+  `namesOf<Family>()`, and `tests/check_builtin_catalogue.cmake` (CTest
+  `builtin_catalogue`) verifies that the VM and the x86-64 backend implement
+  every name and the WebAssembly backend exactly the `Core` ones -- and that no
+  engine has a name the table does not declare.
 - **The runtime's text has one owner: `include/native/messages.h`.** A runtime
   error is observable through `pcall`, so the three engines must word the same
   failure identically -- and the AOT wording must start with the VM's. The
@@ -1644,6 +1656,13 @@ corpus are clean.
   zero. Writing at the RVA directly threw "internal: PE write out of range";
   `buildIdata` subtracts `kIdataRva` for every write. Keep the two coordinate
   systems separate.
+- The freestanding image's `.idata` is built from a static list in
+  `src/frontend/native/pe.cpp`, and it groups its imports the same way: one
+  descriptor per DLL, each with its own terminated ILT/IAT run, so the prelude's
+  entry point can call `msvcrt.dll`'s `__getmainargs` (kernel32 does not export
+  it) and still address every other slot through `importIatRva`. `pe_test` walks
+  the descriptors and checks each run's names against the `PeImport` order, so
+  adding an import means adding its name and its DLL to that table.
 - Imports are grouped by DLL: `kernel32.dll` for the Windows API and
   `ucrtbase.dll` for `_write`/`_read`/`_open`/`_close`/`_setmode`/
   `_get_osfhandle`/`malloc`/`exit`/`_time64` and the other `_`-prefixed UCRT
@@ -1658,8 +1677,10 @@ corpus are clean.
 - The generated `_start` is `sub rsp, 8`; `xor ecx, ecx`; `xor edx, edx`;
   `call main`; `mov ecx, eax`; `call [rip + ExitProcess IAT]`; `hlt`. The
   `sub rsp, 8` is required: the entry point arrives at 8 mod 16 and `main`
-  must see the Microsoft x64 alignment. `argc=0, argv=NULL`; `args()` is empty
-  until 10.3b adds `GetCommandLineA`. The image is non-PIE
+  must see the Microsoft x64 alignment. The freestanding image has no such
+  `_start` -- its PE entry point is the prelude's own stub -- and that stub
+  parses the command line with `__getmainargs` so `args()` works there too. The
+  image is non-PIE
   (`IMAGE_FILE_RELOCS_STRIPPED`, fixed `0x140000000`), so the loader needs no
   base relocations.
 - `tests/link_pe_test.cpp` (all platforms) builds a COFF object with
@@ -3132,8 +3153,8 @@ corpus are clean.
   `std.fs.dir` builtins). Several names
   are seeded per target rather than everywhere, and each has a lowerer gate with
   its own message: the streaming file builtins on anything but bare metal,
-  `args` where the entry receives an argument vector (Linux freestanding and
-  hosted), and `memSize` which only bare metal backs. The gate matters because
+  `args` on a bare-metal boot, which has no command line (every other prelude
+  provides one). The gate matters because
   the fallback message --
   "global 'X' is read but never assigned" -- is what a *typo* produces, so a
   program that spelled a real builtin correctly must not see it. A `native fn`

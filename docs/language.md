@@ -149,6 +149,7 @@ The language surface this reference documents is implemented on the development 
    - [12.39 Database API](#1239-database-api)
    - [12.40 Compression](#1240-compression)
    - [12.41 Zstandard](#1241-zstandard)
+   - [12.42 ZIP archives](#1242-zip-archives)
 13. [Errors and diagnostics](#13-errors-and-diagnostics)
    - [13.1 Recovering from an error: `pcall`](#131-recovering-from-an-error-pcall)
    - [13.2 Errors as values](#132-errors-as-values)
@@ -309,6 +310,10 @@ To write a literal `${`, escape the dollar sign:
 ```oskel
 print("\${not evaluated}"); // ${not evaluated}
 ```
+
+The braces hold an **expression**, never a statement: `${1;}` is an error
+(`expected end of input, found ';'`), because a `;` there would terminate
+nothing.
 
 Strings are UTF-8 and **immutable**. Length and index operations work on code points, not bytes.
 
@@ -3897,10 +3902,10 @@ target.
 `memSize()` reads the machine's RAM, the way `time()` reads its clock. On the
 development VM it comes from the platform (`sysconf` on POSIX, `GlobalMemoryStatusEx`
 on Windows) and is `0` on a platform with no view of the machine. Under
-`oskel build` it is **bare-metal only**: the `x86_64-freestanding-sysv` kernel
-reads the boot loader's multiboot memory map (the available entries summed), so
-a hosted target rejects a call with a message naming the target instead of
-emitting a binary that returns a wrong number.
+`oskel build` every native target answers it from its own source: `sysinfo(2)`
+on Linux, `GlobalMemoryStatusEx` on Windows, `sysconf` in the hosted POSIX mode
+and the boot loader's multiboot memory map (the available entries summed) on
+bare metal. A failed query is `0`, never an invented number.
 
 ### 12.5 Utilities
 
@@ -6485,6 +6490,33 @@ let packed = encode(std.bytes.fromString("hello"));
 print(std.bytes.toString(decode(packed))); // "hello"
 ```
 
+### 12.42 ZIP archives
+
+`std.zip` reads and writes ZIP archives (PKWARE APPNOTE 6.3). `entries` walks
+the central directory and answers one map per entry (`name`, `data`, `method`,
+`crc`, `compressedSize`, `size`); `extract`, `has` and `names` look one up;
+`create` writes an archive from maps carrying `name` and `data`, with an
+optional `method` (`0` stored, `8` deflated, the smaller of the two by
+default). Stored and deflated entries are supported; an encrypted entry, a
+ZIP64 archive and any other method are refused by name, and every entry's
+CRC-32 and size are verified on the way out.
+
+| Function | Description |
+| --- | --- |
+| `entries(bytes)` | One map per entry, with the uncompressed `data`. |
+| `names(bytes)` | The entry names, in central-directory order. |
+| `has(bytes, name)` | Whether the archive holds `name`. |
+| `extract(bytes, name)` | The uncompressed contents of `name`. |
+| `create(entries)` | A ZIP archive holding the given `name`/`data` maps. |
+
+```oskl
+import std.zip.*;
+import std.bytes.*;
+
+let archive = create([{ name: "a.txt", data: fromString("hello") }]);
+print(toString(extract(archive, "a.txt"))); // "hello"
+```
+
 ## 13. Errors and diagnostics
 
 Oskel distinguishes two kinds of errors:
@@ -6816,6 +6848,14 @@ assertEq(args(), ["one", "two", "three"]);
 With no arguments the result is an empty array, not `nil`. With `-e`, the
 arguments after the code are the script arguments; `--` ends the options, so
 `oskel -- -weird.oskl a` runs a file whose name starts with `-`.
+
+A compiled image answers the same array on every native target. The Linux
+`_start` reads the vector the kernel leaves on the stack and the Windows entry
+point parses the command line with `__getmainargs`, so the platform's own
+quoting rules apply (`"two words"` is one element); a hosted image takes the C
+runtime's `main` arguments. Only a bare-metal boot has no command line, and
+there `oskel build` rejects `args()` by name instead of compiling a program that
+would always see an empty array.
 
 `oskel build` runs the full AOT pipeline: lex, parse, compile to bytecode and lower
 that bytecode to machine code, then wrap it in a static executable. The emitted
