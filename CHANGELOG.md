@@ -10,6 +10,17 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **arm64: array and string slicing.** `$slice` lowers for both receivers: an
+  array answers a fresh `AotArray` of the selected items and a string a fresh
+  `AotString` of the selected code points, following Python's slice rule (a
+  nil bound is absent, a negative bound counts from the end, the step defaults
+  to 1 and a negative step reverses). A positive step walks the string's code
+  points once; a negative step indexes with the existing `oskel_string_index`.
+  The receiver, bound and zero-step errors carry the VM's wording
+  (`cannot slice a value of type 'int'`, `slice start must be an integer`,
+  `slice step must not be zero`). `arm64_runtime_test` runs the fixture on an
+  arm64 macOS host; the image was also emulated under Unicorn and matches the
+  VM byte for byte.
 - **arm64: `str()` and string interpolation.** The `str`/`$str` builtins
   render their argument exactly like `print` renders a value (a string is
   shared, an int/bool/nil/float/double/function is formatted into a fresh

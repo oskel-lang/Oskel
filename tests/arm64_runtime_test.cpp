@@ -316,7 +316,7 @@ static void testProgram() {
   check(!helloImage.text.empty(), "the hello program lowers to code");
   check(helloImage.exports.size() == 1 && helloImage.exports[0].name == "main",
         "the hello program exports main");
-  check(helloImage.externals.size() == 17, "the hello program imports seventeen libSystem symbols");
+  check(helloImage.externals.size() == 18, "the hello program imports eighteen libSystem symbols");
   bool hasWrite = false;
   bool hasExit = false;
   bool hasMalloc = false;
@@ -621,6 +621,35 @@ static void testProgram() {
   const arm64::Arm64Image toStringImage = arm64::lowerArm64Program(toString);
   const std::vector<std::uint8_t> toStringExecutable = linkProgram(toStringImage);
   check(read32(toStringExecutable, 12) == 2u, "the str image is MH_EXECUTE");
+  const Bytecode slices = compileSource(
+      "let a = [10, 20, 30, 40, 50];\n"
+      "let r1 = a[1:3];\n"
+      "print(r1.length);\n"
+      "print(r1[0]);\n"
+      "print(r1[1]);\n"
+      "let r2 = a[::-1];\n"
+      "print(r2.length);\n"
+      "print(r2[0]);\n"
+      "print(r2[4]);\n"
+      "let r3 = a[::2];\n"
+      "print(r3.length);\n"
+      "print(r3[0]);\n"
+      "print(r3[1]);\n"
+      "print(r3[2]);\n"
+      "let r4 = a[-2:];\n"
+      "print(r4.length);\n"
+      "print(r4[0]);\n"
+      "print(r4[1]);\n"
+      "let s = \"hello\";\n"
+      "print(s[1:3]);\n"
+      "print(s[:2]);\n"
+      "print(s[2:]);\n"
+      "print(s[-2:]);\n"
+      "print(s[::-1]);\n"
+      "print(s[::2]);\n");
+  const arm64::Arm64Image slicesImage = arm64::lowerArm64Program(slices);
+  const std::vector<std::uint8_t> slicesExecutable = linkProgram(slicesImage);
+  check(read32(slicesExecutable, 12) == 2u, "the slice image is MH_EXECUTE");
 
 #if defined(__APPLE__) && defined(__aarch64__)
   runImage(helloExecutable, "hello from arm64\n", "the hello program prints its string");
@@ -656,6 +685,9 @@ static void testProgram() {
            "string concat, length, indexing, iteration and comparison match the VM");
   runImage(toStringExecutable, "42\n-7\n1.5\n2\n0.1\ntrue\nnil\nhi\nx3\nn=3\n<fn f>\n",
            "str() over int, float, bool, nil, string, function and interpolation match the VM");
+  runImage(slicesExecutable,
+           "2\n20\n30\n5\n50\n10\n3\n10\n30\n50\n2\n40\n50\nel\nhe\nllo\nlo\nolleh\nhlo\n",
+           "array and string slicing matches the VM");
 #endif
 }
 

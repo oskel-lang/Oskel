@@ -367,10 +367,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     (dynamic or constant) and `ITER` yields the key and value. Strings lower
     for concatenation (`+`), ordering (`<`/`<=`/`>`/`>=`), `length`/
     `byteLength`, indexing (`s[i]`) and iteration (`for c in s`), and the
-    `str`/`$str` builtins render a value into a string. Still open: slicing
-    (`s[a:b]`) and the string methods, so the `aarch64-macos-aapcs64` target is
-    still not exposed on the CLI and fails with a dedicated message (exit 65,
-    no output).
+    `str`/`$str` builtins render a value into a string. Slicing (`a[a:b:c]`)
+    lowers for both arrays (a fresh `AotArray` of the selected items) and
+    strings (a fresh `AotString` of the selected code points), following
+    Python's rule (a nil bound is absent, a negative bound counts from the end,
+    the step defaults to 1, a negative step reverses), with the receiver, bound
+    and zero-step errors worded like the VM. Still open: the string methods, so
+    the `aarch64-macos-aapcs64` target is still not exposed on the CLI and fails
+    with a dedicated message (exit 65, no output).
 
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable
     state-machine splitter (PHASE 11.2.3a/11.2.3b) and a top-level `await`
