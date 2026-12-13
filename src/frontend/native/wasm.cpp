@@ -103,6 +103,10 @@ constexpr std::uint32_t kMapClassNameOffset = static_cast<std::uint32_t>(kAotMap
 constexpr std::uint32_t kMapMethodsOffset = static_cast<std::uint32_t>(kAotMapMethodsOffset);
 constexpr std::uint32_t kMapHeaderSize = static_cast<std::uint32_t>(kAotMapHeaderSize);
 constexpr std::uint32_t kMapEntryKeyOffset = static_cast<std::uint32_t>(kAotMapEntryKeyOffset);
+constexpr std::uint32_t kMapEntryKeyTagOffset =
+    static_cast<std::uint32_t>(kAotMapEntryKeyTagOffset);
+constexpr std::uint32_t kMapEntryKeyPayloadOffset =
+    static_cast<std::uint32_t>(kAotMapEntryKeyPayloadOffset);
 constexpr std::uint32_t kMapEntryTagOffset =
     static_cast<std::uint32_t>(kAotMapEntryValueOffset + kAotValueTagOffset);
 constexpr std::uint32_t kMapEntryPayloadOffset =
@@ -961,10 +965,11 @@ struct Runtime {
                 sFloatBitsType = 0, sBitsFloatArgc = 0, sBitsFloatType = 0, sOutOfMemory = 0;
   std::uint32_t sMessage = 0, sCode = 0, sNoMember = 0, sCannotIndex = 0,
                 sStringImmutable = 0, sIndexRange = 0, sKeyValue = 0;
-  std::uint32_t sInsertRange = 0, sRemoveAtRange = 0, sInsertIndex = 0,
-                sRemoveAtIndex = 0, sConcatArray = 0, sSumType = 0,
-                sReduceEmpty = 0, sComparatorBool = 0, sMapKey = 0,
-                sMergeMap = 0;
+  std::uint32_t sInsertRange = 0, sRemoveAtRange = 0, sInsertIndex = 0, sRemoveAtIndex = 0,
+                sConcatArray = 0, sSumType = 0, sReduceEmpty = 0, sComparatorBool = 0, sMapKey = 0,
+                sMapKeyStrPrefix = 0, sMapKeyNilPrefix = 0, sMapKeyBoolPrefix = 0,
+                sMapKeyIntPrefix = 0, sMapKeyFloatPrefix = 0, sMapKeyDoublePrefix = 0,
+                sMapKeyOtherPrefix = 0, sMergeMap = 0;
   std::uint32_t sOpenBracket = 0, sCloseBracket = 0, sOpenBrace = 0, sCloseBrace = 0,
                 sColonSpace = 0, sEllipsis = 0, sLength = 0, sPush = 0, sPop = 0, sShift = 0,
                 sUnshift = 0, sInsert = 0, sRemoveAt = 0, sContains = 0, sToArray = 0, sIndexOf = 0,
@@ -1013,11 +1018,11 @@ struct Runtime {
   std::uint32_t utf8SeqLen = 0, decodeCodePoint = 0, encodeUtf8 = 0,
                 caseLookup = 0, caseMap = 0, strFind = 0, strSliceBytes = 0,
                 strReverse = 0;
-  std::uint32_t newArray = 0, newMap = 0, arrayPush = 0, arrayGet = 0,
-                arraySet = 0, mapFind = 0, mapSet = 0, mapGet = 0,
-                mapDelete = 0, mapClear = 0, equals = 0, toStrDepth = 0,
-                reprDepth = 0, slice = 0, parseIntStr = 0,
-                parseDoubleStr = 0, wordMatch = 0;
+  std::uint32_t newArray = 0, newMap = 0, arrayPush = 0, arrayGet = 0, arraySet = 0, mapFind = 0,
+                mapKey = 0, mapKeyLiteral = 0, mapSet = 0, mapSetEntry = 0, mapSetTyped = 0,
+                mapSetLiteral = 0, mapGet = 0, mapDelete = 0, mapClear = 0, equals = 0,
+                toStrDepth = 0, reprDepth = 0, slice = 0, parseIntStr = 0, parseDoubleStr = 0,
+                wordMatch = 0;
   std::uint32_t newPtr = 0, ptrTextLen = 0, ptrText = 0, ptrTypeName = 0;
 
   std::uint32_t opAdd = 0, opSub = 0, opMul = 0, opDiv = 0, opMod = 0,
@@ -1300,6 +1305,13 @@ struct Runtime {
     sDelete = pool.addString("delete");
     sMerge = pool.addString("merge");
     sMapKey = pool.addString(messages::kMapKeysMustBeStrings);
+    sMapKeyStrPrefix = pool.addString("\x01s");
+    sMapKeyNilPrefix = pool.addString("\x01n");
+    sMapKeyBoolPrefix = pool.addString("\x01b");
+    sMapKeyIntPrefix = pool.addString("\x01i");
+    sMapKeyFloatPrefix = pool.addString("\x01f");
+    sMapKeyDoublePrefix = pool.addString("\x01d");
+    sMapKeyOtherPrefix = pool.addString("\x01o");
     sMergeMap = pool.addString(messages::kMergeExpectsAMap);
     sInsertRange = pool.addString("insert() index out of range");
     sRemoveAtRange = pool.addString("removeAt() index out of range");
@@ -1606,7 +1618,12 @@ struct Runtime {
   std::uint32_t emitArrayGet();
   std::uint32_t emitArraySet();
   std::uint32_t emitMapFind();
+  std::uint32_t emitMapKey();
+  std::uint32_t emitMapKeyLiteral();
   std::uint32_t emitMapSet();
+  std::uint32_t emitMapSetEntry();
+  std::uint32_t emitMapSetTyped();
+  std::uint32_t emitMapSetLiteral();
   std::uint32_t emitMapGet();
   std::uint32_t emitMapDelete();
   std::uint32_t emitMapClear();
@@ -3699,10 +3716,11 @@ std::uint32_t Runtime::emitIterStep() {
   f.i32Mul();
   f.i32Add();
   f.lset(entry);
-  f.i64c(static_cast<std::int64_t>(kStr));
+  f.lget(entry);
+  f.i64Load(kMapEntryKeyTagOffset);
   f.lset(itemTag);
   f.lget(entry);
-  f.i64Load(kMapEntryKeyOffset);
+  f.i64Load(kMapEntryKeyPayloadOffset);
   f.lset(itemPayload);
   f.i64c(static_cast<std::int64_t>(kInt));
   f.lset(nextTag);
@@ -4531,22 +4549,16 @@ std::uint32_t Runtime::emitIn() {
   f.ret();
   f.end();
 
-  // Map membership: a string key.
+  // Map membership: any key, canonicalized the same way as a lookup.
   f.lget(2);
   f.i64c(static_cast<std::int64_t>(kMap));
   f.i64Eq();
   f.if_();
-  f.lget(0);
-  f.i64c(static_cast<std::int64_t>(kStr));
-  f.i64Eq();
-  f.i32Eqz();
-  f.if_();
-  emitFailStatic(f, sMapMembership);
-  f.end();
   f.lget(3);
   f.i32WrapI64();
+  f.lget(0);
   f.lget(1);
-  f.i32WrapI64();
+  f.call(mapKeyLiteral);
   f.call(mapFind);
   f.i32c(0);
   f.i32GeS();
@@ -8595,9 +8607,10 @@ void Runtime::emitArrayMethods() {
     f.i32Add();
     f.lset(entry);
     f.lget(newHeader);
-    f.i64c(static_cast<std::int64_t>(kStr));
     f.lget(entry);
-    f.i64Load(kMapEntryKeyOffset);
+    f.i64Load(kMapEntryKeyTagOffset);
+    f.lget(entry);
+    f.i64Load(kMapEntryKeyPayloadOffset);
     f.call(arrayPush);
     f.lget(i);
     f.i64c(1);
@@ -8715,9 +8728,10 @@ void Runtime::emitArrayMethods() {
     f.lset(pair);
     f.drop();
     f.lget(pair);
-    f.i64c(static_cast<std::int64_t>(kStr));
     f.lget(entry);
-    f.i64Load(kMapEntryKeyOffset);
+    f.i64Load(kMapEntryKeyTagOffset);
+    f.lget(entry);
+    f.i64Load(kMapEntryKeyPayloadOffset);
     f.call(arrayPush);
     f.lget(pair);
     f.lget(entry);
@@ -8755,14 +8769,9 @@ void Runtime::emitArrayMethods() {
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
-    f.i64c(static_cast<std::int64_t>(kStr));
-    f.i64Ne();
-    f.if_();
-    emitFailStatic(f, sMapKey);
-    f.end();
     f.lget(0);
     f.i64Load(8);
-    f.i32WrapI64();
+    f.call(mapKey);
     f.lset(keyPtr);
     f.lget(header);
     f.lget(keyPtr);
@@ -8793,14 +8802,9 @@ void Runtime::emitArrayMethods() {
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
-    f.i64c(static_cast<std::int64_t>(kStr));
-    f.i64Ne();
-    f.if_();
-    emitFailStatic(f, sMapKey);
-    f.end();
     f.lget(0);
     f.i64Load(8);
-    f.i32WrapI64();
+    f.call(mapKey);
     f.lset(keyPtr);
     f.lget(header);
     f.lget(keyPtr);
@@ -8855,19 +8859,11 @@ void Runtime::emitArrayMethods() {
     emitMethodArity(f, kMethodMapSet, 2);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
-    f.lget(0);
-    f.i64Load(0);
-    f.i64c(static_cast<std::int64_t>(kStr));
-    f.i64Ne();
-    f.if_();
-    emitFailStatic(f, sMapKey);
-    f.end();
-    f.lget(0);
-    f.i64Load(8);
-    f.i32WrapI64();
-    f.lset(keyPtr);
     f.lget(header);
-    f.lget(keyPtr);
+    f.lget(0);
+    f.i64Load(0);
+    f.lget(0);
+    f.i64Load(8);
     f.lget(0);
     f.i32c(16);
     f.i32Add();
@@ -8876,7 +8872,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(16);
     f.i32Add();
     f.i64Load(8);
-    f.call(mapSet);
+    f.call(mapSetTyped);
     f.i64c(static_cast<std::int64_t>(kMap));
     f.lget(recvPayload);
     f.ret();
@@ -8894,14 +8890,9 @@ void Runtime::emitArrayMethods() {
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
-    f.i64c(static_cast<std::int64_t>(kStr));
-    f.i64Ne();
-    f.if_();
-    emitFailStatic(f, sMapKey);
-    f.end();
     f.lget(0);
     f.i64Load(8);
-    f.i32WrapI64();
+    f.call(mapKey);
     f.lset(keyPtr);
     f.i64c(static_cast<std::int64_t>(kBool));
     f.lget(header);
@@ -8961,10 +8952,14 @@ void Runtime::emitArrayMethods() {
     f.i64Load(kMapEntryKeyOffset);
     f.i32WrapI64();
     f.lget(entry);
+    f.i64Load(kMapEntryKeyTagOffset);
+    f.lget(entry);
+    f.i64Load(kMapEntryKeyPayloadOffset);
+    f.lget(entry);
     f.i64Load(kMapEntryTagOffset);
     f.lget(entry);
     f.i64Load(kMapEntryPayloadOffset);
-    f.call(mapSet);
+    f.call(mapSetEntry);
     f.lget(i);
     f.i64c(1);
     f.i64Add();
@@ -9020,10 +9015,14 @@ void Runtime::emitArrayMethods() {
     f.i64Load(kMapEntryKeyOffset);
     f.i32WrapI64();
     f.lget(entry);
+    f.i64Load(kMapEntryKeyTagOffset);
+    f.lget(entry);
+    f.i64Load(kMapEntryKeyPayloadOffset);
+    f.lget(entry);
     f.i64Load(kMapEntryTagOffset);
     f.lget(entry);
     f.i64Load(kMapEntryPayloadOffset);
-    f.call(mapSet);
+    f.call(mapSetEntry);
     f.lget(i);
     f.i64c(1);
     f.i64Add();
@@ -11404,9 +11403,146 @@ std::uint32_t Runtime::emitMapFind() {
   return index;
 }
 
-std::uint32_t Runtime::emitMapSet() {
-  std::uint32_t index = m.reserveFunction(tMapSet);
-  Func f(m, index, {kI32, kI32, kI64, kI64});
+std::uint32_t Runtime::emitMapKey() {
+  std::uint32_t index = m.reserveFunction(m.typeFor({kI64, kI64}, {kI32}));
+  Func f(m, index, {kI64, kI64});
+  std::uint32_t text = f.addLocal(kI32), len = f.addLocal(kI64), prefix = f.addLocal(kI32);
+
+  // A string key is already canonical unless it starts with the tag byte.
+  f.lget(0);
+  f.i64c(static_cast<std::int64_t>(kStr));
+  f.i64Eq();
+  f.if_();
+  f.lget(1);
+  f.i32WrapI64();
+  f.lset(text);
+  f.lget(text);
+  f.i64Load(0);
+  f.lset(len);
+  f.lget(len);
+  f.i64Eqz();
+  f.if_();
+  f.lget(text);
+  f.ret();
+  f.end();
+  f.lget(text);
+  f.i32c(8);
+  f.i32Add();
+  f.i32Load8u(0);
+  f.i32c(1);
+  f.i32Ne();
+  f.if_();
+  f.lget(text);
+  f.ret();
+  f.end();
+  f.i32c(static_cast<std::int32_t>(sMapKeyStrPrefix));
+  f.lget(text);
+  f.call(concat);
+  f.ret();
+  f.end();
+
+  // Every other key is `str(key)` behind a type tag.
+  f.lget(0);
+  f.lget(1);
+  f.call(toStr);
+  f.lset(text);
+  f.lget(0);
+  f.i64c(static_cast<std::int64_t>(kNil));
+  f.i64Eq();
+  f.if_();
+  f.i32c(static_cast<std::int32_t>(sMapKeyNilPrefix));
+  f.lset(prefix);
+  f.else_();
+  f.lget(0);
+  f.i64c(static_cast<std::int64_t>(kBool));
+  f.i64Eq();
+  f.if_();
+  f.i32c(static_cast<std::int32_t>(sMapKeyBoolPrefix));
+  f.lset(prefix);
+  f.else_();
+  f.lget(0);
+  f.i64c(static_cast<std::int64_t>(kInt));
+  f.i64Eq();
+  f.if_();
+  f.i32c(static_cast<std::int32_t>(sMapKeyIntPrefix));
+  f.lset(prefix);
+  f.else_();
+  f.lget(0);
+  f.i64c(static_cast<std::int64_t>(kFloat));
+  f.i64Eq();
+  f.if_();
+  f.i32c(static_cast<std::int32_t>(sMapKeyFloatPrefix));
+  f.lset(prefix);
+  f.else_();
+  f.lget(0);
+  f.i64c(static_cast<std::int64_t>(kDouble));
+  f.i64Eq();
+  f.if_();
+  f.i32c(static_cast<std::int32_t>(sMapKeyDoublePrefix));
+  f.lset(prefix);
+  f.else_();
+  f.i32c(static_cast<std::int32_t>(sMapKeyOtherPrefix));
+  f.lset(prefix);
+  f.end();
+  f.end();
+  f.end();
+  f.end();
+  f.end();
+  f.lget(prefix);
+  f.lget(text);
+  f.call(concat);
+  return index;
+}
+
+// `mapSetEntry(map, canonicalKey, keyTag, keyPayload, valueTag, valuePayload)`:
+// write one entry, keeping both the canonical key and the value the program
+// wrote. The update path keeps the original key, exactly like the VM.
+std::uint32_t Runtime::emitMapKeyLiteral() {
+  std::uint32_t index = m.reserveFunction(m.typeFor({kI64, kI64}, {kI32}));
+  Func f(m, index, {kI64, kI64});
+  std::uint32_t text = f.addLocal(kI32), len = f.addLocal(kI64);
+
+  f.lget(0);
+  f.i64c(static_cast<std::int64_t>(kStr));
+  f.i64Eq();
+  f.if_();
+  f.lget(1);
+  f.i32WrapI64();
+  f.lset(text);
+  f.lget(text);
+  f.i64Load(0);
+  f.lset(len);
+  f.lget(len);
+  f.i64Eqz();
+  f.if_();
+  f.lget(text);
+  f.ret();
+  f.end();
+  f.lget(text);
+  f.i32c(8);
+  f.i32Add();
+  f.i32Load8u(0);
+  f.i32c(1);
+  f.i32Ne();
+  f.if_();
+  f.lget(text);
+  f.ret();
+  f.end();
+  f.i32c(static_cast<std::int32_t>(sMapKeyStrPrefix));
+  f.lget(text);
+  f.call(concat);
+  f.ret();
+  f.end();
+
+  f.lget(0);
+  f.lget(1);
+  f.call(toStr);
+  return index;
+}
+
+std::uint32_t Runtime::emitMapSetEntry() {
+  std::uint32_t index = m.reserveFunction(m.typeFor({kI32, kI32, kI64, kI64, kI64, kI64}, {}));
+  Func f(m, index, {kI32, kI32, kI64, kI64, kI64, kI64});
   std::uint32_t idx = f.addLocal(kI32), len = f.addLocal(kI64),
                 cap = f.addLocal(kI64), entries = f.addLocal(kI32),
                 fresh = f.addLocal(kI32), entry = f.addLocal(kI32);
@@ -11427,10 +11563,10 @@ std::uint32_t Runtime::emitMapSet() {
   f.i32Add();
   f.lset(entry);
   f.lget(entry);
-  f.lget(2);
+  f.lget(4);
   f.i64Store(kMapEntryTagOffset);
   f.lget(entry);
-  f.lget(3);
+  f.lget(5);
   f.i64Store(kMapEntryPayloadOffset);
   f.ret();
   f.end();
@@ -11488,15 +11624,72 @@ std::uint32_t Runtime::emitMapSet() {
   f.i64Store(kMapEntryKeyOffset);
   f.lget(entry);
   f.lget(2);
-  f.i64Store(kMapEntryTagOffset);
+  f.i64Store(kMapEntryKeyTagOffset);
   f.lget(entry);
   f.lget(3);
+  f.i64Store(kMapEntryKeyPayloadOffset);
+  f.lget(entry);
+  f.lget(4);
+  f.i64Store(kMapEntryTagOffset);
+  f.lget(entry);
+  f.lget(5);
   f.i64Store(kMapEntryPayloadOffset);
   f.lget(0);
   f.lget(len);
   f.i64c(1);
   f.i64Add();
   f.i64Store(kMapLengthOffset);
+  return index;
+}
+
+// The string-key form used by `memberSet` and the internal copies.
+// The literal/index form: the key is stringified, like a map literal.
+std::uint32_t Runtime::emitMapSetLiteral() {
+  std::uint32_t index = m.reserveFunction(m.typeFor({kI32, kI64, kI64, kI64, kI64}, {}));
+  Func f(m, index, {kI32, kI64, kI64, kI64, kI64});
+  std::uint32_t key = f.addLocal(kI32);
+  f.lget(0);
+  f.lget(1);
+  f.lget(2);
+  f.call(mapKeyLiteral);
+  f.lset(key);
+  f.lget(key);
+  f.i64c(static_cast<std::int64_t>(kStr));
+  f.lget(key);
+  f.i64ExtendI32U();
+  f.lget(3);
+  f.lget(4);
+  f.call(mapSetEntry);
+  return index;
+}
+
+std::uint32_t Runtime::emitMapSet() {
+  std::uint32_t index = m.reserveFunction(m.typeFor({kI32, kI32, kI64, kI64}, {}));
+  Func f(m, index, {kI32, kI32, kI64, kI64});
+  f.lget(0);
+  f.lget(1);
+  f.i64c(static_cast<std::int64_t>(kStr));
+  f.lget(1);
+  f.i64ExtendI32U();
+  f.lget(2);
+  f.lget(3);
+  f.call(mapSetEntry);
+  return index;
+}
+
+// The value-key form used by `SETTABLE`, `indexSet` and the map methods.
+std::uint32_t Runtime::emitMapSetTyped() {
+  std::uint32_t index = m.reserveFunction(m.typeFor({kI32, kI64, kI64, kI64, kI64}, {}));
+  Func f(m, index, {kI32, kI64, kI64, kI64, kI64});
+  f.lget(0);
+  f.lget(1);
+  f.lget(2);
+  f.call(mapKey);
+  f.lget(1);
+  f.lget(2);
+  f.lget(3);
+  f.lget(4);
+  f.call(mapSetEntry);
   return index;
 }
 
@@ -12449,9 +12642,13 @@ std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   f.i32Mul();
   f.i32Add();
   f.lget(entry);
-  f.i64Load(kMapEntryKeyOffset);
-  f.i32WrapI64();
-  f.call(quote);
+  f.i64Load(kMapEntryKeyTagOffset);
+  f.lget(entry);
+  f.i64Load(kMapEntryKeyPayloadOffset);
+  f.lget(2);
+  f.i32c(1);
+  f.i32Add();
+  f.call(reprDepth);
   f.i32c(static_cast<std::int32_t>(sColonSpace));
   f.call(concat);
   f.lget(entry);
@@ -12531,13 +12728,6 @@ std::uint32_t Runtime::emitIndexGet() {
   f.i64c(static_cast<std::int64_t>(kMap));
   f.i64Eq();
   f.if_();
-  f.lget(2);
-  f.i64c(static_cast<std::int64_t>(kStr));
-  f.i64Eq();
-  f.i32Eqz();
-  f.if_();
-  emitFailStatic(f, sMapKeyString);
-  f.end();
   f.lget(1);
   f.i32WrapI64();
   f.i64Load(kMapClassNameOffset);
@@ -12549,8 +12739,9 @@ std::uint32_t Runtime::emitIndexGet() {
   f.end();
   f.lget(1);
   f.i32WrapI64();
+  f.lget(2);
   f.lget(3);
-  f.i32WrapI64();
+  f.call(mapKeyLiteral);
   f.call(mapGet);
   f.ret();
   f.end();
@@ -12685,13 +12876,6 @@ std::uint32_t Runtime::emitIndexSet() {
   f.i64c(static_cast<std::int64_t>(kMap));
   f.i64Eq();
   f.if_();
-  f.lget(2);
-  f.i64c(static_cast<std::int64_t>(kStr));
-  f.i64Eq();
-  f.i32Eqz();
-  f.if_();
-  emitFailStatic(f, sMapKeyString);
-  f.end();
   f.lget(1);
   f.i32WrapI64();
   f.i64Load(kMapClassNameOffset);
@@ -12703,11 +12887,11 @@ std::uint32_t Runtime::emitIndexSet() {
   f.end();
   f.lget(1);
   f.i32WrapI64();
+  f.lget(2);
   f.lget(3);
-  f.i32WrapI64();
   f.lget(4);
   f.lget(5);
-  f.call(mapSet);
+  f.call(mapSetLiteral);
   f.ret();
   f.end();
   emitFailStatic(f, sCannotAssignIndex);
@@ -13863,6 +14047,11 @@ void Runtime::emitCore() {
   arrayGet = emitArrayGet();
   arraySet = emitArraySet();
   mapFind = emitMapFind();
+  mapKey = emitMapKey();
+  mapKeyLiteral = emitMapKeyLiteral();
+  mapSetEntry = emitMapSetEntry();
+  mapSetTyped = emitMapSetTyped();
+  mapSetLiteral = emitMapSetLiteral();
   mapSet = emitMapSet();
   mapGet = emitMapGet();
   mapDelete = emitMapDelete();

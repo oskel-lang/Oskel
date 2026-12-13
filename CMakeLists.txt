@@ -3125,6 +3125,16 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_typed_constants.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # `x as T` (item 43d) lowers to `type(v) == "T"` plus a `panic`, so it is
+    # front-end only: the VM, the image and the module must print the same text,
+    # the raised message included.
+    add_test(NAME oskel.build_binary_any_cast
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_any_cast"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_any_cast.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # PHASE 14.1: a proto that cannot publish anything hands the arena cursor
     # back on return. The static half blocks on `SETGLOBAL`/`SETUPVAL`/
     # `CLOSURE`/`SETTABLE` and on a `CALL` to user code; the epilogue still
@@ -3291,7 +3301,7 @@ if(BUILD_TESTING)
     # terminal styling -- are plain Oskel over the portable primitive surface,
     # so each fixture must build to a native binary and agree with the VM byte
     # for byte.
-    foreach(std_module cli database glob hash http ini log net rand regex semver stats terminal url uuid)
+    foreach(std_module cli database glob hash http ini log net rand regex semver stats terminal typed_map_keys url uuid)
       add_test(NAME oskel.build_binary_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -4260,6 +4270,30 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/errors/class_method_reassign_arity.oskl"
         "-DEXPECTED_MESSAGE=a replacement for method 'get' of class 'Point' must take 0 parameters, got 1"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    # A cast names one runtime type and one test, so an unknown name, a nullable
+    # and a union are rejected by the parser (item 43d).
+    add_test(NAME oskel.build_cast_not_runtime_type
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_cast_not_runtime_type"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/errors/cast_not_runtime_type.oskl"
+        "-DEXPECTED_MESSAGE='Foo' is not a runtime type"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    add_test(NAME oskel.build_cast_nullable
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_cast_nullable"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/errors/cast_nullable.oskl"
+        "-DEXPECTED_MESSAGE=a cast names one runtime type; use 'match' to handle a nullable"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    add_test(NAME oskel.build_cast_union
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_cast_union"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/errors/cast_union.oskl"
+        "-DEXPECTED_MESSAGE=a cast names one runtime type; use 'match' to handle a union"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
     add_test(NAME oskel.build_class_uninitialized_field_error
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_class_uninitialized_field_error"
@@ -4518,6 +4552,24 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.oskl"
         "-DOSKEL_EXPECTED_EXIT=70"
+        "-DOSKEL_CHECK_NO_POSITIONS=1"
+        "-DOSKEL_CHECK_NO_SNIPPET=1"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
+
+    # A parameter's annotation is not a proof: a call through a value
+    # (`let g = f; g("s")`) reaches the body with any type, so a slot seeded
+    # from a declared `int` parameter is not provably an int. The fixture
+    # copies the parameter into a local the loop promotes to a callee-saved
+    # register; the promotion used to read it as an unboxed int and computed a
+    # number instead of reporting the operand error the VM reports.
+    add_test(NAME oskel.build_runtime_error_param_annotation
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_runtime_error_param_annotation"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_param_annotation.oskl"
+        "-DOSKEL_EXPECTED_EXIT=70"
+        "-DOSKEL_EXPECTED_MESSAGE=unsupported operand types for '\\+'"
+        "-DOSKEL_EXPECTED_TRACE=loop"
         "-DOSKEL_CHECK_NO_POSITIONS=1"
         "-DOSKEL_CHECK_NO_SNIPPET=1"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
@@ -6159,7 +6211,7 @@ endif()
 
     # The same application stdlib fixtures on the module: each must agree with
     # the VM, so the three engines share one set of expectations.
-    foreach(std_module cli database glob hash http ini log net rand regex semver stats terminal url uuid)
+    foreach(std_module cli database glob hash http ini log net rand regex semver stats terminal typed_map_keys url uuid)
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"
@@ -6180,6 +6232,18 @@ endif()
         "-DOSKEL_TEST_NAME=oskel.build_wasm_string_methods"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_string_methods.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # The cast is front-end only (`type`, `EQ`, `ADD`, `panic`), so the module
+    # must agree with the VM byte for byte, its failure messages included.
+    add_test(NAME oskel.build_wasm_any_cast
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_any_cast"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_any_cast.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
@@ -6317,7 +6381,7 @@ endif()
       oskel.build_wasm_map_methods oskel.build_wasm_datetime
       oskel.build_wasm_collections oskel.build_wasm_strings
       oskel.build_wasm_string_methods oskel.build_wasm_range_methods
-      oskel.build_wasm_pointers oskel.build_wasm_async
+      oskel.build_wasm_any_cast oskel.build_wasm_pointers oskel.build_wasm_async
       oskel.build_wasm_async_modules oskel.build_wasm_async_scheduler
       oskel.build_wasm_async_suspend oskel.build_wasm_async_suspend_b
       oskel.build_wasm_async_surface oskel.build_wasm_async_event_loop

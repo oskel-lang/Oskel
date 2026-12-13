@@ -85,6 +85,15 @@ assertEq(
 );
 assertEq(std.json.stringify([1], 0), "[1]");
 
+// Two typed method keys can share one JSON spelling; stringify refuses to emit
+// an object with a duplicate key instead of silently dropping one.
+var duplicateKeys = {};
+duplicateKeys.set(1, "int");
+duplicateKeys.set("1", "str");
+let duplicate = pcall(() => std.json.stringify(duplicateKeys));
+assert(!duplicate.ok);
+assertEq(duplicate.error.message, "json.stringify: duplicate object key '1'");
+
 // --- round trips ------------------------------------------------------------
 let doc = {"name": "Ada", "age": 36, "tags": ["a", "b"], "meta": {"ok": true, "score": 1.5}};
 let text = std.json.stringify(doc);

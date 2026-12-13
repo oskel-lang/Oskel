@@ -107,7 +107,7 @@ bool Value::equalsImpl(
       visited.emplace_back(self, that);
       if (a.size() != b.size()) return false;
       for (const auto& entry : a.entries) {
-        const Value* v = b.get(entry.first);
+        const Value* v = b.getCanonical(entry.first);
         if (!v || !entry.second.equalsImpl(*v, visited)) return false;
       }
       return true;
@@ -215,7 +215,7 @@ static void writeValue(std::string& out, const Value& value, bool repr, int dept
       }
       for (size_t i = 0; i < entries.size(); ++i) {
         if (i) out += ", ";
-        out += quoteString(entries[i].first);
+        writeValue(out, map.keys[i], true, depth + 1);
         out += ": ";
         writeValue(out, entries[i].second, true, depth + 1);
       }
@@ -273,7 +273,58 @@ std::string Value::repr() const {
   return out;
 }
 
-std::size_t Map::find(const std::string& key) const {
+std::string canonicalMapKeyLiteral(const Value& key) {
+  if (key.isStr()) {
+    const std::string& text = key.asStr();
+    if (text.empty() || text[0] != '\x01') return text;
+    std::string out;
+    out.reserve(text.size() + 2);
+    out.push_back('\x01');
+    out.push_back('s');
+    out += text;
+    return out;
+  }
+  return key.toString();
+}
+
+std::string canonicalMapKeyTyped(const Value& key) {
+  constexpr char kTag = '\x01';
+  if (key.isStr()) {
+    const std::string& text = key.asStr();
+    if (text.empty() || text[0] != kTag) return text;
+    std::string out;
+    out.reserve(text.size() + 2);
+    out.push_back(kTag);
+    out.push_back('s');
+    out += text;
+    return out;
+  }
+  std::string out;
+  out.push_back(kTag);
+  if (key.isNil()) {
+    out.push_back('n');
+  } else if (key.isBool()) {
+    out.push_back('b');
+    out.push_back(key.asBool() ? '1' : '0');
+  } else if (key.isInt()) {
+    out.push_back('i');
+    out += std::to_string(key.asInt());
+  } else if (key.isFloat()) {
+    out.push_back('f');
+    out += key.toString();
+  } else if (key.isDouble()) {
+    out.push_back('d');
+    out += key.toString();
+  } else {
+    out.push_back('o');
+    out += key.typeName();
+    out.push_back(':');
+    out += key.toString();
+  }
+  return out;
+}
+
+std::size_t Map::findCanonical(const std::string& key) const {
   if (index.empty()) {
     for (std::size_t i = 0; i < entries.size(); ++i) {
       if (entries[i].first == key) return i;
@@ -284,27 +335,56 @@ std::size_t Map::find(const std::string& key) const {
   return it == index.end() ? npos : it->second;
 }
 
-bool Map::has(const std::string& key) const { return find(key) != npos; }
+std::size_t Map::find(const Value& key) const { return findCanonical(canonicalMapKeyLiteral(key)); }
 
-const Value* Map::get(const std::string& key) const {
+std::size_t Map::findTyped(const Value& key) const {
+  return findCanonical(canonicalMapKeyTyped(key));
+}
+
+bool Map::has(const Value& key) const { return find(key) != npos; }
+
+bool Map::hasTyped(const Value& key) const { return findTyped(key) != npos; }
+
+const Value* Map::get(const Value& key) const { return getCanonical(canonicalMapKeyLiteral(key)); }
+
+const Value* Map::getTyped(const Value& key) const {
+  return getCanonical(canonicalMapKeyTyped(key));
+}
+
+Value* Map::get(const Value& key) {
   const std::size_t at = find(key);
   if (at == npos) return nullptr;
   return &entries[at].second;
 }
 
-Value* Map::get(const std::string& key) {
-  const std::size_t at = find(key);
+const Value* Map::getCanonical(const std::string& key) const {
+  const std::size_t at = findCanonical(key);
   if (at == npos) return nullptr;
   return &entries[at].second;
 }
 
-void Map::set(const std::string& key, Value value) {
-  const std::size_t at = find(key);
+void Map::set(const Value& key, Value value) {
+  // A literal or index key is exposed as its string form, so `m[1]` and
+  // `m["1"]` iterate as the same `"1"` entry; only a map method key keeps the
+  // value the program passed.
+  std::string canonical = canonicalMapKeyLiteral(key);
+  Value original = key.isStr() ? key : Value(canonical);
+  setCanonical(canonical, std::move(value), original);
+}
+
+void Map::setTyped(const Value& key, Value value) {
+  Value original = key;
+  setCanonical(canonicalMapKeyTyped(original), std::move(value), original);
+}
+
+void Map::setCanonical(const std::string& key, Value value, const Value& original) {
+  const std::size_t at = findCanonical(key);
   if (at != npos) {
     entries[at].second = std::move(value);
     return;
   }
   entries.emplace_back(key, std::move(value));
+  keys.push_back(original);
   if (index.empty()) {
     if (entries.size() > kIndexThreshold) rebuildIndex();
   } else {
@@ -312,10 +392,15 @@ void Map::set(const std::string& key, Value value) {
   }
 }
 
-bool Map::erase(const std::string& key) {
-  const std::size_t at = find(key);
+bool Map::erase(const Value& key) { return eraseCanonical(canonicalMapKeyLiteral(key)); }
+
+bool Map::eraseTyped(const Value& key) { return eraseCanonical(canonicalMapKeyTyped(key)); }
+
+bool Map::eraseCanonical(const std::string& key) {
+  const std::size_t at = findCanonical(key);
   if (at == npos) return false;
   entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(at));
+  keys.erase(keys.begin() + static_cast<std::ptrdiff_t>(at));
   if (!index.empty()) {
     if (entries.size() > kIndexThreshold) {
       rebuildIndex();
@@ -328,6 +413,7 @@ bool Map::erase(const std::string& key) {
 
 void Map::clear() {
   entries.clear();
+  keys.clear();
   index.clear();
 }
 
@@ -537,6 +623,7 @@ std::size_t mapRefCount(const GcNode& node) {
 
 void mapVisit(const GcNode& node, GcNode::Visitor visitor, void* context) {
   const Map& map = static_cast<const Map&>(node);
+  for (const Value& key : map.keys) gcVisit(key, visitor, context);
   for (const auto& entry : map.entries) {
     gcVisit(entry.second, visitor, context);
   }

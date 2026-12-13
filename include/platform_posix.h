@@ -5,13 +5,18 @@
 
 #include "platform.h"
 
-// Development-engine Platform implementation.
-//
-// This is the only implementation allowed to use libc and the C++ standard
-// library; the freestanding AOT runtime (PHASE 7c) provides its own. It keeps
-// no state of its own: standard descriptors 0/1/2 map to the C++ streams and
-// every other descriptor is the host's real file descriptor, so `open` and
-// `close` behave exactly like the C runtime's.
+/**
+ * The development engine's `Platform`.
+ *
+ * This is the only implementation allowed to use libc and the C++ standard
+ * library; the freestanding AOT runtime provides its own. It keeps no state of
+ * its own: standard descriptors 0/1/2 map to the C++ streams and every other
+ * descriptor is the host's real file descriptor, so `open` and `close` behave
+ * exactly like the C runtime's.
+ *
+ * Every member implements the contract documented on `Platform`; only the
+ * differences are noted here.
+ */
 class PlatformPosix final : public Platform {
  public:
   void write(int fd, const char* data, std::size_t length) override;

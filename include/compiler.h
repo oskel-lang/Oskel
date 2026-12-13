@@ -1017,6 +1017,7 @@ class Compiler {
   // Converts `source` to a string through the compiler's private runtime
   // helper and returns the register holding the result.
   int compileToString(int source, int line, int col);
+  int compileAs(const AsExpr& cast, int line, int col);
   // Emits a call to a hidden runtime helper (name not writable by user code).
   int compileHelperCall(const std::string& helper, const std::vector<int>& args, int line,
                         int col);

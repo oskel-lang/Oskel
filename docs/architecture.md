@@ -754,7 +754,7 @@ A target is `(arch, os, abi)`; a **link mode** decides how the image is closed.
 | `x86_64-macos-sysv` | ❌ | ✅ default | Mach-O + ad-hoc signature |
 | `x86_64-bare-metal` | ✅ multiboot kernel | ❌ | flat image + `.bss` |
 | `wasm32-freestanding-wasm` | ✅ | ❌ | `.wasm` module |
-| `aarch64-macos-aapcs64` | ❌ | ❌ (no collections yet, §6.7) | Mach-O (object + linker) |
+| `aarch64-macos-aapcs64` | ❌ | ❌ (not enabled yet, §6.7) | Mach-O (object + linker) |
 
 An unsupported pair is **reported**, never emitted. macOS has no freestanding
 image, so `oskel build` defaults to hosted there and an explicit
@@ -831,10 +831,16 @@ message and exit 65 rather than emit an incomplete image.
   `bool`, `nil`, `string` and function identity, the arithmetic and comparisons
   over `int`, `float` and `double`, and the `, got N` suffix on a wrong-arity
   message; `arm64_runtime_test` runs those fixtures on an Apple Silicon host.
-- **Still missing:** the variadic tail and collections. The design also keeps
-  the AAPCS64 extern thunk (callbacks and struct-by-value) and the arm64
-  unwind/function-start tables in the slice before the target can be enabled. A
-  shape the lowering cannot handle throws instead of emitting a wrong image.
+- Variadic functions pack `rest...` into an `AotArray`; arrays lower
+  (`NEWTABLE`, `SETTABLE` with negative-index normalization and append,
+  `GETTABLE`, `ITER`), maps lower (`NEWTABLE`, string-keyed `GETTABLE`/
+  `SETTABLE`, `ITER` yielding key and value), and strings lower for `+`,
+  ordering, `length`/`byteLength`, indexing and `for c in s`.
+- **Still missing:** slicing (`s[a:b]`), the string methods and the `str()`
+  builtin. The remaining slices are the AAPCS64 extern thunk (callbacks and
+  struct-by-value) and the arm64 unwind/function-start tables, before the
+  target can be enabled. A shape the lowering cannot handle throws instead of
+  emitting a wrong image.
 
 The plan is [`phase10-arm64-design.md`](phase10-arm64-design.md); the live gap
 list is the end of [`BACKLOG.md`](BACKLOG.md) §6 item 31.

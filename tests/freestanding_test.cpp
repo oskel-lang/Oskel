@@ -662,11 +662,10 @@ static void test_map_methods() {
   check(arity.output.find("has() expects 1 argument") != std::string::npos,
         "a wrong-arity map method reports the arity error");
 
-  Bytecode badType = compileSource("var m = {};\nprint(m.get(5));\n");
-  RunResult type = buildAndRun("/tmp/oskel_map_methods_type", badType);
-  check(type.exitCode == 70, "a non-string map key exits 70");
-  check(type.output.find("get() expects a string key") != std::string::npos,
-        "a non-string map key reports the type error");
+  Bytecode typedKey = compileSource("var m = {};\nprint(m.get(5));\n");
+  RunResult typed = buildAndRun("/tmp/oskel_map_methods_typed_key", typedKey);
+  check(typed.exitCode == 0, "a typed map key is accepted");
+  check(typed.output == "nil\n", "a missing typed map key yields nil");
 
   Bytecode badMerge = compileSource("var m = {};\nprint(m.merge(5));\n");
   RunResult merge = buildAndRun("/tmp/oskel_map_methods_merge", badMerge);

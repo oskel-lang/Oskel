@@ -1172,6 +1172,35 @@ Use a union when the two alternatives share the operations the caller performs;
 when the caller must branch on the alternative, the checks above or an `error`
 result model it.
 
+#### Checked downcast (`x as T`)
+
+`any` is the escape hatch, and `x as T` is the checked way back out of it. The
+cast asks the engine what the value is, exactly as `match` does, and raises
+`cannot cast 'X' to 'T'` when it is not the named type:
+
+```oskel
+var boxed: any = "oskel";
+print((boxed as string).upper());        // OSKEL: the type is now string
+let bad: string = boxed as int;          // runtime error: cannot cast 'string' to 'int'
+```
+
+A cast is a **type test, not a conversion**. `1 as double` fails because the
+value really is an `int`; `double(1)` is the conversion. The target is one
+runtime type name -- the vocabulary `type()` reports (`int`, `float`, `double`,
+`bool`, `string`, `error`, `array`, `map`, `function`, `range`) or a class name,
+which tests the class the instance was built from. `T?` and `T | U` are
+rejected: a cast names one test, and `match` (§6.10.1) is the construct that
+handles alternatives.
+
+The check is erased into code, not into a type: it is the same
+`type(v) == "T"` comparison `match` builds, so a program behaves identically on
+the VM, in a compiled image and in a WebAssembly module, and a failure is an
+ordinary runtime error (`pcall` observes it). When the compiler already knows
+the value has the target type the test is not emitted at all. A cast does not
+replace the annotations of §4.5 -- assigning an `any` to a narrower type is
+still accepted without a check -- so write `as` where a wrong assumption should
+fail loudly rather than be reinterpreted silently.
+
 ---
 
 ### 4.6 `struct`
@@ -3648,7 +3677,7 @@ let person = {
   "key with spaces": true,
 };
 
-// Scalar literals are canonicalized to their string form.
+// Scalar literal keys are canonicalized to their string form.
 let coded = {1: "one", 1.5: "one and a half", true: "yes", nil: "nothing"};
 assertEq(coded["1"], "one");
 assertEq(coded["1.5"], "one and a half");
@@ -3659,7 +3688,7 @@ let dyn = {[n * 10]: "twenty", ["a" + str(n)]: "a2"};
 assertEq(dyn["20"], "twenty");
 ```
 
-All map keys are strings internally: scalar and computed keys are normalized with the value's canonical string form (for example `1` becomes `"1"` and `1.5` becomes `"1.5"`), so lookups always use strings. If a key is repeated, the last value wins, but the position of its first appearance is kept. The stateful collection classes (`std.collections.Set`, `Bag` and `LruCache`) are the exception: they index with a private type-tagged key, so `1` and `"1"` are distinct there (§12.12).
+A map *literal* key and an index key are canonicalized to their string form, so `{1: "one"}` is the `"1"` entry and `m[1]` reads it. A map *method* key (`has`, `get`, `set`, `delete`) keeps its type instead: `m.set(1, "int")` and `m.set("1", "str")` are different entries, and `m.get(1)` does not read the literal `"1"` one. If a key is repeated, the last value wins, but the position of its first appearance is kept. The stateful collection classes (`std.collections.Set`, `Bag` and `LruCache`) index with their own private type-tagged key, so a scalar and its string form are distinct there (§12.12).
 
 ### 10.2 Access and assignment
 
@@ -3671,9 +3700,10 @@ person.age = 37;
 person["city"] = "London";
 ```
 
-Accessing a missing key returns `nil` (both with `.` and with `[]`). Keys must be strings; using another type as an index is an error.
+Accessing a missing key returns `nil` (both with `.` and with `[]`). Any value may be a key; a literal or index key is compared by its string form, while a map method key keeps its type (§10.1).
 
 Maps preserve insertion order. Reassigning an existing key does not move it.
+
 
 ### 10.3 Members and collisions with methods
 
@@ -4612,7 +4642,7 @@ print(take(sortBy(nums, (a, b) => a > b), 3)); // [9, 8, 8]
 ```
 
 A `groupBy`/`countBy`/`uniqueBy`/`*By` key is compared through `str`, because a
-map key must be a string (§10); `2` and `"2"` therefore land in the same bucket,
+map literal key is a string (§10.1); `2` and `"2"` therefore land in the same bucket,
 which is the useful default for a grouping key. `sort` is a stable merge sort, so
 two elements the comparator considers equal keep their input order. `sort`,
 `minimum`/`maximum` and the `By` variants need the elements (or their keys) to be
@@ -4692,20 +4722,22 @@ print(pq.toArray());                          // [1, 2, 3]
 
 The native `map` preserves insertion order (§3), so `Set`, `Bag` and
 `LruCache` iterate in first-seen/LRU order rather than an arbitrary order.
-`Set`, `Bag` and `LruCache` index with a private type-tagged key, because a map
-key is always a string (§10): `1` and `"1"` are different entries, as are
-`true` and `"true"` and `nil` and `"nil"`. The tag never reaches the program;
+`Set`, `Bag` and `LruCache` index with a private type-tagged key, so `1` and
+`"1"` are different entries, as are `true` and `"true"` and `nil` and `"nil"`,
+even though a map literal key is a string (§10.1). The tag never reaches the program;
 `toArray()`, `keys()` and `entries()` return the original values. Only scalar
 keys (`nil`, `bool`, `int`, `float`, `double`, `string`) are accepted; a
 container or class instance raises a runtime error, because a mutable key would
 change its own index after insertion. `Bag.toMap()` exposes the tagged keys.
-`PriorityQueue.toArray()` drains a copy and returns the elements in comparator
-order without changing the queue; `RingBuffer.write` overwrites the oldest
-element when the buffer is full. A removal from `Set`/`Bag` and a recency touch
+`PriorityQueue.toArray()` returns a sorted copy in comparator order without
+changing the queue; `RingBuffer.write` overwrites the oldest element when the
+buffer is full. A removal from `Set`/`Bag` and a recency touch
 in `LruCache` rebuild their order list, so those operations are O(n); the rest
 are O(1) amortized, with the heap at O(log n). Every class is plain Oskel over
 arrays, maps and closures, so it behaves identically on the VM, in a native
 binary and on WebAssembly.
+
+[collections.md](collections.md) is the per-class reference for every method.
 
 ### 12.13 Text
 
@@ -7121,7 +7153,7 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
   wheel, redraws only the damaged rectangle, and recreates its frame target on
   resize. Animation remains post-1.0 work.
 - No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures) and PHASE 11.2.5b cancellation plus the cooperative `sleep`; promise chaining, async lambdas and the `joinAll`/`allFutures`/`race` combinators are implemented, while asynchronous I/O is not.
-- Map keys are always strings. Literals accept identifier, string, scalar (`int`, `float`, `double`, `true`, `false`, `nil`) and computed `[expr]` keys; non-string keys are canonicalized to their string form.
+- Map literal and index keys are canonicalized to strings, while map method keys (`has`, `get`, `set`, `delete`) keep their type. Literals accept identifier, string, scalar (`int`, `float`, `double`, `true`, `false`, `nil`) and computed `[expr]` keys; a literal `1` and a literal `"1"` are the same entry, but `m.set(1, ...)` and `m.set("1", ...)` are distinct.
 - A body of `if`, `while`, `for` or `for-in` may be a block or a single statement without braces; a brace-less body is wrapped in a block, so its bytecode and scoping match the brace form. `switch` arms always require braces.
 - `for ... in` accepts the loop variable and the iterable with or without parentheses (`for x in xs` and `for (x in xs)`).
 - Slicing syntax `s[start:end:step]` works for strings and arrays, with an optional step (`s[::-1]` reverses); the methods `substr`/`slice` remain available.

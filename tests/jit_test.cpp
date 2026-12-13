@@ -346,8 +346,33 @@ static void testFrameOverflowIsRejected() {
         "a proto whose frame overflows int32 is rejected");
 }
 
+static void testInvalidJumpTargetsAreRejected() {
+  // The type fixpoint runs before the verifier, so `successors` must not hand
+  // it an index outside the code. A negative or past-the-end target is a
+  // verifier error and `jitCompile` answers nullptr, never a body that reads
+  // past the instruction vector.
+  Bytecode negative;
+  negative.numRegisters = 1;
+  Instruction bad;
+  bad.op = OpCode::JMP;
+  bad.jump = -7;
+  negative.code.push_back(bad);
+  negative.code.push_back(Instruction{OpCode::HALT});
+  check(jitCompile(negative) == nullptr, "a negative jump target is rejected");
+
+  Bytecode beyond;
+  beyond.numRegisters = 1;
+  Instruction past;
+  past.op = OpCode::JMP;
+  past.jump = 9;
+  beyond.code.push_back(past);
+  beyond.code.push_back(Instruction{OpCode::HALT});
+  check(jitCompile(beyond) == nullptr, "a jump past the code is rejected");
+}
+
 int main() {
   testFrameOverflowIsRejected();
+  testInvalidJumpTargetsAreRejected();
   // --- Arithmetic and locals -------------------------------------------------
   const char* arith =
       "fn add(a, b) { return a + b; }\n"

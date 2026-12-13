@@ -1,12 +1,12 @@
 /**
  * Internal key codec for the `std.collections` classes.
  *
- * A map key is always a string (§10), so a collection that must tell `1` from
- * `"1"` cannot index by the bare string form: both become `"1"`. This module
- * tags the scalar type before it renders the value, so the collection index
- * distinguishes `int:1` from `string:1`, `bool:true` from `string:true` and
- * `nil` from `string:nil`. The tag is private to the collection; a program
- * still sees the original values from `toArray()`, `keys()` and `entries()`.
+ * A collection that must tell `1` from `"1"` cannot index by the bare string
+ * form: both render as `"1"`. This module tags the scalar type before it
+ * renders the value, so the collection index distinguishes `int:1` from
+ * `string:1`, `bool:true` from `string:true` and `nil` from `string:nil`. The
+ * tag is private to the collection; a program still sees the original values
+ * from `toArray()`, `keys()` and `entries()`.
  *
  * Only the scalar keys a map literal accepts are valid here: `nil`, `bool`,
  * `int`, `float`, `double` and `string`. A container, a class instance or any

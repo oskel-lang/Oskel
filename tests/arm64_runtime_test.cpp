@@ -316,7 +316,7 @@ static void testProgram() {
   check(!helloImage.text.empty(), "the hello program lowers to code");
   check(helloImage.exports.size() == 1 && helloImage.exports[0].name == "main",
         "the hello program exports main");
-  check(helloImage.externals.size() == 13, "the hello program imports thirteen libSystem symbols");
+  check(helloImage.externals.size() == 16, "the hello program imports sixteen libSystem symbols");
   bool hasWrite = false;
   bool hasExit = false;
   bool hasMalloc = false;
@@ -585,6 +585,25 @@ static void testProgram() {
   const std::vector<std::uint8_t> mapsExecutable = linkProgram(mapsImage);
   check(read32(mapsExecutable, 12) == 2u, "the map image is MH_EXECUTE");
 
+  const Bytecode strings = compileSource(
+      "print(\"ab\" + \"cd\");\n"
+      "print(\"h\xC3\xA9llo\".length);\n"
+      "print(\"h\xC3\xA9llo\".byteLength);\n"
+      "print(\"abc\"[1]);\n"
+      "print(\"h\xC3\xA9llo\"[1]);\n"
+      "print(\"abc\"[-1]);\n"
+      "for c in \"h\xC3\xA9llo\" { print(c); }\n"
+      "print(\"a\" < \"b\");\n"
+      "print(\"b\" <= \"a\");\n"
+      "print(\"abc\" == \"abc\");\n"
+      "var s = \"foo\";\n"
+      "s = s + \"bar\";\n"
+      "print(s);\n"
+      "print(\"a\" + \"b\" + \"c\");\n");
+  const arm64::Arm64Image stringsImage = arm64::lowerArm64Program(strings);
+  const std::vector<std::uint8_t> stringsExecutable = linkProgram(stringsImage);
+  check(read32(stringsExecutable, 12) == 2u, "the string image is MH_EXECUTE");
+
 #if defined(__APPLE__) && defined(__aarch64__)
   runImage(helloExecutable, "hello from arm64\n", "the hello program prints its string");
   runImage(arithmeticExecutable, "7\n", "the arithmetic program prints 7");
@@ -614,6 +633,9 @@ static void testProgram() {
            "array literals, indexing, appends and for-in match the VM");
   runImage(mapsExecutable, "1\n2\nnil\n2\n10\n3\n15\n10\n4\n10\n90\n18\n",
            "map literals, keyed access, for key/value and growth match the VM");
+  runImage(stringsExecutable,
+           "abcd\n5\n6\nb\nÃ©\nc\nh\nÃ©\nl\nl\no\ntrue\nfalse\ntrue\nfoobar\nabc\n",
+           "string concat, length, indexing, iteration and comparison match the VM");
 #endif
 }
 

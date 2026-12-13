@@ -591,6 +591,8 @@ class LintWalker {
             walkExpr(node.object);
           } else if constexpr (std::is_same_v<T, NonNullExpr>) {
             walkExpr(node.operand);
+          } else if constexpr (std::is_same_v<T, AsExpr>) {
+            walkExpr(node.operand);
           } else if constexpr (std::is_same_v<T, AwaitExpr>) {
             walkExpr(node.operand);
           } else if constexpr (std::is_same_v<T, SpawnExpr>) {

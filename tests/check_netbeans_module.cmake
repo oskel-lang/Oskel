@@ -613,6 +613,11 @@ else()
           "  the built module registers no Preview UI action, so the preview"
           "  classes are dead code")
       endif()
+      if(NOT generated_layer MATCHES "org-netbeans-modules-oskel-OskelUiDesignAction")
+        list(APPEND problems
+          "  the built module registers no Design UI action, so the designer"
+          "  is dead code")
+      endif()
       # The New File template travels as a resource plus the static layer the
       # manifest installs; the jar is what the IDE reads, so it is read back
       # here instead of trusting the source tree.

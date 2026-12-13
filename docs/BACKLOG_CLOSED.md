@@ -311,6 +311,13 @@ the ones that only ever had a one-line record.
    `numRegs = max(numRegisters, numParams)`; the site now states that invariant
    explicitly instead of leaving it to look accidental.
 
+10. **[P2]** `successors` pushed `in.jump` even when it was negative or past the
+    end; the fixpoint filtered it later, but a future caller could index the
+    code vector with it. Both `successors` and `instrSuccessors` now push a jump
+    target only when it lies in `[0, n]`, and `jit_test`'s
+    `testInvalidJumpTargetsAreRejected` pins a negative and a past-the-end
+    target.
+
 11. **[P2]** `emitProto` for `LOADK` with `Ty::Top` would fall through to
     `tagOf(Ty::Int)`; the verifier rejects it first, and the LOADK case now
     asserts the invariant.
@@ -627,6 +634,7 @@ numbers are stable and never reused.
 - #4 — `Jit::get` keys on `proto.get()`; if a `Bytecode` is freed and another lands at the same address the cache returns the wrong JIT. (closed).
 - #5 — `jitHostSupported()` does not cover macOS. (closed).
 - #6 — On Windows `JitCode::assign` always returns false; the user gets no JIT and no message. (closed).
+- #10 — `successors` pushed a negative or past-the-end jump target; filtered later in the fixpoint, but fragile. (closed).
 
 ### 6. AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`)
 

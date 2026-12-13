@@ -67,6 +67,8 @@ and go-to-definition are not provided.
 | Command | What it does |
 | --- | --- |
 | `Oskel: Check file` | Check the active file now. |
+| `Oskel: Preview UI` | Run the file with `--dump` and show its display list, its widget tree and an inspector in a webview. |
+| `Oskel: Design UI` | Open the designer: a palette, the canvas the design lays out, the widget tree and **Export to Oskel**. |
 | `Oskel: Clear diagnostics` | Clear the Problems panel for Oskel. |
 
 ### What the compiler cannot tell you
@@ -80,6 +82,48 @@ file's name with the module's line and column, so the position can point past
 the end of the file you have open. The diagnostic is clamped to a line that
 exists and the message keeps the module's name (`in module 'std.math': ...`), so
 nothing is lost except the exact column.
+
+### UI preview
+
+*Oskel: Preview UI* (editor popup, command palette) runs the file with `--dump`,
+the convention every UI example follows, and paints what it prints:
+
+- the display list (`std.ui.commands`) as SVG: the background, the rectangles,
+  the rounded corners, the text and the clips, in the order the program paints
+  them;
+- the widget tree (`std.ui.describe`) as rows beside it;
+- an inspector for the selected widget -- its kind, its frame, its child count
+  and the commands it paints.
+
+Clicking the canvas selects the deepest widget under the point (the last
+sibling wins, because it is painted on top) and outlines it; clicking a tree row
+selects the same widget. The geometry comes from the program's own layout, not
+from a layout the extension guesses, so the preview cannot disagree with the
+file. It is read-only: nothing is written back, and re-running the command is
+how a change is seen.
+
+The dump is the program's output, so the preview paints the rectangles and the
+text the same way for any widget tree; it does not load images, and it
+approximates the font with the platform's sans-serif.
+
+### UI designer
+
+*Oskel: Design UI* opens a designer beside the file: a palette of widget kinds,
+the canvas, the widget tree and a toolbar (`Add`, `Delete`, `Up`, `Down`,
+**Export to Oskel**).
+
+Every edit writes the program `src/ui-design.js` generates, runs it with
+`--dump` and paints what it printed -- so the canvas is the real `std.ui`
+layout, not a second layout engine, and the exported file builds the same tree.
+`Add` appends the selected palette kind to the selected container (or to its
+parent, when a leaf is selected); `Delete` refuses the root; a click on the
+canvas or a tree row selects the widget and the inspector shows its kind, its
+label and the frame the program gave it.
+
+**Export to Oskel** writes `<name>-ui.oskl` beside the source (then
+`<name>-ui-2.oskl`, ...), so it never overwrites a file you edited, and opens
+it. Nothing is written before the export, so a session can be abandoned without
+touching the tree.
 
 ## Editor configuration
 
@@ -146,11 +190,15 @@ code --install-extension oskel-0.7.0.vsix
 | `language-configuration.json` | Comments, brackets, auto-closing pairs, indentation, folding. |
 | `syntaxes/oskel.tmLanguage.json` | The TextMate grammar. |
 | `snippets/oskel.json` | The snippets above. |
-| `extension.js` | Runs `oskel -c` on save and publishes the diagnostics. |
+| `extension.js` | Runs `oskel -c` on save and publishes the diagnostics; runs `--dump` for the UI preview. |
+| `src/ui-preview.js` | Parses the dump and renders the SVG, the widget tree and the inspector. No `vscode` import, so it is unit-tested. |
+| `src/ui-design.js` | The designer's model, the program it generates and the page it renders. No `vscode` import either. |
 | `src/diagnostics.js` | Parses the compiler's stderr into positions, converting its byte column to UTF-16. No `vscode` import, so it is unit-tested. |
 | `src/save-guard.js` | Keeps a programmatic save from starting a second check. Also `vscode`-free. |
 | `test/diagnostics.test.js` | `node --test` over the parser, with real compiler output as fixtures. |
 | `test/save-guard.test.js` | `node --test` over both save-event orderings. |
+| `test/ui-preview.test.js` | `node --test` over the dump parser, the hit test, the SVG and the escape, plus the real compiler on the fixture. |
+| `test/ui-design.test.js` | `node --test` over the design model and the generator, which is compiled and run so the dump is compared with the tree. |
 
 ## Keeping it in step with the compiler
 

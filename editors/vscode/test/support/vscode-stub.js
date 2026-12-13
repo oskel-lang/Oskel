@@ -28,6 +28,7 @@ function makeVscode() {
     definitionProviders: [],
     renameProviders: [],
     signatureHelpProviders: [],
+    panels: [],
   };
 
   class Position {
@@ -129,6 +130,7 @@ function makeVscode() {
       },
     },
     DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
+    ViewColumn: { Active: -1, Beside: -2, One: 1, Two: 2 },
     window: {
       activeTextEditor: undefined,
       showErrorMessage(message) {
@@ -138,6 +140,51 @@ function makeVscode() {
       showWarningMessage(message) {
         state.messages.push({ kind: 'warning', message });
         return Promise.resolve(undefined);
+      },
+      showInformationMessage(message) {
+        state.messages.push({ kind: 'info', message });
+        return Promise.resolve(undefined);
+      },
+      showTextDocument(document) {
+        state.shown = document;
+        return Promise.resolve(undefined);
+      },
+      createWebviewPanel(viewType, title, column, options) {
+        const panel = {
+          viewType,
+          title,
+          column,
+          options,
+          disposed: false,
+          revealed: false,
+          posted: [],
+          handler: undefined,
+          disposeHandlers: [],
+          webview: {
+            html: '',
+            onDidReceiveMessage(fn) {
+              panel.handler = fn;
+              return { dispose() {} };
+            },
+            postMessage(message) {
+              panel.posted.push(message);
+              return Promise.resolve(true);
+            },
+          },
+          reveal() {
+            panel.revealed = true;
+          },
+          onDidDispose(fn) {
+            panel.disposeHandlers.push(fn);
+            return { dispose() {} };
+          },
+          dispose() {
+            panel.disposed = true;
+            for (const fn of panel.disposeHandlers) fn();
+          },
+        };
+        state.panels.push(panel);
+        return panel;
       },
       createOutputChannel() {
         return { append() {}, appendLine() {}, dispose() {} };
@@ -168,6 +215,10 @@ function makeVscode() {
       onDidChangeConfiguration(fn) {
         state.handlers.config = fn;
         return { dispose() {} };
+      },
+      openTextDocument(file) {
+        state.opened = file;
+        return Promise.resolve({ uri: { fsPath: file }, getText: () => '' });
       },
     },
     languages: {

@@ -884,13 +884,19 @@ fn _encodeObject(map: map, indent: int, depth: int): string {
   let gap = indent > 0 ? ",\n" + _pad(indent * (depth + 1)) : ",";
   let colon = indent > 0 ? ": " : ":";
   var out = indent > 0 ? "{\n" + _pad(indent * (depth + 1)) : "{";
+  let seen = {};
   var i = 0;
   while (i < len(keys)) {
     if (i > 0) {
       out = out + gap;
     }
     let key = keys[i];
-    out = out + _quote(key) + colon + _encode(map[key], indent, depth + 1);
+    let text = str(key);
+    if (seen[text]) {
+      panic("json.stringify: duplicate object key '" + text + "'");
+    }
+    seen[text] = true;
+    out = out + _quote(text) + colon + _encode(map.get(key), indent, depth + 1);
     i = i + 1;
   }
   return out + (indent > 0 ? "\n" + _pad(indent * depth) + "}" : "}");

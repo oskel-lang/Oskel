@@ -13,9 +13,8 @@
  *   s.contains("a") // true
  *   s.toArray()    // ["a", "b"]
  *
- * A map key must be a string (§10), so membership is decided by a private
- * type-tagged key: `1` and `"1"` are different elements, as are `true` and
- * `"true"` and `nil` and `"nil"`. The set keeps the original values in
+ * Membership is decided by a private type-tagged key: `1` and `"1"` are
+ * different elements, as are `true` and `"true"` and `nil` and `"nil"`. The set keeps the original values in
  * first-seen order, so `toArray()` returns them unchanged. Only scalar keys
  * are accepted; a container or class instance raises a runtime error.
  */

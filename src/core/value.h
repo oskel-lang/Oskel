@@ -27,21 +27,27 @@ struct Function;
 struct Range;
 struct PtrObj;
 
-// Reference counting for VM values. A value can cross an OS-thread boundary
-// (a worker closure, a channel message, a shared global), so the count is
-// atomic. The object graph itself is still protected by the language-level
-// Mutex/Channel rules; the atomic count only makes ownership transfer safe.
-//
-// Destruction is driven by a per-type function pointer installed at creation
-// time instead of a virtual destructor. This keeps objects polymorphic-free
-// (smaller, no vtable indirection on release) and makes `Ref<T>::release()`
-// destroy derived objects correctly even when the static type is `RefCounted`.
+/**
+ * Base of every reference-counted value object.
+ *
+ * A value can cross an OS-thread boundary (a worker closure, a channel
+ * message, a shared global), so the count is atomic. The object graph itself
+ * is still protected by the language-level `Mutex`/`Channel` rules; the atomic
+ * count only makes ownership transfer safe.
+ *
+ * Destruction is driven by a per-type function pointer installed at creation
+ * time instead of a virtual destructor. This keeps objects polymorphic-free
+ * (smaller, no vtable indirection on release) and makes `Ref<T>::release()`
+ * destroy derived objects correctly even when the static type is `RefCounted`.
+ */
 struct RefCounted {
   using DestroyFn = void (*)(void*);
 
-  // Strong reference count. `makeRef` seeds it with the single reference
-  // owned by the handle it returns. Objects are not polymorphic: cleanup
-  // runs through `destroy` below, so there is no virtual destructor.
+  /**
+   * Strong reference count. `makeRef` seeds it with the single reference owned
+   * by the handle it returns. Objects are not polymorphic: cleanup runs through
+   * `destroy` below, so there is no virtual destructor.
+   */
   mutable std::atomic<std::uint32_t> refs{0};
 
  private:
@@ -61,15 +67,27 @@ struct RefCounted {
   friend void destroyRefCounted(RefCounted* object) noexcept;
 };
 
-// Destroys `object`, whose last strong reference just dropped, and every object
-// whose last reference drops as a consequence, draining an explicit list
-// instead of recursing. A chain of objects (nested containers, closures, the
-// cells they capture) is therefore freed with a constant C++ stack depth, so a
-// structure built at run time cannot overflow the stack while being torn down.
-// The outermost call does the draining; a nested one only enqueues. Defined in
-// value.cpp.
+/**
+ * Destroys `object`, whose last strong reference just dropped, and every
+ * object whose last reference drops as a consequence, draining an explicit
+ * list instead of recursing. A chain of objects (nested containers, closures,
+ * the cells they capture) is therefore freed with a constant C++ stack depth,
+ * so a structure built at run time cannot overflow the stack while being torn
+ * down. The outermost call does the draining; a nested one only enqueues.
+ *
+ * @param object the object whose strong count just reached zero
+ */
 void destroyRefCounted(RefCounted* object) noexcept;
 
+/**
+ * Strong reference handle to a `RefCounted` object.
+ *
+ * Copying retains, moving transfers, destroying releases; the last release
+ * destroys the object through its per-type hook. A default-constructed handle
+ * is empty and compares unequal to every non-empty one.
+ *
+ * @tparam T a type deriving from `RefCounted`
+ */
 template <typename T>
 class Ref {
  public:
@@ -89,10 +107,15 @@ class Ref {
   friend Ref<U> makeRef(Args&&... args);
 
  public:
-  // Creates a handle to an object known only by address and adds a strong
-  // reference to it. The cycle collector uses this to pin the objects it is
-  // about to clear; everything else gets its handles from `makeRef` or by
-  // copying an existing one.
+  /**
+   * Creates a handle to an object known only by address and adds a strong
+   * reference to it. The cycle collector uses this to pin the objects it is
+   * about to clear; everything else gets its handles from `makeRef` or by
+   * copying an existing one.
+   *
+   * @param ptr the object to retain
+   * @return a handle owning one strong reference
+   */
   static Ref retaining(T* ptr) noexcept {
     Ref handle;
     handle.ptr_ = ptr;
@@ -128,8 +151,12 @@ class Ref {
   T* operator->() const noexcept { return get(); }
   explicit operator bool() const noexcept { return ptr_ != nullptr; }
 
-  // True when this handle is the only strong reference to the object: nothing
-  // else can reach it, so the VM may recycle it instead of freeing it.
+  /**
+   * True when this handle is the only strong reference to the object: nothing
+   * else can reach it, so the VM may recycle it instead of freeing it.
+   *
+   * @return false for an empty handle
+   */
   bool unique() const noexcept {
     return ptr_ && ptr_->refs.load(std::memory_order_acquire) == 1;
   }
@@ -157,6 +184,17 @@ class Ref {
   RefCounted* ptr_ = nullptr;
 };
 
+/**
+ * Allocates a `T` and returns the handle that owns it.
+ *
+ * The object is created with its count already at one, so the returned handle
+ * does not retain, and it is destroyed through the concrete type however it is
+ * later referenced.
+ *
+ * @tparam T a type deriving from `RefCounted`
+ * @param args the constructor arguments
+ * @return the owning handle
+ */
 template <typename T, typename... Args>
 Ref<T> makeRef(Args&&... args) {
   static_assert(std::is_base_of<RefCounted, T>::value,
@@ -175,16 +213,21 @@ Ref<T> makeRef(Args&&... args) {
   return Ref<T>(typename Ref<T>::Adopt{}, object);
 }
 
+/** An immutable string body, shared by every `Value` that copies it. */
 struct StringObj : RefCounted {
   std::string value;
   explicit StringObj(std::string s) : value(std::move(s)) {}
 };
 
-// A first-class error value (PHASE 6.7 slice 2). It carries a human-readable
-// message and an integer code, and it is a distinct runtime type
-// (`type(err) == "error"`), so `isError` is exact: a user map that happens to
-// have an `ok` field can never be mistaken for an error. It holds no
-// references, so like a string it cannot sit in a cycle and is not a GcNode.
+/**
+ * A first-class error value.
+ *
+ * It carries a human-readable message and an integer code, and it is a
+ * distinct runtime type (`type(err) == "error"`), so `isError` is exact: a
+ * user map that happens to have an `ok` field can never be mistaken for an
+ * error. It holds no references, so like a string it cannot sit in a cycle and
+ * is not a `GcNode`.
+ */
 struct ErrorObj : RefCounted {
   std::string message;
   int64_t code = 0;
@@ -200,39 +243,54 @@ using FuncPtr = Ref<Function>;
 using RangePtr = Ref<Range>;
 using NativeFn = std::function<Value(Runtime&, std::vector<Value>&)>;
 
-// FFI pointer (PHASE 6.6). A `ptr`/`cstring` is an *opaque handle*, never a raw
-// address: exposing a machine address to Oskel would let a program dereference
-// arbitrary memory (Oskel is meant to be memory-safe) and would hide the
-// allocation from the cycle collector, which only understands `Value` edges.
-// The handle owns the C-side storage; the host is the only code that ever sees
-// the address.
+/**
+ * The kind of storage behind a pointer value.
+ *
+ * A `ptr`/`cstring` is an *opaque handle*, never a raw address: exposing a
+ * machine address to Oskel would let a program dereference arbitrary memory
+ * (Oskel is meant to be memory-safe) and would hide the allocation from the
+ * cycle collector, which only understands `Value` edges. The handle owns the
+ * C-side storage; the host is the only code that ever sees the address.
+ */
 enum class PtrKind : std::uint8_t {
   Void,     // `ptr` (C `void *`): opaque, not dereferenceable
   CString,  // `cstring` (C `const char *`): NUL-terminated bytes, read-only
   Buffer,   // owned byte buffer: the storage `loadByte`/`storeByte` operate on
 };
 
-// The object behind a pointer value. It is reference counted but, like a string
-// or an error, it is *not* a `GcNode`: it owns only raw bytes, so it can never
-// be part of a reference cycle. The host owns the storage through this handle,
-// and releasing the last handle frees the bytes.
+/**
+ * The object behind a pointer value.
+ *
+ * It is reference counted but, like a string or an error, it is *not* a
+ * `GcNode`: it owns only raw bytes, so it can never be part of a reference
+ * cycle. The host owns the storage through this handle, and releasing the last
+ * handle frees the bytes.
+ */
 struct PtrObj : RefCounted {
   PtrObj(PtrKind k, std::vector<char> storage) : kind(k), bytes(std::move(storage)) {}
 
   PtrKind kind;
-  // `CString` and `Buffer` own their bytes; `Void` keeps them empty and carries
-  // no storage. A released handle drops its bytes, so using it afterwards is a
-  // detectable error rather than a use-after-free.
+  /**
+   * `CString` and `Buffer` own their bytes; `Void` keeps them empty and carries
+   * no storage. A released handle drops its bytes, so using it afterwards is a
+   * detectable error rather than a use-after-free.
+   */
   std::vector<char> bytes;
-  // Opaque integer token, only meaningful to the host. A `Void` handle is just
-  // this token (the result of a native such as `malloc`); an owned buffer keeps
-  // it at 0. It is never an address the program may dereference.
+  /**
+   * Opaque integer token, only meaningful to the host. A `Void` handle is just
+   * this token (the result of a native such as `malloc`); an owned buffer keeps
+   * it at 0. It is never an address the program may dereference.
+   */
   int64_t address = 0;
   bool released = false;
 };
 
 using PtrPtr = Ref<PtrObj>;
 
+/**
+ * The runtime type tag of a `Value`; `type()` and `typeName()` speak this
+ * vocabulary.
+ */
 enum class VType : std::uint8_t {
   Nil,
   Bool,
@@ -248,13 +306,18 @@ enum class VType : std::uint8_t {
   Ptr,
 };
 
-// A dynamically typed value optimized for VM registers.
-//
-// It is a compact tagged union (16 bytes on 64-bit platforms): numeric values
-// live inline, while strings and container values are reference counted.
-// Strings are immutable, so copying a Value only bumps a reference count
-// instead of duplicating the text. This keeps MOVE and register transfers
-// cheap, which is the common case in a register-based bytecode VM.
+/**
+ * A dynamically typed value optimized for VM registers.
+ *
+ * It is a compact tagged union (16 bytes on 64-bit platforms): numeric values
+ * live inline, while strings and container values are reference counted.
+ * Strings are immutable, so copying a `Value` only bumps a reference count
+ * instead of duplicating the text. This keeps `MOVE` and register transfers
+ * cheap, which is the common case in a register-based bytecode VM.
+ *
+ * @warning The layout is an ABI: the JIT and the AOT backend address a value as
+ * memory, so the size, the alignment and the field offsets are pinned below.
+ */
 struct Value {
   VType tag = VType::Nil;
 
@@ -280,11 +343,23 @@ struct Value {
   Value(int i) noexcept : tag(VType::Int) { new (&data.integer) int64_t(i); }
   Value(int64_t i) noexcept : tag(VType::Int) { new (&data.integer) int64_t(i); }
   Value(size_t i) noexcept : tag(VType::Int) { new (&data.integer) int64_t(i); }
-  // Both binary floating-point types share the same storage: a `float` (binary32)
-  // is stored widened to `double` and rounded back on read, so it always holds
-  // exactly the value a C++ `float` would. `double` is the default for a
-  // fractional literal with no suffix (Java-style).
+  /**
+   * Builds a `double` value. Both binary floating-point types share the same
+   * storage: a `float` (binary32) is stored widened to `double` and rounded
+   * back on read, so it always holds exactly the value a C++ `float` would.
+   * `double` is the default for a fractional literal with no suffix
+   * (Java-style).
+   *
+   * @param d the value to store
+   */
   Value(double d) noexcept : tag(VType::Double) { new (&data.number) double(d); }
+  /**
+   * Builds a `float` value from a binary32 number, widening it to the shared
+   * `double` storage.
+   *
+   * @param f the binary32 value; stored exactly
+   * @return the tagged value
+   */
   static Value fromFloat(float f) noexcept {
     Value v;
     v.tag = VType::Float;
@@ -351,13 +426,19 @@ struct Value {
   bool truthy() const;
   bool asBool() const { return data.boolean; }
   int64_t asInt() const { return data.integer; }
-  // A `float` is stored as a `double` holding a binary32 value; rounding back to
-  // `float` recovers exactly the original value, so `asFloat()` is lossless.
+  /**
+   * The stored `float`, rounded back to binary32. A `float` is stored as a
+   * `double` holding a binary32 value, so the round trip is lossless.
+   */
   double asFloat() const { return static_cast<double>(static_cast<float>(data.number)); }
   double asDouble() const { return data.number; }
   double number() const { return isInt() ? static_cast<double>(asInt()) : data.number; }
 
-  // Oskel strings are immutable. The shared object is never exposed as mutable.
+  /**
+   * The text of a string value.
+   *
+   * Oskel strings are immutable; the shared object is never exposed as mutable.
+   */
   const std::string& asStr() const { return data.string->value; }
 
   StringPtr strPtr() const { return data.string; }
@@ -368,8 +449,10 @@ struct Value {
   RangePtr rangePtr() const { return data.range; }
   PtrPtr ptrPtr() const { return data.pointer; }
 
-  // Mutable access to the stored function reference, used by `bindMethod` to
-  // stamp the receiver identity on freshly created bound methods.
+  /**
+   * Mutable access to the stored function reference, used by `bindMethod` to
+   * stamp the receiver identity on freshly created bound methods.
+   */
   FuncPtr& funcRef() { return data.function; }
 
   Array& arr() const;
@@ -379,18 +462,30 @@ struct Value {
   ErrorObj& err() const;
   PtrObj& ptr() const;
 
-  // Display form: strings are rendered raw.
+  /** The display form: strings are rendered raw. */
   std::string toString() const;
-  // Debug form: strings are quoted and escaped.
+  /** The debug form: strings are quoted and escaped. */
   std::string repr() const;
 
+  /**
+   * Structural equality, the semantics of the `==` operator.
+   *
+   * Two containers are equal when their elements are, so a self-referential
+   * array or map is compared coinductively (see `equalsImpl`) instead of
+   * recursing forever.
+   *
+   * @param other the value to compare against
+   * @return true when both values have the same type and the same contents
+   */
   bool equals(const Value& other) const;
 
  private:
-  // Coinductive structural equality: `visited` holds the pairs of containers
-  // already being compared. Two containers whose comparison is already on the
-  // stack are assumed equal, which terminates on cyclic (self-referential)
-  // arrays and maps and yields the expected result on them.
+  /**
+   * Coinductive structural equality: `visited` holds the pairs of containers
+   * already being compared. Two containers whose comparison is already on the
+   * stack are assumed equal, which terminates on cyclic (self-referential)
+   * arrays and maps and yields the expected result on them.
+   */
   bool equalsImpl(const Value& other,
                   std::vector<std::pair<const RefCounted*, const RefCounted*>>& visited) const;
 
@@ -532,16 +627,20 @@ constexpr std::size_t kValuePayloadOffset = offsetof(Value, data);
 static_assert(kValueSize == 16 && kValueTagOffset == 0 && kValuePayloadOffset == 8,
               "a value is a one-byte tag, padding, then the 8-byte payload");
 
-// Cell holding a local variable. Locals live in cells so a closure can capture
-// the variable itself (not just its value) and share its mutations. It will be
-// used in PHASE 6; in PHASE 5 it already fixes the model.
-//
-// A cell can be part of a cycle (a closure stored in a variable that it also
-// captures), so it is a GcNode. Every local variable gets a cell and almost none
-// are ever captured, so a cell only registers with the collector once a closure
-// captures it (see GcNode::track).
+/**
+ * A cell holding a local variable.
+ *
+ * Locals live in cells so a closure can capture the variable itself (not just
+ * its value) and share its mutations.
+ *
+ * A cell can be part of a cycle (a closure stored in a variable that it also
+ * captures), so it is a `GcNode`. Every local variable gets a cell and almost
+ * none are ever captured, so a cell only registers with the collector once a
+ * closure captures it (see `GcNode::track`).
+ */
 extern const GcNode::Ops cellGcOps;
 
+/** A local variable's storage, shared with every closure that captures it. */
 struct Cell : RefCounted, GcNode {
   Cell() : GcNode(cellGcOps, /*tracked=*/false) {}
 
@@ -550,12 +649,19 @@ struct Cell : RefCounted, GcNode {
 
 using CellPtr = Ref<Cell>;
 
-// Containers and functions can end up owning themselves, so they are tracked
-// by the cycle collector (gc.h). Their inspection tables live in value.cpp.
+/**
+ * Collector inspection table for `Array`.
+ *
+ * Containers and functions can end up owning themselves, so they are tracked
+ * by the cycle collector (`gc.h`). The tables live in `value.cpp`.
+ */
 extern const GcNode::Ops arrayGcOps;
+/** Collector inspection table for `Map`. */
 extern const GcNode::Ops mapGcOps;
+/** Collector inspection table for `Function` (its captures and self). */
 extern const GcNode::Ops functionGcOps;
 
+/** A reference-counted, collector-tracked sequence of values. */
 struct Array : RefCounted, GcNode {
   std::vector<Value> items;
 
@@ -563,42 +669,110 @@ struct Array : RefCounted, GcNode {
   explicit Array(std::vector<Value> init) : GcNode(arrayGcOps), items(std::move(init)) {}
 };
 
-// Insertion-ordered string-keyed map.
+// Insertion-ordered map. A literal or index key is canonicalized to its string
+// form (`1` and `"1"` are the same `"1"` entry); a map method key keeps its type
+// and is canonicalized to a type-tagged string, so `set(1, ...)` and
+// `set("1", ...)` are different. `keys` keeps the original key values for
+// iteration, `keys()`/`entries()` and printing.
+std::string canonicalMapKeyLiteral(const Value& key);
+std::string canonicalMapKeyTyped(const Value& key);
+
+/**
+ * An insertion-ordered map.
+ *
+ * A plain map is a record; a class instance is a map carrying a class name and
+ * a separate method table, so methods never appear in `entries` and
+ * iteration, `len` and printing see fields only.
+ */
 struct Map : RefCounted, GcNode {
-  // A map with more entries than this keeps a name -> position index; a
-  // smaller one scans `entries`, which is what a record, a config table and a
-  // class instance need and what a per-key hash node costs more to maintain
-  // than the scan costs to run. `index` is empty while the map is small.
+  /**
+   * A map with more entries than this keeps a name -> position index; a
+   * smaller one scans `entries`, which is what a record, a config table and a
+   * class instance need and what a per-key hash node costs more to maintain
+   * than the scan costs to run. `index` is empty while the map is small.
+   */
   static constexpr std::size_t kIndexThreshold = 8;
 
+  // `entries[i].first` is the canonical key; `keys[i]` is the value the
+  // program wrote. The two vectors always have the same length.
   std::vector<std::pair<std::string, Value>> entries;
+  std::vector<Value> keys;
   std::unordered_map<std::string, size_t> index;
-  // Class identity (PHASE 12). A plain map leaves both empty; a class
-  // instance carries the class name and a separate method table, so methods
-  // never appear in `entries` (iteration, `len` and printing see fields only).
+  /** The class name of a class instance; empty for a plain map. */
   std::string className;
+  /** The instance's method table; empty for a plain map. */
   MapPtr methods;
-  // True when `methods` is the class-wide table the VM builds once and shares
-  // between every instance (PHASE 6.8). A method read from such a table is
-  // bound to the receiver before it escapes, and a reassignment copies the
-  // table so the other instances keep the original method.
+  /**
+   * True when `methods` is the class-wide table the VM builds once and shares
+   * between every instance. A method read from such a table is bound to the
+   * receiver before it escapes, and a reassignment copies the table so the
+   * other instances keep the original method.
+   */
   bool sharedMethods = false;
 
   Map() : GcNode(mapGcOps) {}
 
-  bool has(const std::string& key) const;
-  const Value* get(const std::string& key) const;
-  Value* get(const std::string& key);
-  // Position of `key` in `entries`, or `npos`.
+  /**
+   * True when `key` is one of the entries.
+   *
+   * @param key the key value; a literal/index key compares by its string form
+   */
+  bool has(const Value& key) const;
+  /** True when the type-tagged method key `key` is one of the entries. */
+  bool hasTyped(const Value& key) const;
+  /**
+   * The value stored under `key`.
+   *
+   * @param key the key value; a literal/index key compares by its string form
+   * @return a pointer into the map, or nullptr when the key is absent
+   */
+  const Value* get(const Value& key) const;
+  /** The value stored under the type-tagged method key `key`. */
+  const Value* getTyped(const Value& key) const;
+  /** The value stored under `key`, or nullptr when the key is absent. */
+  Value* get(const Value& key);
+  // Lookup by an already-canonical key, for internal copies and equality.
+  const Value* getCanonical(const std::string& key) const;
+  /** Position of `key` in `entries`, or `npos`. */
   static constexpr std::size_t npos = static_cast<std::size_t>(-1);
-  std::size_t find(const std::string& key) const;
-  void set(const std::string& key, Value value);
-  bool erase(const std::string& key);
+  std::size_t find(const Value& key) const;
+  /** Position of the type-tagged method key `key`, or `npos`. */
+  std::size_t findTyped(const Value& key) const;
+  std::size_t findCanonical(const std::string& key) const;
+  /**
+   * Stores `value` under `key`, appending the entry when the key is new.
+   *
+   * @param key the key value; a literal/index key is stored as its string form
+   * @param value the value to store; takes ownership of the reference
+   */
+  void set(const Value& key, Value value);
+  /** Stores `value` under the type-tagged method key `key`. */
+  void setTyped(const Value& key, Value value);
+  // Copy one entry from another map without re-canonicalizing its key.
+  void setCanonical(const std::string& key, Value value, const Value& original);
+  /**
+   * Removes the entry for `key`.
+   *
+   * @param key the key value; a literal/index key compares by its string form
+   * @return true when an entry was removed
+   */
+  bool erase(const Value& key);
+  /** Removes the entry for the type-tagged method key `key`. */
+  bool eraseTyped(const Value& key);
+  bool eraseCanonical(const std::string& key);
   void clear();
+  /** Rebuilds the name -> position index from `entries`. */
   void rebuildIndex();
   size_t size() const { return entries.size(); }
 };
 
+/**
+ * A callable value: an AST function, a bytecode function, a native binding or a
+ * closure over captured cells.
+ *
+ * A `Function` can capture itself (a closure stored in a variable it captures),
+ * so it is a `GcNode`.
+ */
 struct Function : RefCounted, GcNode {
   Function() : GcNode(functionGcOps) {}
 
@@ -606,28 +780,37 @@ struct Function : RefCounted, GcNode {
   std::vector<std::string> params;
   std::shared_ptr<Stmt> body;
   NativeFn native;
-  // Bytecode function (PHASE 6). A VM function has a proto and no native; an
-  // AST function has neither. `upvalues` keeps the captured cells alive and
-  // is empty until PHASE 6b.
+  /**
+   * The bytecode function. A VM function has a proto and no native; an AST
+   * function has neither. `upvalues` keeps the captured cells alive.
+   */
   std::shared_ptr<const Bytecode> proto;
   std::vector<CellPtr> upvalues;
   std::vector<std::shared_ptr<void>> capturedGcNodes;
-  // A method bound to the receiver it was read from: `upvalues[0]` is the
-  // class's `self` cell, and the frame substitutes a cell holding
-  // `selfReceiver` for it, so the shared body is never mutated.
+  /**
+   * Set on a method bound to the receiver it was read from: `upvalues[0]` is
+   * the class's `self` cell, and the frame substitutes a cell holding
+   * `selfReceiver` for it, so the shared body is never mutated.
+   */
   bool hasSelf = false;
   Value selfReceiver;
-  // True for a body stored in a shared class method table: it reads `self`
-  // from upvalue 0 and nothing else, so a read binds the receiver into it. A
-  // closure the program assigned to the field is not one, so it is never
-  // rebound (its upvalues are its own captures).
+  /**
+   * True for a body stored in a shared class method table: it reads `self` from
+   * upvalue 0 and nothing else, so a read binds the receiver into it. A closure
+   * the program assigned to the field is not one, so it is never rebound (its
+   * upvalues are its own captures).
+   */
   bool isMethodBody = false;
   bool isNative() const { return static_cast<bool>(native); }
   bool isVm() const { return static_cast<bool>(proto); }
 };
 
-// Start/end are integers. `0..5` is exclusive, `0..=5` is inclusive.
-// Descending ranges (5..0) are iterated downwards.
+/**
+ * An integer range.
+ *
+ * `0..5` is exclusive, `0..=5` is inclusive, and a descending range (`5..0`) is
+ * iterated downwards.
+ */
 struct Range : RefCounted {
   int64_t start = 0;
   int64_t end = 0;
@@ -642,10 +825,17 @@ inline Range& Value::range() const { return *data.range; }
 inline ErrorObj& Value::err() const { return *data.error; }
 inline PtrObj& Value::ptr() const { return *data.pointer; }
 
-// Reports the tracked object that `value` owns, if any, to a collector visitor.
-// Strings, errors and ranges cannot hold references, so they are not tracked.
-// Cells will be added with the PHASE 6 closures, the first place they can be
-// part of a cycle.
+/**
+ * Reports the tracked object that `value` owns, if any, to a collector visitor.
+ *
+ * Strings, errors and ranges cannot hold references, so they are not tracked.
+ * Cells are tracked by the collector, but a value never holds one directly; a
+ * closure reaches its captures through `Function`.
+ *
+ * @param value the value whose edges to visit
+ * @param visitor called once per owned `GcNode`
+ * @param context opaque pointer handed back to `visitor`
+ */
 inline void gcVisit(const Value& value, GcNode::Visitor visitor, void* context) {
   if (value.isArray()) {
     visitor(value.arr(), context);
@@ -656,17 +846,61 @@ inline void gcVisit(const Value& value, GcNode::Visitor visitor, void* context) 
   }
 }
 
+/**
+ * Builds an array value.
+ *
+ * @param items the initial elements; each reference moves into the array
+ * @return the new array handle
+ */
 ArrayPtr makeArray(std::vector<Value> items = {});
+/** Builds an empty map value. */
 MapPtr makeMap();
+/**
+ * Builds a range value.
+ *
+ * @param start the first integer
+ * @param end the last integer (exclusive unless `inclusive`)
+ * @param inclusive whether `end` is part of the range
+ */
 RangePtr makeRange(int64_t start, int64_t end, bool inclusive);
-// Builds a pointer handle. `Void` carries no bytes (only the opaque `address`
-// token); `CString`/`Buffer` own the storage they are given. The host is the
-// only code that ever sees an address.
+/**
+ * Builds a pointer handle.
+ *
+ * `Void` carries no bytes (only the opaque `address` token); `CString`/`Buffer`
+ * own the storage they are given. The host is the only code that ever sees an
+ * address.
+ *
+ * @param kind the storage class of the handle
+ * @param bytes the owned bytes, for `CString` and `Buffer`
+ * @param address the opaque host token, for `Void`
+ */
 Value makePtr(PtrKind kind, std::vector<char> bytes = {}, int64_t address = 0);
-// Builds an error value from a message and an optional code (0 by default).
+/**
+ * Builds an error value.
+ *
+ * @param message the human-readable text
+ * @param code the integer code, 0 by default
+ */
 Value makeError(std::string message, int64_t code = 0);
+/**
+ * Builds a value for a native binding.
+ *
+ * @param name the name `repr` and error messages report
+ * @param fn the host function called by `CALL`
+ */
 Value makeNative(std::string name, NativeFn fn);
 
+/**
+ * Keeps `ref` alive through a `shared_ptr<void>` a `Function` can store.
+ *
+ * The aliasing handle keeps the strong reference alive while its stored pointer
+ * is the `GcNode` subobject, which is what `functionVisit` hands to the
+ * collector.
+ *
+ * @tparam T a collector-tracked type
+ * @param ref the handle to pin
+ * @return an aliasing pointer to the `GcNode` subobject
+ */
 template <typename T>
 std::shared_ptr<void> pinGcNode(const Ref<T>& ref) {
   static_assert(std::is_base_of<GcNode, T>::value,
@@ -678,12 +912,28 @@ std::shared_ptr<void> pinGcNode(const Ref<T>& ref) {
   return std::shared_ptr<void>(holder, static_cast<GcNode*>(ref.get()));
 }
 
+/**
+ * The source form of a string: quoted and escaped, as `repr` prints it.
+ *
+ * @param s the text to quote
+ */
 std::string quoteString(const std::string& s);
 
-// UTF-8 helpers. Oskel strings are byte strings, but these functions treat
-// them as sequences of code points so that accented text behaves sanely.
+// The UTF-8 helpers treat Oskel strings -- which are byte strings -- as
+// sequences of code points, so accented text behaves sanely.
+
+/** Number of code points in `s`. */
 size_t utf8Length(const std::string& s);
+/** Splits `s` into one string per code point. */
 std::vector<std::string> utf8Chars(const std::string& s);
+/** Joins code-point strings back into one string. */
 std::string utf8Join(const std::vector<std::string>& chars);
+/**
+ * The `count` code points starting at `start`.
+ *
+ * A negative `start` counts from the end, as `s[a:b]` does; a `count` past the
+ * end stops at it, and a negative `count` yields an empty string.
+ */
 std::string utf8Substr(const std::string& s, int64_t start, int64_t count);
+/** Appends `codePoint` to `out` as UTF-8. */
 void appendUtf8(std::string& out, uint32_t codePoint);

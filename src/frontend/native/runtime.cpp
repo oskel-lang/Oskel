@@ -88,6 +88,9 @@ constexpr std::int64_t kArrayItemSize = static_cast<std::int64_t>(kAotValueSize)
 constexpr std::int64_t kMapEntrySize = static_cast<std::int64_t>(kAotMapEntrySize);
 constexpr std::int64_t kMapEntryKeyOffset = static_cast<std::int64_t>(kAotMapEntryKeyOffset);
 constexpr std::int64_t kMapEntryValueOffset = static_cast<std::int64_t>(kAotMapEntryValueOffset);
+constexpr std::int64_t kMapEntryKeyTagOffset = static_cast<std::int64_t>(kAotMapEntryKeyTagOffset);
+constexpr std::int64_t kMapEntryKeyPayloadOffset =
+    static_cast<std::int64_t>(kAotMapEntryKeyPayloadOffset);
 
 // Field offsets of a range header (see `native/value.h`).
 constexpr std::int64_t kRangeStartOffset = static_cast<std::int64_t>(kAotRangeStartOffset);
@@ -245,6 +248,18 @@ struct CollectionEnv {
   CodeGen::Label call;         // AotValue oskel_call(AotValue, long, AotValue*)
   CodeGen::Label concat;       // AotValue oskel_concat(AotValue a, AotValue b)
   CodeGen::Label strBuiltin;   // AotValue oskel_builtin_str(AotValue* args, long argc, AotClosure* self)
+  // `oskel_map_key(AotValue) -> AotString*`: the canonical lookup key of a
+  // map key. String keys are returned as written (escaped when they start with
+  // the tag byte); every other key gets a type tag before its `str` form.
+  CodeGen::Label mapKey;
+  CodeGen::Label mapKeyLiteral;       // literal/index key: always the `str` form
+  CodeGen::Label mapKeyStrPrefix;     // "\x01s"
+  CodeGen::Label mapKeyNilPrefix;     // "\x01n"
+  CodeGen::Label mapKeyBoolPrefix;    // "\x01b"
+  CodeGen::Label mapKeyIntPrefix;     // "\x01i"
+  CodeGen::Label mapKeyFloatPrefix;   // "\x01f"
+  CodeGen::Label mapKeyDoublePrefix;  // "\x01d"
+  CodeGen::Label mapKeyOtherPrefix;   // "\x01o"
   CodeGen::Label truthy;       // long oskel_truthy(AotValue)
   CodeGen::Label rawPrint;     // void oskel_print_value_raw(AotValue)
   CodeGen::Label printRepr;    // void oskel_print_repr(AotValue, long depth)
@@ -8565,15 +8580,15 @@ void emitMapListMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   emitFailCall(cg, env.fail, *env.msgOom);
 }
 
-// Item `i` of `keys()`: the entry's key string. Reached through the `Str` tag.
+// Item `i` of `keys()`: the original key, with its own type.
 void emitMapFillKeys(CodeGen& cg, const CollectionEnv& env) {
   (void)env;
   cg.movFromMem(R9, Rbp, -64);                  // index
   cg.imulImm32(R9, R9, static_cast<std::int32_t>(kMapEntrySize));
   cg.movFromMem(R10, Rbx, kTableBlockOffset);
   cg.addReg(R9, R10);
-  cg.movFromMem(Rdx, R9, kMapEntryKeyOffset);
-  cg.movImm(Rax, kTagStr);
+  cg.movFromMem(Rax, R9, kMapEntryKeyTagOffset);
+  cg.movFromMem(Rdx, R9, kMapEntryKeyPayloadOffset);
 }
 
 // Item `i` of `values()`: the entry's value, tag and payload copied verbatim.
@@ -8596,8 +8611,10 @@ void emitMapFillEntries(CodeGen& cg, const CollectionEnv& env) {
   cg.imulImm32(R9, R9, static_cast<std::int32_t>(kMapEntrySize));
   cg.movFromMem(R10, Rbx, kTableBlockOffset);
   cg.addReg(R9, R10);                           // entry
-  cg.movFromMem(Rax, R9, kMapEntryKeyOffset);
-  cg.movToMem(Rbp, -72, Rax);                   // key
+  cg.movFromMem(Rax, R9, kMapEntryKeyTagOffset);
+  cg.movToMem(Rbp, -72, Rax);  // key tag
+  cg.movFromMem(Rax, R9, kMapEntryKeyPayloadOffset);
+  cg.movToMem(Rbp, -120, Rax);  // key payload
   cg.movFromMem(Rax, R9, kMapEntryValueOffset);
   cg.movToMem(Rbp, -80, Rax);                   // value tag
   cg.movFromMem(Rax, R9, kMapEntryValueOffset + 8);
@@ -8605,8 +8622,9 @@ void emitMapFillEntries(CodeGen& cg, const CollectionEnv& env) {
   cg.movImmToMem(Rbp, -96, 2);                  // count for emitArrayAlloc
   emitArrayAlloc(cg, env, -96, -104, -112, oom);
   cg.movFromMem(R10, Rbp, -112);                // dst block
-  cg.movFromMem(Rax, Rbp, -72);                 // key payload
-  cg.movImmToMem(R10, 0, kTagStr);
+  cg.movFromMem(Rax, Rbp, -72);                 // key tag
+  cg.movToMem(R10, 0, Rax);
+  cg.movFromMem(Rax, Rbp, -120);  // key payload
   cg.movToMem(R10, 8, Rax);
   cg.movFromMem(Rax, Rbp, -80);
   cg.movToMem(R10, 16, Rax);
@@ -8653,13 +8671,14 @@ void emitMapKeyQueryMethod(CodeGen& cg, CodeGen::Label label, const CollectionEn
   cg.cmpImm32(Rsi, 1);
   cg.jcc(Jcc::Ne, badArgc);
   emitLoadMapReceiver(cg, Rbx, Rdx);
+  cg.movFromMem(Rdi, Rbp, -24);
   cg.movFromMem(Rax, Rdi, 0);           // key tag
-  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagStr));
-  cg.jcc(Jcc::Ne, badType);
-  cg.movFromMem(Rax, Rdi, 8);           // key payload
+  cg.movFromMem(Rsi, Rdi, 8);           // key payload
+  cg.movReg(Rdi, Rax);
+  cg.callLabel(env.mapKey);
   cg.movToMem(Rbp, -32, Rax);
-  cg.movReg(Rdi, Rbx);
   cg.movReg(Rsi, Rax);
+  cg.movReg(Rdi, Rbx);
   cg.callLabel(env.mapFind);
   cg.movToMem(Rbp, -40, Rax);           // index (-1 for a miss)
   emitBody(cg, env);
@@ -8714,10 +8733,11 @@ void emitMapGetMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& en
   emitLoadMapReceiver(cg, Rbx, Rdx);
   cg.movFromMem(Rdi, Rbp, -24);
   cg.movFromMem(Rax, Rdi, 0);           // key tag
-  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagStr));
-  cg.jcc(Jcc::Ne, badType);
-  cg.movFromMem(Rax, Rdi, 8);           // key payload
+  cg.movFromMem(Rsi, Rdi, 8);           // key payload
+  cg.movReg(Rdi, Rax);
+  cg.callLabel(env.mapKey);
   cg.movToMem(Rbp, -32, Rax);
+  cg.movFromMem(Rdi, Rbp, -24);
   cg.movFromMem(R8, Rbp, -64);
   cg.cmpImm32(R8, 2);
   cg.jcc(Jcc::Ne, noDefault);
@@ -8830,17 +8850,21 @@ void emitMapSetMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& en
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.subRegImm32(Rsp, 32);
+  cg.subRegImm32(Rsp, 64);
   cg.movToMem(Rbp, -24, Rdi);           // args
   cg.cmpImm32(Rsi, 2);
   cg.jcc(Jcc::Ne, badArgc);
   emitLoadMapReceiver(cg, Rbx, Rdx);
   cg.movFromMem(Rdi, Rbp, -24);
   cg.movFromMem(Rax, Rdi, 0);           // key tag
-  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagStr));
-  cg.jcc(Jcc::Ne, badType);
+  cg.movToMem(Rbp, -56, Rax);
   cg.movFromMem(Rax, Rdi, 8);           // key payload
+  cg.movToMem(Rbp, -64, Rax);
+  cg.movFromMem(Rsi, Rdi, 8);  // key payload
+  cg.movFromMem(Rdi, Rdi, 0);  // key tag
+  cg.callLabel(env.mapKey);
   cg.movToMem(Rbp, -32, Rax);
+  cg.movFromMem(Rdi, Rbp, -24);
   cg.movFromMem(Rax, Rdi, -16);         // value tag
   cg.movToMem(Rbp, -40, Rax);
   cg.movFromMem(Rax, Rdi, -8);          // value payload
@@ -8866,8 +8890,12 @@ void emitMapSetMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& en
   cg.movFromMem(R8, Rbx, kTableLengthOffset);
   cg.imulImm32(R8, R8, static_cast<std::int32_t>(kMapEntrySize));
   cg.addReg(R8, Rax);
-  cg.movFromMem(R9, Rbp, -32);          // key
+  cg.movFromMem(R9, Rbp, -32);  // canonical key
   cg.movToMem(R8, kMapEntryKeyOffset, R9);
+  cg.movFromMem(R9, Rbp, -56);  // original key tag
+  cg.movToMem(R8, kMapEntryKeyTagOffset, R9);
+  cg.movFromMem(R9, Rbp, -64);  // original key payload
+  cg.movToMem(R8, kMapEntryKeyPayloadOffset, R9);
   cg.addImm32(R8, static_cast<std::int32_t>(kMapEntryValueOffset));
   cg.movFromMem(R9, Rbx, kTableLengthOffset);
   cg.addImm32(R9, 1);
@@ -8892,7 +8920,7 @@ void emitMapSetMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& en
   cg.bind(done);
   cg.movImm(Rax, kTagMap);
   cg.movReg(Rdx, Rbx);
-  cg.addImm32(Rsp, 32);
+  cg.addImm32(Rsp, 64);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -8960,7 +8988,7 @@ void emitMapMergeMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& 
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.subRegImm32(Rsp, 64);
+  cg.subRegImm32(Rsp, 96);
   cg.movToMem(Rbp, -24, Rdi);           // args
   cg.cmpImm32(Rsi, 1);
   cg.jcc(Jcc::Ne, badArgc);
@@ -8982,7 +9010,11 @@ void emitMapMergeMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& 
   cg.movFromMem(R10, R12, kTableBlockOffset);
   cg.addReg(R8, R10);                   // &other.entries[i]
   cg.movFromMem(Rax, R8, kMapEntryKeyOffset);
-  cg.movToMem(Rbp, -40, Rax);           // key
+  cg.movToMem(Rbp, -40, Rax);  // canonical key
+  cg.movFromMem(Rax, R8, kMapEntryKeyTagOffset);
+  cg.movToMem(Rbp, -80, Rax);  // original key tag
+  cg.movFromMem(Rax, R8, kMapEntryKeyPayloadOffset);
+  cg.movToMem(Rbp, -88, Rax);  // original key payload
   cg.movFromMem(Rax, R8, kMapEntryValueOffset);
   cg.movToMem(Rbp, -48, Rax);           // value tag
   cg.movFromMem(Rax, R8, kMapEntryValueOffset + 8);
@@ -9010,6 +9042,10 @@ void emitMapMergeMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& 
   cg.addReg(R8, Rax);
   cg.movFromMem(R9, Rbp, -40);
   cg.movToMem(R8, kMapEntryKeyOffset, R9);
+  cg.movFromMem(R9, Rbp, -80);
+  cg.movToMem(R8, kMapEntryKeyTagOffset, R9);
+  cg.movFromMem(R9, Rbp, -88);
+  cg.movToMem(R8, kMapEntryKeyPayloadOffset, R9);
   cg.addImm32(R8, static_cast<std::int32_t>(kMapEntryValueOffset));
   cg.movFromMem(R9, Rbx, kTableLengthOffset);
   cg.addImm32(R9, 1);
@@ -9039,7 +9075,7 @@ void emitMapMergeMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& 
   cg.bind(done);
   cg.movImm(Rax, kTagMap);
   cg.movReg(Rdx, Rbx);
-  cg.addImm32(Rsp, 64);
+  cg.addImm32(Rsp, 96);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -9112,6 +9148,10 @@ void emitMapCopy(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.movToMem(Rdx, 8, Rcx);
   cg.movFromMem(Rcx, Rax, 16);
   cg.movToMem(Rdx, 16, Rcx);
+  cg.movFromMem(Rcx, Rax, kMapEntryKeyTagOffset);
+  cg.movToMem(Rdx, kMapEntryKeyTagOffset, Rcx);
+  cg.movFromMem(Rcx, Rax, kMapEntryKeyPayloadOffset);
+  cg.movToMem(Rdx, kMapEntryKeyPayloadOffset, Rcx);
   cg.movFromMem(R8, Rbp, -48);
   cg.addImm32(R8, 1);
   cg.movToMem(Rbp, -48, R8);
@@ -10442,9 +10482,159 @@ void emitPackRest(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   emitFailCall(cg, env.fail, *env.msgOom);
 }
 
+// `AotString* oskel_map_key(AotValue key)`: the canonical lookup key. A string
+// key is returned as written unless it starts with the tag byte, in which case
+// it is escaped with `\x01s`. Every other key is rendered through `str` and
+// prefixed by its type tag, so `1` and `"1"` are distinct. The original key is
+// stored beside the canonical one in the map entry for iteration and printing.
+void emitMapKeyHelper(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
+  CodeGen::Label asStr = cg.newLabel();
+  CodeGen::Label noEscape = cg.newLabel();
+  CodeGen::Label nilPrefix = cg.newLabel();
+  CodeGen::Label boolPrefix = cg.newLabel();
+  CodeGen::Label intPrefix = cg.newLabel();
+  CodeGen::Label floatPrefix = cg.newLabel();
+  CodeGen::Label doublePrefix = cg.newLabel();
+  CodeGen::Label otherPrefix = cg.newLabel();
+  CodeGen::Label prefixReady = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 64);
+  cg.movReg(Rbx, Rdi);  // key tag
+  cg.movReg(R12, Rsi);  // key payload
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagStr));
+  cg.jcc(Jcc::Eq, asStr);
+
+  // Render the non-string key through `str`, then prepend its type tag.
+  cg.movToMem(Rbp, -48, Rbx);
+  cg.movToMem(Rbp, -40, R12);
+  cg.leaMem(Rdi, Rbp, -48);
+  cg.movImm(Rsi, 1);
+  cg.xorReg(Rdx, Rdx);
+  cg.callLabel(env.strBuiltin);
+  cg.movReg(R12, Rdx);  // rendered string
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagNil));
+  cg.jcc(Jcc::Eq, nilPrefix);
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagBool));
+  cg.jcc(Jcc::Eq, boolPrefix);
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Eq, intPrefix);
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagFloat));
+  cg.jcc(Jcc::Eq, floatPrefix);
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagDouble));
+  cg.jcc(Jcc::Eq, doublePrefix);
+  cg.jmp(otherPrefix);
+
+  cg.bind(nilPrefix);
+  cg.leaRipLabel(R8, env.mapKeyNilPrefix);
+  cg.jmp(prefixReady);
+  cg.bind(boolPrefix);
+  cg.leaRipLabel(R8, env.mapKeyBoolPrefix);
+  cg.jmp(prefixReady);
+  cg.bind(intPrefix);
+  cg.leaRipLabel(R8, env.mapKeyIntPrefix);
+  cg.jmp(prefixReady);
+  cg.bind(floatPrefix);
+  cg.leaRipLabel(R8, env.mapKeyFloatPrefix);
+  cg.jmp(prefixReady);
+  cg.bind(doublePrefix);
+  cg.leaRipLabel(R8, env.mapKeyDoublePrefix);
+  cg.jmp(prefixReady);
+  cg.bind(otherPrefix);
+  cg.leaRipLabel(R8, env.mapKeyOtherPrefix);
+
+  cg.bind(prefixReady);
+  cg.movImm(Rdi, static_cast<std::int64_t>(kTagStr));
+  cg.movReg(Rsi, R8);
+  cg.movImm(Rdx, static_cast<std::int64_t>(kTagStr));
+  cg.movReg(Rcx, R12);
+  cg.callLabel(env.concat);  // rax:rdx = Str
+  cg.movReg(Rax, Rdx);
+  cg.jmp(done);
+
+  cg.bind(asStr);
+  cg.movFromMem(R8, R12, 0);  // string length
+  cg.testReg(R8);
+  cg.jcc(Jcc::Eq, noEscape);
+  cg.movzxFromMem(R9, R12, kStringDataOffset);
+  cg.cmpImm32(R9, 1);
+  cg.jcc(Jcc::Ne, noEscape);
+  cg.movImm(Rdi, static_cast<std::int64_t>(kTagStr));
+  cg.leaRipLabel(Rsi, env.mapKeyStrPrefix);
+  cg.movImm(Rdx, static_cast<std::int64_t>(kTagStr));
+  cg.movReg(Rcx, R12);
+  cg.callLabel(env.concat);
+  cg.movReg(Rax, Rdx);
+  cg.jmp(done);
+
+  cg.bind(noEscape);
+  cg.movReg(Rax, R12);
+  cg.bind(done);
+  cg.addImm32(Rsp, 64);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+}
+
+// `AotString* oskel_map_key_literal(AotValue key)`: the literal/index form.
+// A string key is returned as written unless it starts with the tag byte, in
+// which case it is escaped with `\x01s`; every other key is rendered through
+// `str` with no type prefix, so `{1: ...}` and `{"1": ...}` are the same entry.
+void emitMapKeyLiteralHelper(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
+  CodeGen::Label asStr = cg.newLabel();
+  CodeGen::Label noEscape = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 48);
+  cg.movReg(Rbx, Rdi);  // key tag
+  cg.movReg(R12, Rsi);  // key payload
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagStr));
+  cg.jcc(Jcc::Eq, asStr);
+
+  cg.movToMem(Rbp, -48, Rbx);
+  cg.movToMem(Rbp, -40, R12);
+  cg.leaMem(Rdi, Rbp, -48);
+  cg.movImm(Rsi, 1);
+  cg.xorReg(Rdx, Rdx);
+  cg.callLabel(env.strBuiltin);
+  cg.movReg(Rax, Rdx);  // rendered string
+  cg.jmp(done);
+
+  cg.bind(asStr);
+  cg.movFromMem(R8, R12, 0);  // string length
+  cg.testReg(R8);
+  cg.jcc(Jcc::Eq, noEscape);
+  cg.movzxFromMem(R9, R12, kStringDataOffset);
+  cg.cmpImm32(R9, 1);
+  cg.jcc(Jcc::Ne, noEscape);
+  cg.movImm(Rdi, static_cast<std::int64_t>(kTagStr));
+  cg.leaRipLabel(Rsi, env.mapKeyStrPrefix);
+  cg.movImm(Rdx, static_cast<std::int64_t>(kTagStr));
+  cg.movReg(Rcx, R12);
+  cg.callLabel(env.concat);
+  cg.movReg(Rax, Rdx);
+  cg.jmp(done);
+
+  cg.bind(noEscape);
+  cg.movReg(Rax, R12);
+  cg.bind(done);
+  cg.addImm32(Rsp, 48);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+}
+
 // `AotValue oskel_table_get(AotValue obj, AotValue index)`: `obj[index]` for an
 // array (int index, negative from the end), a string (int code-point index) or
-// a map (string key, missing key yields nil), mirroring `ops::indexGet`.
+// a map (any key, missing key yields nil), mirroring `ops::indexGet`.
 void emitTableGet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   CodeGen::Label arr = cg.newLabel();
   CodeGen::Label str = cg.newLabel();
@@ -10541,13 +10731,14 @@ void emitTableGet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
 
   // --- map[index] ---
   cg.bind(map);
-  cg.cmpImm32(Rdx, static_cast<std::int32_t>(kTagStr));
-  cg.jcc(Jcc::Ne, failMapType);
   cg.movFromMem(R8, R12, kTableClassNameOffset);
   cg.testReg(R8);
   cg.jcc(Jcc::Ne, failClassIndex);
-  cg.movReg(Rdi, R12);
+  cg.movFromMem(Rdi, Rbp, -24);
   cg.movFromMem(Rsi, Rbp, -32);
+  cg.callLabel(env.mapKeyLiteral);
+  cg.movReg(Rsi, Rax);
+  cg.movReg(Rdi, R12);
   cg.callLabel(env.mapFind);
   cg.testReg(Rax);
   cg.jcc(Jcc::Lt, mapMiss);
@@ -10625,7 +10816,7 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.subRegImm32(Rsp, 32);
+  cg.subRegImm32(Rsp, 48);
   cg.movReg(Rbx, Rdi);              // obj tag
   cg.movReg(R12, Rsi);              // obj payload
   cg.movToMem(Rbp, -24, Rdx);       // index tag
@@ -10687,13 +10878,15 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.jmp(done);
 
   cg.bind(map);
-  cg.cmpImm32(Rdx, static_cast<std::int32_t>(kTagStr));
-  cg.jcc(Jcc::Ne, failMapType);
   cg.movFromMem(R8, R12, kTableClassNameOffset);
   cg.testReg(R8);
   cg.jcc(Jcc::Ne, failClassIndex);
-  cg.movReg(Rdi, R12);
+  cg.movFromMem(Rdi, Rbp, -24);
   cg.movFromMem(Rsi, Rbp, -32);
+  cg.callLabel(env.mapKeyLiteral);
+  cg.movToMem(Rbp, -56, Rax);
+  cg.movReg(Rsi, Rax);
+  cg.movReg(Rdi, R12);
   cg.callLabel(env.mapFind);
   cg.testReg(Rax);
   cg.jcc(Jcc::Lt, mapAppend);
@@ -10713,8 +10906,12 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.movFromMem(R8, R12, kTableLengthOffset);
   cg.imulImm32(R8, R8, static_cast<std::int32_t>(kMapEntrySize));
   cg.addReg(R8, Rax);
-  cg.movFromMem(R9, Rbp, -32);
+  cg.movFromMem(R9, Rbp, -56);
   cg.movToMem(R8, kMapEntryKeyOffset, R9);
+  cg.movImm(R9, static_cast<std::int64_t>(kTagStr));
+  cg.movToMem(R8, kMapEntryKeyTagOffset, R9);
+  cg.movFromMem(R9, Rbp, -56);
+  cg.movToMem(R8, kMapEntryKeyPayloadOffset, R9);
   cg.addImm32(R8, static_cast<std::int32_t>(kMapEntryValueOffset));
   cg.movFromMem(R9, R12, kTableLengthOffset);
   cg.addImm32(R9, 1);
@@ -10738,7 +10935,7 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.jmp(done);
 
   cg.bind(done);
-  cg.addImm32(Rsp, 32);
+  cg.addImm32(Rsp, 48);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -10866,6 +11063,9 @@ void emitMemberSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) 
   cg.addReg(R8, R9);
   cg.movFromMem(R9, Rbp, -24);
   cg.movToMem(R8, kMapEntryKeyOffset, R9);
+  cg.movImmToMem(R8, kMapEntryKeyTagOffset, kTagStr);
+  cg.movFromMem(R9, Rbp, -24);
+  cg.movToMem(R8, kMapEntryKeyPayloadOffset, R9);
   cg.addImm32(R8, static_cast<std::int32_t>(kMapEntryValueOffset));
   cg.movFromMem(R9, R12, kTableLengthOffset);
   cg.addImm32(R9, 1);
@@ -10981,10 +11181,11 @@ void emitContains(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.jmp(arrLoop);
 
   cg.bind(map);
-  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagStr));
-  cg.jcc(Jcc::Ne, failMapKey);
-  cg.movFromMem(Rdi, Rbp, -32);
+  cg.movReg(Rdi, Rbx);
   cg.movReg(Rsi, R12);
+  cg.callLabel(env.mapKeyLiteral);
+  cg.movReg(Rsi, Rax);
+  cg.movFromMem(Rdi, Rbp, -32);
   cg.callLabel(env.mapFind);
   cg.testReg(Rax);
   cg.jcc(Jcc::Ge, mapFound);
@@ -11241,8 +11442,8 @@ void emitIterNext(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.movFromMem(R11, R9, kMapEntryValueOffset + 8);
   cg.movToMem(R10, 8, R11);
   cg.bind(mapNoValue);
-  cg.movImm(Rax, kTagStr);
-  cg.movFromMem(Rdx, R9, kMapEntryKeyOffset);
+  cg.movFromMem(Rax, R9, kMapEntryKeyTagOffset);
+  cg.movFromMem(Rdx, R9, kMapEntryKeyPayloadOffset);
   cg.jmp(storeCursor);
 
   cg.bind(str);
@@ -17062,9 +17263,12 @@ void emitReprInto(CodeGen& cg, CodeGen::Label label, CodeGen::Label sbAppend,
   cg.imulImm32(R8, R8, static_cast<std::int32_t>(kMapEntrySize));
   cg.movFromMem(R9, R12, kTableBlockOffset);
   cg.addReg(R9, R8);
-  cg.movReg(Rdi, Rbx);
-  cg.movFromMem(Rsi, R9, kMapEntryKeyOffset);
-  cg.callLabel(sbAppendEscaped);
+  cg.movFromMem(Rdi, R9, kMapEntryKeyTagOffset);
+  cg.movFromMem(Rsi, R9, kMapEntryKeyPayloadOffset);
+  cg.movFromMem(Rdx, Rbp, -24);
+  cg.addImm32(Rdx, 1);
+  cg.movReg(Rcx, Rbx);
+  cg.callLabel(label);
   cg.movReg(Rdi, Rbx);
   cg.leaRipLabel(Rsi, textColon.label);
   cg.movImm(Rdx, static_cast<std::int64_t>(textColon.text.size()));
@@ -24012,6 +24216,22 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.strEq = handles.strEq;
   env.strHash = cg.newLabel();
   env.mapFind = cg.newLabel();
+  env.mapKey = cg.newLabel();
+  env.mapKeyLiteral = cg.newLabel();
+  DataBlob mapKeyStrPrefix = addAotString("\x01s");
+  DataBlob mapKeyNilPrefix = addAotString("\x01n");
+  DataBlob mapKeyBoolPrefix = addAotString("\x01b");
+  DataBlob mapKeyIntPrefix = addAotString("\x01i");
+  DataBlob mapKeyFloatPrefix = addAotString("\x01f");
+  DataBlob mapKeyDoublePrefix = addAotString("\x01d");
+  DataBlob mapKeyOtherPrefix = addAotString("\x01o");
+  env.mapKeyStrPrefix = mapKeyStrPrefix.label;
+  env.mapKeyNilPrefix = mapKeyNilPrefix.label;
+  env.mapKeyBoolPrefix = mapKeyBoolPrefix.label;
+  env.mapKeyIntPrefix = mapKeyIntPrefix.label;
+  env.mapKeyFloatPrefix = mapKeyFloatPrefix.label;
+  env.mapKeyDoublePrefix = mapKeyDoublePrefix.label;
+  env.mapKeyOtherPrefix = mapKeyOtherPrefix.label;
   env.mapCopy = cg.newLabel();
   env.mapIndexBuild = cg.newLabel();
   env.mapIndexFill = cg.newLabel();
@@ -24840,6 +25060,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitUtf8CharAt(cg, env.utf8CharAt);
   emitTableNew(cg, handles.tableNew, env);
   emitPackRest(cg, handles.packRest, env);
+  emitMapKeyHelper(cg, env.mapKey, env);
+  emitMapKeyLiteralHelper(cg, env.mapKeyLiteral, env);
   emitTableGet(cg, handles.tableGet, env);
   emitMemberGet(cg, handles.memberGet, handles.boundCall, env);
   emitTableSet(cg, handles.tableSet, env);

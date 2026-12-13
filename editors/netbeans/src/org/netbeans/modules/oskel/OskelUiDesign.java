@@ -1,0 +1,213 @@
+package org.netbeans.modules.oskel;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+/**
+ * The widget tree a designer edits, and the Oskel program that reproduces it.
+ *
+ * <p>The designer does not re-implement {@code std.ui}: it keeps a tree of
+ * kinds, writes the program that builds that tree, and paints the
+ * {@code --dump} the program prints. Adding a widget therefore costs one
+ * compile-and-run, and the canvas can never disagree with the code the export
+ * writes.
+ */
+public final class OskelUiDesign {
+
+    /** One widget: its kind, the label a leaf shows and its children. */
+    public static final class Widget {
+
+        private final String kind;
+        private String text;
+        private final List<Widget> children = new ArrayList<>();
+
+        Widget(String kind, String text) {
+            this.kind = kind;
+            this.text = text;
+        }
+
+        public String getKind() {
+            return kind;
+        }
+
+        public String getText() {
+            return text;
+        }
+
+        public void setText(String text) {
+            this.text = text;
+        }
+
+        public List<Widget> getChildren() {
+            return children;
+        }
+
+        @Override
+        public String toString() {
+            return children.isEmpty() ? kind : kind + " (" + children.size() + ")";
+        }
+    }
+
+    /** The palette, in the order it offers the widgets. */
+    private static final List<String> KINDS = Arrays.asList(
+            "Text", "Button", "Checkbox", "TextField", "Spacer", "Column", "Row");
+
+    /** The kinds that hold children; a leaf added to one is rejected. */
+    private static final List<String> CONTAINERS = Arrays.asList("Column", "Row");
+
+    private OskelUiDesign() {
+    }
+
+    public static List<String> kinds() {
+        return KINDS;
+    }
+
+    public static boolean acceptsChildren(String kind) {
+        return CONTAINERS.contains(kind);
+    }
+
+    /** A new design: a column with a label and a button, so the canvas has content. */
+    public static Widget root() {
+        Widget column = new Widget("Column", null);
+        column.getChildren().add(new Widget("Text", "Text"));
+        column.getChildren().add(new Widget("Button", "Button"));
+        return column;
+    }
+
+    /** Appends a widget of {@code kind} to {@code parent}. */
+    public static Widget add(Widget parent, String kind) {
+        if (!acceptsChildren(parent.getKind())) {
+            throw new IllegalArgumentException(parent.getKind() + " holds no children");
+        }
+        if (!KINDS.contains(kind)) {
+            throw new IllegalArgumentException("unknown widget '" + kind + "'");
+        }
+        Widget child = new Widget(kind, defaultText(kind));
+        parent.getChildren().add(child);
+        return child;
+    }
+
+    private static String defaultText(String kind) {
+        switch (kind) {
+            case "Text":
+                return "Text";
+            case "Button":
+                return "Button";
+            case "Checkbox":
+                return "Checkbox";
+            case "TextField":
+                return "Placeholder";
+            default:
+                return null;
+        }
+    }
+
+    /** The parent of {@code widget}, or {@code null} for the root and for a stranger. */
+    public static Widget parentOf(Widget root, Widget widget) {
+        for (Widget child : root.getChildren()) {
+            if (child == widget) {
+                return root;
+            }
+            Widget found = parentOf(child, widget);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    /** Removes {@code widget} from the design; the root itself cannot be removed. */
+    public static boolean remove(Widget root, Widget widget) {
+        Widget parent = parentOf(root, widget);
+        if (parent == null) {
+            return false;
+        }
+        parent.getChildren().remove(widget);
+        return true;
+    }
+
+    /** Moves {@code widget} one place towards the start (-1) or the end (+1). */
+    public static boolean move(Widget root, Widget widget, int delta) {
+        Widget parent = parentOf(root, widget);
+        if (parent == null) {
+            return false;
+        }
+        List<Widget> siblings = parent.getChildren();
+        int from = siblings.indexOf(widget);
+        int to = from + delta;
+        if (to < 0 || to >= siblings.size()) {
+            return false;
+        }
+        siblings.remove(from);
+        siblings.add(to, widget);
+        return true;
+    }
+
+    /**
+     * The program that builds {@code root} and prints the same {@code --dump} a
+     * hand-written example does, so the designer can paint what it generated.
+     */
+    public static String toOskel(Widget root, int width, int height) {
+        StringBuilder out = new StringBuilder();
+        out.append("// Generated by the Oskel UI designer. Edit it like any program.\n");
+        out.append("import std.json as json;\n");
+        out.append("import std.ui as ui;\n\n");
+        out.append("const WIDTH = ").append(width).append(";\n");
+        out.append("const HEIGHT = ").append(height).append(";\n\n");
+        out.append("let theme = ui.darkTheme();\n");
+        out.append("let root = ").append(expression(root, "")).append(";\n");
+        out.append("ui.layout(root, WIDTH, HEIGHT);\n\n");
+        out.append("let argv = args();\n");
+        out.append("if (len(argv) > 0 && argv[0] == \"--dump\") {\n");
+        out.append("  print(json.stringify({\n");
+        out.append("    \"width\": WIDTH,\n");
+        out.append("    \"height\": HEIGHT,\n");
+        out.append("    \"background\": theme.background,\n");
+        out.append("    \"commands\": ui.commands(root),\n");
+        out.append("    \"tree\": ui.describe(root),\n");
+        out.append("  }));\n");
+        out.append("}\n");
+        return out.toString();
+    }
+
+    private static String expression(Widget widget, String indent) {
+        switch (widget.getKind()) {
+            case "Column":
+                return container("ui.Column(theme.spacingMedium, [", widget, indent);
+            case "Row":
+                return container("ui.Row(theme.spacingSmall, [", widget, indent);
+            case "Text":
+                return "ui.Text(" + quote(widget.getText()) + ", theme.fontBody)";
+            case "Button":
+                return "ui.Button(" + quote(widget.getText()) + ", () => { })";
+            case "Checkbox":
+                return "ui.Checkbox(" + quote(widget.getText()) + ", false, (checked: bool) => { })";
+            case "TextField":
+                return "ui.TextField(\"\", " + quote(widget.getText())
+                        + ", (value: string) => { })";
+            case "Spacer":
+                return "ui.Spacer(8)";
+            default:
+                throw new IllegalStateException("no program for '" + widget.getKind() + "'");
+        }
+    }
+
+    private static String container(String head, Widget widget, String indent) {
+        List<Widget> children = widget.getChildren();
+        if (children.isEmpty()) {
+            return head + "])";
+        }
+        StringBuilder out = new StringBuilder(head).append('\n');
+        String inner = indent + "  ";
+        for (Widget child : children) {
+            out.append(inner).append(expression(child, inner)).append(",\n");
+        }
+        return out.append(indent).append("])").toString();
+    }
+
+    private static String quote(String text) {
+        String value = text == null ? "" : text;
+        return '"' + value.replace("\\", "\\\\").replace("\"", "\\\"") + '"';
+    }
+}

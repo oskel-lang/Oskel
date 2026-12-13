@@ -171,6 +171,86 @@ public final class OskelUiPreview {
         return commands;
     }
 
+    /**
+     * The deepest node whose frame contains the point, or {@code null} when the
+     * point is outside the tree.
+     *
+     * <p>The children are walked last to first because the display list paints
+     * them in that order: a later sibling covers an earlier one, so the point
+     * belongs to whichever of them was painted on top.
+     */
+    public static Node hitTest(Node root, int x, int y) {
+        if (root == null || !contains(root, x, y)) {
+            return null;
+        }
+        List<Node> children = root.getChildren();
+        for (int i = children.size() - 1; i >= 0; i--) {
+            Node hit = hitTest(children.get(i), x, y);
+            if (hit != null) {
+                return hit;
+            }
+        }
+        return root;
+    }
+
+    private static boolean contains(Node node, int x, int y) {
+        return x >= node.getX() && x < node.getX() + node.getW()
+                && y >= node.getY() && y < node.getY() + node.getH();
+    }
+
+    /**
+     * The commands that paint a node: the ones drawn over exactly its frame,
+     * plus -- for a leaf -- the text that starts inside it, because a button's
+     * label is inset in the box it fills.
+     */
+    public List<Command> paintOf(Node node) {
+        List<Command> out = new ArrayList<>();
+        boolean leaf = node.getChildren().isEmpty();
+        for (Command command : commands) {
+            boolean sameFrame = command.getX() == node.getX() && command.getY() == node.getY()
+                    && command.getW() == node.getW() && command.getH() == node.getH();
+            // A text command's box is the line's advance, not the widget's
+            // frame, and a label is inset in the box it sits on, so a leaf
+            // owns the text that starts inside it.
+            boolean innerText = leaf && "text".equals(command.getKind())
+                    && command.getText() != null
+                    && contains(node, command.getX(), command.getY());
+            if (sameFrame || innerText) {
+                out.add(command);
+            }
+        }
+        return out;
+    }
+
+    /** A plain-text property sheet for one node, as the inspector shows it. */
+    public String inspectorFor(Node node) {
+        StringBuilder out = new StringBuilder();
+        out.append(node.getKind()).append('\n');
+        out.append("frame  ").append(node.getX()).append(", ").append(node.getY())
+                .append("  ").append(node.getW()).append(" x ").append(node.getH()).append('\n');
+        if (!node.getChildren().isEmpty()) {
+            out.append("children  ").append(node.getChildren().size()).append('\n');
+        }
+        List<Command> paint = paintOf(node);
+        if (!paint.isEmpty()) {
+            out.append("\npaint\n");
+            for (Command command : paint) {
+                out.append("  ").append(command.getKind()).append(' ')
+                        .append(command.getX()).append(',').append(command.getY())
+                        .append(' ').append(command.getW()).append('x').append(command.getH());
+                if (command.getText() != null) {
+                    out.append("  \"").append(command.getText()).append('"');
+                }
+                if (command.getSize() > 0) {
+                    out.append("  ").append(command.getSize()).append("px");
+                }
+                out.append("  #").append(String.format("%06X", command.getColor() & 0xFFFFFF))
+                        .append('\n');
+            }
+        }
+        return out.toString();
+    }
+
     /** The widget tree, or {@code null} when the program printed no `tree`. */
     public Node getTree() {
         return tree;

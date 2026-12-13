@@ -1021,7 +1021,7 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
       MapPtr self = map;
       need(in, "keys", args, 0);
       std::vector<Value> items;
-      for (const auto& entry : self->entries) items.emplace_back(entry.first);
+      for (const Value& key : self->keys) items.push_back(key);
       return Value(makeArray(std::move(items)));
     });
     trackNativeCapture(out, map);
@@ -1043,8 +1043,8 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
       MapPtr self = map;
       need(in, "entries", args, 0);
       std::vector<Value> items;
-      for (const auto& entry : self->entries) {
-        items.push_back(Value(makeArray({Value(entry.first), entry.second})));
+      for (std::size_t i = 0; i < self->entries.size(); ++i) {
+        items.push_back(Value(makeArray({self->keys[i], self->entries[i].second})));
       }
       return Value(makeArray(std::move(items)));
     });
@@ -1055,8 +1055,7 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
     out = makeNative("map.has", [map](Runtime& in, Args args) -> Value {
       MapPtr self = map;
       need(in, "has", args, 1);
-      std::string key = wantString(in, "has", args[0], "key");
-      return Value(self->has(key));
+      return Value(self->hasTyped(args[0]));
     });
     trackNativeCapture(out, map);
     return true;
@@ -1065,8 +1064,7 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
     out = makeNative("map.get", [map](Runtime& in, Args args) -> Value {
       MapPtr self = map;
       needBetween(in, "get", args, 1, 2);
-      std::string key = wantString(in, "get", args[0], "key");
-      const Value* found = self->get(key);
+      const Value* found = self->getTyped(args[0]);
       if (found) return *found;
       return args.size() > 1 ? args[1] : Value();
     });
@@ -1077,8 +1075,7 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
     out = makeNative("map.set", [map](Runtime& in, Args args) -> Value {
       MapPtr self = map;
       need(in, "set", args, 2);
-      std::string key = wantString(in, "set", args[0], "key");
-      self->set(key, args[1]);
+      self->setTyped(args[0], args[1]);
       in.noteMapMutation();
       return Value(self);
     });
@@ -1089,8 +1086,7 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
     out = makeNative("map.delete", [map](Runtime& in, Args args) -> Value {
       MapPtr self = map;
       need(in, "delete", args, 1);
-      std::string key = wantString(in, "delete", args[0], "key");
-      bool removed = self->erase(key);
+      bool removed = self->eraseTyped(args[0]);
       in.noteMapMutation();
       return Value(removed);
     });
@@ -1114,7 +1110,9 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
       need(in, "merge", args, 1);
       if (!args[0].isMap()) in.fail(messages::kMergeExpectsAMap);
       MapPtr other = args[0].mapPtr();
-      for (const auto& entry : other->entries) self->set(entry.first, entry.second);
+      for (std::size_t i = 0; i < other->entries.size(); ++i) {
+        self->setCanonical(other->entries[i].first, other->entries[i].second, other->keys[i]);
+      }
       in.noteMapMutation();
       return Value(self);
     });
@@ -1126,7 +1124,9 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
       MapPtr self = map;
       need(in, "clone", args, 0);
       auto copy = makeMap();
-      for (const auto& entry : self->entries) copy->set(entry.first, entry.second);
+      for (std::size_t i = 0; i < self->entries.size(); ++i) {
+        copy->setCanonical(self->entries[i].first, self->entries[i].second, self->keys[i]);
+      }
       return Value(std::move(copy));
     });
     trackNativeCapture(out, map);

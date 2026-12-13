@@ -2836,6 +2836,22 @@ The tests need Node and are skipped where it is absent.
   marker so CI can count what is left. `compiler_test.testStrictTypes*`,
   `oskel.errors.fn_missing_param_type`, `oskelc.strict_types` and
   `oskel.type_rule` pin the rejection, the escape and the precedence.
+  The checked downcast (`x as T`, BACKLOG item 43d) is the other half of the
+  same story: `any` is the escape, and `as` is the way back that can fail
+  loudly. It adds one AST node (`AsExpr`) and one parser rule -- `as` stays
+  contextual, the way `import a as b` already spells it, so no lexer token is
+  taken from a program -- and **no opcode and no engine change**: the compiler
+  lowers the cast to the same `type(v) == "T"` comparison a `match` type
+  pattern builds, then to a `panic` whose message is assembled with `+`, so the
+  VM, the AOT image and the WebAssembly module agree by construction and
+  `tests/native_build_any_cast.oskl` compares the three, failure messages
+  included. The target vocabulary is `isPatternTypeName` plus a class name, and
+  the parser rejects a nullable or a union there because those are alternatives
+  and `match` already asks for them one arm at a time
+  (`tests/errors/cast_*.oskl`). A cast is a type test, not a conversion
+  (`1 as double` fails; `double(1)` converts), and when the compiler already
+  knows the value's type the test is not emitted.
+
   Checklist (AGENTS.md): no new lexer token, AST node, parser rule or opcode --
   the change is a `Compiler` setting, the flags and two calls at the AST sites,
   so the opcode/ASM 1:1 rule and the VM are untouched.

@@ -56,6 +56,7 @@ public final class OskelSelfTest {
         projectCheck(compiler);
         testReport();
         uiPreview(compiler);
+        uiDesign(compiler);
         diagnosticsOf(compiler, "plain",
                 "fn main(): void {\n  let x: int = 1;\n  x = \"no\";\n}\n");
         diagnosticsOf(compiler, "multibyte",
@@ -389,6 +390,24 @@ public final class OskelSelfTest {
         check("Button".equals(tree.getChildren().get(2).getKind()),
                 "the tree names each child's kind");
 
+        // Selection: a click inside a widget answers the deepest node that
+        // covers the point, and the inspector names what that node paints.
+        OskelUiPreview.Node button = tree.getChildren().get(2);
+        check(OskelUiPreview.hitTest(tree, button.getX() + 1, button.getY() + 1) == button,
+                "a click inside a widget selects the deepest node");
+        check(OskelUiPreview.hitTest(tree, -1, -1) == null,
+                "a click outside the tree selects nothing");
+        boolean label = false;
+        for (OskelUiPreview.Command command : preview.paintOf(button)) {
+            label |= command.getText() != null && command.getText().contains("Press");
+        }
+        check(label, "the inspector sees the text a widget paints");
+        String sheet = preview.inspectorFor(button);
+        check(sheet.contains("Button"), "the inspector names the kind");
+        check(sheet.contains("Press"), "the inspector shows the label");
+        check(preview.inspectorFor(tree).contains("children"),
+                "the inspector reports a container's child count");
+
         try {
             OskelUiPreview.parse("{\"commands\": 3}");
             check(false, "a dump without a commands array is rejected");
@@ -402,6 +421,109 @@ public final class OskelSelfTest {
      * has no standard action, so nothing else would notice it pointing at a
      * subcommand the tool does not have.
      */
+    /**
+     * The designer's model and its code generation. The program the tree writes
+     * must compile, and the dump it prints must have the shape the designer
+     * holds -- that is what keeps the canvas and the exported file the same
+     * widget tree.
+     */
+    private static void uiDesign(File compiler) throws IOException {
+        OskelUiDesign.Widget root = OskelUiDesign.root();
+        check(root.getChildren().size() == 2, "the designer starts with a label and a button");
+        check(OskelUiDesign.acceptsChildren("Column"), "a column holds children");
+        check(!OskelUiDesign.acceptsChildren("Text"), "a text holds no children");
+        try {
+            OskelUiDesign.add(root.getChildren().get(0), "Text");
+            check(false, "a widget added to a leaf is rejected");
+        } catch (IllegalArgumentException expected) {
+            check(true, "a widget added to a leaf is rejected");
+        }
+        try {
+            OskelUiDesign.add(root, "Nope");
+            check(false, "an unknown widget kind is rejected");
+        } catch (IllegalArgumentException expected) {
+            check(true, "an unknown widget kind is rejected");
+        }
+
+        OskelUiDesign.Widget checkbox = OskelUiDesign.add(root, "Checkbox");
+        check(root.getChildren().size() == 3, "the palette appends the new widget");
+        check("Checkbox".equals(checkbox.getText()), "the new widget carries a default label");
+        check(OskelUiDesign.parentOf(root, checkbox) == root, "the designer names the parent");
+        check(OskelUiDesign.move(root, checkbox, -1), "a widget moves towards the start");
+        check(root.getChildren().get(1) == checkbox, "the move reorders the siblings");
+        check(OskelUiDesign.move(root, checkbox, -1), "a widget moves to the first place");
+        check(root.getChildren().get(0) == checkbox, "the second move reaches the start");
+        check(!OskelUiDesign.move(root, checkbox, -1), "a move past the first sibling is refused");
+        check(!OskelUiDesign.remove(root, root), "the root cannot be removed");
+        check(OskelUiDesign.remove(root, checkbox), "a widget is removed from its parent");
+        check(root.getChildren().size() == 2, "the removal shrinks the tree");
+        check(!OskelUiDesign.remove(root, checkbox), "a removed widget is gone");
+
+        root.getChildren().get(0).setText("He said \"hi\"");
+        String source = OskelUiDesign.toOskel(root, 320, 200);
+        check(source.contains("He said \\\"hi\\\""), "a quote in a label is escaped");
+        check(source.contains("ui.Column(theme.spacingMedium, ["),
+                "the program builds the root column");
+        check(source.contains("ui.Button("), "the program builds a button");
+
+        File dir = Files.createTempDirectory("oskel-design").toFile();
+        File file = new File(dir, "design.oskl");
+        Files.write(file.toPath(), source.getBytes(StandardCharsets.UTF_8));
+        check(OskelRunner.run(compiler, file, List.of()).getExitCode() == 0,
+                "the generated program runs");
+        OskelRunner.Result dump = OskelRunner.run(compiler, file, List.of("--dump"));
+        check(dump.getExitCode() == 0,
+                "the generated program prints a dump, got: " + dump.getOutput());
+        OskelUiPreview preview = OskelUiPreview.parse(dump.getOutput());
+        check(sameShape(root, preview.getTree()),
+                "the dump has the shape the designer holds");
+        check(preview.getCommands().size() > 0, "the generated program paints something");
+
+        // The designer paints through the compiler: the canvas is the dump of
+        // the program the export writes, not a layout of the IDE's own.
+        File designDir = Files.createTempDirectory("oskel-designer").toFile();
+        OskelUiDesign.Widget design = OskelUiDesign.root();
+        OskelUiDesign.add(design, "TextField");
+        OskelUiPreview rendered = OskelUiDesigner.render(design, 320, 200, compiler, designDir);
+        check(sameShape(design, rendered.getTree()),
+                "the designer paints the dump of its own program");
+        OskelUiDesign.Widget first = design.getChildren().get(0);
+        check(List.of(0).equals(OskelUiDesigner.pathOf(design, first)),
+                "the designer names a widget's path");
+        OskelUiPreview.Node node = OskelUiDesigner.nodeFor(design, first, rendered);
+        check(node != null && "Text".equals(node.getKind()),
+                "the designer finds the dumped node of a widget");
+        check(OskelUiDesigner.nodeFor(design, new OskelUiDesign.Widget("Text", "x"), rendered)
+                == null, "a widget outside the design has no dumped node");
+
+        File target = OskelUiDesigner.freeTarget(designDir, "demo");
+        check("demo-ui.oskl".equals(target.getName()),
+                "the export names the file after the source");
+        Files.write(target.toPath(), "// taken\n".getBytes(StandardCharsets.UTF_8));
+        File next = OskelUiDesigner.freeTarget(designDir, "demo");
+        check("demo-ui-2.oskl".equals(next.getName()),
+                "an export never overwrites an existing file");
+        OskelUiDesigner.export(design, 320, 200, next);
+        check(OskelRunner.run(compiler, next, List.of()).getExitCode() == 0,
+                "the exported program runs");
+    }
+
+    /** Whether a design and a dumped tree name the same kinds in the same shape. */
+    private static boolean sameShape(OskelUiDesign.Widget widget, OskelUiPreview.Node node) {
+        if (node == null || !widget.getKind().equals(node.getKind())) {
+            return false;
+        }
+        if (widget.getChildren().size() != node.getChildren().size()) {
+            return false;
+        }
+        for (int i = 0; i < widget.getChildren().size(); i++) {
+            if (!sameShape(widget.getChildren().get(i), node.getChildren().get(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static void projectCheck(File compiler) throws IOException {
         File dir = Files.createTempDirectory("oskel-check").toFile();
         String manifest = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n"

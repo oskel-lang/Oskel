@@ -1,0 +1,5 @@
+// expect-exit: 65
+// `x as T?` would have to accept nil *and* T, which is two alternatives: that is
+// what `match` is for. A cast names one type and one test.
+var value: any = 1;
+print(value as int?);

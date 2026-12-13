@@ -139,8 +139,7 @@ bool contains(Runtime &rt, const Value &needle, const Value &haystack, int line,
     return false;
   }
   if (haystack.isMap()) {
-    if (!needle.isStr()) rt.fail(messages::kMapMembershipRequiresAStringKey, line, col);
-    return haystack.map().has(needle.asStr());
+    return haystack.map().has(needle);
   }
   if (haystack.isStr()) {
     if (!needle.isStr()) rt.fail(messages::kStringMembershipRequiresAStringOperand, line, col);
@@ -333,10 +332,9 @@ Value indexGet(Runtime &rt, const Value &object, const Value &index, int line,
     return Value(chars[static_cast<size_t>(i)]);
   }
   if (object.isMap()) {
-    if (!index.isStr()) rt.fail(messages::kMapKeysMustBeStrings, line, col);
     if (!object.map().className.empty())
       rt.fail(messages::kCannotIndexAClassInstanceUseField, line, col);
-    const Value *found = object.map().get(index.asStr());
+    const Value* found = object.map().get(index);
     return found ? *found : Value();
   }
   rt.fail(std::string("cannot index a value of type '") + object.typeName() +
@@ -368,11 +366,10 @@ void indexSet(Runtime& rt, const Value& object, const Value& index, Value value,
   }
   if (object.isStr()) rt.fail(messages::kStringsAreImmutable, line, col);
   if (object.isMap()) {
-    if (!index.isStr()) rt.fail(messages::kMapKeysMustBeStrings, line, col);
     if (!object.map().className.empty())
       rt.fail(messages::kCannotIndexAClassInstanceUseField, line, col);
     rt.noteMapMutation();
-    object.map().set(index.asStr(), std::move(value));
+    object.map().set(index, std::move(value));
     return;
   }
   rt.fail(std::string("cannot assign to an index of a value of type '") + object.typeName() + "'",
@@ -449,6 +446,7 @@ void memberSet(Runtime &rt, const Value &object, const std::string &name,
         // method must not reach its siblings, so the instance takes a copy.
         MapPtr copy = makeRef<Map>();
         copy->entries = object.map().methods->entries;
+        copy->keys = object.map().methods->keys;
         copy->rebuildIndex();
         // The copy still holds the class's unbound bodies; only the entry
         // being written becomes a plain closure.

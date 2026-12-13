@@ -354,6 +354,18 @@ struct NonNullExpr {
   ExprPtr operand;
 };
 
+// `x as T` (item 43d): a checked downcast. The value keeps its runtime type;
+// the compiler tests `type(x) == "T"` and raises `cannot cast 'X' to 'T'`
+// otherwise, so the one way out of `any` is a check that can fail loudly
+// instead of a silent reinterpretation. `T` is exactly the vocabulary a `match`
+// type pattern tests (`isPatternTypeName`) plus a class name, and the test is
+// the same `type(v) == "T"` comparison, so the two cannot drift apart. Like
+// every type, it is erased: the bytecode carries the check, never the type.
+struct AsExpr {
+  ExprPtr operand;
+  TypeRef type;
+};
+
 // `await expr` (PHASE 11.1): unwrap the value a `Future` carries. It is only
 // valid inside an `async fn`; the parser enforces that, so the compiler never
 // sees a top-level or lambda `await`. A future is an ordinary map at run time
@@ -458,8 +470,8 @@ struct MatchExpr {
 using ExprNode =
     std::variant<LiteralExpr, InterpExpr, VariableExpr, ArrayExpr, MapExpr, StructLitExpr,
                  UnaryExpr, BinaryExpr, AssignExpr, TernaryExpr, CallExpr, IndexExpr, SliceExpr,
-                 MemberExpr, NonNullExpr, AwaitExpr, SpawnExpr, YieldExpr, RangeExpr, TryExpr,
-                 CatchExpr, LambdaExpr, MatchExpr>;
+                 MemberExpr, NonNullExpr, AsExpr, AwaitExpr, SpawnExpr, YieldExpr, RangeExpr,
+                 TryExpr, CatchExpr, LambdaExpr, MatchExpr>;
 
 struct Expr {
   // Position convention: every Expr/Stmt carries the line/col of the token
@@ -1082,6 +1094,8 @@ inline void collectNodeChildren(Node& node, std::vector<ExprPtr>& exprs,
   } else if constexpr (std::is_same_v<T, MemberExpr>) {
     pushChild(exprs, node.object);
   } else if constexpr (std::is_same_v<T, NonNullExpr>) {
+    pushChild(exprs, node.operand);
+  } else if constexpr (std::is_same_v<T, AsExpr>) {
     pushChild(exprs, node.operand);
   } else if constexpr (std::is_same_v<T, AwaitExpr>) {
     pushChild(exprs, node.operand);

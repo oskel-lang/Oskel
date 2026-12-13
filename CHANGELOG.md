@@ -10,6 +10,27 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`x as T`: a checked downcast (BACKLOG item 43d).** `any` is the only
+  dynamic type, and `as` is the checked way back out of it: the compiler tests
+  `type(v) == "T"` -- the same comparison a `match` type pattern builds -- and
+  raises `cannot cast 'X' to 'T'` otherwise, naming both types. The target is
+  one runtime type name (`int`, `float`, `double`, `bool`, `string`, `error`,
+  `array`, `map`, `function`, `range`) or a class name; `T?` and `T | U` are
+  rejected because `match` handles alternatives. A cast is a type test, not a
+  conversion (`1 as double` fails; `double(1)` converts), and no test is
+  emitted when the compiler already knows the type. Front-end only, so the VM,
+  the compiled image and WebAssembly agree by construction
+  (`tests/native_build_any_cast.oskl`, `oskel.build_binary_any_cast`,
+  `oskel.build_wasm_any_cast`; `tests/errors/cast_*.oskl` pin the rejections).
+- **arm64: string concatenation, indexing, iteration, `length` and ordering.**
+  `a + b` on two strings allocates a fresh `AotString` (byte concatenation,
+  valid UTF-8); `<`/`<=`/`>`/`>=` compare byte-wise lexicographically like the
+  VM; `s.length` is the code-point count, `s.byteLength` the byte count;
+  `s[i]` is the i-th code point as a one-code-point string (a negative index
+  counts back, out of range fails with exit 70) and `for c in s` walks the
+  code points. `arm64_runtime_test` runs a string fixture on an arm64 macOS
+  host; the images were also emulated under Unicorn and match the VM byte for
+  byte. Slicing and the string methods remain.
 - **`std.collections`: collection classes.** `Stack`, `Queue`, `Deque`, `Set`,
   `Bag`, `PriorityQueue`, `LruCache` and `RingBuffer` are class modules under
   `std/collections/`, so `import std.collections.Stack;` binds the class itself
@@ -56,6 +77,25 @@ may change between minor versions.
   own output back, prints `N passed, M failed` and one clickable line per
   failure that opens the test at the line that raised -- naming the test's
   source rather than the runner the tool generates under `target/`.
+- VS Code: **Oskel: Preview UI** runs a file with `--dump` and paints its
+  display list as SVG in a webview, with the widget tree beside it and an
+  inspector for the selected widget. A click on the canvas or a tree row
+  answers the deepest widget under the point; the geometry is the program's
+  own output, so the preview cannot disagree with the file.
+- VS Code: **Oskel: Design UI** opens a designer in a webview -- a palette, the
+  canvas the design lays out, the widget tree and Export to Oskel. Every edit
+  writes the generated program, runs it with `--dump` and paints the dump, so
+  the canvas and the exported `<name>-ui.oskl` are the same tree.
+- NetBeans: **Preview UI** selects and inspects as well as paints. A click on
+  the canvas (or a row of the tree) answers the deepest widget under the point,
+  outlines it and fills an inspector with its kind, frame, child count and the
+  commands it paints -- the geometry is still the program's own display list.
+- NetBeans: **Design UI** opens a visual designer. A palette adds widgets to
+  the selected container, Delete/Up/Down edit the tree, a label field renames
+  a leaf, and **Export to Oskel** writes `<name>-ui.oskl` beside the source
+  without overwriting an existing file. Every edit writes the generated
+  program, runs it with `--dump` and paints the dump, so the canvas is the
+  real `std.ui` layout and the export builds the same tree.
 - NetBeans: **Preview UI** runs an Oskel file with `--dump` and paints its
   display list (`std.ui.commands`) in a tab, with the widget tree
   (`std.ui.describe`) beside it. The dump is the program's own output, so the
@@ -835,6 +875,21 @@ may change between minor versions.
 
 ### Changed
 
+- **The proven-int fast path also covers `&`, `|` and `^`.** The three are
+  int-only and never fail, so for a pair the analysis proved the inline body
+  *is* the helper: the payloads combine and the tag stays `Int`. 8 bytes per
+  site, 136 over the corpus. A shift keeps its call on purpose -- its range
+  check costs four instructions, which makes an inline two bytes longer than
+  `mov r8, selector; call`.
+
+- **The arithmetic and comparison fast paths skip the tag checks when the
+  analysis proved both operands are ints.** `ADD`/`SUB`/`MUL` and the six
+  comparisons already inlined the int case and jumped to the helper for
+  everything else; a proven pair now goes straight to that body, without the two
+  tag compares, the jump around the helper and the helper's own copy of it. Over
+  the corpus 196 objects shrink and none grows, by 440 592 bytes in total; a
+  `while (i < 100) { s = s + i; i = i + 1; }` loop loses 144.
+
 - **A loop condition narrows its body.** `while (type(x) == "int") { ... }` and
   the same condition in a `for` narrow `x` inside the body exactly as `if`
   does, so a union (or a nullable) can be used where one type is required
@@ -912,6 +967,16 @@ may change between minor versions.
 
 ### Fixed
 
+- **A parameter annotation is not a type proof.** `slotTypes` seeded every
+  parameter declared `int` as provably an integer, and the promoted loop reads a
+  proven slot as an unboxed int without its tag. A call through a value is
+  checked by neither engine against the declared type, so `let g = f; g("s")`
+  reached the body with a string and the promoted loop printed a number where
+  the VM reports `unsupported operand types for '+': 'string' and 'int'`. Every
+  parameter now starts unknown, and only an operation the analysis models can
+  make a slot an int. `tests/aot_param_annotation.oskl` pins the VM's exit code,
+  message and trace, and `oskel.build_runtime_error_param_annotation` builds
+  the image.
 - **A `;` inside a string interpolation is rejected.** A `${...}` holds an
   expression, not a statement, but `parseFullExpression` consumed an optional
   `;` for every caller, so `"${1;}"` compiled and printed `1`. The terminator

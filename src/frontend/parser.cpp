@@ -3913,6 +3913,27 @@ bool isPatternTypeName(const std::string& name) {
 
 }  // namespace
 
+TypeRef Parser::parseCastType() {
+  const Token& name = consume(Tok::Ident, "expected a type name after 'as'");
+  if (!isPatternTypeName(name.lexeme) && classNames_.count(name.lexeme) == 0) {
+    error(name, "'" + name.lexeme +
+                    "' is not a runtime type; a cast names 'int', 'float', 'double', 'bool', " +
+                    "'string', 'error', 'array', 'map', 'function', 'range' or a class name");
+  }
+  // The check is one `type(v) == "T"` test, so it names exactly one type; a
+  // nullable or a union needs the alternatives, and `match` already asks for
+  // them one arm at a time.
+  if (check(Tok::Question)) {
+    error(peek(), "a cast names one runtime type; use 'match' to handle a nullable");
+  }
+  if (check(Tok::Pipe)) {
+    error(peek(), "a cast names one runtime type; use 'match' to handle a union");
+  }
+  TypeRef type;
+  type.name = name.lexeme;
+  return type;
+}
+
 ExprPtr Parser::parseMatchHead() {
   consume(Tok::LParen, "expected '(' after 'match'");
   auto subject = parseExpression();
@@ -4564,6 +4585,13 @@ ExprPtr Parser::parsePostfix() {
       // `a!!` (PHASE 6.5): non-null assertion; raises at runtime if `a` is nil.
       const Token& op = previous();
       expr = makeExpr(NonNullExpr{std::move(expr)}, op.line, op.col);
+    } else if (check(Tok::Ident) && peek().lexeme == "as") {
+      // `x as T` (item 43d): a checked downcast. `as` is contextual, not a
+      // keyword (`import a as b` spells it the same way), and two primaries
+      // cannot sit side by side, so this shape is unambiguous. It binds like
+      // the other postfix forms: `x as int * 2` is `(x as int) * 2`.
+      const Token& op = advance();
+      expr = makeExpr(AsExpr{std::move(expr), parseCastType()}, op.line, op.col);
     } else if (check(Tok::PlusPlus) || check(Tok::MinusMinus)) {
       // `x++` / `x--`: postfix update. It yields the value before the update
       // and binds tighter than every operator except the other postfix forms.

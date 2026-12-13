@@ -51,9 +51,10 @@ model and standard library are unchanged.
   arithmetic and printing, string equality, variadic functions (a `rest...`
   parameter packed into a fixed `AotArray`) and arrays (`NEWTABLE` literal,
   indexing with negative counts, append/grow through `SETTABLE`, `for-in`
-  through `ITER` and `length`) and maps (`NEWTABLE` literal, string-keyed
-  `GETTABLE`/`SETTABLE`, `for` key/value and `length`) are done; the string
-  surface (string indexing, iteration and methods) remains.
+  through `ITER` and `length`), maps (`NEWTABLE` literal, string-keyed
+  `GETTABLE`/`SETTABLE`, `for` key/value and `length`) and the string
+  core (concatenation, ordering, `length`/`byteLength`, indexing and
+  `for c in s`) are done; slicing and the string methods remain.
 - The executable half is done structurally: `linkMachOExecutable` accepts
   `aarch64-macos-aapcs64`, writes `CPU_TYPE_ARM64`, a 12-byte
   `adrp`/`ldr`/`br` stub per import, and applies `BRANCH26`/`UNSIGNED`

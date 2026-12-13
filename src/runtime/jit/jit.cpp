@@ -709,15 +709,20 @@ void instrWrites(const Instruction& in, int numRegs, int total, std::vector<int>
 }
 
 // The successor instruction indices of `i` (its fall-through and/or its jump
-// target). A `RETURN`/`HALT` has none.
-void instrSuccessors(const Instruction& in, int i, std::vector<int>& out) {
+// target). A `RETURN`/`HALT` has none. A jump target outside `[0, n]` is not a
+// successor: the verifier rejects it, and an analysis that runs before the
+// verifier must not hand an index to a caller that would index past the code.
+void instrSuccessors(const Instruction& in, int i, int n, std::vector<int>& out) {
+  const auto pushJump = [&](int target) {
+    if (target >= 0 && target <= n) out.push_back(target);
+  };
   switch (in.op) {
     case OpCode::JMP:
-      out.push_back(in.jump);
+      pushJump(in.jump);
       break;
     case OpCode::JMP_IF_FALSE:
     case OpCode::JMP_IF_TRUE:
-      out.push_back(in.jump);
+      pushJump(in.jump);
       out.push_back(i + 1);
       break;
     case OpCode::RETURN:
@@ -906,7 +911,7 @@ void allocateRegisters(const Bytecode& proto, Analysis& result) {
         if (!result.reachable[static_cast<std::size_t>(i)]) continue;
         std::vector<bool> out(total, false);
         std::vector<int> succ;
-        instrSuccessors(proto.code[static_cast<std::size_t>(i)], i, succ);
+        instrSuccessors(proto.code[static_cast<std::size_t>(i)], i, n, succ);
         for (int s : succ) {
           if (s < 0 || s >= n || !result.reachable[static_cast<std::size_t>(s)]) continue;
           for (int k = 0; k < total; ++k) {
@@ -938,7 +943,7 @@ void allocateRegisters(const Bytecode& proto, Analysis& result) {
   for (int i = 0; i < n; ++i) {
     if (!result.reachable[static_cast<std::size_t>(i)]) continue;
     std::vector<int> succ;
-    instrSuccessors(proto.code[static_cast<std::size_t>(i)], i, succ);
+    instrSuccessors(proto.code[static_cast<std::size_t>(i)], i, n, succ);
     for (int s : succ) {
       if (s >= 0 && s < n && result.reachable[static_cast<std::size_t>(s)]) {
         preds[static_cast<std::size_t>(s)].push_back(i);
@@ -1435,13 +1440,16 @@ Analysis analyze(const Bytecode& proto, const GlobalKinds* globals) {
 
   auto successors = [&](int i, std::vector<int>& out) {
     const Instruction& in = proto.code[static_cast<std::size_t>(i)];
+    const auto pushJump = [&](int target) {
+      if (target >= 0 && target <= n) out.push_back(target);
+    };
     switch (in.op) {
       case OpCode::JMP:
-        out.push_back(in.jump);
+        pushJump(in.jump);
         break;
       case OpCode::JMP_IF_FALSE:
       case OpCode::JMP_IF_TRUE:
-        out.push_back(in.jump);
+        pushJump(in.jump);
         out.push_back(i + 1);
         break;
       case OpCode::RETURN:

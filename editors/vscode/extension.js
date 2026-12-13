@@ -16,8 +16,12 @@
 
 const vscode = require('vscode');
 const path = require('path');
+const fs = require('fs');
+const os = require('os');
 const { execFile } = require('child_process');
 const { parseDiagnostics, messageForFailure } = require('./src/diagnostics.js');
+const uiPreview = require('./src/ui-preview.js');
+const uiDesign = require('./src/ui-design.js');
 const { SaveGuard } = require('./src/save-guard.js');
 const { LspClient, resolveLspBinary } = require('./src/lsp-client.js');
 
@@ -205,6 +209,296 @@ function checkActiveFile() {
   return checkSafely(editor && editor.document);
 }
 
+// One preview panel per file. Re-running the preview of an open panel paints the
+// new dump into the panel the user already has instead of stacking tabs.
+const previewPanels = new Map();
+
+// Runs the program with `--dump`, the convention every UI example follows: the
+// program prints its viewport, its background, its display list and its widget
+// tree, so the preview paints what the file lays out instead of guessing it.
+function runDump(binary, file) {
+  return new Promise((resolve, reject) => {
+    execFile(
+      binary,
+      [file, '--dump'],
+      {
+        cwd: path.dirname(file),
+        timeout: CHECK_TIMEOUT_MS,
+        maxBuffer: 64 * 1024 * 1024,
+        windowsHide: true,
+      },
+      (error, stdout, stderr) => {
+        if (error) {
+          if (error.code === 'ENOENT') {
+            reject(new Error(`cannot run '${binary}'`));
+            return;
+          }
+          const first = String(stderr || '').trim().split('\n')[0];
+          reject(new Error(first || error.message));
+          return;
+        }
+        resolve(stdout);
+      }
+    );
+  });
+}
+
+function paintPreview(state) {
+  state.panel.webview.html = uiPreview.renderHtml(state.dump, state.selected, {
+    nonce: Math.random().toString(36).slice(2),
+  });
+}
+
+async function previewDocument(document) {
+  if (!document || document.languageId !== LANGUAGE) {
+    vscode.window.showErrorMessage('Oskel: open an Oskel file to preview its UI.');
+    return;
+  }
+  const file = document.uri.fsPath;
+  await document.save();
+  let dump;
+  try {
+    dump = uiPreview.parseDump(await runDump(resolveBinary(), file));
+  } catch (error) {
+    vscode.window.showErrorMessage(`Oskel: no UI preview: ${error.message}`);
+    return;
+  }
+  const open = previewPanels.get(file);
+  if (open) {
+    open.dump = dump;
+    open.selected = null;
+    paintPreview(open);
+    open.panel.reveal();
+    return;
+  }
+  const panel = vscode.window.createWebviewPanel(
+    'oskel.uiPreview',
+    `Oskel UI: ${path.basename(file)}`,
+    vscode.ViewColumn.Beside,
+    { enableScripts: true, retainContextWhenHidden: true }
+  );
+  const state = { panel, dump, selected: null };
+  previewPanels.set(file, state);
+  panel.onDidDispose(() => previewPanels.delete(file));
+  // A click answers coordinates in the dump's own space; the page swaps in the
+  // new paint instead of reloading, so the scroll position survives a selection.
+  panel.webview.onDidReceiveMessage((message) => {
+    if (!message) return;
+    let node = null;
+    if (message.type === 'select') {
+      node = uiPreview.hitTest(state.dump.tree, message.x, message.y);
+    } else if (message.type === 'selectPath') {
+      node = uiPreview.nodeAtPath(state.dump, message.path);
+    } else {
+      return;
+    }
+    state.selected = node;
+    panel.webview.postMessage({
+      type: 'render',
+      svg: uiPreview.renderSvg(state.dump, node),
+      tree: uiPreview.renderTree(state.dump, node),
+      inspector: uiPreview.inspector(node, state.dump.commands),
+    });
+  });
+  paintPreview(state);
+}
+
+// One designer per source file. The design lives in the panel, not in the file:
+// nothing is written until "Export to Oskel", so a session can be abandoned
+// without touching the tree.
+const designers = new Map();
+
+const DESIGN_WIDTH = 320;
+const DESIGN_HEIGHT = 200;
+
+function designTarget(folder, base) {
+  const stem = base ? `${base}-ui` : 'ui';
+  let target = path.join(folder, `${stem}.oskl`);
+  for (let n = 2; fs.existsSync(target); n++) {
+    target = path.join(folder, `${stem}-${n}.oskl`);
+  }
+  return target;
+}
+
+function designWidgetAt(state, pathText) {
+  let node = state.root;
+  for (const part of String(pathText).split('.').filter((piece) => piece !== '')) {
+    const index = Number(part);
+    if (!node.children || index >= node.children.length) return null;
+    node = node.children[index];
+  }
+  return node;
+}
+
+function designMessage(state, status) {
+  return {
+    type: 'render',
+    svg: uiPreview.renderSvg(state.dump, state.dumpNode),
+    tree: uiDesign.designTree(state.root, state.selectedPath),
+    inspector: uiDesign.inspectorFor(state.selected, state.dumpNode),
+    status: status === undefined ? state.status : status,
+  };
+}
+
+// Writes the program the design builds, runs it with `--dump` and paints what
+// it printed, so the canvas is the same `std.ui` layout the export writes.
+async function designRender(state, status) {
+  state.status = status || '';
+  state.selectedPath = uiDesign.pathOf(state.root, state.selected);
+  try {
+    const program = path.join(state.dir, 'design.oskl');
+    fs.writeFileSync(program, uiDesign.toOskel(state.root, DESIGN_WIDTH, DESIGN_HEIGHT));
+    state.dump = uiPreview.parseDump(await runDump(resolveBinary(), program));
+    state.dumpNode = uiDesign.nodeFor(state.root, state.selected, state.dump);
+  } catch (error) {
+    state.status = `layout failed: ${error.message}`;
+    // A failed layout still answers a paint: an empty viewport, so the page
+    // shows the message instead of the previous picture going stale.
+    state.dump = state.dump || {
+      width: DESIGN_WIDTH, height: DESIGN_HEIGHT, background: 0xff202020,
+      commands: [], tree: null,
+    };
+    state.dumpNode = null;
+  }
+  state.panel.webview.postMessage(designMessage(state));
+}
+
+async function designDocument(document) {
+  if (!document || document.languageId !== LANGUAGE) {
+    vscode.window.showErrorMessage('Oskel: open an Oskel file to design its UI.');
+    return;
+  }
+  const file = document.uri.fsPath;
+  const open = designers.get(file);
+  if (open) {
+    open.panel.reveal();
+    return;
+  }
+  const folder = path.dirname(file);
+  const base = path.basename(file, path.extname(file));
+  const panel = vscode.window.createWebviewPanel(
+    'oskel.uiDesign',
+    `Oskel UI Design: ${base}`,
+    vscode.ViewColumn.Beside,
+    { enableScripts: true, retainContextWhenHidden: true }
+  );
+  const state = {
+    panel,
+    root: uiDesign.root(),
+    selected: null,
+    selectedPath: '',
+    kind: uiDesign.kinds()[0],
+    dump: null,
+    dumpNode: null,
+    status: '',
+    folder,
+    base,
+    dir: fs.mkdtempSync(path.join(os.tmpdir(), 'oskel-design-')),
+  };
+  state.selected = state.root;
+  designers.set(file, state);
+  panel.onDidDispose(() => {
+    designers.delete(file);
+    fs.rmSync(state.dir, { recursive: true, force: true });
+  });
+  panel.webview.onDidReceiveMessage(async (message) => {
+    if (!message) return;
+    switch (message.type) {
+      case 'add': {
+        const parent = uiDesign.acceptsChildren(state.selected.kind)
+          ? state.selected
+          : uiDesign.parentOf(state.root, state.selected) || state.root;
+        state.selected = uiDesign.add(parent, message.kind || state.kind);
+        await designRender(state);
+        break;
+      }
+      case 'delete': {
+        if (state.selected === state.root) {
+          state.status = 'the root widget cannot be deleted';
+          panel.webview.postMessage({ type: 'status', status: state.status });
+          break;
+        }
+        const parent = uiDesign.parentOf(state.root, state.selected);
+        uiDesign.remove(state.root, state.selected);
+        state.selected = parent || state.root;
+        await designRender(state);
+        break;
+      }
+      case 'move': {
+        uiDesign.move(state.root, state.selected, Number(message.delta) || 0);
+        await designRender(state);
+        break;
+      }
+      case 'selectPath': {
+        const node = designWidgetAt(state, message.path);
+        if (node) {
+          state.selected = node;
+          state.selectedPath = uiDesign.pathOf(state.root, node);
+          state.dumpNode = uiDesign.nodeFor(state.root, node, state.dump);
+          panel.webview.postMessage(designMessage(state));
+        }
+        break;
+      }
+      case 'select': {
+        const node = uiDesign.widgetAt(state.root, state.dump, uiPreview.hitTest(
+          state.dump ? state.dump.tree : null, message.x, message.y));
+        if (node) {
+          state.selected = node;
+          state.selectedPath = uiDesign.pathOf(state.root, node);
+          state.dumpNode = uiDesign.nodeFor(state.root, node, state.dump);
+          panel.webview.postMessage(designMessage(state));
+        }
+        break;
+      }
+      case 'export': {
+        try {
+          const target = designTarget(folder, base);
+          fs.writeFileSync(target, uiDesign.toOskel(state.root, DESIGN_WIDTH, DESIGN_HEIGHT));
+          const opened = await vscode.workspace.openTextDocument(target);
+          await vscode.window.showTextDocument(opened);
+          panel.webview.postMessage({
+            type: 'status',
+            status: `exported ${path.basename(target)}`,
+          });
+        } catch (error) {
+          panel.webview.postMessage({ type: 'status', status: `export failed: ${error.message}` });
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  });
+
+  await designRender(state, 'laying out...');
+  panel.webview.html = uiDesign.renderDesignHtml({
+    root: state.root,
+    selected: state.selected,
+    selectedPath: state.selectedPath,
+    kind: state.kind,
+    dump: state.dump || { width: DESIGN_WIDTH, height: DESIGN_HEIGHT, background: 0xff202020, commands: [], tree: null },
+    dumpNode: state.dumpNode,
+    status: state.status,
+    nonce: Math.random().toString(36).slice(2),
+    width: DESIGN_WIDTH,
+    height: DESIGN_HEIGHT,
+  });
+}
+
+function designUi() {
+  const editor = vscode.window.activeTextEditor;
+  return designDocument(editor && editor.document).catch((error) => {
+    vscode.window.showErrorMessage(`Oskel: the UI designer failed (${error.message}).`);
+  });
+}
+
+function previewUi() {
+  const editor = vscode.window.activeTextEditor;
+  return previewDocument(editor && editor.document).catch((error) => {
+    vscode.window.showErrorMessage(`Oskel: the UI preview failed (${error.message}).`);
+  });
+}
+
 function activate(context) {
   collection = vscode.languages.createDiagnosticCollection(LANGUAGE);
   context.subscriptions.push(collection);
@@ -228,6 +522,8 @@ function activate(context) {
     }),
 
     vscode.commands.registerCommand('oskel.checkFile', checkActiveFile),
+    vscode.commands.registerCommand('oskel.previewUi', previewUi),
+    vscode.commands.registerCommand('oskel.designUi', designUi),
     vscode.commands.registerCommand('oskel.clearDiagnostics', () => collection.clear()),
     vscode.commands.registerCommand('oskel.startLanguageServer', startLanguageServer)
   );

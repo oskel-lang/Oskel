@@ -1333,7 +1333,7 @@ Value VM::runFrames(std::size_t stopDepth) {
             done = true;
           } else {
             const auto& entry = iterable.map().entries[static_cast<std::size_t>(index)];
-            item = Value(entry.first);
+            item = iterable.map().keys[static_cast<std::size_t>(index)];
             if (wantValue) value = entry.second;
             cursor = Value(static_cast<int64_t>(index + 1));
           }

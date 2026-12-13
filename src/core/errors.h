@@ -4,13 +4,19 @@
 #include <string>
 #include <vector>
 
+/** One entry of a runtime error's call stack. */
 struct Frame {
   std::string function;
   int line = 0;
   int col = 0;
 };
 
-// Raised by the lexer and the parser.
+/**
+ * A lexical or syntactic error.
+ *
+ * The CLI reports `message` at `line`/`col` and exits with the compile-error
+ * status; a tool may catch it and keep going.
+ */
 struct CompileError : std::exception {
   CompileError() = default;
   CompileError(std::string errorMessage, int errorLine, int errorCol)
@@ -23,17 +29,25 @@ struct CompileError : std::exception {
   const char* what() const noexcept override { return message.c_str(); }
 };
 
-// A non-fatal diagnostic raised while compiling (PHASE 6.7.5). Warnings never
-// stop the compilation: they are collected so the CLI can print them and the
-// program still runs. A hard error would violate the §4.6 principle that
-// inference never rejects a program that would have run.
+/**
+ * A non-fatal diagnostic raised while compiling.
+ *
+ * Warnings never stop the compilation: they are collected so the CLI can print
+ * them and the program still runs. A hard error would violate the §4.6
+ * principle that inference never rejects a program that would have run.
+ */
 struct Warning {
   std::string message;
   int line = 1;
   int col = 1;
 };
 
-// Raised while a program is running.
+/**
+ * A runtime error raised while a program runs.
+ *
+ * `stack` holds the call frames innermost first, which is what the VM prints
+ * under `stack trace:`; `pcall` catches the error value built from `message`.
+ */
 struct RuntimeError : std::exception {
   RuntimeError() = default;
   explicit RuntimeError(std::string errorMessage) : message(std::move(errorMessage)) {}

@@ -1367,6 +1367,21 @@ annotation at a point the checker does not see, so a backend that specializes on
 it must first prove the value holds the type (the JIT's dataflow analysis is the
 reference). A mis-compiled binary is worse than a slow one.
 
+**`x as T` is the checked downcast, and it is front-end only.** `any` is the
+only dynamic type, so the way back out of it must be able to fail: the compiler
+lowers `x as T` to the same `type(v) == "T"` comparison a `match` type pattern
+builds, then to a `panic` whose message (`cannot cast 'X' to 'T'`) it assembles
+with `+`, so no opcode, no builtin and no engine change is involved and the VM,
+the AOT image and WebAssembly agree by construction. The target vocabulary is
+`isPatternTypeName` plus a class name; a nullable or a union is rejected because
+those are alternatives and `match` already asks for them one arm at a time. A
+cast is a **type test, not a conversion** (`1 as double` fails; `double(1)`
+converts), and when the compiler already knows the value's type no test is
+emitted. `as` stays contextual -- it is not a keyword, so no program loses the
+name -- which is also why the grammar needs no new entry. An implicit `any` ->
+narrow assignment is still unchecked; that is the remaining half of BACKLOG item
+43(c), not a bug in the cast.
+
 **The signature rule is the default (BACKLOG item 43).** Every compile rejects
 a user-written `fn` or lambda whose parameter or return type is not spelled out,
 and the error names `any` as the escape. Two things keep a file that predates
