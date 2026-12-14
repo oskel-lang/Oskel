@@ -10,6 +10,16 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **arm64: `contains`, `startsWith`, `endsWith` and `indexOf`.** A `s.method(arg)`
+  call is lowered by fusing the `GETTABLE` with the `CALL` (the shared
+  `fusedMemberCalls` analysis), so no bound-method closure is built; a method
+  read as a value still fails cleanly. `contains`/`startsWith`/`endsWith` are
+  byte comparisons and `indexOf` answers the code-point index of the first byte
+  match, matching the VM (including a multibyte needle). A method the backend
+  does not lower yet (any other string method, or an array/map method) exits 70
+  with a dedicated message instead of mis-compiling. `arm64_runtime_test` runs
+  the fixture on an arm64 macOS host; the image was also emulated under Unicorn
+  and matches the VM byte for byte.
 - **arm64: array and string slicing.** `$slice` lowers for both receivers: an
   array answers a fresh `AotArray` of the selected items and a string a fresh
   `AotString` of the selected code points, following Python's slice rule (a

@@ -372,9 +372,16 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     strings (a fresh `AotString` of the selected code points), following
     Python's rule (a nil bound is absent, a negative bound counts from the end,
     the step defaults to 1, a negative step reverses), with the receiver, bound
-    and zero-step errors worded like the VM. Still open: the string methods, so
-    the `aarch64-macos-aapcs64` target is still not exposed on the CLI and fails
-    with a dedicated message (exit 65, no output).
+    and zero-step errors worded like the VM. Method calls are fused from the
+    `GETTABLE`/`CALL` pair (`fusedMemberCalls`), so `s.contains`, `s.startsWith`,
+    `s.endsWith` and `s.indexOf` lower as direct byte operations (the last
+    answering the code-point index), and any method the backend does not lower
+    yet exits 70 with a dedicated message rather than mis-compiling. Still open:
+    the remaining string methods (`trim`, `substr`, `repeat`, `reversed`,
+    `chars`, `split`, `lines`, `replace`, `pad*`, and `upper`/`lower`, the last
+    two needing the Unicode case tables), so the `aarch64-macos-aapcs64` target
+    is still not exposed on the CLI and fails with a dedicated message (exit 65,
+    no output).
 
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable
     state-machine splitter (PHASE 11.2.3a/11.2.3b) and a top-level `await`

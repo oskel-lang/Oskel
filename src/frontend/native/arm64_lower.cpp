@@ -118,6 +118,11 @@ struct Runtime {
   Encoder::Label stringIndex;    // (AotString* s, long i) -> x0 AotString*
   Encoder::Label stringStep;     // (AotString* s, long at) -> x0 nextAt| -1, x1 AotString*
   Encoder::Label stringCompare;  // (AotString* a, AotString* b) -> x0 -1/0/1
+  Encoder::Label strFind;        // (AotString* hay, AotString* needle) -> x0 offset|-1
+  Encoder::Label strContains;    // (hay, needle) -> x0 tag, x1 bool
+  Encoder::Label strStartsWith;
+  Encoder::Label strEndsWith;
+  Encoder::Label strIndexOf;
   Message notCallable;
   Message badArith;
   Message divZero;
@@ -138,6 +143,8 @@ struct Runtime {
   Message iterFail;
   Message mapKeyTypeFail;
   Message strBoundsFail;
+  Message methodUnsupported;
+  Message methodArgType;
   Message strIndexTypeFail;
 };
 
@@ -1418,6 +1425,192 @@ std::size_t emitSlice(Encoder& e, const Runtime& rt, const Message& notSliceable
   e.bind(failStepZero);
   emitFailCall(e, rt.fail, stepZero);
   return mallocCall;
+}
+
+// x0 = hay (AotString*), x1 = needle (AotString*) -> x0 = byte offset of the
+// first occurrence, or -1. A byte search, so `contains`/`indexOf` agree with
+// the VM, whose `std::string::find` works on bytes.
+std::size_t emitStrFind(Encoder& e, Encoder::Label label) {
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.stpPre(23, 24, 31, -2);
+  e.movReg(19, 0);       // hay
+  e.movReg(20, 1);       // needle
+  e.ldrUoff(21, 19, 0);  // hayLen
+  e.ldrUoff(22, 20, 0);  // needleLen
+  Encoder::Label notFound = e.newLabel();
+  Encoder::Label found = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.cmpReg(22, 21);
+  e.bCond(Encoder::Gt, notFound);  // needle longer than hay
+  e.subReg(23, 21, 22);            // limit = hayLen - needleLen
+  e.movz(9, 0);                    // i
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label cmpLoop = e.newLabel();
+  Encoder::Label mismatch = e.newLabel();
+  e.bind(loop);
+  e.cmpReg(9, 23);
+  e.bCond(Encoder::Gt, notFound);
+  e.movz(10, 0);  // j
+  e.bind(cmpLoop);
+  e.cmpReg(10, 22);
+  e.bCond(Encoder::Ge, found);
+  e.addReg(11, 19, 9);
+  e.addReg(11, 11, 10);
+  e.addImm(11, 11, 8);  // hay + 8 + i + j
+  e.ldrb(12, 11, 0);
+  e.addReg(13, 20, 10);
+  e.addImm(13, 13, 8);  // needle + 8 + j
+  e.ldrb(14, 13, 0);
+  e.cmpReg(12, 14);
+  e.bCond(Encoder::Ne, mismatch);
+  e.addImm(10, 10, 1);
+  e.b(cmpLoop);
+  e.bind(mismatch);
+  e.addImm(9, 9, 1);
+  e.b(loop);
+  e.bind(found);
+  e.movReg(0, 9);
+  e.b(done);
+  e.bind(notFound);
+  e.movImm64(0, static_cast<std::uint64_t>(-1));
+  e.bind(done);
+  e.ldpPost(23, 24, 31, 2);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  return 0;
+}
+
+// x0 = hay, x1 = needle -> (x0 = tag, x1 = payload) of the boolean answer.
+std::size_t emitStringContains(Encoder& e, const Runtime& rt, Encoder::Label label) {
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.movReg(19, 0);
+  e.movReg(20, 1);
+  e.movReg(0, 19);
+  e.movReg(1, 20);
+  e.bl(rt.strFind);
+  e.movImm64(1, 0);  // payload = false
+  Encoder::Label notNeg = e.newLabel();
+  e.movImm64(9, static_cast<std::uint64_t>(-1));
+  e.cmpReg(0, 9);
+  e.bCond(Encoder::Ne, notNeg);
+  Encoder::Label done = e.newLabel();
+  e.b(done);
+  e.bind(notNeg);
+  e.movImm64(1, 1);  // payload = true
+  e.bind(done);
+  e.movz(0, static_cast<std::uint16_t>(kTagBool));
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  return 0;
+}
+
+// x0 = hay, x1 = needle -> boolean. `x4` selects the end (endsWith) or the
+// start (startsWith) of `hay` as the comparison origin.
+std::size_t emitStringAffix(Encoder& e, Encoder::Label label, bool fromEnd) {
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.movReg(19, 0);       // hay
+  e.movReg(20, 1);       // needle
+  e.ldrUoff(9, 19, 0);   // hayLen
+  e.ldrUoff(10, 20, 0);  // needleLen
+  e.movImm64(1, 0);      // payload = false
+  Encoder::Label done = e.newLabel();
+  e.cmpReg(10, 9);
+  e.bCond(Encoder::Gt, done);  // needle longer -> false
+  e.movz(11, 0);               // origin
+  if (fromEnd) {
+    e.subReg(11, 9, 10);  // origin = hayLen - needleLen
+  }
+  e.movz(12, 0);  // i
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label success = e.newLabel();
+  e.bind(loop);
+  e.cmpReg(12, 10);
+  e.bCond(Encoder::Ge, success);
+  e.addReg(13, 19, 11);
+  e.addReg(13, 13, 12);
+  e.addImm(13, 13, 8);  // hay + 8 + origin + i
+  e.ldrb(14, 13, 0);
+  e.addReg(15, 20, 12);
+  e.addImm(15, 15, 8);  // needle + 8 + i
+  e.ldrb(16, 15, 0);
+  e.cmpReg(14, 16);
+  e.bCond(Encoder::Ne, done);  // mismatch -> false
+  e.addImm(12, 12, 1);
+  e.b(loop);
+  e.bind(success);
+  e.movImm64(1, 1);  // payload = true
+  e.bind(done);
+  e.movz(0, static_cast<std::uint16_t>(kTagBool));
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  return 0;
+}
+
+// x0 = hay, x1 = needle -> (x0 = tag, x1 = payload) of the code-point index of
+// the first byte match, or -1. The VM counts the code points in the prefix.
+std::size_t emitStringIndexOf(Encoder& e, const Runtime& rt, Encoder::Label label) {
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.movReg(19, 0);
+  e.movReg(20, 1);
+  e.movReg(0, 19);
+  e.movReg(1, 20);
+  e.bl(rt.strFind);
+  Encoder::Label neg = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.movImm64(9, static_cast<std::uint64_t>(-1));
+  e.cmpReg(0, 9);
+  e.bCond(Encoder::Eq, neg);
+  e.movReg(21, 0);  // byte offset of the match
+  e.addImm(22, 19, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.movz(9, 0);   // i
+  e.movz(10, 0);  // code point count
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label countDone = e.newLabel();
+  Encoder::Label skip = e.newLabel();
+  e.bind(loop);
+  e.cmpReg(9, 21);
+  e.bCond(Encoder::Ge, countDone);
+  e.addReg(11, 22, 9);
+  e.ldrb(12, 11, 0);
+  e.movz(13, 0xC0);
+  e.andReg(12, 12, 13);
+  e.cmpImm(12, 0x80);
+  e.bCond(Encoder::Eq, skip);  // a continuation byte is not a new code point
+  e.addImm(10, 10, 1);
+  e.bind(skip);
+  e.addImm(9, 9, 1);
+  e.b(loop);
+  e.bind(countDone);
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.movReg(1, 10);
+  e.b(done);
+  e.bind(neg);
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.movImm64(1, static_cast<std::uint64_t>(-1));
+  e.bind(done);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  return 0;
 }
 
 struct FormatCalls {
@@ -2864,8 +3057,29 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
   };
 
   std::vector<Encoder::Label> labels(proto.code.size());
-  for (const std::size_t index : jumpTargetIndices(proto)) {
+  const std::unordered_set<std::size_t> arm64Targets = jumpTargetIndices(proto);
+  for (const std::size_t index : arm64Targets) {
     if (index < labels.size()) labels[index] = e.newLabel();
+  }
+  // A `GETTABLE R[a], R[b], <name>` whose result is consumed by `CALL R[a], n`
+  // is a method call. Lowering the pair directly avoids a bound-method closure
+  // for the common `s.method(...)` shape; a method read as a value is not
+  // fused and keeps the normal member path.
+  std::unordered_set<std::size_t> skipGet;
+  std::unordered_map<std::size_t, std::pair<int, std::string>> callInfo;
+  {
+    const std::vector<int> fused = fusedMemberCalls(proto, arm64Targets);
+    for (std::size_t i = 0; i < proto.code.size(); ++i) {
+      if (fused[i] == 0 || proto.code[i].op != OpCode::GETTABLE) continue;
+      const std::string name = proto.constants[static_cast<std::size_t>(-fused[i] - 1)].asStr();
+      for (std::size_t j = i + 1; j < proto.code.size() && j <= i + 32; ++j) {
+        if (fused[j] == fused[i] && proto.code[j].op == OpCode::CALL) {
+          skipGet.insert(i);
+          callInfo[j] = {proto.code[i].b, name};
+          break;
+        }
+      }
+    }
   }
 
   const auto targetOf = [&](int index) -> Encoder::Label {
@@ -3124,6 +3338,47 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
       }
       case OpCode::CALL: {
         const Runtime& rt = requireRuntime();
+        if (callInfo.count(i) != 0) {
+          const auto& info = callInfo.at(i);
+          const int recvReg = info.first;
+          const std::string& name = info.second;
+          const bool known =
+              name == "contains" || name == "startsWith" || name == "endsWith" || name == "indexOf";
+          Encoder::Label unsupported = e.newLabel();
+          Encoder::Label done = e.newLabel();
+          e.ldrUoff(9, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * recvReg));
+          e.cmpImm(9, static_cast<std::uint32_t>(kTagStr));
+          e.bCond(Encoder::Ne, unsupported);
+          if (!known) {
+            e.b(unsupported);
+          } else {
+            e.ldrUoff(0, kRegFileBase,
+                      static_cast<std::uint32_t>(kSlotSize * recvReg + kSlotPayload));
+            e.ldrUoff(10, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * (ins.a + 1)));
+            e.cmpImm(10, static_cast<std::uint32_t>(kTagStr));
+            Encoder::Label argOk = e.newLabel();
+            e.bCond(Encoder::Eq, argOk);
+            emitFailCall(e, rt.fail, rt.methodArgType);
+            e.bind(argOk);
+            e.ldrUoff(1, kRegFileBase,
+                      static_cast<std::uint32_t>(kSlotSize * (ins.a + 1) + kSlotPayload));
+            if (name == "contains") {
+              e.bl(rt.strContains);
+            } else if (name == "startsWith") {
+              e.bl(rt.strStartsWith);
+            } else if (name == "endsWith") {
+              e.bl(rt.strEndsWith);
+            } else {
+              e.bl(rt.strIndexOf);
+            }
+            emitStore(e, ins.a, 0, 1);
+            e.b(done);
+          }
+          e.bind(unsupported);
+          emitFailCall(e, rt.fail, rt.methodUnsupported);
+          e.bind(done);
+          break;
+        }
         e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
         e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a + kSlotPayload));
         e.movImm64(2, static_cast<std::uint64_t>(ins.b));
@@ -3234,6 +3489,7 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         break;
       }
       case OpCode::GETTABLE: {
+        if (skipGet.count(i) != 0) break;
         // R[a] = R[b][R[c]] or R[b].<name>. An array takes an int index (a
         // negative one counts back) and `length`; a map takes a string key
         // (dynamic, or the constant member name) and `length`.
@@ -3976,6 +4232,11 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   rt.stringIndex = e.newLabel();
   rt.stringStep = e.newLabel();
   rt.stringCompare = e.newLabel();
+  rt.strFind = e.newLabel();
+  rt.strContains = e.newLabel();
+  rt.strStartsWith = e.newLabel();
+  rt.strEndsWith = e.newLabel();
+  rt.strIndexOf = e.newLabel();
   const Message space = addMessage(e, blobs, " ");
   const Message newline = addMessage(e, blobs, "\n");
   const Message trueText = addMessage(e, blobs, "true");
@@ -4050,6 +4311,13 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   const std::size_t stringIndexMalloc = emitStringIndex(e, rt.stringIndex, rt, rt.utf8Length);
   const std::size_t stringStepMalloc = emitStringStep(e, rt.stringStep);
   emitStringCompare(e, rt.stringCompare);
+  emitStrFind(e, rt.strFind);
+  emitStringContains(e, rt, rt.strContains);
+  emitStringAffix(e, rt.strStartsWith, false);
+  emitStringAffix(e, rt.strEndsWith, true);
+  emitStringIndexOf(e, rt, rt.strIndexOf);
+  rt.methodUnsupported = addMessage(e, blobs, "arm64: this method is not lowered yet");
+  rt.methodArgType = addMessage(e, blobs, "string method argument must be a string");
 
   const Encoder::Label program = e.newLabel();
   e.bind(program);
