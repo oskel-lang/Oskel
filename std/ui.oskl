@@ -1599,7 +1599,7 @@ fn insertText(root: any, text: string): bool {
     return node.insert(text);
   }
   if (type(node) == "Menu" || type(node) == "ContextMenu" ||
-      type(node) == "MenuBar") {
+  type(node) == "MenuBar") {
     return node.typeahead(text);
   }
   if (type(node) == "Select" && node.searchable && node.expanded) {
