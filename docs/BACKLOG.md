@@ -379,10 +379,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     (`repeat` guards the negative count and the 64 MiB ceiling, `reversed` walks
     code points), as are `trim`/`trimStart`/`trimEnd` over the Unicode
     White_Space set. Any method the backend does not lower yet exits 70 with a
-    dedicated message rather than mis-compiling. Still open: the remaining
-    string methods (`substr`, `chars`, `split`, `lines`, `replace`, `pad*`, and
-    `upper`/`lower`, the last two needing the Unicode case tables), so the
-    `aarch64-macos-aapcs64` target
+    dedicated message rather than mis-compiling, and `substr` slices by code
+    point. Still open: the remaining string methods (`chars`, `split`, `lines`,
+    `replace`, `pad*`, and `upper`/`lower`, the last two needing the Unicode case
+    tables), so the `aarch64-macos-aapcs64` target
     is still not exposed on the CLI and fails with a dedicated message (exit 65,
     no output).
 

@@ -10,6 +10,10 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **arm64: `substr`.** `s.substr(start[, length])` slices by code point with the
+  VM's negative-index and clamp rules, so a multibyte character is one unit. The
+  byte range is found by walking code points; the result is a fresh string.
+  Pinned by `arm64_runtime_test` and matched the VM under Unicorn.
 - **arm64: `trim`, `trimStart` and `trimEnd`.** Strip Unicode White_Space
   (`kUnicodeSpaceRanges`) from the selected end(s) with a code-point decode, so
   a multibyte character and an ideographic space are handled like the VM. The
