@@ -756,6 +756,14 @@ menu may itself be a popup, so nested popups work. Moving the pointer across
 the top-level headers of an open popup switches the open submenu, and the
 previous child's nested popups close.
 
+Typing a prefix while the menu is focused jumps to the next visible item that
+starts with it, case-insensitively, skipping separators, headers and disabled
+rows. The buffer resets after 800 ms of inactivity, a repeated prefix cycles to
+the next match, and a prefix that matches nothing retries with its last
+character, so holding one key walks the items that share it. In popup mode the
+prefix is forwarded to the open submenu when the popup holds the focus, so
+typing inside a floating child searches the child's rows.
+
 `MenuBar(labels, menus)` puts top-level menus in a horizontal bar. Attach it
 with `Window.withMenuBar(bar)`: the bar takes its `height` from the top of the
 window, the content is placed below it, and the open popup is painted after
