@@ -1287,15 +1287,21 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     where the tree needs 127, so it builds a complete 256-slot table of the
     wrong symbols and the literals come back wrong with no error at all.
     `zstd` decodes those weights with `FSE_decompress_wksp`
-    (`lib/common/fse_decompress.c`), whose loop is four symbols per turn and
-    whose stop condition is `BIT_reloadDStream == BIT_DStream_overflow`
-    (`bitsConsumed > 64`), not "the first bit past the buffer start" as the
-    loop here does. The next step is a faithful port of that reader: the
-    section above is small enough to follow by hand, and a port that
-    reproduces the reference on `skew6000` (which decodes correctly today)
-    is the yardstick. Until then the decoder must not be trusted for
-    large-alphabet frames; the encoder is unaffected, since it writes the
-    direct description only.
+    (`lib/common/fse_decompress.c`): four symbols per turn over a sliding
+    64-bit window (`BIT_DStream`), stopping on `BIT_DStream_overflow`
+    (`bitsConsumed > 64`), never on "the first bit past the buffer start" as
+    the loop here does. A first port of that window was tried and **reverted**
+    because it stopped after a handful of symbols and broke the `wide` case:
+    the missing piece is `BIT_reloadDStream`'s partial-slide rule (the third
+    branch, which returns `endOfBuffer` while `ptr` is between `start` and
+    `start+8`), and a port must reproduce `wide` before it is worth keeping.
+    Note what the damage looks like: the n128 frame comes back with the right
+    length and only **two** wrong bytes, not the couple of hundred a missing
+    seven symbols would cost, so the tree is close to right and the suspect
+    is the code assignment for symbols that share a weight (or the implicit
+    last symbol), not the alphabet. Until then the decoder must not be
+    trusted for large-alphabet frames; the encoder is unaffected, since it
+    writes the direct description only.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
