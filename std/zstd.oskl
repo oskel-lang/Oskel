@@ -425,6 +425,19 @@ fn _fpeek(fr: map, count: int): int {
   return value;
 }
 
+// The reader is out of bits when it sits on the first byte with nothing left
+// in it. `zstd` asks this before it decodes a symbol, not after, which is what
+// makes a stream carry exactly the symbols the encoder wrote.
+fn _bdone(br: map): bool {
+  if (br.byte > br.start) {
+    return false;
+  }
+  if (br.byte < br.start) {
+    return true;
+  }
+  return br.bit < 0;
+}
+
 fn _bstart(data: array, start: int, end: int): map {
   if (end <= start) {
     panic("std.zstd.decode: empty bitstream");
@@ -640,18 +653,22 @@ fn _readHuffman(data: array, start: int, end: int): map {
     let br = _bstart(data, parsed.next, streamEnd);
     var state1 = _bget(br, table.log);
     var state2 = _bget(br, table.log);
-    while (len(weights) < 255) {
-      weights.push(table.symbols[state1]);
-      state1 = table.newState[state1] + _bget(br, table.nbBits[state1]);
-      if (br.byte < br.start) {
-        weights.push(table.symbols[state2]);
-        break;
-      }
-      weights.push(table.symbols[state2]);
-      state2 = table.newState[state2] + _bget(br, table.nbBits[state2]);
-      if (br.byte < br.start) {
+    var next1 = true;
+    while (len(weights) < 255 && !_bdone(br)) {
+      if (next1) {
         weights.push(table.symbols[state1]);
-        break;
+        state1 = table.newState[state1] + _bget(br, table.nbBits[state1]);
+        next1 = false;
+      } else {
+        weights.push(table.symbols[state2]);
+        state2 = table.newState[state2] + _bget(br, table.nbBits[state2]);
+        next1 = true;
+      }
+    }
+    if (len(weights) < 255) {
+      weights.push(table.symbols[next1 ? state1 : state2]);
+      if (len(weights) < 255) {
+        weights.push(table.symbols[next1 ? state2 : state1]);
       }
     }
     pos = streamEnd;

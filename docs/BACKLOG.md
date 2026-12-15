@@ -1244,6 +1244,15 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     interop fixtures against real frames), then write the encoder against that
     single rule. Doing it the other way round is what produced the
     reference-rejected frame.
+    **A real frame already fails to decode.** While checking the tail rule, a
+    6000-byte payload of skewed random bytes compressed by Python's
+    `zstandard` at level 19 fails with `corrupt huffman tree` on the weights
+    the FSE branch decodes (189 weights whose sum does not leave a power of
+    two), with the loop in either order, so the defect predates the tail
+    work. Reproduce with
+    `zstandard.ZstdCompressor(level=19).compress(bytes(random.choices(range(256), weights=[200]*20+[1]*236, k=6000)))`
+    and seed 7. It is the first thing to chase: the encoder cannot be trusted
+    against a decoder that rejects a frame the reference wrote.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
