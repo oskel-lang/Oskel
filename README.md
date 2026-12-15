@@ -2,6 +2,18 @@
 
 # Oskel Programming Language 
 
+Oskel is a small, dynamically typed language that runs the same source on a
+bytecode VM, as a freestanding native binary, as a WebAssembly module and on
+bare metal -- no runtime to install. It ships a real declarative UI toolkit
+(`std.ui`, drawn through SDL3 and Skia), real OS threads, `async`/`await`, a
+package manager and a language server, so a desktop app, a command-line tool
+and a browser demo are one language and one toolchain instead of four.
+
+![The std.ui widget gallery running natively](examples/ui/screenshots/gallery.png)
+
+*`examples/ui/gallery.oskl`, a `std.ui` widget gallery; the same widget tree
+also runs in a browser through WebAssembly (`examples/ui/browser`).*
+
 **Oskel** is a dynamic, general-purpose programming language implemented from scratch in **C++17**. The project includes the lexer, the parser, the AST, the bytecode compiler, the register-based virtual machine and the standard library, with no external dependencies beyond the C++ standard library.
 
 Its goal is to be small, readable and easy to study: a single executable, a Lua-style bytecode architecture and a familiar syntax with braces and semicolons.
@@ -941,7 +953,7 @@ a CI gate.
 Current limitations:
 
 - Dynamic typing. The product model is Lua's: source code is always compiled to bytecode and run on the VM. The CLI and the REPL both compile to bytecode and run on the register-based VM; the AST is never executed.
-- The development engine (`oskel`) also ships an **experimental JIT** for a narrow integer subset: a *leaf* function whose body only manipulates `nil`/`bool`/`int` is compiled to native x86-64 the first time it is called. A compile-time optimizer folds constants and applies them as machine immediates (`i * 2` becomes one `shl`), a comparison that only feeds the branch after it becomes `cmp; jcc`, and a web-based register allocator with copy coalescing gives each value its own register (a copy whose ends do not interfere disappears, and a slot only keeps its stack slot when the seven-register pool runs out), so a tight integer loop runs about 420x faster than the interpreter and within ~1.08x of a hand-written `-O2` C++ loop. Everything else keeps running on the interpreter, so results never change. It is a development-engine feature only: `oskel build` and the generated binary never contain it (`oskel --no-jit` disables it).
+- The development engine (`oskel`) also ships an **experimental JIT** for a narrow integer subset: a *leaf* function whose body only manipulates `nil`/`bool`/`int` is compiled to native x86-64 the first time it is called. A compile-time optimizer folds constants and applies them as machine immediates (`i * 2` becomes one `shl`), a comparison that only feeds the branch after it becomes `cmp; jcc`, and a web-based register allocator with copy coalescing gives each value its own register (a copy whose ends do not interfere disappears, and a slot only keeps its stack slot when the seven-register pool runs out), so a tight integer loop runs about 420x faster than the interpreter and within ~1.08x of a hand-written `-O2` C++ loop. Everything else keeps running on the interpreter, so results never change. It is a development-engine feature only: `oskel build` and the generated binary never contain it (`oskel --no-jit` disables it). That subset is **frozen**: the JIT does not grow until the language core is at 100% on the three engines (the VM, the x86-64 AOT backend and WebAssembly), so a feature is added to the core first and the JIT stays a development accelerator, never the place where a feature exists alone.
 - A class may extend one parent (`extends`) and call it with `super(...)`/`super.method(...)`; multiple inheritance is not supported, and composition remains the alternative. A `struct` (data only, no methods) is a named map shape checked at compile time. A `class` (fields plus methods, PHASE 6.8) is the method-carrying form: it is parser sugar over a map plus closures capturing an explicit `self`, instantiated by calling the class name (no `new`). Inheritance (PHASE 12.3) is compile-time metadata over the same map shape, so it needs no new opcode and works on the VM, the AOT backend and WASM. An `interface` or `trait` (PHASE 12.1) declares a compile-time contract, with optional default method bodies, and `class ... implements ...` validates it; there is no runtime interface value. An interface can be imported like an enum (PHASE 12.2): selective and wildcard imports expose its name, a qualified import exposes `alias.Interface`.
 - There is no `try`/`catch` *statement* or catchable exceptions. Errors are values: `error(message, code?)` builds a first-class error value and `isError(value)` detects it. `pcall(fn, ...)` turns a raised runtime error into a `{ok, value, error}` map instead of aborting. Two operators work on error values: `try expr` propagates one to the caller (Rust's `?`) and `expr catch default` recovers locally (Zig's `catch`). `panic()` is for unrecoverable errors.
 - Modules use Java-style `import` (`import std.math;`, `import std.math.*;`, `import std.math as m;`, `import { sqrt } from std.math;`) with compile-time conflict detection for `.*` and a reserved `std.` prefix. There is no `require`; modules are loaded eagerly and a cyclic import is a compile error.
@@ -958,6 +970,12 @@ Current limitations:
 
 Ideas for future versions:
 
+- **Parity before new surface.** The VM and the x86-64 AOT backend define the
+  language today. WebAssembly is closing the last host-backed gap (the file
+  family, which a WASI or Node host can back) and arm64 is closing the
+  string-method and map-key gap before its target is exposed on the CLI. A
+  feature that does not run on all three engines is unfinished, and the JIT
+  stays inside its formal subset until the core is complete there.
 - Completing the remaining AOT targets and container work (PHASE 7/10):
   the portable language and library surface already compiles to native code.
 - User-defined methods on structs.

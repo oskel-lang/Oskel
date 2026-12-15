@@ -105,7 +105,11 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 ## 5. JIT (`src/runtime/jit/jit.cpp`)
 
 1. **[P1]** The JIT compiles only `nil`/`bool`/`int`/`float`/`double`: no
-   strings, containers, `CALL`, `SETGLOBAL`. A `GETGLOBAL` is read now when the
+   strings, containers, `CALL`, `SETGLOBAL`. **Frozen until core parity (owner
+   decision, 2026-12):** this subset does not grow while the VM, the x86-64 AOT
+   backend and WebAssembly are still closing their own gaps; a feature lands in
+   the core first, and the JIT never becomes the only place a feature exists. A
+   `GETGLOBAL` is read now when the
    chunk writes the name only with scalar constants of one kind (the value is
    staged into the frame and the VM re-checks its tag on every call, so a REPL
    chunk that redefines it falls back to the interpreter); a global the program
@@ -136,8 +140,20 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 ## 6. AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`)
 
-26. **[P1]** WebAssembly backend gaps (PHASE 9). The backend behind
-    `Target::wasm32()` (`src/frontend/native/wasm.cpp`) covers the scalar core,
+26. **[P1]** WebAssembly backend gaps (PHASE 9). **Parity target (owner
+    decision, 2026-12):** the module covers the whole language and the portable
+    standard library; only what a WebAssembly module cannot host stays out -- a
+    native UI window, OS threads, a raw FFI/loader, C `errno` and sockets. The
+    remaining language-level gap is the file family (the 16
+    `readFile`/`writeFile`/`fileExists`/`fs*` names), which a WASI or Node host
+    can back, so it is the next slice rather than a permanent exception. That
+    slice changes a design line: `include/native/builtin_catalogue.h` records
+    `Files` as a hosted surface WebAssembly lacks, and
+    `tests/check_builtin_catalogue.cmake` requires the module to implement
+    exactly the `Core` names, so the catalogue needs a WASM capability (or the
+    check needs the file names as an explicit WASM set) before the builtins
+    land. The backend behind `Target::wasm32()`
+    (`src/frontend/native/wasm.cpp`) covers the scalar core,
     arrays, maps, slicing, variadic functions, the array/map/string/range
     methods, `random`/`seed`, `std/json`, `std/datetime`, `std/collections`,
     `std/path`, `std/csv`, `std/hash`, `std/uuid`, `std/url`, `std/cli`,
@@ -374,7 +390,11 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     the step defaults to 1, a negative step reverses), with the receiver, bound
     and zero-step errors worded like the VM. Still open: the string methods, so
     the `aarch64-macos-aapcs64` target is still not exposed on the CLI and fails
-    with a dedicated message (exit 65, no output).
+    with a dedicated message (exit 65, no output). **Parity target (owner
+    decision, 2026-12):** close arm64 in this order -- the nineteen string
+    methods over the existing `utf8`/`str` helpers, the non-string map key
+    (item 50), then the CLI exposure and the target matrix entry. The target
+    stays experimental until that slice lands.
 
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable
     state-machine splitter (PHASE 11.2.3a/11.2.3b) and a top-level `await`
