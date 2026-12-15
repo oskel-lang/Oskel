@@ -1181,6 +1181,9 @@ may change between minor versions.
   `inf`/`-inf`/`nan` and the signed zero have their own paths.
 
 ### Fixed
+- **`std/ui.oskl` is formatted again.** A wrapped `if` condition landed with a
+  hand-indented continuation line, so `oskel.fmt_corpus` failed on `main`;
+  the corpus style puts the continuation at the statement's own indentation.
 - **The front-end C ABI answers paths with forward slashes, so `frontend_c_test`
   passes on Windows.** A Windows path reaches the ABI as
   `C:\Users\x\AppData\Local\Temp/oskel-frontend-c-project/helper.oskl`: the
