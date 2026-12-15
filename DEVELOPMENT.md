@@ -3811,11 +3811,14 @@ three lowerings.
   printing, `type`, a later `mapSet`) is unchanged; the fast path is AOT-only
   and the VM keeps its builder, so parity holds by construction. A field whose
   initializer is an expression, a class with a parent (its builder starts by
-  calling the parent's) and a builder with no fields keep their code. 200 000
-  constructions of a two-field class: 13.1 -> 9.7 ms (-26%), with or without
-  `init`; `benchmarks/classes-shared.oskl` 40.7 -> 38.0 ms. The `classes` row
-  barely moves (47.4 -> 46.7) because the image shift dominates at that size
-  (§6 item 42), so the fixture is the metric of record. Tests:
+  calling the parent's) and a builder with no fields keep their code. 2 000 000
+  constructions on one tree with only this change swapped (median of five): two
+  fields 18.9 -> 12.9 ms (-32%), two fields plus an `init` 109.7 -> 65.9 ms
+  (-40%), and the control -- an empty class with one method, no field builder to
+  fill -- 69.7 -> 71.4 ms, unmoved. `benchmarks/classes-shared.oskl`
+  40.7 -> 38.0 ms; the `classes` row barely moves (47.4 -> 46.7) because the
+  image shift dominates at that size (§6 item 42), so the fixtures are the
+  metric of record. Tests:
   `tests/native_build_ctor.oskl` (every constant kind, the three refused
   shapes, `len`/iteration/printing/`type`, an `init` that overrides the filled
   values) and `lower_test`'s `testFieldBuilderIsFilledInPlace`, which asks

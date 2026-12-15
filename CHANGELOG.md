@@ -33,7 +33,9 @@ may change between minor versions.
   map is indistinguishable (same keys, same values, same order) while the calls
   disappear. A field whose initializer is an expression and a class with a
   parent keep their builder. 200 000 constructions of a two-field class went
-  from 13.1 ms to 9.7 ms, and `classes-shared` from 40.7 ms to 38.0 ms. Fixture:
+  from 18.9 ms to 12.9 ms and the same class with an `init` from 109.7 ms to
+  65.9 ms, while an empty class is unmoved; `classes-shared` 40.7 ms to
+  38.0 ms. Fixture:
   `tests/native_build_ctor.oskl`.
 - **`ToastStack` pauses on hover.** A toast under the pointer stops its
   timeout and resumes with the remaining time when the pointer leaves, so a
