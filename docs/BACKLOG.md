@@ -546,8 +546,22 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     the missing piece is `BIT_reloadDStream`'s partial-slide rule (the third
     branch, which returns `endOfBuffer` while `ptr` is between `start` and
     `start+8`), and a port must reproduce `wide` before it is worth keeping.
-    Measured: the decoded output holds **121 distinct symbols** where the
-    payload holds **128**, so the tree really is short by seven symbols and
+    Geometry, verified against the block: the frame is 3533 bytes, the block
+    body starts at 10 and its 3523 bytes end exactly at the frame end, the
+    literals header `0afaf836` gives `regen` **4000** -- the whole payload, so
+    there are no matches and the literals *are* the payload -- with
+    `comp` 3518 and four streams. The literals section is `[10, 3528)` and the
+    sequences take the last 5 bytes; the tree byte at 14 is 10, so the tree is
+    `[15, 25)`: a 3-byte description (`FSE_readNCount` transcribed from
+    `lib/common/entropy_common.c` gives `[0,1,30,1]`, log 5, agreeing with the
+    module) and a 7-byte weight stream. Its table has 28 of 32 slots with
+    `nbBits` 0, two with 1 and two with 5, so 127 weights need about 58 bits
+    of the 56 the stream holds -- tight but not impossible, since the walk's
+    cost is not the slot average. A sweep over the state order, their bit
+    order, the start offset and the tail tops out at **127 distinct** symbols
+    with an ad-hoc rule (everything low-first, 7-bit start), which is
+    overfitting rather than the answer. Measured: the decoded output holds
+    **121 distinct symbols** where the payload holds **128**, so the tree really is short by seven symbols and
     3953 of the 4000 bytes come back wrong. The two initial states read
     naturally from the end are `(2, 0)`; sweeping all 32x32 pairs finds eight
     that give a tree of exactly 128 symbols, but forcing those states does
