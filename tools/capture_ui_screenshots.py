@@ -117,6 +117,9 @@ EXAMPLES = [
     ("time_picker", ROOT / "examples/ui/time_picker.oskl",
      "Oskel time picker",
      ROOT / "examples/ui/screenshots/time_picker.png"),
+    ("toast_pause", ROOT / "examples/ui/toast_pause.oskl",
+     "Oskel toast pause",
+     ROOT / "examples/ui/screenshots/toast_pause.png"),
     ("context_menu", ROOT / "examples/ui/context_menu.oskl",
      "Oskel context menu",
      ROOT / "examples/ui/screenshots/context_menu.png"),
@@ -134,6 +137,11 @@ GIF_FRAME_MS = 80
 
 # (name, source, output, frame scroll offsets)
 GIFS = {
+    "toast_pause": (
+        ROOT / "examples/ui/toast_pause.oskl",
+        ROOT / "examples/ui/screenshots/toast_pause.gif",
+        (0, 1, 2, 1, 0),
+    ),
     "input_scroll": (
         ROOT / "examples/ui/input_scroll.oskl",
         ROOT / "examples/ui/screenshots/input_scroll.gif",

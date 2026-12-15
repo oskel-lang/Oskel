@@ -1067,6 +1067,80 @@ void emitFieldBuilderBody(CodeGen& cg, const Bytecode& proto, const FieldBuilder
                  static_cast<std::int64_t>(shape.fields.size()));
 }
 
+// PHASE 14.14: the field inline cache. A member read or write with a constant
+// name caches the entry the name resolved to, in three hidden slots: the class
+// name the receiver carries, the entry index and the canonical key stored at
+// that index. The class name is what makes the index meaningful (one field
+// builder builds every instance of a class, so its declared fields sit at the
+// same indices) and the key pointer is what makes a stale index harmless (a
+// `delete` shifts the entries, the key stops matching and the site falls back).
+// Nothing is cached for a plain map -- it carries no class name -- so a map
+// pays the checks and keeps the helper.
+//
+// On entry rdi:rsi is the receiver, rdx:rcx the name value; `entry` receives
+// the address of the matching entry. `miss` is taken for every receiver the
+// cache cannot vouch for.
+void emitFieldCacheCheck(CodeGen& cg, int cacheSlot, X64Reg entry, X64Reg scratch, X64Reg scratch2,
+                         CodeGen::Label miss) {
+  cg.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(AotTag::Map));
+  cg.jcc(Jcc::Ne, miss);
+  cg.movFromMem(scratch, X64Reg::Rsi, kAotMapClassNameOffset);
+  cg.testReg(scratch);
+  cg.jcc(Jcc::Eq, miss);
+  cg.movFromMem(scratch2, kAotGlobalBase, kSlotSize * cacheSlot + kSlotPayload);
+  cg.cmpReg(scratch, scratch2);
+  cg.jcc(Jcc::Ne, miss);
+  // The index is checked against the length before the entry is touched. The
+  // `delete` emitter clears the record it vacates, so the key comparison alone
+  // rejects a stale index today; this check keeps the hit path sound on its own
+  // terms instead of on that emitter's invariant, and a shift only ever moves a
+  // key to a lower index, so "in range and the key matches" is enough.
+  cg.movFromMem(scratch2, kAotGlobalBase, kSlotSize * (cacheSlot + 1) + kSlotPayload);
+  cg.movFromMem(scratch, X64Reg::Rsi, kAotMapLengthOffset);
+  cg.cmpReg(scratch2, scratch);
+  cg.jcc(Jcc::Ae, miss);
+  cg.movFromMem(entry, X64Reg::Rsi, kAotMapEntriesOffset);
+  cg.imulImm32(scratch2, scratch2, static_cast<std::int32_t>(kAotMapEntrySize));
+  cg.addReg(entry, scratch2);
+  cg.movFromMem(scratch2, kAotGlobalBase, kSlotSize * (cacheSlot + 2) + kSlotPayload);
+  cg.movFromMem(scratch, entry, kAotMapEntryKeyOffset);
+  cg.cmpReg(scratch2, scratch);
+  cg.jcc(Jcc::Ne, miss);
+}
+
+// The cold half: publish the entry this name resolves to, for a class instance
+// only. The receiver and the name are the registers the slow path runs with, so
+// they are pushed across the call instead of being reloaded -- a second
+// `loadMemberName` would lay the same bytes in the image a second time. It runs
+// before the helper, never after: a class instance has a fixed field set, so a
+// name `mapFind` cannot place is an error the helper raises, and no write ever
+// appends to an instance and shifts the indices.
+void emitFieldCachePublish(CodeGen& cg, int cacheSlot, const AotRuntimeHandles& rt) {
+  CodeGen::Label skip = cg.newLabel();
+  cg.push(X64Reg::Rdi);
+  cg.push(X64Reg::Rsi);
+  cg.push(X64Reg::Rdx);
+  cg.push(X64Reg::Rcx);
+  cg.push(X64Reg::R8);  // the value a member write is about to store
+  cg.push(X64Reg::R9);
+  cg.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(AotTag::Map));
+  cg.jcc(Jcc::Ne, skip);
+  cg.movFromMem(X64Reg::R10, X64Reg::Rsi, kAotMapClassNameOffset);
+  cg.testReg(X64Reg::R10);
+  cg.jcc(Jcc::Eq, skip);
+  cg.movReg(X64Reg::Rdi, X64Reg::Rsi);  // the map
+  cg.movReg(X64Reg::Rsi, X64Reg::Rcx);  // the name
+  cg.leaMem(X64Reg::Rdx, kAotGlobalBase, kSlotSize * cacheSlot);
+  cg.callLabel(rt.fieldCache);
+  cg.bind(skip);
+  cg.pop(X64Reg::R9);
+  cg.pop(X64Reg::R8);
+  cg.pop(X64Reg::Rcx);
+  cg.pop(X64Reg::Rdx);
+  cg.pop(X64Reg::Rsi);
+  cg.pop(X64Reg::Rdi);
+}
+
 // Global variables (PHASE 7c.2a). The compiler names a global by a string
 // constant index (`instruction.b`), but the binary has no strings: each
 // distinct name gets an index into a flat `AotValue` array. The lowerer
@@ -4910,8 +4984,28 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         loadValue(cg, instr.c, X64Reg::Rdx, X64Reg::Rcx);
         cg.callLabel(rt.tableGet);
       } else {
+        const int cacheSlot = index < icSlots.size() ? icSlots[index] : -1;
         loadMemberName(cg, proto, instr.c, X64Reg::Rdx, X64Reg::Rcx, stringConstants);
-        cg.callLabel(rt.memberGet);
+        if (cacheSlot < 0) {
+          cg.callLabel(rt.memberGet);
+        } else {
+          // PHASE 14.14: a field of a class instance is a load, not a call. The
+          // cache is validated before it is used, so a plain map, another class
+          // and a field the instance lost all take the helper and its
+          // diagnostics; only the shape the cache proved skips them.
+          CodeGen::Label miss = cg.newLabel();
+          CodeGen::Label done = cg.newLabel();
+          emitFieldCacheCheck(cg, cacheSlot, X64Reg::Rax, X64Reg::R10, X64Reg::R11, miss);
+          // rax:rdx is the tagged value, so the payload goes first: the tag load
+          // is what overwrites the entry address.
+          cg.movFromMem(X64Reg::Rdx, X64Reg::Rax, kAotMapEntryValuePayloadOffset);
+          cg.movFromMem(X64Reg::Rax, X64Reg::Rax, kAotMapEntryValueOffset);
+          cg.jmp(done);
+          cg.bind(miss);
+          emitFieldCachePublish(cg, cacheSlot, rt);
+          cg.callLabel(rt.memberGet);
+          cg.bind(done);
+        }
       }
       storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
       break;
@@ -4973,6 +5067,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
           cg.bind(finish);
         }
       } else {
+        const int cacheSlot = index < icSlots.size() ? icSlots[index] : -1;
         loadMemberName(cg, proto, instr.c, X64Reg::Rdx, X64Reg::Rcx, stringConstants);
         if (const FoldedOperand value = foldedOperand(folded, instr.a); value.folded) {
           cg.movImm(X64Reg::R8, static_cast<std::int64_t>(value.tag));
@@ -4980,7 +5075,24 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         } else {
           loadValue(cg, instr.a, X64Reg::R8, X64Reg::R9);
         }
-        cg.callLabel(rt.memberSet);
+        if (cacheSlot < 0) {
+          cg.callLabel(rt.memberSet);
+        } else {
+          // PHASE 14.14: the same validated cache as the read, storing into the
+          // entry instead of loading it. A field write never appends to a class
+          // instance (an unknown name is an error), so the entry cannot move
+          // between the publish and the store.
+          CodeGen::Label miss = cg.newLabel();
+          CodeGen::Label done = cg.newLabel();
+          emitFieldCacheCheck(cg, cacheSlot, X64Reg::Rax, X64Reg::R10, X64Reg::R11, miss);
+          cg.movToMem(X64Reg::Rax, kAotMapEntryValueOffset, X64Reg::R8);
+          cg.movToMem(X64Reg::Rax, kAotMapEntryValuePayloadOffset, X64Reg::R9);
+          cg.jmp(done);
+          cg.bind(miss);
+          emitFieldCachePublish(cg, cacheSlot, rt);
+          cg.callLabel(rt.memberSet);
+          cg.bind(done);
+        }
       }
       break;
     case OpCode::IN: {
@@ -5726,24 +5838,50 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // call site whose name is a method of a shareable class. The key slot holds
   // the class's method-table pointer and the next one the body; both live in
   // the payload word and keep the seeded `Unset` tag, so "empty" is a zero
-  // table pointer and no program can observe them. A site whose name no
+  // table pointer and no program can observe them. A call site whose name no
   // shareable class owns keeps its byte-for-byte code, which is what leaves the
   // array and string rows untouched.
   std::unordered_set<std::string> shareableMethodNames;
   for (const SharedMethodTable& table : sharedTables)
     for (const std::string& name : table.methodNames) shareableMethodNames.insert(name);
+  // PHASE 14.14: a member read or write with a constant name caches the entry
+  // the name resolved to (three hidden slots: class name, index, key). The gate
+  // is the presence of a class, not of a shareable method table: a class with
+  // inheritance or with a method read as a value keeps a per-instance table but
+  // its fields are still built by one field builder, in declaration order, so
+  // the index is stable across its instances.
+  bool hasClasses = false;
+  for (const Bytecode* p : protos) {
+    if (isMethodBuilder(*p)) {
+      hasClasses = true;
+      break;
+    }
+  }
   std::unordered_map<const Bytecode*, std::vector<int>> inlineCaches;
   bool hasInlineCaches = false;
-  if (!shareableMethodNames.empty()) {
+  if (!shareableMethodNames.empty() || hasClasses) {
     for (const Bytecode* p : protos) {
       const std::vector<int> fused = fusedMemberCalls(*p, jumpTargetIndices(*p));
       std::vector<int> slots(p->code.size(), -1);
       for (std::size_t i = 0; i < p->code.size() && i < fused.size(); ++i) {
-        if (fused[i] == 0 || p->code[i].op != OpCode::CALL) continue;
-        const Value& name = p->constants.at(static_cast<std::size_t>(-fused[i] - 1));
-        if (!name.isStr() || shareableMethodNames.count(name.asStr()) == 0) continue;
+        const Instruction& in = p->code[i];
+        if (fused[i] != 0) {
+          if (in.op != OpCode::CALL) continue;
+          const Value& name = p->constants.at(static_cast<std::size_t>(-fused[i] - 1));
+          if (!name.isStr() || shareableMethodNames.count(name.asStr()) == 0) continue;
+          slots[i] = globals.count;
+          globals.count += 2;
+          hasInlineCaches = true;
+          continue;
+        }
+        if (in.op != OpCode::GETTABLE && in.op != OpCode::SETTABLE) continue;
+        if (in.c >= 0) continue;  // `obj[k]`: a dynamic index, never a field
+        // `c` names a constant, which is a member name only when it is a string:
+        // `xs[0]` is the same opcode with an `int` constant and stays untouched.
+        const Value& key = p->constants.at(static_cast<std::size_t>(-in.c - 1));
+        if (!key.isStr()) continue;
         slots[i] = globals.count;
-        globals.count += 2;
+        globals.count += 3;
         hasInlineCaches = true;
       }
       inlineCaches.emplace(p, std::move(slots));

@@ -111,6 +111,7 @@ import std.ui.widgets.Dialog as DialogClass;
 import std.ui.widgets.ContextMenu as ContextMenuClass;
 import std.ui.widgets.Popover as PopoverClass;
 import std.ui.widgets.Toast as ToastClass;
+import std.ui.widgets.ToastStack as ToastStackClass;
 import std.ui.widgets.Tooltip as TooltipClass;
 import std.ui.widgets.Icon as IconClass;
 import std.ui.widgets.IconButton as IconButtonClass;
@@ -196,6 +197,7 @@ let Dialog = DialogClass;
 let ContextMenu = ContextMenuClass;
 let Popover = PopoverClass;
 let Toast = ToastClass;
+let ToastStack = ToastStackClass;
 let Tooltip = TooltipClass;
 let Icon = IconClass;
 let IconButton = IconButtonClass;
@@ -2251,7 +2253,7 @@ fn click(root: any, x: int, y: int): bool {
 fn tickAnimations(node: any): bool {
   let kind = type(node);
   if (kind == "Spinner" || kind == "Toast" || kind == "Tooltip" ||
-  kind == "ProgressBar") {
+  kind == "ProgressBar" || kind == "ToastStack") {
     return node.tick();
   }
   if (kind == "Animated") {

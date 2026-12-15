@@ -472,6 +472,77 @@ fn testTooltip(): void {
   assertEq(widgetTip.x, hover.x + hover.w / 2 - widgetTip.w / 2);
 }
 
+fn testToastStack(): void {
+  let stack = ui.ToastStack(2)
+  .withPlacement("top-right").withWidth(200).withGap(4).withMargin(10);
+  let root = ui.Window("Stack", 300, 200, ui.Text("body", 14));
+  _ = root.withOverlay(stack, 0, 0);
+  ui.layout(root, 300, 200);
+  assertEq(stack.count(), 0);
+
+  let first = stack.push("First", "info", 0);
+  let second = stack.push("Second", "success", 0);
+  ui.layout(root, 300, 200);
+  assertEq(stack.count(), 2);
+  assertEq(first.x, 90);
+  assertEq(second.x, 90);
+  assertEq(first.y, 10);
+  assertEq(second.y, first.y + first.h + 4);
+
+  let third = stack.push("Third", "warning", 0);
+  ui.layout(root, 300, 200);
+  assert(!first.visible);
+  assert(second.visible);
+  assert(third.visible);
+  assertEq(stack.count(), 2);
+  assertEq(second.y, 10);
+  assertEq(third.y, second.y + second.h + 4);
+
+  let auto = stack.push("Auto", "error", 1000);
+  ui.layout(root, 300, 200);
+  assertEq(stack.count(), 2);
+  _ = auto.tickAt(auto.shownAt + 2.0);
+  assert(!auto.visible);
+  assert(ui.tickAnimations(root));
+  assertEq(stack.count(), 1);
+  assert(third.visible);
+  assertEq(third.y, 10);
+
+  let pauseStack = ui.ToastStack(1);
+  let pauseRoot = ui.Window("Pause", 300, 200, ui.Text("body", 14));
+  _ = pauseRoot.withOverlay(pauseStack, 0, 0);
+  ui.layout(pauseRoot, 300, 200);
+  let pausedToast = pauseStack.push("Paused", "info", 1000);
+  ui.layout(pauseRoot, 300, 200);
+  assert(!pausedToast.paused);
+  assert(ui.pointerMove(pauseRoot, pausedToast.x + pausedToast.w / 2,
+  pausedToast.y + pausedToast.h / 2));
+  _ = pauseStack.tick();
+  assertEq(pausedToast.hovered, true);
+  assertEq(pausedToast.paused, true);
+  assert(!pausedToast.tickAt(pausedToast.shownAt + 5.0));
+  assert(pausedToast.visible);
+  _ = ui.pointerMove(pauseRoot, -1, -1);
+  _ = pauseStack.tick();
+  assertEq(pausedToast.hovered, false);
+  assertEq(pausedToast.paused, false);
+  assert(pausedToast.tickAt(pausedToast.shownAt + 2.0));
+  assert(!pausedToast.visible);
+
+  stack.withPlacement("bottom-right");
+  _ = stack.push("Bottom", "info", 0);
+  ui.layout(root, 300, 200);
+  let bottom = stack.children[len(stack.children) - 1];
+  assertEq(bottom.x, 90);
+  assertEq(bottom.y + bottom.h, 190);
+
+  _ = stack.clear();
+  assertEq(stack.count(), 0);
+  assertEq(len(stack.children), 0);
+  ui.layout(root, 300, 200);
+  assertEq(len(ui.commands(stack)), 0);
+}
+
 fn testApplicationTheme(): void {
   let dark = ui.darkTheme();
   let select = ui.Select(["One", "Two"], 0, onSelect);
@@ -569,5 +640,6 @@ testOverlayArray();
 testOverlayPosition();
 testToast();
 testTooltip();
+testToastStack();
 testApplicationTheme();
 print("ui application ok");

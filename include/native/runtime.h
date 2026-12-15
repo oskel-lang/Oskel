@@ -201,6 +201,20 @@ struct AotRuntimeHandles {
    */
   CodeGen::Label callUnbound;  // AotValue oskel_call_unbound(AotValue* args, long argc,
                                // AotClosure* body, AotValue recv)
+  /**
+   * `void oskel_field_cache(AotMap* map, AotString* name, AotValue* slot)`: the
+   * entry a member read or write resolved to, published for the site's fast
+   * path (PHASE 14.14). `slot` is the base of three hidden globals: the class
+   * name the map carries, the entry index and the canonical key stored at that
+   * index. The class name is what makes the index meaningful -- every instance
+   * of a class is built by the same field builder, so the declared fields sit
+   * at the same indices -- and the key pointer is what makes a stale index
+   * harmless: a `delete` shifts the entries and the key no longer matches, so
+   * the site falls back instead of reading a neighbour. A miss (`-1`) publishes
+   * nothing.
+   */
+  CodeGen::Label fieldCache;  // void oskel_field_cache(AotMap* map, AotString* name,
+                              // AotValue* slot)
   CodeGen::Label tableSet;   // void oskel_table_set(AotValue obj, AotValue index, AotValue value)
   CodeGen::Label memberSet;  // void oskel_member_set(AotValue obj, AotValue name, AotValue value)
   CodeGen::Label contains;   // AotValue oskel_contains(AotValue needle, AotValue haystack)

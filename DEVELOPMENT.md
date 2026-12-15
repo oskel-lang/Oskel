@@ -3797,6 +3797,7 @@ three lowerings.
   whole process; the "before" is the same tree at HEAD, built beside it). The
   checksums are identical, which is the correctness half.
 
+<<<<<<< HEAD
 - **14.15 (done) — the field builder fills its map in place.** With the access
   and the dispatch cached, the remaining cost of `classes` was **construction**:
   a two-field instance cost 65 ns, of which 30 were the two `SETTABLE` calls --
@@ -3820,6 +3821,48 @@ three lowerings.
   values) and `lower_test`'s `testFieldBuilderIsFilledInPlace`, which asks
   `LoweredChunk::instanceBuilds` because the difference is invisible in
   behaviour by design.
+=======
+- **14.14 (done) — a field access on a class instance is one load.** With the
+  dispatch cached, the field access became the row's next cost: `p.x` and
+  `p.x = v` still called `oskel_member_get`/`oskel_member_set`, and the helper
+  re-walked the map's entries with a linear `mapFind` plus a `strEq` per entry,
+  ~60-80 instructions for a two-field class. A member read or write with a
+  constant name now gets a three-slot hidden cache entry — the class name the
+  receiver carries, the entry index and the canonical key stored at that index —
+  and validates all three inline: receiver tag is `Map`, the class name is not
+  nil and equals the cached one, the index is below the length, and the key at
+  the entry is the cached pointer. The hit is then two loads (the value's
+  payload and tag), about 26 instructions against the helper's call, its
+  argument marshalling and the scan.
+  The class name is what makes the index meaningful: one field builder lays out
+  every instance of a class, so the declared fields sit at the same indices
+  whatever the instance's history, and inheritance still works because the
+  parent's builder runs first and the class name is the child's. The key pointer
+  is what makes a stale index harmless — a `delete` shifts the entries down, and
+  the length check plus the key comparison send the site back to the helper
+  instead of reading a neighbour. A plain map carries no class name, so it never
+  publishes and keeps `memberGet`/`memberSet` and their diagnostics; the publish
+  itself is a helper (`oskel_field_cache`) that answers `mapFind` and stores the
+  three words, so the slow path is unchanged and a name that is a method (or a
+  field the instance never had) publishes nothing. The publish runs before the
+  helper, never after: a class instance has a fixed field set, so a write cannot
+  append and shift the indices, and the cold path is still exactly one helper
+  call.
+  Two defects the first version shipped, both now pinned by the fixture: the
+  saved slot pointer lived at `[rbp-24]` under two pushes — *below* rsp, where
+  the callee's prologue overwrote it — and the value was loaded tag-first into
+  rax while `storeValue` takes tag in rax and payload in rdx, which made `p.x`
+  read as a `bool`. The clone divergence the fixture found is fixed beside it:
+  `clone()` reused the copy-on-write helper, so an image kept the class name
+  while the VM and the WebAssembly backend answer a plain map.
+  Test: `tests/native_build_field_ic.oskl` (a monomorphic loop, two instances of
+  one class at one site, two classes, the same field name at a different index,
+  a plain map, a clone, a method read as a value, a `delete` followed by a
+  write, every tag a field can hold, a parent/child pair and a field named
+  `length`). Measured on the same three rows (median of 5 runs of the whole
+  process): `fields` 8.4 -> 3.7 ms, `classes` 47.0 -> 30.3 ms and
+  `classes-shared` 41.2 -> 27.2 ms, checksums identical.
+>>>>>>> origin/main
 
 ### PHASE 15 — Real threads (`std.thread`) ✅
 

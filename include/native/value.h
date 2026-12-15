@@ -296,6 +296,8 @@ constexpr std::size_t kAotMapHashTableOffset = offsetof(AotMap, hashTable);
  */
 constexpr std::size_t kAotMapEntryKeyOffset = 0;
 constexpr std::size_t kAotMapEntryValueOffset = sizeof(std::uint64_t);
+constexpr std::size_t kAotMapEntryValuePayloadOffset =
+    kAotMapEntryValueOffset + sizeof(std::uint64_t);
 constexpr std::size_t kAotMapEntryKeyTagOffset = kAotMapEntryValueOffset + sizeof(AotValue);
 constexpr std::size_t kAotMapEntryKeyPayloadOffset =
     kAotMapEntryKeyTagOffset + sizeof(std::uint64_t);
@@ -341,8 +343,8 @@ static_assert(kAotMapHeaderSize == 56 && kAotMapLengthOffset == 0 && kAotMapCapa
               "a map header is length, capacity, entries, the hash index, class name and "
               "methods -- one shape for every backend");
 static_assert(kAotMapEntrySize == 40 && kAotMapEntryKeyOffset == 0 &&
-                  kAotMapEntryValueOffset == 8 && kAotMapEntryKeyTagOffset == 24 &&
-                  kAotMapEntryKeyPayloadOffset == 32,
+                  kAotMapEntryValueOffset == 8 && kAotMapEntryValuePayloadOffset == 16 &&
+                  kAotMapEntryKeyTagOffset == 24 && kAotMapEntryKeyPayloadOffset == 32,
               "a map entry is the canonical key, the value and the original key");
 static_assert(kAotRangeHeaderSize == 24 && kAotRangeStartOffset == 0 && kAotRangeEndOffset == 8 &&
                   kAotRangeInclusiveOffset == 16,

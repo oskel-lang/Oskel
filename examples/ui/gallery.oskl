@@ -1,5 +1,5 @@
 // A gallery of the application widgets on one themed surface: `Select`,
-// `Spinner`, `TabView`, `Table`, `Breadcrumb`, a `Toast`, a `Tooltip` and a
+// `Spinner`, `TabView`, `Table`, `Breadcrumb`, a `ToastStack`, a `Tooltip` and a
 // `Modal` opened by the button. The window is dark on purpose, so the theme
 // coverage of the application widgets is visible in one screenshot.
 //
@@ -83,14 +83,17 @@ fn main(): void {
   ]), 380, 230, () => closeModal());
   modal.hide();
 
-  let toast = ui.Toast("All changes saved", "success", nil);
+  let toasts = ui.ToastStack(2).withPlacement("bottom-right")
+  .withWidth(280).withMargin(16);
+  _ = toasts.push("All changes saved", "success", 0);
+  _ = toasts.push("3 files updated", "info", 0);
   let body = ui.Padding(24, content());
   let tooltip = ui.Tooltip("Opens a themed dialog")
   .withAnchor(dialogButton, 6).show();
   let root = ui.Window("Oskel Gallery", WIDTH, HEIGHT, body);
   root.background = theme.background;
   let overlay = ui.Overlay([modal]);
-  _ = overlay.add(toast, WIDTH - 300, HEIGHT - 96);
+  _ = overlay.add(toasts, 0, 0);
   _ = overlay.add(tooltip, 0, 0);
   _ = root.withOverlay(overlay, 0, 0);
   ui.applyTheme(root, theme);

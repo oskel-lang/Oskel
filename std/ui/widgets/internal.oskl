@@ -394,7 +394,7 @@ color: int, content: string, size: int, radius: int): void {
 // containers walk the same way.
 fn isColumnLike(kind: string): bool {
   return kind == "Column" || kind == "Row" || kind == "RadioGroup" ||
-  kind == "FormField" ||
+  kind == "FormField" || kind == "ToastStack" ||
   kind == "DateRangePicker" ||
   kind == "Carousel" ||
   kind == "TagInput" ||

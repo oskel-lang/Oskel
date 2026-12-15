@@ -106,6 +106,10 @@ var p = Point(1, 2);
 var q = Point(3, 4);
 print(p.x, p.y, p.sum(), q.x, q.y, q.sum(), len(p));
 
+// A clone of an instance is a plain map, and its fields come along.
+var copy = p.clone();
+print(type(copy), len(copy), copy.x, copy.y);
+
 // Construction in a loop: the map every turn is the same shape.
 var acc = 0;
 for i in 0..200 {

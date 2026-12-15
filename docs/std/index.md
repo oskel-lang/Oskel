@@ -170,6 +170,7 @@
 - [std.ui.widgets.TimePicker](std.ui.widgets.TimePicker.md) — `std.ui.widgets.TimePicker` is a class module: one file, one public class.
 - [std.ui.widgets.Timeline](std.ui.widgets.Timeline.md) — `std.ui.widgets.Timeline` is a class module: one file, one public class.
 - [std.ui.widgets.Toast](std.ui.widgets.Toast.md) — `std.ui.widgets.Toast` is a class module: one file, one public class.
+- [std.ui.widgets.ToastStack](std.ui.widgets.ToastStack.md) — `std.ui.widgets.ToastStack` is a class module: one file, one public class.
 - [std.ui.widgets.ToggleButton](std.ui.widgets.ToggleButton.md) — `std.ui.widgets.ToggleButton` is a class module: one file, one public class.
 - [std.ui.widgets.Toolbar](std.ui.widgets.Toolbar.md) — `std.ui.widgets.Toolbar` is a class module: one file, one public class.
 - [std.ui.widgets.Tooltip](std.ui.widgets.Tooltip.md) — `std.ui.widgets.Tooltip` is a class module: one file, one public class.

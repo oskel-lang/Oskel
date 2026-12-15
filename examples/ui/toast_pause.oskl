@@ -1,0 +1,66 @@
+// A toast whose countdown pauses while the pointer is over it.
+//
+//   oskel examples/ui/toast_pause.oskl
+//   oskel examples/ui/toast_pause.oskl --dump 1
+//   python3 tools/capture_ui_screenshots.py --only toast_pause --gif
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 480;
+const HEIGHT = 300;
+
+let theme = ui.darkTheme();
+let stack = ui.ToastStack(1).withPlacement("top-right").withWidth(220);
+let status = ui.Text("toast visible: true", theme.fontBody);
+let root = ui.Window("Oskel toast pause", WIDTH, HEIGHT,
+ui.Padding(24, ui.Column(14, [
+ui.Text("Hovering a toast pauses its timeout", theme.fontHeading),
+ui.Text("The toast stays after two simulated seconds while hovered.", theme.fontBody)
+.withColor(theme.muted),
+status.withColor(theme.accent),
+ui.Panel(theme.surfaceAlt, 12, ui.Text("Move the pointer over the toast to read it.", theme.fontBody))
+.withSize(360, 80),
+]))).withOverlay(stack, 0, 0);
+root.background = theme.background;
+ui.applyTheme(root, theme);
+
+fn refresh(): void {
+  status.content = toast.visible ? "toast visible: true" : "toast visible: false";
+  status.lines = [status.content];
+  ui.layout(root, WIDTH, HEIGHT);
+}
+
+let toast = stack.push("Saved", "success", 1000);
+
+fn main(): void {
+  let argv = args();
+  if (len(argv) > 0 && argv[0] == "--dump") {
+    let step = len(argv) > 1 ? int(argv[1]) : 1;
+    ui.layout(root, WIDTH, HEIGHT);
+    if (step >= 1) {
+      _ = ui.pointerMove(root, toast.x + toast.w / 2, toast.y + toast.h / 2);
+      _ = stack.tick();
+      _ = toast.tickAt(toast.shownAt + 2.0);
+      refresh();
+    }
+    if (step >= 2) {
+      _ = ui.pointerMove(root, -1, -1);
+      _ = stack.tick();
+      _ = toast.tickAt(toast.shownAt + 2.0);
+      refresh();
+    }
+    print(json.stringify({
+      "width": WIDTH,
+      "height": HEIGHT,
+      "background": root.background,
+      "commands": ui.commands(root),
+      "tree": ui.describe(root),
+    }));
+  } else {
+    ui_window.run("Oskel toast pause", root, WIDTH, HEIGHT, 0);
+  }
+}
+
+main();

@@ -389,6 +389,17 @@ closure allocation. A method *read* as a value still binds a closure, because
 table: its `memberGet` is emitted once for the whole program and has no
 per-proto flag to branch on yet.
 
+The AOT backend caches both halves of that access at the call site (PHASE 14.13
+and 14.14). A fused call site whose name a shareable class owns caches the
+class's method table and the body; a member read or write with a constant name
+caches the entry the name resolved to -- the class name, the index and the
+canonical key stored there -- and validates all three inline, so a field access
+on an instance is two loads. The keys are sound because a class's method table
+is immutable per class and because one field builder lays out every instance of
+a class in declaration order; anything the cache cannot vouch for (a plain map,
+another class, an entry that a `delete` moved) takes the helper and its
+diagnostics, so the fast path never changes a result.
+
 ### 3.8 Errors and pointers
 
 An `error` value carries a message and a numeric code; it is a value, so it can

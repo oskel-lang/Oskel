@@ -61,6 +61,9 @@ expires.
 - `visible: bool`
 - `timeoutMs: int`
 - `shownAt: double`
+- `hovered: bool`
+- `paused: bool`
+- `pausedAt: double`
 
 **Methods**
 
@@ -169,6 +172,10 @@ Returns the widget shown or hidden.
 #### `withTimeout(ms: int)`
 
 Returns the widget with `timeout` set.
+
+#### `withPaused(paused: bool)`
+
+Returns the widget paused or resumed, preserving the remaining time.
 
 #### `show(message: string)`
 

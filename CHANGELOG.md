@@ -35,6 +35,27 @@ may change between minor versions.
   parent keep their builder. 200 000 constructions of a two-field class went
   from 13.1 ms to 9.7 ms, and `classes-shared` from 40.7 ms to 38.0 ms. Fixture:
   `tests/native_build_ctor.oskl`.
+- **`ToastStack` pauses on hover.** A toast under the pointer stops its
+  timeout and resumes with the remaining time when the pointer leaves, so a
+  notification does not disappear while it is being read.
+  `withPauseOnHover(false)` keeps the countdown running. Fixture:
+  `tests/native_build_ui_application.oskl` (VM, AOT and WASM).
+- **`ToastStack` notifications.** `ToastStack(maxVisible)` stacks `Toast`
+  banners in one overlay layer, places them in a corner or centre, hides the
+  oldest when the cap is reached and drops expired or closed toasts on the next
+  tick or layout. Fixture: `tests/native_build_ui_application.oskl` (VM, AOT and
+  WASM); `examples/ui/gallery.oskl` shows two stacked toasts.
+- **A field access on a class instance is one load (PHASE 14.14).** A member
+  read or write with a constant name now caches the entry the name resolved to
+  -- the class name, the entry index and the canonical key stored at that index
+  -- in three hidden globals, and validates all three inline before it touches
+  the entry. `p.x` and `p.x = v` on an instance cost about 26 instructions
+  instead of a `oskel_member_get`/`oskel_member_set` call that re-walks the
+  entries by name, and a plain map, another class or a field the instance no
+  longer has falls back to the helper and its diagnostics unchanged. The
+  benchmark rows moved from 8.4 to 3.7 ms (`fields`), 47.0 to 30.3 ms
+  (`classes`) and 41.2 to 27.2 ms (`classes-shared`), with identical checksums.
+  Fixture: `tests/native_build_field_ic.oskl`.
 - **`std.collections`: AVL trees, graphs and thread-safe collections.**
   `SortedSet`/`SortedMap` now use an AVL tree, so insertion, removal and lookup
   are `O(log n)`; `TreeSet`/`TreeMap` are their conventional spellings.
@@ -1439,6 +1460,14 @@ may change between minor versions.
   and `defaultPort`/`hostPort`/`origin` treat it as no explicit port (so
   `hostPort("http://x:/")` is `"x:80"`). `std.http`'s authority handling treats
   an empty port the same way.
+
+### Fixed
+- **`clone()` of a class instance answers a plain map in an image too.** The VM
+  and the WebAssembly backend copy the entries and nothing else, while the AOT
+  backend reused the copy-on-write helper that *must* keep the class name and
+  the method table, so `type(p.clone())` answered `"Point"` in a compiled
+  binary and `"map"` on the VM. The clone now drops both, which is what makes
+  `tests/native_build_field_ic.oskl`'s clone case agree with the VM.
 
 ## [0.7.0] - 2026-12-09
 
