@@ -140,7 +140,7 @@ fn connectHost(fd: int, host: string, port: int): int {
 // One little-endian 32-bit field of a C struct, read byte by byte.
 fn _readInt32(p: ptr, at: int): int {
   return loadByte(p, at) | (loadByte(p, at + 1) << 8) | (loadByte(p, at + 2) << 16) |
-         (loadByte(p, at + 3) << 24);
+  (loadByte(p, at + 3) << 24);
 }
 
 // One 64-bit pointer field of a C struct, read byte by byte. The Oskel `int`
@@ -181,7 +181,7 @@ fn resolveIPv4(host: string): int {
     if (_readInt32(node, 4) == AF_INET) {
       memcpy(sockaddr, intToPtr(_readPtr(node, 32)), SOCKADDR_IN_BYTES);
       value = (loadByte(sockaddr, 4) << 24) | (loadByte(sockaddr, 5) << 16) |
-              (loadByte(sockaddr, 6) << 8) | loadByte(sockaddr, 7);
+      (loadByte(sockaddr, 6) << 8) | loadByte(sockaddr, 7);
       break;
     }
     current = _readPtr(node, 40);

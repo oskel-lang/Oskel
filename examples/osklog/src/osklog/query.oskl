@@ -97,11 +97,11 @@ fn parseWhere(text: string): map {
       error: "expected 'field OP value' with OP one of =, ==, !=, >, >=, <, <=, ~, contains",
     };
   }
-  let field = trimmed[0:at].trim();
+  let field = trimmed[0: at].trim();
   if (field == "") {
     return {ok: false, condition: nil, error: "the field name is empty"};
   }
-  let valueText = trimmed[at + len(op):len(trimmed)].trim();
+  let valueText = trimmed[at + len(op): len(trimmed)].trim();
   if (valueText == "") {
     return {ok: false, condition: nil, error: "the value is empty"};
   }

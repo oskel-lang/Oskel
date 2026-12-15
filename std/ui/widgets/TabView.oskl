@@ -70,9 +70,9 @@ class TabView extends Component {
 
   /** Returns the widget with its colours set. */
   fn withStyle(background: int, activeBackground: int, hoverBackground: int,
-               color: int, activeColor: int) {
+  color: int, activeColor: int) {
     _ = self.tabs.withStyle(background, activeBackground, hoverBackground,
-                            color, activeColor);
+    color, activeColor);
     return self;
   }
 

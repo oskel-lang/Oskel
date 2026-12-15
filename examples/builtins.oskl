@@ -5,7 +5,7 @@
 
 // `len` counts UTF-8 code points in a string, entries in an array or map, and
 // the span of a range.
-print("len str =", len("héllo"));       // 5, not the 6 bytes
+print("len str =", len("héllo")); // 5, not the 6 bytes
 print("len array =", len([1, 2, 3]));
 print("len map =", len({"a": 1, "b": 2}));
 print("len range =", len(0..=5));

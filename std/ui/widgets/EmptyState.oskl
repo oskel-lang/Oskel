@@ -20,13 +20,13 @@ class EmptyState extends Column {
     self.message = message;
     self.action = action;
     let children = [
-      Text(title, 18),
-      Text(message, 14).withColor(0xFF6B7280),
+    Text(title, 18),
+    Text(message, 14).withColor(0xFF6B7280),
     ];
     if (action != nil) {
       children[len(children)] = action;
     }
-    super(8, children);
+    super (8, children);
   }
 
   /** Returns the widget with `gap` pixels between children. */

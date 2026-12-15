@@ -79,6 +79,9 @@ test('publishes an error at the line and column the compiler named', { skip }, a
   assert.strictEqual(diagnostic.message, "cannot assign 'string' to 'int' in 'x'");
   assert.strictEqual(diagnostic.severity, vscode.DiagnosticSeverity.Error);
   assert.strictEqual(diagnostic.source, 'oskel');
+  // The code travels from the compiler's JSON document, so a tool can select
+  // the diagnostic without matching its prose.
+  assert.strictEqual(diagnostic.code, 'semantic');
   // The compiler is 1-based, the editor 0-based.
   assert.deepStrictEqual(
     [diagnostic.range.start.line, diagnostic.range.start.character],
@@ -102,6 +105,7 @@ test('publishes a warning as a warning on a run that exits 0', { skip }, async (
   assert.strictEqual(published.list.length, 1);
   assert.strictEqual(published.list[0].severity, vscode.DiagnosticSeverity.Warning);
   assert.match(published.list[0].message, /integer overflow/);
+  assert.strictEqual(published.list[0].code, 'int-overflow');
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

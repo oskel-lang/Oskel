@@ -118,7 +118,7 @@ class Drawer extends Component implements contracts.Interactive {
 
   fn _insidePanel(x: int, y: int): bool {
     return x >= self.panelX && x < self.panelX + self.panelW &&
-           y >= self.panelY && y < self.panelY + self.panelH;
+    y >= self.panelY && y < self.panelY + self.panelH;
   }
 
   /** Measures the widget within `maxWidth` using `measure` for text. */
@@ -154,8 +154,8 @@ class Drawer extends Component implements contracts.Interactive {
       innerHeight = 0;
     }
     self.child.place(self.panelX + self.padding,
-                     self.panelY + self.padding, innerWidth, innerHeight,
-                     measure);
+    self.panelY + self.padding, innerWidth, innerHeight,
+    measure);
     return self;
   }
 
@@ -165,16 +165,16 @@ class Drawer extends Component implements contracts.Interactive {
       return;
     }
     internal.push(out, "rect", self.x, self.y, self.w, self.h,
-          self.scrimColor, "", 0);
+    self.scrimColor, "", 0);
     let edge = self.side == "right" ? self.panelX - 4 : self.panelX +
-          self.panelW;
+    self.panelW;
     internal.push(out, "rect", edge, self.panelY, 4, self.panelH,
-          self.shadowColor, "", 0);
+    self.shadowColor, "", 0);
     internal.pushRound(out, "rect", self.panelX, self.panelY, self.panelW,
-          self.panelH, self.borderColor, "", 0, self.radius);
+    self.panelH, self.borderColor, "", 0, self.radius);
     internal.pushRound(out, "rect", self.panelX + 1, self.panelY + 1,
-          self.panelW - 2, self.panelH - 2, self.background, "", 0,
-          self.radius > 1 ? self.radius - 1 : 0);
+    self.panelW - 2, self.panelH - 2, self.background, "", 0,
+    self.radius > 1 ? self.radius - 1 : 0);
     self.child.collect(out);
   }
 

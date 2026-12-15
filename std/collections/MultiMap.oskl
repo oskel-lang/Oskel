@@ -60,7 +60,7 @@ class MultiMap {
       return [];
     }
     let bucket = self._values[encoded];
-    return bucket[0:len(bucket)];
+    return bucket[0: len(bucket)];
   }
 
   /** Returns a copy of the values under `key`, or `fallback` when absent. */
@@ -70,7 +70,7 @@ class MultiMap {
       return fallback;
     }
     let bucket = self._values[encoded];
-    return bucket[0:len(bucket)];
+    return bucket[0: len(bucket)];
   }
 
   /** True when `key` has at least one value. */

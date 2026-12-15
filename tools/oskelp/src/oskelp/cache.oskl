@@ -126,8 +126,8 @@ fn _parse(text: string): map {
     if (space < 0) {
       panic("malformed cache entry: '${line}'");
     }
-    let key = line[0:space];
-    let value = line[(space + 1):len(line)];
+    let key = line[0: space];
+    let value = line[(space + 1): len(line)];
     if (key == "file") {
       deps.push(value);
     } else {

@@ -20,7 +20,7 @@ class TagInput extends Column {
 
   /** Creates the widget. */
   fn init(tags: array, placeholder: string, onTags: function) {
-    super(8, []);
+    super (8, []);
     self.tags = [];
     var i = 0;
     while (i < len(tags)) {

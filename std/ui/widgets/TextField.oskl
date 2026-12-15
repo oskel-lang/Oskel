@@ -73,7 +73,7 @@ class TextField extends Component {
 
   /** Returns the widget with its colours set. */
   fn withStyle(background: int, focusBackground: int, color: int,
-               placeholderColor: int) {
+  placeholderColor: int) {
     self.background = background;
     self.focusBackground = focusBackground;
     self.color = color;
@@ -102,7 +102,7 @@ class TextField extends Component {
     }
     let start = self.selectionStart();
     let end = self.selectionEnd();
-    return self.value[0:start] + self.composition + self.value[end:len(self.value)];
+    return self.value[0: start] + self.composition + self.value[end: len(self.value)];
   }
 
   /** Measures the widget within `maxWidth` using `measure` for text. */
@@ -112,7 +112,7 @@ class TextField extends Component {
       shown = self.placeholder;
     }
     return [measure(shown, self.size) + self.padding * 2,
-            int(self.size * 1.4) + 16];
+    int(self.size * 1.4) + 16];
   }
 
   /** Places the widget at `x, y` with size `w, h`. */
@@ -121,7 +121,7 @@ class TextField extends Component {
     self.charX = [];
     var i = 0;
     while (i <= len(self.value)) {
-      self.charX[i] = x + self.padding + measure(self.value[0:i], self.size);
+      self.charX[i] = x + self.padding + measure(self.value[0: i], self.size);
       i = i + 1;
     }
     let shown = self.displayText();
@@ -136,10 +136,10 @@ class TextField extends Component {
     if (self.composing()) {
       let start = self.selectionStart();
       caretIndex = start + self.compositionStart + self.compositionLength;
-      self.compositionX = minX + measure(self.value[0:start], self.size);
+      self.compositionX = minX + measure(self.value[0: start], self.size);
       self.compositionW = measure(self.composition, self.size);
     }
-    let caretOffset = measure(shown[0:caretIndex], self.size);
+    let caretOffset = measure(shown[0: caretIndex], self.size);
     let textWidth = measure(shown, self.size);
     if (caretOffset - self.scrollX > innerWidth) {
       self.scrollX = caretOffset - innerWidth;
@@ -171,11 +171,11 @@ class TextField extends Component {
     if (self.composing()) {
       if (self.compositionLength > 0) {
         let start = self.selectionStart();
-        var left = minX + measure(shown[0:start + self.compositionStart],
-                                  self.size) - self.scrollX;
+        var left = minX + measure(shown[0: start + self.compositionStart],
+        self.size) - self.scrollX;
         var right = minX + measure(
-          shown[0:start + self.compositionStart + self.compositionLength],
-          self.size) - self.scrollX;
+        shown[0: start + self.compositionStart + self.compositionLength],
+        self.size) - self.scrollX;
         if (left < minX) {
           left = minX;
         }
@@ -217,19 +217,19 @@ class TextField extends Component {
       fill = self.hoverBackground;
     }
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0,
-          self.radius);
+    self.radius);
     var innerWidth = self.w - self.padding * 2;
     if (innerWidth < 0) {
       innerWidth = 0;
     }
     if (innerWidth > 0) {
       internal.push(out, "clip", self.x + self.padding, self.y, innerWidth, self.h, 0,
-            "", 0);
+      "", 0);
     }
     if (!self.disabled && self.selectionW > 0) {
       internal.push(out, "rect", self.selectionX,
-            self.y + int((self.h - self.size) / 2), self.selectionW,
-            self.size, self.selectionColor, "", 0);
+      self.y + int((self.h - self.size) / 2), self.selectionW,
+      self.size, self.selectionColor, "", 0);
     }
     var shown = self.disabled ? self.value : self.displayText();
     let placeholderShown = shown == "";
@@ -241,23 +241,23 @@ class TextField extends Component {
       shownColor = self.disabledColor;
     }
     internal.push(out, "text", self.x + self.padding - self.scrollX,
-          self.y + int((self.h + self.size) / 2),
-          innerWidth, self.size, shownColor, shown, self.size);
+    self.y + int((self.h + self.size) / 2),
+    innerWidth, self.size, shownColor, shown, self.size);
     if (!self.disabled && self.compositionW > 0) {
       internal.push(out, "rect", self.compositionX,
-            self.y + int((self.h + self.size) / 2) + 2, self.compositionW, 1,
-            self.color, "", 0);
+      self.y + int((self.h + self.size) / 2) + 2, self.compositionW, 1,
+      self.color, "", 0);
     }
     if (!self.disabled && self.focus) {
       internal.push(out, "rect", self.caretX, self.y + int((self.h - self.size) / 2), 1,
-            self.size, self.color, "", 0);
+      self.size, self.color, "", 0);
     }
     if (innerWidth > 0) {
       internal.push(out, "clipEnd", 0, 0, 0, 0, 0, "", 0);
     }
     if (!self.disabled && self.focus) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
-            self.focusWidth);
+      self.focusWidth);
     }
   }
 
@@ -339,7 +339,7 @@ class TextField extends Component {
       dy = -dy;
     }
     if (self.clickCount > 0 && dx <= 4 && dy <= 4 &&
-        now - self.clickTime <= 0.4) {
+    now - self.clickTime <= 0.4) {
       self.clickCount = self.clickCount + 1;
       if (self.clickCount > 3) {
         self.clickCount = 1;
@@ -463,7 +463,7 @@ class TextField extends Component {
       nextLength = len(text) - nextStart;
     }
     if (self.composition == text && self.compositionStart == nextStart &&
-        self.compositionLength == nextLength) {
+    self.compositionLength == nextLength) {
       return false;
     }
     self.composition = text;
@@ -475,7 +475,7 @@ class TextField extends Component {
   /** Clears the IME composition; true when one was active. */
   fn clearComposition(): bool {
     if (!self.composing() && self.compositionStart == 0 &&
-        self.compositionLength == 0) {
+    self.compositionLength == 0) {
       return false;
     }
     self.composition = "";
@@ -490,7 +490,7 @@ class TextField extends Component {
     if (!self.hasSelection()) {
       return "";
     }
-    return self.value[self.selectionStart():self.selectionEnd()];
+    return self.value[self.selectionStart(): self.selectionEnd()];
   }
 
   fn _historySnapshot(): any {
@@ -500,7 +500,7 @@ class TextField extends Component {
   fn _trimHistory(): void {
     if (len(self.history) > self.historyLimit) {
       let keep = len(self.history) - self.historyLimit;
-      self.history = self.history[keep:len(self.history)];
+      self.history = self.history[keep: len(self.history)];
     }
   }
 
@@ -536,7 +536,7 @@ class TextField extends Component {
       return false;
     }
     let snapshot = self.history[len(self.history) - 1];
-    self.history = self.history[0:len(self.history) - 1];
+    self.history = self.history[0: len(self.history) - 1];
     self.future[len(self.future)] = self._historySnapshot();
     self._restoreHistory(snapshot);
     return true;
@@ -548,7 +548,7 @@ class TextField extends Component {
       return false;
     }
     let snapshot = self.future[len(self.future) - 1];
-    self.future = self.future[0:len(self.future) - 1];
+    self.future = self.future[0: len(self.future) - 1];
     self.history[len(self.history)] = self._historySnapshot();
     self._trimHistory();
     self._restoreHistory(snapshot);
@@ -564,7 +564,7 @@ class TextField extends Component {
       return changed;
     }
     self._pushHistory();
-    self.value = self.value[0:start] + text + self.value[end:len(self.value)];
+    self.value = self.value[0: start] + text + self.value[end: len(self.value)];
     self.caret = start + len(text);
     self.anchor = self.caret;
     if (self.onChange != nil) {
@@ -614,7 +614,7 @@ class TextField extends Component {
 
   fn _isWordChar(c: string): bool {
     return c == "_" || (c >= "0" && c <= "9") || (c >= "A" && c <= "Z") ||
-           (c >= "a" && c <= "z") || ord(c) >= 128;
+    (c >= "a" && c <= "z") || ord(c) >= 128;
   }
 
   fn _wordLeft(index: int): int {

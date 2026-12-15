@@ -215,7 +215,7 @@ class BigDecimal {
     var digits = self._digits;
     var scale = self._scale;
     while (len(digits) > 1 && digits[0] == 0) {
-      digits = digits[1:len(digits)];
+      digits = digits[1: len(digits)];
       scale = scale - 1;
     }
     return _make(_fromLittle(self._sign, digits), scale);
@@ -282,7 +282,7 @@ class BigDecimal {
     if (end == start) {
       return 0;
     }
-    let digits = text[start:end];
+    let digits = text[start: end];
     return start == 1 ? -int(digits) : int(digits);
   }
 
@@ -607,7 +607,7 @@ fn _shiftDown(big: map, places: int): map {
   if (places >= len(big.digits)) {
     return _zero();
   }
-  return _fromLittle(big.sign, big.digits[places:len(big.digits)]);
+  return _fromLittle(big.sign, big.digits[places: len(big.digits)]);
 }
 
 fn _pow10(exponent: int): map {
@@ -764,7 +764,7 @@ fn _zeros(count: int): string {
 fn _scientific(magnitude: string, adjusted: int): string {
   var text = magnitude[0];
   if (len(magnitude) > 1) {
-    text = text + "." + magnitude[1:len(magnitude)];
+    text = text + "." + magnitude[1: len(magnitude)];
   }
   let exponent = adjusted < 0 ? "-" + str(-adjusted) : "+" + str(adjusted);
   return text + "E" + exponent;
@@ -785,8 +785,8 @@ fn _plain(sign: int, digits: array, scale: int): string {
   if (len(magnitude) <= scale) {
     return prefix + "0." + _zeros(scale - len(magnitude)) + magnitude;
   }
-  return prefix + magnitude[0:len(magnitude) - scale] + "."
-    + magnitude[len(magnitude) - scale:len(magnitude)];
+  return prefix + magnitude[0: len(magnitude) - scale] + "."
+  + magnitude[len(magnitude) - scale: len(magnitude)];
 }
 
 // ---------------------------------------------------------------------------

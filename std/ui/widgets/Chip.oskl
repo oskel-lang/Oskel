@@ -38,7 +38,7 @@ class Chip extends Component implements contracts.Interactive {
 
   /** Returns the widget with its colours set. */
   fn withStyle(background: int, selectedBackground: int, hoverBackground: int,
-               color: int, selectedColor: int) {
+  color: int, selectedColor: int) {
     self.background = background;
     self.selectedBackground = selectedBackground;
     self.hoverBackground = hoverBackground;
@@ -58,7 +58,7 @@ class Chip extends Component implements contracts.Interactive {
   /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     return [measure(self.label, self.size) + self.paddingX * 2,
-            int(self.size * 1.4) + self.paddingY * 2];
+    int(self.size * 1.4) + self.paddingY * 2];
   }
 
   /** Appends the widget's display-list commands to `out`. */
@@ -72,17 +72,17 @@ class Chip extends Component implements contracts.Interactive {
       fill = self.hoverBackground;
     }
     let textColor = self.disabled
-      ? self.disabledColor
-      : (self.selected ? self.selectedColor : self.color);
+    ? self.disabledColor
+    : (self.selected ? self.selectedColor : self.color);
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0,
-          self.radius);
+    self.radius);
     internal.push(out, "text", self.x + self.paddingX,
-          self.y + int((self.h + self.size) / 2),
-          self.w - self.paddingX * 2, self.size, textColor, self.label,
-          self.size);
+    self.y + int((self.h + self.size) / 2),
+    self.w - self.paddingX * 2, self.size, textColor, self.label,
+    self.size);
     if (self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h,
-            self.focusColor, "", self.focusWidth);
+      self.focusColor, "", self.focusWidth);
     }
   }
 

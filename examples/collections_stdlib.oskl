@@ -24,12 +24,12 @@ import { groupBy, sortBy } from std.collections;
 // A sale is a map; the module works on any element type, because every helper
 // takes a function.
 let sales = [
-  {"region": "north", "amount": 120, "units": 3},
-  {"region": "south", "amount": 80,  "units": 2},
-  {"region": "north", "amount": 200, "units": 5},
-  {"region": "east",  "amount": 50,  "units": 1},
-  {"region": "south", "amount": 90,  "units": 4},
-  {"region": "north", "amount": 30,  "units": 1}
+{"region": "north", "amount": 120, "units": 3},
+{"region": "south", "amount": 80, "units": 2},
+{"region": "north", "amount": 200, "units": 5},
+{"region": "east", "amount": 50, "units": 1},
+{"region": "south", "amount": 90, "units": 4},
+{"region": "north", "amount": 30, "units": 1}
 ];
 
 // --- mapping and filtering --------------------------------------------------
@@ -142,7 +142,6 @@ print("lru     = ${cache.keys()} values=${cache.values()}");
 let ring = RingBuffer(3);
 ring.write(1).write(2).write(3).write(4);
 print("ring    = ${ring.toArray()}");
-
 
 // --- more stateful collections ---------------------------------------------
 

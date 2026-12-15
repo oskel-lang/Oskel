@@ -19,7 +19,7 @@ import std.bytes as _bytes;
 import std.http.headers as _headers;
 import std.http.target as _target;
 import std.net as _net;
-  /** An HTTP/1.1 request: method, target, authority and fields. */
+/** An HTTP/1.1 request: method, target, authority and fields. */
 
 class Request {
   /** The request method. */
@@ -80,13 +80,13 @@ class Request {
   // to be `[::1]`, and `joinHostPort` only brackets the form that carries a
   // port.
   /** Returns the authority of the target, or `nil`. */
-  fn authority(): string? {
+  fn authority(): string ? {
     if (!self.hasAuthority()) {
       return nil;
     }
     var host = str(self.host);
     if (host[0] == "[" && host[len(host) - 1] == "]") {
-      host = host[1:len(host) - 1];
+      host = host[1 : len(host) - 1];
     }
     if (self.port == nil || self.port == "") {
       if (_net.isIPv6(host)) {
@@ -110,12 +110,12 @@ class Request {
   }
 
   /** Returns the first value of `name`, or `nil`. */
-  fn getHeader(name: string): string? {
+  fn getHeader(name: string): string ? {
     return _headers.get(self.headers, name);
   }
 
   /** Returns every value of `name`. */
-  fn getAllHeaders(name: string): array {
+  fn getAllHeaders(name : string): array {
     return _headers.getAll(self.headers, name);
   }
 
@@ -145,7 +145,7 @@ class Request {
     }
     out = out + _headers.text(self.headers);
     if (self.body != "" && !_headers.has(self.headers, "Content-Length") &&
-        !_headers.has(self.headers, "Transfer-Encoding")) {
+    !_headers.has(self.headers, "Transfer-Encoding")) {
       out = out + "Content-Length: " + str(_bytes.byteLength(self.body)) + "\r\n";
     }
     return out + "\r\n" + self.body;

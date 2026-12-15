@@ -34,9 +34,9 @@
 fn _isSpace(c: string): bool {
   let cp = ord(c);
   return (cp >= 0x0009 && cp <= 0x000D) || cp == 0x0020 || cp == 0x0085
-    || cp == 0x00A0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A)
-    || (cp >= 0x2028 && cp <= 0x2029) || cp == 0x202F || cp == 0x205F
-    || cp == 0x3000;
+  || cp == 0x00A0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A)
+  || (cp >= 0x2028 && cp <= 0x2029) || cp == 0x202F || cp == 0x205F
+  || cp == 0x3000;
 }
 
 // True when `c` is one of the characters of `chars`.
@@ -57,7 +57,7 @@ fn _contains(haystack: string, needle: string): bool {
   }
   var i = 0;
   while (i + n <= len(haystack)) {
-    if (haystack[i:i + n] == needle) {
+    if (haystack[i: i + n] == needle) {
       return true;
     }
     i = i + 1;
@@ -86,7 +86,7 @@ fn words(s: string): array {
       i = i + 1;
     }
     if (i > start) {
-      out[len(out)] = s[start:i];
+      out[len(out)] = s[start: i];
     }
   }
   return out;
@@ -125,7 +125,7 @@ fn countOf(s: string, needle: string): int {
   var count = 0;
   var i = 0;
   while (i + n <= len(s)) {
-    if (s[i:i + n] == needle) {
+    if (s[i: i + n] == needle) {
       count = count + 1;
       i = i + n;
     } else {
@@ -150,7 +150,7 @@ fn indexOfAll(s: string, needle: string): array {
   }
   var i = 0;
   while (i + n <= len(s)) {
-    if (s[i:i + n] == needle) {
+    if (s[i: i + n] == needle) {
       out[len(out)] = i;
       i = i + n;
     } else {
@@ -243,9 +243,9 @@ fn truncate(s: string, width: int, ellipsis: string): string {
     return s;
   }
   if (len(ellipsis) >= width) {
-    return ellipsis[0:width];
+    return ellipsis[0: width];
   }
-  return s[0:width - len(ellipsis)] + ellipsis;
+  return s[0: width - len(ellipsis)] + ellipsis;
 }
 
 // --- prefix, suffix and case ------------------------------------------------
@@ -260,8 +260,8 @@ fn stripPrefix(s: string, prefix: string): string {
   if (prefix == "") {
     return s;
   }
-  if (len(s) >= len(prefix) && s[0:len(prefix)] == prefix) {
-    return s[len(prefix):len(s)];
+  if (len(s) >= len(prefix) && s[0: len(prefix)] == prefix) {
+    return s[len(prefix): len(s)];
   }
   return s;
 }
@@ -276,8 +276,8 @@ fn stripSuffix(s: string, suffix: string): string {
     return s;
   }
   let start = len(s) - len(suffix);
-  if (start >= 0 && s[start:len(s)] == suffix) {
-    return s[0:start];
+  if (start >= 0 && s[start: len(s)] == suffix) {
+    return s[0: start];
   }
   return s;
 }
@@ -291,7 +291,7 @@ fn capitalize(s: string): string {
   if (s == "") {
     return s;
   }
-  return s[0:1].upper() + s[1:len(s)];
+  return s[0: 1].upper() + s[1: len(s)];
 }
 
 // Every whitespace-separated word with its first code point uppercased and the
@@ -328,7 +328,7 @@ fn commonPrefix(a: string, b: string): string {
   while (i < limit && a[i] == b[i]) {
     i = i + 1;
   }
-  return a[0:i];
+  return a[0: i];
 }
 
 // The longest common suffix of two strings, in code points.
@@ -342,7 +342,7 @@ fn commonSuffix(a: string, b: string): string {
   while (i < limit && a[len(a) - 1 - i] == b[len(b) - 1 - i]) {
     i = i + 1;
   }
-  return a[len(a) - i:len(a)];
+  return a[len(a) - i: len(a)];
 }
 
 // `s` without the leading and trailing characters of the cutset `chars`.
@@ -361,7 +361,7 @@ fn trimStartChars(s: string, chars: string): string {
   while (start < len(s) && _charIn(s[start], chars)) {
     start = start + 1;
   }
-  return s[start:len(s)];
+  return s[start: len(s)];
 }
 
 // `s` without the trailing characters of the cutset `chars`.
@@ -372,5 +372,5 @@ fn trimEndChars(s: string, chars: string): string {
   while (end > 0 && _charIn(s[end - 1], chars)) {
     end = end - 1;
   }
-  return s[0:end];
+  return s[0: end];
 }

@@ -112,7 +112,7 @@ fn _isSpace(c: string): bool {
 @MustUse
 fn _isOperatorChar(c: string): bool {
   return c == "+" || c == "-" || c == "*" || c == "/" || c == "%" || c == "=" ||
-    c == "<" || c == ">" || c == "&" || c == "|" || c == "~" || c == "!";
+  c == "<" || c == ">" || c == "&" || c == "|" || c == "~" || c == "!";
 }
 
 @MustUse
@@ -208,7 +208,7 @@ fn _nulError(text: string): string {
     let c = text[i];
     if (ord(c) == 0) {
       return "std.sql: " + str(line) + ":" + str(column) +
-        ": the SQL text contains a NUL byte";
+      ": the SQL text contains a NUL byte";
     }
     if (c == "\n") {
       line = line + 1;
@@ -225,7 +225,7 @@ fn _nulError(text: string): string {
 // consumed. `doubled` accepts `''`/`""`/`` `` `` as one escaped quote; the
 // bracket form has no escape, matching SQLite.
 fn _readDelimited(s: map, close: string, doubled: bool, what: string, line: int,
-                  column: int): string {
+column: int): string {
   let chunks = [];
   var start = s.pos;
   while (true) {
@@ -236,12 +236,12 @@ fn _readDelimited(s: map, close: string, doubled: bool, what: string, line: int,
     let c = _peek(s);
     if (c == close) {
       if (doubled && _peekAt(s, 1) == close) {
-        chunks[len(chunks)] = s.src[start:s.pos] + close;
+        chunks[len(chunks)] = s.src[start: s.pos] + close;
         _advance(s);
         _advance(s);
         start = s.pos;
       } else {
-        chunks[len(chunks)] = s.src[start:s.pos];
+        chunks[len(chunks)] = s.src[start: s.pos];
         _advance(s);
         break;
       }
@@ -266,7 +266,7 @@ fn _readNumber(s: map): string {
       _fail(s, "malformed hexadecimal literal");
       return "";
     }
-    return s.src[start:s.pos];
+    return s.src[start: s.pos];
   }
   while (!_atEnd(s) && _isDigit(_peek(s))) {
     _advance(s);
@@ -292,7 +292,7 @@ fn _readNumber(s: map): string {
       return "";
     }
   }
-  return s.src[start:s.pos];
+  return s.src[start: s.pos];
 }
 
 // The parameter text and the name without its sigil (`?12` -> `12`,
@@ -305,7 +305,7 @@ fn _readParameter(s: map): map {
     while (!_atEnd(s) && _isDigit(_peek(s))) {
       _advance(s);
     }
-    return {text: s.src[start:s.pos], value: s.src[start + 1:s.pos]};
+    return {text: s.src[start: s.pos], value: s.src[start + 1: s.pos]};
   }
   let nameStart = s.pos;
   while (!_atEnd(s) && _isWordChar(_peek(s))) {
@@ -315,7 +315,7 @@ fn _readParameter(s: map): map {
     _fail(s, "expected a parameter name after '" + sigil + "'");
     return {text: "", value: ""};
   }
-  return {text: s.src[start:s.pos], value: s.src[nameStart:s.pos]};
+  return {text: s.src[start: s.pos], value: s.src[nameStart: s.pos]};
 }
 
 fn _readOperator(s: map): string {
@@ -331,7 +331,7 @@ fn _readOperator(s: map): string {
 }
 
 fn _token(kind: string, text: string, value: string, start: int, end: int,
-          line: int, column: int): map {
+line: int, column: int): map {
   return {kind: kind, text: text, value: value, start: start, end: end,
     line: line, column: column};
 }
@@ -360,8 +360,8 @@ fn _scan(text: string): map {
       while (!_atEnd(s) && _peek(s) != "\n") {
         _advance(s);
       }
-      tokens[len(tokens)] = _token("comment", text[start:s.pos], text[start:s.pos],
-        start, s.pos, line, column);
+      tokens[len(tokens)] = _token("comment", text[start: s.pos], text[start: s.pos],
+      start, s.pos, line, column);
     } else if (c == "/" && _peekAt(s, 1) == "*") {
       _advance(s);
       _advance(s);
@@ -379,64 +379,64 @@ fn _scan(text: string): map {
         _failAt(s, line, column, "unterminated block comment");
         break;
       }
-      tokens[len(tokens)] = _token("comment", text[start:s.pos], text[start:s.pos],
-        start, s.pos, line, column);
+      tokens[len(tokens)] = _token("comment", text[start: s.pos], text[start: s.pos],
+      start, s.pos, line, column);
     } else if (c == "'") {
       _advance(s);
       let value = _readDelimited(s, "'", true, "string literal", line, column);
       if (len(s.error) > 0) {
         break;
       }
-      tokens[len(tokens)] = _token("string", text[start:s.pos], value, start, s.pos,
-        line, column);
+      tokens[len(tokens)] = _token("string", text[start: s.pos], value, start, s.pos,
+      line, column);
     } else if (c == "\"") {
       _advance(s);
       let value = _readDelimited(s, "\"", true, "quoted identifier", line, column);
       if (len(s.error) > 0) {
         break;
       }
-      tokens[len(tokens)] = _token("identifier", text[start:s.pos], value, start,
-        s.pos, line, column);
+      tokens[len(tokens)] = _token("identifier", text[start: s.pos], value, start,
+      s.pos, line, column);
     } else if (c == "`") {
       _advance(s);
       let value = _readDelimited(s, "`", true, "quoted identifier", line, column);
       if (len(s.error) > 0) {
         break;
       }
-      tokens[len(tokens)] = _token("identifier", text[start:s.pos], value, start,
-        s.pos, line, column);
+      tokens[len(tokens)] = _token("identifier", text[start: s.pos], value, start,
+      s.pos, line, column);
     } else if (c == "[") {
       _advance(s);
       let value = _readDelimited(s, "]", false, "quoted identifier", line, column);
       if (len(s.error) > 0) {
         break;
       }
-      tokens[len(tokens)] = _token("identifier", text[start:s.pos], value, start,
-        s.pos, line, column);
+      tokens[len(tokens)] = _token("identifier", text[start: s.pos], value, start,
+      s.pos, line, column);
     } else if (c == "?" || c == ":" || c == "@" || c == "$") {
       let parameter = _readParameter(s);
       if (len(s.error) > 0) {
         break;
       }
       tokens[len(tokens)] = _token("parameter", parameter.text, parameter.value,
-        start, s.pos, line, column);
+      start, s.pos, line, column);
     } else if (_isDigit(c) || (c == "." && _isDigit(_peekAt(s, 1)))) {
       let value = _readNumber(s);
       if (len(s.error) > 0) {
         break;
       }
       tokens[len(tokens)] = _token("number", value, value, start, s.pos, line,
-        column);
+      column);
     } else if (_isWordStart(c)) {
       while (!_atEnd(s) && _isWordChar(_peek(s))) {
         _advance(s);
       }
-      let value = text[start:s.pos];
+      let value = text[start: s.pos];
       tokens[len(tokens)] = _token("word", value, value, start, s.pos, line, column);
     } else if (_isOperatorChar(c)) {
       let value = _readOperator(s);
       tokens[len(tokens)] = _token("operator", value, value, start, s.pos, line,
-        column);
+      column);
     } else if (_isPunctuation(c)) {
       _advance(s);
       tokens[len(tokens)] = _token("punctuation", c, c, start, s.pos, line, column);
@@ -514,7 +514,7 @@ fn splitStatements(text: string): array {
     let token = tokens[i];
     if (token.kind == "punctuation" && token.text == ";") {
       if (hasCode) {
-        let statement = text[segmentStart:token.start].trim();
+        let statement = text[segmentStart: token.start].trim();
         if (len(statement) > 0) {
           statements[len(statements)] = statement;
         }
@@ -527,7 +527,7 @@ fn splitStatements(text: string): array {
     i = i + 1;
   }
   if (hasCode) {
-    let statement = text[segmentStart:len(text)].trim();
+    let statement = text[segmentStart: len(text)].trim();
     if (len(statement) > 0) {
       statements[len(statements)] = statement;
     }
@@ -808,14 +808,14 @@ fn tryBindNamed(text: string, values: map): map {
       if (key == "?") {
         return {ok: false, value: nil,
           error: "std.sql.bindNamed: anonymous parameter '?' at " + str(token.line) +
-            ":" + str(token.column) + " needs positional binding"};
+          ":" + str(token.column) + " needs positional binding"};
       }
       if (!(key in values)) {
         return {ok: false, value: nil,
           error: "std.sql.bindNamed: no value for parameter '" + key + "'"};
       }
       let index = indices[i];
-      chunks[len(chunks)] = text[cursor:token.start];
+      chunks[len(chunks)] = text[cursor: token.start];
       chunks[len(chunks)] = "?" + str(index);
       cursor = token.end;
       params[index - 1] = values[key];
@@ -823,7 +823,7 @@ fn tryBindNamed(text: string, values: map): map {
     }
     i = i + 1;
   }
-  chunks[len(chunks)] = text[cursor:len(text)];
+  chunks[len(chunks)] = text[cursor: len(text)];
   // A `?N` may name a slot the text never mentions (`?5` creates slots 1..5),
   // so a slot the tokens did not fill is taken from `values` by its own key.
   i = 0;
@@ -1068,7 +1068,7 @@ fn _renderCondition(cond: any, st: map): string {
       keyword = " NOT LIKE ";
     }
     return _leftSide(cond, who) + keyword +
-      _param(st, _valueField(cond, "value", who));
+    _param(st, _valueField(cond, "value", who));
   }
   if (op == "isNull") {
     return _leftSide(cond, who) + " IS NULL";
@@ -1086,7 +1086,7 @@ fn _renderCondition(cond: any, st: map): string {
     let right = _textField(cond, "right", who);
     let operator = _textField(cond, "operator", who);
     if (!(operator == "=" || operator == "<>" || operator == "<" ||
-          operator == "<=" || operator == ">" || operator == ">=")) {
+    operator == "<=" || operator == ">" || operator == ">=")) {
       panic(who + ": '" + operator + "' is not a comparison operator");
     }
     return left + " " + operator + " " + quoteName(right);
@@ -1130,7 +1130,7 @@ fn _maxParam(sql: string, who: string): int {
     let token = tokens[i];
     if (token.kind == "parameter") {
       if (len(token.text) == 0 || token.text[0] != "?" ||
-          !_allDigits(token.value)) {
+      !_allDigits(token.value)) {
         panic(who + ": a subquery must use positional parameters (?1, ?2, ...)");
       }
       let index = int(token.value);
@@ -1147,7 +1147,7 @@ fn _checkParamCount(sql: string, values: array, who: string): void {
   let count = _maxParam(sql, who);
   if (count != len(values)) {
     panic(who + ": the query has " + str(count) + " parameter(s) but " +
-      "'params' holds " + str(len(values)));
+    "'params' holds " + str(len(values)));
   }
 }
 
@@ -1162,7 +1162,7 @@ fn _checkReturningLimit(options: map, who: string): void {
   }
   if ("returning" in options && options["returning"] != nil) {
     panic(who + ": 'returning' cannot be combined with 'orderBy', 'limit' " +
-      "or 'offset'");
+    "or 'offset'");
   }
 }
 
@@ -1204,11 +1204,11 @@ fn _shiftParams(sql: string, offset: int, who: string): string {
     let token = tokens[i];
     if (token.kind == "parameter") {
       if (len(token.text) == 0 || token.text[0] != "?" ||
-          !_allDigits(token.value)) {
+      !_allDigits(token.value)) {
         panic(who + ": a subquery must use positional parameters (?1, ?2, ...)");
       }
-      out = out[0:token.start] + "?" + str(int(token.value) + offset) +
-        out[token.end:len(out)];
+      out = out[0: token.start] + "?" + str(int(token.value) + offset) +
+      out[token.end: len(out)];
     }
     i = i - 1;
   }
@@ -1318,7 +1318,7 @@ fn _renderCase(entry: map, st: map, who: string): string {
       panic(who + ": a 'cases' entry needs a 'then' value");
     }
     parts[len(parts)] = "WHEN " + _renderCondition(branch["when"], st) + " THEN " +
-      _param(st, branch["then"]);
+    _param(st, branch["then"]);
     i = i + 1;
   }
   var sql = "CASE " + parts.join(" ");
@@ -1439,7 +1439,7 @@ fn _renderJoin(spec: any, st: map, who: string): string {
     kind = _textField(spec, "kind", who).lower();
   }
   if (!(kind == "inner" || kind == "left" || kind == "right" ||
-        kind == "full" || kind == "cross")) {
+  kind == "full" || kind == "cross")) {
     panic(who + ": '" + kind + "' is not a join kind");
   }
   var text = " INNER JOIN ";
@@ -1606,7 +1606,7 @@ fn _insertRows(table: string, columns: array, rows: array, who: string): map {
     i = i + 1;
   }
   let sql = "INSERT INTO " + quoteName(table) + " (" + names.join(", ") +
-    ") VALUES " + tuples.join(", ");
+  ") VALUES " + tuples.join(", ");
   return {sql: sql, params: st.params};
 }
 
@@ -1666,14 +1666,14 @@ fn select(options: map): map {
   }
   if ("groupBy" in options && options["groupBy"] != nil) {
     sql = sql + " GROUP BY " +
-      _renderGroupBy(_optionArray(options, "groupBy", who), st, who);
+    _renderGroupBy(_optionArray(options, "groupBy", who), st, who);
   }
   if ("having" in options && options["having"] != nil) {
     sql = sql + " HAVING " + _renderCondition(options["having"], st);
   }
   if ("orderBy" in options && options["orderBy"] != nil) {
     sql = sql + " ORDER BY " +
-      _renderOrderBy(_optionArray(options, "orderBy", who), st, who);
+    _renderOrderBy(_optionArray(options, "orderBy", who), st, who);
   }
   sql = sql + _renderLimitOffset(options, who);
   return _withStatement(options, sql, st.params, who);
@@ -1711,7 +1711,7 @@ fn insert(options: map): map {
     sql = sql + " ON CONFLICT DO NOTHING";
   }
   return _withStatement(options, sql + _returningClause(options, who),
-    res.params, who);
+  res.params, who);
 }
 
 // Builds an `INSERT` for many rows from `{table, columns, rows}`, where every
@@ -1746,7 +1746,7 @@ fn insertMany(options: map): map {
     }
     if (len(rows[i]) != len(columns)) {
       panic(who + ": row " + str(i + 1) + " has " + str(len(rows[i])) +
-        " values but 'columns' names " + str(len(columns)));
+      " values but 'columns' names " + str(len(columns)));
     }
     i = i + 1;
   }
@@ -1756,7 +1756,7 @@ fn insertMany(options: map): map {
     sql = sql + " ON CONFLICT DO NOTHING";
   }
   return _withStatement(options, sql + _returningClause(options, who),
-    res.params, who);
+  res.params, who);
 }
 
 // Builds an `INSERT ... ON CONFLICT ... DO UPDATE` from `{table, row,
@@ -1826,7 +1826,7 @@ fn upsert(options: map): map {
     i = i + 1;
   }
   var sql = "INSERT INTO " + quoteName(table) + " (" +
-    _quoteIdentList(columns) + ") VALUES (" + marks.join(", ") + ")";
+  _quoteIdentList(columns) + ") VALUES (" + marks.join(", ") + ")";
   sql = sql + " ON CONFLICT";
   if (len(conflict) > 0) {
     sql = sql + " (" + _quoteIdentList(conflict) + ")";
@@ -1838,7 +1838,7 @@ fn upsert(options: map): map {
     i = 0;
     while (i < len(update)) {
       assignments[len(assignments)] = quoteIdent(update[i]) + " = excluded." +
-        quoteIdent(update[i]);
+      quoteIdent(update[i]);
       i = i + 1;
     }
     sql = sql + " DO UPDATE SET " + assignments.join(", ");
@@ -1944,7 +1944,7 @@ fn _checkNames(names: array, columns: array, who: string, key: string): void {
     }
     if (!_contains(columns, names[i])) {
       panic(who + ": '" + key + "' names '" + names[i] +
-        "', which 'row' does not set");
+      "', which 'row' does not set");
     }
     seen[len(seen)] = names[i];
     i = i + 1;
@@ -1983,7 +1983,7 @@ fn update(options: map): map {
   }
   if ("orderBy" in options && options["orderBy"] != nil) {
     sql = sql + " ORDER BY " +
-      _renderOrderBy(_optionArray(options, "orderBy", who), st, who);
+    _renderOrderBy(_optionArray(options, "orderBy", who), st, who);
   }
   sql = sql + _renderLimitOffset(options, who);
   sql = sql + _returningClause(options, who);
@@ -2007,7 +2007,7 @@ fn deleteFrom(options: map): map {
   }
   if ("orderBy" in options && options["orderBy"] != nil) {
     sql = sql + " ORDER BY " +
-      _renderOrderBy(_optionArray(options, "orderBy", who), st, who);
+    _renderOrderBy(_optionArray(options, "orderBy", who), st, who);
   }
   sql = sql + _renderLimitOffset(options, who);
   sql = sql + _returningClause(options, who);
@@ -2064,7 +2064,7 @@ fn union(options: map): map {
   var sql = parts.join(joiner);
   if ("orderBy" in options && options["orderBy"] != nil) {
     sql = sql + " ORDER BY " +
-      _renderOrderBy(_optionArray(options, "orderBy", who), st, who);
+    _renderOrderBy(_optionArray(options, "orderBy", who), st, who);
   }
   sql = sql + _renderLimitOffset(options, who);
   return _withStatement(options, sql, st.params, who);
@@ -2081,7 +2081,7 @@ fn union(options: map): map {
 // `whereExpr("lower(name)").eq("ada")` writes `lower(name) = ?1`.
 @MustUse
 fn _exprCondition(parent: any, target: string, sql: string,
-                   joiner: string): any {
+joiner: string): any {
   let cond = _Condition(parent, target, sql, joiner);
   cond.rawLeft = true;
   return cond;
@@ -2095,7 +2095,7 @@ class _Condition {
   rawLeft: bool;
 
   fn init(parent: any, target: string, columnName: string,
-          joiner: string): void {
+  joiner: string): void {
     self.parent = parent;
     self.target = target;
     self.columnName = columnName;
@@ -2205,7 +2205,7 @@ class _Condition {
   // call would report "cannot call a value of type 'nil'".
   fn build(): map {
     panic("std.sql.table: a condition needs a comparison before build " +
-      "(call eq, ne, inList, ...)");
+    "(call eq, ne, inList, ...)");
     return {};
   }
 
@@ -2445,9 +2445,9 @@ class _Builder {
   // `INSERT ... ON CONFLICT DO NOTHING`, on an insert, insertMany or upsert.
   fn doNothing(): any {
     if (self.verb != "insert" && self.verb != "insertMany" &&
-        self.verb != "upsert") {
+    self.verb != "upsert") {
       panic("std.sql.table: 'doNothing' needs an insert, insertMany or " +
-        "upsert");
+      "upsert");
     }
     self.nothingFlag = true;
     return self;
@@ -2592,7 +2592,7 @@ class _Builder {
     let kind = type(column);
     if (kind != "string" && kind != "map") {
       panic("std.sql.table: an order entry must be a column name, " +
-        "a {sql} expression or a CASE");
+      "a {sql} expression or a CASE");
     }
     self.orderBys[len(self.orderBys)] = {column: column,
       desc: _orderDesc(direction, "std.sql.table")};
@@ -2626,7 +2626,7 @@ class _Builder {
   fn build(): map {
     if (self.pendingCondition) {
       panic("std.sql.table: a condition was left without a comparison " +
-        "(call eq, ne, inList, ...)");
+      "(call eq, ne, inList, ...)");
     }
     if (self.verb == "select") {
       return select({
@@ -2708,7 +2708,7 @@ class _Builder {
       });
     }
     panic("std.sql.table: no statement was started (call select, insert, " +
-      "insertFrom, insertMany, upsert, update or delete)");
+    "insertFrom, insertMany, upsert, update or delete)");
     return {};
   }
 
@@ -2785,7 +2785,7 @@ class _Union {
 
   fn init(first: map, second: map): void {
     self.queries = [_asBuilt(first, "std.sql.union"),
-      _asBuilt(second, "std.sql.union")];
+    _asBuilt(second, "std.sql.union")];
     self.allRows = false;
     self.orderBys = [];
     self.limitValue = -1;
@@ -2819,7 +2819,7 @@ class _Union {
     let kind = type(column);
     if (kind != "string" && kind != "map") {
       panic("std.sql.union: an order entry must be a column name, " +
-        "a {sql} expression or a CASE");
+      "a {sql} expression or a CASE");
     }
     self.orderBys[len(self.orderBys)] = {column: column,
       desc: _orderDesc(direction, "std.sql.union")};
@@ -3044,21 +3044,21 @@ fn _spaceBeforeParen(previous: string): bool {
   }
   let word = previous.upper();
   if (word == "IN" || word == "VALUES" || word == "FROM" ||
-      word == "WHERE" || word == "ON" || word == "INTO" ||
-      word == "CONFLICT" || word == "USING" || word == "EXISTS" ||
-      word == "AS" || word == "BY" || word == "SET" ||
-      word == "SELECT" || word == "AND" || word == "OR" ||
-      word == "NOT" || word == "BETWEEN" || word == "CASE" ||
-      word == "WHEN" || word == "THEN" || word == "ELSE" ||
-      word == "HAVING" || word == "LIMIT" || word == "OFFSET" ||
-      word == "RETURNING" || word == "UNION" || word == "EXCEPT" ||
-      word == "INTERSECT" || word == "WINDOW" || word == "WITH" ||
-      word == "GROUP" || word == "ORDER" || word == "JOIN" ||
-      word == "DO" || word == "UPDATE" || word == "DELETE" ||
-      word == "INSERT" || word == "CREATE" || word == "TABLE" ||
-      word == "INDEX" || word == "TRIGGER" || word == "VIEW" ||
-      word == "DISTINCT" || word == "ALL" || word == "OVER" ||
-      word == "PARTITION" || word == "FILTER") {
+  word == "WHERE" || word == "ON" || word == "INTO" ||
+  word == "CONFLICT" || word == "USING" || word == "EXISTS" ||
+  word == "AS" || word == "BY" || word == "SET" ||
+  word == "SELECT" || word == "AND" || word == "OR" ||
+  word == "NOT" || word == "BETWEEN" || word == "CASE" ||
+  word == "WHEN" || word == "THEN" || word == "ELSE" ||
+  word == "HAVING" || word == "LIMIT" || word == "OFFSET" ||
+  word == "RETURNING" || word == "UNION" || word == "EXCEPT" ||
+  word == "INTERSECT" || word == "WINDOW" || word == "WITH" ||
+  word == "GROUP" || word == "ORDER" || word == "JOIN" ||
+  word == "DO" || word == "UPDATE" || word == "DELETE" ||
+  word == "INSERT" || word == "CREATE" || word == "TABLE" ||
+  word == "INDEX" || word == "TRIGGER" || word == "VIEW" ||
+  word == "DISTINCT" || word == "ALL" || word == "OVER" ||
+  word == "PARTITION" || word == "FILTER") {
     return true;
   }
   // A plain word before `(` is a function name (`count(*)`); anything else (a
@@ -3067,7 +3067,7 @@ fn _spaceBeforeParen(previous: string): bool {
   while (i < len(previous)) {
     let code = ord(previous[i]);
     if (!((code >= 97 && code <= 122) || (code >= 65 && code <= 90) ||
-          (code >= 48 && code <= 57) || code == 95 || code == 36)) {
+    (code >= 48 && code <= 57) || code == 95 || code == 36)) {
       return true;
     }
     i = i + 1;
@@ -3130,7 +3130,7 @@ fn minify(text: string): string {
 // by one.
 @MustUse
 fn _breakBefore(word: string, previous: string, previousPrevious: string,
-                 next: string, depth: int, lineStart: bool): int {
+next: string, depth: int, lineStart: bool): int {
   if (lineStart) {
     return -1;
   }
@@ -3138,8 +3138,8 @@ fn _breakBefore(word: string, previous: string, previousPrevious: string,
     return -1;
   }
   if (word == "JOIN" && (previous == "LEFT" || previous == "RIGHT" ||
-      previous == "FULL" || previous == "INNER" || previous == "CROSS" ||
-      previous == "OUTER" || previous == "NATURAL")) {
+  previous == "FULL" || previous == "INNER" || previous == "CROSS" ||
+  previous == "OUTER" || previous == "NATURAL")) {
     return -1;
   }
   if (word == "SET" && previous == "UPDATE" && previousPrevious == "DO") {
@@ -3152,18 +3152,18 @@ fn _breakBefore(word: string, previous: string, previousPrevious: string,
     return depth + 1;
   }
   if (word == "LEFT" || word == "RIGHT" || word == "FULL" ||
-      word == "INNER" || word == "CROSS" || word == "NATURAL") {
+  word == "INNER" || word == "CROSS" || word == "NATURAL") {
     if (next == "JOIN" || next == "OUTER") {
       return depth;
     }
     return -1;
   }
   if (word == "SELECT" || word == "FROM" || word == "WHERE" ||
-      word == "GROUP" || word == "HAVING" || word == "ORDER" ||
-      word == "LIMIT" || word == "OFFSET" || word == "VALUES" ||
-      word == "SET" || word == "RETURNING" || word == "UNION" ||
-      word == "EXCEPT" || word == "INTERSECT" || word == "WINDOW" ||
-      word == "WITH") {
+  word == "GROUP" || word == "HAVING" || word == "ORDER" ||
+  word == "LIMIT" || word == "OFFSET" || word == "VALUES" ||
+  word == "SET" || word == "RETURNING" || word == "UNION" ||
+  word == "EXCEPT" || word == "INTERSECT" || word == "WINDOW" ||
+  word == "WITH") {
     return depth;
   }
   return -1;
@@ -3224,7 +3224,7 @@ fn format(text: string): string {
         previousWord = previous.upper();
       }
       brk = _breakBefore(token.text.upper(), previousWord,
-        previousPrevious.upper(), nextWord, depth, lineStart);
+      previousPrevious.upper(), nextWord, depth, lineStart);
     }
     if (brk >= 0) {
       out[len(out)] = "\n" + _indent(brk);

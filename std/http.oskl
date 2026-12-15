@@ -37,25 +37,25 @@ fn parseRequest(text: string): request {
 
 /** Returns `{ok, value, error}` instead of raising on malformed text. */
 @MustUse
-fn tryParseRequest(text: string): request? {
+fn tryParseRequest(text: string): request ? {
   return message.tryParseRequest(text);
 }
 
 /** Parses an HTTP/1.1 response; malformed text raises. */
 @MustUse
-fn parseResponse(text: string): response {
+fn parseResponse(text : string): response {
   return message.parseResponse(text);
 }
 
 /** Returns `{ok, value, error}` instead of raising on malformed text. */
 @MustUse
-fn tryParseResponse(text: string): response? {
+fn tryParseResponse(text: string): response ? {
   return message.tryParseResponse(text);
 }
 
 /** Returns the reason phrase of a status code. */
 @MustUse
-fn statusText(code: int): string {
+fn statusText(code : int): string {
   return status.statusText(code);
 }
 

@@ -300,4 +300,3 @@ fn measureTextFamily(text: string, size: float, family: string, file: string): f
 fn drawImage(canvas: Canvas, image: Image, x: float, y: float, w: float, h: float, paint: Paint): void {
   oskel_drawImage(canvas.handle, image.handle, x, y, w, h, paint.handle);
 }
-

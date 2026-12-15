@@ -61,7 +61,7 @@ class Image extends Component {
   fn collect(out: array) {
     if (self.placeholderColor != 0) {
       internal.push(out, "rect", self.x, self.y, self.w, self.h,
-            self.placeholderColor, "", 0);
+      self.placeholderColor, "", 0);
     }
     if (self.placeholder != "") {
       let size = 14;
@@ -70,10 +70,10 @@ class Image extends Component {
         textX = self.x;
       }
       internal.push(out, "text", textX, self.y + int((self.h + size) / 2),
-            self.w, size, self.placeholderTextColor, self.placeholder, size);
+      self.w, size, self.placeholderTextColor, self.placeholder, size);
     }
     internal.push(out, "image", self.x, self.y, self.w, self.h, 0, self.source,
-          _imageFitCode(self.fit));
+    _imageFitCode(self.fit));
   }
 
   /** Returns the deepest interactive widget at `x, y`, or `nil`. */

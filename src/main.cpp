@@ -54,6 +54,7 @@ const char* kUsage =
     "  -v, --version             show the version\n"
     "  -e, --eval <code>         evaluate code from the command line\n"
     "  -c, --check               only check the script for errors\n"
+    "  --json                    with --check: report as one JSON object\n"
     "  --no-jit                  disable the JIT (development engine only)\n"
     "  --strict-types            reject a signature without a type annotation,\n"
     "                            ignoring a '// oskel: loose-types' marker\n"
@@ -83,8 +84,12 @@ int runChunk(const Bytecode &bytecode, const std::string &name,
 // Returns 0 on success, 65 for compile errors, 70 for runtime errors.
 int runSource(const std::string& source, const std::string& name,
               const std::vector<std::string>& scriptArgs, bool checkOnly, const std::string& argv0,
-              bool useJit, TypeRule typeRule) {
+              bool useJit, TypeRule typeRule, bool jsonOutput = false) {
   CompileCheck checked = checkProgram(source, name, argv0, typeRule);
+  if (jsonOutput) {
+    std::cout << checkResultJson(name, checked.warnings, checked.ok, checked.error) << '\n';
+    return checked.ok ? 0 : 65;
+  }
   // Parse warnings come before a compile error, as the CLI has always printed
   // them: the parser produced them before the compiler rejected the program.
   for (const Warning& warning : checked.warnings) {
@@ -550,6 +555,7 @@ int main(int argc, char **argv) {
   std::string evalCode;
   bool hasEval = false;
   bool checkOnly = false;
+  bool jsonOutput = false;
   bool useJit = true;
   std::vector<std::string> scriptArgs;
   TypeRule typeRule = TypeRule::Auto;
@@ -577,6 +583,10 @@ int main(int argc, char **argv) {
     }
     if (arg == "-c" || arg == "--check") {
       checkOnly = true;
+      continue;
+    }
+    if (arg == "--json") {
+      jsonOutput = true;
       continue;
     }
     if (arg == "--no-jit") {
@@ -610,8 +620,14 @@ int main(int argc, char **argv) {
     break;
   }
 
+  if (jsonOutput && !checkOnly) {
+    std::cerr << "oskel: option '--json' requires '--check'\n";
+    return 64;
+  }
+
   if (hasEval)
-    return runSource(evalCode, "<eval>", scriptArgs, checkOnly, argv[0], useJit, typeRule);
+    return runSource(evalCode, "<eval>", scriptArgs, checkOnly, argv[0], useJit, typeRule,
+                     jsonOutput);
 
   if (!file.empty()) {
     // A `.oskc` argument is the compiled form of a program: the VM runs the
@@ -626,7 +642,7 @@ int main(int argc, char **argv) {
       std::cerr << "oskel: cannot read file '" << file << "'\n";
       return 66;
     }
-    return runSource(source, file, scriptArgs, checkOnly, argv[0], useJit, typeRule);
+    return runSource(source, file, scriptArgs, checkOnly, argv[0], useJit, typeRule, jsonOutput);
   }
 
   if (checkOnly) {

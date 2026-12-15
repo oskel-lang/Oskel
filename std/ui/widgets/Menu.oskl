@@ -34,12 +34,12 @@ class Menu extends List {
 
   /** Creates the widget. */
   fn init(items: array, onSelect: function) {
-    super(items, -1, onSelect);
+    super (items, -1, onSelect);
   }
 
   /** Returns the menu with its colours set. */
   fn withMenuStyle(background: int, activeBackground: int, color: int,
-                   activeColor: int) {
+  activeColor: int) {
     self.background = background;
     self.selectedBackground = activeBackground;
     self.hoverBackground = activeBackground;
@@ -96,7 +96,7 @@ class Menu extends List {
   /** Returns the menu with `menu` as the submenu of item `index`. */
   fn withSubmenu(index: int, menu: Menu) {
     if (index < 0 || index >= len(self.items) || self.isSeparator(index) ||
-        menu == self) {
+    menu == self) {
       return self;
     }
     if (self.openIndex == index) {
@@ -184,8 +184,8 @@ class Menu extends List {
   /** Expands the submenu of item `index`; true when it opened. */
   fn openSubmenu(index: int): bool {
     if (!self.popup || index < 0 || index >= len(self.items) ||
-        self.isSeparator(index) || !self.hasSubmenu(index) ||
-        self.isItemDisabled(index)) {
+    self.isSeparator(index) || !self.hasSubmenu(index) ||
+    self.isItemDisabled(index)) {
       return false;
     }
     if (self.openIndex == index) {
@@ -317,24 +317,24 @@ class Menu extends List {
     for item in self.items {
       if (self.isSeparator(index)) {
         out[len(out)] = {kind: "separator", label: "", index: index,
-                         menu: self, depth: depth, disabled: inheritedDisabled,
-                         checkable: false, checked: false};
+          menu: self, depth: depth, disabled: inheritedDisabled,
+          checkable: false, checked: false};
       } else {
         let itemDisabled = inheritedDisabled || self.isItemDisabled(index);
         let child = self.submenuAt(index);
         if (child != nil) {
           out[len(out)] = {kind: "header", label: item, index: index,
-                           menu: self, depth: depth, disabled: itemDisabled,
-                           checkable: false, checked: false};
+            menu: self, depth: depth, disabled: itemDisabled,
+            checkable: false, checked: false};
           if (!self.popup && !itemDisabled && !child.disabled &&
-              self.isSubmenuExpanded(index)) {
+          self.isSubmenuExpanded(index)) {
             child._appendRows(out, depth + 1, itemDisabled || child.disabled);
           }
         } else {
           out[len(out)] = {kind: "item", label: item, index: index,
-                           menu: self, depth: depth, disabled: itemDisabled,
-                           checkable: self.isItemCheckable(index),
-                           checked: self.isItemChecked(index)};
+            menu: self, depth: depth, disabled: itemDisabled,
+            checkable: self.isItemCheckable(index),
+            checked: self.isItemChecked(index)};
         }
       }
       index = index + 1;
@@ -429,7 +429,7 @@ class Menu extends List {
   /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     return [self.preferredWidth,
-            self._rowCount() * self.rowHeight + self.padding * 2];
+    self._rowCount() * self.rowHeight + self.padding * 2];
   }
 
   fn _contentHeight(): int {
@@ -504,7 +504,7 @@ class Menu extends List {
     let row = self._rowForItem(self.openIndex);
     let rowIndex = row >= 0 ? row : self.openIndex;
     let rowY = self.y + self.padding - self.scrollOffset +
-               rowIndex * self.rowHeight;
+    rowIndex * self.rowHeight;
     var popupX = self.x + self.w;
     var popupY = rowY;
     if (self.viewW > 0) {
@@ -538,7 +538,7 @@ class Menu extends List {
   fn collect(out: array) {
     let background = self.disabled ? self.disabledBackground : self.background;
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, background,
-          "", 0, self.radius);
+    "", 0, self.radius);
     let rows = self._rows();
     let contentH = self._contentHeight();
     let maxScroll = self._maxScroll();
@@ -547,11 +547,11 @@ class Menu extends List {
     var index = 0;
     if (needsClip) {
       internal.push(out, "clip", self.x, self.y + self.padding, self.w, contentH,
-            0, "", 0);
+      0, "", 0);
     }
     for row in rows {
       if (rowY + self.rowHeight <= self.y + self.padding ||
-          rowY >= self.y + self.padding + contentH) {
+      rowY >= self.y + self.padding + contentH) {
         rowY = rowY + self.rowHeight;
         index = index + 1;
         continue;
@@ -566,18 +566,18 @@ class Menu extends List {
           lineWidth = 0;
         }
         internal.push(out, "rect", self.x + self.padding,
-              rowY + int(self.rowHeight / 2),
-              lineWidth, 1, lineColor, "", 0);
+        rowY + int(self.rowHeight / 2),
+        lineWidth, 1, lineColor, "", 0);
       } else {
         let indent = row.depth * self.indentWidth;
         let itemDisabled = self.disabled || row.disabled;
         if (!itemDisabled && row.kind == "item" && index == self.selected) {
           internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
-                self.selectedBackground, "", 0);
+          self.selectedBackground, "", 0);
         } else if (!itemDisabled && row.kind == "item" &&
-                   index == self.hoverIndex) {
+        index == self.hoverIndex) {
           internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
-                self.hoverBackground, "", 0);
+          self.hoverBackground, "", 0);
         }
         var textColor = self.color;
         if (itemDisabled) {
@@ -589,8 +589,8 @@ class Menu extends List {
         if (row.checkable) {
           let mark = row.checked ? "[x]" : "[ ]";
           internal.push(out, "text", textX,
-                rowY + int((self.rowHeight + self.size) / 2),
-                self.checkWidth, self.size, textColor, mark, self.size);
+          rowY + int((self.rowHeight + self.size) / 2),
+          self.checkWidth, self.size, textColor, mark, self.size);
           textX = textX + self.checkWidth;
         }
         var textWidth = self.w - self.padding * 2 - indent;
@@ -604,16 +604,16 @@ class Menu extends List {
           textWidth = 0;
         }
         internal.push(out, "text", textX,
-              rowY + int((self.rowHeight + self.size) / 2),
-              textWidth, self.size, textColor, row.label, self.size);
+        rowY + int((self.rowHeight + self.size) / 2),
+        textWidth, self.size, textColor, row.label, self.size);
         if (row.kind == "header") {
           var arrow = ">";
           if (!self.popup && row.menu.isSubmenuExpanded(row.index)) {
             arrow = "v";
           }
           internal.push(out, "text", self.x + self.w - self.padding - self.arrowWidth,
-                rowY + int((self.rowHeight + self.size) / 2),
-                self.arrowWidth, self.size, textColor, arrow, self.size);
+          rowY + int((self.rowHeight + self.size) / 2),
+          self.arrowWidth, self.size, textColor, arrow, self.size);
         }
       }
       rowY = rowY + self.rowHeight;
@@ -621,13 +621,13 @@ class Menu extends List {
     }
     if (needsClip) {
       internal.push(out, "clipEnd", self.x, self.y + self.padding, self.w,
-            contentH, 0, "", 0);
+      contentH, 0, "", 0);
     }
     if (maxScroll > 0 && self.h > self.padding * 2 + 4) {
       let trackX = self.x + self.w - self.scrollbarWidth;
       let trackY = self.y + self.padding;
       var thumbH = int(contentH * contentH /
-            (self._rowCount() * self.rowHeight));
+      (self._rowCount() * self.rowHeight));
       if (thumbH < 12) {
         thumbH = 12;
       }
@@ -640,11 +640,11 @@ class Menu extends List {
         thumbY = trackY + int(self.scrollOffset * travel / maxScroll);
       }
       internal.push(out, "rect", trackX, thumbY, self.scrollbarWidth, thumbH,
-            self.scrollbarColor, "", 0);
+      self.scrollbarColor, "", 0);
     }
     if (self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
-            self.focusWidth);
+      self.focusWidth);
     }
     if (self.popup && self.openIndex >= 0) {
       let child = self.submenuAt(self.openIndex);

@@ -14,17 +14,17 @@ const HEIGHT = 260;
 
 let theme = ui.darkTheme();
 let root = ui.Window("Oskel fonts", WIDTH, HEIGHT,
-  ui.Padding(24, ui.Column(theme.spacingMedium, [
-    ui.Text("Serif window", theme.fontTitle),
-    ui.Text("Every text command in this tree uses the same family. " +
-            "Layout measures with that face, so wrapping and drawing agree.",
-            theme.fontBody).withWrap().withColor(theme.muted),
-    ui.Card("Font selection", ui.Column(theme.spacingSmall, [
-      ui.Text("withFontFamily(\"DejaVu Serif\")", theme.fontBody),
-      ui.Text("withFontFile(\"assets/MyFont.ttf\")", theme.fontBody)
-        .withColor(theme.muted),
-    ])).withPadding(theme.spacingMedium),
-  ]))).withFontFamily("DejaVu Serif");
+ui.Padding(24, ui.Column(theme.spacingMedium, [
+ui.Text("Serif window", theme.fontTitle),
+ui.Text("Every text command in this tree uses the same family. " +
+"Layout measures with that face, so wrapping and drawing agree.",
+theme.fontBody).withWrap().withColor(theme.muted),
+ui.Card("Font selection", ui.Column(theme.spacingSmall, [
+ui.Text("withFontFamily(\"DejaVu Serif\")", theme.fontBody),
+ui.Text("withFontFile(\"assets/MyFont.ttf\")", theme.fontBody)
+.withColor(theme.muted),
+])).withPadding(theme.spacingMedium),
+]))).withFontFamily("DejaVu Serif");
 root.background = theme.background;
 ui.applyTheme(root, theme);
 

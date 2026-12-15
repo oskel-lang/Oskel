@@ -23,7 +23,7 @@ class OtpInput extends TextField {
 
   /** Creates the widget. */
   fn init(digits: int, onChange: function) {
-    super("", "", onChange);
+    super ("", "", onChange);
     self.digits = digits > 0 ? digits : 6;
     self.size = 18;
     self.padding = 0;
@@ -108,7 +108,7 @@ class OtpInput extends TextField {
       return false;
     }
     if (len(next) > room) {
-      next = next[0:room];
+      next = next[0: room];
     }
     let changed = super.insert(next);
     if (!changed) {
@@ -145,19 +145,19 @@ class OtpInput extends TextField {
       let fill = self.disabled ? self.disabledBackground : self.boxBackground;
       let border = self.disabled ? self.disabledColor : self.boxBorder;
       internal.pushRound(out, "rect", x, self.y, boxWidth, self.h, border, "",
-            0, self.boxRadius);
+      0, self.boxRadius);
       internal.pushRound(out, "rect", x + 1, self.y + 1, boxWidth - 2,
-            self.h - 2, fill, "", 0, self.boxRadius - 1);
+      self.h - 2, fill, "", 0, self.boxRadius - 1);
       if (i < len(value)) {
         let color = self.disabled ? self.disabledColor : self.boxColor;
         internal.push(out, "text", x + int(boxWidth / 2) - 5,
-              self.y + int((self.h + self.size) / 2), boxWidth - 10, self.size,
-              color, value[i], self.size);
+        self.y + int((self.h + self.size) / 2), boxWidth - 10, self.size,
+        color, value[i], self.size);
       }
       if (self.focus && !self.disabled && i == len(value) &&
-          len(value) < self.digits) {
+      len(value) < self.digits) {
         internal.push(out, "focus", x, self.y, boxWidth, self.h,
-              self.boxFocusColor, "", 2);
+        self.boxFocusColor, "", 2);
       }
       i = i + 1;
     }

@@ -19,7 +19,7 @@ class DatePicker extends Calendar {
     if (day == nil) {
       day = dt.today();
     }
-    super(day.year, day.month, day.day, onChange);
+    super (day.year, day.month, day.day, onChange);
   }
 
   /** Measures the widget within `maxWidth` using `measure` for text. */
@@ -32,8 +32,8 @@ class DatePicker extends Calendar {
   fn collect(out: array) {
     super.collect(out);
     internal.push(out, "text", self.x + self.padding,
-          self.y + self.h - 14, self.w - self.padding * 2, self.size,
-          self.mutedColor, self.text(), self.size);
+    self.y + self.h - 14, self.w - self.padding * 2, self.size,
+    self.mutedColor, self.text(), self.size);
   }
 
   /** Returns the text. */

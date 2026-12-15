@@ -7010,6 +7010,7 @@ oskelc --list-tests <f>    lists the file's top-level @Test functions
 | `-v`, `--version` | Version. |
 | `-e`, `--eval <code>` | Code to run. The remaining arguments go to the script. |
 | `-c`, `--check` | Compiles without running; reports syntax, type and import errors. |
+| `--json` | With `--check`: prints one JSON object instead of the text report (see below). |
 | `--list-tests` | Prints the top-level `@Test` function names, one per line. |
 | `-o`, `--output <file>` | Output path for `build`/`oskelc`/`--list-tests` (default: the script's base name, or stdout for `--list-tests`). |
 | `--target <name>` | Build target for `build`/`oskelc` (default: the host). |
@@ -7045,6 +7046,55 @@ aliases `linux-x64`, `windows-x64` and `macos-x64` work too); `--linker host`
 keeps the `$CC` path. The linker core is host-independent, so one host can
 emit all three hosted containers; only the Linux hosted link reads the target
 libc's symbols to verify them.
+
+### The check report as JSON
+
+`oskel -c --json file.oskl` prints one object to stdout instead of the text
+report, so a tool reads fields rather than prose:
+
+```json
+{"ok":false,"file":"bad.oskl","diagnostics":[
+  {"file":"bad.oskl","line":3,"column":7,"severity":"error",
+   "code":"semantic","message":"cannot assign 'string' to 'int' in 'x'"}]}
+```
+
+- `ok` is `false` when the file has a compile error; a warning never makes it
+  false.
+- `line` and `column` are 1-based and the column counts **UTF-8 bytes**, the
+  unit the compiler reports. An editor that indexes UTF-16 code units has to
+  convert it against the line's text.
+- `severity` is `"error"` or `"warning"`. Warnings come first and the error
+  last, the order the text report prints them in.
+- `code` is the diagnostic's stable identifier: the message is prose and may be
+  reworded, the code is what a tool selects on (a suppression list, a quick
+  fix, a filter). The vocabulary is deliberately coarse and closed:
+
+  | Errors | Meaning |
+  | --- | --- |
+  | `syntax` | The token stream does not match the grammar (the parser's default). |
+  | `lex` | The source is not valid UTF-8 or holds a malformed literal. |
+  | `semantic` | A rule the compiler checks, with no more specific family. |
+  | `unknown-name` | A name, member, label or attribute does not resolve. |
+  | `unknown-type` | A type name does not resolve. |
+  | `arity` | A call or an override passes the wrong number of arguments. |
+  | `not-assignable` | A value cannot be stored in the target it is assigned to. |
+  | `duplicate-declaration` | A name is declared twice in one scope or type. |
+  | `unsupported` | A construct the bytecode compiler does not lower yet. |
+  | `constant` | A constant expression is required and the value is not one. |
+  | `module` | An import or an export cannot be resolved. |
+  | `internal` | An internal compiler error; a bug, not a program's fault. |
+
+  | Warnings | Meaning |
+  | --- | --- |
+  | `unused-must-use` | The result of an `@MustUse` function is discarded. |
+  | `deprecated` | A deprecated function is called. |
+  | `no-such-field` | An assignment adds a field a class does not declare. |
+  | `duplicate-case` | A `switch` repeats a case. |
+  | `int-overflow` | An integer overflows while folding a constant expression. |
+
+- The exit code is the same as the text mode: `0` when the file compiles, `65`
+  when it does not, so a caller that only reads the status keeps working.
+  `--json` without `--check` is a usage error (exit `64`).
 
 Options must come before the file. Everything after the file is considered an argument of the script and is obtained with `args()`.
 

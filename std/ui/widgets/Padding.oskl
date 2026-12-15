@@ -28,7 +28,7 @@ class Padding extends Component {
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     self.child.place(x + self.all, y + self.all, w - self.all * 2,
-                     h - self.all * 2, measure);
+    h - self.all * 2, measure);
     return self;
   }
 

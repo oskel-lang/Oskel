@@ -21,7 +21,7 @@ class CodeEditor extends Input {
 
   /** Creates the widget. */
   fn init(value: string, placeholder: string, onChange: function) {
-    super(value, placeholder, onChange);
+    super (value, placeholder, onChange);
     self.padding = self.gutterWidth + 12;
   }
 
@@ -61,25 +61,25 @@ class CodeEditor extends Input {
       return;
     }
     internal.push(out, "rect", self.x, self.y, self.gutterWidth, self.h,
-          self.gutterBackground, "", 0);
+    self.gutterBackground, "", 0);
     internal.push(out, "rect", self.x + self.gutterWidth, self.y, 1, self.h,
-          self.gutterColor, "", 0);
+    self.gutterColor, "", 0);
     let top = self.y + self.padding - self.scrollY;
     var i = 0;
     while (i < len(self.lineTexts)) {
       let y = top + i * self.lineHeight;
       if (y + self.lineHeight >= self.y + self.padding &&
-          y <= self.y + self.h - self.padding) {
+      y <= self.y + self.h - self.padding) {
         internal.push(out, "text", self.x + 4,
-              y + int((self.lineHeight + self.size) / 2),
-              self.gutterWidth - 8, self.size, self.gutterColor, str(i + 1),
-              self.size);
+        y + int((self.lineHeight + self.size) / 2),
+        self.gutterWidth - 8, self.size, self.gutterColor, str(i + 1),
+        self.size);
       }
       i = i + 1;
     }
     if (self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h,
-            self.focusColor, "", self.focusWidth);
+      self.focusColor, "", self.focusWidth);
     }
   }
 }

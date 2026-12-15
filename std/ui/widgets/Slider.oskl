@@ -120,32 +120,32 @@ class Slider extends Component implements contracts.Interactive {
       let trackX = self.x + int((self.w - self.trackHeight) / 2);
       let trackY = self.y + int(self.thumbSize / 2);
       internal.pushRound(out, "rect", trackX, trackY, self.trackHeight, length,
-            trackColor, "", 0, int(self.trackHeight / 2));
+      trackColor, "", 0, int(self.trackHeight / 2));
       internal.pushRound(out, "rect", trackX, trackY + length - filled,
-            self.trackHeight, filled, fillColor, "", 0, int(self.trackHeight / 2));
+      self.trackHeight, filled, fillColor, "", 0, int(self.trackHeight / 2));
     } else {
       let trackX = self.x + int(self.thumbSize / 2);
       let trackY = self.y + int((self.h - self.trackHeight) / 2);
       internal.pushRound(out, "rect", trackX, trackY, length, self.trackHeight,
-            trackColor, "", 0, int(self.trackHeight / 2));
+      trackColor, "", 0, int(self.trackHeight / 2));
       internal.pushRound(out, "rect", trackX, trackY, filled, self.trackHeight,
-            fillColor, "", 0, int(self.trackHeight / 2));
+      fillColor, "", 0, int(self.trackHeight / 2));
     }
     self._collectTicks(out, length);
     if (self.vertical) {
       internal.pushRound(out, "rect", self.x + int((self.w - self.thumbSize) / 2),
-            self.y + self.h - self.thumbSize - filled, self.thumbSize,
-            self.thumbSize, thumb, "", 0, int(self.thumbSize / 2));
+      self.y + self.h - self.thumbSize - filled, self.thumbSize,
+      self.thumbSize, thumb, "", 0, int(self.thumbSize / 2));
     } else {
       let trackX = self.x + int(self.thumbSize / 2);
       internal.pushRound(out, "rect",
-            trackX + filled - int(self.thumbSize / 2),
-            self.y + int((self.h - self.thumbSize) / 2), self.thumbSize,
-            self.thumbSize, thumb, "", 0, int(self.thumbSize / 2));
+      trackX + filled - int(self.thumbSize / 2),
+      self.y + int((self.h - self.thumbSize) / 2), self.thumbSize,
+      self.thumbSize, thumb, "", 0, int(self.thumbSize / 2));
     }
     if (self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
-            self.focusWidth);
+      self.focusWidth);
     }
   }
 
@@ -183,14 +183,14 @@ class Slider extends Component implements contracts.Interactive {
     if (self.vertical) {
       let trackX = self.x + int((self.w - self.trackHeight) / 2);
       let center = self.y + self.h - self.thumbSize - offset +
-                   int(self.thumbSize / 2);
+      int(self.thumbSize / 2);
       internal.push(out, "rect", trackX - 2, center - 1, self.trackHeight + 4, 2,
-            color, "", 0);
+      color, "", 0);
     } else {
       let trackX = self.x + int(self.thumbSize / 2);
       let trackY = self.y + int((self.h - self.trackHeight) / 2);
       internal.push(out, "rect", trackX + offset - 1, trackY - 2, 2,
-            self.trackHeight + 4, color, "", 0);
+      self.trackHeight + 4, color, "", 0);
     }
   }
 

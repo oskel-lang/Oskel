@@ -22,12 +22,12 @@ class ToggleButton extends Button {
   fn init(label: string, checked: bool, onChange: function) {
     self.checked = checked;
     self.onChange = onChange;
-    super(label, () => nil);
+    super (label, () => nil);
   }
 
   /** Returns the list with its checked-row colours set. */
   fn withCheckedStyle(background: int, hoverBackground: int,
-                      pressedBackground: int, color: int) {
+  pressedBackground: int, color: int) {
     self.checkedBackground = background;
     self.checkedHoverBackground = hoverBackground;
     self.checkedPressedBackground = pressedBackground;
@@ -44,19 +44,19 @@ class ToggleButton extends Button {
       textColor = self.disabledColor;
     } else if (self.pressed) {
       fill = self.checked ? self.checkedPressedBackground
-                          : self.pressedBackground;
+      : self.pressedBackground;
     } else if (self.hover) {
       fill = self.checked ? self.checkedHoverBackground
-                          : self.hoverBackground;
+      : self.hoverBackground;
     }
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0,
-          self.radius);
+    self.radius);
     internal.push(out, "text", self.x + 12,
-          self.y + int((self.h + self.size) / 2), self.w - 24, self.size,
-          textColor, self.label, self.size);
+    self.y + int((self.h + self.size) / 2), self.w - 24, self.size,
+    textColor, self.label, self.size);
     if (self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h,
-            self.focusColor, "", self.focusWidth);
+      self.focusColor, "", self.focusWidth);
     }
   }
 

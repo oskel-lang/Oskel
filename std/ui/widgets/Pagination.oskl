@@ -63,7 +63,7 @@ class Pagination extends Component implements contracts.Interactive {
 
   /** Returns the widget with its colours set. */
   fn withStyle(background: int, activeBackground: int, hoverBackground: int,
-               color: int, activeColor: int) {
+  color: int, activeColor: int) {
     self.background = background;
     self.activeBackground = activeBackground;
     self.hoverBackground = hoverBackground;
@@ -101,7 +101,7 @@ class Pagination extends Component implements contracts.Interactive {
     let widths = [];
     for label in labels {
       widths[len(widths)] = internal.max(measure(label, self.size) +
-            self.paddingX * 2, 28);
+      self.paddingX * 2, 28);
     }
     self.widths = widths;
     return widths;
@@ -187,18 +187,18 @@ class Pagination extends Component implements contracts.Interactive {
         fill = self.hoverBackground;
       }
       internal.pushRound(out, "rect", cursor, self.y, width, self.h, fill, "", 0,
-            self.radius);
+      self.radius);
       var textColor = active ? self.activeColor : self.color;
       if (self.disabled || unavailable) {
         textColor = self.disabledColor;
       }
       internal.push(out, "text", cursor + self.paddingX,
-            self.y + int((self.h + self.size) / 2),
-            width - self.paddingX * 2, self.size, textColor, labels[i],
-            self.size);
+      self.y + int((self.h + self.size) / 2),
+      width - self.paddingX * 2, self.size, textColor, labels[i],
+      self.size);
       if (self.focus && !self.disabled && active) {
         internal.push(out, "focus", cursor, self.y, width, self.h,
-              self.focusColor, "", self.focusWidth);
+        self.focusColor, "", self.focusWidth);
       }
       cursor = cursor + width + self.gap;
       i = i + 1;

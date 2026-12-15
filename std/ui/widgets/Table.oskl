@@ -54,7 +54,7 @@ class Table extends List {
 
   /** Creates the widget. */
   fn init(columns: array, rows: array) {
-    super(rows, -1, nil);
+    super (rows, -1, nil);
     self.columns = columns;
     self.rows = rows;
     self.preferredWidth = 320;
@@ -161,8 +161,8 @@ class Table extends List {
     if (!self.editing) {
       return false;
     }
-    self.editValue = self.editValue[0:self.editCaret] + text +
-          self.editValue[self.editCaret:len(self.editValue)];
+    self.editValue = self.editValue[0: self.editCaret] + text +
+    self.editValue[self.editCaret: len(self.editValue)];
     self.editCaret = self.editCaret + len(text);
     return true;
   }
@@ -172,8 +172,8 @@ class Table extends List {
     if (!self.editing || self.editCaret <= 0) {
       return false;
     }
-    self.editValue = self.editValue[0:self.editCaret - 1] +
-          self.editValue[self.editCaret:len(self.editValue)];
+    self.editValue = self.editValue[0: self.editCaret - 1] +
+    self.editValue[self.editCaret: len(self.editValue)];
     self.editCaret = self.editCaret - 1;
     return true;
   }
@@ -183,8 +183,8 @@ class Table extends List {
     if (!self.editing || self.editCaret >= len(self.editValue)) {
       return false;
     }
-    self.editValue = self.editValue[0:self.editCaret] +
-          self.editValue[self.editCaret + 1:len(self.editValue)];
+    self.editValue = self.editValue[0: self.editCaret] +
+    self.editValue[self.editCaret + 1: len(self.editValue)];
     return true;
   }
 
@@ -284,7 +284,7 @@ class Table extends List {
     if (len(self.rows) > 1) {
       let direction = ascending;
       _ = self.rows.sort((a: array, b: array) =>
-        self._compareRows(a, b, column, direction));
+      self._compareRows(a, b, column, direction));
     }
     self.selected = -1;
     self.hoverIndex = -1;
@@ -370,7 +370,7 @@ class Table extends List {
           }
         }
         if (!self.editing && row == self.selected &&
-            column == self.selectedColumn) {
+        column == self.selectedColumn) {
           self.pressed = true;
           return self.beginEdit();
         }
@@ -452,8 +452,8 @@ class Table extends List {
   fn measure(maxWidth: int, measure: function): array {
     self._measureFn = measure;
     return [self.preferredWidth,
-            self.padding * 2 + self._headerSize() +
-              len(self.rows) * self.rowHeight];
+    self.padding * 2 + self._headerSize() +
+    len(self.rows) * self.rowHeight];
   }
 
   fn _computeWidths(contentW: int): array {
@@ -508,7 +508,7 @@ class Table extends List {
           }
         } else {
           let weight = self.columnWeights[index] > 0
-            ? self.columnWeights[index] : 0;
+          ? self.columnWeights[index] : 0;
           width = int(contentW * weight / total);
         }
       } else {
@@ -623,12 +623,12 @@ class Table extends List {
       column = column + 1;
     }
     let rowY = self.y + self.padding + self._headerSize() +
-          self.editRow * self.rowHeight;
+    self.editRow * self.rowHeight;
     let textX = self._textX(cellX, widths[self.editColumn], self.editValue,
-          self.editColumn);
-    let caretText = self.editValue[0:self.editCaret];
+    self.editColumn);
+    let caretText = self.editValue[0: self.editCaret];
     return [cellX, rowY, widths[self.editColumn], self.rowHeight,
-          textX + self._textWidth(caretText, self.size) - cellX];
+    textX + self._textWidth(caretText, self.size) - cellX];
   }
 
   fn _columnAt(x: int): int {
@@ -711,7 +711,7 @@ class Table extends List {
   fn collect(out: array) {
     let background = self.disabled ? self.disabledBackground : self.background;
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, background,
-          "", 0, self.radius);
+    "", 0, self.radius);
     var widths = self._widths;
     if (len(widths) != len(self.columns)) {
       widths = self._computeWidths(self.w - self.padding * 2);
@@ -720,9 +720,9 @@ class Table extends List {
     let headerSize = self._headerSize();
     if (headerSize > 0) {
       let headerBackground = self.disabled ? self.disabledBackground
-                                           : self.headerBackground;
+      : self.headerBackground;
       internal.push(out, "rect", self.x, headerY, self.w, headerSize,
-            headerBackground, "", 0);
+      headerBackground, "", 0);
       var headerX = self.x + self.padding;
       var column = 0;
       while (column < len(self.columns)) {
@@ -730,18 +730,18 @@ class Table extends List {
         let innerW = columnW - self.padding * 2;
         if (innerW > 0) {
           let headerColor = self.disabled ? self.disabledColor
-                                          : self.headerColor;
+          : self.headerColor;
           var label = self.columns[column];
           if (self.sortable && self.sortColumn == column) {
             label = label + (self.sortAscending ? " ^" : " v");
           }
           internal.push(out, "clip", headerX, headerY, columnW, headerSize, 0, "", 0);
           internal.push(out, "text", self._textX(headerX, columnW, label, column),
-                headerY + int((headerSize + self.size) / 2),
-                self._textW(innerW, label, column), self.size, headerColor,
-                label, self.size);
+          headerY + int((headerSize + self.size) / 2),
+          self._textW(innerW, label, column), self.size, headerColor,
+          label, self.size);
           internal.push(out, "clipEnd", headerX, headerY, columnW, headerSize, 0, "",
-                0);
+          0);
         }
         headerX = headerX + columnW;
         column = column + 1;
@@ -754,10 +754,10 @@ class Table extends List {
       if (self.selectable && !self.disabled && !rowDisabled) {
         if (index == self.selected) {
           internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
-                self.selectedBackground, "", 0);
+          self.selectedBackground, "", 0);
         } else if (index == self.hoverIndex) {
           internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
-                self.hoverBackground, "", 0);
+          self.hoverBackground, "", 0);
         }
       }
       var cellX = self.x + self.padding;
@@ -767,7 +767,7 @@ class Table extends List {
         let innerW = columnW - self.padding * 2;
         if (innerW > 0 && column < len(row)) {
           let editingHere = self.editing && index == self.editRow &&
-                column == self.editColumn;
+          column == self.editColumn;
           let cellText = editingHere ? self.editValue : row[column];
           var cellColor = self.color;
           if (self.disabled || rowDisabled) {
@@ -779,23 +779,23 @@ class Table extends List {
           }
           if (editingHere) {
             internal.push(out, "rect", cellX, rowY, columnW, self.rowHeight,
-                  self.editBackground, "", 0);
+            self.editBackground, "", 0);
           }
           internal.push(out, "clip", cellX, rowY, columnW, self.rowHeight, 0, "", 0);
           let textX = self._textX(cellX, columnW, cellText, column);
           internal.push(out, "text", textX,
-                rowY + int((self.rowHeight + self.size) / 2),
-                self._textW(innerW, cellText, column), self.size, cellColor,
-                cellText, self.size);
+          rowY + int((self.rowHeight + self.size) / 2),
+          self._textW(innerW, cellText, column), self.size, cellColor,
+          cellText, self.size);
           if (editingHere) {
-            let caretText = cellText[0:self.editCaret];
+            let caretText = cellText[0: self.editCaret];
             internal.push(out, "rect",
-                  textX + self._textWidth(caretText, self.size),
-                  rowY + int((self.rowHeight - self.size) / 2), 1, self.size,
-                  self.editColor, "", 0);
+            textX + self._textWidth(caretText, self.size),
+            rowY + int((self.rowHeight - self.size) / 2), 1, self.size,
+            self.editColor, "", 0);
           }
           internal.push(out, "clipEnd", cellX, rowY, columnW, self.rowHeight, 0, "",
-                0);
+          0);
         }
         cellX = cellX + columnW;
         column = column + 1;
@@ -809,13 +809,13 @@ class Table extends List {
       while (column < len(widths) - 1) {
         dividerX = dividerX + widths[column];
         internal.push(out, "rect", dividerX, self.y + self.padding, 1,
-              self.h - self.padding * 2, self.resizeColor, "", 0);
+        self.h - self.padding * 2, self.resizeColor, "", 0);
         column = column + 1;
       }
     }
     if (self.selectable && self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
-            self.focusWidth);
+      self.focusWidth);
     }
   }
 
@@ -825,7 +825,7 @@ class Table extends List {
       return nil;
     }
     if (self.contains(x, y) &&
-        (self.selectable || self.sortable || self.resizable || self.editable)) {
+    (self.selectable || self.sortable || self.resizable || self.editable)) {
       return self;
     }
     return nil;

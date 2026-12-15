@@ -17,7 +17,7 @@ class SearchField extends TextField {
 
   /** Creates the widget. */
   fn init(value: string, placeholder: string, onChange: function) {
-    super(value, placeholder, onChange);
+    super (value, placeholder, onChange);
   }
 
   /** Registers the search callback. */
@@ -50,7 +50,7 @@ class SearchField extends TextField {
 
   fn _clearGlyphX(): int {
     return self.x + self.w - self.clearWidth +
-           int((self.clearWidth - 8) / 2);
+    int((self.clearWidth - 8) / 2);
   }
 
   /** Appends the widget's display-list commands to `out`. */
@@ -58,14 +58,14 @@ class SearchField extends TextField {
     super.collect(out);
     if (self.value != "" && !self.disabled) {
       internal.push(out, "text", self._clearGlyphX(),
-            self.y + int((self.h + self.size) / 2), self.clearWidth - 8,
-            self.size, self.placeholderColor, "x", self.size);
+      self.y + int((self.h + self.size) / 2), self.clearWidth - 8,
+      self.size, self.placeholderColor, "x", self.size);
     }
   }
 
   fn _insideClear(x: int, y: int): bool {
     return self.value != "" && x >= self.x + self.w - self.clearWidth &&
-           x < self.x + self.w && y >= self.y && y < self.y + self.h;
+    x < self.x + self.w && y >= self.y && y < self.y + self.h;
   }
 
   /** Updates the pressed state for `x, y`; true when it changed. */

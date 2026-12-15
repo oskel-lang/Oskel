@@ -70,7 +70,7 @@ fn _field(header: array, at: int, width: int): string {
   while (end < at + width && header[end] != 0) {
     end = end + 1;
   }
-  return bytes.toString(header[at:end]);
+  return bytes.toString(header[at: end]);
 }
 
 fn _checksum(header: array): int {
@@ -129,15 +129,15 @@ fn _parsePax(data: array): map {
     if (space >= len(data)) {
       panic("std.tar: corrupt pax extended header");
     }
-    let length = int(bytes.toString(data[at:space]));
+    let length = int(bytes.toString(data[at: space]));
     let end = at + length;
     if (length <= 0 || end > len(data)) {
       panic("std.tar: corrupt pax extended header");
     }
-    let record = bytes.toString(data[space + 1:end - 1]);
+    let record = bytes.toString(data[space + 1: end - 1]);
     let equals = record.indexOf("=");
     if (equals > 0) {
-      out[record[0:equals]] = record[equals + 1:len(record)];
+      out[record[0: equals]] = record[equals + 1: len(record)];
     }
     at = end;
   }
@@ -172,7 +172,7 @@ fn entries(data: array): array {
   var pendingLongName = "";
   var pendingLongLink = "";
   while (at + _BLOCK <= len(data)) {
-    let header = data[at:at + _BLOCK];
+    let header = data[at: at + _BLOCK];
     if (_blank(header)) {
       break;
     }
@@ -183,7 +183,7 @@ fn entries(data: array): array {
     if (end > len(data)) {
       panic("std.tar: truncated entry data");
     }
-    let body = data[start:end];
+    let body = data[start: end];
     let next = start + (size + _BLOCK - 1) / _BLOCK * _BLOCK;
     if (info.type == "x" || info.type == "g") {
       let records = _parsePax(body);
@@ -196,7 +196,7 @@ fn entries(data: array): array {
     if (info.type == "L") {
       pendingLongName = bytes.toString(body);
       if (pendingLongName.contains("\0")) {
-        pendingLongName = pendingLongName[0:pendingLongName.indexOf("\0")];
+        pendingLongName = pendingLongName[0: pendingLongName.indexOf("\0")];
       }
       at = next;
       continue;
@@ -204,7 +204,7 @@ fn entries(data: array): array {
     if (info.type == "K") {
       pendingLongLink = bytes.toString(body);
       if (pendingLongLink.contains("\0")) {
-        pendingLongLink = pendingLongLink[0:pendingLongLink.indexOf("\0")];
+        pendingLongLink = pendingLongLink[0: pendingLongLink.indexOf("\0")];
       }
       at = next;
       continue;
@@ -225,7 +225,7 @@ fn entries(data: array): array {
     }
     let payload = info.type == "0" || info.type == "7" ? body : [];
     out.push({ name: name, data: payload, type: info.type, mode: info.mode,
-               mtime: info.mtime, linkname: linkname, size: info.size });
+      mtime: info.mtime, linkname: linkname, size: info.size });
     pending = {};
     pendingLongName = "";
     pendingLongLink = "";
@@ -276,16 +276,16 @@ fn _splitName(name: string): map {
   var cut = len(raw) - 1;
   while (cut > 0) {
     if (raw[cut] == 0x2F && cut <= 155 && len(raw) - cut - 1 <= 100 && len(raw) - cut - 1 > 0) {
-      return { name: bytes.toString(raw[cut + 1:len(raw)]),
-               prefix: bytes.toString(raw[0:cut]), fits: true };
+      return { name: bytes.toString(raw[cut + 1: len(raw)]),
+        prefix: bytes.toString(raw[0: cut]), fits: true };
     }
     cut = cut - 1;
   }
-  return { name: bytes.toString(raw[0:100]), prefix: "", fits: false };
+  return { name: bytes.toString(raw[0: 100]), prefix: "", fits: false };
 }
 
 fn _header(name: string, prefix: string, size: int, mode: int, mtime: int, type: string,
-           linkname: string): array {
+linkname: string): array {
   let header = [];
   var i = 0;
   while (i < _BLOCK) {
@@ -345,7 +345,7 @@ fn create(entries: array): array {
     let flag = type == "dir" ? "5" : (type == "symlink" ? "2" : "0");
     let size = flag == "0" ? len(payload) : 0;
     for b in _header(split.name, split.prefix, size, mode, mtime, flag,
-                     type == "symlink" ? entry.linkname : "") {
+    type == "symlink" ? entry.linkname : "") {
       out.push(b);
     }
     if (flag == "0") {

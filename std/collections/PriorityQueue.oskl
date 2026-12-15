@@ -94,7 +94,7 @@ class PriorityQueue {
     }
     let top = self._heap[0];
     let last = self._heap[len(self._heap) - 1];
-    self._heap = self._heap[0:len(self._heap) - 1];
+    self._heap = self._heap[0: len(self._heap) - 1];
     if (len(self._heap) > 0) {
       self._heap[0] = last;
       self._siftDown();

@@ -19,6 +19,12 @@ The public UI examples render as:
 | --- | --- | --- |
 | ![Oskel UI window](../examples/ui/screenshots/window.png) | ![Oskel Todo](../examples/ui/screenshots/todo.png) | ![Oskel Gallery](../examples/ui/screenshots/gallery.png) |
 
+`examples/ui/reactive.oskl` is the reactive counter: two signals and a
+computed drive the labels, which `ui.bind` updates in place while the window
+loop flushes the queue and repaints.
+
+![Oskel reactive counter](../examples/ui/screenshots/reactive.png)
+
 `examples/ui/input_scroll.oskl` shows the same multi-line `Input` at the top
 and after a wheel scroll, without moving its caret. The GIF is the useful
 view: the right field moves while the left one stays at the top.
@@ -166,6 +172,68 @@ if (button != nil) {
   onClick();
 }
 ```
+
+## Reactivity
+
+`std/ui/reactive.oskl` is a small signal graph over the same portable surface.
+A `Signal` is mutable state, a `Computed` is a lazily memoized value derived
+from signals and computeds, and an `Effect` is a side effect that re-runs when
+anything it read changed. Dependency tracking is automatic: reading a signal or
+a computed inside a computed or an effect subscribes the reader, so no
+dependency list is written by hand.
+
+```oskel
+import std.ui as ui;
+
+let count = ui.signal(0);
+let doubled = ui.computed(() => count.get() * 2);
+let label = ui.Text("0", 24);
+let root = ui.Window("Demo", 320, 200, ui.Column(8, [label]));
+
+ui.bind(doubled, (value: any) => { label.content = str(value); });
+count.set(1);       // queues the effect
+_ = ui.flush();     // runs it; true, a bound widget changed
+ui.layout(root, 320, 200);
+```
+
+- `ui.signal(value)` returns a `Signal`: `get`, `set`, `update`, `peek`, `map`
+  and `watch`.
+- `ui.computed(compute)` returns a `Computed`: `get`, `peek`, `map` and
+  `watch`. It recomputes only when a dependency changed since the last read,
+  and a burst of writes before one `flush` recomputes it once.
+- `ui.effect(fn)` returns an `Effect`: it runs once immediately, then once per
+  `flush` for which something it read changed. `dispose` unsubscribes it.
+- `ui.untrack(fn)` reads a signal without subscribing the current computed or
+  effect; `peek` does the same for one value.
+- `ui.bind(source, apply)` is the widget binding: it runs `apply` immediately
+  and again whenever `source` (or anything else `apply` reads) changes, and
+  marks the tree for a new layout. `ui.flush()` runs the queued effects and
+  answers whether a bound widget changed. The window loop calls `flush` once
+  per frame, so a `set` from a click is coalesced and repainted; a headless
+  caller calls `flush` before `layout`.
+- `ui.invalidate()` marks the tree dirty for a raw `effect` that mutates a
+  widget directly; `bind` does it for you.
+
+A **full rebuild** is just an effect that replaces the root's content:
+
+```oskel
+_ = ui.effect(() => {
+  root.child = content();
+  ui.layout(root, WIDTH, HEIGHT);
+});
+```
+
+That is the shape the UI designer generates (`content()` plus a `ui.effect`
+that rebuilds), and it is the right tool when the whole tree depends on the
+state (a logged-in view, a theme switch). Prefer `bind` for a value that only
+changes one widget: it reuses the tree, while a full rebuild allocates a new
+one. The difference matters on a compiled image, whose arena is a bump
+allocator; a tree per interaction grows it, an in-place binding only allocates
+the new value.
+
+The graph is plain Oskel, so the VM, the compiled image and WebAssembly agree;
+`tests/native_build_ui_reactive.oskl` is the shared fixture and
+`examples/ui/reactive.oskl` is the counter reference.
 
 ## Theming and rounded corners
 

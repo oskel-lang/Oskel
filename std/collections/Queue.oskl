@@ -29,7 +29,7 @@ class Queue {
   // queue does not keep growing.
   fn _compact(): void {
     if (self._head > 32 && self._head * 2 >= len(self._items)) {
-      self._items = self._items[self._head:len(self._items)];
+      self._items = self._items[self._head: len(self._items)];
       self._head = 0;
     }
   }
@@ -114,7 +114,7 @@ class Queue {
 
   /** Returns a copy of the elements, oldest first. */
   fn toArray(): array {
-    return self._items[self._head:len(self._items)];
+    return self._items[self._head: len(self._items)];
   }
 
   /** Calls `f(element)` for every element, oldest first. */

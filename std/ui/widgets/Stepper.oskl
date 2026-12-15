@@ -74,7 +74,7 @@ class Stepper extends Component implements contracts.Interactive {
 
   /** Returns the widget with its colours set. */
   fn withStyle(background: int, buttonBackground: int, hoverBackground: int,
-               color: int) {
+  color: int) {
     self.background = background;
     self.buttonBackground = buttonBackground;
     self.hoverBackground = hoverBackground;
@@ -94,13 +94,13 @@ class Stepper extends Component implements contracts.Interactive {
 
   fn _valueWidth(measure: function): int {
     return internal.max(measure(str(self.min), self.size),
-                        measure(str(self.max), self.size)) + 16;
+    measure(str(self.max), self.size)) + 16;
   }
 
   /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     return [self.buttonWidth * 2 + self._valueWidth(measure),
-            int(self.size * 1.4) + 12];
+    int(self.size * 1.4) + 12];
   }
 
   /** Places the widget at `x, y` with size `w, h`. */
@@ -151,7 +151,7 @@ class Stepper extends Component implements contracts.Interactive {
     let minusDisabled = self.value <= self.min;
     let plusDisabled = self.value >= self.max;
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
-          self.background, "", 0, self.radius);
+    self.background, "", 0, self.radius);
     let buttons = [self.x, self.x + self.w - self._buttonW];
     let labels = ["-", "+"];
     var i = 0;
@@ -166,25 +166,25 @@ class Stepper extends Component implements contracts.Interactive {
         fill = self.hoverBackground;
       }
       internal.pushRound(out, "rect", buttons[i], self.y, self._buttonW, self.h,
-            fill, "", 0, self.radius);
+      fill, "", 0, self.radius);
       var textColor = self.color;
       if (self.disabled || unavailable) {
         textColor = self.disabledColor;
       }
       internal.push(out, "text", buttons[i] + self._buttonW / 2 - 3,
-            self.y + int((self.h + self.size) / 2),
-            self._buttonW - 6, self.size, textColor, labels[i], self.size);
+      self.y + int((self.h + self.size) / 2),
+      self._buttonW - 6, self.size, textColor, labels[i], self.size);
       i = i + 1;
     }
     let valueX = self.x + self._buttonW;
     internal.push(out, "text", valueX + 8,
-          self.y + int((self.h + self.size) / 2),
-          self.w - self._buttonW * 2 - 16, self.size,
-          self.disabled ? self.disabledColor : self.color, str(self.value),
-          self.size);
+    self.y + int((self.h + self.size) / 2),
+    self.w - self._buttonW * 2 - 16, self.size,
+    self.disabled ? self.disabledColor : self.color, str(self.value),
+    self.size);
     if (self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h,
-            self.focusColor, "", self.focusWidth);
+      self.focusColor, "", self.focusWidth);
     }
   }
 

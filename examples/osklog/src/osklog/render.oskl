@@ -225,15 +225,15 @@ fn renderStats(field: string, values: array, output: string, color: bool): void 
   if (output == "csv") {
     let columns = ["field", "count", "mean", "median", "stddev", "min", "max", "p95", "p99"];
     let row = [
-      field,
-      str(count),
-      fmtNumber(mean),
-      fmtNumber(median),
-      fmtNumber(deviation),
-      fmtNumber(minimum),
-      fmtNumber(maximum),
-      fmtNumber(p95),
-      fmtNumber(p99),
+    field,
+    str(count),
+    fmtNumber(mean),
+    fmtNumber(median),
+    fmtNumber(deviation),
+    fmtNumber(minimum),
+    fmtNumber(maximum),
+    fmtNumber(p95),
+    fmtNumber(p99),
     ];
     print(std.csv.stringify([columns, row]));
     return;
@@ -250,5 +250,5 @@ fn renderStats(field: string, values: array, output: string, color: bool): void 
     p99: fmtNumber(p99),
   };
   renderTable([{record: record, raw: "", json: false}],
-    ["field", "count", "mean", "median", "stddev", "min", "max", "p95", "p99"], color);
+  ["field", "count", "mean", "median", "stddev", "min", "max", "p95", "p99"], color);
 }

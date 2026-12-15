@@ -20,7 +20,7 @@ fn splitLines(text: string): array {
   for line in raw {
     var clean = line;
     if (len(clean) > 0 && clean[len(clean) - 1] == "\r") {
-      clean = clean[0:len(clean) - 1];
+      clean = clean[0: len(clean) - 1];
     }
     lines.push(clean);
   }

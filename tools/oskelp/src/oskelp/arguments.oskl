@@ -83,7 +83,7 @@ fn parse(arguments: array, command: string, valued: array, accepted: array, sepa
     if (len(argument) > 2 && argument.startsWith("--")) {
       let body = drop(argument, 2);
       let equals = body.indexOf("=");
-      let name = equals >= 0 ? body[0:equals] : body;
+      let name = equals >= 0 ? body[0 : equals]: body;
       if (!accepted.contains(name)) {
         return _unknown(command, argument);
       }

@@ -43,7 +43,7 @@ class Popover extends Component implements contracts.Interactive {
   /** Returns the widget placed on `placement`. */
   fn withPlacement(placement: string) {
     if (placement == "bottom-start" || placement == "bottom-end" ||
-        placement == "top-start" || placement == "top-end") {
+    placement == "top-start" || placement == "top-end") {
       self.placement = placement;
     }
     return self;
@@ -217,8 +217,8 @@ class Popover extends Component implements contracts.Interactive {
       innerH = 0;
     }
     self.content.place(self.panelX + self.padding,
-                       self.panelY + self.padding,
-                       innerW, innerH, measure);
+    self.panelY + self.padding,
+    innerW, innerH, measure);
     return self;
   }
 
@@ -229,19 +229,19 @@ class Popover extends Component implements contracts.Interactive {
     }
     if (self.shadowColor != 0) {
       internal.pushRound(out, "rect", self.panelX + 2, self.panelY + 4,
-            self.panelW, self.panelH, self.shadowColor, "", 0, self.radius);
+      self.panelW, self.panelH, self.shadowColor, "", 0, self.radius);
     }
     internal.pushRound(out, "rect", self.panelX, self.panelY, self.panelW,
-          self.panelH, self.borderColor, "", 0, self.radius);
+    self.panelH, self.borderColor, "", 0, self.radius);
     internal.pushRound(out, "rect", self.panelX + 1, self.panelY + 1,
-          self.panelW - 2, self.panelH - 2, self.background, "", 0,
-          self.radius > 1 ? self.radius - 1 : 0);
+    self.panelW - 2, self.panelH - 2, self.background, "", 0,
+    self.radius > 1 ? self.radius - 1 : 0);
     self.content.collect(out);
   }
 
   fn _insidePanel(x: int, y: int): bool {
     return x >= self.panelX && x < self.panelX + self.panelW &&
-           y >= self.panelY && y < self.panelY + self.panelH;
+    y >= self.panelY && y < self.panelY + self.panelH;
   }
 
   /** Returns the deepest interactive widget at `x, y`, or `nil`. */
@@ -278,7 +278,7 @@ class Popover extends Component implements contracts.Interactive {
     }
     var changed = super.setPressed(x, y);
     let outside = !self._insidePanel(x, y) && self.dismissOnOutside &&
-          internal.contains(self, x, y);
+    internal.contains(self, x, y);
     if (self.pressedOutside != outside) {
       self.pressedOutside = outside;
       changed = true;

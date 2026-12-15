@@ -48,11 +48,11 @@ const _SECONDS_PER_DAY = 86400;
 const _SECONDS_PER_HOUR = 3600;
 const _SECONDS_PER_MINUTE = 60;
 let _MONTH_NAMES = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December",
+"January", "February", "March", "April", "May", "June",
+"July", "August", "September", "October", "November", "December",
 ];
 let _WEEKDAY_NAMES = [
-  "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
 ];
 
 // The number of days in `month` of `year`, honouring the Gregorian leap rule
@@ -88,10 +88,10 @@ fn _daysFromCivil(year: int, month: int, day: int): int {
     y = y - 1;
   }
   let era = _floorDiv(y, 400);
-  let yoe = y - era * 400;                              // [0, 399]
-  let mp = (month + 9) % 12;                            // March = 0
-  let doy = (153 * mp + 2) / 5 + day - 1;               // [0, 365]
-  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;      // [0, 146096]
+  let yoe = y - era * 400; // [0, 399]
+  let mp = (month + 9) % 12; // March = 0
+  let doy = (153 * mp + 2) / 5 + day - 1; // [0, 365]
+  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy; // [0, 146096]
   return era * 146097 + doe - 719468;
 }
 
@@ -100,13 +100,13 @@ fn _daysFromCivil(year: int, month: int, day: int): int {
 fn _civilFromDays(days: int): Date {
   let z = days + 719468;
   let era = _floorDiv(z, 146097);
-  let doe = z - era * 146097;                           // [0, 146096]
-  let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;  // [0, 399]
+  let doe = z - era * 146097; // [0, 146096]
+  let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; // [0, 399]
   let y = yoe + era * 400;
-  let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);    // [0, 365]
-  let mp = (5 * doy + 2) / 153;                         // [0, 11]
-  let d = doy - (153 * mp + 2) / 5 + 1;                 // [1, 31]
-  let m = mp < 10 ? mp + 3 : mp - 9;                    // [1, 12]
+  let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+  let mp = (5 * doy + 2) / 153; // [0, 11]
+  let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+  let m = mp < 10 ? mp + 3 : mp - 9; // [1, 12]
   return Date { year: m <= 2 ? y + 1 : y, month: m, day: d };
 }
 
@@ -146,7 +146,7 @@ fn _checkDate(year: int, month: int, day: int): void {
   let last = daysInMonth(year, month);
   if (day < 1 || day > last) {
     panic("day " + str(day) + " is out of range (1-" + str(last) + ") for " +
-          _padYear(year) + "-" + _pad2(month));
+    _padYear(year) + "-" + _pad2(month));
   }
 }
 
@@ -212,7 +212,7 @@ fn fromDays(days: int): Date {
 @MustUse
 fn toSeconds(dt: any): int {
   return toDays(dt) * _SECONDS_PER_DAY + dt.hour * _SECONDS_PER_HOUR +
-         dt.minute * _SECONDS_PER_MINUTE + dt.second;
+  dt.minute * _SECONDS_PER_MINUTE + dt.second;
 }
 
 // The seconds since the epoch for the *instant* `dt` names, applying its UTC
@@ -548,11 +548,11 @@ fn format(value: any, pattern: string): string {
         }
         out = out + day;
       } else if (code == "a") {
-        out = out + weekdayName(value)[0:3];
+        out = out + weekdayName(value)[0: 3];
       } else if (code == "A") {
         out = out + weekdayName(value);
       } else if (code == "b") {
-        out = out + monthName(value)[0:3];
+        out = out + monthName(value)[0: 3];
       } else if (code == "B") {
         out = out + monthName(value);
       } else if (code == "z") {
@@ -626,7 +626,7 @@ fn _dateValid(year: int, month: int, day: int): bool {
 
 fn _timeValid(hour: int, minute: int, second: int): bool {
   return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59 &&
-         second >= 0 && second <= 59;
+  second >= 0 && second <= 59;
 }
 
 // Scans the offset after the seconds: `Z`, `+HH:MM`, `-HH:MM`, or nothing (UTC).

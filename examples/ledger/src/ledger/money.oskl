@@ -82,11 +82,11 @@ fn formatGrouped(amount: any): string {
   var negative = false;
   if (text.startsWith("-")) {
     negative = true;
-    text = text[1:len(text)];
+    text = text[1: len(text)];
   }
   let dot = text.indexOf(".");
-  let whole = text[0:dot];
-  let fraction = text[dot:len(text)];
+  let whole = text[0: dot];
+  let fraction = text[dot: len(text)];
   var grouped = "";
   var count = 0;
   var i = len(whole) - 1;

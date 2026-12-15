@@ -63,13 +63,13 @@ and `oskel-lsp` for the language features.
   child: **Add** replaces it and **Delete** keeps it. A click on the canvas
   selects the widget under the point and interacts with it -- a `Checkbox`,
   `Switch` or `Chip` toggles and a `Slider` takes the pointer's position -- and
-  the export carries that state in a `content()`/`rebuild()` pair, so a window
-  loop re-renders the tree when a callback runs. Every edit writes the program
-  `OskelUiDesign.toOskel` generates, runs it with `--dump` and paints what the
-  program printed -- so the canvas is the real `std.ui` layout, and the file the
-  export writes builds the same tree. The export lands beside the source as
-  `<name>-ui.oskl` (then `<name>-ui-2.oskl`, ...) and never overwrites a file
-  the user edited.
+  the export carries that state in `ui.signal` values and a `ui.effect` view,
+  so a window loop re-renders the tree when a callback runs. Every edit writes
+  the program `OskelUiDesign.toOskel` generates, runs it with `--dump` and
+  paints what the program printed -- so the canvas is the real `std.ui` layout,
+  and the file the export writes builds the same tree. The export lands beside
+  the source as `<name>-ui.oskl` (then `<name>-ui-2.oskl`, ...) and never
+  overwrites a file the user edited.
 - **New File -> Oskel -> Oskel File** starts a file from a template that
   compiles: the wizard copies a small program the compiler's own `-c` accepts,
   so a new file is checkable from the first keystroke instead of starting empty.

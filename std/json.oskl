@@ -148,7 +148,7 @@ fn _readUnicode(state: map): string {
 }
 
 fn _parseString(state: map): any {
-  _advance(state);  // opening quote
+  _advance(state); // opening quote
   var out = "";
   while (true) {
     let c = _peek(state);
@@ -258,12 +258,12 @@ fn _parseNumber(state: map): any {
       _advance(state);
     }
   }
-  let span = state.text[start:state.pos];
+  let span = state.text[start: state.pos];
   if (isFloat) {
     return double(span);
   }
   let negative = span[0] == "-";
-  let digits = negative ? span[1:len(span)] : span;
+  let digits = negative ? span[1 : len(span)]: span;
   if (_fitsInt(digits, negative)) {
     return int(span);
   }
@@ -320,7 +320,7 @@ fn _parseArray(state: map, depth: int): any {
     _fail(state, "maximum nesting depth exceeded");
     return nil;
   }
-  _advance(state);  // [
+  _advance(state); // [
   let items = [];
   _skipSpace(state);
   if (_peek(state) == "]") {
@@ -353,7 +353,7 @@ fn _parseObject(state: map, depth: int): any {
     _fail(state, "maximum nesting depth exceeded");
     return nil;
   }
-  _advance(state);  // {
+  _advance(state); // {
   let obj = {};
   _skipSpace(state);
   if (_peek(state) == "}") {
@@ -532,7 +532,7 @@ fn pointer(document: any, path: string): any {
     panic("json.pointer: a pointer must start with '/'");
   }
   var current = document;
-  for raw in path[1:len(path)].split("/") {
+  for raw in path[1: len(path)].split("/") {
     current = _pointerStep(current, _pointerToken(raw));
   }
   return current;
@@ -590,7 +590,7 @@ fn _pointerParent(path: string): map {
   while (i > 0 && path[i] != "/") {
     i = i - 1;
   }
-  return {parent: path[0:i], token: _pointerToken(path[i + 1:len(path)])};
+  return {parent: path[0: i], token: _pointerToken(path[i + 1: len(path)])};
 }
 
 // The container `path` names the parent of, plus its last token.
@@ -773,7 +773,7 @@ fn applyPatch(document: any, patch: array): any {
       if (type(from) != "string") {
         panic("json.patch: '" + op + "' needs a string 'from'");
       }
-      if (from != "" && path[0:len(from) + 1] == from + "/") {
+      if (from != "" && path[0: len(from) + 1] == from + "/") {
         panic("json.patch: cannot " + op + " a value into one of its children");
       }
       let value = _deepCopy(pointer(current, from));
@@ -1043,14 +1043,14 @@ class JsonLines {
   fn hasNext(): bool {
     var start = 0;
     while (start < len(self.buffer)) {
-      let newline = self.buffer[start:len(self.buffer)].indexOf("\n");
+      let newline = self.buffer[start: len(self.buffer)].indexOf("\n");
       if (newline < 0) {
         if (!self.closed) {
           return false;
         }
-        return self.buffer[start:len(self.buffer)].trim() != "";
+        return self.buffer[start: len(self.buffer)].trim() != "";
       }
-      let line = self.buffer[start:start + newline];
+      let line = self.buffer[start: start + newline];
       if (line.trim() != "") {
         return true;
       }
@@ -1076,8 +1076,8 @@ class JsonLines {
         }
         return parse(line);
       }
-      let line = self.buffer[0:newline];
-      self.buffer = self.buffer[newline + 1:len(self.buffer)];
+      let line = self.buffer[0: newline];
+      self.buffer = self.buffer[newline + 1: len(self.buffer)];
       if (line.trim() != "") {
         return parse(line);
       }

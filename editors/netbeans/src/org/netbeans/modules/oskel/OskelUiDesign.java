@@ -310,23 +310,24 @@ public final class OskelUiDesign {
         out.append("var root = nil;\n");
         for (Map.Entry<Widget, String> entry : names.entrySet()) {
             Widget node = entry.getKey();
-            out.append("var ").append(entry.getValue()).append(" = ");
+            out.append("let ").append(entry.getValue()).append(" = ui.signal(");
             out.append(hasState(node.getKind())
                     ? (node.isChecked() ? "true" : "false")
                     : Integer.toString(node.getValue()));
-            out.append(";\n");
+            out.append(");\n");
         }
         out.append("\nfn content(): any {\n");
         out.append("  return ").append(expression(root, "  ", names)).append(";\n");
         out.append("}\n\n");
+        out.append("root = content();\n");
         if (!names.isEmpty()) {
-            out.append("fn rebuild(): void {\n");
+            out.append("_ = ui.effect(() => {\n");
             out.append("  root.children = content().children;\n");
             out.append("  ui.layout(root, WIDTH, HEIGHT);\n");
-            out.append("}\n\n");
+            out.append("});\n\n");
+        } else {
+            out.append("ui.layout(root, WIDTH, HEIGHT);\n\n");
         }
-        out.append("root = content();\n");
-        out.append("ui.layout(root, WIDTH, HEIGHT);\n\n");
         out.append("let argv = args();\n");
         out.append("if (len(argv) > 0 && argv[0] == \"--dump\") {\n");
         out.append("  print(json.stringify({\n");
@@ -359,12 +360,10 @@ public final class OskelUiDesign {
         }
     }
 
-    /** The callback a stateful widget gets: store the value and rebuild. */
+    /** The callback a stateful widget gets: store the value; the view effect rebuilds. */
     private static String stateCallback(String name, String parameter, String type) {
-        return "(" + parameter + ": " + type + ") => {\n"
-                + "      " + name + " = " + parameter + ";\n"
-                + "      rebuild();\n"
-                + "    }";
+        return "(" + parameter + ": " + type + ") => { "
+                + name + ".set(" + parameter + "); }";
     }
 
     private static String expression(Widget widget, String indent, Map<Widget, String> names) {
@@ -378,16 +377,16 @@ public final class OskelUiDesign {
             case "Button":
                 return "ui.Button(" + quote(widget.getText()) + ", () => { })";
             case "Checkbox":
-                return "ui.Checkbox(" + quote(widget.getText()) + ", " + names.get(widget)
+                return "ui.Checkbox(" + quote(widget.getText()) + ", " + names.get(widget) + ".get()"
                         + ", " + stateCallback(names.get(widget), "checked", "bool") + ")";
             case "TextField":
                 return "ui.TextField(\"\", " + quote(widget.getText())
                         + ", (value: string) => { })";
             case "Switch":
-                return "ui.Switch(" + quote(widget.getText()) + ", " + names.get(widget)
+                return "ui.Switch(" + quote(widget.getText()) + ", " + names.get(widget) + ".get()"
                         + ", " + stateCallback(names.get(widget), "checked", "bool") + ")";
             case "Slider":
-                return "ui.Slider(0, 100, " + names.get(widget)
+                return "ui.Slider(0, 100, " + names.get(widget) + ".get()"
                         + ", " + stateCallback(names.get(widget), "value", "int") + ")";
             case "ProgressBar":
                 return "ui.ProgressBar(50, 100)";
@@ -398,7 +397,7 @@ public final class OskelUiDesign {
             case "Avatar":
                 return "ui.Avatar(" + quote(widget.getText()) + ")";
             case "Chip":
-                return "ui.Chip(" + quote(widget.getText()) + ", " + names.get(widget)
+                return "ui.Chip(" + quote(widget.getText()) + ", " + names.get(widget) + ".get()"
                         + ", " + stateCallback(names.get(widget), "selected", "bool") + ")";
             case "Alert":
                 return "ui.Alert(" + quote(widget.getText()) + ", nil)";

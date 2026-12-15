@@ -113,6 +113,52 @@ function parseDiagnostics(output, source) {
   return found;
 }
 
+// `parseCheckJson` reads the `oskel -c --json` document:
+//
+//   {"ok":false,"file":"bad.oskl","diagnostics":[
+//     {"file":"bad.oskl","line":3,"column":7,"severity":"error",
+//      "code":"semantic","message":"cannot assign 'string' to 'int' in 'x'"}]}
+//
+// It answers `null` when the text is not that document, so the caller can fall
+// back to `parseDiagnostics`: an engine that predates `--json` answers
+// "unknown option '--json'" on stderr and prints nothing on stdout, and a
+// compiler killed by the timeout prints nothing at all.
+//
+// The positions are still the compiler's (1-based, byte column), so the same
+// UTF-8 to UTF-16 conversion and the same clamp apply.
+function parseCheckJson(output, source) {
+  let document;
+  try {
+    document = JSON.parse(String(output));
+  } catch (error) {
+    return null;
+  }
+  if (!document || typeof document !== 'object' || !Array.isArray(document.diagnostics)) {
+    return null;
+  }
+  const lines = linesOf(source);
+  const lengths = lineLengthsOf(lines);
+  return document.diagnostics.map((item) => {
+    const line = Number(item.line);
+    const text = lines[line - 1];
+    const column =
+      text === undefined
+        ? Number(item.column)
+        : byteColumnToUtf16(
+            text.endsWith('\r') ? text.slice(0, -1) : text,
+            Number(item.column)
+          );
+    const position = clamp({ line, column }, lengths);
+    return {
+      line: position.line,
+      column: position.column,
+      severity: item.severity === 'error' ? 'error' : 'warning',
+      code: item.code === null || item.code === undefined ? undefined : String(item.code),
+      message: String(item.message === undefined || item.message === null ? '' : item.message),
+    };
+  });
+}
+
 // The compiler exits 65 for a compile error and 0 otherwise, warnings included.
 // A non-zero exit with nothing parsed means the binary itself refused the
 // invocation (a stale `oskelc -c`, a bad flag), and the user has to see why
@@ -123,4 +169,11 @@ function messageForFailure(output, exitCode) {
   return text.split(/\r?\n/)[0].trim();
 }
 
-module.exports = { parseDiagnostics, messageForFailure, clamp, byteColumnToUtf16, HEADER };
+module.exports = {
+  parseDiagnostics,
+  parseCheckJson,
+  messageForFailure,
+  clamp,
+  byteColumnToUtf16,
+  HEADER,
+};

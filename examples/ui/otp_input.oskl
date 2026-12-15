@@ -12,21 +12,21 @@ const HEIGHT = 600;
 
 let theme = ui.darkTheme();
 let code = ui.OtpInput(6, ((text: string) => nil))
-  .withComplete(((value: string) => nil));
+.withComplete(((value: string) => nil));
 code.setCode("481");
 code.focus = true;
 
 let root = ui.Window("Oskel verification code", WIDTH, HEIGHT,
-  ui.Padding(24, ui.Column(16, [
-    ui.Text("Verify your email", theme.fontHeading),
-    ui.Text("We sent a six-digit code to ada@example.com.",
-      theme.fontBody).withColor(theme.muted),
-    ui.Panel(theme.surfaceAlt, 20, ui.Column(16, [
-      code,
-      ui.Text("The code expires in 10 minutes.", theme.fontBody)
-        .withColor(theme.muted),
-    ])).withSize(520, 170),
-  ])));
+ui.Padding(24, ui.Column(16, [
+ui.Text("Verify your email", theme.fontHeading),
+ui.Text("We sent a six-digit code to ada@example.com.",
+theme.fontBody).withColor(theme.muted),
+ui.Panel(theme.surfaceAlt, 20, ui.Column(16, [
+code,
+ui.Text("The code expires in 10 minutes.", theme.fontBody)
+.withColor(theme.muted),
+])).withSize(520, 170),
+])));
 root.background = theme.background;
 ui.applyTheme(root, theme);
 ui.layout(root, WIDTH, HEIGHT);

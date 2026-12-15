@@ -78,7 +78,7 @@ fn modelFile(modelDir: string, sourceDir: string, file: string): string {
 fn _isInside(directory: string, file: string): bool {
   let relative = path.relative(directory, file);
   return relative != "" && !path.isAbsolute(relative) && relative != ".." &&
-         !relative.startsWith("../") && !relative.startsWith("..\\");
+  !relative.startsWith("../") && !relative.startsWith("..\\");
 }
 
 /**
@@ -88,8 +88,8 @@ fn _isInside(directory: string, file: string): bool {
  */
 fn document(packageName: string, modules: array, generated: array): string {
   return "{\"formatVersion\": ${kModelVersion}, \"package\": \"${packageName}\", " +
-         "\"modules\": [" + modules.join(", ") + "], " +
-         "\"generated\": [" + generated.join(", ") + "]}\n";
+  "\"modules\": [" + modules.join(", ") + "], " +
+  "\"generated\": [" + generated.join(", ") + "]}\n";
 }
 
 fn _allDocuments(modules: array): array {
@@ -118,7 +118,7 @@ fn _generatedEntries(modules: array): array {
   for module in modules {
     if (module.generatedBy != "") {
       entries.push("{\"module\": \"${module.file}\", " +
-                   "\"processor\": \"${module.generatedBy}\"}");
+      "\"processor\": \"${module.generatedBy}\"}");
     }
   }
   return entries;
@@ -135,7 +135,7 @@ fn _generatedEntries(modules: array): array {
  * sources rather than a previous run's output).
  */
 fn collect(member: map, depsDir: string, modelDir: string, generated: map,
-           includeGenerated: bool): map {
+includeGenerated: bool): map {
   let tool = _queryTool();
   if (!tool.ok) {
     return {ok: false, error: tool.error, exit: 1, value: "", modules: []};
@@ -168,12 +168,12 @@ fn collect(member: map, depsDir: string, modelDir: string, generated: map,
     let target = modelFile(modelDir, sourceDir, file);
     files.makeDirs(path.dirname(target));
     let code = project.run(tool.program, ["--annotations-json", file, "-o", target],
-                           project.environment(member, depsDir), member.dir);
+    project.environment(member, depsDir), member.dir);
     if (code != 0) {
       return {
         ok: false,
         error: "cannot read the annotations of '${file}' " +
-               "(the compiler exited with status ${code})",
+        "(the compiler exited with status ${code})",
         exit: code,
         value: "",
         modules: []
@@ -206,7 +206,7 @@ fn outputDirectory(member: map): map {
     return {
       ok: false,
       error: "[annotations] 'output' must be a directory inside 'src/' so the " +
-             "generated modules can be imported: '${declared}'"
+      "generated modules can be imported: '${declared}'"
     };
   }
   return {ok: true, error: "", value: output};
@@ -279,18 +279,18 @@ fn prepareMember(member: map, depsDir: string): map {
       return collected;
     }
     fs.writeText(modelPath, document(member.name, _allDocuments(collected.modules),
-                                     _generatedEntries(collected.modules)));
+    _generatedEntries(collected.modules)));
     let before = _snapshot(output.value);
     var index = 0;
     while (index < len(programs)) {
       let processor = programs[index];
       let model = document(member.name, _documentsFor(collected.modules, processor.spelling),
-                           _generatedEntries(collected.modules));
+      _generatedEntries(collected.modules));
       let processorModel = path.join(modelDir, "processor-${index}.json");
       fs.writeText(processorModel, model);
       let stepBefore = _snapshot(output.value);
       let code = project.run(engine, [processor.program, processorModel, output.value],
-                             project.environment(member, depsDir), member.dir);
+      project.environment(member, depsDir), member.dir);
       if (code != 0) {
         return {
           ok: false,
@@ -311,7 +311,7 @@ fn prepareMember(member: map, depsDir: string): map {
     return {
       ok: false,
       error: "annotation processing did not settle after ${kMaxRounds} rounds: " +
-             "a processor keeps generating new modules",
+      "a processor keeps generating new modules",
       exit: 1
     };
   }

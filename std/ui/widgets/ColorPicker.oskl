@@ -7,9 +7,9 @@ import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
 let _PALETTE = [
-  0xFF1D4ED8, 0xFF2563EB, 0xFF0EA5E9, 0xFF06B6D4, 0xFF14B8A6, 0xFF10B981,
-  0xFF84CC16, 0xFFEAB308, 0xFFF59E0B, 0xFFF97316, 0xFFEF4444, 0xFFEC4899,
-  0xFF8B5CF6, 0xFF6366F1, 0xFF64748B, 0xFF111827, 0xFFFFFFFF, 0xFFE5E7EB,
+0xFF1D4ED8, 0xFF2563EB, 0xFF0EA5E9, 0xFF06B6D4, 0xFF14B8A6, 0xFF10B981,
+0xFF84CC16, 0xFFEAB308, 0xFFF59E0B, 0xFFF97316, 0xFFEF4444, 0xFFEC4899,
+0xFF8B5CF6, 0xFF6366F1, 0xFF64748B, 0xFF111827, 0xFFFFFFFF, 0xFFE5E7EB,
 ];
 
 /**
@@ -94,7 +94,7 @@ class ColorPicker extends Component implements contracts.Interactive {
   /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     let width = self.columns * self.swatch + (self.columns - 1) * self.gap +
-                self.padding * 2;
+    self.padding * 2;
     let rows = self._rows();
     var height = self.padding * 2;
     if (rows > 0) {
@@ -135,9 +135,9 @@ class ColorPicker extends Component implements contracts.Interactive {
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
-          self.background, "", 0, self.radius);
+    self.background, "", 0, self.radius);
     internal.push(out, "rect", self.x, self.y + self.h - 1, self.w, 1,
-          self.borderColor, "", 0);
+    self.borderColor, "", 0);
     var i = 0;
     while (i < len(self.colors)) {
       let column = i % self.columns;
@@ -147,10 +147,10 @@ class ColorPicker extends Component implements contracts.Interactive {
       if (i == self.selected || i == self.hoverIndex) {
         let ring = i == self.selected ? self.markColor : self.hoverColor;
         internal.pushRound(out, "rect", x - 2, y - 2, self.swatch + 4,
-              self.swatch + 4, ring, "", 0, 6);
+        self.swatch + 4, ring, "", 0, 6);
       }
       internal.pushRound(out, "rect", x, y, self.swatch, self.swatch,
-            self.colors[i], "", 0, 4);
+      self.colors[i], "", 0, 4);
       i = i + 1;
     }
     if (self.focus && !self.disabled && self.selected >= 0) {
@@ -159,7 +159,7 @@ class ColorPicker extends Component implements contracts.Interactive {
       let x = self.x + self.padding + column * (self.swatch + self.gap);
       let y = self.y + self.padding + row * (self.swatch + self.gap);
       internal.push(out, "focus", x - 3, y - 3, self.swatch + 6,
-            self.swatch + 6, self.focusColor, "", self.focusWidth);
+      self.swatch + 6, self.focusColor, "", self.focusWidth);
     }
   }
 
@@ -211,7 +211,7 @@ class ColorPicker extends Component implements contracts.Interactive {
   /** Selects item `index`; true when it changed. */
   fn select(index: int): bool {
     if (self.disabled || index < 0 || index >= len(self.colors) ||
-        index == self.selected) {
+    index == self.selected) {
       return false;
     }
     self.selected = index;

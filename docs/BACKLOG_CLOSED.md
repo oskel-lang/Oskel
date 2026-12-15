@@ -550,6 +550,25 @@ the ones that only ever had a one-line record.
 
 ### 10. Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`)
 
+3. **[P2]** `Warning` carried no code, so a tool could not suppress one warning
+   without matching its prose. Every warning now carries a `code` from the
+   closed `diag::` vocabulary in `src/core/errors.h` -- `unused-must-use`,
+   `deprecated`, `no-such-field`, `duplicate-case` and `int-overflow` --
+   assigned at the funnel that builds it (`Compiler::warn`, `Parser::warn`), so
+   a new call site has to choose one.
+
+4. **[P2]** `CompileError` carried no code either, so callers matched strings to
+   classify an error. Every error now carries one. The default is
+   `diag::kSyntax`: the large majority of the throw sites live in the parser, and
+   a new site is most likely a syntax error. `Compiler::fail` defaults to
+   `semantic`, the lexer passes `lex`, and the families a tool acts on are named
+   at the site -- `unknown-name`, `unknown-type`, `arity`, `not-assignable`,
+   `duplicate-declaration`, `unsupported`, `constant`, `internal`. The
+   vocabulary is coarse on purpose (one code per kind of problem, not per
+   message) so it stays stable while messages are reworded, and adding a code is
+   additive. `tests/run_check_json_case.cmake` pins a `syntax`, an
+   `unknown-type` and a `deprecated` code through `oskel -c --json`.
+
 2. **[P2]** `printSnippet` counts the caret column from the **code
    points** of the prefix (`displayColumns` counts non-continuation bytes) while
    `col` is in bytes, so a multibyte character before the token lands the caret
@@ -583,6 +602,24 @@ the ones that only ever had a one-line record.
    `FunctionUnwind`.
 
 ### 20. Tooling and project
+
+18. **[P2]** `oskel check --json` for editors. `oskel -c --json` prints one
+    object -- `{ok, file, diagnostics:[{file, line, column, severity, code,
+    message}]}` -- to stdout, with the text mode's exit codes (0 clean, 65
+    compile error) and a usage error (64) when `--json` comes without `--check`.
+    `checkResultJson` sits beside the text printers in
+    `src/frontend/diagnostic.cpp`, `jsonEscape` moved to `src/core/util.h` so the
+    CLI and the C ABI share one escaper, and the document and the whole `diag::`
+    vocabulary are documented in `docs/language.md`. The VS Code extension runs
+    `-c --json` and reads the document (`parseCheckJson` in
+    `editors/vscode/src/diagnostics.js`), falling back to the stderr parser when
+    the output is not one -- an engine that predates the flag answers "unknown
+    option" on stderr and prints nothing. The code reaches the editor as
+    `Diagnostic.code`, so a suppression or a quick fix can select it.
+    `tests/run_check_json_case.cmake` pins a parse error, a compile error, a
+    warning, a clean file, an escaped message and the usage error, and the
+    extension tests assert the code arrives. The C ABI and `oskel-lsp` keep
+    their own schema for now: carrying the code through them is BACKLOG §20 #23.
 
 23. **[P2]** `oskeldoc` renders Markdown, a semantic HTML page and the JSON
     model. Remaining: a generated `docs/std/` tree checked in by a test, so the
@@ -635,6 +672,30 @@ the ones that only ever had a one-line record.
     imports) and the runaway processor that hits the cap.
 
 ---
+
+### 20. Tooling and project
+
+17. **[P2]** `oskel fmt` is the gate the corpus needed. The formatter core
+    landed earlier as `oskel-fmt`, with `oskel fmt` handing it the same command
+    line; what was missing was the ability to point it at a tree. A directory
+    argument now stands for every `.oskl` below it, recursively and in sorted
+    order (the sort is what makes the report identical on Linux, macOS and
+    Windows, whose iteration orders differ), skipping `.git`, `.oskel`, `build`,
+    `node_modules` and `target` -- generated trees whose reformat the next build
+    throws away. A directory with no `.oskl` is not an error (exit `0`) while a
+    path that does not exist is (exit `2`). The same change fixed a crash: an
+    `ifstream` on a directory opens on Linux and throws on the first read, and
+    the uncaught `std::ios_base::failure` reached `main`, so the documented
+    `oskel-fmt --check src/` aborted with `terminate called ... Is a directory`.
+    The corpus was then reformatted in one commit (whitespace only) and the gate
+    is `oskel.fmt_corpus`, a CTest test that runs
+    `oskel-fmt --check std examples tools/oskelp/src` from the source root, so it
+    covers every platform the matrix builds instead of one workflow step.
+    `.gitattributes` pins `*.oskl` to `eol=lf`, because a checkout that
+    materialises CRLF would report every file as unformatted. The full suite is
+    green over the reformatted tree, which is the evidence that the layout rules
+    change no program. `tests/run_fmt_case.cmake` covers the walk, the skipped
+    `build/`, the empty directory and the missing path.
 
 ## Closed item index
 
@@ -834,6 +895,14 @@ numbers are stable and never reused.
 - #3 — `GcNode::track()` does not validate that the object is not already tracked (`link()` does). (not a bug).
 - #4 — `gcCollect` does not handle objects created during collection: a `clear` that creates an object moves `registryHead` and can invalidate the... (closed).
 
+### 10. Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`)
+
+- #3 — `Warning` carries a `code` (`unused-must-use`, `deprecated`, `no-such-field`,
+  `duplicate-case`, `int-overflow`), assigned where the warning is built. (closed).
+- #4 — `CompileError` carries a `code` from the closed `diag::` vocabulary; the
+  default is `syntax` for the parser, `semantic` for the compiler and `lex` for the
+  lexer, with the actionable families named at the site. (closed).
+
 ### 11. Lexer (`src/frontend/lexer.cpp`)
 
 - #1 — `normalizeNewlines` rewrites the whole source before lexing, so `col` counts the normalized source, not the original (`\r\n` is 2 bytes but 1 column). (not a bug).
@@ -915,6 +984,11 @@ numbers are stable and never reused.
 
 ### 20. Tooling and project
 
+- #18 — `oskel -c --json` prints `{ok, file, diagnostics:[{file, line, column,
+  severity, code, message}]}`; the VS Code extension consumes it and sets
+  `Diagnostic.code`. (closed).
+- #32 — `oskel fmt` walks a directory, never aborts on a read error, and the
+  corpus is reformatted; `oskel.fmt_corpus` gates it on every platform. (closed).
 - #1 — Add `clang-format` with a committed config and a check in CI. (closed).
 - #3 — `Env` was deleted; the VM keeps locals in reference-counted `Cell`s. (closed).
 - #4 — The JIT stays on by default in the development engine and is never in `oskelc` or `oskel build`. (decision).

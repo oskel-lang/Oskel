@@ -51,5 +51,5 @@ while (index < len(argv)) {
 let book = dataPath == "" ? demo.book() : storage.load(dataPath);
 let root = ledger_ui.build(book, page);
 let presented = ui_window.run("Ledger — Consulting Co.", root,
-                              ledger_ui.WIDTH, ledger_ui.HEIGHT, frames);
+ledger_ui.WIDTH, ledger_ui.HEIGHT, frames);
 print("ledger ui: presented " + str(presented) + " frame(s)");

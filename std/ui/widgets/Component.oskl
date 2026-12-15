@@ -78,7 +78,7 @@ class Component implements contracts.Widget {
   /** True when `x, y` lies inside the component's frame. */
   fn contains(x: int, y: int): bool {
     return x >= self.x && x < self.x + self.w &&
-           y >= self.y && y < self.y + self.h;
+    y >= self.y && y < self.y + self.h;
   }
 
   /** Returns the component's `[width, height]`; a plain component is zero-sized. */

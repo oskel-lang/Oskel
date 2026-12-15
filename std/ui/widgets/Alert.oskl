@@ -89,7 +89,7 @@ class Alert extends Component {
 
   /** Returns the widget with its colours set. */
   fn withStyle(background: int, borderColor: int, color: int,
-               accentColor: int) {
+  accentColor: int) {
     self.background = background;
     self.borderColor = borderColor;
     self.color = color;
@@ -119,7 +119,7 @@ class Alert extends Component {
 
   fn _contentWidth(width: int): int {
     var inner = width - self.padding * 2 - self._textWidth() -
-          self._closeReserve();
+    self._closeReserve();
     if (inner < 0) {
       inner = 0;
     }
@@ -147,7 +147,7 @@ class Alert extends Component {
       textWidth = internal.max(textWidth, measure(line, self.size));
     }
     let natural = textWidth + self.padding * 2 + self._textWidth() +
-          self._closeReserve();
+    self._closeReserve();
     var width = natural;
     if (maxWidth > 0 && maxWidth < width) {
       width = maxWidth;
@@ -177,24 +177,24 @@ class Alert extends Component {
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
-          self.borderColor, "", 0, self.radius);
+    self.borderColor, "", 0, self.radius);
     let innerRadius = self.radius > 1 ? self.radius - 1 : 0;
     internal.pushRound(out, "rect", self.x + 1, self.y + 1, self.w - 2,
-          self.h - 2, self.background, "", 0, innerRadius);
+    self.h - 2, self.background, "", 0, innerRadius);
     internal.pushRound(out, "rect", self.x + 1, self.y + 1, self.accentWidth,
-          self.h - 2, self.accentColor, "", 0, int(self.accentWidth / 2));
+    self.h - 2, self.accentColor, "", 0, int(self.accentWidth / 2));
     let textX = self.x + self.padding + self._textWidth();
     var baseline = self.y + self.padding + self.size;
     if (self.title != "") {
       internal.push(out, "text", textX, self.y + self.padding + self.titleSize,
-            self._contentWidth(self.w), self.titleSize, self.color, self.title,
-            self.titleSize);
+      self._contentWidth(self.w), self.titleSize, self.color, self.title,
+      self.titleSize);
       baseline = self.y + self.padding + self.titleSize + self.gap + self.size;
     }
     for line in self.lines {
       internal.push(out, "text", textX, baseline,
-            self._contentWidth(self.w), self.lineHeight, self.color, line,
-            self.size);
+      self._contentWidth(self.w), self.lineHeight, self.color, line,
+      self.size);
       baseline = baseline + self.lineHeight;
     }
     if (self.onClose != nil) {
@@ -207,11 +207,11 @@ class Alert extends Component {
         closeBackground = self.hoverColor;
       }
       internal.push(out, "rect", self._closeX(), self._closeY(),
-            self.closeSize, self.closeSize, closeBackground, "", 0);
+      self.closeSize, self.closeSize, closeBackground, "", 0);
       internal.push(out, "text", self._closeX() + 5,
-            self._closeY() + self.closeSize - 2, self.closeSize - 10,
-            self.size, self.disabled ? self.disabledColor : self.closeColor,
-            "x", self.size);
+      self._closeY() + self.closeSize - 2, self.closeSize - 10,
+      self.size, self.disabled ? self.disabledColor : self.closeColor,
+      "x", self.size);
     }
   }
 
@@ -221,7 +221,7 @@ class Alert extends Component {
       return nil;
     }
     if (x >= self._closeX() && x < self._closeX() + self.closeSize &&
-        y >= self._closeY() && y < self._closeY() + self.closeSize) {
+    y >= self._closeY() && y < self._closeY() + self.closeSize) {
       return self;
     }
     return nil;

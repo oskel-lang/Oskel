@@ -79,7 +79,7 @@ class LruCache {
     let k = keycodec.encode(key);
     if (self._present[k] == nil) {
       if (len(self._order) >= self._capacity) {
-        self._order = self._order[1:len(self._order)];
+        self._order = self._order[1: len(self._order)];
         self._reindex();
       }
       self._order[len(self._order)] = k;

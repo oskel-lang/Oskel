@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cctype>
+#include <cstdio>
 #include <cstdint>
 #include <fstream>
 #include <sstream>
@@ -21,6 +22,51 @@ struct Overloaded : Ts... {
 };
 template <class... Ts>
 Overloaded(Ts...) -> Overloaded<Ts...>;
+
+/**
+ * Escapes a string for a JSON string literal (the quotes are not added).
+ *
+ * Every byte below 0x20 becomes `\u00XX`; `"` and `\\` are escaped, and the
+ * UTF-8 continuation bytes of a multibyte character pass through unchanged, so
+ * a non-ASCII message stays readable in the document.
+ *
+ * @param text the raw bytes to escape
+ * @return the escaped text, without the surrounding quotes
+ */
+inline std::string jsonEscape(const std::string& text) {
+  std::string out;
+  out.reserve(text.size() + 8);
+  for (char raw : text) {
+    const unsigned char c = static_cast<unsigned char>(raw);
+    switch (c) {
+      case '"':
+        out += "\\\"";
+        break;
+      case '\\':
+        out += "\\\\";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\r':
+        out += "\\r";
+        break;
+      case '\t':
+        out += "\\t";
+        break;
+      default:
+        if (c < 0x20) {
+          char buffer[7];
+          std::snprintf(buffer, sizeof(buffer), "\\u%04x", c);
+          out += buffer;
+        } else {
+          out += raw;
+        }
+        break;
+    }
+  }
+  return out;
+}
 
 /**
  * Removes the leading and trailing whitespace.

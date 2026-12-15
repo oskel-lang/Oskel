@@ -124,7 +124,7 @@ class Lexer {
           ++col;
         }
       }
-      throw CompileError{"source is not valid UTF-8", line, col};
+      throw CompileError{"source is not valid UTF-8", line, col, diag::kLex};
     }
   }
 
@@ -203,7 +203,7 @@ class Lexer {
   }
 
   [[noreturn]] void error(const std::string& message, int line, int col) const {
-    throw CompileError{message, line, col};
+    throw CompileError{message, line, col, diag::kLex};
   }
 
   bool atEnd() const { return pos_ >= src_.size(); }

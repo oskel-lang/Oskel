@@ -16,7 +16,7 @@ fn isSpace(c: string): bool {
 /** Removes a trailing `\r` from `line`. */
 fn stripCR(line: string): string {
   if (len(line) > 0 && line[len(line) - 1] == "\r") {
-    return line[0:len(line) - 1];
+    return line[0: len(line) - 1];
   }
   return line;
 }
@@ -30,7 +30,7 @@ fn splitOnce(text: string, separator: string): map {
   if (at < 0) {
     return {found: false, head: text, tail: ""};
   }
-  return {found: true, head: text[0:at], tail: text[at + len(separator):len(text)]};
+  return {found: true, head: text[0: at], tail: text[at + len(separator): len(text)]};
 }
 
 // Splits text on `\n`, dropping one trailing `\r` from each line. A trailing
@@ -48,13 +48,13 @@ fn splitLines(text: string): array {
   var i = 0;
   while (i < len(text)) {
     if (text[i] == "\n") {
-      out[len(out)] = stripCR(text[start:i]);
+      out[len(out)] = stripCR(text[start: i]);
       start = i + 1;
     }
     i = i + 1;
   }
   if (start < len(text)) {
-    out[len(out)] = stripCR(text[start:len(text)]);
+    out[len(out)] = stripCR(text[start: len(text)]);
   }
   return out;
 }
@@ -95,7 +95,7 @@ fn dedent(text: string): string {
   }
   let out = [];
   for line in lines {
-    out[len(out)] = len(line) >= common ? line[common:len(line)] : "";
+    out[len(out)] = len(line) >= common ? line[common : len(line)]: "";
   }
   return joinLines(out);
 }

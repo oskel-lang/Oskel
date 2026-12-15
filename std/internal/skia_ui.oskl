@@ -47,8 +47,8 @@ fn _image(path: string): any {
 /** Measures `text` with the renderer's font. */
 fn measure(text: string, size: int): int {
   return int(skia.measureTextFamily(text, size,
-                                    internal.defaultFontFamily(),
-                                    internal.defaultFontFile()) + 0.5);
+  internal.defaultFontFamily(),
+  internal.defaultFontFile()) + 0.5);
 }
 /** Fills a rectangle. */
 
@@ -65,7 +65,7 @@ fn fillRect(canvas: skia.Canvas, paint: skia.Paint, x: int, y: int, w: int, h: i
 // by one pixel so no seam shows at the join.
 /** Fills a rounded rectangle. */
 fn fillRoundRect(canvas: skia.Canvas, paint: skia.Paint, x: int, y: int,
-                 w: int, h: int, radius: int): void {
+w: int, h: int, radius: int): void {
   var r = radius;
   var limit = int(w / 2);
   if (int(h / 2) < limit) {
@@ -109,10 +109,10 @@ fn _drawCommand(cmd: map, canvas: skia.Canvas): void {
     }
     fillRect(canvas, paint, cmd.x, cmd.y, cmd.w, thickness);
     fillRect(canvas, paint, cmd.x, cmd.y + cmd.h - thickness, cmd.w,
-             thickness);
+    thickness);
     fillRect(canvas, paint, cmd.x, cmd.y, thickness, cmd.h);
     fillRect(canvas, paint, cmd.x + cmd.w - thickness, cmd.y, thickness,
-             cmd.h);
+    cmd.h);
     paint.close();
   } else if (cmd.kind == "text") {
     let paint = skia.Paint();
@@ -142,18 +142,18 @@ fn _drawCommand(cmd: map, canvas: skia.Canvas): void {
         fit = "cover";
       }
       let rect = ui.imageRect(cmd.x, cmd.y, cmd.w, cmd.h,
-                              image.width(), image.height(), fit);
+      image.width(), image.height(), fit);
       let paint = skia.Paint();
       paint.setAntiAlias(true);
       if (fit == "cover") {
         _ = canvas.save();
         let clip = skia.Rects.make(cmd.x, cmd.y, cmd.x + cmd.w,
-                                   cmd.y + cmd.h);
+        cmd.y + cmd.h);
         canvas.clipRect(clip);
         clip.close();
       }
       skia.drawImage(canvas, image, rect[0], rect[1], rect[2], rect[3],
-                     paint);
+      paint);
       if (fit == "cover") {
         canvas.restore();
       }
@@ -186,7 +186,7 @@ fn renderClipped(commands: array, canvas: skia.Canvas, x: int, y: int, w: int, h
         top = cmd.y - cmd.size;
       }
       visible = cmd.x < x + w && cmd.x + cmd.w > x &&
-                top < y + h && top + cmd.h > y;
+      top < y + h && top + cmd.h > y;
     }
     if (visible) {
       _drawCommand(cmd, canvas);
@@ -206,7 +206,7 @@ fn renderDamage(commands: array, canvas: skia.Canvas, damage: array): void {
 // high-density display gets sharp text without a second layout pass.
 /** Renders the damaged region at a scale. */
 fn renderDamageScaled(commands: array, canvas: skia.Canvas, damage: array,
-                      scale: double): void {
+scale: double): void {
   if (len(damage) != 4) {
     return;
   }

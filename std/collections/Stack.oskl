@@ -100,7 +100,7 @@ class Stack {
 
   /** Returns a copy of the elements, bottom first. */
   fn toArray(): array {
-    return self._items[0:self._count];
+    return self._items[0: self._count];
   }
 
   /** Calls `f(element)` for every element, bottom first. */

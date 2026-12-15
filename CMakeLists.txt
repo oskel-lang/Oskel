@@ -1040,6 +1040,11 @@ if(BUILD_TESTING)
   target_compile_options(lsp_json_test PRIVATE ${OSKEL_WARNINGS})
   add_test(NAME lsp_json_test COMMAND lsp_json_test
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  add_test(NAME oskel.check_json
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL=$<TARGET_FILE:oskel>"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/check_json_case"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_check_json_case.cmake")
   add_test(NAME oskel.fmt_cli
     COMMAND ${CMAKE_COMMAND}
       "-DOSKEL_FMT=$<TARGET_FILE:oskel-fmt>"
@@ -1047,6 +1052,11 @@ if(BUILD_TESTING)
       "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/fmt"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/fmt_case"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_fmt_case.cmake")
+  # The corpus a contributor edits stays formatted. This is the gate, so a pull
+  # request that leaves a file unformatted fails the suite instead of review.
+  add_test(NAME oskel.fmt_corpus
+    COMMAND $<TARGET_FILE:oskel-fmt> --check std examples tools/oskelp/src
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME oskel.lsp_cli
     COMMAND ${CMAKE_COMMAND}
       "-DOSKEL_LSP=$<TARGET_FILE:oskel-lsp>"
@@ -3432,6 +3442,15 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_TEST_NAME=oskel.build_binary_ui"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
+    # The reactive layer is pure Oskel too: signals, computed values, effects
+    # and widget bindings must agree with the VM.
+    add_test(NAME oskel.build_binary_ui_reactive
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_ui_reactive"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_reactive.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
     # `Input` soft-wraps at a space or, for one long word, at a character
@@ -6321,6 +6340,17 @@ endif()
         "-DOSKEL_TEST_NAME=oskel.build_wasm_ui_animation"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_animation.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # The reactive layer is portable too; the module must match the VM.
+    add_test(NAME oskel.build_wasm_ui_reactive
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_ui_reactive"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_reactive.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"

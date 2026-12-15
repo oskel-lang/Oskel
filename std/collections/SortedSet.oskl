@@ -216,7 +216,7 @@ class SortedSet {
 
   /** Returns a copy of the members in comparator order. */
   fn toArray(): array {
-    return self._values[0:len(self._values)];
+    return self._values[0: len(self._values)];
   }
 
   /** Calls `f(value)` for every member in comparator order. */

@@ -27,8 +27,8 @@ var checkLabel: any = nil;
 fn build(): any {
   let title = ui.Text("Oskel UI in the browser", 26).withColor(0xFF111827);
   let subtitle = ui.Text(
-    "The widget tree is Oskel; the display list is drawn by Canvas 2D.",
-    14).withColor(0xFF6B7280);
+  "The widget tree is Oskel; the display list is drawn by Canvas 2D.",
+  14).withColor(0xFF6B7280);
   greetingText = ui.Text("Hello, " + name, 16).withColor(0xFF1F2937);
   let nameField = ui.TextField(name, "Your name", (value: string) => {
     name = value;
@@ -37,7 +37,7 @@ fn build(): any {
     }
   });
   checkLabel = ui.Text("Sparkles: " + (checked ? "on" : "off"), 14)
-    .withColor(0xFF374151);
+  .withColor(0xFF374151);
   let check = ui.Checkbox("Enable sparkles", checked, (value: bool) => {
     checked = value;
     if (checkLabel != nil) {
@@ -55,25 +55,25 @@ fn build(): any {
     }
   });
   let table = ui.Table(
-    ["Widget", "Kind"],
-    [["Text", "display"], ["Button", "interactive"], ["Table", "collection"]]);
+  ["Widget", "Kind"],
+  [["Text", "display"], ["Button", "interactive"], ["Table", "collection"]]);
   let tree = ui.TreeView([
-    { label: "src", children: [{ label: "main.oskl" }, { label: "ui" }] },
-    { label: "README.md" },
+  { label: "src", children: [{ label: "main.oskl" }, { label: "ui" }] },
+  { label: "README.md" },
   ], nil);
   let body = ui.Column(14, [
-    title,
-    subtitle,
-    greetingText,
-    nameField,
-    ui.Row(12, [check, checkLabel]),
-    ui.Row(12, [slider, button]),
-    counterText,
-    table,
-    tree,
+  title,
+  subtitle,
+  greetingText,
+  nameField,
+  ui.Row(12, [check, checkLabel]),
+  ui.Row(12, [slider, button]),
+  counterText,
+  table,
+  tree,
   ]);
   return ui.Window("Oskel in the browser", viewWidth, viewHeight,
-                   ui.Padding(24, body)).withResponsive();
+  ui.Padding(24, body)).withResponsive();
 }
 
 var root: any = build();

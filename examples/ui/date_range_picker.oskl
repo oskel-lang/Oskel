@@ -13,15 +13,15 @@ const HEIGHT = 600;
 
 let theme = ui.darkTheme();
 let range = ui.DateRangePicker(dt.date(2026, 12, 10),
-  dt.date(2026, 12, 14), ((start: any, end: any) => nil));
+dt.date(2026, 12, 14), ((start: any, end: any) => nil));
 
 let root = ui.Window("Oskel date range", WIDTH, HEIGHT,
-  ui.Padding(24, ui.Column(16, [
-    ui.Text("Trip dates", theme.fontHeading),
-    ui.Text("Choose the first and last day. A start after the end moves it.",
-      theme.fontBody).withColor(theme.muted),
-    range,
-  ])));
+ui.Padding(24, ui.Column(16, [
+ui.Text("Trip dates", theme.fontHeading),
+ui.Text("Choose the first and last day. A start after the end moves it.",
+theme.fontBody).withColor(theme.muted),
+range,
+])));
 root.background = theme.background;
 ui.applyTheme(root, theme);
 ui.layout(root, WIDTH, HEIGHT);

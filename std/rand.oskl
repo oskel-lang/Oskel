@@ -115,7 +115,7 @@ fn pickOr(xs: array, fallback: any): any {
 // A shuffled copy (Fisher-Yates, descending). The input keeps its order.
 /** Returns a shuffled copy. */
 fn shuffle(xs: array): array {
-  let out = xs[0:len(xs)];
+  let out = xs[0: len(xs)];
   var i = len(out) - 1;
   while (i > 0) {
     let j = random(i + 1);
@@ -136,7 +136,7 @@ fn sample(xs: array, count: int): array {
   if (count > n) {
     panic("rand.sample: cannot take " + str(count) + " values from " + str(n));
   }
-  let pool = xs[0:n];
+  let pool = xs[0: n];
   var i = 0;
   while (i < count) {
     // `n - i >= 1` because `i < count <= n`, so the bound is always positive.
@@ -146,7 +146,7 @@ fn sample(xs: array, count: int): array {
     pool[j] = keep;
     i = i + 1;
   }
-  return pool[0:count];
+  return pool[0: count];
 }
 
 // `count` elements drawn with replacement. Raises when `count` is negative or
@@ -173,7 +173,7 @@ fn sampleWithReplacement(xs: array, count: int): array {
 fn weighted(xs: array, weights: array): any {
   if (len(xs) != len(weights)) {
     panic("rand.weighted: expected one weight per value, got " + str(len(xs)) +
-          " and " + str(len(weights)));
+    " and " + str(len(weights)));
   }
   if (len(xs) == 0) {
     panic("rand.weighted: the array is empty");

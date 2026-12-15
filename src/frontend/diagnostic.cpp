@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <string>
 
+#include "core/util.h"
 #include "core/value.h"
 #include "platform.h"
 
@@ -112,4 +113,57 @@ void printRuntimeError(const std::string& sourceName, const std::string& source,
     platform.writeErr(out.data(), out.size());
     platform.flush(Platform::kStderr);
   }
+}
+
+namespace {
+
+std::string diagnosticObjectJson(const std::string& sourceName, const char* severity, int line,
+                                 int col, const std::string& code, const std::string& message) {
+  std::string out = "{\"file\":\"";
+  out += jsonEscape(sourceName);
+  out += "\",\"line\":";
+  out += std::to_string(line);
+  out += ",\"column\":";
+  out += std::to_string(col);
+  out += ",\"severity\":\"";
+  out += severity;
+  out += "\",\"code\":";
+  // An empty code is `null`, not `""`: a tool tests the field for a value, and
+  // an empty string would look like a code nobody registered.
+  if (code.empty()) {
+    out += "null";
+  } else {
+    out += '"';
+    out += jsonEscape(code);
+    out += '"';
+  }
+  out += ",\"message\":\"";
+  out += jsonEscape(message);
+  out += "\"}";
+  return out;
+}
+
+}  // namespace
+
+std::string checkResultJson(const std::string& sourceName, const std::vector<Warning>& warnings,
+                            bool ok, const CompileError& error) {
+  std::string out = "{\"ok\":";
+  out += ok ? "true" : "false";
+  out += ",\"file\":\"";
+  out += jsonEscape(sourceName);
+  out += "\",\"diagnostics\":[";
+  bool first = true;
+  for (const Warning& warning : warnings) {
+    if (!first) out += ',';
+    first = false;
+    out += diagnosticObjectJson(sourceName, "warning", warning.line, warning.col, warning.code,
+                                warning.message);
+  }
+  if (!ok) {
+    if (!first) out += ',';
+    out +=
+        diagnosticObjectJson(sourceName, "error", error.line, error.col, error.code, error.message);
+  }
+  out += "]}";
+  return out;
 }

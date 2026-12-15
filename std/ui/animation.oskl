@@ -205,7 +205,7 @@ class Tween {
     } else if (self.loop) {
       let cycles = int(local / double(self.durationMs));
       progress = (local - double(cycles * self.durationMs)) /
-                 double(self.durationMs);
+      double(self.durationMs);
       if (self.alternate && cycles % 2 == 1) {
         progress = 1.0 - progress;
       }
@@ -217,7 +217,7 @@ class Tween {
     }
 
     let next = lerp(self.fromValue, self.toValue,
-                    ease(self.easing, progress));
+    ease(self.easing, progress));
     if (next == self.current && progress == self.displayProgress) {
       return false;
     }

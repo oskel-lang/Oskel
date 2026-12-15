@@ -11,7 +11,7 @@
  */
 
 import std.datetime as dt;
-  /** A civil calendar day (year, month, day). */
+/** A civil calendar day (year, month, day). */
 
 class Date {
   /** The year. */

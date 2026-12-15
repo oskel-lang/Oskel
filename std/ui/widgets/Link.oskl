@@ -63,14 +63,14 @@ class Link extends Component implements contracts.Interactive {
     }
     let baseline = self.y + int((self.h + self.size) / 2);
     internal.push(out, "text", self.x, baseline, self.w, self.size,
-          textColor, self.label, self.size);
+    textColor, self.label, self.size);
     if (self.underline && !self.disabled) {
       internal.push(out, "rect", self.x, baseline + 2, self.labelWidth, 1,
-            textColor, "", 0);
+      textColor, "", 0);
     }
     if (self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h,
-            self.focusColor, "", self.focusWidth);
+      self.focusColor, "", self.focusWidth);
     }
   }
 

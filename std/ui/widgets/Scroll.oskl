@@ -101,7 +101,7 @@ class Scroll extends Component {
       childWidth = self.contentWidth;
     }
     self.child.place(x - self.offsetX, y - self.offset, childWidth,
-                     self.contentHeight, measure);
+    self.contentHeight, measure);
     return self;
   }
 
@@ -374,7 +374,7 @@ class Scroll extends Component {
     }
     let track = self.trackRect();
     return x >= track[0] && x < track[0] + track[2] &&
-           y >= track[1] && y < track[1] + track[3];
+    y >= track[1] && y < track[1] + track[3];
   }
 
   fn _overThumb(x: int, y: int): bool {
@@ -383,7 +383,7 @@ class Scroll extends Component {
     }
     let thumb = self.thumbRect();
     return x >= thumb[0] && x < thumb[0] + thumb[2] &&
-           y >= thumb[1] && y < thumb[1] + thumb[3];
+    y >= thumb[1] && y < thumb[1] + thumb[3];
   }
 
   fn _overTrackX(x: int, y: int): bool {
@@ -392,7 +392,7 @@ class Scroll extends Component {
     }
     let track = self.hTrackRect();
     return x >= track[0] && x < track[0] + track[2] &&
-           y >= track[1] && y < track[1] + track[3];
+    y >= track[1] && y < track[1] + track[3];
   }
 
   fn _overThumbX(x: int, y: int): bool {
@@ -401,7 +401,7 @@ class Scroll extends Component {
     }
     let thumb = self.hThumbRect();
     return x >= thumb[0] && x < thumb[0] + thumb[2] &&
-           y >= thumb[1] && y < thumb[1] + thumb[3];
+    y >= thumb[1] && y < thumb[1] + thumb[3];
   }
 
   /** Appends the widget's display-list commands to `out`. */
@@ -410,7 +410,7 @@ class Scroll extends Component {
     self.child.collect(out);
     if (self.hasScrollbar()) {
       internal.push(out, "rect", self._trackX(), self._trackY(), self.barWidth,
-            self._trackHeight(), self.barColor, "", 0);
+      self._trackHeight(), self.barColor, "", 0);
       var fill = self.thumbColor;
       if (self.dragging || self.pressed) {
         fill = self.thumbPressedColor;
@@ -418,11 +418,11 @@ class Scroll extends Component {
         fill = self.thumbHoverColor;
       }
       internal.pushRound(out, "rect", self._trackX(), self._thumbY(), self.barWidth,
-            self._thumbHeight(), fill, "", 0, int(self.barWidth / 2));
+      self._thumbHeight(), fill, "", 0, int(self.barWidth / 2));
     }
     if (self.hasScrollbarX()) {
       internal.push(out, "rect", self._hTrackX(), self._hTrackY(), self._trackWidth(),
-            self.barWidth, self.barColor, "", 0);
+      self.barWidth, self.barColor, "", 0);
       var fillX = self.thumbColor;
       if (self.draggingX || self.pressedX) {
         fillX = self.thumbPressedColor;
@@ -430,8 +430,8 @@ class Scroll extends Component {
         fillX = self.thumbHoverColor;
       }
       internal.pushRound(out, "rect", self._thumbX(), self._hTrackY(),
-            self._thumbWidth(), self.barWidth, fillX, "", 0,
-            int(self.barWidth / 2));
+      self._thumbWidth(), self.barWidth, fillX, "", 0,
+      int(self.barWidth / 2));
     }
     internal.push(out, "clipEnd", self.x, self.y, self.w, self.h, 0, "", 0);
   }

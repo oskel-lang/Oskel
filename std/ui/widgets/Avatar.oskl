@@ -59,16 +59,16 @@ class Avatar extends Component {
   fn collect(out: array) {
     let radius = int(self.size / 2);
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
-          self.background, "", 0, radius);
+    self.background, "", 0, radius);
     if (self.source != "") {
       internal.push(out, "image", self.x, self.y, self.w, self.h, 0,
-            self.source, 2);
+      self.source, 2);
     } else {
       let labelSize = int(self.size * 0.4);
       let textX = self.x + int((self.w - self.labelWidth) / 2);
       internal.push(out, "text", textX,
-            self.y + int((self.h + labelSize) / 2), self.w, labelSize,
-            self.color, self.label, labelSize);
+      self.y + int((self.h + labelSize) / 2), self.w, labelSize,
+      self.color, self.label, labelSize);
     }
   }
 

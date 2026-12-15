@@ -114,13 +114,13 @@ fn parsesAndAppliesWhere(): void {
 fn appliesNumericWhereInPlace(): void {
   let line = "{\"status\":500,\"level\":\"info\"}";
   let trueCases = [
-    "status = 500",
-    "status == 500",
-    "status > 499",
-    "status >= 500",
-    "status < 501",
-    "status <= 500",
-    "status = 500.0",
+  "status = 500",
+  "status == 500",
+  "status > 499",
+  "status >= 500",
+  "status < 501",
+  "status <= 500",
+  "status = 500.0",
   ];
   for query in trueCases {
     let parsed = parseWhere(str(query));
@@ -132,13 +132,13 @@ fn appliesNumericWhereInPlace(): void {
     }
   }
   let falseCases = [
-    "status != 500",
-    "status > 500",
-    "status >= 501",
-    "status < 500",
-    "status <= 499",
-    "status > 500.5",
-    "missing = 500",
+  "status != 500",
+  "status > 500",
+  "status >= 501",
+  "status < 500",
+  "status <= 499",
+  "status > 500.5",
+  "missing = 500",
   ];
   for query in falseCases {
     let parsed = parseWhere(str(query));
@@ -192,7 +192,7 @@ fn rejectsMalformedWhere(): void {
 fn flattensColumns(): void {
   let columns = parseColumns(["level,status", " latency_ms ", ""]);
   if (len(columns) != 3 || columns[0] != "level" || columns[1] != "status"
-      || columns[2] != "latency_ms") {
+  || columns[2] != "latency_ms") {
     panic("unexpected columns: ${columns}");
   }
 }

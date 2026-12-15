@@ -28,7 +28,7 @@ class Input extends TextField {
 
   /** Creates the widget. */
   fn init(value: string, placeholder: string, onChange: function) {
-    super(value, placeholder, onChange);
+    super (value, placeholder, onChange);
     self.rows = 4;
     self.lineHeight = int(self.size * 1.4);
     self.lineTexts = [];
@@ -88,13 +88,13 @@ class Input extends TextField {
     var i = 0;
     while (i < len(paragraph)) {
       let end = i + 1;
-      if (end - begin > 1 && self._measure(paragraph[begin:end]) > width) {
+      if (end - begin > 1 && self._measure(paragraph[begin: end]) > width) {
         var cut = end - 1;
         if (lastSpace > begin) {
           cut = lastSpace + 1;
         }
         out[len(out)] = {start: start + begin, end: start + cut,
-                         text: paragraph[begin:cut]};
+          text: paragraph[begin: cut]};
         begin = cut;
         lastSpace = -1;
         i = cut;
@@ -106,7 +106,7 @@ class Input extends TextField {
       i = i + 1;
     }
     out[len(out)] = {start: start + begin, end: start + len(paragraph),
-                     text: paragraph[begin:]};
+      text: paragraph[begin:]};
     return out;
   }
 
@@ -176,7 +176,7 @@ class Input extends TextField {
     var caretIndex = self.caret;
     if (self.composing()) {
       caretIndex = self.selectionStart() + self.compositionStart +
-                   self.compositionLength;
+      self.compositionLength;
     }
     let lineIndex = self._lineIndex(lines, caretIndex);
     let line = lines[lineIndex];
@@ -188,7 +188,7 @@ class Input extends TextField {
       column = len(line.text);
     }
     let lineWidth = measure(line.text, self.size);
-    let caretOffset = measure(line.text[0:column], self.size);
+    let caretOffset = measure(line.text[0: column], self.size);
     if (caretOffset - self.scrollX > innerWidth) {
       self.scrollX = caretOffset - innerWidth;
     }
@@ -247,11 +247,11 @@ class Input extends TextField {
         }
         if (from < to) {
           let left = x + self.padding +
-                     measure(line.text[0:from - line.start], self.size) -
-                     self.scrollX;
+          measure(line.text[0: from - line.start], self.size) -
+          self.scrollX;
           let right = x + self.padding +
-                      measure(line.text[0:to - line.start], self.size) -
-                      self.scrollX;
+          measure(line.text[0: to - line.start], self.size) -
+          self.scrollX;
           var clippedLeft = left;
           var clippedRight = right;
           if (clippedLeft < x + self.padding) {
@@ -262,10 +262,10 @@ class Input extends TextField {
           }
           if (clippedRight > clippedLeft) {
             self.selectionRects[len(self.selectionRects)] = [
-              clippedLeft,
-              y + self.padding + i * self.lineHeight - self.scrollY,
-              clippedRight - clippedLeft,
-              self.lineHeight
+            clippedLeft,
+            y + self.padding + i * self.lineHeight - self.scrollY,
+            clippedRight - clippedLeft,
+            self.lineHeight
             ];
           }
         }
@@ -288,10 +288,10 @@ class Input extends TextField {
         compColumn = len(compInfo.text);
       }
       self.compositionX = x + self.padding +
-                          measure(compInfo.text[0:compColumn], self.size) -
-                          self.scrollX;
+      measure(compInfo.text[0: compColumn], self.size) -
+      self.scrollX;
       self.compositionY = y + self.padding + compLine * self.lineHeight -
-                          self.scrollY;
+      self.scrollY;
       self.compositionW = measure(self.composition, self.size);
       if (self.compositionLength > 0) {
         let endLine = self._lineIndex(lines, end);
@@ -302,8 +302,8 @@ class Input extends TextField {
           }
           var left = self.compositionX;
           var right = x + self.padding +
-                      measure(compInfo.text[0:endColumn], self.size) -
-                      self.scrollX;
+          measure(compInfo.text[0: endColumn], self.size) -
+          self.scrollX;
           if (left < x + self.padding) {
             left = x + self.padding;
           }
@@ -333,7 +333,7 @@ class Input extends TextField {
       fill = self.hoverBackground;
     }
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0,
-          self.radius);
+    self.radius);
     var innerWidth = self.w - self.padding * 2;
     if (innerWidth < 0) {
       innerWidth = 0;
@@ -344,16 +344,16 @@ class Input extends TextField {
     }
     if (innerWidth > 0 && innerHeight > 0) {
       internal.push(out, "clip", self.x + self.padding, self.y + self.padding,
-            innerWidth, innerHeight, 0, "", 0);
+      innerWidth, innerHeight, 0, "", 0);
     }
     if (!self.disabled) {
       for rect in self.selectionRects {
         internal.push(out, "rect", rect[0], rect[1], rect[2], rect[3],
-              self.selectionColor, "", 0);
+        self.selectionColor, "", 0);
       }
       if (self.composing() && self.selectionW > 0) {
         internal.push(out, "rect", self.selectionX, self.compositionY,
-              self.selectionW, self.lineHeight, self.selectionColor, "", 0);
+        self.selectionW, self.lineHeight, self.selectionColor, "", 0);
       }
     }
     let shown = self.disabled ? self.value : self.displayText();
@@ -370,26 +370,26 @@ class Input extends TextField {
     for text in lines {
       let top = self.y + self.padding + i * self.lineHeight - self.scrollY;
       internal.push(out, "text", self.x + self.padding - self.scrollX,
-            top + int((self.lineHeight + self.size) / 2),
-            innerWidth, self.size, shownColor, text, self.size);
+      top + int((self.lineHeight + self.size) / 2),
+      innerWidth, self.size, shownColor, text, self.size);
       i = i + 1;
     }
     if (!self.disabled && self.composing() && self.compositionW > 0) {
       internal.push(out, "rect", self.compositionX,
-            self.compositionY + int((self.lineHeight + self.size) / 2) + 2,
-            self.compositionW, 1, self.color, "", 0);
+      self.compositionY + int((self.lineHeight + self.size) / 2) + 2,
+      self.compositionW, 1, self.color, "", 0);
     }
     if (!self.disabled && self.focus) {
       internal.push(out, "rect", self.caretX,
-            self.caretY + int((self.lineHeight - self.size) / 2), 1,
-            self.size, self.color, "", 0);
+      self.caretY + int((self.lineHeight - self.size) / 2), 1,
+      self.size, self.color, "", 0);
     }
     if (innerWidth > 0 && innerHeight > 0) {
       internal.push(out, "clipEnd", 0, 0, 0, 0, 0, "", 0);
     }
     if (!self.disabled && self.focus) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
-            self.focusWidth);
+      self.focusWidth);
     }
   }
 
@@ -456,7 +456,7 @@ class Input extends TextField {
     var bestDistance = -1;
     var i = 0;
     while (i <= len(info.text)) {
-      var distance = self._measure(info.text[0:i]) - target;
+      var distance = self._measure(info.text[0: i]) - target;
       if (distance < 0) {
         distance = -distance;
       }
@@ -523,13 +523,13 @@ class Input extends TextField {
     if (column > len(currentInfo.text)) {
       column = len(currentInfo.text);
     }
-    let offset = self._measure(currentInfo.text[0:column]);
+    let offset = self._measure(currentInfo.text[0: column]);
     let targetInfo = lines[target];
     var best = 0;
     var bestDistance = -1;
     var i = 0;
     while (i <= len(targetInfo.text)) {
-      var distance = self._measure(targetInfo.text[0:i]) - offset;
+      var distance = self._measure(targetInfo.text[0: i]) - offset;
       if (distance < 0) {
         distance = -distance;
       }

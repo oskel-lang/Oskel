@@ -27,7 +27,7 @@ class ContextMenu extends Menu {
 
   /** Creates the widget. */
   fn init(items: array, onSelect: function) {
-    super(items, onSelect);
+    super (items, onSelect);
     self.background = 0xFFFFFFFF;
     self.selectedBackground = 0xFFEFF6FF;
     self.hoverBackground = 0xFFF3F4F6;
@@ -168,22 +168,22 @@ class ContextMenu extends Menu {
     }
     if (self.shadowColor != 0) {
       internal.pushRound(out, "rect", self.panelX + 2, self.panelY + 4,
-            self.panelW, self.panelH, self.shadowColor, "", 0, self.radius);
+      self.panelW, self.panelH, self.shadowColor, "", 0, self.radius);
     }
     internal.pushRound(out, "rect", self.panelX - 1, self.panelY - 1,
-          self.panelW + 2, self.panelH + 2, self.borderColor, "", 0,
-          self.radius + 1);
+    self.panelW + 2, self.panelH + 2, self.borderColor, "", 0,
+    self.radius + 1);
     super.collect(out);
   }
 
   fn _insidePanel(x: int, y: int): bool {
     return x >= self.panelX && x < self.panelX + self.panelW &&
-           y >= self.panelY && y < self.panelY + self.panelH;
+    y >= self.panelY && y < self.panelY + self.panelH;
   }
 
   fn _insideView(x: int, y: int): bool {
     return x >= self.viewX && x < self.viewX + self.viewW &&
-           y >= self.viewY && y < self.viewY + self.viewH;
+    y >= self.viewY && y < self.viewY + self.viewH;
   }
 
   /** Returns the deepest interactive widget at `x, y`, or `nil`. */
@@ -215,7 +215,7 @@ class ContextMenu extends Menu {
     }
     var changed = super.setPressed(x, y);
     let outside = !self._insidePanel(x, y) && self.dismissible &&
-          self._insideView(x, y);
+    self._insideView(x, y);
     if (self.pressedOutside != outside) {
       self.pressedOutside = outside;
       changed = true;

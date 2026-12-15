@@ -107,7 +107,7 @@ class Mutex {
   }
 
   /** Runs `body` while holding the mutex and returns its result. */
-  fn with(body: fn(): any): any {
+  fn with(body: fn (): any): any {
     self.lock();
     // `defer` runs when a `try` propagates an error value, not when a runtime
     // error is raised, so a raised body would leave the mutex locked. `pcall`
@@ -356,7 +356,7 @@ class RwLock {
   }
 
   /** Runs `body` under a read lock and returns its result. */
-  fn withRead(body: fn(): any): any {
+  fn withRead(body: fn (): any): any {
     self.readLock();
     let result = _pcall(body);
     self.readUnlock();
@@ -367,7 +367,7 @@ class RwLock {
   }
 
   /** Runs `body` under a write lock and returns its result. */
-  fn withWrite(body: fn(): any): any {
+  fn withWrite(body: fn (): any): any {
     self.writeLock();
     let result = _pcall(body);
     self.writeUnlock();
@@ -381,12 +381,12 @@ class RwLock {
 // Starts `body` on a new OS thread. The closure shares the program's globals
 // and heap; pass its inputs through `startWith` when they are not captured.
 /** Starts `body` on a new OS thread and returns its `Thread`. */
-fn start(body: fn(): any): Thread {
+fn start(body: fn (): any): Thread {
   return Thread(_threadStart(body, []));
 }
 
 /** Starts `body` with `args` on a new OS thread. */
-fn startWith(body: fn(): any, args: array): Thread {
+fn startWith(body: fn (): any, args: array): Thread {
   return Thread(_threadStart(body, args));
 }
 

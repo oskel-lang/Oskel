@@ -30,7 +30,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
-| 10 | Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`) | 0 | 0 | 3 | 0 | 2 | 3 |
+| 10 | Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`) | 0 | 0 | 1 | 0 | 6 | 1 |
 | 11 | Lexer (`src/frontend/lexer.cpp`) | 0 | 0 | 1 | 3 | 4 | 4 |
 | 12 | Builtins (`src/runtime/builtins.cpp`) | 0 | 0 | 0 | 1 | 0 | 1 |
 | 13 | Ops (`src/runtime/ops.cpp`) | 0 | 0 | 0 | 0 | 8 | 0 |
@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 2 | 0 | 13 | 2 |
-| 20 | Tooling and project | 0 | 0 | 8 | 2 | 21 | 10 |
-| | **Total** | **0** | **11** | **40** | **18** | **202** | **69** |
+| 20 | Tooling and project | 0 | 0 | 8 | 2 | 25 | 10 |
+| | **Total** | **0** | **11** | **37** | **18** | **210** | **66** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1293,12 +1293,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 1. **[P2]** `RuntimeError::stack` is a `vector<Frame>` copied on every raise; a
    deep stack trace copies O(n) per error.
 
-3. **[P2]** `Warning` has no code/id, so warnings cannot be suppressed
-   selectively.
-
-4. **[P2]** `CompileError` has no code, so callers must match strings to
-   classify errors.
-
 ---
 
 ## 11. Lexer (`src/frontend/lexer.cpp`)
@@ -1424,14 +1418,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     recompiled with zero divergences when the formatter was written, but it has
     drifted since and the one-time rewrite would touch most of the tree in a
     single commit.
-18. **[P2]** `oskel check --json` for editors. Emit
-    `{file, line, column, severity, code, message}` once `CompileError` and
-    `Warning` carry a stable code (§10 #3/#4). The VS Code extension already
-    parses stderr on save (`editors/vscode/src/diagnostics.js`); a JSON mode
-    removes the string matching and is the prerequisite for an LSP. Closure:
-    `--json` reports a parse error, a compile error and a warning, and the
-    extension consumes it in a test.
-
 19. **[P2]** Decide whether `oskelp` has a public registry. If it does, the
     lockfile must record a content hash per package before `oskelp` is called
     stable, or two builds of one lockfile can resolve to different bytes. If it
@@ -1452,6 +1438,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     atomic, tagged items with closure criteria. Until that split lands, keep an
     "atomic follow-ups" list at the top of each essay so a contributor can act
     without reading the whole history.
+
+23. **[P2]** The diagnostic `code` stops at the CLI. `oskel_frontend_check`
+    (`src/frontend/frontend_c.cpp`) still emits `{severity, line, col, message}`
+    and `oskel-lsp` builds its `Diagnostic` from that, so an editor on the
+    language server sees no code while one on `oskel -c --json` does. Thread the
+    file name and the code through `checkJson` and then through
+    `tools/lsp/src/oskel_lsp`'s `_diagnostic` and the C++ server, so the two
+    editors agree.
 
 22. **[P2]** `oskel-lsp` is the editor server. It shares the formatter's token
     stream and the front-end compiler, so `textDocument/formatting` and the

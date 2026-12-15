@@ -217,7 +217,7 @@ class Select extends Component implements contracts.Interactive {
 
   /** Returns the widget with its colours set. */
   fn withStyle(background: int, borderColor: int, hoverBackground: int,
-               activeBackground: int, color: int, activeColor: int) {
+  activeBackground: int, color: int, activeColor: int) {
     self.background = background;
     self.borderColor = borderColor;
     self.hoverBackground = hoverBackground;
@@ -262,7 +262,7 @@ class Select extends Component implements contracts.Interactive {
     if (!self.searchable || self.disabled || self.query == "") {
       return false;
     }
-    self.query = self.query[0:len(self.query) - 1];
+    self.query = self.query[0: len(self.query) - 1];
     self._filter();
     self.hoverIndex = self._rowCount() > 0 ? 0 : -1;
     return true;
@@ -325,7 +325,7 @@ class Select extends Component implements contracts.Interactive {
     var height = self.headerHeight();
     if (self.expanded) {
       height = height + self._searchSpace() +
-            self._rowCount() * self.rowHeight + self.gap;
+      self._rowCount() * self.rowHeight + self.gap;
     }
     return [width, height];
   }
@@ -351,7 +351,7 @@ class Select extends Component implements contracts.Interactive {
       return -1;
     }
     if (self.searchable &&
-        y < self.y + self.headerHeight() + self.searchHeight) {
+    y < self.y + self.headerHeight() + self.searchHeight) {
       return -3;
     }
     let row = (y - self._listTop()) / self.rowHeight;
@@ -386,42 +386,42 @@ class Select extends Component implements contracts.Interactive {
     if (!self.expanded && self.radius > 0) {
       let innerRadius = self.radius > 1 ? self.radius - 1 : 0;
       internal.pushRound(out, "rect", self.x, self.y, self.w, headerH,
-            self.borderColor, "", 0, self.radius);
+      self.borderColor, "", 0, self.radius);
       internal.pushRound(out, "rect", self.x + 1, self.y + 1, self.w - 2,
-            headerH - 2, fill, "", 0, innerRadius);
+      headerH - 2, fill, "", 0, innerRadius);
     } else {
       internal.push(out, "rect", self.x, self.y, self.w, headerH, fill, "", 0);
       internal.push(out, "rect", self.x, self.y, self.w, 1, self.borderColor,
-            "", 0);
+      "", 0);
       internal.push(out, "rect", self.x, self.y + headerH - 1, self.w, 1,
-            self.borderColor, "", 0);
+      self.borderColor, "", 0);
     }
     let textColor = self.disabled ? self.disabledColor : self.color;
     internal.push(out, "text", self.x + self.paddingX,
-          self.y + int((headerH + self.size) / 2),
-          self.w - self.paddingX * 2 - 20, self.size, textColor, self.label(),
-          self.size);
+    self.y + int((headerH + self.size) / 2),
+    self.w - self.paddingX * 2 - 20, self.size, textColor, self.label(),
+    self.size);
     internal.push(out, "text", self.x + self.w - self.paddingX - 8,
-          self.y + int((headerH + self.size) / 2), 8, self.size,
-          self.disabled ? self.disabledColor : self.arrowColor,
-          self.expanded ? "^" : "v", self.size);
+    self.y + int((headerH + self.size) / 2), 8, self.size,
+    self.disabled ? self.disabledColor : self.arrowColor,
+    self.expanded ? "^" : "v", self.size);
     if (self.expanded) {
       var listY = self.y + headerH;
       if (self.searchable) {
         internal.push(out, "rect", self.x, listY, self.w, self.searchHeight,
-              self.background, "", 0);
+        self.background, "", 0);
         internal.push(out, "rect", self.x, listY, self.w, 1,
-              self.borderColor, "", 0);
+        self.borderColor, "", 0);
         let query = self.query == "" ? "Search..." : self.query;
         let queryColor = self.query == "" ? self.disabledColor : self.color;
         internal.push(out, "text", self.x + self.paddingX,
-              listY + int((self.searchHeight + self.size) / 2),
-              self.w - self.paddingX * 2, self.size, queryColor, query,
-              self.size);
+        listY + int((self.searchHeight + self.size) / 2),
+        self.w - self.paddingX * 2, self.size, queryColor, query,
+        self.size);
         listY = listY + self.searchHeight;
       }
       internal.push(out, "rect", self.x, listY, self.w, 1,
-            self.borderColor, "", 0);
+      self.borderColor, "", 0);
       var row = 0;
       while (row < self._rowCount()) {
         let index = self._optionAt(row);
@@ -433,19 +433,19 @@ class Select extends Component implements contracts.Interactive {
           rowFill = self.hoverBackground;
         }
         internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
-              rowFill, "", 0);
+        rowFill, "", 0);
         let rowColor = self.isSelected(index) ? self.activeColor : self.color;
         internal.push(out, "text", self.x + self.paddingX,
-              rowY + int((self.rowHeight + self.size) / 2),
-              self.w - self.paddingX * 2, self.size,
-              self.disabled ? self.disabledColor : rowColor,
-              self._marker(index) + self.options[index], self.size);
+        rowY + int((self.rowHeight + self.size) / 2),
+        self.w - self.paddingX * 2, self.size,
+        self.disabled ? self.disabledColor : rowColor,
+        self._marker(index) + self.options[index], self.size);
         row = row + 1;
       }
     }
     if (self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, headerH,
-            self.focusColor, "", self.focusWidth);
+      self.focusColor, "", self.focusWidth);
     }
   }
 

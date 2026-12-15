@@ -139,9 +139,9 @@ fn _codePointAt(text: string, byteOffset: int): int {
 @MustUse
 fn _rawText(text: string, start: int, end: int, n: int, ascii: bool): string {
   if (ascii) {
-    return text[start:end];
+    return text[start: end];
   }
-  return text[_codePointAt(text, start):_codePointAt(text, end)];
+  return text[_codePointAt(text, start): _codePointAt(text, end)];
 }
 
 // A key without its quotes. A key with an escape is decoded by `std.json`, so

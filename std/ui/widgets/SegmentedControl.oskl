@@ -13,7 +13,7 @@ import std.ui.widgets.Tabs as Tabs;
 class SegmentedControl extends Tabs {
   /** Creates the widget. */
   fn init(labels: array, selected: int, onChange: function) {
-    super(labels, selected, onChange);
+    super (labels, selected, onChange);
     self.gap = 2;
     self.paddingX = 12;
     self.paddingY = 6;

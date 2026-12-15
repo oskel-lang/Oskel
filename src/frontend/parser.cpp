@@ -1114,7 +1114,8 @@ TypeRef Parser::parseTypeAnnotation(bool allowVoid) {
     TypeRef member = parseTypeAlternative(/*allowVoid=*/false);
     if (type.isGeneric() || member.isGeneric()) {
       const Token& where = previous();
-      throw CompileError{"a generic type cannot be a union member yet", where.line, where.col};
+      throw CompileError{"a generic type cannot be a union member yet", where.line, where.col,
+                         diag::kUnsupported};
     }
     if (member.name == type.name ||
         std::find(type.alternatives.begin(), type.alternatives.end(), member.name) !=
@@ -1182,7 +1183,7 @@ TypeRef Parser::parseTypeAlternative(bool allowVoid) {
     // Spelled out rather than through `error`, which appends ", found ...": the
     // hint belongs after the name it explains.
     throw CompileError{"unknown type name, found '" + type.name + "'" + unknownTypeHint(),
-                       typeName.line, typeName.col};
+                       typeName.line, typeName.col, diag::kUnknownType};
   }
   if (match(Tok::Question)) type.nullable = true;
   if (type.name == "void" && type.nullable) {
@@ -1211,7 +1212,7 @@ std::vector<std::string> Parser::parseTypeParamList(const std::string& what) {
     }
     if (typeParams_.count(name.lexeme) != 0) {
       throw CompileError{"duplicate type parameter '" + name.lexeme + "' in " + what, name.line,
-                         name.col};
+                         name.col, diag::kDuplicateDeclaration};
     }
     typeParams_.insert(name.lexeme);
     params.push_back(name.lexeme);
@@ -1324,7 +1325,7 @@ bool Parser::foldConstant(const Expr& expr, Value& out, std::string& reason) con
             const int64_t value = operand.asInt();
             if (value == INT64_MIN) {
               warn("integer overflow in a constant expression; the value wraps around", u->opLine,
-                   u->opCol, "int-overflow");
+                   u->opCol, diag::kIntOverflow);
             }
             out = Value(static_cast<int64_t>(0ULL - static_cast<uint64_t>(value)));
             return true;
@@ -1424,7 +1425,7 @@ bool Parser::foldConstant(const Expr& expr, Value& out, std::string& reason) con
         // the wrapped value, so the bytecode is unchanged and the program runs.
         auto foldOverflow = [&]() {
           warn("integer overflow in a constant expression; the value wraps around", b.opLine,
-               b.opCol, "int-overflow");
+               b.opCol, diag::kIntOverflow);
         };
         switch (b.op) {
           case Tok::Plus:
@@ -1654,7 +1655,7 @@ AttributeSet Parser::parseAttributes() {
             if (field.lexeme != "forRemoval") {
               throw CompileError{"unknown '@Deprecated' field '" + field.lexeme +
                                      "'; the only field is 'forRemoval'",
-                                 field.line, field.col};
+                                 field.line, field.col, diag::kUnknownName};
             }
             if (sawForRemoval) {
               throw CompileError{"'@Deprecated' field 'forRemoval' is given twice", field.line,
@@ -1717,7 +1718,8 @@ AttributeSet Parser::parseAttributes() {
       }
       attributes.annotations.push_back(std::move(use));
     } else {
-      throw CompileError{"unknown attribute '@" + spelling + "'", name.line, name.col};
+      throw CompileError{"unknown attribute '@" + spelling + "'", name.line, name.col,
+                         diag::kUnknownName};
     }
     if (!check(Tok::At)) break;
     advance();  // consume the next '@'
@@ -1763,7 +1765,7 @@ StmtPtr Parser::parseAnnotationDecl() {
     const Token& field = consume(Tok::Ident, "expected an annotation field name");
     if (!seen.insert(field.lexeme).second) {
       throw CompileError{"duplicate field '" + field.lexeme + "' in annotation '" + decl.name + "'",
-                         field.line, field.col};
+                         field.line, field.col, diag::kDuplicateDeclaration};
     }
     StructField entry;
     entry.name = field.lexeme;
@@ -1839,7 +1841,8 @@ void Parser::validateAnnotationUses(const std::vector<AnnotationUse>& uses) cons
 void Parser::validateAnnotationUse(const AnnotationUse& use) const {
   const AnnotationDeclStmt* resolved = resolveAnnotationUse(use);
   if (resolved == nullptr) {
-    throw CompileError{"unknown attribute '@" + use.name + "'", use.line, use.col};
+    throw CompileError{"unknown attribute '@" + use.name + "'", use.line, use.col,
+                       diag::kUnknownName};
   }
   const AnnotationDeclStmt& decl = *resolved;
   std::unordered_set<std::string> supplied;
@@ -2216,7 +2219,7 @@ StmtPtr Parser::parseExternDecl() {
   const std::string abi = abiToken.parts[0].text;
   if (abi != "C") {
     throw CompileError{"unknown ABI '" + abi + "'; only \"C\" is supported", abiToken.line,
-                       abiToken.col};
+                       abiToken.col, diag::kUnknownName};
   }
 
   // `extern "C" fn foo();`: the explicit ABI with a single declaration, sugar
@@ -2324,9 +2327,8 @@ StmtPtr Parser::parseStructDecl(std::vector<AnnotationUse> annotations) {
     DocComment fieldDoc = takeDoc();
     const Token& field = consume(Tok::Ident, "expected a field name");
     if (!seen.insert(field.lexeme).second) {
-      throw CompileError{
-          "duplicate field '" + field.lexeme + "' in struct '" + decl.name + "'", field.line,
-          field.col};
+      throw CompileError{"duplicate field '" + field.lexeme + "' in struct '" + decl.name + "'",
+                         field.line, field.col, diag::kDuplicateDeclaration};
     }
     StructField entry;
     entry.name = field.lexeme;
@@ -2411,9 +2413,8 @@ StmtPtr Parser::parseEnumDecl(std::vector<AnnotationUse> annotations) {
     DocComment memberDoc = takeDoc();
     const Token& member = consume(Tok::Ident, "expected an enum member name");
     if (!seen.insert(member.lexeme).second) {
-      throw CompileError{
-          "duplicate member '" + member.lexeme + "' in enum '" + decl.name + "'", member.line,
-          member.col};
+      throw CompileError{"duplicate member '" + member.lexeme + "' in enum '" + decl.name + "'",
+                         member.line, member.col, diag::kDuplicateDeclaration};
     }
     int64_t value = next;
     if (match(Tok::Eq)) {
@@ -2638,9 +2639,9 @@ StmtPtr Parser::parseInterfaceDecl() {
       error(peek(), "expected ';' or a default method body in an interface");
     }
     if (info.methods.count(methodName.lexeme) != 0) {
-      throw CompileError{"duplicate method '" + methodName.lexeme + "' in interface '" +
-                             name.lexeme + "'",
-                         methodName.line, methodName.col};
+      throw CompileError{
+          "duplicate method '" + methodName.lexeme + "' in interface '" + name.lexeme + "'",
+          methodName.line, methodName.col, diag::kDuplicateDeclaration};
     }
     InterfaceMethodInfo method;
     method.name = methodName.lexeme;
@@ -2826,7 +2827,7 @@ ClassInfo Parser::resolveClassInfo(const std::string& name,
   if (cached != effectiveClasses_.end()) return cached->second;
   auto found = classInfos_.find(name);
   if (found == classInfos_.end()) {
-    throw CompileError{"unknown parent class '" + name + "'", 1, 1};
+    throw CompileError{"unknown parent class '" + name + "'", 1, 1, diag::kUnknownName};
   }
   if (found->second->resolved) {
     effectiveClasses_[name] = *found->second;
@@ -3229,7 +3230,7 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
       if (!seenMethods.insert(methodName.lexeme).second) {
         throw CompileError{
             "duplicate method '" + methodName.lexeme + "' in class '" + name.lexeme + "'",
-            methodName.line, methodName.col};
+            methodName.line, methodName.col, diag::kDuplicateDeclaration};
       }
       ClassMethodInfo method;
       method.name = methodName.lexeme;
@@ -3271,9 +3272,8 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
     const Token& field = consume(Tok::Ident, "expected a field or a method in the class body");
     if (field.lexeme == "self") error(field, "'self' is reserved inside a class");
     if (!seenFields.insert(field.lexeme).second) {
-      throw CompileError{
-          "duplicate field '" + field.lexeme + "' in class '" + name.lexeme + "'", field.line,
-          field.col};
+      throw CompileError{"duplicate field '" + field.lexeme + "' in class '" + name.lexeme + "'",
+                         field.line, field.col, diag::kDuplicateDeclaration};
     }
     StructField entry;
     entry.name = field.lexeme;
@@ -4798,7 +4798,7 @@ ExprPtr Parser::parseStructLiteralBody(const std::string& typeName, std::vector<
       const Token& field = consume(Tok::Ident, "expected a field name in the struct literal");
       if (!seen.insert(field.lexeme).second) {
         throw CompileError{"duplicate field '" + field.lexeme + "' in the struct literal",
-                           field.line, field.col};
+                           field.line, field.col, diag::kDuplicateDeclaration};
       }
       // Field shorthand: `Point { x, y }` is sugar for `Point { x: x, y: y }`,
       // so the field's value is the variable of the same name in scope. The

@@ -114,7 +114,7 @@ class Window extends Component {
       _ = self.overlay.withViewport(x, y, self.width, self.height);
       let size = self.overlay.measure(self.width, measure);
       self.overlay.place(self.overlayX, self.overlayY, size[0], size[1],
-                         measure);
+      measure);
     }
     return self;
   }

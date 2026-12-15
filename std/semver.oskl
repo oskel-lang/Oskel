@@ -108,20 +108,20 @@ fn _tryPartial(text: any, requireFull: bool): map {
   }
   var s = text;
   if (len(s) > 0 && (s[0] == "v" || s[0] == "V")) {
-    s = s[1:len(s)];
+    s = s[1: len(s)];
   }
   var core = s;
   var preText = "";
   var buildText = "";
   let plus = core.indexOf("+");
   if (plus >= 0) {
-    buildText = core[plus + 1:len(core)];
-    core = core[0:plus];
+    buildText = core[plus + 1: len(core)];
+    core = core[0: plus];
   }
   let dash = core.indexOf("-");
   if (dash >= 0) {
-    preText = core[dash + 1:len(core)];
-    core = core[0:dash];
+    preText = core[dash + 1: len(core)];
+    core = core[0: dash];
   }
   if (dash >= 0 && len(preText) == 0) {
     return {ok: false, value: nil, error: "std.semver: empty prerelease"};
@@ -170,14 +170,14 @@ fn _tryPartial(text: any, requireFull: bool): map {
     return build;
   }
   return {ok: true, value: {
-    major: major,
-    minor: minor,
-    patch: patch,
-    specified: specified,
-    wildcard: wildcard,
-    prerelease: prerelease.value,
-    build: build.value,
-  }, error: nil};
+      major: major,
+      minor: minor,
+      patch: patch,
+      specified: specified,
+      wildcard: wildcard,
+      prerelease: prerelease.value,
+      build: build.value,
+    }, error: nil};
 }
 
 // Parses a full version without aborting: `{ok, value, error}`.
@@ -421,25 +421,25 @@ fn _parseComparator(text: string): array {
   var op = "=";
   if (s.startsWith(">=")) {
     op = ">=";
-    s = s[2:len(s)];
+    s = s[2: len(s)];
   } else if (s.startsWith("<=")) {
     op = "<=";
-    s = s[2:len(s)];
+    s = s[2: len(s)];
   } else if (s.startsWith(">")) {
     op = ">";
-    s = s[1:len(s)];
+    s = s[1: len(s)];
   } else if (s.startsWith("<")) {
     op = "<";
-    s = s[1:len(s)];
+    s = s[1: len(s)];
   } else if (s.startsWith("=")) {
     op = "=";
-    s = s[1:len(s)];
+    s = s[1: len(s)];
   } else if (s.startsWith("^")) {
     op = "^";
-    s = s[1:len(s)];
+    s = s[1: len(s)];
   } else if (s.startsWith("~")) {
     op = "~";
-    s = s[1:len(s)];
+    s = s[1: len(s)];
   }
   if (len(s) == 0) {
     panic("std.semver: a comparator needs a version");
@@ -447,14 +447,14 @@ fn _parseComparator(text: string): array {
   let partial = _parsePartial(s);
   if (op == "^") {
     return [
-      {op: ">=", version: _partialVersion(partial)},
-      {op: "<", version: _caretUpper(partial)},
+    {op: ">=", version: _partialVersion(partial)},
+    {op: "<", version: _caretUpper(partial)},
     ];
   }
   if (op == "~") {
     return [
-      {op: ">=", version: _partialVersion(partial)},
-      {op: "<", version: _tildeUpper(partial)},
+    {op: ">=", version: _partialVersion(partial)},
+    {op: "<", version: _tildeUpper(partial)},
     ];
   }
   if (op == "=") {
@@ -466,8 +466,8 @@ fn _parseComparator(text: string): array {
       return [];
     }
     return [
-      {op: ">=", version: _partialVersion(partial)},
-      {op: "<", version: upper},
+    {op: ">=", version: _partialVersion(partial)},
+    {op: "<", version: upper},
     ];
   }
   if (partial.specified == 0 || partial.wildcard) {
@@ -501,8 +501,8 @@ fn _parseGroup(text: string): array {
   }
   let hyphen = group.indexOf(" - ");
   if (hyphen >= 0) {
-    let lower = _parsePartial(group[0:hyphen].trim());
-    let upper = _parsePartial(group[hyphen + 3:len(group)].trim());
+    let lower = _parsePartial(group[0: hyphen].trim());
+    let upper = _parsePartial(group[hyphen + 3: len(group)].trim());
     let out = [{op: ">=", version: _partialVersion(lower)}];
     if (upper.specified == 3 && !upper.wildcard) {
       out[len(out)] = {op: "<=", version: _partialVersion(upper)};
@@ -564,7 +564,7 @@ fn _satisfiesGroup(version: map, comparators: array): bool {
     for comparator in comparators {
       let c = comparator.version;
       if (len(c.prerelease) > 0 && c.major == version.major
-          && c.minor == version.minor && c.patch == version.patch) {
+      && c.minor == version.minor && c.patch == version.patch) {
         allowed = true;
       }
     }

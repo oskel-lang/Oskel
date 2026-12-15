@@ -106,7 +106,7 @@ fn push(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, co
 // field still draws the same shape. A renderer clamps the radius to half the
 // shorter side.
 fn pushRound(out: array, kind: string, x: int, y: int, w: int, h: int,
-              color: int, content: string, size: int, radius: int): void {
+color: int, content: string, size: int, radius: int): void {
   out[len(out)] = {
     kind: kind,
     x: x,
@@ -127,14 +127,14 @@ fn pushRound(out: array, kind: string, x: int, y: int, w: int, h: int,
 // containers walk the same way.
 fn isColumnLike(kind: string): bool {
   return kind == "Column" || kind == "Row" || kind == "RadioGroup" ||
-         kind == "FormField" ||
-         kind == "DateRangePicker" ||
-         kind == "Carousel" ||
-         kind == "TagInput" ||
-         kind == "FlexLayout" ||
-         kind == "GridLayout" || kind == "StackLayout" ||
-         kind == "SplitLayout" || kind == "TabView" || kind == "Overlay" ||
-         kind == "EmptyState" || kind == "Toolbar" || kind == "StatusBar";
+  kind == "FormField" ||
+  kind == "DateRangePicker" ||
+  kind == "Carousel" ||
+  kind == "TagInput" ||
+  kind == "FlexLayout" ||
+  kind == "GridLayout" || kind == "StackLayout" ||
+  kind == "SplitLayout" || kind == "TabView" || kind == "Overlay" ||
+  kind == "EmptyState" || kind == "Toolbar" || kind == "StatusBar";
 }
 
 // Container kinds that hold one child. `Card` extends `Panel`; `Expander` and
@@ -142,9 +142,9 @@ fn isColumnLike(kind: string): bool {
 // answers.
 fn isSingleChild(kind: string): bool {
   return kind == "Padding" || kind == "Panel" || kind == "Scroll" ||
-         kind == "Card" || kind == "Expander" || kind == "CenterLayout" ||
-         kind == "Modal" || kind == "Dialog" || kind == "Animated" ||
-         kind == "Drawer" || kind == "Popover";
+  kind == "Card" || kind == "Expander" || kind == "CenterLayout" ||
+  kind == "Modal" || kind == "Dialog" || kind == "Animated" ||
+  kind == "Drawer" || kind == "Popover";
 }
 
 fn visibleChild(node: any): any {
@@ -298,19 +298,19 @@ fn collectFocusable(node: any, out: array): void {
     return;
   }
   if (kind == "Button" || kind == "Checkbox" || kind == "TextField" ||
-      kind == "Input" || kind == "OtpInput" || kind == "SearchField" || kind == "PasswordField" ||
-      kind == "NumberField" || kind == "TimePicker" ||
-      kind == "Slider" || kind == "DoubleSlider" ||
-      kind == "List" || kind == "TreeView" || kind == "Breadcrumb" ||
-      kind == "Switch" || kind == "Radio" || kind == "Tabs" ||
-      kind == "Rating" || kind == "Chip" || kind == "Pagination" ||
-      kind == "Stepper" || kind == "Select" || kind == "IconButton" ||
-      kind == "ToggleButton" || kind == "Link" ||
-      kind == "SegmentedControl" || kind == "Combobox" ||
-      kind == "Calendar" || kind == "DatePicker" ||
-      kind == "ColorPicker" || kind == "FilePicker" ||
-      kind == "CodeEditor" || kind == "CommandPalette" ||
-      kind == "Accordion") {
+  kind == "Input" || kind == "OtpInput" || kind == "SearchField" || kind == "PasswordField" ||
+  kind == "NumberField" || kind == "TimePicker" ||
+  kind == "Slider" || kind == "DoubleSlider" ||
+  kind == "List" || kind == "TreeView" || kind == "Breadcrumb" ||
+  kind == "Switch" || kind == "Radio" || kind == "Tabs" ||
+  kind == "Rating" || kind == "Chip" || kind == "Pagination" ||
+  kind == "Stepper" || kind == "Select" || kind == "IconButton" ||
+  kind == "ToggleButton" || kind == "Link" ||
+  kind == "SegmentedControl" || kind == "Combobox" ||
+  kind == "Calendar" || kind == "DatePicker" ||
+  kind == "ColorPicker" || kind == "FilePicker" ||
+  kind == "CodeEditor" || kind == "CommandPalette" ||
+  kind == "Accordion") {
     if (!node.disabled) {
       out[len(out)] = node;
     }
@@ -352,7 +352,7 @@ fn collectFocusable(node: any, out: array): void {
     }
     collectFocusable(node.child, out);
     if (node.overlay != nil &&
-        !(type(node.overlay) == "Modal" && !node.overlay.visible)) {
+    !(type(node.overlay) == "Modal" && !node.overlay.visible)) {
       collectFocusable(node.overlay, out);
     }
     return;
@@ -406,18 +406,18 @@ fn focusHit(root: any, x: int, y: int): bool {
     return false;
   }
   if (kind != "Button" && kind != "Checkbox" && kind != "TextField" &&
-      kind != "Input" && kind != "Slider" && kind != "DoubleSlider" &&
-      kind != "List" && kind != "Table" && kind != "TreeView" &&
-      kind != "Breadcrumb" && kind != "Menu" && kind != "MenuBar" &&
-      kind != "Switch" && kind != "Radio" && kind != "Tabs" &&
-      kind != "Expander" && kind != "Rating" && kind != "Chip" &&
-      kind != "Pagination" && kind != "Stepper" && kind != "Select" &&
-      kind != "IconButton" && kind != "ToggleButton" && kind != "Link" &&
-      kind != "SegmentedControl" && kind != "Combobox" &&
-      kind != "Calendar" && kind != "DatePicker" &&
-      kind != "ColorPicker" && kind != "FilePicker" &&
-      kind != "CodeEditor" && kind != "CommandPalette" &&
-      kind != "Accordion") {
+  kind != "Input" && kind != "Slider" && kind != "DoubleSlider" &&
+  kind != "List" && kind != "Table" && kind != "TreeView" &&
+  kind != "Breadcrumb" && kind != "Menu" && kind != "MenuBar" &&
+  kind != "Switch" && kind != "Radio" && kind != "Tabs" &&
+  kind != "Expander" && kind != "Rating" && kind != "Chip" &&
+  kind != "Pagination" && kind != "Stepper" && kind != "Select" &&
+  kind != "IconButton" && kind != "ToggleButton" && kind != "Link" &&
+  kind != "SegmentedControl" && kind != "Combobox" &&
+  kind != "Calendar" && kind != "DatePicker" &&
+  kind != "ColorPicker" && kind != "FilePicker" &&
+  kind != "CodeEditor" && kind != "CommandPalette" &&
+  kind != "Accordion") {
     return clearFocus(root);
   }
   let list = [];
@@ -468,7 +468,7 @@ fn scrollHit(node: any, x: int, y: int): any {
     return scrollHit(node.child, x, y);
   }
   if (kind == "Padding" || kind == "Panel" || kind == "CenterLayout" ||
-      kind == "Modal") {
+  kind == "Modal") {
     let child = visibleChild(node);
     if (child == nil) {
       return nil;
@@ -476,8 +476,8 @@ fn scrollHit(node: any, x: int, y: int): any {
     return scrollHit(child, x, y);
   }
   if (kind == "Column" || kind == "Row" || kind == "FlexLayout" ||
-      kind == "GridLayout" || kind == "StackLayout" ||
-      kind == "SplitLayout" || kind == "TabView" || kind == "Overlay") {
+  kind == "GridLayout" || kind == "StackLayout" ||
+  kind == "SplitLayout" || kind == "TabView" || kind == "Overlay") {
     for child in node.children {
       let hit = scrollHit(child, x, y);
       if (hit != nil) {
@@ -500,7 +500,7 @@ fn draggingControl(node: any): any {
     return draggingControl(node.child);
   }
   if (kind == "Slider" || kind == "DoubleSlider" || kind == "TextField" ||
-      kind == "Input") {
+  kind == "Input") {
     if (node.dragging) {
       return node;
     }

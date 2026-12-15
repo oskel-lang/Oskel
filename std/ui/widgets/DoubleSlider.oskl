@@ -34,14 +34,14 @@ class DoubleSlider extends Component implements contracts.Interactive {
     self.value = self._clamp(value);
     self.onChange = onChange;
     self.inner = Slider(0, self.resolution, self._toRaw(self.value),
-      (raw: int) => {
-        let previous = self.value;
-        self.value = self._snap(self._fromRaw(raw));
-        self.inner.value = self._toRaw(self.value);
-        if (self.value != previous && self.onChange != nil) {
-          self.onChange(self.value);
-        }
-      });
+    (raw: int) => {
+      let previous = self.value;
+      self.value = self._snap(self._fromRaw(raw));
+      self.inner.value = self._toRaw(self.value);
+      if (self.value != previous && self.onChange != nil) {
+        self.onChange(self.value);
+      }
+    });
     self.inner.step = self._stepToRaw(self.step);
   }
 
@@ -205,7 +205,7 @@ class DoubleSlider extends Component implements contracts.Interactive {
       return value;
     }
     return double(int(value * 1000000000.0 +
-      (value >= 0.0 ? 0.5 : -0.5))) / 1000000000.0;
+    (value >= 0.0 ? 0.5 : -0.5))) / 1000000000.0;
   }
 
   fn _toRaw(value: double): int {
@@ -227,7 +227,7 @@ class DoubleSlider extends Component implements contracts.Interactive {
       return self.min;
     }
     return self._round(self.min + (self.max - self.min) * double(raw) /
-           double(self.resolution));
+    double(self.resolution));
   }
 
   fn _stepToRaw(step: double): int {

@@ -184,7 +184,7 @@ fn verifyLock(rootDir: string, resolution: map, pins: map): map {
       };
     }
     if (pinned.source.startsWith("path+")) {
-      let sourcePath = pinned.source[5:len(pinned.source)];
+      let sourcePath = pinned.source[5: len(pinned.source)];
       let resolved = resolution.packages[name];
       if (!_samePath(path.join(rootDir, sourcePath), resolved.dir)) {
         return {

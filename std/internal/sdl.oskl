@@ -178,9 +178,9 @@ const SDL_EVENT_WHEEL_MOUSE_Y_OFFSET = 40;
 // Little-endian 32-bit accessors over the byte buffer the pointer builtins own.
 fn loadU32(buffer: ptr, offset: int): int {
   return loadByte(buffer, offset)
-       | (loadByte(buffer, offset + 1) << 8)
-       | (loadByte(buffer, offset + 2) << 16)
-       | (loadByte(buffer, offset + 3) << 24);
+  | (loadByte(buffer, offset + 1) << 8)
+  | (loadByte(buffer, offset + 2) << 16)
+  | (loadByte(buffer, offset + 3) << 24);
 }
 
 fn storeU32(buffer: ptr, offset: int, value: int): void {
@@ -362,7 +362,7 @@ fn stopTextInput(window: ptr): bool {
 // `SDL_Rect` is four `int`s; the cursor is an offset from the rectangle's left
 // edge in window coordinates, not a byte index into the text.
 fn setTextInputArea(window: ptr, x: int, y: int, w: int, h: int,
-                    cursor: int): bool {
+cursor: int): bool {
   let rect = buffer(SDL_RECT_BYTES);
   storeU32(rect, 0, x);
   storeU32(rect, 4, y);
@@ -472,7 +472,7 @@ fn updateTexture(texture: ptr, pixels: ptr, pitch: int): bool {
 // Upload one tightly packed rectangle. `pixels` starts at the rectangle's
 // top-left corner, so `pitch` is the rectangle's width in bytes.
 fn updateTextureRect(texture: ptr, x: int, y: int, w: int, h: int,
-                     pixels: ptr, pitch: int): bool {
+pixels: ptr, pitch: int): bool {
   let rect = buffer(SDL_RECT_BYTES);
   storeU32(rect, 0, x);
   storeU32(rect, 4, y);

@@ -94,8 +94,8 @@ fn toRadians(angdeg: double): double {
 }
 
 /** Converts an angle in radians to degrees. */
-fn toDegrees(angrad: double) : double{
-    return angrad * RADIANS_TO_DEGREES;
+fn toDegrees(angrad: double): double {
+  return angrad * RADIANS_TO_DEGREES;
 }
 
 // The sign of `x`: -1, 0 or 1.
@@ -204,4 +204,3 @@ fn lcm(a: int, b: int): int {
   let product = a / gcd(a, b) * b;
   return product < 0 ? -product : product;
 }
-

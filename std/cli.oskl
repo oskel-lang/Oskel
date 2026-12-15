@@ -214,7 +214,7 @@ fn _defaultOf(option: map): any {
   let kind = _kindOf(option);
   if (option.def != nil) {
     if (kind == "list") {
-      return option.def[0:len(option.def)];
+      return option.def[0: len(option.def)];
     }
     return option.def;
   }
@@ -262,16 +262,16 @@ fn parse(arguments: any, spec: any): map {
       continue;
     }
     if (!ended && (argument == "--help" || argument == "-h")
-        && long["help"] == nil && short["h"] == nil) {
+    && long["help"] == nil && short["h"] == nil) {
       help = true;
       i = i + 1;
       continue;
     }
     if (!ended && argument.startsWith("--") && len(argument) > 2) {
-      let body = argument[2:len(argument)];
+      let body = argument[2: len(argument)];
       let eq = body.indexOf("=");
-      let name = eq < 0 ? body : body[0:eq];
-      let inline = eq < 0 ? nil : body[eq + 1:len(body)];
+      let name = eq < 0 ? body : body[0: eq];
+      let inline = eq < 0 ? nil : body[eq + 1: len(body)];
       let option = long[name];
       if (option == nil) {
         errors[len(errors)] = "unknown option '--" + name + "'";
@@ -318,9 +318,9 @@ fn parse(arguments: any, spec: any): map {
         }
         var value = nil;
         if (j + 1 < len(argument)) {
-          value = argument[j + 1:len(argument)];
+          value = argument[j + 1: len(argument)];
           if (len(value) > 0 && value[0] == "=") {
-            value = value[1:len(value)];
+            value = value[1: len(value)];
           }
           j = len(argument);
         } else {
@@ -346,7 +346,7 @@ fn parse(arguments: any, spec: any): map {
     var p = 0;
     for positional in positionals {
       if (positional.variadic == true) {
-        let tail = rest[p:len(rest)];
+        let tail = rest[p: len(rest)];
         if (positional.required == true && len(tail) == 0) {
           errors[len(errors)] = "missing required argument '<" + positional.name + ">'";
         }
@@ -414,10 +414,10 @@ fn usage(spec: any): string {
   for positional in positionals {
     if (positional.variadic == true) {
       line = line + (positional.required == true
-        ? " <" + positional.name + ">..." : " [<" + positional.name + ">...]");
+      ? " <" + positional.name + ">..." : " [<" + positional.name + ">...]");
     } else {
       line = line + (positional.required == true
-        ? " <" + positional.name + ">" : " [<" + positional.name + ">]");
+      ? " <" + positional.name + ">" : " [<" + positional.name + ">]");
     }
   }
   var out = line;

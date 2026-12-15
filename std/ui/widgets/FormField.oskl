@@ -17,7 +17,7 @@ class FormField extends Column {
   fn init(label: string, child) {
     self.label = label;
     self.content = child;
-    super(6, [Text(label, 12).withColor(0xFF374151), child]);
+    super (6, [Text(label, 12).withColor(0xFF374151), child]);
   }
 
   /** Returns the widget with `gap` pixels between children. */

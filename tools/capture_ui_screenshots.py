@@ -59,6 +59,8 @@ EXAMPLES = [
      ROOT / "examples/ui/screenshots/todo.png"),
     ("window", ROOT / "examples/ui/window.oskl", "Oskel UI",
      ROOT / "examples/ui/screenshots/window.png"),
+    ("reactive", ROOT / "examples/ui/reactive.oskl", "Reactive counter",
+     ROOT / "examples/ui/screenshots/reactive.png"),
     ("fonts", ROOT / "examples/ui/fonts.oskl", "Oskel fonts",
      ROOT / "examples/ui/screenshots/fonts.png"),
     ("gallery", ROOT / "examples/ui/gallery.oskl", "Oskel Gallery",

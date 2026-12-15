@@ -58,7 +58,7 @@ fn _checkBytes(bytes: array): void {
 fn _checkRange(bytes: array, offset: int, size: int): void {
   if (offset < 0 || size < 0 || offset + size > len(bytes)) {
     panic("std.bytes: byte range " + str(offset) + ".." + str(offset + size)
-      + " is outside a " + str(len(bytes)) + "-byte array");
+    + " is outside a " + str(len(bytes)) + "-byte array");
   }
 }
 
@@ -81,10 +81,10 @@ fn _utf8Bytes(code: int): array {
     return [0xE0 | (code >> 12), 0x80 | ((code >> 6) & 0x3F), 0x80 | (code & 0x3F)];
   }
   return [
-    0xF0 | (code >> 18),
-    0x80 | ((code >> 12) & 0x3F),
-    0x80 | ((code >> 6) & 0x3F),
-    0x80 | (code & 0x3F)
+  0xF0 | (code >> 18),
+  0x80 | ((code >> 12) & 0x3F),
+  0x80 | ((code >> 6) & 0x3F),
+  0x80 | (code & 0x3F)
   ];
 }
 
@@ -161,13 +161,13 @@ fn toString(bytes: array): string {
       i = i + 2;
     } else if (first >= 0xE0 && first <= 0xEF) {
       if (i + 2 >= len(bytes)
-          || !_isContinuation(bytes[i + 1])
-          || !_isContinuation(bytes[i + 2])) {
+      || !_isContinuation(bytes[i + 1])
+      || !_isContinuation(bytes[i + 2])) {
         panic("std.bytes.toString: truncated UTF-8 at byte " + str(i));
       }
       code = ((first & 0x0F) << 12)
-        | ((bytes[i + 1] & 0x3F) << 6)
-        | (bytes[i + 2] & 0x3F);
+      | ((bytes[i + 1] & 0x3F) << 6)
+      | (bytes[i + 2] & 0x3F);
       if (code < 0x800) {
         panic("std.bytes.toString: overlong UTF-8 at byte " + str(i));
       }
@@ -177,15 +177,15 @@ fn toString(bytes: array): string {
       i = i + 3;
     } else if (first >= 0xF0 && first <= 0xF4) {
       if (i + 3 >= len(bytes)
-          || !_isContinuation(bytes[i + 1])
-          || !_isContinuation(bytes[i + 2])
-          || !_isContinuation(bytes[i + 3])) {
+      || !_isContinuation(bytes[i + 1])
+      || !_isContinuation(bytes[i + 2])
+      || !_isContinuation(bytes[i + 3])) {
         panic("std.bytes.toString: truncated UTF-8 at byte " + str(i));
       }
       code = ((first & 0x07) << 18)
-        | ((bytes[i + 1] & 0x3F) << 12)
-        | ((bytes[i + 2] & 0x3F) << 6)
-        | (bytes[i + 3] & 0x3F);
+      | ((bytes[i + 1] & 0x3F) << 12)
+      | ((bytes[i + 2] & 0x3F) << 6)
+      | (bytes[i + 3] & 0x3F);
       if (code < 0x10000 || code > 0x10FFFF) {
         panic("std.bytes.toString: invalid UTF-8 code point at byte " + str(i));
       }
@@ -294,9 +294,9 @@ fn _base64Encode(bytes: array, alphabet: string, padded: bool): string {
     let b = bytes[i + 1];
     let c = bytes[i + 2];
     out = out + alphabet[a >> 2]
-      + alphabet[((a & 0x03) << 4) | (b >> 4)]
-      + alphabet[((b & 0x0F) << 2) | (c >> 6)]
-      + alphabet[c & 0x3F];
+    + alphabet[((a & 0x03) << 4) | (b >> 4)]
+    + alphabet[((b & 0x0F) << 2) | (c >> 6)]
+    + alphabet[c & 0x3F];
     i = i + 3;
   }
   let remaining = len(bytes) - i;
@@ -310,8 +310,8 @@ fn _base64Encode(bytes: array, alphabet: string, padded: bool): string {
     let a = bytes[i];
     let b = bytes[i + 1];
     out = out + alphabet[a >> 2]
-      + alphabet[((a & 0x03) << 4) | (b >> 4)]
-      + alphabet[(b & 0x0F) << 2];
+    + alphabet[((a & 0x03) << 4) | (b >> 4)]
+    + alphabet[(b & 0x0F) << 2];
     if (padded) {
       out = out + "=";
     }
@@ -465,9 +465,9 @@ fn readU32LE(bytes: array, offset: int): int {
   _checkBytes(bytes);
   _checkRange(bytes, offset, 4);
   return bytes[offset]
-    + bytes[offset + 1] * 0x100
-    + bytes[offset + 2] * 0x10000
-    + bytes[offset + 3] * 0x1000000;
+  + bytes[offset + 1] * 0x100
+  + bytes[offset + 2] * 0x10000
+  + bytes[offset + 3] * 0x1000000;
 }
 
 // Reads a big-endian unsigned 32-bit integer.
@@ -477,9 +477,9 @@ fn readU32BE(bytes: array, offset: int): int {
   _checkBytes(bytes);
   _checkRange(bytes, offset, 4);
   return bytes[offset] * 0x1000000
-    + bytes[offset + 1] * 0x10000
-    + bytes[offset + 2] * 0x100
-    + bytes[offset + 3];
+  + bytes[offset + 1] * 0x10000
+  + bytes[offset + 2] * 0x100
+  + bytes[offset + 3];
 }
 
 // Reads a little-endian signed 32-bit integer.
@@ -566,10 +566,10 @@ fn writeU32LE(value: int): array {
     panic("std.bytes.writeU32LE: value must be in 0..4294967295");
   }
   return [
-    value & 0xFF,
-    (value >> 8) & 0xFF,
-    (value >> 16) & 0xFF,
-    (value >> 24) & 0xFF
+  value & 0xFF,
+  (value >> 8) & 0xFF,
+  (value >> 16) & 0xFF,
+  (value >> 24) & 0xFF
   ];
 }
 
@@ -581,10 +581,10 @@ fn writeU32BE(value: int): array {
     panic("std.bytes.writeU32BE: value must be in 0..4294967295");
   }
   return [
-    (value >> 24) & 0xFF,
-    (value >> 16) & 0xFF,
-    (value >> 8) & 0xFF,
-    value & 0xFF
+  (value >> 24) & 0xFF,
+  (value >> 16) & 0xFF,
+  (value >> 8) & 0xFF,
+  value & 0xFF
   ];
 }
 

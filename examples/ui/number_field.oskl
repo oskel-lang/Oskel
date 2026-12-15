@@ -15,18 +15,18 @@ let tickets = ui.NumberField(3, 1, 10, 1, ((value: int) => nil));
 let seats = ui.NumberField(2, 0, 6, 2, ((value: int) => nil));
 
 let root = ui.Window("Oskel number field", WIDTH, HEIGHT,
-  ui.Padding(24, ui.Column(16, [
-    ui.Text("Book tickets", theme.fontHeading),
-    ui.Text("Use minus and plus, or type a number.", theme.fontBody)
-      .withColor(theme.muted),
-    ui.Panel(theme.surfaceAlt, 20, ui.Column(14, [
-      ui.Text("Tickets", theme.fontBody).withColor(theme.muted),
-      tickets,
-      ui.Text("Accessible seats", theme.fontBody).withColor(theme.muted),
-      seats,
-    ])).withSize(320, 190),
-    ui.Button("Continue", () => nil),
-  ])));
+ui.Padding(24, ui.Column(16, [
+ui.Text("Book tickets", theme.fontHeading),
+ui.Text("Use minus and plus, or type a number.", theme.fontBody)
+.withColor(theme.muted),
+ui.Panel(theme.surfaceAlt, 20, ui.Column(14, [
+ui.Text("Tickets", theme.fontBody).withColor(theme.muted),
+tickets,
+ui.Text("Accessible seats", theme.fontBody).withColor(theme.muted),
+seats,
+])).withSize(320, 190),
+ui.Button("Continue", () => nil),
+])));
 root.background = theme.background;
 ui.applyTheme(root, theme);
 ui.layout(root, WIDTH, HEIGHT);

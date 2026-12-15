@@ -133,7 +133,7 @@ class Sparkline extends Component {
   fn collect(out: array) {
     if (self.background != 0) {
       internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
-            self.background, "", 0, self.radius);
+      self.background, "", 0, self.radius);
     }
     let count = len(self.values);
     if (count == 0) {
@@ -168,7 +168,7 @@ class Sparkline extends Component {
         }
         let barX = left + index * (barW + self.gap);
         internal.pushRound(out, "rect", barX, y, barW, barHeight, self.color,
-              "", 0, 0);
+        "", 0, 0);
         index = index + 1;
       }
       return;
@@ -179,7 +179,7 @@ class Sparkline extends Component {
     var step = 0;
     while (step < steps) {
       let position = count == 1 ? 0.0
-        : double(step) * double(count - 1) / double(steps - 1);
+      : double(step) * double(count - 1) / double(steps - 1);
       let lower = int(position);
       var upper = lower + 1;
       if (upper >= count) {
@@ -187,7 +187,7 @@ class Sparkline extends Component {
       }
       let fraction = position - double(lower);
       let value = double(self.values[lower]) +
-        (double(self.values[upper]) - double(self.values[lower])) * fraction;
+      (double(self.values[upper]) - double(self.values[lower])) * fraction;
       let y = self._yOf(value, low, high, top, innerH);
       var segmentTop = y;
       var segmentHeight = self.lineWidth;
@@ -201,7 +201,7 @@ class Sparkline extends Component {
         }
       }
       internal.pushRound(out, "rect", left + step, segmentTop, 1, segmentHeight,
-            self.color, "", 0, 0);
+      self.color, "", 0, 0);
       previousY = y;
       step = step + 1;
     }
@@ -210,7 +210,7 @@ class Sparkline extends Component {
       let y = self._yOf(lastValue, low, high, top, innerH);
       let dot = self.lineWidth + 3;
       internal.pushRound(out, "rect", left + innerW - dot, y - dot / 2, dot, dot,
-            self.lastColor, "", 0, dot / 2);
+      self.lastColor, "", 0, dot / 2);
     }
   }
 }

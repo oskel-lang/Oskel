@@ -85,12 +85,12 @@ class Rating extends Component implements contracts.Interactive {
       }
       let x = self.x + i * (self.size + self.gap);
       internal.push(out, "text", x, self.y + self.size, self.size, self.size,
-            textColor, glyph, self.size);
+      textColor, glyph, self.size);
       i = i + 1;
     }
     if (self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor,
-            "", self.focusWidth);
+      "", self.focusWidth);
     }
   }
 

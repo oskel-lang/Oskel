@@ -45,7 +45,7 @@ class Tabs extends Component implements contracts.Interactive {
 
   /** Returns the widget with its colours set. */
   fn withStyle(background: int, activeBackground: int, hoverBackground: int,
-               color: int, activeColor: int) {
+  color: int, activeColor: int) {
     self.background = background;
     self.activeBackground = activeBackground;
     self.hoverBackground = hoverBackground;
@@ -163,25 +163,25 @@ class Tabs extends Component implements contracts.Interactive {
         fill = self.hoverBackground;
       }
       internal.pushRound(out, "rect", x, self.y, width, self.h - self.underlineHeight,
-            fill, "", 0, self.radius);
+      fill, "", 0, self.radius);
       var textColor = i == self.selected ? self.activeColor : self.color;
       if (self.disabled || itemDisabled) {
         textColor = self.disabledColor;
       }
       internal.push(out, "text", x + self.paddingX,
-            self.y + int((self.h - self.underlineHeight + self.size) / 2),
-            width - self.paddingX * 2, self.size, textColor, self.labels[i],
-            self.size);
+      self.y + int((self.h - self.underlineHeight + self.size) / 2),
+      width - self.paddingX * 2, self.size, textColor, self.labels[i],
+      self.size);
       if (i == self.selected && !self.disabled && !itemDisabled) {
         internal.push(out, "rect", x, self.y + self.h - self.underlineHeight,
-              width, self.underlineHeight, self.underlineColor, "", 0);
+        width, self.underlineHeight, self.underlineColor, "", 0);
       }
       x = x + width + self.gap;
       i = i + 1;
     }
     if (self.focus && !self.disabled && self.selected >= 0 &&
-        self.selected < len(self.widths) &&
-        !self.isItemDisabled(self.selected)) {
+    self.selected < len(self.widths) &&
+    !self.isItemDisabled(self.selected)) {
       var fx = self.x;
       var j = 0;
       while (j < self.selected) {
@@ -189,7 +189,7 @@ class Tabs extends Component implements contracts.Interactive {
         j = j + 1;
       }
       internal.push(out, "focus", fx, self.y, self.widths[self.selected], self.h,
-            self.focusColor, "", self.focusWidth);
+      self.focusColor, "", self.focusWidth);
     }
   }
 
@@ -247,7 +247,7 @@ class Tabs extends Component implements contracts.Interactive {
     let index = self.pressedIndex;
     self.pressedIndex = -1;
     if (self.disabled || index < 0 || index >= len(self.labels) ||
-        index == self.selected || self.isItemDisabled(index)) {
+    index == self.selected || self.isItemDisabled(index)) {
       return false;
     }
     self.selected = index;
@@ -258,7 +258,7 @@ class Tabs extends Component implements contracts.Interactive {
   /** Selects item `index`; true when it changed. */
   fn select(index: int): bool {
     if (self.disabled || index < 0 || index >= len(self.labels) ||
-        index == self.selected || self.isItemDisabled(index)) {
+    index == self.selected || self.isItemDisabled(index)) {
       return false;
     }
     self.selected = index;
@@ -280,7 +280,7 @@ class Tabs extends Component implements contracts.Interactive {
     }
     let direction = delta < 0 ? -1 : 1;
     while (next >= 0 && next < len(self.labels) &&
-           self.isItemDisabled(next)) {
+    self.isItemDisabled(next)) {
       next = next + direction;
     }
     if (next < 0 || next >= len(self.labels)) {

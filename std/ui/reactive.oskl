@@ -1,0 +1,335 @@
+/**
+ * Reactive state for `std.ui`: signals, computed values and effects.
+ *
+ * A `Signal` is mutable state. A `Computed` is a lazily memoized value derived
+ * from signals and other computeds. An `Effect` is a side effect that re-runs
+ * when anything it read changes. Dependency tracking is automatic: reading a
+ * signal or a computed inside a computed or an effect subscribes the reader,
+ * so no dependency list is written by hand.
+ *
+ * `set` only marks the dependents dirty and queues the effects; `flush` runs
+ * the queue. The window loop calls `flush` once per frame, which coalesces a
+ * burst of writes into one recomputation and one repaint. A headless caller
+ * calls `flush` before `layout`.
+ *
+ * The module is pure Oskel over the portable primitive surface, so the same
+ * graph behaves identically on the VM, under `oskel build` and on WebAssembly.
+ * `std.ui` re-exports `signal`, `computed`, `effect`, `untrack` and `flush`,
+ * and adds the widget binding `bind`; the window loop calls `flush`.
+ *
+ *   let count = ui.signal(0);
+ *   let doubled = ui.computed(() => count.get() * 2);
+ *   let label = ui.Text("0", 24);
+ *   ui.bind(doubled, (value: any) => { label.content = str(value); });
+ *   count.set(1);           // queues the effect
+ *   _ = ui.flush();         // runs it; true, a bound widget changed
+ *   ui.layout(root, 320, 200);
+ */
+
+var _current: any = nil;
+var _pending: array = [];
+var _running: bool = false;
+var _nextId: int = 0;
+
+fn _newId(): int {
+  _nextId = _nextId + 1;
+  return _nextId;
+}
+
+// Identity is the numeric id: `==` is structural for a class instance (a map
+// at run time), so `indexOf`/`contains` would confuse two observers with the
+// same fields.
+fn _indexOfId(items: array, id: int): int {
+  var i = 0;
+  while (i < len(items)) {
+    if (items[i]._id == id) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+/**
+ * A side effect over the reactive graph. It runs once when created, then once
+ * per `flush` for which something it read changed. `dispose` unsubscribes it.
+ */
+class Effect {
+  _id: int;
+  _fn: function;
+  _sources: array = [];
+  _queued: bool = false;
+  _disposed: bool = false;
+
+  /** Creates the effect and runs it once. */
+  fn init(body: function) {
+    self._id = _newId();
+    self._fn = body;
+    self.run();
+  }
+
+  /** Runs the effect, re-collecting its dependencies. */
+  fn run(): void {
+    self._queued = false;
+    if (self._disposed) {
+      return;
+    }
+    for source in self._sources {
+      source._removeObserver(self);
+    }
+    self._sources.clear();
+    let previous = _current;
+    _current = self;
+    defer {
+      _current = previous;
+    }
+    self._fn();
+  }
+
+  fn _addSource(source: any): void {
+    if (_indexOfId(self._sources, source._id) < 0) {
+      self._sources.push(source);
+      source._addObserver(self);
+    }
+  }
+
+  /** Queues the effect for the next `flush`. */
+  fn invalidate(): void {
+    if (!self._disposed && !self._queued) {
+      self._queued = true;
+      _pending.push(self);
+    }
+  }
+
+  /** Unsubscribes the effect; a later change does not run it. */
+  fn dispose(): void {
+    if (self._disposed) {
+      return;
+    }
+    for source in self._sources {
+      source._removeObserver(self);
+    }
+    self._sources.clear();
+    self._disposed = true;
+  }
+}
+
+/**
+ * A lazily memoized value derived from the signals and computeds its compute
+ * function reads. `get` recomputes only when a dependency changed since the
+ * last read; `peek` does the same without subscribing the caller.
+ */
+class Computed {
+  _id: int;
+  _compute: function;
+  _value: any;
+  _dirty: bool = true;
+  _sources: array = [];
+  _observers: array = [];
+
+  /** Creates the computed; the first `get` runs `compute`. */
+  fn init(compute: function) {
+    self._id = _newId();
+    self._compute = compute;
+    self._value = nil;
+  }
+
+  /** Returns the value, recomputing when a dependency changed. */
+  fn get(): any {
+    if (_current != nil) {
+      _current._addSource(self);
+    }
+    if (self._dirty) {
+      self._recompute();
+    }
+    return self._value;
+  }
+
+  /** Returns the value without subscribing the current observer. */
+  fn peek(): any {
+    if (self._dirty) {
+      self._recompute();
+    }
+    return self._value;
+  }
+
+  /** Returns a computed derived from this one. */
+  fn map(body: function): Computed {
+    return Computed(() => body(self.get()));
+  }
+
+  /** Runs `fn` with this value whenever the value changes. */
+  fn watch(body: function): Effect {
+    return Effect(() => {
+      _ = body(self.get());
+    });
+  }
+
+  fn _recompute(): void {
+    for source in self._sources {
+      source._removeObserver(self);
+    }
+    self._sources.clear();
+    let previous = _current;
+    _current = self;
+    defer {
+      _current = previous;
+    }
+    self._value = self._compute();
+    self._dirty = false;
+  }
+
+  fn _addSource(source: any): void {
+    if (_indexOfId(self._sources, source._id) < 0) {
+      self._sources.push(source);
+      source._addObserver(self);
+    }
+  }
+
+  fn _addObserver(observer: any): void {
+    if (_indexOfId(self._observers, observer._id) < 0) {
+      self._observers.push(observer);
+    }
+  }
+
+  fn _removeObserver(observer: any): void {
+    let at = _indexOfId(self._observers, observer._id);
+    if (at >= 0) {
+      self._observers.removeAt(at);
+    }
+  }
+
+  /** Marks the value dirty and notifies its observers. */
+  fn invalidate(): void {
+    if (!self._dirty) {
+      self._dirty = true;
+      var i = 0;
+      while (i < len(self._observers)) {
+        self._observers[i].invalidate();
+        i = i + 1;
+      }
+    }
+  }
+}
+
+/**
+ * Mutable reactive state. `set` marks every dependent dirty and queues the
+ * effects; `flush` runs them. `peek` reads without subscribing.
+ */
+class Signal {
+  _id: int;
+  _value: any;
+  _observers: array = [];
+
+  /** Creates the signal with `value`. */
+  fn init(value: any) {
+    self._id = _newId();
+    self._value = value;
+  }
+
+  /** Returns the value, subscribing the current computed or effect. */
+  fn get(): any {
+    if (_current != nil) {
+      _current._addSource(self);
+    }
+    return self._value;
+  }
+
+  /** Returns the value without subscribing the current observer. */
+  fn peek(): any {
+    return self._value;
+  }
+
+  /** Stores `value` and queues the dependents. */
+  fn set(value: any): void {
+    self._value = value;
+    var i = 0;
+    while (i < len(self._observers)) {
+      self._observers[i].invalidate();
+      i = i + 1;
+    }
+  }
+
+  /** Stores `fn(value)`. */
+  fn update(body: function): void {
+    self.set(body(self._value));
+  }
+
+  /** Returns a computed derived from this signal. */
+  fn map(body: function): Computed {
+    return Computed(() => body(self.get()));
+  }
+
+  /** Runs `fn` with the value whenever it changes. */
+  fn watch(body: function): Effect {
+    return Effect(() => {
+      _ = body(self.get());
+    });
+  }
+
+  fn _addObserver(observer: any): void {
+    if (_indexOfId(self._observers, observer._id) < 0) {
+      self._observers.push(observer);
+    }
+  }
+
+  fn _removeObserver(observer: any): void {
+    let at = _indexOfId(self._observers, observer._id);
+    if (at >= 0) {
+      self._observers.removeAt(at);
+    }
+  }
+}
+
+/** Creates a signal holding `value`. */
+fn signal(value: any): Signal {
+  return Signal(value);
+}
+
+/** Creates a computed value from `compute`. */
+fn computed(compute: function): Computed {
+  return Computed(compute);
+}
+
+/** Creates an effect from `fn`; it runs once immediately. */
+fn effect(body: function): Effect {
+  return Effect(body);
+}
+
+/**
+ * Runs the queued effects and answers whether any of them ran. The window loop
+ * calls it once per frame; a headless caller calls it before `layout`.
+ */
+fn flush(): bool {
+  if (_running) {
+    return false;
+  }
+  _running = true;
+  defer {
+    _running = false;
+  }
+  var ran = false;
+  var index = 0;
+  var guard = 0;
+  while (index < len(_pending) && guard < 10000) {
+    let effect = _pending[index];
+    index = index + 1;
+    if (!effect._disposed) {
+      effect.run();
+      ran = true;
+    }
+    guard = guard + 1;
+  }
+  _pending.clear();
+  return ran;
+}
+
+/** Runs `fn` without subscribing the current computed or effect. */
+fn untrack(body: function): any {
+  let previous = _current;
+  _current = nil;
+  defer {
+    _current = previous;
+  }
+  return body();
+}

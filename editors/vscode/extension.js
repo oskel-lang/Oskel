@@ -19,7 +19,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { execFile } = require('child_process');
-const { parseDiagnostics, messageForFailure } = require('./src/diagnostics.js');
+const { parseDiagnostics, parseCheckJson, messageForFailure } = require('./src/diagnostics.js');
 const uiPreview = require('./src/ui-preview.js');
 const uiDesign = require('./src/ui-design.js');
 const { SaveGuard } = require('./src/save-guard.js');
@@ -101,6 +101,9 @@ function toVscodeDiagnostics(found) {
         : vscode.DiagnosticSeverity.Warning;
     const diagnostic = new vscode.Diagnostic(range, item.message, severity);
     diagnostic.source = 'oskel';
+    // The stable identifier, so a quick fix or a suppression can select the
+    // diagnostic instead of matching its prose.
+    if (item.code) diagnostic.code = item.code;
     return diagnostic;
   });
 }
@@ -111,7 +114,7 @@ function runCheck(binary, file, onStart) {
   return new Promise((resolve) => {
     const child = execFile(
       binary,
-      ['-c', file],
+      ['-c', '--json', file],
       { cwd: path.dirname(file), timeout: CHECK_TIMEOUT_MS, windowsHide: true },
       (error, stdout, stderr) => resolve({ error, stdout, stderr })
     );
@@ -173,7 +176,10 @@ async function check(document) {
   warnedMissingBinary = false;
 
   const text = `${stdout || ''}${stderr || ''}`;
-  const found = parseDiagnostics(text, document.getText());
+  // The JSON document is the contract; the stderr parser is the fallback for an
+  // engine that predates `--json` or a run that never produced one.
+  const found =
+    parseCheckJson(stdout || '', document.getText()) || parseDiagnostics(text, document.getText());
 
   if (found.length === 0 && error) {
     // The binary refused the invocation rather than reporting a source problem

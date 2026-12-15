@@ -145,7 +145,7 @@ class Database {
       panic("sqlite: exec on a closed database");
     }
     let code = sqlite3.sqlite3_exec(self.handle, cstring(sql),
-      intToPtr(0), intToPtr(0), intToPtr(0));
+    intToPtr(0), intToPtr(0), intToPtr(0));
     if (code != sqlite3.SQLITE_OK) {
       panic("sqlite: exec: " + self.error());
     }

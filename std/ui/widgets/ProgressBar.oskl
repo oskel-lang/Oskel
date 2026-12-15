@@ -129,7 +129,7 @@ class ProgressBar extends Component {
   fn collect(out: array) {
     let percent = self.percent();
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.height,
-          self.track, "", 0, self.radius);
+    self.track, "", 0, self.radius);
     if (self.indeterminate) {
       var segment = int(self.w * 25 / 100);
       if (segment < 1) {
@@ -146,18 +146,18 @@ class ProgressBar extends Component {
       }
       if (right > left) {
         internal.pushRound(out, "rect", self.x + left, self.y, right - left,
-              self.height, self.fill, "", 0, self.radius);
+        self.height, self.fill, "", 0, self.radius);
       }
     } else {
       let filled = int(self.w * percent / 100);
       if (filled > 0) {
         internal.pushRound(out, "rect", self.x, self.y, filled, self.height,
-              self.fill, "", 0, self.radius);
+        self.fill, "", 0, self.radius);
       }
     }
     if (self.showLabel && !self.indeterminate) {
       internal.push(out, "text", self.x, self.y + self.height + self.labelSize + 2,
-            self.w, self.labelSize, self.color, str(percent) + "%", self.labelSize);
+      self.w, self.labelSize, self.color, str(percent) + "%", self.labelSize);
     }
   }
 

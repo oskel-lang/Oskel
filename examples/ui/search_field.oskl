@@ -12,19 +12,19 @@ const HEIGHT = 600;
 
 let theme = ui.darkTheme();
 let search = ui.SearchField("json", "Search packages",
-  ((text: string) => nil)).withSearch(((text: string) => nil));
+((text: string) => nil)).withSearch(((text: string) => nil));
 
 let root = ui.Window("Oskel search", WIDTH, HEIGHT,
-  ui.Padding(24, ui.Column(16, [
-    ui.Text("Packages", theme.fontHeading),
-    search,
-    ui.Panel(theme.surfaceAlt, 16, ui.Column(10, [
-      ui.Text("std.json  -  JSON parsing and rendering", theme.fontBody),
-      ui.Text("std.json.Parser  -  streaming parser", theme.fontBody),
-      ui.Text("std.http  -  HTTP/1.1 messages", theme.fontBody),
-      ui.Text("No more matches", theme.fontBody).withColor(theme.muted),
-    ])).withSize(520, 190),
-  ])));
+ui.Padding(24, ui.Column(16, [
+ui.Text("Packages", theme.fontHeading),
+search,
+ui.Panel(theme.surfaceAlt, 16, ui.Column(10, [
+ui.Text("std.json  -  JSON parsing and rendering", theme.fontBody),
+ui.Text("std.json.Parser  -  streaming parser", theme.fontBody),
+ui.Text("std.http  -  HTTP/1.1 messages", theme.fontBody),
+ui.Text("No more matches", theme.fontBody).withColor(theme.muted),
+])).withSize(520, 190),
+])));
 root.background = theme.background;
 ui.applyTheme(root, theme);
 ui.layout(root, WIDTH, HEIGHT);

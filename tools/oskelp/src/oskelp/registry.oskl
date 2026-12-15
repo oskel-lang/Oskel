@@ -138,7 +138,7 @@ fn select(name: string, requirement: string, pin: string, forced: string): map {
     return {ok: false, error: message};
   }
   if (pin != "" && semver.isValid(pin) && semver.satisfies(pin, requirement)
-      && dirs.isDir(path.join(directory, pin))) {
+  && dirs.isDir(path.join(directory, pin))) {
     return {ok: true, error: "", value: pin};
   }
   return {ok: true, error: "", value: best};
@@ -167,7 +167,7 @@ fn publish(package: map, registry: string): map {
       return {ok: false, error: "annotation processor '${processor}' does not exist", exit: 1};
     }
     if (relative == "" || path.isAbsolute(relative) || relative == ".." ||
-        relative.startsWith("../") || relative.startsWith("..\\")) {
+    relative.startsWith("../") || relative.startsWith("..\\")) {
       return {
         ok: false,
         error: "cannot publish '${package.name}' with annotation processor '${processor}'; it must live inside the package directory",

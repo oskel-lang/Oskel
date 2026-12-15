@@ -66,7 +66,7 @@ fn _requirePaired(xs: array, ys: array, who: string): void {
   }
   if (len(xs) != len(ys)) {
     panic(who + ": the arrays have different lengths (" + str(len(xs)) +
-      " and " + str(len(ys)) + ")");
+    " and " + str(len(ys)) + ")");
   }
 }
 
@@ -344,9 +344,9 @@ fn quartiles(xs: array): array {
   _requireNotEmpty(xs, "stats.quartiles");
   let ordered = xs.sorted();
   return [
-    _quantileSorted(ordered, 0.25),
-    _quantileSorted(ordered, 0.5),
-    _quantileSorted(ordered, 0.75),
+  _quantileSorted(ordered, 0.25),
+  _quantileSorted(ordered, 0.5),
+  _quantileSorted(ordered, 0.75),
   ];
 }
 

@@ -27,13 +27,13 @@ class Dialog extends Modal {
 
   /** Creates the widget. */
   fn init(title: string, message: string, width: int, height: int,
-          onClose: any) {
+  onClose: any) {
     self.message = message;
     self.messageText = Text(message, 14).withWrap().withColor(self.messageColor);
     self.actionRow = Row(8, []);
-    super(title, Column(14, [
-      self.messageText,
-      self.actionRow,
+    super (title, Column(14, [
+    self.messageText,
+    self.actionRow,
     ]), width, height, onClose);
   }
 

@@ -162,12 +162,12 @@ class SortedMap {
 
   /** Returns a copy of the keys in comparator order. */
   fn keys(): array {
-    return self._keys[0:len(self._keys)];
+    return self._keys[0: len(self._keys)];
   }
 
   /** Returns a copy of the values in key order. */
   fn values(): array {
-    return self._values[0:len(self._values)];
+    return self._values[0: len(self._values)];
   }
 
   /** Returns a copy of the `[key, value]` entries in key order. */

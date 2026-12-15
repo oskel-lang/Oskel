@@ -56,7 +56,7 @@ class Timeline extends Component {
 
   /** Returns the widget with its colours set. */
   fn withStyle(titleColor: int, descriptionColor: int, timeColor: int,
-               lineColor: int) {
+  lineColor: int) {
     self.titleColor = titleColor;
     self.descriptionColor = descriptionColor;
     self.timeColor = timeColor;
@@ -105,7 +105,7 @@ class Timeline extends Component {
       var rowWidth = self.dotSize + 14 + measure(title, self.titleSize);
       if (description != "") {
         rowWidth = internal.max(rowWidth,
-              self.dotSize + 14 + measure(description, self.descriptionSize));
+        self.dotSize + 14 + measure(description, self.descriptionSize));
       }
       if (stamp != "") {
         rowWidth = rowWidth + 12 + measure(stamp, self.timeSize);
@@ -119,7 +119,7 @@ class Timeline extends Component {
         rowHeight = internal.max(rowHeight, self.timeSize + 6);
       }
       let row = {index: i, y: y, h: rowHeight,
-                 timeW: stamp != "" ? measure(stamp, self.timeSize) : 0};
+        timeW: stamp != "" ? measure(stamp, self.timeSize) : 0};
       self.rows[len(self.rows)] = row;
       y = y + rowHeight + self.gap;
       i = i + 1;
@@ -149,7 +149,7 @@ class Timeline extends Component {
     let bottom = self.y + last.y + last.h - self.dotSize / 2;
     if (bottom > top) {
       internal.push(out, "rect", centerX - self.lineWidth / 2, top,
-            self.lineWidth, bottom - top, self.lineColor, "", 0);
+      self.lineWidth, bottom - top, self.lineColor, "", 0);
     }
     var i = 0;
     while (i < len(self.rows)) {
@@ -158,31 +158,31 @@ class Timeline extends Component {
       let topY = self.y + row.y;
       let dot = self._statusColor(event.status);
       internal.pushRound(out, "rect", centerX - self.dotSize / 2,
-            topY + self.dotSize / 2, self.dotSize, self.dotSize,
-            self.disabled ? self.disabledColor : dot, "", 0,
-            self.dotSize / 2);
+      topY + self.dotSize / 2, self.dotSize, self.dotSize,
+      self.disabled ? self.disabledColor : dot, "", 0,
+      self.dotSize / 2);
       let textX = centerX + self.dotSize / 2 + 10;
       let titleColor = self.disabled ? self.disabledColor : self.titleColor;
       internal.push(out, "text", textX, topY + self.titleSize,
-            self.w - (textX - self.x) - self.padding - row.timeW - 12,
-            self.titleSize, titleColor, event.title, self.titleSize);
+      self.w - (textX - self.x) - self.padding - row.timeW - 12,
+      self.titleSize, titleColor, event.title, self.titleSize);
       let description = self._description(event);
       let descriptionY = topY + self.titleSize + 6;
       if (description != "") {
         let descriptionColor = self.disabled ? self.disabledColor :
-              self.descriptionColor;
+        self.descriptionColor;
         internal.push(out, "text", textX, descriptionY + self.descriptionSize,
-              self.w - (textX - self.x) - self.padding,
-              self.descriptionSize, descriptionColor, description,
-              self.descriptionSize);
+        self.w - (textX - self.x) - self.padding,
+        self.descriptionSize, descriptionColor, description,
+        self.descriptionSize);
       }
       let stamp = self._time(event);
       if (stamp != "") {
         internal.push(out, "text",
-              self.x + self.w - self.padding - row.timeW,
-              topY + self.timeSize, row.timeW, self.timeSize,
-              self.disabled ? self.disabledColor : self.timeColor,
-              stamp, self.timeSize);
+        self.x + self.w - self.padding - row.timeW,
+        topY + self.timeSize, row.timeW, self.timeSize,
+        self.disabled ? self.disabledColor : self.timeColor,
+        stamp, self.timeSize);
       }
       i = i + 1;
     }

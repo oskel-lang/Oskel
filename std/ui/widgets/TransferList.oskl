@@ -31,7 +31,7 @@ class TransferList extends Row {
     self.available = items;
     self.picked = [];
     self.onChange = onChange;
-    super(8, []);
+    super (8, []);
     self._rebuild();
   }
 
@@ -133,36 +133,36 @@ class TransferList extends Row {
     self.leftList = List(self.available, self.leftIndex, ((index: int) => {
       self.leftIndex = index;
     })).withStyle(0xFFFFFFFF, 0xFFF3F4F6, 0xFFDBEAFE, 0xFF111827,
-        0xFF1D4ED8);
+    0xFF1D4ED8);
     self.leftList.preferredWidth = self.listWidth;
     self.rightList = List(self.picked, self.rightIndex, ((index: int) => {
       self.rightIndex = index;
     })).withStyle(0xFFFFFFFF, 0xFFF3F4F6, 0xFFDBEAFE, 0xFF111827,
-        0xFF1D4ED8);
+    0xFF1D4ED8);
     self.rightList.preferredWidth = self.listWidth;
     self.children = [
-      Column(6, [
-        Text(self.leftTitle, 14),
-        self.leftList,
-      ]),
-      Column(6, [
-        Button(">", ((text: string) => {
-          _ = self.moveRight();
-        })),
-        Button("<", ((text: string) => {
-          _ = self.moveLeft();
-        })),
-        Button(">>", ((text: string) => {
-          _ = self.moveAllRight();
-        })),
-        Button("<<", ((text: string) => {
-          _ = self.moveAllLeft();
-        })),
-      ]),
-      Column(6, [
-        Text(self.rightTitle, 14),
-        self.rightList,
-      ]),
+    Column(6, [
+    Text(self.leftTitle, 14),
+    self.leftList,
+    ]),
+    Column(6, [
+    Button(">", ((text: string) => {
+      _ = self.moveRight();
+    })),
+    Button("<", ((text: string) => {
+      _ = self.moveLeft();
+    })),
+    Button(">>", ((text: string) => {
+      _ = self.moveAllRight();
+    })),
+    Button("<<", ((text: string) => {
+      _ = self.moveAllLeft();
+    })),
+    ]),
+    Column(6, [
+    Text(self.rightTitle, 14),
+    self.rightList,
+    ]),
     ];
   }
 }

@@ -70,7 +70,7 @@ class MenuBar extends Component implements contracts.Interactive {
 
   /** Returns the menu with its colours set. */
   fn withMenuStyle(background: int, activeBackground: int,
-                   hoverBackground: int, color: int, activeColor: int) {
+  hoverBackground: int, color: int, activeColor: int) {
     self.background = background;
     self.activeBackground = activeBackground;
     self.hoverBackground = hoverBackground;
@@ -294,18 +294,18 @@ class MenuBar extends Component implements contracts.Interactive {
   fn collect(out: array) {
     let background = self.disabled ? self.disabledBackground : self.background;
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, background,
-          "", 0, self.radius);
+    "", 0, self.radius);
     var i = 0;
     while (i < self._count()) {
       let active = i == self.openIndex || (self.focus && i == self.selected);
       if (active && !self._menuDisabled(i)) {
         internal.push(out, "rect", self.labelX[i] - int(self.gap / 2), self.y,
-              self.labelWidths[i] + self.gap, self.h,
-              self.activeBackground, "", 0);
+        self.labelWidths[i] + self.gap, self.h,
+        self.activeBackground, "", 0);
       } else if (i == self.hoverIndex && !self._menuDisabled(i)) {
         internal.push(out, "rect", self.labelX[i] - int(self.gap / 2), self.y,
-              self.labelWidths[i] + self.gap, self.h,
-              self.hoverBackground, "", 0);
+        self.labelWidths[i] + self.gap, self.h,
+        self.hoverBackground, "", 0);
       }
       var textColor = self.color;
       if (self._menuDisabled(i)) {
@@ -314,9 +314,9 @@ class MenuBar extends Component implements contracts.Interactive {
         textColor = self.activeColor;
       }
       internal.push(out, "text", self.labelX[i],
-            self.y + int((self.h + self.size) / 2),
-            self.labelWidths[i], self.size, textColor, self.labels[i],
-            self.size);
+      self.y + int((self.h + self.size) / 2),
+      self.labelWidths[i], self.size, textColor, self.labels[i],
+      self.size);
       i = i + 1;
     }
     if (self.openIndex >= 0) {

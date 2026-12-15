@@ -15,7 +15,7 @@ namespace {
 
 // Throws a compile error with the position of the current node.
 [[noreturn]] void fail(const std::string& message, int line, int col,
-                       const std::string& code = {}) {
+                       const std::string& code = diag::kSemantic) {
   throw CompileError{message, line, col, code};
 }
 
@@ -1347,7 +1347,7 @@ int Compiler::emitJump(OpCode op, int a) {
 
 void Compiler::patchJump(int index, int target) {
   if (index < 0 || static_cast<size_t>(index) >= bc_.code.size()) {
-    fail("internal compiler error: invalid jump", 0, 0);
+    fail("internal compiler error: invalid jump", 0, 0, diag::kInternal);
   }
   bc_.code[static_cast<size_t>(index)].jump = target;
 }
@@ -2052,7 +2052,7 @@ void Compiler::checkDiscardedCall(const Expr& expr) {
   if (!mustUseFor(callee->name)) return;
   warn("the result of '@MustUse' function '" + callee->name +
            "' is discarded; assign it to '_' to acknowledge",
-       expr.line, expr.col, "unused-must-use");
+       expr.line, expr.col, diag::kUnusedMustUse);
 }
 
 // The `@Deprecated` state of a read of `name`. Mirrors `mustUseFor`: a local or
@@ -2078,10 +2078,10 @@ void Compiler::warnDeprecated(const std::string& name, int line, int col, Deprec
     if (compiling == name) return;
   }
   if (deprecation.forRemoval) {
-    warn("function '" + name + "' is deprecated and will be removed", line, col, "deprecated");
+    warn("function '" + name + "' is deprecated and will be removed", line, col, diag::kDeprecated);
     return;
   }
-  warn("function '" + name + "' is deprecated", line, col, "deprecated");
+  warn("function '" + name + "' is deprecated", line, col, diag::kDeprecated);
 }
 
 void Compiler::clearFunctionFlags(const std::string& name) {
@@ -2142,7 +2142,7 @@ void Compiler::checkFieldAssign(const MemberExpr& member, const AssignExpr& assi
   if (!closest.empty()) {
     warn("'" + member.name + "' is not a field of class '" + objectType.name + "' (did you mean '" +
              closest + "'?); the assignment adds a new key",
-         assign.target->line, assign.target->col, "no-such-field");
+         assign.target->line, assign.target->col, diag::kNoSuchField);
   }
 }
 
@@ -2207,7 +2207,7 @@ void Compiler::checkMethodReassign(const std::string& className, const ClassMeth
   if (valueType.name == "function") return;
   fail("cannot assign '" + describeType(valueType) + "' to " + context +
            ": a method is a function and would stop being callable",
-       assign.value->line, assign.value->col);
+       assign.value->line, assign.value->col, diag::kNotAssignable);
 }
 
 void Compiler::checkMethodArity(const ClassMethodSig& method, const std::vector<Param>& params,
@@ -3075,7 +3075,7 @@ void Compiler::compileStmt(const Stmt& stmt) {
                  [&](const ExternBlockStmt& s) { compileExternBlock(s, stmt.line, stmt.col); },
                  [&](const auto&) {
                    fail("this statement is not supported by the bytecode compiler yet (Phase 6)",
-                        stmt.line, stmt.col);
+                        stmt.line, stmt.col, diag::kUnsupported);
                  },
              },
              stmt.node);
@@ -5044,7 +5044,7 @@ int Compiler::compileFunctionProto(const std::string& name, const std::vector<Pa
   }
 
   if (!body) {
-    fail("internal compiler error: function body is missing", line, col);
+    fail("internal compiler error: function body is missing", line, col, diag::kInternal);
   }
   if (const auto* block = std::get_if<BlockStmt>(&body->node)) {
     compileBlockBody(*block);
@@ -6092,7 +6092,7 @@ void Compiler::compileSwitch(const SwitchStmt& s) {
           }
           if (!coveredMembers.insert(name->name).second) {
             warn("case '" + name->name + "' is repeated in this switch", line, col,
-                 "duplicate-case");
+                 diag::kDuplicateCase);
           }
           emitConstantMatch(member->value);
           continue;
@@ -6111,7 +6111,7 @@ void Compiler::compileSwitch(const SwitchStmt& s) {
             }
             if (!coveredMembers.insert(member->name).second) {
               warn("case '" + enumName + "." + member->name + "' is repeated in this switch", line,
-                   col, "duplicate-case");
+                   col, diag::kDuplicateCase);
             }
             emitConstantMatch(found->value);
             continue;
@@ -6128,7 +6128,7 @@ void Compiler::compileSwitch(const SwitchStmt& s) {
                    line, col);
             }
             if (nilCovered) {
-              warn("case 'nil' is repeated in this switch", line, col, "duplicate-case");
+              warn("case 'nil' is repeated in this switch", line, col, diag::kDuplicateCase);
             }
             nilCovered = true;
             int value = compileExpr(*label);
@@ -6390,7 +6390,8 @@ bool Compiler::emitPatternTest(const Pattern& pattern, int subject, const TypeRe
           const bool isClass = classNames_.count(node.typeName) != 0;
           const auto definition = structDefs_.find(node.typeName);
           if (!isClass && definition == structDefs_.end()) {
-            fail("unknown type '" + node.typeName + "' in a struct pattern", line, col);
+            fail("unknown type '" + node.typeName + "' in a struct pattern", line, col,
+                 diag::kUnknownType);
           }
           // A struct is erased to a map, so the runtime can only prove "is a
           // map"; a class instance carries its class name.
@@ -6812,7 +6813,7 @@ void Compiler::compileBreak(const Stmt& stmt) {
   const std::string& label = std::get<BreakStmt>(stmt.node).label;
   size_t target = loopTarget(label);
   if (target >= loops_.size()) {
-    fail("unknown loop label '" + label + "'", stmt.line, stmt.col);
+    fail("unknown loop label '" + label + "'", stmt.line, stmt.col, diag::kUnknownName);
   }
   // A `break` that would leave a `defer` body is rejected: the deferred block
   // is inlined at the scope exit, so jumping out of it mid-teardown would make
@@ -6832,7 +6833,7 @@ void Compiler::compileContinue(const Stmt& stmt) {
   const std::string& label = std::get<ContinueStmt>(stmt.node).label;
   size_t target = loopTarget(label);
   if (target >= loops_.size()) {
-    fail("unknown loop label '" + label + "'", stmt.line, stmt.col);
+    fail("unknown loop label '" + label + "'", stmt.line, stmt.col, diag::kUnknownName);
   }
   if (!deferStack_.empty() && deferStack_.back().loopDepth > target) {
     fail("'continue' is not allowed inside a 'defer' block", stmt.line, stmt.col);
@@ -6847,7 +6848,8 @@ void Compiler::compileDefer(const DeferStmt& stmt) {
     fail("'defer' outside of a function", currentLine_, currentCol_);
   }
   if (!stmt.body) {
-    fail("internal compiler error: defer body is missing", currentLine_, currentCol_);
+    fail("internal compiler error: defer body is missing", currentLine_, currentCol_,
+         diag::kInternal);
   }
   // The block is not emitted where it appears: it is queued on the enclosing
   // scope and emitted (LIFO) at every point where that scope exits. Registering
@@ -6993,7 +6995,8 @@ int Compiler::compileCall(const CallExpr& call, int line, int col) {
     int expected = nextReg_;
     int reg = compileExpr(*arg);
     if (reg != expected) {
-      fail("internal compiler error: call arguments are not contiguous", line, col);
+      fail("internal compiler error: call arguments are not contiguous", line, col,
+           diag::kInternal);
     }
   }
 
@@ -7011,8 +7014,8 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
     std::string enumName;
     resolveEnumMemberPath(*member, enumName);
     if (!enumName.empty()) {
-      fail("cannot assign to enum member '" + enumName + "." + member->name + "'", line,
-           col);
+      fail("cannot assign to enum member '" + enumName + "." + member->name + "'", line, col,
+           diag::kNotAssignable);
     }
     std::string root;
     std::vector<std::string> parts;
@@ -7020,20 +7023,20 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
       std::string full = root;
       for (const std::string& part : parts) full += "." + part;
       if (isEnumTypeName(full)) {
-        fail("cannot assign to enum '" + full + "'", line, col);
+        fail("cannot assign to enum '" + full + "'", line, col, diag::kNotAssignable);
       }
     }
   }
   if (const auto* target = std::get_if<VariableExpr>(&assign.target->node)) {
     const std::string& name = target->name;
     if (isEnumTypeName(name)) {
-      fail("cannot assign to enum '" + name + "'", line, col);
+      fail("cannot assign to enum '" + name + "'", line, col, diag::kNotAssignable);
     }
     LocalVar local;
     bool isLocal = resolveLocal(name, local);
 
     if (isLocal && local.isImmutable) {
-      fail("cannot assign to immutable variable '" + name + "'", line, col);
+      fail("cannot assign to immutable variable '" + name + "'", line, col, diag::kNotAssignable);
     }
     // A captured local of an enclosing function becomes an upvalue read/write
     // on the shared cell (PHASE 6b). The lookup must happen after the compile
@@ -7041,7 +7044,7 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
     // doing it first keeps the resolution stable and mirrors `compileVariable`.
     int upvalueSlot = isLocal ? -1 : resolveUpvalue(name);
     if (!isLocal && upvalueSlot < 0 && globalConsts_.find(name) != globalConsts_.end()) {
-      fail("cannot assign to immutable variable '" + name + "'", line, col);
+      fail("cannot assign to immutable variable '" + name + "'", line, col, diag::kNotAssignable);
     }
 
     // A local of a suspending async body, and an upvalue that captures one, is
@@ -7180,7 +7183,8 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
 
     OpCode op;
     if (!compoundOpCode(assign.op, op)) {
-      fail("unsupported compound assignment operator", assign.opLine, assign.opCol);
+      fail("unsupported compound assignment operator", assign.opLine, assign.opCol,
+           diag::kUnsupported);
     }
 
     // `x += y` can change the alternative (`s += 1` stays a string, `n += 1.5`
@@ -7265,7 +7269,8 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
 
   OpCode op;
   if (!compoundOpCode(assign.op, op)) {
-    fail("unsupported compound assignment operator", assign.opLine, assign.opCol);
+    fail("unsupported compound assignment operator", assign.opLine, assign.opCol,
+         diag::kUnsupported);
   }
 
   int current = allocReg();
@@ -7475,7 +7480,7 @@ int Compiler::compileMap(const MapExpr& map) {
 int Compiler::compileStructLiteral(const StructLitExpr& literal, int line, int col) {
   auto found = structDefs_.find(literal.typeName);
   if (found == structDefs_.end()) {
-    fail("unknown struct '" + literal.typeName + "'", line, col);
+    fail("unknown struct '" + literal.typeName + "'", line, col, diag::kUnknownName);
   }
   const std::vector<StructField>& fields = found->second;
 
@@ -7492,7 +7497,8 @@ int Compiler::compileStructLiteral(const StructLitExpr& literal, int line, int c
       }
     }
     if (declared == nullptr) {
-      fail("unknown field '" + entry.name + "' in struct '" + literal.typeName + "'", line, col);
+      fail("unknown field '" + entry.name + "' in struct '" + literal.typeName + "'", line, col,
+           diag::kUnknownName);
     }
     provided[entry.name] = &entry;
   }
@@ -7642,7 +7648,7 @@ void Compiler::emitBoxedUpvalueWrite(int index, int value, int line, int col) {
 int Compiler::asyncFrameSlot(int line, int col) {
   LocalVar local;
   if (!resolveLocal("$frame", local)) {
-    fail("internal compiler error: async step has no $frame", line, col);
+    fail("internal compiler error: async step has no $frame", line, col, diag::kInternal);
   }
   return local.slot;
 }
@@ -7920,7 +7926,8 @@ int Compiler::compileExpr(const Expr& expr) {
               emit(OpCode::LOADK, reg, addConstant(value));
               return reg;
             }
-            fail("unsupported literal in the bytecode compiler", expr.line, expr.col);
+            fail("unsupported literal in the bytecode compiler", expr.line, expr.col,
+                 diag::kUnsupported);
           },
           [&](const InterpExpr& interpolation) -> int {
             return compileInterpolation(interpolation, expr.line, expr.col);
@@ -7938,7 +7945,7 @@ int Compiler::compileExpr(const Expr& expr) {
             if (unary.op == Tok::Plus) return operand;  // +x is x
             UnaryOp op;
             if (!unaryOpCode(unary.op, op)) {
-              fail("unsupported unary operator", expr.line, expr.col);
+              fail("unsupported unary operator", expr.line, expr.col, diag::kUnsupported);
             }
             // Point runtime errors at the operator, like the interpreter.
             currentLine_ = expr.line;
@@ -8136,7 +8143,7 @@ int Compiler::compileExpr(const Expr& expr) {
           [&](const CatchExpr& node) -> int { return compileCatch(node, expr.line, expr.col); },
           [&](const auto&) -> int {
             fail("this expression is not supported by the bytecode compiler yet (Phase 6)",
-                 expr.line, expr.col);
+                 expr.line, expr.col, diag::kUnsupported);
           },
       },
       expr.node);

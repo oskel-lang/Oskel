@@ -76,7 +76,7 @@ fn _endRecord(data: array): int {
 }
 
 fn _entryData(data: array, local: int, compressed: int, size: int, method: int,
-              flags: int, crc: int): array {
+flags: int, crc: int): array {
   if ((flags & 1) != 0) {
     panic("std.zip: encrypted entries are not supported");
   }
@@ -89,7 +89,7 @@ fn _entryData(data: array, local: int, compressed: int, size: int, method: int,
   if (start + compressed > len(data)) {
     panic("std.zip: truncated entry data");
   }
-  let raw = data[start:start + compressed];
+  let raw = data[start: start + compressed];
   var payload = [];
   if (method == 0) {
     payload = raw;
@@ -132,10 +132,10 @@ fn entries(data: array): array {
     if (compressed == 0xFFFFFFFF || size == 0xFFFFFFFF || local == 0xFFFFFFFF) {
       panic("std.zip: zip64 archives are not supported");
     }
-    let name = bytes.toString(data[at + 46:at + 46 + nameLength]);
+    let name = bytes.toString(data[at + 46: at + 46 + nameLength]);
     let payload = _entryData(data, local, compressed, size, method, flags, crc);
     out.push({ name: name, data: payload, method: method, crc: crc,
-               compressedSize: compressed, size: size });
+      compressedSize: compressed, size: size });
     at = at + 46 + nameLength + extraLength + commentLength;
     index = index + 1;
   }

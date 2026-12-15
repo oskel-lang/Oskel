@@ -12,18 +12,18 @@ const HEIGHT = 600;
 
 let theme = ui.darkTheme();
 let tags = ui.TagInput(["rust", "zig", "go", "c++"], "Add a language",
-  ((values: array) => nil));
+((values: array) => nil));
 
 let root = ui.Window("Oskel tag input", WIDTH, HEIGHT,
-  ui.Padding(24, ui.Column(16, [
-    ui.Text("Filter by language", theme.fontHeading),
-    ui.Text("Type a comma to commit a tag, click a chip to remove it.",
-      theme.fontBody).withColor(theme.muted),
-    ui.Panel(theme.surfaceAlt, 20, ui.Column(12, [
-      tags,
-      ui.Text(tags.text(), theme.fontBody).withColor(theme.muted),
-    ])).withSize(420, 150),
-  ])));
+ui.Padding(24, ui.Column(16, [
+ui.Text("Filter by language", theme.fontHeading),
+ui.Text("Type a comma to commit a tag, click a chip to remove it.",
+theme.fontBody).withColor(theme.muted),
+ui.Panel(theme.surfaceAlt, 20, ui.Column(12, [
+tags,
+ui.Text(tags.text(), theme.fontBody).withColor(theme.muted),
+])).withSize(420, 150),
+])));
 root.background = theme.background;
 ui.applyTheme(root, theme);
 ui.layout(root, WIDTH, HEIGHT);

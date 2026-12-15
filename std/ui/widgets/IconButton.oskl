@@ -19,7 +19,7 @@ class IconButton extends Button {
   fn init(glyph: string, onClick: function) {
     self.glyph = glyph;
     self.size = 16;
-    super(glyph, onClick);
+    super (glyph, onClick);
   }
 
   /** Returns the widget with its padding and font size set. */
@@ -60,15 +60,15 @@ class IconButton extends Button {
     }
     let textColor = self.disabled ? self.disabledColor : self.color;
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0,
-          self.radius);
+    self.radius);
     let textX = self.x + int((self.w - self.glyphWidth) / 2);
     internal.push(out, "text", textX,
-          self.y + int((self.h + self.size) / 2),
-          self.w - self.padding * 2, self.size, textColor, self.glyph,
-          self.size);
+    self.y + int((self.h + self.size) / 2),
+    self.w - self.padding * 2, self.size, textColor, self.glyph,
+    self.size);
     if (self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h,
-            self.focusColor, "", self.focusWidth);
+      self.focusColor, "", self.focusWidth);
     }
   }
 }

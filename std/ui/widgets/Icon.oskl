@@ -41,8 +41,8 @@ class Icon extends Component {
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     internal.push(out, "text", self.x,
-          self.y + int((self.h + self.size) / 2), self.w, self.size,
-          self.color, self.glyph, self.size);
+    self.y + int((self.h + self.size) / 2), self.w, self.size,
+    self.color, self.glyph, self.size);
   }
 
   /** Returns the deepest interactive widget at `x, y`, or `nil`. */

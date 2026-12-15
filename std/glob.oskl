@@ -184,7 +184,7 @@ fn _expandBraces(text: string): array {
         for expanded in _expandBraces(prefix + part + suffix) {
           if (len(out) >= _MAX_ALTERNATIVES) {
             panic("std.glob: the pattern expands to more than "
-              + str(_MAX_ALTERNATIVES) + " alternatives");
+            + str(_MAX_ALTERNATIVES) + " alternatives");
           }
           out.push(expanded);
         }
@@ -416,7 +416,7 @@ fn _matchesSegments(segments: array, names: array, memo: map, si: int, ni: int):
       matched = _matchesSegments(segments, names, memo, si, ni + 1);
     }
   } else if (ni < len(names)
-    && _matchesSegment(segments[si].tokens, names[ni])) {
+  && _matchesSegment(segments[si].tokens, names[ni])) {
     matched = _matchesSegments(segments, names, memo, si + 1, ni + 1);
   }
   memo[key] = matched;
@@ -469,7 +469,7 @@ fn isValid(pattern: any): bool {
 @MustUse
 fn _glob(value: any): map {
   if (type(value) == "map" && value.has("alternatives")
-    && value.alternatives != nil) {
+  && value.alternatives != nil) {
     return value;
   }
   if (type(value) == "string") {
@@ -565,7 +565,7 @@ fn escape(text: any): string {
   let out: array = [];
   for c in text.chars() {
     if (c == "\\" || c == "*" || c == "?" || c == "[" || c == "]"
-      || c == "{" || c == "}") {
+    || c == "{" || c == "}") {
       out.push("\\");
     }
     out.push(c);

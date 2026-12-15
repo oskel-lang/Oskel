@@ -48,7 +48,7 @@ fn _text(value: any): string {
 
 fn _stateFromCode(code: int): string {
   if (code == sqlite3.SQLITE_CONSTRAINT_UNIQUE
-      || code == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY) {
+  || code == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY) {
     return db.SQLSTATE_UNIQUE_VIOLATION;
   }
   if (code == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY) {
@@ -130,14 +130,14 @@ fn _typeOf(declared: any): string {
     return db.TYPE_INTEGER;
   }
   if (text.indexOf("CHAR") >= 0 || text.indexOf("CLOB") >= 0
-      || text.indexOf("TEXT") >= 0) {
+  || text.indexOf("TEXT") >= 0) {
     return db.TYPE_TEXT;
   }
   if (text == "" || text.indexOf("BLOB") >= 0) {
     return db.TYPE_BLOB;
   }
   if (text.indexOf("REAL") >= 0 || text.indexOf("FLOA") >= 0
-      || text.indexOf("DOUB") >= 0) {
+  || text.indexOf("DOUB") >= 0) {
     return db.TYPE_REAL;
   }
   if (text.indexOf("BOOL") >= 0) {
@@ -185,11 +185,11 @@ class _SqliteDriver extends db.Driver {
     if (options.flags != nil) {
       if (type(options.flags) != "int") {
         return {ok: false, value: nil, error: db.DbError({
-          message: "the 'flags' option must be an int",
-          driver: "sqlite",
-          operation: "connect",
-          sqlState: db.SQLSTATE_INVALID_PARAMETER,
-        })};
+            message: "the 'flags' option must be an int",
+            driver: "sqlite",
+            operation: "connect",
+            sqlState: db.SQLSTATE_INVALID_PARAMETER,
+          })};
       }
       flags = options.flags;
     } else if (options.readOnly == true || options.mode == "ro") {
@@ -198,12 +198,12 @@ class _SqliteDriver extends db.Driver {
     let caught = pcall(() => sqlite.Database({path: path, flags: flags}));
     if (!caught.ok) {
       return {ok: false, value: nil, error: db.DbError({
-        message: _text(caught.error),
-        driver: "sqlite",
-        operation: "connect",
-        sqlState: db.SQLSTATE_CONNECTION_FAILED,
-        cause: caught.error,
-      })};
+          message: _text(caught.error),
+          driver: "sqlite",
+          operation: "connect",
+          sqlState: db.SQLSTATE_CONNECTION_FAILED,
+          cause: caught.error,
+        })};
     }
     return {
       ok: true,
@@ -221,7 +221,7 @@ class _SqliteConnection extends db.Connection {
   _readOnly: bool;
 
   fn init(database: any, url: map, options: map) {
-    super("sqlite", url, options);
+    super ("sqlite", url, options);
     self._db = database;
     self._statements = [];
     self._readOnly = options.readOnly == true || options.mode == "ro";
@@ -249,12 +249,12 @@ class _SqliteConnection extends db.Connection {
     if (!caught.ok) {
       let message = _text(caught.error);
       return {ok: false, value: nil, error: db.DbError({
-        message: message,
-        code: self._db.extendedErrcode(),
-        sqlState: _prepareState(message),
-        driver: "sqlite",
-        operation: "prepare",
-      })};
+          message: message,
+          code: self._db.extendedErrcode(),
+          sqlState: _prepareState(message),
+          driver: "sqlite",
+          operation: "prepare",
+        })};
     }
     let statement = _SqliteStatement(self, caught.value, sql);
     self._statements.push(statement);
@@ -264,11 +264,11 @@ class _SqliteConnection extends db.Connection {
   fn _begin(isolation: string): map {
     if (isolation != db.SERIALIZABLE) {
       return {ok: false, value: nil, error: db.DbError({
-        message: "SQLite supports only SERIALIZABLE transactions",
-        driver: "sqlite",
-        operation: "begin",
-        sqlState: db.SQLSTATE_FEATURE_NOT_SUPPORTED,
-      })};
+          message: "SQLite supports only SERIALIZABLE transactions",
+          driver: "sqlite",
+          operation: "begin",
+          sqlState: db.SQLSTATE_FEATURE_NOT_SUPPORTED,
+        })};
     }
     return self._exec("begin", "BEGIN");
   }
@@ -318,7 +318,7 @@ class _SqliteStatement extends db.Statement {
   _stmt: any;
 
   fn init(conn: any, stmt: any, sql: string) {
-    super(conn, sql);
+    super (conn, sql);
     self._stmt = stmt;
   }
 
@@ -328,27 +328,27 @@ class _SqliteStatement extends db.Statement {
 
   fn _fail(op: string, message: string, code: int, state: string): map {
     return {ok: false, value: nil, error: db.DbError({
-      message: message,
-      code: code,
-      sqlState: state,
-      driver: "sqlite",
-      operation: op,
-      retryable: _retryable(code),
-    })};
+        message: message,
+        code: code,
+        sqlState: state,
+        driver: "sqlite",
+        operation: op,
+        retryable: _retryable(code),
+      })};
   }
 
   fn _bindOne(index: int, value: any): map {
     if (index < 0 || index >= self._stmt.parameterCount()) {
       return self._fail("bind", "parameter index out of range: " + str(index),
-        sqlite3.SQLITE_RANGE, db.SQLSTATE_INVALID_PARAMETER);
+      sqlite3.SQLITE_RANGE, db.SQLSTATE_INVALID_PARAMETER);
     }
     let kind = type(value);
     let allowed = value == nil || kind == "bool" || kind == "int"
-      || kind == "float" || kind == "double" || kind == "string"
-      || kind == "cstring" || kind == "array";
+    || kind == "float" || kind == "double" || kind == "string"
+    || kind == "cstring" || kind == "array";
     if (!allowed) {
       return self._fail("bind", "cannot bind a value of type '" + kind + "'",
-        0, db.SQLSTATE_DATATYPE_MISMATCH);
+      0, db.SQLSTATE_DATATYPE_MISMATCH);
     }
     if (kind == "array") {
       var i = 0;
@@ -356,7 +356,7 @@ class _SqliteStatement extends db.Statement {
         let item = value[i];
         if (type(item) != "int" || item < 0 || item > 255) {
           return self._fail("bind", "a blob must be an array of bytes (0..255)",
-            sqlite3.SQLITE_RANGE, db.SQLSTATE_INVALID_PARAMETER);
+          sqlite3.SQLITE_RANGE, db.SQLSTATE_INVALID_PARAMETER);
         }
         i = i + 1;
       }
@@ -374,7 +374,7 @@ class _SqliteStatement extends db.Statement {
     if (!caught.ok) {
       let code = self._database().extendedErrcode();
       return self._fail("clearBindings", _text(caught.error), code,
-        _stateFromCode(code));
+      _stateFromCode(code));
     }
     return {ok: true, value: nil, error: nil};
   }
@@ -416,7 +416,7 @@ class _SqliteStatement extends db.Statement {
       return {ok: true, value: false, error: nil};
     }
     return self._fail("step", self._database().error(), code,
-      _stateFromCode(code));
+    _stateFromCode(code));
   }
 
   fn _row(): map {
@@ -443,7 +443,7 @@ class _SqliteStatement extends db.Statement {
     let code = caught.value;
     if (code != sqlite3.SQLITE_OK) {
       return self._fail("reset", self._database().error(), code,
-        _stateFromCode(code));
+      _stateFromCode(code));
     }
     return {ok: true, value: nil, error: nil};
   }
@@ -453,7 +453,7 @@ class _SqliteStatement extends db.Statement {
     if (!caught.ok) {
       let code = self._database().extendedErrcode();
       return self._fail("finalize", _text(caught.error), code,
-        _stateFromCode(code));
+      _stateFromCode(code));
     }
     return {ok: true, value: nil, error: nil};
   }

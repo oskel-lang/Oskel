@@ -232,7 +232,7 @@ fn _parseKeyValue(s: map, table: map): bool {
 }
 
 fn _parseSection(s: map, root: map): bool {
-  _advance(s);  // '['
+  _advance(s); // '['
   var name = "";
   while (!_atEnd(s) && _peek(s) != "]" && _peek(s) != "\n") {
     name = name + _advance(s);
@@ -386,7 +386,7 @@ fn _isIntText(text: string): bool {
 @MustUse
 fn _intText(text: string): int {
   if (text[0] == "+") {
-    return int(text[1:len(text)]);
+    return int(text[1: len(text)]);
   }
   return int(text);
 }
@@ -443,7 +443,7 @@ fn _isDoubleText(text: string): bool {
 @MustUse
 fn _doubleText(text: string): double {
   if (text[0] == "+") {
-    return double(text[1:len(text)]);
+    return double(text[1: len(text)]);
   }
   return double(text);
 }
@@ -555,7 +555,7 @@ fn _isValidKey(key: string): bool {
   }
   for c in key {
     if (c == "=" || c == ":" || c == "[" || c == "]" || c == "\"" || c == "'" ||
-        c == "\n" || c == "\r") {
+    c == "\n" || c == "\r") {
       return false;
     }
   }
@@ -719,7 +719,7 @@ fn _lineTerminator(line: string): string {
 @MustUse
 fn _lineBody(line: string): string {
   let terminator = _lineTerminator(line);
-  return line[0:len(line) - len(terminator)];
+  return line[0: len(line) - len(terminator)];
 }
 
 @MustUse
@@ -745,7 +745,7 @@ fn _sectionOfLine(line: string): any {
   if (close < 0) {
     return nil;
   }
-  let name = body[1:close].trim();
+  let name = body[1: close].trim();
   if (len(name) == 0) {
     return nil;
   }
@@ -771,7 +771,7 @@ fn _keyOfLine(line: string): any {
   if (i >= len(body)) {
     return nil;
   }
-  return body[0:i].trim();
+  return body[0: i].trim();
 }
 
 // The line declaring `key` in `section`, or -1. Every header that repeats a
@@ -840,7 +840,7 @@ fn _splitTrailingComment(body: string): map {
     } else if (c == "\"" || c == "'") {
       quote = c;
     } else if (_isComment(c) && (i == 0 || _isHorizontal(body[i - 1]))) {
-      return {value: body[0:i], comment: body[i:len(body)]};
+      return {value: body[0: i], comment: body[i: len(body)]};
     }
     i = i + 1;
   }
@@ -885,12 +885,12 @@ fn _setValueText(text: string, section: string, key: string, value: any): string
     let body = _lineBody(lines[index]);
     let split = _splitTrailingComment(body);
     let trimmed = split.value.trimEnd();
-    var gap = split.value[len(trimmed):len(split.value)];
+    var gap = split.value[len(trimmed): len(split.value)];
     if (len(split.comment) > 0 && len(gap) == 0) {
       gap = " ";
     }
     lines[index] = _leadingWhitespace(body) + rendered + gap + split.comment +
-      _lineTerminator(lines[index]);
+    _lineTerminator(lines[index]);
     return lines.join("");
   }
 
@@ -914,7 +914,7 @@ fn _setValueText(text: string, section: string, key: string, value: any): string
 @MustUse
 fn setValue(text: string, section: string, key: string, value: any): string {
   let bom = len(text) > 0 && text[0] == "\uFEFF";
-  let body = bom ? text[1:len(text)] : text;
+  let body = bom ? text[1 : len(text)]: text;
   let edited = _setValueText(body, section, key, value);
   return bom ? "\uFEFF" + edited : edited;
 }
@@ -925,7 +925,7 @@ fn setValue(text: string, section: string, key: string, value: any): string {
 @MustUse
 fn removeKey(text: string, section: string, key: string): map {
   let bom = len(text) > 0 && text[0] == "\uFEFF";
-  let body = bom ? text[1:len(text)] : text;
+  let body = bom ? text[1 : len(text)]: text;
   let lines = _splitLines(body);
   if (section != GLOBAL_SECTION && !_sectionRange(lines, section).found) {
     return {ok: false, text: text,

@@ -6,12 +6,12 @@
 import std.ui.animation as animation;
 
 let tween = animation.Tween(0.0, 100.0, 1000)
-  .withEasing(animation.Easing.EASE_IN_OUT_CUBIC);
+.withEasing(animation.Easing.EASE_IN_OUT_CUBIC);
 _ = tween.startAt(0.0);
 
 for step in 0..5 {
   let ms = step * 250;
   _ = tween.tickAt(double(ms) / 1000.0);
   print(str(ms) + " ms: " + str(tween.value()) +
-        " (" + str(int(tween.progress() * 100.0)) + "%)");
+  " (" + str(int(tween.progress() * 100.0)) + "%)");
 }

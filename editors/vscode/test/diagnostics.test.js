@@ -7,7 +7,13 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { parseDiagnostics, messageForFailure, clamp, byteColumnToUtf16 } = require('../src/diagnostics.js');
+const {
+  parseDiagnostics,
+  parseCheckJson,
+  messageForFailure,
+  clamp,
+  byteColumnToUtf16,
+} = require('../src/diagnostics.js');
 
 const TYPE_ERROR = `bad.oskl:3:7: error: cannot assign 'string' to 'int' in 'x'
   |
@@ -171,4 +177,74 @@ test('a column inside a multi-byte character snaps to its first unit', () => {
 test('a byte column past the end of the line clamps', () => {
   const [found] = parseDiagnostics('a.oskl:1:99: error: bad', 'ab');
   assert.strictEqual(found.column, 3);
+});
+
+// The `--json` document is what the extension consumes now; the fixtures are
+// captured from `oskel -c --json`.
+test('reads the JSON document into the same shape as the stderr parser', () => {
+  const document = JSON.stringify({
+    ok: false,
+    file: 'bad.oskl',
+    diagnostics: [
+      {
+        file: 'bad.oskl',
+        line: 3,
+        column: 7,
+        severity: 'error',
+        code: 'semantic',
+        message: "cannot assign 'string' to 'int' in 'x'",
+      },
+    ],
+  });
+  const found = parseCheckJson(document, 'fn main(): void {\n  x: int;\n  x = "no";\n}\n');
+  assert.deepStrictEqual(found, [
+    { line: 3, column: 7, severity: 'error', code: 'semantic',
+      message: "cannot assign 'string' to 'int' in 'x'" },
+  ]);
+});
+
+test('a warning keeps its code and its severity', () => {
+  const document = JSON.stringify({
+    ok: true,
+    file: 'warn.oskl',
+    diagnostics: [
+      { file: 'warn.oskl', line: 4, column: 4, severity: 'warning', code: 'deprecated',
+        message: "function 'old' is deprecated" },
+    ],
+  });
+  const [found] = parseCheckJson(document, 'a\nb\nc\n  old();\n');
+  assert.strictEqual(found.severity, 'warning');
+  assert.strictEqual(found.code, 'deprecated');
+});
+
+test('a null code becomes undefined, not the string "null"', () => {
+  const document = JSON.stringify({
+    ok: true,
+    file: 'a.oskl',
+    diagnostics: [
+      { file: 'a.oskl', line: 1, column: 1, severity: 'warning', code: null, message: 'x' },
+    ],
+  });
+  const [found] = parseCheckJson(document, 'x\n');
+  assert.strictEqual(found.code, undefined);
+});
+
+test('the JSON column is converted from bytes to UTF-16 like the stderr one', () => {
+  // `añ` is 3 bytes and 2 UTF-16 units, so byte column 5 is character 4.
+  const document = JSON.stringify({
+    ok: false,
+    file: 'a.oskl',
+    diagnostics: [
+      { file: 'a.oskl', line: 1, column: 5, severity: 'error', code: 'syntax', message: 'm' },
+    ],
+  });
+  const [found] = parseCheckJson(document, 'añ x\n');
+  assert.strictEqual(found.column, 4);
+});
+
+test('anything that is not the document answers null so the caller falls back', () => {
+  assert.strictEqual(parseCheckJson('', 'x'), null);
+  assert.strictEqual(parseCheckJson('oskel: unknown option \'--json\'', 'x'), null);
+  assert.strictEqual(parseCheckJson('{"ok":true}', 'x'), null);
+  assert.strictEqual(parseCheckJson('{"ok":true,"diagnostics":"no"}', 'x'), null);
 });

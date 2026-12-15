@@ -294,14 +294,14 @@ fn dispatch(root: any, kind: int, a: int, b: int, c: int): bool {
       return ui.extendCaretFocused(root, -1);
     }
     return ui.moveCaretFocused(root, -1) || ui.collapseFocused(root) ||
-           ui.adjustFocused(root, -1);
+    ui.adjustFocused(root, -1);
   }
   if (key == KEY_RIGHT) {
     if ((mods & MOD_SHIFT) != 0) {
       return ui.extendCaretFocused(root, 1);
     }
     return ui.moveCaretFocused(root, 1) || ui.expandFocused(root) ||
-           ui.adjustFocused(root, 1);
+    ui.adjustFocused(root, 1);
   }
   if (key == KEY_UP) {
     if ((mods & MOD_SHIFT) != 0) {

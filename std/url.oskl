@@ -101,8 +101,8 @@ fn _parseAuthority(authority: string): map {
   }
   var hostPort = authority;
   if (at >= 0) {
-    let userInfo = authority[0:at];
-    hostPort = authority[at + 1:len(authority)];
+    let userInfo = authority[0: at];
+    hostPort = authority[at + 1: len(authority)];
     var colon = -1;
     i = 0;
     while (i < len(userInfo)) {
@@ -113,8 +113,8 @@ fn _parseAuthority(authority: string): map {
       i = i + 1;
     }
     if (colon >= 0) {
-      user = userInfo[0:colon];
-      password = userInfo[colon + 1:len(userInfo)];
+      user = userInfo[0: colon];
+      password = userInfo[colon + 1: len(userInfo)];
     } else {
       user = userInfo;
     }
@@ -133,13 +133,13 @@ fn _parseAuthority(authority: string): map {
       return {user: user, password: password, host: nil, port: nil,
         error: "std.url.parse: unterminated IPv6 address"};
     }
-    host = hostPort[0:close + 1];
+    host = hostPort[0: close + 1];
     if (close + 1 < len(hostPort)) {
       if (hostPort[close + 1] != ":") {
         return {user: user, password: password, host: nil, port: nil,
           error: "std.url.parse: unexpected character after an IPv6 address"};
       }
-      let portText = hostPort[close + 2:len(hostPort)];
+      let portText = hostPort[close + 2: len(hostPort)];
       if (len(portText) > 0) {
         if (!_allDigits(portText)) {
           return {user: user, password: password, host: nil, port: nil,
@@ -170,7 +170,7 @@ fn _parseAuthority(authority: string): map {
     i = i + 1;
   }
   if (colons == 1) {
-    let portText = hostPort[last + 1:len(hostPort)];
+    let portText = hostPort[last + 1: len(hostPort)];
     if (len(portText) > 0) {
       if (!_allDigits(portText)) {
         return {user: user, password: password, host: nil, port: nil,
@@ -185,7 +185,7 @@ fn _parseAuthority(authority: string): map {
     } else {
       port = "";
     }
-    host = hostPort[0:last];
+    host = hostPort[0: last];
   } else {
     host = hostPort;
   }
@@ -207,7 +207,7 @@ fn tryParse(text: any): map {
       j = j + 1;
     }
     if (j < len(text) && text[j] == ":") {
-      scheme = text[0:j];
+      scheme = text[0: j];
       i = j + 1;
     }
   }
@@ -221,7 +221,7 @@ fn tryParse(text: any): map {
     while (end < len(text) && text[end] != "/" && text[end] != "?" && text[end] != "#") {
       end = end + 1;
     }
-    let authority = _parseAuthority(text[i:end]);
+    let authority = _parseAuthority(text[i: end]);
     if (authority.error != nil) {
       return {ok: false, value: nil, error: authority.error};
     }
@@ -235,7 +235,7 @@ fn tryParse(text: any): map {
   while (pathEnd < len(text) && text[pathEnd] != "?" && text[pathEnd] != "#") {
     pathEnd = pathEnd + 1;
   }
-  let path = text[i:pathEnd];
+  let path = text[i: pathEnd];
   i = pathEnd;
   var query = nil;
   if (i < len(text) && text[i] == "?") {
@@ -244,23 +244,23 @@ fn tryParse(text: any): map {
     while (end < len(text) && text[end] != "#") {
       end = end + 1;
     }
-    query = text[i:end];
+    query = text[i: end];
     i = end;
   }
   var fragment = nil;
   if (i < len(text) && text[i] == "#") {
-    fragment = text[i + 1:len(text)];
+    fragment = text[i + 1: len(text)];
   }
   return {ok: true, value: {
-    scheme: scheme,
-    user: user,
-    password: password,
-    host: host,
-    port: port,
-    path: path,
-    query: query,
-    fragment: fragment,
-  }, error: nil};
+      scheme: scheme,
+      user: user,
+      password: password,
+      host: host,
+      port: port,
+      path: path,
+      query: query,
+      fragment: fragment,
+    }, error: nil};
 }
 
 // Parses a URL. A malformed value is a runtime error; use `tryParse` or
@@ -465,8 +465,8 @@ fn parseQuery(query: any): array {
       out[len(out)] = {name: decodeQueryComponent(part), value: ""};
     } else {
       out[len(out)] = {
-        name: decodeQueryComponent(part[0:eq]),
-        value: decodeQueryComponent(part[eq + 1:len(part)]),
+        name: decodeQueryComponent(part[0: eq]),
+        value: decodeQueryComponent(part[eq + 1: len(part)]),
       };
     }
   }
@@ -532,7 +532,7 @@ fn buildQuery(pairs: any): string {
   if (type(pairs) == "map") {
     for name in pairs {
       parts[len(parts)] = encodeQueryComponent(name)
-        + "=" + encodeQueryComponent(str(pairs[name] ?? ""));
+      + "=" + encodeQueryComponent(str(pairs[name] ?? ""));
     }
     return parts.join("&");
   }
@@ -544,7 +544,7 @@ fn buildQuery(pairs: any): string {
       panic("std.url.buildQuery: every pair must be a map");
     }
     parts[len(parts)] = encodeQueryComponent(str(pair.name))
-      + "=" + encodeQueryComponent(str(pair.value ?? ""));
+    + "=" + encodeQueryComponent(str(pair.value ?? ""));
   }
   return parts.join("&");
 }
@@ -576,16 +576,16 @@ fn removeDotSegments(path: any): string {
   var input = path;
   var output = "";
   while (len(input) > 0) {
-    if (input[0:3] == "../") {
-      input = input[3:len(input)];
-    } else if (input[0:2] == "./") {
-      input = input[2:len(input)];
-    } else if (input[0:3] == "/./") {
-      input = "/" + input[3:len(input)];
+    if (input[0: 3] == "../") {
+      input = input[3: len(input)];
+    } else if (input[0: 2] == "./") {
+      input = input[2: len(input)];
+    } else if (input[0: 3] == "/./") {
+      input = "/" + input[3: len(input)];
     } else if (input == "/.") {
       input = "/";
-    } else if (input[0:4] == "/../") {
-      input = "/" + input[4:len(input)];
+    } else if (input[0: 4] == "/../") {
+      input = "/" + input[4: len(input)];
       output = _removeLastSegment(output);
     } else if (input == "/..") {
       input = "/";
@@ -610,8 +610,8 @@ fn removeDotSegments(path: any): string {
         output = output + input;
         input = "";
       } else {
-        output = output + input[0:slash];
-        input = input[slash:len(input)];
+        output = output + input[0: slash];
+        input = input[slash: len(input)];
       }
     }
   }
@@ -628,7 +628,7 @@ fn _removeLastSegment(output: string): string {
   if (i < 0) {
     return "";
   }
-  return output[0:i];
+  return output[0: i];
 }
 
 // RFC 3986 §5.2.3: merges a relative path into the base path.
@@ -644,7 +644,7 @@ fn _merge(basePath: string, refPath: string, baseHasAuthority: bool): string {
   if (i < 0) {
     return refPath;
   }
-  return basePath[0:i + 1] + refPath;
+  return basePath[0: i + 1] + refPath;
 }
 
 // Resolves `reference` against `base` (RFC 3986 §5.2.2). Both arguments are
@@ -685,7 +685,7 @@ fn resolve(base: any, reference: any): string {
           target.path = removeDotSegments(r.path);
         } else {
           target.path = removeDotSegments(_merge(b.path, r.path,
-            b.host != nil || b.user != nil || b.port != nil));
+          b.host != nil || b.user != nil || b.port != nil));
         }
         target.query = r.query;
       }
@@ -781,7 +781,7 @@ fn hostPort(url: any): any {
     return nil;
   }
   if (host[0] == "[" && host[len(host) - 1] == "]") {
-    host = host[1:len(host) - 1];
+    host = host[1: len(host) - 1];
   }
   return _net.joinHostPort(host, _effectivePort(u));
 }

@@ -19,7 +19,7 @@ class Toolbar extends Row {
 
   /** Creates the widget. */
   fn init(children: array) {
-    super(8, children);
+    super (8, children);
   }
 
   /** Returns the widget with `padding` pixels of inner space. */
@@ -98,10 +98,10 @@ class Toolbar extends Row {
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
-          self.background, "", 0, self.radius);
+    self.background, "", 0, self.radius);
     if (self.borderWidth > 0) {
       internal.push(out, "rect", self.x, self.y + self.h - self.borderWidth,
-            self.w, self.borderWidth, self.borderColor, "", 0);
+      self.w, self.borderWidth, self.borderColor, "", 0);
     }
     for child in self.children {
       child.collect(out);

@@ -54,11 +54,11 @@ fn _hexValue(c: string): int {
 @MustUse
 fn _strip(text: string): string {
   var s = text;
-  if (len(s) >= 9 && s[0:9].lower() == "urn:uuid:") {
-    s = s[9:len(s)];
+  if (len(s) >= 9 && s[0: 9].lower() == "urn:uuid:") {
+    s = s[9: len(s)];
   }
   if (len(s) >= 2 && s[0] == "{" && s[len(s) - 1] == "}") {
-    s = s[1:len(s) - 1];
+    s = s[1: len(s) - 1];
   }
   return s;
 }
@@ -68,7 +68,7 @@ fn _strip(text: string): string {
 @MustUse
 fn _stripHyphens(s: string): string {
   if (len(s) == 36 && s[8] == "-" && s[13] == "-" && s[18] == "-" && s[23] == "-") {
-    return s[0:8] + s[9:13] + s[14:18] + s[19:23] + s[24:36];
+    return s[0: 8] + s[9: 13] + s[14: 18] + s[19: 23] + s[24: 36];
   }
   return s;
 }
@@ -77,8 +77,8 @@ fn _stripHyphens(s: string): string {
 @MustUse
 fn _formatBytes(bytes: array): string {
   let hex = _bytes.hexEncode(bytes);
-  return hex[0:8] + "-" + hex[8:12] + "-" + hex[12:16] + "-"
-    + hex[16:20] + "-" + hex[20:32];
+  return hex[0: 8] + "-" + hex[8: 12] + "-" + hex[12: 16] + "-"
+  + hex[16: 20] + "-" + hex[20: 32];
 }
 
 // Parses a UUID without aborting. The result is `{ok, value, error}`, where
@@ -253,7 +253,7 @@ fn v5(namespace: any, name: any): string {
     input[len(input)] = b;
   }
   let digest = _hash.sha1(input);
-  let bytes = digest[0:16];
+  let bytes = digest[0: 16];
   bytes[6] = (bytes[6] & 0x0F) | 0x50;
   bytes[8] = (bytes[8] & 0x3F) | 0x80;
   return _formatBytes(bytes);

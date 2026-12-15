@@ -84,8 +84,8 @@ fn _checkDelimiter(delimiter: string): void {
 // Consumes one record separator: `\r\n` as a pair, otherwise one character.
 fn _consumeNewline(state: map): void {
   if (state.text[state.pos] == "\r"
-      && state.pos + 1 < len(state.text)
-      && state.text[state.pos + 1] == "\n") {
+  && state.pos + 1 < len(state.text)
+  && state.text[state.pos + 1] == "\n") {
     state.pos = state.pos + 2;
   } else {
     state.pos = state.pos + 1;
@@ -102,13 +102,13 @@ fn _parseQuoted(state: map): string {
   while (state.pos < len(state.text)) {
     if (state.text[state.pos] == "\"") {
       if (state.pos + 1 < len(state.text)
-          && state.text[state.pos + 1] == "\"") {
-        out = out + state.text[start:state.pos] + "\"";
+      && state.text[state.pos + 1] == "\"") {
+        out = out + state.text[start: state.pos] + "\"";
         state.pos = state.pos + 2;
         start = state.pos;
         continue;
       }
-      out = out + state.text[start:state.pos];
+      out = out + state.text[start: state.pos];
       state.pos = state.pos + 1;
       if (state.pos >= len(state.text)) {
         return out;
@@ -119,14 +119,14 @@ fn _parseQuoted(state: map): string {
       }
       let at = _lineColumn(state.text, state.pos);
       _fail(state, "unexpected character after a closing quote (line "
-        + str(at.line) + ", column " + str(at.column) + ")");
+      + str(at.line) + ", column " + str(at.column) + ")");
       return out;
     }
     state.pos = state.pos + 1;
   }
   let at = _lineColumn(state.text, len(state.text));
   _fail(state, "unterminated quoted field (line "
-    + str(at.line) + ", column " + str(at.column) + ")");
+  + str(at.line) + ", column " + str(at.column) + ")");
   return out;
 }
 
@@ -145,7 +145,7 @@ fn _parseField(state: map): string {
     }
     state.pos = state.pos + 1;
   }
-  return state.text[start:state.pos];
+  return state.text[start: state.pos];
 }
 
 // One record, consuming its separator. A trailing delimiter therefore leaves
@@ -280,12 +280,12 @@ fn _escapeField(value: any, delimiter: string): string {
   i = 0;
   while (i < len(text)) {
     if (text[i] == "\"") {
-      out = out + text[start:i] + "\"\"";
+      out = out + text[start: i] + "\"\"";
       start = i + 1;
     }
     i = i + 1;
   }
-  return out + text[start:len(text)] + "\"";
+  return out + text[start: len(text)] + "\"";
 }
 
 // Serializes `rows` with `delimiter` between fields and `eol` between records.
@@ -415,7 +415,7 @@ fn fromMaps(records: array, columns: array): array {
     c = c + 1;
   }
   let rows = [];
-  rows[len(rows)] = columns[0:len(columns)];
+  rows[len(rows)] = columns[0: len(columns)];
   var r = 0;
   while (r < len(records)) {
     let record = records[r];
@@ -445,7 +445,7 @@ fn fromMaps(records: array, columns: array): array {
 //   r.feed("a,\"b");
 //   r.feed(" c\"\n");
 //   r.next() // ["a", "b c"]
-  /** An incremental CSV reader fed with text chunks. */
+/** An incremental CSV reader fed with text chunks. */
 class CsvReader {
   /** The text not yet parsed. */
   buffer: string;
@@ -509,11 +509,11 @@ class CsvReader {
       record = self.buffer;
       self.buffer = "";
     } else {
-      record = self.buffer[0:end];
-      self.buffer = self.buffer[end + 1:len(self.buffer)];
+      record = self.buffer[0: end];
+      self.buffer = self.buffer[end + 1: len(self.buffer)];
     }
     if (len(record) > 0 && record[len(record) - 1] == "\r") {
-      record = record[0:len(record) - 1];
+      record = record[0: len(record) - 1];
     }
     return parseWith(record, self.delimiter)[0];
   }

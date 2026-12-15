@@ -87,6 +87,7 @@
 - [std.ui.animation](std.ui.animation.md) — Animation primitives for `std.ui`.
 - [std.ui.browser](std.ui.browser.md) — Browser event bridge for a `std.ui` tree.
 - [std.ui.layout](std.ui.layout.md) — Standard library: layout containers.
+- [std.ui.reactive](std.ui.reactive.md) — Reactive state for `std.ui`: signals, computed values and effects.
 - [std.ui.theme](std.ui.theme.md) — Design tokens for `std.ui`.
 - [std.ui.widgets.Accordion](std.ui.widgets.Accordion.md) — `std.ui.widgets.Accordion` is a class module: one file, one public class.
 - [std.ui.widgets.Alert](std.ui.widgets.Alert.md) — `std.ui.widgets.Alert` is a class module: one file, one public class.

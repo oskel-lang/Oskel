@@ -189,7 +189,7 @@ fn _windowsWord(text: string): string {
   }
   for c in text {
     if (c == " " || c == "\t" || c == "\"" || c == "&" || c == "|" || c == "<"
-        || c == ">" || c == "^" || c == "(" || c == ")") {
+    || c == ">" || c == "^" || c == "(" || c == ")") {
       return shellQuote(text);
     }
   }

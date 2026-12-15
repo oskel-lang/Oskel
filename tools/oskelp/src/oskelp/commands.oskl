@@ -56,28 +56,28 @@ fn _manifestTemplate(name: string): string {
 
 fn _mainTemplate(name: string): string {
   return "// Entry point for the `${name}` package.\n"
-    + "// Run it with `oskelp run`; build a native binary with `oskelp build`.\n\n"
-    + "import { message } from ${name}.greeting;\n\n"
-    + "print(message(\"world\"));\n";
+  + "// Run it with `oskelp run`; build a native binary with `oskelp build`.\n\n"
+  + "import { message } from ${name}.greeting;\n\n"
+  + "print(message(\"world\"));\n";
 }
 
 fn _greetingTemplate(): string {
   return "// A module of the package. It is imported as `<package>.greeting`.\n\n"
-    + "fn message(name: string): string {\n"
-    + "  return \"Hello, \${name}!\";\n"
-    + "}\n";
+  + "fn message(name: string): string {\n"
+  + "  return \"Hello, \${name}!\";\n"
+  + "}\n";
 }
 
 fn _testTemplate(name: string): string {
   return "// Run with `oskelp test`. Every `@Test` function is one test.\n\n"
-    + "import { message } from ${name}.greeting;\n\n"
-    + "@Test\n"
-    + "fn greets(): void {\n"
-    + "  let text = message(\"test\");\n"
-    + "  if (text != \"Hello, test!\") {\n"
-    + "    panic(\"expected 'Hello, test!', got '\${text}'\");\n"
-    + "  }\n"
-    + "}\n";
+  + "import { message } from ${name}.greeting;\n\n"
+  + "@Test\n"
+  + "fn greets(): void {\n"
+  + "  let text = message(\"test\");\n"
+  + "  if (text != \"Hello, test!\") {\n"
+  + "    panic(\"expected 'Hello, test!', got '\${text}'\");\n"
+  + "  }\n"
+  + "}\n";
 }
 
 fn _writeIfMissing(target: string, text: string): void {
@@ -93,7 +93,7 @@ fn _derivePackageName(directory: string): string {
   var name = "";
   for character in path.basename(directory) {
     let alpha = (character >= "a" && character <= "z")
-      || (character >= "A" && character <= "Z");
+    || (character >= "A" && character <= "Z");
     let digit = character >= "0" && character <= "9";
     if (alpha || digit || character == "_") {
       name = name + character;
@@ -245,7 +245,7 @@ fn _validRequirement(requirement: string): bool {
     for candidate in [">=", "<=", ">", "<", "=", "^", "~"] {
       if (op == "" && text.startsWith(candidate)) {
         op = candidate;
-        text = text[len(candidate):len(text)].trim();
+        text = text[len(candidate): len(text)].trim();
       }
     }
     if (text == "") {
@@ -343,8 +343,8 @@ fn commandAdd(name: string, pathOption: string, version: string, manifestPath: s
     return kUsage;
   }
   let dependencyDir = path.isAbsolute(pathOption)
-    ? path.normalize(pathOption)
-    : path.normalize(path.join(dirs.currentDir(), pathOption));
+  ? path.normalize(pathOption)
+  : path.normalize(path.join(dirs.currentDir(), pathOption));
   if (workspace.samePath(package.dir, dependencyDir)) {
     report("a package cannot depend on itself");
     return kFailure;
@@ -660,71 +660,71 @@ fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: s
   var filtered = 0;
   var anyTests = false;
   for package in selected.value {
-  let environment = project.environment(package, prepared.depsDir);
-  let testsDir = path.join(package.dir, "tests");
-  let sources = files.sourceFiles(testsDir);
-  if (len(sources) == 0) {
-    if (!ws.isWorkspace) {
-      print("no tests found under ${path.relative(package.dir, testsDir)}");
-      return 0;
-    }
-    print("no tests found under ${package.name}/tests");
-    continue;
-  }
-  anyTests = true;
-  let binaryDir = _targetDir(ws, package, "tests");
-  files.makeDirs(binaryDir);
-  for file in sources {
-    let display = _display(ws, package, file);
-    let base = _binaryName(testsDir, file);
-    let listing = path.join(binaryDir, base + ".tests");
-    let discovery = project.run(lister, ["--list-tests", file, "-o", listing], environment, package.dir);
-    if (discovery != 0) {
-      print("test ${display} ... FAILED (discovery exit ${discovery})");
-      failed = failed + 1;
+    let environment = project.environment(package, prepared.depsDir);
+    let testsDir = path.join(package.dir, "tests");
+    let sources = files.sourceFiles(testsDir);
+    if (len(sources) == 0) {
+      if (!ws.isWorkspace) {
+        print("no tests found under ${path.relative(package.dir, testsDir)}");
+        return 0;
+      }
+      print("no tests found under ${package.name}/tests");
       continue;
     }
-    let names = _readNames(listing);
-    let fileMatches = filter == "" || display.contains(filter);
-    if (len(names) == 0) {
-      if (!fileMatches) {
-        filtered = filtered + 1;
+    anyTests = true;
+    let binaryDir = _targetDir(ws, package, "tests");
+    files.makeDirs(binaryDir);
+    for file in sources {
+      let display = _display(ws, package, file);
+      let base = _binaryName(testsDir, file);
+      let listing = path.join(binaryDir, base + ".tests");
+      let discovery = project.run(lister, ["--list-tests", file, "-o", listing], environment, package.dir);
+      if (discovery != 0) {
+        print("test ${display} ... FAILED (discovery exit ${discovery})");
+        failed = failed + 1;
         continue;
       }
-      write("test ${display} ... ");
-      let code = _runOne(file, path.join(binaryDir, base + project.executableSuffix()), nativeMode, target, mode, engine, environment, package.dir);
-      if (code == 0) {
-        print("ok");
-        passed = passed + 1;
-      } else {
-        print("FAILED (exit ${code})");
-        failed = failed + 1;
-      }
-      continue;
-    }
-    for name in names {
-      if (!fileMatches && !name.contains(filter)) {
-        filtered = filtered + 1;
+      let names = _readNames(listing);
+      let fileMatches = filter == "" || display.contains(filter);
+      if (len(names) == 0) {
+        if (!fileMatches) {
+          filtered = filtered + 1;
+          continue;
+        }
+        write("test ${display} ... ");
+        let code = _runOne(file, path.join(binaryDir, base + project.executableSuffix()), nativeMode, target, mode, engine, environment, package.dir);
+        if (code == 0) {
+          print("ok");
+          passed = passed + 1;
+        } else {
+          print("FAILED (exit ${code})");
+          failed = failed + 1;
+        }
         continue;
       }
-      write("test ${display}::${name} ... ");
-      let runner = path.join(binaryDir, base + "." + name + ".oskl");
-      var source = fs.readText(file);
-      if (len(source) > 0 && source[len(source) - 1] != "\n") {
-        source = source + "\n";
-      }
-      fs.writeText(runner, source + name + "();\n");
-      let code = _runOne(runner, path.join(binaryDir, base + "." + name + project.executableSuffix()), nativeMode, target, mode, engine, environment, package.dir);
-      dirs.remove(runner);
-      if (code == 0) {
-        print("ok");
-        passed = passed + 1;
-      } else {
-        print("FAILED (exit ${code})");
-        failed = failed + 1;
+      for name in names {
+        if (!fileMatches && !name.contains(filter)) {
+          filtered = filtered + 1;
+          continue;
+        }
+        write("test ${display}::${name} ... ");
+        let runner = path.join(binaryDir, base + "." + name + ".oskl");
+        var source = fs.readText(file);
+        if (len(source) > 0 && source[len(source) - 1] != "\n") {
+          source = source + "\n";
+        }
+        fs.writeText(runner, source + name + "();\n");
+        let code = _runOne(runner, path.join(binaryDir, base + "." + name + project.executableSuffix()), nativeMode, target, mode, engine, environment, package.dir);
+        dirs.remove(runner);
+        if (code == 0) {
+          print("ok");
+          passed = passed + 1;
+        } else {
+          print("FAILED (exit ${code})");
+          failed = failed + 1;
+        }
       }
     }
-  }
   }
   if (!anyTests) {
     return 0;
@@ -1088,7 +1088,7 @@ fn commandUpdate(manifestPath: string, name: string, precise: string): int {
       print("added ${packageName} ${after[packageName].version}");
       changed = true;
     } else if (before[packageName].version != after[packageName].version
-               || before[packageName].source != after[packageName].source) {
+    || before[packageName].source != after[packageName].source) {
       print("updated ${packageName} ${before[packageName].version} -> ${after[packageName].version}");
       changed = true;
     }

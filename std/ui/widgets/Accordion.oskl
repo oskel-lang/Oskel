@@ -67,7 +67,7 @@ class Accordion extends Component implements contracts.Interactive {
 
   /** Returns the widget with its colours set. */
   fn withStyle(background: int, borderColor: int, headerBackground: int,
-               color: int) {
+  color: int) {
     self.background = background;
     self.borderColor = borderColor;
     self.headerBackground = headerBackground;
@@ -180,7 +180,7 @@ class Accordion extends Component implements contracts.Interactive {
     while (i < len(self.rows)) {
       let row = self.rows[i];
       if (y >= self.y + row.headerY &&
-          y < self.y + row.headerY + self.headerHeight) {
+      y < self.y + row.headerY + self.headerHeight) {
         return row.index;
       }
       i = i + 1;
@@ -204,8 +204,8 @@ class Accordion extends Component implements contracts.Interactive {
     while (i < len(self.rows)) {
       let row = self.rows[i];
       if (self.isOpen(row.index) && y >= self.y + row.headerY +
-          self.headerHeight && y < self.y + row.headerY +
-          self.headerHeight + row.contentH) {
+      self.headerHeight && y < self.y + row.headerY +
+      self.headerHeight + row.contentH) {
         return row.index;
       }
       i = i + 1;
@@ -271,8 +271,8 @@ class Accordion extends Component implements contracts.Interactive {
             innerHeight = 0;
           }
           child.place(x + self.padding,
-                      y + row.headerY + self.headerHeight + self.padding,
-                      innerWidth, innerHeight, measure);
+          y + row.headerY + self.headerHeight + self.padding,
+          innerWidth, innerHeight, measure);
         }
       }
       i = i + 1;
@@ -284,10 +284,10 @@ class Accordion extends Component implements contracts.Interactive {
   fn collect(out: array) {
     let border = self.disabled ? self.disabledBackground : self.borderColor;
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, border,
-          "", 0, self.radius);
+    "", 0, self.radius);
     internal.pushRound(out, "rect", self.x + 1, self.y + 1, self.w - 2,
-          self.h - 2, self.background, "", 0,
-          self.radius > 1 ? self.radius - 1 : 0);
+    self.h - 2, self.background, "", 0,
+    self.radius > 1 ? self.radius - 1 : 0);
     var i = 0;
     while (i < len(self.rows)) {
       let row = self.rows[i];
@@ -301,22 +301,22 @@ class Accordion extends Component implements contracts.Interactive {
         fill = self.headerHover;
       }
       internal.pushRound(out, "rect", self.x + 1,
-            self.y + row.headerY, self.w - 2, self.headerHeight, fill,
-            "", 0, self.radius > 1 ? self.radius - 1 : 0);
+      self.y + row.headerY, self.w - 2, self.headerHeight, fill,
+      "", 0, self.radius > 1 ? self.radius - 1 : 0);
       let marker = self.isOpen(row.index) ? "v" : ">";
       let baseline = self.y + row.headerY +
-            int((self.headerHeight + 14) / 2);
+      int((self.headerHeight + 14) / 2);
       let textColor = enabled && !self.disabled ? self.color : self.disabledColor;
       let markerColor = enabled && !self.disabled ? self.mutedColor :
-            self.disabledColor;
+      self.disabledColor;
       internal.push(out, "text", self.x + self.padding, baseline, 14, 14,
-            markerColor, marker, 14);
+      markerColor, marker, 14);
       internal.push(out, "text", self.x + self.padding + 18, baseline,
-            self.w - self.padding * 2 - 18, 14, textColor,
-            self.items[row.index].title, 14);
+      self.w - self.padding * 2 - 18, 14, textColor,
+      self.items[row.index].title, 14);
       if (self.focus && row.index == self.pressedIndex && !self.disabled) {
         internal.push(out, "focus", self.x + 1, self.y + row.headerY,
-              self.w - 2, self.headerHeight, self.focusColor, "", 2);
+        self.w - 2, self.headerHeight, self.focusColor, "", 2);
       }
       if (self.isOpen(row.index)) {
         let child = self.items[row.index].child;

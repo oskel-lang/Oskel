@@ -49,7 +49,7 @@ let _arenaRelease = arenaRelease;
 // The read/write surface shared by `Buffer` and `Span`. A class supplies
 // `length`, `at`, `setAt` and `_checkRange`; the typed accessors, `bytes`,
 // `toString`, `copy` and `fill` are inherited from here.
-  /** A view over a byte buffer: typed reads and writes plus the bulk helpers. */
+/** A view over a byte buffer: typed reads and writes plus the bulk helpers. */
 trait ByteView {
   fn length(): int;
   fn at(index: int): int;
@@ -85,18 +85,18 @@ trait ByteView {
   fn u32LE(index: int): int {
     self._checkRange(index, 4);
     return self.at(index)
-      | (self.at(index + 1) << 8)
-      | (self.at(index + 2) << 16)
-      | (self.at(index + 3) << 24);
+    | (self.at(index + 1) << 8)
+    | (self.at(index + 2) << 16)
+    | (self.at(index + 3) << 24);
   }
 
   /** Reads an unsigned 32-bit integer, big-endian at `index`. */
   fn u32BE(index: int): int {
     self._checkRange(index, 4);
     return (self.at(index) << 24)
-      | (self.at(index + 1) << 16)
-      | (self.at(index + 2) << 8)
-      | self.at(index + 3);
+    | (self.at(index + 1) << 16)
+    | (self.at(index + 2) << 8)
+    | self.at(index + 3);
   }
 
   /**
@@ -106,26 +106,26 @@ trait ByteView {
   fn u64LE(index: int): int {
     self._checkRange(index, 8);
     return self.at(index)
-      | (self.at(index + 1) << 8)
-      | (self.at(index + 2) << 16)
-      | (self.at(index + 3) << 24)
-      | (self.at(index + 4) << 32)
-      | (self.at(index + 5) << 40)
-      | (self.at(index + 6) << 48)
-      | (self.at(index + 7) << 56);
+    | (self.at(index + 1) << 8)
+    | (self.at(index + 2) << 16)
+    | (self.at(index + 3) << 24)
+    | (self.at(index + 4) << 32)
+    | (self.at(index + 5) << 40)
+    | (self.at(index + 6) << 48)
+    | (self.at(index + 7) << 56);
   }
 
   /** Reads an unsigned 64-bit integer, big-endian at `index`. */
   fn u64BE(index: int): int {
     self._checkRange(index, 8);
     return (self.at(index) << 56)
-      | (self.at(index + 1) << 48)
-      | (self.at(index + 2) << 40)
-      | (self.at(index + 3) << 32)
-      | (self.at(index + 4) << 24)
-      | (self.at(index + 5) << 16)
-      | (self.at(index + 6) << 8)
-      | self.at(index + 7);
+    | (self.at(index + 1) << 48)
+    | (self.at(index + 2) << 40)
+    | (self.at(index + 3) << 32)
+    | (self.at(index + 4) << 24)
+    | (self.at(index + 5) << 16)
+    | (self.at(index + 6) << 8)
+    | self.at(index + 7);
   }
 
   // --- signed reads ---------------------------------------------------------
@@ -424,7 +424,7 @@ class Span implements ByteView {
     owner._checkOpen();
     if (start < 0 || size < 0 || start > owner._size || size > owner._size - start) {
       panic("mem.Span: range " + str(start) + ".." + str(start + size)
-        + " is outside a " + str(owner._size) + "-byte buffer");
+      + " is outside a " + str(owner._size) + "-byte buffer");
     }
     self._owner = owner;
     self._start = start;
@@ -445,7 +445,7 @@ class Span implements ByteView {
     self._owner._checkOpen();
     if (index < 0 || width < 0 || index > self._size || width > self._size - index) {
       panic("mem.Span: byte range " + str(index) + ".." + str(index + width)
-        + " is outside a " + str(self._size) + "-byte span");
+      + " is outside a " + str(self._size) + "-byte span");
     }
   }
 
@@ -483,7 +483,7 @@ class Span implements ByteView {
     self._owner._checkOpen();
     if (start < 0 || end < start || end > self._size) {
       panic("mem.Span: slice " + str(start) + ".." + str(end)
-        + " is outside a " + str(self._size) + "-byte span");
+      + " is outside a " + str(self._size) + "-byte span");
     }
     return Span(self._owner, self._start + start, end - start);
   }
@@ -876,7 +876,7 @@ class Buffer implements ByteView {
     self._checkOpen();
     if (index < 0 || width < 0 || index > self._size || width > self._size - index) {
       panic("mem.Buffer: byte range " + str(index) + ".." + str(index + width)
-        + " is outside a " + str(self._size) + "-byte buffer");
+      + " is outside a " + str(self._size) + "-byte buffer");
     }
   }
 
@@ -916,7 +916,7 @@ class Buffer implements ByteView {
     self._checkOpen();
     if (start < 0 || end < start || end > self._size) {
       panic("mem.Buffer: slice " + str(start) + ".." + str(end)
-        + " is outside a " + str(self._size) + "-byte buffer");
+      + " is outside a " + str(self._size) + "-byte buffer");
     }
     return Span(self, start, end - start);
   }
@@ -998,7 +998,7 @@ class CString {
     self._checkOpen();
     if (index < 0 || index >= self._size) {
       panic("mem.CString: index " + str(index) + " is outside a "
-        + str(self._size) + "-byte string");
+      + str(self._size) + "-byte string");
     }
   }
 
@@ -1126,7 +1126,7 @@ fn cstringOwn(value: cstring): CString {
 // and a `defer` here would not build for WebAssembly, which has no such
 // statement.
 /** Runs `body` and releases the arena memory it allocated when it returns a scalar. */
-fn scoped(body: fn(): any): any {
+fn scoped(body: fn (): any): any {
   let mark = _arenaMark();
   let value = body();
   if (_isScalar(value)) {
@@ -1138,7 +1138,7 @@ fn scoped(body: fn(): any): any {
 fn _isScalar(value: any): bool {
   let kind = type(value);
   return kind == "nil" || kind == "bool" || kind == "int"
-    || kind == "float" || kind == "double";
+  || kind == "float" || kind == "double";
 }
 
 // A `CString` copy of a buffer. Bytes after the first NUL are not visible

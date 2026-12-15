@@ -44,8 +44,8 @@ fn post(book: map, entry: map): map {
 
 fn postSimple(book: map, date: string, memo: string, debitCode: string, creditCode: string, amount: any): map {
   let entry = journal.entry(date, memo, [
-    journal.debitLine(debitCode, amount),
-    journal.creditLine(creditCode, amount),
+  journal.debitLine(debitCode, amount),
+  journal.creditLine(creditCode, amount),
   ]);
   return post(book, entry);
 }

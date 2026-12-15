@@ -52,7 +52,7 @@ class Skeleton extends Component {
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
-          self.color, "", 0, self.radius);
+    self.color, "", 0, self.radius);
   }
 
   /** Returns the deepest interactive widget at `x, y`, or `nil`. */

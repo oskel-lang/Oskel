@@ -24,8 +24,8 @@ class NumberField extends TextField {
 
   /** Creates the widget. */
   fn init(value: int, minimum: int, maximum: int, step: int,
-          onChange: function) {
-    super("0", "", nil);
+  onChange: function) {
+    super ("0", "", nil);
     self.minimum = minimum;
     self.maximum = maximum;
     self.step = step > 0 ? step : 1;
@@ -100,7 +100,7 @@ class NumberField extends TextField {
       return false;
     }
     let parsed = _numberClamp(int(self.value.trim()), self.minimum,
-      self.maximum);
+    self.maximum);
     let changed = self.setNumber(parsed);
     if (!changed) {
       self.value = str(self.current);
@@ -116,12 +116,12 @@ class NumberField extends TextField {
 
   fn _insideUp(x: int, y: int): bool {
     return x >= self._upX() && x < self.x + self.w &&
-           y >= self.y && y < self.y + self.h;
+    y >= self.y && y < self.y + self.h;
   }
 
   fn _insideDown(x: int, y: int): bool {
     return x >= self.x + self.w - self.stepperWidth && x < self._upX() &&
-           y >= self.y && y < self.y + self.h;
+    y >= self.y && y < self.y + self.h;
   }
 
   /** Appends the widget's display-list commands to `out`. */
@@ -129,16 +129,16 @@ class NumberField extends TextField {
     super.collect(out);
     let half = self.stepperWidth / 2;
     internal.pushRound(out, "rect", self.x + self.w - self.stepperWidth + 2,
-          self.y + 3, half - 2, self.h - 6, self.stepperBackground, "", 0,
-          self.radius);
+    self.y + 3, half - 2, self.h - 6, self.stepperBackground, "", 0,
+    self.radius);
     internal.pushRound(out, "rect", self._upX() + 1, self.y + 3,
-          half - 3, self.h - 6, self.stepperBackground, "", 0, self.radius);
+    half - 3, self.h - 6, self.stepperBackground, "", 0, self.radius);
     internal.push(out, "text", self.x + self.w - self.stepperWidth + 8,
-          self.y + int((self.h + self.size) / 2), half - 12, self.size,
-          self.stepperColor, "-", self.size);
+    self.y + int((self.h + self.size) / 2), half - 12, self.size,
+    self.stepperColor, "-", self.size);
     internal.push(out, "text", self._upX() + 7,
-          self.y + int((self.h + self.size) / 2), half - 12, self.size,
-          self.stepperColor, "+", self.size);
+    self.y + int((self.h + self.size) / 2), half - 12, self.size,
+    self.stepperColor, "+", self.size);
   }
 
   /** Updates the pressed state for `x, y`; true when it changed. */

@@ -78,7 +78,7 @@ fn open(path: string): ptr {
 
 // The `nil`-answering form of `open`: a probe for an optional library.
 /** Loads the shared library at `path`, or returns `nil` when it cannot. */
-fn openOrNil(path: string): ptr? {
+fn openOrNil(path: string): ptr ? {
   let attempt = pcall(() => _dlopen(path));
   if (attempt.ok) { return attempt.value; }
   return nil;
@@ -87,7 +87,7 @@ fn openOrNil(path: string): ptr? {
 // Whether `lib` exports `name`. A symbol that is missing is an answer here, not
 // an error, which is what makes a version probe a one-liner.
 /** True when the library exports `name`. */
-fn has(lib: ptr, name: string): bool {
+fn has(lib : ptr, name: string): bool {
   let attempt = pcall(() => _dlsym(lib, name));
   return attempt.ok;
 }
@@ -101,7 +101,7 @@ fn symbol(lib: ptr, name: string): ptr {
 
 // The `nil`-answering form of `symbol`.
 /** Returns the address of `name`, or `nil` when it is missing. */
-fn symbolOrNil(lib: ptr, name: string): ptr? {
+fn symbolOrNil(lib: ptr, name: string): ptr ? {
   let attempt = pcall(() => _dlsym(lib, name));
   if (attempt.ok) { return attempt.value; }
   return nil;
@@ -111,7 +111,7 @@ fn symbolOrNil(lib: ptr, name: string): ptr? {
 // The signature is validated before the address is used, so a typo raises
 // instead of producing a call with the wrong argument classes.
 /** Builds a callable from an address and a C signature. */
-fn bind(addr: ptr, signature: string): function {
+fn bind(addr : ptr, signature: string): function {
   return _cfn(addr, signature);
 }
 
@@ -147,7 +147,7 @@ fn address(value: ptr): int {
 // A handle for an integer address. Address zero is the null pointer, which is
 // `nil` here, so the result is nullable.
 /** Wraps an address as a `ptr`, or `nil` for zero. */
-fn pointer(value: int): ptr? {
+fn pointer(value: int): ptr ? {
   if (value == 0) { return nil; }
   return _intToPtr(value);
 }

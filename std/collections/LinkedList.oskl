@@ -41,7 +41,7 @@ class LinkedList {
     var slot = 0;
     if (len(self._free) > 0) {
       slot = self._free[len(self._free) - 1];
-      self._free = self._free[0:len(self._free) - 1];
+      self._free = self._free[0: len(self._free) - 1];
       self._values[slot] = value;
     } else {
       slot = len(self._values);

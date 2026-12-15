@@ -20,6 +20,13 @@ under `oskel build`. It produces a display list; a backend (Skia, SDL, a
 test) consumes the list. The module never calls a window or graphics API
 itself.
 
+`std/ui/reactive.oskl` is the signal graph: `signal` holds mutable state,
+`computed` derives a lazily memoized value and `effect` runs a side effect
+when anything it read changes. `bind` updates a widget in place and marks
+the tree dirty; `flush` runs the queued effects once per frame, and the
+window loop calls it. The graph is plain Oskel too, so it behaves
+identically on the VM, under `oskel build` and on WebAssembly.
+
 The display list carries `rect`, `text`, `focus`, `image`, `clip` and
 `clipEnd` commands. `clip` opens a rectangular clip that stays active until
 the matching `clipEnd`; a renderer must restore the previous clip there.
@@ -51,6 +58,26 @@ headless layout deterministic. A renderer that owns a real font passes its
 own measurer to `layoutWith`; the tree itself never calls a graphics API.
 
 ## Functions
+
+### `invalidate(): void`
+
+Marks the widget tree as changed, so the next `flush` re-lays it out. A raw
+`effect` that mutates a widget calls it; `bind` calls it for you.
+
+### `bind(source: any, apply: function): any`
+
+Runs `apply` whenever `source` or anything else `apply` reads changes. The
+first run is immediate. The window loop calls `flush` once per frame and
+lays the tree out again when a bound value changed.
+
+  let label = ui.Text("0", 24);
+  ui.bind(count, (value: any) => { label.content = str(value); });
+
+### `flush(): bool`
+
+Runs the queued effects and answers whether a bound widget changed, so the
+caller can lay the tree out again. The window loop calls it once per frame;
+a headless caller calls it before `layout`.
 
 ### `imageRect(x: int, y: int, w: int, h: int, naturalWidth: int, naturalHeight: int, fit: string): array`
 
@@ -679,6 +706,34 @@ let
 let
 
 ### `clamp01`
+
+let
+
+### `Signal`
+
+let
+
+### `Computed`
+
+let
+
+### `Effect`
+
+let
+
+### `signal`
+
+let
+
+### `computed`
+
+let
+
+### `effect`
+
+let
+
+### `untrack`
 
 let
 

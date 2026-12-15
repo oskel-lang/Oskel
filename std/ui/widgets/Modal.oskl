@@ -67,7 +67,7 @@ class Modal extends Component implements contracts.Interactive {
 
   /** Returns the widget with its colours set. */
   fn withStyle(background: int, borderColor: int, color: int,
-               mutedColor: int) {
+  mutedColor: int) {
     self.background = background;
     self.borderColor = borderColor;
     self.color = color;
@@ -108,13 +108,13 @@ class Modal extends Component implements contracts.Interactive {
 
   fn _closeRect(): array {
     return [self.cardX + self.cardW - self.padding - self.closeSize,
-            self.cardY + (self.titleHeight - self.closeSize) / 2,
-            self.closeSize, self.closeSize];
+    self.cardY + (self.titleHeight - self.closeSize) / 2,
+    self.closeSize, self.closeSize];
   }
 
   fn _insideCard(x: int, y: int): bool {
     return x >= self.cardX && x < self.cardX + self.cardW &&
-           y >= self.cardY && y < self.cardY + self.cardH;
+    y >= self.cardY && y < self.cardY + self.cardH;
   }
 
   fn _insideClose(x: int, y: int): bool {
@@ -123,7 +123,7 @@ class Modal extends Component implements contracts.Interactive {
     }
     let rect = self._closeRect();
     return x >= rect[0] && x < rect[0] + rect[2] &&
-           y >= rect[1] && y < rect[1] + rect[3];
+    y >= rect[1] && y < rect[1] + rect[3];
   }
 
   /** Measures the widget within `maxWidth` using `measure` for text. */
@@ -166,8 +166,8 @@ class Modal extends Component implements contracts.Interactive {
       innerH = 0;
     }
     self.child.place(self.cardX + self.padding,
-                     self.cardY + self.titleHeight + self.padding,
-                     innerW, innerH, measure);
+    self.cardY + self.titleHeight + self.padding,
+    innerW, innerH, measure);
     return self;
   }
 
@@ -177,17 +177,17 @@ class Modal extends Component implements contracts.Interactive {
       return;
     }
     internal.push(out, "rect", self.x, self.y, self.w, self.h,
-          self.scrimColor, "", 0);
+    self.scrimColor, "", 0);
     let innerRadius = self.radius > 1 ? self.radius - 1 : 0;
     internal.pushRound(out, "rect", self.cardX, self.cardY, self.cardW,
-          self.cardH, self.borderColor, "", 0, self.radius);
+    self.cardH, self.borderColor, "", 0, self.radius);
     internal.pushRound(out, "rect", self.cardX + 1, self.cardY + 1,
-          self.cardW - 2, self.cardH - 2, self.background, "", 0,
-          innerRadius);
+    self.cardW - 2, self.cardH - 2, self.background, "", 0,
+    innerRadius);
     let baseline = self.cardY + int((self.titleHeight + 16) / 2);
     internal.push(out, "text", self.cardX + self.padding, baseline,
-          self.cardW - self.padding * 2 - self.closeSize - 8, 16,
-          self.color, self.title, 16);
+    self.cardW - self.padding * 2 - self.closeSize - 8, 16,
+    self.color, self.title, 16);
     if (self.onClose != nil) {
       let rect = self._closeRect();
       let closeColor = self.hoverClose ? self.closeHoverColor : self.mutedColor;
@@ -195,7 +195,7 @@ class Modal extends Component implements contracts.Interactive {
       let glyphX = rect[0] + (rect[2] - 8) / 2;
       let glyphY = rect[1] + (rect[3] + glyphSize) / 2;
       internal.push(out, "text", glyphX, glyphY, rect[2] - 12,
-            rect[3] - 12, closeColor, "x", glyphSize);
+      rect[3] - 12, closeColor, "x", glyphSize);
     }
     self.child.collect(out);
   }

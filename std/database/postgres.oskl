@@ -68,7 +68,7 @@ fn _trim(text: string): string {
       break;
     }
   }
-  return text[0:end];
+  return text[0: end];
 }
 
 fn _cstrOrNil(value: any): any {
@@ -80,17 +80,17 @@ fn _cstrOrNil(value: any): any {
 
 fn _isIsolation(level: string): bool {
   return level == db.ISOLATION_NONE || level == db.READ_UNCOMMITTED
-    || level == db.READ_COMMITTED || level == db.REPEATABLE_READ
-    || level == db.SERIALIZABLE;
+  || level == db.READ_COMMITTED || level == db.REPEATABLE_READ
+  || level == db.SERIALIZABLE;
 }
 
 fn _retryableState(state: string): bool {
-  if (len(state) >= 2 && state[0:2] == "08") {
+  if (len(state) >= 2 && state[0: 2] == "08") {
     return true;
   }
   return state == "40001" || state == "40P01" || state == "55P03"
-    || state == "53300" || state == "57P01" || state == "57P02"
-    || state == "57P03";
+  || state == "53300" || state == "57P01" || state == "57P02"
+  || state == "57P03";
 }
 
 fn _field(result: any, code: int): any {
@@ -135,13 +135,13 @@ fn _resultError(op: string, result: any): db.DbError {
 
 fn _failure(op: string, message: string, state: string): map {
   return {ok: false, value: nil, error: db.DbError({
-    message: message,
-    code: 0,
-    sqlState: state,
-    driver: "postgres",
-    operation: op,
-    retryable: _retryableState(state),
-  })};
+      message: message,
+      code: 0,
+      sqlState: state,
+      driver: "postgres",
+      operation: op,
+      retryable: _retryableState(state),
+    })};
 }
 
 // --- type OIDs -------------------------------------------------------------
@@ -163,7 +163,7 @@ fn _typeOfOid(oid: int): string {
     return db.TYPE_BLOB;
   }
   if (oid == DATEOID || oid == TIMEOID || oid == TIMESTAMPOID
-      || oid == TIMESTAMPTZOID) {
+  || oid == TIMESTAMPTZOID) {
     return db.TYPE_TIMESTAMP;
   }
   if (oid == UUIDOID) {
@@ -210,7 +210,7 @@ fn _bytea(value: array): string {
 }
 
 fn _decodeBytea(text: string): any {
-  if (len(text) < 2 || text[0:2] != "\\x") {
+  if (len(text) < 2 || text[0: 2] != "\\x") {
     return text;
   }
   let out = [];
@@ -250,24 +250,24 @@ fn _encode(value: any): map {
   let kind = _type(value);
   if (kind == "bool") {
     return {ok: true, value: {
-      isNull: false,
-      text: value ? "true" : "false",
-    }, error: nil};
+        isNull: false,
+        text: value ? "true" : "false",
+      }, error: nil};
   }
   if (kind == "int") {
     return {ok: true, value: {
-      isNull: false, text: _str(value),
-    }, error: nil};
+        isNull: false, text: _str(value),
+      }, error: nil};
   }
   if (kind == "float" || kind == "double") {
     return {ok: true, value: {
-      isNull: false, text: _str(value),
-    }, error: nil};
+        isNull: false, text: _str(value),
+      }, error: nil};
   }
   if (kind == "string" || kind == "cstring") {
     return {ok: true, value: {
-      isNull: false, text: _str(value),
-    }, error: nil};
+        isNull: false, text: _str(value),
+      }, error: nil};
   }
   if (kind == "array") {
     var i = 0;
@@ -275,16 +275,16 @@ fn _encode(value: any): map {
       let item = value[i];
       if (_type(item) != "int" || item < 0 || item > 255) {
         return _failure("bind", "a blob must be an array of bytes (0..255)",
-          db.SQLSTATE_INVALID_PARAMETER);
+        db.SQLSTATE_INVALID_PARAMETER);
       }
       i = i + 1;
     }
     return {ok: true, value: {
-      isNull: false, text: _bytea(value),
-    }, error: nil};
+        isNull: false, text: _bytea(value),
+      }, error: nil};
   }
   return _failure("bind", "cannot bind a value of type '" + kind + "'",
-    db.SQLSTATE_DATATYPE_MISMATCH);
+  db.SQLSTATE_DATATYPE_MISMATCH);
 }
 
 // --- SQL placeholders ------------------------------------------------------
@@ -332,7 +332,7 @@ fn _hasDollarPlaceholder(sql: string): bool {
       continue;
     }
     if (c == "-" && i + 1 < len(sql) && sql[i + 1] == "-") {
-      let rest = sql[i:len(sql)];
+      let rest = sql[i: len(sql)];
       let at = rest.indexOf("\n");
       if (at < 0) {
         return false;
@@ -341,7 +341,7 @@ fn _hasDollarPlaceholder(sql: string): bool {
       continue;
     }
     if (c == "/" && i + 1 < len(sql) && sql[i + 1] == "*") {
-      let rest = sql[i:len(sql)];
+      let rest = sql[i: len(sql)];
       let at = rest.indexOf("*/");
       if (at < 0) {
         return false;
@@ -412,25 +412,25 @@ fn _rewrite(sql: string): map {
       continue;
     }
     if (c == "-" && i + 1 < len(sql) && sql[i + 1] == "-") {
-      let rest = sql[i:len(sql)];
+      let rest = sql[i: len(sql)];
       let at = rest.indexOf("\n");
       if (at < 0) {
         out = out + rest;
         i = len(sql);
       } else {
-        out = out + rest[0:at];
+        out = out + rest[0: at];
         i = i + at;
       }
       continue;
     }
     if (c == "/" && i + 1 < len(sql) && sql[i + 1] == "*") {
-      let rest = sql[i:len(sql)];
+      let rest = sql[i: len(sql)];
       let at = rest.indexOf("*/");
       if (at < 0) {
         out = out + rest;
         i = len(sql);
       } else {
-        out = out + rest[0:at + 2];
+        out = out + rest[0: at + 2];
         i = i + at + 2;
       }
       continue;
@@ -441,7 +441,7 @@ fn _rewrite(sql: string): map {
         j = j + 1;
       }
       if (j > i + 1) {
-        let n = _int(sql[i + 1:j]);
+        let n = _int(sql[i + 1: j]);
         if (n > max) {
           max = n;
         }
@@ -458,7 +458,7 @@ fn _rewrite(sql: string): map {
         while (k < len(sql) && sql[k] >= "0" && sql[k] <= "9") {
           k = k + 1;
         }
-        n = _int(sql[j:k]);
+        n = _int(sql[j: k]);
         j = k;
       }
       out = out + "$" + _str(n);
@@ -485,14 +485,14 @@ fn _isKeyword(key: string): bool {
   }
   let first = key[0];
   if (!((first >= "a" && first <= "z") || (first >= "A" && first <= "Z")
-      || first == "_")) {
+  || first == "_")) {
     return false;
   }
   var i = 1;
   while (i < len(key)) {
     let c = key[i];
     if (!((c >= "a" && c <= "z") || (c >= "A" && c <= "Z")
-        || (c >= "0" && c <= "9") || c == "_")) {
+    || (c >= "0" && c <= "9") || c == "_")) {
       return false;
     }
     i = i + 1;
@@ -546,7 +546,7 @@ fn _conninfo(url: map, options: map): map {
     if (path != nil) {
       path = _url.decodeComponent(path);
       if (len(path) > 0 && path[0] == "/") {
-        path = path[1:len(path)];
+        path = path[1: len(path)];
       }
       database = path;
     }
@@ -575,7 +575,7 @@ fn _conninfo(url: map, options: map): map {
       }
       if (!_isKeyword(pair.name)) {
         return _failure("connect", "invalid connection option '" + pair.name
-          + "'", db.SQLSTATE_INVALID_PARAMETER);
+        + "'", db.SQLSTATE_INVALID_PARAMETER);
       }
       _add(parts, pair.name, pair.value);
     }
@@ -583,12 +583,12 @@ fn _conninfo(url: map, options: map): map {
 
   for key in options {
     if (key == "host" || key == "port" || key == "database" || key == "dbname"
-        || key == "user" || key == "password" || key == "mode") {
+    || key == "user" || key == "password" || key == "mode") {
       continue;
     }
     if (!_isKeyword(key)) {
       return _failure("connect", "invalid connection option '" + key + "'",
-        db.SQLSTATE_INVALID_PARAMETER);
+      db.SQLSTATE_INVALID_PARAMETER);
     }
     _add(parts, key, options[key]);
   }
@@ -618,7 +618,7 @@ class _PostgresDriver extends db.Driver {
     let handle = PQconnectdb(conninfo.value);
     if (handle == nil) {
       return _failure("connect", "libpq could not allocate a connection",
-        db.SQLSTATE_CONNECTION_FAILED);
+      db.SQLSTATE_CONNECTION_FAILED);
     }
     if (PQstatus(handle) != CONNECTION_OK) {
       let message = _trim(_cstr(PQerrorMessage(handle)));
@@ -645,7 +645,7 @@ class _PostgresConnection extends db.Connection {
   _statements: array;
 
   fn init(handle: any, url: map, options: map) {
-    super("postgres", url, options);
+    super ("postgres", url, options);
     self._handle = handle;
     self._statements = [];
   }
@@ -663,7 +663,7 @@ class _PostgresConnection extends db.Connection {
       return rewritten;
     }
     let statement = _PostgresStatement(self, sql, str(rewritten.value.sql),
-      _int(rewritten.value.count));
+    _int(rewritten.value.count));
     self._statements.push(statement);
     return {ok: true, value: statement, error: nil};
   }
@@ -671,13 +671,13 @@ class _PostgresConnection extends db.Connection {
   fn _begin(isolation: string): map {
     if (!_isIsolation(isolation)) {
       return _failure("begin", "unknown isolation level '" + isolation + "'",
-        db.SQLSTATE_INVALID_PARAMETER);
+      db.SQLSTATE_INVALID_PARAMETER);
     }
     if (isolation == db.ISOLATION_NONE) {
       return self._execSimple("begin", "BEGIN");
     }
     return self._execSimple("begin",
-      "BEGIN ISOLATION LEVEL " + isolation);
+    "BEGIN ISOLATION LEVEL " + isolation);
   }
 
   fn _commit(): map {
@@ -691,7 +691,7 @@ class _PostgresConnection extends db.Connection {
   fn _execSimple(op: string, sql: string): map {
     if (self._handle == nil) {
       return _failure(op, "the connection is closed",
-        db.SQLSTATE_CONNECTION_FAILED);
+      db.SQLSTATE_CONNECTION_FAILED);
     }
     let result = PQexec(self._handle, sql);
     if (result == nil) {
@@ -723,7 +723,7 @@ class _PostgresConnection extends db.Connection {
   fn _meta(): map {
     return {
       serverVersion: _cstrOrNil(PQparameterStatus(self._handle,
-        "server_version")),
+      "server_version")),
       serverVersionNumber: _int(PQserverVersion(self._handle)),
       database: _cstrOrNil(PQdb(self._handle)),
       user: _cstrOrNil(PQuser(self._handle)),
@@ -748,7 +748,7 @@ class _PostgresStatement extends db.Statement {
   _changedRows: int;
 
   fn init(conn: _PostgresConnection, sql: string, rewritten: string, count: int) {
-    super(conn, sql);
+    super (conn, sql);
     self._conn2 = conn;
     self._rewritten = rewritten;
     self._count = count;
@@ -767,19 +767,19 @@ class _PostgresStatement extends db.Statement {
 
   fn _fail(op: string, message: string, state: string): map {
     return {ok: false, value: nil, error: db.DbError({
-      message: message,
-      code: 0,
-      sqlState: state,
-      driver: "postgres",
-      operation: op,
-      retryable: _retryableState(state),
-    })};
+        message: message,
+        code: 0,
+        sqlState: state,
+        driver: "postgres",
+        operation: op,
+        retryable: _retryableState(state),
+      })};
   }
 
   fn _bindOne(index: int, value: any): map {
     if (index < 0 || index >= self._count) {
       return self._fail("bind", "parameter index out of range: " + _str(index),
-        db.SQLSTATE_INVALID_PARAMETER);
+      db.SQLSTATE_INVALID_PARAMETER);
     }
     let encoded = _encode(value);
     if (!encoded.ok) {
@@ -878,21 +878,21 @@ class _PostgresStatement extends db.Statement {
       i = i + 1;
     }
     return {ok: true, value: {
-      storage: storage,
-      pointers: pointers,
-      values: pointers.ptrAt(0),
-    }, error: nil};
+        storage: storage,
+        pointers: pointers,
+        values: pointers.ptrAt(0),
+      }, error: nil};
   }
 
   fn _execute(): map {
     let handle = self._conn2._handle;
     if (handle == nil) {
       return self._fail("step", "the connection is closed",
-        db.SQLSTATE_CONNECTION_FAILED);
+      db.SQLSTATE_CONNECTION_FAILED);
     }
     if (self._count == 0) {
       let result = PQexecParams(handle, self._rewritten, 0, nil, nil, nil,
-        nil, 0);
+      nil, 0);
       return self._accept(result);
     }
     let vector = self._vector();
@@ -901,7 +901,7 @@ class _PostgresStatement extends db.Statement {
     }
     let values: ptr = vector.value.values;
     let result = PQexecParams(handle, self._rewritten, self._count,
-      nil, values, nil, nil, 0);
+    nil, values, nil, nil, 0);
     vector.value.storage.close();
     vector.value.pointers.close();
     return self._accept(result);
@@ -910,7 +910,7 @@ class _PostgresStatement extends db.Statement {
   fn _accept(result: any): map {
     if (result == nil) {
       return self._fail("step", self._conn2._errorMessage(),
-        db.SQLSTATE_CONNECTION_FAILED);
+      db.SQLSTATE_CONNECTION_FAILED);
     }
     let status = PQresultStatus(result);
     if (status == PGRES_TUPLES_OK) {
@@ -932,10 +932,10 @@ class _PostgresStatement extends db.Statement {
       return {ok: true, value: nil, error: nil};
     }
     if (status == PGRES_COPY_OUT || status == PGRES_COPY_IN
-        || status == PGRES_COPY_BOTH) {
+    || status == PGRES_COPY_BOTH) {
       PQclear(result);
       return self._fail("step", "COPY is not supported by std.database",
-        db.SQLSTATE_FEATURE_NOT_SUPPORTED);
+      db.SQLSTATE_FEATURE_NOT_SUPPORTED);
     }
     let error = _resultError("step", result);
     PQclear(result);
@@ -973,7 +973,7 @@ class _PostgresStatement extends db.Statement {
   fn _row(): map {
     if (self._result == nil || self._rowIndex >= self._ntuples) {
       return self._fail("row", "no current row; call step() first",
-        db.SQLSTATE_INVALID_CURSOR);
+      db.SQLSTATE_INVALID_CURSOR);
     }
     let out = {};
     let fields = PQnfields(self._result);

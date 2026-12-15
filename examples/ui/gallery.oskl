@@ -30,60 +30,60 @@ fn closeModal(): void {
 
 fn content(): any {
   let table = ui.Table(["Name", "Status", "Owner"], [
-    ["Design tokens", "Ready", "Ana"],
-    ["Screenshot pass", "Review", "Luis"],
-    ["Dark mode", "Ready", "Mia"],
-    ["Theme audit", "Ready", "Ana"],
-    ["Release notes", "Draft", "Luis"],
+  ["Design tokens", "Ready", "Ana"],
+  ["Screenshot pass", "Review", "Luis"],
+  ["Dark mode", "Ready", "Mia"],
+  ["Theme audit", "Ready", "Ana"],
+  ["Release notes", "Draft", "Luis"],
   ]).withResizable(true);
   let overview = ui.Column(theme.spacingSmall, [
-    ui.Breadcrumb(["Workspace", "Components", "Gallery"], 2,
-                  (index: int) => nil),
-    table,
+  ui.Breadcrumb(["Workspace", "Components", "Gallery"], 2,
+  (index: int) => nil),
+  table,
   ]);
   let activity = ui.Column(theme.spacingSmall, [
-    ui.Text("No pending reviews.", theme.fontBody).withColor(theme.muted),
+  ui.Text("No pending reviews.", theme.fontBody).withColor(theme.muted),
   ]);
   return ui.Column(theme.spacingMedium, [
-    ui.Text("Application widgets", theme.fontHeading),
-    ui.Text("Select, tabs, table, spinner, toast and tooltip on one themed surface.",
-            theme.fontBody).withColor(theme.muted),
-    ui.Row(theme.spacingSmall, [
-      ui.Select(["All items", "Ready", "Review"], 0, (index: int) => nil),
-      ui.Spinner().withSize(28),
-      ui.Text("Syncing", theme.fontSmall).withColor(theme.muted),
-      ui.Badge("LIVE"),
-      ui.Button("Open dialog", () => openModal()),
-    ]),
-    ui.Panel(theme.surfaceAlt, 12,
-             ui.TabView(["Overview", "Activity"], [overview, activity], 0,
-                        (index: int) => nil)).withRadius(theme.radiusMedium),
-    ui.Row(theme.spacingMedium, [
-      ui.ProgressBar(3, 4).withSize(120, 8),
-      ui.Text("3 of 4 ready", theme.fontSmall).withColor(theme.muted),
-      ui.Switch("Auto-save", true, (checked: bool) => nil),
-      ui.Checkbox("Notify me", true, (checked: bool) => nil),
-    ]),
+  ui.Text("Application widgets", theme.fontHeading),
+  ui.Text("Select, tabs, table, spinner, toast and tooltip on one themed surface.",
+  theme.fontBody).withColor(theme.muted),
+  ui.Row(theme.spacingSmall, [
+  ui.Select(["All items", "Ready", "Review"], 0, (index: int) => nil),
+  ui.Spinner().withSize(28),
+  ui.Text("Syncing", theme.fontSmall).withColor(theme.muted),
+  ui.Badge("LIVE"),
+  ui.Button("Open dialog", () => openModal()),
+  ]),
+  ui.Panel(theme.surfaceAlt, 12,
+  ui.TabView(["Overview", "Activity"], [overview, activity], 0,
+  (index: int) => nil)).withRadius(theme.radiusMedium),
+  ui.Row(theme.spacingMedium, [
+  ui.ProgressBar(3, 4).withSize(120, 8),
+  ui.Text("3 of 4 ready", theme.fontSmall).withColor(theme.muted),
+  ui.Switch("Auto-save", true, (checked: bool) => nil),
+  ui.Checkbox("Notify me", true, (checked: bool) => nil),
+  ]),
   ]);
 }
 
 fn main(): void {
   modal = ui.Modal("Rename item",
-    ui.Column(theme.spacingSmall, [
-      ui.Text("Choose a workspace for this component.", theme.fontBody),
-      ui.Select(["Design system", "Marketing site", "Docs"], 0,
-                (index: int) => nil),
-      ui.Row(theme.spacingSmall, [
-        ui.Button("Cancel", () => closeModal()),
-        ui.Button("Save", () => closeModal()),
-      ]),
-    ]), 380, 230, () => closeModal());
+  ui.Column(theme.spacingSmall, [
+  ui.Text("Choose a workspace for this component.", theme.fontBody),
+  ui.Select(["Design system", "Marketing site", "Docs"], 0,
+  (index: int) => nil),
+  ui.Row(theme.spacingSmall, [
+  ui.Button("Cancel", () => closeModal()),
+  ui.Button("Save", () => closeModal()),
+  ]),
+  ]), 380, 230, () => closeModal());
   modal.hide();
 
   let toast = ui.Toast("All changes saved", "success", nil);
   let tooltip = ui.Tooltip("Opens a themed dialog").show();
   let root = ui.Window("Oskel Gallery", WIDTH, HEIGHT,
-                       ui.Padding(24, content()));
+  ui.Padding(24, content()));
   root.background = theme.background;
   let overlay = ui.Overlay([modal]);
   _ = overlay.add(toast, WIDTH - 300, HEIGHT - 96);

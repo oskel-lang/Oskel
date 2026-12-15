@@ -118,12 +118,12 @@ fn exportCsv(book: map): string {
   for entry in core.sortedEntries(book) {
     for line in entry.lines {
       rows[len(rows)] = [
-        entry.id,
-        entry.date,
-        entry.memo,
-        line.account,
-        money.format(line.debit),
-        money.format(line.credit),
+      entry.id,
+      entry.date,
+      entry.memo,
+      line.account,
+      money.format(line.debit),
+      money.format(line.credit),
       ];
     }
   }

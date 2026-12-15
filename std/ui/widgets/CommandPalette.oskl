@@ -47,7 +47,7 @@ class CommandPalette extends TextField {
   fn init(commands: array, onRun: any) {
     self.commands = commands;
     self.onRun = onRun;
-    super("", "Type a command...", (value: string) => self._filter());
+    super ("", "Type a command...", (value: string) => self._filter());
   }
 
   /** Returns the widget with its width set. */
@@ -76,7 +76,7 @@ class CommandPalette extends TextField {
 
   /** Returns the panel with its colours set. */
   fn withPanelStyle(background: int, borderColor: int, rowHover: int,
-                    rowActive: int, rowColor: int, rowActiveColor: int) {
+  rowActive: int, rowColor: int, rowActiveColor: int) {
     self.panelBackground = background;
     self.borderColor = borderColor;
     self.rowHover = rowHover;
@@ -173,7 +173,7 @@ class CommandPalette extends TextField {
 
   fn _rowAt(x: int, y: int): int {
     if (x < self.panelX || x >= self.panelX + self.panelW ||
-        y < self._listTop()) {
+    y < self._listTop()) {
       return -1;
     }
     let local = int((y - self._listTop()) / self.rowHeight);
@@ -185,7 +185,7 @@ class CommandPalette extends TextField {
 
   fn _insidePanel(x: int, y: int): bool {
     return x >= self.panelX && x < self.panelX + self.panelW &&
-           y >= self.panelY && y < self.panelY + self.panelH;
+    y >= self.panelY && y < self.panelY + self.panelH;
   }
 
   /** Measures the widget within `maxWidth` using `measure` for text. */
@@ -197,7 +197,7 @@ class CommandPalette extends TextField {
       return [self.viewW, self.viewH];
     }
     return [self.width, self.headerHeight + self.maxRows * self.rowHeight +
-            self.panelPadding * 2];
+    self.panelPadding * 2];
   }
 
   /** Places the widget at `x, y` with size `w, h`. */
@@ -215,7 +215,7 @@ class CommandPalette extends TextField {
     }
     let rows = self._visibleRows();
     self.panelH = self.headerHeight + rows * self.rowHeight +
-          self.panelPadding * 2;
+    self.panelPadding * 2;
     if (self.panelH > h - 40) {
       self.panelH = h - 40;
     }
@@ -230,24 +230,24 @@ class CommandPalette extends TextField {
       return;
     }
     internal.push(out, "rect", self.x, self.y, self.w, self.h,
-          self.scrimColor, "", 0);
+    self.scrimColor, "", 0);
     internal.pushRound(out, "rect", self.panelX, self.panelY, self.panelW,
-          self.panelH, self.borderColor, "", 0, self.radius);
+    self.panelH, self.borderColor, "", 0, self.radius);
     internal.pushRound(out, "rect", self.panelX + 1, self.panelY + 1,
-          self.panelW - 2, self.panelH - 2, self.panelBackground, "", 0,
-          self.radius > 1 ? self.radius - 1 : 0);
+    self.panelW - 2, self.panelH - 2, self.panelBackground, "", 0,
+    self.radius > 1 ? self.radius - 1 : 0);
     var query = self.value;
     if (query == "") {
       query = self.placeholder;
     }
     internal.push(out, "text", self.panelX + self.panelPadding,
-          self.panelY + self.panelPadding + self.size,
-          self.panelW - self.panelPadding * 2, self.size,
-          self.value == "" ? self.mutedColor : self.rowColor,
-          query, self.size);
+    self.panelY + self.panelPadding + self.size,
+    self.panelW - self.panelPadding * 2, self.size,
+    self.value == "" ? self.mutedColor : self.rowColor,
+    query, self.size);
     internal.push(out, "rect", self.panelX + self.panelPadding,
-          self.panelY + self.headerHeight - 1,
-          self.panelW - self.panelPadding * 2, 1, self.borderColor, "", 0);
+    self.panelY + self.headerHeight - 1,
+    self.panelW - self.panelPadding * 2, 1, self.borderColor, "", 0);
     let first = self.scrollRow;
     var row = first;
     while (row < self._rowCount() && row < first + self.maxRows) {
@@ -260,20 +260,20 @@ class CommandPalette extends TextField {
       }
       if (fill != 0) {
         internal.pushRound(out, "rect", self.panelX + 4, top,
-              self.panelW - 8, self.rowHeight, fill, "", 0, 4);
+        self.panelW - 8, self.rowHeight, fill, "", 0, 4);
       }
       let command = self.commands[self.filtered[row]];
       let textColor = row == self.highlight ? self.rowActiveColor : self.rowColor;
       let hint = command.hint == nil ? "" : command.hint;
       internal.push(out, "text", self.panelX + self.panelPadding,
-            top + int(self.rowHeight / 2) - 1,
-            self.panelW - self.panelPadding * 2, 14, textColor,
-            command.label, 14);
+      top + int(self.rowHeight / 2) - 1,
+      self.panelW - self.panelPadding * 2, 14, textColor,
+      command.label, 14);
       if (hint != "") {
         internal.push(out, "text", self.panelX + self.panelPadding,
-              top + self.rowHeight - 4,
-              self.panelW - self.panelPadding * 2, 11, self.hintColor,
-              hint, 11);
+        top + self.rowHeight - 4,
+        self.panelW - self.panelPadding * 2, 11, self.hintColor,
+        hint, 11);
       }
       row = row + 1;
     }

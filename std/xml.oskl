@@ -31,7 +31,7 @@ fn _isSpace(c: string): bool {
 fn _isNameChar(c: string): bool {
   let code = ord(c);
   return (code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5A) ||
-         (code >= 0x61 && code <= 0x7A) || c == "_" || c == ":" || c == "-" || c == ".";
+  (code >= 0x61 && code <= 0x7A) || c == "_" || c == ":" || c == "-" || c == ".";
 }
 
 fn _lineColumn(text: string, at: int): map {
@@ -59,7 +59,7 @@ fn _startsWithAt(text: string, at: int, needle: string): bool {
   if (len(text) - at < len(needle)) {
     return false;
   }
-  return text[at:at + len(needle)] == needle;
+  return text[at: at + len(needle)] == needle;
 }
 
 fn _findChar(text: string, from: int, needle: string): int {
@@ -89,7 +89,7 @@ fn _readName(text: string, at: int, what: string): map {
   while (end < len(text) && _isNameChar(text[end])) {
     end = end + 1;
   }
-  return { name: text[at:end], at: end };
+  return { name: text[at: end], at: end };
 }
 
 /** The text an entity reference stands for; `&amp;` -> `&`. */
@@ -102,7 +102,7 @@ fn unescape(text: string): string {
   var at = 0;
   while (at < len(text)) {
     let start = _findChar(text, at, "&");
-    out = out + text[at:start];
+    out = out + text[at: start];
     if (start >= len(text)) {
       break;
     }
@@ -110,11 +110,11 @@ fn unescape(text: string): string {
     if (end >= len(text)) {
       _fail(text, start, "unterminated entity reference");
     }
-    let body = text[start + 1:end];
+    let body = text[start + 1: end];
     if (len(body) > 1 && body[0] == "#") {
       var code = 0;
       if (body[1] == "x" || body[1] == "X") {
-        let digits = body[2:len(body)];
+        let digits = body[2: len(body)];
         if (len(digits) == 0) {
           _fail(text, start, "an empty character reference");
         }
@@ -123,7 +123,7 @@ fn unescape(text: string): string {
           code = code * 16 + value;
         }
       } else {
-        code = int(body[1:len(body)]);
+        code = int(body[1: len(body)]);
       }
       out = out + chr(code);
     } else if (_NAMED[body] != nil) {
@@ -244,7 +244,7 @@ fn _element(text: string, at: int): map {
     if (attrs[attribute.name] != nil) {
       _fail(text, position, "the attribute '" + attribute.name + "' is declared twice");
     }
-    attrs[attribute.name] = unescape(text[position + 1:end]);
+    attrs[attribute.name] = unescape(text[position + 1: end]);
     position = end + 1;
   }
   let node = { name: head.name, attrs: attrs, children: [], text: "" };
@@ -258,7 +258,7 @@ fn _element(text: string, at: int): map {
     }
     if (text[position] != "<") {
       let next = _findChar(text, position, "<");
-      content = content + unescape(text[position:next]);
+      content = content + unescape(text[position: next]);
       position = next;
       continue;
     }
@@ -287,7 +287,7 @@ fn _element(text: string, at: int): map {
       if (end >= len(text) || !_startsWithAt(text, end, "]]>")) {
         _fail(text, position, "unterminated CDATA section");
       }
-      content = content + text[position + 9:end];
+      content = content + text[position + 9: end];
       position = end + 3;
       continue;
     }
@@ -346,19 +346,19 @@ fn name(node: map): string {
 
 /** The attribute's value, or `nil` when the element does not carry it. */
 @MustUse
-fn attr(node: map, key: string): string? {
+fn attr(node: map, key: string): string ? {
   return node.attrs[key];
 }
 
 /** The element's child elements, in document order. */
 @MustUse
-fn children(node: map): array {
+fn children(node : map): array {
   return node.children;
 }
 
 /** The first child element called `wanted`, or `nil`. */
 @MustUse
-fn child(node: map, wanted: string): map? {
+fn child(node: map, wanted: string): map ? {
   for entry in node.children {
     if (entry.name == wanted) {
       return entry;
@@ -367,7 +367,7 @@ fn child(node: map, wanted: string): map? {
   return nil;
 }
 
-fn _collect(node: map, wanted: string, out: array): void {
+fn _collect(node : map, wanted: string, out: array): void {
   if (node.name == wanted) {
     out.push(node);
   }

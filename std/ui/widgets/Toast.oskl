@@ -19,7 +19,7 @@ class Toast extends Alert {
 
   /** Creates the widget. */
   fn init(message: string, kind: string, onClose: any) {
-    super(message, onClose);
+    super (message, onClose);
     _ = self.withKind(kind);
     self.padding = 10;
     self.closeSize = 16;

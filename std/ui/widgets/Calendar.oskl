@@ -97,7 +97,7 @@ class Calendar extends Component implements contracts.Interactive {
 
   /** Returns the widget with its colours set. */
   fn withStyle(background: int, borderColor: int, color: int,
-               selectedBackground: int, selectedColor: int) {
+  selectedBackground: int, selectedColor: int) {
     self.background = background;
     self.borderColor = borderColor;
     self.color = color;
@@ -110,7 +110,7 @@ class Calendar extends Component implements contracts.Interactive {
   fn measure(maxWidth: int, measure: function): array {
     let width = self.cellSize * 7 + self.padding * 2;
     let height = self.headerHeight + self.weekdayHeight +
-                 self._rows() * self.cellSize + self.padding * 2;
+    self._rows() * self.cellSize + self.padding * 2;
     return [width, height];
   }
 
@@ -158,7 +158,7 @@ class Calendar extends Component implements contracts.Interactive {
       return -1;
     }
     if (x >= self.x + self.w - self.padding - 24 &&
-        x <= self.x + self.w - self.padding) {
+    x <= self.x + self.w - self.padding) {
       return 1;
     }
     return 0;
@@ -227,7 +227,7 @@ class Calendar extends Component implements contracts.Interactive {
   /** Selects item `index`; true when it changed. */
   fn select(year: int, month: int, day: int): bool {
     if (self.disabled || month < 1 || month > 12 || day < 1 ||
-        day > dt.daysInMonth(year, month)) {
+    day > dt.daysInMonth(year, month)) {
       return false;
     }
     self.year = year;
@@ -240,30 +240,30 @@ class Calendar extends Component implements contracts.Interactive {
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
-          self.background, "", 0, self.radius);
+    self.background, "", 0, self.radius);
     internal.push(out, "rect", self.x, self.y + self.h - 1, self.w, 1,
-          self.borderColor, "", 0);
+    self.borderColor, "", 0);
     let title = dt.monthName(self._date()) + " " + str(self.year);
     internal.push(out, "text", self.x + self.padding + 28,
-          self.y + self.padding + int((self.headerHeight + self.size) / 2),
-          self.w - self.padding * 2 - 56, self.size, self.headerColor, title,
-          self.size);
+    self.y + self.padding + int((self.headerHeight + self.size) / 2),
+    self.w - self.padding * 2 - 56, self.size, self.headerColor, title,
+    self.size);
     internal.push(out, "text", self.x + self.padding,
-          self.y + self.padding + int((self.headerHeight + self.size) / 2),
-          24, self.size, self.mutedColor, "<", self.size);
+    self.y + self.padding + int((self.headerHeight + self.size) / 2),
+    24, self.size, self.mutedColor, "<", self.size);
     internal.push(out, "text", self.x + self.w - self.padding - 16,
-          self.y + self.padding + int((self.headerHeight + self.size) / 2),
-          24, self.size, self.mutedColor, ">", self.size);
+    self.y + self.padding + int((self.headerHeight + self.size) / 2),
+    24, self.size, self.mutedColor, ">", self.size);
     var i = 0;
     while (i < 7) {
       let textWidth = self.measureFn == nil ? 0 :
-                      self.measureFn(_WEEKDAYS[i], self.size);
+      self.measureFn(_WEEKDAYS[i], self.size);
       internal.push(out, "text",
-            self.x + self.padding + i * self.cellWidth +
-            int((self.cellWidth - textWidth) / 2),
-            self.y + self.padding + self.headerHeight + self.size,
-            self.cellWidth, self.size, self.mutedColor, _WEEKDAYS[i],
-            self.size);
+      self.x + self.padding + i * self.cellWidth +
+      int((self.cellWidth - textWidth) / 2),
+      self.y + self.padding + self.headerHeight + self.size,
+      self.cellWidth, self.size, self.mutedColor, _WEEKDAYS[i],
+      self.size);
       i = i + 1;
     }
     let top = self._gridTop();
@@ -283,7 +283,7 @@ class Calendar extends Component implements contracts.Interactive {
       }
       if (fill != 0) {
         internal.pushRound(out, "rect", x + 1, y + 1, self.cellWidth - 2,
-              self.cellSize - 2, fill, "", 0, 4);
+        self.cellSize - 2, fill, "", 0, 4);
       }
       var textColor = day == self.selected ? self.selectedColor : self.color;
       if (self.disabled) {
@@ -291,10 +291,10 @@ class Calendar extends Component implements contracts.Interactive {
       }
       let text = str(day);
       let textWidth = self.measureFn == nil ? 0 :
-                      self.measureFn(text, self.size);
+      self.measureFn(text, self.size);
       internal.push(out, "text", x + int((self.cellWidth - textWidth) / 2),
-            y + int((self.cellSize + self.size) / 2), self.cellWidth,
-            self.size, textColor, text, self.size);
+      y + int((self.cellSize + self.size) / 2), self.cellWidth,
+      self.size, textColor, text, self.size);
       day = day + 1;
     }
     if (self.focus && !self.disabled) {
@@ -302,9 +302,9 @@ class Calendar extends Component implements contracts.Interactive {
       let row = int(index / 7);
       let column = index % 7;
       internal.push(out, "focus",
-            self.x + self.padding + column * self.cellWidth,
-            top + row * self.cellSize, self.cellWidth, self.cellSize,
-            self.focusColor, "", self.focusWidth);
+      self.x + self.padding + column * self.cellWidth,
+      top + row * self.cellSize, self.cellWidth, self.cellSize,
+      self.focusColor, "", self.focusWidth);
     }
   }
 

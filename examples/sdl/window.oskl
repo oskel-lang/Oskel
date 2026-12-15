@@ -24,7 +24,7 @@ fn main(): void {
   }
 
   let window = std.internal.sdl.SDL_CreateWindow(
-    "Oskel + SDL3", 640, 480, std.internal.sdl.SDL_WINDOW_RESIZABLE);
+  "Oskel + SDL3", 640, 480, std.internal.sdl.SDL_WINDOW_RESIZABLE);
   if (window == nil) {
     panic("SDL_CreateWindow: " + std.internal.sdl.lastError());
   }
@@ -52,7 +52,7 @@ fn main(): void {
         running = false;
       }
       if (kind == std.internal.sdl.SDL_EVENT_KEY_DOWN &&
-          std.internal.sdl.keyCode(event) == std.internal.sdl.SDLK_ESCAPE) {
+      std.internal.sdl.keyCode(event) == std.internal.sdl.SDLK_ESCAPE) {
         running = false;
       }
     }

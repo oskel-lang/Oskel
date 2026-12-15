@@ -128,9 +128,9 @@ canvas or a tree row selects the widget and the inspector shows its kind, its
 label, its state and the frame the program gave it. A click on a `Checkbox`,
 `Switch` or `Chip` toggles it and a click on a `Slider` sets its value from the
 pointer, so the canvas repaints through the generated program. The export
-carries that state in a `content()`/`rebuild()` pair: a callback stores the new
-value, rebuilds the tree from `content()` and lays it out again, so a window
-loop re-renders it.
+carries that state in `ui.signal` values and a `ui.effect` view: a callback
+stores the new value, and the effect rebuilds the tree from `content()` and
+lays it out again when the window loop flushes it.
 
 **Export to Oskel** writes `<name>-ui.oskl` beside the source (then
 `<name>-ui-2.oskl`, ...), so it never overwrites a file you edited, and opens

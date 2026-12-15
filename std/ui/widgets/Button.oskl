@@ -36,7 +36,7 @@ class Button extends Component implements contracts.Interactive {
 
   /** Returns the widget with its state colours set. */
   fn withStates(background: int, hoverBackground: int, pressedBackground: int,
-                color: int) {
+  color: int) {
     self.background = background;
     self.hoverBackground = hoverBackground;
     self.pressedBackground = pressedBackground;
@@ -61,12 +61,12 @@ class Button extends Component implements contracts.Interactive {
     }
     let textColor = self.disabled ? self.disabledColor : self.color;
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0,
-          self.radius);
+    self.radius);
     internal.push(out, "text", self.x + 12, self.y + int((self.h + self.size) / 2),
-          self.w - 24, self.size, textColor, self.label, self.size);
+    self.w - 24, self.size, textColor, self.label, self.size);
     if (self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
-            self.focusWidth);
+      self.focusWidth);
     }
   }
 

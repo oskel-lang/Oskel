@@ -34,9 +34,9 @@ class Combobox extends TextField {
 
   /** Creates the widget. */
   fn init(value: string, options: array, placeholder: string,
-          onChange: function) {
+  onChange: function) {
     self.options = options;
-    super(value, placeholder, onChange);
+    super (value, placeholder, onChange);
     self._filter();
   }
 
@@ -55,7 +55,7 @@ class Combobox extends TextField {
 
   /** Returns the list with its colours set. */
   fn withListStyle(background: int, borderColor: int, rowColor: int,
-                   activeColor: int) {
+  activeColor: int) {
     self.listBackground = background;
     self.listBorderColor = borderColor;
     self.rowColor = rowColor;
@@ -132,7 +132,7 @@ class Combobox extends TextField {
       return -1;
     }
     let row = int((y - self.y - self.headerHeight - self.listPadding) /
-                  self.rowHeight);
+    self.rowHeight);
     if (row < 0 || row >= self._rowCount() || row >= self.maxRows) {
       return -1;
     }
@@ -150,9 +150,9 @@ class Combobox extends TextField {
     }
     let top = self.y + self.headerHeight;
     internal.pushRound(out, "rect", self.x, top, self.w, self._listHeight(),
-          self.listBackground, "", 0, 4);
+    self.listBackground, "", 0, 4);
     internal.push(out, "rect", self.x, top, self.w, 1, self.listBorderColor, "",
-          0);
+    0);
     var rows = self._rowCount();
     if (rows > self.maxRows) {
       rows = self.maxRows;
@@ -168,13 +168,13 @@ class Combobox extends TextField {
       }
       if (fill != 0) {
         internal.pushRound(out, "rect", self.x + 4, y, self.w - 8,
-              self.rowHeight, fill, "", 0, 4);
+        self.rowHeight, fill, "", 0, 4);
       }
       let option = self.options[self.filtered[row]];
       let textColor = row == self.highlight ? self.rowActiveColor : self.rowColor;
       internal.push(out, "text", self.x + self.padding, y + int(
-            (self.rowHeight + self.size) / 2), self.w - self.padding * 2,
-            self.size, textColor, option, self.size);
+      (self.rowHeight + self.size) / 2), self.w - self.padding * 2,
+      self.size, textColor, option, self.size);
       row = row + 1;
     }
   }
@@ -301,7 +301,7 @@ class Combobox extends TextField {
   /** Adjusts the value by `delta`; true when it changed. */
   fn adjust(delta: int): bool {
     if (self.disabled || !self.expanded || delta == 0 ||
-        self._rowCount() == 0) {
+    self._rowCount() == 0) {
       return false;
     }
     var next = self.highlight + delta;

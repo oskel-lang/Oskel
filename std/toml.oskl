@@ -142,7 +142,7 @@ fn _skipWhitespaceAndComments(s: map): void {
 // --- values -----------------------------------------------------------------
 
 fn _parseBasicString(s: map): map {
-  _advance(s);  // opening quote
+  _advance(s); // opening quote
   var out = "";
   while (!_atEnd(s)) {
     let c = _advance(s);
@@ -199,7 +199,7 @@ fn _parseBasicString(s: map): map {
 }
 
 fn _parseLiteralString(s: map): map {
-  _advance(s);  // opening quote
+  _advance(s); // opening quote
   var out = "";
   while (!_atEnd(s)) {
     let c = _advance(s);
@@ -349,7 +349,7 @@ fn _parseBareValue(s: map): map {
 }
 
 fn _parseArray(s: map): map {
-  _advance(s);  // '['
+  _advance(s); // '['
   let out = [];
   _skipWhitespaceAndComments(s);
   if (!_atEnd(s) && _peek(s) == "]") {
@@ -383,7 +383,7 @@ fn _parseArray(s: map): map {
 }
 
 fn _parseInlineTable(s: map): map {
-  _advance(s);  // '{'
+  _advance(s); // '{'
   let out = {};
   _skipWhitespaceAndComments(s);
   if (!_atEnd(s) && _peek(s) == "}") {
@@ -484,7 +484,7 @@ fn _parseKey(s: map): string {
 }
 
 fn _parseSection(s: map, root: map): bool {
-  _advance(s);  // '['
+  _advance(s); // '['
   var isArray = false;
   if (!_atEnd(s) && _peek(s) == "[") {
     _advance(s);
@@ -671,7 +671,7 @@ fn get(document: any, path: array): any {
 fn _hex4(value: int): string {
   let digits = "0123456789ABCDEF";
   return digits[(value >> 12) & 15] + digits[(value >> 8) & 15] +
-    digits[(value >> 4) & 15] + digits[value & 15];
+  digits[(value >> 4) & 15] + digits[value & 15];
 }
 
 @MustUse
@@ -907,7 +907,7 @@ fn _lineTerminator(line: string): string {
 @MustUse
 fn _lineBody(line: string): string {
   let terminator = _lineTerminator(line);
-  return line[0:len(line) - len(terminator)];
+  return line[0: len(line) - len(terminator)];
 }
 
 @MustUse
@@ -931,10 +931,10 @@ fn _isHeaderLine(line: string): bool {
 fn _headerName(line: string): string {
   let body = _lineBody(line).trim();
   if (body.startsWith("[[") && body.endsWith("]]")) {
-    return body[2:len(body) - 2].trim();
+    return body[2: len(body) - 2].trim();
   }
   if (body.startsWith("[") && body.endsWith("]")) {
-    return body[1:len(body) - 1].trim();
+    return body[1: len(body) - 1].trim();
   }
   return "";
 }
@@ -975,9 +975,9 @@ fn _findKey(lines: array, from: int, to: int, key: string): int {
     if (len(body) > 0 && body[0] != "#") {
       let equals = body.indexOf("=");
       if (equals > 0) {
-        var name = body[0:equals].trim();
+        var name = body[0: equals].trim();
         if (name.startsWith("\"") && name.endsWith("\"") && len(name) >= 2) {
-          name = name[1:len(name) - 1];
+          name = name[1: len(name) - 1];
         }
         if (name == key) {
           return i;
@@ -1009,7 +1009,7 @@ fn _splitTrailingComment(body: string): map {
     } else if (c == "\"" || c == "'") {
       quote = c;
     } else if (c == "#") {
-      return {value: body[0:i], comment: body[i:len(body)]};
+      return {value: body[0: i], comment: body[i: len(body)]};
     }
     i = i + 1;
   }
@@ -1027,7 +1027,7 @@ fn setValue(text: string, path: array, value: any): string {
   }
   let eol = text.contains("\r\n") ? "\r\n" : "\n";
   let lines = _splitLines(text);
-  let section = path[0:len(path) - 1];
+  let section = path[0: len(path) - 1];
   let key = path[len(path) - 1];
   let rendered = _renderKey(key) + " = " + _renderValue(value);
 
@@ -1052,12 +1052,12 @@ fn setValue(text: string, path: array, value: any): string {
     let body = _lineBody(lines[index]);
     let split = _splitTrailingComment(body);
     let trimmed = split.value.trimEnd();
-    var gap = split.value[len(trimmed):len(split.value)];
+    var gap = split.value[len(trimmed): len(split.value)];
     if (len(split.comment) > 0 && len(gap) == 0) {
       gap = " ";
     }
     lines[index] = _leadingWhitespace(body) + rendered + gap + split.comment +
-      _lineTerminator(lines[index]);
+    _lineTerminator(lines[index]);
     return lines.join("");
   }
 
@@ -1085,7 +1085,7 @@ fn removeKey(text: string, path: array): map {
     return {ok: false, text: text, error: "std.toml: an empty path names no key"};
   }
   let lines = _splitLines(text);
-  let section = path[0:len(path) - 1];
+  let section = path[0: len(path) - 1];
   let key = path[len(path) - 1];
   let located = _findSection(lines, section);
   if (located.header < 0 && len(section) > 0) {
@@ -1098,7 +1098,7 @@ fn removeKey(text: string, path: array): map {
   }
   let body = _lineBody(lines[index]).trim();
   let equals = body.indexOf("=");
-  let valueText = equals >= 0 ? body[equals + 1:len(body)].trim() : "";
+  let valueText = equals >= 0 ? body[equals + 1 : len(body)].trim(): "";
   if (len(valueText) > 0 && (valueText[0] == "{" || valueText[0] == "[")) {
     let close = valueText[0] == "{" ? "}" : "]";
     if (!valueText.contains(close)) {
@@ -1118,7 +1118,7 @@ fn removeKey(text: string, path: array): map {
 // first header) or one `[table]` / `[[array]]` header plus its keys. Headers
 // must start at column 0, and multi-line strings and arrays are out of scope,
 // as in the rest of this module.
-  /** An incremental TOML reader fed with text chunks. */
+/** An incremental TOML reader fed with text chunks. */
 class TomlReader {
   /** The text not yet parsed. */
   buffer: string;
@@ -1142,8 +1142,8 @@ class TomlReader {
   }
 
   fn _lineAt(start: int): string {
-    let nl = self.buffer[start:len(self.buffer)].indexOf("\n");
-    return nl < 0 ? self.buffer[start:len(self.buffer)] : self.buffer[start:start + nl];
+    let nl = self.buffer[start: len(self.buffer)].indexOf("\n");
+    return nl < 0 ? self.buffer[start : len(self.buffer)]: self.buffer[start: start + nl];
   }
 
   fn _isHeader(line: string): bool {
@@ -1159,7 +1159,7 @@ class TomlReader {
       if (self._isHeader(self._lineAt(pos))) {
         return pos;
       }
-      let nl = self.buffer[pos:len(self.buffer)].indexOf("\n");
+      let nl = self.buffer[pos: len(self.buffer)].indexOf("\n");
       pos = nl < 0 ? len(self.buffer) : pos + nl + 1;
     }
     return -1;
@@ -1171,7 +1171,7 @@ class TomlReader {
       if (self._lineAt(pos).trim() != "") {
         return pos;
       }
-      let nl = self.buffer[pos:len(self.buffer)].indexOf("\n");
+      let nl = self.buffer[pos: len(self.buffer)].indexOf("\n");
       pos = nl < 0 ? len(self.buffer) : pos + nl + 1;
     }
     return pos;
@@ -1181,7 +1181,7 @@ class TomlReader {
     let header = self._isHeader(self._lineAt(start));
     var search = start;
     if (header) {
-      let firstEnd = self.buffer[start:len(self.buffer)].indexOf("\n");
+      let firstEnd = self.buffer[start: len(self.buffer)].indexOf("\n");
       if (firstEnd < 0) {
         return self.closed ? len(self.buffer) : -1;
       }
@@ -1214,16 +1214,16 @@ class TomlReader {
       panic("toml.lines: no complete section is buffered");
     }
     let firstLine = self._lineAt(start);
-    let block = self.buffer[start:end];
-    self.buffer = self.buffer[end:len(self.buffer)];
+    let block = self.buffer[start: end];
+    self.buffer = self.buffer[end: len(self.buffer)];
     if (!self._isHeader(firstLine)) {
       return {name: "", table: parse(block)};
     }
     var raw = firstLine.trim();
-    raw = raw[1:len(raw) - 1];
+    raw = raw[1: len(raw) - 1];
     let doubleBracket = len(raw) > 0 && raw[0] == "[";
     if (doubleBracket) {
-      raw = raw[1:len(raw) - 1];
+      raw = raw[1: len(raw) - 1];
     }
     let name = raw;
     var node = parse(block);

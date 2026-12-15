@@ -27,7 +27,7 @@ class SplitButton extends Button {
 
   /** Creates the widget. */
   fn init(label: string, onClick: function, items: array, onSelect: function) {
-    super(label, onClick);
+    super (label, onClick);
     self.items = items;
     self.onSelect = onSelect;
     self.menu = Menu(items, (index: int) => {
@@ -57,12 +57,12 @@ class SplitButton extends Button {
 
   fn _insideArrow(x: int, y: int): bool {
     return x >= self._arrowX() && x < self.x + self.w &&
-           y >= self.y && y < self.y + self.h;
+    y >= self.y && y < self.y + self.h;
   }
 
   fn _insideButton(x: int, y: int): bool {
     return x >= self.x && x < self.x + self.w &&
-           y >= self.y && y < self.y + self.h;
+    y >= self.y && y < self.y + self.h;
   }
 
   /** Measures the widget within `maxWidth` using `measure` for text. */
@@ -120,11 +120,11 @@ class SplitButton extends Button {
     }
     let textColor = self.disabled ? self.disabledColor : self.color;
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0,
-          self.radius);
+    self.radius);
     internal.push(out, "text", self.x + 12,
-          self.y + int((self.h + self.size) / 2),
-          self.w - 24 - self.arrowWidth, self.size, textColor, self.label,
-          self.size);
+    self.y + int((self.h + self.size) / 2),
+    self.w - 24 - self.arrowWidth, self.size, textColor, self.label,
+    self.size);
     var arrowFill = self.arrowBackground;
     if (self.disabled) {
       arrowFill = self.disabledBackground;
@@ -134,13 +134,13 @@ class SplitButton extends Button {
       arrowFill = self.arrowHoverBackground;
     }
     internal.pushRound(out, "rect", self._arrowX() + 1, self.y + 3,
-          self.arrowWidth - 4, self.h - 6, arrowFill, "", 0, self.radius);
+    self.arrowWidth - 4, self.h - 6, arrowFill, "", 0, self.radius);
     internal.push(out, "text", self._arrowX() + 10,
-          self.y + int((self.h + self.size) / 2), self.arrowWidth - 16,
-          self.size, textColor, "v", self.size);
+    self.y + int((self.h + self.size) / 2), self.arrowWidth - 16,
+    self.size, textColor, "v", self.size);
     if (self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h,
-            self.focusColor, "", self.focusWidth);
+      self.focusColor, "", self.focusWidth);
     }
     if (self.open) {
       self.menu.collect(out);

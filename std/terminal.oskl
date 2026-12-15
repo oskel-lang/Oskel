@@ -52,7 +52,7 @@ fn code(name: any): string {
   var color = key;
   if (key.startsWith("bg")) {
     foreground = false;
-    color = key[2:len(key)];
+    color = key[2: len(key)];
   }
   var value = -1;
   switch (color) {

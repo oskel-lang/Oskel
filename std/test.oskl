@@ -234,7 +234,7 @@ fn _runSuite(context: map, prefix: string, inheritedBeforeEach: array, inherited
 fn _finish(): void {
   print("");
   print("test result: " + (_failed == 0 ? "ok" : "FAILED") + ". " +
-        str(_passed) + " passed; " + str(_failed) + " failed");
+  str(_passed) + " passed; " + str(_failed) + " failed");
   if (_failed != 0) {
     exit(1);
   }
@@ -318,7 +318,7 @@ fn assertNotContains(haystack: any, needle: any): void {
     return;
   }
   panic("assertion failed: did not expect " + _describe(haystack) + " to contain " +
-        _describe(needle));
+  _describe(needle));
 }
 
 /** Fails the current test unless `body` raises. */
@@ -329,6 +329,6 @@ fn assertPanics(body: function): void {
   let result = pcall(body);
   if (result.ok) {
     panic("assertion failed: expected the function to panic, but it returned " +
-          _describe(result.value));
+    _describe(result.value));
   }
 }

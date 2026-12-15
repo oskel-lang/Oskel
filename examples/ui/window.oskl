@@ -30,27 +30,27 @@ var root = nil;
 
 fn content(): any {
   return ui.Column(theme.spacingMedium, [
-    ui.Text("Oskel UI", theme.fontHeading),
-    ui.Text("Skia inside an SDL3 window, on a rounded, themed surface.",
-            theme.fontBody).withColor(theme.muted),
-    ui.Row(theme.spacingSmall, [
-      ui.Button("Click me", () => {
-        clicks = clicks + 1;
-        print("clicked " + str(clicks));
-      }),
-      ui.Button(dark ? "Light theme" : "Dark theme", () => toggleTheme()),
-    ]),
-    ui.Checkbox("Track clicks", false, (checked: bool) => {
-      print("tracking " + str(checked));
-    }),
-    ui.Card("Theme preview", ui.Column(theme.spacingSmall, [
-      ui.Row(theme.spacingSmall, [
-        ui.Badge("ROUNDED"),
-        ui.Chip("Chip", false, (selected: bool) => nil),
-        ui.Switch("On", true, (checked: bool) => nil),
-      ]),
-      ui.ProgressBar(7, 10),
-    ])).withPadding(theme.spacingMedium),
+  ui.Text("Oskel UI", theme.fontHeading),
+  ui.Text("Skia inside an SDL3 window, on a rounded, themed surface.",
+  theme.fontBody).withColor(theme.muted),
+  ui.Row(theme.spacingSmall, [
+  ui.Button("Click me", () => {
+    clicks = clicks + 1;
+    print("clicked " + str(clicks));
+  }),
+  ui.Button(dark ? "Light theme" : "Dark theme", () => toggleTheme()),
+  ]),
+  ui.Checkbox("Track clicks", false, (checked: bool) => {
+    print("tracking " + str(checked));
+  }),
+  ui.Card("Theme preview", ui.Column(theme.spacingSmall, [
+  ui.Row(theme.spacingSmall, [
+  ui.Badge("ROUNDED"),
+  ui.Chip("Chip", false, (selected: bool) => nil),
+  ui.Switch("On", true, (checked: bool) => nil),
+  ]),
+  ui.ProgressBar(7, 10),
+  ])).withPadding(theme.spacingMedium),
   ]);
 }
 

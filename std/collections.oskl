@@ -383,9 +383,9 @@ fn take(xs: array, n: int): array {
     return [];
   }
   if (n >= len(xs)) {
-    return xs[0:len(xs)];
+    return xs[0: len(xs)];
   }
-  return xs[0:n];
+  return xs[0: n];
 }
 
 // The elements after the first `n` (`n` is clamped to `[0, len]`).
@@ -393,12 +393,12 @@ fn take(xs: array, n: int): array {
 @MustUse
 fn drop(xs: array, n: int): array {
   if (n <= 0) {
-    return xs[0:len(xs)];
+    return xs[0: len(xs)];
   }
   if (n >= len(xs)) {
     return [];
   }
-  return xs[n:len(xs)];
+  return xs[n: len(xs)];
 }
 
 // The leading elements that satisfy `f`, stopping at the first failure.
@@ -427,7 +427,7 @@ fn dropWhile(xs: array, f: function): array {
   while (i < len(xs) && f(xs[i])) {
     i = i + 1;
   }
-  return xs[i:len(xs)];
+  return xs[i: len(xs)];
 }
 
 // Splits the array in two: the elements that satisfy `f` and those that do not.
@@ -463,7 +463,7 @@ fn chunk(xs: array, size: int): array {
   var i = 0;
   while (i < len(xs)) {
     let end = i + size < len(xs) ? i + size : len(xs);
-    out[len(out)] = xs[i:end];
+    out[len(out)] = xs[i: end];
     i = i + size;
   }
   return out;
@@ -486,7 +486,7 @@ fn sliding(xs: array, size: int): array {
   }
   var i = 0;
   while (i + size <= len(xs)) {
-    out[len(out)] = xs[i:i + size];
+    out[len(out)] = xs[i: i + size];
     i = i + 1;
   }
   return out;
@@ -685,13 +685,13 @@ fn countBy(xs: array, key: function): map {
 fn sortBy(xs: array, less: function): array {
   let n = len(xs);
   if (n < 2) {
-    return xs[0:n];
+    return xs[0: n];
   }
   // Bottom-up merge sort: `src` holds the runs and `dst` the merged output, and
   // the two are swapped each pass. Taking from the right only when it is
   // strictly less keeps the sort stable.
-  var src = xs[0:n];
-  var dst = xs[0:n];
+  var src = xs[0: n];
+  var dst = xs[0: n];
   var width = 1;
   while (width < n) {
     var i = 0;

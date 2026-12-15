@@ -38,9 +38,9 @@ class DateRangePicker extends Row {
     }
     let left = DatePicker(first, ((date: any) => nil));
     let right = DatePicker(last, ((date: any) => nil));
-    super(16, [
-      Column(6, [Text("Start", 12), left]),
-      Column(6, [Text("End", 12), right]),
+    super (16, [
+    Column(6, [Text("Start", 12), left]),
+    Column(6, [Text("End", 12), right]),
     ]);
     self.start = first;
     self.end = last;

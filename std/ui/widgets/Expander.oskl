@@ -37,7 +37,7 @@ class Expander extends Component implements contracts.Interactive {
 
   /** Returns the widget with its colours set. */
   fn withStyle(background: int, hoverBackground: int, pressedBackground: int,
-               color: int) {
+  color: int) {
     self.background = background;
     self.hoverBackground = hoverBackground;
     self.pressedBackground = pressedBackground;
@@ -93,7 +93,7 @@ class Expander extends Component implements contracts.Interactive {
         innerHeight = 0;
       }
       self.child.place(x + self.padding, y + self.headerHeight + self.padding,
-                       innerWidth, innerHeight, measure);
+      innerWidth, innerHeight, measure);
     }
     return self;
   }
@@ -109,19 +109,19 @@ class Expander extends Component implements contracts.Interactive {
       fill = self.hoverBackground;
     }
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.headerHeight, fill,
-          "", 0, self.radius);
+    "", 0, self.radius);
     let marker = self.expanded ? "v" : ">";
     let baseline = self.y + int((self.headerHeight + self.size) / 2);
     internal.push(out, "text", self.x + self.padding, baseline, self.size,
-          self.size, self.disabled ? self.disabledColor : self.markerColor,
-          marker, self.size);
+    self.size, self.disabled ? self.disabledColor : self.markerColor,
+    marker, self.size);
     internal.push(out, "text", self.x + self.padding + self.size + 6, baseline,
-          self.w - self.padding * 2 - self.size - 6, self.size,
-          self.disabled ? self.disabledColor : self.color, self.title,
-          self.size);
+    self.w - self.padding * 2 - self.size - 6, self.size,
+    self.disabled ? self.disabledColor : self.color, self.title,
+    self.size);
     if (self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.headerHeight,
-            self.focusColor, "", self.focusWidth);
+      self.focusColor, "", self.focusWidth);
     }
     if (self.expanded) {
       self.child.collect(out);

@@ -63,7 +63,7 @@ fn _id(entry: map): string {
   for line in entry.lines {
     parts[len(parts)] = line.account + ":" + money.format(line.debit) + ":" + money.format(line.credit);
   }
-  return hash.sha256Hex(parts.join("|"))[0:12];
+  return hash.sha256Hex(parts.join("|"))[0: 12];
 }
 
 // Builds an entry, normalizing the date and the amounts. It does not validate
@@ -140,7 +140,7 @@ fn validate(entry: map, chart: map): map {
   }
   if (!isBalanced(entry)) {
     panic("journal: the entry does not balance (debits " + money.format(totalDebit(entry))
-      + ", credits " + money.format(totalCredit(entry)) + ")");
+    + ", credits " + money.format(totalCredit(entry)) + ")");
   }
   return entry;
 }

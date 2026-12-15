@@ -55,7 +55,7 @@ fn _authority(url: string): map {
   }
   let u = parsed.value;
   if (u.host == nil || str(u.host) == "" || u.user != nil || u.port == nil ||
-      u.port == "" || str(u.path) != "" || u.query != nil || u.fragment != nil) {
+  u.port == "" || str(u.path) != "" || u.query != nil || u.fragment != nil) {
     return {ok: false, scheme: nil, host: nil, port: nil, target: nil, error: nil};
   }
   return {ok: true, scheme: nil, host: u.host, port: u.port, target: url, error: nil};
@@ -71,7 +71,7 @@ fn _absolute(url: string): map {
   if (u.scheme == nil) {
     return {ok: false, scheme: nil, host: nil, port: nil, target: nil,
       error: "std.http: expected an absolute URL, an origin-form target ('/path'), '*' " +
-        "or an authority ('host:port'), got '" + url + "'"};
+      "or an authority ('host:port'), got '" + url + "'"};
   }
   if (u.fragment != nil) {
     return {ok: false, scheme: nil, host: nil, port: nil, target: nil,

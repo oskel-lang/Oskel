@@ -51,7 +51,7 @@ fn globBase(pattern: string): string {
   if (at < 0) {
     return ".";
   }
-  let prefix = pattern[0:at];
+  let prefix = pattern[0: at];
   let slash = _lastSlash(prefix);
   if (slash < 0) {
     return ".";
@@ -59,7 +59,7 @@ fn globBase(pattern: string): string {
   if (slash == 0) {
     return "/";
   }
-  return prefix[0:slash];
+  return prefix[0: slash];
 }
 
 // Expands patterns into a unique list of regular files. `-` is preserved as a
@@ -146,7 +146,7 @@ fn readSource(source: string): string {
 // callback receives a byte slice of the chunk. Returns the byte count of the
 // incomplete tail to seek back, or -1 when the callback asked to stop.
 @MustUse
-fn _walkAsciiLines(chunk: string, callback: fn(string): bool): int {
+fn _walkAsciiLines(chunk: string, callback: fn (string): bool): int {
   let end = chunk.byteLength;
   var at = 0;
   var tailStart = 0;
@@ -184,7 +184,7 @@ fn _walkAsciiLines(chunk: string, callback: fn(string): bool): int {
 // again by seeking back, which keeps the callback's line intact without a
 // carry string that would escape the release. A callback must not store the
 // line it receives; table output uses `forEachLine`.
-fn forEachLineScoped(source: string, callback: fn(string): bool): void {
+fn forEachLineScoped(source: string, callback: fn (string): bool): void {
   let path = source == "-" ? "/dev/stdin" : source;
   let file = File(path, "r");
   defer {
@@ -221,7 +221,7 @@ fn forEachLineScoped(source: string, callback: fn(string): bool): void {
       for rawLine in lines {
         var line = rawLine;
         if (len(line) > 0 && line[len(line) - 1] == "\r") {
-          line = line[0:len(line) - 1];
+          line = line[0: len(line) - 1];
         }
         if (!callback(line)) {
           stop = true;
@@ -393,7 +393,7 @@ fn rowsFromText(text: string, format: string, delimiter: string, hasHeader: bool
 // never held in memory as one string or one line array. `-` reads standard
 // input through `/dev/stdin` on POSIX and through `input()` on Windows.
 // A callback returning false stops the walk.
-fn forEachLine(source: string, callback: fn(string): bool): void {
+fn forEachLine(source: string, callback: fn (string): bool): void {
   if (source == "-" && std.sys.isWindows()) {
     while (true) {
       let line = input();
@@ -422,7 +422,7 @@ fn forEachLine(source: string, callback: fn(string): bool): void {
     for rawLine in lines {
       var line = rawLine;
       if (len(line) > 0 && line[len(line) - 1] == "\r") {
-        line = line[0:len(line) - 1];
+        line = line[0: len(line) - 1];
       }
       if (!callback(line)) {
         stop = true;
@@ -432,7 +432,7 @@ fn forEachLine(source: string, callback: fn(string): bool): void {
   }
   if (!stop && carry != "") {
     if (len(carry) > 0 && carry[len(carry) - 1] == "\r") {
-      carry = carry[0:len(carry) - 1];
+      carry = carry[0: len(carry) - 1];
     }
     callback(carry);
   }

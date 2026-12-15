@@ -11,7 +11,7 @@
  *   r.eof()        // true
  */
 import std.io.text as textlib;
-  /** A reader over a string. */
+/** A reader over a string. */
 
 class StringReader {
   /** The text being read. */
@@ -46,7 +46,7 @@ class StringReader {
   // The unconsumed text, without advancing.
   /** Returns the text that has not been read yet. */
   fn rest(): string {
-    return self.text[self.pos:len(self.text)];
+    return self.text[self.pos: len(self.text)];
   }
 
   // The next code point, or `""` at the end. Does not advance.
@@ -75,7 +75,7 @@ class StringReader {
       return "";
     }
     let end = self.pos + count < len(self.text) ? self.pos + count : len(self.text);
-    let out = self.text[self.pos:end];
+    let out = self.text[self.pos: end];
     self.pos = end;
     return out;
   }
@@ -91,7 +91,7 @@ class StringReader {
     while (self.pos < len(self.text) && self.text[self.pos] != "\n") {
       self.pos = self.pos + 1;
     }
-    let line = self.text[start:self.pos];
+    let line = self.text[start: self.pos];
     if (self.pos < len(self.text)) {
       self.pos = self.pos + 1;
     }
@@ -110,7 +110,7 @@ class StringReader {
     if (at < 0) {
       return self.readAll();
     }
-    let out = self.text[self.pos:self.pos + at];
+    let out = self.text[self.pos: self.pos + at];
     self.pos = self.pos + at + len(delimiter);
     return out;
   }
@@ -142,7 +142,7 @@ class StringReader {
     while (self.pos < len(self.text) && pred(self.text[self.pos])) {
       self.pos = self.pos + 1;
     }
-    return self.text[start:self.pos];
+    return self.text[start: self.pos];
   }
 
   // Skips the run of code points for which `pred` is truthy; returns its length.

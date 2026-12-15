@@ -47,7 +47,7 @@ fn isSpace(c: string): bool {
 
 fn isOperatorChar(c: string): bool {
   return c == "+" || c == "-" || c == "*" || c == "/" || c == "%" ||
-         c == "(" || c == ")" || c == "<" || c == ">" || c == "=" || c == "!";
+  c == "(" || c == ")" || c == "<" || c == ">" || c == "=" || c == "!";
 }
 
 // Lexes `src` into a flat array of tokens. Each token is a map with a `kind`
@@ -75,13 +75,13 @@ fn tokenize(src: string): map {
           break;
         }
       }
-      tokens[tokens.length] = {"kind": "num", "text": src[start:i]};
+      tokens[tokens.length] = {"kind": "num", "text": src[start: i]};
     } else if (isOperatorChar(c)) {
       // A two-character operator (`**`, `<=`, ...) wins over its one-character
       // prefix; the lexer peeks at the next character.
       var text = c;
       if (i + 1 < src.length) {
-        let two = src[i:i + 2];
+        let two = src[i: i + 2];
         if (two == "**" || two == "<=" || two == ">=" || two == "==" || two == "!=") {
           text = two;
         }
@@ -156,7 +156,7 @@ fn makeParser(tokens: array): map {
     var left = parsePower();
     if (!left.ok) { return left; }
     while (!atEnd() && peek().kind == "op" &&
-           (peek().text == "*" || peek().text == "/" || peek().text == "%")) {
+    (peek().text == "*" || peek().text == "/" || peek().text == "%")) {
       let op = advance().text;
       let right = parsePower();
       if (!right.ok) { return right; }
@@ -365,15 +365,15 @@ fn run(src: string): void {
 // of the grammar: precedence, associativity, parentheses, unary minus and the
 // two error paths.
 var expressions = [
-  "1 + 2 * 3",
-  "(1 + 2) * 3",
-  "2 ** 3 ** 2",
-  "10 / 4",
-  "10 % 4",
-  "-5 + 3",
-  "2 * (3 + 4) ** 2 - 8 / 4",
-  "1 / 0",
-  "(2 + 3",
+"1 + 2 * 3",
+"(1 + 2) * 3",
+"2 ** 3 ** 2",
+"10 / 4",
+"10 % 4",
+"-5 + 3",
+"2 * (3 + 4) ** 2 - 8 / 4",
+"1 / 0",
+"(2 + 3",
 ];
 
 var i = 0;

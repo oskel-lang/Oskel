@@ -18,7 +18,7 @@ class TimePicker extends TextField {
   /** Creates the widget. */
   fn init(value: any, onChange: function) {
     let parsed = _timeParse(value == nil ? "12:00" : str(value));
-    super(_timeFormat(parsed[0], parsed[1]), "HH:MM", nil);
+    super (_timeFormat(parsed[0], parsed[1]), "HH:MM", nil);
     self.hour = parsed[0];
     self.minute = parsed[1];
     self.onTime = onChange;

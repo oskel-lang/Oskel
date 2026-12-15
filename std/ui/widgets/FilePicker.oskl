@@ -81,7 +81,7 @@ class FilePicker extends Component implements contracts.Interactive {
 
   /** Returns the widget with its colours set. */
   fn withStyle(background: int, borderColor: int, color: int,
-               selectedBackground: int, selectedColor: int) {
+  selectedBackground: int, selectedColor: int) {
     self.background = background;
     self.borderColor = borderColor;
     self.color = color;
@@ -115,7 +115,7 @@ class FilePicker extends Component implements contracts.Interactive {
       }
     }
     let height = self.headerHeight + len(self.entries) * self.rowHeight +
-                 self.padding * 2;
+    self.padding * 2;
     return [width, height];
   }
 
@@ -143,15 +143,15 @@ class FilePicker extends Component implements contracts.Interactive {
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
-          self.background, "", 0, self.radius);
+    self.background, "", 0, self.radius);
     internal.push(out, "rect", self.x, self.y + self.padding, self.w,
-          self.headerHeight, self.headerBackground, "", 0);
+    self.headerHeight, self.headerBackground, "", 0);
     internal.push(out, "text", self.x + self.padding,
-          self.y + self.padding + int((self.headerHeight + self.size) / 2),
-          self.w - self.padding * 2, self.size, self.mutedColor, self.path,
-          self.size);
+    self.y + self.padding + int((self.headerHeight + self.size) / 2),
+    self.w - self.padding * 2, self.size, self.mutedColor, self.path,
+    self.size);
     internal.push(out, "rect", self.x, self.y + self.padding + self.headerHeight,
-          self.w, 1, self.borderColor, "", 0);
+    self.w, 1, self.borderColor, "", 0);
     var i = 0;
     while (i < len(self.entries)) {
       let top = self.y + self.padding + self.headerHeight + i * self.rowHeight;
@@ -163,7 +163,7 @@ class FilePicker extends Component implements contracts.Interactive {
       }
       if (fill != 0) {
         internal.pushRound(out, "rect", self.x + 4, top + 1, self.w - 8,
-              self.rowHeight - 2, fill, "", 0, 4);
+        self.rowHeight - 2, fill, "", 0, 4);
       }
       var textColor = i == self.selected ? self.selectedColor : self.color;
       if (self.disabled) {
@@ -172,19 +172,19 @@ class FilePicker extends Component implements contracts.Interactive {
       let entry = self.entries[i];
       let marker = entry.dir == true ? ">" : "-";
       internal.push(out, "text", self.x + self.padding,
-            top + int((self.rowHeight + self.size) / 2), 18, self.size,
-            self.mutedColor, marker, self.size);
+      top + int((self.rowHeight + self.size) / 2), 18, self.size,
+      self.mutedColor, marker, self.size);
       internal.push(out, "text", self.x + self.padding + 18,
-            top + int((self.rowHeight + self.size) / 2),
-            self.w - self.padding * 2 - 18, self.size, textColor,
-            self._name(i), self.size);
+      top + int((self.rowHeight + self.size) / 2),
+      self.w - self.padding * 2 - 18, self.size, textColor,
+      self._name(i), self.size);
       i = i + 1;
     }
     if (self.focus && !self.disabled && self.selected >= 0) {
       let top = self.y + self.padding + self.headerHeight +
-                self.selected * self.rowHeight;
+      self.selected * self.rowHeight;
       internal.push(out, "focus", self.x + 4, top + 1, self.w - 8,
-            self.rowHeight - 2, self.focusColor, "", self.focusWidth);
+      self.rowHeight - 2, self.focusColor, "", self.focusWidth);
     }
   }
 
@@ -239,7 +239,7 @@ class FilePicker extends Component implements contracts.Interactive {
   /** Selects item `index`; true when it changed. */
   fn select(index: int): bool {
     if (self.disabled || index < 0 || index >= len(self.entries) ||
-        index == self.selected) {
+    index == self.selected) {
       return false;
     }
     self.selected = index;

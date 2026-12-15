@@ -161,14 +161,14 @@ fn _caught(value: any): string {
 }
 
 fn _startsWith(text: string, prefix: string): bool {
-  return len(text) >= len(prefix) && text[0:len(prefix)] == prefix;
+  return len(text) >= len(prefix) && text[0: len(prefix)] == prefix;
 }
 
 fn _replaceAll(text: string, needle: string, replacement: string): string {
   var out = "";
   var i = 0;
   while (i < len(text)) {
-    if (i + len(needle) <= len(text) && text[i:i + len(needle)] == needle) {
+    if (i + len(needle) <= len(text) && text[i: i + len(needle)] == needle) {
       out = out + replacement;
       i = i + len(needle);
     } else {
@@ -210,8 +210,8 @@ fn _hasKey(value: map, key: string): bool {
 
 fn _isIsolation(level: string): bool {
   return level == ISOLATION_NONE || level == READ_UNCOMMITTED
-    || level == READ_COMMITTED || level == REPEATABLE_READ
-    || level == SERIALIZABLE;
+  || level == READ_COMMITTED || level == REPEATABLE_READ
+  || level == SERIALIZABLE;
 }
 
 fn _sqlText(sql: any): string {
@@ -244,7 +244,7 @@ fn _sqlValues(sql: any, params: array): array {
 }
 
 // --- errors ----------------------------------------------------------------
-  /** A driver failure: message, code, SQLSTATE, operation and cause. */
+/** A driver failure: message, code, SQLSTATE, operation and cause. */
 
 class DbError {
   /** The driver message. */
@@ -304,7 +304,7 @@ class DbError {
   /** True for a serialization failure or a deadlock. */
   fn isRetryable(): bool {
     return self.retryable || self.sqlState == SQLSTATE_SERIALIZATION_FAILURE
-      || self.sqlState == SQLSTATE_DEADLOCK;
+    || self.sqlState == SQLSTATE_DEADLOCK;
   }
 
   /** True when the driver does not support the operation. */
@@ -335,7 +335,7 @@ class DbError {
 //
 // A forward-only, read-only cursor over a `Statement`, like JDBC's default
 // `ResultSet`. `rows()` materialises the rest when random access is needed.
-  /** A forward-only cursor over a statement's rows. */
+/** A forward-only cursor over a statement's rows. */
 
 class ResultSet {
   _stmt: any;
@@ -451,7 +451,7 @@ class ResultSet {
   /** Returns the column names. */
   fn columns(): array {
     let columns = self._refreshColumns();
-    return columns[0:len(columns)];
+    return columns[0: len(columns)];
   }
 
   /** Returns the column metadata. */
@@ -498,7 +498,7 @@ class ResultSet {
 }
 
 // --- statement -------------------------------------------------------------
-  /** A prepared statement: binding, stepping and metadata. */
+/** A prepared statement: binding, stepping and metadata. */
 
 class Statement {
   _conn: any;
@@ -841,7 +841,7 @@ class Statement {
         sqlState: SQLSTATE_INVALID_PARAMETER,
       }));
     }
-    self._batch.push(values[0:len(values)]);
+    self._batch.push(values[0: len(values)]);
   }
 
   /** Drops every batched parameter set. */
@@ -937,7 +937,7 @@ class Statement {
 }
 
 // --- connection ------------------------------------------------------------
-  /** A driver connection: prepare, transactions and metadata. */
+/** A driver connection: prepare, transactions and metadata. */
 
 class Connection {
   /** The driver that opened the connection. */
@@ -1353,7 +1353,7 @@ class Connection {
 }
 
 // --- driver ----------------------------------------------------------------
-  /** The contract a database driver implements. */
+/** The contract a database driver implements. */
 
 class Driver {
   /** Returns the driver name. */
@@ -1432,7 +1432,7 @@ fn unregister(name: string): void {
 
 /** Returns the registered drivers. */
 fn drivers(): array {
-  return _drivers[0:len(_drivers)];
+  return _drivers[0: len(_drivers)];
 }
 
 /** Returns the driver that accepts `url`, or `nil`. */
@@ -1567,7 +1567,7 @@ fn _tryConnect(text: string, options: array): map {
   if (driver == nil) {
     return _failure(DbError({
       message: "no driver for scheme '" + str(url.scheme) + "' (registered: "
-        + _driverNames() + ")",
+      + _driverNames() + ")",
       operation: "connect",
       sqlState: SQLSTATE_CONNECTION_FAILED,
     }));

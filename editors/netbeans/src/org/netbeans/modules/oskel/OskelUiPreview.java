@@ -256,9 +256,32 @@ public final class OskelUiPreview {
         return tree;
     }
 
+    /**
+     * The dump inside a run's output. A host without the JIT prints an
+     * advisory before the program starts, and the runner merges stderr into
+     * the same stream, so the object the program printed is not necessarily
+     * the first thing in the text. The dump is one line, so the answer starts
+     * at the first line that opens it.
+     */
+    private static String dumpOf(String output) {
+        int at = 0;
+        while (at < output.length()) {
+            int end = output.indexOf('\n', at);
+            String line = (end < 0 ? output.substring(at) : output.substring(at, end)).trim();
+            if (!line.isEmpty() && line.charAt(0) == '{') {
+                return output.substring(at).trim();
+            }
+            if (end < 0) {
+                break;
+            }
+            at = end + 1;
+        }
+        return output;
+    }
+
     /** Reads the dump, rejecting a document that is not one. */
-    public static OskelUiPreview parse(String json) {
-        Object document = OskelJson.parse(json);
+    public static OskelUiPreview parse(String output) {
+        Object document = OskelJson.parse(dumpOf(output));
         if (!(document instanceof Map)) {
             throw new IllegalArgumentException("the dump is not a JSON object");
         }

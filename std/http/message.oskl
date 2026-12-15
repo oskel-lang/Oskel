@@ -57,7 +57,7 @@ fn tryParseRequest(text: any): map {
   if (!classified.ok) {
     return {ok: false, value: nil, error: classified.error};
   }
-  let headers = _headers.tryParseLines(lines[1:len(lines)], "std.http.parseRequest");
+  let headers = _headers.tryParseLines(lines[1: len(lines)], "std.http.parseRequest");
   if (!headers.ok) {
     return {ok: false, value: nil, error: headers.error};
   }
@@ -107,17 +107,17 @@ fn tryParseResponse(text: any): map {
     return {ok: false, value: nil,
       error: "std.http.parseResponse: expected 'HTTP/1.1 200 OK', got '" + line + "'"};
   }
-  let version = _parseVersion(line[0:firstSpace], "std.http.parseResponse");
+  let version = _parseVersion(line[0: firstSpace], "std.http.parseResponse");
   if (!version.ok) {
     return {ok: false, value: nil, error: version.error};
   }
-  let rest = line[firstSpace + 1:len(line)];
+  let rest = line[firstSpace + 1: len(line)];
   let secondSpace = rest.indexOf(" ");
   var codeText = rest;
   var reason = "";
   if (secondSpace >= 0) {
-    codeText = rest[0:secondSpace];
-    reason = rest[secondSpace + 1:len(rest)];
+    codeText = rest[0: secondSpace];
+    reason = rest[secondSpace + 1: len(rest)];
   }
   if (!_allDigits(codeText) || len(codeText) != 3) {
     return {ok: false, value: nil,
@@ -128,7 +128,7 @@ fn tryParseResponse(text: any): map {
     return {ok: false, value: nil,
       error: "std.http.parseResponse: expected a status in 100..599, got '" + codeText + "'"};
   }
-  let headers = _headers.tryParseLines(lines[1:len(lines)], "std.http.parseResponse");
+  let headers = _headers.tryParseLines(lines[1: len(lines)], "std.http.parseResponse");
   if (!headers.ok) {
     return {ok: false, value: nil, error: headers.error};
   }
@@ -173,7 +173,7 @@ fn _splitMessage(text: any, who: string): map {
     return {ok: false, head: nil, body: nil,
       error: who + ": the message has no blank line after the header block"};
   }
-  return {ok: true, head: text[0:at], body: text[at + skip:len(text)], error: nil};
+  return {ok: true, head: text[0: at], body: text[at + skip: len(text)], error: nil};
 }
 
 // The lines of a head, one trailing `\r` removed from each. A bare LF and CRLF
@@ -184,9 +184,9 @@ fn _splitHead(head: string): array {
   var i = 0;
   while (i <= len(head)) {
     if (i == len(head) || head[i] == "\n") {
-      var line = head[start:i];
+      var line = head[start: i];
       if (len(line) > 0 && line[len(line) - 1] == "\r") {
-        line = line[0:len(line) - 1];
+        line = line[0: len(line) - 1];
       }
       lines.push(line);
       start = i + 1;
@@ -201,7 +201,7 @@ fn _parseVersion(text: string, who: string): map {
   if (!text.startsWith("HTTP/1.") || len(text) < 8) {
     return {ok: false, value: nil, error: who + ": unsupported version '" + text + "'"};
   }
-  if (!_allDigits(text[7:len(text)])) {
+  if (!_allDigits(text[7: len(text)])) {
     return {ok: false, value: nil, error: who + ": unsupported version '" + text + "'"};
   }
   return {ok: true, value: text, error: nil};
@@ -240,7 +240,7 @@ fn _hostFromField(value: string, who: string): map {
   }
   let u = parsed.value;
   if (u.host == nil || str(u.host) == "" || u.user != nil || u.query != nil ||
-      u.fragment != nil || str(u.path) != "") {
+  u.fragment != nil || str(u.path) != "") {
     return {ok: false, host: nil, port: nil,
       error: who + ": the Host field '" + value + "' is not a valid authority"};
   }
@@ -249,10 +249,10 @@ fn _hostFromField(value: string, who: string): map {
   // never part of a host.
   var host = str(u.host);
   if (host[0] == "[" && host[len(host) - 1] == "]") {
-    host = host[1:len(host) - 1];
+    host = host[1: len(host) - 1];
   }
   if (_indexOfChar(host, " ") >= 0 || _indexOfChar(host, "\t") >= 0 ||
-      (_indexOfChar(host, ":") >= 0 && !_net.isIPv6(host))) {
+  (_indexOfChar(host, ":") >= 0 && !_net.isIPv6(host))) {
     return {ok: false, host: nil, port: nil,
       error: who + ": the Host field '" + value + "' is not a valid authority"};
   }
@@ -277,7 +277,7 @@ fn _decodeChunkedBody(r: any, who: string): map {
   r.body = decoded.body;
   _headers.remove(r.headers, "Content-Length");
   _headers.remove(r.headers, "Trailer");
-  let rest = parts[0:len(parts) - 1];
+  let rest = parts[0: len(parts) - 1];
   if (len(rest) == 0) {
     _headers.remove(r.headers, "Transfer-Encoding");
   } else {
@@ -318,7 +318,7 @@ fn _decodeChunked(body: string, who: string): map {
     let line = _byteLine(bytes, at, end);
     at = end + 1;
     let semi = line.indexOf(";");
-    let sizeText = (semi >= 0 ? line[0:semi] : line).trim();
+    let sizeText = (semi >= 0 ? line[0 : semi]: line).trim();
     let size = _parseHex(sizeText);
     if (size < 0) {
       return {ok: false, body: nil, trailers: nil,
@@ -340,8 +340,8 @@ fn _decodeChunked(body: string, who: string): map {
           return {ok: false, body: nil, trailers: nil,
             error: who + ": invalid trailer '" + trailer + "'"};
         }
-        let name = trailer[0:colon].trim();
-        let value = trailer[colon + 1:len(trailer)].trim();
+        let name = trailer[0: colon].trim();
+        let value = trailer[colon + 1: len(trailer)].trim();
         if (!_headers.isValidName(name)) {
           return {ok: false, body: nil, trailers: nil,
             error: who + ": invalid trailer name '" + name + "'"};
@@ -426,4 +426,3 @@ fn _parseHex(text: string): int {
   }
   return value;
 }
-

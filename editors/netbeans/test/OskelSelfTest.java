@@ -362,6 +362,13 @@ public final class OskelSelfTest {
         OskelUiPreview preview = OskelUiPreview.parse(dump.getOutput());
         check(preview.getWidth() == 320 && preview.getHeight() == 200,
                 "the dump carries the viewport the program laid out");
+        // A host without the JIT makes the engine print an advisory before the
+        // program runs, so the dump is not necessarily the first line.
+        OskelUiPreview afterAdvisory = OskelUiPreview.parse(
+                "oskel: the JIT is unavailable on this host (windows); running interpreted"
+                        + System.lineSeparator() + dump.getOutput());
+        check(afterAdvisory.getWidth() == 320,
+                "the dump is read past the engine's advisory line");
         check(preview.getCommands().size() >= 3,
                 "the dump carries the display list, got " + preview.getCommands().size());
         boolean text = false;
@@ -516,11 +523,14 @@ public final class OskelSelfTest {
         check(source.contains("ui.Column(theme.spacingMedium, ["),
                 "the program builds the root column");
         check(source.contains("ui.Button("), "the program builds a button");
-        check(source.contains("var checked0 = true;"), "the program carries the toggle state");
-        check(source.contains("var value1 = 100;"), "the program carries the slider value");
+        check(source.contains("let checked0 = ui.signal(true);"),
+                "the program carries the toggle state");
+        check(source.contains("let value1 = ui.signal(100);"),
+                "the program carries the slider value");
         check(source.contains("fn content(): any {"), "the program builds from content()");
+        check(source.contains("_ = ui.effect(() => {"), "a change rebuilds the tree");
         check(source.contains("root.children = content().children;"),
-                "a change rebuilds the tree");
+                "the effect replaces the root's children");
 
         File dir = Files.createTempDirectory("oskel-design").toFile();
         File file = new File(dir, "design.oskl");

@@ -29,12 +29,12 @@ class RadioGroup extends Column {
       self.radios[len(self.radios)] = self._makeRadio(i);
       i = i + 1;
     }
-    super(self.groupGap, self.radios);
+    super (self.groupGap, self.radios);
   }
 
   fn _makeRadio(index: int): any {
     let radio = Radio(self.labels[index], index == self.selected,
-                      (checked: bool) => self._choose(index));
+    (checked: bool) => self._choose(index));
     radio.group = self;
     return radio;
   }
@@ -104,7 +104,7 @@ class RadioGroup extends Column {
 
   /** Returns the widget with its colours set. */
   fn withStyle(background: int, borderColor: int, selectedColor: int,
-               color: int) {
+  color: int) {
     var i = 0;
     while (i < len(self.radios)) {
       _ = self.radios[i].withStyle(background, borderColor, selectedColor, color);

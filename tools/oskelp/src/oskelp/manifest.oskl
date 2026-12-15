@@ -261,7 +261,7 @@ fn fromDocument(document: map, file: string): map {
 
   for key in document.keys().sorted() {
     if (key != "package" && key != "dependencies" && key != "workspace" &&
-        key != "annotations") {
+    key != "annotations") {
       warnings.push("unknown section '${key}'");
     }
   }

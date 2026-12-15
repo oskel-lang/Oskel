@@ -27,7 +27,7 @@ class Card extends Panel {
   fn init(title: string, child) {
     self.title = title;
     self.content = child;
-    super(0xFFFFFFFF, 12, Column(0, [child]));
+    super (0xFFFFFFFF, 12, Column(0, [child]));
   }
 
   /** Returns the widget with `padding` pixels of inner space. */
@@ -38,7 +38,7 @@ class Card extends Panel {
 
   /** Returns the widget with its colours set. */
   fn withStyle(background: int, borderColor: int, titleColor: int,
-               titleBackground: int) {
+  titleBackground: int) {
     self.background = background;
     self.borderColor = borderColor;
     self.titleColor = titleColor;
@@ -69,7 +69,7 @@ class Card extends Panel {
       innerHeight = 0;
     }
     self.child.place(x + self.padding, y + self.titleHeight + self.padding,
-                     innerWidth, innerHeight, measure);
+    innerWidth, innerHeight, measure);
     return self;
   }
 
@@ -77,20 +77,20 @@ class Card extends Panel {
   fn collect(out: array) {
     let width = self.borderWidth;
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
-          self.borderColor, "", 0, self.radius);
+    self.borderColor, "", 0, self.radius);
     let innerRadius = self.radius > width ? self.radius - width : 0;
     internal.pushRound(out, "rect", self.x + width, self.y + width,
-          self.w - width * 2, self.h - width * 2, self.background, "", 0,
-          innerRadius);
+    self.w - width * 2, self.h - width * 2, self.background, "", 0,
+    innerRadius);
     internal.pushRound(out, "rect", self.x + width, self.y + width,
-          self.w - width * 2, self.titleHeight, self.titleBackground, "", 0,
-          innerRadius);
+    self.w - width * 2, self.titleHeight, self.titleBackground, "", 0,
+    innerRadius);
     // Square the strip's bottom corners: the title sits at the top of the
     // card, so only its top corners follow the card's rounding.
     if (self.radius > width && self.titleHeight > innerRadius) {
       internal.push(out, "rect", self.x + width, self.y + self.radius,
-            self.w - width * 2, self.titleHeight - innerRadius,
-            self.titleBackground, "", 0);
+      self.w - width * 2, self.titleHeight - innerRadius,
+      self.titleBackground, "", 0);
     }
     if (self.title != "") {
       let lineHeight = int(self.titleSize * 1.4);
@@ -99,8 +99,8 @@ class Card extends Panel {
         top = 0;
       }
       internal.push(out, "text", self.x + self.titleInset,
-            self.y + top + self.titleSize, self.w - self.titleInset * 2,
-            lineHeight, self.titleColor, self.title, self.titleSize);
+      self.y + top + self.titleSize, self.w - self.titleInset * 2,
+      lineHeight, self.titleColor, self.title, self.titleSize);
     }
     self.child.collect(out);
   }

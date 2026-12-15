@@ -17,7 +17,7 @@
 import std.bytes as _bytes;
 import std.http.headers as _headers;
 import std.http.status as _status;
-  /** An HTTP/1.1 response: status, reason, fields and body. */
+/** An HTTP/1.1 response: status, reason, fields and body. */
 
 class Response {
   /** The HTTP version (`HTTP/1.1`). */
@@ -87,12 +87,12 @@ class Response {
   }
 
   /** Returns the first value of `name`, or `nil`. */
-  fn getHeader(name: string): string? {
+  fn getHeader(name: string): string ? {
     return _headers.get(self.headers, name);
   }
 
   /** Returns every value of `name`. */
-  fn getAllHeaders(name: string): array {
+  fn getAllHeaders(name : string): array {
     return _headers.getAll(self.headers, name);
   }
 
@@ -118,7 +118,7 @@ class Response {
     var out = self.version + " " + str(self.status) + " " + self.reason + "\r\n";
     out = out + _headers.text(self.headers);
     if (self.body != "" && !_headers.has(self.headers, "Content-Length") &&
-        !_headers.has(self.headers, "Transfer-Encoding")) {
+    !_headers.has(self.headers, "Transfer-Encoding")) {
       out = out + "Content-Length: " + str(_bytes.byteLength(self.body)) + "\r\n";
     }
     return out + "\r\n" + self.body;

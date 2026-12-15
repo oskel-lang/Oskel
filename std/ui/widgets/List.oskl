@@ -61,7 +61,7 @@ class List extends Component implements contracts.Interactive {
 
   /** Returns the widget with its colours set. */
   fn withStyle(background: int, hoverBackground: int, selectedBackground: int,
-               color: int, selectedColor: int) {
+  color: int, selectedColor: int) {
     self.background = background;
     self.hoverBackground = hoverBackground;
     self.selectedBackground = selectedBackground;
@@ -118,14 +118,14 @@ class List extends Component implements contracts.Interactive {
   /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     return [self.preferredWidth,
-            self._rowCount() * self.rowHeight + self.padding * 2];
+    self._rowCount() * self.rowHeight + self.padding * 2];
   }
 
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     let background = self.disabled ? self.disabledBackground : self.background;
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, background,
-          "", 0, self.radius);
+    "", 0, self.radius);
     var textWidth = self.w - self.padding * 2;
     if (textWidth < 0) {
       textWidth = 0;
@@ -137,10 +137,10 @@ class List extends Component implements contracts.Interactive {
       if (!self.disabled && !itemDisabled) {
         if (index == self.selected) {
           internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
-                self.selectedBackground, "", 0);
+          self.selectedBackground, "", 0);
         } else if (index == self.hoverIndex) {
           internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
-                self.hoverBackground, "", 0);
+          self.hoverBackground, "", 0);
         }
       }
       var textColor = self.color;
@@ -150,14 +150,14 @@ class List extends Component implements contracts.Interactive {
         textColor = self.selectedColor;
       }
       internal.push(out, "text", self.x + self.padding,
-            rowY + int((self.rowHeight + self.size) / 2),
-            textWidth, self.size, textColor, item, self.size);
+      rowY + int((self.rowHeight + self.size) / 2),
+      textWidth, self.size, textColor, item, self.size);
       rowY = rowY + self.rowHeight;
       index = index + 1;
     }
     if (self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
-            self.focusWidth);
+      self.focusWidth);
     }
   }
 

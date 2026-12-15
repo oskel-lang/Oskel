@@ -127,7 +127,7 @@ class TreeView extends Component implements contracts.Interactive {
 
   /** Returns the widget with its colours set. */
   fn withStyle(background: int, hoverBackground: int, selectedBackground: int,
-               color: int, selectedColor: int) {
+  color: int, selectedColor: int) {
     self.background = background;
     self.hoverBackground = hoverBackground;
     self.selectedBackground = selectedBackground;
@@ -207,7 +207,7 @@ class TreeView extends Component implements contracts.Interactive {
   /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     return [self.preferredWidth,
-            self._rowCount() * self.rowHeight + self.padding * 2];
+    self._rowCount() * self.rowHeight + self.padding * 2];
   }
 
   fn _textWidth(text: string): int {
@@ -218,7 +218,7 @@ class TreeView extends Component implements contracts.Interactive {
   fn collect(out: array) {
     let background = self.disabled ? self.disabledBackground : self.background;
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, background,
-          "", 0, self.radius);
+    "", 0, self.radius);
     let rows = self._visible();
     var rowY = self.y + self.padding;
     var index = 0;
@@ -226,13 +226,13 @@ class TreeView extends Component implements contracts.Interactive {
       if (!self.disabled) {
         if (self.dragging && index == self.dragTarget) {
           internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
-                self.dropBackground, "", 0);
+          self.dropBackground, "", 0);
         } else if (index == self.selected) {
           internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
-                self.selectedBackground, "", 0);
+          self.selectedBackground, "", 0);
         } else if (index == self.hoverIndex) {
           internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
-                self.hoverBackground, "", 0);
+          self.hoverBackground, "", 0);
         }
       }
       var textColor = self.color;
@@ -245,8 +245,8 @@ class TreeView extends Component implements contracts.Interactive {
       if (row.hasChildren) {
         let arrow = row.expanded ? "-" : "+";
         internal.push(out, "text", textX - self.indent,
-              rowY + int((self.rowHeight + self.size) / 2),
-              self.indent, self.size, textColor, arrow, self.size);
+        rowY + int((self.rowHeight + self.size) / 2),
+        self.indent, self.size, textColor, arrow, self.size);
       }
       var textWidth = self.w - (textX - self.x) - self.padding;
       if (textWidth < 0) {
@@ -255,25 +255,25 @@ class TreeView extends Component implements contracts.Interactive {
       let editingHere = self.editing && row.node == self.editNode;
       if (editingHere) {
         internal.push(out, "rect", textX, rowY, textWidth, self.rowHeight,
-              self.editBackground, "", 0);
+        self.editBackground, "", 0);
       }
       let label = editingHere ? self.editValue : row.label;
       internal.push(out, "text", textX,
-            rowY + int((self.rowHeight + self.size) / 2),
-            textWidth, self.size,
-            editingHere ? self.editColor : textColor, label, self.size);
+      rowY + int((self.rowHeight + self.size) / 2),
+      textWidth, self.size,
+      editingHere ? self.editColor : textColor, label, self.size);
       if (editingHere) {
         internal.push(out, "rect",
-              textX + self._textWidth(self.editValue[0:self.editCaret]),
-              rowY + int((self.rowHeight - self.size) / 2), 1, self.size,
-              self.editColor, "", 0);
+        textX + self._textWidth(self.editValue[0: self.editCaret]),
+        rowY + int((self.rowHeight - self.size) / 2), 1, self.size,
+        self.editColor, "", 0);
       }
       rowY = rowY + self.rowHeight;
       index = index + 1;
     }
     if (self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
-            self.focusWidth);
+      self.focusWidth);
     }
   }
 
@@ -374,7 +374,7 @@ class TreeView extends Component implements contracts.Interactive {
     return true;
   }
 
-  fn _locate(nodes: array, target: any): array? {
+  fn _locate(nodes: array, target: any): array ? {
     var index = 0;
     while (index < len(nodes)) {
       if (nodes[index] == target) {
@@ -392,7 +392,7 @@ class TreeView extends Component implements contracts.Interactive {
     return nil;
   }
 
-  fn _isDescendant(node: any, target: any): bool {
+  fn _isDescendant(node : any, target: any): bool {
     let children = node["children"];
     if (children == nil) {
       return false;
@@ -621,7 +621,7 @@ class TreeView extends Component implements contracts.Interactive {
   fn beginRename(): bool {
     let rows = self._visible();
     if (!self.renamable || self.disabled || self.selected < 0 ||
-        self.selected >= len(rows)) {
+    self.selected >= len(rows)) {
       return false;
     }
     self.editNode = rows[self.selected].node;
@@ -661,8 +661,8 @@ class TreeView extends Component implements contracts.Interactive {
     if (!self.editing) {
       return false;
     }
-    self.editValue = self.editValue[0:self.editCaret] + text +
-          self.editValue[self.editCaret:len(self.editValue)];
+    self.editValue = self.editValue[0: self.editCaret] + text +
+    self.editValue[self.editCaret: len(self.editValue)];
     self.editCaret = self.editCaret + len(text);
     return true;
   }
@@ -672,8 +672,8 @@ class TreeView extends Component implements contracts.Interactive {
     if (!self.editing || self.editCaret <= 0) {
       return false;
     }
-    self.editValue = self.editValue[0:self.editCaret - 1] +
-          self.editValue[self.editCaret:len(self.editValue)];
+    self.editValue = self.editValue[0: self.editCaret - 1] +
+    self.editValue[self.editCaret: len(self.editValue)];
     self.editCaret = self.editCaret - 1;
     return true;
   }
@@ -683,8 +683,8 @@ class TreeView extends Component implements contracts.Interactive {
     if (!self.editing || self.editCaret >= len(self.editValue)) {
       return false;
     }
-    self.editValue = self.editValue[0:self.editCaret] +
-          self.editValue[self.editCaret + 1:len(self.editValue)];
+    self.editValue = self.editValue[0: self.editCaret] +
+    self.editValue[self.editCaret + 1: len(self.editValue)];
     return true;
   }
 
@@ -720,9 +720,9 @@ class TreeView extends Component implements contracts.Interactive {
     }
     let rowY = self.y + self.padding + self.selected * self.rowHeight;
     let textX = self.x + self.padding + rows[self.selected].depth * self.indent +
-          self.indent;
+    self.indent;
     return [textX, rowY, self.w - (textX - self.x) - self.padding,
-          self.rowHeight, self.editCaret * int(self.size * 0.6)];
+    self.rowHeight, self.editCaret * int(self.size * 0.6)];
   }
 
   fn _rowAt(x: int, y: int): int {

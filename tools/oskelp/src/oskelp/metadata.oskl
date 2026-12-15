@@ -70,7 +70,7 @@ fn slashes(value: string): string {
 fn _targetName(base: string, file: string): string {
   var name = slashes(path.relative(base, file));
   if (name.endsWith(".oskl")) {
-    name = name[0:len(name) - 5];
+    name = name[0: len(name) - 5];
   }
   return name;
 }
@@ -94,10 +94,10 @@ fn _targets(package: map): string {
       out = out + ",";
     }
     out = out + "\n        {\n"
-      + "          \"kind\": " + text(entry.kind) + ",\n"
-      + "          \"name\": " + text(entry.name) + ",\n"
-      + "          \"src_path\": " + text(slashes(entry.path)) + "\n"
-      + "        }";
+    + "          \"kind\": " + text(entry.kind) + ",\n"
+    + "          \"name\": " + text(entry.name) + ",\n"
+    + "          \"src_path\": " + text(slashes(entry.path)) + "\n"
+    + "        }";
     index = index + 1;
   }
   if (index != 0) {
@@ -116,21 +116,21 @@ fn _dependency(package: map, name: string, resolution: map, noDeps: bool): strin
     location = slashes(manifest.absolute(path.join(package.dir, record.path)));
   }
   return "        {\n"
-    + "          \"name\": " + text(name) + ",\n"
-    + "          \"version\": " + nullable(version) + ",\n"
-    + "          \"path\": " + nullable(location) + ",\n"
-    + "          \"requirement\": " + nullable(record.req) + ",\n"
-    + "          \"source\": " + nullable(source) + "\n"
-    + "        }";
+  + "          \"name\": " + text(name) + ",\n"
+  + "          \"version\": " + nullable(version) + ",\n"
+  + "          \"path\": " + nullable(location) + ",\n"
+  + "          \"requirement\": " + nullable(record.req) + ",\n"
+  + "          \"source\": " + nullable(source) + "\n"
+  + "        }";
 }
 
 fn _package(package: map, resolution: map, noDeps: bool): string {
   var out = "    {\n"
-    + "      \"name\": " + text(package.name) + ",\n"
-    + "      \"version\": " + text(package.version) + ",\n"
-    + "      \"manifest_path\": " + text(slashes(package.path)) + ",\n"
-    + "      \"source\": " + nullable(package.source) + ",\n"
-    + "      \"dependencies\": [";
+  + "      \"name\": " + text(package.name) + ",\n"
+  + "      \"version\": " + text(package.version) + ",\n"
+  + "      \"manifest_path\": " + text(slashes(package.path)) + ",\n"
+  + "      \"source\": " + nullable(package.source) + ",\n"
+  + "      \"dependencies\": [";
   let names = manifest.dependencyNames(package);
   var index = 0;
   for name in names {
@@ -200,9 +200,9 @@ fn document(workspace: map, packages: map, included: map, root: string, resoluti
       }
       let package = packages[name];
       out = out + "\n      {\n"
-        + "        \"name\": " + text(package.name) + ",\n"
-        + "        \"version\": " + text(package.version) + ",\n"
-        + "        \"dependencies\": [";
+      + "        \"name\": " + text(package.name) + ",\n"
+      + "        \"version\": " + text(package.version) + ",\n"
+      + "        \"dependencies\": [";
       var dependency = 0;
       for dependencyName in manifest.dependencyNames(package) {
         if (!included.has(dependencyName)) {

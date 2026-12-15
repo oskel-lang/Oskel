@@ -66,7 +66,7 @@ class Text extends Component {
     var baseline = self.y + self.size;
     for line in self.lines {
       internal.push(out, "text", self.x, baseline, self.w, self.lineHeight, self.color,
-            line, self.size);
+      line, self.size);
       baseline = baseline + self.lineHeight;
     }
   }

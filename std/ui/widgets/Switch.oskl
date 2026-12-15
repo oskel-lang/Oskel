@@ -66,21 +66,21 @@ class Switch extends Component implements contracts.Interactive {
       fill = self.disabledTrack;
     }
     internal.pushRound(out, "rect", self.x, top, self.trackWidth, self.trackHeight,
-          fill, "", 0, int(self.trackHeight / 2));
+    fill, "", 0, int(self.trackHeight / 2));
     let thumbSize = self.trackHeight - 4;
     let thumbX = self.checked ? self.x + self.trackWidth - thumbSize - 2 : self.x + 2;
     internal.pushRound(out, "rect", thumbX, top + 2, thumbSize, thumbSize,
-          self.thumbColor, "", 0, int(thumbSize / 2));
+    self.thumbColor, "", 0, int(thumbSize / 2));
     if (self.label != "") {
       internal.push(out, "text", self.x + self.trackWidth + self.gap,
-            self.y + int((self.h + self.size) / 2),
-            self.w - self.trackWidth - self.gap, self.size,
-            self.disabled ? self.disabledColor : self.color, self.label,
-            self.size);
+      self.y + int((self.h + self.size) / 2),
+      self.w - self.trackWidth - self.gap, self.size,
+      self.disabled ? self.disabledColor : self.color, self.label,
+      self.size);
     }
     if (self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor,
-            "", self.focusWidth);
+      "", self.focusWidth);
     }
   }
 

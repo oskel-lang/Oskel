@@ -225,7 +225,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
     var i = 0;
     while (i < len(self.visibleLabels)) {
       widths[len(widths)] = measure(self.visibleLabels[i], self.size) +
-            self.paddingX * 2;
+      self.paddingX * 2;
       i = i + 1;
     }
     self.widths = widths;
@@ -274,7 +274,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
   fn collect(out: array) {
     let background = self.disabled ? self.disabledBackground : self.background;
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, background,
-          "", 0, self.radius);
+    "", 0, self.radius);
     var x = self.x + self.paddingX;
     var i = 0;
     while (i < len(self.widths)) {
@@ -283,7 +283,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
       let ellipsis = index == -2;
       let itemDisabled = !ellipsis && self.isItemDisabled(index);
       let selectedHere = ellipsis ? self._entryFor(self.selected) == i
-                                  : index == self.selected;
+      : index == self.selected;
       let hoverHere = ellipsis ? self.hoverIndex == -2 : index == self.hoverIndex;
       var fill = 0;
       var hasFill = false;
@@ -318,7 +318,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
     }
     let focusEntry = self._entryFor(self.selected);
     if (self.focus && !self.disabled && focusEntry >= 0 &&
-        !self.isItemDisabled(self.selected)) {
+    !self.isItemDisabled(self.selected)) {
       internal.push(out, "focus", self._itemX(focusEntry), self.y,
       self.widths[focusEntry], self.h, self.focusColor, "",
       self.focusWidth);
@@ -366,7 +366,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
       }
     }
     _ = self.overflowMenu.withViewport(self.viewX, self.viewY, self.viewW,
-          self.viewH);
+    self.viewH);
     self.overflowMenu.place(x, menuY, width, height, measure);
   }
 
@@ -436,7 +436,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
   /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     if (self.overflowOpen && self.overflowMenu != nil &&
-        self.overflowMenu.hitTest(x, y) != nil) {
+    self.overflowMenu.hitTest(x, y) != nil) {
       let changed = self.overflowMenu.setHover(x, y);
       if (self.hoverIndex != -1) {
         self.hoverIndex = -1;

@@ -95,7 +95,7 @@ class Set {
 
   /** Returns a copy of the elements, first-seen order. */
   fn toArray(): array {
-    return self._values[0:len(self._values)];
+    return self._values[0: len(self._values)];
   }
 
   /** Calls `f(element)` for every element, first-seen order. */

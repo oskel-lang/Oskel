@@ -127,7 +127,7 @@ fn _dechunk(raw: array, who: string): array {
     if (end + 1 >= len(raw)) {
       panic(who + ": truncated chunk size");
     }
-    let line = _bytes.toString(raw[pos:end]);
+    let line = _bytes.toString(raw[pos: end]);
     var size = 0;
     var digits = 0;
     var i = 0;
@@ -178,11 +178,11 @@ fn close(fd: int): int {
 // process dying. A chunked body is decoded by the parser.
 // The value of a header field in a head block, or nil. The lookup is
 // case-insensitive and the head is the text before the body.
-fn _fieldValue(head: string, name: string): string? {
+fn _fieldValue(head: string, name: string): string ? {
   for line in head.split("\r\n") {
     let colon = line.indexOf(":");
-    if (colon > 0 && line[0:colon].trim().lower() == name) {
-      return line[colon + 1:len(line)].trim();
+    if (colon > 0 && line[0 : colon].trim().lower() == name) {
+      return line[colon + 1: len(line)].trim();
     }
   }
   return nil;
@@ -197,9 +197,9 @@ fn _rewriteHead(head: string): string {
     }
     let colon = line.indexOf(":");
     if (colon > 0) {
-      let field = line[0:colon].trim().lower();
+      let field = line[0: colon].trim().lower();
       if (field == "transfer-encoding" || field == "content-encoding" ||
-          field == "content-length") {
+      field == "content-length") {
         continue;
       }
     }
@@ -219,16 +219,16 @@ fn readResponse(fd: int, limit: int): map {
   if (split < 0) {
     return _message.tryParseResponse(_bytes.toString(raw));
   }
-  let head = _bytes.toString(raw[0:split + 4]);
+  let head = _bytes.toString(raw[0: split + 4]);
   let coding = _fieldValue(head, "content-encoding");
   var name = "";
   if (coding != nil) {
     name = str(coding).trim().lower();
   }
   if (name != "gzip" && name != "x-gzip" && name != "deflate") {
-    return _message.tryParseResponse(head + _bytes.toString(raw[split + 4:len(raw)]));
+    return _message.tryParseResponse(head + _bytes.toString(raw[split + 4: len(raw)]));
   }
-  var body = raw[split + 4:len(raw)];
+  var body = raw[split + 4: len(raw)];
   let transfer = _fieldValue(head, "transfer-encoding");
   if (transfer != nil && str(transfer).trim().lower().contains("chunked")) {
     body = _dechunk(body, "std.http.client.receive");
