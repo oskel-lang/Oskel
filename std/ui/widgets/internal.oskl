@@ -7,6 +7,8 @@
  * the facade never re-exports it.
  */
 
+import std.ui.widgets.Event as Event;
+
 // The font a `Window` selected for its whole tree. The display list carries it
 // on every command, and a renderer's measurer reads it while `layoutWith` runs,
 // so layout and drawing agree without threading a family through every widget.
@@ -70,6 +72,129 @@ fn paintOrder(children: array): array {
   return order;
 }
 
+// The children a routed event can descend through. A container exposes
+// `children`, a single-child widget `child`, and a `Window` adds its overlay
+// and menu bar.
+fn _eventChildren(node: any): array {
+  let kids = [];
+  if (node.children != nil) {
+    for child in node.children {
+      kids[len(kids)] = child;
+    }
+  }
+  if (node.child != nil) {
+    kids[len(kids)] = node.child;
+  }
+  if (node.overlay != nil) {
+    kids[len(kids)] = node.overlay;
+  }
+  if (node.menuBar != nil) {
+    kids[len(kids)] = node.menuBar;
+  }
+  return kids;
+}
+
+fn _eventPath(node: any, target: any, path: array): bool {
+  if (node == target) {
+    path[len(path)] = node;
+    return true;
+  }
+  for child in _eventChildren(node) {
+    if (_eventPath(child, target, path)) {
+      path[len(path)] = node;
+      return true;
+    }
+  }
+  return false;
+}
+
+// The root-to-target chain for `target`, or an empty array when the widget is
+// not part of `root`.
+fn eventPath(root: any, target: any): array {
+  let path = [];
+  if (target == nil || !_eventPath(root, target, path)) {
+    return [];
+  }
+  let reversed = [];
+  var index = len(path) - 1;
+  while (index >= 0) {
+    reversed[len(reversed)] = path[index];
+    index = index - 1;
+  }
+  return reversed;
+}
+
+// Capture from the root down, run the target, then bubble back up. A handler
+// that calls `stopPropagation` ends the walk; `preventDefault` only marks the
+// event handled.
+fn dispatchEvent(root: any, target: any, event: any): bool {
+  if (target == nil) {
+    return false;
+  }
+  var path = eventPath(root, target);
+  if (len(path) == 0) {
+    path = [target];
+  }
+  event.target = target;
+  event.phase = "capture";
+  var index = 0;
+  while (index < len(path) - 1) {
+    event.currentTarget = path[index];
+    _ = path[index].emit(event);
+    if (event.propagationStopped) {
+      return true;
+    }
+    index = index + 1;
+  }
+  event.phase = "target";
+  event.currentTarget = target;
+  _ = target.emit(event);
+  if (!event.bubbles || event.propagationStopped) {
+    return event.handled;
+  }
+  event.phase = "bubble";
+  index = len(path) - 2;
+  while (index >= 0) {
+    event.currentTarget = path[index];
+    _ = path[index].emit(event);
+    if (event.propagationStopped) {
+      return true;
+    }
+    index = index - 1;
+  }
+  return event.handled;
+}
+
+fn dispatchNamed(root: any, kind: string, x: int, y: int, bubbles: bool): bool {
+  let target = root.hitTest(x, y);
+  let event = Event(kind, x, y, bubbles);
+  return dispatchEvent(root, target, event);
+}
+
+fn dispatchWheel(root: any, x: int, y: int, delta: int): bool {
+  let target = root.hitTest(x, y);
+  let event = Event("wheel", x, y, true);
+  event.delta = delta;
+  return dispatchEvent(root, target, event);
+}
+
+// A key event starts at the focused widget, or at the root when nothing is
+// focused, so a window-level shortcut still works with no field selected.
+fn dispatchKey(root: any, key: string, ctrl: bool, shift: bool,
+alt: bool): bool {
+  var target = focusedNode(root);
+  if (target == nil) {
+    target = root;
+  }
+  let event = Event("keydown", target.x, target.y, true);
+  event.key = key;
+  event.ctrl = ctrl;
+  event.shift = shift;
+  event.alt = alt;
+  _ = dispatchEvent(root, target, event);
+  return event.defaultPrevented;
+}
+
 // The default advance used when no renderer supplies a font metric.
 fn fixedAdvance(text: string, size: int): int {
   return int(len(text) * size * 0.6);
@@ -127,6 +252,116 @@ fn wrapText(content: string, size: int, maxWidth: int, measure: function): array
 
 fn contains(node: any, x: int, y: int): bool {
   return x >= node.x && x < node.x + node.w && y >= node.y && y < node.y + node.h;
+}
+
+// The children a widget query descends through: a container's `children`, a
+// single-child widget's `child`, and a `Window`'s overlay and menu bar.
+fn _widgetChildren(node: any): array {
+  let kids = [];
+  if (node.children != nil) {
+    for child in node.children {
+      kids[len(kids)] = child;
+    }
+  }
+  if (node.child != nil) {
+    kids[len(kids)] = node.child;
+  }
+  if (node.overlay != nil) {
+    kids[len(kids)] = node.overlay;
+  }
+  if (node.menuBar != nil) {
+    kids[len(kids)] = node.menuBar;
+  }
+  return kids;
+}
+
+fn findById(node: any, id: string): any {
+  if (node.id == id) {
+    return node;
+  }
+  for child in _widgetChildren(node) {
+    let hit = findById(child, id);
+    if (hit != nil) {
+      return hit;
+    }
+  }
+  return nil;
+}
+
+fn collectWhere(node: any, predicate: function, out: array): void {
+  if (predicate(node)) {
+    out[len(out)] = node;
+  }
+  for child in _widgetChildren(node) {
+    collectWhere(child, predicate, out);
+  }
+}
+
+fn _widgetPath(node: any, target: any, path: array): bool {
+  if (node == target) {
+    path[len(path)] = node;
+    return true;
+  }
+  for child in _widgetChildren(node) {
+    if (_widgetPath(child, target, path)) {
+      path[len(path)] = node;
+      return true;
+    }
+  }
+  return false;
+}
+
+// The root-to-target chain, or an empty array when `target` is not in `root`.
+fn widgetPath(root: any, target: any): array {
+  let path = [];
+  if (target == nil || !_widgetPath(root, target, path)) {
+    return [];
+  }
+  let reversed = [];
+  var index = len(path) - 1;
+  while (index >= 0) {
+    reversed[len(reversed)] = path[index];
+    index = index - 1;
+  }
+  return reversed;
+}
+
+// Moves every `Scroll` on the chain so `target` is inside its viewport. The
+// inner scroll runs first, so an outer adjustment does not invalidate it.
+fn scrollIntoView(root: any, target: any): bool {
+  let path = widgetPath(root, target);
+  if (len(path) == 0) {
+    return false;
+  }
+  var changed = false;
+  var index = len(path) - 1;
+  while (index >= 0) {
+    let node = path[index];
+    if (type(node) == "Scroll") {
+      if (target.y < node.y) {
+        if (node.scrollTo(node.offset - (node.y - target.y))) {
+          changed = true;
+        }
+      } else if (target.y + target.h > node.y + node.h) {
+        if (node.scrollTo(node.offset + target.y + target.h - (node.y + node.h))) {
+          changed = true;
+        }
+      }
+      if (node.horizontal) {
+        if (target.x < node.x) {
+          if (node.scrollToX(node.offsetX - (node.x - target.x))) {
+            changed = true;
+          }
+        } else if (target.x + target.w > node.x + node.w) {
+          if (node.scrollToX(node.offsetX + target.x + target.w - (node.x + node.w))) {
+            changed = true;
+          }
+        }
+      }
+    }
+    index = index - 1;
+  }
+  return changed;
 }
 
 fn push(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, content: string, size: int): void {
@@ -807,4 +1042,155 @@ fn clearFocus(root: any): bool {
     }
   }
   return changed;
+}
+
+fn _a11yChildren(node: any): array {
+  let kids = [];
+  if (node.children != nil) {
+    for child in node.children {
+      kids[len(kids)] = child;
+    }
+  }
+  if (node.child != nil) {
+    kids[len(kids)] = node.child;
+  }
+  if (node.overlay != nil) {
+    kids[len(kids)] = node.overlay;
+  }
+  if (node.menuBar != nil) {
+    kids[len(kids)] = node.menuBar;
+  }
+  return kids;
+}
+
+// The standard widgets already carry a meaning; only a widget with no role at
+// all is decorative. `withAccessibility` overrides both fields.
+fn defaultA11yRole(kind: string): string {
+  if (kind == "Button" || kind == "IconButton" || kind == "SplitButton" ||
+  kind == "Chip" || kind == "FilePicker") {
+    return "button";
+  }
+  if (kind == "Checkbox" || kind == "Switch" || kind == "ToggleButton") {
+    return "checkbox";
+  }
+  if (kind == "Radio") {
+    return "radio";
+  }
+  if (kind == "RadioGroup") {
+    return "radiogroup";
+  }
+  if (kind == "TextField" || kind == "Input" || kind == "SearchField" ||
+  kind == "PasswordField" || kind == "NumberField" || kind == "OtpInput" ||
+  kind == "CodeEditor" || kind == "TagInput") {
+    return "textbox";
+  }
+  if (kind == "Combobox" || kind == "Select" || kind == "ColorPicker") {
+    return "combobox";
+  }
+  if (kind == "Slider" || kind == "DoubleSlider" || kind == "Rating") {
+    return "slider";
+  }
+  if (kind == "Stepper") {
+    return "spinbutton";
+  }
+  if (kind == "List" || kind == "TransferList") {
+    return "list";
+  }
+  if (kind == "Table") {
+    return "table";
+  }
+  if (kind == "TreeView") {
+    return "tree";
+  }
+  if (kind == "Tabs" || kind == "SegmentedControl") {
+    return "tablist";
+  }
+  if (kind == "Menu" || kind == "MenuBar" || kind == "ContextMenu") {
+    return "menu";
+  }
+  if (kind == "Dialog" || kind == "Modal" || kind == "CommandPalette") {
+    return "dialog";
+  }
+  if (kind == "Tooltip") {
+    return "tooltip";
+  }
+  if (kind == "ProgressBar" || kind == "Spinner") {
+    return "progressbar";
+  }
+  if (kind == "Pagination" || kind == "Breadcrumb") {
+    return "navigation";
+  }
+  if (kind == "Alert" || kind == "Toast") {
+    return "alert";
+  }
+  if (kind == "Link") {
+    return "link";
+  }
+  if (kind == "Image" || kind == "Avatar" || kind == "Sparkline") {
+    return "img";
+  }
+  if (kind == "Toolbar" || kind == "StatusBar") {
+    return "toolbar";
+  }
+  if (kind == "Drawer") {
+    return "complementary";
+  }
+  if (kind == "Expander" || kind == "Accordion" || kind == "FormField") {
+    return "group";
+  }
+  return "";
+}
+
+fn defaultA11yLabel(node: any, kind: string): string {
+  if (node.accessibilityLabel != "") {
+    return node.accessibilityLabel;
+  }
+  if (node.label != nil && node.label != "") {
+    return str(node.label);
+  }
+  if (node.content != nil && type(node.content) == "string") {
+    return node.content;
+  }
+  if (node.title != nil && node.title != "") {
+    return str(node.title);
+  }
+  if (node.placeholder != nil && node.placeholder != "") {
+    return str(node.placeholder);
+  }
+  if (node.value != nil) {
+    return str(node.value);
+  }
+  return kind;
+}
+
+// The semantic tree a screen reader consumes: one entry per meaningful widget,
+// in paint order, with its current bounds and state.
+fn collectAccessibility(node: any, out: array): void {
+  let kind = type(node);
+  var role = node.accessibilityRole;
+  if (role == "") {
+    role = defaultA11yRole(kind);
+  }
+  if (role != "") {
+    var value = "";
+    if (node.value != nil) {
+      value = str(node.value);
+    } else if (node.checked != nil) {
+      value = str(node.checked);
+    }
+    out[len(out)] = {
+      role: role,
+      label: defaultA11yLabel(node, kind),
+      value: value,
+      disabled: node.disabled,
+      focused: node.focus,
+      x: node.x,
+      y: node.y,
+      w: node.w,
+      h: node.h
+    };
+  }
+  for child in _a11yChildren(node) {
+    collectAccessibility(child, out);
+  }
 }

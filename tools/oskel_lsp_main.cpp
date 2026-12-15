@@ -234,11 +234,12 @@ lsp::Json diagnosticRange(const std::string& text, int line1, int col1) {
 }
 
 lsp::Json diagnostic(const std::string& text, int line, int col, int severity,
-                     const std::string& message) {
+                     const std::string& code, const std::string& message) {
   lsp::Json value = obj();
   value.set("range", diagnosticRange(text, line, col));
   value.set("severity", num(severity));
   value.set("source", str("oskel"));
+  if (!code.empty()) value.set("code", str(code));
   value.set("message", str(message));
   return value;
 }
@@ -353,16 +354,17 @@ void publishDiagnostics(const Document& document) {
   try {
     checked = checkProgram(document.text, uriToPath(document.uri), "oskel-lsp", TypeRule::Auto);
   } catch (const CompileError& error) {
-    diagnostics.push_back(diagnostic(document.text, error.line, error.col, 1, error.message));
+    diagnostics.push_back(
+        diagnostic(document.text, error.line, error.col, 1, error.code, error.message));
   }
   if (!checked.ok && diagnostics.empty()) {
-    diagnostics.push_back(
-        diagnostic(document.text, checked.error.line, checked.error.col, 1, checked.error.message));
+    diagnostics.push_back(diagnostic(document.text, checked.error.line, checked.error.col, 1,
+                                     checked.error.code, checked.error.message));
   }
   if (checked.ok) {
     for (const Warning& warning : checked.warnings) {
       diagnostics.push_back(
-          diagnostic(document.text, warning.line, warning.col, 2, warning.message));
+          diagnostic(document.text, warning.line, warning.col, 2, warning.code, warning.message));
     }
   }
 

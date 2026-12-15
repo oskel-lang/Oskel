@@ -421,13 +421,17 @@ fn _check(text: string, name: string): any {
 
 // --- diagnostics ------------------------------------------------------------
 
-fn _diagnostic(text: string, line: int, col: int, severity: int, message: string): map {
-  return {
+fn _diagnostic(text: string, line: int, col: int, severity: int, code: string, message: string): map {
+  var d = {
     range: _diagnosticRange(text, line, col),
     severity: severity,
     source: "oskel",
     message: message
   };
+  if (code != "") {
+    d["code"] = code;
+  }
+  return d;
 }
 
 fn _publishDiagnostics(document: map): void {
@@ -442,7 +446,8 @@ fn _publishDiagnostics(document: map): void {
       if (!ok && severity != 1) {
         continue;
       }
-      items[len(items)] = _diagnostic(text, int(item["line"]), int(item["col"]), severity,
+      let code = type(item["code"]) == "string" ? str(item["code"]) : "";
+      items[len(items)] = _diagnostic(text, int(item["line"]), int(item["col"]), severity, code,
       str(item["message"]));
     }
   }

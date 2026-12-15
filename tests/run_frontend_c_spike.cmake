@@ -79,7 +79,7 @@ if(NOT run_exit EQUAL 0)
     "the C ABI spike exited ${run_exit}\n--- stdout ---\n${run_stdout}\n"
     "--- stderr ---\n${run_stderr}")
 endif()
-if(NOT run_stdout MATCHES "\\{\"ok\":true,\"diagnostics\":\\[\\]\\}")
+if(NOT run_stdout MATCHES "\\{\"ok\":true,\"file\":\"[^\"]*\",\"diagnostics\":\\[\\]\\}")
   message(FATAL_ERROR "the C ABI spike did not check a clean source:\n${run_stdout}")
 endif()
 if(NOT run_stdout MATCHES "\\{\"ok\":true,\"text\":")

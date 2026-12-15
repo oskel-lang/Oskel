@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 2 | 0 | 13 | 2 |
-| 20 | Tooling and project | 0 | 0 | 8 | 2 | 25 | 10 |
-| | **Total** | **0** | **11** | **38** | **18** | **210** | **67** |
+| 20 | Tooling and project | 0 | 0 | 7 | 2 | 26 | 9 |
+| | **Total** | **0** | **11** | **37** | **18** | **211** | **66** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1464,14 +1464,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     atomic, tagged items with closure criteria. Until that split lands, keep an
     "atomic follow-ups" list at the top of each essay so a contributor can act
     without reading the whole history.
-
-23. **[P2]** The diagnostic `code` stops at the CLI. `oskel_frontend_check`
-    (`src/frontend/frontend_c.cpp`) still emits `{severity, line, col, message}`
-    and `oskel-lsp` builds its `Diagnostic` from that, so an editor on the
-    language server sees no code while one on `oskel -c --json` does. Thread the
-    file name and the code through `checkJson` and then through
-    `tools/lsp/src/oskel_lsp`'s `_diagnostic` and the C++ server, so the two
-    editors agree.
 
 22. **[P2]** `oskel-lsp` is the editor server. It shares the formatter's token
     stream and the front-end compiler, so `textDocument/formatting` and the

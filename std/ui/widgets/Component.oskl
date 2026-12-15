@@ -16,10 +16,16 @@ class Component implements contracts.Widget {
   y: int = 0;
   w: int = 0;
   h: int = 0;
+  // Stable identifier for `ui.findById`; empty when unnamed.
+  id: string = "";
   hover: bool = false;
   pressed: bool = false;
   focus: bool = false;
   disabled: bool = false;
+  // Semantic name for an accessibility backend; empty means the widget is
+  // decorative and stays out of `ui.accessibility`.
+  accessibilityRole: string = "";
+  accessibilityLabel: string = "";
   flexGrow: int = 0;
   flexShrink: int = 1;
   flexBasis: int = -1;
@@ -31,6 +37,8 @@ class Component implements contracts.Widget {
   // Sibling paint and hit-test order inside a layout container. A higher value
   // paints later and wins the pointer; equal values keep insertion order.
   zIndex: int = 0;
+  // Event handlers keyed by kind, installed with `on`.
+  listeners: map = {};
   // Window-relative rectangle of the clipping ancestor that owns this
   // widget. A zero height means "no clipping information", so a standalone
   // widget paints all of itself. A `Scroll` sets it on its content, and the
@@ -53,6 +61,16 @@ class Component implements contracts.Widget {
   }
 
   /** Returns the component with its `disabled` flag set from `enabled`. */
+  // Roles follow the platform vocabulary (`button`, `checkbox`, `textbox`,
+  // `slider`, `list`, `table`, `dialog`, ...); `label` is what a screen reader
+  // announces. A widget with no role is skipped by `ui.accessibility`.
+  /** Returns the component with an accessibility role and label. */
+  fn withAccessibility(role: string, label: string) {
+    self.accessibilityRole = role;
+    self.accessibilityLabel = label;
+    return self;
+  }
+
   fn withDisabled(enabled: bool) {
     self.disabled = enabled;
     if (enabled) {
@@ -75,6 +93,14 @@ class Component implements contracts.Widget {
     return self;
   }
 
+  // A name that survives a relayout, so a program can find the widget again
+  // without keeping a reference to it.
+  /** Returns the component with `id` as its stable identifier. */
+  fn withId(id: string) {
+    self.id = id;
+    return self;
+  }
+
   // Rounds the corners of the widget's own surface. The value is in pixels and
   // a renderer clamps it to half the shorter side; zero keeps the square
   // rectangle every widget painted before this existed.
@@ -88,6 +114,53 @@ class Component implements contracts.Widget {
   fn withZIndex(index: int) {
     self.zIndex = index;
     return self;
+  }
+
+  // Registers `handler` for `kind` (`pointerdown`, `pointerup`, `pointermove`,
+  // `click` or `wheel`). The event reaches the target first and then bubbles
+  // through its ancestors, so one handler on a container can observe clicks on
+  // any child.
+  /** Returns the component with `handler` added for `kind`. */
+  fn on(kind: string, handler: function) {
+    if (self.listeners[kind] == nil) {
+      self.listeners[kind] = [];
+    }
+    self.listeners[kind][len(self.listeners[kind])] = handler;
+    return self;
+  }
+
+  /** Returns the component with `handler` removed from `kind`. */
+  fn off(kind: string, handler: function) {
+    let handlers = self.listeners[kind];
+    if (handlers == nil) {
+      return self;
+    }
+    let kept = [];
+    for existing in handlers {
+      if (existing != handler) {
+        kept[len(kept)] = existing;
+      }
+    }
+    self.listeners[kind] = kept;
+    return self;
+  }
+
+  /** Runs this component's handlers for `event`; true when one ran. */
+  fn emit(event: any): bool {
+    let handlers = self.listeners[event.kind];
+    if (handlers == nil) {
+      return false;
+    }
+    var handled = false;
+    for handler in handlers {
+      event.handled = true;
+      handler(event);
+      handled = true;
+      if (event.propagationStopped) {
+        return true;
+      }
+    }
+    return handled;
   }
 
   /** Returns the component with the visible range of its clipping ancestor. */

@@ -85,6 +85,7 @@ void testAbiVersion() { assert(oskel_frontend_abi_version() == OSKEL_FRONTEND_C_
 void testCleanCheck() {
   const std::string json = callCheck("fn main(): void {\n  let x: int = 1;\n}\n");
   assert(contains(json, "\"ok\":true"));
+  assert(contains(json, "\"file\":\"test.oskl\""));
   assert(contains(json, "\"diagnostics\":[]"));
 }
 
@@ -100,6 +101,7 @@ void testCheckReportsAWarning() {
   assert(contains(json, "\"ok\":true"));
   assert(contains(json, "\"severity\":2"));
   assert(contains(json, "\"code\":\"unused-must-use\""));
+  assert(contains(json, "\"file\":\"test.oskl\""));
   assert(contains(json, "f"));
 }
 

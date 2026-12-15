@@ -64,6 +64,8 @@
 
 ### `ctrlDown(): bool`
 
+### `altDown(): bool`
+
 ### `textInputBlocked(): bool`
 
 ### `clipboardText(): string`

@@ -13,7 +13,9 @@ import std.ui.widgets.internal as internal;
  * keys move the selection while the tree has focus; Right expands the selected
  * branch and Left collapses it. `onSelect` receives the selected node map.
  * Selected and hovered rows paint a background rectangle, and the rows are text
- * commands, so a tree works inside a `Scroll` without a backend change.
+ * commands, so a tree works inside a `Scroll` without a backend change. Inside
+ * a `Scroll` only the rows in the visible range are painted, so a large tree
+ * keeps a display list bounded by the viewport (its nodes are still flattened).
  * `withDraggable` moves a node onto a branch or after a leaf; `withRenamable`
  * edits the selected label in place.
  */
@@ -220,9 +222,29 @@ class TreeView extends Component implements contracts.Interactive {
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, background,
     "", 0, self.radius);
     let rows = self._visible();
-    var rowY = self.y + self.padding;
-    var index = 0;
-    for row in rows {
+    let total = len(rows);
+    var first = 0;
+    var last = total;
+    if (self.visibleH < 0) {
+      last = 0;
+    } else if (self.visibleH > 0 && self.rowHeight > 0) {
+      let top = self.y + self.padding;
+      first = int((self.visibleY - top) / self.rowHeight) - 1;
+      last = int((self.visibleY + self.visibleH - top) / self.rowHeight) + 2;
+      if (first < 0) {
+        first = 0;
+      }
+      if (last > total) {
+        last = total;
+      }
+      if (first > last) {
+        first = last;
+      }
+    }
+    var rowY = self.y + self.padding + first * self.rowHeight;
+    var index = first;
+    while (index < last) {
+      let row = rows[index];
       if (!self.disabled) {
         if (self.dragging && index == self.dragTarget) {
           internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,

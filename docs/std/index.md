@@ -114,6 +114,7 @@
 - [std.ui.widgets.DoubleSlider](std.ui.widgets.DoubleSlider.md) — `std.ui.widgets.DoubleSlider` is a class module: one file, one public class.
 - [std.ui.widgets.Drawer](std.ui.widgets.Drawer.md) — `std.ui.widgets.Drawer` is a class module: one file, one public class.
 - [std.ui.widgets.EmptyState](std.ui.widgets.EmptyState.md) — `std.ui.widgets.EmptyState` is a class module: one file, one public class.
+- [std.ui.widgets.Event](std.ui.widgets.Event.md) — `std.ui.widgets.Event` is a class module: one file, one public class.
 - [std.ui.widgets.Expander](std.ui.widgets.Expander.md) — `std.ui.widgets.Expander` is a class module: one file, one public class.
 - [std.ui.widgets.FilePicker](std.ui.widgets.FilePicker.md) — `std.ui.widgets.FilePicker` is a class module: one file, one public class.
 - [std.ui.widgets.FormField](std.ui.widgets.FormField.md) — `std.ui.widgets.FormField` is a class module: one file, one public class.

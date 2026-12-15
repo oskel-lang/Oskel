@@ -134,6 +134,7 @@ import std.ui.widgets.Accordion as AccordionClass;
 import std.ui.widgets.Timeline as TimelineClass;
 import std.ui.widgets.Drawer as DrawerClass;
 import std.ui.widgets.CommandPalette as CommandPaletteClass;
+import std.ui.widgets.Event as EventClass;
 import std.ui.widgets.internal as internal;
 import std.ui.layout as layoutModule;
 import std.ui.theme as themeModule;
@@ -141,6 +142,7 @@ import std.ui.animation as animationModule;
 import std.ui.reactive as reactiveModule;
 
 let Component = ComponentClass;
+let Event = EventClass;
 let Window = WindowClass;
 let Column = ColumnClass;
 let Row = RowClass;
@@ -1438,6 +1440,38 @@ fn hitTest(root: any, x: int, y: int): any {
   return root.hitTest(x, y);
 }
 
+// Widget queries. `findById` reads the identifier set with
+// `Component.withId(id)`, `find` runs a predicate over every node and
+// `findAll` selects one widget type; all three walk `children`, `child`,
+// `overlay` and `menuBar`, so an overlay is part of the tree.
+/** Returns the widget named `id`, or `nil`. */
+@MustUse
+fn findById(root: any, id: string): any {
+  return internal.findById(root, id);
+}
+
+/** Returns every widget for which `predicate(widget)` is true. */
+@MustUse
+fn find(root: any, predicate: function): array {
+  let out = [];
+  internal.collectWhere(root, predicate, out);
+  return out;
+}
+
+/** Returns every widget whose `type()` is `kind`. */
+@MustUse
+fn findAll(root: any, kind: string): array {
+  return find(root, (node: any) => type(node) == kind);
+}
+
+// Scrolls every ancestor `Scroll` until `target` is visible, inner first, and
+// returns whether an offset moved. Lay the tree out again after a true result.
+/** Scrolls `target` into view; true when an offset changed. */
+@MustUse
+fn scrollIntoView(root: any, target: any): bool {
+  return internal.scrollIntoView(root, target);
+}
+
 // Focus traversal and keyboard activation. `focusNext`/`focusPrevious` cycle
 // through `Button`, `Checkbox`, `Chip`, `Select`, `TextField`, `Input`,
 // `Slider`, `Pagination`, `Stepper`, `List` and `Menu` in tree order;
@@ -2023,6 +2057,7 @@ fn scrollAt(root: any, x: int, y: int): any {
 /** Scrolls vertically at `x, y` by `delta`; true when handled. */
 @MustUse
 fn wheel(root: any, x: int, y: int, delta: int): bool {
+  _ = internal.dispatchWheel(root, x, y, delta);
   let target = root.hitTest(x, y);
   if (target != nil && type(target) == "Input") {
     if (target.scrollBy(delta)) {
@@ -2048,12 +2083,38 @@ fn wheelX(root: any, x: int, y: int, delta: int): bool {
   return scroll.scrollByX(delta);
 }
 
+// Routes a named event through the tree at `(x, y)`: capture from the root to
+// the hit widget, then the target, then bubble back. Handlers installed with
+// `Component.on(kind, fn)` receive the `Event`; `stopPropagation()` ends the
+// walk and `preventDefault()` marks it handled. `pointerdown`, `pointerup`,
+// `pointermove`, `click` and `wheel` are dispatched automatically by the
+// pointer helpers; this entry point is for a custom kind and for tests.
+/** Dispatches `kind` at `x, y`; true when a handler ran. */
+@MustUse
+fn dispatch(root: any, kind: string, x: int, y: int): bool {
+  return internal.dispatchNamed(root, kind, x, y, true);
+}
+
+// Routes a `keydown` to the focused widget (or to the root when nothing is
+// focused) and lets it bubble. `key` is `Escape`, `Enter`, `Tab`, `Space`,
+// `Backspace`, `Delete`, `Home`, `End`, `PageUp`, `PageDown`, `Left`, `Right`,
+// `Up`, `Down`, a lowercase letter or digit, or `key:<code>` for anything
+// else. A handler that calls `preventDefault()` suppresses the window's own
+// handling of the key; the return value says whether that happened.
+/** Routes a key event; true when a handler suppressed the default action. */
+@MustUse
+fn keyDown(root: any, key: string, ctrl: bool, shift: bool, alt: bool): bool {
+  return internal.dispatchKey(root, key, ctrl, shift, alt);
+}
+
 // Updates the hovered interactive widget under `(x, y)`. Returns whether a
 // widget changed state, so a caller can decide to redraw.
 /** Moves the pointer to `x, y`. */
 @MustUse
 fn pointerMove(root: any, x: int, y: int): bool {
-  return root.setHover(x, y);
+  let changed = root.setHover(x, y);
+  _ = internal.dispatchNamed(root, "pointermove", x, y, true);
+  return changed;
 }
 
 // Continues a scrollbar or slider drag under `(x, y)`. Returns whether the
@@ -2094,6 +2155,7 @@ fn pointerDownWithShift(root: any, x: int, y: int, shift: bool): bool {
     target.shiftSelect = false;
   }
   let focused = internal.focusHit(root, x, y);
+  _ = internal.dispatchNamed(root, "pointerdown", x, y, true);
   return hovered || pressed || focused;
 }
 
@@ -2132,13 +2194,17 @@ fn pointerUp(root: any, x: int, y: int): bool {
   if (dropping) {
     let moved = hit.dropDrag();
     _ = root.clearPressed();
+    _ = internal.dispatchNamed(root, "pointerup", x, y, true);
     return moved;
   }
   _ = root.clearPressed();
   if (!pressed) {
+    _ = internal.dispatchNamed(root, "pointerup", x, y, true);
     return false;
   }
-  return hit.activate();
+  let handled = hit.activate();
+  _ = internal.dispatchNamed(root, "pointerup", x, y, true);
+  return handled;
 }
 
 // A complete press/release at one point, for headless callers. Returns whether
@@ -2147,7 +2213,9 @@ fn pointerUp(root: any, x: int, y: int): bool {
 @MustUse
 fn click(root: any, x: int, y: int): bool {
   _ = pointerDown(root, x, y);
-  return pointerUp(root, x, y);
+  let handled = pointerUp(root, x, y);
+  _ = internal.dispatchNamed(root, "click", x, y, true);
+  return handled;
 }
 
 // Advance every animated or timed widget in the tree (Spinner, Toast,
@@ -2205,4 +2273,16 @@ fn tickAnimations(node: any): bool {
     return changed;
   }
   return false;
+}
+
+// The semantic tree a screen reader consumes. Standard widgets get their role
+// automatically and `Component.withAccessibility(role, label)` overrides it;
+// each entry carries its role, label, current value, disabled and focus state,
+// and window-relative bounds. Widgets with no role are decorative and stay out.
+/** Returns the accessibility tree in paint order. */
+@MustUse
+fn accessibility(root: any): array {
+  let out = [];
+  internal.collectAccessibility(root, out);
+  return out;
 }

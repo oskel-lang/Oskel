@@ -24,6 +24,29 @@ fn measure(text: string, size: int): int {
   return skia_ui.measure(text, size);
 }
 
+// The stable spelling `ui.keyDown` hands a handler. Letters and digits are
+// their own character; every special key keeps the name the documentation
+// lists, and an unlisted code falls back to `key:<code>`.
+fn keyName(code: int): string {
+  if (code == sdl.SDLK_ESCAPE) { return "Escape"; }
+  if (code == sdl.SDLK_TAB) { return "Tab"; }
+  if (code == sdl.SDLK_RETURN) { return "Enter"; }
+  if (code == sdl.SDLK_SPACE) { return "Space"; }
+  if (code == sdl.SDLK_BACKSPACE) { return "Backspace"; }
+  if (code == sdl.SDLK_DELETE) { return "Delete"; }
+  if (code == sdl.SDLK_HOME) { return "Home"; }
+  if (code == sdl.SDLK_END) { return "End"; }
+  if (code == sdl.SDLK_PAGEUP) { return "PageUp"; }
+  if (code == sdl.SDLK_PAGEDOWN) { return "PageDown"; }
+  if (code == sdl.SDLK_LEFT) { return "Left"; }
+  if (code == sdl.SDLK_RIGHT) { return "Right"; }
+  if (code == sdl.SDLK_UP) { return "Up"; }
+  if (code == sdl.SDLK_DOWN) { return "Down"; }
+  if (code >= 48 && code <= 57) { return chr(code); }
+  if (code >= 97 && code <= 122) { return chr(code); }
+  return "key:" + str(code);
+}
+
 /**
  * Owns the raster surface and the streaming texture that present one frame.
  * A resize recreates all of them together, so no frame can upload a buffer of
@@ -284,7 +307,11 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
       }
       if (kind == sdl.SDL_EVENT_KEY_DOWN) {
         let key = sdl.keyCode(event);
-        if (key == sdl.SDLK_ESCAPE) {
+        let routed = ui.keyDown(root, keyName(key), sdl.ctrlDown(),
+        sdl.shiftDown(), sdl.altDown());
+        if (routed) {
+          // A handler called `preventDefault`: the window's own action is off.
+        } else if (key == sdl.SDLK_ESCAPE) {
           if (ui.dismissPopups(root)) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           } else {

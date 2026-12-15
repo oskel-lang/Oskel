@@ -387,6 +387,10 @@ fn ctrlDown(): bool {
   return (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
 }
 
+fn altDown(): bool {
+  return (SDL_GetModState() & SDL_KMOD_ALT) != 0;
+}
+
 // Ctrl chords do not produce text input; AltGr arrives as Ctrl+Alt (or
 // SDL_KMOD_MODE) and must keep producing it.
 fn textInputBlocked(): bool {

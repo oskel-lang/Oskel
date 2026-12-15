@@ -180,7 +180,9 @@ class List extends Component implements contracts.Interactive {
     let count = self._rowCount();
     var first = 0;
     var last = count;
-    if (self.visibleH > 0 && self.rowHeight > 0) {
+    if (self.visibleH < 0) {
+      last = 0;
+    } else if (self.visibleH > 0 && self.rowHeight > 0) {
       let top = self.y + self.padding;
       first = int((self.visibleY - top) / self.rowHeight) - 1;
       last = int((self.visibleY + self.visibleH - top) / self.rowHeight) + 2;

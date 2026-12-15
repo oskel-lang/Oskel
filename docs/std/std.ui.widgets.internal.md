@@ -23,11 +23,29 @@ the facade never re-exports it.
 
 ### `paintOrder(children: array): array`
 
+### `eventPath(root: any, target: any): array`
+
+### `dispatchEvent(root: any, target: any, event: any): bool`
+
+### `dispatchNamed(root: any, kind: string, x: int, y: int, bubbles: bool): bool`
+
+### `dispatchWheel(root: any, x: int, y: int, delta: int): bool`
+
+### `dispatchKey(root: any, key: string, ctrl: bool, shift: bool, alt: bool): bool`
+
 ### `fixedAdvance(text: string, size: int): int`
 
 ### `wrapText(content: string, size: int, maxWidth: int, measure: function): array`
 
 ### `contains(node: any, x: int, y: int): bool`
+
+### `findById(node: any, id: string): any`
+
+### `collectWhere(node: any, predicate: function, out: array): void`
+
+### `widgetPath(root: any, target: any): array`
+
+### `scrollIntoView(root: any, target: any): bool`
 
 ### `push(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, content: string, size: int): void`
 
@@ -68,6 +86,12 @@ the facade never re-exports it.
 ### `unionDamage(state: array, bounds: array): void`
 
 ### `clearFocus(root: any): bool`
+
+### `defaultA11yRole(kind: string): string`
+
+### `defaultA11yLabel(node: any, kind: string): string`
+
+### `collectAccessibility(node: any, out: array): void`
 
 ## Constants and variables
 

@@ -129,10 +129,13 @@ child, so wrapping a widget does not change how it measures or paints.
 - `y: int`
 - `w: int`
 - `h: int`
+- `id: string`
 - `hover: bool`
 - `pressed: bool`
 - `focus: bool`
 - `disabled: bool`
+- `accessibilityRole: string`
+- `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
 - `flexBasis: int`
@@ -142,6 +145,7 @@ child, so wrapping a widget does not change how it measures or paints.
 - `viewH: int`
 - `radius: int`
 - `zIndex: int`
+- `listeners: map`
 - `visibleY: int`
 - `visibleH: int`
 - `child: any`
@@ -158,6 +162,10 @@ Creates the widget.
 
 Returns the component with the rectangle a floating child must stay inside.
 
+#### `withAccessibility(role: string, label: string)`
+
+Returns the component with an accessibility role and label.
+
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
@@ -166,6 +174,10 @@ Returns the widget with its `disabled` flag set from `enabled`.
 
 Returns the component with its flex grow, shrink and basis factors set.
 
+#### `withId(id: string)`
+
+Returns the component with `id` as its stable identifier.
+
 #### `withRadius(radius: int)`
 
 Returns the component with `radius` pixels of corner rounding.
@@ -173,6 +185,18 @@ Returns the component with `radius` pixels of corner rounding.
 #### `withZIndex(index: int)`
 
 Returns the component with its sibling paint order set.
+
+#### `on(kind: string, handler: function)`
+
+Returns the component with `handler` added for `kind`.
+
+#### `off(kind: string, handler: function)`
+
+Returns the component with `handler` removed from `kind`.
+
+#### `emit(event: any): bool`
+
+Runs this component's handlers for `event`; true when one ran.
 
 #### `withVisibleRange(y: int, h: int)`
 

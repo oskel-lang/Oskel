@@ -989,6 +989,11 @@ numbers are stable and never reused.
   `Diagnostic.code`. (closed).
 - #32 — `oskel fmt` walks a directory, never aborts on a read error, and the
   corpus is reformatted; `oskel.fmt_corpus` gates it on every platform. (closed).
+- #23 — `oskel_frontend_check` now carries the file name and the diagnostic
+  `code` (`{ok, file, diagnostics:[{file, severity, line, col, code, message}]}`),
+  and both LSP servers (`tools/lsp/src/oskel_lsp`'s `_diagnostic` and the C++
+  `tools/oskel_lsp_main.cpp`) set `Diagnostic.code`, so an editor on the
+  language server and one on `oskel -c --json` agree. (closed).
 - #1 — Add `clang-format` with a committed config and a check in CI. (closed).
 - #3 — `Env` was deleted; the VM keeps locals in reference-counted `Cell`s. (closed).
 - #4 — The JIT stays on by default in the development engine and is never in `oskelc` or `oskel build`. (decision).

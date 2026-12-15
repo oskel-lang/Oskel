@@ -68,6 +68,8 @@ Returns the current frame buffer.
 
 Measures `text` with the renderer's font.
 
+### `keyName(code: int): string`
+
 ### `click(root: any, x: int, y: int): bool`
 
 Sends a synthetic click at `x, y`.

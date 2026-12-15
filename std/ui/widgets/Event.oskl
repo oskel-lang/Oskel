@@ -1,0 +1,48 @@
+/**
+ * `std.ui.widgets.Event` is a class module: one file, one public class.
+ */
+
+/**
+ * A routed UI event. `kind` is `pointerdown`, `pointerup`, `pointermove`,
+ * `click` or `wheel`; `target` is the deepest widget under the pointer and
+ * `currentTarget` is the widget whose handler is running. A handler calls
+ * `stopPropagation()` to end the walk, or `preventDefault()` to mark the event
+ * as handled without stopping the walk.
+ */
+class Event {
+  kind: string;
+  x: int;
+  y: int;
+  delta: int = 0;
+  key: string = "";
+  ctrl: bool = false;
+  shift: bool = false;
+  alt: bool = false;
+  target: any = nil;
+  currentTarget: any = nil;
+  phase: string = "target";
+  bubbles: bool = true;
+  handled: bool = false;
+  defaultPrevented: bool = false;
+  propagationStopped: bool = false;
+
+  /** Creates the event. */
+  fn init(kind: string, x: int, y: int, bubbles: bool) {
+    self.kind = kind;
+    self.x = x;
+    self.y = y;
+    self.bubbles = bubbles;
+  }
+
+  /** Stops the capture/bubble walk. */
+  fn stopPropagation() {
+    self.propagationStopped = true;
+    return self;
+  }
+
+  /** Marks the event as handled without stopping the walk. */
+  fn preventDefault() {
+    self.defaultPrevented = true;
+    return self;
+  }
+}

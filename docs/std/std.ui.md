@@ -115,6 +115,22 @@ Returns the display-list commands that changed between two frames.
 
 Returns the deepest interactive widget at `x, y`, or `nil`.
 
+### `findById(root: any, id: string): any`
+
+Returns the widget named `id`, or `nil`.
+
+### `find(root: any, predicate: function): array`
+
+Returns every widget for which `predicate(widget)` is true.
+
+### `findAll(root: any, kind: string): array`
+
+Returns every widget whose `type()` is `kind`.
+
+### `scrollIntoView(root: any, target: any): bool`
+
+Scrolls `target` into view; true when an offset changed.
+
 ### `focusNext(root: any): any`
 
 Moves the focus to the next focusable widget and returns it.
@@ -287,6 +303,14 @@ Scrolls vertically at `x, y` by `delta`; true when handled.
 
 Scrolls horizontally at `x, y` by `delta`; true when handled.
 
+### `dispatch(root: any, kind: string, x: int, y: int): bool`
+
+Dispatches `kind` at `x, y`; true when a handler ran.
+
+### `keyDown(root: any, key: string, ctrl: bool, shift: bool, alt: bool): bool`
+
+Routes a key event; true when a handler suppressed the default action.
+
 ### `pointerMove(root: any, x: int, y: int): bool`
 
 Moves the pointer to `x, y`.
@@ -323,9 +347,17 @@ Clicks at `x, y` (press and release); true when handled.
 
 Advances animations; true when another frame is needed.
 
+### `accessibility(root: any): array`
+
+Returns the accessibility tree in paint order.
+
 ## Constants and variables
 
 ### `Component`
+
+let
+
+### `Event`
 
 let
 

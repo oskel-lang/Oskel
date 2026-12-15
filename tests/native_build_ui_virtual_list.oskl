@@ -83,6 +83,28 @@ ui.layout(nestedRoot, 200, 60);
 _ = ui.commands(nestedRoot);
 assert(nestedBuilt <= 8);
 
+// A nested Scroll clips the inner viewport to the outer one. Until the outer
+// scroll reaches it the inner list builds nothing; once it does, only the
+// intersection is built.
+var deepBuilt = 0;
+fn deepRow(index: int): string {
+  deepBuilt = deepBuilt + 1;
+  return "D" + str(index);
+}
+let deepList = ui.List([], 0, nil).withRowBuilder(1000, deepRow)
+  .withRowHeight(20);
+let innerScroll = ui.Scroll(40, deepList);
+let outerScroll = ui.Scroll(60, ui.Column(0, [ui.Spacer(100), innerScroll]));
+let outerRoot = ui.Window("Deep", 200, 60, outerScroll);
+ui.layout(outerRoot, 200, 60);
+_ = ui.commands(outerRoot);
+assertEq(deepBuilt, 0);
+assert(outerScroll.scrollTo(100));
+ui.layout(outerRoot, 200, 60);
+_ = ui.commands(outerRoot);
+assert(deepBuilt > 0);
+assert(deepBuilt <= 8);
+
 // A standalone List has no viewport information and keeps painting every row.
 let standalone = ui.List(["A", "B", "C"], 0, nil);
 let standaloneRoot = ui.Window("Standalone", 100, 100, standalone);
@@ -95,4 +117,4 @@ for command in ui.commands(standaloneRoot) {
 }
 assertEq(standaloneTexts, 3);
 
-print("virtual " + str(built) + " nested " + str(nestedBuilt));
+print("virtual " + str(built) + " nested " + str(nestedBuilt) + " deep " + str(deepBuilt));

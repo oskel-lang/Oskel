@@ -1,0 +1,77 @@
+// `std.ui` virtualized data views: a Table row builder supplies cell arrays
+// on demand, and both Table and TreeView paint only the rows inside their
+// enclosing Scroll viewport. The same file runs on the VM, as a compiled
+// binary and as a WebAssembly module.
+import std.ui as ui;
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+fn countTexts(commands: array): int {
+  var count = 0;
+  for command in commands {
+    if (command.kind == "text") {
+      count = count + 1;
+    }
+  }
+  return count;
+}
+
+var tableBuilt = 0;
+fn tableRow(index: int): array {
+  tableBuilt = tableBuilt + 1;
+  return ["R" + str(index), "V" + str(index)];
+}
+
+// A 100 000-row table whose cells are built only for the visible rows.
+let table = ui.Table(["Name", "Value"], [])
+  .withRowBuilder(100000, tableRow).withRowHeight(20).withSelectable(nil);
+let tableScroll = ui.Scroll(100, table);
+let tableRoot = ui.Window("Virtual table", 260, 100, tableScroll);
+ui.layout(tableRoot, 260, 100);
+let tableCommands = ui.commands(tableRoot);
+assert(tableBuilt > 0);
+assert(tableBuilt <= 8);
+assert(countTexts(tableCommands) <= 16);
+
+// Scrolling to the end builds the last row and paints it.
+assert(tableScroll.scrollTo(tableScroll.maxOffset()));
+ui.layout(tableRoot, 260, 100);
+let tableBottom = ui.commands(tableRoot);
+var foundLastRow = false;
+for command in tableBottom {
+  if (command.kind == "text" && command.text == "R99999") {
+    foundLastRow = true;
+  }
+}
+assert(foundLastRow);
+
+// A large flat tree paints only its visible rows inside the Scroll. The tree
+// still flattens its nodes, but the display list is bounded by the viewport.
+let nodes = [];
+for index in range(0, 1000) {
+  nodes[len(nodes)] = { label: "N" + str(index) };
+}
+let tree = ui.TreeView(nodes, nil).withRowHeight(20);
+let treeScroll = ui.Scroll(100, tree);
+let treeRoot = ui.Window("Virtual tree", 220, 100, treeScroll);
+ui.layout(treeRoot, 220, 100);
+let treeTexts = countTexts(ui.commands(treeRoot));
+assert(treeTexts > 0);
+assert(treeTexts <= 8);
+
+assert(treeScroll.scrollTo(treeScroll.maxOffset()));
+ui.layout(treeRoot, 220, 100);
+let treeBottom = ui.commands(treeRoot);
+var foundLastNode = false;
+for command in treeBottom {
+  if (command.kind == "text" && command.text == "N999") {
+    foundLastNode = true;
+  }
+}
+assert(foundLastNode);
+
+print("table " + str(tableBuilt) + " tree " + str(treeTexts));

@@ -14,8 +14,10 @@ import std.ui.widgets.internal as internal;
  * callback; then a click and the keyboard select a row, and without it a click
  * falls through to the widget behind it. `withEditable` adds cell editing;
  * `withSortable` makes a header click sort the rows by that column, and the
- * header shows `^` or `v` for the active column. Wrap it in a `Scroll` when
- * the rows overflow.
+ * header shows `^` or `v` for the active column. `withRowBuilder(count,
+ * builder)` virtualizes the table: `builder(index)` returns one cell array and
+ * only the rows inside a `Scroll` viewport are built and painted; sorting and
+ * editing need the array form. Wrap it in a `Scroll` when the rows overflow.
  */
 class Table extends List {
   columns: array;
@@ -107,13 +109,14 @@ class Table extends List {
     if (self.selected < 0) {
       _ = self.selectFirst();
     }
-    if (self.selected < 0 || self.selected >= len(self.rows)) {
+    if (self.rowBuilder != nil || self.selected < 0 ||
+    self.selected >= self._rowCount()) {
       return false;
     }
     if (self.selectedColumn < 0 || self.selectedColumn >= len(self.columns)) {
       return false;
     }
-    let row = self.rows[self.selected];
+    let row = self._rowData(self.selected);
     if (self.selectedColumn >= len(row)) {
       return false;
     }
@@ -275,7 +278,8 @@ class Table extends List {
 
   /** Sorts by `column` in `ascending` order; true when it changed. */
   fn sortBy(column: int, ascending: bool): bool {
-    if (column < 0 || column >= len(self.columns)) {
+    if (self.rowBuilder != nil || column < 0 ||
+    column >= len(self.columns)) {
       return false;
     }
     self.editing = false;
@@ -453,7 +457,7 @@ class Table extends List {
     self._measureFn = measure;
     return [self.preferredWidth,
     self.padding * 2 + self._headerSize() +
-    len(self.rows) * self.rowHeight];
+    self._itemCount() * self.rowHeight];
   }
 
   fn _computeWidths(contentW: int): array {
@@ -676,6 +680,23 @@ class Table extends List {
     return self;
   }
 
+  // One row of cells. A virtualized table uses the inherited row builder,
+  // whose callback returns the cell array for one index; the array path keeps
+  // the rows the caller passed in.
+  fn _rowData(index: int): array {
+    if (self.rowBuilder != nil) {
+      let row = self.rowBuilder(index);
+      if (row == nil) {
+        return [];
+      }
+      return row;
+    }
+    if (index < 0 || index >= len(self.rows)) {
+      return [];
+    }
+    return self.rows[index];
+  }
+
   fn _rowAt(x: int, y: int): int {
     if (!self.contains(x, y)) {
       return -1;
@@ -747,9 +768,28 @@ class Table extends List {
         column = column + 1;
       }
     }
-    var rowY = headerY + headerSize;
-    var index = 0;
-    for row in self.rows {
+    let count = self._itemCount();
+    var first = 0;
+    var last = count;
+    if (self.visibleH < 0) {
+      last = 0;
+    } else if (self.visibleH > 0 && self.rowHeight > 0) {
+      let top = self.y + self.padding + headerSize;
+      first = int((self.visibleY - top) / self.rowHeight) - 1;
+      last = int((self.visibleY + self.visibleH - top) / self.rowHeight) + 2;
+      if (first < 0) {
+        first = 0;
+      }
+      if (last > count) {
+        last = count;
+      }
+      if (first > last) {
+        first = last;
+      }
+    }
+    var rowY = headerY + headerSize + first * self.rowHeight;
+    for index in range(first, last) {
+      let row = self._rowData(index);
       let rowDisabled = self.isItemDisabled(index);
       if (self.selectable && !self.disabled && !rowDisabled) {
         if (index == self.selected) {
@@ -801,7 +841,6 @@ class Table extends List {
         column = column + 1;
       }
       rowY = rowY + self.rowHeight;
-      index = index + 1;
     }
     if (self.resizable) {
       var dividerX = self.x + self.padding;

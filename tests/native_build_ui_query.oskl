@@ -1,0 +1,39 @@
+// Widget queries and `scrollIntoView`: ids survive a relayout, type and
+// predicate searches cover the whole tree, and the inner `Scroll` moves enough
+// to reveal a row.
+import std.ui as ui;
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+let rows = [];
+var index = 0;
+while (index < 20) {
+  rows[len(rows)] = ui.Text("row " + str(index), 14).withId("row" + str(index));
+  index = index + 1;
+}
+let column = ui.Column(0, rows);
+let scroll = ui.Scroll(100, column);
+let root = ui.Window("Query", 200, 100, scroll);
+_ = root.withOverlay(ui.Text("overlay", 12).withId("overlay"), 0, 0);
+ui.layout(root, 200, 100);
+
+let target = ui.findById(root, "row15");
+assert(target != nil);
+assert(target.id == "row15");
+assert(ui.findById(root, "missing") == nil);
+assert(ui.findById(root, "overlay") != nil);
+assert(len(ui.findAll(root, "Text")) == 21);
+assert(len(ui.find(root, (node: any) => node.id == "row3")) == 1);
+assert(len(ui.find(root, (node: any) => type(node) == "Scroll")) == 1);
+
+assert(ui.scrollIntoView(root, target));
+ui.layout(root, 200, 100);
+assert(target.y >= scroll.y);
+assert(target.y + target.h <= scroll.y + scroll.h);
+assert(scroll.offset > 0);
+
+print("query " + str(len(ui.findAll(root, "Text"))) + " " + str(scroll.offset));

@@ -14,8 +14,10 @@ never wrapped. The table is display-only until `withSelectable` installs a
 callback; then a click and the keyboard select a row, and without it a click
 falls through to the widget behind it. `withEditable` adds cell editing;
 `withSortable` makes a header click sort the rows by that column, and the
-header shows `^` or `v` for the active column. Wrap it in a `Scroll` when
-the rows overflow.
+header shows `^` or `v` for the active column. `withRowBuilder(count,
+builder)` virtualizes the table: `builder(index)` returns one cell array and
+only the rows inside a `Scroll` viewport are built and painted; sorting and
+editing need the array form. Wrap it in a `Scroll` when the rows overflow.
 
 **Fields**
 
@@ -23,10 +25,13 @@ the rows overflow.
 - `y: int`
 - `w: int`
 - `h: int`
+- `id: string`
 - `hover: bool`
 - `pressed: bool`
 - `focus: bool`
 - `disabled: bool`
+- `accessibilityRole: string`
+- `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
 - `flexBasis: int`
@@ -36,6 +41,7 @@ the rows overflow.
 - `viewH: int`
 - `radius: int`
 - `zIndex: int`
+- `listeners: map`
 - `visibleY: int`
 - `visibleH: int`
 - `items: array`
@@ -100,6 +106,10 @@ Creates the widget.
 
 Returns the component with the rectangle a floating child must stay inside.
 
+#### `withAccessibility(role: string, label: string)`
+
+Returns the component with an accessibility role and label.
+
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
@@ -108,6 +118,10 @@ Returns the widget with its `disabled` flag set from `enabled`.
 
 Returns the component with its flex grow, shrink and basis factors set.
 
+#### `withId(id: string)`
+
+Returns the component with `id` as its stable identifier.
+
 #### `withRadius(radius: int)`
 
 Returns the component with `radius` pixels of corner rounding.
@@ -115,6 +129,18 @@ Returns the component with `radius` pixels of corner rounding.
 #### `withZIndex(index: int)`
 
 Returns the component with its sibling paint order set.
+
+#### `on(kind: string, handler: function)`
+
+Returns the component with `handler` added for `kind`.
+
+#### `off(kind: string, handler: function)`
+
+Returns the component with `handler` removed from `kind`.
+
+#### `emit(event: any): bool`
+
+Runs this component's handlers for `event`; true when one ran.
 
 #### `withVisibleRange(y: int, h: int)`
 

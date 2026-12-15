@@ -165,6 +165,7 @@ def main():
             check(diagnostics[0]["severity"] == 1, "parse diagnostic is an error")
             check(diagnostics[0]["range"]["start"]["line"] == 1, "diagnostic line")
             check(diagnostics[0]["message"] != "", "diagnostic message")
+            check(diagnostics[0].get("code") == "syntax", "diagnostic carries its code")
 
         valid = "fn main(): void {\n  print(1);\n}\n"
         client.send(
