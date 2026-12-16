@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 11 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 9 | 1 | 50 | 16 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 9 | 2 | 50 | 17 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 2 | 0 | 13 | 2 |
 | 20 | Tooling and project | 0 | 0 | 3 | 1 | 36 | 4 |
-| | **Total** | **0** | **9** | **34** | **17** | **225** | **60** |
+| | **Total** | **0** | **9** | **34** | **18** | **225** | **61** |
 
 <!-- backlog-dashboard:end -->
 
@@ -992,6 +992,37 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     out of PHASE 14.15 because that change is a construction fast path and this
     is a printer defect in a different code path; `tests/native_build_ctor.oskl`
     deliberately prints only `len`/`type`/a method for its empty class.
+
+56. **[P3] The typed instance layout is a 5-7% change; the allocation is the
+    10 ns that is really there.** Measured 2026-12-16 (2 000 000 iterations,
+    median of five, ns per instance): an empty `{}` costs 10.0, a plain
+    `fn f(): map { return {x: 1}; }` called 25.3 -- the floor for "a call that
+    returns the same one-field map" -- and a fused one-field instance 28.5, so
+    the whole class layer is 3.2 ns and construction is at its floor. An
+    instance is an `AotMap`: a 56-byte header plus 40-byte entries (key, value,
+    original key), 136 bytes for two fields, and the field *names* ride on every
+    instance even though an instance cannot be indexed (`p["x"]` is `cannot
+    index a class instance; use .field`) and cannot gain a field (`p.y = 2` is
+    `class 'P' has no field 'y'`) -- the names are only read by `for-in` and
+    `print`/`repr`. A slim layout (names in a per-class table, one 16-byte value
+    per field) would cut six stores and shrink the entry from 40 to 16 bytes,
+    but the arena bump is O(1) whatever the size, so the win is ~1.5-2 ns of the
+    28.5, 5-7%, for a change that touches `memberGet`/`memberSet`, `clone`,
+    `repr`, `print`, `for-in` and the field inline cache on every backend. The
+    pre-registered bar was 8%: not worth it on its own.
+    What the numbers do point at is the allocator. `{}` costs 10.0 ns for ~2 ns
+    of work -- the `oskel_alloc` call, the size-class free-list lookup, the GC
+    hook and six header stores -- and every map, array, string and instance pays
+    it. A fast path at the two hottest sites (`tableNew` and the instance
+    builder: inline bump plus the header stores, the call as the slow path when
+    the block does not fit) is worth ~4 ns each, measured with `newtable`,
+    `mkmap` and the instance ladder as the metric and the inline caches and a
+    direct call as the controls. The open decision is the free-list:
+    `emitAlloc` consults the size-class heads **before** the bump, so a
+    bump-only fast path skips reuse. Pointers are not observable, but the arena
+    fixtures carry a memory ceiling, so either gate the fast path on an empty
+    class head (one load and a test, ~0.5 ns) or accept bump-always for small
+    sizes and document it.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
