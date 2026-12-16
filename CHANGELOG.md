@@ -60,8 +60,9 @@ may change between minor versions.
 - **`std.ui`: a `Table` header can stay pinned while the rows scroll.**
   `withStickyHeader(true)` draws the header at the top of the enclosing
   `Scroll` viewport, after the rows, so a sort click and a divider drag remain
-  reachable without scrolling back. The option is off by default and leaves the
-  display list of a table that does not use it unchanged. Fixture:
+  reachable without scrolling back. The header starts at the table's top edge,
+  so the first scroll step does not move it. The option is off by default and
+  leaves the display list of a table that does not use it unchanged. Fixture:
   `tests/native_build_ui_virtual_views.oskl` (VM, AOT and WASM); example:
   `examples/ui/table_sticky.oskl`.
 
