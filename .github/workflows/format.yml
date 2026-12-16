@@ -11,9 +11,21 @@ name: Format
 on:
   pull_request:
     branches: [ "main" ]
+    # `closed` cancels the check a merged or abandoned pull request still has
+    # queued; the job itself is skipped for that event.
+    types: [opened, synchronize, reopened, closed]
 
 permissions:
   contents: read
+
+# A newer push supersedes the check, and a closed pull request cancels the one
+# still queued for its branch instead of leaving it to run on a merge nobody
+# waits for. The group is the pull request number, not `github.ref`: on a
+# `closed` event the ref names the base branch, so a ref-keyed group would
+# cancel the `main` build instead.
+concurrency:
+  group: format-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 env:
   # Pinned: clang-format output changes between releases, and an unpinned
@@ -22,6 +34,7 @@ env:
 
 jobs:
   clang-format:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

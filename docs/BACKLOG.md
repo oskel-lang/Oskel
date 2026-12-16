@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 11 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 9 | 1 | 50 | 16 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 10 | 1 | 50 | 17 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 2 | 0 | 13 | 2 |
 | 20 | Tooling and project | 0 | 0 | 3 | 1 | 36 | 4 |
-| | **Total** | **0** | **9** | **34** | **17** | **225** | **60** |
+| | **Total** | **0** | **9** | **35** | **17** | **225** | **61** |
 
 <!-- backlog-dashboard:end -->
 
@@ -994,6 +994,23 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     out of PHASE 14.15 because that change is a construction fast path and this
     is a printer defect in a different code path; `tests/native_build_ctor.oskl`
     deliberately prints only `len`/`type`/a method for its empty class.
+
+56. **[P2] The arm64 backend has no bound-method surface beyond the inlined
+    string fast path.**
+    `GETTABLE` in `arm64_lower.cpp` answers `length`, `byteLength` and the index
+    forms; every other member name reaches `arm64: this member is not lowered
+    yet`, so `let f = xs.push` fails on `arm64-macos-aapcs64`. A fused
+    `xs.push(1)` is worse: `fusedMemberCalls` elides the pair's `GETTABLE` and
+    the inlined `CALL` compares the receiver against `Str` only, so a non-string
+    receiver -- and the five string names the fast path does not inline
+    (`byteAt`, `byteIndexOf`, `byteSlice`, `parseIntAt`, `parseDoubleAt`) --
+    reaches `arm64: this method is not lowered yet`. Both fail cleanly with a
+    dedicated message and exit 70, never a mis-compiled image, and the CLI still
+    rejects the target, so nothing a user can run is affected. Unblocked by an
+    arm64 `member_get`/`bound_call` pair over `native/methods.h` -- the two
+    runtime helpers the x86-64 backend already emits -- so the fast path stays a
+    fast path and every other name falls back to the generic call instead of
+    failing. Item 50 (map keys) is the same shape of gap in the same backend.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 

@@ -174,8 +174,7 @@ int runCommand(const std::vector<std::string>& args, const std::string& program)
   // file before this rule existed.
   if (!write && !check) {
     if (!directory.empty()) {
-      std::cerr << program << ": '" << directory << "' is a directory; use -w or --check\n"
-                << help;
+      std::cerr << program << ": '" << directory << "' is a directory; use -w or --check\n" << help;
       return 2;
     }
     if (inputs.size() != 1) {
@@ -183,8 +182,7 @@ int runCommand(const std::vector<std::string>& args, const std::string& program)
       return 2;
     }
   }
-  const bool hasStdin =
-      std::find(inputs.begin(), inputs.end(), std::string("-")) != inputs.end();
+  const bool hasStdin = std::find(inputs.begin(), inputs.end(), std::string("-")) != inputs.end();
   if (hasStdin && write) {
     std::cerr << program << ": standard input cannot be written in place\n" << help;
     return 2;

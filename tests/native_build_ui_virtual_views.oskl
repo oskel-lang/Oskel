@@ -20,6 +20,15 @@ fn countTexts(commands: array): int {
   return count;
 }
 
+fn findText(commands: array, text: string): any {
+  for command in commands {
+    if (command.kind == "text" && command.text == text) {
+      return command;
+    }
+  }
+  return nil;
+}
+
 var tableBuilt = 0;
 fn tableRow(index: int): array {
   tableBuilt = tableBuilt + 1;
@@ -48,6 +57,83 @@ for command in tableBottom {
   }
 }
 assert(foundLastRow);
+
+// A sticky header stays at the top of the Scroll viewport while the rows move
+// under it; a sort click and a divider drag still reach the pinned header.
+let stickyRows = [];
+for index in range(0, 100) {
+  stickyRows[len(stickyRows)] = ["R" + str(index), str(index)];
+}
+let sticky = ui.Table(["Name", "Value"], stickyRows)
+.withRowHeight(20).withStickyHeader(true).withSortable(nil);
+let stickyScroll = ui.Scroll(100, sticky);
+let stickyRoot = ui.Window("Sticky table", 240, 100, stickyScroll);
+ui.layout(stickyRoot, 240, 100);
+let stickyTop = findText(ui.commands(sticky), "Name");
+assert(stickyTop != nil);
+assertEq(stickyTop.y, sticky.y +
+int((sticky.headerHeight + sticky.size) / 2));
+assert(stickyScroll.scrollTo(200));
+ui.layout(stickyRoot, 240, 100);
+let stickyHeader = findText(ui.commands(stickyRoot), "Name");
+assert(stickyHeader != nil);
+assertEq(stickyHeader.y, stickyTop.y);
+assert(stickyHeader.y >= sticky.visibleY);
+assert(stickyHeader.y < sticky.visibleY + sticky.headerHeight);
+assert(ui.pointerDown(stickyRoot, 20, sticky.visibleY + 10));
+_ = ui.pointerUp(stickyRoot, 20, sticky.visibleY + 10);
+assertEq(sticky.sortColumn, 0);
+assertEq(sticky.sortAscending, true);
+assertEq(sticky.rows[0][0], "R0");
+assert(ui.pointerDown(stickyRoot, 20, sticky.visibleY + 10));
+_ = ui.pointerUp(stickyRoot, 20, sticky.visibleY + 10);
+assertEq(sticky.sortAscending, false);
+assertEq(sticky.rows[0][0], "R99");
+
+// A click on the pinned header is not a click on the row hidden under it.
+var stickyPick = -1;
+fn onStickyPick(index: int): void {
+  stickyPick = index;
+}
+let stickySelect = ui.Table(["Name", "Value"], stickyRows)
+.withRowHeight(20).withStickyHeader(true).withSelectable(onStickyPick);
+let stickySelectScroll = ui.Scroll(100, stickySelect);
+let stickySelectRoot = ui.Window("Sticky select", 240, 100, stickySelectScroll);
+ui.layout(stickySelectRoot, 240, 100);
+_ = stickySelectScroll.scrollTo(200);
+ui.layout(stickySelectRoot, 240, 100);
+assert(ui.pointerDown(stickySelectRoot, 20, stickySelect.visibleY + 10));
+_ = ui.pointerUp(stickySelectRoot, 20, stickySelect.visibleY + 10);
+assertEq(stickyPick, -1);
+assertEq(stickySelect.selected, -1);
+
+let stickyResize = ui.Table(["A", "B", "C"], stickyRows)
+.withRowHeight(20).withStickyHeader(true).withResizable(true);
+let stickyResizeScroll = ui.Scroll(100, stickyResize);
+let stickyResizeRoot = ui.Window("Sticky resize", 300, 100, stickyResizeScroll);
+ui.layout(stickyResizeRoot, 300, 100);
+_ = stickyResizeScroll.scrollTo(200);
+ui.layout(stickyResizeRoot, 300, 100);
+let stickyStartWidth = stickyResize._widths[0];
+let stickyDivider = stickyResize.x + stickyResize.padding + stickyStartWidth;
+let stickyResizeY = stickyResize.visibleY + 10;
+assert(ui.pointerDown(stickyResizeRoot, stickyDivider, stickyResizeY));
+assertEq(stickyResize.resizing, true);
+assert(ui.pointerDrag(stickyResizeRoot, stickyDivider + 24, stickyResizeY));
+assertEq(stickyResize.columnWidths[0], stickyStartWidth + 24);
+_ = ui.pointerUp(stickyResizeRoot, stickyDivider + 24, stickyResizeY);
+assertEq(stickyResize.resizing, false);
+
+// Without the option the header scrolls away with the rows, exactly as before.
+let scrolling = ui.Table(["Name"], stickyRows).withRowHeight(20);
+let scrollingScroll = ui.Scroll(100, scrolling);
+let scrollingRoot = ui.Window("Scrolling table", 200, 100, scrollingScroll);
+ui.layout(scrollingRoot, 200, 100);
+_ = scrollingScroll.scrollTo(200);
+ui.layout(scrollingRoot, 200, 100);
+let scrollingHeader = findText(ui.commands(scrolling), "Name");
+assert(scrollingHeader != nil);
+assert(scrollingHeader.y < scrolling.visibleY);
 
 // A large flat tree paints only its visible rows inside the Scroll, and its
 // row accessors walk the tree without materializing the visible row list.

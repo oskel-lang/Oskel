@@ -17,7 +17,9 @@ falls through to the widget behind it. `withEditable` adds cell editing;
 header shows `^` or `v` for the active column. `withRowBuilder(count,
 builder)` virtualizes the table: `builder(index)` returns one cell array and
 only the rows inside a `Scroll` viewport are built and painted; sorting and
-editing need the array form. Wrap it in a `Scroll` when the rows overflow.
+editing need the array form. `withStickyHeader(true)` keeps the header at
+the top of that viewport while the rows scroll under it. Wrap it in a
+`Scroll` when the rows overflow.
 
 **Fields**
 
@@ -69,6 +71,7 @@ editing need the array form. Wrap it in a `Scroll` when the rows overflow.
 - `headerHeight: int`
 - `headerBackground: int`
 - `headerColor: int`
+- `stickyHeader: bool`
 - `selectable: bool`
 - `sortable: bool`
 - `sortColumn: int`
@@ -301,6 +304,10 @@ Returns the widget with per-child alignments.
 #### `withHeaderStyle(background: int, color: int, height: int)`
 
 Returns the widget with its header colours and height set.
+
+#### `withStickyHeader(enabled: bool)`
+
+Returns the widget with its header pinned to the visible top.
 
 #### `sortBy(column: int, ascending: bool): bool`
 

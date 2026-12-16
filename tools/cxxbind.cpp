@@ -1219,8 +1219,7 @@ Result generate(const std::string& descriptor, const std::string& sourceName) {
   emitModule(bridge, sourceName, &result.text);
   // The module ends on its last declaration; a trailing blank line is not
   // canonical and fails `oskel-fmt --check`.
-  if (result.text.size() >= 2 &&
-      result.text[result.text.size() - 2] == '\n') {
+  if (result.text.size() >= 2 && result.text[result.text.size() - 2] == '\n') {
     result.text.pop_back();
   }
   emitShimHeader(bridge, sourceName, &result.shimHeader);

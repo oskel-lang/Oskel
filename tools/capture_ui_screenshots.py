@@ -73,6 +73,9 @@ EXAMPLES = [
     ("virtual_tree", ROOT / "examples/ui/virtual_tree.oskl",
      "Oskel virtual tree",
      ROOT / "examples/ui/screenshots/virtual_tree.png"),
+    ("table_sticky", ROOT / "examples/ui/table_sticky.oskl",
+     "Oskel sticky table",
+     ROOT / "examples/ui/screenshots/table_sticky.png"),
     ("widgets_batch1", ROOT / "examples/ui/widgets_batch1.oskl",
      "Oskel widget batch 1",
      ROOT / "examples/ui/screenshots/widgets_batch1.png"),
@@ -170,6 +173,11 @@ GIFS = {
         ROOT / "examples/ui/virtual_tree.oskl",
         ROOT / "examples/ui/screenshots/virtual_tree.gif",
         (0, 400, 1200, 4000, 8000, 4000, 0),
+    ),
+    "table_sticky": (
+        ROOT / "examples/ui/table_sticky.oskl",
+        ROOT / "examples/ui/screenshots/table_sticky.gif",
+        (0, 200, 600, 1200, 2000, 1200, 600, 0),
     ),
     "menu_typeahead": (
         ROOT / "examples/ui/menu_typeahead.oskl",

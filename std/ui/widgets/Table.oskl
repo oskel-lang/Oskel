@@ -17,7 +17,9 @@ import std.ui.widgets.internal as internal;
  * header shows `^` or `v` for the active column. `withRowBuilder(count,
  * builder)` virtualizes the table: `builder(index)` returns one cell array and
  * only the rows inside a `Scroll` viewport are built and painted; sorting and
- * editing need the array form. Wrap it in a `Scroll` when the rows overflow.
+ * editing need the array form. `withStickyHeader(true)` keeps the header at
+ * the top of that viewport while the rows scroll under it. Wrap it in a
+ * `Scroll` when the rows overflow.
  */
 class Table extends List {
   columns: array;
@@ -25,6 +27,7 @@ class Table extends List {
   headerHeight: int = 28;
   headerBackground: int = 0xFFE5E7EB;
   headerColor: int = 0xFF374151;
+  stickyHeader: bool = false;
   selectable: bool = false;
   sortable: bool = false;
   sortColumn: int = -1;
@@ -276,6 +279,12 @@ class Table extends List {
     return self;
   }
 
+  /** Returns the widget with its header pinned to the visible top. */
+  fn withStickyHeader(enabled: bool) {
+    self.stickyHeader = enabled;
+    return self;
+  }
+
   /** Sorts by `column` in `ascending` order; true when it changed. */
   fn sortBy(column: int, ascending: bool): bool {
     if (self.rowBuilder != nil || column < 0 ||
@@ -455,8 +464,12 @@ class Table extends List {
   /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     self._measureFn = measure;
+    var verticalPadding = self.padding * 2;
+    if (self.stickyHeader) {
+      verticalPadding = self.padding;
+    }
     return [self.preferredWidth,
-    self.padding * 2 + self._headerSize() +
+    verticalPadding + self._headerSize() +
     self._itemCount() * self.rowHeight];
   }
 
@@ -581,12 +594,37 @@ class Table extends List {
     return width;
   }
 
+  fn _contentTop(): int {
+    if (self.stickyHeader) {
+      return self.y;
+    }
+    return self.y + self.padding;
+  }
+
+  fn _headerTop(): int {
+    let top = self._contentTop();
+    if (!self.stickyHeader || self.visibleH <= 0) {
+      return top;
+    }
+    if (self.visibleY <= top) {
+      return top;
+    }
+    let bottom = self.y + self.h - self.padding - self._headerSize();
+    if (bottom <= top) {
+      return top;
+    }
+    if (self.visibleY >= bottom) {
+      return bottom;
+    }
+    return self.visibleY;
+  }
+
   fn _inHeader(y: int): bool {
     let headerSize = self._headerSize();
     if (headerSize <= 0) {
       return false;
     }
-    let top = self.y + self.padding;
+    let top = self._headerTop();
     return y >= top && y < top + headerSize;
   }
 
@@ -626,7 +664,7 @@ class Table extends List {
       cellX = cellX + widths[column];
       column = column + 1;
     }
-    let rowY = self.y + self.padding + self._headerSize() +
+    let rowY = self._contentTop() + self._headerSize() +
     self.editRow * self.rowHeight;
     let textX = self._textX(cellX, widths[self.editColumn], self.editValue,
     self.editColumn);
@@ -701,10 +739,10 @@ class Table extends List {
     if (!self.contains(x, y)) {
       return -1;
     }
-    if (self.rowHeight < 1) {
+    if (self.rowHeight < 1 || self._inHeader(y)) {
       return -1;
     }
-    let top = self.y + self.padding + self._headerSize();
+    let top = self._contentTop() + self._headerSize();
     if (y < top) {
       return -1;
     }
@@ -721,11 +759,52 @@ class Table extends List {
       return false;
     }
     var rows = 1;
-    let usable = self.h - self.padding * 2 - self._headerSize();
+    let usable = self.h - self.padding - self._headerSize() -
+    (self._contentTop() - self.y);
     if (self.rowHeight > 0 && usable >= self.rowHeight) {
       rows = int(usable / self.rowHeight);
     }
     return self.adjust(delta * rows);
+  }
+
+  fn _collectHeader(out: array, headerY: int, widths: array) {
+    let headerSize = self._headerSize();
+    if (headerSize <= 0) {
+      return;
+    }
+    let headerBackground = self.disabled ? self.disabledBackground
+    : self.headerBackground;
+    internal.push(out, "rect", self.x, headerY, self.w, headerSize,
+    headerBackground, "", 0);
+    var headerX = self.x + self.padding;
+    var column = 0;
+    while (column < len(self.columns)) {
+      let columnW = widths[column];
+      let innerW = columnW - self.padding * 2;
+      if (innerW > 0) {
+        let headerColor = self.disabled ? self.disabledColor
+        : self.headerColor;
+        let label = self.columns[column];
+        var sortIcon = "";
+        if (self.sortable && self.sortColumn == column) {
+          sortIcon = self.sortAscending ? "chevron-up" : "chevron-down";
+        }
+        let labelW = self._textW(innerW - (sortIcon == "" ? 0 : 12),
+        label, column);
+        internal.push(out, "clip", headerX, headerY, columnW, headerSize, 0, "", 0);
+        internal.push(out, "text", self._textX(headerX, columnW, label, column),
+        headerY + int((headerSize + self.size) / 2), labelW, self.size,
+        headerColor, label, self.size);
+        if (sortIcon != "") {
+          internal.icon(out, sortIcon, headerX + columnW - self.padding - 10,
+          headerY + int((headerSize - 10) / 2), 10, headerColor);
+        }
+        internal.push(out, "clipEnd", headerX, headerY, columnW, headerSize, 0, "",
+        0);
+      }
+      headerX = headerX + columnW;
+      column = column + 1;
+    }
   }
 
   /** Appends the widget's display-list commands to `out`. */
@@ -737,42 +816,11 @@ class Table extends List {
     if (len(widths) != len(self.columns)) {
       widths = self._computeWidths(self.w - self.padding * 2);
     }
-    let headerY = self.y + self.padding;
     let headerSize = self._headerSize();
-    if (headerSize > 0) {
-      let headerBackground = self.disabled ? self.disabledBackground
-      : self.headerBackground;
-      internal.push(out, "rect", self.x, headerY, self.w, headerSize,
-      headerBackground, "", 0);
-      var headerX = self.x + self.padding;
-      var column = 0;
-      while (column < len(self.columns)) {
-        let columnW = widths[column];
-        let innerW = columnW - self.padding * 2;
-        if (innerW > 0) {
-          let headerColor = self.disabled ? self.disabledColor
-          : self.headerColor;
-          let label = self.columns[column];
-          var sortIcon = "";
-          if (self.sortable && self.sortColumn == column) {
-            sortIcon = self.sortAscending ? "chevron-up" : "chevron-down";
-          }
-          let labelW = self._textW(innerW - (sortIcon == "" ? 0 : 12),
-          label, column);
-          internal.push(out, "clip", headerX, headerY, columnW, headerSize, 0, "", 0);
-          internal.push(out, "text", self._textX(headerX, columnW, label, column),
-          headerY + int((headerSize + self.size) / 2), labelW, self.size,
-          headerColor, label, self.size);
-          if (sortIcon != "") {
-            internal.icon(out, sortIcon, headerX + columnW - self.padding - 10,
-            headerY + int((headerSize - 10) / 2), 10, headerColor);
-          }
-          internal.push(out, "clipEnd", headerX, headerY, columnW, headerSize, 0, "",
-          0);
-        }
-        headerX = headerX + columnW;
-        column = column + 1;
-      }
+    let contentHeaderY = self._contentTop();
+    let headerY = self._headerTop();
+    if (headerY == contentHeaderY) {
+      self._collectHeader(out, headerY, widths);
     }
     let count = self._itemCount();
     var first = 0;
@@ -780,7 +828,7 @@ class Table extends List {
     if (self.visibleH < 0) {
       last = 0;
     } else if (self.visibleH > 0 && self.rowHeight > 0) {
-      let top = self.y + self.padding + headerSize;
+      let top = contentHeaderY + headerSize;
       first = int((self.visibleY - top) / self.rowHeight) - 1;
       last = int((self.visibleY + self.visibleH - top) / self.rowHeight) + 2;
       if (first < 0) {
@@ -793,7 +841,7 @@ class Table extends List {
         first = last;
       }
     }
-    var rowY = headerY + headerSize + first * self.rowHeight;
+    var rowY = contentHeaderY + headerSize + first * self.rowHeight;
     for index in range(first, last) {
       let row = self._rowData(index);
       let rowDisabled = self.isItemDisabled(index);
@@ -848,13 +896,17 @@ class Table extends List {
       }
       rowY = rowY + self.rowHeight;
     }
+    if (headerY != contentHeaderY) {
+      self._collectHeader(out, headerY, widths);
+    }
     if (self.resizable) {
       var dividerX = self.x + self.padding;
       var column = 0;
       while (column < len(widths) - 1) {
         dividerX = dividerX + widths[column];
-        internal.push(out, "rect", dividerX, self.y + self.padding, 1,
-        self.h - self.padding * 2, self.resizeColor, "", 0);
+        internal.push(out, "rect", dividerX, self._contentTop(), 1,
+        self.h - self.padding - (self._contentTop() - self.y),
+        self.resizeColor, "", 0);
         column = column + 1;
       }
     }

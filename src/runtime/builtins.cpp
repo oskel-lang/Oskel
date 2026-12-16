@@ -16,6 +16,7 @@
 #include "core/util.h"
 #include "ffi_marshal.h"
 #include "native/messages.h"
+#include "native/methods.h"
 #include "runtime/runtime.h"
 #include "unicode_case.h"
 #include "unicode_space.h"
@@ -317,6 +318,10 @@ void sortItems(Runtime& in, std::vector<Value>& items, const Value* comparator,
 // --------------------------------------------------------------- array methods
 
 bool bindArray(Runtime&, const ArrayPtr& strongArray, const std::string& name, Value& out) {
+  // The vocabulary is `native/methods.h`, the same table the compiler checks a
+  // member against and the backends emit from: a name it does not carry must
+  // not bind here either, or the VM would accept a member the compiler rejects.
+  if (!native::methods::has(native::methods::Owner::Array, name)) return false;
   // Bound methods own their receiver, so a method called on a temporary
   // (`[1, 2].concat(...)`) keeps it alive for the whole call. The only cycle
   // this creates is a method stored inside its own receiver (`a.f = a.push`).
@@ -665,6 +670,10 @@ std::string mapCase(const std::string& text, bool upper) {
 }
 
 bool bindString(Runtime& in, StringPtr receiver, const std::string& name, Value& out) {
+  // The vocabulary is `native/methods.h`, the same table the compiler checks a
+  // member against and the backends emit from: a name it does not carry must
+  // not bind here either, or the VM would accept a member the compiler rejects.
+  if (!native::methods::has(native::methods::Owner::String, name)) return false;
   // The captured object is a RefCounted string; work on its payload directly.
   const std::string& text = receiver->value;
   (void)in;
@@ -1049,6 +1058,10 @@ bool bindString(Runtime& in, StringPtr receiver, const std::string& name, Value&
 // ----------------------------------------------------------------- map methods
 
 bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& out) {
+  // The vocabulary is `native/methods.h`, the same table the compiler checks a
+  // member against and the backends emit from: a name it does not carry must
+  // not bind here either, or the VM would accept a member the compiler rejects.
+  if (!native::methods::has(native::methods::Owner::Map, name)) return false;
   // Bound methods own their receiver, see bindArray above.
   MapPtr map = strongMap;
   if (name == "keys") {
@@ -1173,6 +1186,10 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
 // --------------------------------------------------------------- range methods
 
 bool bindRange(Runtime& in, RangePtr range, const std::string& name, Value& out) {
+  // The vocabulary is `native/methods.h`, the same table the compiler checks a
+  // member against and the backends emit from: a name it does not carry must
+  // not bind here either, or the VM would accept a member the compiler rejects.
+  if (!native::methods::has(native::methods::Owner::Range, name)) return false;
   (void)in;
 
   if (name == "toArray") {

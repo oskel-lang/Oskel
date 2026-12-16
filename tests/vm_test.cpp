@@ -28,6 +28,7 @@
 #include "platform_posix.h"
 #include "frontend/lexer.h"
 #include "frontend/parser.h"
+#include "native/methods.h"
 #include "runtime/builtins.h"
 #include "runtime/ops.h"
 #include "vm.h"
@@ -1376,6 +1377,47 @@ void testNativeCallReusesOneBufferPerDepth() {
                                   "let doubled = rows.map(row => row.map(x => x * 2));\n"
                                   "let sum = doubled[0][0] + doubled[0][1] + doubled[1][0];\n"));
   assert(requireGlobal(nested, "sum").asInt() == 12);
+}
+
+void testBoundMethodVocabularyIsTheSharedCatalogue() {
+  TEST_SCOPE();
+  // `native/methods.h` is the one vocabulary: the compiler checks a member
+  // against it (`Compiler::memberTypeOf`) and every backend emits from it. The VM
+  // gates its binders on the same table now, so the two cannot disagree in either
+  // direction -- a method the catalogue drops stops binding here, and a name it
+  // never carried cannot bind. That is the hole `parseIntAt`/`parseDoubleAt` fell
+  // through when the string binder kept its own list.
+  VM vm;
+  registerBuiltins(vm);
+  runOrFail(vm, compileSource("let xs = [1];\n"
+                              "let m = {a: 1};\n"
+                              "let s = \"x\";\n"
+                              "let r = 1..2;\n"));
+  const auto receiverFor = [&vm](native::methods::Owner owner) -> const Value& {
+    switch (owner) {
+      case native::methods::Owner::Array:
+        return requireGlobal(vm, "xs");
+      case native::methods::Owner::Map:
+        return requireGlobal(vm, "m");
+      case native::methods::Owner::String:
+        return requireGlobal(vm, "s");
+      case native::methods::Owner::Range:
+        return requireGlobal(vm, "r");
+    }
+    return requireGlobal(vm, "xs");
+  };
+  for (const native::methods::Entry& entry : native::methods::kEntries) {
+    const std::string name(entry.name);
+    Value bound;
+    assert(bindMethod(vm, receiverFor(entry.owner), name, bound));
+    assert(bound.isFunc());
+    const std::string expected = std::string(native::methods::ownerName(entry.owner)) + "." + name;
+    assert(bound.func().name == expected);
+    // The name a bound method reports is what `repr` prints, so a body filed
+    // under the wrong selector would be caught here too.
+    Value miss;
+    assert(!bindMethod(vm, receiverFor(entry.owner), name + "X", miss));
+  }
 }
 
 void testScratchCellsAreReleasedAfterNestedCall() {
@@ -3048,6 +3090,7 @@ int main() {
   testArrayCallbackReentersTheVm();
   testNativeCallReusesOneBufferPerDepth();
   testScratchCellsAreReleasedAfterNestedCall();
+  testBoundMethodVocabularyIsTheSharedCatalogue();
   testRuntimeErrorCarriesSourcePosition();
   testFunctionCallAndReturn();
   testFunctionWithoutReturnYieldsNil();

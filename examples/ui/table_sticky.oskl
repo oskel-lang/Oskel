@@ -1,0 +1,55 @@
+// A table with a sticky header inside a Scroll. The header stays at the top
+// of the viewport while the rows move under it; a header click sorts and a
+// divider drag resizes without scrolling back.
+//
+//   oskel examples/ui/table_sticky.oskl
+//   oskel examples/ui/table_sticky.oskl --dump 1200
+//   python3 tools/capture_ui_screenshots.py --only table_sticky --gif
+//
+// The second `--dump` argument is the table's scroll offset.
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 520;
+const HEIGHT = 320;
+const ROWS = 200;
+
+let rows = [];
+for index in range(0, ROWS) {
+  rows[len(rows)] = ["Row " + str(index), str(index * 7)];
+}
+let table = ui.Table(["Name", "Value"], rows)
+.withRowHeight(24).withStickyHeader(true).withSortable(nil).withResizable(true);
+let scroll = ui.Scroll(220, table);
+let root = ui.Window("Oskel sticky table", WIDTH, HEIGHT,
+ui.Padding(24, ui.Column(12, [
+ui.Text("Scroll: the header stays, the rows move.", 14),
+ui.Text("Click a header to sort; drag a divider to resize.", 12),
+scroll,
+])));
+
+ui.layout(root, WIDTH, HEIGHT);
+let argv = args();
+var dumpOffset = 0;
+if (len(argv) > 1) {
+  dumpOffset = int(argv[1]);
+} else if (len(argv) > 0 && argv[0] == "--dump") {
+  // A bare dump shows the pinned header with the rows already scrolled.
+  dumpOffset = 1200;
+}
+_ = scroll.scrollTo(dumpOffset);
+ui.layout(root, WIDTH, HEIGHT);
+
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+    "table": ui.describe(root),
+  }));
+} else {
+  ui_window.run("Oskel sticky table", root, WIDTH, HEIGHT, 0);
+}

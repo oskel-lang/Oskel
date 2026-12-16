@@ -7,13 +7,24 @@ on:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
+    # `closed` is not a build: it is how a merged or abandoned pull request
+    # cancels the run its branch still has queued. Every merge used to leave an
+    # eleven-job run behind, and the stale runs starved the runners for hours.
+    types: [opened, synchronize, reopened, closed]
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A pull request shares one group keyed by its number, so a newer push
+  # replaces the run in progress and a `closed` event cancels whatever is still
+  # queued for that branch. The group must not be `github.ref`: on a `closed`
+  # event it names the base branch, and the run then cancelled the `main` build
+  # instead of its own -- every merge killed the verification of the merge
+  # commit within seconds.
+  group: ${{ format('ci-{0}', github.event_name == 'push' && github.ref || github.event.pull_request.number) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
+    if: github.event.action != 'closed'
     runs-on: ${{ matrix.os }}
 
     strategy:
@@ -215,6 +226,7 @@ jobs:
     # past in the log. The suite is sharded by test number: one serial run took
     # over 30 minutes, four shards cut the wall clock without dropping a test.
     name: ASan/UBSan (ubuntu-latest, shard ${{ matrix.shard }}/4)
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -268,6 +280,7 @@ jobs:
     # time, which is quadratic under this mode, so they are excluded; every
     # other test runs unchanged.
     name: GC stress (ubuntu-latest)
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
@@ -310,6 +323,7 @@ jobs:
     # green on all eight runners. The Java is portable, so one job covers the
     # three platforms; the module is compiled and validated, not started.
     name: NetBeans module (ubuntu-latest)
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
