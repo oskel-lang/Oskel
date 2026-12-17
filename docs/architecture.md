@@ -926,9 +926,12 @@ exit-65 refusal rather than an incomplete image.
 - **Still missing:** the bit-cast builtins (`doubleBits`/`bitsDouble`/
   `floatBits`/`bitsFloat`), the bound-method surface beyond the inlined string
   fast path (which is also what the type-tagged map method keys need), the
-  source-position tracking the x86-64 image carries, the
-  struct/callback/variadic half of the AAPCS64 extern thunk and the `-r`
-  relocatable merge. A shape the lowering cannot
+  source-position tracking the x86-64 image carries and the
+  struct/callback/variadic half of the AAPCS64 extern thunk. The `-r`
+  relocatable merge is arch-agnostic -- it carries each relocation with the
+  type, pcrel bit and length it read, and only the header's CPU fields name the
+  arch -- so an arm64 object merges and relinks like an x86-64 one. A shape the
+  lowering cannot
   handle throws instead of emitting a wrong image; an argument of the wrong
   type now quotes the VM's wording, and the type-name table is emitted only
   when a program reaches it (`type()`/`len()`/`ord()`/`chr()` or a string
