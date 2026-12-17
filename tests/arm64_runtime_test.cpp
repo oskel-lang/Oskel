@@ -299,6 +299,21 @@ static void testExecution() {
   runImage(linkProgram(externImage), "7 7\n5 0\ncstring\ntrue\ntrue\n",
            "the extern thunk image matches the VM");
 
+  // The libm-backed builtins: the value each answers, the int passthrough of
+  // the three rounding ones and the imports the image needs to run them.
+  {
+    const arm64::Arm64Image mathImage =
+        arm64::lowerArm64Program(compileSource(kMathSource));
+    std::vector<std::string> imported;
+    for (const ExternalRef& ref : mathImage.externals) imported.push_back(ref.symbol);
+    for (const char* name : {"sqrt", "floor", "ceil", "round", "pow", "sin", "cos", "exp", "log"}) {
+      check(std::find(imported.begin(), imported.end(), name) != imported.end(),
+            (std::string("the math image imports ") + name).c_str());
+    }
+    runImage(linkProgram(mathImage),
+             "true\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n",
+             "the math image matches the VM");
+  }
   // `print`/`str` of a container: the brackets, the quoted strings, the nested
   // shapes, the empty ones and the depth-8 ellipsis, all as the VM writes them.
   const arm64::Arm64Image containerImage =
@@ -343,6 +358,20 @@ static const char* const kExternSource =
 
 // The container fixture: the shapes `print`/`str` bracket, including the
 // escapes and the ellipsis a cycle-less nest reaches at depth 8.
+// The math fixture: a comparison per builtin, so the image's answer is visible
+// without formatting a double.
+static const char* const kMathSource =
+    "print(floor(3.7) == 3.0);\n"
+    "print(floor(3) == 3);\n"
+    "print(ceil(3.2) == 4.0);\n"
+    "print(round(2.5) == 3.0);\n"
+    "print(sqrt(16.0) == 4.0);\n"
+    "print(pow(2.0, 10.0) == 1024.0);\n"
+    "print(sin(0.0) == 0.0);\n"
+    "print(cos(0.0) == 1.0);\n"
+    "print(exp(0.0) == 1.0);\n"
+    "print(log(1.0) == 0.0);\n";
+
 static const char* const kContainerSource =
     "print([1, \"a\", nil, true, 1.5]);\n"
     "print({\"a\": [1, 2], \"b\": nil});\n"

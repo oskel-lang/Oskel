@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -321,6 +322,7 @@ struct GlobalPlan {
   int typeSlot = -1;
   int ordSlot = -1;
   int chrSlot = -1;
+  std::map<std::string, int> mathSlots;
 };
 
 const std::string& nameOf(const Bytecode& proto, int index) {
@@ -400,7 +402,7 @@ void emitFailCall(Encoder& e, Encoder::Label fail, const Message& message) {
 // the message pointer and length take x0/x1, then tail-call the helper that
 // appends `, got N`.
 void emitArityFailCall(Encoder& e, Encoder::Label arityFail, const Message& message) {
-  e.movReg(2, 1);
+  e.movReg(2, 1);  // x2 = x1: the count the caller actually passed
   e.adr(0, message.label);
   e.movImm64(1, message.text.size());
   e.b(arityFail);
@@ -7074,6 +7076,126 @@ std::size_t emitRepr(Encoder& e, const Runtime& rt, const ReprTexts& texts) {
   return 0;
 }
 
+// The libm-backed builtins: `floor`, `ceil`, `round`, `sqrt`, `pow`, `sin`,
+// `cos`, `tan`, `log` and `exp`. The VM answers a Double for every one of them
+// except the three that hand an int back unchanged, and refuses a negative
+// argument to `sqrt` by name.
+struct MathSpec {
+  const char* name;
+  const char* symbol;
+  int arity;
+  bool intPassthrough;
+  bool rejectsNegative;
+  Encoder::Label body;
+  int slot = -1;
+};
+
+// `AotValue oskel_math(AotValue* args, long argc, AotValue self)`: the shared
+// body. Every argument is a number -- an int is converted with `scvtf`, and a
+// Float already holds a binary64 payload -- and the result is a fresh Double,
+// except for the `intPassthrough` three, where an int argument is the answer.
+std::size_t emitMathBuiltin(Encoder& e, const Runtime& rt, const MathSpec& spec,
+                            const Message& typePrefix, const Message& arity,
+                            const Message& negative) {
+  Encoder::Label failArity = e.newLabel();
+  Encoder::Label failType = e.newLabel();
+  Encoder::Label firstIsInt = e.newLabel();
+  Encoder::Label firstFloat = e.newLabel();
+  Encoder::Label firstDone = e.newLabel();
+  Encoder::Label finish = e.newLabel();
+  // Created only for the shapes that bind them: an unused label left unbound is
+  // what `finalize` refuses.
+  Encoder::Label failNegative{};
+  if (spec.rejectsNegative) failNegative = e.newLabel();
+  Encoder::Label secondIsInt{};
+  Encoder::Label secondFloat{};
+  Encoder::Label secondDone{};
+  if (spec.arity == 2) {
+    secondIsInt = e.newLabel();
+    secondFloat = e.newLabel();
+    secondDone = e.newLabel();
+  }
+  e.bind(spec.body);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);
+  e.cmpImm(1, static_cast<std::uint32_t>(spec.arity));
+  e.bCond(Encoder::Ne, failArity);
+
+  // Argument 0 -> d0.
+  e.ldrUoff(20, 19, 0);
+  e.ldrUoff(21, 19, 8);
+  e.cmpImm(20, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Eq, firstIsInt);
+  e.cmpImm(20, static_cast<std::uint32_t>(kTagFloat));
+  e.bCond(Encoder::Eq, firstFloat);
+  e.cmpImm(20, static_cast<std::uint32_t>(kTagDouble));
+  e.bCond(Encoder::Ne, failType);
+  e.bind(firstFloat);
+  e.fmovToFp(0, 21);
+  e.b(firstDone);
+  e.bind(firstIsInt);
+  if (spec.intPassthrough) {
+    e.movz(0, static_cast<std::uint16_t>(kTagInt));
+    e.movReg(1, 21);
+    e.b(finish);
+  }
+  e.scvtf(0, 21);
+  e.bind(firstDone);
+
+  // Argument 1 -> d1.
+  if (spec.arity == 2) {
+    e.ldrUoff(20, 19, 16);
+    e.ldrUoff(21, 19, 24);
+    e.cmpImm(20, static_cast<std::uint32_t>(kTagInt));
+    e.bCond(Encoder::Eq, secondIsInt);
+    e.cmpImm(20, static_cast<std::uint32_t>(kTagFloat));
+    e.bCond(Encoder::Eq, secondFloat);
+    e.cmpImm(20, static_cast<std::uint32_t>(kTagDouble));
+    e.bCond(Encoder::Ne, failType);
+    e.bind(secondFloat);
+    e.fmovToFp(1, 21);
+    e.b(secondDone);
+    e.bind(secondIsInt);
+    e.scvtf(1, 21);
+    e.bind(secondDone);
+  }
+
+  if (spec.rejectsNegative) {
+    e.fcmpZero(0);
+    e.bCond(Encoder::Mi, failNegative);
+  }
+  const std::size_t call = e.blExternal();
+  e.fmovFromFp(1, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagDouble));
+  e.b(finish);
+
+  e.bind(finish);
+  emitBuiltinEpilogue(e);
+
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, arity);
+
+  e.bind(failType);
+  emitTypeFail(e, rt, 20, 21, typePrefix);
+
+  if (spec.rejectsNegative) {
+    e.bind(failNegative);
+    emitFailCall(e, rt.fail, negative);
+  }
+  return call;
+}
+
+// The libm-backed builtins the lowering knows by name. `collectGlobals` gives a
+// slot to each one the program reads, and `lowerArm64Program` emits its body
+// only for those, so an image without a math call keeps its bytes.
+bool isMathBuiltinName(const std::string& name) {
+  for (const char* known : {"floor", "ceil", "round", "sqrt", "pow", "sin", "cos", "tan", "log",
+                            "exp"}) {
+    if (name == known) return true;
+  }
+  return false;
+}
+
 void collectGlobalsWalk(const Bytecode& proto, GlobalPlan& plan) {
   const auto slotFor = [&](const std::string& name) {
     const auto it = plan.slot.find(name);
@@ -7104,6 +7226,8 @@ void collectGlobalsWalk(const Bytecode& proto, GlobalPlan& plan) {
       plan.ordSlot = slotFor("ord");
     else if (name == "chr")
       plan.chrSlot = slotFor("chr");
+    else if (isMathBuiltinName(name))
+      plan.mathSlots[name] = slotFor(name);
   }
   for (const auto& child : proto.children) collectGlobalsWalk(*child, plan);
 }
@@ -7129,7 +7253,8 @@ GlobalPlan collectGlobals(const Bytecode& proto) {
   return plan;
 }
 
-void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, const Runtime& rt) {
+void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, const Runtime& rt,
+              const std::vector<MathSpec>& mathSpecs) {
   e.stpPre(29, 30, 31, -2);
   e.addImm(29, 31, 0);
   // x22 is callee-saved: a C caller (the libSystem entry point) owns it, so
@@ -7147,6 +7272,7 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
     if (globals.typeSlot >= 0) ++closures;
     if (globals.ordSlot >= 0) ++closures;
     if (globals.chrSlot >= 0) ++closures;
+    closures += static_cast<int>(globals.mathSlots.size());
     closures += static_cast<int>(globals.externs.size());
     globalsFrame = globalsBytes + 32 * static_cast<std::uint32_t>(closures);
     adjustStack(e, globalsFrame, false);  // the table and the builtin closures
@@ -7179,6 +7305,7 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
     if (globals.typeSlot >= 0) seed(globals.typeSlot, rt.typeBody);
     if (globals.ordSlot >= 0) seed(globals.ordSlot, rt.ordBody);
     if (globals.chrSlot >= 0) seed(globals.chrSlot, rt.chrBody);
+    for (const MathSpec& spec : mathSpecs) seed(spec.slot, spec.body);
     for (const ExternThunk& thunk : globals.externs) seed(thunk.globalSlot, thunk.body);
   }
   e.bl(program);
@@ -7603,7 +7730,8 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   // The type-name table also backs every string method's argument tail, so a
   // program that calls one of them emits it even without `type()`.
   const bool usesTypeTail =
-      usesCoreBuiltins || chunkMentions(proto, "contains") || chunkMentions(proto, "startsWith") ||
+      usesCoreBuiltins || !globals.mathSlots.empty() || chunkMentions(proto, "contains") ||
+      chunkMentions(proto, "startsWith") ||
       chunkMentions(proto, "endsWith") || chunkMentions(proto, "indexOf") ||
       chunkMentions(proto, "repeat") || chunkMentions(proto, "substr") ||
       chunkMentions(proto, "replace") || chunkMentions(proto, "replaceFirst") ||
@@ -7632,6 +7760,39 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
     chrMalloc = emitChrBuiltin(e, rt, rt.chrBody, rt.chrArity, rt.chrOutOfRange, rt.chrSurrogate);
   }
 
+  // The libm-backed builtins, one body per name the program reads.
+  std::vector<MathSpec> mathSpecs;
+  std::vector<ExternalRef> mathRefs;
+  for (const MathSpec& spec : std::initializer_list<MathSpec>{
+           {"floor", "floor", 1, true, false, 0},
+           {"ceil", "ceil", 1, true, false, 0},
+           {"round", "round", 1, true, false, 0},
+           {"sqrt", "sqrt", 1, false, true, 0},
+           {"pow", "pow", 2, false, false, 0},
+           {"sin", "sin", 1, false, false, 0},
+           {"cos", "cos", 1, false, false, 0},
+           {"tan", "tan", 1, false, false, 0},
+           {"log", "log", 1, false, false, 0},
+           {"exp", "exp", 1, false, false, 0},
+       }) {
+    const auto slot = globals.mathSlots.find(spec.name);
+    if (slot == globals.mathSlots.end()) continue;
+    MathSpec used = spec;
+    used.body = e.newLabel();
+    used.slot = slot->second;
+    const Message arity = addMessage(e, blobs, std::string(spec.name) + "() expects " +
+                                                      std::to_string(spec.arity) +
+                                                      (spec.arity == 1 ? " argument" : " arguments"));
+    // The type tail is concatenated, so it has to be a length-prefixed
+    // `AotString`: `emitTypeFail` reads the length out of the first operand.
+    const Message typePrefix =
+        addStringMessage(e, blobs, std::string(spec.name) + "() expects a number argument, got '");
+    const Message negative = addMessage(e, blobs, "sqrt() of a negative number");
+    mathRefs.push_back(ExternalRef{emitMathBuiltin(e, rt, used, typePrefix, arity, negative),
+                                   spec.symbol, true, RelocKind::Branch26});
+    mathSpecs.push_back(used);
+  }
+
   const Encoder::Label program = e.newLabel();
   e.bind(program);
   Plan plan;
@@ -7643,7 +7804,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   lowerProto(e, proto, plan, true, nullptr);
 
   const std::size_t mainOffset = e.offset();
-  emitMain(e, globals, program, rt);
+  emitMain(e, globals, program, rt, mathSpecs);
 
   emitBlobs(e, blobs);
   e.finalize();
@@ -7690,6 +7851,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   if (usesLower) externals.push_back(ExternalRef{lowerMalloc, "malloc", true, RelocKind::Branch26});
   if (usesCoreBuiltins)
     externals.push_back(ExternalRef{chrMalloc, "malloc", true, RelocKind::Branch26});
+  externals.insert(externals.end(), mathRefs.begin(), mathRefs.end());
   externals.insert(externals.end(), externThunkRefs.begin(), externThunkRefs.end());
   image.externals = std::move(externals);
   return image;

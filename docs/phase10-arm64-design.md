@@ -181,7 +181,14 @@ model and standard library are unchanged.
    map key is the entry's canonical key, which is the text itself for the only
    key type the lowering accepts (a string). With this the acceptance fixture
    `tests/native_build_arm64.oskl` runs end to end on an arm64 image.
-8. Re-enable execution on the arm64 runner.
+8. (in progress) The libm-backed builtins: `floor`, `ceil`, `round`, `sqrt`,
+   `pow`, `sin`, `cos`, `tan`, `log` and `exp`, each one body emitted only when
+   the program reads the name, with the number guard, the int passthrough of the
+   three rounding ones and the negative-argument refusal of `sqrt`. Still
+   missing from the builtin catalogue: the numeric conversions (`int`, `float`,
+   `double`, which parse a string), `panic`/`error`/`assert`, `$range`,
+   `$nonNull` and `len()` over a range.
+9. Re-enable execution on the arm64 runner.
 
 ## Invariants
 

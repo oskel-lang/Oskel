@@ -2029,6 +2029,14 @@ corpus are clean.
   its expectations are checked on every runner, and `arm64_runtime_test`'s
   execution half pins the builtins, the extern thunks and the container
   rendering (values and failure texts) on an Apple Silicon host.
+  The libm-backed builtins (`floor`, `ceil`, `round`, `sqrt`, `pow`, `sin`,
+  `cos`, `tan`, `log`, `exp`) share one body: a number argument is converted to
+  a binary64 (`scvtf` for an int, a Float already holds one), the libSystem call
+  is made and the result is tagged `Double` -- except `floor`/`ceil`/`round`,
+  which hand an int back unchanged, and `sqrt`, which refuses a negative
+  argument by name. A program that reads none of them emits none of the bodies
+  or their imports. The arity failure carries the builtin's own count, because
+  the shared helper appends `, got N` from the register it is given.
   `print`/`str` of an array or a map answers the whole text as one `AotString`
   from `oskel_repr`, so the two share it: a string is *quoted* inside a
   container (the VM's `repr` form) and bare at the top level (`print`'s display
