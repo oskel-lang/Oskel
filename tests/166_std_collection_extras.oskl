@@ -1,0 +1,61 @@
+// Bimap, TrieMap, Multiset and TreeMultiSet.
+//
+// All four are pure Oskel class modules over the portable primitive surface,
+// so the VM, a native binary and the WebAssembly module print the same lines.
+
+import std.collections.Bimap;
+import std.collections.TrieMap;
+import std.collections.Multiset;
+import std.collections.TreeMultiSet;
+
+let asc = (a: any, b: any) => a < b;
+
+// --- Bimap ------------------------------------------------------------------
+
+let b = Bimap();
+b.put("one", 1).put("two", 2).put("three", 3);
+print("bimap", b.keys(), b.values(), b.get("two"), b.getKey(2), b.size());
+b.put("two", 22);
+print("bimap-rekey", b.entries(), b.getKey(2), b.getKey(22));
+b.forcePut("two", 1);
+print("bimap-force", b.entries(), b.getKey(1), b.getKey(22));
+print("bimap-has", b.hasKey("one"), b.hasKey("two"), b.hasValue(1), b.hasValue(2), b.containsEntry("two", 1));
+print("bimap-remove", b.removeValue(3), b.removeKey("one"), b.keys(), b.values());
+let inverse = b.inverse();
+print("bimap-inverse", inverse.keys(), inverse.values(), inverse.get(1));
+b.clear();
+print("bimap-clear", b.isEmpty(), b.keys());
+
+// --- TrieMap ----------------------------------------------------------------
+
+let t = TrieMap();
+t.put("car", 1).put("cart", 2).put("cat", 3).put("", 0);
+print("trie", t.keys(), t.values(), t.size());
+print("trie-get", t.get("car"), t.get("cart"), t.getOr("dog", 9), t.has("cat"), t.has("ca"));
+print("trie-prefix", t.keysWithPrefix("car"), t.valuesWithPrefix("car"), t.entriesWithPrefix("ca"), t.startsWith("ca"), t.startsWith("do"));
+print("trie-longest", t.longestPrefixOf("carton"), t.longestPrefixOf("dog"), t.longestPrefixOf(""));
+print("trie-remove", t.remove("cart"), t.remove("cart"), t.keys());
+let nilTrie = TrieMap();
+nilTrie.put("x", nil);
+print("trie-nil", nilTrie.has("x"), nilTrie.get("x"), nilTrie.getOr("x", 9), nilTrie.size());
+t.clear();
+print("trie-clear", t.isEmpty(), t.keys());
+
+// --- Multiset ---------------------------------------------------------------
+
+let m = Multiset();
+m.add("a").add("a").add("b");
+print("multiset", m.size(), m.uniqueSize(), m.count("a"), m.contains("b"), m.toArray(), m.unique());
+m.addN("c", 2).remove("a");
+print("multiset2", m.toArray(), m.count("a"), m.removeAll("b"), m.toArray());
+m.clear();
+print("multiset-clear", m.isEmpty(), m.uniqueSize());
+
+// --- TreeMultiSet -----------------------------------------------------------
+
+let ts = TreeMultiSet(asc);
+ts.add(3).add(1).add(3).addN(2, 2);
+print("treemultiset", ts.toArray(), ts.unique(), ts.count(3), ts.uniqueSize(), ts.size(), ts.first(), ts.last());
+print("treemultiset-remove", ts.remove(3), ts.count(3), ts.removeAll(2), ts.toArray());
+ts.clear();
+print("treemultiset-clear", ts.isEmpty(), ts.firstOr("none"));

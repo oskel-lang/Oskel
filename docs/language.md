@@ -4747,6 +4747,7 @@ import std.collections.Set;
 import std.collections.HashSet;
 import std.collections.LinkedHashSet;
 import std.collections.Bag;
+import std.collections.Multiset;
 import std.collections.PriorityQueue;
 import std.collections.LruCache;
 import std.collections.RingBuffer;
@@ -4761,9 +4762,12 @@ import std.collections.TreeMap;
 import std.collections.SkipListMap;
 import std.collections.SortedBag;
 import std.collections.TreeBag;
+import std.collections.TreeMultiSet;
 import std.collections.MultiMap;
 import std.collections.TreeMultiMap;
+import std.collections.Bimap;
 import std.collections.Trie;
+import std.collections.TrieMap;
 import std.collections.UnionFind;
 import std.collections.BitSet;
 import std.collections.Graph;
@@ -4805,6 +4809,7 @@ or WebAssembly program must not import the concurrent facade.
 | `HashSet()` | `Set` under the conventional name | the `Set` surface |
 | `LinkedHashSet()` | explicit insertion-ordered `Set` | the `Set` surface |
 | `Bag()` | multiset | `add`, `addN`, `count`, `contains`, `remove`, `removeAll`, `size`, `uniqueSize`, `isEmpty`, `clear`, `toArray`, `unique`, `toMap`, `each` |
+| `Multiset()` | conventional `Bag` spelling | the `Bag` surface |
 | `PriorityQueue(less)` | binary heap | `push`, `pushAll`, `pop`, `popOr`, `peek`, `peekOr`, `size`, `isEmpty`, `contains`, `clear`, `toArray`, `each` |
 | `LruCache(capacity)` | bounded LRU | `put`, `get`, `getOr`, `peek`, `has`, `remove`, `size`, `capacity`, `isEmpty`, `clear`, `keys`, `values`, `entries`, `leastRecent`, `mostRecent` |
 | `RingBuffer(capacity)` | fixed circular buffer | `write`, `read`, `readOr`, `peek`, `peekOr`, `size`, `capacity`, `isEmpty`, `isFull`, `contains`, `clear`, `toArray`, `each` |
@@ -4819,11 +4824,14 @@ or WebAssembly program must not import the concurrent facade.
 | `SkipListMap(less)` | skip-list-ordered map | the `SortedMap` surface plus `height`; search, insertion and removal are `O(log n)` on average |
 | `SortedBag(less)` | ordered multiset | `add`, `addN`, `count`, `contains`, `remove`, `removeAll`, `first`, `firstOr`, `last`, `lastOr`, `size`, `uniqueSize`, `isEmpty`, `clear`, `toArray`, `unique`, `toMap`, `each` |
 | `TreeBag(less)` | AVL-ordered multiset | the `SortedBag` surface |
+| `TreeMultiSet(less)` | conventional `TreeBag` spelling | the `SortedBag` surface |
 | `Graph()` | undirected weighted graph | `addVertex`, `addEdge`, `addWeightedEdge`, `hasVertex`, `hasEdge`, `weight`, `removeVertex`, `removeEdge`, `vertices`, `neighbors`, `degree`, `bfs`, `dfs`, `hasPath`, `components`, `shortestDistance`, `shortestPath`, `size`, `edgeCount`, `isEmpty`, `clear` |
 | `Digraph()` | directed weighted graph | the `Graph` surface plus `inNeighbors`, `inDegree` and `topologicalSort`; `components` is weak |
 | `MultiMap()` | key to many values | `put`/`add`, `get`, `getOr`, `containsKey`, `containsEntry`, `remove`, `removeValue`, `keys`, `values`, `entries`, `size`, `keyCount`, `isEmpty`, `clear`, `each` |
 | `TreeMultiMap(less)` | comparator-ordered key to many values | `put`/`add`, `get`, `getOr`, `containsKey`, `containsEntry`, `remove`, `removeValue`, `keys`, `values`, `entries` (`[key, values]`), `pairs` (`[key, value]`), `firstKey`, `lastKey`, `firstEntry`, `lastEntry`, `size`, `keyCount`, `isEmpty`, `height`, `clear`, `each`, plus the `NavigableMap` key/entry and range forms |
+| `Bimap()` | bijective map | `put`, `forcePut`, `get`, `getOr`, `getKey`, `getKeyOr`, `hasKey`/`containsKey`, `hasValue`/`containsValue`, `containsEntry`, `removeKey`/`remove`, `removeValue`, `keys`, `values`, `entries`, `inverse`, `size`, `isEmpty`, `clear`, `each` |
 | `Trie()` | string prefix tree | `insert`, `contains`, `startsWith`, `remove`, `words`/`keys`, `size`, `isEmpty`, `clear`, `each` |
+| `TrieMap()` | string-key prefix map | `put`, `get`, `getOr`, `has`, `remove`, `keys`, `values`, `entries`, `keysWithPrefix`, `valuesWithPrefix`, `entriesWithPrefix`, `startsWith`, `longestPrefixOf`, `size`, `isEmpty`, `clear`, `each` |
 | `UnionFind()` | disjoint sets | `add`, `find`, `union`, `connected`, `componentSize`, `componentCount`, `size`, `groups`, `clear` |
 | `BitSet()` | integer bit set | `add`, `addAll`, `remove`, `toggle`, `has`, `count`/`size`, `isEmpty`, `union`, `intersection`, `difference`, `isSubsetOf`, `equals`, `clear`, `toArray`, `each` |
 | `ConcurrentMap()` | mutex-protected map | `put`, `putIfAbsent`, `get`, `getOr`, `has`, `replace`, `remove`, `update`, `keys`, `values`, `entries`, `size`, `isEmpty`, `clear`, `each` |

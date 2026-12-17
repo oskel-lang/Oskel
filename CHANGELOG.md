@@ -10,6 +10,13 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.collections` gains `Bimap`, `TrieMap`, `Multiset` and
+  `TreeMultiSet`.** `Bimap` keeps a map bijective on both sides (`getKey`,
+  `forcePut`, `inverse`); `TrieMap` stores arbitrary values under string keys
+  and answers prefix queries (`keysWithPrefix`, `longestPrefixOf`);
+  `Multiset` and `TreeMultiSet` are the conventional spellings of `Bag` and
+  `TreeBag`. `tests/166_std_collection_extras.oskl` pins the VM, native and
+  WebAssembly output.
 - **`std.collections` gains `TreeMultiMap`.** `TreeMultiMap(less)` stores one
   value array per key in a `TreeMap`, so its distinct keys stay in comparator
   order while values under one key keep insertion order. It implements
