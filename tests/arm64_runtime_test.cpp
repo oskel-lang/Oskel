@@ -83,11 +83,12 @@ static Bytecode compileSource(const std::string& source) {
   return compiler.compile(program);
 }
 
-// True when `seq` appears in `text` in order, each word within `window`
-// instructions of the previous one. The lowering has no label table in the
+// The index of the first word of the first place `seq` appears in `text` in
+// order, each word within `window` instructions of the previous one, or
+// `text.size() / 4` when it does not. The lowering has no label table in the
 // image, so a body is pinned by the instructions it is known to contain.
-static bool hasWindowSequence(const std::vector<std::uint8_t>& text,
-                              const std::vector<std::uint32_t>& seq, std::size_t window) {
+static std::size_t findWindowSequence(const std::vector<std::uint8_t>& text,
+                                      const std::vector<std::uint32_t>& seq, std::size_t window) {
   const std::size_t count = text.size() / 4;
   for (std::size_t start = 0; start < count; ++start) {
     if (read32(text, start * 4) != seq.front()) continue;
@@ -107,9 +108,14 @@ static bool hasWindowSequence(const std::vector<std::uint8_t>& text,
         at = found;
       }
     }
-    if (ok) return true;
+    if (ok) return start;
   }
-  return false;
+  return count;
+}
+
+static bool hasWindowSequence(const std::vector<std::uint8_t>& text,
+                              const std::vector<std::uint32_t>& seq, std::size_t window) {
+  return findWindowSequence(text, seq, window) != text.size() / 4;
 }
 
 // The arm64 register file grows upward, so a call's window has `args[i]` at
@@ -120,14 +126,17 @@ static bool hasWindowSequence(const std::vector<std::uint8_t>& text,
 static void testRangeWindow() {
   const Bytecode range = compileSource("print(type(1..3));\nprint(type(range(1, 4)));\n");
   const std::vector<std::uint8_t> text = arm64::lowerArm64Program(range).text;
-  check(hasWindowSequence(text,
-                          {
-                              0xF9400A69u,  // ldr x9, [x19, #16]  args[1] tag
-                              0xF9400E69u,  // ldr x9, [x19, #24]  args[1] payload
-                              0xF9401669u,  // ldr x9, [x19, #40]  args[2] payload
-                          },
-                          32),
-        "$range reads its window upward (args[1] at +16, args[2] at +32)");
+  const std::size_t count = text.size() / 4;
+  // `args[2]` is the inclusive flag: its tag at +32 and its payload at +40.
+  const std::size_t reads =
+      findWindowSequence(text,
+                         {
+                             0xF9400A69u,  // ldr x9, [x19, #16] args[1] tag
+                             0xF9400E69u,  // ldr x9, [x19, #24] args[1] payload
+                             0xF9401669u,  // ldr x9, [x19, #40] args[2] payload
+                         },
+                         32);
+  check(reads != count, "$range reads its window upward (args[1] at +16, args[2] at +40)");
   check(hasWindowSequence(text,
                           {
                               0xF9000009u,  // str x9, [x0, #0]   start
@@ -136,6 +145,19 @@ static void testRangeWindow() {
                           },
                           16),
         "range stores start/end/inclusive at 0/8/16");
+  if (reads == count) return;
+
+  // A body that loads +32 is reading the flag's tag where it wants the value.
+  // The +40 read above still satisfies the positive checks, so the layout is
+  // only fully pinned with this half.
+  std::size_t stray = count;
+  for (std::size_t i = reads; i < count && i <= reads + 40; ++i) {
+    if (read32(text, i * 4) == 0xF9401269u) {  // ldr x9, [x19, #32]
+      stray = i;
+      break;
+    }
+  }
+  check(stray == count, "$range never reads the inclusive flag's tag (+32) as its value");
 }
 
 struct Section {
