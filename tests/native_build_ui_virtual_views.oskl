@@ -58,6 +58,70 @@ for command in tableBottom {
 }
 assert(foundLastRow);
 
+// A virtual table sorts without materializing its rows and reports an edit
+// with the source row index, so the owner can update the backing store.
+var virtualEditRow = -1;
+var virtualEditColumn = -1;
+var virtualEditValue = "";
+var virtualData = [];
+for index in range(0, 20) {
+  virtualData[len(virtualData)] = ["R" + str(index).padStart(3, "0"),
+  str(index)];
+}
+fn onVirtualEdit(row: int, column: int, value: string): void {
+  virtualEditRow = row;
+  virtualEditColumn = column;
+  virtualEditValue = value;
+  virtualData[row][column] = value;
+}
+fn virtualRow(index: int): array {
+  return virtualData[index];
+}
+let virtualTable = ui.Table(["Name", "Value"], [])
+.withRowBuilder(20, virtualRow).withRowHeight(20)
+.withSortable(nil).withEditable(onVirtualEdit);
+let virtualScroll = ui.Scroll(100, virtualTable);
+let virtualRoot = ui.Window("Virtual sort", 240, 100, virtualScroll);
+ui.layout(virtualRoot, 240, 100);
+assertEq(virtualTable._rowData(0)[0], "R000");
+assert(virtualTable.sortBy(0, false));
+ui.layout(virtualRoot, 240, 100);
+assertEq(virtualTable._rowData(0)[0], "R019");
+assertEq(virtualTable._rowData(19)[0], "R000");
+assert(findText(ui.commands(virtualRoot), "R019") != nil);
+assert(virtualTable.select(0));
+assert(virtualTable.beginEdit());
+assertEq(virtualTable.editValue, "R019");
+assert(virtualTable.insertEdit("X"));
+assert(virtualTable.commitEdit());
+assertEq(virtualEditRow, 19);
+assertEq(virtualEditColumn, 0);
+assertEq(virtualEditValue, "R019X");
+assertEq(virtualTable._rowData(0)[0], "R019X");
+assert(ui.pointerDown(virtualRoot, 20, virtualTable.visibleY + 10));
+_ = ui.pointerUp(virtualRoot, 20, virtualTable.visibleY + 10);
+assertEq(virtualTable.sortAscending, true);
+assertEq(virtualTable._rowData(0)[0], "R000");
+
+// Equal keys keep their source order, and a new builder resets the order.
+fn duplicateRow(index: int): array {
+  return [index % 2 == 0 ? "A" : "B", str(index)];
+}
+let stableTable = ui.Table(["Key", "Index"], [])
+.withRowBuilder(5, duplicateRow).withRowHeight(20);
+let stableRoot = ui.Window("Virtual stable", 200, 100,
+ui.Scroll(100, stableTable));
+ui.layout(stableRoot, 200, 100);
+assert(stableTable.sortBy(0, true));
+assertEq(stableTable._rowData(0)[1], "0");
+assertEq(stableTable._rowData(1)[1], "2");
+assertEq(stableTable._rowData(2)[1], "4");
+assertEq(stableTable._rowData(3)[1], "1");
+assertEq(stableTable._rowData(4)[1], "3");
+_ = virtualTable.withRowBuilder(20, virtualRow);
+assertEq(virtualTable.sortColumn, -1);
+assertEq(virtualTable._rowData(0)[0], "R000");
+
 // A sticky header stays at the top of the Scroll viewport while the rows move
 // under it; a sort click and a divider drag still reach the pinned header.
 let stickyRows = [];

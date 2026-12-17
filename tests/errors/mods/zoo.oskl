@@ -1,0 +1,10 @@
+// Fixture for the unqualified-parent error tests: a lowercase module, so an
+// import binds the class as `zoo.Animal` and not as `Animal`.
+
+class Animal {
+  fn speak(): string { return "..."; }
+}
+
+interface Speaker {
+  fn speak(): string;
+}

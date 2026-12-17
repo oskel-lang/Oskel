@@ -83,6 +83,61 @@ static Bytecode compileSource(const std::string& source) {
   return compiler.compile(program);
 }
 
+// True when `seq` appears in `text` in order, each word within `window`
+// instructions of the previous one. The lowering has no label table in the
+// image, so a body is pinned by the instructions it is known to contain.
+static bool hasWindowSequence(const std::vector<std::uint8_t>& text,
+                              const std::vector<std::uint32_t>& seq, std::size_t window) {
+  const std::size_t count = text.size() / 4;
+  for (std::size_t start = 0; start < count; ++start) {
+    if (read32(text, start * 4) != seq.front()) continue;
+    std::size_t at = start;
+    bool ok = true;
+    for (std::size_t k = 1; k < seq.size() && ok; ++k) {
+      std::size_t found = count;
+      for (std::size_t i = at + 1; i < count && i <= at + window; ++i) {
+        if (read32(text, i * 4) == seq[k]) {
+          found = i;
+          break;
+        }
+      }
+      if (found == count) {
+        ok = false;
+      } else {
+        at = found;
+      }
+    }
+    if (ok) return true;
+  }
+  return false;
+}
+
+// The arm64 register file grows upward, so a call's window has `args[i]` at
+// `+16*i` -- the opposite of the x86-64 stack window. Both range constructors
+// read past `args[0]`, and a downward read would still answer `type()` while
+// every use of the bounds read a neighbouring slot, so pin the loads and the
+// header stores on every host rather than only where the image runs.
+static void testRangeWindow() {
+  const Bytecode range = compileSource("print(type(1..3));\nprint(type(range(1, 4)));\n");
+  const std::vector<std::uint8_t> text = arm64::lowerArm64Program(range).text;
+  check(hasWindowSequence(text,
+                          {
+                              0xF9400A69u,  // ldr x9, [x19, #16]  args[1] tag
+                              0xF9400E69u,  // ldr x9, [x19, #24]  args[1] payload
+                              0xF9401669u,  // ldr x9, [x19, #40]  args[2] payload
+                          },
+                          32),
+        "$range reads its window upward (args[1] at +16, args[2] at +32)");
+  check(hasWindowSequence(text,
+                          {
+                              0xF9000009u,  // str x9, [x0, #0]   start
+                              0xF9000409u,  // str x9, [x0, #8]   end
+                              0xF9000809u,  // str x9, [x0, #16]  inclusive
+                          },
+                          16),
+        "range stores start/end/inclusive at 0/8/16");
+}
+
 struct Section {
   bool found = false;
   std::uint64_t addr = 0;
@@ -283,6 +338,86 @@ static void runImageFailure(const std::vector<std::uint8_t>& image, int expected
   check(ok, what);
 }
 
+#endif
+
+static std::vector<std::uint8_t> linkProgram(const arm64::Arm64Image& lowered) {
+  const std::vector<std::uint8_t> object =
+      buildRelocatableObject(Target::macArm64(), lowered.text, {}, lowered.externals,
+                             lowered.exports, {}, {}, lowered.functions);
+  LinkOptions options;
+  options.target = Target::macArm64();
+  std::vector<LinkInput> inputs = {{"object", object}};
+  return linkMachOExecutable(inputs, options);
+}
+
+// The `extern "C"` fixture: an int, a string argument, a `cstring` return and a
+// double, all against libSystem symbols every macOS runner exports.
+static const char* const kExternSource =
+    "extern \"C\" {\n"
+    "  fn abs(x: int): int;\n"
+    "  fn strlen(s: cstring): int;\n"
+    "  fn getenv(name: cstring): cstring;\n"
+    "  fn sqrt(x: double): double;\n"
+    "}\n"
+    "print(abs(-7), abs(7));\n"
+    "print(strlen(\"hello\"), strlen(\"\"));\n"
+    "print(type(getenv(\"PATH\")));\n"
+    "print(getenv(\"OSKEL_NO_SUCH_VARIABLE\") == nil);\n"
+    "print(sqrt(2.0) > 1.41);\n";
+
+// The container fixture: the shapes `print`/`str` bracket, including the
+// escapes and the ellipsis a cycle-less nest reaches at depth 8.
+[[maybe_unused]] static const char* const kContainerSource =
+    "print([1, \"a\", nil, true, 1.5]);\n"
+    "print({\"a\": [1, 2], \"b\": nil});\n"
+    "print([]);\n"
+    "print({});\n"
+    "print(str([1, 2]));\n"
+    "print([\"q\\\"uote\", \"tab\\there\"]);\n"
+    "print([[[[[[[[[[1]]]]]]]]]]);\n"
+    "print(\"a,b,,c\".split(\",\"));\n";
+
+// The failure fixtures: each program raises on its first statement, so the
+// expected text is the one `oskel_fail` writes.
+[[maybe_unused]] static const char* const kPanicSource = "panic(\"boom\");\n";
+[[maybe_unused]] static const char* const kPanicErrorSource = "panic(error(\"deep\", 7));\n";
+[[maybe_unused]] static const char* const kAssertSource = "assert(false, \"nope\");\n";
+[[maybe_unused]] static const char* const kNonNullSource = "let x = nil;\nprint(x!!);\n";
+
+// The map-key fixture: the literal/index form renders a non-string key and
+// escapes a string that begins with the tag byte.
+[[maybe_unused]] static const char* const kMapKeySource =
+    "let m = {};\n"
+    "m[1] = \"one\";\n"
+    "m[true] = \"yes\";\n"
+    "m[1.5] = \"half\";\n"
+    "m[2.0] = \"two\";\n"
+    "m[nil] = \"none\";\n"
+    "m[[1, 2]] = \"pair\";\n"
+    "print(m);\n"
+    "print(m[1], m[true], m[1.5], m[2.0], m[nil], m[[1, 2]]);\n"
+    "print(m[\"1\"], m[2], len(m));\n"
+    "let tagged = chr(1) + \"i1\";\n"
+    "let escaped = {};\n"
+    "escaped[tagged] = 7;\n"
+    "print(escaped[tagged], len(escaped));\n"
+    "for k in m { print(k); }\n";
+
+// The range fixture: construction, rendering, `len`/`length`, the structural
+// equality and iteration in both directions.
+[[maybe_unused]] static const char* const kRangeSource =
+    "print(1..3, 1..=3, 5..1);\n"
+    "print(len(1..=3), len(1..3), (1..=3).length);\n"
+    "print(range(3), range(2, 5));\n"
+    "print(1..3 == 1..3, 1..3 == 1..=3, str(2..=4), type(1..2));\n"
+    "var total = 0;\n"
+    "for i in 0..5 { total = total + i; }\n"
+    "print(total);\n"
+    "for i in 0..=3 { print(i); }\n"
+    "for i in 5..0 { print(i); }\n"
+    "for i in 3..=0 { print(i); }\n";
+
+#if defined(__APPLE__) && defined(__aarch64__)
 static void testExecution() {
   const arm64::RuntimePrelude prelude = arm64::emitRuntimePrelude("hello\n");
   const std::vector<std::uint8_t> object = buildRelocatableObject(
@@ -313,45 +448,49 @@ static void testExecution() {
            "[[[[[[[[[...]]]]]]]]]\n"
            "[\"a\", \"b\", \"\", \"c\"]\n",
            "the container image matches the VM");
+
+  // A range: construction (`..`, `..=`, `range`), the rendering, `len`/`length`,
+  // the structural equality and iteration in both directions, inclusive or not,
+  // all as the VM answers them.
+  const arm64::Arm64Image rangeImage = arm64::lowerArm64Program(compileSource(kRangeSource));
+  runImage(linkProgram(rangeImage),
+           "1..3 1..=3 5..1\n"
+           "3 2 3\n"
+           "0..3 2..5\n"
+           "true false 2..=4 range\n"
+           "10\n"
+           "0\n1\n2\n3\n"
+           "5\n4\n3\n2\n1\n"
+           "3\n2\n1\n0\n",
+           "the range image matches the VM");
+
+  // A map's literal/index key: a non-string key is rendered through `str`, so
+  // `{1: ...}` and `{"1": ...}` name one entry, and a string that begins with
+  // the tag byte is escaped so a literal can never be read as a tagged key.
+  const arm64::Arm64Image mapKeyImage = arm64::lowerArm64Program(compileSource(kMapKeySource));
+  runImage(linkProgram(mapKeyImage),
+           "{\"1\": \"one\", \"true\": \"yes\", \"1.5\": \"half\", \"2\": \"two\", "
+           "\"nil\": \"none\", \"[1, 2]\": \"pair\"}\n"
+           "one yes half two none pair\n"
+           "one two 6\n"
+           "7 1\n"
+           "1\ntrue\n1.5\n2\nnil\n[1, 2]\n",
+           "the map-key image matches the VM");
+
+  // The failure paths: `panic` renders its argument (a string's bytes, an
+  // error value's message), `assert` names its own message, and `!!` reports
+  // the VM's sentence -- each through `oskel_fail` with exit 70.
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kPanicSource))), 70, "boom",
+                  "panic reports its argument");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kPanicErrorSource))), 70,
+                  "deep", "panic reports an error value's message");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kAssertSource))), 70, "nope",
+                  "assert reports its message");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kNonNullSource))), 70,
+                  "unexpected nil (non-null assertion '!!' failed)",
+                  "the non-null assertion reports the VM's sentence");
 }
 #endif
-
-static std::vector<std::uint8_t> linkProgram(const arm64::Arm64Image& lowered) {
-  const std::vector<std::uint8_t> object =
-      buildRelocatableObject(Target::macArm64(), lowered.text, {}, lowered.externals,
-                             lowered.exports, {}, {}, lowered.functions);
-  LinkOptions options;
-  options.target = Target::macArm64();
-  std::vector<LinkInput> inputs = {{"object", object}};
-  return linkMachOExecutable(inputs, options);
-}
-
-// The `extern "C"` fixture: an int, a string argument, a `cstring` return and a
-// double, all against libSystem symbols every macOS runner exports.
-static const char* const kExternSource =
-    "extern \"C\" {\n"
-    "  fn abs(x: int): int;\n"
-    "  fn strlen(s: cstring): int;\n"
-    "  fn getenv(name: cstring): cstring;\n"
-    "  fn sqrt(x: double): double;\n"
-    "}\n"
-    "print(abs(-7), abs(7));\n"
-    "print(strlen(\"hello\"), strlen(\"\"));\n"
-    "print(type(getenv(\"PATH\")));\n"
-    "print(getenv(\"OSKEL_NO_SUCH_VARIABLE\") == nil);\n"
-    "print(sqrt(2.0) > 1.41);\n";
-
-// The container fixture: the shapes `print`/`str` bracket, including the
-// escapes and the ellipsis a cycle-less nest reaches at depth 8.
-static const char* const kContainerSource =
-    "print([1, \"a\", nil, true, 1.5]);\n"
-    "print({\"a\": [1, 2], \"b\": nil});\n"
-    "print([]);\n"
-    "print({});\n"
-    "print(str([1, 2]));\n"
-    "print([\"q\\\"uote\", \"tab\\there\"]);\n"
-    "print([[[[[[[[[[1]]]]]]]]]]);\n"
-    "print(\"a,b,,c\".split(\",\"));\n";
 
 static std::string cStringAt(const std::vector<std::uint8_t>& b, std::size_t off) {
   std::string s;
@@ -777,6 +916,44 @@ static void testProgram() {
       "print(str(f));\n");
   const arm64::Arm64Image toStringImage = arm64::lowerArm64Program(toString);
   const std::vector<std::uint8_t> toStringExecutable = linkProgram(toStringImage);
+  // `int`/`float` follow the VM's own parse: the base comes from the literal
+  // prefix (`0x`/`0b`/`0o`, never `strtoll`'s octal guess for "010"), the text
+  // is trimmed, and a non-finite text is kept only when it is spelled out.
+  const Bytecode conversions = compileSource(
+      "print(bool(0));\n"
+      "print(bool(nil));\n"
+      "print(bool(false));\n"
+      "print(bool(\"\"));\n"
+      "print(isError(1));\n"
+      "print(int(2.9));\n"
+      "print(int(-2.9));\n"
+      "print(int(true));\n"
+      "print(int(\"42\"));\n"
+      "print(int(\"  -7 \"));\n"
+      "print(int(\"0x1f\"));\n"
+      "print(int(\"0b101\"));\n"
+      "print(int(\"0o17\"));\n"
+      "print(int(\"010\"));\n"
+      "print(int(\"+9\"));\n"
+      "print(int(1.5f));\n"
+      "print(int(\"9223372036854775807\"));\n"
+      "print(float(2) == 2.0);\n"
+      "print(float(true) == 1.0);\n"
+      "print(float(\"1.5\") == 1.5);\n"
+      "print(float(\"INFINITY\") > 1e308);\n"
+      "print(float(\"NaN\") != float(\"NaN\"));\n"
+      "print(float(2.5f) == 2.5);\n");
+  const arm64::Arm64Image conversionsImage = arm64::lowerArm64Program(conversions);
+  const std::vector<std::uint8_t> conversionsExecutable = linkProgram(conversionsImage);
+  check(read32(conversionsExecutable, 12) == 2u, "the conversions image is MH_EXECUTE");
+  const Bytecode conversionTypeError = compileSource("print(int(nil));\n");
+  const arm64::Arm64Image conversionTypeErrorImage = arm64::lowerArm64Program(conversionTypeError);
+  const std::vector<std::uint8_t> conversionTypeErrorExecutable =
+      linkProgram(conversionTypeErrorImage);
+  const Bytecode conversionTextError = compileSource("print(float(\"1e300\"));\n");
+  const arm64::Arm64Image conversionTextErrorImage = arm64::lowerArm64Program(conversionTextError);
+  const std::vector<std::uint8_t> conversionTextErrorExecutable =
+      linkProgram(conversionTextErrorImage);
   check(read32(toStringExecutable, 12) == 2u, "the str image is MH_EXECUTE");
   const Bytecode slices = compileSource(
       "let a = [10, 20, 30, 40, 50];\n"
@@ -948,6 +1125,115 @@ static void testProgram() {
   const std::vector<std::uint8_t> ordSingleExecutable = failureImage("ord(\"ab\");\n");
   check(read32(ordSingleExecutable, 12) == 2u, "the ord single-character image is MH_EXECUTE");
 
+  // `std.math` (PHASE 10.3f.4): the ten numeric builtins, `double()` in each
+  // form it accepts and the Oskel layer over them. The fixture declares the
+  // bindings itself, because this harness compiles without a module resolver;
+  // the names are the ones `std/math.oskl` declares, so the seeded bodies are
+  // the ones the module reaches.
+  const Bytecode math = compileSource(
+      "native fn sqrt(x: double): double;\n"
+      "native fn floor(x: double): double;\n"
+      "native fn ceil(x: double): double;\n"
+      "native fn round(x: double): double;\n"
+      "native fn pow(base: double, exponent: double): double;\n"
+      "native fn log(x: double): double;\n"
+      "native fn exp(x: double): double;\n"
+      "native fn sin(x: double): double;\n"
+      "native fn cos(x: double): double;\n"
+      "native fn tan(x: double): double;\n"
+      "fn abs(x: any): any { return x < 0 ? -x : x; }\n"
+      "fn clamp(x: any, lo: any, hi: any): any {\n"
+      "  if (x < lo) { return lo; }\n"
+      "  if (x > hi) { return hi; }\n"
+      "  return x;\n"
+      "}\n"
+      "fn sign(x: any): int {\n"
+      "  if (x > 0) { return 1; }\n"
+      "  if (x < 0) { return -1; }\n"
+      "  return 0;\n"
+      "}\n"
+      "let INFINITY: double = double(\"inf\");\n"
+      "let NAN: double = double(\"nan\");\n"
+      "print(sqrt(2.0));\n"
+      "print(sqrt(0.0));\n"
+      "print(sqrt(1.0));\n"
+      "print(floor(2.7));\n"
+      "print(floor(-2.7));\n"
+      "print(ceil(2.1));\n"
+      "print(ceil(-2.1));\n"
+      "print(round(2.5));\n"
+      "print(round(-2.5));\n"
+      "print(round(2.4));\n"
+      "print(floor(3));\n"
+      "print(ceil(-3));\n"
+      "print(round(7));\n"
+      "print(pow(2.0, 10.0));\n"
+      "print(pow(2.0, 0.5));\n"
+      "print(log(1.0));\n"
+      "print(exp(0.0));\n"
+      "print(sin(0.0));\n"
+      "print(cos(0.0));\n"
+      "print(tan(0.0));\n"
+      "print(double(\"2.5\"));\n"
+      "print(double(\"  -1.25  \"));\n"
+      "print(double(\"42\"));\n"
+      "print(double(\"inf\"));\n"
+      "print(double(\"INFINITY\"));\n"
+      "print(double(\"-nan\") != double(\"-nan\"));\n"
+      "print(double(7));\n"
+      "print(double(true));\n"
+      "print(double(false));\n"
+      "print(double(2.5));\n"
+      "print(INFINITY > 1.0);\n"
+      "print(NAN != NAN);\n"
+      "print(abs(-3.5));\n"
+      "print(abs(-4));\n"
+      "print(clamp(5, 1, 3));\n"
+      "print(clamp(-1, 1, 3));\n"
+      "print(sign(-2));\n"
+      "print(sign(0));\n");
+  const arm64::Arm64Image mathImage = arm64::lowerArm64Program(math);
+  const std::vector<std::uint8_t> mathExecutable = linkProgram(mathImage);
+  check(read32(mathExecutable, 12) == 2u, "the math image is MH_EXECUTE");
+  bool mathHosts = false;
+  bool mathPow = false;
+  for (const ExternalRef& ref : mathImage.externals) {
+    if (ref.symbol == "pow") mathPow = true;
+    if (ref.symbol == "log" || ref.symbol == "exp" || ref.symbol == "sin" || ref.symbol == "cos" ||
+        ref.symbol == "tan")
+      mathHosts = true;
+  }
+  check(mathHosts && mathPow, "the math image imports pow and the five libSystem primitives");
+
+  // The failures quote the VM's wording: the range checks, the three conversion
+  // messages and the arity guard.
+  const std::vector<std::uint8_t> mathSqrtNegative = failureImage("sqrt(-1.0);\n");
+  check(read32(mathSqrtNegative, 12) == 2u, "the sqrt range image is MH_EXECUTE");
+  const std::vector<std::uint8_t> mathLogZero = failureImage("log(0.0);\n");
+  check(read32(mathLogZero, 12) == 2u, "the log range image is MH_EXECUTE");
+  const std::vector<std::uint8_t> mathArity = failureImage("sqrt();\n");
+  check(read32(mathArity, 12) == 2u, "the math arity image is MH_EXECUTE");
+  const std::vector<std::uint8_t> mathPowArity = failureImage("pow(1.0);\n");
+  check(read32(mathPowArity, 12) == 2u, "the pow arity image is MH_EXECUTE");
+  const std::vector<std::uint8_t> mathType = failureImage("sqrt(\"x\");\n");
+  check(read32(mathType, 12) == 2u, "the math type image is MH_EXECUTE");
+  const std::vector<std::uint8_t> mathDoubleType = failureImage("double([1]);\n");
+  check(read32(mathDoubleType, 12) == 2u, "the double type image is MH_EXECUTE");
+  const std::vector<std::uint8_t> mathDoubleEmpty = failureImage("double(\"  \");\n");
+  check(read32(mathDoubleEmpty, 12) == 2u, "the double empty image is MH_EXECUTE");
+  const std::vector<std::uint8_t> mathDoubleText = failureImage("double(\"2.5x\");\n");
+  check(read32(mathDoubleText, 12) == 2u, "the double text image is MH_EXECUTE");
+  const std::vector<std::uint8_t> mathDoubleOverflow = failureImage("double(\"1e999\");\n");
+  check(read32(mathDoubleOverflow, 12) == 2u, "the double overflow image is MH_EXECUTE");
+  const std::vector<std::uint8_t> mathDoubleArity = failureImage("double(1, 2);\n");
+  check(read32(mathDoubleArity, 12) == 2u, "the double arity image is MH_EXECUTE");
+  const std::vector<std::uint8_t> mathPanic = failureImage("panic(\"boom\");\n");
+  check(read32(mathPanic, 12) == 2u, "the panic image is MH_EXECUTE");
+  const std::vector<std::uint8_t> mathPanicEmpty = failureImage("panic();\n");
+  check(read32(mathPanicEmpty, 12) == 2u, "the bare panic image is MH_EXECUTE");
+  const std::vector<std::uint8_t> mathPanicArity = failureImage("panic(1, 2);\n");
+  check(read32(mathPanicArity, 12) == 2u, "the panic arity image is MH_EXECUTE");
+
 #if defined(__APPLE__) && defined(__aarch64__)
   runImage(helloExecutable, "hello from arm64\n", "the hello program prints its string");
   runImage(arithmeticExecutable, "7\n", "the arithmetic program prints 7");
@@ -982,6 +1268,15 @@ static void testProgram() {
            "string concat, length, indexing, iteration and comparison match the VM");
   runImage(toStringExecutable, "42\n-7\n1.5\n2\n0.1\ntrue\nnil\nhi\nx3\nn=3\n<fn f>\n",
            "str() over int, float, bool, nil, string, function and interpolation match the VM");
+  runImage(conversionsExecutable,
+           "true\nfalse\nfalse\ntrue\nfalse\n2\n-2\n1\n42\n-7\n31\n5\n15\n10\n9\n1\n"
+           "9223372036854775807\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n",
+           "int/float/bool/isError match the VM, prefixes and trimming included");
+  runImageFailure(conversionTypeErrorExecutable, 70, "cannot convert 'nil' to int",
+                  "a conversion reports the VM's own type message");
+  runImageFailure(conversionTextErrorExecutable, 70,
+                  "cannot convert '1e300' to float (out of range)",
+                  "a finite text that narrows to an infinity is out of range");
   runImage(stringCasesExecutable,
            "HELLO, WORLD\n"
            "hello, world\n"
@@ -1078,6 +1373,35 @@ static void testProgram() {
                   "a wrong chr argument quotes the method and the type");
   runImageFailure(ordSingleExecutable, 70, "ord() expects a single-character string",
                   "ord() rejects a multi-character string");
+  runImage(mathExecutable,
+           "1.4142135623730951\n0\n1\n2\n-3\n3\n-2\n3\n-3\n2\n3\n-3\n7\n1024\n1."
+           "4142135623730951\n0\n1\n0\n1\n0\n2.5\n-1.25\n42\ninf\ninf\ntrue\n7\n1\n0\n2."
+           "5\ntrue\ntrue\n3.5\n4\n3\n1\n-1\n0\n",
+           "the math program matches the VM on the ten builtins and double()");
+  runImageFailure(mathSqrtNegative, 70, "sqrt() of a negative number",
+                  "sqrt rejects a negative argument");
+  runImageFailure(mathLogZero, 70, "log() of a non-positive number",
+                  "log rejects a non-positive argument");
+  runImageFailure(mathArity, 70, "sqrt() expects 1 argument, got 0",
+                  "a math builtin reports its own arity");
+  runImageFailure(mathPowArity, 70, "pow() expects 2 arguments, got 1",
+                  "pow reports its own arity");
+  runImageFailure(mathType, 70, "sqrt() expects a number argument, got 'string'",
+                  "a math builtin quotes the argument type");
+  runImageFailure(mathDoubleType, 70, "cannot convert 'array' to double",
+                  "double() quotes the type it cannot convert");
+  runImageFailure(mathDoubleEmpty, 70, "cannot convert an empty string to double",
+                  "double() rejects an empty string");
+  runImageFailure(mathDoubleText, 70, "cannot convert '2.5x' to double",
+                  "double() rejects trailing text");
+  runImageFailure(mathDoubleOverflow, 70, "cannot convert '1e999' to double (use inf, -inf or nan)",
+                  "double() rejects an overflow that is not spelled inf");
+  runImageFailure(mathDoubleArity, 70, "double() expects 1 argument, got 2",
+                  "double() reports its own arity");
+  runImageFailure(mathPanic, 70, "boom", "panic reports the value's text");
+  runImageFailure(mathPanicEmpty, 70, "panic", "a bare panic reports the word");
+  runImageFailure(mathPanicArity, 70, "panic() expects between 0 and 1 arguments, got 2",
+                  "panic reports its own arity");
   runImage(slicesExecutable,
            "2\n20\n30\n5\n50\n10\n3\n10\n30\n50\n2\n40\n50\nel\nhe\nllo\nlo\nolleh\nhlo\n",
            "array and string slicing matches the VM");
@@ -1142,6 +1466,8 @@ static void testProgram() {
       "print(type([1]));\n"
       "print(type({\"a\": 1}));\n"
       "print(type(1..3));\n"
+      "print(type(range(3)));\n"
+      "print(type(range(1, 4)));\n"
       "print(type(fn () => 1));\n"
       "print(type(P()));\n"
       "print(len(\"h\xC3\xA9llo\"));\n"
@@ -1159,7 +1485,7 @@ static void testProgram() {
   const std::vector<std::uint8_t> coreExecutable = linkProgram(coreImage);
   check(read32(coreExecutable, 12) == 2u, "the builtin image is MH_EXECUTE");
   runImage(coreExecutable,
-           "int\ndouble\nfloat\nbool\nnil\nstring\narray\nmap\nrange\nfunction\nP\n"
+           "int\ndouble\nfloat\nbool\nnil\nstring\narray\nmap\nrange\nrange\nrange\nfunction\nP\n"
            "5\n3\n2\n65\n233\n8364\n128512\nA\n\xC3\xA9\n\xE2\x82\xAC\n"
            "\xF0\x9F\x98\x80\n",
            "type/len/ord/chr match the VM");
@@ -1191,6 +1517,90 @@ static void testProgram() {
   const arm64::Arm64Image chrSurrogateImage = arm64::lowerArm64Program(chrSurrogate);
   runImageFailure(linkProgram(chrSurrogateImage), 70, "chr() code point is a surrogate",
                   "chr() rejects a surrogate");
+  // The two range constructors: the public `range` names a bad bound and its
+  // arity, and the hidden `$range` behind a literal rejects a non-integer bound
+  // with the VM's own sentence.
+  const Bytecode rangeEndType = compileSource("print(range(1, \"x\"));\n");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(rangeEndType)), 70,
+                  "range() expects an integer end, got 'string'",
+                  "range() quotes the end bound's type");
+  const Bytecode rangeStartType = compileSource("print(range(\"x\", 1));\n");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(rangeStartType)), 70,
+                  "range() expects an integer start, got 'string'",
+                  "range() quotes the start bound's type");
+  const Bytecode rangeOneEndType = compileSource("print(range(1.5));\n");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(rangeOneEndType)), 70,
+                  "range() expects an integer end, got 'double'",
+                  "range(end) quotes the end bound's type");
+  const Bytecode rangeArity = compileSource("print(range());\n");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(rangeArity)), 70,
+                  "range() expects between 1 and 2 arguments, got 0", "range() reports its arity");
+  const Bytecode rangeMany = compileSource("print(range(1, 2, 3));\n");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(rangeMany)), 70,
+                  "range() expects between 1 and 2 arguments, got 3",
+                  "range() rejects too many bounds");
+  const Bytecode dollarRangeBounds = compileSource("print(type(1..\"x\"));\n");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(dollarRangeBounds)), 70,
+                  "range bounds must be integers", "$range rejects a non-integer bound");
+
+  // The value builtins: `bool`, `isError`/`$isError`, `$nonNull`, the range
+  // literal and `range()`, `len` over a range, `error`, `assert` and a `for-in`
+  // over a range in both directions and both bounds forms. The expected text is
+  // the VM's output for the same source.
+  const Bytecode values = compileSource(
+      "print(bool(0), bool(nil), bool(false), bool(\"\"));\n"
+      "let r = 0..3;\n"
+      "print(len(r), type(r));\n"
+      "var s = 0;\n"
+      "for i in 0..3 { s = s + i; }\n"
+      "print(s);\n"
+      "var d = 0;\n"
+      "for i in 3..0 { d = d + i; }\n"
+      "print(d);\n"
+      "var inc = 0;\n"
+      "for i in 0..=3 { inc = inc + i; }\n"
+      "print(inc);\n"
+      "let e = error(\"boom\", 7);\n"
+      "print(isError(e), isError(\"boom\"));\n"
+      "print(len(range(0, 5)), len(range(5, 0)), len(0..=5));\n"
+      "assert(true);\n"
+      "assert(len(0..=9) == 10, \"len\");\n"
+      "print(\"done\");\n");
+  const arm64::Arm64Image valuesImage = arm64::lowerArm64Program(values);
+  const std::vector<std::uint8_t> valuesExecutable = linkProgram(valuesImage);
+  check(read32(valuesExecutable, 12) == 2u, "the value-builtin image is MH_EXECUTE");
+  runImage(valuesExecutable, "true false false true\n3 range\n3\n6\n6\ntrue false\n5 5 6\ndone\n",
+           "bool/range/len/error/isError/assert match the VM");
+  const Bytecode nonNull = compileSource("let x: int? = nil;\nprint(x!!);\n");
+  const arm64::Arm64Image nonNullImage = arm64::lowerArm64Program(nonNull);
+  runImageFailure(linkProgram(nonNullImage), 70, "unexpected nil (non-null assertion '!!' failed)",
+                  "a `!!` on nil raises the hosted sentence");
+  const Bytecode assertFailed = compileSource("assert(false);\n");
+  const arm64::Arm64Image assertFailedImage = arm64::lowerArm64Program(assertFailed);
+  runImageFailure(linkProgram(assertFailedImage), 70, "assertion failed",
+                  "assert() raises the hosted sentence");
+  const Bytecode assertMessage = compileSource("assert(false, 42);\n");
+  const arm64::Arm64Image assertMessageImage = arm64::lowerArm64Program(assertMessage);
+  runImageFailure(linkProgram(assertMessageImage), 70, "42",
+                  "assert() renders a non-string message with str()");
+  const Bytecode errorCode = compileSource("error(\"x\", \"y\");\n");
+  const arm64::Arm64Image errorCodeImage = arm64::lowerArm64Program(errorCode);
+  runImageFailure(linkProgram(errorCodeImage), 70, "error() expects an integer code, got 'string'",
+                  "error() quotes the code's type");
+  const Bytecode boolArity = compileSource("print(bool());\n");
+  const arm64::Arm64Image boolArityImage = arm64::lowerArm64Program(boolArity);
+  runImageFailure(linkProgram(boolArityImage), 70, "bool() expects 1 argument, got 0",
+                  "bool() reports its arity");
+  const Bytecode keyValueArray = compileSource("for k, v in [1, 2] { print(k); }\n");
+  const arm64::Arm64Image keyValueArrayImage = arm64::lowerArm64Program(keyValueArray);
+  runImageFailure(linkProgram(keyValueArrayImage), 70,
+                  "key/value iteration ('for k, v in ...') requires a map, got 'array'",
+                  "a key/value loop over an array names the type");
+  const Bytecode keyValueRange = compileSource("for k, v in 0..2 { print(k); }\n");
+  const arm64::Arm64Image keyValueRangeImage = arm64::lowerArm64Program(keyValueRange);
+  runImageFailure(linkProgram(keyValueRangeImage), 70,
+                  "key/value iteration ('for k, v in ...') requires a map, got 'range'",
+                  "a key/value loop over a range names the type");
 #endif
 }
 
@@ -1199,6 +1609,7 @@ int main() {
   testObjectAndImage();
   testExternThunks();
   testProgram();
+  testRangeWindow();
 #if defined(__APPLE__) && defined(__aarch64__)
   testExecution();
 #else

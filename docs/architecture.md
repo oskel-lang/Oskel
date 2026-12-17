@@ -876,6 +876,17 @@ exit-65 refusal rather than an incomplete image.
   class name there too. `type()` reads the same table (the compare/branch chain
   must jump over each entry, or every tag answers the first name), `len()`
   names the value's type, and `ord()`/`chr()` carry the same tail.
+- The numeric half of `std.math` is bound: `sqrt` (`fsqrt`, exactly rounded),
+  `floor`/`ceil`/`round` (`frintm`/`frintp`/`frinta`, with an `int` argument
+  answered unchanged rather than converted), the six libSystem calls (`pow`,
+  `log`, `exp`, `sin`, `cos`, `tan`), `double()` over `int`, `bool`, `float`,
+  `double` and `string`, and `panic()`/`panic(value)`. `double(string)` trims
+  the text into a dynamically sized stack buffer, calls `strtod` and requires
+  the whole trimmed text to be consumed; `inf`/`infinity`/`nan` are accepted in
+  any case and with a sign, and an infinity the text did not spell is the VM's
+  `(use inf, -inf or nan)` error. The buffer's `add sp, sp, xN` is the
+  extended-register form of `add`: in the shifted form register 31 is `XZR`,
+  never `sp`.
 - Every lowered function is recorded (`Arm64Image::functions`) and becomes a
   local `__text` symbol plus a `__LD,__compact_unwind` entry, so the executable
   carries `LC_FUNCTION_STARTS` and `__TEXT,__unwind_info`. The prologue is the
@@ -888,18 +899,40 @@ exit-65 refusal rather than an incomplete image.
   the host C compiler (`-arch arm64`) or `--linker own`. The mode is
   hosted-only, and an `export fn` is refused with the freestanding wording
   until the wrapper exists.
-- **Still missing:** the rest of the `Core` builtin catalogue the runtime seeds
-  (`int`/`double`/`float`/`bool`, the transcendentals and `floor`/`ceil`/
-  `round` that `std.math` calls, `repr`, `isError`, `panic`/`error`/`assert`,
-  `$range`, `$nonNull`, `len()` over a range -- `abs`, `min` and `max` are
-  `std.math` functions, not builtins, so they follow once those land),
-  non-string map keys, the source-position tracking the x86-64 image carries,
-  the AAPCS64 extern thunk (callbacks and struct-by-value) and the `-r`
-  relocatable merge. A shape the lowering cannot handle throws instead of
-  emitting a wrong image; an argument of the wrong type now quotes the VM's
-  wording, and the type-name table is emitted only when a program reaches it
-  (`type()`/`len()`/`ord()`/`chr()` or a string method that checks its
-  argument).
+- The conversions are lowered: `int`, `float`, `bool` and `isError`. The first
+  two are the only builtins whose answer depends on the *text* of a string, so
+  they follow the VM's own parse rather than the C library's: `int` picks the
+  base from the literal prefix (`0x`/`0b`/`0o`, decimal otherwise, never
+  `strtoll`'s base-0 guess), `float` lowercases its copy and keeps a
+  non-finite result only when the text spells `inf`/`infinity`/`nan`, and both
+  trim, copy into a NUL-terminated stack block and parse with
+  `strtoll`/`strtod`. The failure texts are the VM's word for word
+  (`cannot convert '<text>' to int`, `float is out of the integer range`,
+  `cannot convert '1e300' to float (out of range)`), which
+  `arm64_runtime_test` pins through `runImageFailure`. The numeric half of
+  `std.math` is bound too (`sqrt`, `floor`/`ceil`/`round`, the six libSystem
+  transcendentals, `double()` and `panic()`), so the module's ordinary
+  functions -- `abs`, `min`, `max` and the rest -- run in an arm64 image.
+- Ranges and the error surface are lowered: `..`/`..=` build the 16-byte
+  `AotRange` (`$range`/`range()`), `for-in` walks one in either direction,
+  `len`/`length` answer the saturated distance, `==` compares the bounds and
+  `str`/`print`/`repr` render `a..b`/`a..=b` through one helper;
+  `error(message[, code])` builds the 16-byte `AotError`, `isError`/`$isError`
+  read its tag, `$nonNull` (`a!!`), `assert` and `panic` (exit 70) raise the
+  VM's sentences, and `.message`/`.code` are the two members.
+- A map's literal/index key is rendered through `str` by `oskel_map_key`, so
+  `{1: ...}` and `{"1": ...}` name one entry and a string that begins with the
+  tag byte is escaped.
+- **Still missing:** the bit-cast builtins (`doubleBits`/`bitsDouble`/
+  `floatBits`/`bitsFloat`), the bound-method surface beyond the inlined string
+  fast path (which is also what the type-tagged map method keys need), the
+  source-position tracking the x86-64 image carries, the
+  struct/callback/variadic half of the AAPCS64 extern thunk and the `-r`
+  relocatable merge. A shape the lowering cannot
+  handle throws instead of emitting a wrong image; an argument of the wrong
+  type now quotes the VM's wording, and the type-name table is emitted only
+  when a program reaches it (`type()`/`len()`/`ord()`/`chr()` or a string
+  method that checks its argument).
 
 The plan is [`phase10-arm64-design.md`](phase10-arm64-design.md); the live gap
 list is the ARM64 paragraph of [`BACKLOG.md`](BACKLOG.md) §6 item 30, with the

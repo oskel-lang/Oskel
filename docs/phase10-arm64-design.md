@@ -1,32 +1,39 @@
 # PHASE 10.3f — the arm64 macOS slice (design)
 
 **Status: in progress.** The native backend emits x86-64 machine code. The
-arm64 slice has the encoder, the Mach-O container, the scalar lowering
+arm64 slice has the encoder, the Mach-O container, the lowering
 (`arm64::lowerArm64Chunk`), the runtime prelude and `arm64::lowerArm64Program`,
-which composes a whole image; `arm64_runtime_test` runs a hello, an arithmetic,
-a loop and a bool/nil/branch fixture on an arm64 macOS host, and the string
-methods `contains`, `startsWith`, `endsWith`, `indexOf`, `repeat`, `reversed`
-and `length` are lowered. What still refuses, each with its own message, is a
-non-scalar `LOADK` (a string constant needs a data section), a boxed upvalue and
-the opcodes that need the program runtime. The CLI does not route the target
-yet: `oskel build` names `aarch64-macos-aapcs64` and refuses it with exit 65, so
-it never emits an x86-64 image under an arm64 name.
+which composes a whole image; `arm64_runtime_test` runs the fixtures on an arm64
+macOS host and checks the words, the object and the image on every host. The
+lowered surface is the portable one the acceptance fixture needs: scalars and
+their conversions, string constants, closures and variadics, arrays, maps
+(literal/index keys included), ranges (`..`, `..=`, `range(n)`, `range(a, b)`),
+the error surface (`error`, `isError`/`$isError`, `$nonNull`, `assert`, `panic`,
+`repr`), the string methods `contains`, `startsWith`, `endsWith`, `indexOf`,
+`repeat`, `reversed`, `length` and the numeric half of `std.math`. The CLI routes
+the target: `oskel build --target macos-arm64`/`aarch64-macos-aapcs64` emits the
+Mach-O object and closes it with the host C compiler or `--linker own`; an
+opcode the lowering cannot express throws instead of emitting a wrong image.
 
 ## Atomic follow-ups
 
 Each closes with its own fixture; the order is the "Order of work" list below.
 
-- **String constants and boxed upvalues** (step 4): a non-scalar `LOADK` needs
-  the `__const` data section and an ADRP/PAGEOFF12 reference to it, and a boxed
-  upvalue needs the cell layout the x86-64 runtime uses. `§6 #50` is the map-key
-  half: a literal or indexed key is still refused by the arm64 lowering.
+- **String constants and boxed upvalues** (step 4, done): a non-scalar `LOADK`
+  reaches the `__const` data section through ADRP/PAGEOFF12, and a boxed upvalue
+  uses the x86-64 runtime's cell layout.
+- **Bound methods** (`§6 #56`): the inlined string fast path is the whole
+  surface; a map method (`§6 #50`) is one of the bodies the missing
+  `member_get`/`bound_call` pair would dispatch to. The literal/index map key
+  has landed (`oskel_map_key` renders it through `str`, escaping a leading tag
+  byte), so `m[1]` and `{1: ...}` work.
 - **FFI** (step 5, scalar surface done): the AAPCS64 extern thunk marshals
   every scalar and pointer class; callbacks, a struct by value and a C variadic
   are still refused by name.
 - **Unwind** (step 6, done): arm64 compact unwind and `LC_FUNCTION_STARTS`.
-- **The CLI** (step 7): route `aarch64-macos-aapcs64` to
-  `arm64::lowerArm64Program` once the surface is complete, and re-enable the
-  execution tests on the arm64 runner.
+- **The CLI** (step 7, done): `aarch64-macos-aapcs64` routes to
+  `arm64::lowerArm64Program`; what is left is re-enabling the execution tests on
+  the arm64 runner.
 - **The library block** (`§6 #28`): the ADRP/PAGEOFF12 pair for `oskel_data`,
   which is what a `--emit-object` library needs before arm64 can build one.
 
@@ -77,8 +84,11 @@ model and standard library are unchanged.
   through `ITER` and `length`), maps (`NEWTABLE` literal, string-keyed
   `GETTABLE`/`SETTABLE`, `for` key/value and `length`) and the string
   core (concatenation, ordering, `length`/`byteLength`, indexing and
-  `for c in s`) and `str()`/interpolation are done; slicing and the string
-  methods remain.
+  `for c in s`), `str()`/interpolation, slicing and the string methods are
+  done, and so are `int`/`float`/`bool`/`isError`: the conversions follow the
+  VM's own parse, so `int` takes its base from the literal prefix and `float`
+  keeps a non-finite text only when it is spelled `inf`/`infinity`/`nan`, both
+  parsing a trimmed, NUL-terminated copy with `strtoll`/`strtod`.
 - The executable half is done structurally: `linkMachOExecutable` accepts
   `aarch64-macos-aapcs64`, writes `CPU_TYPE_ARM64`, a 12-byte
   `adrp`/`ldr`/`br` stub per import, and applies `BRANCH26`/`UNSIGNED`
@@ -156,6 +166,10 @@ model and standard library are unchanged.
 4. (in progress) The rest of the language: a string constant needs the `__const`
    data section, a boxed upvalue needs the x86-64 cell layout, a map key that is
    not a string needs `§6 #50`, and the remaining string methods, float/double
+   printing and the parity fixtures follow. The numeric builtins landed here:
+   `sqrt`/`floor`/`ceil`/`round` (`fsqrt`, `frintm`/`frintp`/`frinta`), the
+   six libSystem primitives, `double()` over every type it accepts and
+   `panic()`, which is what makes `std.math` run in an arm64 image.
    printing and the parity fixtures follow.
 5. (done) The AAPCS64 `extern "C"` thunk for the scalar surface:
    `collectExternThunks`/`emitExternThunk` in `arm64_lower.cpp` classify the
@@ -182,6 +196,17 @@ model and standard library are unchanged.
    key type the lowering accepts (a string). With this the acceptance fixture
    `tests/native_build_arm64.oskl` runs end to end on an arm64 image.
 8. Re-enable execution on the arm64 runner.
+9. (done) Ranges and the error surface: `..`/`..=` build the 16-byte
+   `AotRange` (`oskel_range_new`/`oskel_range_fn`), `len`/`length` answer the
+   saturated distance, `==` compares the bounds (a fresh header per `..` makes
+   identity useless) and `str`/`print` render `a..b`/`a..=b` through
+   `oskel_range_str`. `error(message[, code])` builds the 16-byte `AotError`,
+   `isError`/`$isError` read its tag, `$nonNull` (`a!!`) answers its argument
+   or raises the VM's sentence, `.message`/`.code` are the two members,
+   `str`/`print` render the message bare and `repr` renders `error("x")` /
+   `error("x", 3)`, `assert` reports its string argument (or `assertion
+   failed`) and `panic` reports `str(value)` -- an error's message included --
+   through `oskel_fail` with exit 70, the VM's wording.
 
 ## Invariants
 

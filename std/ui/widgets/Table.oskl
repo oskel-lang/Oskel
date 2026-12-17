@@ -16,10 +16,12 @@ import std.ui.widgets.internal as internal;
  * `withSortable` makes a header click sort the rows by that column, and the
  * header shows `^` or `v` for the active column. `withRowBuilder(count,
  * builder)` virtualizes the table: `builder(index)` returns one cell array and
- * only the rows inside a `Scroll` viewport are built and painted; sorting and
- * editing need the array form. `withStickyHeader(true)` keeps the header at
- * the top of that viewport while the rows scroll under it. Wrap it in a
- * `Scroll` when the rows overflow.
+ * only the rows inside a `Scroll` viewport are built and painted; sorting reads
+ * each row once and keeps a source-index order, and editing reports the source
+ * row to `onEdit` so the owner updates its backing store; the order stays until
+ * the next sort. `withStickyHeader(true)` keeps the header at the top of that
+ * viewport while the rows scroll under it.
+ * Wrap it in a `Scroll` when the rows overflow.
  */
 class Table extends List {
   columns: array;
@@ -56,6 +58,9 @@ class Table extends List {
   suppressActivate: bool = false;
   _widths: array = [];
   _measureFn: any = nil;
+  // Source row for each painted position; empty for the array form, whose
+  // `rows` is sorted in place.
+  _rowOrder: array = [];
 
   /** Creates the widget. */
   fn init(columns: array, rows: array) {
@@ -81,6 +86,16 @@ class Table extends List {
     return self;
   }
 
+  /** Returns the widget with `count` rows built by `builder`; resets the sort. */
+  fn withRowBuilder(count: int, builder: function) {
+    super.withRowBuilder(count, builder);
+    self._rowOrder = [];
+    self.sortColumn = -1;
+    self.sortAscending = true;
+    self.editing = false;
+    return self;
+  }
+
   // A header click sorts by that column and reports the new order to
   // `onSort(column, ascending)`. Passing nil keeps the sort internal.
   /** Registers the sort callback. */
@@ -91,7 +106,8 @@ class Table extends List {
   }
 
   // Enter (or a click on an already selected cell) starts editing. `onEdit`
-  // receives `(row, column, value)` after Return commits the new text.
+  // receives `(row, column, value)` after Return commits the new text; a
+  // virtualized table reports the source row index instead of the painted one.
   /** Registers the edit callback. */
   fn withEditable(onEdit: function) {
     self.onEdit = onEdit;
@@ -112,8 +128,7 @@ class Table extends List {
     if (self.selected < 0) {
       _ = self.selectFirst();
     }
-    if (self.rowBuilder != nil || self.selected < 0 ||
-    self.selected >= self._rowCount()) {
+    if (self.selected < 0 || self.selected >= self._rowCount()) {
       return false;
     }
     if (self.selectedColumn < 0 || self.selectedColumn >= len(self.columns)) {
@@ -137,13 +152,15 @@ class Table extends List {
     if (!self.editing) {
       return false;
     }
-    if (self.editRow >= 0 && self.editRow < len(self.rows)) {
-      let row = self.rows[self.editRow];
-      if (self.editColumn >= 0 && self.editColumn < len(row)) {
-        row[self.editColumn] = self.editValue;
+    var row = self.editRow;
+    if (self.rowBuilder != nil) {
+      row = self._dataIndex(self.editRow);
+    } else if (self.editRow >= 0 && self.editRow < len(self.rows)) {
+      let data = self.rows[self.editRow];
+      if (self.editColumn >= 0 && self.editColumn < len(data)) {
+        data[self.editColumn] = self.editValue;
       }
     }
-    let row = self.editRow;
     let column = self.editColumn;
     let value = self.editValue;
     self.editing = false;
@@ -287,17 +304,21 @@ class Table extends List {
 
   /** Sorts by `column` in `ascending` order; true when it changed. */
   fn sortBy(column: int, ascending: bool): bool {
-    if (self.rowBuilder != nil || column < 0 ||
-    column >= len(self.columns)) {
+    if (column < 0 || column >= len(self.columns)) {
       return false;
     }
     self.editing = false;
     self.sortColumn = column;
     self.sortAscending = ascending;
-    if (len(self.rows) > 1) {
-      let direction = ascending;
-      _ = self.rows.sort((a: array, b: array) =>
-      self._compareRows(a, b, column, direction));
+    if (self.rowBuilder != nil) {
+      self._sortVirtual(column, ascending);
+    } else {
+      self._rowOrder = [];
+      if (len(self.rows) > 1) {
+        let direction = ascending;
+        _ = self.rows.sort((a: array, b: array) =>
+        self._compareRows(a, b, column, direction));
+      }
     }
     self.selected = -1;
     self.hoverIndex = -1;
@@ -305,6 +326,34 @@ class Table extends List {
       self.onSort(column, ascending);
     }
     return true;
+  }
+
+  // A virtual table cannot sort `rows`: it keeps one source index per painted
+  // position and compares the requested column's text. Reading each row once
+  // keeps the builder calls linear and the memory to one key per row.
+  fn _sortVirtual(column: int, ascending: bool) {
+    let count = self._rowCount();
+    if (count < 2) {
+      self._rowOrder = [];
+      return;
+    }
+    let keys = [];
+    let order = [];
+    var index = 0;
+    while (index < count) {
+      let row = self.rowBuilder(index);
+      var key = "";
+      if (row != nil && column < len(row)) {
+        key = row[column];
+      }
+      keys[len(keys)] = key;
+      order[len(order)] = index;
+      index = index + 1;
+    }
+    let direction = ascending;
+    _ = order.sort((a: int, b: int) =>
+    direction ? keys[a] < keys[b] : keys[a] > keys[b]);
+    self._rowOrder = order;
   }
 
   /** Selects item `index`; true when it changed. */
@@ -718,21 +767,30 @@ class Table extends List {
     return self;
   }
 
+  fn _dataIndex(index: int): int {
+    if (self.rowBuilder != nil && len(self._rowOrder) == self._rowCount() &&
+    index >= 0 && index < len(self._rowOrder)) {
+      return self._rowOrder[index];
+    }
+    return index;
+  }
+
   // One row of cells. A virtualized table uses the inherited row builder,
-  // whose callback returns the cell array for one index; the array path keeps
-  // the rows the caller passed in.
+  // whose callback returns the cell array for one source index; the array path
+  // keeps the rows the caller passed in.
   fn _rowData(index: int): array {
+    let source = self._dataIndex(index);
     if (self.rowBuilder != nil) {
-      let row = self.rowBuilder(index);
+      let row = self.rowBuilder(source);
       if (row == nil) {
         return [];
       }
       return row;
     }
-    if (index < 0 || index >= len(self.rows)) {
+    if (source < 0 || source >= len(self.rows)) {
       return [];
     }
-    return self.rows[index];
+    return self.rows[source];
   }
 
   fn _rowAt(x: int, y: int): int {

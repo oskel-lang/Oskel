@@ -1,0 +1,74 @@
+// A virtualized table that sorts and edits without handing every row to the
+// widget: the builder reads a backing array, sorting keeps a source-index
+// order, and an edit reports the source row so the owner updates that array.
+//
+//   oskel examples/ui/table_virtual_sort.oskl
+//   oskel examples/ui/table_virtual_sort.oskl --dump 1
+//   python3 tools/capture_ui_screenshots.py --only table_virtual_sort --gif
+//
+// `--dump <n>` selects the frame: 0 unsorted, 1/2 Name ascending/descending,
+// 3 Value ascending, and 100 or more scrolls to that offset.
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 520;
+const HEIGHT = 320;
+const ROWS = 1000;
+
+let data = [];
+for index in range(0, ROWS) {
+  data[len(data)] = ["Row " + str(index).padStart(4, "0"),
+  "V" + str((index * 37) % ROWS).padStart(4, "0")];
+}
+fn rowAt(index: int): array {
+  return data[index];
+}
+fn onEdit(row: int, column: int, value: string): void {
+  data[row][column] = value;
+}
+let table = ui.Table(["Name", "Value"], [])
+.withRowBuilder(ROWS, rowAt).withRowHeight(24)
+.withSortable(nil).withEditable(onEdit);
+let scroll = ui.Scroll(220, table);
+let root = ui.Window("Oskel virtual table", WIDTH, HEIGHT,
+ui.Padding(24, ui.Column(12, [
+ui.Text("1000 rows, built on demand.", 14),
+ui.Text("Click a header to sort; click a selected cell to edit.", 12),
+scroll,
+])));
+
+let argv = args();
+var dump = false;
+var action = 2;
+if (len(argv) > 0 && argv[0] == "--dump") {
+  dump = true;
+  if (len(argv) > 1) {
+    action = int(argv[1]);
+  }
+}
+if (dump) {
+  if (action == 1) {
+    _ = table.sortBy(0, true);
+  } else if (action == 2) {
+    _ = table.sortBy(0, false);
+  } else if (action == 3) {
+    _ = table.sortBy(1, true);
+  } else if (action >= 100) {
+    _ = scroll.scrollTo(action);
+  }
+}
+ui.layout(root, WIDTH, HEIGHT);
+
+if (dump) {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+    "table": ui.describe(root),
+  }));
+} else {
+  ui_window.run("Oskel virtual table", root, WIDTH, HEIGHT, 0);
+}

@@ -129,6 +129,25 @@ void Encoder::movn(int rd, std::uint16_t imm, int shift) {
        (static_cast<std::uint32_t>(imm) << 5) | static_cast<std::uint32_t>(rd));
 }
 
+void Encoder::addSpReg(int rm) {
+  requireReg(rm);
+  // The extended-register form: option 0b011 (UXTX) is what makes the operand
+  // a plain 64-bit register, so the base carries it.
+  emit(0x8B206000u | (static_cast<std::uint32_t>(rm) << 16) | (31u << 5) | 31u);
+}
+
+void Encoder::subSpReg(int rm) {
+  requireReg(rm);
+  emit(0xCB206000u | (static_cast<std::uint32_t>(rm) << 16) | (31u << 5) | 31u);
+}
+
+void Encoder::addSpToReg(int rd, int rm) {
+  requireReg(rd);
+  requireReg(rm);
+  emit(0x8B206000u | (static_cast<std::uint32_t>(rm) << 16) | (31u << 5) |
+       static_cast<std::uint32_t>(rd));
+}
+
 void Encoder::movReg(int rd, int rm) {
   requireReg(rd);
   requireReg(rm);
@@ -353,6 +372,30 @@ void Encoder::fcvtToSingle(int rd, int rn) {
   requireReg(rd);
   requireReg(rn);
   emit(0x1E624000u | (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::fsqrt(int rd, int rn) {
+  requireReg(rd);
+  requireReg(rn);
+  emit(0x1E61C000u | (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::frintp(int rd, int rn) {
+  requireReg(rd);
+  requireReg(rn);
+  emit(0x1E64C000u | (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::frintm(int rd, int rn) {
+  requireReg(rd);
+  requireReg(rn);
+  emit(0x1E654000u | (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::frinta(int rd, int rn) {
+  requireReg(rd);
+  requireReg(rn);
+  emit(0x1E664000u | (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
 }
 
 void Encoder::fcvtzs(int rd, int rn) {

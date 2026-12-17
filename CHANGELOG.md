@@ -72,6 +72,17 @@ may change between minor versions.
   plain Oskel over the portable primitive surface, so the VM, the AOT backend
   and WebAssembly agree; fixtures `tests/162_std_http_cookie_mime.oskl` and
   `tests/native_build_http_cookie_mime.oskl` pin the behavior.
+- **The arm64 backend lowers the value and error builtins.** `bool()` applies
+  the VM's truthiness, `isError`/`$isError` read the error tag, `$nonNull` (the
+  `!!` operator) raises the hosted sentence on nil, `$range`/`range(start, end)`
+  build the `AotRange` with the literal's inclusive flag, `len()` counts a
+  range, `error(message[, code])` builds the error header with the message
+  rendered by `str()`, and `assert(cond[, message])` raises the message or
+  `assertion failed`. A `for-in` over a range now keeps its cursor inline in
+  either direction, and a key/value loop over an array, a string or a range
+  raises the VM's `key/value iteration ('for k, v in ...') requires a map, got
+  '<type>'` instead of iterating with a nil value. `arm64_runtime_test` pins the
+  success and failure paths on an Apple Silicon host.
 - **The arm64 backend lowers `type`, `len`, `ord` and `chr`.** `type()`
   answers the VM's own type names from an interned table, and a class instance
   answers its class name, read from the map's `className`; `len()` counts a
@@ -87,6 +98,24 @@ may change between minor versions.
   `arm64_runtime_test` pins the values and the failure texts on an Apple
   Silicon host, and `tests/native_build_arm64.oskl` (on the x86-64 parity
   list) carries the same shapes.
+- **The arm64 backend lowers `std.math`.** `sqrt` is `fsqrt` (exactly
+  rounded), `floor`/`ceil`/`round` are `frintm`/`frintp`/`frinta` with an `int`
+  argument answered unchanged rather than converted, and `pow`, `log`, `exp`,
+  `sin`, `cos` and `tan` resolve from libSystem. `double()` converts an `int`,
+  a `bool`, a `float` or a `double`, and parses a string by trimming it into a
+  dynamically sized stack buffer, calling `strtod` and requiring the whole
+  trimmed text to be consumed -- `inf`/`infinity`/`nan` in any case and with a
+  sign, and the VM's `(use inf, -inf or nan)` error for an infinity the text
+  did not spell. `panic()`/`panic(value)` raise the value's text, or the word
+  `panic`, over the existing fail helper. With them the Oskel layer in
+  `std/math.oskl` -- `abs`, `min`, `max`, `clamp`, `sign`, `log2`, `log10`,
+  `hypot`, `lerp`, `approxEqual`, `isNaN`, `isFinite`, `isInfinite`, `roundTo`,
+  `gcd`, `lcm` -- runs in an arm64 image, and every failure quotes the VM's
+  wording. The dynamic buffer needed `add sp, sp, xN`, which is the
+  *extended*-register form: the shifted form reads register 31 as `XZR`, so the
+  stack pointer was never reserved until `addSpReg`/`subSpReg`/`addSpToReg`
+  encoded the option field. `arm64_runtime_test` pins the values, the imports
+  and the failure texts.
 - **A builtin owner's members are checked.** `string`, `array`, `range` and
   `error` answer a fixed set of names, so a member read, call or write outside
   it is now a compile error (`type 'string' has no member 'uppr'`, exit 65)
@@ -128,6 +157,27 @@ may change between minor versions.
   be empty`, `split() expects between 0 and 1 arguments, got 2`) match the VM
   word for word. `arm64_runtime_test` carries the VM's own output as the
   expectation and runs it on an Apple Silicon host.
+- **The arm64 backend lowers the numeric conversions.** `int`, `float` and
+  `bool` take an `int`, a `bool`, a `float`/`double` or a string, and the string
+  forms follow the VM's own parse rather than the C library's, so `int(" 42 ")`
+  and `int("4.0")` answer what the interpreter answers; `isError`/`$isError`
+  read the error tag. The failure texts are the VM's word for word (`cannot
+  convert '<text>' to int`, `float is out of the integer range`, `cannot
+  convert an empty string to float`), and `arm64_runtime_test`'s
+  `runImageFailure` pins them on an Apple Silicon host.
+- **The arm64 backend lowers ranges and the error surface.** `..`/`..=` build
+  the 16-byte `AotRange` (`$range`/`range()`), `for-in` walks one in either
+  direction, `len`/`length` answer the saturated distance, `==` compares the
+  bounds (a fresh header per `..` makes identity useless) and
+  `str`/`print`/`repr` render `a..b`/`a..=b` through one helper. The error
+  surface lands with it: `error(message[, code])` builds the 16-byte
+  `AotError`, `isError`/`$isError` read its tag, `$nonNull` (`a!!`) answers its
+  argument or raises the VM's sentence, `.message`/`.code` are the two members,
+  `assert` reports its string argument (or `assertion failed`) and `panic`
+  reports `str(value)` through `oskel_fail` with exit 70 -- the VM's wording in
+  every case. `tests/native_build_arm64.oskl` carries the shapes on the x86-64
+  parity list, and `arm64_runtime_test` runs the same program and the failure
+  texts on an Apple Silicon host.
 - **`std.ui`: `TreeView` builds only the visible rows.** The tree used to
   flatten every expanded node into a row list before painting; it now walks the
   hierarchy to the viewport's row range, so a 100 000-node tree allocates only
@@ -142,6 +192,16 @@ may change between minor versions.
   leaves the display list of a table that does not use it unchanged. Fixture:
   `tests/native_build_ui_virtual_views.oskl` (VM, AOT and WASM); example:
   `examples/ui/table_sticky.oskl`.
+- **`std.ui`: a virtualized `Table` sorts and edits.** `withRowBuilder` no
+  longer disables `withSortable` or `withEditable`. Sorting reads each row once,
+  keeps one column key per row and a stable source-index order, so the table
+  never materializes its 100 000 row arrays; the painted order follows that
+  index without touching the builder's backing store. Editing a virtual row
+  reports its **source** index to `onEdit(row, column, value)`, so the owner
+  updates the builder and the next paint shows the new value; the order stays
+  until the next sort. `withRowBuilder` resets the order and the sort state. Fixture:
+  `tests/native_build_ui_virtual_views.oskl` (VM, AOT and WASM); example:
+  `examples/ui/table_virtual_sort.oskl`.
 
 - **The VM's bound-method vocabulary is the shared catalogue.** `bindArray`,
   `bindString`, `bindMap` and `bindRange` answer a name only when
@@ -164,6 +224,15 @@ may change between minor versions.
   encoding needs no stack size, so a frame of any size is described exactly. The
   x86-64 object and image stay byte for byte.
 ### Fixed
+- **`extends`/`implements` name the modules the file imports when the parent is
+  unknown.** A plain `import modules.animals;` binds `animals.Animal`, so
+  `class Dog extends Animal` failed with `class 'Dog' extends unknown class
+  'Animal'` and nothing else, which reads like a typo in the parent's name. The
+  diagnostic now appends the `(this file imports: ...)` hint `unknown type name`
+  already carried, on both the `extends` and the `implements` path, and
+  `docs/language.md` §4.7.1 says which import form binds the plain name.
+  Fixtures: `tests/errors/extends_unqualified_import.oskl` and
+  `tests/errors/implements_unqualified_import.oskl`.
 - **`type()` answered `nil` for every value on arm64, and the type-quoting
   failure messages were malformed.** `emitTypeNameOf` compared a tag and bound
   its branch target on the very next instruction, so the chain fell through

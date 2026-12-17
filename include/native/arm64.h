@@ -70,6 +70,13 @@ class Encoder {
   void subImm(int rd, int rn, std::uint32_t imm, bool shift12 = false);
   void addReg(int rd, int rn, int rm);
   void subReg(int rd, int rn, int rm);
+  // The stack pointer is only an operand in the *extended* register form of
+  // `add`/`sub`; the shifted form reads `31` as XZR. These three are the shapes
+  // the dynamic stack buffer of `double(string)` needs, where a length is not
+  // an immediate.
+  void addSpReg(int rm);            // add sp, sp, x<rm>
+  void subSpReg(int rm);            // sub sp, sp, x<rm>
+  void addSpToReg(int rd, int rm);  // add x<rd>, sp, x<rm>
   void andReg(int rd, int rn, int rm);
   void orrReg(int rd, int rn, int rm);
   void eorReg(int rd, int rn, int rm);
@@ -102,6 +109,13 @@ class Encoder {
   void fcvtToDouble(int rd, int rn);  // fcvt d<rd>, s<rn>
   void fcvtToSingle(int rd, int rn);  // fcvt s<rd>, d<rn>
   void fcvtzs(int rd, int rn);        // fcvtzs x<rd>, d<rn> (toward zero)
+  // Single-source floating point: the four `std.math` primitives the ISA
+  // computes exactly. `frintp` is `ceil`, `frintm` is `floor` and `frinta` is
+  // C's `round` (nearest, ties away from zero), which is what the VM calls.
+  void fsqrt(int rd, int rn);   // fsqrt d<rd>, d<rn>
+  void frintp(int rd, int rn);  // frintp d<rd>, d<rn>
+  void frintm(int rd, int rn);  // frintm d<rd>, d<rn>
+  void frinta(int rd, int rn);  // frinta d<rd>, d<rn>
 
   /**
    * Loads and stores, 64-bit.

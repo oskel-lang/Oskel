@@ -323,38 +323,57 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     still rejects the arm64 object. `oskelc.parity_arm64` and
     `oskel.build_rejects_arm64_freestanding` run on every host;
     `oskel.build_arm64` and `oskel.build_arm64_own` execute the image on an
-    arm64 macOS runner, over `tests/native_build_arm64.oskl`.
-    The `extern "C"` thunk is AAPCS64: the integer and pointer parameters take
-    x0-x7 in declaration order, the floating ones v0-v7, and the call is one
-    `bl` to the symbol. Every argument is staged into the frame first and the
-    ABI registers are loaded last, because marshalling a string argument calls
-    `malloc` and a copy that clobbered a register already loaded would be a
-    mis-compile. The result is boxed per return class -- `int`/`bool`
-    normalized to their declared width, `double`/`float` as
-    binary64/binary32, `cstring` as an `AotPtr` of kind `CString` that owns its
-    bytes and their terminator (NULL is `nil`), `ptr` as a `Void` handle -- so
-    `type()` reports `cstring`/`ptr`, `print`/`str` render the text and `==`
-    compares identity, which is what the VM answers. A struct by value, a
-    callback and a C variadic are refused *by name* when the program reads the
-    declaration; an unused one stays harmless.
-    `print`/`str` of an array or a map answers the whole text as one
-    `AotString` from `oskel_repr`, shared by the two: a string is quoted inside
-    a container and bare at the top level, and a value past depth 8 renders
-    `...`. The pieces are joined with `oskel_concat`, so a large container is
-    quadratic until the backend grows a string builder -- do not point a
-    `join`-shaped workload at an arm64 image yet.
-    Still open: the rest of the `Core` builtin catalogue (`int`, `double`,
-    `float`, `bool`, the transcendentals and `floor`/`ceil`/`round` that
-    `std.math` calls, `repr`, `isError`, `panic`/`error`/`assert`, `$range` and
-    `$nonNull`; `abs`, `min` and `max` are ordinary functions in
-    `std/math.oskl`, so they start working when the builtins they call do),
-    `len()` over a range, non-string map keys (item 50), the bound-method
-    surface beyond the inlined string fast path (item 56), the source-position
-    tracking the x86-64 image carries, the struct/callback/variadic half of the
-    extern thunk (HFA, a small non-HFA struct in x0/x1, a larger one through
-    memory or a hidden x8 `sret`, and `mmap(MAP_JIT)` plus
-    `pthread_jit_write_protect_np` for a callback's executable page), and the
-    `-r` relocatable merge with the arm64 library block (item 28).
+    arm64 macOS runner, over `tests/native_build_arm64.oskl`. Ranges landed: the
+    runtime seeds `$range` and `range()`, `for-in` walks one in either
+    direction, `len()`/`length` answer the saturated distance and
+    `print`/`str`/`repr` render `1..3`/`1..=3` through one helper, with `==`
+    structural. The error surface landed too: `error(message[, code])` (the
+    16-byte `AotError`), `isError`/`$isError`, `$nonNull` (`a!!`), `assert`,
+    `panic` (exit 70, the VM's text), `repr`, and the `.message`/`.code`
+    members. The AAPCS64 `extern "C"` thunk landed as well
+    (`emitArm64ExternThunk`): the integer and pointer parameters take x0-x7 in
+    declaration order, the floating ones v0-v7, and the call is one `bl` to the
+    symbol. Every argument is staged into the frame first and the ABI registers
+    are loaded last, because marshalling a string argument calls `malloc` and a
+    copy that clobbered a register already loaded would be a mis-compile. The
+    result is boxed per return class -- `int`/`bool` normalized to their
+    declared width, `double`/`float` as binary64/binary32, `cstring` as an
+    `AotPtr` of kind `CString` that owns its bytes and their terminator (NULL is
+    `nil`), `ptr` as a `Void` handle -- so `type()` reports `cstring`/`ptr`,
+    `print`/`str` render the text and `==` compares identity, which is what the
+    VM answers. A struct by value, a callback and a C variadic are refused *by
+    name* when the program reads the declaration; an unused one stays harmless.
+    The numeric conversions are lowered (`int`, `float`, `bool`, `isError`), and
+    `int`/`float` follow the VM's own parse of a string rather than the C
+    library's. The numeric half of `std.math` is bound too: `sqrt` (`fsqrt`),
+    `floor`/`ceil`/`round` (`frintm`/`frintp`/`frinta`, an `int` argument
+    answered unchanged), the six libSystem calls (`pow`, `log`, `exp`, `sin`,
+    `cos`, `tan`) and `double()`, so `abs`, `min`, `max`, `clamp`, `sign`,
+    `log2`, `log10`, `hypot`, `lerp`, `approxEqual`, `isNaN`, `isFinite`,
+    `isInfinite`, `roundTo`, `gcd` and `lcm` -- ordinary functions in
+    `std/math.oskl` over those names -- now run in an arm64 image.
+    `double(string)` trims the text into a dynamically sized stack buffer and
+    requires the whole trimmed text to be consumed (`strtod`'s end pointer must
+    land on the terminator); `inf`/`infinity`/`nan` are accepted in any case
+    and with a sign, and an infinity the text did not spell is the VM's
+    `(use inf, -inf or nan)` error.
+    `print`/`str` of an array or a map answers the whole text as one `AotString`
+    from `oskel_repr`, shared by the two: a string is quoted inside a container
+    and bare at the top level, and a value past depth 8 renders `...`. The
+    pieces are joined with `oskel_concat`, so a large container is quadratic
+    until the backend grows a string builder -- do not point a `join`-shaped
+    workload at an arm64 image yet. A map's literal/index key is rendered
+    through `str` by `oskel_map_key`, so `{1: ...}` and `{"1": ...}` name one
+    entry. Still open: the bit-cast builtins
+    (`doubleBits`/`bitsDouble`/`floatBits`/`bitsFloat`), the bound-method
+    surface beyond the inlined string fast path (item 56), which is also what
+    the type-tagged map *method* keys need (item 50), the source-position
+    tracking the x86-64 image carries, the
+    struct/callback/variadic half of the extern thunk (HFA, a small non-HFA
+    struct in x0/x1, a larger one through memory or a hidden x8 `sret`, and
+    `mmap(MAP_JIT)` plus `pthread_jit_write_protect_np` for a callback's
+    executable page), and the `-r` relocatable merge with the arm64 library
+    block (item 28).
 
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable
     state-machine splitter (PHASE 11.2.3a/11.2.3b) and a top-level `await`
@@ -895,17 +914,19 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 ---
 
-50. **[P2] Non-string literal/index map keys are not lowered by the arm64 backend.**
-    `INDEX`/`SETTABLE` on a map in `arm64_lower.cpp` still require the key's
-    tag to be `Str` and fail with `map keys must be strings`; the x86-64
-    backend and WebAssembly stringify a literal/index key, and the VM does the
-    same. A program that uses `m[1]` therefore works on those engines and
-    fails cleanly on `arm64-macos-aapcs64`. The map *method* keys (`has`,
-    `get`, `set`, `delete`) are type-tagged on x86-64 and WebAssembly and are
-    part of the same gap. Unblocked by an arm64 `oskel_map_key_literal`
-    helper (the runtime has `str` and `concat` now, so the literal can be
-    stringified the way the other engines do it) or by making the arm64 map
-    lookup compare the original key value instead of a canonical string.
+50. **[P2] Non-string map *method* keys are not lowered by the arm64 backend.**
+    The literal/index half has landed: `INDEX`/`SETTABLE` on a map call the
+    arm64 `oskel_map_key` helper, which renders a non-string key through `str`
+    (so `{1: ...}` and `{"1": ...}` name one entry) and escapes a string that
+    begins with the tag byte as `\x01s`, exactly as the x86-64
+    `oskel_map_key_literal` does. What is left is the method form: `has`,
+    `get`, `set` and `delete` take a **type-tagged** key on x86-64 and
+    WebAssembly and compare the value in the VM (`hasTyped`), so `m.has(1)` is
+    false for a map whose key is the string `"1"` on every engine. The arm64
+    backend binds no map method at all today, which is item 56's gap: a map
+    method is only reachable once `member_get`/`bound_call` exist, and the
+    tagged key is one of the bodies those helpers dispatch to. Closed when the
+    method half runs on `arm64-macos-aapcs64` with the VM's answers.
 
 51. **[P2] A string's code-point index is cached by the VM only.**
     `len(s)` and `s[i]` rescan the text on every access in the x86-64 runtime
@@ -1035,8 +1056,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     Unblocked by an arm64 `member_get`/`bound_call` pair over
     `native/methods.h` -- the two runtime helpers the x86-64 backend already
     emits -- so the fast path stays a fast path and every other name falls back
-    to the generic call instead of failing. Item 50 (map keys) is the same
-    shape of gap in the same backend.
+    to the generic call instead of failing. Item 50's remaining half (the
+    type-tagged map method keys) is one of the bodies those helpers dispatch
+    to, so it closes with this item.
 
 64. **[P2] A range whose last value is the end of the `int` range never
     terminates.**
@@ -1186,8 +1208,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
    a descendant has focus); image fitting (`fill`, `contain`, `cover`) and the
    dirty-region redraw are done. See `docs/sdl.md` and `docs/ui.md`.
 
-   What is left, named rather than assumed: a `Table`'s sorting and editing
-   read `rows` directly so they need the array form, `Select`'s search is a
+   What is left, named rather than assumed: `Select`'s search is a
    case-insensitive substring with no fuzzy or regular-expression form, and
    `Slider` is integer-only (`DoubleSlider` is the floating-point widget).
    `TreeView` is no longer on this list: it counts the expanded rows and

@@ -1059,6 +1059,11 @@ ships beside it: it links the front end and the AOT backend without the VM or
 the JIT, so a compiled program carries no interpreter. Both call the same
 `buildBinary` pipeline, so they emit the same image.
 
+## Documentation
+
+Browse the [documentation index](docs/README.md) for tutorials, API references,
+architecture notes and contributor guides.
+
 ## Contributing
 
 The build, test and builtin-addition workflow lives in

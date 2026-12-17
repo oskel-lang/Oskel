@@ -16,10 +16,12 @@ falls through to the widget behind it. `withEditable` adds cell editing;
 `withSortable` makes a header click sort the rows by that column, and the
 header shows `^` or `v` for the active column. `withRowBuilder(count,
 builder)` virtualizes the table: `builder(index)` returns one cell array and
-only the rows inside a `Scroll` viewport are built and painted; sorting and
-editing need the array form. `withStickyHeader(true)` keeps the header at
-the top of that viewport while the rows scroll under it. Wrap it in a
-`Scroll` when the rows overflow.
+only the rows inside a `Scroll` viewport are built and painted; sorting reads
+each row once and keeps a source-index order, and editing reports the source
+row to `onEdit` so the owner updates its backing store; the order stays until
+the next sort. `withStickyHeader(true)` keeps the header at the top of that
+viewport while the rows scroll under it.
+Wrap it in a `Scroll` when the rows overflow.
 
 **Fields**
 
@@ -203,7 +205,7 @@ Returns the list with `indexes` disabled.
 
 #### `withRowBuilder(count: int, builder: function)`
 
-Returns the list with `count` rows built by `builder`.
+Returns the widget with `count` rows built by `builder`; resets the sort.
 
 #### `itemAt(index: int): string`
 

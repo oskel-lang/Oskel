@@ -127,6 +127,56 @@ print(a[1:3].length);
 print(a[::-1][0]);
 print("hello"[1:3]);
 
+// Ranges: construction (`..`, `..=`, `range`), rendering, `len`/`length`, the
+// structural equality and iteration in both directions, inclusive or not.
+print(1..3);
+print(1..=3);
+print([1..3]);
+print(5..1);
+print(len(1..=3));
+print(len(1..3));
+print((1..=3).length);
+print(range(3));
+print(range(2, 5));
+print(1..3 == 1..3);
+print(1..3 == 1..=3);
+print(str(2..=4));
+print(type(1..2));
+var rangeTotal = 0;
+for i in 0..5 {
+  rangeTotal = rangeTotal + i;
+}
+print(rangeTotal);
+for i in 0..=3 {
+  print(i);
+}
+for i in 5..0 {
+  print(i);
+}
+for i in 3..=0 {
+  print(i);
+}
+
+// Errors: construction with and without a code, `type`/`isError`, the
+// `message`/`code` members, `str`/`repr` and the non-null assertion. A
+// `panic`/`assert` failure exits 70, so it lives in `arm64_runtime_test`.
+let err = error("bad", 42);
+print(err);
+print(str(err));
+print(type(err));
+print(isError(err));
+print(err.message);
+print(err.code);
+print(isError(1));
+print(error("plain").code);
+print(error(7).message);
+print([err]);
+print(repr(err));
+print(repr(error("plain")));
+print(err == err);
+let maybe = 5;
+print(maybe!!);
+
 // `str` and interpolation.
 print(str(42));
 print(str(true));
@@ -144,3 +194,24 @@ print(str([1, 2]));
 print(["q\"uote", "tab\there"]);
 print([[[[[[[[[[1]]]]]]]]]]);
 print("a,b,,c".split(","));
+
+// Map keys: the literal/index form renders a non-string key through `str`, so
+// `{1: ...}` and `{"1": ...}` name one entry, and a string that begins with
+// the tag byte is escaped so a literal can never be read as a tagged key.
+let keys = {};
+keys[1] = "one";
+keys[true] = "yes";
+keys[1.5] = "half";
+keys[2.0] = "two";
+keys[nil] = "none";
+keys[[1, 2]] = "pair";
+print(keys);
+print(keys[1], keys[true], keys[1.5], keys[2.0], keys[nil], keys[[1, 2]]);
+print(keys["1"], keys[2], len(keys));
+let tagged = chr(1) + "i1";
+let escaped = {};
+escaped[tagged] = 7;
+print(escaped[tagged], len(escaped));
+for k in keys {
+  print(k);
+}

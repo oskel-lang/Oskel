@@ -2714,7 +2714,7 @@ void Parser::validateInterfaces() {
       const auto found = interfaces_.find(interfaceName);
       if (found == interfaces_.end()) {
         throw CompileError{"class '" + pending.className + "' implements unknown interface '" +
-                               interfaceName + "'",
+                               interfaceName + "'" + unknownTypeHint(),
                            pending.line, pending.col};
       }
       std::vector<const InterfaceMethodInfo*> required;
@@ -2915,8 +2915,9 @@ ClassInfo Parser::resolveClassInfo(const std::string& name,
     result.interfaces = own.interfaces;
   } else {
     if (classInfos_.find(own.parent) == classInfos_.end()) {
-      throw CompileError{"class '" + own.name + "' extends unknown class '" + own.parent + "'",
-                         own.line, own.col};
+      throw CompileError{
+          "class '" + own.name + "' extends unknown class '" + own.parent + "'" + unknownTypeHint(),
+          own.line, own.col};
     }
     ClassInfo base = resolveClassInfo(own.parent, visiting);
     result.fields = base.fields;

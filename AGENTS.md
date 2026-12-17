@@ -2026,28 +2026,65 @@ corpus are clean.
   thunk does not implement yet. The compiler's eight-value cap
   (`kMaxExternArgs`) coincides with x0-x7/v0-v7, so the outgoing-stack path the
   emitter carries is unreachable from Oskel source today; it exists so a
-  widened bound stays correct. What is still missing is the rest of the `Core`
-  builtin catalogue (`int`/`double`/`float`/`bool`, the transcendentals and
-  `floor`/`ceil`/`round` that `std.math` calls, `repr`, `isError`,
-  `panic`/`error`/`assert`, `$range`, `$nonNull`), `len()` over a range,
-  non-string map keys, the source-position tracking the x86-64 image carries, a
-  struct/callback/variadic extern thunk and the `-r` relocatable merge; the
-  fixture is `tests/native_build_arm64.oskl`, also on the x86-64 parity list so
-  its expectations are checked on every runner, and `arm64_runtime_test`'s
-  execution half pins the builtins, the extern thunks and the container
-  rendering (values and failure texts) on an Apple Silicon host. `abs`, `min`
-  and `max` are not builtins: they are ordinary functions in `std/math.oskl`,
-  so they start working when the builtins that module calls do.
-  `print`/`str` of an array or a map answers the whole text as one `AotString`
-  from `oskel_repr`, so the two share it: a string is *quoted* inside a
-  container (the VM's `repr` form) and bare at the top level (`print`'s display
-  form), and a value past depth 8 renders `...`, which is what keeps a nest
-  finite without a collector-aware cycle check. The pieces are joined with
-  `oskel_concat`, so a large container is quadratic -- acceptable while the
-  backend has no string builder, and the reason a `join`-shaped workload must
-  not be pointed at an arm64 image yet. The map key is the entry's *canonical*
-  key: the arm64 map stores no second copy of the original, and a string key's
-  canonical form is the text itself.
+  widened bound stays correct. `int`, `float`, `bool` and `isError` are
+  lowered too, and they are the first builtins whose answer depends on the
+  *text* of a string: `int` picks the base from the literal prefix (`0x`/`0b`/
+  `0o`, decimal otherwise -- never `strtoll`'s base-0 guess, which reads `010`
+  as octal and rejects `0o`), `float` lowercases its copy and keeps a
+  non-finite result only when the text spells `inf`/`infinity`/`nan` (`1e400`
+  is `cannot convert ... to float (use inf, -inf or nan)`, and a finite value
+  that narrows to an infinity is `out of range`), and both trim, copy into a
+  NUL-terminated stack block and parse with `strtoll`/`strtod` so the answer
+  matches the VM's own parse; a number is truncated only after the VM's two
+  checks, because a non-finite value and an out-of-range one report different
+  messages. The failure texts are the VM's word for word (`cannot convert
+  '<text>' to int`, `float is out of the integer range`, `cannot convert an
+  empty string to float`), pinned by `arm64_runtime_test`'s
+  `runImageFailure`. The numeric half of `std.math` is bound too:
+  `sqrt` (`fsqrt`), `floor`/`ceil`/`round` (`frintm`/`frintp`/`frinta`, an
+  `int` argument answered unchanged), the six libSystem calls (`pow`, `log`,
+  `exp`, `sin`, `cos`, `tan`), `double()` over
+  `int`/`bool`/`float`/`double`/`string` and `panic()`/`panic(value)`, so
+  `abs`, `min`, `max`, `clamp`, `sign`, `log2`, `log10`, `hypot`, `lerp`,
+  `approxEqual`, `isNaN`, `isFinite`, `isInfinite`, `roundTo`, `gcd` and
+  `lcm` -- ordinary functions in `std/math.oskl` over those names -- now run in
+  an arm64 image. `double(string)` trims the text into a dynamically sized
+  stack buffer and requires the whole trimmed text to be consumed (`strtod`'s
+  end pointer must land on the terminator); `inf`/`infinity`/`nan` are accepted
+  in any case and with a sign, and an infinity the text did not spell is the
+  VM's `(use inf, -inf or nan)` error. Ranges and the error surface are
+  lowered too: `..`/`..=` build the 16-byte `AotRange` (`$range`/`range()`),
+  `for-in` walks one in either direction, `len`/`length` answer the saturated
+  distance, `==` compares the bounds (a fresh header per `..` makes identity
+  useless) and `str`/`print`/`repr` render `a..b`/`a..=b` through one helper;
+  `error(message[, code])` builds the 16-byte `AotError`, `isError`/`$isError`
+  read its tag, `$nonNull` (`a!!`) answers its argument or raises the VM's
+  sentence, `.message`/`.code` are the two members, `assert` reports its string
+  argument (or `assertion failed`) and `panic` reports `str(value)` through
+  `oskel_fail` with exit 70. A map's literal/index key is rendered through
+  `str` by one helper (`oskel_map_key`, escaping a string that begins with the
+  tag byte), so `{1: ...}` and `{"1": ...}` name one entry. What is still
+  missing is the bit-cast builtins
+  (`doubleBits`/`bitsDouble`/`floatBits`/`bitsFloat`), the bound-method surface
+  beyond the inlined string fast path (item 56), which is also what the
+  type-tagged map *method* keys need (item 50), the source-position tracking
+  the x86-64 image carries, the
+  struct/callback/variadic half of the extern thunk and the `-r` relocatable
+  merge (item 28); the fixture is `tests/native_build_arm64.oskl`, also on the
+  x86-64 parity list so its expectations are checked on every runner, and
+  `arm64_runtime_test`'s execution half pins the builtins, the extern thunks
+  and the container rendering (values and failure texts) on an Apple Silicon
+  host.
+  `print`/`str` of an array or a map answers the whole text as one
+  `AotString` from `oskel_repr`, so the two share it: a string is *quoted*
+  inside a container (the VM's `repr` form) and bare at the top level
+  (`print`'s display form), and a value past depth 8 renders `...`, which is
+  what keeps a nest finite without a collector-aware cycle check. The pieces
+  are joined with `oskel_concat`, so a large container is quadratic --
+  acceptable while the backend has no string builder, and the reason a
+  `join`-shaped workload must not be pointed at an arm64 image yet. The map key
+  is the entry's *canonical* key: the arm64 map stores no second copy of the
+  original, and a string key's canonical form is the text itself.
 - The multi-object e2e helper is an `OBJECT` library compiled with
   `-fno-sanitize=all` when the build is sanitized: the object is linked into a
   plain emitted binary that does not carry the ASan runtime. The archive test

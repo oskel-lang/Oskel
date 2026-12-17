@@ -206,6 +206,8 @@ theme" button rebuilds the content with the other palette, which is the
 shortest demonstration of `ui.applyTheme` and `withRadius`. Start here when
 reading the widget API.
 
+![Oskel Window](ui/screenshots/window.png)
+
 ### `ui/gallery.oskl` — application widgets
 
 A dark-theme page with the application widgets together: `Select`, `Spinner`,
@@ -215,6 +217,154 @@ overlay. "Open dialog" opens a themed `Modal`; the screenshot keeps it closed
 so the page stays readable.
 
 ![Oskel Gallery](ui/screenshots/gallery.png)
+
+### More desktop examples
+
+Expand a group to preview each program. Follow its filename to read the source.
+
+<details>
+<summary>Windows and layout</summary>
+
+#### [`ui/hello.oskl`](ui/hello.oskl)
+
+![A small window with a click counter](ui/screenshots/hello.png)
+
+#### [`ui/reactive.oskl`](ui/reactive.oskl)
+
+![A counter with labels bound to its state](ui/screenshots/reactive.png)
+
+#### [`ui/fonts.oskl`](ui/fonts.oskl)
+
+![Text rendered with different fonts](ui/screenshots/fonts.png)
+
+#### [`ui/layouts.oskl`](ui/layouts.oskl)
+
+![Six basic layout containers](ui/screenshots/layouts.png)
+
+#### [`ui/layout_containers.oskl`](ui/layout_containers.oskl)
+
+![Border, dock, flow and aspect ratio layouts](ui/screenshots/layout_containers.png)
+
+#### [`ui/carousel.oskl`](ui/carousel.oskl)
+
+![A gallery with previous and next controls](ui/screenshots/carousel.png)
+
+</details>
+
+<details>
+<summary>Forms and inputs</summary>
+
+#### [`ui/search_field.oskl`](ui/search_field.oskl)
+
+![Package search with a clear button and results](ui/screenshots/search_field.png)
+
+#### [`ui/password_field.oskl`](ui/password_field.oskl)
+
+![Masked and revealed passwords](ui/screenshots/password_field.png)
+
+#### [`ui/otp_input.oskl`](ui/otp_input.oskl)
+
+![A six-digit verification code](ui/screenshots/otp_input.png)
+
+#### [`ui/number_field.oskl`](ui/number_field.oskl)
+
+![A ticket quantity with plus and minus buttons](ui/screenshots/number_field.png)
+
+#### [`ui/tag_input.oskl`](ui/tag_input.oskl)
+
+![An editor with removable tags](ui/screenshots/tag_input.png)
+
+#### [`ui/input_scroll.oskl`](ui/input_scroll.oskl)
+
+![Scrolling multiline text while the caret stays in place](ui/screenshots/input_scroll.gif)
+
+#### [`ui/date_range_picker.oskl`](ui/date_range_picker.oskl)
+
+![A trip date range selected across two calendars](ui/screenshots/date_range_picker.png)
+
+#### [`ui/time_picker.oskl`](ui/time_picker.oskl)
+
+![A time field in a scheduling form](ui/screenshots/time_picker.png)
+
+#### [`ui/transfer_list.oskl`](ui/transfer_list.oskl)
+
+![Moving team members between two lists](ui/screenshots/transfer_list.png)
+
+</details>
+
+<details>
+<summary>Menus and overlays</summary>
+
+#### [`ui/menu_item.oskl`](ui/menu_item.oskl)
+
+![Menu items with icons and keyboard shortcuts](ui/screenshots/menu_item.png)
+
+#### [`ui/menu_typeahead.oskl`](ui/menu_typeahead.oskl)
+
+![Typing a prefix to select a menu item](ui/screenshots/menu_typeahead.gif)
+
+#### [`ui/menubar_typeahead.oskl`](ui/menubar_typeahead.oskl)
+
+![Typing a prefix to open a top-level menu](ui/screenshots/menubar_typeahead.gif)
+
+#### [`ui/context_menu.oskl`](ui/context_menu.oskl)
+
+![A context menu over a project row](ui/screenshots/context_menu.png)
+
+#### [`ui/split_button.oskl`](ui/split_button.oskl)
+
+![A deployment action with a menu of targets](ui/screenshots/split_button.png)
+
+#### [`ui/dialog.oskl`](ui/dialog.oskl)
+
+![A confirmation dialog over a settings page](ui/screenshots/dialog.png)
+
+#### [`ui/popover.oskl`](ui/popover.oskl)
+
+![A filter popover anchored to a toolbar button](ui/screenshots/popover.png)
+
+#### [`ui/toast_pause.oskl`](ui/toast_pause.oskl)
+
+![A toast timer pausing on hover](ui/screenshots/toast_pause.gif)
+
+</details>
+
+<details>
+<summary>Data views and widget collections</summary>
+
+#### [`ui/table_sticky.oskl`](ui/table_sticky.oskl)
+
+![Rows scrolling under a fixed table header](ui/screenshots/table_sticky.gif)
+
+#### [`ui/table_virtual_sort.oskl`](ui/table_virtual_sort.oskl)
+
+![Sorting a 1000-row virtualized table by name](ui/screenshots/table_virtual_sort.gif)
+
+#### [`ui/virtual_tree.oskl`](ui/virtual_tree.oskl)
+
+![Scrolling through a large tree of items](ui/screenshots/virtual_tree.gif)
+
+#### [`ui/sparkline.oskl`](ui/sparkline.oskl)
+
+![Line and bar sparklines](ui/screenshots/sparkline.png)
+
+#### [`ui/widgets_batch1.oskl`](ui/widgets_batch1.oskl)
+
+![Toolbar, icons, toggles and avatars](ui/screenshots/widgets_batch1.png)
+
+#### [`ui/widgets_batch2.oskl`](ui/widgets_batch2.oskl)
+
+![Calendar, file browser and editor](ui/screenshots/widgets_batch2.png)
+
+#### [`ui/widgets_batch3.oskl`](ui/widgets_batch3.oskl)
+
+![Timeline, drawer and command palette](ui/screenshots/widgets_batch3.png)
+
+#### [`ui/widgets_batch4.oskl`](ui/widgets_batch4.oskl)
+
+![Sliders, ratings, tabs and pagination](ui/screenshots/widgets_batch4.png)
+
+</details>
 
 ### `sdl/window.oskl` — raw SDL3
 
