@@ -223,6 +223,15 @@ may change between minor versions.
   encoding needs no stack size, so a frame of any size is described exactly. The
   x86-64 object and image stay byte for byte.
 ### Fixed
+- **`extends`/`implements` name the modules the file imports when the parent is
+  unknown.** A plain `import modules.animals;` binds `animals.Animal`, so
+  `class Dog extends Animal` failed with `class 'Dog' extends unknown class
+  'Animal'` and nothing else, which reads like a typo in the parent's name. The
+  diagnostic now appends the `(this file imports: ...)` hint `unknown type name`
+  already carried, on both the `extends` and the `implements` path, and
+  `docs/language.md` §4.7.1 says which import form binds the plain name.
+  Fixtures: `tests/errors/extends_unqualified_import.oskl` and
+  `tests/errors/implements_unqualified_import.oskl`.
 - **`type()` answered `nil` for every value on arm64, and the type-quoting
   failure messages were malformed.** `emitTypeNameOf` compared a tag and bound
   its branch target on the very next instruction, so the chain fell through

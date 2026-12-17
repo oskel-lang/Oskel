@@ -83,6 +83,61 @@ static Bytecode compileSource(const std::string& source) {
   return compiler.compile(program);
 }
 
+// True when `seq` appears in `text` in order, each word within `window`
+// instructions of the previous one. The lowering has no label table in the
+// image, so a body is pinned by the instructions it is known to contain.
+static bool hasWindowSequence(const std::vector<std::uint8_t>& text,
+                              const std::vector<std::uint32_t>& seq, std::size_t window) {
+  const std::size_t count = text.size() / 4;
+  for (std::size_t start = 0; start < count; ++start) {
+    if (read32(text, start * 4) != seq.front()) continue;
+    std::size_t at = start;
+    bool ok = true;
+    for (std::size_t k = 1; k < seq.size() && ok; ++k) {
+      std::size_t found = count;
+      for (std::size_t i = at + 1; i < count && i <= at + window; ++i) {
+        if (read32(text, i * 4) == seq[k]) {
+          found = i;
+          break;
+        }
+      }
+      if (found == count) {
+        ok = false;
+      } else {
+        at = found;
+      }
+    }
+    if (ok) return true;
+  }
+  return false;
+}
+
+// The arm64 register file grows upward, so a call's window has `args[i]` at
+// `+16*i` -- the opposite of the x86-64 stack window. Both range constructors
+// read past `args[0]`, and a downward read would still answer `type()` while
+// every use of the bounds read a neighbouring slot, so pin the loads and the
+// header stores on every host rather than only where the image runs.
+static void testRangeWindow() {
+  const Bytecode range = compileSource("print(type(1..3));\nprint(type(range(1, 4)));\n");
+  const std::vector<std::uint8_t> text = arm64::lowerArm64Program(range).text;
+  check(hasWindowSequence(text,
+                          {
+                              0xF9400A69u,  // ldr x9, [x19, #16]  args[1] tag
+                              0xF9400E69u,  // ldr x9, [x19, #24]  args[1] payload
+                              0xF9401669u,  // ldr x9, [x19, #40]  args[2] payload
+                          },
+                          32),
+        "$range reads its window upward (args[1] at +16, args[2] at +32)");
+  check(hasWindowSequence(text,
+                          {
+                              0xF9000009u,  // str x9, [x0, #0]   start
+                              0xF9000409u,  // str x9, [x0, #8]   end
+                              0xF9000809u,  // str x9, [x0, #16]  inclusive
+                          },
+                          16),
+        "range stores start/end/inclusive at 0/8/16");
+}
+
 struct Section {
   bool found = false;
   std::uint64_t addr = 0;
@@ -312,7 +367,7 @@ static const char* const kExternSource =
 
 // The container fixture: the shapes `print`/`str` bracket, including the
 // escapes and the ellipsis a cycle-less nest reaches at depth 8.
-static const char* const kContainerSource =
+[[maybe_unused]] static const char* const kContainerSource =
     "print([1, \"a\", nil, true, 1.5]);\n"
     "print({\"a\": [1, 2], \"b\": nil});\n"
     "print([]);\n"
@@ -324,14 +379,33 @@ static const char* const kContainerSource =
 
 // The failure fixtures: each program raises on its first statement, so the
 // expected text is the one `oskel_fail` writes.
-static const char* const kPanicSource = "panic(\"boom\");\n";
-static const char* const kPanicErrorSource = "panic(error(\"deep\", 7));\n";
-static const char* const kAssertSource = "assert(false, \"nope\");\n";
-static const char* const kNonNullSource = "let x = nil;\nprint(x!!);\n";
+[[maybe_unused]] static const char* const kPanicSource = "panic(\"boom\");\n";
+[[maybe_unused]] static const char* const kPanicErrorSource = "panic(error(\"deep\", 7));\n";
+[[maybe_unused]] static const char* const kAssertSource = "assert(false, \"nope\");\n";
+[[maybe_unused]] static const char* const kNonNullSource = "let x = nil;\nprint(x!!);\n";
+
+// The map-key fixture: the literal/index form renders a non-string key and
+// escapes a string that begins with the tag byte.
+[[maybe_unused]] static const char* const kMapKeySource =
+    "let m = {};\n"
+    "m[1] = \"one\";\n"
+    "m[true] = \"yes\";\n"
+    "m[1.5] = \"half\";\n"
+    "m[2.0] = \"two\";\n"
+    "m[nil] = \"none\";\n"
+    "m[[1, 2]] = \"pair\";\n"
+    "print(m);\n"
+    "print(m[1], m[true], m[1.5], m[2.0], m[nil], m[[1, 2]]);\n"
+    "print(m[\"1\"], m[2], len(m));\n"
+    "let tagged = chr(1) + \"i1\";\n"
+    "let escaped = {};\n"
+    "escaped[tagged] = 7;\n"
+    "print(escaped[tagged], len(escaped));\n"
+    "for k in m { print(k); }\n";
 
 // The range fixture: construction, rendering, `len`/`length`, the structural
 // equality and iteration in both directions.
-static const char* const kRangeSource =
+[[maybe_unused]] static const char* const kRangeSource =
     "print(1..3, 1..=3, 5..1);\n"
     "print(len(1..=3), len(1..3), (1..=3).length);\n"
     "print(range(3), range(2, 5));\n"
@@ -390,6 +464,19 @@ static void testExecution() {
            "3\n2\n1\n0\n",
            "the range image matches the VM");
 
+  // A map's literal/index key: a non-string key is rendered through `str`, so
+  // `{1: ...}` and `{"1": ...}` name one entry, and a string that begins with
+  // the tag byte is escaped so a literal can never be read as a tagged key.
+  const arm64::Arm64Image mapKeyImage = arm64::lowerArm64Program(compileSource(kMapKeySource));
+  runImage(linkProgram(mapKeyImage),
+           "{\"1\": \"one\", \"true\": \"yes\", \"1.5\": \"half\", \"2\": \"two\", "
+           "\"nil\": \"none\", \"[1, 2]\": \"pair\"}\n"
+           "one yes half two none pair\n"
+           "one two 6\n"
+           "7 1\n"
+           "1\ntrue\n1.5\n2\nnil\n[1, 2]\n",
+           "the map-key image matches the VM");
+
   // The failure paths: `panic` renders its argument (a string's bytes, an
   // error value's message), `assert` names its own message, and `!!` reports
   // the VM's sentence -- each through `oskel_fail` with exit 70.
@@ -404,7 +491,6 @@ static void testExecution() {
                   "the non-null assertion reports the VM's sentence");
 }
 #endif
-
 
 static std::string cStringAt(const std::vector<std::uint8_t>& b, std::size_t off) {
   std::string s;
@@ -1380,6 +1466,8 @@ static void testProgram() {
       "print(type([1]));\n"
       "print(type({\"a\": 1}));\n"
       "print(type(1..3));\n"
+      "print(type(range(3)));\n"
+      "print(type(range(1, 4)));\n"
       "print(type(fn () => 1));\n"
       "print(type(P()));\n"
       "print(len(\"h\xC3\xA9llo\"));\n"
@@ -1397,7 +1485,7 @@ static void testProgram() {
   const std::vector<std::uint8_t> coreExecutable = linkProgram(coreImage);
   check(read32(coreExecutable, 12) == 2u, "the builtin image is MH_EXECUTE");
   runImage(coreExecutable,
-           "int\ndouble\nfloat\nbool\nnil\nstring\narray\nmap\nrange\nfunction\nP\n"
+           "int\ndouble\nfloat\nbool\nnil\nstring\narray\nmap\nrange\nrange\nrange\nfunction\nP\n"
            "5\n3\n2\n65\n233\n8364\n128512\nA\n\xC3\xA9\n\xE2\x82\xAC\n"
            "\xF0\x9F\x98\x80\n",
            "type/len/ord/chr match the VM");
@@ -1429,6 +1517,31 @@ static void testProgram() {
   const arm64::Arm64Image chrSurrogateImage = arm64::lowerArm64Program(chrSurrogate);
   runImageFailure(linkProgram(chrSurrogateImage), 70, "chr() code point is a surrogate",
                   "chr() rejects a surrogate");
+  // The two range constructors: the public `range` names a bad bound and its
+  // arity, and the hidden `$range` behind a literal rejects a non-integer bound
+  // with the VM's own sentence.
+  const Bytecode rangeEndType = compileSource("print(range(1, \"x\"));\n");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(rangeEndType)), 70,
+                  "range() expects an integer end, got 'string'",
+                  "range() quotes the end bound's type");
+  const Bytecode rangeStartType = compileSource("print(range(\"x\", 1));\n");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(rangeStartType)), 70,
+                  "range() expects an integer start, got 'string'",
+                  "range() quotes the start bound's type");
+  const Bytecode rangeOneEndType = compileSource("print(range(1.5));\n");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(rangeOneEndType)), 70,
+                  "range() expects an integer end, got 'double'",
+                  "range(end) quotes the end bound's type");
+  const Bytecode rangeArity = compileSource("print(range());\n");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(rangeArity)), 70,
+                  "range() expects between 1 and 2 arguments, got 0", "range() reports its arity");
+  const Bytecode rangeMany = compileSource("print(range(1, 2, 3));\n");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(rangeMany)), 70,
+                  "range() expects between 1 and 2 arguments, got 3",
+                  "range() rejects too many bounds");
+  const Bytecode dollarRangeBounds = compileSource("print(type(1..\"x\"));\n");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(dollarRangeBounds)), 70,
+                  "range bounds must be integers", "$range rejects a non-integer bound");
 
   // The value builtins: `bool`, `isError`/`$isError`, `$nonNull`, the range
   // literal and `range()`, `len` over a range, `error`, `assert` and a `for-in`
@@ -1496,6 +1609,7 @@ int main() {
   testObjectAndImage();
   testExternThunks();
   testProgram();
+  testRangeWindow();
 #if defined(__APPLE__) && defined(__aarch64__)
   testExecution();
 #else

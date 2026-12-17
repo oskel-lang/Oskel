@@ -920,10 +920,15 @@ exit-65 refusal rather than an incomplete image.
   `error(message[, code])` builds the 16-byte `AotError`, `isError`/`$isError`
   read its tag, `$nonNull` (`a!!`), `assert` and `panic` (exit 70) raise the
   VM's sentences, and `.message`/`.code` are the two members.
+- A map's literal/index key is rendered through `str` by `oskel_map_key`, so
+  `{1: ...}` and `{"1": ...}` name one entry and a string that begins with the
+  tag byte is escaped.
 - **Still missing:** the bit-cast builtins (`doubleBits`/`bitsDouble`/
-  `floatBits`/`bitsFloat`), non-string map keys, the source-position tracking
-  the x86-64 image carries, the struct/callback/variadic half of the AAPCS64
-  extern thunk and the `-r` relocatable merge. A shape the lowering cannot
+  `floatBits`/`bitsFloat`), the bound-method surface beyond the inlined string
+  fast path (which is also what the type-tagged map method keys need), the
+  source-position tracking the x86-64 image carries, the
+  struct/callback/variadic half of the AAPCS64 extern thunk and the `-r`
+  relocatable merge. A shape the lowering cannot
   handle throws instead of emitting a wrong image; an argument of the wrong
   type now quotes the VM's wording, and the type-name table is emitted only
   when a program reaches it (`type()`/`len()`/`ord()`/`chr()` or a string

@@ -228,6 +228,7 @@ struct Runtime {
   Encoder::Label mapGrow;     // void oskel_map_grow(AotMap* map, long needed)
   Encoder::Label mapGet;      // (AotMap*, AotString* key) -> x0 tag, x1 payload
   Encoder::Label mapSet;      // void oskel_map_set(AotMap*, AotString*, long tag, long payload)
+  Encoder::Label mapKey;      // (tag, payload) -> x0 AotString* literal/index key
   Encoder::Label strEq;       // long oskel_string_equal(AotString* a, AotString* b)
   Encoder::Label concat;      // (aTag, aStr, bTag, bStr) -> x0 tag, x1 AotString*
   Encoder::Label utf8Length;  // long oskel_utf8_length(AotString* s)
@@ -277,7 +278,6 @@ struct Runtime {
   Message indexTypeFail;
   Message iterFail;
   Message keyValuePrefix;
-  Message mapKeyTypeFail;
   Message strBoundsFail;
   Message methodUnsupported;
   Message repeatNegative;
@@ -5518,6 +5518,60 @@ std::size_t emitMapGrow(Encoder& e, Encoder::Label label) {
   return mallocCall;
 }
 
+// AotString* oskel_map_key(AotValue key): the literal/index form of a map key.
+// A string is its own key unless it begins with the tag byte, which is escaped
+// with `\x01s` so a literal can never be read as a tagged method key; every
+// other value is rendered through `str` with no type prefix, so `{1: ...}` and
+// `{"1": ...}` name one entry, exactly as the VM and the x86-64 backend do.
+void emitMapKeyLiteral(Encoder& e, const Runtime& rt, Encoder::Label label,
+                       Encoder::Label escapePrefix) {
+  Encoder::Label asStr = e.newLabel();
+  Encoder::Label noEscape = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.subImm(31, 31, 16);  // the one-element argument window
+  e.movReg(19, 0);       // key tag
+  e.movReg(20, 1);       // key payload
+  e.cmpImm(19, static_cast<std::uint32_t>(kTagStr));
+  e.bCond(Encoder::Eq, asStr);
+
+  e.strUoff(19, 31, 0);
+  e.strUoff(20, 31, 8);
+  e.addImm(0, 31, 0);  // mov x0, sp (movReg would name xzr)
+  e.movz(1, 1);
+  e.bl(rt.toStr);
+  e.movReg(0, 1);  // the rendered AotString*
+  e.b(done);
+
+  e.bind(asStr);
+  e.movReg(21, 20);
+  e.ldrUoff(22, 21, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.cbz(22, noEscape);
+  e.ldrb(22, 21, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.cmpImm(22, 1);
+  e.bCond(Encoder::Ne, noEscape);
+  e.movz(0, static_cast<std::uint16_t>(kTagStr));
+  e.adr(1, escapePrefix);
+  e.movz(2, static_cast<std::uint16_t>(kTagStr));
+  e.movReg(3, 21);
+  e.bl(rt.concat);
+  e.movReg(0, 1);
+  e.b(done);
+
+  e.bind(noEscape);
+  e.movReg(0, 21);
+  e.bind(done);
+  e.addImm(31, 31, 16);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+}
+
 // (tag, payload) oskel_map_get(AotMap* map, AotString* key): the value of the
 // first entry whose key matches, or nil.
 void emitMapGet(Encoder& e, Encoder::Label label, Encoder::Label strEq) {
@@ -6779,7 +6833,6 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         Encoder::Label done = e.newLabel();
         Encoder::Label failIndex = e.newLabel();
         Encoder::Label failArrayType = e.newLabel();
-        Encoder::Label failMapType = e.newLabel();
         Encoder::Label failMember = e.newLabel();
         Encoder::Label failStrIndexType = e.newLabel();
         e.ldrUoff(9, kRegFileBase, recv);
@@ -6840,11 +6893,11 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             e.b(done);
           }
         } else {
-          e.ldrUoff(10, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.c));
-          e.cmpImm(10, static_cast<std::uint32_t>(kTagStr));
-          e.bCond(Encoder::Ne, failMapType);
-          e.ldrUoff(0, kRegFileBase, recv + kSlotPayload);
+          e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.c));
           e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.c + kSlotPayload));
+          e.bl(rt.mapKey);
+          e.movReg(1, 0);
+          e.ldrUoff(0, kRegFileBase, recv + kSlotPayload);
           e.bl(rt.mapGet);
           e.strUoff(0, kRegFileBase, dest);
           e.strUoff(1, kRegFileBase, dest + kSlotPayload);
@@ -6931,8 +6984,6 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         emitFailCall(e, rt.fail, rt.indexFail);
         e.bind(failArrayType);
         emitFailCall(e, rt.fail, rt.indexTypeFail);
-        e.bind(failMapType);
-        emitFailCall(e, rt.fail, rt.mapKeyTypeFail);
         e.bind(failMember);
         emitFailCall(e, rt.fail, rt.memberFail);
         e.bind(failStrIndexType);
@@ -6951,7 +7002,6 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         Encoder::Label done = e.newLabel();
         Encoder::Label failIndex = e.newLabel();
         Encoder::Label failArrayType = e.newLabel();
-        Encoder::Label failMapType = e.newLabel();
         Encoder::Label failMember = e.newLabel();
         e.ldrUoff(9, kRegFileBase, recv);
         e.cmpImm(9, static_cast<std::uint32_t>(kTagArray));
@@ -6991,11 +7041,11 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             e.b(done);
           }
         } else {
-          e.ldrUoff(10, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.c));
-          e.cmpImm(10, static_cast<std::uint32_t>(kTagStr));
-          e.bCond(Encoder::Ne, failMapType);
-          e.ldrUoff(0, kRegFileBase, recv + kSlotPayload);
+          e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.c));
           e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.c + kSlotPayload));
+          e.bl(rt.mapKey);
+          e.movReg(1, 0);
+          e.ldrUoff(0, kRegFileBase, recv + kSlotPayload);
           e.ldrUoff(2, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
           e.ldrUoff(3, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a + kSlotPayload));
           e.bl(rt.mapSet);
@@ -7006,8 +7056,6 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         emitFailCall(e, rt.fail, rt.indexFail);
         e.bind(failArrayType);
         emitFailCall(e, rt.fail, rt.indexTypeFail);
-        e.bind(failMapType);
-        emitFailCall(e, rt.fail, rt.mapKeyTypeFail);
         e.bind(failMember);
         emitFailCall(e, rt.fail, rt.memberFail);
         e.bind(done);
@@ -9130,7 +9178,6 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   rt.lenMember = addMessage(e, blobs, "length");
   rt.indexTypeFail = addMessage(e, blobs, "array index must be an integer");
   rt.iterFail = addMessage(e, blobs, "arm64: cannot iterate this value yet");
-  rt.mapKeyTypeFail = addMessage(e, blobs, "map keys must be strings");
   rt.strBoundsFail = addMessage(e, blobs, "arm64: a string index is out of range");
   rt.strIndexTypeFail = addMessage(e, blobs, "string index must be an integer");
   rt.upperArity = addMessage(e, blobs, "upper() expects 0 arguments");
@@ -9237,6 +9284,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   rt.mapGrow = e.newLabel();
   rt.mapGet = e.newLabel();
   rt.mapSet = e.newLabel();
+  rt.mapKey = e.newLabel();
   rt.strEq = e.newLabel();
   rt.concat = e.newLabel();
   rt.repr = e.newLabel();
@@ -9368,6 +9416,8 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   const std::size_t mapGrowMalloc = emitMapGrow(e, rt.mapGrow);
   emitMapGet(e, rt.mapGet, rt.strEq);
   emitMapSet(e, rt.mapSet, rt.strEq, rt.mapGrow);
+  const Encoder::Label mapKeyEscape = addString(e, blobs, "\x01s");
+  emitMapKeyLiteral(e, rt, rt.mapKey, mapKeyEscape);
   const std::size_t concatMalloc = emitConcat(e, rt.concat);
   emitUtf8Length(e, rt.utf8Length);
   const std::size_t stringIndexMalloc = emitStringIndex(e, rt.stringIndex, rt, rt.utf8Length);

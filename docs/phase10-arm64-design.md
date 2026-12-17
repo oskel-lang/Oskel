@@ -1,35 +1,39 @@
 # PHASE 10.3f — the arm64 macOS slice (design)
 
 **Status: in progress.** The native backend emits x86-64 machine code. The
-arm64 slice has the encoder, the Mach-O container, the scalar lowering
+arm64 slice has the encoder, the Mach-O container, the lowering
 (`arm64::lowerArm64Chunk`), the runtime prelude and `arm64::lowerArm64Program`,
-which composes a whole image; `arm64_runtime_test` runs a hello, an arithmetic,
-a loop and a bool/nil/branch fixture on an arm64 macOS host, and the string
-methods `contains`, `startsWith`, `endsWith`, `indexOf`, `repeat`, `reversed`
-and `length` are lowered, and so are ranges (`..`, `..=`, `range(n)`,
-`range(a, b)`) and the error surface (`error`, `isError`/`$isError`, `$nonNull`,
-`assert`, `panic`, `repr`), so the acceptance fixture covers the whole portable
-surface this slice needs. What still refuses, each with its own message, is a
-non-scalar `LOADK` (a string constant needs a data section), a boxed upvalue and
-the opcodes that need the program runtime. The CLI does not route the target
-yet: `oskel build` names `aarch64-macos-aapcs64` and refuses it with exit 65, so
-it never emits an x86-64 image under an arm64 name.
+which composes a whole image; `arm64_runtime_test` runs the fixtures on an arm64
+macOS host and checks the words, the object and the image on every host. The
+lowered surface is the portable one the acceptance fixture needs: scalars and
+their conversions, string constants, closures and variadics, arrays, maps
+(literal/index keys included), ranges (`..`, `..=`, `range(n)`, `range(a, b)`),
+the error surface (`error`, `isError`/`$isError`, `$nonNull`, `assert`, `panic`,
+`repr`), the string methods `contains`, `startsWith`, `endsWith`, `indexOf`,
+`repeat`, `reversed`, `length` and the numeric half of `std.math`. The CLI routes
+the target: `oskel build --target macos-arm64`/`aarch64-macos-aapcs64` emits the
+Mach-O object and closes it with the host C compiler or `--linker own`; an
+opcode the lowering cannot express throws instead of emitting a wrong image.
 
 ## Atomic follow-ups
 
 Each closes with its own fixture; the order is the "Order of work" list below.
 
-- **String constants and boxed upvalues** (step 4): a non-scalar `LOADK` needs
-  the `__const` data section and an ADRP/PAGEOFF12 reference to it, and a boxed
-  upvalue needs the cell layout the x86-64 runtime uses. `§6 #50` is the map-key
-  half: a literal or indexed key is still refused by the arm64 lowering.
+- **String constants and boxed upvalues** (step 4, done): a non-scalar `LOADK`
+  reaches the `__const` data section through ADRP/PAGEOFF12, and a boxed upvalue
+  uses the x86-64 runtime's cell layout.
+- **Bound methods** (`§6 #56`): the inlined string fast path is the whole
+  surface; a map method (`§6 #50`) is one of the bodies the missing
+  `member_get`/`bound_call` pair would dispatch to. The literal/index map key
+  has landed (`oskel_map_key` renders it through `str`, escaping a leading tag
+  byte), so `m[1]` and `{1: ...}` work.
 - **FFI** (step 5, scalar surface done): the AAPCS64 extern thunk marshals
   every scalar and pointer class; callbacks, a struct by value and a C variadic
   are still refused by name.
 - **Unwind** (step 6, done): arm64 compact unwind and `LC_FUNCTION_STARTS`.
-- **The CLI** (step 7): route `aarch64-macos-aapcs64` to
-  `arm64::lowerArm64Program` once the surface is complete, and re-enable the
-  execution tests on the arm64 runner.
+- **The CLI** (step 7, done): `aarch64-macos-aapcs64` routes to
+  `arm64::lowerArm64Program`; what is left is re-enabling the execution tests on
+  the arm64 runner.
 - **The library block** (`§6 #28`): the ADRP/PAGEOFF12 pair for `oskel_data`,
   which is what a `--emit-object` library needs before arm64 can build one.
 

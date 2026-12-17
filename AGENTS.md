@@ -2061,10 +2061,14 @@ corpus are clean.
   read its tag, `$nonNull` (`a!!`) answers its argument or raises the VM's
   sentence, `.message`/`.code` are the two members, `assert` reports its string
   argument (or `assertion failed`) and `panic` reports `str(value)` through
-  `oskel_fail` with exit 70. What is still missing is the bit-cast builtins
-  (`doubleBits`/`bitsDouble`/`floatBits`/`bitsFloat`), non-string map keys
-  (item 50), the bound-method surface beyond the inlined string fast path
-  (item 56), the source-position tracking the x86-64 image carries, the
+  `oskel_fail` with exit 70. A map's literal/index key is rendered through
+  `str` by one helper (`oskel_map_key`, escaping a string that begins with the
+  tag byte), so `{1: ...}` and `{"1": ...}` name one entry. What is still
+  missing is the bit-cast builtins
+  (`doubleBits`/`bitsDouble`/`floatBits`/`bitsFloat`), the bound-method surface
+  beyond the inlined string fast path (item 56), which is also what the
+  type-tagged map *method* keys need (item 50), the source-position tracking
+  the x86-64 image carries, the
   struct/callback/variadic half of the extern thunk and the `-r` relocatable
   merge (item 28); the fixture is `tests/native_build_arm64.oskl`, also on the
   x86-64 parity list so its expectations are checked on every runner, and

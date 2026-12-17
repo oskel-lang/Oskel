@@ -1745,6 +1745,14 @@ module. The generated field and method builders stay internal (`$` names), so
 they do not become user-visible exports; they are reachable only through the
 class the import binds.
 
+A plain `import modules.animals;` binds `animals.Animal` (and
+`modules.animals.Animal`), never `Animal` on its own, so `extends Animal` after
+it is an error rather than a silent addition: the diagnostic names the modules
+the file does import (`class 'Dog' extends unknown class 'Animal' (this file
+imports: modules.animals)`). A selective import (`import { Animal } from
+modules.animals;`) or a wildcard is what binds the plain name, and the same
+rule holds for the interfaces of an `implements` list.
+
 ### 4.7.2 `interface` and `trait`
 
 

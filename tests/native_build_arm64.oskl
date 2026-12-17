@@ -194,3 +194,24 @@ print(str([1, 2]));
 print(["q\"uote", "tab\there"]);
 print([[[[[[[[[[1]]]]]]]]]]);
 print("a,b,,c".split(","));
+
+// Map keys: the literal/index form renders a non-string key through `str`, so
+// `{1: ...}` and `{"1": ...}` name one entry, and a string that begins with
+// the tag byte is escaped so a literal can never be read as a tagged key.
+let keys = {};
+keys[1] = "one";
+keys[true] = "yes";
+keys[1.5] = "half";
+keys[2.0] = "two";
+keys[nil] = "none";
+keys[[1, 2]] = "pair";
+print(keys);
+print(keys[1], keys[true], keys[1.5], keys[2.0], keys[nil], keys[[1, 2]]);
+print(keys["1"], keys[2], len(keys));
+let tagged = chr(1) + "i1";
+let escaped = {};
+escaped[tagged] = 7;
+print(escaped[tagged], len(escaped));
+for k in keys {
+  print(k);
+}

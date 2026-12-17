@@ -362,10 +362,13 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     and bare at the top level, and a value past depth 8 renders `...`. The
     pieces are joined with `oskel_concat`, so a large container is quadratic
     until the backend grows a string builder -- do not point a `join`-shaped
-    workload at an arm64 image yet. Still open: the bit-cast builtins
-    (`doubleBits`/`bitsDouble`/`floatBits`/`bitsFloat`), non-string map keys
-    (item 50), the bound-method surface beyond the inlined string fast path
-    (item 56), the source-position tracking the x86-64 image carries, the
+    workload at an arm64 image yet. A map's literal/index key is rendered
+    through `str` by `oskel_map_key`, so `{1: ...}` and `{"1": ...}` name one
+    entry. Still open: the bit-cast builtins
+    (`doubleBits`/`bitsDouble`/`floatBits`/`bitsFloat`), the bound-method
+    surface beyond the inlined string fast path (item 56), which is also what
+    the type-tagged map *method* keys need (item 50), the source-position
+    tracking the x86-64 image carries, the
     struct/callback/variadic half of the extern thunk (HFA, a small non-HFA
     struct in x0/x1, a larger one through memory or a hidden x8 `sret`, and
     `mmap(MAP_JIT)` plus `pthread_jit_write_protect_np` for a callback's
@@ -911,17 +914,19 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 ---
 
-50. **[P2] Non-string literal/index map keys are not lowered by the arm64 backend.**
-    `INDEX`/`SETTABLE` on a map in `arm64_lower.cpp` still require the key's
-    tag to be `Str` and fail with `map keys must be strings`; the x86-64
-    backend and WebAssembly stringify a literal/index key, and the VM does the
-    same. A program that uses `m[1]` therefore works on those engines and
-    fails cleanly on `arm64-macos-aapcs64`. The map *method* keys (`has`,
-    `get`, `set`, `delete`) are type-tagged on x86-64 and WebAssembly and are
-    part of the same gap. Unblocked by an arm64 `oskel_map_key_literal`
-    helper (the runtime has `str` and `concat` now, so the literal can be
-    stringified the way the other engines do it) or by making the arm64 map
-    lookup compare the original key value instead of a canonical string.
+50. **[P2] Non-string map *method* keys are not lowered by the arm64 backend.**
+    The literal/index half has landed: `INDEX`/`SETTABLE` on a map call the
+    arm64 `oskel_map_key` helper, which renders a non-string key through `str`
+    (so `{1: ...}` and `{"1": ...}` name one entry) and escapes a string that
+    begins with the tag byte as `\x01s`, exactly as the x86-64
+    `oskel_map_key_literal` does. What is left is the method form: `has`,
+    `get`, `set` and `delete` take a **type-tagged** key on x86-64 and
+    WebAssembly and compare the value in the VM (`hasTyped`), so `m.has(1)` is
+    false for a map whose key is the string `"1"` on every engine. The arm64
+    backend binds no map method at all today, which is item 56's gap: a map
+    method is only reachable once `member_get`/`bound_call` exist, and the
+    tagged key is one of the bodies those helpers dispatch to. Closed when the
+    method half runs on `arm64-macos-aapcs64` with the VM's answers.
 
 51. **[P2] A string's code-point index is cached by the VM only.**
     `len(s)` and `s[i]` rescan the text on every access in the x86-64 runtime
@@ -1051,8 +1056,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     Unblocked by an arm64 `member_get`/`bound_call` pair over
     `native/methods.h` -- the two runtime helpers the x86-64 backend already
     emits -- so the fast path stays a fast path and every other name falls back
-    to the generic call instead of failing. Item 50 (map keys) is the same
-    shape of gap in the same backend.
+    to the generic call instead of failing. Item 50's remaining half (the
+    type-tagged map method keys) is one of the bodies those helpers dispatch
+    to, so it closes with this item.
 
 64. **[P2] A range whose last value is the end of the `int` range never
     terminates.**
