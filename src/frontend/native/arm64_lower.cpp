@@ -7189,8 +7189,8 @@ std::size_t emitMathBuiltin(Encoder& e, const Runtime& rt, const MathSpec& spec,
 // slot to each one the program reads, and `lowerArm64Program` emits its body
 // only for those, so an image without a math call keeps its bytes.
 bool isMathBuiltinName(const std::string& name) {
-  for (const char* known : {"floor", "ceil", "round", "sqrt", "pow", "sin", "cos", "tan", "log",
-                            "exp"}) {
+  for (const char* known :
+       {"floor", "ceil", "round", "sqrt", "pow", "sin", "cos", "tan", "log", "exp"}) {
     if (name == known) return true;
   }
   return false;
@@ -7731,12 +7731,11 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   // program that calls one of them emits it even without `type()`.
   const bool usesTypeTail =
       usesCoreBuiltins || !globals.mathSlots.empty() || chunkMentions(proto, "contains") ||
-      chunkMentions(proto, "startsWith") ||
-      chunkMentions(proto, "endsWith") || chunkMentions(proto, "indexOf") ||
-      chunkMentions(proto, "repeat") || chunkMentions(proto, "substr") ||
-      chunkMentions(proto, "replace") || chunkMentions(proto, "replaceFirst") ||
-      chunkMentions(proto, "padStart") || chunkMentions(proto, "padEnd") ||
-      chunkMentions(proto, "split");
+      chunkMentions(proto, "startsWith") || chunkMentions(proto, "endsWith") ||
+      chunkMentions(proto, "indexOf") || chunkMentions(proto, "repeat") ||
+      chunkMentions(proto, "substr") || chunkMentions(proto, "replace") ||
+      chunkMentions(proto, "replaceFirst") || chunkMentions(proto, "padStart") ||
+      chunkMentions(proto, "padEnd") || chunkMentions(proto, "split");
   if (usesTypeTail) {
     TypeNames typeNames;
     typeNames.table = {
@@ -7780,9 +7779,10 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
     MathSpec used = spec;
     used.body = e.newLabel();
     used.slot = slot->second;
-    const Message arity = addMessage(e, blobs, std::string(spec.name) + "() expects " +
-                                                      std::to_string(spec.arity) +
-                                                      (spec.arity == 1 ? " argument" : " arguments"));
+    const Message arity =
+        addMessage(e, blobs,
+                   std::string(spec.name) + "() expects " + std::to_string(spec.arity) +
+                       (spec.arity == 1 ? " argument" : " arguments"));
     // The type tail is concatenated, so it has to be a length-prefixed
     // `AotString`: `emitTypeFail` reads the length out of the first operand.
     const Message typePrefix =

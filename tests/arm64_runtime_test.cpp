@@ -302,16 +302,14 @@ static void testExecution() {
   // The libm-backed builtins: the value each answers, the int passthrough of
   // the three rounding ones and the imports the image needs to run them.
   {
-    const arm64::Arm64Image mathImage =
-        arm64::lowerArm64Program(compileSource(kMathSource));
+    const arm64::Arm64Image mathImage = arm64::lowerArm64Program(compileSource(kMathSource));
     std::vector<std::string> imported;
     for (const ExternalRef& ref : mathImage.externals) imported.push_back(ref.symbol);
     for (const char* name : {"sqrt", "floor", "ceil", "round", "pow", "sin", "cos", "exp", "log"}) {
       check(std::find(imported.begin(), imported.end(), name) != imported.end(),
             (std::string("the math image imports ") + name).c_str());
     }
-    runImage(linkProgram(mathImage),
-             "true\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n",
+    runImage(linkProgram(mathImage), "true\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n",
              "the math image matches the VM");
   }
   // `print`/`str` of a container: the brackets, the quoted strings, the nested
