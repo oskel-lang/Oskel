@@ -7,6 +7,7 @@
   let m = concurrent.ConcurrentMap();
   let h = concurrent.ConcurrentHashMap();
   let q = concurrent.BlockingQueue(16);
+  let c = concurrent.CopyOnWriteArrayList();
 
 It is deliberately separate from `std.collections`: these classes import
 `std.thread`, so importing this facade makes the program a hosted one. A
@@ -32,4 +33,40 @@ The conventional `ConcurrentHashMap` spelling of `ConcurrentMap`.
 let
 
 A blocking FIFO queue with an optional capacity.
+
+### `ArrayBlockingQueue`
+
+let
+
+A bounded blocking FIFO queue.
+
+### `ConcurrentLinkedQueue`
+
+let
+
+A mutex-protected unbounded FIFO queue.
+
+### `ConcurrentLinkedDeque`
+
+let
+
+A mutex-protected double-ended queue.
+
+### `LinkedBlockingDeque`
+
+let
+
+A bounded or unbounded blocking double-ended queue.
+
+### `CopyOnWriteArrayList`
+
+let
+
+A thread-safe list with copy-on-write snapshots.
+
+### `CopyOnWriteArraySet`
+
+let
+
+A thread-safe set with copy-on-write snapshots.
 

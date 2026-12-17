@@ -1,0 +1,192 @@
+// VM/AOT parity fixture for the inline range step at a `for-in` site
+// (PHASE 14.19).
+//
+// The generic `oskel_iter_next` helper decides the direction, the bound and the
+// step on every turn behind a call. The lowering now steps a range at the site,
+// so every shape the helper distinguishes has to come out the same: an
+// ascending and a descending range, exclusive and inclusive, an empty one, a
+// single element, negative bounds, a range held in a variable and iterated
+// twice, the iterated variable reassigned inside the body (which must fall back
+// to the helper and still follow the helper's cursor rule), nested loops, and a
+// `for k, v in range`, which is a fatal error in both engines.
+//
+// The VM runs this file unchanged, and `oskel build` must print the same bytes.
+
+fn sumExclusive(): int {
+  var s = 0;
+  for i in 0..5 {
+    s = s + i;
+  }
+  return s;  // 0+1+2+3+4
+}
+
+fn sumInclusive(): int {
+  var s = 0;
+  for i in 0..=5 {
+    s = s + i;
+  }
+  return s;  // 0..5
+}
+
+fn collectDescending(): string {
+  var out = "";
+  for i in 5..0 {
+    out = out + str(i);
+  }
+  return out;  // "54321"
+}
+
+fn collectDescendingInclusive(): string {
+  var out = "";
+  for i in 5..=0 {
+    out = out + str(i);
+  }
+  return out;  // "543210"
+}
+
+fn collectNegative(): string {
+  var out = "";
+  for i in -2..2 {
+    out = out + str(i) + ",";
+  }
+  return out;  // "-2,-1,0,1,"
+}
+
+fn emptyRanges(): string {
+  var out = "";
+  for i in 3..3 {  // exclusive with equal bounds: no turn at all
+    out = out + "x";
+  }
+  return out == "" ? "empty" : out;
+}
+
+fn adjacentDescending(): int {
+  // start > end is descending, so an exclusive adjacent range still yields one
+  // value -- the mirror of the ascending empty case above.
+  var s = 0;
+  for i in 3..2 {
+    s = s + i;
+  }
+  return s;  // 3
+}
+
+fn singleElement(): int {
+  var n = 0;
+  for i in 7..=7 {
+    n = n + i;
+  }
+  return n;
+}
+
+fn rangeInAVariable(): string {
+  var r = 1..4;
+  var out = "";
+  for i in r {
+    out = out + str(i);
+  }
+  for i in r {
+    out = out + str(i);
+  }
+  return out;  // "123123"
+}
+
+// The body reassigns the iterated variable, so the tag check fails on the next
+// turn and the helper steps with the cursor as the current value -- the same
+// rule the inline path uses, which is what keeps the two in step.
+fn reassignedInside(): string {
+  var r = 0..4;
+  var out = "";
+  for i in r {
+    out = out + str(i);
+    if (i == 0) {
+      r = 10..12;
+    }
+  }
+  return out;
+}
+
+fn nested(): string {
+  var out = "";
+  for a in 0..2 {
+    for b in 0..2 {
+      out = out + str(a) + str(b) + " ";
+    }
+  }
+  return out;
+}
+
+fn rangeFromFunction(): int {
+  var n = 0;
+  for i in bounds() {
+    n = n + i;
+  }
+  return n;
+}
+
+// A range that comes out of a container, so the site's iterable is not a
+// literal and the inner loop runs once per outer turn.
+fn rangesFromAnArray(): string {
+  var ranges = [0..2, 5..=6];
+  var out = "";
+  for r in ranges {
+    for i in r {
+      out = out + str(i);
+    }
+    out = out + "|";
+  }
+  return out;  // "01|56|"
+}
+
+fn bounds(): any {
+  return 2..=4;
+}
+
+fn withBreakAndContinue(): string {
+  var out = "";
+  for i in 0..10 {
+    if (i == 2) {
+      continue;
+    }
+    if (i == 5) {
+      break;
+    }
+    out = out + str(i);
+  }
+  return out;  // "0134"
+}
+
+fn keyValueOverRangeIsAnError(): string {
+  var r = 0..2;
+  let res = pcall(() => {
+    for k, v in r {
+      print(k);
+    }
+  });
+  if (res.ok) {
+    return "no error";
+  }
+  if (res.error == nil) {
+    return "nil error";
+  }
+  return res.error.message;
+}
+
+fn main(): void {
+  print("exclusive ${sumExclusive()}");
+  print("inclusive ${sumInclusive()}");
+  print("descending ${collectDescending()}");
+  print("descending inclusive ${collectDescendingInclusive()}");
+  print("negative ${collectNegative()}");
+  print("empty ${emptyRanges()}");
+  print("adjacent descending ${adjacentDescending()}");
+  print("single ${singleElement()}");
+  print("variable ${rangeInAVariable()}");
+  print("reassigned ${reassignedInside()}");
+  print("nested ${nested()}");
+  print("from function ${rangeFromFunction()}");
+  print("from array ${rangesFromAnArray()}");
+  print("break/continue ${withBreakAndContinue()}");
+  print("key/value ${keyValueOverRangeIsAnError()}");
+}
+
+main();

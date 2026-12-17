@@ -76,6 +76,64 @@ fn main(): void {
   print(unbounded.capacity(), unbounded.remainingCapacity(), unbounded.size());
   print(pcall(() => concurrent.BlockingQueue(-1)).error.message);
 
+  let cow = concurrent.CopyOnWriteArrayList();
+  cow.add(1).add(2).addAll([3, 4]);
+  print(cow.size(), cow.get(0), cow.getOr(9, "none"), cow.contains(3), cow.indexOf(4));
+  print(cow.addIfAbsent(2), cow.addIfAbsent(5), cow.size());
+  print(cow.set(0, 9).removeAt(1), cow.toArray(), cow.snapshot());
+  print(cow.remove(9), cow.toArray(), cow.first(), cow.last());
+  cow.clear();
+  print(cow.isEmpty(), cow.size());
+
+  let cowSet = concurrent.CopyOnWriteArraySet();
+  print(cowSet.add("a").add("a").size(), cowSet.add("b").size());
+  print(cowSet.contains("a"), cowSet.remove("a"), cowSet.remove("a"), cowSet.toArray());
+
+  let clq = concurrent.ConcurrentLinkedQueue();
+  print(clq.add(1).offer(2), clq.offer(3), clq.size(), clq.peek(), clq.poll());
+  print(clq.toArray(), clq.contains(2), clq.drain(), clq.isEmpty());
+
+  let cld = concurrent.ConcurrentLinkedDeque();
+  cld.addFirst(2).addLast(3).addFirst(1);
+  print(cld.toArray(), cld.peekFirst(), cld.peekLast(), cld.size());
+  print(cld.pollFirst(), cld.pollLast(), cld.toArray());
+
+  let abq = concurrent.ArrayBlockingQueue(2);
+  print(abq.put(1).put(2).size(), abq.isFull(), abq.offer(3), abq.remainingCapacity());
+  print(abq.take(), abq.poll(), abq.peekOr("empty"), abq.isEmpty());
+
+  let lbd = concurrent.LinkedBlockingDeque(2);
+  lbd.putFirst(2).putLast(3);
+  print(lbd.size(), lbd.isFull(), lbd.offerFirst(1), lbd.toArray());
+  print(lbd.takeFirst(), lbd.takeLast(), lbd.isEmpty());
+  lbd.putLast("x").close();
+  print(lbd.takeLast(), lbd.takeLast().message.contains("closed"),
+  pcall(() => lbd.putLast("y")).ok);
+
+  let sharedList = concurrent.CopyOnWriteArrayList();
+  let sharedQueue = concurrent.ConcurrentLinkedQueue();
+  let workers2 = [];
+  var w = 0;
+  while (w < 4) {
+    workers2[len(workers2)] = thread.start(() => {
+      var j = 0;
+      while (j < 50) {
+        sharedList.add(j);
+        sharedQueue.offer(j);
+        j = j + 1;
+      }
+      return 0;
+    });
+    w = w + 1;
+  }
+  for worker in workers2 {
+    worker.join();
+  }
+  print(sharedList.size(), sharedQueue.size());
+  print(pcall(() => concurrent.CopyOnWriteArrayList().first()).ok);
+  print(pcall(() => concurrent.ConcurrentLinkedQueue().offer(nil)).ok);
+  print(pcall(() => concurrent.ArrayBlockingQueue(0)).ok);
+
   print("concurrent collections ok");
 }
 

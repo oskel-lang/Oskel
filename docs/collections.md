@@ -25,8 +25,10 @@
   ```
 
   The thread-safe classes are in `std.collections.concurrent` instead:
-  `ConcurrentMap`, `ConcurrentHashMap` and `BlockingQueue` reach `std.thread`,
-  so a program that only needs the portable collections must not import that
+  `ConcurrentMap`, `ConcurrentHashMap`, `BlockingQueue`, `ArrayBlockingQueue`,
+  `ConcurrentLinkedQueue`, `ConcurrentLinkedDeque`, `LinkedBlockingDeque`,
+  `CopyOnWriteArrayList` and `CopyOnWriteArraySet` reach `std.thread`, so a
+  program that only needs the portable collections must not import that
   facade.
 
   `ArrayDeque`, `LinkedQueue` and `LinkedStack` are conventional spellings of
@@ -419,6 +421,94 @@ unbounded.
 
 `take` returns an error value after the queue is closed and drained; `put`
 raises after close.
+
+## `ArrayBlockingQueue`
+
+A bounded blocking FIFO queue from `std.collections.concurrent`; the capacity
+must be positive. It delegates to `BlockingQueue`, so the blocking and closing
+rules are identical.
+
+| Method | Result |
+| --- | --- |
+| `put(value)` / `offer(value)` | Blocking add, or non-blocking add answering whether it fit. |
+| `take()` / `poll()` / `peekOr(fallback)` | Blocking remove, non-blocking remove (`nil` when empty), or read the head. |
+| `size()`, `capacity()`, `remainingCapacity()`, `isEmpty()`, `isFull()`, `isClosed()` | Queue state. |
+| `close()`, `drain()`, `clear()`, `each(f)` | Close and wake waiters, remove every value, or inspect without removing. |
+
+## `ConcurrentLinkedQueue`
+
+An unbounded FIFO queue from `std.collections.concurrent`. One mutex protects
+the links; it is thread-safe, not lock-free. `nil` is not a valid element, so
+`poll` can answer `nil` for an empty queue without ambiguity.
+
+| Method | Result |
+| --- | --- |
+| `add(value)` / `offer(value)` | Append and return the queue, or append and answer whether it was accepted. |
+| `poll()` / `peek()` / `peekOr(fallback)` | Remove the head, read it, or read it with a fallback. |
+| `size()`, `isEmpty()`, `contains(value)` | Queue state and membership. |
+| `toArray()`, `drain()`, `clear()`, `each(f)` | A copy, remove every value, empty, or inspect without removing. |
+
+## `ConcurrentLinkedDeque`
+
+A double-ended queue from `std.collections.concurrent`, protected by one mutex.
+`nil` is not a valid element.
+
+| Method | Result |
+| --- | --- |
+| `addFirst(value)` / `addLast(value)` | Add at either end and return the deque. |
+| `offerFirst(value)` / `offerLast(value)` | Non-blocking add answering whether it was accepted. |
+| `pollFirst()` / `pollLast()` | Remove an end, or `nil` when empty. |
+| `peekFirst()` / `peekLast()` / `peekFirstOr(f)` / `peekLastOr(f)` | Read an end without removing it. |
+| `size()`, `isEmpty()`, `contains(value)` | Deque state and membership. |
+| `toArray()`, `clear()`, `each(f)` | A copy, empty, or inspect without removing. |
+
+## `LinkedBlockingDeque`
+
+A bounded or unbounded blocking double-ended queue from
+`std.collections.concurrent`. Capacity 0 is unbounded. A producer parks while a
+bounded deque is full and a consumer parks while it is empty; either end is
+independent. `nil` is not a valid element.
+
+| Method | Result |
+| --- | --- |
+| `putFirst(value)` / `putLast(value)` | Blocking add at either end. |
+| `offerFirst(value)` / `offerLast(value)` | Non-blocking add answering whether it fit. |
+| `takeFirst()` / `takeLast()` | Blocking remove from either end. |
+| `pollFirst()` / `pollLast()` | Non-blocking remove, or `nil` when empty. |
+| `peekFirst()` / `peekLast()` / `peekFirstOr(f)` / `peekLastOr(f)` | Read an end without removing it. |
+| `size()`, `capacity()`, `remainingCapacity()`, `isEmpty()`, `isFull()`, `isClosed()` | Deque state; `remainingCapacity` is `-1` when unbounded. |
+| `close()`, `drain()`, `clear()`, `contains(value)`, `toArray()`, `each(f)` | Close and wake waiters, or the usual shape. |
+
+`takeFirst`/`takeLast` return an error value after the deque is closed and
+drained; the put forms raise after close.
+
+## `CopyOnWriteArrayList`
+
+A thread-safe list from `std.collections.concurrent`. A mutation copies the
+backing array and publishes the new snapshot under a mutex, so a reader that
+took a snapshot never observes a half-written change.
+
+| Method | Result |
+| --- | --- |
+| `add(value)` / `addAll(values)` | Append one or many and return the list. |
+| `addIfAbsent(value)` | Append only when absent; answers whether it inserted. |
+| `get(index)` / `getOr(index, fallback)` / `set(index, value)` | Indexed read, fallback read, or replace. |
+| `removeAt(index)` / `remove(value)` | Remove by position or by equality. |
+| `contains(value)`, `indexOf(value)`, `lastIndexOf(value)` | Membership and positions. |
+| `size()`, `isEmpty()`, `first()` / `firstOr(f)`, `last()` / `lastOr(f)` | Size and ends. |
+| `toArray()` / `snapshot()`, `clear()`, `each(f)` | A copy of the current snapshot, empty, or inspect. |
+
+## `CopyOnWriteArraySet`
+
+A thread-safe set from `std.collections.concurrent`, backed by
+`CopyOnWriteArrayList` and therefore sharing its snapshot semantics. Equality
+is structural.
+
+| Method | Result |
+| --- | --- |
+| `add(value)` / `addAll(values)` | Insert when absent and return the set. |
+| `remove(value)` / `contains(value)` | Membership changes and queries. |
+| `size()`, `isEmpty()`, `toArray()` / `snapshot()`, `clear()`, `each(f)` | The usual shape. |
 
 ## `MultiMap`
 

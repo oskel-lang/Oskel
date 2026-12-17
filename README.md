@@ -11,8 +11,13 @@ and a browser demo are one language and one toolchain instead of four.
 
 ![The std.ui widget gallery running natively](examples/ui/screenshots/gallery.png)
 
-*`examples/ui/gallery.oskl`, a `std.ui` widget gallery; the same widget tree
-also runs in a browser through WebAssembly (`examples/ui/browser`).*
+*`examples/ui/gallery.oskl`, a `std.ui` widget gallery running natively.*
+
+![The same widget tree in a browser](examples/ui/browser/screenshots/gallery.png)
+
+*The same widget tree through WebAssembly in Chromium
+(`examples/ui/browser/gallery.oskl`). One source, two hosts: SDL3 and Skia on
+the desktop, the DOM and Canvas 2D in the browser.*
 
 **Oskel** is a dynamic, general-purpose programming language implemented from scratch in **C++17**. The project includes the lexer, the parser, the AST, the bytecode compiler, the register-based virtual machine and the standard library, with no external dependencies beyond the C++ standard library.
 
@@ -120,7 +125,7 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
 - `@Deprecated` functions: every call or reference warns at its position, the flag follows the export across modules, and `@Deprecated(forRemoval = true)` says the function will be removed.
 - Modules with Java-style `import`, and C interop via `extern "C"` / `native fn`.
 - Built-in standard library: strings, arrays, maps, math, files, network address text, hosted POSIX TCP sockets (`std.internal.net`) and asynchronous socket reads (`std.internal.net_async`), the hosted C error surface (`std.clib`) and utilities.
-- Stateful collections: `std.collections.ArrayList`, `Stack`/`LinkedStack`, `Queue`/`LinkedQueue`, `Deque`/`ArrayDeque`, `Set`/`HashSet`/`LinkedHashSet`, `Bag`, `PriorityQueue`, `LruCache`, `RingBuffer`, `LinkedList`, `HashMap`/`LinkedHashMap`, `SortedSet`/`TreeSet`, `SortedMap`/`TreeMap`, `SortedBag`/`TreeBag`, `MultiMap`, `Trie`, `UnionFind`, `BitSet`, `Graph` and `Digraph` are class modules over arrays and typed-key maps; the grouped `std.collections.*` facade re-exports them beside the free functions. `ConcurrentMap`/`ConcurrentHashMap` and `BlockingQueue` live in `std.collections.concurrent` because they use `std.thread`. See [Collections](docs/collections.md).
+- Stateful collections: `std.collections.ArrayList`, `Stack`/`LinkedStack`, `Queue`/`LinkedQueue`, `Deque`/`ArrayDeque`, `Set`/`HashSet`/`LinkedHashSet`, `Bag`, `PriorityQueue`, `LruCache`, `RingBuffer`, `LinkedList`, `HashMap`/`LinkedHashMap`, `SortedSet`/`TreeSet`, `SortedMap`/`TreeMap`, `SortedBag`/`TreeBag`, `MultiMap`, `Trie`, `UnionFind`, `BitSet`, `Graph` and `Digraph` are class modules over arrays and typed-key maps; the grouped `std.collections.*` facade re-exports them beside the free functions. `ConcurrentMap`/`ConcurrentHashMap`, `BlockingQueue`/`ArrayBlockingQueue`, `ConcurrentLinkedQueue`/`ConcurrentLinkedDeque`, `LinkedBlockingDeque`, `CopyOnWriteArrayList` and `CopyOnWriteArraySet` live in `std.collections.concurrent` because they use `std.thread`. See [Collections](docs/collections.md).
 - **Descriptive statistics (`std.stats`)**: `mean`, `median`, `mode`/`modes`,
   population and sample `variance`/`stddev`, quantiles, percentiles and
   quartiles, `span`, `frequency`/`histogram`, and `covariance`/`correlation`.
@@ -987,21 +992,38 @@ Current limitations:
 - The maximum call depth is 100000; interpreted frames live on the heap, so the guard is a runaway-recursion backstop rather than a small fixed stack limit.
 - Memory is managed with reference counting plus a cycle collector (`src/core/gc.h`) that reclaims unreachable cycles, including a bound native method stored in its own receiver (`a.f = a.push`).
 
-Ideas for future versions:
+### Public roadmap
 
-- **Parity before new surface.** The VM and the x86-64 AOT backend define the
-  language today. WebAssembly is closing the last host-backed gaps (the file
-  family, which a WASI or Node host can back, landed; the string methods and
-  the remaining builtin families follow) and arm64 is on the CLI now
-  (`--target macos-arm64`, hosted) with the rest of the `Core` builtin
-  catalogue, non-string map keys and source positions still to come. A
-  feature that does not run on all three engines is unfinished, and the JIT
-  stays inside its formal subset until the core is complete there.
-- Completing the remaining AOT targets and container work (PHASE 7/10):
+The numbered, item-level backlog is [`docs/BACKLOG.md`](docs/BACKLOG.md);
+this is the shape of it.
+
+Shipped:
+
+- [x] One front end, three destinations: the register VM, the x86-64 AOT
+  backend (freestanding, hosted and bare metal) and WebAssembly.
+- [x] The declarative UI toolkit (`std.ui`) over SDL3 and Skia, and the same
+  widget tree in a browser (see the two screenshots above).
+- [x] Real OS threads with `Mutex` and `Channel`, and `async`/`await`.
+- [x] The project's own linker (`--linker own`) for ELF, PE and Mach-O.
+- [x] Package manager (`oskelp`), documentation generator (`oskeldoc`),
+  linter (`oskelint`), formatter (`oskel fmt`) and language server.
+
+Next:
+
+- [ ] **Parity before new surface.** The VM and the x86-64 AOT backend define
+  the language today. WebAssembly is closing the last host-backed gaps (the
+  file family landed; the string methods and the remaining builtin families
+  follow) and arm64 is on the CLI now (`--target macos-arm64`, hosted) with
+  the rest of the `Core` builtin catalogue, non-string map keys and source
+  positions still to come. A feature that does not run on all three engines is
+  unfinished, and the JIT stays inside its formal subset until the core is
+  complete there.
+- [ ] Completing the remaining AOT targets and container work (PHASE 7/10):
   the portable language and library surface already compiles to native code.
-- User-defined methods on structs.
-- Better Unicode support (grapheme clusters and locale-aware case mapping).
-- More tooling: a debugger.
+- [ ] User-defined methods on structs.
+- [ ] Better Unicode support (grapheme clusters and locale-aware case
+  mapping).
+- [ ] More tooling: a debugger.
 
 Editor support: a VS Code extension lives in [`editors/vscode`](editors/vscode)
 and a NetBeans module in [`editors/netbeans`](editors/netbeans). Both use the

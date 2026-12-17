@@ -889,8 +889,10 @@ exit-65 refusal rather than an incomplete image.
   hosted-only, and an `export fn` is refused with the freestanding wording
   until the wrapper exists.
 - **Still missing:** the rest of the `Core` builtin catalogue the runtime seeds
-  (`abs`, `min`/`max`, the numeric conversions and the transcendentals,
-  `panic`/`error`/`assert`, `$range`, `$nonNull`, `len()` over a range),
+  (`int`/`double`/`float`/`bool`, the transcendentals and `floor`/`ceil`/
+  `round` that `std.math` calls, `repr`, `isError`, `panic`/`error`/`assert`,
+  `$range`, `$nonNull`, `len()` over a range -- `abs`, `min` and `max` are
+  `std.math` functions, not builtins, so they follow once those land),
   non-string map keys, the source-position tracking the x86-64 image carries,
   the AAPCS64 extern thunk (callbacks and struct-by-value) and the `-r`
   relocatable merge. A shape the lowering cannot handle throws instead of

@@ -10,6 +10,18 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.collections.concurrent` gains copy-on-write and linked queues.**
+  `CopyOnWriteArrayList` and `CopyOnWriteArraySet` publish a fresh snapshot on
+  every mutation under one mutex, so a reader that took `snapshot()` never sees
+  a half-written change. `ConcurrentLinkedQueue` and `ConcurrentLinkedDeque`
+  are mutex-protected, unbounded FIFO/deque structures; `ArrayBlockingQueue`
+  is the conventional bounded spelling over `BlockingQueue`, and
+  `LinkedBlockingDeque` is a bounded or unbounded blocking deque. All are plain
+  Oskel over `std.thread`, so they run on the VM and a hosted AOT image and a
+  freestanding/WebAssembly destination refuses them with the thread module's
+  error. `tests/native_build_concurrent_collections.oskl` covers the new
+  surface on both engines, including four workers appending to one list and
+  one queue.
 - **`std.http` gains media types and RFC 6265 cookies.** `std.http.mime` maps
   file names and URL paths to media types (`typeFor`), does the reverse
   (`extensionFor`), parses and formats `type/subtype; parameter=value`
@@ -1448,6 +1460,19 @@ may change between minor versions.
   way.
 
 ### Changed
+- **A `for-in` over a range steps the cursor inline.** The array walk (14.7) had
+  no range sibling, so `for i in 0..n` -- the loop a program actually writes --
+  called `oskel_iter_next` on every turn, and the helper recomputed the
+  direction, the bound, the inclusiveness and the step behind that call. The
+  ITER site now steps a range itself, following the helper's own rules: the
+  cursor is the current value, `start <= end` decides the direction, an
+  exclusive range stops before its bound and an inclusive one after it, and a
+  `for k, v in range` or a cursor of any other type still takes the helper and
+  its diagnostics. A loop that reads its variable goes 7.9 -> 5.0 ns per turn
+  and one that does not 6.5 -> 4.3, a nested pair 4.4 -> 3.2 (median of nine,
+  2 000 000 iterations, the compiler rebuilt with only this change swapped);
+  the equivalent `while` is 0.7, unmoved, so what is left is the slot traffic,
+  not the dispatch. Fixture: `tests/native_build_range_iter.oskl`.
 - **A construction reads the shared method table instead of calling for it.**
   The constructor fusion (14.17) removed the field-builder and `$setClass`
   calls and left `$class$methods$Name(self)` standing, a cache hit after the

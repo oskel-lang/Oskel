@@ -3996,7 +3996,39 @@ one line each and the detail lives in `CHANGELOG.md`; 14.6 was never used. From
   constructs two instances of one class and then 200 in a loop, so every
   construction after the first reads the cached table; `102_shared_method_table`
   and `native_build_shared_methods` pin the unbound bodies and the copy-on-write.
-
+- **14.19 (done) — a `for-in` over a range steps the cursor inline.** 14.7
+  gave an array an inline walk and left every other iterable on
+  `oskel_iter_next`, which recomputed the direction, the bound, the
+  inclusiveness and the step on every turn behind a call -- so `for i in 0..n`,
+  the loop a program actually writes, cost ten times the `while` loop that
+  measures the same work. The ITER site now steps a range itself: the tag check
+  is one compare, the cursor holds the current value (nil starts at `start`,
+  exactly as the helper does), and the direction is decided once per turn from
+  `start` versus `end`, which also picks the step (+1 or -1). An exclusive range
+  stops before its bound and an inclusive one after it, a descending range
+  mirrors the comparison, and a `for k, v in range` or a cursor that is neither
+  nil nor an int still reaches the helper and its diagnostics. The tag is
+  re-checked every turn because the body may reassign the iterated variable: the
+  cursor rule ("the current value", not an index) is what makes the inline and
+  the generic path agree in that case, and the fixture pins it. Measured (median
+  of nine runs of the whole process, 2 000 000 iterations, one tree with only
+  this change swapped, the compiler rebuilt either way): a loop that reads its
+  variable 7.9 -> 5.0 ns per turn (-38%), one that does not 6.5 -> 4.3 (-33%)
+  and a nested pair 4.4 -> 3.2 (-29%). The equivalent `while` is 0.7 ns, unmoved,
+  so what is left is the per-turn slot traffic -- the item, the cursor and the
+  done flag are three `AotValue` stores -- and the range header read, not the
+  dispatch; hoisting the header (it cannot change: a range is immutable, so only
+  a reassigned variable can make it stale) and promoting the cursor to a
+  register are the next two steps. `benchmarks/` does not see any of this
+  because every row measures `while` on purpose, which is why the gap survived.
+  Test:
+  `tests/native_build_range_iter.oskl` -- ascending and descending, exclusive
+  and inclusive, an empty ascending range and the adjacent descending one that
+  still yields a value, negative bounds, a single element, a range held in a
+  variable and iterated twice, one that comes out of an array and one out of a
+  function, the iterated variable reassigned inside the body, nested loops,
+  `break`/`continue`, and `for k, v in range` through `pcall`, whose message the
+  two engines must word identically.
 ### PHASE 15 — Real threads (`std.thread`) ✅
 
 `async fn` stays the cooperative layer: one interpreter thread, tasks that

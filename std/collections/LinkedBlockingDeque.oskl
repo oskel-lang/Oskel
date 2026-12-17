@@ -1,0 +1,283 @@
+/**
+ * `std.collections.LinkedBlockingDeque` is a class module: one file, one public
+ * class. The PascalCase file name is what makes
+ * `import std.collections.LinkedBlockingDeque;` bind the class itself instead
+ * of the module table (docs/language.md §18.6).
+ *
+ * A double-ended blocking queue with an optional capacity. A producer parks
+ * while a bounded deque is full and a consumer parks while it is empty; either
+ * end can be used independently.
+ *
+ *   import std.collections.concurrent;
+ *
+ *   let d = concurrent.LinkedBlockingDeque(2);
+ *   d.putFirst(1).putLast(2);
+ *   d.takeFirst()   // 1
+ *
+ * Capacity 0 is unbounded. `takeFirst`/`takeLast` return an error value after
+ * `close` and the final drain; the put forms raise after close. `nil` is not a
+ * valid element, so the poll forms can answer `nil` for an empty deque without
+ * ambiguity.
+ *
+ * This module imports `std.thread`, so a freestanding or WebAssembly image
+ * refuses it with the thread module's hosted-only error.
+ */
+import std.thread;
+import std.collections.Deque;
+
+/** A bounded or unbounded blocking double-ended queue. */
+class LinkedBlockingDeque {
+  /** The backing ring. */
+  _items: Deque;
+  /** Serializes every operation. */
+  _lock;
+  /** Wakes a consumer when an element arrives. */
+  _notEmpty;
+  /** Wakes a producer when a slot frees. */
+  _notFull;
+  /** The configured capacity; 0 means unbounded. */
+  _capacity: int = 0;
+  /** True after `close`. */
+  _closed: bool = false;
+
+  /** Creates a deque; `capacity` 0 is unbounded. */
+  fn init(capacity: int): void {
+    if (capacity < 0) {
+      panic("LinkedBlockingDeque: capacity must be zero or positive");
+    }
+    self._items = Deque();
+    self._lock = thread.Mutex();
+    self._notEmpty = thread.Condition();
+    self._notFull = thread.Condition();
+    self._capacity = capacity;
+    self._closed = false;
+  }
+
+  // Rejects the one value that would make the poll forms ambiguous.
+  fn _checkValue(value: any): void {
+    if (value == nil) {
+      panic("LinkedBlockingDeque: nil is not a valid element");
+    }
+  }
+
+  // True when a bounded deque has no free slot. Call under the lock.
+  fn _full(): bool {
+    return self._capacity > 0 && self._items.size() >= self._capacity;
+  }
+
+  /** Adds `value` at the front, parking while full. */
+  fn putFirst(value: any): LinkedBlockingDeque {
+    self._checkValue(value);
+    self._lock.with(() => {
+      while (self._full() && !self._closed) {
+        self._notFull.wait(self._lock);
+      }
+      if (self._closed) {
+        panic("LinkedBlockingDeque.putFirst: the deque is closed");
+      }
+      self._items.pushFront(value);
+      self._notEmpty.signal();
+    });
+    return self;
+  }
+
+  /** Adds `value` at the back, parking while full. */
+  fn putLast(value: any): LinkedBlockingDeque {
+    self._checkValue(value);
+    self._lock.with(() => {
+      while (self._full() && !self._closed) {
+        self._notFull.wait(self._lock);
+      }
+      if (self._closed) {
+        panic("LinkedBlockingDeque.putLast: the deque is closed");
+      }
+      self._items.pushBack(value);
+      self._notEmpty.signal();
+    });
+    return self;
+  }
+
+  /** Adds `value` at the front without blocking; answers whether it fit. */
+  fn offerFirst(value: any): bool {
+    self._checkValue(value);
+    return self._lock.with(() => {
+      if (self._closed || self._full()) {
+        return false;
+      }
+      self._items.pushFront(value);
+      self._notEmpty.signal();
+      return true;
+    });
+  }
+
+  /** Adds `value` at the back without blocking; answers whether it fit. */
+  fn offerLast(value: any): bool {
+    self._checkValue(value);
+    return self._lock.with(() => {
+      if (self._closed || self._full()) {
+        return false;
+      }
+      self._items.pushBack(value);
+      self._notEmpty.signal();
+      return true;
+    });
+  }
+
+  /** Removes and returns the front, parking while empty. */
+  fn takeFirst(): any {
+    return self._lock.with(() => {
+      while (self._items.isEmpty() && !self._closed) {
+        self._notEmpty.wait(self._lock);
+      }
+      if (self._items.isEmpty()) {
+        return error("LinkedBlockingDeque.takeFirst: the deque is closed");
+      }
+      let value = self._items.popFront();
+      self._notFull.signal();
+      return value;
+    });
+  }
+
+  /** Removes and returns the back, parking while empty. */
+  fn takeLast(): any {
+    return self._lock.with(() => {
+      while (self._items.isEmpty() && !self._closed) {
+        self._notEmpty.wait(self._lock);
+      }
+      if (self._items.isEmpty()) {
+        return error("LinkedBlockingDeque.takeLast: the deque is closed");
+      }
+      let value = self._items.popBack();
+      self._notFull.signal();
+      return value;
+    });
+  }
+
+  /** Removes and returns the front without blocking, or `nil` when empty. */
+  fn pollFirst(): any {
+    return self._lock.with(() => {
+      if (self._items.isEmpty()) {
+        return nil;
+      }
+      let value = self._items.popFront();
+      self._notFull.signal();
+      return value;
+    });
+  }
+
+  /** Removes and returns the back without blocking, or `nil` when empty. */
+  fn pollLast(): any {
+    return self._lock.with(() => {
+      if (self._items.isEmpty()) {
+        return nil;
+      }
+      let value = self._items.popBack();
+      self._notFull.signal();
+      return value;
+    });
+  }
+
+  /** Returns the front without removing it, or `nil` when empty. */
+  fn peekFirst(): any {
+    return self._lock.with(() => self._items.peekFrontOr(nil));
+  }
+
+  /** Returns the back without removing it, or `nil` when empty. */
+  fn peekLast(): any {
+    return self._lock.with(() => self._items.peekBackOr(nil));
+  }
+
+  /** Returns the front without removing it, or `fallback` when empty. */
+  fn peekFirstOr(fallback: any): any {
+    return self._lock.with(() => self._items.peekFrontOr(fallback));
+  }
+
+  /** Returns the back without removing it, or `fallback` when empty. */
+  fn peekLastOr(fallback: any): any {
+    return self._lock.with(() => self._items.peekBackOr(fallback));
+  }
+
+  /** Returns how many elements are queued. */
+  fn size(): int {
+    return self._lock.with(() => self._items.size());
+  }
+
+  /** The configured capacity; 0 means unbounded. */
+  fn capacity(): int {
+    return self._capacity;
+  }
+
+  /** How many more values fit; -1 when unbounded. */
+  fn remainingCapacity(): int {
+    if (self._capacity == 0) {
+      return -1;
+    }
+    return self._lock.with(() => {
+      let remaining = self._capacity - self._items.size();
+      return remaining > 0 ? remaining : 0;
+    });
+  }
+
+  /** True when the deque holds nothing. */
+  fn isEmpty(): bool {
+    return self.size() == 0;
+  }
+
+  /** True when a bounded deque is at capacity. */
+  fn isFull(): bool {
+    return self._capacity > 0 && self.size() >= self._capacity;
+  }
+
+  /** True after `close`. */
+  fn isClosed(): bool {
+    return self._lock.with(() => self._closed);
+  }
+
+  /** Closes the deque and wakes every parked caller. */
+  fn close(): LinkedBlockingDeque {
+    self._lock.with(() => {
+      self._closed = true;
+      self._notEmpty.broadcast();
+      self._notFull.broadcast();
+    });
+    return self;
+  }
+
+  /** Removes and returns every queued value, front to back. */
+  fn drain(): array {
+    return self._lock.with(() => {
+      let out = self._items.toArray();
+      self._items.clear();
+      self._notFull.broadcast();
+      return out;
+    });
+  }
+
+  /** Removes every queued value and returns the deque. */
+  fn clear(): LinkedBlockingDeque {
+    self._lock.with(() => {
+      self._items.clear();
+      self._notFull.broadcast();
+    });
+    return self;
+  }
+
+  /** True when `value` is queued (structural equality). */
+  fn contains(value: any): bool {
+    return self._lock.with(() => self._items.contains(value));
+  }
+
+  /** Returns a copy of the elements, front to back. */
+  fn toArray(): array {
+    return self._lock.with(() => self._items.toArray());
+  }
+
+  /** Calls `f(element)` for every element of one snapshot. */
+  fn each(f: function): LinkedBlockingDeque {
+    let snapshot = self.toArray();
+    for value in snapshot {
+      f(value);
+    }
+    return self;
+  }
+}

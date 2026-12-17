@@ -1,0 +1,232 @@
+/**
+ * `std.collections.CopyOnWriteArrayList` is a class module: one file, one
+ * public class. The PascalCase file name is what makes
+ * `import std.collections.CopyOnWriteArrayList;` bind the class itself instead
+ * of the module table (docs/language.md §18.6).
+ *
+ * A list whose mutations copy the backing array, so a reader that took a
+ * snapshot never observes a half-written change. Every mutation holds one
+ * mutex, which is what makes the copy-on-write sequence atomic across threads.
+ *
+ *   import std.collections.concurrent;
+ *
+ *   let xs = concurrent.CopyOnWriteArrayList();
+ *   xs.add("a").add("b");
+ *   let snapshot = xs.snapshot();
+ *   xs.add("c");
+ *   snapshot.size()   // 2
+ *
+ * Reads and writes are O(n) for a mutation and O(1) for an indexed read. The
+ * list is meant for read-mostly state: a writer copies the whole array, so a
+ * hot append loop belongs in `ArrayList` or `ConcurrentLinkedQueue` instead.
+ *
+ * This module imports `std.thread`, so a freestanding or WebAssembly image
+ * refuses it with the thread module's hosted-only error.
+ */
+import std.thread;
+
+/** A thread-safe list with copy-on-write snapshots. */
+class CopyOnWriteArrayList {
+  /** The current snapshot; mutations replace it, never edit it in place. */
+  _items: array = [];
+  /** Serializes the copy-and-publish sequence. */
+  _lock;
+
+  /** Creates an empty list. */
+  fn init(): void {
+    self._items = [];
+    self._lock = thread.Mutex();
+  }
+
+  // Rejects an index that cannot address an element.
+  fn _check(index: int): void {
+    if (index < 0 || index >= len(self._items)) {
+      panic("CopyOnWriteArrayList: index out of range");
+    }
+  }
+
+  // The index of `value` in the current snapshot, or -1.
+  fn _indexOf(value: any): int {
+    var i = 0;
+    while (i < len(self._items)) {
+      if (self._items[i] == value) {
+        return i;
+      }
+      i = i + 1;
+    }
+    return -1;
+  }
+
+  /** Appends `value` and returns the list. */
+  fn add(value: any): CopyOnWriteArrayList {
+    self._lock.with(() => {
+      self._items = self._items + [value];
+    });
+    return self;
+  }
+
+  /** Appends every element of `values` and returns the list. */
+  fn addAll(values: array): CopyOnWriteArrayList {
+    self._lock.with(() => {
+      self._items = self._items + values;
+    });
+    return self;
+  }
+
+  /** Appends `value` only when it is absent; answers whether it inserted. */
+  fn addIfAbsent(value: any): bool {
+    return self._lock.with(() => {
+      if (self._indexOf(value) >= 0) {
+        return false;
+      }
+      self._items = self._items + [value];
+      return true;
+    });
+  }
+
+  /** Returns the element at `index`; panics when out of range. */
+  fn get(index: int): any {
+    return self._lock.with(() => {
+      self._check(index);
+      return self._items[index];
+    });
+  }
+
+  /** Returns the element at `index`, or `fallback` when out of range. */
+  fn getOr(index: int, fallback: any): any {
+    return self._lock.with(() => {
+      if (index < 0 || index >= len(self._items)) {
+        return fallback;
+      }
+      return self._items[index];
+    });
+  }
+
+  /** Replaces the element at `index` and returns the list. */
+  fn set(index: int, value: any): CopyOnWriteArrayList {
+    self._lock.with(() => {
+      self._check(index);
+      let next = self._items[0: len(self._items)];
+      next[index] = value;
+      self._items = next;
+    });
+    return self;
+  }
+
+  /** Removes and returns the element at `index`; panics when out of range. */
+  fn removeAt(index: int): any {
+    return self._lock.with(() => {
+      self._check(index);
+      let value = self._items[index];
+      self._items = self._items[0: index] + self._items[index + 1: len(self._items)];
+      return value;
+    });
+  }
+
+  /** Removes the first structurally equal `value`; answers whether it existed. */
+  fn remove(value: any): bool {
+    return self._lock.with(() => {
+      let index = self._indexOf(value);
+      if (index < 0) {
+        return false;
+      }
+      self._items = self._items[0: index] + self._items[index + 1: len(self._items)];
+      return true;
+    });
+  }
+
+  /** Returns the first index of `value`, or `-1`. */
+  fn indexOf(value: any): int {
+    return self._lock.with(() => self._indexOf(value));
+  }
+
+  /** Returns the last index of `value`, or `-1`. */
+  fn lastIndexOf(value: any): int {
+    return self._lock.with(() => {
+      var i = len(self._items) - 1;
+      while (i >= 0) {
+        if (self._items[i] == value) {
+          return i;
+        }
+        i = i - 1;
+      }
+      return -1;
+    });
+  }
+
+  /** True when `value` is present. */
+  fn contains(value: any): bool {
+    return self.indexOf(value) >= 0;
+  }
+
+  /** Returns how many elements the list holds. */
+  fn size(): int {
+    return self._lock.with(() => len(self._items));
+  }
+
+  /** True when the list holds no elements. */
+  fn isEmpty(): bool {
+    return self.size() == 0;
+  }
+
+  /** Empties the list and returns it. */
+  fn clear(): CopyOnWriteArrayList {
+    self._lock.with(() => {
+      self._items = [];
+    });
+    return self;
+  }
+
+  /** Returns a copy of the current snapshot. */
+  fn toArray(): array {
+    return self._lock.with(() => self._items[0: len(self._items)]);
+  }
+
+  /** Alias of `toArray`, named for the copy-on-write contract. */
+  fn snapshot(): array {
+    return self.toArray();
+  }
+
+  /** Returns the first element; panics when the list is empty. */
+  fn first(): any {
+    return self._lock.with(() => {
+      if (len(self._items) == 0) {
+        panic("CopyOnWriteArrayList.first: the list is empty");
+      }
+      return self._items[0];
+    });
+  }
+
+  /** Returns the first element, or `fallback` when empty. */
+  fn firstOr(fallback: any): any {
+    return self.getOr(0, fallback);
+  }
+
+  /** Returns the last element; panics when the list is empty. */
+  fn last(): any {
+    return self._lock.with(() => {
+      if (len(self._items) == 0) {
+        panic("CopyOnWriteArrayList.last: the list is empty");
+      }
+      return self._items[len(self._items) - 1];
+    });
+  }
+
+  /** Returns the last element, or `fallback` when empty. */
+  fn lastOr(fallback: any): any {
+    let snapshot = self.toArray();
+    if (len(snapshot) == 0) {
+      return fallback;
+    }
+    return snapshot[len(snapshot) - 1];
+  }
+
+  /** Calls `f(element)` for every element of one snapshot. */
+  fn each(f: function): CopyOnWriteArrayList {
+    let snapshot = self.toArray();
+    for value in snapshot {
+      f(value);
+    }
+    return self;
+  }
+}
