@@ -215,3 +215,13 @@ print(escaped[tagged], len(escaped));
 for k in keys {
   print(k);
 }
+
+// The bit casts: `doubleBits`/`bitsDouble` move the binary64 pattern, and
+// `floatBits`/`bitsFloat` narrow to binary32 and widen back, which is the
+// representation `std.mem`'s float accessors read and write.
+print(doubleBits(1.5), bitsDouble(doubleBits(1.5)));
+print(floatBits(1.5), bitsFloat(floatBits(1.5)));
+print(doubleBits(0.0), doubleBits(-0.0), doubleBits(1.0));
+print(floatBits(0.1), bitsFloat(floatBits(0.1)));
+print(type(bitsFloat(1069547520)), bitsFloat(1069547520));
+print(floatBits(1.0e30), floatBits(-2.5f));
