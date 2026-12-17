@@ -913,16 +913,21 @@ exit-65 refusal rather than an incomplete image.
   `std.math` is bound too (`sqrt`, `floor`/`ceil`/`round`, the six libSystem
   transcendentals, `double()` and `panic()`), so the module's ordinary
   functions -- `abs`, `min`, `max` and the rest -- run in an arm64 image.
-- **Still missing:** the rest of the `Core` builtin catalogue the runtime seeds
-  (`repr`, `error`/`assert`, `$range`, `$nonNull`, `len()` over a range, which
-  is dead work until `$range` lands because no arm64 program can build a range
-  value today), non-string map keys, the source-position tracking the x86-64
-  image carries, the struct/callback/variadic half of the AAPCS64 extern thunk
-  and the `-r` relocatable merge. A shape the lowering cannot handle throws
-  instead of emitting a wrong image; an argument of the wrong type now quotes
-  the VM's wording, and the type-name table is emitted only when a program
-  reaches it (`type()`/`len()`/`ord()`/`chr()` or a string method that checks
-  its argument).
+- Ranges and the error surface are lowered: `..`/`..=` build the 16-byte
+  `AotRange` (`$range`/`range()`), `for-in` walks one in either direction,
+  `len`/`length` answer the saturated distance, `==` compares the bounds and
+  `str`/`print`/`repr` render `a..b`/`a..=b` through one helper;
+  `error(message[, code])` builds the 16-byte `AotError`, `isError`/`$isError`
+  read its tag, `$nonNull` (`a!!`), `assert` and `panic` (exit 70) raise the
+  VM's sentences, and `.message`/`.code` are the two members.
+- **Still missing:** the bit-cast builtins (`doubleBits`/`bitsDouble`/
+  `floatBits`/`bitsFloat`), non-string map keys, the source-position tracking
+  the x86-64 image carries, the struct/callback/variadic half of the AAPCS64
+  extern thunk and the `-r` relocatable merge. A shape the lowering cannot
+  handle throws instead of emitting a wrong image; an argument of the wrong
+  type now quotes the VM's wording, and the type-name table is emitted only
+  when a program reaches it (`type()`/`len()`/`ord()`/`chr()` or a string
+  method that checks its argument).
 
 The plan is [`phase10-arm64-design.md`](phase10-arm64-design.md); the live gap
 list is the ARM64 paragraph of [`BACKLOG.md`](BACKLOG.md) §6 item 30, with the
