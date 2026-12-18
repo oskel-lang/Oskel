@@ -367,10 +367,16 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     entry. The four bit casts (`doubleBits`/`bitsDouble`/`floatBits`/
     `bitsFloat`) are bound: the payload of a Float/Double slot is its binary64
     pattern, so the two 64-bit casts are tag changes and the binary32 pair
-    narrows and widens around `fmov`. Still open: the pointer builtins
-    (`cstring`, `buffer`, `bufferPtrAt`, `loadByte`, `storeByte`, `byteLen`,
-    `intToPtr`, `ptrToInt`, `free`, `cstr`), which is what `std.mem`,
-    `std.clib` and `std.ffi` need; the bound-method
+    narrows and widens around `fmov`. The pointer builtins landed too
+    (`cstring`, `buffer`, `bufferPtrAt`, `cstr`, `byteLen`, `loadByte`,
+    `storeByte`, `intToPtr`, `ptrToInt`, `free`) with the arena pair
+    (`arenaMark` answers 0 and `arenaRelease` is a no-op, because an image
+    allocates from the host instead of rewinding a bump region), and a failure
+    now ends its line with the newline the VM's does. Still open: class
+    instances -- `$setClass` and method dispatch through the map's `methods`,
+    which is what keeps `std.mem` (whose `Buffer`/`Span`/`Reader`/`Writer` are
+    classes) and every other class-shaped module off an arm64 image; the
+    bound-method
     surface beyond the inlined string fast path (item 56), which is also what
     the type-tagged map *method* keys need (item 50), the source-position
     tracking the x86-64 image carries, the

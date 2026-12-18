@@ -2072,9 +2072,18 @@ corpus are clean.
   `doubleBits`/`bitsDouble` are tag changes and `floatBits`/`bitsFloat` narrow
   to binary32 and widen back around `fmov`, which is the representation
   `std.mem`'s float accessors read and write; each quotes the VM's argument and
-  arity sentences. What is still
-  missing is the pointer builtins (`cstring`/`buffer`/`loadByte`/`storeByte`/
-  `intToPtr`/...), which `std.mem`, `std.clib` and `std.ffi` need; the
+  arity sentences. The pointer builtins are bound too -- `cstring`, `buffer`,
+  `bufferPtrAt`, `cstr`, `byteLen`, `loadByte`, `storeByte`, `intToPtr`,
+  `ptrToInt` and `free`, each owning one `AotPtr` header (kind, data, length,
+  released) in a single `malloc`, so a `cstring`'s NUL rides behind the header;
+  `free` only sets `released` and every reader rejects a released handle with
+  the VM's sentence -- along with the `arenaMark`/`arenaRelease` pair, which
+  answers 0 and does nothing because the image allocates from the host instead
+  of rewinding a bump region. A failure now ends its line with the newline the
+  VM's `fail` writes. What is still
+  missing is class instances -- `$setClass` and method dispatch through the
+  map's `methods` (item 50), which is what keeps `std.mem` (whose `Buffer`,
+  `Span`, `Reader` and `Writer` are classes) off an arm64 image; the
   bound-method surface
   beyond the inlined string fast path (item 56), which is also what the
   type-tagged map *method* keys need (item 50), the source-position tracking
