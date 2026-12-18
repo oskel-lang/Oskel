@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Contributing to Oskel
+    url: https://github.com/yasmramos/Oskel/blob/main/CONTRIBUTING.md
+    about: Check the build, test and pull request guidelines.
+  - name: Architecture map
+    url: https://github.com/yasmramos/Oskel/blob/main/docs/architecture.md
+    about: Find the components involved in your change.

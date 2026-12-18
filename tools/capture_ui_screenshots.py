@@ -79,6 +79,9 @@ EXAMPLES = [
     ("table_virtual_sort", ROOT / "examples/ui/table_virtual_sort.oskl",
      "Oskel virtual table",
      ROOT / "examples/ui/screenshots/table_virtual_sort.png"),
+    ("table_typed_sort", ROOT / "examples/ui/table_typed_sort.oskl",
+     "Oskel typed table",
+     ROOT / "examples/ui/screenshots/table_typed_sort.png"),
     ("widgets_batch1", ROOT / "examples/ui/widgets_batch1.oskl",
      "Oskel widget batch 1",
      ROOT / "examples/ui/screenshots/widgets_batch1.png"),
@@ -186,6 +189,11 @@ GIFS = {
         ROOT / "examples/ui/table_virtual_sort.oskl",
         ROOT / "examples/ui/screenshots/table_virtual_sort.gif",
         (0, 2, 1, 3, 1, 2, 0),
+    ),
+    "table_typed_sort": (
+        ROOT / "examples/ui/table_typed_sort.oskl",
+        ROOT / "examples/ui/screenshots/table_typed_sort.gif",
+        (0, 1, 2, 3, 2, 1, 0),
     ),
     "menu_typeahead": (
         ROOT / "examples/ui/menu_typeahead.oskl",

@@ -10,7 +10,9 @@ import std.ui.widgets.internal as internal;
  * of cell strings per row. Columns share the available width equally by
  * default; `withColumnWeights` sets relative widths and `withAlignments` sets
  * left, right or center per column. A cell is clipped to its column and is
- * never wrapped. The table is display-only until `withSelectable` installs a
+ * never wrapped. `withColumnTypes` sorts a column as `"number"` instead of
+ * text; a cell that is not a number sorts after the numeric cells in either
+ * direction. The table is display-only until `withSelectable` installs a
  * callback; then a click and the keyboard select a row, and without it a click
  * falls through to the widget behind it. `withEditable` adds cell editing;
  * `withSortable` makes a header click sort the rows by that column, and the
@@ -38,6 +40,7 @@ class Table extends List {
   columnWeights: array = [];
   columnWidths: array = [];
   alignments: array = [];
+  columnTypes: array = [];
   resizable: bool = false;
   resizing: bool = false;
   resizeColumn: int = -1;
@@ -286,6 +289,14 @@ class Table extends List {
     return self;
   }
 
+  // A "number" entry sorts that column numerically; any other entry, or a
+  // column past the end of the list, keeps the text comparison.
+  /** Returns the widget with per-column sort types; `"number"` sorts by value. */
+  fn withColumnTypes(types: array) {
+    self.columnTypes = types;
+    return self;
+  }
+
   /** Returns the widget with its header colours and height set. */
   fn withHeaderStyle(background: int, color: int, height: int) {
     self.headerBackground = background;
@@ -314,11 +325,7 @@ class Table extends List {
       self._sortVirtual(column, ascending);
     } else {
       self._rowOrder = [];
-      if (len(self.rows) > 1) {
-        let direction = ascending;
-        _ = self.rows.sort((a: array, b: array) =>
-        self._compareRows(a, b, column, direction));
-      }
+      self._sortArray(column, ascending);
     }
     self.selected = -1;
     self.hoverIndex = -1;
@@ -328,9 +335,36 @@ class Table extends List {
     return true;
   }
 
+  // The array form sorts the rows themselves; the order array keeps the sort
+  // stable and parses each typed key once.
+  fn _sortArray(column: int, ascending: bool) {
+    let count = len(self.rows);
+    if (count < 2) {
+      return;
+    }
+    let keys = [];
+    var index = 0;
+    while (index < count) {
+      keys[len(keys)] = self._keyFor(self.rows[index], column);
+      index = index + 1;
+    }
+    let order = self._sortedOrder(keys, ascending);
+    let sorted = [];
+    index = 0;
+    while (index < count) {
+      sorted[len(sorted)] = self.rows[order[index]];
+      index = index + 1;
+    }
+    index = 0;
+    while (index < count) {
+      self.rows[index] = sorted[index];
+      index = index + 1;
+    }
+  }
+
   // A virtual table cannot sort `rows`: it keeps one source index per painted
-  // position and compares the requested column's text. Reading each row once
-  // keeps the builder calls linear and the memory to one key per row.
+  // position and compares one typed key per row. Reading each row once keeps
+  // the builder calls linear and the memory to one key per row.
   fn _sortVirtual(column: int, ascending: bool) {
     let count = self._rowCount();
     if (count < 2) {
@@ -338,22 +372,107 @@ class Table extends List {
       return;
     }
     let keys = [];
-    let order = [];
     var index = 0;
     while (index < count) {
-      let row = self.rowBuilder(index);
-      var key = "";
-      if (row != nil && column < len(row)) {
-        key = row[column];
-      }
-      keys[len(keys)] = key;
+      keys[len(keys)] = self._keyFor(self.rowBuilder(index), column);
+      index = index + 1;
+    }
+    self._rowOrder = self._sortedOrder(keys, ascending);
+  }
+
+  fn _sortedOrder(keys: array, ascending: bool): array {
+    let order = [];
+    var index = 0;
+    while (index < len(keys)) {
       order[len(order)] = index;
       index = index + 1;
     }
-    let direction = ascending;
     _ = order.sort((a: int, b: int) =>
-    direction ? keys[a] < keys[b] : keys[a] > keys[b]);
-    self._rowOrder = order;
+    self._keyBefore(keys[a], keys[b], ascending));
+    return order;
+  }
+
+  // A nil key is a cell that is not a number in a numeric column. It sorts
+  // after the numbers in both directions and keeps its source order among the
+  // other invalid cells.
+  fn _keyFor(row: any, column: int): any {
+    if (row == nil) {
+      return self._columnKind(column) == "number" ? nil : "";
+    }
+    var text = "";
+    if (column >= 0 && column < len(row)) {
+      text = row[column];
+    }
+    if (self._columnKind(column) == "number") {
+      return self._numberKey(text);
+    }
+    return text;
+  }
+
+  fn _keyBefore(a: any, b: any, ascending: bool): bool {
+    if (a == nil) {
+      return false;
+    }
+    if (b == nil) {
+      return true;
+    }
+    return ascending ? a < b : a > b;
+  }
+
+  fn _columnKind(column: int): string {
+    if (column >= 0 && column < len(self.columnTypes) &&
+    self.columnTypes[column] == "number") {
+      return "number";
+    }
+    return "text";
+  }
+
+  fn _numberKey(text: string): any {
+    let trimmed = text.trim();
+    if (!self._isNumberText(trimmed)) {
+      return nil;
+    }
+    return double(trimmed);
+  }
+
+  fn _isNumberText(text: string): bool {
+    if (len(text) == 0) {
+      return false;
+    }
+    var index = 0;
+    if (text[0] == "+" || text[0] == "-") {
+      index = 1;
+    }
+    var digits = 0;
+    while (index < len(text) && text[index] >= "0" && text[index] <= "9") {
+      digits = digits + 1;
+      index = index + 1;
+    }
+    if (index < len(text) && text[index] == ".") {
+      index = index + 1;
+      while (index < len(text) && text[index] >= "0" && text[index] <= "9") {
+        digits = digits + 1;
+        index = index + 1;
+      }
+    }
+    if (digits == 0) {
+      return false;
+    }
+    if (index < len(text) && (text[index] == "e" || text[index] == "E")) {
+      index = index + 1;
+      if (index < len(text) && (text[index] == "+" || text[index] == "-")) {
+        index = index + 1;
+      }
+      var exponent = 0;
+      while (index < len(text) && text[index] >= "0" && text[index] <= "9") {
+        exponent = exponent + 1;
+        index = index + 1;
+      }
+      if (exponent == 0) {
+        return false;
+      }
+    }
+    return index == len(text);
   }
 
   /** Selects item `index`; true when it changed. */
@@ -737,18 +856,6 @@ class Table extends List {
       column = column + 1;
     }
     return -1;
-  }
-
-  fn _compareRows(a: array, b: array, column: int, ascending: bool): bool {
-    var left = "";
-    var right = "";
-    if (column < len(a)) {
-      left = a[column];
-    }
-    if (column < len(b)) {
-      right = b[column];
-    }
-    return ascending ? left < right : left > right;
   }
 
   fn _toggleSort(column: int): bool {
