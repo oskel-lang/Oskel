@@ -1,0 +1,105 @@
+/**
+ * `std.collections.Multiset` is a class module: one file, one public class.
+ * The PascalCase file name is what makes `import std.collections.Multiset;`
+ * bind the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A multiset: a set that remembers how many times each value was added. It is
+ * the conventional spelling of `Bag` and delegates to one.
+ *
+ *   import std.collections.Multiset;
+ *
+ *   let m = Multiset();
+ *   m.add("a").add("a").add("b");
+ *   m.count("a")     // 2
+ *   m.size()         // 3
+ *   m.uniqueSize()   // 2
+ *
+ * Membership is type-tagged, so `1` and `"1"` are different values. Only
+ * scalar values are accepted; a container or class instance raises a runtime
+ * error.
+ */
+import std.collections.Bag;
+
+/** A multiset that counts each distinct value. */
+class Multiset {
+  _bag: Bag;
+
+  /** Creates an empty multiset. */
+  fn init(): void {
+    self._bag = Bag();
+  }
+
+  /** Adds one `value` and returns the multiset. */
+  fn add(value: any): Multiset {
+    self._bag.add(value);
+    return self;
+  }
+
+  /** Adds `n` copies of `value` and returns the multiset. */
+  fn addN(value: any, n: int): Multiset {
+    self._bag.addN(value, n);
+    return self;
+  }
+
+  /** How many copies of `value` the multiset holds. */
+  fn count(value: any): int {
+    return self._bag.count(value);
+  }
+
+  /** True when the multiset holds at least one `value`. */
+  fn contains(value: any): bool {
+    return self._bag.contains(value);
+  }
+
+  /** Removes one copy of `value`; returns whether it was present. */
+  fn remove(value: any): bool {
+    return self._bag.remove(value);
+  }
+
+  /** Removes every copy of `value`; returns whether it was present. */
+  fn removeAll(value: any): bool {
+    return self._bag.removeAll(value);
+  }
+
+  /** The total number of additions still live. */
+  fn size(): int {
+    return self._bag.size();
+  }
+
+  /** How many distinct values the multiset holds. */
+  fn uniqueSize(): int {
+    return self._bag.uniqueSize();
+  }
+
+  /** True when the multiset holds nothing. */
+  fn isEmpty(): bool {
+    return self._bag.isEmpty();
+  }
+
+  /** Empties the multiset and returns it. */
+  fn clear(): Multiset {
+    self._bag.clear();
+    return self;
+  }
+
+  /** Every occurrence, first-seen order. */
+  fn toArray(): array {
+    return self._bag.toArray();
+  }
+
+  /** One copy of each distinct value, first-seen order. */
+  fn unique(): array {
+    return self._bag.unique();
+  }
+
+  /** A map from the multiset's type-tagged key to how many copies it holds. */
+  fn toMap(): map {
+    return self._bag.toMap();
+  }
+
+  /** Calls `f(element)` once per occurrence, first-seen order. */
+  fn each(f: function): Multiset {
+    self._bag.each(f);
+    return self;
+  }
+}

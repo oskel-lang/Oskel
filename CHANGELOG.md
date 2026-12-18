@@ -10,6 +10,13 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.collections` gains `Bimap`, `TrieMap`, `Multiset` and
+  `TreeMultiSet`.** `Bimap` keeps a map bijective on both sides (`getKey`,
+  `forcePut`, `inverse`); `TrieMap` stores arbitrary values under string keys
+  and answers prefix queries (`keysWithPrefix`, `longestPrefixOf`);
+  `Multiset` and `TreeMultiSet` are the conventional spellings of `Bag` and
+  `TreeBag`. `tests/166_std_collection_extras.oskl` pins the VM, native and
+  WebAssembly output.
 - **`std.ui`: typed `Table` columns sort by value.** `withColumnTypes(types)`
   marks a column `"number"`; the table parses one stable key per row instead of
   comparing the formatted text, so `2` comes before `10` in both the array and
