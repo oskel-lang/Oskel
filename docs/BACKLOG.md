@@ -377,8 +377,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     struct/callback/variadic half of the extern thunk (HFA, a small non-HFA
     struct in x0/x1, a larger one through memory or a hidden x8 `sret`, and
     `mmap(MAP_JIT)` plus `pthread_jit_write_protect_np` for a callback's
-    executable page), and the `-r` relocatable merge with the arm64 library
-    block (item 28).
+    executable page). The `-r` relocatable merge landed (the merge is
+    arch-agnostic; only the header's CPU fields differ), so an arm64 object
+    combines and relinks; the arm64 *library* block (item 28) still needs the
+    `export fn` wrapper and the ADRP/PAGEOFF12 pair for the state block.
 
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable
     state-machine splitter (PHASE 11.2.3a/11.2.3b) and a top-level `await`

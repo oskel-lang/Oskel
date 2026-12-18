@@ -1967,8 +1967,12 @@ corpus are clean.
   arm64 object carries no `__compact_unwind` yet. `linkMachOExecutable` accepts
   `aarch64-macos-aapcs64` too: `CPU_TYPE_ARM64`, a 12-byte `adrp`/`ldr`/`br`
   stub per import (`kStubSizeArm64`) and `BRANCH26`/`UNSIGNED` relocations;
-  `PAGE21`/`PAGEOFF12`, arm64 compact unwind and arm64 `-r` are rejected until
-  the emitter needs them. `link_macho_arm64_test` pins the image structure; it
+  `PAGE21`/`PAGEOFF12` and arm64 compact unwind are rejected until the emitter
+  needs them. `linkRelocatableMachO` (`-r`) takes arm64 too: the merge copies
+  each object's text and rodata and re-emits every relocation with the type,
+  the pcrel bit and the length the input carried, so only the header's CPU
+  fields name the arch, and `link_macho_test`'s arm64 case follows a merged
+  `BRANCH26` into the executable. `link_macho_arm64_test` pins the image structure; it
   is not executed because there is no arm64 code emitter yet. The lowering
   starts with `arm64::lowerEmptyMain` (`include/native/arm64_lower.h`): a frame
   record, a zero return value and `ret`, wrapped by `arm64_lower_test` into an

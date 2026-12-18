@@ -903,12 +903,18 @@ std::vector<std::uint8_t> linkMachOExecutable(
 std::vector<std::uint8_t> linkRelocatableMachO(
     const std::vector<LinkInput>& inputs, const LinkOptions& options) {
   if (inputs.empty()) throw LinkError("no input objects");
-  if (options.target.arch == Arch::Aarch64) {
-    throw LinkError("the arm64 Mach-O relocatable link is not supported yet");
+  if (options.target.os != Os::MacOs ||
+      (options.target.arch != Arch::X86_64 && options.target.arch != Arch::Aarch64)) {
+    throw LinkError(
+        "the Mach-O relocatable link supports x86_64-macos-sysv and "
+        "aarch64-macos-aapcs64 only");
   }
-  if (options.target.arch != Arch::X86_64 || options.target.os != Os::MacOs) {
-    throw LinkError("the Mach-O relocatable link supports x86_64-macos-sysv only");
-  }
+  // The merge is arch-agnostic: it copies each object's text and rodata,
+  // renumbers the symbols and re-emits every relocation with the type, the
+  // pcrel bit and the length the input carried, so an arm64 `BRANCH26`,
+  // `PAGE21`/`PAGEOFF12` pair or `UNSIGNED` word survives unchanged. Only the
+  // header's CPU fields name the arch.
+  const bool arm64 = options.target.arch == Arch::Aarch64;
   std::vector<MachObject> objects;
   objects.reserve(inputs.size());
   for (const LinkInput& input : inputs) {
@@ -1053,8 +1059,8 @@ std::vector<std::uint8_t> linkRelocatableMachO(
   std::vector<std::uint8_t> out;
   out.reserve(static_cast<std::size_t>(strtabOffset + strtab.size()));
   push32(out, kMagic64);
-  push32(out, kCpuX86_64);
-  push32(out, kCpuSubtypeX86_64All);
+  push32(out, arm64 ? kCpuArm64 : kCpuX86_64);
+  push32(out, arm64 ? kCpuSubtypeArm64All : kCpuSubtypeX86_64All);
   push32(out, kFileTypeObject);
   push32(out, 3);  // segment, build version, symtab
   push32(out, sizeofcmds);

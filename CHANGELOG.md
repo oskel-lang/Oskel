@@ -10,6 +10,13 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **arm64: the Mach-O relocatable link (`-r`).** `linkRelocatableMachO` takes
+  `aarch64-macos-aapcs64`: the merge is arch-agnostic (it copies each object's
+  text and rodata, renumbers the symbols and re-emits every relocation with the
+  type, the pcrel bit and the length the input carried), so only the header's
+  CPU fields name the arch. `link_macho_test` merges two arm64 objects and
+  follows the cross-object `BRANCH26` and the import branch through the
+  executable.
 - **`std.collections` gains `Bimap`, `TrieMap`, `Multiset` and
   `TreeMultiSet`.** `Bimap` keeps a map bijective on both sides (`getKey`,
   `forcePut`, `inverse`); `TrieMap` stores arbitrary values under string keys

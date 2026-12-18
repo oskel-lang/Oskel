@@ -146,7 +146,10 @@ model and standard library are unchanged.
 ## 5. Testing
 
 - Structural, on every host: extend `link_macho_test` for the arm64 header, load
-  commands, stubs, bind stream, `LC_FUNCTION_STARTS` and `__unwind_info`.
+  commands, stubs, bind stream, `LC_FUNCTION_STARTS` and `__unwind_info`. Its
+  `-r` case merges two arm64 objects and follows a `BRANCH26` through the
+  executable, because the merge re-emits each relocation with the type, the
+  pcrel bit and the length the object carried.
 - Execution, on `macos-latest` (arm64): `arm64_runtime_test` runs the prelude
   image and checks stdout; `build_hosted_own_macos` runs a real program and
   compares it with the VM once the CLI routes the target (step 7). Until then it

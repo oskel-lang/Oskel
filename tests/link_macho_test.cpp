@@ -287,6 +287,50 @@ void testRelocatable() {
   check(writeTarget == stubs.addr, "the import call still lands on __stubs");
 }
 
+// The same merge on arm64. The merge is arch-agnostic, so what has to be
+// pinned is that a `BRANCH26` relocation survives it with its type and that the
+// executable link then lands each branch on its target: a `bl helper` on the
+// second object's text and a `bl write` on the import's `__stubs` entry.
+void testRelocatableArm64() {
+  // bl helper; bl write; ret
+  const std::vector<std::uint8_t> mainText = {0x00, 0x00, 0x00, 0x94, 0x00, 0x00,
+                                              0x00, 0x94, 0xC0, 0x03, 0x5F, 0xD6};
+  const std::vector<std::uint8_t> helperText = {0xC0, 0x03, 0x5F, 0xD6};  // ret
+  const std::vector<ExternalRef> mainRefs = {{0, "helper", true, RelocKind::Branch26},
+                                             {4, "write", true, RelocKind::Branch26}};
+  const std::vector<std::uint8_t> mainObject =
+      buildRelocatableObject(Target::macArm64(), mainText, {}, mainRefs, {{"main", 0}});
+  const std::vector<std::uint8_t> helperObject =
+      buildRelocatableObject(Target::macArm64(), helperText, {}, {}, {{"helper", 0}});
+
+  LinkOptions options;
+  options.target = Target::macArm64();
+  const std::vector<std::uint8_t> merged = linkRelocatable(
+      std::vector<LinkInput>{{"main.o", mainObject}, {"helper.o", helperObject}}, options);
+  check(read32(merged, 4) == 0x0100000Cu, "the arm64 relocatable output is CPU_TYPE_ARM64");
+  check(read32(merged, 8) == 0u, "the arm64 relocatable output is ARM64_ALL");
+  check(read32(merged, 12) == 1u, "the arm64 relocatable output is MH_OBJECT");
+  check(contains(merged, 0, merged.size(), "_main"), "the arm64 output keeps main");
+  check(contains(merged, 0, merged.size(), "_helper"), "the arm64 output keeps helper");
+  check(contains(merged, 0, merged.size(), "_write"), "the arm64 output keeps write");
+
+  const std::vector<std::uint8_t> image =
+      linkHostedExecutable(std::vector<LinkInput>{{"merged.o", merged}}, options);
+  const MachSection text = findSection(image, "__text");
+  const MachSection stubs = findSection(image, "__stubs");
+  check(text.found && text.size == 20, "the arm64 executable carries both text blocks");
+  check(stubs.found && stubs.size == 12, "write still reaches a 12-byte arm64 stub");
+  if (!text.found || !stubs.found) return;
+  const auto branchTarget = [&](std::size_t at) {
+    const std::uint32_t word = read32(image, text.offset + at);
+    std::int32_t imm = static_cast<std::int32_t>(word & 0x03FFFFFFu);
+    if ((imm & 0x02000000) != 0) imm -= 0x04000000;
+    return text.addr + at + static_cast<std::uint64_t>(static_cast<std::int64_t>(imm) * 4);
+  };
+  check(branchTarget(0) == text.addr + 16, "the cross-object branch lands on helper");
+  check(branchTarget(4) == stubs.addr, "the import branch still lands on __stubs");
+}
+
 // The object's writable block becomes `__DATA,__data`, and a `lea` into its
 // middle proves both halves: the bytes reach the image and the offset the code
 // carries is added to the section address, not dropped.
@@ -700,6 +744,7 @@ int main() {
   testHello();
   testDataImport();
   testRelocatable();
+  testRelocatableArm64();
   testWritableData();
   testContainerStructure();
   testFunctionStarts();
