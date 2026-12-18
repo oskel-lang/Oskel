@@ -35,12 +35,12 @@
 
 static int g_failures = 0;
 
+// A passing check says nothing: a failure names the check it broke and the
+// run prints a summary, so a green run is one line.
 static void check(bool condition, const char* what) {
   if (!condition) {
     std::printf("FAIL: %s\n", what);
     ++g_failures;
-  } else {
-    std::printf("ok: %s\n", what);
   }
 }
 
@@ -1677,7 +1677,7 @@ int main() {
 #if defined(__APPLE__) && defined(__aarch64__)
   testExecution();
 #else
-  std::printf("ok: execution skipped (the host cannot run an arm64 image)\n");
+  std::printf("note: execution skipped (the host cannot run an arm64 image)\n");
 #endif
   if (g_failures != 0) {
     std::printf("%d failure(s)\n", g_failures);
