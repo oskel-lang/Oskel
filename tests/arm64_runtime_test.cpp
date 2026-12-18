@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <exception>
 #include <string>
 #include <utility>
 #include <vector>
@@ -89,12 +90,18 @@ static std::size_t findCommand(const std::vector<std::uint8_t>& b, std::uint32_t
   return 0;
 }
 
-static Bytecode compileSource(const std::string& source) {
+// `aotAbi` asks the compiler to validate the declarations against the AOT
+// destination instead of the host's. A C variadic is supported by the x86-64
+// ABI, so a host-validated build on an arm64 macOS host refuses it in the front
+// end (a `CompileError`) before the arm64 lowerer can refuse it by name -- and
+// the refusal under test is the lowerer's.
+static Bytecode compileSource(const std::string& source, bool aotAbi = false) {
   auto tokens = lex(source);
   Parser parser(std::move(tokens), "<arm64-runtime-test>");
   auto program = parser.parseProgram();
   Compiler compiler;
   compiler.setStrictTypes(false);
+  if (aotAbi) compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
   return compiler.compile(program);
 }
 
@@ -684,19 +691,22 @@ static void testExternThunks() {
 
   // A shape the thunk cannot marshal is refused by name when the program calls
   // it, and an unused declaration stays harmless.
+  // A `std::exception` rather than `LoweringError`: an uncaught exception
+  // aborts the whole binary and hides every check after this one, which is what
+  // a front-end refusal did on the arm64 runner.
   bool refused = false;
   try {
     arm64::lowerArm64Program(compileSource(
-        "extern \"C\" {\n  fn printf(fmt: cstring, ...): int;\n}\nprint(printf(\"hi\"));\n"));
-  } catch (const LoweringError& error) {
+        "extern \"C\" {\n  fn printf(fmt: cstring, ...): int;\n}\nprint(printf(\"hi\"));\n", true));
+  } catch (const std::exception& error) {
     refused = std::string(error.what()).find("C variadic") != std::string::npos;
   }
   check(refused, "a used C variadic is refused by name");
   bool unusedBuilds = true;
   try {
     arm64::lowerArm64Program(compileSource(
-        "extern \"C\" {\n  fn printf(fmt: cstring, ...): int;\n}\nprint(\"no call\");\n"));
-  } catch (const LoweringError&) {
+        "extern \"C\" {\n  fn printf(fmt: cstring, ...): int;\n}\nprint(\"no call\");\n", true));
+  } catch (const std::exception&) {
     unusedBuilds = false;
   }
   check(unusedBuilds, "an unused variadic declaration stays harmless");

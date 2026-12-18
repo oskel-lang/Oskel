@@ -376,7 +376,21 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `stack trace:` are still missing. The index message does not quote its
     value yet: the VM says `array index 9 out of range (length 1)` and the image
     `arm64: an array index is out of range`, so a fixture compares the position
-    and the sentence, not the tail. Still open: the pointer builtins
+    and the sentence, not the tail. The `macos-latest` job is red on three
+    arm64 execution tests -- `arm64_runtime_test`, `oskel.build_arm64` and
+    `oskel.build_arm64_own` -- and was red before this item too (the same three
+    fail on `2abb2f1b`): the cc-linked image prints a garbage tail on every
+    `double` from the float/double section of `native_build_arm64.oskl` and
+    then dies in the string section, and the own-linked one exits with no
+    output at all (it carries a `LC_CODE_SIGNATURE`, so it is not the missing
+    ad-hoc signature). Neither reproduces in the Unicorn harness, which runs
+    the own-linked image to the same output as the VM, so the difference is in
+    what the real loader/libSystem does with it; unblocks on an arm64 macOS
+    host running `lldb` on the image (or a diagnostic step on that runner). The
+    `arm64_runtime_test` half of it is fixed: the C-variadic refusal case now
+    compiles against the AOT destination, so the runner reaches the execution
+    checks instead of aborting on the first fixture. Still open: the pointer
+    builtins
     (`cstring`, `buffer`, `bufferPtrAt`, `loadByte`, `storeByte`, `byteLen`,
     `intToPtr`, `ptrToInt`, `free`, `cstr`), which is what `std.mem`,
     `std.clib` and `std.ffi` need; the bound-method
