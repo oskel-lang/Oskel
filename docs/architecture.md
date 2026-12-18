@@ -923,8 +923,12 @@ exit-65 refusal rather than an incomplete image.
 - A map's literal/index key is rendered through `str` by `oskel_map_key`, so
   `{1: ...}` and `{"1": ...}` name one entry and a string that begins with the
   tag byte is escaped.
-- **Still missing:** the bit-cast builtins (`doubleBits`/`bitsDouble`/
-  `floatBits`/`bitsFloat`), the bound-method surface beyond the inlined string
+- The four bit casts are bound: a Float/Double slot's payload is its binary64
+  pattern, so `doubleBits`/`bitsDouble` are tag changes and
+  `floatBits`/`bitsFloat` narrow to binary32 and widen back around `fmov`.
+- **Still missing:** the pointer builtins (`cstring`/`buffer`/`loadByte`/
+  `storeByte`/`intToPtr`/...), which `std.mem`, `std.clib` and `std.ffi` need;
+  the bound-method surface beyond the inlined string
   fast path (which is also what the type-tagged map method keys need), the
   source-position tracking the x86-64 image carries and the
   struct/callback/variadic half of the AAPCS64 extern thunk. The `-r`

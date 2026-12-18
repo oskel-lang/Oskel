@@ -189,6 +189,18 @@ struct Runtime {
   Encoder::Label assertBody;   // assert() builtin body
   Encoder::Label panicBody;    // panic() builtin body
   Encoder::Label reprBody;     // repr() builtin body
+  Encoder::Label doubleBitsBody;  // doubleBits() builtin body
+  Encoder::Label bitsDoubleBody;  // bitsDouble() builtin body
+  Encoder::Label floatBitsBody;   // floatBits() builtin body
+  Encoder::Label bitsFloatBody;   // bitsFloat() builtin body
+  Message doubleBitsArity;
+  Message doubleBitsTypePrefix;
+  Message bitsDoubleArity;
+  Message bitsDoubleTypePrefix;
+  Message floatBitsArity;
+  Message floatBitsTypePrefix;
+  Message bitsFloatArity;
+  Message bitsFloatTypePrefix;
 
   // `std.math`: one body per unary name the program reads, plus `pow` and the
   // `double()` conversion.
@@ -439,6 +451,10 @@ struct GlobalPlan {
   std::array<int, kMathNameCount> mathSlots;
   int powSlot = -1;
   int doubleSlot = -1;
+  int doubleBitsSlot = -1;
+  int bitsDoubleSlot = -1;
+  int floatBitsSlot = -1;
+  int bitsFloatSlot = -1;
 
   GlobalPlan() { mathSlots.fill(-1); }
 };
@@ -2598,6 +2614,70 @@ void emitOrdBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, const M
   emitTypeFail(e, rt, 9, 20, rt.ordTypePrefix);
   e.bind(failSingle);
   emitFailCall(e, rt.fail, single);
+}
+
+// The bit casts. A Float/Double slot's payload *is* its binary64 bit pattern
+// (`emitNumberToDouble` loads it with `fmov`), so `doubleBits`/`bitsDouble`
+// are tag changes and the two binary32 forms narrow or widen around `fmov`:
+// `floatBits` reads the binary32 the VM's `Float` is stored as, and `bitsFloat`
+// widens the 32 bits back, exactly as `std.mem`'s accessors expect.
+enum class BitCastKind { DoubleBits, BitsDouble, FloatBits, BitsFloat };
+
+void emitBitCastBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, BitCastKind kind,
+                        const Message& arity, const Message& typePrefix) {
+  const bool fromNumber = kind == BitCastKind::DoubleBits || kind == BitCastKind::FloatBits;
+  std::uint16_t resultTag = static_cast<std::uint16_t>(kTagInt);
+  if (kind == BitCastKind::BitsDouble) resultTag = static_cast<std::uint16_t>(kTagDouble);
+  if (kind == BitCastKind::BitsFloat) resultTag = static_cast<std::uint16_t>(kTagFloat);
+  Encoder::Label failArity = e.newLabel();
+  Encoder::Label failType = e.newLabel();
+  Encoder::Label haveNumber = e.newLabel();
+  Encoder::Label finish = e.newLabel();
+  e.bind(label);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);
+  e.cmpImm(1, 1);
+  e.bCond(Encoder::Ne, failArity);
+  e.ldrUoff(9, 19, 0);   // the argument's tag
+  e.ldrUoff(20, 19, 8);  // its payload
+  if (fromNumber) {
+    e.cmpImm(9, static_cast<std::uint32_t>(kTagDouble));
+    e.bCond(Encoder::Eq, haveNumber);
+    e.cmpImm(9, static_cast<std::uint32_t>(kTagFloat));
+    e.bCond(Encoder::Eq, haveNumber);
+  } else {
+    e.cmpImm(9, static_cast<std::uint32_t>(kTagInt));
+    e.bCond(Encoder::Eq, haveNumber);
+  }
+  e.b(failType);
+
+  e.bind(haveNumber);
+  switch (kind) {
+    case BitCastKind::DoubleBits:
+    case BitCastKind::BitsDouble:
+      e.movReg(1, 20);
+      break;
+    case BitCastKind::FloatBits:
+      e.fmovToFp(0, 20);     // d0 = the binary64
+      e.fcvtToSingle(0, 0);  // s0 = it narrowed to binary32
+      e.fmovFromFp32(0, 0);  // w0 = the 32 bits, zero-extended into x0
+      e.movReg(1, 0);
+      break;
+    case BitCastKind::BitsFloat:
+      e.fmovToFp32(0, 20);   // s0 = the low 32 bits as binary32
+      e.fcvtToDouble(0, 0);  // d0 = it widened
+      e.fmovFromFp(1, 0);    // x1 = the binary64 bits
+      break;
+  }
+  e.movz(0, resultTag);
+  e.b(finish);
+
+  e.bind(finish);
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, arity);
+  e.bind(failType);
+  emitTypeFail(e, rt, 9, 20, typePrefix);
 }
 
 // `chr(n)`: a one-character string for a Unicode scalar value. The surrogate
@@ -8457,6 +8537,14 @@ void collectGlobalsWalk(const Bytecode& proto, GlobalPlan& plan) {
       plan.panicSlot = slotFor("panic");
     else if (name == "repr")
       plan.reprSlot = slotFor("repr");
+    else if (name == "doubleBits")
+      plan.doubleBitsSlot = slotFor("doubleBits");
+    else if (name == "bitsDouble")
+      plan.bitsDoubleSlot = slotFor("bitsDouble");
+    else if (name == "floatBits")
+      plan.floatBitsSlot = slotFor("floatBits");
+    else if (name == "bitsFloat")
+      plan.bitsFloatSlot = slotFor("bitsFloat");
 
     else if (name == "int")
       plan.intSlot = slotFor("int");
@@ -8904,6 +8992,10 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
     if (globals.lenSlot >= 0) ++closures;
     if (globals.typeSlot >= 0) ++closures;
     if (globals.ordSlot >= 0) ++closures;
+    if (globals.doubleBitsSlot >= 0) ++closures;
+    if (globals.bitsDoubleSlot >= 0) ++closures;
+    if (globals.floatBitsSlot >= 0) ++closures;
+    if (globals.bitsFloatSlot >= 0) ++closures;
     if (globals.chrSlot >= 0) ++closures;
     if (globals.rangeSlot >= 0) ++closures;
     if (globals.rangeFnSlot >= 0) ++closures;
@@ -8954,6 +9046,10 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
     if (globals.lenSlot >= 0) seed(globals.lenSlot, rt.lenBody);
     if (globals.typeSlot >= 0) seed(globals.typeSlot, rt.typeBody);
     if (globals.ordSlot >= 0) seed(globals.ordSlot, rt.ordBody);
+    if (globals.doubleBitsSlot >= 0) seed(globals.doubleBitsSlot, rt.doubleBitsBody);
+    if (globals.bitsDoubleSlot >= 0) seed(globals.bitsDoubleSlot, rt.bitsDoubleBody);
+    if (globals.floatBitsSlot >= 0) seed(globals.floatBitsSlot, rt.floatBitsBody);
+    if (globals.bitsFloatSlot >= 0) seed(globals.bitsFloatSlot, rt.bitsFloatBody);
     if (globals.chrSlot >= 0) seed(globals.chrSlot, rt.chrBody);
     if (globals.rangeSlot >= 0) seed(globals.rangeSlot, rt.rangeBody);
     if (globals.rangeFnSlot >= 0) seed(globals.rangeFnSlot, rt.rangeFnBody);
@@ -9139,6 +9235,10 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   rt.assertBody = e.newLabel();
   rt.panicBody = e.newLabel();
   rt.reprBody = e.newLabel();
+  rt.doubleBitsBody = e.newLabel();
+  rt.bitsDoubleBody = e.newLabel();
+  rt.floatBitsBody = e.newLabel();
+  rt.bitsFloatBody = e.newLabel();
 
   rt.intBody = e.newLabel();
   rt.floatBody = e.newLabel();
@@ -9197,6 +9297,27 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   rt.typeArity = addMessage(e, blobs, "type() expects 1 argument");
   rt.ordArity = addMessage(e, blobs, "ord() expects 1 argument");
   rt.chrArity = addMessage(e, blobs, "chr() expects 1 argument");
+  // The bit casts' messages are interned only for the names the program reads.
+  if (globals.doubleBitsSlot >= 0) {
+    rt.doubleBitsArity = addMessage(e, blobs, "doubleBits() expects 1 argument");
+    rt.doubleBitsTypePrefix =
+        addStringMessage(e, blobs, "doubleBits() expects a float or double argument, got '");
+  }
+  if (globals.bitsDoubleSlot >= 0) {
+    rt.bitsDoubleArity = addMessage(e, blobs, "bitsDouble() expects 1 argument");
+    rt.bitsDoubleTypePrefix =
+        addStringMessage(e, blobs, "bitsDouble() expects an integer argument, got '");
+  }
+  if (globals.floatBitsSlot >= 0) {
+    rt.floatBitsArity = addMessage(e, blobs, "floatBits() expects 1 argument");
+    rt.floatBitsTypePrefix =
+        addStringMessage(e, blobs, "floatBits() expects a float or double argument, got '");
+  }
+  if (globals.bitsFloatSlot >= 0) {
+    rt.bitsFloatArity = addMessage(e, blobs, "bitsFloat() expects 1 argument");
+    rt.bitsFloatTypePrefix =
+        addStringMessage(e, blobs, "bitsFloat() expects an integer argument, got '");
+  }
   rt.lenBadTypePrefix = addStringMessage(e, blobs, "len() is not defined for values of type '");
   rt.ordTypePrefix = addStringMessage(e, blobs, "ord() expects a string argument, got '");
   rt.chrTypePrefix = addStringMessage(e, blobs, "chr() expects an integer argument, got '");
@@ -9510,7 +9631,9 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
       chunkMentions(proto, "padEnd") || chunkMentions(proto, "split") ||
       chunkMentions(proto, "error") || chunkMentions(proto, "panic") ||
       chunkMentions(proto, "assert") || chunkMentions(proto, "isError") ||
-      chunkMentions(proto, "$isError") || chunkMentions(proto, "$nonNull");
+      chunkMentions(proto, "$isError") || chunkMentions(proto, "$nonNull") ||
+      globals.doubleBitsSlot >= 0 || globals.bitsDoubleSlot >= 0 || globals.floatBitsSlot >= 0 ||
+      globals.bitsFloatSlot >= 0;
   if (usesTypeTail) {
     TypeNames typeNames;
     typeNames.table = {
@@ -9533,6 +9656,18 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
     emitOrdBuiltin(e, rt, rt.ordBody, rt.ordArity, rt.ordSingleChar);
     chrMalloc = emitChrBuiltin(e, rt, rt.chrBody, rt.chrArity, rt.chrOutOfRange, rt.chrSurrogate);
   }
+  if (globals.doubleBitsSlot >= 0)
+    emitBitCastBuiltin(e, rt, rt.doubleBitsBody, BitCastKind::DoubleBits, rt.doubleBitsArity,
+                       rt.doubleBitsTypePrefix);
+  if (globals.bitsDoubleSlot >= 0)
+    emitBitCastBuiltin(e, rt, rt.bitsDoubleBody, BitCastKind::BitsDouble, rt.bitsDoubleArity,
+                       rt.bitsDoubleTypePrefix);
+  if (globals.floatBitsSlot >= 0)
+    emitBitCastBuiltin(e, rt, rt.floatBitsBody, BitCastKind::FloatBits, rt.floatBitsArity,
+                       rt.floatBitsTypePrefix);
+  if (globals.bitsFloatSlot >= 0)
+    emitBitCastBuiltin(e, rt, rt.bitsFloatBody, BitCastKind::BitsFloat, rt.bitsFloatArity,
+                       rt.bitsFloatTypePrefix);
   std::vector<ExternalRef> convertExternals;
   if (globals.boolSlot >= 0) emitBoolBuiltin(e, rt, rt.boolBody, rt.boolArity);
   if (globals.isErrorSlot >= 0 || globals.dollarIsErrorSlot >= 0)

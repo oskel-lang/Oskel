@@ -214,6 +214,24 @@ let treeMulti = TreeMultiMap((a: any, b: any) => a < b);
 treeMulti.put("b", 2).put("a", 1).put("b", 20);
 print("tmmap   = ${treeMulti.keys()} ${treeMulti.get("b")} floor=${treeMulti.floorKey("bb")}");
 
+let bi = Bimap();
+bi.put("a", 1).put("b", 2);
+print("bimap   = ${bi.entries()} inverse=${bi.getKey(1)}");
+bi.forcePut("b", 1);
+print("bimap2  = ${bi.entries()}");
+
+let trieMap = TrieMap();
+trieMap.put("car", 1).put("cart", 2).put("cat", 3);
+print("triemap = ${trieMap.keysWithPrefix("car")} longest=${trieMap.longestPrefixOf("carton")}");
+
+let multiSet = Multiset();
+multiSet.add("x").add("x").add("y");
+print("mset    = ${multiSet.toArray()} count=${multiSet.count("x")}");
+
+let treeMultiSet = TreeMultiSet((a: any, b: any) => a < b);
+treeMultiSet.add(3).add(1).add(3);
+print("tmset   = ${treeMultiSet.toArray()} count3=${treeMultiSet.count(3)}");
+
 let trie = Trie();
 trie.insert("car").insert("cart").insert("cat");
 print("trie    = ${trie.words()} prefix=${trie.startsWith("ca")}");

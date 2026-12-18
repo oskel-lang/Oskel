@@ -1,0 +1,289 @@
+/**
+ * `std.collections.TrieMap` is a class module: one file, one public class. The
+ * PascalCase file name is what makes `import std.collections.TrieMap;` bind
+ * the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A map with string keys stored in a prefix tree, so every key under a prefix
+ * is reachable without scanning the whole map.
+ *
+ *   import std.collections.TrieMap;
+ *
+ *   let m = TrieMap();
+ *   m.put("car", 1).put("cart", 2).put("cat", 3);
+ *   m.get("cart")             // 2
+ *   m.keysWithPrefix("car")   // ["car", "cart"]
+ *   m.longestPrefixOf("carton") // "cart"
+ *
+ * A node stores `has`, `value` and `children`; `has` distinguishes a stored
+ * `nil` from an absent key. `keys()` and `entries()` walk the children in
+ * insertion order. Keys must be strings; a non-string key raises a runtime
+ * error.
+ */
+
+/** A prefix tree that maps string keys to arbitrary values. */
+class TrieMap {
+  /** The root node: `{has: false, value: nil, children: {}}`. */
+  _root: map;
+  /** How many keys the map holds. */
+  _count: int = 0;
+
+  /** Creates an empty trie map. */
+  fn init(): void {
+    self._root = {"has": false, "value": nil, "children": {}};
+    self._count = 0;
+  }
+
+  // A fresh node with no value and no children.
+  fn _node(): map {
+    return {"has": false, "value": nil, "children": {}};
+  }
+
+  // Rejects a key that is not a string, naming the operation.
+  fn _needString(key: any, op: string): void {
+    if (type(key) != "string") {
+      panic("TrieMap." + op + ": the key must be a string");
+    }
+  }
+
+  // The node reached by `key`, or `nil` when the path is missing.
+  fn _find(key: string): any {
+    var node = self._root;
+    for ch in key {
+      let children = node["children"];
+      let next = children[ch];
+      if (next == nil) {
+        return nil;
+      }
+      node = next;
+    }
+    return node;
+  }
+
+  /** Stores `value` under `key` and returns the map, for chaining. */
+  fn put(key: any, value: any): TrieMap {
+    self._needString(key, "put");
+    var node = self._root;
+    for ch in key {
+      let children = node["children"];
+      var next = children[ch];
+      if (next == nil) {
+        next = self._node();
+        children[ch] = next;
+      }
+      node = next;
+    }
+    if (!node["has"]) {
+      node["has"] = true;
+      self._count = self._count + 1;
+    }
+    node["value"] = value;
+    return self;
+  }
+
+  /** Returns the value under `key`, or `nil` when absent. */
+  fn get(key: any): any {
+    self._needString(key, "get");
+    let node = self._find(key);
+    if (node == nil) {
+      return nil;
+    }
+    if (!node["has"]) {
+      return nil;
+    }
+    return node["value"];
+  }
+
+  /** Returns the value under `key`, or `fallback` when absent. */
+  fn getOr(key: any, fallback: any): any {
+    self._needString(key, "getOr");
+    let node = self._find(key);
+    if (node == nil) {
+      return fallback;
+    }
+    if (!node["has"]) {
+      return fallback;
+    }
+    return node["value"];
+  }
+
+  /** True when `key` is stored. */
+  fn has(key: any): bool {
+    self._needString(key, "has");
+    let node = self._find(key);
+    if (node == nil) {
+      return false;
+    }
+    return node["has"];
+  }
+
+  /** Removes `key`; returns whether it was present. */
+  fn remove(key: any): bool {
+    self._needString(key, "remove");
+    var node = self._root;
+    let parents = [];
+    let chars = [];
+    for ch in key {
+      let children = node["children"];
+      let next = children[ch];
+      if (next == nil) {
+        return false;
+      }
+      parents[len(parents)] = node;
+      chars[len(chars)] = ch;
+      node = next;
+    }
+    if (!node["has"]) {
+      return false;
+    }
+    node["has"] = false;
+    node["value"] = nil;
+    self._count = self._count - 1;
+    var i = len(parents) - 1;
+    while (i >= 0) {
+      let parent = parents[i];
+      let child = parent["children"][chars[i]];
+      let grandchildren = child["children"];
+      if (!child["has"] && len(grandchildren) == 0) {
+        parent["children"].delete(chars[i]);
+      } else {
+        break;
+      }
+      i = i - 1;
+    }
+    return true;
+  }
+
+  // Depth-first collection of the keys below `node`.
+  fn _collectKeys(node: map, prefix: string, out: array): void {
+    if (node["has"]) {
+      out[len(out)] = prefix;
+    }
+    let children = node["children"];
+    for ch, child in children {
+      self._collectKeys(child, prefix + ch, out);
+    }
+  }
+
+  // Depth-first collection of the `[key, value]` entries below `node`.
+  fn _collectEntries(node: map, prefix: string, out: array): void {
+    if (node["has"]) {
+      out[len(out)] = [prefix, node["value"]];
+    }
+    let children = node["children"];
+    for ch, child in children {
+      self._collectEntries(child, prefix + ch, out);
+    }
+  }
+
+  /** Returns every key in depth-first insertion order. */
+  fn keys(): array {
+    let out = [];
+    self._collectKeys(self._root, "", out);
+    return out;
+  }
+
+  /** Returns every value in key order. */
+  fn values(): array {
+    let out = [];
+    for entry in self.entries() {
+      out[len(out)] = entry[1];
+    }
+    return out;
+  }
+
+  /** Returns every `[key, value]` entry in key order. */
+  fn entries(): array {
+    let out = [];
+    self._collectEntries(self._root, "", out);
+    return out;
+  }
+
+  /** Returns every key that starts with `prefix`, in key order. */
+  fn keysWithPrefix(prefix: any): array {
+    self._needString(prefix, "keysWithPrefix");
+    let node = self._find(prefix);
+    if (node == nil) {
+      return [];
+    }
+    let out = [];
+    self._collectKeys(node, prefix, out);
+    return out;
+  }
+
+  /** Returns every value whose key starts with `prefix`, in key order. */
+  fn valuesWithPrefix(prefix: any): array {
+    self._needString(prefix, "valuesWithPrefix");
+    let out = [];
+    for entry in self.entriesWithPrefix(prefix) {
+      out[len(out)] = entry[1];
+    }
+    return out;
+  }
+
+  /** Returns every `[key, value]` entry whose key starts with `prefix`. */
+  fn entriesWithPrefix(prefix: any): array {
+    self._needString(prefix, "entriesWithPrefix");
+    let node = self._find(prefix);
+    if (node == nil) {
+      return [];
+    }
+    let out = [];
+    self._collectEntries(node, prefix, out);
+    return out;
+  }
+
+  /** True when any stored key starts with `prefix`. */
+  fn startsWith(prefix: any): bool {
+    self._needString(prefix, "startsWith");
+    return self._find(prefix) != nil;
+  }
+
+  /** The longest stored key that is a prefix of `text`, or `nil`. */
+  fn longestPrefixOf(text: any): any {
+    self._needString(text, "longestPrefixOf");
+    var node = self._root;
+    var best = nil;
+    var prefix = "";
+    if (node["has"]) {
+      best = "";
+    }
+    for ch in text {
+      let children = node["children"];
+      let next = children[ch];
+      if (next == nil) {
+        break;
+      }
+      node = next;
+      prefix = prefix + ch;
+      if (node["has"]) {
+        best = prefix;
+      }
+    }
+    return best;
+  }
+
+  /** Calls `f(key, value)` for every entry in key order. */
+  fn each(f: function): TrieMap {
+    for entry in self.entries() {
+      f(entry[0], entry[1]);
+    }
+    return self;
+  }
+
+  /** Returns how many keys the map holds. */
+  fn size(): int {
+    return self._count;
+  }
+
+  /** True when the map holds no keys. */
+  fn isEmpty(): bool {
+    return self._count == 0;
+  }
+
+  /** Empties the map and returns it. */
+  fn clear(): TrieMap {
+    self._root = {"has": false, "value": nil, "children": {}};
+    self._count = 0;
+    return self;
+  }
+}

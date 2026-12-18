@@ -1,0 +1,50 @@
+name: Bug report
+description: Share a small Oskel program that reproduces a bug.
+body:
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened?
+      description: Include any diagnostics or incorrect output.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: program
+    attributes:
+      label: Minimal .oskl program
+      description: Reduce the example to the smallest program that still shows the problem.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Exact command
+      description: |
+        Include the command you ran. For a native-only failure, include the target
+        and link mode in the build command, for example `oskel build --target ... --mode ...`.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Output of oskel --version
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Linux
+        - macOS
+        - Windows
+    validations:
+      required: true
