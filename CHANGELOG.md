@@ -10,6 +10,19 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.collections` gains `Bimap`, `TrieMap`, `Multiset` and
+  `TreeMultiSet`.** `Bimap` keeps a map bijective on both sides (`getKey`,
+  `forcePut`, `inverse`); `TrieMap` stores arbitrary values under string keys
+  and answers prefix queries (`keysWithPrefix`, `longestPrefixOf`);
+  `Multiset` and `TreeMultiSet` are the conventional spellings of `Bag` and
+  `TreeBag`. `tests/166_std_collection_extras.oskl` pins the VM, native and
+  WebAssembly output.
+- **`std.ui`: typed `Table` columns sort by value.** `withColumnTypes(types)`
+  marks a column `"number"`; the table parses one stable key per row instead of
+  comparing the formatted text, so `2` comes before `10` in both the array and
+  virtualized forms. A cell that is not a number sorts after the numeric cells
+  in either direction. Fixture: `tests/native_build_ui_virtual_views.oskl` (VM,
+  AOT and WASM); example: `examples/ui/table_typed_sort.oskl`.
 - **`std.collections` gains `TreeMultiMap`.** `TreeMultiMap(less)` stores one
   value array per key in a `TreeMap`, so its distinct keys stay in comparator
   order while values under one key keep insertion order. It implements

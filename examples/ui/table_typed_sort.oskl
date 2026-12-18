@@ -1,0 +1,70 @@
+// A virtualized table whose Score column sorts as a number: `10` follows
+// `2`, while a cell that is not a number stays after the numeric cells.
+//
+//   oskel examples/ui/table_typed_sort.oskl
+//   oskel examples/ui/table_typed_sort.oskl --dump 2
+//   python3 tools/capture_ui_screenshots.py --only table_typed_sort --gif
+//
+// `--dump <n>` selects the frame: 0 unsorted, 1/2/3 sort Name ascending,
+// Score ascending or Score descending.
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 560;
+const HEIGHT = 320;
+const ROWS = 500;
+
+let teams = ["Alpha", "Beta", "Gamma"];
+let data = [];
+for index in range(0, ROWS) {
+  let score = index * 2;
+  data[len(data)] = ["Row " + str(index).padStart(4, "0"), str(score),
+  teams[index % 3]];
+}
+fn rowAt(index: int): array {
+  return data[index];
+}
+let table = ui.Table(["Name", "Score", "Team"], [])
+.withRowBuilder(ROWS, rowAt).withRowHeight(24)
+.withColumnTypes(["text", "number", "text"]).withSortable(nil);
+let scroll = ui.Scroll(220, table);
+let root = ui.Window("Oskel typed table", WIDTH, HEIGHT,
+ui.Padding(24, ui.Column(12, [
+ui.Text("500 rows; Score sorts by value, not by text.", 14),
+ui.Text("Click the Score header: 2 comes before 10.", 12),
+scroll,
+])));
+
+let argv = args();
+var dump = false;
+var action = 2;
+if (len(argv) > 0 && argv[0] == "--dump") {
+  dump = true;
+  if (len(argv) > 1) {
+    action = int(argv[1]);
+  }
+}
+if (dump) {
+  if (action == 1) {
+    _ = table.sortBy(0, true);
+  } else if (action == 2) {
+    _ = table.sortBy(1, true);
+  } else if (action == 3) {
+    _ = table.sortBy(1, false);
+  }
+}
+ui.layout(root, WIDTH, HEIGHT);
+
+if (dump) {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+    "table": ui.describe(root),
+  }));
+} else {
+  ui_window.run("Oskel typed table", root, WIDTH, HEIGHT, 0);
+}

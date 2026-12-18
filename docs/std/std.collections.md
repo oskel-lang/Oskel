@@ -25,6 +25,7 @@ imported directly and binds the class itself (docs/language.md §18.6):
   import std.collections.HashSet;
   import std.collections.LinkedHashSet;
   import std.collections.Bag;
+  import std.collections.Multiset;
   import std.collections.PriorityQueue;
   import std.collections.LruCache;
   import std.collections.RingBuffer;
@@ -39,9 +40,12 @@ imported directly and binds the class itself (docs/language.md §18.6):
   import std.collections.SkipListMap;
   import std.collections.SortedBag;
   import std.collections.TreeBag;
+  import std.collections.TreeMultiSet;
   import std.collections.MultiMap;
   import std.collections.TreeMultiMap;
+  import std.collections.Bimap;
   import std.collections.Trie;
+  import std.collections.TrieMap;
   import std.collections.UnionFind;
   import std.collections.BitSet;
   import std.collections.Graph;
@@ -296,6 +300,10 @@ let
 
 let
 
+### `Multiset`
+
+let
+
 ### `PriorityQueue`
 
 let
@@ -352,6 +360,10 @@ let
 
 let
 
+### `TreeMultiSet`
+
+let
+
 ### `MultiMap`
 
 let
@@ -360,7 +372,15 @@ let
 
 let
 
+### `Bimap`
+
+let
+
 ### `Trie`
+
+let
+
+### `TrieMap`
 
 let
 

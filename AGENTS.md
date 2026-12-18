@@ -2063,9 +2063,15 @@ corpus are clean.
   argument (or `assertion failed`) and `panic` reports `str(value)` through
   `oskel_fail` with exit 70. A map's literal/index key is rendered through
   `str` by one helper (`oskel_map_key`, escaping a string that begins with the
-  tag byte), so `{1: ...}` and `{"1": ...}` name one entry. What is still
-  missing is the bit-cast builtins
-  (`doubleBits`/`bitsDouble`/`floatBits`/`bitsFloat`), the bound-method surface
+  tag byte), so `{1: ...}` and `{"1": ...}` name one entry. The four bit casts
+  are bound too: a Float/Double slot's payload is its binary64 pattern, so
+  `doubleBits`/`bitsDouble` are tag changes and `floatBits`/`bitsFloat` narrow
+  to binary32 and widen back around `fmov`, which is the representation
+  `std.mem`'s float accessors read and write; each quotes the VM's argument and
+  arity sentences. What is still
+  missing is the pointer builtins (`cstring`/`buffer`/`loadByte`/`storeByte`/
+  `intToPtr`/...), which `std.mem`, `std.clib` and `std.ffi` need; the
+  bound-method surface
   beyond the inlined string fast path (item 56), which is also what the
   type-tagged map *method* keys need (item 50), the source-position tracking
   the x86-64 image carries, the

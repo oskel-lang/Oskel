@@ -364,8 +364,13 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     until the backend grows a string builder -- do not point a `join`-shaped
     workload at an arm64 image yet. A map's literal/index key is rendered
     through `str` by `oskel_map_key`, so `{1: ...}` and `{"1": ...}` name one
-    entry. Still open: the bit-cast builtins
-    (`doubleBits`/`bitsDouble`/`floatBits`/`bitsFloat`), the bound-method
+    entry. The four bit casts (`doubleBits`/`bitsDouble`/`floatBits`/
+    `bitsFloat`) are bound: the payload of a Float/Double slot is its binary64
+    pattern, so the two 64-bit casts are tag changes and the binary32 pair
+    narrows and widens around `fmov`. Still open: the pointer builtins
+    (`cstring`, `buffer`, `bufferPtrAt`, `loadByte`, `storeByte`, `byteLen`,
+    `intToPtr`, `ptrToInt`, `free`, `cstr`), which is what `std.mem`,
+    `std.clib` and `std.ffi` need; the bound-method
     surface beyond the inlined string fast path (item 56), which is also what
     the type-tagged map *method* keys need (item 50), the source-position
     tracking the x86-64 image carries, the

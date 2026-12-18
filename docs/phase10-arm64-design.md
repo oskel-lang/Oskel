@@ -9,7 +9,8 @@ lowered surface is the portable one the acceptance fixture needs: scalars and
 their conversions, string constants, closures and variadics, arrays, maps
 (literal/index keys included), ranges (`..`, `..=`, `range(n)`, `range(a, b)`),
 the error surface (`error`, `isError`/`$isError`, `$nonNull`, `assert`, `panic`,
-`repr`), the string methods `contains`, `startsWith`, `endsWith`, `indexOf`,
+`repr`), the four bit casts (`doubleBits`, `bitsDouble`, `floatBits`,
+`bitsFloat`), the string methods `contains`, `startsWith`, `endsWith`, `indexOf`,
 `repeat`, `reversed`, `length` and the numeric half of `std.math`. The CLI routes
 the target: `oskel build --target macos-arm64`/`aarch64-macos-aapcs64` emits the
 Mach-O object and closes it with the host C compiler or `--linker own`; an

@@ -122,6 +122,65 @@ _ = virtualTable.withRowBuilder(20, virtualRow);
 assertEq(virtualTable.sortColumn, -1);
 assertEq(virtualTable._rowData(0)[0], "R000");
 
+// A numeric column sorts by value, not by text, and keeps equal keys stable.
+// A cell that is not a number sorts after the numbers in either direction.
+let numericRows = [
+["ten", "10"],
+["two", "2"],
+["minus", "-1"],
+["half", "2.5"],
+["blank", ""],
+["two-b", "2"],
+["exp", "1e2"],
+];
+let numericTable = ui.Table(["Name", "Score"], numericRows)
+.withRowHeight(20).withColumnTypes(["text", "number"]).withSortable(nil);
+assert(numericTable.sortBy(1, true));
+assertEq(numericTable.rows[0][0], "minus");
+assertEq(numericTable.rows[1][0], "two");
+assertEq(numericTable.rows[2][0], "two-b");
+assertEq(numericTable.rows[3][0], "half");
+assertEq(numericTable.rows[4][0], "ten");
+assertEq(numericTable.rows[5][0], "exp");
+assertEq(numericTable.rows[6][0], "blank");
+assert(numericTable.sortBy(1, false));
+assertEq(numericTable.rows[0][0], "exp");
+assertEq(numericTable.rows[1][0], "ten");
+assertEq(numericTable.rows[2][0], "half");
+assertEq(numericTable.rows[3][0], "two");
+assertEq(numericTable.rows[4][0], "two-b");
+assertEq(numericTable.rows[5][0], "minus");
+assertEq(numericTable.rows[6][0], "blank");
+
+// A column without a declared type keeps the text comparison.
+let textTable = ui.Table(["Name", "Score"], [["ten", "10"], ["two", "2"]])
+.withRowHeight(20).withColumnTypes(["text"]).withSortable(nil);
+assert(textTable.sortBy(1, true));
+assertEq(textTable.rows[0][1], "10");
+assertEq(textTable.rows[1][1], "2");
+
+// The virtual form reads one key per row and keeps the source-index order.
+let numericScores = ["10", "2", "-1", "2.5", "", "2", "1e2", "0.5"];
+let numericData = [];
+for index in range(0, len(numericScores)) {
+  numericData[len(numericData)] = ["R" + str(index), numericScores[index]];
+}
+fn numericRow(index: int): array {
+  return numericData[index];
+}
+let numericVirtual = ui.Table(["Name", "Score"], [])
+.withRowBuilder(len(numericData), numericRow).withRowHeight(20)
+.withColumnTypes(["text", "number"]).withSortable(nil);
+assert(numericVirtual.sortBy(1, true));
+assertEq(numericVirtual._rowData(0)[0], "R2");
+assertEq(numericVirtual._rowData(1)[0], "R7");
+assertEq(numericVirtual._rowData(2)[0], "R1");
+assertEq(numericVirtual._rowData(3)[0], "R5");
+assertEq(numericVirtual._rowData(4)[0], "R3");
+assertEq(numericVirtual._rowData(5)[0], "R0");
+assertEq(numericVirtual._rowData(6)[0], "R6");
+assertEq(numericVirtual._rowData(7)[0], "R4");
+
 // A sticky header stays at the top of the Scroll viewport while the rows move
 // under it; a sort click and a divider drag still reach the pinned header.
 let stickyRows = [];
