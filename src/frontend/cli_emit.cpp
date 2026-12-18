@@ -689,18 +689,19 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
     LoweredChunk chunk;
     std::vector<std::uint8_t> object;
     std::vector<ExportedSymbol> exports;
+    // The chunk's own `sourcePath` wins over the name the command line gave:
+    // an `.oskc` image names the `.oskl` it was compiled from, so a build from
+    // the image and a build from the source carry the same position prefix.
+    const std::string& origin = bytecode.sourcePath.empty() ? sourceName : bytecode.sourcePath;
     if (isArm64Target(target)) {
-      arm64::Arm64Image lowered = arm64::lowerArm64Program(bytecode);
+      arm64::Arm64Image lowered = arm64::lowerArm64Program(
+          bytecode, DebugSource{sourcePositions ? origin : std::string(), {}, false});
       exports = std::move(lowered.exports);
       object = buildRelocatableObject(target, lowered.text, {}, lowered.externals, exports, {}, {},
                                       lowered.functions);
     } else {
       // A runtime error names the source the program was compiled from
-      // (PHASE 7g.3). The chunk's own `sourcePath` wins: when the input is an
-      // `.oskc` image, `sourceName` is the image's path, but the program's
-      // position belongs to the `.oskl` the image was compiled from. Building
-      // from the image and from the source therefore emit the same binary.
-      const std::string& origin = bytecode.sourcePath.empty() ? sourceName : bytecode.sourcePath;
+      // (PHASE 7g.3); `origin` above is the path it prints.
       // The snippet quotes the failing line, so the source text travels with
       // the path. An `.oskc` image names its original `.oskl`; if that file is
       // not readable the position and trace still work and only the snippet is

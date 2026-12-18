@@ -17,6 +17,16 @@ may change between minor versions.
   CPU fields name the arch. `link_macho_test` merges two arm64 objects and
   follows the cross-object `BRANCH26` and the import branch through the
   executable.
+- **arm64: a runtime error names its source position.** `oskel build --target
+  macos-arm64` now prints `oskel: FILE:LINE:COL: ` before a runtime error (and
+  before an arity error), the prefix the x86-64 image and the VM already
+  produce. The lowering publishes the position into two hidden globals before
+  an instruction whose position changed and at every jump target, and the one
+  `emitFailPrefix` formats it from them; the blobs exist only when the image
+  carries a path, so `--no-source-positions` keeps the image byte for byte. The
+  snippet and the bounded `stack trace:` remain x86-64-only. Fixture:
+  `arm64_runtime_test` (structural on every host, the rendered prefix on an
+  Apple Silicon runner).
 - **`std.collections` gains `Bimap`, `TrieMap`, `Multiset` and
   `TreeMultiSet`.** `Bimap` keeps a map bijective on both sides (`getKey`,
   `forcePut`, `inverse`); `TrieMap` stores arbitrary values under string keys

@@ -56,6 +56,21 @@ static std::uint64_t read64(const std::vector<std::uint8_t>& b, std::size_t off)
   return v;
 }
 
+// True when `text` occurs in the image. The position blobs are plain bytes, so
+// this is the whole check a host that cannot run the image can make.
+static bool containsBytes(const std::vector<std::uint8_t>& b, const std::string& text) {
+  return std::search(b.begin(), b.end(), text.begin(), text.end()) != b.end();
+}
+
+// The position of the first instruction with `op`, which is the one whose
+// position a runtime error from that call reports.
+static std::pair<int, int> firstPosition(const Bytecode& proto, OpCode op) {
+  for (const Instruction& ins : proto.code) {
+    if (ins.op == op) return {ins.line, ins.col};
+  }
+  return {0, 0};
+}
+
 static std::string fixedName(const std::vector<std::uint8_t>& b, std::size_t off) {
   std::string s;
   for (std::size_t i = 0; i < 16 && b[off + i] != 0; ++i) {
@@ -123,6 +138,24 @@ static bool hasWindowSequence(const std::vector<std::uint8_t>& text,
 // read past `args[0]`, and a downward read would still answer `type()` while
 // every use of the bounds read a neighbouring slot, so pin the loads and the
 // header stores on every host rather than only where the image runs.
+// Source positions (PHASE 10.3g). `oskel_fail` prints `oskel: FILE:LINE:COL: `
+// before the message, the same prefix the x86-64 backend and the VM produce.
+// The blobs and the two hidden globals exist only when the image carries a
+// path, so `--no-source-positions` keeps the image byte for byte; that half is
+// checked here on every host, and the rendering half in `testExecution`.
+static void testSourcePositions() {
+  const Bytecode panic = compileSource("panic(\"boom\");\n");
+  const arm64::Arm64Image plain = arm64::lowerArm64Program(panic);
+  check(!containsBytes(plain.text, "oskel: "), "an image with no path carries no position prefix");
+  const arm64::Arm64Image positioned =
+      arm64::lowerArm64Program(panic, DebugSource{"probe.oskl", {}, false});
+  check(containsBytes(positioned.text, "oskel: "), "a path interns the position prefix");
+  check(containsBytes(positioned.text, "probe.oskl"), "the path travels in the image");
+  check(positioned.text.size() > plain.text.size(), "the prefix adds bytes to the image");
+  const std::pair<int, int> position = firstPosition(panic, OpCode::CALL);
+  check(position.first > 0, "the panic call carries a source position");
+}
+
 static void testRangeWindow() {
   const Bytecode range = compileSource("print(type(1..3));\nprint(type(range(1, 4)));\n");
   const std::vector<std::uint8_t> text = arm64::lowerArm64Program(range).text;
@@ -321,7 +354,8 @@ static void runImage(const std::vector<std::uint8_t>& image, const std::string& 
 }
 
 static void runImageFailure(const std::vector<std::uint8_t>& image, int expectedCode,
-                            const std::string& expected, const char* what) {
+                            const std::string& expected, const char* what,
+                            bool prefixOnly = false) {
   char path[] = "/tmp/oskel-arm64-runtime-XXXXXX";
   const int fd = mkstemp(path);
   if (fd < 0) {
@@ -350,8 +384,9 @@ static void runImageFailure(const std::vector<std::uint8_t>& image, int expected
     std::size_t n = 0;
     while ((n = fread(buffer, 1, sizeof(buffer), pipe)) > 0) output.append(buffer, n);
     const int status = pclose(pipe);
-    ok = WIFEXITED(status) && WEXITSTATUS(status) == expectedCode &&
-         output.find(expected) != std::string::npos;
+    const bool matched =
+        prefixOnly ? output.rfind(expected, 0) == 0 : output.find(expected) != std::string::npos;
+    ok = WIFEXITED(status) && WEXITSTATUS(status) == expectedCode && matched;
   }
   unlink(path);
   if (!ok)
@@ -553,6 +588,31 @@ static void testExecution() {
   runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kNonNullSource))), 70,
                   "unexpected nil (non-null assertion '!!' failed)",
                   "the non-null assertion reports the VM's sentence");
+
+  // The position prefix (PHASE 10.3g): the line and column come from the same
+  // instruction metadata the VM draws its caret from, so the expected text is
+  // read out of the bytecode instead of being hard-coded here.
+  const Bytecode panicProto = compileSource(kPanicSource);
+  const std::pair<int, int> at = firstPosition(panicProto, OpCode::CALL);
+  const std::string prefix =
+      "oskel: probe.oskl:" + std::to_string(at.first) + ":" + std::to_string(at.second) + ": ";
+  const std::vector<std::uint8_t> positionedImage =
+      linkProgram(arm64::lowerArm64Program(panicProto, DebugSource{"probe.oskl", {}, false}));
+  runImageFailure(positionedImage, 70, prefix, "a runtime error starts with its source position",
+                  true);
+  runImageFailure(positionedImage, 70, "boom", "the message follows the position prefix");
+
+  // The arity guard is a second body (`oskel_arity_fail`) and prints the same
+  // prefix. A direct call is checked by the compiler, so the call goes through
+  // a value of unknown type, which is the only way to reach the run-time guard.
+  const Bytecode arityProto = compileSource(
+      "fn add(a: int, b: int): int {\n  return a + b;\n}\nlet g = add;\nprint(g(1));\n");
+  const std::pair<int, int> arityAt = firstPosition(arityProto, OpCode::CALL);
+  const std::string arityPrefix = "oskel: probe.oskl:" + std::to_string(arityAt.first) + ":" +
+                                  std::to_string(arityAt.second) + ": ";
+  runImageFailure(
+      linkProgram(arm64::lowerArm64Program(arityProto, DebugSource{"probe.oskl", {}, false})), 70,
+      arityPrefix, "an arity error starts with its source position", true);
 }
 #endif
 
@@ -1673,6 +1733,7 @@ int main() {
   testObjectAndImage();
   testExternThunks();
   testProgram();
+  testSourcePositions();
   testRangeWindow();
 #if defined(__APPLE__) && defined(__aarch64__)
   testExecution();

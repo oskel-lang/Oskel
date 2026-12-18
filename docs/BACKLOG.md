@@ -367,13 +367,21 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     entry. The four bit casts (`doubleBits`/`bitsDouble`/`floatBits`/
     `bitsFloat`) are bound: the payload of a Float/Double slot is its binary64
     pattern, so the two 64-bit casts are tag changes and the binary32 pair
-    narrows and widens around `fmov`. Still open: the pointer builtins
+    narrows and widens around `fmov`. A runtime error names its source
+    position: the lowering publishes `(line, column)` into two hidden globals
+    and `oskel_fail` (and the arity guard, through the same
+    `emitFailPrefix`) prints `oskel: FILE:LINE:COL: ` before the message, the
+    x86-64 prefix; the blobs exist only when the image carries a path, so
+    `--no-source-positions` keeps it byte for byte. The snippet and the bounded
+    `stack trace:` are still missing. The index message does not quote its
+    value yet: the VM says `array index 9 out of range (length 1)` and the image
+    `arm64: an array index is out of range`, so a fixture compares the position
+    and the sentence, not the tail. Still open: the pointer builtins
     (`cstring`, `buffer`, `bufferPtrAt`, `loadByte`, `storeByte`, `byteLen`,
     `intToPtr`, `ptrToInt`, `free`, `cstr`), which is what `std.mem`,
     `std.clib` and `std.ffi` need; the bound-method
     surface beyond the inlined string fast path (item 56), which is also what
-    the type-tagged map *method* keys need (item 50), the source-position
-    tracking the x86-64 image carries, the
+    the type-tagged map *method* keys need (item 50), the
     struct/callback/variadic half of the extern thunk (HFA, a small non-HFA
     struct in x0/x1, a larger one through memory or a hidden x8 `sret`, and
     `mmap(MAP_JIT)` plus `pthread_jit_write_protect_np` for a callback's
