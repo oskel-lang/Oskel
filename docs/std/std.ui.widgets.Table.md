@@ -10,7 +10,9 @@ A data table. `columns` holds the header labels and `rows` holds one array
 of cell strings per row. Columns share the available width equally by
 default; `withColumnWeights` sets relative widths and `withAlignments` sets
 left, right or center per column. A cell is clipped to its column and is
-never wrapped. The table is display-only until `withSelectable` installs a
+never wrapped. `withColumnTypes` sorts a column as `"number"` instead of
+text; a cell that is not a number sorts after the numeric cells in either
+direction. The table is display-only until `withSelectable` installs a
 callback; then a click and the keyboard select a row, and without it a click
 falls through to the widget behind it. `withEditable` adds cell editing;
 `withSortable` makes a header click sort the rows by that column, and the
@@ -82,6 +84,7 @@ Wrap it in a `Scroll` when the rows overflow.
 - `columnWeights: array`
 - `columnWidths: array`
 - `alignments: array`
+- `columnTypes: array`
 - `resizable: bool`
 - `resizing: bool`
 - `resizeColumn: int`
@@ -302,6 +305,10 @@ Returns the table with `widths` column widths.
 #### `withAlignments(values: array)`
 
 Returns the widget with per-child alignments.
+
+#### `withColumnTypes(types: array)`
+
+Returns the widget with per-column sort types; `"number"` sorts by value.
 
 #### `withHeaderStyle(background: int, color: int, height: int)`
 

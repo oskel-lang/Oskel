@@ -340,6 +340,10 @@ Expand a group to preview each program. Follow its filename to read the source.
 
 ![Sorting a 1000-row virtualized table by name](ui/screenshots/table_virtual_sort.gif)
 
+#### [`ui/table_typed_sort.oskl`](ui/table_typed_sort.oskl)
+
+![Sorting a numeric column by value](ui/screenshots/table_typed_sort.gif)
+
 #### [`ui/virtual_tree.oskl`](ui/virtual_tree.oskl)
 
 ![Scrolling through a large tree of items](ui/screenshots/virtual_tree.gif)
