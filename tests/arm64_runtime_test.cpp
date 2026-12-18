@@ -417,6 +417,23 @@ static const char* const kExternSource =
     "for i in 5..0 { print(i); }\n"
     "for i in 3..=0 { print(i); }\n";
 
+// The bit casts: `doubleBits`/`bitsDouble` move the binary64 pattern and
+// `floatBits`/`bitsFloat` narrow to binary32 and widen back.
+[[maybe_unused]] static const char* const kBitCastSource =
+    "print(doubleBits(1.5), bitsDouble(doubleBits(1.5)));\n"
+    "print(floatBits(1.5), bitsFloat(floatBits(1.5)));\n"
+    "print(doubleBits(0.0), doubleBits(-0.0), doubleBits(1.0));\n"
+    "print(floatBits(0.1), bitsFloat(floatBits(0.1)));\n"
+    "print(type(bitsFloat(1069547520)), bitsFloat(1069547520));\n"
+    "print(floatBits(1.0e30), floatBits(-2.5f));\n";
+
+// The bit casts' argument errors: each quotes the VM's own sentence.
+[[maybe_unused]] static const char* const kDoubleBitsTypeSource = "print(doubleBits(\"x\"));\n";
+[[maybe_unused]] static const char* const kBitsDoubleTypeSource = "print(bitsDouble(1.5));\n";
+[[maybe_unused]] static const char* const kFloatBitsTypeSource = "print(floatBits(1));\n";
+[[maybe_unused]] static const char* const kBitsFloatTypeSource = "print(bitsFloat(\"x\"));\n";
+[[maybe_unused]] static const char* const kBitCastAritySource = "print(bitsFloat(1, 2));\n";
+
 #if defined(__APPLE__) && defined(__aarch64__)
 static void testExecution() {
   const arm64::RuntimePrelude prelude = arm64::emitRuntimePrelude("hello\n");
@@ -476,6 +493,31 @@ static void testExecution() {
            "7 1\n"
            "1\ntrue\n1.5\n2\nnil\n[1, 2]\n",
            "the map-key image matches the VM");
+
+  // The bit casts, then their argument errors.
+  const arm64::Arm64Image bitCastImage = arm64::lowerArm64Program(compileSource(kBitCastSource));
+  runImage(linkProgram(bitCastImage),
+           "4609434218613702656 1.5\n"
+           "1069547520 1.5\n"
+           "0 -9223372036854775808 4607182418800017408\n"
+           "1036831949 0.1\n"
+           "float 1.5\n"
+           "1900671690 3223322624\n",
+           "the bit-cast image matches the VM");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kDoubleBitsTypeSource))), 70,
+                  "doubleBits() expects a float or double argument, got 'string'",
+                  "doubleBits quotes the argument type");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kBitsDoubleTypeSource))), 70,
+                  "bitsDouble() expects an integer argument, got 'double'",
+                  "bitsDouble quotes the argument type");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kFloatBitsTypeSource))), 70,
+                  "floatBits() expects a float or double argument, got 'int'",
+                  "floatBits quotes the argument type");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kBitsFloatTypeSource))), 70,
+                  "bitsFloat() expects an integer argument, got 'string'",
+                  "bitsFloat quotes the argument type");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kBitCastAritySource))), 70,
+                  "bitsFloat() expects 1 argument, got 2", "a bit cast reports its arity");
 
   // The failure paths: `panic` renders its argument (a string's bytes, an
   // error value's message), `assert` names its own message, and `!!` reports
