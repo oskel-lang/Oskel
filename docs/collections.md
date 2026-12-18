@@ -18,11 +18,15 @@
   import std.collections.ArrayDeque;  // ArrayDeque(...)
   import std.collections.Set;         // Set(...)
   import std.collections.HashSet;     // HashSet(...)
+  import std.collections.Multiset;    // Multiset(...)
   import std.collections.LinkedList;  // LinkedList(...)
   import std.collections.HashMap;     // HashMap(...)
   import std.collections.TreeMap;     // TreeMap(...)
+  import std.collections.TreeMultiSet; // TreeMultiSet(...)
   import std.collections.SkipListSet; // SkipListSet(...)
   import std.collections.SkipListMap; // SkipListMap(...)
+  import std.collections.Bimap;       // Bimap(...)
+  import std.collections.TrieMap;     // TrieMap(...)
   import std.collections.*;           // every class and free function
   ```
 
@@ -34,10 +38,10 @@
   `std.thread`, so a program that only needs the portable collections must not
   import that facade.
 
-  `ArrayDeque`, `LinkedQueue` and `LinkedStack` are conventional spellings of
-  `Deque`, `Queue` and `Stack`. They delegate to the same implementation, so
-  the two names cannot drift apart; `ConcurrentHashMap` is the same spelling
-  for `ConcurrentMap`.
+  `ArrayDeque`, `LinkedQueue`, `LinkedStack`, `Multiset` and `TreeMultiSet`
+  are conventional spellings of `Deque`, `Queue`, `Stack`, `Bag` and `TreeBag`.
+  They delegate to the same implementation, so the two names cannot drift
+  apart; `ConcurrentHashMap` is the same spelling for `ConcurrentMap`.
 
   The grouped facade `std.collections` re-exports all the portable classes, so
   `import std.collections.*;` also makes them available unqualified. A direct
@@ -56,7 +60,9 @@ freestanding or WebAssembly destination. `tests/native_build_collection_classes.
 `tests/160_std_collection_containers.oskl` and
 `tests/161_std_collection_aliases.oskl` cover the VM behavior and the panic
 paths. The skip lists add `tests/163_std_skip_list.oskl`, which is also on the
-AOT parity list. The concurrent classes have their own hosted fixtures,
+AOT parity list. `tests/166_std_collection_extras.oskl` covers `Bimap`,
+`TrieMap`, `Multiset` and `TreeMultiSet` on the VM, native and WebAssembly
+engines. The concurrent classes have their own hosted fixtures,
 `tests/native_build_concurrent_collections.oskl` and
 `tests/native_build_blocking_collections.oskl`.
 
@@ -193,6 +199,19 @@ A multiset: it counts repeated values and keeps first-seen order.
 
 `toMap()` exposes the encoded keys (`"int:1"`, `"string:1"`, ...), which is the
 only place the private key representation is visible.
+
+## `Multiset`
+
+The conventional spelling of `Bag`; it delegates to one. It counts repeated
+values and keeps first-seen order.
+
+| Method | Result |
+| --- | --- |
+| `add(value)` / `addN(value, n)` | Adds one or `n` occurrences. |
+| `count(value)`, `contains(value)` | Occurrences of one value and membership. |
+| `remove(value)` / `removeAll(value)` | Removes one or every occurrence. |
+| `size()`, `uniqueSize()`, `isEmpty()`, `clear()` | Total occurrences, distinct values and the usual shape. |
+| `toArray()`, `unique()`, `toMap()`, `each(f)` | Every occurrence, distinct values, type-tagged counts, or one call per occurrence. |
 
 ## `PriorityQueue`
 
@@ -441,6 +460,21 @@ every update is `O(log n)`; `TreeBag` is the conventional spelling.
 | Method | Result |
 | --- | --- |
 | `add(value)` / `addN(value, n)` | Adds one or `n` occurrences and returns the bag. A negative `n` raises. |
+| `count(value)`, `contains(value)` | Occurrences of one value and membership. |
+| `remove(value)` / `removeAll(value)` | Removes one or every occurrence; answers whether any was present. |
+| `first()` / `firstOr(fallback)`, `last()` / `lastOr(fallback)` | The extreme distinct values. |
+| `size()`, `uniqueSize()`, `isEmpty()`, `clear()` | Total occurrences, distinct values and the usual shape. |
+| `toArray()`, `unique()`, `toMap()`, `each(f)` | Every occurrence, distinct values, type-tagged counts, or one call per occurrence. |
+
+## `TreeMultiSet`
+
+The conventional spelling of `TreeBag`; it delegates to one. It is a
+comparator-ordered multiset whose counts live in a `SortedMap`, so every update
+is `O(log n)`.
+
+| Method | Result |
+| --- | --- |
+| `add(value)` / `addN(value, n)` | Adds one or `n` occurrences and returns the multiset. A negative `n` raises. |
 | `count(value)`, `contains(value)` | Occurrences of one value and membership. |
 | `remove(value)` / `removeAll(value)` | Removes one or every occurrence; answers whether any was present. |
 | `first()` / `firstOr(fallback)`, `last()` / `lastOr(fallback)` | The extreme distinct values. |
@@ -699,6 +733,28 @@ Values under one key keep insertion order. The tree stores one array per key,
 so a lookup is `O(log n)` and appending a value is `O(log n)` plus the array
 append.
 
+## `Bimap`
+
+A bijective map: every key maps to exactly one value, and every value maps back
+to exactly one key. Keys and values use the private type-tagged index, so `1`
+and `"1"` are distinct.
+
+| Method | Result |
+| --- | --- |
+| `put(key, value)` | Maps the pair and returns the bimap; refuses a value another key owns. |
+| `forcePut(key, value)` | Maps the pair, removing any previous owner of either side. |
+| `get(key)` / `getOr(key, fallback)` | The value under a key, or `nil`/`fallback`. |
+| `getKey(value)` / `getKeyOr(value, fallback)` | The key that maps to a value, or `nil`/`fallback`. |
+| `hasKey(key)` / `containsKey(key)`, `hasValue(value)` / `containsValue(value)` | Membership on either side. |
+| `containsEntry(key, value)` | `true` when the exact pair is mapped. |
+| `removeKey(key)` / `remove(key)`, `removeValue(value)` | Removes a pair from either side. |
+| `keys()`, `values()`, `entries()` | Copies in insertion order. |
+| `inverse()` | A new bimap with the two sides exchanged. |
+| `size()`, `isEmpty()`, `clear()`, `each(f)` | The usual shape. |
+
+`put` replaces the value a key already had; it raises when another key already
+owns the new value. Use `forcePut` for the replacing form.
+
 ## `Trie`
 
 A prefix tree over strings.
@@ -710,6 +766,23 @@ A prefix tree over strings.
 | `startsWith(prefix)` | `true` when any inserted word has the prefix. |
 | `remove(word)` | Removes a word and prunes the empty branch. |
 | `words()` / `keys()` | Every word in depth-first insertion order. |
+| `size()`, `isEmpty()`, `clear()`, `each(f)` | The usual shape. |
+
+## `TrieMap`
+
+A prefix tree that maps string keys to arbitrary values. `has` distinguishes a
+stored `nil` from an absent key; prefix queries walk only the matching branch.
+
+| Method | Result |
+| --- | --- |
+| `put(key, value)` | Stores a value and returns the map. |
+| `get(key)` / `getOr(key, fallback)` | The value under a key, or `nil`/`fallback`. |
+| `has(key)` | `true` when the key is stored, even with a `nil` value. |
+| `remove(key)` | Removes a key and prunes the empty branch. |
+| `keys()`, `values()`, `entries()` | Copies in depth-first insertion order. |
+| `keysWithPrefix(prefix)` / `valuesWithPrefix(prefix)` / `entriesWithPrefix(prefix)` | The keys, values or entries under a prefix. |
+| `startsWith(prefix)` | `true` when any stored key has the prefix. |
+| `longestPrefixOf(text)` | The longest stored key that prefixes `text`, or `nil`. |
 | `size()`, `isEmpty()`, `clear()`, `each(f)` | The usual shape. |
 
 ## `UnionFind`

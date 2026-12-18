@@ -115,6 +115,28 @@ On Windows use the matching `tests\run*.ps1` files. The bare-metal boot tests
 need `qemu-system-x86_64`; set `OSKEL_REQUIRE_QEMU=1` to make a missing binary a
 failure instead of a skip, exactly as CI does.
 
+### UI changes
+
+A plain checkout has neither SDL3 nor Skia. Build the UI bundle with
+`python3 tools/prepare_ui_deps.py`, export the `CMAKE_PREFIX_PATH` it prints
+in the same shell, then configure and build again. For a headless check:
+
+```sh
+cmake -S . -B build-cmake -DCMAKE_BUILD_TYPE=Release
+cmake --build build-cmake -j4
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ctest --test-dir build-cmake -R '^sdl[.]bindings$' --no-tests=error --output-on-failure
+```
+
+A PR that changes rendered UI must show the new state. Run
+`python3 tools/capture_ui_screenshots.py --only gallery` (replace `gallery`
+with the example name), commit the image under `examples/ui/screenshots/`
+and attach it to the PR. For an interaction change, show a GIF with
+`python3 tools/capture_ui_screenshots.py --only input_scroll --gif` or
+include before and after frames. A backend-only change that leaves the
+display list unchanged may cite the existing screenshot.
+
+See [the UI guide](docs/ui.md) and [the SDL bindings](docs/sdl.md).
+
 ## Adding a builtin
 
 A builtin has to exist in **both engines**. The parity check

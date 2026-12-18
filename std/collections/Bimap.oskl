@@ -1,0 +1,193 @@
+/**
+ * `std.collections.Bimap` is a class module: one file, one public class. The
+ * PascalCase file name is what makes `import std.collections.Bimap;` bind the
+ * class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A bijective map: every key maps to exactly one value, and every value maps
+ * back to exactly one key.
+ *
+ *   import std.collections.Bimap;
+ *
+ *   let b = Bimap();
+ *   b.put("one", 1).put("two", 2);
+ *   b.get("two")       // 2
+ *   b.getKey(1)        // "one"
+ *   b.put("two", 1)    // panics: 1 is already mapped to "one"
+ *   b.forcePut("two", 1);
+ *   b.getKey(1)        // "two"
+ *
+ * `put` replaces the value a key already had, but refuses to steal a value
+ * that another key owns; `forcePut` removes the old owner first. Keys and
+ * values are type-tagged scalars, so `1` and `"1"` are different. Only scalar
+ * keys and values are accepted; a container or class instance raises a
+ * runtime error.
+ */
+import std.collections.HashMap;
+
+/** A map whose keys and values are unique in both directions. */
+class Bimap {
+  /** `key` -> `value`. */
+  _forward: HashMap;
+  /** `value` -> `key`. */
+  _inverse: HashMap;
+
+  /** Creates an empty bimap. */
+  fn init(): void {
+    self._forward = HashMap();
+    self._inverse = HashMap();
+  }
+
+  /** Maps `key` to `value`, refusing a value another key already owns. */
+  fn put(key: any, value: any): Bimap {
+    if (self._forward.has(key) && self._forward.get(key) == value) {
+      return self;
+    }
+    if (self._inverse.has(value)) {
+      let owner = self._inverse.get(value);
+      if (!(self._forward.has(key) && owner == key)) {
+        panic("Bimap.put: value is already mapped; use forcePut to replace");
+      }
+    }
+    if (self._forward.has(key)) {
+      self._inverse.remove(self._forward.get(key));
+    }
+    self._forward.put(key, value);
+    self._inverse.put(value, key);
+    return self;
+  }
+
+  /** Maps `key` to `value`, removing any previous owner of either side. */
+  fn forcePut(key: any, value: any): Bimap {
+    if (self._forward.has(key)) {
+      self._inverse.remove(self._forward.get(key));
+    }
+    if (self._inverse.has(value)) {
+      self._forward.remove(self._inverse.get(value));
+    }
+    self._forward.put(key, value);
+    self._inverse.put(value, key);
+    return self;
+  }
+
+  /** Returns the value under `key`, or `nil` when absent. */
+  fn get(key: any): any {
+    return self._forward.get(key);
+  }
+
+  /** Returns the value under `key`, or `fallback` when absent. */
+  fn getOr(key: any, fallback: any): any {
+    return self._forward.getOr(key, fallback);
+  }
+
+  /** Returns the key that maps to `value`, or `nil` when absent. */
+  fn getKey(value: any): any {
+    return self._inverse.get(value);
+  }
+
+  /** Returns the key that maps to `value`, or `fallback` when absent. */
+  fn getKeyOr(value: any, fallback: any): any {
+    return self._inverse.getOr(value, fallback);
+  }
+
+  /** True when `key` is mapped. */
+  fn hasKey(key: any): bool {
+    return self._forward.has(key);
+  }
+
+  /** Alias of `hasKey`. */
+  fn containsKey(key: any): bool {
+    return self._forward.has(key);
+  }
+
+  /** True when some key maps to `value`. */
+  fn hasValue(value: any): bool {
+    return self._inverse.has(value);
+  }
+
+  /** Alias of `hasValue`. */
+  fn containsValue(value: any): bool {
+    return self._inverse.has(value);
+  }
+
+  /** True when `key` maps to `value`. */
+  fn containsEntry(key: any, value: any): bool {
+    if (!self._forward.has(key)) {
+      return false;
+    }
+    return self._forward.get(key) == value;
+  }
+
+  /** Removes `key` and its value; returns whether it was present. */
+  fn removeKey(key: any): bool {
+    if (!self._forward.has(key)) {
+      return false;
+    }
+    let value = self._forward.get(key);
+    self._forward.remove(key);
+    self._inverse.remove(value);
+    return true;
+  }
+
+  /** Alias of `removeKey`, for the map surface. */
+  fn remove(key: any): bool {
+    return self.removeKey(key);
+  }
+
+  /** Removes `value` and its key; returns whether it was present. */
+  fn removeValue(value: any): bool {
+    if (!self._inverse.has(value)) {
+      return false;
+    }
+    let key = self._inverse.get(value);
+    self._inverse.remove(value);
+    self._forward.remove(key);
+    return true;
+  }
+
+  /** Returns a copy of the keys in insertion order. */
+  fn keys(): array {
+    return self._forward.keys();
+  }
+
+  /** Returns a copy of the values in insertion order. */
+  fn values(): array {
+    return self._forward.values();
+  }
+
+  /** Returns a copy of the `[key, value]` entries in insertion order. */
+  fn entries(): array {
+    return self._forward.entries();
+  }
+
+  /** Returns a new bimap with the two sides exchanged. */
+  fn inverse(): Bimap {
+    let out = Bimap();
+    for entry in self.entries() {
+      out.put(entry[1], entry[0]);
+    }
+    return out;
+  }
+
+  /** Calls `f(key, value)` for every entry in insertion order. */
+  fn each(f: function): Bimap {
+    self._forward.each(f);
+    return self;
+  }
+
+  /** Returns how many entries the bimap holds. */
+  fn size(): int {
+    return self._forward.size();
+  }
+
+  /** True when the bimap holds no entries. */
+  fn isEmpty(): bool {
+    return self._forward.isEmpty();
+  }
+
+  /** Empties the bimap and returns it. */
+  fn clear(): Bimap {
+    self._forward.clear();
+    self._inverse.clear();
+    return self;
+  }
+}
