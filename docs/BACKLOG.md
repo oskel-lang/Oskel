@@ -375,6 +375,21 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     executable page), and the `-r` relocatable merge with the arm64 library
     block (item 28).
 
+    **The `macos-latest` execution gate is red, and this tree cannot see it.**
+    Over `tests/native_build_arm64.oskl` the image prints its first nine lines,
+    then diverges from the VM in the four float/double lines (`1.5 + 1.5`,
+    `0.1 + 0.2`, `1.0 / 3.0`, `1 + 1.5` answer 1.0858..., 5.1572..., 6.3841...,
+    9.9653... instead of 3, 0.30000000000000004, 0.3333333333333333, 2.5, and
+    with a non-shortest rendering), and then dies with SIGSEGV at the next
+    statement, `print("abc"[1])` -- string indexing. `arm64_runtime_test` used
+    to abort before its own execution half on an uncaught `CompileError`: it
+    compiled a variadic `extern "C"` fixture with the *host's* capabilities,
+    which on Apple Silicon is AAPCS64. It now compiles with
+    `kAotAbiCapabilities`, the surface every driver uses, so those two runtime
+    failures are what the job reports. Fixing them needs an Apple Silicon host:
+    nothing in the tree executes an arm64 macOS image, and no cross-runner
+    reproduces the AAPCS64 codegen.
+
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable
     state-machine splitter (PHASE 11.2.3a/11.2.3b) and a top-level `await`
     (PHASE 11.2.4a). Calling an `async fn` returns a pending future and
