@@ -30,6 +30,10 @@ class Alert extends Component {
   disabledColor: int = 0xFF9CA3AF;
   hoverColor: int = 0xFFDBEAFE;
   pressedColor: int = 0xFFBFDBFE;
+  titleWeight: int = 600;
+  shadowColor: int = 0;
+  shadowBlur: int = 0;
+  shadowDy: int = 0;
   lines: array = [];
   lineHeight: int = 0;
 
@@ -176,8 +180,12 @@ class Alert extends Component {
 
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
-    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
-    self.borderColor, "", 0, self.radius);
+    let border = internal.pushRound(out, "rect", self.x, self.y, self.w,
+    self.h, self.borderColor, "", 0, self.radius);
+    if (self.shadowColor != 0 && self.shadowBlur > 0) {
+      _ = internal.withShadow(border, self.shadowColor, self.shadowBlur,
+      self.shadowDy);
+    }
     let innerRadius = self.radius > 1 ? self.radius - 1 : 0;
     internal.pushRound(out, "rect", self.x + 1, self.y + 1, self.w - 2,
     self.h - 2, self.background, "", 0, innerRadius);
@@ -186,9 +194,12 @@ class Alert extends Component {
     let textX = self.x + self.padding + self._textWidth();
     var baseline = self.y + self.padding + self.size;
     if (self.title != "") {
-      internal.push(out, "text", textX, self.y + self.padding + self.titleSize,
-      self._contentWidth(self.w), self.titleSize, self.color, self.title,
-      self.titleSize);
+      let title = internal.push(out, "text", textX,
+      self.y + self.padding + self.titleSize, self._contentWidth(self.w),
+      self.titleSize, self.color, self.title, self.titleSize);
+      if (self.titleWeight != 400) {
+        _ = internal.withTextStyle(title, self.titleWeight, 0, 0);
+      }
       baseline = self.y + self.padding + self.titleSize + self.gap + self.size;
     }
     for line in self.lines {

@@ -52,6 +52,9 @@ side does not fit; `withPlacement("bottom")` starts below instead.
 - `anchor: any`
 - `gap: int`
 - `placement: string`
+- `shadowColor: int`
+- `shadowBlur: int`
+- `shadowDy: int`
 
 **Methods**
 

@@ -81,6 +81,9 @@ also closes it when `dismissible` is true.
 - `typeBuffer: string`
 - `typeAt: double`
 - `typeaheadResetMs: int`
+- `shadowColor: int`
+- `shadowBlur: int`
+- `shadowDy: int`
 - `open: bool`
 - `anchorX: int`
 - `anchorY: int`
@@ -91,7 +94,6 @@ also closes it when `dismissible` is true.
 - `dismissible: bool`
 - `onClose: any`
 - `borderColor: int`
-- `shadowColor: int`
 - `pressedOutside: bool`
 
 **Methods**

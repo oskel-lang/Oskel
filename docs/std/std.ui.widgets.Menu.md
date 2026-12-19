@@ -83,6 +83,9 @@ to `Window.withOverlay`.
 - `typeBuffer: string`
 - `typeAt: double`
 - `typeaheadResetMs: int`
+- `shadowColor: int`
+- `shadowBlur: int`
+- `shadowDy: int`
 
 **Methods**
 

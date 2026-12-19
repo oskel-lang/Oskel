@@ -56,6 +56,10 @@ expires.
 - `disabledColor: int`
 - `hoverColor: int`
 - `pressedColor: int`
+- `titleWeight: int`
+- `shadowColor: int`
+- `shadowBlur: int`
+- `shadowDy: int`
 - `lines: array`
 - `lineHeight: int`
 - `visible: bool`

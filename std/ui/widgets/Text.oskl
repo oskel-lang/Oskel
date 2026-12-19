@@ -16,6 +16,10 @@ class Text extends Component {
   wrap: bool = false;
   lines: array;
   lineHeight: int;
+  weight: int = 400;
+  align: int = 0;
+  letterSpacing: int = 0;
+  lineHeightSet: bool = false;
 
   /** Creates the widget. */
   fn init(content: string, size: int) {
@@ -31,23 +35,59 @@ class Text extends Component {
     return self;
   }
 
+  /** Returns the widget with a font weight (100..900). */
+  fn withWeight(weight: int) {
+    self.weight = weight;
+    return self;
+  }
+
+  // 0 aligns left, 1 centers and 2 aligns right inside the widget's box.
+  /** Returns the widget with a text alignment. */
+  fn withAlign(align: int) {
+    self.align = align;
+    return self;
+  }
+
+  /** Returns the widget with extra space between code points. */
+  fn withLetterSpacing(spacing: int) {
+    self.letterSpacing = spacing;
+    return self;
+  }
+
+  /** Returns the widget with an explicit line height. */
+  fn withLineHeight(height: int) {
+    self.lineHeight = height;
+    self.lineHeightSet = true;
+    return self;
+  }
+
   /** Returns the widget with line wrapping on or off. */
   fn withWrap() {
     self.wrap = true;
     return self;
   }
 
+  fn _advance(text: string, measure: function): int {
+    if (self.weight != 400) {
+      return measure(text, self.size, self.weight);
+    }
+    return measure(text, self.size);
+  }
+
   /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
-    self.lineHeight = int(self.size * 1.4);
+    if (!self.lineHeightSet) {
+      self.lineHeight = int(self.size * 1.4);
+    }
     if (self.wrap && maxWidth > 0) {
-      self.lines = internal.wrapText(self.content, self.size, maxWidth, measure);
+      self.lines = internal.wrapText(self.content, self.size, maxWidth, measure,
+      self.weight);
     } else {
       self.lines = [self.content];
     }
     var width = 0;
     for line in self.lines {
-      width = internal.max(width, measure(line, self.size));
+      width = internal.max(width, self._advance(line, measure));
     }
     return [width, len(self.lines) * self.lineHeight];
   }
@@ -56,7 +96,8 @@ class Text extends Component {
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     if (self.wrap && w > 0) {
-      self.lines = internal.wrapText(self.content, self.size, w, measure);
+      self.lines = internal.wrapText(self.content, self.size, w, measure,
+      self.weight);
     }
     return self;
   }
@@ -65,8 +106,12 @@ class Text extends Component {
   fn collect(out: array) {
     var baseline = self.y + self.size;
     for line in self.lines {
-      internal.push(out, "text", self.x, baseline, self.w, self.lineHeight, self.color,
-      line, self.size);
+      let cmd = internal.push(out, "text", self.x, baseline, self.w,
+      self.lineHeight, self.color, line, self.size);
+      if (self.weight != 400 || self.align != 0 || self.letterSpacing != 0) {
+        _ = internal.withTextStyle(cmd, self.weight, self.align,
+        self.letterSpacing);
+      }
       baseline = baseline + self.lineHeight;
     }
   }

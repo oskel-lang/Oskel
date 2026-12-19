@@ -39,6 +39,9 @@ class Menu extends List {
   typeBuffer: string = "";
   typeAt: double = 0.0;
   typeaheadResetMs: int = 800;
+  shadowColor: int = 0x33000000;
+  shadowBlur: int = 24;
+  shadowDy: int = 8;
 
   /** Creates the widget. */
   fn init(items: array, onSelect: function) {
@@ -612,8 +615,12 @@ class Menu extends List {
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     let background = self.disabled ? self.disabledBackground : self.background;
-    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, background,
-    "", 0, self.radius);
+    let panel = internal.pushRound(out, "rect", self.x, self.y, self.w,
+    self.h, background, "", 0, self.radius);
+    if (self.popup && self.shadowColor != 0 && self.shadowBlur > 0) {
+      _ = internal.withShadow(panel, self.shadowColor, self.shadowBlur,
+      self.shadowDy);
+    }
     let rows = self._rows();
     let contentH = self._contentHeight();
     let maxScroll = self._maxScroll();

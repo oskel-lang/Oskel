@@ -35,9 +35,9 @@ the facade never re-exports it.
 
 ### `dispatchKey(root: any, key: string, ctrl: bool, shift: bool, alt: bool): bool`
 
-### `fixedAdvance(text: string, size: int): int`
+### `fixedAdvance(text: string, size: int, rest...: any): int`
 
-### `wrapText(content: string, size: int, maxWidth: int, measure: function): array`
+### `wrapText(content: string, size: int, maxWidth: int, measure: function, rest...: any): array`
 
 ### `contains(node: any, x: int, y: int): bool`
 
@@ -49,9 +49,23 @@ the facade never re-exports it.
 
 ### `scrollIntoView(root: any, target: any): bool`
 
-### `push(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, content: string, size: int): void`
+### `push(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, content: string, size: int): map`
 
-### `pushRound(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, content: string, size: int, radius: int): void`
+### `pushRound(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, content: string, size: int, radius: int): map`
+
+### `styleOf(cmd: map): map`
+
+### `withTextStyle(cmd: map, weight: int, align: int, letterSpacing: int): map`
+
+### `withCorners(cmd: map, corners: int): map`
+
+### `withGradient(cmd: map, to: int, direction: int): map`
+
+### `withShadow(cmd: map, color: int, blur: int, dy: int): map`
+
+### `styleInt(cmd: map, key: string, fallback: int): int`
+
+### `styleBool(cmd: map, key: string, fallback: bool): bool`
 
 ### `pushLine(out: array, x1: int, y1: int, x2: int, y2: int, color: int, width: int): void`
 

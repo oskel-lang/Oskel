@@ -301,9 +301,14 @@ class Accordion extends Component implements contracts.Interactive {
       } else if (row.index == self.hoverIndex) {
         fill = self.headerHover;
       }
-      internal.pushRound(out, "rect", self.x + 1,
+      let header = internal.pushRound(out, "rect", self.x + 1,
       self.y + row.headerY, self.w - 2, self.headerHeight, fill,
       "", 0, self.radius > 1 ? self.radius - 1 : 0);
+      // The first header meets the container's rounded top; a later one sits
+      // between rows and keeps square corners.
+      if (row.headerY <= 1) {
+        _ = internal.withCorners(header, 3);
+      }
       let baseline = self.y + row.headerY +
       int((self.headerHeight + 14) / 2);
       let textColor = enabled && !self.disabled ? self.color : self.disabledColor;

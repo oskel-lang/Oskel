@@ -1944,6 +1944,28 @@ may change between minor versions.
   neither file has -- which found two dangling `§12 #3` references and three
   references pointing at the wrong item on the way.
 
+### Changed
+- **The `std.ui` display list carries typography, elevation and per-corner
+  radii.** A command's `style` map now holds `corners` (a four-bit mask for a
+  `rect`, `focus` or `clip`), `weight`, `letterSpacing`, `align` and
+  `lineHeight` for `text`, and `shadowColor`/`shadowBlur`/`shadowDy` and
+  `gradientTo`/`gradientDir` for a `rect`. `measureText` takes the weight as an
+  optional fifth argument (a variadic tail, so the four-argument form keeps
+  working), `Text` gained `withWeight`, `withAlign`, `withLetterSpacing` and
+  `withLineHeight`, `Button` gained `withGradient` and `withShadow`, and
+  `Image` clips to `withRadius`. The Skia, skia-python and Canvas 2D renderers
+  draw all of it: per-corner `SkRRect`, a blurred mask-filter shadow, a
+  `SkGradientShader` fill and a weighted, letter-spaced, aligned `SkFont`.
+  `ui.damage` now answers the smallest differing rectangle -- the union of the
+  old and new bounds for a command that changed, the union of the old and new
+  clip rectangle for a clip -- instead of repainting the whole viewport on a
+  clip change, and a text command's bounds reach above its baseline. The
+  `applyTheme` pass records the value it wrote, so a second call switches the
+  theme while a style the program set itself keeps its value; `Menu`,
+  `ContextMenu`, `Modal`, `Tooltip`, `Drawer`, `Popover`, `Card`, `Alert` and
+  `Toast` emit their elevation, and `Tabs`/`Accordion`/`Drawer` square the
+  corners that meet their edge.
+
 ## [0.7.0] - 2026-12-09
 
 ### Fixed
