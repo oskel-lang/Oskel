@@ -10,8 +10,11 @@ A frame compares its display list with the previous one, clears and redraws
 only the changed rectangle, copies that rectangle out of the snapshot and
 uploads it to the SDL texture. The canvas keeps the rest of the frame, so a
 hover repaints one widget instead of the window. A frame with no damage is
-not presented. `maxFrames <= 0` runs until the user closes the window or
-presses Escape; a positive value makes the loop finite for a headless test.
+not presented, and an iteration with no queued work does not build a display
+list at all. Each iteration sleeps only the remainder of a 16 ms slot, so a
+frame that takes 6 ms still lands on the next tick instead of at 22 ms.
+`maxFrames <= 0` runs until the user closes the window or presses Escape; a
+positive value makes the loop finite for a headless test.
 
 ## Classes
 
@@ -77,4 +80,18 @@ Sends a synthetic click at `x, y`.
 ### `run(title: string, root: any, width: int, height: int, maxFrames: int): int`
 
 Runs the event loop, rendering `root` until the window closes.
+
+## Constants and variables
+
+### `kFrameMs`
+
+const · `int`
+
+The 60 Hz frame budget; the loop sleeps only its remainder after the work.
+
+### `framesExamined`
+
+var · `int`
+
+Frames examined since `run` started; a probe for the headless test.
 

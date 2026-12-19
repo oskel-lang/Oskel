@@ -9,8 +9,11 @@
  * only the changed rectangle, copies that rectangle out of the snapshot and
  * uploads it to the SDL texture. The canvas keeps the rest of the frame, so a
  * hover repaints one widget instead of the window. A frame with no damage is
- * not presented. `maxFrames <= 0` runs until the user closes the window or
- * presses Escape; a positive value makes the loop finite for a headless test.
+ * not presented, and an iteration with no queued work does not build a display
+ * list at all. Each iteration sleeps only the remainder of a 16 ms slot, so a
+ * frame that takes 6 ms still lands on the next tick instead of at 22 ms.
+ * `maxFrames <= 0` runs until the user closes the window or presses Escape; a
+ * positive value makes the loop finite for a headless test.
  */
 
 import std.internal.sdl as sdl;
@@ -164,6 +167,7 @@ class Target {
   /** Returns the current frame buffer. */
 
   fn frame(root): bool {
+    framesExamined = framesExamined + 1;
     let commands = ui.commands(root);
     let damage = ui.damage(self.previous, commands, self.logicalWidth,
     self.logicalHeight);
@@ -296,15 +300,24 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
   _ = ui.flush();
   ui.layoutWith(root, viewWidth, viewHeight, measure);
 
+  framesExamined = 0;
   var running = true;
   var frames = 0;
   var wasComposing = false;
+  var dirty = true;
   while (running && (maxFrames <= 0 || frames < maxFrames)) {
+    let frameStart = sdl.ticks();
     if (ui.flush()) {
       ui.layoutWith(root, viewWidth, viewHeight, measure);
+      dirty = true;
     }
-    _ = ui.tickAnimations(root);
+    if (ui.tickAnimations(root)) {
+      dirty = true;
+    }
     while (sdl.SDL_PollEvent(event)) {
+      // Any event can change the tree, and EXPOSED/RESIZED invalidate the
+      // target directly, so every one of them earns a damage check.
+      dirty = true;
       let kind = sdl.eventType(event);
       if (kind == sdl.SDL_EVENT_QUIT) {
         running = false;
@@ -622,11 +635,14 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
     } else {
       _ = sdl.clearTextInputArea(window);
     }
-    if (!target.frame(root)) {
-      panic("Skia/SDL: could not present a frame");
+    if (dirty) {
+      if (!target.frame(root)) {
+        panic("Skia/SDL: could not present a frame");
+      }
+      dirty = false;
     }
     frames = frames + 1;
-    sdl.delayMs(16);
+    sdl.delayMs(frameDelayMs(sdl.ticks() - frameStart));
   }
   return target.presented;
 }

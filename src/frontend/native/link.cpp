@@ -872,8 +872,9 @@ bool isSafeLibraryName(const std::string& name) {
 
 bool isOwnLinkerTarget(const Target& target) {
   if (target.arch == Arch::Aarch64) {
-    // The arm64 half is the Mach-O writer only: it emits the executable, not
-    // the relocatable (`-r`) form, which `linkRelocatableMachO` rejects.
+    // The arm64 half is the Mach-O writer, executable and `-r` alike: the merge
+    // copies text and rodata and re-emits each relocation with the type, the
+    // pcrel bit and the length the input carried.
     return target.os == Os::MacOs && target.abi == Abi::Aapcs64;
   }
   if (target.arch != Arch::X86_64) return false;
