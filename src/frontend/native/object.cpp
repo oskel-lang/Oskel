@@ -748,8 +748,8 @@ static std::vector<std::uint8_t> buildMachOObject(
   write32(out, kLcBuildVersion);
   write32(out, 24);
   write32(out, kMachPlatformMacos);
-  write32(out, minOs);  // minos
-  write32(out, minOs);  // sdk
+  write32(out, minOs);               // minos
+  write32(out, minOs);               // sdk
   write32(out, 0);                   // ntools
 
   write32(out, kLcSymtab);

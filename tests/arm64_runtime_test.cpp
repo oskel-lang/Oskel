@@ -331,6 +331,25 @@ static void testObjectAndImage() {
 }
 
 #if defined(__APPLE__) && defined(__aarch64__)
+// A run that fails at exec time is a code-signature or platform-command
+// problem, and the reason is in `codesign`'s verdict rather than in the exit
+// status: print it, so a runner's log names the cause instead of a bare signal.
+static void diagnose(const char* path) {
+  const std::string command = std::string("codesign --verify --strict --verbose=4 '") + path +
+                              "' 2>&1; file '" + path + "'; otool -l '" + path +
+                              "' | grep -A4 LC_BUILD_VERSION";
+  FILE* pipe = popen(command.c_str(), "r");
+  if (pipe == nullptr) return;
+  char buffer[256];
+  std::size_t n = 0;
+  while ((n = fread(buffer, 1, sizeof(buffer), pipe)) > 0) {
+    std::printf("  ");
+    std::fwrite(buffer, 1, n, stdout);
+  }
+  std::printf("\n");
+  pclose(pipe);
+}
+
 static void runImage(const std::vector<std::uint8_t>& image, const std::string& expected,
                      const char* what) {
   char path[] = "/tmp/oskel-arm64-runtime-XXXXXX";
@@ -361,6 +380,10 @@ static void runImage(const std::vector<std::uint8_t>& image, const std::string& 
     while ((n = fread(buffer, 1, sizeof(buffer), pipe)) > 0) output.append(buffer, n);
     const int status = pclose(pipe);
     ok = WIFEXITED(status) && WEXITSTATUS(status) == 0 && output == expected;
+    if (!ok && WIFSIGNALED(status)) {
+      std::printf("  the image died with signal %d\n", WTERMSIG(status));
+      diagnose(path);
+    }
   }
   unlink(path);
   if (!ok) std::printf("  expected %s, got %s\n", expected.c_str(), output.c_str());
@@ -401,12 +424,39 @@ static void runImageFailure(const std::vector<std::uint8_t>& image, int expected
     const bool matched =
         prefixOnly ? output.rfind(expected, 0) == 0 : output.find(expected) != std::string::npos;
     ok = WIFEXITED(status) && WEXITSTATUS(status) == expectedCode && matched;
+    if (!ok && WIFSIGNALED(status)) {
+      std::printf("  the image died with signal %d\n", WTERMSIG(status));
+      diagnose(path);
+    }
   }
   unlink(path);
   if (!ok)
     std::printf("  expected exit %d with %s, got %s\n", expectedCode, expected.c_str(),
                 output.c_str());
   check(ok, what);
+}
+
+#else
+
+// Every fixture still compiles and links on any host; only the run needs an
+// arm64 macOS kernel. Keeping the helpers defined means `testExecution` is
+// compiled everywhere, so a fixture that stops compiling fails on Linux
+// instead of aborting the binary on the one runner that executes it.
+static void runImage(const std::vector<std::uint8_t>& image, const std::string& expected,
+                     const char* what) {
+  (void)image;
+  (void)expected;
+  (void)what;
+}
+
+static void runImageFailure(const std::vector<std::uint8_t>& image, int expectedCode,
+                            const std::string& expected, const char* what,
+                            bool prefixOnly = false) {
+  (void)image;
+  (void)expectedCode;
+  (void)expected;
+  (void)what;
+  (void)prefixOnly;
 }
 
 #endif
@@ -543,7 +593,6 @@ static const char* const kExternSource =
 [[maybe_unused]] static const char* const kArenaMarkAritySource = "print(arenaMark(1));\n";
 [[maybe_unused]] static const char* const kArenaReleaseTypeSource = "print(arenaRelease(\"x\"));\n";
 
-#if defined(__APPLE__) && defined(__aarch64__)
 static void testExecution() {
   const arm64::RuntimePrelude prelude = arm64::emitRuntimePrelude("hello\n");
   const std::vector<std::uint8_t> object = buildRelocatableObject(
@@ -706,7 +755,6 @@ static void testExecution() {
       linkProgram(arm64::lowerArm64Program(arityProto, DebugSource{"probe.oskl", {}, false})), 70,
       arityPrefix, "an arity error starts with its source position", true);
 }
-#endif
 
 static std::string cStringAt(const std::vector<std::uint8_t>& b, std::size_t off) {
   std::string s;
@@ -1453,7 +1501,6 @@ static void testProgram() {
   const std::vector<std::uint8_t> mathPanicArity = failureImage("panic(1, 2);\n");
   check(read32(mathPanicArity, 12) == 2u, "the panic arity image is MH_EXECUTE");
 
-#if defined(__APPLE__) && defined(__aarch64__)
   runImage(helloExecutable, "hello from arm64\n", "the hello program prints its string");
   runImage(arithmeticExecutable, "7\n", "the arithmetic program prints 7");
   runImage(loopExecutable, "0\n1\n2\n", "the loop program prints 0, 1, 2");
@@ -1674,7 +1721,7 @@ static void testProgram() {
   // and `chr` back to the same text.
   const Bytecode core = compileSource(
       "class P {\n"
-      "  var x = 1;\n"
+      "  x: int = 1;\n"
       "}\n"
       "print(type(1));\n"
       "print(type(1.5));\n"
@@ -1687,7 +1734,7 @@ static void testProgram() {
       "print(type(1..3));\n"
       "print(type(range(3)));\n"
       "print(type(range(1, 4)));\n"
-      "print(type(fn () => 1));\n"
+      "print(type(() => 1));\n"
       "print(type(P()));\n"
       "print(len(\"h\xC3\xA9llo\"));\n"
       "print(len([1, 2, 3]));\n"
@@ -1868,19 +1915,24 @@ static void testProgram() {
   runImageFailure(linkProgram(keyValueRangeImage), 70,
                   "key/value iteration ('for k, v in ...') requires a map, got 'range'",
                   "a key/value loop over a range names the type");
-#endif
 }
 
 int main() {
-  testPreludeWords();
-  testObjectAndImage();
-  testExternThunks();
-  testProgram();
-  testSourcePositions();
-  testRangeWindow();
-#if defined(__APPLE__) && defined(__aarch64__)
-  testExecution();
-#else
+  // A fixture that stops compiling or lowering names itself instead of
+  // aborting the binary, so one broken source cannot hide its siblings.
+  try {
+    testPreludeWords();
+    testObjectAndImage();
+    testExternThunks();
+    testProgram();
+    testSourcePositions();
+    testRangeWindow();
+    testExecution();
+  } catch (const std::exception& error) {
+    std::printf("  a fixture threw: %s\n", error.what());
+    check(false, "every fixture compiles and lowers");
+  }
+#if !defined(__APPLE__) || !defined(__aarch64__)
   std::printf("note: execution skipped (the host cannot run an arm64 image)\n");
 #endif
   if (g_failures != 0) {

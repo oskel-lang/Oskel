@@ -396,7 +396,15 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     x86-64 (`link_macho_arm64_test`, `link_macho_test`). What the next
     `macos-latest` run answers is whether that was the whole of it: the
     cc-linked image printed nine correct lines and then died in the float
-    section, which is a second defect and not a tagging one. The pointer builtins
+    section, which is a second defect and not a tagging one. The fixture half is
+    fixed: `arm64_runtime_test` kept `testExecution` and one whole fixture block
+    behind `#if __APPLE__ && __aarch64__`, so two sources that stopped compiling
+    (`class P { var x = 1; }`, `fn () => 1`) aborted the binary on the arm64
+    runner and were never compiled anywhere else. Every fixture now compiles and
+    links on every host, the run helpers are no-ops off the arm64 macOS kernel,
+    and a fixture that throws names itself instead of taking the process down.
+    A failed run also prints `codesign --verify --strict` and the image's
+    `LC_BUILD_VERSION`, so the next log says why the kernel killed it. The pointer builtins
     landed too (`cstring`, `buffer`, `bufferPtrAt`, `cstr`, `byteLen`,
     `loadByte`, `storeByte`, `intToPtr`, `ptrToInt`, `free`) with the arena pair
     (`arenaMark` answers 0 and `arenaRelease` is a no-op, because an image
