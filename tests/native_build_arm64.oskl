@@ -245,10 +245,9 @@ free(cs);
 free(buf);
 print("freed");
 
-// The arena pair: a mark is not comparable across engines (the VM answers 0,
-// an image answers its cursor), so the fixture asserts the shape, never the
-// value. `arenaRelease` is a no-op on the VM and a rewind in an image, and
-// both answer nil.
+// The arena pair. A mark is the arena cursor, and a cursor is not comparable
+// across engines -- the VM has no arena and answers 0, while an image answers
+// its real one -- so the fixture prints the shape and never the value.
 let mark = arenaMark();
 print(type(mark), type(arenaRelease(mark)));
 print(len([1, 2, 3]));
