@@ -25,10 +25,12 @@ class ModuleResolver {
   // `stdlibDir` holds the standard library; `packagesDir` is the install root
   // for user packages (usually `<home>/.oskel/packages`). Empty roots disable
   // that lookup step.
-  ModuleResolver(std::string projectDir, std::string stdlibDir, std::string packagesDir)
+  ModuleResolver(std::string projectDir, std::string stdlibDir, std::string packagesDir,
+                 std::string platform = {})
       : projectDir_(std::move(projectDir)),
         stdlibDir_(std::move(stdlibDir)),
-        packagesDir_(std::move(packagesDir)) {}
+        packagesDir_(std::move(packagesDir)),
+        platform_(std::move(platform)) {}
 
   // Resolves `path` (a dotted module path) to an absolute or relative file
   // path. On failure returns false and sets `message` to the exact compile
@@ -43,9 +45,32 @@ class ModuleResolver {
   std::string projectDir_;
   std::string stdlibDir_;
   std::string packagesDir_;
+  // The OS name a module variant may target (`linux`, `macos`, `windows`,
+  // `wasm`). Empty disables the variant probe.
+  std::string platform_;
 };
 
 // Turns a dotted module path into a relative file path: "myapp.utils" ->
 // "myapp/utils.oskl". The first segment is kept as-is; later segments become
 // directory separators.
 std::string modulePathToFile(const std::string& path);
+
+// Absolute path of the running executable, so `standardLibraryDir` can find
+// the shipped `std/` even when the toolchain was invoked through `PATH` and
+// `argv[0]` has no directory part. Falls back to `argv0` when it cannot be
+// determined.
+std::string executablePath(const std::string& argv0);
+
+// Directory of the standard library shipped with the toolchain. `$OSKEL_STDLIB`
+// overrides the search; otherwise it walks up from the executable and then
+// checks the install layout (`<prefix>/share/oskel/std`).
+std::string standardLibraryDir(const std::string& argv0);
+
+// Installed-packages root: `$OSKEL_PACKAGES`, else `$HOME/.oskel/packages`.
+std::string packagesDir();
+
+// Resolver for a program named `name`: imports resolve from `$OSKEL_MODULE_ROOT`
+// or the directory of the file. `platform` enables the `<stem>.<platform>.oskl`
+// variant probe.
+ModuleResolver resolverFor(const std::string& name, const std::string& argv0,
+                           const std::string& platform);

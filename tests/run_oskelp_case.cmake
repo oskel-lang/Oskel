@@ -108,6 +108,19 @@ run_oskelp("${WORK_DIR}" new 123bad)
 require_failure("oskelp new rejects a digit-leading name" "1")
 require_contains("oskelp new rejects a digit-leading name" "${run_err}"
                  "not a valid package name")
+
+run_oskelp("${WORK_DIR}" new my-app --vcs none)
+require_success("oskelp new derives a package name from a directory")
+require_contains("oskelp new derives a package name" "${run_out}" "package my_app")
+if(NOT EXISTS "${WORK_DIR}/my-app/src/my_app/main.oskl")
+  message(FATAL_ERROR "oskelp new did not derive 'my_app' from 'my-app'")
+endif()
+
+run_oskelp("${WORK_DIR}" new bad-vcs --vcs svn)
+require_failure("oskelp new rejects an unknown --vcs" "64")
+require_contains("oskelp new rejects an unknown --vcs" "${run_err}"
+                 "unknown --vcs 'svn'")
+
 foreach(file oskel.toml .gitignore src/demo/main.oskl src/demo/greeting.oskl tests/smoke.oskl)
   if(NOT EXISTS "${WORK_DIR}/demo/${file}")
     message(FATAL_ERROR "oskelp new did not create '${file}'")
@@ -569,6 +582,16 @@ if(NOT EXISTS "${WORK_DIR}/existing/src/existing/main.oskl")
   message(FATAL_ERROR "oskelp init did not create src/existing/main.oskl")
 endif()
 
+run_oskelp("${WORK_DIR}" init existing)
+require_failure("oskelp init refuses an existing oskel.toml" "1")
+require_contains("oskelp init refuses an existing oskel.toml" "${run_err}"
+                 "already exists")
+
+run_oskelp("${WORK_DIR}" init missing-dir)
+require_failure("oskelp init refuses a missing directory" "66")
+require_contains("oskelp init refuses a missing directory" "${run_err}"
+                 "is not a directory")
+
 # --- 13. `--version` and `--help` ------------------------------------------
 run_oskelp("${WORK_DIR}" --version)
 require_success("oskelp --version")
@@ -577,6 +600,9 @@ require_contains("oskelp --version" "${run_out}" "oskelp")
 run_oskelp("${WORK_DIR}" --help)
 require_success("oskelp --help")
 require_contains("oskelp --help" "${run_out}" "usage:")
+# The single build profile is stated where a Cargo user looks for --release.
+require_contains("oskelp --help" "${run_out}" "There is one build profile")
+require_contains("oskelp --help" "${run_out}" "no --release")
 
 # --- 14. The local registry: publish, consume, update, --locked ------------
 set(REGISTRY "${WORK_DIR}/registry")
@@ -1105,6 +1131,512 @@ run_oskelp("${WORK_DIR}/ws/alpha" add beta --version "0.1.0")
 require_failure("oskelp add a registry requirement on a member" "1")
 require_contains("oskelp add a registry requirement on a member" "${run_err}"
                  "is a workspace member")
+
+# --- 16. One command line for every project command ----------------------
+# `check`, `tree`, `metadata` and `clean` accept the same `--locked`,
+# `--package`, `--target`, `--mode` and `--manifest-path` as `build` and ignore
+# the ones they do not use, so a script can reuse a command line. A valued
+# option not listed as valued would leave its value as a positional
+# and fail with "unexpected argument".
+run_oskelp("${WORK_DIR}/demo" check --mode hosted --target x86_64-linux-gnu)
+require_success("oskelp check with an ignored --mode/--target")
+run_oskelp("${WORK_DIR}/demo" tree --mode hosted --target x86_64-linux-gnu --locked)
+require_success("oskelp tree with an ignored --mode/--target/--locked")
+require_contains("oskelp tree with an ignored --mode/--target/--locked" "${run_out}"
+                 "demo v0.1.0")
+run_oskelp("${WORK_DIR}/demo" metadata --mode hosted --target x86_64-linux-gnu --no-deps)
+require_success("oskelp metadata with an ignored --mode/--target")
+run_oskelp("${WORK_DIR}/demo" clean --mode hosted --target x86_64-linux-gnu)
+require_success("oskelp clean with an ignored --mode/--target")
+
+# --- 17. A build is cached until an input changes -------------------------
+# The compiler writes the files it read and `build` keeps a copy of each of them
+# beside the binary, so a second build is up to date, an edit rebuilds and an
+# mtime-only touch does not. The comparison is on contents: an edit that keeps
+# the file's size is still noticed, which a timestamp cache would miss.
+run_oskelp("${WORK_DIR}" new cachedemo)
+require_success("oskelp new cachedemo")
+
+run_oskelp("${WORK_DIR}/cachedemo" build)
+require_success("the first build of a fresh project")
+require_contains("the first build of a fresh project" "${run_out}"
+                 "built target/cachedemo")
+if(NOT EXISTS "${WORK_DIR}/cachedemo/target/.oskelp/cachedemo/manifest")
+  message(FATAL_ERROR "oskelp build did not record a cache entry")
+endif()
+
+run_oskelp("${WORK_DIR}/cachedemo" build)
+require_success("the second build")
+require_contains("the second build" "${run_out}" "up to date target/cachedemo")
+
+# A touch changes no content, so the cache stays valid.
+file(TOUCH "${WORK_DIR}/cachedemo/src/cachedemo/greeting.oskl")
+run_oskelp("${WORK_DIR}/cachedemo" build)
+require_success("a build after an mtime-only touch")
+require_contains("a build after an mtime-only touch" "${run_out}"
+                 "up to date target/cachedemo")
+
+# `Hello, ` -> `Howdy, ` keeps the file the same size.
+file(READ "${WORK_DIR}/cachedemo/src/cachedemo/greeting.oskl" cached_greeting)
+string(REPLACE "Hello, " "Howdy, " cached_greeting "${cached_greeting}")
+file(WRITE "${WORK_DIR}/cachedemo/src/cachedemo/greeting.oskl" "${cached_greeting}")
+run_oskelp("${WORK_DIR}/cachedemo" build)
+require_success("a build after a same-size edit of a dependency module")
+require_contains("a build after a same-size edit of a dependency module" "${run_out}"
+                 "built target/cachedemo")
+if(OSKEL_AOT_RUNNABLE)
+  execute_process(
+    COMMAND "${WORK_DIR}/cachedemo/target/cachedemo${exe_suffix}"
+    RESULT_VARIABLE cached_exit
+    OUTPUT_VARIABLE cached_out
+    ERROR_VARIABLE cached_err)
+  if(NOT cached_exit EQUAL 0)
+    message(FATAL_ERROR
+      "the rebuilt binary failed (exit ${cached_exit})\n--- stderr ---\n${cached_err}")
+  endif()
+  require_contains("the rebuilt binary" "${cached_out}" "Howdy, world!")
+endif()
+
+# A different target writes a different image, so the entry cannot be reused.
+run_oskelp("${WORK_DIR}/cachedemo" build --target x86_64-windows-win64)
+require_success("a build for another target")
+require_contains("a build for another target" "${run_out}"
+                 "built target/cachedemo.exe")
+run_oskelp("${WORK_DIR}/cachedemo" build --target x86_64-windows-win64)
+require_success("a second build for another target")
+require_contains("a second build for another target" "${run_out}"
+                 "up to date target/cachedemo.exe")
+
+# The cache lives under target/, so `clean` removes it with the binaries.
+run_oskelp("${WORK_DIR}/cachedemo" clean)
+require_success("oskelp clean removes the cache")
+if(EXISTS "${WORK_DIR}/cachedemo/target")
+  message(FATAL_ERROR "oskelp clean left target/ behind")
+endif()
+run_oskelp("${WORK_DIR}/cachedemo" build)
+require_success("a build after clean")
+require_contains("a build after clean" "${run_out}" "built target/cachedemo")
+
+# --- 16. Annotation processors turn the model into generated modules --------
+# A package declares its processors in `[annotations]`; every command that
+# compiles runs them first, over the model `oskel --annotations-json` produces
+# for every module under `src/`. The generated modules land inside `src/`, so
+# the compiler imports them like any other module.
+set(annotated "${WORK_DIR}/annotated")
+file(MAKE_DIRECTORY "${annotated}/src/annotated")
+file(MAKE_DIRECTORY "${annotated}/processors")
+file(WRITE "${annotated}/oskel.toml" [=[[package]
+name = "annotated"
+version = "0.1.0"
+entry = "src/annotated/main.oskl"
+
+[annotations]
+processors = ["processors/routes.oskl"]
+]=])
+file(WRITE "${annotated}/src/annotated/routes.oskl" [=[@interface Route {
+  path: string;
+}
+]=])
+file(WRITE "${annotated}/src/annotated/main.oskl" [=[import { Route } from annotated.routes;
+import generated.routes;
+
+@Route(path = "/users")
+fn handler(): void {}
+
+@Route(path = "/orders")
+fn orders(): void {}
+
+fn main(): void {
+  print(routes.handlerRoute());
+  print(routes.ordersRoute());
+}
+
+main();
+]=])
+file(WRITE "${annotated}/processors/routes.oskl" [=[// One `<target>Route()` accessor per `@Route` use in the project.
+import std.fs;
+import std.json;
+import std.path as path;
+
+fn generate(modelPath: string, output: string): void {
+  let model = json.parse(fs.readText(modelPath));
+  let lines = [];
+  for module in model["modules"] {
+    for use in module["uses"] {
+      if (use["annotation"] != "Route") {
+        continue;
+      }
+      var routePath = "";
+      for argument in use["arguments"] {
+        if (argument["name"] == "path" && type(argument["value"]) == "string") {
+          routePath = argument["value"];
+        }
+      }
+      let name = use["target"]["name"];
+      lines.push("fn " + name + "Route(): string { return \"" + routePath + "\"; }");
+    }
+  }
+  var text = "// generated by processors/routes.oskl\n";
+  for line in lines {
+    text = text + line + "\n";
+  }
+  fs.writeText(path.join(output, "routes.oskl"), text);
+}
+
+let argv = args();
+if (len(argv) < 2) {
+  panic("the processor expects a model file and an output directory");
+}
+generate(argv[0], argv[1]);
+]=])
+
+# The query reports the merged document a processor reads: the package, every
+# module's own model and the declaring module of an imported use.
+run_oskelp("${annotated}" annotations)
+require_success("oskelp annotations")
+require_contains("oskelp annotations" "${run_out}" [["package": "annotated"]])
+require_contains("oskelp annotations" "${run_out}" [["annotation": "Route"]])
+require_contains("oskelp annotations" "${run_out}" [["value": "/users"]])
+require_contains("oskelp annotations" "${run_out}" [["module": "annotated.routes"]])
+require_contains("oskelp annotations" "${run_out}" [["name": "Route","doc": ""]])
+if(EXISTS "${annotated}/src/generated")
+  message(FATAL_ERROR "oskelp annotations ran the processors")
+endif()
+if(NOT EXISTS "${annotated}/target/annotations/annotations.json")
+  message(FATAL_ERROR "oskelp annotations did not write the model under target/")
+endif()
+
+# `--output` writes the same document.
+run_oskelp("${annotated}" annotations --output model.json)
+require_success("oskelp annotations --output")
+require_file_contains("${annotated}/model.json" [["value": "/orders"]])
+
+# A build runs the processor, compiles the generated module and runs it.
+run_oskelp("${annotated}" build)
+require_success("building a project with an annotation processor")
+require_contains("building a project with an annotation processor" "${run_out}"
+                 "built target/annotated")
+# The model of the build records which processor wrote each generated module.
+require_file_contains("${annotated}/target/annotations/annotations.json"
+                      [["module": "src/generated/routes.oskl", "processor": "processors/routes.oskl"]])
+require_file_contains("${annotated}/src/generated/routes.oskl"
+                      [=[fn handlerRoute(): string { return "/users"; }]=])
+run_oskelp("${annotated}" run)
+require_success("running a project with an annotation processor")
+require_contains("running a project with an annotation processor" "${run_out}" "/users")
+require_contains("running a project with an annotation processor" "${run_out}" "/orders")
+if(OSKEL_AOT_RUNNABLE)
+  execute_process(
+    COMMAND "${annotated}/target/annotated${exe_suffix}"
+    RESULT_VARIABLE annotated_exit
+    OUTPUT_VARIABLE annotated_out
+    ERROR_VARIABLE annotated_err)
+  if(NOT annotated_exit EQUAL 0)
+    message(FATAL_ERROR
+      "the generated binary failed (exit ${annotated_exit})\n--- stderr ---\n${annotated_err}")
+  endif()
+  require_contains("the generated binary" "${annotated_out}" "/users")
+  require_contains("the generated binary" "${annotated_out}" "/orders")
+endif()
+
+# The output directory belongs to the processors: a stale file from an earlier
+# run must not survive into the next build.
+file(WRITE "${annotated}/src/generated/stale.oskl" "fn stale(): void {}\n")
+run_oskelp("${annotated}" build)
+require_success("a rebuild refreshes the generated directory")
+if(EXISTS "${annotated}/src/generated/stale.oskl")
+  message(FATAL_ERROR "a rebuild left a stale generated module behind")
+endif()
+
+# The output must stay inside `src/`: that is the only module root, so a module
+# written anywhere else could not be imported.
+file(READ "${annotated}/oskel.toml" annotated_manifest)
+string(REPLACE "[annotations]\nprocessors"
+               "[annotations]\noutput = \"target/generated\"\nprocessors"
+               annotated_manifest "${annotated_manifest}")
+file(WRITE "${annotated}/oskel.toml" "${annotated_manifest}")
+run_oskelp("${annotated}" build)
+require_failure("an output directory outside src/" "1")
+require_contains("an output directory outside src/" "${run_err}"
+                 "must be a directory inside 'src/'")
+file(WRITE "${annotated}/oskel.toml" [=[[package]
+name = "annotated"
+version = "0.1.0"
+entry = "src/annotated/main.oskl"
+
+[annotations]
+processors = ["processors/routes.oskl"]
+]=])
+
+# A processor that is missing and one that fails are both reported by name.
+file(READ "${annotated}/oskel.toml" annotated_manifest)
+string(REPLACE "processors/routes.oskl" "processors/nope.oskl"
+               annotated_missing "${annotated_manifest}")
+file(WRITE "${annotated}/oskel.toml" "${annotated_missing}")
+run_oskelp("${annotated}" build)
+require_failure("a missing annotation processor" "1")
+require_contains("a missing annotation processor" "${run_err}"
+                 "annotation processor 'processors/nope.oskl' does not exist")
+
+file(WRITE "${annotated}/processors/fail.oskl" "panic(\"boom\");\n")
+string(REPLACE "processors/routes.oskl" "processors/fail.oskl"
+               annotated_failing "${annotated_manifest}")
+file(WRITE "${annotated}/oskel.toml" "${annotated_failing}")
+run_oskelp("${annotated}" build)
+require_failure("a failing annotation processor" "70")
+require_contains("a failing annotation processor" "${run_err}"
+                 "annotation processor 'processors/fail.oskl' exited with status 70")
+file(WRITE "${annotated}/oskel.toml" "${annotated_manifest}")
+
+# A processor may consume another processor's output: the pass runs in rounds,
+# and a processor never reads back its own output. `first.oskl` is generated in
+# the first round and carries a `@Next` use that `second.oskl` turns into a
+# module in the second round.
+set(staged "${WORK_DIR}/staged")
+file(MAKE_DIRECTORY "${staged}/src/staged")
+file(MAKE_DIRECTORY "${staged}/processors")
+file(WRITE "${staged}/oskel.toml" [=[[package]
+name = "staged"
+version = "0.1.0"
+entry = "src/staged/main.oskl"
+
+[annotations]
+processors = ["processors/first.oskl", "processors/second.oskl"]
+]=])
+file(WRITE "${staged}/src/staged/step.oskl" [=[@interface Step {
+  n: int;
+}
+
+@interface Next {
+  v: int;
+}
+]=])
+file(WRITE "${staged}/src/staged/main.oskl" [=[import { Step } from staged.step;
+import generated.first;
+import generated.second;
+
+@Step(n = 1)
+fn handler(): void {}
+
+fn main(): void {
+  print(first.value() + second.value());
+}
+
+main();
+]=])
+file(WRITE "${staged}/processors/first.oskl" [=[import std.fs;
+import std.json;
+import std.path as path;
+
+fn generate(modelPath: string, output: string): void {
+  let model = json.parse(fs.readText(modelPath));
+  var n = 0;
+  var found = false;
+  for module in model["modules"] {
+    for use in module["uses"] {
+      if (use["annotation"] != "Step") {
+        continue;
+      }
+      for argument in use["arguments"] {
+        if (argument["name"] == "n" && type(argument["value"]) == "int") {
+          n = argument["value"];
+        }
+      }
+      found = true;
+    }
+  }
+  if (!found) {
+    return;
+  }
+  fs.writeText(path.join(output, "first.oskl"),
+               "import { Next } from staged.step;\n\n@Next(v = " + str(n + 1) +
+               ")\nfn value(): int { return " + str(n) + "; }\n");
+}
+
+let argv = args();
+if (len(argv) < 2) {
+  panic("the processor expects a model file and an output directory");
+}
+generate(argv[0], argv[1]);
+]=])
+file(WRITE "${staged}/processors/second.oskl" [=[import std.fs;
+import std.json;
+import std.path as path;
+
+let argv = args();
+if (len(argv) < 2) {
+  panic("the processor expects a model file and an output directory");
+}
+let model = json.parse(fs.readText(argv[0]));
+var v = 0;
+var found = false;
+for module in model["modules"] {
+  for use in module["uses"] {
+    if (use["annotation"] != "Next") {
+      continue;
+    }
+    for argument in use["arguments"] {
+      if (argument["name"] == "v" && type(argument["value"]) == "int") {
+        v = argument["value"];
+      }
+    }
+    found = true;
+  }
+}
+if (found) {
+  fs.writeText(path.join(argv[1], "second.oskl"),
+               "fn value(): int { return " + str(v) + "; }\n");
+}
+]=])
+
+run_oskelp("${staged}" build)
+require_success("a processor consuming another processor's output")
+run_oskelp("${staged}" run)
+require_success("running a project with two processor rounds")
+require_contains("running a project with two processor rounds" "${run_out}" "3")
+require_file_contains("${staged}/src/generated/second.oskl" "fn value(): int { return 2; }")
+require_file_contains("${staged}/target/annotations/annotations.json"
+                      [["module": "src/generated/first.oskl", "processor": "processors/first.oskl"]])
+
+# A processor that keeps generating a new module hits the round cap instead of
+# looping forever.
+set(runaway "${WORK_DIR}/runaway")
+file(MAKE_DIRECTORY "${runaway}/src/runaway")
+file(MAKE_DIRECTORY "${runaway}/processors")
+file(WRITE "${runaway}/oskel.toml" [=[[package]
+name = "runaway"
+version = "0.1.0"
+entry = "src/runaway/main.oskl"
+
+[annotations]
+processors = ["processors/spawn.oskl"]
+]=])
+file(WRITE "${runaway}/src/runaway/main.oskl" [=[fn main(): void {
+  print("hi");
+}
+
+main();
+]=])
+file(WRITE "${runaway}/processors/spawn.oskl" [=[import std.fs;
+import std.fs.dir as dirs;
+import std.path as path;
+
+let argv = args();
+var count = 0;
+for entry in dirs.walk(argv[1]) {
+  if (!dirs.isDir(entry) && path.extension(entry) == ".oskl") {
+    count = count + 1;
+  }
+}
+fs.writeText(path.join(argv[1], "gen" + str(count) + ".oskl"),
+             "fn g" + str(count) + "(): int { return " + str(count) + "; }\n");
+]=])
+run_oskelp("${runaway}" build)
+require_failure("a processor that never settles" "1")
+require_contains("a processor that never settles" "${run_err}"
+                 "did not settle after 8 rounds")
+
+# A published package carries its processors and its generated sources, and a
+# package whose modules a consumer imports must generate inside `src/<name>/`:
+# a dependency exposes exactly that directory.
+set(annlib "${WORK_DIR}/annlib")
+file(MAKE_DIRECTORY "${annlib}/src/annlib")
+file(MAKE_DIRECTORY "${annlib}/processors")
+file(WRITE "${annlib}/oskel.toml" [=[[package]
+name = "annlib"
+version = "0.1.0"
+entry = "src/annlib/main.oskl"
+
+[annotations]
+processors = ["processors/nodes.oskl"]
+output = "src/annlib/generated"
+]=])
+file(WRITE "${annlib}/src/annlib/node.oskl" [=[@interface Node {
+  id: int;
+}
+]=])
+file(WRITE "${annlib}/src/annlib/main.oskl" [=[import { Node } from annlib.node;
+import annlib.generated.registry;
+
+@Node(id = 7)
+fn alpha(): void {}
+
+fn main(): void {
+  print(registry.describe());
+}
+
+main();
+]=])
+file(WRITE "${annlib}/processors/nodes.oskl" [=[import std.fs;
+import std.json;
+import std.path as path;
+
+let argv = args();
+let model = json.parse(fs.readText(argv[0]));
+var id = 0;
+for module in model["modules"] {
+  for use in module["uses"] {
+    if (use["annotation"] != "Node") {
+      continue;
+    }
+    for argument in use["arguments"] {
+      if (argument["name"] == "id" && type(argument["value"]) == "int") {
+        id = argument["value"];
+      }
+    }
+  }
+}
+fs.writeText(path.join(argv[1], "registry.oskl"),
+             "fn describe(): string { return \"" + str(id) + "\"; }\n");
+]=])
+
+run_oskelp("${annlib}" run)
+require_success("running a library package with a processor")
+require_contains("running a library package with a processor" "${run_out}" "7")
+
+set(annotations_registry "${WORK_DIR}/registry-annotations")
+file(MAKE_DIRECTORY "${annotations_registry}")
+set(ENV{OSKEL_REGISTRY} "${annotations_registry}")
+run_oskelp("${annlib}" publish)
+require_success("publishing a package with an annotation processor")
+foreach(file oskel.toml processors/nodes.oskl src/annlib/generated/registry.oskl)
+  if(NOT EXISTS "${annotations_registry}/annlib/0.1.0/${file}")
+    message(FATAL_ERROR "the published copy is missing '${file}'")
+  endif()
+endforeach()
+
+# A processor outside the package directory cannot travel with the copy.
+file(WRITE "${WORK_DIR}/outside.oskl" "// outside the package\n")
+file(READ "${annlib}/oskel.toml" annlib_manifest)
+string(REPLACE "processors/nodes.oskl" "../outside.oskl" annlib_outside
+               "${annlib_manifest}")
+file(WRITE "${annlib}/oskel.toml" "${annlib_outside}")
+run_oskelp("${annlib}" publish)
+require_failure("publishing a processor outside the package" "1")
+require_contains("publishing a processor outside the package" "${run_err}"
+                 "must live inside the package directory")
+file(WRITE "${annlib}/oskel.toml" "${annlib_manifest}")
+
+run_oskelp("${WORK_DIR}" new consumer)
+require_success("oskelp new consumer")
+run_oskelp("${WORK_DIR}/consumer" add annlib --version 0.1.0)
+require_success("depending on a published package with an annotation processor")
+file(WRITE "${WORK_DIR}/consumer/src/consumer/main.oskl" [=[import annlib.generated.registry;
+
+print(annlib.generated.registry.describe());
+]=])
+run_oskelp("${WORK_DIR}/consumer" run)
+require_success("running a consumer of a published generated module")
+require_contains("running a consumer of a published generated module" "${run_out}" "7")
+unset(ENV{OSKEL_REGISTRY})
+
+# A project without the section is untouched: nothing under target/annotations
+# and nothing under src/generated.
+run_oskelp("${WORK_DIR}/demo" build)
+require_success("a project without annotation processors")
+if(EXISTS "${WORK_DIR}/demo/target/annotations")
+  message(FATAL_ERROR "a project without [annotations] wrote a model")
+endif()
 
 unset(ENV{OSKEL_REGISTRY})
 

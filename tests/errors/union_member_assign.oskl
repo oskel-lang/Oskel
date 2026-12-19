@@ -1,0 +1,17 @@
+// expect-exit: 65
+// expect-message: type 'Circle \| Square' has no member 'r'
+// A write needs the member on every alternative too: a class without the field
+// rejects the assignment at run time, so the union that disagrees is a mistake.
+class Circle {
+  r: int;
+  fn init(v: int) { self.r = v; }
+}
+
+class Square {
+  side: int;
+  fn init(v: int) { self.side = v; }
+}
+
+let shape: Circle | Square = Square(2);
+shape.r = 5;
+print(shape.side);

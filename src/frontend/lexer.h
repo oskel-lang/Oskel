@@ -6,6 +6,13 @@
 
 #include "core/errors.h"
 
+/**
+ * The token kinds.
+ *
+ * The comment beside a token is the spelling it stands for; the keyword set is
+ * also exposed through `keywords()` so the language server's completions and
+ * the lexer cannot drift apart.
+ */
 enum class Tok {
   // literals and names
   Int,
@@ -34,6 +41,7 @@ enum class Tok {
   Return,
   Import,
   Switch,
+  Match,
   Case,
   Default,
   Defer,
@@ -46,6 +54,7 @@ enum class Tok {
   Implements,
   Enum,
   Native,
+  Export,
   Extern,
   Asm,
   Try,
@@ -116,8 +125,10 @@ enum class Tok {
   Eof
 };
 
-// A piece of a string literal: either literal text or the source of an
-// interpolated `${ ... }` expression.
+/**
+ * A piece of a string literal: either literal text or the source of an
+ * interpolated `${ ... }` expression.
+ */
 struct TokenPart {
   bool isExpr = false;
   std::string text;
@@ -125,25 +136,122 @@ struct TokenPart {
   int col = 1;
 };
 
+/**
+ * A piece of source the parser discards but a formatter must preserve: the
+ * whitespace, comments and shebang line between two tokens.
+ *
+ * `offset` and `length` index the newline-normalized source
+ * `LexedSource::source`.
+ */
+struct Trivia {
+  enum class Kind { Whitespace, LineComment, BlockComment, Shebang };
+  Kind kind = Kind::Whitespace;
+  size_t offset = 0;
+  size_t length = 0;
+  int line = 1;
+  int col = 1;
+};
+
+/** One lexed token, with everything the parser and the formatter need. */
 struct Token {
   Tok type = Tok::Eof;
   std::string lexeme;
   int line = 1;
   int col = 1;
   int64_t intValue = 0;
-  // True when an integer literal is exactly 2^63 (`9223372036854775808`), the
-  // magnitude of `INT64_MIN`, which has no positive 64-bit representation. Such
-  // a literal is only valid directly under a unary minus (`-9223372036854775808`
-  // is the smallest `int`); anywhere else it is a compile error.
+  /**
+   * True when an integer literal is exactly 2^63 (`9223372036854775808`), the
+   * magnitude of `INT64_MIN`, which has no positive 64-bit representation.
+   *
+   * Such a literal is only valid directly under a unary minus
+   * (`-9223372036854775808` is the smallest `int`); anywhere else it is a
+   * compile error.
+   */
   bool intNeedsNegation = false;
   double floatValue = 0;
   std::vector<TokenPart> parts;
+  /**
+   * Byte range in `LexedSource::source`; `lex()` leaves both zero.
+   *
+   * A string literal's range covers its quotes, so a formatter re-emits it
+   * verbatim instead of rebuilding it from the decoded `parts`.
+   */
+  size_t offset = 0;
+  size_t length = 0;
+  /**
+   * The trivia between the previous token and this one.
+   *
+   * Only `lexWithTrivia` fills it; `lex()` keeps it empty, so the parser is
+   * unchanged.
+   */
+  std::vector<Trivia> leading;
+  /**
+   * The documentation comment that immediately precedes this token, normalized
+   * (markers and `*` gutter stripped): a block documentation comment or
+   * consecutive `///` lines.
+   *
+   * Empty when there is none. `lex()` fills it too, because the parser attaches
+   * it to the declaration that follows; the text is never emitted into the
+   * bytecode. `docLine`/`docCol` point at the first line of the comment.
+   */
+  std::string doc;
+  int docLine = 0;
+  int docCol = 0;
+  /**
+   * The first doc comment of the file, set on the first token only.
+   *
+   * It is the module doc, even when a later doc comment precedes the first
+   * token.
+   */
+  std::string fileDoc;
+  int fileDocLine = 0;
+  int fileDocCol = 0;
+  int fileDocEndLine = 0;
 
   bool is(Tok t) const { return type == t; }
 };
 
-// `internal` lets a source the compiler generates spell the `$`-prefixed
-// compiler-private builtins (`$wait`, ...). User code never sets it, so
-// `$slice` in a program is still "unexpected character '$'".
+/** The tokens of a source file plus the trivia the formatter preserves. */
+struct LexedSource {
+  /**
+   * The newline-normalized text every `offset` refers to. Formatting writes
+   * this text, so CRLF and lone CR input become LF output.
+   */
+  std::string source;
+  std::vector<Token> tokens;
+  /** Trivia after the last token (comments and blank lines at end of file). */
+  std::vector<Trivia> trailing;
+};
+
+/**
+ * Splits `source` into tokens.
+ *
+ * @param source the text to lex
+ * @param startLine first line number, so a module can report the caller's
+ * position
+ * @param startCol first column number
+ * @param internal lets a source the compiler generates spell the `$`-prefixed
+ * compiler-private builtins (`$wait`, ...). User code never sets it, so `$slice`
+ * in a program is still "unexpected character '$'"
+ * @return the tokens, terminated by `Tok::Eof`
+ * @raises CompileError on an unknown character or an unterminated literal
+ */
 std::vector<Token> lex(const std::string& source, int startLine = 1, int startCol = 1,
                        bool internal = false);
+
+/**
+ * The keyword spellings the lexer recognizes, in the table's order.
+ *
+ * The language server offers them as completions, so the two cannot drift.
+ */
+std::vector<std::string> keywords();
+
+/**
+ * The formatter's entry point: the same tokens, each carrying its leading
+ * trivia and its raw byte range.
+ *
+ * The token stream itself is identical to `lex()`, so a new token cannot be
+ * seen by one and missed by the other.
+ */
+LexedSource lexWithTrivia(const std::string& source, int startLine = 1, int startCol = 1,
+                          bool internal = false);

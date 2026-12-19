@@ -1,0 +1,219 @@
+/**
+ * `std.collections.BitSet` is a class module: one file, one public class.
+ * The PascalCase file name is what makes `import std.collections.BitSet;`
+ * bind the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A set of non-negative integers stored as 32-bit words.
+ *
+ *   import std.collections.BitSet;
+ *
+ *   let bits = BitSet();
+ *   bits.add(3).add(7).add(3);
+ *   bits.toArray()    // [3, 7]
+ *   bits.has(7)       // true
+ *   bits.count()      // 2
+ *
+ * The set grows to the highest index added. A negative index raises a runtime
+ * error; `has` and `remove` answer `false` for an index that was never set.
+ */
+
+/** A set of non-negative integers stored as 32-bit words. */
+class BitSet {
+  /** The 32-bit words; word `w` holds indices `32*w` through `32*w + 31`. */
+  _words: array = [];
+  /** How many bits are set. */
+  _count: int = 0;
+
+  // Rejects an index outside the supported non-negative range.
+  fn _check(index: int): void {
+    if (type(index) != "int" || index < 0) {
+      panic("BitSet: index must be a non-negative integer");
+    }
+  }
+
+  // Makes sure the word holding `index` exists.
+  fn _ensure(index: int): void {
+    let word = index / 32;
+    while (len(self._words) <= word) {
+      self._words[len(self._words)] = 0;
+    }
+  }
+
+  /** Adds `index` and returns the set, for chaining. */
+  fn add(index: int): BitSet {
+    self._check(index);
+    let word = index / 32;
+    let bit = index % 32;
+    self._ensure(index);
+    let mask = 1 << bit;
+    if ((self._words[word] & mask) == 0) {
+      self._words[word] = self._words[word] | mask;
+      self._count = self._count + 1;
+    }
+    return self;
+  }
+
+  /** Adds every index in `values` and returns the set. */
+  fn addAll(values: array): BitSet {
+    for value in values {
+      self.add(value);
+    }
+    return self;
+  }
+
+  /** Removes `index`; returns whether it was set. */
+  fn remove(index: int): bool {
+    self._check(index);
+    let word = index / 32;
+    if (word >= len(self._words)) {
+      return false;
+    }
+    let mask = 1 << (index % 32);
+    if ((self._words[word] & mask) == 0) {
+      return false;
+    }
+    self._words[word] = self._words[word] ^ mask;
+    self._count = self._count - 1;
+    return true;
+  }
+
+  /** Toggles `index` and returns the set, for chaining. */
+  fn toggle(index: int): BitSet {
+    if (self.has(index)) {
+      self.remove(index);
+    } else {
+      self.add(index);
+    }
+    return self;
+  }
+
+  /** True when `index` is set. */
+  fn has(index: int): bool {
+    self._check(index);
+    let word = index / 32;
+    if (word >= len(self._words)) {
+      return false;
+    }
+    let mask = 1 << (index % 32);
+    return (self._words[word] & mask) != 0;
+  }
+
+  // Counts the set bits in the words.
+  fn _recount(): int {
+    var n = 0;
+    for word in self._words {
+      var value = word;
+      while (value != 0) {
+        value = value & (value - 1);
+        n = n + 1;
+      }
+    }
+    return n;
+  }
+
+  /** Returns a new set with the bits of both sets. */
+  fn union(other: BitSet): BitSet {
+    let out = BitSet();
+    let size = len(self._words) > len(other._words) ? len(self._words) : len(other._words);
+    var i = 0;
+    while (i < size) {
+      let left = i < len(self._words) ? self._words[i] : 0;
+      let right = i < len(other._words) ? other._words[i] : 0;
+      out._words[i] = left | right;
+      i = i + 1;
+    }
+    out._count = out._recount();
+    return out;
+  }
+
+  /** Returns a new set with the bits present in both sets. */
+  fn intersection(other: BitSet): BitSet {
+    let out = BitSet();
+    let size = len(self._words) < len(other._words) ? len(self._words) : len(other._words);
+    var i = 0;
+    while (i < size) {
+      out._words[i] = self._words[i] & other._words[i];
+      i = i + 1;
+    }
+    out._count = out._recount();
+    return out;
+  }
+
+  /** Returns a new set with the bits of this set that `other` lacks. */
+  fn difference(other: BitSet): BitSet {
+    let out = BitSet();
+    var i = 0;
+    while (i < len(self._words)) {
+      let right = i < len(other._words) ? other._words[i] : 0;
+      out._words[i] = self._words[i] ^ (self._words[i] & right);
+      i = i + 1;
+    }
+    out._count = out._recount();
+    return out;
+  }
+
+  /** True when every bit of this set is set in `other`. */
+  fn isSubsetOf(other: BitSet): bool {
+    var i = 0;
+    while (i < len(self._words)) {
+      let right = i < len(other._words) ? other._words[i] : 0;
+      if ((self._words[i] | right) != right) {
+        return false;
+      }
+      i = i + 1;
+    }
+    return true;
+  }
+
+  /** True when both sets hold the same bits. */
+  fn equals(other: BitSet): bool {
+    return self._count == other._count && self.isSubsetOf(other);
+  }
+
+  /** Returns how many bits are set. */
+  fn count(): int {
+    return self._count;
+  }
+
+  /** Returns how many bits are set (alias for `count`). */
+  fn size(): int {
+    return self._count;
+  }
+
+  /** True when no bit is set. */
+  fn isEmpty(): bool {
+    return self._count == 0;
+  }
+
+  /** Empties the set and returns it. */
+  fn clear(): BitSet {
+    self._words = [];
+    self._count = 0;
+    return self;
+  }
+
+  /** Returns the set bits in ascending order. */
+  fn toArray(): array {
+    let out = [];
+    var w = 0;
+    while (w < len(self._words)) {
+      var bit = 0;
+      while (bit < 32) {
+        if ((self._words[w] & (1 << bit)) != 0) {
+          out[len(out)] = w * 32 + bit;
+        }
+        bit = bit + 1;
+      }
+      w = w + 1;
+    }
+    return out;
+  }
+
+  /** Calls `f(index)` for every set bit, ascending. */
+  fn each(f: function): BitSet {
+    for index in self.toArray() {
+      f(index);
+    }
+    return self;
+  }
+}

@@ -11,6 +11,14 @@
 #   -DOSKELC_EXE=<path to the oskelc executable>
 #   -DOSKEL_SCRIPT=<the .oskl file to build>
 #   -DOSKEL_TEST_NAME=<the CTest name, used for unique output paths>
+#   -DOSKEL_TARGET=<optional --target value, e.g. aarch64-macos-aapcs64>
+#   -DOSKEL_LINKER=<optional `--linker` value, e.g. `own`>
+#   -DOSKEL_NO_RUN=<optional; skip running the image and compare bytes only>
+#
+# `OSKEL_NO_RUN` exists for a destination this host cannot execute: the arm64
+# macOS image builds everywhere (the project's own linker closes it) and runs
+# only on an arm64 macOS runner, which is where `build_binary.cmake` runs it.
+# The byte comparison is what this script adds on the other hosts.
 
 if(NOT DEFINED OSKEL_EXE OR NOT DEFINED OSKELC_EXE OR NOT DEFINED OSKEL_SCRIPT
    OR NOT DEFINED OSKEL_TEST_NAME)
@@ -25,13 +33,21 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
 else()
   set(exe_suffix "")
 endif()
+set(target_args)
+if(DEFINED OSKEL_TARGET)
+  set(target_args --target "${OSKEL_TARGET}")
+endif()
+set(linker_args)
+if(DEFINED OSKEL_LINKER)
+  set(linker_args --linker "${OSKEL_LINKER}")
+endif()
 # Parallel tests share CMAKE_CURRENT_BINARY_DIR, so both names embed the test.
 set(from_compiler "${CMAKE_CURRENT_BINARY_DIR}/${OSKEL_TEST_NAME}-oskelc${exe_suffix}")
 set(from_engine "${CMAKE_CURRENT_BINARY_DIR}/${OSKEL_TEST_NAME}-oskel${exe_suffix}")
 file(REMOVE "${from_compiler}" "${from_engine}")
 
 execute_process(
-  COMMAND "${OSKELC_EXE}" "${OSKEL_SCRIPT}" -o "${from_compiler}"
+  COMMAND "${OSKELC_EXE}" ${target_args} ${linker_args} "${OSKEL_SCRIPT}" -o "${from_compiler}"
   RESULT_VARIABLE compiler_exit
   OUTPUT_VARIABLE compiler_stdout
   ERROR_VARIABLE compiler_stderr
@@ -46,7 +62,7 @@ if(NOT EXISTS "${from_compiler}")
 endif()
 
 execute_process(
-  COMMAND "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" -o "${from_engine}"
+  COMMAND "${OSKEL_EXE}" build ${target_args} ${linker_args} "${OSKEL_SCRIPT}" -o "${from_engine}"
   RESULT_VARIABLE engine_exit
   OUTPUT_VARIABLE engine_stdout
   ERROR_VARIABLE engine_stderr
@@ -65,6 +81,10 @@ if(NOT compare_exit EQUAL 0)
   message(FATAL_ERROR
     "oskelc and `oskel build` produced different binaries for '${OSKEL_SCRIPT}'; "
     "the two entry points have drifted apart")
+endif()
+
+if(DEFINED OSKEL_NO_RUN)
+  return()
 endif()
 
 # The compiler's image must also behave like the VM's.

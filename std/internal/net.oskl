@@ -1,31 +1,43 @@
-// Internal standard library: TCP sockets.
-//
-// This module is the hosted POSIX socket binding. It is deliberately internal:
-// user code imports `std.net` for address text and will get the public socket
-// facade when that layer lands. Import it as `import std.internal.net as net;`
-// (qualified: `net.socket(...)`).
-//
-// Scope and limits:
-//   - IPv4 TCP only. `std.net.parseIPv4` supplies the address text, so the two
-//     modules share one parser.
-//   - Hosted POSIX (Linux and macOS). The development VM resolves the symbols
-//     through libc; `oskel build --mode hosted` links them through the host C
-//     library. Freestanding, WebAssembly and Windows have no binding yet, so a
-//     program that imports this module there is a hosted-only program.
-//   - The functions are the thin C surface, not a connection object. A caller
-//     owns the descriptor and closes it with `close`.
-//
-// A `sockaddr_in` is built and read with the pointer builtins, so no struct
-// crosses the FFI boundary. Linux uses:
-//
-//   family  @ 0   (2 bytes, host order)
-//   port    @ 2   (2 bytes, network order)
-//   address @ 4   (4 bytes, network order)
-//   zero    @ 8   (8 bytes)
-//
-// BSD and macOS put `sin_len` at 0 and `sin_family` at 1; the port and address
-// offsets are the same.
+/**
+ * Internal standard library: TCP sockets.
+ *
+ * This module is the hosted POSIX socket binding. It is deliberately internal:
+ * user code imports `std.net` for address text and will get the public socket
+ * facade when that layer lands. Import it as `import std.internal.net as net;`
+ * (qualified: `net.socket(...)`).
+ *
+ * Scope and limits:
+ *   - IPv4 TCP only. `std.net.parseIPv4` supplies the address text, and
+ *     `resolveIPv4` asks the host's resolver (`getaddrinfo`) for a name.
+ *   - Hosted POSIX (Linux and macOS). The development VM resolves the symbols
+ *     through libc; `oskel build --mode hosted` links them through the host C
+ *     library. A Windows destination loads `net.windows.oskl` instead (the
+ *     resolver's platform variant), so this file stays the POSIX binding.
+ *     Freestanding and WebAssembly have no binding, so a program that imports
+ *     the module there is a hosted-only program.
+ *   - The functions are the thin C surface, not a connection object. A caller
+ *     owns the descriptor and closes it with `close`.
+ *   - The receive helpers return text: the bytes are decoded as UTF-8, so a
+ *     multibyte payload round-trips and a stream that is not valid UTF-8 is a
+ *     runtime error rather than a string of replacement code points. The
+ *     `recvSomeBytes`/`sendAllBytes` pair works in raw bytes, so a caller that
+ *     frames a message by a byte count -- or joins a sequence split across
+ *     reads -- can decode once it has every byte.
+ *
+ * A `sockaddr_in` is built and read with the pointer builtins, so no struct
+ * crosses the FFI boundary. Linux uses:
+ *
+ *   family  @ 0   (2 bytes, host order)
+ *   port    @ 2   (2 bytes, network order)
+ *   address @ 4   (4 bytes, network order)
+ *   zero    @ 8   (8 bytes)
+ *
+ * BSD and macOS put `sin_len` at 0 and `sin_family` at 1; the port and address
+ * offsets are the same.
+ */
 
+import std.bytes as bytes;
+import std.mem as mem;
 import std.net as address;
 
 const AF_INET = 2;
@@ -42,25 +54,36 @@ extern "C" {
   fn listen(fd: int32, backlog: int32): int32;
   fn accept(fd: int32, addr: ptr, len: ptr): int32;
   fn connect(fd: int32, addr: ptr, len: uint32): int32;
-  fn send(fd: int32, data: cstring, len: uint64, flags: int32): int64;
+  fn send(fd: int32, data: ptr, len: uint64, flags: int32): int64;
   fn recv(fd: int32, data: ptr, len: uint64, flags: int32): int64;
   fn getsockname(fd: int32, addr: ptr, len: ptr): int32;
   fn shutdown(fd: int32, how: int32): int32;
   fn close(fd: int32): int32;
+  fn getaddrinfo(node: cstring, service: cstring, hints: ptr, res: ptr): int32;
+  fn freeaddrinfo(res: ptr): void;
+  fn memcpy(dst: ptr, src: ptr, n: uint64): ptr;
 }
 
 // A new IPv4 TCP socket, or `SOCKET_ERROR`.
+/** Creates a TCP socket. */
 fn tcpSocket(): int {
   return socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 }
 
 // The `sockaddr_in` bytes for `host:port`. The caller passes the pointer to
 // `bind` or `connect` and does not need to keep it afterwards.
+/** Packs `host:port` into a `sockaddr_in` buffer. */
 fn ipv4Address(host: string, port: int): ptr {
+  return ipv4AddressValue(address.parseIPv4(host), port);
+}
+
+// The `sockaddr_in` bytes for an address already parsed by `std.net` (or
+// returned by `resolveIPv4`).
+/** Packs an address and port into a `sockaddr_in` value. */
+fn ipv4AddressValue(value: int, port: int): ptr {
   if (port < 0 || port > 65535) {
     panic("std.internal.net.ipv4Address: port must be in 0..65535, got " + str(port));
   }
-  let value = address.parseIPv4(host);
   let bytes = buffer(SOCKADDR_IN_BYTES);
   if (platform() == "macos") {
     storeByte(bytes, 0, SOCKADDR_IN_BYTES);
@@ -79,11 +102,13 @@ fn ipv4Address(host: string, port: int): ptr {
 }
 
 // The port in a `sockaddr_in`, in host order.
+/** Returns the port of a packed `sockaddr_in`. */
 fn addressPort(addr: ptr): int {
   return loadByte(addr, 2) * 256 + loadByte(addr, 3);
 }
 
 // The port `fd` is bound to, or `SOCKET_ERROR` when the query fails.
+/** Returns the local port bound to `fd`. */
 fn localPort(fd: int): int {
   let addr = buffer(SOCKADDR_IN_BYTES);
   let length = buffer(SOCKLEN_BYTES);
@@ -95,17 +120,94 @@ fn localPort(fd: int): int {
 }
 
 // Bind `fd` to `host:port` (port 0 asks the kernel for an ephemeral port).
+/** Binds `fd` to `host:port`. */
 fn bindIPv4(fd: int, host: string, port: int): int {
   return bind(fd, ipv4Address(host, port), SOCKADDR_IN_BYTES);
 }
 
-// Connect `fd` to `host:port`.
+// Connect `fd` to `host:port`, which must be a dotted quad.
+/** Connects `fd` to `host:port`. */
 fn connectIPv4(fd: int, host: string, port: int): int {
   return connect(fd, ipv4Address(host, port), SOCKADDR_IN_BYTES);
 }
 
+// Connect `fd` to an address already parsed by `std.net` or `resolveIPv4`.
+/** Connects `fd` to a packed address. */
+fn connectAddress(fd: int, value: int, port: int): int {
+  return connect(fd, ipv4AddressValue(value, port), SOCKADDR_IN_BYTES);
+}
+
+// Resolve `host` (a name or a dotted quad) and connect `fd` to it. A host that
+// does not resolve is `SOCKET_ERROR`, before any connect is attempted.
+/** Resolves `host` and connects `fd`. */
+fn connectHost(fd: int, host: string, port: int): int {
+  let value = resolveIPv4(host);
+  if (value < 0) {
+    return SOCKET_ERROR;
+  }
+  return connectAddress(fd, value, port);
+}
+
+// One little-endian 32-bit field of a C struct, read byte by byte.
+fn _readInt32(p: ptr, at: int): int {
+  return loadByte(p, at) | (loadByte(p, at + 1) << 8) | (loadByte(p, at + 2) << 16) |
+  (loadByte(p, at + 3) << 24);
+}
+
+// One 64-bit pointer field of a C struct, read byte by byte. The Oskel `int`
+// is 64 bits, so the full handle survives.
+fn _readPtr(p: ptr, at: int): int {
+  var value = 0;
+  var shift = 0;
+  var i = 0;
+  while (i < 8) {
+    value = value | (loadByte(p, at + i) << shift);
+    shift = shift + 8;
+    i = i + 1;
+  }
+  return value;
+}
+
+// Resolve `host` to an IPv4 address in the `std.net` representation, or
+// `SOCKET_ERROR`. `getaddrinfo` may answer IPv6 entries first, so the list is
+// walked until an `AF_INET` entry is found. The `addrinfo` layout is read with
+// the pointer builtins, so no struct crosses the FFI boundary: `ai_family` is
+// at 4, `ai_next` at 40, and `ai_addr` at 24 on Linux but 32 on macOS and
+// Windows (the two order `ai_canonname` before `ai_addr`).
+/** Resolves `host` to an IPv4 address string. */
+fn resolveIPv4(host: string): int {
+  let res = buffer(8);
+  for i in 0..8 {
+    storeByte(res, i, 0);
+  }
+  if (getaddrinfo(host, nil, nil, res) != 0) {
+    return SOCKET_ERROR;
+  }
+  let head = _readPtr(res, 0);
+  var current = head;
+  var value = SOCKET_ERROR;
+  let node = buffer(48);
+  let sockaddr = buffer(SOCKADDR_IN_BYTES);
+  while (current != 0) {
+    memcpy(node, intToPtr(current), 48);
+    if (_readInt32(node, 4) == AF_INET) {
+      let addrAt = platform() == "linux" ? 24 : 32;
+      memcpy(sockaddr, intToPtr(_readPtr(node, addrAt)), SOCKADDR_IN_BYTES);
+      value = (loadByte(sockaddr, 4) << 24) | (loadByte(sockaddr, 5) << 16) |
+      (loadByte(sockaddr, 6) << 8) | loadByte(sockaddr, 7);
+      break;
+    }
+    current = _readPtr(node, 40);
+  }
+  if (head != 0) {
+    freeaddrinfo(intToPtr(head));
+  }
+  return value;
+}
+
 // A listening TCP socket on `host:port`, as `{fd, port}`. On failure both
 // fields are `SOCKET_ERROR` and the descriptor is already closed.
+/** Binds and listens on `host:port`. */
 fn listenIPv4(host: string, port: int, backlog: int): map {
   let fd = tcpSocket();
   if (fd == SOCKET_ERROR) {
@@ -123,11 +225,16 @@ fn listenIPv4(host: string, port: int, backlog: int): map {
 }
 
 // Send all of `text`, or `SOCKET_ERROR` when the peer closes or a call fails.
+// The length and the offset are byte counts, so a multibyte string goes out
+// whole instead of being cut at its code-point count.
+/** Writes all of `text` to `fd`. */
 fn sendAll(fd: int, text: string): int {
+  let data = mem.fromString(text);
+  defer { data.close(); }
+  let size = data.length();
   var sent = 0;
-  while (sent < len(text)) {
-    let chunk = text[sent:len(text)];
-    let n = send(fd, chunk, len(chunk), 0);
+  while (sent < size) {
+    let n = send(fd, data.ptrAt(sent), size - sent, 0);
     if (n <= 0) {
       return SOCKET_ERROR;
     }
@@ -136,67 +243,102 @@ fn sendAll(fd: int, text: string): int {
   return sent;
 }
 
-// Read exactly `count` bytes. A peer that closes early returns the bytes read
-// so far, so the caller can compare `len(result)` with `count`.
+// Send every byte in `values`, or `SOCKET_ERROR` when the peer closes or a call
+// fails. A binary frame goes out whole, without a text encoding in between.
+/** Writes all of `bytes` to `fd`. */
+fn sendAllBytes(fd: int, values: array): int {
+  let data = mem.fromBytes(values);
+  defer { data.close(); }
+  let size = data.length();
+  var sent = 0;
+  while (sent < size) {
+    let n = send(fd, data.ptrAt(sent), size - sent, 0);
+    if (n <= 0) {
+      return SOCKET_ERROR;
+    }
+    sent = sent + n;
+  }
+  return sent;
+}
+
+// Read exactly `count` bytes and decode them as UTF-8. A peer that closes
+// early returns the bytes that arrived, decoded; `count` is a byte count, so
+// `len` of the result may be smaller.
+/** Reads exactly `count` bytes. */
 fn recvExact(fd: int, count: int): string {
   if (count <= 0) {
     return "";
   }
-  let bytes = buffer(count);
-  let chars = [];
-  var total = 0;
-  while (total < count) {
-    let n = recv(fd, bytes, count - total, 0);
-    if (n <= 0) {
-      return chars.join("");
+  let values = [];
+  while (len(values) < count) {
+    let part = recvSomeBytes(fd, count - len(values));
+    if (len(part) == 0) {
+      return _decodeBytes(values, "std.internal.net.recvExact");
     }
-    var i = 0;
-    while (i < n) {
-      chars.push(chr(loadByte(bytes, i)));
-      i = i + 1;
+    for value in part {
+      values.push(value);
     }
-    total = total + n;
   }
-  return chars.join("");
+  return _decodeBytes(values, "std.internal.net.recvExact");
 }
 
-// Read up to `maxBytes` once. An empty result means EOF or a failed read; a
-// stream may return fewer bytes than asked for, so a caller that needs an exact
-// count loops.
-fn recvSome(fd: int, maxBytes: int): string {
+// Read up to `maxBytes` once as raw byte values. An empty array means EOF or a
+// failed read; a stream may return fewer bytes than asked for, so a caller that
+// needs an exact count loops. Decoding is left to the caller, so a multibyte
+// sequence split across two reads is not decoded half at a time.
+/** Reads whatever is available, as bytes. */
+fn recvSomeBytes(fd: int, maxBytes: int): array {
   if (maxBytes <= 0) {
-    return "";
+    return [];
   }
-  let bytes = buffer(maxBytes);
-  let n = recv(fd, bytes, maxBytes, 0);
+  let data = buffer(maxBytes);
+  let n = recv(fd, data, maxBytes, 0);
   if (n <= 0) {
-    return "";
+    return [];
   }
-  let chars = [];
+  let values = [];
   var i = 0;
   while (i < n) {
-    chars.push(chr(loadByte(bytes, i)));
+    values.push(loadByte(data, i));
     i = i + 1;
   }
-  return chars.join("");
+  return values;
 }
 
-// Read until the peer closes, accumulating at most `limit` bytes. `who` is the
-// caller's name and prefixes every diagnostic, so a failure names the module
-// that asked rather than this binding.
+// Read up to `maxBytes` once and decode the bytes as UTF-8. An empty result
+// means EOF or a failed read; a stream may return fewer bytes than asked for,
+// so a caller that needs an exact count loops.
+/** Reads whatever is available, as text. */
+fn recvSome(fd: int, maxBytes: int): string {
+  return _decodeBytes(recvSomeBytes(fd, maxBytes), "std.internal.net.recvSome");
+}
+
+// Read until the peer closes, accumulating at most `limit` bytes, and decode
+// the whole stream as UTF-8. `who` is the caller's name and prefixes every
+// diagnostic, so a failure names the module that asked rather than this
+// binding.
 //
 // A failed `recv` is a panic, not a short read: a caller that framed the reply
 // by "read until EOF" cannot tell a truncated message from a complete one, and
 // returning the bytes so far would hand it a half-parsed response.
+/** Reads text until the peer closes, up to `limit`. */
 fn recvUntilClose(fd: int, limit: int, who: string): string {
+  return _decodeBytes(recvUntilCloseBytes(fd, limit, who), who);
+}
+
+// The raw bytes of a reply read until the peer closes. `recvUntilClose`
+// decodes them as UTF-8; a caller that has to look at a compressed body needs
+// the bytes as they arrived.
+/** Reads bytes until the peer closes, up to `limit`. */
+fn recvUntilCloseBytes(fd: int, limit: int, who: string): array {
   if (limit <= 0) {
-    return "";
+    return [];
   }
-  let bytes = buffer(4096);
-  let chunks = [];
+  let data = buffer(4096);
+  let values = [];
   var total = 0;
   while (true) {
-    let n = recv(fd, bytes, 4096, 0);
+    let n = recv(fd, data, 4096, 0);
     if (n < 0) {
       panic(who + ": the connection failed while reading");
     }
@@ -206,19 +348,29 @@ fn recvUntilClose(fd: int, limit: int, who: string): string {
     if (total + n > limit) {
       panic(who + ": the reply exceeds " + str(limit) + " bytes");
     }
-    let part = [];
     var i = 0;
     while (i < n) {
-      part.push(chr(loadByte(bytes, i)));
+      values.push(loadByte(data, i));
       i = i + 1;
     }
-    chunks.push(part.join(""));
     total = total + n;
   }
-  return chunks.join("");
+  return values;
+}
+
+// Decode received bytes as UTF-8. A stream that is not valid UTF-8 is a
+// runtime error naming the helper that read it, never a silently rewritten
+// string.
+fn _decodeBytes(values: array, who: string): string {
+  let attempt = pcall(() => bytes.toString(values));
+  if (!attempt.ok) {
+    panic(who + ": the bytes are not valid UTF-8");
+  }
+  return attempt.value;
 }
 
 // Half-close both directions, then release the descriptor.
+/** Closes `fd`. */
 fn closeSocket(fd: int): int {
   shutdown(fd, SHUT_RDWR);
   return close(fd);

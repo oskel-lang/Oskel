@@ -20,17 +20,27 @@
 #                                 that install into `/usr/local`.
 #   5. oskel-vscode-extension    - the packaged VS Code extension (`.vsix`),
 #                                 platform-independent, built once.
+#   6. oskel-netbeans-module     - the packaged NetBeans module (`.nbm`), the
+#                                 same mark as the `.vsix`: both editors ship
+#                                 from one release.
 #
-# This is separate from `cmake-multi-platform.yml`, which only builds and tests
-# on three toolchains: this one's job is to publish runnable artifacts.
+# This is separate from `cmake-multi-platform.yml`, which builds and tests on
+# three toolchains and is the gate for a pull request: this one's job is to
+# publish runnable artifacts, so it runs on a release tag and on the nightly
+# schedule, never on a pull request.
 name: Artifacts and release
 
 on:
+  # A `v*` tag is what publishes: it builds every platform and attaches the
+  # artifacts to a GitHub Release.
   push:
-    branches: ["main", "develop"]
     tags: ["v*"]
-  pull_request:
-    branches: ["main", "develop"]
+  # The nightly build keeps the packaging path honest -- a toolchain change on
+  # a runner shows up here, on a schedule nobody is waiting on, instead of
+  # during a release.
+  schedule:
+    - cron: "0 2 * * *"  # 02:00 UTC every day
+  # A manual run, for the same reason. Never triggered automatically.
   workflow_dispatch:
 
 # One run per ref: a new push cancels the previous, still-running build.
@@ -272,10 +282,46 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Set up JDK for the NetBeans module
+        # The module targets Java 17 and is compiled here with the same JDK the
+        # `netbeans` CI job uses, so a source that compiles there packages here.
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install NetBeans
+        # `ant nbm` needs the platform's harness, which is what this action
+        # unpacks and exports as NETBEANS_HOME.
+        if: matrix.os == 'ubuntu-latest'
+        uses: ./.github/actions/install-netbeans
+
+      - name: Install ant
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install -y ant
+
+      - name: Package the NetBeans module
+        # `nbm` is the plugin-manager format: Tools -> Plugins -> Downloaded ->
+        # Add Plugins in the IDE. The file is unsigned, which NetBeans reports
+        # as a warning and not an error, so a release needs no signing key.
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: editors/netbeans
+        run: ant nbm
+
+      - name: Upload the NetBeans module
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: oskel-netbeans-module
+          path: editors/netbeans/build/org-netbeans-modules-oskel.nbm
+          if-no-files-found: error
+          retention-days: 30
+
   release:
     name: Publish release
     needs: build
-    # Only a `v*` tag publishes; branch pushes and pull requests stop at the
+    # Only a `v*` tag publishes; the nightly and a manual run stop at the
     # artifacts above.
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest

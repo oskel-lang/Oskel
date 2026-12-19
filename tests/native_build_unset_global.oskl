@@ -1,6 +1,6 @@
 // A read of a global that nothing has assigned yet is a runtime error in the
 // hosted engine ("undefined variable '<name>'", exit 70). The AOT backend
-// reproduces it instead of reading a zeroed slot as `nil` (BACKLOG §6 item 30).
+// reproduces it instead of reading a zeroed slot as `nil` (BACKLOG §6 item 31).
 //
 // The read is before the assignment, but the assignment exists, so the compiler
 // accepts the program (a global with *no* assignment anywhere is a lowering

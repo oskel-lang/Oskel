@@ -1,0 +1,149 @@
+# std.ui.widgets.TabView
+
+`std.ui.widgets.TabView` is a class module: one file, one public class.
+
+## Classes
+
+### `TabView`
+
+A tab header plus the body of the selected tab. `Tabs` owns the header
+interaction and `onChange`; this widget swaps the body, measures both and
+forwards pointer, hover and disabled state. The caller supplies one content
+widget per label.
+
+**Fields**
+
+- `x: int`
+- `y: int`
+- `w: int`
+- `h: int`
+- `id: string`
+- `hover: bool`
+- `pressed: bool`
+- `focus: bool`
+- `disabled: bool`
+- `accessibilityRole: string`
+- `accessibilityLabel: string`
+- `flexGrow: int`
+- `flexShrink: int`
+- `flexBasis: int`
+- `viewX: int`
+- `viewY: int`
+- `viewW: int`
+- `viewH: int`
+- `radius: int`
+- `zIndex: int`
+- `listeners: map`
+- `visibleY: int`
+- `visibleH: int`
+- `labels: array`
+- `contents: array`
+- `selected: int`
+- `onChange: function`
+- `tabs: any`
+- `body: any`
+- `children: array`
+- `gap: int`
+
+**Methods**
+
+#### `init(labels: array, contents: array, selected: int, onChange: function)`
+
+Creates the widget.
+
+#### `withViewport(x: int, y: int, w: int, h: int)`
+
+Returns the component with the rectangle a floating child must stay inside.
+
+#### `withAccessibility(role: string, label: string)`
+
+Returns the component with an accessibility role and label.
+
+#### `withDisabled(enabled: bool)`
+
+Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withFlex(grow: int, shrink: int, basis: int)`
+
+Returns the component with its flex grow, shrink and basis factors set.
+
+#### `withId(id: string)`
+
+Returns the component with `id` as its stable identifier.
+
+#### `withRadius(radius: int)`
+
+Returns the component with `radius` pixels of corner rounding.
+
+#### `withZIndex(index: int)`
+
+Returns the component with its sibling paint order set.
+
+#### `on(kind: string, handler: function)`
+
+Returns the component with `handler` added for `kind`.
+
+#### `off(kind: string, handler: function)`
+
+Returns the component with `handler` removed from `kind`.
+
+#### `emit(event: any): bool`
+
+Runs this component's handlers for `event`; true when one ran.
+
+#### `withVisibleRange(y: int, h: int)`
+
+Returns the component with the visible range of its clipping ancestor.
+
+#### `contains(x: int, y: int): bool`
+
+True when `x, y` lies inside the component's frame.
+
+#### `measure(maxWidth: int, measure: function): array`
+
+Measures the widget within `maxWidth` using `measure` for text.
+
+#### `place(x: int, y: int, w: int, h: int, measure: function)`
+
+Places the widget at `x, y` with size `w, h`.
+
+#### `collect(out: array)`
+
+Appends the widget's display-list commands to `out`.
+
+#### `hitTest(x: int, y: int)`
+
+Returns the deepest interactive widget at `x, y`, or `nil`.
+
+#### `setHover(x: int, y: int): bool`
+
+Updates the hover state for `x, y`; true when it changed.
+
+#### `setPressed(x: int, y: int): bool`
+
+Updates the pressed state for `x, y`; true when it changed.
+
+#### `clearPressed(): bool`
+
+Clears the pressed state; true when it was set.
+
+#### `withGap(gap: int)`
+
+Returns the widget with `gap` pixels between children.
+
+#### `withStyle(background: int, activeBackground: int, hoverBackground: int, color: int, activeColor: int)`
+
+Returns the widget with its colours set.
+
+#### `select(index: int): bool`
+
+Selects item `index`; true when it changed.
+
+#### `selectFirst(): bool`
+
+Selects the first item; true when it changed.
+
+#### `selectLast(): bool`
+
+Selects the last item; true when it changed.
+

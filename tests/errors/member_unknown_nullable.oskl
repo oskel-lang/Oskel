@@ -1,0 +1,6 @@
+// expect-exit: 65
+// expect-message: type 'string' has no member 'uppr'
+// `?.` answers nil instead of reading, so it checks the member against the type
+// the name carries: a nullable receiver makes a miss no less a typo.
+let text: string? = nil;
+print(text?.uppr());

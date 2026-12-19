@@ -1,5 +1,6 @@
 #include "frontend/cli_internal.h"
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -15,19 +16,34 @@
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
+// <windows.h> redefines `IN` (the input-annotation macro) after
+// `bytecode.h` has cleared it, and the liveness dump names that opcode.
+#ifdef IN
+#undef IN
+#endif
 #else
+#include <csignal>
+#include <spawn.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <crt_externs.h>
+#endif
 #endif
 
 #include "compiler.h"
 #include "core/errors.h"
 #include "core/util.h"
+#include "bytecode_io.h"
 #include "frontend/ast.h"
 #include "frontend/diagnostic.h"
+#include "frontend/docs.h"
 #include "frontend/lexer.h"
 #include "frontend/module_resolver.h"
 #include "frontend/parser.h"
+#include "native/liveness.h"
+#include "native/register_plan.h"
 #include "native/bare_metal.h"
 #include "native/codegen.h"
 #include "native/elf.h"
@@ -53,110 +69,7 @@ std::string joinPath(const std::string &dir, const std::string &relative) {
   return dir + "/" + relative;
 }
 
-// Absolute path of the running executable, so `standardLibraryDir` can locate
-// the shipped `std/` even when the toolchain was invoked through `PATH` and
-// `argv[0]` has no directory part. Falls back to `argv0` when it cannot be
-// determined.
-std::string executablePath(const std::string &argv0) {
-  if (argv0.find('/') != std::string::npos ||
-      argv0.find('\\') != std::string::npos) {
-    return argv0;
-  }
-#ifdef _WIN32
-  char buffer[MAX_PATH];
-  DWORD n = GetModuleFileNameA(nullptr, buffer, MAX_PATH);
-  if (n > 0 && n < MAX_PATH) return std::string(buffer, n);
-#elif defined(__linux__)
-  char buffer[4096];
-  ssize_t n = readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
-  if (n > 0) return std::string(buffer, static_cast<size_t>(n));
-#endif
-  // Last resort: search `PATH` for the bare name.
-  if (const char *path = std::getenv("PATH")) {
-    std::string dirs(path);
-    size_t start = 0;
-    while (start <= dirs.size()) {
-      size_t end = dirs.find(':', start);
-      std::string dir = dirs.substr(start, end == std::string::npos
-                                               ? std::string::npos
-                                               : end - start);
-      if (!dir.empty()) {
-        std::string candidate = joinPath(dir, argv0);
-        std::ifstream probe(candidate, std::ios::binary);
-        if (probe.good()) return candidate;
-      }
-      if (end == std::string::npos) break;
-      start = end + 1;
-    }
-  }
-  return argv0;
-}
-
-} // namespace
-
-// Directory of the standard library shipped with the toolchain. `std.*`
-// imports resolve here (see docs/language.md §18: `std.` is reserved).
-//
-// `$OSKEL_STDLIB` overrides the search. Otherwise the standard library is
-// looked for in the working directory and, walking up from the executable's
-// directory, in `<dir>/std`. The upward walk is what lets an import resolve
-// whether the binary sits in the source tree, in a single-config build
-// (`<root>/build`), in a multi-config build (`<root>/build/<config>`, MSVC) or
-// in an install prefix; the `share/oskel/std` location covers the install
-// layout explicitly.
-std::string standardLibraryDir(const std::string &argv0) {
-  if (const char *env = std::getenv("OSKEL_STDLIB")) return env;
-
-  auto hasStd = [](const std::string &dir) {
-    std::string ignored;
-    return readSourceFile(joinPath(dir, "math.oskl"), ignored);
-  };
-
-  if (hasStd("std")) return "std";
-
-  std::string dir = directoryOf(executablePath(argv0));
-  for (int depth = 0; depth < 4; ++depth) {
-    std::string candidate = joinPath(dir, "std");
-    if (hasStd(candidate)) return candidate;
-    dir = joinPath(dir, "..");
-  }
-
-  std::string installed = joinPath(directoryOf(executablePath(argv0)), "../share/oskel/std");
-  if (hasStd(installed)) return installed;
-
-  return "std";  // Nothing found: imports report "module not found".
-}
-
-// Installed-packages root: `$OSKEL_PACKAGES`, else `$HOME/.oskel/packages`.
-// Empty when the home directory cannot be determined, which disables the
-// package lookup step.
-std::string packagesDir() {
-  if (const char *explicitDir = std::getenv("OSKEL_PACKAGES")) return explicitDir;
-  const char *home = std::getenv("HOME");
-#ifdef _WIN32
-  if (home == nullptr || *home == '\0') home = std::getenv("USERPROFILE");
-#endif
-  if (home == nullptr || *home == '\0') return std::string();
-  return std::string(home) + "/.oskel/packages";
-}
-
-// Resolver for a program named `name`. Imports resolve from the project root:
-// the directory of the file being compiled, or the current directory for
-// `-e`/stdin. A nested import resolves from the same root, so `modules.util`
-// names `<root>/modules/util.oskl` no matter which module declares it.
-//
-// `$OSKEL_MODULE_ROOT` overrides that root. `oskelp` sets it to a package's
-// `src/`, so `import pkg.mod` resolves to `<project>/src/pkg/mod.oskl` even
-// though the entry point lives in `src/pkg/`. Both engines go through this
-// function, so the VM and the AOT backend resolve imports identically.
-ModuleResolver resolverFor(const std::string &name, const std::string &argv0) {
-  bool isFile = !name.empty() && name[0] != '<';
-  const char *moduleRoot = std::getenv("OSKEL_MODULE_ROOT");
-  std::string projectDir = (moduleRoot != nullptr && *moduleRoot != '\0')
-                               ? std::string(moduleRoot)
-                               : (isFile ? directoryOf(name) : std::string("."));
-  return ModuleResolver(projectDir, standardLibraryDir(argv0), packagesDir());
-}
+}  // namespace
 
 namespace {
 
@@ -169,10 +82,14 @@ class EnumScannerImpl {
  public:
   explicit EnumScannerImpl(ModuleResolver resolver) : resolver_(std::move(resolver)) {}
 
+  void setStructScanner(Parser::StructScanner scanner) { structScanner_ = std::move(scanner); }
   void setInterfaceScanner(Parser::InterfaceScanner scanner) {
     interfaceScanner_ = std::move(scanner);
   }
   void setClassScanner(Parser::ClassScanner scanner) { classScanner_ = std::move(scanner); }
+  void setAnnotationScanner(Parser::AnnotationScanner scanner) {
+    annotationScanner_ = std::move(scanner);
+  }
 
   std::unordered_map<std::string, std::vector<EnumMember>> scan(const std::string &path) {
     auto cached = cache_.find(path);
@@ -189,6 +106,8 @@ class EnumScannerImpl {
           parser.setEnumScanner([this](const std::string &nested) { return scan(nested); });
           parser.setInterfaceScanner(interfaceScanner_);
           parser.setClassScanner(classScanner_);
+          parser.setAnnotationScanner(annotationScanner_);
+          parser.setStructScanner(structScanner_);
           StmtPtr program = parser.parseProgram();
           if (const auto *block =
                   program ? std::get_if<BlockStmt>(&program->node) : nullptr) {
@@ -224,6 +143,8 @@ class EnumScannerImpl {
   ModuleResolver resolver_;
   Parser::InterfaceScanner interfaceScanner_;
   Parser::ClassScanner classScanner_;
+  Parser::AnnotationScanner annotationScanner_;
+  Parser::StructScanner structScanner_;
   std::unordered_map<std::string,
                      std::unordered_map<std::string, std::vector<EnumMember>>>
       cache_;
@@ -243,6 +164,11 @@ class InterfaceScannerImpl {
 
   void setEnumScanner(Parser::EnumScanner scanner) { enumScanner_ = std::move(scanner); }
   void setClassScanner(Parser::ClassScanner scanner) { classScanner_ = std::move(scanner); }
+  void setAnnotationScanner(Parser::AnnotationScanner scanner) {
+    annotationScanner_ = std::move(scanner);
+  }
+
+  void setStructScanner(Parser::StructScanner scanner) { structScanner_ = std::move(scanner); }
 
   std::unordered_map<std::string, Parser::InterfaceInfo> scan(const std::string &path) {
     auto cached = cache_.find(path);
@@ -260,6 +186,8 @@ class InterfaceScannerImpl {
           parser.setInterfaceScanner(
               [this](const std::string &nested) { return scan(nested); });
           parser.setClassScanner(classScanner_);
+          parser.setAnnotationScanner(annotationScanner_);
+          parser.setStructScanner(structScanner_);
           parser.parseProgram();
           result = parser.declaredInterfaces();
         } catch (const CompileError& error) {
@@ -287,6 +215,8 @@ class InterfaceScannerImpl {
   ModuleResolver resolver_;
   Parser::EnumScanner enumScanner_;
   Parser::ClassScanner classScanner_;
+  Parser::AnnotationScanner annotationScanner_;
+  Parser::StructScanner structScanner_;
   std::unordered_map<std::string, std::unordered_map<std::string, Parser::InterfaceInfo>>
       cache_;
   std::unordered_set<std::string> visiting_;
@@ -306,6 +236,11 @@ class ClassScannerImpl {
   void setInterfaceScanner(Parser::InterfaceScanner scanner) {
     interfaceScanner_ = std::move(scanner);
   }
+  void setAnnotationScanner(Parser::AnnotationScanner scanner) {
+    annotationScanner_ = std::move(scanner);
+  }
+
+  void setStructScanner(Parser::StructScanner scanner) { structScanner_ = std::move(scanner); }
 
   std::unordered_map<std::string, ClassInfo> scan(const std::string& path) {
     auto cached = cache_.find(path);
@@ -322,6 +257,8 @@ class ClassScannerImpl {
           parser.setEnumScanner(enumScanner_);
           parser.setInterfaceScanner(interfaceScanner_);
           parser.setClassScanner([this](const std::string& nested) { return scan(nested); });
+          parser.setAnnotationScanner(annotationScanner_);
+          parser.setStructScanner(structScanner_);
           parser.parseProgram();
           result = parser.effectiveClassInfos();
         } catch (const CompileError& error) {
@@ -348,20 +285,169 @@ class ClassScannerImpl {
   ModuleResolver resolver_;
   Parser::EnumScanner enumScanner_;
   Parser::InterfaceScanner interfaceScanner_;
+  Parser::AnnotationScanner annotationScanner_;
+  Parser::StructScanner structScanner_;
   std::unordered_map<std::string, std::unordered_map<std::string, ClassInfo>> cache_;
   std::unordered_set<std::string> visiting_;
 };
+
+namespace {
+
+// Parses a module once and returns the `@interface` declarations it owns. The
+// enum, interface and class probes are installed too, so a provider whose own
+// annotations use an imported one is read without a spurious error.
+class AnnotationScannerImpl {
+ public:
+  explicit AnnotationScannerImpl(ModuleResolver resolver) : resolver_(std::move(resolver)) {}
+
+  void setEnumScanner(Parser::EnumScanner scanner) { enumScanner_ = std::move(scanner); }
+  void setInterfaceScanner(Parser::InterfaceScanner scanner) {
+    interfaceScanner_ = std::move(scanner);
+  }
+  void setClassScanner(Parser::ClassScanner scanner) { classScanner_ = std::move(scanner); }
+  void setStructScanner(Parser::StructScanner scanner) { structScanner_ = std::move(scanner); }
+
+  std::unordered_map<std::string, AnnotationDeclStmt> scan(const std::string& path) {
+    auto cached = cache_.find(path);
+    if (cached != cache_.end()) return cached->second;
+    if (!visiting_.insert(path).second) return {};
+    std::unordered_map<std::string, AnnotationDeclStmt> result;
+    std::string file;
+    std::string message;
+    if (resolver_.resolve(path, file, message)) {
+      std::string source;
+      if (readSourceFile(file, source)) {
+        try {
+          Parser parser(lex(source), file);
+          parser.setEnumScanner(enumScanner_);
+          parser.setInterfaceScanner(interfaceScanner_);
+          parser.setClassScanner(classScanner_);
+          parser.setAnnotationScanner([this](const std::string& nested) { return scan(nested); });
+          parser.setStructScanner(structScanner_);
+          StmtPtr program = parser.parseProgram();
+          if (const auto* block = program ? std::get_if<BlockStmt>(&program->node) : nullptr) {
+            for (const auto& child : block->stmts) {
+              if (!child) continue;
+              const auto* decl = std::get_if<AnnotationDeclStmt>(&child->node);
+              // A name starting with `_` is private: it is neither importable
+              // nor a name an importing module may use as an attribute.
+              if (decl != nullptr && !decl->name.empty() && decl->name[0] != '_') {
+                result[decl->name] = *decl;
+              }
+            }
+          }
+        } catch (const CompileError& error) {
+          // The compiler reports the module's real error when it loads it, but
+          // an annotation use in the importing file is validated first: keep
+          // the failure so the parser can name it instead of "unknown
+          // attribute".
+          recordFailure(file, error);
+        }
+      }
+    }
+    visiting_.erase(path);
+    cache_[path] = result;
+    return result;
+  }
+
+  void setFailureLog(std::shared_ptr<std::vector<std::string>> log) { failures_ = std::move(log); }
+
+ private:
+  void recordFailure(const std::string& file, const CompileError& error) {
+    if (failures_ == nullptr) return;
+    failures_->push_back(file + ":" + std::to_string(error.line) + ": " + error.message);
+  }
+  std::shared_ptr<std::vector<std::string>> failures_;
+  ModuleResolver resolver_;
+  Parser::EnumScanner enumScanner_;
+  Parser::InterfaceScanner interfaceScanner_;
+  Parser::ClassScanner classScanner_;
+  Parser::StructScanner structScanner_;
+  std::unordered_map<std::string, std::unordered_map<std::string, AnnotationDeclStmt>> cache_;
+  std::unordered_set<std::string> visiting_;
+};
+
+// Parses a module once and returns the `struct` declarations it owns. The other
+// probes are installed too, so a module whose fields annotate with an imported
+// enum or class is read without a spurious annotation error.
+class StructScannerImpl {
+ public:
+  explicit StructScannerImpl(ModuleResolver resolver) : resolver_(std::move(resolver)) {}
+
+  void setEnumScanner(Parser::EnumScanner scanner) { enumScanner_ = std::move(scanner); }
+  void setInterfaceScanner(Parser::InterfaceScanner scanner) {
+    interfaceScanner_ = std::move(scanner);
+  }
+  void setClassScanner(Parser::ClassScanner scanner) { classScanner_ = std::move(scanner); }
+  void setAnnotationScanner(Parser::AnnotationScanner scanner) {
+    annotationScanner_ = std::move(scanner);
+  }
+
+  std::unordered_map<std::string, Parser::StructInfo> scan(const std::string& path) {
+    auto cached = cache_.find(path);
+    if (cached != cache_.end()) return cached->second;
+    if (!visiting_.insert(path).second) return {};
+    std::unordered_map<std::string, Parser::StructInfo> result;
+    std::string file;
+    std::string message;
+    if (resolver_.resolve(path, file, message)) {
+      std::string source;
+      if (readSourceFile(file, source)) {
+        try {
+          Parser parser(lex(source), file);
+          parser.setEnumScanner(enumScanner_);
+          parser.setInterfaceScanner(interfaceScanner_);
+          parser.setClassScanner(classScanner_);
+          parser.setAnnotationScanner(annotationScanner_);
+          parser.setStructScanner([this](const std::string& nested) { return scan(nested); });
+          parser.parseProgram();
+          result = parser.declaredStructFields();
+        } catch (const CompileError& error) {
+          // See `EnumScannerImpl`: the failure is kept for the parser's
+          // unknown-type diagnostic.
+          recordFailure(file, error);
+        }
+      }
+    }
+    visiting_.erase(path);
+    cache_[path] = result;
+    return result;
+  }
+
+  void setFailureLog(std::shared_ptr<std::vector<std::string>> log) { failures_ = std::move(log); }
+
+ private:
+  // "<file>:<line>: <error>" for a module this probe could not parse.
+  void recordFailure(const std::string& file, const CompileError& error) {
+    if (failures_ == nullptr) return;
+    failures_->push_back(file + ":" + std::to_string(error.line) + ": " + error.message);
+  }
+  std::shared_ptr<std::vector<std::string>> failures_;
+  ModuleResolver resolver_;
+  Parser::EnumScanner enumScanner_;
+  Parser::InterfaceScanner interfaceScanner_;
+  Parser::ClassScanner classScanner_;
+  Parser::AnnotationScanner annotationScanner_;
+  std::unordered_map<std::string, std::unordered_map<std::string, Parser::StructInfo>> cache_;
+  std::unordered_set<std::string> visiting_;
+};
+
+}  // namespace
 
 ModuleScanners makeModuleScanners(ModuleResolver resolver) {
   auto enums = std::make_shared<EnumScannerImpl>(resolver);
   auto interfaces = std::make_shared<InterfaceScannerImpl>(resolver);
   auto classes = std::make_shared<ClassScannerImpl>(resolver);
-  // One log for the three probes: a module is parsed once per probe kind, and
-  // the first failure is the one worth reporting.
+  auto annotations = std::make_shared<AnnotationScannerImpl>(resolver);
+  auto structs = std::make_shared<StructScannerImpl>(resolver);
+  // One log for the probes: a module is parsed once per probe kind, and the
+  // first failure is the one worth reporting.
   auto failures = std::make_shared<std::vector<std::string>>();
   enums->setFailureLog(failures);
   interfaces->setFailureLog(failures);
   classes->setFailureLog(failures);
+  annotations->setFailureLog(failures);
+  structs->setFailureLog(failures);
 
   Parser::EnumScanner enumScanner = [enums](const std::string& path) { return enums->scan(path); };
   Parser::InterfaceScanner interfaceScanner = [interfaces](const std::string& path) {
@@ -370,12 +456,28 @@ ModuleScanners makeModuleScanners(ModuleResolver resolver) {
   Parser::ClassScanner classScanner = [classes](const std::string& path) {
     return classes->scan(path);
   };
+  Parser::AnnotationScanner annotationScanner = [annotations](const std::string& path) {
+    return annotations->scan(path);
+  };
+  Parser::StructScanner structScanner = [structs](const std::string& path) {
+    return structs->scan(path);
+  };
 
   // The probes call each other while parsing nested imports. Wire them through
   // weak references so the bundle does not own a reference cycle.
   std::weak_ptr<EnumScannerImpl> weakEnums = enums;
   std::weak_ptr<InterfaceScannerImpl> weakInterfaces = interfaces;
   std::weak_ptr<ClassScannerImpl> weakClasses = classes;
+  std::weak_ptr<AnnotationScannerImpl> weakAnnotations = annotations;
+  std::weak_ptr<StructScannerImpl> weakStructs = structs;
+  auto annotationProbe = [weakAnnotations](const std::string& path) {
+    auto scanner = weakAnnotations.lock();
+    return scanner ? scanner->scan(path) : std::unordered_map<std::string, AnnotationDeclStmt>{};
+  };
+  auto structProbe = [weakStructs](const std::string& path) {
+    auto scanner = weakStructs.lock();
+    return scanner ? scanner->scan(path) : std::unordered_map<std::string, Parser::StructInfo>{};
+  };
   enums->setInterfaceScanner([weakInterfaces](const std::string& path) {
     auto scanner = weakInterfaces.lock();
     return scanner ? scanner->scan(path) : std::unordered_map<std::string, Parser::InterfaceInfo>{};
@@ -402,14 +504,50 @@ ModuleScanners makeModuleScanners(ModuleResolver resolver) {
     auto scanner = weakInterfaces.lock();
     return scanner ? scanner->scan(path) : std::unordered_map<std::string, Parser::InterfaceInfo>{};
   });
-  return {std::move(enumScanner), std::move(interfaceScanner), std::move(classScanner),
-          std::move(failures)};
+  enums->setAnnotationScanner(annotationProbe);
+  interfaces->setAnnotationScanner(annotationProbe);
+  classes->setAnnotationScanner(annotationProbe);
+  annotations->setStructScanner(structProbe);
+  enums->setStructScanner(structProbe);
+  interfaces->setStructScanner(structProbe);
+  classes->setStructScanner(structProbe);
+  structs->setEnumScanner([weakEnums](const std::string& path) {
+    auto scanner = weakEnums.lock();
+    return scanner ? scanner->scan(path)
+                   : std::unordered_map<std::string, std::vector<EnumMember>>{};
+  });
+  structs->setInterfaceScanner([weakInterfaces](const std::string& path) {
+    auto scanner = weakInterfaces.lock();
+    return scanner ? scanner->scan(path) : std::unordered_map<std::string, Parser::InterfaceInfo>{};
+  });
+  structs->setClassScanner([weakClasses](const std::string& path) {
+    auto scanner = weakClasses.lock();
+    return scanner ? scanner->scan(path) : std::unordered_map<std::string, ClassInfo>{};
+  });
+  structs->setAnnotationScanner(annotationProbe);
+  annotations->setEnumScanner([weakEnums](const std::string& path) {
+    auto scanner = weakEnums.lock();
+    return scanner ? scanner->scan(path)
+                   : std::unordered_map<std::string, std::vector<EnumMember>>{};
+  });
+  annotations->setInterfaceScanner([weakInterfaces](const std::string& path) {
+    auto scanner = weakInterfaces.lock();
+    return scanner ? scanner->scan(path) : std::unordered_map<std::string, Parser::InterfaceInfo>{};
+  });
+  annotations->setClassScanner([weakClasses](const std::string& path) {
+    auto scanner = weakClasses.lock();
+    return scanner ? scanner->scan(path) : std::unordered_map<std::string, ClassInfo>{};
+  });
+  return {std::move(enumScanner),       std::move(interfaceScanner), std::move(classScanner),
+          std::move(annotationScanner), std::move(structScanner),    std::move(failures)};
 }
 
 void installModuleProbes(Parser& parser, const ModuleScanners& scanners) {
   parser.setEnumScanner(scanners.enums);
   parser.setInterfaceScanner(scanners.interfaces);
   parser.setClassScanner(scanners.classes);
+  parser.setAnnotationScanner(scanners.annotations);
+  parser.setStructScanner(scanners.structs);
   parser.setImportScanLog(scanners.failures);
 }
 
@@ -418,19 +556,21 @@ void installModuleProbes(Parser& parser, const ModuleScanners& scanners) {
 // program. A path that cannot be resolved becomes the compile error
 // "module 'X' not found"; a parse error inside the module is reported with the
 // module's own file name in the message.
-Compiler::ImportLoader makeImportLoader(ModuleResolver resolver) {
+Compiler::ImportLoader makeImportLoader(ModuleResolver resolver, std::vector<std::string>* deps) {
   // The loader owns its resolver: it outlives the statement that built it. The
   // same resolver backs the parser's scanners, so a module's own imports make
   // their enums, interfaces and class shapes visible before the compiler
   // compiles the module.
   auto scanners = makeModuleScanners(resolver);
   return
-      [resolver, scanners](const std::string& path, int line, int col) -> Compiler::ImportedSource {
+      [resolver, scanners, deps](const std::string& path, int line,
+                                 int col) -> Compiler::ImportedSource {
         std::string file;
         std::string message;
         if (!resolver.resolve(path, file, message)) {
           throw CompileError{message, line, col};
         }
+        if (deps) deps->push_back(file);
         std::string moduleSource;
         if (!readSourceFile(file, moduleSource)) {
           throw CompileError{"cannot read module '" + path + "' from '" + file + "'", line, col};
@@ -454,6 +594,11 @@ Compiler::ImportLoader makeImportLoader(ModuleResolver resolver) {
 // The AOT targets `--target` accepts, keyed by the canonical backend name from
 // `targetName()`. The default is the host's own target, so a build on Linux
 // produces an ELF and on Windows an EXE without a flag.
+//
+// The canonical name spells the architecture, the OS and the ABI, which is
+// precise but noisy on a command line. The short aliases below are the
+// spellings the documentation and the release matrix use; both forms stay
+// accepted so a script written against the canonical name cannot break.
 bool parseTargetName(const std::string &name, Target &out) {
   if (name == targetName(Target::linuxX64())) {
     out = Target::linuxX64();
@@ -471,6 +616,10 @@ bool parseTargetName(const std::string &name, Target &out) {
     out = Target::macArm64();
     return true;
   }
+  if (name == targetName(Target::linuxArm64())) {
+    out = Target::linuxArm64();
+    return true;
+  }
   if (name == targetName(Target::bareMetalX64())) {
     out = Target::bareMetalX64();
     return true;
@@ -478,6 +627,33 @@ bool parseTargetName(const std::string &name, Target &out) {
   if (name == targetName(Target::wasm32())) {
     out = Target::wasm32();
     return true;
+  }
+  static const struct {
+    const char* alias;
+    Target target;
+  } kAliases[] = {
+      {"linux-x64", Target::linuxX64()},
+      {"linux", Target::linuxX64()},
+      {"windows-x64", Target::winX64()},
+      {"windows", Target::winX64()},
+      {"win-x64", Target::winX64()},
+      {"macos-x64", Target::macX64()},
+      {"macos", Target::macX64()},
+      {"darwin-x64", Target::macX64()},
+      {"macos-arm64", Target::macArm64()},
+      {"linux-arm64", Target::linuxArm64()},
+      {"aarch64-linux", Target::linuxArm64()},
+      {"baremetal-x64", Target::bareMetalX64()},
+      {"baremetal", Target::bareMetalX64()},
+      {"freestanding-x64", Target::bareMetalX64()},
+      {"wasm32", Target::wasm32()},
+      {"wasm", Target::wasm32()},
+  };
+  for (const auto& entry : kAliases) {
+    if (name == entry.alias) {
+      out = entry.target;
+      return true;
+    }
   }
   return false;
 }
@@ -495,597 +671,82 @@ Target hostTarget() {
 #endif
 }
 
-// The link modes `--mode` accepts, keyed by the name `linkModeName()` prints.
-// The default is `freestanding`, the mode Linux, Windows and bare metal support
-// and the one that keeps the "not a dynamic executable" invariant, so an
-// existing command line keeps producing the same binary. macOS has only the
-// hosted backend, so its default is `hosted` (and an explicit `--mode
-// freestanding` is reported as unsupported).
-bool parseLinkModeName(const std::string &name, LinkMode &out) {
-  if (name == linkModeName(LinkMode::Freestanding)) {
-    out = LinkMode::Freestanding;
-    return true;
-  }
-  if (name == linkModeName(LinkMode::Hosted)) {
-    out = LinkMode::Hosted;
-    return true;
-  }
-  return false;
-}
 
-bool parseLinkerName(const std::string &name, Linker &out) {
-  if (name == linkerName(Linker::Host)) {
-    out = Linker::Host;
-    return true;
-  }
-  if (name == linkerName(Linker::Own)) {
-    out = Linker::Own;
-    return true;
-  }
-  return false;
-}
 
-const char *linkerName(Linker linker) {
-  switch (linker) {
-    case Linker::Host:
-      return "host";
-    case Linker::Own:
-      return "own";
-  }
-  return "unknown";
-}
 
-// The C compiler the hosted link drives (PHASE 7f.4). It is a *build-time*
-// dependency, never a runtime one: the compiler turns the relocatable object
-// into an executable by linking it against the host C library, which is what
-// lets an `extern "C"` symbol resolve. `$CC` overrides it (so a musl or cross
-// toolchain can be selected), falling back to `cl` on Windows (the MSVC
-// toolchain the CI and a default Visual Studio install provide) and `cc`
-// elsewhere.
-std::string hostedLinkerCommand() {
-  if (const char *cc = std::getenv("CC")) {
-    if (*cc != '\0') return cc;
-  }
 #ifdef _WIN32
-  return "cl";
+constexpr char kPathListSeparator = ';';
 #else
-  return "cc";
+constexpr char kPathListSeparator = ':';
+#endif
+
+std::vector<std::string> pathDirectories() {
+  std::vector<std::string> directories;
+  const char* path = std::getenv("PATH");
+  if (path == nullptr) return directories;
+  std::string current;
+  for (const char* p = path;; ++p) {
+    if (*p != kPathListSeparator && *p != '\0') {
+      current.push_back(*p);
+      continue;
+    }
+    if (!current.empty()) {
+#ifdef _WIN32
+      if (current.size() >= 2 && current.front() == '"' && current.back() == '"') {
+        current = current.substr(1, current.size() - 2);
+      }
+#endif
+      directories.push_back(current);
+    }
+    current.clear();
+    if (*p == '\0') break;
+  }
+  return directories;
+}
+
+bool isExecutableFile(const std::string& path) {
+#ifdef _WIN32
+  const DWORD attributes = GetFileAttributesA(path.c_str());
+  return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+#else
+  return ::access(path.c_str(), X_OK) == 0;
 #endif
 }
 
-// Quotes a path for the shell the link command runs under. POSIX gets the
-// single-quote form (the only character a single-quoted string cannot contain
-// is the quote itself, so each one is closed, escaped and reopened); Windows
-// `cmd.exe` gets double quotes, which is what it understands.
-std::string shellQuote(const std::string &path) {
+// Full path of `name` on `$PATH`, or empty when it is not there. A compiler
+// named without a directory is resolved here instead of leaving it to the
+// shell: the host may have several toolchains installed, and the first one in
+// the preference list is the one the link should use.
+std::string findExecutableInPath(const std::string& name) {
+  for (const std::string& directory : pathDirectories()) {
 #ifdef _WIN32
-  std::string out = "\"";
-  for (char c : path) {
-    if (c == '"') {
-      out += "\\\"";
-    } else {
-      out += c;
+    for (const char* extension : {"", ".exe", ".cmd", ".bat"}) {
+      const std::string candidate = joinPath(directory, name + extension);
+      if (isExecutableFile(candidate)) return candidate;
     }
-  }
-  out += "\"";
-  return out;
 #else
-  std::string out = "'";
-  for (char c : path) {
-    if (c == '\'') {
-      out += "'\\''";
-    } else {
-      out += c;
-    }
-  }
-  out += "'";
-  return out;
+    const std::string candidate = joinPath(directory, name);
+    if (isExecutableFile(candidate)) return candidate;
 #endif
-}
-
-// Whether the linker command speaks the Microsoft compiler driver's command
-// line. `cl` has a different command line from a POSIX `cc` (an output flag
-// `/Fe:` instead of `-o`, and no `-lm`), so the link builder has to know which
-// one it is. `$OSKEL_CC_KIND=msvc` names the dialect explicitly, because `$CC`
-// may be a wrapper (`vcvarsall.bat` plus `cl`) whose file name says nothing.
-bool isMicrosoftCompiler(const std::string &compiler) {
-  if (const char *kind = std::getenv("OSKEL_CC_KIND")) {
-    if (std::string(kind) == "msvc") return true;
-    if (std::string(kind) == "posix") return false;
-  }
-  std::string name = compiler;
-  const std::size_t slash = name.find_last_of("/\\");
-  if (slash != std::string::npos) name = name.substr(slash + 1);
-  for (char &c : name) {
-    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-  }
-  if (name.size() > 4 && name.compare(name.size() - 4, 4, ".exe") == 0) {
-    name.resize(name.size() - 4);
-  }
-  return name == "cl" || name == "clang-cl";
-}
-
-// A library name `--link-lib` accepts. It becomes a `-l<name>` argument of the
-// host linker, so it must not smuggle a shell metacharacter or a path
-// separator into the command.
-bool isSafeLinkLibName(const std::string &name) {
-  if (name.empty()) return false;
-  for (char c : name) {
-    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                    (c >= '0' && c <= '9') || c == '_' || c == '+' ||
-                    c == '-' || c == '.';
-    if (!ok) return false;
-  }
-  return true;
-}
-
-// Runs a link command and returns its exit status. On Windows `std::system`
-// routes through `cmd.exe`, whose `/c` quote handling strips the first and last
-// quote of a command that starts with a quoted path -- every path here is
-// quoted, and the compiler path itself may contain spaces. `CreateProcess`
-// passes the command line through unchanged, so the documented `cmd /c
-// "<command>"` form is used and cmd removes exactly the outer pair.
-int runHostedLinkCommand(const std::string &command) {
-#ifdef _WIN32
-  std::string line = "cmd.exe /c \"" + command + "\"";
-  STARTUPINFOA startup{};
-  startup.cb = sizeof(startup);
-  PROCESS_INFORMATION process{};
-  std::vector<char> mutableLine(line.begin(), line.end());
-  mutableLine.push_back('\0');
-  if (!CreateProcessA(nullptr, mutableLine.data(), nullptr, nullptr, TRUE, 0,
-                      nullptr, nullptr, &startup, &process)) {
-    return -1;
-  }
-  WaitForSingleObject(process.hProcess, INFINITE);
-  DWORD status = 1;
-  GetExitCodeProcess(process.hProcess, &status);
-  CloseHandle(process.hProcess);
-  CloseHandle(process.hThread);
-  return static_cast<int>(status);
-#else
-  return std::system(command.c_str());
-#endif
-}
-
-struct HostRequirements {
-  bool sdl = false;
-  bool skia = false;
-  bool sockets = false;
-  bool clib = false;
-
-  bool anyUi() const { return sdl || skia; }
-
-  // The requirement bitset a `.oskc` header records. The mapping lives here so
-  // the writer and the reader cannot disagree about which bit means what.
-  std::uint32_t bits() const {
-    std::uint32_t value = 0;
-    if (sdl) value |= kOskcNeedsSdl;
-    if (skia) value |= kOskcNeedsSkia;
-    if (sockets) value |= kOskcNeedsSockets;
-    if (clib) value |= kOskcNeedsClib;
-    return value;
-  }
-
-  static HostRequirements fromBits(std::uint32_t value) {
-    HostRequirements needs;
-    needs.sdl = (value & kOskcNeedsSdl) != 0;
-    needs.skia = (value & kOskcNeedsSkia) != 0;
-    needs.sockets = (value & kOskcNeedsSockets) != 0;
-    needs.clib = (value & kOskcNeedsClib) != 0;
-    return needs;
-  }
-};
-
-// The UI backend is reached through a module import, not through a symbol
-// name: `std.ui` and its Skia/SDL modules export ordinary `oskel_*` functions,
-// which a user binding may also spell (`oskel_Rect_new`). The compiler records
-// every module it loaded, including the nested ones, so that is the signal.
-// `std.internal.sdl` needs only SDL3; the Skia modules need the shim, and the
-// window one needs both.
-HostRequirements hostRequirements(const std::vector<std::string>& modulePaths,
-                                  const Bytecode& root) {
-  HostRequirements needs;
-  for (const std::string& path : modulePaths) {
-    const std::string generic = std::filesystem::path(path).generic_string();
-    auto isModule = [&generic](const char *name) {
-      const std::string dotted = name;
-      if (generic == dotted) return true;
-      const std::string suffix = "/" + dotted + ".oskl";
-      return generic.size() >= suffix.size() &&
-             generic.compare(generic.size() - suffix.size(), suffix.size(),
-                             suffix) == 0;
-    };
-    if (isModule("std.internal.net")) needs.sockets = true;
-    if (isModule("std.clib")) needs.clib = true;
-    if (isModule("std.internal.sdl")) needs.sdl = true;
-    if (isModule("std.internal.skia") || isModule("std.internal.skia_ui")) {
-      needs.skia = true;
-    }
-    if (isModule("std.internal.skia_window")) {
-      needs.skia = true;
-      needs.sdl = true;
-    }
-  }
-
-  // A program may also declare an `SDL_*`/`skia_*` symbol directly, without
-  // the standard modules. Those prefixes are unambiguous; `oskel_*` is not.
-  std::vector<const Bytecode *> pending{&root};
-  while (!pending.empty()) {
-    const Bytecode *current = pending.back();
-    pending.pop_back();
-    for (const ExternSymbol &symbol : current->externs) {
-      if (symbol.name.rfind("SDL_", 0) == 0) needs.sdl = true;
-      if (symbol.name.rfind("skia_", 0) == 0) needs.skia = true;
-    }
-    for (const std::shared_ptr<Bytecode> &child : current->children) {
-      if (child) pending.push_back(child.get());
-    }
-  }
-  return needs;
-}
-
-// Empty when `target`/`mode` can host `std.internal.net`, otherwise the
-// diagnostic. The module binds the POSIX socket surface, so the hosted Linux
-// and macOS images are the only destinations: Windows needs Winsock
-// (`WSAStartup`, `closesocket`, a 64-bit `SOCKET`), which is BACKLOG §6 item
-// 40, and WebAssembly has no socket import at all.
-std::string socketSupportError(const Target& target, LinkMode mode) {
-  if (isWasmTarget(target)) {
-    return "std.internal.net is unavailable on WebAssembly; sockets need a host";
-  }
-  if (mode != LinkMode::Hosted) {
-    return "std.internal.net requires a hosted binary; add '--mode hosted'";
-  }
-  if (target.os == Os::Windows) {
-    return "std.internal.net has no Windows binding yet (Winsock is BACKLOG 6 item 40)";
   }
   return {};
 }
 
-// Empty when `target`/`mode` can host `std.clib`, otherwise the diagnostic. The
-// module reads and writes the C error slot through the `cErrno()`/`cSetErrno()`
-// builtins, which bind the accessor the C library names (`__errno_location` on
-// glibc and musl, `__error` on macOS, `_errno` on the UCRT), and declares
-// `strerror`, which every one of them spells the same way. A hosted image of
-// any of the three therefore carries it; WebAssembly and a freestanding image
-// have no C library to ask.
-std::string clibSupportError(const Target& target, LinkMode mode) {
-  if (isWasmTarget(target)) {
-    return "std.clib is unavailable on WebAssembly; it reads the host C library";
-  }
-  if (mode != LinkMode::Hosted) {
-    return "std.clib requires a hosted binary; add '--mode hosted'";
-  }
-  return {};
-}
 
-void appendUnique(std::vector<std::string>& values, const std::string& value) {
-  for (const std::string &existing : values) {
-    if (existing == value) return;
-  }
-  values.push_back(value);
-}
 
-std::string directoryOfPath(const std::string &path) {
-  const std::size_t separator = path.find_last_of("/\\");
-  return separator == std::string::npos ? std::string()
-                                        : path.substr(0, separator);
-}
 
-std::string fileNameOfPath(const std::string &path) {
-  const std::size_t separator = path.find_last_of("/\\");
-  return separator == std::string::npos ? path : path.substr(separator + 1);
-}
 
-// Windows resolves a DLL through the executable's directory, so a hosted image
-// gets the bundled runtime copied beside it. POSIX images record an rpath
-// instead and keep the installation as the single copy.
-void copyUiRuntimeBeside(const std::string &output) {
-  const std::string directory = directoryOfPath(output);
-  for (const char *name : {"SDL3", "skia", "skia_shim"}) {
-    const std::string source = oskel::ui::runtimeLibraryPath(name);
-    if (source.empty()) continue;
-    std::string bytes;
-    if (!readSourceFile(source, bytes)) continue;
-    const std::string destination =
-        (directory.empty() ? std::string() : directory + "/") +
-        fileNameOfPath(source);
-    std::vector<std::uint8_t> data(bytes.begin(), bytes.end());
-    writeBinaryFile(destination, data);
-  }
-}
 
-// Links a relocatable object into a hosted executable by invoking the host C
-// compiler (PHASE 7f.4). `objectPath` is the object just written and `output`
-// the requested executable. On Linux `-no-pie` keeps the fixed-address
-// assumptions of the backend and `-lm` provides the libm symbols a `std.math`
-// extern may name; macOS needs neither (`-lm` is part of libSystem and the
-// Mach-O relocations are PC-relative) and gets `-arch x86_64` so an arm64 host
-// can cross-link the x86-64 object. Windows drives `cl`, whose output flag is
-// `/Fe:` and whose default libraries already carry the CRT. Each entry of
-// `linkLibs` is appended after the object, so the linker sees the undefined
-// symbols before it is asked for the library that defines them. Returns 0 on
-// success, 65 when the toolchain is missing or the link fails -- never a
-// half-linked image.
-int linkHostedObject(const std::string &objectPath, const std::string &output,
-                     const Target &target, const std::string &tool,
-                     const std::vector<std::string> &linkLibs,
-                     const std::vector<std::string> &libraryPaths,
-                     const std::vector<std::string> &linkObjects,
-                     const std::vector<std::string> &runPaths) {
-  const std::string compiler = hostedLinkerCommand();
-  auto isPath = [](const std::string &lib) {
-    return lib.find('/') != std::string::npos ||
-           lib.find('\\') != std::string::npos;
-  };
-  std::string command;
-  if (target.os == Os::Windows && isMicrosoftCompiler(compiler)) {
-    // The object was not produced by `cl`, so it carries no `.drectve` section
-    // asking the linker for the CRT. Name the static CRT and kernel32
-    // explicitly: without them every runtime symbol (`mainCRTStartup`,
-    // `_write`, `malloc`, `GetTickCount64`, ...) stays unresolved.
-    command = shellQuote(compiler) + " /nologo /MT " + shellQuote(objectPath);
-    for (const std::string &object : linkObjects) {
-      command += " " + shellQuote(object);
-    }
-    command += " /Fe:" + shellQuote(output) +
-               " /link /SUBSYSTEM:CONSOLE"
-               " libcmt.lib libucrt.lib libvcruntime.lib kernel32.lib";
-    for (const std::string &dir : libraryPaths) {
-      command += " /LIBPATH:" + shellQuote(dir);
-    }
-    for (const std::string &lib : linkLibs) {
-      const std::string name =
-          isPath(lib) || (lib.size() > 4 && lib.substr(lib.size() - 4) == ".lib")
-              ? lib
-              : lib + ".lib";
-      command += " " + shellQuote(name);
-    }
-  } else {
-    command = shellQuote(compiler) + " " + shellQuote(objectPath);
-    for (const std::string &object : linkObjects) {
-      command += " " + shellQuote(object);
-    }
-    command += " -o " + shellQuote(output);
-    if (target.os == Os::Linux) command += " -no-pie";
-    if (target.os == Os::MacOs) command += " -arch x86_64";
-    // `std.thread` (PHASE 15.2a) reaches pthread_create/join through the hosted
-    // prelude. glibc before 2.34 keeps them in libpthread, so name the flag on
-    // every POSIX hosted link; macOS accepts it through libSystem.
-    command += " -pthread -lm";
-    for (const std::string &dir : libraryPaths) command += " -L" + shellQuote(dir);
-    for (const std::string &dir : runPaths) {
-      command += " -Wl,-rpath," + shellQuote(dir);
-    }
-    for (const std::string &lib : linkLibs) {
-      command += " " + (isPath(lib) ? shellQuote(lib) : "-l" + lib);
-    }
-  }
-  const int status = runHostedLinkCommand(command);
-  if (status != 0) {
-    std::string message = tool + ": linking the hosted binary failed (command: " +
-                          command + ")\n";
-    platformPosix().writeErr(message.data(), message.size());
-    return 65;
-  }
-  return 0;
-}
 
-// Compiles `source` (resolving imports) and writes a native binary to `output`.
-// The whole pipeline is the compiler's: lex, parse, compile to bytecode, then
-// lower the bytecode to machine code and wrap it in a static executable. The
-// emitted binary embeds only the AOT runtime, never the compiler, so it cannot
-// `eval` (DEVELOPMENT.md §3, the GraalVM pitfall).
-//
-// `target` selects the executable format: Linux gets a static ELF, Windows a
-// static PE32+ (PHASE 7e). Both share the lowering and the runtime; only the
-// entry prelude and the container differ.
-//
-// `mode` selects how the image is closed (PHASE 7f.3). `Freestanding` (the
-// default) is the self-contained image described above. `Hosted` links against
-// the host C library so an `extern "C"` symbol resolves to the real C function;
-// it needs a C toolchain at build time and is the mode that makes FFI work.
-//
-// `tool` names the binary in diagnostics (`oskel build` or `oskelc`).
-//
-// `linkLibs` names the libraries the hosted link resolves `extern "C"` symbols
-// from (`SDL3` becomes `-lSDL3`); it is empty in freestanding mode.
-//
-// Emits the native image for an already compiled chunk.
-//
-// This is the shared half of `buildBinary` and of `buildBinaryFromBytecode`:
-// once a `Bytecode` exists, lowering it does not care whether it came from the
-// parser or from a `.oskc` file. Keeping it in one place is what makes
-// "compile once, use anywhere" true: the AOT output of a `.oskc` is produced by
-// the same code that produced it from source, so the two cannot drift.
-//
-// `target` selects the executable format: Linux gets a static ELF, Windows a
-// static PE32+ (PHASE 7e). Both share the lowering and the runtime; only the
-// entry prelude and the container differ.
-//
-// `mode` selects how the image is closed (PHASE 7f.3). `Freestanding` (the
-// default) is the self-contained image. `Hosted` links against the host C
-// library so an `extern "C"` symbol resolves to the real C function; it needs a
-// C toolchain at build time and is the mode that makes FFI work.
-//
-// `autoHostedForUi` lets a program that needs the UI backend build with no
-// flags: that backend needs a host, so an unspecified mode becomes `hosted` and
-// the bundled libraries are added to the link. An explicit `--mode freestanding`
-// still wins, with a diagnostic that names the requirement.
-//
-// `ui` is what the chunk needs from the UI backend. It is a parameter rather
-// than something derived here because the two callers learn it differently: the
-// source path reads the modules the compiler loaded, and the `.oskc` path reads
-// the requirement bits the writer recorded. Both then run the same code, so a
-// program that imports `std.ui` links the same way whichever path built it.
-//
-// `tool` names the binary in diagnostics (`oskel build` or `oskelc`).
-//
-// Returns 0 on success, 65 for a lowering error and 74 for a write failure.
-int emitNativeImage(const Bytecode& bytecode, const std::string& output, const Target& target,
-                    LinkMode mode, Linker linker, bool emitObject, bool autoHostedForUi,
-                    bool sourcePositions, const HostRequirements& host,
-                    const std::vector<std::string>& linkLibs,
-                    const std::vector<std::string>& libraryPaths,
-                    const std::vector<std::string>& linkObjects, const std::string& tool,
-                    const std::string& sourceName) {
-  std::vector<std::uint8_t> image;
-  const bool usesUi = host.anyUi() && !isWasmTarget(target);
-  std::vector<std::string> effectiveLinkLibs = linkLibs;
-  std::vector<std::string> effectiveLibraryPaths = libraryPaths;
-  std::vector<std::string> runPaths;
-  try {
-    // `std.internal.net` is `extern "C"` over the host C library, so a
-    // destination that cannot host it says so once, by name, instead of
-    // failing on whichever libc symbol the lowerer reaches first ("symbol
-    // 'close' cannot be resolved"), which reads like a typo. The mode is not
-    // switched automatically: a socket program is a host program, and the
-    // caller says so with `--mode hosted`.
-    if (host.sockets) {
-      const std::string reason = socketSupportError(target, mode);
-      if (!reason.empty()) throw LoweringError(reason);
-    }
-    if (host.clib) {
-      const std::string reason = clibSupportError(target, mode);
-      if (!reason.empty()) throw LoweringError(reason);
-    }
-    if (usesUi) {
-      if (autoHostedForUi && mode == LinkMode::Freestanding) mode = LinkMode::Hosted;
-      if (mode != LinkMode::Hosted) {
-        throw LoweringError(
-            "std.ui requires a hosted binary; remove '--mode freestanding' "
-            "(the default is chosen automatically)");
-      }
-      if (linker == Linker::Own) {
-        throw LoweringError("std.ui requires the host C linker; remove '--linker own'");
-      }
-      const std::string sdl = host.sdl ? oskel::ui::linkLibraryPath("SDL3") : std::string();
-      const std::string shim = host.skia ? oskel::ui::linkLibraryPath("skia_shim") : std::string();
-      if ((host.sdl && sdl.empty()) || (host.skia && shim.empty())) {
-        const std::string required =
-            host.sdl && host.skia ? "SDL3 and skia_shim" : (host.sdl ? "SDL3" : "skia_shim");
-        throw LoweringError(
-            "std.ui is installed without its native runtime; reinstall Oskel "
-            "with UI support or set OSKEL_UI_LIBDIR to the directory that "
-            "contains " +
-            required);
-      }
-      if (!sdl.empty()) appendUnique(effectiveLinkLibs, sdl);
-      if (!shim.empty()) appendUnique(effectiveLinkLibs, shim);
-      const std::string directory = oskel::ui::libraryDirectory();
-      if (!directory.empty()) {
-        appendUnique(effectiveLibraryPaths, directory);
-        appendUnique(runPaths, directory);
-      }
-    }
-    requireSupportedLinkMode(target, mode);
-    if (isWasmTarget(target)) {
-      image = lowerToWasm(target, bytecode);
-      if (!writeBinaryFile(output, image)) {
-        std::string message = tool + ": cannot write '" + output + "'\n";
-        platformPosix().writeErr(message.data(), message.size());
-        return 74;
-      }
-      return 0;
-    }
-    // A runtime error names the source the program was compiled from
-    // (PHASE 7g.3). The chunk's own `sourcePath` wins: when the input is an
-    // `.oskc` image, `sourceName` is the image's path, but the program's
-    // position belongs to the `.oskl` the image was compiled from. Building
-    // from the image and from the source therefore emit the same binary.
-    const std::string& origin = bytecode.sourcePath.empty() ? sourceName : bytecode.sourcePath;
-    LoweredChunk chunk = lowerToX64(target, bytecode, CodeGen{}, mode,
-                                    DebugSource{sourcePositions ? origin : std::string()});
-    if (mode == LinkMode::Hosted) {
-      // The hosted image is an object a linker closes against libc (PHASE 7f.4).
-      // The object emitter turns the code buffer's external references into
-      // relocations; from here either the host C compiler or the project's own
-      // linker resolves them and writes the executable.
-      std::vector<std::uint8_t> object = buildRelocatableObject(
-          target, chunk.code, {}, chunk.externals, chunk.exports, chunk.functions);
-      if (emitObject) {
-        // `--emit-object` stops before the link. The object is the input of
-        // `oskelld`, and in PHASE 10.2 it becomes the unit of a relocatable
-        // link, so it is written under the requested name and nothing else.
-        if (!writeBinaryFile(output, object)) {
-          std::string message = tool + ": cannot write '" + output + "'\n";
-          platformPosix().writeErr(message.data(), message.size());
-          return 74;
-        }
-        return 0;
-      }
-      if (linker == Linker::Own) {
-        // The project's own linker closes the object itself (PHASE 10.1). It
-        // produces the image in memory, so the common write below still runs.
-        // Extra `--link-object` files may be objects or `ar` archives.
-        std::vector<LinkInput> inputs;
-        inputs.push_back({"<main>", object});
-        for (const std::string &path : linkObjects) {
-          std::string bytes;
-          if (!readSourceFile(path, bytes)) {
-            std::string message =
-                tool + ": cannot read link object '" + path + "'\n";
-            platformPosix().writeErr(message.data(), message.size());
-            return 65;
-          }
-          inputs.push_back(
-              {path, std::vector<std::uint8_t>(bytes.begin(), bytes.end())});
-        }
-        LinkOptions options;
-        options.target = target;
-        options.libraries = effectiveLinkLibs;
-        options.libraryPaths = effectiveLibraryPaths;
-        image = linkHostedExecutable(inputs, options);
-      } else {
-        // The historical path: the host C compiler resolves libc and writes the
-        // executable. The object is a temporary beside the output and is
-        // removed whether the link succeeds or fails.
-        const std::string objectPath =
-            output + (target.os == Os::Windows ? ".oskel.tmp.obj" : ".oskel.tmp.o");
-        if (!writeBinaryFile(objectPath, object)) {
-          std::string message =
-              tool + ": cannot write temporary object '" + objectPath + "'\n";
-          platformPosix().writeErr(message.data(), message.size());
-          return 74;
-        }
-        const int linkStatus = linkHostedObject(
-            objectPath, output, target, tool, effectiveLinkLibs,
-            effectiveLibraryPaths, linkObjects, runPaths);
-        std::remove(objectPath.c_str());
-        if (linkStatus == 0 && usesUi && target.os == Os::Windows) {
-          copyUiRuntimeBeside(output);
-        }
-        return linkStatus;
-      }
-    } else if (target.os == Os::Windows) {
-      image = buildStaticPe(target, chunk.code, {}, chunk.processEntry, chunk.functions);
-    } else if (target.os == Os::Freestanding) {
-      image = buildBareMetalElf(target, chunk.code, chunk.processEntry);
-    } else {
-      image = buildStaticElf(target, chunk.code, {}, chunk.processEntry);
-    }
-  } catch (const LoweringError &error) {
-    std::string message = error.what();
-    message += '\n';
-    platformPosix().writeErr(message.data(), message.size());
-    return 65;
-  } catch (const std::exception &error) {
-    std::string message = tool + ": " + error.what() + "\n";
-    platformPosix().writeErr(message.data(), message.size());
-    return 65;
-  }
 
-  if (!writeBinaryFile(output, image)) {
-    std::string message = tool + ": cannot write '" + output + "'\n";
-    platformPosix().writeErr(message.data(), message.size());
-    return 74;
-  }
-#ifndef _WIN32
-  ::chmod(output.c_str(), 0755);
-#endif
-  return 0;
-}
+
+
+
+
+
+
+
+
 
 bool strictForSource(const std::string& source, TypeRule rule) {
   switch (rule) {
@@ -1099,257 +760,280 @@ bool strictForSource(const std::string& source, TypeRule rule) {
   return !Compiler::sourceRequestsLooseTypes(source);
 }
 
-// Compiles `source` (resolving imports) and writes a native binary to `output`.
-// The whole pipeline is the compiler's: lex, parse, compile to bytecode, then
-// lower the bytecode to machine code and wrap it in a static executable. The
-// emitted binary embeds only the AOT runtime, never the compiler, so it cannot
-// `eval` (DEVELOPMENT.md §3, the GraalVM pitfall).
-//
-// The lowering half is `emitNativeImage`, shared with the `.oskc` path, so a
-// binary built from a chunk is the same binary the source would have produced.
-//
-// Returns 0 on success, 65 for compile errors and 74 for a write failure.
-int buildBinary(const std::string& source, const std::string& name, const std::string& output,
-                const std::string& argv0, const Target& target, LinkMode mode, Linker linker,
-                bool emitObject, bool autoHostedForUi, bool sourcePositions,
-                const std::vector<std::string>& linkLibs,
-                const std::vector<std::string>& libraryPaths,
-                const std::vector<std::string>& linkObjects, const std::string& tool,
-                TypeRule typeRule) {
-  std::vector<Token> tokens;
-  try {
-    tokens = lex(source);
-  } catch (const CompileError &error) {
-    printCompileError(name, source, error, platformPosix());
-    return 65;
-  }
+namespace {
 
-  StmtPtr program;
-  std::vector<Warning> warnings;
-  ModuleResolver resolver = resolverFor(name, argv0);
-  auto scanners = makeModuleScanners(resolver);
-  try {
-    Parser parser(std::move(tokens), name);
-    installModuleProbes(parser, scanners);
-    program = parser.parseProgram();
-    warnings = parser.warnings();
-  } catch (const CompileError &error) {
-    printCompileError(name, source, error, platformPosix());
-    return 65;
+// The compiler `oskel build` hands its work to: `$OSKELC` first (the override
+// `oskelp` also honours), then the `oskelc` installed beside this executable,
+// then a `PATH` lookup. Empty when none of them exists.
+std::string findCompiler(const std::string& argv0) {
+  if (const char* override = std::getenv("OSKELC")) {
+    if (*override != '\0') return override;
   }
-  for (const Warning &warning : warnings) {
-    printCompileWarning(name, source, warning, platformPosix());
-  }
-
-  Bytecode bytecode;
-  Compiler compiler;
-  // The backend emits its own `extern "C"` thunks, so the shapes it can honour
-  // do not depend on how this engine was built. Validating against the build's
-  // capabilities would reject a class-MEMORY struct that the backend marshals
-  // correctly, on any engine without a host FFI library.
-  compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
-  compiler.setStrictTypes(strictForSource(source, typeRule));
-  compiler.setEnumScanner(scanners.enums);
-  compiler.setInterfaceScanner(scanners.interfaces);
-  try {
-    compiler.setImportLoader(makeImportLoader(resolver));
-    bytecode = compiler.compile(program);
-    // The chunk remembers where it came from: a runtime error in a generated
-    // binary names this path, and the `.oskc` image carries it so building from
-    // the image reproduces the same binary (PHASE 7g.3).
-    bytecode.sourcePath = name;
-  } catch (const CompileError &error) {
-    printCompileError(name, source, error, platformPosix());
-    return 65;
-  }
-  for (const Warning &warning : compiler.warnings()) {
-    printCompileWarning(name, source, warning, platformPosix());
-  }
-
-  return emitNativeImage(bytecode, output, target, mode, linker, emitObject, autoHostedForUi,
-                         sourcePositions, hostRequirements(compiler.loadedModulePaths(), bytecode),
-                         linkLibs, libraryPaths, linkObjects, tool, name);
+#ifdef _WIN32
+  const char* suffix = ".exe";
+#else
+  const char* suffix = "";
+#endif
+  const std::string beside =
+      joinPath(directoryOf(executablePath(argv0)), std::string("oskelc") + suffix);
+  if (isExecutableFile(beside)) return beside;
+  return findExecutableInPath("oskelc");
 }
 
-// Reads a `.oskc` image and prepares it for a destination.
-//
-// The file records the FFI capabilities it was validated against. Checking them
-// against the destination *here*, before any lowering, is what keeps the format
-// portable without lying: a chunk that marshals a struct by value travels in
-// one file to every platform, and a target whose ABI cannot carry it says so
-// once, with a message, instead of failing halfway through codegen or -- worse
-// -- emitting a binary that mis-marshals. `destination` is `kAotAbiCapabilities`
-// for the AOT backend and the full set for the VM, which has the host to fall
-// back on.
-//
-// Returns true and fills `chunk` on success; prints a diagnostic and returns
-// false otherwise.
-bool loadBytecodeImage(const std::string &path, const ffi::AbiCapabilities &destination,
-                       Bytecode &chunk, std::uint32_t &needs,
-                       const std::string &tool) {
-  std::string bytes;
-  if (!readSourceFile(path, bytes)) {
-    std::cerr << tool << ": cannot read file '" << path << "'\n";
-    return false;
-  }
-  const std::vector<std::uint8_t> image(bytes.begin(), bytes.end());
+#ifdef _WIN32
 
-  std::uint32_t recordedAbi = 0;
-  try {
-    recordedAbi = readBytecodeImageAbi(image);
-  } catch (const BytecodeIoError &error) {
-    std::cerr << tool << ": " << path << ": " << error.what() << '\n';
-    return false;
+// Quotes one argument the way the Microsoft C runtime splits a command line:
+// backslashes that precede a quote are doubled, the quote is escaped, and the
+// whole argument is wrapped. `oskelc` parses its own `argv`, so the rule that
+// matters is the runtime's, not a shell's.
+std::string quoteArgument(const std::string& value) {
+  std::string quoted = "\"";
+  size_t backslashes = 0;
+  for (const char c : value) {
+    if (c == '\\') {
+      ++backslashes;
+      quoted += c;
+      continue;
+    }
+    if (c == '"') {
+      quoted.append(backslashes + 1, '\\');
+      quoted += '"';
+      backslashes = 0;
+      continue;
+    }
+    backslashes = 0;
+    quoted += c;
   }
-
-  const ffi::AbiCapabilities required = decodeAbiCapabilities(recordedAbi);
-  if (!abiSatisfies(destination, required)) {
-    std::string missing;
-    const auto add = [&missing](const char *name) {
-      if (!missing.empty()) missing += ", ";
-      missing += name;
-    };
-    if (required.structByValue && !destination.structByValue) add("structs by value");
-    if (required.memoryStructs && !destination.memoryStructs) add("class-MEMORY structs");
-    if (required.variadic && !destination.variadic) add("C variadics");
-    if (required.callbacks && !destination.callbacks) add("callbacks");
-    std::cerr << tool << ": " << path
-              << ": the bytecode needs FFI support this target lacks: " << missing
-              << '\n';
-    return false;
-  }
-
-  try {
-    chunk = readBytecodeImage(image);
-    needs = readBytecodeImageNeeds(image);
-  } catch (const BytecodeIoError &error) {
-    std::cerr << tool << ": " << path << ": " << error.what() << '\n';
-    return false;
-  }
-  return true;
+  quoted.append(backslashes, '\\');
+  quoted += '"';
+  return quoted;
 }
 
-// Compiles an already loaded chunk to a native image.
-//
-// The chunk comes from a `.oskc` file, so the front end (lex, parse, compile)
-// already ran -- possibly on another machine, in another OS. Everything from
-// here on is `emitNativeImage`, the same code the source path uses, which is
-// what makes the two outputs identical.
-//
-// Returns 0 on success, 65 for a lowering error, 66 for an unreadable or
-// malformed file and 74 for a write failure.
-int buildBinaryFromBytecode(const std::string& path, const std::string& output,
-                            const Target& target, LinkMode mode, Linker linker, bool emitObject,
-                            bool sourcePositions, const std::vector<std::string>& linkLibs,
-                            const std::vector<std::string>& libraryPaths,
-                            const std::vector<std::string>& linkObjects, const std::string& tool) {
-  Bytecode chunk;
-  std::uint32_t needs = 0;
-  if (!loadBytecodeImage(path, targetAbiCapabilities(target), chunk, needs, tool))
-    return 66;
-  return emitNativeImage(chunk, output, target, mode, linker, emitObject,
-                         /*autoHostedForUi=*/true, sourcePositions,
-                         HostRequirements::fromBits(needs), linkLibs, libraryPaths, linkObjects,
-                         tool, path);
+int spawnCompiler(const std::string& compiler, const std::vector<std::string>& arguments) {
+  std::string line = quoteArgument(compiler);
+  for (const std::string& argument : arguments) {
+    line += ' ';
+    line += quoteArgument(argument);
+  }
+  STARTUPINFOA startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process{};
+  std::vector<char> mutableLine(line.begin(), line.end());
+  mutableLine.push_back('\0');
+  if (!CreateProcessA(nullptr, mutableLine.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr,
+                      &startup, &process)) {
+    return -1;
+  }
+  WaitForSingleObject(process.hProcess, INFINITE);
+  DWORD status = 1;
+  GetExitCodeProcess(process.hProcess, &status);
+  CloseHandle(process.hProcess);
+  CloseHandle(process.hThread);
+  return static_cast<int>(status);
 }
 
-// Compiles `source` to a `.oskc` image and writes it to `output`.
-//
-// The FFI surface is validated against `kAotAbiCapabilities`, not against the
-// host's macros. That is the whole point of the format: a `.oskc` must be the
-// same file whichever machine wrote it, so the validation cannot consult
-// `kStructByValueSupported` (a compile-time property of the *writing* host).
-// Pinning the superset means a chunk that mentions a struct by value is written
-// everywhere, and a destination whose ABI cannot carry it refuses it at load
-// time with a message (`buildBinaryFromBytecode`), which is where the decision
-// belongs.
-//
-// Returns 0 on success, 65 for a compile error and 74 for a write failure.
-int emitBytecodeFile(const std::string& source, const std::string& name, const std::string& output,
-                     const std::string& argv0, const std::string& tool, TypeRule typeRule) {
-  std::vector<Token> tokens;
-  try {
-    tokens = lex(source);
-  } catch (const CompileError &error) {
-    printCompileError(name, source, error, platformPosix());
-    return 65;
-  }
+#else
 
-  StmtPtr program;
-  std::vector<Warning> warnings;
-  ModuleResolver resolver = resolverFor(name, argv0);
-  auto scanners = makeModuleScanners(resolver);
-  try {
-    Parser parser(std::move(tokens), name);
-    installModuleProbes(parser, scanners);
-    program = parser.parseProgram();
-    warnings = parser.warnings();
-  } catch (const CompileError &error) {
-    printCompileError(name, source, error, platformPosix());
-    return 65;
-  }
-  for (const Warning &warning : warnings) {
-    printCompileWarning(name, source, warning, platformPosix());
-  }
-
-  Bytecode bytecode;
-  Compiler compiler;
-  compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
-  compiler.setStrictTypes(strictForSource(source, typeRule));
-  compiler.setEnumScanner(scanners.enums);
-  compiler.setInterfaceScanner(scanners.interfaces);
-  try {
-    compiler.setImportLoader(makeImportLoader(resolver));
-    bytecode = compiler.compile(program);
-    // The chunk remembers where it came from: a runtime error in a generated
-    // binary names this path, and the `.oskc` image carries it so building from
-    // the image reproduces the same binary (PHASE 7g.3).
-    bytecode.sourcePath = name;
-  } catch (const CompileError& error) {
-    printCompileError(name, source, error, platformPosix());
-    return 65;
-  }
-  for (const Warning& warning : compiler.warnings()) {
-    printCompileWarning(name, source, warning, platformPosix());
-  }
-
-  std::vector<std::uint8_t> image;
-  try {
-    image = writeBytecodeImage(bytecode,
-                               hostRequirements(compiler.loadedModulePaths(), bytecode).bits());
-  } catch (const BytecodeIoError& error) {
-    std::string message = tool + ": " + error.what() + "\n";
-    platformPosix().writeErr(message.data(), message.size());
-    return 65;
-  }
-
-  if (!writeBinaryFile(output, image)) {
-    std::string message = tool + ": cannot write '" + output + "'\n";
-    platformPosix().writeErr(message.data(), message.size());
-    return 74;
-  }
-  return 0;
+// `posix_spawn` takes the child's environment explicitly. macOS does not
+// declare `environ` in `<unistd.h>`, so the documented accessor is the portable
+// way to reach the inherited one.
+char** inheritedEnvironment() {
+#if defined(__APPLE__)
+  return *_NSGetEnviron();
+#else
+  return environ;
+#endif
 }
 
-// Parses `<file.oskl> [-o <out>]` and writes a `.oskc` image. The default output
-// replaces the source extension with `.oskc`, so `oskelc -c app.oskl` writes
-// `app.oskc` beside it.
-int runBytecodeCommand(const std::vector<std::string> &arguments,
-                       const std::string &argv0, const std::string &tool,
-                       const std::string &usage) {
+int spawnCompiler(const std::string& compiler, const std::vector<std::string>& arguments) {
+  std::vector<char*> argv;
+  argv.push_back(const_cast<char*>(compiler.c_str()));
+  for (const std::string& argument : arguments) {
+    argv.push_back(const_cast<char*>(argument.c_str()));
+  }
+  argv.push_back(nullptr);
+  pid_t pid = 0;
+  if (posix_spawn(&pid, compiler.c_str(), nullptr, nullptr, argv.data(), inheritedEnvironment()) !=
+      0) {
+    return -1;
+  }
+  int status = 0;
+  if (waitpid(pid, &status, 0) < 0) return -1;
+  if (WIFEXITED(status)) return WEXITSTATUS(status);
+  // A child killed by a signal reports what a shell reports, so `oskel build`
+  // interrupted with Ctrl-C exits 130 instead of a made-up failure code.
+  return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 70;
+}
+
+#endif
+
+}  // namespace
+
+// Runs `oskelc` with `arguments` and returns its exit status.
+//
+// The engine owns the VM and the compiler owns the artifact: `oskel build`
+// starts `oskelc` instead of linking the AOT backend, which is what keeps
+// `lower.cpp`, the code generator and the linkers out of this binary. The
+// child's status is passed through unchanged, so `oskel build` fails with
+// exactly the code `oskelc` chose (65 for a lowering error, 64 for a usage
+// error, 74 for a write failure).
+int runCompiler(const std::vector<std::string>& arguments, const std::string& argv0) {
+  const std::string compiler = findCompiler(argv0);
+  if (compiler.empty()) {
+    std::cerr << "oskel: cannot find 'oskelc' beside '" << argv0
+              << "' or on PATH; set OSKELC to the compiler's path\n";
+    return 69;
+  }
+  const int status = spawnCompiler(compiler, arguments);
+  if (status < 0) {
+    std::cerr << "oskel: cannot run '" << compiler << "'\n";
+    return 69;
+  }
+  return status;
+}
+
+// Parses `<file.oskl> [-o <out>]` and writes the names of the top-level
+// `@Test` functions, one per line. The parser is the same one the compiler
+// uses, so a test function is exactly a declaration the compiler accepted with
+// `@Test`; no second grammar exists. A file without `@Test` functions writes
+// nothing and succeeds, which keeps `oskelp test` backwards compatible with
+// whole-program test files.
+namespace {
+
+const char* opcodeName(OpCode op) {
+  switch (op) {
+    case OpCode::LOADK:
+      return "LOADK";
+    case OpCode::MOVE:
+      return "MOVE";
+    case OpCode::ADD:
+      return "ADD";
+    case OpCode::SUB:
+      return "SUB";
+    case OpCode::MUL:
+      return "MUL";
+    case OpCode::DIV:
+      return "DIV";
+    case OpCode::MOD:
+      return "MOD";
+    case OpCode::POW:
+      return "POW";
+    case OpCode::UNOP:
+      return "UNOP";
+    case OpCode::BAND:
+      return "BAND";
+    case OpCode::BOR:
+      return "BOR";
+    case OpCode::BXOR:
+      return "BXOR";
+    case OpCode::SHL:
+      return "SHL";
+    case OpCode::SHR:
+      return "SHR";
+    case OpCode::EQ:
+      return "EQ";
+    case OpCode::NEQ:
+      return "NEQ";
+    case OpCode::LT:
+      return "LT";
+    case OpCode::LTE:
+      return "LTE";
+    case OpCode::GT:
+      return "GT";
+    case OpCode::GTE:
+      return "GTE";
+    case OpCode::JMP:
+      return "JMP";
+    case OpCode::JMP_IF_FALSE:
+      return "JMP_IF_FALSE";
+    case OpCode::JMP_IF_TRUE:
+      return "JMP_IF_TRUE";
+    case OpCode::SETGLOBAL:
+      return "SETGLOBAL";
+    case OpCode::GETGLOBAL:
+      return "GETGLOBAL";
+    case OpCode::DECLLOCAL:
+      return "DECLLOCAL";
+    case OpCode::SETLOCAL:
+      return "SETLOCAL";
+    case OpCode::GETLOCAL:
+      return "GETLOCAL";
+    case OpCode::CALL:
+      return "CALL";
+    case OpCode::RETURN:
+      return "RETURN";
+    case OpCode::CLOSURE:
+      return "CLOSURE";
+    case OpCode::GETUPVAL:
+      return "GETUPVAL";
+    case OpCode::SETUPVAL:
+      return "SETUPVAL";
+    case OpCode::NEWTABLE:
+      return "NEWTABLE";
+    case OpCode::GETTABLE:
+      return "GETTABLE";
+    case OpCode::SETTABLE:
+      return "SETTABLE";
+    case OpCode::ITER:
+      return "ITER";
+    case OpCode::IN:
+      return "IN";
+    case OpCode::ARENA_MARK:
+      return "ARENA_MARK";
+    case OpCode::ARENA_RELEASE:
+      return "ARENA_RELEASE";
+    case OpCode::HALT:
+      return "HALT";
+  }
+  return "?";
+}
+
+std::string registerList(const oskel::native::RegSet& set) {
+  std::string out;
+  for (int reg : set.values()) {
+    if (!out.empty()) out += ",";
+    out += std::to_string(reg);
+  }
+  return out.empty() ? "-" : out;
+}
+
+void dumpProto(const Bytecode& proto, std::string& out, bool withPlan) {
+  const oskel::native::Liveness live = oskel::native::computeLiveness(proto);
+  out += "proto " + proto.name + " registers=" + std::to_string(live.registers) + "\n";
+  for (std::size_t k = 0; k < proto.code.size(); ++k) {
+    const Instruction& in = proto.code[k];
+    out += "  " + std::to_string(k) + " " + opcodeName(in.op) + " " + std::to_string(in.a) + " " +
+           std::to_string(in.b) + " " + std::to_string(in.c) +
+           "  in=" + registerList(live.liveIn[k]) + " out=" + registerList(live.liveOut[k]) + "\n";
+  }
+  if (withPlan) {
+    // The values of this proto and their live ranges: the unit the allocation
+    // works on (`rbx`/`r12` are the only registers that survive a call).
+    const oskel::native::RegisterPlan plan = oskel::native::computeRegisterPlan(proto, live);
+    out += "plan calls=" + std::to_string(plan.calls) +
+           " values=" + std::to_string(plan.values.size()) +
+           " crossing=" + std::to_string(plan.crossing) +
+           " allocated=" + std::to_string(plan.allocated) + "\n";
+    for (const oskel::native::ValueInterval& value : plan.values) {
+      out += "  v" + std::to_string(value.reg) + "@" + std::to_string(value.def) + ".." +
+             std::to_string(value.last) + " cross=" + (value.crossesCall ? "yes" : "no") +
+             " straight=" + (value.straightLine ? "yes" : "no") + " -> " +
+             (value.calleeSaved == 0 ? "rbx" : (value.calleeSaved == 1 ? "r12" : "slot")) + "\n";
+    }
+  }
+  for (const std::shared_ptr<Bytecode>& child : proto.children) {
+    if (child) dumpProto(*child, out, withPlan);
+  }
+}
+
+}  // namespace
+
+int runDumpLivenessCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                           const std::string& tool, const std::string& usage, bool withPlan) {
   std::string file;
   std::string output;
-  TypeRule typeRule = TypeRule::Auto;
   for (size_t i = 0; i < arguments.size(); ++i) {
-    const std::string &arg = arguments[i];
-    if (arg == "--strict-types") {
-      typeRule = TypeRule::Strict;
-      continue;
-    }
-    if (arg == "--loose-types") {
-      typeRule = TypeRule::Loose;
-      continue;
-    }
+    const std::string& arg = arguments[i];
     if (arg == "-o" || arg == "--output") {
       if (i + 1 >= arguments.size()) {
         std::cerr << tool << ": option '" << arg << "' needs an argument\n";
@@ -1358,7 +1042,6 @@ int runBytecodeCommand(const std::vector<std::string> &arguments,
       output = arguments[++i];
       continue;
     }
-    if (arg == "-c" || arg == "--check" || arg == "--bytecode") continue;
     if (!arg.empty() && arg[0] == '-') {
       std::cerr << tool << ": unknown option '" << arg << "'\n" << usage;
       return 64;
@@ -1373,23 +1056,194 @@ int runBytecodeCommand(const std::vector<std::string> &arguments,
     std::cerr << tool << ": no input file\n" << usage;
     return 64;
   }
-  if (output.empty()) {
-    output = stripExtension(file) + ".oskc";
-  }
+
   std::string source;
   if (!readSourceFile(file, source)) {
     std::cerr << tool << ": cannot read file '" << file << "'\n";
     return 66;
   }
-  return emitBytecodeFile(source, file, output, argv0, tool, typeRule);
+  std::vector<Token> tokens;
+  try {
+    tokens = lex(source);
+  } catch (const CompileError& error) {
+    printCompileError(file, source, error, platformPosix());
+    return 65;
+  }
+  StmtPtr program;
+  ModuleResolver resolver = resolverFor(file, argv0);
+  auto scanners = makeModuleScanners(resolver);
+  try {
+    Parser parser(std::move(tokens), file);
+    installModuleProbes(parser, scanners);
+    program = parser.parseProgram();
+  } catch (const CompileError& error) {
+    printCompileError(file, source, error, platformPosix());
+    return 65;
+  }
+
+  Bytecode bytecode;
+  Compiler compiler;
+  compiler.setStrictTypes(strictForSource(source, TypeRule::Auto));
+  compiler.setEnumScanner(scanners.enums);
+  compiler.setStructScanner(scanners.structs);
+  compiler.setInterfaceScanner(scanners.interfaces);
+  compiler.setAnnotationScanner(scanners.annotations);
+  try {
+    compiler.setImportLoader(makeImportLoader(resolver));
+    bytecode = compiler.compile(program);
+  } catch (const CompileError& error) {
+    printCompileError(file, source, error, platformPosix());
+    return 65;
+  }
+
+  std::string listing;
+  dumpProto(bytecode, listing, withPlan);
+  if (output.empty()) {
+    std::cout << listing;
+    return 0;
+  }
+  const std::vector<std::uint8_t> bytes(listing.begin(), listing.end());
+  if (!writeBinaryFile(output, bytes)) {
+    std::cerr << tool << ": cannot write '" << output << "'\n";
+    return 74;
+  }
+  return 0;
 }
 
-// Parses `<file.oskl> [-o <out>]` and writes the names of the top-level
-// `@Test` functions, one per line. The parser is the same one the compiler
-// uses, so a test function is exactly a declaration the compiler accepted with
-// `@Test`; no second grammar exists. A file without `@Test` functions writes
-// nothing and succeeds, which keeps `oskelp test` backwards compatible with
-// whole-program test files.
+namespace {
+
+// The shared half of `--docs-json` and `--annotations-json`: the same options,
+// the same input read and the same parse, so the two queries cannot drift.
+int parseJsonQueryArguments(const std::vector<std::string>& arguments, const std::string& tool,
+                            const std::string& usage, std::string& file, std::string& output) {
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    const std::string& arg = arguments[i];
+    if (arg == "-o" || arg == "--output") {
+      if (i + 1 >= arguments.size()) {
+        std::cerr << tool << ": option '" << arg << "' needs an argument\n";
+        return 64;
+      }
+      output = arguments[++i];
+      continue;
+    }
+    if (!arg.empty() && arg[0] == '-') {
+      std::cerr << tool << ": unknown option '" << arg << "'\n" << usage;
+      return 64;
+    }
+    if (!file.empty()) {
+      std::cerr << tool << ": more than one input file\n" << usage;
+      return 64;
+    }
+    file = arg;
+  }
+  if (file.empty()) {
+    std::cerr << tool << ": no input file\n" << usage;
+    return 64;
+  }
+  return 0;
+}
+
+int parseJsonQueryProgram(const std::string& file, const std::string& argv0,
+                          const std::string& tool, std::unique_ptr<Parser>& parser,
+                          StmtPtr& program) {
+  std::string source;
+  if (!readSourceFile(file, source)) {
+    std::cerr << tool << ": cannot read file '" << file << "'\n";
+    return 66;
+  }
+
+  std::vector<Token> tokens;
+  try {
+    tokens = lex(source);
+  } catch (const CompileError& error) {
+    printCompileError(file, source, error, platformPosix());
+    return 65;
+  }
+
+  ModuleResolver resolver = resolverFor(file, argv0);
+  auto scanners = makeModuleScanners(resolver);
+  parser = std::make_unique<Parser>(std::move(tokens), file);
+  try {
+    installModuleProbes(*parser, scanners);
+    program = parser->parseProgram();
+  } catch (const CompileError& error) {
+    printCompileError(file, source, error, platformPosix());
+    return 65;
+  }
+  if (!program) {
+    std::cerr << tool << ": cannot parse '" << file << "'\n";
+    return 65;
+  }
+  return 0;
+}
+
+int writeJsonQueryResult(const std::string& json, const std::string& output,
+                         const std::string& tool) {
+  if (output.empty()) {
+    std::cout << json;
+    return 0;
+  }
+  const std::vector<std::uint8_t> bytes(json.begin(), json.end());
+  if (!writeBinaryFile(output, bytes)) {
+    std::cerr << tool << ": cannot write '" << output << "'\n";
+    return 74;
+  }
+  return 0;
+}
+
+}  // namespace
+
+int runDocsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                   const std::string& tool, const std::string& usage) {
+  std::string file;
+  std::string output;
+  int code = parseJsonQueryArguments(arguments, tool, usage, file, output);
+  if (code != 0) return code;
+  // An image is a self-documenting input when it was compiled with
+  // `--emit-docs`: the model travels in the file, so an installed `.oskc` whose
+  // source is gone still renders. A plain image carries no doc text by
+  // contract, so the refusal names the flag instead of printing `{}`.
+  if (isBytecodeImagePath(file)) {
+    std::string bytes;
+    if (!readSourceFile(file, bytes)) {
+      std::cerr << tool << ": cannot read file '" << file << "'\n";
+      return 66;
+    }
+    Bytecode chunk;
+    try {
+      chunk = readBytecodeImage(std::vector<std::uint8_t>(bytes.begin(), bytes.end()));
+    } catch (const BytecodeIoError& error) {
+      std::cerr << tool << ": " << file << ": " << error.what() << '\n';
+      return 65;
+    }
+    if (chunk.docs.empty()) {
+      std::cerr << tool << ": " << file
+                << ": the image carries no documentation model; compile it with --emit-docs\n";
+      return 65;
+    }
+    return writeJsonQueryResult(chunk.docs, output, tool);
+  }
+  std::unique_ptr<Parser> parser;
+  StmtPtr program;
+  code = parseJsonQueryProgram(file, argv0, tool, parser, program);
+  if (code != 0) return code;
+  return writeJsonQueryResult(
+      docsJson(file, *program, parser->declaredInterfaces(), parser->moduleDoc()), output, tool);
+}
+
+int runAnnotationsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                          const std::string& tool, const std::string& usage) {
+  std::string file;
+  std::string output;
+  int code = parseJsonQueryArguments(arguments, tool, usage, file, output);
+  if (code != 0) return code;
+  std::unique_ptr<Parser> parser;
+  StmtPtr program;
+  code = parseJsonQueryProgram(file, argv0, tool, parser, program);
+  if (code != 0) return code;
+  return writeJsonQueryResult(annotationsJson(file, *program, *parser), output, tool);
+}
+
 int runListTestsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
                         const std::string& tool, const std::string& usage) {
   std::string file;
@@ -1470,230 +1324,4 @@ int runListTestsCommand(const std::vector<std::string>& arguments, const std::st
   return 0;
 }
 
-// Parses `<file.oskl> [-o <out>] [--target T] [--mode M] [--link-lib L]` and
-// writes the binary. Both entry points call this, so `oskel build` and
-// `oskelc` cannot drift apart in their flags, their defaults or their exit
-// codes.
-int runBuildCommand(const std::vector<std::string> &arguments,
-                    const std::string &argv0, const std::string &tool,
-                    const std::string &usage) {
-  std::string buildFile;
-  std::string buildOutput;
-  Target buildTarget = hostTarget();
-  LinkMode buildMode = LinkMode::Freestanding;
-  bool buildModeExplicit = false;
-  bool buildSourcePositions = true;
-  TypeRule buildTypeRule = TypeRule::Auto;
-  Linker buildLinker = Linker::Host;
-  bool buildEmitObject = false;
-  std::vector<std::string> buildLinkLibs;
-  std::vector<std::string> buildLibraryPaths;
-  std::vector<std::string> buildLinkObjects;
-  for (size_t i = 0; i < arguments.size(); ++i) {
-    const std::string &arg = arguments[i];
-    if (arg == "-o" || arg == "--output") {
-      if (i + 1 >= arguments.size()) {
-        std::cerr << tool << ": option '" << arg << "' needs an argument\n";
-        return 64;
-      }
-      buildOutput = arguments[++i];
-      continue;
-    }
-    if (arg == "--target") {
-      if (i + 1 >= arguments.size()) {
-        std::cerr << tool << ": option '" << arg << "' needs an argument\n";
-        return 64;
-      }
-      const std::string name = arguments[++i];
-      if (!parseTargetName(name, buildTarget)) {
-        std::cerr << tool << ": unknown target '" << name << "' (supported: "
-                  << targetName(Target::linuxX64()) << ", "
-                  << targetName(Target::winX64()) << ", "
-                  << targetName(Target::macX64()) << ", "
-                  << targetName(Target::bareMetalX64()) << ", "
-                  << targetName(Target::wasm32()) << ")\n";
-        return 64;
-      }
-      continue;
-    }
-    if (arg == "--no-source-positions") {
-      buildSourcePositions = false;
-      continue;
-    }
-    if (arg == "--strict-types") {
-      buildTypeRule = TypeRule::Strict;
-      continue;
-    }
-    if (arg == "--loose-types") {
-      buildTypeRule = TypeRule::Loose;
-      continue;
-    }
-    if (arg == "--mode") {
-      if (i + 1 >= arguments.size()) {
-        std::cerr << tool << ": option '" << arg << "' needs an argument\n";
-        return 64;
-      }
-      const std::string name = arguments[++i];
-      if (!parseLinkModeName(name, buildMode)) {
-        std::cerr << tool << ": unknown mode '" << name << "' (supported: "
-                  << linkModeName(LinkMode::Freestanding) << ", "
-                  << linkModeName(LinkMode::Hosted) << ")\n";
-        return 64;
-      }
-      buildModeExplicit = true;
-      continue;
-    }
-    if (arg == "--link-lib") {
-      if (i + 1 >= arguments.size()) {
-        std::cerr << tool << ": option '" << arg << "' needs an argument\n";
-        return 64;
-      }
-      const std::string name = arguments[++i];
-      if (!isSafeLinkLibName(name)) {
-        std::cerr << tool << ": invalid library name '" << name
-                  << "' (letters, digits, '_', '+', '-', '.' only)\n";
-        return 64;
-      }
-      buildLinkLibs.push_back(name);
-      continue;
-    }
-    if (arg == "-L" || arg == "--library-path") {
-      if (i + 1 >= arguments.size()) {
-        std::cerr << tool << ": option '" << arg << "' needs an argument\n";
-        return 64;
-      }
-      buildLibraryPaths.push_back(arguments[++i]);
-      continue;
-    }
-    if (arg == "--link-object") {
-      if (i + 1 >= arguments.size()) {
-        std::cerr << tool << ": option '" << arg << "' needs an argument\n";
-        return 64;
-      }
-      buildLinkObjects.push_back(arguments[++i]);
-      continue;
-    }
-    if (arg == "--linker") {
-      if (i + 1 >= arguments.size()) {
-        std::cerr << tool << ": option '" << arg << "' needs an argument\n";
-        return 64;
-      }
-      const std::string name = arguments[++i];
-      if (!parseLinkerName(name, buildLinker)) {
-        std::cerr << tool << ": unknown linker '" << name << "' (supported: "
-                  << linkerName(Linker::Host) << ", " << linkerName(Linker::Own)
-                  << ")\n";
-        return 64;
-      }
-      continue;
-    }
-    if (arg == "--emit-object") {
-      buildEmitObject = true;
-      continue;
-    }
-    if (arg == "-h" || arg == "--help") {
-      std::cout << "Oskel " << kVersion << "\n\n" << usage;
-      return 0;
-    }
-    if (!arg.empty() && arg[0] == '-') {
-      std::cerr << tool << ": unknown option '" << arg << "'\n";
-      return 64;
-    }
-    if (!buildFile.empty()) {
-      std::cerr << tool << ": a single source file is expected\n";
-      return 64;
-    }
-    buildFile = arg;
-  }
-  if (buildFile.empty()) {
-    std::cerr << tool << ": a source file is required\n";
-    return 64;
-  }
-  // macOS has no freestanding image, so its default is the mode it can close.
-  // An explicit `--mode freestanding` still reaches the support check and is
-  // reported there instead of being silently replaced.
-  if (!buildModeExplicit && buildTarget.os == Os::MacOs &&
-      !isWasmTarget(buildTarget)) {
-    buildMode = LinkMode::Hosted;
-  }
-  // `--link-lib` is a hosted-mode concept: the freestanding image has no host
-  // linker, so accepting it there would silently ignore a flag the user needs.
-  if (!buildLinkLibs.empty() && buildMode != LinkMode::Hosted) {
-    std::cerr << tool << ": '--link-lib' requires '--mode "
-              << linkModeName(LinkMode::Hosted) << "'\n";
-    return 64;
-  }
-  if (!buildLibraryPaths.empty() && buildMode != LinkMode::Hosted) {
-    std::cerr << tool << ": '-L' requires '--mode "
-              << linkModeName(LinkMode::Hosted) << "'\n";
-    return 64;
-  }
-  if (!buildLinkObjects.empty() && buildMode != LinkMode::Hosted) {
-    std::cerr << tool << ": '--link-object' requires '--mode "
-              << linkModeName(LinkMode::Hosted) << "'\n";
-    return 64;
-  }
-  if (!buildLinkObjects.empty() && buildEmitObject) {
-    std::cerr << tool << ": '--link-object' and '--emit-object' are mutually "
-                 "exclusive (use 'oskelld -r' to combine objects)\n";
-    return 64;
-  }
-  // `--emit-object` writes the relocatable object a linker consumes, so it
-  // needs a mode that produces one. The freestanding image is closed by the
-  // emitter and WebAssembly has no object format here.
-  if (buildEmitObject && isWasmTarget(buildTarget)) {
-    std::cerr << tool << ": '--emit-object' is not available for the WebAssembly target\n";
-    return 64;
-  }
-  if (buildEmitObject && buildMode != LinkMode::Hosted) {
-    std::cerr << tool << ": '--emit-object' requires '--mode "
-              << linkModeName(LinkMode::Hosted) << "'\n";
-    return 64;
-  }
-  if (buildLinker == Linker::Own) {
-    if (buildEmitObject) {
-      std::cerr << tool << ": '--linker own' and '--emit-object' are mutually exclusive\n";
-      return 64;
-    }
-    if (buildMode != LinkMode::Hosted) {
-      std::cerr << tool << ": '--linker own' requires '--mode "
-                << linkModeName(LinkMode::Hosted) << "'\n";
-      return 64;
-    }
-    if (!isOwnLinkerTarget(buildTarget)) {
-      std::cerr << tool << ": '--linker own' supports "
-                << targetName(Target::linuxX64()) << ", "
-                << targetName(Target::winX64()) << " and "
-                << targetName(Target::macX64()) << " (PHASE 10.1/10.3)\n";
-      return 64;
-    }
-  }
-  if (isWasmTarget(buildTarget) && buildMode != LinkMode::Freestanding) {
-    std::cerr << tool << ": the WebAssembly target supports only '--mode "
-              << linkModeName(LinkMode::Freestanding) << "'\n";
-    return 64;
-  }
-  if (buildOutput.empty()) {
-    buildOutput = stripExtension(buildFile);
-    // The output name follows the target: a Windows image is an `.exe`.
-    if (buildTarget.os == Os::Windows) buildOutput += ".exe";
-    if (isWasmTarget(buildTarget)) buildOutput += ".wasm";
-  }
-  // A `.oskc` argument skips the front end entirely: the file is the compiled
-  // form of a program, so `oskel build app.oskc` and `oskelc app.oskc` lower it
-  // exactly as the source would have been lowered. This is the "compile once,
-  // use anywhere" path -- the file written on one machine builds on another.
-  if (isBytecodeImagePath(buildFile)) {
-    return buildBinaryFromBytecode(buildFile, buildOutput, buildTarget, buildMode, buildLinker,
-                                   buildEmitObject, buildSourcePositions, buildLinkLibs,
-                                   buildLibraryPaths, buildLinkObjects, tool);
-  }
-  std::string buildSource;
-  if (!readSourceFile(buildFile, buildSource)) {
-    std::cerr << tool << ": cannot read file '" << buildFile << "'\n";
-    return 66;
-  }
-  return buildBinary(buildSource, buildFile, buildOutput, argv0, buildTarget, buildMode,
-                     buildLinker, buildEmitObject, !buildModeExplicit, buildSourcePositions,
-                     buildLinkLibs, buildLibraryPaths, buildLinkObjects, tool, buildTypeRule);
-}
+

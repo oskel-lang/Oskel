@@ -1,6 +1,9 @@
+import std.fs;
 import std.internal.skia as skia;
 import std.internal.skia_ui as skia_ui;
+import std.os;
 import std.ui as ui;
+import std.ui.widgets.Component as Component;
 
 fn assertEq(actual: int, expected: int): void {
   if (actual != expected) {
@@ -21,7 +24,7 @@ let root = ui.Window("Demo", 120, 80,
   ]));
 ui.layout(root, 120, 80);
 
-let button: ui.Component = root.child.children[1];
+let button: Component = root.child.children[1];
 assertEqStr(type(root), "Window");
 assertEqStr(type(button), "Button");
 
@@ -74,7 +77,8 @@ pressedImage.close();
 assert(ui.pointerUp(control, 8, 8));
 skia_ui.render(ui.commands(control), controlCanvas);
 let checkedImage = controlSurface.makeImageSnapshot();
-assertEq(skia.imagePixel(checkedImage, 8, 8), 0xFF2563EB);
+// The check mark paints over the centre, so sample a corner of the fill.
+assertEq(skia.imagePixel(checkedImage, 3, 3), 0xFF2563EB);
 checkedImage.close();
 controlCanvas.close();
 controlSurface.close();
@@ -93,7 +97,7 @@ let dirtyFirst = ui.commands(dirtyRoot);
 skia_ui.renderDamage(dirtyFirst, dirtyCanvas,
                      ui.damage(nil, dirtyFirst, 120, 40));
 let dirtyImage = dirtySurface.makeImageSnapshot();
-assertEq(skia.imagePixel(dirtyImage, 8, 8), 0xFF2563EB);
+assertEq(skia.imagePixel(dirtyImage, 3, 3), 0xFF2563EB);
 assertEq(skia.imagePixel(dirtyImage, 8, 24), 0xFFE5E7EB);
 dirtyImage.close();
 
@@ -104,7 +108,7 @@ assertEq(len(dirtyRegion), 4);
 assert(dirtyRegion[1] >= 15);
 skia_ui.renderDamage(dirtyAfter, dirtyCanvas, dirtyRegion);
 let repaintedImage = dirtySurface.makeImageSnapshot();
-assertEq(skia.imagePixel(repaintedImage, 8, 8), 0xFF2563EB);
+assertEq(skia.imagePixel(repaintedImage, 3, 3), 0xFF2563EB);
 assertEq(skia.imagePixel(repaintedImage, 8, 24), 0xFFD1D5DB);
 repaintedImage.close();
 dirtyCanvas.close();
@@ -139,6 +143,36 @@ _ = ui.pointerUp(sliderRoot, 60, 12);
 sliderCanvas.close();
 sliderSurface.close();
 
+// A vertical slider fills from the bottom and places the thumb at the value.
+let vslider = ui.Slider(0, 100, 50, (value: any) => nil).withVertical(true);
+let vsliderRoot = ui.Window("Vertical slider", 24, 160, vslider);
+ui.layout(vsliderRoot, 24, 160);
+let vsliderSurface = skia.Surfaces.raster(24, 160);
+let vsliderCanvas = vsliderSurface.getCanvas();
+skia_ui.render(ui.commands(vsliderRoot), vsliderCanvas);
+let vsliderImage = vsliderSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(vsliderImage, 11, 20), 0xFFE5E7EB);
+assertEq(skia.imagePixel(vsliderImage, 11, 140), 0xFF2563EB);
+assertEq(skia.imagePixel(vsliderImage, 11, 80), 0xFFFFFFFF);
+vsliderImage.close();
+vsliderCanvas.close();
+vsliderSurface.close();
+
+// Tick marks paint on the track at each interval; the thumb covers the middle
+// tick, so the endpoints prove the marks are present.
+let ticked = ui.Slider(0, 100, 50, (value: any) => nil).withTicks(50);
+let tickedRoot = ui.Window("Ticks", 120, 24, ticked);
+ui.layout(tickedRoot, 120, 24);
+let tickedSurface = skia.Surfaces.raster(120, 24);
+let tickedCanvas = tickedSurface.getCanvas();
+skia_ui.render(ui.commands(tickedRoot), tickedCanvas);
+let tickedImage = tickedSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(tickedImage, 8, 8), 0xFF111827);
+assertEq(skia.imagePixel(tickedImage, 112, 8), 0xFF111827);
+tickedImage.close();
+tickedCanvas.close();
+tickedSurface.close();
+
 // A List paints each row and gives the selected row its own background; a
 // click moves the selection to the row under the pointer.
 let list = ui.List(["Alpha", "Beta", "Gamma"], 1, (index: any) => nil);
@@ -169,6 +203,47 @@ selectedListImage.close();
 _ = ui.pointerUp(listRoot, 100, 20);
 listCanvas.close();
 listSurface.close();
+
+// A Table paints its header and body; it is display-only, so a click falls
+// through instead of changing state.
+let table = ui.Table(["Name", "Age"], [["Ada", "36"], ["Linus", "54"]]);
+let tableRoot = ui.Window("Table", 160, 100, table);
+ui.layout(tableRoot, 160, 100);
+let tableSurface = skia.Surfaces.raster(160, 100);
+let tableCanvas = tableSurface.getCanvas();
+skia_ui.render(ui.commands(tableRoot), tableCanvas);
+let tableImage = tableSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(tableImage, 100, 20), 0xFFE5E7EB);
+assertEq(skia.imagePixel(tableImage, 100, 44), 0xFFFFFFFF);
+assertEq(skia.imagePixel(tableImage, 100, 68), 0xFFFFFFFF);
+tableImage.close();
+assert(!ui.pointerDown(tableRoot, 100, 44));
+assert(!ui.pointerMove(tableRoot, 100, 44));
+tableCanvas.close();
+tableSurface.close();
+
+// A selectable Table paints the row under the pointer as selected.
+let selectableTable = ui.Table(["Name", "Age"],
+  [["Ada", "36"], ["Linus", "54"]])
+  .withSelectable((index: any) => nil);
+let selectableRoot = ui.Window("Selectable table", 160, 100, selectableTable);
+ui.layout(selectableRoot, 160, 100);
+let selectableSurface = skia.Surfaces.raster(160, 100);
+let selectableCanvas = selectableSurface.getCanvas();
+skia_ui.render(ui.commands(selectableRoot), selectableCanvas);
+let idleTableImage = selectableSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(idleTableImage, 100, 44), 0xFFFFFFFF);
+assertEq(skia.imagePixel(idleTableImage, 100, 68), 0xFFFFFFFF);
+idleTableImage.close();
+assert(ui.pointerDown(selectableRoot, 100, 44));
+skia_ui.render(ui.commands(selectableRoot), selectableCanvas);
+let selectedTableImage = selectableSurface.makeImageSnapshot();
+assertEq(skia.imagePixel(selectedTableImage, 100, 44), 0xFFDBEAFE);
+assertEq(skia.imagePixel(selectedTableImage, 100, 68), 0xFFFFFFFF);
+selectedTableImage.close();
+_ = ui.pointerUp(selectableRoot, 100, 44);
+selectableCanvas.close();
+selectableSurface.close();
 
 // A Menu moves its single active-row background with the pointer; only the
 // click that activates a row runs the callback.
@@ -319,5 +394,76 @@ pressedBarImage.close();
 _ = ui.pointerUp(barRoot, 35, 30);
 barCanvas.close();
 barSurface.close();
+
+// A Window overlay paints above the content, and a popup submenu paints above
+// the overlay menu itself.
+let overlayChild = ui.Menu(["A", "B"], (index: any) => nil)
+  .withMenuStyle(0xFFF3F4F6, 0xFFDBEAFE, 0xFF111827, 0xFF111827);
+let overlayMenu = ui.Menu(["File", "Edit"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, overlayChild);
+let overlayRoot = ui.Window("Overlay", 240, 120,
+                             ui.Button("Behind", () => nil))
+  .withOverlay(overlayMenu, 10, 10);
+ui.layout(overlayRoot, 240, 120);
+let overlaySurface = skia.Surfaces.raster(240, 120);
+let overlayCanvas = overlaySurface.getCanvas();
+skia_ui.render(ui.commands(overlayRoot), overlayCanvas);
+let overlayImage = overlaySurface.makeImageSnapshot();
+assertEq(skia.imagePixel(overlayImage, 12, 12), 0xFFFFFFFF);
+assertEq(skia.imagePixel(overlayImage, 200, 100), 0xFF2563EB);
+overlayImage.close();
+
+overlayMenu.selected = 0;
+assert(overlayMenu.openSubmenu(0));
+ui.layout(overlayRoot, 240, 120);
+skia_ui.render(ui.commands(overlayRoot), overlayCanvas);
+let popupImage = overlaySurface.makeImageSnapshot();
+assertEq(skia.imagePixel(popupImage, 172, 50), 0xFFF3F4F6);
+assertEq(skia.imagePixel(popupImage, 12, 12), 0xFFFFFFFF);
+popupImage.close();
+overlayCanvas.close();
+overlaySurface.close();
+
+// A custom family measures through the same Skia font manager, and a missing
+// family or file falls back to the default face instead of failing a frame.
+// Name a face every runner installs so the success path is asserted too.
+var installedFamily = "DejaVu Sans";
+var fontFile = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+if (std.os.platform() == "windows") {
+  installedFamily = "Arial";
+  fontFile = "C:\\Windows\\Fonts\\arial.ttf";
+} else if (std.os.platform() == "macos") {
+  installedFamily = "Helvetica";
+  fontFile = "/System/Library/Fonts/Helvetica.ttc";
+}
+assert(skia.measureTextFamily("A", 24.0, installedFamily, "") > 0.0);
+let selectedFont = skia.Font();
+assert(selectedFont.setFamily(installedFamily));
+selectedFont.setSize(24.0);
+selectedFont.close();
+if (std.fs.exists(fontFile)) {
+  let fileFont = skia.Font();
+  assert(fileFont.setFile(fontFile));
+  fileFont.close();
+}
+assert(skia.measureTextFamily("A", 24.0, "NoSuchFamilyForOskel", "") > 0.0);
+let fallbackFont = skia.Font();
+assert(!fallbackFont.setFamily("NoSuchFamilyForOskel"));
+assert(!fallbackFont.setFile("/no/such/font.ttf"));
+fallbackFont.close();
+
+// The scaled damage path keeps logical commands and paints physical pixels.
+let scaledSurface = skia.Surfaces.raster(240, 160);
+let scaledCanvas = scaledSurface.getCanvas();
+skia_ui.renderDamageScaled(ui.commands(root), scaledCanvas, [0, 0, 120, 80],
+                           2.0);
+let scaledImage = scaledSurface.makeImageSnapshot();
+assertEq(scaledImage.width(), 240);
+assertEq(scaledImage.height(), 160);
+assertEq(skia.imagePixel(scaledImage, 200, 150), 0xFFFFFFFF);
+scaledImage.close();
+scaledCanvas.close();
+scaledSurface.close();
 
 print("skia ui ok");

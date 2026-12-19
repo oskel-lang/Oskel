@@ -1,0 +1,42 @@
+// The smallest complete Oskel window: `docs/tutorial-ui.md` builds it line by
+// line. Run it with `oskel examples/ui/hello.oskl` (the release SDK ships SDL3
+// and the Skia shim), or render its display list with `--dump`, which is what
+// `tools/capture_ui_screenshots.py` uses to make the screenshot.
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 420;
+const HEIGHT = 240;
+
+var clicks = 0;
+var root = nil;
+
+fn content(): any {
+  return ui.Column(12, [
+  ui.Text("Hello, Oskel!", 28),
+  ui.Text("This window is a tree of widgets.", 16).withColor(0xFF6B7280),
+  ui.Text(clicks == 0 ? "No clicks yet." : "Clicks: " + str(clicks), 16),
+  ui.Button("Say hello", () => {
+    clicks = clicks + 1;
+    root.child = content();
+  }),
+  ]);
+}
+
+root = ui.Window("Hello, Oskel", WIDTH, HEIGHT, ui.Padding(24, content()));
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  ui.layout(root, WIDTH, HEIGHT);
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+    "tree": ui.describe(root),
+  }));
+} else {
+  ui_window.run("Hello, Oskel", root, WIDTH, HEIGHT, 0);
+}

@@ -1,0 +1,92 @@
+// `std.ui` reactivity: signals, computed values, effects and widget bindings.
+// The same file runs on the VM, as a compiled binary and as a WebAssembly
+// module; the three outputs must agree byte for byte.
+
+import std.ui as ui;
+
+// A computed value is lazy and memoized: two reads after a change compute once.
+let count = ui.signal(0);
+var computes = 0;
+let doubled = ui.computed(() => {
+  computes = computes + 1;
+  return count.get() * 2;
+});
+print("initial " + str(doubled.get()));
+print("cached " + str(doubled.get()));
+print("computes " + str(computes));
+count.set(2);
+print("dirty " + str(doubled.get()));
+print("computes2 " + str(computes));
+
+// An effect re-runs once per flush after a dependency changed.
+var runs = 0;
+let watcher = ui.effect(() => {
+  runs = runs + 1;
+  _ = doubled.get();
+});
+print("runs " + str(runs));
+count.set(3);
+print("flush " + str(ui.flush()));
+print("runs2 " + str(runs));
+print("flush2 " + str(ui.flush()));
+print("runs3 " + str(runs));
+
+// `untrack` reads without subscribing.
+var untracked = 0;
+let quiet = ui.effect(() => {
+  untracked = untracked + 1;
+  _ = ui.untrack(() => count.get());
+});
+print("untracked " + str(untracked));
+count.set(4);
+_ = ui.flush();
+print("untracked2 " + str(untracked));
+
+// A disposed effect stops running.
+watcher.dispose();
+count.set(5);
+_ = ui.flush();
+print("runs4 " + str(runs));
+
+// A widget binding marks the tree dirty; `flush` reports it.
+let label = ui.Text("0", 16);
+let state = ui.signal(0);
+ui.bind(state, (value: any) => {
+  label.content = str(value);
+});
+let root = ui.Window("Reactive", 320, 200, ui.Column(8, [
+  label,
+  ui.Button("+", () => {
+    state.set(state.get() + 1);
+  }),
+]));
+print("ui flush " + str(ui.flush()));
+ui.layout(root, 320, 200);
+print("label " + label.content);
+
+// A click runs the callback, which sets the signal; the next flush rebuilds
+// the binding and the next layout sees the new text.
+let button = root.child.children[1];
+print("button " + str(button.x) + "," + str(button.y));
+_ = ui.click(root, button.x + 2, button.y + 2);
+print("clicked flush " + str(ui.flush()));
+ui.layout(root, 320, 200);
+print("label2 " + label.content);
+
+// A computed bound to a widget.
+let upper = ui.computed(() => "V=" + str(state.get()));
+let upperLabel = ui.Text("", 16);
+ui.bind(upper, (value: any) => {
+  upperLabel.content = str(value);
+});
+_ = ui.flush();
+print("upper " + upperLabel.content);
+state.set(7);
+print("upper flush " + str(ui.flush()));
+print("upper2 " + upperLabel.content);
+
+// `update` and `map` keep the same graph.
+let squared = count.map((value: any) => value * value);
+print("squared " + str(squared.get()));
+count.update((value: any) => value + 1);
+print("squared2 " + str(squared.get()));

@@ -1,0 +1,107 @@
+// `FormField` validation: the required marker, the help line, the error line
+// and the label styling must agree on the VM, under `oskel build` and on the
+// WebAssembly module.
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+let emailInput = ui.TextField("", "Email", (value: string) => nil);
+let field = ui.FormField("Email", emailInput);
+let root = ui.Window("form", 320, 260, ui.Column(0, [field]));
+ui.layout(root, 320, 260);
+
+assertEq(len(field.children), 2);
+assertEq(field.children[0].content, "Email");
+assertEq(field.children[0].size, 12);
+assertEq(field.children[0].color, 0xFF374151);
+assertEq(type(field.children[1]), "TextField");
+assertEq(emailInput.y, field.y + 16 + 6);
+assert(!field.hasError());
+assertEq(field.errorText, "");
+
+field.withRequired(true).withHelp("We never share it.");
+ui.layout(root, 320, 260);
+
+assertEq(field.children[0].content, "Email *");
+assertEq(len(field.children), 3);
+assertEq(field.children[2].content, "We never share it.");
+assertEq(field.children[2].size, 11);
+assertEq(field.children[2].color, 0xFF6B7280);
+assert(field.children[2].y > emailInput.y + emailInput.h);
+assert(!field.hasError());
+
+field.withError("Email is required.");
+ui.layout(root, 320, 260);
+
+assert(field.hasError());
+assertEq(field.children[2].content, "Email is required.");
+assertEq(field.children[2].color, 0xFFB91C1C);
+assertEq(field.children[2].size, 11);
+
+field.clearError();
+ui.layout(root, 320, 260);
+
+assert(!field.hasError());
+assertEq(field.children[2].content, "We never share it.");
+assertEq(field.children[2].color, 0xFF6B7280);
+
+field.withHelp("");
+ui.layout(root, 320, 260);
+assertEq(len(field.children), 2);
+
+field.withRequired(false).withLabelSize(16).withLabelColor(0xFF123456);
+ui.layout(root, 320, 260);
+assertEq(field.children[0].content, "Email");
+assertEq(field.children[0].size, 16);
+assertEq(field.children[0].color, 0xFF123456);
+assertEq(emailInput.y, field.y + 22 + 6);
+
+// Form-wide validation. Both fields fail, so `ui.validate` reports false and
+// focuses the first one; once both values pass it clears the two messages.
+let nameInput = ui.TextField("", "Name", (value: string) => nil);
+let nameField = ui.FormField("Name", nameInput)
+  .withValidator((child: any) => child.value == "" ? "Name is required." : "");
+let ageInput = ui.TextField("12", "Age", (value: string) => nil);
+let ageField = ui.FormField("Age", ageInput)
+  .withValidator((child: any) => int(child.value) < 18 ? "Must be 18 or older." : "");
+let formRoot = ui.Window("validation", 320, 260,
+  ui.Column(12, [nameField, ageField]));
+ui.layout(formRoot, 320, 260);
+
+assert(!ui.validate(formRoot));
+assert(nameField.hasError());
+assertEq(nameField.children[2].content, "Name is required.");
+assert(ageField.hasError());
+assertEq(ageField.children[2].content, "Must be 18 or older.");
+assert(nameInput.focus);
+assert(!ageInput.focus);
+
+nameInput.value = "Ada";
+ageInput.value = "42";
+ui.layout(formRoot, 320, 260);
+assert(ui.validate(formRoot));
+assert(!nameField.hasError());
+assert(!ageField.hasError());
+assertEq(len(nameField.children), 2);
+assertEq(len(ageField.children), 2);
+
+let noValidator = ui.FormField("Note", ui.TextField("", "Optional", (value: string) => nil));
+let manualRoot = ui.Window("manual", 320, 200, ui.Column(0, [noValidator]));
+ui.layout(manualRoot, 320, 200);
+noValidator.withError("Set by the program.");
+assert(!ui.validate(manualRoot));
+assert(noValidator.hasError());
+noValidator.clearError();
+assert(ui.validate(manualRoot));
+
+print("form-field ok");

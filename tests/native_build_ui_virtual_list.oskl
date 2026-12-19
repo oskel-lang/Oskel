@@ -1,0 +1,120 @@
+// `std.ui` virtualized List: a row builder supplies the rows and only the
+// rows inside the enclosing Scroll's viewport are built and painted. The same
+// file runs on the VM, as a compiled binary and as a WebAssembly module.
+import std.ui as ui;
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+var built = 0;
+fn row(index: int): string {
+  built = built + 1;
+  return "Row " + str(index);
+}
+
+var picked = -1;
+fn onPick(index: int): void {
+  picked = index;
+}
+
+// A 100 000-row list without a 100 000-element array: the builder is called
+// only for the rows the viewport can show.
+let list = ui.List([], 0, onPick).withRowBuilder(100000, row).withRowHeight(20);
+let scroll = ui.Scroll(100, list);
+let root = ui.Window("Virtual", 240, 100, scroll);
+ui.layout(root, 240, 100);
+
+let commands = ui.commands(root);
+var texts = 0;
+for command in commands {
+  if (command.kind == "text") {
+    texts = texts + 1;
+  }
+}
+// 100 px of viewport at 20 px per row, plus the padding slop at the edges.
+assert(texts >= 5);
+assert(texts <= 9);
+assert(built <= 9);
+assertEq(list.itemAt(0), "Row 0");
+assertEq(list.itemAt(99999), "Row 99999");
+
+// Scrolling to the end builds only the rows that become visible, including
+// the last one.
+assert(scroll.scrollTo(scroll.maxOffset()));
+ui.layout(root, 240, 100);
+let bottom = ui.commands(root);
+var foundLast = false;
+for command in bottom {
+  if (command.kind == "text" && command.text == "Row 99999") {
+    foundLast = true;
+  }
+}
+assert(foundLast);
+assert(built <= 18);
+
+// A click maps through the scrolled content coordinates to the row under the
+// pointer, not to a row index relative to the viewport.
+assert(ui.pointerDown(root, 20, 50));
+assert(picked >= 99990);
+assert(picked <= 99999);
+assertEq(ui.pointerUp(root, 20, 50), false);
+
+// The range travels through a plain container: a List inside a Column inside
+// a Scroll is still virtualized.
+var nestedBuilt = 0;
+fn nestedRow(index: int): string {
+  nestedBuilt = nestedBuilt + 1;
+  return "N" + str(index);
+}
+let nested = ui.List([], 0, nil).withRowBuilder(50000, nestedRow)
+  .withRowHeight(20);
+let nestedScroll = ui.Scroll(60, ui.Column(0, [nested]));
+let nestedRoot = ui.Window("Nested", 200, 60, nestedScroll);
+ui.layout(nestedRoot, 200, 60);
+_ = ui.commands(nestedRoot);
+assert(nestedBuilt <= 8);
+
+// A nested Scroll clips the inner viewport to the outer one. Until the outer
+// scroll reaches it the inner list builds nothing; once it does, only the
+// intersection is built.
+var deepBuilt = 0;
+fn deepRow(index: int): string {
+  deepBuilt = deepBuilt + 1;
+  return "D" + str(index);
+}
+let deepList = ui.List([], 0, nil).withRowBuilder(1000, deepRow)
+  .withRowHeight(20);
+let innerScroll = ui.Scroll(40, deepList);
+let outerScroll = ui.Scroll(60, ui.Column(0, [ui.Spacer(100), innerScroll]));
+let outerRoot = ui.Window("Deep", 200, 60, outerScroll);
+ui.layout(outerRoot, 200, 60);
+_ = ui.commands(outerRoot);
+assertEq(deepBuilt, 0);
+assert(outerScroll.scrollTo(100));
+ui.layout(outerRoot, 200, 60);
+_ = ui.commands(outerRoot);
+assert(deepBuilt > 0);
+assert(deepBuilt <= 8);
+
+// A standalone List has no viewport information and keeps painting every row.
+let standalone = ui.List(["A", "B", "C"], 0, nil);
+let standaloneRoot = ui.Window("Standalone", 100, 100, standalone);
+ui.layout(standaloneRoot, 100, 100);
+var standaloneTexts = 0;
+for command in ui.commands(standaloneRoot) {
+  if (command.kind == "text") {
+    standaloneTexts = standaloneTexts + 1;
+  }
+}
+assertEq(standaloneTexts, 3);
+
+print("virtual " + str(built) + " nested " + str(nestedBuilt) + " deep " + str(deepBuilt));

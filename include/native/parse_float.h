@@ -24,18 +24,24 @@
 // `bn_*` primitives `dtoa.cpp` already emits.
 namespace parse_float {
 
-// Bigger than dtoa's `kLimbs`: a mantissa of `kMaxDigits` decimal digits is
-// ~2.6k bits, and the negative-exponent path scales it by `2^K` before the
-// repeated division. 160 limbs (5120 bits) leaves comfortable headroom over
-// the ~3.9k bits the worst case reaches.
+/**
+ * Bigger than dtoa's `kLimbs`: a mantissa of `kMaxDigits` decimal digits is
+ * ~2.6k bits, and the negative-exponent path scales it by `2^K` before the
+ * repeated division. 160 limbs (5120 bits) leaves comfortable headroom over
+ * the ~3.9k bits the worst case reaches.
+ */
 constexpr int kParseLimbs = 160;
 
-// A binary64 needs at most 767 significant decimal digits to be pinned down
-// (the smallest subnormal), so keeping this many loses no information.
+/**
+ * A binary64 needs at most 767 significant decimal digits to be pinned down
+ * (the smallest subnormal), so keeping this many loses no information.
+ */
 constexpr int kMaxDigits = 768;
 
-// Hex floats keep 20 digits (80 bits): more than the 53 a binary64 holds, so
-// the rounding decision is exact once the rest becomes a sticky bit.
+/**
+ * Hex floats keep 20 digits (80 bits): more than the 53 a binary64 holds, so
+ * the rounding decision is exact once the rest becomes a sticky bit.
+ */
 constexpr int kMaxHexDigits = 20;
 
 struct ParseBignum {
@@ -43,9 +49,11 @@ struct ParseBignum {
   std::uint64_t w[kParseLimbs];
 };
 
-// Scratch block for one parse. Declared as a struct so the emitter uses
-// `offsetof` for every field instead of hand-counted byte offsets, which is
-// how a layout bug would otherwise slip in silently.
+/**
+ * Scratch block for one parse. Declared as a struct so the emitter uses
+ * `offsetof` for every field instead of hand-counted byte offsets, which is
+ * how a layout bug would otherwise slip in silently.
+ */
 struct ParseScratch {
   ParseBignum d;            // the working integer (decimal or hex mantissa)
   char digits[kMaxDigits];  // significant digits, as raw 0..15 values
@@ -80,13 +88,15 @@ struct ParseScratch {
 constexpr std::size_t kParseScratchBytes = sizeof(ParseScratch);
 
 struct ParseFloatHandles {
-  // long oskel_parse_double(const char* data, long length, long* outBits,
-  //                         ParseScratch* scratch)
-  // Returns 0 on success (the bit pattern is written to `*outBits`). On failure
-  // the code names the cause, because the hosted engine reports a different
-  // message for each: 1 is malformed text, 2 is a magnitude outside the
-  // binary64 range (the hosted `(use inf, -inf or nan)` case) and 3 is text
-  // that is empty after trimming.
+  /**
+   * long oskel_parse_double(const char* data, long length, long* outBits,
+   * ParseScratch* scratch)
+   * Returns 0 on success (the bit pattern is written to `*outBits`). On failure
+   * the code names the cause, because the hosted engine reports a different
+   * message for each: 1 is malformed text, 2 is a magnitude outside the
+   * binary64 range (the hosted `(use inf, -inf or nan)` case) and 3 is text
+   * that is empty after trimming.
+   */
   CodeGen::Label parseDouble;
 };
 
@@ -96,9 +106,11 @@ inline ParseFloatHandles newParseFloatHandles(CodeGen& code) {
   return handles;
 }
 
-// Emits the parser. It calls the `bn_*` helpers in `dtoa`, so `dtoa` must be
-// emitted into the same code buffer. It preserves rbx, rbp and r12-r15, like
-// every other runtime routine.
+/**
+ * Emits the parser. It calls the `bn_*` helpers in `dtoa`, so `dtoa` must be
+ * emitted into the same code buffer. It preserves rbx, rbp and r12-r15, like
+ * every other runtime routine.
+ */
 void emitParseFloat(CodeGen& code, const ParseFloatHandles& handles,
                     const dtoa::DtoaHandles& dtoa);
 

@@ -163,6 +163,10 @@ if(NOT skia_gen_exit EQUAL 0)
     "--- stderr ---\n${skia_gen_stderr}")
 endif()
 file(READ "${BUILD_DIR}/skia.oskl" skia_module_text)
+if(skia_module_text MATCHES "\n\n$")
+  message(FATAL_ERROR
+    "the generated Skia module ends with a blank line, which oskel-fmt rejects")
+endif()
 foreach(expected
     "fn oskel_Surface_unref(self: ptr): void;"
     "class Surface {"

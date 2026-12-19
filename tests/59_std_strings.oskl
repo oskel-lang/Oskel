@@ -17,8 +17,11 @@ assertEq(words("a\tb\nc\rd"), ["a", "b", "c", "d"]);
 assertEq(words(""), []);
 assertEq(words("   "), []);
 assertEq(words("one"), ["one"]);
-// A non-breaking space is not ASCII whitespace, matching `trim()`.
-assertEq(words("a\u00A0b"), ["a\u00A0b"]);
+// A non-breaking space is Unicode whitespace, matching `trim()`.
+assertEq(words("a\u00A0b"), ["a", "b"]);
+assertEq(words("a\u2003b\u3000c"), ["a", "b", "c"]);
+// A zero-width space is not White_Space: it does not separate words.
+assertEq(words("a\u200Bb"), ["a\u200Bb"]);
 
 // --- isBlank ----------------------------------------------------------------
 
@@ -26,7 +29,9 @@ assertEq(isBlank(""), true);
 assertEq(isBlank("   "), true);
 assertEq(isBlank(" \t\n\r\u000B\u000C"), true);
 assertEq(isBlank(" a "), false);
-assertEq(isBlank("\u00A0"), false);
+assertEq(isBlank("\u00A0"), true);
+assertEq(isBlank("\u2003\u3000"), true);
+assertEq(isBlank("\u200B"), false);
 
 // --- countOf / indexOfAll ---------------------------------------------------
 
@@ -75,6 +80,32 @@ assertEq(truncate("abcdef", 3, "..."), "...");
 assertEq(truncate("abcdef", 0, "..."), "");
 assertEq(truncate("abcdef", 4, ""), "abcd");
 assertEq(truncate("héllo", 4, "…"), "hél…");
+
+// --- prefix, suffix and case ------------------------------------------------
+
+assertEq(stripPrefix("abc", "ab"), "c");
+assertEq(stripPrefix("abc", "x"), "abc");
+assertEq(stripPrefix("abc", ""), "abc");
+assertEq(stripSuffix("abc", "bc"), "a");
+assertEq(stripSuffix("abc", "x"), "abc");
+assertEq(stripSuffix("abc", ""), "abc");
+assertEq(capitalize("hello"), "Hello");
+assertEq(capitalize(""), "");
+assertEq(capitalize("ábc"), "Ábc");
+assertEq(title("hello wORLD"), "Hello World");
+assertEq(title("  a\tb  "), "  A\tB  ");
+assertEq(commonPrefix("prefix", "prelude"), "pre");
+assertEq(commonPrefix("abc", "xyz"), "");
+assertEq(commonSuffix("running", "walking"), "ing");
+assertEq(commonSuffix("abc", "xyz"), "");
+
+// --- custom trimming --------------------------------------------------------
+
+assertEq(trimChars("xxhelloxx", "x"), "hello");
+assertEq(trimStartChars("xxhello", "x"), "hello");
+assertEq(trimEndChars("helloxx", "x"), "hello");
+assertEq(trimChars("a.b.", ".a"), "b");
+assertEq(trimChars("abc", ""), "abc");
 
 // --- import forms -----------------------------------------------------------
 

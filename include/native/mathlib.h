@@ -29,11 +29,13 @@
 // 7c.5b.4b.
 namespace mathlib {
 
-// One entry point per public builtin. Each follows the C convention: `exp` and
-// `log` take one `double` in xmm0 and return it in xmm0; `pow` takes its two
-// `double`s in xmm0/xmm1. They clobber only the volatile registers
-// (rax/rcx/rdx/rsi/rdi/r8-r11, xmm0-xmm15) and preserve the callee-saved ones
-// (rbx/rbp/r12-r15).
+/**
+ * One entry point per public builtin. Each follows the C convention: `exp` and
+ * `log` take one `double` in xmm0 and return it in xmm0; `pow` takes its two
+ * `double`s in xmm0/xmm1. They clobber only the volatile registers
+ * (rax/rcx/rdx/rsi/rdi/r8-r11, xmm0-xmm15) and preserve the callee-saved ones
+ * (rbx/rbp/r12-r15).
+ */
 struct MathHandles {
   CodeGen::Label exp;  // double oskel_math_exp(double)
   CodeGen::Label log;  // double oskel_math_log(double)
@@ -41,14 +43,20 @@ struct MathHandles {
   CodeGen::Label sin;  // double oskel_math_sin(double)
   CodeGen::Label cos;  // double oskel_math_cos(double)
   CodeGen::Label tan;  // double oskel_math_tan(double)
-  // Internal, exposed for the tests: int __rem_pio2(double x, double* y) with x
-  // in xmm0 and y in rdi. Not a builtin; nothing seeds it into a global.
+  /**
+   * Internal, exposed for the tests: int __rem_pio2(double x, double* y) with x
+   * in xmm0 and y in rdi. Not a builtin; nothing seeds it into a global.
+   */
   CodeGen::Label remPio2;
-  // Internal, exposed for the tests: int __rem_pio2_large(double* x, double* y,
-  // int e0, int nx, int prec) with the arguments in rdi/rsi/edx/ecx/r8d.
+  /**
+   * Internal, exposed for the tests: int __rem_pio2_large(double* x, double* y,
+   * int e0, int nx, int prec) with the arguments in rdi/rsi/edx/ecx/r8d.
+   */
   CodeGen::Label remPio2Large;
-  // Internal, exposed for the tests: double scalbn(double,int) (xmm0/edi) and
-  // double floor(double) (xmm0).
+  /**
+   * Internal, exposed for the tests: double scalbn(double,int) (xmm0/edi) and
+   * double floor(double) (xmm0).
+   */
   CodeGen::Label scalbn;
   CodeGen::Label floorFn;
 };
@@ -68,10 +76,12 @@ inline MathHandles newMathHandles(CodeGen& code) {
   return h;
 }
 
-// Emits the three routines and their constant tables, and binds `handles`. The
-// tables are emitted after the code (control never falls into them: every
-// routine ends in a `ret`), so the caller must emit `emitMathLib` before any
-// code that would otherwise be placed directly after the last routine.
+/**
+ * Emits the three routines and their constant tables, and binds `handles`. The
+ * tables are emitted after the code (control never falls into them: every
+ * routine ends in a `ret`), so the caller must emit `emitMathLib` before any
+ * code that would otherwise be placed directly after the last routine.
+ */
 void emitMathLib(CodeGen& code, const MathHandles& handles);
 
 }  // namespace mathlib

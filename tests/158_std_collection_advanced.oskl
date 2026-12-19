@@ -1,0 +1,86 @@
+// Advanced collection classes: AVL trees, graph algorithms and sorted bags.
+import std.collections.TreeSet;
+import std.collections.TreeMap;
+import std.collections.SortedBag;
+import std.collections.TreeBag;
+import std.collections.Graph;
+import std.collections.Digraph;
+
+fn main(): void {
+  // TreeSet: sequential insertion must stay balanced, not degenerate.
+  let ts = TreeSet((a: any, b: any) => a < b);
+  var i = 0;
+  while (i < 200) {
+    ts.add(i);
+    i = i + 1;
+  }
+  print(ts.size(), ts.height() < 20, ts.first(), ts.last());
+  print(ts.contains(37), ts.remove(37), ts.contains(37), ts.size());
+  let setArray = ts.toArray();
+  print(setArray[0], setArray[len(setArray) - 1]);
+  let other = TreeSet((a: any, b: any) => a < b);
+  other.add(1).add(2).add(500);
+  print(ts.union(other).size(), ts.intersection(other).toArray(), ts.difference(other).size());
+
+  // TreeMap: the same AVL engine, with values and ordered accessors.
+  let tm = TreeMap((a: any, b: any) => a < b);
+  i = 0;
+  while (i < 200) {
+    tm.put(i, i * 10);
+    i = i + 1;
+  }
+  print(tm.size(), tm.height() < 20, tm.firstKey(), tm.lastKey(), tm.get(50));
+  print(tm.getOr(999, -1), tm.has(50), tm.remove(50), tm.has(50));
+  print(tm.keys()[0], tm.values()[0], tm.entries()[len(tm.entries()) - 1]);
+  tm.put(50, 500);
+  print(tm.firstEntry(), tm.lastEntry(), tm.get(50));
+
+  // SortedBag / TreeBag: a multiset in comparator order.
+  let bag = SortedBag((a: any, b: any) => a < b);
+  bag.add(3).add(1).add(3).addN(2, 2);
+  print(bag.size(), bag.uniqueSize(), bag.toArray(), bag.count(3), bag.first(), bag.last());
+  print(bag.remove(3), bag.count(3), bag.removeAll(2), bag.toArray());
+  let treeBag: TreeBag = TreeBag((a: any, b: any) => a < b);
+  treeBag.add(2).add(1).addN(2, 2);
+  print(type(treeBag), treeBag.toArray(), treeBag.size());
+
+  // Graph: undirected adjacency, traversal, components and Dijkstra.
+  let g = Graph();
+  g.addEdge("a", "b").addEdge("b", "c").addWeightedEdge("a", "c", 5);
+  print(g.size(), g.edgeCount(), g.vertices(), g.neighbors("a"));
+  print(g.hasEdge("a", "b"), g.weight("a", "c"), g.degree("a"));
+  print(g.bfs("a"), g.dfs("a"), g.hasPath("a", "c"), g.hasPath("c", "a"));
+  print(g.components(), g.shortestDistance("a", "c"), g.shortestPath("a", "c"));
+  g.removeEdge("a", "b");
+  print(g.edgeCount(), g.neighbors("a"), g.components());
+  g.removeVertex("b");
+  print(g.size(), g.edgeCount(), g.vertices(), g.neighbors("a"));
+
+  // Digraph: directed edges, indegree, topological order and weak components.
+  let d = Digraph();
+  d.addEdge("a", "b").addEdge("a", "c").addEdge("b", "d").addEdge("c", "d");
+  print(d.neighbors("a"), d.inNeighbors("d"), d.degree("a"), d.inDegree("d"));
+  print(d.topologicalSort(), d.components(), d.shortestPath("a", "d"));
+  print(d.hasPath("a", "d"), d.hasPath("d", "a"));
+  let weighted = Digraph();
+  weighted.addWeightedEdge("a", "b", 4).addWeightedEdge("a", "c", 1).addWeightedEdge("c", "b", 1);
+  print(weighted.shortestDistance("a", "b"), weighted.shortestPath("a", "b"));
+
+  // Type-tagged vertices: int 1 and string "1" are different.
+  let typed = Graph();
+  typed.addEdge(1, "1");
+  print(typed.size(), typed.hasEdge(1, "1"), typed.hasEdge("1", 1));
+
+  // Error paths are values through pcall, so the fixture stays exit 0.
+  print(pcall(() => g.topologicalSort()).ok);
+  let cycle = Digraph();
+  cycle.addEdge("x", "y").addEdge("y", "x");
+  print(pcall(() => cycle.topologicalSort()).error.message);
+  print(pcall(() => Graph().addWeightedEdge("a", "b", -1)).error.message);
+  print(pcall(() => TreeSet((a: any, b: any) => a < b).first()).error.message);
+  print(pcall(() => SortedBag((a: any, b: any) => a < b).addN(1, -1)).error.message);
+
+  print("advanced collections ok");
+}
+
+main();

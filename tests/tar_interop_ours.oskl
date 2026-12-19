@@ -1,0 +1,27 @@
+// Archives produced by `std.tar.create`, printed as hex so Python's `tarfile`
+// can read them.
+import std.tar.*;
+import std.bytes.*;
+
+var text = "";
+var i = 0;
+while (i < 60) {
+  text = text + "The quick brown fox jumps over the lazy dog. ";
+  i = i + 1;
+}
+print("basic:" + hexEncode(create([
+  { name: "text.txt", data: fromString(text) },
+  { name: "raw.bin", data: [0, 1, 2, 250, 251, 252] },
+  { name: "empty.txt", data: [] },
+  { name: "dir", type: "dir" },
+  { name: "dir/nested.txt", data: fromString("nested") }
+])));
+print("utf8:" + hexEncode(create([
+  { name: "dir/ñandú.txt", data: fromString("acentos") }
+])));
+print("long:" + hexEncode(create([
+  { name: "dir/" + "x".repeat(120) + "/file.txt", data: fromString("long path") },
+  { name: "a/" + "y".repeat(140) + "/" + "z".repeat(140) + "/deep.txt",
+    data: fromString("very long") }
+])));
+print("empty:" + hexEncode(create([])));

@@ -6,8 +6,8 @@ import ledger.journal;
 
 let chart = account.chartByCode(account.defaultChart());
 let entry = journal.entry("2026-01-02", "Owner investment", [
-  journal.debitLine("1000", money.parse("25000.00")),
-  journal.creditLine("3000", money.parse("25000.00")),
+journal.debitLine("1000", money.parse("25000.00")),
+journal.creditLine("3000", money.parse("25000.00")),
 ]);
 assertEq(entry.date, "2026-01-02");
 assertEq(entry.memo, "Owner investment");
@@ -25,21 +25,21 @@ assertEq(back.memo, entry.memo);
 assertEq(journal.isBalanced(back), true);
 
 let bad = journal.entry("2026-01-03", "Bad", [
-  journal.debitLine("1000", money.parse("1.00")),
-  journal.creditLine("3000", money.parse("2.00")),
+journal.debitLine("1000", money.parse("1.00")),
+journal.creditLine("3000", money.parse("2.00")),
 ]);
 assertEq(journal.isBalanced(bad), false);
 assertEq(pcall(() => journal.validate(bad, chart)).ok, false);
 
 let unknown = journal.entry("2026-01-03", "Unknown", [
-  journal.debitLine("9999", money.parse("1.00")),
-  journal.creditLine("3000", money.parse("1.00")),
+journal.debitLine("9999", money.parse("1.00")),
+journal.creditLine("3000", money.parse("1.00")),
 ]);
 assertEq(pcall(() => journal.validate(unknown, chart)).ok, false);
 
 let both = journal.entry("2026-01-03", "Both", [
-  journal.line("1000", money.parse("1.00"), money.parse("1.00")),
-  journal.creditLine("3000", money.parse("1.00")),
+journal.line("1000", money.parse("1.00"), money.parse("1.00")),
+journal.creditLine("3000", money.parse("1.00")),
 ]);
 assertEq(pcall(() => journal.validate(both, chart)).ok, false);
 

@@ -1,0 +1,237 @@
+/**
+ * `std.http.CookieJar` is a class module: one file, one public class. The
+ * PascalCase file name is what makes `import std.http.CookieJar;` bind the
+ * class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A cookie jar for an HTTP client. It stores the cookies a response set and
+ * answers the `Cookie` header a later request needs:
+ *
+ *   let jar = CookieJar();
+ *   jar.store("sid=abc; Path=/app; Secure; HttpOnly", "https://example.com/app/login");
+ *   jar.headerFor("https://example.com/app/home")   // "sid=abc"
+ *
+ * `store` parses one `Set-Cookie` field, derives the host-only flag and the
+ * default path from the request URL, and replaces an existing cookie with the
+ * same name, domain and path. `storeHeaders` reads every `Set-Cookie` in a
+ * header list. `headerFor` filters by domain, path, `Secure` and expiry, and
+ * orders longer paths first, as RFC 6265 asks.
+ *
+ * There is no public-suffix list: a `Domain` that domain-matches the request
+ * host is accepted. A caller that accepts cookies from untrusted hosts should
+ * validate the domain before storing it. Expiry uses `time()` and the
+ * `Expires`/`Max-Age` attributes; a `Max-Age` of zero or less removes the
+ * matching cookie. The class is plain Oskel over arrays, maps and strings, so
+ * the VM, `oskel build` and WebAssembly agree.
+ */
+
+import std.http.cookie as _cookie;
+import std.url as _url;
+
+/** A cookie store for an HTTP client. */
+class CookieJar {
+  /** The stored cookies, in insertion order. */
+  _cookies: array = [];
+
+  /** Creates an empty jar. */
+  fn init(): void {
+    self._cookies = [];
+  }
+
+  // Parses `url` and rejects one without a host.
+  fn _request(url: string): map {
+    let parsed = _url.tryParse(url);
+    if (!parsed.ok) {
+      panic("std.http.CookieJar: " + parsed.error);
+    }
+    if (parsed.value.host == nil || str(parsed.value.host) == "") {
+      panic("std.http.CookieJar: expected an absolute URL with a host");
+    }
+    return parsed.value;
+  }
+
+  // The request path, or "/".
+  fn _path(url: map): string {
+    if (url.path == nil || str(url.path) == "") {
+      return "/";
+    }
+    return str(url.path);
+  }
+
+  // True when the URL scheme uses TLS.
+  fn _secure(url: map): bool {
+    if (url.scheme == nil) {
+      return false;
+    }
+    let scheme = str(url.scheme).lower();
+    return scheme == "https" || scheme == "wss";
+  }
+
+  // The position of a cookie with the same identity, or -1.
+  fn _find(name: string, domain: string, path: string): int {
+    var i = 0;
+    while (i < len(self._cookies)) {
+      let cookie = self._cookies[i];
+      if (str(cookie.name) == name && str(cookie.domain) == domain &&
+      str(cookie.path) == path) {
+        return i;
+      }
+      i = i + 1;
+    }
+    return -1;
+  }
+
+  // Removes the cookie with the given identity, if it is there.
+  fn _remove(name: string, domain: string, path: string): void {
+    let at = self._find(name, domain, path);
+    if (at >= 0) {
+      self._cookies.removeAt(at);
+    }
+  }
+
+  // Drops the cookies that are expired at `now`.
+  fn _purge(now: int): void {
+    let keep = [];
+    for cookie in self._cookies {
+      if (!_cookie.isExpired(cookie, now)) {
+        keep.push(cookie);
+      }
+    }
+    self._cookies = keep;
+  }
+
+  // Stores a parsed cookie for `url`.
+  fn _store(cookie: map, url: string): void {
+    let parsedUrl = self._request(url);
+    let host = str(parsedUrl.host).lower();
+    let requestPath = self._path(parsedUrl);
+    var domain = host;
+    var hostOnly = true;
+    if (cookie.domain != nil) {
+      domain = str(cookie.domain).lower();
+      if (!_cookie.domainMatches(host, domain, false)) {
+        panic("std.http.CookieJar: domain '" + domain + "' does not match host '" + host + "'");
+      }
+      hostOnly = false;
+    }
+    let path = cookie.path == nil
+    ? _cookie.defaultPath(requestPath)
+    : str(cookie.path);
+    let now = time();
+    var expiresAt = cookie.expiresAt;
+    if (cookie.maxAge != nil) {
+      if (cookie.maxAge <= 0) {
+        self._remove(str(cookie.name), domain, path);
+        return;
+      }
+      expiresAt = now + cookie.maxAge;
+    }
+    if (expiresAt != nil && expiresAt <= now) {
+      self._remove(str(cookie.name), domain, path);
+      return;
+    }
+    let stored = {
+      name: cookie.name,
+      value: cookie.value,
+      domain: domain,
+      hostOnly: hostOnly,
+      path: path,
+      expiresAt: expiresAt,
+      secure: cookie.secure,
+      httpOnly: cookie.httpOnly,
+      sameSite: cookie.sameSite
+    };
+    let at = self._find(str(cookie.name), domain, path);
+    if (at >= 0) {
+      self._cookies[at] = stored;
+    } else {
+      self._cookies.push(stored);
+    }
+  }
+
+  /** Stores one `Set-Cookie` field for the request URL and returns the jar. */
+  fn store(text: string, url: string): CookieJar {
+    let parsed = _cookie.tryParseSetCookie(text);
+    if (!parsed.ok) {
+      panic(parsed.error);
+    }
+    self._store(parsed.value, url);
+    return self;
+  }
+
+  /** Stores every `Set-Cookie` in a header list and returns the jar. */
+  fn storeHeaders(headers: array, url: string): CookieJar {
+    for header in headers {
+      if (str(header.name).lower() == "set-cookie") {
+        self.store(str(header.value), url);
+      }
+    }
+    return self;
+  }
+
+  /** Returns the `Cookie` header for `url`, or `""` when no cookie matches. */
+  fn headerFor(url: string): string {
+    let parsedUrl = self._request(url);
+    let host = str(parsedUrl.host).lower();
+    let requestPath = self._path(parsedUrl);
+    let secure = self._secure(parsedUrl);
+    self._purge(time());
+    let matching = [];
+    for cookie in self._cookies {
+      if (cookie.secure && !secure) {
+        continue;
+      }
+      if (!_cookie.domainMatches(host, str(cookie.domain), cookie.hostOnly)) {
+        continue;
+      }
+      if (!_cookie.pathMatches(requestPath, str(cookie.path))) {
+        continue;
+      }
+      matching.push(cookie);
+    }
+    // RFC 6265 asks for the longest path first; insertion order breaks ties.
+    var i = 1;
+    while (i < len(matching)) {
+      let item = matching[i];
+      var j = i - 1;
+      while (j >= 0 && len(matching[j].path) < len(item.path)) {
+        matching[j + 1] = matching[j];
+        j = j - 1;
+      }
+      matching[j + 1] = item;
+      i = i + 1;
+    }
+    var out = "";
+    for cookie in matching {
+      if (out != "") {
+        out = out + "; ";
+      }
+      out = out + str(cookie.name) + "=" + str(cookie.value);
+    }
+    return out;
+  }
+
+  /** Returns a shallow copy of the stored cookies. */
+  fn cookies(): array {
+    let out = [];
+    for cookie in self._cookies {
+      out.push(cookie);
+    }
+    return out;
+  }
+
+  /** Empties the jar and returns it. */
+  fn clear(): CookieJar {
+    self._cookies = [];
+    return self;
+  }
+
+  /** Returns how many cookies the jar holds. */
+  fn size(): int {
+    return len(self._cookies);
+  }
+
+  /** True when the jar holds no cookies. */
+  fn isEmpty(): bool {
+    return len(self._cookies) == 0;
+  }
+}

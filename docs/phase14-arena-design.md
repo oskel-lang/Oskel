@@ -1,0 +1,310 @@
+# PHASE 14 design — the AOT arena and its collector
+
+Status: **implemented on Linux, Windows and hosted macOS.** The frame rewind,
+the implicit loop mark, the explicit `arenaMark()`/`arenaRelease()` pair and the
+mark-and-sweep collector all ship and are pinned by fixtures; the collector is
+enabled on every target (`extras.gcStateSlot`). This page is the design record
+for that work: why the arena is what it is, the rules each slice had to obey,
+and the limits that are deliberate.
+
+The code comments call the frame rewind 14.1 and the collector 14.2.
+`DEVELOPMENT.md`'s PHASE 14 is the `std.mem` layer (`Buffer`/`Span`/`CString`,
+the bit-cast builtins, the borrowed pointer), so this page carries the numbers
+the emitted runtime uses and `DEVELOPMENT.md` remains the status of `std.mem`.
+
+## Atomic follow-ups
+
+Nothing in this slice is open. What a contributor may still want is a policy
+decision rather than a fix:
+
+- **Compaction.** The arena never compacts, so a program whose live set is
+  large *and* whose garbage is fragmented keeps the peak of the sum of its
+  chunks. Compacting would move values, and the generated code holds interior
+  pointers in registers across allocations; nothing today asks for it.
+- **A second root set.** The collector scans the saved registers, the stack
+  down to the frame recorded at init, and the global table. A value reachable
+  only from a host structure (a C callback that stored a pointer) is retained
+  by the callback's own context, not by the arena, so it is out of scope.
+
+Everything else below is the record of what landed and why.
+
+## 1. Why a bump arena
+
+A compiled Oskel image has no writable data segment and no allocator to call:
+`_start` maps one region and the allocator is a cursor. Two registers are the
+whole state (`include/native/entry.h`):
+
+- `kAotArenaCursor` (`r13`) — the next free address, growing upward;
+- `kAotArenaEnd` (`r14`) — one past the last usable byte of the *current
+  chunk*.
+
+They are callee-saved registers no helper touches, so a value survives from
+`_start` through the chunk to the allocator without a global word. `r15` is the
+global table base and is never written.
+
+A chunk is not a fixed region. When an allocation no longer fits, `oskel_alloc`
+calls `oskel_arena_grow`, which maps a fresh chunk (`mmap` freestanding Linux,
+`VirtualAlloc` freestanding Windows, `malloc` hosted), repoints the cursor/end
+pair at it and retries. A chunk is `max(request + reserve, 1 MiB, 2 * the chunk
+it follows)`, so a workload that keeps outgrowing one chunk converges on a
+chunk large enough for it instead of mapping the same size forever. The chunk
+it leaves is abandoned — a bump region has no free — so peak memory is the sum
+of the chunks, but no region size caps a program.
+
+Every chunk carries a footer at `[kAotArenaEnd]` (64 bytes the allocator never
+hands out): base, mapped length, previous chunk, block limit, free-list
+high-water, high-water cursor, page table and collector state. The base is what
+lets a rewinding frame tell whether its mark still lies in the current chunk.
+
+Bare metal has no page allocator and binds the grow handle to a thunk that
+returns 0, so its `.bss` region stays the hard ceiling and the allocator reports
+"out of memory" there, never a pointer past the segment.
+
+## 2. The frame rewind (14.1)
+
+A proto rewinds the cursor to its entry mark on return when nothing it
+allocates can outlive the frame: it has no `SETGLOBAL`/`SETUPVAL`/`CLOSURE`/
+`SETTABLE`, and every `CALL` targets a builtin that does not retain its
+arguments (`kPureBuiltins` in `protoReleasesArena`). The returned value is not
+part of the static decision — the epilogue compares its tag against
+`AotTag::Double` and skips the rewind for a string, array, map, closure, range,
+error or pointer, so a `return` of a frame-built value is never freed.
+
+A new pure builtin belongs in that list; a builtin that stores its argument must
+never be added to it, or the caller frees memory the callee still holds. A proto
+that does not qualify emits byte-for-byte the same code as before: no frame
+slot, no mark.
+
+A frame that outgrows its chunk must not rewind to a mark the end register no
+longer describes, or the cursor would be paired with a foreign chunk's end and
+the next allocation would hand out memory past that mapping. The epilogue
+therefore range-checks the mark against the **current** chunk's `[base, end)` —
+read from the footer — and, when the mark is outside, keeps the chunk the frame
+grew into and restarts it from its base. Never compare two chunks' bases to
+decide this: `mmap` hands addresses out *downward*, so a later chunk usually
+sits below the one it replaced, and a `mark >= base` test rewound into the old
+chunk and mapped a fresh one on every call (a 200-call `str(bigArray)` loop
+reached ~1 GB and then failed to map).
+
+## 3. The implicit loop mark
+
+`Compiler::arenaLoopIsEligible` wraps a `while`/`do`/`for`/`for-in` whose body
+provably keeps its allocations to itself in `ARENA_MARK`/`ARENA_RELEASE`, and
+emits the release at the back edge *and* once after the loop, so a `break`, the
+final condition's temporaries and the exit path are handed back too.
+
+Three rules, each a real mis-compile first:
+
+- **Only a plain variable may be assigned, and only a scalar.** A write into a
+  container can reallocate its storage above the mark while the container still
+  points at it (`out[len(out)] = 0` on an array declared outside the loop), and
+  an interpolated key is stored in the map (`m["k${i}"] = v`), so both escaped.
+- **A loop that provably allocates nothing gets no pair.** The interpreter would
+  pay two instructions per turn for garbage that does not exist, and `arith`'s
+  `(acc + i) % 1000` must stay untouched.
+- **The release goes after the `continue` target.** Skipping it keeps garbage
+  alive; releasing *at* the target frees a value the next turn reads.
+
+The pair is two opcodes, not calls to `arenaMark()`/`arenaRelease()`: the JIT
+refuses a proto that calls anything, so calls would cost every loop its
+compilation, and the interpreter would pay two global lookups per turn. The VM
+answers the mark with `0` and ignores the release (it reclaims through the cycle
+collector), which is why the value is never observable and the three engines
+stay comparable. The AOT's mark is the real cursor and its release is one call
+to `oskel_arena_rewind`, which shares the clamp with the builtin.
+
+The analysis reads the *type* of a local (`arenaShapeOf`), so a `var` whose
+initializer is a scalar is scalar; an unannotated parameter, a member read, a
+ternary of two unknowns and every string are not. An **assignment** answers the
+shape of the value it stores (`s = s + i * 2` is scalar), and that case is what
+keeps a loop like `arith`'s free of the pair: without it every loop that
+assigned anything looked like it allocated, and the `oskel_arena_rewind` call at
+the back edge cost 175 ms against 12 ms for the same 20 000 000-iteration loop.
+A compound operator combines both sides (`s += 1` on a string stays unknown) and
+`++`/`--` answer the target.
+
+`tests/native_build_arena_loop_scope.oskl` pairs an eligible streaming loop with
+the refused shapes (a string into an outer variable, a `for` step that keeps its
+value in the loop variable, an interpolated map key, a `defer`, a `push`) and
+asserts the VM/AOT/WASM output is identical;
+`compiler_test::testScalarAssignmentLoopHasNoArenaScope` pins the absence of the
+opcodes.
+
+## 4. The explicit scope
+
+`arenaMark()`/`arenaRelease(mark)` and `std.mem.scoped(body)` let a block hand
+its temporaries back in one store. `arenaMark` answers the cursor as an `int`,
+`arenaRelease` rewinds it, and a mark outside the current chunk restarts that
+chunk from its base — the epilogue's fallback, so any integer is safe to pass
+and a forged mark costs a wasted chunk, never a crash.
+
+The pair is seeded on every target and every engine: the AOT pair is two `mov`s
+on `r13` with the arity/type guards, the module's cursor is its one mutable
+global, and the VM has no arena at all, so its mark is `0` and its release is a
+no-op. A mark is therefore **not** comparable across engines: never print one.
+
+`std.mem.scoped` releases only when the body answered a scalar (`nil`, `bool`,
+`int`, `float`, `double`), because a string or a container built inside the
+block lives in the memory the release hands back; a body that raises leaves its
+block unreleased, and there is no `defer` in the wrapper because WebAssembly has
+no such statement.
+
+Fixtures: `tests/native_build_arena_release.oskl` (VM/AOT parity plus the 48 MiB
+ceiling, 258.8 MB → 5.2 MB on the same loop) and
+`tests/native_build_wasm_arena_release.oskl` (the module, same shapes and sizes).
+
+## 5. The collector (14.2)
+
+The rewind is static: it frees what a frame or a loop provably drops. A value
+that reaches a global, a caller's array or a later frame is beyond it, and a
+streaming program that keeps one value per line grew without bound — 1M JSON
+lines peaked at ~1.08 GB under `oskel build` where the VM stayed near 11 MB.
+
+The collector is a mark-and-sweep over every chunk, reached from the existing
+`oskel_alloc` failure path. That choice is the design: no new opcode, no new
+token, and the JIT still compiles every proto, because a call site would have
+made the allocator a `CALL` the JIT refuses.
+
+### 5.1 Layout
+
+- A block carries an 8-byte header: `size | mark`.
+- The chunk footer holds the base, the mapped length, the previous chunk, the
+  block limit (the page table starts above it), the free-list high-water, the
+  high-water cursor, the page table and the state block.
+- The page table maps **every page a block spans**, 8 bytes per 4 KiB page, so a
+  pointer into the middle of a megabyte block resolves without a backward
+  search; a page above the high-water keeps the zero that says "nothing here".
+- The state block holds the chunk list, the mark-stack top, the reentrancy
+  guard, the retry flag, 256 size-class heads (8-byte steps up to
+  `kGcMaxSmall = 2048`, plus one large list) and the freed count.
+
+### 5.2 The cycle
+
+1. Dump the whole register file, scan the stack up to the root frame's
+   high-water, scan the globals table, mark the state block through its own
+   header and never scan it (its free lists are metadata).
+2. Drain a worklist that scans each block's words conservatively.
+3. Sweep: rebuild a free list per size class plus one list for the large blocks.
+
+`oskel_alloc` retries once after a collection that freed something, and maps a
+chunk otherwise, so a request larger than every freed block cannot sweep
+forever. It runs only when an allocation no longer fits.
+
+### 5.3 The rules three rounds taught
+
+Every line below was a crash or a silent mis-compile first. They are the reason
+the collector is not "just" a mark and a sweep.
+
+**Marking and scanning**
+
+- `scan_block` must end a payload at `header + 8 + size`. Using `header + size`
+  skipped the last word of every block, which is where an array keeps its
+  `items` and a closure its last cell.
+- The register dump must not pop `rax` after reading it as the answer, or the
+  collector always claims to have freed something and the retry never grows.
+- The worklist must bound-check **before** storing its slot: storing first
+  writes one word into the saved registers, and they come back zero.
+- The worklist's `rsp` save must be taken after `r13` holds the state block
+  (taken before, it writes 2 KB above a full chunk's cursor, into that chunk's
+  page table).
+- A helper that runs after `register_chunk` must **reload the state**, because
+  that call answers with `r10` pointing at the *previous chunk's footer*.
+  Storing `kGcRetried` through it zeroed that chunk's `top`, the bound the mark
+  phase needs, so every block in it silently became garbage.
+- A clear-marks pass runs before marking: a block the previous sweep skipped
+  keeps its bit, and "already marked" means "already scanned".
+- Every general register is a root, because the emitted helpers keep live
+  pointers in caller-saved ones across an allocation (`oskel_concat` reads its
+  second operand out of `rsi` after `alloc` returns).
+
+**Bounds and bookkeeping**
+
+- The high-water is published from the **saved** cursor, because the cursor
+  register holds the state block by then.
+- The page table is **rebuilt** per collection: an entry left by an earlier one
+  names a block a rewind has since overwritten.
+- The high-water is only ever **raised**, never lowered: a block handed back out
+  of a free list lives above a cursor that a rewind moved down, and publishing
+  `top = cursor` at collection entry made the mark blind to exactly those
+  blocks. A high-water outside `base + length - footer` is replaced by that
+  ceiling, so a wrong value can only widen the walk (leak a block) and never
+  free a live one.
+- A walk that would wrap or leave the chunk stops instead of dereferencing, and
+  it is bounded by the high-water, not by the chunk's block limit: a rejected
+  allocation leaves its header at the cursor.
+- The walks are bounded on the header too: a size below 8 or an end past the
+  high-water ends that chunk's walk. A chain a rewind broke above the cursor
+  therefore **leaks and never frees**, which is the right side to fail on.
+
+**Allocation**
+
+- The allocator must check that a block fits **before** writing its header.
+  Writing it first left a phantom header at the old cursor, and the collector
+  walked an abandoned chunk up to its high-water, read that size and scanned a
+  block that ran off the end. Linux's `mmap` slack hid the overrun; Windows'
+  `VirtualAlloc` maps exactly the requested size, so the read faulted — sixteen
+  AOT fixtures died with an access violation while the VM passed.
+- The retry flag has to be cleared on a free-list hit, or the program collects
+  once and then grows forever (261 MB against the VM's 5 MB).
+- A **zero-byte request** still needs an 8-byte block: the size class is
+  `size / 8 - 1`, so zero indexed one head before the table and took whatever
+  sits there as a pointer. An empty string or an empty file is exactly that
+  request, which is why `118_std_fs` crashed in `testCopyFile` — its empty-file
+  case, and only after the large-file case had run a collection. The clamp is
+  the first thing `oskel_alloc` does now.
+- The free lists store **payload** addresses, so the allocator must not add 8.
+
+**Rewinding**
+
+- A rewind must clamp to the **block region's** end (`Limit`, where the page
+  table starts), not to the chunk's end, or a mark lands inside the footer and
+  the next allocation writes over the collector's own page map.
+- A rewind whose mark lives in a chunk the program outgrew *restarts* the
+  current chunk, and it must restart at `base + kAotArenaFirstOffset`. Restarting
+  at the base put the first block in the 16 reserved bytes, the block walks —
+  which start at `base + 16` — began in the middle of a payload and read a word
+  as a size, and whether that garbage looked like a block decided whether the
+  run crashed. That is the whole of "the same image passes and fails in turn".
+- The *restart* path takes the same `freeTop` clamp as the ordinary path, or the
+  bump cursor walks over the blocks the collector freed and hands the same bytes
+  out twice.
+
+**Images without collector state**
+
+The hand-built images in `freestanding_test` carry no collector slot. There
+`emitAotRuntime` binds `gcInit`/`gcRegisterChunk` as a bare `ret` and `gcCollect`
+as `return 0`, and the retry-flag stores test the state word first, because
+writing it through a null block is what crashed those images.
+
+## 6. What it deliberately does not do
+
+- It never compacts: the arena is a bump region plus free lists, so peak memory
+  is the sum of the chunks.
+- It runs only when an allocation no longer fits; there is no threshold and no
+  background pass.
+- It never looks inside the state block: its free lists are metadata, and
+  scanning them would resurrect every free block.
+- It is not a substitute for `std.mem.scoped`: the explicit scope is one store
+  and costs nothing, and a loop that can scope itself should.
+
+## 7. Measurements
+
+| Workload | VM | `oskel build` |
+| --- | --- | --- |
+| `examples/osklog --count`, 1M JSON lines | ~10 MB | ~10 MB (was 1.08 GB) |
+| 1M-iteration streaming loop, ~260 B per turn | 5.4 MB | 5.4 MB |
+| Loop building ~1.4 MB per iteration, keeping a length | 5.2 MB | 5.2 MB (was 258.8 MB) |
+| 300 000 interpolated strings into one global | 5.5 MB | 5.4 MB |
+| `str(bigArray)` called 200 times | — | ~8 MB (was ~1 GB, and failed to map) |
+
+The last two rows are the collector doing its job where the static analysis
+cannot: the string reaches a global, so neither the frame rewind nor the loop
+mark may fire, and the image still tracks the VM.
+
+Fixtures: `tests/native_build_arena_scope.oskl` (the plain rewind),
+`tests/native_build_arena_reuse.oskl` (growth),
+`oskel.build_binary_arena_reuse_limit` (the same under `ulimit -v`, so a
+per-call chunk costs a failure and not a swap),
+`tests/native_build_arena_release.oskl` and `_loop_scope.oskl` (the scopes),
+`tests/native_build_arena_growth.oskl`, `tests/native_build_join_large.oskl` and
+`freestanding_test` (the images with and without a collector slot).

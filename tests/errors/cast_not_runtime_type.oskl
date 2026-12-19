@@ -1,0 +1,6 @@
+// expect-exit: 65
+// A cast tests the value's runtime type, so it names exactly the vocabulary
+// `type()` reports (`isPatternTypeName`) or a class. `Foo` is none of them, and
+// `any` is the type the cast exists to leave, so neither can be a target.
+var value: any = 1;
+print(value as Foo);

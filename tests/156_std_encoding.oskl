@@ -1,0 +1,67 @@
+// std.encoding: the RFC 4648 base32 vectors, Ascii85, punycode and the
+// dedicated refusals.
+import std.encoding.*;
+import std.bytes.*;
+
+// RFC 4648 section 10.
+assertEq(base32Encode(fromString("")), "");
+assertEq(base32Encode(fromString("f")), "MY======");
+assertEq(base32Encode(fromString("fo")), "MZXQ====");
+assertEq(base32Encode(fromString("foo")), "MZXW6===");
+assertEq(base32Encode(fromString("foob")), "MZXW6YQ=");
+assertEq(base32Encode(fromString("fooba")), "MZXW6YTB");
+assertEq(base32Encode(fromString("foobar")), "MZXW6YTBOI======");
+for text in ["", "f", "fo", "foo", "foob", "fooba", "foobar", "hello world"] {
+  let encoded = base32Encode(fromString(text));
+  assertEq(toString(base32Decode(encoded)), text);
+  assertEq(toString(base32Decode(encoded.lower().replace("=", ""))), text);
+}
+assertEq(toString(base32Decode("nbswy3dpeb3w64tmmq")), "hello world");
+assertEq(str(base32Decode("MZXW6YTB")), str(fromString("fooba")));
+
+// Ascii85 (btoa alphabet).
+assertEq(base85Encode(fromString("hello world")), "BOu!rD]j7BEbo7");
+assertEq(base85Encode([]), "");
+assertEq(base85Encode([0, 0, 0, 0]), "z");
+assertEq(base85Encode([0, 0, 0, 0, 0]), "z!!");
+assertEq(toString(base85Decode("BOu!rD]j7BEbo7")), "hello world");
+assertEq(str(base85Decode("z")), str([0, 0, 0, 0]));
+assertEq(str(base85Decode("<~z~>")), str([0, 0, 0, 0]));
+assertEq(toString(base85Decode("BOu!rD]j7BEbo7\n")), "hello world");
+for text in ["", "a", "ab", "abc", "abcd", "hello world", "ñandú"] {
+  assertEq(toString(base85Decode(base85Encode(fromString(text)))), text);
+}
+
+// Punycode (RFC 3492) over one label.
+assertEq(punycodeEncode("ñandú"), "and-6ma2c");
+assertEq(punycodeEncode("münchen"), "mnchen-3ya");
+assertEq(punycodeEncode("bücher"), "bcher-kva");
+assertEq(punycodeEncode("日本語"), "wgv71a119e");
+assertEq(punycodeEncode("abc"), "abc-");
+assertEq(punycodeDecode("and-6ma2c"), "ñandú");
+assertEq(punycodeDecode("mnchen-3ya"), "münchen");
+assertEq(punycodeDecode("bcher-kva"), "bücher");
+assertEq(punycodeDecode("wgv71a119e"), "日本語");
+assertEq(punycodeDecode("abc-"), "abc");
+for label in ["ñandú", "münchen", "日本語", "пример", "café", "abc", "xn--"] {
+  assertEq(punycodeDecode(punycodeEncode(label)), label);
+}
+
+// Error paths.
+let badBase32 = pcall(() => base32Decode("MZXW1==="));
+assert(!badBase32.ok);
+assert(badBase32.error.message.contains("not a base32 digit"));
+let badBase85 = pcall(() => base85Decode("BOu!rD]j7BEb~7"));
+assert(!badBase85.ok);
+assert(badBase85.error.message.contains("not an Ascii85 digit"));
+let badGroup = pcall(() => base85Decode("ab!z"));
+assert(!badGroup.ok);
+assert(badGroup.error.message.contains("inside an Ascii85 group"));
+let truncatedGroup = pcall(() => base85Decode("a"));
+assert(!truncatedGroup.ok);
+assert(truncatedGroup.error.message.contains("truncated Ascii85 group"));
+let badPuny = pcall(() => punycodeDecode("and-6ma2c!"));
+assert(!badPuny.ok);
+assert(badPuny.error.message.contains("not a punycode digit"));
+
+print("std.encoding ok");

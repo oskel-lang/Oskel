@@ -1,0 +1,48 @@
+// `std.ui` sibling paint order: a higher zIndex paints later and wins the
+// pointer; equal values keep insertion order. The same file runs on the VM, as
+// a compiled binary and as a WebAssembly module.
+import std.ui as ui;
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+fn textOrder(commands: array): string {
+  var order = "";
+  for command in commands {
+    if (command.kind == "text") {
+      order = order + command.text;
+    }
+  }
+  return order;
+}
+
+let lower = ui.Button("B", nil);
+let higher = ui.Button("A", nil).withZIndex(10);
+let overlay = ui.Overlay([lower, higher]);
+let root = ui.Window("Z order", 160, 80, overlay);
+ui.layout(root, 160, 80);
+assert(textOrder(ui.commands(root)) == "BA");
+let top = ui.hitTest(root, 40, 40);
+assert(top == higher);
+
+// The same rule applies to a StackLayout, whose children share one box.
+let stack = ui.StackLayout([lower, higher]);
+let stackRoot = ui.Window("Stack", 160, 80, stack);
+ui.layout(stackRoot, 160, 80);
+assert(textOrder(ui.commands(stackRoot)) == "BA");
+assert(ui.hitTest(stackRoot, 40, 40) == higher);
+
+// Equal zIndex keeps insertion order, so the later child is still on top.
+let first = ui.Button("1", nil);
+let second = ui.Button("2", nil);
+let stable = ui.Overlay([first, second]);
+let stableRoot = ui.Window("Stable", 160, 80, stable);
+ui.layout(stableRoot, 160, 80);
+assert(textOrder(ui.commands(stableRoot)) == "12");
+assert(ui.hitTest(stableRoot, 40, 40) == second);
+
+print("z " + textOrder(ui.commands(root)) + " " +
+textOrder(ui.commands(stableRoot)));

@@ -1,32 +1,36 @@
-// The transport half of HTTP: the piece that moves `std.http` messages over a
-// TCP connection.
-//
-//   import std.http.client as client;
-//
-//   let response = client.get("127.0.0.1", 8080, "/items?limit=2");
-//   print(response.status, response.body);
-//
-// `std.http` stays the message half and never opens a socket, so a program that
-// only builds or parses messages still runs on the VM, under `oskel build` and
-// on WebAssembly. Importing *this* module is what makes a program a host
-// program: it loads `std.internal.net`, and the compiler records that as a host
-// requirement, so a freestanding, WebAssembly or Windows destination refuses
-// the build by name instead of failing on an unresolved libc symbol.
-//
-// The transport is IPv4 TCP over `std.internal.net` (POSIX, hosted Linux and
-// macOS). It is plain `Connection: close`: the reply is read until the peer
-// closes, which is what makes the framing unambiguous without chunked
-// encoding. A `Transfer-Encoding: chunked` body therefore arrives as it came,
-// undecoded; decoding it is a separate job. DNS and TLS are not here either
-// (BACKLOG §6 item 40), so `host` is the dotted-quad text `std.net.parseIPv4`
-// accepts.
-//
-// The building blocks (`open`, `sendRequest`, `receive`, `readResponse`,
-// `close`) are what `request` composes. A caller that already has the two ends
-// of a loopback connection in one thread uses them directly; `request` and
-// `get` block until the peer answers, so they need a server in another thread
-// or process.
+/**
+ * The transport half of HTTP: the piece that moves `std.http` messages over a
+ * TCP connection.
+ *
+ *   import std.http.client as client;
+ *
+ *   let response = client.get("127.0.0.1", 8080, "/items?limit=2");
+ *   print(response.status, response.body);
+ *
+ * `std.http` stays the message half and never opens a socket, so a program that
+ * only builds or parses messages still runs on the VM, under `oskel build` and
+ * on WebAssembly. Importing *this* module is what makes a program a host
+ * program: it loads `std.internal.net`, and the compiler records that as a host
+ * requirement, so a freestanding or WebAssembly destination refuses the build
+ * by name instead of failing on an unresolved libc symbol.
+ *
+ * The transport is IPv4 TCP over `std.internal.net` (POSIX on Linux and macOS,
+ * Winsock on Windows). It is plain `Connection: close`: the reply is read until
+ * the peer closes. The message parser decodes a `Transfer-Encoding: chunked`
+ * body (the chunks, the extensions and the trailers) before the `Response` is
+ * returned, so a caller never sees the chunk framing. `host` is a name or a
+ * dotted quad: `std.internal.net.resolveIPv4` asks the host resolver. TLS is
+ * not here (BACKLOG §6 item 40).
+ *
+ * The building blocks (`open`, `sendRequest`, `receive`, `readResponse`,
+ * `close`) are what `request` composes. A caller that already has the two ends
+ * of a loopback connection in one thread uses them directly; `request` and
+ * `get` block until the peer answers, so they need a server in another thread
+ * or process.
+ */
 
+import std.bytes as _bytes;
+import std.compress as _compress;
 import std.internal.net as _net;
 import std.http.message as _message;
 import std.http.Request;
@@ -40,13 +44,19 @@ const DEFAULT_LIMIT = 8388608;
 // Connect to `host:port`, as `{fd, error}`. A failure is a value, not a panic:
 // "the server is not up" is the ordinary case for a client, and the caller
 // decides whether it is fatal. The descriptor is already released on failure.
+/** Opens a TCP connection to `host:port`. */
 fn open(host: string, port: int): map {
   let fd = _net.tcpSocket();
   if (fd < 0) {
     return {fd: -1, error: "std.http.client.open: cannot create a TCP socket"};
   }
-  if (_net.connectIPv4(fd, host, port) != 0) {
-    _net.close(fd);
+  let address = _net.resolveIPv4(host);
+  if (address < 0) {
+    _net.closeSocket(fd);
+    return {fd: -1, error: "std.http.client.open: cannot resolve " + host};
+  }
+  if (_net.connectAddress(fd, address, port) != 0) {
+    _net.closeSocket(fd);
     return {fd: -1, error: "std.http.client.open: cannot connect to " + host + ":" + str(port)};
   }
   return {fd: fd, error: nil};
@@ -54,6 +64,7 @@ fn open(host: string, port: int): map {
 
 // Write the whole wire form of `request` and return the byte count. A peer
 // that closes early is a panic: the message is not recoverable half-sent.
+/** Writes `request` to the socket. */
 fn sendRequest(fd: int, request: Request): int {
   let text = request.text();
   let sent = _net.sendAll(fd, text);
@@ -64,26 +75,183 @@ fn sendRequest(fd: int, request: Request): int {
 }
 
 // Read the raw reply until the peer closes, at most `limit` bytes.
+/** Reads the reply until the peer closes, as UTF-8 text. */
 fn receive(fd: int, limit: int): string {
   return _net.recvUntilClose(fd, limit, "std.http.client.receive");
 }
 
+// The reply as raw bytes, which `readResponse` needs to look at a compressed
+// body before it becomes text.
+/** Reads the reply until the peer closes, as bytes. */
+fn receiveBytes(fd: int, limit: int): array {
+  return _net.recvUntilCloseBytes(fd, limit, "std.http.client.receive");
+}
+
+// The index of the `\r\n\r\n` that ends the header block, or -1.
+fn _headerEnd(raw: array): int {
+  var i = 0;
+  while (i + 3 < len(raw)) {
+    if (raw[i] == 13 && raw[i + 1] == 10 && raw[i + 2] == 13 && raw[i + 3] == 10) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+fn _hexValue(c: string): int {
+  let code = ord(c);
+  if (code >= 48 && code <= 57) {
+    return code - 48;
+  }
+  if (code >= 65 && code <= 70) {
+    return code - 55;
+  }
+  if (code >= 97 && code <= 102) {
+    return code - 87;
+  }
+  return -1;
+}
+
+// The payload of a chunked body, read as bytes: the sizes are hexadecimal byte
+// counts and the trailers are ignored. Only used when the body is also
+// compressed, because `std.http.message` decodes a chunked body as text.
+fn _dechunk(raw: array, who: string): array {
+  let out = [];
+  var pos = 0;
+  while (pos < len(raw)) {
+    var end = pos;
+    while (end + 1 < len(raw) && !(raw[end] == 13 && raw[end + 1] == 10)) {
+      end = end + 1;
+    }
+    if (end + 1 >= len(raw)) {
+      panic(who + ": truncated chunk size");
+    }
+    let line = _bytes.toString(raw[pos: end]);
+    var size = 0;
+    var digits = 0;
+    var i = 0;
+    while (i < len(line)) {
+      let c = line[i];
+      if (c == ";" || c == " " || c == "\t") {
+        break;
+      }
+      let value = _hexValue(c);
+      if (value < 0) {
+        panic(who + ": invalid chunk size '" + line + "'");
+      }
+      size = size * 16 + value;
+      digits = digits + 1;
+      i = i + 1;
+    }
+    if (digits == 0) {
+      panic(who + ": invalid chunk size '" + line + "'");
+    }
+    pos = end + 2;
+    if (size == 0) {
+      return out;
+    }
+    if (pos + size > len(raw)) {
+      panic(who + ": truncated chunk");
+    }
+    var j = 0;
+    while (j < size) {
+      out.push(raw[pos + j]);
+      j = j + 1;
+    }
+    pos = pos + size;
+    if (pos + 1 < len(raw) && raw[pos] == 13 && raw[pos + 1] == 10) {
+      pos = pos + 2;
+    }
+  }
+  return out;
+}
+
 // Half-close and release the descriptor.
+/** Closes the socket. */
 fn close(fd: int): int {
   return _net.closeSocket(fd);
 }
 
 // Read and parse one reply, as `{ok, value, error}`. A reply that is not a
 // well-formed message is an error value, so a caller can report it without the
-// process dying.
+// process dying. A chunked body is decoded by the parser.
+// The value of a header field in a head block, or nil. The lookup is
+// case-insensitive and the head is the text before the body.
+fn _fieldValue(head: string, name: string): string ? {
+  for line in head.split("\r\n") {
+    let colon = line.indexOf(":");
+    if (colon > 0 && line[0 : colon].trim().lower() == name) {
+      return line[colon + 1: len(line)].trim();
+    }
+  }
+  return nil;
+}
+
+// The head without the framing fields a decoded body no longer has.
+fn _rewriteHead(head: string): string {
+  let lines = [];
+  for line in head.split("\r\n") {
+    if (line == "") {
+      continue;
+    }
+    let colon = line.indexOf(":");
+    if (colon > 0) {
+      let field = line[0: colon].trim().lower();
+      if (field == "transfer-encoding" || field == "content-encoding" ||
+      field == "content-length") {
+        continue;
+      }
+    }
+    lines.push(line);
+  }
+  return lines.join("\r\n") + "\r\n\r\n";
+}
+
+// Read and parse the reply. A `Content-Encoding: gzip` (or `x-gzip`/`deflate`)
+// body is decoded here, chunked or not, and the field becomes `identity`; a
+// plain body follows the text path of `std.http.message` (which keeps the
+// trailers of a chunked message).
+/** Reads and parses one reply, decoding a chunked body. */
 fn readResponse(fd: int, limit: int): map {
-  return _message.tryParseResponse(receive(fd, limit));
+  let raw = receiveBytes(fd, limit);
+  let split = _headerEnd(raw);
+  if (split < 0) {
+    return _message.tryParseResponse(_bytes.toString(raw));
+  }
+  let head = _bytes.toString(raw[0: split + 4]);
+  let coding = _fieldValue(head, "content-encoding");
+  var name = "";
+  if (coding != nil) {
+    name = str(coding).trim().lower();
+  }
+  if (name != "gzip" && name != "x-gzip" && name != "deflate") {
+    return _message.tryParseResponse(head + _bytes.toString(raw[split + 4: len(raw)]));
+  }
+  var body = raw[split + 4: len(raw)];
+  let transfer = _fieldValue(head, "transfer-encoding");
+  if (transfer != nil && str(transfer).trim().lower().contains("chunked")) {
+    body = _dechunk(body, "std.http.client.receive");
+  }
+  if (name == "deflate") {
+    body = _compress.zlibDecode(body);
+  } else {
+    body = _compress.gzipDecode(body);
+  }
+  let text = _bytes.toString(body);
+  let result = _message.tryParseResponse(_rewriteHead(head) + text);
+  if (result.ok) {
+    result.value.setHeader("Content-Encoding", "identity");
+    result.value.setHeader("Content-Length", str(_bytes.byteLength(text)));
+  }
+  return result;
 }
 
 // The whole exchange: connect, send, read, parse, close. `Host` is added from
 // the destination when the request carries no authority of its own, and
 // `Connection: close` unless the caller chose a value -- the reply is read until
 // the peer closes, so another connection mode would frame it wrongly.
+/** Sends `request` and reads the reply with a `limit`. */
 fn requestLimited(host: string, port: int, request: Request, limit: int): Response {
   if (!request.hasAuthority()) {
     request.setHeader("Host", host + ":" + str(port));
@@ -105,11 +273,13 @@ fn requestLimited(host: string, port: int, request: Request, limit: int): Respon
 }
 
 // `requestLimited` with `DEFAULT_LIMIT`.
+/** Sends `request` and returns the reply. */
 fn request(host: string, port: int, request: Request): Response {
   return requestLimited(host, port, request, DEFAULT_LIMIT);
 }
 
 // A `GET` for `path` on `host:port`, as a parsed `Response`.
+/** Sends a `GET path` and returns the reply. */
 fn get(host: string, port: int, path: string): Response {
   return request(host, port, Request("GET", path));
 }

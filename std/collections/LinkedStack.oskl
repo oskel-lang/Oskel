@@ -1,0 +1,86 @@
+/**
+ * `std.collections.LinkedStack` is a class module: one file, one public class.
+ * The PascalCase file name is what makes `import std.collections.LinkedStack;`
+ * bind the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * The conventional `LinkedStack` spelling of `Stack`: a last-in, first-out
+ * collection. It delegates the complete `Stack` surface (`push`, `pop`,
+ * `peek`, the `*Or` forms, `contains`, `size`, `isEmpty`, `clear`, `toArray`
+ * and `each`) to one inner stack, so the two names cannot drift apart.
+ *
+ *   import std.collections.LinkedStack;
+ *
+ *   let s = LinkedStack();
+ *   s.push(1).push(2);
+ *   s.pop()    // 2
+ */
+import std.collections.Stack as Stack;
+
+/** The conventional `LinkedStack` spelling of `Stack`. */
+class LinkedStack {
+  /** The underlying LIFO stack. */
+  _inner: Stack;
+
+  /** Creates an empty stack. */
+  fn init(): void {
+    self._inner = Stack();
+  }
+
+  /** Pushes `value` and returns the stack. */
+  fn push(value: any): LinkedStack {
+    self._inner.push(value);
+    return self;
+  }
+
+  /** Removes and returns the top element; panics when empty. */
+  fn pop(): any {
+    return self._inner.pop();
+  }
+
+  /** Removes and returns the top element, or `fallback` when empty. */
+  fn popOr(fallback: any): any {
+    return self._inner.popOr(fallback);
+  }
+
+  /** Returns the top element without removing it; panics when empty. */
+  fn peek(): any {
+    return self._inner.peek();
+  }
+
+  /** Returns the top element, or `fallback` when empty. */
+  fn peekOr(fallback: any): any {
+    return self._inner.peekOr(fallback);
+  }
+
+  /** Returns how many elements the stack holds. */
+  fn size(): int {
+    return self._inner.size();
+  }
+
+  /** True when the stack holds no elements. */
+  fn isEmpty(): bool {
+    return self._inner.isEmpty();
+  }
+
+  /** True when `value` is present. */
+  fn contains(value: any): bool {
+    return self._inner.contains(value);
+  }
+
+  /** Empties the stack and returns it. */
+  fn clear(): LinkedStack {
+    self._inner.clear();
+    return self;
+  }
+
+  /** Returns a copy of the elements, bottom first. */
+  fn toArray(): array {
+    return self._inner.toArray();
+  }
+
+  /** Calls `f(element)` for every element, bottom first. */
+  fn each(f: function): LinkedStack {
+    self._inner.each(f);
+    return self;
+  }
+}

@@ -1,0 +1,21 @@
+// std.xml on the VM and in a compiled image.
+import std.xml.*;
+
+let document = "<catalog version=\"2\"><book id=\"b1\"><title>Cien a&#241;os</title>" +
+  "<price currency=\"EUR\">19,90 &amp; taxes</price><empty/></book>" +
+  "<book id=\"b2\"><title>Second &lt;one&gt;</title></book></catalog>";
+let root = parse(document);
+print("root =", name(root), attr(root, "version"), attr(root, "nope") == nil);
+print("children =", len(children(root)));
+print("ids =", attr(children(root)[0], "id"), attr(children(root)[1], "id"));
+print("titles =", allText(findAll(root, "title")[0]), allText(findAll(root, "title")[1]));
+print("price =", allText(child(children(root)[0], "price")));
+print("empty =", toText(child(children(root)[0], "empty")));
+print("escape =", escape("<a>&'\"</a>"));
+print("unescape =", unescape("&lt;AB&amp;&#241;"));
+print("serialized =", toText(root));
+print("round =", toText(parse(toText(root))) == toText(root));
+let bad = tryParse("<a><b></a>");
+print("bad =", bad.ok, bad.error.message);
+let good = tryParse("<a>1</a>");
+print("good =", good.ok, allText(good.value));

@@ -1,0 +1,5 @@
+// expect-exit: 65
+// expect-message: type 'int' has no member 'length'
+// A scalar answers no member at all.
+let n: int = 1;
+print(n.length);

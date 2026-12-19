@@ -22,6 +22,13 @@ function makeVscode() {
     handlers: {},
     executedCommands: [],
     config: {},
+    completionProviders: [],
+    formattingProviders: [],
+    hoverProviders: [],
+    definitionProviders: [],
+    renameProviders: [],
+    signatureHelpProviders: [],
+    panels: [],
   };
 
   class Position {
@@ -46,10 +53,84 @@ function makeVscode() {
     }
   }
 
+  class TextEdit {
+    constructor(range, newText) {
+      this.range = range;
+      this.newText = newText;
+    }
+  }
+
+  class CompletionItem {
+    constructor(label, kind) {
+      this.label = label;
+      this.kind = kind;
+    }
+  }
+
+  class Hover {
+    constructor(contents, range) {
+      this.contents = contents;
+      this.range = range;
+    }
+  }
+
+  class Location {
+    constructor(uri, range) {
+      this.uri = uri;
+      this.range = range;
+    }
+  }
+
+  class ParameterInformation {
+    constructor(label) {
+      this.label = label;
+    }
+  }
+
+  class SignatureInformation {
+    constructor(label, documentation) {
+      this.label = label;
+      this.documentation = documentation;
+      this.parameters = [];
+    }
+  }
+
+  class SignatureHelp {
+    constructor() {
+      this.signatures = [];
+      this.activeSignature = 0;
+      this.activeParameter = 0;
+    }
+  }
+
+  class WorkspaceEdit {
+    constructor() {
+      this.edits = [];
+    }
+
+    replace(uri, range, newText) {
+      this.edits.push({ uri, range, newText });
+    }
+  }
+
   const vscode = {
     Range,
     Diagnostic,
+    TextEdit,
+    CompletionItem,
+    Hover,
+    Location,
+    WorkspaceEdit,
+    ParameterInformation,
+    SignatureInformation,
+    SignatureHelp,
+    Uri: {
+      parse(value) {
+        return { toString: () => value, fsPath: value };
+      },
+    },
     DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
+    ViewColumn: { Active: -1, Beside: -2, One: 1, Two: 2 },
     window: {
       activeTextEditor: undefined,
       showErrorMessage(message) {
@@ -60,11 +141,68 @@ function makeVscode() {
         state.messages.push({ kind: 'warning', message });
         return Promise.resolve(undefined);
       },
+      showInformationMessage(message) {
+        state.messages.push({ kind: 'info', message });
+        return Promise.resolve(undefined);
+      },
+      showTextDocument(document) {
+        state.shown = document;
+        return Promise.resolve(undefined);
+      },
+      createWebviewPanel(viewType, title, column, options) {
+        const panel = {
+          viewType,
+          title,
+          column,
+          options,
+          disposed: false,
+          revealed: false,
+          posted: [],
+          handler: undefined,
+          disposeHandlers: [],
+          webview: {
+            html: '',
+            onDidReceiveMessage(fn) {
+              panel.handler = fn;
+              return { dispose() {} };
+            },
+            postMessage(message) {
+              panel.posted.push(message);
+              return Promise.resolve(true);
+            },
+          },
+          reveal() {
+            panel.revealed = true;
+          },
+          onDidDispose(fn) {
+            panel.disposeHandlers.push(fn);
+            return { dispose() {} };
+          },
+          dispose() {
+            panel.disposed = true;
+            for (const fn of panel.disposeHandlers) fn();
+          },
+        };
+        state.panels.push(panel);
+        return panel;
+      },
+      createOutputChannel() {
+        return { append() {}, appendLine() {}, dispose() {} };
+      },
     },
     workspace: {
       workspaceFolders: undefined,
+      textDocuments: [],
       getConfiguration() {
         return { get: (key, fallback) => (key in state.config ? state.config[key] : fallback) };
+      },
+      onDidOpenTextDocument(fn) {
+        state.handlers.open = fn;
+        return { dispose() {} };
+      },
+      onDidChangeTextDocument(fn) {
+        state.handlers.change = fn;
+        return { dispose() {} };
       },
       onDidSaveTextDocument(fn) {
         state.handlers.save = fn;
@@ -77,6 +215,10 @@ function makeVscode() {
       onDidChangeConfiguration(fn) {
         state.handlers.config = fn;
         return { dispose() {} };
+      },
+      openTextDocument(file) {
+        state.opened = file;
+        return Promise.resolve({ uri: { fsPath: file }, getText: () => '' });
       },
     },
     languages: {
@@ -93,6 +235,30 @@ function makeVscode() {
           },
           dispose() {},
         };
+      },
+      registerDocumentFormattingEditProvider(selector, provider) {
+        state.formattingProviders.push({ selector, provider });
+        return { dispose() {} };
+      },
+      registerCompletionItemProvider(selector, provider, ...triggers) {
+        state.completionProviders.push({ selector, provider, triggers });
+        return { dispose() {} };
+      },
+      registerHoverProvider(selector, provider) {
+        state.hoverProviders.push({ selector, provider });
+        return { dispose() {} };
+      },
+      registerDefinitionProvider(selector, provider) {
+        state.definitionProviders.push({ selector, provider });
+        return { dispose() {} };
+      },
+      registerRenameProvider(selector, provider) {
+        state.renameProviders.push({ selector, provider });
+        return { dispose() {} };
+      },
+      registerSignatureHelpProvider(selector, provider, ...triggers) {
+        state.signatureHelpProviders.push({ selector, provider, triggers });
+        return { dispose() {} };
       },
     },
     commands: {

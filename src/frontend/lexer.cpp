@@ -18,44 +18,27 @@ struct Keyword {
 };
 
 const Keyword kKeywords[] = {
-    {"let", Tok::Let},
-    {"var", Tok::Var},
-    {"const", Tok::Const},
-    {"fn", Tok::Fn},
-    {"async", Tok::Async},
-    {"await", Tok::Await},
-    {"spawn", Tok::Spawn},
-    {"yield", Tok::Yield},
-    {"if", Tok::If},
-    {"else", Tok::Else},
-    {"while", Tok::While},
-    {"do", Tok::Do},
-    {"for", Tok::For},
-    {"in", Tok::In},
-    {"break", Tok::Break},
-    {"continue", Tok::Continue},
-    {"return", Tok::Return},
-    {"import", Tok::Import},
-    {"switch", Tok::Switch},
-    {"case", Tok::Case},
-    {"default", Tok::Default},
-    {"defer", Tok::Defer},
-    {"struct", Tok::Struct},
-    {"class", Tok::Class},
-    {"extends", Tok::Extends},
-    {"super", Tok::Super},
-    {"interface", Tok::Interface},
-    {"trait", Tok::Trait},
-    {"implements", Tok::Implements},
-    {"enum", Tok::Enum},
-    {"native", Tok::Native},
-    {"extern", Tok::Extern},
-    {"asm", Tok::Asm},
-    {"try", Tok::Try},
+    {"let", Tok::Let},       {"var", Tok::Var},
+    {"const", Tok::Const},   {"fn", Tok::Fn},
+    {"async", Tok::Async},   {"await", Tok::Await},
+    {"spawn", Tok::Spawn},   {"yield", Tok::Yield},
+    {"if", Tok::If},         {"else", Tok::Else},
+    {"while", Tok::While},   {"do", Tok::Do},
+    {"for", Tok::For},       {"in", Tok::In},
+    {"break", Tok::Break},   {"continue", Tok::Continue},
+    {"return", Tok::Return}, {"import", Tok::Import},
+    {"switch", Tok::Switch}, {"match", Tok::Match},
+    {"case", Tok::Case},     {"default", Tok::Default},
+    {"defer", Tok::Defer},   {"struct", Tok::Struct},
+    {"class", Tok::Class},   {"extends", Tok::Extends},
+    {"super", Tok::Super},   {"interface", Tok::Interface},
+    {"trait", Tok::Trait},   {"implements", Tok::Implements},
+    {"enum", Tok::Enum},     {"native", Tok::Native},
+    {"export", Tok::Export}, {"extern", Tok::Extern},
+    {"asm", Tok::Asm},       {"try", Tok::Try},
     {"catch", Tok::Catch},
 
-    {"true", Tok::True},
-    {"false", Tok::False},
+    {"true", Tok::True},     {"false", Tok::False},
     {"nil", Tok::Nil},
 };
 
@@ -76,26 +59,111 @@ std::string normalizeNewlines(const std::string& source) {
   return normalized;
 }
 
+// Returns the byte offset of the first byte that does not begin a valid UTF-8
+// sequence, or `npos` when the whole string is valid. Source text is UTF-8, so
+// an overlong form, a surrogate half or a code point above U+10FFFF is rejected
+// here instead of reaching a string literal as a stray byte and splitting into
+// non-characters later.
+size_t firstInvalidUtf8(const std::string& s) {
+  size_t i = 0;
+  while (i < s.size()) {
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c < 0x80) {
+      ++i;
+      continue;
+    }
+    size_t length = 0;
+    unsigned char lo = 0x80;
+    unsigned char hi = 0xBF;
+    if (c >= 0xC2 && c <= 0xDF) {
+      length = 2;
+    } else if (c == 0xE0) {
+      length = 3;
+      lo = 0xA0;  // overlong
+    } else if ((c >= 0xE1 && c <= 0xEC) || c == 0xEE || c == 0xEF) {
+      length = 3;
+    } else if (c == 0xED) {
+      length = 3;
+      hi = 0x9F;  // UTF-16 surrogate halves
+    } else if (c == 0xF0) {
+      length = 4;
+      lo = 0x90;  // overlong
+    } else if (c >= 0xF1 && c <= 0xF3) {
+      length = 4;
+    } else if (c == 0xF4) {
+      length = 4;
+      hi = 0x8F;  // above U+10FFFF
+    } else {
+      return i;
+    }
+    if (i + length > s.size()) return i;
+    const unsigned char second = static_cast<unsigned char>(s[i + 1]);
+    if (second < lo || second > hi) return i;
+    for (size_t k = 2; k < length; ++k) {
+      const unsigned char cont = static_cast<unsigned char>(s[i + k]);
+      if (cont < 0x80 || cont > 0xBF) return i;
+    }
+    i += length;
+  }
+  return std::string::npos;
+}
+
 class Lexer {
  public:
   Lexer(const std::string& source, int startLine, int startCol, bool internal = false)
-      : src_(normalizeNewlines(source)), line_(startLine), col_(startCol), internal_(internal) {}
+      : src_(normalizeNewlines(source)), line_(startLine), col_(startCol), internal_(internal) {
+    const size_t invalid = firstInvalidUtf8(src_);
+    if (invalid != std::string::npos) {
+      int line = startLine;
+      int col = startCol;
+      for (size_t i = 0; i < invalid; ++i) {
+        if (src_[i] == '\n') {
+          ++line;
+          col = 1;
+        } else {
+          ++col;
+        }
+      }
+      throw CompileError{"source is not valid UTF-8", line, col, diag::kLex};
+    }
+  }
 
   std::vector<Token> run() {
     std::vector<Token> tokens;
-    if (src_.size() >= 2 && src_[0] == '#' && src_[1] == '!') skipLine();
+    if (src_.size() >= 2 && src_[0] == '#' && src_[1] == '!') {
+      size_t start = pos_;
+      int startLine = line_;
+      int startCol = col_;
+      skipLine();
+      recordTrivia(Trivia::Kind::Shebang, start, startLine, startCol);
+    }
     while (true) {
       skipTrivia();
       if (atEnd()) break;
-      tokens.push_back(next());
+      Token token = next();
+      if (tokens.empty()) {
+        token.fileDoc = fileDoc_;
+        token.fileDocLine = fileDocLine_;
+        token.fileDocCol = fileDocCol_;
+        token.fileDocEndLine = firstDocLastLine_;
+      }
+      tokens.push_back(std::move(token));
+      emittedAny_ = true;
     }
     Token eof;
     eof.type = Tok::Eof;
     eof.line = line_;
     eof.col = col_;
+    eof.offset = pos_;
+    eof.leading = std::move(trivia_);
+    trivia_.clear();
     tokens.push_back(eof);
     return tokens;
   }
+
+  const std::string& source() const { return src_; }
+  void setCollectTrivia(bool collect) { collectTrivia_ = collect; }
+  std::vector<Trivia> takeTrailing() { return std::move(trivia_); }
 
  private:
   std::string src_;
@@ -103,9 +171,39 @@ class Lexer {
   int line_;
   int col_;
   bool internal_ = false;
+  bool collectTrivia_ = false;
+  std::vector<Trivia> trivia_;
+  // The documentation comment collected since the last token. `lex()` fills it
+  // too: the parser attaches it to the declaration that follows.
+  std::string pendingDoc_;
+  int pendingDocLine_ = 0;
+  int pendingDocCol_ = 0;
+  bool pendingDocIsLine_ = false;
+  int pendingDocLastLine_ = 0;
+  // The doc comment at the top of the file is the module doc, so an ordinary
+  // comment before the first token must not clear it.
+  bool emittedAny_ = false;
+  // The first doc comment of the file, kept even when a later doc comment
+  // precedes the first token.
+  std::string fileDoc_;
+  int fileDocLine_ = 0;
+  int fileDocCol_ = 0;
+  bool firstDocCaptured_ = false;
+  int firstDocLastLine_ = 0;
+
+  void recordTrivia(Trivia::Kind kind, size_t start, int startLine, int startCol) {
+    if (!collectTrivia_) return;
+    Trivia trivia;
+    trivia.kind = kind;
+    trivia.offset = start;
+    trivia.length = pos_ - start;
+    trivia.line = startLine;
+    trivia.col = startCol;
+    trivia_.push_back(std::move(trivia));
+  }
 
   [[noreturn]] void error(const std::string& message, int line, int col) const {
-    throw CompileError{message, line, col};
+    throw CompileError{message, line, col, diag::kLex};
   }
 
   bool atEnd() const { return pos_ >= src_.size(); }
@@ -160,13 +258,36 @@ class Lexer {
   void skipTrivia() {
     while (!atEnd()) {
       char c = peek();
+      size_t start = pos_;
+      int startLine = line_;
+      int startCol = col_;
       if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
-        advance();
+        while (!atEnd() && (peek() == ' ' || peek() == '\t' || peek() == '\r' || peek() == '\n')) {
+          advance();
+        }
+        recordTrivia(Trivia::Kind::Whitespace, start, startLine, startCol);
       } else if (c == '/' && peek(1) == '/') {
+        // `///` documents the declaration that follows; `////` is an ordinary
+        // comment, as in Java. Only a comment that starts its line documents:
+        // a trailing `x = 1; /// note` stays a note.
+        const bool isDoc = peek(2) == '/' && peek(3) != '/' && atLineStart(start);
         skipLine();
+        if (isDoc) {
+          std::string text = src_.substr(start + 3, pos_ - start - 3);
+          if (!text.empty() && text[0] == ' ') text.erase(0, 1);
+          while (!text.empty() &&
+                 (text.back() == ' ' || text.back() == '\t' || text.back() == '\r')) {
+            text.pop_back();
+          }
+          appendDocLine(text, startLine, startCol);
+        } else if (emittedAny_) {
+          clearDoc();
+        }
+        recordTrivia(Trivia::Kind::LineComment, start, startLine, startCol);
       } else if (c == '/' && peek(1) == '*') {
-        int startLine = line_;
-        int startCol = col_;
+        // `/** ... */` documents the declaration that follows. `/**/` is an
+        // empty ordinary comment, as in Java.
+        const bool isDoc = peek(2) == '*' && peek(3) != '/' && atLineStart(start);
         advance();
         advance();
         int depth = 1;
@@ -184,9 +305,112 @@ class Lexer {
           }
         }
         if (depth > 0) error("unterminated block comment", startLine, startCol);
+        if (isDoc) {
+          setDocBlock(stripBlockDoc(src_.substr(start, pos_ - start)), startLine, startCol);
+        } else if (emittedAny_) {
+          clearDoc();
+        }
+        recordTrivia(Trivia::Kind::BlockComment, start, startLine, startCol);
       } else {
         break;
       }
+    }
+  }
+
+  // True when only blanks precede `offset` on its line, so a comment there is a
+  // leading comment rather than a trailing note.
+  bool atLineStart(size_t offset) const {
+    for (size_t i = offset; i > 0; --i) {
+      const char c = src_[i - 1];
+      if (c == '\n') return true;
+      if (c != ' ' && c != '\t' && c != '\r') return false;
+    }
+    return true;
+  }
+
+  // `/** ... */` -> its body: the per-line `*` gutter is removed, so the text
+  // is plain Markdown. The indentation written after the gutter is kept, which
+  // is how a doc block spells a fenced or indented code sample.
+  static std::string stripBlockDoc(const std::string& raw) {
+    const size_t begin = 3;                                            // after `/**`
+    const size_t end = raw.size() >= 5 ? raw.size() - 2 : raw.size();  // before `*/`
+    std::vector<std::string> lines;
+    size_t i = begin;
+    while (true) {
+      const size_t newline = raw.find('\n', i);
+      const size_t stop = (newline == std::string::npos || newline > end) ? end : newline;
+      std::string line = raw.substr(i, stop - i);
+      while (!line.empty() && (line.back() == ' ' || line.back() == '\t' || line.back() == '\r')) {
+        line.pop_back();
+      }
+      size_t p = 0;
+      while (p < line.size() && (line[p] == ' ' || line[p] == '\t')) ++p;
+      if (p < line.size() && line[p] == '*') {
+        ++p;
+        if (p < line.size() && line[p] == ' ') ++p;
+      }
+      lines.push_back(line.substr(p));
+      if (stop == end) break;
+      i = stop + 1;
+    }
+    while (!lines.empty() && lines.front().empty()) lines.erase(lines.begin());
+    while (!lines.empty() && lines.back().empty()) lines.pop_back();
+    std::string text;
+    for (size_t line = 0; line < lines.size(); ++line) {
+      if (line != 0) text += '\n';
+      text += lines[line];
+    }
+    return text;
+  }
+
+  void clearDoc() {
+    pendingDoc_.clear();
+    pendingDocLine_ = 0;
+    pendingDocCol_ = 0;
+    pendingDocIsLine_ = false;
+    pendingDocLastLine_ = 0;
+  }
+
+  // Joins consecutive `///` lines; any other doc comment replaces the pending
+  // one, and an ordinary comment clears it (the last comment before the token
+  // is the one that documents it).
+  void appendDocLine(const std::string& text, int startLine, int startCol) {
+    if (pendingDocIsLine_ && startLine == pendingDocLastLine_ + 1) {
+      pendingDoc_ += '\n';
+      pendingDoc_ += text;
+    } else {
+      pendingDoc_ = text;
+      pendingDocLine_ = startLine;
+      pendingDocCol_ = startCol;
+      pendingDocIsLine_ = true;
+    }
+    pendingDocLastLine_ = startLine;
+    if (!emittedAny_) {
+      if (!firstDocCaptured_) {
+        firstDocCaptured_ = true;
+        fileDoc_ = pendingDoc_;
+        fileDocLine_ = pendingDocLine_;
+        fileDocCol_ = pendingDocCol_;
+        firstDocLastLine_ = startLine;
+      } else if (pendingDocIsLine_ && startLine == firstDocLastLine_ + 1) {
+        fileDoc_ = pendingDoc_;
+        firstDocLastLine_ = startLine;
+      }
+    }
+  }
+
+  void setDocBlock(std::string text, int startLine, int startCol) {
+    pendingDoc_ = std::move(text);
+    pendingDocLine_ = startLine;
+    pendingDocCol_ = startCol;
+    pendingDocIsLine_ = false;
+    pendingDocLastLine_ = startLine;
+    if (!emittedAny_ && !firstDocCaptured_) {
+      firstDocCaptured_ = true;
+      fileDoc_ = pendingDoc_;
+      fileDocLine_ = pendingDocLine_;
+      fileDocCol_ = pendingDocCol_;
+      firstDocLastLine_ = startLine;
     }
   }
 
@@ -199,8 +423,26 @@ class Lexer {
   static bool isDigit(char c) { return c >= '0' && c <= '9'; }
 
   Token next() {
-    int startLine = line_;
-    int startCol = col_;
+    size_t start = pos_;
+    Token token = nextToken(line_, col_);
+    token.offset = start;
+    token.length = pos_ - start;
+    token.leading = std::move(trivia_);
+    trivia_.clear();
+    if (!pendingDoc_.empty()) {
+      token.doc = std::move(pendingDoc_);
+      token.docLine = pendingDocLine_;
+      token.docCol = pendingDocCol_;
+    }
+    pendingDoc_.clear();
+    pendingDocLine_ = 0;
+    pendingDocCol_ = 0;
+    pendingDocIsLine_ = false;
+    pendingDocLastLine_ = 0;
+    return token;
+  }
+
+  Token nextToken(int startLine, int startCol) {
     char c = peek();
 
     // A `$name` token exists only for the sources the compiler generates. The
@@ -639,6 +881,26 @@ class Lexer {
 
 }  // namespace
 
+std::vector<std::string> keywords() {
+  std::vector<std::string> names;
+  names.reserve(sizeof(kKeywords) / sizeof(kKeywords[0]));
+  for (const auto& keyword : kKeywords) names.emplace_back(keyword.name);
+  return names;
+}
+
 std::vector<Token> lex(const std::string& source, int startLine, int startCol, bool internal) {
   return Lexer(source, startLine, startCol, internal).run();
+}
+
+LexedSource lexWithTrivia(const std::string& source, int startLine, int startCol, bool internal) {
+  Lexer lexer(source, startLine, startCol, internal);
+  lexer.setCollectTrivia(true);
+  LexedSource out;
+  out.source = lexer.source();
+  out.tokens = lexer.run();
+  if (!out.tokens.empty() && out.tokens.back().is(Tok::Eof)) {
+    out.trailing = std::move(out.tokens.back().leading);
+    out.tokens.back().leading.clear();
+  }
+  return out;
 }

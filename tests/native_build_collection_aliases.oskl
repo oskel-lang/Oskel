@@ -1,0 +1,78 @@
+// Fixture for `oskel build` and WebAssembly: the `Map` update surface, the
+// bulk `ArrayList` operations and the conventional collection spellings.
+//
+// The harness compares stdout byte for byte; there is no assertion here.
+
+import std.collections.ArrayDeque;
+import std.collections.ArrayList;
+import std.collections.HashMap;
+import std.collections.LinkedHashMap;
+import std.collections.LinkedQueue;
+import std.collections.LinkedStack;
+import std.collections as c;
+
+// --- ArrayList bulk operations ---------------------------------------------
+
+let xs = ArrayList();
+xs.addAll([1, 2, 3, 2, 4]);
+print("array =", xs.containsAll([1, 4]), xs.containsAll([1, 9]));
+print("array =", xs.removeIf((x: any) => x == 2).toArray());
+print("array =", xs.retainAll([4, 1]).toArray(), xs.removeAll([4]).toArray());
+print("array =", xs.equals(ArrayList().add(1)), xs.equals(ArrayList().add(2)), xs.equals([1]));
+
+// --- HashMap update surface -------------------------------------------------
+
+let map = HashMap();
+map.put("a", 1);
+print("map =", map.getOrDefault("a", 9), map.getOrDefault("z", 9));
+print("map =", map.computeIfAbsent("a", (k: any) => 99), map.computeIfAbsent("b", (k: any) => 2));
+print("map =", map.computeIfAbsent("e", (k: any) => nil), map.has("e"));
+print("map =", map.computeIfPresent("b", (k: any, v: any) => v + 10), map.computeIfPresent("missing", (k: any, v: any) => 1));
+print("map =", map.computeIfPresent("b", (k: any, v: any) => nil), map.has("b"));
+print("map =", map.compute("c", (k: any, v: any) => (v == nil ? 5 : v + 1)));
+print("map =", map.compute("c", (k: any, v: any) => (v == nil ? 5 : v + 1)));
+print("map =", map.compute("c", (k: any, v: any) => nil), map.has("c"));
+print("map =", map.merge("d", 3, (a: any, b: any) => a + b), map.merge("d", 4, (a: any, b: any) => a + b));
+print("map =", map.merge("d", 5, (a: any, b: any) => nil), map.has("d"));
+map.put("d", 9);
+print("map =", map.merge("d", nil, (a: any, b: any) => a + b), map.has("d"));
+map.put("x", 1).put("y", 2);
+print("map =", map.replaceAll((k: any, v: any) => v + 1).values());
+let nilMap = HashMap();
+nilMap.put("n", 1);
+nilMap.replaceAll((k: any, v: any) => nil);
+print("map =", nilMap.has("n"), nilMap.get("n"));
+print("map =", map.keySet().toArray(), map.entrySet());
+var seen = [];
+map.forEach((k: any, v: any) => seen[len(seen)] = k);
+print("map =", seen);
+
+let linked = LinkedHashMap();
+linked.put("b", 2).put("a", 1);
+print("linked =", linked.getOrDefault("a", 0), linked.getOrDefault("z", 0));
+print("linked =", linked.computeIfAbsent("c", (k: any) => 3), linked.computeIfPresent("c", (k: any, v: any) => v + 1));
+print("linked =", linked.compute("d", (k: any, v: any) => 4), linked.merge("d", 2, (a: any, b: any) => a + b));
+print("linked =", linked.replaceAll((k: any, v: any) => v + 1).values());
+print("linked =", linked.keys(), linked.keySet().toArray(), linked.entrySet());
+
+// --- conventional collection spellings -------------------------------------
+
+let deque = ArrayDeque();
+deque.pushBack(2).pushFront(1);
+print("deque =", deque.toArray(), deque.popFront(), deque.popBack(), type(deque));
+
+let queue = LinkedQueue();
+queue.enqueue("a").enqueue("b");
+print("queue =", queue.dequeue(), queue.peek(), type(queue));
+
+let stack = LinkedStack();
+stack.push(1).push(2);
+print("stack =", stack.pop(), stack.peek(), type(stack));
+
+let facadeDeque = c.ArrayDeque();
+facadeDeque.pushBack(1);
+let facadeQueue = c.LinkedQueue();
+facadeQueue.push(1);
+let facadeStack = c.LinkedStack();
+facadeStack.push(1);
+print("facade =", facadeDeque.toArray(), facadeQueue.toArray(), facadeStack.toArray());

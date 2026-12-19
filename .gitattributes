@@ -1,0 +1,21 @@
+# Every text file in this tree is LF, on every platform.
+#
+# `oskel fmt --check` treats a CRLF file as one it would rewrite and exits 1
+# (`tests/filecheck/format_check.oskl`), and `tests/check_std_docs.cmake`
+# compares the committed `docs/std` pages byte for byte against what
+# `oskeldoc` renders. A Windows checkout with `core.autocrlf` on turns both
+# red, which is what the `windows-latest` job reported; an explicit `eol=lf`
+# wins over the checkout setting and keeps the working tree byte-identical
+# everywhere.
+* text=auto eol=lf
+
+# cmd.exe reads a batch file with its own line ending.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Assets a test or a packager compares byte for byte.
+*.png binary
+*.gif binary
+*.ico binary
+*.icns binary
+*.pdf binary

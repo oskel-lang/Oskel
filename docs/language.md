@@ -1,6 +1,6 @@
 # Oskel Language Reference
 
-Language version: **0.5.0**
+Language version: **0.7.0**
 
 This guide describes the syntax and semantics of Oskel as implemented by the compiler and the register-based VM included in this repository.
 
@@ -11,71 +11,192 @@ The language surface this reference documents is implemented on the development 
 | Area | Development engine (`oskel`) | AOT backend (`oskelc` / `oskel build`) |
 | --- | --- | --- |
 | Language core: functions, closures, control flow, collections | ✅ | ✅ (subset the lowerer covers) |
-| Types, nullability, `struct`, `class`, `enum`, variadics, `import`, `switch`, `defer` (PHASE 6.5/6.8/6.9) | ✅ | ✅ (all are compile-time; `struct`/`class` are erased, `enum` members fold to `LOADK`, `switch`/`defer` lower to existing opcodes) |
-| `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` / `awaitReady` (PHASE 11.2.6d) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation, a parking timer, descriptor readiness and asynchronous socket reads | 🔶 same surface (future and task frames are maps built with existing opcodes; the drain loop parks in the `entry.wait` hook, `poll(2)` on Linux; `std.internal.net_async` is hosted POSIX) |
+| Types, nullability, `struct`, `class`, `enum`, variadics, `import`, `switch`, `match`, `defer` (PHASE 6.5/6.8/6.9/6.10.1) | ✅ | ✅ (all are compile-time; `struct`/`class` are erased, `enum` members fold to `LOADK`, `switch`/`defer` lower to existing opcodes) |
+| Generic functions and structs (post-1.0, type erasure) | ✅ explicit and inferred type arguments, substituted signature checks | ✅ erased before lowering; no new opcode |
+| `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` / `awaitReady` (PHASE 11.2.6d) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation, a parking timer, descriptor readiness and asynchronous socket reads | 🔶 same surface (future and task frames are maps built with existing opcodes; the drain loop parks in the `entry.wait` hook, `poll(2)` on Linux/macOS, `WSAPoll` on Windows; `std.internal.net_async` is hosted) |
 | `native fn` (PHASE 6.5) | ✅ | 🔶 only for the curated stubs the backend seeds; anything else fails the build (PHASE 7f) |
-| FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only; scalars, `cstring`/`ptr`, structs by value, C variadics and callbacks on x86-64 (PHASE 7f, §4.6) |
-| FFI with C (PHASE 6.6) | ✅ | 🔶 scalar `extern "C"` in `--mode hosted` only; FFI is hosted-only by design (PHASE 7f, §4.5) |
+| FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only, because a freestanding image has no host to resolve a symbol against (§16); scalars, `cstring`/`ptr`, structs by value, C variadics and callbacks on x86-64 (PHASE 7f, §4.5) |
 | `asm fn` (PHASE 13) | ✅ | 🔶 x86-64 AOT only; the VM traps and WebAssembly rejects a used declaration |
 | Safe memory (`std.mem`, PHASE 14.1–14.3) | ✅ `Buffer`/`Span`/`CString`, `Reader`/`Writer`, `f32`/`f64` accessors and the borrowed `ptrAt`/`Span.ptr` boundary | ✅ pure Oskel over the pointer and bit-cast builtins; WebAssembly too |
 | Dynamic FFI (`std.ffi`, BACKLOG §6 item 46) | ✅ `dlopen`/`dlsym`/`cfn` and the named layer over them (§12.8.4) | ⚠️ `dlopen`/`dlsym` in a **hosted** image (Linux, macOS x86-64, Windows); `cfn`, a freestanding image and WebAssembly get the dedicated refusal (exit 65) |
 
-| Error values, `pcall`, `try`/`catch`, unions, `@MustUse` (PHASE 6.7) | ✅ | ✅ `error` values, `try`/`catch` and `pcall` (PHASE 7c.5c/7c.5d); a raised error with no active `pcall` exits 70 |
+| Error values, `pcall`, `try`/`catch`, unions, `@MustUse`, `@Deprecated` (PHASE 6.7) | ✅ | ✅ `error` values, `try`/`catch` and `pcall` (PHASE 7c.5c/7c.5d); a raised error with no active `pcall` exits 70 |
 | JIT (PHASE 8) | 🔶 integer leaf protos (slices 1-4) | — (never) |
 
 ## Table of contents
 
 1. [Execution model](#1-execution-model)
 2. [Lexical structure](#2-lexical-structure)
+   - [2.1 Comments](#21-comments)
+   - [2.2 Identifiers and reserved words](#22-identifiers-and-reserved-words)
+   - [2.3 Numbers](#23-numbers)
+   - [2.4 Strings](#24-strings)
+   - [2.5 Interpolation](#25-interpolation)
+   - [2.6 Documentation comments](#26-documentation-comments)
 3. [Data types](#3-data-types)
+   - [3.1 Truthiness](#31-truthiness)
+   - [3.2 Equality](#32-equality)
+   - [3.3 Mutability and references](#33-mutability-and-references)
 4. [Variables and scope](#4-variables-and-scope)
-   - [4.6 Type annotations](#46-type-annotations)
-   - [4.7 `struct`](#47-struct)
-   - [4.8 `class`](#48-class)
-   - [4.8.1 `extends` and `super`](#481-extends-and-super)
-   - [4.8.2 `interface` and `trait`](#482-interface-and-trait)
-   - [4.9 `enum`](#49-enum)
-   - [4.10 `async fn`, `await`, `spawn`, `yield`, `cancel` and `sleep`](#410-async-fn-await-spawn-yield-cancel-and-sleep)
+   - [4.1 Declaration](#41-declaration)
+   - [4.2 Block scope](#42-block-scope)
+   - [4.3 Assignment](#43-assignment)
+   - [4.4 Function declarations](#44-function-declarations)
+   - [4.5 Type annotations](#45-type-annotations)
+   - [4.6 `struct`](#46-struct)
+   - [4.6.1 Generics](#461-generics)
+   - [4.7 `class`](#47-class)
+   - [4.7.1 `extends` and `super`](#471-extends-and-super)
+   - [4.7.2 `interface` and `trait`](#472-interface-and-trait)
+   - [4.8 `enum`](#48-enum)
+   - [4.9 `async fn`, `await`, `spawn`, `yield`, `cancel` and `sleep` (partial)](#49-async-fn-await-spawn-yield-cancel-and-sleep-partial)
 5. [Operators](#5-operators)
+   - [5.1 Precedence](#51-precedence)
+   - [5.2 Arithmetic](#52-arithmetic)
+   - [5.3 Comparison](#53-comparison)
+   - [5.4 Equality](#54-equality)
+   - [5.5 Logical](#55-logical)
+   - [5.6 Bitwise](#56-bitwise)
+   - [5.7 Membership](#57-membership)
+   - [5.8 Ternary](#58-ternary)
+   - [5.8.1 Null-safe operators](#581-null-safe-operators)
+   - [5.9 Assignment](#59-assignment)
+   - [5.10 Increment and decrement](#510-increment-and-decrement)
 6. [Statements](#6-statements)
+   - [6.1 Expression statements](#61-expression-statements)
+   - [6.2 Blocks](#62-blocks)
+   - [6.3 `if` / `else`](#63-if-else)
+   - [6.4 `while` and `do`/`while`](#64-while-and-dowhile)
+   - [6.5 Classic `for`](#65-classic-for)
+   - [6.6 `for ... in`](#66-for-in)
+   - [6.7 `break` and `continue`](#67-break-and-continue)
+   - [6.8 `return`](#68-return)
+   - [6.9 Function declarations](#69-function-declarations)
+   - [6.10 `switch`](#610-switch)
+   - [6.10.1 `match`](#6101-match)
+   - [6.11 `defer`](#611-defer)
 7. [Functions and closures](#7-functions-and-closures)
+   - [7.1 Declarations and calls](#71-declarations-and-calls)
+   - [7.2 Lambdas](#72-lambdas)
+   - [7.3 Recursive lambdas](#73-recursive-lambdas)
+   - [7.4 Closures](#74-closures)
+   - [7.5 Recursion and depth](#75-recursion-and-depth)
    - [7.6 `native fn`](#76-native-fn)
    - [7.6.1 `asm fn`](#761-asm-fn)
    - [7.7 `@MustUse`](#77-mustuse)
+   - [7.7.1 `@Deprecated`](#771-deprecated)
+   - [7.7.2 `@Public`](#772-public)
+   - [7.7.3 `@Override`](#773-override)
    - [7.8 User-defined annotations](#78-user-defined-annotations)
 8. [Arrays](#8-arrays)
+   - [8.1 Literals and indexes](#81-literals-and-indexes)
+   - [8.2 Members](#82-members)
+   - [8.3 Array methods](#83-array-methods)
 9. [Strings](#9-strings)
+   - [9.1 String methods](#91-string-methods)
 10. [Maps](#10-maps)
+   - [10.1 Literals](#101-literals)
+   - [10.2 Access and assignment](#102-access-and-assignment)
+   - [10.3 Members and collisions with methods](#103-members-and-collisions-with-methods)
+   - [10.4 Map methods](#104-map-methods)
 11. [Ranges](#11-ranges)
+   - [11.1 Syntax](#111-syntax)
+   - [11.2 Operations](#112-operations)
 12. [Standard library](#12-standard-library)
+   - [12.1 Console and input](#121-console-and-input)
+   - [12.2 Types and conversion](#122-types-and-conversion)
+   - [12.3 Math](#123-math)
+   - [12.4 Randomness and time](#124-randomness-and-time)
+   - [12.5 Utilities](#125-utilities)
+   - [12.6 Files](#126-files)
+   - [12.7 Assertions and control](#127-assertions-and-control)
+   - [12.8 FFI pointers](#128-ffi-pointers)
+   - [12.8.1 `std.mem` — safe memory buffers](#1281-stdmem-safe-memory-buffers)
+   - [12.8.2 `std.thread` — OS threads, mutexes and channels](#1282-stdthread-os-threads-mutexes-and-channels)
+   - [12.8.3 `std.clib` — the C error surface](#1283-stdclib-the-c-error-surface)
+   - [12.8.4 Dynamic FFI: `dlopen`, `dlsym` and `cfn`](#1284-dynamic-ffi-dlopen-dlsym-and-cfn)
+   - [12.9 JSON](#129-json)
+   - [12.10 Dates and time](#1210-dates-and-time)
+   - [12.11 Paths](#1211-paths)
+   - [12.12 Collections](#1212-collections)
+   - [12.13 Text](#1213-text)
+   - [12.14 I/O](#1214-io)
+   - [12.15 Filesystem](#1215-filesystem)
+   - [12.16 Process and system](#1216-process-and-system)
+   - [12.17 Bytes and binary codecs](#1217-bytes-and-binary-codecs)
+   - [12.18 Exact decimals](#1218-exact-decimals)
+   - [12.19 CSV](#1219-csv)
+   - [12.20 Hashing](#1220-hashing)
+   - [12.21 UUIDs](#1221-uuids)
+   - [12.22 URLs](#1222-urls)
+   - [12.23 Command-line arguments](#1223-command-line-arguments)
+   - [12.24 Logging](#1224-logging)
+   - [12.25 Semantic versions](#1225-semantic-versions)
+   - [12.26 Terminal styling](#1226-terminal-styling)
+   - [12.27 SQLite](#1227-sqlite)
+   - [12.28 Network addresses](#1228-network-addresses)
+   - [12.28.1 Hosted POSIX TCP sockets](#12281-hosted-posix-tcp-sockets)
+   - [12.28.2 Asynchronous socket reads](#12282-asynchronous-socket-reads)
+   - [12.29 Testing](#1229-testing)
+   - [12.30 HTTP messages](#1230-http-messages)
+   - [12.31 HTTP client](#1231-http-client)
+   - [12.32 Regular expressions](#1232-regular-expressions)
+   - [12.33 TOML](#1233-toml)
+   - [12.34 Statistics](#1234-statistics)
+   - [12.35 Randomness and sampling](#1235-randomness-and-sampling)
+   - [12.36 INI files](#1236-ini-files)
+   - [12.37 Glob patterns](#1237-glob-patterns)
+   - [12.38 SQL text](#1238-sql-text)
+   - [12.39 Database API](#1239-database-api)
+   - [12.40 Compression](#1240-compression)
+   - [12.41 Zstandard](#1241-zstandard)
+   - [12.42 ZIP archives](#1242-zip-archives)
+   - [12.43 Tar archives](#1243-tar-archives)
+   - [12.44 Text encodings](#1244-text-encodings)
+   - [12.45 XML](#1245-xml)
 13. [Errors and diagnostics](#13-errors-and-diagnostics)
-    - [13.3 Propagating and recovering: `try` and `catch`](#133-propagating-and-recovering-try-and-catch)
+   - [13.1 Recovering from an error: `pcall`](#131-recovering-from-an-error-pcall)
+   - [13.2 Errors as values](#132-errors-as-values)
+   - [13.3 Propagating and recovering: `try` and `catch`](#133-propagating-and-recovering-try-and-catch)
 14. [REPL](#14-repl)
 15. [Command line](#15-command-line)
+   - [15.1 Script arguments](#151-script-arguments)
 16. [Known limitations](#16-known-limitations)
 17. [Complete example](#17-complete-example)
 18. [Modules and `import`](#18-modules-and-import)
+   - [18.1 The four forms](#181-the-four-forms)
+   - [18.2 What a module exports](#182-what-a-module-exports)
+   - [18.3 Conflict detection](#183-conflict-detection)
+   - [18.4 Module resolution](#184-module-resolution)
+   - [18.5 Example](#185-example)
+   - [18.6 Class modules](#186-class-modules)
+   - [18.7 `export fn`: an entry point for a C caller](#187-export-fn-an-entry-point-for-a-c-caller)
 19. [File extensions](#19-file-extensions)
+   - [19.1 The `.oskc` image](#191-the-oskc-image)
 
 ---
+
+## 1. Execution model
 
 A Oskel program is a UTF-8 text file (extension `.oskl`). The pipeline is:
 
 1. **Lexer**: turns the text into tokens.
 2. **Parser**: builds an AST with a recursive-descent parser and operator precedence.
-3. **Compiler**: translates the AST to bytecode (39 opcodes today, register-based, under a hard budget of 40).
+3. **Compiler**: translates the AST to bytecode (41 opcodes today, register-based, under a hard budget of 50).
 4. **VM**: executes the bytecode.
 
 The AST is never executed: the `oskel` executable compiles source to bytecode and runs it on the register-based VM. The compiler and the VM implement the whole language surface this reference documents — functions, closures and control flow, collections, the type system with nullability, `struct` and `class` (PHASE 6.5/6.8), FFI with C (PHASE 6.6) and error values with `pcall`, `try`/`catch`, unions and `@MustUse` (PHASE 6.7). The AOT backend (PHASE 7) compiles the same source to a native binary through `oskelc` (also reachable as `oskel build`); §16 lists the host- and target-specific limits.
 
-The program runs from top to bottom in the global scope. Simple statements end with `;`. Statements with a block (`if`, `while`, `for`, `fn`) close with `}` and optionally accept a `;` after it.
+The program runs from top to bottom in the global scope. Simple statements end with `;`. A declaration or a statement with a block (`if`, `while`, `for`, `fn`, `struct`, `class`, `enum`, `interface`, `switch`, `match`) ends at its closing `}`: the brace already terminated it, so a `;` after it is an error.
 
 ```oskel
 let a = 1;
 if (a == 1) {
   print("one");
-}; // the ';' is optional after the block
+}
 ```
+
+An expression that happens to end in `}` is an ordinary statement and keeps its `;`: `let p = Point { x: 1 };` and `let f = () => { 0 };` are correct.
 
 A file may start with a `#!...` line (shebang); the lexer ignores it.
 
@@ -194,9 +315,70 @@ To write a literal `${`, escape the dollar sign:
 print("\${not evaluated}"); // ${not evaluated}
 ```
 
+The braces hold an **expression**, never a statement: `${1;}` is an error
+(`expected end of input, found ';'`), because a `;` there would terminate
+nothing.
+
 Strings are UTF-8 and **immutable**. Length and index operations work on code points, not bytes.
 
 ---
+
+### 2.6 Documentation comments
+
+A comment that starts with `/**` or `///` documents the declaration that
+follows it:
+
+```oskel
+/** A 2-D point.
+ *
+ * The origin is `Point(0, 0)`.
+ *
+ * @since 0.6.0
+ */
+class Point {
+  /// The horizontal coordinate.
+  x: int;
+
+  /// Euclidean distance to `other`.
+  /// @param other the point to measure against
+  /// @return the distance, never negative
+  fn distance(other: Point): double {
+    let dx = self.x - other.x;
+    let dy = self.y - other.y;
+    return math.sqrt(dx * dx + dy * dy);
+  }
+}
+```
+
+The body is Markdown. In a `/** ... */` block the leading `*` gutter is removed
+and the indentation after it is kept, so an indented code sample survives.
+Adjacent `///` lines join into one comment and the single space after `///` is
+removed.
+
+A blank line breaks a `///` group. Only the last comment before a declaration
+documents it, so an ordinary comment between the doc comment and the
+declaration detaches it. A comment that starts after code (`x = 1; /// note`)
+is an ordinary comment, and so are `////` and `/**/`.
+
+A doc comment at the top of the file **separated from the first declaration by
+a blank line** documents the module itself; a doc comment written directly
+above a declaration documents that declaration, first one included.
+
+A doc comment attaches to a module-level `fn`, `class` (and its fields and
+methods), `struct` and its fields, `enum` and its members, `@interface` and its
+fields, `interface` and its methods, `const`/`let`/`var`, `import` and
+`extern "C"` (and each function inside it). The comment before the first
+`import` documents the module.
+
+The JavaDoc tags are `@param`/`@arg`, `@return`/`@returns`,
+`@raises`/`@throws`, `@since`, `@deprecated`, `@see` and `@example`; an unknown
+tag is kept and rendered. `{@link X}`, `{@code X}` and `{@literal X}` are
+resolved inline.
+
+The text is compile-time metadata: the bytecode does not carry it, so a program
+with or without doc comments compiles to the same image. `oskel --docs-json
+<file.oskl>` prints the model and `oskeldoc` renders it; see
+[oskeldoc.md](oskeldoc.md).
 
 ## 3. Data types
 
@@ -213,7 +395,7 @@ Strings are UTF-8 and **immutable**. Length and index operations work on code po
 | `map` | Collection of string keys. | Preserves insertion order. Mutable and by reference. |
 | `function` | Native or user-defined functions. | First-class citizens. |
 | `range` | Interval of integers. | Immutable. |
-| `void` | (no values) | Return type only: a function that produces no value (see §4.6). Maps to C's `void` in the FFI. |
+| `void` | (no values) | Return type only: a function that produces no value (see §4.5). Maps to C's `void` in the FFI. |
 
 The `type(value)` function returns the name of the type as a string.
 
@@ -234,12 +416,25 @@ if (0) {
 }
 ```
 
+`??` is not truthiness: it falls back only on `nil`, so `0 ?? 5` is `0` and
+`"" ?? "x"` is `""`. `0 == false` is `false`; `==` does not coerce.
+
+This is deliberate: `if (x)` is a nil check and never an emptiness or zero
+test. `if (items)` is always true, so write `if (len(items) > 0)` when you
+mean "not empty". The opt-in `truthy-condition` lint
+(`oskelint --enable truthy-condition`) reports a condition that tests a known
+non-bool; see [oskelint](oskelint.md#truthy-condition-opt-in).
+
 ### 3.2 Equality
 
 - `int`, `float` and `double` are compared numerically: `1 == 1.0` and `1.5f == 1.5` are `true`.
 - Strings are compared by content.
 - Errors are compared by content (message and code).
 - Arrays and maps are compared **structurally**, in depth.
+- Class instances compare structurally over their **declared fields**; the
+  method table is not part of the comparison. The class name is part of the
+  identity, so an instance is never equal to a plain map or to an instance of a
+  different class (see §4.7).
 - Ranges compare start, end and inclusiveness.
 - Functions are compared by identity (the very same function).
 - Values of different types (except the numeric types) are not equal: `0 == false` is `false`.
@@ -296,7 +491,7 @@ An optional **type annotation** may follow the name: `let x: int = 5`. See
 
 `var` declares a mutable variable. `let` declares an immutable binding: assigning another value to it later is rejected at compile time by the bytecode compiler. Use `let` by default for values that never change, and `var` only when reassignment is needed.
 
-Immutability is also enforced by the engine, not only by the compiler: `SETGLOBAL` carries the write mode (a fresh declaration versus a later assignment), so the VM rejects an assignment to a `let`/`const` binding at run time. This closes the gap the compiler cannot see — a hand-built `.jolc` chunk, or an assignment that comes from a *different* compilation unit (a module body or a `:load`ed file) that mutates a `let` declared by the main program. Such an assignment is a runtime error (`cannot assign to immutable variable 'x'`) instead of silently rebinding the value.
+Immutability is also enforced by the engine, not only by the compiler: `SETGLOBAL` carries the write mode (a fresh declaration versus a later assignment), so the VM rejects an assignment to a `let`/`const` binding at run time. This closes the gap the compiler cannot see — a hand-built `.oskc` chunk, or an assignment that comes from a *different* compilation unit (a module body or a `:load`ed file) that mutates a `let` declared by the main program. Such an assignment is a runtime error (`cannot assign to immutable variable 'x'`) instead of silently rebinding the value.
 
 `const` is also immutable, but its value must be a compile-time constant expression: literals, arithmetic (`+ - * / %`), unary minus, comparisons and boolean operators over other constants, and references to other top-level `const` names (including forward references, which the parser resolves to a fixed point). Top-level `const` declarations are hoisted to the front of the program (in source order), so any statement — including one written before the declaration — may reference the constant. The parser folds each `const` initializer to a literal before the program runs, so uses of the name cost nothing at runtime. If an initializer cannot be folded (for example it calls a function or reads a `var`), the parser reports an error instead of silently falling back to runtime evaluation. Nested blocks fold their `const`s eagerly as well.
 
@@ -356,13 +551,24 @@ reachable after a later reassignment.
 Assignment looks the variable up in the current scope and, if it does not exist, in the parent scopes. It does not create new variables:
 
 ```oskel
-let x = 1;
+var x = 1;
 {
   x = 2; // modifies the outer x
 }
 print(x); // 2
 
 y = 3; // error: undefined variable 'y'
+```
+
+Only a `var` can be assigned after its declaration. Assigning to a `let` or a
+`const` is a compile error (§4.1), even from an inner block: shadowing creates a
+new binding, it does not make the outer one mutable.
+
+```oskel
+let x = 1;
+{
+  x = 2; // error: cannot assign to immutable variable 'x'
+}
 ```
 
 ### 4.4 Function declarations
@@ -373,7 +579,7 @@ y = 3; // error: undefined variable 'y'
 
 ---
 
-### 4.6 Type annotations
+### 4.5 Type annotations
 
 Oskel is dynamically typed, but a declaration, a parameter or a return value may
 carry an optional type annotation. Annotations are **compile-time metadata**:
@@ -389,14 +595,29 @@ is a *hint*: the VM ignores it, a missing annotation means "unknown" rather than
 specializes. Nothing about the program's behaviour changes.
 
 Oskel is migrating to a strongly typed model where `any` is the only dynamic
-type, and the first step is the signature rule: a `fn` or lambda whose parameter
-or return type is not written out is an error, and the message names `any` as
-the escape for a value that must stay dynamic. The rule is on by default.
+type, and the first step is the signature rule: a named `fn` whose parameter or
+return type is not written out is an error, and the message names `any` as the
+escape for a value that must stay dynamic. The rule is on by default. A lambda
+is not covered -- it infers its parameter types (see below).
 
 ```oskel
 fn add(a, b) { return a + b; }            // error: 'a' needs a type
 fn add(a: any, b: any): any { ... }      // ok: `any` is explicit
 fn greet(): void { ... }                 // ok: nothing to return
+```
+
+A **lambda** is not covered by the rule: it infers its parameter types from
+context -- a call argument's callback, or the annotation on the binding it is
+assigned to -- and is dynamic when there is none, so it never needs a type
+annotation. The parameter is then dynamic, because the language tracks no
+collection element type, so the body is checked like an `any` value. An explicit
+parameter is still checked against its type.
+
+```oskel
+xs.filter(n => n % 2 == 0)     // ok: a callback, the parameter is inferred
+let double = n => n * 2        // ok: bound to a variable, so dynamic
+let typed = (n: int) => n * 2  // ok: an explicit parameter is checked
+fn apply(f) { return f(1); }   // error: a named `fn` still needs types
 ```
 
 A file that predates the rule says so once, in its leading comment block:
@@ -430,7 +651,7 @@ fn add(a: int, b: int): int {
 
 The accepted type names are the primitives reported by `type()`: `nil`, `bool`,
 `int`, `float`, `double`, `string`, `error`, `array`, `map`, `function` and
-`range`, plus `any`, plus the name of a `struct` (§4.7) or a `class` (§4.8)
+`range`, plus `any`, plus the name of a `struct` (§4.6) or a `class` (§4.7)
 declared in the file. A name that is not one of these is a compile error.
 `void` is accepted **only as a return type** (see below).
 
@@ -573,7 +794,7 @@ extern "C" fn sqrt(x: float): float;       // single: explicit ABI
 The single-line forms are sugar for a one-entry block. The block's ABI is a
 plain string literal and only `"C"` is supported.
 Each entry is a bodyless `fn ...;`; the compiler validates the signature against
-the FFI type vocabulary (see §4.6) and records it as compile-time metadata on
+the FFI type vocabulary (see §4.5) and records it as compile-time metadata on
 the proto, so a declaration emits no bytecode of its own. Declarations are
 hoisted, so a function may call one declared later. Like `import`, `struct` and
 `native fn`, they are module-level metadata: nesting one is a compile error.
@@ -622,7 +843,7 @@ through the pointer cannot mutate the Oskel string. A `string` is not a valid
 `nil` (NULL) and an owned `cstring`/buffer, whose bytes are the address the C
 callee receives.
 
-**Structs by value.** A `struct` (see §4.7) can also cross the C boundary, both
+**Structs by value.** A `struct` (see §4.6) can also cross the C boundary, both
 as a parameter and as a return value. A struct is a map at runtime, so the
 compiler records its field layout from the declaration and the marshalling
 moves the bytes across the ABI in registers:
@@ -856,9 +1077,12 @@ annotation is checked like every other type and then erased, so it adds no
 opcode.
 
 ```oskel
-let value: int | string = 1;
+var value: int | string = 1;
 value = "text";                 // the other alternative is accepted too
-let result: int | error = try parse(input);
+
+fn load(input: string): int | error {
+  return parse(input);          // `parse` already returns the same union
+}
 ```
 
 `nil` is not written as a union member: `int | nil` is the same type as `int?`,
@@ -900,12 +1124,118 @@ fn parse(s: string): int | error { ... }
 let recovered = parse(input) catch 0;    // int
 ```
 
+**Consuming a union.** The type checker narrows a union along the branches of
+an `if`, so an alternative can be used where a single type is required. Four
+checks prove an alternative, and the branch that proves it sees the narrowed
+type:
+
+- `type(x) == "T"` (or `"T" == type(x)`) narrows `x` to `T`; the `else` branch
+  gets the union with `T` removed (`int | string` becomes `string` there).
+- `type(x) != "T"` swaps the two branches.
+- `isError(x)` narrows `x` to `error`; `!isError(x)` and the `else` branch get
+  the union with `error` removed.
+- `x != nil` drops the `?` (`string?` becomes `string`); `x == nil` is the
+  complement.
+
+`&&` narrows both operands in the true branch and `||` both in the false one,
+and two checks on the same variable compose. A `then` branch that cannot fall
+through (`return`, `break`, `continue`, or an `if` with both branches closed)
+keeps its negation in force on the code after the `if`, which is the
+guard-clause idiom:
+
+```oskel
+fn unwrap(result: int | error): int {
+  if (isError(result)) {
+    return -1;
+  }
+  return result + 1;          // result is an int here
+}
+
+let value: int | string = pick();
+if (type(value) == "string") {
+  print(value.upper());       // value is a string here
+} else {
+  print(value + 1);           // ... and an int here
+}
+```
+
+The narrowing is compile-time metadata, erased like every annotation: the value
+keeps its runtime type and the bytecode is identical with or without it. It is
+deliberately conservative. It applies to a **simple variable** (not a member or
+an index), only in the branch it proves (and after an `if` whose other branch
+cannot fall through), and only in the current function (a closure starts from
+the declared types). An assignment to the variable
+replaces the narrowed type with the assigned value's, while a compound or
+logical assignment (`+=`, `&&=`) drops it. A function call is not assumed to
+mutate a captured variable, so narrowing a variable a call can change is a
+hint, not a proof; check again after the call when it matters. A `match`
+(§6.10.1) dispatches over the alternatives and narrows the subject in each arm;
+the checks above remain the way to branch without one.
+
+Use a union when the two alternatives share the operations the caller performs;
+when the caller must branch on the alternative, the checks above or an `error`
+result model it.
+
+**A member needs every alternative.** That rule is enforced statically: a member
+read, call or write on a union is accepted only when **every** alternative
+answers it, because the value narrows to one of them at run time and the others
+would raise. `string | array` keeps `length` (an `int` on both) and
+`error | map` keeps `message`; `r.upper()` on `int | string` is rejected as
+`type 'int | string' has no member 'upper'`, and a write to a field one class
+lacks fails the same way. An open type is exempt -- a `map` stores keys under
+any spelling, `any` is dynamic, and a type this module does not declare is not
+guessed at -- and the check is compile-time only, so the bytecode and the
+runtime are unchanged. Narrow first (`if (isError(v))`, `match`, or the checked
+`v as error` downcast) when the member belongs to one alternative.
+
+**A builtin owner has a fixed surface.** The same check applies to a receiver
+whose type is a single builtin: `string`, `array`, `range` and `error` answer
+exactly the names the language gives them, so `"x".uppr()`, `xs.pussh(1)` and
+`e.msg` are rejected as `type 'string' has no member 'uppr'` where they are
+written, instead of failing at run time -- or, in a native build, at build time.
+The collection names are the shared table the VM, the native backend and
+WebAssembly all bind (`native::methods::kEntries`), so the check cannot accept a
+name one engine lacks. A nullable receiver is checked against the type its name
+carries (`s?.uppr()` on a `string?` is still a typo), while a `map`, a class, a
+struct and `any` stay **open**: a `map` stores any key, a class instance answers
+an undeclared read with `nil`, and a type this module does not declare is not
+guessed at.
+
+#### Checked downcast (`x as T`)
+
+`any` is the escape hatch, and `x as T` is the checked way back out of it. The
+cast asks the engine what the value is, exactly as `match` does, and raises
+`cannot cast 'X' to 'T'` when it is not the named type:
+
+```oskel
+var boxed: any = "oskel";
+print((boxed as string).upper());        // OSKEL: the type is now string
+let bad: string = boxed as int;          // runtime error: cannot cast 'string' to 'int'
+```
+
+A cast is a **type test, not a conversion**. `1 as double` fails because the
+value really is an `int`; `double(1)` is the conversion. The target is one
+runtime type name -- the vocabulary `type()` reports (`int`, `float`, `double`,
+`bool`, `string`, `error`, `array`, `map`, `function`, `range`) or a class name,
+which tests the class the instance was built from. `T?` and `T | U` are
+rejected: a cast names one test, and `match` (§6.10.1) is the construct that
+handles alternatives.
+
+The check is erased into code, not into a type: it is the same
+`type(v) == "T"` comparison `match` builds, so a program behaves identically on
+the VM, in a compiled image and in a WebAssembly module, and a failure is an
+ordinary runtime error (`pcall` observes it). When the compiler already knows
+the value has the target type the test is not emitted at all. A cast does not
+replace the annotations of §4.5 -- assigning an `any` to a narrower type is
+still accepted without a check -- so write `as` where a wrong assumption should
+fail loudly rather than be reinterpreted silently.
+
 ---
 
-### 4.7 `struct`
+### 4.6 `struct`
 
 A `struct` is a named, data-only shape: a fixed set of fields with optional
-type annotations. It has no methods and no inheritance. A `class` (§4.8) is the
+type annotations. It has no methods and no inheritance. A `class` (§4.7) is the
 method-carrying form: it is sugar over the same map shape plus closures, so a
 `struct` remains the lighter choice when no behaviour is attached. Like
 `import`, a `struct` is
@@ -984,7 +1314,92 @@ therefore exports **constructor functions** rather than the type name:
 `std.datetime` (§12.10) declares `struct Date`/`struct DateTime` and exports
 `date`/`datetime`, which return the maps.
 
-### 4.8 `class`
+### 4.6.1 Generics
+
+A `fn` or `struct` may declare **type parameters** after its name. They are
+compile-time names the body may use as annotations, and every call or literal
+substitutes them. This is **type erasure**, not monomorphization: a generic
+function is compiled once, a generic struct value is still a plain map, and no
+opcode, VM path or AOT path is specialized per instantiation.
+
+```oskel
+fn identity<T>(x: T): T {
+  return x;
+}
+
+struct Box<T> {
+  value: T;
+}
+
+let a = identity(1);                 // T inferred as int
+let b: string = identity("text");    // T inferred as string
+let c = identity<int>(2);            // explicit type argument
+let box = Box { value: 7 };          // Box<int>, inferred from the field
+let typed: Box<string> = Box<string> { value: "seven" };
+```
+
+A **generic function** infers each type argument from the annotated parameter
+it appears in. If a type parameter does not appear in any parameter, write it
+explicitly:
+
+```oskel
+fn empty<T>(): T? {
+  return nil;
+}
+
+let n: int? = empty<int>();
+```
+
+A **generic struct** infers its arguments from its typed fields when the
+literal omits them. Every type parameter must be inferable, or the literal must
+write the arguments:
+
+```oskel
+struct Pair<A, B> { first: A; second: B; }
+
+let p = Pair { first: 1, second: "one" };       // Pair<int, string>
+let q = Pair<int, string> { first: 2, second: "two" };
+```
+
+The substituted types flow through expressions. `Box { value: 1 }.value` is an
+`int`, and a generic function that returns `Box<T>` gives its caller a
+`Box<int>` when called with an `int`:
+
+```oskel
+fn boxOf<T>(value: T): Box<T> {
+  return Box<T> { value: value };
+}
+
+let boxed = boxOf(3);
+let n: int = boxed.value;   // checked as int
+```
+
+The usual annotation rules apply to the substituted signature. A call with
+conflicting inference, a missing inference, the wrong number of type
+arguments, or an argument that does not fit the substituted parameter is a
+compile error:
+
+```oskel
+fn same<T>(a: T, b: T): T { return a; }
+
+let ok = same(1, 2);
+let bad = same(1, "one");        // error: the arguments disagree
+let alsoBad = identity<int>("x"); // error: cannot assign 'string' to 'int'
+```
+
+A type parameter is a type name only inside its declaration. It has no bounds,
+and the body is compiled once against the parameter names, not once per
+instantiation: an operation on a `T` is not re-checked for every call, so it
+still relies on the dynamic run-time check. The runtime value remains dynamic,
+so a generic container can still hold any value if its annotation says `any`.
+
+Current limits: generic **classes** are not supported, a generic type may not
+appear as a member of a union (write a non-generic wrapper or use `any`), and
+generic declarations are not exported by `import` (export constructor
+functions, like a struct). The AOT backend needs no special case: the
+annotations are erased before lowering.
+
+### 4.7 `class`
 
 A `class` is a named shape **with methods**. It is deliberately the smallest
 step beyond `struct`, and it is **pure sugar**: the parser rewrites the
@@ -1023,10 +1438,10 @@ The design has three hard rules:
   `self` is reserved inside a class body (it cannot be a field, a method or a
   parameter).
 - **Single inheritance, explicitly requested.** A class may extend one parent
-  with `extends` and reach it with `super` (§4.8.1). Without `extends` a class is
+  with `extends` and reach it with `super` (§4.7.1). Without `extends` a class is
   a flat shape, and composition (a field that holds another class's instance)
   remains the alternative. Multiple inheritance is not supported; a class may
-  implement several interfaces (§4.8.2).
+  implement several interfaces (§4.7.2).
 
 **The desugaring.** The class above compiles to the equivalent of:
 
@@ -1060,7 +1475,7 @@ caller writes after the class name are forwarded to `init`, so the arity of
 `Point(...)` is the arity `init` declares. Without `init` (and with no parent
 that declares one) the fields keep their initial `nil` and the constructor takes
 no arguments; a child without `init` inherits the nearest parent `init` and its
-parameters (§4.8.1):
+parameters (§4.7.1):
 
 ```oskel
 class Counter {
@@ -1223,9 +1638,13 @@ let r: Rect = Rect(3, 5);
 print(area(r));   // 15
 ```
 
-Two instances are distinct map values, and because their method entries are
-distinct closures (closures compare by identity, §3.2), two instances compare
-unequal even when every field matches. Compare fields, not instances.
+Two instances of the same class compare structurally over their declared
+fields (§3.2): the method table lives outside the map entries, so the
+per-instance method closures never take part in `==`. The class name is part of
+the identity, so an instance is never equal to a plain map — the `struct Point`
+distinction — or to an instance of a different class, including a subclass
+instance against its parent. The identity is the class **name**, so a class of
+the same name declared in another module is the same class.
 
 Because a class desugars to a top-level constructor `fn`, its name **is** a
 module's public name: a class declared in a module is reachable through the
@@ -1237,7 +1656,7 @@ instead when it wants to keep the class itself private.
 `class` is a **reserved word** from 0.1.0 on: a variable or function named
 `class` no longer parses.
 
-### 4.8.1 `extends` and `super`
+### 4.7.1 `extends` and `super`
 
 A class may extend **one** parent class. The child inherits every parent field
 and method, may add its own, and may override a method with one of the same
@@ -1284,6 +1703,11 @@ print(type(Puppy("Bit")));        // Puppy
   its parameter list, because it defines the child's constructor signature; an
   ordinary method may not. Overriding an `async fn` with a synchronous method
   (or the reverse) is a compile error.
+- **`@Override` asserts that a method overrides something.** A method marked
+  `@Override` must override one the parent declares or one an implemented
+  interface requires; otherwise the compiler reports it instead of accepting a
+  method that is a silent addition (§7.7.3). The annotation is compile-time
+  metadata and emits nothing.
 - **Fields are inherited, not copied into the child declaration.** A child may
   not redeclare a parent field, and a field may not share a name with a method
   anywhere in the hierarchy: both are keys of the same instance map. Parent
@@ -1321,7 +1745,15 @@ module. The generated field and method builders stay internal (`$` names), so
 they do not become user-visible exports; they are reachable only through the
 class the import binds.
 
-### 4.8.2 `interface` and `trait`
+A plain `import modules.animals;` binds `animals.Animal` (and
+`modules.animals.Animal`), never `Animal` on its own, so `extends Animal` after
+it is an error rather than a silent addition: the diagnostic names the modules
+the file does import (`class 'Dog' extends unknown class 'Animal' (this file
+imports: modules.animals)`). A selective import (`import { Animal } from
+modules.animals;`) or a wildcard is what binds the plain name, and the same
+rule holds for the interfaces of an `implements` list.
+
+### 4.7.2 `interface` and `trait`
 
 
 An `interface` declares a **compile-time contract**: a set of method names and
@@ -1405,10 +1837,10 @@ classes and a call dispatches to the receiver's own method table. The compiler
 does use the declared hierarchy for assignability, so an instance of a class
 that implements an interface (directly or through a parent) can bind to an
 annotation naming that interface. Inheritance itself is limited to one parent
-class (§4.8.1); an interface contributes method signatures and optional default
+class (§4.7.1); an interface contributes method signatures and optional default
 bodies, not fields or state.
 
-### 4.9 `enum`
+### 4.8 `enum`
 
 An `enum` declares a **scoped set of integer constants**. The declaration is
 compile-time metadata: it emits no bytecode, adds no opcode, and each use folds
@@ -1511,7 +1943,7 @@ not as a runtime global.
 
 ---
 
-### 4.10 `async fn`, `await`, `spawn`, `yield`, `cancel` and `sleep` (partial)
+### 4.9 `async fn`, `await`, `spawn`, `yield`, `cancel` and `sleep` (partial)
 
 > **PHASE 11.2.3 suspends every construct that can contain an `await`; 11.2.4a adds top-level `await`.**
 > Calling an `async fn` returns a pending `Future` and enqueues its task;
@@ -1678,7 +2110,9 @@ on kernel handles with `WaitForMultipleObjects` and parks its timer in `Sleep`.
 Bare metal has no descriptor source, so it spins on its monotonic clock for the
 timer and reports a descriptor set as a runtime error. A WebAssembly module
 parks its timer in the host's `oskel.sleep` import and reports a descriptor set
-as unsupported -- `docs/BACKLOG.md` §6 item 32 tracks the remaining bindings.
+as unsupported. Neither target has a descriptor source, so the descriptor
+bindings there are open by design and a program that needs them belongs on a
+hosted target.
 
 ```oskel
 async fn ticker(): void {
@@ -2197,7 +2631,26 @@ for n in 0..10 {
 }
 ```
 
-They only affect the innermost loop. They cannot cross a function boundary: a `break` inside a function that is not in a loop is an error, even if the function is called from inside a loop.
+They only affect the innermost loop by default. A loop may be named with a
+label before it, and `break`/`continue` may name that label to leave or
+re-test an outer loop instead:
+
+```oskel
+search: for row in 0..9 {
+  for col in 0..9 {
+    if (row * 9 + col == target) {
+      found = row * 9 + col;
+      break search;
+    }
+  }
+}
+```
+
+A label may precede only a `for`, `while` or `do` loop. The name is visible
+only inside that loop's body, the innermost loop with the name wins when a
+nested loop reuses it, and a name that no enclosing loop declares is an error.
+Like the unlabeled form, a labeled jump cannot cross a function boundary, and
+`break`/`continue` inside a `defer` block cannot leave it.
 
 ### 6.8 `return`
 
@@ -2257,6 +2710,121 @@ fn classify(n) {
   }
 }
 ```
+
+### 6.10.1 `match`
+
+```oskel
+enum Color { RED, GREEN, BLUE }
+
+fn describe(v: int | string | error): string {
+  var out = "";
+  match (v) {
+    case 0:                    { out = "zero"; }
+    case 1 | 2:                { out = "small"; }
+    case 3..=5:                { out = "a few"; }
+    case int:                  { out = "int " + str(v); }  // v is an int here
+    case string if len(v) > 3: { out = "long text"; }      // a guard
+    case string:               { out = "text"; }
+    case error(e):             { out = "error: " + e.message; }
+  }
+  return out;
+}
+```
+
+`match` dispatches on the **shape** of a value instead of on one equality test.
+The subject is evaluated once and the arms are tested in order; the first pattern
+that matches (and whose guard is true) runs, and control leaves the `match`.
+There is no fallthrough, exactly like `switch`.
+
+`match` has two forms. As a **statement** each arm runs a `{ ... }` block and the
+construct has no value. Where a value is expected -- `return`, a `let`, an
+assignment, a call argument -- each arm is an **expression** instead, and the
+expression of the first matching arm is the value of the whole `match`:
+
+```oskel
+fn describe(v: int | string | error): string {
+  return match (v) {
+    case 0:                    "zero";
+    case 1 | 2:                "small";
+    case 3..=5:                "a few";
+    case int:                  "int " + str(v);      // v is an int here
+    case string if len(v) > 3: "long text";
+    case string:               "text";
+    case error(e):             "error: " + e.message;
+  };
+}
+```
+
+Both forms share the subject, the patterns, the guards, the narrowing and the
+exhaustiveness rule; only the body differs. In the expression form a `{ ... }` is
+a map literal, not a block -- the block spelling belongs to the statement form.
+
+| Pattern | Matches |
+| --- | --- |
+| `1`, `-2`, `"a"`, `true`, `nil`, `Color.RED`, `LIMIT` | that fixed value (`EQ`) |
+| `1..5`, `1..=5` | an `int` in the range (`IN`) |
+| `int`, `float`, `double`, `bool`, `string`, `error`, `array`, `map`, `function`, `range` | a value whose `type()` is that name |
+| `error(e)` | an error, binding it to `e` |
+| `Point { x, y }` | a struct or class value, binding the fields |
+| `[a, b]`, `[first, ...rest]` | an array of that length, binding the elements |
+| `let name` | anything, binding the subject |
+| `_` | anything, binding nothing |
+
+Several patterns may share one arm (`case 1 | 2:`); an arm with more than one
+pattern cannot bind names, because the body would see a name only one of the
+alternatives produced. A **guard** (`case string if len(v) > 0:`) runs after the
+pattern matched and before the body; when it is false the next arm is tried. The
+body is a `{ ... }` block with its own scope, and the names a pattern binds live
+in that scope. Inside a destructuring pattern a bare name **binds** the value
+(`Point { x, y }`, `[a, b]`), while at the top of an arm a bare name is a
+constant or an enum member, because `let name` is the explicit binding spelling
+there.
+
+A **type pattern narrows** the subject inside its arm (§4.5), so `v + 1` is an
+`int` addition in `case int:` above and `e.message` reads an error field in
+`case error(e):`. That is what finally makes a union useful at a call site:
+
+```oskel
+match (result) {          // result: int | error
+  case int:      { print(result + 1); }
+  case error(e): { print(e.message); }
+}
+```
+
+The match must be **exhaustive**, and that is checked at compile time: a
+`default` arm, a `let`/`_` pattern, every member of an enum subject, both `true`
+and `false` for a `bool`, or every alternative of a union (plus `nil` when it is
+nullable) covers it. Anything else is a compile error naming what is missing, so
+a value can never fall through silently. A pattern after a catch-all that has no
+guard is unreachable and is rejected too. In the expression form the same rule is
+what guarantees that an arm always answers.
+
+A **struct pattern** can only prove "is a map", because a struct is erased at run
+time (§4.6): `case Point { x, y }` matches any map with those fields (a missing
+field binds `nil`). A **class pattern** proves the class name, because a class
+instance reports it (`type(p) == "Point"`); a subclass instance reports its own
+class, so a match on a class still needs a `default`. A range pattern only tests
+an integer (the compiler emits the type test), so `case 1..5` never raises on a
+string.
+
+The subject's own type is not changed by a `match`: if a value does not fit its
+declared type at run time, no arm matches. The statement then does nothing, the
+same rule `switch` follows, and the expression form answers `nil` -- it still has
+to produce a value. Because the tests are built from `EQ`, `IN`,
+`GETTABLE`, `LT`, `JMP` and the `type`/`len`/`$slice` builtins, `match` adds no
+opcode and runs identically on the VM, a compiled binary and WebAssembly.
+
+```oskel
+match (value) {
+  case Point { x, y }:   { print(x + y); }
+  case [a, b]:           { print(a + b); }
+  case [first, ...rest]: { print(first, len(rest)); }
+  default:               { print("something else"); }
+}
+```
+
+`match` is a keyword, so the standard library's glob and regex matchers are
+spelled `std.glob.matches` and `std.regex.matches`.
 
 ### 6.11 `defer`
 
@@ -2502,7 +3070,11 @@ Oskel source, without a macro layer (there is no `asm!`). The declaration is
 module-level metadata, like `native fn` and `extern "C"`; the body is a
 target-neutral list of instructions that the AOT backend assembles. The
 development VM cannot execute the body and the WebAssembly backend has no
-inline assembly, so a call is a trap on the VM and a build error on WASM.
+inline assembly, so a call is a trap on the VM and a build error on WASM. Treat
+an `asm fn` as **native-only**: a program that calls one is not portable across
+the three engines. For portable code use a plain `fn` over the standard library
+(and `extern "C"` for hosted code); `asm fn` is the escape hatch for the bare
+metal and freestanding targets that need it.
 
 ```oskel
 asm fn add(a: int64, b: int64): int64 {
@@ -2517,27 +3089,68 @@ The signature is the same as `fn`: typed parameters, an optional return type,
 and a body in braces. Each instruction is `mnemonic operands;` with operands
 separated by commas. An operand is a 64-bit register (`rax`..`r15`), a 32-bit
 sub-register (`eax`..`r15d`), a 16-bit sub-register (`ax`..`r15w`), a low-byte
-sub-register (`al`..`r15b`, including `spl`/`bpl`/`sil`/`dil`), an integer
-literal, or a memory operand `[base+disp]` / `[base-disp]`. The body sees the
-target's argument registers (System V: `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`;
-Win64: `rcx`, `rdx`, `r8`, `r9`) and returns in `rax`; the compiler emits the
-prologue and the epilogue, so a body must not `ret` or `leave` (nor write `rbp`/`rsp`).
+sub-register (`al`..`r15b`, including `spl`/`bpl`/`sil`/`dil`), an SSE
+register (`xmm0`..`xmm15`), an integer literal, or a memory operand
+`[base+disp]` / `[base-disp]` / `[base+index*scale+disp]`. A memory operand
+may carry an explicit width before the bracket (`byte`, `word`, `dword` or
+`qword`), which a memory-immediate `mov` needs because the immediate alone
+does not name a width; only `mov` accepts the width, and on a register form it
+must match the register. The body names integer and pointer arguments with the
+System V GPRs (`rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`) and `float`/`double`
+arguments with the XMM registers in their declaration order (`xmm0`, `xmm1`,
+...); an integer or pointer result comes back in `rax` and a floating-point
+result in `xmm0`. The compiler emits the prologue and the epilogue, so a body
+must not `ret` or `leave` (nor write `rbp`/`rsp`).
 
-The first slices are general-purpose-register only. They support `mov`
-(register, immediate, `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp`
-(register or immediate), `shl`/`shr` (imm8 or `cl`), `lea` (64/32/16-bit
-destination), `push`/`pop` (64-bit or 16-bit register), `syscall`, `nop`, `hlt`,
-`cli`/`sti`/`cld`, `iretq`, `int imm8`, `in al, dx`, `out dx, al`, `cpuid`,
-`rdtsc` and `test` (`test al, imm8`, `test r64, imm`, `test r64, r64`) — the
-flag-only bit probe a poll loop needs, since `and al, 0x20` would destroy the
-byte it examines. A 32-bit write zero-extends into the 64-bit register; a 16-bit or
-8-bit write leaves the upper bits alone. The operands of one instruction must
-have the same width. The high-byte registers (`ah`, `ch`, `dh`, `bh`) and an
-indexed memory operand (`[rax+rbx*8]`) are a compile error with the
-instruction's source position, not a mis-encoded instruction. A floating-point,
-struct or callback parameter/return and a C variadic are rejected at compile
-time, because the body's ABI is the scalar integer path; a `ptr` or `cstring`
-parameter travels as the raw address.
+The GPR surface supports `mov`
+(register, immediate, `[base+disp]` or `[base+index*scale+disp]`, and a
+memory-immediate form with an explicit `byte`/`word`/`dword`/`qword` width),
+`add`/`sub`/`and`/`or`/`xor`/`cmp` (register or immediate), `shl`/`shr`
+(imm8 or `cl`), `lea` (64/32/16-bit destination), `push`/`pop` (64-bit or
+16-bit register), `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`,
+`int imm8`, `in al, dx`, `out dx, al`, `cpuid`, `rdtsc` and `test`
+(`test al, imm8`, `test ah, imm8`, `test ah, al`, `test r64, imm`,
+`test r64, r64`) — the flag-only bit probe a poll loop needs, since
+`and al, 0x20` would destroy the byte it examines. A 32-bit write zero-extends
+into the 64-bit register; a 16-bit or 8-bit write leaves the upper bits alone.
+The operands of one instruction must have the same width. The byte registers
+include `al`..`r15b`, `spl`/`bpl`/`sil`/`dil` and the high-byte
+`ah`/`ch`/`dh`/`bh`; high-byte forms carry no REX prefix, so mixing one with an
+extended register or a REX-requiring memory base/index is a compile error with
+the instruction's source position, not a mis-encoded instruction. A memory
+operand may carry an explicit `byte`/`word`/`dword`/`qword` width; a
+memory-immediate `mov` needs it, and a register form must match it. An indexed
+memory operand uses a 64-bit index and scale 1/2/4/8; `rsp`/`r12` cannot be the
+index. A `float`/`double` parameter or return is supported; a struct or
+callback parameter/return and a C variadic are rejected at compile time,
+because they need an aggregate or variadic marshalling the asm prologue does
+not expose. A `ptr` or `cstring` parameter travels as the raw address.
+
+The SSE surface adds `xmm0`..`xmm15` and scalar double operations. `movsd`
+moves an xmm register to or from another xmm register or `[base+disp]` (the
+indexed form is included); `movq` moves the raw 64-bit payload between an xmm
+register and a GPR. The arithmetic mnemonics are `addsd`, `subsd`, `mulsd`,
+`divsd` and `sqrtsd`; `ucomisd` compares two doubles and sets the flags;
+`xorps` is the usual zeroing idiom; `cvtsi2sd`/`cvttsd2si` convert between a
+64-bit integer and a double, and `cvtsd2ss`/`cvtss2sd` narrow and widen. An
+xmm register in a GPR-only instruction, a GPR where an xmm operand is required,
+a GPR-to-GPR `movq` and an xmm memory base are compile errors. A `float` or
+`double` parameter arrives in `xmm0`, `xmm1`, ... and a result returns in
+`xmm0`, so the body can work on it directly. The bit-level form is still
+available when a caller wants to pass the payload through a GPR:
+
+```oskel
+asm fn addDoubleBits(a: int64, b: int64): int64 {
+    movq xmm0, rdi;
+    movq xmm1, rsi;
+    addsd xmm0, xmm1;
+    movq rax, xmm0;
+}
+
+asm fn addDoubles(a: double, b: double): double {
+    addsd xmm0, xmm1;
+}
+```
 
 A body may define branch targets and jump to them (PHASE 16.1). `@name:`
 defines a label and `jmp`/`jcc` take one as their only operand, so a poll loop
@@ -2553,15 +3166,21 @@ asm fn waitReady(): void {
 }
 ```
 
-A body names its arguments with the System V registers on both targets: a
-Microsoft x64 build copies `rcx`/`rdx`/`r8`/`r9` into `rdi`/`rsi`/`rdx`/`rcx`
-before the body runs, so one body is correct on Linux and Windows. A fifth
+A body uses the same argument contract on both targets: a
+Microsoft x64 build remaps the positional `rcx`/`rdx`/`r8`/`r9` GPRs and the
+XMM registers into `rdi`/`rsi`/`rdx`/`rcx` and `xmm0`, `xmm1`, ... before the
+body runs, so one body is correct on Linux and Windows. A fifth integer
 argument and later are at `[rbp+16]` on System V and at `[rbp+48]` on Microsoft
-x64, where the 32-byte shadow space separates them from the return address.
+x64, where the 32-byte shadow space separates them from the return address. A
+floating-point argument that the target passes on the stack (the fifth Win64
+argument or the ninth System V SSE argument) is rejected with a lowering error,
+because the body has no stack-argument convention for it.
 
 The condition codes are `je`/`jz`, `jne`/`jnz`, `jl`, `jle`, `jg`, `jge`, `jb`,
-`jbe`, `ja` and `jae`, with the Intel alias spellings (`jnge`, `jnle`, `jnae`,
-`jna`, `jnbe`, `jnb`, `jc`, `jnc`). Every label in the body is bound before the
+`jbe`, `ja`, `jae`, `jp`/`jpe` and `jnp`/`jpo`, with the Intel alias spellings
+(`jnge`, `jnle`, `jnae`, `jna`, `jnbe`, `jnb`, `jc`, `jnc`). The parity pair
+distinguishes the unordered (NaN) result of `ucomisd` from equality. Every
+label in the body is bound before the
 first instruction is emitted, so a forward jump resolves. A jump to a name the
 body never defines (`unknown label '@x'`), a second definition of the same name
 (`duplicate label '@x'`) and a label used as a data operand (`a label is only
@@ -2604,7 +3223,7 @@ _ = parse(text);      // ok: the discard is deliberate
 
 A warning is a diagnostic, not a rejection. The program still compiles and
 runs, and the exit code is unchanged, so a `@MustUse` annotation can never turn
-a program that would have run into a failure (docs/language.md §4.6). This mirrors Rust's
+a program that would have run into a failure (docs/language.md §4.5). This mirrors Rust's
 `#[must_use]` and Kotlin's `@CheckReturnValue`, and follows Go's
 `errcheck` convention that a deliberate discard should be visible.
 
@@ -2622,12 +3241,181 @@ fn use() {
 }
 ```
 
-`@MustUse` and `@Test` are built in. Other attributes are user-defined
-annotations (§7.8), and an attribute must precede a `fn`, `async fn`,
-`native fn`, `struct`, `class` or `enum` declaration. An unknown attribute is a
-compile error rather than being silently ignored, so a typo cannot drop a
-check. Attribute names are `PascalCase` (`@MustUse`), so they are never confused
-with the `camelCase` of ordinary identifiers.
+### 7.7.1 `@Deprecated`
+
+A function may be declared `@Deprecated`: every use of its name reports a
+**warning** with the position of the use, naming the function:
+
+```oskel
+@Deprecated
+fn connect(host: string): int { ... }
+
+connect("db");        // warning: function 'connect' is deprecated
+let c = connect;      // warning too: the reference is a use
+```
+
+The annotation is compile-time metadata, exactly like `@MustUse` (§7.7): it
+emits no bytecode, the program still compiles and runs, and the exit code is
+unchanged. It is accepted on `fn` and `native fn` declarations, at the top level
+and inside a function body, and it composes with `@MustUse`.
+
+Every read warns, not only a call: passing the function as a callback, binding
+it to another name and mentioning it in any expression are uses the reader
+should reconsider. Recursion inside the deprecated function is not a warning,
+because the author cannot remove it:
+
+```oskel
+@Deprecated
+fn walk(n: int): int {
+  if (n == 0) { return 0; }
+  return walk(n - 1);    // no warning: recursion
+}
+
+walk(3);                 // warning: an outside use
+```
+
+A local or upvalue that shadows the name is a different function and does not
+inherit the flag, and reassigning the name (`old = (x) => x + 1;`) drops it:
+the binding no longer holds the deprecated function.
+
+The flag travels across a module boundary. A public `@Deprecated` function warns
+at the use site in the importing program, whichever form the import takes:
+
+```oskel
+import legacy;
+
+legacy.connect("db");    // warning: function 'connect' is deprecated
+```
+
+The same warning reaches a wildcard (`import legacy.*;`) or selective
+(`import { connect } from legacy;`) import, and follows a name that is read
+before the import statement because functions are hoisted.
+
+**`forRemoval`.** `@Deprecated` takes one named field, `forRemoval` — the flag
+Java's annotation carries — so a function that will disappear says so:
+
+```oskel
+@Deprecated(forRemoval = true)
+fn legacyLogin(user: string): bool { ... }
+
+legacyLogin("ana");   // warning: function 'legacyLogin' is deprecated and will be removed
+```
+
+`forRemoval = false`, and the empty argument list `@Deprecated()`, are the bare
+form spelled out: the warning keeps the plain wording. Nothing else changes. It
+is still a **warning**, never an error, so the program compiles, runs and keeps
+its exit code; the flag adds no bytecode; and it travels with a public export
+across a module boundary exactly like the bare form, so the use site in the
+importing program reports the stronger wording.
+
+The field is validated, because an attribute that silently degrades is worse
+than none. A name that is not `forRemoval` is a compile error, and so is giving
+the field twice or a value that is not `true`/`false`:
+
+```oskel
+@Deprecated(since = "1.2")   // error: unknown '@Deprecated' field 'since'
+fn f(): void {}
+
+@Deprecated(forRemoval = 1)  // error: 'forRemoval' needs 'true' or 'false'
+fn g(): void {}
+```
+
+There is deliberately no `since` field: the version a deprecation starts at is
+prose, and the doc comment's `@since` tag already carries it (§2.6). Tooling
+reads the flag from the model instead: a function declared `forRemoval = true`
+reports `["deprecated", "deprecatedForRemoval"]` in `--docs-json` and in
+`--annotations-json`, so an editor or a processor can treat it differently from
+a plain deprecation.
+
+`@Deprecated` applies to a function only: writing it before a `struct`, `class`,
+`enum` or `let` is a compile error, as is repeating it. Like `@MustUse` and
+`@Test`, the name `Deprecated` is reserved and cannot be declared as an
+`@interface`.
+
+### 7.7.2 `@Public`
+
+A top-level binding whose name starts with `_` is private to its module (§18.2).
+`@Public` is the one way to export such a name:
+
+```oskel
+// lib.oskl
+@Public fn _answer(): int {
+  return 42;
+}
+
+@Public let _greeting: string = "hi";
+
+fn _hidden(): int {   // still private
+  return 7;
+}
+```
+
+An importing program reaches `_answer` and `_greeting` through a wildcard, a
+selective import or the module namespace, and `_hidden` stays unreachable:
+
+```oskel
+import { _answer, _greeting } from lib;
+
+print(_answer());     // 42
+print(_greeting);     // hi
+```
+
+`@Public` is compile-time metadata: it decides which names go into the module
+table, and the binding is otherwise ordinary. It applies to a top-level `fn`,
+`async fn`, `native fn`, `let`, `var` or `const`; writing it before a `struct`,
+`class`, `enum` or a nested declaration is a compile error, as is repeating it,
+giving it arguments or combining it with a user annotation. Like `@MustUse`,
+`@Deprecated` and `@Test`, the name `Public` is reserved and cannot be declared
+as an `@interface`.
+
+A name that does not start with `_` is exported without the attribute, so
+`@Public` on one changes nothing; it is the `_` names that need it.
+
+### 7.7.3 `@Override`
+
+A class method may be declared `@Override`: the annotation asserts that the
+method overrides one the parent class declares (including one the parent
+inherited from its own ancestors, or a default method an interface injected
+into it) or one an interface the class implements requires:
+
+```oskel
+class Animal {
+  fn speak(): string { return "..."; }
+}
+
+class Dog extends Animal {
+  @Override
+  fn speak(): string { return "woof"; }
+}
+```
+
+If nothing is overridden, the annotation is a **compile error**, not a warning:
+the class has no parent and no implemented interface declares the name, or the
+parent has no such method. That is the case it exists to catch — a parent method
+renamed or removed would otherwise turn the child's method into a silent
+addition that the reader believes is an override.
+
+The annotation is compile-time metadata: it emits no bytecode, and the compiled
+image is identical with and without it, so the VM, the AOT backend and WASM
+behave the same. It does not replace the existing override rules: the method
+must still keep the parent's arity and async-ness (§4.7.1), and an `async fn`
+override may be marked like any other method.
+
+`@Override` applies to a method only. Writing it on `init` is an error, because
+the constructor defines the child's own signature rather than overriding an
+inherited member; writing it on a field, a top-level function or any other
+declaration is an error too, as is giving it arguments or repeating it. Like
+`@MustUse`, `@Deprecated`, `@Test` and `@Public`, the name `Override` is
+reserved and cannot be declared as an `@interface`.
+
+`@MustUse`, `@Deprecated`, `@Test`, `@Public` and `@Override` are built in.
+Other attributes are user-defined annotations (§7.8), and an attribute must
+precede a `fn`, `async fn`, `native fn`, `struct`, `class` or `enum`
+declaration (or a top-level `let`, `var` or `const`, for `@Public`; or a class
+method, for `@Override`). An unknown attribute is a compile error rather than
+being silently ignored, so a typo cannot drop a check. Attribute names are
+`PascalCase` (`@MustUse`), so they are never confused with the `camelCase` of
+ordinary identifiers.
 
 ---
 
@@ -2663,8 +3451,36 @@ A user annotation may precede a `fn`, `async fn`, `native fn`, `struct`,
 `class` or `enum` declaration, at the top level only. A use may appear before
 its `@interface` declaration, because the whole module is scanned first.
 
-The parser validates every use against the declaration: the annotation must
-exist, every argument must name a field, a field cannot be supplied twice, a
+An annotation declared in another module is importable, through the same four
+forms as any other module member (§18.1). A plain spelling binds the name the
+import makes visible; a qualified import binds it under the alias:
+
+```oskel
+// lib/routes.oskl
+@interface Route { path: string; level: int = 1; }
+
+// app.oskl
+import { Route } from lib.routes;   // @Route(path = "/a")
+import lib.routes.*;                // @Route(path = "/b")
+import lib.routes as routes;        // @routes.Route(path = "/c")
+```
+
+An imported annotation is validated against the declaration the provider wrote:
+its fields, its required fields and its defaults. A provider's private
+annotation (a name starting with `_`) is never exported. A declaration in this
+module owns its plain name, so `@Route` names the local one even when an import
+binds a `Route` too; use the qualified spelling to reach the imported one. Two
+imports that bind one plain name to declarations from different modules make the
+use **ambiguous**, and the parser reports it with the module names instead of
+picking one silently:
+
+```text
+error: ambiguous annotation '@Tag': declared by modules 'a' and 'b'; import one
+of them with an alias and qualify the use by its alias
+```
+
+The parser validates every use against the declaration (local or imported): the
+annotation must exist, every argument must name a field, a field cannot be supplied twice, a
 required field must be present, and every value (and every default) must be a
 compile-time constant assignable to the field's type. An enum member is
 accepted for an enum-typed field.
@@ -2672,20 +3488,40 @@ accepted for an enum-typed field.
 Both the declaration and its uses are **compile-time metadata**: they emit no
 bytecode, so the bytecode of a program is identical with and without them, and
 the VM and the AOT backend behave the same. Annotations are therefore not
-values and cannot be read at run time; they are the input a tool such as
-`oskelp` reads from the AST.
+values and cannot be read at run time.
 
-`@Test` is a built-in annotation, like `@MustUse`, and the name `Test` is
-reserved. It marks a top-level function with no parameters and a
+They are readable at **compile time** through a front-end query, so a processor
+can act on them without parsing Oskel again:
+
+```sh
+oskel --annotations-json app.oskl      # or the oskelc twin
+```
+
+The JSON carries every `@interface` this module declared, with each field's
+default folded to its constant value, and every use with the declaration it
+targets (`function`, `struct`, `class` or `enum`, plus the function modifiers)
+and each argument's folded value and position. A use of an imported annotation
+also names the module that declares it, so a processor reads that module's model
+for the fields. `docs/annotations.md` documents the schema. The query lowers nothing and writes no binary, so it cannot change
+what the program does.
+
+One limit is deliberate today: there is no `oskelp` step that runs a processor
+automatically, so a tool consumes the model itself. It does not change the
+metadata contract and can be lifted without the bytecode learning about
+annotations.
+
+`@Test` is a built-in annotation, like `@MustUse` and `@Deprecated`, and the
+name `Test` is reserved. It marks a top-level function with no parameters and a
 `void` (or omitted) return type as a test entry point for `oskelp test`. The
 function itself is ordinary code: the attribute only tells the test harness to
 call it, so it adds no opcode and works identically in the VM and in a compiled
 binary. `oskelp test <filter>` selects a subset by file path or function name;
 a file without `@Test` is one whole-program test selected by its path.
 
-`@MustUse` (§7.7) stays a built-in attribute with compiler semantics. The name
-`MustUse` is reserved and cannot be declared as an annotation; `interface` is
-the keyword of the interface declaration (§4.8.2), so `@interface` is the only
+`@MustUse` (§7.7) and `@Deprecated` (§7.7.1) stay built-in attributes with
+compiler semantics. Their names are reserved and cannot be declared as
+annotations; `interface` is
+the keyword of the interface declaration (§4.7.2), so `@interface` is the only
 spelling that introduces an annotation.
 
 ---
@@ -2831,9 +3667,9 @@ assertEq(s[::-1], "olleh");
 | --- | --- |
 | `upper()` | Applies the Unicode simple uppercase mapping. |
 | `lower()` | Applies the Unicode simple lowercase mapping. |
-| `trim()` | Removes ASCII whitespace at the start and end. |
-| `trimStart()` | Removes ASCII whitespace at the start. |
-| `trimEnd()` | Removes ASCII whitespace at the end. |
+| `trim()` | Removes Unicode whitespace at the start and end. |
+| `trimStart()` | Removes Unicode whitespace at the start. |
+| `trimEnd()` | Removes Unicode whitespace at the end. |
 | `split(separator?)` | With no argument splits on whitespace; with `""` splits into characters. |
 | `lines()` | Splits on `\n` line breaks. |
 | `replace(search, replacement)` | Replaces all non-overlapping occurrences. |
@@ -2848,6 +3684,11 @@ assertEq(s[::-1], "olleh");
 | `reversed()` | Reverses the code points. |
 | `padStart(width, fill?)` | Pads on the left up to `width`. |
 | `padEnd(width, fill?)` | Pads on the right up to `width`. |
+| `byteAt(index)` | The UTF-8 byte at a **byte** offset, as an `int` in `0..255`; no allocation. |
+| `byteIndexOf(byte, start?)` | Byte offset of the first occurrence of a byte (`0..255`) at or after `start`, or `-1`. |
+| `byteSlice(start, end)` | A new string from the **byte** range `[start, end)`, clamped to the string. |
+| `parseIntAt(offset)` | Parses a decimal integer at a **byte** offset without a substring; stops at the first non-digit. |
+| `parseDoubleAt(offset)` | Parses a JSON-style number at a **byte** offset without a substring. |
 
 Details:
 
@@ -2856,19 +3697,51 @@ Details:
   expands to several code points (for example `ß` -> `SS`, `İ` -> `i` plus a
   combining dot, the `ﬁ` ligature -> `FI`) has no simple mapping and is left
   unchanged. Greek final sigma is mapped to the ordinary small sigma.
-- `trim*` considers ASCII whitespace (`std::isspace`), not every Unicode space.
-- `split` with no argument breaks on runs of that same ASCII whitespace and keeps no leading or trailing empty field (`"  a  b  ".split()` is `["a", "b"]`, `"   ".split()` is `[]`); with a separator it keeps empty fields (`"a,,b".split(",")` is `["a", "", "b"]`).
+- `trim*` and the no-argument `split` consider the Unicode White_Space property, not just ASCII: a no-break space, an em space or an ideographic space is stripped and separates fields, while a zero-width space or a byte-order mark is an ordinary character.
+- `split` with no argument breaks on runs of that same whitespace and keeps no leading or trailing empty field (`"  a  b  ".split()` is `["a", "b"]`, `"   ".split()` is `[]`); with a separator it keeps empty fields (`"a,,b".split(",")` is `["a", "", "b"]`).
 - `lines` does not add an empty trailing line if the string ends with `\n`.
 - `indexOf` searches bytes but returns the index in code points.
 - `substr` counts code points; a negative `length` produces an empty string.
 - `padStart` and `padEnd` pad by code points and trim the fill to the exact width. The result has the same 64 MB limit as `repeat`.
 - `repeat` has a 64 MB limit on the result. An empty text repeats to an empty text for any non-negative count (including a very large one), and a negative count is an error.
+- `byteLength` is a property (not a method) with the length of the UTF-8
+  encoding in bytes. `length` counts code points, so the two differ on any
+  non-ASCII text: `"é".length` is `1` and `"é".byteLength` is `2`.
+- `byteAt` reads one physical UTF-8 byte by offset. A negative or
+  past-the-end offset is a runtime error; a continuation byte is returned as
+  its numeric value (`"é".byteAt(1)` is `0xA9`). These members are the
+  byte-oriented parser surface: `s[index]` and `s.substr` count code points,
+  and a slice by code-point index scans the string from its start.
+- `byteIndexOf` searches a physical byte, so it never decodes UTF-8. A
+  negative `start` counts as `0`; a `start` past the end answers `-1`. The
+  native AOT backend searches 16 bytes at a time.
+- `byteSlice` takes physical byte offsets and clamps both ends, like
+  `s[start:end]` clamps code-point indices. It copies the range, so the result
+  survives the release of the source; `byteSlice(i, i)` is `""`. A parser that
+  walks a large buffer in a loop should use `byteIndexOf` plus `byteSlice`
+  instead of `indexOf` plus `s[a:b]`, which would scan the buffer from the
+  start for every slice.
+- `parseIntAt` accepts an optional `+`/`-` and decimal digits and stops at the
+  first other byte: `"v=-12x".parseIntAt(2)` is `-12` and `"7.9".parseIntAt(0)`
+  is `7`. `parseDoubleAt` follows the JSON number grammar (sign, digits,
+  optional fraction and exponent), so it stops before a trailing dot or an
+  incomplete exponent (`"1e".parseDoubleAt(0)` is `1.0`). Both require an
+  in-range byte offset, reject text with no digits/number at that offset and
+  answer `int` and `double` respectively. The AOT and WebAssembly backends scan
+  the source in place, so a numeric field costs no `byteSlice` allocation; the
+  double path uses the same correctly rounded parser as `double(string)`.
 
 ```oskel
 assertEq("  hello  ".trim(), "hello");
 assertEq("a,b,c".split(","), ["a", "b", "c"]);
 assertEq("abc".substr(1, 2), "bc");
 assertEq("5".padStart(3, "0"), "005");
+assertEq("aé".byteLength, 3);
+assertEq("aé".byteAt(0), 97);
+assertEq("aé".byteIndexOf(10), 3);
+assertEq("aé".byteSlice(0, 1), "a");
+assertEq("v=-12x".parseIntAt(2), -12);
+assertEq("v=12.5x".parseDoubleAt(2), 12.5);
 ```
 
 ---
@@ -2886,7 +3759,7 @@ let person = {
   "key with spaces": true,
 };
 
-// Scalar literals are canonicalized to their string form.
+// Scalar literal keys are canonicalized to their string form.
 let coded = {1: "one", 1.5: "one and a half", true: "yes", nil: "nothing"};
 assertEq(coded["1"], "one");
 assertEq(coded["1.5"], "one and a half");
@@ -2897,7 +3770,7 @@ let dyn = {[n * 10]: "twenty", ["a" + str(n)]: "a2"};
 assertEq(dyn["20"], "twenty");
 ```
 
-All map keys are strings internally: scalar and computed keys are normalized with the value's canonical string form (for example `1` becomes `"1"` and `1.5` becomes `"1.5"`), so lookups always use strings. If a key is repeated, the last value wins, but the position of its first appearance is kept.
+A map *literal* key and an index key are canonicalized to their string form, so `{1: "one"}` is the `"1"` entry and `m[1]` reads it. A map *method* key (`has`, `get`, `set`, `delete`) keeps its type instead: `m.set(1, "int")` and `m.set("1", "str")` are different entries, and `m.get(1)` does not read the literal `"1"` one. If a key is repeated, the last value wins, but the position of its first appearance is kept. The stateful collection classes (`std.collections.Set`, `Bag` and `LruCache`) index with their own private type-tagged key, so a scalar and its string form are distinct there (§12.12).
 
 ### 10.2 Access and assignment
 
@@ -2909,9 +3782,10 @@ person.age = 37;
 person["city"] = "London";
 ```
 
-Accessing a missing key returns `nil` (both with `.` and with `[]`). Keys must be strings; using another type as an index is an error.
+Accessing a missing key returns `nil` (both with `.` and with `[]`). Any value may be a key; a literal or index key is compared by its string form, while a map method key keeps its type (§10.1).
 
 Maps preserve insertion order. Reassigning an existing key does not move it.
+
 
 ### 10.3 Members and collisions with methods
 
@@ -3052,20 +3926,36 @@ Host builtins:
 | Function | Description |
 | --- | --- |
 | `abs(n)` | Absolute value. |
-| `min(a, ...)` | Minimum of at least one argument. |
-| `max(a, ...)` | Maximum of at least one argument. |
+| `min(a, ...)` / `max(a, ...)` | Minimum / maximum of at least one argument. |
 | `clamp(n, minimum, maximum)` | Limits `n` to the interval. |
-| `PI`, `E` | Constants. |
+| `sign(n)` | `-1`, `0` or `1`. |
+| `log2(n)` / `log10(n)` | Base-2 / base-10 logarithm (a `log` ratio; a non-positive value is the same error as `log`). |
+| `hypot(x, y)` | `sqrt(x*x + y*y)`. |
+| `lerp(a, b, t)` | `a + (b - a) * t`. |
+| `approxEqual(a, b, epsilon)` | `abs(a - b) <= epsilon`. |
+| `isNaN(n)` / `isFinite(n)` / `isInfinite(n)` | The three IEEE predicates. |
+| `roundTo(n, digits)` | `n` rounded to `digits` decimal places; a negative count is an error. |
+| `gcd(a, b)` / `lcm(a, b)` | Integer greatest common divisor / least common multiple (non-negative). |
+| `toRadians(deg)` / `toDegrees(rad)` | Angle conversion. |
+| `PI`, `E`, `TAU` | Constants. |
+| `DEGREES_TO_RADIANS`, `RADIANS_TO_DEGREES` | Conversion factors. |
+| `LN2`, `LN10` | Natural logarithms of 2 and 10. |
+| `INFINITY`, `NAN` | IEEE values. |
+
+`log2` and `log10` are `log` ratios (`log(x) / LN2`, `log(x) / LN10`), so
+they add no host symbol and work on every backend; `INFINITY` and `NAN` are
+module-level values because a `const` initializer must be a literal
+(`double("inf")`/`double("nan")` are the only spellings the language has).
 
 `floor`, `ceil` and `round` return the same `int` if they receive an `int`, and a `double` for a `float` or `double` argument (like Java's `Math.floor`, which takes and returns `double`).
 
 Under `oskel build` (the AOT backend), `sqrt`, `floor`, `ceil` and `round` have
 an exact stub (correctly-rounded SSE, so they match the VM bit for bit). The
-transcendentals (`pow`, `sin`, `cos`, `tan`, `log`, `exp`) and the other
-`std.math` host bindings have no stub yet — a program that *calls* one is
-rejected at build time with a message naming the symbol (an unused declaration
-is harmless), since a hand-written implementation would not reproduce libm's
-last bit. See `DEVELOPMENT.md` PHASE 7f.
+transcendentals (`pow`, `sin`, `cos`, `tan`, `log`, `exp`) are seeded too: a
+hosted image calls the host `libm`, and a freestanding image embeds ported musl
+routines, so a native binary reproduces the VM's result to within 1 ulp rather
+than refusing the call. The `std.math` helpers (`abs`, `min`, `max`, `clamp`)
+are plain Oskel and need no stub. See `DEVELOPMENT.md` PHASE 7c.5b.4.
 
 ```oskel
 import std.math.*;
@@ -3103,6 +3993,11 @@ platform's entropy source and a native binary from the standard's default seed
 (5489), because an image has no entropy source and a fixture must be
 reproducible. A program that needs a fixed stream calls `seed(n)` first.
 
+The `std.rand` module (§12.35) builds the higher-level operations on top of this
+stream: `uniform`, `chance`, `pick`, `shuffle`, `sample` and the `normal` and
+`exponential` distributions all draw from `random()`, so a `seed(n)` call makes
+them reproducible too.
+
 `time()` reads the system wall clock. It is available on the development VM and
 under `oskel build` on every target: the AOT runtime binds it to a syscall on
 Linux, `time(NULL)` in hosted mode, `GetSystemTimeAsFileTime` on Windows, and
@@ -3119,10 +4014,10 @@ target.
 `memSize()` reads the machine's RAM, the way `time()` reads its clock. On the
 development VM it comes from the platform (`sysconf` on POSIX, `GlobalMemoryStatusEx`
 on Windows) and is `0` on a platform with no view of the machine. Under
-`oskel build` it is **bare-metal only**: the `x86_64-freestanding-sysv` kernel
-reads the boot loader's multiboot memory map (the available entries summed), so
-a hosted target rejects a call with a message naming the target instead of
-emitting a binary that returns a wrong number.
+`oskel build` every native target answers it from its own source: `sysinfo(2)`
+on Linux, `GlobalMemoryStatusEx` on Windows, `sysconf` in the hosted POSIX mode
+and the boot loader's multiboot memory map (the available entries summed) on
+bare metal. A failed query is `0`, never an invented number.
 
 ### 12.5 Utilities
 
@@ -3164,7 +4059,7 @@ operating on the truncated path. These three read or write a whole file; use
 
 ### 12.8 FFI pointers
 
-Opaque `ptr`/`cstring` handles (PHASE 6.6, see §4.6). They own host storage and
+Opaque `ptr`/`cstring` handles (PHASE 6.6, see §4.5). They own host storage and
 are never a machine address the program can dereference.
 
 | Function | Description |
@@ -3212,6 +4107,7 @@ new runtime type:
 | `CString.length()` / `isClosed()` / `at(i)` / `bytes()` / `toString()` / `ptr()` | C string access; `toString` stops at NUL. |
 | `fromString(s)` / `fromBytes(bytes)` / `fromCString(cs)` | Owned `Buffer` factories. |
 | `cstringOwn(cs)` / `cstringView(cs)` / `cstringFromBuffer(b)` | `CString` factories. |
+| `scoped(body)` | Runs `body` and hands the memory it allocated back (an arena scope); see below. |
 
 Every accessor names its endianness and checks the bounds. `Buffer` owns its
 storage; `Span` borrows it and becomes unusable when the owner closes; `close`
@@ -3262,9 +4158,39 @@ The module is pure Oskel over `buffer`, `bufferPtrAt`, `loadByte`, `storeByte`,
 `cstring`, `cstr`, `byteLen`, `free` and the four bit-cast builtins, so it
 behaves identically on the VM, under `oskel build` and on WebAssembly.
 
+#### Arena scopes
+
+A compiled binary allocates on a bump arena: it never frees a value on its own,
+so a loop that builds a big temporary per iteration keeps every one of them
+until the program ends. `mem.scoped` bounds that. It marks the arena, runs the
+block and hands everything the block allocated back:
+
+```oskel
+import std.mem;
+
+var total = 0;
+for line in lines {
+  // ~1.4 MB of text per iteration, of which only the length survives.
+  total = total + int(mem.scoped(() => len(str(parse(line)))));
+}
+```
+
+Only a **scalar** result is kept: a `string`, array, map, function or pointer
+built inside the block lives in the memory the release hands back, so it would
+dangle. A block that needs to return one of those must copy it out first, which
+is the contract `Buffer.close` already carries. A body that raises leaves its
+block unreleased; the enclosing frame or the next chunk still bounds it.
+
+The two builtins underneath are `arenaMark()` and `arenaRelease(mark)`. A mark
+is a cursor, so it is **not** comparable across engines -- the VM has no arena
+and answers `0` -- and a program must not print one or build one by hand.
+`arenaRelease` accepts any integer: a mark that no longer belongs to the current
+chunk restarts that chunk instead of rewinding into memory it no longer
+describes. The pair costs one store, and on the VM both calls are no-ops.
+
 ### 12.8.2 `std.thread` — OS threads, mutexes and channels
 
-`std.thread` is the **real-thread** layer. Unlike `async fn` (§4.10), whose
+`std.thread` is the **real-thread** layer. Unlike `async fn` (§4.9), whose
 tasks are cooperative and run on one interpreter thread, a `thread.Thread` is
 an OS thread and two workers can execute at the same time. They share the
 program's heap and global table, like Java threads share the JVM heap; there is
@@ -3501,6 +4427,14 @@ onto Oskel's own values, so no new runtime type is introduced:
 | `tryParse(text)` | Parses without aborting: `{ok, value, error}` (see below). |
 | `stringify(value)` | Serializes `value` to compact JSON. |
 | `stringify(value, indent)` | Pretty-prints with `indent` spaces per level (`0` is compact). |
+| `pointer(document, path)` | The value `path` names, per RFC 6901; a missing member or index is a runtime error. |
+| `tryPointer(document, path)` | Resolves without aborting: `{ok, value, error}`. |
+| `hasPointer(document, path)` | `true` when `path` names a value (a `null` counts). |
+| `setPointer(document, path, value)` | The document with the value replaced; the input is not mutated. |
+| `addPointer(document, path, value)` | The document with the value added (`-` appends); the input is not mutated. |
+| `removePointer(document, path)` | The document without the value; the input is not mutated. |
+| `applyPatch(document, patch)` | Applies an RFC 6902 patch and returns the new document. |
+| `tryApplyPatch(document, patch)` | Applies without aborting: `{ok, value, error}`. |
 
 Details:
 
@@ -3521,8 +4455,54 @@ Details:
   error rather than a stack overflow.
 - `tryParse` mirrors `pcall`'s shape: `{ok, value, error}` where `ok` is a
   `bool`, `value` is the parsed value on success, and `error` is a message on
-  failure (or `nil`). `parse`, `isValid`, `tryParse` and `stringify` are
-  `@MustUse` (see §7.7).
+  failure (or `nil`). `parse`, `isValid`, `tryParse`, `stringify`, `pointer`,
+  `tryPointer` and `hasPointer` are `@MustUse` (see §7.7).
+- A JSON Pointer (RFC 6901) is a string of `/`-separated tokens into a parsed
+  document: `""` is the whole document, `"/a/b/0"` is the first element of the
+  array under `b`, and `"/"` names the member whose key is empty. Inside a token
+  `~1` is `/` and `~0` is `~`; any other `~` escape is an error. An array token
+  is `0` or a non-zero digit sequence without leading zeros (`01` and `-` are
+  errors), and an index past the end is out of range. A present `null` is a
+  value, so `hasPointer` is `true` and `tryPointer` answers
+  `{ok: true, value: nil}`; a missing member is `{ok: false, ...}`. `pointer`
+  raises on a missing member, an out-of-range index, a malformed escape and a
+  step into a scalar.
+- A JSON Patch (RFC 6902) is an array of `{op, path, value?, from?}` maps.
+  `applyPatch` supports `add`, `remove`, `replace`, `test`, `copy` and `move`;
+  `add` on an array inserts at the index and `-` appends, `move` removes before
+  it adds, and a failed operation is a runtime error (`tryApplyPatch` answers
+  `{ok, value, error}` instead). Every patch function is **pure**: the input is
+  deep-copied, so a failed patch leaves it untouched, and `setPointer`,
+  `addPointer` and `removePointer` return the new document rather than mutating
+  it. `setPointer` replaces an existing value, `addPointer` follows `add`, and
+  `removePointer` follows `remove`; the root pointer `""` replaces the document
+  in `setPointer`/`addPointer` and is an error in `removePointer`.
+- A `JsonReader` reads a sequence of values from one string -- JSON Lines or
+  any whitespace-separated text -- without building an array:
+
+  | Method | Description |
+  | --- | --- |
+  | `next()` | The next value, or `nil` at the end. |
+  | `eof()` | `true` when no non-whitespace text is left. |
+  | `position()` | The position of the next unread character. |
+
+  `next()` answers `nil` both at the end and for a `null` value, so check
+  `eof()` to tell them apart; a malformed value is a `json.parse` runtime error
+  carrying its position.
+- A `JsonLines` reads newline-framed JSON (JSON Lines) from chunks:
+  `feed(text)` appends, `hasNext()` says whether a complete line is buffered,
+  `next()` parses it, `close()` declares the input complete (so a final line
+  without a newline is readable) and `eof()` is `!hasNext()`. A chunk may split
+  a line anywhere; blank lines are skipped; a malformed line is a `json.parse`
+  error with its position inside the line.
+
+```oskel
+import std.json.*;
+
+let doc = parse("{\"a\": {\"b\": [10, 20]}}");
+print(pointer(doc, "/a/b/1"));    // 20
+print(hasPointer(doc, "/a/b/2")); // false
+```
 
 ```oskel
 import std.json.*;
@@ -3561,8 +4541,13 @@ development VM and under `oskel build`.
 | `toEpoch(dt)` | Seconds since the epoch of the instant `dt` names (offset applied). |
 | `fromEpoch(seconds, offset)` | A `DateTime` at `offset` minutes from UTC for `seconds`. |
 | `toOffset(dt, offset)` / `toUtc(dt)` | The same instant at another offset. |
-| `addDays(d, n)` / `addMonths(d, n)` / `addSeconds(dt, n)` | Calendar arithmetic (`n` may be negative). |
+| `addDays(d, n)` / `addMonths(d, n)` / `addYears(d, n)` | Calendar arithmetic (`n` may be negative; a month/year clamp moves Feb 29 to Feb 28). |
+| `addSeconds(dt, n)` / `addMinutes(dt, n)` / `addHours(dt, n)` | Clock arithmetic on a `DateTime`. |
 | `daysBetween(a, b)` / `secondsBetween(a, b)` | `b - a`. |
+| `compare(a, b)` / `isBefore(a, b)` / `isAfter(a, b)` | Ordering by day (`Date`) or instant (`DateTime`). |
+| `isSameDay(a, b)` | Whether two values fall on the same civil day. |
+| `startOfDay(dt)` / `endOfDay(dt)` | Midnight / 23:59:59 at the same offset. |
+| `startOfMonth(d)` / `endOfMonth(d)` | The first / last day, keeping the time for a `DateTime`. |
 | `weekday(d)` / `weekdayName(d)` | 1 (Monday) to 7 (Sunday), and its name. |
 | `monthName(d)` | The month's full name. |
 | `dayOfYear(d)` | 1 through 366. |
@@ -3599,6 +4584,38 @@ consults a timezone database, so `toOffset`/`toUtc` are exact and a value is the
 same on every machine. The clock comes from the `time()` builtin (§12.4), which
 the AOT backend binds on every target.
 
+#### The `Date` class (`std.date`)
+
+`std.date` wraps the civil date in a class: `import std.date.*;` binds `Date`,
+and `std.date.today()`/`std.date.fromEpoch(seconds)` build one from the clock
+or from the epoch. The class is a thin layer over `std.datetime`; `toMap()`
+answers the struct the free functions take, so the two interoperate.
+
+| Method | Description |
+| --- | --- |
+| `Date(year, month, day)` | A validated civil date (a bad day raises the `std.datetime` error). |
+| `toMap()` | The `std.datetime` struct (a map) for the day. |
+| `iso()` / `format(pattern)` | The ISO-8601 text / a `strftime`-like template. |
+| `addDays(n)` / `addMonths(n)` / `addYears(n)` | A new `Date` (`n` may be negative; month/year clamp). |
+| `weekday()` / `weekdayName()` / `monthName()` / `dayOfYear()` | Components. |
+| `isoWeek()` / `isoWeekYear()` | ISO-8601 week and week-numbering year. |
+| `startOfMonth()` / `endOfMonth()` | The first / last day of the month. |
+| `daysUntil(other)` / `compare(other)` | `other - self` in days / `-1`, `0` or `1`. |
+| `isBefore(other)` / `isAfter(other)` / `isSameDay(other)` / `equals(other)` | Ordering and equality. |
+
+```oskl
+import std.date.*;
+
+let d = Date(2024, 2, 29);
+print(d.addDays(1).iso());   // "2024-03-01"
+print(d.weekdayName());      // "Thursday"
+print(d.endOfMonth().iso()); // "2024-02-29"
+```
+
+`std/date.oskl` is the facade over the `std.date.Date` class module and the
+`std.datetime` civil-date functions; `std.date.Date` is a class module
+(§18.6), so `import std.date.Date;` binds the class itself.
+
 ### 12.11 Paths
 
 `import std.path;` adds filesystem-path manipulation. A path is an ordinary
@@ -3619,6 +4636,7 @@ Oskel, so it runs identically on the VM and under `oskel build`.
 | `isAbsolute(p)` / `isRelative(p)` | Whether the path starts with `/`. |
 | `normalize(p)` | Resolves `.` and `..` and collapses separators, lexically. |
 | `relative(from, to)` | The path that reaches `to` from `from`. |
+| `toSlashes(p)` | Folds a Windows `\` to `/`, the module's canonical separator. |
 
 ```oskl
 import std.path.*;
@@ -3635,8 +4653,9 @@ print(relative("/a", "/a/b/c"));       // b/c
 ```
 
 The separator is `/` on every platform, and a `\` is folded to `/` on the way
-in, so the module is deterministic and its results are the same on Linux, macOS
-and Windows. Three cases deviate from POSIX `posixpath`, all deliberately:
+in (`toSlashes` exposes that fold for a path handed to a builtin directly), so
+the module is deterministic and its results are the same on Linux, macOS and
+Windows. Three cases deviate from POSIX `posixpath`, all deliberately:
 `basename("a/b/")` is `b` (a trailing separator is ignored, as Rust's
 `Path::file_name` does, so `basename` and `dirname` stay inverse),
 `dirname("a")` is `.` (the parent of a bare name is the current directory), and
@@ -3649,7 +4668,8 @@ discarding the parts before it). `normalize` and `relative` match
 `import std.collections;` adds functional helpers over arrays: mapping,
 filtering, folding, searching, reshaping, grouping and sorting. Every function
 takes a **new** array or map and never mutates its input, so a caller can keep
-the original and chain freely.
+the original and chain freely. The module also re-exports the stateful
+**collection classes** described below.
 
 The array methods (`xs.map(f)`, `xs.filter(f)`, `xs.reduce(f, init)`,
 `xs.sum()`, `xs.join(sep)`, `xs.push(x)`, ...) exist too and are the shorter
@@ -3680,11 +4700,13 @@ other free functions.
 | `sliding(xs, size)` | Overlapping windows of exactly `size` elements, advancing one at a time. |
 | `zip(a, b)` | Pairs of elements, stopping at the shorter array. |
 | `zipWith(a, b, f)` | `f(a[i], b[i])`, stopping at the shorter array. |
+| `unzip(pairs)` | `[firsts, seconds]` from `[a, b]` pairs. |
 | `flatten(xs)` | One level of nesting removed. |
 | `intersperse(xs, separator)` | `separator` between consecutive elements. |
 | `reverse(xs)` | The elements in reverse order. |
 | `unique(xs)` / `uniqueBy(xs, key)` | The elements with duplicates removed, keeping the first. |
 | `groupBy(xs, key)` | A map from `str(key(element))` to the elements that produced it. |
+| `indexBy(xs, key)` | A map from `str(key(element))` to the element; the last duplicate wins. |
 | `countBy(xs, key)` | A map from `str(key(element))` to how many produced it. |
 | `sort(xs)` / `sortBy(xs, less)` / `sortByKey(xs, key)` | A new sorted array. `sort` is stable. |
 
@@ -3702,7 +4724,7 @@ print(take(sortBy(nums, (a, b) => a > b), 3)); // [9, 8, 8]
 ```
 
 A `groupBy`/`countBy`/`uniqueBy`/`*By` key is compared through `str`, because a
-map key must be a string (§10); `2` and `"2"` therefore land in the same bucket,
+map literal key is a string (§10.1); `2` and `"2"` therefore land in the same bucket,
 which is the useful default for a grouping key. `sort` is a stable merge sort, so
 two elements the comparator considers equal keep their input order. `sort`,
 `minimum`/`maximum` and the `By` variants need the elements (or their keys) to be
@@ -3712,7 +4734,168 @@ mutually comparable: numbers with numbers, strings with strings.
 per element). `sliding` rejects a `size` below 1 and returns `[]` when `size`
 exceeds the array. `flatMap` expects `f` to return an array; `zipWith` stops at
 the shorter input like `zip`. `intersperse` returns a copy unchanged for an
-empty or single-element array.
+empty or single-element array. `unzip` rejects an element that is not an array
+of at least two elements; `indexBy` keeps the last element for a duplicate
+key.
+
+#### Collection classes
+
+The stateful collections live in their own **class modules** (§18.6), so each
+import binds the class itself and the facade re-exports it:
+
+```oskel
+import std.collections.ArrayList;     // ArrayList(...)
+import std.collections.Stack;         // Stack(...)
+import std.collections.LinkedStack;   // LinkedStack(...)
+import std.collections.Queue;         // Queue(...)
+import std.collections.LinkedQueue;   // LinkedQueue(...)
+import std.collections.Deque;
+import std.collections.ArrayDeque;
+import std.collections.Set;
+import std.collections.HashSet;
+import std.collections.LinkedHashSet;
+import std.collections.Bag;
+import std.collections.Multiset;
+import std.collections.PriorityQueue;
+import std.collections.LruCache;
+import std.collections.RingBuffer;
+import std.collections.LinkedList;
+import std.collections.HashMap;
+import std.collections.LinkedHashMap;
+import std.collections.SortedSet;
+import std.collections.TreeSet;
+import std.collections.SkipListSet;
+import std.collections.SortedMap;
+import std.collections.TreeMap;
+import std.collections.SkipListMap;
+import std.collections.SortedBag;
+import std.collections.TreeBag;
+import std.collections.TreeMultiSet;
+import std.collections.MultiMap;
+import std.collections.TreeMultiMap;
+import std.collections.Bimap;
+import std.collections.Trie;
+import std.collections.TrieMap;
+import std.collections.UnionFind;
+import std.collections.BitSet;
+import std.collections.Graph;
+import std.collections.Digraph;
+```
+
+The ordered classes implement the compile-time contracts in
+`std.collections.contracts`: `NavigableSet` for `SortedSet`/`TreeSet`/
+`SkipListSet` and `NavigableMap` for `SortedMap`/`TreeMap`/`SkipListMap` and
+`TreeMultiMap`. The
+contracts carry `floor`/`ceiling`/`lower`/`higher`, the `poll*` forms and the
+inclusive `range`/`rangeEntries` methods; import the module selectively to
+name the contract in an annotation. An interface adds no runtime value, so
+`type(instance)` still reports the concrete class.
+
+`import std.collections;` exposes `std.collections.Stack(...)`,
+`import std.collections.*;` exposes `Stack(...)`, and a selective import
+(`import { Stack, Queue } from std.collections;`) works too. The direct
+class-module import is also what makes the class name a valid **type
+annotation** (`let s: Stack = Stack();`); the facade re-export is the
+constructor value, so a module that imports only `std.collections` can construct
+the class but must import its class module to name the type.
+
+The thread-safe classes live in `std.collections.concurrent`: `ConcurrentMap`,
+`ConcurrentHashMap` and `BlockingQueue` reach `std.thread`, so they are
+hosted-only by import. Keep `std.collections` itself portable; a freestanding
+or WebAssembly program must not import the concurrent facade.
+
+| Class | Shape | Main methods |
+| --- | --- | --- |
+| `Stack()` | LIFO | `push`, `pop`, `popOr`, `peek`, `peekOr`, `size`, `isEmpty`, `contains`, `clear`, `toArray`, `each` |
+| `LinkedStack()` | conventional `Stack` spelling | the `Stack` surface |
+| `Queue()` | FIFO | `enqueue`/`push`, `dequeue`, `dequeueOr`, `peek`, `peekOr`, `size`, `isEmpty`, `contains`, `clear`, `toArray`, `each` |
+| `LinkedQueue()` | conventional `Queue` spelling | the `Queue` surface |
+| `Deque()` | double-ended | `pushFront`, `pushBack`, `popFront`, `popBack`, `popFrontOr`, `popBackOr`, `peekFront`, `peekBack`, `peekFrontOr`, `peekBackOr`, `size`, `isEmpty`, `contains`, `clear`, `toArray`, `each` |
+| `ArrayDeque()` | conventional `Deque` spelling | the `Deque` surface |
+| `ArrayList()` | dynamic array | `add`, `addAll`, `get`, `getOr`, `set`, `insertAt`, `insertAll`, `removeAt`, `remove`, `indexOf`, `lastIndexOf`, `contains`, `containsAll`, `removeIf`, `retainAll`, `removeAll`, `equals`, `first`, `firstOr`, `last`, `lastOr`, `slice`, `subList`, `sort`, `sorted`, `reverse`, `reversed`, `size`, `isEmpty`, `clear`, `toArray`, `each` |
+| `Set()` | unique, insertion-ordered | `add`, `addAll`, `remove`, `contains`, `size`, `isEmpty`, `clear`, `toArray`, `each`, `union`, `intersection`, `difference`, `isSubsetOf`, `equals` |
+| `HashSet()` | `Set` under the conventional name | the `Set` surface |
+| `LinkedHashSet()` | explicit insertion-ordered `Set` | the `Set` surface |
+| `Bag()` | multiset | `add`, `addN`, `count`, `contains`, `remove`, `removeAll`, `size`, `uniqueSize`, `isEmpty`, `clear`, `toArray`, `unique`, `toMap`, `each` |
+| `Multiset()` | conventional `Bag` spelling | the `Bag` surface |
+| `PriorityQueue(less)` | binary heap | `push`, `pushAll`, `pop`, `popOr`, `peek`, `peekOr`, `size`, `isEmpty`, `contains`, `clear`, `toArray`, `each` |
+| `LruCache(capacity)` | bounded LRU | `put`, `get`, `getOr`, `peek`, `has`, `remove`, `size`, `capacity`, `isEmpty`, `clear`, `keys`, `values`, `entries`, `leastRecent`, `mostRecent` |
+| `RingBuffer(capacity)` | fixed circular buffer | `write`, `read`, `readOr`, `peek`, `peekOr`, `size`, `capacity`, `isEmpty`, `isFull`, `contains`, `clear`, `toArray`, `each` |
+| `LinkedList()` | doubly linked list | `pushFront`, `pushBack`, `popFront`, `popBack`, `popFrontOr`, `popBackOr`, `peekFront`, `peekBack`, `peekFrontOr`, `peekBackOr`, `insertAt`, `removeAt`, `remove`, `indexOf`, `contains`, `size`, `isEmpty`, `clear`, `toArray`, `each` |
+| `HashMap()` | hash map | `put`, `putIfAbsent`, `replace`, `putAll`, `get`, `getOr`/`getOrDefault`, `has`, `containsKey`, `containsValue`, `remove`, `computeIfAbsent`, `computeIfPresent`, `compute`, `merge`, `replaceAll`, `keys`, `values`, `entries`/`entrySet`, `keySet`, `size`, `isEmpty`, `clear`, `each`/`forEach` |
+| `LinkedHashMap()` | insertion-ordered hash map | the `HashMap` surface |
+| `SortedSet(less)` | comparator-ordered set | `add`, `addAll`, `remove`, `contains`, `first`, `firstOr`, `last`, `lastOr`, `between`, `union`, `intersection`, `difference`, `isSubsetOf`, `equals`, `size`, `isEmpty`, `clear`, `toArray`, `each`, `height`, plus the `NavigableSet` surface (`floor`, `ceiling`, `lower`, `higher`, `pollFirst`, `pollLast`, `range`) |
+| `SortedMap(less)` | comparator-ordered map | `put`, `get`, `getOr`, `has`, `remove`, `firstKey`, `lastKey`, `firstEntry`, `lastEntry`, `keys`, `values`, `entries`, `size`, `isEmpty`, `clear`, `each`, `height`, plus the `NavigableMap` surface (`floorKey`, `ceilingKey`, `lowerKey`, `higherKey`, `floorEntry`, `ceilingEntry`, `lowerEntry`, `higherEntry`, `pollFirstEntry`, `pollLastEntry`, `rangeEntries`) |
+| `TreeSet(less)` | AVL-ordered set | the `SortedSet` surface plus `height`; insertion, removal and lookup are `O(log n)` |
+| `TreeMap(less)` | AVL-ordered map | the `SortedMap` surface plus `height`; insertion, removal and lookup are `O(log n)` |
+| `SkipListSet(less)` | skip-list-ordered set | the `SortedSet` surface plus `height`; search, insertion and removal are `O(log n)` on average |
+| `SkipListMap(less)` | skip-list-ordered map | the `SortedMap` surface plus `height`; search, insertion and removal are `O(log n)` on average |
+| `SortedBag(less)` | ordered multiset | `add`, `addN`, `count`, `contains`, `remove`, `removeAll`, `first`, `firstOr`, `last`, `lastOr`, `size`, `uniqueSize`, `isEmpty`, `clear`, `toArray`, `unique`, `toMap`, `each` |
+| `TreeBag(less)` | AVL-ordered multiset | the `SortedBag` surface |
+| `TreeMultiSet(less)` | conventional `TreeBag` spelling | the `SortedBag` surface |
+| `Graph()` | undirected weighted graph | `addVertex`, `addEdge`, `addWeightedEdge`, `hasVertex`, `hasEdge`, `weight`, `removeVertex`, `removeEdge`, `vertices`, `neighbors`, `degree`, `bfs`, `dfs`, `hasPath`, `components`, `shortestDistance`, `shortestPath`, `size`, `edgeCount`, `isEmpty`, `clear` |
+| `Digraph()` | directed weighted graph | the `Graph` surface plus `inNeighbors`, `inDegree` and `topologicalSort`; `components` is weak |
+| `MultiMap()` | key to many values | `put`/`add`, `get`, `getOr`, `containsKey`, `containsEntry`, `remove`, `removeValue`, `keys`, `values`, `entries`, `size`, `keyCount`, `isEmpty`, `clear`, `each` |
+| `TreeMultiMap(less)` | comparator-ordered key to many values | `put`/`add`, `get`, `getOr`, `containsKey`, `containsEntry`, `remove`, `removeValue`, `keys`, `values`, `entries` (`[key, values]`), `pairs` (`[key, value]`), `firstKey`, `lastKey`, `firstEntry`, `lastEntry`, `size`, `keyCount`, `isEmpty`, `height`, `clear`, `each`, plus the `NavigableMap` key/entry and range forms |
+| `Bimap()` | bijective map | `put`, `forcePut`, `get`, `getOr`, `getKey`, `getKeyOr`, `hasKey`/`containsKey`, `hasValue`/`containsValue`, `containsEntry`, `removeKey`/`remove`, `removeValue`, `keys`, `values`, `entries`, `inverse`, `size`, `isEmpty`, `clear`, `each` |
+| `Trie()` | string prefix tree | `insert`, `contains`, `startsWith`, `remove`, `words`/`keys`, `size`, `isEmpty`, `clear`, `each` |
+| `TrieMap()` | string-key prefix map | `put`, `get`, `getOr`, `has`, `remove`, `keys`, `values`, `entries`, `keysWithPrefix`, `valuesWithPrefix`, `entriesWithPrefix`, `startsWith`, `longestPrefixOf`, `size`, `isEmpty`, `clear`, `each` |
+| `UnionFind()` | disjoint sets | `add`, `find`, `union`, `connected`, `componentSize`, `componentCount`, `size`, `groups`, `clear` |
+| `BitSet()` | integer bit set | `add`, `addAll`, `remove`, `toggle`, `has`, `count`/`size`, `isEmpty`, `union`, `intersection`, `difference`, `isSubsetOf`, `equals`, `clear`, `toArray`, `each` |
+| `ConcurrentMap()` | mutex-protected map | `put`, `putIfAbsent`, `get`, `getOr`, `has`, `replace`, `remove`, `update`, `keys`, `values`, `entries`, `size`, `isEmpty`, `clear`, `each` |
+| `ConcurrentHashMap()` | conventional `ConcurrentMap` spelling | the `ConcurrentMap` surface |
+| `BlockingQueue(capacity)` | blocking FIFO | `put`, `offer`, `take`, `poll`, `peekOr`, `size`, `capacity`, `remainingCapacity`, `isEmpty`, `isFull`, `isClosed`, `close`, `drain`, `clear`, `each` |
+
+Most mutating methods return the instance, so calls chain; the predicate and
+query forms answer a value instead (`remove` on a set, list or map is a `bool`,
+`UnionFind.union` says whether it merged, `find` is a representative).
+`toArray()` always returns a copy, so mutating it never changes the collection.
+`pop`/`dequeue`/
+`read` on an empty collection, and a `PriorityQueue` without a comparator or a
+cache/buffer with a capacity below 1, raise a runtime error; the `*Or` forms and
+`isEmpty()` cover the expected-empty case.
+
+```oskel
+import std.collections.Stack;
+import std.collections.Queue;
+import std.collections.Set;
+import std.collections.PriorityQueue;
+
+let stack = Stack();
+stack.push(1).push(2).push(3);
+print(stack.pop(), stack.toArray());          // 3 [1, 2]
+
+let queue = Queue();
+queue.enqueue("a").enqueue("b");
+print(queue.dequeue(), queue.toArray());      // a ["b"]
+
+let tags = Set();
+tags.add("x").add("y").add("x");
+print(tags.size(), tags.toArray());           // 2 ["x", "y"]
+
+let pq = PriorityQueue((a: any, b: any) => a < b);
+pq.push(3).push(1).push(2);
+print(pq.toArray());                          // [1, 2, 3]
+```
+
+The native `map` preserves insertion order (§3), so `Set`, `Bag` and
+`LruCache` iterate in first-seen/LRU order rather than an arbitrary order.
+`Set`, `Bag` and `LruCache` index with a private type-tagged key, so `1` and
+`"1"` are different entries, as are `true` and `"true"` and `nil` and `"nil"`,
+even though a map literal key is a string (§10.1). The tag never reaches the program;
+`toArray()`, `keys()` and `entries()` return the original values. Only scalar
+keys (`nil`, `bool`, `int`, `float`, `double`, `string`) are accepted; a
+container or class instance raises a runtime error, because a mutable key would
+change its own index after insertion. `Bag.toMap()` exposes the tagged keys.
+`PriorityQueue.toArray()` returns a sorted copy in comparator order without
+changing the queue; `RingBuffer.write` overwrites the oldest element when the
+buffer is full. A removal from `Set`/`Bag` and a recency touch
+in `LruCache` rebuild their order list, so those operations are O(n); the rest
+are O(1) amortized, with the heap at O(log n). Every class is plain Oskel over
+arrays, maps and closures, so it behaves identically on the VM, in a native
+binary and on WebAssembly.
+
+[collections.md](collections.md) is the per-class reference for every method.
 
 ### 12.13 Text
 
@@ -3730,18 +4913,22 @@ print(map(lines, l => truncate(l.trim(), 12, "...")));  // ["a long li...", "sho
 | Function | Description |
 | --- | --- |
 | `words(s)` | The non-empty runs of non-whitespace characters. |
-| `isBlank(s)` | `true` when the string is empty or only ASCII whitespace. |
+| `isBlank(s)` | `true` when the string is empty or only whitespace. |
 | `countOf(s, needle)` | How many non-overlapping occurrences `s` contains (`0` for an empty needle). |
 | `indexOfAll(s, needle)` | The code-point index of every non-overlapping occurrence (`[]` for an empty needle). |
 | `containsAll(s, needles)` | `true` when every needle occurs (`true` for an empty array). |
 | `containsAny(s, needles)` | `true` when at least one needle occurs (`false` for an empty array). |
 | `padBoth(s, width, fill)` | Centers `s` in `width` code points, repeating `fill` and clipping it. |
 | `truncate(s, width, ellipsis)` | Shortens `s` to at most `width` code points, ending with `ellipsis`. |
+| `stripPrefix(s, prefix)` / `stripSuffix(s, suffix)` | Removes the affix when present; `s` unchanged otherwise. |
+| `capitalize(s)` / `title(s)` | Uppercases the first code point / every whitespace-separated word. |
+| `commonPrefix(a, b)` / `commonSuffix(a, b)` | The longest common prefix / suffix, in code points. |
+| `trimChars(s, chars)` / `trimStartChars` / `trimEndChars` | Trims the characters of the cutset `chars`. |
 
 Every length and index is a **code-point** count, so a multi-byte character
-counts as one. `words` and `isBlank` use the ASCII whitespace family `trim()`
-uses (space, tab, newline, carriage return, vertical tab, form feed); a Unicode
-space is an ordinary character, as it is for `trim()`. Case mapping stays with
+counts as one. `words`, `isBlank` and `title` use the same Unicode White_Space
+family as `trim()`: a no-break space or an ideographic space separates words,
+while a zero-width space does not. Case mapping stays with
 the `upper`/`lower` methods, which apply the Unicode simple mapping.
 
 `countOf` and `indexOfAll` do not overlap: `countOf("aaaa", "aa")` is `2`, not
@@ -3757,15 +4944,24 @@ unchanged; when the ellipsis itself does not fit it is clipped to `width`
 first `width` characters. A negative width and an empty `padBoth` fill are
 runtime errors.
 
+`stripPrefix`/`stripSuffix` return `s` unchanged when the affix is absent, and
+an empty affix is a no-op. `capitalize` upper-cases the first code point and
+leaves the rest alone; `title` upper-cases the first code point of every
+whitespace-separated word and lower-cases the rest, keeping the separators.
+Both use the `upper`/`lower` methods, so the Unicode simple mapping applies.
+`commonPrefix`/`commonSuffix` compare code points. `trimChars`,
+`trimStartChars` and `trimEndChars` take a **cutset**, not a substring:
+`trimChars("a.b.", ".a")` is `"b"`, and an empty cutset trims nothing.
+
 The module is pure Oskel over the portable primitive surface (indexing,
-slicing, `len`, `for ... in`, closures, `panic`), so it behaves identically on
-the development VM, under `oskel build` and on WebAssembly.
+slicing, `len`, `for ... in`, `upper`/`lower`, closures, `panic`), so it behaves
+identically on the development VM, under `oskel build` and on WebAssembly.
 
 ### 12.14 I/O
 
 `std.io` adds **in-memory text streams**: a `StringReader` that walks a string
 by code point and a `StringWriter` that accumulates text. They are ordinary
-classes (§4.8), so an instance is a value with fields and methods and can be
+classes (§4.7), so an instance is a value with fields and methods and can be
 passed to a function like any other value.
 
 The module is split into focused files. The two classes are **class modules**
@@ -3775,15 +4971,16 @@ binds the class itself.
 | Import | What it binds |
 | --- | --- |
 | `import std.io;` | The facade table (`std.io.splitLines`, `std.io.StringReader`, ...). |
-| `import std.io.*;` | `StringReader`, `StringWriter`, `splitLines` and `joinLines` directly. |
+| `import std.io.*;` | `StringReader`, `StringWriter`, `splitLines`, `joinLines`, `splitOnce`, `indent`, `dedent` and `copy` directly. |
 | `import std.io.StringReader;` | The class, as `StringReader(...)` and `std.io.StringReader(...)`. |
 | `import std.io.StringWriter;` | The class, as `StringWriter(...)` and `std.io.StringWriter(...)`. |
 | `import std.io.reader;` | The `reader` namespace (`reader.StringReader(...)`). |
 | `import std.io.writer;` | The `writer` namespace (`writer.StringWriter(...)`). |
-| `import std.io.text;` | The line helpers (`text.splitLines(...)`, `text.joinLines(...)`); `isSpace` and `stripCR` are public there for the class modules. |
+| `import std.io.text;` | The text helpers (`text.splitLines`, `text.joinLines`, `text.splitOnce`, `text.indent`, `text.dedent`); `isSpace` and `stripCR` are public there for the class modules. |
 
-`std/io.oskl` is the facade: it re-exports the two classes and wraps
-`splitLines`/`joinLines` over `std.io.text`. The class implementations live in
+`std/io.oskl` is the facade: it re-exports the two classes, wraps the text
+helpers (`splitLines`, `joinLines`, `splitOnce`, `indent`, `dedent`) over
+`std.io.text` and adds `copy`. The class implementations live in
 `std/io/StringReader.oskl` and `std/io/StringWriter.oskl`;
 `std/io/reader.oskl` and `std/io/writer.oskl` are namespace re-exports of those
 classes.
@@ -3798,6 +4995,10 @@ binary and on WebAssembly alike.
 | --- | --- |
 | `splitLines(text)` | Splits on `\n`, dropping one trailing `\r` per line. A trailing newline adds no empty line. |
 | `joinLines(lines)` | Joins with `\n` between the lines, without a trailing newline. |
+| `splitOnce(text, separator)` | `{found, head, tail}` at the first separator; a missing separator gives `head == text` and `tail == ""`. |
+| `indent(text, prefix)` | Prefixes every non-empty line. |
+| `dedent(text)` | Removes the common leading whitespace of the non-blank lines, keeping relative indentation. |
+| `copy(reader, writer)` | Copies the rest of a reader into a writer; answers the code points copied. |
 
 ```oskl
 import std.io.*;
@@ -3837,6 +5038,7 @@ let grouped = reader.StringReader("mundo"); // namespace module
 | `skip(count)` | Advances up to `count` code points; returns how many it skipped. |
 | `readWhile(pred)` / `skipWhile(pred)` | The run / the length of the run for which `pred` is truthy. |
 | `readToken()` | Skips ASCII whitespace, then reads to the next whitespace; `""` at the end. |
+| `readUntil(delimiter)` | Reads up to `delimiter` (excluded) and consumes it; the rest at the end; an empty delimiter reads nothing. |
 | `lines()` | The remaining lines (see `splitLines`), consuming all of them. |
 
 `StringWriter` methods:
@@ -3889,6 +5091,8 @@ The streaming half is deliberately small and works on both engines:
 | `writeText(path, text)` | Creates or truncates `path` and writes `text`. |
 | `appendText(path, text)` | Creates `path` if needed and appends `text`. |
 | `copyFile(from, to)` | Copies in 64 KiB chunks; `to` is created or truncated. |
+| `readLines(path)` | The file as an array of lines, without the newline. |
+| `writeLines(path, lines)` | Creates or truncates `path` and writes one line per element. |
 | `exists(path)` | True when `path` can be opened for reading. |
 | `File.read(count)` | Up to `count` bytes; a negative count reads to the end. |
 | `File.readAll()` | The rest of the file. |
@@ -3913,19 +5117,29 @@ fn main() {
 ```
 
 `std.fs.dir` holds the operations that need a host directory API:
-`remove`, `rename`, `makeDir`, `removeDir`, `listDir`, `walk`, `stat`,
-`exists`, `isDir`, `currentDir` and `changeDir`. `stat` returns
+`remove`, `rename`, `makeDir`, `makePath`, `removeDir`, `removeTree`,
+`copyTree`, `listDir`, `walk`, `files`, `find`, `stat`, `exists`, `isDir`,
+`currentDir`, `abspath` and `changeDir`. `makePath` creates every missing
+parent (idempotent, and a lost race with another process is not an error).
+`removeTree` removes a tree recursively (a missing path is a no-op, and a
+symbolic link is removed rather than followed); `copyTree` copies one
+recursively (a symbolic link is followed, and a tree deeper than 64 levels is
+reported). `stat` returns
 `{size, modified, isFile, isDir}` with `modified` in epoch seconds. `walk`
 returns every entry below a directory, recursively, as paths joined to that
 directory (the root itself is not included); directories are included and the
-result is sorted.
+result is sorted. `files` filters `walk` to regular files,
+`find(path, pattern)` filters them by basename with `std.glob`'s syntax (`*`,
+`?`, `[...]`, `{a,b}`; `**` is a whole segment), and `abspath` makes a path
+absolute against the current directory and normalises it.
 
 **Engine support.** Both surfaces are implemented by the VM and by
 `oskel build` on every target with a file system: freestanding Linux, Windows
-(PE/kernel32) and the hosted modes. A bare-metal image has no file system, so
-`oskel build` rejects a used `fs*` builtin by name. WebAssembly builds seed
-every `fs*` name as a trapping builtin, so a call fails at run time with the
-backend's "not supported" message.
+(PE/kernel32) and the hosted modes. The WebAssembly backend reaches them through
+the host's file imports (the Node runner's `node:fs` and WASI preopens); a host
+without a file system, such as a browser, reports `the host does not provide a
+file system`. A bare-metal image has no file system, so `oskel build` rejects a
+used `fs*` builtin by name.
 
 Paths are UTF-8 and are handed to the OS as NUL-terminated C strings, so an
 embedded NUL is a runtime error. `File` owns its handle and `close` is
@@ -3933,11 +5147,12 @@ idempotent; use `defer` so a `panic` still closes it.
 
 ### 12.16 Process and system
 
-Two namespace modules split the host surface:
+Three namespace modules split the host surface:
 
 | Import | Binds |
 | --- | --- |
 | `import std.os;` | `std.os.platform`, `std.os.arch`, `std.os.exit`, `std.os.cwd`, `std.os.chdir`, ... |
+| `import std.os.process;` | `std.os.process.env`, `std.os.process.exec`, `std.os.process.execArgs`, ... |
 | `import std.sys;` | `std.sys.platform`, `std.sys.arch`, `std.sys.time`, `std.sys.clock`, `std.sys.exit`, ... |
 
 `std.sys` is the portable half and uses only builtins every AOT target seeds,
@@ -3961,6 +5176,11 @@ so it also builds for bare metal:
 | `cwd()` / `chdir(path)` | Reads / changes the current working directory. |
 | `isWindows()`, `isLinux()`, `isMacOs()` | Platform predicates. |
 | `platform()`, `arch()`, `exit(code)` | Re-exported from the same builtins. |
+| `pathSeparator()` / `lineSeparator()` | `"/"` or `"\\"` / `"\n"` or `"\r\n"`, by platform. |
+| `envSeparator()` | `":"` or `";"`, the separator of a `PATH`-style list. |
+
+The separators are pure `platform()` checks, so they answer the same value on
+the VM and in a compiled binary and need no host.
 
 ```oskl
 import std.os;
@@ -3979,6 +5199,63 @@ fn main() {
 used `std.os` operation by name; `std.sys` remains available there. Both
 modules are ordinary Oskel namespaces, so `import std.os.*;` binds the members
 directly and `import std.os as os;` renames the table.
+
+#### Child processes and the environment
+
+`std.os.process` is the `extern "C"` surface of the C library's `getenv` and
+`system`, so it needs a host and is kept out of `std.os` (which must stay
+freestanding-safe):
+
+| Function | Description |
+| --- | --- |
+| `env(name)` | The variable's value, or `""` when it is not set. |
+| `hasEnv(name)` | True when it is set, even to the empty string. |
+| `envOr(name, fallback)` | The value, or `fallback` when it is not set. |
+| `homeDir()` | The user's home directory (`HOME`; `USERPROFILE` on Windows). |
+| `tmpDir()` | The temporary directory (`TMPDIR`, `TMP`, `TEMP`; `/tmp` or `.`). |
+| `userName()` | The current user (`USER`; `USERNAME` on Windows). |
+| `homeDir()` | The user's home directory (`HOME`; `USERPROFILE` on Windows). |
+| `tmpDir()` | The temporary directory (`TMPDIR`, `TMP`, `TEMP`; `/tmp` or `.`). |
+| `userName()` | The current user (`USER`; `USERNAME` on Windows). |
+| `exec(command)` | Runs `command` through the host shell, inheriting stdio, and answers its exit code. |
+| `execArgs(program, args)` | `exec` with each argument quoted, so a value with a space stays one argument. |
+| `shellQuote(text)` | `text` as one shell word. |
+
+`homeDir`, `tmpDir` and `userName` are `getenv` wrappers: they answer `""`
+(and `tmpDir` its platform fallback) when the variable is unset, and they
+inherit the module's hosted requirement.
+
+`homeDir`, `tmpDir` and `userName` are `getenv` wrappers: they answer `""`
+(and `tmpDir` its platform fallback) when the variable is unset, and they
+inherit the module's hosted requirement.
+
+`exec` goes through the shell -- `/bin/sh -c` on Linux and macOS, `cmd /c` on
+Windows -- so its argument is a shell command line: a path with a space is two
+arguments unless it is quoted. `execArgs` quotes for you and is what a tool
+should call. The exit code is decoded from the C status, so a child killed by
+signal 9 reads as `137`, as a shell reports it; `-1` means the shell itself
+could not be started.
+
+```oskl
+import std.os.process;
+
+fn main() {
+  let cc = std.os.process.envOr("CC", "cc");
+  print("compiler:", cc);
+  let code = std.os.process.execArgs(cc, ["--version"]);
+  if (code != 0) {
+    print("failed:", code);
+  }
+}
+```
+
+The module declares the two C symbols and records its host requirement, so
+`oskel build` refuses a program that imports it on a target without a host:
+`std.os.process requires a hosted binary; add '--mode hosted'` for a
+freestanding or bare-metal image, and `std.os.process is unavailable on
+WebAssembly; it runs the host shell` for a `.wasm` module. Both exit 65 and
+never write an image. The VM and `oskel build --mode hosted` run it on Linux,
+Windows and macOS.
 
 ### 12.17 Bytes and binary codecs
 
@@ -4006,6 +5283,7 @@ without raising.
 | `concat`, `slice`, `reversed`, `repeat` | New arrays; never mutate the input. |
 | `indexOf`, `contains`, `startsWith`, `endsWith` | Sub-array search with `-1` for a missing index. |
 | `equals`, `compare` | Structural equality and lexicographic order (`-1`, `0`, `1`). |
+| `zero(count)` | A new array of `count` zero bytes. |
 | `isAscii(bytes)` | True when every byte is below `0x80`. |
 
 ```oskl
@@ -4023,8 +5301,8 @@ print(std.bytes.readU16LE(frame, 0), std.bytes.readU32BE(frame, 2));
 The fixed-width readers and writers use a **signed 64-bit `int`**. An unsigned
 32-bit value fits; a 64-bit unsigned value does not, so there is no `readU64`.
 A read outside the array, an odd hexadecimal length, a non-hexadecimal digit,
-an invalid Base64 character, a negative repeat count and a value outside the
-declared width are runtime errors.
+an invalid Base64 character, a negative repeat count, a negative `zero` count
+and a value outside the declared width are runtime errors.
 
 The module is pure Oskel over indexing, slicing, `len`, `ord`/`chr`, `str`,
 `type`, `panic`, `for ... in` and closures, so it behaves identically on the
@@ -4119,6 +5397,7 @@ arrays and `stringify` accepts the same shape; no new runtime type is added.
 | `stringifyWith(rows, delimiter, eol)` | The same with a custom delimiter and record separator. |
 | `toMaps(rows)` | Treats the first record as the header and returns one map per data record. |
 | `fromMaps(records, columns)` | The inverse: the header plus one row per map. |
+| `CsvReader(delimiter)` | Streaming reader: `feed(text)`, `hasNext()`, `next()`, `close()`; a quoted field may be split across chunks. |
 
 ```oskl
 import std.csv.*;
@@ -4251,9 +5530,11 @@ input again. An IPv6 host keeps its brackets (`"[::1]"`).
 | `resolve(base, reference)` | RFC 3986 §5.2 relative resolution. |
 | `removeDotSegments(path)` | The `.`/`..` normalization alone. |
 | `encodeComponent` / `decodeComponent` | Percent-encoding (`%20` for a space). |
-| `encodePath` / `encodeQueryComponent` / `decodeQueryComponent` | The path form and the `application/x-www-form-urlencoded` form (`+` for a space). |
+| `encodePath` / `encodeQueryComponent` / `decodeQueryComponent` | The path form and the query form (`%20` for a space on encode, `+` decoded as a space). |
+| `encodeForm` / `decodeForm` | `application/x-www-form-urlencoded` both ways (`+` for a space on encode). |
 | `parseQuery` / `parseQueryMap` / `parseQueryAll` | The decoded `{name, value}` pairs, a last-value map, or a map of arrays. |
-| `queryGet` / `queryGetAll` / `buildQuery` | Lookup and construction. |
+| `queryGet` / `queryGetAll` / `buildQuery` | Lookup and construction; `buildQuery` takes `{name, value}` pairs or a map. |
+| `withQuery(url, pairs)` | A copy of the URL with its query replaced; the input is not modified. |
 | `origin(url)` / `isAbsolute(text)` | The scheme/authority part, and the scheme test. |
 | `defaultPort(url)` / `hostPort(url)` | The explicit port or the scheme's default, and the `host:port` text. |
 
@@ -4336,19 +5617,36 @@ db.error("failed", {code: 500});
 ```
 
 The levels are `trace` (10), `debug` (20), `info` (30), `warn` (40), `error`
-(50) and `off` (100). A record below the level is dropped before the clock is
-read or the sink is called. `create` accepts `level`, `name`, `clock` (a
-`() -> int` returning epoch seconds, `time` by default) and `sink` (a
-`(record) -> nil`, `print(format(record))` by default). A record is
-`{level, levelValue, name, message, time, fields}`; `format` renders
-`[2026-11-26T20:38:00Z] INFO  app: started ms=120 path=/a`. `child(name)` keeps
-the level, clock and sink and prefixes the name; `enabled(level)` tests a level
-without building a record; `setLevel` changes it.
+(50) and `off` (100). A record below the level is dropped before the message
+producer runs, the clock is read or an appender is called. `create` accepts
+`level`, `name` (`"root"` by default), `thread` (`"main"` by default), `clock`
+(a `() -> int` returning epoch seconds, `time` by default), `sink` (one
+appender) or `appenders` (an array of them). An appender is a
+`(record) -> nil` function or a `{name, level, append, close}` map; a record
+is handed to every appender whose own `level` accepts it, and `addAppender`
+and `close` manage the list. `consoleAppender({target, level, encoder})`
+writes to `"stdout"` (the default) or `"stderr"`; `std.log.file` adds
+`fileAppender(path, {append, level, encoder})` and
+`rollingFileAppender(path, {maxBytes, maxFiles, level, encoder})`, which
+rotates the file into `path.1`, `path.2`, ... (the file appenders need a target
+with a file system). `setDefaultSink(sink)` and `setDefaultAppenders(list)`
+replace the module default for every logger without explicit appenders,
+including one created before the call, because the default is resolved when a
+record is emitted; `defaultSink()` and `defaultAppenders()` read it. A record
+is `{level, levelValue, name, thread, message, time, fields}`; `format` renders
+Logback's default pattern,
+`22:13:20.000 [main] INFO  app - started ms=120 path=/a`: UTC time with second
+resolution, the level padded to five characters, the logger name abbreviated
+to 36 characters and the fields appended as `key=value`. A message may be a
+`() -> string` producer, so `logger.info(() => "slow " + str(ms))` builds no
+text when `info` is off. `child(name)` keeps the level, thread, clock and
+appenders and prefixes the name; `enabled(level)` tests a level without
+building a record; `setLevel` changes it.
 
 A test passes `clock: () => 1700000000` and a sink that writes to a
-`std.io.StringWriter`, so the output is deterministic. The default sink prints
-to standard output. The module is plain Oskel over maps, closures, `time` and
-`std.datetime`.
+`std.io.StringWriter`, so the output is deterministic. The default appender
+prints to standard output. The module is plain Oskel over maps, closures,
+`time` and `std.datetime`.
 
 ### 12.25 Semantic versions
 
@@ -4359,6 +5657,7 @@ a package manifest needs. A version is a map
 | Function | Description |
 | --- | --- |
 | `parse(text)` / `tryParse(text)` / `isValid(text)` | A full version, with an optional `v` prefix. |
+| `isValidPartial(text)` | A version or a partial one: `1`, `1.2`, `1.x`, `*`. |
 | `format(version)` | The canonical `major.minor.patch[-pre][+build]` text. |
 | `compare(left, right)` | SemVer precedence: `-1`, `0` or `1` (build metadata is ignored). |
 | `satisfies(version, requirement)` | Range membership. |
@@ -4468,14 +5767,17 @@ statement that produces no rows.
 `stmt.finalize()` are explicit: the language has no destructor, so a statement
 left open makes `close()` report BUSY.
 
-See [SQLite](sqlite.md) for the binding, the build modes and the tests.
+See [SQLite](sqlite.md) for the binding, the build modes and the tests. To
+build the SQL text and bind named parameters before preparing a statement, use
+`std.sql` (§12.38). The standard, driver-based API over this wrapper is
+`std.database` (§12.39); `std.database.sqlite` is its SQLite driver.
 
 ### 12.28 Network addresses
 
 `std.net` is the **text** half of networking: parsing and formatting IPv4 and
 IPv6 addresses, CIDR prefixes and `host:port` pairs. It opens no socket and
 does no DNS lookup. The socket binding is the internal `std.internal.net`
-module, a hosted POSIX TCP layer over `extern "C"` (BACKLOG §6 item 40); the
+module, a hosted TCP layer over `extern "C"` (POSIX and Winsock; BACKLOG §6 item 40); the
 text module stays pure so it runs on WebAssembly and on a bare-metal image.
 
 | Import | Binds |
@@ -4534,21 +5836,25 @@ strings, loops, closures and the arithmetic/bitwise operators, so the VM,
 
 ### 12.28.1 Hosted POSIX TCP sockets
 
-`std.internal.net` is the first socket slice. It is internal, hosted and
-POSIX-only: the development VM resolves `socket`/`bind`/`listen`/`accept`/
-`connect`/`send`/`recv`/`getsockname`/`shutdown`/`close` through libc, and
-`oskel build --mode hosted` links them through the host C library. Freestanding,
-WebAssembly and Windows are not supported yet; importing the module there is a
-hosted-only program. The text parser stays in `std.net`, so the two modules do
-not duplicate the IPv4 grammar. `ipv4Address` emits the Linux layout, or the
-BSD/macOS `sin_len`/`sin_family` layout when `platform()` is `"macos"`.
+`std.internal.net` is the first socket slice. It is internal and hosted: the
+development VM resolves the host socket surface through libc on Linux and macOS,
+or Winsock on Windows, and `oskel build --mode hosted` links it through the host
+C library. The resolver picks `std/internal/net.windows.oskl` for a Windows
+destination and the POSIX `net.oskl` otherwise; the public module name and
+surface are the same. Freestanding and WebAssembly are not supported; importing
+the module there is a hosted-only program. The text parser stays in `std.net`,
+so the two modules do not duplicate the IPv4 grammar. `ipv4Address` emits the
+Linux layout (also the Windows one), or the BSD/macOS `sin_len`/`sin_family`
+layout when `platform()` is `"macos"`.
 
 | Function | Description |
 | --- | --- |
 | `tcpSocket()` | A new IPv4 TCP descriptor, or `SOCKET_ERROR`. |
-| `ipv4Address(host, port)` | The 16-byte `sockaddr_in` for `host:port`. |
+| `ipv4Address(host, port)` | The 16-byte `sockaddr_in` for a dotted-quad `host:port`. |
+| `resolveIPv4(host)` | Resolve a name or dotted quad to the `std.net` address, or `SOCKET_ERROR`. |
+| `connectAddress(fd, value, port)` / `connectHost(fd, host, port)` | Connect to a resolved address, or resolve and connect. |
 | `addressPort(addr)` / `localPort(fd)` | Port in host order, from an address or a bound descriptor. |
-| `bindIPv4(fd, host, port)` / `connectIPv4(fd, host, port)` | Bind or connect. Port 0 asks for an ephemeral port. |
+| `bindIPv4(fd, host, port)` / `connectIPv4(fd, host, port)` | Bind or connect a dotted quad. Port 0 asks for an ephemeral port. |
 | `listenIPv4(host, port, backlog)` | A listening descriptor as `{fd, port}`. |
 | `sendAll(fd, text)` / `recvExact(fd, count)` | Write every byte, or read until `count` bytes or EOF. |
 | `recvSome(fd, maxBytes)` | One `recv`: up to `maxBytes`, or `""` on EOF or a failed read. |
@@ -4570,19 +5876,27 @@ net.closeSocket(client);
 net.closeSocket(server.fd);
 ```
 
-`tests/71_net_sockets.oskl` drives a loopback server and client in one process
+`resolveIPv4` calls `getaddrinfo` and walks the result list for an `AF_INET`
+entry; the `addrinfo`/`sockaddr_in` bytes are copied into a `buffer` and read
+with the pointer builtins, so no C struct crosses the FFI boundary. The
+`ai_addr` offset is 24 on Linux and 32 on macOS and Windows, where
+`ai_canonname` comes before `ai_addr`. A name and a dotted quad both work;
+`std.net` stays the pure text module and does no DNS.
+
+`tests/131_net_sockets.oskl` drives a loopback server and client in one process
 on the VM and as a hosted AOT binary; no external network or thread is needed.
 `connect` completes against the listen backlog before `accept`, so the fixture
-is deterministic.
+is deterministic. It also resolves `localhost`, a dotted quad and an invalid
+name.
 
 ### 12.28.2 Asynchronous socket reads
 
 `std.internal.net_async` is the asynchronous half of the socket binding. It is
-internal and hosted POSIX-only, like `std.internal.net`: `recvSome` and
-`recvExact` are `async fn`s, so a read parks the task in the event loop
-(PHASE 11.2.6c) until `poll(2)` reports the descriptor readable instead of
-blocking the process. The scheduler is single-threaded, so no other task can
-consume the socket between the wake-up and `recv`.
+internal and hosted: `recvSome` and `recvExact` are `async fn`s, so a read parks
+the task in the event loop (PHASE 11.2.6c) until `poll(2)` (Linux/macOS) or
+`WSAPoll` (Windows) reports the descriptor readable instead of blocking the
+process. The scheduler is single-threaded, so no other task can consume the
+socket between the wake-up and `recv`.
 
 | Function | Description |
 | --- | --- |
@@ -4622,10 +5936,10 @@ async fn main(): void {
 main();
 ```
 
-`tests/72_net_async.oskl` waits on an idle socket until the timeout, then a
+`tests/134_net_async.oskl` waits on an idle socket until the timeout, then a
 spawned sender writes the reply in two pieces while `recvExact` awaits each
-piece, and finally checks EOF. It runs on the VM and as a hosted AOT binary;
-Windows, freestanding and WebAssembly have no POSIX socket binding.
+piece, and finally checks EOF. It runs on the VM and as a hosted AOT binary on
+all three platforms; freestanding and WebAssembly are refused by name.
 
 ### 12.29 Testing
 
@@ -4736,10 +6050,20 @@ table; `setStatus(code)` refreshes both. It carries the same header members,
 `parseRequest`/`parseResponse` raise on a malformed message; `tryParseRequest`/
 `tryParseResponse` return `{ok, value, error}` so a server can answer 400
 instead of aborting. A message is split at the first blank line -- CRLF and a
-bare LF both end a line -- and the body is never rewritten. A parsed request
+bare LF both end a line -- and the body is kept byte for byte. A parsed request
 takes `host`/`port` from the `Host` field when the target has no authority, and
 a `Host` field whose shape is not an authority (a space, or more than one colon
 without being IPv6) is an error.
+
+A `Transfer-Encoding` whose final coding is `chunked` is decoded while the
+message is parsed: the chunk sizes (hexadecimal byte counts, with an
+`;extension` ignored), the chunk data and the trailers are consumed, the trailer
+fields become ordinary fields, `Trailer` and any `Content-Length` are dropped,
+and the `Transfer-Encoding` keeps only the codings in front of `chunked` (a
+`gzip, chunked` body is de-chunked and still gzip-encoded). A malformed chunk
+size, a truncated chunk, a missing CRLF or an invalid trailer is an error the
+`try` forms return. The decoded body is counted in **bytes** by `text()`, so a
+multibyte payload re-frames with the right `Content-Length`.
 
 | Function | Description |
 | --- | --- |
@@ -4767,8 +6091,9 @@ print(res.isClientError(), res.reason);                  // true Not Found
 
 A message that arrived without `Content-Length` gains one when it is written
 back with a body, because `text()` frames the body it carries; `parseRequest`
-alone never adds a field. Chunked decoding, multipart and cookies are not part
-of this module (BACKLOG §6 item 40).
+alone never adds a field of its own (the trailers a chunked peer sent are fields
+of the message and are kept). Multipart and cookies are not part of this module
+(BACKLOG §6 item 40).
 
 ### 12.31 HTTP client
 
@@ -4787,17 +6112,16 @@ if (response.isSuccess()) {
 ```
 
 The module is IPv4 TCP over `std.internal.net`, so it is a **hosted** module:
-`--mode hosted` on Linux and macOS. Importing it loads the socket binding, and
-the compiler records that as a host requirement, so a freestanding,
-WebAssembly or Windows destination refuses the build by module name (exit 65,
-no binary) instead of failing on an unresolved libc symbol. Windows needs the
-Winsock binding first (BACKLOG §6 item 40).
+`--mode hosted` on Linux, macOS and Windows. Importing it loads the socket
+binding, and the compiler records that as a host requirement, so a freestanding
+or WebAssembly destination refuses the build by module name (exit 65, no
+binary) instead of failing on an unresolved libc symbol.
 
 | Function | Description |
 | --- | --- |
 | `open(host, port)` | Connect, as `{fd, error}`. A refused connection is a value, not a panic, and the descriptor is already released on failure. |
 | `sendRequest(fd, request)` | Write the whole wire form; returns the byte count. A peer that closes early is a panic. |
-| `receive(fd, limit)` | Read the raw reply until the peer closes, at most `limit` bytes. More than `limit` is a panic, never a truncated body. |
+| `receive(fd, limit)` | Read the reply until the peer closes, at most `limit` bytes, decoded as UTF-8. More than `limit` is a panic, never a truncated body. |
 | `readResponse(fd, limit)` | `receive` plus `tryParseResponse`, as `{ok, value, error}`. |
 | `close(fd)` | Half-close and release the descriptor. |
 | `request(host, port, request)` | The whole exchange: connect, send, read, parse, close. `Host` is filled in from the destination when the request carries no authority, and `Connection: close` unless the caller chose a value. |
@@ -4806,18 +6130,758 @@ Winsock binding first (BACKLOG §6 item 40).
 
 Framing is `Connection: close`: the reply is read until the peer closes, so a
 body needs no length the client has to guess. A `Transfer-Encoding: chunked`
-body arrives as it came and is not decoded. `host` is the dotted-quad text
-`std.net.parseIPv4` accepts -- there is no DNS resolver yet -- and TLS is not
+body is decoded by the message parser before the `Response` is returned (see
+§12.30), so `body` is the payload and the trailers are ordinary fields. `host`
+is a name or a dotted quad: `std.internal.net.resolveIPv4` asks the host
+resolver, and a name that does not resolve is the value
+`{fd: -1, error: "std.http.client.open: cannot resolve ..."}`. TLS is not
 implemented, so this speaks `http://`, not `https://`.
 
 The building blocks exist because `request` and `get` block until the peer
 answers: a single-threaded program that plays both ends of a loopback connection
 uses `open`/`sendRequest`/`readResponse` directly and interleaves the server
-side, which is what `tests/72_http_client.oskl` does. The composed path is
-covered by `tests/72_http_client_roundtrip.oskl`, with the server in a
+side, which is what `tests/132_http_client.oskl` does. The composed path is
+covered by `tests/133_http_client_roundtrip.oskl`, with the server in a
 `std.thread` worker.
 
+### 12.32 Regular expressions
+
+`import std.regex;` is a pure-Oskel backtracking engine. A compiled pattern is
+an ordinary map, so the module adds no runtime type, opcode or builtin and the
+VM, `oskel build` and WebAssembly agree.
+
+```oskl
+import std.regex.*;
+
+print(test("^\\w+$", "oskel"));            // true
+let m = find("(?<word>\\w+)-(\\d+)", "id-42");
+print(m.text, m.named.word.text, m.groups[1].text); // id-42 id 42
+print(replaceAll("\\s+", "a  b\tc", " ")); // a b c
+print(split(",+", "a,,b,"));               // ["a", "b", ""]
+```
+
+The syntax is the portable core of the common dialects:
+
+| Form | Meaning |
+| --- | --- |
+| `a` `é` `\.` `\\` `\n` `\t` `\xHH` `\uHHHH` | A literal code point, including the usual escapes. |
+| `.` | Any code point except `\n` and `\r`; the `s` flag includes them. |
+| `[abc]` `[^abc]` `[a-z]` `[\d_]` | A character class; `]` is literal first and `-` is literal at an edge. |
+| `\d` `\D` `\w` `\W` `\s` `\S` | ASCII digit, word and whitespace categories, or their complements. |
+| `^` `$` `\A` `\z` `\Z` | Text anchors; `^` and `$` become line anchors with the `m` flag. |
+| `\b` `\B` | A word boundary, or its complement, over the ASCII word set. |
+| `(abc)` `(?:abc)` `(?<name>abc)` `(?P<name>abc)` | Capturing, non-capturing and named groups. |
+| `\1` `\k<name>` | A backreference to an earlier capturing group. |
+| Alternation | A vertical bar separates alternative branches. |
+| `*` `+` `?` `{n}` `{n,}` `{n,m}` | Quantifiers, greedy by default; a trailing `?` makes one lazy. |
+
+Lookaround (`(?=...)`, `(?!...)`, `(?<=...)`, `(?<!...)`) and inline flag
+groups (`(?i)`) are not implemented. Flags are the second argument of
+`compileWith`/`tryCompileWith`: `i` folds case with the Unicode simple mapping,
+`m` makes `^`/`$` line anchors, and `s` lets `.` match a newline.
+
+| Function | Description |
+| --- | --- |
+| `compile(pattern)` / `compileWith(pattern, flags)` | Compile once, or panic on a malformed pattern. |
+| `tryCompile(pattern)` / `tryCompileWith(pattern, flags)` | The same as `{ok, value, error}`; `error` is the message string. |
+| `isValid(pattern)` / `isValidWith(pattern, flags)` | Whether the pattern compiles. |
+| `test(pattern, text)` | Whether the pattern occurs anywhere. |
+| `find(pattern, text)` / `search(pattern, text)` | The first match anywhere, or `nil`. |
+| `matches(pattern, text)` | The first match at the start; it need not cover the text. |
+| `fullMatch(pattern, text)` | The match that covers all of the text, or `nil`. |
+| `findAll(pattern, text)` | Every non-overlapping match, in order. |
+| `replace(pattern, text, replacement)` | Replace the first match. |
+| `replaceAll(pattern, text, replacement)` | Replace every non-overlapping match. |
+| `split(pattern, text)` | Split at every match, keeping the empty edge segments. |
+| `escape(text)` | Quote the metacharacters so the result matches `text` literally. |
+
+Every operation accepts either a compiled regex or a pattern string, so a
+compiled value can be reused. A match is a map:
+
+```oskl
+{
+  text: "aaab", start: 2, end: 6,
+  groups: [{text: "aaa", start: 2, end: 5}, {text: "b", start: 5, end: 6}],
+  named: {},
+}
+```
+
+`groups` has one entry per capturing group in opening-parenthesis order and
+`named` maps a name to its entry; an unmatched group is `nil`. Group 0 is the
+whole match and lives in `text`/`start`/`end`, not in `groups`.
+
+A replacement expands `$0` (the whole match), `$1`..`$9`, `${name}` and `$$`
+for a literal dollar. Oskel itself interpolates `${...}` in string literals, so
+write `"\${name}"` when the replacement text must reach `std.regex` intact.
+
+`std.regex` walks the text by code point: `.` consumes one code point, indices
+count code points, and `\d`/`\w`/`\s` stay ASCII for consistency with the rest
+of the string helpers. A zero-length match makes `findAll`, `replaceAll` and
+`split` advance by one code point, so they always terminate.
+
+### 12.33 TOML
+
+`import std.toml;` reads and writes TOML, the format `oskel.toml` and
+`oskel.lock` use. A document is the language's own model: a table is a `map`, a
+table array is an array of maps and a scalar is a `string`, `int`, `double` or
+`bool`.
+
+| Function | Description |
+| --- | --- |
+| `parse(text)` | The document, or a runtime error `std.toml: line:column: reason`. |
+| `tryParse(text)` | `{ok, value, error}` instead of raising. |
+| `render(document)` | The canonical text, with sorted keys. |
+| `get(document, path)` | The value at a path such as `["dependencies", "utils", "path"]`, or `nil`. |
+| `setValue(text, path, value)` | The text with that key written, edited in place. |
+| `removeKey(text, path)` | `{ok, text, error}`, the text without that key. |
+| `TomlReader()` | Streaming reader: `feed(text)`, `hasNext()`, `next()`, `close()`; `next` answers `{name, table}` per section block. |
+
+Supported: `[table]`, `[a.b]`, `[[array.of.tables]]`, bare and quoted keys,
+dotted keys, basic strings with the `\b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX`
+escapes, literal strings, decimal/hex/octal/binary integers with `_`
+separators, floats including `inf` and `nan`, booleans, arrays (multiline,
+trailing comma, nested), inline tables, comments and CRLF. Multi-line strings
+(`"""` and `'''`) are not supported, and a date or time is kept as the text it
+was written as.
+
+```oskl
+import std.toml;
+
+let manifest = "[package]\nname = \"demo\"\n\n[dependencies]\nutils = \"^1.2\"\n";
+let doc = std.toml.parse(manifest);
+print(doc.package.name);                                // demo
+print(std.toml.get(doc, ["dependencies", "utils"]));     // ^1.2
+print(std.toml.setValue(manifest, ["dependencies", "utils"], "^2.0"));
+```
+
+`setValue` and `removeKey` edit the **text**, never a re-rendered document, so
+comments, blank lines, the indentation and the file's line endings survive an
+edit. `render` is the other direction: it sorts keys, writes scalars before
+sub-tables and separates blocks with a blank line, so `parse(render(doc))` is
+`doc` and two runs produce the same text. An inline table and a sub-section are
+the same table, so `render` writes the section form, and a table inside an array
+becomes a table array.
+
+The module is plain Oskel over the portable primitive surface, so it behaves
+identically on the VM, under `oskel build` and on WebAssembly.
+
+### 12.34 Statistics
+
+`import std.stats;` is descriptive statistics over arrays of numbers. It adds
+no runtime type, opcode or builtin: every entry point is plain Oskel over
+indexing, `len`, `type`, `floor`, `sqrt`, `sorted` and `panic`, so the VM,
+`oskel build` and WebAssembly agree by construction.
+
+```oskl
+import std.stats.*;
+
+let xs = [2, 4, 4, 4, 5, 5, 7, 9];
+
+print(mean(xs));        // 5
+print(median([4, 1, 3, 2]));                    // 2.5
+print(mode(["a", "b", "a"]));                   // a
+print(stddev(xs));      // 2
+print(percentile(xs, 75));                      // 5.5
+print(histogram([0, 0, 1, 1], 2)[1].count);     // 2
+print(correlation([1, 2, 3], [3, 5, 7]));       // 1
+```
+
+| Function | Description |
+| --- | --- |
+| `mean(xs)` | Arithmetic mean. |
+| `median(xs)` | The middle value, or the average of the two middle values. |
+| `mode(xs)` / `modes(xs)` | The most frequent value / every value tied for it, in first-seen order. |
+| `variance(xs)` / `stddev(xs)` | **Population** variance and its square root (divide by `n`). |
+| `varianceSample(xs)` / `stddevSample(xs)` | **Sample** variance and its square root (divide by `n - 1`); needs two values. |
+| `span(xs)` | Largest minus smallest. The name is `span`, not `range`, because `range` is a language builtin. |
+| `quantile(xs, q)` / `percentile(xs, p)` | The value at `q` in `0..1` / `p` in `0..100`, with linear interpolation between the closest ranks (NumPy's default, Excel's `PERCENTILE.INC`). |
+| `quartiles(xs)` | `[q1, q2, q3]`; `q2` is the median. |
+| `iqr(xs)` | Interquartile range: `q3 - q1`. |
+| `frequency(xs)` | `[{value, count}]` distinct values and how often each occurs, in first-seen order. |
+| `histogram(xs, bins)` | `bins` equal-width `{from, to, count}` buckets over `[min, max]`. |
+| `covariance(xs, ys)` | Population covariance of two equal-length samples. |
+| `correlation(xs, ys)` | Pearson coefficient in `-1..1`. |
+
+Every numeric entry point validates its input and raises a runtime error naming
+the function, so an empty sample (`stats.mean: the array is empty`) or a
+non-number (`stats.mean: expected a number, got 'string'`) fails where the call
+is, not later inside an operator. `frequency` is the one entry point that
+accepts an empty array, because its answer is simply `[]`; `histogram` and
+`varianceSample` still need values to be meaningful. `mode`, `modes` and
+`frequency` compare structurally, so they work for any element type, not only
+numbers.
+
+Arithmetic is `double`, like Java's statistics libraries: a sample of `int`
+values is accumulated as `double`, so an `int` above 2^53 loses precision.
+Sorting entry points (`median`, `quantile`, `percentile`, `quartiles`) sort a
+copy and never reorder the caller's array, and they are `O(n log n)`; a
+`frequency` scan is the simple `O(n^2)` lookup, which is the right trade for the
+sample sizes a pure-Oskel helper sees.
+
+Each quantile call sorts its own copy, because a caller's array must never be
+reordered. `quartiles` is the one that sorts once and answers three positions,
+so a caller that needs more than one cut point should prefer it over three
+`quantile` calls.
+
+### 12.35 Randomness and sampling
+
+`import std.rand;` is the higher-level randomness layer over the `random()` and
+`seed()` builtins of §12.4. Everything here draws from the same generator, so a
+program that calls `seed(n)` first reproduces its whole stream on the VM, under
+`oskel build` and on WebAssembly.
+
+The module is named `rand`, not `random`, on purpose: a qualified import also
+binds the last path segment as a short alias, so a module named `random` would
+shadow the `random()` builtin inside any program that imported it.
+
+| Function | Description |
+| --- | --- |
+| `uniform(low, high)` | A `double` in `[low, high)`. Raises when `high <= low`. |
+| `chance(p)` | `true` with probability `p`. `p <= 0` never draws, `p >= 1` always answers true. |
+| `pick(xs)` | One element, uniformly. Raises on an empty array. |
+| `pickOr(xs, fallback)` | One element, or `fallback` when `xs` is empty. |
+| `shuffle(xs)` | A shuffled **copy** (Fisher-Yates); the input keeps its order. |
+| `sample(xs, k)` | `k` distinct elements, without replacement, in random order. |
+| `sampleWithReplacement(xs, k)` | `k` elements, repeats allowed. |
+| `weighted(xs, weights)` | One element, chosen in proportion to `weights`. |
+| `normal(mean, stddev)` | A normal draw (Box-Muller). `stddev` must be `>= 0`; `0` returns `mean` exactly. |
+| `exponential(rate)` | An exponential draw with the given `rate` (mean `1 / rate`). `rate` must be `> 0`. |
+
+```oskl
+import std.rand.*;
+import std.collections.*;
+
+seed(1234);
+let dice = pick([1, 2, 3, 4, 5, 6]);
+let hand = sample(["A", "B", "C", "D"], 2);
+let roll = uniform(1.0, 7.0);
+let lucky = weighted(["common", "rare"], [0.9, 0.1]);
+print(shuffle([1, 2, 3]));                 // a permutation of [1, 2, 3]
+print(pickOr([], "none"));                 // none
+print(chance(0.0), chance(1.0));           // false true
+```
+
+`shuffle` and `sample` never modify the caller's array, matching
+`std.collections.sort` and `std.collections.reverse`: they build a copy and
+return it. `sample(xs, k)` raises when `k` is negative or larger than the array,
+and `sampleWithReplacement` raises when a positive `k` asks an empty array.
+`weighted` requires one non-negative weight per value with at least one above
+zero (`[0.0, 0.0]` raises).
+
+`normal` and `exponential` are the only entry points that depend on `libm`
+(`sqrt`, `log`, `cos`). Their exact bits follow the platform's `libm`, exactly as
+the transcendental builtins do (§12.3), so a program that needs a bit-for-bit
+repeatable value draws a `uniform` instead. Every other entry point uses only
+integer arithmetic and the generator, so it agrees across engines by
+construction.
+
+Each entry point that can refuse names the function in its message
+(`rand.pick: the array is empty`, `rand.normal: standard deviation must not be
+negative`). The module is plain Oskel over the portable primitive surface, and
+`tests/native_build_rand.oskl` keeps the VM, the native binary and the
+WebAssembly module in agreement.
+
+### 12.36 INI files
+
+`import std.ini;` reads and writes INI, the configuration format desktop
+applications and Windows tools write. A document is the language's own model: a
+section is a `map` of key to `string`, the file is a `map` of section name to
+that table, and the keys written before the first `[section]` header live under
+`GLOBAL_SECTION`, the empty name `""`.
+
+| Function | Description |
+| --- | --- |
+| `parse(text)` | The document, or a runtime error `std.ini: line:column: reason`. |
+| `tryParse(text)` | `{ok, value, error}` instead of raising. |
+| `render(document)` | The canonical text, with the sections and their keys sorted. |
+| `get(document, section, key)` | The value, or `nil` when the section or the key is missing. |
+| `getOr(document, section, key, fallback)` | The value, or `fallback`. |
+| `getInt`/`getDouble`/`getBool(document, section, key)` | The value converted; a missing key or a value that does not convert is a runtime error naming the section and the key. |
+| `getIntOr`/`getDoubleOr`/`getBoolOr(..., fallback)` | The conversion, or `fallback` when the key is missing or the text does not convert. |
+| `setValue(text, section, key, value)` | The text with that key written, edited in place. |
+| `removeKey(text, section, key)` | `{ok, text, error}`, the text without that key. |
+
+Supported: `[section]` headers (a repeated header merges into its section),
+`key = value` and `key: value`, `;` and `#` comments (a whole line, or a
+trailing one after whitespace), unquoted values that run to the end of the line,
+and quoted values with either `"` or `'` where a doubled quote is the quote
+itself. A quoted value is literal: a backslash is not an escape, so
+`path = "C:\new\table"` keeps both separators. A leading UTF-8 BOM is skipped,
+because the editors that write these files add one. Multi-line values,
+interpolation, nested sections and includes are not supported, and every value
+is read back as the text it was written as -- the typed getters convert on
+demand.
+
+```oskl
+import std.ini;
+
+let text = "title = My App\n[database]\nhost = localhost\nport = 5432\n";
+let doc = std.ini.parse(text);
+print(std.ini.get(doc, "database", "host"));                  // localhost
+print(std.ini.getInt(doc, "database", "port"));               // 5432
+print(std.ini.getBoolOr(doc, "database", "enabled", false));  // false
+```
+
+`getBool` accepts `true`/`false`, `yes`/`no`, `on`/`off` and `1`/`0`, in any
+case. A malformed document is a runtime error whose message is
+`std.ini: line:column: reason`, and the column points just past the token that
+failed: a bare `k` reports `1:2: expected '=' after the key`, because that is
+where the `=` belongs.
+
+`setValue` and `removeKey` edit the **text**, never a re-rendered document, so
+comments, blank lines, the indentation, the trailing comment of the edited line
+and the file's line endings survive an edit; a new key goes after the last
+non-blank line of its section, and a section that is not there is appended.
+`render` is the other direction: it writes the global section first, then the
+named sections and their keys sorted, quotes a value only when the parser would
+not read it back unchanged, and separates blocks with a blank line, so
+`parse(render(doc))` is `doc` when every value is already a string.
+
+The module is plain Oskel over the portable primitive surface, so it behaves
+identically on the VM, under `oskel build` and on WebAssembly.
+
+### 12.37 Glob patterns
+
+`import std.glob;` matches a path against a shell pattern. A pattern is
+compiled to an ordinary map, so the module adds no runtime type, opcode or
+builtin and the VM, `oskel build` and WebAssembly agree. The matcher is a text
+matcher, not a directory walker: it reads no file, so the same call answers the
+same way everywhere.
+
+| Function | Description |
+| --- | --- |
+| `compile(pattern)` | The compiled glob, or a runtime error `std.glob: reason`. |
+| `tryCompile(pattern)` | `{ok, value, error}` instead of raising. |
+| `isValid(pattern)` | Whether the pattern compiles. |
+| `matches(pattern, path)` | Whether the whole path matches. |
+| `filter(pattern, paths)` | The entries of `paths` that match, in their order. |
+| `hasMatch(pattern, paths)` | Whether any entry matches, stopping at the first. |
+| `isPattern(text)` | Whether `text` holds a metacharacter. |
+| `escape(text)` | `text` quoted so the result matches it literally. |
+
+`matches`, `filter` and `hasMatch` accept either a compiled glob or a pattern
+string, so a loop that tests many paths compiles once.
+
+| Form | Matches |
+| --- | --- |
+| `a` `é` `\*` `\\` | A literal character; a backslash quotes the next one. |
+| `*` | Any run of characters inside one segment, never `/`. |
+| `?` | Exactly one character inside one segment. |
+| `[abc]` `[a-z]` `[!abc]` `[^abc]` | One character of a class; `]` is literal first and `-` is literal last. |
+| `{a,b}` | One alternative, nestable, and an empty alternative is allowed. |
+| `**` | As a whole segment: zero or more segments. |
+
+A pattern and a path are split on `/` and matched segment by segment, so `*`
+never crosses a separator and `**` is a whole segment: `src/**/*.oskl` matches
+`src/main.oskl` as well as `src/net/http.oskl`, while `a**b` is the same
+pattern as `a*b`. A trailing slash is significant (`a/` requires the path to
+end with one) and a leading one makes the pattern absolute. `/` is the only
+separator, so normalize a Windows path before matching it.
+
+```oskl
+import std.glob.*;
+
+print(matches("*.{png,jpg}", "logo.png"));             // true
+print(matches("src/**/*.oskl", "src/net/http.oskl")); // true
+print(filter("*.md", ["README.md", "main.oskl"]));  // ["README.md"]
+print(matches(escape("a[1].txt"), "a[1].txt"));       // true
+```
+
+`{a}` with no comma is literal text, as in a shell, and so is an escaped
+metacharacter. `*` does match a leading dot, unlike a shell's hidden-file rule,
+because the module has no directory listing to hide it from. A brace pattern
+expands to one alternative per combination of its groups, and a pattern that
+would exceed 256 alternatives is a runtime error rather than an allocation that
+never ends.
+
+A malformed pattern is a runtime error whose message is `std.glob: reason`: an
+unterminated character class or brace, an unmatched `}`, a trailing backslash,
+or more alternatives than the cap allows. `tryCompile` reports that text as a
+value and `isValid` as a boolean instead.
+
+The module is plain Oskel over strings, arrays and maps, so it behaves
+identically on the VM, under `oskel build` and on WebAssembly.
+
+### 12.38 SQL text
+
+`import std.sql;` is the *text* half of SQL: it lexes a statement, splits a
+script, quotes identifiers and literals, numbers placeholders and turns named
+parameters into positional ones. It opens no database and imports no driver, so
+it is portable; `std.database` (§12.39) is the driver layer, its
+`std.database.sqlite` driver is the SQLite engine, and a program composes the
+two.
+
+| Function | Description |
+| --- | --- |
+| `tokenize(text)` / `tryTokenize(text)` | The tokens, or `{ok, value, error}`. A token is `{kind, text, value, start, end, line, column}`. |
+| `isValid(text)` | Whether the text is lexically valid and every `?N` is in range. |
+| `splitStatements(text)` | The statements of a script, split on `;` outside strings, identifiers and comments. |
+| `quoteIdent(name)` | `"name"`, with an embedded `"` doubled. |
+| `quoteQualified(parts)` | `["main", "people"]` becomes `"main"."people"`. |
+| `quoteLiteral(text)` | `'text'`, with an embedded `'` doubled. |
+| `quoteValue(value)` | `NULL`, `1`, `0`, `1.5`, `'text'` or `X'00ff'`. |
+| `placeholder(index)` / `placeholders(count)` | `?1`, and `?1, ?2, ?3`. |
+| `parameterCount(text)` | The highest index SQLite would assign. |
+| `bindNamed(text, values)` / `tryBindNamed(text, values)` | `{sql, params}` with every parameter rewritten to `?N`. |
+| `splitQualified(name)` / `quoteName(name)` | `["main", "people"]`; `"main"."people"`. |
+| `table(name)` | A fluent builder: `table("t").select("a", "b").where("x").eq(1).build()` answers `{sql, params}`; the column methods (`select`, `groupBy`, `returning`) are variadic, and `whereExpr(sql)` starts a condition on an expression. |
+| `case_(alias)` | A searched `CASE` column: `case_("g").when("age").lt(18).then("minor").build()`. |
+| `select(options)` | `SELECT` from `{table, alias, join, with, columns, where, groupBy, having, orderBy, limit, offset, distinct}`. |
+| `insert({table, row})` / `insertMany({table, columns, rows})` | `INSERT` for one row or many. |
+| `insertSelect({table, columns?, query})` | `INSERT INTO t SELECT ...`; `nothing: true` appends `ON CONFLICT DO NOTHING`. |
+| `upsert({table, row, conflict, update})` | `INSERT ... ON CONFLICT ... DO UPDATE`, reading `excluded."column"`. |
+| `update({table, set, where})` / `deleteFrom({table, where})` | `UPDATE` and `DELETE`, with an optional `orderBy`/`limit`/`offset`. |
+| `union({queries, all, orderBy, limit, offset})` | `UNION`/`UNION ALL` of two or more statements. |
+| `with` / `returning` | A CTE list on any builder; a `RETURNING` clause on the writes. |
+| `minify(text)` / `format(text)` | One line with comments dropped; a layout pass that keeps the tokens and the comments. |
+
+```oskl
+import std.sql;
+
+let q = bindNamed("select * from people where id = :id", {":id": 7});
+print(q.sql);     // select * from people where id = ?1
+print(q.params);  // [7]
+
+for statement in splitStatements("select 1; select 2;") {
+  print(statement);
+}
+```
+
+The dialect is SQLite's: `'it''s'` strings, `"a""b"` identifiers, the backtick
+and bracket forms, `--` and `/* ... */` comments, and the `?`, `?NNN`, `:name`,
+`@name` and `$name` parameters. The key of `values` is the placeholder as
+written, sigil included, so `:id` and `@id` are different parameters; a repeated
+name shares its slot. An anonymous `?` is rejected by `bindNamed` because it has
+no key. A malformed statement is a runtime error `std.sql: line:column: reason`,
+and a binding problem is `std.sql.bindNamed: reason`; the `try*` forms return
+the same text as a value.
+
+A statement is built from a fluent chain, and the code reads as the SQL it
+writes:
+
+```oskl
+let q = table("people").select("id", "name")
+  .where("active").eq(true)
+  .where("age").ge(18)
+  .orderDesc("name")
+  .limit(10)
+  .build();
+// SELECT "id", "name" FROM "people" WHERE ("active" = ?1 AND "age" >= ?2)
+//   ORDER BY "name" DESC LIMIT 10      → [true, 18]
+```
+
+`table()` starts the statement, a verb (`select`, `insert`, `insertFrom`,
+`insertMany`, `upsert`, `update`, `delete`) chooses it, and the rest are clauses:
+`where`/`and`/`or` with a terminal (`eq`, `ne`, `lt`, `le`, `gt`, `ge`, `like`,
+`notLike`, `inList`, `notInList`, `inQuery`, `notInQuery`, `between`,
+`isNull`, `notNull`, `eqColumn`, `neColumn`), `innerJoin`/`leftJoin`/
+`rightJoin`/`fullJoin`/`crossJoin` with `on`, `alias`, `distinct`, `groupBy`,
+`having`/`havingOr`/`havingRaw`, `groupBy`/`orderBy`/`orderAsc`/`orderDesc`
+(a column name, a `{sql}` expression or a `case_()` column), `limit`, `offset`,
+`with`, `returning`, `updateColumns` and `doNothing`; `union`/`unionAll` compose a statement with
+another and answer a compound with `with`/`orderBy`/`limit`/`offset`. A select column may be a searched
+`CASE` built by `case_(alias).when(column).lt(18).then(value).otherwise(other)`
+(`whenRaw`/`whenExists`/`whenNotExists` for a branch without a column).
+`build()` answers `{sql, params}`; a table is a prototype, so one `table()`
+starts several statements. A value is always a `?N` parameter, so it never
+reaches the SQL text.
+
+The same statements are available as an options map, which is what the builder
+produces and what a condition assembled from data uses:
+
+```oskl
+let q = select({table: "people", columns: ["id", "name"],
+  where: {op: "and", parts: [
+    {op: "eq", column: "active", value: true},
+    {op: "ge", column: "age", value: 18}]},
+  orderBy: [{column: "name"}, {column: "age", desc: true}], limit: 10});
+```
+
+`select` takes `table`, `columns`, `where`, `groupBy`, `having`, `orderBy`,
+`limit`, `offset` and `distinct`; `insert({table, row})`,
+`insertMany({table, columns, rows})`, `upsert({table, row, conflict, update})`,
+`update({table, set, where})` and `deleteFrom({table, where})` cover the other
+statements. A condition is a map with an `op` -- `eq`, `ne`, `lt`, `le`, `gt`,
+`ge`, `in`, `notIn`, `between`, `like`, `notLike`, `isNull`, `isNotNull`,
+`exists`, `notExists`, `and`, `or`, `not`, `column` or `raw` -- and its values
+become `?N` parameters; `in`/`notIn` and `exists`/`notExists` take a `query`
+(a `{sql, params}` map) instead of values, and its parameters are renumbered to
+follow the ones already rendered.
+`alias` names the main table, `join` takes `{table, kind, alias, on}` entries
+(`inner`, `left`, `right`, `full` or `cross`), and `splitQualified`/`quoteName`
+quote a dotted name part by part. `with` prefixes any statement with
+`{name, query, columns}` CTE entries (`recursive: true` writes
+`WITH RECURSIVE`) and `returning` appends a `RETURNING` clause to a write.
+A select column may be a searched `CASE` (`{cases: [{when, then}], otherwise,
+as}`), `union` composes two or more statements, and `update`/`deleteFrom` take
+`orderBy`/`limit`/`offset` (which SQLite accepts only when built with
+`SQLITE_ENABLE_UPDATE_DELETE_LIMIT`, and never together with `returning`).
+`minify` drops the comments and puts the statement on one line; `format` lays
+it out one clause per line, keeps the comments and leaves the keyword case
+alone.
+
+An embedded NUL is rejected by the tokenizer and by every quoting function,
+because the driver receives the text as a NUL-terminated C string. A
+`double`/`float` keeps a `.0`, so `quoteValue(1.0)` is a REAL literal and not an
+INTEGER one.
+
+The module is plain Oskel over strings, arrays and `std.bytes`, so it behaves
+identically on the VM, under `oskel build` and on WebAssembly. See
+[SQL text](sql.md) for the full reference.
+
+### 12.39 Database API
+
+`import std.database;` is the JDBC-style standard layer: a program talks to
+`Connection`, `Statement` and `ResultSet`, and a separate **driver** module
+registers itself for a URL scheme. `std.database.sqlite` (§12.27) and
+`std.database.postgres` are the drivers; the core module is pure Oskel over
+maps, arrays, closures, `pcall`, `error` and `std.url`, so it runs on the VM,
+under `oskel build` and on WebAssembly. Only a driver may need a host: SQLite
+links `sqlite3`, PostgreSQL links `libpq`, and a freestanding or WebAssembly
+destination refuses a used driver symbol with exit 65.
+
+```oskl
+import std.database;
+import std.database.sqlite;
+
+fn main(): void {
+  let conn = database.connect("sqlite::memory:");
+  defer { conn.close(); }
+  conn.exec("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL)");
+  conn.run("INSERT INTO people (name) VALUES (?)", "Ada");
+  for row in conn.all("SELECT id, name FROM people") {
+    print(row.id, row.name);
+  }
+}
+```
+
+The PostgreSQL driver uses the same API: `import std.database.postgres;` and
+`database.connect("postgres://user:password@host/database")`. Its parameters
+are `?` or `$1`, and its `DbError.sqlState` is the server's SQLSTATE.
+
+| Name | Description |
+| --- | --- |
+| `connect(url, options...)` / `tryConnect` | Opens a connection; the scheme picks the driver. |
+| `register(driver)` / `unregister(name)` / `drivers()` / `find(url)` | The registry; a driver module registers on import. |
+| `parseUrl(text)` / `tryParseUrl(text)` / `redact(text)` | The URL components, or `{ok, value, error}`; `redact` hides the password. |
+| `withConnection(url, body)` | Opens, runs `body(conn)`, closes in a `defer`. |
+| `Connection.prepare(sql)` | A `Statement`; `tryPrepare` returns the structured result. |
+| `conn.query` / `conn.all` / `conn.run` / `conn.exec` | A `ResultSet`, every row, `{changes, lastInsertId}`, or the changed-row count. |
+| `conn.begin` / `commit` / `rollback` / `transaction(body)` | Transactions; `transaction` commits on success, rolls back and re-raises. |
+| `conn.savepoint` / `rollbackTo` / `releaseSavepoint` | Nesting inside a transaction. |
+| `conn.setAutocommit` / `autocommit` / `setIsolation` / `isolation` | Transaction controls. |
+| `conn.meta()` | `driver`, redacted `url`, autocommit, isolation, in-transaction, closed and the driver's fields. |
+| `Statement.bind(array)` / `set(index, value)` / `clearBindings()` / `reset()` | Parameters; the index is 0-based. |
+| `Statement.step()` / `row()` / `query()` / `execute()` / `update()` | The cursor and the update path. |
+| `Statement.addBatch` / `executeBatch` / `generatedKeys` | Batching and the generated key. |
+| `Statement.meta()` | One `{index, name, type}` per column. |
+| `ResultSet.next()` / `get(nameOrIndex)` / `row()` / `rows()` / `each(body)` | A forward-only, read-only cursor. |
+| `ResultSet.columns()` / `meta()` / `lastError()` / `close()` | Column names, types, the last error and cleanup. |
+| `DbError` | `message`, `code`, `sqlState`, `driver`, `operation`, `retryable`, `cause`, and `isConstraint`/`isUniqueViolation`/`isConnectionError`/`isRetryable`/`isUnsupported`. |
+
+Every operation has a raising form and a `try*` form returning
+`{ok, value, error}`; the raised value carries the message, and the code and
+SQLSTATE stay on `lastError()` and on the `try*` result. A `{sql, params}` map
+from `std.sql.bindNamed` (§12.38) can be passed straight to `query`, `all`,
+`run` or `exec`.
+
+`std.database.sqlite` maps SQLite's extended result codes onto the
+ANSI/PostgreSQL SQLSTATE names (`23505` for a UNIQUE violation, `23503` for a
+foreign key, `40001` for BUSY/LOCKED, and so on), so a program compares against
+the names, not against engine numbers. The driver is hosted: a freestanding
+image or a WebAssembly module refuses it with exit 65.
+
+A driver implements `Driver` (`name`, `version`, `schemes`, `accepts`, `open`)
+and a `Connection`/`Statement` pair over the primitives `_prepare`,
+`_begin`/`_commit`/`_rollback`/`_close`/`_meta` and `_bindOne`,
+`_clearBindings`, `_parameterCount`, `_columns`, `_meta`, `_step`, `_row`,
+`_reset`, `_finalize`, `_changes`, `_lastInsertId` (and optionally `_value`).
+Each primitive is total and returns `{ok, value, error}`; the base classes add
+the raising form, the `try*` form, the error bookkeeping and the `ResultSet`
+wrapper.
+
+See [Database](database.md) for the full reference, the SQLite mapping and the
+driver-writing guide.
+
 ---
+
+### 12.40 Compression
+
+`std.compress` reads and writes the DEFLATE formats: `inflate` is the raw
+RFC 1951 payload, `zlibDecode`/`gzipDecode` add the RFC 1950 / RFC 1952
+framing and verify the checksum, and `zlibEncode`/`gzipEncode` compress with
+greedy LZ77 matches over the fixed Huffman tree, falling back to stored blocks
+when that is smaller, so the output is never larger than the plain encoding.
+`adler32` is the zlib checksum; the gzip CRC-32 is `std.hash.crc32`.
+
+| Function | Description |
+| --- | --- |
+| `inflate(bytes)` | The raw DEFLATE payload (stored, fixed- and dynamic-Huffman blocks). |
+| `zlibDecode(bytes)` / `gzipDecode(bytes)` | The payload, with the Adler-32 / CRC-32 and size trailers verified. |
+| `zlibEncode(bytes)` / `gzipEncode(bytes)` | A valid stream of stored blocks. |
+| `isZlib(bytes)` / `isGzip(bytes)` | Whether the data starts with that framing. |
+| `adler32(bytes)` | The Adler-32 checksum. |
+
+```oskl
+import std.compress.*;
+
+let text = std.bytes.fromString("hello");
+let packed = gzipEncode(text);
+print(std.bytes.toString(gzipDecode(packed))); // "hello"
+```
+
+`std.http.client` decodes a `Content-Encoding: gzip` (or `x-gzip`/`deflate`)
+reply before it hands the `Response` back, chunked or not: the body is the
+text, the field becomes `identity` and `Content-Length` is rewritten. A
+compressed reply that also used `Transfer-Encoding: chunked` loses its
+trailers, which the text path of `std.http.message` keeps for an uncompressed
+one.
+
+### 12.41 Zstandard
+
+`std.zstd` reads and writes the Zstandard frame format (RFC 8878): `decode`
+walks a frame, concatenated frames and skippable frames, verifies the XXH64
+content checksum, expands raw and RLE blocks and decodes a compressed block
+(Huffman literals with direct or FSE-compressed weights and 1 or 4 streams,
+and FSE sequences with predefined, RLE, compressed or repeated tables, the
+repeat offsets and the match execution); `checksum` is the XXH64 value and
+`isZstd` recognises the magic. A corrupt block is a dedicated
+`std.zstd.decode` message, never a guess.
+
+`encode` writes a valid frame whose blocks are raw, run-length when a block is
+one repeated byte, or **compressed through their literals**: the block carries
+Huffman-coded literals and `Number_of_Sequences = 0`, so it is entropy-coded
+without a match search. The tree travels as the direct weight description,
+which names at most 129 symbols, so a block holding a byte above 128 stays raw
+and the frame costs only its headers; an incompressible block is never stored
+larger than its payload plus the framing. The encoder emits no LZ matches yet
+(BACKLOG §6), so a repeated sentence shrinks to roughly three fifths rather
+than the tenth `zstd -19` reaches.
+
+| Function | Description |
+| --- | --- |
+| `decode(bytes)` | The payload of a frame, of concatenated frames, skipping skippable ones. |
+| `encode(bytes)` | A valid frame: raw, RLE or Huffman-coded literal blocks, with the content checksum. |
+| `checksum(bytes)` | The XXH64 checksum (seed 0). |
+| `isZstd(bytes)` | Whether the data starts with the zstd magic. |
+
+```oskl
+import std.zstd.*;
+
+let packed = encode(std.bytes.fromString("hello"));
+print(std.bytes.toString(decode(packed))); // "hello"
+```
+
+### 12.42 ZIP archives
+
+`std.zip` reads and writes ZIP archives (PKWARE APPNOTE 6.3). `entries` walks
+the central directory and answers one map per entry (`name`, `data`, `method`,
+`crc`, `compressedSize`, `size`); `extract`, `has` and `names` look one up;
+`create` writes an archive from maps carrying `name` and `data`, with an
+optional `method` (`0` stored, `8` deflated, the smaller of the two by
+default). Stored and deflated entries are supported; an encrypted entry, a
+ZIP64 archive and any other method are refused by name, and every entry's
+CRC-32 and size are verified on the way out.
+
+| Function | Description |
+| --- | --- |
+| `entries(bytes)` | One map per entry, with the uncompressed `data`. |
+| `names(bytes)` | The entry names, in central-directory order. |
+| `has(bytes, name)` | Whether the archive holds `name`. |
+| `extract(bytes, name)` | The uncompressed contents of `name`. |
+| `create(entries)` | A ZIP archive holding the given `name`/`data` maps. |
+
+```oskl
+import std.zip.*;
+### 12.43 Tar archives
+
+`std.tar` reads and writes tar archives: ustar, plus the PAX extended header
+and the GNU long-name records a `tar` writes for a long or non-ASCII path.
+`entries` walks the 512-byte headers and answers one map per entry (`name`,
+`data`, `type`, `mode`, `mtime`, `linkname`, `size`); `names`, `has` and
+`extract` look one up; `create` writes an archive from maps carrying `name`
+and `data`, with an optional `type` (`"file"`, `"dir"`, `"symlink"`), `mode`,
+`mtime` and `linkname`. Every header checksum is verified, a path that fits
+ustar is split over its prefix field, and a longer one gets a PAX `path`
+record.
+
+| Function | Description |
+| --- | --- |
+| `entries(bytes)` | One map per entry, with the file contents. |
+| `names(bytes)` | The entry names, in archive order. |
+| `has(bytes, name)` | Whether the archive holds `name`. |
+| `extract(bytes, name)` | The contents of the regular-file entry `name`. |
+| `create(entries)` | A tar archive holding the given entry maps. |
+
+```oskl
+import std.tar.*;
+import std.bytes.*;
+
+let archive = create([{ name: "a.txt", data: fromString("hello") }]);
+print(toString(extract(archive, "a.txt"))); // "hello"
+```
+
+### 12.44 Text encodings
+
+`std.encoding` carries the encodings `std.bytes` does not: RFC 4648 base32,
+Ascii85 (the btoa alphabet, with the `z` shortcut for four zero bytes) and
+RFC 3492 punycode over one label. `base32Decode` accepts the text with or
+without its `=` padding and in either case, `base85Decode` accepts the
+`<~`/`~>` delimiters and ignores whitespace, and every decoder refuses a
+character outside its alphabet by name.
+
+| Function | Description |
+| --- | --- |
+| `base32Encode(bytes)` | RFC 4648 base32 text, with `=` padding. |
+| `base32Decode(text)` | The bytes a base32 text stands for. |
+| `base85Encode(bytes)` | Ascii85 text (`z` for four zero bytes). |
+| `base85Decode(text)` | The bytes an Ascii85 text stands for. |
+| `punycodeEncode(label)` | The RFC 3492 form of one label. |
+| `punycodeDecode(text)` | The label a punycode text stands for. |
+
+```oskl
+import std.encoding.*;
+
+print(punycodeEncode("ñandú")); // "and-6ma2c"
+print(base32Encode([102]));      // "MY======"
+```
+
+### 12.45 XML
+
+`std.xml` reads a document into a tree of maps -- `{ name, attrs, children,
+text }` -- so no new type is involved. `parse` accepts the XML declaration,
+comments, processing instructions, a `DOCTYPE` and `CDATA` sections, decodes
+the five named entities and the numeric forms, and reports a failure with its
+position (`std.xml: 1:7: mismatched closing tag 'a' for 'b'`); `tryParse`
+answers the same failure as an `error` value. `child`, `children`, `findAll`,
+`attr`, `text` and `allText` read the tree, `escape`/`unescape` handle the
+entities on their own, and `toText` writes an element back (an empty element
+becomes `<name/>`).
+
+Character data is kept **per element**, so the interleaving of text and child
+elements inside a mixed-content element is not preserved; a document written
+back by `toText` keeps every element and its own text, not the exact byte
+order of the original.
+
+| Function | Description |
+| --- | --- |
+| `parse(text)` | The document's root element; raises on a malformed document. |
+| `tryParse(text)` | `{ ok, value, error }`, with the failure as an `error` value. |
+| `name(node)` | The element's name. |
+| `attr(node, key)` | An attribute's value, or `nil`. |
+| `children(node)` / `child(node, name)` | The child elements, or the first one called `name`. |
+| `findAll(node, name)` | Every element called `name`, in document order. |
+| `text(node)` / `allText(node)` | The element's own character data, or the whole subtree's. |
+| `escape(text)` / `unescape(text)` | The five named entities and the numeric forms. |
+| `toText(node)` | The element as XML text. |
+
+```oskl
+import std.xml.*;
+
+let root = parse("<catalog><book id=\"b1\">Cien a&#241;os</book></catalog>");
+print(attr(child(root, "book"), "id"));   // "b1"
+print(allText(child(root, "book")));      // "Cien años"
+```
 
 ## 13. Errors and diagnostics
 
@@ -5085,11 +7149,15 @@ oskelc --list-tests <f>    lists the file's top-level @Test functions
 | `-v`, `--version` | Version. |
 | `-e`, `--eval <code>` | Code to run. The remaining arguments go to the script. |
 | `-c`, `--check` | Compiles without running; reports syntax, type and import errors. |
+| `--json` | With `--check`: prints one JSON object instead of the text report (see below). |
 | `--list-tests` | Prints the top-level `@Test` function names, one per line. |
 | `-o`, `--output <file>` | Output path for `build`/`oskelc`/`--list-tests` (default: the script's base name, or stdout for `--list-tests`). |
 | `--target <name>` | Build target for `build`/`oskelc` (default: the host). |
 | `--mode <name>` | Link mode for `build`/`oskelc` (default: `freestanding`). |
 | `--no-source-positions` | Omits `FILE:LINE` from a runtime error so the binary reproduces the frozen freestanding image byte for byte. |
+| `--source-table` | Keeps the source position through a PC side table (the default). |
+| `--source-snippet` | Embeds the failing source line and caret under the position. The default omits the text to save image bytes. |
+| `--inline-source-positions` | Stores the position before each instruction instead of using the side table (larger image). |
 | `--link-lib <name>` | Library for the hosted link (repeatable), e.g. `SDL3`. |
 | `-L`, `--library-path <dir>` | Where the hosted link finds `lib<name>.so` (repeatable). |
 | `--link-object <file>` | Extra object or `ar` archive for the hosted link (repeatable). Requires `--mode hosted`; not with `--emit-object`. |
@@ -5112,8 +7180,60 @@ objects and emits a non-PIE PE32+ image with a generated `_start`; the
 runtime's UCRT calls (`_write`, `_setmode`, `malloc`, `exit`, ...) become
 imports from `ucrtbase.dll`, and the Windows API calls (`GetTickCount64`,
 `ExitProcess`) from `kernel32.dll`. `--linker own` is opt-in and supports
-`x86_64-linux-sysv` and `x86_64-windows-win64`; `--linker host` keeps the
-`$CC` path.
+`x86_64-linux-sysv`, `x86_64-windows-win64`, `x86_64-macos-sysv` and
+`aarch64-macos-aapcs64` (the aliases `linux-x64`, `windows-x64`, `macos-x64` and
+`macos-arm64` work too); `--linker host` keeps the `$CC` path. The linker core
+is host-independent, so one host can emit all four hosted containers; only the
+Linux hosted link reads the target libc's symbols to verify them.
+
+### The check report as JSON
+
+`oskel -c --json file.oskl` prints one object to stdout instead of the text
+report, so a tool reads fields rather than prose:
+
+```json
+{"ok":false,"file":"bad.oskl","diagnostics":[
+  {"file":"bad.oskl","line":3,"column":7,"severity":"error",
+   "code":"semantic","message":"cannot assign 'string' to 'int' in 'x'"}]}
+```
+
+- `ok` is `false` when the file has a compile error; a warning never makes it
+  false.
+- `line` and `column` are 1-based and the column counts **UTF-8 bytes**, the
+  unit the compiler reports. An editor that indexes UTF-16 code units has to
+  convert it against the line's text.
+- `severity` is `"error"` or `"warning"`. Warnings come first and the error
+  last, the order the text report prints them in.
+- `code` is the diagnostic's stable identifier: the message is prose and may be
+  reworded, the code is what a tool selects on (a suppression list, a quick
+  fix, a filter). The vocabulary is deliberately coarse and closed:
+
+  | Errors | Meaning |
+  | --- | --- |
+  | `syntax` | The token stream does not match the grammar (the parser's default). |
+  | `lex` | The source is not valid UTF-8 or holds a malformed literal. |
+  | `semantic` | A rule the compiler checks, with no more specific family. |
+  | `unknown-name` | A name, member, label or attribute does not resolve. |
+  | `unknown-type` | A type name does not resolve. |
+  | `arity` | A call or an override passes the wrong number of arguments. |
+  | `not-assignable` | A value cannot be stored in the target it is assigned to. |
+  | `duplicate-declaration` | A name is declared twice in one scope or type. |
+  | `unsupported` | A construct the bytecode compiler does not lower yet. |
+  | `constant` | A constant expression is required and the value is not one. |
+  | `module` | An import or an export cannot be resolved. |
+  | `internal` | An internal compiler error; a bug, not a program's fault. |
+
+  | Warnings | Meaning |
+  | --- | --- |
+  | `unused-must-use` | The result of an `@MustUse` function is discarded. |
+  | `deprecated` | A deprecated function is called. |
+  | `no-such-field` | An assignment adds a field a class does not declare. |
+  | `duplicate-case` | A `switch` repeats a case. |
+  | `int-overflow` | An integer overflows while folding a constant expression. |
+
+- The exit code is the same as the text mode: `0` when the file compiles, `65`
+  when it does not, so a caller that only reads the status keeps working.
+  `--json` without `--check` is a usage error (exit `64`).
 
 Options must come before the file. Everything after the file is considered an argument of the script and is obtained with `args()`.
 
@@ -5145,6 +7265,14 @@ With no arguments the result is an empty array, not `nil`. With `-e`, the
 arguments after the code are the script arguments; `--` ends the options, so
 `oskel -- -weird.oskl a` runs a file whose name starts with `-`.
 
+A compiled image answers the same array on every native target. The Linux
+`_start` reads the vector the kernel leaves on the stack and the Windows entry
+point parses the command line with `__getmainargs`, so the platform's own
+quoting rules apply (`"two words"` is one element); a hosted image takes the C
+runtime's `main` arguments. Only a bare-metal boot has no command line, and
+there `oskel build` rejects `args()` by name instead of compiling a program that
+would always see an empty array.
+
 `oskel build` runs the full AOT pipeline: lex, parse, compile to bytecode and lower
 that bytecode to machine code, then wrap it in a static executable. The emitted
 binary is freestanding — it carries its own runtime and calls the Linux kernel
@@ -5168,8 +7296,10 @@ compiles either way):
   `extern "C"` symbol resolves to the real C function at link time. This is the
   mode that makes FFI work, and the mode `oskelc` emits. It needs a C toolchain at build time and produces a binary
   that *does* depend on libc, so it is not freestanding. The emitter wraps the
-  program in a relocatable object and the host C compiler (`$CC`, default `cc`)
-  links it against libc; the entry prelude reaches the system through libc
+  program in a relocatable object and the host C compiler (`$CC`; without it,
+  the first available of `cc`, `clang`, `gcc` on POSIX and `clang-cl`, `cl`,
+  `clang`, `gcc`, `cc` on Windows) links it against libc; the entry prelude
+  reaches the system through libc
   (`write`/`exit`/`malloc`) and the program's entry is exported as the C `main`.
   When `$CC` is a wrapper (for example a batch file that calls `vcvarsall.bat`
   before `cl`), set `$OSKEL_CC_KIND=msvc` so the link builder uses the MSVC
@@ -5186,14 +7316,26 @@ oskel build app.oskl -o app                # std.ui: hosted + bundled SDL3/Skia
 oskel build app.oskl --mode hosted --link-lib SDL3 -o app   # custom SDL3
 ```
 
-`--no-source-positions` drops the source position from a runtime error: the
-binary then reports `oskel: <message>` instead of
-`oskel: FILE:LINE: <message>`. The position costs one hidden global store per
-line change and the path bytes, so this is the switch that reproduces the
-freestanding image byte for byte when the freestanding emitter must stay frozen.
-It is the only reason the image is not identical by default: without it, the
-emitted code carries the position, which is what makes a compiled program
-debuggable.
+By default the source position comes from a PC → line/column side table, so the
+program's own code has no per-instruction position stores; the fatal path
+resolves the failing return address through the table before printing the
+trace. Rows are delta-encoded (5 bytes normally, 6 for a column above 255, 8
+for a PC gap above 65535) and exist once per line plus every jump target and
+every instruction that can raise, so the table stays small without losing a
+call site or moving the VM's exact error column. The trace itself
+is reconstructed from the frame chain and a function-range table only when the
+error escapes, so a normal call writes no trace record. `--inline-source-
+positions` keeps the older stores and shadow stack instead (larger image);
+`--source-table` remains accepted and names the default.
+
+The default report is `oskel: FILE:LINE:COL: <message>` followed by the
+`stack trace:`; it does not embed the source text. `--source-snippet` adds the
+quoted failing line and its caret. `--no-source-positions` drops the position,
+the trace and the snippet: the binary then reports `oskel: <message>` and emits
+neither the table nor the inline stores, the path/source-text bytes, the
+function ranges or the shadow-stack records. That is the switch that
+reproduces the freestanding image byte for byte when the freestanding emitter
+must stay frozen.
 
 `--link-lib <name>` adds a library to the hosted link as `-l<name>`, which is
 how an `extern "C"` symbol that lives in a third-party library resolves. It is
@@ -5206,12 +7348,16 @@ engine does not use it either: it loads the bundled libraries and resolves the
 symbol through `Platform::lookupSymbol`.
 
 The backend targets `x86_64-linux-sysv`, `x86_64-windows-win64`,
-`x86_64-macos-sysv` and the bare-metal `x86_64-freestanding-sysv`; on any other
-target `oskel build` reports the unsupported target instead of emitting bytes
-for an ABI it cannot produce. The hosted mode is available on Linux, Windows
-and macOS x86-64; macOS has no freestanding image, so its default mode is
-`hosted` and an explicit `--mode freestanding` is reported as unsupported. An
-unsupported (target, mode) pair is reported, never emitted.
+`x86_64-macos-sysv`, `aarch64-macos-aapcs64` and the bare-metal
+`x86_64-freestanding-sysv`; the short aliases `linux-x64`, `windows-x64`,
+`macos-x64`, `macos-arm64` and `baremetal-x64` (plus `wasm32` for WebAssembly)
+name the same targets, so a command line can stay readable without losing the
+canonical spelling. On any other target `oskel build` reports the unsupported
+target instead of emitting bytes for an ABI it cannot produce. The hosted mode
+is available on Linux, Windows and macOS on both of the Mac's architectures;
+macOS has no freestanding image, so its default mode is `hosted` and an
+explicit `--mode freestanding` is reported as unsupported. An unsupported
+(target, mode) pair is reported, never emitted.
 
 A compiled binary carries the standard-library builtins that need no libm:
 `print`/`write`/`eprint`, `len`, `type`, `str`, `repr`, `bool`, `ord`, `chr`,
@@ -5267,13 +7413,20 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 
 - Dynamic typing. The `oskel` executable compiles source to bytecode and runs it on the register-based VM; the AST is never executed. The compiler and the VM implement the whole language surface this reference documents (PHASE 6 and its 6.5/6.6/6.7 additions).
 - The JIT covers only a narrow integer subset, and only in the development engine. `oskel` (a script run, `-e` and the REPL) compiles a *leaf* function whose body only manipulates `nil`/`bool`/`int` to native x86-64 the first time it is called (PHASE 8, slices 1-4: constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing). Everything else keeps running on the interpreter, so results never change, and `oskel build` and the generated binary never contain the JIT. `oskel --no-jit` disables it.
-- Classes are supported (see §4.8): a `class` declares a named shape with methods, desugared by the parser into a top-level constructor function (a map plus closures capturing an explicit `self`), so it needs no new opcode. A class may extend one parent with `extends` and use `super`/`super.method` (see §4.8.1); the hierarchy is compile-time metadata over the same map shape, so it also needs no new opcode. `interface`/`trait` declarations (see §4.8.2) are compile-time contracts checked by `implements`, with optional default method bodies but no runtime interface value. A `struct` (data only, no methods) is the method-less form (see §4.7). All are named map shapes checked at compile time.
+- Classes are supported (see §4.7): a `class` declares a named shape with methods, desugared by the parser into a top-level constructor function (a map plus closures capturing an explicit `self`), so it needs no new opcode. A class may extend one parent with `extends` and use `super`/`super.method` (see §4.7.1); the hierarchy is compile-time metadata over the same map shape, so it also needs no new opcode. `interface`/`trait` declarations (see §4.7.2) are compile-time contracts checked by `implements`, with optional default method bodies but no runtime interface value. A `struct` (data only, no methods) is the method-less form (see §4.6). All are named map shapes checked at compile time.
 - No `try`/`catch` *statement* and no catchable exceptions. Error handling is value-based: `nil` (not found), `pcall(fn, ...)` to turn a raised runtime error into a `{ok, value, error}` map (see §13.1), and the error-value operators `try expr` (propagate, Rust's `?`) and `expr catch default` (recover locally, Zig's `catch`, see §13.3). `panic()` is for unrecoverable errors. A raised runtime error is not a value and is not caught by `catch`; use `pcall` for that.
 - Modules use Java-style `import` (see §18). `import` is only allowed at the top level of a module: nesting an import inside a function or block is a compile error. `require` (Lua-style) is dropped — `import` is the only module form. A module is loaded once, eagerly, when the program is compiled, and a cyclic import is a compile error rather than a crash.
-- No default parameters. A trailing `rest...` parameter makes a function variadic (see §7.1). `switch` on literals and ranges is supported (see §6.10), and so is the post-test loop `do { ... } while (cond);` (see §6.4).
-- Optional types and nullability are implemented for declarations and expressions (PHASE 6.5). Type annotations (`let x: int = 5`), local inference, the nullable `T?` annotation, and the null-safe expressions `?.`, `??` and `!!` are checked at compile time. `struct` is implemented (see §4.7) and so is `native fn` (see §7.6), the typed declaration of a host-provided function.
-- FFI with C is implemented for the development engine (PHASE 6.6). C functions are declared with `extern "C" { ... }` blocks or the single-line `extern fn ...;` form (implicit `"C"` ABI); both desugar to the same representation. The FFI type vocabulary is documented in §4.6: the compiler validates each signature, records it on the proto, and the engine resolves the symbol through `Platform::lookupSymbol` and binds it to a marshalling native. The call marshals its arguments and result across the host C ABI without a host FFI library for scalars and register structs; a class-MEMORY struct, a C variadic and a callback go through a small x86-64 descriptor/closure stub emitted by the engine. A `fn(P...): R` parameter is a callback: the development engine builds a closure stub that re-enters the VM (each `P` and `R` may be a scalar or a struct by value); it is available on x86-64 (System V on Linux and x86-64 macOS, Microsoft x64 on Windows), not on arm64. A trailing bare `...` declares a C variadic (`fn printf(fmt: cstring, ...): int`), which applies the C default argument promotions and goes through the descriptor stub on either x86-64 ABI (System V AMD64 or Microsoft x64); it is rejected at compile time on a non-x86-64 host.
-- FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.16 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.6), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend supports the same scalar, `cstring`, `ptr`, struct and C variadic classes, plus a callback (7f.15). A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on both x86-64 ABIs (7f.8, 7f.15, 7f.16): a scalar or struct parameter crosses through a generated stub in a shared 512-byte slot, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11); a struct parameter by value is rebuilt from the register file or the incoming stack area (7f.13). Win64 assigns parameters by position, reads a struct return's hidden pointer from `rcx`, and reserves 32 bytes of shadow space. A struct field may itself be a struct (PHASE 7f.18): the recursive layout is flattened to the C bytes and rebuilt into nested maps, for arguments, returns and callbacks alike.
+- No default parameters. A trailing `rest...` parameter makes a function variadic (see §7.1). `switch` on literals and ranges is supported (see §6.10), `match` dispatches on types, ranges and destructured shapes (see §6.10.1), and so is the post-test loop `do { ... } while (cond);` (see §6.4).
+- Optional types and nullability are implemented for declarations and expressions (PHASE 6.5). Type annotations (`let x: int = 5`), local inference, the nullable `T?` annotation, and the null-safe expressions `?.`, `??` and `!!` are checked at compile time. `struct` is implemented (see §4.6) and so is `native fn` (see §7.6), the typed declaration of a host-provided function.
+- FFI with C is implemented for the development engine (PHASE 6.6). C functions are declared with `extern "C" { ... }` blocks or the single-line `extern fn ...;` form (implicit `"C"` ABI); both desugar to the same representation. The FFI type vocabulary is documented in §4.5: the compiler validates each signature, records it on the proto, and the engine resolves the symbol through `Platform::lookupSymbol` and binds it to a marshalling native. The call marshals its arguments and result across the host C ABI without a host FFI library for scalars and register structs; a class-MEMORY struct, a C variadic and a callback go through a small x86-64 descriptor/closure stub emitted by the engine. A `fn(P...): R` parameter is a callback: the development engine builds a closure stub that re-enters the VM (each `P` and `R` may be a scalar or a struct by value); it is available on x86-64 (System V on Linux and x86-64 macOS, Microsoft x64 on Windows), not on arm64. A trailing bare `...` declares a C variadic (`fn printf(fmt: cstring, ...): int`), which applies the C default argument promotions and goes through the descriptor stub on either x86-64 ABI (System V AMD64 or Microsoft x64); it is rejected at compile time on a non-x86-64 host.
+- FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.16 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.5), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend supports the same scalar, `cstring`, `ptr`, struct and C variadic classes, plus a callback (7f.15). A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on both x86-64 ABIs (7f.8, 7f.15, 7f.16): a scalar or struct parameter crosses through a generated stub in a shared 512-byte slot, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11); a struct parameter by value is rebuilt from the register file or the incoming stack area (7f.13). Win64 assigns parameters by position, reads a struct return's hidden pointer from `rcx`, and reserves 32 bytes of shadow space. A struct field may itself be a struct (PHASE 7f.18): the recursive layout is flattened to the C bytes and rebuilt into nested maps, for arguments, returns and callbacks alike.
+
+- An undefined global is a **build** error under `oskel build` and a catchable
+  **runtime** error in the VM. `pcall(() => missingName)` returns a failed map
+  there (`undefined variable 'missingName'`), while the AOT lowerer refuses the
+  program with `global 'missingName' is read but never assigned` and exit 65
+  (BACKLOG §6.47). The stricter check is deliberate: it is what makes a
+  misspelled builtin a build error rather than a run-time surprise.
 - `std.thread` is complete on the hosted AOT backend (PHASE 15.2a-c and 15.3):
   real OS threads share the heap and global table, and `threadStart`/
   `threadJoin`/`threadIsAlive`/`threadCurrentId`/`threadSleep`/`threadYield`
@@ -5288,18 +7441,22 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 - The first UI layer is `std/ui.oskl` (`docs/ui.md`): a declarative widget
   tree built on a shared `Component` base, deterministic layout, a
   `rect`/`text`/`focus`/`image`/`clip` display list, text wrapping, keyboard
-  focus, pointer hit testing, a single-line `TextField`, a horizontal `Slider`,
-  a selectable `List`, a vertical action `Menu`, a clipped `Scroll` with
+  focus, pointer hit testing, a single-line `TextField`, a multi-line `Input`,
+  a horizontal `Slider`, a selectable `List`, a vertical action `Menu` with
+  collapsible inline submenus, a clipped `Scroll` with
   vertical and opt-in horizontal scrolling, disabled states for the interactive
   widgets and an `Image` widget, all
-  plain Oskel over the portable primitive surface. Skia renders it through
+  plain Oskel over the portable primitive surface. `std.ui.layout` adds
+  `FlexLayout` (rows and columns with typed `Direction`/`Justify`/`Align`/
+  `AlignContent`, wrapping and per-child grow/shrink/basis), `GridLayout`
+  (fixed columns with shared cell widths) and `StackLayout` (overlays with
+  reverse-order hit testing), all over a shared `Layout` base. Skia renders it through
   `std/internal/skia_ui.oskl` (`docs/cxxbind.md`); `std.ui.window` presents it
   in an SDL3 window, runs the event loop, feeds SDL text input and the mouse
   wheel, redraws only the damaged rectangle, and recreates its frame target on
-  resize. Multi-line fields and animation remain
-  post-1.0 work.
+  resize. Animation remains post-1.0 work.
 - No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures) and PHASE 11.2.5b cancellation plus the cooperative `sleep`; promise chaining, async lambdas and the `joinAll`/`allFutures`/`race` combinators are implemented, while asynchronous I/O is not.
-- Map keys are always strings. Literals accept identifier, string, scalar (`int`, `float`, `double`, `true`, `false`, `nil`) and computed `[expr]` keys; non-string keys are canonicalized to their string form.
+- Map literal and index keys are canonicalized to strings, while map method keys (`has`, `get`, `set`, `delete`) keep their type. Literals accept identifier, string, scalar (`int`, `float`, `double`, `true`, `false`, `nil`) and computed `[expr]` keys; a literal `1` and a literal `"1"` are the same entry, but `m.set(1, ...)` and `m.set("1", ...)` are distinct.
 - A body of `if`, `while`, `for` or `for-in` may be a block or a single statement without braces; a brace-less body is wrapped in a block, so its bytecode and scoping match the brace form. `switch` arms always require braces.
 - `for ... in` accepts the loop variable and the iterable with or without parentheses (`for x in xs` and `for (x in xs)`).
 - Slicing syntax `s[start:end:step]` works for strings and arrays, with an optional step (`s[::-1]` reverses); the methods `substr`/`slice` remain available.
@@ -5395,6 +7552,10 @@ fn _helper() {   // private: not exported
 }
 ```
 
+`@Public` (§7.7.2) is the exception: a `_`-prefixed top-level name that carries
+it is exported under its own name, so a module can keep the leading underscore
+as a naming convention and still publish the binding.
+
 A module's own top-level bindings are **local to the module frame**: importing a module never injects its internals into the importing program's globals. Only the names you import become visible.
 
 The same holds for a module's own imports: the namespaces, aliases and wildcard names a module creates with `import` are private to that module. A module that imports `a.b` makes `a.b` visible to its own functions, but the importing program does not see `a.b` unless it imports it too. Likewise, a wildcard import inside a module never collides with a wildcard import in the importing program.
@@ -5416,6 +7577,8 @@ The implicit short name takes part too: `import a.util;` and `import b.util;` bo
 An explicit binding of the same name wins over the convenience short name: a declaration, a struct, an alias, a wildcard name or a selective name suppresses it without an error, and the full path stays available. Only two implicit short names for different modules collide. This is what keeps `import std.datetime;` and `import std.datetime.*;` working when the module exports a member also called `datetime`.
 
 A `struct` name is compile-time metadata, not a value binding, so it is not covered by the "a local binding wins" rule below: an explicit import that binds the same name is a conflict and is reported. Otherwise `Name { ... }` would stay a struct literal (that form always wins) and hide the import, so `Name.member` would fail only at run time. The implicit short name is the exception: a struct that owns it only suppresses the short binding, while the full path (`a.b.Name`) keeps working.
+
+The declaration's fields travel with the name, so an imported struct is usable exactly like a local one: as an annotation (`let d: Date = ...`), as a literal (`Date { year: 2026, month: 12, day: 11 }`, validated against the other module's field list) and, for a generic struct, as an instantiation (`Box<int> { value: 1 }`). A selective import may name a struct even though it binds nothing, the same way it may name an interface or an annotation: `import { Date, now } from std.datetime;` binds `now` and makes `Date` a type.
 
 Two cases are *not* conflicts:
 
@@ -5454,7 +7617,8 @@ The standard library ships `std.math` (§12.3), `std.mem` (§12.8.1),
 `std.thread` (§12.8.2),
 `std.json` (§12.9), `std.datetime` (§12.10), `std.path` (§12.11),
 `std.collections` (§12.12), `std.strings` (§12.13), `std.io` (§12.14),
-`std.fs` (§12.15) and `std.test` (§12.29). `std.ffi` (§12.8.4) is the
+`std.fs` (§12.15), `std.stats` (§12.34) and `std.test` (§12.29). `std.ffi`
+(§12.8.4) is the
 dynamic-FFI layer and is a development-engine module: a binary declares its C
 symbols in an `extern "C"` block instead. `std.io` is split into class modules
 (`std.io.StringReader`, `std.io.StringWriter`) and namespace modules
@@ -5463,8 +7627,12 @@ symbols in an `extern "C"` block instead. `std.io` is split into class modules
 with `std.fs.File` as its class module and `std.fs.dir` as its directory
 namespace. The four import forms above apply to the facades, and the class
 modules add the direct form of §18.6.
-`std.ui` (widgets) and `std.ui.window` (SDL3 window and event loop) are the UI
-layer (`docs/ui.md`).
+`std.ui` (widgets) is split the same way: each widget is a class module under
+`std.ui.widgets` (`std.ui.widgets.Component`, `std.ui.widgets.Button`, ...),
+the contracts live in `std.ui.widgets.contracts` and the shared primitives and
+tree traversal in `std.ui.widgets.internal`; `std.ui.layout` holds the layout
+containers and their enums, and `std.ui` is the facade.
+`std.ui.window` is the SDL3 window and event loop (`docs/ui.md`).
 
 Modules under `std.internal/` are implementation details of a public module
 (SDL3 and Skia, for example); import the public module instead:
@@ -5529,6 +7697,70 @@ class module 'std.io.StringReader' must export exactly one public name 'StringRe
 A class module's module table is not part of its public surface: the class is the
 only export. The module body still runs once, like any other module. A private
 helper (`_helper`) stays reachable from the class methods but is never exported.
+The collection classes in §12.12 (`std.collections.ArrayList`, `Stack`,
+`Queue`, `Deque`, `Set`/`HashSet`/`LinkedHashSet`, `Bag`, `PriorityQueue`,
+`LruCache`, `RingBuffer`, `LinkedList`, `HashMap`/`LinkedHashMap`,
+`SortedSet`/`TreeSet`, `SortedMap`/`TreeMap`, `SortedBag`/`TreeBag`,
+`MultiMap`, `Trie`, `UnionFind`, `BitSet`, `Graph`, `Digraph`) are class
+modules too. The thread-safe pair lives in `std.collections.concurrent`.
+
+### 18.7 `export fn`: an entry point for a C caller
+
+`export fn` marks a function that is also an entry point of a **library build**,
+callable from C:
+
+```oskel
+export fn add(a: int, b: int): int {
+    return a + b;
+}
+```
+
+It is an ordinary function in every other respect: Oskel code calls it like any
+other function, a closure captures it, and the VM runs it unchanged. The
+modifier adds an external symbol to the emitted object; it does not create a new
+kind of callable, so it adds no opcode and no run-time cost.
+
+Two things are checked at compile time, because a C caller cannot be told about
+them later:
+
+- **The signature must be C-representable.** A parameter is `int`, `double`,
+  `bool`, `cstring` or `ptr`; a return value is one of those except `ptr` (a C
+  caller would receive the arena handle, not the address it passed), or nothing.
+  A `string`, an array, a map, a range, an error, a `Future`, a class or a struct
+  is rejected: it needs a length, an ownership rule or a layout that this ABI
+  does not define, so exporting it would be a promise the object cannot keep.
+- **A variadic tail is rejected.** A C caller has no way to describe an Oskel
+  `rest...` parameter.
+
+`export fn` is only allowed at the **top level of a module**: the name has to be
+a module-level global, which is what an object symbol table describes.
+
+```oskel
+export fn greet(name: string): int { ... }
+// error: export fn 'greet': parameter 'name' has type 'string', which a C
+// caller cannot pass; an export takes int, double, bool, cstring or ptr
+```
+
+`export` is a keyword, so it can no longer name a variable.
+
+`oskel build --mode hosted --emit-object` turns the module into a **library**:
+the object exports one C entry point per `export fn` plus `oskel_module_init`,
+and defines no `main`. The program's state (the global table, the arena cursor
+and its end) lives in a static block in `.data`, so it survives between calls;
+`oskel_module_init` runs the module body once and every entry point calls it on
+the first entry. A **freestanding** build still rejects an `export fn` with a
+dedicated message and exit code 65: that image has no host and no linker, so it
+has nowhere to put a C caller, and exporting the internal calling convention
+would produce a symbol a C compiler calls wrongly. `docs/library.md` has the
+layout, the state block and a complete caller.
+
+A **WebAssembly** build exports each `export fn` under its own name with a
+scalar wrapper: `int` and `bool` cross as `i32`, `double` as `f64`, and a
+`void` return is no result. `cstring` and `ptr` are rejected there because a
+JavaScript caller has no Oskel handle to receive; use a scalar code or a
+string-building entry point instead. `_start` still runs the module body, so a
+browser host calls the exports after it returns. `hosts/wasm/oskel_ui.mjs`
+uses this for `oskelFrame`/`oskelEvent` in the browser UI path.
 
 ---
 
@@ -5548,7 +7780,7 @@ there is no package reader and no native-library loader.
 | `myapp` | Native binary (Linux/macOS) | (GraalVM) `.exe` | ✅ |
 | `myapp.exe` | Native binary (Windows) | (GraalVM) `.exe` | ✅ |
 
-**`.oskpkg` format** (ZIP) — planned, not implemented in 0.5.0:
+**`.oskpkg` format** (ZIP) — planned, not implemented in 0.6.0:
 
 ```text
 myapp.oskpkg
@@ -5583,7 +7815,7 @@ oskel build app.oskc -o app        # the same, through the alias
 | Offset | Size | Field |
 |--------|------|-------|
 | 0 | 4 | Magic `OSKC` |
-| 4 | 4 | Format version (`kOskcVersion`, currently 3) |
+| 4 | 4 | Format version (`kOskcVersion`, currently 9) |
 | 8 | 4 | Reserved flags, must be 0 |
 | 12 | 4 | FFI capability bits the chunk needs (see below) |
 | 16 | 4 | Requirement bits (see below) |
@@ -5603,10 +7835,13 @@ source text itself is not stored; the name is, which is what the diagnostics
 print.
 
 The per-proto source path matters to the AOT backend: a generated binary embeds
-it, and a runtime error prints `oskel: FILE:LINE: <message>`. Storing it in the
-image is what makes `oskel build app.oskl` and `oskel build app.oskc` emit the
-same bytes -- without it the image build would name the `.oskc`, and the parity
-test would catch the difference.
+it, and a runtime error prints `oskel: FILE:LINE:COL: <message>`, quotes the
+failing line and prints the call chain. Storing the path in the image is what
+makes `oskel build app.oskl` and `oskel build app.oskc` emit the same bytes --
+without it the image build would name the `.oskc`, and the parity test would
+catch the difference. The image does not store the source text; `oskel build`
+reads the `.oskl` the path names so the snippet can quote it, and a missing file
+loses only the snippet.
 
 A constant is tagged by kind — `nil`, `bool`, `int`, `float`, `double`, `str` —
 and the writer refuses a value `LOADK` could not rebuild (an array, a map), so a

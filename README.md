@@ -2,12 +2,29 @@
 
 # Oskel Programming Language 
 
+Oskel is a small, dynamically typed language that runs the same source on a
+bytecode VM, as a freestanding native binary, as a WebAssembly module and on
+bare metal -- no runtime to install. It ships a real declarative UI toolkit
+(`std.ui`, drawn through SDL3 and Skia), real OS threads, `async`/`await`, a
+package manager and a language server, so a desktop app, a command-line tool
+and a browser demo are one language and one toolchain instead of four.
+
+![The std.ui widget gallery running natively](examples/ui/screenshots/gallery.png)
+
+*`examples/ui/gallery.oskl`, a `std.ui` widget gallery running natively.*
+
+![The same widget tree in a browser](examples/ui/browser/screenshots/gallery.png)
+
+*The same widget tree through WebAssembly in Chromium
+(`examples/ui/browser/gallery.oskl`). One source, two hosts: SDL3 and Skia on
+the desktop, the DOM and Canvas 2D in the browser.*
+
 **Oskel** is a dynamic, general-purpose programming language implemented from scratch in **C++17**. The project includes the lexer, the parser, the AST, the bytecode compiler, the register-based virtual machine and the standard library, with no external dependencies beyond the C++ standard library.
 
 Its goal is to be small, readable and easy to study: a single executable, a Lua-style bytecode architecture and a familiar syntax with braces and semicolons.
 
 ```oskel
-fn greet(name) {
+fn greet(name: string): string {
   return "Hello, ${name}!";
 }
 
@@ -17,13 +34,60 @@ for language in languages {
 }
 ```
 
+## Coming from Python, Lua or JavaScript
+
+### Truthiness
+
+The syntax is familiar, but truthiness is not Python's. **Only `false` and
+`nil` are falsy**: `0`, `0.0`, `""`, `[]` and `{}` are truthy. `0 == false` is
+`false` (there is no coercion), and `??` falls back only on `nil`, never on a
+falsy value, so `0 ?? 5` is `0`.
+
+That means `if (items)` is **not** "if `items` is non-empty" -- it is always
+true. Write `if (len(items) > 0)` or `if (items != nil)` when that is what you
+mean.
+
+This is deliberate: it keeps `if (x)` a nil check and avoids turning every
+value into a boolean. The opt-in `truthy-condition` lint reports a condition
+that tests a known non-bool:
+
+```sh
+oskelint --enable truthy-condition src/*.oskl
+```
+
+A project can make it permanent with `[lint] enabled = ["truthy-condition"]`
+in `oskel.toml`. See [Truthiness](docs/language.md#31-truthiness) and
+[oskelint](docs/oskelint.md#truthy-condition-opt-in).
+
+### Typed signatures
+
+Unlike Python, Lua or JavaScript, a `fn` **must spell out its parameter and
+return types** -- the compiler rejects an unannotated signature (strict by
+default). Write `any` when a value really is dynamic:
+
+```oskel
+fn greet(name: string): string { return "Hello, ${name}!"; }
+fn identity(x: any): any { return x; }
+let double = n => n * 2;  // a lambda infers its parameter, so it needs no type
+```
+
+A lambda is not covered by the rule: it infers its parameter types from context
+(a callback's callee, or the annotation on the binding it is assigned to) and is
+dynamic when there is none.
+
+A file that predates the rule can opt out with a leading `// oskel: loose-types`
+comment, and `--loose-types` does the same for one run; `--strict-types`
+ignores the marker so CI measures the migration. Local variables are still
+inferred (`let x = 5`) or annotated (`let x: int = 5`).
+
 ## Features
 
 - Dynamic types: `nil`, `bool`, `int` (64-bit), `float` (binary32), `double` (binary64), `string`, `error`, `array`, `map`, `function` and `range`.
 - Variables with `var` (mutable), `let` (immutable, runtime) and `const` (immutable, folded at compile time), block scope and real closures.
-- First-class functions, recursion, `=>` lambdas (`x => x * 2`) and variadic `rest...` parameters.
-- Optional types and nullability: annotations (`let x: int = 5`), local inference, nullable `T?`, unions (`T | E`) and the null-safe expressions `?.`, `??` and `!!`.
+- First-class functions, recursion, `=>` lambdas (`(x: int) => x * 2`) and variadic `rest...` parameters.
+- Typed signatures and nullability: every `fn` and lambda spells out its parameter and return types (strict by default; write `any` for a dynamic value, or opt out with a leading `// oskel: loose-types` or `--loose-types`). Locals are inferred or annotated (`let x: int = 5`), and nullable `T?`, unions (`T | E`, narrowed by `type`/`isError`/`nil` checks in an `if`) and the null-safe `?.`, `??` and `!!` operators are available.
 - `struct` declarations (data only, no methods) checked against their literal at compile time.
+- Generic functions and structs (type erasure): `fn identity<T>(x: T): T`, `struct Box<T> { value: T }`, with explicit (`identity<int>(1)`, `Box<int> { ... }`) or inferred (`identity(1)`, `Box { value: 1 }`) type arguments. The compiler substitutes and checks the instantiated signature, but the value stays a closure or a plain map, so the VM, `oskel build` and WASM agree.
 - `class` declarations (fields plus methods): instantiating is calling the class name (`Point(3, 4)`, no `new`) and `self` is explicit. A class may extend one parent with `extends` and use `super`/`super.method`; a child instance is assignable to its base class and inherited interfaces. A class is parser sugar over a map plus closures, so it runs identically on the VM and under `oskel build`. Field and method annotations are checked at compile time.
 - `interface`/`trait` contracts with `class X implements A, B`: compile-time method and arity checking, optional default method bodies, importable across modules, with no runtime interface value. Interfaces add contracts, not state; class inheritance is limited to one parent.
 - `enum` declarations: scoped integer constants folded at compile time; module imports expose them like any other name.
@@ -32,16 +96,104 @@ for language in languages {
 - **Real OS threads (`std.thread`)**: `thread.start` runs a closure on a new
   OS thread that shares the program's heap and global table, with `Mutex` and
   `Channel` for synchronization. The VM has no global interpreter lock, so
-  workers execute in parallel. The hosted AOT backend has the start/join base
-  (PHASE 15.2a); `Mutex` and `Channel` are still VM-only there, and a
+  workers execute in parallel. The hosted AOT backend supports the start/join
+  base (PHASE 15.2a), `Mutex` (PHASE 15.2b) and `Channel` (PHASE 15.2c); a
   freestanding or WASM image rejects the module.
 - Ordered arrays and maps that preserve insertion order, with `for k, v in map` key/value iteration.
 - Ascending and descending ranges: `1..5`, `0..=10`, `5..0`.
 - Arithmetic, logical, bitwise, comparison, ternary, increment/decrement and compound assignment operators.
 - Control flow: `if`/`else`, `while`, classic `for`, `for ... in`, `switch`, `break`/`continue` and `defer`.
 - Error handling as values: `error(message, code?)`, `isError`, `pcall`, `try`/`catch` and `@MustUse`.
+- User-defined annotations: `@interface Route { path: string = "/"; }` and
+  `@Route(path = "/users")` before a top-level `fn`, `async fn`, `native fn`,
+  `struct`, `class` or `enum`. The parser validates every use (unknown field,
+  duplicate, missing required field, non-constant or wrong-typed value) and the
+  metadata never reaches the bytecode, so a program is identical with and
+  without it. An annotation is importable from the module that declares it
+  (`import { Route } from lib.routes;`, `import lib.routes.*;` or
+  `@routes.Route` through an alias), and the use is validated against the
+  provider's fields and defaults. `oskel --annotations-json <file>` (and the
+  `oskelc` twin) writes the declarations and uses, with defaults and arguments
+  folded and the declaring module of each imported use, for a processor to read
+  (`docs/annotations.md`); there is no runtime reflection. A project declares
+  its processors in `oskel.toml` (`[annotations] processors = [...]`), and
+  `oskelp build`/`run`/`check`/`test`/`bench` run them over that model before
+  compiling, with the modules they generate living under `src/` so the compiler
+  imports them like any other (`docs/oskelp.md`).
+  A top-level binding whose name starts with `_` is private to its
+  module; `@Public` exports it.
+- `@Deprecated` functions: every call or reference warns at its position, the flag follows the export across modules, and `@Deprecated(forRemoval = true)` says the function will be removed.
 - Modules with Java-style `import`, and C interop via `extern "C"` / `native fn`.
 - Built-in standard library: strings, arrays, maps, math, files, network address text, hosted POSIX TCP sockets (`std.internal.net`) and asynchronous socket reads (`std.internal.net_async`), the hosted C error surface (`std.clib`) and utilities.
+- Stateful collections: `std.collections.ArrayList`, `Stack`/`LinkedStack`, `Queue`/`LinkedQueue`, `Deque`/`ArrayDeque`, `Set`/`HashSet`/`LinkedHashSet`, `Bag`/`Multiset`, `PriorityQueue`, `LruCache`, `RingBuffer`, `LinkedList`, `HashMap`/`LinkedHashMap`, `SortedSet`/`TreeSet`, `SkipListSet`, `SortedMap`/`TreeMap`, `SkipListMap`, `SortedBag`/`TreeBag`/`TreeMultiSet`, `MultiMap`/`TreeMultiMap`, `Bimap`, `Trie`/`TrieMap`, `UnionFind`, `BitSet`, `Graph` and `Digraph` are class modules over arrays and typed-key maps; the ordered classes implement the compile-time `NavigableSet`/`NavigableMap` contracts in `std.collections.contracts` (`floor`, `ceiling`, `lower`, `higher`, `pollFirst`/`pollLast` and inclusive ranges), and the grouped `std.collections.*` facade re-exports the classes beside the free functions. `ConcurrentMap`/`ConcurrentHashMap`, `BlockingQueue`/`ArrayBlockingQueue`/`LinkedBlockingQueue`/`PriorityBlockingQueue`/`SynchronousQueue`/`DelayQueue`, `ConcurrentLinkedQueue`/`ConcurrentLinkedDeque`, `LinkedBlockingDeque`, `CopyOnWriteArrayList` and `CopyOnWriteArraySet` live in `std.collections.concurrent` because they use `std.thread`. See [Collections](docs/collections.md).
+- **Descriptive statistics (`std.stats`)**: `mean`, `median`, `mode`/`modes`,
+  population and sample `variance`/`stddev`, quantiles, percentiles and
+  quartiles, `span`, `frequency`/`histogram`, and `covariance`/`correlation`.
+  It is pure Oskel over the portable primitive surface, so the VM,
+  `oskel build` and WebAssembly produce the same numbers.
+- **Randomness and sampling (`std.rand`)**: `uniform`, `chance`, `pick`/`pickOr`,
+  `shuffle`, `sample` (without replacement), `sampleWithReplacement`, weighted
+  choice and the `normal`/`exponential` distributions, all drawn from the
+  `random()`/`seed()` generator so a seeded program is reproducible on the VM,
+  under `oskel build` and on WebAssembly.
+- **HTTP cookies and media types (`std.http.cookie`, `std.http.mime`)**:
+  `parseHeader`/`formatCookie` and `parseSetCookie`/`formatSetCookie` cover the
+  RFC 6265 request and response forms, including `Expires`, `Max-Age`, `Path`,
+  `Domain`, `Secure`, `HttpOnly` and `SameSite`; `CookieJar` stores cookies per
+  domain and path and builds the request header. `typeFor`, `extensionFor`,
+  `parseType`, `formatType`, `charsetOf` and `isTextual` cover the media-type
+  half. Both are plain Oskel over the portable primitive surface, so the VM,
+  `oskel build` and WebAssembly agree; `CookieJar` is re-exported by
+  `std.http`.
+- **INI files (`std.ini`)**: `parse`/`tryParse` and `render` over the
+  language's own maps, the typed `getInt`/`getDouble`/`getBool` families with
+  their `...Or` forms, and text-preserving `setValue`/`removeKey` that keep
+  comments, blank lines, indentation and line endings. It is plain Oskel over
+  the portable primitive surface, so the VM, `oskel build` and WebAssembly
+  agree.
+- **Glob patterns (`std.glob`)**: `match`, `filter` and `hasMatch` over shell
+  patterns with `*`, `?`, `[a-z]` classes, nested `{a,b}` alternatives and `**`
+  for zero or more path segments, plus `compile`/`tryCompile`/`isValid`,
+  `isPattern` and `escape`. It is a text matcher over the portable primitive
+  surface -- no file system -- so the VM, `oskel build` and WebAssembly agree.
+- **SQL text (`std.sql`)**: the portable half of SQL. `tokenize`/`tryTokenize`
+  return one map per token with its decoded value and position,
+  `splitStatements` splits a script on the `;` outside strings, identifiers and
+  comments, `quoteIdent`/`quoteQualified`/`quoteLiteral`/`quoteValue` quote an
+  identifier, a dotted name, a literal and a value, and
+  `placeholder`/`placeholders`/`parameterCount`/`bindNamed`/`tryBindNamed`
+  number the parameters and rewrite `:name`/`@name`/`$name`/`?N` to positional
+  `?N` with the matching array. A statement is built from a fluent chain that
+  reads as the SQL it writes --
+  `table("people").select("id").where("active").eq(true).build()` -- with
+  `insert`/`insertFrom`/`insertMany`/`upsert`/`update`/`delete` (with
+  `doNothing` for `ON CONFLICT DO NOTHING`), the joins
+  (`innerJoin`/`leftJoin`/`rightJoin`/`fullJoin`/`crossJoin` with `on`), the
+  comparison terminals (`eq`, `ne`, `lt`, `le`, `gt`, `ge`, `like`, `between`,
+  `inList`, `inQuery`, `isNull`, `eqColumn`, ...), `groupBy`/`having`,
+  `orderBy`, `limit`/`offset`, `with` and `returning`; the same statements are
+  available as an options map, which is what the builder produces. Every value
+  is bound and every name quoted, a subquery renumbers its parameters to follow
+  the ones already bound, a select column may be a searched `CASE`
+  (`case_("g").when("age").lt(18).then("minor")`), `union`/`unionAll` compose
+  a statement with another, and `update`/`delete` take `orderBy`/`limit`
+  (never with `returning`).
+  `minify` collapses a statement to one line without comments and `format`
+  lays it out clause per line, both on the token stream. It opens no database
+  and imports no driver; `std.database` is the driver layer, and the two
+  compose. See [SQL text](docs/sql.md).
+- **Database API (`std.database`)**: the JDBC-style standard layer. A
+  `Driver` registers itself for a URL scheme; a program uses `Connection`,
+  `Statement` (always prepared) and a forward-only `ResultSet`, with
+  `try*` forms, `DbError` (driver code + SQLSTATE), transactions,
+  savepoints, autocommit, batching, generated keys and column metadata.
+  Two drivers ship: `import std.database.sqlite;` for
+  `connect("sqlite:...")` with `?` parameters and a full SQLite-to-SQLSTATE
+  error map, and `import std.database.postgres;` for
+  `connect("postgres://...")` with `?` or `$1` parameters and the server's
+  SQLSTATE. `std.database` itself is portable (VM, `oskel build` and
+  WebAssembly); only a driver is hosted (SQLite3 or libpq). See
+  [Database](docs/database.md).
 - **SQLite3 (`std.sqlite`)**: a `Database`/`Statement` wrapper over
   `bindgen`-generated C declarations, with positional parameters,
   transactions and TEXT/BLOB round trips. It is a host binding: the VM links
@@ -53,9 +205,17 @@ for language in languages {
   self-contained static executable (no libc, no runtime to install; `ldd`
   reports *"not a dynamic executable"*). The AOT backend covers the language
   core and the portable standard library; target-specific facilities such as
-  FFI, files and the UI backend have their own conditions. See
-  [What runs where](#what-runs-where-vm-vs-aot) and the
+  FFI, files and the UI backend have their own conditions. The same backend
+  cross-compiles: `--target windows-x64`, `macos-x64` or `wasm32` from any
+  host, with no C compiler or SDK. See
+  [What runs where](#what-runs-where-vm-vs-aot),
+  [Cross-compilation](#cross-compilation) and the
   [CLI tutorial](docs/tutorial-cli.md).
+- **A window in 42 lines**: `std.ui` builds a widget tree, lays it out and emits
+  a display list that SDL3 and Skia paint; `std.ui.window` owns the window and
+  the event loop, and the widget layer stays pure Oskel so it also builds for
+  WebAssembly. See the [UI tutorial](docs/tutorial-ui.md) and
+  [Declarative UI](docs/ui.md).
 - **Bare-metal target (experimental)**: `oskel build --target
   x86_64-freestanding-sysv` emits a multiboot kernel that boots with no
   operating system underneath, printing to a serial port. It runs under
@@ -71,7 +231,12 @@ for language in languages {
 
 ## Status
 
-Version **0.5.0**. The language is functional and covered by a test suite, but it is not yet considered stable or complete. See the [limitations](#limitations-and-roadmap) section and the [changelog](CHANGELOG.md) for what each release contains.
+Version **0.7.0**. The language is functional and covered by a test suite, but it is not yet considered stable or complete. See the [limitations](#limitations-and-roadmap) section and the [changelog](CHANGELOG.md) for what each release contains.
+
+If you are here to change the engine rather than use it, start with
+[docs/architecture.md](docs/architecture.md): the value model, the runtime
+contract, the module ABI and the portability strategy in one place, plus a map
+of which file owns which decision.
 
 ## Requirements
 
@@ -149,28 +314,43 @@ g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskelc \
 g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskelld \
     src/oskelld.cpp src/core/*.cpp src/frontend/*.cpp src/frontend/native/*.cpp
 
-# the project and package manager (standalone)
+# the project and package manager (a launcher for the Oskel implementation)
 g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskelp \
-    tools/oskelp.cpp tools/oskelp_main.cpp
+    tools/oskelp_launcher.cpp
+
+# the documentation generator (a launcher for the Oskel implementation)
+g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskeldoc \
+    tools/oskeldoc_launcher.cpp
+
+# the formatter (front end only, no interpreter)
+g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskel-fmt \
+    tools/oskel_fmt_main.cpp src/core/*.cpp src/frontend/*.cpp src/frontend/native/*.cpp
+
+# the language server (front end only, no interpreter)
+g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskel-lsp \
+    tools/oskel_lsp_main.cpp tools/lsp_json.cpp \
+    src/core/*.cpp src/frontend/*.cpp src/frontend/native/*.cpp
 ```
 
 `./build.sh` and `build.bat` run these commands for you, and `CMakeLists.txt`
-builds the same six targets (`oskel`, `oskelc`, `oskelld`, `bindgen`, `oskelp`, `oskelint`).
+builds the same nine targets (`oskel`, `oskelc`, `oskelld`, `bindgen`, `oskelp`,
+`oskeldoc`, `oskelint`, `oskel-fmt`, `oskel-lsp`).
 
 ### oskelc (the host compiler)
 
-`oskelc` is the same compiler as `oskel build`, with a shorter command line. It
-links the front end only, so the shipped compiler carries no VM, no JIT and no
-builtins:
+`oskelc` is the compiler. It links the front end only, so the shipped compiler
+carries no VM, no JIT and no builtins:
 
 ```sh
 ./build/oskelc examples/hello.oskl -o hello
 ./hello
 ```
 
-Both entry points call the same pipeline (`src/frontend/cli.cpp`), so the flags, the
-defaults, the diagnostics and the exit codes are identical and the emitted image
-is byte for byte the same. `oskelc -c` writes a portable `.oskc` image;
+`oskel build` is the same command through the engine: it starts `oskelc` with
+the arguments it was given and returns its exit status, so the flags, the
+defaults, the diagnostics and the codes are the compiler's and the emitted image
+is byte for byte the same. `$OSKELC` names the compiler when it is not the one
+installed beside `oskel`. `oskelc -c` writes a portable `.oskc` image;
 `oskelc app.oskc -o app` lowers it. `-pkg` (a `.oskpkg`) is still refused by
 name with exit 64.
 
@@ -204,8 +384,12 @@ and emits a non-PIE PE32+ image, with the runtime's UCRT calls imported from
 `ucrtbase.dll` and the Windows API from `kernel32.dll`; a generated `_start`
 calls `main` and `ExitProcess`.
 `oskel build --linker own --link-object helper.o` is the same capability
-through the build command. The linker is opt-in (PHASE 10.1/10.2) and only
-targets `x86_64-linux-sysv`; `--linker host` keeps the `$CC` path. See
+through the build command. The linker is opt-in (PHASE 10.1/10.2) and closes
+hosted images for `x86_64-linux-sysv`, `x86_64-windows-win64` and
+`x86_64-macos-sysv` (the aliases `linux-x64`, `windows-x64` and `macos-x64`
+work too). The linker core is host-independent, so a Linux host can emit all
+three; a hosted Linux link still reads the target libc's symbols to verify
+them. `--linker host` keeps the `$CC` path. See
 [docs/language.md](docs/language.md) for the flags and `DEVELOPMENT.md`
 PHASE 10 for the design.
 
@@ -235,9 +419,11 @@ skipped.
 `oskelp` is the Cargo-style project layer: a manifest (`oskel.toml`), a
 lockfile, dependency resolution (path and local-registry) and the
 `new`/`init`/`add`/`remove`/`publish`/`yank`/`update`/`outdated`/`build`/
-`run`/`check`/`test`/`bench`/`metadata` workflow. It is a standalone tool that
-drives `oskel` and `oskelc` as child processes, so the engine carries no
-project or dependency policy:
+`run`/`check`/`test`/`bench`/`metadata` workflow. The implementation is the
+Oskel program in `tools/oskelp/src`; the `oskelp` executable is a small launcher
+that runs it on the VM, and the installed package ships the source under
+`share/oskelp/src`. It drives `oskel` and `oskelc` as child processes, so the
+engine carries no project or dependency policy:
 
 ```sh
 ./build/oskelp new hello
@@ -274,6 +460,32 @@ function per process, or the `std.test` explicit runner (`run`, nested
 runner is pure Oskel, so it needs no annotation processor; a file that uses it
 is an ordinary program and `oskelp test` uses its exit code.
 
+### oskeldoc (the documentation generator)
+
+`oskeldoc` renders the documentation comments of Oskel modules to Markdown, or
+to the JSON model the compiler produces. The implementation is the Oskel
+program in `tools/oskeldoc/src`; the executable is a small launcher that runs
+it on the VM, and the installed package ships the source under
+`share/oskeldoc/src`. The compiler stays the only parser: the tool asks
+`oskel --docs-json` for each module and renders the model.
+
+A `/** ... */` or `///` comment documents the declaration that follows it. The
+body is Markdown with JavaDoc tags (`@param`, `@return`, `@raises`, `@since`,
+`@deprecated`, `@see`, `@example`) and inline `{@link X}`/`{@code X}`:
+
+```sh
+./build/oskeldoc std/math.oskl                 # one page on stdout
+./build/oskeldoc --out docs/std std            # a tree, one page per module
+./build/oskeldoc --format json std/math.oskl   # the model, for tooling
+./build/oskeldoc --format html --out docs/std std  # a semantic HTML tree
+./build/oskeldoc --strict --out docs/std std   # fail on a mismatched @param
+```
+
+The text is compile-time metadata: it is not stored in the bytecode, so a
+program with or without doc comments produces the same image. See
+[docs/oskeldoc.md](docs/oskeldoc.md) for the tags, the JSON schema and the
+warnings.
+
 ### oskelint (the linter)
 
 `oskelint` reports suspicious but legal code. The first rule, `builtin-shadow`,
@@ -289,6 +501,41 @@ A lint warning exits 0; it never fails a build. See
 [docs/oskelint.md](docs/oskelint.md) for the rule and where the builtin names
 come from.
 
+### oskel-fmt (the formatter)
+
+`oskel-fmt` rewrites a source into one canonical layout. It uses the
+compiler's own token stream, so it changes whitespace only: strings, escapes,
+interpolations and comments survive byte for byte, and the formatted file
+compiles to the same token stream as the original. The same command line is
+reachable as `oskel fmt`:
+
+```sh
+./build/oskel-fmt mylib.oskl          # rewrite in place
+./build/oskel-fmt --check mylib.oskl  # report the files that would change
+./build/oskel-fmt - < mylib.oskl      # standard input to standard output
+./build/oskel fmt mylib.oskl          # the same through the engine
+```
+
+`--check` exits `1` when a file would change, so it can gate a CI job. The
+layout is idempotent; spacing around `<`/`>` and `?`/`:` is preserved because
+only a parser can tell a generic call from a comparison and a ternary from an
+optional type. See [docs/oskel-fmt.md](docs/oskel-fmt.md).
+
+### oskel-lsp (the language server)
+
+`oskel-lsp` speaks the Language Server Protocol over stdin/stdout. It publishes
+the front-end compiler's parse errors, compile errors and warnings, and formats
+through the same core as `oskel-fmt`, so an editor sees what the CLI sees:
+
+```sh
+oskel-lsp --stdio
+```
+
+It links no VM, no JIT and no AOT backend. Completion, hover and go-to-definition
+are not implemented yet; the lifecycle, diagnostics and formatting are. See
+[docs/oskel-lsp.md](docs/oskel-lsp.md) for the capability table and the Neovim
+and VS Code setup.
+
 ## Usage
 
 ```text
@@ -299,6 +546,11 @@ oskel -c <file.oskl>       compiles the script without running it
 oskel build <file.oskl>    compiles the script to a native binary (AOT)
 oskelc <file.oskl>         the same compiler without the interpreter
 oskelc --list-tests <f>    lists the file's top-level @Test functions
+oskel --annotations-json <f>  user annotations (declarations + uses) as JSON
+oskel-fmt <file.oskl>      rewrites the file into the canonical layout
+oskel-fmt --check <file>   reports the files that would change (exit 1)
+oskel fmt <file.oskl>      the same formatter through the engine
+oskel-lsp --stdio          starts the language server on stdin/stdout
 oskelp new <dir>           creates a project (oskel.toml, src/<name>/...)
 oskelp add <name> --path <dir>  adds a path dependency to oskel.toml
 oskelp add <name>          adds the latest registry release (OSKEL_REGISTRY)
@@ -337,7 +589,7 @@ Options:
 | `--linker <name>` | Closes a hosted build with `host` (default, `$CC`) or `own`. |
 | `--emit-object` | Writes the hosted relocatable object instead of an executable. |
 | `--no-jit` | Disables the JIT (development engine only). |
-| `--strict-types` | Ignores a `// oskel: loose-types` marker, so CI fails on a file that still skips the signature rule (see `docs/language.md` §4.6). |
+| `--strict-types` | Ignores a `// oskel: loose-types` marker, so CI fails on a file that still skips the signature rule (see `docs/language.md` §4.5). |
 | `--loose-types` | Accepts unannotated signatures for this run, the same as the marker. |
 | `--` | Marks the end of the options; the next argument is the file. |
 
@@ -369,7 +621,7 @@ for name in args() {
 Running `oskel` with no arguments opens the REPL:
 
 ```text
-Oskel 0.5.0 - a small scripting language written in C++
+Oskel 0.7.0 - a small scripting language written in C++
 Type :help for help, :quit to exit.
 oskel> let x = 21
 oskel> x * 2
@@ -404,9 +656,10 @@ In the `examples/` directory (see `examples/README.md` for details):
 | --- | --- |
 | `calc.oskl` | An arithmetic expression evaluator: lexer, parser and evaluator. Builds with `oskel build`. |
 | `ledger/` | A complete double-entry accounting project built with `oskelp new`: chart of accounts, journal, reports, JSON/CSV and a CLI. |
+| `osklog/` | A static log/JSON/CSV query CLI: `--where`, `--select`, `--stats`, regex, globs and colored tables. |
 | `mandelbrot.oskl` | The Mandelbrot set rendered as ASCII art. Builds with `oskel build`. |
 | `tui_editor.oskl` | A minimal terminal text editor (interactive; hosted AOT capable on a POSIX host). |
-| `ui/todo.oskl` | A desktop task list built with `std.ui` and `std.ui.window`; needs the bundled SDL3 and Skia bridge. |
+| `ui/todo.oskl` | A polished desktop task list built with `std.ui` and `std.ui.window`; needs the bundled SDL3 and Skia bridge. |
 | `hello.oskl` | Greeting and string interpolation. |
 | `fizzbuzz.oskl` | Loops, conditionals and modulo. |
 | `fibonacci.oskl` | Recursion and an iterative version. |
@@ -423,10 +676,10 @@ oskel build examples/calc.oskl -o calc && ./calc
 ```oskel
 // Variables: var is mutable, let is immutable, const is a compile-time constant
 let name = "world";
-const VERSION = "0.5.0";
+const VERSION = "0.7.0";
 
 // Functions and closures
-fn makeCounter() {
+fn makeCounter(): fn(): int {
   var n = 0;
   return () => {
     n += 1;
@@ -476,7 +729,8 @@ needs the bundled SDL3 and Skia libraries.
 
 - Arithmetic, comparisons, logical and bitwise operators, control flow
   (`if`/`while`/`for`/`for-in`/`switch`), functions, closures, `defer`,
-  `struct`, `class`, `interface`/`trait`, `enum`, `async fn`/`await`
+  `struct`, generic functions and structs, `class`, `interface`/`trait`, `enum`,
+  `async fn`/`await`
   (`spawn`/`yield` scheduler, real suspension at `await`/`yield`), ranges,
   slicing and string interpolation.
 - Arrays and maps (literals, indexing, `in`, `for-in`, printing, and `+` to
@@ -498,13 +752,21 @@ needs the bundled SDL3 and Skia libraries.
   `oskel build --mode hosted`; a freestanding image reports the unresolved
   symbol and exits 65.
 - The streaming and directory file builtins need a filesystem. They are seeded
-  on Linux freestanding, Windows freestanding and hosted builds; bare metal
-  rejects a use by name.
+  on Linux freestanding, Windows freestanding and hosted builds, and the
+  WebAssembly module reaches them through the host's file imports (Node's
+  `node:fs` and WASI preopens); bare metal and a browser host reject a use by
+  name.
 - `args()` is available where the entry point receives an argument vector:
   Linux freestanding and hosted, and Windows hosted. The freestanding Windows
   image has no command line. `memSize()` is bare-metal only.
 - `std.ui` is pure Oskel and portable. `std.ui.window` needs the bundled SDL3
   and Skia bridge and therefore a hosted build.
+- `std.database` is pure Oskel and portable; its drivers are host bindings.
+  `std.database.sqlite` uses SQLite3 and `std.database.postgres` uses libpq:
+  the VM links each library when CMake finds it, a native binary needs
+  `--mode hosted --link-lib sqlite3` (or `pq`), and a freestanding image
+  rejects the used symbols with exit 65. WASM has no binding for either
+  driver, but the core module runs there.
 - `std.sqlite` is a host binding over SQLite3: the VM links the library when
   CMake finds it, a native binary needs `--mode hosted --link-lib sqlite3`, and
   a freestanding image rejects the used symbols with exit 65. WASM has no
@@ -518,6 +780,37 @@ needs the bundled SDL3 and Skia libraries.
 The AOT map uses a lazy hash index, so `map.get` is O(1) like the VM. Every
 VM/AOT parity fixture under `tests/native_build_*.oskl` compares the two
 outputs byte for byte; remaining divergences are tracked in `docs/BACKLOG.md`.
+
+## Cross-compilation
+
+One host builds every AOT container. The backend and the own linker are
+host-independent, so a Linux machine can emit a Windows `.exe` or a macOS
+Mach-O without a C compiler, an SDK or a target sysroot:
+
+```sh
+oskel build app.oskl --target linux-x64                 # static ELF, no libc
+oskel build app.oskl --target windows-x64               # PE32+, kernel32 only
+oskel build app.oskl --target macos-x64 --linker own    # hosted Mach-O
+oskel build app.oskl --target macos-arm64 --linker own  # hosted Mach-O, arm64
+oskel build app.oskl --target wasm32                    # .wasm module
+```
+
+The canonical names (`x86_64-linux-sysv`, `x86_64-windows-win64`,
+`x86_64-macos-sysv`, `aarch64-macos-aapcs64`, `wasm32-freestanding-wasm`) stay
+accepted; the short aliases name the same targets. `linux-x64` and
+`windows-x64` default to the freestanding image: no libc, no dynamic loader,
+and `ldd` reports *not a dynamic executable*. macOS has no freestanding image,
+so it is hosted against libSystem; `--linker own` closes it without `$CC` and
+the resulting binary carries its own ad-hoc signature. The arm64 macOS image is
+the one an Apple Silicon machine executes natively, and the host link names the
+destination's architecture (`-arch arm64`), so either Mac cross-links the
+other's image. A build is deterministic: two runs over the same source are
+byte-identical, which is what makes the release matrix reproducible.
+
+The freestanding path is fully host-independent. A *hosted* Linux link still
+reads the target libc's symbols to verify them, so cross-linking a hosted Linux
+image from a host without that libc is the remaining limitation; a portable CLI
+does not need it.
 
 ## Bare metal (experimental)
 
@@ -545,6 +838,11 @@ Run it under QEMU:
 oskel build --target x86_64-freestanding-sysv hello.oskl -o hello.elf
 qemu-system-x86_64 -kernel hello.elf -serial stdio -display none
 ```
+
+A complete project, [`examples/baremetal-hello`](examples/baremetal-hello/README.md),
+goes further: it is scaffolded with `oskelp`, reads the multiboot memory map,
+CPUID, the TSC and the CMOS RTC through `asm fn` port I/O, waits for the PIT
+interrupt and prints a boot report over COM1.
 
 The same image boots from GRUB or Limine with a multiboot entry. The whole
 language core that builds for Linux builds here too — the two share the
@@ -613,12 +911,13 @@ arrays and maps (indexing, iteration, structural equality, `str`/`repr`),
 slicing, variadic functions, control flow, the portable builtins and the
 array/map/string *methods* (`.push`, `.map`, `.split`, ...) work;
 `std/json`, `std/datetime`, `std/collections`, `std/path`, `std/csv`,
-`std/hash`, `std/uuid`, `std/url`, `std/cli`, `std/log`, `std/semver`,
-`std/terminal`, `std/mem` and `std.math` build and agree with the VM byte for
-byte (`std/thread` is VM-only under WASM), and `double` printing is the
-same shortest round-trip form. A builtin with no WASM body is seeded as a
-closure that raises a clear runtime error when called. The remaining gaps are
-listed in
+`std/hash`, `std/glob`, `std/uuid`, `std/url`, `std/cli`, `std/log`,
+`std/semver`, `std/toml`, `std/terminal`, `std/mem`, `std/math`, `std/sql`,
+`std/database` and `std/regex` build and agree with the VM byte for byte
+(`std/thread` is VM-only
+under WASM), and `double` printing is the same shortest round-trip form. A
+builtin with no WASM body is seeded as a closure that raises a clear runtime
+error when called. The remaining gaps are listed in
 [DEVELOPMENT.md](DEVELOPMENT.md) PHASE 9 and `docs/BACKLOG.md` §6.
 
 ## Tests
@@ -678,7 +977,7 @@ a CI gate.
 Current limitations:
 
 - Dynamic typing. The product model is Lua's: source code is always compiled to bytecode and run on the VM. The CLI and the REPL both compile to bytecode and run on the register-based VM; the AST is never executed.
-- The development engine (`oskel`) also ships an **experimental JIT** for a narrow integer subset: a *leaf* function whose body only manipulates `nil`/`bool`/`int` is compiled to native x86-64 the first time it is called. A compile-time optimizer folds constants and applies them as machine immediates (`i * 2` becomes one `shl`), a comparison that only feeds the branch after it becomes `cmp; jcc`, and a web-based register allocator with copy coalescing gives each value its own register (a copy whose ends do not interfere disappears, and a slot only keeps its stack slot when the seven-register pool runs out), so a tight integer loop runs about 420x faster than the interpreter and within ~1.08x of a hand-written `-O2` C++ loop. Everything else keeps running on the interpreter, so results never change. It is a development-engine feature only: `oskel build` and the generated binary never contain it (`oskel --no-jit` disables it).
+- The development engine (`oskel`) also ships an **experimental JIT** for a narrow integer subset: a *leaf* function whose body only manipulates `nil`/`bool`/`int` is compiled to native x86-64 the first time it is called. A compile-time optimizer folds constants and applies them as machine immediates (`i * 2` becomes one `shl`), a comparison that only feeds the branch after it becomes `cmp; jcc`, and a web-based register allocator with copy coalescing gives each value its own register (a copy whose ends do not interfere disappears, and a slot only keeps its stack slot when the seven-register pool runs out), so a tight integer loop runs about 420x faster than the interpreter and within ~1.08x of a hand-written `-O2` C++ loop. Everything else keeps running on the interpreter, so results never change. It is a development-engine feature only: `oskel build` and the generated binary never contain it (`oskel --no-jit` disables it). That subset is **frozen**: the JIT does not grow until the language core is at 100% on the three engines (the VM, the x86-64 AOT backend and WebAssembly), so a feature is added to the core first and the JIT stays a development accelerator, never the place where a feature exists alone.
 - A class may extend one parent (`extends`) and call it with `super(...)`/`super.method(...)`; multiple inheritance is not supported, and composition remains the alternative. A `struct` (data only, no methods) is a named map shape checked at compile time. A `class` (fields plus methods, PHASE 6.8) is the method-carrying form: it is parser sugar over a map plus closures capturing an explicit `self`, instantiated by calling the class name (no `new`). Inheritance (PHASE 12.3) is compile-time metadata over the same map shape, so it needs no new opcode and works on the VM, the AOT backend and WASM. An `interface` or `trait` (PHASE 12.1) declares a compile-time contract, with optional default method bodies, and `class ... implements ...` validates it; there is no runtime interface value. An interface can be imported like an enum (PHASE 12.2): selective and wildcard imports expose its name, a qualified import exposes `alias.Interface`.
 - There is no `try`/`catch` *statement* or catchable exceptions. Errors are values: `error(message, code?)` builds a first-class error value and `isError(value)` detects it. `pcall(fn, ...)` turns a raised runtime error into a `{ok, value, error}` map instead of aborting. Two operators work on error values: `try expr` propagates one to the caller (Rust's `?`) and `expr catch default` recovers locally (Zig's `catch`). `panic()` is for unrecoverable errors.
 - Modules use Java-style `import` (`import std.math;`, `import std.math.*;`, `import std.math as m;`, `import { sqrt } from std.math;`) with compile-time conflict detection for `.*` and a reserved `std.` prefix. There is no `require`; modules are loaded eagerly and a cyclic import is a compile error.
@@ -686,27 +985,56 @@ Current limitations:
 - `defer { ... }` runs a block when its scope exits, in LIFO order, on fall-through, `return` and `break`/`continue` alike; it compiles to no new opcode.
 - Optional types and nullability are compile-time only and are erased before the bytecode; a union (`T | E`) has no C representation, so it is rejected in `extern "C"`/`native fn` signatures and struct fields.
 - FFI **callbacks** use a small x86-64 closure stub in the development engine and in the hosted AOT backend, available on both x86-64 ABIs (System V on Linux and x86-64 macOS, Microsoft x64 on Windows). On arm64 a callback declaration is rejected with a clear compile-time message.
-- Map keys are always strings. Map literals accept identifier, string, scalar (`int`, `true`, `false`, `nil`) and computed `[expr]` keys; non-string keys are canonicalized to their string form.
+- Map literal and index keys are canonicalized to strings, while map method keys (`has`, `get`, `set`, `delete`) keep their type. Literals accept identifier, string, scalar (`int`, `true`, `false`, `nil`) and computed `[expr]` keys; a literal `1` and a literal `"1"` are the same entry, but `m.set(1, ...)` and `m.set("1", ...)` are distinct.
 - The body of `if`, `while`, `for` and `for-in` may be a block or a single statement without braces; a brace-less body is wrapped in a block, so its bytecode and scoping match the brace form. `switch` arms always require braces.
 - Slicing syntax works for strings and arrays (`s[1:3]`, `a[2:]`, `a[:-1]`), with negative bounds counted from the end and an optional step (`a[::2]`, `a[::-1]` reverses); `substr`/`slice` remain available.
-- `upper` and `lower` apply the Unicode simple case mapping; `trim*` and word splitting still treat ASCII whitespace as whitespace.
+- `upper` and `lower` apply the Unicode simple case mapping, and `trim*`, `std.strings.words`/`isBlank` and the no-separator `split()` treat the Unicode White_Space property as whitespace, so a no-break space or an ideographic space separates words like a plain space. Grapheme clusters and locale-aware case mapping are still out of scope.
 - The maximum call depth is 100000; interpreted frames live on the heap, so the guard is a runaway-recursion backstop rather than a small fixed stack limit.
 - Memory is managed with reference counting plus a cycle collector (`src/core/gc.h`) that reclaims unreachable cycles, including a bound native method stored in its own receiver (`a.f = a.push`).
 
-Ideas for future versions:
+### Public roadmap
 
-- Completing the remaining AOT targets and container work (PHASE 7/10):
+The numbered, item-level backlog is [`docs/BACKLOG.md`](docs/BACKLOG.md);
+this is the shape of it.
+
+Shipped:
+
+- [x] One front end, three destinations: the register VM, the x86-64 AOT
+  backend (freestanding, hosted and bare metal) and WebAssembly.
+- [x] The declarative UI toolkit (`std.ui`) over SDL3 and Skia, and the same
+  widget tree in a browser (see the two screenshots above).
+- [x] Real OS threads with `Mutex` and `Channel`, and `async`/`await`.
+- [x] The project's own linker (`--linker own`) for ELF, PE and Mach-O.
+- [x] Package manager (`oskelp`), documentation generator (`oskeldoc`),
+  linter (`oskelint`), formatter (`oskel fmt`) and language server.
+
+Next:
+
+- [ ] **Parity before new surface.** The VM and the x86-64 AOT backend define
+  the language today. WebAssembly is closing the last host-backed gaps (the
+  file family landed; the string methods and the remaining builtin families
+  follow) and arm64 is on the CLI now (`--target macos-arm64`, hosted) with
+  the rest of the `Core` builtin catalogue, non-string map keys and source
+  positions still to come. A feature that does not run on all three engines is
+  unfinished, and the JIT stays inside its formal subset until the core is
+  complete there.
+- [ ] Completing the remaining AOT targets and container work (PHASE 7/10):
   the portable language and library surface already compiles to native code.
-- User-defined methods on structs.
-- Better Unicode support (grapheme clusters and locale-aware case mapping).
-- More tooling: formatter and debugger.
+- [ ] User-defined methods on structs.
+- [ ] Better Unicode support (grapheme clusters and locale-aware case
+  mapping).
+- [ ] More tooling: a debugger.
 
-Editor support: a VS Code syntax-highlighting extension lives in
-[`editors/vscode`](editors/vscode).
+Editor support: a VS Code extension lives in [`editors/vscode`](editors/vscode)
+and a NetBeans module in [`editors/netbeans`](editors/netbeans). Both use the
+same TextMate grammar, so the two editors highlight the language identically,
+both run `oskel-lsp` for completion, live diagnostics and navigation, both
+format with the engine's own `oskel fmt` rather than with a formatter of their
+own, and both run the focused program in the editor and show what it prints.
 
 ## Releases
 
-**0.5.0 is the current release.** Prebuilt packages are published on the
+**0.7.0 is the current release.** Prebuilt packages are published on the
 [releases page](https://github.com/yasmramos/Oskel/releases):
 
 | Platform | Asset |
@@ -715,6 +1043,7 @@ Editor support: a VS Code syntax-highlighting extension lives in
 | Windows | `oskel-windows-x64.zip`, `oskel-windows-x64-setup.exe` |
 | macOS | `oskel-macos-arm64.tar.gz`, `.pkg`, `.dmg` |
 | Editor | `oskel-vscode.vsix` |
+| Editor (NetBeans) | `org-netbeans-modules-oskel.nbm` |
 
 The Windows setup defaults to a machine-wide install under Program Files and
 offers a per-user install that needs no elevation. It can add Oskel to the
@@ -729,6 +1058,11 @@ Every release also ships a `SHA256SUMS` file; verify a download with
 ships beside it: it links the front end and the AOT backend without the VM or
 the JIT, so a compiled program carries no interpreter. Both call the same
 `buildBinary` pipeline, so they emit the same image.
+
+## Documentation
+
+Browse the [documentation index](docs/README.md) for tutorials, API references,
+architecture notes and contributor guides.
 
 ## Contributing
 

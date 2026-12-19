@@ -1,6 +1,6 @@
 // expect-exit: 65
-// This slice's body is GPR-only, so a floating-point parameter is rejected at
-// compile time rather than marshalled into the wrong register.
-asm fn bad(x: double): int64 {
-    mov rax, 1;
+// A callback is a C function pointer, not a value an `asm fn` body can build
+// and return, so the declaration is rejected before lowering.
+asm fn bad(): fn(int64): int64 {
+    mov rax, 0;
 }

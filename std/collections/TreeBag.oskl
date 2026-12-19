@@ -1,0 +1,119 @@
+/**
+ * `std.collections.TreeBag` is a class module: one file, one public class.
+ * The PascalCase file name is what makes `import std.collections.TreeBag;`
+ * bind the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A comparator-ordered multiset backed by an AVL tree. It is the conventional
+ * spelling of `SortedBag` and delegates to one.
+ *
+ *   import std.collections.TreeBag;
+ *
+ *   let b = TreeBag((a: any, b: any) => a < b);
+ *   b.add(3).add(1).add(3);
+ *   b.toArray()     // [1, 3, 3]
+ */
+import std.collections.SortedBag;
+
+/** A comparator-ordered multiset backed by an AVL tree. */
+class TreeBag {
+  _bag: SortedBag;
+
+  /** Creates an empty bag ordered by `less(a, b)`. */
+  fn init(less: function): void {
+    self._bag = SortedBag(less);
+  }
+
+  /** Adds one occurrence and returns the bag, for chaining. */
+  fn add(value: any): TreeBag {
+    self._bag.add(value);
+    return self;
+  }
+
+  /** Adds `n` occurrences and returns the bag, for chaining. */
+  fn addN(value: any, n: int): TreeBag {
+    self._bag.addN(value, n);
+    return self;
+  }
+
+  /** How many occurrences of `value` the bag holds. */
+  fn count(value: any): int {
+    return self._bag.count(value);
+  }
+
+  /** True when the bag holds at least one `value`. */
+  fn contains(value: any): bool {
+    return self._bag.contains(value);
+  }
+
+  /** Removes one occurrence; returns whether it was present. */
+  fn remove(value: any): bool {
+    return self._bag.remove(value);
+  }
+
+  /** Removes every occurrence; returns whether any was present. */
+  fn removeAll(value: any): bool {
+    return self._bag.removeAll(value);
+  }
+
+  /** The total number of occurrences. */
+  fn size(): int {
+    return self._bag.size();
+  }
+
+  /** How many distinct values the bag holds. */
+  fn uniqueSize(): int {
+    return self._bag.uniqueSize();
+  }
+
+  /** True when the bag holds nothing. */
+  fn isEmpty(): bool {
+    return self._bag.isEmpty();
+  }
+
+  /** The first distinct value; panics when empty. */
+  fn first(): any {
+    return self._bag.first();
+  }
+
+  /** The first distinct value, or `fallback` when empty. */
+  fn firstOr(fallback: any): any {
+    return self._bag.firstOr(fallback);
+  }
+
+  /** The last distinct value; panics when empty. */
+  fn last(): any {
+    return self._bag.last();
+  }
+
+  /** The last distinct value, or `fallback` when empty. */
+  fn lastOr(fallback: any): any {
+    return self._bag.lastOr(fallback);
+  }
+
+  /** Empties the bag and returns it. */
+  fn clear(): TreeBag {
+    self._bag.clear();
+    return self;
+  }
+
+  /** Every occurrence, in comparator order. */
+  fn toArray(): array {
+    return self._bag.toArray();
+  }
+
+  /** One copy of each distinct value, in comparator order. */
+  fn unique(): array {
+    return self._bag.unique();
+  }
+
+  /** A map from the bag's type-tagged key to how many copies it holds. */
+  fn toMap(): map {
+    return self._bag.toMap();
+  }
+
+  /** Calls `f(element)` once per occurrence, in comparator order. */
+  fn each(f: function): TreeBag {
+    self._bag.each(f);
+    return self;
+  }
+}

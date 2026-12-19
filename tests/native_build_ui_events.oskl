@@ -1,0 +1,83 @@
+// `std.ui` event routing: a click captures from the root to the target, runs
+// the target, then bubbles back; a handler can stop the walk. The same file
+// runs on the VM, as a compiled binary and as a WebAssembly module.
+import std.ui as ui;
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+var log = "";
+fn mark(text: string): function {
+  return (event: any) => {
+    log = log + text;
+  };
+}
+
+let button = ui.Button("B", () => {});
+let column = ui.Column(0, [button]);
+let root = ui.Window("Events", 200, 80, column);
+ui.layout(root, 200, 80);
+
+let rootHandler = mark("r");
+let columnHandler = mark("c");
+let buttonHandler = mark("t");
+_ = root.on("click", rootHandler);
+_ = column.on("click", columnHandler);
+_ = button.on("click", buttonHandler);
+assert(ui.click(root, 30, 30));
+assert(log == "rctcr");
+
+// The target handler sees the hit widget and stops the bubble.
+log = "";
+_ = root.off("click", rootHandler);
+_ = column.off("click", columnHandler);
+_ = button.off("click", buttonHandler);
+let columnBubble = mark("c");
+let stopper = (event: any) => {
+  assert(event.target == button);
+  assert(event.currentTarget == button);
+  log = log + "!";
+  _ = event.stopPropagation();
+};
+_ = column.on("click", columnBubble);
+_ = button.on("click", stopper);
+assert(ui.click(root, 30, 30));
+assert(log == "c!");
+
+// `preventDefault` marks the event handled without stopping the walk.
+log = "";
+_ = button.off("click", stopper);
+_ = button.on("click", (event: any) => {
+  _ = event.preventDefault();
+  log = log + "d";
+});
+assert(ui.click(root, 30, 30));
+assert(log == "cdc");
+
+// A custom kind uses the same capture/target/bubble walk.
+log = "";
+_ = root.on("focusin", mark("R"));
+_ = column.on("focusin", mark("C"));
+_ = button.on("focusin", mark("T"));
+assert(ui.dispatch(root, "focusin", 30, 30));
+assert(log == "RCTCR");
+
+// A key event starts at the focused widget and bubbles; `preventDefault`
+// reports that the window's own action must be skipped.
+log = "";
+_ = root.on("keydown", (event: any) => {
+  log = log + event.key;
+  if (event.key == "Escape") {
+    _ = event.preventDefault();
+  }
+});
+_ = ui.focusNext(root);
+assert(ui.keyDown(root, "Escape", false, false, false));
+assert(log == "EscapeEscape");
+assert(!ui.keyDown(root, "a", true, false, false));
+assert(log == "EscapeEscapeaa");
+
+print("events " + log);

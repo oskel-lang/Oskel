@@ -1,0 +1,201 @@
+/**
+ * `std.collections.SortedBag` is a class module: one file, one public class.
+ * The PascalCase file name is what makes `import std.collections.SortedBag;`
+ * bind the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A multiset kept in the order of a caller-supplied comparator.
+ *
+ *   import std.collections.SortedBag;
+ *
+ *   let b = SortedBag((a: any, b: any) => a < b);
+ *   b.add(3).add(1).add(3);
+ *   b.toArray()     // [1, 3, 3]
+ *   b.count(3)      // 2
+ *
+ * The comparator defines both order and equality, exactly as in `SortedSet`.
+ * The counts live in a `SortedMap`, so every update is O(log n).
+ */
+import std.collections.SortedMap;
+import std.collections.key as keycodec;
+
+/** A multiset kept in comparator order. */
+class SortedBag {
+  /** The distinct values and their counts, in comparator order. */
+  _counts: SortedMap;
+  /** The total number of occurrences. */
+  _size: int = 0;
+  /** True for the pair that comes first. */
+  _less: function;
+
+  /** Creates an empty bag ordered by `less(a, b)`. */
+  fn init(less: function): void {
+    self._counts = SortedMap(less);
+    self._size = 0;
+    self._less = less;
+  }
+
+  /** Adds one occurrence and returns the bag, for chaining. */
+  fn add(value: any): SortedBag {
+    let count = self._counts.get(value);
+    if (count == nil) {
+      self._counts.put(value, 1);
+    } else {
+      self._counts.put(value, count + 1);
+    }
+    self._size = self._size + 1;
+    return self;
+  }
+
+  /** Adds `n` occurrences and returns the bag, for chaining. */
+  fn addN(value: any, n: int): SortedBag {
+    if (n < 0) {
+      panic("SortedBag.addN: count must be non-negative");
+    }
+    if (n == 0) {
+      return self;
+    }
+    let count = self._counts.get(value);
+    if (count == nil) {
+      self._counts.put(value, n);
+    } else {
+      self._counts.put(value, count + n);
+    }
+    self._size = self._size + n;
+    return self;
+  }
+
+  /** How many occurrences of `value` the bag holds. */
+  fn count(value: any): int {
+    let count = self._counts.get(value);
+    if (count == nil) {
+      return 0;
+    }
+    return count;
+  }
+
+  /** True when the bag holds at least one `value`. */
+  fn contains(value: any): bool {
+    return self._counts.has(value);
+  }
+
+  /** Removes one occurrence; returns whether it was present. */
+  fn remove(value: any): bool {
+    let count = self._counts.get(value);
+    if (count == nil) {
+      return false;
+    }
+    if (count == 1) {
+      self._counts.remove(value);
+    } else {
+      self._counts.put(value, count - 1);
+    }
+    self._size = self._size - 1;
+    return true;
+  }
+
+  /** Removes every occurrence; returns whether any was present. */
+  fn removeAll(value: any): bool {
+    let count = self._counts.get(value);
+    if (count == nil) {
+      return false;
+    }
+    self._counts.remove(value);
+    self._size = self._size - count;
+    return true;
+  }
+
+  /** The total number of occurrences. */
+  fn size(): int {
+    return self._size;
+  }
+
+  /** How many distinct values the bag holds. */
+  fn uniqueSize(): int {
+    return self._counts.size();
+  }
+
+  /** True when the bag holds nothing. */
+  fn isEmpty(): bool {
+    return self._size == 0;
+  }
+
+  /** The first distinct value; panics when empty. */
+  fn first(): any {
+    if (self._size == 0) {
+      panic("SortedBag.first: the bag is empty");
+    }
+    return self._counts.firstKey();
+  }
+
+  /** The first distinct value, or `fallback` when empty. */
+  fn firstOr(fallback: any): any {
+    if (self._size == 0) {
+      return fallback;
+    }
+    return self._counts.firstKey();
+  }
+
+  /** The last distinct value; panics when empty. */
+  fn last(): any {
+    if (self._size == 0) {
+      panic("SortedBag.last: the bag is empty");
+    }
+    return self._counts.lastKey();
+  }
+
+  /** The last distinct value, or `fallback` when empty. */
+  fn lastOr(fallback: any): any {
+    if (self._size == 0) {
+      return fallback;
+    }
+    return self._counts.lastKey();
+  }
+
+  /** Empties the bag and returns it. */
+  fn clear(): SortedBag {
+    self._counts.clear();
+    self._size = 0;
+    return self;
+  }
+
+  /** Every occurrence, in comparator order. */
+  fn toArray(): array {
+    let out = [];
+    for value in self._counts.keys() {
+      let count = self._counts.get(value);
+      var i = 0;
+      while (i < count) {
+        out[len(out)] = value;
+        i = i + 1;
+      }
+    }
+    return out;
+  }
+
+  /** One copy of each distinct value, in comparator order. */
+  fn unique(): array {
+    return self._counts.keys();
+  }
+
+  /** A map from the bag's type-tagged key to how many copies it holds. */
+  fn toMap(): map {
+    let out = {};
+    for value in self._counts.keys() {
+      out[keycodec.encode(value)] = self._counts.get(value);
+    }
+    return out;
+  }
+
+  /** Calls `f(element)` once per occurrence, in comparator order. */
+  fn each(f: function): SortedBag {
+    for value in self._counts.keys() {
+      let count = self._counts.get(value);
+      var i = 0;
+      while (i < count) {
+        f(value);
+        i = i + 1;
+      }
+    }
+    return self;
+  }
+}

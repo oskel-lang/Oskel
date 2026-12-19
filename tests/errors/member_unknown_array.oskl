@@ -1,0 +1,7 @@
+// expect-exit: 65
+// expect-message: type 'array' has no member 'pussh'
+// The array surface is `native::methods::kEntries`' array block, shared by the
+// VM, the AOT backend and WebAssembly, so a name it does not carry is a typo in
+// every engine.
+let xs: array = [1, 2];
+xs.pussh(3);

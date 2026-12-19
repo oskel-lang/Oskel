@@ -1,0 +1,71 @@
+// A builtin owner answers a fixed set of member names, and the checker knows
+// that set: a name outside it is a compile error rather than a runtime one
+// (`tests/errors/member_unknown_*.oskl`). This file is the other half -- every
+// family's real surface still compiles and runs, `?.` checks the type its name
+// carries, and a class instance, a struct and a map stay open because they are
+// maps at run time.
+
+let text: string = "Hello";
+print(text.upper(), text.lower(), text.length);
+print(text.contains("ell"), text.startsWith("He"), text.endsWith("lo"));
+print(text.substr(1, 3), text.reversed(), text.repeat(2));
+print(text.split("l").length, text.chars().length);
+print(text.byteAt(0), text.byteSlice(0, 2), text.byteIndexOf(ord("l")));
+print(text.padStart(7, "."), text.padEnd(7, "."));
+print("   x ".trim(), "   x ".trimStart(), " x   ".trimEnd());
+print("a-b".replace("-", "+"), "a-b".replaceFirst("-", "+"));
+print("7".parseIntAt(0), "2.5".parseDoubleAt(0));
+
+let xs: array = [3, 1, 2];
+print(xs.length, xs.join(","), xs.contains(1), xs.indexOf(2));
+print(xs.slice(0, 2).join(""), xs.reversed().join(""), xs.sorted().join(""));
+print(xs.map((x: any) => x * 2).join(""), xs.filter((x: any) => x > 1).join(""));
+
+let r: range = 1..4;
+print(r.length, r.toArray().length, r.contains(2));
+
+let e: error = error("boom", 7);
+print(e.message, e.code);
+
+let m: map = {"a": 1, "b": 2};
+print(m.get("a"), m.has("b"), m.keys().length, m.length);
+
+// A class instance is a map for a *read*: an undeclared name answers nil, so the
+// checker leaves the class open and only the builtin surface is closed.
+class Bag {
+  n: int;
+  fn init(v: int) { self.n = v; }
+}
+let bag = Bag(1);
+print(bag.n, bag.undeclared);
+
+// A struct field is a declared member.
+struct Point {
+  x: int;
+  y: int;
+}
+let p = Point { x: 1, y: 2 };
+print(p.x, p.y);
+
+// `?.` answers nil instead of reading, so it checks the type the name carries.
+let maybe: string? = "ok";
+print(maybe?.upper());
+let empty: string? = nil;
+print(empty?.length);
+
+// `match` narrows a union, so each arm sees the alternative's own surface.
+fn pick(flag: bool): int | string {
+  if (flag) {
+    return "x";
+  }
+  return 1;
+}
+let u: int | string = pick(true);
+match (u) {
+  case string: {
+    print(u.upper());
+  }
+  case int: {
+    print(u + 1);
+  }
+}

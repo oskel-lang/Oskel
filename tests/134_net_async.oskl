@@ -1,0 +1,134 @@
+// PHASE 11.2.6d: asynchronous socket reads.
+//
+// The fixture uses one loopback listener and one client in the same process, so
+// it needs no external server and no thread. The first read waits on a socket
+// with no data and times out; then a spawned sender writes the reply in two
+// pieces, and `recvExact` waits for each piece. The output is only the final
+// line: descriptors, ports and wake-up counts differ per run and per engine.
+
+import std.internal.net as net;
+import std.internal.net_async as async_net;
+
+async fn sendLater(fd: int): void {
+  await sleep(20);
+  net.sendAll(fd, "he");
+  await sleep(10);
+  net.sendAll(fd, "llo");
+}
+
+// Send "a", then the two bytes of "é" in separate writes, then "b", so the
+// receiver reads the second byte of "é" in a different call from the first.
+async fn sendSplit(fd: int): void {
+  await sleep(20);
+  net.sendAllBytes(fd, [0x61]);
+  await sleep(15);
+  net.sendAllBytes(fd, [0xC3]);
+  await sleep(15);
+  net.sendAllBytes(fd, [0xA9, 0x62]);
+}
+
+async fn readOne(fd: int, timeoutMs: int): string {
+  let result = await async_net.recvSome(fd, 5, timeoutMs);
+  return (result.ok ? "ok:" : "no:") + result.data;
+}
+
+async fn main(): void {
+  let server = net.listenIPv4("127.0.0.1", 0, 8);
+  assertEq(server.fd >= 0, true);
+  let client = net.tcpSocket();
+  assertEq(net.connectIPv4(client, "127.0.0.1", server.port), 0);
+  let peer = net.accept(server.fd, nil, nil);
+  assertEq(peer >= 0, true);
+
+  // Nothing has been written yet, so the read parks on the descriptor and the
+  // timer, then reports the timeout without consuming a byte.
+  let started = clock();
+  let timeout = await async_net.recvSome(client, 5, 20);
+  let elapsed = int((clock() - started) * 1000);
+  assertEq(timeout.ok, false);
+  assertEq(timeout.error, "timeout");
+  assertEq(timeout.data, "");
+  assert(elapsed >= 15, "recvSome timed out after " + str(elapsed) + "ms");
+
+  let sender = spawn sendLater(peer);
+  let beforeSteps = __oskel_async_steps;
+  let recvStarted = clock();
+  let got = await async_net.recvExact(client, 5, 1000);
+  let recvMs = int((clock() - recvStarted) * 1000);
+  let steps = __oskel_async_steps - beforeSteps;
+  // A descriptor wake-up must run the waiting task, not spin until its
+  // deadline: the reply arrives after 30ms, so a read that waits the full
+  // second is the scheduler failing to dispatch on readiness.
+  assert(recvMs < 500, "recvExact took " + str(recvMs) + "ms");
+  assert(steps < 50, "recvExact used " + str(steps) + " scheduler steps");
+  assertEq(got.ok, true);
+  assertEq(got.data, "hello");
+  await sender;
+
+  // EOF is a closed result, not a partial read.
+  net.closeSocket(peer);
+  let eof = await async_net.recvSome(client, 5, 1000);
+  assertEq(eof.ok, false);
+  assertEq(eof.error, "closed");
+  assertEq(eof.data, "");
+
+  // Two readers park on two descriptors in one poll call. Only the second one
+  // gets data; the first must time out on its own deadline, not hold the
+  // second until that deadline expires.
+  let a = net.tcpSocket();
+  assertEq(net.connectIPv4(a, "127.0.0.1", server.port), 0);
+  let aPeer = net.accept(server.fd, nil, nil);
+  let b = net.tcpSocket();
+  assertEq(net.connectIPv4(b, "127.0.0.1", server.port), 0);
+  let bPeer = net.accept(server.fd, nil, nil);
+  let multiStarted = clock();
+  let first = spawn readOne(a, 150);
+  let second = spawn readOne(b, 1000);
+  await sleep(10);
+  assertEq(net.sendAll(bPeer, "two!!"), 5);
+  let firstText = await first;
+  let secondText = await second;
+  let multiMs = int((clock() - multiStarted) * 1000);
+  assert(multiMs < 500, "two-reader wait took " + str(multiMs) + "ms");
+  assertEq(firstText, "no:");
+  assertEq(secondText, "ok:two!!");
+
+  // A multibyte character split across two reads decodes whole: the bytes are
+  // accumulated before they are decoded, so the two halves of "é" are joined.
+  let mbClient = net.tcpSocket();
+  assertEq(net.connectIPv4(mbClient, "127.0.0.1", server.port), 0);
+  let mbPeer = net.accept(server.fd, nil, nil);
+  let mbSender = spawn sendSplit(mbPeer);
+  let mbGot = await async_net.recvExact(mbClient, 4, 1000);
+  await mbSender;
+  assertEq(mbGot.ok, true);
+  assertEq(mbGot.data, "aéb");
+  net.closeSocket(mbPeer);
+  net.closeSocket(mbClient);
+
+  // A peer that closes mid-message keeps the bytes already read.
+  let pcClient = net.tcpSocket();
+  assertEq(net.connectIPv4(pcClient, "127.0.0.1", server.port), 0);
+  let pcPeer = net.accept(server.fd, nil, nil);
+  assertEq(net.sendAll(pcPeer, "he"), 2);
+  net.closeSocket(pcPeer);
+  let pcGot = await async_net.recvExact(pcClient, 5, 1000);
+  assertEq(pcGot.ok, false);
+  assertEq(pcGot.error, "closed");
+  assertEq(pcGot.data, "he");
+  net.closeSocket(pcClient);
+
+  net.closeSocket(aPeer);
+  net.closeSocket(bPeer);
+  net.closeSocket(a);
+  net.closeSocket(b);
+  net.closeSocket(client);
+  net.closeSocket(server.fd);
+  print("net async ok");
+}
+
+if (platform() == "windows") {
+  print("net async skipped: the POSIX binding is not available on Windows");
+} else {
+  main();
+}

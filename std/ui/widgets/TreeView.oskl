@@ -1,0 +1,807 @@
+/**
+ * `std.ui.widgets.TreeView` is a class module: one file, one public class.
+ */
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+/**
+ * A hierarchical list. Each node is a map with a `label` string, an optional
+ * `children` array and an optional `expanded` flag; a node with children shows
+ * a `+`/`-` arrow that toggles its branch. A click selects a row and the arrow
+ * keys move the selection while the tree has focus; Right expands the selected
+ * branch and Left collapses it. `onSelect` receives the selected node map.
+ * Selected and hovered rows paint a background rectangle, and the rows are text
+ * commands, so a tree works inside a `Scroll` without a backend change. Inside
+ * a `Scroll` only the rows in the visible range are built and painted, so a
+ * large tree keeps both its display list and its row allocations bounded by
+ * the viewport. `withDraggable` moves a node onto a branch or after a leaf;
+ * `withRenamable` edits the selected label in place.
+ */
+class TreeView extends Component implements contracts.Interactive {
+  nodes: array;
+  selected: int = -1;
+  onSelect: function;
+  rowHeight: int = 24;
+  padding: int = 8;
+  indent: int = 16;
+  size: int = 14;
+  preferredWidth: int = 220;
+  background: int = 0xFFFFFFFF;
+  hoverBackground: int = 0xFFF3F4F6;
+  selectedBackground: int = 0xFFDBEAFE;
+  color: int = 0xFF111827;
+  selectedColor: int = 0xFF1D4ED8;
+  disabledBackground: int = 0xFFF9FAFB;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  hoverIndex: int = -1;
+  onLoad: function = nil;
+  draggable: bool = false;
+  dragging: bool = false;
+  dragNode: any = nil;
+  dragTarget: int = -1;
+  onMove: function = nil;
+  renamable: bool = false;
+  onRename: function = nil;
+  editing: bool = false;
+  editNode: any = nil;
+  editValue: string = "";
+  editCaret: int = 0;
+  editBackground: int = 0xFFEFF6FF;
+  editColor: int = 0xFF111827;
+  dropBackground: int = 0xFFE0E7FF;
+  suppressActivate: bool = false;
+
+  /** Creates the widget. */
+  fn init(nodes: array, onSelect: function) {
+    self.nodes = nodes;
+    self.onSelect = onSelect;
+    if (self._rowCount() == 0) {
+      self.selected = -1;
+    }
+  }
+
+  /** Returns the widget with `rowHeight`. */
+  fn withRowHeight(rowHeight: int) {
+    self.rowHeight = rowHeight;
+    if (self.rowHeight < 1) {
+      self.rowHeight = 1;
+    }
+    return self;
+  }
+
+  /** Returns the widget with `indent` indentation. */
+  fn withIndent(indent: int) {
+    self.indent = indent > 0 ? indent : 0;
+    return self;
+  }
+
+  /** Returns the widget with its padding and font size set. */
+  fn withSize(size: int) {
+    self.size = size;
+    return self;
+  }
+
+  /** Returns the widget with its preferred width. */
+  fn withPreferredWidth(width: int) {
+    self.preferredWidth = width > 0 ? width : 0;
+    return self;
+  }
+
+  // Load a branch's children on first expansion. The callback receives the
+  // node and mutates its `children`; `loaded` is then set so the callback runs
+  // once per node.
+  /** Registers the load-more callback. */
+  fn withLazy(onLoad: function) {
+    self.onLoad = onLoad;
+    return self;
+  }
+
+  // Drag a row onto another row. A branch target receives the node as a new
+  // last child; a leaf target inserts it after the leaf. `onMove` receives
+  // `(node, parentArray, index)` after the move.
+  /** Registers the drag callback. */
+  fn withDraggable(onMove: function) {
+    self.onMove = onMove;
+    self.draggable = onMove != nil;
+    if (!self.draggable) {
+      self.dragging = false;
+      self.dragNode = nil;
+      self.dragTarget = -1;
+    }
+    return self;
+  }
+
+  // Rename the selected node. `onRename` receives `(node, newLabel)` after
+  // Return commits; Escape or `cancelRename()` discards the draft.
+  /** Registers the rename callback. */
+  fn withRenamable(onRename: function) {
+    self.onRename = onRename;
+    self.renamable = onRename != nil;
+    if (!self.renamable) {
+      self.editing = false;
+    }
+    return self;
+  }
+
+  /** Returns the widget with its colours set. */
+  fn withStyle(background: int, hoverBackground: int, selectedBackground: int,
+  color: int, selectedColor: int) {
+    self.background = background;
+    self.hoverBackground = hoverBackground;
+    self.selectedBackground = selectedBackground;
+    self.color = color;
+    self.selectedColor = selectedColor;
+    return self;
+  }
+
+  /** Returns the widget with its `disabled` flag set from `enabled`. */
+  fn withDisabled(enabled: bool) {
+    super.withDisabled(enabled);
+    if (enabled) {
+      self.hoverIndex = -1;
+      self.dragging = false;
+      self.editing = false;
+    }
+    return self;
+  }
+
+  // Counts the rows an expanded tree would show without materializing them.
+  fn _countVisible(nodes: array): int {
+    var count = 0;
+    for node in nodes {
+      count = count + 1;
+      let children = node["children"];
+      if (self._hasChildren(node) && node["expanded"] == true &&
+      children != nil) {
+        count = count + self._countVisible(children);
+      }
+    }
+    return count;
+  }
+
+  // Appends the rows in `[first, last)` to `out`. `state[0]` is the index of
+  // the next visible row, so a deep row is reached without building the rows
+  // before it.
+  fn _collectRange(nodes: array, depth: int, first: int, last: int,
+  out: array, state: array) {
+    for node in nodes {
+      if (state[0] >= last) {
+        return;
+      }
+      let index = state[0];
+      let children = node["children"];
+      let hasChildren = self._hasChildren(node);
+      let expanded = node["expanded"] == true;
+      if (index >= first) {
+        out[len(out)] = {
+          node: node,
+          depth: depth,
+          hasChildren: hasChildren,
+          expanded: expanded,
+          label: str(node["label"]),
+        };
+      }
+      state[0] = index + 1;
+      if (hasChildren && expanded && children != nil) {
+        self._collectRange(children, depth + 1, first, last, out, state);
+      }
+    }
+  }
+
+  fn _visibleRange(first: int, last: int): array {
+    let out = [];
+    if (first < 0 || last <= first) {
+      return out;
+    }
+    self._collectRange(self.nodes, 0, first, last, out, [0]);
+    return out;
+  }
+
+  fn _rowAtVisible(index: int): any {
+    let rows = self._visibleRange(index, index + 1);
+    if (len(rows) == 0) {
+      return nil;
+    }
+    return rows[0];
+  }
+
+  fn _hasChildren(node: any): bool {
+    let children = node["children"];
+    if (children != nil) {
+      return len(children) > 0;
+    }
+    return self.onLoad != nil && node["loaded"] != true;
+  }
+
+  fn _load(node: any) {
+    if (self.onLoad != nil && node["children"] == nil && node["loaded"] != true) {
+      self.onLoad(node);
+      node["loaded"] = true;
+    }
+  }
+
+  fn _rowCount(): int {
+    return self._countVisible(self.nodes);
+  }
+
+  /** Returns the number of visible items. */
+  fn visibleCount(): int {
+    return self._rowCount();
+  }
+
+  /** Returns the selected node, or `nil`. */
+  fn selectedNode(): any {
+    let row = self._rowAtVisible(self.selected);
+    if (row == nil) {
+      return nil;
+    }
+    return row.node;
+  }
+
+  /** Measures the widget within `maxWidth` using `measure` for text. */
+  fn measure(maxWidth: int, measure: function): array {
+    return [self.preferredWidth,
+    self._rowCount() * self.rowHeight + self.padding * 2];
+  }
+
+  fn _textWidth(text: string): int {
+    return len(text) * int(self.size * 0.6);
+  }
+
+  /** Appends the widget's display-list commands to `out`. */
+  fn collect(out: array) {
+    let background = self.disabled ? self.disabledBackground : self.background;
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, background,
+    "", 0, self.radius);
+    var first = 0;
+    var last = 0;
+    if (self.visibleH < 0) {
+      last = 0;
+    } else if (self.visibleH > 0 && self.rowHeight > 0) {
+      let top = self.y + self.padding;
+      first = int((self.visibleY - top) / self.rowHeight) - 1;
+      last = int((self.visibleY + self.visibleH - top) / self.rowHeight) + 2;
+      if (first < 0) {
+        first = 0;
+      }
+      if (last < first) {
+        last = first;
+      }
+    } else {
+      last = self._rowCount();
+    }
+    let rows = self._visibleRange(first, last);
+    var rowY = self.y + self.padding + first * self.rowHeight;
+    var index = first;
+    for row in rows {
+      if (!self.disabled) {
+        if (self.dragging && index == self.dragTarget) {
+          internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+          self.dropBackground, "", 0);
+        } else if (index == self.selected) {
+          internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+          self.selectedBackground, "", 0);
+        } else if (index == self.hoverIndex) {
+          internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+          self.hoverBackground, "", 0);
+        }
+      }
+      var textColor = self.color;
+      if (self.disabled) {
+        textColor = self.disabledColor;
+      } else if (index == self.selected) {
+        textColor = self.selectedColor;
+      }
+      let textX = self.x + self.padding + row.depth * self.indent + self.indent;
+      if (row.hasChildren) {
+        let iconSize = internal.min(12, self.indent);
+        internal.icon(out, row.expanded ? "minus" : "plus",
+        textX - self.indent + int((self.indent - iconSize) / 2),
+        rowY + int((self.rowHeight - iconSize) / 2), iconSize, textColor);
+      }
+      var textWidth = self.w - (textX - self.x) - self.padding;
+      if (textWidth < 0) {
+        textWidth = 0;
+      }
+      let editingHere = self.editing && row.node == self.editNode;
+      if (editingHere) {
+        internal.push(out, "rect", textX, rowY, textWidth, self.rowHeight,
+        self.editBackground, "", 0);
+      }
+      let label = editingHere ? self.editValue : row.label;
+      internal.push(out, "text", textX,
+      rowY + int((self.rowHeight + self.size) / 2),
+      textWidth, self.size,
+      editingHere ? self.editColor : textColor, label, self.size);
+      if (editingHere) {
+        internal.push(out, "rect",
+        textX + self._textWidth(self.editValue[0: self.editCaret]),
+        rowY + int((self.rowHeight - self.size) / 2), 1, self.size,
+        self.editColor, "", 0);
+      }
+      rowY = rowY + self.rowHeight;
+      index = index + 1;
+    }
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+      self.focusWidth);
+    }
+  }
+
+  /** Updates the hover state for `x, y`; true when it changed. */
+  fn setHover(x: int, y: int): bool {
+    if (self.disabled) {
+      var changed = false;
+      if (self.hover) {
+        self.hover = false;
+        changed = true;
+      }
+      if (self.hoverIndex != -1) {
+        self.hoverIndex = -1;
+        changed = true;
+      }
+      return changed;
+    }
+    let index = self._rowAt(x, y);
+    var changed = false;
+    if (self.hoverIndex != index) {
+      self.hoverIndex = index;
+      changed = true;
+    }
+    let over = self.contains(x, y);
+    if (self.hover != over) {
+      self.hover = over;
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Updates the pressed state for `x, y`; true when it changed. */
+  fn setPressed(x: int, y: int): bool {
+    if (self.disabled) {
+      if (self.pressed) {
+        self.pressed = false;
+        return true;
+      }
+      return false;
+    }
+    var changed = false;
+    let row = self._rowAt(x, y);
+    if (row < 0) {
+      if (self.pressed) {
+        self.pressed = false;
+        changed = true;
+      }
+      return changed;
+    }
+    if (!self.pressed) {
+      self.pressed = true;
+      changed = true;
+    }
+    let entry = self._rowAtVisible(row);
+    if (entry == nil) {
+      return changed;
+    }
+    if (entry.hasChildren && self._arrowAt(entry, x)) {
+      if (self._toggle(row)) {
+        changed = true;
+      }
+      return changed;
+    }
+    self.suppressActivate = true;
+    if (self.select(row)) {
+      changed = true;
+    }
+    if (self.draggable) {
+      self.dragging = true;
+      self.dragNode = entry.node;
+      self.dragTarget = row;
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Clears the pressed state; true when it was set. */
+  fn clearPressed(): bool {
+    self.suppressActivate = false;
+    var changed = super.clearPressed();
+    if (self.dragging) {
+      self.dragging = false;
+      self.dragNode = nil;
+      self.dragTarget = -1;
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Drags to `x, y`; true when the drag continued. */
+  fn dragTo(x: int, y: int): bool {
+    if (!self.dragging || !self.draggable) {
+      return false;
+    }
+    let row = self._rowAt(x, y);
+    if (row < 0 || row == self.dragTarget) {
+      return false;
+    }
+    self.dragTarget = row;
+    return true;
+  }
+
+  fn _locate(nodes: array, target: any): array ? {
+    var index = 0;
+    while (index < len(nodes)) {
+      if (nodes[index] == target) {
+        return [nodes, index];
+      }
+      let children = nodes[index]["children"];
+      if (children != nil) {
+        let found = self._locate(children, target);
+        if (found != nil) {
+          return found;
+        }
+      }
+      index = index + 1;
+    }
+    return nil;
+  }
+
+  fn _isDescendant(node : any, target: any): bool {
+    let children = node["children"];
+    if (children == nil) {
+      return false;
+    }
+    for child in children {
+      if (child == target || self._isDescendant(child, target)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Ends the drag; true when one was active. */
+  fn dropDrag(): bool {
+    self.suppressActivate = false;
+    if (!self.dragging || !self.draggable || self.dragNode == nil) {
+      self.dragging = false;
+      self.dragTarget = -1;
+      return false;
+    }
+    let targetRow = self._rowAtVisible(self.dragTarget);
+    if (targetRow == nil) {
+      self.dragging = false;
+      self.dragNode = nil;
+      self.dragTarget = -1;
+      return false;
+    }
+    let target = targetRow.node;
+    if (target == self.dragNode || self._isDescendant(self.dragNode, target)) {
+      self.dragging = false;
+      self.dragNode = nil;
+      self.dragTarget = -1;
+      return false;
+    }
+    let source = self._locate(self.nodes, self.dragNode);
+    if (source == nil) {
+      self.dragging = false;
+      self.dragNode = nil;
+      self.dragTarget = -1;
+      return false;
+    }
+    var parent = target["children"];
+    var insertAt = -1;
+    if (parent == nil || !self._hasChildren(target)) {
+      let found = self._locate(self.nodes, target);
+      if (found == nil) {
+        self.dragging = false;
+        self.dragNode = nil;
+        self.dragTarget = -1;
+        return false;
+      }
+      parent = found[0];
+      insertAt = found[1] + 1;
+    } else {
+      insertAt = len(parent);
+    }
+    let sourceParent = source[0];
+    let sourceIndex = source[1];
+    _ = sourceParent.removeAt(sourceIndex);
+    if (sourceParent == parent && sourceIndex < insertAt) {
+      insertAt = insertAt - 1;
+    }
+    parent.insert(insertAt, self.dragNode);
+    if (self.onMove != nil) {
+      self.onMove(self.dragNode, parent, insertAt);
+    }
+    self.dragging = false;
+    self.dragNode = nil;
+    self.dragTarget = -1;
+    return true;
+  }
+
+  fn _arrowAt(entry: any, x: int): bool {
+    let left = self.x + self.padding + entry.depth * self.indent;
+    return x >= left && x < left + self.indent;
+  }
+
+  fn _toggle(row: int): bool {
+    let entry = self._rowAtVisible(row);
+    if (entry == nil) {
+      return false;
+    }
+    if (!entry.hasChildren) {
+      return false;
+    }
+    if (!entry.expanded) {
+      self._load(entry.node);
+    }
+    entry.node["expanded"] = !entry.expanded;
+    self.selected = -1;
+    self.hoverIndex = -1;
+    self.hover = false;
+    return true;
+  }
+
+  /** Adjusts the value by `delta`; true when it changed. */
+  fn adjust(delta: int): bool {
+    let count = self._rowCount();
+    if (self.disabled || count == 0 || delta == 0) {
+      return false;
+    }
+    var target = self.selected;
+    if (target < 0) {
+      target = delta < 0 ? count - 1 : 0;
+    } else {
+      target = target + delta;
+      if (target < 0) {
+        target = 0;
+      }
+      if (target >= count) {
+        target = count - 1;
+      }
+    }
+    return self.select(target);
+  }
+
+  /** Selects the first item; true when it changed. */
+  fn selectFirst(): bool {
+    if (self._rowCount() == 0) {
+      return false;
+    }
+    return self.select(0);
+  }
+
+  /** Selects the last item; true when it changed. */
+  fn selectLast(): bool {
+    let count = self._rowCount();
+    if (count == 0) {
+      return false;
+    }
+    return self.select(count - 1);
+  }
+
+  /** Moves the caret by `delta` pages; true when it moved. */
+  fn page(delta: int): bool {
+    if (delta == 0) {
+      return false;
+    }
+    var rows = 1;
+    let usable = self.h - self.padding * 2;
+    if (self.rowHeight > 0 && usable >= self.rowHeight) {
+      rows = int(usable / self.rowHeight);
+    }
+    return self.adjust(delta * rows);
+  }
+
+  /** Selects item `index`; true when it changed. */
+  fn select(index: int): bool {
+    let count = self._rowCount();
+    if (self.disabled || count == 0) {
+      return false;
+    }
+    var next = index;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next >= count) {
+      next = count - 1;
+    }
+    if (next == self.selected) {
+      return false;
+    }
+    let entry = self._rowAtVisible(next);
+    if (entry == nil) {
+      return false;
+    }
+    self.editing = false;
+    self.selected = next;
+    if (self.onSelect != nil) {
+      self.onSelect(entry.node);
+    }
+    return true;
+  }
+
+  /** Expands the focused node; true when it was collapsed. */
+  fn expand(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    let entry = self._rowAtVisible(self.selected);
+    if (entry == nil) {
+      return false;
+    }
+    if (!entry.hasChildren || entry.expanded) {
+      return false;
+    }
+    self._load(entry.node);
+    entry.node["expanded"] = true;
+    return true;
+  }
+
+  /** Collapses the focused node; true when it was expanded. */
+  fn collapse(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    let entry = self._rowAtVisible(self.selected);
+    if (entry == nil) {
+      return false;
+    }
+    if (!entry.hasChildren || !entry.expanded) {
+      return false;
+    }
+    entry.node["expanded"] = false;
+    return true;
+  }
+
+  /** Activates the widget; true when it handled the activation. */
+  fn activate(): bool {
+    if (self.dragging) {
+      return self.dropDrag();
+    }
+    if (self.suppressActivate) {
+      self.suppressActivate = false;
+      return false;
+    }
+    if (self.editing) {
+      return self.commitRename();
+    }
+    if (self.renamable) {
+      return self.beginRename();
+    }
+    return false;
+  }
+
+  /** Starts renaming the focused item; true when it started. */
+  fn beginRename(): bool {
+    if (!self.renamable || self.disabled) {
+      return false;
+    }
+    let entry = self._rowAtVisible(self.selected);
+    if (entry == nil) {
+      return false;
+    }
+    self.editNode = entry.node;
+    self.editValue = str(self.editNode["label"]);
+    self.editCaret = len(self.editValue);
+    self.editing = true;
+    self.focus = true;
+    return true;
+  }
+
+  /** Commits the rename; true when one was active. */
+  fn commitRename(): bool {
+    if (!self.editing || self.editNode == nil) {
+      return false;
+    }
+    self.editNode["label"] = self.editValue;
+    let node = self.editNode;
+    let value = self.editValue;
+    self.editing = false;
+    if (self.onRename != nil) {
+      self.onRename(node, value);
+    }
+    return true;
+  }
+
+  /** Cancels the rename; true when one was active. */
+  fn cancelRename(): bool {
+    if (!self.editing) {
+      return false;
+    }
+    self.editing = false;
+    return true;
+  }
+
+  /** Inserts `text` at the edit caret; true when handled. */
+  fn insertEdit(text: string): bool {
+    if (!self.editing) {
+      return false;
+    }
+    self.editValue = self.editValue[0: self.editCaret] + text +
+    self.editValue[self.editCaret: len(self.editValue)];
+    self.editCaret = self.editCaret + len(text);
+    return true;
+  }
+
+  /** Deletes the character before the edit caret; true when handled. */
+  fn backspaceEdit(): bool {
+    if (!self.editing || self.editCaret <= 0) {
+      return false;
+    }
+    self.editValue = self.editValue[0: self.editCaret - 1] +
+    self.editValue[self.editCaret: len(self.editValue)];
+    self.editCaret = self.editCaret - 1;
+    return true;
+  }
+
+  /** Deletes the character after the edit caret; true when handled. */
+  fn deleteEdit(): bool {
+    if (!self.editing || self.editCaret >= len(self.editValue)) {
+      return false;
+    }
+    self.editValue = self.editValue[0: self.editCaret] +
+    self.editValue[self.editCaret + 1: len(self.editValue)];
+    return true;
+  }
+
+  /** Moves the edit caret by `delta` characters; true when it moved. */
+  fn moveEditCaret(delta: int): bool {
+    if (!self.editing) {
+      return false;
+    }
+    var next = self.editCaret + delta;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next > len(self.editValue)) {
+      next = len(self.editValue);
+    }
+    if (next == self.editCaret) {
+      return false;
+    }
+    self.editCaret = next;
+    return true;
+  }
+
+  /** Commits the edit and submits it; true when handled. */
+  fn submitEdit(): bool {
+    return self.commitRename();
+  }
+
+  /** Returns the editor's `[x, y, width, height]` text area. */
+  fn editArea(): array {
+    if (!self.editing) {
+      return [];
+    }
+    let entry = self._rowAtVisible(self.selected);
+    if (entry == nil) {
+      return [];
+    }
+    let rowY = self.y + self.padding + self.selected * self.rowHeight;
+    let textX = self.x + self.padding + entry.depth * self.indent + self.indent;
+    return [textX, rowY, self.w - (textX - self.x) - self.padding,
+    self.rowHeight, self.editCaret * int(self.size * 0.6)];
+  }
+
+  fn _rowAt(x: int, y: int): int {
+    if (!self.contains(x, y)) {
+      return -1;
+    }
+    if (self.rowHeight < 1) {
+      return -1;
+    }
+    let top = self.y + self.padding;
+    if (y < top) {
+      return -1;
+    }
+    let row = int((y - top) / self.rowHeight);
+    if (row < 0 || self._rowAtVisible(row) == nil) {
+      return -1;
+    }
+    return row;
+  }
+}

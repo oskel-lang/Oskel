@@ -24,12 +24,13 @@
 
 #include "core/util.h"
 #include "frontend/cli_internal.h"
+#include "native/archive.h"
 #include "native/link.h"
 #include "native/target.h"
 
 namespace {
 
-const char *kUsage =
+const char* kUsage =
     "usage:\n"
     "  oskelld <input>... [-o <out>] [options]\n"
     "  link objects and `ar` archives into a hosted executable\n"
@@ -39,7 +40,10 @@ const char *kUsage =
     "  -v, --version              show the version\n"
     "  -o, --output <file>        output path (default: a.out)\n"
     "  -r, --relocatable          combine the inputs into a new ET_REL object\n"
-    "  --target <name>            target (default: x86_64-linux-sysv)\n"
+    "  --emit-archive             pack the inputs into a library archive\n"
+    "  --target <name>            target (default: the host); linux-x64,\n"
+    "                             windows-x64, macos-x64 or macos-arm64\n"
+    "                             (canonical names too)\n"
     "  --link-lib <name>          shared library to link (repeatable), e.g. SDL3\n"
     "  -L, --library-path <dir>   where to find lib<name>.so (repeatable)\n"
     "\n"
@@ -47,7 +51,12 @@ const char *kUsage =
     "--emit-object`) or System V/GNU `ar` archives. An archive member is\n"
     "pulled in only when it defines a still-undefined symbol. `-r` leaves\n"
     "external symbols undefined, so `--link-lib`/`-L` apply only to an\n"
-    "executable link.\n";
+    "executable link.\n"
+    "\n"
+    "`--emit-archive` writes a library instead of a program: a System V/GNU\n"
+    "`ar` archive for the ELF and Mach-O targets and an MSVC `.lib` for the\n"
+    "Windows one, with the symbol index a linker reads. It is deterministic --\n"
+    "two runs over the same objects are byte-identical.\n";
 
 std::vector<std::uint8_t> readFile(const std::string &path) {
   std::ifstream in(path, std::ios::binary);
@@ -69,6 +78,7 @@ int main(int argc, char **argv) {
   std::vector<LinkInput> inputs;
   std::string output = "a.out";
   bool relocatable = false;
+  bool emitArchive = false;
   Target target = Target::linuxX64();
   LinkOptions options;
   options.target = target;
@@ -95,6 +105,10 @@ int main(int argc, char **argv) {
       relocatable = true;
       continue;
     }
+    if (arg == "--emit-archive") {
+      emitArchive = true;
+      continue;
+    }
     if (arg == "--target") {
       if (i + 1 >= arguments.size()) {
         std::cerr << "oskelld: option '" << arg << "' needs an argument\n";
@@ -102,14 +116,14 @@ int main(int argc, char **argv) {
       }
       const std::string name = arguments[++i];
       if (!parseTargetName(name, target)) {
-        std::cerr << "oskelld: unknown target '" << name << "'\n";
+        std::cerr << "oskelld: unknown target '" << name
+                  << "' (supported: linux-x64, windows-x64, macos-x64, macos-arm64)\n";
         return 64;
       }
       if (!isOwnLinkerTarget(target)) {
-        std::cerr << "oskelld: the own linker supports "
-                  << targetName(Target::linuxX64()) << ", "
-                  << targetName(Target::winX64()) << " and "
-                  << targetName(Target::macX64()) << "\n";
+        std::cerr << "oskelld: the own linker supports " << targetName(Target::linuxX64()) << ", "
+                  << targetName(Target::winX64()) << ", " << targetName(Target::macX64()) << " and "
+                  << targetName(Target::macArm64()) << "\n";
         return 64;
       }
       options.target = target;
@@ -138,6 +152,10 @@ int main(int argc, char **argv) {
     inputs.push_back({arg, readFile(arg)});
   }
 
+  if (relocatable && emitArchive) {
+    std::cerr << "oskelld: '-r' and '--emit-archive' are mutually exclusive\n";
+    return 64;
+  }
   if (inputs.empty()) {
     std::cerr << "oskelld: at least one input is required\n";
     return 64;
@@ -151,8 +169,19 @@ int main(int argc, char **argv) {
 
   std::vector<std::uint8_t> image;
   try {
-    image = relocatable ? linkRelocatable(inputs, options)
-                        : linkHostedExecutable(inputs, options);
+    if (emitArchive) {
+      std::vector<ArchiveMemberInput> members;
+      members.reserve(inputs.size());
+      for (const LinkInput& input : inputs) {
+        const std::size_t slash = input.name.find_last_of("/\\");
+        members.push_back(
+            {slash == std::string::npos ? input.name : input.name.substr(slash + 1), input.bytes});
+      }
+      image = buildArchive(target, members);
+    } else {
+      image =
+          relocatable ? linkRelocatable(inputs, options) : linkHostedExecutable(inputs, options);
+    }
   } catch (const LinkError &error) {
     std::cerr << "oskelld: " << error.what() << '\n';
     return 65;
@@ -166,7 +195,7 @@ int main(int argc, char **argv) {
     return 74;
   }
 #ifndef _WIN32
-  if (!relocatable) ::chmod(output.c_str(), 0755);
+  if (!relocatable && !emitArchive) ::chmod(output.c_str(), 0755);
 #endif
   return 0;
 }

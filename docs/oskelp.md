@@ -140,6 +140,8 @@ text = "^1.0.0"
 | `package.entry` | no | Defaults to `src/<name>/main.oskl`. |
 | `package.authors` | no | An array of strings. |
 | `dependencies.<name>` | — | `{ path = "..." }`, optionally `version = "..."`, or a version requirement string. |
+| `annotations.processors` | no | Programs run over the project's annotation model before every command that compiles. |
+| `annotations.output` | no | Where the processors write generated modules; defaults to `src/generated`. |
 
 The parser is a deliberately small TOML subset: comments, `[section]` and
 `[section.sub]` headers, basic strings with the usual escapes, integers,
@@ -287,7 +289,151 @@ missing entry, a version drift, a moved path, a changed registry source or an
 entry the manifest no longer needs fails with the exact reason. `--locked`
 never writes the lockfile.
 
+## The build cache
+
+`oskelp build` (and `run --native`) does not recompile a program that has not
+changed. The compiler writes the files it read (`oskelc --deps-file`): the root
+source, every module the program imports and every standard library module those
+pull in. `oskelp` keeps a copy of each of them beside the binary, in
+`target/.oskelp/<name>/`, together with the entry that describes the build:
+the compiler binary, its size and modification time, the target, the mode, the
+entry path, the output path and the size of the binary it wrote.
+
+A build is skipped when all of that still matches. It prints
+
+```text
+up to date target/hello
+```
+
+instead of `built target/hello`. Anything else rebuilds: an edited source, an
+edited dependency, an edited `std` module, a different `--target` or `--mode`,
+a newer compiler, or a missing binary. `oskelp clean` removes `target/`, and the
+cache with it, so it is the way to force a rebuild.
+
+The comparison is on **contents**, not on modification times. An Oskel source is
+small enough to compare byte for byte, and a timestamp has one-second
+granularity: an edit that keeps the file's size and lands in the same second as
+the previous build would pass a timestamp check and leave a stale binary. Two
+consequences are worth knowing:
+
+- touching a file without changing it is a cache hit, not a rebuild;
+- a `git checkout` that rewrites the same contents keeps the cache valid.
+
+The standard library is covered like any other input, because the compiler lists
+the `std` modules it loaded. Rebuilding the engine itself invalidates the cache
+too: the compiler's size and modification time are part of the entry.
+
+The cache never decides whether a build succeeds: a program that does not
+compile has no entry, so the next build compiles it again and reports the error.
+
+`--deps-file` is part of the compiler's command line, so the `oskelc` (or
+`oskel`) that `oskelp` drives has to accept it. Against an older engine the
+build answers a usage error, and `oskelp` builds once without the list instead
+of failing; no entry is kept, so such a project always rebuilds. The compiler
+and the project manager ship together, so this only affects a hand-installed
+engine.
+
+## Build profiles
+
+There is exactly one build profile. `oskelp build` has no `--release` and no
+`--debug`, and `target/<name>` is the only output, so there is nothing to pick
+between: the AOT backend has no optimization level to select, and a flag that
+changed nothing would be a cosmetic lie. A Cargo user looks for `--release` by
+habit, so its absence is stated here and in `oskelp --help` rather than left to
+be discovered: an absent flag is honest, a silent no-op that suggests a
+difference the image does not have is not. When the backend grows an
+optimization level, the flag arrives with it and this section goes away.
+
+## Annotation processing
+
+A user `@interface` is compile-time metadata: the compiler validates every use
+and then erases it, so no run time can read it. A project that wants code out
+of those annotations declares a processor, and `oskelp` hands it the model the
+compiler produced:
+
+```toml
+[annotations]
+processors = ["processors/routes.oskl"]
+output = "src/generated"
+```
+
+Before every command that compiles (`build`, `run`, `check`, `test`, `bench`)
+`oskelp` does the following, per package:
+
+1. clears `output`, which belongs to the processors;
+2. runs `oskel --annotations-json` once per module under `src/`, writing one
+   model per file into `target/annotations/` (`src/app/routes.oskl` becomes
+   `target/annotations/app/routes.json`);
+3. merges them into `target/annotations/annotations.json`, a document with
+   `formatVersion`, `package`, `modules` (each module's own model, verbatim)
+   and `generated` (`{module, processor}` for every module a processor wrote);
+4. runs each processor in order, with the same `OSKEL_MODULE_ROOT` and
+   `OSKEL_PACKAGES` the compiler gets, and fails the command if one exits
+   non-zero;
+5. repeats from step 2 while the round changed `output`, up to eight rounds.
+
+A processor is an ordinary Oskel program -- top-level code, not a `main`
+function -- that receives two arguments:
+
+```oskel
+let argv = args();   // argv[0]: the model, argv[1]: the output directory
+```
+
+It reads the JSON with `std.json` and writes the modules it generates into
+`argv[1]`. Because `output` lives under `src/`, those modules are ordinary
+modules of the package: with the default, `src/generated/routes.oskl` is
+imported as `import generated.routes;`. A module file name in PascalCase is a
+class module and must export exactly one public name, so a generated namespace
+module uses a lowercase name.
+
+A package that another package imports must generate **inside `src/<name>/`**
+(`output = "src/annlib/generated"`): a dependency exposes exactly its own
+`src/<name>/` directory, materialised as `.oskel/deps/<name>/`, so a module
+outside it never reaches a consumer. The default suits an application, whose
+modules no one imports. `oskelp publish` runs the processors before copying, so
+the published `src/` carries current generated modules, and it ships the
+processor files with them, so the published package still builds on its own; a
+processor outside the package directory cannot travel and is refused.
+
+The query is available on its own, which is how a processor is debugged:
+
+```sh
+oskelp annotations                # the merged document on stdout
+oskelp annotations --output m.json
+oskelp annotations --package beta
+```
+
+It reports the **sources**: it runs no processor, leaves a previous run's
+generated modules out of `modules`, and therefore prints an empty `generated`
+list. The model of a build, under `target/annotations/annotations.json`, is the
+one that carries the rounds' generated modules and their `generated` entries.
+
+Nothing is generated when the section is absent, so a project that does not use
+annotations behaves exactly as before. The output directory must be strictly
+inside `src/`: it is the only module root, so a generated module anywhere else
+could not be imported, and a value naming `src/` itself would be deleted
+wholesale by the refresh.
+
+The pass runs in **rounds**, so a processor may consume another processor's
+output: a module generated in one round is an ordinary module of the model the
+next round collects. A processor never reads back its *own* output -- the
+document it receives leaves out the modules it wrote, which the `generated`
+list names -- so one pass cannot feed itself. A round whose processors leave
+`output` byte for byte unchanged ends the pass; a processor that keeps
+generating new modules is stopped after eight rounds with
+`annotation processing did not settle after 8 rounds: a processor keeps
+generating new modules` and exit 1, rather than looping forever. A chain of
+processors therefore settles after one more round than its longest chain of
+generated-module dependencies.
+
 ## Commands
+
+Every project command -- `build`, `run`, `check`, `test`, `bench`, `metadata`,
+`clean` and `tree` -- accepts `--locked`, `--package`, `--target`, `--mode` and
+`--manifest-path`, and each uses only what it needs: `check`, `clean`, `tree` and
+`metadata` ignore `--target` and `--mode`, so one command line can be reused
+across commands. An option a command does not accept at all is an unknown
+option.
 
 ### `oskelp new <dir>`
 
@@ -300,7 +446,9 @@ characters are dropped, and a result that starts with a digit is rejected
 ### `oskelp init [dir]`
 
 Adds the same layout to an existing directory. It refuses to overwrite an
-existing `oskel.toml` and leaves existing source files alone.
+existing `oskel.toml` and leaves existing source files alone. It takes the same
+`--name` and `--vcs git` as `new`, and the name otherwise comes from the
+directory.
 
 ### `oskelp add <name> --path <path> [--version <v>] [--package <name>]`
 
@@ -339,6 +487,11 @@ Copies `oskel.toml` and `src/` to
 package with a path dependency, a package that depends on itself, and a
 missing entry or `src/<name>/` directory. The registry directory is created
 on demand. In a workspace, `--package` selects the member to publish.
+
+A package with annotation processors is processed before it is copied, so the
+published `src/` carries the generated modules a consumer imports, and the
+processor files are copied beside them (see
+[Annotation processing](#annotation-processing)).
 
 ### `oskelp update [<name>] [--precise <version>]`
 
@@ -389,9 +542,17 @@ Resolves the graph, writes or checks the lockfile, materialises
 `target/<name>` (`target/<name>.exe` for a Windows target). `--target` and
 `--mode` are passed through to the compiler; see `oskelc`'s flags.
 
-If `oskelc` is not installed, `oskelp` falls back to `oskel build`, which is
-the same pipeline. At a virtual workspace root it builds every member into the
-shared `target/`; `--package` narrows it to one.
+There is one build profile -- no `--release` and no `--debug`; see
+[Build profiles](#build-profiles).
+
+If `oskelc` is not installed, `oskelp` falls back to `oskel build`, which starts
+`oskelc` with the same arguments (so `$OSKELC` names the compiler either way).
+At a virtual workspace root it builds every member into the shared `target/`;
+`--package` narrows it to one.
+
+A build whose inputs did not change is not run again: it prints
+`up to date target/<name>` instead of `built target/<name>`. See
+[the build cache](#the-build-cache).
 
 ### `oskelp run [--native] [--target <name>] [--mode <name>] [--locked] [--package <name>] [-- <args>...]`
 
@@ -593,9 +754,24 @@ every member. `--format-version` currently accepts only `1`; another
 value is a usage error (`64`). A manifest or lockfile that cannot be read is
 `66`, and an unresolved dependency is `1`.
 
+### `oskelp annotations [--package <name>] [--output <file>]`
+
+Prints the project's annotation model: one document with `formatVersion`, the
+package name and every module's own model (`annotations` and `uses`), in source
+order. It is the exact input a processor receives, so it is the way to debug
+one. The per-module models and the merged document are written under
+`target/annotations/`; `--output` also writes the document to a file. The
+command resolves the dependency graph like a build but runs no processor, and
+it needs `--package` in a workspace with several members. A module that cannot
+be compiled is reported and the command exits with the compiler's status.
+See [Annotation processing](#annotation-processing) for the manifest table and
+the processor contract, and [annotations.md](annotations.md) for the schema.
+
 ### `oskelp clean`
 
 Removes `target/` and `.oskel/`. In a workspace it removes the root copies.
+`target/` holds the build cache as well, so a `clean` is also the way to force
+a rebuild.
 
 ### `oskelp tree [--package <name>]`
 
@@ -641,12 +817,102 @@ never imports SDL or Skia, so the freestanding build is unchanged. The
 and compares the VM and native trial balances byte for byte; it also checks
 that both manifests compile.
 
+## Worked example: `examples/baremetal-hello`
+
+A second complete project, also created with `oskelp new`, is a multiboot
+kernel for the bare-metal target:
+
+```sh
+oskelp build --target x86_64-freestanding-sysv \
+  --manifest-path examples/baremetal-hello/oskel.toml
+cd examples/baremetal-hello && ./scripts/run-qemu.sh
+```
+
+The Oskel code reads the multiboot memory map, CPUID, the TSC and the CMOS
+real-time clock, waits for the PIT interrupt and prints a boot report over
+COM1. `oskelp test` still runs the pure formatting tests on the development
+VM; only `oskelp build --target x86_64-freestanding-sysv` produces the kernel.
+The `oskelp.example_baremetal` CTest checks and tests the project, builds the
+image and boots it under QEMU when `qemu-system-x86_64` is available. See
+`examples/baremetal-hello/README.md` for the hardware details.
+
+## The implementation (`tools/oskelp`)
+
+The project manager is an Oskel program: `tools/oskelp` is a package of its own
+(`src/oskelp/*.oskl`, `tests/*.oskl`). The `oskelp` executable is a small
+launcher that finds `oskel` and this source tree and runs it on the VM; the
+installed package ships the sources under `share/oskelp/src`. The program can
+also be built with the engine it drives:
+
+```sh
+OSKEL_MODULE_ROOT=tools/oskelp/src oskel build --mode hosted \
+    tools/oskelp/src/oskelp/main.oskl -o oskelp-oskl
+```
+
+It covers `new`, `init`, `add`, `remove`, `build`, `run`, `check`, `test`,
+`bench`, `tree`, `clean`, `publish`, `yank`, `update`, `outdated`, `metadata`
+and `annotations`, including `--locked`, `--precise` and the `[workspace]`
+member selection. It reads and writes `oskel.toml` through `std.toml` (edited as
+text, so comments and ordering survive), `oskel.lock` (version 1,
+`[packages.<name>]` with `version` and `source`, where the source is
+`path+<as written>` or `registry+<name>@<version>`), and `.oskel/deps/<name>`
+holding the contents of each dependency's `src/<name>/`. The resolution prefers
+a pinned version while it still satisfies the manifest, a path dependency is
+loaded where it lives, and a registry dependency comes from `$OSKEL_REGISTRY`.
+
+`oskelp.oskl_suite` runs the package's own suite through the launcher;
+`oskelp.oskl_native` builds the same program with `oskel build --mode hosted`
+and runs the suite through that image where the AOT backend can run; and
+`oskelp.end_to_end` drives the launcher through the whole user workflow -- a
+path dependency, a published registry dependency, `--locked`, `update`,
+`update --precise`, `yank`, `outdated`, `metadata`, `bench`, the build cache, a
+two-member workspace with its error paths, annotation processors (the model,
+the generated modules, the stale-output refresh, the failure paths and
+publish/consume), `-p` and `--help`. The native test keeps the
+tool a VM/AOT fixture for the engine: `std.toml`, `std.semver`, `std.fs`,
+`std.fs.dir`, `std.os.process`, `std.path` and the process helpers all have to
+behave identically for it to pass.
+
+Annotation processing is `annotations.oskl`: it collects the model, merges the
+per-module documents by concatenation (there is no second JSON writer) and runs
+the processors; `commands.oskl` and the publish path call it. `manifest.oskl`
+owns the `[annotations]` table, so its validation and warnings live with the
+rest of the manifest.
+
+The build cache is `cache.oskl`: it keeps the entry under
+`target/.oskelp/<name>/` and answers whether a build can be skipped. Its unit
+tests live in `tests/cache.oskl`; they pin the rules the end-to-end case cannot
+state directly -- an identical rewrite stays valid, a same-size edit does not,
+a deleted input or binary does not, and a malformed entry is a rebuild rather
+than a crash.
+
+Two details are visible in the source and worth knowing:
+
+- The environment travels on the shell command line (`VAR=value cmd` under
+  POSIX, `set "VAR=value" && cmd` under cmd.exe) because Oskel has no
+  `setenv`; `$OSKEL_MODULE_ROOT` and `$OSKEL_PACKAGES` reach the child that
+  way and nothing leaks into the parent.
+- A native binary cannot read its own `argv[0]`, so the tool does not probe
+  for a sibling `oskel`/`oskelc`: `$OSKEL`/`$OSKELC` win, then `PATH`.
+
+`[workspace]` is covered too: `workspace.oskl` loads the root, the synthetic
+root manifest and the member table, and every command resolves at the workspace
+directory, so one `oskel.lock`, one `.oskel/deps` and one `target/` are shared.
+The command line covers the option sets: a valued option with no value, a
+positional argument a command does not take and a second name or filter are
+reported consistently, `--` is an unknown option to the hand-written commands,
+an unexpected argument to the project ones and forwarded by `run`, and
+`-h`/`--help` prints the help and stops. The manifest surface covers the
+warnings, `authors`, the identifier and version validation, the default entry
+and the dependency load errors.
+
 ## Environment variables
 
 | Variable | Meaning |
 |----------|---------|
 | `OSKEL` | Path to the `oskel` binary (default: a sibling of `oskelp`, then `PATH`). |
 | `OSKELC` | Path to the `oskelc` binary (same rule). |
+| `OSKELP_SOURCE_DIR` | Overrides the directory holding the Oskel `oskelp` sources (default: `share/oskelp/src`, then the build tree). |
 | `OSKEL_MODULE_ROOT` | Overrides the module root for `oskel`/`oskelc`; `oskelp` sets it to `<project>/src`. |
 | `OSKEL_PACKAGES` | The installed-packages root; `oskelp` sets it to `<project>/.oskel/deps`. |
 | `OSKEL_REGISTRY` | The local registry root: `<root>/<name>/<version>/`. Required by a registry dependency, by `add` without `--version`, by `outdated`, by `update --precise`, and by `publish` unless `--registry` is given. |
@@ -676,8 +942,14 @@ identically.
   not backtrack; two incompatible requirements for one name are an error.
 - A published package cannot keep a path dependency, including a dependency
   on another workspace member.
-- No build profiles. `target/<name>` is the only output.
+- One build profile: `target/<name>` is the only output and `oskelp build`
+  always emits the same image, because the AOT backend has no optimization
+  level to select. Read this as "there is one profile", not "the release
+  profile is missing"; see [Build profiles](#build-profiles).
 - No expected-failure tests or parallel test execution; a test is a `@Test`
   function or a whole file that exits `0`.
+- Annotation processing is one round per command: a processor cannot declare a
+  new annotation for a later round, and a generated module's own uses are read
+  on the next invocation.
 
 These are tracked in `docs/BACKLOG.md` §20.

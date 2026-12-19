@@ -1,0 +1,1095 @@
+/**
+ * `std.ui.widgets.Table` is a class module: one file, one public class.
+ */
+
+import std.ui.widgets.List as List;
+import std.ui.widgets.internal as internal;
+
+/**
+ * A data table. `columns` holds the header labels and `rows` holds one array
+ * of cell strings per row. Columns share the available width equally by
+ * default; `withColumnWeights` sets relative widths and `withAlignments` sets
+ * left, right or center per column. A cell is clipped to its column and is
+ * never wrapped. `withColumnTypes` sorts a column as `"number"` instead of
+ * text; a cell that is not a number sorts after the numeric cells in either
+ * direction. The table is display-only until `withSelectable` installs a
+ * callback; then a click and the keyboard select a row, and without it a click
+ * falls through to the widget behind it. `withEditable` adds cell editing;
+ * `withSortable` makes a header click sort the rows by that column, and the
+ * header shows `^` or `v` for the active column. `withRowBuilder(count,
+ * builder)` virtualizes the table: `builder(index)` returns one cell array and
+ * only the rows inside a `Scroll` viewport are built and painted; sorting reads
+ * each row once and keeps a source-index order, and editing reports the source
+ * row to `onEdit` so the owner updates its backing store; the order stays until
+ * the next sort. `withStickyHeader(true)` keeps the header at the top of that
+ * viewport while the rows scroll under it.
+ * Wrap it in a `Scroll` when the rows overflow.
+ */
+class Table extends List {
+  columns: array;
+  rows: array;
+  headerHeight: int = 28;
+  headerBackground: int = 0xFFE5E7EB;
+  headerColor: int = 0xFF374151;
+  stickyHeader: bool = false;
+  selectable: bool = false;
+  sortable: bool = false;
+  sortColumn: int = -1;
+  sortAscending: bool = true;
+  onSort: function = nil;
+  columnWeights: array = [];
+  columnWidths: array = [];
+  alignments: array = [];
+  columnTypes: array = [];
+  resizable: bool = false;
+  resizing: bool = false;
+  resizeColumn: int = -1;
+  resizeStartX: int = 0;
+  resizeStartWidth: int = 0;
+  resizeMin: int = 32;
+  resizeColor: int = 0xFF9CA3AF;
+  editable: bool = false;
+  onEdit: function = nil;
+  selectedColumn: int = 0;
+  editing: bool = false;
+  editRow: int = -1;
+  editColumn: int = -1;
+  editValue: string = "";
+  editCaret: int = 0;
+  editBackground: int = 0xFFEFF6FF;
+  editColor: int = 0xFF111827;
+  suppressActivate: bool = false;
+  _widths: array = [];
+  _measureFn: any = nil;
+  // Source row for each painted position; empty for the array form, whose
+  // `rows` is sorted in place.
+  _rowOrder: array = [];
+
+  /** Creates the widget. */
+  fn init(columns: array, rows: array) {
+    super (rows, -1, nil);
+    self.columns = columns;
+    self.rows = rows;
+    self.preferredWidth = 320;
+  }
+
+  // A table is display-only until this installs a selection callback. The
+  // inherited selection, hover and keyboard paths stay inert while it is off.
+  /** Registers the select callback. */
+  fn withSelectable(onSelect: function) {
+    self.onSelect = onSelect;
+    self.selectable = onSelect != nil || self.editable;
+    if (!self.selectable) {
+      self.selected = -1;
+      self.hoverIndex = -1;
+      self.hover = false;
+      self.pressed = false;
+      self.focus = false;
+    }
+    return self;
+  }
+
+  /** Returns the widget with `count` rows built by `builder`; resets the sort. */
+  fn withRowBuilder(count: int, builder: function) {
+    super.withRowBuilder(count, builder);
+    self._rowOrder = [];
+    self.sortColumn = -1;
+    self.sortAscending = true;
+    self.editing = false;
+    return self;
+  }
+
+  // A header click sorts by that column and reports the new order to
+  // `onSort(column, ascending)`. Passing nil keeps the sort internal.
+  /** Registers the sort callback. */
+  fn withSortable(onSort: function) {
+    self.onSort = onSort;
+    self.sortable = true;
+    return self;
+  }
+
+  // Enter (or a click on an already selected cell) starts editing. `onEdit`
+  // receives `(row, column, value)` after Return commits the new text; a
+  // virtualized table reports the source row index instead of the painted one.
+  /** Registers the edit callback. */
+  fn withEditable(onEdit: function) {
+    self.onEdit = onEdit;
+    self.editable = onEdit != nil;
+    if (self.editable) {
+      self.selectable = true;
+    } else {
+      self.editing = false;
+    }
+    return self;
+  }
+
+  /** Starts editing the focused item; true when it started. */
+  fn beginEdit(): bool {
+    if (!self.editable || self.disabled) {
+      return false;
+    }
+    if (self.selected < 0) {
+      _ = self.selectFirst();
+    }
+    if (self.selected < 0 || self.selected >= self._rowCount()) {
+      return false;
+    }
+    if (self.selectedColumn < 0 || self.selectedColumn >= len(self.columns)) {
+      return false;
+    }
+    let row = self._rowData(self.selected);
+    if (self.selectedColumn >= len(row)) {
+      return false;
+    }
+    self.editing = true;
+    self.editRow = self.selected;
+    self.editColumn = self.selectedColumn;
+    self.editValue = row[self.editColumn];
+    self.editCaret = len(self.editValue);
+    self.focus = true;
+    return true;
+  }
+
+  /** Commits the edit; true when one was active. */
+  fn commitEdit(): bool {
+    if (!self.editing) {
+      return false;
+    }
+    var row = self.editRow;
+    if (self.rowBuilder != nil) {
+      row = self._dataIndex(self.editRow);
+    } else if (self.editRow >= 0 && self.editRow < len(self.rows)) {
+      let data = self.rows[self.editRow];
+      if (self.editColumn >= 0 && self.editColumn < len(data)) {
+        data[self.editColumn] = self.editValue;
+      }
+    }
+    let column = self.editColumn;
+    let value = self.editValue;
+    self.editing = false;
+    if (self.onEdit != nil) {
+      self.onEdit(row, column, value);
+    }
+    return true;
+  }
+
+  /** Cancels the edit; true when one was active. */
+  fn cancelEdit(): bool {
+    if (!self.editing) {
+      return false;
+    }
+    self.editing = false;
+    return true;
+  }
+
+  /** Inserts `text` at the edit caret; true when handled. */
+  fn insertEdit(text: string): bool {
+    if (!self.editing) {
+      return false;
+    }
+    self.editValue = self.editValue[0: self.editCaret] + text +
+    self.editValue[self.editCaret: len(self.editValue)];
+    self.editCaret = self.editCaret + len(text);
+    return true;
+  }
+
+  /** Deletes the character before the edit caret; true when handled. */
+  fn backspaceEdit(): bool {
+    if (!self.editing || self.editCaret <= 0) {
+      return false;
+    }
+    self.editValue = self.editValue[0: self.editCaret - 1] +
+    self.editValue[self.editCaret: len(self.editValue)];
+    self.editCaret = self.editCaret - 1;
+    return true;
+  }
+
+  /** Deletes the character after the edit caret; true when handled. */
+  fn deleteEdit(): bool {
+    if (!self.editing || self.editCaret >= len(self.editValue)) {
+      return false;
+    }
+    self.editValue = self.editValue[0: self.editCaret] +
+    self.editValue[self.editCaret + 1: len(self.editValue)];
+    return true;
+  }
+
+  /** Moves the edit caret by `delta` characters; true when it moved. */
+  fn moveEditCaret(delta: int): bool {
+    if (!self.editing) {
+      return false;
+    }
+    var next = self.editCaret + delta;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next > len(self.editValue)) {
+      next = len(self.editValue);
+    }
+    if (next == self.editCaret) {
+      return false;
+    }
+    self.editCaret = next;
+    return true;
+  }
+
+  /** Commits the edit and submits it; true when handled. */
+  fn submitEdit(): bool {
+    return self.commitEdit();
+  }
+
+  /** Returns the widget with its `disabled` flag set from `enabled`. */
+  fn withDisabled(enabled: bool) {
+    super.withDisabled(enabled);
+    if (enabled) {
+      self.editing = false;
+    }
+    return self;
+  }
+
+  /** Returns the table sorted by `column`. */
+  fn withSortColumn(column: int, ascending: bool) {
+    _ = self.sortBy(column, ascending);
+    return self;
+  }
+
+  // Relative column widths. The default empty list shares the width equally;
+  // a list whose length differs from `columns` is ignored.
+  /** Returns the table with `weights` column weights. */
+  fn withColumnWeights(weights: array) {
+    self.columnWeights = weights;
+    self.columnWidths = [];
+    return self;
+  }
+
+  // Drag a header divider to resize a column. The widths persist until
+  // `withColumnWeights` or another `withColumnWidths` replaces them.
+  /** Returns the widget with `resizable` set. */
+  fn withResizable(enabled: bool) {
+    self.resizable = enabled;
+    if (!enabled) {
+      self.resizing = false;
+      self.resizeColumn = -1;
+    }
+    return self;
+  }
+
+  /** Returns the table with `widths` column widths. */
+  fn withColumnWidths(widths: array) {
+    if (len(widths) == len(self.columns)) {
+      self.columnWidths = widths;
+    }
+    return self;
+  }
+
+  // Per-column alignment: "left" (default), "right" or "center".
+  /** Returns the widget with per-child alignments. */
+  fn withAlignments(values: array) {
+    self.alignments = values;
+    return self;
+  }
+
+  // A "number" entry sorts that column numerically; any other entry, or a
+  // column past the end of the list, keeps the text comparison.
+  /** Returns the widget with per-column sort types; `"number"` sorts by value. */
+  fn withColumnTypes(types: array) {
+    self.columnTypes = types;
+    return self;
+  }
+
+  /** Returns the widget with its header colours and height set. */
+  fn withHeaderStyle(background: int, color: int, height: int) {
+    self.headerBackground = background;
+    self.headerColor = color;
+    if (height > 0) {
+      self.headerHeight = height;
+    }
+    return self;
+  }
+
+  /** Returns the widget with its header pinned to the visible top. */
+  fn withStickyHeader(enabled: bool) {
+    self.stickyHeader = enabled;
+    return self;
+  }
+
+  /** Sorts by `column` in `ascending` order; true when it changed. */
+  fn sortBy(column: int, ascending: bool): bool {
+    if (column < 0 || column >= len(self.columns)) {
+      return false;
+    }
+    self.editing = false;
+    self.sortColumn = column;
+    self.sortAscending = ascending;
+    if (self.rowBuilder != nil) {
+      self._sortVirtual(column, ascending);
+    } else {
+      self._rowOrder = [];
+      self._sortArray(column, ascending);
+    }
+    self.selected = -1;
+    self.hoverIndex = -1;
+    if (self.onSort != nil) {
+      self.onSort(column, ascending);
+    }
+    return true;
+  }
+
+  // The array form sorts the rows themselves; the order array keeps the sort
+  // stable and parses each typed key once.
+  fn _sortArray(column: int, ascending: bool) {
+    let count = len(self.rows);
+    if (count < 2) {
+      return;
+    }
+    let keys = [];
+    var index = 0;
+    while (index < count) {
+      keys[len(keys)] = self._keyFor(self.rows[index], column);
+      index = index + 1;
+    }
+    let order = self._sortedOrder(keys, ascending);
+    let sorted = [];
+    index = 0;
+    while (index < count) {
+      sorted[len(sorted)] = self.rows[order[index]];
+      index = index + 1;
+    }
+    index = 0;
+    while (index < count) {
+      self.rows[index] = sorted[index];
+      index = index + 1;
+    }
+  }
+
+  // A virtual table cannot sort `rows`: it keeps one source index per painted
+  // position and compares one typed key per row. Reading each row once keeps
+  // the builder calls linear and the memory to one key per row.
+  fn _sortVirtual(column: int, ascending: bool) {
+    let count = self._rowCount();
+    if (count < 2) {
+      self._rowOrder = [];
+      return;
+    }
+    let keys = [];
+    var index = 0;
+    while (index < count) {
+      keys[len(keys)] = self._keyFor(self.rowBuilder(index), column);
+      index = index + 1;
+    }
+    self._rowOrder = self._sortedOrder(keys, ascending);
+  }
+
+  fn _sortedOrder(keys: array, ascending: bool): array {
+    let order = [];
+    var index = 0;
+    while (index < len(keys)) {
+      order[len(order)] = index;
+      index = index + 1;
+    }
+    _ = order.sort((a: int, b: int) =>
+    self._keyBefore(keys[a], keys[b], ascending));
+    return order;
+  }
+
+  // A nil key is a cell that is not a number in a numeric column. It sorts
+  // after the numbers in both directions and keeps its source order among the
+  // other invalid cells.
+  fn _keyFor(row: any, column: int): any {
+    if (row == nil) {
+      return self._columnKind(column) == "number" ? nil : "";
+    }
+    var text = "";
+    if (column >= 0 && column < len(row)) {
+      text = row[column];
+    }
+    if (self._columnKind(column) == "number") {
+      return self._numberKey(text);
+    }
+    return text;
+  }
+
+  fn _keyBefore(a: any, b: any, ascending: bool): bool {
+    if (a == nil) {
+      return false;
+    }
+    if (b == nil) {
+      return true;
+    }
+    return ascending ? a < b : a > b;
+  }
+
+  fn _columnKind(column: int): string {
+    if (column >= 0 && column < len(self.columnTypes) &&
+    self.columnTypes[column] == "number") {
+      return "number";
+    }
+    return "text";
+  }
+
+  fn _numberKey(text: string): any {
+    let trimmed = text.trim();
+    if (!self._isNumberText(trimmed)) {
+      return nil;
+    }
+    return double(trimmed);
+  }
+
+  fn _isNumberText(text: string): bool {
+    if (len(text) == 0) {
+      return false;
+    }
+    var index = 0;
+    if (text[0] == "+" || text[0] == "-") {
+      index = 1;
+    }
+    var digits = 0;
+    while (index < len(text) && text[index] >= "0" && text[index] <= "9") {
+      digits = digits + 1;
+      index = index + 1;
+    }
+    if (index < len(text) && text[index] == ".") {
+      index = index + 1;
+      while (index < len(text) && text[index] >= "0" && text[index] <= "9") {
+        digits = digits + 1;
+        index = index + 1;
+      }
+    }
+    if (digits == 0) {
+      return false;
+    }
+    if (index < len(text) && (text[index] == "e" || text[index] == "E")) {
+      index = index + 1;
+      if (index < len(text) && (text[index] == "+" || text[index] == "-")) {
+        index = index + 1;
+      }
+      var exponent = 0;
+      while (index < len(text) && text[index] >= "0" && text[index] <= "9") {
+        exponent = exponent + 1;
+        index = index + 1;
+      }
+      if (exponent == 0) {
+        return false;
+      }
+    }
+    return index == len(text);
+  }
+
+  /** Selects item `index`; true when it changed. */
+  fn select(index: int): bool {
+    if (!self.selectable) {
+      return false;
+    }
+    if (self.editing) {
+      self.editing = false;
+    }
+    return super.select(index);
+  }
+
+  /** Activates the widget; true when it handled the activation. */
+  fn activate(): bool {
+    if (self.suppressActivate) {
+      self.suppressActivate = false;
+      return false;
+    }
+    return self.beginEdit();
+  }
+
+  /** Updates the hover state for `x, y`; true when it changed. */
+  fn setHover(x: int, y: int): bool {
+    if (!self.selectable && !self.sortable && !self.resizable) {
+      return false;
+    }
+    if (!self.selectable) {
+      let over = self.contains(x, y) && self._inHeader(y);
+      var changed = false;
+      if (self.hover != over) {
+        self.hover = over;
+        changed = true;
+      }
+      if (self.hoverIndex != -1) {
+        self.hoverIndex = -1;
+        changed = true;
+      }
+      return changed;
+    }
+    return super.setHover(x, y);
+  }
+
+  /** Updates the pressed state for `x, y`; true when it changed. */
+  fn setPressed(x: int, y: int): bool {
+    if (self.disabled) {
+      return false;
+    }
+    self.suppressActivate = false;
+    if (self.resizable && self._inHeader(y)) {
+      let column = self._dividerAt(x);
+      if (column >= 0) {
+        self._beginResize(column, x);
+        return true;
+      }
+    }
+    if (self.sortable && self._inHeader(y)) {
+      let column = self._headerColumnAt(x);
+      if (column >= 0) {
+        self.pressed = true;
+        _ = self._toggleSort(column);
+        return true;
+      }
+    }
+    if (!self.selectable) {
+      return false;
+    }
+    if (self.editable) {
+      let row = self._rowAt(x, y);
+      let column = self._columnAt(x);
+      if (row >= 0 && column >= 0) {
+        if (self.editing) {
+          if (row != self.editRow || column != self.editColumn) {
+            _ = self.commitEdit();
+            self.suppressActivate = true;
+          }
+        }
+        if (!self.editing && row == self.selected &&
+        column == self.selectedColumn) {
+          self.pressed = true;
+          return self.beginEdit();
+        }
+        if (row != self.selected) {
+          self.suppressActivate = true;
+        }
+        self.selectedColumn = column;
+      }
+    }
+    return super.setPressed(x, y);
+  }
+
+  /** Clears the pressed state; true when it was set. */
+  fn clearPressed(): bool {
+    if (!self.selectable && !self.sortable && !self.resizable) {
+      return false;
+    }
+    var changed = super.clearPressed();
+    if (self.resizing) {
+      self.resizing = false;
+      self.resizeColumn = -1;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn _dividerAt(x: int): int {
+    var widths = self._widths;
+    if (len(widths) != len(self.columns)) {
+      widths = self._computeWidths(self.w - self.padding * 2);
+    }
+    var left = self.x + self.padding;
+    var column = 0;
+    while (column < len(widths) - 1) {
+      left = left + widths[column];
+      if (x >= left - 4 && x <= left + 4) {
+        return column;
+      }
+      column = column + 1;
+    }
+    return -1;
+  }
+
+  fn _beginResize(column: int, x: int) {
+    if (len(self.columnWidths) != len(self.columns)) {
+      self.columnWidths = self._computeWidths(self.w - self.padding * 2);
+    }
+    self.resizing = true;
+    self.resizeColumn = column;
+    self.resizeStartX = x;
+    self.resizeStartWidth = self.columnWidths[column];
+    self.pressed = true;
+  }
+
+  /** Drags to `x, y`; true when the drag continued. */
+  fn dragTo(x: int, y: int): bool {
+    if (!self.resizing || self.resizeColumn < 0) {
+      return false;
+    }
+    var width = self.resizeStartWidth + (x - self.resizeStartX);
+    if (width < self.resizeMin) {
+      width = self.resizeMin;
+    }
+    if (self.columnWidths[self.resizeColumn] == width) {
+      return false;
+    }
+    self.columnWidths[self.resizeColumn] = width;
+    return true;
+  }
+
+  fn _headerSize(): int {
+    if (len(self.columns) == 0) {
+      return 0;
+    }
+    return self.headerHeight;
+  }
+
+  /** Measures the widget within `maxWidth` using `measure` for text. */
+  fn measure(maxWidth: int, measure: function): array {
+    self._measureFn = measure;
+    var verticalPadding = self.padding * 2;
+    if (self.stickyHeader) {
+      verticalPadding = self.padding;
+    }
+    return [self.preferredWidth,
+    verticalPadding + self._headerSize() +
+    self._itemCount() * self.rowHeight];
+  }
+
+  fn _computeWidths(contentW: int): array {
+    let widths = [];
+    let count = len(self.columns);
+    if (count == 0) {
+      return widths;
+    }
+    if (contentW < 0) {
+      contentW = 0;
+    }
+    if (len(self.columnWidths) == count) {
+      var used = 0;
+      var index = 0;
+      while (index < count) {
+        var width = self.columnWidths[index];
+        if (width < 0) {
+          width = 0;
+        }
+        if (index == count - 1) {
+          width = contentW - used;
+        }
+        if (width < 0) {
+          width = 0;
+        }
+        widths[len(widths)] = width;
+        used = used + width;
+        index = index + 1;
+      }
+      return widths;
+    }
+    var weighted = len(self.columnWeights) == count;
+    var total = 0;
+    if (weighted) {
+      for weight in self.columnWeights {
+        if (weight > 0) {
+          total = total + weight;
+        }
+      }
+      if (total <= 0) {
+        weighted = false;
+      }
+    }
+    var used = 0;
+    var index = 0;
+    while (index < count) {
+      var width = 0;
+      if (weighted) {
+        if (index == count - 1) {
+          if (self.columnWeights[index] > 0) {
+            width = contentW - used;
+          }
+        } else {
+          let weight = self.columnWeights[index] > 0
+          ? self.columnWeights[index] : 0;
+          width = int(contentW * weight / total);
+        }
+      } else {
+        let base = int(contentW / count);
+        if (index == count - 1) {
+          width = contentW - base * (count - 1);
+        } else {
+          width = base;
+        }
+      }
+      if (width < 0) {
+        width = 0;
+      }
+      widths[len(widths)] = width;
+      used = used + width;
+      index = index + 1;
+    }
+    return widths;
+  }
+
+  fn _textWidth(text: string, size: int): int {
+    let metric = self._measureFn;
+    if (metric == nil) {
+      return len(text) * int(size * 0.6);
+    }
+    return metric(text, size);
+  }
+
+  fn _textX(cellX: int, columnW: int, text: string, column: int): int {
+    let left = cellX + self.padding;
+    var align = "left";
+    if (column < len(self.alignments)) {
+      align = self.alignments[column];
+    }
+    if (align == "right") {
+      let width = self._textWidth(text, self.size);
+      var x = cellX + columnW - self.padding - width;
+      if (x < left) {
+        x = left;
+      }
+      return x;
+    }
+    if (align == "center") {
+      let width = self._textWidth(text, self.size);
+      var x = cellX + int((columnW - width) / 2);
+      if (x < left) {
+        x = left;
+      }
+      return x;
+    }
+    return left;
+  }
+
+  fn _textW(innerW: int, text: string, column: int): int {
+    if (column >= len(self.alignments)) {
+      return innerW;
+    }
+    let align = self.alignments[column];
+    if (align != "right" && align != "center") {
+      return innerW;
+    }
+    let width = self._textWidth(text, self.size);
+    if (width > innerW) {
+      return innerW;
+    }
+    return width;
+  }
+
+  fn _contentTop(): int {
+    if (self.stickyHeader) {
+      return self.y;
+    }
+    return self.y + self.padding;
+  }
+
+  fn _headerTop(): int {
+    let top = self._contentTop();
+    if (!self.stickyHeader || self.visibleH <= 0) {
+      return top;
+    }
+    if (self.visibleY <= top) {
+      return top;
+    }
+    let bottom = self.y + self.h - self.padding - self._headerSize();
+    if (bottom <= top) {
+      return top;
+    }
+    if (self.visibleY >= bottom) {
+      return bottom;
+    }
+    return self.visibleY;
+  }
+
+  fn _inHeader(y: int): bool {
+    let headerSize = self._headerSize();
+    if (headerSize <= 0) {
+      return false;
+    }
+    let top = self._headerTop();
+    return y >= top && y < top + headerSize;
+  }
+
+  fn _headerColumnAt(x: int): int {
+    var widths = self._widths;
+    if (len(widths) != len(self.columns)) {
+      widths = self._computeWidths(self.w - self.padding * 2);
+    }
+    var left = self.x + self.padding;
+    var column = 0;
+    while (column < len(widths)) {
+      let width = widths[column];
+      if (x >= left && x < left + width) {
+        return column;
+      }
+      left = left + width;
+      column = column + 1;
+    }
+    return -1;
+  }
+
+  /** Returns the editor's `[x, y, width, height]` text area. */
+  fn editArea(): array {
+    if (!self.editing) {
+      return [];
+    }
+    var widths = self._widths;
+    if (len(widths) != len(self.columns)) {
+      widths = self._computeWidths(self.w - self.padding * 2);
+    }
+    if (self.editColumn < 0 || self.editColumn >= len(widths)) {
+      return [];
+    }
+    var cellX = self.x + self.padding;
+    var column = 0;
+    while (column < self.editColumn) {
+      cellX = cellX + widths[column];
+      column = column + 1;
+    }
+    let rowY = self._contentTop() + self._headerSize() +
+    self.editRow * self.rowHeight;
+    let textX = self._textX(cellX, widths[self.editColumn], self.editValue,
+    self.editColumn);
+    let caretText = self.editValue[0: self.editCaret];
+    return [cellX, rowY, widths[self.editColumn], self.rowHeight,
+    textX + self._textWidth(caretText, self.size) - cellX];
+  }
+
+  fn _columnAt(x: int): int {
+    var widths = self._widths;
+    if (len(widths) != len(self.columns)) {
+      widths = self._computeWidths(self.w - self.padding * 2);
+    }
+    var left = self.x + self.padding;
+    var column = 0;
+    while (column < len(widths)) {
+      if (x >= left && x < left + widths[column]) {
+        return column;
+      }
+      left = left + widths[column];
+      column = column + 1;
+    }
+    return -1;
+  }
+
+  fn _toggleSort(column: int): bool {
+    var ascending = true;
+    if (self.sortColumn == column) {
+      ascending = !self.sortAscending;
+    }
+    return self.sortBy(column, ascending);
+  }
+
+  /** Places the widget at `x, y` with size `w, h`. */
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    self._measureFn = measure;
+    self._widths = self._computeWidths(self.w - self.padding * 2);
+    return self;
+  }
+
+  fn _dataIndex(index: int): int {
+    if (self.rowBuilder != nil && len(self._rowOrder) == self._rowCount() &&
+    index >= 0 && index < len(self._rowOrder)) {
+      return self._rowOrder[index];
+    }
+    return index;
+  }
+
+  // One row of cells. A virtualized table uses the inherited row builder,
+  // whose callback returns the cell array for one source index; the array path
+  // keeps the rows the caller passed in.
+  fn _rowData(index: int): array {
+    let source = self._dataIndex(index);
+    if (self.rowBuilder != nil) {
+      let row = self.rowBuilder(source);
+      if (row == nil) {
+        return [];
+      }
+      return row;
+    }
+    if (source < 0 || source >= len(self.rows)) {
+      return [];
+    }
+    return self.rows[source];
+  }
+
+  fn _rowAt(x: int, y: int): int {
+    if (!self.contains(x, y)) {
+      return -1;
+    }
+    if (self.rowHeight < 1 || self._inHeader(y)) {
+      return -1;
+    }
+    let top = self._contentTop() + self._headerSize();
+    if (y < top) {
+      return -1;
+    }
+    let row = int((y - top) / self.rowHeight);
+    if (row < 0 || row >= self._rowCount()) {
+      return -1;
+    }
+    return row;
+  }
+
+  /** Moves the caret by `delta` pages; true when it moved. */
+  fn page(delta: int): bool {
+    if (delta == 0) {
+      return false;
+    }
+    var rows = 1;
+    let usable = self.h - self.padding - self._headerSize() -
+    (self._contentTop() - self.y);
+    if (self.rowHeight > 0 && usable >= self.rowHeight) {
+      rows = int(usable / self.rowHeight);
+    }
+    return self.adjust(delta * rows);
+  }
+
+  fn _collectHeader(out: array, headerY: int, widths: array) {
+    let headerSize = self._headerSize();
+    if (headerSize <= 0) {
+      return;
+    }
+    let headerBackground = self.disabled ? self.disabledBackground
+    : self.headerBackground;
+    internal.push(out, "rect", self.x, headerY, self.w, headerSize,
+    headerBackground, "", 0);
+    var headerX = self.x + self.padding;
+    var column = 0;
+    while (column < len(self.columns)) {
+      let columnW = widths[column];
+      let innerW = columnW - self.padding * 2;
+      if (innerW > 0) {
+        let headerColor = self.disabled ? self.disabledColor
+        : self.headerColor;
+        let label = self.columns[column];
+        var sortIcon = "";
+        if (self.sortable && self.sortColumn == column) {
+          sortIcon = self.sortAscending ? "chevron-up" : "chevron-down";
+        }
+        let labelW = self._textW(innerW - (sortIcon == "" ? 0 : 12),
+        label, column);
+        internal.push(out, "clip", headerX, headerY, columnW, headerSize, 0, "", 0);
+        internal.push(out, "text", self._textX(headerX, columnW, label, column),
+        headerY + int((headerSize + self.size) / 2), labelW, self.size,
+        headerColor, label, self.size);
+        if (sortIcon != "") {
+          internal.icon(out, sortIcon, headerX + columnW - self.padding - 10,
+          headerY + int((headerSize - 10) / 2), 10, headerColor);
+        }
+        internal.push(out, "clipEnd", headerX, headerY, columnW, headerSize, 0, "",
+        0);
+      }
+      headerX = headerX + columnW;
+      column = column + 1;
+    }
+  }
+
+  /** Appends the widget's display-list commands to `out`. */
+  fn collect(out: array) {
+    let background = self.disabled ? self.disabledBackground : self.background;
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, background,
+    "", 0, self.radius);
+    var widths = self._widths;
+    if (len(widths) != len(self.columns)) {
+      widths = self._computeWidths(self.w - self.padding * 2);
+    }
+    let headerSize = self._headerSize();
+    let contentHeaderY = self._contentTop();
+    let headerY = self._headerTop();
+    if (headerY == contentHeaderY) {
+      self._collectHeader(out, headerY, widths);
+    }
+    let count = self._itemCount();
+    var first = 0;
+    var last = count;
+    if (self.visibleH < 0) {
+      last = 0;
+    } else if (self.visibleH > 0 && self.rowHeight > 0) {
+      let top = contentHeaderY + headerSize;
+      first = int((self.visibleY - top) / self.rowHeight) - 1;
+      last = int((self.visibleY + self.visibleH - top) / self.rowHeight) + 2;
+      if (first < 0) {
+        first = 0;
+      }
+      if (last > count) {
+        last = count;
+      }
+      if (first > last) {
+        first = last;
+      }
+    }
+    var rowY = contentHeaderY + headerSize + first * self.rowHeight;
+    for index in range(first, last) {
+      let row = self._rowData(index);
+      let rowDisabled = self.isItemDisabled(index);
+      if (self.selectable && !self.disabled && !rowDisabled) {
+        if (index == self.selected) {
+          internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+          self.selectedBackground, "", 0);
+        } else if (index == self.hoverIndex) {
+          internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+          self.hoverBackground, "", 0);
+        }
+      }
+      var cellX = self.x + self.padding;
+      var column = 0;
+      while (column < len(self.columns)) {
+        let columnW = widths[column];
+        let innerW = columnW - self.padding * 2;
+        if (innerW > 0 && column < len(row)) {
+          let editingHere = self.editing && index == self.editRow &&
+          column == self.editColumn;
+          let cellText = editingHere ? self.editValue : row[column];
+          var cellColor = self.color;
+          if (self.disabled || rowDisabled) {
+            cellColor = self.disabledColor;
+          } else if (editingHere) {
+            cellColor = self.editColor;
+          } else if (self.selectable && index == self.selected) {
+            cellColor = self.selectedColor;
+          }
+          if (editingHere) {
+            internal.push(out, "rect", cellX, rowY, columnW, self.rowHeight,
+            self.editBackground, "", 0);
+          }
+          internal.push(out, "clip", cellX, rowY, columnW, self.rowHeight, 0, "", 0);
+          let textX = self._textX(cellX, columnW, cellText, column);
+          internal.push(out, "text", textX,
+          rowY + int((self.rowHeight + self.size) / 2),
+          self._textW(innerW, cellText, column), self.size, cellColor,
+          cellText, self.size);
+          if (editingHere) {
+            let caretText = cellText[0: self.editCaret];
+            internal.push(out, "rect",
+            textX + self._textWidth(caretText, self.size),
+            rowY + int((self.rowHeight - self.size) / 2), 1, self.size,
+            self.editColor, "", 0);
+          }
+          internal.push(out, "clipEnd", cellX, rowY, columnW, self.rowHeight, 0, "",
+          0);
+        }
+        cellX = cellX + columnW;
+        column = column + 1;
+      }
+      rowY = rowY + self.rowHeight;
+    }
+    if (headerY != contentHeaderY) {
+      self._collectHeader(out, headerY, widths);
+    }
+    if (self.resizable) {
+      var dividerX = self.x + self.padding;
+      var column = 0;
+      while (column < len(widths) - 1) {
+        dividerX = dividerX + widths[column];
+        internal.push(out, "rect", dividerX, self._contentTop(), 1,
+        self.h - self.padding - (self._contentTop() - self.y),
+        self.resizeColor, "", 0);
+        column = column + 1;
+      }
+    }
+    if (self.selectable && self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+      self.focusWidth);
+    }
+  }
+
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
+  fn hitTest(x: int, y: int) {
+    if (self.disabled) {
+      return nil;
+    }
+    if (self.contains(x, y) &&
+    (self.selectable || self.sortable || self.resizable || self.editable)) {
+      return self;
+    }
+    return nil;
+  }
+}

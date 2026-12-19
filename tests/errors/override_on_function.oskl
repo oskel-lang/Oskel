@@ -1,0 +1,5 @@
+// expect-exit: 65
+// expect-message: '@Override' applies only to a class method
+// A top-level function overrides nothing.
+@Override
+fn speak(): string { return "woof"; }

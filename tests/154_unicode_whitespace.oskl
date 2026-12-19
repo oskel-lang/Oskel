@@ -1,0 +1,39 @@
+// `trim`, `trimStart`, `trimEnd` and the no-separator `split()` treat the
+// Unicode White_Space property as whitespace, not just ASCII: a no-break
+// space, an em space, an ideographic space and a next-line separator are
+// stripped and separate fields exactly like a plain space. A code point that
+// is not White_Space (the zero-width space, the BOM) is neither.
+
+let nbsp = "\u00A0";      // U+00A0 no-break space
+let em = "\u2003";        // U+2003 em space
+let ideo = "\u3000";      // U+3000 ideographic space
+let nel = "\u0085";       // U+0085 next line
+let zwsp = "\u200B";      // U+200B zero-width space (not White_Space)
+let bom = "\uFEFF";       // U+FEFF byte-order mark (not White_Space)
+
+print("--- trim ---");
+print("trim          =", repr((nbsp + em + "hello" + ideo + nel).trim()));
+print("trimStart     =", repr((nbsp + em + "hello" + ideo + nel).trimStart()));
+print("trimEnd       =", repr((nbsp + em + "hello" + ideo + nel).trimEnd()));
+print("trim all      =", repr((nbsp + em + ideo + nel).trim()));
+print("trim empty    =", repr("".trim()));
+print("trim inner    =", repr((" a" + nbsp + "b ").trim()));
+print("trim zwsp     =", repr(("a" + zwsp + "b").trim()));
+print("trim bom      =", repr((bom + "a" + bom).trim()));
+print("trim ascii    =", repr(" \t\r\n a b \t\r\n ".trim()));
+print("trim keeps zwsp =", (" " + zwsp + " ").trim() == zwsp);
+
+print("--- split ---");
+print("split unicode =", repr(("a" + nbsp + "b" + em + "c").split()));
+print("split mixed   =", repr((" \t" + nbsp + "x" + ideo + " \n y ").split()));
+print("split all     =", repr((nbsp + em + ideo).split()));
+print("split empty   =", repr("".split()));
+print("split zwsp    =", repr(("a" + zwsp + "b").split()));
+print("split bom     =", repr((bom + "a").split()));
+print("split word    =", repr(("αβ" + nbsp + "γδ").split()));
+print("split leading =", repr((nbsp + "a").split()));
+print("split trail   =", repr(("a" + nbsp).split()));
+
+print("--- unchanged methods ---");
+print("trim latin    =", repr("  café  ".trim()));
+print("lines         =", repr(("a" + nbsp + "b\nc").lines()));

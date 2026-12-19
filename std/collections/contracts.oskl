@@ -1,0 +1,279 @@
+/**
+ * Compile-time contracts for comparator-ordered collections.
+ *
+ * An interface is compile-time metadata: a class names it in `implements` and
+ * the compiler checks the method surface, but the interface emits no runtime
+ * table entry (docs/language.md §4.7.2). The default methods below are injected
+ * into an implementing class that does not override them, so `SortedSet`,
+ * `TreeSet`, `SkipListSet`, `SortedMap`, `TreeMap` and `SkipListMap` share one
+ * navigation implementation.
+ *
+ * The contracts live in a lowercase module on purpose: a PascalCase module is
+ * a class module and binds its single export as a value, which is not what an
+ * interface needs. Import the contract selectively to name it in an
+ * annotation:
+ *
+ *   import { NavigableSet } from std.collections.contracts;
+ *   import std.collections.SkipListSet;
+ *   let s = SkipListSet((a: any, b: any) => a < b);
+ *   let nav: NavigableSet = s;
+ */
+
+/** The navigation surface shared by the comparator-ordered sets. */
+interface NavigableSet {
+  /** True when `a` comes before `b` in this collection's order. */
+  fn less(a: any, b: any): bool;
+  /** True when the set holds no members. */
+  fn isEmpty(): bool;
+  /** Returns the first member; panics when empty. */
+  fn first(): any;
+  /** Returns the last member; panics when empty. */
+  fn last(): any;
+  /** Removes `value`; returns whether it was present. */
+  fn remove(value: any): bool;
+  /** Returns a copy of the members in comparator order. */
+  fn toArray(): array;
+
+  /** Returns the greatest member `<= value`, or `nil`. */
+  fn floor(value: any): any {
+    var found = false;
+    var best = nil;
+    for candidate in self.toArray() {
+      if (self.less(value, candidate)) {
+        break;
+      }
+      best = candidate;
+      found = true;
+    }
+    if (found) {
+      return best;
+    }
+    return nil;
+  }
+
+  /** Returns the least member `>= value`, or `nil`. */
+  fn ceiling(value: any): any {
+    for candidate in self.toArray() {
+      if (!self.less(candidate, value)) {
+        return candidate;
+      }
+    }
+    return nil;
+  }
+
+  /** Returns the greatest member `< value`, or `nil`. */
+  fn lower(value: any): any {
+    var found = false;
+    var best = nil;
+    for candidate in self.toArray() {
+      if (!self.less(candidate, value)) {
+        break;
+      }
+      best = candidate;
+      found = true;
+    }
+    if (found) {
+      return best;
+    }
+    return nil;
+  }
+
+  /** Returns the least member `> value`, or `nil`. */
+  fn higher(value: any): any {
+    for candidate in self.toArray() {
+      if (self.less(value, candidate)) {
+        return candidate;
+      }
+    }
+    return nil;
+  }
+
+  /** Removes and returns the first member, or `nil` when empty. */
+  fn pollFirst(): any {
+    if (self.isEmpty()) {
+      return nil;
+    }
+    let value = self.first();
+    self.remove(value);
+    return value;
+  }
+
+  /** Removes and returns the last member, or `nil` when empty. */
+  fn pollLast(): any {
+    if (self.isEmpty()) {
+      return nil;
+    }
+    let value = self.last();
+    self.remove(value);
+    return value;
+  }
+
+  /** Returns the members in the requested comparator range. */
+  fn range(low: any, lowInclusive: bool, high: any, highInclusive: bool): array {
+    let out = [];
+    for value in self.toArray() {
+      let aboveLow = lowInclusive ? !self.less(value, low) : self.less(low, value);
+      let belowHigh = highInclusive ? !self.less(high, value) : self.less(value, high);
+      if (aboveLow && belowHigh) {
+        out[len(out)] = value;
+      }
+    }
+    return out;
+  }
+}
+
+/** The navigation surface shared by the comparator-ordered maps. */
+interface NavigableMap {
+  /** True when `a` comes before `b` in this map's key order. */
+  fn less(a: any, b: any): bool;
+  /** Returns a copy of the keys in comparator order. */
+  fn keys(): array;
+  /** Returns a copy of the `[key, value]` entries in key order. */
+  fn entries(): array;
+  /** Removes `key`; returns whether it was present. */
+  fn remove(key: any): bool;
+
+  /** Returns the greatest key `<= key`, or `nil`. */
+  fn floorKey(key: any): any {
+    var found = false;
+    var best = nil;
+    for candidate in self.keys() {
+      if (self.less(key, candidate)) {
+        break;
+      }
+      best = candidate;
+      found = true;
+    }
+    if (found) {
+      return best;
+    }
+    return nil;
+  }
+
+  /** Returns the least key `>= key`, or `nil`. */
+  fn ceilingKey(key: any): any {
+    for candidate in self.keys() {
+      if (!self.less(candidate, key)) {
+        return candidate;
+      }
+    }
+    return nil;
+  }
+
+  /** Returns the greatest key `< key`, or `nil`. */
+  fn lowerKey(key: any): any {
+    var found = false;
+    var best = nil;
+    for candidate in self.keys() {
+      if (!self.less(candidate, key)) {
+        break;
+      }
+      best = candidate;
+      found = true;
+    }
+    if (found) {
+      return best;
+    }
+    return nil;
+  }
+
+  /** Returns the least key `> key`, or `nil`. */
+  fn higherKey(key: any): any {
+    for candidate in self.keys() {
+      if (self.less(key, candidate)) {
+        return candidate;
+      }
+    }
+    return nil;
+  }
+
+  /** Returns the entry for the greatest key `<= key`, or `nil`. */
+  fn floorEntry(key: any): any {
+    var found = false;
+    var best = nil;
+    for entry in self.entries() {
+      if (self.less(key, entry[0])) {
+        break;
+      }
+      best = entry;
+      found = true;
+    }
+    if (found) {
+      return best;
+    }
+    return nil;
+  }
+
+  /** Returns the entry for the least key `>= key`, or `nil`. */
+  fn ceilingEntry(key: any): any {
+    for entry in self.entries() {
+      if (!self.less(entry[0], key)) {
+        return entry;
+      }
+    }
+    return nil;
+  }
+
+  /** Returns the entry for the greatest key `< key`, or `nil`. */
+  fn lowerEntry(key: any): any {
+    var found = false;
+    var best = nil;
+    for entry in self.entries() {
+      if (!self.less(entry[0], key)) {
+        break;
+      }
+      best = entry;
+      found = true;
+    }
+    if (found) {
+      return best;
+    }
+    return nil;
+  }
+
+  /** Returns the entry for the least key `> key`, or `nil`. */
+  fn higherEntry(key: any): any {
+    for entry in self.entries() {
+      if (self.less(key, entry[0])) {
+        return entry;
+      }
+    }
+    return nil;
+  }
+
+  /** Removes and returns the first entry, or `nil` when empty. */
+  fn pollFirstEntry(): any {
+    let all = self.entries();
+    if (len(all) == 0) {
+      return nil;
+    }
+    let entry = all[0];
+    self.remove(entry[0]);
+    return entry;
+  }
+
+  /** Removes and returns the last entry, or `nil` when empty. */
+  fn pollLastEntry(): any {
+    let all = self.entries();
+    if (len(all) == 0) {
+      return nil;
+    }
+    let entry = all[len(all) - 1];
+    self.remove(entry[0]);
+    return entry;
+  }
+
+  /** Returns the entries in the requested key range. */
+  fn rangeEntries(low: any, lowInclusive: bool, high: any, highInclusive: bool): array {
+    let out = [];
+    for entry in self.entries() {
+      let key = entry[0];
+      let aboveLow = lowInclusive ? !self.less(key, low) : self.less(low, key);
+      let belowHigh = highInclusive ? !self.less(high, key) : self.less(key, high);
+      if (aboveLow && belowHigh) {
+        out[len(out)] = entry;
+      }
+    }
+    return out;
+  }
+}

@@ -13,6 +13,7 @@
 #include <vector>
 
 #ifdef _WIN32
+#include <winsock2.h>
 #include <direct.h>
 #include <fcntl.h>
 #include <io.h>
@@ -120,19 +121,21 @@ std::size_t PlatformPosix::read(int fd, char* buffer, std::size_t length) {
   return n > 0 ? static_cast<std::size_t>(n) : 0;
 }
 
-int PlatformPosix::open(const char* path, OpenMode mode) {
+int PlatformPosix::open(const char* path, OpenMode mode, unsigned permission) {
 #ifdef _WIN32
   int flags = _O_RDONLY | _O_BINARY;
   if (mode == OpenMode::Write) flags = _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY;
   if (mode == OpenMode::Append) flags = _O_WRONLY | _O_CREAT | _O_APPEND | _O_BINARY;
-  // `_open` takes an ANSI path; `_wopen` keeps a UTF-8 path intact.
+  // `_open` takes an ANSI path; `_wopen` keeps a UTF-8 path intact. The UCRT
+  // has no POSIX mode; `_S_IWRITE` is the part a caller can observe.
   const std::wstring wide = fs::u8path(path).wstring();
-  return ::_wopen(wide.c_str(), flags, _S_IREAD | _S_IWRITE);
+  const int access = _S_IREAD | ((permission & 0200u) != 0 ? _S_IWRITE : 0);
+  return ::_wopen(wide.c_str(), flags, access);
 #else
   int flags = O_RDONLY;
   if (mode == OpenMode::Write) flags = O_WRONLY | O_CREAT | O_TRUNC;
   if (mode == OpenMode::Append) flags = O_WRONLY | O_CREAT | O_APPEND;
-  return ::open(path, flags, 0644);
+  return ::open(path, flags, static_cast<mode_t>(permission));
 #endif
 }
 
@@ -310,6 +313,30 @@ void* PlatformPosix::lookupSymbol(const char* name) {
         }
       }
     }
+    // Winsock is not loaded until a program asks for it, and the first name
+    // `std.internal.net` resolves is `WSAStartup` -- before any socket call
+    // could load the DLL. Load it here so the module walk below can find it.
+    HMODULE winsock = GetModuleHandleA("ws2_32.dll");
+    if (winsock == nullptr) winsock = LoadLibraryA("ws2_32.dll");
+    if (winsock != nullptr) {
+      if (FARPROC found = GetProcAddress(winsock, symbol)) {
+        return reinterpret_cast<void*>(found);
+      }
+    }
+    // libpq is the same shape: the PostgreSQL driver is optional and the
+    // engine does not import the library, so every copy of `oskel.exe` would
+    // otherwise need `libpq.dll` at startup -- including the tests that run a
+    // copied image with no compiler. Load it when a `PQ*` name is asked for;
+    // the DLL lives on PATH (`bin` of the PostgreSQL install) in CI.
+    static HMODULE libpq = [] {
+      HMODULE module = GetModuleHandleA("libpq.dll");
+      return module != nullptr ? module : LoadLibraryA("libpq.dll");
+    }();
+    if (libpq != nullptr) {
+      if (FARPROC found = GetProcAddress(libpq, symbol)) {
+        return reinterpret_cast<void*>(found);
+      }
+    }
     // A third-party library the host loaded (`SDL3.dll`, a plugin, ...) is not
     // one of the modules above. Walk every module the process has loaded; the
     // snapshot is kernel32's own, so no extra library is needed. The fast paths
@@ -444,7 +471,8 @@ std::uint64_t PlatformPosix::physicalMemory() const {
 // waits on the set with `WaitForMultipleObjects`, which caps the set at
 // MAXIMUM_WAIT_OBJECTS. A regular file is always ready in both worlds, so the
 // interesting descriptors are the ones a pipe, a socket or a terminal backs.
-int PlatformPosix::waitReadable(const int* fds, std::size_t count, int timeoutMs, int* ready) {
+int PlatformPosix::waitReadable(const std::int64_t* fds, std::size_t count, int timeoutMs,
+                                std::int64_t* ready) {
   if (count == 0) {
     if (timeoutMs > 0) {
 #ifdef _WIN32
@@ -460,16 +488,42 @@ int PlatformPosix::waitReadable(const int* fds, std::size_t count, int timeoutMs
   }
 
 #ifdef _WIN32
+  // `std.internal.net` hands the wait hook a Winsock `SOCKET`, which is not a
+  // CRT descriptor: `_get_osfhandle` refuses it. Try `WSAPoll` first; a CRT
+  // descriptor set answers `WSAENOTSOCK` and falls through to the file path.
+  using WsaPollFn = int (*)(WSAPOLLFD*, ULONG, INT);
+  static WsaPollFn wsaPoll = [] {
+    HMODULE ws2 = ::LoadLibraryA("ws2_32.dll");
+    return ws2 != nullptr ? reinterpret_cast<WsaPollFn>(::GetProcAddress(ws2, "WSAPoll")) : nullptr;
+  }();
+  if (wsaPoll != nullptr) {
+    std::vector<WSAPOLLFD> set(count);
+    for (std::size_t i = 0; i < count; ++i) {
+      set[i].fd = static_cast<SOCKET>(fds[i]);
+      set[i].events = POLLRDNORM;
+      set[i].revents = 0;
+    }
+    const int result = wsaPoll(set.data(), static_cast<ULONG>(count), timeoutMs);
+    if (result > 0) {
+      int readyCount = 0;
+      for (std::size_t i = 0; i < count; ++i) {
+        // A closed peer reports POLLHUP/POLLERR; the read observes end of
+        // input, so both count as readable, exactly like the POSIX branch.
+        if (set[i].revents != 0) ready[readyCount++] = fds[i];
+      }
+      return readyCount;
+    }
+    if (result == 0) return 0;
+  }
   // A disk handle is always readable and `WaitForMultipleObjects` refuses one,
   // so the regular files are answered here and only the waitable handles (a
-  // pipe, a console, an event) reach the wait. A socket would need `WSAPoll`;
-  // the socket bindings are hosted POSIX only today (BACKLOG §6 item 40).
+  // pipe, a console, an event) reach the wait.
   HANDLE handles[MAXIMUM_WAIT_OBJECTS];
-  int handleFds[MAXIMUM_WAIT_OBJECTS];
+  std::int64_t handleFds[MAXIMUM_WAIT_OBJECTS];
   std::size_t waiting = 0;
   int readyCount = 0;
   for (std::size_t i = 0; i < count; ++i) {
-    const intptr_t raw = ::_get_osfhandle(fds[i]);
+    const intptr_t raw = ::_get_osfhandle(static_cast<int>(fds[i]));
     if (raw == -1) return -1;
     HANDLE handle = reinterpret_cast<HANDLE>(raw);
     if (::GetFileType(handle) == FILE_TYPE_DISK) {
@@ -490,7 +544,7 @@ int PlatformPosix::waitReadable(const int* fds, std::size_t count, int timeoutMs
 #else
   std::vector<struct pollfd> set(count);
   for (std::size_t i = 0; i < count; ++i) {
-    set[i].fd = fds[i];
+    set[i].fd = static_cast<int>(fds[i]);
     set[i].events = POLLIN;
     set[i].revents = 0;
   }

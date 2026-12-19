@@ -1,42 +1,44 @@
-// Standard library: command-line argument parsing.
-//
-// Imported as `import std.cli;` (qualified: `std.cli.parse`),
-// `import std.cli.*;` (unqualified: `parse`), `import std.cli as cli;` or
-// `import { parse, usage } from std.cli;`.
-//
-// A specification is a map:
-//
-//   let spec = {
-//     name: "mytool",
-//     description: "Does things.",
-//     options: [
-//       {name: "verbose", short: "v", kind: "flag", help: "..."},
-//       {name: "output", short: "o", kind: "string", def: "out.txt"},
-//       {name: "count", short: "n", kind: "int", def: 1},
-//       {name: "tag", kind: "list"},
-//     ],
-//     positionals: [
-//       {name: "input", required: true},
-//       {name: "rest", variadic: true},
-//     ],
-//   };
-//   let result = parse(args(), spec);
-//
-// `result` is `{ok, options, positionals, errors, help}`. `options` is a map
-// keyed by `name`, `positionals` is an array in declaration order (a variadic
-// positional is an array), `errors` is an array of messages and `ok` is true
-// when it is empty. `parse` never exits or prints: the caller decides what to
-// do with `errors` and `help`, and `usage(spec)` returns the help text.
-//
-// Long options accept `--name value` and `--name=value`; short options accept
-// `-n value`, `-n=value`, `-n5` and a cluster of flags (`-vv`), and a value
-// option ends the cluster (`-vn5` is `-v -n 5`). `--` ends option parsing, a
-// bare `-` is a positional, and the last occurrence of a value option wins
-// unless its kind is `list`.
-//
-// The module is plain Oskel over arrays, maps, strings and closures, so it
-// behaves identically on the development VM, under `oskel build` and on
-// WebAssembly.
+/**
+ * Standard library: command-line argument parsing.
+ *
+ * Imported as `import std.cli;` (qualified: `std.cli.parse`),
+ * `import std.cli.*;` (unqualified: `parse`), `import std.cli as cli;` or
+ * `import { parse, usage } from std.cli;`.
+ *
+ * A specification is a map:
+ *
+ *   let spec = {
+ *     name: "mytool",
+ *     description: "Does things.",
+ *     options: [
+ *       {name: "verbose", short: "v", kind: "flag", help: "..."},
+ *       {name: "output", short: "o", kind: "string", def: "out.txt"},
+ *       {name: "count", short: "n", kind: "int", def: 1},
+ *       {name: "tag", kind: "list"},
+ *     ],
+ *     positionals: [
+ *       {name: "input", required: true},
+ *       {name: "rest", variadic: true},
+ *     ],
+ *   };
+ *   let result = parse(args(), spec);
+ *
+ * `result` is `{ok, options, positionals, errors, help}`. `options` is a map
+ * keyed by `name`, `positionals` is an array in declaration order (a variadic
+ * positional is an array), `errors` is an array of messages and `ok` is true
+ * when it is empty. `parse` never exits or prints: the caller decides what to
+ * do with `errors` and `help`, and `usage(spec)` returns the help text.
+ *
+ * Long options accept `--name value` and `--name=value`; short options accept
+ * `-n value`, `-n=value`, `-n5` and a cluster of flags (`-vv`), and a value
+ * option ends the cluster (`-vn5` is `-v -n 5`). `--` ends option parsing, a
+ * bare `-` is a positional, and the last occurrence of a value option wins
+ * unless its kind is `list`.
+ *
+ * The module is plain Oskel over arrays, maps, strings and closures, so it
+ * behaves identically on the development VM, under `oskel build` and on
+ * WebAssembly.
+ */
 
 // --- validation -------------------------------------------------------------
 
@@ -60,8 +62,8 @@ fn _checkSpec(spec: any): void {
   if (spec.positionals != nil && type(spec.positionals) != "array") {
     panic("std.cli: spec.positionals must be an array");
   }
-  var names = {};
-  var shorts = {};
+  let names = {};
+  let shorts = {};
   if (spec.options != nil) {
     for option in spec.options {
       if (type(option) != "map" || type(option.name) != "string") {
@@ -212,7 +214,7 @@ fn _defaultOf(option: map): any {
   let kind = _kindOf(option);
   if (option.def != nil) {
     if (kind == "list") {
-      return option.def[0:len(option.def)];
+      return option.def[0: len(option.def)];
     }
     return option.def;
   }
@@ -227,18 +229,19 @@ fn _defaultOf(option: map): any {
 
 // Parses `arguments` (usually `args()`) against `spec`. The result is
 // `{ok, options, positionals, errors, help}` and never aborts on user input.
+/** Parses the argument vector against `spec` and returns the options, positionals and help flag. */
 @MustUse
 fn parse(arguments: any, spec: any): map {
   _checkSpec(spec);
   if (type(arguments) != "array") {
     panic("std.cli: the arguments must be an array of strings");
   }
-  let options = spec.options != nil ? spec.options : [];
-  let positionals = spec.positionals != nil ? spec.positionals : [];
-  var long = {};
-  var short = {};
-  var values = {};
-  var seen = {};
+  let options = spec.options ?? [];
+  let positionals = spec.positionals ?? [];
+  let long = {};
+  let short = {};
+  let values = {};
+  let seen = {};
   for option in options {
     long[option.name] = option;
     if (option.short != nil) {
@@ -246,8 +249,8 @@ fn parse(arguments: any, spec: any): map {
     }
     values[option.name] = _defaultOf(option);
   }
-  var errors = [];
-  var rest = [];
+  let errors = [];
+  let rest = [];
   var help = false;
   var ended = false;
   var i = 0;
@@ -259,16 +262,16 @@ fn parse(arguments: any, spec: any): map {
       continue;
     }
     if (!ended && (argument == "--help" || argument == "-h")
-        && long["help"] == nil && short["h"] == nil) {
+    && long["help"] == nil && short["h"] == nil) {
       help = true;
       i = i + 1;
       continue;
     }
     if (!ended && argument.startsWith("--") && len(argument) > 2) {
-      let body = argument[2:len(argument)];
+      let body = argument[2: len(argument)];
       let eq = body.indexOf("=");
-      let name = eq < 0 ? body : body[0:eq];
-      let inline = eq < 0 ? nil : body[eq + 1:len(body)];
+      let name = eq < 0 ? body : body[0: eq];
+      let inline = eq < 0 ? nil : body[eq + 1: len(body)];
       let option = long[name];
       if (option == nil) {
         errors[len(errors)] = "unknown option '--" + name + "'";
@@ -315,9 +318,9 @@ fn parse(arguments: any, spec: any): map {
         }
         var value = nil;
         if (j + 1 < len(argument)) {
-          value = argument[j + 1:len(argument)];
+          value = argument[j + 1: len(argument)];
           if (len(value) > 0 && value[0] == "=") {
-            value = value[1:len(value)];
+            value = value[1: len(value)];
           }
           j = len(argument);
         } else {
@@ -338,12 +341,12 @@ fn parse(arguments: any, spec: any): map {
     rest[len(rest)] = argument;
     i = i + 1;
   }
-  var positionalValues = [];
+  let positionalValues = [];
   if (!help) {
     var p = 0;
     for positional in positionals {
       if (positional.variadic == true) {
-        let tail = rest[p:len(rest)];
+        let tail = rest[p: len(rest)];
         if (positional.required == true && len(tail) == 0) {
           errors[len(errors)] = "missing required argument '<" + positional.name + ">'";
         }
@@ -397,12 +400,13 @@ fn _optionLabel(option: map): string {
 
 // The help text for `spec`: a usage line, the description and one line per
 // option and positional.
+/** Renders the help text of `spec`. */
 @MustUse
 fn usage(spec: any): string {
   _checkSpec(spec);
-  let name = spec.name != nil ? str(spec.name) : "program";
-  let options = spec.options != nil ? spec.options : [];
-  let positionals = spec.positionals != nil ? spec.positionals : [];
+  let name = str(spec.name ?? "program");
+  let options = spec.options ?? [];
+  let positionals = spec.positionals ?? [];
   var line = "Usage: " + name;
   if (len(options) > 0) {
     line = line + " [options]";
@@ -410,21 +414,21 @@ fn usage(spec: any): string {
   for positional in positionals {
     if (positional.variadic == true) {
       line = line + (positional.required == true
-        ? " <" + positional.name + ">..." : " [<" + positional.name + ">...]");
+      ? " <" + positional.name + ">..." : " [<" + positional.name + ">...]");
     } else {
       line = line + (positional.required == true
-        ? " <" + positional.name + ">" : " [<" + positional.name + ">]");
+      ? " <" + positional.name + ">" : " [<" + positional.name + ">]");
     }
   }
   var out = line;
   if (spec.description != nil) {
     out = out + "\n\n" + str(spec.description);
   }
-  var rows = [];
+  let rows = [];
   var width = 0;
   for option in options {
     let label = _optionLabel(option);
-    rows[len(rows)] = {label: label, text: option.help != nil ? str(option.help) : "",
+    rows[len(rows)] = {label: label, text: str(option.help ?? ""),
       def: option.def};
     if (len(label) > width) {
       width = len(label);
@@ -450,7 +454,7 @@ fn usage(spec: any): string {
   if (len(positionals) > 0) {
     out = out + "\n\nArguments:";
     for positional in positionals {
-      var text = positional.help != nil ? str(positional.help) : "";
+      var text = str(positional.help ?? "");
       if (positional.required == true) {
         text = text + (len(text) > 0 ? " " : "") + "(required)";
       }

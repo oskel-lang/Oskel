@@ -1,0 +1,168 @@
+# std.ui.widgets.ProgressBar
+
+`std.ui.widgets.ProgressBar` is a class module: one file, one public class.
+
+## Classes
+
+### `ProgressBar`
+
+A progress bar. The default mode is determinate: `value` is clamped to
+`0..max`, the fill width is the same ratio and `withLabel(true)` draws the
+percentage below the bar. `withIndeterminate(true)` turns it into an
+animated loading bar whose segment advances on `tick()`; the window loop
+reaches that through `ui.tickAnimations(root)`. It is display-only and takes
+no focus.
+
+**Fields**
+
+- `x: int`
+- `y: int`
+- `w: int`
+- `h: int`
+- `id: string`
+- `hover: bool`
+- `pressed: bool`
+- `focus: bool`
+- `disabled: bool`
+- `accessibilityRole: string`
+- `accessibilityLabel: string`
+- `flexGrow: int`
+- `flexShrink: int`
+- `flexBasis: int`
+- `viewX: int`
+- `viewY: int`
+- `viewW: int`
+- `viewH: int`
+- `radius: int`
+- `zIndex: int`
+- `listeners: map`
+- `visibleY: int`
+- `visibleH: int`
+- `value: int`
+- `max: int`
+- `width: int`
+- `height: int`
+- `track: int`
+- `fill: int`
+- `color: int`
+- `labelSize: int`
+- `showLabel: bool`
+- `indeterminate: bool`
+- `phase: int`
+
+**Methods**
+
+#### `init(value: int, max: int)`
+
+Creates the widget.
+
+#### `withViewport(x: int, y: int, w: int, h: int)`
+
+Returns the component with the rectangle a floating child must stay inside.
+
+#### `withAccessibility(role: string, label: string)`
+
+Returns the component with an accessibility role and label.
+
+#### `withDisabled(enabled: bool)`
+
+#### `withFlex(grow: int, shrink: int, basis: int)`
+
+Returns the component with its flex grow, shrink and basis factors set.
+
+#### `withId(id: string)`
+
+Returns the component with `id` as its stable identifier.
+
+#### `withRadius(radius: int)`
+
+Returns the component with `radius` pixels of corner rounding.
+
+#### `withZIndex(index: int)`
+
+Returns the component with its sibling paint order set.
+
+#### `on(kind: string, handler: function)`
+
+Returns the component with `handler` added for `kind`.
+
+#### `off(kind: string, handler: function)`
+
+Returns the component with `handler` removed from `kind`.
+
+#### `emit(event: any): bool`
+
+Runs this component's handlers for `event`; true when one ran.
+
+#### `withVisibleRange(y: int, h: int)`
+
+Returns the component with the visible range of its clipping ancestor.
+
+#### `contains(x: int, y: int): bool`
+
+True when `x, y` lies inside the component's frame.
+
+#### `measure(maxWidth: int, measure: function): array`
+
+Measures the widget within `maxWidth` using `measure` for text.
+
+#### `place(x: int, y: int, w: int, h: int, measure: function)`
+
+Places the component at `x, y` with size `w, h`.
+
+#### `collect(out: array)`
+
+Appends the widget's display-list commands to `out`.
+
+#### `hitTest(x: int, y: int)`
+
+Returns the deepest interactive widget at `x, y`, or `nil`.
+
+#### `setHover(x: int, y: int): bool`
+
+Updates the hover state for `x, y`; true when it changed.
+
+#### `setPressed(x: int, y: int): bool`
+
+Updates the pressed state for `x, y`; true when it changed.
+
+#### `clearPressed(): bool`
+
+Clears the pressed state; true when it was set.
+
+#### `withSize(width: int, height: int)`
+
+Returns the widget with its padding and font size set.
+
+#### `withHeight(height: int)`
+
+Returns the widget with its height set.
+
+#### `withLabel(enabled: bool)`
+
+Returns the field with its label shown or hidden.
+
+#### `withIndeterminate(enabled: bool)`
+
+Returns the progress bar indeterminate or determinate.
+
+#### `isIndeterminate(): bool`
+
+True when the progress is indeterminate.
+
+#### `tick(): bool`
+
+Advances the widget's animation; true when another frame is needed.
+
+#### `withStyle(track: int, fill: int, color: int)`
+
+Returns the widget with its colours set.
+
+#### `setValue(value: int): bool`
+
+Sets the value.
+
+#### `percent(): int`
+
+Returns the percentage, 0 through 100.
+

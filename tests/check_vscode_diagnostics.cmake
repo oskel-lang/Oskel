@@ -13,6 +13,11 @@
 # was only syntax-checked because it imports `vscode`. It needs the built binary,
 # so it receives it as `OSKEL_BINARY`; without it those cases skip.
 #
+# `src/ui-preview.js` turns the `--dump` document into the SVG, the widget tree
+# and the inspector a webview shows. Its tests cover the hit test (a wrong one
+# selects the wrong widget), the escape (a program's text must not become
+# markup) and the wiring that runs the compiler and posts a render back.
+#
 # `src/save-guard.js` keeps a programmatic save from starting a second check.
 # Whether `onDidSaveTextDocument` arrives before or after `document.save()`
 # resolves is not documented, so both orderings are tested
@@ -40,10 +45,15 @@ set(extension_dir "${ROOT}/editors/vscode")
 set(test_file "${extension_dir}/test/diagnostics.test.js")
 set(guard_test "${extension_dir}/test/save-guard.test.js")
 set(wiring_test "${extension_dir}/test/extension.test.js")
+set(client_test "${extension_dir}/test/lsp-client.test.js")
+set(preview_test "${extension_dir}/test/ui-preview.test.js")
+set(design_test "${extension_dir}/test/ui-design.test.js")
 set(vscode_stub "${extension_dir}/test/support/vscode-stub.js")
-foreach(required "${test_file}" "${guard_test}" "${wiring_test}" "${vscode_stub}"
+foreach(required "${test_file}" "${guard_test}" "${wiring_test}" "${client_test}"
+        "${preview_test}" "${design_test}" "${vscode_stub}"
         "${extension_dir}/src/diagnostics.js" "${extension_dir}/src/save-guard.js"
-        "${extension_dir}/extension.js")
+        "${extension_dir}/src/lsp-client.js" "${extension_dir}/src/ui-preview.js"
+        "${extension_dir}/src/ui-design.js" "${extension_dir}/extension.js")
   if(NOT EXISTS "${required}")
     message(FATAL_ERROR "check_vscode_diagnostics.cmake: missing ${required}")
   endif()
@@ -81,6 +91,7 @@ endforeach()
 execute_process(
   COMMAND "${CMAKE_COMMAND}" -E env "OSKEL_BINARY=${oskel_binary}"
           "${OSKEL_NODE}" --test "${test_file}" "${guard_test}" "${wiring_test}"
+          "${client_test}" "${preview_test}" "${design_test}"
   WORKING_DIRECTORY "${extension_dir}"
   RESULT_VARIABLE test_exit
   OUTPUT_VARIABLE test_out

@@ -1,0 +1,319 @@
+// The arm64 acceptance fixture: the surface the arm64 lowering covers today,
+// run on the VM (the reference), on the x86-64 AOT backend and on an arm64
+// macOS image (`oskel build --target macos-arm64`). Every line is a shape the
+// lowering claims, so a regression names itself in the diff. A shape it does
+// not bind yet (the rest of the `Core` builtin catalogue, non-string map keys)
+// is a clean exit-65 refusal, not a case here.
+
+fn add(a: int, b: int): int {
+  return a + b;
+}
+
+fn makeAdder(n: int): any {
+  return (x: int) => x + n;
+}
+
+fn sumAll(values: int...): int {
+  var total = 0;
+  for v in values {
+    total = total + v;
+  }
+  return total;
+}
+
+// Scalars, the arithmetic opcodes and the comparisons.
+print(1 + 2 * 3);
+print(7 / 2);
+print(7 % 3);
+print(-5);
+print(!true);
+print(1 < 2);
+print(2 <= 2);
+print(3 > 4);
+print("a" < "b");
+
+// float/double: the promotion, the arithmetic and the printed text.
+print(1.5 + 1.5);
+print(0.1 + 0.2);
+print(1.0 / 3.0);
+print(1 + 1.5);
+print(2 == 2.0);
+
+// Functions: a direct call, a closure built by a function and a variadic.
+print(add(2, 3));
+let inc = makeAdder(1);
+print(inc(41));
+print(sumAll(1, 2, 3, 4));
+
+// Arrays: the literal, indexing from both ends, length, a write and for-in.
+let xs = [10, 20, 30];
+print(xs[0]);
+print(xs[-1]);
+print(xs.length);
+xs[1] = 99;
+print(xs[1]);
+var total = 0;
+for x in xs {
+  total = total + x;
+}
+print(total);
+
+// Maps: the literal, a keyed read, growth and the key/value loop.
+let m = {"a": 1, "b": 2};
+print(m["a"]);
+print(m.length);
+m["c"] = 3;
+print(m.length);
+var sum = 0;
+for k, v in m {
+  sum = sum + v;
+}
+print(sum);
+
+// Strings: concatenation, the code-point length, indexing, iteration and the
+// methods the lowering binds.
+print("ab" + "cd");
+print("héllo".length);
+print("abc"[1]);
+for c in "hi" {
+  print(c);
+}
+print("hello world".contains("world"));
+print("hello".startsWith("he"));
+print("hello".endsWith("lo"));
+print("hello".indexOf("ll"));
+print("ab".repeat(3));
+print("abc".reversed());
+
+// The rest of the string-method surface: the three `split` shapes, `lines`,
+// the two replacements, the two pads and the Unicode case mappers (whose
+// mapping may change a code point's byte length, so both passes re-encode).
+print("a,b,,c".split(","));
+print("  a  b ".split(" "));
+print("abc".split(""));
+print("a\nb\r\nc".lines());
+print("banana".replace("a", "o"));
+print("banana".replaceFirst("a", "o"));
+print("7".padStart(3, "0"));
+print("7".padEnd(3, "0"));
+print("abc".upper());
+print("ABC".lower());
+print("Straße".upper());
+
+// The `Core` builtins: the type-name table, the three `len` shapes, `ord`
+// over one- and two-byte code points and `chr` over one- to four-byte ones.
+print(type(1));
+print(type("s"));
+print(type([1]));
+print(type({"a": 1}));
+print(type(nil));
+print(type(true));
+print(type(1.5));
+print(type(1.5f));
+print(len("héllo"));
+print(len([1, 2, 3]));
+print(len({"a": 1, "b": 2}));
+print(ord("A"));
+print(ord("é"));
+print(ord("€"));
+print(chr(65));
+print(chr(233));
+print(chr(8364));
+print(chr(128512));
+
+// Slicing over both receivers.
+let a = [1, 2, 3, 4, 5];
+print(a[1:3].length);
+print(a[::-1][0]);
+print("hello"[1:3]);
+
+// Ranges: construction (`..`, `..=`, `range`), rendering, `len`/`length`, the
+// structural equality and iteration in both directions, inclusive or not.
+print(1..3);
+print(1..=3);
+print([1..3]);
+print(5..1);
+print(len(1..=3));
+print(len(1..3));
+print((1..=3).length);
+print(range(3));
+print(range(2, 5));
+print(1..3 == 1..3);
+print(1..3 == 1..=3);
+print(str(2..=4));
+print(type(1..2));
+var rangeTotal = 0;
+for i in 0..5 {
+  rangeTotal = rangeTotal + i;
+}
+print(rangeTotal);
+for i in 0..=3 {
+  print(i);
+}
+for i in 5..0 {
+  print(i);
+}
+for i in 3..=0 {
+  print(i);
+}
+
+// Errors: construction with and without a code, `type`/`isError`, the
+// `message`/`code` members, `str`/`repr` and the non-null assertion. A
+// `panic`/`assert` failure exits 70, so it lives in `arm64_runtime_test`.
+let err = error("bad", 42);
+print(err);
+print(str(err));
+print(type(err));
+print(isError(err));
+print(err.message);
+print(err.code);
+print(isError(1));
+print(error("plain").code);
+print(error(7).message);
+print([err]);
+print(repr(err));
+print(repr(error("plain")));
+print(err == err);
+let maybe = 5;
+print(maybe!!);
+
+// `str` and interpolation.
+print(str(42));
+print(str(true));
+print(str(1.5));
+print("n=${xs.length}");
+
+// Container rendering: `print` and `str` bracket an array or a map, quote the
+// strings inside one, and render `...` at depth 8. The depth-8 case is a
+// literal nest rather than a cycle, because `push` is not lowered yet.
+print([1, "a", nil, true, 1.5]);
+print({"a": [1, 2], "b": nil});
+print([]);
+print({});
+print(str([1, 2]));
+print(["q\"uote", "tab\there"]);
+print([[[[[[[[[[1]]]]]]]]]]);
+print("a,b,,c".split(","));
+
+// Map keys: the literal/index form renders a non-string key through `str`, so
+// `{1: ...}` and `{"1": ...}` name one entry, and a string that begins with
+// the tag byte is escaped so a literal can never be read as a tagged key.
+let keys = {};
+keys[1] = "one";
+keys[true] = "yes";
+keys[1.5] = "half";
+keys[2.0] = "two";
+keys[nil] = "none";
+keys[[1, 2]] = "pair";
+print(keys);
+print(keys[1], keys[true], keys[1.5], keys[2.0], keys[nil], keys[[1, 2]]);
+print(keys["1"], keys[2], len(keys));
+let tagged = chr(1) + "i1";
+let escaped = {};
+escaped[tagged] = 7;
+print(escaped[tagged], len(escaped));
+for k in keys {
+  print(k);
+}
+
+// The bit casts: `doubleBits`/`bitsDouble` move the binary64 pattern, and
+// `floatBits`/`bitsFloat` narrow to binary32 and widen back, which is the
+// representation `std.mem`'s float accessors read and write.
+print(doubleBits(1.5), bitsDouble(doubleBits(1.5)));
+print(floatBits(1.5), bitsFloat(floatBits(1.5)));
+print(doubleBits(0.0), doubleBits(-0.0), doubleBits(1.0));
+print(floatBits(0.1), bitsFloat(floatBits(0.1)));
+print(type(bitsFloat(1069547520)), bitsFloat(1069547520));
+print(floatBits(1.0e30), floatBits(-2.5f));
+
+// The pointer builtins (`std.mem`'s handle surface). A `Ptr` is a header plus
+// the bytes it owns in one allocation, `free` only retires the handle, and
+// `type` reports `cstring` for a C string and `ptr` for the rest.
+let cs = cstring("hello");
+print(type(cs), byteLen(cs), cstr(cs));
+print(cstr(cs), byteLen(cstring("")));
+let buf = buffer(4);
+print(type(buf), byteLen(buf), buf);
+print(storeByte(buf, 0, 65), storeByte(buf, 3, 66));
+print(loadByte(buf, 0), loadByte(buf, 3), byteLen(buf));
+print(cstr(buf));
+let borrowed = bufferPtrAt(buf, 1);
+print(type(borrowed), byteLen(borrowed));
+print(ptrToInt(intToPtr(7)));
+print(type(intToPtr(7)), intToPtr(7));
+free(cs);
+free(buf);
+print("freed");
+
+// The arena pair. A mark is the arena cursor, and a cursor is not comparable
+// across engines -- the VM has no arena and answers 0, while an image answers
+// its real one -- so the fixture prints the shape and never the value.
+let mark = arenaMark();
+print(type(mark), type(arenaRelease(mark)));
+print(len([1, 2, 3]));
+
+// A C string counts bytes, not code points, and a buffer keeps its NULs.
+let wide = cstring("héllo");
+print(byteLen(wide), len(cstr(wide)));
+let nuls = buffer(3);
+storeByte(nuls, 0, 104);
+storeByte(nuls, 1, 0);
+storeByte(nuls, 2, 105);
+print(byteLen(nuls), cstr(nuls), loadByte(nuls, 1));
+print(ptrToInt(intToPtr(0)), type(intToPtr(0)));
+
+// Classes: the builder's `$setClass` writes the class name and the method
+// table into the instance header, a member call binds the receiver into the
+// body's `self` cell, and a field that holds nil is still a field.
+class Counter {
+  label: string;
+  value: int;
+  fn init(label: string, start: int) {
+    self.label = label;
+    self.value = start;
+  }
+  fn bump(by: int): int {
+    self.value = self.value + by;
+    return self.value;
+  }
+  fn describe(): string { return self.label + "=" + str(self.value); }
+  fn makeBump(): any { return (by: int) => self.bump(by); }
+}
+let counter = Counter("hits", 10);
+print(counter.describe(), counter.bump(5), counter.describe());
+print(counter.label, counter.value, len(counter));
+counter.value = 100;
+print(counter.value, counter.describe());
+let bump = counter.makeBump();
+print(bump(1), bump(2), counter.value);
+let detached = counter.bump;
+print(detached(0));
+print(type(counter), type(counter.bump), type(counter.label));
+let empty = Counter("zero", 0);
+print(empty.describe(), counter.value, empty.value);
+
+// A child class clones its parent's method table (the desugaring calls
+// `clone`) and reaches it through the hidden `$super$` key.
+class Named extends Counter {
+  extra: int;
+  fn init(label: string, start: int, extra: int) {
+    super(label, start);
+    self.extra = extra;
+  }
+  fn describe(): string { return super.describe() + "+" + str(self.extra); }
+}
+let named = Named("both", 1, 2);
+print(named.describe(), named.bump(3), named.extra, named.label);
+print(type(named), named.value);
+
+// `clone` copies the entries and nothing else, so a clone of an instance is a
+// plain map with no class name and no method table.
+let copy = counter.clone();
+print(type(copy), copy.label, copy.value, len(copy));
+copy.label = "copied";
+print(copy.label, counter.label, type(copy));
+
+// A plain map's entry is a callee: the parent method table is one, and so is a
+// map a program builds by hand.
+let handlers = { twice: (n: int) => n * 2, name: "handlers" };
+print(handlers.twice(21), handlers.name, type(handlers.twice));

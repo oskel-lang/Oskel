@@ -1,36 +1,171 @@
-// Standard library: array and collection helpers.
-//
-// Imported as `import std.collections;` (qualified: `std.collections.map`),
-// `import std.collections.*;` (unqualified: `map`), `import std.collections as c;`
-// or `import { map, filter } from std.collections;`.
-//
-// Why a module and not methods: the array methods (`map`, `filter`, `sort`, ...)
-// exist and both the VM and the AOT backend bind them. These are the same
-// operations as ordinary functions over the portable primitive surface, so they
-// also work on a backend that does not bind a method (WebAssembly today), and
-// they compose with the other free functions.
-//
-// The module is pure Oskel over the portable primitive surface (indexing,
-// slicing, `len`, `str`, `panic`, `for ... in`, closures, `@MustUse`). It
-// deliberately avoids the methods and `pcall`/`error`, so it stays portable to
-// every backend.
-//
-// Every function returns a **new** array or map and never mutates its input,
-// so a caller can keep the original and chain freely.
-//
-// A `groupBy`/`countBy`/`uniqueBy`/`*By` key is compared and grouped through
-// `str`, because map keys must be strings (`docs/language.md` §10); `2` and
-// `"2"` therefore land in the same bucket, which is the useful default for a
-// grouping key.
+/**
+ * Standard library: array helpers and collection classes.
+ *
+ * Imported as `import std.collections;` (qualified: `std.collections.map`),
+ * `import std.collections.*;` (unqualified: `map`), `import std.collections as c;`
+ * or `import { map, filter } from std.collections;`.
+ *
+ * The **functional helpers** (`map`, `filter`, `sort`, ...) are the same
+ * operations as the array methods, provided as ordinary functions over the
+ * portable primitive surface, so they compose with the other free functions
+ * and work on every backend.
+ *
+ * The **collection classes** live in their own PascalCase modules, so each is
+ * imported directly and binds the class itself (docs/language.md §18.6):
+ *
+ *   import std.collections.Stack;
+ *   import std.collections.LinkedStack;
+ *   import std.collections.Queue;
+ *   import std.collections.LinkedQueue;
+ *   import std.collections.Deque;
+ *   import std.collections.ArrayDeque;
+ *   import std.collections.ArrayList;
+ *   import std.collections.Set;
+ *   import std.collections.HashSet;
+ *   import std.collections.LinkedHashSet;
+ *   import std.collections.Bag;
+ *   import std.collections.Multiset;
+ *   import std.collections.PriorityQueue;
+ *   import std.collections.LruCache;
+ *   import std.collections.RingBuffer;
+ *   import std.collections.LinkedList;
+ *   import std.collections.SortedSet;
+ *   import std.collections.TreeSet;
+ *   import std.collections.SkipListSet;
+ *   import std.collections.HashMap;
+ *   import std.collections.LinkedHashMap;
+ *   import std.collections.SortedMap;
+ *   import std.collections.TreeMap;
+ *   import std.collections.SkipListMap;
+ *   import std.collections.SortedBag;
+ *   import std.collections.TreeBag;
+ *   import std.collections.TreeMultiSet;
+ *   import std.collections.MultiMap;
+ *   import std.collections.TreeMultiMap;
+ *   import std.collections.Bimap;
+ *   import std.collections.Trie;
+ *   import std.collections.TrieMap;
+ *   import std.collections.UnionFind;
+ *   import std.collections.BitSet;
+ *   import std.collections.Graph;
+ *   import std.collections.Digraph;
+ *
+ * The ordered classes implement the compile-time contracts in
+ * `std.collections.contracts` (`NavigableSet` and `NavigableMap`). Import that
+ * module to name a contract in an annotation; the contracts have no runtime
+ * table entry and add no bytecode.
+ *
+ * The thread-safe classes live in `std.collections.concurrent` instead,
+ * because importing them pulls in `std.thread` and therefore a hosted engine.
+ *
+ * The facade re-exports them, so `import std.collections;` also exposes
+ * `std.collections.Stack(...)` and `import std.collections.*;` exposes
+ * `Stack(...)`. The facade binding is the constructor value; only the direct
+ * class-module import makes the class name a valid type annotation
+ * (`let s: Stack = Stack();`).
+ *
+ * The functional helpers are pure Oskel over the portable primitive surface
+ * (indexing, slicing, `len`, `str`, `for ... in`, closures, `@MustUse`) and
+ * deliberately avoid the methods and `pcall`/`error`, so they stay portable to
+ * every backend. The classes add `panic` for a read from an empty collection,
+ * which every backend seeds.
+ *
+ * Every helper returns a **new** array or map and never mutates its input, so
+ * a caller can keep the original and chain freely. The classes are stateful by
+ * design: a mutating method changes the instance and returns it for chaining,
+ * and `toArray()` always returns a copy.
+ *
+ * A `groupBy`/`countBy`/`uniqueBy`/`*By` key is compared and grouped through
+ * `str`, because map keys must be strings (`docs/language.md` §10); `2` and
+ * `"2"` therefore land in the same bucket, which is the useful default for a
+ * grouping key. The stateful `Set`, `Bag` and `LruCache` are different: they
+ * index with a private type-tagged key, so `1` and `"1"` are distinct. Only
+ * scalar keys are accepted there; a container or class instance raises a
+ * runtime error.
+ */
+import std.collections.Stack as _Stack;
+import std.collections.LinkedStack as _LinkedStack;
+import std.collections.Queue as _Queue;
+import std.collections.LinkedQueue as _LinkedQueue;
+import std.collections.Deque as _Deque;
+import std.collections.ArrayDeque as _ArrayDeque;
+import std.collections.ArrayList as _ArrayList;
+import std.collections.Set as _Set;
+import std.collections.HashSet as _HashSet;
+import std.collections.LinkedHashSet as _LinkedHashSet;
+import std.collections.Bag as _Bag;
+import std.collections.Multiset as _Multiset;
+import std.collections.PriorityQueue as _PriorityQueue;
+import std.collections.LruCache as _LruCache;
+import std.collections.RingBuffer as _RingBuffer;
+import std.collections.LinkedList as _LinkedList;
+import std.collections.SortedSet as _SortedSet;
+import std.collections.TreeSet as _TreeSet;
+import std.collections.SkipListSet as _SkipListSet;
+import std.collections.HashMap as _HashMap;
+import std.collections.LinkedHashMap as _LinkedHashMap;
+import std.collections.SortedMap as _SortedMap;
+import std.collections.TreeMap as _TreeMap;
+import std.collections.SkipListMap as _SkipListMap;
+import std.collections.SortedBag as _SortedBag;
+import std.collections.TreeBag as _TreeBag;
+import std.collections.TreeMultiSet as _TreeMultiSet;
+import std.collections.MultiMap as _MultiMap;
+import std.collections.TreeMultiMap as _TreeMultiMap;
+import std.collections.Bimap as _Bimap;
+import std.collections.Trie as _Trie;
+import std.collections.TrieMap as _TrieMap;
+import std.collections.UnionFind as _UnionFind;
+import std.collections.BitSet as _BitSet;
+import std.collections.Graph as _Graph;
+import std.collections.Digraph as _Digraph;
+
+let Stack = _Stack;
+let LinkedStack = _LinkedStack;
+let Queue = _Queue;
+let LinkedQueue = _LinkedQueue;
+let Deque = _Deque;
+let ArrayDeque = _ArrayDeque;
+let ArrayList = _ArrayList;
+let Set = _Set;
+let HashSet = _HashSet;
+let LinkedHashSet = _LinkedHashSet;
+let Bag = _Bag;
+let Multiset = _Multiset;
+let PriorityQueue = _PriorityQueue;
+let LruCache = _LruCache;
+let RingBuffer = _RingBuffer;
+let LinkedList = _LinkedList;
+let SortedSet = _SortedSet;
+let TreeSet = _TreeSet;
+let SkipListSet = _SkipListSet;
+let HashMap = _HashMap;
+let LinkedHashMap = _LinkedHashMap;
+let SortedMap = _SortedMap;
+let TreeMap = _TreeMap;
+let SkipListMap = _SkipListMap;
+let SortedBag = _SortedBag;
+let TreeBag = _TreeBag;
+let TreeMultiSet = _TreeMultiSet;
+let MultiMap = _MultiMap;
+let TreeMultiMap = _TreeMultiMap;
+let Bimap = _Bimap;
+let Trie = _Trie;
+let TrieMap = _TrieMap;
+let UnionFind = _UnionFind;
+let BitSet = _BitSet;
+let Graph = _Graph;
+let Digraph = _Digraph;
 
 // --- mapping and filtering --------------------------------------------------
 
 // A new array with `f(element)` for each element.
 //
 //   map([1, 2, 3], x => x * x) -> [1, 4, 9]
+/** Returns a new array with `f` applied to each element. */
 @MustUse
 fn map(xs: array, f: function): array {
-  var out = [];
+  let out = [];
   for x in xs {
     out[len(out)] = f(x);
   }
@@ -41,9 +176,10 @@ fn map(xs: array, f: function): array {
 // return an array.
 //
 //   flatMap([1, 2, 3], x => [x, x * 10]) -> [1, 10, 2, 20, 3, 30]
+/** Applies `f` to each element and concatenates the arrays it returns. */
 @MustUse
 fn flatMap(xs: array, f: function): array {
-  var out = [];
+  let out = [];
   for x in xs {
     for y in f(x) {
       out[len(out)] = y;
@@ -55,9 +191,10 @@ fn flatMap(xs: array, f: function): array {
 // The elements for which `f` is truthy.
 //
 //   filter([1, 2, 3, 4], x => x % 2 == 0) -> [2, 4]
+/** Returns the elements for which `f` is true. */
 @MustUse
 fn filter(xs: array, f: function): array {
-  var out = [];
+  let out = [];
   for x in xs {
     if (f(x)) {
       out[len(out)] = x;
@@ -68,6 +205,7 @@ fn filter(xs: array, f: function): array {
 
 // Calls `f(element)` for each element and returns the array unchanged, for
 // side effects.
+/** Runs `f` on each element and returns `xs` (for side effects). */
 @MustUse
 fn each(xs: array, f: function): array {
   for x in xs {
@@ -77,6 +215,7 @@ fn each(xs: array, f: function): array {
 }
 
 // The elements that do **not** satisfy `f`.
+/** Returns the elements for which `f` is false. */
 @MustUse
 fn reject(xs: array, f: function): array {
   return filter(xs, x: any => !f(x));
@@ -87,6 +226,7 @@ fn reject(xs: array, f: function): array {
 // Folds left with `f(accumulator, element)`, starting from `init`.
 //
 //   fold([1, 2, 3], (acc, x) => acc + x, 0) -> 6
+/** Folds `xs` left to right, starting from `init`. */
 @MustUse
 fn fold(xs: array, f: function, init: any): any {
   var acc = init;
@@ -100,9 +240,10 @@ fn fold(xs: array, f: function, init: any): any {
 // element, so the result has one more element than the input.
 //
 //   scan([1, 2, 3], (acc, x) => acc + x, 0) -> [0, 1, 3, 6]
+/** Like `fold`, but returns every intermediate accumulator (including `init`). */
 @MustUse
 fn scan(xs: array, f: function, init: any): array {
-  var out = [init];
+  let out = [init];
   var acc = init;
   for x in xs {
     acc = f(acc, x);
@@ -112,6 +253,7 @@ fn scan(xs: array, f: function, init: any): array {
 }
 
 // The sum of the elements (numbers). Zero for an empty array.
+/** Sums the elements (numbers, or strings and arrays through `+`). */
 @MustUse
 fn sum(xs: array): any {
   var total = 0;
@@ -122,6 +264,7 @@ fn sum(xs: array): any {
 }
 
 // The sum of `f(element)` over the array.
+/** Sums `f(x)` for every element. */
 @MustUse
 fn sumBy(xs: array, f: function): any {
   var total = 0;
@@ -132,6 +275,7 @@ fn sumBy(xs: array, f: function): any {
 }
 
 // The smallest element, or `nil` when the array is empty.
+/** Returns the smallest element, or `nil` for an empty array. */
 @MustUse
 fn minimum(xs: array): any {
   if (len(xs) == 0) {
@@ -147,6 +291,7 @@ fn minimum(xs: array): any {
 }
 
 // The largest element, or `nil` when the array is empty.
+/** Returns the largest element, or `nil` for an empty array. */
 @MustUse
 fn maximum(xs: array): any {
   if (len(xs) == 0) {
@@ -162,6 +307,7 @@ fn maximum(xs: array): any {
 }
 
 // The element whose key is smallest, or `nil` when the array is empty.
+/** Returns the element with the smallest `key(x)`. */
 @MustUse
 fn minBy(xs: array, key: function): any {
   if (len(xs) == 0) {
@@ -180,6 +326,7 @@ fn minBy(xs: array, key: function): any {
 }
 
 // The element whose key is largest, or `nil` when the array is empty.
+/** Returns the element with the largest `key(x)`. */
 @MustUse
 fn maxBy(xs: array, key: function): any {
   if (len(xs) == 0) {
@@ -198,6 +345,7 @@ fn maxBy(xs: array, key: function): any {
 }
 
 // How many elements satisfy `f`.
+/** Returns how many elements satisfy `f`. */
 @MustUse
 fn count(xs: array, f: function): int {
   var n = 0;
@@ -212,6 +360,7 @@ fn count(xs: array, f: function): int {
 // --- searching --------------------------------------------------------------
 
 // The first element that satisfies `f`, or `nil`.
+/** Returns the first element satisfying `f`, or `nil`. */
 @MustUse
 fn find(xs: array, f: function): any {
   for x in xs {
@@ -223,6 +372,7 @@ fn find(xs: array, f: function): any {
 }
 
 // The index of the first element that satisfies `f`, or `-1`.
+/** Returns the index of the first element satisfying `f`, or `-1`. */
 @MustUse
 fn findIndex(xs: array, f: function): int {
   var i = 0;
@@ -236,6 +386,7 @@ fn findIndex(xs: array, f: function): int {
 }
 
 // The last element that satisfies `f`, or `nil`.
+/** Returns the last element satisfying `f`, or `nil`. */
 @MustUse
 fn findLast(xs: array, f: function): any {
   var i = len(xs) - 1;
@@ -249,6 +400,7 @@ fn findLast(xs: array, f: function): any {
 }
 
 // The index of the last element that satisfies `f`, or `-1`.
+/** Returns the index of the last element satisfying `f`, or `-1`. */
 @MustUse
 fn findLastIndex(xs: array, f: function): int {
   var i = len(xs) - 1;
@@ -262,6 +414,7 @@ fn findLastIndex(xs: array, f: function): int {
 }
 
 // True when at least one element satisfies `f`. False for an empty array.
+/** True when some element satisfies `f`. */
 @MustUse
 fn any(xs: array, f: function): bool {
   for x in xs {
@@ -273,6 +426,7 @@ fn any(xs: array, f: function): bool {
 }
 
 // True when every element satisfies `f`. True for an empty array.
+/** True when every element satisfies `f`. */
 @MustUse
 fn all(xs: array, f: function): bool {
   for x in xs {
@@ -284,6 +438,7 @@ fn all(xs: array, f: function): bool {
 }
 
 // True when no element satisfies `f`.
+/** True when no element satisfies `f`. */
 @MustUse
 fn none(xs: array, f: function): bool {
   return !any(xs, f);
@@ -292,35 +447,38 @@ fn none(xs: array, f: function): bool {
 // --- reshaping --------------------------------------------------------------
 
 // The first `n` elements (`n` is clamped to `[0, len]`).
+/** Returns the first `n` elements (all of them when `n` is larger). */
 @MustUse
 fn take(xs: array, n: int): array {
   if (n <= 0) {
     return [];
   }
   if (n >= len(xs)) {
-    return xs[0:len(xs)];
+    return xs[0: len(xs)];
   }
-  return xs[0:n];
+  return xs[0: n];
 }
 
 // The elements after the first `n` (`n` is clamped to `[0, len]`).
+/** Returns everything after the first `n` elements. */
 @MustUse
 fn drop(xs: array, n: int): array {
   if (n <= 0) {
-    return xs[0:len(xs)];
+    return xs[0: len(xs)];
   }
   if (n >= len(xs)) {
     return [];
   }
-  return xs[n:len(xs)];
+  return xs[n: len(xs)];
 }
 
 // The leading elements that satisfy `f`, stopping at the first failure.
 //
 //   takeWhile([1, 2, 3, 1], x => x < 3) -> [1, 2]
+/** Returns the leading elements that satisfy `f`. */
 @MustUse
 fn takeWhile(xs: array, f: function): array {
-  var out = [];
+  let out = [];
   for x in xs {
     if (!f(x)) {
       break;
@@ -333,23 +491,25 @@ fn takeWhile(xs: array, f: function): array {
 // The elements after the leading run that satisfies `f`.
 //
 //   dropWhile([1, 2, 3, 1], x => x < 3) -> [3, 1]
+/** Drops the leading elements that satisfy `f`. */
 @MustUse
 fn dropWhile(xs: array, f: function): array {
   var i = 0;
   while (i < len(xs) && f(xs[i])) {
     i = i + 1;
   }
-  return xs[i:len(xs)];
+  return xs[i: len(xs)];
 }
 
 // Splits the array in two: the elements that satisfy `f` and those that do not.
 // The result is `[yes, no]`.
 //
 //   partition([1, 2, 3, 4], x => x > 2) -> [[3, 4], [1, 2]]
+/** Returns `[matching, rest]`, split by `f`. */
 @MustUse
 fn partition(xs: array, f: function): array {
-  var yes = [];
-  var no = [];
+  let yes = [];
+  let no = [];
   for x in xs {
     if (f(x)) {
       yes[len(yes)] = x;
@@ -364,16 +524,17 @@ fn partition(xs: array, f: function): array {
 // group may be shorter. A `size` below 1 is a runtime error.
 //
 //   chunk([1, 2, 3, 4, 5], 2) -> [[1, 2], [3, 4], [5]]
+/** Splits `xs` into arrays of at most `size` elements. */
 @MustUse
 fn chunk(xs: array, size: int): array {
   if (size < 1) {
     panic("chunk size must be at least 1");
   }
-  var out = [];
+  let out = [];
   var i = 0;
   while (i < len(xs)) {
     let end = i + size < len(xs) ? i + size : len(xs);
-    out[len(out)] = xs[i:end];
+    out[len(out)] = xs[i: end];
     i = i + size;
   }
   return out;
@@ -384,18 +545,19 @@ fn chunk(xs: array, size: int): array {
 // a runtime error.
 //
 //   sliding([1, 2, 3, 4], 2) -> [[1, 2], [2, 3], [3, 4]]
+/** Returns every window of `size` consecutive elements. */
 @MustUse
 fn sliding(xs: array, size: int): array {
   if (size < 1) {
     panic("sliding size must be at least 1");
   }
-  var out = [];
+  let out = [];
   if (size > len(xs)) {
     return out;
   }
   var i = 0;
   while (i + size <= len(xs)) {
-    out[len(out)] = xs[i:i + size];
+    out[len(out)] = xs[i: i + size];
     i = i + 1;
   }
   return out;
@@ -404,9 +566,10 @@ fn sliding(xs: array, size: int): array {
 // Pairs the elements of two arrays, stopping at the shorter one.
 //
 //   zip([1, 2, 3], ["a", "b"]) -> [[1, "a"], [2, "b"]]
+/** Pairs `a[i]` with `b[i]`, stopping at the shorter one. */
 @MustUse
 fn zip(a: array, b: array): array {
-  var out = [];
+  let out = [];
   let n = len(a) < len(b) ? len(a) : len(b);
   var i = 0;
   while (i < n) {
@@ -416,12 +579,32 @@ fn zip(a: array, b: array): array {
   return out;
 }
 
+// Splits `[a, b]` pairs into `[firsts, seconds]`. Every element must be an
+// array of at least two elements.
+//
+//   unzip([[1, "a"], [2, "b"]]) -> [[1, 2], ["a", "b"]]
+/** Splits an array of pairs into `[firsts, seconds]`. */
+@MustUse
+fn unzip(pairs: array): array {
+  let firsts = [];
+  let seconds = [];
+  for pair in pairs {
+    if (type(pair) != "array" || len(pair) < 2) {
+      panic("unzip: expected [a, b] pairs");
+    }
+    firsts[len(firsts)] = pair[0];
+    seconds[len(seconds)] = pair[1];
+  }
+  return [firsts, seconds];
+}
+
 // Combines two arrays with `f(a[i], b[i])`, stopping at the shorter one.
 //
 //   zipWith([1, 2, 3], [10, 20], (a, b) => a + b) -> [11, 22]
+/** Combines `a[i]` and `b[i]` with `f`, stopping at the shorter one. */
 @MustUse
 fn zipWith(a: array, b: array, f: function): array {
-  var out = [];
+  let out = [];
   let n = len(a) < len(b) ? len(a) : len(b);
   var i = 0;
   while (i < n) {
@@ -434,9 +617,10 @@ fn zipWith(a: array, b: array, f: function): array {
 // Flattens one level of nesting.
 //
 //   flatten([[1, 2], [3], []]) -> [1, 2, 3]
+/** Concatenates one level of nested arrays. */
 @MustUse
 fn flatten(xs: array): array {
-  var out = [];
+  let out = [];
   for group in xs {
     for x in group {
       out[len(out)] = x;
@@ -448,9 +632,10 @@ fn flatten(xs: array): array {
 // A new array with `separator` between consecutive elements.
 //
 //   intersperse([1, 2, 3], 0) -> [1, 0, 2, 0, 3]
+/** Inserts `separator` between consecutive elements. */
 @MustUse
 fn intersperse(xs: array, separator: any): array {
-  var out = [];
+  let out = [];
   var i = 0;
   while (i < len(xs)) {
     if (i > 0) {
@@ -463,9 +648,10 @@ fn intersperse(xs: array, separator: any): array {
 }
 
 // A new array with the elements in reverse order.
+/** Returns a reversed copy. */
 @MustUse
 fn reverse(xs: array): array {
-  var out = [];
+  let out = [];
   var i = len(xs) - 1;
   while (i >= 0) {
     out[len(out)] = xs[i];
@@ -477,9 +663,10 @@ fn reverse(xs: array): array {
 // The elements with the duplicates removed, keeping the first occurrence.
 //
 //   unique([1, 1, 2, 3, 1]) -> [1, 2, 3]
+/** Drops duplicates, keeping the first occurrence. */
 @MustUse
 fn unique(xs: array): array {
-  var out = [];
+  let out = [];
   for x in xs {
     if (!_contains(out, x)) {
       out[len(out)] = x;
@@ -489,10 +676,11 @@ fn unique(xs: array): array {
 }
 
 // Like `unique`, but the elements are told apart by `key(element)`.
+/** Drops duplicates by `key(x)`, keeping the first. */
 @MustUse
 fn uniqueBy(xs: array, key: function): array {
-  var out = [];
-  var seen = [];
+  let out = [];
+  let seen = [];
   for x in xs {
     let k = str(key(x));
     if (!_contains(seen, k)) {
@@ -509,9 +697,10 @@ fn uniqueBy(xs: array, key: function): array {
 // the array of elements that produced it, in first-seen order.
 //
 //   groupBy([1, 2, 3, 4], x => x % 2) -> {"1": [1, 3], "0": [2, 4]}
+/** Groups elements into a map keyed by `key(x)`. */
 @MustUse
 fn groupBy(xs: array, key: function): map {
-  var out = {};
+  let out = {};
   for x in xs {
     let k = str(key(x));
     if (out[k] == nil) {
@@ -523,12 +712,27 @@ fn groupBy(xs: array, key: function): map {
   return out;
 }
 
+// A map from `str(key(element))` to the element. A later element with the same
+// key replaces the earlier one.
+//
+//   indexBy([{id: "a"}, {id: "b"}], x => x.id) -> {"a": {id: "a"}, "b": {id: "b"}}
+/** Builds a map from `key(x)` to the element (the last wins). */
+@MustUse
+fn indexBy(xs: array, key: function): map {
+  let out = {};
+  for x in xs {
+    out[str(key(x))] = x;
+  }
+  return out;
+}
+
 // Counts the elements by `str(key(element))`.
 //
 //   countBy([1, 2, 3, 4], x => x % 2) -> {"1": 2, "0": 2}
+/** Counts elements by `key(x)`. */
 @MustUse
 fn countBy(xs: array, key: function): map {
-  var out = {};
+  let out = {};
   for x in xs {
     let k = str(key(x));
     let n = out[k];
@@ -547,17 +751,18 @@ fn countBy(xs: array, key: function): map {
 // `less` is false both ways keep their relative order.
 //
 //   sort([3, 1, 2], (a, b) => a < b) -> [1, 2, 3]
+/** Sorts a copy with the comparator `less`. */
 @MustUse
 fn sortBy(xs: array, less: function): array {
   let n = len(xs);
   if (n < 2) {
-    return xs[0:n];
+    return xs[0: n];
   }
   // Bottom-up merge sort: `src` holds the runs and `dst` the merged output, and
   // the two are swapped each pass. Taking from the right only when it is
   // strictly less keeps the sort stable.
-  var src = xs[0:n];
-  var dst = xs[0:n];
+  var src = xs[0: n];
+  var dst = xs[0: n];
   var width = 1;
   while (width < n) {
     var i = 0;
@@ -600,6 +805,7 @@ fn sortBy(xs: array, less: function): array {
 // A new array sorted by `key(element)`.
 //
 //   sortByKey(["bbb", "a", "cc"], s => len(s)) -> ["a", "cc", "bbb"]
+/** Sorts a copy by `key(x)` in ascending order. */
 @MustUse
 fn sortByKey(xs: array, key: function): array {
   return sortBy(xs, (a: any, b: any) => key(a) < key(b));
@@ -609,6 +815,7 @@ fn sortByKey(xs: array, key: function): array {
 // comparable (numbers with numbers, strings with strings).
 //
 //   sort([3, 1, 2]) -> [1, 2, 3]
+/** Sorts a copy in ascending order. */
 @MustUse
 fn sort(xs: array): array {
   return sortBy(xs, (a: any, b: any) => a < b);

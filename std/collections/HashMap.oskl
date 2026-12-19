@@ -1,0 +1,366 @@
+/**
+ * `std.collections.HashMap` is a class module: one file, one public class.
+ * The PascalCase file name is what makes `import std.collections.HashMap;`
+ * bind the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A hash map from scalar keys to arbitrary values.
+ *
+ *   import std.collections.HashMap;
+ *
+ *   let m = HashMap();
+ *   m.put("b", 2).put("a", 1);
+ *   m.get("a")     // 1
+ *   m.has("b")     // true
+ *
+ * Keys are type-tagged through `std.collections.key`, so `1` and `"1"` are
+ * different keys. Only scalar keys are accepted; a container or class instance
+ * raises a runtime error. Values may be any value, including `nil`.
+ *
+ * Besides `put`/`get`/`remove`, the map exposes the `Map` update surface:
+ * `getOrDefault`, `computeIfAbsent`, `computeIfPresent`, `compute`, `merge`
+ * and `replaceAll`. `computeIfAbsent` does not create a mapping for a `nil`
+ * result, and `computeIfPresent`/`compute`/`merge` treat `nil` as a removal,
+ * which is why `put` remains the way to store an explicit `nil`. `keySet`
+ * answers a `HashSet`, `entrySet` an array of `[key, value]` pairs, and
+ * `forEach` is the chainable spelling of `each`.
+ *
+ * The index is a native map from the encoded key to its slot. Removed slots
+ * become tombstones and are compacted when they outnumber the live entries, so
+ * a long-lived map does not grow without bound. Iteration follows insertion
+ * order as an implementation detail; `LinkedHashMap` is the class that
+ * guarantees it.
+ */
+import std.collections.HashSet as HashSet;
+import std.collections.key as keycodec;
+
+/** A hash map with type-tagged scalar keys. */
+class HashMap {
+  /** The original keys, in slot order. */
+  _keys: array = [];
+  /** The value for each slot. */
+  _values: array = [];
+  /** Whether each slot is live. */
+  _used: array = [];
+  /** Encoded key -> slot. */
+  _index: map = {};
+  /** Number of live entries. */
+  _count: int = 0;
+  /** Number of removed slots waiting for compaction. */
+  _dead: int = 0;
+
+  /** Creates an empty map. */
+  fn init(): void {
+    self._keys = [];
+    self._values = [];
+    self._used = [];
+    self._index = {};
+    self._count = 0;
+    self._dead = 0;
+  }
+
+  // Rebuilds the parallel arrays without the tombstones, preserving order.
+  fn _compact(): void {
+    let keys = [];
+    let values = [];
+    let used = [];
+    let index = {};
+    var i = 0;
+    while (i < len(self._keys)) {
+      if (self._used[i]) {
+        let slot = len(keys);
+        keys[slot] = self._keys[i];
+        values[slot] = self._values[i];
+        used[slot] = true;
+        index[keycodec.encode(self._keys[i])] = slot;
+      }
+      i = i + 1;
+    }
+    self._keys = keys;
+    self._values = values;
+    self._used = used;
+    self._index = index;
+    self._dead = 0;
+  }
+
+  // Returns the slot for `key`, or `nil` when absent.
+  fn _slot(key: any): any {
+    return self._index[keycodec.encode(key)];
+  }
+
+  /** Stores `value` under `key` and returns the map, for chaining. */
+  fn put(key: any, value: any): HashMap {
+    let slot = self._slot(key);
+    if (slot != nil) {
+      self._values[slot] = value;
+      return self;
+    }
+    let next = len(self._keys);
+    self._keys[next] = key;
+    self._values[next] = value;
+    self._used[next] = true;
+    self._index[keycodec.encode(key)] = next;
+    self._count = self._count + 1;
+    return self;
+  }
+
+  /** Inserts only when `key` is absent; answers whether it inserted. */
+  fn putIfAbsent(key: any, value: any): bool {
+    if (self.has(key)) {
+      return false;
+    }
+    self.put(key, value);
+    return true;
+  }
+
+  /** Replaces an existing key; answers whether the key was present. */
+  fn replace(key: any, value: any): bool {
+    let slot = self._slot(key);
+    if (slot == nil) {
+      return false;
+    }
+    self._values[slot] = value;
+    return true;
+  }
+
+  /** Stores `f(key)` when `key` is absent and returns the current value. */
+  fn computeIfAbsent(key: any, f: function): any {
+    let slot = self._slot(key);
+    if (slot != nil) {
+      return self._values[slot];
+    }
+    let value = f(key);
+    if (value != nil) {
+      self.put(key, value);
+    }
+    return value;
+  }
+
+  /** Applies `f(key, old)` when present; a `nil` result removes the key. */
+  fn computeIfPresent(key: any, f: function): any {
+    let slot = self._slot(key);
+    if (slot == nil) {
+      return nil;
+    }
+    let value = f(key, self._values[slot]);
+    if (value == nil) {
+      self.remove(key);
+      return nil;
+    }
+    self._values[slot] = value;
+    return value;
+  }
+
+  /** Applies `f(key, old)` for an absent (`nil`) or present key; `nil` removes. */
+  fn compute(key: any, f: function): any {
+    let slot = self._slot(key);
+    var old = nil;
+    if (slot != nil) {
+      old = self._values[slot];
+    }
+    let value = f(key, old);
+    if (value == nil) {
+      if (slot != nil) {
+        self.remove(key);
+      }
+      return nil;
+    }
+    self.put(key, value);
+    return value;
+  }
+
+  /** Merges `value` into `key` with `f(old, value)`; `nil` removes the key. */
+  fn merge(key: any, value: any, f: function): any {
+    let slot = self._slot(key);
+    if (value == nil) {
+      if (slot != nil) {
+        self.remove(key);
+      }
+      return nil;
+    }
+    if (slot == nil) {
+      self.put(key, value);
+      return value;
+    }
+    let merged = f(self._values[slot], value);
+    if (merged == nil) {
+      self.remove(key);
+      return nil;
+    }
+    self._values[slot] = merged;
+    return merged;
+  }
+
+  /** Replaces every value with `f(key, value)` and returns the map. */
+  fn replaceAll(f: function): HashMap {
+    var i = 0;
+    while (i < len(self._keys)) {
+      if (self._used[i]) {
+        self._values[i] = f(self._keys[i], self._values[i]);
+      }
+      i = i + 1;
+    }
+    return self;
+  }
+
+  /** Copies every entry of `other` into this map and returns the map. */
+  fn putAll(other: any): HashMap {
+    for entry in other.entries() {
+      self.put(entry[0], entry[1]);
+    }
+    return self;
+  }
+
+  /** Returns the value under `key`, or `nil` when absent. */
+  fn get(key: any): any {
+    let slot = self._slot(key);
+    if (slot == nil) {
+      return nil;
+    }
+    return self._values[slot];
+  }
+
+  /** Returns the value under `key`, or `fallback` when absent. */
+  fn getOr(key: any, fallback: any): any {
+    let slot = self._slot(key);
+    if (slot == nil) {
+      return fallback;
+    }
+    return self._values[slot];
+  }
+
+  /** Alias of `getOr`, for callers used to `Map.getOrDefault`. */
+  fn getOrDefault(key: any, fallback: any): any {
+    return self.getOr(key, fallback);
+  }
+
+  /** True when `key` is present. */
+  fn has(key: any): bool {
+    return self._slot(key) != nil;
+  }
+
+  /** Alias of `has`, for callers used to `Map.containsKey`. */
+  fn containsKey(key: any): bool {
+    return self.has(key);
+  }
+
+  /** True when some entry holds `value`. */
+  fn containsValue(value: any): bool {
+    var i = 0;
+    while (i < len(self._keys)) {
+      if (self._used[i] && self._values[i] == value) {
+        return true;
+      }
+      i = i + 1;
+    }
+    return false;
+  }
+
+  /** Removes `key`; returns whether it was present. */
+  fn remove(key: any): bool {
+    let slot = self._slot(key);
+    if (slot == nil) {
+      return false;
+    }
+    self._used[slot] = false;
+    self._keys[slot] = nil;
+    self._values[slot] = nil;
+    self._index[keycodec.encode(key)] = nil;
+    self._count = self._count - 1;
+    self._dead = self._dead + 1;
+    if (self._dead > 16 && self._dead > self._count) {
+      self._compact();
+    }
+    return true;
+  }
+
+  /** Returns a copy of the keys in iteration order. */
+  fn keys(): array {
+    let out = [];
+    var i = 0;
+    while (i < len(self._keys)) {
+      if (self._used[i]) {
+        out[len(out)] = self._keys[i];
+      }
+      i = i + 1;
+    }
+    return out;
+  }
+
+  /** Returns a copy of the values in key order. */
+  fn values(): array {
+    let out = [];
+    var i = 0;
+    while (i < len(self._keys)) {
+      if (self._used[i]) {
+        out[len(out)] = self._values[i];
+      }
+      i = i + 1;
+    }
+    return out;
+  }
+
+  /** Returns a copy of the `[key, value]` entries in key order. */
+  fn entries(): array {
+    let out = [];
+    var i = 0;
+    while (i < len(self._keys)) {
+      if (self._used[i]) {
+        out[len(out)] = [self._keys[i], self._values[i]];
+      }
+      i = i + 1;
+    }
+    return out;
+  }
+
+  /** Alias of `entries`, for callers used to `Map.entrySet`. */
+  fn entrySet(): array {
+    return self.entries();
+  }
+
+  /** Returns the keys as a `HashSet`; the map is unchanged. */
+  fn keySet(): HashSet {
+    let out = HashSet();
+    for key in self.keys() {
+      out.add(key);
+    }
+    return out;
+  }
+
+  /** Calls `f(key, value)` for every entry. */
+  fn each(f: function): HashMap {
+    var i = 0;
+    while (i < len(self._keys)) {
+      if (self._used[i]) {
+        f(self._keys[i], self._values[i]);
+      }
+      i = i + 1;
+    }
+    return self;
+  }
+
+  /** Alias of `each`, for callers used to `Map.forEach`. */
+  fn forEach(f: function): HashMap {
+    return self.each(f);
+  }
+
+  /** Returns how many entries the map holds. */
+  fn size(): int {
+    return self._count;
+  }
+
+  /** True when the map holds no entries. */
+  fn isEmpty(): bool {
+    return self._count == 0;
+  }
+
+  /** Empties the map and returns it. */
+  fn clear(): HashMap {
+    self._keys = [];
+    self._values = [];
+    self._used = [];
+    self._index = {};
+    self._count = 0;
+    self._dead = 0;
+    return self;
+  }
+}

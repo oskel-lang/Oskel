@@ -1,0 +1,39 @@
+// Reads an XML document from standard input, prints one canonical line per
+// element (name|attr=value,...|text), then the serialised document after a
+// `--serialized--` marker. `tests/check_xml_interop.py` compares both with
+// Python's ElementTree.
+import std.xml.*;
+
+var lines = [];
+while (true) {
+  let line = input();
+  if (line == nil) {
+    break;
+  }
+  lines.push(line);
+}
+let document = lines.join("\n");
+let root = parse(document);
+
+fn dump(node: map): void {
+  var keys = [];
+  for key in node.attrs {
+    keys.push(key);
+  }
+  keys.sort();
+  var rendered = "";
+  for key in keys {
+    if (rendered != "") {
+      rendered = rendered + ",";
+    }
+    rendered = rendered + key + "=" + node.attrs[key];
+  }
+  print(node.name + "|" + rendered + "|" + node.text);
+  for entry in node.children {
+    dump(entry);
+  }
+}
+
+dump(root);
+print("--serialized--");
+print(toText(root));

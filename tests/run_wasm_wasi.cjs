@@ -15,7 +15,10 @@ async function main() {
     return 65;
   }
   const { runWasiOskel } = await import('../hosts/wasm/wasi.mjs');
-  return runWasiOskel(bytes, { args: process.argv.slice(3) });
+  return runWasiOskel(bytes, {
+    args: process.argv.slice(3),
+    preopens: { '/': process.cwd() },
+  });
 }
 
 main().then((code) => {

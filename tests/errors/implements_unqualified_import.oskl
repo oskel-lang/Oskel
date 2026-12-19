@@ -1,0 +1,10 @@
+// expect-exit: 65
+// expect-message: this file imports: mods.zoo
+// The interface half of the same mistake: a plain import binds
+// `zoo.Speaker`, so `implements Speaker` names nothing.
+import mods.zoo;
+
+class Dog implements Speaker {
+  fn speak(): string { return "woof"; }
+}
+print(Dog().speak());

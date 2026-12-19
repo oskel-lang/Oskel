@@ -1,0 +1,362 @@
+/**
+ * `std.collections.SkipListMap` is a class module: one file, one public class.
+ * The PascalCase file name is what makes `import std.collections.SkipListMap;`
+ * bind the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A map kept in the order of a caller-supplied key comparator, stored in a
+ * skip list.
+ *
+ *   import std.collections.SkipListMap;
+ *
+ *   let m = SkipListMap((a: any, b: any) => a < b);
+ *   m.put("b", 2).put("a", 1);
+ *   m.keys()       // ["a", "b"]
+ *   m.firstKey()   // "a"
+ *
+ * The comparator defines both the order and key equality: two keys are the
+ * same entry when `less(a, b)` and `less(b, a)` are both false. It must accept
+ * every key the map can hold.
+ *
+ * A node carries a geometric number of forward links, so search, insertion
+ * and removal are O(log n) on average. The level is derived from a counter
+ * rather than a random source, which keeps the structure reproducible.
+ */
+import { NavigableMap } from std.collections.contracts;
+
+/** A map kept in comparator order by a skip list. */
+class SkipListMap implements NavigableMap {
+  /** One key per node; slot 0 is the head sentinel. */
+  _keys: array = [];
+  /** The value for each node, parallel to `_keys`. */
+  _values: array = [];
+  /** Flat `node * _maxLevel + level` forward links, or -1. */
+  _next: array = [];
+  /** Forward-link count for each node. */
+  _levels: array = [];
+  /** Recycled node slots. */
+  _free: array = [];
+  /** Head slot, always 0. */
+  _head: int = 0;
+  /** Number of entries. */
+  _size: int = 0;
+  /** Level seed; every insertion consumes one value. */
+  _count: int = 1;
+  /** The maximum number of forward links a node can have. */
+  _maxLevel: int = 32;
+  /** True for the pair that comes first. */
+  _less: function;
+
+  /** Creates an empty map ordered by `less(a, b)`. */
+  fn init(less: function): void {
+    self._less = less;
+    self._keys = [nil];
+    self._values = [nil];
+    self._levels = [self._maxLevel];
+    self._next = [];
+    self._free = [];
+    self._head = 0;
+    self._size = 0;
+    self._count = 1;
+    var level = 0;
+    while (level < self._maxLevel) {
+      self._next[level] = -1;
+      level = level + 1;
+    }
+  }
+
+  fn _slot(node: int, level: int): int {
+    return node * self._maxLevel + level;
+  }
+
+  fn _levelFor(): int {
+    var level = 1;
+    var counter = self._count;
+    while (level < self._maxLevel && counter % 2 == 0) {
+      level = level + 1;
+      counter = int(counter / 2);
+    }
+    self._count = self._count + 1;
+    return level;
+  }
+
+  fn _newNode(key: any, value: any, level: int): int {
+    var node = -1;
+    if (len(self._free) > 0) {
+      node = self._free[len(self._free) - 1];
+      self._free = self._free[0: len(self._free) - 1];
+    } else {
+      node = len(self._keys);
+      self._keys[len(self._keys)] = nil;
+      self._values[len(self._values)] = nil;
+      self._levels[len(self._levels)] = 0;
+    }
+    self._keys[node] = key;
+    self._values[node] = value;
+    self._levels[node] = level;
+    var i = 0;
+    while (i < self._maxLevel) {
+      self._next[self._slot(node, i)] = -1;
+      i = i + 1;
+    }
+    return node;
+  }
+
+  fn _release(node: int): void {
+    self._keys[node] = nil;
+    self._values[node] = nil;
+    self._levels[node] = 0;
+    var i = 0;
+    while (i < self._maxLevel) {
+      self._next[self._slot(node, i)] = -1;
+      i = i + 1;
+    }
+    self._free[len(self._free)] = node;
+  }
+
+  fn _equal(a: any, b: any): bool {
+    return !self._less(a, b) && !self._less(b, a);
+  }
+
+  fn _predecessors(key: any): array {
+    let update = [];
+    var i = 0;
+    while (i < self._maxLevel) {
+      update[i] = self._head;
+      i = i + 1;
+    }
+    var node = self._head;
+    var level = self._maxLevel - 1;
+    while (level >= 0) {
+      var next = self._next[self._slot(node, level)];
+      while (next >= 0 && self._less(self._keys[next], key)) {
+        node = next;
+        next = self._next[self._slot(node, level)];
+      }
+      update[level] = node;
+      level = level - 1;
+    }
+    return update;
+  }
+
+  fn _findNode(key: any): int {
+    var node = self._head;
+    var level = self._maxLevel - 1;
+    while (level >= 0) {
+      var next = self._next[self._slot(node, level)];
+      while (next >= 0 && self._less(self._keys[next], key)) {
+        node = next;
+        next = self._next[self._slot(node, level)];
+      }
+      level = level - 1;
+    }
+    let candidate = self._next[self._slot(node, 0)];
+    if (candidate >= 0 && self._equal(self._keys[candidate], key)) {
+      return candidate;
+    }
+    return -1;
+  }
+
+  /** Stores `value` under `key` and returns the map, for chaining. */
+  fn put(key: any, value: any): SkipListMap {
+    let found = self._findNode(key);
+    if (found >= 0) {
+      self._values[found] = value;
+      return self;
+    }
+    let update = self._predecessors(key);
+    let level = self._levelFor();
+    let node = self._newNode(key, value, level);
+    var i = 0;
+    while (i < level) {
+      let previous = update[i];
+      self._next[self._slot(node, i)] = self._next[self._slot(previous, i)];
+      self._next[self._slot(previous, i)] = node;
+      i = i + 1;
+    }
+    self._size = self._size + 1;
+    return self;
+  }
+
+  /** Returns the value under `key`, or `nil` when absent. */
+  fn get(key: any): any {
+    let node = self._findNode(key);
+    if (node < 0) {
+      return nil;
+    }
+    return self._values[node];
+  }
+
+  /** Returns the value under `key`, or `fallback` when absent. */
+  fn getOr(key: any, fallback: any): any {
+    let node = self._findNode(key);
+    if (node < 0) {
+      return fallback;
+    }
+    return self._values[node];
+  }
+
+  /** True when `key` is present. */
+  fn has(key: any): bool {
+    return self._findNode(key) >= 0;
+  }
+
+  /** True when `a` comes before `b` in this map's key order. */
+  fn less(a: any, b: any): bool {
+    return self._less(a, b);
+  }
+
+  /** Removes `key`; returns whether it was present. */
+  fn remove(key: any): bool {
+    let update = self._predecessors(key);
+    let node = self._next[self._slot(update[0], 0)];
+    if (node < 0 || !self._equal(self._keys[node], key)) {
+      return false;
+    }
+    var level = 0;
+    while (level < self._levels[node]) {
+      let previous = update[level];
+      if (self._next[self._slot(previous, level)] == node) {
+        self._next[self._slot(previous, level)] = self._next[self._slot(node, level)];
+      }
+      level = level + 1;
+    }
+    self._release(node);
+    self._size = self._size - 1;
+    return true;
+  }
+
+  /** Returns the first key, or `nil` when empty. */
+  fn firstKey(): any {
+    if (self._size == 0) {
+      return nil;
+    }
+    return self._keys[self._next[self._slot(self._head, 0)]];
+  }
+
+  /** Returns the last key, or `nil` when empty. */
+  fn lastKey(): any {
+    if (self._size == 0) {
+      return nil;
+    }
+    var node = self._head;
+    var level = self._maxLevel - 1;
+    while (level >= 0) {
+      var next = self._next[self._slot(node, level)];
+      while (next >= 0) {
+        node = next;
+        next = self._next[self._slot(node, level)];
+      }
+      level = level - 1;
+    }
+    return self._keys[node];
+  }
+
+  /** Returns the first `[key, value]` entry, or `nil` when empty. */
+  fn firstEntry(): any {
+    if (self._size == 0) {
+      return nil;
+    }
+    let node = self._next[self._slot(self._head, 0)];
+    return [self._keys[node], self._values[node]];
+  }
+
+  /** Returns the last `[key, value]` entry, or `nil` when empty. */
+  fn lastEntry(): any {
+    if (self._size == 0) {
+      return nil;
+    }
+    var node = self._head;
+    var level = self._maxLevel - 1;
+    while (level >= 0) {
+      var next = self._next[self._slot(node, level)];
+      while (next >= 0) {
+        node = next;
+        next = self._next[self._slot(node, level)];
+      }
+      level = level - 1;
+    }
+    return [self._keys[node], self._values[node]];
+  }
+
+  /** Returns a copy of the keys in comparator order. */
+  fn keys(): array {
+    let out = [];
+    var node = self._next[self._slot(self._head, 0)];
+    while (node >= 0) {
+      out[len(out)] = self._keys[node];
+      node = self._next[self._slot(node, 0)];
+    }
+    return out;
+  }
+
+  /** Returns a copy of the values in key order. */
+  fn values(): array {
+    let out = [];
+    var node = self._next[self._slot(self._head, 0)];
+    while (node >= 0) {
+      out[len(out)] = self._values[node];
+      node = self._next[self._slot(node, 0)];
+    }
+    return out;
+  }
+
+  /** Returns a copy of the `[key, value]` entries in key order. */
+  fn entries(): array {
+    let out = [];
+    var node = self._next[self._slot(self._head, 0)];
+    while (node >= 0) {
+      out[len(out)] = [self._keys[node], self._values[node]];
+      node = self._next[self._slot(node, 0)];
+    }
+    return out;
+  }
+
+  /** Calls `f(key, value)` for every entry in key order. */
+  fn each(f: function): SkipListMap {
+    for entry in self.entries() {
+      f(entry[0], entry[1]);
+    }
+    return self;
+  }
+
+  /** Returns how many entries the map holds. */
+  fn size(): int {
+    return self._size;
+  }
+
+  /** True when the map holds no entries. */
+  fn isEmpty(): bool {
+    return self._size == 0;
+  }
+
+  /** Returns the highest forward-link count in use. */
+  fn height(): int {
+    var node = self._next[self._slot(self._head, 0)];
+    var highest = 0;
+    while (node >= 0) {
+      if (self._levels[node] > highest) {
+        highest = self._levels[node];
+      }
+      node = self._next[self._slot(node, 0)];
+    }
+    return highest;
+  }
+
+  /** Empties the map and returns it. */
+  fn clear(): SkipListMap {
+    self._keys = [nil];
+    self._values = [nil];
+    self._levels = [self._maxLevel];
+    self._next = [];
+    self._free = [];
+    self._head = 0;
+    self._size = 0;
+    self._count = 1;
+    var level = 0;
+    while (level < self._maxLevel) {
+      self._next[level] = -1;
+      level = level + 1;
+    }
+    return self;
+  }
+}

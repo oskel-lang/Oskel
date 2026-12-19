@@ -1,0 +1,57 @@
+// Map *literal* and index keys are canonicalized to strings; map *method* keys
+// keep their type. The fixture is shared by the VM/AOT comparison and the
+// WebAssembly run, so the three engines must print the same bytes.
+
+import std.json;
+
+let literal = {1: "one", true: "yes", nil: "nothing", 1.5: "double"};
+print(literal.length);
+print(literal["1"], literal["true"], literal["nil"], literal["1.5"]);
+print(literal[1], literal[true], literal[nil], literal[1.5]);
+
+let m = {};
+m.set(1, "int");
+m.set("1", "str");
+m.set(true, "bool");
+m.set("true", "strbool");
+m.set(nil, "nil");
+m.set("nil", "strnil");
+m.set(1.5, "double");
+m.set("1.5", "strdouble");
+print(m.length);
+print(m.get(1), m.get("1"), m.get(true), m.get("true"), m.get(nil), m.get("nil"));
+print(m.has(1), m.has("1"), m.has(true), m.has("true"), m.has(nil), m.has("nil"));
+print(m[1], m["1"], m[true], m["true"], m[nil], m["nil"]);
+
+let keys = m.keys();
+for k in keys {
+  print(type(k), k);
+}
+
+let entries = m.entries();
+print(len(entries), entries[0], entries[1]);
+
+let c = m.clone();
+print(c.length, c.get(1), c.get("1"));
+print(c.delete(1), c.has(1), c.length);
+
+let n = {};
+n.merge(m);
+print(n.length, n.get(1), n.get("1"));
+
+let computed = {};
+computed[2 + 2] = "four";
+computed["4"] = "strfour";
+print(computed.length, computed[4], computed["4"]);
+
+let onlyTyped = {};
+onlyTyped.set(1, "int");
+onlyTyped.set(true, "bool");
+print(json.stringify(onlyTyped));
+let duplicate = {};
+duplicate.set(1, "int");
+duplicate.set("1", "str");
+let duplicateJson = pcall(() => json.stringify(duplicate));
+print(duplicateJson.ok, duplicateJson.error.message);
+
+print(m);

@@ -1,0 +1,160 @@
+/**
+ * The dependency graph. A path dependency is loaded where it lives; a registry
+ * dependency is picked from `$OSKEL_REGISTRY/<name>/<version>/`, preferring the
+ * version `oskel.lock` pinned while it still satisfies the manifest.
+ */
+
+import std.fs;
+import std.fs.dir as dirs;
+import std.os.process as process;
+import std.path as path;
+import std.semver as semver;
+
+import oskelp.manifest as manifest;
+import oskelp.registry as registry;
+
+/** Returns the registry root directory. */
+fn registryRoot(): string {
+  let root = process.env("OSKEL_REGISTRY");
+  if (root == "") {
+    return "";
+  }
+  return manifest.absolute(root);
+}
+
+fn _child(parentDir: string, name: string, record: map, state: map): map {
+  if (record.kind == "path") {
+    let directory = path.normalize(path.join(parentDir, record.path));
+    // The reference reads `<dir>/oskel.toml` exactly; it does not walk upward
+    // from a dependency directory the way the invoked path is resolved.
+    let loaded = manifest.load(path.join(directory, "oskel.toml"));
+    if (!loaded.ok) {
+      return {ok: false, error: "dependency '${name}': ${loaded.error}"};
+    }
+    if (loaded.value.name != name) {
+      return {
+        ok: false,
+        error: "dependency '${name}' points to a package named '${loaded.value.name}'"
+      };
+    }
+    if (type(record.version) == "string" && record.version != "" && record.version != loaded.value.version) {
+      return {
+        ok: false,
+        error: "dependency '${name}' requires version '${record.version}' but the package is '${loaded.value.version}'"
+      };
+    }
+    // `oskelp add` and `oskelp remove` resolve the edited manifest before they
+    // write it, so a member's in-memory copy wins over the one on disk.
+    let package = state.overrides.has(name) ? state.overrides[name] : loaded.value;
+    // The key in `[dependencies]` is the identity: a path that points at a
+    // different package is an error, and a pinned version must match exactly.
+    if (package.name != name) {
+      return {ok: false, error: "dependency '${name}' points to a package named '${package.name}'"};
+    }
+    let pinned = record.has("version") ? record.version : "";
+    if (pinned != "" && pinned != package.version) {
+      return {
+        ok: false,
+        error: "dependency '${name}' requires version '${pinned}' but the package is '${package.version}'"
+      };
+    }
+    return {
+      ok: true,
+      error: "",
+      value: {package: package, source: "path+" + path.relative(state.rootDir, directory)}
+    };
+  }
+  if (state.memberNames.contains(name)) {
+    return {
+      ok: false,
+      error: "package '${name}' is a workspace member; depend on it with a path dependency, not a registry requirement"
+    };
+  }
+  if (state.registry == "") {
+    return {ok: false, error: "dependency '${name}' needs a registry; set $OSKEL_REGISTRY"};
+  }
+  let pin = state.pins.has(name) ? state.pins[name].version : "";
+  let forced = state.forced.has(name) ? state.forced[name] : "";
+  let picked = registry.select(name, record.req, pin, forced);
+  if (!picked.ok) {
+    return picked;
+  }
+  let loaded = manifest.load(path.join(path.join(state.registry, name), picked.value));
+  if (!loaded.ok) {
+    return loaded;
+  }
+  return {
+    ok: true,
+    error: "",
+    value: {package: loaded.value, source: "registry+${name}@${picked.value}"}
+  };
+}
+
+fn _visit(package: map, source: string, state: map): map {
+  let name = package.name;
+  // The cycle check must come before the memo: the package is added to
+  // `packages` on entry so a second reference can share it, and a back edge
+  // would otherwise look like an already-resolved package.
+  if (state.visiting.contains(name)) {
+    return {ok: false, error: "dependency cycle through '${name}'"};
+  }
+  if (state.packages.has(name)) {
+    let known = state.packages[name];
+    if (known.version != package.version) {
+      return {ok: false, error: "two versions of '${name}' are required: ${known.version} and ${package.version}"};
+    }
+    return {ok: true, error: ""};
+  }
+  state.visiting.push(name);
+  state.packages[name] = {
+    name: name,
+    version: package.version,
+    dir: package.dir,
+    path: package.path,
+    source: source,
+    deps: package.deps,
+    member: state.memberNames.contains(name)
+  };
+  state.order.push(name);
+  for dependency in manifest.dependencyNames(package) {
+    let child = _child(package.dir, dependency, package.deps[dependency], state);
+    if (!child.ok) {
+      return child;
+    }
+    let visited = _visit(child.value.package, child.value.source, state);
+    if (!visited.ok) {
+      return visited;
+    }
+  }
+  state.visiting.removeAt(len(state.visiting) - 1);
+  return {ok: true, error: ""};
+}
+
+// Resolves `root` and everything it reaches. The answer carries `packages`
+// (name -> {name, version, dir, path, source, deps, member}) and `order`, the
+// names sorted, which is the order the lockfile and `tree` print.
+//
+// `memberNames` are the workspace's members: a registry requirement that names
+// one is an error (a member is a path dependency, never a published package),
+// and a resolved member is flagged so it stays out of `oskel.lock` and
+// `.oskel/deps`. `overrides` replaces a member's manifest while `add`/`remove`
+// resolve an edit that is not on disk yet.
+/** Resolves the dependency graph of `root`. */
+fn resolveGraph(root: map, pins: map, forced: map, memberNames: array, overrides: map): map {
+  let state = {
+    packages: {},
+    order: [],
+    visiting: [],
+    pins: pins,
+    forced: forced,
+    memberNames: memberNames,
+    overrides: overrides,
+    rootDir: root.dir,
+    registry: registryRoot()
+  };
+  let visited = _visit(root, "", state);
+  if (!visited.ok) {
+    return visited;
+  }
+  return {ok: true, error: "", value: {packages: state.packages, order: state.order.sorted()}};
+}

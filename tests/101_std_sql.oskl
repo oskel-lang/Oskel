@@ -1,0 +1,772 @@
+// std.sql: the portable SQL text layer -- tokens, statement splitting,
+// quoting, placeholders and named-parameter binding.
+//
+// The module is pure Oskel over the portable primitive surface, so every
+// expected value here must hold on the development VM, under `oskel build` on
+// every AOT target and on WebAssembly (see `tests/native_build_sql.oskl`).
+
+import std.sql;
+import std.sql.*;
+import std.sql as s;
+import { quoteIdent, splitStatements } from std.sql;
+
+// --- tokens -----------------------------------------------------------------
+
+assertEq(tokenize(""), []);
+assertEq(tokenize("   \n\t "), []);
+
+let words = tokenize("select id, name from people");
+assertEq(len(words), 6);
+assertEq(words[0].kind, "word");
+assertEq(words[0].text, "select");
+assertEq(words[0].value, "select");
+assertEq(words[0].start, 0);
+assertEq(words[0].end, 6);
+assertEq(words[0].line, 1);
+assertEq(words[0].column, 1);
+assertEq(words[1].text, "id");
+assertEq(words[2].kind, "punctuation");
+assertEq(words[2].text, ",");
+assertEq(words[5].text, "people");
+
+// Positions count code points and a newline resets the column.
+let lines = tokenize("a\n  b");
+assertEq(lines[0].line, 1);
+assertEq(lines[0].column, 1);
+assertEq(lines[1].line, 2);
+assertEq(lines[1].column, 3);
+assertEq(lines[1].start, 4);
+assertEq(lines[1].end, 5);
+
+// A string doubles its quote; the value is decoded and the text is not.
+let literal = tokenize("'it''s'")[0];
+assertEq(literal.kind, "string");
+assertEq(literal.text, "'it''s'");
+assertEq(literal.value, "it's");
+
+// The three quoted-identifier forms.
+let quoted = tokenize("\"a\"\"b\"")[0];
+assertEq(quoted.kind, "identifier");
+assertEq(quoted.text, "\"a\"\"b\"");
+assertEq(quoted.value, "a\"b");
+assertEq(tokenize("`a``b`")[0].value, "a`b");
+assertEq(tokenize("[a b]")[0].value, "a b");
+
+// Numbers: decimal, fraction, exponent and hexadecimal.
+let numbers = tokenize("1 1.5 .5 1. 1e3 1.5e-2 0x1F");
+assertEq(len(numbers), 7);
+assertEq(numbers[0].kind, "number");
+assertEq(numbers[0].text, "1");
+assertEq(numbers[1].text, "1.5");
+assertEq(numbers[2].text, ".5");
+assertEq(numbers[3].text, "1.");
+assertEq(numbers[4].text, "1e3");
+assertEq(numbers[5].text, "1.5e-2");
+assertEq(numbers[6].text, "0x1F");
+
+// The five parameter forms; the value drops the sigil.
+let parameters = tokenize("? ?12 :name @x $y");
+assertEq(len(parameters), 5);
+assertEq(parameters[0].kind, "parameter");
+assertEq(parameters[0].text, "?");
+assertEq(parameters[0].value, "");
+assertEq(parameters[1].text, "?12");
+assertEq(parameters[1].value, "12");
+assertEq(parameters[2].text, ":name");
+assertEq(parameters[2].value, "name");
+assertEq(parameters[3].text, "@x");
+assertEq(parameters[3].value, "x");
+assertEq(parameters[4].text, "$y");
+assertEq(parameters[4].value, "y");
+
+// Operators are greedy: `->>` is one token, not `->` and `>`.
+let arrows = tokenize("a->>b->c||d");
+assertEq(len(arrows), 7);
+assertEq(arrows[1].text, "->>");
+assertEq(arrows[1].kind, "operator");
+assertEq(arrows[3].text, "->");
+assertEq(arrows[5].text, "||");
+assertEq(tokenize("1<>2")[1].text, "<>");
+assertEq(tokenize("1!=2")[1].text, "!=");
+assertEq(tokenize("1<=2")[1].text, "<=");
+assertEq(tokenize("1>=2")[1].text, ">=");
+assertEq(tokenize("1==2")[1].text, "==");
+assertEq(tokenize("1<<2")[1].text, "<<");
+assertEq(tokenize("1>>2")[1].text, ">>");
+
+// A dot is punctuation, so `schema.table` is three tokens.
+let dotted = tokenize("main.people");
+assertEq(len(dotted), 3);
+assertEq(dotted[1].kind, "punctuation");
+assertEq(dotted[1].text, ".");
+
+// Comments are tokens: `splitStatements` keeps them and `bindNamed` ignores
+// their content.
+let commented = tokenize("-- hi\nselect /* x */ 1");
+assertEq(len(commented), 4);
+assertEq(commented[0].kind, "comment");
+assertEq(commented[0].text, "-- hi");
+assertEq(commented[1].kind, "word");
+assertEq(commented[1].line, 2);
+assertEq(commented[2].kind, "comment");
+assertEq(commented[2].text, "/* x */");
+assertEq(commented[3].kind, "number");
+
+// A non-ASCII code point is an identifier character.
+let unicode = tokenize("café");
+assertEq(len(unicode), 1);
+assertEq(unicode[0].text, "café");
+
+// A form feed is whitespace, as it is in SQLite.
+assertEq(len(tokenize("a\x0Cb")), 2);
+
+// --- tokenizer errors -------------------------------------------------------
+
+assertEq(tryTokenize("'oops").error, "std.sql: 1:1: unterminated string literal");
+assertEq(tryTokenize("\"oops").error, "std.sql: 1:1: unterminated quoted identifier");
+assertEq(tryTokenize("`oops").error, "std.sql: 1:1: unterminated quoted identifier");
+assertEq(tryTokenize("[oops").error, "std.sql: 1:1: unterminated quoted identifier");
+assertEq(tryTokenize("select 1 /* x").error, "std.sql: 1:10: unterminated block comment");
+assertEq(tryTokenize("select \\").error, "std.sql: 1:8: unexpected '\\'");
+assertEq(tryTokenize("select\0x").error,
+  "std.sql: 1:7: the SQL text contains a NUL byte");
+assertEq(tryTokenize(":").error, "std.sql: 1:2: expected a parameter name after ':'");
+assertEq(tryTokenize("@").error, "std.sql: 1:2: expected a parameter name after '@'");
+assertEq(tryTokenize("$").error, "std.sql: 1:2: expected a parameter name after '$'");
+assertEq(tryTokenize("0x").error, "std.sql: 1:3: malformed hexadecimal literal");
+assertEq(tryTokenize("1e").error, "std.sql: 1:3: malformed number");
+assertEq(tryTokenize("1e+").error, "std.sql: 1:4: malformed number");
+
+let raisedTokenize = pcall(() => tokenize("'oops"));
+assertEq(str(raisedTokenize.error), "std.sql: 1:1: unterminated string literal");
+
+// --- validity ---------------------------------------------------------------
+
+assertEq(isValid("select 1"), true);
+assertEq(isValid("select ?1"), true);
+assertEq(isValid("select :name"), true);
+assertEq(isValid("select ?0"), false);
+assertEq(isValid("'oops"), false);
+assertEq(tryTokenize("select 1").ok, true);
+assertEq(tryTokenize("select 1").value[0].text, "select");
+assertEq(tryTokenize("'oops").ok, false);
+assertEq(tryTokenize("'oops").value, nil);
+
+// --- statement splitting ----------------------------------------------------
+
+assertEq(splitStatements(""), []);
+assertEq(splitStatements("  ; ; "), []);
+assertEq(splitStatements("select 1"), ["select 1"]);
+assertEq(splitStatements("select 1;"), ["select 1"]);
+assertEq(splitStatements("select 1; select 2;"), ["select 1", "select 2"]);
+assertEq(splitStatements("select 1;;select 2"), ["select 1", "select 2"]);
+
+// A semicolon inside a literal, a quoted identifier or a comment does not split.
+assertEq(splitStatements("select ';'; select 2"), ["select ';'", "select 2"]);
+assertEq(splitStatements("select \";\"; select 2"), ["select \";\"", "select 2"]);
+assertEq(splitStatements("-- a; b\nselect 1"), ["-- a; b\nselect 1"]);
+assertEq(splitStatements("select 1 -- ;\n;"), ["select 1 -- ;"]);
+assertEq(splitStatements("/* a; b */ select 1;"), ["/* a; b */ select 1"]);
+assertEq(splitStatements("/* only */"), []);
+assertEq(splitStatements("select 1;\n\n-- trailing"), ["select 1"]);
+
+// A malformed script is reported, not split at a guess.
+let badSplit = pcall(() => splitStatements("select 'oops"));
+assertEq(str(badSplit.error), "std.sql: 1:8: unterminated string literal");
+let nulSplit = pcall(() => splitStatements("select 1\0"));
+assertEq(str(nulSplit.error), "std.sql: 1:9: the SQL text contains a NUL byte");
+
+// --- quoting ----------------------------------------------------------------
+
+assertEq(quoteIdent("people"), "\"people\"");
+assertEq(quoteIdent("a\"b"), "\"a\"\"b\"");
+assertEq(quoteIdent("a.b"), "\"a.b\"");
+assertEq(quoteQualified(["main", "people"]), "\"main\".\"people\"");
+assertEq(quoteQualified(["a.b"]), "\"a.b\"");
+assertEq(quoteLiteral("it's"), "'it''s'");
+assertEq(quoteLiteral(""), "''");
+assertEq(quoteLiteral("a\nb"), "'a\nb'");
+
+assertEq(quoteValue(nil), "NULL");
+assertEq(quoteValue(true), "1");
+assertEq(quoteValue(false), "0");
+assertEq(quoteValue(42), "42");
+assertEq(quoteValue(-7), "-7");
+assertEq(quoteValue(1.5), "1.5");
+assertEq(quoteValue(1.0), "1.0");
+assertEq(quoteValue(float(1.0)), "1.0");
+assertEq(quoteValue("it's"), "'it''s'");
+assertEq(quoteValue([0, 15, 255]), "X'000fff'");
+assertEq(quoteValue([]), "X''");
+
+let emptyIdent = pcall(() => quoteIdent(""));
+assertEq(str(emptyIdent.error), "std.sql.quoteIdent: the identifier is empty");
+let nulIdent = pcall(() => quoteIdent("a\0b"));
+assertEq(str(nulIdent.error), "std.sql.quoteIdent: the text contains a NUL byte");
+let nulLiteral = pcall(() => quoteLiteral("a\0b"));
+assertEq(str(nulLiteral.error), "std.sql.quoteLiteral: the text contains a NUL byte");
+let noParts = pcall(() => quoteQualified([]));
+assertEq(str(noParts.error), "std.sql.quoteQualified: needs at least one identifier");
+let badValue = pcall(() => quoteValue({a: 1}));
+assertEq(str(badValue.error), "std.sql.quoteValue: cannot quote a value of type 'map'");
+let badBytes = pcall(() => quoteValue([0, 256]));
+assertEq(str(badBytes.error),
+  "std.sql.quoteValue: a BLOB literal needs an array of bytes (0..255)");
+let infinite = pcall(() => quoteValue(bitsDouble(9218868437227405312)));
+assertEq(str(infinite.error),
+  "std.sql.quoteValue: a non-finite number has no SQL literal");
+let notANumber = pcall(() => quoteValue(bitsDouble(9221120237041090560)));
+assertEq(str(notANumber.error),
+  "std.sql.quoteValue: a non-finite number has no SQL literal");
+
+// --- placeholders -----------------------------------------------------------
+
+assertEq(placeholder(1), "?1");
+assertEq(placeholder(12), "?12");
+assertEq(placeholders(0), "");
+assertEq(placeholders(1), "?1");
+assertEq(placeholders(3), "?1, ?2, ?3");
+let zeroIndex = pcall(() => placeholder(0));
+assertEq(str(zeroIndex.error), "std.sql.placeholder: the index must be at least 1");
+let negativeCount = pcall(() => placeholders(-1));
+assertEq(str(negativeCount.error), "std.sql.placeholders: the count must not be negative");
+
+assertEq(parameterCount("select 1"), 0);
+assertEq(parameterCount("select ?"), 1);
+assertEq(parameterCount("select ?1, ?2"), 2);
+assertEq(parameterCount("select ?5"), 5);
+assertEq(parameterCount("select ?5, ?1"), 5);
+assertEq(parameterCount("select ?5, ?"), 6);
+assertEq(parameterCount("select :a, :a"), 1);
+assertEq(parameterCount("select :a, @a"), 2);
+assertEq(parameterCount("select $a, :a"), 2);
+assertEq(parameterCount("select '?', \":a\", :b -- :c"), 1);
+let badNumber = pcall(() => parameterCount("select ?0"));
+assertEq(str(badNumber.error),
+  "std.sql: parameter '?0' must be between ?1 and ?250000");
+let bigNumber = pcall(() => parameterCount("select ?250001"));
+assertEq(str(bigNumber.error),
+  "std.sql: parameter '?250001' must be between ?1 and ?250000");
+
+// --- named parameters -------------------------------------------------------
+
+let bound = bindNamed("select id, name from people where id = :id and age > :age",
+  {":id": 7, ":age": 18});
+assertEq(bound.sql, "select id, name from people where id = ?1 and age > ?2");
+assertEq(bound.params, [7, 18]);
+
+// A repeated name shares its slot.
+let repeated = bindNamed("select :a, :a", {":a": 1});
+assertEq(repeated.sql, "select ?1, ?1");
+assertEq(repeated.params, [1]);
+
+// The sigil is part of the name, exactly as in SQLite.
+let distinct = bindNamed("select :a, @a, $a", {":a": 1, "@a": 2, "$a": 3});
+assertEq(distinct.sql, "select ?1, ?2, ?3");
+assertEq(distinct.params, [1, 2, 3]);
+
+// An explicit ?N is bound by its own text, and the gaps are real slots.
+let explicit = bindNamed("select ?5, ?1",
+  {"?5": 50, "?1": 10, "?2": nil, "?3": nil, "?4": nil});
+assertEq(explicit.sql, "select ?5, ?1");
+assertEq(explicit.params, [10, nil, nil, nil, 50]);
+
+// A placeholder inside a literal, an identifier or a comment is text.
+let literals = bindNamed("select '?', \":a\", :a -- :a", {":a": 1});
+assertEq(literals.sql, "select '?', \":a\", ?1 -- :a");
+assertEq(literals.params, [1]);
+
+// Extra keys are allowed; a map may serve more than one statement.
+let extra = bindNamed("select :a", {":a": 1, "unused": 2});
+assertEq(extra.sql, "select ?1");
+assertEq(extra.params, [1]);
+
+let missing = pcall(() => bindNamed("select :a", {}));
+assertEq(str(missing.error), "std.sql.bindNamed: no value for parameter ':a'");
+let anonymous = pcall(() => bindNamed("select ?", {}));
+assertEq(str(anonymous.error),
+  "std.sql.bindNamed: anonymous parameter '?' at 1:8 needs positional binding");
+let gap = pcall(() => bindNamed("select ?5, ?1", {"?5": 5, "?1": 1}));
+assertEq(str(gap.error), "std.sql.bindNamed: no value for parameter '?2'");
+let malformed = pcall(() => bindNamed("select 'oops", {}));
+assertEq(str(malformed.error), "std.sql: 1:8: unterminated string literal");
+
+let tryMissing = tryBindNamed("select :a", {});
+assertEq(tryMissing.ok, false);
+assertEq(tryMissing.value, nil);
+assertEq(tryMissing.error, "std.sql.bindNamed: no value for parameter ':a'");
+let tryOk = tryBindNamed("select :a", {":a": 1});
+assertEq(tryOk.ok, true);
+assertEq(tryOk.value.sql, "select ?1");
+assertEq(tryOk.value.params, [1]);
+
+// --- the alias and the qualified form ---------------------------------------
+
+assertEq(s.quoteIdent("x"), "\"x\"");
+assertEq(std.sql.quoteLiteral("x"), "'x'");
+assertEq(quoteIdent("x"), "\"x\"");
+assertEq(splitStatements("select 1;")[0], "select 1");
+
+// --- qualified names --------------------------------------------------------
+
+assertEq(splitQualified("people"), ["people"]);
+assertEq(splitQualified("main.people"), ["main", "people"]);
+assertEq(splitQualified("main.people.id"), ["main", "people", "id"]);
+assertEq(splitQualified("\"a.b\""), ["a.b"]);
+assertEq(splitQualified("`a.b`"), ["a.b"]);
+assertEq(splitQualified("[a.b]"), ["a.b"]);
+assertEq(quoteName("people"), "\"people\"");
+assertEq(quoteName("main.people"), "\"main\".\"people\"");
+assertEq(quoteName("\"a.b\""), "\"a.b\"");
+let emptyQualified = pcall(() => splitQualified(""));
+assertEq(str(emptyQualified.error), "std.sql.splitQualified: the identifier is empty");
+let dotDot = pcall(() => splitQualified("a..b"));
+assertEq(str(dotDot.error), "std.sql.splitQualified: 'a..b' is not a qualified name");
+let trailingDot = pcall(() => splitQualified("a."));
+assertEq(str(trailingDot.error), "std.sql.splitQualified: 'a.' is not a qualified name");
+let starName = pcall(() => splitQualified("*"));
+assertEq(str(starName.error), "std.sql.splitQualified: '*' is not a qualified name");
+
+// --- query builder: select --------------------------------------------------
+
+let all = select({table: "people"});
+assertEq(all.sql, "SELECT * FROM \"people\"");
+assertEq(all.params, []);
+
+let big = select({
+  table: "people",
+  columns: ["id", "name"],
+  where: {op: "and", parts: [
+    {op: "eq", column: "active", value: true},
+    {op: "ge", column: "age", value: 18}]},
+  orderBy: [{column: "name"}, {column: "age", desc: true}],
+  limit: 10,
+  offset: 20});
+assertEq(big.sql, "SELECT \"id\", \"name\" FROM \"people\" WHERE " +
+  "(\"active\" = ?1 AND \"age\" >= ?2) ORDER BY \"name\", \"age\" DESC LIMIT 10 OFFSET 20");
+assertEq(big.params, [true, 18]);
+assertEq(big.sql.indexOf("18") == -1, true);
+
+let distinct = select({table: "t", distinct: true, columns: ["kind"]});
+assertEq(distinct.sql, "SELECT DISTINCT \"kind\" FROM \"t\"");
+
+let nested = select({table: "t", where: {op: "or", parts: [
+  {op: "eq", column: "a", value: 1},
+  {op: "not", part: {op: "isNull", column: "b"}}]}});
+assertEq(nested.sql, "SELECT * FROM \"t\" WHERE (\"a\" = ?1 OR NOT (\"b\" IS NULL))");
+assertEq(nested.params, [1]);
+
+assertEq(select({table: "t", where: {op: "in", column: "id", values: [1, 2, 3]}}).sql,
+  "SELECT * FROM \"t\" WHERE \"id\" IN (?1, ?2, ?3)");
+assertEq(select({table: "t", where: {op: "notIn", column: "id", values: [1]}}).sql,
+  "SELECT * FROM \"t\" WHERE \"id\" NOT IN (?1)");
+assertEq(select({table: "t", where: {op: "between", column: "age", low: 1, high: 2}}).sql,
+  "SELECT * FROM \"t\" WHERE \"age\" BETWEEN ?1 AND ?2");
+assertEq(select({table: "t", where: {op: "like", column: "name", value: "%a%"}}).sql,
+  "SELECT * FROM \"t\" WHERE \"name\" LIKE ?1");
+assertEq(select({table: "t", where: {op: "notLike", column: "name", value: "%a%"}}).sql,
+  "SELECT * FROM \"t\" WHERE \"name\" NOT LIKE ?1");
+assertEq(select({table: "t", where: {op: "isNull", column: "x"}}).sql,
+  "SELECT * FROM \"t\" WHERE \"x\" IS NULL");
+assertEq(select({table: "t", where: {op: "isNotNull", column: "x"}}).sql,
+  "SELECT * FROM \"t\" WHERE \"x\" IS NOT NULL");
+assertEq(select({table: "t", where: {op: "ne", column: "x", value: 1}}).sql,
+  "SELECT * FROM \"t\" WHERE \"x\" <> ?1");
+assertEq(select({table: "t", where: {op: "lt", column: "x", value: 1}}).sql,
+  "SELECT * FROM \"t\" WHERE \"x\" < ?1");
+assertEq(select({table: "t", where: {op: "le", column: "x", value: 1}}).sql,
+  "SELECT * FROM \"t\" WHERE \"x\" <= ?1");
+assertEq(select({table: "t", where: {op: "gt", column: "x", value: 1}}).sql,
+  "SELECT * FROM \"t\" WHERE \"x\" > ?1");
+
+let joined = select({table: "t", where: {op: "column", left: "a.id",
+  operator: "=", right: "b.person_id"}});
+assertEq(joined.sql, "SELECT * FROM \"t\" WHERE \"a\".\"id\" = \"b\".\"person_id\"");
+assertEq(joined.params, []);
+assertEq(select({table: "t", where: {op: "raw", sql: "x = 1"}}).sql,
+  "SELECT * FROM \"t\" WHERE x = 1");
+
+let grouped = select({table: "t", columns: [{sql: "count(*)", as: "n"}],
+  groupBy: ["kind"], having: {op: "gt", column: "n", value: 2}});
+assertEq(grouped.sql, "SELECT count(*) AS \"n\" FROM \"t\" GROUP BY \"kind\" HAVING \"n\" > ?1");
+assertEq(grouped.params, [2]);
+assertEq(select({table: "t", columns: [{sql: "upper(name)"}],
+  groupBy: [{sql: "lower(name)"}], orderBy: [{sql: "random()"}]}).sql,
+  "SELECT upper(name) FROM \"t\" GROUP BY lower(name) ORDER BY random()");
+
+assertEq(select({table: "main.people", columns: ["main.people.id", "*"]}).sql,
+  "SELECT \"main\".\"people\".\"id\", * FROM \"main\".\"people\"");
+
+// --- query builder: insert, update, delete ----------------------------------
+
+let one = insert({table: "people", row: {name: "Ada", age: 30}});
+assertEq(one.sql, "INSERT INTO \"people\" (\"name\", \"age\") VALUES (?1, ?2)");
+assertEq(one.params, ["Ada", 30]);
+
+let many = insertMany({table: "people", columns: ["name", "age"],
+  rows: [["Ada", 30], ["Bob", 25]]});
+assertEq(many.sql, "INSERT INTO \"people\" (\"name\", \"age\") VALUES (?1, ?2), (?3, ?4)");
+assertEq(many.params, ["Ada", 30, "Bob", 25]);
+
+let changed = update({table: "people", set: {name: "Ada"},
+  where: {op: "eq", column: "id", value: 1}});
+assertEq(changed.sql, "UPDATE \"people\" SET \"name\" = ?1 WHERE \"id\" = ?2");
+assertEq(changed.params, ["Ada", 1]);
+assertEq(update({table: "people", set: {name: "Ada"}}).sql,
+  "UPDATE \"people\" SET \"name\" = ?1");
+
+assertEq(deleteFrom({table: "people", where: {op: "eq", column: "id", value: 1}}).sql,
+  "DELETE FROM \"people\" WHERE \"id\" = ?1");
+assertEq(deleteFrom({table: "people"}).sql, "DELETE FROM \"people\"");
+
+// A NULL is a value in an INSERT/UPDATE, not in a condition.
+assertEq(insert({table: "t", row: {x: nil}}).params, [nil]);
+
+// --- query builder: errors --------------------------------------------------
+
+let noTable = pcall(() => select({}));
+assertEq(str(noTable.error), "std.sql.select: 'table' is required");
+let noColumns = pcall(() => select({table: "t", columns: []}));
+assertEq(str(noColumns.error), "std.sql.select: 'columns' needs at least one entry");
+let offsetOnly = pcall(() => select({table: "t", offset: 1}));
+assertEq(str(offsetOnly.error), "std.sql.select: an 'offset' needs a 'limit'");
+let negative = pcall(() => select({table: "t", limit: -1}));
+assertEq(str(negative.error), "std.sql.select: 'limit' must not be negative");
+let nilValue = pcall(() => select({table: "t", where: {op: "eq", column: "x", value: nil}}));
+assertEq(str(nilValue.error),
+  "std.sql.condition: 'value' is nil; use {op: 'isNull'} for a NULL test");
+let emptyIn = pcall(() => select({table: "t", where: {op: "in", column: "x", values: []}}));
+assertEq(str(emptyIn.error), "std.sql.condition: 'in' needs at least one value");
+let emptyAnd = pcall(() => select({table: "t", where: {op: "and", parts: []}}));
+assertEq(str(emptyAnd.error), "std.sql.condition: 'and' needs at least one part");
+let unknown = pcall(() => select({table: "t", where: {op: "nope"}}));
+assertEq(str(unknown.error), "std.sql.condition: unknown operator 'nope'");
+let badOperator = pcall(() => select({table: "t", where: {op: "column", left: "a",
+  operator: "~~", right: "b"}}));
+assertEq(str(badOperator.error),
+  "std.sql.condition: '~~' is not a comparison operator");
+let emptyRaw = pcall(() => select({table: "t", where: {op: "raw", sql: ""}}));
+assertEq(str(emptyRaw.error), "std.sql.condition: 'sql' is empty");
+let emptyExpr = pcall(() => select({table: "t", columns: [{sql: ""}]}));
+assertEq(str(emptyExpr.error), "std.sql.select: 'sql' is empty");
+let emptyRow = pcall(() => insert({table: "t", row: {}}));
+assertEq(str(emptyRow.error), "std.sql.insert: the row is empty");
+let shortRow = pcall(() => insertMany({table: "t", columns: ["a"], rows: [[1, 2]]}));
+assertEq(str(shortRow.error),
+  "std.sql.insertMany: row 1 has 2 values but 'columns' names 1");
+let emptySet = pcall(() => update({table: "t", set: {}}));
+assertEq(str(emptySet.error), "std.sql.update: 'set' is empty");
+let noDeleteTable = pcall(() => deleteFrom({}));
+assertEq(str(noDeleteTable.error), "std.sql.deleteFrom: 'table' is required");
+
+// --- joins ------------------------------------------------------------------
+
+let joined = select({table: "people", alias: "p", columns: ["p.id", "o.total"],
+  join: [{table: "orders", kind: "left", alias: "o",
+    on: {op: "column", left: "o.person_id", operator: "=", right: "p.id"}}],
+  where: {op: "gt", column: "o.total", value: 100}});
+assertEq(joined.sql, "SELECT \"p\".\"id\", \"o\".\"total\" FROM \"people\" AS \"p\" " +
+  "LEFT JOIN \"orders\" AS \"o\" ON \"o\".\"person_id\" = \"p\".\"id\" " +
+  "WHERE \"o\".\"total\" > ?1");
+assertEq(joined.params, [100]);
+
+let two = select({table: "a", join: [
+  {table: "b", on: {op: "eq", column: "b.x", value: 1}},
+  {table: "c", kind: "cross"}]});
+assertEq(two.sql,
+  "SELECT * FROM \"a\" INNER JOIN \"b\" ON \"b\".\"x\" = ?1 CROSS JOIN \"c\"");
+assertEq(two.params, [1]);
+
+assertEq(select({table: "a", join: [{table: "b", kind: "RIGHT",
+  on: {op: "column", left: "a.id", operator: "=", right: "b.id"}}]}).sql,
+  "SELECT * FROM \"a\" RIGHT JOIN \"b\" ON \"a\".\"id\" = \"b\".\"id\"");
+assertEq(select({table: "a", join: [{table: "b", kind: "full", alias: "z",
+  on: {op: "raw", sql: "1"}}]}).sql,
+  "SELECT * FROM \"a\" FULL JOIN \"b\" AS \"z\" ON 1");
+
+let badKind = pcall(() => select({table: "a", join: [{table: "b", kind: "outer"}]}));
+assertEq(str(badKind.error), "std.sql.select: 'outer' is not a join kind");
+let noOn = pcall(() => select({table: "a", join: [{table: "b"}]}));
+assertEq(str(noOn.error), "std.sql.select: a 'inner' join needs an 'on' condition");
+let crossOn = pcall(() => select({table: "a", join: [{table: "b", kind: "cross",
+  on: {op: "raw", sql: "1"}}]}));
+assertEq(str(crossOn.error),
+  "std.sql.select: a cross join cannot have an 'on' condition");
+let emptyJoin = pcall(() => select({table: "a", join: []}));
+assertEq(str(emptyJoin.error), "std.sql.select: 'join' needs at least one entry");
+let emptyAlias = pcall(() => select({table: "a", alias: ""}));
+assertEq(str(emptyAlias.error), "std.sql.select: 'alias' is empty");
+
+// --- upsert -----------------------------------------------------------------
+
+let up = upsert({table: "people", row: {id: 1, name: "Ada"},
+  conflict: ["id"], update: ["name"]});
+assertEq(up.sql, "INSERT INTO \"people\" (\"id\", \"name\") VALUES (?1, ?2) " +
+  "ON CONFLICT (\"id\") DO UPDATE SET \"name\" = excluded.\"name\"");
+assertEq(up.params, [1, "Ada"]);
+
+assertEq(upsert({table: "people", row: {id: 1, name: "Ada", age: 36},
+  conflict: ["id"]}).sql,
+  "INSERT INTO \"people\" (\"id\", \"name\", \"age\") VALUES (?1, ?2, ?3) " +
+  "ON CONFLICT (\"id\") DO UPDATE SET \"name\" = excluded.\"name\", " +
+  "\"age\" = excluded.\"age\"");
+assertEq(upsert({table: "t", row: {a: 1}}).sql,
+  "INSERT INTO \"t\" (\"a\") VALUES (?1) ON CONFLICT DO UPDATE SET \"a\" = excluded.\"a\"");
+
+let upMissing = pcall(() => upsert({table: "t", row: {id: 1}, update: ["name"]}));
+assertEq(str(upMissing.error),
+  "std.sql.upsert: 'update' names 'name', which 'row' does not set");
+let upEmpty = pcall(() => upsert({table: "t", row: {id: 1}, update: []}));
+assertEq(str(upEmpty.error), "std.sql.upsert: 'update' needs at least one column");
+let upNothing = pcall(() => upsert({table: "t", row: {id: 1}, conflict: ["id"]}));
+assertEq(str(upNothing.error),
+  "std.sql.upsert: there is no column to update; name one in 'update'");
+let upTwice = pcall(() => upsert({table: "t", row: {id: 1, a: 2},
+  conflict: ["id", "id"]}));
+assertEq(str(upTwice.error), "std.sql.upsert: 'conflict' names 'id' twice");
+let upConflict = pcall(() => upsert({table: "t", row: {id: 1}, conflict: ["x"]}));
+assertEq(str(upConflict.error),
+  "std.sql.upsert: 'conflict' names 'x', which 'row' does not set");
+
+// --- minify and format ------------------------------------------------------
+
+assertEq(minify("SELECT  a , b\nFROM t -- hi\nWHERE x = 'a  b' AND y = 1;"),
+  "SELECT a, b FROM t WHERE x = 'a  b' AND y = 1;");
+assertEq(minify("select count ( * ) from t"), "select count(*) from t");
+assertEq(minify("select a . b from t"), "select a.b from t");
+assertEq(minify("/*x*/ select 1 /*y*/"), "select 1");
+assertEq(minify("select '--not a comment'"), "select '--not a comment'");
+assertEq(minify(minify("select  a  from  t")), "select a from t");
+
+assertEq(format("select a,b from t where x=1 and y between 1 and 2 order by a limit 5"),
+  "select a, b\nfrom t\nwhere x = 1 and y between 1 and 2\norder by a\nlimit 5");
+assertEq(format("select a from t left join u on u.id=t.id"),
+  "select a\nfrom t\nleft join u\n  on u.id = t.id");
+assertEq(format("insert into t (a,b) values (1,2)"),
+  "insert into t(a, b)\nvalues (1, 2)");
+assertEq(format("insert into t (a,b) values (1,2) " +
+  "on conflict (a) do update set b=excluded.b;"),
+  "insert into t(a, b)\nvalues (1, 2)\n" +
+  "on conflict (a) do update set b = excluded.b;\n");
+assertEq(format("update t set a=1 where b=2"), "update t\nset a = 1\nwhere b = 2");
+assertEq(format("delete from t where a=1"), "delete from t\nwhere a = 1");
+assertEq(format("select * from (select a from t where b=1) as s where s.a>2"),
+  "select *\nfrom (\n  select a\n  from t\n  where b = 1) as s\nwhere s.a > 2");
+assertEq(format("select a -- note\nfrom t"), "select a -- note\nfrom t");
+assertEq(format(format("select a,b from t")), format("select a,b from t"));
+assertEq(format(""), "");
+assertEq(minify(""), "");
+
+// --- subqueries, CTEs and RETURNING -----------------------------------------
+
+let inner = select({table: "orders", columns: ["person_id"],
+  where: {op: "gt", column: "total", value: 100}});
+
+let inSub = select({table: "people", columns: ["id"],
+  where: {op: "in", column: "id", query: inner}});
+assertEq(inSub.sql, "SELECT \"id\" FROM \"people\" WHERE \"id\" IN " +
+  "(SELECT \"person_id\" FROM \"orders\" WHERE \"total\" > ?1)");
+assertEq(inSub.params, [100]);
+
+let andSub = select({table: "people", where: {op: "and", parts: [
+  {op: "eq", column: "active", value: true},
+  {op: "in", column: "id", query: inner}]}});
+assertEq(andSub.sql, "SELECT * FROM \"people\" WHERE (\"active\" = ?1 AND " +
+  "\"id\" IN (SELECT \"person_id\" FROM \"orders\" WHERE \"total\" > ?2))");
+assertEq(andSub.params, [true, 100]);
+
+assertEq(select({table: "people", where: {op: "notIn", column: "id",
+  query: inner}}).sql,
+  "SELECT * FROM \"people\" WHERE \"id\" NOT IN " +
+  "(SELECT \"person_id\" FROM \"orders\" WHERE \"total\" > ?1)");
+
+assertEq(select({table: "people", where: {op: "exists", query:
+  select({table: "orders", columns: [{sql: "1"}],
+    where: {op: "column", left: "orders.person_id", operator: "=",
+      right: "people.id"}})}}).sql,
+  "SELECT * FROM \"people\" WHERE EXISTS (SELECT 1 FROM \"orders\" " +
+  "WHERE \"orders\".\"person_id\" = \"people\".\"id\")");
+assertEq(select({table: "people", where: {op: "notExists", query: inner}}).sql,
+  "SELECT * FROM \"people\" WHERE NOT EXISTS " +
+  "(SELECT \"person_id\" FROM \"orders\" WHERE \"total\" > ?1)");
+
+let mixed = select({table: "people", where: {op: "and", parts: [
+  {op: "eq", column: "kind", value: "x"},
+  {op: "between", column: "age", low: 10, high: 20},
+  {op: "exists", query: inner}]}});
+assertEq(mixed.sql, "SELECT * FROM \"people\" WHERE (\"kind\" = ?1 AND " +
+  "\"age\" BETWEEN ?2 AND ?3 AND EXISTS " +
+  "(SELECT \"person_id\" FROM \"orders\" WHERE \"total\" > ?4))");
+assertEq(mixed.params, ["x", 10, 20, 100]);
+
+let bothIn = pcall(() => select({table: "t", where: {op: "in", column: "a",
+  values: [1], query: inner}}));
+assertEq(str(bothIn.error), "std.sql.condition: 'in' takes 'values' or 'query', not both");
+
+// CTE
+let cte = select({with: [{name: "active", query:
+    select({table: "people", columns: ["id"],
+      where: {op: "eq", column: "active", value: true}})}],
+  table: "active", columns: ["id"], where: {op: "gt", column: "id", value: 10}});
+assertEq(cte.sql, "WITH \"active\" AS (SELECT \"id\" FROM \"people\" " +
+  "WHERE \"active\" = ?1) SELECT \"id\" FROM \"active\" WHERE \"id\" > ?2");
+assertEq(cte.params, [true, 10]);
+
+let twoCte = select({with: [
+    {name: "a", query: select({table: "t", where: {op: "eq", column: "x", value: 1}})},
+    {name: "b", columns: ["id"], query: select({table: "u",
+      where: {op: "eq", column: "y", value: 2}})}],
+  table: "a", where: {op: "eq", column: "z", value: 3}});
+assertEq(twoCte.sql, "WITH \"a\" AS (SELECT * FROM \"t\" WHERE \"x\" = ?1), " +
+  "\"b\" (\"id\") AS (SELECT * FROM \"u\" WHERE \"y\" = ?2) " +
+  "SELECT * FROM \"a\" WHERE \"z\" = ?3");
+assertEq(twoCte.params, [1, 2, 3]);
+
+assertEq(select({with: [{name: "nums", columns: ["n"],
+    query: {sql: "SELECT 1 UNION ALL SELECT n + 1 FROM nums WHERE n < ?1",
+      params: [5]}}], recursive: true, table: "nums"}).sql,
+  "WITH RECURSIVE \"nums\" (\"n\") AS (SELECT 1 UNION ALL SELECT n + 1 " +
+  "FROM nums WHERE n < ?1) SELECT * FROM \"nums\"");
+
+let withInsert = insert({with: [{name: "x", query:
+    select({table: "t", where: {op: "eq", column: "a", value: 1}})}],
+  table: "u", row: {a: 1}});
+assertEq(withInsert.sql, "WITH \"x\" AS (SELECT * FROM \"t\" WHERE \"a\" = ?1) " +
+  "INSERT INTO \"u\" (\"a\") VALUES (?2)");
+assertEq(withInsert.params, [1, 1]);
+
+let emptyWith = pcall(() => select({table: "t", with: []}));
+assertEq(str(emptyWith.error), "std.sql.select: 'with' needs at least one entry");
+let noQuery = pcall(() => select({table: "t", with: [{name: "x"}]}));
+assertEq(str(noQuery.error), "std.sql.select: a 'with' entry needs a 'query'");
+let dupCte = pcall(() => select({table: "t", with: [
+  {name: "x", query: {sql: "SELECT 1"}},
+  {name: "x", query: {sql: "SELECT 2"}}]}));
+assertEq(str(dupCte.error), "std.sql.select: 'with' names 'x' twice");
+let namedParam = pcall(() => select({table: "t", with: [
+  {name: "x", query: {sql: "SELECT :a", params: [1]}}]}));
+assertEq(str(namedParam.error),
+  "std.sql.select: a subquery must use positional parameters (?1, ?2, ...)");
+
+// RETURNING
+assertEq(insert({table: "people", row: {name: "Ada"}, returning: ["id"]}).sql,
+  "INSERT INTO \"people\" (\"name\") VALUES (?1) RETURNING \"id\"");
+assertEq(update({table: "people", set: {name: "Ada"},
+  where: {op: "eq", column: "id", value: 1}, returning: ["*"]}).sql,
+  "UPDATE \"people\" SET \"name\" = ?1 WHERE \"id\" = ?2 RETURNING *");
+assertEq(deleteFrom({table: "people", where: {op: "eq", column: "id", value: 1},
+  returning: ["id"]}).sql,
+  "DELETE FROM \"people\" WHERE \"id\" = ?1 RETURNING \"id\"");
+assertEq(upsert({table: "people", row: {id: 1, name: "Ada"}, conflict: ["id"],
+  returning: ["id"]}).sql,
+  "INSERT INTO \"people\" (\"id\", \"name\") VALUES (?1, ?2) " +
+  "ON CONFLICT (\"id\") DO UPDATE SET \"name\" = excluded.\"name\" " +
+  "RETURNING \"id\"");
+assertEq(insertMany({table: "t", columns: ["a"], rows: [[1], [2]],
+  returning: [{sql: "count(*)"}]}).sql,
+  "INSERT INTO \"t\" (\"a\") VALUES (?1), (?2) RETURNING count(*)");
+
+let emptyReturning = pcall(() => insert({table: "t", row: {a: 1}, returning: []}));
+assertEq(str(emptyReturning.error),
+  "std.sql.insert: 'returning' needs at least one column");
+let aliasReturning = pcall(() => insert({table: "t", row: {a: 1},
+  returning: [{sql: "a", as: "x"}]}));
+assertEq(str(aliasReturning.error),
+  "std.sql.insert: a 'returning' entry cannot have an 'as' alias");
+
+// A query whose text and parameter array disagree is rejected, not bound as NULL.
+let wrongCount = pcall(() => select({table: "t", with: [
+  {name: "x", query: {sql: "SELECT ?1", params: []}}]}));
+assertEq(str(wrongCount.error),
+  "std.sql.select: the query has 1 parameter(s) but 'params' holds 0");
+let wrongSub = pcall(() => select({table: "t", where: {op: "exists",
+  query: {sql: "SELECT ?1", params: [1, 2]}}}));
+assertEq(str(wrongSub.error),
+  "std.sql.condition: the query has 1 parameter(s) but 'params' holds 2");
+
+// The renumbering works on code-point offsets, not bytes.
+assertEq(select({table: "t", where: {op: "and", parts: [
+  {op: "eq", column: "s", value: "é"},
+  {op: "exists", query: {sql: "SELECT 'ñ' WHERE ?1", params: [1]}}]}}).sql,
+  "SELECT * FROM \"t\" WHERE (\"s\" = ?1 AND EXISTS (SELECT 'ñ' WHERE ?2))");
+
+// --- compound statements, CASE and write limits -----------------------------
+
+let a = select({table: "t", columns: ["id"], where: {op: "eq", column: "x", value: 1}});
+let b = select({table: "u", columns: ["id"], where: {op: "eq", column: "y", value: 2}});
+
+let u = union({queries: [a, b]});
+assertEq(u.sql, "SELECT \"id\" FROM \"t\" WHERE \"x\" = ?1 UNION " +
+  "SELECT \"id\" FROM \"u\" WHERE \"y\" = ?2");
+assertEq(u.params, [1, 2]);
+
+let ua = union({queries: [a, b], all: true, orderBy: [{column: "id", desc: true}],
+  limit: 5, offset: 2});
+assertEq(ua.sql, "SELECT \"id\" FROM \"t\" WHERE \"x\" = ?1 UNION ALL " +
+  "SELECT \"id\" FROM \"u\" WHERE \"y\" = ?2 ORDER BY \"id\" DESC LIMIT 5 OFFSET 2");
+
+let ucte = union({with: [{name: "x", query: a}], queries: [b, b]});
+assertEq(ucte.sql, "WITH \"x\" AS (SELECT \"id\" FROM \"t\" WHERE \"x\" = ?1) " +
+  "SELECT \"id\" FROM \"u\" WHERE \"y\" = ?2 UNION " +
+  "SELECT \"id\" FROM \"u\" WHERE \"y\" = ?3");
+assertEq(ucte.params, [1, 2, 2]);
+
+assertEq(format("select id from t union all select id from u"),
+  "select id\nfrom t\nunion all\nselect id\nfrom u");
+
+let oneQuery = pcall(() => union({queries: [a]}));
+assertEq(str(oneQuery.error), "std.sql.union: 'queries' needs at least two statements");
+let badEntry = pcall(() => union({queries: [a, 1]}));
+assertEq(str(badEntry.error),
+  "std.sql.union: a 'queries' entry must be a {sql, params} map");
+let badAll = pcall(() => union({queries: [a, b], all: "yes"}));
+assertEq(str(badAll.error), "std.sql.union: 'all' must be a boolean");
+let badUnionCount = pcall(() => union({queries: [a, {sql: "SELECT ?1", params: []}]}));
+assertEq(str(badUnionCount.error),
+  "std.sql.union: the query has 1 parameter(s) but 'params' holds 0");
+
+let c = select({table: "people", columns: [
+  {cases: [
+    {when: {op: "lt", column: "age", value: 18}, then: "minor"},
+    {when: {op: "ge", column: "age", value: 65}, then: "senior"}],
+   otherwise: "adult", as: "group"}]});
+assertEq(c.sql, "SELECT CASE WHEN \"age\" < ?1 THEN ?2 WHEN \"age\" >= ?3 " +
+  "THEN ?4 ELSE ?5 END AS \"group\" FROM \"people\"");
+assertEq(c.params, [18, "minor", 65, "senior", "adult"]);
+
+let csub = select({table: "people", columns: [{cases: [
+  {when: {op: "exists", query: select({table: "orders", columns: [{sql: "1"}],
+    where: {op: "column", left: "orders.person_id", operator: "=",
+      right: "people.id"}})}, then: true}], otherwise: false, as: "has"}]});
+assertEq(csub.sql, "SELECT CASE WHEN EXISTS (SELECT 1 FROM \"orders\" WHERE " +
+  "\"orders\".\"person_id\" = \"people\".\"id\") THEN ?1 ELSE ?2 END AS \"has\" " +
+  "FROM \"people\"");
+assertEq(csub.params, [true, false]);
+
+let noCases = pcall(() => select({table: "t", columns: [{cases: []}]}));
+assertEq(str(noCases.error), "std.sql.select: 'cases' needs at least one branch");
+let noWhen = pcall(() => select({table: "t", columns: [{cases: [{then: 1}]}]}));
+assertEq(str(noWhen.error),
+  "std.sql.select: a 'cases' entry needs a 'when' condition");
+let noThen = pcall(() => select({table: "t", columns: [
+  {cases: [{when: {op: "eq", column: "a", value: 1}}]}]}));
+assertEq(str(noThen.error), "std.sql.select: a 'cases' entry needs a 'then' value");
+
+assertEq(update({table: "t", set: {a: 1}, orderBy: [{column: "id"}], limit: 2}).sql,
+  "UPDATE \"t\" SET \"a\" = ?1 ORDER BY \"id\" LIMIT 2");
+assertEq(deleteFrom({table: "t", where: {op: "eq", column: "a", value: 1},
+  orderBy: [{column: "id"}], limit: 1}).sql,
+  "DELETE FROM \"t\" WHERE \"a\" = ?1 ORDER BY \"id\" LIMIT 1");
+let returningLimit = pcall(() => update({table: "t", set: {a: 1}, limit: 1,
+  returning: ["id"]}));
+assertEq(str(returningLimit.error),
+  "std.sql.update: 'returning' cannot be combined with 'orderBy', 'limit' or 'offset'");
+let offsetOnly = pcall(() => deleteFrom({table: "t", offset: 1}));
+assertEq(str(offsetOnly.error), "std.sql.deleteFrom: an 'offset' needs a 'limit'");
+
+print("std.sql ok");
+
+
+
+
+

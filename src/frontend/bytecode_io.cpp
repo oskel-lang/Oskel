@@ -221,6 +221,12 @@ void writeChunk(std::vector<std::uint8_t>& out, const Bytecode& chunk) {
   for (const ExternSymbol& symbol : chunk.externs) writeExtern(out, symbol);
 
   writeStringList(out, chunk.nativeFns);
+  appendU32(out, static_cast<std::uint32_t>(chunk.exportedFns.size()));
+  for (const ExportedFunction& exported : chunk.exportedFns) {
+    appendString(out, exported.name);
+    appendString(out, exported.returnType);
+    writeStringList(out, exported.paramTypes);
+  }
   writeStringList(out, chunk.nativeUses);
   writeStringList(out, chunk.usedMethods);
 
@@ -229,12 +235,12 @@ void writeChunk(std::vector<std::uint8_t>& out, const Bytecode& chunk) {
   appendString(out, chunk.sourcePath);
 
   // `asm fn` bodies (PHASE 13). The signature is written as an `ExternSymbol`
-  // (variadic is always false) and the body follows as a target-neutral
-  // instruction list, so the AOT backend can assemble it after a `.oskc` round
-  // trip.
+  // and the body follows as a target-neutral instruction list, so the AOT
+  // backend can assemble it after a `.oskc` round trip. The `variadic` flag
+  // reuses the field `ExternSymbol` already carries.
   appendU32(out, static_cast<std::uint32_t>(chunk.asmFns.size()));
   for (const AsmFunction& fn : chunk.asmFns) {
-    writeExtern(out, ExternSymbol{fn.name, fn.paramTypes, fn.returnType});
+    writeExtern(out, ExternSymbol{fn.name, fn.paramTypes, fn.returnType, fn.variadic});
     appendU32(out, static_cast<std::uint32_t>(fn.body.size()));
     for (const AsmInstruction& instruction : fn.body) {
       appendString(out, instruction.mnemonic);
@@ -242,9 +248,12 @@ void writeChunk(std::vector<std::uint8_t>& out, const Bytecode& chunk) {
       appendU32(out, static_cast<std::uint32_t>(instruction.operands.size()));
       for (const AsmOperand& operand : instruction.operands) {
         appendU8(out, static_cast<std::uint8_t>(operand.kind));
+        appendU8(out, static_cast<std::uint8_t>(operand.width));
         appendString(out, operand.name);
         appendU64(out, static_cast<std::uint64_t>(operand.imm));
         appendString(out, operand.base);
+        appendString(out, operand.index);
+        appendU32(out, static_cast<std::uint32_t>(operand.scale));
         appendU64(out, static_cast<std::uint64_t>(operand.disp));
       }
       appendI32(out, instruction.line);
@@ -545,6 +554,13 @@ void validateInstruction(const Instruction& instruction, const Bytecode& chunk) 
       requireRegister(instruction.e, chunk, "register");
       if (instruction.d != -1) requireRegister(instruction.d, chunk, "register");
       break;
+    case OpCode::ARENA_MARK:
+    case OpCode::ARENA_RELEASE:
+      // The mark travels in a register: `ARENA_MARK` writes the cursor there and
+      // `ARENA_RELEASE` reads it back, so both name one register and nothing
+      // else (PHASE 14.1).
+      requireRegister(instruction.a, chunk, "register");
+      break;
     case OpCode::HALT:
       break;
   }
@@ -616,6 +632,17 @@ Bytecode readChunk(Reader& reader, int depth) {
   for (std::uint32_t i = 0; i < externCount; ++i) chunk.externs.push_back(readExtern(reader));
 
   chunk.nativeFns = readStringList(reader, "native fn name");
+  {
+    const std::uint32_t count = reader.u32("export fn count");
+    chunk.exportedFns.reserve(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+      ExportedFunction exported;
+      exported.name = reader.str("export fn name");
+      exported.returnType = reader.str("export fn return type");
+      exported.paramTypes = readStringList(reader, "export fn parameter type");
+      chunk.exportedFns.push_back(std::move(exported));
+    }
+  }
   chunk.nativeUses = readStringList(reader, "native use name");
   chunk.usedMethods = readStringList(reader, "used method name");
   chunk.sourcePath = reader.str("source path");
@@ -628,6 +655,7 @@ Bytecode readChunk(Reader& reader, int depth) {
     fn.name = std::move(symbol.name);
     fn.paramTypes = std::move(symbol.paramTypes);
     fn.returnType = std::move(symbol.returnType);
+    fn.variadic = symbol.variadic;
     const std::uint32_t instructionCount = reader.u32("asm instruction count");
     fn.body.reserve(instructionCount);
     for (std::uint32_t j = 0; j < instructionCount; ++j) {
@@ -641,9 +669,17 @@ Bytecode readChunk(Reader& reader, int depth) {
         const std::uint8_t kind = reader.u8("asm operand kind");
         if (kind > 3) throw BytecodeIoError("invalid asm operand kind " + std::to_string(kind));
         operand.kind = static_cast<AsmOperand::Kind>(kind);
+        const std::uint8_t width = reader.u8("asm memory width");
+        if (width > 4) throw BytecodeIoError("invalid asm memory width " + std::to_string(width));
+        operand.width = static_cast<AsmOperand::Width>(width);
         operand.name = reader.str("asm operand name");
         operand.imm = static_cast<std::int64_t>(reader.u64("asm immediate"));
         operand.base = reader.str("asm memory base");
+        operand.index = reader.str("asm memory index");
+        // The scale is target-neutral here; the x86-64 assembler is the one
+        // place that rejects a value it cannot encode, with the instruction's
+        // source position.
+        operand.scale = static_cast<int>(reader.u32("asm memory scale"));
         operand.disp = static_cast<std::int64_t>(reader.u64("asm displacement"));
         instruction.operands.push_back(std::move(operand));
       }
@@ -827,6 +863,9 @@ std::vector<std::uint8_t> writeBytecodeImage(const Bytecode& root,
   appendU32(out, encodeAbiCapabilities(requiredAbiCapabilities(root)));
   appendU32(out, needs);
   writeChunk(out, root);
+  // The documentation model lives outside the proto: only the root carries it,
+  // so a program with dozens of protos pays one string, not one per proto.
+  appendString(out, root.docs);
   return out;
 }
 
@@ -837,6 +876,7 @@ Bytecode readBytecodeImage(const std::vector<std::uint8_t>& bytes) {
   std::uint32_t needs = 0;
   readHeader(reader, version, abi, needs);
   Bytecode root = readChunk(reader, 0);
+  root.docs = reader.str("the documentation model");
   if (reader.offset != bytes.size()) {
     throw BytecodeIoError("bytecode image has " +
                           std::to_string(bytes.size() - reader.offset) +

@@ -1,0 +1,317 @@
+// `std.ui` virtualized data views: a Table row builder supplies cell arrays
+// on demand, and both Table and TreeView paint only the rows inside their
+// enclosing Scroll viewport. The same file runs on the VM, as a compiled
+// binary and as a WebAssembly module.
+import std.ui as ui;
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+fn countTexts(commands: array): int {
+  var count = 0;
+  for command in commands {
+    if (command.kind == "text") {
+      count = count + 1;
+    }
+  }
+  return count;
+}
+
+fn findText(commands: array, text: string): any {
+  for command in commands {
+    if (command.kind == "text" && command.text == text) {
+      return command;
+    }
+  }
+  return nil;
+}
+
+var tableBuilt = 0;
+fn tableRow(index: int): array {
+  tableBuilt = tableBuilt + 1;
+  return ["R" + str(index), "V" + str(index)];
+}
+
+// A 100 000-row table whose cells are built only for the visible rows.
+let table = ui.Table(["Name", "Value"], [])
+.withRowBuilder(100000, tableRow).withRowHeight(20).withSelectable(nil);
+let tableScroll = ui.Scroll(100, table);
+let tableRoot = ui.Window("Virtual table", 260, 100, tableScroll);
+ui.layout(tableRoot, 260, 100);
+let tableCommands = ui.commands(tableRoot);
+assert(tableBuilt > 0);
+assert(tableBuilt <= 8);
+assert(countTexts(tableCommands) <= 16);
+
+// Scrolling to the end builds the last row and paints it.
+assert(tableScroll.scrollTo(tableScroll.maxOffset()));
+ui.layout(tableRoot, 260, 100);
+let tableBottom = ui.commands(tableRoot);
+var foundLastRow = false;
+for command in tableBottom {
+  if (command.kind == "text" && command.text == "R99999") {
+    foundLastRow = true;
+  }
+}
+assert(foundLastRow);
+
+// A virtual table sorts without materializing its rows and reports an edit
+// with the source row index, so the owner can update the backing store.
+var virtualEditRow = -1;
+var virtualEditColumn = -1;
+var virtualEditValue = "";
+var virtualData = [];
+for index in range(0, 20) {
+  virtualData[len(virtualData)] = ["R" + str(index).padStart(3, "0"),
+  str(index)];
+}
+fn onVirtualEdit(row: int, column: int, value: string): void {
+  virtualEditRow = row;
+  virtualEditColumn = column;
+  virtualEditValue = value;
+  virtualData[row][column] = value;
+}
+fn virtualRow(index: int): array {
+  return virtualData[index];
+}
+let virtualTable = ui.Table(["Name", "Value"], [])
+.withRowBuilder(20, virtualRow).withRowHeight(20)
+.withSortable(nil).withEditable(onVirtualEdit);
+let virtualScroll = ui.Scroll(100, virtualTable);
+let virtualRoot = ui.Window("Virtual sort", 240, 100, virtualScroll);
+ui.layout(virtualRoot, 240, 100);
+assertEq(virtualTable._rowData(0)[0], "R000");
+assert(virtualTable.sortBy(0, false));
+ui.layout(virtualRoot, 240, 100);
+assertEq(virtualTable._rowData(0)[0], "R019");
+assertEq(virtualTable._rowData(19)[0], "R000");
+assert(findText(ui.commands(virtualRoot), "R019") != nil);
+assert(virtualTable.select(0));
+assert(virtualTable.beginEdit());
+assertEq(virtualTable.editValue, "R019");
+assert(virtualTable.insertEdit("X"));
+assert(virtualTable.commitEdit());
+assertEq(virtualEditRow, 19);
+assertEq(virtualEditColumn, 0);
+assertEq(virtualEditValue, "R019X");
+assertEq(virtualTable._rowData(0)[0], "R019X");
+assert(ui.pointerDown(virtualRoot, 20, virtualTable.visibleY + 10));
+_ = ui.pointerUp(virtualRoot, 20, virtualTable.visibleY + 10);
+assertEq(virtualTable.sortAscending, true);
+assertEq(virtualTable._rowData(0)[0], "R000");
+
+// Equal keys keep their source order, and a new builder resets the order.
+fn duplicateRow(index: int): array {
+  return [index % 2 == 0 ? "A" : "B", str(index)];
+}
+let stableTable = ui.Table(["Key", "Index"], [])
+.withRowBuilder(5, duplicateRow).withRowHeight(20);
+let stableRoot = ui.Window("Virtual stable", 200, 100,
+ui.Scroll(100, stableTable));
+ui.layout(stableRoot, 200, 100);
+assert(stableTable.sortBy(0, true));
+assertEq(stableTable._rowData(0)[1], "0");
+assertEq(stableTable._rowData(1)[1], "2");
+assertEq(stableTable._rowData(2)[1], "4");
+assertEq(stableTable._rowData(3)[1], "1");
+assertEq(stableTable._rowData(4)[1], "3");
+_ = virtualTable.withRowBuilder(20, virtualRow);
+assertEq(virtualTable.sortColumn, -1);
+assertEq(virtualTable._rowData(0)[0], "R000");
+
+// A numeric column sorts by value, not by text, and keeps equal keys stable.
+// A cell that is not a number sorts after the numbers in either direction.
+let numericRows = [
+["ten", "10"],
+["two", "2"],
+["minus", "-1"],
+["half", "2.5"],
+["blank", ""],
+["two-b", "2"],
+["exp", "1e2"],
+];
+let numericTable = ui.Table(["Name", "Score"], numericRows)
+.withRowHeight(20).withColumnTypes(["text", "number"]).withSortable(nil);
+assert(numericTable.sortBy(1, true));
+assertEq(numericTable.rows[0][0], "minus");
+assertEq(numericTable.rows[1][0], "two");
+assertEq(numericTable.rows[2][0], "two-b");
+assertEq(numericTable.rows[3][0], "half");
+assertEq(numericTable.rows[4][0], "ten");
+assertEq(numericTable.rows[5][0], "exp");
+assertEq(numericTable.rows[6][0], "blank");
+assert(numericTable.sortBy(1, false));
+assertEq(numericTable.rows[0][0], "exp");
+assertEq(numericTable.rows[1][0], "ten");
+assertEq(numericTable.rows[2][0], "half");
+assertEq(numericTable.rows[3][0], "two");
+assertEq(numericTable.rows[4][0], "two-b");
+assertEq(numericTable.rows[5][0], "minus");
+assertEq(numericTable.rows[6][0], "blank");
+
+// A column without a declared type keeps the text comparison.
+let textTable = ui.Table(["Name", "Score"], [["ten", "10"], ["two", "2"]])
+.withRowHeight(20).withColumnTypes(["text"]).withSortable(nil);
+assert(textTable.sortBy(1, true));
+assertEq(textTable.rows[0][1], "10");
+assertEq(textTable.rows[1][1], "2");
+
+// The virtual form reads one key per row and keeps the source-index order.
+let numericScores = ["10", "2", "-1", "2.5", "", "2", "1e2", "0.5"];
+let numericData = [];
+for index in range(0, len(numericScores)) {
+  numericData[len(numericData)] = ["R" + str(index), numericScores[index]];
+}
+fn numericRow(index: int): array {
+  return numericData[index];
+}
+let numericVirtual = ui.Table(["Name", "Score"], [])
+.withRowBuilder(len(numericData), numericRow).withRowHeight(20)
+.withColumnTypes(["text", "number"]).withSortable(nil);
+assert(numericVirtual.sortBy(1, true));
+assertEq(numericVirtual._rowData(0)[0], "R2");
+assertEq(numericVirtual._rowData(1)[0], "R7");
+assertEq(numericVirtual._rowData(2)[0], "R1");
+assertEq(numericVirtual._rowData(3)[0], "R5");
+assertEq(numericVirtual._rowData(4)[0], "R3");
+assertEq(numericVirtual._rowData(5)[0], "R0");
+assertEq(numericVirtual._rowData(6)[0], "R6");
+assertEq(numericVirtual._rowData(7)[0], "R4");
+
+// A sticky header stays at the top of the Scroll viewport while the rows move
+// under it; a sort click and a divider drag still reach the pinned header.
+let stickyRows = [];
+for index in range(0, 100) {
+  stickyRows[len(stickyRows)] = ["R" + str(index), str(index)];
+}
+let sticky = ui.Table(["Name", "Value"], stickyRows)
+.withRowHeight(20).withStickyHeader(true).withSortable(nil);
+let stickyScroll = ui.Scroll(100, sticky);
+let stickyRoot = ui.Window("Sticky table", 240, 100, stickyScroll);
+ui.layout(stickyRoot, 240, 100);
+let stickyTop = findText(ui.commands(sticky), "Name");
+assert(stickyTop != nil);
+assertEq(stickyTop.y, sticky.y +
+int((sticky.headerHeight + sticky.size) / 2));
+assert(stickyScroll.scrollTo(200));
+ui.layout(stickyRoot, 240, 100);
+let stickyHeader = findText(ui.commands(stickyRoot), "Name");
+assert(stickyHeader != nil);
+assertEq(stickyHeader.y, stickyTop.y);
+assert(stickyHeader.y >= sticky.visibleY);
+assert(stickyHeader.y < sticky.visibleY + sticky.headerHeight);
+assert(ui.pointerDown(stickyRoot, 20, sticky.visibleY + 10));
+_ = ui.pointerUp(stickyRoot, 20, sticky.visibleY + 10);
+assertEq(sticky.sortColumn, 0);
+assertEq(sticky.sortAscending, true);
+assertEq(sticky.rows[0][0], "R0");
+assert(ui.pointerDown(stickyRoot, 20, sticky.visibleY + 10));
+_ = ui.pointerUp(stickyRoot, 20, sticky.visibleY + 10);
+assertEq(sticky.sortAscending, false);
+assertEq(sticky.rows[0][0], "R99");
+
+// A click on the pinned header is not a click on the row hidden under it.
+var stickyPick = -1;
+fn onStickyPick(index: int): void {
+  stickyPick = index;
+}
+let stickySelect = ui.Table(["Name", "Value"], stickyRows)
+.withRowHeight(20).withStickyHeader(true).withSelectable(onStickyPick);
+let stickySelectScroll = ui.Scroll(100, stickySelect);
+let stickySelectRoot = ui.Window("Sticky select", 240, 100, stickySelectScroll);
+ui.layout(stickySelectRoot, 240, 100);
+_ = stickySelectScroll.scrollTo(200);
+ui.layout(stickySelectRoot, 240, 100);
+assert(ui.pointerDown(stickySelectRoot, 20, stickySelect.visibleY + 10));
+_ = ui.pointerUp(stickySelectRoot, 20, stickySelect.visibleY + 10);
+assertEq(stickyPick, -1);
+assertEq(stickySelect.selected, -1);
+
+let stickyResize = ui.Table(["A", "B", "C"], stickyRows)
+.withRowHeight(20).withStickyHeader(true).withResizable(true);
+let stickyResizeScroll = ui.Scroll(100, stickyResize);
+let stickyResizeRoot = ui.Window("Sticky resize", 300, 100, stickyResizeScroll);
+ui.layout(stickyResizeRoot, 300, 100);
+_ = stickyResizeScroll.scrollTo(200);
+ui.layout(stickyResizeRoot, 300, 100);
+let stickyStartWidth = stickyResize._widths[0];
+let stickyDivider = stickyResize.x + stickyResize.padding + stickyStartWidth;
+let stickyResizeY = stickyResize.visibleY + 10;
+assert(ui.pointerDown(stickyResizeRoot, stickyDivider, stickyResizeY));
+assertEq(stickyResize.resizing, true);
+assert(ui.pointerDrag(stickyResizeRoot, stickyDivider + 24, stickyResizeY));
+assertEq(stickyResize.columnWidths[0], stickyStartWidth + 24);
+_ = ui.pointerUp(stickyResizeRoot, stickyDivider + 24, stickyResizeY);
+assertEq(stickyResize.resizing, false);
+
+// Without the option the header scrolls away with the rows, exactly as before.
+let scrolling = ui.Table(["Name"], stickyRows).withRowHeight(20);
+let scrollingScroll = ui.Scroll(100, scrolling);
+let scrollingRoot = ui.Window("Scrolling table", 200, 100, scrollingScroll);
+ui.layout(scrollingRoot, 200, 100);
+_ = scrollingScroll.scrollTo(200);
+ui.layout(scrollingRoot, 200, 100);
+let scrollingHeader = findText(ui.commands(scrolling), "Name");
+assert(scrollingHeader != nil);
+assert(scrollingHeader.y < scrolling.visibleY);
+
+// A large flat tree paints only its visible rows inside the Scroll, and its
+// row accessors walk the tree without materializing the visible row list.
+let nodes = [];
+for index in range(0, 100000) {
+  nodes[len(nodes)] = { label: "N" + str(index) };
+}
+let tree = ui.TreeView(nodes, nil).withRowHeight(20);
+let treeScroll = ui.Scroll(100, tree);
+let treeRoot = ui.Window("Virtual tree", 220, 100, treeScroll);
+ui.layout(treeRoot, 220, 100);
+let treeTexts = countTexts(ui.commands(treeRoot));
+assert(treeTexts > 0);
+assert(treeTexts <= 8);
+assert(tree.visibleCount() == 100000);
+
+assert(treeScroll.scrollTo(treeScroll.maxOffset()));
+ui.layout(treeRoot, 220, 100);
+let treeBottom = ui.commands(treeRoot);
+var foundLastNode = false;
+for command in treeBottom {
+  if (command.kind == "text" && command.text == "N99999") {
+    foundLastNode = true;
+  }
+}
+assert(foundLastNode);
+
+// Selecting and reading a deep row does not depend on the rows above it.
+assert(tree.select(99999));
+assert(tree.selectedNode()["label"] == "N99999");
+
+// An expanded branch counts and paints only its visible rows too.
+let children = [];
+for index in range(0, 20000) {
+  children[len(children)] = { label: "C" + str(index) };
+}
+let nestedNodes = [{ label: "root", children: children, expanded: true }];
+let nested = ui.TreeView(nestedNodes, nil).withRowHeight(20);
+let nestedScroll = ui.Scroll(100, nested);
+let nestedRoot = ui.Window("Virtual branch", 220, 100, nestedScroll);
+ui.layout(nestedRoot, 220, 100);
+assert(nested.visibleCount() == 20001);
+assert(countTexts(ui.commands(nestedRoot)) <= 8);
+assert(nested.select(20000));
+assert(nested.selectedNode()["label"] == "C19999");
+
+// Collapsing the branch drops every child from the count and the painting.
+assert(nested.select(0));
+assert(nested.collapse());
+assert(nested.visibleCount() == 1);
+ui.layout(nestedRoot, 220, 100);
+let collapsedTexts = countTexts(ui.commands(nestedRoot));
+assert(collapsedTexts > 0);
+assert(collapsedTexts <= 2);
+assert(nested.expand());
+assert(nested.visibleCount() == 20001);
+
+print("table " + str(tableBuilt) + " tree " + str(treeTexts));

@@ -46,7 +46,11 @@ fn find(n: int): int|error {
   return n;
 }
 assertEq(find(5), 5);
-assertEq(find(-1).code, 1);
+// A member is only reachable through the alternative that declares it, so a
+// union read narrows first; `as error` is the checked downcast that raises when
+// the value is the other half.
+let failed = find(-1) as error;
+assertEq(failed.code, 1);
 
 // Compared by value (message and code), like strings.
 assertEq(error("x", 1), error("x", 1));

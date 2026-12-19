@@ -1,0 +1,106 @@
+// PHASE 9.14: `std.fs` and `std.fs.dir` on the WebAssembly backend.
+//
+// The module reaches the file system through the host's `oskel.fs*` imports,
+// so the same program creates, reads, seeks, renames and removes real files on
+// the VM and in the module. The harness runs the VM first and compares its
+// output with the module's, byte for byte, so every assertion here is also a
+// VM/AOT parity check of the error wording.
+
+import std.fs;
+import std.fs.dir as dir;
+import std.path as path;
+
+fn expectError(result: any, expected: string): void {
+  assert(!result.ok, "expected a runtime error");
+  assertEq(result.error.message, expected);
+}
+
+// A directory per engine and host keeps a parallel CTest run from colliding
+// with the VM reference run in the same harness: `arch()` separates the VM
+// from the module, and the harness passes the host name as the first argument
+// so the Node and WASI tests do not share a tree.
+var suffix = arch();
+if (len(args()) > 0) {
+  suffix = args()[0];
+}
+let base = "target/fs-" + suffix;
+if (dir.exists(base)) {
+  dir.removeTree(base);
+}
+dir.makePath(base + "/sub");
+assert(dir.exists(base));
+assert(dir.isDir(base));
+assert(!dir.exists(base + "/missing"));
+
+std.fs.writeText(base + "/a.txt", "hello");
+assertEq(std.fs.readText(base + "/a.txt"), "hello");
+std.fs.appendText(base + "/a.txt", " world");
+assertEq(std.fs.readText(base + "/a.txt"), "hello world");
+assert(fileExists(base + "/a.txt"));
+assert(!fileExists(base + "/missing.txt"));
+
+let file = std.fs.open(base + "/a.txt", "r");
+assertEq(file.read(5), "hello");
+assertEq(file.seek(0, "start"), 0);
+assertEq(file.readAll(), "hello world");
+assertEq(file.seek(0, "end"), 11);
+assertEq(file.position(), 11);
+assertEq(file.size(), 11);
+file.close();
+assert(file.isClosed());
+expectError(pcall(() => fsRead(file.handle, 1)), "fsRead() used a closed file handle");
+
+// The errors name the failing operation and the path, like the VM's.
+expectError(pcall(() => readFile(base + "/missing.txt")),
+"cannot read file '" + base + "/missing.txt'");
+expectError(pcall(() => fsOpen(base + "/a.txt", "x")),
+"fsOpen() mode must be 'r', 'w' or 'a'");
+expectError(pcall(() => fsOpen(base + "/a.txt", "rb")),
+"fsOpen() mode must be 'r', 'w' or 'a'");
+expectError(pcall(() => fsSeek(123, 0, "s")),
+"fsSeek() expects a file handle, got 'int'");
+let probe = std.fs.open(base + "/a.txt", "r");
+expectError(pcall(() => fsSeek(probe.handle, 0, "x")),
+"fsSeek() origin must be 's', 'c' or 'e'");
+probe.close();
+expectError(pcall(() => fsRemove(base + "/missing.txt")),
+"cannot remove '" + base + "/missing.txt'");
+expectError(pcall(() => fsStat(base + "/missing.txt")),
+"cannot stat '" + base + "/missing.txt'");
+expectError(pcall(() => fsList(base + "/missing")),
+"cannot list directory '" + base + "/missing'");
+
+dir.rename(base + "/a.txt", base + "/b.txt");
+assert(!dir.exists(base + "/a.txt"));
+assert(dir.exists(base + "/b.txt"));
+assertEq(dir.listDir(base), ["b.txt", "sub"]);
+
+let info = dir.stat(base + "/b.txt");
+assert(info.isFile);
+assert(!info.isDir);
+assertEq(info.size, 11);
+assert(info.modified > 0);
+let sub = dir.stat(base + "/sub");
+assert(sub.isDir);
+assert(!sub.isFile);
+
+dir.makeDir(base + "/empty");
+assertEq(dir.listDir(base), ["b.txt", "empty", "sub"]);
+dir.removeDir(base + "/empty");
+assertEq(dir.listDir(base), ["b.txt", "sub"]);
+
+// The virtual current directory round-trips, and a relative path resolves
+// against it.
+let cwd = dir.currentDir();
+assert(len(cwd) > 0);
+dir.changeDir(base);
+assertEq(path.basename(dir.currentDir()), path.basename(base));
+assert(dir.exists("b.txt"));
+dir.changeDir(cwd);
+assertEq(dir.currentDir(), cwd);
+
+dir.remove(base + "/b.txt");
+assert(!dir.exists(base + "/b.txt"));
+dir.removeTree(base);
+assert(!dir.exists(base));
+print("wasm fs ok");

@@ -1,0 +1,250 @@
+/**
+ * `std.ui.widgets.Alert` is a class module: one file, one public class.
+ */
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+/**
+ * A coloured message banner. `withTitle` adds a heading and `withKind` picks
+ * info, success, warning or error colours. When `onClose` is not nil, the
+ * widget paints a close button and a click on it runs the callback; without
+ * one it is display-only and takes no pointer events.
+ */
+class Alert extends Component {
+  title: string = "";
+  message: string;
+  onClose;
+  kind: string = "info";
+  size: int = 12;
+  titleSize: int = 13;
+  padding: int = 12;
+  gap: int = 6;
+  closeSize: int = 18;
+  accentWidth: int = 4;
+  background: int = 0xFFEFF6FF;
+  borderColor: int = 0xFFBFDBFE;
+  color: int = 0xFF1E3A8A;
+  accentColor: int = 0xFF2563EB;
+  closeColor: int = 0xFF1E3A8A;
+  disabledColor: int = 0xFF9CA3AF;
+  hoverColor: int = 0xFFDBEAFE;
+  pressedColor: int = 0xFFBFDBFE;
+  titleWeight: int = 600;
+  shadowColor: int = 0;
+  shadowBlur: int = 0;
+  shadowDy: int = 0;
+  lines: array = [];
+  lineHeight: int = 0;
+
+  /** Creates the widget. */
+  fn init(message: string, onClose: any) {
+    self.message = message;
+    self.onClose = onClose;
+    self.lineHeight = int(self.size * 1.4);
+    self.lines = [message];
+  }
+
+  /** Returns the widget with `title` set. */
+  fn withTitle(title: string) {
+    self.title = title;
+    return self;
+  }
+
+  /** Returns the widget with `kind`. */
+  fn withKind(kind: string) {
+    self.kind = kind;
+    if (kind == "success") {
+      self.background = 0xFFECFDF5;
+      self.borderColor = 0xFFA7F3D0;
+      self.color = 0xFF065F46;
+      self.accentColor = 0xFF059669;
+      self.closeColor = 0xFF065F46;
+      self.hoverColor = 0xFFD1FAE5;
+      self.pressedColor = 0xFFA7F3D0;
+    } else if (kind == "warning") {
+      self.background = 0xFFFFFBEB;
+      self.borderColor = 0xFFFDE68A;
+      self.color = 0xFF92400E;
+      self.accentColor = 0xFFD97706;
+      self.closeColor = 0xFF92400E;
+      self.hoverColor = 0xFFFEF3C7;
+      self.pressedColor = 0xFFFDE68A;
+    } else if (kind == "error") {
+      self.background = 0xFFFEF2F2;
+      self.borderColor = 0xFFFECACA;
+      self.color = 0xFF991B1B;
+      self.accentColor = 0xFFDC2626;
+      self.closeColor = 0xFF991B1B;
+      self.hoverColor = 0xFFFEE2E2;
+      self.pressedColor = 0xFFFECACA;
+    } else {
+      self.kind = "info";
+      self.background = 0xFFEFF6FF;
+      self.borderColor = 0xFFBFDBFE;
+      self.color = 0xFF1E3A8A;
+      self.accentColor = 0xFF2563EB;
+      self.closeColor = 0xFF1E3A8A;
+      self.hoverColor = 0xFFDBEAFE;
+      self.pressedColor = 0xFFBFDBFE;
+    }
+    return self;
+  }
+
+  /** Returns the widget with its colours set. */
+  fn withStyle(background: int, borderColor: int, color: int,
+  accentColor: int) {
+    self.background = background;
+    self.borderColor = borderColor;
+    self.color = color;
+    self.accentColor = accentColor;
+    self.closeColor = color;
+    return self;
+  }
+
+  /** Returns the widget with its padding and font size set. */
+  fn withSize(padding: int, size: int) {
+    self.padding = padding > 0 ? padding : 0;
+    self.size = size > 0 ? size : 12;
+    self.lineHeight = int(self.size * 1.4);
+    return self;
+  }
+
+  fn _textWidth(): int {
+    return self.accentWidth + 8;
+  }
+
+  fn _closeReserve(): int {
+    if (self.onClose == nil) {
+      return 0;
+    }
+    return self.closeSize + self.gap;
+  }
+
+  fn _contentWidth(width: int): int {
+    var inner = width - self.padding * 2 - self._textWidth() -
+    self._closeReserve();
+    if (inner < 0) {
+      inner = 0;
+    }
+    return inner;
+  }
+
+  fn _layoutLines(width: int, measure: function): void {
+    let inner = self._contentWidth(width);
+    if (width > 0 && inner > 0) {
+      self.lines = internal.wrapText(self.message, self.size, inner, measure);
+    } else {
+      self.lines = [self.message];
+    }
+    self.lineHeight = int(self.size * 1.4);
+  }
+
+  /** Measures the widget within `maxWidth` using `measure` for text. */
+  fn measure(maxWidth: int, measure: function): array {
+    self._layoutLines(maxWidth, measure);
+    var textWidth = 0;
+    if (self.title != "") {
+      textWidth = measure(self.title, self.titleSize);
+    }
+    for line in self.lines {
+      textWidth = internal.max(textWidth, measure(line, self.size));
+    }
+    let natural = textWidth + self.padding * 2 + self._textWidth() +
+    self._closeReserve();
+    var width = natural;
+    if (maxWidth > 0 && maxWidth < width) {
+      width = maxWidth;
+    }
+    var height = self.padding * 2 + len(self.lines) * self.lineHeight;
+    if (self.title != "") {
+      height = height + self.titleSize + self.gap;
+    }
+    return [width, height];
+  }
+
+  /** Places the widget at `x, y` with size `w, h`. */
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    self._layoutLines(w, measure);
+    return self;
+  }
+
+  fn _closeX(): int {
+    return self.x + self.w - self.padding - self.closeSize;
+  }
+
+  fn _closeY(): int {
+    return self.y + self.padding;
+  }
+
+  /** Appends the widget's display-list commands to `out`. */
+  fn collect(out: array) {
+    let border = internal.pushRound(out, "rect", self.x, self.y, self.w,
+    self.h, self.borderColor, "", 0, self.radius);
+    if (self.shadowColor != 0 && self.shadowBlur > 0) {
+      _ = internal.withShadow(border, self.shadowColor, self.shadowBlur,
+      self.shadowDy);
+    }
+    let innerRadius = self.radius > 1 ? self.radius - 1 : 0;
+    internal.pushRound(out, "rect", self.x + 1, self.y + 1, self.w - 2,
+    self.h - 2, self.background, "", 0, innerRadius);
+    internal.pushRound(out, "rect", self.x + 1, self.y + 1, self.accentWidth,
+    self.h - 2, self.accentColor, "", 0, int(self.accentWidth / 2));
+    let textX = self.x + self.padding + self._textWidth();
+    var baseline = self.y + self.padding + self.size;
+    if (self.title != "") {
+      let title = internal.push(out, "text", textX,
+      self.y + self.padding + self.titleSize, self._contentWidth(self.w),
+      self.titleSize, self.color, self.title, self.titleSize);
+      if (self.titleWeight != 400) {
+        _ = internal.withTextStyle(title, self.titleWeight, 0, 0);
+      }
+      baseline = self.y + self.padding + self.titleSize + self.gap + self.size;
+    }
+    for line in self.lines {
+      internal.push(out, "text", textX, baseline,
+      self._contentWidth(self.w), self.lineHeight, self.color, line,
+      self.size);
+      baseline = baseline + self.lineHeight;
+    }
+    if (self.onClose != nil) {
+      var closeBackground = self.background;
+      if (self.disabled) {
+        closeBackground = self.background;
+      } else if (self.pressed) {
+        closeBackground = self.pressedColor;
+      } else if (self.hover) {
+        closeBackground = self.hoverColor;
+      }
+      internal.push(out, "rect", self._closeX(), self._closeY(),
+      self.closeSize, self.closeSize, closeBackground, "", 0);
+      let closeIcon = internal.min(10, self.closeSize - 4);
+      internal.icon(out, "x",
+      self._closeX() + int((self.closeSize - closeIcon) / 2),
+      self._closeY() + int((self.closeSize - closeIcon) / 2), closeIcon,
+      self.disabled ? self.disabledColor : self.closeColor);
+    }
+  }
+
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
+  fn hitTest(x: int, y: int) {
+    if (self.disabled || self.onClose == nil) {
+      return nil;
+    }
+    if (x >= self._closeX() && x < self._closeX() + self.closeSize &&
+    y >= self._closeY() && y < self._closeY() + self.closeSize) {
+      return self;
+    }
+    return nil;
+  }
+
+  /** Activates the widget; true when it handled the activation. */
+  fn activate(): bool {
+    if (self.disabled || self.onClose == nil) {
+      return false;
+    }
+    self.onClose();
+    return true;
+  }
+}

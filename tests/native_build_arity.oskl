@@ -1,5 +1,5 @@
 // Fixture for `oskel build` (tests/build_binary.cmake): calling a function
-// value with the wrong number of arguments (BACKLOG §12 item 3). A direct call
+// value with the wrong number of arguments (PHASE 7c.5b.6). A direct call
 // is checked at compile time, so the runtime check is only reachable through a
 // value -- `var f = two; f(1)`. The VM raises `two() expects 2 arguments, got
 // 1`, and `pcall` turns that into a value, so the message is compared rather

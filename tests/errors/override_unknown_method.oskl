@@ -1,0 +1,12 @@
+// expect-exit: 65
+// expect-message: no method of 'Animal' or of an implemented interface declares it
+// The parent has no method with this name: the annotation catches a rename or a
+// typo that would otherwise turn the child's method into a silent addition.
+class Animal {
+  fn speak(): string { return "..."; }
+}
+
+class Dog extends Animal {
+  @Override
+  fn bark(): string { return "woof"; }
+}

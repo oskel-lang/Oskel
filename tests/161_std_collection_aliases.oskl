@@ -1,0 +1,144 @@
+// std.collections: the `Map` update surface, the bulk `ArrayList`
+// operations and the conventional collection spellings.
+//
+// Everything here is plain Oskel over arrays, maps and closures, so the VM,
+// the AOT backend and WebAssembly must agree. The native fixture prints the
+// same operations; this file also pins the panic-free query semantics.
+
+import std.collections;
+import std.collections.*;
+import std.collections as c;
+import { ArrayList, HashMap } from std.collections;
+import std.collections.ArrayList;
+import std.collections.HashMap;
+import std.collections.LinkedHashMap;
+import std.collections.HashSet;
+import std.collections.ArrayDeque;
+import std.collections.LinkedQueue;
+import std.collections.LinkedStack;
+
+// --- ArrayList bulk operations ---------------------------------------------
+
+let xs = ArrayList();
+xs.addAll([1, 2, 3, 2, 4]);
+assertEq(xs.containsAll([1, 4]), true);
+assertEq(xs.containsAll([1, 9]), false);
+assertEq(xs.removeIf((x: any) => x == 2), xs);
+assertEq(xs.toArray(), [1, 3, 4]);
+assertEq(xs.retainAll([4, 1]), xs);
+assertEq(xs.toArray(), [1, 4]);
+assertEq(xs.removeAll([4, 9]), xs);
+assertEq(xs.toArray(), [1]);
+assertEq(xs.equals(ArrayList().add(1)), true);
+assertEq(xs.equals(ArrayList().add(2)), false);
+assertEq(xs.equals([1]), false);
+
+// --- HashMap update surface -------------------------------------------------
+
+let map = HashMap();
+map.put("a", 1);
+assertEq(map.getOrDefault("a", 9), 1);
+assertEq(map.getOrDefault("z", 9), 9);
+
+var absentCalls = 0;
+assertEq(map.computeIfAbsent("a", (k: any) => {
+  absentCalls = absentCalls + 1;
+  return 99;
+}), 1);
+assertEq(absentCalls, 0);
+assertEq(map.computeIfAbsent("b", (k: any) => {
+  absentCalls = absentCalls + 1;
+  return 2;
+}), 2);
+assertEq(absentCalls, 1);
+assertEq(map.get("b"), 2);
+assertEq(map.computeIfAbsent("e", (k: any) => nil), nil);
+assertEq(map.has("e"), false);
+
+assertEq(map.computeIfPresent("b", (k: any, v: any) => v + 10), 12);
+assertEq(map.computeIfPresent("missing", (k: any, v: any) => 1), nil);
+assertEq(map.computeIfPresent("b", (k: any, v: any) => nil), nil);
+assertEq(map.has("b"), false);
+
+assertEq(map.compute("c", (k: any, v: any) => (v == nil ? 5 : v + 1)), 5);
+assertEq(map.compute("c", (k: any, v: any) => (v == nil ? 5 : v + 1)), 6);
+assertEq(map.compute("c", (k: any, v: any) => nil), nil);
+assertEq(map.has("c"), false);
+
+assertEq(map.merge("d", 3, (a: any, b: any) => a + b), 3);
+assertEq(map.merge("d", 4, (a: any, b: any) => a + b), 7);
+assertEq(map.merge("d", 5, (a: any, b: any) => nil), nil);
+assertEq(map.has("d"), false);
+map.put("d", 9);
+assertEq(map.merge("d", nil, (a: any, b: any) => a + b), nil);
+assertEq(map.has("d"), false);
+
+map.put("x", 1).put("y", 2);
+assertEq(map.replaceAll((k: any, v: any) => v + 1), map);
+assertEq(map.get("x"), 2);
+assertEq(map.get("y"), 3);
+let nilMap = HashMap();
+nilMap.put("n", 1);
+nilMap.replaceAll((k: any, v: any) => nil);
+assertEq(nilMap.has("n"), true);
+assertEq(nilMap.get("n"), nil);
+
+let keys = map.keySet();
+assertEq(type(keys), "HashSet");
+assertEq(keys.contains("a"), true);
+assertEq(keys.contains("x"), true);
+assertEq(map.entrySet(), map.entries());
+
+var forEachSeen = [];
+map.forEach((k: any, v: any) => forEachSeen[len(forEachSeen)] = k);
+assertEq(len(forEachSeen), map.size());
+
+let linked = LinkedHashMap();
+linked.put("b", 2).put("a", 1);
+assertEq(linked.getOrDefault("a", 0), 1);
+assertEq(linked.getOrDefault("z", 0), 0);
+assertEq(linked.computeIfAbsent("c", (k: any) => 3), 3);
+assertEq(linked.computeIfPresent("c", (k: any, v: any) => v + 1), 4);
+assertEq(linked.compute("d", (k: any, v: any) => 4), 4);
+assertEq(linked.merge("d", 2, (a: any, b: any) => a + b), 6);
+assertEq(linked.replaceAll((k: any, v: any) => v + 1), linked);
+assertEq(linked.keys(), ["b", "a", "c", "d"]);
+assertEq(linked.values(), [3, 2, 5, 7]);
+assertEq(type(linked.keySet()), "HashSet");
+assertEq(linked.entrySet(), linked.entries());
+var linkedSeen = [];
+linked.forEach((k: any, v: any) => linkedSeen[len(linkedSeen)] = k);
+assertEq(len(linkedSeen), 4);
+
+// --- conventional collection spellings -------------------------------------
+
+let deque: ArrayDeque = ArrayDeque();
+deque.pushBack(2).pushFront(1);
+assertEq(deque.toArray(), [1, 2]);
+assertEq(deque.popFront(), 1);
+assertEq(deque.popBack(), 2);
+assertEq(type(deque), "ArrayDeque");
+
+let queue: LinkedQueue = LinkedQueue();
+queue.enqueue("a").enqueue("b");
+assertEq(queue.dequeue(), "a");
+assertEq(queue.peek(), "b");
+assertEq(type(queue), "LinkedQueue");
+
+let stack: LinkedStack = LinkedStack();
+stack.push(1).push(2);
+assertEq(stack.pop(), 2);
+assertEq(stack.peek(), 1);
+assertEq(type(stack), "LinkedStack");
+
+let facadeDeque = c.ArrayDeque();
+facadeDeque.pushBack(1);
+assertEq(facadeDeque.toArray(), [1]);
+let facadeQueue = LinkedQueue();
+facadeQueue.push(1);
+assertEq(facadeQueue.toArray(), [1]);
+let facadeStack = LinkedStack();
+facadeStack.push(1);
+assertEq(facadeStack.toArray(), [1]);
+
+print("collection aliases ok");

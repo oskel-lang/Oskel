@@ -1,0 +1,91 @@
+// Fixture for `oskel build` (PHASE 14.2): a loop that keeps an `int` global in
+// a register for its whole body and publishes the global table once, at the
+// exit label.
+//
+// A global is promoted only when the chunk proves every write to it stores an
+// `int` and the loop's own read is one the compiler proved assigned. The
+// fixture covers the promoted shapes (a top-level accumulator, a `break`, a
+// `while` over two globals, a store of a constant) beside the ones that must
+// stay on the table (a call inside the loop, a closure that writes the global
+// with a string), and every case has to agree with the VM byte for byte.
+
+// A top-level accumulator over a global bound.
+var acc: int = 0;
+var limit: int = 5;
+for (var i: int = 0; i < limit; i += 1) {
+  acc = acc + i * 2;
+}
+print(acc);
+
+// `break` leaves through a jump, and the publish sits at the exit label, so the
+// table still holds what the loop computed.
+var stopped: int = 0;
+for (var i: int = 0; i < 10; i += 1) {
+  stopped = stopped + i;
+  if (i == 3) {
+    break;
+  }
+}
+print(stopped);
+
+// A `while` whose counter and accumulator are both globals.
+var k: int = 0;
+var sum: int = 0;
+while (k < 4) {
+  sum = sum + k * k;
+  k = k + 1;
+}
+print(sum);
+print(k);
+
+// A second loop reads what the first published: the exit label is the only
+// writer between them.
+for (var i: int = 0; i < 3; i += 1) {
+  sum = sum + 1;
+}
+print(sum);
+
+// A global stored from a constant. The constant's register is shared with
+// another value in the body, so the store has to read the value the constant
+// left there and not the previous iteration's.
+var constant: int = 0;
+var rounds: int = 4;
+for (var i: int = 0; i < rounds; i += 1) {
+  constant = 7;
+}
+print(constant);
+
+// A negative accumulator, so the published payload carries the sign.
+var delta: int = 0;
+for (var i: int = 0; i < 6; i += 1) {
+  delta = delta - 3;
+}
+print(delta);
+
+// The global is read by a call inside the loop, so nothing is promoted and the
+// table is written per turn.
+var counted: int = 0;
+for (var i: int = 0; i < 3; i += 1) {
+  counted = counted + 1;
+  print(counted);
+}
+print(counted);
+
+// A closure writes the global with a string, so no write in the chunk stores an
+// `int` and the loop keeps the table.
+var shared: int = 1;
+fn spoil(): void {
+  shared = "text";
+}
+for (var i: int = 0; i < 4; i += 1) {
+  shared = shared + 1;
+}
+print(shared);
+
+// A global the loop only reads: the value comes from outside the range.
+var step: int = 3;
+var total: int = 0;
+for (var i: int = 0; i < 4; i += 1) {
+  total = total + step;
+}
+print(total);

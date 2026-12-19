@@ -1,0 +1,227 @@
+/**
+ * `oskelp metadata`: the workspace as JSON, in the documented shape.
+ *
+ * The layout is fixed and indented by hand, because editors and tools parse it
+ * and the two implementations must agree byte for byte.
+ */
+
+import std.path as path;
+
+import oskelp.files as files;
+import oskelp.manifest as manifest;
+
+fn _hex4(code: int): string {
+  let digits = "0123456789abcdef";
+  var out = "";
+  var shift = 12;
+  while (shift >= 0) {
+    out = out + digits[(code >> shift) & 15];
+    shift = shift - 4;
+  }
+  return out;
+}
+
+/** Escapes `text` for JSON. */
+fn escape(text: string): string {
+  var out = "";
+  var index = 0;
+  while (index < len(text)) {
+    let character = text[index];
+    let code = ord(character);
+    if (character == "\"") {
+      out = out + "\\\"";
+    } else if (character == "\\") {
+      out = out + "\\\\";
+    } else if (code == 8) {
+      out = out + "\\b";
+    } else if (code == 12) {
+      out = out + "\\f";
+    } else if (code == 10) {
+      out = out + "\\n";
+    } else if (code == 13) {
+      out = out + "\\r";
+    } else if (code == 9) {
+      out = out + "\\t";
+    } else if (code < 32) {
+      out = out + "\\u" + _hex4(code);
+    } else {
+      out = out + character;
+    }
+    index = index + 1;
+  }
+  return out;
+}
+
+/** Quotes `value` as a JSON string. */
+fn text(value: string): string {
+  return "\"" + escape(value) + "\"";
+}
+
+/** Quotes `value`, or answers `null` when it is empty. */
+fn nullable(value: string): string {
+  return value == "" ? "null" : text(value);
+}
+
+/** Normalises `value` to forward slashes. */
+fn slashes(value: string): string {
+  return value.replace("\\", "/");
+}
+
+fn _targetName(base: string, file: string): string {
+  var name = slashes(path.relative(base, file));
+  if (name.endsWith(".oskl")) {
+    name = name[0: len(name) - 5];
+  }
+  return name;
+}
+
+fn _targets(package: map): string {
+  let entries = [];
+  if (package.entry != "") {
+    let entry = manifest.absolute(path.join(package.dir, package.entry));
+    entries.push({kind: "bin", name: package.name, path: entry});
+  }
+  for kind in ["test", "bench"] {
+    let directory = path.join(package.dir, kind == "test" ? "tests" : "benches");
+    for file in files.sourceFiles(directory) {
+      entries.push({kind: kind, name: _targetName(directory, file), path: manifest.absolute(file)});
+    }
+  }
+  var out = "      \"targets\": [";
+  var index = 0;
+  for entry in entries {
+    if (index != 0) {
+      out = out + ",";
+    }
+    out = out + "\n        {\n"
+    + "          \"kind\": " + text(entry.kind) + ",\n"
+    + "          \"name\": " + text(entry.name) + ",\n"
+    + "          \"src_path\": " + text(slashes(entry.path)) + "\n"
+    + "        }";
+    index = index + 1;
+  }
+  if (index != 0) {
+    out = out + "\n      ";
+  }
+  return out + "]";
+}
+
+fn _dependency(package: map, name: string, resolution: map, noDeps: bool): string {
+  let record = package.deps[name];
+  let resolved = noDeps ? nil : resolution.packages[name];
+  let version = resolved != nil ? resolved.version : record.req;
+  let source = resolved != nil ? resolved.source : "";
+  var location = "";
+  if (record.kind != "registry") {
+    location = slashes(manifest.absolute(path.join(package.dir, record.path)));
+  }
+  return "        {\n"
+  + "          \"name\": " + text(name) + ",\n"
+  + "          \"version\": " + nullable(version) + ",\n"
+  + "          \"path\": " + nullable(location) + ",\n"
+  + "          \"requirement\": " + nullable(record.req) + ",\n"
+  + "          \"source\": " + nullable(source) + "\n"
+  + "        }";
+}
+
+fn _package(package: map, resolution: map, noDeps: bool): string {
+  var out = "    {\n"
+  + "      \"name\": " + text(package.name) + ",\n"
+  + "      \"version\": " + text(package.version) + ",\n"
+  + "      \"manifest_path\": " + text(slashes(package.path)) + ",\n"
+  + "      \"source\": " + nullable(package.source) + ",\n"
+  + "      \"dependencies\": [";
+  let names = manifest.dependencyNames(package);
+  var index = 0;
+  for name in names {
+    if (index != 0) {
+      out = out + ",";
+    }
+    out = out + "\n" + _dependency(package, name, resolution, noDeps);
+    index = index + 1;
+  }
+  if (index != 0) {
+    out = out + "\n      ";
+  }
+  out = out + "],\n";
+  out = out + _targets(package) + "\n";
+  return out + "    }";
+}
+
+// The whole document. `workspace` carries the root directory and the member
+// names, `packages` is a name -> package record map (`{name, version, path,
+// source, dir, entry, deps}`), `included` the names `--package` narrows to, and
+// `root` the name `resolve.root` reports (empty for a virtual workspace root).
+/** Builds the `metadata` JSON document. */
+fn document(workspace: map, packages: map, included: map, root: string, resolution: map, formatVersion: int, noDeps: bool): string {
+  var out = "{\n";
+  out = out + "  \"version\": " + str(formatVersion) + ",\n";
+  out = out + "  \"workspace_root\": " + text(slashes(workspace.rootDir)) + ",\n";
+  out = out + "  \"target_directory\": " + text(slashes(path.join(workspace.rootDir, "target"))) + ",\n";
+  out = out + "  \"workspace_members\": [";
+  var memberIndex = 0;
+  for member in workspace.members {
+    if (memberIndex != 0) {
+      out = out + ", ";
+    }
+    out = out + text(member.name);
+    memberIndex = memberIndex + 1;
+  }
+  out = out + "],\n";
+  out = out + "  \"packages\": [";
+  var index = 0;
+  for name in packages.keys().sorted() {
+    if (!included.has(name)) {
+      continue;
+    }
+    if (index != 0) {
+      out = out + ",";
+    }
+    out = out + "\n" + _package(packages[name], resolution, noDeps);
+    index = index + 1;
+  }
+  if (index != 0) {
+    out = out + "\n  ";
+  }
+  out = out + "],\n";
+  if (noDeps) {
+    out = out + "  \"resolve\": null\n";
+  } else {
+    out = out + "  \"resolve\": {\n";
+    out = out + "    \"root\": " + nullable(root) + ",\n";
+    out = out + "    \"nodes\": [";
+    var node = 0;
+    for name in packages.keys().sorted() {
+      if (!included.has(name)) {
+        continue;
+      }
+      if (node != 0) {
+        out = out + ",";
+      }
+      let package = packages[name];
+      out = out + "\n      {\n"
+      + "        \"name\": " + text(package.name) + ",\n"
+      + "        \"version\": " + text(package.version) + ",\n"
+      + "        \"dependencies\": [";
+      var dependency = 0;
+      for dependencyName in manifest.dependencyNames(package) {
+        if (!included.has(dependencyName)) {
+          continue;
+        }
+        if (dependency != 0) {
+          out = out + ", ";
+        }
+        out = out + text(dependencyName);
+        dependency = dependency + 1;
+      }
+      out = out + "]\n      }";
+      node = node + 1;
+    }
+    if (node != 0) {
+      out = out + "\n    ";
+    }
+    out = out + "]\n";
+    out = out + "  }\n";
+  }
+  return out + "}\n";
+}

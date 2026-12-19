@@ -1,0 +1,310 @@
+/**
+ * The `oskel.toml` manifest: loading, validation and the dependency table.
+ *
+ * A loaded manifest is a map with `name`, `version` and `entry` (the validated
+ * `[package]` table), `dir` and `path` (absolute) and `deps`, a name ->
+ * dependency record map. `load` answers `{ok, error, value}` rather than
+ * raising, so the caller owns the exit code and the `oskelp: error:` line.
+ */
+
+import std.fs;
+import std.fs.dir as dirs;
+import std.path as path;
+import std.semver as semver;
+import std.toml;
+
+// A dependency record: `kind` is "path" or "registry"; `path` is the path as
+// written in the manifest, `req` the version requirement as written, and `raw`
+// is whichever of the two the lockfile spells in its `source` field.
+
+// A package (and dependency) name is an Oskel identifier: a letter or `_`,
+// then letters, digits and `_`.
+/** True when `name` is a valid package name. */
+fn isIdentifier(name: string): bool {
+  if (len(name) == 0) {
+    return false;
+  }
+  let first = name[0];
+  if (!_isAlpha(first) && first != "_") {
+    return false;
+  }
+  var index = 0;
+  while (index < len(name)) {
+    let character = name[index];
+    if (!_isAlpha(character) && !_isDigit(character) && character != "_") {
+      return false;
+    }
+    index = index + 1;
+  }
+  return true;
+}
+
+fn _isAlpha(character: string): bool {
+  return (character >= "a" && character <= "z") || (character >= "A" && character <= "Z");
+}
+
+fn _isDigit(character: string): bool {
+  return character >= "0" && character <= "9";
+}
+
+/** Returns `target` as an absolute path. */
+fn absolute(target: string): string {
+  if (path.isAbsolute(target)) {
+    return path.normalize(target);
+  }
+  return path.normalize(path.join(dirs.currentDir(), target));
+}
+
+fn _field(table: map, key: string, where: string): map {
+  let value = table[key];
+  if (type(value) != "string" || len(value) == 0) {
+    return {ok: false, error: "${where} needs a non-empty string '${key}'"};
+  }
+  return {ok: true, error: "", value: value};
+}
+
+fn _dependency(name: string, value: any): map {
+  if (type(value) == "string") {
+    if (len(value) == 0) {
+      return {ok: false, error: "dependency '${name}' has an empty version requirement"};
+    }
+    return {ok: true, error: "", value: {kind: "registry", req: value, path: "", raw: value, version: ""}};
+  }
+  if (type(value) == "map") {
+    let target = value["path"];
+    if (type(target) == "string" && len(target) > 0) {
+      let declaredVersion = value["version"];
+      var version = "";
+      if (type(declaredVersion) == "string") {
+        if (!semver.isValid(declaredVersion)) {
+          return {
+            ok: false,
+            error: "dependency '${name}' version '${declaredVersion}' is not 'major.minor.patch'"
+          };
+        }
+        version = declaredVersion;
+      } else if (declaredVersion != nil) {
+        return {ok: false, error: "dependency '${name}' 'version' must be a string"};
+      }
+      return {
+        ok: true,
+        error: "",
+        value: {kind: "path", req: "", path: target, raw: target, version: version}
+      };
+    }
+    let requirement = value["version"];
+    if (type(requirement) == "string" && len(requirement) > 0) {
+      return {
+        ok: true,
+        error: "",
+        value: {kind: "registry", req: requirement, path: "", raw: requirement, version: ""}
+      };
+    }
+  }
+  return {ok: false, error: "dependency '${name}' needs a 'path' or a 'version' requirement"};
+}
+
+// The `[annotations]` table: the programs that process the model, in order, and
+// the directory their generated modules are written to. `output` defaults to
+// `src/generated`; a package without the section has no processors.
+fn _annotationsSection(document: map, warnings: array): map {
+  let processors = [];
+  var output = "src/generated";
+  if (!document.has("annotations")) {
+    return {ok: true, error: "", value: {processors: processors, output: output}};
+  }
+  let section = document["annotations"];
+  if (type(section) != "map") {
+    return {ok: false, error: "[annotations] must be a table"};
+  }
+  if (section.has("processors")) {
+    let declared = section["processors"];
+    if (type(declared) != "array") {
+      return {ok: false, error: "[annotations] 'processors' must be an array of strings"};
+    }
+    for processor in declared {
+      if (type(processor) != "string" || len(processor) == 0) {
+        return {
+          ok: false,
+          error: "[annotations] 'processors' must be an array of non-empty strings"
+        };
+      }
+      processors.push(processor);
+    }
+  }
+  if (section.has("output")) {
+    let declaredOutput = section["output"];
+    if (type(declaredOutput) != "string" || len(declaredOutput) == 0) {
+      return {ok: false, error: "[annotations] 'output' must be a non-empty string"};
+    }
+    output = declaredOutput;
+  }
+  for key in section.keys().sorted() {
+    if (key != "processors" && key != "output") {
+      warnings.push("[annotations] unknown key '${key}'");
+    }
+  }
+  return {ok: true, error: "", value: {processors: processors, output: output}};
+}
+
+// Walks up from `directory` to the file system root looking for `oskel.toml`.
+/** Finds the manifest above `directory`. */
+fn findUpward(directory: string): string {
+  var current = directory;
+  while (true) {
+    let candidate = path.join(current, "oskel.toml");
+    if (fs.exists(candidate)) {
+      return candidate;
+    }
+    let parent = path.dirname(current);
+    if (parent == current || parent == "") {
+      return "";
+    }
+    current = parent;
+  }
+}
+
+// Parses `file` and answers the document, without requiring a `[package]`
+// table: a virtual workspace root has none.
+/** Reads and validates `file` as a manifest. */
+fn read(file: string): map {
+  if (!fs.exists(file)) {
+    return {ok: false, error: "cannot read '${file}'"};
+  }
+  let parsed = toml.tryParse(fs.readText(file));
+  if (!parsed.ok) {
+    return {ok: false, error: "${file}: ${parsed.error}"};
+  }
+  return {ok: true, error: "", value: parsed.value};
+}
+
+// Validates the `[package]` table of `document` and answers the manifest.
+/** Builds the manifest map from a parsed `document`. */
+fn fromDocument(document: map, file: string): map {
+  let table = document["package"];
+  if (type(table) != "map") {
+    return {ok: false, error: "'${file}' has no [package] section"};
+  }
+  let name = _field(table, "name", "[package]");
+  if (!name.ok) {
+    return name;
+  }
+  if (!isIdentifier(name.value)) {
+    return {ok: false, error: "package name '${name.value}' is not a valid Oskel identifier"};
+  }
+  let version = _field(table, "version", "[package]");
+  if (!version.ok) {
+    return version;
+  }
+  var entry = "src/" + name.value + "/main.oskl";
+  if (table.has("entry")) {
+    let declaredEntry = table["entry"];
+    if (type(declaredEntry) != "string" || len(declaredEntry) == 0) {
+      return {ok: false, error: "[package] 'entry' must be a non-empty string"};
+    }
+    entry = declaredEntry;
+  }
+  if (!semver.isValid(version.value)) {
+    return {ok: false, error: "[package] 'version' is not a semantic version: '${version.value}'"};
+  }
+
+  // `authors` is a known key; an invalid shape is an error, not a warning.
+  let authors = [];
+  if (table.has("authors")) {
+    let declaredAuthors = table["authors"];
+    if (type(declaredAuthors) != "array") {
+      return {ok: false, error: "[package] 'authors' must be an array of strings"};
+    }
+    for author in declaredAuthors {
+      if (type(author) != "string") {
+        return {ok: false, error: "[package] 'authors' must be an array of strings"};
+      }
+      authors.push(author);
+    }
+  }
+
+  // The reference walks `std::map`s, so its warnings come out in sorted order.
+  let warnings = [];
+  for key in table.keys().sorted() {
+    if (key != "name" && key != "version" && key != "entry" && key != "authors") {
+      warnings.push("[package] unknown key '${key}'");
+    }
+  }
+
+  let deps = {};
+  let declared = document["dependencies"];
+  if (type(declared) == "map") {
+    for dependency in declared.keys().sorted() {
+      if (!isIdentifier(dependency)) {
+        return {ok: false, error: "dependency name '${dependency}' is not a valid Oskel identifier"};
+      }
+      let parsedDependency = _dependency(dependency, declared[dependency]);
+      if (!parsedDependency.ok) {
+        return parsedDependency;
+      }
+      deps[dependency] = parsedDependency.value;
+      let record = declared[dependency];
+      if (type(record) == "map") {
+        for key in record.keys().sorted() {
+          if (key != "path" && key != "version") {
+            warnings.push("dependency '${dependency}' unknown key '${key}'");
+          }
+        }
+      }
+    }
+  }
+
+  let annotations = _annotationsSection(document, warnings);
+  if (!annotations.ok) {
+    return annotations;
+  }
+
+  for key in document.keys().sorted() {
+    if (key != "package" && key != "dependencies" && key != "workspace" &&
+    key != "annotations") {
+      warnings.push("unknown section '${key}'");
+    }
+  }
+
+  return {
+    ok: true,
+    error: "",
+    value: {
+      name: name.value,
+      version: version.value,
+      entry: entry,
+      authors: authors,
+      dir: path.dirname(file),
+      path: file,
+      deps: deps,
+      annotations: annotations.value,
+      warnings: warnings
+    }
+  };
+}
+
+// Loads `manifestPath`. A directory is accepted: `oskel.toml` is searched for
+// there and in every parent, so a command works from a subdirectory.
+/** Loads the manifest at `manifestPath`. */
+fn load(manifestPath: string): map {
+  var file = absolute(manifestPath);
+  if (dirs.isDir(file)) {
+    let directory = file;
+    file = findUpward(directory);
+    if (file == "") {
+      return {ok: false, error: "could not find 'oskel.toml' in '${directory}/' or any parent directory"};
+    }
+  }
+  let parsed = read(file);
+  if (!parsed.ok) {
+    return parsed;
+  }
+  return fromDocument(parsed.value, file);
+}
+
+// The dependency names in sorted order, which is the order `tree`, the
+// lockfile and `metadata` print.
+/** Returns the dependency names of `manifest`. */
+fn dependencyNames(manifest: map): array {
+  return manifest.deps.keys().sorted();
+}

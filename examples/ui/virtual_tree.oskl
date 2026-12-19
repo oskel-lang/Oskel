@@ -1,0 +1,51 @@
+// A TreeView over a large flat dataset. Only the rows inside the Scroll
+// viewport are built and painted, so the display list stays small while the
+// tree still selects, scrolls and counts the whole dataset.
+//
+//   oskel examples/ui/virtual_tree.oskl
+//   oskel examples/ui/virtual_tree.oskl --dump 4000
+//   python3 tools/capture_ui_screenshots.py --only virtual_tree --gif
+//
+// The second `--dump` argument is the tree's scroll offset.
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 520;
+const HEIGHT = 320;
+const ROWS = 20000;
+
+let nodes = [];
+for index in range(0, ROWS) {
+  nodes[len(nodes)] = { label: "Row " + str(index) };
+}
+let tree = ui.TreeView(nodes, nil).withRowHeight(24);
+let scroll = ui.Scroll(220, tree);
+let root = ui.Window("Oskel virtual tree", WIDTH, HEIGHT,
+ui.Padding(24, ui.Column(12, [
+ui.Text("20 000 rows, only the visible ones are built.", 14),
+ui.Text("Scroll to the end: the last row is still selectable.", 12),
+scroll,
+])));
+
+ui.layout(root, WIDTH, HEIGHT);
+let argv = args();
+var dumpOffset = 0;
+if (len(argv) > 1) {
+  dumpOffset = int(argv[1]);
+}
+_ = scroll.scrollTo(dumpOffset);
+ui.layout(root, WIDTH, HEIGHT);
+
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+    "tree": ui.describe(root),
+  }));
+} else {
+  ui_window.run("Oskel virtual tree", root, WIDTH, HEIGHT, 0);
+}

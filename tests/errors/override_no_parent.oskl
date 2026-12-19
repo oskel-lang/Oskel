@@ -1,0 +1,8 @@
+// expect-exit: 65
+// expect-message: has no parent and no implemented interface declares it
+// `@Override` asserts a parent method or an interface method; this class has
+// neither.
+class Lonely {
+  @Override
+  fn speak(): string { return "?"; }
+}

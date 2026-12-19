@@ -480,47 +480,121 @@ void testIfWithoutElse() {
 void testWhileBackpatch() {
   Bytecode bc = compileSource("while (false) { print(1); }\n");
 
-  // LOADK false, JMP_IF_FALSE, GETGLOBAL "print", LOADK 1, CALL 0, 1, JMP, HALT
-  assert(bc.code.size() == 7);
-  assert(bc.code[0].op == OpCode::LOADK);
-  assert(bc.code[1].op == OpCode::JMP_IF_FALSE);
-  assert(bc.code[1].jump == 6);  // leaves the loop
-  assert(bc.code[2].op == OpCode::GETGLOBAL);  // "print"
-  assert(bc.code[3].op == OpCode::LOADK);
-  assert(bc.code[4].op == OpCode::CALL);
-  assert(bc.code[5].op == OpCode::JMP);
-  assert(bc.code[5].jump == 0);  // goes back to re-evaluate the condition
-  assert(bc.code[6].op == OpCode::HALT);
+  // ARENA_MARK, DECLLOCAL (the mark's slot), LOADK false, JMP_IF_FALSE,
+  // GETGLOBAL "print", LOADK 1, CALL 0, 1, GETLOCAL, ARENA_RELEASE, JMP,
+  // GETLOCAL, ARENA_RELEASE, HALT.
+  //
+  // The pair is the implicit arena scope (PHASE 14.1): the compiler wraps a
+  // loop whose iteration keeps its allocations to itself, and the release runs
+  // at the back edge *and* once after the loop, so a `break` -- or the final
+  // condition's own temporaries -- is handed back too.
+  assert(bc.code.size() == 13);
+  assert(bc.code[0].op == OpCode::ARENA_MARK);
+  assert(bc.code[1].op == OpCode::DECLLOCAL);  // the mark's local
+  assert(bc.code[2].op == OpCode::LOADK);
+  assert(bc.code[3].op == OpCode::JMP_IF_FALSE);
+  assert(bc.code[3].jump == 10);               // leaves the loop
+  assert(bc.code[4].op == OpCode::GETGLOBAL);  // "print"
+  assert(bc.code[5].op == OpCode::LOADK);
+  assert(bc.code[6].op == OpCode::CALL);
+  assert(bc.code[7].op == OpCode::GETLOCAL);  // the mark back
+  assert(bc.code[8].op == OpCode::ARENA_RELEASE);
+  assert(bc.code[9].op == OpCode::JMP);
+  assert(bc.code[9].jump == 2);  // goes back to re-evaluate the condition
+  assert(bc.code[10].op == OpCode::GETLOCAL);
+  assert(bc.code[11].op == OpCode::ARENA_RELEASE);  // a `break`'s and the exit's
+  assert(bc.code[12].op == OpCode::HALT);
+  assert(bc.numLocals == 1);
 }
 
 void testForBackpatch() {
   Bytecode bc = compileSource("for (var i = 0; i < 3; i += 1) { print(i); }\n");
 
-  // LOADK 0, DECLLOCAL, GETLOCAL, LOADK 3, LT, JMP_IF_FALSE,
-  // GETGLOBAL "print", GETLOCAL, CALL 0, 1,
-  // GETLOCAL, LOADK 1, ADD, SETLOCAL, JMP, HALT
-  assert(bc.code.size() == 15);
+  // LOADK 0, DECLLOCAL (i), ARENA_MARK, DECLLOCAL (the mark), GETLOCAL, LOADK 3,
+  // LT, JMP_IF_FALSE, GETGLOBAL "print", GETLOCAL, CALL 0, 1,
+  // GETLOCAL (the mark), ARENA_RELEASE, GETLOCAL, LOADK 1, ADD, SETLOCAL, JMP,
+  // GETLOCAL (the mark), ARENA_RELEASE, HALT
+  assert(bc.code.size() == 21);
   assert(bc.code[1].op == OpCode::DECLLOCAL);
   assert(bc.code[1].a == 0 && bc.code[1].b == 0);
-  assert(bc.code[2].op == OpCode::GETLOCAL);
-  assert(bc.code[4].op == OpCode::LT);
-  assert(bc.code[5].op == OpCode::JMP_IF_FALSE);
-  assert(bc.code[5].jump == 14);  // leaves to HALT
-  assert(bc.code[6].op == OpCode::GETGLOBAL);  // "print"
-  assert(bc.code[7].op == OpCode::GETLOCAL);
-  assert(bc.code[8].op == OpCode::CALL);
+  // The mark opens after the initializer and closes at the step, so a
+  // `continue` -- which jumps to the step -- runs the release too.
+  assert(bc.code[2].op == OpCode::ARENA_MARK);
+  assert(bc.code[3].op == OpCode::DECLLOCAL);
+  assert(bc.code[3].b == 1);  // the mark's own slot, after `i`
+  assert(bc.code[4].op == OpCode::GETLOCAL);
+  assert(bc.code[6].op == OpCode::LT);
+  assert(bc.code[7].op == OpCode::JMP_IF_FALSE);
+  assert(bc.code[7].jump == 18);               // leaves to the exit release
+  assert(bc.code[8].op == OpCode::GETGLOBAL);  // "print"
   assert(bc.code[9].op == OpCode::GETLOCAL);
-  assert(bc.code[12].op == OpCode::SETLOCAL);
-  assert(bc.code[12].b == 0);
-  assert(bc.code[13].op == OpCode::JMP);
-  assert(bc.code[13].jump == 2);  // goes back to the condition
+  assert(bc.code[10].op == OpCode::CALL);
+  assert(bc.code[11].op == OpCode::GETLOCAL);
+  assert(bc.code[12].op == OpCode::ARENA_RELEASE);
+  assert(bc.code[16].op == OpCode::SETLOCAL);
+  assert(bc.code[16].b == 0);
+  assert(bc.code[17].op == OpCode::JMP);
+  assert(bc.code[17].jump == 4);  // goes back to the condition
+  assert(bc.code[19].op == OpCode::ARENA_RELEASE);
+  assert(bc.code[20].op == OpCode::HALT);
 
-  // The `for` initializer is local, not global.
-  assert(bc.numLocals == 1);
+  // The `for` initializer is local, not global; the mark takes a second slot.
+  assert(bc.numLocals == 2);
   assert(bc.numRegisters == 2);
 }
 
+void testScalarAssignmentLoopHasNoArenaScope() {
+  // `arith`'s shape: both locals are int, so every expression in the body is
+  // scalar and the loop allocates nothing. It must not pay for the implicit
+  // arena pair -- one `oskel_arena_rewind` call per turn cost 14x on the
+  // `arith` benchmark (175 ms against 12 ms for the same program). The pair
+  // exists for garbage, and this loop makes none.
+  Bytecode bc = compileSource(
+      "fn arith(): int {\n"
+      "  var s = 0;\n"
+      "  var i = 0;\n"
+      "  while (i < 20000000) {\n"
+      "    s = s + i * 2;\n"
+      "    i = i + 1;\n"
+      "  }\n"
+      "  return s;\n"
+      "}\n"
+      "print(arith());\n");
+  const Bytecode* arith = findProto(bc, "arith");
+  assert(arith != nullptr);
+  for (const Instruction& in : arith->code) {
+    assert(in.op != OpCode::ARENA_MARK);
+    assert(in.op != OpCode::ARENA_RELEASE);
+  }
+
+  // A loop that builds a string still allocates, so the pair stays: the fix
+  // must not turn the scope off for the loops it exists for. `str(i)` is a
+  // builtin that keeps nothing, so the body is eligible, and its result is
+  // not scalar, so the iteration has garbage to hand back.
+  Bytecode str = compileSource(
+      "fn width(n: int): int {\n"
+      "  var total = 0;\n"
+      "  var i = 0;\n"
+      "  while (i < n) {\n"
+      "    total = total + len(str(i));\n"
+      "    i = i + 1;\n"
+      "  }\n"
+      "  return total;\n"
+      "}\n"
+      "print(width(3));\n");
+  const Bytecode* width = findProto(str, "width");
+  assert(width != nullptr);
+  bool sawMark = false;
+  for (const Instruction& in : width->code) {
+    if (in.op == OpCode::ARENA_MARK) sawMark = true;
+  }
+  assert(sawMark);
+}
+
 void testBreakAndContinueBackpatch() {
+  // None of these bodies can allocate, so the implicit arena scope (PHASE 14.1)
+  // is not emitted and the shape is the pre-14.1 one: the pair only pays for
+  // itself where there is garbage to hand back.
   Bytecode brk = compileSource("while (true) { break; }\n");
   // LOADK, JMP_IF_FALSE, JMP (break), JMP (back), HALT
   assert(brk.code.size() == 5);
@@ -545,19 +619,31 @@ void testBreakAndContinueBackpatch() {
 void testDoWhileBackpatch() {
   Bytecode bc = compileSource("do { print(1); } while (false);\n");
 
-  // Body first, then the condition: GETGLOBAL "print", LOADK 1, CALL 0, 1,
-  // LOADK false, JMP_IF_TRUE (back to the body), HALT.
-  assert(bc.code.size() == 6);
-  assert(bc.code[0].op == OpCode::GETGLOBAL);  // "print"
-  assert(bc.code[1].op == OpCode::LOADK);
-  assert(bc.code[2].op == OpCode::CALL);
+  // Body first, then the condition: ARENA_MARK, DECLLOCAL, GETGLOBAL "print",
+  // LOADK 1, CALL 0, 1, GETLOCAL, ARENA_RELEASE, LOADK false, JMP_IF_TRUE (back
+  // to the body), GETLOCAL, ARENA_RELEASE, HALT.
+  //
+  // `print(1)` can allocate, so the implicit arena scope (PHASE 14.1) is here.
+  assert(bc.code.size() == 12);
+  assert(bc.code[0].op == OpCode::ARENA_MARK);
+  assert(bc.code[1].op == OpCode::DECLLOCAL);  // the mark's local
+  assert(bc.code[2].op == OpCode::GETGLOBAL);  // "print"
   assert(bc.code[3].op == OpCode::LOADK);
-  assert(bc.code[4].op == OpCode::JMP_IF_TRUE);
-  assert(bc.code[4].jump == 0);  // loops back to the top of the body
-  assert(bc.code[5].op == OpCode::HALT);
-  // The loop is a post-test one: the body's first instruction is at index 0,
-  // so nothing jumps past it before it runs once.
-  assert(bc.code[0].op != OpCode::JMP_IF_FALSE);
+  assert(bc.code[4].op == OpCode::CALL);
+  assert(bc.code[5].op == OpCode::GETLOCAL);
+  assert(bc.code[6].op == OpCode::ARENA_RELEASE);  // the body's, before the test
+  assert(bc.code[7].op == OpCode::LOADK);
+  assert(bc.code[8].op == OpCode::JMP_IF_TRUE);
+  assert(bc.code[8].jump == 2);  // loops back to the top of the body
+  assert(bc.code[9].op == OpCode::GETLOCAL);
+  assert(bc.code[10].op == OpCode::ARENA_RELEASE);
+  assert(bc.code[11].op == OpCode::HALT);
+  // The loop is a post-test one: nothing jumps past the body before it runs
+  // once, and the body really is the first thing after the mark.
+  for (const Instruction& ins : bc.code) assert(ins.op != OpCode::JMP_IF_FALSE);
+
+  // `continue` and `break` with an empty body allocate nothing, so neither
+  // carries the pair and both keep the pre-14.1 shape.
 
   // `continue` jumps to the condition, not to the top of the body.
   Bytecode cont = compileSource("do { continue; } while (false);\n");
@@ -1022,6 +1108,49 @@ void testNothingIsCapturedFromTheOutermostFunction() {
   assert(bc.children[0]->upvalues.empty());
 }
 
+// `memberTypeOf` is the one place that decides whether a receiver answers a
+// member, and it is what both the union rule and the builtin-surface rule read.
+// A builtin owner is closed, a `map`, a class, a struct and an unknown type are
+// open, and `length`/`byteLength` are properties rather than catalogue methods.
+void testBuiltinMemberSurface() {
+  // The closed builtin surface: a name outside it is a compile error, at the
+  // read and at the call, because the runtime would raise on the same line.
+  expectCompileErrorContaining("let s: string = \"x\";\nlet t = s.uppr();\n",
+                               "type 'string' has no member 'uppr'", "a string typo");
+  expectCompileErrorContaining("let xs: array = [1];\nxs.pussh(2);\n",
+                               "type 'array' has no member 'pussh'", "an array typo");
+  expectCompileErrorContaining("let e: error = error(\"x\");\nlet m = e.msg;\n",
+                               "type 'error' has no member 'msg'", "an error typo");
+  expectCompileErrorContaining("let n: int = 1;\nlet l = n.length;\n",
+                               "type 'int' has no member 'length'", "a scalar member");
+  expectCompileErrorContaining("let r: range = 1..2;\nlet a = r.toArrayy();\n",
+                               "type 'range' has no member 'toArrayy'", "a range typo");
+  // `?.` answers nil instead of reading, so the name is still checked against
+  // the type it carries.
+  expectCompileErrorContaining("let s: string? = nil;\nlet t = s?.uppr();\n",
+                               "type 'string' has no member 'uppr'", "a safe-access typo");
+
+  // The real surface compiles: the catalogue, the properties and the operators
+  // every engine binds.
+  expectCompiles(
+      "let s: string = \"x\";\nlet a = s.upper();\nlet b = s.length;\n"
+      "let c = s.byteLength;\nlet d = s.substr;\n");
+  expectCompiles("let xs: array = [1];\nxs.push(2);\nlet n = xs.length;\n");
+  expectCompiles("let r: range = 1..2;\nlet n = r.length;\nlet a = r.toArray();\n");
+  expectCompiles("let e: error = error(\"x\");\nlet m = e.message;\nlet c = e.code;\n");
+  expectCompiles("let s: string? = \"x\";\nlet t = s?.upper();\n");
+
+  // An open receiver is not guessed at: a map stores any key, a class instance
+  // answers an undeclared read with nil, and a type this module cannot see into
+  // (or `any`) stays dynamic.
+  expectCompiles("let m: map = {};\nlet v = m.anything;\n");
+  expectCompiles(
+      "class B { n: int; fn init(v: int) { self.n = v; } }\n"
+      "let b = B(1);\nlet v = b.undeclared;\n");
+  expectCompiles("let a: any = 1;\nlet v = a.whatever;\n");
+  expectCompiles("struct P { x: int; }\nlet p = P { x: 1 };\nlet v = p.x;\n");
+}
+
 void testUnsupportedConstructs() {
   // Every expression and statement form of the language now has a bytecode
   // encoding; the only remaining compile-time rejection is `return` outside a
@@ -1043,7 +1172,9 @@ void testPhase6ConstructsCompile() {
   expectCompiles("for (var i = 0; i < 2; i += 1) { print(i); }\n");
   expectCompiles("let x = 1 in 2;\n");
   expectCompiles("let a = 1;\nlet x = a[0];\n");
-  expectCompiles("let m = 1;\nlet x = m.a;\n");
+  // A member read needs an open receiver: a builtin owner's surface is closed
+  // (`testBuiltinMemberSurface`), so the read goes through `any`.
+  expectCompiles("let m: any = 1;\nlet x = m.a;\n");
   expectCompiles("switch (1) { case 1: {} default: {} }\n");
 }
 
@@ -1129,6 +1260,169 @@ void testUnionTypes() {
   expectCompileError("fn f(): void | int { return 1; }\n", "void union member");
 }
 
+// PHASE 6.7.4: flow-sensitive narrowing. `if (type(x) == "T")` makes `x` a `T`
+// inside the branch, so a union value can be used where one alternative is
+// required. The narrowing is compile-time metadata only, so it changes no
+// instruction; a branch that cannot fall through keeps the negation in force on
+// the code after the `if`.
+void testUnionNarrowing() {
+  // The then branch narrows to the checked alternative, the else branch to the
+  // complement of the union.
+  expectCompiles(
+      "fn f(v: int | string): int {\n"
+      "  if (type(v) == \"int\") { let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n");
+  expectCompiles(
+      "fn f(v: int | string): int {\n"
+      "  if (type(v) == \"int\") { return 0; } else { let s: string = v; return len(s); }\n"
+      "}\n");
+  // `!=` swaps the branches, and the reversed operand order is the same check.
+  expectCompiles(
+      "fn f(v: int | string): int {\n"
+      "  if (type(v) != \"int\") { return 0; } else { let n: int = v; return n; }\n"
+      "}\n");
+  expectCompiles(
+      "fn f(v: int | string): int {\n"
+      "  if (\"int\" == type(v)) { let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n");
+  // `isError` and `!isError`.
+  expectCompiles(
+      "fn f(v: int | error): int {\n"
+      "  if (isError(v)) { return 0; } else { let n: int = v; return n; }\n"
+      "}\n");
+  expectCompiles(
+      "fn f(v: int | error): int {\n"
+      "  if (!isError(v)) { let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n");
+  // A guard clause keeps the negation after the `if`.
+  expectCompiles(
+      "fn f(v: int | error): int {\n"
+      "  if (isError(v)) { return 0; }\n"
+      "  let n: int = v;\n"
+      "  return n;\n"
+      "}\n");
+  // `&&` narrows both operands, and composes two checks on one variable.
+  expectCompiles(
+      "fn f(v: int | string, w: int | error): int {\n"
+      "  if (type(v) == \"int\" && !isError(w)) { let a: int = v; let b: int = w; return a + b; }\n"
+      "  return 0;\n"
+      "}\n");
+  expectCompiles(
+      "fn f(v: int | string | bool): int {\n"
+      "  if (type(v) != \"int\" && type(v) != \"string\") { let b: bool = v; return 0; }\n"
+      "  return 0;\n"
+      "}\n");
+  // `||` proves both operands false in its else branch, and nothing in its
+  // true one.
+  expectCompiles(
+      "fn f(v: int | string | bool): int {\n"
+      "  if (type(v) == \"int\" || type(v) == \"string\") { return 0; }\n"
+      "  else { let b: bool = v; return 0; }\n"
+      "}\n");
+  expectCompileError(
+      "fn f(v: int | string): int {\n"
+      "  if (type(v) == \"int\" || type(v) == \"string\") { let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n",
+      "a true disjunction proves neither side");
+  // `x != nil` drops the `?`.
+  expectCompiles(
+      "fn f(v: string?): string {\n"
+      "  if (v != nil) { let s: string = v; return s; }\n"
+      "  return \"\";\n"
+      "}\n");
+  // An `any`/unannotated value narrows to the checked alternative too: the
+  // check is a run-time guarantee, so the assumption is sound.
+  expectCompiles(
+      "fn f(v: any): int {\n"
+      "  if (type(v) == \"int\") { let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n");
+  // A global narrows like a local.
+  expectCompiles(
+      "var g: int | string = 1;\n"
+      "if (type(g) == \"int\") { let n: int = g; }\n");
+
+  // Without a check the union still does not fit a single type.
+  expectCompileError("fn f(v: int | string): int { return v; }\n", "no narrowing");
+  // The narrowing does not escape a branch that falls through.
+  expectCompileError(
+      "fn f(v: int | string): int {\n"
+      "  if (type(v) == \"int\") { }\n"
+      "  let n: int = v;\n"
+      "  return n;\n"
+      "}\n",
+      "narrowing does not escape a falling-through branch");
+  // Reassigning the alternative inside the branch clears the narrowing.
+  expectCompileError(
+      "fn f(v: int | string): int {\n"
+      "  if (type(v) == \"int\") { v = \"s\"; let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n",
+      "reassignment clears the narrowing");
+  // A shadowing binding keeps its own type.
+  expectCompileError(
+      "fn f(v: int | string): int {\n"
+      "  if (type(v) == \"int\") { let v = \"s\"; let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n",
+      "a shadowing let is not narrowed");
+  // A member access is not a simple variable and is not narrowed.
+  expectCompileError(
+      "struct S { v: int | string; }\n"
+      "fn f(s: S): int {\n"
+      "  if (type(s.v) == \"int\") { let n: int = s.v; return n; }\n"
+      "  return 0;\n"
+      "}\n",
+      "a member is not narrowed");
+  // A user `type`/`isError` shadows the builtin, so the check proves nothing.
+  expectCompileError(
+      "fn type(x: any): string { return \"int\"; }\n"
+      "fn f(v: int | string): int {\n"
+      "  if (type(v) == \"int\") { let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n",
+      "a shadowed type() does not narrow");
+  expectCompileError(
+      "fn isError(x: any): bool { return false; }\n"
+      "fn f(v: int | error): int {\n"
+      "  if (isError(v)) { return 0; }\n"
+      "  let n: int = v;\n"
+      "  return n;\n"
+      "}\n",
+      "a shadowed isError() does not narrow");
+  // A slot a scope hands back is reused by a later sibling scope; the new
+  // binding must not inherit the old narrowing (the string-to-int error is the
+  // proof: a stale `int` would have accepted it).
+  expectCompileErrorContaining(
+      "fn f(): string {\n"
+      "  { var a: any = 1; a = 2; }\n"
+      "  let b: string = \"s\";\n"
+      "  let n: int = b;\n"
+      "  return b;\n"
+      "}\n",
+      "cannot assign 'string' to 'int'", "a reused slot keeps the new binding's type");
+
+  // Narrowing emits no instruction: the same program with an `any` parameter
+  // (which needs no narrowing) compiles to the same code.
+  Bytecode narrowed = compileSource(
+      "fn f(v: int | string): int {\n"
+      "  if (type(v) == \"int\") { let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n");
+  Bytecode plain = compileSource(
+      "fn f(v: any): int {\n"
+      "  if (type(v) == \"int\") { let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n");
+  assert(narrowed.code.size() == plain.code.size());
+  assert(narrowed.children.size() == plain.children.size());
+  assert(narrowed.children[0]->code.size() == plain.children[0]->code.size());
+}
+
 // Captures stderr so a test can assert on the exact snippet a diagnostic
 // prints. The alignment of the `|` guide lines and the `^` caret is part of the
 // contract: a caret must sit under the character the column points at.
@@ -1138,7 +1432,7 @@ class CapturingPlatform : public Platform {
   void writeErr(const char* data, std::size_t length) override { out.append(data, length); }
   void flush(int) override {}
   std::size_t read(int, char*, std::size_t) override { return 0; }
-  int open(const char*, OpenMode) override { return kInvalidFd; }
+  int open(const char*, OpenMode, unsigned) override { return kInvalidFd; }
   void close(int) override {}
   bool seek(int, std::int64_t, SeekOrigin) override { return false; }
   [[noreturn]] void exit(int) override { std::abort(); }
@@ -1213,6 +1507,36 @@ void testDiagnosticSnippetLineEndings() {
   assert(cr[3].find('^') == cr[2].find('|') + 2 + 8);
 }
 
+// The compiler counts a column in UTF-8 bytes while the terminal prints a
+// multi-byte character as one column, so the caret must be built from the
+// code-point count of the prefix, not from its byte length.
+void testDiagnosticSnippetUtf8Caret() {
+  // `;` sits at byte column 13 (the `é` is two bytes) but at code-point column
+  // 12, which is where the caret must land.
+  const std::string source = "let s = \"\xC3\xA9\";\n";
+  CapturingPlatform platform;
+  printCompileError("<test>", source, CompileError{"boom", 1, 13}, platform);
+
+  std::vector<std::string> lines;
+  std::string current;
+  for (char c : platform.out) {
+    if (c == '\n') {
+      lines.push_back(current);
+      current.clear();
+    } else {
+      current += c;
+    }
+  }
+  assert(lines.size() == 4);
+  const std::size_t bar = lines[2].find('|');
+  const std::size_t semicolon = lines[2].find(';');
+  assert(semicolon != std::string::npos);
+  // The caret is one byte before the `;` because the two-byte `é` occupies one
+  // column; comparing byte offsets would put it two bytes past the token.
+  assert(lines[3].find('^') == semicolon - 1);
+  assert(lines[3].find('^') == bar + 2 + 11);
+}
+
 // The runtime stack trace must stay bounded: a deep (often infinite) recursion
 // builds thousands of frames, and printing them all buries the error. The
 // printer keeps the first and last ten frames and elides the middle.
@@ -1247,6 +1571,14 @@ void testRuntimeTraceElision() {
   const std::string shallow = traceFor(5);
   assert(shallow.find("...") == std::string::npos);
   assert(countLines(shallow, "  at f") == 5);
+
+  // The boundary is exactly 10 + 10: 20 frames still print whole, 21 elide one.
+  const std::string twenty = traceFor(20);
+  assert(twenty.find("...") == std::string::npos);
+  assert(countLines(twenty, "  at f") == 20);
+  const std::string twentyOne = traceFor(21);
+  assert(twentyOne.find("... 1 more ...") != std::string::npos);
+  assert(countLines(twentyOne, "  at f") == 20);
 
   // A deep trace keeps 10 + 10 frames and reports the number elided.
   const std::string deep = traceFor(2000);
@@ -1304,6 +1636,151 @@ void testMustUse() {
   expectCompileError("@unknown fn f() {}\n", "unknown attribute");
   expectCompileError("@MustUse\nlet x = 1;\n", "attribute before a non-function");
   expectCompileError("@MustUse\nstruct S { x: int; }\n", "attribute before a struct");
+}
+
+void testDeprecated() {
+  // `@Deprecated` is compile-time metadata that warns at every use of the
+  // name. The annotation adds no bytecode, so the same program with and
+  // without it compiles identically.
+  Bytecode annotated = compileSource("@Deprecated fn f(): int { return 1; }\nprint(f());\n");
+  Bytecode plain = compileSource("fn f(): int { return 1; }\nprint(f());\n");
+  assert(annotated.code.size() == plain.code.size());
+
+  // The warning names the function and points at the use.
+  std::vector<Warning> warned =
+      compileWarnings("@Deprecated fn f(): int { return 1; }\nprint(f());\n");
+  assert(warned.size() == 1);
+  assert(warned[0].line == 2);
+  assert(warned[0].message == "function 'f' is deprecated");
+
+  // A reference is a use even when it is not called directly.
+  assert(
+      compileWarnings("@Deprecated fn f(): int { return 1; }\nlet g = f;\nprint(g());\n").size() ==
+      1);
+  // A plain function never warns.
+  assert(compileWarnings("fn f(): int { return 1; }\nprint(f());\n").empty());
+
+  // Recursion inside the deprecated body is not a use the author can remove,
+  // so only the outside call warns.
+  assert(compileWarnings("@Deprecated fn f(n: int): int {\n  if (n <= 1) { return 1; }\n"
+                         "  return n * f(n - 1);\n}\nprint(f(3));\n")
+             .size() == 1);
+
+  // A shadowing binding is a different value, so the flag does not leak.
+  assert(compileWarnings("@Deprecated fn f(): int { return 1; }\n"
+                         "fn g(): int {\n  let f = 5;\n  return f;\n}\nprint(g());\n")
+             .empty());
+
+  // A local function is tracked too.
+  std::vector<Warning> local = compileWarnings(
+      "fn outer(): int {\n  @Deprecated fn inner(): int { return 1; }\n"
+      "  return inner();\n}\nprint(outer());\n");
+  assert(local.size() == 1);
+  assert(local[0].line == 3);
+
+  // Reassigning the name drops the flag: it no longer holds the function. The
+  // read on the right of `f = f` is still a use, so that form warns.
+  assert(compileWarnings("@Deprecated fn f(x: int): int { return x; }\nf = (x) => x + 1;\n"
+                         "print(f(1));\n")
+             .empty());
+  assert(compileWarnings("@Deprecated fn f(x: int): int { return x; }\nf = f;\nprint(f(1));\n")
+             .size() == 1);
+
+  // A `native fn` carries the flag as well.
+  assert(compileWarnings("@Deprecated native fn f(x: int): int;\nf(1);\n").size() == 1);
+
+  // `forRemoval = true` is the same warning with a stronger wording, and the
+  // flag is still compile-time metadata: the bytecode does not change.
+  std::vector<Warning> removing =
+      compileWarnings("@Deprecated(forRemoval = true) fn f(): int { return 1; }\nprint(f());\n");
+  assert(removing.size() == 1);
+  assert(removing[0].message == "function 'f' is deprecated and will be removed");
+  Bytecode removingCode =
+      compileSource("@Deprecated(forRemoval = true) fn f(): int { return 1; }\nprint(f());\n");
+  assert(removingCode.code.size() == plain.code.size());
+
+  // An explicit `forRemoval = false` and an empty argument list are the plain
+  // wording, so a project can spell the default out.
+  assert(
+      compileWarnings("@Deprecated(forRemoval = false) fn f(): int { return 1; }\nprint(f());\n")[0]
+          .message == "function 'f' is deprecated");
+  assert(compileWarnings("@Deprecated() fn f(): int { return 1; }\nprint(f());\n")[0].message ==
+         "function 'f' is deprecated");
+
+  // The flag is tracked on a local function and on a `native fn` too.
+  std::vector<Warning> removingLocal = compileWarnings(
+      "fn outer(): int {\n  @Deprecated(forRemoval = true) fn inner(): int { return 1; }\n"
+      "  return inner();\n}\nprint(outer());\n");
+  assert(removingLocal.size() == 1);
+  assert(removingLocal[0].message == "function 'inner' is deprecated and will be removed");
+  assert(compileWarnings("@Deprecated(forRemoval = true) native fn f(x: int): int;\nf(1);\n")[0]
+             .message == "function 'f' is deprecated and will be removed");
+
+  // A shadowing binding is a different value and does not inherit it.
+  assert(compileWarnings("@Deprecated(forRemoval = true) fn f(): int { return 1; }\n"
+                         "fn g(): int {\n  let f = 5;\n  return f;\n}\nprint(g());\n")
+             .empty());
+
+  // Hoisting: the call is compiled before the declaration that follows it.
+  assert(compileWarnings("fn g(): int { return f(); }\n@Deprecated fn f(): int { return 1; }\n"
+                         "print(g());\n")
+             .size() == 1);
+
+  // The attribute applies only to a function and cannot be repeated. Its one
+  // field is `forRemoval`, a boolean given once; an unknown field is an error,
+  // so a typo cannot silently drop the annotation. Its name is reserved.
+  expectCompileError("@Deprecated\nlet x = 1;\n", "'@Deprecated' applies only to a function");
+  expectCompileError("@Deprecated\nstruct S { x: int; }\n",
+                     "'@Deprecated' applies only to a function");
+  expectCompileError("@Deprecated\nclass C {}\n", "'@Deprecated' applies only to a function");
+  expectCompileError("@Deprecated\nenum E { A }\n", "'@Deprecated' applies only to a function");
+  expectCompileError("@Deprecated(since = \"1.0\")\nfn f() {}\n",
+                     "unknown '@Deprecated' field 'since'");
+  expectCompileError("@Deprecated(forRemoval = 1)\nfn f() {}\n",
+                     "'forRemoval' needs 'true' or 'false'");
+  expectCompileError("@Deprecated(forRemoval = true, forRemoval = false)\nfn f() {}\n",
+                     "'forRemoval' is given twice");
+  expectCompileError("@Deprecated(forRemoval)\nfn f() {}\n", "expected '=' after 'forRemoval'");
+  expectCompileError("@Deprecated\n@Deprecated\nfn f() {}\n", "applied twice");
+  expectCompileError("@interface Deprecated {}\n", "reserved annotation name");
+
+  // Across a module boundary the flag travels with the export, so every import
+  // form warns at its own use site.
+  auto parseModule = [](const std::string& source) {
+    return Parser(lex(source), "<module>").parseProgram();
+  };
+  auto moduleWarnings = [&](const std::string& program) {
+    Compiler compiler;
+    compiler.setStrictTypes(false);
+    compiler.setImportLoader([&](const std::string& path, int, int) -> Compiler::ImportedSource {
+      if (path == "dep.m") {
+        return Compiler::ImportedSource{
+            parseModule("@Deprecated\nfn old(x: int): int { return x; }\n"
+                        "@Deprecated(forRemoval = true)\n"
+                        "fn retiring(x: int): int { return x + 100; }\n"
+                        "fn fresh(x: int): int { return x; }\n"),
+            true};
+      }
+      throw CompileError{"module '" + path + "' not found", 1, 1};
+    });
+    compiler.compile(parseModule(program));
+    return compiler.warnings();
+  };
+  std::vector<Warning> qualified = moduleWarnings("import dep.m;\nprint(dep.m.old(1));\n");
+  assert(qualified.size() == 1);
+  assert(qualified[0].message == "function 'old' is deprecated");
+  assert(moduleWarnings("import dep.m;\nprint(dep.m.fresh(1));\n").empty());
+  assert(moduleWarnings("import dep.m.*;\nprint(old(1));\n").size() == 1);
+  assert(moduleWarnings("import { old } from dep.m;\nprint(old(1));\n").size() == 1);
+  // A `forRemoval` export keeps the stronger wording on the other side.
+  std::vector<Warning> retiring = moduleWarnings("import dep.m;\nprint(dep.m.retiring(1));\n");
+  assert(retiring.size() == 1);
+  assert(retiring[0].message == "function 'retiring' is deprecated and will be removed");
+  assert(moduleWarnings("import dep.m.*;\nprint(retiring(1));\n")[0].message ==
+         "function 'retiring' is deprecated and will be removed");
+  // A hoisted function reads the name before the wildcard import is compiled.
+  assert(moduleWarnings("fn early(): int { return old(1); }\nimport dep.m.*;\nprint(early());\n")
+             .size() == 1);
 }
 
 void testAnnotations() {
@@ -1601,6 +2078,27 @@ void testConstOverflowWarning() {
     if (constant.isInt() && constant.asInt() == 0) found = true;
   }
   assert(found);
+}
+
+void testLambdaHeadIsParsedWithTheTypeGrammar() {
+  // `atLambda` used to scan for `: Ident [?]`, so a lambda whose parameter
+  // carried a union, a callback signature or a qualified type was read as a
+  // parenthesized expression and failed to parse. The head is now parsed with
+  // the real annotation grammar and the stream restored.
+  auto lambdas = [](const std::string& source) { return compileSource(source).children.size(); };
+  assert(lambdas("let f = (x: int | string) => x;\n") == 1);
+  assert(lambdas("let f = (g: fn(int): int) => g(1);\n") == 1);
+  assert(lambdas("let f = (x: int?) => x;\n") == 1);
+  // The bare-parameter form takes the same annotation grammar.
+  assert(lambdas("let f = x: int | string => x;\n") == 1);
+  // A parenthesized expression is still an expression, not a lambda head.
+  assert(lambdas("let x = (1 + 2) * 3;\n") == 0);
+  assert(lambdas("let y = (1);\n") == 0);
+  assert(lambdas("let z = c ? a : b;\n") == 0);
+  // A head that does not parse keeps its own diagnostic instead of being read
+  // as an expression with a stray ':'.
+  expectCompileErrorContaining("let f = (x: Nope) => x;\n", "unknown type name", "lambda head");
+  expectCompileErrorContaining("let f = x: Nope => x;\n", "unknown type name", "lambda head");
 }
 
 void testLogicalAssignmentBytecode() {
@@ -2047,11 +2545,11 @@ void testStrictTypesRequiresAnnotations() {
                               "an untyped parameter");
   expectStrictErrorContaining("fn f(a: int) { return a; }",
                               "needs a return type annotation in strict mode", "an untyped return");
-  expectStrictErrorContaining("let f = (x) => x;", "needs a type annotation in strict mode",
-                              "an untyped lambda");
-  expectStrictErrorContaining("fn f(a: int): int { let g = (x) => x; return a; }",
-                              "needs a type annotation in strict mode",
-                              "a lambda nested in a typed function");
+  // A lambda infers its parameter types (a callback's callee, a binding's
+  // annotation) and is dynamic when there is none, so it never needs an
+  // annotation -- strict mode accepts it, unlike a named `fn`.
+  expectCompilesStrict("let f = (x) => x;");
+  expectCompilesStrict("fn f(a: int): int { let g = (x) => x; return a; }");
 
   // `any` is the one spelling that keeps a value dynamic, and a fully written
   // signature compiles -- including the FFI types and a struct by name.
@@ -2152,9 +2650,127 @@ void testCyclicImportIsRejected() {
   assert(selfThrew && "a self-import must raise a CompileError");
 }
 
+void testDeepAstDestructionDoesNotRecurse() {
+  // The destructor frees the tree iteratively. A recursive teardown would
+  // overflow the stack well before this depth, so the test locks the invariant
+  // that a long operator chain stays safe to drop.
+  constexpr int kDepth = 100000;
+  ExprPtr root = makeExpr(LiteralExpr{}, 1, 1);
+  for (int i = 0; i < kDepth; ++i) {
+    UnaryExpr unary;
+    unary.op = Tok::Bang;
+    unary.operand = std::move(root);
+    root = makeExpr(std::move(unary), 1, 1);
+  }
+  root.reset();
+  assert(root == nullptr);
+}
+
+void testFrameWindowsComeFromOneDerivation() {
+  // The VM and the JIT size a frame from `frameRegisters`/`frameLocals`, so a
+  // hand-built proto that under-reports its registers still gets one slot per
+  // parameter (the caller copies the arguments into R0..R(n-1)).
+  Bytecode hand;
+  hand.numParams = 3;
+  hand.numRegisters = 0;
+  assert(hand.frameRegisters() == 3);
+  hand.numRegisters = 5;
+  assert(hand.frameRegisters() == 5);
+  hand.numLocals = -1;  // a corrupt image
+  assert(hand.frameLocals() == 0);
+  hand.numLocals = 4;
+  assert(hand.frameLocals() == 4);
+
+  // The compiler never reports fewer registers than parameters, so for a
+  // compiled proto the derivation is just the high-water mark.
+  Bytecode bc = compileSource("fn f(a, b, c) { }\n");
+  const Bytecode* f = findProto(bc, "f");
+  assert(f != nullptr);
+  assert(f->numRegisters >= f->numParams);
+  assert(f->frameRegisters() == f->numRegisters);
+}
+
+void testOverrideAnnotation() {
+  // `@Override` is compile-time metadata: it asserts that the method overrides
+  // one the parent declares or one an implemented interface requires. It emits
+  // no bytecode, so the same program with and without it compiles identically.
+  const std::string base = "class A { fn m(): int { return 1; } }\n";
+  Bytecode annotated =
+      compileSource(base + "class B extends A { @Override fn m(): int { return 2; } }\n");
+  Bytecode plain = compileSource(base + "class B extends A { fn m(): int { return 2; } }\n");
+  assert(annotated.code.size() == plain.code.size());
+  const Bytecode* annotatedM = findProto(annotated, "B.m");
+  const Bytecode* plainM = findProto(plain, "B.m");
+  assert(annotatedM != nullptr && plainM != nullptr);
+  assert(annotatedM->code.size() == plainM->code.size());
+
+  // A method inherited from the grandparent counts, and so does one an
+  // implemented interface requires -- abstract or with a default body.
+  expectCompiles(
+      "class A { fn m(): int { return 1; } }\n"
+      "class B extends A { fn m(): int { return 2; } }\n"
+      "class C extends B { @Override fn m(): int { return 3; } }\n");
+  expectCompiles(
+      "interface I { fn m(): int; }\n"
+      "class A implements I { @Override fn m(): int { return 1; } }\n");
+  expectCompiles(
+      "interface I { fn m(): int { return 1; } }\n"
+      "class A implements I { @Override fn m(): int { return 2; } }\n");
+  expectCompiles(
+      "interface I { fn m(): int; }\n"
+      "class A { fn m(): int { return 1; } }\n"
+      "class B extends A implements I { @Override fn m(): int { return 2; } }\n");
+  // An async method may be marked too, and the asyncness still has to match.
+  expectCompiles(
+      "class A { async fn m(): int { return 1; } }\n"
+      "class B extends A { @Override async fn m(): int { return 2; } }\n");
+  expectCompileErrorContaining(
+      "class A { async fn m(): int { return 1; } }\n"
+      "class B extends A { @Override fn m(): int { return 2; } }\n",
+      "must be async to override", "async override mismatch");
+
+  // The assertion fails when nothing is overridden: no parent, a renamed
+  // method, or a name outside the implemented contract.
+  expectCompileErrorContaining("class A { @Override fn m(): int { return 1; } }\n",
+                               "has no parent and no implemented interface declares it",
+                               "override without a parent");
+  expectCompileErrorContaining(
+      "class A { fn m(): int { return 1; } }\n"
+      "class B extends A { @Override fn n(): int { return 2; } }\n",
+      "no method of 'A' or of an implemented interface declares it", "override of an unknown name");
+  expectCompileErrorContaining(
+      "interface I { fn m(): int; }\n"
+      "class A implements I {\n"
+      "  @Override fn m(): int { return 1; }\n"
+      "  @Override fn n(): int { return 2; }\n"
+      "}\n",
+      "has no parent and no implemented interface declares it",
+      "override outside the interface contract");
+  // `init` defines the child's constructor signature, so it overrides nothing.
+  expectCompileErrorContaining(
+      "class A { fn init() {} }\nclass B extends A { @Override fn init() {} }\n",
+      "'@Override' cannot be applied to 'init'", "override on init");
+  // The attribute is only valid on a class method, takes no arguments and is
+  // not repeated; the name is reserved so `@interface Override` is rejected.
+  expectCompileErrorContaining("@Override\nfn m(): int { return 1; }\n",
+                               "'@Override' applies only to a class method",
+                               "override on a function");
+  expectCompileErrorContaining("class A { @Override() fn m(): int { return 1; } }\n",
+                               "'@Override' does not take arguments", "override with arguments");
+  expectCompileErrorContaining(
+      "class A { fn m(): int { return 1; } }\n"
+      "class B extends A { @Override @Override fn m(): int { return 2; } }\n",
+      "annotation '@Override' is applied twice", "override applied twice");
+  expectCompileErrorContaining("class A { @Override x: int; }\n",
+                               "'@Override' applies only to a method", "override on a field");
+  expectCompileErrorContaining("@interface Override { }\n", "is a reserved annotation name",
+                               "reserved annotation name");
+}
+
 }  // namespace
 
 int main() {
+  testFrameWindowsComeFromOneDerivation();
   testCaptureLivesInTheFunctionThatUsesTheVariable();
   testNestedCaptureIsReexportedByTheMiddleFunction();
   testCapturesFollowOrderOfFirstUse();
@@ -2182,6 +2798,7 @@ int main() {
   testIfWithoutElse();
   testWhileBackpatch();
   testForBackpatch();
+  testScalarAssignmentLoopHasNoArenaScope();
   testBreakAndContinueBackpatch();
   testDoWhileBackpatch();
 
@@ -2207,21 +2824,27 @@ int main() {
   testMultiArgumentPrint();
   testUnsupportedConstructs();
   testPhase6ConstructsCompile();
+  testBuiltinMemberSurface();
   testNestedFunctionDeclarationsAreSupported();
   testTypeAnnotationsAreErased();
   testTypeAnnotationsAccepted();
   testUnionTypes();
+  testUnionNarrowing();
   testDiagnosticSnippetAlignment();
   testDiagnosticSnippetLineEndings();
+  testDiagnosticSnippetUtf8Caret();
   testRuntimeTraceElision();
   testMustUse();
+  testDeprecated();
   testAnnotations();
   testTestAttribute();
   testClassSugar();
+  testOverrideAnnotation();
   testTypeMismatchErrors();
   testFloatLiteralRange();
   testIntegerLiteralAtInt64Min();
   testConstOverflowWarning();
+  testLambdaHeadIsParsedWithTheTypeGrammar();
   testNullCoalesceBytecode();
   testLogicalAssignmentBytecode();
   testLogicalAssignmentErrors();
@@ -2241,6 +2864,7 @@ int main() {
   testExternStructByValueIsAbiGated();
   testExternCallbackSignatureIsRecordedOnTheProto();
   testCyclicImportIsRejected();
+  testDeepAstDestructionDoesNotRecurse();
   testStrictTypesRequiresAnnotations();
   testStrictIsTheDefault();
   testLooseTypesMarker();

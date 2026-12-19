@@ -1,0 +1,8 @@
+// expect-exit: 65
+// expect-message: cannot be applied to a class member
+// `@Override` is the only attribute a class member accepts; an unknown one is
+// reported instead of being ignored.
+class Animal {
+  @Final
+  fn speak(): string { return "..."; }
+}

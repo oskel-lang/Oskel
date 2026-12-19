@@ -15,30 +15,20 @@
 
 #include "core/util.h"
 #include "ffi_marshal.h"
+#include "native/messages.h"
+#include "native/methods.h"
 #include "runtime/runtime.h"
 #include "unicode_case.h"
+#include "unicode_space.h"
 
 using Args = std::vector<Value>&;
+namespace messages = native::messages;
+
 namespace {
 
 template <typename T>
 void trackNativeCapture(const Value& fn, const Ref<T>& capture) {
   fn.func().capturedGcNodes.push_back(pinGcNode(capture));
-}
-
-// The host names `platform()` and `arch()` report. They describe the engine
-// that is running the program, not the target a native build would emit; the
-// AOT backend supplies its own compile-time `Target` names.
-const char* hostPlatformName() {
-#if defined(_WIN32)
-  return "windows";
-#elif defined(__APPLE__)
-  return "macos";
-#elif defined(__linux__)
-  return "linux";
-#else
-  return "unknown";
-#endif
 }
 
 const char* hostArchName() {
@@ -54,7 +44,7 @@ const char* hostArchName() {
 // ------------------------------------------------------------ arg checking
 
 [[noreturn]] void arityError(Runtime& in, const std::string& fn, size_t expected, Args args) {
-  in.fail(fn + "() expects " + std::to_string(expected) + " argument" +
+  in.fail(fn + messages::kExpectsFragment + std::to_string(expected) + messages::kArgumentFragment +
           (expected == 1 ? "" : "s") + ", got " + std::to_string(args.size()));
 }
 
@@ -64,8 +54,8 @@ void need(Runtime& in, const std::string& fn, Args args, size_t expected) {
 
 void needBetween(Runtime& in, const std::string& fn, Args args, size_t least, size_t most) {
   if (args.size() < least || args.size() > most) {
-    in.fail(fn + "() expects between " + std::to_string(least) + " and " + std::to_string(most) +
-            " arguments, got " + std::to_string(args.size()));
+    in.fail(fn + messages::kExpectsBetweenFragment + std::to_string(least) + " and " +
+            std::to_string(most) + " arguments, got " + std::to_string(args.size()));
   }
 }
 
@@ -154,7 +144,7 @@ void collectDirectoryName(void* user, const char* name, bool /*isDirectory*/) {
 // zero as octal (`int("010")` -> 8) and reject the `0o` prefix Oskel actually
 // uses, so the base is chosen here instead.
 int64_t parseIntText(Runtime& in, const std::string& original, const std::string& text) {
-  if (text.empty()) in.fail("cannot convert an empty string to int");
+  if (text.empty()) in.fail(messages::kCannotConvertAnEmptyStringToInt);
   std::string sign;
   size_t start = 0;
   if (text[0] == '+' || text[0] == '-') {
@@ -176,7 +166,7 @@ int64_t parseIntText(Runtime& in, const std::string& original, const std::string
   char* end = nullptr;
   long long result = std::strtoll(parse.c_str(), &end, base);
   if (errno == ERANGE || end == parse.c_str() || *end != '\0') {
-    in.fail("cannot convert '" + original + "' to int");
+    in.fail(messages::kCannotConvert + original + "' to int");
   }
   return static_cast<int64_t>(result);
 }
@@ -193,7 +183,7 @@ double parseFloatText(Runtime& in, const std::string& original, const std::strin
   char* end = nullptr;
   double result = std::strtod(text.c_str(), &end);
   if (end == text.c_str() || *end != '\0') {
-    in.fail("cannot convert '" + original + "' to " + target);
+    in.fail(messages::kCannotConvert + original + "' to " + target);
   }
   if (std::isinf(result) || std::isnan(result)) {
     std::string lower;
@@ -203,8 +193,8 @@ double parseFloatText(Runtime& in, const std::string& original, const std::strin
     }
     if (!lower.empty() && (lower[0] == '+' || lower[0] == '-')) lower.erase(0, 1);
     if (lower != "inf" && lower != "infinity" && lower != "nan") {
-      in.fail("cannot convert '" + original + "' to " + target +
-              " (use inf, -inf or nan)");
+      in.fail(messages::kCannotConvert + original + "' to " + target +
+              messages::kUseInfInfOrNanFragment);
     }
   }
   return result;
@@ -272,6 +262,41 @@ uint32_t decodeFirstCodePoint(const std::string& ch) {
   return decodeCodePointAt(ch, 0, length);
 }
 
+// True when the code point starting at `index` is Unicode whitespace; `length`
+// receives the byte length of the sequence either way.
+bool isUnicodeSpaceAt(const std::string& text, size_t index, size_t& length) {
+  return isUnicodeSpace(decodeCodePointAt(text, index, length));
+}
+
+// Byte index of the first byte of the code point that ends at `end`
+// (exclusive). Continuation bytes are skipped backwards, so a multibyte
+// character is removed whole.
+size_t previousCodePointStart(const std::string& text, size_t end) {
+  size_t start = end - 1;
+  while (start > 0 && (static_cast<unsigned char>(text[start]) & 0xC0) == 0x80) --start;
+  return start;
+}
+
+// `trim*` over Unicode White_Space rather than the ASCII set `std::isspace`
+// covers. `side` selects which end to strip: -1 start, +1 end, 0 both.
+std::string trimUnicode(const std::string& text, int side) {
+  size_t begin = 0;
+  size_t end = text.size();
+  if (side <= 0) {
+    size_t length = 0;
+    while (begin < end && isUnicodeSpaceAt(text, begin, length)) begin += length;
+  }
+  if (side >= 0) {
+    while (end > begin) {
+      size_t start = previousCodePointStart(text, end);
+      size_t length = 0;
+      if (!isUnicodeSpaceAt(text, start, length)) break;
+      end = start;
+    }
+  }
+  return text.substr(begin, end - begin);
+}
+
 void sortItems(Runtime& in, std::vector<Value>& items, const Value* comparator,
                const std::string& who) {
   int line = in.currentLine;
@@ -293,6 +318,10 @@ void sortItems(Runtime& in, std::vector<Value>& items, const Value* comparator,
 // --------------------------------------------------------------- array methods
 
 bool bindArray(Runtime&, const ArrayPtr& strongArray, const std::string& name, Value& out) {
+  // The vocabulary is `native/methods.h`, the same table the compiler checks a
+  // member against and the backends emit from: a name it does not carry must
+  // not bind here either, or the VM would accept a member the compiler rejects.
+  if (!native::methods::has(native::methods::Owner::Array, name)) return false;
   // Bound methods own their receiver, so a method called on a temporary
   // (`[1, 2].concat(...)`) keeps it alive for the whole call. The only cycle
   // this creates is a method stored inside its own receiver (`a.f = a.push`).
@@ -349,7 +378,7 @@ bool bindArray(Runtime&, const ArrayPtr& strongArray, const std::string& name, V
       int64_t length = static_cast<int64_t>(self->items.size());
       if (index < 0) index += length;
       if (index < 0 || index > length) {
-        in.fail("insert() index out of range (length " + std::to_string(length) + ")");
+        in.fail(messages::kInsertIndexOutOfRangeLengthFragment + std::to_string(length) + ")");
       }
       self->items.insert(self->items.begin() + index, args[1]);
       return Value(self);
@@ -365,7 +394,7 @@ bool bindArray(Runtime&, const ArrayPtr& strongArray, const std::string& name, V
       int64_t length = static_cast<int64_t>(self->items.size());
       if (index < 0) index += length;
       if (index < 0 || index >= length) {
-        in.fail("removeAt() index out of range (length " + std::to_string(length) + ")");
+        in.fail(messages::kRemoveAtIndexOutOfRangeLengthFragment + std::to_string(length) + ")");
       }
       Value value = std::move(self->items[static_cast<size_t>(index)]);
       self->items.erase(self->items.begin() + index);
@@ -395,7 +424,7 @@ bool bindArray(Runtime&, const ArrayPtr& strongArray, const std::string& name, V
     out = makeNative("array.concat", [array](Runtime& in, Args args) -> Value {
       ArrayPtr self = array;
       need(in, "concat", args, 1);
-      if (!args[0].isArray()) in.fail("concat() expects an array");
+      if (!args[0].isArray()) in.fail(messages::kConcatExpectsAnArray);
       std::vector<Value> items = self->items;
       items.insert(items.end(), args[0].arr().items.begin(), args[0].arr().items.end());
       return Value(makeArray(std::move(items)));
@@ -515,7 +544,7 @@ bool bindArray(Runtime&, const ArrayPtr& strongArray, const std::string& name, V
       if (args.size() == 2) {
         accumulator = args[1];
       } else {
-        if (self->items.empty()) in.fail("reduce() of an empty array needs an initial value");
+        if (self->items.empty()) in.fail(messages::kReduceOfAnEmptyArrayNeedsAnInitialValue);
         accumulator = self->items[0];
         index = 1;
       }
@@ -581,7 +610,7 @@ bool bindArray(Runtime&, const ArrayPtr& strongArray, const std::string& name, V
       int64_t intTotal = 0;
       double floatTotal = 0;
       for (const auto& item : self->items) {
-        if (!item.isNumber()) in.fail("sum() expects an array of numbers");
+        if (!item.isNumber()) in.fail(messages::kSumExpectsAnArrayOfNumbers);
         if (item.isInt() && allInts) {
           intTotal = static_cast<int64_t>(static_cast<uint64_t>(intTotal) +
                                           static_cast<uint64_t>(item.asInt()));
@@ -641,6 +670,10 @@ std::string mapCase(const std::string& text, bool upper) {
 }
 
 bool bindString(Runtime& in, StringPtr receiver, const std::string& name, Value& out) {
+  // The vocabulary is `native/methods.h`, the same table the compiler checks a
+  // member against and the backends emit from: a name it does not carry must
+  // not bind here either, or the VM would accept a member the compiler rejects.
+  if (!native::methods::has(native::methods::Owner::String, name)) return false;
   // The captured object is a RefCounted string; work on its payload directly.
   const std::string& text = receiver->value;
   (void)in;
@@ -662,25 +695,21 @@ bool bindString(Runtime& in, StringPtr receiver, const std::string& name, Value&
   if (name == "trim") {
     out = makeNative("string.trim", [text](Runtime& in, Args args) -> Value {
       need(in, "trim", args, 0);
-      return Value(trim(text));
+      return Value(trimUnicode(text, 0));
     });
     return true;
   }
   if (name == "trimStart") {
     out = makeNative("string.trimStart", [text](Runtime& in, Args args) -> Value {
       need(in, "trimStart", args, 0);
-      size_t start = 0;
-      while (start < text.size() && std::isspace(static_cast<unsigned char>(text[start]))) ++start;
-      return Value(text.substr(start));
+      return Value(trimUnicode(text, -1));
     });
     return true;
   }
   if (name == "trimEnd") {
     out = makeNative("string.trimEnd", [text](Runtime& in, Args args) -> Value {
       need(in, "trimEnd", args, 0);
-      size_t end = text.size();
-      while (end > 0 && std::isspace(static_cast<unsigned char>(text[end - 1]))) --end;
-      return Value(text.substr(0, end));
+      return Value(trimUnicode(text, 1));
     });
     return true;
   }
@@ -689,16 +718,19 @@ bool bindString(Runtime& in, StringPtr receiver, const std::string& name, Value&
       needBetween(in, "split", args, 0, 1);
       std::vector<Value> items;
       if (args.empty()) {
-        // Split on runs of ASCII whitespace, with no leading or trailing empty
-        // field. Done by hand so the separator matches `trim*` exactly, instead
-        // of `std::istringstream`, whose whitespace classification is
-        // locale-dependent and could disagree with `std::isspace`.
+        // Split on runs of Unicode whitespace, with no leading or trailing
+        // empty field, so the separator matches `trim*` exactly.
         size_t i = 0;
         while (i < text.size()) {
-          while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i]))) ++i;
+          size_t length = 0;
+          while (i < text.size() && isUnicodeSpaceAt(text, i, length)) i += length;
           if (i >= text.size()) break;
           size_t start = i;
-          while (i < text.size() && !std::isspace(static_cast<unsigned char>(text[i]))) ++i;
+          while (i < text.size()) {
+            size_t charLength = 0;
+            if (isUnicodeSpaceAt(text, i, charLength)) break;
+            i += charLength;
+          }
           items.emplace_back(text.substr(start, i - start));
         }
       } else {
@@ -749,7 +781,7 @@ bool bindString(Runtime& in, StringPtr receiver, const std::string& name, Value&
       need(in, "replace", args, 2);
       std::string from = wantString(in, "replace", args[0], "search text");
       std::string to = wantString(in, "replace", args[1], "replacement text");
-      if (from.empty()) in.fail("replace() search text cannot be empty");
+      if (from.empty()) in.fail(messages::kReplaceSearchTextCannotBeEmpty);
       std::string result = text;
       size_t position = 0;
       while ((position = result.find(from, position)) != std::string::npos) {
@@ -765,7 +797,7 @@ bool bindString(Runtime& in, StringPtr receiver, const std::string& name, Value&
       need(in, "replaceFirst", args, 2);
       std::string from = wantString(in, "replaceFirst", args[0], "search text");
       std::string to = wantString(in, "replaceFirst", args[1], "replacement text");
-      if (from.empty()) in.fail("replaceFirst() search text cannot be empty");
+      if (from.empty()) in.fail(messages::kReplaceFirstSearchTextCannotBeEmpty);
       size_t position = text.find(from);
       if (position == std::string::npos) return Value(text);
       std::string result = text;
@@ -788,6 +820,120 @@ bool bindString(Runtime& in, StringPtr receiver, const std::string& name, Value&
       std::string suffix = wantString(in, "endsWith", args[0], "suffix");
       return Value(text.size() >= suffix.size() &&
                    text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0);
+    });
+    return true;
+  }
+  if (name == "byteAt") {
+    // A byte read runs once per character of a line, so capture the receiver
+    // handle rather than copying its text into every bound closure.
+    out = makeNative("string.byteAt", [receiver](Runtime& in, Args args) -> Value {
+      need(in, "byteAt", args, 1);
+      int64_t index = wantInt(in, "byteAt", args[0], "index");
+      const std::string& text = receiver->value;
+      if (index < 0 || static_cast<size_t>(index) >= text.size()) {
+        in.fail(messages::kByteAtIndexOutOfRange);
+      }
+      return Value(
+          static_cast<int64_t>(static_cast<unsigned char>(text[static_cast<size_t>(index)])));
+    });
+    return true;
+  }
+  if (name == "byteIndexOf") {
+    out = makeNative("string.byteIndexOf", [receiver](Runtime& in, Args args) -> Value {
+      needBetween(in, "byteIndexOf", args, 1, 2);
+      int64_t byte = wantInt(in, "byteIndexOf", args[0], "byte");
+      if (byte < 0 || byte > 255) {
+        in.fail(messages::kByteIndexOfByteMustBeIn0255);
+      }
+      int64_t start = 0;
+      if (args.size() == 2) start = wantInt(in, "byteIndexOf", args[1], "start");
+      if (start < 0) start = 0;
+      const std::string& text = receiver->value;
+      if (static_cast<size_t>(start) >= text.size()) return Value(static_cast<int64_t>(-1));
+      size_t found = text.find(static_cast<char>(byte), static_cast<size_t>(start));
+      if (found == std::string::npos) return Value(static_cast<int64_t>(-1));
+      return Value(static_cast<int64_t>(found));
+    });
+    return true;
+  }
+  if (name == "byteSlice") {
+    out = makeNative("string.byteSlice", [receiver](Runtime& in, Args args) -> Value {
+      need(in, "byteSlice", args, 2);
+      int64_t start = wantInt(in, "byteSlice", args[0], "start");
+      int64_t end = wantInt(in, "byteSlice", args[1], "end");
+      const std::string& text = receiver->value;
+      const int64_t len = static_cast<int64_t>(text.size());
+      if (start < 0) start = 0;
+      if (end < 0) end = 0;
+      if (start > len) start = len;
+      if (end > len) end = len;
+      if (end < start) end = start;
+      return Value(text.substr(static_cast<size_t>(start), static_cast<size_t>(end - start)));
+    });
+    return true;
+  }
+  if (name == "parseIntAt") {
+    out = makeNative("string.parseIntAt", [receiver](Runtime& in, Args args) -> Value {
+      need(in, "parseIntAt", args, 1);
+      int64_t offset = wantInt(in, "parseIntAt", args[0], "offset");
+      const std::string& text = receiver->value;
+      const int64_t len = static_cast<int64_t>(text.size());
+      if (offset < 0 || offset >= len) in.fail(messages::kParseIntAtOffsetOutOfRange);
+      std::size_t end = static_cast<std::size_t>(offset);
+      if (end < text.size() && (text[end] == '+' || text[end] == '-')) ++end;
+      const std::size_t digits = end;
+      while (end < text.size() && text[end] >= '0' && text[end] <= '9') ++end;
+      if (end == digits) in.fail(messages::kParseIntAtNoDigitsAtOffset);
+      const std::string number = text.substr(static_cast<std::size_t>(offset), end - offset);
+      errno = 0;
+      char* parsedEnd = nullptr;
+      long long result = std::strtoll(number.c_str(), &parsedEnd, 10);
+      if (errno == ERANGE) in.fail(messages::kCannotConvertThisStringToInt);
+      if (parsedEnd != number.c_str() + number.size())
+        in.fail(messages::kParseIntAtNoDigitsAtOffset);
+      return Value(static_cast<int64_t>(result));
+    });
+    return true;
+  }
+  if (name == "parseDoubleAt") {
+    out = makeNative("string.parseDoubleAt", [receiver](Runtime& in, Args args) -> Value {
+      need(in, "parseDoubleAt", args, 1);
+      int64_t offset = wantInt(in, "parseDoubleAt", args[0], "offset");
+      const std::string& text = receiver->value;
+      const int64_t len = static_cast<int64_t>(text.size());
+      if (offset < 0 || offset >= len) in.fail(messages::kParseDoubleAtOffsetOutOfRange);
+      std::size_t end = static_cast<std::size_t>(offset);
+      if (end < text.size() && (text[end] == '+' || text[end] == '-')) ++end;
+      const std::size_t digits = end;
+      while (end < text.size() && text[end] >= '0' && text[end] <= '9') ++end;
+      if (end == digits) in.fail(messages::kParseDoubleAtNoNumberAtOffset);
+      if (end + 1 < text.size() && text[end] == '.' && text[end + 1] >= '0' &&
+          text[end + 1] <= '9') {
+        end += 2;
+        while (end < text.size() && text[end] >= '0' && text[end] <= '9') ++end;
+      }
+      if (end < text.size() && (text[end] == 'e' || text[end] == 'E')) {
+        std::size_t exponent = end + 1;
+        if (exponent < text.size() && (text[exponent] == '+' || text[exponent] == '-')) {
+          ++exponent;
+        }
+        const std::size_t exponentDigits = exponent;
+        while (exponent < text.size() && text[exponent] >= '0' && text[exponent] <= '9') {
+          ++exponent;
+        }
+        if (exponent != exponentDigits) end = exponent;
+      }
+      const std::string number = text.substr(static_cast<std::size_t>(offset), end - offset);
+      errno = 0;
+      char* parsedEnd = nullptr;
+      double result = std::strtod(number.c_str(), &parsedEnd);
+      if (errno == ERANGE || !std::isfinite(result)) {
+        in.fail(messages::kCannotConvertThisStringToDouble);
+      }
+      if (parsedEnd != number.c_str() + number.size()) {
+        in.fail(messages::kParseDoubleAtNoNumberAtOffset);
+      }
+      return Value(result);
     });
     return true;
   }
@@ -844,14 +990,14 @@ bool bindString(Runtime& in, StringPtr receiver, const std::string& name, Value&
     out = makeNative("string.repeat", [text](Runtime& in, Args args) -> Value {
       need(in, "repeat", args, 1);
       int64_t count = wantInt(in, "repeat", args[0], "count");
-      if (count < 0) in.fail("repeat() count cannot be negative");
+      if (count < 0) in.fail(messages::kRepeatCountCannotBeNegative);
       // An empty text repeats to an empty text for any count, so answer it
       // without entering the loop: `"".repeat(INT64_MAX)` would otherwise spin
       // through the full count. The size guard below also skips an empty text
       // (there are no bytes to bound), so this is the only place it is caught.
       if (text.empty() || count == 0) return Value("");
       if (static_cast<uint64_t>(count) > (64ULL * 1024ULL * 1024ULL) / text.size()) {
-        in.fail("repeat() result is too large");
+        in.fail(messages::kRepeatResultIsTooLarge);
       }
       std::string result;
       result.reserve(text.size() * static_cast<size_t>(count));
@@ -912,6 +1058,10 @@ bool bindString(Runtime& in, StringPtr receiver, const std::string& name, Value&
 // ----------------------------------------------------------------- map methods
 
 bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& out) {
+  // The vocabulary is `native/methods.h`, the same table the compiler checks a
+  // member against and the backends emit from: a name it does not carry must
+  // not bind here either, or the VM would accept a member the compiler rejects.
+  if (!native::methods::has(native::methods::Owner::Map, name)) return false;
   // Bound methods own their receiver, see bindArray above.
   MapPtr map = strongMap;
   if (name == "keys") {
@@ -919,7 +1069,7 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
       MapPtr self = map;
       need(in, "keys", args, 0);
       std::vector<Value> items;
-      for (const auto& entry : self->entries) items.emplace_back(entry.first);
+      for (const Value& key : self->keys) items.push_back(key);
       return Value(makeArray(std::move(items)));
     });
     trackNativeCapture(out, map);
@@ -941,8 +1091,8 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
       MapPtr self = map;
       need(in, "entries", args, 0);
       std::vector<Value> items;
-      for (const auto& entry : self->entries) {
-        items.push_back(Value(makeArray({Value(entry.first), entry.second})));
+      for (std::size_t i = 0; i < self->entries.size(); ++i) {
+        items.push_back(Value(makeArray({self->keys[i], self->entries[i].second})));
       }
       return Value(makeArray(std::move(items)));
     });
@@ -953,8 +1103,7 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
     out = makeNative("map.has", [map](Runtime& in, Args args) -> Value {
       MapPtr self = map;
       need(in, "has", args, 1);
-      std::string key = wantString(in, "has", args[0], "key");
-      return Value(self->has(key));
+      return Value(self->hasTyped(args[0]));
     });
     trackNativeCapture(out, map);
     return true;
@@ -963,8 +1112,7 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
     out = makeNative("map.get", [map](Runtime& in, Args args) -> Value {
       MapPtr self = map;
       needBetween(in, "get", args, 1, 2);
-      std::string key = wantString(in, "get", args[0], "key");
-      const Value* found = self->get(key);
+      const Value* found = self->getTyped(args[0]);
       if (found) return *found;
       return args.size() > 1 ? args[1] : Value();
     });
@@ -975,8 +1123,8 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
     out = makeNative("map.set", [map](Runtime& in, Args args) -> Value {
       MapPtr self = map;
       need(in, "set", args, 2);
-      std::string key = wantString(in, "set", args[0], "key");
-      self->set(key, args[1]);
+      self->setTyped(args[0], args[1]);
+      in.noteMapMutation();
       return Value(self);
     });
     trackNativeCapture(out, map);
@@ -986,8 +1134,9 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
     out = makeNative("map.delete", [map](Runtime& in, Args args) -> Value {
       MapPtr self = map;
       need(in, "delete", args, 1);
-      std::string key = wantString(in, "delete", args[0], "key");
-      return Value(self->erase(key));
+      bool removed = self->eraseTyped(args[0]);
+      in.noteMapMutation();
+      return Value(removed);
     });
     trackNativeCapture(out, map);
     return true;
@@ -997,6 +1146,7 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
       MapPtr self = map;
       need(in, "clear", args, 0);
       self->clear();
+      in.noteMapMutation();
       return Value(self);
     });
     trackNativeCapture(out, map);
@@ -1006,9 +1156,12 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
     out = makeNative("map.merge", [map](Runtime& in, Args args) -> Value {
       MapPtr self = map;
       need(in, "merge", args, 1);
-      if (!args[0].isMap()) in.fail("merge() expects a map");
+      if (!args[0].isMap()) in.fail(messages::kMergeExpectsAMap);
       MapPtr other = args[0].mapPtr();
-      for (const auto& entry : other->entries) self->set(entry.first, entry.second);
+      for (std::size_t i = 0; i < other->entries.size(); ++i) {
+        self->setCanonical(other->entries[i].first, other->entries[i].second, other->keys[i]);
+      }
+      in.noteMapMutation();
       return Value(self);
     });
     trackNativeCapture(out, map);
@@ -1019,7 +1172,9 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
       MapPtr self = map;
       need(in, "clone", args, 0);
       auto copy = makeMap();
-      for (const auto& entry : self->entries) copy->set(entry.first, entry.second);
+      for (std::size_t i = 0; i < self->entries.size(); ++i) {
+        copy->setCanonical(self->entries[i].first, self->entries[i].second, self->keys[i]);
+      }
       return Value(std::move(copy));
     });
     trackNativeCapture(out, map);
@@ -1031,12 +1186,16 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
 // --------------------------------------------------------------- range methods
 
 bool bindRange(Runtime& in, RangePtr range, const std::string& name, Value& out) {
+  // The vocabulary is `native/methods.h`, the same table the compiler checks a
+  // member against and the backends emit from: a name it does not carry must
+  // not bind here either, or the VM would accept a member the compiler rejects.
+  if (!native::methods::has(native::methods::Owner::Range, name)) return false;
   (void)in;
 
   if (name == "toArray") {
     out = makeNative("range.toArray", [range](Runtime& in, Args args) -> Value {
       need(in, "toArray", args, 0);
-      if (range->length() > 10000000) in.fail("range is too large to convert to an array");
+      if (range->length() > 10000000) in.fail(messages::kRangeIsTooLargeToConvertToAnArray);
       std::vector<Value> items;
       if (range->start <= range->end) {
         for (int64_t i = range->start; range->inclusive ? i <= range->end : i < range->end; ++i) {
@@ -1139,7 +1298,7 @@ void registerBuiltins(Runtime& in) {
   in.addNative("len", [](Runtime& in, Args args) -> Value {
     need(in, "len", args, 1);
     const Value& value = args[0];
-    if (value.isStr()) return Value(utf8Length(value.asStr()));
+    if (value.isStr()) return Value(value.str().length());
     if (value.isArray()) return Value(value.arr().items.size());
     if (value.isMap()) return Value(value.map().size());
     if (value.isRange()) return Value(value.range().length());
@@ -1176,22 +1335,22 @@ void registerBuiltins(Runtime& in) {
     if (value.isBool()) return Value(static_cast<int64_t>(value.asBool() ? 1 : 0));
     if (value.isFloat() || value.isDouble()) {
       double number = value.number();
-      if (!std::isfinite(number)) in.fail("cannot convert a non-finite float to int");
+      if (!std::isfinite(number)) in.fail(messages::kCannotConvertANonFiniteFloatToInt);
       // The upper bound is compared against 2^63 (exclusive), not against
       // 9223372036854775807.0: that literal rounds to 2^63, so a double equal to
       // 2^63 slipped past a `>` check and the cast returned INT64_MIN instead of
       // reporting the overflow.
       if (number < -9223372036854775808.0 || number >= 9223372036854775808.0) {
-        in.fail("float is out of the integer range");
+        in.fail(messages::kFloatIsOutOfTheIntegerRange);
       }
       return Value(static_cast<int64_t>(number));
     }
     if (value.isStr()) {
       std::string text = trim(value.asStr());
-      if (text.empty()) in.fail("cannot convert an empty string to int");
+      if (text.empty()) in.fail(messages::kCannotConvertAnEmptyStringToInt);
       return Value(parseIntText(in, value.asStr(), text));
     }
-    in.fail("cannot convert '" + std::string(value.typeName()) + "' to int");
+    in.fail(messages::kCannotConvert + std::string(value.typeName()) + "' to int");
   });
 
   in.addNative("float", [](Runtime& in, Args args) -> Value {
@@ -1206,11 +1365,11 @@ void registerBuiltins(Runtime& in) {
       double result = parseFloatText(in, value.asStr(), text, "float");
       float narrowed = static_cast<float>(result);
       if (std::isinf(narrowed) && !std::isinf(result)) {
-        in.fail("cannot convert '" + value.asStr() + "' to float (out of range)");
+        in.fail(messages::kCannotConvert + value.asStr() + "' to float (out of range)");
       }
       return Value::fromFloat(narrowed);
     }
-    in.fail("cannot convert '" + std::string(value.typeName()) + "' to float");
+    in.fail(messages::kCannotConvert + std::string(value.typeName()) + "' to float");
   });
 
   in.addNative("double", [](Runtime& in, Args args) -> Value {
@@ -1224,7 +1383,7 @@ void registerBuiltins(Runtime& in) {
       double result = parseFloatText(in, value.asStr(), text, "double");
       return Value(result);
     }
-    in.fail("cannot convert '" + std::string(value.typeName()) + "' to double");
+    in.fail(messages::kCannotConvert + std::string(value.typeName()) + "' to double");
   });
 
   // The bit-cast builtins behind `std.mem`'s `f32`/`f64` accessors. A `Float`
@@ -1278,11 +1437,11 @@ void registerBuiltins(Runtime& in) {
   in.addNative("chr", [](Runtime& in, Args args) -> Value {
     need(in, "chr", args, 1);
     int64_t code = wantInt(in, "chr", args[0]);
-    if (code < 0 || code > 0x10FFFF) in.fail("chr() code point out of range");
+    if (code < 0 || code > 0x10FFFF) in.fail(messages::kChrCodePointOutOfRange);
     // A surrogate is not a Unicode scalar value; encoding it would produce
     // CESU-8 (three bytes), which is not valid UTF-8. Reject it so `chr` and a
     // `\uXXXX` escape agree on what a valid code point is.
-    if (code >= 0xD800 && code <= 0xDFFF) in.fail("chr() code point is a surrogate");
+    if (code >= 0xD800 && code <= 0xDFFF) in.fail(messages::kChrCodePointIsASurrogate);
     std::string text;
     appendUtf8(text, static_cast<uint32_t>(code));
     return Value(std::move(text));
@@ -1292,7 +1451,7 @@ void registerBuiltins(Runtime& in) {
     need(in, "ord", args, 1);
     std::string text = wantString(in, "ord", args[0]);
     auto chars = utf8Chars(text);
-    if (chars.size() != 1) in.fail("ord() expects a single character");
+    if (chars.size() != 1) in.fail(messages::kOrdExpectsASingleCharacter);
     return Value(static_cast<int64_t>(decodeFirstCodePoint(chars[0])));
   });
 
@@ -1317,7 +1476,7 @@ void registerBuiltins(Runtime& in) {
   in.addNative("sqrt", [](Runtime& in, Args args) -> Value {
     need(in, "sqrt", args, 1);
     double value = wantNumber(in, "sqrt", args[0]);
-    if (value < 0) in.fail("sqrt() of a negative number");
+    if (value < 0) in.fail(messages::kSqrtOfANegativeNumber);
     return Value(std::sqrt(value));
   });
 
@@ -1346,7 +1505,7 @@ void registerBuiltins(Runtime& in) {
   in.addNative("log", [](Runtime& in, Args args) -> Value {
     need(in, "log", args, 1);
     double value = wantNumber(in, "log", args[0]);
-    if (value <= 0) in.fail("log() of a non-positive number");
+    if (value <= 0) in.fail(messages::kLogOfANonPositiveNumber);
     return Value(std::log(value));
   });
 
@@ -1368,7 +1527,7 @@ void registerBuiltins(Runtime& in) {
     }
     if (args.size() == 1) {
       int64_t high = wantInt(in, "random", args[0]);
-      if (high <= 0) in.fail("random() bound must be positive");
+      if (high <= 0) in.fail(messages::kRandomBoundMustBePositive);
       // `next() % high` is uniform up to the bias a modulo always has: at most
       // `high / 2^64`, which is below 2^-32 for any bound a program can ask for.
       // Determinism is the contract here, not cryptographic quality.
@@ -1376,7 +1535,7 @@ void registerBuiltins(Runtime& in) {
     }
     int64_t low = wantInt(in, "random", args[0]);
     int64_t high = wantInt(in, "random", args[1]);
-    if (high <= low) in.fail("random() needs an upper bound greater than the lower bound");
+    if (high <= low) in.fail(messages::kRandomNeedsAnUpperBoundGreaterThanTheLowerBound);
     const uint64_t span = static_cast<uint64_t>(high - low);
     return Value(low + static_cast<int64_t>(engine() % span));
   });
@@ -1430,10 +1589,29 @@ void registerBuiltins(Runtime& in) {
     return Value(static_cast<int64_t>(in.platform().physicalMemory()));
   });
 
+  // The explicit arena scope (BACKLOG §6 item 49): `arenaMark()` answers a
+  // cursor and `arenaRelease(mark)` rewinds to it, so a block hands its
+  // temporary values back instead of waiting for a frame or a collection. The
+  // VM has no arena -- it reclaims through the cycle collector -- so the mark is
+  // `0` and the release is a no-op: the pair is a memory hint for the compiled
+  // binary, never an observable value, and a program that prints a mark would
+  // already be comparing an address. The argument checks are the AOT guards'
+  // counterparts, so both engines word a misuse identically.
+  in.addNative("arenaMark", [](Runtime& in, Args args) -> Value {
+    need(in, "arenaMark", args, 0);
+    return Value(static_cast<int64_t>(0));
+  });
+
+  in.addNative("arenaRelease", [](Runtime& in, Args args) -> Value {
+    need(in, "arenaRelease", args, 1);
+    wantInt(in, "arenaRelease", args[0]);
+    return Value();
+  });
+
   in.addNative("assert", [](Runtime& in, Args args) -> Value {
     needBetween(in, "assert", args, 1, 2);
     if (!args[0].truthy()) {
-      in.fail(args.size() > 1 ? args[1].toString() : "assertion failed");
+      in.fail(args.size() > 1 ? args[1].toString() : messages::kAssertionFailed);
     }
     return Value();
   });
@@ -1441,7 +1619,7 @@ void registerBuiltins(Runtime& in) {
   in.addNative("assertEq", [](Runtime& in, Args args) -> Value {
     needBetween(in, "assertEq", args, 2, 3);
     if (!args[0].equals(args[1])) {
-      std::string message = args.size() > 2 ? args[2].toString() : "assertion failed";
+      std::string message = args.size() > 2 ? args[2].toString() : messages::kAssertionFailed;
       in.fail(message + ": expected " + args[0].repr() + ", got " + args[1].repr());
     }
     return Value();
@@ -1466,7 +1644,7 @@ void registerBuiltins(Runtime& in) {
   // hiding the mistake.
   in.addNative("pcall", [](Runtime& in, Args args) -> Value {
     if (args.empty() || !args[0].isFunc()) {
-      in.fail("pcall() expects a function as its first argument");
+      in.fail(messages::kPcallExpectsAFunctionAsItsFirstArgument);
     }
     Value callee = args[0];
     std::vector<Value> callArgs(args.begin() + 1, args.end());
@@ -1547,7 +1725,7 @@ void registerBuiltins(Runtime& in) {
     need(in, "readFile", args, 1);
     std::string path = wantPath(in, "readFile", args[0]);
     int fd = in.platform().open(path.c_str(), Platform::OpenMode::Read);
-    if (fd == Platform::kInvalidFd) in.fail("cannot read file '" + path + "'");
+    if (fd == Platform::kInvalidFd) in.fail(messages::kCannotReadFile + path + "'");
     std::string contents;
     char buffer[4096];
     for (;;) {
@@ -1564,7 +1742,7 @@ void registerBuiltins(Runtime& in) {
     std::string path = wantPath(in, "writeFile", args[0]);
     std::string contents = wantString(in, "writeFile", args[1], "contents");
     int fd = in.platform().open(path.c_str(), Platform::OpenMode::Write);
-    if (fd == Platform::kInvalidFd) in.fail("cannot write file '" + path + "'");
+    if (fd == Platform::kInvalidFd) in.fail(messages::kCannotWriteFile + path + "'");
     in.platform().write(fd, contents.data(), contents.size());
     in.platform().close(fd);
     return Value();
@@ -1598,7 +1776,7 @@ void registerBuiltins(Runtime& in) {
       openMode = Platform::OpenMode::Append;
       verb = "appending";
     } else {
-      in.fail("fsOpen() mode must be 'r', 'w' or 'a'");
+      in.fail(messages::kFsOpenModeMustBeRWOrA);
     }
     int fd = in.platform().open(path.c_str(), openMode);
     if (fd == Platform::kInvalidFd) {
@@ -1655,10 +1833,10 @@ void registerBuiltins(Runtime& in) {
     } else if (origin == "e") {
       whence = Platform::SeekOrigin::End;
     } else {
-      in.fail("fsSeek() origin must be 's', 'c' or 'e'");
+      in.fail(messages::kFsSeekOriginMustBeSCOrE);
     }
     if (!in.platform().seek(static_cast<int>(handle.address), offset, whence)) {
-      in.fail("cannot seek in file");
+      in.fail(messages::kCannotSeekInFile);
     }
     const std::int64_t position = in.platform().tell(static_cast<int>(handle.address));
     if (position < 0) in.fail("cannot read the file position");
@@ -1742,7 +1920,7 @@ void registerBuiltins(Runtime& in) {
     need(in, "fsCwd", args, 0);
     char buffer[4096];
     if (!in.platform().currentDirectory(buffer, sizeof buffer)) {
-      in.fail("cannot read the current directory");
+      in.fail(messages::kCannotReadTheCurrentDirectory);
     }
     return Value(std::string(buffer));
   });
@@ -1791,7 +1969,7 @@ void registerBuiltins(Runtime& in) {
     void* address = in.platform().lookupInLibrary(
         reinterpret_cast<void*>(static_cast<intptr_t>(handle)), symbol.c_str());
     if (address == nullptr) {
-      in.fail("dlsym() cannot resolve '" + symbol + "': " + in.platform().libraryError());
+      in.fail(messages::kDlsymCannotResolve + symbol + "': " + in.platform().libraryError());
     }
     return makePtr(PtrKind::Void, {}, static_cast<int64_t>(reinterpret_cast<intptr_t>(address)));
   });
@@ -1834,12 +2012,12 @@ void registerBuiltins(Runtime& in) {
   });
 
   // Private helper for range literals (`a..b` / `a..=b`). Keeping the bounds
-  // check here gives the same "range bounds must be integers" diagnostic as
+  // check here gives the same messages::kRangeBoundsMustBeIntegers diagnostic as
   // the interpreter, at the call site's line/column.
   in.addNative("$range", [](Runtime& in, Args args) -> Value {
     need(in, "$range", args, 3);
     if (!args[0].isInt() || !args[1].isInt()) {
-      in.fail("range bounds must be integers");
+      in.fail(messages::kRangeBoundsMustBeIntegers);
     }
     return Value(makeRange(args[0].asInt(), args[1].asInt(), args[2].truthy()));
   });
@@ -1848,7 +2026,7 @@ void registerBuiltins(Runtime& in) {
   // returns it unchanged otherwise, so a non-null assertion is one call.
   in.addNative("$nonNull", [](Runtime& in, Args args) -> Value {
     need(in, "$nonNull", args, 1);
-    if (args[0].isNil()) in.fail("unexpected nil (non-null assertion '!!' failed)");
+    if (args[0].isNil()) in.fail(messages::kUnexpectedNilNonNullAssertionFailed);
     return args[0];
   });
   // The async scheduler's idle wait (PHASE 11.2.6c). `$wait(fds, timeoutMs)`
@@ -1866,21 +2044,22 @@ void registerBuiltins(Runtime& in) {
   in.addNative("$wait", [](Runtime& in, Args args) -> Value {
     need(in, "$wait", args, 2);
     if (!args[0].isArray()) {
-      in.fail("$wait() expects an array of file handles or descriptors");
+      in.fail(messages::kWaitExpectsAnArrayOfFileHandlesOrDescriptors);
     }
     constexpr std::size_t kMaxWaitDescriptors = 64;
     const int64_t timeout = wantInt(in, "$wait", args[1], "timeout");
     const auto& items = args[0].arr().items;
     if (items.size() > kMaxWaitDescriptors) {
-      in.fail("wait() cannot wait on more than 64 descriptors");
+      in.fail(messages::kWaitCannotWaitOnMoreThan64Descriptors);
     }
-    std::vector<int> fds;
+    std::vector<std::int64_t> fds;
     fds.reserve(items.size());
     for (const auto& item : items) {
       // A file handle wraps a descriptor; a socket binding already has the
       // raw descriptor and passes the int directly.
       if (item.isInt()) {
-        fds.push_back(static_cast<int>(item.asInt()));
+        // A socket handle is a 64-bit SOCKET on Windows; keep the full value.
+        fds.push_back(item.asInt());
       } else {
         fds.push_back(wantFileHandle(in, "$wait", item).address);
       }
@@ -1888,7 +2067,7 @@ void registerBuiltins(Runtime& in) {
     // The platform writes one entry per ready descriptor, so the buffer is
     // sized for the whole set even though the answer only reports whether any
     // of them became ready.
-    std::vector<int> ready(fds.size() + 1);
+    std::vector<std::int64_t> ready(fds.size() + 1);
     const int clamped = timeout < 0 ? -1 : static_cast<int>(std::min<int64_t>(timeout, INT_MAX));
     const int count = in.platform().waitReadable(fds.empty() ? nullptr : fds.data(), fds.size(),
                                                  clamped, ready.data());
@@ -1900,9 +2079,9 @@ void registerBuiltins(Runtime& in) {
   // `entries`, so iteration, `len` and printing see fields only.
   in.addNative("$setClass", [](Runtime& in, Args args) -> Value {
     need(in, "$setClass", args, 3);
-    if (!args[0].isMap()) in.fail("$setClass() expects a map instance");
-    if (!args[1].isStr()) in.fail("$setClass() expects a class name string");
-    if (!args[2].isMap()) in.fail("$setClass() expects a method map");
+    if (!args[0].isMap()) in.fail(messages::kSetClassExpectsAMapInstance);
+    if (!args[1].isStr()) in.fail(messages::kSetClassExpectsAClassNameString);
+    if (!args[2].isMap()) in.fail(messages::kSetClassExpectsAMethodMap);
     args[0].map().className = args[1].asStr();
     args[0].map().methods = args[2].mapPtr();
     return Value();
@@ -1942,7 +2121,7 @@ void registerBuiltins(Runtime& in) {
     int64_t end = bound(args[2], "end", hasEnd);
     int64_t step = bound(args[3], "step", hasStep);
     if (!hasStep) step = 1;
-    if (step == 0) in.fail("slice step must not be zero");
+    if (step == 0) in.fail(messages::kSliceStepMustNotBeZero);
 
     // The selected indices, following Python's slice rule. For a positive step
     // the defaults are `0`/`length`; for a negative step they are `length - 1`
@@ -1981,12 +2160,15 @@ void registerBuiltins(Runtime& in) {
       return Value(makeArray(std::move(out)));
     }
     if (args[0].isStr()) {
-      auto chars = utf8Chars(args[0].asStr());
-      std::vector<std::string> out;
-      for (int64_t index : indices(static_cast<int64_t>(chars.size()))) {
-        out.push_back(chars[static_cast<size_t>(index)]);
+      // The code-point table is built once per string, so slicing a document
+      // token by token is linear instead of rescanning the whole text for
+      // every slice (the shape that made a JSON parse quadratic).
+      const StringObj& str = args[0].str();
+      std::string out;
+      for (int64_t index : indices(static_cast<int64_t>(str.length()))) {
+        out += str.charAt(index);
       }
-      return Value(utf8Join(out));
+      return Value(std::move(out));
     }
     in.fail(std::string("cannot slice a value of type '") + args[0].typeName() + "'");
   });
@@ -2014,7 +2196,7 @@ void registerBuiltins(Runtime& in) {
   in.addNative("buffer", [](Runtime& in, Args args) -> Value {
     need(in, "buffer", args, 1);
     int64_t size = wantInt(in, "buffer", args[0], "size");
-    if (size < 0) in.fail("buffer() size must not be negative");
+    if (size < 0) in.fail(messages::kBufferSizeMustNotBeNegative);
     return makePtr(PtrKind::Buffer, std::vector<char>(static_cast<size_t>(size), '\0'));
   });
 
@@ -2025,9 +2207,9 @@ void registerBuiltins(Runtime& in) {
     need(in, "bufferPtrAt", args, 2);
     PtrObj& pointer = wantPtr(in, "bufferPtrAt", args[0], "value");
     int64_t offset = wantInt(in, "bufferPtrAt", args[1], "offset");
-    if (pointer.kind != PtrKind::Buffer) in.fail("bufferPtrAt() needs a buffer");
+    if (pointer.kind != PtrKind::Buffer) in.fail(messages::kBufferPtrAtNeedsABuffer);
     if (offset < 0 || offset >= static_cast<int64_t>(pointer.bytes.size())) {
-      in.fail("bufferPtrAt() offset is out of range");
+      in.fail(messages::kBufferPtrAtOffsetIsOutOfRange);
     }
     auto address = reinterpret_cast<int64_t>(pointer.bytes.data() + offset);
     return makePtr(PtrKind::Void, {}, address);
@@ -2076,10 +2258,10 @@ void registerBuiltins(Runtime& in) {
     PtrObj& pointer = wantPtr(in, "cstrAt", args[0], "buffer");
     int64_t offset = wantInt(in, "cstrAt", args[1], "offset");
     if (pointer.kind == PtrKind::Void) {
-      in.fail("cstrAt() needs a cstring or buffer");
+      in.fail(messages::kCstrAtNeedsACstringOrBuffer);
     }
     if (offset < 0 || static_cast<std::size_t>(offset) + 8 > pointer.bytes.size()) {
-      in.fail("cstrAt() offset " + std::to_string(offset) + " is out of range");
+      in.fail("cstrAt() offset " + std::to_string(offset) + messages::kIsOutOfRangeFragment);
     }
     std::uint64_t address = 0;
     for (int i = 0; i < 8; ++i) {
@@ -2111,9 +2293,10 @@ void registerBuiltins(Runtime& in) {
     need(in, "loadByte", args, 2);
     PtrObj& pointer = wantPtr(in, "loadByte", args[0], "value");
     int64_t index = wantInt(in, "loadByte", args[1], "index");
-    if (pointer.kind == PtrKind::Void) in.fail("loadByte() needs a cstring or buffer");
+    if (pointer.kind == PtrKind::Void) in.fail(messages::kLoadByteNeedsACstringOrBuffer);
     if (index < 0 || static_cast<size_t>(index) >= pointer.bytes.size()) {
-      in.fail("loadByte() index " + std::to_string(index) + " is out of range");
+      in.fail(messages::kLoadByteIndexFragment + std::to_string(index) +
+              messages::kIsOutOfRangeFragment);
     }
     return Value(static_cast<int64_t>(static_cast<unsigned char>(pointer.bytes[index])));
   });
@@ -2126,12 +2309,13 @@ void registerBuiltins(Runtime& in) {
     int64_t index = wantInt(in, "storeByte", args[1], "index");
     int64_t byte = wantInt(in, "storeByte", args[2], "byte");
     if (pointer.kind != PtrKind::Buffer) {
-      in.fail("storeByte() needs a buffer (a cstring is read-only)");
+      in.fail(messages::kStoreByteNeedsABufferACstringIsReadOnly);
     }
     if (index < 0 || static_cast<size_t>(index) >= pointer.bytes.size()) {
-      in.fail("storeByte() index " + std::to_string(index) + " is out of range");
+      in.fail(messages::kStoreByteIndexFragment + std::to_string(index) +
+              messages::kIsOutOfRangeFragment);
     }
-    if (byte < 0 || byte > 255) in.fail("storeByte() byte must be in 0..255");
+    if (byte < 0 || byte > 255) in.fail(messages::kStoreByteByteMustBeIn0255);
     pointer.bytes[index] = static_cast<char>(byte);
     return Value();
   });
@@ -2158,7 +2342,7 @@ void registerBuiltins(Runtime& in) {
       in.fail(std::string("free() expects a pointer, got '") + args[0].typeName() + "'");
     }
     PtrObj& pointer = args[0].ptr();
-    if (pointer.released) in.fail("free() used a pointer after it was freed");
+    if (pointer.released) in.fail(messages::kFreeUsedAPointerAfterItWasFreed);
     pointer.released = true;
     pointer.bytes.clear();
     pointer.bytes.shrink_to_fit();

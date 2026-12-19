@@ -1,0 +1,10 @@
+// expect-exit: 65
+// expect-message: this file imports: mods.zoo
+// A plain import binds the class as `zoo.Animal`; `extends Animal` names
+// nothing, and the error says which module the file did import.
+import mods.zoo;
+
+class Dog extends Animal {
+  fn speak(): string { return "woof"; }
+}
+print(Dog().speak());

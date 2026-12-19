@@ -198,6 +198,14 @@ void testHello() {
   const std::size_t dysymtab = findCommand(pe, 0xB);
   check(dysymtab != 0 && read32(pe, dysymtab + 60) == 2, "two indirect symbols");
   check(findCommand(pe, 0x1D) != 0, "the image carries an LC_CODE_SIGNATURE");
+  // An x86-64 image keeps macOS 10.15: the 11.0 floor belongs to arm64, and a
+  // target nobody needs would drop the Intel releases the backend supports.
+  const std::size_t build = findCommand(pe, 0x32);
+  check(build != 0, "the image carries an LC_BUILD_VERSION");
+  if (build != 0) {
+    check(read32(pe, build + 12) == ((10u << 16) | (15u << 8)),
+          "an x86-64 image names macOS 10.15 as its deployment target");
+  }
 }
 
 // A data import: a pcrel `X86_64_RELOC_SIGNED` reference (`call = false`) must
@@ -205,8 +213,10 @@ void testHello() {
 // shape is `lea rax, [rip + disp]` (0x48 0x8D 0x05 disp32), whose field-relative
 // walk is the same one the object emitter leaves zero.
 void testDataImport() {
-  // `lea rax, [rip+0]` then `ret`.
-  const std::vector<std::uint8_t> text = {0x48, 0x8D, 0x05, 0, 0, 0, 0xC3};
+  // `lea rax, [rip+0]` then `ret`. The displacement is four bytes: the
+  // linker reads it as the relocation addend, so a short field would be
+  // mistaken for one.
+  const std::vector<std::uint8_t> text = {0x48, 0x8D, 0x05, 0, 0, 0, 0, 0xC3};
   const std::vector<std::uint8_t> object =
       buildRelocatableObject(Target::macX64(), text, {}, {{3, "stdout", false}}, {{"main", 0}});
   LinkOptions options;
@@ -283,6 +293,89 @@ void testRelocatable() {
       static_cast<std::int32_t>(read32(image, text.offset + 6));
   const std::uint64_t writeTarget = text.addr + 6 + 4 + writeCall;
   check(writeTarget == stubs.addr, "the import call still lands on __stubs");
+}
+
+// The same merge on arm64. The merge is arch-agnostic, so what has to be
+// pinned is that a `BRANCH26` relocation survives it with its type and that the
+// executable link then lands each branch on its target: a `bl helper` on the
+// second object's text and a `bl write` on the import's `__stubs` entry.
+void testRelocatableArm64() {
+  // bl helper; bl write; ret
+  const std::vector<std::uint8_t> mainText = {0x00, 0x00, 0x00, 0x94, 0x00, 0x00,
+                                              0x00, 0x94, 0xC0, 0x03, 0x5F, 0xD6};
+  const std::vector<std::uint8_t> helperText = {0xC0, 0x03, 0x5F, 0xD6};  // ret
+  const std::vector<ExternalRef> mainRefs = {{0, "helper", true, RelocKind::Branch26},
+                                             {4, "write", true, RelocKind::Branch26}};
+  const std::vector<std::uint8_t> mainObject =
+      buildRelocatableObject(Target::macArm64(), mainText, {}, mainRefs, {{"main", 0}});
+  const std::vector<std::uint8_t> helperObject =
+      buildRelocatableObject(Target::macArm64(), helperText, {}, {}, {{"helper", 0}});
+
+  LinkOptions options;
+  options.target = Target::macArm64();
+  const std::vector<std::uint8_t> merged = linkRelocatable(
+      std::vector<LinkInput>{{"main.o", mainObject}, {"helper.o", helperObject}}, options);
+  check(read32(merged, 4) == 0x0100000Cu, "the arm64 relocatable output is CPU_TYPE_ARM64");
+  check(read32(merged, 8) == 0u, "the arm64 relocatable output is ARM64_ALL");
+  check(read32(merged, 12) == 1u, "the arm64 relocatable output is MH_OBJECT");
+  check(contains(merged, 0, merged.size(), "_main"), "the arm64 output keeps main");
+  check(contains(merged, 0, merged.size(), "_helper"), "the arm64 output keeps helper");
+  check(contains(merged, 0, merged.size(), "_write"), "the arm64 output keeps write");
+
+  const std::vector<std::uint8_t> image =
+      linkHostedExecutable(std::vector<LinkInput>{{"merged.o", merged}}, options);
+  const MachSection text = findSection(image, "__text");
+  const MachSection stubs = findSection(image, "__stubs");
+  check(text.found && text.size == 20, "the arm64 executable carries both text blocks");
+  check(stubs.found && stubs.size == 12, "write still reaches a 12-byte arm64 stub");
+  if (!text.found || !stubs.found) return;
+  const auto branchTarget = [&](std::size_t at) {
+    const std::uint32_t word = read32(image, text.offset + at);
+    std::int32_t imm = static_cast<std::int32_t>(word & 0x03FFFFFFu);
+    if ((imm & 0x02000000) != 0) imm -= 0x04000000;
+    return text.addr + at + static_cast<std::uint64_t>(static_cast<std::int64_t>(imm) * 4);
+  };
+  check(branchTarget(0) == text.addr + 16, "the cross-object branch lands on helper");
+  check(branchTarget(4) == stubs.addr, "the import branch still lands on __stubs");
+}
+
+// The object's writable block becomes `__DATA,__data`, and a `lea` into its
+// middle proves both halves: the bytes reach the image and the offset the code
+// carries is added to the section address, not dropped.
+void testWritableData() {
+  const std::vector<std::uint8_t> text = {0x48, 0x8D, 0x05, 0x00,
+                                          0x00, 0x00, 0x00,  // lea rax, [rip + __data+8]
+                                          0xC3};             // ret
+  ExternalRef toData;
+  toData.patchAt = 3;
+  toData.sectionRelative = true;
+  toData.addend = 8;
+  std::vector<std::uint8_t> block(16);
+  for (std::size_t i = 0; i < block.size(); ++i) {
+    block[i] = static_cast<std::uint8_t>(0x50 + i);
+  }
+  const std::vector<std::uint8_t> object =
+      buildRelocatableObject(Target::macX64(), text, {}, {toData}, {{"main", 0}}, {}, block);
+
+  LinkOptions options;
+  options.target = Target::macX64();
+  const std::vector<std::uint8_t> image =
+      linkHostedExecutable(std::vector<LinkInput>{{"data.o", object}}, options);
+
+  const MachSection data = findSection(image, "__data");
+  check(data.found, "the object's __data becomes a __DATA,__data section");
+  if (!data.found) return;
+  check(data.size == block.size(), "__data is the block, whole");
+  check(std::memcmp(image.data() + data.offset, block.data(), block.size()) == 0,
+        "the writable block reaches the image byte for byte");
+
+  const MachSection textSection = findSection(image, "__text");
+  check(textSection.found, "the image has a __text section");
+  if (!textSection.found) return;
+  const std::int32_t displacement =
+      static_cast<std::int32_t>(read32(image, textSection.offset + 3));
+  const std::uint64_t target = textSection.addr + 3 + 4 + displacement;
+  check(target == data.addr + 8, "the lea displacement lands on __data + 8");
 }
 
 // The image must be internally consistent even on a host that cannot run it, so
@@ -513,14 +606,16 @@ void testCodeSignature() {
   const std::size_t superblobSize = readBig32(image, dataoff + 4);
   check(superblobSize == datasize, "the superblob length covers the whole signature");
   check(readBig32(image, dataoff) == 0xFADE0CC0, "CS_SuperBlob magic");
-  check(readBig32(image, dataoff + 8) == 2, "two blobs: CodeDirectory and requirements");
+  check(readBig32(image, dataoff + 8) == 1, "one blob: the CodeDirectory, as `ld64.lld` writes");
 
   const std::uint32_t directoryOffset = readBig32(image, dataoff + 16);
   check(readBig32(image, dataoff + 12) == 0, "the first blob is a CodeDirectory");
   const std::size_t directory = dataoff + directoryOffset;
   check(readBig32(image, directory) == 0xFADE0C02, "CS_CodeDirectory magic");
   check(readBig32(image, directory + 8) == 0x20400, "CodeDirectory version 0x20400");
-  check(readBig32(image, directory + 12) == 2, "CS_ADHOC is the only signature flag");
+  // CS_ADHOC | CS_LINKER_SIGNED: the flag set `ld` writes, and the one an arm64
+  // macOS kernel demands before it will run an ad-hoc image at all.
+  check(readBig32(image, directory + 12) == 0x20002, "the signature is ad-hoc and linker-signed");
   check(image[directory + 37] == 2, "hashes are SHA-256");
   check(image[directory + 39] == 12, "pages are 4 KiB");
   const std::uint32_t slots = readBig32(image, directory + 28);
@@ -554,11 +649,11 @@ void testCodeSignature() {
   }
   check(everyPageMatches, "every CodeDirectory hash matches its page in the file");
 
-  const std::size_t requirements = dataoff + readBig32(image, dataoff + 24);
-  check(readBig32(image, requirements) == 0xFADE0C01, "CS_Requirements magic");
-  check(readBig32(image, requirements + 4) == 12, "the requirements blob is 12 bytes");
-  check(readBig32(image, requirements + 8) == 0, "the requirements set is empty");
-  check(requirements + 12 == image.size(), "the requirements blob ends the file");
+  // Nothing follows the CodeDirectory: a requirements blob the superblob
+  // declared but `nSpecialSlots = 0` did not hash was the one place this writer
+  // disagreed with the linker whose images macOS runs.
+  check(directory + readBig32(image, directory + 4) == image.size(),
+        "the CodeDirectory ends the signature");
 }
 
 }  // namespace
@@ -659,6 +754,8 @@ int main() {
   testHello();
   testDataImport();
   testRelocatable();
+  testRelocatableArm64();
+  testWritableData();
   testContainerStructure();
   testFunctionStarts();
   testUnwindInfo();

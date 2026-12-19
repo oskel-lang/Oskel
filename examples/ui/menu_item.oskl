@@ -1,0 +1,53 @@
+// A menu whose rows are MenuItem values with shortcuts, icons and states.
+//
+//   oskel examples/ui/menu_item.oskl
+//   oskel examples/ui/menu_item.oskl --dump 1
+//   python3 tools/capture_ui_screenshots.py --only menu_item
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 480;
+const HEIGHT = 300;
+
+let theme = ui.darkTheme();
+let menu = ui.Menu([
+ui.MenuItem("New file").withShortcut("Ctrl+N").withIcon("file"),
+ui.MenuItem("Save").withShortcut("Ctrl+S").withIcon("check"),
+ui.MenuItem("Word wrap").withChecked(true),
+ui.MenuItem("Share").withDisabled(true).withShortcut("Ctrl+Shift+S"),
+"About",
+], nil);
+let root = ui.Window("Oskel menu items", WIDTH, HEIGHT,
+ui.Padding(24, ui.Column(14, [
+ui.Text("Menu items", theme.fontHeading),
+ui.Text("Strings and MenuItem values can be mixed.", theme.fontBody)
+.withColor(theme.muted),
+ui.Panel(theme.surface, 8, menu).withSize(340, 170),
+]))).withOverlay(ui.Overlay([]), 0, 0);
+root.background = theme.background;
+ui.applyTheme(root, theme);
+
+fn main(): void {
+  let argv = args();
+  if (len(argv) > 0 && argv[0] == "--dump") {
+    let step = len(argv) > 1 ? int(argv[1]) : 1;
+    ui.layout(root, WIDTH, HEIGHT);
+    if (step >= 1) {
+      _ = menu.select(1);
+    }
+    ui.layout(root, WIDTH, HEIGHT);
+    print(json.stringify({
+      "width": WIDTH,
+      "height": HEIGHT,
+      "background": root.background,
+      "commands": ui.commands(root),
+      "tree": ui.describe(root),
+    }));
+  } else {
+    ui_window.run("Oskel menu items", root, WIDTH, HEIGHT, 0);
+  }
+}
+
+main();

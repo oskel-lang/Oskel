@@ -1,0 +1,110 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oskel UI in the browser</title>
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    margin: 0;
+    padding: 24px;
+    background: #f3f4f6;
+    color: #111827;
+  }
+  main { max-width: 980px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  p { margin: 0 0 18px; color: #4b5563; }
+  #frame {
+    width: 100%;
+    max-width: 960px;
+    aspect-ratio: 760 / 540;
+    background: #fff;
+    border: 1px solid #d1d5db;
+    border-radius: 12px;
+    box-shadow: 0 12px 32px rgb(15 23 42 / 0.12);
+    display: block;
+    outline: none;
+    touch-action: none;
+  }
+  #frame.focused { border-color: #2563eb; box-shadow: 0 0 0 3px rgb(37 99 235 / 0.18), 0 12px 32px rgb(15 23 42 / 0.12); }
+  #status { min-height: 1.5em; margin-top: 10px; color: #6b7280; font-size: 13px; }
+  #status.error { color: #b91c1c; white-space: pre-wrap; }
+  body.embed { padding: 0; background: #0b1220; }
+  body.embed main { max-width: none; margin: 0; }
+  body.embed #frame {
+    width: 100vw;
+    height: 100vh;
+    max-width: none;
+    aspect-ratio: auto;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  body.embed #status { display: none; }
+  #ime {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+</style>
+<main>
+  <h1>Oskel UI in the browser</h1>
+  <p>
+    Build a <code>std.ui</code> program with
+    <code>oskel build --target wasm32-freestanding-wasm</code>, serve this
+    directory over HTTP, and open
+    <code>browser_ui.html?module=../../examples/ui/browser/browser.wasm</code>
+    for the widget showcase or
+    <code>browser_ui.html?module=../../examples/ui/browser/gallery.wasm</code>
+    for the gallery. The widget tree and layout are Oskel; this page only draws
+    the display list on a canvas and forwards DOM events. Add
+    <code>&amp;embed=1</code> to hide the page chrome and fill the viewport,
+    and <code>&amp;fps=30</code> to animate the spinner.
+  </p>
+  <canvas id="frame" tabindex="0" aria-label="Oskel user interface"></canvas>
+  <input id="ime" autocomplete="off" autocorrect="off" autocapitalize="off"
+         spellcheck="false" aria-hidden="true">
+  <div id="status">Loading…</div>
+</main>
+<script type="module">
+  import { startOskelUi } from './oskel_ui.mjs';
+
+  const canvas = document.getElementById('frame');
+  const status = document.getElementById('status');
+  const params = new URLSearchParams(location.search);
+  const embedded = params.has('embed');
+  if (embedded) {
+    document.body.classList.add('embed');
+    document.querySelector('main > h1').hidden = true;
+    document.querySelector('main > p').hidden = true;
+    status.hidden = true;
+  }
+  const moduleUrl = params.get('module') ??
+    '../../examples/ui/browser/browser.wasm';
+  const fps = Math.max(0, Number(params.get('fps') ?? 0) || 0);
+  const fail = (message) => {
+    status.className = 'error';
+    status.textContent = String(message);
+  };
+
+  try {
+    const response = await fetch(moduleUrl);
+    if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+    const ui = await startOskelUi(await response.arrayBuffer(), {
+      canvas,
+      fps,
+      imeElement: document.getElementById('ime'),
+      onError: (message) => fail(message),
+    });
+    status.textContent = 'Ready. Click the canvas, then use the controls.';
+    window.oskelUi = ui;
+  } catch (error) {
+    fail(error && error.stack ? error.stack : error);
+  }
+</script>

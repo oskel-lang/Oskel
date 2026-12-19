@@ -159,7 +159,7 @@ endif()
 # not in the default registry, so the library must be preloaded. This is how a
 # fixture the AOT harness links also gets a VM reference: the stored callback
 # and the callback-returning-a-struct shapes are now supported by both engines
-# (BACKLOG §6 items 27/28). Windows has no equivalent preload mechanism.
+# (BACKLOG §6 items 57/58). Windows has no equivalent preload mechanism.
 if(OSKEL_VM_PRELOAD AND NOT DEFINED OSKEL_SKIP_RUN AND NOT OSKEL_SKIP_RUN AND
    NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
   if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")

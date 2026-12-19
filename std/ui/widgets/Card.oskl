@@ -1,0 +1,134 @@
+/**
+ * `std.ui.widgets.Card` is a class module: one file, one public class.
+ */
+
+import std.ui.widgets.Column as Column;
+import std.ui.widgets.Panel as Panel;
+import std.ui.widgets.internal as internal;
+
+/**
+ * A bordered panel with a title strip above its child. The title is a 16 px
+ * heading inset by `titleInset`; the content starts below `titleHeight` and is
+ * inset by `padding`. `withPadding` and `withSize` are the Panel methods, and
+ * `withStyle` replaces the surface, the border, the title colour and the strip.
+ */
+class Card extends Panel {
+  title: string;
+  content;
+  borderColor: int = 0xFFE5E7EB;
+  borderWidth: int = 1;
+  titleColor: int = 0xFF111827;
+  titleBackground: int = 0xFFFFFFFF;
+  titleHeight: int = 28;
+  titleInset: int = 12;
+  titleSize: int = 16;
+  titleWeight: int = 600;
+  shadowColor: int = 0x22000000;
+  shadowBlur: int = 12;
+  shadowDy: int = 4;
+
+  /** Creates the widget. */
+  fn init(title: string, child) {
+    self.title = title;
+    self.content = child;
+    super (0xFFFFFFFF, 12, Column(0, [child]));
+  }
+
+  /** Returns the widget with `padding` pixels of inner space. */
+  fn withPadding(padding: int) {
+    self.padding = padding > 0 ? padding : 0;
+    return self;
+  }
+
+  /** Returns the widget with its colours set. */
+  fn withStyle(background: int, borderColor: int, titleColor: int,
+  titleBackground: int) {
+    self.background = background;
+    self.borderColor = borderColor;
+    self.titleColor = titleColor;
+    self.titleBackground = titleBackground;
+    return self;
+  }
+
+  /** Returns the widget with an elevation, or a zero `color` to remove it. */
+  fn withShadow(color: int, blur: int, dy: int) {
+    self.shadowColor = color;
+    self.shadowBlur = blur;
+    self.shadowDy = dy;
+    return self;
+  }
+
+  /** Returns the widget with a title font weight. */
+  fn withTitleWeight(weight: int) {
+    self.titleWeight = weight;
+    return self;
+  }
+
+  /** Measures the widget within `maxWidth` using `measure` for text. */
+  fn measure(maxWidth: int, measure: function): array {
+    let inner = self.child.measure(maxWidth - self.padding * 2, measure);
+    let titleWidth = measure(self.title, self.titleSize) + self.titleInset * 2;
+    var width = inner[0] + self.padding * 2;
+    if (titleWidth > width) {
+      width = titleWidth;
+    }
+    return [width, self.titleHeight + inner[1] + self.padding * 2];
+  }
+
+  /** Places the widget at `x, y` with size `w, h`. */
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    var innerWidth = w - self.padding * 2;
+    var innerHeight = h - self.titleHeight - self.padding * 2;
+    if (innerWidth < 0) {
+      innerWidth = 0;
+    }
+    if (innerHeight < 0) {
+      innerHeight = 0;
+    }
+    internal.inheritViewport(self, self.child);
+    self.child.place(x + self.padding, y + self.titleHeight + self.padding,
+    innerWidth, innerHeight, measure);
+    return self;
+  }
+
+  /** Appends the widget's display-list commands to `out`. */
+  fn collect(out: array) {
+    let width = self.borderWidth;
+    let border = internal.pushRound(out, "rect", self.x, self.y, self.w,
+    self.h, self.borderColor, "", 0, self.radius);
+    if (self.shadowColor != 0 && self.shadowBlur > 0) {
+      _ = internal.withShadow(border, self.shadowColor, self.shadowBlur,
+      self.shadowDy);
+    }
+    let innerRadius = self.radius > width ? self.radius - width : 0;
+    internal.pushRound(out, "rect", self.x + width, self.y + width,
+    self.w - width * 2, self.h - width * 2, self.background, "", 0,
+    innerRadius);
+    let strip = internal.pushRound(out, "rect", self.x + width,
+    self.y + width, self.w - width * 2, self.titleHeight,
+    self.titleBackground, "", 0, innerRadius);
+    _ = internal.withCorners(strip, 3);
+    // Square the strip's bottom corners: the title sits at the top of the
+    // card, so only its top corners follow the card's rounding.
+    if (self.radius > width && self.titleHeight > innerRadius) {
+      internal.push(out, "rect", self.x + width, self.y + self.radius,
+      self.w - width * 2, self.titleHeight - innerRadius,
+      self.titleBackground, "", 0);
+    }
+    if (self.title != "") {
+      let lineHeight = int(self.titleSize * 1.4);
+      var top = int((self.titleHeight - lineHeight) / 2);
+      if (top < 0) {
+        top = 0;
+      }
+      let title = internal.push(out, "text", self.x + self.titleInset,
+      self.y + top + self.titleSize, self.w - self.titleInset * 2,
+      lineHeight, self.titleColor, self.title, self.titleSize);
+      if (self.titleWeight != 400) {
+        _ = internal.withTextStyle(title, self.titleWeight, 0, 0);
+      }
+    }
+    self.child.collect(out);
+  }
+}

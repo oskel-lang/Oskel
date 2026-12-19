@@ -18,10 +18,17 @@
 #include <string>
 #include <utility>
 
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 #include "compiler.h"
 #include "ffi_marshal.h"
+#include "platform_posix.h"
 #include "frontend/lexer.h"
 #include "frontend/parser.h"
+#include "native/methods.h"
 #include "runtime/builtins.h"
 #include "runtime/ops.h"
 #include "vm.h"
@@ -87,7 +94,7 @@ struct StringPlatform final : Platform {
   void writeErr(const char* data, std::size_t length) override { err.append(data, length); }
   void flush(int) override {}
   std::size_t read(int, char*, std::size_t) override { return 0; }
-  int open(const char*, OpenMode) override { return kInvalidFd; }
+  int open(const char*, OpenMode, unsigned) override { return kInvalidFd; }
   void close(int) override {}
   bool seek(int, std::int64_t, SeekOrigin) override { return false; }
   [[noreturn]] void exit(int) override { std::abort(); }
@@ -416,7 +423,7 @@ struct MemoryPlatform final : Platform {
   void writeErr(const char*, std::size_t) override {}
   void flush(int) override {}
   std::size_t read(int, char*, std::size_t) override { return 0; }
-  int open(const char*, OpenMode) override { return kInvalidFd; }
+  int open(const char*, OpenMode, unsigned) override { return kInvalidFd; }
   void close(int) override {}
   bool seek(int, std::int64_t, SeekOrigin) override { return false; }
   [[noreturn]] void exit(int) override { std::abort(); }
@@ -459,6 +466,43 @@ void testDivisionByZero() {
 void testModuloByZero() {
   TEST_SCOPE();
   assert(runtimeError("let x = 1 % 0;\n") == "division by zero");
+}
+
+// The JIT stages a module-level global it reads and assumes the kind the
+// chunk's writes prove. A later chunk can replace the value with another kind
+// (the REPL path), so the VM re-checks the tag on every call: the compiled body
+// must not read a string as an int. Without the check the body would add the
+// string's payload as an integer instead of raising.
+void testJitGlobalKindChangeFallsBack() {
+  TEST_SCOPE();
+  VM vm;
+  vm.setJitEnabled(true);
+  registerBuiltins(vm);
+  runOrFail(vm, compileSource("var limit = 3;\n"
+                              "fn run(): int {\n"
+                              "  var i = 0;\n"
+                              "  var s = 0;\n"
+                              "  while (i < 3) { s = s + i; i = i + 1; }\n"
+                              "  return s + limit;\n"
+                              "}\n"
+                              "let first = run();\n"));
+  assert(requireGlobal(vm, "first").asInt() == 6);
+
+  // The compiled body is still valid for another int: the staged value is the
+  // one this call sees, not the one the body was compiled with.
+  runOrFail(vm, compileSource("limit = 5;\nlet second = run();\n"));
+  assert(requireGlobal(vm, "second").asInt() == 8);
+
+  // Now the same name holds a string: the addition must raise the VM's
+  // message instead of treating the payload as an integer.
+  runOrFail(vm, compileSource("limit = \"nope\";\n"));
+  bool raised = false;
+  try {
+    vm.run(compileSource("let third = run();\n"));
+  } catch (const RuntimeError& error) {
+    raised = error.message.find("unsupported operand types for '+'") != std::string::npos;
+  }
+  assert(raised);
 }
 
 void testUndefinedGlobal() {
@@ -513,6 +557,78 @@ void testUndefinedGlobalSuggestsNamespace() {
   // unordered_map's iteration order: the alphabetically first root wins.
   assert(runtimeErrorWithNamespace("let x = dup;\n") ==
          "undefined variable 'dup' (did you mean 'aaa.dup'?)");
+}
+
+void testNamespaceHintIsCachedAndInvalidated() {
+  TEST_SCOPE();
+  Bytecode hidden = compileSource("let x = hidden;\n");
+  Bytecode alphaName = compileSource("let y = alpha;\n");
+  VM vm;
+  MapPtr math = makeMap();
+  math->set("hidden", Value(int64_t{0}));
+  math->set("alpha", Value(int64_t{0}));
+  MapPtr std = makeMap();
+  std->set("math", Value(math));
+  vm.defineGlobal("std", Value(std), false);
+
+  auto fails = [&](const Bytecode& chunk) {
+    try {
+      vm.run(chunk);
+    } catch (const RuntimeError&) {
+      return;
+    }
+    assert(false && "the undefined global must fail");
+  };
+
+  fails(hidden);
+  assert(vm.hintWalkCount() == 1);
+  // The same name with no globals write in between is served from the cache:
+  // a typo repeated in a loop must not walk every namespace on each turn.
+  fails(hidden);
+  assert(vm.hintWalkCount() == 1);
+  // The cache is per name, so a different typo still walks.
+  fails(alphaName);
+  assert(vm.hintWalkCount() == 2);
+  fails(alphaName);
+  assert(vm.hintWalkCount() == 2);
+  // Any write to the globals table invalidates the cached answers, so a new
+  // module or variable is seen by the next hint.
+  vm.defineGlobal("extra", Value(makeMap()), false);
+  fails(hidden);
+  assert(vm.hintWalkCount() == 3);
+  // A `SETGLOBAL` from the program invalidates it too, not just `defineGlobal`.
+  vm.run(compileSource("var z = 1;\n"));
+  fails(hidden);
+  assert(vm.hintWalkCount() == 4);
+  // The hint itself still names the path after the invalidation.
+  bool threw = false;
+  try {
+    vm.run(hidden);
+  } catch (const RuntimeError& error) {
+    threw = true;
+    assert(error.message == "undefined variable 'hidden' (did you mean 'std.math.hidden'?)");
+  }
+  assert(threw);
+  // A map write is a globals-shape change too: a member added between two
+  // failures must be suggested by the second one, through the index, the field
+  // and the `map.set` builtin paths.
+  auto hintAfterWrite = [&](const std::string& setup, const std::string& member) {
+    vm.run(compileSource(setup));
+    const std::size_t before = vm.hintWalkCount();
+    bool failed = false;
+    try {
+      vm.run(compileSource("let z = " + member + ";\n"));
+    } catch (const RuntimeError& error) {
+      failed = true;
+      assert(error.message ==
+             "undefined variable '" + member + "' (did you mean 'std.math." + member + "'?)");
+    }
+    assert(failed);
+    assert(vm.hintWalkCount() == before + 1);
+  };
+  hintAfterWrite("std.math[\"gamma\"] = 1;\n", "gamma");
+  hintAfterWrite("std.math.delta = 2;\n", "delta");
+  hintAfterWrite("std.math.set(\"epsilon\", 3);\n", "epsilon");
 }
 
 void testInvalidComparison() {
@@ -638,6 +754,37 @@ void testRegisterCount() {
   VM vm;
   vm.run(bytecode);
   assert(vm.registerCount() == 3);
+}
+
+// `CALL` reads its arguments out of the caller's register window instead of
+// copying them into a temporary vector (BACKLOG 1.5). The copy into the
+// callee's window must leave the caller's registers intact -- a refcounted
+// value is still usable after the call -- and a variadic call still packs its
+// extras from the same window.
+void testCallReadsArgumentsFromTheWindow() {
+  TEST_SCOPE();
+  Bytecode bytecode = compileSource(R"(
+fn join3(a: string, b: string, c: string): string { return a + b + c; }
+fn sum(first: int, rest: int...): int {
+  var total = first;
+  for x in rest {
+    total += x;
+  }
+  return total;
+}
+let a = "x";
+let b = "y";
+let c = "z";
+let joined = join3(a, b, c);
+let after = a + b + c;
+let total = sum(1, 2, 3, 4);
+)");
+  VM vm;
+  vm.run(bytecode);
+  const auto& globals = vm.globals();
+  assert(globals.at("joined").toString() == "xyz");
+  assert(globals.at("after").toString() == "xyz");
+  assert(globals.at("total").asInt() == 10);
 }
 
 // A variadic proto with no declared parameter would underflow
@@ -1205,6 +1352,119 @@ void testArrayCallbackReentersTheVm() {
     assert(error.message == "boom");
   }
   assert(threw);
+}
+
+void testNativeCallReusesOneBufferPerDepth() {
+  TEST_SCOPE();
+  // `CALL` fills one argument vector per native depth instead of building a new
+  // one per call, so the buffer must hold exactly the arguments of the call in
+  // progress: a three-argument call followed by a one-argument call must not
+  // leave the old tail where `len` can see it.
+  VM vm;
+  registerBuiltins(vm);
+  runOrFail(vm, compileSource("let xs = [];\n"
+                              "xs.push(1, 2, 3);\n"
+                              "let n = len(\"abc\");\n"
+                              "let total = xs[0] + xs[1] + xs[2];\n"));
+  assert(requireGlobal(vm, "n").asInt() == 3);
+  assert(requireGlobal(vm, "total").asInt() == 6);
+
+  // `map` inside `map` keeps two native depths live at once: the inner call
+  // must fill a different vector than the outer one it is running under.
+  VM nested;
+  registerBuiltins(nested);
+  runOrFail(nested, compileSource("let rows = [[1, 2], [3]];\n"
+                                  "let doubled = rows.map(row => row.map(x => x * 2));\n"
+                                  "let sum = doubled[0][0] + doubled[0][1] + doubled[1][0];\n"));
+  assert(requireGlobal(nested, "sum").asInt() == 12);
+}
+
+void testBoundMethodVocabularyIsTheSharedCatalogue() {
+  TEST_SCOPE();
+  // `native/methods.h` is the one vocabulary: the compiler checks a member
+  // against it (`Compiler::memberTypeOf`) and every backend emits from it. The VM
+  // gates its binders on the same table now, so the two cannot disagree in either
+  // direction -- a method the catalogue drops stops binding here, and a name it
+  // never carried cannot bind. That is the hole `parseIntAt`/`parseDoubleAt` fell
+  // through when the string binder kept its own list.
+  VM vm;
+  registerBuiltins(vm);
+  runOrFail(vm, compileSource("let xs = [1];\n"
+                              "let m = {a: 1};\n"
+                              "let s = \"x\";\n"
+                              "let r = 1..2;\n"));
+  const auto receiverFor = [&vm](native::methods::Owner owner) -> const Value& {
+    switch (owner) {
+      case native::methods::Owner::Array:
+        return requireGlobal(vm, "xs");
+      case native::methods::Owner::Map:
+        return requireGlobal(vm, "m");
+      case native::methods::Owner::String:
+        return requireGlobal(vm, "s");
+      case native::methods::Owner::Range:
+        return requireGlobal(vm, "r");
+    }
+    return requireGlobal(vm, "xs");
+  };
+  for (const native::methods::Entry& entry : native::methods::kEntries) {
+    const std::string name(entry.name);
+    Value bound;
+    assert(bindMethod(vm, receiverFor(entry.owner), name, bound));
+    assert(bound.isFunc());
+    const std::string expected = std::string(native::methods::ownerName(entry.owner)) + "." + name;
+    assert(bound.func().name == expected);
+    // The name a bound method reports is what `repr` prints, so a body filed
+    // under the wrong selector would be caught here too.
+    Value miss;
+    assert(!bindMethod(vm, receiverFor(entry.owner), name + "X", miss));
+  }
+}
+
+void testScratchCellsAreReleasedAfterNestedCall() {
+  TEST_SCOPE();
+  // `VM::call` hands the callee's result back through a per-depth scratch
+  // cell. Once the caller has read it, the cell must not keep the value alive
+  // until the next `run()`, and the vector must not retain the slots of calls
+  // that already returned: a long-running program with re-entrant builtins
+  // would otherwise hold one result per depth forever.
+  VM vm;
+  registerBuiltins(vm);
+  runOrFail(vm, compileSource("let big = () => {\n"
+                              "  let out = [];\n"
+                              "  for (var i = 0; i < 64; i++) out.push(i);\n"
+                              "  return out;\n"
+                              "};\n"
+                              "let viaMap = () => [1, 2, 3].map((x) => [x]);\n"
+                              "let boom = () => { panic(\"boom\"); };\n"));
+
+  Value big = requireGlobal(vm, "big");
+  Value result = vm.call(big, {}, 0, 0);
+  assert(result.isArray() && result.arr().items.size() == 64);
+  assert(vm.scratchCellCount() == 1);
+  assert(vm.scratchCellValue(0).isNil());
+
+  // `map` re-enters `call` for the callback: the deeper slot is dropped when
+  // the callback returns, so repeating the call keeps the vector at one slot.
+  Value viaMap = requireGlobal(vm, "viaMap");
+  for (int i = 0; i < 50; ++i) {
+    Value mapped = vm.call(viaMap, {}, 0, 0);
+    assert(mapped.isArray() && mapped.arr().items.size() == 3);
+    assert(vm.scratchCellCount() == 1);
+    assert(vm.scratchCellValue(0).isNil());
+  }
+
+  // The unwind path releases it too: a callee that raises must not leave its
+  // cell holding a partial result.
+  Value boom = requireGlobal(vm, "boom");
+  bool threw = false;
+  try {
+    vm.call(boom, {}, 0, 0);
+  } catch (const RuntimeError&) {
+    threw = true;
+  }
+  assert(threw);
+  assert(vm.scratchCellCount() == 1);
+  assert(vm.scratchCellValue(0).isNil());
 }
 
 void testRuntimeErrorCarriesSourcePosition() {
@@ -1961,7 +2221,7 @@ struct SymbolPlatform final : Platform {
   void writeErr(const char* data, std::size_t length) override { err.append(data, length); }
   void flush(int) override {}
   std::size_t read(int, char*, std::size_t) override { return 0; }
-  int open(const char*, OpenMode) override { return kInvalidFd; }
+  int open(const char*, OpenMode, unsigned) override { return kInvalidFd; }
   void close(int) override {}
   bool seek(int, std::int64_t, SeekOrigin) override { return false; }
   [[noreturn]] void exit(int) override { std::abort(); }
@@ -2494,26 +2754,36 @@ void testExternVariadicAndFixedDeclarationsConflict() {
 #endif
 }
 
-void testExternVariadicRejectsStructPrefix() {
+void testExternVariadicStructPrefix() {
   TEST_SCOPE();
-  // A variadic's fixed prefix is limited to scalars: the per-call `cif` builds
-  // the prefix types with the descriptor stub, which cannot express a struct, so the
-  // declaration must be rejected up front. Where a struct cannot cross by value
-  // at all, the compiler rejects it earlier with the struct message, so the
-  // prefix rule is only observable where a struct is otherwise expressible.
+  // A struct in a variadic's fixed prefix is placed by the ordinary struct path
+  // on both engines, so the declaration compiles (BACKLOG §6 item 45). A
+  // callback there stays refused: the tail walker and the stub's argument
+  // staging cannot both own a generated function pointer. Where a struct cannot
+  // cross by value at all, the compiler rejects the first shape earlier with the
+  // struct message, so it is only observable where a struct is expressible.
 #if OSKEL_FFI_VARIADIC && OSKEL_FFI_STRUCT_BY_VALUE
-  bool threw = false;
-  try {
-    auto tokens = lex("struct P { x: int; y: int; }\n"
-                      "extern \"C\" { fn foo(p: P, ...): int; }");
+  {
+    auto tokens =
+        lex("struct P { x: int; y: int; }\n"
+            "extern \"C\" { fn foo(p: P, ...): int; }");
     Parser parser(std::move(tokens), "<vm-test>");
     auto program = parser.parseProgram();
     compileLoose(program);
-  } catch (const CompileError& error) {
-    threw = true;
-    assert(error.message.find("scalar parameters") != std::string::npos);
   }
-  assert(threw);
+  {
+    bool threw = false;
+    try {
+      auto tokens = lex("extern \"C\" { fn bar(cb: fn(): void, ...): int; }");
+      Parser parser(std::move(tokens), "<vm-test>");
+      auto program = parser.parseProgram();
+      compileLoose(program);
+    } catch (const CompileError& error) {
+      threw = true;
+      assert(error.message.find("scalar parameters") != std::string::npos);
+    }
+    assert(threw);
+  }
 #endif
 }
 
@@ -2721,6 +2991,40 @@ void testFfiErrorsAreCleanRuntimeFailures() {
 
 }  // namespace
 
+void testPlatformOpenMode() {
+  TEST_SCOPE();
+#ifndef _WIN32
+  // `open` takes the creation mode. 0600 survives the usual 022 umask, so the
+  // file ends up with exactly the mode the caller asked for.
+  const std::string path = "/tmp/oskel_platform_open_mode_" + std::to_string(::getpid()) + ".txt";
+  Platform& platform = platformPosix();
+  const int fd = platform.open(path.c_str(), Platform::OpenMode::Write, 0600);
+  assert(fd != Platform::kInvalidFd);
+  platform.close(fd);
+  struct stat info{};
+  assert(::stat(path.c_str(), &info) == 0);
+  assert((info.st_mode & 0777) == 0600);
+  std::remove(path.c_str());
+#endif
+}
+
+void testCyclicEquality() {
+  // A self-referential array compares coinductively: it is equal to itself and
+  // to an isomorphic cycle, and the visited set keeps the check linear in the
+  // number of containers instead of the old O(n^2) linear scan.
+  ArrayPtr a = makeArray();
+  a->items.push_back(Value(a));
+  ArrayPtr b = makeArray();
+  b->items.push_back(Value(b));
+  assert(Value(a).equals(Value(a)));
+  assert(Value(a).equals(Value(b)));
+  ArrayPtr flat = makeArray({Value(1)});
+  assert(!Value(a).equals(Value(flat)));
+  // Break the cycles so the refcount, not only the collector, frees the arrays.
+  a->items.clear();
+  b->items.clear();
+}
+
 int main() {
   testIntegerArithmetic();
   testFloatArithmetic();
@@ -2734,19 +3038,24 @@ int main() {
   testNilAndBoolLiterals();
   testUnaryOperators();
   testComparisons();
+  testCyclicEquality();
   testPrint();
   testPrintUsesInjectedPlatform();
   testBuiltinIoUsesInjectedPlatform();
   testMemSizeReadsThePlatform();
+  testPlatformOpenMode();
   testDivisionByZero();
   testModuloByZero();
   testUndefinedGlobal();
+  testJitGlobalKindChangeFallsBack();
   testUndefinedGlobalSuggestsNamespace();
+  testNamespaceHintIsCachedAndInvalidated();
   testInvalidComparison();
   testGlobalsPersistBetweenRuns();
   testRuntimeEnforcesGlobalImmutability();
   testDefineGlobalCarriesImmutability();
   testRegisterCount();
+  testCallReadsArgumentsFromTheWindow();
   testVariadicWithoutParamsIsRejected();
   testNullUpvalueIsRejected();
   testNullUpvalueWriteIsRejected();
@@ -2779,6 +3088,9 @@ int main() {
   testPcallCatchesHostExceptions();
   testVmCallsBoundMethods();
   testArrayCallbackReentersTheVm();
+  testNativeCallReusesOneBufferPerDepth();
+  testScratchCellsAreReleasedAfterNestedCall();
+  testBoundMethodVocabularyIsTheSharedCatalogue();
   testRuntimeErrorCarriesSourcePosition();
   testFunctionCallAndReturn();
   testFunctionWithoutReturnYieldsNil();
@@ -2861,7 +3173,7 @@ int main() {
   testExternVariadicAcceptsZeroTrailingArguments();
   testExternVariadicRejectsWrongFixedArity();
 #endif
-  testExternVariadicRejectsStructPrefix();
+  testExternVariadicStructPrefix();
   testExternRejectsOskelRestInExternDeclaration();
   testExternRejectsBareEllipsisNotLast();
   testExternVariadicAndFixedDeclarationsConflict();

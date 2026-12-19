@@ -4,16 +4,27 @@ name: CMake on multiple platforms
 
 on:
   push:
-    branches: [ "main", "develop" ]
+    branches: [ "main" ]
   pull_request:
-    branches: [ "main", "develop" ]
+    branches: [ "main" ]
+    # `closed` is not a build: it is how a merged or abandoned pull request
+    # cancels the run its branch still has queued. Every merge used to leave an
+    # eleven-job run behind, and the stale runs starved the runners for hours.
+    types: [opened, synchronize, reopened, closed]
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A pull request shares one group keyed by its number, so a newer push
+  # replaces the run in progress and a `closed` event cancels whatever is still
+  # queued for that branch. The group must not be `github.ref`: on a `closed`
+  # event it names the base branch, and the run then cancelled the `main` build
+  # instead of its own -- every merge killed the verification of the merge
+  # commit within seconds.
+  group: ${{ format('ci-{0}', github.event_name == 'push' && github.ref || github.event.pull_request.number) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
+    if: github.event.action != 'closed'
     runs-on: ${{ matrix.os }}
 
     strategy:
@@ -83,6 +94,85 @@ jobs:
       run: |
         echo "build-output-dir=${{ github.workspace }}/build" >> "$GITHUB_OUTPUT"
 
+    - name: Install PostgreSQL for std.database.postgres
+      # `std.database.postgres` binds libpq and its runtime fixture needs a live
+      # server. Install both on every runner, start the cluster and export the
+      # URL, so the test runs instead of skipping. The ASan/UBSan and GC stress
+      # jobs do not take this step: without libpq the fixture is not registered.
+      shell: bash
+      run: |
+        set -e
+        if [ "$RUNNER_OS" = "Linux" ]; then
+          sudo apt-get update
+          sudo apt-get install -y postgresql libpq-dev
+          # The arm64 Linux destination (`oskel.build_arm64_linux`) is closed by
+          # the aarch64 cross toolchain and executed by `qemu-aarch64`, so the
+          # arm64 lowering is tested on this runner instead of only on the one
+          # macOS runner that can execute an arm64 image. Without both the test
+          # is not registered, which would leave the arm64 half unexercised.
+          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-arm64-cross qemu-user
+          sudo service postgresql start
+          for _ in $(seq 1 30); do
+            if sudo -u postgres pg_isready -q; then
+              break
+            fi
+            sleep 2
+          done
+          sudo -u postgres psql -v ON_ERROR_STOP=1 \
+            -c "CREATE USER oskel WITH PASSWORD 'oskel' CREATEDB;" \
+            -c "CREATE DATABASE oskel OWNER oskel;"
+          echo "OSKEL_TEST_POSTGRES_URL=postgres://oskel:oskel@127.0.0.1:5432/oskel" >> "$GITHUB_ENV"
+        elif [ "$RUNNER_OS" = "macOS" ]; then
+          # Prefer the formula the image already has: a transient Homebrew
+          # download must not turn the job red before the tests run.
+          PG_FORMULA="$(brew list --formula 2>/dev/null \
+            | grep -E '^postgresql(@[0-9]+)?$' | tail -1 || true)"
+          if [ -z "$PG_FORMULA" ]; then
+            brew install postgresql@17
+            PG_FORMULA=postgresql@17
+          fi
+          brew services start "$PG_FORMULA"
+          PG_PREFIX="$(brew --prefix "$PG_FORMULA")"
+          PG_BIN="$PG_PREFIX/bin"
+          for _ in $(seq 1 30); do
+            if "$PG_BIN/pg_isready" -h 127.0.0.1 -p 5432 >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          "$PG_BIN/createdb" -h 127.0.0.1 oskel || true
+          echo "OSKEL_TEST_POSTGRES_URL=postgres://$(whoami)@127.0.0.1:5432/oskel" >> "$GITHUB_ENV"
+          echo "PostgreSQL_ROOT=$PG_PREFIX" >> "$GITHUB_ENV"
+          echo "DYLD_LIBRARY_PATH=$PG_PREFIX/lib" >> "$GITHUB_ENV"
+        else
+          # The `postgresql` meta package forwards `/Password` to its versioned
+          # dependency only with `--params-global`; without it the dependency
+          # generates a random one. The log fallback covers an older Chocolatey.
+          choco install postgresql --params '/Password:oskel' --params-global -y --no-progress \
+            || choco install postgresql --params '/Password:oskel' -y --no-progress
+          PG_ROOT="$(ls -d '/c/Program Files/PostgreSQL/'* | tail -1)"
+          PG_BIN="$PG_ROOT/bin"
+          for _ in $(seq 1 60); do
+            if "$PG_BIN/pg_isready" -h 127.0.0.1 -p 5432 >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          PG_PASSWORD=oskel
+          if ! PGPASSWORD="$PG_PASSWORD" "$PG_BIN/createdb" -h 127.0.0.1 -U postgres oskel; then
+            GENERATED="$(grep -oE 'Generated password: [a-f0-9]+' \
+              /c/ProgramData/chocolatey/logs/chocolatey.log 2>/dev/null \
+              | tail -1 | awk '{print $3}')"
+            if [ -n "$GENERATED" ]; then
+              PG_PASSWORD="$GENERATED"
+              PGPASSWORD="$PG_PASSWORD" "$PG_BIN/createdb" -h 127.0.0.1 -U postgres oskel || true
+            fi
+          fi
+          echo "OSKEL_TEST_POSTGRES_URL=postgres://postgres:${PG_PASSWORD}@127.0.0.1:5432/oskel" >> "$GITHUB_ENV"
+          echo "PostgreSQL_ROOT=$(cygpath -w "$PG_ROOT")" >> "$GITHUB_ENV"
+          echo "$(cygpath -w "$PG_BIN")" >> "$GITHUB_PATH"
+        fi
+
     - name: Configure CMake
       # Ninja is used on Unix. Windows keeps the Visual Studio generator so CMake
       # finds the MSVC toolchain without a developer prompt.
@@ -95,9 +185,15 @@ jobs:
           -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
           -DCMAKE_C_COMPILER_LAUNCHER=${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
           -DCMAKE_CXX_COMPILER_LAUNCHER=${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
-          -DOSKEL_WERROR=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
+          -DOSKEL_WERROR=ON
           -S "${{ github.workspace }}"
         )
+        if [ -n "$OSKEL_TEST_POSTGRES_URL" ]; then
+          args+=(-DOSKEL_TEST_POSTGRES_URL="$OSKEL_TEST_POSTGRES_URL")
+        fi
+        if [ -n "$PostgreSQL_ROOT" ]; then
+          args+=(-DPostgreSQL_ROOT="$PostgreSQL_ROOT")
+        fi
         if [ "$RUNNER_OS" != "Windows" ]; then
           args+=(-G Ninja)
         fi
@@ -136,6 +232,7 @@ jobs:
     # past in the log. The suite is sharded by test number: one serial run took
     # over 30 minutes, four shards cut the wall clock without dropping a test.
     name: ASan/UBSan (ubuntu-latest, shard ${{ matrix.shard }}/4)
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -189,6 +286,7 @@ jobs:
     # time, which is quadratic under this mode, so they are excluded; every
     # other test runs unchanged.
     name: GC stress (ubuntu-latest)
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
@@ -221,3 +319,46 @@ jobs:
     - name: Test
       working-directory: build-gc-stress
       run: ctest --parallel --output-on-failure -LE gc-stress-slow
+
+  netbeans:
+    # `netbeans_module` reads the grammar, the templates and the Java that
+    # imports nothing from NetBeans on every platform, but the module build --
+    # `ant netbeans` plus the layer the annotations generate -- only runs where
+    # `NETBEANS_HOME` points at a real platform. Without this job a source that
+    # stopped compiling, or an annotation that stopped reaching the layer, was
+    # green on all eight runners. The Java is portable, so one job covers the
+    # three platforms; the module is compiled and validated, not started.
+    name: NetBeans module (ubuntu-latest)
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up JDK
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+
+    - name: Install NetBeans
+      uses: ./.github/actions/install-netbeans
+
+    - name: Install ant
+      # The module build is an `ant netbeans`; the JDK above supplies javac and
+      # `actions/setup-java` exports JAVA_HOME, which ant reads.
+      run: sudo apt-get update && sudo apt-get install -y ant
+
+    - name: Build the compiler
+      # `oskel -c` is what every code template and the self test are checked
+      # against, so the engine is built before the module.
+      # `oskelp` too: the self test's project cases run `oskelp build` and
+      # `oskelp run` from the same installation, and a job that builds only the
+      # engine makes the runner fall back to a bare `oskelp` on `PATH`.
+      run: |
+        cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        cmake --build build --parallel --target oskel oskelp
+
+    - name: Build the module and run its checks
+      # An absolute path: the self test runs the compiler from a temporary
+      # directory, where a relative one would not resolve.
+      run: cmake -DROOT=. -DOSKEL="$PWD/build/oskel" -P tests/check_netbeans_module.cmake

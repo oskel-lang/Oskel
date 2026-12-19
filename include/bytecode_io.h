@@ -39,6 +39,9 @@
 //   abi      u32                          AbiCapabilities bitset
 //   needs    u32                          Requirements bitset
 //   chunk    <chunk>                      the root proto
+//   docs     string                       documentation model, empty unless
+//                                         the source was compiled with
+//                                         `--emit-docs`
 //
 //   <chunk>  name          string
 //            numParams     i32
@@ -68,12 +71,13 @@
 //   upvalue       inParentLocal u8, index i32
 //   extern        name string, variadic u8, returnType <typespec>,
 //                 paramTypes u32 count then count * <typespec>
-//   asmFunction   signature <extern> (variadic always 0), body u32 count then
+//   asmFunction   signature <extern>, body u32 count then
 //                 count * <asmInstruction>
 //   asmInstruction mnemonic string, operands u32 count then count * <asmOperand>,
 //                 line i32, col i32
-//   asmOperand    kind u8 (0 register, 1 immediate, 2 memory), name string,
-//                 imm i64, base string, disp i64
+//   asmOperand    kind u8 (0 register, 1 immediate, 2 memory, 3 label),
+//                 name string, imm i64, base string, index string, scale u32,
+//                 disp i64
 //   typespec      scalarType string, isStruct u8, fields <ffiField list>,
 //                 isCallback u8, callbackParams <string list>,
 //                 callbackReturn string, callbackReturnsStruct u8,
@@ -94,134 +98,209 @@
 // shape of an FFI struct field (PHASE 7f.18), written recursively after each
 // field's scalar name. Version 7 adds the `asm fn` label definitions and the
 // label operand kind (PHASE 16.1), so a branch target survives the round trip.
+// Version 8 adds the `asm fn` scaled index register and its scale to a memory
+// operand, so `[base+index*scale+disp]` survives the round trip. Version 9 adds
+// the optional explicit memory width (`byte`/`word`/`dword`/`qword`) to an
+// operand, so `mov dword [rax], 1` survives the round trip. Version 10 adds the
+// two arena-scope opcodes (`ARENA_MARK`/`ARENA_RELEASE`, PHASE 14.1): they are
+// ordinary instructions, so the section layout is unchanged and only the opcode
+// numbering moved. Version 11 adds the optional documentation model after the
+// chunk, so `oskeldoc` can render an image whose source is gone; it is empty
+// unless the source was compiled with `--emit-docs`, which keeps the erasure
+// contract of a plain compile (`tests/docs_erasure.cmake`).
 // A reader rejects any other version, so an older image does not silently
 // decode with a trailing section missing.
-constexpr std::uint32_t kOskcVersion = 7;
+/** The `.oskc` format version this build writes and accepts. */
+constexpr std::uint32_t kOskcVersion = 11;
 
-// The header is fixed width: magic, version, reserved flags, ABI bits and
-// requirement bits. The tests and any external reader use this rather than a
-// literal, so adding a header field cannot silently shift their offsets.
+/**
+ * The fixed-width header: magic, version, reserved flags, ABI bits and
+ * requirement bits.
+ *
+ * The tests and any external reader use this rather than a literal, so adding a
+ * header field cannot silently shift their offsets.
+ */
 constexpr std::size_t kOskcHeaderSize = 20;
 
-// What the chunk needs from its destination beyond the C ABI. These are
-// recorded for the same reason as the ABI bits: the loader must be able to tell
-// a program that needs the UI backend from one that does not, and the modules
-// that pull it in cannot be recovered from the chunk (the Skia bindings use the
-// ambiguous `oskel_` prefix, so scanning `externs` would miss them). The writer
-// derives the bits from the modules the compiler loaded.
+/**
+ * What the chunk needs from its destination beyond the C ABI.
+ *
+ * These are recorded for the same reason as the ABI bits: the loader must be
+ * able to tell a program that needs the UI backend from one that does not, and
+ * the modules that pull it in cannot be recovered from the chunk (the Skia
+ * bindings use the ambiguous `oskel_` prefix, so scanning `externs` would miss
+ * them). The writer derives the bits from the modules the compiler loaded.
+ */
 constexpr std::uint32_t kOskcNeedsSdl = 1u << 0;
 constexpr std::uint32_t kOskcNeedsSkia = 1u << 1;
-// A program that imports `std.internal.net`. The binding is `extern "C"` over
-// the host C library, so the image can only be a hosted one; the module name
-// cannot be recovered later (its symbols are the plain libc names `socket`,
-// `send`, ... which a user binding may also declare), so it is recorded here.
+/**
+ * A program that imports `std.internal.net`. The binding is `extern "C"` over
+ * the host C library, so the image can only be a hosted one; the module name
+ * cannot be recovered later (its symbols are the plain libc names `socket`,
+ * `send`, ... which a user binding may also declare), so it is recorded here.
+ */
 constexpr std::uint32_t kOskcNeedsSockets = 1u << 2;
-// A program that imports `std.clib`. It reaches the C error slot through the
-// `cErrno()`/`cSetErrno()` builtins and declares `strerror`, so like the socket
-// binding it can only be a hosted image; the module name cannot be recovered
-// later (its symbol is the plain libc name `strerror`, which a user binding may
-// also declare). A freestanding or WebAssembly image is refused by name rather
-// than by whichever symbol the lowerer reaches first.
+/**
+ * A program that imports `std.clib`. It reaches the C error slot through the
+ * `cErrno()`/`cSetErrno()` builtins and declares `strerror`, so like the socket
+ * binding it can only be a hosted image; the module name cannot be recovered
+ * later (its symbol is the plain libc name `strerror`, which a user binding may
+ * also declare). A freestanding or WebAssembly image is refused by name rather
+ * than by whichever symbol the lowerer reaches first.
+ */
 constexpr std::uint32_t kOskcNeedsClib = 1u << 3;
+/**
+ * A program that imports `std.os.process`. It declares `getenv` and `system`
+ * and runs the host shell, so the image can only be a hosted one; the module
+ * name cannot be recovered later (both symbols are plain libc names a user
+ * binding may also declare), so it is recorded here. A freestanding, bare-metal
+ * or WebAssembly image is refused by name rather than by whichever symbol the
+ * lowerer reaches first.
+ */
+constexpr std::uint32_t kOskcNeedsProcess = 1u << 4;
 
-// The ABI capability bits, so the file states what it needs without depending
-// on how the writing engine was built or which host wrote it.
+/**
+ * The ABI capability bits, so the file states what it needs without depending
+ * on how the writing engine was built or which host wrote it.
+ */
 constexpr std::uint32_t kOskcAbiStructByValue = 1u << 0;
 constexpr std::uint32_t kOskcAbiMemoryStructs = 1u << 1;
 constexpr std::uint32_t kOskcAbiVariadic = 1u << 2;
 constexpr std::uint32_t kOskcAbiCallbacks = 1u << 3;
 
-// Guards against a malicious or corrupt file: a chunk nested deeper than this
-// is rejected instead of exhausting the stack during the recursive load.
+/**
+ * Guards against a malicious or corrupt file: a chunk nested deeper than this
+ * is rejected instead of exhausting the stack during the recursive load.
+ */
 constexpr int kOskcMaxDepth = 200;
 
-// Encodes a capability set to its bits, and back. Unknown bits are ignored on
-// decode so a newer file's extra capabilities do not break an older loader.
+/**
+ * Encodes a capability set to its bits.
+ *
+ * Unknown bits are ignored on decode, so a newer file's extra capabilities do
+ * not break an older loader.
+ */
 std::uint32_t encodeAbiCapabilities(const ffi::AbiCapabilities& capabilities);
+/** Decodes a capability bitset, ignoring the bits this build does not know. */
 ffi::AbiCapabilities decodeAbiCapabilities(std::uint32_t bits);
 
-// The ABI capabilities `root` actually needs, computed from the `extern "C"`
-// declarations it carries (recursively, through the children).
-//
-// This is what the writer records, and it is deliberately *not*
-// `kAotAbiCapabilities`: writing the superset would make every file claim it
-// needs structs by value, variadics and callbacks, and the load-time check
-// would then be unable to distinguish a program that uses them from one that
-// does not -- the portability guarantee would be decorative. A chunk with no
-// FFI needs nothing and loads everywhere; a chunk whose signature marshals a
-// class-MEMORY struct needs `memoryStructs`, and a target without it refuses
-// exactly that file.
+/**
+ * The ABI capabilities `root` actually needs, computed from the `extern "C"`
+ * declarations it carries (recursively, through the children).
+ *
+ * This is what the writer records, and it is deliberately *not*
+ * `kAotAbiCapabilities`: writing the superset would make every file claim it
+ * needs structs by value, variadics and callbacks, and the load-time check
+ * would then be unable to distinguish a program that uses them from one that
+ * does not -- the portability guarantee would be decorative. A chunk with no
+ * FFI needs nothing and loads everywhere; a chunk whose signature marshals a
+ * class-MEMORY struct needs `memoryStructs`, and a target without it refuses
+ * exactly that file.
+ */
 ffi::AbiCapabilities requiredAbiCapabilities(const Bytecode& root);
 
-// True when `destination` can run a chunk validated against `required`: every
-// capability the file needs is one the destination has. A `.oskc` that uses
-// only scalars runs everywhere; one that marshals a struct by value is refused
-// on a target whose ABI cannot carry it.
+/**
+ * True when `destination` can run a chunk validated against `required`: every
+ * capability the file needs is one the destination has.
+ *
+ * A `.oskc` that uses only scalars runs everywhere; one that marshals a struct
+ * by value is refused on a target whose ABI cannot carry it.
+ */
 bool abiSatisfies(const ffi::AbiCapabilities& destination,
                   const ffi::AbiCapabilities& required);
 
-// The FFI capabilities a build target marshals. The AOT backend's thunks follow
-// the target's C ABI, so this is a property of the destination, not of the host
-// that compiled the file:
-//
-//  - System V x86-64 (Linux, macOS, bare metal): the full surface. Register and
-//    class-MEMORY structs, C variadics and callbacks all have a thunk.
-//  - Microsoft x64 (Windows): the full surface too. A 1/2/4/8-byte struct
-//    travels in one GPR, a larger one by reference with an `sret` return, and a
-//    callback uses the Win64 closure stub -- exactly the shapes
-//    `collectExternThunks` lowers.
-//  - WebAssembly: the module has no C FFI at all, so it needs nothing and
-//    marshals nothing.
-//
-// A `.oskc` is checked against this before lowering, so a file written on Linux
-// that uses a struct by value is refused by the Windows build with a message
-// instead of reaching the thunk builder.
+/**
+ * The FFI capabilities a build target marshals.
+ *
+ * The AOT backend's thunks follow the target's C ABI, so this is a property of
+ * the destination, not of the host that compiled the file:
+ *
+ *  - System V x86-64 (Linux, macOS, bare metal): the full surface. Register and
+ *    class-MEMORY structs, C variadics and callbacks all have a thunk.
+ *  - Microsoft x64 (Windows): the full surface too. A 1/2/4/8-byte struct
+ *    travels in one GPR, a larger one by reference with an `sret` return, and a
+ *    callback uses the Win64 closure stub -- exactly the shapes
+ *    `collectExternThunks` lowers.
+ *  - WebAssembly: the module has no C FFI at all, so it needs nothing and
+ *    marshals nothing.
+ *
+ * A `.oskc` is checked against this before lowering, so a file written on Linux
+ * that uses a struct by value is refused by the Windows build with a message
+ * instead of reaching the thunk builder.
+ */
 ffi::AbiCapabilities targetAbiCapabilities(const Target& target);
 
-// Raised for any malformed or incompatible `.oskc`. Carries a message naming
-// the offending field, so a bad file is diagnosable without a debugger.
+/**
+ * Raised for any malformed or incompatible `.oskc`.
+ *
+ * Carries a message naming the offending field, so a bad file is diagnosable
+ * without a debugger.
+ */
 class BytecodeIoError : public std::runtime_error {
  public:
   explicit BytecodeIoError(const std::string& message)
       : std::runtime_error(message) {}
 };
 
-// Serializes `root` to a `.oskc` image. Throws `BytecodeIoError` when the
-// chunk holds a value the format cannot represent (a constant that is not a
-// scalar or a string) -- which the compiler never produces, so it is a guard
-// against a hand-built proto, not a user-facing path.
-//
-// `needs` is the requirement bitset (`kOskcNeedsSdl`, `kOskcNeedsSkia`). It is
-// an argument rather than something derived from `root` because the modules a
-// program imported are the compiler's knowledge, not the chunk's: the Skia
-// bindings use the ambiguous `oskel_` prefix, so the chunk alone cannot say
-// whether it needs the shim. The ABI bitset, by contrast, is derived here
-// because it is a property of the `extern "C"` signatures the chunk carries.
+/**
+ * Serializes `root` to a `.oskc` image.
+ *
+ * `needs` is the requirement bitset (`kOskcNeedsSdl`, `kOskcNeedsSkia`). It is
+ * an argument rather than something derived from `root` because the modules a
+ * program imported are the compiler's knowledge, not the chunk's: the Skia
+ * bindings use the ambiguous `oskel_` prefix, so the chunk alone cannot say
+ * whether it needs the shim. The ABI bitset, by contrast, is derived here
+ * because it is a property of the `extern "C"` signatures the chunk carries.
+ *
+ * @param root the proto to serialize
+ * @param needs the requirement bitset
+ * @return the image bytes
+ * @raises BytecodeIoError when the chunk holds a value the format cannot
+ * represent (a constant that is not a scalar or a string) -- which the compiler
+ * never produces, so it is a guard against a hand-built proto, not a
+ * user-facing path
+ */
 std::vector<std::uint8_t> writeBytecodeImage(const Bytecode& root,
                                              std::uint32_t needs = 0);
 
-// Parses a `.oskc` image, validating the header and every index. Throws
-// `BytecodeIoError` on any defect. The returned root is a fully rebuilt
-// `Bytecode`, ready for `VM::run` or for the AOT lowerer.
+/**
+ * Parses a `.oskc` image, validating the header and every index.
+ *
+ * @param bytes the image
+ * @return a fully rebuilt `Bytecode`, ready for `VM::run` or for the AOT
+ * lowerer
+ * @raises BytecodeIoError on any defect
+ */
 Bytecode readBytecodeImage(const std::vector<std::uint8_t>& bytes);
 
-// The ABI bitset recorded in an image, without rebuilding the chunk. Lets a
-// destination refuse an incompatible file before doing any work, and lets the
-// tests read the header cheaply.
+/**
+ * The ABI bitset recorded in an image, without rebuilding the chunk.
+ *
+ * Lets a destination refuse an incompatible file before doing any work, and
+ * lets the tests read the header cheaply.
+ */
 std::uint32_t readBytecodeImageAbi(const std::vector<std::uint8_t>& bytes);
 
-// The requirement bitset recorded in an image (`kOskcNeedsSdl`,
-// `kOskcNeedsSkia`), read from the header without rebuilding the chunk.
+/**
+ * The requirement bitset recorded in an image (`kOskcNeedsSdl`,
+ * `kOskcNeedsSkia`), read from the header without rebuilding the chunk.
+ */
 std::uint32_t readBytecodeImageNeeds(const std::vector<std::uint8_t>& bytes);
 
-// The format version recorded in an image.
+/** The format version recorded in an image. */
 std::uint32_t readBytecodeImageVersion(const std::vector<std::uint8_t>& bytes);
 
-// True when `bytes` starts with the `.oskc` magic. Used by the CLI to route a
-// path to the loader instead of the parser.
+/**
+ * True when `bytes` starts with the `.oskc` magic.
+ *
+ * Used by the CLI to route a path to the loader instead of the parser.
+ */
 bool isBytecodeImage(const std::vector<std::uint8_t>& bytes);
 
-// Whether `path` names a bytecode image by extension. The CLI uses this to
-// decide between "compile this source" and "load this chunk" before reading it,
-// so a missing file reports the right error.
+/**
+ * Whether `path` names a bytecode image by extension.
+ *
+ * The CLI uses this to decide between "compile this source" and "load this
+ * chunk" before reading it, so a missing file reports the right error.
+ */
 bool isBytecodeImagePath(const std::string& path);

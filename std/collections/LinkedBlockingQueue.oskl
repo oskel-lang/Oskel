@@ -1,0 +1,238 @@
+/**
+ * `std.collections.LinkedBlockingQueue` is a class module: one file, one
+ * public class. The PascalCase file name is what makes
+ * `import std.collections.LinkedBlockingQueue;` bind the class itself instead
+ * of the module table (docs/language.md §18.6).
+ *
+ * A FIFO queue backed by linked nodes, with an optional capacity. A producer
+ * parks while a bounded queue is full and a consumer parks while it is empty;
+ * `close` wakes both.
+ *
+ *   import std.collections.concurrent;
+ *
+ *   let q = concurrent.LinkedBlockingQueue(2);
+ *   q.put(1).put(2);
+ *   q.take()       // 1
+ *
+ * Capacity 0 means unbounded. `take` returns an error value after the queue is
+ * closed and drained, like `std.thread.Channel.receive`; `put` raises after
+ * close. This module imports `std.thread`, so freestanding and WebAssembly
+ * images refuse it with the thread module's hosted-only error.
+ */
+import std.thread;
+
+/** A linked FIFO queue with an optional capacity. */
+class LinkedBlockingQueue {
+  _lock;
+  _notEmpty;
+  _notFull;
+  _head: any = nil;
+  _tail: any = nil;
+  _capacity: int = 0;
+  _size: int = 0;
+  _closed: bool = false;
+
+  /** Creates a queue; `capacity` 0 is unbounded. */
+  fn init(capacity: int): void {
+    if (capacity < 0) {
+      panic("LinkedBlockingQueue: capacity must be zero or positive");
+    }
+    self._lock = thread.Mutex();
+    self._notEmpty = thread.Condition();
+    self._notFull = thread.Condition();
+    self._head = nil;
+    self._tail = nil;
+    self._capacity = capacity;
+    self._size = 0;
+    self._closed = false;
+  }
+
+  fn _link(value: any): void {
+    let node = { value: value, next: nil };
+    if (self._tail == nil) {
+      self._head = node;
+    } else {
+      self._tail["next"] = node;
+    }
+    self._tail = node;
+    self._size = self._size + 1;
+  }
+
+  fn _unlink(): any {
+    let node = self._head;
+    let value = node["value"];
+    self._head = node["next"];
+    if (self._head == nil) {
+      self._tail = nil;
+    }
+    self._size = self._size - 1;
+    return value;
+  }
+
+  /** Adds `value`, parking while a bounded queue is full. */
+  fn put(value: any): LinkedBlockingQueue {
+    self._lock.with(() => {
+      while (self._capacity > 0 && self._size >= self._capacity && !self._closed) {
+        self._notFull.wait(self._lock);
+      }
+      if (self._closed) {
+        panic("LinkedBlockingQueue.put: the queue is closed");
+      }
+      self._link(value);
+      self._notEmpty.signal();
+    });
+    return self;
+  }
+
+  /** Adds `value` without blocking; returns false when full or closed. */
+  fn offer(value: any): bool {
+    return self._lock.with(() => {
+      if (self._closed) {
+        return false;
+      }
+      if (self._capacity > 0 && self._size >= self._capacity) {
+        return false;
+      }
+      self._link(value);
+      self._notEmpty.signal();
+      return true;
+    });
+  }
+
+  /** Removes and returns the head, parking while empty. */
+  fn take(): any {
+    return self._lock.with(() => {
+      while (self._size == 0 && !self._closed) {
+        self._notEmpty.wait(self._lock);
+      }
+      if (self._size == 0) {
+        return error("LinkedBlockingQueue.take: the queue is closed");
+      }
+      let value = self._unlink();
+      self._notFull.signal();
+      return value;
+    });
+  }
+
+  /** Removes and returns the head without blocking, or `nil` when empty. */
+  fn poll(): any {
+    return self._lock.with(() => {
+      if (self._size == 0) {
+        return nil;
+      }
+      let value = self._unlink();
+      self._notFull.signal();
+      return value;
+    });
+  }
+
+  /** Returns the head without removing it, or `fallback` when empty. */
+  fn peekOr(fallback: any): any {
+    return self._lock.with(() => {
+      if (self._size == 0) {
+        return fallback;
+      }
+      return self._head["value"];
+    });
+  }
+
+  /** Returns how many values are queued. */
+  fn size(): int {
+    return self._lock.with(() => self._size);
+  }
+
+  /** The configured capacity; 0 means unbounded. */
+  fn capacity(): int {
+    return self._capacity;
+  }
+
+  /** How many more values fit; -1 when unbounded. */
+  fn remainingCapacity(): int {
+    if (self._capacity == 0) {
+      return -1;
+    }
+    return self._lock.with(() => {
+      let remaining = self._capacity - self._size;
+      return remaining > 0 ? remaining : 0;
+    });
+  }
+
+  /** True when the queue holds nothing. */
+  fn isEmpty(): bool {
+    return self.size() == 0;
+  }
+
+  /** True when a bounded queue is at capacity. */
+  fn isFull(): bool {
+    return self._capacity > 0 && self.size() >= self._capacity;
+  }
+
+  /** True after `close`. */
+  fn isClosed(): bool {
+    return self._lock.with(() => self._closed);
+  }
+
+  /** Closes the queue and wakes every parked caller. */
+  fn close(): LinkedBlockingQueue {
+    self._lock.with(() => {
+      self._closed = true;
+      self._notEmpty.broadcast();
+      self._notFull.broadcast();
+    });
+    return self;
+  }
+
+  /** Removes and returns every queued value. */
+  fn drain(): array {
+    return self._lock.with(() => {
+      let out = [];
+      while (self._size > 0) {
+        out[len(out)] = self._unlink();
+      }
+      self._notFull.broadcast();
+      return out;
+    });
+  }
+
+  /** Empties the queue and returns it. */
+  fn clear(): LinkedBlockingQueue {
+    self._lock.with(() => {
+      self._head = nil;
+      self._tail = nil;
+      self._size = 0;
+      self._notFull.broadcast();
+    });
+    return self;
+  }
+
+  /** True when `value` is queued (structural equality). */
+  fn contains(value: any): bool {
+    return self._lock.with(() => {
+      var node = self._head;
+      while (node != nil) {
+        if (node["value"] == value) {
+          return true;
+        }
+        node = node["next"];
+      }
+      return false;
+    });
+  }
+
+  /** Calls `f(value)` for every queued value, head first. */
+  fn each(f: function): LinkedBlockingQueue {
+    let values = self._lock.with(() => {
+      let out = [];
+      var node = self._head;
+      while (node != nil) {
+        out[len(out)] = node["value"];
+        node = node["next"];
+      }
+      return out;
+    });
+    for value in values {
+      f(value);
+    }
+    return self;
+  }
+}

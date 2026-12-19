@@ -6,10 +6,13 @@ share one front end, and the whole project is plain C++17 with no dependency
 beyond the standard library.
 
 This guide covers the mechanical part of a contribution: build, test, and the
-rules that keep the two engines and the three platforms in step. The language
-specification, the architecture and the development phases live in
-[`DEVELOPMENT.md`](DEVELOPMENT.md); the git workflow and commit format live in
-[`CONVENTIONS.md`](CONVENTIONS.md). Read both before a non-trivial change.
+rules that keep the two engines and the three platforms in step. The
+architecture overview — the value model, the runtime contract, the module ABI
+and the portability strategy — is
+[`docs/architecture.md`](docs/architecture.md); the language specification and
+the phase-by-phase design live in [`DEVELOPMENT.md`](DEVELOPMENT.md); the git
+workflow and commit format live in [`CONVENTIONS.md`](CONVENTIONS.md). Read them
+before a non-trivial change.
 
 ## Language and scope
 
@@ -44,7 +47,7 @@ sh build.sh
 | `oskelc` | host compiler: front end + AOT backend, no interpreter |
 | `oskelld` | the project's own linker (PHASE 10) |
 | `bindgen` | C binding generator (standalone) |
-| `oskelp` | project and package manager (standalone) |
+| `oskelp` | project and package manager (launcher for the Oskel implementation) |
 | `oskelint` | linter (standalone; links the runtime for the builtin names) |
 
 Choose the compiler and flags with environment variables:
@@ -112,6 +115,28 @@ On Windows use the matching `tests\run*.ps1` files. The bare-metal boot tests
 need `qemu-system-x86_64`; set `OSKEL_REQUIRE_QEMU=1` to make a missing binary a
 failure instead of a skip, exactly as CI does.
 
+### UI changes
+
+A plain checkout has neither SDL3 nor Skia. Build the UI bundle with
+`python3 tools/prepare_ui_deps.py`, export the `CMAKE_PREFIX_PATH` it prints
+in the same shell, then configure and build again. For a headless check:
+
+```sh
+cmake -S . -B build-cmake -DCMAKE_BUILD_TYPE=Release
+cmake --build build-cmake -j4
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ctest --test-dir build-cmake -R '^sdl[.]bindings$' --no-tests=error --output-on-failure
+```
+
+A PR that changes rendered UI must show the new state. Run
+`python3 tools/capture_ui_screenshots.py --only gallery` (replace `gallery`
+with the example name), commit the image under `examples/ui/screenshots/`
+and attach it to the PR. For an interaction change, show a GIF with
+`python3 tools/capture_ui_screenshots.py --only input_scroll --gif` or
+include before and after frames. A backend-only change that leaves the
+display list unchanged may cite the existing screenshot.
+
+See [the UI guide](docs/ui.md) and [the SDL bindings](docs/sdl.md).
+
 ## Adding a builtin
 
 A builtin has to exist in **both engines**. The parity check
@@ -164,13 +189,13 @@ closures, variadic `rest...` and the operators). When a construct is not
 lowered yet, the fixture belongs in `tests/errors/` as a clean failure, not in
 the parity set.
 
-## The 40-opcode budget
+## The 50-opcode budget
 
 The bytecode is the contract between the two engines. It is register-based and
-capped at **40 opcodes**, enforced by
+capped at **50 opcodes**, enforced by
 
 ```cpp
-static_assert(kOpcodeCount <= 40, "...");
+static_assert(kOpcodeCount <= 50, "...");
 ```
 
 in `include/bytecode.h`; the VM executes that table in `src/runtime/vm.cpp`.
@@ -184,12 +209,12 @@ contract.
 
 ## Commits and pull requests
 
-- Branch from `develop`: `feat/phase-X.Y.Z-<slug>`, `fix/<slug>` or
-  `docs/<slug>`. Only a release targets `main`.
+- Branch from `main`: `feat/phase-X.Y.Z-<slug>`, `fix/<slug>` or
+  `docs/<slug>`.
 - Conventional Commits in English, imperative summary, one logical change per
   commit. No AI attribution and no `Co-Authored-By:` bot trailers.
 - Before opening a PR: `sh build.sh` and the full CTest suite must be green.
-- The PR base is `develop`. CI builds and tests Linux, Windows and macOS, so a
+- The PR base is `main`. CI builds and tests Linux, Windows and macOS, so a
   local green run is necessary but not sufficient; read every failing job.
 - A PR is not finished until it is mergeable (`mergeable_state` is `clean`),
-  the base is `develop`, and every CI job is green.
+  the base is `main`, and every CI job is green.

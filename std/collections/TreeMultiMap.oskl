@@ -1,0 +1,239 @@
+/**
+ * `std.collections.TreeMultiMap` is a class module: one file, one public class.
+ * The PascalCase file name is what makes `import std.collections.TreeMultiMap;`
+ * bind the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A map from a key to the list of values stored under it, kept in comparator
+ * order of its keys.
+ *
+ *   import std.collections.TreeMultiMap;
+ *
+ *   let m = TreeMultiMap((a: any, b: any) => a < b);
+ *   m.put("b", 2).put("a", 1).put("b", 20);
+ *   m.keys()       // ["a", "b"]
+ *   m.get("b")     // [2, 20]
+ *   m.entries()    // [["a", [1]], ["b", [2, 20]]]
+ *
+ * Values under one key keep insertion order. The map implements the
+ * `NavigableMap` contract, so `floorKey`/`ceilingKey`, `floorEntry` and the
+ * bounded range queries work on the keys. `entries()` follows the map shape
+ * (`[key, values]`); `pairs()` returns the flattened `[key, value]` pairs.
+ */
+import std.collections.TreeMap;
+import { NavigableMap } from std.collections.contracts;
+
+/** A map from a key to a list of values, kept in comparator key order. */
+class TreeMultiMap implements NavigableMap {
+  /** The distinct keys and their value arrays, in comparator order. */
+  _buckets: TreeMap;
+  /** The total number of values. */
+  _size: int = 0;
+  /** True for the pair that comes first. */
+  _less: function;
+
+  /** Creates an empty multimap ordered by `less(a, b)`. */
+  fn init(less: function): void {
+    self._buckets = TreeMap(less);
+    self._size = 0;
+    self._less = less;
+  }
+
+  /** Adds `value` under `key` and returns the map, for chaining. */
+  fn put(key: any, value: any): TreeMultiMap {
+    let bucket = self._buckets.get(key);
+    if (bucket == nil) {
+      self._buckets.put(key, [value]);
+    } else {
+      bucket[len(bucket)] = value;
+    }
+    self._size = self._size + 1;
+    return self;
+  }
+
+  /** Alias for `put`. */
+  fn add(key: any, value: any): TreeMultiMap {
+    return self.put(key, value);
+  }
+
+  /** Returns a copy of the values under `key` (empty when absent). */
+  fn get(key: any): array {
+    let bucket = self._buckets.get(key);
+    if (bucket == nil) {
+      return [];
+    }
+    return bucket[0: len(bucket)];
+  }
+
+  /** Returns a copy of the values under `key`, or `fallback` when absent. */
+  fn getOr(key: any, fallback: any): any {
+    let bucket = self._buckets.get(key);
+    if (bucket == nil) {
+      return fallback;
+    }
+    return bucket[0: len(bucket)];
+  }
+
+  /** True when `key` has at least one value. */
+  fn containsKey(key: any): bool {
+    return self._buckets.has(key);
+  }
+
+  /** True when `value` is stored under `key` (structural equality). */
+  fn containsEntry(key: any, value: any): bool {
+    let bucket = self._buckets.get(key);
+    if (bucket == nil) {
+      return false;
+    }
+    for x in bucket {
+      if (x == value) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Removes every value under `key`; returns whether the key existed. */
+  fn remove(key: any): bool {
+    let bucket = self._buckets.get(key);
+    if (bucket == nil) {
+      return false;
+    }
+    self._size = self._size - len(bucket);
+    self._buckets.remove(key);
+    return true;
+  }
+
+  /** Removes the first structurally equal value under `key`. */
+  fn removeValue(key: any, value: any): bool {
+    let bucket = self._buckets.get(key);
+    if (bucket == nil) {
+      return false;
+    }
+    let out = [];
+    var removed = false;
+    for x in bucket {
+      if (!removed && x == value) {
+        removed = true;
+      } else {
+        out[len(out)] = x;
+      }
+    }
+    if (!removed) {
+      return false;
+    }
+    if (len(out) == 0) {
+      self._buckets.remove(key);
+    } else {
+      self._buckets.put(key, out);
+    }
+    self._size = self._size - 1;
+    return true;
+  }
+
+  /** Returns a copy of the keys in comparator order. */
+  fn keys(): array {
+    return self._buckets.keys();
+  }
+
+  /** Returns every value, flattened in key order. */
+  fn values(): array {
+    let out = [];
+    for key in self._buckets.keys() {
+      for value in self._buckets.get(key) {
+        out[len(out)] = value;
+      }
+    }
+    return out;
+  }
+
+  /** Returns every `[key, values]` entry, in key order. */
+  fn entries(): array {
+    let out = [];
+    for key in self._buckets.keys() {
+      let bucket = self._buckets.get(key);
+      out[len(out)] = [key, bucket[0: len(bucket)]];
+    }
+    return out;
+  }
+
+  /** Returns every `[key, value]` pair, flattened in key order. */
+  fn pairs(): array {
+    let out = [];
+    for key in self._buckets.keys() {
+      for value in self._buckets.get(key) {
+        out[len(out)] = [key, value];
+      }
+    }
+    return out;
+  }
+
+  /** Calls `f(key, value)` for every stored value, in key order. */
+  fn each(f: function): TreeMultiMap {
+    for key in self._buckets.keys() {
+      for value in self._buckets.get(key) {
+        f(key, value);
+      }
+    }
+    return self;
+  }
+
+  /** Returns how many values the map holds. */
+  fn size(): int {
+    return self._size;
+  }
+
+  /** Returns how many distinct keys the map holds. */
+  fn keyCount(): int {
+    return self._buckets.size();
+  }
+
+  /** True when the map holds no values. */
+  fn isEmpty(): bool {
+    return self._size == 0;
+  }
+
+  /** The first key, or `nil` when empty. */
+  fn firstKey(): any {
+    return self._buckets.firstKey();
+  }
+
+  /** The last key, or `nil` when empty. */
+  fn lastKey(): any {
+    return self._buckets.lastKey();
+  }
+
+  /** The first `[key, values]` entry, or `nil` when empty. */
+  fn firstEntry(): any {
+    let key = self.firstKey();
+    if (key == nil && self.isEmpty()) {
+      return nil;
+    }
+    return [key, self.get(key)];
+  }
+
+  /** The last `[key, values]` entry, or `nil` when empty. */
+  fn lastEntry(): any {
+    let key = self.lastKey();
+    if (key == nil && self.isEmpty()) {
+      return nil;
+    }
+    return [key, self.get(key)];
+  }
+
+  /** True when `a` comes before `b` in this map's key order. */
+  fn less(a: any, b: any): bool {
+    return self._less(a, b);
+  }
+
+  /** The height of the underlying tree. */
+  fn height(): int {
+    return self._buckets.height();
+  }
+
+  /** Empties the map and returns it. */
+  fn clear(): TreeMultiMap {
+    self._buckets.clear();
+    self._size = 0;
+    return self;
+  }
+}

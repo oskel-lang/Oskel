@@ -1,0 +1,45 @@
+import { NavigableMap } from std.collections.contracts;
+import std.collections.TreeMultiMap;
+
+let asc = (a: any, b: any) => a < b;
+let m = TreeMultiMap(asc);
+m.put("b", 2).put("a", 1).put("c", 3).put("b", 20).put("c", 30);
+print("keys", m.keys());
+print("values", m.values());
+print("entries", m.entries());
+print("pairs", m.pairs());
+print("size", m.size(), m.keyCount(), m.isEmpty());
+print("get", m.get("b"), m.get("z"), m.getOr("z", ["none"]));
+let copy = m.get("b");
+copy[0] = 99;
+print("copy", m.get("b"), copy);
+print("has", m.containsKey("b"), m.containsKey("z"), m.containsEntry("b", 20), m.containsEntry("b", 99));
+print("nav", m.firstKey(), m.lastKey(), m.floorKey("bb"), m.ceilingKey("bb"), m.lowerKey("b"), m.higherKey("b"));
+print("entries-nav", m.floorEntry("bb"), m.ceilingEntry("bb"), m.lowerEntry("b"), m.higherEntry("b"));
+print("range", m.rangeEntries("a", true, "b", true));
+print("first", m.firstEntry(), m.lastEntry());
+let nav: NavigableMap = m;
+print("interface", nav.floorKey("bb"), nav.ceilingKey("bb"), nav.rangeEntries("a", true, "b", true));
+print("poll", m.pollFirstEntry(), m.keys(), m.size());
+print("poll", m.pollLastEntry(), m.keys(), m.size());
+print("remove-value", m.removeValue("b", 2), m.get("b"), m.removeValue("b", 99));
+print("remove-key", m.remove("b"), m.isEmpty(), m.size(), m.keyCount());
+print("empty", m.firstKey(), m.lastKey(), m.floorKey("a"), m.ceilingKey("a"), m.pollFirstEntry(), m.pollLastEntry(), m.entries());
+
+let desc = (a: any, b: any) => a > b;
+let d = TreeMultiMap(desc);
+d.put("a", 1).put("c", 3).put("b", 2).put("c", 30);
+print("desc", d.keys(), d.values(), d.pairs());
+print("desc-nav", d.floorKey("bb"), d.ceilingKey("bb"), d.lowerKey("b"), d.higherKey("b"));
+print("desc-range", d.rangeEntries("c", true, "a", true));
+
+let extra = TreeMultiMap(asc);
+extra.add("x", 1).add("y", 2);
+print("add", extra.get("x"), extra.get("y"), extra.height() > 0, extra.less("a", "b"));
+let walked = [];
+extra.each((key: any, value: any) => {
+  walked[len(walked)] = [key, value];
+});
+print("each", walked);
+extra.clear();
+print("clear", extra.isEmpty(), extra.keys(), extra.entries());

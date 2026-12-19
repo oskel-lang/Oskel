@@ -18,6 +18,12 @@ build-gc-stress/
 *.obj
 *.exe
 *.pdb
+# `oskelc -c file.oskl` writes the image beside the source; never commit one.
+*.oskc
+# The browser UI example's generated module (see examples/ui/browser/README.md).
+examples/ui/browser/browser.wasm
+examples/ui/browser/gallery.wasm
+hosts/wasm/gallery-capture.wasm
 
 # CMake artifacts
 CMakeCache.txt
@@ -66,3 +72,10 @@ build-dev/
 .vcpkg/
 .vcpkg-cache/
 __pycache__/
+
+# Screenshot tooling (venv, stubs) and UI dependency builds
+.tools/
+build-ui/
+
+# Agent workspace (session memory and scratch state, never part of the product)
+.openhands/

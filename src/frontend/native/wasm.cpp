@@ -9,6 +9,7 @@
 #include <iterator>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -16,8 +17,13 @@
 
 #include "core/value.h"
 #include "native/lower.h"
+#include "native/messages.h"
+#include "native/methods.h"
 #include "native/value.h"
 #include "unicode_case.h"
+#include "unicode_space.h"
+
+namespace messages = native::messages;
 
 namespace {
 
@@ -76,37 +82,50 @@ constexpr std::uint64_t kArray = static_cast<std::uint64_t>(AotTag::Array);
 constexpr std::uint64_t kMap = static_cast<std::uint64_t>(AotTag::Map);
 constexpr std::uint64_t kPtr = static_cast<std::uint64_t>(AotTag::Ptr);
 
-// On-image layouts, shared with `include/native/value.h`. An array is
-// {length, capacity, items}; a map is {length, capacity, entries}, where an
-// entry is {key AotString*, value tag, value payload} (24 bytes).
-constexpr std::uint32_t kArrayLengthOffset = 0;
-constexpr std::uint32_t kArrayCapacityOffset = 8;
-constexpr std::uint32_t kArrayItemsOffset = 16;
-constexpr std::uint32_t kMapLengthOffset = 0;
-constexpr std::uint32_t kMapCapacityOffset = 8;
-constexpr std::uint32_t kMapEntriesOffset = 16;
+// On-image layouts, derived from `include/native/value.h` -- never written by
+// hand. An array is {length, capacity, items}; a map is {length, capacity,
+// entries, the lazy hash index, class name, methods}, one shape for every
+// backend; an entry is {key AotString*, value tag, value payload}.
+constexpr std::uint32_t kArrayLengthOffset = static_cast<std::uint32_t>(kAotArrayLengthOffset);
+constexpr std::uint32_t kArrayCapacityOffset = static_cast<std::uint32_t>(kAotArrayCapacityOffset);
+constexpr std::uint32_t kArrayItemsOffset = static_cast<std::uint32_t>(kAotArrayItemsOffset);
+constexpr std::uint32_t kMapLengthOffset = static_cast<std::uint32_t>(kAotMapLengthOffset);
+constexpr std::uint32_t kMapCapacityOffset = static_cast<std::uint32_t>(kAotMapCapacityOffset);
+constexpr std::uint32_t kMapEntriesOffset = static_cast<std::uint32_t>(kAotMapEntriesOffset);
+// The lazy hash index. This backend scans its entries and never builds one, so
+// the words stay zero; they exist because the header is shared, not because
+// WebAssembly indexes.
+constexpr std::uint32_t kMapHashCapacityOffset =
+    static_cast<std::uint32_t>(kAotMapHashCapacityOffset);
+constexpr std::uint32_t kMapHashTableOffset = static_cast<std::uint32_t>(kAotMapHashTableOffset);
 // Class identity (PHASE 12): the class-name string address, or 0 for a plain
 // map, and the method-table map address, or 0.
-constexpr std::uint32_t kMapClassNameOffset = 24;
-constexpr std::uint32_t kMapMethodsOffset = 32;
-constexpr std::uint32_t kMapHeaderSize = 40;
-constexpr std::uint32_t kMapEntryKeyOffset = 0;
-constexpr std::uint32_t kMapEntryTagOffset = 8;
-constexpr std::uint32_t kMapEntryPayloadOffset = 16;
-constexpr std::uint32_t kMapEntrySize = 24;
+constexpr std::uint32_t kMapClassNameOffset = static_cast<std::uint32_t>(kAotMapClassNameOffset);
+constexpr std::uint32_t kMapMethodsOffset = static_cast<std::uint32_t>(kAotMapMethodsOffset);
+constexpr std::uint32_t kMapHeaderSize = static_cast<std::uint32_t>(kAotMapHeaderSize);
+constexpr std::uint32_t kMapEntryKeyOffset = static_cast<std::uint32_t>(kAotMapEntryKeyOffset);
+constexpr std::uint32_t kMapEntryKeyTagOffset =
+    static_cast<std::uint32_t>(kAotMapEntryKeyTagOffset);
+constexpr std::uint32_t kMapEntryKeyPayloadOffset =
+    static_cast<std::uint32_t>(kAotMapEntryKeyPayloadOffset);
+constexpr std::uint32_t kMapEntryTagOffset =
+    static_cast<std::uint32_t>(kAotMapEntryValueOffset + kAotValueTagOffset);
+constexpr std::uint32_t kMapEntryPayloadOffset =
+    static_cast<std::uint32_t>(kAotMapEntryValueOffset + kAotValuePayloadOffset);
+constexpr std::uint32_t kMapEntrySize = static_cast<std::uint32_t>(kAotMapEntrySize);
 
 // A pointer handle is {kind, data, length, released}, the `AotPtr` layout in
 // `include/native/value.h`. `data` owns the bytes for a `cstring`/`buffer` and
 // is the opaque token for a `void *`; `free` only marks the handle released,
 // because the arena never reclaims.
-constexpr std::uint32_t kPtrKindOffset = 0;
-constexpr std::uint32_t kPtrDataOffset = 8;
-constexpr std::uint32_t kPtrLengthOffset = 16;
-constexpr std::uint32_t kPtrReleasedOffset = 24;
-constexpr std::uint32_t kPtrHeaderSize = 32;
-constexpr std::uint64_t kPtrKindVoid = 0;
-constexpr std::uint64_t kPtrKindCString = 1;
-constexpr std::uint64_t kPtrKindBuffer = 2;
+constexpr std::uint32_t kPtrKindOffset = static_cast<std::uint32_t>(kAotPtrKindOffset);
+constexpr std::uint32_t kPtrDataOffset = static_cast<std::uint32_t>(kAotPtrDataOffset);
+constexpr std::uint32_t kPtrLengthOffset = static_cast<std::uint32_t>(kAotPtrLengthOffset);
+constexpr std::uint32_t kPtrReleasedOffset = static_cast<std::uint32_t>(kAotPtrReleasedOffset);
+constexpr std::uint32_t kPtrHeaderSize = static_cast<std::uint32_t>(kAotPtrHeaderSize);
+constexpr std::uint64_t kPtrKindVoid = static_cast<std::uint64_t>(AotPtrKind::Void);
+constexpr std::uint64_t kPtrKindCString = static_cast<std::uint64_t>(AotPtrKind::CString);
+constexpr std::uint64_t kPtrKindBuffer = static_cast<std::uint64_t>(AotPtrKind::Buffer);
 
 // A bound method is a closure whose `flags` word holds one of these selectors;
 // the shared dispatcher reads it and calls the matching helper.
@@ -165,8 +184,13 @@ constexpr std::uint64_t kMethodStrPadStart = 51;
 constexpr std::uint64_t kMethodStrPadEnd = 52;
 constexpr std::uint64_t kMethodRangeToArray = 53;
 constexpr std::uint64_t kMethodRangeContains = 54;
-constexpr std::size_t kMethodCount = 55;
-static_assert(kMethodRangeContains + 1 == kMethodCount,
+constexpr std::uint64_t kMethodStrByteAt = 55;
+constexpr std::uint64_t kMethodStrByteIndexOf = 56;
+constexpr std::uint64_t kMethodStrByteSlice = 57;
+constexpr std::uint64_t kMethodStrParseIntAt = 58;
+constexpr std::uint64_t kMethodStrParseDoubleAt = 59;
+constexpr std::size_t kMethodCount = 60;
+static_assert(kMethodStrParseDoubleAt + 1 == kMethodCount,
               "the last method selector must match the helper count");
 
 // The method names a static member read can reach. The same name may belong to
@@ -234,8 +258,47 @@ constexpr MethodNameEntry kMethodEntries[] = {
     {"padEnd", kMethodStrPadEnd},
     {"toArray", kMethodRangeToArray},
     {"contains", kMethodRangeContains},
+    {"byteAt", kMethodStrByteAt},
+    {"byteIndexOf", kMethodStrByteIndexOf},
+    {"byteSlice", kMethodStrByteSlice},
+    {"parseIntAt", kMethodStrParseIntAt},
+    {"parseDoubleAt", kMethodStrParseDoubleAt},
 };
 static_assert(std::size(kMethodEntries) == kMethodCount, "every method helper needs a name entry");
+
+// This backend numbers its selectors by the helper pool, not by the
+// vocabulary's per-owner order, so the two tables are checked as *sets*: every
+// entry must name a method `native/methods.h` gives the selector's owner, and
+// the vocabulary must be covered exactly. A method added on one side only
+// fails to compile here instead of silently returning nil at run time.
+constexpr native::methods::Owner ownerOfSelector(std::uint64_t selector) {
+  if (selector <= kMethodArraySorted) return native::methods::Owner::Array;
+  if (selector <= kMethodMapClear) return native::methods::Owner::Map;
+  if (selector == kMethodRangeToArray || selector == kMethodRangeContains) {
+    return native::methods::Owner::Range;
+  }
+  return native::methods::Owner::String;
+}
+
+constexpr bool methodVocabularyMatches() {
+  if (std::size(kMethodEntries) != native::methods::kCount) return false;
+  for (const MethodNameEntry& entry : kMethodEntries) {
+    if (!native::methods::has(ownerOfSelector(entry.selector), entry.name)) return false;
+  }
+  for (const native::methods::Entry& wanted : native::methods::kEntries) {
+    bool found = false;
+    for (const MethodNameEntry& entry : kMethodEntries) {
+      if (std::string_view(entry.name) == wanted.name &&
+          ownerOfSelector(entry.selector) == wanted.owner) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) return false;
+  }
+  return true;
+}
+static_assert(methodVocabularyMatches(), "the wasm method table drifted from native/methods.h");
 
 const char* methodNameForSelector(std::uint64_t selector) {
   for (const MethodNameEntry& entry : kMethodEntries) {
@@ -321,6 +384,7 @@ class ModuleBuilder {
   std::uint32_t memoryPages = 1;
   std::uint32_t invokeExport = 0;
   std::uint32_t allocExport = 0;
+  std::vector<std::pair<std::string, std::uint32_t>> exports;
 
   static bool sameTypes(const std::vector<std::uint8_t>& left,
                         const std::vector<std::uint8_t>& right) {
@@ -661,10 +725,19 @@ Bytes ModuleBuilder::build() const {
   uleb(memSec, memoryPages);
   section(5, memSec);
 
+  // Global 0 is the arena cursor; global 1 is its floor, which `arenaRelease`
+  // reads to tell a mark from a forged integer. The floor is a constant, so it
+  // is an immutable global: a program can read it through no opcode and cannot
+  // write it.
   Bytes globalSec;
-  uleb(globalSec, 1);
+  uleb(globalSec, 2);
   globalSec.push_back(kI32);
   globalSec.push_back(0x01);
+  globalSec.push_back(0x41);
+  sleb(globalSec, arenaStart);
+  globalSec.push_back(0x0B);
+  globalSec.push_back(kI32);
+  globalSec.push_back(0x00);
   globalSec.push_back(0x41);
   sleb(globalSec, arenaStart);
   globalSec.push_back(0x0B);
@@ -672,7 +745,7 @@ Bytes ModuleBuilder::build() const {
 
   const std::uint32_t startIndex = importCount() + static_cast<std::uint32_t>(funcs.size() - 1);
   Bytes exportSec;
-  uleb(exportSec, 2 + (invokeExport ? 1 : 0) + (allocExport ? 1 : 0));
+  uleb(exportSec, 2 + (invokeExport ? 1 : 0) + (allocExport ? 1 : 0) + exports.size());
   writeName(exportSec, "_start");
   exportSec.push_back(0x00);
   uleb(exportSec, startIndex);
@@ -688,6 +761,11 @@ Bytes ModuleBuilder::build() const {
     writeName(exportSec, "__oskel_alloc");
     exportSec.push_back(0x00);
     uleb(exportSec, allocExport);
+  }
+  for (const auto& entry : exports) {
+    writeName(exportSec, entry.first);
+    exportSec.push_back(0x00);
+    uleb(exportSec, entry.second);
   }
   section(7, exportSec);
 
@@ -836,7 +914,9 @@ struct Runtime {
                 tTruthy = 0, tAlloc = 0, tIter = 0, tFmtInt = 0, tNewArray = 0, tNewMap = 0,
                 tArrayPush = 0, tArrayGet = 0, tArraySet = 0, tMapFind = 0, tMapSet = 0,
                 tMapGet = 0, tMapDelete = 0, tEquals = 0, tToStrDepth = 0, tInvoke = 0,
-                tBindMethod = 0, tSleep = 0;
+                tBindMethod = 0, tSleep = 0, tFsOpen = 0, tFsRead = 0, tFsWrite = 0, tFsSeek = 0,
+                tFsClose = 0, tFsRemove = 0, tFsRename = 0, tFsMkdir = 0, tFsRmdir = 0, tFsList = 0,
+                tFsListName = 0, tFsStat = 0, tFsCwd = 0, tFsChdir = 0;
 
   // Table slot 0 is the shared method dispatcher. A method closure stores that
   // slot and its selector in `flags`; the dispatcher calls the helper.
@@ -847,6 +927,14 @@ struct Runtime {
                 pcallImport = 0, powImport = 0, sinImport = 0, cosImport = 0, tanImport = 0,
                 logImport = 0, expImport = 0, inputImport = 0, argcImport = 0, argImport = 0,
                 memSizeImport = 0, sleepImport = 0;
+
+  // The file surface (`std.fs`/`std.fs.dir`). Every host adapter provides it;
+  // one without a file system raises a runtime error from the import, so the
+  // module still links and a program that never touches a file never calls it.
+  std::uint32_t fsOpenImport = 0, fsReadImport = 0, fsWriteImport = 0, fsSeekImport = 0,
+                fsCloseImport = 0, fsRemoveImport = 0, fsRenameImport = 0, fsMkdirImport = 0,
+                fsRmdirImport = 0, fsListImport = 0, fsListNameImport = 0, fsStatImport = 0,
+                fsCwdImport = 0, fsChdirImport = 0;
 
   // Static strings the helpers and the builtins share.
   std::uint32_t sNil = 0, sTrue = 0, sFalse = 0, sNan = 0, sInf = 0, sNegInf = 0, sInfinity = 0,
@@ -867,10 +955,11 @@ struct Runtime {
                 sRandomBounds = 0, sRandomType = 0, sSeedType = 0, sIntRange = 0, sFloatString = 0,
                 sAssertFailed = 0, sPanic = 0, sNonNull = 0, sLenType = 0, sWaitFds = 0,
                 sWaitArray = 0, sWaitTimeout = 0, sMemSizeArgc = 0, sApostrophe = 0, sGotQuote = 0,
-                sCommaGot = 0, sNumberArgFloor = 0, sNumberArgCeil = 0, sNumberArgRound = 0,
-                sNumberArgSqrt = 0, sNumberArgPow = 0, sNumberArgSin = 0, sNumberArgCos = 0,
-                sNumberArgTan = 0, sNumberArgLog = 0, sNumberArgExp = 0, sArrayIndexPrefix = 0,
-                sArrayRangeMid = 0, sClassPrefix = 0, sHasNoField = 0;
+                sArenaMarkArgc = 0, sArenaReleaseArgc = 0, sArenaReleaseType = 0, sCommaGot = 0,
+                sNumberArgFloor = 0, sNumberArgCeil = 0, sNumberArgRound = 0, sNumberArgSqrt = 0,
+                sNumberArgPow = 0, sNumberArgSin = 0, sNumberArgCos = 0, sNumberArgTan = 0,
+                sNumberArgLog = 0, sNumberArgExp = 0, sArrayIndexPrefix = 0, sArrayRangeMid = 0,
+                sClassPrefix = 0, sHasNoField = 0;
   std::uint32_t sRangeTooLarge = 0, sRangeMembership = 0;
   std::uint32_t sCStringArgc = 0, sCStringType = 0, sBufferArgc = 0, sBufferType = 0,
                 sBufferNegative = 0, sBufferPtrAtArgc = 0, sBufferPtrAtType = 0,
@@ -887,10 +976,11 @@ struct Runtime {
                 sFloatBitsType = 0, sBitsFloatArgc = 0, sBitsFloatType = 0, sOutOfMemory = 0;
   std::uint32_t sMessage = 0, sCode = 0, sNoMember = 0, sCannotIndex = 0,
                 sStringImmutable = 0, sIndexRange = 0, sKeyValue = 0;
-  std::uint32_t sInsertRange = 0, sRemoveAtRange = 0, sInsertIndex = 0,
-                sRemoveAtIndex = 0, sConcatArray = 0, sSumType = 0,
-                sReduceEmpty = 0, sComparatorBool = 0, sMapKey = 0,
-                sMergeMap = 0;
+  std::uint32_t sInsertRange = 0, sRemoveAtRange = 0, sInsertIndex = 0, sRemoveAtIndex = 0,
+                sConcatArray = 0, sSumType = 0, sReduceEmpty = 0, sComparatorBool = 0, sMapKey = 0,
+                sMapKeyStrPrefix = 0, sMapKeyNilPrefix = 0, sMapKeyBoolPrefix = 0,
+                sMapKeyIntPrefix = 0, sMapKeyFloatPrefix = 0, sMapKeyDoublePrefix = 0,
+                sMapKeyOtherPrefix = 0, sMergeMap = 0;
   std::uint32_t sOpenBracket = 0, sCloseBracket = 0, sOpenBrace = 0, sCloseBrace = 0,
                 sColonSpace = 0, sEllipsis = 0, sLength = 0, sPush = 0, sPop = 0, sShift = 0,
                 sUnshift = 0, sInsert = 0, sRemoveAt = 0, sContains = 0, sToArray = 0, sIndexOf = 0,
@@ -909,6 +999,13 @@ struct Runtime {
                 sRepeatLarge = 0, sReplaceEmpty = 0, sReplaceFirstEmpty = 0,
                 sPadStartFill = 0, sPadEndFill = 0, sPadStartLarge = 0,
                 sPadEndLarge = 0;
+  std::uint32_t sByteAt = 0, sByteLength = 0, sByteAtIndex = 0, sByteAtRange = 0;
+  std::uint32_t sByteIndexOf = 0, sByteIndexOfType = 0, sByteIndexOfRange = 0;
+  std::uint32_t sByteIndexOfStartType = 0;
+  std::uint32_t sByteSlice = 0, sByteSliceStartType = 0, sByteSliceEndType = 0;
+  std::uint32_t sParseIntAt = 0, sParseIntAtType = 0, sParseIntAtRange = 0, sParseIntAtNoDigits = 0;
+  std::uint32_t sParseDoubleAt = 0, sParseDoubleAtType = 0, sParseDoubleAtRange = 0,
+                sParseDoubleAtNoNumber = 0;
   std::uint32_t upperTable = 0, lowerTable = 0;
   std::uint32_t upperCount = 0, lowerCount = 0;
   // PHASE 9.4: only the bound methods the program can reach keep a body, and
@@ -929,14 +1026,14 @@ struct Runtime {
                 fmtInt = 0, fmtDouble = 0, fmtRange = 0, toStr = 0, quote = 0, reprStr = 0,
                 truthy = 0, iterStep = 0, typeName = 0, fmtFunc = 0, memberGet = 0, memberSet = 0,
                 callValue = 0, utf8ByteOffset = 0, indexGet = 0, indexSet = 0;
-  std::uint32_t utf8SeqLen = 0, decodeCodePoint = 0, encodeUtf8 = 0,
+  std::uint32_t utf8SeqLen = 0, decodeCodePoint = 0, unicodeSpace = 0, encodeUtf8 = 0,
                 caseLookup = 0, caseMap = 0, strFind = 0, strSliceBytes = 0,
                 strReverse = 0;
-  std::uint32_t newArray = 0, newMap = 0, arrayPush = 0, arrayGet = 0,
-                arraySet = 0, mapFind = 0, mapSet = 0, mapGet = 0,
-                mapDelete = 0, mapClear = 0, equals = 0, toStrDepth = 0,
-                reprDepth = 0, slice = 0, parseIntStr = 0,
-                parseDoubleStr = 0, wordMatch = 0;
+  std::uint32_t newArray = 0, newMap = 0, arrayPush = 0, arrayGet = 0, arraySet = 0, mapFind = 0,
+                mapKey = 0, mapKeyLiteral = 0, mapSet = 0, mapSetEntry = 0, mapSetTyped = 0,
+                mapSetLiteral = 0, mapGet = 0, mapDelete = 0, mapClear = 0, equals = 0,
+                toStrDepth = 0, reprDepth = 0, slice = 0, parseIntStr = 0, parseDoubleStr = 0,
+                wordMatch = 0;
   std::uint32_t newPtr = 0, ptrTextLen = 0, ptrText = 0, ptrTypeName = 0;
 
   std::uint32_t opAdd = 0, opSub = 0, opMul = 0, opDiv = 0, opMod = 0,
@@ -958,6 +1055,20 @@ struct Runtime {
     tArg = m.typeFor({kI32}, {kI32});
     tMemSize = m.typeFor({}, {kI64});
     tSleep = m.typeFor({kI64}, {});
+    tFsOpen = m.typeFor({kI32, kI32, kI32}, {kI32});
+    tFsRead = m.typeFor({kI32, kI64}, {kI32});
+    tFsWrite = m.typeFor({kI32, kI32, kI32}, {kI32});
+    tFsSeek = m.typeFor({kI32, kI64, kI32}, {kI64});
+    tFsClose = m.typeFor({kI32}, {kI32});
+    tFsRemove = m.typeFor({kI32, kI32}, {kI32});
+    tFsRename = m.typeFor({kI32, kI32, kI32, kI32}, {kI32});
+    tFsMkdir = m.typeFor({kI32, kI32}, {kI32});
+    tFsRmdir = m.typeFor({kI32, kI32}, {kI32});
+    tFsList = m.typeFor({kI32, kI32}, {kI32});
+    tFsListName = m.typeFor({kI32}, {kI32});
+    tFsStat = m.typeFor({kI32, kI32, kI32}, {kI32});
+    tFsCwd = m.typeFor({}, {kI32});
+    tFsChdir = m.typeFor({kI32, kI32}, {kI32});
     tValue = m.typeFor({kI32, kI32, kI32}, {kI64, kI64});
     // A bound-method helper takes the receiver explicitly instead of reading it
     // out of a closure's captured cell, so a fused call reaches it without
@@ -1011,6 +1122,20 @@ struct Runtime {
     argImport = m.addImport("oskel", "arg", tArg);
     memSizeImport = m.addImport("oskel", "memSize", tMemSize);
     sleepImport = m.addImport("oskel", "sleep", tSleep);
+    fsOpenImport = m.addImport("oskel", "fsOpen", tFsOpen);
+    fsReadImport = m.addImport("oskel", "fsRead", tFsRead);
+    fsWriteImport = m.addImport("oskel", "fsWrite", tFsWrite);
+    fsSeekImport = m.addImport("oskel", "fsSeek", tFsSeek);
+    fsCloseImport = m.addImport("oskel", "fsClose", tFsClose);
+    fsRemoveImport = m.addImport("oskel", "fsRemove", tFsRemove);
+    fsRenameImport = m.addImport("oskel", "fsRename", tFsRename);
+    fsMkdirImport = m.addImport("oskel", "fsMkdir", tFsMkdir);
+    fsRmdirImport = m.addImport("oskel", "fsRmdir", tFsRmdir);
+    fsListImport = m.addImport("oskel", "fsList", tFsList);
+    fsListNameImport = m.addImport("oskel", "fsListName", tFsListName);
+    fsStatImport = m.addImport("oskel", "fsStat", tFsStat);
+    fsCwdImport = m.addImport("oskel", "fsCwd", tFsCwd);
+    fsChdirImport = m.addImport("oskel", "fsChdir", tFsChdir);
   }
 
   void addStaticStrings() {
@@ -1036,14 +1161,14 @@ struct Runtime {
     sKeyOk = pool.addString("ok");
     sFieldValue = pool.addString("value");
     sKeyError = pool.addString("error");
-    sPcallFirst = pool.addString("pcall() expects a function as its first argument");
-    sLogNonPositive = pool.addString("log() of a non-positive number");
+    sPcallFirst = pool.addString(messages::kPcallExpectsAFunctionAsItsFirstArgument);
+    sLogNonPositive = pool.addString(messages::kLogOfANonPositiveNumber);
     sNewline = pool.addString("\n");
     sSpace = pool.addString(" ");
     sSpaceCloseBrace = pool.addString(" }");
     sQuote = pool.addString("\"");
     sErrorPrefix = pool.addString("error(");
-    sErrorCodeType = pool.addString("error() expects an integer code");
+    sErrorCodeType = pool.addString(messages::kErrorExpectsAnIntegerCode);
     sTypeNil = pool.addString("nil");
     sTypeBool = pool.addString("bool");
     sTypeInt = pool.addString("int");
@@ -1059,92 +1184,95 @@ struct Runtime {
     sTypeCString = pool.addString("cstring");
     sPtrDisplay = pool.addString("<ptr>");
     sUnknown = pool.addString("unknown");
-    sDivZero = pool.addString("division by zero");
-    sBadShift = pool.addString("shift count must be between 0 and 63");
+    sDivZero = pool.addString(messages::kDivisionByZero);
+    sBadShift = pool.addString(messages::kShiftCountMustBeBetween0And63);
     sNonIntegral = pool.addString(
         "the WebAssembly backend cannot format a non-integral double yet (PHASE 9)");
     sLargeDouble = pool.addString(
         "the WebAssembly backend cannot format an out-of-range double yet (PHASE 9)");
-    sNotIterable = pool.addString("cannot iterate over a value of type");
+    sNotIterable = pool.addString(messages::kCannotIterateOverAValueOfType);
     sNotComparable = pool.addString("cannot compare these values");
-    sUnsupportedOperands = pool.addString("unsupported operand types for");
-    sUnsupportedUnary = pool.addString("unsupported unary operator for type");
+    sUnsupportedOperands = pool.addString(messages::kUnsupportedOperandTypesFor);
+    sUnsupportedUnary = pool.addString(messages::kUnsupportedUnaryOperatorForType);
     sBadPower = pool.addString("pow: unsupported exponent in the WebAssembly backend");
-    sNotCallable = pool.addString("cannot call a value of type");
+    sNotCallable = pool.addString(messages::kCannotCallAValueOfType);
     sFnOpen = pool.addString("<fn ");
     sNativeOpen = pool.addString("<native fn ");
     sAngleClose = pool.addString(">");
     sComma = pool.addString(", ");
     sCloseParen = pool.addString(")");
-    sRangeBounds = pool.addString("range bounds must be integers");
-    sRangeTooLarge = pool.addString("range is too large to convert to an array");
-    sRangeMembership = pool.addString("range membership requires an integer");
-    sCStringArgc = pool.addString("cstring() expects 1 argument");
-    sCStringType = pool.addString("cstring() expects a string argument");
-    sBufferArgc = pool.addString("buffer() expects 1 argument");
-    sBufferType = pool.addString("buffer() expects an integer size");
-    sBufferNegative = pool.addString("buffer() size must not be negative");
-    sBufferPtrAtArgc = pool.addString("bufferPtrAt() expects 2 arguments");
-    sBufferPtrAtType = pool.addString("bufferPtrAt() expects a pointer value");
-    sBufferPtrAtFreed = pool.addString("bufferPtrAt() used a pointer after it was freed");
-    sBufferPtrAtNeeds = pool.addString("bufferPtrAt() needs a buffer");
-    sBufferPtrAtOffsetType = pool.addString("bufferPtrAt() expects an integer offset");
-    sBufferPtrAtRange = pool.addString("bufferPtrAt() offset is out of range");
-    sCstrArgc = pool.addString("cstr() expects 1 argument");
-    sCstrType = pool.addString("cstr() expects a pointer argument");
-    sCstrFreed = pool.addString("cstr() used a pointer after it was freed");
-    sByteLenArgc = pool.addString("byteLen() expects 1 argument");
-    sByteLenType = pool.addString("byteLen() expects a pointer argument");
-    sByteLenFreed = pool.addString("byteLen() used a pointer after it was freed");
-    sLoadArgc = pool.addString("loadByte() expects 2 arguments");
-    sLoadType = pool.addString("loadByte() expects a pointer value");
-    sLoadFreed = pool.addString("loadByte() used a pointer after it was freed");
-    sLoadNeeds = pool.addString("loadByte() needs a cstring or buffer");
-    sLoadIndexType = pool.addString("loadByte() expects an integer index");
-    sLoadRangePrefix = pool.addString("loadByte() index ");
-    sLoadRangeSuffix = pool.addString(" is out of range");
-    sStoreArgc = pool.addString("storeByte() expects 3 arguments");
-    sStoreType = pool.addString("storeByte() expects a pointer value");
-    sStoreFreed = pool.addString("storeByte() used a pointer after it was freed");
-    sStoreNeeds = pool.addString("storeByte() needs a buffer (a cstring is read-only)");
-    sStoreIndexType = pool.addString("storeByte() expects an integer index");
-    sStoreByteType = pool.addString("storeByte() expects an integer byte");
-    sStoreRangePrefix = pool.addString("storeByte() index ");
-    sStoreRangeSuffix = pool.addString(" is out of range");
-    sStoreByteRange = pool.addString("storeByte() byte must be in 0..255");
-    sIntToPtrArgc = pool.addString("intToPtr() expects 1 argument");
-    sIntToPtrType = pool.addString("intToPtr() expects an integer token");
-    sPtrToIntArgc = pool.addString("ptrToInt() expects 1 argument");
-    sPtrToIntType = pool.addString("ptrToInt() expects a pointer argument");
-    sPtrToIntFreed = pool.addString("ptrToInt() used a pointer after it was freed");
-    sDoubleBitsArgc = pool.addString("doubleBits() expects 1 argument");
-    sDoubleBitsType = pool.addString("doubleBits() expects a float or double argument");
-    sBitsDoubleArgc = pool.addString("bitsDouble() expects 1 argument");
-    sBitsDoubleType = pool.addString("bitsDouble() expects an integer argument");
-    sFloatBitsArgc = pool.addString("floatBits() expects 1 argument");
-    sFloatBitsType = pool.addString("floatBits() expects a float or double argument");
-    sBitsFloatArgc = pool.addString("bitsFloat() expects 1 argument");
-    sBitsFloatType = pool.addString("bitsFloat() expects an integer argument");
-    sFreeArgc = pool.addString("free() expects 1 argument");
-    sFreeType = pool.addString("free() expects a pointer");
-    sFreeFreed = pool.addString("free() used a pointer after it was freed");
+    sRangeBounds = pool.addString(messages::kRangeBoundsMustBeIntegers);
+    sRangeTooLarge = pool.addString(messages::kRangeIsTooLargeToConvertToAnArray);
+    sRangeMembership = pool.addString(messages::kRangeMembershipRequiresAnInteger);
+    sCStringArgc = pool.addString(messages::kCstringExpects1Argument);
+    sCStringType = pool.addString(messages::kCstringExpectsAStringArgument);
+    sBufferArgc = pool.addString(messages::kBufferExpects1Argument);
+    sBufferType = pool.addString(messages::kBufferExpectsAnIntegerSize);
+    sBufferNegative = pool.addString(messages::kBufferSizeMustNotBeNegative);
+    sBufferPtrAtArgc = pool.addString(messages::kBufferPtrAtExpects2Arguments);
+    sBufferPtrAtType = pool.addString(messages::kBufferPtrAtExpectsAPointerValue);
+    sBufferPtrAtFreed = pool.addString(messages::kBufferPtrAtUsedAPointerAfterItWasFreed);
+    sBufferPtrAtNeeds = pool.addString(messages::kBufferPtrAtNeedsABuffer);
+    sBufferPtrAtOffsetType = pool.addString(messages::kBufferPtrAtExpectsAnIntegerOffset);
+    sBufferPtrAtRange = pool.addString(messages::kBufferPtrAtOffsetIsOutOfRange);
+    sCstrArgc = pool.addString(messages::kCstrExpects1Argument);
+    sCstrType = pool.addString(messages::kCstrExpectsAPointerArgument);
+    sCstrFreed = pool.addString(messages::kCstrUsedAPointerAfterItWasFreed);
+    sByteLenArgc = pool.addString(messages::kByteLenExpects1Argument);
+    sByteLenType = pool.addString(messages::kByteLenExpectsAPointerArgument);
+    sByteLenFreed = pool.addString(messages::kByteLenUsedAPointerAfterItWasFreed);
+    sLoadArgc = pool.addString(messages::kLoadByteExpects2Arguments);
+    sLoadType = pool.addString(messages::kLoadByteExpectsAPointerValue);
+    sLoadFreed = pool.addString(messages::kLoadByteUsedAPointerAfterItWasFreed);
+    sLoadNeeds = pool.addString(messages::kLoadByteNeedsACstringOrBuffer);
+    sLoadIndexType = pool.addString(messages::kLoadByteExpectsAnIntegerIndex);
+    sLoadRangePrefix = pool.addString(messages::kLoadByteIndexFragment);
+    sLoadRangeSuffix = pool.addString(messages::kIsOutOfRangeFragment);
+    sStoreArgc = pool.addString(messages::kStoreByteExpects3Arguments);
+    sStoreType = pool.addString(messages::kStoreByteExpectsAPointerValue);
+    sStoreFreed = pool.addString(messages::kStoreByteUsedAPointerAfterItWasFreed);
+    sStoreNeeds = pool.addString(messages::kStoreByteNeedsABufferACstringIsReadOnly);
+    sStoreIndexType = pool.addString(messages::kStoreByteExpectsAnIntegerIndex);
+    sStoreByteType = pool.addString(messages::kStoreByteExpectsAnIntegerByte);
+    sStoreRangePrefix = pool.addString(messages::kStoreByteIndexFragment);
+    sStoreRangeSuffix = pool.addString(messages::kIsOutOfRangeFragment);
+    sStoreByteRange = pool.addString(messages::kStoreByteByteMustBeIn0255);
+    sIntToPtrArgc = pool.addString(messages::kIntToPtrExpects1Argument);
+    sIntToPtrType = pool.addString(messages::kIntToPtrExpectsAnIntegerToken);
+    sPtrToIntArgc = pool.addString(messages::kPtrToIntExpects1Argument);
+    sPtrToIntType = pool.addString(messages::kPtrToIntExpectsAPointerArgument);
+    sPtrToIntFreed = pool.addString(messages::kPtrToIntUsedAPointerAfterItWasFreed);
+    sDoubleBitsArgc = pool.addString(messages::kDoubleBitsExpects1Argument);
+    sDoubleBitsType = pool.addString(messages::kDoubleBitsExpectsAFloatOrDoubleArgument);
+    sBitsDoubleArgc = pool.addString(messages::kBitsDoubleExpects1Argument);
+    sBitsDoubleType = pool.addString(messages::kBitsDoubleExpectsAnIntegerArgument);
+    sFloatBitsArgc = pool.addString(messages::kFloatBitsExpects1Argument);
+    sFloatBitsType = pool.addString(messages::kFloatBitsExpectsAFloatOrDoubleArgument);
+    sBitsFloatArgc = pool.addString(messages::kBitsFloatExpects1Argument);
+    sBitsFloatType = pool.addString(messages::kBitsFloatExpectsAnIntegerArgument);
+    sFreeArgc = pool.addString(messages::kFreeExpects1Argument);
+    sFreeType = pool.addString(messages::kFreeExpectsAPointer);
+    sFreeFreed = pool.addString(messages::kFreeUsedAPointerAfterItWasFreed);
     sBufferTooLarge = pool.addString("buffer() size is too large");
-    sOutOfMemory = pool.addString("out of memory");
-    sChrRange = pool.addString("chr() code point out of range");
-    sChrSurrogate = pool.addString("chr() code point is a surrogate");
-    sOrdSingle = pool.addString("ord() expects a single character");
-    sSqrtNegative = pool.addString("sqrt() of a negative number");
-    sIntString = pool.addString("cannot convert this string to int");
-    sIntNonFinite = pool.addString("cannot convert a non-finite float to int");
-    sIntRange = pool.addString("float is out of the integer range");
-    sFloatString = pool.addString("cannot convert this string to double");
-    sAssertFailed = pool.addString("assertion failed");
+    sOutOfMemory = pool.addString(messages::kOutOfMemory);
+    sChrRange = pool.addString(messages::kChrCodePointOutOfRange);
+    sChrSurrogate = pool.addString(messages::kChrCodePointIsASurrogate);
+    sOrdSingle = pool.addString(messages::kOrdExpectsASingleCharacter);
+    sSqrtNegative = pool.addString(messages::kSqrtOfANegativeNumber);
+    sIntString = pool.addString(messages::kCannotConvertThisStringToInt);
+    sIntNonFinite = pool.addString(messages::kCannotConvertANonFiniteFloatToInt);
+    sIntRange = pool.addString(messages::kFloatIsOutOfTheIntegerRange);
+    sFloatString = pool.addString(messages::kCannotConvertThisStringToDouble);
+    sAssertFailed = pool.addString(messages::kAssertionFailed);
     sPanic = pool.addString("panic");
-    sNonNull = pool.addString("unexpected nil (non-null assertion '!!' failed)");
+    sNonNull = pool.addString(messages::kUnexpectedNilNonNullAssertionFailed);
     sWaitFds = pool.addString("waiting on file descriptors is not supported by the wasm target");
     sWaitArray = pool.addString("$wait() expects an array of file handles");
-    sWaitTimeout = pool.addString("$wait() expects an integer timeout");
-    sMemSizeArgc = pool.addString("memSize() expects 0 arguments");
+    sWaitTimeout = pool.addString(messages::kWaitExpectsAnIntegerTimeout);
+    sMemSizeArgc = pool.addString(messages::kMemSizeExpects0Arguments);
+    sArenaMarkArgc = pool.addString(messages::kArenaMarkExpects0Arguments);
+    sArenaReleaseArgc = pool.addString(messages::kArenaReleaseExpects1Argument);
+    sArenaReleaseType = pool.addString(messages::kArenaReleaseExpectsAnIntegerArgument);
     sApostrophe = pool.addString("'");
     sGotQuote = pool.addString(", got '");
     sCommaGot = pool.addString(", got ");
@@ -1158,16 +1286,16 @@ struct Runtime {
     sNumberArgTan = pool.addString("tan() expects a number argument, got '");
     sNumberArgLog = pool.addString("log() expects a number argument, got '");
     sNumberArgExp = pool.addString("exp() expects a number argument, got '");
-    sArrayIndexPrefix = pool.addString("array index ");
-    sArrayRangeMid = pool.addString(" out of range (length ");
+    sArrayIndexPrefix = pool.addString(messages::kArrayIndexFragment);
+    sArrayRangeMid = pool.addString(messages::kOutOfRangeLengthFragment);
     sClassPrefix = pool.addString("class '");
-    sHasNoField = pool.addString("' has no field '");
-    sLenType = pool.addString("len() is not defined for values of type");
+    sHasNoField = pool.addString(messages::kHasNoField);
+    sLenType = pool.addString(messages::kLenIsNotDefinedForValuesOfType);
     sMessage = pool.addString("message");
     sCode = pool.addString("code");
-    sNoMember = pool.addString("type has no member");
-    sCannotIndex = pool.addString("cannot index a value of type");
-    sStringImmutable = pool.addString("strings are immutable");
+    sNoMember = pool.addString(messages::kTypeHasNoMember);
+    sCannotIndex = pool.addString(messages::kCannotIndexAValueOfType);
+    sStringImmutable = pool.addString(messages::kStringsAreImmutable);
     sIndexRange = pool.addString("index out of range");
     sKeyValue = pool.addString(
         "key/value iteration ('for k, v in ...') requires a map");
@@ -1192,7 +1320,7 @@ struct Runtime {
     sConcat = pool.addString("concat");
     sReversed = pool.addString("reversed");
     sClone = pool.addString("clone");
-    sConcatArray = pool.addString("concat() expects an array");
+    sConcatArray = pool.addString(messages::kConcatExpectsAnArray);
     sSum = pool.addString("sum");
     sJoin = pool.addString("join");
     sMap = pool.addString("map");
@@ -1204,9 +1332,9 @@ struct Runtime {
     sReduce = pool.addString("reduce");
     sSort = pool.addString("sort");
     sSorted = pool.addString("sorted");
-    sSumType = pool.addString("sum() expects an array of numbers");
-    sReduceEmpty = pool.addString("reduce() of an empty array needs an initial value");
-    sComparatorBool = pool.addString("sort comparator must return a bool");
+    sSumType = pool.addString(messages::kSumExpectsAnArrayOfNumbers);
+    sReduceEmpty = pool.addString(messages::kReduceOfAnEmptyArrayNeedsAnInitialValue);
+    sComparatorBool = pool.addString(messages::kSortComparatorMustReturnABool);
     sKeys = pool.addString("keys");
     sValues = pool.addString("values");
     sEntries = pool.addString("entries");
@@ -1215,24 +1343,31 @@ struct Runtime {
     sSet = pool.addString("set");
     sDelete = pool.addString("delete");
     sMerge = pool.addString("merge");
-    sMapKey = pool.addString("map keys must be strings");
-    sMergeMap = pool.addString("merge() expects a map");
+    sMapKey = pool.addString(messages::kMapKeysMustBeStrings);
+    sMapKeyStrPrefix = pool.addString("\x01s");
+    sMapKeyNilPrefix = pool.addString("\x01n");
+    sMapKeyBoolPrefix = pool.addString("\x01b");
+    sMapKeyIntPrefix = pool.addString("\x01i");
+    sMapKeyFloatPrefix = pool.addString("\x01f");
+    sMapKeyDoublePrefix = pool.addString("\x01d");
+    sMapKeyOtherPrefix = pool.addString("\x01o");
+    sMergeMap = pool.addString(messages::kMergeExpectsAMap);
     sInsertRange = pool.addString("insert() index out of range");
     sRemoveAtRange = pool.addString("removeAt() index out of range");
     sInsertIndex = pool.addString("insert() index must be an integer");
     sRemoveAtIndex = pool.addString("removeAt() index must be an integer");
-    sCannotSetField = pool.addString("cannot set a field on a value of type");
-    sCannotSlice = pool.addString("cannot slice a value of type");
-    sSliceStartInt = pool.addString("slice start must be an integer");
-    sSliceEndInt = pool.addString("slice end must be an integer");
-    sSliceStepInt = pool.addString("slice step must be an integer");
-    sSliceStepZero = pool.addString("slice step must not be zero");
-    sArrayIndexInt = pool.addString("array index must be an integer");
-    sMapKeyString = pool.addString("map keys must be strings");
-    sClassIndex = pool.addString("cannot index a class instance; use .field");
-    sStringIndexInt = pool.addString("string index must be an integer");
-    sMapMembership = pool.addString("map membership requires a string key");
-    sStringMembership = pool.addString("string membership requires a string operand");
+    sCannotSetField = pool.addString(messages::kCannotSetAFieldOnAValueOfType);
+    sCannotSlice = pool.addString(messages::kCannotSliceAValueOfType);
+    sSliceStartInt = pool.addString(messages::kSliceStartMustBeAnInteger);
+    sSliceEndInt = pool.addString(messages::kSliceEndMustBeAnInteger);
+    sSliceStepInt = pool.addString(messages::kSliceStepMustBeAnInteger);
+    sSliceStepZero = pool.addString(messages::kSliceStepMustNotBeZero);
+    sArrayIndexInt = pool.addString(messages::kArrayIndexMustBeAnInteger);
+    sMapKeyString = pool.addString(messages::kMapKeysMustBeStrings);
+    sClassIndex = pool.addString(messages::kCannotIndexAClassInstanceUseField);
+    sStringIndexInt = pool.addString(messages::kStringIndexMustBeAnInteger);
+    sMapMembership = pool.addString(messages::kMapMembershipRequiresAStringKey);
+    sStringMembership = pool.addString(messages::kStringMembershipRequiresAStringOperand);
     sCannotAssignIndex = pool.addString("cannot assign to an index of this value");
     sUpper = pool.addString("upper");
     sLower = pool.addString("lower");
@@ -1250,16 +1385,35 @@ struct Runtime {
     sRepeat = pool.addString("repeat");
     sPadStart = pool.addString("padStart");
     sPadEnd = pool.addString("padEnd");
+    sByteAt = pool.addString("byteAt");
+    sByteLength = pool.addString("byteLength");
+    sByteAtIndex = pool.addString(messages::kByteAtExpectsAnIntegerIndex);
+    sByteAtRange = pool.addString(messages::kByteAtIndexOutOfRange);
+    sByteIndexOf = pool.addString("byteIndexOf");
+    sByteIndexOfType = pool.addString(messages::kByteIndexOfExpectsAnIntegerByte);
+    sByteIndexOfRange = pool.addString(messages::kByteIndexOfByteMustBeIn0255);
+    sByteIndexOfStartType = pool.addString(messages::kByteIndexOfExpectsAnIntegerStart);
+    sByteSlice = pool.addString("byteSlice");
+    sByteSliceStartType = pool.addString(messages::kByteSliceExpectsAnIntegerStart);
+    sByteSliceEndType = pool.addString(messages::kByteSliceExpectsAnIntegerEnd);
+    sParseIntAt = pool.addString("parseIntAt");
+    sParseIntAtType = pool.addString(messages::kParseIntAtExpectsAnIntegerOffset);
+    sParseIntAtRange = pool.addString(messages::kParseIntAtOffsetOutOfRange);
+    sParseIntAtNoDigits = pool.addString(messages::kParseIntAtNoDigitsAtOffset);
+    sParseDoubleAt = pool.addString("parseDoubleAt");
+    sParseDoubleAtType = pool.addString(messages::kParseDoubleAtExpectsAnIntegerOffset);
+    sParseDoubleAtRange = pool.addString(messages::kParseDoubleAtOffsetOutOfRange);
+    sParseDoubleAtNoNumber = pool.addString(messages::kParseDoubleAtNoNumberAtOffset);
     sStrArg = pool.addString("expects a string argument");
     sIntArg = pool.addString("expects an integer argument");
-    sRepeatNegative = pool.addString("repeat() count cannot be negative");
-    sRepeatLarge = pool.addString("repeat() result is too large");
-    sReplaceEmpty = pool.addString("replace() search text cannot be empty");
-    sReplaceFirstEmpty = pool.addString("replaceFirst() search text cannot be empty");
-    sPadStartFill = pool.addString("padStart() fill cannot be empty");
-    sPadEndFill = pool.addString("padEnd() fill cannot be empty");
-    sPadStartLarge = pool.addString("padStart() result is too large");
-    sPadEndLarge = pool.addString("padEnd() result is too large");
+    sRepeatNegative = pool.addString(messages::kRepeatCountCannotBeNegative);
+    sRepeatLarge = pool.addString(messages::kRepeatResultIsTooLarge);
+    sReplaceEmpty = pool.addString(messages::kReplaceSearchTextCannotBeEmpty);
+    sReplaceFirstEmpty = pool.addString(messages::kReplaceFirstSearchTextCannotBeEmpty);
+    sPadStartFill = pool.addString(messages::kPadStartFillCannotBeEmpty);
+    sPadEndFill = pool.addString(messages::kPadEndFillCannotBeEmpty);
+    sPadStartLarge = pool.addString(messages::kPadStartResultIsTooLarge);
+    sPadEndLarge = pool.addString(messages::kPadEndResultIsTooLarge);
     // The case tables are 12 bytes per run (16 KB together). A program that
     // never reads `upper`/`lower` does not need either one (PHASE 9.4).
     if (useUpper) {
@@ -1271,11 +1425,10 @@ struct Runtime {
       lowerCount = static_cast<std::uint32_t>(kUnicodeLowerRunCount);
     }
     if (randomStateSlot >= 0) {
-      sRandomHigh = pool.addString("random() bound must be positive");
-      sRandomBounds = pool.addString(
-          "random() needs an upper bound greater than the lower bound");
-      sRandomType = pool.addString("random() expects an integer argument");
-      sSeedType = pool.addString("seed() expects an integer argument");
+      sRandomHigh = pool.addString(messages::kRandomBoundMustBePositive);
+      sRandomBounds = pool.addString(messages::kRandomNeedsAnUpperBoundGreaterThanTheLowerBound);
+      sRandomType = pool.addString(messages::kRandomExpectsAnIntegerArgument);
+      sSeedType = pool.addString(messages::kSeedExpectsAnIntegerArgument);
     }
   }
 
@@ -1335,14 +1488,14 @@ struct Runtime {
   // `<fn>() expects <n> argument(s)[ or more]`, the prefix the VM's `arityError`
   // and `needBetween` build before appending `, got <actual>`.
   std::uint32_t arityPrefix(const std::string& name, int expected, bool orMore = false) {
-    return pool.addString(name + "() expects " + std::to_string(expected) +
-                          (expected == 1 ? " argument" : " arguments") +
+    return pool.addString(name + messages::kExpectsFragment + std::to_string(expected) +
+                          (expected == 1 ? messages::kArgumentFragment : " arguments") +
                           (orMore ? " or more" : ""));
   }
 
   std::uint32_t arityRangePrefix(const std::string& name, int least, int most) {
-    return pool.addString(name + "() expects between " + std::to_string(least) + " and " +
-                          std::to_string(most) + " arguments");
+    return pool.addString(name + messages::kExpectsBetweenFragment + std::to_string(least) +
+                          " and " + std::to_string(most) + " arguments");
   }
 
   // Appends `, got <argc>` to `prefix` and raises. `argcIndex` names an i32
@@ -1475,6 +1628,7 @@ struct Runtime {
   std::uint32_t emitUtf8Len();
   std::uint32_t emitUtf8SeqLen();
   std::uint32_t emitDecodeCodePoint();
+  std::uint32_t emitIsUnicodeSpaceCp();
   std::uint32_t emitEncodeUtf8();
   std::uint32_t emitCaseLookup();
   std::uint32_t emitCaseMap();
@@ -1504,11 +1658,18 @@ struct Runtime {
   std::uint32_t emitArrayGet();
   std::uint32_t emitArraySet();
   std::uint32_t emitMapFind();
+  std::uint32_t emitMapKey();
+  std::uint32_t emitMapKeyLiteral();
   std::uint32_t emitMapSet();
+  std::uint32_t emitMapSetEntry();
+  std::uint32_t emitMapSetTyped();
+  std::uint32_t emitMapSetLiteral();
   std::uint32_t emitMapGet();
   std::uint32_t emitMapDelete();
   std::uint32_t emitMapClear();
   std::uint32_t emitEquals();
+  void emitAssembleParts(Func& f, std::uint32_t parts, std::uint32_t len, std::uint32_t sep,
+                         std::uint32_t open, std::uint32_t close);
   std::uint32_t emitToStrDepthBody(std::uint32_t index);
   std::uint32_t emitReprDepthBody(std::uint32_t index);
   std::uint32_t emitIndexGet();
@@ -3595,10 +3756,11 @@ std::uint32_t Runtime::emitIterStep() {
   f.i32Mul();
   f.i32Add();
   f.lset(entry);
-  f.i64c(static_cast<std::int64_t>(kStr));
+  f.lget(entry);
+  f.i64Load(kMapEntryKeyTagOffset);
   f.lset(itemTag);
   f.lget(entry);
-  f.i64Load(kMapEntryKeyOffset);
+  f.i64Load(kMapEntryKeyPayloadOffset);
   f.lset(itemPayload);
   f.i64c(static_cast<std::int64_t>(kInt));
   f.lset(nextTag);
@@ -4427,22 +4589,16 @@ std::uint32_t Runtime::emitIn() {
   f.ret();
   f.end();
 
-  // Map membership: a string key.
+  // Map membership: any key, canonicalized the same way as a lookup.
   f.lget(2);
   f.i64c(static_cast<std::int64_t>(kMap));
   f.i64Eq();
   f.if_();
-  f.lget(0);
-  f.i64c(static_cast<std::int64_t>(kStr));
-  f.i64Eq();
-  f.i32Eqz();
-  f.if_();
-  emitFailStatic(f, sMapMembership);
-  f.end();
   f.lget(3);
   f.i32WrapI64();
+  f.lget(0);
   f.lget(1);
-  f.i32WrapI64();
+  f.call(mapKeyLiteral);
   f.call(mapFind);
   f.i32c(0);
   f.i32GeS();
@@ -4846,6 +5002,31 @@ std::uint32_t Runtime::emitDecodeCodePoint() {
   f.end();
   f.end();
   f.end();
+  return index;
+}
+
+// `int is_unicode_space_cp(int cp)`: 1 when the code point is Unicode
+// White_Space, the predicate `trim*` and the no-separator `split()` share with
+// the VM and the x86-64 backend (the range table lives in `unicode_space.h`).
+std::uint32_t Runtime::emitIsUnicodeSpaceCp() {
+  std::uint32_t type = m.typeFor({kI32}, {kI32});
+  std::uint32_t index = m.reserveFunction(type);
+  Func f(m, index, {kI32});
+  auto term = [&](std::size_t which) {
+    f.lget(0);
+    f.i32c(static_cast<std::int32_t>(kUnicodeSpaceRanges[which].first));
+    f.i32GeU();
+    f.lget(0);
+    f.i32c(static_cast<std::int32_t>(kUnicodeSpaceRanges[which].last));
+    f.i32LeU();
+    f.i32And();
+  };
+  term(0);
+  for (std::size_t i = 1; i < kUnicodeSpaceRangeCount; ++i) {
+    term(i);
+    f.i32Or();
+  }
+  f.ret();
   return index;
 }
 
@@ -5933,6 +6114,18 @@ std::uint32_t Runtime::emitMemberGet() {
   f.i64Eq();
   f.if_();
   f.lget(addr);
+  f.i32c(static_cast<std::int32_t>(sByteLength));
+  f.call(strCmp);
+  f.i32Eqz();
+  f.if_();
+  f.i64c(static_cast<std::int64_t>(kInt));
+  f.lget(1);
+  f.i32WrapI64();
+  f.i32Load(0);
+  f.i64ExtendI32U();
+  valueTail();
+  f.end();
+  f.lget(addr);
   f.i32c(static_cast<std::int32_t>(sLength));
   f.call(strCmp);
   f.i32Eqz();
@@ -6075,6 +6268,41 @@ std::uint32_t Runtime::emitMemberGet() {
   f.i32Eqz();
   f.if_();
   methodTail("string", "padEnd", kMethodStrPadEnd);
+  f.end();
+  f.lget(addr);
+  f.i32c(static_cast<std::int32_t>(sByteAt));
+  f.call(strCmp);
+  f.i32Eqz();
+  f.if_();
+  methodTail("string", "byteAt", kMethodStrByteAt);
+  f.end();
+  f.lget(addr);
+  f.i32c(static_cast<std::int32_t>(sByteIndexOf));
+  f.call(strCmp);
+  f.i32Eqz();
+  f.if_();
+  methodTail("string", "byteIndexOf", kMethodStrByteIndexOf);
+  f.end();
+  f.lget(addr);
+  f.i32c(static_cast<std::int32_t>(sByteSlice));
+  f.call(strCmp);
+  f.i32Eqz();
+  f.if_();
+  methodTail("string", "byteSlice", kMethodStrByteSlice);
+  f.end();
+  f.lget(addr);
+  f.i32c(static_cast<std::int32_t>(sParseIntAt));
+  f.call(strCmp);
+  f.i32Eqz();
+  f.if_();
+  methodTail("string", "parseIntAt", kMethodStrParseIntAt);
+  f.end();
+  f.lget(addr);
+  f.i32c(static_cast<std::int32_t>(sParseDoubleAt));
+  f.call(strCmp);
+  f.i32Eqz();
+  f.if_();
+  methodTail("string", "parseDoubleAt", kMethodStrParseDoubleAt);
   f.end();
   emitFailStatic(f, sNoMember);
   f.end();
@@ -6496,6 +6724,11 @@ void Runtime::reserveArrayMethods() {
   methodHelpers.push_back(m.reserveFunction(tMethod));  // string.padEnd
   methodHelpers.push_back(m.reserveFunction(tMethod));  // range.toArray
   methodHelpers.push_back(m.reserveFunction(tMethod));  // range.contains
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.byteAt
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.byteIndexOf
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.byteSlice
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.parseIntAt
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.parseDoubleAt
 }
 
 void Runtime::emitArrayMethods() {
@@ -7484,10 +7717,9 @@ void Runtime::emitArrayMethods() {
     Func f(m, methodHelpers[kMethodArrayJoin], {kI32, kI32, kI64, kI64});
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), addr = f.addLocal(kI32), sep = f.addLocal(kI32),
-                  out = f.addLocal(kI32), parts = f.addLocal(kI32), itemStr = f.addLocal(kI32),
-                  dst = f.addLocal(kI32);
-    std::uint32_t len = f.addLocal(kI64), i = f.addLocal(kI64), total = f.addLocal(kI64),
-                  itemTag = f.addLocal(kI64), itemPayload = f.addLocal(kI64);
+                  parts = f.addLocal(kI32), empty = f.addLocal(kI32);
+    std::uint32_t len = f.addLocal(kI64), i = f.addLocal(kI64), itemTag = f.addLocal(kI64),
+                  itemPayload = f.addLocal(kI64);
     f.lget(1);
     f.i32c(1);
     f.i32GtS();
@@ -7513,31 +7745,22 @@ void Runtime::emitArrayMethods() {
     // An empty receiver joins to the empty string, like the hosted loop.
     f.i32c(0);
     f.call(newStr);
-    f.lset(out);
+    f.lset(empty);
     f.lget(header);
     f.i64Load(kArrayLengthOffset);
     f.lset(len);
-    // Two passes: render every item once and total the bytes, then allocate
-    // the result exactly and copy. Appending with `concat` per item
-    // reallocated and copied the accumulator every time, which is quadratic
-    // (BACKLOG §6 item 36).
-    f.lget(len);
-    f.i64c(0);
-    f.i64Eq();
-    f.i32Eqz();
-    f.if_();
     f.lget(header);
     f.i64Load(kArrayItemsOffset);
     f.i32WrapI64();
     f.lset(addr);
+    // Two passes: render every item once into a table, then assemble in one
+    // allocation (BACKLOG §6 item 36).
     f.lget(len);
     f.i32WrapI64();
     f.i32c(4);
     f.i32Mul();
     f.call(alloc);
     f.lset(parts);
-    f.i64c(0);
-    f.lset(total);
     f.i64c(0);
     f.lset(i);
     f.block();
@@ -7562,115 +7785,25 @@ void Runtime::emitArrayMethods() {
     f.i32Add();
     f.i64Load(8);
     f.lset(itemPayload);
+    f.lget(parts);
+    f.lget(i);
+    f.i32WrapI64();
+    f.i32c(4);
+    f.i32Mul();
+    f.i32Add();
     f.lget(itemTag);
     f.lget(itemPayload);
     f.call(toStr);
-    f.lset(itemStr);
-    f.lget(parts);
-    f.lget(i);
-    f.i32WrapI64();
-    f.i32c(4);
-    f.i32Mul();
-    f.i32Add();
-    f.lget(itemStr);
     f.i32Store(0);
-    f.lget(total);
-    f.lget(itemStr);
-    f.i64Load(0);
-    f.i64Add();
-    f.lset(total);
-    f.lget(i);
-    f.i64c(0);
-    f.i64GtU();
-    f.if_();
-    f.lget(total);
-    f.lget(sep);
-    f.i64Load(0);
-    f.i64Add();
-    f.lset(total);
-    f.end();
     f.lget(i);
     f.i64c(1);
     f.i64Add();
     f.lset(i);
     f.br(0);
-    f.end();
-    f.end();
-    // A result past the 32-bit address space cannot be allocated: `newStr`
-    // takes an `i32` length, so the wrapped value would under-allocate.
-    f.lget(total);
-    f.i64c(0xFFFFFFFFLL);
-    f.i64GtU();
-    f.if_();
-    emitFailStatic(f, sOutOfMemory);
-    f.end();
-    f.lget(total);
-    f.i32WrapI64();
-    f.call(newStr);
-    f.lset(out);
-    f.lget(out);
-    f.i32c(8);
-    f.i32Add();
-    f.lset(dst);
-    f.i64c(0);
-    f.lset(i);
-    f.block();
-    f.loop();
-    f.lget(i);
-    f.lget(len);
-    f.i64GeU();
-    f.brIf(1);
-    f.lget(i);
-    f.i64c(0);
-    f.i64GtU();
-    f.if_();
-    f.lget(dst);
-    f.lget(sep);
-    f.i32c(8);
-    f.i32Add();
-    f.lget(sep);
-    f.i64Load(0);
-    f.i32WrapI64();
-    f.memoryCopy();
-    f.lget(dst);
-    f.lget(sep);
-    f.i64Load(0);
-    f.i32WrapI64();
-    f.i32Add();
-    f.lset(dst);
-    f.end();
-    f.lget(parts);
-    f.lget(i);
-    f.i32WrapI64();
-    f.i32c(4);
-    f.i32Mul();
-    f.i32Add();
-    f.i32Load(0);
-    f.lset(itemStr);
-    f.lget(dst);
-    f.lget(itemStr);
-    f.i32c(8);
-    f.i32Add();
-    f.lget(itemStr);
-    f.i64Load(0);
-    f.i32WrapI64();
-    f.memoryCopy();
-    f.lget(dst);
-    f.lget(itemStr);
-    f.i64Load(0);
-    f.i32WrapI64();
-    f.i32Add();
-    f.lset(dst);
-    f.lget(i);
-    f.i64c(1);
-    f.i64Add();
-    f.lset(i);
-    f.br(0);
-    f.end();
     f.end();
     f.end();
     f.i64c(static_cast<std::int64_t>(kStr));
-    f.lget(out);
+    emitAssembleParts(f, parts, len, sep, empty, empty);
     f.i64ExtendI32U();
     f.ret();
   }
@@ -8539,9 +8672,10 @@ void Runtime::emitArrayMethods() {
     f.i32Add();
     f.lset(entry);
     f.lget(newHeader);
-    f.i64c(static_cast<std::int64_t>(kStr));
     f.lget(entry);
-    f.i64Load(kMapEntryKeyOffset);
+    f.i64Load(kMapEntryKeyTagOffset);
+    f.lget(entry);
+    f.i64Load(kMapEntryKeyPayloadOffset);
     f.call(arrayPush);
     f.lget(i);
     f.i64c(1);
@@ -8659,9 +8793,10 @@ void Runtime::emitArrayMethods() {
     f.lset(pair);
     f.drop();
     f.lget(pair);
-    f.i64c(static_cast<std::int64_t>(kStr));
     f.lget(entry);
-    f.i64Load(kMapEntryKeyOffset);
+    f.i64Load(kMapEntryKeyTagOffset);
+    f.lget(entry);
+    f.i64Load(kMapEntryKeyPayloadOffset);
     f.call(arrayPush);
     f.lget(pair);
     f.lget(entry);
@@ -8699,14 +8834,9 @@ void Runtime::emitArrayMethods() {
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
-    f.i64c(static_cast<std::int64_t>(kStr));
-    f.i64Ne();
-    f.if_();
-    emitFailStatic(f, sMapKey);
-    f.end();
     f.lget(0);
     f.i64Load(8);
-    f.i32WrapI64();
+    f.call(mapKey);
     f.lset(keyPtr);
     f.lget(header);
     f.lget(keyPtr);
@@ -8737,14 +8867,9 @@ void Runtime::emitArrayMethods() {
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
-    f.i64c(static_cast<std::int64_t>(kStr));
-    f.i64Ne();
-    f.if_();
-    emitFailStatic(f, sMapKey);
-    f.end();
     f.lget(0);
     f.i64Load(8);
-    f.i32WrapI64();
+    f.call(mapKey);
     f.lset(keyPtr);
     f.lget(header);
     f.lget(keyPtr);
@@ -8791,7 +8916,7 @@ void Runtime::emitArrayMethods() {
   {
     Func f(m, methodHelpers[kMethodMapSet], {kI32, kI32, kI64, kI64});
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
-                  recvPayload = f.addLocal(kI64), keyPtr = f.addLocal(kI32);
+                  recvPayload = f.addLocal(kI64);
     f.lget(1);
     f.i32c(2);
     f.i32Ne();
@@ -8799,19 +8924,11 @@ void Runtime::emitArrayMethods() {
     emitMethodArity(f, kMethodMapSet, 2);
     f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
-    f.lget(0);
-    f.i64Load(0);
-    f.i64c(static_cast<std::int64_t>(kStr));
-    f.i64Ne();
-    f.if_();
-    emitFailStatic(f, sMapKey);
-    f.end();
-    f.lget(0);
-    f.i64Load(8);
-    f.i32WrapI64();
-    f.lset(keyPtr);
     f.lget(header);
-    f.lget(keyPtr);
+    f.lget(0);
+    f.i64Load(0);
+    f.lget(0);
+    f.i64Load(8);
     f.lget(0);
     f.i32c(16);
     f.i32Add();
@@ -8820,7 +8937,7 @@ void Runtime::emitArrayMethods() {
     f.i32c(16);
     f.i32Add();
     f.i64Load(8);
-    f.call(mapSet);
+    f.call(mapSetTyped);
     f.i64c(static_cast<std::int64_t>(kMap));
     f.lget(recvPayload);
     f.ret();
@@ -8838,14 +8955,9 @@ void Runtime::emitArrayMethods() {
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(0);
     f.i64Load(0);
-    f.i64c(static_cast<std::int64_t>(kStr));
-    f.i64Ne();
-    f.if_();
-    emitFailStatic(f, sMapKey);
-    f.end();
     f.lget(0);
     f.i64Load(8);
-    f.i32WrapI64();
+    f.call(mapKey);
     f.lset(keyPtr);
     f.i64c(static_cast<std::int64_t>(kBool));
     f.lget(header);
@@ -8905,10 +9017,14 @@ void Runtime::emitArrayMethods() {
     f.i64Load(kMapEntryKeyOffset);
     f.i32WrapI64();
     f.lget(entry);
+    f.i64Load(kMapEntryKeyTagOffset);
+    f.lget(entry);
+    f.i64Load(kMapEntryKeyPayloadOffset);
+    f.lget(entry);
     f.i64Load(kMapEntryTagOffset);
     f.lget(entry);
     f.i64Load(kMapEntryPayloadOffset);
-    f.call(mapSet);
+    f.call(mapSetEntry);
     f.lget(i);
     f.i64c(1);
     f.i64Add();
@@ -8964,10 +9080,14 @@ void Runtime::emitArrayMethods() {
     f.i64Load(kMapEntryKeyOffset);
     f.i32WrapI64();
     f.lget(entry);
+    f.i64Load(kMapEntryKeyTagOffset);
+    f.lget(entry);
+    f.i64Load(kMapEntryKeyPayloadOffset);
+    f.lget(entry);
     f.i64Load(kMapEntryTagOffset);
     f.lget(entry);
     f.i64Load(kMapEntryPayloadOffset);
-    f.call(mapSet);
+    f.call(mapSetEntry);
     f.lget(i);
     f.i64c(1);
     f.i64Add();
@@ -9057,18 +9177,21 @@ void Runtime::emitStringMethods() {
     f.i64ExtendI32U();
     f.ret();
   };
-  auto isSpace = [](Func& f, std::uint32_t b) {
-    f.lget(b);
-    f.i32c(0x20);
-    f.i32Eq();
-    f.lget(b);
-    f.i32c(0x09);
-    f.i32GeU();
-    f.lget(b);
-    f.i32c(0x0D);
-    f.i32LeU();
-    f.i32And();
-    f.i32Or();
+  // The code point at `offset` of `header`: its byte length in `seqLen` and the
+  // Unicode-whitespace flag on the stack.
+  auto spaceLen = [&](Func& f, std::uint32_t header, std::uint32_t offset, std::uint32_t seqLen) {
+    f.lget(header);
+    f.i32c(8);
+    f.i32Add();
+    f.lget(offset);
+    f.i32Add();
+    f.i32Load8u(0);
+    f.call(utf8SeqLen);
+    f.lset(seqLen);
+    f.lget(header);
+    f.lget(offset);
+    f.call(decodeCodePoint);
+    f.call(unicodeSpace);
   };
   auto arity0 = [&](Func& f, std::uint64_t selector) {
     f.lget(1);
@@ -9147,7 +9270,7 @@ void Runtime::emitStringMethods() {
     Func f(m, methodHelpers[kMethodStrTrimStart], {kI32, kI32, kI64, kI64});
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), start = f.addLocal(kI32), len = f.addLocal(kI32),
-                  b = f.addLocal(kI32), result = f.addLocal(kI32);
+                  seqLen = f.addLocal(kI32), result = f.addLocal(kI32);
     arity0(f, kMethodStrTrimStart);
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
@@ -9161,18 +9284,11 @@ void Runtime::emitStringMethods() {
     f.lget(len);
     f.i32GeU();
     f.brIf(1);
-    f.lget(header);
-    f.i32c(8);
-    f.i32Add();
-    f.lget(start);
-    f.i32Add();
-    f.i32Load8u(0);
-    f.lset(b);
-    isSpace(f, b);
+    spaceLen(f, header, start, seqLen);
     f.i32Eqz();
     f.brIf(1);
     f.lget(start);
-    f.i32c(1);
+    f.lget(seqLen);
     f.i32Add();
     f.lset(start);
     f.br(0);
@@ -9190,8 +9306,8 @@ void Runtime::emitStringMethods() {
   {
     Func f(m, methodHelpers[kMethodStrTrimEnd], {kI32, kI32, kI64, kI64});
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
-                  recvPayload = f.addLocal(kI64), end = f.addLocal(kI32), b = f.addLocal(kI32),
-                  result = f.addLocal(kI32);
+                  recvPayload = f.addLocal(kI64), end = f.addLocal(kI32), pos = f.addLocal(kI32),
+                  seqLen = f.addLocal(kI32), result = f.addLocal(kI32);
     arity0(f, kMethodStrTrimEnd);
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
@@ -9203,21 +9319,38 @@ void Runtime::emitStringMethods() {
     f.i32c(0);
     f.i32LeS();
     f.brIf(1);
+    f.lget(end);
+    f.i32c(1);
+    f.i32Sub();
+    f.lset(pos);
+    f.block();
+    f.loop();
+    f.lget(pos);
+    f.i32c(0);
+    f.i32LeS();
+    f.brIf(1);
     f.lget(header);
     f.i32c(8);
     f.i32Add();
-    f.lget(end);
+    f.lget(pos);
     f.i32Add();
+    f.i32Load8u(0);
+    f.i32c(0xC0);
+    f.i32And();
+    f.i32c(0x80);
+    f.i32Ne();
+    f.brIf(1);
+    f.lget(pos);
     f.i32c(1);
     f.i32Sub();
-    f.i32Load8u(0);
-    f.lset(b);
-    isSpace(f, b);
+    f.lset(pos);
+    f.br(0);
+    f.end();
+    f.end();
+    spaceLen(f, header, pos, seqLen);
     f.i32Eqz();
     f.brIf(1);
-    f.lget(end);
-    f.i32c(1);
-    f.i32Sub();
+    f.lget(pos);
     f.lset(end);
     f.br(0);
     f.end();
@@ -9233,7 +9366,7 @@ void Runtime::emitStringMethods() {
     Func f(m, methodHelpers[kMethodStrTrim], {kI32, kI32, kI64, kI64});
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), start = f.addLocal(kI32), end = f.addLocal(kI32),
-                  b = f.addLocal(kI32), result = f.addLocal(kI32);
+                  pos = f.addLocal(kI32), seqLen = f.addLocal(kI32), result = f.addLocal(kI32);
     arity0(f, kMethodStrTrim);
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(header);
@@ -9247,18 +9380,11 @@ void Runtime::emitStringMethods() {
     f.lget(end);
     f.i32GeU();
     f.brIf(1);
-    f.lget(header);
-    f.i32c(8);
-    f.i32Add();
-    f.lget(start);
-    f.i32Add();
-    f.i32Load8u(0);
-    f.lset(b);
-    isSpace(f, b);
+    spaceLen(f, header, start, seqLen);
     f.i32Eqz();
     f.brIf(1);
     f.lget(start);
-    f.i32c(1);
+    f.lget(seqLen);
     f.i32Add();
     f.lset(start);
     f.br(0);
@@ -9268,23 +9394,40 @@ void Runtime::emitStringMethods() {
     f.loop();
     f.lget(end);
     f.lget(start);
-    f.i32LeS();
+    f.i32LeU();
+    f.brIf(1);
+    f.lget(end);
+    f.i32c(1);
+    f.i32Sub();
+    f.lset(pos);
+    f.block();
+    f.loop();
+    f.lget(pos);
+    f.lget(start);
+    f.i32LeU();
     f.brIf(1);
     f.lget(header);
     f.i32c(8);
     f.i32Add();
-    f.lget(end);
+    f.lget(pos);
     f.i32Add();
+    f.i32Load8u(0);
+    f.i32c(0xC0);
+    f.i32And();
+    f.i32c(0x80);
+    f.i32Ne();
+    f.brIf(1);
+    f.lget(pos);
     f.i32c(1);
     f.i32Sub();
-    f.i32Load8u(0);
-    f.lset(b);
-    isSpace(f, b);
+    f.lset(pos);
+    f.br(0);
+    f.end();
+    f.end();
+    spaceLen(f, header, pos, seqLen);
     f.i32Eqz();
     f.brIf(1);
-    f.lget(end);
-    f.i32c(1);
-    f.i32Sub();
+    f.lget(pos);
     f.lset(end);
     f.br(0);
     f.end();
@@ -9569,6 +9712,554 @@ void Runtime::emitStringMethods() {
     retStr(f, result);
   }
   {
+    Func f(m, methodHelpers[kMethodStrByteAt], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), index = f.addLocal(kI32), len = f.addLocal(kI32);
+    arity1(f, kMethodStrByteAt);
+    emitReadReceiver(f, header, recvTag, recvPayload);
+    argAt(f, 0);
+    f.i64Load(0);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64Ne();
+    f.if_();
+    emitFailArgTyped(f, sByteAtIndex, 0);
+    f.end();
+    argAt(f, 0);
+    f.i64Load(8);
+    f.i32WrapI64();
+    f.lset(index);
+    f.lget(index);
+    f.i32c(0);
+    f.i32LtS();
+    f.lget(header);
+    f.i32Load(0);
+    f.lset(len);
+    f.lget(index);
+    f.lget(len);
+    f.i32GeS();
+    f.i32Or();
+    f.if_();
+    emitFailStatic(f, sByteAtRange);
+    f.end();
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.lget(header);
+    f.lget(index);
+    f.i32Add();
+    f.i32Load8u(8);
+    f.i64ExtendI32U();
+    f.ret();
+  }
+  {
+    Func f(m, methodHelpers[kMethodStrByteIndexOf], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), byte = f.addLocal(kI32), start = f.addLocal(kI32),
+                  i = f.addLocal(kI32), len = f.addLocal(kI32);
+    arity1to2(f, kMethodStrByteIndexOf);
+    emitReadReceiver(f, header, recvTag, recvPayload);
+    argAt(f, 0);
+    f.i64Load(0);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64Ne();
+    f.if_();
+    emitFailArgTyped(f, sByteIndexOfType, 0);
+    f.end();
+    argAt(f, 0);
+    f.i64Load(8);
+    f.i32WrapI64();
+    f.lset(byte);
+    f.lget(byte);
+    f.i32c(0);
+    f.i32LtS();
+    f.lget(byte);
+    f.i32c(255);
+    f.i32GtS();
+    f.i32Or();
+    f.if_();
+    emitFailStatic(f, sByteIndexOfRange);
+    f.end();
+    f.i32c(0);
+    f.lset(start);
+    f.lget(1);
+    f.i32c(2);
+    f.i32Eq();
+    f.if_();
+    argAt(f, 1);
+    f.i64Load(0);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64Ne();
+    f.if_();
+    emitFailArgTyped(f, sByteIndexOfStartType, 1);
+    f.end();
+    argAt(f, 1);
+    f.i64Load(8);
+    f.i32WrapI64();
+    f.lset(start);
+    f.lget(start);
+    f.i32c(0);
+    f.i32LtS();
+    f.if_();
+    f.i32c(0);
+    f.lset(start);
+    f.end();
+    f.end();
+    f.lget(header);
+    f.i32Load(0);
+    f.lset(len);
+    f.lget(start);
+    f.lset(i);
+    f.block();
+    f.loop();
+    f.lget(i);
+    f.lget(len);
+    f.i32GeS();
+    f.brIf(1);
+    f.lget(header);
+    f.i32c(8);
+    f.i32Add();
+    f.lget(i);
+    f.i32Add();
+    f.i32Load8u(0);
+    f.lget(byte);
+    f.i32Eq();
+    f.if_();
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.lget(i);
+    f.i64ExtendI32U();
+    f.ret();
+    f.end();
+    f.lget(i);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(i);
+    f.br(0);
+    f.end();
+    f.end();
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64c(static_cast<std::int64_t>(-1));
+    f.ret();
+  }
+  {
+    Func f(m, methodHelpers[kMethodStrByteSlice], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), start = f.addLocal(kI32),
+                  finish = f.addLocal(kI32), len = f.addLocal(kI32), result = f.addLocal(kI32);
+    arity2(f, kMethodStrByteSlice);
+    emitReadReceiver(f, header, recvTag, recvPayload);
+    argAt(f, 0);
+    f.i64Load(0);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64Ne();
+    f.if_();
+    emitFailArgTyped(f, sByteSliceStartType, 0);
+    f.end();
+    argAt(f, 1);
+    f.i64Load(0);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64Ne();
+    f.if_();
+    emitFailArgTyped(f, sByteSliceEndType, 1);
+    f.end();
+    argAt(f, 0);
+    f.i64Load(8);
+    f.i32WrapI64();
+    f.lset(start);
+    argAt(f, 1);
+    f.i64Load(8);
+    f.i32WrapI64();
+    f.lset(finish);
+    f.lget(header);
+    f.i32Load(0);
+    f.lset(len);
+    f.lget(start);
+    f.i32c(0);
+    f.i32LtS();
+    f.if_();
+    f.i32c(0);
+    f.lset(start);
+    f.end();
+    f.lget(finish);
+    f.i32c(0);
+    f.i32LtS();
+    f.if_();
+    f.i32c(0);
+    f.lset(finish);
+    f.end();
+    f.lget(start);
+    f.lget(len);
+    f.i32GtS();
+    f.if_();
+    f.lget(len);
+    f.lset(start);
+    f.end();
+    f.lget(finish);
+    f.lget(len);
+    f.i32GtS();
+    f.if_();
+    f.lget(len);
+    f.lset(finish);
+    f.end();
+    f.lget(finish);
+    f.lget(start);
+    f.i32LtS();
+    f.if_();
+    f.lget(start);
+    f.lset(finish);
+    f.end();
+    f.lget(header);
+    f.lget(start);
+    f.lget(finish);
+    f.lget(start);
+    f.i32Sub();
+    f.call(strSliceBytes);
+    f.lset(result);
+    retStr(f, result);
+  }
+  {
+    Func f(m, methodHelpers[kMethodStrParseIntAt], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), offset = f.addLocal(kI32), len = f.addLocal(kI32),
+                  p = f.addLocal(kI32), end = f.addLocal(kI32), scan = f.addLocal(kI32),
+                  digits = f.addLocal(kI32), b = f.addLocal(kI32);
+    arity1(f, kMethodStrParseIntAt);
+    emitReadReceiver(f, header, recvTag, recvPayload);
+    argAt(f, 0);
+    f.i64Load(0);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64Ne();
+    f.if_();
+    emitFailArgTyped(f, sParseIntAtType, 0);
+    f.end();
+    argAt(f, 0);
+    f.i64Load(8);
+    f.i32WrapI64();
+    f.lset(offset);
+    f.lget(header);
+    f.i32Load(0);
+    f.lset(len);
+    f.lget(offset);
+    f.i32c(0);
+    f.i32LtS();
+    f.lget(offset);
+    f.lget(len);
+    f.i32GeS();
+    f.i32Or();
+    f.if_();
+    emitFailStatic(f, sParseIntAtRange);
+    f.end();
+    f.lget(header);
+    f.i32c(8);
+    f.i32Add();
+    f.lget(offset);
+    f.i32Add();
+    f.lset(p);
+    f.lget(p);
+    f.lget(len);
+    f.i32Add();
+    f.lget(offset);
+    f.i32Sub();
+    f.lset(end);
+    f.lget(p);
+    f.lset(scan);
+    f.lget(scan);
+    f.lget(end);
+    f.i32LtS();
+    f.if_();
+    f.lget(scan);
+    f.i32Load8u(0);
+    f.lset(b);
+    f.lget(b);
+    f.i32c(43);
+    f.i32Eq();
+    f.lget(b);
+    f.i32c(45);
+    f.i32Eq();
+    f.i32Or();
+    f.if_();
+    f.lget(scan);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(scan);
+    f.end();
+    f.end();
+    f.lget(scan);
+    f.lset(digits);
+    f.block();
+    f.loop();
+    f.lget(scan);
+    f.lget(end);
+    f.i32GeS();
+    f.brIf(1);
+    f.lget(scan);
+    f.i32Load8u(0);
+    f.lset(b);
+    f.lget(b);
+    f.i32c(48);
+    f.i32LtS();
+    f.lget(b);
+    f.i32c(57);
+    f.i32GtS();
+    f.i32Or();
+    f.brIf(1);
+    f.lget(scan);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(scan);
+    f.br(0);
+    f.end();
+    f.end();
+    f.lget(scan);
+    f.lget(digits);
+    f.i32Eq();
+    f.if_();
+    emitFailStatic(f, sParseIntAtNoDigits);
+    f.end();
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.lget(p);
+    f.lget(scan);
+    f.lget(p);
+    f.i32Sub();
+    f.call(parseIntStr);
+    f.ret();
+  }
+  {
+    Func f(m, methodHelpers[kMethodStrParseDoubleAt], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), offset = f.addLocal(kI32), len = f.addLocal(kI32),
+                  p = f.addLocal(kI32), end = f.addLocal(kI32), scan = f.addLocal(kI32),
+                  digits = f.addLocal(kI32), b = f.addLocal(kI32), exp = f.addLocal(kI32),
+                  expDigits = f.addLocal(kI32);
+    arity1(f, kMethodStrParseDoubleAt);
+    emitReadReceiver(f, header, recvTag, recvPayload);
+    argAt(f, 0);
+    f.i64Load(0);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64Ne();
+    f.if_();
+    emitFailArgTyped(f, sParseDoubleAtType, 0);
+    f.end();
+    argAt(f, 0);
+    f.i64Load(8);
+    f.i32WrapI64();
+    f.lset(offset);
+    f.lget(header);
+    f.i32Load(0);
+    f.lset(len);
+    f.lget(offset);
+    f.i32c(0);
+    f.i32LtS();
+    f.lget(offset);
+    f.lget(len);
+    f.i32GeS();
+    f.i32Or();
+    f.if_();
+    emitFailStatic(f, sParseDoubleAtRange);
+    f.end();
+    f.lget(header);
+    f.i32c(8);
+    f.i32Add();
+    f.lget(offset);
+    f.i32Add();
+    f.lset(p);
+    f.lget(p);
+    f.lget(len);
+    f.i32Add();
+    f.lget(offset);
+    f.i32Sub();
+    f.lset(end);
+    f.lget(p);
+    f.lset(scan);
+    f.lget(scan);
+    f.lget(end);
+    f.i32LtS();
+    f.if_();
+    f.lget(scan);
+    f.i32Load8u(0);
+    f.lset(b);
+    f.lget(b);
+    f.i32c(43);
+    f.i32Eq();
+    f.lget(b);
+    f.i32c(45);
+    f.i32Eq();
+    f.i32Or();
+    f.if_();
+    f.lget(scan);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(scan);
+    f.end();
+    f.end();
+    f.lget(scan);
+    f.lset(digits);
+    f.block();
+    f.loop();
+    f.lget(scan);
+    f.lget(end);
+    f.i32GeS();
+    f.brIf(1);
+    f.lget(scan);
+    f.i32Load8u(0);
+    f.lset(b);
+    f.lget(b);
+    f.i32c(48);
+    f.i32LtS();
+    f.lget(b);
+    f.i32c(57);
+    f.i32GtS();
+    f.i32Or();
+    f.brIf(1);
+    f.lget(scan);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(scan);
+    f.br(0);
+    f.end();
+    f.end();
+    f.lget(scan);
+    f.lget(digits);
+    f.i32Eq();
+    f.if_();
+    emitFailStatic(f, sParseDoubleAtNoNumber);
+    f.end();
+    f.lget(scan);
+    f.i32c(1);
+    f.i32Add();
+    f.lget(end);
+    f.i32LtS();
+    f.if_();
+    f.lget(scan);
+    f.i32Load8u(0);
+    f.i32c(46);
+    f.i32Eq();
+    f.lget(scan);
+    f.i32c(1);
+    f.i32Add();
+    f.i32Load8u(0);
+    f.lset(b);
+    f.lget(b);
+    f.i32c(48);
+    f.i32GeS();
+    f.lget(b);
+    f.i32c(57);
+    f.i32LeS();
+    f.i32And();
+    f.i32And();
+    f.if_();
+    f.lget(scan);
+    f.i32c(2);
+    f.i32Add();
+    f.lset(scan);
+    f.block();
+    f.loop();
+    f.lget(scan);
+    f.lget(end);
+    f.i32GeS();
+    f.brIf(1);
+    f.lget(scan);
+    f.i32Load8u(0);
+    f.lset(b);
+    f.lget(b);
+    f.i32c(48);
+    f.i32LtS();
+    f.lget(b);
+    f.i32c(57);
+    f.i32GtS();
+    f.i32Or();
+    f.brIf(1);
+    f.lget(scan);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(scan);
+    f.br(0);
+    f.end();
+    f.end();
+    f.end();
+    f.end();
+    f.lget(scan);
+    f.lget(end);
+    f.i32LtS();
+    f.if_();
+    f.lget(scan);
+    f.i32Load8u(0);
+    f.lset(b);
+    f.lget(b);
+    f.i32c(101);
+    f.i32Eq();
+    f.lget(b);
+    f.i32c(69);
+    f.i32Eq();
+    f.i32Or();
+    f.if_();
+    f.lget(scan);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(exp);
+    f.lget(exp);
+    f.lget(end);
+    f.i32LtS();
+    f.if_();
+    f.lget(exp);
+    f.i32Load8u(0);
+    f.lset(b);
+    f.lget(b);
+    f.i32c(43);
+    f.i32Eq();
+    f.lget(b);
+    f.i32c(45);
+    f.i32Eq();
+    f.i32Or();
+    f.if_();
+    f.lget(exp);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(exp);
+    f.end();
+    f.end();
+    f.lget(exp);
+    f.lset(expDigits);
+    f.block();
+    f.loop();
+    f.lget(exp);
+    f.lget(end);
+    f.i32GeS();
+    f.brIf(1);
+    f.lget(exp);
+    f.i32Load8u(0);
+    f.lset(b);
+    f.lget(b);
+    f.i32c(48);
+    f.i32LtS();
+    f.lget(b);
+    f.i32c(57);
+    f.i32GtS();
+    f.i32Or();
+    f.brIf(1);
+    f.lget(exp);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(exp);
+    f.br(0);
+    f.end();
+    f.end();
+    f.lget(exp);
+    f.lget(expDigits);
+    f.i32Ne();
+    f.if_();
+    f.lget(exp);
+    f.lset(scan);
+    f.end();
+    f.end();
+    f.end();
+    f.i64c(static_cast<std::int64_t>(kDouble));
+    f.lget(p);
+    f.lget(scan);
+    f.lget(p);
+    f.i32Sub();
+    f.call(parseDoubleStr);
+    f.i64ReinterpretF64();
+    f.ret();
+  }
+  {
     Func f(m, methodHelpers[kMethodStrRepeat], {kI32, kI32, kI64, kI64});
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), n = f.addLocal(kI32), slen = f.addLocal(kI32),
@@ -9642,7 +10333,7 @@ void Runtime::emitStringMethods() {
     Func f(m, methodHelpers[kMethodStrSplit], {kI32, kI32, kI64, kI64});
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), result = f.addLocal(kI32), sep = f.addLocal(kI32),
-                  i = f.addLocal(kI32), start = f.addLocal(kI32), b = f.addLocal(kI32),
+                  i = f.addLocal(kI32), start = f.addLocal(kI32), seqLen = f.addLocal(kI32),
                   found = f.addLocal(kI32), off = f.addLocal(kI32), clen = f.addLocal(kI32),
                   len = f.addLocal(kI32);
     arity0to1(f, kMethodStrSplit);
@@ -9673,18 +10364,11 @@ void Runtime::emitStringMethods() {
     f.lget(len);
     f.i32GeU();
     f.brIf(1);
-    f.lget(header);
-    f.i32c(8);
-    f.i32Add();
-    f.lget(i);
-    f.i32Add();
-    f.i32Load8u(0);
-    f.lset(b);
-    isSpace(f, b);
+    spaceLen(f, header, i, seqLen);
     f.i32Eqz();
     f.brIf(1);
     f.lget(i);
-    f.i32c(1);
+    f.lget(seqLen);
     f.i32Add();
     f.lset(i);
     f.br(0);
@@ -9702,14 +10386,7 @@ void Runtime::emitStringMethods() {
     f.lget(len);
     f.i32GeU();
     f.brIf(1);
-    f.lget(header);
-    f.i32c(8);
-    f.i32Add();
-    f.lget(i);
-    f.i32Add();
-    f.i32Load8u(0);
-    f.lset(b);
-    isSpace(f, b);
+    spaceLen(f, header, i, seqLen);
     f.brIf(1);
     f.lget(i);
     f.i32c(1);
@@ -10428,6 +11105,12 @@ std::uint32_t Runtime::emitNewMap() {
   f.i64Store(kMapEntriesOffset);
   f.lget(header);
   f.i64c(0);
+  f.i64Store(kMapHashCapacityOffset);
+  f.lget(header);
+  f.i64c(0);
+  f.i64Store(kMapHashTableOffset);
+  f.lget(header);
+  f.i64c(0);
   f.i64Store(kMapClassNameOffset);
   f.lget(header);
   f.i64c(0);
@@ -10794,9 +11477,146 @@ std::uint32_t Runtime::emitMapFind() {
   return index;
 }
 
-std::uint32_t Runtime::emitMapSet() {
-  std::uint32_t index = m.reserveFunction(tMapSet);
-  Func f(m, index, {kI32, kI32, kI64, kI64});
+std::uint32_t Runtime::emitMapKey() {
+  std::uint32_t index = m.reserveFunction(m.typeFor({kI64, kI64}, {kI32}));
+  Func f(m, index, {kI64, kI64});
+  std::uint32_t text = f.addLocal(kI32), len = f.addLocal(kI64), prefix = f.addLocal(kI32);
+
+  // A string key is already canonical unless it starts with the tag byte.
+  f.lget(0);
+  f.i64c(static_cast<std::int64_t>(kStr));
+  f.i64Eq();
+  f.if_();
+  f.lget(1);
+  f.i32WrapI64();
+  f.lset(text);
+  f.lget(text);
+  f.i64Load(0);
+  f.lset(len);
+  f.lget(len);
+  f.i64Eqz();
+  f.if_();
+  f.lget(text);
+  f.ret();
+  f.end();
+  f.lget(text);
+  f.i32c(8);
+  f.i32Add();
+  f.i32Load8u(0);
+  f.i32c(1);
+  f.i32Ne();
+  f.if_();
+  f.lget(text);
+  f.ret();
+  f.end();
+  f.i32c(static_cast<std::int32_t>(sMapKeyStrPrefix));
+  f.lget(text);
+  f.call(concat);
+  f.ret();
+  f.end();
+
+  // Every other key is `str(key)` behind a type tag.
+  f.lget(0);
+  f.lget(1);
+  f.call(toStr);
+  f.lset(text);
+  f.lget(0);
+  f.i64c(static_cast<std::int64_t>(kNil));
+  f.i64Eq();
+  f.if_();
+  f.i32c(static_cast<std::int32_t>(sMapKeyNilPrefix));
+  f.lset(prefix);
+  f.else_();
+  f.lget(0);
+  f.i64c(static_cast<std::int64_t>(kBool));
+  f.i64Eq();
+  f.if_();
+  f.i32c(static_cast<std::int32_t>(sMapKeyBoolPrefix));
+  f.lset(prefix);
+  f.else_();
+  f.lget(0);
+  f.i64c(static_cast<std::int64_t>(kInt));
+  f.i64Eq();
+  f.if_();
+  f.i32c(static_cast<std::int32_t>(sMapKeyIntPrefix));
+  f.lset(prefix);
+  f.else_();
+  f.lget(0);
+  f.i64c(static_cast<std::int64_t>(kFloat));
+  f.i64Eq();
+  f.if_();
+  f.i32c(static_cast<std::int32_t>(sMapKeyFloatPrefix));
+  f.lset(prefix);
+  f.else_();
+  f.lget(0);
+  f.i64c(static_cast<std::int64_t>(kDouble));
+  f.i64Eq();
+  f.if_();
+  f.i32c(static_cast<std::int32_t>(sMapKeyDoublePrefix));
+  f.lset(prefix);
+  f.else_();
+  f.i32c(static_cast<std::int32_t>(sMapKeyOtherPrefix));
+  f.lset(prefix);
+  f.end();
+  f.end();
+  f.end();
+  f.end();
+  f.end();
+  f.lget(prefix);
+  f.lget(text);
+  f.call(concat);
+  return index;
+}
+
+// `mapSetEntry(map, canonicalKey, keyTag, keyPayload, valueTag, valuePayload)`:
+// write one entry, keeping both the canonical key and the value the program
+// wrote. The update path keeps the original key, exactly like the VM.
+std::uint32_t Runtime::emitMapKeyLiteral() {
+  std::uint32_t index = m.reserveFunction(m.typeFor({kI64, kI64}, {kI32}));
+  Func f(m, index, {kI64, kI64});
+  std::uint32_t text = f.addLocal(kI32), len = f.addLocal(kI64);
+
+  f.lget(0);
+  f.i64c(static_cast<std::int64_t>(kStr));
+  f.i64Eq();
+  f.if_();
+  f.lget(1);
+  f.i32WrapI64();
+  f.lset(text);
+  f.lget(text);
+  f.i64Load(0);
+  f.lset(len);
+  f.lget(len);
+  f.i64Eqz();
+  f.if_();
+  f.lget(text);
+  f.ret();
+  f.end();
+  f.lget(text);
+  f.i32c(8);
+  f.i32Add();
+  f.i32Load8u(0);
+  f.i32c(1);
+  f.i32Ne();
+  f.if_();
+  f.lget(text);
+  f.ret();
+  f.end();
+  f.i32c(static_cast<std::int32_t>(sMapKeyStrPrefix));
+  f.lget(text);
+  f.call(concat);
+  f.ret();
+  f.end();
+
+  f.lget(0);
+  f.lget(1);
+  f.call(toStr);
+  return index;
+}
+
+std::uint32_t Runtime::emitMapSetEntry() {
+  std::uint32_t index = m.reserveFunction(m.typeFor({kI32, kI32, kI64, kI64, kI64, kI64}, {}));
+  Func f(m, index, {kI32, kI32, kI64, kI64, kI64, kI64});
   std::uint32_t idx = f.addLocal(kI32), len = f.addLocal(kI64),
                 cap = f.addLocal(kI64), entries = f.addLocal(kI32),
                 fresh = f.addLocal(kI32), entry = f.addLocal(kI32);
@@ -10817,10 +11637,10 @@ std::uint32_t Runtime::emitMapSet() {
   f.i32Add();
   f.lset(entry);
   f.lget(entry);
-  f.lget(2);
+  f.lget(4);
   f.i64Store(kMapEntryTagOffset);
   f.lget(entry);
-  f.lget(3);
+  f.lget(5);
   f.i64Store(kMapEntryPayloadOffset);
   f.ret();
   f.end();
@@ -10878,15 +11698,72 @@ std::uint32_t Runtime::emitMapSet() {
   f.i64Store(kMapEntryKeyOffset);
   f.lget(entry);
   f.lget(2);
-  f.i64Store(kMapEntryTagOffset);
+  f.i64Store(kMapEntryKeyTagOffset);
   f.lget(entry);
   f.lget(3);
+  f.i64Store(kMapEntryKeyPayloadOffset);
+  f.lget(entry);
+  f.lget(4);
+  f.i64Store(kMapEntryTagOffset);
+  f.lget(entry);
+  f.lget(5);
   f.i64Store(kMapEntryPayloadOffset);
   f.lget(0);
   f.lget(len);
   f.i64c(1);
   f.i64Add();
   f.i64Store(kMapLengthOffset);
+  return index;
+}
+
+// The string-key form used by `memberSet` and the internal copies.
+// The literal/index form: the key is stringified, like a map literal.
+std::uint32_t Runtime::emitMapSetLiteral() {
+  std::uint32_t index = m.reserveFunction(m.typeFor({kI32, kI64, kI64, kI64, kI64}, {}));
+  Func f(m, index, {kI32, kI64, kI64, kI64, kI64});
+  std::uint32_t key = f.addLocal(kI32);
+  f.lget(0);
+  f.lget(1);
+  f.lget(2);
+  f.call(mapKeyLiteral);
+  f.lset(key);
+  f.lget(key);
+  f.i64c(static_cast<std::int64_t>(kStr));
+  f.lget(key);
+  f.i64ExtendI32U();
+  f.lget(3);
+  f.lget(4);
+  f.call(mapSetEntry);
+  return index;
+}
+
+std::uint32_t Runtime::emitMapSet() {
+  std::uint32_t index = m.reserveFunction(m.typeFor({kI32, kI32, kI64, kI64}, {}));
+  Func f(m, index, {kI32, kI32, kI64, kI64});
+  f.lget(0);
+  f.lget(1);
+  f.i64c(static_cast<std::int64_t>(kStr));
+  f.lget(1);
+  f.i64ExtendI32U();
+  f.lget(2);
+  f.lget(3);
+  f.call(mapSetEntry);
+  return index;
+}
+
+// The value-key form used by `SETTABLE`, `indexSet` and the map methods.
+std::uint32_t Runtime::emitMapSetTyped() {
+  std::uint32_t index = m.reserveFunction(m.typeFor({kI32, kI64, kI64, kI64, kI64}, {}));
+  Func f(m, index, {kI32, kI64, kI64, kI64, kI64});
+  f.lget(0);
+  f.lget(1);
+  f.lget(2);
+  f.call(mapKey);
+  f.lget(1);
+  f.lget(2);
+  f.lget(3);
+  f.lget(4);
+  f.call(mapSetEntry);
   return index;
 }
 
@@ -11140,8 +12017,13 @@ std::uint32_t Runtime::emitEquals() {
   f.ret();
   f.end();
 
-  // A class instance compares by identity, never structurally. The class-name
-  // islands are shared per class, so a pointer comparison is enough.
+  // A class instance compares structurally over its declared fields: the
+  // method table is a separate header field, so the entries hold fields only.
+  // The class name is part of the identity, so an instance is never equal to a
+  // plain map or to an instance of a different class. Two modules may declare
+  // a class with the same name, so equal text (not a shared island pointer) is
+  // what makes two class names the same. A matching pair falls through to the
+  // container branch below.
   f.lget(0);
   f.i64c(static_cast<std::int64_t>(kMap));
   f.i64Eq();
@@ -11168,17 +12050,28 @@ std::uint32_t Runtime::emitEquals() {
   f.i32Ne();
   f.i32Or();
   f.if_();
+  // One class and one plain map is never equal.
+  f.lget(classA);
+  f.i32c(0);
+  f.i32Eq();
+  f.lget(classB);
+  f.i32c(0);
+  f.i32Eq();
+  f.i32Or();
+  f.if_();
+  f.i32c(0);
+  f.ret();
+  f.end();
+  // Different names (by text) are different classes.
   f.lget(classA);
   f.lget(classB);
+  f.call(strCmp);
+  f.i32c(0);
   f.i32Ne();
   f.if_();
   f.i32c(0);
   f.ret();
   f.end();
-  f.lget(addrA);
-  f.lget(addrB);
-  f.i32Eq();
-  f.ret();
   f.end();
   f.end();
 
@@ -11383,6 +12276,129 @@ std::uint32_t Runtime::emitEquals() {
   return index;
 }
 
+// Assembles a string list in one allocation: `open` + the `len` strings in
+// `parts` joined by `sep` + `close`. The caller fills `parts` in a first pass,
+// so every part is rendered exactly once and the accumulator is never copied
+// again -- appending with `concat` per item reallocated and copied the whole
+// string each time, which is quadratic (BACKLOG §6 items 36 and 62). `sep`,
+// `open` and `close` are **local indices** holding string pointers (a constant
+// would need a different push), and `parts` is a local holding the table.
+// Leaves the result string pointer (an `i32`) on the stack.
+void Runtime::emitAssembleParts(Func& f, std::uint32_t parts, std::uint32_t len, std::uint32_t sep,
+                                std::uint32_t open, std::uint32_t close) {
+  std::uint32_t out = f.addLocal(kI32), dst = f.addLocal(kI32), i = f.addLocal(kI64),
+                total = f.addLocal(kI64), part = f.addLocal(kI32);
+  auto copyAt = [&](std::uint32_t src) {
+    f.lget(dst);
+    f.lget(src);
+    f.i32c(8);
+    f.i32Add();
+    f.lget(src);
+    f.i64Load(0);
+    f.i32WrapI64();
+    f.memoryCopy();
+    f.lget(dst);
+    f.lget(src);
+    f.i64Load(0);
+    f.i32WrapI64();
+    f.i32Add();
+    f.lset(dst);
+  };
+  f.lget(open);
+  f.i64Load(0);
+  f.lget(close);
+  f.i64Load(0);
+  f.i64Add();
+  f.lset(total);
+  f.i64c(0);
+  f.lset(i);
+  f.block();
+  f.loop();
+  f.lget(i);
+  f.lget(len);
+  f.i64GeU();
+  f.brIf(1);
+  f.lget(parts);
+  f.lget(i);
+  f.i32WrapI64();
+  f.i32c(4);
+  f.i32Mul();
+  f.i32Add();
+  f.i32Load(0);
+  f.lset(part);
+  f.lget(total);
+  f.lget(part);
+  f.i64Load(0);
+  f.i64Add();
+  f.lset(total);
+  f.lget(i);
+  f.i64c(0);
+  f.i64GtU();
+  f.if_();
+  f.lget(total);
+  f.lget(sep);
+  f.i64Load(0);
+  f.i64Add();
+  f.lset(total);
+  f.end();
+  f.lget(i);
+  f.i64c(1);
+  f.i64Add();
+  f.lset(i);
+  f.br(0);
+  f.end();
+  f.end();
+  // A result past the 32-bit address space cannot be allocated: `newStr`
+  // takes an `i32` length, so the wrapped value would under-allocate.
+  f.lget(total);
+  f.i64c(0xFFFFFFFFLL);
+  f.i64GtU();
+  f.if_();
+  emitFailStatic(f, sOutOfMemory);
+  f.end();
+  f.lget(total);
+  f.i32WrapI64();
+  f.call(newStr);
+  f.lset(out);
+  f.lget(out);
+  f.i32c(8);
+  f.i32Add();
+  f.lset(dst);
+  copyAt(open);
+  f.i64c(0);
+  f.lset(i);
+  f.block();
+  f.loop();
+  f.lget(i);
+  f.lget(len);
+  f.i64GeU();
+  f.brIf(1);
+  f.lget(i);
+  f.i64c(0);
+  f.i64GtU();
+  f.if_();
+  copyAt(sep);
+  f.end();
+  f.lget(parts);
+  f.lget(i);
+  f.i32WrapI64();
+  f.i32c(4);
+  f.i32Mul();
+  f.i32Add();
+  f.i32Load(0);
+  f.lset(part);
+  copyAt(part);
+  f.lget(i);
+  f.i64c(1);
+  f.i64Add();
+  f.lset(i);
+  f.br(0);
+  f.end();
+  f.end();
+  copyAt(close);
+  f.lget(out);
+}
+
 // The depth-aware renderers. `toStr`/`repr` are thin wrappers that start at
 // depth 0; a nested container renders its items with depth + 1 and stops at 9
 // with `...`, exactly like `writeValue` in `value.cpp`.
@@ -11507,11 +12523,10 @@ std::uint32_t Runtime::emitToStrDepthBody(std::uint32_t index) {
 
 std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   Func f(m, index, {kI64, kI64, kI32});
-  std::uint32_t addr = f.addLocal(kI32), len = f.addLocal(kI64),
-                i = f.addLocal(kI64), items = f.addLocal(kI32),
-                s = f.addLocal(kI32), itemTag = f.addLocal(kI64),
-                itemPayload = f.addLocal(kI64), entry = f.addLocal(kI32),
-                className = f.addLocal(kI32);
+  std::uint32_t addr = f.addLocal(kI32), len = f.addLocal(kI64), i = f.addLocal(kI64),
+                items = f.addLocal(kI32), s = f.addLocal(kI32), entry = f.addLocal(kI32),
+                className = f.addLocal(kI32), parts = f.addLocal(kI32), open = f.addLocal(kI32),
+                close = f.addLocal(kI32), sep = f.addLocal(kI32);
   f.lget(2);
   f.i32c(8);
   f.i32GtS();
@@ -11575,8 +12590,16 @@ std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   f.i64Load(kArrayItemsOffset);
   f.i32WrapI64();
   f.lset(items);
-  f.i32c(static_cast<std::int32_t>(sOpenBracket));
-  f.lset(s);
+  // Two passes, like `join` (BACKLOG §6 item 62): render every item once into
+  // a table, then allocate the result exactly and copy. Appending with
+  // `concat` per item reallocated and copied the accumulator every time, so a
+  // 40 000-element array ran the module out of memory.
+  f.lget(len);
+  f.i32WrapI64();
+  f.i32c(4);
+  f.i32Mul();
+  f.call(alloc);
+  f.lset(parts);
   f.i64c(0);
   f.lset(i);
   f.block();
@@ -11585,37 +12608,28 @@ std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   f.lget(len);
   f.i64GeS();
   f.brIf(1);
-  f.lget(i);
-  f.i64c(0);
-  f.i64GtS();
-  f.if_();
-  f.lget(s);
-  f.i32c(static_cast<std::int32_t>(sComma));
-  f.call(concat);
-  f.lset(s);
-  f.end();
   f.lget(items);
   f.lget(i);
   f.i32WrapI64();
   f.i32c(16);
   f.i32Mul();
   f.i32Add();
-  f.lset(addr);
-  f.lget(addr);
+  f.lset(entry);
+  f.lget(parts);
+  f.lget(i);
+  f.i32WrapI64();
+  f.i32c(4);
+  f.i32Mul();
+  f.i32Add();
+  f.lget(entry);
   f.i64Load(0);
-  f.lset(itemTag);
-  f.lget(addr);
+  f.lget(entry);
   f.i64Load(8);
-  f.lset(itemPayload);
-  f.lget(s);
-  f.lget(itemTag);
-  f.lget(itemPayload);
   f.lget(2);
   f.i32c(1);
   f.i32Add();
   f.call(reprDepth);
-  f.call(concat);
-  f.lset(s);
+  f.i32Store(0);
   f.lget(i);
   f.i64c(1);
   f.i64Add();
@@ -11623,9 +12637,13 @@ std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   f.br(0);
   f.end();
   f.end();
-  f.lget(s);
+  f.i32c(static_cast<std::int32_t>(sComma));
+  f.lset(sep);
+  f.i32c(static_cast<std::int32_t>(sOpenBracket));
+  f.lset(open);
   f.i32c(static_cast<std::int32_t>(sCloseBracket));
-  f.call(concat);
+  f.lset(close);
+  emitAssembleParts(f, parts, len, sep, open, close);
   f.ret();
   f.end();
   f.lget(0);
@@ -11658,11 +12676,24 @@ std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   f.call(concat);
   f.i32c(static_cast<std::int32_t>(sSpace));
   f.call(concat);
-  f.lset(s);
+  f.lset(open);
+  f.i32c(static_cast<std::int32_t>(sSpaceCloseBrace));
+  f.lset(close);
   f.else_();
   f.i32c(static_cast<std::int32_t>(sOpenBrace));
-  f.lset(s);
+  f.lset(open);
+  f.i32c(static_cast<std::int32_t>(sCloseBrace));
+  f.lset(close);
   f.end();
+  // Two passes, like the array branch (BACKLOG §6 item 62): one string per
+  // field, then the result allocated exactly once. The two `concat`s per entry
+  // copy only that entry, so the total stays linear.
+  f.lget(len);
+  f.i32WrapI64();
+  f.i32c(4);
+  f.i32Mul();
+  f.call(alloc);
+  f.lset(parts);
   f.i64c(0);
   f.lset(i);
   f.block();
@@ -11671,15 +12702,6 @@ std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   f.lget(len);
   f.i64GeS();
   f.brIf(1);
-  f.lget(i);
-  f.i64c(0);
-  f.i64GtS();
-  f.if_();
-  f.lget(s);
-  f.i32c(static_cast<std::int32_t>(sComma));
-  f.call(concat);
-  f.lset(s);
-  f.end();
   f.lget(items);
   f.lget(i);
   f.i32WrapI64();
@@ -11687,18 +12709,22 @@ std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   f.i32Mul();
   f.i32Add();
   f.lset(entry);
-  f.lget(s);
-  f.lget(entry);
-  f.i64Load(kMapEntryKeyOffset);
+  f.lget(parts);
+  f.lget(i);
   f.i32WrapI64();
-  f.call(quote);
-  f.call(concat);
-  f.lset(s);
-  f.lget(s);
+  f.i32c(4);
+  f.i32Mul();
+  f.i32Add();
+  f.lget(entry);
+  f.i64Load(kMapEntryKeyTagOffset);
+  f.lget(entry);
+  f.i64Load(kMapEntryKeyPayloadOffset);
+  f.lget(2);
+  f.i32c(1);
+  f.i32Add();
+  f.call(reprDepth);
   f.i32c(static_cast<std::int32_t>(sColonSpace));
   f.call(concat);
-  f.lset(s);
-  f.lget(s);
   f.lget(entry);
   f.i64Load(kMapEntryTagOffset);
   f.lget(entry);
@@ -11708,7 +12734,7 @@ std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   f.i32Add();
   f.call(reprDepth);
   f.call(concat);
-  f.lset(s);
+  f.i32Store(0);
   f.lget(i);
   f.i64c(1);
   f.i64Add();
@@ -11716,21 +12742,9 @@ std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   f.br(0);
   f.end();
   f.end();
-  f.lget(className);
-  f.i32c(0);
-  f.i32Ne();
-  f.if_();
-  f.lget(s);
-  f.i32c(static_cast<std::int32_t>(sSpaceCloseBrace));
-  f.call(concat);
-  f.lset(s);
-  f.else_();
-  f.lget(s);
-  f.i32c(static_cast<std::int32_t>(sCloseBrace));
-  f.call(concat);
-  f.lset(s);
-  f.end();
-  f.lget(s);
+  f.i32c(static_cast<std::int32_t>(sComma));
+  f.lset(sep);
+  emitAssembleParts(f, parts, len, sep, open, close);
   f.ret();
   f.end();
   f.lget(0);
@@ -11788,13 +12802,6 @@ std::uint32_t Runtime::emitIndexGet() {
   f.i64c(static_cast<std::int64_t>(kMap));
   f.i64Eq();
   f.if_();
-  f.lget(2);
-  f.i64c(static_cast<std::int64_t>(kStr));
-  f.i64Eq();
-  f.i32Eqz();
-  f.if_();
-  emitFailStatic(f, sMapKeyString);
-  f.end();
   f.lget(1);
   f.i32WrapI64();
   f.i64Load(kMapClassNameOffset);
@@ -11806,8 +12813,9 @@ std::uint32_t Runtime::emitIndexGet() {
   f.end();
   f.lget(1);
   f.i32WrapI64();
+  f.lget(2);
   f.lget(3);
-  f.i32WrapI64();
+  f.call(mapKeyLiteral);
   f.call(mapGet);
   f.ret();
   f.end();
@@ -11942,13 +12950,6 @@ std::uint32_t Runtime::emitIndexSet() {
   f.i64c(static_cast<std::int64_t>(kMap));
   f.i64Eq();
   f.if_();
-  f.lget(2);
-  f.i64c(static_cast<std::int64_t>(kStr));
-  f.i64Eq();
-  f.i32Eqz();
-  f.if_();
-  emitFailStatic(f, sMapKeyString);
-  f.end();
   f.lget(1);
   f.i32WrapI64();
   f.i64Load(kMapClassNameOffset);
@@ -11960,11 +12961,11 @@ std::uint32_t Runtime::emitIndexSet() {
   f.end();
   f.lget(1);
   f.i32WrapI64();
+  f.lget(2);
   f.lget(3);
-  f.i32WrapI64();
   f.lget(4);
   f.lget(5);
-  f.call(mapSet);
+  f.call(mapSetLiteral);
   f.ret();
   f.end();
   emitFailStatic(f, sCannotAssignIndex);
@@ -12219,8 +13220,8 @@ std::uint32_t Runtime::emitSlice() {
 // String-to-number parsing for `int()`, `float()` and `double()`. The VM
 // trims ASCII whitespace and rejects trailing junk, so these do the same.
 std::uint32_t Runtime::emitParseIntStr() {
-  std::uint32_t index = m.reserveFunction(m.typeFor({kI32}, {kI64}));
-  Func f(m, index, {kI32});
+  std::uint32_t index = m.reserveFunction(m.typeFor({kI32, kI32}, {kI64}));
+  Func f(m, index, {kI32, kI32});
   std::uint32_t p = f.addLocal(kI32), end = f.addLocal(kI32),
                 b = f.addLocal(kI32), digits = f.addLocal(kI32),
                 base = f.addLocal(kI32), sign = f.addLocal(kI64),
@@ -12228,13 +13229,9 @@ std::uint32_t Runtime::emitParseIntStr() {
                 limit = f.addLocal(kI64);
 
   f.lget(0);
-  f.i32c(8);
-  f.i32Add();
   f.lset(p);
-  f.lget(p);
   f.lget(0);
-  f.i64Load(0);
-  f.i32WrapI64();
+  f.lget(1);
   f.i32Add();
   f.lset(end);
 
@@ -12613,8 +13610,8 @@ std::uint32_t Runtime::emitWordMatch() {
 }
 
 std::uint32_t Runtime::emitParseDoubleStr() {
-  std::uint32_t index = m.reserveFunction(m.typeFor({kI32}, {kF64}));
-  Func f(m, index, {kI32});
+  std::uint32_t index = m.reserveFunction(m.typeFor({kI32, kI32}, {kF64}));
+  Func f(m, index, {kI32, kI32});
   std::uint32_t p = f.addLocal(kI32), end = f.addLocal(kI32),
                 b = f.addLocal(kI32), digits = f.addLocal(kI32),
                 expDigits = f.addLocal(kI32), exp = f.addLocal(kI64),
@@ -12624,13 +13621,9 @@ std::uint32_t Runtime::emitParseDoubleStr() {
                 extra = f.addLocal(kI64);
 
   f.lget(0);
-  f.i32c(8);
-  f.i32Add();
   f.lset(p);
-  f.lget(p);
   f.lget(0);
-  f.i64Load(0);
-  f.i32WrapI64();
+  f.lget(1);
   f.i32Add();
   f.lset(end);
   auto isSpace = [&]() {
@@ -13128,6 +14121,11 @@ void Runtime::emitCore() {
   arrayGet = emitArrayGet();
   arraySet = emitArraySet();
   mapFind = emitMapFind();
+  mapKey = emitMapKey();
+  mapKeyLiteral = emitMapKeyLiteral();
+  mapSetEntry = emitMapSetEntry();
+  mapSetTyped = emitMapSetTyped();
+  mapSetLiteral = emitMapSetLiteral();
   mapSet = emitMapSet();
   mapGet = emitMapGet();
   mapDelete = emitMapDelete();
@@ -13150,6 +14148,7 @@ void Runtime::emitCore() {
   utf8ByteOffset = emitUtf8ByteOffset();
   utf8SeqLen = emitUtf8SeqLen();
   decodeCodePoint = emitDecodeCodePoint();
+  unicodeSpace = emitIsUnicodeSpaceCp();
   encodeUtf8 = emitEncodeUtf8();
   caseLookup = emitCaseLookup();
   caseMap = emitCaseMap();
@@ -13795,6 +14794,12 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64c(static_cast<std::int64_t>(kInt));
     argPayload(0);
     f.i32WrapI64();
+    f.i32c(8);
+    f.i32Add();
+    argPayload(0);
+    f.i32WrapI64();
+    f.i64Load(0);
+    f.i32WrapI64();
     f.call(parseIntStr);
     f.ret();
     f.end();
@@ -13818,6 +14823,12 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.if_();
     f.i64c(static_cast<std::int64_t>(kFloat));
     argPayload(0);
+    f.i32WrapI64();
+    f.i32c(8);
+    f.i32Add();
+    argPayload(0);
+    f.i32WrapI64();
+    f.i64Load(0);
     f.i32WrapI64();
     f.call(parseDoubleStr);
     f.f32DemoteF64();
@@ -13872,6 +14883,12 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.if_();
     f.i64c(static_cast<std::int64_t>(kDouble));
     argPayload(0);
+    f.i32WrapI64();
+    f.i32c(8);
+    f.i32Add();
+    argPayload(0);
+    f.i32WrapI64();
+    f.i64Load(0);
     f.i32WrapI64();
     f.call(parseDoubleStr);
     f.i64ReinterpretF64();
@@ -14847,6 +15864,51 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     return index;
   }
 
+  // The explicit arena scope (BACKLOG §6 item 49). The cursor is the module's
+  // mutable global 0, so a mark is its value and a release writes it back. A
+  // mark outside `[floor, cursor]` did not come from `arenaMark()` in this
+  // arena, and writing it back would hand the next allocation an address in the
+  // static pool or past the grown memory, so the release restarts the arena from
+  // its floor instead -- the same fallback the AOT backend takes when the mark
+  // belongs to a chunk it has outgrown.
+  if (name == "arenaMark") {
+    arityMsg(0, sArenaMarkArgc);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.gget(0);
+    f.i64ExtendI32U();
+    return index;
+  }
+
+  if (name == "arenaRelease") {
+    arityMsg(1, sArenaReleaseArgc);
+    argTag(0);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64Ne();
+    f.if_();
+    emitFailArgTyped(f, sArenaReleaseType, 0);
+    f.end();
+    std::uint32_t mark = f.addLocal(kI32);
+    argPayload(0);
+    f.i32WrapI64();
+    f.lset(mark);
+    f.lget(mark);
+    f.gget(1);
+    f.i32GeU();
+    f.lget(mark);
+    f.gget(0);
+    f.i32LeU();
+    f.i32And();
+    f.if_();
+    f.lget(mark);
+    f.gset(0);
+    f.else_();
+    f.gget(1);
+    f.gset(0);
+    f.end();
+    retNil();
+    return index;
+  }
+
   if (name == "input") {
     arityBetween(0, 1);
     std::uint32_t promptBlock = f.addLocal(kI32), promptPtr = f.addLocal(kI32),
@@ -15681,6 +16743,594 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     return index;
   }
 
+  // ---------------------------------------------------------------- files
+  // `std.fs` and `std.fs.dir` ride the host's `oskel.fs*` imports. The module
+  // owns the argument checks, the string boxing and the error wording (the
+  // VM's own sentences), so a host adapter only moves paths, handles and
+  // bytes. A host without a file system raises from the import; the module
+  // still links, and a program that never touches a file never calls it.
+  if (name == "readFile" || name == "writeFile" || name == "fileExists" || name == "fsOpen" ||
+      name == "fsRead" || name == "fsWrite" || name == "fsSeek" || name == "fsClose" ||
+      name == "fsRemove" || name == "fsRename" || name == "fsMkdir" || name == "fsRmdir" ||
+      name == "fsList" || name == "fsStat" || name == "fsCwd" || name == "fsChdir") {
+    auto strArg = [&](int i, const std::string& what) {
+      std::uint32_t header = f.addLocal(kI32);
+      argTag(i);
+      f.i64c(static_cast<std::int64_t>(kStr));
+      f.i64Ne();
+      f.if_();
+      emitFailArgTyped(f, pool.addString(name + "() expects a string " + what), i);
+      f.end();
+      argPayload(i);
+      f.i32WrapI64();
+      f.lset(header);
+      return header;
+    };
+    auto intArg = [&](int i, const std::string& what) {
+      std::uint32_t value = f.addLocal(kI64);
+      argTag(i);
+      f.i64c(static_cast<std::int64_t>(kInt));
+      f.i64Ne();
+      f.if_();
+      emitFailArgTyped(f, pool.addString(name + "() expects an integer " + what), i);
+      f.end();
+      argPayload(i);
+      f.lset(value);
+      return value;
+    };
+    // A path reaches the host as a NUL-terminated C string, so an embedded NUL
+    // would silently open a different path than the program wrote.
+    auto rejectNul = [&](std::uint32_t header) {
+      std::uint32_t i = f.addLocal(kI32), len = f.addLocal(kI32), byte = f.addLocal(kI32);
+      f.lget(header);
+      f.i64Load(0);
+      f.i32WrapI64();
+      f.lset(len);
+      f.i32c(0);
+      f.lset(i);
+      f.block();
+      f.loop();
+      f.lget(i);
+      f.lget(len);
+      f.i32GeS();
+      f.brIf(1);
+      f.lget(header);
+      f.i32c(8);
+      f.i32Add();
+      f.lget(i);
+      f.i32Add();
+      f.i32Load8u(0);
+      f.lset(byte);
+      f.lget(byte);
+      f.i32Eqz();
+      f.if_();
+      emitFailStatic(f, pool.addString(name + "() path must not contain a NUL byte"));
+      f.end();
+      f.lget(i);
+      f.i32c(1);
+      f.i32Add();
+      f.lset(i);
+      f.br(0);
+      f.end();
+      f.end();
+    };
+    auto pathArg = [&](int i) {
+      std::uint32_t header = strArg(i, "path");
+      rejectNul(header);
+      return header;
+    };
+    auto failText = [&](const std::string& text) { emitFailStatic(f, pool.addString(text)); };
+    auto failPath = [&](const std::string& prefix, std::uint32_t header,
+                        const std::string& suffix) {
+      std::uint32_t message = f.addLocal(kI32);
+      f.i32c(static_cast<std::int32_t>(pool.addString(prefix)));
+      f.lget(header);
+      f.call(concat);
+      f.i32c(static_cast<std::int32_t>(pool.addString(suffix)));
+      f.call(concat);
+      f.lset(message);
+      emitFailValue(f, message);
+    };
+    // A `ptr` of kind `Void` that has not been closed; answers the file
+    // descriptor in a local.
+    auto handleArg = [&](int i) {
+      std::uint32_t header = f.addLocal(kI32), fd = f.addLocal(kI32);
+      argTag(i);
+      f.i64c(static_cast<std::int64_t>(kPtr));
+      f.i64Ne();
+      f.if_();
+      emitFailArgTyped(f, pool.addString(name + "() expects a file handle"), i);
+      f.end();
+      argPayload(i);
+      f.i32WrapI64();
+      f.lset(header);
+      f.lget(header);
+      f.i64Load(kPtrKindOffset);
+      f.i64c(static_cast<std::int64_t>(kPtrKindVoid));
+      f.i64Ne();
+      f.if_();
+      emitFailArgTyped(f, pool.addString(name + "() expects a file handle"), i);
+      f.end();
+      f.lget(header);
+      f.i64Load(kPtrReleasedOffset);
+      f.i64c(0);
+      f.i64Ne();
+      f.if_();
+      failText(name + "() used a closed file handle");
+      f.end();
+      f.lget(header);
+      f.i64Load(kPtrDataOffset);
+      f.i32WrapI64();
+      f.lset(fd);
+      return fd;
+    };
+    auto openPath = [&](std::uint32_t path, std::int32_t mode) {
+      std::uint32_t handle = f.addLocal(kI32);
+      f.lget(path);
+      f.i32c(8);
+      f.i32Add();
+      f.lget(path);
+      f.i64Load(0);
+      f.i32WrapI64();
+      f.i32c(mode);
+      f.call(fsOpenImport);
+      f.lset(handle);
+      return handle;
+    };
+    auto boxString = [&](std::uint32_t header) {
+      f.i64c(static_cast<std::int64_t>(kStr));
+      f.lget(header);
+      f.i64ExtendI32U();
+    };
+    auto boxBool = [&](std::uint32_t cond) {
+      f.i64c(static_cast<std::int64_t>(kBool));
+      f.lget(cond);
+      f.i64ExtendI32U();
+    };
+
+    if (name == "readFile") {
+      arity(1);
+      std::uint32_t path = pathArg(0), handle = openPath(path, 0), result = f.addLocal(kI32);
+      f.lget(handle);
+      f.i32c(0);
+      f.i32LtS();
+      f.if_();
+      failPath(messages::kCannotReadFile, path, "'");
+      f.end();
+      f.lget(handle);
+      f.i64c(-1);
+      f.call(fsReadImport);
+      f.lset(result);
+      f.lget(handle);
+      f.call(fsCloseImport);
+      f.drop();
+      boxString(result);
+      return index;
+    }
+
+    if (name == "writeFile") {
+      arity(2);
+      std::uint32_t path = pathArg(0), contents = strArg(1, "contents"), handle = openPath(path, 1);
+      f.lget(handle);
+      f.i32c(0);
+      f.i32LtS();
+      f.if_();
+      failPath(messages::kCannotWriteFile, path, "'");
+      f.end();
+      f.lget(handle);
+      f.lget(contents);
+      f.i32c(8);
+      f.i32Add();
+      f.lget(contents);
+      f.i64Load(0);
+      f.i32WrapI64();
+      f.call(fsWriteImport);
+      f.drop();
+      f.lget(handle);
+      f.call(fsCloseImport);
+      f.drop();
+      retNil();
+      return index;
+    }
+
+    if (name == "fileExists") {
+      arity(1);
+      std::uint32_t path = pathArg(0), handle = openPath(path, 0), ok = f.addLocal(kI32);
+      f.lget(handle);
+      f.i32c(0);
+      f.i32GeS();
+      f.lset(ok);
+      f.lget(ok);
+      f.if_();
+      f.lget(handle);
+      f.call(fsCloseImport);
+      f.drop();
+      f.end();
+      boxBool(ok);
+      return index;
+    }
+
+    if (name == "fsOpen") {
+      arity(2);
+      std::uint32_t path = pathArg(0), mode = strArg(1, "mode"), modeCode = f.addLocal(kI32),
+                    verb = f.addLocal(kI32), handle = f.addLocal(kI32);
+      f.lget(mode);
+      f.i64Load(0);
+      f.i64c(1);
+      f.i64Ne();
+      f.if_();
+      failText(messages::kFsOpenModeMustBeRWOrA);
+      f.end();
+      f.lget(mode);
+      f.i32c(8);
+      f.i32Add();
+      f.i32Load8u(0);
+      f.lset(modeCode);
+      f.lget(modeCode);
+      f.i32c('r');
+      f.i32Eq();
+      f.if_();
+      f.i32c(0);
+      f.lset(modeCode);
+      f.i32c(static_cast<std::int32_t>(pool.addString("reading")));
+      f.lset(verb);
+      f.else_();
+      f.lget(modeCode);
+      f.i32c('w');
+      f.i32Eq();
+      f.if_();
+      f.i32c(1);
+      f.lset(modeCode);
+      f.i32c(static_cast<std::int32_t>(pool.addString("writing")));
+      f.lset(verb);
+      f.else_();
+      f.lget(modeCode);
+      f.i32c('a');
+      f.i32Eq();
+      f.if_();
+      f.i32c(2);
+      f.lset(modeCode);
+      f.i32c(static_cast<std::int32_t>(pool.addString("appending")));
+      f.lset(verb);
+      f.else_();
+      failText(messages::kFsOpenModeMustBeRWOrA);
+      f.end();
+      f.end();
+      f.end();
+      f.lget(path);
+      f.i32c(8);
+      f.i32Add();
+      f.lget(path);
+      f.i64Load(0);
+      f.i32WrapI64();
+      f.lget(modeCode);
+      f.call(fsOpenImport);
+      f.lset(handle);
+      f.lget(handle);
+      f.i32c(0);
+      f.i32LtS();
+      f.if_();
+      std::uint32_t message = f.addLocal(kI32);
+      f.i32c(static_cast<std::int32_t>(pool.addString("cannot open file '")));
+      f.lget(path);
+      f.call(concat);
+      f.i32c(static_cast<std::int32_t>(pool.addString("' for ")));
+      f.call(concat);
+      f.lget(verb);
+      f.call(concat);
+      f.lset(message);
+      emitFailValue(f, message);
+      f.end();
+      f.i64c(static_cast<std::int64_t>(kPtrKindVoid));
+      f.lget(handle);
+      f.i64ExtendI32U();
+      f.i64c(0);
+      f.call(newPtr);
+      return index;
+    }
+
+    if (name == "fsRead") {
+      arity(2);
+      std::uint32_t fd = handleArg(0), count = intArg(1, "count"), result = f.addLocal(kI32);
+      f.lget(fd);
+      f.lget(count);
+      f.call(fsReadImport);
+      f.lset(result);
+      boxString(result);
+      return index;
+    }
+
+    if (name == "fsWrite") {
+      arity(2);
+      std::uint32_t fd = handleArg(0), contents = strArg(1, "contents");
+      f.lget(fd);
+      f.lget(contents);
+      f.i32c(8);
+      f.i32Add();
+      f.lget(contents);
+      f.i64Load(0);
+      f.i32WrapI64();
+      f.call(fsWriteImport);
+      f.drop();
+      // The VM answers the byte length it was asked to write.
+      f.i64c(static_cast<std::int64_t>(kInt));
+      f.lget(contents);
+      f.i64Load(0);
+      return index;
+    }
+
+    if (name == "fsSeek") {
+      arity(3);
+      std::uint32_t fd = handleArg(0), offset = intArg(1, "offset"), origin = strArg(2, "origin"),
+                    code = f.addLocal(kI32), position = f.addLocal(kI64);
+      f.lget(origin);
+      f.i64Load(0);
+      f.i64c(1);
+      f.i64Ne();
+      f.if_();
+      failText(messages::kFsSeekOriginMustBeSCOrE);
+      f.end();
+      f.lget(origin);
+      f.i32c(8);
+      f.i32Add();
+      f.i32Load8u(0);
+      f.lset(code);
+      f.lget(code);
+      f.i32c('s');
+      f.i32Eq();
+      f.if_();
+      f.i32c(0);
+      f.lset(code);
+      f.else_();
+      f.lget(code);
+      f.i32c('c');
+      f.i32Eq();
+      f.if_();
+      f.i32c(1);
+      f.lset(code);
+      f.else_();
+      f.lget(code);
+      f.i32c('e');
+      f.i32Eq();
+      f.if_();
+      f.i32c(2);
+      f.lset(code);
+      f.else_();
+      failText(messages::kFsSeekOriginMustBeSCOrE);
+      f.end();
+      f.end();
+      f.end();
+      f.lget(fd);
+      f.lget(offset);
+      f.lget(code);
+      f.call(fsSeekImport);
+      f.lset(position);
+      f.lget(position);
+      f.i64c(-1);
+      f.i64Eq();
+      f.if_();
+      failText(messages::kCannotSeekInFile);
+      f.end();
+      f.i64c(static_cast<std::int64_t>(kInt));
+      f.lget(position);
+      return index;
+    }
+
+    if (name == "fsClose") {
+      arity(1);
+      std::uint32_t fd = handleArg(0), header = f.addLocal(kI32);
+      argPayload(0);
+      f.i32WrapI64();
+      f.lset(header);
+      f.lget(fd);
+      f.call(fsCloseImport);
+      f.drop();
+      f.lget(header);
+      f.i64c(1);
+      f.i64Store(kPtrReleasedOffset);
+      retNil();
+      return index;
+    }
+
+    if (name == "fsRemove" || name == "fsMkdir" || name == "fsRmdir" || name == "fsChdir") {
+      arity(1);
+      std::uint32_t path = pathArg(0);
+      f.lget(path);
+      f.i32c(8);
+      f.i32Add();
+      f.lget(path);
+      f.i64Load(0);
+      f.i32WrapI64();
+      if (name == "fsRemove") {
+        f.call(fsRemoveImport);
+      } else if (name == "fsMkdir") {
+        f.call(fsMkdirImport);
+      } else if (name == "fsRmdir") {
+        f.call(fsRmdirImport);
+      } else {
+        f.call(fsChdirImport);
+      }
+      f.i32c(0);
+      f.i32LtS();
+      f.if_();
+      if (name == "fsRemove") {
+        failPath("cannot remove '", path, "'");
+      } else if (name == "fsMkdir") {
+        failPath("cannot create directory '", path, "'");
+      } else if (name == "fsRmdir") {
+        failPath("cannot remove directory '", path, "'");
+      } else {
+        failPath("cannot change to directory '", path, "'");
+      }
+      f.end();
+      retNil();
+      return index;
+    }
+
+    if (name == "fsRename") {
+      arity(2);
+      std::uint32_t from = pathArg(0), to = pathArg(1), message = f.addLocal(kI32);
+      f.lget(from);
+      f.i32c(8);
+      f.i32Add();
+      f.lget(from);
+      f.i64Load(0);
+      f.i32WrapI64();
+      f.lget(to);
+      f.i32c(8);
+      f.i32Add();
+      f.lget(to);
+      f.i64Load(0);
+      f.i32WrapI64();
+      f.call(fsRenameImport);
+      f.i32c(0);
+      f.i32LtS();
+      f.if_();
+      f.i32c(static_cast<std::int32_t>(pool.addString("cannot rename '")));
+      f.lget(from);
+      f.call(concat);
+      f.i32c(static_cast<std::int32_t>(pool.addString("' to '")));
+      f.call(concat);
+      f.lget(to);
+      f.call(concat);
+      f.i32c(static_cast<std::int32_t>(pool.addString("'")));
+      f.call(concat);
+      f.lset(message);
+      emitFailValue(f, message);
+      f.end();
+      retNil();
+      return index;
+    }
+
+    if (name == "fsList") {
+      arity(1);
+      std::uint32_t path = pathArg(0), count = f.addLocal(kI32), i = f.addLocal(kI32),
+                    nameHeader = f.addLocal(kI32), arrTag = f.addLocal(kI64),
+                    arrHeader = f.addLocal(kI32);
+      f.lget(path);
+      f.i32c(8);
+      f.i32Add();
+      f.lget(path);
+      f.i64Load(0);
+      f.i32WrapI64();
+      f.call(fsListImport);
+      f.lset(count);
+      f.lget(count);
+      f.i32c(0);
+      f.i32LtS();
+      f.if_();
+      failPath("cannot list directory '", path, "'");
+      f.end();
+      f.lget(count);
+      f.i64ExtendI32U();
+      f.call(newArray);
+      f.i32WrapI64();
+      f.lset(arrHeader);
+      f.lset(arrTag);
+      f.i32c(0);
+      f.lset(i);
+      f.block();
+      f.loop();
+      f.lget(i);
+      f.lget(count);
+      f.i32GeS();
+      f.brIf(1);
+      f.lget(i);
+      f.call(fsListNameImport);
+      f.lset(nameHeader);
+      f.lget(arrHeader);
+      f.i64c(static_cast<std::int64_t>(kStr));
+      f.lget(nameHeader);
+      f.i64ExtendI32U();
+      f.call(arrayPush);
+      f.lget(i);
+      f.i32c(1);
+      f.i32Add();
+      f.lset(i);
+      f.br(0);
+      f.end();
+      f.end();
+      f.lget(arrTag);
+      f.lget(arrHeader);
+      f.i64ExtendI32U();
+      return index;
+    }
+
+    if (name == "fsStat") {
+      arity(1);
+      std::uint32_t path = pathArg(0), out = f.addLocal(kI32), mapTag = f.addLocal(kI64),
+                    mapHeader = f.addLocal(kI32);
+      f.i32c(32);
+      f.call(alloc);
+      f.lset(out);
+      f.lget(path);
+      f.i32c(8);
+      f.i32Add();
+      f.lget(path);
+      f.i64Load(0);
+      f.i32WrapI64();
+      f.lget(out);
+      f.call(fsStatImport);
+      f.i32c(0);
+      f.i32LtS();
+      f.if_();
+      failPath("cannot stat '", path, "'");
+      f.end();
+      f.call(newMap);
+      f.i32WrapI64();
+      f.lset(mapHeader);
+      f.lset(mapTag);
+      f.lget(mapHeader);
+      f.i32c(static_cast<std::int32_t>(pool.addString("size")));
+      f.i64c(static_cast<std::int64_t>(kInt));
+      f.lget(out);
+      f.i64Load(0);
+      f.call(mapSet);
+      f.lget(mapHeader);
+      f.i32c(static_cast<std::int32_t>(pool.addString("modified")));
+      f.i64c(static_cast<std::int64_t>(kInt));
+      f.lget(out);
+      f.i64Load(8);
+      f.call(mapSet);
+      f.lget(mapHeader);
+      f.i32c(static_cast<std::int32_t>(pool.addString("isFile")));
+      f.i64c(static_cast<std::int64_t>(kBool));
+      f.lget(out);
+      f.i64Load(16);
+      f.i64c(0);
+      f.i64Ne();
+      f.i64ExtendI32U();
+      f.call(mapSet);
+      f.lget(mapHeader);
+      f.i32c(static_cast<std::int32_t>(pool.addString("isDir")));
+      f.i64c(static_cast<std::int64_t>(kBool));
+      f.lget(out);
+      f.i64Load(24);
+      f.i64c(0);
+      f.i64Ne();
+      f.i64ExtendI32U();
+      f.call(mapSet);
+      f.lget(mapTag);
+      f.lget(mapHeader);
+      f.i64ExtendI32U();
+      return index;
+    }
+
+    if (name == "fsCwd") {
+      arity(0);
+      std::uint32_t result = f.addLocal(kI32);
+      f.call(fsCwdImport);
+      f.lset(result);
+      f.lget(result);
+      f.i32Eqz();
+      f.if_();
+      failText(messages::kCannotReadTheCurrentDirectory);
+      f.end();
+      boxString(result);
+      return index;
+    }
+  }
+
   // A name in the supported list that reached here is an emitter bug.
   emitFailStatic(f, sUnknown);
   return index;
@@ -15691,15 +17341,20 @@ constexpr std::uint32_t kNoLocal = 0xFFFFFFFFu;
 
 const std::unordered_set<std::string>& supportedBuiltins() {
   static const std::unordered_set<std::string> names = {
-      "print",       "write",      "eprint",     "len",       "type",      "str",      "$str",
-      "repr",        "int",        "float",      "double",    "bool",      "chr",      "ord",
-      "floor",       "ceil",       "round",      "sqrt",      "pow",       "sin",      "cos",
-      "tan",         "log",        "exp",        "pcall",     "assert",    "assertEq", "panic",
-      "input",       "args",       "error",      "isError",   "$isError",  "$nonNull", "$range",
-      "range",       "exit",       "$slice",     "$setClass", "$wait",     "time",     "clock",
-      "platform",    "arch",       "memSize",    "random",    "seed",      "cstring",  "buffer",
-      "bufferPtrAt", "cstr",       "byteLen",    "loadByte",  "storeByte", "intToPtr", "ptrToInt",
-      "free",        "doubleBits", "bitsDouble", "floatBits", "bitsFloat",
+      "print",     "write",       "eprint",       "len",        "type",       "str",
+      "$str",      "repr",        "int",          "float",      "double",     "bool",
+      "chr",       "ord",         "floor",        "ceil",       "round",      "sqrt",
+      "pow",       "sin",         "cos",          "tan",        "log",        "exp",
+      "pcall",     "assert",      "assertEq",     "panic",      "input",      "args",
+      "error",     "isError",     "$isError",     "$nonNull",   "$range",     "range",
+      "exit",      "$slice",      "$setClass",    "$wait",      "time",       "clock",
+      "platform",  "arch",        "memSize",      "random",     "seed",       "cstring",
+      "buffer",    "bufferPtrAt", "cstr",         "byteLen",    "loadByte",   "storeByte",
+      "intToPtr",  "ptrToInt",    "free",         "doubleBits", "bitsDouble", "floatBits",
+      "bitsFloat", "arenaMark",   "arenaRelease", "readFile",   "writeFile",  "fileExists",
+      "fsOpen",    "fsRead",      "fsWrite",      "fsSeek",     "fsClose",    "fsRemove",
+      "fsRename",  "fsMkdir",     "fsRmdir",      "fsList",     "fsStat",     "fsCwd",
+      "fsChdir",
   };
   return names;
 }
@@ -15710,19 +17365,20 @@ const std::unordered_set<std::string>& supportedBuiltins() {
 // `import std.math` declares `sin`) still builds.
 const std::unordered_set<std::string>& vmBuiltinNames() {
   static const std::unordered_set<std::string> names = {
-      "print",     "write",      "eprint",     "input",     "len",       "type",
-      "str",       "$str",       "repr",       "int",       "float",     "double",
-      "bool",      "chr",        "ord",        "floor",     "ceil",      "round",
-      "sqrt",      "pow",        "sin",        "cos",       "tan",       "log",
-      "exp",       "random",     "seed",       "clock",     "time",      "platform",
-      "arch",      "memSize",    "assert",     "assertEq",  "panic",     "pcall",
-      "error",     "isError",    "$isError",   "exit",      "args",      "readFile",
-      "writeFile", "fileExists", "fsOpen",     "fsRead",    "fsWrite",   "fsSeek",
-      "fsClose",   "fsRemove",   "fsRename",   "fsMkdir",   "fsRmdir",   "fsList",
-      "fsStat",    "fsCwd",      "fsChdir",    "range",     "$range",    "$nonNull",
-      "$slice",    "$setClass",  "$wait",      "cstring",   "buffer",    "bufferPtrAt",
-      "cstr",      "byteLen",    "loadByte",   "storeByte", "intToPtr",  "ptrToInt",
-      "free",      "doubleBits", "bitsDouble", "floatBits", "bitsFloat",
+      "print",        "write",      "eprint",     "input",     "len",       "type",
+      "str",          "$str",       "repr",       "int",       "float",     "double",
+      "bool",         "chr",        "ord",        "floor",     "ceil",      "round",
+      "sqrt",         "pow",        "sin",        "cos",       "tan",       "log",
+      "exp",          "random",     "seed",       "clock",     "time",      "platform",
+      "arch",         "memSize",    "assert",     "assertEq",  "panic",     "pcall",
+      "error",        "isError",    "$isError",   "exit",      "args",      "readFile",
+      "writeFile",    "fileExists", "fsOpen",     "fsRead",    "fsWrite",   "fsSeek",
+      "fsClose",      "fsRemove",   "fsRename",   "fsMkdir",   "fsRmdir",   "fsList",
+      "fsStat",       "fsCwd",      "fsChdir",    "range",     "$range",    "$nonNull",
+      "$slice",       "$setClass",  "$wait",      "cstring",   "buffer",    "bufferPtrAt",
+      "cstr",         "byteLen",    "loadByte",   "storeByte", "intToPtr",  "ptrToInt",
+      "free",         "doubleBits", "bitsDouble", "floatBits", "bitsFloat", "arenaMark",
+      "arenaRelease",
   };
   return names;
 }
@@ -15791,6 +17447,7 @@ struct Lowering {
 
   void planGlobals();
   void emitProto(const Bytecode& proto, std::size_t protoIndex);
+  void emitExport(const ExportedFunction& fn);
   void emitInstruction(const Bytecode& proto, const Instruction& instr,
                        const std::vector<std::uint32_t>& regTag,
                        const std::vector<std::uint32_t>& regPayload,
@@ -15884,6 +17541,27 @@ void Lowering::planGlobals() {
   std::unordered_set<std::string> asmNames;
   for (const Bytecode* proto : protos) {
     for (const AsmFunction& fn : proto->asmFns) asmNames.insert(fn.name);
+  }
+  // A used `extern "C"` symbol has no host in WebAssembly. The read count is
+  // the signal when the compiler did not record a `nativeUses` entry (an
+  // unqualified call through a `.*` import): a declaration emits exactly one
+  // read of its own name, so a second read is a use. A declared-but-unused
+  // symbol stays harmless, matching the AOT rule.
+  std::unordered_map<std::string, int> externDeclarations;
+  std::unordered_map<std::string, int> externReads;
+  for (const Bytecode* proto : protos) {
+    std::unordered_set<std::string> declared;
+    for (const ExternSymbol& symbol : proto->externs) declared.insert(symbol.name);
+    for (const std::string& name : declared) externDeclarations[name]++;
+    for (const Instruction& instr : proto->code) {
+      if (instr.op == OpCode::GETGLOBAL) externReads[wasmNameOf(*proto, instr.b)]++;
+    }
+  }
+  for (const std::string& name : externNames) {
+    if (builtins.find(name) != builtins.end()) continue;
+    if (externReads[name] <= externDeclarations[name]) continue;
+    throw LoweringError("lowering: extern \"C\" symbol '" + name +
+                        "' cannot be resolved by the WebAssembly backend");
   }
   for (const std::string& name : usedNatives) {
     if (asmNames.find(name) != asmNames.end()) {
@@ -16313,6 +17991,38 @@ void Lowering::emitInstruction(
       callPair(rt.opIn, instr.b, instr.c);
       storeReg(instr.a);
       break;
+    case OpCode::ARENA_MARK:
+      // PHASE 14.1, the implicit loop mark: the cursor is global 0, so the mark
+      // is its value as an int. The `arenaMark()` builtin is the same two
+      // instructions without the arity check.
+      f.i64c(static_cast<std::int64_t>(kInt));
+      f.gget(0);
+      f.i64ExtendI32U();
+      storeReg(instr.a);
+      break;
+    case OpCode::ARENA_RELEASE: {
+      // The clamp `arenaRelease()` performs, without its checks: only the
+      // compiler emits the pair, so the operand is always a mark it took.
+      const std::uint32_t mark = f.addLocal(kI32);
+      f.lget(regPayload.at(static_cast<std::size_t>(instr.a)));
+      f.i32WrapI64();
+      f.lset(mark);
+      f.lget(mark);
+      f.gget(1);
+      f.i32GeU();
+      f.lget(mark);
+      f.gget(0);
+      f.i32LeU();
+      f.i32And();
+      f.if_();
+      f.lget(mark);
+      f.gset(0);
+      f.else_();
+      f.gget(1);
+      f.gset(0);
+      f.end();
+      break;
+    }
     case OpCode::HALT:
       loadReg(0);
       f.ret();
@@ -16371,6 +18081,103 @@ void Lowering::emitInstruction(
       storeReg(instr.a);
       break;
   }
+}
+
+void Lowering::emitExport(const ExportedFunction& fn) {
+  const Bytecode* body = nullptr;
+  for (const Bytecode* proto : protos) {
+    if (proto->name == fn.name) {
+      body = proto;
+      break;
+    }
+  }
+  if (body == nullptr) {
+    throw LoweringError("wasm: export fn '" + fn.name + "' has no compiled body");
+  }
+  if (fn.name == "_start" || fn.name == "memory" || fn.name == "__oskel_invoke" ||
+      fn.name == "__oskel_alloc") {
+    throw LoweringError("wasm: export fn '" + fn.name + "' uses a reserved export name");
+  }
+
+  std::vector<std::uint8_t> params;
+  for (const std::string& type : fn.paramTypes) {
+    if (type == "int" || type == "bool") {
+      params.push_back(kI32);
+    } else if (type == "double") {
+      params.push_back(kF64);
+    } else {
+      throw LoweringError("wasm: export fn '" + fn.name + "': parameter type '" + type +
+                          "' cannot cross the WebAssembly boundary");
+    }
+  }
+  std::vector<std::uint8_t> results;
+  if (fn.returnType != "void" && !fn.returnType.empty()) {
+    if (fn.returnType == "int" || fn.returnType == "bool") {
+      results.push_back(kI32);
+    } else if (fn.returnType == "double") {
+      results.push_back(kF64);
+    } else {
+      throw LoweringError("wasm: export fn '" + fn.name + "': return type '" + fn.returnType +
+                          "' cannot cross the WebAssembly boundary");
+    }
+  }
+
+  const std::uint32_t index = m.reserveFunction(m.typeFor(params, results));
+  Func f(m, index, params);
+  const std::uint32_t window = f.addLocal(kI32);
+  if (fn.paramTypes.empty()) {
+    f.i32c(0);
+  } else {
+    f.i32c(static_cast<std::int32_t>(16 * fn.paramTypes.size()));
+    f.call(rt.alloc);
+  }
+  f.lset(window);
+  for (std::size_t i = 0; i < fn.paramTypes.size(); ++i) {
+    f.lget(window);
+    f.i32c(static_cast<std::int32_t>(16 * i));
+    f.i32Add();
+    std::uint64_t tag = kInt;
+    if (fn.paramTypes[i] == "double") {
+      tag = kDouble;
+    } else if (fn.paramTypes[i] == "bool") {
+      tag = kBool;
+    }
+    f.i64c(static_cast<std::int64_t>(tag));
+    f.i64Store(0);
+    f.lget(window);
+    f.i32c(static_cast<std::int32_t>(16 * i));
+    f.i32Add();
+    f.lget(static_cast<std::uint32_t>(i));
+    if (fn.paramTypes[i] == "double") {
+      f.i64ReinterpretF64();
+    } else if (fn.paramTypes[i] == "bool") {
+      f.i64ExtendI32U();
+    } else {
+      f.i64ExtendI32S();
+    }
+    f.i64Store(8);
+  }
+  f.lget(window);
+  f.i32c(static_cast<std::int32_t>(fn.paramTypes.size()));
+  f.i32c(0);
+  f.call(protoFunc.at(body));
+
+  if (fn.returnType == "void" || fn.returnType.empty()) {
+    f.drop();
+    f.drop();
+  } else {
+    const std::uint32_t resultTag = f.addLocal(kI64);
+    const std::uint32_t resultPayload = f.addLocal(kI64);
+    f.lset(resultPayload);
+    f.lset(resultTag);
+    f.lget(resultPayload);
+    if (fn.returnType == "double") {
+      f.f64ReinterpretI64();
+    } else {
+      f.i32WrapI64();
+    }
+  }
+  m.exports.emplace_back(fn.name, index);
 }
 
 void Lowering::emitProto(const Bytecode& proto, std::size_t protoIndex) {
@@ -16649,6 +18456,8 @@ std::vector<std::uint8_t> Lowering::run() {
   }
 
   for (std::size_t i = 0; i < protos.size(); ++i) emitProto(*protos[i], i);
+
+  for (const ExportedFunction& fn : root.exportedFns) emitExport(fn);
 
   // Static closure per seeded builtin, plus a data segment that puts the
   // `Func` value in its global slot.

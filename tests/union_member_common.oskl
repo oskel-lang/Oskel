@@ -1,0 +1,64 @@
+// A member every alternative of a union answers is read at their common type; a
+// `match` arm is what unlocks the member only one alternative has. The rule is
+// compile-time metadata, so the file runs identically on the VM, in a compiled
+// image and in a module.
+
+class Point {
+  x: int;
+  fn init(v: int) { self.x = v; }
+}
+
+class Spot {
+  x: int;
+  fn init(v: int) { self.x = v; }
+}
+
+class Size {
+  w: int;
+  fn init(v: int) { self.w = v; }
+}
+
+// A field both alternatives declare is typed from them, so it assigns to an int.
+fn sharedField(): int {
+  let p: Point | Spot = Spot(2);
+  let x: int = p.x;
+  return x;
+}
+assertEq(sharedField(), 2);
+
+// `length` is a property of both halves, so the union keeps it.
+fn sharedLength(): int {
+  let s: string | array = "abc";
+  let n: int = s.length;
+  return n;
+}
+assertEq(sharedLength(), 3);
+
+// A map is open: it answers whatever the error half declares.
+fn errorHalf(): string {
+  let u: error | map = error("boom", 3);
+  let m: string = u.message;
+  assertEq(u.code, 3);
+  return m;
+}
+assertEq(errorHalf(), "boom");
+
+// A union that disagrees needs a `match`: each arm narrows to one alternative
+// and reads the member that alternative declares. A class pattern is a runtime
+// type test that cannot prove an alternative gone (a subclass reports its own
+// name), so the match needs a `default`.
+fn describe(shape: Point | Size): string {
+  match (shape) {
+    case Point: {
+      return "point:" + str(shape.x);
+    }
+    case Size: {
+      return "size:" + str(shape.w);
+    }
+    default: {
+      return "?";
+    }
+  }
+}
+assertEq(describe(Point(4)), "point:4");
+assertEq(describe(Size(9)), "size:9");

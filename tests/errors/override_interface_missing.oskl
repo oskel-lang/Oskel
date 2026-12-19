@@ -1,0 +1,14 @@
+// expect-exit: 65
+// expect-message: has no parent and no implemented interface declares it
+// Implementing an interface makes its methods overridable, but not any name:
+// `bark` is not part of the contract.
+interface Speaker {
+  fn speak(): string;
+}
+
+class Dog implements Speaker {
+  @Override
+  fn speak(): string { return "woof"; }
+  @Override
+  fn bark(): string { return "yip"; }
+}

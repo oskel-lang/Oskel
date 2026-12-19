@@ -5,46 +5,65 @@ process included; the `startup` row is the process baseline to subtract. `fail` 
 implementation is installed and its output was wrong or it crashed -- the footnote names
 the reason -- and `n/a` that its runtime is not installed here.
 
-- measured: 2026-12-01 on AMD EPYC 9B14, Linux 6.8.0-1055-gke
+- measured: 2026-12-07 on AMD EPYC 9B14, Linux 6.8.0-1055-gke
 - engine: `/workspace/project/Oskel/build/oskel`
 
-| benchmark | oskel-vm | oskel-nojit | oskel-aot | oskel-wasm | c | rust | go | java | python | node | lua |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| startup | 1.6 | 1.6 | 0.2 | 29.0 | 0.8 | 1.0 | 1.5 | 32.4 | 11.7 | 26.8 | 1.2 |
-| fib | 744.1 | 740.8 | 27.8 | 80.0 | 2.0 | 2.9 | 6.6 | 46.1 | 106.6 | 38.7 | 46.2 |
-| arrays | 122.2 | 119.4 | 9.0 | 49.5 | 1.9 | 2.0 | 9.7 | 52.3 | 40.3 | 49.1 | 11.8 |
-| strings | 23.1 | 23.6 | 5.3 | 40.2 | 2.4 | 2.9 | 5.1 | 72.2 | 18.3 | 35.2 | 11.5 |
+| benchmark | oskel-vm | oskel-nojit | oskel-aot | oskel-wasm | c | cpp | rust | go | java | python | node | lua |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| startup | 1.6 | 1.6 | 0.3 | 34.2 | 0.7 | 0.7 | 1.0 | 1.6 | 34.4 | 12.0 | 30.1 | 1.1 |
+| fib | 838.7 | 824.5 | 37.6 | 82.2 | 2.0 | 2.0 | 2.9 | 6.1 | 49.9 | 106.5 | 39.0 | 46.3 |
+| arith | 14.4 | 4583.9 | 12.4 | 415.9 | 0.7 | 0.7 | 0.9 | 9.3 | 53.1 | 2278.2 | 52.3 | 120.5 |
+| arrays | 143.2 | 144.5 | 8.8 | 51.3 | 1.6 | 3.7 | 1.9 | 9.6 | 56.4 | 33.2 | 43.3 | 11.9 |
+| strings | 26.6 | 26.4 | 4.6 | 45.1 | 2.6 | 2.6 | 3.0 | 5.2 | 68.3 | 18.6 | 39.1 | 11.8 |
+| classes | 1239.3 | 1246.3 | 70.8 | 313.4 | 0.7 | 0.7 | 0.9 | 1.8 | 76.6 | 101.9 | 35.8 | 56.3 |
+| classes-shared | 1101.6 | 1091.4 | 60.8 | 244.7 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 
 Same numbers relative to `oskel-aot` (lower is better):
 
-| benchmark | oskel-vm | oskel-nojit | oskel-wasm | c | rust | go | java | python | node | lua |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| startup | x6.34 | x6.40 | x116.75 | x3.29 | x3.89 | x6.12 | x130.48 | x47.10 | x107.94 | x4.68 |
-| fib | x26.77 | x26.65 | x2.88 | x0.07 | x0.10 | x0.24 | x1.66 | x3.83 | x1.39 | x1.66 |
-| arrays | x13.63 | x13.32 | x5.52 | x0.21 | x0.22 | x1.09 | x5.83 | x4.50 | x5.48 | x1.32 |
-| strings | x4.32 | x4.43 | x7.55 | x0.46 | x0.55 | x0.96 | x13.54 | x3.43 | x6.60 | x2.15 |
+| benchmark | oskel-vm | oskel-nojit | oskel-wasm | c | cpp | rust | go | java | python | node | lua |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| startup | x5.97 | x5.95 | x129.03 | x2.55 | x2.49 | x3.68 | x5.89 | x129.53 | x45.05 | x113.47 | x4.22 |
+| fib | x22.29 | x21.91 | x2.19 | x0.05 | x0.05 | x0.08 | x0.16 | x1.33 | x2.83 | x1.04 | x1.23 |
+| arith | x1.17 | x371.09 | x33.67 | x0.05 | x0.06 | x0.07 | x0.75 | x4.30 | x184.43 | x4.23 | x9.76 |
+| arrays | x16.29 | x16.43 | x5.83 | x0.19 | x0.42 | x0.22 | x1.09 | x6.42 | x3.77 | x4.92 | x1.35 |
+| strings | x5.75 | x5.70 | x9.75 | x0.56 | x0.56 | x0.66 | x1.12 | x14.76 | x4.01 | x8.44 | x2.54 |
+| classes | x17.50 | x17.60 | x4.42 | x0.01 | x0.01 | x0.01 | x0.03 | x1.08 | x1.44 | x0.51 | x0.80 |
+| classes-shared | x18.12 | x17.95 | x4.03 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 
 Commands:
 
-- `oskel-vm`: `/workspace/project/Oskel/build/oskel /workspace/project/Oskel/benchmarks/startup.oskl`
-- `oskel-nojit`: `/workspace/project/Oskel/build/oskel --no-jit /workspace/project/Oskel/benchmarks/startup.oskl`
+- `oskel-vm`: `/workspace/project/Oskel/build/oskel /tmp/perfwt/benchmarks/startup.oskl`
+- `oskel-nojit`: `/workspace/project/Oskel/build/oskel --no-jit /tmp/perfwt/benchmarks/startup.oskl`
 - `oskel-aot`: `<build>/startup`
-- `oskel-wasm`: `/usr/local/bin/node /workspace/project/Oskel/tests/run_wasm.cjs <build>/startup.wasm`
+- `oskel-wasm`: `/usr/local/bin/node /tmp/perfwt/tests/run_wasm.cjs <build>/startup.wasm`
 - `c`: `<build>/startup_c`
+- `cpp`: `<build>/startup_cpp`
 - `rust`: `<build>/startup_rs`
 - `go`: `<build>/startup_go`
 - `java`: `/usr/bin/java -cp <build>/startup_java startup`
-- `python`: `/usr/local/bin/python3 /workspace/project/Oskel/benchmarks/startup.py`
-- `node`: `/usr/local/bin/node /workspace/project/Oskel/benchmarks/startup.js`
-- `lua`: `/usr/bin/lua5.4 /workspace/project/Oskel/benchmarks/startup.lua`
+- `python`: `/usr/local/bin/python3 /tmp/perfwt/benchmarks/startup.py`
+- `node`: `/usr/local/bin/node /tmp/perfwt/benchmarks/startup.js`
+- `lua`: `/usr/bin/lua5.4 /tmp/perfwt/benchmarks/startup.lua`
+
+Not measured:
+
+- `classes-shared/c`: no classes-shared.c
+- `classes-shared/cpp`: no classes-shared.cpp
+- `classes-shared/go`: no classes-shared.go
+- `classes-shared/java`: no classes-shared.java
+- `classes-shared/lua`: no classes-shared.lua
+- `classes-shared/node`: no classes-shared.js
+- `classes-shared/python`: no classes-shared.py
+- `classes-shared/rust`: no classes-shared.rs
 
 Runtimes:
 
-- `oskel-vm`: Oskel 0.4.0
+- `oskel-vm`: Oskel 0.6.0
 - `c`: cc (Debian 14.2.0-19) 14.2.0
+- `cpp`: c++ (Debian 14.2.0-19) 14.2.0
 - `rust`: rustc 1.85.1 (4eb161250 2025-03-15) (built from a source tarball)
 - `go`: go version go1.24.4 linux/amd64
-- `java`: openjdk version "21.0.13" 2026-10-20
+- `java`: openjdk version "21.0.13.1" 2026-11-17
 - `python`: Python 3.13.15
-- `node`: v24.22.2
+- `node`: v24.22.3
 - `lua`: Lua 5.4.7  Copyright (C) 1994-2024 Lua.org, PUC-Rio

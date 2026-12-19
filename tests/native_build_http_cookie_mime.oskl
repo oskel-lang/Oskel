@@ -1,0 +1,58 @@
+// `std.http.mime` and `std.http.cookie` on the VM, under `oskel build` and on
+// WebAssembly. The harness compares stdout byte for byte, so there is no
+// assertion here.
+
+import std.http.mime as mime;
+import std.http.cookie as cookie;
+import std.http.CookieJar as CookieJar;
+
+print("mime =", mime.typeFor("index.HTML"), mime.typeFor("/a/logo.PNG?x=1"));
+print("mime =", mime.typeFor("README"), mime.extensionFor("application/json; charset=utf-8"));
+print("mime =", mime.extensionFor("application/x-unknown"), mime.charsetOf("text/plain; charset=utf-8"));
+print("mime =", mime.isTextual("application/json"), mime.isTextual("image/png"), mime.isTextual("bad"));
+
+let parsed = mime.parseType("Text/HTML; Charset=\"UTF-8\"; boundary=\"a;b\"");
+print("mime =", parsed.mediaType, parsed.type, parsed.subtype,
+parsed.parameters["charset"], parsed.parameters["boundary"]);
+print("mime =", mime.formatType("text/html", {charset: "utf-8"}));
+print("mime =", mime.formatType("text/plain", {note: "two words"}));
+
+print("cookie =", cookie.parseHeader("a=1; b=\"two\"; empty="));
+print("cookie =", cookie.formatCookie("a", "1"));
+let set = cookie.parseSetCookie(
+"sid=abc; Path=/app; Domain=.Example.com; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Secure; HttpOnly; SameSite=Lax; Partitioned");
+print("cookie =", set.name, set.value, set.path, set.domain, set.expiresAt,
+set.secure, set.httpOnly, set.sameSite, set.extensions);
+print("cookie =", cookie.formatSetCookie(set));
+print("cookie =", cookie.formatSetCookie(cookie.parseSetCookie("sid=abc; Max-Age=60; Secure")));
+print("cookie =", cookie.defaultPath("/app/home"), cookie.defaultPath("/app"),
+cookie.defaultPath("relative"));
+print("cookie =", cookie.domainMatches("sub.example.com", "example.com", false),
+cookie.domainMatches("sub.example.com", "example.com", true),
+cookie.pathMatches("/app/home", "/app"), cookie.pathMatches("/application", "/app"));
+
+let jar = CookieJar();
+jar.store("sid=abc; Path=/app; Domain=example.com; Secure; HttpOnly; SameSite=Lax",
+"https://example.com/app/login");
+print("jar =", jar.size(), jar.headerFor("https://example.com/app/home"));
+print("jar =", jar.headerFor("https://example.com/app"),
+jar.headerFor("https://example.com/application"));
+print("jar =", jar.headerFor("https://sub.example.com/app/home"),
+jar.headerFor("https://notexample.com/app/home"),
+jar.headerFor("http://example.com/app/home"));
+
+jar.store("theme=dark; Path=/", "https://example.com/app/login");
+print("jar =", jar.size(), jar.headerFor("https://example.com/app/home"));
+jar.storeHeaders([
+{name: "Set-Cookie", value: "lang=es; Path=/"},
+{name: "X-Other", value: "ignored"}
+], "https://example.com/");
+print("jar =", jar.headerFor("https://example.com/"));
+jar.store("sid=; Max-Age=0; Path=/app", "https://example.com/app/login");
+print("jar =", jar.size(), jar.headerFor("https://example.com/app/home"));
+jar.store("old=1; Expires=Wed, 21 Oct 2015 07:28:00 GMT", "https://example.com/");
+print("jar =", jar.size(), jar.headerFor("https://example.com/"));
+
+let stored = jar.cookies();
+print("jar =", len(stored), stored[0].name, stored[1].name);
+print("jar =", jar.clear().size(), jar.isEmpty());

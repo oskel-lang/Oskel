@@ -1,0 +1,80 @@
+# std.internal.skia_window
+
+Internal: present a `std.ui` tree through Skia and SDL3.
+
+`std.ui.window` is the public entry point. This module owns the SDL window,
+the streaming texture and the raster Skia surface; it never appears in user
+code or in the public documentation.
+
+A frame compares its display list with the previous one, clears and redraws
+only the changed rectangle, copies that rectangle out of the snapshot and
+uploads it to the SDL texture. The canvas keeps the rest of the frame, so a
+hover repaints one widget instead of the window. A frame with no damage is
+not presented. `maxFrames <= 0` runs until the user closes the window or
+presses Escape; a positive value makes the loop finite for a headless test.
+
+## Classes
+
+### `Target`
+
+Owns the raster surface and the streaming texture that present one frame.
+A resize recreates all of them together, so no frame can upload a buffer of
+the old size into a texture of the new one.
+
+**Fields**
+
+- `width: int` — The window width in pixels.
+- `height: int` — The window height in pixels.
+- `logicalWidth: int` — The logical width.
+- `logicalHeight: int` — The logical height.
+- `scale: double` — The display scale factor.
+- `renderer: ptr` — The SDL renderer.
+- `texture: ptr` — The streaming texture the frame is uploaded to.
+- `surface` — The Skia surface.
+- `canvas` — The Skia canvas.
+- `pixels: ptr` — The frame pixels.
+- `previous` — The previous frame, used for damage tracking.
+- `presented: int` — True once the frame was presented.
+
+**Methods**
+
+#### `init(renderer: ptr, width: int, height: int)`
+
+Creates a window and its Skia surface.
+
+#### `close()`
+
+Closes the window.
+
+#### `invalidate(): void`
+
+Requests a repaint.
+
+#### `resize(width: int, height: int): bool`
+
+Resizes the window.
+
+#### `resizePixels(logicalWidth: int, logicalHeight: int, pixelWidth: int, pixelHeight: int): bool`
+
+Resizes the pixel buffer.
+
+#### `frame(root): bool`
+
+Returns the current frame buffer.
+
+## Functions
+
+### `measure(text: string, size: int, rest...: any): int`
+
+Measures `text` with the renderer's font.
+
+### `keyName(code: int): string`
+
+### `click(root: any, x: int, y: int): bool`
+
+Sends a synthetic click at `x, y`.
+
+### `run(title: string, root: any, width: int, height: int, maxFrames: int): int`
+
+Runs the event loop, rendering `root` until the window closes.
+

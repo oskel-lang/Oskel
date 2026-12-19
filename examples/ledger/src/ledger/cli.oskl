@@ -27,37 +27,37 @@ fn spec(): map {
     name: "ledger",
     description: "A double-entry accounting example.",
     options: [
-      {name: "data", short: "d", kind: "string", def: "data/ledger.json",
-        help: "Ledger file (default data/ledger.json)."},
-      {name: "color", kind: "flag", help: "Colour the report headings."},
-      {name: "verbose", short: "v", kind: "flag", help: "Log loaded and posted entries."},
+    {name: "data", short: "d", kind: "string", def: "data/ledger.json",
+      help: "Ledger file (default data/ledger.json)."},
+    {name: "color", kind: "flag", help: "Colour the report headings."},
+    {name: "verbose", short: "v", kind: "flag", help: "Log loaded and posted entries."},
     ],
     positionals: [
-      {name: "command"},
-      {name: "args", variadic: true},
+    {name: "command"},
+    {name: "args", variadic: true},
     ],
   };
 }
 
 fn usage(): string {
   return cli.usage(spec()) + "\n"
-    + "Commands:\n"
-    + "  demo                         Print a sample ledger (the default).\n"
-    + "  init                         Create data/ledger.json with the default chart.\n"
-    + "  account add <code> <name> <type>   Add an account (asset, liability, equity, income, expense).\n"
-    + "  post <date> <memo> <code>:<debit>:<credit> ...   Post a balanced entry.\n"
-    + "  list                         Print the journal.\n"
-    + "  balance [code]               Print every balance, or one account.\n"
-    + "  trial                        Print the trial balance.\n"
-    + "  income                       Print the income statement.\n"
-    + "  sheet                        Print the balance sheet.\n"
-    + "  import <file.csv>            Import journal lines from CSV.\n"
-    + "  export <file.csv>            Export the journal to CSV.\n"
-    + "  version                      Print the version.\n"
-    + "  help                         Print this help.\n"
-    + "\n"
-    + "A post line writes the account code, then the debit and the credit;\n"
-    + "leave one side empty, for example `1000:25000:` or `3000::25000`.\n";
+  + "Commands:\n"
+  + "  demo                         Print a sample ledger (the default).\n"
+  + "  init                         Create data/ledger.json with the default chart.\n"
+  + "  account add <code> <name> <type>   Add an account (asset, liability, equity, income, expense).\n"
+  + "  post <date> <memo> <code>:<debit>:<credit> ...   Post a balanced entry.\n"
+  + "  list                         Print the journal.\n"
+  + "  balance [code]               Print every balance, or one account.\n"
+  + "  trial                        Print the trial balance.\n"
+  + "  income                       Print the income statement.\n"
+  + "  sheet                        Print the balance sheet.\n"
+  + "  import <file.csv>            Import journal lines from CSV.\n"
+  + "  export <file.csv>            Export the journal to CSV.\n"
+  + "  version                      Print the version.\n"
+  + "  help                         Print this help.\n"
+  + "\n"
+  + "A post line writes the account code, then the debit and the credit;\n"
+  + "leave one side empty, for example `1000:25000:` or `3000::25000`.\n";
 }
 
 fn _amount(text: any): map {
@@ -75,7 +75,7 @@ fn _fail(message: string, code: int): int {
 fn _version(color: bool): int {
   let value = semver.parse(VERSION);
   let line = "ledger " + semver.format(value) + "  (major " + str(value.major)
-    + ", minor " + str(value.minor) + ", patch " + str(value.patch) + ")";
+  + ", minor " + str(value.minor) + ", patch " + str(value.patch) + ")";
   print(color ? terminal.bold(line) : line);
   return 0;
 }
@@ -130,10 +130,10 @@ fn _post(book: map, args: array, dataPath: string): int {
   if (len(memo) == 0) {
     return _fail("the memo must not be empty", 2);
   }
-  var lines = [];
+  let lines = [];
   var debitTotal = money.zero();
   var creditTotal = money.zero();
-  for lineSpec in args[2:len(args)] {
+  for lineSpec in args[2: len(args)] {
     let parts = lineSpec.split(":");
     if (len(parts) != 3) {
       return _fail("expected <code>:<debit>:<credit>, got '" + lineSpec + "'", 2);
@@ -161,7 +161,7 @@ fn _post(book: map, args: array, dataPath: string): int {
   }
   if (!money.equals(debitTotal, creditTotal)) {
     return _fail("the entry does not balance (debits " + money.format(debitTotal)
-      + ", credits " + money.format(creditTotal) + ")", 1);
+    + ", credits " + money.format(creditTotal) + ")", 1);
   }
   let entry = journal.entry(date, memo, lines);
   core.post(book, entry);

@@ -1,6 +1,7 @@
 // `std.ui` is pure Oskel over the portable primitive surface: layout, display
 // list and hit testing must agree on the VM and under `oskel build`.
 import std.ui as ui;
+import std.ui.widgets.Component as Component;
 
 fn assertEq(actual: any, expected: any): void {
   if (actual != expected) {
@@ -15,6 +16,25 @@ fn findCommand(commands: array, kind: string): any {
     }
   }
   return nil;
+}
+
+fn findText(commands: array, text: string): any {
+  for i in 0..len(commands) {
+    if (commands[i].kind == "text" && commands[i].text == text) {
+      return commands[i];
+    }
+  }
+  return nil;
+}
+
+fn countKind(commands: array, kind: string): int {
+  var count = 0;
+  for i in 0..len(commands) {
+    if (commands[i].kind == kind) {
+      count = count + 1;
+    }
+  }
+  return count;
 }
 
 fn findCaret(commands: array): any {
@@ -51,6 +71,22 @@ let root = ui.Window("Demo", 200, 120,
   ]));
 ui.layout(root, 200, 120);
 
+// A responsive window follows the viewport; a plain window keeps the size it
+// was built with.
+let responsive = ui.Window("Responsive", 200, 120,
+  ui.Text("R", 10)).withResponsive();
+ui.layout(responsive, 120, 80);
+assertEq(responsive.width, 120);
+assertEq(responsive.height, 80);
+assertEq(responsive.child.w, 120);
+ui.layout(responsive, 300, 160);
+assertEq(responsive.width, 300);
+assertEq(responsive.height, 160);
+let fixed = ui.Window("Fixed", 200, 120, ui.Text("F", 10));
+ui.layout(fixed, 300, 160);
+assertEq(fixed.width, 200);
+assertEq(fixed.height, 120);
+
 // Widgets are class instances, so `type` reports the class name.
 assertEq(type(root), "Window");
 assertEq(type(root.child), "Column");
@@ -66,9 +102,9 @@ assert(!label.setPressed(10, 10));
 
 // Every widget extends the shared Component base, which owns bounds and
 // pointer state. A bare Component is a valid, invisible widget.
-let component: ui.Component = root.child.children[1];
+let component: Component = root.child.children[1];
 assertEq(type(component), "Button");
-let base = ui.Component();
+let base = Component();
 assertEq(type(base), "Component");
 assertEq(base.measure(10, (text: any, size: any) => len(text) * size)[0], 0);
 base.place(1, 2, 10, 20, (text: any, size: any) => len(text) * size);
@@ -162,8 +198,9 @@ assertEq(textDamage[1], textY);
 assertEq(textDamage[2], textRight - textX);
 assertEq(textDamage[3], textBottom - textY);
 
-// A changed clip invalidates the whole frame: later commands can move or
-// disappear without their own bounds changing.
+// A changed clip damages the union of the old and the new clip rectangle:
+// what the old clip showed has to be erased or repainted, and the new one may
+// reveal a different band. It is not the whole frame any more.
 let clipRoot = ui.Window("Clip", 40, 40,
   ui.Scroll(10, ui.Column(0, [ui.Text("A", 10)])));
 ui.layout(clipRoot, 40, 40);
@@ -178,7 +215,7 @@ let clipDamage = ui.damage(clipBefore, clipAfter, 40, 40);
 assertEq(clipDamage[0], 0);
 assertEq(clipDamage[1], 0);
 assertEq(clipDamage[2], 40);
-assertEq(clipDamage[3], 40);
+assert(clipDamage[3] >= 10);
 
 // The damage checks moved the pointer; the pointer-state test starts clean.
 _ = ui.pointerCancel(root);
@@ -262,18 +299,20 @@ assertEq(checks, 1);
 assertEq(lastCheck, true);
 assertEq(controlHit.checked, true);
 let checked = ui.commands(control);
-assertEq(len(checked), 5);
+assertEq(len(checked), 7);
 assertEq(checked[1].color, 0xFFD1D5DB);
 assertEq(checked[2].color, 0xFF2563EB);
-assertEq(checked[2].w, 8);
-assertEq(checked[2].h, 8);
-assertEq(checked[3].text, "Accept");
+assertEq(checked[2].w, 12);
+assertEq(checked[2].h, 12);
+assertEq(countKind(checked, "line"), 2);
+assert(findText(checked, "Accept") != nil);
+assertEq(findText(checked, "✓"), nil);
 
 assertEq(ui.click(control, 8, 8), true);
 assertEq(checks, 2);
 assertEq(lastCheck, false);
 assertEq(controlHit.checked, false);
-assertEq(len(ui.commands(control)), 4);
+assertEq(countKind(ui.commands(control), "line"), 0);
 
 // A row places the next widget after the checkbox's measured width.
 let measuredCheck = ui.Window("Check row", 200, 30,
@@ -844,6 +883,123 @@ assertEq(ui.commands(styledSlider)[0].color, 0xFF111111);
 assertEq(ui.commands(styledSlider)[1].color, 0xFF222222);
 assertEq(ui.commands(styledSlider)[2].color, 0xFF333333);
 
+// A vertical slider maps the pointer to y, fills upward from the bottom and
+// swaps its preferred dimensions; Up increases and Down decreases.
+var verticalCount = 0;
+var lastVertical = 0;
+fn onVertical(value: int): void {
+  verticalCount = verticalCount + 1;
+  lastVertical = value;
+}
+let vertical = ui.Slider(0, 100, 50, onVertical).withVertical(true);
+assertEq(vertical.measure(200, (text: any, size: any) => len(text) * size)[0],
+         24);
+assertEq(vertical.measure(200, (text: any, size: any) => len(text) * size)[1],
+         160);
+let verticalRoot = ui.Window("Vertical slider", 24, 160, vertical);
+ui.layout(verticalRoot, 24, 160);
+let verticalCommands = ui.commands(vertical);
+assertEq(len(verticalCommands), 3);
+assertEq(verticalCommands[0].kind, "rect");
+assertEq(verticalCommands[0].x, 9);
+assertEq(verticalCommands[0].y, 8);
+assertEq(verticalCommands[0].w, 6);
+assertEq(verticalCommands[0].h, 144);
+assertEq(verticalCommands[1].x, 9);
+assertEq(verticalCommands[1].y, 80);
+assertEq(verticalCommands[1].w, 6);
+assertEq(verticalCommands[1].h, 72);
+assertEq(verticalCommands[2].x, 4);
+assertEq(verticalCommands[2].y, 72);
+assertEq(verticalCommands[2].w, 16);
+assertEq(verticalCommands[2].h, 16);
+assertEq(type(ui.hitTest(verticalRoot, 11, 80)), "Slider");
+
+assertEq(type(ui.focusNext(verticalRoot)), "Slider");
+assert(ui.pointerDown(verticalRoot, 11, 8));
+assertEq(vertical.value, 100);
+assertEq(verticalCount, 1);
+assertEq(lastVertical, 100);
+assert(ui.pointerDrag(verticalRoot, 11, 80));
+assertEq(vertical.value, 50);
+assertEq(verticalCount, 2);
+assert(ui.pointerDrag(verticalRoot, 11, 152));
+assertEq(vertical.value, 0);
+assertEq(verticalCount, 3);
+assertEq(ui.pointerUp(verticalRoot, 11, 152), false);
+assert(!vertical.pressed);
+assert(!vertical.dragging);
+assertEq(ui.adjustFocused(verticalRoot, -1), true);
+assertEq(vertical.value, 1);
+assertEq(ui.adjustFocused(verticalRoot, 1), true);
+assertEq(vertical.value, 0);
+assertEq(ui.adjustFocused(verticalRoot, 1), false);
+_ = vertical.withVertical(false);
+assertEq(vertical.measure(200, (text: any, size: any) => len(text) * size)[0],
+         160);
+assertEq(vertical.measure(200, (text: any, size: any) => len(text) * size)[1],
+         24);
+
+// Tick marks sit on the track every `tickStep` values in both orientations;
+// the maximum is always marked even when the step does not land on it.
+var tickCount = 0;
+fn onTick(value: int): void {
+  tickCount = tickCount + 1;
+}
+let ticked = ui.Slider(0, 100, 50, onTick).withStep(10).withTicks(25);
+let tickedRoot = ui.Window("Ticks", 200, 24, ticked);
+ui.layout(tickedRoot, 200, 24);
+let tickCommands = ui.commands(ticked);
+assertEq(len(tickCommands), 8);
+assertEq(tickCommands[2].kind, "rect");
+assertEq(tickCommands[2].x, 7);
+assertEq(tickCommands[2].y, 7);
+assertEq(tickCommands[2].w, 2);
+assertEq(tickCommands[2].h, 10);
+assertEq(tickCommands[3].x, 53);
+assertEq(tickCommands[4].x, 99);
+assertEq(tickCommands[5].x, 145);
+assertEq(tickCommands[6].x, 191);
+assertEq(tickCommands[7].x, 92);
+assertEq(tickCommands[7].y, 4);
+assertEq(tickCommands[2].color, 0xFF111827);
+_ = ticked.withTickColor(0xFFABCDEF);
+assertEq(ui.commands(ticked)[2].color, 0xFFABCDEF);
+_ = ticked.withTicks(0);
+assertEq(len(ui.commands(ticked)), 3);
+
+let uneven = ui.Slider(0, 10, 5, onTick).withTicks(4);
+let unevenRoot = ui.Window("Uneven ticks", 200, 24, uneven);
+ui.layout(unevenRoot, 200, 24);
+let unevenCommands = ui.commands(uneven);
+assertEq(len(unevenCommands), 7);
+assertEq(unevenCommands[3].x, 80);
+assertEq(unevenCommands[4].x, 154);
+assertEq(unevenCommands[5].x, 191);
+
+let verticalTicked = ui.Slider(0, 100, 50, onTick)
+  .withVertical(true)
+  .withTicks(50);
+let verticalTickedRoot = ui.Window("Vertical ticks", 24, 160, verticalTicked);
+ui.layout(verticalTickedRoot, 24, 160);
+let verticalTickCommands = ui.commands(verticalTicked);
+assertEq(len(verticalTickCommands), 6);
+assertEq(verticalTickCommands[2].x, 7);
+assertEq(verticalTickCommands[2].y, 151);
+assertEq(verticalTickCommands[2].w, 10);
+assertEq(verticalTickCommands[2].h, 2);
+assertEq(verticalTickCommands[3].y, 79);
+assertEq(verticalTickCommands[4].y, 7);
+assertEq(verticalTickCommands[5].x, 4);
+assertEq(verticalTickCommands[5].y, 72);
+
+let disabledTicked = ui.Slider(0, 100, 50, onTick)
+  .withTicks(50)
+  .withDisabled(true);
+let disabledTickedRoot = ui.Window("Disabled ticks", 200, 24, disabledTicked);
+ui.layout(disabledTickedRoot, 200, 24);
+assertEq(ui.commands(disabledTicked)[2].color, 0xFF9CA3AF);
+
 // A List selects a row with a click or the arrow keys and reports the index.
 var pickCount = 0;
 var lastPick = -1;
@@ -989,6 +1145,246 @@ assertEq(ui.commands(styledList)[0].color, 0xFF010101);
 assertEq(ui.commands(styledList)[1].color, 0xFF030303);
 assertEq(ui.commands(styledList)[2].color, 0xFF050505);
 
+// A List can disable individual rows: they paint muted, take no hover or
+// selection background, and are skipped by clicks and keyboard navigation.
+var rowPickCount = 0;
+var lastRowPick = -1;
+fn onRowPick(index: int): void {
+  rowPickCount = rowPickCount + 1;
+  lastRowPick = index;
+}
+let rowList = ui.List(["Zero", "One", "Two", "Three"], 0, onRowPick)
+  .withDisabledItems([1, 2]);
+let rowListRoot = ui.Window("Disabled rows", 160, 120, rowList);
+ui.layout(rowListRoot, 160, 120);
+assertEq(rowList.isItemDisabled(0), false);
+assertEq(rowList.isItemDisabled(1), true);
+assertEq(rowList.isItemDisabled(2), true);
+assertEq(rowList.isItemDisabled(3), false);
+assertEq(rowList.select(1), false);
+assertEq(rowList.selected, 0);
+assertEq(rowList.select(2), false);
+assertEq(rowList.select(3), true);
+assertEq(rowList.selected, 3);
+assertEq(rowPickCount, 1);
+assertEq(lastRowPick, 3);
+assertEq(rowList.adjust(1), false);
+assertEq(rowList.adjust(-1), true);
+assertEq(rowList.selected, 0);
+assertEq(rowList.adjust(1), true);
+assertEq(rowList.selected, 3);
+assertEq(rowList.selectFirst(), true);
+assertEq(rowList.selected, 0);
+assertEq(rowList.selectLast(), true);
+assertEq(rowList.selected, 3);
+assertEq(rowList.selectFirst(), true);
+assertEq(rowList.selected, 0);
+assertEq(rowList.setHover(20, 44), true);
+assertEq(rowList.hoverIndex, -1);
+assertEq(rowList.setHover(20, 20), true);
+assertEq(rowList.hoverIndex, 0);
+let rowCommands = ui.commands(rowList);
+assertEq(rowCommands[3].color, rowList.disabledColor);
+assertEq(rowCommands[4].color, rowList.disabledColor);
+assertEq(rowCommands[5].color, rowList.color);
+rowPickCount = 0;
+lastRowPick = -1;
+assert(ui.pointerDown(rowListRoot, 20, 44));
+assertEq(rowList.selected, 0);
+assertEq(ui.pointerUp(rowListRoot, 20, 44), false);
+assertEq(rowPickCount, 0);
+_ = rowList.withDisabledItem(1, false);
+assertEq(rowList.isItemDisabled(1), false);
+assertEq(rowList.select(1), true);
+assertEq(rowPickCount, 1);
+assertEq(lastRowPick, 1);
+assertEq(rowList.setHover(20, 44), true);
+assertEq(rowList.hoverIndex, 1);
+_ = rowList.withDisabledItem(1, true);
+assertEq(rowList.hoverIndex, -1);
+_ = rowList.withDisabledItems([0, 1, 2, 3]);
+assertEq(rowList.adjust(1), false);
+assertEq(rowList.selectFirst(), false);
+assertEq(rowList.selectLast(), false);
+
+// A Table is a read-only grid: a header row plus one clipped text command per
+// cell. It takes no focus, so a click falls through to the widget behind it.
+let table = ui.Table(["Name", "Role", "Age"],
+  [["Ada", "Engineer", "36"],
+   ["Linus", "Maintainer", "54"],
+   ["Grace", "Admiral", "85"]]);
+let tableRoot = ui.Window("Table", 300, 140, table);
+ui.layout(tableRoot, 300, 140);
+assertEq(type(table), "Table");
+assertEq(table.measure(300, (text: any, size: any) => len(text) * size)[0], 320);
+assertEq(table.measure(300, (text: any, size: any) => len(text) * size)[1], 116);
+let tableCommands = ui.commands(table);
+assertEq(len(tableCommands), 38);
+assertEq(tableCommands[0].kind, "rect");
+assertEq(tableCommands[0].w, 300);
+assertEq(tableCommands[0].h, 140);
+assertEq(tableCommands[1].kind, "rect");
+assertEq(tableCommands[1].y, 8);
+assertEq(tableCommands[1].h, 28);
+assertEq(tableCommands[1].color, 0xFFE5E7EB);
+assertEq(tableCommands[2].kind, "clip");
+assertEq(tableCommands[2].w, 94);
+assertEq(tableCommands[4].kind, "clipEnd");
+let nameHeader = findText(tableCommands, "Name");
+assert(nameHeader != nil);
+assertEq(nameHeader.x, 16);
+assertEq(nameHeader.y, 29);
+assertEq(nameHeader.w, 78);
+assertEq(nameHeader.color, 0xFF374151);
+let roleHeader = findText(tableCommands, "Role");
+assertEq(roleHeader.x, 110);
+let ageHeader = findText(tableCommands, "Age");
+assertEq(ageHeader.x, 204);
+assertEq(ageHeader.w, 80);
+let adaCell = findText(tableCommands, "Ada");
+assertEq(adaCell.x, 16);
+assertEq(adaCell.y, 55);
+assertEq(adaCell.color, 0xFF111827);
+let graceCell = findText(tableCommands, "Grace");
+assertEq(graceCell.y, 103);
+assert(table.hitTest(10, 10) == nil);
+assert(ui.focusNext(tableRoot) == nil);
+assertEq(ui.pointerDown(tableRoot, 10, 10), false);
+assertEq(ui.pointerMove(tableRoot, 10, 10), false);
+assertEq(ui.click(tableRoot, 10, 10), false);
+
+// A short row leaves the missing cell blank instead of reading past its end.
+let shortTable = ui.Table(["A", "B"], [["only"]]);
+let shortRoot = ui.Window("Short table", 160, 80, shortTable);
+ui.layout(shortRoot, 160, 80);
+let shortCommands = ui.commands(shortTable);
+assert(findText(shortCommands, "only") != nil);
+assert(findText(shortCommands, "B") != nil);
+
+// Cell text is clipped to its column, and an empty table has no header.
+let clippedTable = ui.Table(["Header"],
+                            [["A very long cell that cannot fit"]]);
+let clippedRoot = ui.Window("Clipped table", 80, 80, clippedTable);
+ui.layout(clippedRoot, 80, 80);
+let clippedCommands = ui.commands(clippedTable);
+let clippedText = findText(clippedCommands, "A very long cell that cannot fit");
+assert(clippedText != nil);
+assertEq(clippedText.w, 48);
+assert(findCommand(clippedCommands, "clip") != nil);
+assert(findCommand(clippedCommands, "clipEnd") != nil);
+let emptyTable = ui.Table([], []);
+assertEq(emptyTable.measure(160, (text: any, size: any) => len(text) * size)[1], 16);
+let emptyTableRoot = ui.Window("Empty table", 160, 60, emptyTable);
+ui.layout(emptyTableRoot, 160, 60);
+assertEq(len(ui.commands(emptyTable)), 1);
+
+// Relative column weights, right/center alignment and a custom header style
+// share the same clipped text path as the default equal-width table.
+let weightedTable = ui.Table(["A", "B", "C"], [["one", "two", "x"]])
+  .withColumnWeights([1, 2, 1])
+  .withAlignments(["left", "right", "center"])
+  .withHeaderStyle(0xFFF1F5F9, 0xFF475569, 30);
+let weightedRoot = ui.Window("Weighted table", 240, 80, weightedTable);
+ui.layout(weightedRoot, 240, 80);
+let weightedCommands = ui.commands(weightedTable);
+assertEq(weightedCommands[1].kind, "rect");
+assertEq(weightedCommands[1].h, 30);
+assertEq(weightedCommands[1].color, 0xFFF1F5F9);
+let weightA = findText(weightedCommands, "A");
+assertEq(weightA.x, 16);
+assertEq(weightA.w, 40);
+assertEq(weightA.color, 0xFF475569);
+let weightB = findText(weightedCommands, "B");
+assertEq(weightB.x, 160);
+assertEq(weightB.w, 8);
+let weightC = findText(weightedCommands, "C");
+assertEq(weightC.x, 200);
+assertEq(weightC.w, 8);
+let weightOne = findText(weightedCommands, "one");
+assertEq(weightOne.x, 16);
+let weightTwo = findText(weightedCommands, "two");
+assertEq(weightTwo.x, 143);
+let weightX = findText(weightedCommands, "x");
+assertEq(weightX.x, 200);
+
+// A right-aligned blank cell stays inside its column; a command width that
+// spans the whole column would push its right edge past the table.
+let blankTable = ui.Table(["A", "B"], [["one", ""]])
+  .withAlignments(["left", "right"]);
+let blankRoot = ui.Window("Blank right cell", 240, 80, blankTable);
+ui.layout(blankRoot, 240, 80);
+let blankCell = findText(ui.commands(blankTable), "");
+assert(blankCell != nil);
+assertEq(blankCell.w, 0);
+assert(blankCell.x + blankCell.w <= blankTable.x + blankTable.w);
+
+
+// `withSelectable` turns the table into a focusable widget: a click, the
+// arrow keys, Home/End and PageUp/PageDown move the row selection.
+var tablePickCount = 0;
+var lastTablePick = -1;
+fn onTableSelect(index: int): void {
+  tablePickCount = tablePickCount + 1;
+  lastTablePick = index;
+}
+let selectableTable = ui.Table(["Name", "Age"],
+  [["Ada", "36"], ["Linus", "54"], ["Grace", "85"]])
+  .withSelectable(onTableSelect);
+let selectableRoot = ui.Window("Selectable table", 160, 120, selectableTable);
+ui.layout(selectableRoot, 160, 120);
+assertEq(selectableTable.selected, -1);
+assertEq(type(ui.focusNext(selectableRoot)), "Table");
+assert(selectableTable.focus);
+assert(findCommand(ui.commands(selectableTable), "focus") != nil);
+assertEq(ui.pointerDown(selectableRoot, 20, 44), true);
+assertEq(selectableTable.selected, 0);
+assertEq(tablePickCount, 1);
+assertEq(lastTablePick, 0);
+assertEq(ui.pointerUp(selectableRoot, 20, 44), false);
+let selectedRow = findColor(ui.commands(selectableTable),
+                            selectableTable.selectedBackground);
+assert(selectedRow != nil);
+assertEq(selectedRow.y, 36);
+assertEq(selectedRow.h, 24);
+assertEq(ui.adjustFocused(selectableRoot, 1), true);
+assertEq(selectableTable.selected, 1);
+assertEq(tablePickCount, 2);
+assertEq(ui.adjustFocused(selectableRoot, 1), true);
+assertEq(selectableTable.selected, 2);
+assertEq(ui.adjustFocused(selectableRoot, 1), false);
+assertEq(ui.endFocused(selectableRoot), false);
+assertEq(ui.homeFocused(selectableRoot), true);
+assertEq(selectableTable.selected, 0);
+assertEq(tablePickCount, 4);
+assertEq(ui.endFocused(selectableRoot), true);
+assertEq(selectableTable.selected, 2);
+assertEq(tablePickCount, 5);
+assertEq(ui.pageFocused(selectableRoot, -1), true);
+assertEq(selectableTable.selected, 0);
+assertEq(tablePickCount, 6);
+assertEq(ui.pageFocused(selectableRoot, 1), true);
+assertEq(selectableTable.selected, 2);
+assertEq(tablePickCount, 7);
+
+// A disabled row is skipped by clicks and keyboard navigation, and
+// `withSelectable(nil)` returns the table to display-only mode.
+_ = selectableTable.withDisabledItem(1, true);
+assertEq(selectableTable.select(1), false);
+assertEq(selectableTable.select(0), true);
+assertEq(ui.adjustFocused(selectableRoot, 1), true);
+assertEq(selectableTable.selected, 2);
+let picksBeforeDisabledClick = tablePickCount;
+assert(ui.pointerDown(selectableRoot, 20, 68));
+assertEq(selectableTable.selected, 2);
+assertEq(tablePickCount, picksBeforeDisabledClick);
+assertEq(ui.pointerUp(selectableRoot, 20, 68), false);
+let inertTable = ui.Table(["A"], [["x"]]).withSelectable(nil);
+let inertRoot = ui.Window("Inert table", 80, 80, inertTable);
+ui.layout(inertRoot, 80, 80);
+assert(inertTable.hitTest(10, 10) == nil);
+assert(ui.focusNext(inertRoot) == nil);
+assertEq(ui.pointerDown(inertRoot, 10, 10), false);
+
 // A Menu highlights the hovered row, but only activation runs its action.
 let menu = ui.Menu(["Open", "Save", "Quit"], onMenu);
 let menuRoot = ui.Window("Menu", 160, 100, menu);
@@ -1073,6 +1469,703 @@ assertEq(ui.commands(styledMenu)[0].color, 0xFF010101);
 assertEq(ui.commands(styledMenu)[1].color, 0xFF020202);
 assertEq(ui.commands(styledMenu)[2].color, 0xFF040404);
 
+// A Menu skips disabled rows for hover, keyboard movement and activation.
+var menuRowCount = 0;
+var lastMenuRow = -1;
+fn onMenuRow(index: int): void {
+  menuRowCount = menuRowCount + 1;
+  lastMenuRow = index;
+}
+let rowMenu = ui.Menu(["New", "Open", "Quit"], onMenuRow)
+  .withDisabledItem(1, true);
+let rowMenuRoot = ui.Window("Disabled menu rows", 160, 100, rowMenu);
+ui.layout(rowMenuRoot, 160, 100);
+assertEq(rowMenu.isItemDisabled(0), false);
+assertEq(rowMenu.isItemDisabled(1), true);
+assertEq(rowMenu.isItemDisabled(2), false);
+assertEq(type(ui.focusNext(rowMenuRoot)), "Menu");
+assertEq(rowMenu.select(1), false);
+assertEq(rowMenu.selected, -1);
+assert(ui.pointerMove(rowMenuRoot, 20, 44));
+assertEq(rowMenu.selected, -1);
+assertEq(rowMenu.hoverIndex, -1);
+assert(ui.pointerMove(rowMenuRoot, 20, 68));
+assertEq(rowMenu.selected, 2);
+assert(ui.pointerMove(rowMenuRoot, 20, 20));
+assertEq(rowMenu.selected, 0);
+assertEq(ui.adjustFocused(rowMenuRoot, 1), true);
+assertEq(rowMenu.selected, 2);
+assertEq(menuRowCount, 0);
+assertEq(ui.activateFocused(rowMenuRoot), true);
+assertEq(menuRowCount, 1);
+assertEq(lastMenuRow, 2);
+assertEq(ui.adjustFocused(rowMenuRoot, -1), true);
+assertEq(rowMenu.selected, 0);
+assertEq(ui.adjustFocused(rowMenuRoot, 1), true);
+assertEq(rowMenu.selected, 2);
+assertEq(rowMenu.select(1), false);
+assertEq(rowMenu.selected, 2);
+_ = rowMenu.withDisabledItem(2, true);
+assertEq(rowMenu.selected, -1);
+assertEq(rowMenu.activate(), false);
+assert(ui.pointerDown(rowMenuRoot, 20, 44));
+assertEq(rowMenu.selected, -1);
+assertEq(ui.pointerUp(rowMenuRoot, 20, 44), false);
+assertEq(menuRowCount, 1);
+_ = rowMenu.withDisabledItem(2, false);
+assertEq(rowMenu.select(2), true);
+assertEq(rowMenu.activate(), true);
+assertEq(menuRowCount, 2);
+assertEq(lastMenuRow, 2);
+_ = rowMenu.withDisabledItems([0, 1, 2]);
+assertEq(rowMenu.adjust(1), false);
+assertEq(rowMenu.selectFirst(), false);
+assertEq(rowMenu.selectLast(), false);
+
+// A Menu can carry separators, checked items and inline submenus. Separators
+// and submenu headers are not selectable; a child row activates the child menu.
+var advancedCount = 0;
+var lastAdvanced = -1;
+fn onAdvanced(index: int): void {
+  advancedCount = advancedCount + 1;
+  lastAdvanced = index;
+}
+var hierarchyCount = 0;
+var lastHierarchy = -1;
+fn onHierarchy(index: int): void {
+  hierarchyCount = hierarchyCount + 1;
+  lastHierarchy = index;
+}
+let advanced = ui.Menu(["Small", "Large"], onAdvanced)
+  .withCheckedItem(0, true);
+let hierarchy = ui.Menu(["New", "Open", "Divider", "Advanced", "Quit"],
+                        onHierarchy)
+  .withSeparator(2, true)
+  .withSubmenu(3, advanced)
+  .withCheckedItem(0, true)
+  .withCheckedItem(4, false);
+let hierarchyRoot = ui.Window("Hierarchy", 220, 220, hierarchy);
+ui.layout(hierarchyRoot, 220, 220);
+assertEq(hierarchy.isSeparator(2), true);
+assertEq(hierarchy.hasSubmenu(3), true);
+assert(hierarchy.submenuAt(3) != nil);
+_ = hierarchy.withSubmenu(2, advanced);
+assertEq(hierarchy.hasSubmenu(2), false);
+_ = hierarchy.withSubmenu(0, hierarchy);
+assertEq(hierarchy.hasSubmenu(0), false);
+assertEq(hierarchy.isItemChecked(0), true);
+assertEq(hierarchy.isItemCheckable(4), true);
+assertEq(hierarchy.isItemChecked(4), false);
+assertEq(hierarchy.measure(220, (text: any, size: any) => len(text) * size)[1],
+         184);
+let hierarchyCommands = ui.commands(hierarchy);
+assertEq(findText(hierarchyCommands, "New").x, 32);
+assertEq(findText(hierarchyCommands, "Advanced").x, 8);
+assertEq(findText(hierarchyCommands, "Small").x, 44);
+assertEq(findText(hierarchyCommands, "[x]"), nil);
+assertEq(findText(hierarchyCommands, "[ ]"), nil);
+assertEq(findText(hierarchyCommands, "v"), nil);
+assert(countKind(hierarchyCommands, "line") > 0);
+assert(findColor(hierarchyCommands, hierarchy.separatorColor) != nil);
+assertEq(findColor(hierarchyCommands, hierarchy.selectedBackground), nil);
+
+assertEq(type(ui.focusNext(hierarchyRoot)), "Menu");
+assertEq(hierarchy.selected, -1);
+assertEq(ui.adjustFocused(hierarchyRoot, 1), true);
+assertEq(hierarchy.selected, 0);
+assertEq(ui.adjustFocused(hierarchyRoot, 1), true);
+assertEq(hierarchy.selected, 1);
+assertEq(ui.adjustFocused(hierarchyRoot, 1), true);
+assertEq(hierarchy.selected, 4);
+assertEq(ui.adjustFocused(hierarchyRoot, 1), true);
+assertEq(hierarchy.selected, 5);
+assertEq(ui.adjustFocused(hierarchyRoot, 1), true);
+assertEq(hierarchy.selected, 6);
+assertEq(ui.adjustFocused(hierarchyRoot, 1), false);
+assertEq(ui.adjustFocused(hierarchyRoot, -1), true);
+assertEq(hierarchy.selected, 5);
+assertEq(ui.adjustFocused(hierarchyRoot, -1), true);
+assertEq(hierarchy.selected, 4);
+assertEq(ui.adjustFocused(hierarchyRoot, -1), true);
+assertEq(hierarchy.selected, 1);
+assertEq(hierarchy.selectFirst(), true);
+assertEq(hierarchy.selected, 0);
+assertEq(hierarchy.selectLast(), true);
+assertEq(hierarchy.selected, 6);
+assertEq(hierarchy.select(2), false);
+assertEq(hierarchy.select(3), false);
+assertEq(hierarchy.select(4), true);
+assertEq(hierarchy.selected, 4);
+
+assertEq(hierarchy.setHover(20, 68), true);
+assertEq(hierarchy.selected, -1);
+assertEq(hierarchy.hoverIndex, -1);
+assertEq(hierarchy.setHover(20, 92), false);
+assertEq(hierarchy.selected, -1);
+assertEq(hierarchy.setHover(20, 116), true);
+assertEq(hierarchy.selected, 4);
+assertEq(hierarchy.setHover(20, 20), true);
+assertEq(hierarchy.selected, 0);
+
+assertEq(ui.activateFocused(hierarchyRoot), true);
+assertEq(hierarchyCount, 1);
+assertEq(lastHierarchy, 0);
+assertEq(hierarchy.isItemChecked(0), false);
+_ = hierarchy.withCheckedItem(0, true);
+assertEq(hierarchy.isItemChecked(0), true);
+assertEq(hierarchy.select(4), true);
+assertEq(ui.activateFocused(hierarchyRoot), true);
+assertEq(advancedCount, 1);
+assertEq(lastAdvanced, 0);
+assertEq(advanced.isItemChecked(0), false);
+assertEq(hierarchyCount, 1);
+assertEq(hierarchy.select(5), true);
+assertEq(ui.activateFocused(hierarchyRoot), true);
+assertEq(advancedCount, 2);
+assertEq(lastAdvanced, 1);
+assertEq(hierarchy.select(6), true);
+assertEq(ui.activateFocused(hierarchyRoot), true);
+assertEq(hierarchy.isItemChecked(4), true);
+assertEq(hierarchyCount, 2);
+assertEq(lastHierarchy, 4);
+
+hierarchy.selected = 2;
+assertEq(hierarchy.activate(), false);
+hierarchy.selected = 3;
+assertEq(hierarchy.activate(), false);
+hierarchy.selected = -1;
+
+_ = hierarchy.withDisabledItem(3, true);
+assertEq(hierarchy.selected, -1);
+assertEq(hierarchy.isItemDisabled(3), true);
+assertEq(hierarchy.measure(220, (text: any, size: any) => len(text) * size)[1],
+         136);
+assertEq(hierarchy.select(4), true);
+assertEq(hierarchy.selected, 4);
+_ = hierarchy.withDisabledItem(3, false);
+assertEq(hierarchy.selected, -1);
+assertEq(hierarchy.measure(220, (text: any, size: any) => len(text) * size)[1],
+         184);
+_ = advanced.withDisabled(true);
+assertEq(hierarchy.measure(220, (text: any, size: any) => len(text) * size)[1],
+         136);
+_ = advanced.withDisabled(false);
+assertEq(hierarchy.measure(220, (text: any, size: any) => len(text) * size)[1],
+         184);
+_ = hierarchy.withSeparators([1]);
+assertEq(hierarchy.isSeparator(1), true);
+assertEq(hierarchy.selected, -1);
+_ = hierarchy.withSeparator(1, false);
+assertEq(hierarchy.isSeparator(1), false);
+_ = hierarchy.withCheckedItems([1, 4]);
+assertEq(hierarchy.isItemChecked(1), true);
+assertEq(hierarchy.isItemChecked(4), true);
+
+// A submenu can be collapsed in place. Its rows leave the measured height and
+// the display list, the header arrow flips, and a header click toggles it
+// without calling either menu's onSelect.
+var collapseCount = 0;
+fn onCollapse(index: int): void {
+  collapseCount = collapseCount + 1;
+}
+let collapseChild = ui.Menu(["One", "Two"], onCollapse);
+let collapsible = ui.Menu(["A", "More", "B"], onCollapse)
+  .withSubmenu(1, collapseChild);
+let collapseRoot = ui.Window("Collapse", 200, 200, collapsible);
+ui.layout(collapseRoot, 200, 200);
+assertEq(collapsible.isSubmenuExpanded(1), true);
+assertEq(collapsible.measure(200, (text: any, size: any) => len(text) * size)[1],
+         136);
+assert(findText(ui.commands(collapsible), "One") != nil);
+assertEq(findText(ui.commands(collapsible), "v"), nil);
+assertEq(countKind(ui.commands(collapsible), "line"), 2);
+
+_ = collapsible.withSubmenuCollapsed(1);
+assertEq(collapsible.isSubmenuExpanded(1), false);
+assertEq(collapsible.measure(200, (text: any, size: any) => len(text) * size)[1],
+         88);
+let collapsed = ui.commands(collapsible);
+assert(findText(collapsed, "One") == nil);
+assertEq(findText(collapsed, ">"), nil);
+assertEq(findText(collapsed, "v"), nil);
+assertEq(countKind(collapsed, "line"), 2);
+
+assertEq(ui.click(collapseRoot, 20, 8 + 24 + 12), true);
+assertEq(collapsible.isSubmenuExpanded(1), true);
+assertEq(collapseCount, 0);
+assert(findText(ui.commands(collapsible), "One") != nil);
+assertEq(ui.click(collapseRoot, 20, 8 + 24 + 12), true);
+assertEq(collapsible.isSubmenuExpanded(1), false);
+assertEq(collapseCount, 0);
+
+assertEq(collapsible.toggleSubmenu(0), false);
+assertEq(collapsible.toggleSubmenu(1), true);
+assertEq(collapsible.isSubmenuExpanded(1), true);
+_ = collapsible.withSubmenuExpanded(0, false);
+assertEq(collapsible.isSubmenuExpanded(0), false);
+_ = collapsible.withDisabledItem(1, true);
+assertEq(collapsible.toggleSubmenu(1), false);
+assertEq(collapsible.isSubmenuExpanded(1), true);
+_ = collapsible.withDisabledItem(1, false);
+
+// A header press only toggles when the release stays on that header.
+assertEq(ui.pointerDown(collapseRoot, 20, 8 + 24 + 12), true);
+assertEq(ui.pointerUp(collapseRoot, 20, 8 + 48 + 12), false);
+assertEq(collapsible.isSubmenuExpanded(1), true);
+assertEq(ui.pointerDown(collapseRoot, 20, 8 + 24 + 12), true);
+assertEq(ui.pointerUp(collapseRoot, 300, 300), false);
+assertEq(collapsible.isSubmenuExpanded(1), true);
+
+// Right/Left expand and collapse an inline submenu at the header that owns the
+// active row; the header itself stays non-selectable.
+let inlineChild = ui.Menu(["New", "Open"], (index: any) => nil);
+let inlineMenu = ui.Menu(["File", "Edit"], (index: any) => nil)
+  .withSubmenu(0, inlineChild)
+  .withSubmenuCollapsed(0);
+let inlineRoot = ui.Window("Inline", 200, 160, inlineMenu);
+ui.layout(inlineRoot, 200, 160);
+assertEq(inlineMenu.isSubmenuExpanded(0), false);
+assertEq(inlineMenu.measure(200, (text: any, size: any) => len(text) * size)[1],
+         64);
+assertEq(type(ui.focusNext(inlineRoot)), "Menu");
+inlineMenu.selected = -1;
+assertEq(ui.adjustFocused(inlineRoot, 1), true);
+assertEq(inlineMenu.selected, 1);
+assertEq(ui.expandFocused(inlineRoot), true);
+assertEq(inlineMenu.isSubmenuExpanded(0), true);
+assertEq(inlineMenu.selected, 1);
+assertEq(inlineMenu.measure(200, (text: any, size: any) => len(text) * size)[1],
+         112);
+assertEq(ui.adjustFocused(inlineRoot, 1), true);
+assertEq(inlineMenu.selected, 2);
+assertEq(ui.collapseFocused(inlineRoot), true);
+assertEq(inlineMenu.isSubmenuExpanded(0), false);
+assertEq(inlineMenu.selected, 0);
+assertEq(ui.expandFocused(inlineRoot), true);
+assertEq(inlineMenu.selected, 1);
+assertEq(ui.collapseFocused(inlineRoot), true);
+assertEq(inlineMenu.selected, 0);
+
+// A popup menu lives in Window's overlay layer: it paints above the content,
+// hit-tests first, clips to the window and opens its submenu beside the row.
+var popupPicks = 0;
+var popupChildPicks = 0;
+fn onPopup(index: int): void {
+  popupPicks = popupPicks + 1;
+}
+fn onPopupChild(index: int): void {
+  popupChildPicks = popupChildPicks + 1;
+}
+let popupChild = ui.Menu(["Small", "Large"], onPopupChild)
+  .withCheckedItem(0, true);
+let popupMenu = ui.Menu(["File", "Edit", "Help"], onPopup)
+  .withPopup(true)
+  .withSubmenu(0, popupChild)
+  .withSeparator(2, true);
+let popupButton = ui.Button("Behind", () => nil);
+let popupRoot = ui.Window("Popup", 300, 200, popupButton)
+  .withOverlay(popupMenu, 10, 10);
+ui.layout(popupRoot, 300, 200);
+assertEq(popupMenu.isPopup(), true);
+assertEq(popupMenu.openIndex, -1);
+assertEq(popupMenu.popupChild(), nil);
+assertEq(popupMenu.measure(300, (text: any, size: any) => len(text) * size)[1],
+         88);
+let popupCommands = ui.commands(popupRoot);
+assert(findCommand(popupCommands, "clip") != nil);
+assert(findCommand(popupCommands, "clipEnd") != nil);
+assert(findText(popupCommands, "File") != nil);
+assert(findText(popupCommands, "Behind") != nil);
+assertEq(type(ui.hitTest(popupRoot, 20, 20)), "Menu");
+assertEq(type(ui.hitTest(popupRoot, 250, 150)), "Button");
+assertEq(type(ui.focusNext(popupRoot)), "Button");
+assertEq(type(ui.focusNext(popupRoot)), "Menu");
+
+assertEq(ui.adjustFocused(popupRoot, 1), true);
+assertEq(ui.expandFocused(popupRoot), true);
+assertEq(popupMenu.openIndex, 0);
+assertEq(popupMenu.popupFocus, true);
+assertEq(popupMenu.popupChild(), popupChild);
+assertEq(popupChild.selected, 0);
+ui.layout(popupRoot, 300, 200);
+assertEq(popupChild.x, 140);
+assertEq(popupChild.y, 18);
+assertEq(popupChild.w, 160);
+assertEq(popupChild.h, 64);
+let openCommands = ui.commands(popupRoot);
+assert(findText(openCommands, "Small") != nil);
+assert(findText(openCommands, "Large") != nil);
+assertEq(ui.hitTest(popupRoot, 180, 30), popupChild);
+assertEq(ui.hitTest(popupRoot, 20, 20), popupMenu);
+assertEq(type(ui.hitTest(popupRoot, 250, 150)), "Button");
+
+assertEq(ui.adjustFocused(popupRoot, 1), true);
+assertEq(popupChild.selected, 1);
+assertEq(ui.adjustFocused(popupRoot, 1), false);
+assertEq(popupMenu.openIndex, 0);
+assertEq(ui.adjustFocused(popupRoot, -1), true);
+assertEq(popupChild.selected, 0);
+assertEq(ui.adjustFocused(popupRoot, -1), true);
+assertEq(popupMenu.openIndex, -1);
+assertEq(popupMenu.selected, 0);
+assertEq(popupMenu.popupFocus, false);
+
+assertEq(ui.expandFocused(popupRoot), true);
+assertEq(popupMenu.openIndex, 0);
+assertEq(ui.activateFocused(popupRoot), true);
+assertEq(popupChildPicks, 1);
+assertEq(popupChild.isItemChecked(0), false);
+assertEq(popupPicks, 0);
+assertEq(ui.dismissPopups(popupRoot), true);
+assertEq(popupMenu.openIndex, -1);
+assertEq(ui.dismissPopups(popupRoot), false);
+
+assertEq(ui.expandFocused(popupRoot), true);
+assertEq(popupMenu.openIndex, 0);
+assertEq(ui.collapseFocused(popupRoot), true);
+assertEq(popupMenu.openIndex, -1);
+assertEq(ui.pointerDown(popupRoot, 250, 150), true);
+assertEq(popupMenu.openIndex, -1);
+_ = ui.pointerUp(popupRoot, 250, 150);
+
+// A separator before the header shifts the flattened row, so the popup must
+// follow the header row rather than the item index.
+let offsetChild = ui.Menu(["One", "Two"], (index: any) => nil);
+let offsetMenu = ui.Menu(["Divider", "More", "Other"], (index: any) => nil)
+  .withPopup(true)
+  .withSeparator(0, true)
+  .withSubmenu(1, offsetChild);
+let offsetRoot = ui.Window("OffsetPopup", 300, 200, ui.Button("B", () => nil))
+  .withOverlay(offsetMenu, 10, 10);
+ui.layout(offsetRoot, 300, 200);
+assertEq(offsetMenu.openSubmenu(1), true);
+assertEq(offsetMenu.selected, 1);
+ui.layout(offsetRoot, 300, 200);
+assertEq(offsetChild.x, 140);
+assertEq(offsetChild.y, 42);
+assertEq(ui.hitTest(offsetRoot, 180, 50), offsetChild);
+assertEq(ui.pointerDown(offsetRoot, 180, 50), true);
+assertEq(offsetChild.pressed, true);
+assertEq(ui.pointerUp(offsetRoot, 180, 50), true);
+assertEq(offsetChild.pressed, false);
+
+// A popup taller or wider than the window is capped and scrolls its rows
+// instead of being clipped at the edge.
+let tallItems = [];
+var tallIndex = 0;
+while (tallIndex < 30) {
+  tallItems[len(tallItems)] = "Item " + str(tallIndex);
+  tallIndex = tallIndex + 1;
+}
+let tallChild = ui.Menu(tallItems, (index: any) => nil);
+tallChild.preferredWidth = 400;
+let tallMenu = ui.Menu(["File"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, tallChild);
+let tallRoot = ui.Window("TallPopup", 300, 120, ui.Button("Behind", () => nil))
+  .withOverlay(tallMenu, 10, 10);
+ui.layout(tallRoot, 300, 120);
+assertEq(tallMenu.openSubmenu(0), true);
+ui.layout(tallRoot, 300, 120);
+assertEq(tallChild.w, 300);
+assertEq(tallChild.h, 120);
+assertEq(tallChild.scrollOffset, 0);
+assert(findText(ui.commands(tallRoot), "Item 0") != nil);
+assert(findText(ui.commands(tallRoot), "Item 29") == nil);
+_ = ui.focusNext(tallRoot);
+_ = ui.focusNext(tallRoot);
+var tallStep = 0;
+while (tallStep < 29) {
+  assertEq(ui.adjustFocused(tallRoot, 1), true);
+  tallStep = tallStep + 1;
+}
+assertEq(tallChild.selected, 29);
+assert(tallChild.scrollOffset > 0);
+assert(findText(ui.commands(tallRoot), "Item 29") != nil);
+assert(findText(ui.commands(tallRoot), "Item 0") == nil);
+
+// Moving across the headers of an open popup switches the open submenu, the
+// way a menu bar behaves; the previous child's nested popups close.
+let switchChildA = ui.Menu(["A1", "A2"], (index: any) => nil);
+let switchChildB = ui.Menu(["B1", "B2"], (index: any) => nil);
+let switchMenu = ui.Menu(["File", "Edit"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, switchChildA)
+  .withSubmenu(1, switchChildB);
+let switchRoot = ui.Window("Switch", 400, 200, ui.Button("Behind", () => nil))
+  .withOverlay(switchMenu, 10, 10);
+assertEq(switchMenu.openSubmenu(0), true);
+ui.layout(switchRoot, 400, 200);
+assertEq(switchMenu.openIndex, 0);
+assertEq(ui.pointerMove(switchRoot, 20, 50), true);
+assertEq(switchMenu.openIndex, 1);
+assertEq(switchMenu.popupChild(), switchChildB);
+assertEq(switchChildB.selected, 0);
+assertEq(ui.pointerMove(switchRoot, 20, 30), true);
+assertEq(switchMenu.openIndex, 0);
+assertEq(switchMenu.popupChild(), switchChildA);
+assertEq(switchChildA.selected, 0);
+_ = ui.pointerMove(switchRoot, 20, 30);
+assertEq(switchMenu.openIndex, 0);
+assertEq(switchMenu.selected, 0);
+
+// A MenuBar owns the top-level popups: the window gives it the top strip and
+// paints its panel after the content. Hover switches menus, a click on an open
+// header closes it, and a selection closes the whole bar.
+var barPicks = 0;
+fn onBar(index: int): void {
+  barPicks = barPicks + 1;
+}
+let barFile = ui.Menu(["New", "Open"], onBar);
+let barEdit = ui.Menu(["Copy", "Paste"], onBar);
+let bar = ui.MenuBar(["File", "Edit"], [barFile, barEdit]);
+let barButton = ui.Button("Behind", () => nil);
+let barRoot = ui.Window("MenuBar", 400, 200, barButton).withMenuBar(bar);
+ui.layout(barRoot, 400, 200);
+assertEq(bar.y, 0);
+assertEq(bar.h, 28);
+assertEq(barButton.y, 28);
+assertEq(barButton.h, 172);
+assertEq(type(ui.hitTest(barRoot, 10, 10)), "MenuBar");
+assertEq(type(ui.hitTest(barRoot, 10, 40)), "Button");
+assertEq(ui.click(barRoot, 20, 14), true);
+ui.layout(barRoot, 400, 200);
+assertEq(bar.openIndex, 0);
+assertEq(barFile.selected, 0);
+assertEq(ui.pointerMove(barRoot, 80, 14), true);
+ui.layout(barRoot, 400, 200);
+assertEq(bar.openIndex, 1);
+assertEq(barEdit.selected, 0);
+assertEq(ui.click(barRoot, 80, 14), true);
+assertEq(bar.openIndex, -1);
+
+_ = ui.clearFocus(barRoot);
+assertEq(type(ui.focusNext(barRoot)), "MenuBar");
+bar.selected = 0;
+assertEq(ui.expandFocused(barRoot), true);
+ui.layout(barRoot, 400, 200);
+assertEq(bar.openIndex, 0);
+assertEq(ui.expandFocused(barRoot), true);
+assertEq(bar.openIndex, 1);
+assertEq(ui.collapseFocused(barRoot), true);
+assertEq(bar.openIndex, 0);
+assertEq(ui.adjustFocused(barRoot, 1), true);
+assertEq(barFile.selected, 1);
+assertEq(ui.activateFocused(barRoot), true);
+assertEq(barPicks, 1);
+assertEq(bar.openIndex, -1);
+
+assertEq(bar.openMenu(0), true);
+ui.layout(barRoot, 400, 200);
+assertEq(ui.click(barRoot, 20, 40), true);
+assertEq(barPicks, 2);
+assertEq(bar.openIndex, -1);
+
+assertEq(bar.openMenu(0), true);
+ui.layout(barRoot, 400, 200);
+assertEq(ui.click(barRoot, 300, 150), true);
+assertEq(bar.openIndex, -1);
+
+assertEq(bar.openMenu(1), true);
+assertEq(ui.dismissPopups(barRoot), true);
+assertEq(bar.openIndex, -1);
+assertEq(ui.dismissPopups(barRoot), false);
+
+// A MenuBar popup near the right edge clamps to the window.
+let edgeBarFile = ui.Menu(["New"], (index: any) => nil);
+let edgeBarEdit = ui.Menu(["Copy"], (index: any) => nil);
+let edgeBarHelp = ui.Menu(["About"], (index: any) => nil);
+let edgeBar = ui.MenuBar(["File", "Edit", "Help"],
+                         [edgeBarFile, edgeBarEdit, edgeBarHelp]);
+let edgeBarRoot = ui.Window("EdgeBar", 200, 200, ui.Button("B", () => nil))
+  .withMenuBar(edgeBar);
+ui.layout(edgeBarRoot, 200, 200);
+assertEq(ui.click(edgeBarRoot, 100, 14), true);
+ui.layout(edgeBarRoot, 200, 200);
+assertEq(edgeBar.openIndex, 2);
+assertEq(edgeBarHelp.x, 40);
+assertEq(edgeBarHelp.y, 28);
+
+// A popup that would cross the right edge flips to the header's left when it
+// fits there; one that would cross the bottom is shifted up.
+let flipChild = ui.Menu(["A", "B"], (index: any) => nil);
+let flipMenu = ui.Menu(["Open", "Close"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, flipChild);
+let flipRoot = ui.Window("FlipPopup", 500, 200, ui.Button("B", () => nil))
+  .withOverlay(flipMenu, 200, 10);
+ui.layout(flipRoot, 500, 200);
+assertEq(flipMenu.openSubmenu(0), true);
+ui.layout(flipRoot, 500, 200);
+assertEq(flipChild.x, 40);
+assertEq(ui.hitTest(flipRoot, 50, 30), flipChild);
+
+let clampChild = ui.Menu(["A", "B"], (index: any) => nil);
+let clampMenu = ui.Menu(["Open", "Close"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, clampChild);
+let clampRoot = ui.Window("ClampPopup", 300, 100, ui.Button("B", () => nil))
+  .withOverlay(clampMenu, 10, 50);
+ui.layout(clampRoot, 300, 100);
+assertEq(clampMenu.openSubmenu(0), true);
+ui.layout(clampRoot, 300, 100);
+assertEq(clampChild.y, 36);
+
+// Nested inline headers collapse and expand at the level that owns them, and
+// popup submenus can open another popup beside themselves.
+let nestedInlineChild = ui.Menu(["Deep A", "Deep B"], (index: any) => nil);
+let nestedInlineMiddle = ui.Menu(["More", "Other"], (index: any) => nil)
+  .withSubmenu(0, nestedInlineChild);
+let nestedInline = ui.Menu(["Root"], (index: any) => nil)
+  .withSubmenu(0, nestedInlineMiddle);
+let nestedInlineRoot = ui.Window("NestedInline", 220, 200, nestedInline);
+ui.layout(nestedInlineRoot, 220, 200);
+assertEq(ui.focusNext(nestedInlineRoot), nestedInline);
+nestedInline.selected = 1;
+assertEq(ui.collapseFocused(nestedInlineRoot), true);
+assertEq(nestedInlineMiddle.isSubmenuExpanded(0), false);
+assertEq(nestedInline.selected, 1);
+assertEq(ui.expandFocused(nestedInlineRoot), true);
+assertEq(nestedInlineMiddle.isSubmenuExpanded(0), true);
+assertEq(nestedInline.selected, 2);
+assertEq(ui.collapseFocused(nestedInlineRoot), true);
+assertEq(nestedInline.selected, 1);
+
+let nestedPopupChild = ui.Menu(["Nested A", "Nested B"], (index: any) => nil);
+let nestedPopupMiddle = ui.Menu(["More", "Other"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, nestedPopupChild);
+let nestedPopupTop = ui.Menu(["Root", "Exit"], (index: any) => nil)
+  .withPopup(true)
+  .withSubmenu(0, nestedPopupMiddle);
+let nestedPopupRoot = ui.Window("NestedPopup", 500, 200,
+                                ui.Button("B", () => nil))
+  .withOverlay(nestedPopupTop, 10, 10);
+ui.layout(nestedPopupRoot, 500, 200);
+assertEq(nestedPopupTop.openSubmenu(0), true);
+nestedPopupMiddle.selected = 0;
+assertEq(nestedPopupMiddle.openSubmenu(0), true);
+ui.layout(nestedPopupRoot, 500, 200);
+assertEq(nestedPopupMiddle.x, 170);
+assertEq(nestedPopupChild.x, 330);
+assertEq(nestedPopupChild.y, 26);
+assertEq(ui.hitTest(nestedPopupRoot, 340, 30), nestedPopupChild);
+assert(findText(ui.commands(nestedPopupRoot), "Nested A") != nil);
+assertEq(ui.dismissPopups(nestedPopupRoot), true);
+assertEq(nestedPopupTop.openIndex, -1);
+assertEq(nestedPopupMiddle.openIndex, -1);
+// Input is the multi-line text field. Newlines split hard rows, Home/End act
+// on the caret's row, Up/Down move by row, and Return inserts a newline unless
+// an onSubmit callback was installed.
+var inputChanges = 0;
+var inputSubmitted = 0;
+fn onInputChange(value: string): void {
+  inputChanges = inputChanges + 1;
+}
+fn onInputSubmit(value: string): void {
+  inputSubmitted = inputSubmitted + 1;
+}
+let input = ui.Input("ab\ncdef", "Type", onInputChange).withRows(3);
+let inputRoot = ui.Window("Input", 200, 120, ui.Column(0, [input]));
+ui.layout(inputRoot, 200, 120);
+assertEq(type(input), "Input");
+assertEq(input.rows, 3);
+assertEq(input.lineHeight, 19);
+assertEq(input.measure(200, (text: any, size: any) => len(text) * size)[1],
+         81);
+assertEq(len(input.lineTexts), 2);
+assertEq(input.lineTexts[0], "ab");
+assertEq(input.lineTexts[1], "cdef");
+assertEq(input.caret, 7);
+let inputCommands = ui.commands(inputRoot);
+assert(findText(inputCommands, "ab") != nil);
+assert(findText(inputCommands, "cdef") != nil);
+assertEq(findCommand(inputCommands, "clip").h, 57);
+
+assertEq(ui.click(inputRoot, 12, 12), false);
+assertEq(input.caret, 0);
+assertEq(input.focus, true);
+ui.layout(inputRoot, 200, 120);
+assertEq(findCaret(ui.commands(inputRoot)).h, 14);
+assertEq(ui.click(inputRoot, 28, 31), false);
+assertEq(input.caret, 5);
+assertEq(ui.homeFocused(inputRoot), true);
+assertEq(input.caret, 3);
+assertEq(ui.endFocused(inputRoot), true);
+assertEq(input.caret, 7);
+assertEq(ui.adjustFocused(inputRoot, -1), true);
+assertEq(input.caret, 2);
+assertEq(ui.adjustFocused(inputRoot, 1), true);
+assertEq(input.caret, 5);
+assertEq(ui.adjustFocused(inputRoot, -1), true);
+assertEq(ui.adjustFocused(inputRoot, -1), false);
+
+assertEq(ui.selectAllFocused(inputRoot), true);
+assertEq(ui.copyFocused(inputRoot), "ab\ncdef");
+ui.layout(inputRoot, 200, 120);
+assertEq(len(input.selectionRects), 2);
+assertEq(ui.insertText(inputRoot, "Z"), true);
+assertEq(input.value, "Z");
+assertEq(inputChanges, 1);
+assertEq(ui.submitFocused(inputRoot), true);
+assertEq(input.value, "Z\n");
+assertEq(inputSubmitted, 0);
+_ = input.withSubmit(onInputSubmit);
+assertEq(ui.submitFocused(inputRoot), true);
+assertEq(inputSubmitted, 1);
+
+assertEq(ui.backspaceFocused(inputRoot), true);
+assertEq(input.value, "Z");
+assertEq(input.caret, 1);
+assertEq(ui.insertText(inputRoot, "\nQ"), true);
+assertEq(input.value, "Z\nQ");
+assertEq(input.caret, 3);
+assertEq(ui.backspaceFocused(inputRoot), true);
+assertEq(input.value, "Z\n");
+assertEq(input.caret, 2);
+assertEq(ui.backspaceFocused(inputRoot), true);
+assertEq(input.value, "Z");
+assertEq(input.caret, 1);
+assertEq(ui.deleteFocused(inputRoot), false);
+assertEq(ui.selectAllFocused(inputRoot), true);
+assertEq(ui.cutFocused(inputRoot), "Z");
+assertEq(input.value, "");
+ui.layout(inputRoot, 200, 120);
+assert(findText(ui.commands(inputRoot), "Type") != nil);
+
+_ = input.withDisabled(true);
+assertEq(ui.click(inputRoot, 12, 12), false);
+assertEq(input.focus, false);
+ui.layout(inputRoot, 200, 120);
+assertEq(findCaret(ui.commands(inputRoot)), nil);
+_ = input.withDisabled(false);
+assertEq(type(ui.focusNext(inputRoot)), "Input");
+assertEq(ui.composeFocused(inputRoot, "kana", 0, 0), true);
+assertEq(ui.composing(inputRoot), true);
+ui.layout(inputRoot, 200, 120);
+assert(findText(ui.commands(inputRoot), "kana") != nil);
+assertEq(ui.cancelCompositionFocused(inputRoot), true);
+assertEq(ui.composing(inputRoot), false);
+assertEq(ui.pasteFocused(inputRoot, "hi\nthere"), true);
+assertEq(input.value, "hi\nthere");
+ui.layout(inputRoot, 200, 120);
+assertEq(len(input.lineTexts), 2);
+assertEq(len(ui.textInputArea(inputRoot)), 5);
+
+// A field with more rows than its viewport scrolls vertically to keep the
+// caret visible, and PageUp/PageDown move the caret by one viewport.
+let tall = ui.Input("1\n2\n3\n4\n5\n6", "", (value: string) => nil).withRows(2);
+let tallRoot = ui.Window("Tall", 200, 120, ui.Column(0, [tall]));
+ui.layout(tallRoot, 200, 120);
+assertEq(tall.scrollY, 76);
+assert(tall.caretY >= 12);
+assertEq(type(ui.focusNext(tallRoot)), "Input");
+assertEq(ui.pageFocused(tallRoot, -1), true);
+assertEq(tall.caret, 7);
+assertEq(ui.pageFocused(tallRoot, 1), true);
+assertEq(tall.caret, 11);
+assertEq(type(ui.focusNext(tallRoot)), "Input");
+
 // A Scroll clips its viewport and shifts the child by the offset, so hit
 // testing uses the shifted frame. The content is taller than the viewport, so
 // the offset is clamped at both ends.
@@ -1127,6 +2220,27 @@ assertEq(scroll.offset, 9);
 assertEq(ui.pageFocused(scrollRoot, -1), true);
 assertEq(scroll.offset, 0);
 assertEq(ui.pageFocused(scrollRoot, -1), false);
+
+// An auto-viewport Scroll takes the height its parent assigns, so a resize
+// changes the visible rows without rebuilding the tree.
+let autoScroll = ui.Scroll(0,
+  ui.Column(0, [
+    ui.Text("A", 10), ui.Text("B", 10), ui.Text("C", 10),
+    ui.Text("D", 10), ui.Text("E", 10),
+  ])).withAutoViewport();
+let autoRoot = ui.Window("Auto", 100, 30, autoScroll).withResponsive();
+ui.layout(autoRoot, 100, 30);
+assertEq(autoScroll.h, 30);
+assertEq(autoScroll.contentHeight, 70);
+assertEq(autoScroll.maxOffset(), 40);
+ui.layout(autoRoot, 100, 20);
+assertEq(autoScroll.h, 20);
+assertEq(autoScroll.maxOffset(), 50);
+assertEq(autoScroll.scrollTo(10), true);
+ui.layout(autoRoot, 100, 60);
+assertEq(autoScroll.h, 60);
+assertEq(autoScroll.maxOffset(), 10);
+assertEq(autoScroll.offset, 10);
 
 // A scrollbar press keeps the keyboard focus where it was.
 assert(ui.pointerDown(scrollRoot, 95, 5));
@@ -1526,6 +2640,19 @@ ui.layout(coveredRoot, 40, 20);
 let coveredCommands = ui.commands(coveredRoot);
 assertEq(coveredCommands[1].size, 2);
 
+// A placeholder paints a background and label before the image, so a decode
+// failure leaves a visible box instead of an empty area.
+let fallback = ui.Image("missing.png", 80, 40)
+  .withPlaceholder("missing", 0xFFF3F4F6, 0xFF6B7280);
+let fallbackRoot = ui.Window("Image", 100, 60, fallback);
+ui.layout(fallbackRoot, 100, 60);
+let fallbackCommands = ui.commands(fallbackRoot);
+assertEq(fallbackCommands[1].kind, "rect");
+assertEq(fallbackCommands[1].color, 0xFFF3F4F6);
+assertEq(fallbackCommands[2].kind, "text");
+assertEq(fallbackCommands[2].text, "missing");
+assertEq(fallbackCommands[3].kind, "image");
+
 // The fitted rectangle preserves the source ratio and centers the result.
 let containedRect = ui.imageRect(0, 0, 20, 10, 40, 40, "contain");
 assertEq(containedRect[0], 5);
@@ -1549,5 +2676,23 @@ let unknownRect = ui.imageRect(0, 0, 20, 10, 40, 40, "stretch");
 assertEq(unknownRect[2], 20);
 let emptySource = ui.imageRect(0, 0, 20, 10, 0, 0, "contain");
 assertEq(emptySource[2], 20);
+
+// `describe` answers the widget tree the display list does not name: the kind
+// of every node, its laid-out frame and its children, as plain data a tool can
+// read back. It is pure Oskel, so the VM and a compiled image agree.
+let describedRoot = ui.Panel(0xFFFFFFFF, 0, ui.Column(4, [
+  ui.Text("first", 12),
+  ui.Text("second", 12),
+]));
+ui.layout(describedRoot, 200, 100);
+let described = ui.describe(describedRoot);
+assertEq(described.kind, "Panel");
+assertEq(described.w, 200);
+assertEq(len(described.children), 1);
+assertEq(described.children[0].kind, "Column");
+assertEq(len(described.children[0].children), 2);
+assertEq(described.children[0].children[1].kind, "Text");
+assertEq(described.children[0].children[1].y > described.children[0].children[0].y, true);
+assertEq(ui.describe(ui.Text("leaf", 12)).children, nil);
 
 print("ui ok");

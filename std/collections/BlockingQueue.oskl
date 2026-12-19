@@ -1,0 +1,200 @@
+/**
+ * `std.collections.BlockingQueue` is a class module: one file, one public class.
+ * The PascalCase file name is what makes `import std.collections.BlockingQueue;`
+ * bind the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A FIFO queue with an optional capacity. A producer parks while a bounded
+ * queue is full and a consumer parks while it is empty; `close` wakes both.
+ *
+ *   import std.collections.concurrent;
+ *
+ *   let q = concurrent.BlockingQueue(2);
+ *   q.put(1).put(2);
+ *   q.take()       // 1
+ *   q.offer(3)     // true
+ *   q.poll()       // 2
+ *
+ * `take` returns an error value after the queue is closed and drained, like
+ * `std.thread.Channel.receive`. `put` raises after close. Capacity 0 means
+ * unbounded. This module imports `std.thread`, so freestanding and WebAssembly
+ * images refuse it with the thread module's hosted-only error.
+ */
+import std.thread;
+
+/** A blocking FIFO queue with an optional capacity. */
+class BlockingQueue {
+  _lock;
+  _notEmpty;
+  _notFull;
+  _items: array = [];
+  _capacity: int = 0;
+  _closed: bool = false;
+
+  /** Creates a queue; `capacity` 0 is unbounded. */
+  fn init(capacity: int): void {
+    if (capacity < 0) {
+      panic("BlockingQueue: capacity must be zero or positive");
+    }
+    self._lock = thread.Mutex();
+    self._notEmpty = thread.Condition();
+    self._notFull = thread.Condition();
+    self._items = [];
+    self._capacity = capacity;
+    self._closed = false;
+  }
+
+  /** Adds `value`, parking while a bounded queue is full. */
+  fn put(value: any): BlockingQueue {
+    self._lock.with(() => {
+      while (self._capacity > 0 && len(self._items) >= self._capacity && !self._closed) {
+        self._notFull.wait(self._lock);
+      }
+      if (self._closed) {
+        panic("BlockingQueue.put: the queue is closed");
+      }
+      self._items[len(self._items)] = value;
+      self._notEmpty.signal();
+    });
+    return self;
+  }
+
+  /** Adds `value` without blocking; returns false when full or closed. */
+  fn offer(value: any): bool {
+    return self._lock.with(() => {
+      if (self._closed) {
+        return false;
+      }
+      if (self._capacity > 0 && len(self._items) >= self._capacity) {
+        return false;
+      }
+      self._items[len(self._items)] = value;
+      self._notEmpty.signal();
+      return true;
+    });
+  }
+
+  /** Removes and returns the head, parking while empty. */
+  fn take(): any {
+    return self._lock.with(() => {
+      while (len(self._items) == 0 && !self._closed) {
+        self._notEmpty.wait(self._lock);
+      }
+      if (len(self._items) == 0) {
+        return error("BlockingQueue.take: the queue is closed");
+      }
+      let value = self._items[0];
+      let rest = [];
+      var i = 1;
+      while (i < len(self._items)) {
+        rest[len(rest)] = self._items[i];
+        i = i + 1;
+      }
+      self._items = rest;
+      self._notFull.signal();
+      return value;
+    });
+  }
+
+  /** Removes and returns the head without blocking, or `nil` when empty. */
+  fn poll(): any {
+    return self._lock.with(() => {
+      if (len(self._items) == 0) {
+        return nil;
+      }
+      let value = self._items[0];
+      let rest = [];
+      var i = 1;
+      while (i < len(self._items)) {
+        rest[len(rest)] = self._items[i];
+        i = i + 1;
+      }
+      self._items = rest;
+      self._notFull.signal();
+      return value;
+    });
+  }
+
+  /** Returns the head without removing it, or `fallback` when empty. */
+  fn peekOr(fallback: any): any {
+    return self._lock.with(() => {
+      if (len(self._items) == 0) {
+        return fallback;
+      }
+      return self._items[0];
+    });
+  }
+
+  /** Returns how many values are queued. */
+  fn size(): int {
+    return self._lock.with(() => len(self._items));
+  }
+
+  /** The configured capacity; 0 means unbounded. */
+  fn capacity(): int {
+    return self._capacity;
+  }
+
+  /** How many more values fit; -1 when unbounded. */
+  fn remainingCapacity(): int {
+    if (self._capacity == 0) {
+      return -1;
+    }
+    return self._lock.with(() => {
+      let remaining = self._capacity - len(self._items);
+      return remaining > 0 ? remaining : 0;
+    });
+  }
+
+  /** True when the queue holds nothing. */
+  fn isEmpty(): bool {
+    return self.size() == 0;
+  }
+
+  /** True when a bounded queue is at capacity. */
+  fn isFull(): bool {
+    return self._capacity > 0 && self.size() >= self._capacity;
+  }
+
+  /** True after `close`. */
+  fn isClosed(): bool {
+    return self._lock.with(() => self._closed);
+  }
+
+  /** Closes the queue and wakes every parked caller. */
+  fn close(): BlockingQueue {
+    self._lock.with(() => {
+      self._closed = true;
+      self._notEmpty.broadcast();
+      self._notFull.broadcast();
+    });
+    return self;
+  }
+
+  /** Removes and returns every queued value. */
+  fn drain(): array {
+    return self._lock.with(() => {
+      let out = self._items[0: len(self._items)];
+      self._items = [];
+      self._notFull.broadcast();
+      return out;
+    });
+  }
+
+  /** Calls `f(value)` for every queued value without removing it. */
+  fn each(f: function): BlockingQueue {
+    let snapshot = self._lock.with(() => self._items[0: len(self._items)]);
+    for value in snapshot {
+      f(value);
+    }
+    return self;
+  }
+
+  /** Removes every queued value and returns the queue. */
+  fn clear(): BlockingQueue {
+    self._lock.with(() => {
+      self._items = [];
+      self._notFull.broadcast();
+    });
+    return self;
+  }
+}

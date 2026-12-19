@@ -99,24 +99,24 @@ fn validate(account: any): map {
 // The chart a new ledger starts with: a small service business.
 fn defaultChart(): array {
   return [
-    create("1000", "Cash", AccountType.Asset),
-    create("1100", "Accounts Receivable", AccountType.Asset),
-    create("1200", "Inventory", AccountType.Asset),
-    create("1500", "Equipment", AccountType.Asset),
-    create("2000", "Accounts Payable", AccountType.Liability),
-    create("2100", "Sales Tax Payable", AccountType.Liability),
-    create("3000", "Owner's Equity", AccountType.Equity),
-    create("4000", "Sales Revenue", AccountType.Income),
-    create("5000", "Cost of Goods Sold", AccountType.Expense),
-    create("5100", "Rent Expense", AccountType.Expense),
-    create("5200", "Salaries Expense", AccountType.Expense),
-    create("5300", "Utilities Expense", AccountType.Expense),
+  create("1000", "Cash", AccountType.Asset),
+  create("1100", "Accounts Receivable", AccountType.Asset),
+  create("1200", "Inventory", AccountType.Asset),
+  create("1500", "Equipment", AccountType.Asset),
+  create("2000", "Accounts Payable", AccountType.Liability),
+  create("2100", "Sales Tax Payable", AccountType.Liability),
+  create("3000", "Owner's Equity", AccountType.Equity),
+  create("4000", "Sales Revenue", AccountType.Income),
+  create("5000", "Cost of Goods Sold", AccountType.Expense),
+  create("5100", "Rent Expense", AccountType.Expense),
+  create("5200", "Salaries Expense", AccountType.Expense),
+  create("5300", "Utilities Expense", AccountType.Expense),
   ];
 }
 
 // `code -> account`, the lookup every journal validation uses.
 fn chartByCode(accounts: array): map {
-  var byCode = {};
+  let byCode = {};
   for account in accounts {
     validate(account);
     if (byCode[account.code] != nil) {

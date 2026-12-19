@@ -1,0 +1,146 @@
+/**
+ * `std.collections.ConcurrentLinkedDeque` is a class module: one file, one
+ * public class. The PascalCase file name is what makes
+ * `import std.collections.ConcurrentLinkedDeque;` bind the class itself
+ * instead of the module table (docs/language.md §18.6).
+ *
+ * A double-ended queue safe to share between OS threads. Both ends are O(1)
+ * amortised through the portable `Deque`, and one mutex makes every operation
+ * atomic.
+ *
+ *   import std.collections.concurrent;
+ *
+ *   let d = concurrent.ConcurrentLinkedDeque();
+ *   d.addFirst(2).addLast(3);
+ *   d.pollFirst()   // 2
+ *
+ * `nil` is not a valid element, so `pollFirst`/`pollLast` can answer `nil` for
+ * an empty deque without ambiguity. The deque is thread-safe but not lock-free.
+ *
+ * This module imports `std.thread`, so a freestanding or WebAssembly image
+ * refuses it with the thread module's hosted-only error.
+ */
+import std.thread;
+import std.collections.Deque;
+
+/** A mutex-protected double-ended queue. */
+class ConcurrentLinkedDeque {
+  /** The backing ring. */
+  _items: Deque;
+  /** Serializes every operation. */
+  _lock;
+
+  /** Creates an empty deque. */
+  fn init(): void {
+    self._items = Deque();
+    self._lock = thread.Mutex();
+  }
+
+  // Rejects the one value that would make the poll forms ambiguous.
+  fn _checkValue(value: any): void {
+    if (value == nil) {
+      panic("ConcurrentLinkedDeque: nil is not a valid element");
+    }
+  }
+
+  /** Adds `value` at the front and returns the deque. */
+  fn addFirst(value: any): ConcurrentLinkedDeque {
+    self._checkValue(value);
+    self._lock.with(() => self._items.pushFront(value));
+    return self;
+  }
+
+  /** Adds `value` at the back and returns the deque. */
+  fn addLast(value: any): ConcurrentLinkedDeque {
+    self._checkValue(value);
+    self._lock.with(() => self._items.pushBack(value));
+    return self;
+  }
+
+  /** Adds `value` at the front; answers whether it was accepted. */
+  fn offerFirst(value: any): bool {
+    self.addFirst(value);
+    return true;
+  }
+
+  /** Adds `value` at the back; answers whether it was accepted. */
+  fn offerLast(value: any): bool {
+    self.addLast(value);
+    return true;
+  }
+
+  /** Removes and returns the front, or `nil` when empty. */
+  fn pollFirst(): any {
+    return self._lock.with(() => {
+      if (self._items.isEmpty()) {
+        return nil;
+      }
+      return self._items.popFront();
+    });
+  }
+
+  /** Removes and returns the back, or `nil` when empty. */
+  fn pollLast(): any {
+    return self._lock.with(() => {
+      if (self._items.isEmpty()) {
+        return nil;
+      }
+      return self._items.popBack();
+    });
+  }
+
+  /** Returns the front without removing it, or `nil` when empty. */
+  fn peekFirst(): any {
+    return self._lock.with(() => self._items.peekFrontOr(nil));
+  }
+
+  /** Returns the back without removing it, or `nil` when empty. */
+  fn peekLast(): any {
+    return self._lock.with(() => self._items.peekBackOr(nil));
+  }
+
+  /** Returns the front without removing it, or `fallback` when empty. */
+  fn peekFirstOr(fallback: any): any {
+    return self._lock.with(() => self._items.peekFrontOr(fallback));
+  }
+
+  /** Returns the back without removing it, or `fallback` when empty. */
+  fn peekLastOr(fallback: any): any {
+    return self._lock.with(() => self._items.peekBackOr(fallback));
+  }
+
+  /** Returns how many elements the deque holds. */
+  fn size(): int {
+    return self._lock.with(() => self._items.size());
+  }
+
+  /** True when the deque holds no elements. */
+  fn isEmpty(): bool {
+    return self.size() == 0;
+  }
+
+  /** True when `value` is present (structural equality). */
+  fn contains(value: any): bool {
+    return self._lock.with(() => self._items.contains(value));
+  }
+
+  /** Empties the deque and returns it. */
+  fn clear(): ConcurrentLinkedDeque {
+    self._lock.with(() => self._items.clear());
+    return self;
+  }
+
+  /** Returns a copy of the elements, front to back. */
+  fn toArray(): array {
+    return self._lock.with(() => self._items.toArray());
+  }
+
+  /** Calls `f(element)` for every element of one snapshot. */
+  fn each(f: function): ConcurrentLinkedDeque {
+    let snapshot = self.toArray();
+    for value in snapshot {
+      f(value);
+    }
+    return self;
+  }
+}

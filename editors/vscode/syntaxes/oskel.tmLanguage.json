@@ -42,7 +42,7 @@
     "attributes": {
       "patterns": [
         {
-          "comment": "`@MustUse` and `@Test` (PHASE 6.7.5). User annotations (`@interface`) and an unknown attribute are highlighted too, so the compiler's error reads naturally.",
+          "comment": "`@MustUse`, `@Deprecated`, `@Test`, `@Public` and `@Override` (PHASE 6.7.5). User annotations (`@interface`) and an unknown attribute are highlighted too, so the compiler's error reads naturally.",
           "name": "meta.attribute.oskl",
           "match": "(@)([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
@@ -147,11 +147,11 @@
       "patterns": [
         {
           "name": "keyword.control.oskl",
-          "match": "\\b(?:if|else|while|do|for|in|break|continue|return|switch|case|default|try|catch|defer|await|spawn|yield)\\b"
+          "match": "\\b(?:if|else|while|do|for|in|break|continue|return|switch|match|case|default|try|catch|defer|await|spawn|yield)\\b"
         },
         {
           "name": "storage.type.oskl",
-"match": "\\b(?:let|var|const|fn|async|struct|enum|class|extends|super|interface|trait|implements|native|extern|asm|import)\\b"
+"match": "\\b(?:let|var|const|fn|async|struct|enum|class|extends|super|interface|trait|implements|native|export|extern|asm|import)\\b"
 
         }
       ]
@@ -275,9 +275,12 @@
           "match": "\\b(?:bool|int|float|double|string|error|array|map|function|range|void|any|Future|ptr|cstring|int8|int16|int32|int64|uint8|uint16|uint32|uint64|uint|size_t)\\b"
         },
         {
-          "comment": "A user type used as an annotation: `let p: Point = ...`.",
-          "name": "entity.name.type.oskl",
-          "match": "(?<=:\\s*)[A-Z][A-Za-z0-9_]*\\b"
+          "comment": "A user type used as an annotation: `let p: Point = ...`. Oniguruma, the tokenizer of both VS Code and NetBeans, has no variable-length look-behind, so the colon is matched and only the identifier is captured.",
+          "match": "(:\\s*)([A-Z][A-Za-z0-9_]*)\\b",
+          "captures": {
+            "1": { "name": "punctuation.separator.annotation.oskl" },
+            "2": { "name": "entity.name.type.oskl" }
+          }
         },
         {
           "comment": "A struct literal (`Point { x: 1 }`) or a class construction (`Point(3, 4)`): both name a type, and both are capitalised by convention.",
@@ -292,7 +295,7 @@
         {
           "comment": "Every `addNative` name in src/builtins.cpp. `tests/check_vscode_grammar.cmake` fails when this list and the compiler drift apart.",
           "name": "support.function.builtin.oskl",
-          "match": "\\b(?:print|write|eprint|input|len|type|repr|str|int|float|double|bool|error|isError|panic|pcall|assert|assertEq|range|chr|ord|sqrt|pow|exp|log|sin|cos|tan|ceil|floor|round|random|seed|clock|time|platform|arch|memSize|exit|args|cstring|cstr|cstrAt|ptrToInt|intToPtr|doubleBits|bitsDouble|floatBits|bitsFloat|byteLen|loadByte|storeByte|readFile|writeFile|fileExists|fsOpen|fsRead|fsWrite|fsSeek|fsClose|fsRemove|fsRename|fsMkdir|fsRmdir|fsList|fsStat|fsCwd|fsChdir|free|buffer|bufferPtrAt|cErrno|cSetErrno|threadStart|threadJoin|threadIsAlive|threadYield|threadSleep|threadCurrentId|mutexCreate|mutexLock|mutexUnlock|channelCreate|channelSend|channelReceive|channelClose|dlopen|dlsym|cfn)\\b(?=\\s*\\()"
+          "match": "\\b(?:print|write|eprint|input|len|type|repr|str|int|float|double|bool|error|isError|panic|pcall|assert|assertEq|range|chr|ord|sqrt|pow|exp|log|sin|cos|tan|ceil|floor|round|random|seed|clock|time|platform|arch|memSize|arenaMark|arenaRelease|exit|args|cstring|cstr|cstrAt|ptrToInt|intToPtr|doubleBits|bitsDouble|floatBits|bitsFloat|byteLen|loadByte|storeByte|readFile|writeFile|fileExists|fsOpen|fsRead|fsWrite|fsSeek|fsClose|fsRemove|fsRename|fsMkdir|fsRmdir|fsList|fsStat|fsCwd|fsChdir|free|buffer|bufferPtrAt|cErrno|cSetErrno|threadStart|threadJoin|threadIsAlive|threadYield|threadSleep|threadCurrentId|mutexCreate|mutexLock|mutexUnlock|channelCreate|channelSend|channelReceive|channelClose|dlopen|dlsym|cfn)\\b(?=\\s*\\()"
         }
       ]
     },

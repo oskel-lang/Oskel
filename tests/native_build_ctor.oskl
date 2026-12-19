@@ -1,0 +1,149 @@
+// PHASE 14.15: a field builder whose map is a list of constant pairs is filled
+// in place -- one allocation, then the key's address, the value and the
+// original key per entry -- instead of by one map-set call per field. The map
+// must be indistinguishable from the one the helper builds, so this fixture
+// reads every observable of it: the values, the insertion order, `len`, `keys`,
+// indexing by a computed key, iteration, `clone`, `type` and printing.
+//
+// The shapes the analysis must refuse keep their code and must stay correct:
+// an initializer that is an expression, a class with a parent, a class with
+// more fields than the map index threshold, and a class with no fields at all.
+
+class Constants {
+  a: int;
+  b: int = 7;
+  c: bool = true;
+  d: double = 2.5;
+  e: float = 1.25;
+  f: string = "text";
+  g: int = -3;
+}
+
+var k = Constants();
+print(k.a, k.b, k.c, k.d, k.e, k.f, k.g);
+print(len(k), type(k));
+print(k);
+
+// Insertion order is declaration order, and it survives a read.
+var names = [];
+for key in k {
+  names.push(key);
+}
+print(names);
+
+// An initializer that is an expression is not a constant pair: the builder
+// keeps its code and the value is still computed.
+class Computed {
+  label: string = "a" + "b";
+  total: int = 2 * 3 + 1;
+}
+
+var c = Computed();
+print(c.label, c.total, len(c), type(c));
+
+// A class with a parent builds on the parent's fields.
+class Base {
+  x: int;
+
+  fn init(x: int) {
+    self.x = x;
+  }
+}
+
+class Derived extends Base {
+  y: int = 4;
+}
+
+var d = Derived(2);
+print(d.x, d.y, len(d), type(d));
+
+// More fields than the map's index threshold: the entries are still written in
+// declaration order, and a later lookup scans until the index is built.
+class Wide {
+  f0: int = 0;
+  f1: int = 1;
+  f2: int = 2;
+  f3: int = 3;
+  f4: int = 4;
+  f5: int = 5;
+  f6: int = 6;
+  f7: int = 7;
+  f8: int = 8;
+  f9: int = 9;
+  f10: int = 10;
+}
+
+var w = Wide();
+print(len(w), w.f0, w.f5, w.f10);
+print(type(w));
+
+// A class with no fields at all is an empty map.
+class Empty {
+  fn hello(): int {
+    return 1;
+  }
+}
+
+var e = Empty();
+print(len(e), type(e), e.hello());
+
+// A constructor with an `init` writes its parameters over the filled values.
+class Point {
+  x: int;
+  y: int = 100;
+
+  fn init(x: int, y: int) {
+    self.x = x;
+    self.y = y;
+  }
+
+  fn sum(): int {
+    return self.x + self.y;
+  }
+}
+
+var p = Point(1, 2);
+var q = Point(3, 4);
+print(p.x, p.y, p.sum(), q.x, q.y, q.sum(), len(p));
+
+// A clone of an instance is a plain map, and its fields come along.
+var copy = p.clone();
+print(type(copy), len(copy), copy.x, copy.y);
+
+// Construction in a loop: the map every turn is the same shape.
+var acc = 0;
+for i in 0..200 {
+  var t = Point(i, 1);
+  acc = acc + t.sum();
+}
+print(acc);
+
+// PHASE 14.16: a literal's block rides in the header's allocation, so a map
+// that outgrows the capacity it declared has to copy its entries out of that
+// block. The values, the insertion order and the length must survive it.
+var grown = {"p": 1, "q": 2};
+grown["r"] = 3;
+grown["s"] = 4;
+print(len(grown), grown["p"], grown["r"], grown["s"]);
+var grownNames = [];
+for key in grown {
+  grownNames.push(key);
+}
+print(grownNames);
+print(grown);
+
+// An instance cannot be indexed, but a clone of one is a plain map and grows.
+var fromInstance = Point(1, 2).clone();
+fromInstance["z"] = 30;
+print(len(fromInstance), fromInstance["x"], fromInstance["z"]);
+
+// An array literal carries its items in the same allocation.
+var items = [1, 2];
+items.push(3);
+print(len(items), items[0], items[2]);
+
+// A clone owns its entries: writing to it must not reach the original.
+var original = {"a": 1, "b": 2};
+var clone = original.clone();
+clone["c"] = 3;
+print(len(original), len(clone), original["a"], clone["c"]);

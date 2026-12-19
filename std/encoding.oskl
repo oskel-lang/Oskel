@@ -1,0 +1,324 @@
+/**
+ * Standard library: text encodings.
+ *
+ * Imported as `import std.encoding;` (qualified: `std.encoding.base32Encode`),
+ * `import std.encoding.*;` or `import { base32Encode } from std.encoding;`.
+ *
+ * `base32Encode`/`base32Decode` are RFC 4648 base32 (padding on write,
+ * accepted or omitted on read), `base85Encode`/`base85Decode` are Ascii85
+ * (the btoa alphabet, with the `z` shortcut for four zero bytes), and
+ * `punycodeEncode`/`punycodeDecode` are RFC 3492 over one label, which is
+ * what turns a non-ASCII host name into its `xn--` form.
+ *
+ * `std.bytes` owns hexadecimal and base64; this module adds the encodings it
+ * does not carry. It is pure Oskel over strings and arrays, so the VM, a
+ * native binary and WebAssembly agree byte for byte.
+ */
+
+import std.bytes;
+
+const _BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+const _PUNY_BASE = 36;
+const _PUNY_TMIN = 1;
+const _PUNY_TMAX = 26;
+const _PUNY_SKEW = 38;
+const _PUNY_DAMP = 700;
+const _PUNY_INITIAL_BIAS = 72;
+const _PUNY_INITIAL_N = 128;
+
+fn _base32Value(text: string): int {
+  if (text >= "A" && text <= "Z") {
+    return ord(text) - ord("A");
+  }
+  if (text >= "a" && text <= "z") {
+    return ord(text) - ord("a");
+  }
+  if (text >= "2" && text <= "7") {
+    return ord(text) - ord("2") + 26;
+  }
+  panic("std.encoding: '" + text + "' is not a base32 digit");
+}
+
+/** The RFC 4648 base32 text of `data`, with `=` padding. */
+@MustUse
+fn base32Encode(data: array): string {
+  var out = "";
+  var buffer = 0;
+  var bits = 0;
+  for b in data {
+    buffer = ((buffer << 8) | b) & 0xFFFF;
+    bits = bits + 8;
+    while (bits >= 5) {
+      bits = bits - 5;
+      out = out + _BASE32[(buffer >> bits) & 31];
+      buffer = buffer & ((1 << bits) - 1);
+    }
+  }
+  if (bits > 0) {
+    out = out + _BASE32[(buffer << (5 - bits)) & 31];
+  }
+  while (len(out) % 8 != 0) {
+    out = out + "=";
+  }
+  return out;
+}
+
+/** The bytes a base32 text stands for; padding is optional. */
+@MustUse
+fn base32Decode(text: string): array {
+  let out = [];
+  var buffer = 0;
+  var bits = 0;
+  var i = 0;
+  while (i < len(text)) {
+    let c = text[i];
+    i = i + 1;
+    if (c == "=" || c == " " || c == "\n" || c == "\r" || c == "\t") {
+      continue;
+    }
+    buffer = ((buffer << 5) | _base32Value(c)) & 0xFFFF;
+    bits = bits + 5;
+    if (bits >= 8) {
+      bits = bits - 8;
+      out.push((buffer >> bits) & 0xFF);
+      buffer = buffer & ((1 << bits) - 1);
+    }
+  }
+  return out;
+}
+
+/** The Ascii85 text of `data`. */
+@MustUse
+fn base85Encode(data: array): string {
+  var out = "";
+  var at = 0;
+  while (at < len(data)) {
+    let count = len(data) - at < 4 ? len(data) - at : 4;
+    var value = 0;
+    var i = 0;
+    while (i < 4) {
+      value = value * 256 + (i < count ? data[at + i] : 0);
+      i = i + 1;
+    }
+    if (count == 4 && value == 0) {
+      out = out + "z";
+    } else {
+      var digits = "";
+      var rest = value;
+      var j = 0;
+      while (j < 5) {
+        digits = chr(33 + rest % 85) + digits;
+        rest = rest / 85;
+        j = j + 1;
+      }
+      out = out + (count == 4 ? digits : digits[0: count + 1]);
+    }
+    at = at + count;
+  }
+  return out;
+}
+
+/** The bytes an Ascii85 text stands for; `<~`/`~>` are optional. */
+@MustUse
+fn base85Decode(text: string): array {
+  var start = 0;
+  var end = len(text);
+  if (text.startsWith("<~")) {
+    start = 2;
+  }
+  if (end - start >= 2 && text[end - 2: end] == "~>") {
+    end = end - 2;
+  }
+  let out = [];
+  var group = [];
+  var i = start;
+  while (i < end) {
+    let c = text[i];
+    i = i + 1;
+    if (c == " " || c == "\n" || c == "\r" || c == "\t") {
+      continue;
+    }
+    if (c == "z") {
+      if (len(group) != 0) {
+        panic("std.encoding: 'z' inside an Ascii85 group");
+      }
+      out.push(0);
+      out.push(0);
+      out.push(0);
+      out.push(0);
+      continue;
+    }
+    let code = ord(c);
+    if (code < 33 || code > 117) {
+      panic("std.encoding: '" + c + "' is not an Ascii85 digit");
+    }
+    group.push(code - 33);
+    if (len(group) == 5) {
+      var value = 0;
+      for digit in group {
+        value = value * 85 + digit;
+      }
+      out.push((value >> 24) & 0xFF);
+      out.push((value >> 16) & 0xFF);
+      out.push((value >> 8) & 0xFF);
+      out.push(value & 0xFF);
+      group = [];
+    }
+  }
+  if (len(group) == 1) {
+    panic("std.encoding: a truncated Ascii85 group");
+  }
+  if (len(group) > 1) {
+    let count = len(group) - 1;
+    var value = 0;
+    var i2 = 0;
+    while (i2 < 5) {
+      value = value * 85 + (i2 < len(group) ? group[i2] : 84);
+      i2 = i2 + 1;
+    }
+    var shift = 24;
+    var j = 0;
+    while (j < count) {
+      out.push((value >> shift) & 0xFF);
+      shift = shift - 8;
+      j = j + 1;
+    }
+  }
+  return out;
+}
+
+fn _punyAdapt(delta: int, points: int, first: bool): int {
+  var d = first ? delta / _PUNY_DAMP : delta / 2;
+  d = d + d / points;
+  var k = 0;
+  while (d > ((_PUNY_BASE - _PUNY_TMIN) * _PUNY_TMAX) / 2) {
+    d = d / (_PUNY_BASE - _PUNY_TMIN);
+    k = k + _PUNY_BASE;
+  }
+  return k + ((_PUNY_BASE - _PUNY_TMIN + 1) * d) / (d + _PUNY_SKEW);
+}
+
+fn _punyDigit(value: int): string {
+  if (value < 26) {
+    return chr(ord("a") + value);
+  }
+  return chr(ord("0") + value - 26);
+}
+
+fn _punyValue(text: string): int {
+  if (text >= "a" && text <= "z") {
+    return ord(text) - ord("a");
+  }
+  if (text >= "A" && text <= "Z") {
+    return ord(text) - ord("A");
+  }
+  if (text >= "0" && text <= "9") {
+    return ord(text) - ord("0") + 26;
+  }
+  panic("std.encoding: '" + text + "' is not a punycode digit");
+}
+
+/** The RFC 3492 punycode form of one label (`ñandú` -> `and-9ia`). */
+@MustUse
+fn punycodeEncode(text: string): string {
+  var output = "";
+  var basic = 0;
+  for c in text {
+    if (ord(c) < 128) {
+      output = output + c;
+      basic = basic + 1;
+    }
+  }
+  var handled = basic;
+  if (basic > 0) {
+    output = output + "-";
+  }
+  var n = _PUNY_INITIAL_N;
+  var delta = 0;
+  var bias = _PUNY_INITIAL_BIAS;
+  while (handled < len(text)) {
+    var next = 0x7FFFFFFF;
+    for c in text {
+      let code = ord(c);
+      if (code >= n && code < next) {
+        next = code;
+      }
+    }
+    delta = delta + (next - n) * (handled + 1);
+    n = next;
+    for c in text {
+      let code = ord(c);
+      if (code < n) {
+        delta = delta + 1;
+      }
+      if (code == n) {
+        var q = delta;
+        var k = _PUNY_BASE;
+        while (true) {
+          let t = k <= bias ? _PUNY_TMIN : (k >= bias + _PUNY_TMAX ? _PUNY_TMAX : k - bias);
+          if (q < t) {
+            break;
+          }
+          output = output + _punyDigit(t + (q - t) % (_PUNY_BASE - t));
+          q = (q - t) / (_PUNY_BASE - t);
+          k = k + _PUNY_BASE;
+        }
+        output = output + _punyDigit(q);
+        bias = _punyAdapt(delta, handled + 1, handled == basic);
+        delta = 0;
+        handled = handled + 1;
+      }
+    }
+    delta = delta + 1;
+    n = n + 1;
+  }
+  return output;
+}
+
+/** The label a punycode text stands for. */
+@MustUse
+fn punycodeDecode(text: string): string {
+  var output = "";
+  var at = -1;
+  var scan = 0;
+  while (scan < len(text)) {
+    if (text[scan] == "-") {
+      at = scan;
+    }
+    scan = scan + 1;
+  }
+  var start = 0;
+  if (at >= 0) {
+    start = at + 1;
+    output = text[0: at];
+  }
+  var n = _PUNY_INITIAL_N;
+  var i = 0;
+  var bias = _PUNY_INITIAL_BIAS;
+  var position = start;
+  while (position < len(text)) {
+    let old = i;
+    var weight = 1;
+    var k = _PUNY_BASE;
+    while (true) {
+      if (position >= len(text)) {
+        panic("std.encoding: truncated punycode text");
+      }
+      let digit = _punyValue(text[position]);
+      position = position + 1;
+      i = i + digit * weight;
+      let t = k <= bias ? _PUNY_TMIN : (k >= bias + _PUNY_TMAX ? _PUNY_TMAX : k - bias);
+      if (digit < t) {
+        break;
+      }
+      weight = weight * (_PUNY_BASE - t);
+      k = k + _PUNY_BASE;
+    }
+    bias = _punyAdapt(i - old, len(output) + 1, old == 0);
+    n = n + i / (len(output) + 1);
+    i = i % (len(output) + 1);
+    output = output[0: i] + chr(n) + output[i: len(output)];
+    i = i + 1;
+  }
+  return output;
+}

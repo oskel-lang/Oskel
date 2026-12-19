@@ -1,0 +1,94 @@
+// Fixture for `oskel build` and WebAssembly: the array, hash-map and hash-set
+// class modules.
+//
+// The classes are plain Oskel over arrays, maps and closures, so every engine
+// must print the same lines. The harness compares stdout byte for byte; there
+// is no assertion here. Panic paths stay in `160_std_collection_containers`.
+
+import std.collections.ArrayList;
+import std.collections.HashMap;
+import std.collections.LinkedHashMap;
+import std.collections.HashSet;
+import std.collections.LinkedHashSet;
+import std.collections as c;
+import { ArrayList, HashMap } from std.collections;
+
+// --- ArrayList --------------------------------------------------------------
+
+let xs = ArrayList();
+xs.add(3).add(1).add(2);
+print("array =", xs.size(), xs.isEmpty(), xs.get(0), xs.indexOf(1), xs.contains(2));
+xs.set(0, 9).insertAt(1, 8).insertAll(0, [0, -1]);
+print("array =", xs.toArray(), xs.first(), xs.last(), xs.getOr(99, "none"));
+print("array =", xs.removeAt(0), xs.remove(8), xs.toArray());
+print("array =", xs.slice(1, 3).toArray(), xs.subList(0, 2).toArray());
+xs.sort((a: any, b: any) => a < b);
+print("array =", xs.toArray(), xs.reversed().toArray(), xs.sorted((a: any, b: any) => a > b).toArray());
+var seen = [];
+xs.each(x: any => seen[len(seen)] = x);
+print("array =", seen, xs.clear().isEmpty());
+
+// --- HashMap ----------------------------------------------------------------
+
+let map = HashMap();
+map.put("b", 2).put("a", 1).put("c", 3);
+print("map =", map.size(), map.get("a"), map.getOr("z", 0), map.has("b"), map.containsKey("c"));
+print("map =", map.keys(), map.values(), map.entries());
+map.put("a", 10);
+print("map =", map.putIfAbsent("a", 99), map.get("a"), map.putIfAbsent("d", 4), map.get("d"));
+print("map =", map.replace("d", 40), map.replace("z", 0), map.get("d"), map.containsValue(40));
+map.put(1, "int").put("1", "string").put(nil, "nil");
+print("map =", map.size(), map.get(1), map.get("1"), map.get(nil), map.keys());
+let other = HashMap();
+other.put("x", 1);
+print("map =", map.putAll(other).get("x"), map.remove("a"), map.remove("a"), map.size());
+var pairs = [];
+map.each((k: any, v: any) => pairs[len(pairs)] = [k, v]);
+print("map =", len(pairs), map.clear().isEmpty());
+
+let churn = HashMap();
+var i = 0;
+while (i < 80) {
+  churn.put(i, i);
+  i = i + 1;
+}
+i = 0;
+while (i < 70) {
+  churn.remove(i);
+  i = i + 1;
+}
+print("map =", churn.size(), churn.get(75), churn.has(0), churn.keys());
+
+// --- LinkedHashMap ----------------------------------------------------------
+
+let linked = LinkedHashMap();
+linked.put("b", 2).put("a", 1).put("c", 3);
+print("linked =", linked.keys(), linked.values());
+linked.remove("a");
+linked.put("a", 4);
+print("linked =", linked.keys(), linked.values(), linked.get("a"), linked.size());
+
+// --- HashSet / LinkedHashSet ------------------------------------------------
+
+let set = HashSet();
+set.add("a").add("b").add("a").add(1).add("1");
+print("set =", set.size(), set.toArray(), set.contains("a"), set.remove("a"), set.toArray());
+let setOther = HashSet();
+setOther.add(1).add("c");
+print("set =", set.union(setOther).toArray(), set.intersection(setOther).toArray(), set.difference(setOther).toArray());
+print("set =", set.isSubsetOf(set.union(setOther)), set.equals(set.union(setOther)));
+
+let linkedSet = LinkedHashSet();
+linkedSet.add("b").add("a").add("b");
+print("linkedSet =", linkedSet.size(), linkedSet.toArray());
+
+// --- facade and aliases -----------------------------------------------------
+
+let facadeList = c.ArrayList();
+facadeList.addAll([1, 2, 3]);
+let facadeMap = c.LinkedHashMap();
+facadeMap.put("k", "v");
+let facadeSet = c.LinkedHashSet();
+facadeSet.add("x");
+print("facade =", facadeList.toArray(), facadeMap.keys(), facadeSet.toArray());
+print("typed =", ArrayList().add(1).toArray(), HashMap().put("k", 1).get("k"));

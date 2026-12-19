@@ -1,0 +1,5 @@
+// expect-exit: 65
+// expect-message: type 'error' has no member 'msg'
+// An `error` has exactly `message` and `code`.
+let e: error = error("boom");
+print(e.msg);

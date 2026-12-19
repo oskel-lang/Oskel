@@ -1,0 +1,113 @@
+/**
+ * `std.collections.ArrayDeque` is a class module: one file, one public class.
+ * The PascalCase file name is what makes `import std.collections.ArrayDeque;`
+ * bind the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * The conventional `ArrayDeque` spelling of `Deque`: a double-ended queue
+ * backed by a circular buffer. It delegates the complete `Deque` surface
+ * (`pushFront`, `pushBack`, `popFront`, `popBack`, `peekFront`, `peekBack`,
+ * the `*Or` forms, `contains`, `size`, `isEmpty`, `clear`, `toArray` and
+ * `each`) to one inner deque, so the two names cannot drift apart.
+ *
+ *   import std.collections.ArrayDeque;
+ *
+ *   let d = ArrayDeque();
+ *   d.pushBack(2).pushFront(1);
+ *   d.toArray()    // [1, 2]
+ */
+import std.collections.Deque as Deque;
+
+/** The conventional `ArrayDeque` spelling of `Deque`. */
+class ArrayDeque {
+  /** The underlying circular-buffer deque. */
+  _inner: Deque;
+
+  /** Creates an empty deque. */
+  fn init(): void {
+    self._inner = Deque();
+  }
+
+  /** Adds `value` at the back and returns the deque. */
+  fn pushBack(value: any): ArrayDeque {
+    self._inner.pushBack(value);
+    return self;
+  }
+
+  /** Adds `value` at the front and returns the deque. */
+  fn pushFront(value: any): ArrayDeque {
+    self._inner.pushFront(value);
+    return self;
+  }
+
+  /** Removes and returns the front element; panics when empty. */
+  fn popFront(): any {
+    return self._inner.popFront();
+  }
+
+  /** Removes and returns the back element; panics when empty. */
+  fn popBack(): any {
+    return self._inner.popBack();
+  }
+
+  /** Removes and returns the front element, or `fallback` when empty. */
+  fn popFrontOr(fallback: any): any {
+    return self._inner.popFrontOr(fallback);
+  }
+
+  /** Removes and returns the back element, or `fallback` when empty. */
+  fn popBackOr(fallback: any): any {
+    return self._inner.popBackOr(fallback);
+  }
+
+  /** Returns the front element without removing it; panics when empty. */
+  fn peekFront(): any {
+    return self._inner.peekFront();
+  }
+
+  /** Returns the back element without removing it; panics when empty. */
+  fn peekBack(): any {
+    return self._inner.peekBack();
+  }
+
+  /** Returns the front element, or `fallback` when empty. */
+  fn peekFrontOr(fallback: any): any {
+    return self._inner.peekFrontOr(fallback);
+  }
+
+  /** Returns the back element, or `fallback` when empty. */
+  fn peekBackOr(fallback: any): any {
+    return self._inner.peekBackOr(fallback);
+  }
+
+  /** Returns how many elements the deque holds. */
+  fn size(): int {
+    return self._inner.size();
+  }
+
+  /** True when the deque holds no elements. */
+  fn isEmpty(): bool {
+    return self._inner.isEmpty();
+  }
+
+  /** True when `value` is present. */
+  fn contains(value: any): bool {
+    return self._inner.contains(value);
+  }
+
+  /** Empties the deque and returns it. */
+  fn clear(): ArrayDeque {
+    self._inner.clear();
+    return self;
+  }
+
+  /** Returns a copy of the elements, front first. */
+  fn toArray(): array {
+    return self._inner.toArray();
+  }
+
+  /** Calls `f(element)` for every element, front first. */
+  fn each(f: function): ArrayDeque {
+    self._inner.each(f);
+    return self;
+  }
+}

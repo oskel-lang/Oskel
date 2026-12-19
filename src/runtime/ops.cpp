@@ -4,8 +4,11 @@
 #include <cstdint>
 #include <string>
 
+#include "native/messages.h"
 #include "runtime/builtins.h"
 #include "runtime/runtime.h"
+
+namespace messages = native::messages;
 
 namespace ops {
 namespace {
@@ -32,7 +35,7 @@ int64_t normalizeIndex(Runtime &rt, int64_t index, int64_t length,
     index += length;
   if (index < 0 || index >= length) {
     rt.fail(std::string(kind) + " index " + std::to_string(original) +
-                " out of range (length " + std::to_string(length) + ")",
+                messages::kOutOfRangeLengthFragment + std::to_string(length) + ")",
             line, col);
   }
   return index;
@@ -136,18 +139,14 @@ bool contains(Runtime &rt, const Value &needle, const Value &haystack, int line,
     return false;
   }
   if (haystack.isMap()) {
-    if (!needle.isStr())
-      rt.fail("map membership requires a string key", line, col);
-    return haystack.map().has(needle.asStr());
+    return haystack.map().has(needle);
   }
   if (haystack.isStr()) {
-    if (!needle.isStr())
-      rt.fail("string membership requires a string operand", line, col);
+    if (!needle.isStr()) rt.fail(messages::kStringMembershipRequiresAStringOperand, line, col);
     return haystack.asStr().find(needle.asStr()) != std::string::npos;
   }
   if (haystack.isRange()) {
-    if (!needle.isInt())
-      rt.fail("range membership requires an integer", line, col);
+    if (!needle.isInt()) rt.fail(messages::kRangeMembershipRequiresAnInteger, line, col);
     return inRange(haystack.range(), needle.asInt());
   }
   rt.fail(std::string("operator 'in' is not supported for '") +
@@ -231,8 +230,7 @@ Value binary(Runtime &rt, Tok op, const Value &left, const Value &right,
   }
   case Tok::Slash: {
     if (left.isNumber() && right.isNumber()) {
-      if (right.number() == 0)
-        rt.fail("division by zero", line, col);
+      if (right.number() == 0) rt.fail(messages::kDivisionByZero, line, col);
       if (left.isInt() && right.isInt()) {
         int64_t a = left.asInt();
         int64_t b = right.asInt();
@@ -247,8 +245,7 @@ Value binary(Runtime &rt, Tok op, const Value &left, const Value &right,
   }
   case Tok::Percent: {
     if (left.isNumber() && right.isNumber()) {
-      if (right.number() == 0)
-        rt.fail("division by zero", line, col);
+      if (right.number() == 0) rt.fail(messages::kDivisionByZero, line, col);
       if (left.isInt() && right.isInt()) {
         int64_t a = left.asInt();
         int64_t b = right.asInt();
@@ -298,8 +295,7 @@ Value binary(Runtime &rt, Tok op, const Value &left, const Value &right,
       return Value(a | b);
     if (op == Tok::Caret)
       return Value(a ^ b);
-    if (b < 0 || b > 63)
-      rt.fail("shift count must be between 0 and 63", line, col);
+    if (b < 0 || b > 63) rt.fail(messages::kShiftCountMustBeBetween0And63, line, col);
     if (op == Tok::Shl) {
       return Value(static_cast<int64_t>(static_cast<uint64_t>(a)
                                         << static_cast<uint64_t>(b)));
@@ -320,8 +316,7 @@ Value binary(Runtime &rt, Tok op, const Value &left, const Value &right,
 Value indexGet(Runtime &rt, const Value &object, const Value &index, int line,
                int col) {
   if (object.isArray()) {
-    if (!index.isInt())
-      rt.fail("array index must be an integer", line, col);
+    if (!index.isInt()) rt.fail(messages::kArrayIndexMustBeAnInteger, line, col);
     const auto &items = object.arr().items;
     int64_t i =
         normalizeIndex(rt, index.asInt(), static_cast<int64_t>(items.size()),
@@ -329,20 +324,15 @@ Value indexGet(Runtime &rt, const Value &object, const Value &index, int line,
     return items[static_cast<size_t>(i)];
   }
   if (object.isStr()) {
-    if (!index.isInt())
-      rt.fail("string index must be an integer", line, col);
-    auto chars = utf8Chars(object.asStr());
-    int64_t i =
-        normalizeIndex(rt, index.asInt(), static_cast<int64_t>(chars.size()),
-                       "string", line, col);
-    return Value(chars[static_cast<size_t>(i)]);
+    if (!index.isInt()) rt.fail(messages::kStringIndexMustBeAnInteger, line, col);
+    int64_t i = normalizeIndex(rt, index.asInt(), static_cast<int64_t>(object.str().length()),
+                               "string", line, col);
+    return Value(object.str().charAt(i));
   }
   if (object.isMap()) {
-    if (!index.isStr())
-      rt.fail("map keys must be strings", line, col);
     if (!object.map().className.empty())
-      rt.fail("cannot index a class instance; use .field", line, col);
-    const Value *found = object.map().get(index.asStr());
+      rt.fail(messages::kCannotIndexAClassInstanceUseField, line, col);
+    const Value* found = object.map().get(index);
     return found ? *found : Value();
   }
   rt.fail(std::string("cannot index a value of type '") + object.typeName() +
@@ -352,7 +342,7 @@ Value indexGet(Runtime &rt, const Value &object, const Value &index, int line,
 
 void indexSet(Runtime& rt, const Value& object, const Value& index, Value value, int line, int col) {
   if (object.isArray()) {
-    if (!index.isInt()) rt.fail("array index must be an integer", line, col);
+    if (!index.isInt()) rt.fail(messages::kArrayIndexMustBeAnInteger, line, col);
     auto& items = object.arr().items;
     int64_t i = index.asInt();
     if (i < 0) i += static_cast<int64_t>(items.size());
@@ -365,23 +355,39 @@ void indexSet(Runtime& rt, const Value& object, const Value& index, Value value,
       return;
     }
     if (i < 0 || i >= static_cast<int64_t>(items.size())) {
-      rt.fail("array index " + std::to_string(index.asInt()) + " out of range (length " +
-                  std::to_string(items.size()) + ")",
+      rt.fail(messages::kArrayIndexFragment + std::to_string(index.asInt()) +
+                  messages::kOutOfRangeLengthFragment + std::to_string(items.size()) + ")",
               line, col);
     }
     items[static_cast<size_t>(i)] = std::move(value);
     return;
   }
-  if (object.isStr()) rt.fail("strings are immutable", line, col);
+  if (object.isStr()) rt.fail(messages::kStringsAreImmutable, line, col);
   if (object.isMap()) {
-    if (!index.isStr()) rt.fail("map keys must be strings", line, col);
     if (!object.map().className.empty())
-      rt.fail("cannot index a class instance; use .field", line, col);
-    object.map().set(index.asStr(), std::move(value));
+      rt.fail(messages::kCannotIndexAClassInstanceUseField, line, col);
+    rt.noteMapMutation();
+    object.map().set(index, std::move(value));
     return;
   }
   rt.fail(std::string("cannot assign to an index of a value of type '") + object.typeName() + "'",
           line, col);
+}
+
+Value bindUserMethod(const Value& body, const Value& receiver) {
+  if (!body.isFunc()) return body;
+  const FuncPtr& function = body.funcPtr();
+  // Only a stored method body is rebound: a closure the program assigned to the
+  // member keeps its own captures. A body that never mentions `self` captures
+  // nothing, so there is no slot to substitute either.
+  if (!function->proto || !function->isMethodBody || function->upvalues.empty()) return body;
+  FuncPtr bound = makeRef<Function>();
+  bound->name = function->name;
+  bound->proto = function->proto;
+  bound->upvalues = function->upvalues;
+  bound->hasSelf = true;
+  bound->selfReceiver = receiver;
+  return Value(std::move(bound));
 }
 
 Value memberGet(Runtime &rt, const Value &object, const std::string &name,
@@ -397,7 +403,7 @@ Value memberGet(Runtime &rt, const Value &object, const std::string &name,
       return *found;
     if (object.map().methods) {
       if (const Value *found = object.map().methods->get(name))
-        return *found;
+        return object.map().methods->sharedMethods ? bindUserMethod(*found, object) : *found;
     }
     if (name == "length")
       return Value(object.map().size());
@@ -412,6 +418,7 @@ Value memberGet(Runtime &rt, const Value &object, const std::string &name,
   } else if (object.isStr()) {
     if (name == "length")
       return Value(utf8Length(object.asStr()));
+    if (name == "byteLength") return Value(static_cast<int64_t>(object.asStr().size()));
   } else if (object.isRange()) {
     if (name == "length")
       return Value(object.range().length());
@@ -429,12 +436,26 @@ Value memberGet(Runtime &rt, const Value &object, const std::string &name,
 void memberSet(Runtime &rt, const Value &object, const std::string &name,
                Value value, int line, int col) {
   if (object.isMap()) {
+    rt.invalidateBoundMethods();
+    rt.noteMapMutation();
     if (object.map().methods && object.map().methods->has(name)) {
+      if (object.map().methods->sharedMethods) {
+        // The table belongs to the class, not to this instance: a reassigned
+        // method must not reach its siblings, so the instance takes a copy.
+        MapPtr copy = makeRef<Map>();
+        copy->entries = object.map().methods->entries;
+        copy->keys = object.map().methods->keys;
+        copy->rebuildIndex();
+        // The copy still holds the class's unbound bodies; only the entry
+        // being written becomes a plain closure.
+        copy->sharedMethods = true;
+        object.map().methods = std::move(copy);
+      }
       object.map().methods->set(name, std::move(value));
       return;
     }
     if (!object.map().className.empty() && !object.map().has(name)) {
-      rt.fail("class '" + object.map().className + "' has no field '" + name + "'", line, col);
+      rt.fail("class '" + object.map().className + messages::kHasNoField + name + "'", line, col);
     }
     object.map().set(name, std::move(value));
     return;

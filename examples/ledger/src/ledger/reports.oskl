@@ -52,7 +52,7 @@ class ReportBuilder {
   fn amountRow(code: string, name: string, amount: any): void {
     let label = strings.truncate(name, 34, "...").padEnd(34);
     self.writer.writeln(code.padEnd(6) + "  " + label + "  "
-      + money.formatGrouped(amount).padStart(14));
+    + money.formatGrouped(amount).padStart(14));
   }
 
   fn total(label: string, amount: any): void {
@@ -86,8 +86,8 @@ fn trialBalance(book: map, color: bool): string {
   }
   report.separator();
   report.line("".padEnd(6) + "  " + "Total".padEnd(30) + "  "
-    + money.formatGrouped(trial.debitTotal).padStart(14) + "  "
-    + money.formatGrouped(trial.creditTotal).padStart(14));
+  + money.formatGrouped(trial.debitTotal).padStart(14) + "  "
+  + money.formatGrouped(trial.creditTotal).padStart(14));
   report.blank();
   report.line("Balanced: " + _status(trial.balanced));
   return report.toString();
@@ -137,7 +137,7 @@ fn balanceSheet(book: map, color: bool): string {
   report.total("Total equity", sheet.totalEquity);
   report.blank();
   report.total("Total liabilities and equity",
-    money.add(sheet.totalLiabilities, sheet.totalEquity));
+  money.add(sheet.totalLiabilities, sheet.totalEquity));
   report.blank();
   report.line("Balanced: " + _status(sheet.balanced));
   return report.toString();
@@ -186,7 +186,7 @@ fn journal(book: map, color: bool): string {
       let debit = money.isZero(line.debit) ? "" : money.formatGrouped(line.debit);
       let credit = money.isZero(line.credit) ? "" : money.formatGrouped(line.credit);
       report.line("    " + line.account.padEnd(6) + "  " + strings.truncate(value.name, 30, "...").padEnd(30)
-        + "  " + debit.padStart(14) + "  " + credit.padStart(14));
+      + "  " + debit.padStart(14) + "  " + credit.padStart(14));
     }
     report.blank();
   }
@@ -195,5 +195,5 @@ fn journal(book: map, color: bool): string {
 
 fn summary(book: map, color: bool): string {
   return trialBalance(book, color) + "\n" + incomeStatement(book, color) + "\n"
-    + balanceSheet(book, color);
+  + balanceSheet(book, color);
 }

@@ -10,7 +10,9 @@
 # The package layout mirrors the staged tree under the filesystem root:
 #
 #   /usr/bin/oskel
+#   /usr/bin/liboskel-frontend.so   (the private LSP ABI library)
 #   /usr/share/oskel/std/*.oskl
+#   /usr/share/oskelp/src/oskelp/*.oskl   (the Oskel oskelp implementation)
 #   /usr/lib/oskel/ui/*          (bundled SDL3 and Skia shim)
 #   /usr/share/icons/hicolor/*/apps/oskel.png
 #   /usr/share/icons/hicolor/*/mimetypes/text-x-oskel.png
@@ -55,8 +57,20 @@ if [ ! -x "$stage/bin/oskelp" ]; then
   echo "package-linux: $stage/bin/oskelp not found; did the install step run?" >&2
   exit 1
 fi
+if [ ! -x "$stage/bin/oskeldoc" ]; then
+  echo "package-linux: $stage/bin/oskeldoc not found; did the install step run?" >&2
+  exit 1
+fi
 if [ ! -f "$stage/share/oskel/std/math.oskl" ]; then
   echo "package-linux: $stage/share/oskel/std/math.oskl not found" >&2
+  exit 1
+fi
+if [ ! -f "$stage/share/oskelp/src/oskelp/main.oskl" ]; then
+  echo "package-linux: $stage/share/oskelp/src/oskelp/main.oskl not found" >&2
+  exit 1
+fi
+if [ ! -f "$stage/share/oskeldoc/src/oskeldoc/main.oskl" ]; then
+  echo "package-linux: $stage/share/oskeldoc/src/oskeldoc/main.oskl not found" >&2
   exit 1
 fi
 if [ ! -d "$stage/lib/oskel/ui" ]; then
@@ -83,6 +97,11 @@ case "$version" in
   *-*) rpm_version="${version%%-*}"; rpm_release="0.${version#*-}" ;;
   *)   rpm_version="$version";       rpm_release="1" ;;
 esac
+
+rpm_lsp_lib_line=""
+if [ -f "$stage/bin/liboskel-frontend.so" ]; then
+  rpm_lsp_lib_line="/usr/bin/liboskel-frontend.so"
+fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -111,14 +130,22 @@ install_icons() {
 # ---------------------------------------------------------------------- .deb
 root="$work/deb"
 mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/oskel" \
-  "$root/usr/lib/oskel"
+  "$root/usr/share/oskelp" "$root/usr/share/oskeldoc" "$root/usr/lib/oskel"
 install -m 0755 "$stage/bin/oskel" "$root/usr/bin/oskel"
 install -m 0755 "$stage/bin/oskelc" "$root/usr/bin/oskelc"
 install -m 0755 "$stage/bin/oskelld" "$root/usr/bin/oskelld"
 install -m 0755 "$stage/bin/oskelp" "$root/usr/bin/oskelp"
+install -m 0755 "$stage/bin/oskeldoc" "$root/usr/bin/oskeldoc"
 install -m 0755 "$stage/bin/bindgen" "$root/usr/bin/bindgen"
 install -m 0755 "$stage/bin/oskelint" "$root/usr/bin/oskelint"
+install -m 0755 "$stage/bin/oskel-fmt" "$root/usr/bin/oskel-fmt"
+install -m 0755 "$stage/bin/oskel-lsp" "$root/usr/bin/oskel-lsp"
+if [ -f "$stage/bin/liboskel-frontend.so" ]; then
+  install -m 0755 "$stage/bin/liboskel-frontend.so" "$root/usr/bin/liboskel-frontend.so"
+fi
 cp -a "$stage/share/oskel/std" "$root/usr/share/oskel/std"
+cp -a "$stage/share/oskelp/src" "$root/usr/share/oskelp/src"
+cp -a "$stage/share/oskeldoc/src" "$root/usr/share/oskeldoc/src"
 cp -a "$stage/lib/oskel/ui" "$root/usr/lib/oskel/ui"
 install_icons "$root"
 
@@ -194,14 +221,22 @@ general-purpose language with a Lua-style bytecode architecture.
 
 %install
 mkdir -p %{buildroot}/usr/bin %{buildroot}/usr/share/oskel \
-  %{buildroot}/usr/lib/oskel
+  %{buildroot}/usr/share/oskelp %{buildroot}/usr/share/oskeldoc %{buildroot}/usr/lib/oskel
 install -m 0755 "$stage/bin/oskel" %{buildroot}/usr/bin/oskel
 install -m 0755 "$stage/bin/oskelc" %{buildroot}/usr/bin/oskelc
 install -m 0755 "$stage/bin/oskelld" %{buildroot}/usr/bin/oskelld
 install -m 0755 "$stage/bin/oskelp" %{buildroot}/usr/bin/oskelp
+install -m 0755 "$stage/bin/oskeldoc" %{buildroot}/usr/bin/oskeldoc
 install -m 0755 "$stage/bin/bindgen" %{buildroot}/usr/bin/bindgen
 install -m 0755 "$stage/bin/oskelint" %{buildroot}/usr/bin/oskelint
+install -m 0755 "$stage/bin/oskel-fmt" %{buildroot}/usr/bin/oskel-fmt
+install -m 0755 "$stage/bin/oskel-lsp" %{buildroot}/usr/bin/oskel-lsp
+if [ -f "$stage/bin/liboskel-frontend.so" ]; then
+  install -m 0755 "$stage/bin/liboskel-frontend.so" %{buildroot}/usr/bin/liboskel-frontend.so
+fi
 cp -a "$stage/share/oskel/std" %{buildroot}/usr/share/oskel/std
+cp -a "$stage/share/oskelp/src" %{buildroot}/usr/share/oskelp/src
+cp -a "$stage/share/oskeldoc/src" %{buildroot}/usr/share/oskeldoc/src
 cp -a "$stage/lib/oskel/ui" %{buildroot}/usr/lib/oskel/ui
 $(cat "$rpm_icon_lines")
 
@@ -210,9 +245,15 @@ $(cat "$rpm_icon_lines")
 /usr/bin/oskelc
 /usr/bin/oskelld
 /usr/bin/oskelp
+/usr/bin/oskeldoc
 /usr/bin/bindgen
 /usr/bin/oskelint
+/usr/bin/oskel-fmt
+/usr/bin/oskel-lsp
+$rpm_lsp_lib_line
 /usr/share/oskel/std
+/usr/share/oskelp/src
+/usr/share/oskeldoc/src
 /usr/lib/oskel/ui
 /usr/share/icons/hicolor/*/apps/oskel.png
 /usr/share/icons/hicolor/*/mimetypes/text-x-oskel.png

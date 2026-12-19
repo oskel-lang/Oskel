@@ -13,8 +13,14 @@
 
 #include "native/dtoa.h"
 #include "native/mathlib.h"
+#include "native/messages.h"
+#include "native/methods.h"
 #include "native/parse_float.h"
 #include "unicode_case.h"
+#include "unicode_space.h"
+
+namespace messages = native::messages;
+namespace methods = native::methods;
 
 namespace {
 
@@ -45,6 +51,7 @@ constexpr std::int64_t kTagFloat = static_cast<std::int64_t>(AotTag::Float);
 constexpr std::int64_t kTagDouble = static_cast<std::int64_t>(AotTag::Double);
 constexpr std::int64_t kTagStr = static_cast<std::int64_t>(AotTag::Str);
 constexpr std::int64_t kTagFunc = static_cast<std::int64_t>(AotTag::Func);
+constexpr std::int64_t kTagUnbound = static_cast<std::int64_t>(AotTag::Unbound);
 constexpr std::int64_t kTagArray = static_cast<std::int64_t>(AotTag::Array);
 constexpr std::int64_t kTagMap = static_cast<std::int64_t>(AotTag::Map);
 constexpr std::int64_t kTagRange = static_cast<std::int64_t>(AotTag::Range);
@@ -52,11 +59,12 @@ constexpr std::int64_t kTagError = static_cast<std::int64_t>(AotTag::Error);
 constexpr std::int64_t kTagPtr = static_cast<std::int64_t>(AotTag::Ptr);
 constexpr std::int64_t kTagUnset = static_cast<std::int64_t>(AotTag::Unset);
 
-// Field offsets of a pointer handle (see `native/value.h`).
-constexpr std::int64_t kPtrKindOffset = 0;
-constexpr std::int64_t kPtrDataOffset = 8;
-constexpr std::int64_t kPtrLengthOffset = 16;
-constexpr std::int64_t kPtrReleasedOffset = 24;
+// Field offsets of a pointer handle (see `native/value.h`). Every number here
+// is derived from the struct in that header, so this file cannot drift from it.
+constexpr std::int64_t kPtrKindOffset = static_cast<std::int64_t>(kAotPtrKindOffset);
+constexpr std::int64_t kPtrDataOffset = static_cast<std::int64_t>(kAotPtrDataOffset);
+constexpr std::int64_t kPtrLengthOffset = static_cast<std::int64_t>(kAotPtrLengthOffset);
+constexpr std::int64_t kPtrReleasedOffset = static_cast<std::int64_t>(kAotPtrReleasedOffset);
 constexpr std::int64_t kPtrKindVoid = static_cast<std::int64_t>(AotPtrKind::Void);
 constexpr std::int64_t kPtrKindCString = static_cast<std::int64_t>(AotPtrKind::CString);
 constexpr std::int64_t kPtrKindBuffer = static_cast<std::int64_t>(AotPtrKind::Buffer);
@@ -65,42 +73,46 @@ constexpr std::int64_t kPtrKindBuffer = static_cast<std::int64_t>(AotPtrKind::Bu
 // three-word header (length, capacity, block); maps share those three words and
 // add the lazy hash index in two more. A map entry is a key pointer followed by
 // a value.
-constexpr std::int64_t kTableLengthOffset = 0;
-constexpr std::int64_t kTableCapacityOffset = 8;
-constexpr std::int64_t kTableBlockOffset = 16;
+constexpr std::int64_t kTableLengthOffset = static_cast<std::int64_t>(kAotArrayLengthOffset);
+constexpr std::int64_t kTableCapacityOffset = static_cast<std::int64_t>(kAotArrayCapacityOffset);
+constexpr std::int64_t kTableBlockOffset = static_cast<std::int64_t>(kAotArrayItemsOffset);
 // Map-only header words: the lazy hash index over the entry array.
-constexpr std::int64_t kTableHashCapacityOffset = 24;
-constexpr std::int64_t kTableHashBlockOffset = 32;
+constexpr std::int64_t kTableHashCapacityOffset =
+    static_cast<std::int64_t>(kAotMapHashCapacityOffset);
+constexpr std::int64_t kTableHashBlockOffset = static_cast<std::int64_t>(kAotMapHashTableOffset);
 // Class identity, after the hash index (PHASE 12).
-constexpr std::int64_t kTableClassNameOffset = 40;
-constexpr std::int64_t kTableMethodsOffset = 48;
+constexpr std::int64_t kTableClassNameOffset = static_cast<std::int64_t>(kAotMapClassNameOffset);
+constexpr std::int64_t kTableMethodsOffset = static_cast<std::int64_t>(kAotMapMethodsOffset);
 // Below this many entries a linear scan beats the index's allocation.
 constexpr std::int64_t kMapHashThreshold = 8;
-constexpr std::int64_t kArrayItemSize = static_cast<std::int64_t>(sizeof(AotValue));
+constexpr std::int64_t kArrayItemSize = static_cast<std::int64_t>(kAotValueSize);
 constexpr std::int64_t kMapEntrySize = static_cast<std::int64_t>(kAotMapEntrySize);
-constexpr std::int64_t kMapEntryKeyOffset = 0;
-constexpr std::int64_t kMapEntryValueOffset = 8;
+constexpr std::int64_t kMapEntryKeyOffset = static_cast<std::int64_t>(kAotMapEntryKeyOffset);
+constexpr std::int64_t kMapEntryValueOffset = static_cast<std::int64_t>(kAotMapEntryValueOffset);
+constexpr std::int64_t kMapEntryKeyTagOffset = static_cast<std::int64_t>(kAotMapEntryKeyTagOffset);
+constexpr std::int64_t kMapEntryKeyPayloadOffset =
+    static_cast<std::int64_t>(kAotMapEntryKeyPayloadOffset);
 
 // Field offsets of a range header (see `native/value.h`).
-constexpr std::int64_t kRangeStartOffset = 0;
-constexpr std::int64_t kRangeEndOffset = 8;
-constexpr std::int64_t kRangeInclusiveOffset = 16;
+constexpr std::int64_t kRangeStartOffset = static_cast<std::int64_t>(kAotRangeStartOffset);
+constexpr std::int64_t kRangeEndOffset = static_cast<std::int64_t>(kAotRangeEndOffset);
+constexpr std::int64_t kRangeInclusiveOffset = static_cast<std::int64_t>(kAotRangeInclusiveOffset);
 
 // Field offsets of an error header (see `native/value.h`): the message
 // `AotString` address, then the integer code.
-constexpr std::int64_t kErrorMessageOffset = 0;
-constexpr std::int64_t kErrorCodeOffset = 8;
+constexpr std::int64_t kErrorMessageOffset = static_cast<std::int64_t>(kAotErrorMessageOffset);
+constexpr std::int64_t kErrorCodeOffset = static_cast<std::int64_t>(kAotErrorCodeOffset);
 
 // Byte offset of a string's first byte from its `AotString` header (see
 // `native/value.h`): the length is an 8-byte word, the bytes follow.
-constexpr std::int64_t kStringDataOffset = static_cast<std::int64_t>(kAotStringHeaderSize);
+constexpr std::int64_t kStringDataOffset = static_cast<std::int64_t>(kAotStringDataOffset);
 
 // Field offsets of a string builder header (see `native/value.h`). It shares the
 // array/map three-word shape (length, capacity, block), so the array offsets
 // above serve it too; these aliases name the intent.
-constexpr std::int64_t kSbLengthOffset = 0;
-constexpr std::int64_t kSbCapacityOffset = 8;
-constexpr std::int64_t kSbDataOffset = 16;
+constexpr std::int64_t kSbLengthOffset = static_cast<std::int64_t>(kAotSbLengthOffset);
+constexpr std::int64_t kSbCapacityOffset = static_cast<std::int64_t>(kAotSbCapacityOffset);
+constexpr std::int64_t kSbDataOffset = static_cast<std::int64_t>(kAotSbDataOffset);
 // Initial capacity of a string builder, in bytes. A rendered scalar or a small
 // collection fits without a regrow; the arena never frees, so the block is
 // sized to cover the common case rather than the worst one.
@@ -213,6 +225,17 @@ struct DataBlob {
   std::string text;
 };
 
+// The per-field failures a returned struct can report, parallel to its layout.
+// The VM builds the same sentence from the field path (`the struct returned by
+// a callback, field 'p' is missing field 'y'`), so the names have to be in the
+// image; `DataBlob` is interned once per field rather than assembled at run
+// time.
+struct AotStructMessages {
+  std::vector<DataBlob> missingField;
+  std::vector<DataBlob> notStruct;
+  std::vector<AotStructMessages> nested;
+};
+
 // Everything the collection helpers (PHASE 7c.3a) need from the surrounding
 // runtime: the labels of the helpers they call and the error/format text they
 // reference. Bundled so the emitters take one argument instead of twenty.
@@ -225,6 +248,7 @@ struct CollectionEnv {
   CodeGen::Label strEq;        // long oskel_str_eq(AotString* a, AotString* b)
   CodeGen::Label strHash;      // long oskel_str_hash(AotString* s)
   CodeGen::Label mapFind;      // long oskel_map_find(AotMap* m, AotString* k)
+  CodeGen::Label mapCopy;      // AotMap* oskel_map_copy(AotMap* src), null on OOM
   CodeGen::Label mapIndexBuild;   // void oskel_map_index_build(AotMap* m)
   CodeGen::Label mapIndexFill;    // void oskel_map_index_fill(AotMap* m)
   CodeGen::Label mapIndexInsert;  // void oskel_map_index_insert(AotMap* m, long i)
@@ -234,8 +258,23 @@ struct CollectionEnv {
   CodeGen::Label compare;      // AotValue oskel_compare(AotValue, AotValue, long)
   CodeGen::Label contains;     // AotValue oskel_contains(AotValue needle, AotValue haystack)
   CodeGen::Label call;         // AotValue oskel_call(AotValue, long, AotValue*)
+  CodeGen::Label
+      callUnbound;  // AotValue oskel_call_unbound(AotValue*, long, AotClosure*, AotValue)
+  CodeGen::Label fieldCache;   // void oskel_field_cache(AotMap*, AotString*, AotValue* slot)
   CodeGen::Label concat;       // AotValue oskel_concat(AotValue a, AotValue b)
   CodeGen::Label strBuiltin;   // AotValue oskel_builtin_str(AotValue* args, long argc, AotClosure* self)
+  // `oskel_map_key(AotValue) -> AotString*`: the canonical lookup key of a
+  // map key. String keys are returned as written (escaped when they start with
+  // the tag byte); every other key gets a type tag before its `str` form.
+  CodeGen::Label mapKey;
+  CodeGen::Label mapKeyLiteral;       // literal/index key: always the `str` form
+  CodeGen::Label mapKeyStrPrefix;     // "\x01s"
+  CodeGen::Label mapKeyNilPrefix;     // "\x01n"
+  CodeGen::Label mapKeyBoolPrefix;    // "\x01b"
+  CodeGen::Label mapKeyIntPrefix;     // "\x01i"
+  CodeGen::Label mapKeyFloatPrefix;   // "\x01f"
+  CodeGen::Label mapKeyDoublePrefix;  // "\x01d"
+  CodeGen::Label mapKeyOtherPrefix;   // "\x01o"
   CodeGen::Label truthy;       // long oskel_truthy(AotValue)
   CodeGen::Label rawPrint;     // void oskel_print_value_raw(AotValue)
   CodeGen::Label printRepr;    // void oskel_print_repr(AotValue, long depth)
@@ -343,6 +382,12 @@ struct CollectionEnv {
   CodeGen::Label stringReplaceFirstMethod;
   CodeGen::Label stringPadStartMethod;
   CodeGen::Label stringPadEndMethod;
+  CodeGen::Label stringByteAtMethod;
+  CodeGen::Label stringByteIndexOfMethod;
+  CodeGen::Label stringByteSliceMethod;
+  CodeGen::Label stringParseIntAtMethod;
+  CodeGen::Label stringParseDoubleAtMethod;
+  CodeGen::Label intTextParser;  // long oskel_parse_int_text(char* data, long length)
   // Helpers the string bodies share: `strNew` builds an `AotString` from
   // bytes and `sbNew`/`sbAppend`/`sbAppendByte` drive a growable builder.
   CodeGen::Label strNew;
@@ -352,9 +397,13 @@ struct CollectionEnv {
   CodeGen::Label strFind;        // long oskel_str_find(AotString* hay, AotString* needle)
   CodeGen::Label strFindFrom;    // long oskel_str_find_from(AotString* hay, AotString* needle, long start)
   CodeGen::Label strPrefixEq;    // long oskel_str_prefix_eq(AotString* a, AotString* b)
-  CodeGen::Label isSpace;        // long oskel_is_space(long byte)
+  CodeGen::Label utf8SpaceLen;   // long oskel_utf8_space_len(AotString* text, long offset)
   CodeGen::Label strCpCount;     // long oskel_str_cp_count(AotString* text, long byteLen)
   CodeGen::Label strByteAt;      // long oskel_str_byte_at(AotString* text, long index)
+  CodeGen::Label
+      strByteSlice;  // AotString* oskel_str_byte_slice(AotString* text, long start, long end)
+  CodeGen::Label
+      strByteIndexOf;  // long oskel_str_byte_index(AotString* text, long byte, long start)
   CodeGen::Label caseMap;        // void oskel_case_map(AotString* text, AotStringBuilder* sb, const void* table, long count, long upper)
   // The Unicode simple case-mapping tables, emitted as data: a sorted array of
   // `{first, last, delta}` runs (three int32 each) and its length. `upperTable`
@@ -382,6 +431,12 @@ struct CollectionEnv {
   CodeGen::Label replaceFirstConst; // data: the string "replaceFirst"
   CodeGen::Label padStartConst;    // data: the string "padStart"
   CodeGen::Label padEndConst;      // data: the string "padEnd"
+  CodeGen::Label byteAtConst;      // data: the string "byteAt"
+  CodeGen::Label byteIndexOfConst;  // data: the string "byteIndexOf"
+  CodeGen::Label byteSliceConst;    // data: the string "byteSlice"
+  CodeGen::Label parseIntAtConst;   // data: the string "parseIntAt"
+  CodeGen::Label parseDoubleAtConst;  // data: the string "parseDoubleAt"
+  CodeGen::Label byteLengthConst;   // data: the string "byteLength"
   CodeGen::Label spaceConst;       // data: the string " " (the default pad fill)
   const DataBlob* msgUpperArgc;
   const DataBlob* msgLowerArgc;
@@ -413,6 +468,26 @@ struct CollectionEnv {
   const DataBlob* msgReplaceFirstSearchType;
   const DataBlob* msgReplaceFirstReplType;
   const DataBlob* msgReplaceFirstEmpty;
+  const DataBlob* msgByteAtArgc;
+  const DataBlob* msgByteAtType;
+  const DataBlob* msgByteAtRange;
+  const DataBlob* msgByteIndexOfArgc;
+  const DataBlob* msgByteIndexOfType;
+  const DataBlob* msgByteIndexOfRange;
+  const DataBlob* msgByteIndexOfStartType;
+  const DataBlob* msgByteSliceArgc;
+  const DataBlob* msgByteSliceStartType;
+  const DataBlob* msgByteSliceEndType;
+  const DataBlob* msgParseIntAtArgc;
+  const DataBlob* msgParseIntAtType;
+  const DataBlob* msgParseIntAtRange;
+  const DataBlob* msgParseIntAtNoDigits;
+  const DataBlob* msgParseIntAtOverflow;
+  const DataBlob* msgParseDoubleAtArgc;
+  const DataBlob* msgParseDoubleAtType;
+  const DataBlob* msgParseDoubleAtRange;
+  const DataBlob* msgParseDoubleAtNoNumber;
+  const DataBlob* msgParseDoubleAtOutOfRange;
   const DataBlob* msgPadStartArgc;
   const DataBlob* msgPadStartWidthType;
   const DataBlob* msgPadStartFillType;
@@ -566,6 +641,25 @@ void emitWriteUnsignedDecimal(CodeGen& cg, CodeGen::Label writeLabel, X64Reg reg
   cg.leaMem(Rsi, Rbp, kScratch);
   cg.subReg(Rsi, R8);
   emitWriteToFd(cg, writeLabel, 2);
+}
+
+// Emits `count` spaces to stderr. `count` is decremented to zero and may be any
+// callee-saved register the write helper does not touch. A fatal error writes
+// at most one line's gutter and caret, so one syscall per space is fine and
+// keeps the emitter small.
+void emitWriteSpaces(CodeGen& cg, CodeGen::Label writeLabel, X64Reg count, const DataBlob& space) {
+  CodeGen::Label loop = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.testReg(count);
+  cg.jcc(Jcc::Eq, done);
+  cg.bind(loop);
+  cg.leaRipLabel(Rdi, space.label);
+  cg.movImm(Rsi, 1);
+  emitWriteToFd(cg, writeLabel, 2);
+  cg.subRegImm32(count, 1);
+  cg.jcc(Jcc::Ne, loop);
+  cg.bind(done);
 }
 
 // Emits `call fail(message)`: loads the message address and length, then calls
@@ -768,18 +862,76 @@ void emitTruthy(CodeGen& cg, CodeGen::Label label) {
 }
 
 // The shared body of the printers: renders one value to file descriptor `fd`.
+// `void* oskel_dtoa_block(long slot)`: the arena block the Float/Double
+// formatters use -- the dtoa `Scratch` followed by its text buffer, the layout
+// `kDtoaFrameBytes` describes. Formatting used to reserve those bytes on the
+// stack at every call site, so a loop that interpolated a float moved them per
+// iteration (BACKLOG §6 item 15); the block is allocated once, off the stack,
+// and cached in the hidden global `slot`. The arena is a bump allocator, so the
+// pointer never moves and is never freed, and formatting is not re-entrant --
+// the formatter never calls back into the program -- so one block serves every
+// call site.
+void emitDtoaBlock(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel, std::int64_t bytes,
+                   CodeGen::Label fail, const DataBlob& msgOom) {
+  CodeGen::Label allocate = cg.newLabel();
+  CodeGen::Label oom = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.shlImm8(Rdi, 4);  // slot * 16
+  cg.addReg(Rdi, kAotGlobalBase);
+  cg.movReg(Rbx, Rdi);         // &slot
+  cg.movFromMem(Rax, Rbx, 8);  // cached pointer (nil until the first format)
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, allocate);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+
+  cg.bind(allocate);
+  cg.movImm(Rdi, bytes);
+  cg.callLabel(allocLabel);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movToMem(Rbx, 8, Rax);  // cache it in the slot's payload
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+
+  cg.bind(oom);
+  emitFailCall(cg, fail, msgOom);
+}
+
+// Loads the block into `base`, a callee-saved register the caller has already
+// pushed, so it survives the formatter call.
+void emitLoadDtoaBlock(CodeGen& cg, X64Reg base, std::int64_t slot, CodeGen::Label dtoaBlock) {
+  cg.movImm(X64Reg::Rdi, slot);
+  cg.callLabel(dtoaBlock);
+  cg.movReg(base, X64Reg::Rax);
+}
+
+// Calls the formatter with the block in `base`; rdi/rsi already hold the tag
+// and payload, and rax returns the length. `out` sits above the `Scratch`.
+void emitFormatDoubleInBlock(CodeGen& cg, X64Reg base, CodeGen::Label formatDouble) {
+  cg.movReg(X64Reg::Rcx, base);  // scratch
+  cg.movReg(X64Reg::Rdx, base);
+  cg.addImm32(X64Reg::Rdx, kDtoaScratchBytes);  // out
+  cg.callLabel(formatDouble);
+}
+
 // `newline` appends a trailing '\n' (the `print` builtin and the standalone
 // `oskel_print_value`), which the raw variants omit so they can join arguments.
 // int, bool, nil and str render directly; a Float/Double is formatted with the
 // embedded dtoa (`oskel_format_double`) into an arena buffer, then written.
 void emitPrintValueCore(CodeGen& cg, CodeGen::Label label, CodeGen::Label writeLabel,
-                        CodeGen::Label fail, CodeGen::Label writeInt,
-                        CodeGen::Label formatDouble, CodeGen::Label printRepr,
-                        const DataBlob& badValue,
-                        const DataBlob& textTrue, const DataBlob& textFalse,
-                        const DataBlob& textNil, const DataBlob& textNewline,
-                        const DataBlob& textPtr, std::int64_t fd, bool newline,
-                        bool hosted) {
+                        CodeGen::Label fail, CodeGen::Label writeInt, CodeGen::Label formatDouble,
+                        CodeGen::Label dtoaBlock, std::int64_t dtoaSlot, CodeGen::Label printRepr,
+                        const DataBlob& badValue, const DataBlob& textTrue,
+                        const DataBlob& textFalse, const DataBlob& textNil,
+                        const DataBlob& textNewline, const DataBlob& textPtr, std::int64_t fd,
+                        bool newline) {
   CodeGen::Label asInt = cg.newLabel();
   CodeGen::Label asBool = cg.newLabel();
   CodeGen::Label asNil = cg.newLabel();
@@ -812,6 +964,8 @@ void emitPrintValueCore(CodeGen& cg, CodeGen::Label label, CodeGen::Label writeL
   // Functions and collections are rendered by the recursive repr helper, which
   // quotes nested strings, prints arrays as `[a, b]` and maps as `{k: v}`.
   cg.cmpImm32(Rdi, static_cast<std::int32_t>(kTagFunc));
+  cg.jcc(Jcc::Eq, asRepr);
+  cg.cmpImm32(Rdi, static_cast<std::int32_t>(kTagUnbound));
   cg.jcc(Jcc::Eq, asRepr);
   cg.cmpImm32(Rdi, static_cast<std::int32_t>(kTagArray));
   cg.jcc(Jcc::Eq, asRepr);
@@ -885,30 +1039,27 @@ void emitPrintValueCore(CodeGen& cg, CodeGen::Label label, CodeGen::Label writeL
   cg.callLabel(writeInt);
   cg.jmp(done);
 
-  // A Float/Double: format into an arena buffer with the embedded dtoa, then
-  // write the returned length. The `Scratch` block and the text buffer live on
-  // the stack for the call; `kDtoaScratchBytes` is padded to a multiple of 16
-  // so rsp stays 16-byte aligned (the ABI requirement at every `call`).
+  // A Float/Double: format into the shared dtoa block, then write the returned
+  // length. The tag and payload wait in the frame while the block is looked up,
+  // because that lookup is a call; `rbx` then keeps the block across the
+  // formatter, which preserves the callee-saved registers. The text lives in the
+  // arena, so the hosted write cannot reach it -- no stack buffer, and no dead
+  // zone to stay above.
   cg.bind(asNum);
-  cg.subRegImm32(Rsp, static_cast<std::int32_t>(kDtoaFrameBytes));
-  cg.movReg(Rcx, Rsp);                        // scratch = rsp
-  cg.movReg(Rdx, Rsp);
-  cg.addImm32(Rdx, static_cast<std::int32_t>(kDtoaScratchBytes));  // out = rsp + scratch
-  cg.callLabel(formatDouble);                 // rdi=tag, rsi=payload (unchanged)
+  cg.push(Rbx);
+  cg.subRegImm32(Rsp, 24);  // tag, payload, padding (16-aligned)
+  cg.movToMem(Rsp, 0, Rdi);
+  cg.movToMem(Rsp, 8, Rsi);
+  emitLoadDtoaBlock(cg, Rbx, dtoaSlot, dtoaBlock);
+  cg.movFromMem(Rdi, Rsp, 0);
+  cg.movFromMem(Rsi, Rsp, 8);
+  emitFormatDoubleInBlock(cg, Rbx, formatDouble);
   cg.movReg(Rsi, Rax);                        // length
-  cg.movReg(Rdi, Rsp);
+  cg.movReg(Rdi, Rbx);
   cg.addImm32(Rdi, static_cast<std::int32_t>(kDtoaScratchBytes));
-  // In the hosted mode the write reaches libc, whose own stack use can reach the
-  // dead zone below rsp; the frame must stay allocated so the text buffer stays
-  // above rsp. The freestanding syscall stub cannot touch it, so its code is
-  // left exactly as it was (the byte-identity contract of that backend).
-  if (hosted) {
-    emitWriteToFd(cg, writeLabel, fd);
-    cg.addImm32(Rsp, static_cast<std::int32_t>(kDtoaFrameBytes));
-  } else {
-    cg.addImm32(Rsp, static_cast<std::int32_t>(kDtoaFrameBytes));
-    emitWriteToFd(cg, writeLabel, fd);
-  }
+  emitWriteToFd(cg, writeLabel, fd);
+  cg.addImm32(Rsp, 24);
+  cg.pop(Rbx);
   cg.jmp(done);
 
   cg.bind(asBool);
@@ -951,43 +1102,39 @@ void emitPrintValueCore(CodeGen& cg, CodeGen::Label label, CodeGen::Label writeL
 
 // `void oskel_print_value(AotValue v)`: prints the value followed by a newline.
 void emitPrintValue(CodeGen& cg, CodeGen::Label label, CodeGen::Label writeLabel,
-                    CodeGen::Label fail, CodeGen::Label writeInt,
-                    CodeGen::Label formatDouble, CodeGen::Label printRepr,
-                    const DataBlob& badValue,
-                    const DataBlob& textTrue, const DataBlob& textFalse,
-                    const DataBlob& textNil, const DataBlob& textNewline,
-                    const DataBlob& textPtr, bool hosted) {
-  emitPrintValueCore(cg, label, writeLabel, fail, writeInt, formatDouble, printRepr,
-                     badValue, textTrue, textFalse, textNil, textNewline, textPtr,
-                     /*fd=*/1, /*newline=*/true, hosted);
+                    CodeGen::Label fail, CodeGen::Label writeInt, CodeGen::Label formatDouble,
+                    CodeGen::Label dtoaBlock, std::int64_t dtoaSlot, CodeGen::Label printRepr,
+                    const DataBlob& badValue, const DataBlob& textTrue, const DataBlob& textFalse,
+                    const DataBlob& textNil, const DataBlob& textNewline, const DataBlob& textPtr) {
+  emitPrintValueCore(cg, label, writeLabel, fail, writeInt, formatDouble, dtoaBlock, dtoaSlot,
+                     printRepr, badValue, textTrue, textFalse, textNil, textNewline, textPtr,
+                     /*fd=*/1, /*newline=*/true);
 }
 
 // `void oskel_print_value_raw(AotValue v)`: prints the value with no trailing
 // newline, to stdout, for the `print`/`write` builtins.
 void emitPrintValueRaw(CodeGen& cg, CodeGen::Label label, CodeGen::Label writeLabel,
-                       CodeGen::Label fail, CodeGen::Label writeInt,
-                       CodeGen::Label formatDouble, CodeGen::Label printRepr,
-                       const DataBlob& badValue,
-                       const DataBlob& textTrue, const DataBlob& textFalse,
-                       const DataBlob& textNil, const DataBlob& textNewline,
-                       const DataBlob& textPtr, bool hosted) {
-  emitPrintValueCore(cg, label, writeLabel, fail, writeInt, formatDouble, printRepr,
-                     badValue, textTrue, textFalse, textNil, textNewline, textPtr,
-                     /*fd=*/1, /*newline=*/false, hosted);
+                       CodeGen::Label fail, CodeGen::Label writeInt, CodeGen::Label formatDouble,
+                       CodeGen::Label dtoaBlock, std::int64_t dtoaSlot, CodeGen::Label printRepr,
+                       const DataBlob& badValue, const DataBlob& textTrue,
+                       const DataBlob& textFalse, const DataBlob& textNil,
+                       const DataBlob& textNewline, const DataBlob& textPtr) {
+  emitPrintValueCore(cg, label, writeLabel, fail, writeInt, formatDouble, dtoaBlock, dtoaSlot,
+                     printRepr, badValue, textTrue, textFalse, textNil, textNewline, textPtr,
+                     /*fd=*/1, /*newline=*/false);
 }
 
 // `void oskel_print_value_err_raw(AotValue v)`: prints the value with no trailing
 // newline, to stderr, for the `eprint` builtin.
 void emitPrintValueErrRaw(CodeGen& cg, CodeGen::Label label, CodeGen::Label writeLabel,
-                          CodeGen::Label fail, CodeGen::Label writeInt,
-                          CodeGen::Label formatDouble, CodeGen::Label printRepr,
-                          const DataBlob& badValue,
-                          const DataBlob& textTrue, const DataBlob& textFalse,
-                          const DataBlob& textNil, const DataBlob& textNewline,
-                          const DataBlob& textPtr, bool hosted) {
-  emitPrintValueCore(cg, label, writeLabel, fail, writeInt, formatDouble, printRepr,
-                     badValue, textTrue, textFalse, textNil, textNewline, textPtr,
-                     /*fd=*/2, /*newline=*/false, hosted);
+                          CodeGen::Label fail, CodeGen::Label writeInt, CodeGen::Label formatDouble,
+                          CodeGen::Label dtoaBlock, std::int64_t dtoaSlot, CodeGen::Label printRepr,
+                          const DataBlob& badValue, const DataBlob& textTrue,
+                          const DataBlob& textFalse, const DataBlob& textNil,
+                          const DataBlob& textNewline, const DataBlob& textPtr) {
+  emitPrintValueCore(cg, label, writeLabel, fail, writeInt, formatDouble, dtoaBlock, dtoaSlot,
+                     printRepr, badValue, textTrue, textFalse, textNil, textNewline, textPtr,
+                     /*fd=*/2, /*newline=*/false);
 }
 
 // One of the `print`/`write`/`eprint` builtins, as a machine-code function with
@@ -1263,6 +1410,8 @@ void emitArith(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
 
   // --- float/double path ---
   cg.bind(floatPath);
+  // `emitToDouble` touches only its own tag/payload pair and its xmm target, so
+  // the first conversion leaves the second's rdx/rcx intact.
   emitToDouble(cg, Rdi, Rsi, Xmm0);  // xmm0 = a
   emitToDouble(cg, Rdx, Rcx, Xmm1);  // xmm1 = b
   cg.cmpImm32(R8, static_cast<std::int32_t>(AotArithOp::Add));
@@ -1683,6 +1832,7 @@ void emitCompare(CodeGen& cg, CodeGen::Label label, const DataBlob& message,
   CodeGen::Label eqMapScan = cg.newLabel();
   CodeGen::Label eqMapScanNext = cg.newLabel();
   CodeGen::Label eqMapScanDone = cg.newLabel();
+  CodeGen::Label eqMapStructural = cg.newLabel();
   CodeGen::Label strEquals = cg.newLabel();
   CodeGen::Label strEqualsLoop = cg.newLabel();
   CodeGen::Label strEqualsSame = cg.newLabel();
@@ -1752,7 +1902,7 @@ void emitCompare(CodeGen& cg, CodeGen::Label label, const DataBlob& message,
   cg.movImm(Rax, 1);
   cg.bind(abDone);
   cg.xorReg(R11, R11);
-  cg.ucomisd(1, 0);
+  cg.ucomisd(Xmm1, Xmm0);
   cg.jcc(Jcc::P, baDone);
   cg.jcc(Jcc::Ae, baDone);
   cg.movImm(R11, 1);
@@ -1987,8 +2137,12 @@ void emitCompare(CodeGen& cg, CodeGen::Label label, const DataBlob& message,
   // value (the same rule as the hosted `Value::equals`, which looks up each of
   // A's keys in B). ---
   cg.bind(eqMap);
-  // A class instance compares by identity, never structurally. The class-name
-  // islands are shared per class, so a pointer comparison is enough.
+  // A class instance compares structurally over its declared fields: the
+  // method table is a separate header field, so `entries` holds fields only.
+  // The class name is part of the identity, so an instance is never equal to a
+  // plain map or to an instance of a different class. Two modules may declare
+  // a class with the same name, so equal text (not a shared island pointer) is
+  // what makes two class names the same.
   cg.movFromMem(Rax, Rsi, kTableClassNameOffset);
   cg.movFromMem(Rdx, Rcx, kTableClassNameOffset);
   cg.testReg(Rax);
@@ -1996,13 +2150,24 @@ void emitCompare(CodeGen& cg, CodeGen::Label label, const DataBlob& message,
   cg.testReg(Rdx);
   cg.jcc(Jcc::Eq, eqRetFalse);
   cg.cmpReg(Rax, Rdx);
-  cg.jcc(Jcc::Ne, eqRetFalse);
-  cg.cmpReg(Rsi, Rcx);
-  cg.jcc(Jcc::Eq, eqRetTrue);
-  cg.jmp(eqRetFalse);
+  cg.jcc(Jcc::Eq, eqMapStructural);
+  // Distinct islands with the same text: stash the map headers, compare the
+  // names, then reload. `strEquals` leaves rsi/rcx alone but uses them for the
+  // two strings, so the headers cannot stay there.
+  cg.movToMem(Rbp, -56, Rsi);
+  cg.movToMem(Rbp, -88, Rcx);
+  cg.movReg(Rsi, Rax);
+  cg.movReg(Rcx, Rdx);
+  cg.callLabel(strEquals);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, eqRetFalse);
+  cg.movFromMem(Rsi, Rbp, -56);
+  cg.movFromMem(Rcx, Rbp, -88);
+  cg.jmp(eqMapStructural);
   cg.bind(eqMapClassB);
   cg.testReg(Rdx);
   cg.jcc(Jcc::Ne, eqRetFalse);
+  cg.bind(eqMapStructural);
   cg.movFromMem(Rbx, Rsi, kTableLengthOffset);
   cg.movFromMem(R9, Rcx, kTableLengthOffset);
   cg.cmpReg(Rbx, R9);
@@ -2184,24 +2349,853 @@ void emitCompare(CodeGen& cg, CodeGen::Label label, const DataBlob& message,
 // Growth is invisible to the caller: the exhausted chunk is abandoned, the
 // cursor/end pair is repointed at a fresh region and the request is retried
 // from its base.
-void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel) {
+// ---------------------------------------------------------------------------
+// The arena collector (PHASE 14.2)
+// ---------------------------------------------------------------------------
+// The arena is a bump allocator: `oskel_alloc` hands out the next 8-byte run
+// and never reclaims. A frame rewind (PHASE 14.1) and a loop mark hand back
+// what a frame or a turn provably keeps to itself, but a program that builds a
+// long-lived structure while it streams garbage -- `osklog --stats` keeping a
+// table of unique values -- holds everything it ever made.
+//
+// This is a conservative, non-moving mark-sweep over the arena. Conservative
+// because the arena hands out *interior* pointers (`bufferPtrAt`, a `cstring`
+// inside a buffer) and the emitted helpers keep live pointers in machine
+// registers across an allocation (`oskel_concat` reads `rsi` after
+// `oskel_alloc`, by contract); a precise root set would need an audit of every
+// allocation site, and a moving collector would invalidate the interior
+// pointers. Non-moving means a block's address never changes, so a pointer the
+// program holds stays valid while the block is reachable.
+//
+// Every block carries an 8-byte header that `oskel_alloc` writes and the
+// program never sees: its payload size (a multiple of 8) with bit 0 as the mark
+// bit. The pointer the allocator returns is `header + 8`, so no layout changed
+// and the allocation sites are untouched.
+//
+// A conservative mark has to answer "which block contains this word?", so the
+// collector builds a page table per chunk before marking: `pageMap[page]` is
+// the offset of a block that starts at or before that page, or 0 when the page
+// has none and the lookup walks back to the previous non-zero entry. Building
+// it in the collector keeps the allocator's hot path free of it.
+constexpr std::int64_t kGcHead = 0;         // the newest chunk's footer
+constexpr std::int64_t kGcStackTop = 8;     // the stack bound recorded at init
+constexpr std::int64_t kGcLive = 16;        // live bytes after the last sweep
+constexpr std::int64_t kGcThreads = 24;     // live worker threads
+constexpr std::int64_t kGcCollecting = 32;  // reentrancy guard
+// Set after a collection that freed something: the request that triggered it is
+// retried, and if it still does not fit the caller maps a chunk instead of
+// collecting again. Without it a request larger than every freed block would
+// sweep the whole heap forever, because each sweep frees the garbage again.
+constexpr std::int64_t kGcRetried = 40;
+constexpr std::int64_t kGcLarge = 48;  // free list for blocks above 2048
+constexpr std::int64_t kGcFreed = 56;  // blocks the current sweep freed
+constexpr std::int64_t kGcHeads = 64;  // free-list heads, one per size class
+constexpr std::int64_t kGcMaxSmall = 2048;
+constexpr std::int64_t kGcHeadCount = kGcMaxSmall / 8;
+constexpr std::int64_t kGcOverflowRsp =
+    kGcHeads + kGcHeadCount * 8;  // the worklist overflow's way out
+constexpr std::int64_t kGcStateSize = kGcOverflowRsp + 8;
+// The worklist holds one slot per *live* block, so a program with a big live
+// set needs room for it: 64 K slots. A set larger than this skips the
+// collection (the arena grows instead of reclaiming), which is conservative
+// but never wrong.
+constexpr std::int64_t kGcMarkStackBytes = 1 << 19;
+// The thirteen registers the collector dumps as roots, below its own frame
+// pointer: the whole file except rsp and rbp (stack addresses) and rax (the
+// allocator's scratch, and the register the collector answers in). It must
+// match the pushes in the prologue: one word short and the scan starts past a
+// saved register, one word long and it starts inside the next frame.
+constexpr std::int64_t kGcDumpBytes = 13 * 8;
+
+// `void oskel_gc_prepare_chunk(void)`: finish the footer of the chunk whose
+// address is in r14 -- its block bound, the page-table address, the high-water
+// and a zeroed state pointer -- so `oskel_alloc` can hand out blocks before the
+// collector exists. The prelude writes only the base and the length, and the
+// first allocations build the global table the state block is published in, so
+// this has to run between mapping a chunk and allocating from it. Clobbers rax
+// and the r10/r11 scratch pair, like the allocator itself.
+void emitGcPrepareChunk(CodeGen& cg, CodeGen::Label label) {
+  cg.bind(label);
+  cg.movFromMem(Rax, kAotArenaEnd, kAotArenaFooterBase);
+  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterLength);
+  cg.movReg(R11, R10);
+  cg.shrImm8(R11, 12);
+  cg.addImm32(R11, 1);
+  cg.shlImm8(R11, 3);  // the page table's bytes
+  cg.addReg(Rax, R10);
+  cg.subRegImm32(Rax, static_cast<std::int32_t>(kAotArenaFooterSize));
+  cg.subReg(Rax, R11);  // pageMap == the block region's end
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterPageMap, Rax);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterLimit, Rax);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterTop, kAotArenaCursor);
+  cg.movImmToMem(kAotArenaEnd, kAotArenaFooterFreeTop, 0);
+  cg.movImmToMem(kAotArenaEnd, kAotArenaFooterPrev, 0);
+  cg.movImmToMem(kAotArenaEnd, kAotArenaFooterState, 0);
+  cg.retInsn();
+}
+
+// `void oskel_gc_register_chunk(void)`: link the chunk whose footer is in r14
+// into the collector's global list and compute its page-table bounds. Called
+// once per chunk -- by `oskel_gc_init` for the first one, by `oskel_alloc` after
+// a successful grow, and by a worker's entry after its own `arenaGrow`. It
+// preserves the allocator's contract: rax and the r10/r11 scratch pair only.
+void emitGcRegisterChunk(CodeGen& cg, CodeGen::Label label) {
+  cg.bind(label);
+  CodeGen::Label noState = cg.newLabel();
+  cg.push(Rbx);
+  cg.push(R12);
+  // A target without the collector leaves the footer's state slot zero, so
+  // there is nothing to link the chunk into (the Windows target until the
+  // emitted collector is verified there).
+  cg.movFromMem(R12, kAotArenaEnd, kAotArenaFooterState);
+  cg.testReg(R12);
+  cg.jcc(Jcc::Eq, noState);
+  cg.movFromMem(Rax, kAotArenaEnd, kAotArenaFooterBase);
+  cg.movFromMem(Rbx, kAotArenaEnd, kAotArenaFooterLength);
+  // The page table and the footer sit above the blocks, so the block region
+  // ends where the table starts.
+  cg.movReg(R10, Rbx);
+  cg.shrImm8(R10, 12);
+  cg.addImm32(R10, 1);
+  cg.shlImm8(R10, 3);
+  cg.movReg(R11, Rax);
+  cg.addReg(R11, Rbx);
+  cg.subRegImm32(R11, static_cast<std::int32_t>(kAotArenaFooterSize));
+  cg.subReg(R11, R10);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterPageMap, R11);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterLimit, R11);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterTop, kAotArenaCursor);
+  cg.movImmToMem(kAotArenaEnd, kAotArenaFooterFreeTop, 0);
+  cg.movFromMem(R10, R12, kGcHead);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterPrev, R10);
+  cg.movToMem(R12, kGcHead, kAotArenaEnd);
+  cg.bind(noState);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  cg.retInsn();
+}
+
+// `void oskel_gc_init(void)`: allocate and zero the collector's state block,
+// record the stack bound and publish the block in the hidden `$gcState` slot.
+// The block is the first thing the program allocates after the global table, so
+// it sits below every mark a loop or a frame can take.
+void emitGcInit(CodeGen& cg, CodeGen::Label label, CodeGen::Label registerLabel,
+                CodeGen::Label alloc, CodeGen::Label fail, const DataBlob& msgOom,
+                int gcStateSlot) {
+  CodeGen::Label zero = cg.newLabel();
+  CodeGen::Label oom = cg.newLabel();
+
+  cg.bind(label);
+  cg.push(Rbx);
+  cg.push(Rdi);            // the stack bound, handed in by the root chunk
+  cg.subRegImm32(Rsp, 8);  // two pushes leave rsp at 8 mod 16
+  cg.movImm(Rdi, kGcStateSize);
+  cg.callLabel(alloc);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movReg(Rbx, Rax);
+  cg.movReg(R10, Rax);
+  cg.movImm(R11, kGcStateSize / 8);
+  cg.bind(zero);
+  cg.movImmToMem(R10, 0, 0);
+  cg.addImm32(R10, 8);
+  cg.subRegImm32(R11, 1);
+  cg.jcc(Jcc::Ne, zero);
+  // The root chunk hands in the address just above its own frame: everything
+  // the program later pushes lives below it, so a scan from the collector's rsp
+  // up to it covers every frame, every local and every spilled register.
+  cg.movFromMem(R10, Rsp, 8);
+  cg.movToMem(Rbx, kGcStackTop, R10);
+  cg.movImmToMem(R15, 16LL * gcStateSlot, static_cast<std::int64_t>(AotTag::Int));
+  cg.movToMem(R15, 16LL * gcStateSlot + 8, Rbx);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterState, Rbx);
+  cg.callLabel(registerLabel);
+  cg.addImm32(Rsp, 8);
+  cg.pop(Rdi);
+  cg.pop(Rbx);
+  cg.retInsn();
+
+  cg.bind(oom);
+  emitFailCall(cg, fail, msgOom);
+}
+
+// `long oskel_gc_collect(void)`: mark from the roots and sweep. Answers 1 when
+// it freed at least one block, 0 when the caller must map another chunk.
+//
+// Roots: the machine stack from the collector's own register dump up to the
+// bound recorded at init (the register file, the locals and every argument
+// window are `AotValue`s there), the global table, and the state block itself
+// -- marked but never scanned, because its free lists are metadata and scanning
+// them would resurrect every free block. The hosted `pcall` handler needs no
+// root of its own: the closure the program passed is still in its caller's
+// frame, and TLS only holds a second reference to it.
+//
+// A mark-stack overflow abandons the collection rather than growing it: an
+// incomplete mark must never reach the sweep, so the answer is 0 and the caller
+// maps a chunk instead.
+void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot) {
+  CodeGen::Label markWord = cg.newLabel();
+  CodeGen::Label scanBlock = cg.newLabel();
+  CodeGen::Label overflow = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+  CodeGen::Label finish = cg.newLabel();
+  CodeGen::Label mapLoop = cg.newLabel();
+  CodeGen::Label topKept = cg.newLabel();
+  CodeGen::Label mapBlock = cg.newLabel();
+  CodeGen::Label mapPage = cg.newLabel();
+  CodeGen::Label mapPageNext = cg.newLabel();
+  CodeGen::Label mapTopUnder = cg.newLabel();
+  CodeGen::Label mapTopSet = cg.newLabel();
+  CodeGen::Label mapNext = cg.newLabel();
+  CodeGen::Label clearMarks = cg.newLabel();
+  CodeGen::Label clearMarksBlock = cg.newLabel();
+  CodeGen::Label clearMarksNext = cg.newLabel();
+  CodeGen::Label clearMarksDone = cg.newLabel();
+  CodeGen::Label mapClear = cg.newLabel();
+  CodeGen::Label mapDone = cg.newLabel();
+  CodeGen::Label stackLoop = cg.newLabel();
+  CodeGen::Label drainLoop = cg.newLabel();
+  CodeGen::Label drainDone = cg.newLabel();
+  CodeGen::Label clearLoop = cg.newLabel();
+  CodeGen::Label sweepChunk = cg.newLabel();
+  CodeGen::Label sweepBlock = cg.newLabel();
+  CodeGen::Label sweepFree = cg.newLabel();
+  CodeGen::Label sweepLarge = cg.newLabel();
+  CodeGen::Label sweepFreeTop = cg.newLabel();
+  CodeGen::Label sweepAdvance = cg.newLabel();
+  CodeGen::Label sweepNext = cg.newLabel();
+  CodeGen::Label sweepDone = cg.newLabel();
+  CodeGen::Label mwChunk = cg.newLabel();
+  CodeGen::Label mwNext = cg.newLabel();
+  CodeGen::Label mwBack = cg.newLabel();
+  CodeGen::Label mwFirst = cg.newLabel();
+  CodeGen::Label mwHave = cg.newLabel();
+  CodeGen::Label mwBlocks = cg.newLabel();
+  CodeGen::Label mwFound = cg.newLabel();
+  CodeGen::Label mwDone = cg.newLabel();
+  CodeGen::Label sbLoop = cg.newLabel();
+  CodeGen::Label sbDone = cg.newLabel();
+
+  cg.bind(label);
+  cg.push(Rbp);
+  cg.movReg(Rbp, Rsp);
+  // Every general register is a potential root except rax: the emitted helpers
+  // keep live pointers in the caller-saved ones across an allocation
+  // (`oskel_concat` reads its second operand out of rsi after `oskel_alloc`
+  // returns), but the allocator's own contract is that it clobbers rax, so no
+  // caller holds anything live there. Leaving it out also keeps it free to
+  // carry the collector's answer back.
+  cg.push(Rbx);
+  cg.push(Rcx);
+  cg.push(Rdx);
+  cg.push(Rsi);
+  cg.push(Rdi);
+  cg.push(R8);
+  cg.push(R9);
+  cg.push(R10);
+  cg.push(R11);
+  cg.push(R12);
+  cg.push(R13);
+  cg.push(R14);
+  cg.push(R15);
+  // Windows commits a thread's stack page by page behind a guard page: one
+  // 512 KiB `sub rsp` jumps over the guard and the first write below it faults.
+  // Probe a page at a time, the way `_chkstk` does. The loop is bounded by the
+  // address it targets, not by the frame pointer, so it cannot run away.
+  {
+    CodeGen::Label probe = cg.newLabel();
+    cg.movReg(R11, Rsp);
+    cg.subRegImm32(R11, static_cast<std::int32_t>(kGcMarkStackBytes));
+    cg.bind(probe);
+    cg.subRegImm32(Rsp, 4096);
+    cg.movImmToMem(Rsp, 0, 0);
+    cg.cmpReg(Rsp, R11);
+    cg.jcc(Jcc::Ne, probe);
+  }
+  cg.movReg(Rbx, Rsp);  // mark stack: grows up from rsp
+  // Raise the high-water -- never lower it -- while the cursor is still in its
+  // own register: the collector reuses r13 for the state block just below, so
+  // the value has to be read here and not through a stack slot a prologue
+  // change moves. Lowering it would hide every block above a rewind, and a
+  // block handed back out of a free list lives up there: the mark phase would
+  // stop seeing it and the sweep would free it under the program.
+  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterTop);
+  cg.cmpReg(kAotArenaCursor, R10);
+  cg.jcc(Jcc::Be, topKept);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterTop, kAotArenaCursor);
+  cg.bind(topKept);
+  cg.movFromMem(R13, R15, 16LL * gcStateSlot + 8);
+  // Only now is r13 the state block: the worklist overflow restores rsp from
+  // this slot instead of unwinding the calls it made, so it must be recorded
+  // here and not while r13 still held the arena cursor.
+  cg.movToMem(R13, kGcOverflowRsp, Rsp);
+  // A collection while a worker runs would see only this thread's stack, and a
+  // worker allocates from its own chunk: the VM's cycle collector is quiescent
+  // for the same reason.
+  cg.movFromMem(Rax, R13, kGcThreads);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, done);
+  cg.movFromMem(Rax, R13, kGcCollecting);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, done);
+  cg.movImmToMem(R13, kGcCollecting, 1);
+  cg.movImmToMem(R13, kGcFreed, 0);
+  // The high-water was published at entry, before r13 was reused for the
+  // state block: a rewind moves the cursor below blocks it already handed out,
+  // so the high-water is the cursor, not a cursor that never went back.
+
+  // 1. Page tables, so a pointer resolves to its block with a short walk.
+  cg.movFromMem(R12, R13, kGcHead);
+  cg.bind(mapLoop);
+  cg.testReg(R12);
+  cg.jcc(Jcc::Eq, mapDone);
+  cg.movFromMem(R8, R12, kAotArenaFooterBase);
+  cg.movFromMem(R9, R12, kAotArenaFooterPageMap);
+  cg.movFromMem(Rcx, R12, kAotArenaFooterTop);
+  cg.movFromMem(R10, R12, kAotArenaFooterLength);
+  cg.addReg(R10, R8);
+  cg.subRegImm32(R10, static_cast<std::int32_t>(kAotArenaFooterSize));  // the region's end
+  // A high-water outside the region is a bug somewhere else, and the mark
+  // phase must not inherit it: widening the walk to the whole region can only
+  // leak a block, never free a live one. The bound is `base + length - footer`,
+  // not the footer's `limit`, because a chunk whose table was never computed
+  // still has a length.
+  cg.cmpReg(Rcx, R10);
+  cg.jcc(Jcc::B, mapTopUnder);
+  cg.movReg(Rcx, R10);
+  cg.jmp(mapTopSet);
+  cg.bind(mapTopUnder);
+  cg.leaMem(R11, R8, static_cast<std::int32_t>(kAotArenaFirstOffset));
+  cg.cmpReg(Rcx, R11);
+  cg.jcc(Jcc::Ae, mapTopSet);
+  cg.movReg(Rcx, R10);
+  cg.bind(mapTopSet);
+  cg.movToMem(R12, kAotArenaFooterTop, Rcx);
+  // `rdi` holds `&map[the region's last page]`: a stale header can claim any
+  // size, and the fill must never run past the table.
+  cg.movReg(Rdi, R10);
+  cg.subRegImm32(Rdi, 1);
+  cg.subReg(Rdi, R8);
+  cg.shrImm8(Rdi, 12);
+  cg.shlImm8(Rdi, 3);
+  cg.addReg(Rdi, R9);
+  // An entry left by an earlier collection can name a block a rewind has since
+  // overwritten, so the table is rebuilt, never reused.
+  cg.movFromMem(R10, R12, kAotArenaFooterLength);
+  cg.shrImm8(R10, 12);
+  cg.addImm32(R10, 1);
+  cg.movReg(Rax, R9);
+  cg.bind(mapClear);
+  cg.movImmToMem(Rax, 0, 0);
+  cg.addImm32(Rax, 8);
+  cg.subRegImm32(R10, 1);
+  cg.jcc(Jcc::Ne, mapClear);
+  cg.movReg(Rsi, R8);
+  cg.addImm32(Rsi, static_cast<std::int32_t>(kAotArenaFirstOffset));
+  cg.bind(mapBlock);
+  cg.movFromMem(Rcx, R12, kAotArenaFooterTop);
+  cg.cmpReg(Rsi, Rcx);
+  cg.jcc(Jcc::Ae, mapNext);
+  // Every page the block *spans* names the block, not only the page it starts
+  // in: a pointer into the middle of a megabyte block then resolves with no
+  // backward search, and a page above the high-water keeps its zero, which is
+  // what tells `mark_word` there is nothing there.
+  cg.movReg(Rax, Rsi);
+  cg.subReg(Rax, R8);  // the block's offset from the chunk's base
+  cg.movReg(Rdx, Rax);
+  cg.shrImm8(Rdx, 12);
+  cg.shlImm8(Rdx, 3);
+  cg.addReg(Rdx, R9);  // &map[the block's first page]
+  cg.movFromMem(R11, Rsi, 0);
+  cg.andImm32(R11, -8);
+  cg.addImm32(R11, 8);  // the block's bytes
+  // A rewind rewinds the cursor but leaves the headers above it in place, and
+  // the next allocations overwrite the *middle* of an old block: from there on
+  // the chain is garbage, and a bogus size would walk the map, the clear and
+  // the sweep out of the chunk. The walk stops at the first header that does
+  // not fit, and everything above it is left alone -- leaked, never freed.
+  cg.cmpImm32(R11, 8);
+  cg.jcc(Jcc::B, mapNext);
+  cg.movReg(R10, Rsi);  // r10 is free here; rax already holds the block offset
+  cg.addReg(R10, R11);
+  cg.cmpReg(R10, Rcx);
+  cg.jcc(Jcc::A, mapNext);
+  cg.movReg(R10, Rsi);
+  cg.addReg(R10, R11);
+  cg.subRegImm32(R10, 1);  // the block's last byte
+  cg.subReg(R10, R8);
+  cg.shrImm8(R10, 12);
+  cg.shlImm8(R10, 3);
+  cg.addReg(R10, R9);  // &map[the block's last page]
+  cg.cmpReg(R10, Rdi);
+  cg.jcc(Jcc::Be, mapPage);
+  cg.movReg(R10, Rdi);  // a bogus size stops at the table's end
+  cg.bind(mapPage);
+  cg.movFromMem(Rcx, Rdx, 0);
+  cg.testReg(Rcx);
+  cg.jcc(Jcc::Ne, mapPageNext);
+  cg.movToMem(Rdx, 0, Rax);
+  cg.bind(mapPageNext);
+  cg.addImm32(Rdx, 8);
+  cg.cmpReg(Rdx, R10);
+  cg.jcc(Jcc::Be, mapPage);
+  cg.addReg(Rsi, R11);
+  cg.jmp(mapBlock);
+  cg.bind(mapNext);
+  cg.movFromMem(R12, R12, kAotArenaFooterPrev);
+  cg.jmp(mapLoop);
+  cg.bind(mapDone);
+
+  // 2. Clear every mark. The sweep clears the marks it walks, but a block the
+  // previous sweep skipped -- because the chunk's high-water moved, or because
+  // that walk disagreed about where a block started -- would keep its bit, and
+  // "already marked" means "already scanned": its children would never be
+  // marked and the sweep would free them. Clearing first makes the mark phase
+  // independent of whatever the previous sweep did.
+  cg.movFromMem(R12, R13, kGcHead);
+  cg.bind(clearMarks);
+  cg.testReg(R12);
+  cg.jcc(Jcc::Eq, clearMarksDone);
+  cg.movFromMem(R8, R12, kAotArenaFooterBase);
+  cg.addImm32(R8, static_cast<std::int32_t>(kAotArenaFirstOffset));
+  cg.movFromMem(R9, R12, kAotArenaFooterTop);
+  cg.bind(clearMarksBlock);
+  cg.cmpReg(R8, R9);
+  cg.jcc(Jcc::Ae, clearMarksNext);
+  cg.movFromMem(Rax, R8, 0);
+  cg.movReg(Rcx, Rax);
+  cg.andImm32(Rcx, -8);
+  cg.cmpImm32(Rcx, 8);
+  cg.jcc(Jcc::B, clearMarksNext);  // a broken header ends the chunk's walk
+  cg.movReg(Rdx, R8);
+  cg.addImm32(Rdx, 8);
+  cg.addReg(Rdx, Rcx);
+  cg.cmpReg(Rdx, R9);
+  cg.jcc(Jcc::A, clearMarksNext);  // past the high-water: not a block
+  cg.movToMem(R8, 0, Rcx);
+  cg.addImm32(Rcx, 8);
+  cg.addReg(R8, Rcx);
+  cg.jmp(clearMarksBlock);
+  cg.bind(clearMarksNext);
+  cg.movFromMem(R12, R12, kAotArenaFooterPrev);
+  cg.jmp(clearMarks);
+  cg.bind(clearMarksDone);
+
+  // 3. Roots. The state block is marked through its own header and never
+  // pushed: its free lists are metadata, and scanning them would resurrect
+  // every free block.
+  cg.leaMem(Rax, R13, -8);
+  cg.movFromMem(Rcx, Rax, 0);
+  cg.orImm32(Rcx, 1);
+  cg.movToMem(Rax, 0, Rcx);
+  cg.movReg(Rdi, R15);
+  cg.callLabel(markWord);
+  cg.leaMem(R14, Rbp, -kGcDumpBytes);  // the register dump, lowest first
+  cg.bind(stackLoop);
+  cg.movFromMem(Rdi, R14, 0);
+  cg.callLabel(markWord);
+  cg.addImm32(R14, 8);
+  cg.movFromMem(Rax, R13, kGcStackTop);
+  cg.cmpReg(R14, Rax);
+  cg.jcc(Jcc::B, stackLoop);
+
+  // 3. Drain the worklist.
+  cg.bind(drainLoop);
+  cg.cmpReg(Rbx, Rsp);
+  cg.jcc(Jcc::Eq, drainDone);
+  cg.subRegImm32(Rbx, 8);
+  cg.movFromMem(Rdi, Rbx, 0);
+  cg.callLabel(scanBlock);
+  cg.jmp(drainLoop);
+  cg.bind(drainDone);
+
+  // 4. Sweep. The free lists are rebuilt from scratch: every unmarked block is
+  // garbage, including the ones a previous collection had already freed.
+  cg.movReg(Rax, R13);
+  cg.addImm32(Rax, static_cast<std::int32_t>(kGcHeads));
+  cg.movImm(Rcx, kGcHeadCount);
+  cg.bind(clearLoop);
+  cg.movImmToMem(Rax, 0, 0);
+  cg.addImm32(Rax, 8);
+  cg.subRegImm32(Rcx, 1);
+  cg.jcc(Jcc::Ne, clearLoop);
+  cg.movImmToMem(R13, kGcLarge, 0);
+  cg.movImmToMem(R13, kGcLive, 0);
+  cg.movFromMem(R12, R13, kGcHead);
+  cg.bind(sweepChunk);
+  cg.testReg(R12);
+  cg.jcc(Jcc::Eq, sweepDone);
+  cg.movFromMem(R8, R12, kAotArenaFooterBase);
+  cg.addImm32(R8, static_cast<std::int32_t>(kAotArenaFirstOffset));
+  cg.movFromMem(R9, R12, kAotArenaFooterTop);
+  cg.bind(sweepBlock);
+  cg.cmpReg(R8, R9);
+  cg.jcc(Jcc::Ae, sweepNext);
+  cg.movFromMem(Rax, R8, 0);
+  cg.movReg(Rcx, Rax);
+  cg.andImm32(Rcx, -8);  // the payload size
+  cg.cmpImm32(Rcx, 8);
+  cg.jcc(Jcc::B, sweepNext);  // a broken header ends the chunk's walk
+  cg.movReg(Rdx, R8);
+  cg.addImm32(Rdx, 8);
+  cg.addReg(Rdx, Rcx);  // the block's end
+  cg.cmpReg(Rdx, R9);
+  cg.jcc(Jcc::A, sweepNext);  // past the high-water: not a block
+  cg.movReg(Rsi, Rax);
+  cg.andImm32(Rsi, 1);
+  cg.testReg(Rsi);
+  cg.jcc(Jcc::Eq, sweepFree);
+  cg.movToMem(R8, 0, Rcx);  // clear the mark
+  cg.movFromMem(Rsi, R13, kGcLive);
+  cg.addReg(Rsi, Rcx);
+  cg.movToMem(R13, kGcLive, Rsi);
+  cg.jmp(sweepAdvance);
+  cg.bind(sweepFree);
+  cg.movFromMem(Rsi, R13, kGcFreed);
+  cg.addImm32(Rsi, 1);
+  cg.movToMem(R13, kGcFreed, Rsi);
+  cg.cmpImm32(Rcx, static_cast<std::int32_t>(kGcMaxSmall));
+  cg.jcc(Jcc::A, sweepLarge);
+  cg.movReg(Rsi, Rcx);
+  cg.shrImm8(Rsi, 3);
+  cg.subRegImm32(Rsi, 1);
+  cg.shlImm8(Rsi, 3);
+  cg.addImm32(Rsi, static_cast<std::int32_t>(kGcHeads));
+  cg.addReg(Rsi, R13);  // &heads[class]
+  cg.movFromMem(Rax, Rsi, 0);
+  cg.leaMem(R10, R8, 8);  // the payload carries the link
+  cg.movToMem(R10, 0, Rax);
+  cg.movToMem(Rsi, 0, R10);
+  cg.jmp(sweepFreeTop);
+  cg.bind(sweepLarge);
+  cg.movFromMem(Rax, R13, kGcLarge);
+  cg.leaMem(R10, R8, 8);
+  cg.movToMem(R10, 0, Rax);
+  cg.movToMem(R13, kGcLarge, R10);
+  cg.bind(sweepFreeTop);
+  // A rewind clamps its mark up to this, so the bump cursor can never walk over
+  // a block the collector linked.
+  cg.movFromMem(Rax, R12, kAotArenaFooterFreeTop);
+  cg.cmpReg(Rdx, Rax);
+  cg.jcc(Jcc::Be, sweepAdvance);
+  cg.movToMem(R12, kAotArenaFooterFreeTop, Rdx);
+  cg.bind(sweepAdvance);
+  cg.movReg(R8, Rdx);
+  cg.jmp(sweepBlock);
+  cg.bind(sweepNext);
+  cg.movFromMem(R12, R12, kAotArenaFooterPrev);
+  cg.jmp(sweepChunk);
+  cg.bind(sweepDone);
+  cg.movImmToMem(R13, kGcCollecting, 0);
+  cg.movFromMem(Rax, R13, kGcFreed);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, done);
+  cg.movImm(Rax, 1);
+  cg.jmp(finish);
+  cg.bind(done);
+  cg.xorReg(Rax, Rax);
+  cg.bind(finish);
+  cg.addImm32(Rsp, static_cast<std::int32_t>(kGcMarkStackBytes));
+  cg.pop(R15);
+  cg.pop(R14);
+  cg.pop(R13);
+  cg.pop(R12);
+  cg.pop(R11);
+  cg.pop(R10);
+  cg.pop(R9);
+  cg.pop(R8);
+  cg.pop(Rdi);
+  cg.pop(Rsi);
+  cg.pop(Rdx);
+  cg.pop(Rcx);
+  cg.pop(Rbx);
+  cg.movReg(Rsp, Rbp);
+  cg.pop(Rbp);
+  cg.retInsn();
+
+  cg.bind(overflow);
+  // mark_word was reached with a call, and scan_block may be below it, so the
+  // way out is the rsp saved at entry: returning normally would leave the
+  // return addresses on the stack and every register finishing would pop
+  // would be shifted by one.
+  cg.movFromMem(Rsp, R13, kGcOverflowRsp);
+  cg.movImmToMem(R13, kGcCollecting, 0);
+  cg.jmp(done);
+
+  // `void mark_word(long w)`: mark the block containing `w`, if any, and push
+  // it on the worklist. Clobbers every scratch register but rbx (the worklist)
+  // and r12/r14 (the scanner's cursor and end).
+  cg.bind(markWord);
+  cg.movFromMem(R11, R13, kGcHead);
+  cg.bind(mwChunk);
+  cg.testReg(R11);
+  cg.jcc(Jcc::Eq, mwDone);
+  cg.movFromMem(R8, R11, kAotArenaFooterBase);
+  cg.cmpReg(Rdi, R8);
+  cg.jcc(Jcc::B, mwNext);
+  // The bound is the high-water the map build sanitised: outside the block
+  // region it becomes the region's end, so a wrong value can only widen the
+  // scan. Widening it is what kept a zeroed `top` from hiding live blocks.
+  cg.movFromMem(R9, R11, kAotArenaFooterTop);
+  cg.cmpReg(Rdi, R9);
+  cg.jcc(Jcc::Ae, mwNext);
+  cg.movReg(R10, Rdi);
+  cg.subReg(R10, R8);
+  cg.shrImm8(R10, 12);  // the page
+  cg.movFromMem(R9, R11, kAotArenaFooterPageMap);
+  cg.bind(mwBack);
+  cg.movReg(Rax, R10);
+  cg.shlImm8(Rax, 3);
+  cg.addReg(Rax, R9);
+  cg.movFromMem(Rax, Rax, 0);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, mwHave);
+  cg.testReg(R10);
+  cg.jcc(Jcc::Eq, mwFirst);
+  cg.subRegImm32(R10, 1);
+  cg.jmp(mwBack);
+  cg.bind(mwFirst);
+  cg.movImm(Rax, kAotArenaFirstOffset);
+  cg.bind(mwHave);
+  cg.addReg(Rax, R8);  // h
+  cg.bind(mwBlocks);
+  cg.movFromMem(Rcx, R11, kAotArenaFooterTop);
+  cg.cmpReg(Rax, Rcx);
+  cg.jcc(Jcc::Ae, mwDone);  // past the last block: not a pointer at all
+  cg.movFromMem(Rcx, Rax, 0);
+  cg.andImm32(Rcx, -8);
+  cg.movReg(Rdx, Rax);
+  cg.addImm32(Rdx, 8);
+  cg.addReg(Rdx, Rcx);  // the block's end
+  cg.cmpReg(Rdi, Rdx);
+  cg.jcc(Jcc::B, mwFound);
+  cg.cmpReg(Rdx, Rax);
+  cg.jcc(Jcc::Be, mwDone);  // no progress, or the size wrapped
+  cg.movFromMem(Rcx, R11, kAotArenaFooterTop);
+  cg.cmpReg(Rdx, Rcx);
+  cg.jcc(Jcc::A, mwDone);  // the block claims to run past the high-water
+  cg.movReg(Rax, Rdx);
+  cg.jmp(mwBlocks);
+  cg.bind(mwFound);
+  // A free block's first word is a free-list link, not a size; a pointer into
+  // one must not put an unbounded scan on the worklist.
+  cg.cmpReg(Rdx, Rax);
+  cg.jcc(Jcc::Be, mwDone);
+  cg.movFromMem(Rcx, R11, kAotArenaFooterTop);
+  cg.cmpReg(Rdx, Rcx);
+  cg.jcc(Jcc::A, mwDone);
+  cg.movFromMem(Rcx, Rax, 0);
+  cg.movReg(Rdx, Rcx);
+  cg.andImm32(Rdx, 1);
+  cg.testReg(Rdx);
+  cg.jcc(Jcc::Ne, mwDone);  // already marked
+  cg.orImm32(Rcx, 1);
+  cg.movToMem(Rax, 0, Rcx);
+  // Check the room before the store: writing first and then testing runs one
+  // slot into the saved register block, which is how r14/r15 came back zero.
+  cg.leaMem(R10, Rbx, 8);
+  cg.movReg(Rcx, Rsp);
+  cg.addImm32(Rcx, static_cast<std::int32_t>(kGcMarkStackBytes));
+  cg.cmpReg(R10, Rcx);
+  cg.jcc(Jcc::Ae, overflow);
+  cg.movToMem(Rbx, 0, Rax);
+  cg.movReg(Rbx, R10);
+  cg.jmp(mwDone);
+  cg.bind(mwNext);
+  cg.movFromMem(R11, R11, kAotArenaFooterPrev);
+  cg.jmp(mwChunk);
+  cg.bind(mwDone);
+  cg.retInsn();
+
+  // `void scan_block(long h)`: hand every word of the block to `mark_word`.
+  // The cursor and the end live in r12/r14, which `mark_word` preserves.
+  cg.bind(scanBlock);
+  cg.movReg(R12, Rdi);
+  cg.movFromMem(R14, Rdi, 0);
+  cg.andImm32(R14, -8);
+  cg.addImm32(R14, 8);  // the header sits before the payload the size counts
+  cg.addReg(R14, Rdi);
+  cg.bind(sbLoop);
+  cg.cmpReg(R12, R14);
+  cg.jcc(Jcc::Ae, sbDone);
+  cg.movFromMem(Rdi, R12, 0);
+  cg.callLabel(markWord);
+  cg.addImm32(R12, 8);
+  cg.jmp(sbLoop);
+  cg.bind(sbDone);
+  cg.retInsn();
+}
+
+// `void* oskel_alloc(long size)`: allocate from the arena. The cursor and end
+// live in r13/r14 (see `native/entry.h`); this helper reads and advances the
+// cursor only. Returns an 8-byte-aligned pointer, or null when the current chunk
+// is exhausted and no new one can be mapped (mirroring `Arena::allocate`).
+//
+// Contract: it clobbers only rax (the result) and the r10/r11 scratch pair;
+// every other register survives. That is *not* System V, but the whole emitted
+// runtime is written against it -- `oskel_concat` reads the second operand out
+// of rsi after the allocation, for one -- so the slow paths save rdi, rsi, rdx,
+// rcx, r8 and r9 themselves.
+//
+// The block it hands out carries an 8-byte header with the payload size and the
+// mark bit (PHASE 14.2); the caller sees the payload, `header + 8`. A request a
+// free list can satisfy is served from it before the bump, so a program that
+// has run a collection reuses what it freed.
+void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel,
+               CodeGen::Label collectLabel, CodeGen::Label prepareLabel,
+               CodeGen::Label registerLabel) {
   CodeGen::Label retry = cg.newLabel();
   CodeGen::Label overflow = cg.newLabel();
   CodeGen::Label exhausted = cg.newLabel();
+  CodeGen::Label gcStateAbsent = cg.newLabel();
+  CodeGen::Label gcStateAbsentHit = cg.newLabel();
+  CodeGen::Label sizeOk = cg.newLabel();
+  CodeGen::Label sizeOk2 = cg.newLabel();
+  CodeGen::Label sizeNonZero = cg.newLabel();
+  CodeGen::Label bump = cg.newLabel();
+  CodeGen::Label large = cg.newLabel();
+  CodeGen::Label largeLoop = cg.newLabel();
+  CodeGen::Label largeFound = cg.newLabel();
+  CodeGen::Label largeHead = cg.newLabel();
+  CodeGen::Label largeTake = cg.newLabel();
+  CodeGen::Label largeNone = cg.newLabel();
+  CodeGen::Label tryCollect = cg.newLabel();
+  CodeGen::Label grow = cg.newLabel();
+  CodeGen::Label growFailed = cg.newLabel();
 
   cg.bind(label);
+  // The free-list class is `size / 8 - 1`, so a zero-byte request would index
+  // one head *before* the table and take whatever sits there as a pointer. The
+  // bump path clamps the size; the lookup has to clamp it first, because it
+  // runs before the bump. An empty string or an empty file is exactly such a
+  // request, and it only faults once a collection has populated the state.
+  cg.cmpImm32(Rdi, 8);
+  cg.jcc(Jcc::Ae, sizeNonZero);
+  cg.movImm(Rdi, 8);
+  cg.bind(sizeNonZero);
   cg.bind(retry);
+  // Every size is a multiple of 8, so a free block's class *is* its size and a
+  // list is a plain stack.
+  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterState);
+  cg.testReg(R10);
+  cg.jcc(Jcc::Eq, bump);  // no collector yet: the very first allocations
+  cg.cmpImm32(Rdi, static_cast<std::int32_t>(kGcMaxSmall));
+  cg.jcc(Jcc::A, large);
+  cg.movReg(R11, Rdi);
+  cg.addImm32(R11, 7);
+  cg.shrImm8(R11, 3);
+  cg.subRegImm32(R11, 1);
+  cg.shlImm8(R11, 3);
+  cg.addImm32(R11, static_cast<std::int32_t>(kGcHeads));
+  cg.addReg(R11, R10);  // &heads[class]
+  cg.movFromMem(Rax, R11, 0);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, bump);
+  cg.movFromMem(R10, Rax, 0);  // the next free block
+  cg.movToMem(R11, 0, R10);
+  // The retry that followed a collection has been served, so the next
+  // exhausted chunk collects again: leaving the flag set turned the collector
+  // off for the rest of the run.
+  cg.movFromMem(R11, kAotArenaEnd, kAotArenaFooterState);
+  cg.testReg(R11);
+  cg.jcc(Jcc::Eq, gcStateAbsentHit);
+  cg.movImmToMem(R11, kGcRetried, 0);
+  cg.bind(gcStateAbsentHit);
+  cg.retInsn();
+
+  // A block above the largest class is a first fit; splitting would move the
+  // page table's idea of where blocks start, and walking a short list is
+  // cheaper than that.
+  cg.bind(large);
+  cg.push(Rsi);
+  cg.push(Rdx);
+  cg.push(Rcx);
+  cg.push(R8);
+  cg.push(R9);
+  cg.movFromMem(R11, R10, kGcLarge);
+  cg.xorReg(R8, R8);  // the previous node
+  cg.bind(largeLoop);
+  cg.testReg(R11);
+  cg.jcc(Jcc::Eq, largeNone);
+  cg.leaMem(R9, R11, -8);
+  cg.movFromMem(R9, R9, 0);
+  cg.andImm32(R9, -8);
+  cg.cmpReg(R9, Rdi);
+  cg.jcc(Jcc::Ae, largeFound);
+  cg.movReg(R8, R11);
+  cg.movFromMem(R11, R11, 0);
+  cg.jmp(largeLoop);
+  cg.bind(largeFound);
+  cg.movFromMem(R9, R11, 0);
+  cg.testReg(R8);
+  cg.jcc(Jcc::Eq, largeHead);
+  cg.movToMem(R8, 0, R9);
+  cg.jmp(largeTake);
+  cg.bind(largeHead);
+  cg.movToMem(R10, kGcLarge, R9);
+  cg.bind(largeTake);
+  cg.movImmToMem(R10, kGcRetried, 0);
+  cg.movReg(Rax, R11);
+  cg.pop(R9);
+  cg.pop(R8);
+  cg.pop(Rcx);
+  cg.pop(Rdx);
+  cg.pop(Rsi);
+  cg.retInsn();
+  cg.bind(largeNone);
+  cg.pop(R9);
+  cg.pop(R8);
+  cg.pop(Rcx);
+  cg.pop(Rdx);
+  cg.pop(Rsi);
+  cg.jmp(bump);
+
+  cg.bind(bump);
+  cg.movImm(R10, -8);
   cg.movReg(Rax, kAotArenaCursor);
   cg.addImm32(Rax, 7);
-  cg.movImm(R10, -8);
-  cg.andReg(Rax, R10);      // rax = cursor aligned up to 8
-  cg.movReg(R11, Rax);
-  cg.addReg(R11, Rdi);      // r11 = new cursor
+  cg.andReg(Rax, R10);  // rax = the block header, aligned
+  // The header holds the payload size rounded up to 8: the sweep steps from one
+  // header to the next by it, and a request of 9 bytes would otherwise leave
+  // the next block off the 8-byte grid.
+  cg.movReg(R11, Rdi);
+  cg.addImm32(R11, 7);
+  cg.andReg(R11, R10);  // r11 = the payload size, rounded up
+  // A zero-byte request still needs a block, and the free-list class below is
+  // `size / 8 - 1`: a size of 0 would index one head *before* the table and
+  // hand out whatever sits there as a pointer.
+  cg.cmpImm32(R11, 8);
+  cg.jcc(Jcc::Ae, sizeOk);
+  cg.movImm(R11, 8);
+  cg.bind(sizeOk);
+  // Compute the block's end and refuse it *before* writing the header. A block
+  // that does not fit is retried in a grown chunk, and a header left at the old
+  // cursor would survive as a phantom block: the collector walks the abandoned
+  // chunk up to its high-water, reads that size, and scans a block that runs off
+  // the end of the chunk. On a target that maps exactly the requested size (the
+  // Windows `VirtualAlloc` prelude) that read faults; the `mmap` slack on Linux
+  // hid it.
+  cg.movReg(R10, Rax);
+  cg.addReg(R10, R11);
+  cg.addImm32(R10, 8);       // r10 = the cursor after this block
   cg.jcc(Jcc::B, overflow);  // wrapped: size was absurd
-  cg.cmpReg(R11, kAotArenaEnd);
+  cg.movFromMem(R11, kAotArenaEnd, kAotArenaFooterLimit);
+  cg.cmpReg(R10, R11);
   cg.jcc(Jcc::A, exhausted);  // past the end of this chunk
-  cg.movReg(kAotArenaCursor, R11);
+  // The block fits: r11 held the limit, so recompute the payload size and write
+  // the header now.
+  cg.movReg(R11, Rdi);
+  cg.addImm32(R11, 7);
+  cg.andImm32(R11, -8);
+  cg.cmpImm32(R11, 8);
+  cg.jcc(Jcc::Ae, sizeOk2);
+  cg.movImm(R11, 8);
+  cg.bind(sizeOk2);
+  cg.movToMem(Rax, 0, R11);  // the header: payload size, unmarked
+  cg.movReg(kAotArenaCursor, R10);
+  cg.addImm32(Rax, 8);
   cg.retInsn();
+
   cg.bind(exhausted);
   cg.push(Rdi);
   cg.push(Rsi);
@@ -2209,17 +3203,82 @@ void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel) {
   cg.push(Rcx);
   cg.push(R8);
   cg.push(R9);
-  cg.subRegImm32(Rsp, 8);   // six pushes leave rsp at 8 mod 16; this lands it on 0
-  cg.callLabel(growLabel);  // rax = 1 when a new chunk is in place
+  cg.push(kAotArenaCursor);
+  cg.push(kAotArenaEnd);
+  cg.subRegImm32(Rsp, 8);  // eight pushes leave rsp at 8 mod 16
+  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterState);
+  cg.testReg(R10);
+  cg.jcc(Jcc::Eq, grow);
+  cg.movFromMem(R11, R10, kGcRetried);
+  cg.testReg(R11);
+  cg.jcc(Jcc::Eq, tryCollect);
+  cg.movImmToMem(R10, kGcRetried, 0);
+  cg.jmp(grow);
+  cg.bind(tryCollect);
+  cg.callLabel(collectLabel);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, grow);
+  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterState);
+  cg.movImmToMem(R10, kGcRetried, 1);
   cg.addImm32(Rsp, 8);
+  cg.pop(R10);  // the saved end: the collector restores it
+  cg.pop(R10);  // the saved cursor
   cg.pop(R9);
   cg.pop(R8);
   cg.pop(Rcx);
   cg.pop(Rdx);
   cg.pop(Rsi);
   cg.pop(Rdi);
+  cg.jmp(retry);
+
+  cg.bind(grow);
+  // The chunk being abandoned keeps its high-water: the sweep of that chunk
+  // later has to know where its blocks end.
+  cg.movFromMem(R10, Rsp, 8);
+  cg.movFromMem(R11, Rsp, 16);
+  cg.movToMem(R10, kAotArenaFooterTop, R11);
+  cg.movFromMem(Rdi, Rsp, 64);
+  cg.callLabel(growLabel);
   cg.testReg(Rax);
-  cg.jcc(Jcc::Ne, retry);
+  cg.jcc(Jcc::Eq, growFailed);
+  cg.callLabel(prepareLabel);
+  // The new chunk joins the same collector: carry the state pointer over.
+  cg.movFromMem(R10, Rsp, 8);
+  cg.movFromMem(R10, R10, kAotArenaFooterState);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterState, R10);
+  cg.callLabel(registerLabel);
+  // register_chunk answers with r10 pointing at the previous chunk's footer, so
+  // the state has to be read again: the retry flag lives in the state block, and
+  // writing it through a stale r10 zeroed the previous chunk's `top`, which is
+  // the high-water the mark phase needs to find that chunk's live blocks.
+  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterState);
+  // A chunk without a state has no collector (`freestanding_test` builds those
+  // images by hand), and the flag would be written through a null block.
+  cg.testReg(R10);
+  cg.jcc(Jcc::Eq, gcStateAbsent);
+  cg.movImmToMem(R10, kGcRetried, 0);
+  cg.bind(gcStateAbsent);
+  cg.addImm32(Rsp, 8);
+  cg.pop(R10);  // the saved end: the new chunk owns the registers now
+  cg.pop(R10);  // the saved cursor
+  cg.pop(R9);
+  cg.pop(R8);
+  cg.pop(Rcx);
+  cg.pop(Rdx);
+  cg.pop(Rsi);
+  cg.pop(Rdi);
+  cg.jmp(retry);
+
+  cg.bind(growFailed);
+  cg.addImm32(Rsp, 8);
+  cg.pop(kAotArenaEnd);  // a failed grow left them untouched
+  cg.pop(kAotArenaCursor);
+  cg.pop(R9);
+  cg.pop(R8);
+  cg.pop(Rcx);
+  cg.pop(Rdx);
+  cg.pop(Rsi);
+  cg.pop(Rdi);
   cg.bind(overflow);
   cg.xorReg(Rax, Rax);
   cg.retInsn();
@@ -2266,6 +3325,158 @@ void emitConcat(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
   cg.pop(R12);
   cg.pop(Rbx);
   cg.movReg(Rsp, Rbp);
+  cg.pop(Rbp);
+  cg.retInsn();
+
+  cg.bind(oom);
+  emitFailCall(cg, fail, msgOom);
+}
+
+// `AotValue oskel_concat_parts(AotPart* parts, long count)`: one allocation for
+// a whole `a + b + c`. Each part is a `{kind, value}` pair, 16 bytes: kind 0 is
+// an `AotString*`, kind 1 an integer the caller could not render without
+// allocating a temporary (`str(i)` inside the chain). The helper totals the
+// rendered lengths, allocates the header plus the bytes once, and copies the
+// strings or formats the integers straight into the result. `oskel_alloc`
+// clobbers only rax and the r10/r11 scratch pair, so the total is kept in the
+// frame across it and the parts cursor and counter live in r8/r9, which it
+// leaves alone.
+void emitConcatParts(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
+                     CodeGen::Label fail, const DataBlob& msgOom) {
+  CodeGen::Label totalLoop = cg.newLabel();
+  CodeGen::Label totalInt = cg.newLabel();
+  CodeGen::Label totalPos = cg.newLabel();
+  CodeGen::Label totalDigits = cg.newLabel();
+  CodeGen::Label totalNext = cg.newLabel();
+  CodeGen::Label totalDone = cg.newLabel();
+  CodeGen::Label copyLoop = cg.newLabel();
+  CodeGen::Label copyInt = cg.newLabel();
+  CodeGen::Label copyPos = cg.newLabel();
+  CodeGen::Label copyDigits = cg.newLabel();
+  CodeGen::Label copySign = cg.newLabel();
+  CodeGen::Label copyNext = cg.newLabel();
+  CodeGen::Label copyDone = cg.newLabel();
+  CodeGen::Label oom = cg.newLabel();
+
+  cg.bind(label);
+  cg.push(Rbp);
+  cg.movReg(Rbp, Rsp);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 48);  // [rbp-24] total, [rbp-32] sign, [rbp-64..] digits
+  cg.movReg(Rbx, Rdi);      // parts
+  cg.movReg(R12, Rsi);      // count
+
+  cg.xorReg(R10, R10);  // total
+  cg.movReg(R8, Rbx);
+  cg.movReg(R9, R12);
+  cg.bind(totalLoop);
+  cg.testReg(R9);
+  cg.jcc(Jcc::Eq, totalDone);
+  cg.movFromMem(Rax, R8, 0);
+  cg.addImm32(R8, 16);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, totalInt);
+  cg.movFromMem(Rax, R8, -8);  // the part's AotString*
+  cg.movFromMem(R11, Rax, 0);  // its length
+  cg.addReg(R10, R11);
+  cg.jmp(totalNext);
+
+  cg.bind(totalInt);
+  cg.movFromMem(Rax, R8, -8);  // the integer
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ns, totalPos);
+  cg.addImm32(R10, 1);  // the sign
+  cg.negReg(Rax);
+  cg.bind(totalPos);
+  cg.addImm32(R10, 1);  // at least one digit
+  cg.bind(totalDigits);
+  cg.cmpImm32(Rax, 9);
+  cg.jcc(Jcc::Be, totalNext);
+  cg.movImm(R11, 10);
+  cg.divUnsigned(R11);
+  cg.addImm32(R10, 1);
+  cg.jmp(totalDigits);
+
+  cg.bind(totalNext);
+  cg.subRegImm32(R9, 1);
+  cg.jmp(totalLoop);
+
+  cg.bind(totalDone);
+  cg.movToMem(Rbp, -24, R10);
+  cg.movReg(Rdi, R10);
+  cg.addImm32(Rdi, static_cast<std::int32_t>(kAotStringHeaderSize));
+  cg.callLabel(allocLabel);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movReg(R11, Rax);  // the result's base
+  cg.movReg(Rdi, Rax);
+  cg.addImm32(Rdi, static_cast<std::int32_t>(kAotStringHeaderSize));
+  cg.movReg(R8, Rbx);
+  cg.movReg(R9, R12);
+  cg.bind(copyLoop);
+  cg.testReg(R9);
+  cg.jcc(Jcc::Eq, copyDone);
+  cg.movFromMem(Rax, R8, 0);
+  cg.addImm32(R8, 16);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, copyInt);
+  cg.movFromMem(Rax, R8, -8);
+  cg.movFromMem(Rcx, Rax, 0);  // the part's length
+  cg.movReg(Rsi, Rax);
+  cg.addImm32(Rsi, static_cast<std::int32_t>(kAotStringHeaderSize));
+  cg.repMovsb();
+  cg.jmp(copyNext);
+
+  // The digits are written backwards into a 21-byte stack scratch and copied
+  // forward, so an integer part never needs a temporary of its own. `INT64_MIN`
+  // negates to itself, which is its magnitude read as unsigned, and
+  // `divUnsigned` divides it as unsigned.
+  cg.bind(copyInt);
+  cg.movFromMem(Rax, R8, -8);
+  cg.movReg(Rsi, Rbp);
+  cg.subRegImm32(Rsi, 44);  // the end of the scratch
+  cg.movImmToMem(Rbp, -32, 0);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ns, copyPos);
+  cg.movImmToMem(Rbp, -32, 1);
+  cg.negReg(Rax);
+  cg.bind(copyPos);
+  cg.xorReg(Rcx, Rcx);  // digit count
+  cg.movImm(R10, 10);
+  cg.bind(copyDigits);
+  cg.xorReg(Rdx, Rdx);
+  cg.divUnsigned(R10);
+  cg.addImm32(Rdx, 48);
+  cg.subRegImm32(Rsi, 1);
+  cg.movToMemSized(Rsi, 0, Rdx, OperandSize::Byte);
+  cg.addImm32(Rcx, 1);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, copyDigits);
+  cg.movFromMem(Rax, Rbp, -32);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, copySign);
+  cg.subRegImm32(Rsi, 1);
+  cg.movImmByteToMem(Rsi, 0, '-');
+  cg.addImm32(Rcx, 1);
+  cg.bind(copySign);
+  cg.repMovsb();
+
+  cg.bind(copyNext);
+  cg.subRegImm32(R9, 1);
+  cg.jmp(copyLoop);
+
+  cg.bind(copyDone);
+  cg.movFromMem(R10, Rbp, -24);
+  cg.movToMem(R11, 0, R10);  // the combined length
+  cg.movReg(Rdx, R11);
+  cg.movImm(Rax, kTagStr);
+  // rbx/r12 hold the parts window and the count, which the caller may keep a
+  // value in: restore the two saves before resetting rsp to rbp.
+  cg.movReg(Rsp, Rbp);
+  cg.subRegImm32(Rsp, 16);
+  cg.pop(R12);
+  cg.pop(Rbx);
   cg.pop(Rbp);
   cg.retInsn();
 
@@ -3676,7 +4887,7 @@ void emitArrayReduceMethod(CodeGen& cg, CodeGen::Label label, const CollectionEn
 // item as an integer while they are all integers and switches to a double at
 // the first float/double, so `[1, 2].sum()` is the int 3 and `[1, 2.5].sum()`
 // is the double 3.5, matching the VM's all-int fast path. A non-number is the
-// hosted "sum() expects an array of numbers" error.
+// hosted messages::kSumExpectsAnArrayOfNumbers error.
 void emitArraySumMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
                         const DataBlob& msgArgc, const DataBlob& msgType) {
   // Slots: -48 receiver, -56 length, -64 index, -72 int total, -80 float
@@ -4352,104 +5563,94 @@ void emitArraySortedMethod(CodeGen& cg, CodeGen::Label label, const CollectionEn
 
 // `long oskel_str_find(AotString* hay, AotString* needle)`: the byte offset of
 // the first occurrence of `needle` in `hay`, or -1. An empty `needle` is found
-// at 0, matching `std::string::find`. A naive scan: the strings a program
-// searches are short and the hosted engine uses the same algorithm.
-void emitStrFind(CodeGen& cg, CodeGen::Label label) {
-  CodeGen::Label outer = cg.newLabel();
-  CodeGen::Label inner = cg.newLabel();
-  CodeGen::Label next = cg.newLabel();
-  CodeGen::Label found = cg.newLabel();
-  CodeGen::Label notFound = cg.newLabel();
-  CodeGen::Label done = cg.newLabel();
-
+// at 0, matching `std::string::find`.
+void emitStrFind(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.bind(label);
-  cg.movFromMem(R8, Rdi, 0);    // hayLen
-  cg.movFromMem(R9, Rsi, 0);    // needleLen
-  cg.xorReg(Rax, Rax);
-  cg.testReg(R9);
-  cg.jcc(Jcc::Eq, done);        // empty needle: offset 0
-  cg.cmpReg(R9, R8);
-  cg.jcc(Jcc::A, notFound);     // needle longer than hay
-  cg.xorReg(R10, R10);          // i
-  cg.bind(outer);
-  cg.movReg(Rax, R8);
-  cg.subReg(Rax, R9);           // last start = hayLen - needleLen
-  cg.cmpReg(R10, Rax);
-  cg.jcc(Jcc::A, notFound);
-  cg.xorReg(R11, R11);          // j
-  cg.bind(inner);
-  cg.cmpReg(R11, R9);
-  cg.jcc(Jcc::Ae, found);
-  cg.movReg(Rax, R10);
-  cg.addReg(Rax, R11);
-  cg.addReg(Rax, Rdi);
-  cg.movzxFromMem(Rax, Rax, kStringDataOffset);   // hay[i + j]
-  cg.movReg(Rcx, R11);
-  cg.addReg(Rcx, Rsi);
-  cg.movzxFromMem(Rcx, Rcx, kStringDataOffset);   // needle[j]
-  cg.cmpReg(Rax, Rcx);
-  cg.jcc(Jcc::Ne, next);
-  cg.addImm32(R11, 1);
-  cg.jmp(inner);
-  cg.bind(next);
-  cg.addImm32(R10, 1);
-  cg.jmp(outer);
-  cg.bind(found);
-  cg.movReg(Rax, R10);
-  cg.jmp(done);
-  cg.bind(notFound);
-  cg.movImm(Rax, -1);
-  cg.bind(done);
-  cg.retInsn();
+  cg.xorReg(Rdx, Rdx);
+  cg.jmp(env.strFindFrom);
 }
 
 // `long oskel_str_find_from(AotString* hay, AotString* needle, long start)`:
-// the byte offset of the first `needle` at or after `start`, or -1. The same
-// scan as `emitStrFind`, with the outer index seeded from `start`, so `split`
-// and `replace` can walk a separator without building a substring per step.
-void emitStrFindFrom(CodeGen& cg, CodeGen::Label label) {
-  CodeGen::Label outer = cg.newLabel();
-  CodeGen::Label inner = cg.newLabel();
+// the byte offset of the first `needle` at or after `start`, or -1. The first
+// byte of the needle is located by the vectorized `strByteIndexOf`; the rest
+// is compared scalar at each candidate, which keeps a short needle cheap while
+// skipping long stretches of the haystack 16 bytes at a time.
+void emitStrFindFrom(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
+  CodeGen::Label emptyNeedle = cg.newLabel();
+  CodeGen::Label emptyStartOk = cg.newLabel();
+  CodeGen::Label retry = cg.newLabel();
+  CodeGen::Label compare = cg.newLabel();
   CodeGen::Label next = cg.newLabel();
   CodeGen::Label found = cg.newLabel();
   CodeGen::Label notFound = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
 
   cg.bind(label);
-  cg.movFromMem(R8, Rdi, 0);    // hayLen
-  cg.movFromMem(R9, Rsi, 0);    // needleLen
-  cg.movReg(R10, Rdx);          // i = start
-  cg.cmpReg(R9, R8);
-  cg.jcc(Jcc::A, notFound);     // needle longer than hay
-  cg.bind(outer);
-  cg.movReg(Rax, R8);
-  cg.subReg(Rax, R9);           // last start = hayLen - needleLen
-  cg.cmpReg(R10, Rax);
-  cg.jcc(Jcc::A, notFound);
-  cg.xorReg(R11, R11);          // j
-  cg.bind(inner);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.push(R13);
+  cg.push(R14);
+  cg.subRegImm32(Rsp, 8);  // keep rsp 16-byte aligned at the helper call
+  cg.movReg(R12, Rdi);     // hay
+  cg.movReg(Rbx, Rsi);     // needle
+  cg.movReg(R13, Rdx);     // current candidate
+  cg.movFromMem(R8, R12, 0);
+  cg.movFromMem(R9, Rbx, 0);
+  cg.testReg(R9);
+  cg.jcc(Jcc::Eq, emptyNeedle);
+  cg.bind(retry);
+  cg.movReg(Rdi, R12);
+  cg.movzxFromMem(Rsi, Rbx, static_cast<std::int64_t>(kStringDataOffset));
+  cg.movReg(Rdx, R13);
+  cg.callLabel(env.strByteIndexOf);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Lt, notFound);
+  cg.movReg(R13, Rax);
+  cg.movFromMem(R8, R12, 0);
+  cg.movFromMem(R9, Rbx, 0);
+  cg.movReg(Rcx, R13);
+  cg.addReg(Rcx, R9);
+  cg.cmpReg(Rcx, R8);
+  cg.jcc(Jcc::Gt, next);
+  cg.movImm(R11, 1);  // byte zero matched by the search
+  cg.bind(compare);
   cg.cmpReg(R11, R9);
   cg.jcc(Jcc::Ae, found);
-  cg.movReg(Rax, R10);
-  cg.addReg(Rax, R11);
-  cg.addReg(Rax, Rdi);
-  cg.movzxFromMem(Rax, Rax, kStringDataOffset);   // hay[i + j]
-  cg.movReg(Rcx, R11);
-  cg.addReg(Rcx, Rsi);
-  cg.movzxFromMem(Rcx, Rcx, kStringDataOffset);   // needle[j]
-  cg.cmpReg(Rax, Rcx);
+  cg.movReg(Rcx, R12);
+  cg.addReg(Rcx, R13);
+  cg.addReg(Rcx, R11);
+  cg.movzxFromMem(Rcx, Rcx, static_cast<std::int64_t>(kStringDataOffset));
+  cg.movReg(Rdx, Rbx);
+  cg.addReg(Rdx, R11);
+  cg.movzxFromMem(Rdx, Rdx, static_cast<std::int64_t>(kStringDataOffset));
+  cg.cmpReg(Rcx, Rdx);
   cg.jcc(Jcc::Ne, next);
   cg.addImm32(R11, 1);
-  cg.jmp(inner);
+  cg.jmp(compare);
   cg.bind(next);
-  cg.addImm32(R10, 1);
-  cg.jmp(outer);
+  cg.addImm32(R13, 1);
+  cg.jmp(retry);
   cg.bind(found);
-  cg.movReg(Rax, R10);
+  cg.movReg(Rax, R13);
   cg.jmp(done);
+
+  cg.bind(emptyNeedle);
+  cg.movReg(Rax, R13);
+  cg.movFromMem(R8, R12, 0);
+  cg.cmpReg(R13, R8);
+  cg.jcc(Jcc::Le, emptyStartOk);
+  cg.movImm(Rax, -1);
+  cg.bind(emptyStartOk);
+  cg.jmp(done);
+
   cg.bind(notFound);
   cg.movImm(Rax, -1);
   cg.bind(done);
+  cg.addImm32(Rsp, 8);
+  cg.pop(R14);
+  cg.pop(R13);
+  cg.pop(R12);
+  cg.pop(Rbx);
   cg.retInsn();
 }
 
@@ -4874,25 +6075,103 @@ void emitStrCpCount(CodeGen& cg, CodeGen::Label label) {
   cg.retInsn();
 }
 
-// `int oskel_is_space(long byte)`: 1 when `byte` is ASCII whitespace, the set
-// `std::isspace` covers for the C locale the hosted engine runs in (space, \t,
-// \n, \v, \f, \r). Bytes above 0x7F are never whitespace here, which is what
-// `isspace` with a `char` cast to `unsigned char` also says in the C locale.
-void emitIsSpace(CodeGen& cg, CodeGen::Label label) {
+// `long oskel_utf8_space_len(AotString* text, long offset)`: the byte length of
+// the code point that starts at `offset`, in rax, with rdx = 1 when it is
+// Unicode White_Space and 0 otherwise. `trim*` and the no-separator `split()`
+// use both: a whitespace run advances by the length and a field byte by one.
+// The decoder is `decodeCodePointAt`'s (a truncated sequence reads zero, an
+// invalid lead byte is a one-byte code point) written over caller-saved
+// registers, because r12-r15 belong to the caller and r13/r14 are the arena.
+void emitUtf8SpaceLen(CodeGen& cg, CodeGen::Label label) {
+  CodeGen::Label single = cg.newLabel();
+  CodeGen::Label two = cg.newLabel();
+  CodeGen::Label three = cg.newLabel();
+  CodeGen::Label four = cg.newLabel();
+  CodeGen::Label cont = cg.newLabel();
+  CodeGen::Label loop = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
   CodeGen::Label yes = cg.newLabel();
   CodeGen::Label no = cg.newLabel();
+  CodeGen::Label empty = cg.newLabel();
 
   cg.bind(label);
-  cg.xorReg(Rax, Rax);
-  cg.cmpImm32(Rdi, 0x20);
-  cg.jcc(Jcc::Eq, yes);
-  cg.cmpImm32(Rdi, 0x09);
-  cg.jcc(Jcc::Lt, no);
-  cg.cmpImm32(Rdi, 0x0D);
-  cg.jcc(Jcc::Gt, no);
+  cg.movFromMem(Rax, Rdi, 0);  // byte length
+  cg.cmpReg(Rsi, Rax);
+  cg.jcc(Jcc::Ge, empty);
+  cg.movReg(R11, Rdi);
+  cg.addReg(R11, Rsi);
+  cg.movzxFromMem(R8, R11, kStringDataOffset);  // lead byte
+  cg.movImm(R10, 1);                            // sequence length
+  cg.cmpImm32(R8, 0x80);
+  cg.jcc(Jcc::Lt, single);
+  cg.movReg(Rax, R8);
+  cg.andImm32(Rax, 0xE0);
+  cg.cmpImm32(Rax, 0xC0);
+  cg.jcc(Jcc::Eq, two);
+  cg.movReg(Rax, R8);
+  cg.andImm32(Rax, 0xF0);
+  cg.cmpImm32(Rax, 0xE0);
+  cg.jcc(Jcc::Eq, three);
+  cg.movReg(Rax, R8);
+  cg.andImm32(Rax, 0xF8);
+  cg.cmpImm32(Rax, 0xF0);
+  cg.jcc(Jcc::Eq, four);
+  cg.jmp(single);
+
+  cg.bind(two);
+  cg.movImm(R10, 2);
+  cg.movReg(Rax, R8);
+  cg.andImm32(Rax, 0x1F);
+  cg.jmp(cont);
+  cg.bind(three);
+  cg.movImm(R10, 3);
+  cg.movReg(Rax, R8);
+  cg.andImm32(Rax, 0x0F);
+  cg.jmp(cont);
+  cg.bind(four);
+  cg.movImm(R10, 4);
+  cg.movReg(Rax, R8);
+  cg.andImm32(Rax, 0x07);
+  cg.jmp(cont);
+  cg.bind(single);
+  cg.movReg(Rax, R8);
+  cg.jmp(done);
+
+  cg.bind(cont);
+  cg.movImm(R9, 1);
+  cg.bind(loop);
+  cg.cmpReg(R9, R10);
+  cg.jcc(Jcc::Ge, done);
+  cg.movReg(Rcx, Rdi);
+  cg.addReg(Rcx, Rsi);
+  cg.addReg(Rcx, R9);
+  cg.movzxFromMem(Rdx, Rcx, kStringDataOffset);
+  cg.andImm32(Rdx, 0x3F);
+  cg.shlImm8(Rax, 6);
+  cg.orReg(Rax, Rdx);
+  cg.addImm32(R9, 1);
+  cg.jmp(loop);
+
+  cg.bind(done);
+  for (std::size_t i = 0; i < kUnicodeSpaceRangeCount; ++i) {
+    const UnicodeSpaceRange& range = kUnicodeSpaceRanges[i];
+    cg.cmpImm32(Rax, static_cast<std::int32_t>(range.first));
+    cg.jcc(Jcc::Lt, no);  // sorted: below this first, nothing later matches
+    cg.cmpImm32(Rax, static_cast<std::int32_t>(range.last));
+    cg.jcc(Jcc::Le, yes);
+  }
+  cg.jmp(no);
   cg.bind(yes);
-  cg.movImm(Rax, 1);
+  cg.movReg(Rax, R10);
+  cg.movImm(Rdx, 1);
+  cg.retInsn();
   cg.bind(no);
+  cg.movReg(Rax, R10);
+  cg.movImm(Rdx, 0);
+  cg.retInsn();
+  cg.bind(empty);
+  cg.xorReg(Rax, Rax);
+  cg.xorReg(Rdx, Rdx);
   cg.retInsn();
 }
 
@@ -5106,24 +6385,27 @@ void emitStringIndexOfMethod(CodeGen& cg, CodeGen::Label label, const Collection
 }
 
 // `AotValue oskel_builtin_string_trim(AotValue* args, long argc, AotClosure* self)`:
-// the bound `s.trim()`, which drops the ASCII whitespace at both ends -- the
+// the bound `s.trim()`, which drops the Unicode whitespace at both ends -- the
 // hosted `trim`. `trimStart` and `trimEnd` are the same body with one side
-// disabled, selected by `keepStart`/`keepEnd`.
+// disabled, selected by `trimStart`/`trimEnd`.
 void emitStringTrimMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
                           const DataBlob& msgArgc, bool trimStart, bool trimEnd) {
-  // Slots: -24 length, -32 start, -40 end. r13/r14 (arena) and r15 (globals)
-  // are live across `isSpace`, so the bounds stay on the stack.
+  // Slots: -24 length, -32 start, -40 end, -48 the start of the last code
+  // point. r13/r14 (arena) and r15 (globals) stay live across the helper, so
+  // the bounds live on the stack.
   CodeGen::Label badArgc = cg.newLabel();
   CodeGen::Label startLoop = cg.newLabel();
   CodeGen::Label startDone = cg.newLabel();
   CodeGen::Label endLoop = cg.newLabel();
+  CodeGen::Label endBack = cg.newLabel();
+  CodeGen::Label endBackDone = cg.newLabel();
   CodeGen::Label endDone = cg.newLabel();
 
   cg.bind(label);
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.subRegImm32(Rsp, 32);
+  cg.subRegImm32(Rsp, 48);
   cg.testReg(Rsi);
   cg.jcc(Jcc::Ne, badArgc);
   emitLoadArrayReceiver(cg, R12, Rdx);       // text
@@ -5134,19 +6416,17 @@ void emitStringTrimMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv
 
   if (trimStart) {
     cg.bind(startLoop);
-    cg.movFromMem(Rax, Rbp, -32);
-    cg.movFromMem(Rcx, Rbp, -24);
-    cg.cmpReg(Rax, Rcx);
+    cg.movFromMem(Rsi, Rbp, -32);
+    cg.movFromMem(Rax, Rbp, -24);
+    cg.cmpReg(Rsi, Rax);
     cg.jcc(Jcc::Ae, startDone);
     cg.movReg(Rdi, R12);
-    cg.addReg(Rdi, Rax);
-    cg.movzxFromMem(Rdi, Rdi, kStringDataOffset);
-    cg.callLabel(env.isSpace);
-    cg.testReg(Rax);
+    cg.callLabel(env.utf8SpaceLen);  // rax = bytes, rdx = space?
+    cg.testReg(Rdx);
     cg.jcc(Jcc::Eq, startDone);
-    cg.movFromMem(Rax, Rbp, -32);
-    cg.addImm32(Rax, 1);
-    cg.movToMem(Rbp, -32, Rax);
+    cg.movFromMem(Rcx, Rbp, -32);
+    cg.addReg(Rcx, Rax);
+    cg.movToMem(Rbp, -32, Rcx);
     cg.jmp(startLoop);
   }
   cg.bind(startDone);
@@ -5157,16 +6437,31 @@ void emitStringTrimMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv
     cg.movFromMem(Rcx, Rbp, -32);
     cg.cmpReg(Rax, Rcx);
     cg.jcc(Jcc::Be, endDone);                // end <= start: nothing left
-    cg.movReg(Rdi, R12);
-    cg.movReg(Rdx, Rax);
-    cg.subRegImm32(Rdx, 1);
-    cg.addReg(Rdi, Rdx);
-    cg.movzxFromMem(Rdi, Rdi, kStringDataOffset);
-    cg.callLabel(env.isSpace);
-    cg.testReg(Rax);
-    cg.jcc(Jcc::Eq, endDone);
-    cg.movFromMem(Rax, Rbp, -40);
     cg.subRegImm32(Rax, 1);
+    cg.movToMem(Rbp, -48, Rax);  // the last byte
+    // Walk back over continuation bytes to the start of the last code point.
+    cg.bind(endBack);
+    cg.movFromMem(Rax, Rbp, -48);
+    cg.movFromMem(Rcx, Rbp, -32);
+    cg.cmpReg(Rax, Rcx);
+    cg.jcc(Jcc::Be, endBackDone);
+    cg.movReg(Rdi, R12);
+    cg.addReg(Rdi, Rax);
+    cg.movzxFromMem(Rdi, Rdi, kStringDataOffset);
+    cg.andImm32(Rdi, 0xC0);
+    cg.cmpImm32(Rdi, 0x80);
+    cg.jcc(Jcc::Ne, endBackDone);
+    cg.movFromMem(Rax, Rbp, -48);
+    cg.subRegImm32(Rax, 1);
+    cg.movToMem(Rbp, -48, Rax);
+    cg.jmp(endBack);
+    cg.bind(endBackDone);
+    cg.movReg(Rdi, R12);
+    cg.movFromMem(Rsi, Rbp, -48);
+    cg.callLabel(env.utf8SpaceLen);  // rax = bytes, rdx = space?
+    cg.testReg(Rdx);
+    cg.jcc(Jcc::Eq, endDone);
+    cg.movFromMem(Rax, Rbp, -48);
     cg.movToMem(Rbp, -40, Rax);
     cg.jmp(endLoop);
   }
@@ -5180,7 +6475,7 @@ void emitStringTrimMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv
   cg.movFromMem(Rsi, Rbp, -40);
   cg.subReg(Rsi, Rax);
   cg.callLabel(env.strNew);
-  cg.addImm32(Rsp, 32);
+  cg.addImm32(Rsp, 48);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -5287,6 +6582,143 @@ void emitStringRepeatMethod(CodeGen& cg, CodeGen::Label label, const CollectionE
   emitFailCall(cg, env.fail, *env.msgOom);
 }
 
+// `AotValue oskel_builtin_string_byte_at(...)`: the bound `s.byteAt(index)`.
+// Byte offsets are physical UTF-8 bytes, so no code-point walk or string
+// allocation happens here; a negative or past-the-end offset is the hosted
+// `byteAt() index out of range` error.
+void emitStringByteAtMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
+                            const DataBlob& msgArgc, const DataBlob& msgType,
+                            const DataBlob& msgRange) {
+  CodeGen::Label badArgc = cg.newLabel();
+  CodeGen::Label badType = cg.newLabel();
+  CodeGen::Label badRange = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 16);
+  cg.cmpImm32(Rsi, 1);
+  cg.jcc(Jcc::Ne, badArgc);
+  cg.movFromMem(Rax, Rdi, 0);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Ne, badType);
+  cg.movFromMem(R8, Rdi, 8);  // index
+  cg.testReg(R8);
+  cg.jcc(Jcc::Lt, badRange);
+  emitLoadArrayReceiver(cg, R12, Rdx);  // text
+  cg.movFromMem(R9, R12, 0);            // byte length
+  cg.cmpReg(R8, R9);
+  cg.jcc(Jcc::Ae, badRange);
+  cg.movReg(Rdi, R12);
+  cg.addImm32(Rdi, static_cast<std::int32_t>(kStringDataOffset));
+  cg.addReg(Rdi, R8);
+  cg.movzxFromMem(Rdx, Rdi, 0);
+  cg.movImm(Rax, kTagInt);
+  cg.addImm32(Rsp, 16);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+
+  cg.bind(badArgc);
+  emitArityFailCall(cg, msgArgc);
+  cg.bind(badType);
+  cg.movFromMem(Rdx, Rdi, 8);  // index payload, for the quoted type
+  emitTypeTailFail(cg, msgType, Rax, Rdx);
+  cg.bind(badRange);
+  emitFailCall(cg, env.fail, msgRange);
+}
+
+// `AotValue oskel_builtin_string_byte_index_of(...)`: the bound
+// `s.byteIndexOf(byte, start?)`. The offsets are physical UTF-8 bytes and the
+// search runs in the vectorized `oskel_str_byte_index` helper.
+void emitStringByteIndexOfMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
+                                 const DataBlob& msgArgc, const DataBlob& msgByteType,
+                                 const DataBlob& msgByteRange, const DataBlob& msgStartType) {
+  CodeGen::Label badArgc = cg.newLabel();
+  CodeGen::Label badByte = cg.newLabel();
+  CodeGen::Label badRange = cg.newLabel();
+  CodeGen::Label badStart = cg.newLabel();
+  CodeGen::Label call = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 16);
+  cg.cmpImm32(Rsi, 1);
+  cg.jcc(Jcc::Lt, badArgc);
+  cg.cmpImm32(Rsi, 2);
+  cg.jcc(Jcc::Gt, badArgc);
+  cg.movFromMem(Rax, Rdi, 0);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Ne, badByte);
+  cg.movFromMem(R8, Rdi, 8);  // byte
+  cg.testReg(R8);
+  cg.jcc(Jcc::Lt, badRange);
+  cg.cmpImm32(R8, 255);
+  cg.jcc(Jcc::Gt, badRange);
+  cg.xorReg(R9, R9);  // start defaults to 0
+  cg.cmpImm32(Rsi, 2);
+  cg.jcc(Jcc::Ne, call);
+  cg.movFromMem(Rax, Rdi, -16);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Ne, badStart);
+  cg.movFromMem(R9, Rdi, -8);
+  cg.bind(call);
+  emitLoadArrayReceiver(cg, R12, Rdx);
+  cg.movReg(Rdi, R12);
+  cg.movReg(Rsi, R8);
+  cg.movReg(Rdx, R9);
+  cg.callLabel(env.strByteIndexOf);
+  cg.movReg(Rdx, Rax);
+  cg.movImm(Rax, kTagInt);
+  cg.addImm32(Rsp, 16);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+
+  cg.bind(badArgc);
+  emitArityFailCall(cg, msgArgc);
+  cg.bind(badByte);
+  cg.movFromMem(Rdx, Rdi, 8);
+  emitTypeTailFail(cg, msgByteType, Rax, Rdx);
+  cg.bind(badRange);
+  emitFailCall(cg, env.fail, msgByteRange);
+  cg.bind(badStart);
+  cg.movFromMem(Rdx, Rdi, -8);
+  emitTypeTailFail(cg, msgStartType, Rax, Rdx);
+}
+
+// `AotString* oskel_str_byte_slice(AotString* text, long start, long end)`: a
+// copy of the byte range as a new `AotString`. The caller has already clamped
+// the bounds, so this helper only allocates and copies.
+void emitStrByteSlice(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
+  cg.bind(label);
+  cg.subRegImm32(Rsp, 8);  // keep rsp 16-byte aligned at the allocator call
+  cg.movReg(R8, Rdi);      // source string
+  cg.movReg(R9, Rsi);      // start
+  cg.movReg(Rcx, Rdx);
+  cg.subReg(Rcx, R9);  // length
+  cg.movReg(Rdi, Rcx);
+  cg.addImm32(Rdi, static_cast<std::int32_t>(kStringDataOffset));
+  cg.callLabel(env.alloc);
+  cg.testReg(Rax);
+  CodeGen::Label haveBlock = cg.newLabel();
+  cg.jcc(Jcc::Ne, haveBlock);
+  emitFailCall(cg, env.fail, *env.msgOom);
+  cg.bind(haveBlock);
+  cg.movToMem(Rax, 0, Rcx);
+  cg.movReg(Rdi, Rax);
+  cg.addImm32(Rdi, static_cast<std::int32_t>(kStringDataOffset));
+  cg.movReg(Rsi, R8);
+  cg.addImm32(Rsi, static_cast<std::int32_t>(kStringDataOffset));
+  cg.addReg(Rsi, R9);
+  cg.repMovsb();
+  cg.addImm32(Rsp, 8);
+  cg.retInsn();
+}
+
 // `long oskel_str_byte_at(AotString* text, long index)`: the byte offset of the
 // `index`-th code point in `text`, or the byte length when `index` is at or past
 // the end. The receiver is read only.
@@ -5324,6 +6756,462 @@ void emitStrByteAt(CodeGen& cg, CodeGen::Label label) {
   cg.jmp(loop);
   cg.bind(done);
   cg.retInsn();
+}
+
+// `long oskel_str_byte_index(AotString* text, long byte, long start)`: the byte
+// offset of the first `byte` at or after `start`, or -1. The vector loop reads
+// 16 bytes at a time with SSE2, which is baseline on x86-64; the scalar tail
+// never reads past the string.
+void emitStrByteIndexOf(CodeGen& cg, CodeGen::Label label) {
+  CodeGen::Label startOk = cg.newLabel();
+  CodeGen::Label vector = cg.newLabel();
+  CodeGen::Label vectorNext = cg.newLabel();
+  CodeGen::Label scalar = cg.newLabel();
+  CodeGen::Label found = cg.newLabel();
+  CodeGen::Label notFound = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  cg.movFromMem(R8, Rdi, 0);  // byte length
+  cg.movReg(R9, Rdx);         // i = start
+  cg.testReg(R9);
+  cg.jcc(Jcc::Ge, startOk);
+  cg.xorReg(R9, R9);
+  cg.bind(startOk);
+  cg.cmpReg(R9, R8);
+  cg.jcc(Jcc::Ae, notFound);
+  // `movd` would put the byte in the low byte of each dword; multiply it into
+  // all four byte lanes before the dword broadcast replicates them.
+  cg.imulImm32(R10, Rsi, 0x01010101);
+  cg.movdToXmm(Xmm0, R10);
+  cg.pshufd(Xmm0, Xmm0, 0);
+
+  cg.bind(vector);
+  cg.movReg(R10, R8);
+  cg.subReg(R10, R9);
+  cg.cmpImm32(R10, 16);
+  cg.jcc(Jcc::Lt, scalar);
+  cg.movReg(R10, Rdi);
+  cg.addImm32(R10, static_cast<std::int32_t>(kStringDataOffset));
+  cg.addReg(R10, R9);
+  cg.movdquToXmm(Xmm1, R10, 0);
+  cg.pcmpeqb(Xmm1, Xmm0);
+  cg.pmovmskb(Rax, Xmm1);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, vectorNext);
+  cg.bsfReg(Rax, Rax);
+  cg.addReg(Rax, R9);
+  cg.jmp(done);
+  cg.bind(vectorNext);
+  cg.addImm32(R9, 16);
+  cg.jmp(vector);
+
+  cg.bind(scalar);
+  cg.cmpReg(R9, R8);
+  cg.jcc(Jcc::Ae, notFound);
+  cg.movReg(R10, Rdi);
+  cg.addImm32(R10, static_cast<std::int32_t>(kStringDataOffset));
+  cg.addReg(R10, R9);
+  cg.movzxFromMem(R10, R10, 0);
+  cg.cmpReg(R10, Rsi);
+  cg.jcc(Jcc::Eq, found);
+  cg.addImm32(R9, 1);
+  cg.jmp(scalar);
+
+  cg.bind(found);
+  cg.movReg(Rax, R9);
+  cg.jmp(done);
+  cg.bind(notFound);
+  cg.movImm(Rax, -1);
+  cg.bind(done);
+  cg.retInsn();
+}
+
+// `AotValue oskel_builtin_string_byte_slice(...)`: the bound
+// `s.byteSlice(start, end)`. The bounds are physical byte offsets and are
+// clamped like `s[a:b]`; the result is a new string so a caller can hold it
+// after the source chunk is released.
+void emitStringByteSliceMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
+                               const DataBlob& msgArgc, const DataBlob& msgStartType,
+                               const DataBlob& msgEndType) {
+  CodeGen::Label badArgc = cg.newLabel();
+  CodeGen::Label badStart = cg.newLabel();
+  CodeGen::Label badEnd = cg.newLabel();
+  CodeGen::Label startNonNeg = cg.newLabel();
+  CodeGen::Label endNonNeg = cg.newLabel();
+  CodeGen::Label startClamped = cg.newLabel();
+  CodeGen::Label endClamped = cg.newLabel();
+  CodeGen::Label call = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 16);
+  cg.cmpImm32(Rsi, 2);
+  cg.jcc(Jcc::Ne, badArgc);
+  cg.movFromMem(Rax, Rdi, 0);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Ne, badStart);
+  cg.movFromMem(R8, Rdi, 8);  // start
+  cg.movFromMem(Rax, Rdi, -16);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Ne, badEnd);
+  cg.movFromMem(R9, Rdi, -8);  // end
+  emitLoadArrayReceiver(cg, R12, Rdx);
+  cg.movFromMem(Rcx, R12, 0);  // byte length
+  cg.testReg(R8);
+  cg.jcc(Jcc::Ge, startNonNeg);
+  cg.xorReg(R8, R8);
+  cg.bind(startNonNeg);
+  cg.testReg(R9);
+  cg.jcc(Jcc::Ge, endNonNeg);
+  cg.xorReg(R9, R9);
+  cg.bind(endNonNeg);
+  cg.cmpReg(R8, Rcx);
+  cg.jcc(Jcc::Le, startClamped);
+  cg.movReg(R8, Rcx);
+  cg.bind(startClamped);
+  cg.cmpReg(R9, Rcx);
+  cg.jcc(Jcc::Le, endClamped);
+  cg.movReg(R9, Rcx);
+  cg.bind(endClamped);
+  cg.cmpReg(R9, R8);
+  cg.jcc(Jcc::Ge, call);
+  cg.movReg(R9, R8);
+  cg.bind(call);
+  cg.movReg(Rdi, R12);
+  cg.movReg(Rsi, R8);
+  cg.movReg(Rdx, R9);
+  cg.callLabel(env.strByteSlice);
+  cg.movReg(Rdx, Rax);
+  cg.movImm(Rax, kTagStr);
+  cg.addImm32(Rsp, 16);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+
+  cg.bind(badArgc);
+  emitArityFailCall(cg, msgArgc);
+  cg.bind(badStart);
+  cg.movFromMem(Rdx, Rdi, 8);
+  emitTypeTailFail(cg, msgStartType, Rax, Rdx);
+  cg.bind(badEnd);
+  cg.movFromMem(Rdx, Rdi, -8);
+  emitTypeTailFail(cg, msgEndType, Rax, Rdx);
+}
+
+// `AotValue oskel_builtin_string_parse_int_at(...)`: the bound
+// `s.parseIntAt(offset)`. The offset is a physical UTF-8 byte; the scan accepts
+// an optional sign and decimal digits and stops at the first other byte. The
+// prefix goes through the same integer parser `int(string)` uses, so the range
+// and overflow behaviour match the hosted engine.
+void emitStringParseIntAtMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
+                                const DataBlob& msgArgc, const DataBlob& msgType,
+                                const DataBlob& msgRange, const DataBlob& msgNoDigits,
+                                const DataBlob& msgOverflow) {
+  CodeGen::Label badArgc = cg.newLabel();
+  CodeGen::Label badType = cg.newLabel();
+  CodeGen::Label badRange = cg.newLabel();
+  CodeGen::Label badNoDigits = cg.newLabel();
+  CodeGen::Label badOverflow = cg.newLabel();
+  CodeGen::Label signAdvance = cg.newLabel();
+  CodeGen::Label digits = cg.newLabel();
+  CodeGen::Label digitsDone = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 16);
+  cg.cmpImm32(Rsi, 1);
+  cg.jcc(Jcc::Ne, badArgc);
+  cg.movFromMem(Rax, Rdi, 0);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Ne, badType);
+  cg.movFromMem(R8, Rdi, 8);  // offset
+  cg.testReg(R8);
+  cg.jcc(Jcc::Lt, badRange);
+  emitLoadArrayReceiver(cg, R12, Rdx);
+  cg.movFromMem(R9, R12, 0);  // byte length
+  cg.cmpReg(R8, R9);
+  cg.jcc(Jcc::Ae, badRange);
+  cg.movReg(R10, R12);
+  cg.addImm32(R10, static_cast<std::int32_t>(kStringDataOffset));
+  cg.addReg(R10, R8);  // first byte
+  cg.movReg(R11, R12);
+  cg.addImm32(R11, static_cast<std::int32_t>(kStringDataOffset));
+  cg.addReg(R11, R9);  // one past the last byte
+  cg.movReg(Rcx, R10);
+  cg.cmpReg(Rcx, R11);
+  cg.jcc(Jcc::Ae, digits);
+  cg.movzxFromMem(Rax, Rcx, 0);
+  cg.cmpImm32(Rax, '+');
+  cg.jcc(Jcc::Eq, signAdvance);
+  cg.cmpImm32(Rax, '-');
+  cg.jcc(Jcc::Ne, digits);
+  cg.bind(signAdvance);
+  cg.addImm32(Rcx, 1);
+  cg.bind(digits);
+  cg.movReg(Rdx, Rcx);  // first digit
+  CodeGen::Label loop = cg.newLabel();
+  cg.bind(loop);
+  cg.cmpReg(Rcx, R11);
+  cg.jcc(Jcc::Ae, digitsDone);
+  cg.movzxFromMem(Rax, Rcx, 0);
+  cg.cmpImm32(Rax, '0');
+  cg.jcc(Jcc::Lt, digitsDone);
+  cg.cmpImm32(Rax, '9');
+  cg.jcc(Jcc::Gt, digitsDone);
+  cg.addImm32(Rcx, 1);
+  cg.jmp(loop);
+  cg.bind(digitsDone);
+  cg.cmpReg(Rcx, Rdx);
+  cg.jcc(Jcc::Eq, badNoDigits);
+  // The common path accumulates the digits directly; `intTextParser` handles
+  // only a magnitude that would overflow a signed 64-bit register (INT64_MIN
+  // included), so the rare path keeps the shared converter's exact wording.
+  CodeGen::Label parseLoop = cg.newLabel();
+  CodeGen::Label parsed = cg.newLabel();
+  CodeGen::Label positive = cg.newLabel();
+  CodeGen::Label accumulate = cg.newLabel();
+  CodeGen::Label fallback = cg.newLabel();
+  cg.movImm(R8, 922337203685477580LL);  // INT64_MAX / 10
+  cg.xorReg(R9, R9);
+  cg.bind(parseLoop);
+  cg.cmpReg(Rdx, Rcx);
+  cg.jcc(Jcc::Ae, parsed);
+  cg.movzxFromMem(Rax, Rdx, 0);
+  cg.subRegImm32(Rax, '0');
+  cg.cmpReg(R9, R8);
+  cg.jcc(Jcc::Gt, fallback);
+  cg.jcc(Jcc::Lt, accumulate);
+  cg.cmpImm32(Rax, 7);
+  cg.jcc(Jcc::Gt, fallback);
+  cg.bind(accumulate);
+  cg.imulImm32(R9, R9, 10);
+  cg.addReg(R9, Rax);
+  cg.addImm32(Rdx, 1);
+  cg.jmp(parseLoop);
+  cg.bind(parsed);
+  cg.movzxFromMem(Rax, R10, 0);
+  cg.cmpImm32(Rax, '-');
+  cg.jcc(Jcc::Ne, positive);
+  cg.negReg(R9);
+  cg.bind(positive);
+  cg.movReg(Rdx, R9);
+  cg.movImm(Rax, kTagInt);
+  cg.jmp(done);
+  cg.bind(fallback);
+  cg.movReg(Rdi, R10);
+  cg.movReg(Rsi, Rcx);
+  cg.subReg(Rsi, R10);
+  cg.callLabel(env.intTextParser);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, badOverflow);
+  cg.movImm(Rax, kTagInt);
+  cg.jmp(done);
+
+  cg.bind(done);
+  cg.movImm(Rax, kTagInt);
+  cg.addImm32(Rsp, 16);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+
+  cg.bind(badArgc);
+  emitArityFailCall(cg, msgArgc);
+  cg.bind(badType);
+  cg.movFromMem(Rdx, Rdi, 8);
+  emitTypeTailFail(cg, msgType, Rax, Rdx);
+  cg.bind(badRange);
+  emitFailCall(cg, env.fail, msgRange);
+  cg.bind(badNoDigits);
+  emitFailCall(cg, env.fail, msgNoDigits);
+  cg.bind(badOverflow);
+  emitFailCall(cg, env.fail, msgOverflow);
+}
+
+// `AotValue oskel_builtin_string_parse_double_at(...)`: the bound
+// `s.parseDoubleAt(offset)`. The scan follows the JSON number grammar (sign,
+// digits, optional fraction and exponent) and the prefix is parsed by the
+// correctly rounded `oskel_parse_double`, so the value matches the hosted
+// `strtod` exactly.
+void emitStringParseDoubleAtMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
+                                   CodeGen::Label parseDouble, const DataBlob& msgArgc,
+                                   const DataBlob& msgType, const DataBlob& msgRange,
+                                   const DataBlob& msgNoNumber, const DataBlob& msgOutOfRange) {
+  constexpr std::int64_t kScratchBytes = static_cast<std::int64_t>(parse_float::kParseScratchBytes);
+  constexpr std::int64_t kFrame = (kScratchBytes + 8 + 15) & ~static_cast<std::int64_t>(15);
+  CodeGen::Label badArgc = cg.newLabel();
+  CodeGen::Label badType = cg.newLabel();
+  CodeGen::Label badRange = cg.newLabel();
+  CodeGen::Label badNoNumber = cg.newLabel();
+  CodeGen::Label badOutOfRange = cg.newLabel();
+  CodeGen::Label digits = cg.newLabel();
+  CodeGen::Label digitsDone = cg.newLabel();
+  CodeGen::Label fraction = cg.newLabel();
+  CodeGen::Label fractionDigits = cg.newLabel();
+  CodeGen::Label exponent = cg.newLabel();
+  CodeGen::Label exponentSign = cg.newLabel();
+  CodeGen::Label exponentDigits = cg.newLabel();
+  CodeGen::Label exponentSign2 = cg.newLabel();
+  CodeGen::Label exponentDigitsLoop = cg.newLabel();
+  CodeGen::Label exponentDone = cg.newLabel();
+  CodeGen::Label doneScan = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, static_cast<std::int32_t>(kFrame));
+  cg.cmpImm32(Rsi, 1);
+  cg.jcc(Jcc::Ne, badArgc);
+  cg.movFromMem(Rax, Rdi, 0);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Ne, badType);
+  cg.movFromMem(R8, Rdi, 8);  // offset
+  cg.testReg(R8);
+  cg.jcc(Jcc::Lt, badRange);
+  emitLoadArrayReceiver(cg, R12, Rdx);
+  cg.movFromMem(R9, R12, 0);  // byte length
+  cg.cmpReg(R8, R9);
+  cg.jcc(Jcc::Ae, badRange);
+  cg.movReg(R10, R12);
+  cg.addImm32(R10, static_cast<std::int32_t>(kStringDataOffset));
+  cg.addReg(R10, R8);  // first byte
+  cg.movReg(R11, R12);
+  cg.addImm32(R11, static_cast<std::int32_t>(kStringDataOffset));
+  cg.addReg(R11, R9);  // one past the last byte
+  cg.movReg(Rcx, R10);
+  cg.cmpReg(Rcx, R11);
+  cg.jcc(Jcc::Ae, digits);
+  cg.movzxFromMem(Rax, Rcx, 0);
+  cg.cmpImm32(Rax, '+');
+  cg.jcc(Jcc::Eq, exponentSign);
+  cg.cmpImm32(Rax, '-');
+  cg.jcc(Jcc::Ne, digits);
+  cg.addImm32(Rcx, 1);
+  cg.jmp(digits);
+
+  cg.bind(exponentSign);
+  cg.addImm32(Rcx, 1);
+  cg.bind(digits);
+  cg.movReg(Rdx, Rcx);
+  CodeGen::Label digitLoop = cg.newLabel();
+  cg.bind(digitLoop);
+  cg.cmpReg(Rcx, R11);
+  cg.jcc(Jcc::Ae, digitsDone);
+  cg.movzxFromMem(Rax, Rcx, 0);
+  cg.cmpImm32(Rax, '0');
+  cg.jcc(Jcc::Lt, digitsDone);
+  cg.cmpImm32(Rax, '9');
+  cg.jcc(Jcc::Gt, digitsDone);
+  cg.addImm32(Rcx, 1);
+  cg.jmp(digitLoop);
+  cg.bind(digitsDone);
+  cg.cmpReg(Rcx, Rdx);
+  cg.jcc(Jcc::Eq, badNoNumber);
+  cg.movReg(Rbx, Rcx);  // end of the integer part
+
+  cg.bind(fraction);
+  cg.movReg(Rdx, Rcx);
+  cg.addImm32(Rdx, 1);
+  cg.cmpReg(Rdx, R11);
+  cg.jcc(Jcc::Ae, exponent);
+  cg.movzxFromMem(Rax, Rcx, 0);
+  cg.cmpImm32(Rax, '.');
+  cg.jcc(Jcc::Ne, exponent);
+  cg.movzxFromMem(Rax, Rdx, 0);
+  cg.cmpImm32(Rax, '0');
+  cg.jcc(Jcc::Lt, exponent);
+  cg.cmpImm32(Rax, '9');
+  cg.jcc(Jcc::Gt, exponent);
+  cg.addImm32(Rcx, 2);
+  cg.bind(fractionDigits);
+  cg.cmpReg(Rcx, R11);
+  cg.jcc(Jcc::Ae, exponent);
+  cg.movzxFromMem(Rax, Rcx, 0);
+  cg.cmpImm32(Rax, '0');
+  cg.jcc(Jcc::Lt, exponent);
+  cg.cmpImm32(Rax, '9');
+  cg.jcc(Jcc::Gt, exponent);
+  cg.addImm32(Rcx, 1);
+  cg.jmp(fractionDigits);
+
+  cg.bind(exponent);
+  cg.movReg(Rdx, Rcx);
+  cg.addImm32(Rdx, 1);
+  cg.cmpReg(Rdx, R11);
+  cg.jcc(Jcc::Ae, doneScan);
+  cg.movzxFromMem(Rax, Rcx, 0);
+  cg.cmpImm32(Rax, 'e');
+  cg.jcc(Jcc::Eq, exponentDigits);
+  cg.cmpImm32(Rax, 'E');
+  cg.jcc(Jcc::Ne, doneScan);
+  cg.bind(exponentDigits);
+  cg.movReg(R8, Rdx);  // exponent digit start
+  cg.addImm32(Rdx, 1);
+  cg.cmpReg(Rdx, R11);
+  cg.jcc(Jcc::Ae, exponentDone);
+  cg.movzxFromMem(Rax, R8, 0);
+  cg.cmpImm32(Rax, '+');
+  cg.jcc(Jcc::Eq, exponentSign2);
+  cg.cmpImm32(Rax, '-');
+  cg.jcc(Jcc::Ne, exponentDigitsLoop);
+  cg.bind(exponentSign2);
+  cg.addImm32(R8, 1);
+  cg.bind(exponentDigitsLoop);
+  cg.movReg(Rdx, R8);
+  CodeGen::Label expLoop = cg.newLabel();
+  cg.bind(expLoop);
+  cg.cmpReg(R8, R11);
+  cg.jcc(Jcc::Ae, exponentDone);
+  cg.movzxFromMem(Rax, R8, 0);
+  cg.cmpImm32(Rax, '0');
+  cg.jcc(Jcc::Lt, exponentDone);
+  cg.cmpImm32(Rax, '9');
+  cg.jcc(Jcc::Gt, exponentDone);
+  cg.addImm32(R8, 1);
+  cg.jmp(expLoop);
+  cg.bind(exponentDone);
+  cg.cmpReg(R8, Rdx);
+  cg.jcc(Jcc::Eq, doneScan);
+  cg.movReg(Rcx, R8);
+
+  cg.bind(doneScan);
+  cg.movReg(Rdi, R10);
+  cg.movReg(Rsi, Rcx);
+  cg.subReg(Rsi, R10);
+  cg.movReg(Rcx, Rsp);
+  cg.movReg(Rdx, Rsp);
+  cg.addImm32(Rdx, static_cast<std::int32_t>(kScratchBytes));
+  cg.callLabel(parseDouble);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, done);
+  cg.jmp(badOutOfRange);
+
+  cg.bind(done);
+  cg.movFromMem(Rdx, Rsp, static_cast<std::int32_t>(kScratchBytes));
+  cg.movImm(Rax, kTagDouble);
+  cg.addImm32(Rsp, static_cast<std::int32_t>(kFrame));
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+
+  cg.bind(badArgc);
+  emitArityFailCall(cg, msgArgc);
+  cg.bind(badType);
+  cg.movFromMem(Rdx, Rdi, 8);
+  emitTypeTailFail(cg, msgType, Rax, Rdx);
+  cg.bind(badRange);
+  emitFailCall(cg, env.fail, msgRange);
+  cg.bind(badNoNumber);
+  emitFailCall(cg, env.fail, msgNoNumber);
+  cg.bind(badOutOfRange);
+  emitFailCall(cg, env.fail, msgOutOfRange);
 }
 
 // `AotValue oskel_builtin_string_substr(...)`: the bound `s.substr(start?,
@@ -5745,7 +7633,7 @@ void emitStringSplitMethod(CodeGen& cg, CodeGen::Label label, const CollectionEn
   cg.jcc(Jcc::Eq, charsMode);
   cg.jmp(sepMode);
 
-  // --- no argument: runs of ASCII whitespace, no empty fields ---
+  // --- no argument: runs of Unicode whitespace, no empty fields ---
   cg.bind(wsMode);
   cg.movImmToMem(Rbp, -80, 0);               // cursor
   cg.movImmToMem(Rbp, -40, 0);               // count
@@ -5755,13 +7643,12 @@ void emitStringSplitMethod(CodeGen& cg, CodeGen::Label label, const CollectionEn
   cg.cmpReg(R8, R9);
   cg.jcc(Jcc::Ge, wsCountDone);
   cg.movReg(Rdi, R12);
-  cg.addReg(Rdi, R8);
-  cg.movzxFromMem(Rdi, Rdi, kStringDataOffset);
-  cg.callLabel(env.isSpace);
-  cg.testReg(Rax);
+  cg.movReg(Rsi, R8);
+  cg.callLabel(env.utf8SpaceLen);  // rax = bytes, rdx = space?
+  cg.testReg(Rdx);
   cg.jcc(Jcc::Eq, wsCountField);             // not a space: a field starts
   cg.movFromMem(R8, Rbp, -80);
-  cg.addImm32(R8, 1);
+  cg.addReg(R8, Rax);
   cg.movToMem(Rbp, -80, R8);
   cg.jmp(wsCountLoop);
   cg.bind(wsCountField);
@@ -5774,10 +7661,9 @@ void emitStringSplitMethod(CodeGen& cg, CodeGen::Label label, const CollectionEn
   cg.cmpReg(R8, R9);
   cg.jcc(Jcc::Ge, wsCountDone);
   cg.movReg(Rdi, R12);
-  cg.addReg(Rdi, R8);
-  cg.movzxFromMem(Rdi, Rdi, kStringDataOffset);
-  cg.callLabel(env.isSpace);
-  cg.testReg(Rax);
+  cg.movReg(Rsi, R8);
+  cg.callLabel(env.utf8SpaceLen);
+  cg.testReg(Rdx);
   cg.jcc(Jcc::Ne, wsCountLoop);              // the field ended
   cg.movFromMem(R8, Rbp, -80);
   cg.addImm32(R8, 1);
@@ -5793,16 +7679,16 @@ void emitStringSplitMethod(CodeGen& cg, CodeGen::Label label, const CollectionEn
   cg.cmpReg(R8, R9);
   cg.jcc(Jcc::Ge, wsFillDone);
   cg.movReg(Rdi, R12);
-  cg.addReg(Rdi, R8);
-  cg.movzxFromMem(Rdi, Rdi, kStringDataOffset);
-  cg.callLabel(env.isSpace);
-  cg.testReg(Rax);
+  cg.movReg(Rsi, R8);
+  cg.callLabel(env.utf8SpaceLen);
+  cg.testReg(Rdx);
   cg.jcc(Jcc::Eq, wsFillStart);              // not a space: a field starts
   cg.movFromMem(R8, Rbp, -80);
-  cg.addImm32(R8, 1);
+  cg.addReg(R8, Rax);
   cg.movToMem(Rbp, -80, R8);
   cg.jmp(wsFillLoop);
   cg.bind(wsFillStart);
+  cg.movFromMem(R8, Rbp, -80);
   cg.movToMem(Rbp, -56, R8);                 // field start
   cg.bind(wsFillFieldLoop);
   cg.movFromMem(R8, Rbp, -80);
@@ -5810,10 +7696,9 @@ void emitStringSplitMethod(CodeGen& cg, CodeGen::Label label, const CollectionEn
   cg.cmpReg(R8, R9);
   cg.jcc(Jcc::Ge, wsFillEnd);
   cg.movReg(Rdi, R12);
-  cg.addReg(Rdi, R8);
-  cg.movzxFromMem(Rdi, Rdi, kStringDataOffset);
-  cg.callLabel(env.isSpace);
-  cg.testReg(Rax);
+  cg.movReg(Rsi, R8);
+  cg.callLabel(env.utf8SpaceLen);
+  cg.testReg(Rdx);
   cg.jcc(Jcc::Ne, wsFillEnd);
   cg.movFromMem(R8, Rbp, -80);
   cg.addImm32(R8, 1);
@@ -6268,7 +8153,7 @@ void emitStringReversedMethod(CodeGen& cg, CodeGen::Label label, const Collectio
 // the bound `arr.concat(other)`. It takes one array and returns a new array of
 // the receiver's items followed by `other`'s -- the hosted `bindArray` `concat`
 // (`items = self->items; items.insert(end, other...)`). A non-array argument is
-// the hosted "concat() expects an array" error; both operands are read only.
+// the hosted messages::kConcatExpectsAnArray error; both operands are read only.
 void emitArrayConcatMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
                            const DataBlob& msgArgc, const DataBlob& msgType) {
   CodeGen::Label copyA = cg.newLabel();
@@ -6497,7 +8382,7 @@ void emitArraySliceMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv
 // as-is; the check lives in the caller (`emitGlobalGetChecked`), which only
 // emits it where a read can actually observe an unset slot.
 //
-// Reports "out of memory" on a null allocation.
+// Reports messages::kOutOfMemory on a null allocation.
 void emitInitGlobals(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
                      CodeGen::Label fail, const DataBlob& msgOom) {
   CodeGen::Label clear = cg.newLabel();
@@ -6674,7 +8559,7 @@ void emitCellNew(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
 // If the callee is a function, call its code with the lowering's function
 // convention -- rdi = args, rsi = argc, rdx = the `AotClosure*` -- and return
 // the result (rax:rdx) untouched. A non-function callee is a fatal error, the
-// runtime counterpart of the hosted engine's "cannot call a value of type".
+// runtime counterpart of the hosted engine's messages::kCannotCallAValueOfType.
 void emitCall(CodeGen& cg, CodeGen::Label label, const DataBlob& msgNonFunc) {
   CodeGen::Label bad = cg.newLabel();
 
@@ -6801,15 +8686,15 @@ void emitMapListMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   emitFailCall(cg, env.fail, *env.msgOom);
 }
 
-// Item `i` of `keys()`: the entry's key string. Reached through the `Str` tag.
+// Item `i` of `keys()`: the original key, with its own type.
 void emitMapFillKeys(CodeGen& cg, const CollectionEnv& env) {
   (void)env;
   cg.movFromMem(R9, Rbp, -64);                  // index
   cg.imulImm32(R9, R9, static_cast<std::int32_t>(kMapEntrySize));
   cg.movFromMem(R10, Rbx, kTableBlockOffset);
   cg.addReg(R9, R10);
-  cg.movFromMem(Rdx, R9, kMapEntryKeyOffset);
-  cg.movImm(Rax, kTagStr);
+  cg.movFromMem(Rax, R9, kMapEntryKeyTagOffset);
+  cg.movFromMem(Rdx, R9, kMapEntryKeyPayloadOffset);
 }
 
 // Item `i` of `values()`: the entry's value, tag and payload copied verbatim.
@@ -6832,8 +8717,10 @@ void emitMapFillEntries(CodeGen& cg, const CollectionEnv& env) {
   cg.imulImm32(R9, R9, static_cast<std::int32_t>(kMapEntrySize));
   cg.movFromMem(R10, Rbx, kTableBlockOffset);
   cg.addReg(R9, R10);                           // entry
-  cg.movFromMem(Rax, R9, kMapEntryKeyOffset);
-  cg.movToMem(Rbp, -72, Rax);                   // key
+  cg.movFromMem(Rax, R9, kMapEntryKeyTagOffset);
+  cg.movToMem(Rbp, -72, Rax);  // key tag
+  cg.movFromMem(Rax, R9, kMapEntryKeyPayloadOffset);
+  cg.movToMem(Rbp, -120, Rax);  // key payload
   cg.movFromMem(Rax, R9, kMapEntryValueOffset);
   cg.movToMem(Rbp, -80, Rax);                   // value tag
   cg.movFromMem(Rax, R9, kMapEntryValueOffset + 8);
@@ -6841,8 +8728,9 @@ void emitMapFillEntries(CodeGen& cg, const CollectionEnv& env) {
   cg.movImmToMem(Rbp, -96, 2);                  // count for emitArrayAlloc
   emitArrayAlloc(cg, env, -96, -104, -112, oom);
   cg.movFromMem(R10, Rbp, -112);                // dst block
-  cg.movFromMem(Rax, Rbp, -72);                 // key payload
-  cg.movImmToMem(R10, 0, kTagStr);
+  cg.movFromMem(Rax, Rbp, -72);                 // key tag
+  cg.movToMem(R10, 0, Rax);
+  cg.movFromMem(Rax, Rbp, -120);  // key payload
   cg.movToMem(R10, 8, Rax);
   cg.movFromMem(Rax, Rbp, -80);
   cg.movToMem(R10, 16, Rax);
@@ -6889,13 +8777,14 @@ void emitMapKeyQueryMethod(CodeGen& cg, CodeGen::Label label, const CollectionEn
   cg.cmpImm32(Rsi, 1);
   cg.jcc(Jcc::Ne, badArgc);
   emitLoadMapReceiver(cg, Rbx, Rdx);
+  cg.movFromMem(Rdi, Rbp, -24);
   cg.movFromMem(Rax, Rdi, 0);           // key tag
-  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagStr));
-  cg.jcc(Jcc::Ne, badType);
-  cg.movFromMem(Rax, Rdi, 8);           // key payload
+  cg.movFromMem(Rsi, Rdi, 8);           // key payload
+  cg.movReg(Rdi, Rax);
+  cg.callLabel(env.mapKey);
   cg.movToMem(Rbp, -32, Rax);
-  cg.movReg(Rdi, Rbx);
   cg.movReg(Rsi, Rax);
+  cg.movReg(Rdi, Rbx);
   cg.callLabel(env.mapFind);
   cg.movToMem(Rbp, -40, Rax);           // index (-1 for a miss)
   emitBody(cg, env);
@@ -6950,10 +8839,11 @@ void emitMapGetMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& en
   emitLoadMapReceiver(cg, Rbx, Rdx);
   cg.movFromMem(Rdi, Rbp, -24);
   cg.movFromMem(Rax, Rdi, 0);           // key tag
-  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagStr));
-  cg.jcc(Jcc::Ne, badType);
-  cg.movFromMem(Rax, Rdi, 8);           // key payload
+  cg.movFromMem(Rsi, Rdi, 8);           // key payload
+  cg.movReg(Rdi, Rax);
+  cg.callLabel(env.mapKey);
   cg.movToMem(Rbp, -32, Rax);
+  cg.movFromMem(Rdi, Rbp, -24);
   cg.movFromMem(R8, Rbp, -64);
   cg.cmpImm32(R8, 2);
   cg.jcc(Jcc::Ne, noDefault);
@@ -7066,17 +8956,21 @@ void emitMapSetMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& en
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.subRegImm32(Rsp, 32);
+  cg.subRegImm32(Rsp, 64);
   cg.movToMem(Rbp, -24, Rdi);           // args
   cg.cmpImm32(Rsi, 2);
   cg.jcc(Jcc::Ne, badArgc);
   emitLoadMapReceiver(cg, Rbx, Rdx);
   cg.movFromMem(Rdi, Rbp, -24);
   cg.movFromMem(Rax, Rdi, 0);           // key tag
-  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagStr));
-  cg.jcc(Jcc::Ne, badType);
+  cg.movToMem(Rbp, -56, Rax);
   cg.movFromMem(Rax, Rdi, 8);           // key payload
+  cg.movToMem(Rbp, -64, Rax);
+  cg.movFromMem(Rsi, Rdi, 8);  // key payload
+  cg.movFromMem(Rdi, Rdi, 0);  // key tag
+  cg.callLabel(env.mapKey);
   cg.movToMem(Rbp, -32, Rax);
+  cg.movFromMem(Rdi, Rbp, -24);
   cg.movFromMem(Rax, Rdi, -16);         // value tag
   cg.movToMem(Rbp, -40, Rax);
   cg.movFromMem(Rax, Rdi, -8);          // value payload
@@ -7102,8 +8996,12 @@ void emitMapSetMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& en
   cg.movFromMem(R8, Rbx, kTableLengthOffset);
   cg.imulImm32(R8, R8, static_cast<std::int32_t>(kMapEntrySize));
   cg.addReg(R8, Rax);
-  cg.movFromMem(R9, Rbp, -32);          // key
+  cg.movFromMem(R9, Rbp, -32);  // canonical key
   cg.movToMem(R8, kMapEntryKeyOffset, R9);
+  cg.movFromMem(R9, Rbp, -56);  // original key tag
+  cg.movToMem(R8, kMapEntryKeyTagOffset, R9);
+  cg.movFromMem(R9, Rbp, -64);  // original key payload
+  cg.movToMem(R8, kMapEntryKeyPayloadOffset, R9);
   cg.addImm32(R8, static_cast<std::int32_t>(kMapEntryValueOffset));
   cg.movFromMem(R9, Rbx, kTableLengthOffset);
   cg.addImm32(R9, 1);
@@ -7128,7 +9026,7 @@ void emitMapSetMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& en
   cg.bind(done);
   cg.movImm(Rax, kTagMap);
   cg.movReg(Rdx, Rbx);
-  cg.addImm32(Rsp, 32);
+  cg.addImm32(Rsp, 64);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -7196,7 +9094,7 @@ void emitMapMergeMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& 
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.subRegImm32(Rsp, 64);
+  cg.subRegImm32(Rsp, 96);
   cg.movToMem(Rbp, -24, Rdi);           // args
   cg.cmpImm32(Rsi, 1);
   cg.jcc(Jcc::Ne, badArgc);
@@ -7218,7 +9116,11 @@ void emitMapMergeMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& 
   cg.movFromMem(R10, R12, kTableBlockOffset);
   cg.addReg(R8, R10);                   // &other.entries[i]
   cg.movFromMem(Rax, R8, kMapEntryKeyOffset);
-  cg.movToMem(Rbp, -40, Rax);           // key
+  cg.movToMem(Rbp, -40, Rax);  // canonical key
+  cg.movFromMem(Rax, R8, kMapEntryKeyTagOffset);
+  cg.movToMem(Rbp, -80, Rax);  // original key tag
+  cg.movFromMem(Rax, R8, kMapEntryKeyPayloadOffset);
+  cg.movToMem(Rbp, -88, Rax);  // original key payload
   cg.movFromMem(Rax, R8, kMapEntryValueOffset);
   cg.movToMem(Rbp, -48, Rax);           // value tag
   cg.movFromMem(Rax, R8, kMapEntryValueOffset + 8);
@@ -7246,6 +9148,10 @@ void emitMapMergeMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& 
   cg.addReg(R8, Rax);
   cg.movFromMem(R9, Rbp, -40);
   cg.movToMem(R8, kMapEntryKeyOffset, R9);
+  cg.movFromMem(R9, Rbp, -80);
+  cg.movToMem(R8, kMapEntryKeyTagOffset, R9);
+  cg.movFromMem(R9, Rbp, -88);
+  cg.movToMem(R8, kMapEntryKeyPayloadOffset, R9);
   cg.addImm32(R8, static_cast<std::int32_t>(kMapEntryValueOffset));
   cg.movFromMem(R9, Rbx, kTableLengthOffset);
   cg.addImm32(R9, 1);
@@ -7275,7 +9181,7 @@ void emitMapMergeMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& 
   cg.bind(done);
   cg.movImm(Rax, kTagMap);
   cg.movReg(Rdx, Rbx);
-  cg.addImm32(Rsp, 64);
+  cg.addImm32(Rsp, 96);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -7287,58 +9193,54 @@ void emitMapMergeMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& 
   emitFailCall(cg, env.fail, *env.msgOom);
 }
 
-// `clone()`: a fresh map with the receiver's entries, as a new value.
-void emitMapCloneMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
-                        const DataBlob& msgArgc) {
+// `AotMap* oskel_map_copy(AotMap* src)`: a fresh map with the source's entries
+// and class identity, or null when the arena is exhausted. The `clone` method
+// and the copy-on-write a shared class table needs share it.
+void emitMapCopy(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   CodeGen::Label loop = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
-  CodeGen::Label badArgc = cg.newLabel();
   CodeGen::Label oom = cg.newLabel();
 
   cg.bind(label);
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.subRegImm32(Rsp, 48);
-  cg.testReg(Rsi);
-  cg.jcc(Jcc::Ne, badArgc);
-  emitLoadMapReceiver(cg, Rbx, Rdx);
-  // Allocate a fresh map header with the receiver's capacity, then copy every
-  // 24-byte entry.
-  cg.movFromMem(R12, Rbx, kTableLengthOffset);
-  cg.movToMem(Rbp, -40, R12);           // count
+  cg.subRegImm32(Rsp, 32);
+  cg.movReg(Rbx, Rdi);                          // src
+  cg.movFromMem(R12, Rbx, kTableLengthOffset);  // count
+  cg.movToMem(Rbp, -24, R12);
   cg.movImm(Rdi, static_cast<std::int64_t>(kAotMapHeaderSize));
   cg.callLabel(env.alloc);
   cg.testReg(Rax);
   cg.jcc(Jcc::Eq, oom);
-  cg.movToMem(Rbp, -48, Rax);           // new header
+  cg.movToMem(Rbp, -32, Rax);  // new header
   cg.movImmToMem(Rax, kTableLengthOffset, 0);
   cg.movImmToMem(Rax, kTableCapacityOffset, 0);
   cg.movImmToMem(Rax, kTableBlockOffset, 0);
   cg.movImmToMem(Rax, kTableHashCapacityOffset, 0);
   cg.movImmToMem(Rax, kTableHashBlockOffset, 0);
-  // A clone of a class instance keeps its class identity and method table.
+  // A copy of a class instance keeps its class identity and method table.
   cg.movFromMem(R8, Rbx, kTableClassNameOffset);
   cg.movToMem(Rax, kTableClassNameOffset, R8);
   cg.movFromMem(R8, Rbx, kTableMethodsOffset);
   cg.movToMem(Rax, kTableMethodsOffset, R8);
-  cg.movFromMem(Rdi, Rbp, -40);
+  cg.movFromMem(Rdi, Rbp, -24);
   cg.imulImm32(Rdi, Rdi, static_cast<std::int32_t>(kMapEntrySize));
   cg.callLabel(env.alloc);
   cg.testReg(Rax);
   cg.jcc(Jcc::Eq, oom);
-  cg.movToMem(Rbp, -56, Rax);           // new block
-  cg.movFromMem(R8, Rbp, -48);
-  cg.movFromMem(R9, Rbp, -40);
+  cg.movToMem(Rbp, -40, Rax);  // new block
+  cg.movFromMem(R8, Rbp, -32);
+  cg.movFromMem(R9, Rbp, -24);
   cg.movToMem(R8, kTableLengthOffset, R9);
   cg.movToMem(R8, kTableCapacityOffset, R9);
   cg.movToMem(R8, kTableBlockOffset, Rax);
-  cg.movFromMem(R9, Rbp, -40);          // count
-  cg.movFromMem(R10, Rbx, kTableBlockOffset);   // src
-  cg.movFromMem(R11, Rbp, -56);                 // dst
-  cg.movImmToMem(Rbp, -64, 0);                  // index
+  cg.movFromMem(R9, Rbp, -24);  // count
+  cg.movFromMem(R10, Rbx, kTableBlockOffset);
+  cg.movFromMem(R11, Rbp, -40);
+  cg.movImmToMem(Rbp, -48, 0);  // index
   cg.bind(loop);
-  cg.movFromMem(R8, Rbp, -64);
+  cg.movFromMem(R8, Rbp, -48);
   cg.cmpReg(R8, R9);
   cg.jcc(Jcc::Ae, done);
   cg.imulImm32(R8, R8, static_cast<std::int32_t>(kMapEntrySize));
@@ -7352,14 +9254,57 @@ void emitMapCloneMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& 
   cg.movToMem(Rdx, 8, Rcx);
   cg.movFromMem(Rcx, Rax, 16);
   cg.movToMem(Rdx, 16, Rcx);
-  cg.movFromMem(R8, Rbp, -64);
+  cg.movFromMem(Rcx, Rax, kMapEntryKeyTagOffset);
+  cg.movToMem(Rdx, kMapEntryKeyTagOffset, Rcx);
+  cg.movFromMem(Rcx, Rax, kMapEntryKeyPayloadOffset);
+  cg.movToMem(Rdx, kMapEntryKeyPayloadOffset, Rcx);
+  cg.movFromMem(R8, Rbp, -48);
   cg.addImm32(R8, 1);
-  cg.movToMem(Rbp, -64, R8);
+  cg.movToMem(Rbp, -48, R8);
   cg.jmp(loop);
   cg.bind(done);
-  cg.movFromMem(Rdx, Rbp, -48);
+  cg.movFromMem(Rax, Rbp, -32);
+  cg.addImm32(Rsp, 32);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+  cg.bind(oom);
+  cg.xorReg(Rax, Rax);
+  cg.addImm32(Rsp, 32);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+}
+
+// `clone()`: a fresh map with the receiver's entries, as a new value.
+void emitMapCloneMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
+                        const DataBlob& msgArgc) {
+  CodeGen::Label badArgc = cg.newLabel();
+  CodeGen::Label oom = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 16);
+  cg.testReg(Rsi);
+  cg.jcc(Jcc::Ne, badArgc);
+  emitLoadMapReceiver(cg, Rbx, Rdx);
+  cg.movReg(Rdi, Rbx);
+  cg.callLabel(env.mapCopy);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movReg(Rdx, Rax);
+  // `clone` answers a plain map: the VM and the WebAssembly backend copy the
+  // entries and nothing else, so a clone of an instance loses its class and its
+  // methods. `oskel_map_copy` keeps both for the method-table write, which is
+  // why the clone has to drop them again -- without this, `type(p.clone())`
+  // answered the class in an image and "map" on the VM.
+  cg.xorReg(R10, R10);
+  cg.movToMem(Rdx, kTableClassNameOffset, R10);
+  cg.movToMem(Rdx, kTableMethodsOffset, R10);
   cg.movImm(Rax, kTagMap);
-  cg.addImm32(Rsp, 48);
+  cg.addImm32(Rsp, 16);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -7371,7 +9316,25 @@ void emitMapCloneMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& 
 
 // `oskel_member_get`'s map branch: the constant name has missed the entry
 // lookup, so it is `.length`, one of the ten bound methods, or no member.
-void emitMapMemberGet(CodeGen& cg, const CollectionEnv& env, CodeGen::Label memberDone) {
+// How the member-resolution body below is used (BACKLOG §6 item 35).
+enum class MemberUse {
+  Value,  // `obj.name`: return the member; a bound method becomes a closure
+  Call,   // `obj.name(...)`: call a method's body directly, binding nothing
+};
+
+/**
+ * The frame slot of `oskel_bound_call` that carries the address of the calling
+ * site's inline-cache entry (PHASE 14.13), or 0 at a site with no cache. The
+ * site passes it in r10, which the body parks here before r10 becomes scratch.
+ */
+constexpr std::int64_t kMemberPublishSlot = -120;
+constexpr std::int32_t kMemberPublishFrameSize = 112;
+
+void emitMapMemberGet(CodeGen& cg, const CollectionEnv& env, CodeGen::Label memberDone,
+                      CodeGen::Label returnLabel, MemberUse use, std::int64_t argcSlot,
+                      std::int64_t argsSlot, bool publish) {
+  constexpr std::int64_t kSlotBytes = 16;
+  constexpr std::int64_t kSlotPayloadWord = 8;
   CodeGen::Label bind = cg.newLabel();
   CodeGen::Label b0 = cg.newLabel();
   CodeGen::Label b1 = cg.newLabel();
@@ -7403,6 +9366,42 @@ void emitMapMemberGet(CodeGen& cg, const CollectionEnv& env, CodeGen::Label memb
   cg.addReg(R10, Rax);
   cg.movFromMem(Rax, R10, kMapEntryValueOffset);
   cg.movFromMem(Rdx, R10, kMapEntryValueOffset + 8);
+  if (use == MemberUse::Call) {
+    // A shared class table stores its method bodies unbound: the value is an
+    // `Unbound` closure whose receiver is not captured. Call it with the
+    // receiver appended to the argument window. A per-instance closure (a
+    // class whose table is not shared, or a reassigned method) keeps the plain
+    // `oskel_call` path.
+    CodeGen::Label plain = cg.newLabel();
+    cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagUnbound));
+    cg.jcc(Jcc::Ne, plain);
+    // PHASE 14.13: an inline-cached site hands the address of its cache entry
+    // in r10. The entry is two hidden slots: the key slot holds the method
+    // table pointer and the next one the body, both in the payload word (their
+    // tag stays `Unset`, so "empty" is a zero table pointer). The body is
+    // written before the key: a worker that reaches the same site concurrently
+    // must never validate a key whose body word is still the previous class's.
+    if (publish) {
+      CodeGen::Label noPublish = cg.newLabel();
+      cg.movFromMem(R11, Rbp, kMemberPublishSlot);
+      cg.testReg(R11);
+      cg.jcc(Jcc::Eq, noPublish);
+      cg.movFromMem(R10, R12, kTableMethodsOffset);
+      cg.movToMem(R11, kSlotPayloadWord + kSlotBytes, Rdx);
+      cg.movToMem(R11, kSlotPayloadWord, R10);
+      cg.bind(noPublish);
+    }
+    // The receiver is one trailing argument; `Rbx`/`R12` hold it and `Rdx` is
+    // already the body closure. The window shape lives in `oskel_call_unbound`,
+    // shared with the inline cache's hit path.
+    cg.movFromMem(Rdi, Rbp, argsSlot);
+    cg.movFromMem(Rsi, Rbp, argcSlot);
+    cg.movReg(Rcx, Rbx);
+    cg.movReg(R8, R12);
+    cg.callLabel(env.callUnbound);
+    cg.jmp(returnLabel);
+    cg.bind(plain);
+  }
   cg.jmp(memberDone);
   cg.bind(noMethods);
 
@@ -7426,16 +9425,35 @@ void emitMapMemberGet(CodeGen& cg, const CollectionEnv& env, CodeGen::Label memb
   nameIs(env.cloneConst, b9);
   nameIs(env.lengthConst, len);
   cg.jmp(fail);
-  cg.bind(b0); cg.movImm(Rdx, 0); cg.jmp(bind);
-  cg.bind(b1); cg.movImm(Rdx, 1); cg.jmp(bind);
-  cg.bind(b2); cg.movImm(Rdx, 2); cg.jmp(bind);
-  cg.bind(b3); cg.movImm(Rdx, 3); cg.jmp(bind);
-  cg.bind(b4); cg.movImm(Rdx, 4); cg.jmp(bind);
-  cg.bind(b5); cg.movImm(Rdx, 5); cg.jmp(bind);
-  cg.bind(b6); cg.movImm(Rdx, 6); cg.jmp(bind);
-  cg.bind(b7); cg.movImm(Rdx, 7); cg.jmp(bind);
-  cg.bind(b8); cg.movImm(Rdx, 8); cg.jmp(bind);
-  cg.bind(b9); cg.movImm(Rdx, 9);
+  cg.bind(b0);
+  cg.movImm(Rdx, 0);
+  cg.jmp(bind);
+  cg.bind(b1);
+  cg.movImm(Rdx, 1);
+  cg.jmp(bind);
+  cg.bind(b2);
+  cg.movImm(Rdx, 2);
+  cg.jmp(bind);
+  cg.bind(b3);
+  cg.movImm(Rdx, 3);
+  cg.jmp(bind);
+  cg.bind(b4);
+  cg.movImm(Rdx, 4);
+  cg.jmp(bind);
+  cg.bind(b5);
+  cg.movImm(Rdx, 5);
+  cg.jmp(bind);
+  cg.bind(b6);
+  cg.movImm(Rdx, 6);
+  cg.jmp(bind);
+  cg.bind(b7);
+  cg.movImm(Rdx, 7);
+  cg.jmp(bind);
+  cg.bind(b8);
+  cg.movImm(Rdx, 8);
+  cg.jmp(bind);
+  cg.bind(b9);
+  cg.movImm(Rdx, 9);
   cg.bind(bind);
   cg.movImm(Rdi, kTagMap);
   cg.movReg(Rsi, R12);
@@ -7453,14 +9471,8 @@ void emitMapMemberGet(CodeGen& cg, const CollectionEnv& env, CodeGen::Label memb
   cg.xorReg(Rdx, Rdx);
 }
 
-// How the member-resolution body below is used (BACKLOG §6 item 35).
-enum class MemberUse {
-  Value,  // `obj.name`: return the member; a bound method becomes a closure
-  Call,   // `obj.name(...)`: call a method's body directly, binding nothing
-};
-
 // The constant-name form `obj.name`. Arrays, maps, strings, ranges and errors
-// each answer their own members; anything else is "type has no member".
+// each answer their own members; anything else is messages::kTypeHasNoMember.
 //
 // `MemberUse::Call` resolves the same names with two differences, neither of
 // them observable: a bound method's body is called with a stack-built `self`
@@ -7470,7 +9482,8 @@ enum class MemberUse {
 // map fail or run exactly as before. Nothing is allocated on the method path:
 // `xs.push(i)` in a loop used to allocate a cell and a closure per iteration,
 // ~44 ns of overhead per call against 37 ns for the push itself.
-void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env, MemberUse use) {
+void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env, MemberUse use,
+                       bool publish) {
   // Slots: the member name, the call's argument count and window (`Call` only),
   // and the cell plus `self` a `Call` tail hands to a method body. `self` is an
   // `AotClosure` whose single upvalue slot points at the cell, which is the
@@ -7481,7 +9494,7 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   constexpr std::int64_t kCellTag = -72;
   constexpr std::int64_t kCellPayload = -64;
   constexpr std::int64_t kSelf = -112;  // 32-byte header, upvalue[0] at -80
-  constexpr std::int32_t kFrameSize = 96;
+  const std::int32_t kFrameSize = publish ? kMemberPublishFrameSize : 96;
 
   CodeGen::Label map = cg.newLabel();
   CodeGen::Label arr = cg.newLabel();
@@ -7531,16 +9544,17 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   // compares against and the labels are where each match binds its closure.
   // The order is the order `bindStringMethod`'s method table uses, so the
   // selector and the name list cannot drift apart.
-  const std::array<CodeGen::Label, 19> kStringMethodConsts = {
-      env.upperConst, env.lowerConst, env.trimConst, env.trimStartConst,
-      env.trimEndConst, env.containsStrConst, env.startsWithConst,
-      env.endsWithConst, env.indexOfStrConst, env.substrConst,
-      env.reversedStrConst, env.repeatConst, env.splitConst, env.linesConst,
-      env.charsConst, env.replaceConst, env.replaceFirstConst,
-      env.padStartConst, env.padEndConst};
-  std::array<CodeGen::Label, 19> strBind;
+  const std::array<CodeGen::Label, 24> kStringMethodConsts = {
+      env.upperConst,        env.lowerConst,       env.trimConst,        env.trimStartConst,
+      env.trimEndConst,      env.containsStrConst, env.startsWithConst,  env.endsWithConst,
+      env.indexOfStrConst,   env.substrConst,      env.reversedStrConst, env.repeatConst,
+      env.splitConst,        env.linesConst,       env.charsConst,       env.replaceConst,
+      env.replaceFirstConst, env.padStartConst,    env.padEndConst,      env.byteAtConst,
+      env.byteIndexOfConst,  env.byteSliceConst,   env.parseIntAtConst,  env.parseDoubleAtConst};
+  std::array<CodeGen::Label, 24> strBind;
   for (auto& l : strBind) l = cg.newLabel();
   CodeGen::Label strMethods = cg.newLabel();
+  CodeGen::Label strNotByteLength = cg.newLabel();
 
   // A bound method: bind it, or call the body it selects.
   auto methodTail = [&](CodeGen::Label body, CodeGen::Label binder, std::int64_t which,
@@ -7570,6 +9584,10 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   cg.push(Rbx);
   cg.push(R12);
   cg.subRegImm32(Rsp, kFrameSize);
+  // The site's cache-entry address travels in r10 and is parked before r10 is
+  // used as scratch. A site with no cache leaves r10 zero (the lowerer emits
+  // the `xor`), so `publish` never writes through a stale register.
+  if (publish) cg.movToMem(Rbp, kMemberPublishSlot, R10);
   cg.movReg(Rbx, Rdi);           // obj tag
   cg.movReg(R12, Rsi);           // obj payload
   cg.movToMem(Rbp, kName, Rcx);  // name payload (AotString*)
@@ -7590,7 +9608,7 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   cg.jmp(failMember);
 
   // An error has two members: `message` (the message string) and `code` (the
-  // integer code). Any other name is "type has no member", the fixed prefix of
+  // integer code). Any other name is messages::kTypeHasNoMember, the fixed prefix of
   // the hosted `memberGet`.
   cg.bind(error);
   cg.movFromMem(Rdi, Rbp, -24);
@@ -7626,7 +9644,7 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   cg.movFromMem(Rdx, R10, kMapEntryValueOffset + 8);
   cg.jmp(valueDone);
   cg.bind(mapMiss);
-  emitMapMemberGet(cg, env, valueDone);
+  emitMapMemberGet(cg, env, valueDone, done, use, kArgc, kArgs, publish);
   cg.jmp(valueDone);
 
   cg.bind(arr);
@@ -7789,6 +9807,15 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
 
   cg.bind(str);
   cg.movFromMem(Rdi, Rbp, -24);
+  cg.leaRipLabel(Rsi, env.byteLengthConst);
+  cg.callLabel(env.strEq);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, strNotByteLength);
+  cg.movFromMem(Rdx, R12, 0);  // byte length, O(1)
+  cg.movImm(Rax, kTagInt);
+  cg.jmp(valueDone);
+  cg.bind(strNotByteLength);
+  cg.movFromMem(Rdi, Rbp, -24);
   cg.leaRipLabel(Rsi, env.lengthConst);
   cg.callLabel(env.strEq);
   cg.testReg(Rax);
@@ -7799,9 +9826,9 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   cg.movImm(Rax, kTagInt);
   cg.jmp(valueDone);
 
-  // A string method: the twelve bound names, tried in selector order. Each
+  // A string method: the twenty bound names, tried in selector order. Each
   // comparison goes through `strEq`; a match binds the closure and the call
-  // site invokes it. An unknown name still reports "type has no member".
+  // site invokes it. An unknown name still reports messages::kTypeHasNoMember.
   cg.bind(strMethods);
   for (std::size_t i = 0; i < kStringMethodConsts.size(); ++i) {
     cg.movFromMem(Rdi, Rbp, -24);
@@ -7811,14 +9838,15 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
     cg.jcc(Jcc::Ne, strBind[i]);
   }
   cg.jmp(failMember);
-  const std::array<CodeGen::Label, 19> kStringMethodBodies = {
+  const std::array<CodeGen::Label, 24> kStringMethodBodies = {
       env.stringUpperMethod,      env.stringLowerMethod,        env.stringTrimMethod,
       env.stringTrimStartMethod,  env.stringTrimEndMethod,      env.stringContainsMethod,
       env.stringStartsWithMethod, env.stringEndsWithMethod,     env.stringIndexOfMethod,
       env.stringSubstrMethod,     env.stringReversedMethod,     env.stringRepeatMethod,
       env.stringSplitMethod,      env.stringLinesMethod,        env.stringCharsMethod,
       env.stringReplaceMethod,    env.stringReplaceFirstMethod, env.stringPadStartMethod,
-      env.stringPadEndMethod};
+      env.stringPadEndMethod,     env.stringByteAtMethod,       env.stringByteIndexOfMethod,
+      env.stringByteSliceMethod,  env.stringParseIntAtMethod,   env.stringParseDoubleAtMethod};
   for (std::size_t i = 0; i < strBind.size(); ++i) {
     cg.bind(strBind[i]);
     methodTail(kStringMethodBodies[i], env.bindStringMethod, static_cast<std::int64_t>(i), kTagStr);
@@ -7917,11 +9945,125 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
 
 // The two entry points over one resolution body: `oskel_member_get` returns the
 // member, `oskel_bound_call` calls a method without binding it. Both instances
-// share the name comparisons; only the tails differ.
+// share the name comparisons; only the tails differ. Only the call form can
+// publish into an inline-cache entry, so only it reserves the extra frame slot.
 void emitMemberGet(CodeGen& cg, CodeGen::Label valueLabel, CodeGen::Label callLabel,
-                   const CollectionEnv& env) {
-  emitMemberGetBody(cg, valueLabel, env, MemberUse::Value);
-  emitMemberGetBody(cg, callLabel, env, MemberUse::Call);
+                   const CollectionEnv& env, bool publish) {
+  emitMemberGetBody(cg, valueLabel, env, MemberUse::Value, false);
+  emitMemberGetBody(cg, callLabel, env, MemberUse::Call, publish);
+}
+
+// `AotValue oskel_call_unbound(AotValue* args, long argc, AotClosure* body,
+// AotValue recv)`: build the callee's window from the declared arguments plus
+// the receiver and call the body. The window grows *down*: item `i` sits at
+// `args - 16 * i`, so the receiver is argument `argc` at the window's lowest
+// slot. `bound_call`'s shared-table branch and the inline cache's hit path both
+// call this, so the shape is emitted once (PHASE 14.13).
+void emitCallUnboundBody(CodeGen& cg, CodeGen::Label label) {
+  constexpr std::int64_t kBytes = -24;  // window size in bytes, across the call
+  constexpr std::int64_t kBody = -32;   // the closure, across the copy loop
+  constexpr std::int32_t kFrameSize = 32;
+  CodeGen::Label copyLoop = cg.newLabel();
+  CodeGen::Label copyDone = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, kFrameSize);
+  cg.movReg(Rbx, Rcx);  // receiver tag
+  cg.movReg(R12, R8);   // receiver payload
+  cg.movReg(R9, Rdi);   // the caller's argument window
+  cg.movReg(R10, Rsi);  // argc, declared arguments only
+  cg.movToMem(Rbp, kBody, Rdx);
+  cg.movReg(R11, R10);
+  cg.addImm32(R11, 1);
+  cg.shlImm8(R11, 4);  // bytes = (argc + 1) * 16
+  cg.movToMem(Rbp, kBytes, R11);
+  cg.subReg(Rsp, R11);
+  cg.movReg(R8, Rsp);  // window base: the receiver's slot
+  cg.movReg(R10, R8);
+  cg.movFromMem(R11, Rbp, kBytes);
+  cg.addReg(R10, R11);
+  cg.subRegImm32(R10, 16);  // args[0] sits at the window's top
+  cg.xorReg(Rcx, Rcx);
+  cg.bind(copyLoop);
+  cg.movReg(Rdx, Rsi);
+  cg.shlImm8(Rdx, 4);
+  cg.cmpReg(Rcx, Rdx);
+  cg.jcc(Jcc::Ae, copyDone);
+  cg.movReg(Rax, R9);
+  cg.subReg(Rax, Rcx);
+  cg.movReg(Rdx, R10);
+  cg.subReg(Rdx, Rcx);
+  cg.movFromMem(R11, Rax, 0);
+  cg.movToMem(Rdx, 0, R11);
+  cg.movFromMem(R11, Rax, 8);
+  cg.movToMem(Rdx, 8, R11);
+  cg.addImm32(Rcx, 16);
+  cg.jmp(copyLoop);
+  cg.bind(copyDone);
+  // The receiver is the trailing argument, at the window's lowest slot.
+  cg.movReg(Rdx, Rsi);
+  cg.shlImm8(Rdx, 4);
+  cg.movReg(Rax, R10);
+  cg.subReg(Rax, Rdx);
+  cg.movToMem(Rax, 0, Rbx);
+  cg.movToMem(Rax, 8, R12);
+  cg.movReg(Rdi, R10);
+  cg.addImm32(Rsi, 1);  // argc + the receiver
+  cg.movFromMem(Rdx, Rbp, kBody);
+  cg.movFromMem(R11, Rdx, 0);  // the body's code pointer
+  cg.callReg(R11);
+  cg.movFromMem(R11, Rbp, kBytes);
+  cg.addReg(Rsp, R11);           // drop the window
+  cg.addImm32(Rsp, kFrameSize);  // and the fixed frame, so the pops see the pushes
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+}
+
+// `void oskel_field_cache(AotMap* m, AotString* name, AotValue* slot)`: publish
+// the entry `name` resolved to, for the site's fast path (PHASE 14.14). The
+// three words are the map's class name, the entry index and the canonical key
+// stored at that index; the site validates all three before it reads the entry,
+// so a `delete` that shifted the entries costs a miss, never a wrong field.
+// `mapFind` answers -1 for a name the map does not hold (a method, or a field
+// the instance never had), and nothing is published then: a miss must keep
+// missing instead of caching a neighbour.
+void emitFieldCache(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
+  constexpr std::int64_t kSlot = -24;  // the site's cache base, across the call
+  constexpr std::int64_t kWord = static_cast<std::int64_t>(kAotValueSize);
+  constexpr std::int64_t kPayload = static_cast<std::int64_t>(kAotValuePayloadOffset);
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 16);  // the saved slot lives in the frame, not below rsp
+  cg.movReg(Rbx, Rdi);      // the map
+  cg.movReg(R12, Rsi);      // the member name
+  cg.movToMem(Rbp, kSlot, Rdx);
+  cg.movReg(Rdi, Rbx);
+  cg.movReg(Rsi, R12);
+  cg.callLabel(env.mapFind);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Lt, done);  // not a field: publish nothing
+  cg.movFromMem(R10, Rbx, kTableClassNameOffset);
+  cg.movFromMem(R11, Rbp, kSlot);
+  cg.movToMem(R11, kPayload, R10);
+  cg.movToMem(R11, kWord + kPayload, Rax);
+  cg.imulImm32(Rax, Rax, static_cast<std::int32_t>(kMapEntrySize));
+  cg.movFromMem(R10, Rbx, kTableBlockOffset);
+  cg.addReg(R10, Rax);
+  cg.movFromMem(R10, R10, kMapEntryKeyOffset);
+  cg.movToMem(R11, 2 * kWord + kPayload, R10);
+  cg.bind(done);
+  cg.addImm32(Rsp, 16);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
 }
 
 // `long oskel_str_hash(AotString* s)`: FNV-1a over the bytes. A leaf, and the
@@ -8406,14 +10548,19 @@ void emitUtf8CharAt(CodeGen& cg, CodeGen::Label label) {
   cg.retInsn();
 }
 
-// `AotValue oskel_table_new(long kind)`: allocate a zeroed array (kind 0) or map
-// (kind 1) header in the arena. The items/entries block is allocated lazily by
+// `AotValue oskel_table_new(long kind, long count)`: allocate a zeroed array
+// (kind 0) or map (kind 1) header in the arena. A literal passes the number of
+// slots it will store, and the block travels in the same allocation right after
+// the header (PHASE 14.16); with no count the block is allocated lazily by
 // `oskel_block_ensure` on the first store, so an empty collection costs one
-// allocation.
+// allocation. Either way `oskel_block_ensure` copies the block out when the
+// collection outgrows the capacity it was given.
 void emitTableNew(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   CodeGen::Label oom = cg.newLabel();
   CodeGen::Label arrayHeader = cg.newLabel();
-  CodeGen::Label allocHeader = cg.newLabel();
+  CodeGen::Label sized = cg.newLabel();
+  CodeGen::Label headerOnly = cg.newLabel();
+  CodeGen::Label noBlock = cg.newLabel();
   CodeGen::Label arrayDone = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
 
@@ -8421,33 +10568,62 @@ void emitTableNew(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.movReg(Rbx, Rdi);  // kind
+  cg.subRegImm32(Rsp, 16);
+  cg.movReg(Rbx, Rdi);         // kind
+  cg.movToMem(Rbp, -24, Rsi);  // capacity hint
+  // A literal knows how many slots it will store, so the block rides in the
+  // same allocation as the header instead of costing a second arena call: a
+  // class instance is built on the path that runs per instance, and two
+  // allocations were most of its cost (PHASE 14.16). The count is a capacity
+  // only -- the length stays 0 and the VM/WebAssembly ignore the hint.
   cg.testReg(Rbx);
   cg.jcc(Jcc::Eq, arrayHeader);
   cg.movImm(Rdi, static_cast<std::int64_t>(kAotMapHeaderSize));
-  cg.jmp(allocHeader);
+  cg.movImm(Rdx, static_cast<std::int64_t>(kMapEntrySize));
+  cg.jmp(sized);
   cg.bind(arrayHeader);
   cg.movImm(Rdi, static_cast<std::int64_t>(kAotArrayHeaderSize));
-  cg.bind(allocHeader);
+  cg.movImm(Rdx, 16);  // one AotValue per array slot
+  cg.bind(sized);
+  cg.movToMem(Rbp, -32, Rdi);  // header size, needed again to place the block
+  cg.movFromMem(R8, Rbp, -24);
+  cg.testReg(R8);
+  cg.jcc(Jcc::Eq, headerOnly);
+  cg.imulReg(R8, Rdx);
+  cg.addReg(Rdi, R8);
+  cg.bind(headerOnly);
   cg.callLabel(env.alloc);
   cg.testReg(Rax);
   cg.jcc(Jcc::Eq, oom);
-  cg.movImmToMem(Rax, kTableLengthOffset, 0);
-  cg.movImmToMem(Rax, kTableCapacityOffset, 0);
-  cg.movImmToMem(Rax, kTableBlockOffset, 0);
+  cg.movReg(R12, Rax);  // the header, and the block when the literal has one
+  cg.movImmToMem(R12, kTableLengthOffset, 0);
+  cg.movImmToMem(R12, kTableCapacityOffset, 0);
+  cg.movImmToMem(R12, kTableBlockOffset, 0);
   cg.testReg(Rbx);
   cg.jcc(Jcc::Eq, arrayDone);
-  cg.movImmToMem(Rax, kTableHashCapacityOffset, 0);
-  cg.movImmToMem(Rax, kTableHashBlockOffset, 0);
-  cg.movImmToMem(Rax, kTableClassNameOffset, 0);
-  cg.movImmToMem(Rax, kTableMethodsOffset, 0);
+  cg.movImmToMem(R12, kTableHashCapacityOffset, 0);
+  cg.movImmToMem(R12, kTableHashBlockOffset, 0);
+  cg.movImmToMem(R12, kTableClassNameOffset, 0);
+  cg.movImmToMem(R12, kTableMethodsOffset, 0);
   cg.bind(arrayDone);
-  cg.movReg(Rdx, Rax);
+  cg.movFromMem(R8, Rbp, -24);
+  cg.testReg(R8);
+  cg.jcc(Jcc::Eq, noBlock);
+  // block = header + headerSize: the two travel in one allocation, and
+  // `oskel_block_ensure` copies out of it when the collection outgrows it.
+  cg.movFromMem(R9, Rbp, -32);
+  cg.movReg(Rax, R12);
+  cg.addReg(Rax, R9);
+  cg.movToMem(R12, kTableBlockOffset, Rax);
+  cg.movToMem(R12, kTableCapacityOffset, R8);
+  cg.bind(noBlock);
+  cg.movReg(Rdx, R12);
   cg.movImm(Rax, kTagArray);
   cg.testReg(Rbx);
   cg.jcc(Jcc::Eq, done);
   cg.movImm(Rax, kTagMap);
   cg.bind(done);
+  cg.addImm32(Rsp, 16);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -8530,9 +10706,159 @@ void emitPackRest(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   emitFailCall(cg, env.fail, *env.msgOom);
 }
 
+// `AotString* oskel_map_key(AotValue key)`: the canonical lookup key. A string
+// key is returned as written unless it starts with the tag byte, in which case
+// it is escaped with `\x01s`. Every other key is rendered through `str` and
+// prefixed by its type tag, so `1` and `"1"` are distinct. The original key is
+// stored beside the canonical one in the map entry for iteration and printing.
+void emitMapKeyHelper(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
+  CodeGen::Label asStr = cg.newLabel();
+  CodeGen::Label noEscape = cg.newLabel();
+  CodeGen::Label nilPrefix = cg.newLabel();
+  CodeGen::Label boolPrefix = cg.newLabel();
+  CodeGen::Label intPrefix = cg.newLabel();
+  CodeGen::Label floatPrefix = cg.newLabel();
+  CodeGen::Label doublePrefix = cg.newLabel();
+  CodeGen::Label otherPrefix = cg.newLabel();
+  CodeGen::Label prefixReady = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 64);
+  cg.movReg(Rbx, Rdi);  // key tag
+  cg.movReg(R12, Rsi);  // key payload
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagStr));
+  cg.jcc(Jcc::Eq, asStr);
+
+  // Render the non-string key through `str`, then prepend its type tag.
+  cg.movToMem(Rbp, -48, Rbx);
+  cg.movToMem(Rbp, -40, R12);
+  cg.leaMem(Rdi, Rbp, -48);
+  cg.movImm(Rsi, 1);
+  cg.xorReg(Rdx, Rdx);
+  cg.callLabel(env.strBuiltin);
+  cg.movReg(R12, Rdx);  // rendered string
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagNil));
+  cg.jcc(Jcc::Eq, nilPrefix);
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagBool));
+  cg.jcc(Jcc::Eq, boolPrefix);
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Eq, intPrefix);
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagFloat));
+  cg.jcc(Jcc::Eq, floatPrefix);
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagDouble));
+  cg.jcc(Jcc::Eq, doublePrefix);
+  cg.jmp(otherPrefix);
+
+  cg.bind(nilPrefix);
+  cg.leaRipLabel(R8, env.mapKeyNilPrefix);
+  cg.jmp(prefixReady);
+  cg.bind(boolPrefix);
+  cg.leaRipLabel(R8, env.mapKeyBoolPrefix);
+  cg.jmp(prefixReady);
+  cg.bind(intPrefix);
+  cg.leaRipLabel(R8, env.mapKeyIntPrefix);
+  cg.jmp(prefixReady);
+  cg.bind(floatPrefix);
+  cg.leaRipLabel(R8, env.mapKeyFloatPrefix);
+  cg.jmp(prefixReady);
+  cg.bind(doublePrefix);
+  cg.leaRipLabel(R8, env.mapKeyDoublePrefix);
+  cg.jmp(prefixReady);
+  cg.bind(otherPrefix);
+  cg.leaRipLabel(R8, env.mapKeyOtherPrefix);
+
+  cg.bind(prefixReady);
+  cg.movImm(Rdi, static_cast<std::int64_t>(kTagStr));
+  cg.movReg(Rsi, R8);
+  cg.movImm(Rdx, static_cast<std::int64_t>(kTagStr));
+  cg.movReg(Rcx, R12);
+  cg.callLabel(env.concat);  // rax:rdx = Str
+  cg.movReg(Rax, Rdx);
+  cg.jmp(done);
+
+  cg.bind(asStr);
+  cg.movFromMem(R8, R12, 0);  // string length
+  cg.testReg(R8);
+  cg.jcc(Jcc::Eq, noEscape);
+  cg.movzxFromMem(R9, R12, kStringDataOffset);
+  cg.cmpImm32(R9, 1);
+  cg.jcc(Jcc::Ne, noEscape);
+  cg.movImm(Rdi, static_cast<std::int64_t>(kTagStr));
+  cg.leaRipLabel(Rsi, env.mapKeyStrPrefix);
+  cg.movImm(Rdx, static_cast<std::int64_t>(kTagStr));
+  cg.movReg(Rcx, R12);
+  cg.callLabel(env.concat);
+  cg.movReg(Rax, Rdx);
+  cg.jmp(done);
+
+  cg.bind(noEscape);
+  cg.movReg(Rax, R12);
+  cg.bind(done);
+  cg.addImm32(Rsp, 64);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+}
+
+// `AotString* oskel_map_key_literal(AotValue key)`: the literal/index form.
+// A string key is returned as written unless it starts with the tag byte, in
+// which case it is escaped with `\x01s`; every other key is rendered through
+// `str` with no type prefix, so `{1: ...}` and `{"1": ...}` are the same entry.
+void emitMapKeyLiteralHelper(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
+  CodeGen::Label asStr = cg.newLabel();
+  CodeGen::Label noEscape = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 48);
+  cg.movReg(Rbx, Rdi);  // key tag
+  cg.movReg(R12, Rsi);  // key payload
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagStr));
+  cg.jcc(Jcc::Eq, asStr);
+
+  cg.movToMem(Rbp, -48, Rbx);
+  cg.movToMem(Rbp, -40, R12);
+  cg.leaMem(Rdi, Rbp, -48);
+  cg.movImm(Rsi, 1);
+  cg.xorReg(Rdx, Rdx);
+  cg.callLabel(env.strBuiltin);
+  cg.movReg(Rax, Rdx);  // rendered string
+  cg.jmp(done);
+
+  cg.bind(asStr);
+  cg.movFromMem(R8, R12, 0);  // string length
+  cg.testReg(R8);
+  cg.jcc(Jcc::Eq, noEscape);
+  cg.movzxFromMem(R9, R12, kStringDataOffset);
+  cg.cmpImm32(R9, 1);
+  cg.jcc(Jcc::Ne, noEscape);
+  cg.movImm(Rdi, static_cast<std::int64_t>(kTagStr));
+  cg.leaRipLabel(Rsi, env.mapKeyStrPrefix);
+  cg.movImm(Rdx, static_cast<std::int64_t>(kTagStr));
+  cg.movReg(Rcx, R12);
+  cg.callLabel(env.concat);
+  cg.movReg(Rax, Rdx);
+  cg.jmp(done);
+
+  cg.bind(noEscape);
+  cg.movReg(Rax, R12);
+  cg.bind(done);
+  cg.addImm32(Rsp, 48);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+}
+
 // `AotValue oskel_table_get(AotValue obj, AotValue index)`: `obj[index]` for an
 // array (int index, negative from the end), a string (int code-point index) or
-// a map (string key, missing key yields nil), mirroring `ops::indexGet`.
+// a map (any key, missing key yields nil), mirroring `ops::indexGet`.
 void emitTableGet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   CodeGen::Label arr = cg.newLabel();
   CodeGen::Label str = cg.newLabel();
@@ -8629,13 +10955,14 @@ void emitTableGet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
 
   // --- map[index] ---
   cg.bind(map);
-  cg.cmpImm32(Rdx, static_cast<std::int32_t>(kTagStr));
-  cg.jcc(Jcc::Ne, failMapType);
   cg.movFromMem(R8, R12, kTableClassNameOffset);
   cg.testReg(R8);
   cg.jcc(Jcc::Ne, failClassIndex);
-  cg.movReg(Rdi, R12);
+  cg.movFromMem(Rdi, Rbp, -24);
   cg.movFromMem(Rsi, Rbp, -32);
+  cg.callLabel(env.mapKeyLiteral);
+  cg.movReg(Rsi, Rax);
+  cg.movReg(Rdi, R12);
   cg.callLabel(env.mapFind);
   cg.testReg(Rax);
   cg.jcc(Jcc::Lt, mapMiss);
@@ -8651,7 +10978,7 @@ void emitTableGet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.jmp(done);
 
   cg.bind(done);
-  cg.addImm32(Rsp, 32);
+  cg.addImm32(Rsp, 48);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -8713,7 +11040,7 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.subRegImm32(Rsp, 32);
+  cg.subRegImm32(Rsp, 48);
   cg.movReg(Rbx, Rdi);              // obj tag
   cg.movReg(R12, Rsi);              // obj payload
   cg.movToMem(Rbp, -24, Rdx);       // index tag
@@ -8775,13 +11102,15 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.jmp(done);
 
   cg.bind(map);
-  cg.cmpImm32(Rdx, static_cast<std::int32_t>(kTagStr));
-  cg.jcc(Jcc::Ne, failMapType);
   cg.movFromMem(R8, R12, kTableClassNameOffset);
   cg.testReg(R8);
   cg.jcc(Jcc::Ne, failClassIndex);
-  cg.movReg(Rdi, R12);
+  cg.movFromMem(Rdi, Rbp, -24);
   cg.movFromMem(Rsi, Rbp, -32);
+  cg.callLabel(env.mapKeyLiteral);
+  cg.movToMem(Rbp, -56, Rax);
+  cg.movReg(Rsi, Rax);
+  cg.movReg(Rdi, R12);
   cg.callLabel(env.mapFind);
   cg.testReg(Rax);
   cg.jcc(Jcc::Lt, mapAppend);
@@ -8801,8 +11130,12 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.movFromMem(R8, R12, kTableLengthOffset);
   cg.imulImm32(R8, R8, static_cast<std::int32_t>(kMapEntrySize));
   cg.addReg(R8, Rax);
-  cg.movFromMem(R9, Rbp, -32);
+  cg.movFromMem(R9, Rbp, -56);
   cg.movToMem(R8, kMapEntryKeyOffset, R9);
+  cg.movImm(R9, static_cast<std::int64_t>(kTagStr));
+  cg.movToMem(R8, kMapEntryKeyTagOffset, R9);
+  cg.movFromMem(R9, Rbp, -56);
+  cg.movToMem(R8, kMapEntryKeyPayloadOffset, R9);
   cg.addImm32(R8, static_cast<std::int32_t>(kMapEntryValueOffset));
   cg.movFromMem(R9, R12, kTableLengthOffset);
   cg.addImm32(R9, 1);
@@ -8826,7 +11159,7 @@ void emitTableSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.jmp(done);
 
   cg.bind(done);
-  cg.addImm32(Rsp, 32);
+  cg.addImm32(Rsp, 48);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -8860,6 +11193,7 @@ void emitMemberSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) 
   CodeGen::Label noMethod = cg.newLabel();
   CodeGen::Label methodStore = cg.newLabel();
   CodeGen::Label append = cg.newLabel();
+  CodeGen::Label haveBlock = cg.newLabel();
   CodeGen::Label store = cg.newLabel();
   CodeGen::Label next = cg.newLabel();
   CodeGen::Label oom = cg.newLabel();
@@ -8882,14 +11216,29 @@ void emitMemberSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) 
   cg.jmp(failField);
 
   cg.bind(map);
-  // Reassigning a method updates the method table, not a new field.
+  // Reassigning a method updates the method table, not a new field. The table
+  // can be shared by every instance of the class, so the instance gets its own
+  // copy before the write; a field write never touches the table.
   cg.movFromMem(Rdi, R12, kTableMethodsOffset);
   cg.testReg(Rdi);
   cg.jcc(Jcc::Eq, noMethod);
   cg.movFromMem(Rsi, Rbp, -24);
   cg.callLabel(env.mapFind);
   cg.testReg(Rax);
-  cg.jcc(Jcc::Ge, methodStore);
+  cg.jcc(Jcc::Lt, noMethod);
+  // The name is a method: copy the table and write into the copy. The copy is
+  // cheap and a method reassignment is rare, so it is unconditional.
+  cg.movFromMem(Rdi, R12, kTableMethodsOffset);
+  cg.callLabel(env.mapCopy);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movToMem(R12, kTableMethodsOffset, Rax);
+  cg.movReg(Rdi, Rax);
+  cg.movFromMem(Rsi, Rbp, -24);
+  cg.callLabel(env.mapFind);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Lt, noMethod);
+  cg.jmp(methodStore);
   cg.bind(noMethod);
   cg.movReg(Rdi, R12);
   cg.movFromMem(Rsi, Rbp, -24);
@@ -8917,18 +11266,30 @@ void emitMemberSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) 
   cg.movFromMem(R8, R12, kTableClassNameOffset);
   cg.testReg(R8);
   cg.jcc(Jcc::Ne, failClassField);
+  // The block usually has room (a literal is pre-sized and growth doubles), so
+  // the capacity check is inline and the helper is reached only on growth.
+  cg.movFromMem(R8, R12, kTableLengthOffset);
+  cg.movFromMem(R9, R12, kTableCapacityOffset);
+  cg.movReg(R10, R8);
+  cg.addImm32(R10, 1);
+  cg.cmpReg(R9, R10);
+  cg.jcc(Jcc::Ae, haveBlock);
   cg.movReg(Rdi, R12);
-  cg.movFromMem(Rsi, R12, kTableLengthOffset);
-  cg.addImm32(Rsi, 1);
+  cg.movReg(Rsi, R10);
   cg.movImm(Rdx, kMapEntrySize);
   cg.callLabel(env.blockEnsure);
   cg.testReg(Rax);
   cg.jcc(Jcc::Eq, oom);
+  cg.bind(haveBlock);
   cg.movFromMem(R8, R12, kTableLengthOffset);
+  cg.movFromMem(R9, R12, kTableBlockOffset);
   cg.imulImm32(R8, R8, static_cast<std::int32_t>(kMapEntrySize));
-  cg.addReg(R8, Rax);
+  cg.addReg(R8, R9);
   cg.movFromMem(R9, Rbp, -24);
   cg.movToMem(R8, kMapEntryKeyOffset, R9);
+  cg.movImmToMem(R8, kMapEntryKeyTagOffset, kTagStr);
+  cg.movFromMem(R9, Rbp, -24);
+  cg.movToMem(R8, kMapEntryKeyPayloadOffset, R9);
   cg.addImm32(R8, static_cast<std::int32_t>(kMapEntryValueOffset));
   cg.movFromMem(R9, R12, kTableLengthOffset);
   cg.addImm32(R9, 1);
@@ -8938,6 +11299,11 @@ void emitMemberSet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) 
   cg.movFromMem(R11, Rbp, -48);
   cg.movToMem(R10, 0, R9);
   cg.movToMem(R10, 8, R11);
+  // A map has no hash index until it grows past the threshold, and the helper
+  // returns immediately when there is none; skip the call instead.
+  cg.movFromMem(R10, R12, kTableHashCapacityOffset);
+  cg.testReg(R10);
+  cg.jcc(Jcc::Eq, next);
   cg.movReg(Rdi, R12);
   cg.movFromMem(Rsi, R12, kTableLengthOffset);
   cg.subRegImm32(Rsi, 1);
@@ -9039,10 +11405,11 @@ void emitContains(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.jmp(arrLoop);
 
   cg.bind(map);
-  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagStr));
-  cg.jcc(Jcc::Ne, failMapKey);
-  cg.movFromMem(Rdi, Rbp, -32);
+  cg.movReg(Rdi, Rbx);
   cg.movReg(Rsi, R12);
+  cg.callLabel(env.mapKeyLiteral);
+  cg.movReg(Rsi, Rax);
+  cg.movFromMem(Rdi, Rbp, -32);
   cg.callLabel(env.mapFind);
   cg.testReg(Rax);
   cg.jcc(Jcc::Ge, mapFound);
@@ -9299,8 +11666,8 @@ void emitIterNext(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.movFromMem(R11, R9, kMapEntryValueOffset + 8);
   cg.movToMem(R10, 8, R11);
   cg.bind(mapNoValue);
-  cg.movImm(Rax, kTagStr);
-  cg.movFromMem(Rdx, R9, kMapEntryKeyOffset);
+  cg.movFromMem(Rax, R9, kMapEntryKeyTagOffset);
+  cg.movFromMem(Rdx, R9, kMapEntryKeyPayloadOffset);
   cg.jmp(storeCursor);
 
   cg.bind(str);
@@ -9632,11 +11999,10 @@ void emitIntDigitsBackwards(CodeGen& cg, X64Reg cursor, CodeGen::Label positive,
 // the recursive repr (`oskel_repr_to_string`), so `"${[1, 2]}"` reads exactly
 // like `print([1, 2])` (7c.4b.2).
 void emitStrBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
-                    CodeGen::Label fail, CodeGen::Label formatDouble,
-                    CodeGen::Label reprToString, const DataBlob& msgOom,
-                    const DataBlob& textTrue, const DataBlob& textFalse,
-                    const DataBlob& textNil, const DataBlob& textPtr,
-                    const DataBlob& msgStrBad, const DataBlob& msgArgc) {
+                    CodeGen::Label fail, CodeGen::Label formatDouble, CodeGen::Label dtoaBlock,
+                    std::int64_t dtoaSlot, CodeGen::Label reprToString, const DataBlob& msgOom,
+                    const DataBlob& textTrue, const DataBlob& textFalse, const DataBlob& textNil,
+                    const DataBlob& textPtr, const DataBlob& msgStrBad, const DataBlob& msgArgc) {
   CodeGen::Label asInt = cg.newLabel();
   CodeGen::Label asBool = cg.newLabel();
   CodeGen::Label boolFalse = cg.newLabel();
@@ -9703,6 +12069,8 @@ void emitStrBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel
   cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagMap));
   cg.jcc(Jcc::Eq, asRepr);
   cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagFunc));
+  cg.jcc(Jcc::Eq, asRepr);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagUnbound));
   cg.jcc(Jcc::Eq, asRepr);
   // An error renders as its message alone (the hosted display form).
   cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagError));
@@ -9834,20 +12202,17 @@ void emitStrBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel
   cg.subReg(R12, R8);                    // length = end - start
   cg.jmp(buildConst);
 
-  // A Float/Double: format with the embedded dtoa into a stack frame, then copy
-  // the text into the arena string. The frame keeps rsp 16-byte aligned at the
-  // `call`, as the ABI and the formatter's own calls require.
+  // A Float/Double: format with the embedded dtoa into the shared block, then
+  // copy the text into the arena string. `rbx` still holds the args, so the tag
+  // and payload are reloaded after the block lookup.
   cg.bind(asNum);
-  cg.subRegImm32(Rsp, static_cast<std::int32_t>(kDtoaFrameBytes));
+  emitLoadDtoaBlock(cg, R12, dtoaSlot, dtoaBlock);
   cg.movFromMem(Rdi, Rbx, 0);                 // tag
   cg.movFromMem(Rsi, Rbx, 8);                 // payload
-  cg.movReg(Rcx, Rsp);                        // scratch = rsp
-  cg.movReg(Rdx, Rsp);
-  cg.addImm32(Rdx, static_cast<std::int32_t>(kDtoaScratchBytes));  // out
-  cg.callLabel(formatDouble);
-  cg.movReg(R12, Rax);                        // length
-  cg.movReg(R8, Rsp);
+  emitFormatDoubleInBlock(cg, R12, formatDouble);
+  cg.movReg(R8, R12);
   cg.addImm32(R8, static_cast<std::int32_t>(kDtoaScratchBytes));   // text start
+  cg.movReg(R12, Rax);                                             // length
   cg.movReg(Rdi, R12);
   cg.addImm32(Rdi, static_cast<std::int32_t>(kStringDataOffset));
   cg.callLabel(allocLabel);
@@ -9861,11 +12226,9 @@ void emitStrBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel
   cg.repMovsb();
   cg.movReg(Rdx, Rax);
   cg.movImm(Rax, kTagStr);
-  cg.addImm32(Rsp, static_cast<std::int32_t>(kDtoaFrameBytes));
   cg.jmp(done);
 
   cg.bind(numOom);
-  cg.addImm32(Rsp, static_cast<std::int32_t>(kDtoaFrameBytes));
   cg.jmp(oom);
 
   // Build an `AotString` from a constant/data region: r8 = address, r12 = length.
@@ -10490,6 +12853,8 @@ void emitTypeBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabe
   cg.jcc(Jcc::Eq, asMap);
   cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagFunc));
   cg.jcc(Jcc::Eq, asFunc);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagUnbound));
+  cg.jcc(Jcc::Eq, asFunc);
   cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagRange));
   cg.jcc(Jcc::Eq, asRange);
   cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagError));
@@ -10828,18 +13193,18 @@ void emitIntTextParser(CodeGen& cg, CodeGen::Label label) {
 // quotes the operand is `prefix + <operand> + midQuote + <target>` plus an
 // optional suffix; the rest are whole strings the hosted side also emits.
 struct ConvertMessages {
-  DataBlob prefix;        // "cannot convert '"
+  DataBlob prefix;        // messages::kCannotConvert
   DataBlob midQuote;      // "' to "
   DataBlob targetInt;     // "int"
   DataBlob targetFloat;   // "float"
   DataBlob targetDouble;  // "double"
   DataBlob outOfRange;    // " (out of range)"
-  DataBlob useInf;        // " (use inf, -inf or nan)"
-  DataBlob emptyInt;      // "cannot convert an empty string to int"
+  DataBlob useInf;        // messages::kUseInfInfOrNanFragment
+  DataBlob emptyInt;      // messages::kCannotConvertAnEmptyStringToInt
   DataBlob emptyFloat;    // "cannot convert an empty string to float"
   DataBlob emptyDouble;   // "cannot convert an empty string to double"
-  DataBlob nonFiniteInt;  // "cannot convert a non-finite float to int"
-  DataBlob rangeInt;      // "float is out of the integer range"
+  DataBlob nonFiniteInt;  // messages::kCannotConvertANonFiniteFloatToInt
+  DataBlob rangeInt;      // messages::kFloatIsOutOfTheIntegerRange
   DataBlob argcInt;       // "int() expects 1 argument"
   DataBlob argcFloat;     // "float() expects 1 argument"
   DataBlob argcDouble;    // "double() expects 1 argument"
@@ -10899,6 +13264,7 @@ void emitTypeNameOfTag(CodeGen& cg, const TypeNameBlobs& names) {
       {kTagArray, names.array},
       {kTagMap, names.map},
       {kTagFunc, names.func},
+      {kTagUnbound, names.func},
       {kTagRange, names.range},
       {kTagError, names.error},
   };
@@ -11171,11 +13537,17 @@ void emitTypeNameAppend(CodeGen& cg, CodeGen::Label sbAppend, std::int32_t tagSl
   };
   const TypeNameBlobs& names = *gMsgText.names;
   const Case cases[] = {
-      {kTagNil, names.nil},         {kTagBool, names.boolValue},
-      {kTagInt, names.intValue},    {kTagFloat, names.floatValue},
-      {kTagDouble, names.doubleValue}, {kTagStr, names.str},
-      {kTagArray, names.array},     {kTagMap, names.map},
-      {kTagFunc, names.func},       {kTagRange, names.range},
+      {kTagNil, names.nil},
+      {kTagBool, names.boolValue},
+      {kTagInt, names.intValue},
+      {kTagFloat, names.floatValue},
+      {kTagDouble, names.doubleValue},
+      {kTagStr, names.str},
+      {kTagArray, names.array},
+      {kTagMap, names.map},
+      {kTagFunc, names.func},
+      {kTagUnbound, names.func},
+      {kTagRange, names.range},
       {kTagError, names.error},
   };
 
@@ -11295,7 +13667,7 @@ void emitTypeQuoteFail(CodeGen& cg, const DataBlob& prefix, X64Reg tagReg,
 
 // `type '<t>' has no member '<name>'`: the one message that quotes both the
 // receiver's type and the member name (`name` is an `AotString*`). The hosted
-// `memberGet` words both, so a bare "type has no member" is a divergence.
+// `memberGet` words both, so a bare messages::kTypeHasNoMember is a divergence.
 void emitNoMemberFail(CodeGen& cg, X64Reg tagReg, X64Reg payloadReg,
                       X64Reg nameReg) {
   constexpr std::int32_t kBuilder = -24;
@@ -12141,10 +14513,682 @@ void emitChrBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel
 // the image and are addressed by label, like every other message.
 struct DebugSink {
   int lineSlot = -1;   // hidden global holding the current source line
+  int colSlot = -1;    // hidden global holding the current source column
   DataBlob path;       // the source path as the command line spelled it
-  DataBlob separator;  // `:` before the number and `: ` after it, split
-  DataBlob tail;       // so the digits can go in between
+  DataBlob separator;  // `:` between the parts of the position
+  DataBlob tail;       // `: ` after the column
+  // The source snippet: the whole source, plus the punctuation around the
+  // quoted line. `source` is empty when the image carries no snippet.
+  DataBlob source;
+  DataBlob snippetBar;       // `|\n` after the leading gutter
+  DataBlob snippetCodeGap;   // ` | ` between the line number and the text
+  DataBlob snippetCaretGap;  // `| ` before the caret's padding
+  DataBlob snippetCaret;     // `^\n`
+  DataBlob space;            // one byte, repeated for the gutter and caret
+  // The shadow call stack. `traceTopSlot` is -1 when the image has no trace;
+  // otherwise the sink prints `stack trace:` after the message. The first ten
+  // records are the outermost frames and the next ten form a ring holding the
+  // innermost ten, which is the VM's bounded trace.
+  int traceTopSlot = -1;
+  int traceRingSlot = -1;
+  int traceFramesSlot = -1;
+  // The optional side table. `lookup` is the runtime helper that maps a return
+  // address to (line, column); an invalid label keeps the inline-store path.
+  DataBlob table;
+  std::size_t tableEntries = 0;
+  int tableEncoding = 5;
+  CodeGen::Label lookup;
+  CodeGen::Label codeBase;
+  std::size_t programBytes = 0;
+  int stackTopSlot = -1;
+  DataBlob traceHeader;
+  DataBlob traceAt;
+  DataBlob traceOpen;
+  DataBlob traceClose;
+  DataBlob traceMoreOpen;
+  DataBlob traceMoreClose;
+  // The table mode replaces the shadow trace with a stack scan: the ranges
+  // name the function owning each return address, and `traceBuilder` fills the
+  // bounded records only when the error escapes.
+  DataBlob traceRanges;
+  std::size_t traceRangeCount = 0;
+  DataBlob traceNames;
+  CodeGen::Label traceRangeLookup;
+  CodeGen::Label traceBuilder;
 };
+
+// `(long line, long column) oskel_source_lookup(long pc)`: maps a return
+// address to the closest table entry at or before it. A return address points
+// just past its `call`, so the lookup subtracts one byte before the search;
+// that is what makes a call site resolve to the call's line rather than to the
+// next statement when the next one is also a jump target. A PC outside the
+// program code or before its first entry answers zero, and the stack scan
+// continues looking for the next program return address.
+void emitSourceLookup(CodeGen& cg, CodeGen::Label label, const DataBlob& table, std::size_t count,
+                      int encoding, CodeGen::Label codeBase, std::size_t programBytes) {
+  CodeGen::Label loop = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+  CodeGen::Label outside = cg.newLabel();
+
+  cg.bind(label);
+  cg.leaRipLabel(R8, codeBase);
+  cg.movReg(R9, Rdi);
+  cg.subReg(R9, R8);
+  cg.movImm(R11, static_cast<std::int64_t>(programBytes));
+  cg.cmpReg(R9, R11);
+  cg.jcc(Jcc::Ae, outside);
+  cg.testReg(R9);
+  cg.jcc(Jcc::Eq, outside);
+  cg.subRegImm32(R9, 1);
+  cg.leaRipLabel(R10, table.label);
+  cg.xorReg(Rax, Rax);
+  cg.xorReg(Rdx, Rdx);
+  cg.xorReg(Rcx, Rcx);
+  if (encoding != 8) cg.xorReg(R8, R8);
+  cg.bind(loop);
+  cg.movImm(R11, static_cast<std::int64_t>(count));
+  cg.cmpReg(Rcx, R11);
+  cg.jcc(Jcc::Ae, done);
+  if (encoding == 5 || encoding == 6) {
+    cg.imulImm32(R11, Rcx, encoding);
+    cg.addReg(R11, R10);
+    cg.xorReg(Rdi, Rdi);
+    cg.movFromMemSized(Rdi, R11, 0, OperandSize::Word);
+    cg.addReg(R8, Rdi);
+    cg.cmpReg(R8, R9);
+    cg.jcc(Jcc::A, done);
+    cg.movFromMemSized(Rax, R11, 2, OperandSize::Word);
+    if (encoding == 5) {
+      cg.movzxFromMem(Rdx, R11, 4);
+    } else {
+      cg.movFromMemSized(Rdx, R11, 4, OperandSize::Word);
+    }
+  } else {
+    cg.imulImm32(R11, Rcx, 8);
+    cg.addReg(R11, R10);
+    cg.movFromMem32(R8, R11, 0);
+    cg.cmpReg(R8, R9);
+    cg.jcc(Jcc::A, done);
+    cg.movFromMem32(Rax, R11, 4);
+    cg.movReg(Rdx, Rax);
+    cg.andImm32(Rax, 0xFFFF);
+    cg.shrImm8(Rdx, 16);
+  }
+  cg.addImm32(Rcx, 1);
+  cg.jmp(loop);
+  cg.bind(done);
+  cg.retInsn();
+  cg.bind(outside);
+  cg.xorReg(Rax, Rax);
+  cg.xorReg(Rdx, Rdx);
+  cg.retInsn();
+}
+
+// `AotString* oskel_trace_range(long pc)`: maps a return address to the name of
+// the function containing it. The ranges are `{u32 start, u32 end, u32 name}`
+// relative to the chunk entry; the name points into a pool of `AotString`
+// records. A PC outside the program, or outside every range, answers null.
+void emitFunctionRangeLookup(CodeGen& cg, CodeGen::Label label, const DataBlob& table,
+                             std::size_t count, CodeGen::Label codeBase, std::size_t programBytes,
+                             const DataBlob& names) {
+  CodeGen::Label loop = cg.newLabel();
+  CodeGen::Label next = cg.newLabel();
+  CodeGen::Label found = cg.newLabel();
+  CodeGen::Label missing = cg.newLabel();
+
+  cg.bind(label);
+  cg.leaRipLabel(R8, codeBase);
+  cg.movReg(R9, Rdi);
+  cg.subReg(R9, R8);
+  cg.movImm(R11, static_cast<std::int64_t>(programBytes));
+  cg.cmpReg(R9, R11);
+  cg.jcc(Jcc::Ae, missing);
+  cg.leaRipLabel(R10, table.label);
+  cg.xorReg(Rcx, Rcx);
+  cg.bind(loop);
+  cg.movImm(R11, static_cast<std::int64_t>(count));
+  cg.cmpReg(Rcx, R11);
+  cg.jcc(Jcc::Ae, missing);
+  cg.imulImm32(R11, Rcx, 12);
+  cg.addReg(R11, R10);
+  cg.movFromMem32(Rdx, R11, 0);
+  cg.cmpReg(R9, Rdx);
+  cg.jcc(Jcc::B, next);
+  cg.movFromMem32(Rax, R11, 4);
+  cg.cmpReg(R9, Rax);
+  cg.jcc(Jcc::B, found);
+  cg.bind(next);
+  cg.addImm32(Rcx, 1);
+  cg.jmp(loop);
+  cg.bind(found);
+  cg.movFromMem32(Rdx, R11, 8);
+  cg.leaRipLabel(Rax, names.label);
+  cg.addReg(Rax, Rdx);
+  cg.retInsn();
+  cg.bind(missing);
+  cg.xorReg(Rax, Rax);
+  cg.retInsn();
+}
+
+constexpr int kAotTraceOuterFrames = 10;
+constexpr int kAotTraceInnerFrames = 10;
+constexpr int kAotTraceFrameCount = kAotTraceOuterFrames + kAotTraceInnerFrames;
+
+// Fills the bounded trace records from the return addresses already on the
+// machine stack. It runs only after a fatal error has escaped, so the normal
+// path writes no trace state. The first ten records are the outermost frames;
+// the following ten are a ring holding the innermost ten, exactly the shape
+// `emitStackTrace` prints. The name and the call-site PC come from the
+// function-range table and the source table respectively.
+void emitBuildTrace(CodeGen& cg, const DebugSink& debug) {
+  cg.bind(debug.traceBuilder);
+  CodeGen::Label countLoop = cg.newLabel();
+  CodeGen::Label countNext = cg.newLabel();
+  CodeGen::Label countDone = cg.newLabel();
+  CodeGen::Label fillLoop = cg.newLabel();
+  CodeGen::Label fillNext = cg.newLabel();
+  CodeGen::Label setPrevious = cg.newLabel();
+  CodeGen::Label small = cg.newLabel();
+  CodeGen::Label inner = cg.newLabel();
+  CodeGen::Label outer = cg.newLabel();
+  CodeGen::Label store = cg.newLabel();
+  CodeGen::Label fillDone = cg.newLabel();
+
+  cg.subRegImm32(Rsp, 32);
+  cg.movToMem(Rsp, 0, Rbx);
+  cg.movToMem(Rsp, 8, R12);
+  cg.movToMem(Rsp, 16, R13);
+  cg.movToMem(Rsp, 24, R14);
+
+  // First pass: count the program return addresses on the frame chain. A
+  // frame's `[rbp+8]` is the return address into its caller; the caller of the
+  // innermost program frame is the failing helper, so the chain starts at the
+  // sink's own rbp and skips the helper frames whose PC is outside the chunk.
+  cg.movReg(R14, Rbp);
+  cg.movImm(R13, 1024);
+  cg.xorReg(Rbx, Rbx);
+  cg.bind(countLoop);
+  cg.testReg(R14);
+  cg.jcc(Jcc::Eq, countDone);
+  cg.movFromMem(R12, R14, 8);
+  cg.movReg(Rdi, R12);
+  cg.callLabel(debug.lookup);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, countNext);
+  cg.addImm32(Rbx, 1);
+  cg.bind(countNext);
+  // A frame link always points at a caller further up the stack. The root
+  // chunk's prologue saves rbx/r12-r15 before it establishes rbp, so its
+  // `[rbp]` word is the saved r15 (the global table), not a frame pointer:
+  // walking it dereferences a data address and faults. Stop at the last real
+  // link instead; the root frame is not named anyway.
+  cg.movFromMem(R12, R14, 0);
+  cg.cmpReg(R12, R14);
+  cg.jcc(Jcc::Be, countDone);
+  cg.movReg(R14, R12);
+  cg.subRegImm32(R13, 1);
+  cg.jcc(Jcc::Ne, countLoop);
+  cg.bind(countDone);
+
+  // The last program return address belongs to the root frame, which the VM
+  // does not name, so the record count is one less than the PC count.
+  cg.testReg(Rbx);
+  cg.jcc(Jcc::Eq, fillDone);
+  cg.subRegImm32(Rbx, 1);
+
+  cg.movImmToMem(kAotGlobalBase, 16LL * debug.traceTopSlot, static_cast<std::int64_t>(AotTag::Int));
+  cg.movImmToMem(kAotGlobalBase, 16LL * debug.traceTopSlot + 8, 0);
+  cg.movImmToMem(kAotGlobalBase, 16LL * debug.traceRingSlot,
+                 static_cast<std::int64_t>(AotTag::Int));
+  cg.movImmToMem(kAotGlobalBase, 16LL * debug.traceRingSlot + 8, 0);
+
+  // Second pass: each record names the function of the previous return address
+  // and points at the current one (the call site in the caller). Filling from
+  // the innermost frame outward and targeting the reversed slot reproduces the
+  // shadow stack's outer-first fixed records and innermost ring.
+  cg.movReg(R14, Rbp);
+  cg.movImm(R13, 1024);
+  cg.bind(fillLoop);
+  cg.testReg(R14);
+  cg.jcc(Jcc::Eq, fillDone);
+  cg.movFromMem(R12, R14, 8);
+  cg.movReg(Rdi, R12);
+  cg.callLabel(debug.lookup);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, fillNext);
+  cg.movFromMem(Rdi, kAotGlobalBase, 16LL * debug.traceRingSlot + 8);
+  cg.testReg(Rdi);
+  cg.jcc(Jcc::Eq, setPrevious);
+  cg.callLabel(debug.traceRangeLookup);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, setPrevious);
+  cg.movReg(R11, Rax);
+  cg.movFromMem(R8, kAotGlobalBase, 16LL * debug.traceTopSlot + 8);
+  cg.subRegImm32(R8, 1);  // record index: the previous PC's position
+  cg.cmpImm32(Rbx, kAotTraceFrameCount);
+  cg.jcc(Jcc::B, small);
+  cg.cmpImm32(R8, kAotTraceOuterFrames);
+  cg.jcc(Jcc::B, inner);
+  cg.movReg(R10, Rbx);
+  cg.subRegImm32(R10, kAotTraceInnerFrames);
+  cg.cmpReg(R8, R10);
+  cg.jcc(Jcc::Ae, outer);
+  cg.jmp(setPrevious);
+  cg.bind(small);
+  cg.movReg(R10, Rbx);
+  cg.subRegImm32(R10, 1);
+  cg.subReg(R10, R8);
+  cg.jmp(store);
+  cg.bind(inner);
+  cg.movImm(R10, kAotTraceFrameCount - 1);
+  cg.subReg(R10, R8);
+  cg.jmp(store);
+  cg.bind(outer);
+  cg.movReg(R10, Rbx);
+  cg.subRegImm32(R10, 1);
+  cg.subReg(R10, R8);
+  cg.bind(store);
+  cg.imulImm32(R10, R10, static_cast<std::int32_t>(32));
+  cg.addImm32(R10, static_cast<std::int32_t>(16LL * debug.traceFramesSlot));
+  cg.addReg(R10, kAotGlobalBase);
+  cg.movToMem(R10, 0, R11);
+  cg.movToMem(R10, 8, R12);
+  cg.movImmToMem(R10, 16, 0);
+  cg.bind(setPrevious);
+  cg.movFromMem(R8, kAotGlobalBase, 16LL * debug.traceTopSlot + 8);
+  cg.addImm32(R8, 1);
+  cg.movToMem(kAotGlobalBase, 16LL * debug.traceTopSlot + 8, R8);
+  cg.movToMem(kAotGlobalBase, 16LL * debug.traceRingSlot + 8, R12);
+  cg.bind(fillNext);
+  cg.movFromMem(R12, R14, 0);
+  cg.cmpReg(R12, R14);
+  cg.jcc(Jcc::Be, fillDone);
+  cg.movReg(R14, R12);
+  cg.subRegImm32(R13, 1);
+  cg.jcc(Jcc::Ne, fillLoop);
+  cg.bind(fillDone);
+  // The ring cursor is zero because the innermost group was stored backwards
+  // into slots 19..10; the print loop starts at 9 and walks down.
+  cg.movToMem(kAotGlobalBase, 16LL * debug.traceTopSlot + 8, Rbx);
+  cg.movImmToMem(kAotGlobalBase, 16LL * debug.traceRingSlot + 8, 0);
+  cg.movFromMem(Rbx, Rsp, 0);
+  cg.movFromMem(R12, Rsp, 8);
+  cg.movFromMem(R13, Rsp, 16);
+  cg.movFromMem(R14, Rsp, 24);
+  cg.addImm32(Rsp, 32);
+  cg.retInsn();
+}
+
+// Emits the `stack trace:` block for a fatal error. Each record is 32 bytes:
+// an `AotString*` name, the call-site line and the call-site column. Records
+// 0-9 are the outermost frames; records 10-19 are a ring of the innermost ten.
+// A trace of at most 20 frames prints in full; a deeper one prints the inner
+// ten, `... N more ...`, and the outer ten, exactly like the VM. Registers
+// rbx/r12/r13/r14 are callee-saved and survive the write helpers.
+void emitStackTrace(CodeGen& cg, CodeGen::Label write, const DebugSink& debug) {
+  CodeGen::Label done = cg.newLabel();
+  CodeGen::Label noTrace = cg.newLabel();
+  CodeGen::Label shortTrace = cg.newLabel();
+  CodeGen::Label shortLoop = cg.newLabel();
+  CodeGen::Label outerLoop = cg.newLabel();
+  CodeGen::Label outerDone = cg.newLabel();
+  CodeGen::Label innerStartReady = cg.newLabel();
+  CodeGen::Label innerStart = cg.newLabel();
+  CodeGen::Label innerLoop = cg.newLabel();
+  CodeGen::Label innerDec = cg.newLabel();
+  CodeGen::Label innerDecDone = cg.newLabel();
+  CodeGen::Label loopDone = cg.newLabel();
+
+  auto printRecord = [&]() {
+    // `rbx` points at the record.
+    cg.leaRipLabel(Rdi, debug.traceAt.label);
+    cg.movImm(Rsi, static_cast<std::int64_t>(debug.traceAt.text.size()));
+    emitWriteToFd(cg, write, 2);
+    cg.movFromMem(R12, Rbx, 0);  // `AotString*` name
+    cg.movFromMem(Rsi, R12, 0);  // its length word
+    cg.movReg(Rdi, R12);
+    cg.addImm32(Rdi, static_cast<std::int32_t>(kAotStringHeaderSize));
+    emitWriteToFd(cg, write, 2);
+
+    cg.leaRipLabel(Rdi, debug.traceOpen.label);
+    cg.movImm(Rsi, static_cast<std::int64_t>(debug.traceOpen.text.size()));
+    emitWriteToFd(cg, write, 2);
+    if (debug.lookup.id >= 0) {
+      cg.movFromMem(Rdi, Rbx, 8);
+      cg.callLabel(debug.lookup);
+      cg.subRegImm32(Rsp, 16);
+      cg.movToMem(Rsp, 0, Rdx);
+      emitWriteUnsignedDecimal(cg, write, Rax);
+      cg.leaRipLabel(Rdi, debug.separator.label);
+      cg.movImm(Rsi, static_cast<std::int64_t>(debug.separator.text.size()));
+      emitWriteToFd(cg, write, 2);
+      cg.movFromMem(Rax, Rsp, 0);
+      emitWriteUnsignedDecimal(cg, write, Rax);
+      cg.addImm32(Rsp, 16);
+    } else {
+      cg.movFromMem(Rax, Rbx, 8);
+      emitWriteUnsignedDecimal(cg, write, Rax);
+      cg.leaRipLabel(Rdi, debug.separator.label);
+      cg.movImm(Rsi, static_cast<std::int64_t>(debug.separator.text.size()));
+      emitWriteToFd(cg, write, 2);
+      cg.movFromMem(Rax, Rbx, 16);
+      emitWriteUnsignedDecimal(cg, write, Rax);
+    }
+    cg.leaRipLabel(Rdi, debug.traceClose.label);
+    cg.movImm(Rsi, static_cast<std::int64_t>(debug.traceClose.text.size()));
+    emitWriteToFd(cg, write, 2);
+  };
+
+  // r14 is the live frame count; r13 walks the records.
+  cg.movFromMem(R14, kAotGlobalBase, 16LL * debug.traceTopSlot + 8);
+  cg.testReg(R14);
+  cg.jcc(Jcc::Eq, noTrace);
+
+  cg.leaRipLabel(Rdi, debug.traceHeader.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(debug.traceHeader.text.size()));
+  emitWriteToFd(cg, write, 2);
+
+  // The decimal formatter builds its digits below rbp, so reserve the space
+  // once for every line/column number in the trace.
+  cg.subRegImm32(Rsp, 32);
+  cg.cmpImm32(R14, kAotTraceFrameCount);
+  cg.jcc(Jcc::Le, shortTrace);
+
+  // Deep trace, in the VM's order: the ten innermost records, the elision
+  // line, then the ten outermost. The ring cursor points at the oldest of the
+  // innermost ten, so the innermost one is one slot below it.
+  cg.movImm(R13, kAotTraceInnerFrames);
+  cg.movFromMem(R14, kAotGlobalBase, 16LL * debug.traceRingSlot + 8);
+  cg.testReg(R14);
+  cg.jcc(Jcc::Ne, innerStartReady);
+  cg.movImm(R14, kAotTraceInnerFrames - 1);
+  cg.jmp(innerStart);
+  cg.bind(innerStartReady);
+  cg.subRegImm32(R14, 1);
+  cg.bind(innerStart);
+  cg.bind(innerLoop);
+  cg.movReg(Rbx, R14);
+  cg.addImm32(Rbx, kAotTraceOuterFrames);
+  cg.imulImm32(Rbx, Rbx, 32);
+  cg.addImm32(Rbx, static_cast<std::int32_t>(16LL * debug.traceFramesSlot));
+  cg.addReg(Rbx, kAotGlobalBase);
+  printRecord();
+  cg.testReg(R14);
+  cg.jcc(Jcc::Ne, innerDec);
+  cg.movImm(R14, kAotTraceInnerFrames - 1);
+  cg.jmp(innerDecDone);
+  cg.bind(innerDec);
+  cg.subRegImm32(R14, 1);
+  cg.bind(innerDecDone);
+  cg.subRegImm32(R13, 1);
+  cg.jcc(Jcc::Ne, innerLoop);
+
+  // Reload the total: the ring walk reused r14 for the slot.
+  cg.movFromMem(R14, kAotGlobalBase, 16LL * debug.traceTopSlot + 8);
+  cg.leaRipLabel(Rdi, debug.traceMoreOpen.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(debug.traceMoreOpen.text.size()));
+  emitWriteToFd(cg, write, 2);
+  cg.movReg(Rax, R14);
+  cg.subRegImm32(Rax, kAotTraceFrameCount);
+  emitWriteUnsignedDecimal(cg, write, Rax);
+  cg.leaRipLabel(Rdi, debug.traceMoreClose.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(debug.traceMoreClose.text.size()));
+  emitWriteToFd(cg, write, 2);
+
+  // The outermost ten are records 9 down to 0, the VM's tail order.
+  cg.movImm(R13, kAotTraceOuterFrames);
+  cg.bind(outerLoop);
+  cg.testReg(R13);
+  cg.jcc(Jcc::Eq, outerDone);
+  cg.subRegImm32(R13, 1);
+  cg.movReg(Rbx, R13);
+  cg.imulImm32(Rbx, Rbx, 32);
+  cg.addImm32(Rbx, static_cast<std::int32_t>(16LL * debug.traceFramesSlot));
+  cg.addReg(Rbx, kAotGlobalBase);
+  printRecord();
+  cg.jmp(outerLoop);
+  cg.bind(outerDone);
+  cg.jmp(loopDone);
+
+  // A short trace is stored in order, so walk it backwards for the VM's
+  // innermost-first output.
+  cg.bind(shortTrace);
+  cg.movReg(R13, R14);
+  cg.bind(shortLoop);
+  cg.testReg(R13);
+  cg.jcc(Jcc::Eq, loopDone);
+  cg.subRegImm32(R13, 1);
+  cg.movReg(Rbx, R13);
+  cg.imulImm32(Rbx, Rbx, 32);
+  cg.addImm32(Rbx, static_cast<std::int32_t>(16LL * debug.traceFramesSlot));
+  cg.addReg(Rbx, kAotGlobalBase);
+  printRecord();
+  cg.jmp(shortLoop);
+
+  cg.bind(loopDone);
+  cg.addImm32(Rsp, 32);
+  cg.jmp(done);
+  cg.bind(noTrace);
+  cg.bind(done);
+}
+
+// Scans the stack until a word maps to a source position and publishes it in
+// the two hidden globals the report already reads. A helper's own frame has no
+// table entry, so the scan continues to the program call site; a prologue
+// sentinel (`line == 0`) does the same. rbx/r12 hold the message across the
+// lookup and are untouched by the leaf helper.
+void emitFindCurrentPosition(CodeGen& cg, const DebugSink& debug) {
+  CodeGen::Label loop = cg.newLabel();
+  CodeGen::Label found = cg.newLabel();
+  CodeGen::Label missing = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  // The emitted helpers save callee-saved registers after moving rbp, so a
+  // plain frame-pointer walk stops at a saved register instead of a caller.
+  // Scan the stack instead: the first word inside the program code is the
+  // return address of the call that reached the failing helper, which is the
+  // position the report wants. The root stack-top slot bounds the walk.
+  // r13/r14 are the arena cursor/end and must survive a `pcall` that catches
+  // the error, so the scan parks them in its own scratch area.
+  cg.subRegImm32(Rsp, 16);
+  cg.movToMem(Rsp, 0, R13);
+  cg.movToMem(Rsp, 8, R14);
+  cg.leaMem(R14, Rbp, 8);
+  cg.movImm(R13, 1024);
+  cg.bind(loop);
+  if (debug.stackTopSlot >= 0) {
+    cg.movFromMem(R11, kAotGlobalBase, 16LL * debug.stackTopSlot + 8);
+    cg.cmpReg(R14, R11);
+    cg.jcc(Jcc::Ae, missing);
+  }
+  cg.movFromMem(Rdi, R14, 0);
+  cg.callLabel(debug.lookup);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, found);
+  cg.addImm32(R14, 8);
+  cg.subRegImm32(R13, 1);
+  cg.jcc(Jcc::Ne, loop);
+  cg.jmp(missing);
+  cg.bind(found);
+  cg.movToMem(kAotGlobalBase, 16LL * debug.lineSlot + 8, Rax);
+  if (debug.colSlot >= 0) cg.movToMem(kAotGlobalBase, 16LL * debug.colSlot + 8, Rdx);
+  cg.jmp(done);
+  cg.bind(missing);
+  cg.xorReg(Rax, Rax);
+  cg.movToMem(kAotGlobalBase, 16LL * debug.lineSlot + 8, Rax);
+  if (debug.colSlot >= 0) cg.movToMem(kAotGlobalBase, 16LL * debug.colSlot + 8, Rax);
+  cg.bind(done);
+  cg.movFromMem(R13, Rsp, 0);
+  cg.movFromMem(R14, Rsp, 8);
+  cg.addImm32(Rsp, 16);
+}
+
+// Emits the VM's source snippet: a guide line, the failing line, and the
+// caret. The line text is the raw bytes between line breaks; the caret counts
+// UTF-8 code points, exactly like `printSnippet`, so a multi-byte character
+// before the column does not shift it. rbx/r12/r13/r14/r15 are callee-saved and
+// the write helpers preserve them; this runs only on the fatal path, so they
+// need no save/restore. The decimal formatter builds digits below rbp, so the
+// frame reserves 64 bytes before the first call.
+void emitSourceSnippet(CodeGen& cg, CodeGen::Label write, const DebugSink& debug,
+                       const DataBlob& newline) {
+  constexpr std::int32_t kScratchBytes = 64;
+  // Above the 32-byte shadow space a Windows call needs at [rsp, rsp+31], and
+  // above the digits the decimal formatter writes down from [rbp-16].
+  constexpr std::int32_t kGutterSlot = -48;
+
+  CodeGen::Label scanLine = cg.newLabel();
+  CodeGen::Label breakFound = cg.newLabel();
+  CodeGen::Label afterCrSkip = cg.newLabel();
+  CodeGen::Label sourceEnd = cg.newLabel();
+  CodeGen::Label lineFound = cg.newLabel();
+  CodeGen::Label endScan = cg.newLabel();
+  CodeGen::Label endFound = cg.newLabel();
+  CodeGen::Label positiveLine = cg.newLabel();
+  CodeGen::Label digitLoop = cg.newLabel();
+  CodeGen::Label digitsDone = cg.newLabel();
+  CodeGen::Label columnPositive = cg.newLabel();
+  CodeGen::Label limitReady = cg.newLabel();
+  CodeGen::Label limitClamped = cg.newLabel();
+  CodeGen::Label caretLoop = cg.newLabel();
+  CodeGen::Label continuation = cg.newLabel();
+  CodeGen::Label caretDone = cg.newLabel();
+
+  // r14 = source start/current, r11 = source end, r13 = target line.
+  cg.leaRipLabel(R14, debug.source.label);
+  cg.leaMem(R11, R14, static_cast<std::int64_t>(debug.source.text.size()));
+  cg.movFromMem(R13, kAotGlobalBase, 16LL * debug.lineSlot + 8);
+
+  cg.movImm(Rbx, 1);  // current line
+  cg.bind(scanLine);
+  cg.cmpReg(Rbx, R13);
+  cg.jcc(Jcc::Ge, lineFound);
+  cg.cmpReg(R14, R11);
+  cg.jcc(Jcc::Ge, sourceEnd);
+  cg.movzxFromMem(Rax, R14, 0);
+  cg.cmpImm32(Rax, 13);
+  cg.jcc(Jcc::Eq, breakFound);
+  cg.cmpImm32(Rax, 10);
+  cg.jcc(Jcc::Eq, breakFound);
+  cg.addImm32(R14, 1);
+  cg.jmp(scanLine);
+
+  cg.bind(breakFound);
+  cg.addImm32(R14, 1);  // skip the break
+  cg.cmpImm32(Rax, 13);
+  cg.jcc(Jcc::Ne, afterCrSkip);
+  cg.cmpReg(R14, R11);
+  cg.jcc(Jcc::Ge, afterCrSkip);
+  cg.movzxFromMem(Rax, R14, 0);
+  cg.cmpImm32(Rax, 10);
+  cg.jcc(Jcc::Ne, afterCrSkip);
+  cg.addImm32(R14, 1);
+  cg.bind(afterCrSkip);
+  cg.addImm32(Rbx, 1);
+  cg.jmp(scanLine);
+
+  cg.bind(sourceEnd);
+  cg.movReg(R14, R11);  // no more lines: quote an empty line at EOF
+  cg.bind(lineFound);
+
+  // r12 = length of the line text; r14 = its first byte.
+  cg.movReg(R12, R14);
+  cg.bind(endScan);
+  cg.cmpReg(R12, R11);
+  cg.jcc(Jcc::Ge, endFound);
+  cg.movzxFromMem(Rax, R12, 0);
+  cg.cmpImm32(Rax, 13);
+  cg.jcc(Jcc::Eq, endFound);
+  cg.cmpImm32(Rax, 10);
+  cg.jcc(Jcc::Eq, endFound);
+  cg.addImm32(R12, 1);
+  cg.jmp(endScan);
+  cg.bind(endFound);
+  cg.subReg(R12, R14);
+
+  // Gutter width = digits(max(line, 1)); the guide line is one wider.
+  cg.movReg(Rax, R13);
+  cg.cmpImm32(Rax, 1);
+  cg.jcc(Jcc::Ge, positiveLine);
+  cg.movImm(Rax, 1);
+  cg.bind(positiveLine);
+  cg.movImm(Rbx, 1);
+  cg.bind(digitLoop);
+  cg.cmpImm32(Rax, 10);
+  cg.jcc(Jcc::Lt, digitsDone);
+  cg.movImm(Rcx, 10);
+  cg.divUnsigned(Rcx);
+  cg.addImm32(Rbx, 1);
+  cg.jmp(digitLoop);
+  cg.bind(digitsDone);
+  cg.addImm32(Rbx, 1);
+  cg.movToMem(Rbp, kGutterSlot, Rbx);
+
+  cg.subRegImm32(Rsp, kScratchBytes);
+
+  // `  |`
+  emitWriteSpaces(cg, write, Rbx, debug.space);
+  cg.leaRipLabel(Rdi, debug.snippetBar.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(debug.snippetBar.text.size()));
+  emitWriteToFd(cg, write, 2);
+
+  // `LINE | text`
+  emitWriteUnsignedDecimal(cg, write, R13);
+  cg.leaRipLabel(Rdi, debug.snippetCodeGap.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(debug.snippetCodeGap.text.size()));
+  emitWriteToFd(cg, write, 2);
+  cg.movReg(Rdi, R14);
+  cg.movReg(Rsi, R12);
+  emitWriteToFd(cg, write, 2);
+  cg.leaRipLabel(Rdi, newline.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(newline.text.size()));
+  emitWriteToFd(cg, write, 2);
+
+  // Caret column: count UTF-8 code points before `col - 1` bytes, clamped to
+  // the line. Continuation bytes (10xxxxxx) do not start a column.
+  cg.movFromMem(Rax, kAotGlobalBase, 16LL * debug.colSlot + 8);
+  cg.cmpImm32(Rax, 1);
+  cg.jcc(Jcc::Ge, columnPositive);
+  cg.xorReg(Rax, Rax);
+  cg.jmp(limitReady);
+  cg.bind(columnPositive);
+  cg.subRegImm32(Rax, 1);
+  cg.bind(limitReady);
+  cg.cmpReg(Rax, R12);
+  cg.jcc(Jcc::Le, limitClamped);
+  cg.movReg(Rax, R12);
+  cg.bind(limitClamped);
+  cg.movReg(R11, Rax);  // byte limit
+  cg.xorReg(Rbx, Rbx);  // index
+  cg.xorReg(R13, R13);  // caret column
+  cg.bind(caretLoop);
+  cg.cmpReg(Rbx, R11);
+  cg.jcc(Jcc::Ge, caretDone);
+  cg.leaMem(Rax, R14, 0);
+  cg.addReg(Rax, Rbx);
+  cg.movzxFromMem(Rax, Rax, 0);
+  cg.andImm32(Rax, 0xC0);
+  cg.cmpImm32(Rax, 0x80);
+  cg.jcc(Jcc::Eq, continuation);
+  cg.addImm32(R13, 1);
+  cg.bind(continuation);
+  cg.addImm32(Rbx, 1);
+  cg.jmp(caretLoop);
+  cg.bind(caretDone);
+
+  // `  |     ^`
+  cg.movFromMem(Rbx, Rbp, kGutterSlot);
+  emitWriteSpaces(cg, write, Rbx, debug.space);
+  cg.leaRipLabel(Rdi, debug.snippetCaretGap.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(debug.snippetCaretGap.text.size()));
+  emitWriteToFd(cg, write, 2);
+  emitWriteSpaces(cg, write, R13, debug.space);
+  cg.leaRipLabel(Rdi, debug.snippetCaret.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(debug.snippetCaret.text.size()));
+  emitWriteToFd(cg, write, 2);
+
+  cg.addImm32(Rsp, kScratchBytes);
+}
 
 // `void oskel_fail_dynamic(char* text, long length)`: the one runtime-error
 // sink. It writes `oskel: ` + text + newline to stderr and exits 70 -- unless a
@@ -12199,12 +15243,20 @@ void emitFailDynamic(CodeGen& cg, CodeGen::Label label, CodeGen::Label write, Co
     emitWriteToFd(cg, write, 2);
     // The formatter builds its digits below rbp, so the space has to be
     // reserved: a `call` would otherwise push a return address over them. The
-    // line is loaded into rax immediately before the formatter, which moves it
-    // to rax itself, so no register has to hold it across a call (r13 is the
-    // arena cursor and must not be reused here).
+    // line and column are loaded into rax immediately before each formatter,
+    // which moves them to rax itself, so no register has to hold a value across
+    // a call (r13 is the arena cursor and must not be reused here).
     cg.subRegImm32(Rsp, 32);
+    if (debug->lookup.id >= 0) emitFindCurrentPosition(cg, *debug);
     cg.movFromMem(Rax, kAotGlobalBase, 16LL * debug->lineSlot + 8);
     emitWriteUnsignedDecimal(cg, write, Rax);
+    if (debug->colSlot >= 0) {
+      cg.leaRipLabel(Rdi, debug->separator.label);
+      cg.movImm(Rsi, static_cast<std::int64_t>(debug->separator.text.size()));
+      emitWriteToFd(cg, write, 2);
+      cg.movFromMem(Rax, kAotGlobalBase, 16LL * debug->colSlot + 8);
+      emitWriteUnsignedDecimal(cg, write, Rax);
+    }
     cg.addImm32(Rsp, 32);
     cg.leaRipLabel(Rdi, debug->tail.label);
     cg.movImm(Rsi, static_cast<std::int64_t>(debug->tail.text.size()));
@@ -12221,6 +15273,11 @@ void emitFailDynamic(CodeGen& cg, CodeGen::Label label, CodeGen::Label write, Co
   cg.leaRipLabel(Rdi, newline.label);
   cg.movImm(Rsi, static_cast<std::int64_t>(newline.text.size()));
   emitWriteToFd(cg, write, 2);
+  if (debug != nullptr && !debug->source.text.empty()) {
+    emitSourceSnippet(cg, write, *debug, newline);
+  }
+  if (debug != nullptr && debug->traceBuilder.id >= 0) cg.callLabel(debug->traceBuilder);
+  if (debug != nullptr && debug->traceTopSlot >= 0) emitStackTrace(cg, write, *debug);
   cg.movImm(Rdi, kRuntimeErrorExit);
   cg.callLabel(exit);
   cg.ud2();
@@ -12352,11 +15409,15 @@ void emitPanicBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
 //
 // The record is the first 48 bytes of the frame, because the sink walks it with
 // constant offsets:
-//   +0 previous handler, +8 saved rsp, +16 saved rbp, +24 resume address,
-//   +32 message bytes, +40 message length.
-// The rest of the 144-byte frame holds the call's inputs and results. 144 is a
-// multiple of 16, so the two saved callee registers plus the frame keep `rsp`
-// 16-byte aligned at the `call` below.
+//   -144 previous handler, -136 saved rsp, -128 saved rbp, -120 resume address,
+//   -112 message bytes, -104 message length.
+// The rest of the 144-byte frame holds the call's inputs and results. Its lowest
+// 16 bytes (-160, -152) are otherwise unused and hold the shadow-stack depth and
+// ring cursor when diagnostics are on, so a caught error unwinds the frames it
+// abandoned without growing the frame -- and therefore without changing the
+// image of a program that asked for no diagnostics. 144 is a multiple of 16, so
+// the two saved callee registers plus the frame keep `rsp` 16-byte aligned at
+// the `call` below.
 //
 // `handlerSlot` is the hidden `$pcallHandler` global's index; the caller emits
 // this body only when the program actually calls `pcall`.
@@ -12365,7 +15426,8 @@ void emitPcallBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label callLabe
                       CodeGen::Label fail, CodeGen::Label failDynamic, const DataBlob& msgNotFunc,
                       const DataBlob& msgOom, CodeGen::Label okConst, CodeGen::Label valueConst,
                       CodeGen::Label errorConst, int handlerSlot, CodeGen::Label tlsGet = {},
-                      CodeGen::Label tlsSet = {}, int keySlot = -1) {
+                      CodeGen::Label tlsSet = {}, int keySlot = -1, int traceTopSlot = -1,
+                      int traceRingSlot = -1) {
   constexpr std::int64_t kPrev = -144;
   constexpr std::int64_t kSavedRsp = -136;
   constexpr std::int64_t kSavedRbp = -128;
@@ -12380,6 +15442,8 @@ void emitPcallBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label callLabe
   constexpr std::int64_t kValuePayload = -56;
   constexpr std::int64_t kErrorTag = -48;
   constexpr std::int64_t kErrorPayload = -40;
+  constexpr std::int64_t kTraceTop = -160;
+  constexpr std::int64_t kTraceRing = -152;
   constexpr std::int64_t kFrameBytes = 144;
 
   CodeGen::Label arityOk = cg.newLabel();
@@ -12396,6 +15460,14 @@ void emitPcallBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label callLabe
   cg.subRegImm32(Rsp, static_cast<std::int32_t>(kFrameBytes));
   cg.movToMem(Rbp, kArgs, Rdi);
   cg.movToMem(Rbp, kArgc, Rsi);
+  if (traceTopSlot >= 0) {
+    cg.movFromMem(Rax, kAotGlobalBase, 16LL * traceTopSlot + 8);
+    cg.movToMem(Rbp, kTraceTop, Rax);
+    if (traceRingSlot >= 0) {
+      cg.movFromMem(Rax, kAotGlobalBase, 16LL * traceRingSlot + 8);
+      cg.movToMem(Rbp, kTraceRing, Rax);
+    }
+  }
 
   // `pcall` needs a function as its first argument: anything else is a caller
   // bug, so it fails loudly instead of returning `{ok: false}`, with the hosted
@@ -12502,7 +15574,19 @@ void emitPcallBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label callLabe
   cg.movToMem(Rbp, kErrorPayload, Rax);
 
   cg.bind(buildResult);
+  if (traceTopSlot >= 0) {
+    // A caught error abandoned every frame above this one without running its
+    // epilogue; rewind the shadow stack -- depth and ring cursor -- to the
+    // state `pcall` started with.
+    cg.movFromMem(Rax, Rbp, kTraceTop);
+    cg.movToMem(kAotGlobalBase, 16LL * traceTopSlot + 8, Rax);
+    if (traceRingSlot >= 0) {
+      cg.movFromMem(Rax, Rbp, kTraceRing);
+      cg.movToMem(kAotGlobalBase, 16LL * traceRingSlot + 8, Rax);
+    }
+  }
   cg.movImm(Rdi, 1);            // kind 1 = map
+  cg.xorReg(Rsi, Rsi);          // no capacity hint
   cg.callLabel(tableNew);
   cg.movReg(R12, Rdx);          // r12 = the result map
 
@@ -12960,7 +16044,7 @@ void emitAssertEqBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label compa
   cg.jcc(Jcc::Eq, oom);
   cg.movToMem(Rbp, kSb, Rax);
 
-  // The prefix: args[2] when present (argc == 3), else "assertion failed".
+  // The prefix: args[2] when present (argc == 3), else messages::kAssertionFailed.
   // `oskel_sb_append` takes (rdi = builder, rsi = ptr, rdx = len).
   cg.cmpImm32(R12, 3);
   cg.jcc(Jcc::Lt, noMessage);
@@ -13108,7 +16192,7 @@ void emitConstStringBuiltin(CodeGen& cg, CodeGen::Label label,
 // The line is read into a fixed 256-byte stack buffer -- the same size as the
 // kernel's keyboard ring buffer -- and copied into a fresh arena string, so the
 // result outlives the call. `read` consumes the newline and returns the byte
-// count, which may be zero for an empty line.
+// count, which may be zero for an empty line, or -1 at the end of the input.
 void emitInputBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label readLabel,
                       CodeGen::Label rawPrint, CodeGen::Label allocLabel,
                       CodeGen::Label fail, const DataBlob& msgArgc,
@@ -13117,6 +16201,7 @@ void emitInputBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label readLabe
   constexpr std::int64_t kBufferOffset = -272;  // rbp-relative, below rbx/r12
   CodeGen::Label noPrompt = cg.newLabel();
   CodeGen::Label oom = cg.newLabel();
+  CodeGen::Label eof = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
 
   cg.bind(label);
@@ -13141,12 +16226,13 @@ void emitInputBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label readLabe
   cg.callLabel(rawPrint);
 
   cg.bind(noPrompt);
-  // read(buf, 256): rdi = &buf, rsi = 256. The keyboard has no end of input, so
-  // the count is the line's byte length and may be zero for an empty line --
-  // which becomes an empty string, exactly like the hosted `input`.
+  // read(buf, 256): rdi = &buf, rsi = 256. A negative result is the end of the
+  // input, which answers nil; zero is an empty line and becomes "".
   cg.leaMem(Rdi, Rbp, kBufferOffset);
   cg.movImm(Rsi, kBufferBytes);
   cg.callLabel(readLabel);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Lt, eof);
 
   cg.movReg(R12, Rax);  // byte count
   cg.movReg(Rdi, Rax);
@@ -13164,6 +16250,11 @@ void emitInputBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label readLabe
   cg.repMovsb();
   cg.movReg(Rdx, Rbx);
   cg.movImm(Rax, kTagStr);
+  cg.jmp(done);
+
+  cg.bind(eof);
+  cg.movImm(Rax, kTagNil);
+  cg.xorReg(Rdx, Rdx);
   cg.jmp(done);
 
   cg.bind(oom);
@@ -13498,6 +16589,134 @@ void emitRandomSeed(CodeGen& cg, CodeGen::Label label) {
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
+}
+
+// --- the explicit arena scope (BACKLOG §6 item 49) ---------------------------
+//
+// `arenaMark()` answers the allocator's cursor and `arenaRelease(mark)` rewinds
+// it, so a block that builds a per-iteration value hands the memory back in one
+// store instead of waiting for its frame to return. The frame rewind
+// (`protoReleasesArena`) cannot help a streaming loop: its body usually stores
+// into a container or a global, which is exactly the escape the static rule
+// refuses, so the scope is the programmer's assertion that the iteration's
+// values do not outlive it.
+//
+// A mark is only meaningful inside the chunk that produced it. A block that
+// grew the arena leaves its mark in the chunk it outgrew, and rewinding the
+// cursor there would pair it with a foreign end, so a mark outside the current
+// chunk restarts the chunk from its base -- the same fallback a frame epilogue
+// takes, and the reason any integer is safe to pass (no mark is rejected at run
+// time; a forged one costs a wasted chunk, never a crash).
+void emitArenaMarkBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& msgArgc) {
+  CodeGen::Label ok = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.testReg(Rsi);
+  cg.jcc(Jcc::Eq, ok);
+  emitArityFailCall(cg, msgArgc);
+
+  cg.bind(ok);
+  cg.movReg(Rdx, kAotArenaCursor);
+  cg.movImm(Rax, kTagInt);
+  epilogue(cg);
+}
+
+// The clamp itself, shared by the `arenaRelease()` builtin and the
+// `ARENA_RELEASE` opcode: `rdi` holds the mark as a plain integer, and the
+// current chunk's base comes from the footer at `[kAotArenaEnd]`. Clobbers r10
+// and r11 only, so a caller that is not the builtin can call it inline.
+void emitArenaRewindBody(CodeGen& cg, CodeGen::Label restart, CodeGen::Label done,
+                         CodeGen::Label restartBase) {
+  cg.movReg(R10, Rdi);
+  cg.movFromMem(R11, kAotArenaEnd, 0);  // the current chunk's base
+  cg.cmpReg(R10, R11);
+  cg.jcc(Jcc::B, restart);  // below this chunk: it was outgrown
+  // The block region ends where the page table starts, not at the chunk's end:
+  // clamping to `End` let a mark (or a `freeTop`) land inside the footer, and
+  // the next allocation then wrote over the collector's own page map.
+  cg.movFromMem(R11, kAotArenaEnd, kAotArenaFooterLimit);
+  cg.cmpReg(R10, R11);
+  cg.jcc(Jcc::Ae, restart);  // past the cursor's bound: not a mark at all
+  // A block the collector freed sits on a list, and the bump cursor must never
+  // walk over one: the two would hand out the same bytes twice. `freeTop` is
+  // the highest end of any free block in this chunk, so clamping the mark up to
+  // it keeps the two disciplines disjoint.
+  cg.movFromMem(R11, kAotArenaEnd, kAotArenaFooterFreeTop);
+  cg.cmpReg(R10, R11);
+  cg.jcc(Jcc::Ae, done);
+  cg.movReg(R10, R11);
+  cg.movReg(kAotArenaCursor, R10);
+  cg.jmp(done);
+  cg.bind(restart);
+  // The restart takes the same clamp: rewinding to the chunk's base would put
+  // the bump cursor under every block the collector freed, and the two would
+  // hand out the same bytes twice. The fixture's first `render` outgrows its
+  // chunk, so every scope after it restarts -- and corrupted the live 60 000
+  // element array until this compared against `freeTop` too.
+  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterFreeTop);
+  cg.cmpReg(R10, R11);
+  cg.jcc(Jcc::Be, restartBase);  // nothing freed, or the value is junk
+  cg.movFromMem(R11, kAotArenaEnd, kAotArenaFooterLimit);
+  cg.cmpReg(R10, R11);
+  cg.jcc(Jcc::Ae, restartBase);  // past the block region: junk, not a free block
+  cg.movReg(kAotArenaCursor, R10);
+  cg.jmp(done);
+  cg.bind(restartBase);
+  // The first block of a chunk starts *after* the 16 reserved bytes, so the
+  // restart has to skip them too: landing the cursor on the chunk's base put a
+  // block's header where the walks expect the reserved area, and every walk
+  // then read a payload word as a size.
+  cg.addImm32(R11, static_cast<std::int32_t>(kAotArenaFirstOffset));
+  cg.movReg(kAotArenaCursor, R11);
+  cg.bind(done);
+}
+
+// `void oskel_arena_rewind(long mark)`: the `ARENA_RELEASE` opcode. A leaf with
+// no frame and no prologue, so the call the lowering emits at the loop's back
+// edge is one instruction plus the clamp.
+void emitArenaLoopRewind(CodeGen& cg, CodeGen::Label label) {
+  CodeGen::Label restart = cg.newLabel();
+  CodeGen::Label restartBase = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  emitArenaRewindBody(cg, restart, done, restartBase);
+  cg.retInsn();
+}
+
+void emitArenaReleaseBuiltin(CodeGen& cg, CodeGen::Label label, const DataBlob& msgArgc,
+                             const DataBlob& msgInt) {
+  CodeGen::Label badType = cg.newLabel();
+  CodeGen::Label badArgc = cg.newLabel();
+  CodeGen::Label restart = cg.newLabel();
+  CodeGen::Label restartBase = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.cmpImm32(Rsi, 1);
+  cg.jcc(Jcc::Ne, badArgc);
+  cg.movFromMem(Rax, Rdi, 0);  // args[0].tag
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagInt));
+  cg.jcc(Jcc::Ne, badType);
+  // The shared clamp takes the mark in `rdi`; here it comes out of arg 0's
+  // payload. Reading it into `r10` and leaving `rdi` alone was a real bug: the
+  // clamp then compared the *args pointer* and restarted the chunk from its
+  // base, which is memory-safe and output-identical for a fixture that keeps
+  // nothing across the scope -- and corrupts every caller that does.
+  cg.movFromMem(Rdi, Rdi, 8);
+  emitArenaRewindBody(cg, restart, done, restartBase);
+  cg.xorReg(Rax, Rax);  // nil
+  cg.xorReg(Rdx, Rdx);
+  epilogue(cg);
+
+  // Out of line, so the happy path stays straight.
+  cg.bind(badType);
+  cg.movFromMem(Rdx, Rdi, 8);
+  emitTypeTailFail(cg, msgInt, Rax, Rdx);
+  cg.bind(badArgc);
+  emitArityFailCall(cg, msgArgc);
 }
 
 // `void oskel_builtin_seed(AotValue* args, long argc, AotClosure* self)`:
@@ -13979,10 +17198,9 @@ void emitSbAppendEscaped(CodeGen& cg, CodeGen::Label label, CodeGen::Label sbApp
 // through here, so the two agree byte for byte.
 void emitReprInto(CodeGen& cg, CodeGen::Label label, CodeGen::Label sbAppend,
                   CodeGen::Label sbAppendEscaped, CodeGen::Label sbAppendEscapedBytes,
-                  CodeGen::Label formatDouble,
-                  const DataBlob& textTrue, const DataBlob& textFalse,
-                  const DataBlob& textNil, const DataBlob& textFunc,
-                  const DataBlob& textComma, const DataBlob& textColon,
+                  CodeGen::Label formatDouble, CodeGen::Label dtoaBlock, std::int64_t dtoaSlot,
+                  const DataBlob& textTrue, const DataBlob& textFalse, const DataBlob& textNil,
+                  const DataBlob& textFunc, const DataBlob& textComma, const DataBlob& textColon,
                   const DataBlob& textOpenBracket, const DataBlob& textCloseBracket,
                   const DataBlob& textOpenBrace, const DataBlob& textCloseBrace,
                   const DataBlob& textClassOpen, const DataBlob& textClassClose,
@@ -14062,6 +17280,8 @@ void emitReprInto(CodeGen& cg, CodeGen::Label label, CodeGen::Label sbAppend,
   cg.cmpImm32(Rdi, static_cast<std::int32_t>(kTagDouble));
   cg.jcc(Jcc::Eq, asNum);
   cg.cmpImm32(Rdi, static_cast<std::int32_t>(kTagFunc));
+  cg.jcc(Jcc::Eq, asFunc);
+  cg.cmpImm32(Rdi, static_cast<std::int32_t>(kTagUnbound));
   cg.jcc(Jcc::Eq, asFunc);
   cg.cmpImm32(Rdi, static_cast<std::int32_t>(kTagArray));
   cg.jcc(Jcc::Eq, asArray);
@@ -14156,19 +17376,15 @@ void emitReprInto(CodeGen& cg, CodeGen::Label label, CodeGen::Label sbAppend,
   cg.jmp(done);
 
   cg.bind(asNum);
-  cg.subRegImm32(Rsp, static_cast<std::int32_t>(kDtoaFrameBytes));
+  emitLoadDtoaBlock(cg, R12, dtoaSlot, dtoaBlock);
   cg.movFromMem(Rdi, Rbp, -32);               // tag
   cg.movFromMem(Rsi, Rbp, -40);               // payload
-  cg.movReg(Rcx, Rsp);                        // scratch
-  cg.movReg(Rdx, Rsp);
-  cg.addImm32(Rdx, static_cast<std::int32_t>(kDtoaScratchBytes));  // out
-  cg.callLabel(formatDouble);
+  emitFormatDoubleInBlock(cg, R12, formatDouble);
   cg.movReg(Rdx, Rax);                        // len
-  cg.movReg(Rsi, Rsp);
+  cg.movReg(Rsi, R12);
   cg.addImm32(Rsi, static_cast<std::int32_t>(kDtoaScratchBytes));
   cg.movReg(Rdi, Rbx);
   cg.callLabel(sbAppend);
-  cg.addImm32(Rsp, static_cast<std::int32_t>(kDtoaFrameBytes));
   cg.jmp(done);
 
   cg.bind(asFunc);
@@ -14271,9 +17487,12 @@ void emitReprInto(CodeGen& cg, CodeGen::Label label, CodeGen::Label sbAppend,
   cg.imulImm32(R8, R8, static_cast<std::int32_t>(kMapEntrySize));
   cg.movFromMem(R9, R12, kTableBlockOffset);
   cg.addReg(R9, R8);
-  cg.movReg(Rdi, Rbx);
-  cg.movFromMem(Rsi, R9, kMapEntryKeyOffset);
-  cg.callLabel(sbAppendEscaped);
+  cg.movFromMem(Rdi, R9, kMapEntryKeyTagOffset);
+  cg.movFromMem(Rsi, R9, kMapEntryKeyPayloadOffset);
+  cg.movFromMem(Rdx, Rbp, -24);
+  cg.addImm32(Rdx, 1);
+  cg.movReg(Rcx, Rbx);
+  cg.callLabel(label);
   cg.movReg(Rdi, Rbx);
   cg.leaRipLabel(Rsi, textColon.label);
   cg.movImm(Rdx, static_cast<std::int64_t>(textColon.text.size()));
@@ -14699,10 +17918,33 @@ int structNestingDepth(const AotStructLayout& arg) {
   return depth;
 }
 
+// Builds the message tree for a returned struct. `prefix` names the value the
+// way the VM's `writeStructFields` does, and grows by one `, field 'name'` per
+// nested level, so a failure deep in the shape names its whole path.
+template <typename AddText>
+AotStructMessages buildStructMessages(const AotStructLayout& arg, const std::string& prefix,
+                                      AddText& addText) {
+  AotStructMessages messages;
+  for (std::size_t k = 0; k < arg.layout.fields.size(); ++k) {
+    const std::string& name = arg.layout.fields[k].name;
+    messages.missingField.push_back(addText(prefix + " is missing field '" + name + "'"));
+    messages.notStruct.push_back(
+        addText(prefix + ", field '" + name + "', must be a struct value"));
+    if (arg.nested[k].layout.fields.empty()) {
+      messages.nested.emplace_back();
+    } else {
+      messages.nested.push_back(
+          buildStructMessages(arg.nested[k], prefix + ", field '" + name + "'", addText));
+    }
+  }
+  return messages;
+}
+
 void emitStructArgBytes(CodeGen& cg, const AotStructLayout& arg, std::int64_t argSlot,
                         X64Reg bufBase, std::int64_t bufDisp, CodeGen::Label memberGet,
                         CodeGen::Label oom, CodeGen::Label allocLabel, CodeGen::Label fail,
-                        const DataBlob& msgType, std::int64_t scratchBase, int depth = 0) {
+                        const DataBlob& msgType, std::int64_t scratchBase, int depth = 0,
+                        const AotStructMessages* messages = nullptr) {
   // Zero the buffer first: the padding a C compiler leaves between fields is
   // part of the value the callee may copy. A class-MEMORY struct is larger than
   // the 16-byte register-class buffers, so the span comes from the layout.
@@ -14712,6 +17954,10 @@ void emitStructArgBytes(CodeGen& cg, const AotStructLayout& arg, std::int64_t ar
   const ffi::StructLayout& layout = arg.layout;
   for (std::size_t k = 0; k < layout.fields.size(); ++k) {
     const std::int64_t fieldOffset = static_cast<std::int64_t>(layout.offsets[k]);
+    const bool hasMessages = messages != nullptr && k < messages->missingField.size();
+    const DataBlob& missing = hasMessages ? messages->missingField[k] : msgType;
+    const DataBlob& notStruct =
+        messages != nullptr && k < messages->notStruct.size() ? messages->notStruct[k] : msgType;
     // rdi:rsi = the struct value (the map), rdx:rcx = the field name.
     cg.movFromMem(Rdi, Rbx, argSlot);
     cg.movFromMem(Rsi, Rbx, argSlot + 8);
@@ -14727,7 +17973,7 @@ void emitStructArgBytes(CodeGen& cg, const AotStructLayout& arg, std::int64_t ar
       CodeGen::Label present = cg.newLabel();
       cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagNil));
       cg.jcc(Jcc::Ne, present);
-      emitFailCall(cg, fail, msgType);
+      emitFailCall(cg, fail, missing);
       cg.bind(present);
     }
     if (!arg.nested[k].layout.fields.empty()) {
@@ -14737,13 +17983,15 @@ void emitStructArgBytes(CodeGen& cg, const AotStructLayout& arg, std::int64_t ar
       CodeGen::Label isMap = cg.newLabel();
       cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagMap));
       cg.jcc(Jcc::Eq, isMap);
-      emitFailCall(cg, fail, msgType);
+      emitFailCall(cg, fail, notStruct);
       cg.bind(isMap);
       const std::int64_t slot = scratchBase - 16LL * (depth + 1);
       cg.movImmToMem(Rbx, slot, kTagMap);
       cg.movToMem(Rbx, slot + 8, Rdx);
+      const AotStructMessages* child =
+          messages != nullptr && k < messages->nested.size() ? &messages->nested[k] : nullptr;
       emitStructArgBytes(cg, arg.nested[k], slot, bufBase, bufDisp + fieldOffset, memberGet, oom,
-                         allocLabel, fail, msgType, scratchBase, depth + 1);
+                         allocLabel, fail, msgType, scratchBase, depth + 1, child);
       continue;
     }
     // The field's boxed value is in rax (tag) / rdx (payload). Store its bytes
@@ -14936,6 +18184,7 @@ void emitStructMapFromBytes(CodeGen& cg, const AotStructLayout& ret, std::int64_
                             int depth = 0) {
   const ffi::StructLayout& layout = ret.layout;
   cg.movImm(Rdi, 1);  // a map, not an array
+  cg.xorReg(Rsi, Rsi);  // no capacity hint
   cg.callLabel(tableNew);
   cg.movReg(R12, Rdx);  // the AotMap*, kept across the memberSet calls
 
@@ -15123,7 +18372,13 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
   // stack-argument area. Only the last is addressed from `rsp` (it must be the
   // lowest part, where the callee reads its stack arguments); everything else is
   // `rbp`-relative, so the two never overlap.
-  constexpr std::int64_t kStageBase = -static_cast<std::int64_t>(16 + kArgStageBytes);
+  // A `cfn` thunk has no link-time symbol: the callee's address travels in the
+  // closure's first upvalue cell, so `self` (rdx) is saved at entry, above the
+  // staging slots, and read back at the call (BACKLOG §6 item 46). The slot is
+  // reserved only for that shape, so every `extern "C"` thunk keeps its frame.
+  const std::int64_t kSelfBytes = thunk.indirect ? 16 : 0;
+  const std::int64_t kSelfSlot = -24;
+  const std::int64_t kStageBase = -static_cast<std::int64_t>(16 + kSelfBytes + kArgStageBytes);
   const std::int64_t kStructBufBase = kStageBase - kStructBufBytes;
   int maxStructNesting = 0;
   for (const AotStructLayout& layout : thunk.structs) {
@@ -15160,20 +18415,21 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
   const std::int64_t stackArgsBytes = (thunk.stackArgBytes + 15) / 16 * 16;
   // A multiple of 16 in every term, so `rsp` stays 16-byte aligned at the call.
   const std::int64_t scratchSlotBytes = 16LL * maxStructNesting;
-  const std::int64_t frameBytes = kArgStageBytes + kStructBufBytes + kStructScratchBytes +
-                                  scratchSlotBytes + sretBytes +
+  const std::int64_t frameBytes = kSelfBytes + kArgStageBytes + kStructBufBytes +
+                                  kStructScratchBytes + scratchSlotBytes + sretBytes +
                                   (thunk.variadic ? kVarSlotBytes : 0) + stackArgsBytes;
   cg.subRegImm32(Rsp, static_cast<std::int32_t>(frameBytes));
   cg.movReg(Rbx, Rdi);  // args base; argument i lives at [rbx - 16*i]
+  if (thunk.indirect) cg.movToMem(Rbp, kSelfSlot, Rdx);  // the closure
 
   // Undoes the frame and returns. A variadic thunk also reserved a
   // run-time-sized outgoing area below the frame, so it restores `rsp` from
-  // `rbp` (a multiple of 16 in every term keeps the call aligned) instead of
-  // adding a constant.
+  // `rbp` instead of adding a constant; `rbp - 16` is the slot pair the
+  // prologue pushed, not the frame bottom.
   auto restoreFrame = [&]() {
     if (thunk.variadic) {
       cg.movReg(Rsp, Rbp);
-      cg.subRegImm32(Rsp, static_cast<std::int32_t>(16 + frameBytes));
+      cg.subRegImm32(Rsp, 16);
     } else {
       cg.addImm32(Rsp, static_cast<std::int32_t>(frameBytes));
     }
@@ -15193,9 +18449,12 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
 
   // --- C variadic: reserve the tail and materialise its strings ---------------
   //
-  // The fixed prefix is marshalled below by the ordinary path (a variadic
-  // declaration is validated as scalars-only, so there are no structs and no
-  // `sret`). The tail is walked here, before any argument register is loaded,
+  // The fixed prefix is marshalled below by the ordinary path, a struct there
+  // included: a register-class struct contributes one `AotThunkParam` per
+  // eightbyte, so the `fixedGpr`/`fixedSse` counts below count eightbytes, and a
+  // class-MEMORY one travels in `stackArgs`, which the fixed frame already
+  // carries. A variadic return is always a scalar, so there is no `sret`. The
+  // tail is walked here, before any argument register is loaded,
   // for two reasons: the number of tail arguments is a run-time value, so the
   // outgoing stack area must be reserved dynamically, and a tail string calls
   // `alloc`, which clobbers the argument registers.
@@ -15355,9 +18614,12 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
     if (varOutBase > 0) cg.addImm32(R12, static_cast<std::int32_t>(varOutBase));
     cg.movToMem(Rbp, kVarStageBase, R12);
 
-    // Pass A: every tail string becomes a NUL-terminated arena copy, parked in
-    // the staging slot for its position. `r12` holds the `AotString*` across the
-    // `alloc` call because it is callee-saved; the walk state lives in the frame.
+    // Pass A: every tail value is parked in the staging slot for its position.
+    // A string first becomes a NUL-terminated arena copy; the other tags are
+    // stored with the default promotions (`int`/`bool` as 64 bits, a
+    // `float`/`double` as its binary64 payload, a `ptr` as its address, `nil` as
+    // zero). The staging array is the normalized frame an `asm fn` body reads
+    // from `r11`, and pass B still reads the string copies from it.
     cg.movFromMem(R11, Rbp, kVarTailCount);
     cg.movToMem(Rbp, kVarRemaining, R11);
     cg.movReg(R12, Rbx);
@@ -15369,14 +18631,49 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
     CodeGen::Label strLoop = cg.newLabel();
     CodeGen::Label strDone = cg.newLabel();
     CodeGen::Label strNext = cg.newLabel();
+    CodeGen::Label strString = cg.newLabel();
+    CodeGen::Label strInt = cg.newLabel();
+    CodeGen::Label strFloat = cg.newLabel();
+    CodeGen::Label strPtr = cg.newLabel();
+    CodeGen::Label strNil = cg.newLabel();
+    CodeGen::Label strStore = cg.newLabel();
     cg.bind(strLoop);
     cg.movFromMem(R11, Rbp, kVarRemaining);
     cg.testReg(R11);
     cg.jcc(Jcc::Eq, strDone);
     cg.movFromMem(R10, Rbp, kVarP);
-    cg.movFromMem(R11, R10, 0);
+    cg.movFromMem(R11, R10, 0);  // the value's tag
     cg.cmpImm32(R11, static_cast<std::int32_t>(kTagStr));
-    cg.jcc(Jcc::Ne, strNext);
+    cg.jcc(Jcc::Eq, strString);
+    cg.cmpImm32(R11, static_cast<std::int32_t>(kTagInt));
+    cg.jcc(Jcc::Eq, strInt);
+    cg.cmpImm32(R11, static_cast<std::int32_t>(kTagBool));
+    cg.jcc(Jcc::Eq, strInt);
+    cg.cmpImm32(R11, static_cast<std::int32_t>(kTagFloat));
+    cg.jcc(Jcc::Eq, strFloat);
+    cg.cmpImm32(R11, static_cast<std::int32_t>(kTagDouble));
+    cg.jcc(Jcc::Eq, strFloat);
+    cg.cmpImm32(R11, static_cast<std::int32_t>(kTagPtr));
+    cg.jcc(Jcc::Eq, strPtr);
+    cg.cmpImm32(R11, static_cast<std::int32_t>(kTagNil));
+    cg.jcc(Jcc::Eq, strNil);
+    emitFailCall(cg, fail, msgType);
+
+    cg.bind(strInt);
+    cg.movFromMem(R11, R10, 8);  // an int/bool payload is the 64-bit value
+    cg.jmp(strStore);
+    cg.bind(strFloat);
+    cg.movFromMem(R11, R10, 8);  // a Float/Double payload is binary64 already
+    cg.jmp(strStore);
+    cg.bind(strPtr);
+    cg.movFromMem(R11, R10, 8);               // the AotPtr*
+    cg.movFromMem(R11, R11, kPtrDataOffset);  // its address
+    cg.jmp(strStore);
+    cg.bind(strNil);
+    cg.xorReg(R11, R11);
+    cg.jmp(strStore);
+
+    cg.bind(strString);
     cg.movFromMem(R12, R10, 8);  // the AotString*
     cg.movFromMem(Rdi, R12, 0);  // the byte length
     cg.addImm32(Rdi, 1);         // plus the terminating NUL
@@ -15390,6 +18687,7 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
     cg.movFromMem(Rcx, R12, 0);
     cg.repMovsb();
     cg.movImmByteToMem(Rdi, 0, 0);  // the terminating NUL
+    cg.bind(strStore);
     cg.movFromMem(R10, Rbp, kVarStageCur);
     cg.movToMem(R10, 0, R11);
     cg.bind(strNext);
@@ -15923,6 +19221,15 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
     cg.movFromMem(Rax, Rbp, kVarSse);
   }
 
+  // An `asm fn` body reads a normalized variadic tail instead of the C ABI
+  // registers: `r11` points at the first promoted slot and `r12` is its count.
+  // The fixed prefix is normalized by the body prologue from the argument
+  // registers this thunk has just loaded.
+  if (thunk.asmBody && thunk.variadic) {
+    cg.movFromMem(R11, Rbp, kVarStageBase);
+    cg.movFromMem(R12, Rbp, kVarTailCount);
+  }
+
   // Park the current arena cursor/end where a stored callback will find it.
   // The callback may be invoked by this C function or by a later one that has
   // no callback argument (`set_cb` now, `call_cb` later), so every extern call
@@ -15939,6 +19246,14 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
 
   if (thunk.target.id >= 0) {
     cg.callLabel(thunk.target);
+  } else if (thunk.indirect) {
+    // The address is the payload of the closure's first upvalue cell. `r11` is
+    // the scratch the argument staging already leaves free; `rax` is not usable
+    // here because a variadic call keeps the SSE register count in `al`.
+    cg.movFromMem(R11, Rbp, kSelfSlot);
+    cg.movFromMem(R11, R11, static_cast<std::int64_t>(kAotClosureHeaderSize));
+    cg.movFromMem(R11, R11, 8);
+    cg.callReg(R11);
   } else {
     cg.callExternal(thunk.symbol);
   }
@@ -16041,7 +19356,7 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
 // `VirtualAlloc`/`VirtualProtect` plus an instruction-cache flush.
 void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
                         CodeGen::Label fail, const DataBlob& msgOom, const DataBlob& msgCallback,
-                        int stateSlot, Abi abi, Os os) {
+                        int stateSlot, Abi abi, Os os, bool bareMetal) {
   CodeGen::Label oom = cg.newLabel();
   CodeGen::Label mmapFailed = cg.newLabel();
   CodeGen::Label protectFailed = cg.newLabel();
@@ -16131,12 +19446,24 @@ void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocL
     cg.xorReg(Rdi, Rdi);
     cg.movImm(Rsi, 4096);
     cg.movImm(Rdx, 3);
-    cg.movImm(Rcx, mapFlags);
-    cg.movImm(R8, -1);
-    cg.xorReg(R9, R9);
-    cg.callExternal("mmap");
-    cg.cmpImm32(Rax, -1);
-    cg.jcc(Jcc::Eq, mmapFailed);
+    if (bareMetal) {
+      // The freestanding image has no libc: issue the Linux mmap syscall. The
+      // fourth argument travels in r10 for the syscall ABI, not in rcx.
+      cg.movImm(R10, mapFlags);
+      cg.movImm(R8, -1);
+      cg.xorReg(R9, R9);
+      cg.movImm(Rax, 9);
+      cg.syscallInsn();
+      cg.testReg(Rax);
+      cg.jcc(Jcc::S, mmapFailed);
+    } else {
+      cg.movImm(Rcx, mapFlags);
+      cg.movImm(R8, -1);
+      cg.xorReg(R9, R9);
+      cg.callExternal("mmap");
+      cg.cmpImm32(Rax, -1);
+      cg.jcc(Jcc::Eq, mmapFailed);
+    }
   }
   cg.movToMem(Rbx, 16, Rax);
   cg.xorReg(R11, R11);
@@ -16211,9 +19538,16 @@ void emitCallbackCreate(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocL
     cg.movReg(Rdi, R10);
     cg.movImm(Rsi, 4096);
     cg.movImm(Rdx, 5);
-    cg.callExternal("mprotect");
-    cg.cmpImm32(Rax, -1);
-    cg.jcc(Jcc::Eq, protectFailed);
+    if (bareMetal) {
+      cg.movImm(Rax, 10);
+      cg.syscallInsn();
+      cg.testReg(Rax);
+      cg.jcc(Jcc::S, protectFailed);
+    } else {
+      cg.callExternal("mprotect");
+      cg.cmpImm32(Rax, -1);
+      cg.jcc(Jcc::Eq, protectFailed);
+    }
   }
 
   // The page is intentionally process-lifetime. C may store the function
@@ -16272,7 +19606,7 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig, CodeGen::Lab
                       CodeGen::Label memberGet, CodeGen::Label voidPtrBox, CodeGen::Label fail,
                       const DataBlob& msgOom, const DataBlob& msgType,
                       const DataBlob& msgCStringTooLong, const DataBlob& msgStructReturn,
-                      const DataBlob& msgStructField) {
+                      const DataBlob& msgStructField, const AotStructMessages* returnMessages) {
   constexpr std::int32_t kStageBytes = (6 + 8) * 8;  // six GPRs and eight SSE slots
   const bool win64 = sig.win64;
   // Five callee-saved registers are pushed (rbx, r12-r15), then the stage and
@@ -16333,11 +19667,11 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig, CodeGen::Lab
     cg.push(Rsi);
   }
   cg.subRegImm32(Rsp, frameBytes + 8);
-  cg.movReg(R12, R10);          // the closure context from the stub
-  cg.movFromMem(R15, R12, 16);  // the Oskel global base
-  cg.movFromMem(R11, R12, 24);  // the shared arena state
-  cg.movFromMem(R13, R11, 0);   // the arena cursor
-  cg.movFromMem(R14, R11, 8);   // the arena end
+  if (sig.libraryState) {
+    cg.leaRipData(R12, 0);  // the object's own `.data` block
+  } else {
+    cg.movReg(R12, R10);  // the closure context from the stub
+  }
 
   // Save the C arguments before any helper call. The SSE slots keep the raw
   // bits: a `float` is narrowed back to binary32 below, a `double` is verbatim.
@@ -16354,6 +19688,22 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig, CodeGen::Lab
       cg.movToMem(Rbp, kStageBase + 8 * (6 + i), R11);
     }
   }
+
+  // A library export runs the module body on first entry, which clobbers every
+  // caller-saved register -- so it happens only once the C arguments are staged
+  // above. The state is then read from the block the body published into.
+  if (sig.libraryState) {
+    CodeGen::Label ready = cg.newLabel();
+    cg.movFromMem(R11, R12, 16);
+    cg.testReg(R11);
+    cg.jcc(Jcc::Ne, ready);
+    cg.callLabel(sig.moduleInit);
+    cg.bind(ready);
+  }
+  cg.movFromMem(R15, R12, 16);  // the Oskel global base
+  cg.movFromMem(R11, R12, 24);  // the shared arena state
+  cg.movFromMem(R13, R11, 0);   // the arena cursor
+  cg.movFromMem(R14, R11, 8);   // the arena end
 
   // Assemble each struct parameter's C bytes below the window. A register-class
   // struct contributes one eightbyte per entry; a class-MEMORY struct (or one
@@ -16457,9 +19807,16 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig, CodeGen::Lab
     cg.movToMem(Rbp, slot + 8, Rdx);
   }
 
-  // Call the Oskel closure. The context is an `AotValue` (Func, AotClosure*).
-  cg.movFromMem(Rdi, R12, 0);
-  cg.movFromMem(Rsi, R12, 8);
+  // Call the Oskel closure. A registration keeps it in its context as an
+  // `AotValue` (Func, AotClosure*); a library export reads it from its global
+  // slot, so two exports never share a context word.
+  if (sig.libraryState) {
+    cg.movFromMem(Rdi, R15, 16LL * sig.librarySlot);
+    cg.movFromMem(Rsi, R15, 16LL * sig.librarySlot + 8);
+  } else {
+    cg.movFromMem(Rdi, R12, 0);
+    cg.movFromMem(Rsi, R12, 8);
+  }
   cg.movImm(Rdx, arity);
   cg.leaMem(Rcx, Rbp, kArgs);
   cg.callLabel(call);
@@ -16623,7 +19980,7 @@ void emitCallbackBody(CodeGen& cg, const AotCallbackSignature& sig, CodeGen::Lab
       cg.movToMem(Rbp, kContextSlot, R12);
       cg.movReg(Rbx, Rbp);
       emitStructArgBytes(cg, sig.returnStruct, kStructValue, Rbp, kReturnBuf, memberGet, oom,
-                         allocLabel, fail, msgStructField, kStructScratchBase);
+                         allocLabel, fail, msgStructField, kStructScratchBase, 0, returnMessages);
       cg.movFromMem(R12, Rbp, kContextSlot);
       if (sig.returnMemory) {
         cg.movFromMem(Rdi, Rbp, kSretSlot);
@@ -18432,6 +21789,7 @@ void emitFsListBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   emitPathCopy(cg, R12, env.alloc, env.fail, *env.msgOom, msgNul);
   cg.movToMem(Rbp, kPath, Rax);
   cg.xorReg(Rdi, Rdi);  // kind 0: array
+  cg.xorReg(Rsi, Rsi);  // no capacity hint
   cg.callLabel(env.tableNew);
   cg.movToMem(Rbp, kArray, Rdx);
   cg.movImmToMem(Rbp, kIndex, 0);
@@ -18517,6 +21875,7 @@ void emitFsStatBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
 
   cg.bind(done);
   cg.movImm(Rdi, 1);  // kind 1: map
+  cg.xorReg(Rsi, Rsi);  // no capacity hint
   cg.callLabel(env.tableNew);
   cg.movToMem(Rbp, kMap, Rdx);
   const auto setField = [&](CodeGen::Label key, std::int64_t tag, std::int32_t value) {
@@ -18613,14 +21972,19 @@ void emitClockBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label monotoni
 // because the drain loop only asks "may I run again"; a result array would have
 // to allocate in the middle of the park.
 //
-// The handle returns -1 for a descriptor set the target cannot wait on, and the
-// builtin reports that as a runtime error instead of parking on nothing (a
-// false would spin the scheduler).
+// The handle answers -2 for a descriptor set the target cannot wait on (bare
+// metal) and -1 for a descriptor the host rejects; the builtin reports both as
+// runtime errors instead of parking on nothing (a false would spin the
+// scheduler), with the wording the VM uses for each case. A POSIX `poll` error
+// is already "nothing ready", so the helper answers zero there.
 void emitWaitBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label waitLabel,
                      CodeGen::Label fail, const DataBlob& msgArgc, const DataBlob& msgFds,
                      const DataBlob& msgMany, const DataBlob& msgTimeout, const DataBlob& msgHandle,
-                     const DataBlob& msgUnsupported) {
+                     const DataBlob& msgUnsupported, const DataBlob& msgNeedsFs) {
   constexpr std::int64_t kMaxDescriptors = 64;
+  // The prelude's sentinel for "this target has no descriptor source" (bare
+  // metal); every other negative is the host's invalid-descriptor error.
+  constexpr std::int32_t kWaitUnsupported = -2;
   // 64 descriptors plus the 8-byte buffer offset, rounded up to a multiple of
   // 16. The prologue leaves rsp 16-byte aligned, so a frame that is not a
   // multiple of 16 leaves every call inside it 8 mod 16, and the fail sink's
@@ -18639,6 +22003,7 @@ void emitWaitBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label waitLabel
   CodeGen::Label descriptorOk = cg.newLabel();
   CodeGen::Label notReleased = cg.newLabel();
   CodeGen::Label next = cg.newLabel();
+  CodeGen::Label unsupported = cg.newLabel();
   CodeGen::Label supported = cg.newLabel();
 
   cg.bind(label);
@@ -18715,8 +22080,13 @@ void emitWaitBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label waitLabel
   cg.movReg(Rsi, Rbx);
   cg.movReg(Rdx, R12);
   cg.callLabel(waitLabel);
+  cg.cmpImm32(Rax, kWaitUnsupported);
+  cg.jcc(Jcc::Eq, unsupported);
   cg.cmpImm32(Rax, 0);
   cg.jcc(Jcc::Ge, supported);
+  emitFailCall(cg, fail, msgNeedsFs);
+
+  cg.bind(unsupported);
   emitFailCall(cg, fail, msgUnsupported);
 
   cg.bind(supported);
@@ -18892,8 +22262,11 @@ constexpr std::int64_t kThreadRecordSize = 96;
 // `SRWLOCK` (8) on Windows, so the record is sized for the largest and the
 // allocator's 8-byte alignment is what `pthread_mutex_init` requires.
 constexpr std::int64_t kMutexRecordMagic = 0x4F534B454C4D5458;  // "OSKELMTX"
+// Darwin's `pthread_mutex_init` clears the opaque storage with aligned stores,
+// so the record base is 16-byte aligned and the storage starts at 16; glibc is
+// happy with either. The record is sized for the larger host (64 bytes).
 constexpr std::int64_t kMutexRecordSize = 80;
-constexpr std::int64_t kMutexStorageOffset = 8;
+constexpr std::int64_t kMutexStorageOffset = 16;
 // The handle table is a fixed array of record pointers in a hidden global: the
 // id the builtins hand out is a 1-based index into it, so a forged id is a
 // clean error rather than a wild read.
@@ -18938,7 +22311,8 @@ constexpr std::int64_t kThreadJoinedOffset = 88;
 // at the program's table, copies the argument array into the lowering's
 // downward-growing window, and calls the closure through `oskel_call`.
 void emitThreadEntry(CodeGen& cg, CodeGen::Label label, const RuntimeHandles& entry,
-                     CodeGen::Label call, CodeGen::Label fail, const DataBlob& msgOom) {
+                     CodeGen::Label call, CodeGen::Label fail, const DataBlob& msgOom,
+                     CodeGen::Label prepareChunk, CodeGen::Label registerChunk, int gcStateSlot) {
   CodeGen::Label copy = cg.newLabel();
   CodeGen::Label copyDone = cg.newLabel();
   CodeGen::Label oom = cg.newLabel();
@@ -18954,10 +22328,24 @@ void emitThreadEntry(CodeGen& cg, CodeGen::Label label, const RuntimeHandles& en
   cg.subRegImm32(Rsp, 8);  // five pushes leave rsp 8 mod 16
   cg.movReg(Rbx, Rdi);     // record
   cg.movFromMem(R15, Rbx, kThreadGlobalOffset);
+  // The worker's arena is its own chain: clearing r13/r14 first keeps
+  // `oskel_arena_grow` from reading the parent's chunk footer (its length would
+  // size the worker's first chunk) and keeps a worker's rewind from ever
+  // walking into a chunk another thread owns.
+  cg.xorReg(R13, R13);
+  cg.xorReg(R14, R14);
   cg.movImm(Rdi, kAotArenaSize);
   cg.callLabel(entry.arenaGrow);
   cg.testReg(Rax);
   cg.jcc(Jcc::Eq, oom);
+  // A worker's chunk joins the collector's list: a value the worker returns
+  // stays live in it after the worker is gone, and the sweep has to see it.
+  cg.callLabel(prepareChunk);
+  if (gcStateSlot >= 0) {
+    cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
+    cg.movToMem(kAotArenaEnd, kAotArenaFooterState, R10);
+  }
+  cg.callLabel(registerChunk);
 
   cg.movFromMem(R8, Rbx, kThreadArgsBlockOffset);
   cg.movFromMem(R9, Rbx, kThreadArgsCountOffset);
@@ -18992,6 +22380,15 @@ void emitThreadEntry(CodeGen& cg, CodeGen::Label label, const RuntimeHandles& en
   cg.movToMem(Rbx, kThreadResultTagOffset, Rax);
   cg.movToMem(Rbx, kThreadResultPayloadOffset, Rdx);
   cg.movImmToMem(Rbx, kThreadDoneOffset, 1);
+  // The collector stays quiescent while any worker is alive (see
+  // `oskel_gc_collect`), so the count has to come back down before this one
+  // stops touching the runtime.
+  if (gcStateSlot >= 0) {
+    cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
+    cg.movFromMem(R11, R10, kGcThreads);
+    cg.subRegImm32(R11, 1);
+    cg.movToMem(R10, kGcThreads, R11);
+  }
 
   cg.leaMem(Rsp, Rbp, -40);
   cg.pop(R15);
@@ -19025,7 +22422,7 @@ void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Run
                         const DataBlob& msgMutexLockId, const DataBlob& msgMutexUnlockArgc,
                         const DataBlob& msgMutexUnlockId, const DataBlob& msgMutexInvalid,
                         const DataBlob& msgMutexTableFull, int mutexTableSlot,
-                        const DataBlob& msgUnsupported) {
+                        const DataBlob& msgUnsupported, int gcStateSlot) {
   // threadStart(fn, args)
   {
     CodeGen::Label arityOk = cg.newLabel();
@@ -19116,6 +22513,14 @@ void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Run
     cg.movImmToMem(R12, kThreadDoneOffset, 0);
     cg.movImmToMem(R12, kThreadJoinedOffset, 0);
 
+    // A worker is visible to the collector from the moment it can allocate, so
+    // the count goes up before the thread exists, not inside it.
+    if (gcStateSlot >= 0) {
+      cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
+      cg.movFromMem(R11, R10, kGcThreads);
+      cg.addImm32(R11, 1);
+      cg.movToMem(R10, kGcThreads, R11);
+    }
     cg.leaRipLabel(Rdi, threadEntry);
     cg.movReg(Rsi, R12);
     cg.callLabel(entry.threadCreate);
@@ -19354,10 +22759,13 @@ void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Run
       cg.addImm32(R12, 1);
       cg.jmp(scan);
       cg.bind(claim);
-      cg.movImm(Rdi, kMutexRecordSize);
+      cg.movImm(Rdi, kMutexRecordSize + 16);
       cg.callLabel(handles.alloc);
       cg.testReg(Rax);
       cg.jcc(Jcc::Eq, oom);
+      cg.addImm32(Rax, 15);
+      cg.movImm(R11, -16);
+      cg.andReg(Rax, R11);
       cg.movImm(R11, kMutexRecordMagic);
       cg.movToMem(Rax, 0, R11);
       // Publish before preparing the storage: `mutexInit` may clobber rax, and
@@ -19588,6 +22996,7 @@ void emitChannelBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Ru
   };
 
   auto emitChannelReturn = [&]() {
+    cg.addImm32(Rsp, 64);
     cg.pop(R12);
     cg.pop(Rbx);
     epilogue(cg);
@@ -19655,10 +23064,13 @@ void emitChannelBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Ru
     cg.addImm32(R12, 1);
     cg.jmp(scan);
     cg.bind(claim);
-    cg.movImm(Rdi, kChannelRecordSize);
+    cg.movImm(Rdi, kChannelRecordSize + 16);
     cg.callLabel(handles.alloc);
     cg.testReg(Rax);
     cg.jcc(Jcc::Eq, oom);
+    cg.addImm32(Rax, 15);
+    cg.movImm(R11, -16);
+    cg.andReg(Rax, R11);
     cg.movImm(R11, kChannelRecordMagic);
     cg.movToMem(Rax, 0, R11);
     // Publish before preparing the storage: the init thunks may clobber rax.
@@ -19898,31 +23310,35 @@ void emitChannelBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Ru
   }
 }
 
-void emitThreadRuntime(
-    CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry, CodeGen::Label fail,
-    const DataBlob& msgOom, const DataBlob& msgStartArgc, const DataBlob& msgStartFunc,
-    const DataBlob& msgStartArgs, const DataBlob& msgCreateFail, const DataBlob& msgJoinArgc,
-    const DataBlob& msgJoinId, const DataBlob& msgJoinInvalid, const DataBlob& msgJoinJoined,
-    const DataBlob& msgJoinFail, const DataBlob& msgIsAliveArgc, const DataBlob& msgYieldArgc,
-    const DataBlob& msgSleepArgc, const DataBlob& msgSleepId, const DataBlob& msgCurrentArgc,
-    const DataBlob& msgMutexCreateArgc, const DataBlob& msgMutexLockArgc,
-    const DataBlob& msgMutexLockId, const DataBlob& msgMutexUnlockArgc,
-    const DataBlob& msgMutexUnlockId, const DataBlob& msgMutexInvalid,
-    const DataBlob& msgMutexTableFull, int mutexTableSlot, const DataBlob& msgChannelCreateArgc,
-    const DataBlob& msgChannelCreateCapacity, const DataBlob& msgChannelSendArgc,
-    const DataBlob& msgChannelSendId, const DataBlob& msgChannelReceiveArgc,
-    const DataBlob& msgChannelReceiveId, const DataBlob& msgChannelCloseArgc,
-    const DataBlob& msgChannelCloseId, const DataBlob& msgChannelTableFull,
-    const DataBlob& msgChannelPrefix, const DataBlob& msgChannelNotExist,
-    const DataBlob& msgChannelIsClosed, int channelTableSlot, const DataBlob& msgUnsupported) {
+void emitThreadRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
+                       CodeGen::Label fail, const DataBlob& msgOom, const DataBlob& msgStartArgc,
+                       const DataBlob& msgStartFunc, const DataBlob& msgStartArgs,
+                       const DataBlob& msgCreateFail, const DataBlob& msgJoinArgc,
+                       const DataBlob& msgJoinId, const DataBlob& msgJoinInvalid,
+                       const DataBlob& msgJoinJoined, const DataBlob& msgJoinFail,
+                       const DataBlob& msgIsAliveArgc, const DataBlob& msgYieldArgc,
+                       const DataBlob& msgSleepArgc, const DataBlob& msgSleepId,
+                       const DataBlob& msgCurrentArgc, const DataBlob& msgMutexCreateArgc,
+                       const DataBlob& msgMutexLockArgc, const DataBlob& msgMutexLockId,
+                       const DataBlob& msgMutexUnlockArgc, const DataBlob& msgMutexUnlockId,
+                       const DataBlob& msgMutexInvalid, const DataBlob& msgMutexTableFull,
+                       int mutexTableSlot, const DataBlob& msgChannelCreateArgc,
+                       const DataBlob& msgChannelCreateCapacity, const DataBlob& msgChannelSendArgc,
+                       const DataBlob& msgChannelSendId, const DataBlob& msgChannelReceiveArgc,
+                       const DataBlob& msgChannelReceiveId, const DataBlob& msgChannelCloseArgc,
+                       const DataBlob& msgChannelCloseId, const DataBlob& msgChannelTableFull,
+                       const DataBlob& msgChannelPrefix, const DataBlob& msgChannelNotExist,
+                       const DataBlob& msgChannelIsClosed, int channelTableSlot,
+                       const DataBlob& msgUnsupported, int gcStateSlot) {
   CodeGen::Label threadEntry = cg.newLabel();
-  emitThreadEntry(cg, threadEntry, entry, handles.call, fail, msgOom);
+  emitThreadEntry(cg, threadEntry, entry, handles.call, fail, msgOom, handles.gcPrepare,
+                  handles.gcRegisterChunk, gcStateSlot);
   emitThreadBuiltins(cg, handles, entry, threadEntry, fail, msgOom, msgStartArgc, msgStartFunc,
                      msgStartArgs, msgCreateFail, msgJoinArgc, msgJoinId, msgJoinInvalid,
                      msgJoinJoined, msgJoinFail, msgIsAliveArgc, msgYieldArgc, msgSleepArgc,
                      msgSleepId, msgCurrentArgc, msgMutexCreateArgc, msgMutexLockArgc,
                      msgMutexLockId, msgMutexUnlockArgc, msgMutexUnlockId, msgMutexInvalid,
-                     msgMutexTableFull, mutexTableSlot, msgUnsupported);
+                     msgMutexTableFull, mutexTableSlot, msgUnsupported, gcStateSlot);
   emitChannelBuiltins(cg, handles, entry, fail, msgOom, msgChannelCreateArgc,
                       msgChannelCreateCapacity, msgChannelSendArgc, msgChannelSendId,
                       msgChannelReceiveArgc, msgChannelReceiveId, msgChannelCloseArgc,
@@ -20108,8 +23524,7 @@ struct WinLoaderModules {
 void emitDlsymBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
                       CodeGen::Label voidPtrBox, CodeGen::Label fail, const DataBlob& msgArgc,
                       const DataBlob& msgHandleType, const DataBlob& msgNameType,
-                      const DataBlob& msgResolve, bool win64,
-                      const WinLoaderModules* winModules) {
+                      const DataBlob& msgResolve, bool win64, const WinLoaderModules* winModules) {
   constexpr std::int32_t kLib = -24;
   constexpr std::int32_t kName = -32;
   constexpr std::int32_t kCStr = -40;
@@ -20202,12 +23617,16 @@ void emitDlsymBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLab
     // A handle to the image (or to one DLL) exports only its own names, while
     // the VM's `dlsym` searches the process: the C runtime and kernel32 too.
     // Widening the search here keeps `dlsym(dlopen(nil), "strlen")` answering
-    // the same on both engines.
+    // the same on both engines. `LoadLibraryA`, not `GetModuleHandleA`: a hosted
+    // image linked `/MT` carries the C runtime statically, so `ucrtbase.dll` is
+    // not in the process until something asks for it and the handle lookup found
+    // nothing -- `dlsym(self, "strlen")` answered "cannot resolve" on the
+    // Windows runner while the VM, which links the shared CRT, resolved it.
     for (const DataBlob* moduleName :
          {&winModules->kernel32, &winModules->ucrtbase, &winModules->msvcrt}) {
       CodeGen::Label next = cg.newLabel();
       cg.leaRipLabel(arg0, moduleName->label);
-      cg.callExternal("GetModuleHandleA");
+      cg.callExternal("LoadLibraryA");
       cg.testReg(Rax);
       cg.jcc(Jcc::Eq, next);
       cg.movReg(arg0, Rax);
@@ -20238,15 +23657,160 @@ void emitDlsymBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLab
   epilogue(cg);
 }
 
+// `cfn(address, "signature"[, name])` (BACKLOG §6 item 46). The prototype must
+// be one the compiler saw as a literal, because the ABI decides how the
+// arguments are marshalled and that decision is made when the image is built.
+// Each literal therefore already has a thunk; this body compares the string the
+// program passed against the literals in the image and, on a match, builds a
+// closure over that thunk with the address in its first upvalue cell, which the
+// thunk reads back to make the call. Anything else -- a prototype computed at
+// run time -- is the one error, worded so the fix is the `extern "C"` block that
+// would have produced the same thunk at build time.
+void emitCfnBuiltin(CodeGen& cg, CodeGen::Label label,
+                    const std::vector<AotCfnSignature>& signatures, CodeGen::Label closure,
+                    CodeGen::Label cellNew, CodeGen::Label fail, const DataBlob& msgArity,
+                    const DataBlob& msgAddrType, const DataBlob& msgSigType,
+                    const DataBlob& msgZeroAddress, const DataBlob& msgUnresolved) {
+  constexpr std::int32_t kAddr = -24;
+  constexpr std::int32_t kSig = -32;
+  constexpr std::int32_t kClosure = -40;
+
+  CodeGen::Label argcOk = cg.newLabel();
+  CodeGen::Label addrOk = cg.newLabel();
+  CodeGen::Label addrKindOk = cg.newLabel();
+  CodeGen::Label sigOk = cg.newLabel();
+  CodeGen::Label noMatch = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 64);  // scratch slots (rsp stays 16-byte aligned)
+
+  // The engine takes two or three arguments; the third only labels the value.
+  cg.cmpImm32(Rsi, 2);
+  cg.jcc(Jcc::Eq, argcOk);
+  cg.cmpImm32(Rsi, 3);
+  cg.jcc(Jcc::Eq, argcOk);
+  emitArityFailCall(cg, msgArity);
+  cg.bind(argcOk);
+
+  // Argument 0 is the `ptr` handle a `dlsym` produced; its payload is the
+  // address. A handle of another kind is the engine's error, not a call.
+  cg.movFromMem(Rbx, Rdi, 0);
+  cg.movFromMem(R12, Rdi, 8);
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagPtr));
+  cg.jcc(Jcc::Eq, addrOk);
+  emitTypeTailFail(cg, msgAddrType, Rbx, R12);
+  cg.bind(addrOk);
+  cg.movFromMem(Rax, R12, kPtrKindOffset);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kPtrKindVoid));
+  cg.jcc(Jcc::Eq, addrKindOk);
+  emitTypeTailFail(cg, msgAddrType, Rbx, R12);
+  cg.bind(addrKindOk);
+  cg.movFromMem(Rax, R12, kPtrDataOffset);
+  // The null address is not a callable in either engine, and the engine words
+  // the name it was given; the image quotes the default spelling.
+  CodeGen::Label nonZero = cg.newLabel();
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, nonZero);
+  emitFailCall(cg, fail, msgZeroAddress);
+  cg.bind(nonZero);
+  cg.movToMem(Rbp, kAddr, Rax);
+
+  // Argument 1 is the prototype text.
+  cg.movFromMem(Rbx, Rdi, -16);
+  cg.movFromMem(R12, Rdi, -8);
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagStr));
+  cg.jcc(Jcc::Eq, sigOk);
+  emitTypeTailFail(cg, msgSigType, Rbx, R12);
+  cg.bind(sigOk);
+  cg.movToMem(Rbp, kSig, R12);
+
+  // The dispatch compares the program's text with each literal in place. The
+  // strings are `AotString`s (a length followed by the bytes), so a length
+  // check followed by a byte walk is the whole test; no helper is involved
+  // because the compare helpers live in another function's local scope.
+  std::vector<CodeGen::Label> matched;
+  matched.reserve(signatures.size());
+  for (const AotCfnSignature& signature : signatures) {
+    matched.push_back(cg.newLabel());
+    CodeGen::Label next = cg.newLabel();
+    CodeGen::Label loop = cg.newLabel();
+    CodeGen::Label equal = cg.newLabel();
+    cg.movFromMem(R8, Rbp, kSig);  // the program's string
+    cg.leaRipLabel(R9, signature.text);
+    cg.movFromMem(R10, R8, 0);  // its length
+    cg.movFromMem(R11, R9, 0);  // the literal's length
+    cg.cmpReg(R10, R11);
+    cg.jcc(Jcc::Ne, next);
+    cg.addImm32(R8, static_cast<std::int32_t>(kStringDataOffset));
+    cg.addImm32(R9, static_cast<std::int32_t>(kStringDataOffset));
+    cg.bind(loop);
+    cg.testReg(R10);
+    cg.jcc(Jcc::Eq, equal);
+    cg.movzxFromMem(R11, R8, 0);
+    cg.movzxFromMem(Rcx, R9, 0);
+    cg.cmpReg(R11, Rcx);
+    cg.jcc(Jcc::Ne, next);
+    cg.addImm32(R8, 1);
+    cg.addImm32(R9, 1);
+    cg.subRegImm32(R10, 1);
+    cg.jmp(loop);
+    cg.bind(equal);
+    cg.jmp(matched.back());
+    cg.bind(next);
+  }
+  cg.jmp(noMatch);
+
+  for (std::size_t i = 0; i < signatures.size(); ++i) {
+    const AotCfnSignature& signature = signatures[i];
+    cg.bind(matched[i]);
+    cg.leaRipLabel(Rdi, signature.body);
+    cg.movImm(Rsi, static_cast<std::int64_t>(signature.arity));
+    cg.movImm(Rdx, 1);    // one upvalue: the address cell
+    cg.xorReg(Rcx, Rcx);  // no display text, so the value renders as `<fn>`
+    cg.callLabel(closure);
+    cg.movToMem(Rbp, kClosure, Rdx);
+    cg.movImm(Rdi, kTagInt);
+    cg.movFromMem(Rsi, Rbp, kAddr);
+    cg.callLabel(cellNew);
+    cg.movFromMem(R10, Rbp, kClosure);
+    cg.movToMem(R10, static_cast<std::int64_t>(kAotClosureHeaderSize), Rax);
+    cg.movImm(Rax, kTagFunc);
+    cg.movReg(Rdx, R10);
+    cg.jmp(done);
+  }
+
+  cg.bind(noMatch);
+  emitFailCall(cg, fail, msgUnresolved);
+
+  cg.bind(done);
+  cg.addImm32(Rsp, 64);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+}
+
 void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
                     const std::vector<AotExternThunk>* externThunks, bool hosted, bool hasInput,
                     bool bareMetal, int randomStateSlot, int pcallHandlerSlot,
                     const AotRuntimeExtras& extras,
-                    const std::vector<AotCallbackSignature>* callbacks, int pcallKeySlot) {
+                    const std::vector<AotCallbackSignature>* callbacks, int pcallKeySlot,
+                    int dtoaSlot) {
   // Constant text, bound after all code so nothing falls through into it.
   std::vector<DataBlob> data;
   auto addText = [&](const char* text) {
     DataBlob blob{cg.newLabel(), std::string(text)};
+    data.push_back(std::move(blob));
+    return data.back();
+  };
+  auto addTextString = [&](const std::string& text) { return addText(text.c_str()); };
+  // Arbitrary bytes, not a NUL-terminated string: the source snippet must keep
+  // embedded NULs and every byte exactly as the file spelled them.
+  auto addBytes = [&](std::string bytes) {
+    DataBlob blob{cg.newLabel(), std::move(bytes)};
     data.push_back(std::move(blob));
     return data.back();
   };
@@ -20279,9 +23843,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   // invalidate a reference held by an emit helper below.
   DataBlob msgTypes = addText("unsupported operand types");
   DataBlob msgPow = addText("unsupported operand types for '**':");
-  DataBlob msgDivZero = addText("division by zero");
-  DataBlob msgShift = addText("shift count must be between 0 and 63");
-  DataBlob msgBit = addText("unsupported operand types for");
+  DataBlob msgDivZero = addText(messages::kDivisionByZero);
+  DataBlob msgShift = addText(messages::kShiftCountMustBeBetween0And63);
+  DataBlob msgBit = addText(messages::kUnsupportedOperandTypesFor);
   DataBlob msgAnd = addText(" and");
   DataBlob msgArithAdd = addText("unsupported operand types for '+':");
   DataBlob msgArithSub = addText("unsupported operand types for '-':");
@@ -20293,11 +23857,12 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgBitXor = addText("unsupported operand types for '^':");
   DataBlob msgShiftLeft = addText("unsupported operand types for '<<':");
   DataBlob msgShiftRight = addText("unsupported operand types for '>>':");
-  DataBlob msgNeg = addText("unsupported unary operator for type");
-  DataBlob msgBitNot = addText("unsupported unary operator for type");
+  DataBlob msgNeg = addText(messages::kUnsupportedUnaryOperatorForType);
+  DataBlob msgBitNot = addText(messages::kUnsupportedUnaryOperatorForType);
   DataBlob msgCompare = addText("cannot compare");
   DataBlob msgPrint = addText("cannot print this value");
-  DataBlob msgOom = addText("out of memory");
+  DataBlob msgOom = addText(messages::kOutOfMemory);
+  DataBlob msgUnusedMethod = addText("method is not available in this image");
   DataBlob msgThreadStartArgc = addText("threadStart() expects 2 arguments");
   DataBlob msgThreadStartFunc = addText("threadStart() expects a function");
   DataBlob msgThreadStartArgs = addText("threadStart() expects an argument array");
@@ -20336,16 +23901,16 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgChannelPrefix = addText("channel ");
   DataBlob msgChannelNotExist = addText(" does not exist");
   DataBlob msgChannelIsClosed = addText(" is closed");
-  DataBlob msgCallNonFunc = addText("cannot call a value of type");
+  DataBlob msgCallNonFunc = addText(messages::kCannotCallAValueOfType);
   DataBlob msgArity = addText("wrong number of arguments");
-  DataBlob msgArrayIndexType = addText("array index must be an integer");
+  DataBlob msgArrayIndexType = addText(messages::kArrayIndexMustBeAnInteger);
   DataBlob msgInsertIndexType = addText("insert() expects an integer index");
   DataBlob msgRemoveAtIndexType = addText("removeAt() expects an integer index");
-  DataBlob msgStringIndexType = addText("string index must be an integer");
-  DataBlob msgMapKeyType = addText("map keys must be strings");
-  DataBlob msgBadIndex = addText("cannot index a value of type");
-  DataBlob msgNoMember = addText("type has no member");
-  DataBlob msgImmutable = addText("strings are immutable");
+  DataBlob msgStringIndexType = addText(messages::kStringIndexMustBeAnInteger);
+  DataBlob msgMapKeyType = addText(messages::kMapKeysMustBeStrings);
+  DataBlob msgBadIndex = addText(messages::kCannotIndexAValueOfType);
+  DataBlob msgNoMember = addText(messages::kTypeHasNoMember);
+  DataBlob msgImmutable = addText(messages::kStringsAreImmutable);
   DataBlob msgPopArgc = addText("pop() expects 0 arguments");
   DataBlob msgShiftArgc = addText("shift() expects 0 arguments");
   DataBlob msgUnshiftArgc = addText("unshift() expects 1 argument");
@@ -20358,7 +23923,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgArraySliceStart = addText("slice() expects an integer start");
   DataBlob msgArraySliceEnd = addText("slice() expects an integer end");
   DataBlob msgConcatArgc = addText("concat() expects 1 argument");
-  DataBlob msgConcatType = addText("concat() expects an array");
+  DataBlob msgConcatType = addText(messages::kConcatExpectsAnArray);
   DataBlob msgReversedArgc = addText("reversed() expects 0 arguments");
   DataBlob msgCloneArgc = addText("clone() expects 0 arguments");
   DataBlob msgMapArgc = addText("map() expects 1 argument");
@@ -20375,14 +23940,13 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgAnyNotFunction = addText("any() must be a function");
   DataBlob msgAllNotFunction = addText("all() must be a function");
   DataBlob msgReduceNotFunction = addText("reduce() must be a function");
-  DataBlob msgReduceEmpty =
-      addText("reduce() of an empty array needs an initial value");
+  DataBlob msgReduceEmpty = addText(messages::kReduceOfAnEmptyArrayNeedsAnInitialValue);
   DataBlob msgSumArgc = addText("sum() expects 0 arguments");
-  DataBlob msgSumType = addText("sum() expects an array of numbers");
+  DataBlob msgSumType = addText(messages::kSumExpectsAnArrayOfNumbers);
   DataBlob msgJoinArgc = addText("join() expects between 0 and 1 arguments");
   DataBlob msgSortArgc = addText("sort() expects between 0 and 1 arguments");
   DataBlob msgSortedArgc = addText("sorted() expects between 0 and 1 arguments");
-  DataBlob msgSortCmp = addText("sort comparator must return a bool");
+  DataBlob msgSortCmp = addText(messages::kSortComparatorMustReturnABool);
   DataBlob msgSortedCmp = addText("sorted comparator must return a bool");
   DataBlob msgUpperArgc = addText("upper() expects 0 arguments");
   DataBlob msgLowerArgc = addText("lower() expects 0 arguments");
@@ -20403,8 +23967,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgStrReversedArgc = addText("reversed() expects 0 arguments");
   DataBlob msgRepeatArgc = addText("repeat() expects 1 argument");
   DataBlob msgRepeatType = addText("repeat() expects an integer count");
-  DataBlob msgRepeatNegative = addText("repeat() count cannot be negative");
-  DataBlob msgRepeatTooLarge = addText("repeat() result is too large");
+  DataBlob msgRepeatNegative = addText(messages::kRepeatCountCannotBeNegative);
+  DataBlob msgRepeatTooLarge = addText(messages::kRepeatResultIsTooLarge);
   DataBlob msgSplitArgc = addText("split() expects between 0 and 1 arguments");
   DataBlob msgSplitType = addText("split() expects a string separator");
   DataBlob msgLinesArgc = addText("lines() expects 0 arguments");
@@ -20412,23 +23976,43 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgReplaceArgc = addText("replace() expects 2 arguments");
   DataBlob msgReplaceSearchType = addText("replace() expects a string search text");
   DataBlob msgReplaceReplType = addText("replace() expects a string replacement text");
-  DataBlob msgReplaceEmpty = addText("replace() search text cannot be empty");
+  DataBlob msgReplaceEmpty = addText(messages::kReplaceSearchTextCannotBeEmpty);
   DataBlob msgReplaceFirstArgc = addText("replaceFirst() expects 2 arguments");
   DataBlob msgReplaceFirstSearchType =
       addText("replaceFirst() expects a string search text");
   DataBlob msgReplaceFirstReplType =
       addText("replaceFirst() expects a string replacement text");
-  DataBlob msgReplaceFirstEmpty = addText("replaceFirst() search text cannot be empty");
+  DataBlob msgReplaceFirstEmpty = addText(messages::kReplaceFirstSearchTextCannotBeEmpty);
   DataBlob msgPadStartArgc = addText("padStart() expects between 1 and 2 arguments");
   DataBlob msgPadStartWidthType = addText("padStart() expects an integer width");
   DataBlob msgPadStartFillType = addText("padStart() expects a string fill");
-  DataBlob msgPadStartEmpty = addText("padStart() fill cannot be empty");
-  DataBlob msgPadStartTooLarge = addText("padStart() result is too large");
+  DataBlob msgPadStartEmpty = addText(messages::kPadStartFillCannotBeEmpty);
+  DataBlob msgPadStartTooLarge = addText(messages::kPadStartResultIsTooLarge);
   DataBlob msgPadEndArgc = addText("padEnd() expects between 1 and 2 arguments");
   DataBlob msgPadEndWidthType = addText("padEnd() expects an integer width");
   DataBlob msgPadEndFillType = addText("padEnd() expects a string fill");
-  DataBlob msgPadEndEmpty = addText("padEnd() fill cannot be empty");
-  DataBlob msgPadEndTooLarge = addText("padEnd() result is too large");
+  DataBlob msgPadEndEmpty = addText(messages::kPadEndFillCannotBeEmpty);
+  DataBlob msgPadEndTooLarge = addText(messages::kPadEndResultIsTooLarge);
+  DataBlob msgByteAtArgc = addText("byteAt() expects 1 argument");
+  DataBlob msgByteAtType = addText(messages::kByteAtExpectsAnIntegerIndex);
+  DataBlob msgByteAtRange = addText(messages::kByteAtIndexOutOfRange);
+  DataBlob msgByteIndexOfArgc = addText("byteIndexOf() expects between 1 and 2 arguments");
+  DataBlob msgByteIndexOfType = addText(messages::kByteIndexOfExpectsAnIntegerByte);
+  DataBlob msgByteIndexOfRange = addText(messages::kByteIndexOfByteMustBeIn0255);
+  DataBlob msgByteIndexOfStartType = addText(messages::kByteIndexOfExpectsAnIntegerStart);
+  DataBlob msgByteSliceArgc = addText("byteSlice() expects 2 arguments");
+  DataBlob msgByteSliceStartType = addText(messages::kByteSliceExpectsAnIntegerStart);
+  DataBlob msgByteSliceEndType = addText(messages::kByteSliceExpectsAnIntegerEnd);
+  DataBlob msgParseIntAtArgc = addText("parseIntAt() expects 1 argument");
+  DataBlob msgParseIntAtType = addText(messages::kParseIntAtExpectsAnIntegerOffset);
+  DataBlob msgParseIntAtRange = addText(messages::kParseIntAtOffsetOutOfRange);
+  DataBlob msgParseIntAtNoDigits = addText(messages::kParseIntAtNoDigitsAtOffset);
+  DataBlob msgParseIntAtOverflow = addText(messages::kCannotConvertThisStringToInt);
+  DataBlob msgParseDoubleAtArgc = addText("parseDoubleAt() expects 1 argument");
+  DataBlob msgParseDoubleAtType = addText(messages::kParseDoubleAtExpectsAnIntegerOffset);
+  DataBlob msgParseDoubleAtRange = addText(messages::kParseDoubleAtOffsetOutOfRange);
+  DataBlob msgParseDoubleAtNoNumber = addText(messages::kParseDoubleAtNoNumberAtOffset);
+  DataBlob msgParseDoubleAtOutOfRange = addText(messages::kCannotConvertThisStringToDouble);
   // The bound map methods (PHASE 7c.3g). `clear`/`clone` reuse the array
   // messages above, their text being identical.
   DataBlob msgMapKeysArgc = addText("keys() expects 0 arguments");
@@ -20443,19 +24027,19 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgMapDeleteArgc = addText("delete() expects 1 argument");
   DataBlob msgMapDeleteKeyType = addText("delete() expects a string key");
   DataBlob msgMapMergeArgc = addText("merge() expects 1 argument");
-  DataBlob msgMapMergeType = addText("merge() expects a map");
+  DataBlob msgMapMergeType = addText(messages::kMergeExpectsAMap);
   DataBlob msgToArrayArgc = addText("toArray() expects 0 arguments");
-  DataBlob msgToArrayTooLarge = addText("range is too large to convert to an array");
-  DataBlob msgRangeIntType = addText("range membership requires an integer");
+  DataBlob msgToArrayTooLarge = addText(messages::kRangeIsTooLargeToConvertToAnArray);
+  DataBlob msgRangeIntType = addText(messages::kRangeMembershipRequiresAnInteger);
   DataBlob msgBadAssign = addText("cannot assign to an index of a value of type");
-  DataBlob msgBadField = addText("cannot set a field on a value of type");
-  DataBlob msgClassIndex = addText("cannot index a class instance; use .field");
+  DataBlob msgBadField = addText(messages::kCannotSetAFieldOnAValueOfType);
+  DataBlob msgClassIndex = addText(messages::kCannotIndexAClassInstanceUseField);
   DataBlob msgBadIn = addText("operator 'in' is not supported for");
-  DataBlob msgMapMembershipKey = addText("map membership requires a string key");
-  DataBlob msgStringMembershipOperand = addText("string membership requires a string operand");
+  DataBlob msgMapMembershipKey = addText(messages::kMapMembershipRequiresAStringKey);
+  DataBlob msgStringMembershipOperand = addText(messages::kStringMembershipRequiresAStringOperand);
   DataBlob msgMapValue = addText("key/value iteration ('for k, v in ...') requires a map");
-  DataBlob msgNotIterable = addText("cannot iterate over a value of type");
-  DataBlob msgNonNull = addText("unexpected nil (non-null assertion '!!' failed)");
+  DataBlob msgNotIterable = addText(messages::kCannotIterateOverAValueOfType);
+  DataBlob msgNonNull = addText(messages::kUnexpectedNilNonNullAssertionFailed);
   DataBlob msgStrBad = addText("cannot render this value to a string");
   DataBlob textTrue = addText("true");
   DataBlob textFalse = addText("false");
@@ -20475,13 +24059,13 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob textClassClose = addText(" }");
   DataBlob textCloseBrace = addText("}");
   DataBlob textEllipsis = addText("...");
-  DataBlob msgRangeBounds = addText("range bounds must be integers");
-  DataBlob msgSliceStart = addText("slice start must be an integer");
-  DataBlob msgSliceEnd = addText("slice end must be an integer");
-  DataBlob msgSliceStepType = addText("slice step must be an integer");
-  DataBlob msgSliceStep = addText("slice step must not be zero");
-  DataBlob msgSliceType = addText("cannot slice a value of type");
-  DataBlob msgSetClassArgc = addText("$setClass() expects 3 arguments");
+  DataBlob msgRangeBounds = addText(messages::kRangeBoundsMustBeIntegers);
+  DataBlob msgSliceStart = addText(messages::kSliceStartMustBeAnInteger);
+  DataBlob msgSliceEnd = addText(messages::kSliceEndMustBeAnInteger);
+  DataBlob msgSliceStepType = addText(messages::kSliceStepMustBeAnInteger);
+  DataBlob msgSliceStep = addText(messages::kSliceStepMustNotBeZero);
+  DataBlob msgSliceType = addText(messages::kCannotSliceAValueOfType);
+  DataBlob msgSetClassArgc = addText(messages::kSetClassExpects3Arguments);
   DataBlob textQuote = addText("\"");
   DataBlob textEscQuote = addText("\\\"");
   DataBlob textEscBackslash = addText("\\\\");
@@ -20506,12 +24090,12 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   // same two names the hosted `Value::typeName` returns.
   DataBlob typeNamePtr = addText("ptr");
   DataBlob typeNameCString = addText("cstring");
-  DataBlob msgErrorCodeType = addText("error() expects an integer code");
+  DataBlob msgErrorCodeType = addText(messages::kErrorExpectsAnIntegerCode);
   DataBlob msgErrorArgc = addText("error() expects between 1 and 2 arguments");
   DataBlob textError = addText("error(");
   DataBlob textCloseParen = addText(")");
   DataBlob textOskelPrefix = addText("oskel: ");
-  DataBlob msgLenType = addText("len() is not defined for values of type");
+  DataBlob msgLenType = addText(messages::kLenIsNotDefinedForValuesOfType);
   // The arity guard every fixed-arity builtin now has: without it a call with
   // the wrong count read a window that was never written (or ignored the extra
   // argument) while the VM raised "expects 1 argument". The count is appended by
@@ -20525,27 +24109,27 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgOrdArgc = addText("ord() expects 1 argument");
   DataBlob msgChrArgc = addText("chr() expects 1 argument");
   DataBlob msgOrdType = addText("ord() expects a string argument");
-  DataBlob msgOrdChar = addText("ord() expects a single character");
+  DataBlob msgOrdChar = addText(messages::kOrdExpectsASingleCharacter);
   DataBlob msgChrInt = addText("chr() expects an integer argument");
-  DataBlob msgChrRange = addText("chr() code point out of range");
-  DataBlob msgChrSurrogate = addText("chr() code point is a surrogate");
-  DataBlob msgAssert = addText("assertion failed");
+  DataBlob msgChrRange = addText(messages::kChrCodePointOutOfRange);
+  DataBlob msgChrSurrogate = addText(messages::kChrCodePointIsASurrogate);
+  DataBlob msgAssert = addText(messages::kAssertionFailed);
   DataBlob msgPanic = addText("panic");
   // The numeric conversions quote the operand, its type and the cause, so their
   // messages are assembled at run time from these fragments (PHASE 7c.5b.2c).
   ConvertMessages convMsg;
-  convMsg.prefix = addText("cannot convert '");
+  convMsg.prefix = addText(messages::kCannotConvert);
   convMsg.midQuote = addText("' to ");
   convMsg.targetInt = addText("int");
   convMsg.targetFloat = addText("float");
   convMsg.targetDouble = addText("double");
   convMsg.outOfRange = addText(" (out of range)");
-  convMsg.useInf = addText(" (use inf, -inf or nan)");
-  convMsg.emptyInt = addText("cannot convert an empty string to int");
+  convMsg.useInf = addText(messages::kUseInfInfOrNanFragment);
+  convMsg.emptyInt = addText(messages::kCannotConvertAnEmptyStringToInt);
   convMsg.emptyFloat = addText("cannot convert an empty string to float");
   convMsg.emptyDouble = addText("cannot convert an empty string to double");
-  convMsg.nonFiniteInt = addText("cannot convert a non-finite float to int");
-  convMsg.rangeInt = addText("float is out of the integer range");
+  convMsg.nonFiniteInt = addText(messages::kCannotConvertANonFiniteFloatToInt);
+  convMsg.rangeInt = addText(messages::kFloatIsOutOfTheIntegerRange);
   convMsg.argcInt = addText("int() expects 1 argument");
   convMsg.argcFloat = addText("float() expects 1 argument");
   convMsg.argcDouble = addText("double() expects 1 argument");
@@ -20576,10 +24160,10 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   // builtin's, which the CLI prefixes with `file:line:col: runtime error: `.
   DataBlob msgSqrtArgc = addText("sqrt() expects 1 argument");
   DataBlob msgSqrtType = addText("sqrt() expects a number argument");
-  DataBlob msgSqrtNegative = addText("sqrt() of a negative number");
+  DataBlob msgSqrtNegative = addText(messages::kSqrtOfANegativeNumber);
   DataBlob msgExpType = addText("exp() expects a number argument");
   DataBlob msgLogType = addText("log() expects a number argument");
-  DataBlob msgLogNonPositive = addText("log() of a non-positive number");
+  DataBlob msgLogNonPositive = addText(messages::kLogOfANonPositiveNumber);
   DataBlob msgPowType = addText("pow() expects a number argument");
   DataBlob msgExpArgc = addText("exp() expects 1 argument");
   DataBlob msgLogArgc = addText("log() expects 1 argument");
@@ -20597,73 +24181,78 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgRangeFnStart = addText("range() expects an integer start");
   DataBlob msgRangeFnEnd = addText("range() expects an integer end");
   DataBlob msgAssertEqArgc = addText("assertEq() expects between 2 and 3 arguments");
-  DataBlob msgAssertEqDefault = addText("assertion failed");
+  DataBlob msgAssertEqDefault = addText(messages::kAssertionFailed);
   DataBlob textExpected = addText(": expected ");
   DataBlob textGot = addText(", got ");
   DataBlob msgExitArgc = addText("exit() expects between 0 and 1 arguments");
   DataBlob msgExitType = addText("exit() expects an integer argument");
   DataBlob msgTimeArgc = addText("time() expects 0 arguments");
   DataBlob msgInputArgc = addText("input() expects between 0 and 1 arguments");
-  DataBlob msgMemSizeArgc = addText("memSize() expects 0 arguments");
+  DataBlob msgMemSizeArgc = addText(messages::kMemSizeExpects0Arguments);
+  // The explicit arena scope (BACKLOG §6 item 49). `emitTypeTailFail` appends
+  // `, got '<type>'`, so the type blob stops at the noun, like every other one.
+  DataBlob msgArenaMarkArgc = addText(messages::kArenaMarkExpects0Arguments);
+  DataBlob msgArenaReleaseArgc = addText(messages::kArenaReleaseExpects1Argument);
+  DataBlob msgArenaReleaseType = addText(messages::kArenaReleaseExpectsAnIntegerArgument);
   // The pointer/file/clock/argument builtins (BACKLOG §6 item 25). A wrong
   // operand type reports `..., got '<type>'` on both engines: the guard appends
   // the quoted type name at run time (`emitFailGotType`), so the blob below is
   // only the constant prefix the hosted helper also has.
-  DataBlob msgCStringArgc = addText("cstring() expects 1 argument");
-  DataBlob msgCStringType = addText("cstring() expects a string argument");
-  DataBlob msgBufferArgc = addText("buffer() expects 1 argument");
-  DataBlob msgBufferType = addText("buffer() expects an integer size");
-  DataBlob msgBufferNegative = addText("buffer() size must not be negative");
-  DataBlob msgBufferPtrAtArgc = addText("bufferPtrAt() expects 2 arguments");
-  DataBlob msgBufferPtrAtType = addText("bufferPtrAt() expects a pointer value");
-  DataBlob msgBufferPtrAtFreed = addText("bufferPtrAt() used a pointer after it was freed");
-  DataBlob msgBufferPtrAtNeeds = addText("bufferPtrAt() needs a buffer");
-  DataBlob msgBufferPtrAtOffsetType = addText("bufferPtrAt() expects an integer offset");
-  DataBlob msgBufferPtrAtRange = addText("bufferPtrAt() offset is out of range");
-  DataBlob msgCstrArgc = addText("cstr() expects 1 argument");
-  DataBlob msgCstrType = addText("cstr() expects a pointer argument");
-  DataBlob msgCstrFreed = addText("cstr() used a pointer after it was freed");
+  DataBlob msgCStringArgc = addText(messages::kCstringExpects1Argument);
+  DataBlob msgCStringType = addText(messages::kCstringExpectsAStringArgument);
+  DataBlob msgBufferArgc = addText(messages::kBufferExpects1Argument);
+  DataBlob msgBufferType = addText(messages::kBufferExpectsAnIntegerSize);
+  DataBlob msgBufferNegative = addText(messages::kBufferSizeMustNotBeNegative);
+  DataBlob msgBufferPtrAtArgc = addText(messages::kBufferPtrAtExpects2Arguments);
+  DataBlob msgBufferPtrAtType = addText(messages::kBufferPtrAtExpectsAPointerValue);
+  DataBlob msgBufferPtrAtFreed = addText(messages::kBufferPtrAtUsedAPointerAfterItWasFreed);
+  DataBlob msgBufferPtrAtNeeds = addText(messages::kBufferPtrAtNeedsABuffer);
+  DataBlob msgBufferPtrAtOffsetType = addText(messages::kBufferPtrAtExpectsAnIntegerOffset);
+  DataBlob msgBufferPtrAtRange = addText(messages::kBufferPtrAtOffsetIsOutOfRange);
+  DataBlob msgCstrArgc = addText(messages::kCstrExpects1Argument);
+  DataBlob msgCstrType = addText(messages::kCstrExpectsAPointerArgument);
+  DataBlob msgCstrFreed = addText(messages::kCstrUsedAPointerAfterItWasFreed);
   DataBlob msgCstrAtArgc = addText("cstrAt() expects 2 arguments");
   DataBlob msgCstrAtType = addText("cstrAt() expects a pointer buffer");
   DataBlob msgCstrAtFreed = addText("cstrAt() used a pointer after it was freed");
-  DataBlob msgCstrAtNeeds = addText("cstrAt() needs a cstring or buffer");
+  DataBlob msgCstrAtNeeds = addText(messages::kCstrAtNeedsACstringOrBuffer);
   DataBlob msgCstrAtOffsetType = addText("cstrAt() expects an integer offset");
   DataBlob msgCstrAtRange = addText("cstrAt() offset is out of range");
-  DataBlob msgByteLenArgc = addText("byteLen() expects 1 argument");
-  DataBlob msgByteLenType = addText("byteLen() expects a pointer argument");
-  DataBlob msgByteLenFreed = addText("byteLen() used a pointer after it was freed");
-  DataBlob msgLoadArgc = addText("loadByte() expects 2 arguments");
-  DataBlob msgLoadType = addText("loadByte() expects a pointer value");
-  DataBlob msgLoadFreed = addText("loadByte() used a pointer after it was freed");
-  DataBlob msgLoadNeeds = addText("loadByte() needs a cstring or buffer");
-  DataBlob msgLoadIndexType = addText("loadByte() expects an integer index");
-  DataBlob msgLoadRangePrefix = addText("loadByte() index ");
-  DataBlob msgLoadRangeSuffix = addText(" is out of range");
-  DataBlob msgStoreArgc = addText("storeByte() expects 3 arguments");
-  DataBlob msgStoreType = addText("storeByte() expects a pointer value");
-  DataBlob msgStoreFreed = addText("storeByte() used a pointer after it was freed");
-  DataBlob msgStoreNeeds = addText("storeByte() needs a buffer (a cstring is read-only)");
-  DataBlob msgStoreIndexType = addText("storeByte() expects an integer index");
-  DataBlob msgStoreByteType = addText("storeByte() expects an integer byte");
-  DataBlob msgStoreRangePrefix = addText("storeByte() index ");
-  DataBlob msgStoreRangeSuffix = addText(" is out of range");
-  DataBlob msgStoreByteRange = addText("storeByte() byte must be in 0..255");
-  DataBlob msgIntToPtrArgc = addText("intToPtr() expects 1 argument");
-  DataBlob msgIntToPtrType = addText("intToPtr() expects an integer token");
-  DataBlob msgPtrToIntArgc = addText("ptrToInt() expects 1 argument");
-  DataBlob msgPtrToIntType = addText("ptrToInt() expects a pointer argument");
-  DataBlob msgPtrToIntFreed = addText("ptrToInt() used a pointer after it was freed");
-  DataBlob msgDoubleBitsArgc = addText("doubleBits() expects 1 argument");
-  DataBlob msgDoubleBitsType = addText("doubleBits() expects a float or double argument");
-  DataBlob msgBitsDoubleArgc = addText("bitsDouble() expects 1 argument");
-  DataBlob msgBitsDoubleType = addText("bitsDouble() expects an integer argument");
-  DataBlob msgFloatBitsArgc = addText("floatBits() expects 1 argument");
-  DataBlob msgFloatBitsType = addText("floatBits() expects a float or double argument");
-  DataBlob msgBitsFloatArgc = addText("bitsFloat() expects 1 argument");
-  DataBlob msgBitsFloatType = addText("bitsFloat() expects an integer argument");
-  DataBlob msgFreeArgc = addText("free() expects 1 argument");
-  DataBlob msgFreeType = addText("free() expects a pointer");
-  DataBlob msgFreeFreed = addText("free() used a pointer after it was freed");
+  DataBlob msgByteLenArgc = addText(messages::kByteLenExpects1Argument);
+  DataBlob msgByteLenType = addText(messages::kByteLenExpectsAPointerArgument);
+  DataBlob msgByteLenFreed = addText(messages::kByteLenUsedAPointerAfterItWasFreed);
+  DataBlob msgLoadArgc = addText(messages::kLoadByteExpects2Arguments);
+  DataBlob msgLoadType = addText(messages::kLoadByteExpectsAPointerValue);
+  DataBlob msgLoadFreed = addText(messages::kLoadByteUsedAPointerAfterItWasFreed);
+  DataBlob msgLoadNeeds = addText(messages::kLoadByteNeedsACstringOrBuffer);
+  DataBlob msgLoadIndexType = addText(messages::kLoadByteExpectsAnIntegerIndex);
+  DataBlob msgLoadRangePrefix = addText(messages::kLoadByteIndexFragment);
+  DataBlob msgLoadRangeSuffix = addText(messages::kIsOutOfRangeFragment);
+  DataBlob msgStoreArgc = addText(messages::kStoreByteExpects3Arguments);
+  DataBlob msgStoreType = addText(messages::kStoreByteExpectsAPointerValue);
+  DataBlob msgStoreFreed = addText(messages::kStoreByteUsedAPointerAfterItWasFreed);
+  DataBlob msgStoreNeeds = addText(messages::kStoreByteNeedsABufferACstringIsReadOnly);
+  DataBlob msgStoreIndexType = addText(messages::kStoreByteExpectsAnIntegerIndex);
+  DataBlob msgStoreByteType = addText(messages::kStoreByteExpectsAnIntegerByte);
+  DataBlob msgStoreRangePrefix = addText(messages::kStoreByteIndexFragment);
+  DataBlob msgStoreRangeSuffix = addText(messages::kIsOutOfRangeFragment);
+  DataBlob msgStoreByteRange = addText(messages::kStoreByteByteMustBeIn0255);
+  DataBlob msgIntToPtrArgc = addText(messages::kIntToPtrExpects1Argument);
+  DataBlob msgIntToPtrType = addText(messages::kIntToPtrExpectsAnIntegerToken);
+  DataBlob msgPtrToIntArgc = addText(messages::kPtrToIntExpects1Argument);
+  DataBlob msgPtrToIntType = addText(messages::kPtrToIntExpectsAPointerArgument);
+  DataBlob msgPtrToIntFreed = addText(messages::kPtrToIntUsedAPointerAfterItWasFreed);
+  DataBlob msgDoubleBitsArgc = addText(messages::kDoubleBitsExpects1Argument);
+  DataBlob msgDoubleBitsType = addText(messages::kDoubleBitsExpectsAFloatOrDoubleArgument);
+  DataBlob msgBitsDoubleArgc = addText(messages::kBitsDoubleExpects1Argument);
+  DataBlob msgBitsDoubleType = addText(messages::kBitsDoubleExpectsAnIntegerArgument);
+  DataBlob msgFloatBitsArgc = addText(messages::kFloatBitsExpects1Argument);
+  DataBlob msgFloatBitsType = addText(messages::kFloatBitsExpectsAFloatOrDoubleArgument);
+  DataBlob msgBitsFloatArgc = addText(messages::kBitsFloatExpects1Argument);
+  DataBlob msgBitsFloatType = addText(messages::kBitsFloatExpectsAnIntegerArgument);
+  DataBlob msgFreeArgc = addText(messages::kFreeExpects1Argument);
+  DataBlob msgFreeType = addText(messages::kFreeExpectsAPointer);
+  DataBlob msgFreeFreed = addText(messages::kFreeUsedAPointerAfterItWasFreed);
   // The tails a message assembled at run time needs: the quoted-type one and
   // the `(length N)` one the collection errors carry.
   DataBlob textGotQuote = addText(", got '");
@@ -20671,24 +24260,24 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob textTypeOpen = addText("type '");
   DataBlob textHasNoMember = addText("' has no member '");
   DataBlob textClassFieldOpen = addText("class '");
-  DataBlob textHasNoField = addText("' has no field '");
+  DataBlob textHasNoField = addText(messages::kHasNoField);
   DataBlob textWith = addText(" with");
   DataBlob textAnd = addText(" and");
   DataBlob textQuoteClose = addText("'");
   DataBlob textLengthOpen = addText(" (length ");
   DataBlob textLengthClose = addText(")");
-  DataBlob msgArrayIndexKind = addText("array index ");
+  DataBlob msgArrayIndexKind = addText(messages::kArrayIndexFragment);
   DataBlob msgStringIndexKind = addText("string index ");
-  DataBlob msgIndexOutOfRange = addText(" out of range (length ");
-  DataBlob msgInsertRangePrefix = addText("insert() index out of range (length ");
-  DataBlob msgRemoveAtRangePrefix = addText("removeAt() index out of range (length ");
+  DataBlob msgIndexOutOfRange = addText(messages::kOutOfRangeLengthFragment);
+  DataBlob msgInsertRangePrefix = addText(messages::kInsertIndexOutOfRangeLengthFragment);
+  DataBlob msgRemoveAtRangePrefix = addText(messages::kRemoveAtIndexOutOfRangeLengthFragment);
   DataBlob msgReadFileArgc = addText("readFile() expects 1 argument");
   DataBlob msgWriteFileArgc = addText("writeFile() expects 2 arguments");
   DataBlob msgFileExistsArgc = addText("fileExists() expects 1 argument");
   DataBlob msgFsOpenArgc = addText("fsOpen() expects 2 arguments");
   DataBlob msgFsOpenPathType = addText("fsOpen() expects a string path");
   DataBlob msgFsOpenModeType = addText("fsOpen() expects a string mode");
-  DataBlob msgFsOpenModeBad = addText("fsOpen() mode must be 'r', 'w' or 'a'");
+  DataBlob msgFsOpenModeBad = addText(messages::kFsOpenModeMustBeRWOrA);
   DataBlob msgFsOpenFailed = addText("cannot open file");
   DataBlob msgFsReadHandleType = addText("fsRead() expects a file handle");
   DataBlob msgFsReadHandleFreed = addText("fsRead() used a closed file handle");
@@ -20706,9 +24295,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgFsSeekArgc = addText("fsSeek() expects 3 arguments");
   DataBlob msgFsSeekOffsetType = addText("fsSeek() expects an integer offset");
   DataBlob msgFsSeekOriginType = addText("fsSeek() expects a string origin");
-  DataBlob msgFsSeekOriginBad =
-      addText("fsSeek() origin must be 's', 'c' or 'e'");
-  DataBlob msgFsSeekFailed = addText("cannot seek in file");
+  DataBlob msgFsSeekOriginBad = addText(messages::kFsSeekOriginMustBeSCOrE);
+  DataBlob msgFsSeekFailed = addText(messages::kCannotSeekInFile);
   DataBlob msgFsCloseArgc = addText("fsClose() expects 1 argument");
   DataBlob msgFsRemoveArgc = addText("fsRemove() expects 1 argument");
   DataBlob msgFsRenameArgc = addText("fsRename() expects 2 arguments");
@@ -20733,7 +24321,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgFsRmdirFailed = addText("cannot remove directory");
   DataBlob msgFsListFailed = addText("cannot list directory");
   DataBlob msgFsStatFailed = addText("cannot stat path");
-  DataBlob msgFsCwdFailed = addText("cannot read the current directory");
+  DataBlob msgFsCwdFailed = addText(messages::kCannotReadTheCurrentDirectory);
   DataBlob msgFsChdirFailed = addText("cannot change directory");
   DataBlob msgFsNul = addText("path must not contain a NUL byte");
   DataBlob msgClockArgc = addText("clock() expects 0 arguments");
@@ -20745,8 +24333,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgWriteFileType = addText("writeFile() expects a string contents");
   DataBlob msgFileExistsType = addText("fileExists() expects a string path");
   DataBlob msgFileExistsNul = addText("fileExists() path must not contain a NUL byte");
-  DataBlob textReadPrefix = addText("cannot read file '");
-  DataBlob textWritePrefix = addText("cannot write file '");
+  DataBlob textReadPrefix = addText(messages::kCannotReadFile);
+  DataBlob textWritePrefix = addText(messages::kCannotWriteFile);
   DataBlob textApostrophe = addText("'");
   // The `random`/`seed` messages are added only when the program draws, so a
   // program that never calls them keeps a byte-for-byte identical image.
@@ -20760,30 +24348,35 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgSeedArgc;
   DataBlob msgSeedType;
   if (randomStateSlot >= 0) {
-    msgRandomHigh = addText("random() bound must be positive");
+    msgRandomHigh = addText(messages::kRandomBoundMustBePositive);
     msgRandomArgc = addText("random() expects between 0 and 2 arguments");
-    msgRandomType = addText("random() expects an integer argument");
-    msgRandomBounds =
-        addText("random() needs an upper bound greater than the lower bound");
+    msgRandomType = addText(messages::kRandomExpectsAnIntegerArgument);
+    msgRandomBounds = addText(messages::kRandomNeedsAnUpperBoundGreaterThanTheLowerBound);
     msgSeedArgc = addText("seed() expects 1 argument");
-    msgSeedType = addText("seed() expects an integer argument");
+    msgSeedType = addText(messages::kSeedExpectsAnIntegerArgument);
   }
   if (pcallHandlerSlot >= 0 || pcallKeySlot >= 0) {
-    msgPcallNotFunc = addText("pcall() expects a function as its first argument");
+    msgPcallNotFunc = addText(messages::kPcallExpectsAFunctionAsItsFirstArgument);
   }
   // The scalar `extern "C"` thunks (PHASE 7f.5). A direct call is arity- and
   // type-checked at compile time, so these only fire through a first-class
   // reference (`var f = abs; f("x")`). The arity message is the shared one; the
   // type message is added only in the hosted mode, so a freestanding image
   // stays byte for byte what it was.
+  // A library export is a callback body, so the messages it can raise are
+  // interned whenever a body is emitted -- not only when an `extern "C"` block
+  // exists. A program with neither keeps every blob unbound and its image byte
+  // for byte.
+  const bool hasCallbackBodies =
+      externThunks != nullptr || (callbacks != nullptr && !callbacks->empty());
   DataBlob msgExternType;
-  if (externThunks != nullptr) {
+  if (hasCallbackBodies) {
     msgExternType = addText("argument type does not match the extern \"C\" declaration");
   }
   // The returned-`cstring` scan cap message, hosted only, for the same
   // byte-identity reason.
   DataBlob msgCStringTooLong;
-  if (externThunks != nullptr) {
+  if (hasCallbackBodies) {
     msgCStringTooLong = addText(
         "a C function returned a 'cstring' longer than 16777216 bytes with no NUL "
         "terminator; the host broke the `const char *` contract");
@@ -20791,7 +24384,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   // A callback registration that cannot get its executable stub. Hosted only:
   // the freestanding image has no `extern "C"` surface and no `mmap`.
   DataBlob msgCallback;
-  if (externThunks != nullptr) {
+  if (hasCallbackBodies) {
     msgCallback = addText("could not allocate a callback trampoline");
   }
   // A callback that returns a struct by value must produce a struct (a map).
@@ -20799,7 +24392,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   // AOT sink keeps the fixed prefix, like every other dynamic tail.
   DataBlob msgCallbackStruct;
   DataBlob msgCallbackField;
-  if (externThunks != nullptr) {
+  if (hasCallbackBodies) {
     msgCallbackStruct = addText("a callback returning a struct must return a struct value");
     msgCallbackField = addText("the struct returned by a callback is missing field");
   }
@@ -20854,6 +24447,29 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   dtoa::DtoaHandles dtoaHandles = dtoa::newDtoaHandles(cg);
   parse_float::ParseFloatHandles parseFloatHandles = parse_float::newParseFloatHandles(cg);
 
+  // A bound method whose name the program never reads keeps its selector slot
+  // but not its body: the dispatch and binder tables point at this one trapping
+  // stub. `usedMethods` is every constant member name the compiler recorded, so
+  // a program that only calls `push` does not carry the other 54 method bodies.
+  CodeGen::Label unusedMethod = cg.newLabel();
+  const auto usedMethod = [&](const char* name) { return extras.usedMethods.count(name) != 0; };
+  const auto usedBuiltin = [&](const char* name) { return extras.usedBuiltins.count(name) != 0; };
+  const auto methodLabel = [&](const char* name, CodeGen::Label real) {
+    return usedMethod(name) ? real : unusedMethod;
+  };
+  // The vocabulary is `native/methods.h`; only the *used* names gate a family,
+  // so a program that calls one method does not carry the other families'
+  // bodies. A family is emitted when any of its names is read.
+  const auto usedOwner = [&](methods::Owner owner) {
+    for (const methods::Entry& entry : methods::kEntries) {
+      if (entry.owner == owner && usedMethod(entry.name.data())) return true;
+    }
+    return false;
+  };
+  const bool hasArrayMethods = usedOwner(methods::Owner::Array);
+  const bool hasMapMethods = usedOwner(methods::Owner::Map);
+  const bool hasStringMethods = usedOwner(methods::Owner::String);
+  const bool hasRangeMethods = usedOwner(methods::Owner::Range);
   // Collection helpers reference one another and the printers, so the env is
   // built from the handles and the labels above before any of them is emitted.
   CollectionEnv env{};
@@ -20865,6 +24481,23 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.strEq = handles.strEq;
   env.strHash = cg.newLabel();
   env.mapFind = cg.newLabel();
+  env.mapKey = cg.newLabel();
+  env.mapKeyLiteral = cg.newLabel();
+  DataBlob mapKeyStrPrefix = addAotString("\x01s");
+  DataBlob mapKeyNilPrefix = addAotString("\x01n");
+  DataBlob mapKeyBoolPrefix = addAotString("\x01b");
+  DataBlob mapKeyIntPrefix = addAotString("\x01i");
+  DataBlob mapKeyFloatPrefix = addAotString("\x01f");
+  DataBlob mapKeyDoublePrefix = addAotString("\x01d");
+  DataBlob mapKeyOtherPrefix = addAotString("\x01o");
+  env.mapKeyStrPrefix = mapKeyStrPrefix.label;
+  env.mapKeyNilPrefix = mapKeyNilPrefix.label;
+  env.mapKeyBoolPrefix = mapKeyBoolPrefix.label;
+  env.mapKeyIntPrefix = mapKeyIntPrefix.label;
+  env.mapKeyFloatPrefix = mapKeyFloatPrefix.label;
+  env.mapKeyDoublePrefix = mapKeyDoublePrefix.label;
+  env.mapKeyOtherPrefix = mapKeyOtherPrefix.label;
+  env.mapCopy = cg.newLabel();
   env.mapIndexBuild = cg.newLabel();
   env.mapIndexFill = cg.newLabel();
   env.mapIndexInsert = cg.newLabel();
@@ -20874,6 +24507,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.compare = handles.compareValues;
   env.contains = handles.contains;
   env.call = handles.call;
+  env.callUnbound = handles.callUnbound;
+  env.fieldCache = handles.fieldCache;
   env.truthy = handles.truthy;
   env.rawPrint = handles.printValueRaw;
   env.printRepr = printRepr;
@@ -20885,50 +24520,52 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.modifiedConst = cg.newLabel();
   env.isFileConst = cg.newLabel();
   env.isDirConst = cg.newLabel();
-  env.bindArrayMethod = handles.bindArrayMethod;
+  env.bindArrayMethod = hasArrayMethods ? handles.bindArrayMethod : unusedMethod;
   // One display island per bound method, in the same order `member_get`
   // assigns selectors, so `repr(a.push)` reads `"<native fn array.push>"`.
   const auto nameDisplay = [](const char* owner, const char* method) {
     return std::string("<native fn ") + owner + "." + method + ">";
   };
-  for (const char* method : {"push", "pop", "shift", "unshift", "insert",
-                             "removeAt", "contains", "indexOf", "clear",
-                             "slice", "concat", "reversed", "clone", "map",
-                             "filter", "each", "find", "any", "all", "reduce",
-                             "sum", "join", "sort", "sorted"}) {
-    env.arrayMethodDisplays.push_back(cg.newLabel());
-    env.arrayDisplayTexts.emplace_back(nameDisplay("array", method));
+  // The display islands come from the vocabulary, in selector order, so a
+  // bound method's `repr` and the binder table that assigns its selector cannot
+  // disagree.
+  for (const methods::Entry& entry : methods::kEntries) {
+    std::vector<CodeGen::Label>* displays = nullptr;
+    std::vector<std::string>* texts = nullptr;
+    switch (entry.owner) {
+      case methods::Owner::Array:
+        displays = &env.arrayMethodDisplays;
+        texts = &env.arrayDisplayTexts;
+        break;
+      case methods::Owner::Map:
+        displays = &env.mapMethodDisplays;
+        texts = &env.mapDisplayTexts;
+        break;
+      case methods::Owner::String:
+        displays = &env.stringMethodDisplays;
+        texts = &env.stringDisplayTexts;
+        break;
+      case methods::Owner::Range:
+        displays = &env.rangeMethodDisplays;
+        texts = &env.rangeDisplayTexts;
+        break;
+    }
+    displays->push_back(cg.newLabel());
+    texts->emplace_back(nameDisplay(methods::ownerName(entry.owner), entry.name.data()));
   }
-  for (const char* method : {"keys", "values", "entries", "has", "get", "set",
-                             "delete", "clear", "merge", "clone"}) {
-    env.mapMethodDisplays.push_back(cg.newLabel());
-    env.mapDisplayTexts.emplace_back(nameDisplay("map", method));
-  }
-  for (const char* method : {"upper", "lower", "trim", "trimStart", "trimEnd",
-                             "contains", "startsWith", "endsWith", "indexOf",
-                             "substr", "reversed", "repeat", "split", "lines",
-                             "chars", "replace", "replaceFirst", "padStart",
-                             "padEnd"}) {
-    env.stringMethodDisplays.push_back(cg.newLabel());
-    env.stringDisplayTexts.emplace_back(nameDisplay("string", method));
-  }
-  for (const char* method : {"toArray", "contains"}) {
-    env.rangeMethodDisplays.push_back(cg.newLabel());
-    env.rangeDisplayTexts.emplace_back(nameDisplay("range", method));
-  }
-  env.pushMethod = handles.arrayPushMethod;
-  env.popMethod = handles.arrayPopMethod;
-  env.shiftMethod = handles.arrayShiftMethod;
-  env.unshiftMethod = handles.arrayUnshiftMethod;
-  env.insertMethod = handles.arrayInsertMethod;
-  env.removeAtMethod = handles.arrayRemoveAtMethod;
-  env.containsMethod = handles.arrayContainsMethod;
-  env.indexOfMethod = handles.arrayIndexOfMethod;
-  env.clearMethod = handles.arrayClearMethod;
-  env.sliceMethod = handles.arraySliceMethod;
-  env.concatMethod = handles.arrayConcatMethod;
-  env.reversedMethod = handles.arrayReversedMethod;
-  env.cloneMethod = handles.arrayCloneMethod;
+  env.pushMethod = methodLabel("push", handles.arrayPushMethod);
+  env.popMethod = methodLabel("pop", handles.arrayPopMethod);
+  env.shiftMethod = methodLabel("shift", handles.arrayShiftMethod);
+  env.unshiftMethod = methodLabel("unshift", handles.arrayUnshiftMethod);
+  env.insertMethod = methodLabel("insert", handles.arrayInsertMethod);
+  env.removeAtMethod = methodLabel("removeAt", handles.arrayRemoveAtMethod);
+  env.containsMethod = methodLabel("contains", handles.arrayContainsMethod);
+  env.indexOfMethod = methodLabel("indexOf", handles.arrayIndexOfMethod);
+  env.clearMethod = methodLabel("clear", handles.arrayClearMethod);
+  env.sliceMethod = methodLabel("slice", handles.arraySliceMethod);
+  env.concatMethod = methodLabel("concat", handles.arrayConcatMethod);
+  env.reversedMethod = methodLabel("reversed", handles.arrayReversedMethod);
+  env.cloneMethod = methodLabel("clone", handles.arrayCloneMethod);
   env.pushConst = cg.newLabel();
   env.popConst = cg.newLabel();
   env.shiftConst = cg.newLabel();
@@ -20942,17 +24579,17 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.concatConst = cg.newLabel();
   env.reversedConst = cg.newLabel();
   env.cloneConst = cg.newLabel();
-  env.mapMethod = handles.arrayMapMethod;
-  env.filterMethod = handles.arrayFilterMethod;
-  env.eachMethod = handles.arrayEachMethod;
-  env.findMethod = handles.arrayFindMethod;
-  env.anyMethod = handles.arrayAnyMethod;
-  env.allMethod = handles.arrayAllMethod;
-  env.reduceMethod = handles.arrayReduceMethod;
-  env.sumMethod = handles.arraySumMethod;
-  env.joinMethod = handles.arrayJoinMethod;
-  env.sortMethod = handles.arraySortMethod;
-  env.sortedMethod = handles.arraySortedMethod;
+  env.mapMethod = methodLabel("map", handles.arrayMapMethod);
+  env.filterMethod = methodLabel("filter", handles.arrayFilterMethod);
+  env.eachMethod = methodLabel("each", handles.arrayEachMethod);
+  env.findMethod = methodLabel("find", handles.arrayFindMethod);
+  env.anyMethod = methodLabel("any", handles.arrayAnyMethod);
+  env.allMethod = methodLabel("all", handles.arrayAllMethod);
+  env.reduceMethod = methodLabel("reduce", handles.arrayReduceMethod);
+  env.sumMethod = methodLabel("sum", handles.arraySumMethod);
+  env.joinMethod = methodLabel("join", handles.arrayJoinMethod);
+  env.sortMethod = methodLabel("sort", handles.arraySortMethod);
+  env.sortedMethod = methodLabel("sorted", handles.arraySortedMethod);
   env.concat = handles.concat;
   env.strBuiltin = handles.strBuiltin;
   env.emptyString = cg.newLabel();
@@ -20979,28 +24616,35 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.strPrefixEq = cg.newLabel();
   env.strCpCount = cg.newLabel();
   env.strByteAt = cg.newLabel();
-  env.isSpace = cg.newLabel();
+  env.strByteIndexOf = cg.newLabel();
+  env.strByteSlice = cg.newLabel();
+  env.utf8SpaceLen = cg.newLabel();
   env.caseMap = cg.newLabel();
-  env.bindStringMethod = handles.bindStringMethod;
-  env.stringUpperMethod = handles.stringUpperMethod;
-  env.stringLowerMethod = handles.stringLowerMethod;
-  env.stringTrimMethod = handles.stringTrimMethod;
-  env.stringTrimStartMethod = handles.stringTrimStartMethod;
-  env.stringTrimEndMethod = handles.stringTrimEndMethod;
-  env.stringContainsMethod = handles.stringContainsMethod;
-  env.stringStartsWithMethod = handles.stringStartsWithMethod;
-  env.stringEndsWithMethod = handles.stringEndsWithMethod;
-  env.stringIndexOfMethod = handles.stringIndexOfMethod;
-  env.stringSubstrMethod = handles.stringSubstrMethod;
-  env.stringReversedMethod = handles.stringReversedMethod;
-  env.stringRepeatMethod = handles.stringRepeatMethod;
-  env.stringSplitMethod = handles.stringSplitMethod;
-  env.stringLinesMethod = handles.stringLinesMethod;
-  env.stringCharsMethod = handles.stringCharsMethod;
-  env.stringReplaceMethod = handles.stringReplaceMethod;
-  env.stringReplaceFirstMethod = handles.stringReplaceFirstMethod;
-  env.stringPadStartMethod = handles.stringPadStartMethod;
-  env.stringPadEndMethod = handles.stringPadEndMethod;
+  env.bindStringMethod = hasStringMethods ? handles.bindStringMethod : unusedMethod;
+  env.stringUpperMethod = methodLabel("upper", handles.stringUpperMethod);
+  env.stringLowerMethod = methodLabel("lower", handles.stringLowerMethod);
+  env.stringTrimMethod = methodLabel("trim", handles.stringTrimMethod);
+  env.stringTrimStartMethod = methodLabel("trimStart", handles.stringTrimStartMethod);
+  env.stringTrimEndMethod = methodLabel("trimEnd", handles.stringTrimEndMethod);
+  env.stringContainsMethod = methodLabel("contains", handles.stringContainsMethod);
+  env.stringStartsWithMethod = methodLabel("startsWith", handles.stringStartsWithMethod);
+  env.stringEndsWithMethod = methodLabel("endsWith", handles.stringEndsWithMethod);
+  env.stringIndexOfMethod = methodLabel("indexOf", handles.stringIndexOfMethod);
+  env.stringSubstrMethod = methodLabel("substr", handles.stringSubstrMethod);
+  env.stringReversedMethod = methodLabel("reversed", handles.stringReversedMethod);
+  env.stringRepeatMethod = methodLabel("repeat", handles.stringRepeatMethod);
+  env.stringSplitMethod = methodLabel("split", handles.stringSplitMethod);
+  env.stringLinesMethod = methodLabel("lines", handles.stringLinesMethod);
+  env.stringCharsMethod = methodLabel("chars", handles.stringCharsMethod);
+  env.stringReplaceMethod = methodLabel("replace", handles.stringReplaceMethod);
+  env.stringReplaceFirstMethod = methodLabel("replaceFirst", handles.stringReplaceFirstMethod);
+  env.stringPadStartMethod = methodLabel("padStart", handles.stringPadStartMethod);
+  env.stringPadEndMethod = methodLabel("padEnd", handles.stringPadEndMethod);
+  env.stringByteAtMethod = methodLabel("byteAt", handles.stringByteAtMethod);
+  env.stringByteIndexOfMethod = methodLabel("byteIndexOf", handles.stringByteIndexOfMethod);
+  env.stringByteSliceMethod = methodLabel("byteSlice", handles.stringByteSliceMethod);
+  env.stringParseIntAtMethod = methodLabel("parseIntAt", handles.stringParseIntAtMethod);
+  env.stringParseDoubleAtMethod = methodLabel("parseDoubleAt", handles.stringParseDoubleAtMethod);
   env.upperTable = handles.upperTable;
   env.lowerTable = handles.lowerTable;
   env.upperCount = static_cast<std::int64_t>(kUnicodeUpperRunCount);
@@ -21024,6 +24668,12 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.replaceFirstConst = cg.newLabel();
   env.padStartConst = cg.newLabel();
   env.padEndConst = cg.newLabel();
+  env.byteAtConst = cg.newLabel();
+  env.byteIndexOfConst = cg.newLabel();
+  env.byteSliceConst = cg.newLabel();
+  env.parseIntAtConst = cg.newLabel();
+  env.parseDoubleAtConst = cg.newLabel();
+  env.byteLengthConst = cg.newLabel();
   env.spaceConst = cg.newLabel();
   env.msgUpperArgc = &msgUpperArgc;
   env.msgLowerArgc = &msgLowerArgc;
@@ -21065,17 +24715,38 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.msgPadEndFillType = &msgPadEndFillType;
   env.msgPadEndEmpty = &msgPadEndEmpty;
   env.msgPadEndTooLarge = &msgPadEndTooLarge;
-  env.bindMapMethod = handles.bindMapMethod;
-  env.mapKeysMethod = handles.mapKeysMethod;
-  env.mapValuesMethod = handles.mapValuesMethod;
-  env.mapEntriesMethod = handles.mapEntriesMethod;
-  env.mapHasMethod = handles.mapHasMethod;
-  env.mapGetMethod = handles.mapGetMethod;
-  env.mapSetMethod = handles.mapSetMethod;
-  env.mapDeleteMethod = handles.mapDeleteMethod;
-  env.mapClearMethod = handles.mapClearMethod;
-  env.mapMergeMethod = handles.mapMergeMethod;
-  env.mapCloneMethod = handles.mapCloneMethod;
+  env.msgByteAtArgc = &msgByteAtArgc;
+  env.msgByteAtType = &msgByteAtType;
+  env.msgByteAtRange = &msgByteAtRange;
+  env.msgByteIndexOfArgc = &msgByteIndexOfArgc;
+  env.msgByteIndexOfType = &msgByteIndexOfType;
+  env.msgByteIndexOfRange = &msgByteIndexOfRange;
+  env.msgByteIndexOfStartType = &msgByteIndexOfStartType;
+  env.msgByteSliceArgc = &msgByteSliceArgc;
+  env.msgByteSliceStartType = &msgByteSliceStartType;
+  env.msgByteSliceEndType = &msgByteSliceEndType;
+  env.msgParseIntAtArgc = &msgParseIntAtArgc;
+  env.msgParseIntAtType = &msgParseIntAtType;
+  env.msgParseIntAtRange = &msgParseIntAtRange;
+  env.msgParseIntAtNoDigits = &msgParseIntAtNoDigits;
+  env.msgParseIntAtOverflow = &msgParseIntAtOverflow;
+  env.msgParseDoubleAtArgc = &msgParseDoubleAtArgc;
+  env.msgParseDoubleAtType = &msgParseDoubleAtType;
+  env.msgParseDoubleAtRange = &msgParseDoubleAtRange;
+  env.msgParseDoubleAtNoNumber = &msgParseDoubleAtNoNumber;
+  env.msgParseDoubleAtOutOfRange = &msgParseDoubleAtOutOfRange;
+  env.intTextParser = handles.intTextParser;
+  env.bindMapMethod = hasMapMethods ? handles.bindMapMethod : unusedMethod;
+  env.mapKeysMethod = methodLabel("keys", handles.mapKeysMethod);
+  env.mapValuesMethod = methodLabel("values", handles.mapValuesMethod);
+  env.mapEntriesMethod = methodLabel("entries", handles.mapEntriesMethod);
+  env.mapHasMethod = methodLabel("has", handles.mapHasMethod);
+  env.mapGetMethod = methodLabel("get", handles.mapGetMethod);
+  env.mapSetMethod = methodLabel("set", handles.mapSetMethod);
+  env.mapDeleteMethod = methodLabel("delete", handles.mapDeleteMethod);
+  env.mapClearMethod = methodLabel("clear", handles.mapClearMethod);
+  env.mapMergeMethod = methodLabel("merge", handles.mapMergeMethod);
+  env.mapCloneMethod = methodLabel("clone", handles.mapCloneMethod);
   env.keysConst = cg.newLabel();
   env.valuesConst = cg.newLabel();
   env.entriesConst = cg.newLabel();
@@ -21097,9 +24768,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.msgDeleteKeyType = &msgMapDeleteKeyType;
   env.msgMergeArgc = &msgMapMergeArgc;
   env.msgMergeType = &msgMapMergeType;
-  env.bindRangeMethod = handles.bindRangeMethod;
-  env.rangeToArrayMethod = handles.rangeToArrayMethod;
-  env.rangeContainsMethod = handles.rangeContainsMethod;
+  env.bindRangeMethod = hasRangeMethods ? handles.bindRangeMethod : unusedMethod;
+  env.rangeToArrayMethod = methodLabel("toArray", handles.rangeToArrayMethod);
+  env.rangeContainsMethod = methodLabel("contains", handles.rangeContainsMethod);
   env.toArrayConst = cg.newLabel();
   env.msgToArrayArgc = &msgToArrayArgc;
   env.msgToArrayTooLarge = &msgToArrayTooLarge;
@@ -21145,142 +24816,334 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.textHexPrefix = &textHexPrefix;
 
   emitFail(cg, fail, failDynamic);
+  // The stub every unused bound-method selector points at. It is unreachable
+  // when `usedMethods` is complete, so a wrong answer here is a compiler bug
+  // rather than a program path.
+  cg.bind(unusedMethod);
+  emitFailCall(cg, fail, msgUnusedMethod);
   emitWriteInt(cg, writeInt, entry.write);
-  emitAlloc(cg, handles.alloc, entry.arenaGrow);
+  emitAlloc(cg, handles.alloc, entry.arenaGrow, handles.gcCollect, handles.gcPrepare,
+            handles.gcRegisterChunk);
+  emitGcPrepareChunk(cg, handles.gcPrepare);
+  if (extras.gcStateSlot >= 0) {
+    emitGcRegisterChunk(cg, handles.gcRegisterChunk);
+    emitGcInit(cg, handles.gcInit, handles.gcRegisterChunk, handles.alloc, fail, msgOom,
+               extras.gcStateSlot);
+    emitGcCollect(cg, handles.gcCollect, extras.gcStateSlot);
+  } else {
+    // An image built without a state slot (the hand-built images in
+    // `freestanding_test`) has no collector: `oskel_alloc` already takes the
+    // grow-only path when the chunk's state word is zero, so these three
+    // entries only have to exist and be harmless.
+    cg.bind(handles.gcInit);
+    cg.retInsn();
+    cg.bind(handles.gcRegisterChunk);
+    cg.retInsn();
+    cg.bind(handles.gcCollect);
+    cg.xorReg(Rax, Rax);
+    cg.retInsn();
+  }
   emitConcat(cg, handles.concat, handles.alloc, fail, msgOom);
+  emitConcatParts(cg, handles.concatParts, handles.alloc, fail, msgOom);
   emitArrayConcat(cg, handles.arrayConcat, handles.alloc, env.blockEnsure, fail, msgOom);
-  emitBindArrayMethod(cg, handles.bindArrayMethod, handles.cellNew, handles.closure,
-                      {handles.arrayPushMethod, handles.arrayPopMethod,
-                       handles.arrayShiftMethod, handles.arrayUnshiftMethod,
-                       handles.arrayInsertMethod, handles.arrayRemoveAtMethod,
-                       handles.arrayContainsMethod, handles.arrayIndexOfMethod,
-                       handles.arrayClearMethod, handles.arraySliceMethod,
-                       handles.arrayConcatMethod, handles.arrayReversedMethod,
-                       handles.arrayCloneMethod, handles.arrayMapMethod,
-                       handles.arrayFilterMethod, handles.arrayEachMethod,
-                       handles.arrayFindMethod, handles.arrayAnyMethod,
-                       handles.arrayAllMethod, handles.arrayReduceMethod,
-                       handles.arraySumMethod, handles.arrayJoinMethod,
-                       handles.arraySortMethod, handles.arraySortedMethod},
-                      env.arrayMethodDisplays);
-  emitArrayPushMethod(cg, handles.arrayPushMethod, env);
-  emitArrayPopMethod(cg, handles.arrayPopMethod, env, msgPopArgc);
-  emitArrayShiftMethod(cg, handles.arrayShiftMethod, env, msgShiftArgc);
-  emitArrayUnshiftMethod(cg, handles.arrayUnshiftMethod, env, msgUnshiftArgc);
-  emitArrayInsertMethod(cg, handles.arrayInsertMethod, env, msgInsertArgc,
-                        msgInsertIndexType, msgInsertRangePrefix, textLengthClose);
-  emitArrayRemoveAtMethod(cg, handles.arrayRemoveAtMethod, env, msgRemoveAtArgc,
-                          msgRemoveAtIndexType, msgRemoveAtRangePrefix, textLengthClose);
-  emitArrayContainsMethod(cg, handles.arrayContainsMethod, env, msgContainsArgc);
-  emitArrayIndexOfMethod(cg, handles.arrayIndexOfMethod, env, msgIndexOfArgc);
-  emitArrayClearMethod(cg, handles.arrayClearMethod, env, msgClearArgc);
-  emitArraySliceMethod(cg, handles.arraySliceMethod, env, msgArraySliceArgc,
-                       msgArraySliceStart, msgArraySliceEnd);
-  emitArrayConcatMethod(cg, handles.arrayConcatMethod, env, msgConcatArgc, msgConcatType);
-  emitArrayReversedMethod(cg, handles.arrayReversedMethod, env, msgReversedArgc);
-  emitArrayCloneMethod(cg, handles.arrayCloneMethod, env, msgCloneArgc);
-  emitArrayCallbackMethod(cg, handles.arrayMapMethod, env, msgMapArgc, msgMapNotFunction,
-                          CallbackKind::Map);
-  emitArrayCallbackMethod(cg, handles.arrayFilterMethod, env, msgFilterArgc,
-                          msgFilterNotFunction, CallbackKind::Filter);
-  emitArrayCallbackMethod(cg, handles.arrayEachMethod, env, msgEachArgc, msgEachNotFunction,
-                          CallbackKind::Each);
-  emitArrayCallbackMethod(cg, handles.arrayFindMethod, env, msgFindArgc, msgFindNotFunction,
-                          CallbackKind::Find);
-  emitArrayCallbackMethod(cg, handles.arrayAnyMethod, env, msgAnyArgc, msgAnyNotFunction,
-                          CallbackKind::Any);
-  emitArrayCallbackMethod(cg, handles.arrayAllMethod, env, msgAllArgc, msgAllNotFunction,
-                          CallbackKind::All);
-  emitArrayReduceMethod(cg, handles.arrayReduceMethod, env, msgReduceArgc, msgReduceEmpty,
-                        msgReduceNotFunction);
-  emitArraySumMethod(cg, handles.arraySumMethod, env, msgSumArgc, msgSumType);
-  emitArrayJoinMethod(cg, handles.arrayJoinMethod, env, msgJoinArgc);
-  emitArraySortMethod(cg, handles.arraySortMethod, env, msgSortArgc, msgSortCmp);
-  emitArraySortedMethod(cg, handles.arraySortedMethod, env, msgSortedArgc, msgSortedCmp);
+  if (hasArrayMethods) {
+    emitBindArrayMethod(cg, handles.bindArrayMethod, handles.cellNew, handles.closure,
+                        {methodLabel("push", handles.arrayPushMethod),
+                         methodLabel("pop", handles.arrayPopMethod),
+                         methodLabel("shift", handles.arrayShiftMethod),
+                         methodLabel("unshift", handles.arrayUnshiftMethod),
+                         methodLabel("insert", handles.arrayInsertMethod),
+                         methodLabel("removeAt", handles.arrayRemoveAtMethod),
+                         methodLabel("contains", handles.arrayContainsMethod),
+                         methodLabel("indexOf", handles.arrayIndexOfMethod),
+                         methodLabel("clear", handles.arrayClearMethod),
+                         methodLabel("slice", handles.arraySliceMethod),
+                         methodLabel("concat", handles.arrayConcatMethod),
+                         methodLabel("reversed", handles.arrayReversedMethod),
+                         methodLabel("clone", handles.arrayCloneMethod),
+                         methodLabel("map", handles.arrayMapMethod),
+                         methodLabel("filter", handles.arrayFilterMethod),
+                         methodLabel("each", handles.arrayEachMethod),
+                         methodLabel("find", handles.arrayFindMethod),
+                         methodLabel("any", handles.arrayAnyMethod),
+                         methodLabel("all", handles.arrayAllMethod),
+                         methodLabel("reduce", handles.arrayReduceMethod),
+                         methodLabel("sum", handles.arraySumMethod),
+                         methodLabel("join", handles.arrayJoinMethod),
+                         methodLabel("sort", handles.arraySortMethod),
+                         methodLabel("sorted", handles.arraySortedMethod)},
+                        env.arrayMethodDisplays);
+  }
+  if (usedMethod("push")) emitArrayPushMethod(cg, handles.arrayPushMethod, env);
+  if (usedMethod("pop")) emitArrayPopMethod(cg, handles.arrayPopMethod, env, msgPopArgc);
+  if (usedMethod("shift")) emitArrayShiftMethod(cg, handles.arrayShiftMethod, env, msgShiftArgc);
+  if (usedMethod("unshift"))
+    emitArrayUnshiftMethod(cg, handles.arrayUnshiftMethod, env, msgUnshiftArgc);
+  if (usedMethod("insert"))
+    emitArrayInsertMethod(cg, handles.arrayInsertMethod, env, msgInsertArgc, msgInsertIndexType,
+                          msgInsertRangePrefix, textLengthClose);
+  if (usedMethod("removeAt"))
+    emitArrayRemoveAtMethod(cg, handles.arrayRemoveAtMethod, env, msgRemoveAtArgc,
+                            msgRemoveAtIndexType, msgRemoveAtRangePrefix, textLengthClose);
+  if (usedMethod("contains"))
+    emitArrayContainsMethod(cg, handles.arrayContainsMethod, env, msgContainsArgc);
+  if (usedMethod("indexOf"))
+    emitArrayIndexOfMethod(cg, handles.arrayIndexOfMethod, env, msgIndexOfArgc);
+  if (usedMethod("clear")) emitArrayClearMethod(cg, handles.arrayClearMethod, env, msgClearArgc);
+  if (usedMethod("slice"))
+    emitArraySliceMethod(cg, handles.arraySliceMethod, env, msgArraySliceArgc, msgArraySliceStart,
+                         msgArraySliceEnd);
+  if (usedMethod("concat"))
+    emitArrayConcatMethod(cg, handles.arrayConcatMethod, env, msgConcatArgc, msgConcatType);
+  if (usedMethod("reversed"))
+    emitArrayReversedMethod(cg, handles.arrayReversedMethod, env, msgReversedArgc);
+  if (usedMethod("clone")) emitArrayCloneMethod(cg, handles.arrayCloneMethod, env, msgCloneArgc);
+  if (usedMethod("map"))
+    emitArrayCallbackMethod(cg, handles.arrayMapMethod, env, msgMapArgc, msgMapNotFunction,
+                            CallbackKind::Map);
+  if (usedMethod("filter"))
+    emitArrayCallbackMethod(cg, handles.arrayFilterMethod, env, msgFilterArgc, msgFilterNotFunction,
+                            CallbackKind::Filter);
+  if (usedMethod("each"))
+    emitArrayCallbackMethod(cg, handles.arrayEachMethod, env, msgEachArgc, msgEachNotFunction,
+                            CallbackKind::Each);
+  if (usedMethod("find"))
+    emitArrayCallbackMethod(cg, handles.arrayFindMethod, env, msgFindArgc, msgFindNotFunction,
+                            CallbackKind::Find);
+  if (usedMethod("any"))
+    emitArrayCallbackMethod(cg, handles.arrayAnyMethod, env, msgAnyArgc, msgAnyNotFunction,
+                            CallbackKind::Any);
+  if (usedMethod("all"))
+    emitArrayCallbackMethod(cg, handles.arrayAllMethod, env, msgAllArgc, msgAllNotFunction,
+                            CallbackKind::All);
+  if (usedMethod("reduce"))
+    emitArrayReduceMethod(cg, handles.arrayReduceMethod, env, msgReduceArgc, msgReduceEmpty,
+                          msgReduceNotFunction);
+  if (usedMethod("sum"))
+    emitArraySumMethod(cg, handles.arraySumMethod, env, msgSumArgc, msgSumType);
+  if (usedMethod("join")) emitArrayJoinMethod(cg, handles.arrayJoinMethod, env, msgJoinArgc);
+  if (usedMethod("sort"))
+    emitArraySortMethod(cg, handles.arraySortMethod, env, msgSortArgc, msgSortCmp);
+  if (usedMethod("sorted"))
+    emitArraySortedMethod(cg, handles.arraySortedMethod, env, msgSortedArgc, msgSortedCmp);
   // The bound map methods (PHASE 7c.3g). The binder shares `emitBindArrayMethod`
   // (the mechanism is identical); the ten bodies mirror the hosted `bindMap`.
-  emitBindArrayMethod(cg, handles.bindMapMethod, handles.cellNew, handles.closure,
-                      {handles.mapKeysMethod, handles.mapValuesMethod,
-                       handles.mapEntriesMethod, handles.mapHasMethod,
-                       handles.mapGetMethod, handles.mapSetMethod,
-                       handles.mapDeleteMethod, handles.mapClearMethod,
-                       handles.mapMergeMethod, handles.mapCloneMethod},
-                      env.mapMethodDisplays);
-  emitMapKeysMethod(cg, handles.mapKeysMethod, env, msgMapKeysArgc);
-  emitMapValuesMethod(cg, handles.mapValuesMethod, env, msgMapValuesArgc);
-  emitMapEntriesMethod(cg, handles.mapEntriesMethod, env, msgMapEntriesArgc);
-  emitMapHasMethod(cg, handles.mapHasMethod, env, msgMapHasArgc, msgMapHasKeyType);
-  emitMapGetMethod(cg, handles.mapGetMethod, env, msgMapGetArgc, msgMapGetKeyType);
-  emitMapSetMethod(cg, handles.mapSetMethod, env, msgMapSetArgc, msgMapSetKeyType);
-  emitMapDeleteMethod(cg, handles.mapDeleteMethod, env, msgMapDeleteArgc,
-                      msgMapDeleteKeyType);
-  emitMapClearMethod(cg, handles.mapClearMethod, env, msgClearArgc);
-  emitMapMergeMethod(cg, handles.mapMergeMethod, env, msgMapMergeArgc, msgMapMergeType);
-  emitMapCloneMethod(cg, handles.mapCloneMethod, env, msgCloneArgc);
+  if (hasMapMethods) {
+    emitBindArrayMethod(
+        cg, handles.bindMapMethod, handles.cellNew, handles.closure,
+        {methodLabel("keys", handles.mapKeysMethod), methodLabel("values", handles.mapValuesMethod),
+         methodLabel("entries", handles.mapEntriesMethod), methodLabel("has", handles.mapHasMethod),
+         methodLabel("get", handles.mapGetMethod), methodLabel("set", handles.mapSetMethod),
+         methodLabel("delete", handles.mapDeleteMethod),
+         methodLabel("clear", handles.mapClearMethod), methodLabel("merge", handles.mapMergeMethod),
+         methodLabel("clone", handles.mapCloneMethod)},
+        env.mapMethodDisplays);
+  }
+  if (usedMethod("keys")) emitMapKeysMethod(cg, handles.mapKeysMethod, env, msgMapKeysArgc);
+  if (usedMethod("values")) emitMapValuesMethod(cg, handles.mapValuesMethod, env, msgMapValuesArgc);
+  if (usedMethod("entries"))
+    emitMapEntriesMethod(cg, handles.mapEntriesMethod, env, msgMapEntriesArgc);
+  if (usedMethod("has"))
+    emitMapHasMethod(cg, handles.mapHasMethod, env, msgMapHasArgc, msgMapHasKeyType);
+  if (usedMethod("get"))
+    emitMapGetMethod(cg, handles.mapGetMethod, env, msgMapGetArgc, msgMapGetKeyType);
+  if (usedMethod("set"))
+    emitMapSetMethod(cg, handles.mapSetMethod, env, msgMapSetArgc, msgMapSetKeyType);
+  if (usedMethod("delete"))
+    emitMapDeleteMethod(cg, handles.mapDeleteMethod, env, msgMapDeleteArgc, msgMapDeleteKeyType);
+  if (usedMethod("clear")) emitMapClearMethod(cg, handles.mapClearMethod, env, msgClearArgc);
+  if (usedMethod("merge"))
+    emitMapMergeMethod(cg, handles.mapMergeMethod, env, msgMapMergeArgc, msgMapMergeType);
+  if (usedMethod("clone")) emitMapCloneMethod(cg, handles.mapCloneMethod, env, msgCloneArgc);
   // The bound string methods (PHASE 7c.3i). Same binder as the array methods;
   // the bodies mirror the hosted `bindString`.
-  emitStrFind(cg, env.strFind);
-  emitStrFindFrom(cg, env.strFindFrom);
-  emitStrPrefixEq(cg, env.strPrefixEq);
-  emitStrCpCount(cg, env.strCpCount);
-  emitStrByteAt(cg, env.strByteAt);
-  emitIsSpace(cg, env.isSpace);
-  emitCaseMap(cg, env.caseMap, env.sbAppendByte);
-  emitBindArrayMethod(cg, handles.bindStringMethod, handles.cellNew, handles.closure,
-                      {handles.stringUpperMethod, handles.stringLowerMethod,
-                       handles.stringTrimMethod, handles.stringTrimStartMethod,
-                       handles.stringTrimEndMethod, handles.stringContainsMethod,
-                       handles.stringStartsWithMethod, handles.stringEndsWithMethod,
-                       handles.stringIndexOfMethod, handles.stringSubstrMethod,
-                       handles.stringReversedMethod, handles.stringRepeatMethod,
-                       handles.stringSplitMethod, handles.stringLinesMethod,
-                       handles.stringCharsMethod, handles.stringReplaceMethod,
-                       handles.stringReplaceFirstMethod, handles.stringPadStartMethod,
-                       handles.stringPadEndMethod},
-                      env.stringMethodDisplays);
-  emitStringUpperMethod(cg, handles.stringUpperMethod, env, msgUpperArgc);
-  emitStringLowerMethod(cg, handles.stringLowerMethod, env, msgLowerArgc);
-  emitStringTrimMethod(cg, handles.stringTrimMethod, env, msgTrimArgc, true, true);
-  emitStringTrimMethod(cg, handles.stringTrimStartMethod, env, msgTrimStartArgc, true, false);
-  emitStringTrimMethod(cg, handles.stringTrimEndMethod, env, msgTrimEndArgc, false, true);
-  emitStringContainsMethod(cg, handles.stringContainsMethod, env, msgStrContainsArgc,
-                           msgStrContainsType);
-  emitStringStartsWithMethod(cg, handles.stringStartsWithMethod, env, msgStartsWithArgc,
-                             msgStartsWithType);
-  emitStringEndsWithMethod(cg, handles.stringEndsWithMethod, env, msgEndsWithArgc,
-                           msgEndsWithType);
-  emitStringIndexOfMethod(cg, handles.stringIndexOfMethod, env, msgStrIndexOfArgc,
-                          msgStrIndexOfType);
-  emitStringSubstrMethod(cg, handles.stringSubstrMethod, env, msgSubstrArgc,
-                         msgSubstrStartType, msgSubstrLengthType);
-  emitStringReversedMethod(cg, handles.stringReversedMethod, env, msgStrReversedArgc);
-  emitStringRepeatMethod(cg, handles.stringRepeatMethod, env, msgRepeatArgc,
-                         msgRepeatType, msgRepeatNegative, msgRepeatTooLarge);
-  emitStringSplitMethod(cg, handles.stringSplitMethod, env, msgSplitArgc,
-                        msgSplitType);
-  emitStringLinesMethod(cg, handles.stringLinesMethod, env, msgLinesArgc);
-  emitStringCharsMethod(cg, handles.stringCharsMethod, env, msgCharsArgc);
-  emitStringReplaceMethod(cg, handles.stringReplaceMethod, env, msgReplaceArgc,
-                          msgReplaceSearchType, msgReplaceReplType, msgReplaceEmpty,
-                          false);
-  emitStringReplaceFirstMethod(cg, handles.stringReplaceFirstMethod, env,
-                               msgReplaceFirstArgc, msgReplaceFirstSearchType,
-                               msgReplaceFirstReplType, msgReplaceFirstEmpty);
-  emitStringPadMethod(cg, handles.stringPadStartMethod, env, msgPadStartArgc,
-                      msgPadStartWidthType, msgPadStartFillType, msgPadStartEmpty,
-                      msgPadStartTooLarge, true);
-  emitStringPadMethod(cg, handles.stringPadEndMethod, env, msgPadEndArgc,
-                      msgPadEndWidthType, msgPadEndFillType, msgPadEndEmpty,
-                      msgPadEndTooLarge, false);
+  if (hasStringMethods) {
+    emitStrFind(cg, env.strFind, env);
+    emitStrFindFrom(cg, env.strFindFrom, env);
+    emitStrByteIndexOf(cg, env.strByteIndexOf);
+    emitStrByteSlice(cg, env.strByteSlice, env);
+    emitStrPrefixEq(cg, env.strPrefixEq);
+    emitStrCpCount(cg, env.strCpCount);
+    emitStrByteAt(cg, env.strByteAt);
+    emitUtf8SpaceLen(cg, env.utf8SpaceLen);
+    emitCaseMap(cg, env.caseMap, env.sbAppendByte);
+  }
+  if (hasStringMethods) {
+    emitBindArrayMethod(cg, handles.bindStringMethod, handles.cellNew, handles.closure,
+                        {methodLabel("upper", handles.stringUpperMethod),
+                         methodLabel("lower", handles.stringLowerMethod),
+                         methodLabel("trim", handles.stringTrimMethod),
+                         methodLabel("trimStart", handles.stringTrimStartMethod),
+                         methodLabel("trimEnd", handles.stringTrimEndMethod),
+                         methodLabel("contains", handles.stringContainsMethod),
+                         methodLabel("startsWith", handles.stringStartsWithMethod),
+                         methodLabel("endsWith", handles.stringEndsWithMethod),
+                         methodLabel("indexOf", handles.stringIndexOfMethod),
+                         methodLabel("substr", handles.stringSubstrMethod),
+                         methodLabel("reversed", handles.stringReversedMethod),
+                         methodLabel("repeat", handles.stringRepeatMethod),
+                         methodLabel("split", handles.stringSplitMethod),
+                         methodLabel("lines", handles.stringLinesMethod),
+                         methodLabel("chars", handles.stringCharsMethod),
+                         methodLabel("replace", handles.stringReplaceMethod),
+                         methodLabel("replaceFirst", handles.stringReplaceFirstMethod),
+                         methodLabel("padStart", handles.stringPadStartMethod),
+                         methodLabel("padEnd", handles.stringPadEndMethod),
+                         methodLabel("byteAt", handles.stringByteAtMethod),
+                         methodLabel("byteIndexOf", handles.stringByteIndexOfMethod),
+                         methodLabel("byteSlice", handles.stringByteSliceMethod)},
+                        env.stringMethodDisplays);
+  }
+  if (usedMethod("upper")) emitStringUpperMethod(cg, handles.stringUpperMethod, env, msgUpperArgc);
+  if (usedMethod("lower")) emitStringLowerMethod(cg, handles.stringLowerMethod, env, msgLowerArgc);
+  if (usedMethod("trim"))
+    emitStringTrimMethod(cg, handles.stringTrimMethod, env, msgTrimArgc, true, true);
+  if (usedMethod("trimStart"))
+    emitStringTrimMethod(cg, handles.stringTrimStartMethod, env, msgTrimStartArgc, true, false);
+  if (usedMethod("trimEnd"))
+    emitStringTrimMethod(cg, handles.stringTrimEndMethod, env, msgTrimEndArgc, false, true);
+  if (usedMethod("contains"))
+    emitStringContainsMethod(cg, handles.stringContainsMethod, env, msgStrContainsArgc,
+                             msgStrContainsType);
+  if (usedMethod("startsWith"))
+    emitStringStartsWithMethod(cg, handles.stringStartsWithMethod, env, msgStartsWithArgc,
+                               msgStartsWithType);
+  if (usedMethod("endsWith"))
+    emitStringEndsWithMethod(cg, handles.stringEndsWithMethod, env, msgEndsWithArgc,
+                             msgEndsWithType);
+  if (usedMethod("indexOf"))
+    emitStringIndexOfMethod(cg, handles.stringIndexOfMethod, env, msgStrIndexOfArgc,
+                            msgStrIndexOfType);
+  if (usedMethod("substr"))
+    emitStringSubstrMethod(cg, handles.stringSubstrMethod, env, msgSubstrArgc, msgSubstrStartType,
+                           msgSubstrLengthType);
+  if (usedMethod("reversed"))
+    emitStringReversedMethod(cg, handles.stringReversedMethod, env, msgStrReversedArgc);
+  if (usedMethod("repeat"))
+    emitStringRepeatMethod(cg, handles.stringRepeatMethod, env, msgRepeatArgc, msgRepeatType,
+                           msgRepeatNegative, msgRepeatTooLarge);
+  if (usedMethod("split"))
+    emitStringSplitMethod(cg, handles.stringSplitMethod, env, msgSplitArgc, msgSplitType);
+  if (usedMethod("lines")) emitStringLinesMethod(cg, handles.stringLinesMethod, env, msgLinesArgc);
+  if (usedMethod("chars")) emitStringCharsMethod(cg, handles.stringCharsMethod, env, msgCharsArgc);
+  if (usedMethod("replace"))
+    emitStringReplaceMethod(cg, handles.stringReplaceMethod, env, msgReplaceArgc,
+                            msgReplaceSearchType, msgReplaceReplType, msgReplaceEmpty, false);
+  if (usedMethod("replaceFirst"))
+    emitStringReplaceFirstMethod(cg, handles.stringReplaceFirstMethod, env, msgReplaceFirstArgc,
+                                 msgReplaceFirstSearchType, msgReplaceFirstReplType,
+                                 msgReplaceFirstEmpty);
+  if (usedMethod("padStart"))
+    emitStringPadMethod(cg, handles.stringPadStartMethod, env, msgPadStartArgc,
+                        msgPadStartWidthType, msgPadStartFillType, msgPadStartEmpty,
+                        msgPadStartTooLarge, true);
+  if (usedMethod("padEnd"))
+    emitStringPadMethod(cg, handles.stringPadEndMethod, env, msgPadEndArgc, msgPadEndWidthType,
+                        msgPadEndFillType, msgPadEndEmpty, msgPadEndTooLarge, false);
+  if (usedMethod("byteAt")) {
+    emitStringByteAtMethod(cg, handles.stringByteAtMethod, env, msgByteAtArgc, msgByteAtType,
+                           msgByteAtRange);
+  }
+  if (usedMethod("byteIndexOf")) {
+    emitStringByteIndexOfMethod(cg, handles.stringByteIndexOfMethod, env, msgByteIndexOfArgc,
+                                msgByteIndexOfType, msgByteIndexOfRange, msgByteIndexOfStartType);
+  }
+  if (usedMethod("byteSlice")) {
+    emitStringByteSliceMethod(cg, handles.stringByteSliceMethod, env, msgByteSliceArgc,
+                              msgByteSliceStartType, msgByteSliceEndType);
+  }
+  if (usedMethod("parseIntAt")) {
+    emitStringParseIntAtMethod(cg, handles.stringParseIntAtMethod, env, msgParseIntAtArgc,
+                               msgParseIntAtType, msgParseIntAtRange, msgParseIntAtNoDigits,
+                               msgParseIntAtOverflow);
+  }
+  if (usedMethod("parseDoubleAt")) {
+    emitStringParseDoubleAtMethod(cg, handles.stringParseDoubleAtMethod, env,
+                                  parseFloatHandles.parseDouble, msgParseDoubleAtArgc,
+                                  msgParseDoubleAtType, msgParseDoubleAtRange,
+                                  msgParseDoubleAtNoNumber, msgParseDoubleAtOutOfRange);
+  }
   // The bound range methods (PHASE 7c.3l). Same binder as the array and string
   // methods; the bodies mirror the hosted `bindRange`.
-  emitBindArrayMethod(cg, handles.bindRangeMethod, handles.cellNew, handles.closure,
-                      {handles.rangeToArrayMethod, handles.rangeContainsMethod},
-                      env.rangeMethodDisplays);
-  emitRangeToArrayMethod(cg, handles.rangeToArrayMethod, env, msgToArrayArgc,
-                         msgToArrayTooLarge);
-  emitRangeContainsMethod(cg, handles.rangeContainsMethod, env, msgContainsArgc,
-                          msgRangeIntType);
+  if (hasRangeMethods) {
+    emitBindArrayMethod(cg, handles.bindRangeMethod, handles.cellNew, handles.closure,
+                        {methodLabel("toArray", handles.rangeToArrayMethod),
+                         methodLabel("contains", handles.rangeContainsMethod)},
+                        env.rangeMethodDisplays);
+  }
+  if (usedMethod("toArray"))
+    emitRangeToArrayMethod(cg, handles.rangeToArrayMethod, env, msgToArrayArgc, msgToArrayTooLarge);
+  if (usedMethod("contains"))
+    emitRangeContainsMethod(cg, handles.rangeContainsMethod, env, msgContainsArgc, msgRangeIntType);
+  // Every selector keeps a bound label even when its body is gone. The
+  // trampoline is unreachable for a correct `usedMethods`, and keeps a stale
+  // dispatch table from turning into an unbound-label error at finalize.
+  const auto skipMethod = [&](const char* name, CodeGen::Label label) {
+    if (!usedMethod(name)) {
+      cg.bind(label);
+      cg.jmp(unusedMethod);
+    }
+  };
+  skipMethod("push", handles.arrayPushMethod);
+  skipMethod("pop", handles.arrayPopMethod);
+  skipMethod("shift", handles.arrayShiftMethod);
+  skipMethod("unshift", handles.arrayUnshiftMethod);
+  skipMethod("insert", handles.arrayInsertMethod);
+  skipMethod("removeAt", handles.arrayRemoveAtMethod);
+  skipMethod("contains", handles.arrayContainsMethod);
+  skipMethod("indexOf", handles.arrayIndexOfMethod);
+  skipMethod("clear", handles.arrayClearMethod);
+  skipMethod("slice", handles.arraySliceMethod);
+  skipMethod("concat", handles.arrayConcatMethod);
+  skipMethod("reversed", handles.arrayReversedMethod);
+  skipMethod("clone", handles.arrayCloneMethod);
+  skipMethod("map", handles.arrayMapMethod);
+  skipMethod("filter", handles.arrayFilterMethod);
+  skipMethod("each", handles.arrayEachMethod);
+  skipMethod("find", handles.arrayFindMethod);
+  skipMethod("any", handles.arrayAnyMethod);
+  skipMethod("all", handles.arrayAllMethod);
+  skipMethod("reduce", handles.arrayReduceMethod);
+  skipMethod("sum", handles.arraySumMethod);
+  skipMethod("join", handles.arrayJoinMethod);
+  skipMethod("sort", handles.arraySortMethod);
+  skipMethod("sorted", handles.arraySortedMethod);
+  skipMethod("keys", handles.mapKeysMethod);
+  skipMethod("values", handles.mapValuesMethod);
+  skipMethod("entries", handles.mapEntriesMethod);
+  skipMethod("has", handles.mapHasMethod);
+  skipMethod("get", handles.mapGetMethod);
+  skipMethod("set", handles.mapSetMethod);
+  skipMethod("delete", handles.mapDeleteMethod);
+  skipMethod("clear", handles.mapClearMethod);
+  skipMethod("merge", handles.mapMergeMethod);
+  skipMethod("clone", handles.mapCloneMethod);
+  skipMethod("upper", handles.stringUpperMethod);
+  skipMethod("lower", handles.stringLowerMethod);
+  skipMethod("trim", handles.stringTrimMethod);
+  skipMethod("trimStart", handles.stringTrimStartMethod);
+  skipMethod("trimEnd", handles.stringTrimEndMethod);
+  skipMethod("contains", handles.stringContainsMethod);
+  skipMethod("startsWith", handles.stringStartsWithMethod);
+  skipMethod("endsWith", handles.stringEndsWithMethod);
+  skipMethod("indexOf", handles.stringIndexOfMethod);
+  skipMethod("substr", handles.stringSubstrMethod);
+  skipMethod("reversed", handles.stringReversedMethod);
+  skipMethod("repeat", handles.stringRepeatMethod);
+  skipMethod("split", handles.stringSplitMethod);
+  skipMethod("lines", handles.stringLinesMethod);
+  skipMethod("chars", handles.stringCharsMethod);
+  skipMethod("replace", handles.stringReplaceMethod);
+  skipMethod("replaceFirst", handles.stringReplaceFirstMethod);
+  skipMethod("padStart", handles.stringPadStartMethod);
+  skipMethod("padEnd", handles.stringPadEndMethod);
+  skipMethod("byteAt", handles.stringByteAtMethod);
+  skipMethod("byteIndexOf", handles.stringByteIndexOfMethod);
+  skipMethod("byteSlice", handles.stringByteSliceMethod);
+  skipMethod("parseIntAt", handles.stringParseIntAtMethod);
+  skipMethod("parseDoubleAt", handles.stringParseDoubleAtMethod);
+  skipMethod("toArray", handles.rangeToArrayMethod);
+  skipMethod("contains", handles.rangeContainsMethod);
   emitInitGlobals(cg, handles.initGlobals, handles.alloc, fail, msgOom);
   emitGlobalSet(cg, handles.globalSet);
   emitGlobalGet(cg, handles.globalGet);
@@ -21291,31 +25154,47 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitCellNew(cg, handles.cellNew, handles.alloc, fail, msgOom);
   emitCall(cg, handles.call, msgCallNonFunc);
   if (extras.threads) {
-    emitThreadRuntime(cg, handles, entry, fail, msgOom, msgThreadStartArgc, msgThreadStartFunc,
-                      msgThreadStartArgs, msgThreadCreateFail, msgThreadJoinArgc, msgThreadJoinId,
-                      msgThreadJoinInvalid, msgThreadJoinJoined, msgThreadJoinFail,
-                      msgThreadIsAliveArgc, msgThreadYieldArgc, msgThreadSleepArgc,
-                      msgThreadSleepId, msgThreadCurrentArgc, msgMutexCreateArgc, msgMutexLockArgc,
-                      msgMutexLockId, msgMutexUnlockArgc, msgMutexUnlockId, msgMutexInvalid,
-                      msgMutexTableFull, extras.mutexTableSlot, msgChannelCreateArgc,
-                      msgChannelCreateCapacity, msgChannelSendArgc, msgChannelSendId,
-                      msgChannelReceiveArgc, msgChannelReceiveId, msgChannelCloseArgc,
-                      msgChannelCloseId, msgChannelTableFull, msgChannelPrefix, msgChannelNotExist,
-                      msgChannelIsClosed, extras.channelTableSlot, msgThreadUnsupported);
+    emitThreadRuntime(
+        cg, handles, entry, fail, msgOom, msgThreadStartArgc, msgThreadStartFunc,
+        msgThreadStartArgs, msgThreadCreateFail, msgThreadJoinArgc, msgThreadJoinId,
+        msgThreadJoinInvalid, msgThreadJoinJoined, msgThreadJoinFail, msgThreadIsAliveArgc,
+        msgThreadYieldArgc, msgThreadSleepArgc, msgThreadSleepId, msgThreadCurrentArgc,
+        msgMutexCreateArgc, msgMutexLockArgc, msgMutexLockId, msgMutexUnlockArgc, msgMutexUnlockId,
+        msgMutexInvalid, msgMutexTableFull, extras.mutexTableSlot, msgChannelCreateArgc,
+        msgChannelCreateCapacity, msgChannelSendArgc, msgChannelSendId, msgChannelReceiveArgc,
+        msgChannelReceiveId, msgChannelCloseArgc, msgChannelCloseId, msgChannelTableFull,
+        msgChannelPrefix, msgChannelNotExist, msgChannelIsClosed, extras.channelTableSlot,
+        msgThreadUnsupported, extras.gcStateSlot);
   }
   // A program can have both an `extern "C"` binding and `dlopen`/`dlsym`, and
   // both need the same `void*` box: binding its label twice is a codegen error,
   // so the loader below emits its copy only when the extern block did not.
   bool voidPtrBoxEmitted = false;
-  if (externThunks != nullptr) {
+  // A library export (PHASE 10.5) is a callback body with a static state block,
+  // so the bodies are emitted here even when the program has no `extern "C"`
+  // declaration at all. The stub-page helper belongs to a real registration and
+  // is emitted only when one exists.
+  const bool hasCallbacks = callbacks != nullptr && !callbacks->empty();
+  bool hasRegisteredCallbacks = false;
+  if (hasCallbacks) {
+    for (const AotCallbackSignature& signature : *callbacks) {
+      if (!signature.libraryState) {
+        hasRegisteredCallbacks = true;
+        break;
+      }
+    }
+  }
+  if (externThunks != nullptr || hasCallbacks) {
     // The box is emitted only for a signature that needs it, so a program with
     // no `ptr`-returning binding and no `ptr` callback parameter keeps its
     // binary byte for byte.
     bool needsVoidPtrBox = false;
-    for (const AotExternThunk& thunk : *externThunks) {
-      if (thunk.returns == ffi::ReturnClass::Ptr) {
-        needsVoidPtrBox = true;
-        break;
+    if (externThunks != nullptr) {
+      for (const AotExternThunk& thunk : *externThunks) {
+        if (thunk.returns == ffi::ReturnClass::Ptr) {
+          needsVoidPtrBox = true;
+          break;
+        }
       }
     }
     if (!needsVoidPtrBox && callbacks != nullptr) {
@@ -21348,21 +25227,44 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     // A callback's C function pointer is a runtime stub (the image text is not
     // writable), so the helper and the shared bodies are emitted before the
     // thunks that reference them.
+    // An extern thunk that takes a callback parameter refers to the stub-page
+    // helper even when no signature in `callbacks` is a registration, so it is
+    // emitted whenever a thunk could reach it.
     CodeGen::Label callbackCreate = cg.newLabel();
-    if (callbacks != nullptr && !callbacks->empty()) {
+    if (hasRegisteredCallbacks || externThunks != nullptr) {
+      // A freestanding image has no libc even when it targets Linux, so the
+      // stub page must come from the raw syscall rather than an external call.
       emitCallbackCreate(cg, callbackCreate, handles.alloc, fail, msgOom, msgCallback,
-                         extras.callbackStateSlot, extras.abi, extras.os);
+                         extras.callbackStateSlot, extras.abi, extras.os, bareMetal || !hosted);
+    }
+    if (hasCallbacks) {
+      std::vector<AotStructMessages> callbackMessages;
+      callbackMessages.reserve(callbacks->size());
       for (const AotCallbackSignature& signature : *callbacks) {
+        if (signature.returnsStruct) {
+          callbackMessages.push_back(buildStructMessages(
+              signature.returnStruct, "the struct returned by a callback", addTextString));
+        } else {
+          callbackMessages.emplace_back();
+        }
+      }
+      for (std::size_t i = 0; i < callbacks->size(); ++i) {
+        const AotCallbackSignature& signature = (*callbacks)[i];
+        const AotStructMessages* messages =
+            signature.returnsStruct ? &callbackMessages[i] : nullptr;
         emitCallbackBody(cg, signature, handles.call, handles.alloc, handles.tableNew,
                          handles.memberSet, handles.memberGet, voidPtrBox, fail, msgOom,
-                         msgExternType, msgCStringTooLong, msgCallbackStruct, msgCallbackField);
+                         msgExternType, msgCStringTooLong, msgCallbackStruct, msgCallbackField,
+                         messages);
       }
     }
-    for (const AotExternThunk& thunk : *externThunks) {
-      emitExternThunk(cg, thunk, fail, handles.alloc, handles.memberGet, handles.tableNew,
-                      handles.memberSet, voidPtrBox, msgArity, msgExternType, msgOom,
-                      msgCStringTooLong, callbacks, callbackCreate,
-                      extras.callbackStateSlot, extras.abi);
+    if (externThunks != nullptr) {
+      for (const AotExternThunk& thunk : *externThunks) {
+        emitExternThunk(cg, thunk, fail, handles.alloc, handles.memberGet, handles.tableNew,
+                        handles.memberSet, voidPtrBox, msgArity, msgExternType, msgOom,
+                        msgCStringTooLong, callbacks, callbackCreate, extras.callbackStateSlot,
+                        extras.abi);
+      }
     }
   }
   // `dlopen`/`dlsym` return a `void*` boxed by the same helper the extern
@@ -21395,21 +25297,21 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
                       textEscQuote, textEscBackslash, textEscNL, textEscTab,
                       textEscCR, /*fromString=*/true);
   emitReprInto(cg, reprInto, sbAppend, sbAppendEscaped, sbAppendEscapedBytes,
-               dtoaHandles.formatDouble, textTrue, textFalse, textNil, textFunc,
-               textComma, textColon, textOpenBracket, textCloseBracket, textOpenBrace,
+               dtoaHandles.formatDouble, handles.dtoaBlock, dtoaSlot, textTrue, textFalse, textNil,
+               textFunc, textComma, textColon, textOpenBracket, textCloseBracket, textOpenBrace,
                textCloseBrace, textClassOpen, textClassClose, textEllipsis, textError,
                textCloseParen, textPtr);
   emitReprToString(cg, reprToString, sbNew, reprInto, handles.alloc, fail, msgOom);
   emitPrintRepr(cg, printRepr, entry.write, sbInit, reprInto);
-  emitPrintValue(cg, handles.printValue, entry.write, fail, writeInt,
-                 dtoaHandles.formatDouble, printRepr, msgPrint, textTrue, textFalse,
-                 textNil, textNewline, textPtr, hosted);
+  emitPrintValue(cg, handles.printValue, entry.write, fail, writeInt, dtoaHandles.formatDouble,
+                 handles.dtoaBlock, dtoaSlot, printRepr, msgPrint, textTrue, textFalse, textNil,
+                 textNewline, textPtr);
   emitPrintValueRaw(cg, handles.printValueRaw, entry.write, fail, writeInt,
-                    dtoaHandles.formatDouble, printRepr, msgPrint, textTrue, textFalse,
-                    textNil, textNewline, textPtr, hosted);
+                    dtoaHandles.formatDouble, handles.dtoaBlock, dtoaSlot, printRepr, msgPrint,
+                    textTrue, textFalse, textNil, textNewline, textPtr);
   emitPrintValueErrRaw(cg, handles.printValueErrRaw, entry.write, fail, writeInt,
-                       dtoaHandles.formatDouble, printRepr, msgPrint, textTrue,
-                       textFalse, textNil, textNewline, textPtr, hosted);
+                       dtoaHandles.formatDouble, handles.dtoaBlock, dtoaSlot, printRepr, msgPrint,
+                       textTrue, textFalse, textNil, textNewline, textPtr);
   emitPrintBuiltin(cg, handles.printBuiltin, handles.printValueRaw, entry.write,
                    textSpace, textNewline, /*fd=*/1, /*newline=*/true);
   emitPrintBuiltin(cg, handles.writeBuiltin, handles.printValueRaw, entry.write,
@@ -21433,13 +25335,20 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitCompare(cg, handles.compareValues, msgCompare, env.mapFind);
   emitStrEq(cg, handles.strEq);
   emitMapFind(cg, env.mapFind, env);
+  emitMapCopy(cg, env.mapCopy, env);
   emitBlockEnsure(cg, env.blockEnsure, env);
   emitUtf8Len(cg, env.utf8Len);
   emitUtf8CharAt(cg, env.utf8CharAt);
   emitTableNew(cg, handles.tableNew, env);
   emitPackRest(cg, handles.packRest, env);
+  emitMapKeyHelper(cg, env.mapKey, env);
+  emitMapKeyLiteralHelper(cg, env.mapKeyLiteral, env);
   emitTableGet(cg, handles.tableGet, env);
-  emitMemberGet(cg, handles.memberGet, handles.boundCall, env);
+  emitMemberGet(cg, handles.memberGet, handles.boundCall, env, extras.inlineCaches);
+  emitCallUnboundBody(cg, handles.callUnbound);
+  // Only a program with a cached member site can call it, so an image with no
+  // class and no shareable method keeps the bytes it had.
+  if (extras.inlineCaches) emitFieldCache(cg, handles.fieldCache, env);
   emitTableSet(cg, handles.tableSet, env);
   emitMemberSet(cg, handles.memberSet, env);
   emitContains(cg, handles.contains, env);
@@ -21448,9 +25357,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitErrorBuiltin(cg, handles.errorBuiltin, handles.alloc, fail, handles.strBuiltin,
                    msgOom, msgErrorCodeType, msgErrorArgc);
   emitNonNullBuiltin(cg, handles.nonNullBuiltin, fail, msgNonNull);
-  emitStrBuiltin(cg, handles.strBuiltin, handles.alloc, fail,
-                 dtoaHandles.formatDouble, reprToString, msgOom, textTrue, textFalse,
-                 textNil, textPtr, msgStrBad, msgStrArgc);
+  emitStrBuiltin(cg, handles.strBuiltin, handles.alloc, fail, dtoaHandles.formatDouble,
+                 handles.dtoaBlock, dtoaSlot, reprToString, msgOom, textTrue, textFalse, textNil,
+                 textPtr, msgStrBad, msgStrArgc);
   emitRangeBuiltin(cg, handles.rangeBuiltin, handles.alloc, fail, msgOom,
                    msgRangeBounds);
   emitSliceBuiltin(cg, handles.sliceBuiltin, env, msgSliceStart, msgSliceEnd,
@@ -21518,7 +25427,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     const DataBlob msgDlsymArgc = addText("dlsym() expects 2 arguments");
     const DataBlob msgDlsymHandleType = addText("dlsym() expects a pointer handle");
     const DataBlob msgDlsymNameType = addText("dlsym() expects a string symbol");
-    const DataBlob msgDlsymResolve = addText("dlsym() cannot resolve '");
+    const DataBlob msgDlsymResolve = addText(messages::kDlsymCannotResolve);
     const bool winAbi = extras.abi == Abi::Win64;
     // Only a Win64 image widens the `dlsym` search; the blob labels would be
     // emitted as dead data on the other targets.
@@ -21533,6 +25442,21 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     emitDlsymBuiltin(cg, handles.dlsymBuiltin, handles.alloc, voidPtrBox, fail, msgDlsymArgc,
                      msgDlsymHandleType, msgDlsymNameType, msgDlsymResolve, winAbi,
                      winAbi ? &winModules : nullptr);
+  }
+  // `cfn()` rides the loader: it turns an address `dlsym` returned into a
+  // callable, so its body is emitted wherever the loader is. The literals are
+  // in `extras.cfnSignatures`; an empty table still gets a body, so a call that
+  // names a computed prototype fails at run time instead of binding nothing.
+  if (extras.hasCfn) {
+    const DataBlob msgCfnArity = addText("cfn() expects between 2 and 3 arguments");
+    const DataBlob msgCfnAddrType = addText("cfn() expects a pointer handle");
+    const DataBlob msgCfnSigType = addText("cfn() expects a string signature");
+    const DataBlob msgCfnZero = addText("cfn() cannot bind 'cfn' at address 0");
+    const DataBlob msgCfnUnresolved = addText(
+        "cfn() signature is not one the native build resolved; declare the function in an "
+        "'extern \"C\"' block instead");
+    emitCfnBuiltin(cg, handles.cfnBuiltin, extras.cfnSignatures, handles.closure, handles.cellNew,
+                   fail, msgCfnArity, msgCfnAddrType, msgCfnSigType, msgCfnZero, msgCfnUnresolved);
   }
   // `clock()` needs `entry.monotonic`, which every prelude binds; the origin
   // slot is the hidden `$clockOrigin` global the chunk captured at entry.
@@ -21606,9 +25530,58 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
       extras.sourcePath != nullptr && extras.sourcePath[0] != '\0' && extras.sourceLineSlot >= 0;
   if (wantsDebug) {
     debugSink.lineSlot = extras.sourceLineSlot;
+    debugSink.colSlot = extras.sourceColSlot;
     debugSink.path = addText(extras.sourcePath);
     debugSink.separator = addText(":");
     debugSink.tail = addText(": ");
+    if (extras.sourceText != nullptr && extras.sourceLength > 0) {
+      debugSink.source = addBytes(std::string(extras.sourceText, extras.sourceLength));
+      debugSink.snippetBar = addText("|\n");
+      debugSink.snippetCodeGap = addText(" | ");
+      debugSink.snippetCaretGap = addText("| ");
+      debugSink.snippetCaret = addText("^\n");
+      debugSink.space = addText(" ");
+    }
+    debugSink.traceTopSlot = extras.traceTopSlot;
+    debugSink.traceRingSlot = extras.traceRingSlot;
+    debugSink.traceFramesSlot = extras.traceFramesSlot;
+    if (extras.traceRanges != nullptr && extras.traceRangeSize > 0 && extras.traceRangeCount > 0 &&
+        extras.traceNames != nullptr && extras.traceNameSize > 0) {
+      debugSink.traceRanges = addBytes(
+          std::string(reinterpret_cast<const char*>(extras.traceRanges), extras.traceRangeSize));
+      debugSink.traceRangeCount = extras.traceRangeCount;
+      debugSink.traceNames = addBytes(
+          std::string(reinterpret_cast<const char*>(extras.traceNames), extras.traceNameSize));
+      debugSink.traceRangeLookup = handles.traceRangeLookup;
+      debugSink.traceBuilder = handles.traceBuilder;
+    }
+    if (extras.traceTopSlot >= 0) {
+      debugSink.traceHeader = addText("stack trace:\n");
+      debugSink.traceAt = addText("  at ");
+      debugSink.traceOpen = addText(" (");
+      debugSink.traceClose = addText(")\n");
+      debugSink.traceMoreOpen = addText("  ... ");
+      debugSink.traceMoreClose = addText(" more ...\n");
+    }
+    if (extras.sourceTable != nullptr && extras.sourceTableSize > 0 &&
+        extras.sourceTableEntries > 0) {
+      debugSink.table = addBytes(
+          std::string(reinterpret_cast<const char*>(extras.sourceTable), extras.sourceTableSize));
+      debugSink.tableEntries = extras.sourceTableEntries;
+      debugSink.tableEncoding = extras.sourceTableEncoding;
+      debugSink.stackTopSlot = extras.sourceStackTopSlot;
+      debugSink.lookup = handles.sourceLookup;
+      debugSink.codeBase = extras.sourceCodeBase;
+      debugSink.programBytes = extras.sourceProgramBytes;
+      emitSourceLookup(cg, debugSink.lookup, debugSink.table, debugSink.tableEntries,
+                       debugSink.tableEncoding, debugSink.codeBase, debugSink.programBytes);
+    }
+    if (debugSink.traceRangeLookup.id >= 0 && !debugSink.traceRanges.text.empty()) {
+      emitFunctionRangeLookup(cg, debugSink.traceRangeLookup, debugSink.traceRanges,
+                              debugSink.traceRangeCount, debugSink.codeBase, debugSink.programBytes,
+                              debugSink.traceNames);
+      if (debugSink.lookup.id >= 0) emitBuildTrace(cg, debugSink);
+    }
   }
   emitFailDynamic(cg, failDynamic, entry.write, entry.exit, textOskelPrefix, textNewline,
                   pcallHandlerSlot, wantsDebug ? &debugSink : nullptr, entry.tlsGet, entry.tlsSet,
@@ -21637,24 +25610,43 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
                   msgSqrtNegative);
   // The transcendental builtins (PHASE 7c.5b.4a). The three routines share one
   // set of tables; `mathlib::emitMathLib` emits them plus the wrappers' targets.
-  mathlib::MathHandles math = mathlib::newMathHandles(cg);
-  mathlib::emitMathLib(cg, math);
+  // A program that uses none of them (and no `**`) does not carry the library.
+  const bool usesMath = usedBuiltin("exp") || usedBuiltin("log") || usedBuiltin("pow") ||
+                        usedBuiltin("sin") || usedBuiltin("cos") || usedBuiltin("tan") ||
+                        extras.needsPow;
+  mathlib::MathHandles math{};
+  if (usesMath) {
+    math = mathlib::newMathHandles(cg);
+    mathlib::emitMathLib(cg, math);
+  }
   // `**` shares the embedded `pow` with the `pow` builtin.
-  emitPow(cg, handles.powValues, fail, msgPow, msgAnd, math.pow);
-  emitTranscendentalBuiltin(cg, handles.expBuiltin, fail, math.exp, msgExpType,
-                            msgExpArgc, false, msgLogNonPositive);
-  emitTranscendentalBuiltin(cg, handles.logBuiltin, fail, math.log, msgLogType,
-                            msgLogArgc, true, msgLogNonPositive);
-  emitPowBuiltin(cg, handles.powBuiltin, math.pow, msgPowType, msgPowArgc);
+  if (extras.needsPow) emitPow(cg, handles.powValues, fail, msgPow, msgAnd, math.pow);
+  if (usedBuiltin("exp")) {
+    emitTranscendentalBuiltin(cg, handles.expBuiltin, fail, math.exp, msgExpType, msgExpArgc, false,
+                              msgLogNonPositive);
+  }
+  if (usedBuiltin("log")) {
+    emitTranscendentalBuiltin(cg, handles.logBuiltin, fail, math.log, msgLogType, msgLogArgc, true,
+                              msgLogNonPositive);
+  }
+  if (usedBuiltin("pow")) {
+    emitPowBuiltin(cg, handles.powBuiltin, math.pow, msgPowType, msgPowArgc);
+  }
   // The trigonometric builtins (PHASE 7c.5b.4b). `sin`/`cos`/`tan` share the
   // `__rem_pio2` reduction and the `__sin`/`__cos` kernels; `emitMathLib` already
   // emitted them above.
-  emitTranscendentalBuiltin(cg, handles.sinBuiltin, fail, math.sin, msgSinType,
-                            msgSinArgc, false, msgLogNonPositive);
-  emitTranscendentalBuiltin(cg, handles.cosBuiltin, fail, math.cos, msgCosType,
-                            msgCosArgc, false, msgLogNonPositive);
-  emitTranscendentalBuiltin(cg, handles.tanBuiltin, fail, math.tan, msgTanType,
-                            msgTanArgc, false, msgLogNonPositive);
+  if (usedBuiltin("sin")) {
+    emitTranscendentalBuiltin(cg, handles.sinBuiltin, fail, math.sin, msgSinType, msgSinArgc, false,
+                              msgLogNonPositive);
+  }
+  if (usedBuiltin("cos")) {
+    emitTranscendentalBuiltin(cg, handles.cosBuiltin, fail, math.cos, msgCosType, msgCosArgc, false,
+                              msgLogNonPositive);
+  }
+  if (usedBuiltin("tan")) {
+    emitTranscendentalBuiltin(cg, handles.tanBuiltin, fail, math.tan, msgTanType, msgTanArgc, false,
+                              msgLogNonPositive);
+  }
   // The remaining public builtins (PHASE 7c.5b.5): `range`, `assertEq` and
   // `exit`. `range` reuses the arena allocator; `assertEq` reuses the shared
   // comparison, the recursive repr and the string builder; `exit` leaves
@@ -21668,14 +25660,15 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitTimeBuiltin(cg, handles.timeBuiltin, entry.now, msgTimeArgc);
   {
     DataBlob msgWaitArgc = addText("$wait() expects 2 arguments");
-    DataBlob msgWaitFds = addText("$wait() expects an array of file handles or descriptors");
-    DataBlob msgWaitMany = addText("wait() cannot wait on more than 64 descriptors");
-    DataBlob msgWaitTimeout = addText("$wait() expects an integer timeout");
+    DataBlob msgWaitFds = addText(messages::kWaitExpectsAnArrayOfFileHandlesOrDescriptors);
+    DataBlob msgWaitMany = addText(messages::kWaitCannotWaitOnMoreThan64Descriptors);
+    DataBlob msgWaitTimeout = addText(messages::kWaitExpectsAnIntegerTimeout);
     DataBlob msgWaitHandle = addText("$wait() expects open file handles or integer descriptors");
     DataBlob msgWaitUnsupported =
         addText("waiting on file descriptors is not supported on this target");
+    DataBlob msgWaitNeedsFs = addText("wait() needs a file system");
     emitWaitBuiltin(cg, handles.waitBuiltin, entry.wait, fail, msgWaitArgc, msgWaitFds, msgWaitMany,
-                    msgWaitTimeout, msgWaitHandle, msgWaitUnsupported);
+                    msgWaitTimeout, msgWaitHandle, msgWaitUnsupported, msgWaitNeedsFs);
   }
   // `platform()`/`arch()`: the target names are compile-time constants, so the
   // body only has to return a static `AotString`. They are seeded on every
@@ -21698,12 +25691,18 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     emitInputBuiltin(cg, handles.inputBuiltin, entry.read, handles.printValueRaw,
                      handles.alloc, fail, msgInputArgc, msgOom);
   }
-  // `memSize()` is bare metal only: the handle comes from the multiboot map, and
-  // `lower.cpp` seeds the builtin only for `Os::Freestanding`, so no other target
-  // references the label.
-  if (bareMetal) {
-    emitMemSizeBuiltin(cg, handles.memSizeBuiltin, entry.memSize, msgMemSizeArgc);
-  }
+  // `memSize()`: every prelude binds `entry.memSize`, so the builtin is emitted
+  // for every target and `lower.cpp` seeds it unconditionally.
+  emitMemSizeBuiltin(cg, handles.memSizeBuiltin, entry.memSize, msgMemSizeArgc);
+  // The explicit arena scope. Every target has a bump arena -- bare metal's is
+  // the fixed `.bss` region -- so the pair is seeded unconditionally and needs
+  // no prelude handle.
+  emitArenaMarkBuiltin(cg, handles.arenaMarkBuiltin, msgArenaMarkArgc);
+  emitArenaReleaseBuiltin(cg, handles.arenaReleaseBuiltin, msgArenaReleaseArgc,
+                          msgArenaReleaseType);
+  // The opcode pair the compiler emits around a loop (PHASE 14.1) shares the
+  // clamp; only the release needs a helper, since the mark is two stores.
+  emitArenaLoopRewind(cg, handles.arenaRewind);
   // `random()`/`seed()` (PHASE 7c.5b.6): the mt19937_64 generator and the two
   // reduction formulas, so a native binary draws the VM's sequence. `stateSlot`
   // is the hidden `$randomState` global's index, resolved by `lower.cpp`.
@@ -21741,9 +25740,11 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   if (pcallHandlerSlot >= 0 || pcallKeySlot >= 0) {
     emitPcallBuiltin(cg, handles.pcallBuiltin, handles.call, handles.tableNew, handles.memberSet,
                      handles.alloc, fail, failDynamic, msgPcallNotFunc, msgOom, okConst, valueConst,
-                     errorConst, pcallHandlerSlot, entry.tlsGet, entry.tlsSet, pcallKeySlot);
+                     errorConst, pcallHandlerSlot, entry.tlsGet, entry.tlsSet, pcallKeySlot,
+                     extras.traceTopSlot, extras.traceRingSlot);
   }
   emitIntTextParser(cg, handles.intTextParser);
+  emitDtoaBlock(cg, handles.dtoaBlock, handles.alloc, kDtoaFrameBytes, fail, msgOom);
   dtoa::emitDtoa(cg, dtoaHandles);
   parse_float::emitParseFloat(cg, parseFloatHandles, dtoaHandles);
 
@@ -21839,6 +25840,12 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitNameConst(env.replaceFirstConst, "replaceFirst");
   emitNameConst(env.padStartConst, "padStart");
   emitNameConst(env.padEndConst, "padEnd");
+  emitNameConst(env.byteAtConst, "byteAt");
+  emitNameConst(env.byteIndexOfConst, "byteIndexOf");
+  emitNameConst(env.byteSliceConst, "byteSlice");
+  emitNameConst(env.parseIntAtConst, "parseIntAt");
+  emitNameConst(env.parseDoubleAtConst, "parseDoubleAt");
+  emitNameConst(env.byteLengthConst, "byteLength");
   emitNameConst(env.toArrayConst, "toArray");
   emitNameConst(env.spaceConst, " ");
   // The `repr`/`str` text of each bound method value, the same raw `AotString`

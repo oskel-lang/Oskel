@@ -79,7 +79,7 @@ struct ReplSession {
 
   long globalInt(const std::string& name) const {
     const Value* value = vm.findGlobal(name);
-    return value != nullptr && value->isInt() ? value->asInt() : -1;
+    return value != nullptr && value->isInt() ? static_cast<long>(value->asInt()) : -1;
   }
 
   // Reads an integer field of a map global (`Point { x: 3 }` lowers to a map).
@@ -87,7 +87,9 @@ struct ReplSession {
     const Value* value = vm.findGlobal(object);
     if (value == nullptr || !value->isMap()) return -1;
     for (const auto& entry : value->map().entries) {
-      if (entry.first == field && entry.second.isInt()) return entry.second.asInt();
+      if (entry.first == field && entry.second.isInt()) {
+        return static_cast<long>(entry.second.asInt());
+      }
     }
     return -1;
   }
@@ -399,9 +401,9 @@ static void testClearForgetsGlobals() {
 }
 
 static void testSwitchReplChunk() {
-  // A `switch` entered at the REPL is compiled with `compileRepl`; the
-  // appended ';' the REPL uses to complete a program must not break the switch
-  // body, so `parseSwitch` skips stray semicolons between clauses.
+  // A `switch` entered at the REPL is compiled with `compileRepl`. The switch
+  // ends at its closing `}`: the REPL appends a ';' only to an entry that stops
+  // at the end of the input, so a complete block never carries one.
   VM vm;
   vm.run(compileReplSource(
       "var result = \"\";\n"
@@ -409,8 +411,7 @@ static void testSwitchReplChunk() {
       "  case 1: { result = \"one\"; }\n"
       "  case 2: { result = \"two\"; }\n"
       "  default: { result = \"other\"; }\n"
-      "}\n"
-      ";\n"));
+      "}\n"));
   const Value* result = vm.findGlobal("result");
   check(result != nullptr && result->isStr() && result->asStr() == "two",
         "switch at the REPL runs the matching case");
@@ -419,7 +420,7 @@ static void testSwitchReplChunk() {
 static void testDeferReplChunk() {
   // A function with a `defer` entered at the REPL is compiled with
   // `compileRepl`. The deferred block must run at the function's exit, and the
-  // ';' the REPL appends after the trailing '}' must not disturb it.
+  // function ends at its closing '}', which the REPL leaves alone.
   VM vm;
   vm.run(compileReplSource(
       "fn f() {\n"
@@ -428,8 +429,7 @@ static void testDeferReplChunk() {
       "  trail.push(\"body\");\n"
       "  return trail;\n"
       "}\n"
-      "var result = f();\n"
-      ";\n"));
+      "var result = f();\n"));
   const Value* result = vm.findGlobal("result");
   check(result != nullptr, "defer at the REPL defines 'result'");
   check(result != nullptr && result->isArray() && result->arr().items.size() == 2,

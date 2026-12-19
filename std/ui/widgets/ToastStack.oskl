@@ -1,0 +1,229 @@
+/**
+ * `std.ui.widgets.ToastStack` is a class module: one file, one public class.
+ */
+
+import std.ui.layout as layout;
+import std.ui.widgets.Toast as Toast;
+
+/**
+ * A stack of notifications in one overlay layer. `push` adds a `Toast`, the
+ * oldest visible one is hidden once `maxVisible` is reached, and expired or
+ * closed toasts are dropped on the next tick or layout. Place it as
+ * `Window.withOverlay(stack, 0, 0)`; the four corners and the top/bottom
+ * centre are supported.
+ */
+class ToastStack extends layout.Overlay {
+  maxVisible: int = 3;
+  gap: int = 8;
+  margin: int = 16;
+  width: int = 300;
+  placement: string = "top-right";
+  pauseOnHover: bool = true;
+
+  /** Creates a stack that shows at most `visible` toasts. */
+  fn init(visible: int) {
+    super ([]);
+    self.maxVisible = visible > 0 ? visible : 1;
+  }
+
+  /** Returns the stack with at most `visible` toasts. */
+  fn withMaxVisible(visible: int) {
+    self.maxVisible = visible > 0 ? visible : 1;
+    _ = self._trim();
+    return self;
+  }
+
+  /** Returns the stack with `gap` pixels between toasts. */
+  fn withGap(gap: int) {
+    self.gap = gap >= 0 ? gap : 0;
+    return self;
+  }
+
+  /** Returns the stack with `margin` pixels from the viewport edges. */
+  fn withMargin(margin: int) {
+    self.margin = margin >= 0 ? margin : 0;
+    return self;
+  }
+
+  /** Returns the stack with a fixed toast width. */
+  fn withWidth(width: int) {
+    self.width = width > 0 ? width : 300;
+    return self;
+  }
+
+  /** Returns the stack placed in a corner or a centre. */
+  fn withPlacement(placement: string) {
+    if (placement == "top-left" || placement == "top-right" ||
+    placement == "top-center" || placement == "bottom-left" ||
+    placement == "bottom-right" || placement == "bottom-center") {
+      self.placement = placement;
+    }
+    return self;
+  }
+
+  /** Returns the stack pausing countdowns while a toast is hovered. */
+  fn withPauseOnHover(enabled: bool) {
+    self.pauseOnHover = enabled;
+    if (!enabled) {
+      for toast in self.children {
+        _ = toast.withPaused(false);
+      }
+    }
+    return self;
+  }
+
+  /** Adds `message` and returns the new toast. */
+  fn push(message: string, kind: string, timeout: int): any {
+    let toast = Toast(message, kind, nil);
+    if (timeout > 0) {
+      _ = toast.withTimeout(timeout);
+    }
+    _ = self.add(toast, 0, 0);
+    _ = self._trim();
+    return toast;
+  }
+
+  /** Hides and removes every toast. */
+  fn clear() {
+    for toast in self.children {
+      _ = toast.hide();
+    }
+    self.children = [];
+    self.positions = [];
+    return self;
+  }
+
+  /** Returns how many toasts are visible. */
+  fn count(): int {
+    var visible = 0;
+    for toast in self.children {
+      if (toast.visible) {
+        visible = visible + 1;
+      }
+    }
+    return visible;
+  }
+
+  fn _trim(): bool {
+    var kept = [];
+    for toast in self.children {
+      if (toast.visible) {
+        kept[len(kept)] = toast;
+      }
+    }
+    var changed = len(kept) != len(self.children);
+    while (len(kept) > self.maxVisible) {
+      _ = kept[0].hide();
+      kept = kept[1:];
+      changed = true;
+    }
+    if (changed) {
+      self.children = kept;
+      self.positions = [];
+      var i = 0;
+      while (i < len(kept)) {
+        self.positions[len(self.positions)] = nil;
+        i = i + 1;
+      }
+    }
+    return changed;
+  }
+
+  fn _panelX(panelW: int): int {
+    if (self.placement.contains("right")) {
+      return self.viewX + self.viewW - self.margin - panelW;
+    }
+    if (self.placement.contains("center")) {
+      return self.viewX + (self.viewW - panelW) / 2;
+    }
+    return self.viewX + self.margin;
+  }
+
+  /** Advances every toast; true when a frame is still needed. */
+  fn tick(): bool {
+    var changed = false;
+    for toast in self.children {
+      _ = toast.withPaused(self.pauseOnHover && toast.hovered);
+      if (toast.tick()) {
+        changed = true;
+      }
+    }
+    if (self._trim()) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Returns the stack when `x, y` is inside a visible toast. */
+  fn hitTest(x: int, y: int) {
+    var i = len(self.children) - 1;
+    while (i >= 0) {
+      let toast = self.children[i];
+      if (toast.visible && toast.contains(x, y)) {
+        return self;
+      }
+      i = i - 1;
+    }
+    return nil;
+  }
+
+  /** Updates the hovered toast for `x, y`; true when it changed. */
+  fn setHover(x: int, y: int): bool {
+    var changed = false;
+    if (super.setHover(x, y)) {
+      changed = true;
+    }
+    for toast in self.children {
+      let next = toast.visible && toast.contains(x, y);
+      if (toast.hovered != next) {
+        toast.hovered = next;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /** Places the widget at `x, y` with size `w, h`. */
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    _ = self._trim();
+    let visible = [];
+    for toast in self.children {
+      if (toast.visible) {
+        visible[len(visible)] = toast;
+      }
+    }
+    if (len(visible) == 0) {
+      return self;
+    }
+    var panelW = self.width;
+    let maxW = self.viewW > 0 ? self.viewW - self.margin * 2 : panelW;
+    if (maxW > 0 && panelW > maxW) {
+      panelW = maxW;
+    }
+    if (panelW < 0) {
+      panelW = 0;
+    }
+    let px = self._panelX(panelW);
+    if (self.placement.contains("bottom")) {
+      var cursorY = self.viewY + self.viewH - self.margin;
+      var i = len(visible) - 1;
+      while (i >= 0) {
+        let toast = visible[i];
+        let size = toast.measure(panelW, measure);
+        cursorY = cursorY - size[1];
+        toast.place(px, cursorY, panelW, size[1], measure);
+        cursorY = cursorY - self.gap;
+        i = i - 1;
+      }
+    } else {
+      var cursorY = self.viewY + self.margin;
+      for toast in visible {
+        let size = toast.measure(panelW, measure);
+        toast.place(px, cursorY, panelW, size[1], measure);
+        cursorY = cursorY + size[1] + self.gap;
+      }
+    }
+    return self;
+  }
+}

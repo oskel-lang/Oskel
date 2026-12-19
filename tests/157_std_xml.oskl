@@ -1,0 +1,81 @@
+// std.xml: the tree, the queries, the serialiser and the dedicated refusals.
+import std.xml.*;
+
+let lines = [
+  "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+  "<!-- a comment -->",
+  "<?xml-stylesheet href=\"a.css\"?>",
+  "<!DOCTYPE catalog>",
+  "<catalog xmlns:dc=\"http://purl.org/dc/\">",
+  "  <book id=\"b1\" lang='es'>",
+  "    <title>Cien a&#241;os</title>",
+  "    <price currency=\"EUR\">19,90 &amp; taxes</price>",
+  "    <empty/>",
+  "    <![CDATA[raw <not a tag> & stuff]]>",
+  "  </book>",
+  "  <book id=\"b2\"><title>Second &lt;one&gt;</title><tags><tag>a</tag><tag>b</tag></tags></book>",
+  "</catalog>"
+];
+let root = parse(lines.join("\n"));
+assertEq(name(root), "catalog");
+assertEq(attr(root, "xmlns:dc"), "http://purl.org/dc/");
+assert(attr(root, "nope") == nil);
+assertEq(len(children(root)), 2);
+let first = child(root, "book");
+assertEq(attr(first, "id"), "b1");
+assertEq(attr(first, "lang"), "es");
+assert(child(first, "nope") == nil);
+assertEq(name(child(first, "title")), "title");
+assertEq(allText(child(first, "title")), "Cien años");
+assertEq(allText(child(first, "price")), "19,90 & taxes");
+assertEq(len(children(child(first, "empty"))), 0);
+assert(text(first).contains("raw <not a tag> & stuff"));
+assertEq(len(findAll(root, "book")), 2);
+assertEq(len(findAll(root, "tag")), 2);
+assertEq(findAll(root, "tag")[1].text, "b");
+assertEq(allText(findAll(root, "book")[1]), "Second <one>ab");
+assertEq(escape("<a href=\"x\">&'</a>"), "&lt;a href=&quot;x&quot;&gt;&amp;&apos;&lt;/a&gt;");
+assertEq(unescape("&lt;&#65;&#x42;&amp;"), "<AB&");
+assertEq(unescape("plain"), "plain");
+
+// Serialisation: an empty element stays `<name/>`, and a round trip is stable.
+assertEq(toText({ name: "e", attrs: {}, children: [], text: "" }), "<e/>");
+let book = child(root, "book");
+let written = toText(book);
+assert(written.startsWith("<book id=\"b1\" lang=\"es\">"));
+assert(written.endsWith("</book>"));
+assertEq(toText(parse(written)), written);
+
+// Refusals, each with its position.
+let mismatched = tryParse("<a><b></a>");
+assert(!mismatched.ok);
+assertEq(mismatched.error.message, "std.xml: 1:7: mismatched closing tag 'a' for 'b'");
+let unknown = tryParse("<a>&nbsp;</a>");
+assert(!unknown.ok);
+assert(unknown.error.message.contains("unknown entity '&nbsp;'"));
+let unclosed = tryParse("<a><b></b>");
+assert(!unclosed.ok);
+assert(unclosed.error.message.contains("unclosed element '<a>'"));
+let duplicate = tryParse("<a x=\"1\" x=\"2\"/>");
+assert(!duplicate.ok);
+assert(duplicate.error.message.contains("the attribute 'x' is declared twice"));
+let unquoted = tryParse("<a x=1/>");
+assert(!unquoted.ok);
+assert(unquoted.error.message.contains("expected a quoted value for the attribute 'x'"));
+let trailing = tryParse("<a/><b/>");
+assert(!trailing.ok);
+assert(trailing.error.message.contains("trailing content after the root element"));
+let empty = tryParse("   ");
+assert(!empty.ok);
+assert(empty.error.message.contains("the document has no root element"));
+let comment = tryParse("<!-- open");
+assert(!comment.ok);
+assert(comment.error.message.contains("unterminated comment"));
+let cdata = tryParse("<a><![CDATA[x</a>");
+assert(!cdata.ok);
+assert(cdata.error.message.contains("unterminated CDATA section"));
+let ok = tryParse("<a>1</a>");
+assert(ok.ok);
+assertEq(allText(ok.value), "1");
+
+print("std.xml ok");

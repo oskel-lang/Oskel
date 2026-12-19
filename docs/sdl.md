@@ -35,7 +35,9 @@ main();
 ```
 
 The complete example, with an event loop and an animation, is
-`examples/sdl/window.oskl`.
+`examples/sdl/window.oskl`:
+
+![SDL3 window](../examples/sdl/screenshots/window.png)
 
 ## Requirements
 
@@ -93,7 +95,7 @@ oskel build examples/sdl/window.oskl -o window
 in the host linker command. It is repeatable, it requires `--mode hosted` (the
 freestanding image has no linker), and the name is restricted to letters,
 digits, `_`, `+`, `-` and `.`. See
-`docs/language.md` for the flag and §4.6/§16 for the FFI limits.
+`docs/language.md` for the flag and §4.5/§16 for the FFI limits.
 The hosted link is available on Linux, Windows and macOS x86-64. The SDL3
 module is exercised on all three: the hosted fixture runs on Linux, Windows and
 Intel macOS, while the macOS arm64 runner exercises the VM half only. A target
@@ -116,7 +118,7 @@ directly:
 
 - Initialization: `SDL_Init`, `SDL_Quit`, `SDL_GetError`.
 - Window: `SDL_CreateWindow`, `SDL_DestroyWindow`, `SDL_SetWindowTitle`,
-  `SDL_SetWindowPosition`, `SDL_GetWindowSize`.
+  `SDL_SetWindowPosition`, `SDL_GetWindowSize`, `SDL_GetWindowSizeInPixels`.
 - Renderer: `SDL_CreateRenderer`, `SDL_DestroyRenderer`, `SDL_SetRenderVSync`,
   `SDL_SetRenderDrawColor`, `SDL_RenderClear`, `SDL_RenderPoint`,
   `SDL_RenderLine`, `SDL_RenderRect`, `SDL_RenderFillRect`,
@@ -131,7 +133,10 @@ SDL3 differs from SDL2 in ways the module reflects: `SDL_CreateWindow` takes no
 x/y (use `SDL_SetWindowPosition`), `SDL_CreateRenderer` takes only the window
 and a driver name (`nil` for the default), the predicates return `bool`, the
 window flags are `Uint64`, and the renderer's rectangle is `SDL_FRect` (floats)
-rather than `SDL_Rect` (ints).
+rather than `SDL_Rect` (ints). `std.ui.window` creates its window with
+`SDL_WINDOW_HIGH_PIXEL_DENSITY` and reads the physical backing size with
+`SDL_GetWindowSizeInPixels`, so layout stays in logical coordinates while the
+texture follows the display scale.
 
 The hand-written helpers keep the call sites short:
 
@@ -168,7 +173,7 @@ C enum values.
 `clipboardText()` copies SDL's C string into an Oskel `string`. SDL owns the
 original allocation, and a returned `cstring` does not expose its source
 address, so the module cannot call `SDL_free`; that allocation lives until the
-process exits (BACKLOG §6 item 27).
+process exits (BACKLOG §6 item 57).
 
 ## Events
 

@@ -1,0 +1,115 @@
+/**
+ * `std.collections.Stack` is a class module: one file, one public class. The
+ * PascalCase file name is what makes `import std.collections.Stack;` bind the
+ * class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A last-in, first-out collection.
+ *
+ *   import std.collections.Stack;
+ *
+ *   let s = Stack();
+ *   s.push(1).push(2);
+ *   s.pop()      // 2
+ *   s.peek()     // 1
+ *   s.size()     // 1
+ *
+ * The stack is plain Oskel over an array, so it runs identically on the VM, in
+ * a native binary and on WebAssembly. `toArray()` returns a copy in
+ * bottom-to-top order; mutating it never changes the stack.
+ */
+
+/** A last-in, first-out collection. */
+class Stack {
+  /** The elements, bottom first. */
+  _items: array = [];
+  /** How many slots of `_items` are live. */
+  _count: int = 0;
+
+  /** Pushes `value` and returns the stack, for chaining. */
+  fn push(value: any): Stack {
+    self._items[self._count] = value;
+    self._count = self._count + 1;
+    return self;
+  }
+
+  // Removes and returns the top element. An empty stack is a runtime error;
+  // `popOr` and `isEmpty()` cover the expected-empty case.
+  /** Removes and returns the top element; panics when empty. */
+  fn pop(): any {
+    if (self._count == 0) {
+      panic("Stack.pop: the stack is empty");
+    }
+    self._count = self._count - 1;
+    let top = self._items[self._count];
+    self._items[self._count] = nil;
+    return top;
+  }
+
+  /** Removes and returns the top element, or `fallback` when empty. */
+  fn popOr(fallback: any): any {
+    if (self._count == 0) {
+      return fallback;
+    }
+    return self.pop();
+  }
+
+  /** Returns the top element without removing it; panics when empty. */
+  fn peek(): any {
+    if (self._count == 0) {
+      panic("Stack.peek: the stack is empty");
+    }
+    return self._items[self._count - 1];
+  }
+
+  /** Returns the top element, or `fallback` when empty. */
+  fn peekOr(fallback: any): any {
+    if (self._count == 0) {
+      return fallback;
+    }
+    return self._items[self._count - 1];
+  }
+
+  /** Returns how many elements the stack holds. */
+  fn size(): int {
+    return self._count;
+  }
+
+  /** True when the stack holds no elements. */
+  fn isEmpty(): bool {
+    return self._count == 0;
+  }
+
+  /** True when `value` is in the stack (structural equality). */
+  fn contains(value: any): bool {
+    var i = 0;
+    while (i < self._count) {
+      if (self._items[i] == value) {
+        return true;
+      }
+      i = i + 1;
+    }
+    return false;
+  }
+
+  /** Empties the stack and returns it. */
+  fn clear(): Stack {
+    self._items = [];
+    self._count = 0;
+    return self;
+  }
+
+  /** Returns a copy of the elements, bottom first. */
+  fn toArray(): array {
+    return self._items[0: self._count];
+  }
+
+  /** Calls `f(element)` for every element, bottom first. */
+  fn each(f: function): Stack {
+    var i = 0;
+    while (i < self._count) {
+      f(self._items[i]);
+      i = i + 1;
+    }
+    return self;
+  }
+}

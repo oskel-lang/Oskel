@@ -1,0 +1,213 @@
+// VM/AOT parity fixture for the field-access inline cache (PHASE 14.14).
+//
+// A member read or write with a constant name caches the entry the name
+// resolved to -- the class name, the index and the canonical key stored there --
+// and the site validates all three before it touches the entry. This file walks
+// the shapes that must hit (one instance, two instances of one class, a clone, a
+// subclass whose fields a parent builder laid out first), the shapes that must
+// fall back (a second class at the same site, a plain map, a method name read as
+// a value, a field the instance no longer has) and the values the cache must
+// carry unchanged (nil, a string, an array, a closure). The VM runs the same
+// file, and the two outputs must match byte for byte.
+
+class Point {
+  x: int;
+  y: int;
+
+  fn init(x: int, y: int): void {
+    self.x = x;
+    self.y = y;
+  }
+
+  fn shift(dx: int, dy: int): Point {
+    self.x = self.x + dx;
+    self.y = self.y + dy;
+    return self;
+  }
+
+  fn sum(): int {
+    return self.x + self.y;
+  }
+}
+
+class Twice {
+  x: int;
+  y: int;
+
+  fn init(x: int, y: int): void {
+    self.x = x;
+    self.y = y;
+  }
+}
+
+// The same two field names in the other order, so `x` sits at index 1.
+class Swapped {
+  y: int;
+  x: int;
+
+  fn init(y: int, x: int): void {
+    self.y = y;
+    self.x = x;
+  }
+}
+
+// Three fields, so a `delete` of the first shifts the third into the second's
+// slot: the site that cached index 2 has to notice.
+class Triple {
+  a: int;
+  b: int;
+  c: int;
+
+  fn init(a: int, b: int, c: int): void {
+    self.a = a;
+    self.b = b;
+    self.c = c;
+  }
+}
+
+// Fields of every tag the cache has to hand back untouched.
+class Bag {
+  nothing: any;
+  text: string;
+  items: array;
+  call: any;
+
+  fn init(): void {
+    self.nothing = nil;
+    self.text = "bag";
+    self.items = [1, 2, 3];
+    self.call = (k: int) => k * 3;
+  }
+}
+
+class Base {
+  base: int;
+
+  fn init(base: int): void {
+    self.base = base;
+  }
+}
+
+class Child extends Base {
+  extra: int;
+
+  fn init(base: int, extra: int): void {
+    super(base);
+    self.extra = extra;
+  }
+}
+
+// One site over two classes, so the class-name check is what sends it back to
+// the helper.
+fn readX(o: any): int {
+  return o.x;
+}
+
+// One site over a parent and its child: both lay `base` out first, so the index
+// agrees and only the class name tells them apart.
+fn readBase(o: any): int {
+  return o.base;
+}
+
+// Monomorphic: the read and the write both cache on the first turn.
+var p = Point(1, 2);
+var acc = 0;
+var i = 0;
+while (i < 1000) {
+  p.shift(1, 2);
+  acc = acc + p.x + p.y;
+  i = i + 1;
+}
+print("mono ${acc} ${p.x} ${p.y} ${p.sum()}");
+
+// Two instances of one class at one site: one field builder, so one index and
+// one key, and the cache hits whichever instance arrives.
+var q = Point(10, 20);
+acc = 0;
+i = 0;
+while (i < 1000) {
+  var r = p;
+  if (i % 2 == 0) {
+    r = q;
+  }
+  acc = acc + r.x;
+  r.y = r.y + 1;
+  i = i + 1;
+}
+print("two ${acc} ${p.y} ${q.y}");
+
+// Two classes at one site: the class name changes, every read falls back.
+var t = Twice(7, 8);
+print("poly ${readX(p)} ${readX(t)} ${readX(p)} ${readX(t)}");
+
+// The same field name at a different index: only the entry the name resolved to
+// can be read, so the check has to reject the index the other class cached.
+var sw = Swapped(70, 80);
+print("swapped ${readX(sw)} ${readX(p)} ${readX(sw)} ${readX(p)}");
+
+// A plain map at a class site: it carries no class name, so nothing is cached
+// and the missing field still reads nil.
+var m: any = { x: 5 };
+print("map ${readX(m)} ${readX(p)} ${readX(m)}");
+
+// A clone copies the entries and nothing else -- the VM and the WebAssembly
+// backend answer a plain map -- so the same site falls back to the helper.
+var d = p.clone();
+print("clone ${type(d)} ${d.x} ${readX(d)}");
+
+// A method name read as a value is not a field: `mapFind` finds nothing in the
+// entries, nothing is cached and the read keeps binding the closure.
+var f = p.sum;
+print("method ${f()} ${p.sum()}");
+
+// A `delete` shifts the entries down. Both sites cached index 2 before it, and
+// afterwards index 2 is past the length, so the read has to go back through the
+// helper and the write has to find "c" at its new index -- writing through the
+// stale index would leave the real field behind.
+var tr = Triple(1, 2, 3);
+tr.c = 5;
+print("triple ${tr.c} ${len(tr)}");
+tr.delete("a");
+tr.c = 9;
+print("shifted ${tr.b} ${tr.c} ${len(tr)}");
+
+// Every tag survives the cache: nil, a string, an array and a closure.
+var bag = Bag();
+print("bag ${bag.nothing} ${bag.text} ${len(bag.items)} ${bag.call(4)}");
+bag.text = "bag2";
+bag.items = [9];
+print("bag ${bag.nothing} ${bag.text} ${len(bag.items)} ${bag.call(4)}");
+
+// Inheritance: the parent's builder lays out `base` first, and the class name
+// is the child's, so a `Child` site caches under `Child`.
+var ch = Child(3, 4);
+var b = Base(5);
+print("inherit ${ch.base} ${ch.extra} ${b.base}");
+print("inherit ${readBase(ch)} ${readBase(b)} ${readBase(ch)}");
+ch.base = 30;
+print("inherit ${ch.base} ${ch.extra} ${b.base}");
+
+// A receiver that comes out of a container: the fast path reads whatever value
+// the index produced, exactly as the helper did.
+var ps = [Point(1, 2), Point(3, 4)];
+acc = 0;
+i = 0;
+while (i < 100) {
+  acc = acc + ps[0].x + ps[1].y;
+  ps[1].y = ps[1].y + 1;
+  i = i + 1;
+}
+var box = { k: ps[0] };
+box["k"].x = 11;
+print("container ${acc} ${ps[0].x} ${ps[1].y} ${box["k"].x}");
+
+// A field named like a built-in map method: the entry wins, cached or not.
+class Sized {
+  length: int;
+
+  fn init(length: int): void {
+    self.length = length;
+  }
+}
+var sz = Sized(6);
+print("length ${sz.length} ${len(m)}");

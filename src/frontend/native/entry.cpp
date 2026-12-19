@@ -28,6 +28,9 @@ constexpr long kSysUnlink = 87;
 // value the runtime cannot compute from memory, and the kernel's own clock is
 // already in UTC, so no timezone handling is needed.
 constexpr long kSysTime = 201;
+// `sysinfo(2)`: the machine's memory and load averages. `memSize()` reads its
+// `totalram` field, so the value is the same one `/proc/meminfo` reports.
+constexpr long kSysSysinfo = 99;
 
 // mmap flags: a private, anonymous, read/write mapping (no file).
 constexpr long kProtReadWrite = 3;
@@ -54,10 +57,16 @@ constexpr long kOpenAppend = 1 | 64 | 1024;  // O_WRONLY | O_CREAT | O_APPEND
 void emitPollWaitHelper(CodeGen& code, CodeGen::Label label, bool viaSyscall) {
   constexpr long kSysPoll = 7;
   constexpr std::int32_t kPollIn = 1;
-  constexpr std::int32_t kFrameBytes = 776;  // 64 pollfds (12 bytes each) + alignment
+  constexpr std::int32_t kPollErr = 8;
+  constexpr std::int32_t kPollHup = 16;
+  constexpr std::int32_t kFrameBytes = 520;  // 64 pollfds (8 bytes each) + alignment
   constexpr std::int32_t kBufferOffset = 8;
   CodeGen::Label build = code.newLabel();
   CodeGen::Label call = code.newLabel();
+  CodeGen::Label pollReady = code.newLabel();
+  CodeGen::Label scan = code.newLabel();
+  CodeGen::Label next = code.newLabel();
+  CodeGen::Label done = code.newLabel();
 
   code.bind(label);
   code.push(X64Reg::Rbx);
@@ -72,10 +81,10 @@ void emitPollWaitHelper(CodeGen& code, CodeGen::Label label, bool viaSyscall) {
   code.bind(build);
   code.movFromMem(X64Reg::Rax, X64Reg::Rbx, 0);  // the descriptor
   code.movToMem32(X64Reg::R9, 0, X64Reg::Rax);   // pollfd.fd
-  code.movImmToMem(X64Reg::R9, 4, kPollIn);      // pollfd.events
-  code.movImmToMem(X64Reg::R9, 8, 0);            // pollfd.revents
+  // One 32-bit store covers the two shorts: events = POLLIN, revents = 0.
+  code.movImmToMem32(X64Reg::R9, 4, kPollIn);
   code.addImm32(X64Reg::Rbx, 8);
-  code.addImm32(X64Reg::R9, 12);
+  code.addImm32(X64Reg::R9, 8);
   code.subRegImm32(X64Reg::Rcx, 1);
   code.jcc(Jcc::Ne, build);
   code.bind(call);
@@ -88,6 +97,31 @@ void emitPollWaitHelper(CodeGen& code, CodeGen::Label label, bool viaSyscall) {
   } else {
     code.callExternal("poll");
   }
+  // `poll` counts POLLNVAL too, but a bad descriptor is not readable: a read
+  // would block. Count only the events the VM accepts, exactly like
+  // `Platform::wait`. A negative return is EBADF or another poll error, which
+  // `PlatformPosix::waitReadable` reports as "nothing ready" (`<= 0` returns
+  // zero), so the image must answer false instead of surfacing the negative.
+  code.testReg(X64Reg::Rax);
+  code.jcc(Jcc::Gt, pollReady);
+  code.xorReg(X64Reg::Rax, X64Reg::Rax);
+  code.jmp(done);
+  code.bind(pollReady);
+  code.movReg(X64Reg::Rcx, X64Reg::R12);
+  code.leaMem(X64Reg::R9, X64Reg::Rsp, kBufferOffset);
+  code.xorReg(X64Reg::Rdx, X64Reg::Rdx);
+  code.bind(scan);
+  code.movFromMem32(X64Reg::R10, X64Reg::R9, 4);  // events | revents << 16
+  code.shrImm8(X64Reg::R10, 16);
+  code.testImm32(X64Reg::R10, kPollIn | kPollErr | kPollHup);
+  code.jcc(Jcc::Eq, next);
+  code.addImm32(X64Reg::Rdx, 1);
+  code.bind(next);
+  code.addImm32(X64Reg::R9, 8);
+  code.subRegImm32(X64Reg::Rcx, 1);
+  code.jcc(Jcc::Ne, scan);
+  code.movReg(X64Reg::Rax, X64Reg::Rdx);
+  code.bind(done);
   code.addImm32(X64Reg::Rsp, kFrameBytes);
   code.pop(X64Reg::R12);
   code.pop(X64Reg::Rbx);
@@ -100,9 +134,12 @@ void emitPollWaitHelper(CodeGen& code, CodeGen::Label label, bool viaSyscall) {
 // descriptor, so `_get_osfhandle` maps it to the kernel handle first; the
 // freestanding runtime already holds `CreateFileA` handles. The timer is
 // `Sleep`, not a spin.
-void emitWindowsWaitHelper(CodeGen& code, CodeGen::Label label, bool hosted) {
-  constexpr std::int64_t kFrameBytes = 1088;  // shadow space + 64 handles + locals
+void emitWindowsWaitHelper(CodeGen& code, CodeGen::Label label, bool hosted, bool sockets) {
+  const std::int64_t kFrameBytes = hosted && sockets ? 1664 : 1088;  // sockets add 64 WSAPOLLFDs
   constexpr std::int64_t kHandlesOffset = 32;
+  constexpr std::int64_t kPollOffset = 544;
+  constexpr std::int64_t kPollEntry = 16;           // WSAPOLLFD: SOCKET, events, revents, padding
+  constexpr std::int64_t kPollReadNormal = 0x0100;  // POLLRDNORM
   constexpr std::int64_t kTimeout = -24;
   constexpr std::int64_t kWaiting = -32;
   constexpr std::int64_t kReady = -40;
@@ -115,6 +152,11 @@ void emitWindowsWaitHelper(CodeGen& code, CodeGen::Label label, bool hosted) {
   constexpr std::int64_t kMaxSleep = 0x7FFFFFFF;    // Sleep takes a DWORD
 
   CodeGen::Label loop = code.newLabel();
+  CodeGen::Label pollBuild = code.newLabel();
+  CodeGen::Label pollReady = code.newLabel();
+  CodeGen::Label pollLoop = code.newLabel();
+  CodeGen::Label pollNext = code.newLabel();
+  CodeGen::Label fileStart = code.newLabel();
   CodeGen::Label mapped = code.newLabel();
   CodeGen::Label disk = code.newLabel();
   CodeGen::Label next = code.newLabel();
@@ -142,6 +184,56 @@ void emitWindowsWaitHelper(CodeGen& code, CodeGen::Label label, bool hosted) {
   code.movToMem(X64Reg::Rbp, kCursor, X64Reg::Rax);
   code.testReg(X64Reg::R12);
   code.jcc(Jcc::Eq, timer);
+
+  if (hosted && sockets) {
+    // `std.internal.net` passes a Winsock `SOCKET`, which is not a CRT
+    // descriptor. Try `WSAPoll` first; a CRT descriptor set fails and the
+    // file-handle path below answers it. A socket never reaches
+    // `_get_osfhandle`, which would refuse it.
+    code.leaMem(X64Reg::R8, X64Reg::Rsp, kPollOffset);
+    code.movReg(X64Reg::R10, X64Reg::Rbx);
+    code.movReg(X64Reg::R11, X64Reg::R12);
+    code.bind(pollBuild);
+    code.movFromMem(X64Reg::R9, X64Reg::R10, 0);
+    code.movToMem(X64Reg::R8, 0, X64Reg::R9);
+    code.movImmToMem32(X64Reg::R8, 8, kPollReadNormal);
+    code.addImm32(X64Reg::R10, 8);
+    code.addImm32(X64Reg::R8, static_cast<std::int32_t>(kPollEntry));
+    code.subRegImm32(X64Reg::R11, 1);
+    code.jcc(Jcc::Ne, pollBuild);
+    code.leaMem(X64Reg::Rcx, X64Reg::Rsp, kPollOffset);
+    code.movReg(X64Reg::Rdx, X64Reg::R12);
+    code.movFromMem(X64Reg::R8, X64Reg::Rbp, kTimeout);
+    code.callExternal("WSAPoll");
+    code.movReg32(X64Reg::Rax, X64Reg::Rax);
+    // SOCKET_ERROR is -1; the zero-extended 32-bit value is not negative, so
+    // compare it against 0xFFFFFFFF rather than testing the sign.
+    code.movImm32(X64Reg::R11, static_cast<std::int32_t>(0xFFFFFFFF));
+    code.cmpReg(X64Reg::Rax, X64Reg::R11);
+    code.jcc(Jcc::Eq, fileStart);
+    code.testReg(X64Reg::Rax);
+    code.jcc(Jcc::Eq, zeroReturn);
+    code.jmp(pollReady);
+    code.bind(pollReady);
+    code.xorReg(X64Reg::R9, X64Reg::R9);
+    code.leaMem(X64Reg::R8, X64Reg::Rsp, kPollOffset);
+    code.movReg(X64Reg::R10, X64Reg::R12);
+    code.bind(pollLoop);
+    // `revents` is the high half of the 32-bit pair at +8; a closed peer
+    // reports POLLHUP/POLLERR, which a read sees as end of input.
+    code.movFromMem32(X64Reg::R11, X64Reg::R8, 8);
+    code.shift32(X64Reg::R11, false, false, 16);
+    code.testReg(X64Reg::R11);
+    code.jcc(Jcc::Eq, pollNext);
+    code.addImm32(X64Reg::R9, 1);
+    code.bind(pollNext);
+    code.addImm32(X64Reg::R8, static_cast<std::int32_t>(kPollEntry));
+    code.subRegImm32(X64Reg::R10, 1);
+    code.jcc(Jcc::Ne, pollLoop);
+    code.movReg(X64Reg::Rax, X64Reg::R9);
+    code.jmp(done);
+    code.bind(fileStart);
+  }
 
   code.bind(loop);
   code.movFromMem(X64Reg::R10, X64Reg::Rbx, 0);
@@ -208,8 +300,7 @@ void emitWindowsWaitHelper(CodeGen& code, CodeGen::Label label, bool hosted) {
   code.movReg32(X64Reg::Rax, X64Reg::Rax);
   code.cmpImm32(X64Reg::Rax, static_cast<std::int32_t>(kWaitTimeout));
   code.jcc(Jcc::Eq, zeroReturn);
-  // A failed wait answers false, like `PlatformPosix::waitReadable`; a
-  // descriptor set the target cannot wait on is the -1 the caller sees.
+  // A failed wait answers false, like `PlatformPosix::waitReadable`.
   code.movImm32(X64Reg::R11, static_cast<std::int32_t>(kWaitFailed));
   code.cmpReg(X64Reg::Rax, X64Reg::R11);
   code.jcc(Jcc::Eq, zeroReturn);
@@ -243,6 +334,9 @@ void emitWindowsWaitHelper(CodeGen& code, CodeGen::Label label, bool hosted) {
   code.xorReg(X64Reg::Rax, X64Reg::Rax);
   code.jmp(done);
   code.bind(failReturn);
+  // `_get_osfhandle` refused the descriptor: the invalid-input error the
+  // builtin reports with the VM's wording, distinct from -2 (no descriptor
+  // source on this target).
   code.movImm(X64Reg::Rax, -1);
   code.bind(done);
   code.addImm32(X64Reg::Rsp, static_cast<std::int32_t>(kFrameBytes));
@@ -254,8 +348,10 @@ void emitWindowsWaitHelper(CodeGen& code, CodeGen::Label label, bool hosted) {
 }
 
 // `long oskel_wait(fds, count, timeoutMs)` for a target with no wait primitive:
-// a descriptor set is reported as unsupported (-1), and a timer spins on the
+// a descriptor set is reported as unsupported (-2), and a timer spins on the
 // monotonic handle. Bare metal takes this path; it has no descriptor source.
+// -2 is distinct from -1, the invalid-descriptor error the host-backed helpers
+// return: the builtin words the two differently.
 void emitSpinWaitHelper(CodeGen& code, CodeGen::Label label, CodeGen::Label monotonic) {
   CodeGen::Label timer = code.newLabel();
   CodeGen::Label loop = code.newLabel();
@@ -266,7 +362,7 @@ void emitSpinWaitHelper(CodeGen& code, CodeGen::Label label, CodeGen::Label mono
   code.push(X64Reg::R12);
   code.testReg(X64Reg::Rsi);  // count
   code.jcc(Jcc::Eq, timer);
-  code.movImm(X64Reg::Rax, -1);
+  code.movImm(X64Reg::Rax, -2);
   code.pop(X64Reg::R12);
   code.pop(X64Reg::Rbx);
   code.retInsn();
@@ -288,6 +384,70 @@ void emitSpinWaitHelper(CodeGen& code, CodeGen::Label label, CodeGen::Label mono
   code.xorReg(X64Reg::Rax, X64Reg::Rax);
   code.pop(X64Reg::R12);
   code.pop(X64Reg::Rbx);
+  code.retInsn();
+}
+
+void emitLineReader(CodeGen& code, CodeGen::Label read, CodeGen::Label readFd, StdinSource source) {
+  constexpr std::int64_t kWinStdInputHandle = -10;
+  CodeGen::Label loop = code.newLabel();
+  CodeGen::Label done = code.newLabel();
+  CodeGen::Label eof = code.newLabel();
+  CodeGen::Label epilogueLabel = code.newLabel();
+
+  code.bind(read);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.push(X64Reg::Rbx);
+  code.push(X64Reg::R12);
+  code.subRegImm32(X64Reg::Rsp, 16);
+  code.movReg(X64Reg::R12, X64Reg::Rdi);         // current = buf
+  code.movReg(X64Reg::Rbx, X64Reg::Rsi);         // len
+  code.addReg(X64Reg::Rbx, X64Reg::R12);         // end = buf + len
+  code.movToMem(X64Reg::Rbp, -24, X64Reg::R12);  // start
+
+  code.bind(loop);
+  code.cmpReg(X64Reg::R12, X64Reg::Rbx);
+  code.jcc(Jcc::Ae, done);  // the buffer is full; the rest stays for the next call
+
+  if (source == StdinSource::WindowsHandle) {
+    code.subRegImm32(X64Reg::Rsp, 32);
+    code.movImm(X64Reg::Rcx, kWinStdInputHandle);
+    callImport(code, PeImport::GetStdHandle);
+    code.addImm32(X64Reg::Rsp, 32);
+    code.movReg(X64Reg::Rdi, X64Reg::Rax);
+  } else {
+    code.xorReg(X64Reg::Rdi, X64Reg::Rdi);  // fd 0
+  }
+  code.movReg(X64Reg::Rsi, X64Reg::R12);
+  code.movImm(X64Reg::Rdx, 1);
+  code.callLabel(readFd);
+  code.cmpImm32(X64Reg::Rax, 1);
+  code.jcc(Jcc::Ne, eof);  // 0 or an error is the end of the input
+
+  code.movzxFromMem(X64Reg::Rcx, X64Reg::R12, 0);
+  code.cmpImm32(X64Reg::Rcx, '\n');
+  code.jcc(Jcc::Eq, done);  // drop the newline
+  code.addImm32(X64Reg::R12, 1);
+  code.jmp(loop);
+
+  code.bind(eof);
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -24);
+  code.cmpReg(X64Reg::R12, X64Reg::Rcx);
+  code.jcc(Jcc::Ne, done);  // a partial line before the end
+  code.movImm(X64Reg::Rax, -1);
+  code.jmp(epilogueLabel);
+
+  code.bind(done);
+  code.movReg(X64Reg::Rax, X64Reg::R12);
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -24);
+  code.subReg(X64Reg::Rax, X64Reg::Rcx);
+
+  code.bind(epilogueLabel);
+  code.addImm32(X64Reg::Rsp, 16);
+  code.pop(X64Reg::R12);
+  code.pop(X64Reg::Rbx);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
   code.retInsn();
 }
 
@@ -347,10 +507,13 @@ std::uint64_t emitFreestandingRuntime(CodeGen& code, const RuntimeHandles& handl
   code.addImm32(kAotArenaCursor, static_cast<std::int32_t>(kAotArenaFirstOffset));
   code.movReg(kAotArenaEnd, X64Reg::Rax);
   code.addImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaSize));
+  code.subRegImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaFooterSize));
+  code.movToMem(kAotArenaEnd, 0, X64Reg::Rax);       // footer: this chunk's base
+  code.movImmToMem(kAotArenaEnd, 8, kAotArenaSize);  // footer: this chunk's length
   code.retInsn();
 
   // --- long oskel_arena_grow(long size) ---
-  // mmap(NULL, max(size + kAotArenaFirstOffset, kAotArenaChunkSize),
+  // mmap(NULL, max(size + kAotArenaReserve, kAotArenaChunkSize, 2 * previous),
   //      PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) and repoint the
   // allocator state at the new region, so `oskel_alloc` can retry. Returns 1 on
   // success and 0 when the kernel refuses (the allocator then reports "out of
@@ -359,14 +522,26 @@ std::uint64_t emitFreestandingRuntime(CodeGen& code, const RuntimeHandles& handl
   code.bind(handles.arenaGrow);
   {
     CodeGen::Label haveLength = code.newLabel();
+    CodeGen::Label noPrevious = code.newLabel();
     CodeGen::Label failed = code.newLabel();
     CodeGen::Label done = code.newLabel();
-    code.movReg(X64Reg::Rsi, X64Reg::Rdi);  // length = size + first offset
-    code.addImm32(X64Reg::Rsi, static_cast<std::int32_t>(kAotArenaFirstOffset));
+    code.movReg(X64Reg::Rsi, X64Reg::Rdi);  // length = size + reserve
+    code.addImm32(X64Reg::Rsi, static_cast<std::int32_t>(kAotArenaReserve));
     code.cmpImm32(X64Reg::Rsi, static_cast<std::int32_t>(kAotArenaChunkSize));
     code.jcc(Jcc::Ae, haveLength);
     code.movImm(X64Reg::Rsi, kAotArenaChunkSize);
     code.bind(haveLength);
+    // Geometric growth: double the chunk this one follows. A frame that
+    // outgrows a chunk then converges on a chunk large enough for its whole
+    // workload, instead of mapping a fresh one on every call.
+    code.testReg(kAotArenaEnd);
+    code.jcc(Jcc::Eq, noPrevious);
+    code.movFromMem(X64Reg::R10, kAotArenaEnd, 8);  // previous chunk's length
+    code.addReg(X64Reg::R10, X64Reg::R10);
+    code.cmpReg(X64Reg::R10, X64Reg::Rsi);
+    code.jcc(Jcc::Be, noPrevious);
+    code.movReg(X64Reg::Rsi, X64Reg::R10);
+    code.bind(noPrevious);
     code.xorReg(X64Reg::Rdi, X64Reg::Rdi);           // addr = NULL
     code.movImm(X64Reg::Rdx, kProtReadWrite);        // prot
     code.movImm(X64Reg::R10, kMapPrivateAnonymous);  // flags (syscall arg 4)
@@ -383,6 +558,9 @@ std::uint64_t emitFreestandingRuntime(CodeGen& code, const RuntimeHandles& handl
     code.addImm32(kAotArenaCursor, static_cast<std::int32_t>(kAotArenaFirstOffset));
     code.movReg(kAotArenaEnd, X64Reg::Rax);
     code.addReg(kAotArenaEnd, X64Reg::Rsi);
+    code.subRegImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaFooterSize));
+    code.movToMem(kAotArenaEnd, 0, X64Reg::Rax);  // footer: this chunk's base
+    code.movToMem(kAotArenaEnd, 8, X64Reg::Rsi);  // footer: this chunk's length
     code.movImm(X64Reg::Rax, 1);
     code.jmp(done);
     code.bind(failed);
@@ -400,6 +578,35 @@ std::uint64_t emitFreestandingRuntime(CodeGen& code, const RuntimeHandles& handl
   code.xorReg(X64Reg::Rdi, X64Reg::Rdi);  // tloc = NULL
   code.movImm(X64Reg::Rax, kSysTime);
   code.syscallInsn();
+  code.retInsn();
+
+  // --- long oskel_mem_size(void) ---
+  // `sysinfo(2)`: `totalram * mem_unit` is the machine's physical memory in
+  // bytes. The struct is 112 bytes on x86-64 (`totalram` at +32, `mem_unit` a
+  // 32-bit field at +104), and the kernel fills every field it defines, so the
+  // frame needs no initialisation. A failed call answers 0, which is what the
+  // builtin reports as "unknown" -- the same value the VM gives on a platform
+  // that cannot see the machine.
+  code.bind(handles.memSize);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, 112);
+  code.movReg(X64Reg::Rdi, X64Reg::Rsp);
+  code.movImm(X64Reg::Rax, kSysSysinfo);
+  code.syscallInsn();
+  code.testReg(X64Reg::Rax);
+  CodeGen::Label memUnknown = code.newLabel();
+  code.jcc(Jcc::S, memUnknown);
+  code.movFromMem(X64Reg::Rax, X64Reg::Rsp, 32);     // totalram
+  code.movFromMem32(X64Reg::Rcx, X64Reg::Rsp, 104);  // mem_unit
+  code.imulReg(X64Reg::Rax, X64Reg::Rcx);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+  code.bind(memUnknown);
+  code.xorReg(X64Reg::Rax, X64Reg::Rax);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
   code.retInsn();
 
   // --- long oskel_monotonic(void) ---
@@ -979,12 +1186,16 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.addImm32(kAotArenaCursor, static_cast<std::int32_t>(kAotArenaFirstOffset));
   code.movReg(kAotArenaEnd, X64Reg::Rax);
   code.addImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaSize));
+  code.subRegImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaFooterSize));
+  code.movToMem(kAotArenaEnd, 0, X64Reg::Rax);       // footer: this chunk's base
+  code.movImmToMem(kAotArenaEnd, 8, kAotArenaSize);  // footer: this chunk's length
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);
   code.retInsn();
 
   // --- long oskel_arena_grow(long size) ---
-  // VirtualAlloc(NULL, max(size + first offset, kAotArenaChunkSize),
+  // VirtualAlloc(NULL, max(size + kAotArenaReserve, kAotArenaChunkSize,
+  //                        2 * previous),
   //              MEM_COMMIT|MEM_RESERVE, PAGE_READWRITE) and repoint the
   // allocator state at the new region. Returns 1 on success and 0 when Windows
   // refuses, which `oskel_alloc` reports as "out of memory". The exhausted
@@ -992,19 +1203,34 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.bind(handles.arenaGrow);
   {
     CodeGen::Label haveLength = code.newLabel();
+    CodeGen::Label noPrevious = code.newLabel();
     CodeGen::Label failed = code.newLabel();
     CodeGen::Label done = code.newLabel();
     code.push(X64Reg::Rbp);
     code.movReg(X64Reg::Rbp, X64Reg::Rsp);
     code.subRegImm32(X64Reg::Rsp, kWinShadowSpace + 16);
     code.movReg(X64Reg::Rdx, X64Reg::Rdi);
-    code.addImm32(X64Reg::Rdx, static_cast<std::int32_t>(kAotArenaFirstOffset));
+    code.addImm32(X64Reg::Rdx, static_cast<std::int32_t>(kAotArenaReserve));
     code.cmpImm32(X64Reg::Rdx, static_cast<std::int32_t>(kAotArenaChunkSize));
     code.jcc(Jcc::Ae, haveLength);
     code.movImm(X64Reg::Rdx, kAotArenaChunkSize);
     code.bind(haveLength);
-    // The length must survive the call, and rdx is caller-saved.
-    code.movToMem(X64Reg::Rbp, -(kWinShadowSpace + 8), X64Reg::Rdx);
+    // Geometric growth: double the chunk this one follows, so a frame that
+    // outgrows a chunk converges on one large enough for its whole workload.
+    code.testReg(kAotArenaEnd);
+    code.jcc(Jcc::Eq, noPrevious);
+    code.movFromMem(X64Reg::R10, kAotArenaEnd, 8);
+    code.addReg(X64Reg::R10, X64Reg::R10);
+    code.cmpReg(X64Reg::R10, X64Reg::Rdx);
+    code.jcc(Jcc::Be, noPrevious);
+    code.movReg(X64Reg::Rdx, X64Reg::R10);
+    code.bind(noPrevious);
+    // The length must survive the call, and rdx is caller-saved. Keep it in
+    // the frame's own spare bytes ([rbp-8]), above the 32-byte shadow space the
+    // callee owns: a slot inside that space (the old `-(kWinShadowSpace + 8)`,
+    // i.e. [rbp-40]) is the callee's to reuse as scratch, and a clobbered length
+    // sizes the new chunk wrong.
+    code.movToMem(X64Reg::Rbp, -8, X64Reg::Rdx);
     code.xorReg(X64Reg::Rcx, X64Reg::Rcx);          // lpAddress = NULL
     code.movImm(X64Reg::R8, kWinMemCommitReserve);  // flAllocationType
     code.movImm(X64Reg::R9, kWinPageReadWrite);     // flProtect
@@ -1014,8 +1240,11 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
     code.movReg(kAotArenaCursor, X64Reg::Rax);
     code.addImm32(kAotArenaCursor, static_cast<std::int32_t>(kAotArenaFirstOffset));
     code.movReg(kAotArenaEnd, X64Reg::Rax);
-    code.movFromMem(X64Reg::Rdx, X64Reg::Rbp, -(kWinShadowSpace + 8));
+    code.movFromMem(X64Reg::Rdx, X64Reg::Rbp, -8);
     code.addReg(kAotArenaEnd, X64Reg::Rdx);
+    code.subRegImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaFooterSize));
+    code.movToMem(kAotArenaEnd, 0, X64Reg::Rax);  // footer: this chunk's base
+    code.movToMem(kAotArenaEnd, 8, X64Reg::Rdx);  // footer: this chunk's length
     code.movImm(X64Reg::Rax, 1);
     code.jmp(done);
     code.bind(failed);
@@ -1050,12 +1279,37 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.pop(X64Reg::Rbp);
   code.retInsn();
 
+  // --- long oskel_mem_size(void) ---
+  // `GlobalMemoryStatusEx(&status)`: `ullTotalPhys` at +8 of the 64-byte
+  // MEMORYSTATUSEX, whose first field is the struct's own size. The call is a
+  // Microsoft x64 call, so rcx carries the pointer and the struct sits above
+  // the 32-byte shadow space the callee owns. A failed call answers 0.
+  code.bind(handles.memSize);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace + 64);
+  code.movImmToMem(X64Reg::Rbp, -64, 64);  // dwLength
+  code.leaMem(X64Reg::Rcx, X64Reg::Rbp, -64);
+  callImport(code, PeImport::GlobalMemoryStatusEx);
+  code.testReg(X64Reg::Rax);
+  CodeGen::Label memUnknown = code.newLabel();
+  CodeGen::Label memDone = code.newLabel();
+  code.jcc(Jcc::Eq, memUnknown);
+  code.movFromMem(X64Reg::Rax, X64Reg::Rbp, -56);  // ullTotalPhys
+  code.jmp(memDone);
+  code.bind(memUnknown);
+  code.xorReg(X64Reg::Rax, X64Reg::Rax);
+  code.bind(memDone);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
   // --- long oskel_monotonic(void) ---
   // --- long oskel_wait(const long* fds, long count, long timeoutMs) ---
   // `WaitForMultipleObjects` waits on the file handles and `Sleep` parks the
   // timer; the monotonic handle stays the clock the drain compares deadlines
   // against, so both sides read the same tick.
-  emitWindowsWaitHelper(code, handles.wait, /*hosted=*/false);
+  emitWindowsWaitHelper(code, handles.wait, /*hosted=*/false, /*sockets=*/false);
   emitWindowsMonotonic(code, handles.monotonic, /*hosted=*/false);
 
   // --- the file system, through kernel32 ---
@@ -1360,10 +1614,12 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
     code.movFromMem32(X64Reg::R8, X64Reg::Rsp, 64);
     code.orReg(X64Reg::Rax, X64Reg::R8);
     code.movToMem(X64Reg::R12, 0, X64Reg::Rax);
-    // modified = filetime / 10000000 - epoch delta
-    code.movFromMem32(X64Reg::Rax, X64Reg::Rsp, 52);
+    // modified = filetime / 10000000 - epoch delta. `ftLastWriteTime` is
+    // low/high at offsets 20/24 from the struct base, so the high word is the
+    // one that moves into the upper 32 bits.
+    code.movFromMem32(X64Reg::Rax, X64Reg::Rsp, 56);
     code.shlImm8(X64Reg::Rax, 32);
-    code.movFromMem32(X64Reg::R8, X64Reg::Rsp, 56);
+    code.movFromMem32(X64Reg::R8, X64Reg::Rsp, 52);
     code.orReg(X64Reg::Rax, X64Reg::R8);
     code.movImm(X64Reg::R8, 10000000);
     code.divUnsigned(X64Reg::R8);
@@ -1546,13 +1802,33 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
   }
 
   // --- the entry point ---
-  // The loader calls it with no arguments (and rsp 8 mod 16). Reserve the
-  // shadow space the calls below need, run the program entry and exit with its
-  // result. The chunk entry maps the arena itself, so the entry point does not.
+  // The loader calls it with no arguments (and rsp 8 mod 16). `args()` reads
+  // the `(argc, argv)` the chunk was entered with, so the entry point parses
+  // the process command line with `msvcrt.dll`'s `__getmainargs` -- the UCRT
+  // does not export it, and the own linker's hosted `_start` makes the same
+  // call -- and hands the pair to the program entry in rdi/rsi, the internal
+  // convention. A failed parse leaves the two slots zero, so `args()` answers
+  // an empty array instead of a stale value. The frame holds the shadow space
+  // plus the five argument slots; the chunk entry maps the arena itself, so the
+  // entry point does not.
   std::uint64_t startOffset = code.offset();
   code.push(X64Reg::Rbp);
   code.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace + 64);
+  code.xorReg(X64Reg::Rax, X64Reg::Rax);
+  for (std::int64_t slot : {40, 48, 56, 64}) {
+    code.movToMem(X64Reg::Rsp, slot, X64Reg::Rax);
+  }
+  // __getmainargs(&argc, &argv, &envp, 0, &startupInfo)
+  code.leaMem(X64Reg::Rcx, X64Reg::Rsp, 40);
+  code.leaMem(X64Reg::Rdx, X64Reg::Rsp, 48);
+  code.leaMem(X64Reg::R8, X64Reg::Rsp, 56);
+  code.xorReg(X64Reg::R9, X64Reg::R9);
+  code.leaMem(X64Reg::Rax, X64Reg::Rsp, 64);
+  code.movToMem(X64Reg::Rsp, 32, X64Reg::Rax);  // 5th argument slot
+  callImport(code, PeImport::GetMainArgs);
+  code.movFromMem(X64Reg::Rdi, X64Reg::Rsp, 40);  // argc
+  code.movFromMem(X64Reg::Rsi, X64Reg::Rsp, 48);  // argv
   code.callLabel(programEntry);
   code.movReg(X64Reg::Rdi, X64Reg::Rax);  // exit code = main's result
   code.callLabel(handles.exit);
@@ -1562,7 +1838,7 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
 }
 
 std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
-                                CodeGen::Label programEntry, bool macos) {
+                                CodeGen::Label programEntry, bool macos, bool exportMain) {
   // --- long oskel_write(long fd, const char* buf, long len) ---
   // libc's `write` may write fewer bytes than asked (a pipe, a signal), so the
   // Platform contract's "no short writes" is honoured here, exactly like the
@@ -1630,28 +1906,43 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.addImm32(kAotArenaCursor, static_cast<std::int32_t>(kAotArenaFirstOffset));
   code.movReg(kAotArenaEnd, X64Reg::Rax);
   code.addImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaSize));
+  code.subRegImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaFooterSize));
+  code.movToMem(kAotArenaEnd, 0, X64Reg::Rax);       // footer: this chunk's base
+  code.movImmToMem(kAotArenaEnd, 8, kAotArenaSize);  // footer: this chunk's length
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);
   code.retInsn();
 
   // --- long oskel_arena_grow(long size) ---
-  // `malloc(max(size + first offset, kAotArenaChunkSize))` and repoint the
-  // allocator state at the new block. libc owns the block and frees it at exit;
-  // the previous chunk stays allocated (a bump region has no free), which is the
-  // price of having no ceiling. Returns 1 on success and 0 on a failed malloc.
+  // `malloc(max(size + kAotArenaReserve, kAotArenaChunkSize, 2 * previous))` and
+  // repoint the allocator state at the new block. libc owns the block and frees
+  // it at exit; the previous chunk stays allocated (a bump region has no free),
+  // which is the price of having no ceiling. Returns 1 on success and 0 on a
+  // failed malloc.
   code.bind(handles.arenaGrow);
   {
     CodeGen::Label haveLength = code.newLabel();
+    CodeGen::Label noPrevious = code.newLabel();
     CodeGen::Label failed = code.newLabel();
     CodeGen::Label done = code.newLabel();
     code.push(X64Reg::Rbp);
     code.movReg(X64Reg::Rbp, X64Reg::Rsp);
     code.subRegImm32(X64Reg::Rsp, 16);
-    code.addImm32(X64Reg::Rdi, static_cast<std::int32_t>(kAotArenaFirstOffset));
+    code.addImm32(X64Reg::Rdi, static_cast<std::int32_t>(kAotArenaReserve));
     code.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(kAotArenaChunkSize));
     code.jcc(Jcc::Ae, haveLength);
     code.movImm(X64Reg::Rdi, kAotArenaChunkSize);
     code.bind(haveLength);
+    // Geometric growth: double the chunk this one follows, so a frame that
+    // outgrows a chunk converges on one large enough for its whole workload.
+    code.testReg(kAotArenaEnd);
+    code.jcc(Jcc::Eq, noPrevious);
+    code.movFromMem(X64Reg::R10, kAotArenaEnd, 8);
+    code.addReg(X64Reg::R10, X64Reg::R10);
+    code.cmpReg(X64Reg::R10, X64Reg::Rdi);
+    code.jcc(Jcc::Be, noPrevious);
+    code.movReg(X64Reg::Rdi, X64Reg::R10);
+    code.bind(noPrevious);
     code.movToMem(X64Reg::Rbp, -8, X64Reg::Rdi);  // the length, across the call
     code.callExternal("malloc");
     code.testReg(X64Reg::Rax);
@@ -1661,6 +1952,9 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
     code.movReg(kAotArenaEnd, X64Reg::Rax);
     code.movFromMem(X64Reg::Rdi, X64Reg::Rbp, -8);
     code.addReg(kAotArenaEnd, X64Reg::Rdi);
+    code.subRegImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaFooterSize));
+    code.movToMem(kAotArenaEnd, 0, X64Reg::Rax);  // footer: this chunk's base
+    code.movToMem(kAotArenaEnd, 8, X64Reg::Rdi);  // footer: this chunk's length
     code.movImm(X64Reg::Rax, 1);
     code.jmp(done);
     code.bind(failed);
@@ -1685,6 +1979,35 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.pop(X64Reg::Rbp);
   code.retInsn();
 
+  // --- long oskel_mem_size(void) ---
+  // `sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGE_SIZE)`, the same pair the VM's
+  // platform layer reads, so the image and the interpreter report one number.
+  // The selectors are libc constants and their numbering is the library's:
+  // Linux gives pages 85 and the page size 30, Darwin 200 and 29. A failed call
+  // answers 0.
+  code.bind(handles.memSize);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, 16);
+  code.movImm(X64Reg::Rdi, macos ? 200 : 85);  // _SC_PHYS_PAGES
+  code.callExternal("sysconf");
+  code.movToMem(X64Reg::Rbp, -8, X64Reg::Rax);
+  code.movImm(X64Reg::Rdi, macos ? 29 : 30);  // _SC_PAGE_SIZE
+  code.callExternal("sysconf");
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -8);
+  code.imulReg(X64Reg::Rax, X64Reg::Rcx);
+  code.testReg(X64Reg::Rax);
+  CodeGen::Label memUnknown = code.newLabel();
+  CodeGen::Label memDone = code.newLabel();
+  code.jcc(Jcc::S, memUnknown);  // a negative product means a failed query
+  code.jmp(memDone);
+  code.bind(memUnknown);
+  code.xorReg(X64Reg::Rax, X64Reg::Rax);
+  code.bind(memDone);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
   // --- long oskel_monotonic(void) ---
   // libc `clock_gettime(CLOCK_MONOTONIC, &ts)` in nanoseconds, the same source
   // the freestanding syscall reads. `timespec` is two 64-bit fields, so a
@@ -1696,7 +2019,9 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.push(X64Reg::Rbp);
   code.movReg(X64Reg::Rbp, X64Reg::Rsp);
   code.subRegImm32(X64Reg::Rsp, 16);
-  code.movImm(X64Reg::Rdi, 1);            // CLOCK_MONOTONIC
+  // Darwin numbers CLOCK_MONOTONIC 6; Linux numbers it 1. Passing Linux's
+  // value leaves the frame untouched and breaks every timer on macOS.
+  code.movImm(X64Reg::Rdi, macos ? 6 : 1);
   code.movReg(X64Reg::Rsi, X64Reg::Rsp);
   code.callExternal("clock_gettime");
   code.movFromMem(X64Reg::R8, X64Reg::Rsp, 0);   // tv_sec
@@ -2192,18 +2517,16 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.retInsn();
 
   // --- the per-thread pcall handler (PHASE 15.2b) ---
-  // `pthread_key_create` stores the key in the hidden slot the lowering
-  // reserved; every `pcall` and the error sink then use that thread's value, so
-  // two workers can catch errors at the same time.
+  // `pthread_key_create` writes the key through rdi and returns a status, so
+  // the out-parameter is the value to keep; storing rax would replace the key
+  // with 0, which only works on hosts whose first key happens to be 0 (glibc).
+  // Every `pcall` and the error sink read that thread-local slot, so two
+  // workers can catch errors at the same time.
   code.bind(handles.tlsInit);
   code.push(X64Reg::Rbp);
   code.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  code.subRegImm32(X64Reg::Rsp, 16);
-  code.movToMem(X64Reg::Rbp, -8, X64Reg::Rdi);  // key slot, across the call
-  code.xorReg(X64Reg::Rsi, X64Reg::Rsi);        // destructor = NULL
+  code.xorReg(X64Reg::Rsi, X64Reg::Rsi);  // destructor = NULL
   code.callExternal("pthread_key_create");
-  code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -8);
-  code.movToMem(X64Reg::Rcx, 0, X64Reg::Rax);
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);
   code.retInsn();
@@ -2230,14 +2553,16 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
   // already gives it the `int main(void)` shape (no arguments, an `int`
   // result), so no thunk is needed. `_start` -- which crt1.o defines -- reaches
   // it through `__libc_start_main`, so the object exports the symbol rather than
-  // naming an entry offset.
+  // naming an entry offset. A library exports the module initializer instead and
+  // defines no `main` at all.
+  if (!exportMain) return 0;
   const std::size_t mainOffset = code.labelOffset(programEntry);
   code.exportSymbol("main", mainOffset);
   return mainOffset;
 }
 
 std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
-                                       CodeGen::Label programEntry) {
+                                       CodeGen::Label programEntry, bool exportMain, bool sockets) {
   // Every call into the UCRT is a Microsoft x64 call: the first four integer
   // arguments travel in rcx/rdx/r8/r9 and the caller reserves 32 bytes of
   // shadow space. `sub rsp, 32` after the frame leaves rsp 16-byte aligned at
@@ -2319,6 +2644,9 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
   code.addImm32(kAotArenaCursor, static_cast<std::int32_t>(kAotArenaFirstOffset));
   code.movReg(kAotArenaEnd, X64Reg::Rax);
   code.addImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaSize));
+  code.subRegImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaFooterSize));
+  code.movToMem(kAotArenaEnd, 0, X64Reg::Rax);       // footer: this chunk's base
+  code.movImmToMem(kAotArenaEnd, 8, kAotArenaSize);  // footer: this chunk's length
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);
   code.retInsn();
@@ -2330,26 +2658,41 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
   code.bind(handles.arenaGrow);
   {
     CodeGen::Label haveLength = code.newLabel();
+    CodeGen::Label noPrevious = code.newLabel();
     CodeGen::Label failed = code.newLabel();
     CodeGen::Label done = code.newLabel();
     code.push(X64Reg::Rbp);
     code.movReg(X64Reg::Rbp, X64Reg::Rsp);
     code.subRegImm32(X64Reg::Rsp, kWinShadowSpace + 16);
     code.movReg(X64Reg::Rcx, X64Reg::Rdi);
-    code.addImm32(X64Reg::Rcx, static_cast<std::int32_t>(kAotArenaFirstOffset));
+    code.addImm32(X64Reg::Rcx, static_cast<std::int32_t>(kAotArenaReserve));
     code.cmpImm32(X64Reg::Rcx, static_cast<std::int32_t>(kAotArenaChunkSize));
     code.jcc(Jcc::Ae, haveLength);
     code.movImm(X64Reg::Rcx, kAotArenaChunkSize);
     code.bind(haveLength);
-    code.movToMem(X64Reg::Rbp, -(kWinShadowSpace + 8), X64Reg::Rcx);
+    // Geometric growth: double the chunk this one follows, so a frame that
+    // outgrows a chunk converges on one large enough for its whole workload.
+    code.testReg(kAotArenaEnd);
+    code.jcc(Jcc::Eq, noPrevious);
+    code.movFromMem(X64Reg::R10, kAotArenaEnd, 8);
+    code.addReg(X64Reg::R10, X64Reg::R10);
+    code.cmpReg(X64Reg::R10, X64Reg::Rcx);
+    code.jcc(Jcc::Be, noPrevious);
+    code.movReg(X64Reg::Rcx, X64Reg::R10);
+    code.bind(noPrevious);
+    // [rbp-8], not the shadow space: see the freestanding grow above.
+    code.movToMem(X64Reg::Rbp, -8, X64Reg::Rcx);
     code.callExternal("malloc");
     code.testReg(X64Reg::Rax);
     code.jcc(Jcc::Eq, failed);
     code.movReg(kAotArenaCursor, X64Reg::Rax);
     code.addImm32(kAotArenaCursor, static_cast<std::int32_t>(kAotArenaFirstOffset));
     code.movReg(kAotArenaEnd, X64Reg::Rax);
-    code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -(kWinShadowSpace + 8));
+    code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -8);
     code.addReg(kAotArenaEnd, X64Reg::Rcx);
+    code.subRegImm32(kAotArenaEnd, static_cast<std::int32_t>(kAotArenaFooterSize));
+    code.movToMem(kAotArenaEnd, 0, X64Reg::Rax);  // footer: this chunk's base
+    code.movToMem(kAotArenaEnd, 8, X64Reg::Rcx);  // footer: this chunk's length
     code.movImm(X64Reg::Rax, 1);
     code.jmp(done);
     code.bind(failed);
@@ -2375,12 +2718,36 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
   code.pop(X64Reg::Rbp);
   code.retInsn();
 
+  // --- long oskel_mem_size(void) ---
+  // `GlobalMemoryStatusEx(&status)`, the same call the VM's Windows platform
+  // layer makes: `ullTotalPhys` at +8 of the 64-byte MEMORYSTATUSEX. kernel32
+  // is one of the libraries the hosted link names, so no new dependency.
+  code.bind(handles.memSize);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace + 64);
+  code.movImmToMem(X64Reg::Rbp, -64, 64);  // dwLength
+  code.leaMem(X64Reg::Rcx, X64Reg::Rbp, -64);
+  code.callExternal("GlobalMemoryStatusEx");
+  code.testReg(X64Reg::Rax);
+  CodeGen::Label memUnknown = code.newLabel();
+  CodeGen::Label memDone = code.newLabel();
+  code.jcc(Jcc::Eq, memUnknown);
+  code.movFromMem(X64Reg::Rax, X64Reg::Rbp, -56);  // ullTotalPhys
+  code.jmp(memDone);
+  code.bind(memUnknown);
+  code.xorReg(X64Reg::Rax, X64Reg::Rax);
+  code.bind(memDone);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
   // --- long oskel_monotonic(void) ---
   // --- long oskel_wait(const long* fds, long count, long timeoutMs) ---
   // `WaitForMultipleObjects` waits on the file handles and `Sleep` parks the
   // timer; the monotonic handle stays the clock the drain compares deadlines
   // against, so both sides read the same tick.
-  emitWindowsWaitHelper(code, handles.wait, /*hosted=*/true);
+  emitWindowsWaitHelper(code, handles.wait, /*hosted=*/true, sockets);
   emitWindowsMonotonic(code, handles.monotonic, /*hosted=*/true);
 
   // --- the file system, through the UCRT ---
@@ -2619,10 +2986,12 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
     code.movFromMem32(X64Reg::R8, X64Reg::Rsp, 64);
     code.orReg(X64Reg::Rax, X64Reg::R8);
     code.movToMem(X64Reg::R12, 0, X64Reg::Rax);
-    // modified = filetime / 10000000 - epoch delta
-    code.movFromMem32(X64Reg::Rax, X64Reg::Rsp, 52);
+    // modified = filetime / 10000000 - epoch delta. `ftLastWriteTime` is
+    // low/high at offsets 20/24 from the struct base, so the high word is the
+    // one that moves into the upper 32 bits.
+    code.movFromMem32(X64Reg::Rax, X64Reg::Rsp, 56);
     code.shlImm8(X64Reg::Rax, 32);
-    code.movFromMem32(X64Reg::R8, X64Reg::Rsp, 56);
+    code.movFromMem32(X64Reg::R8, X64Reg::Rsp, 52);
     code.orReg(X64Reg::Rax, X64Reg::R8);
     code.movImm(X64Reg::R8, 10000000);
     code.divUnsigned(X64Reg::R8);
@@ -3048,7 +3417,8 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
   // x64 convention: argc in rcx, argv in rdx. The Oskel chunk reads rdi/rsi,
   // so a two-instruction wrapper moves them before the chunk. The `jmp` keeps
   // the caller's return address, so the chunk returns straight to the CRT or
-  // `_start`.
+  // `_start`. A library defines no `main`, so a C program can link it.
+  if (!exportMain) return 0;
   CodeGen::Label main = code.newLabel();
   code.bind(main);
   code.movReg(X64Reg::Rdi, X64Reg::Rcx);

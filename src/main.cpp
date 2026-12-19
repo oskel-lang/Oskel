@@ -22,8 +22,10 @@
 #include "compiler.h"
 #include "core/util.h"
 #include "frontend/ast.h"
+#include "frontend/check.h"
 #include "frontend/cli_internal.h"
 #include "frontend/diagnostic.h"
+#include "frontend/format.h"
 #include "frontend/lexer.h"
 #include "frontend/parser.h"
 #include "jit/jit.h"
@@ -40,36 +42,32 @@ const char* kUsage =
     "  oskel -e \"<code>\" [args]   run inline code\n"
     "  oskel -c <file.oskl>       parse a script without running it\n"
     "  oskel --list-tests <file.oskl>  list the top-level @Test names\n"
-    "  oskel build <file.oskl>    compile to a native binary (AOT)\n"
+    "  oskel --docs-json <file.oskl|.oskc> [-o <out>]  write the documentation model\n"
+    "  oskel --annotations-json <file.oskl> [-o <out>]  write the annotations model\n"
+    "  oskel fmt <file.oskl>...    rewrite a file into the canonical layout\n"
+    "                            (`--check` reports instead of writing)\n"
+    "  oskel build <file.oskl>...  compile to a native binary; the arguments go\n"
+    "                            to `oskelc` (`oskelc --help` lists them)\n"
     "\n"
     "options:\n"
     "  -h, --help                show this help\n"
     "  -v, --version             show the version\n"
     "  -e, --eval <code>         evaluate code from the command line\n"
     "  -c, --check               only check the script for errors\n"
+    "  --json                    with --check: report as one JSON object\n"
     "  --no-jit                  disable the JIT (development engine only)\n"
     "  --strict-types            reject a signature without a type annotation,\n"
     "                            ignoring a '// oskel: loose-types' marker\n"
     "  --loose-types             accept unannotated signatures for this run\n"
-    "  -o, --output <file>       output path for `build` (default: the script's base name)\n"
-    "  --target <name>           build target for `build` (default: the host);\n"
-    "                            x86_64-linux-sysv, x86_64-windows-win64,\n"
-    "                            x86_64-freestanding-sysv (bare metal) or\n"
-    "                            wasm32-freestanding-wasm (WebAssembly)\n"
-    "  --mode <name>             link mode for `build` (default: freestanding);\n"
-    "                            freestanding (self-contained) or hosted (links libc)\n"
-    "  --no-source-positions     omit FILE:LINE from a runtime error (frozen\n"
-    "                            freestanding image)\n"
-    "  --link-lib <name>         library for the hosted link (repeatable), e.g. SDL3\n"
-    "  -L, --library-path <dir>  where the hosted link finds lib<name>.so (repeatable)\n"
-    "  --link-object <file>      extra object or ar archive for the hosted link (repeatable)\n"
-    "  --linker <name>           how a hosted build is closed: host (default, $CC)\n"
-    "                            or own (the project's linker, x86_64-linux-sysv)\n"
-    "  --emit-object             write the hosted relocatable object (input of oskelld)\n"
+    "\n"
+    "`oskel` is the development engine: it runs the VM and nothing else. `build`\n"
+    "starts `oskelc`, the compiler, in a child process; set `$OSKELC` to name one\n"
+    "other than the binary installed beside this one.\n"
     "\n"
     "`oskelc <file.oskl> -o <out>` is the compiler without the interpreter.\n"
     "`oskelld <object.o>... [-o <out>]` links objects and ar archives;\n"
-    "`oskelld -r <object.o>...` combines them into a new relocatable object.\n";
+    "`oskelld -r <object.o>...` combines them into a new relocatable object;\n"
+    "`oskelld --emit-archive <object.o>...` packs them into a library.\n";
 
 // Runs a compiled chunk on the VM. Shared by the source path and by
 // `oskel app.oskc`, so a chunk behaves the same however it was produced.
@@ -86,54 +84,25 @@ int runChunk(const Bytecode &bytecode, const std::string &name,
 // Returns 0 on success, 65 for compile errors, 70 for runtime errors.
 int runSource(const std::string& source, const std::string& name,
               const std::vector<std::string>& scriptArgs, bool checkOnly, const std::string& argv0,
-              bool useJit, TypeRule typeRule) {
-  std::vector<Token> tokens;
-  try {
-    tokens = lex(source);
-  } catch (const CompileError &error) {
-    printCompileError(name, source, error, platformPosix());
-    return 65;
+              bool useJit, TypeRule typeRule, bool jsonOutput = false) {
+  CompileCheck checked = checkProgram(source, name, argv0, typeRule);
+  if (jsonOutput) {
+    std::cout << checkResultJson(name, checked.warnings, checked.ok, checked.error) << '\n';
+    return checked.ok ? 0 : 65;
   }
-
-  StmtPtr program;
-  std::vector<Warning> warnings;
-  ModuleResolver resolver = resolverFor(name, argv0);
-  auto scanners = makeModuleScanners(resolver);
-  try {
-    Parser parser(std::move(tokens), name);
-    installModuleProbes(parser, scanners);
-    program = parser.parseProgram();
-    warnings = parser.warnings();
-  } catch (const CompileError &error) {
-    printCompileError(name, source, error, platformPosix());
-    return 65;
-  }
-  for (const Warning &warning : warnings) {
+  // Parse warnings come before a compile error, as the CLI has always printed
+  // them: the parser produced them before the compiler rejected the program.
+  for (const Warning& warning : checked.warnings) {
     printCompileWarning(name, source, warning, platformPosix());
   }
-
-  // Imports are resolved during compilation, so `--check` validates them too.
-  Bytecode bytecode;
-  Compiler compiler;
-  // Strict by default; a file that is still being migrated says so once, in a
-  // leading comment (see `Compiler::sourceRequestsLooseTypes`).
-  compiler.setStrictTypes(strictForSource(source, typeRule));
-  compiler.setEnumScanner(scanners.enums);
-  compiler.setInterfaceScanner(scanners.interfaces);
-  try {
-    compiler.setImportLoader(makeImportLoader(resolver));
-    bytecode = compiler.compile(program);
-  } catch (const CompileError &error) {
-    printCompileError(name, source, error, platformPosix());
+  if (!checked.ok) {
+    printCompileError(name, source, checked.error, platformPosix());
     return 65;
-  }
-  for (const Warning &warning : compiler.warnings()) {
-    printCompileWarning(name, source, warning, platformPosix());
   }
 
   if (checkOnly) return 0;
 
-  return runChunk(bytecode, name, source, scriptArgs, useJit);
+  return runChunk(checked.bytecode, name, source, scriptArgs, useJit);
 }
 
 // Runs a compiled chunk on the VM. Shared by the source path and by
@@ -148,7 +117,7 @@ int runChunk(const Bytecode &bytecode, const std::string &name,
              const std::vector<std::string> &scriptArgs, bool useJit) {
   // A C callback may be stored and invoked after the chunk returns (an
   // `atexit` handler), so the engine outlives this function for the whole
-  // process, exactly like the AOT image's runtime (BACKLOG §6 item 27). The
+  // process, exactly like the AOT image's runtime (BACKLOG §6 item 57). The
   // static pointer keeps it reachable, so a leak checker does not report it.
   static VM *const processVm = new VM();
   VM &vm = *processVm;
@@ -202,23 +171,6 @@ int runBytecodeFile(const std::string &path,
   return runChunk(bytecode, path, std::string(), scriptArgs, useJit);
 }
 
-bool isStatementStart(const std::string &text) {
-  // An attribute (`@MustUse`) always begins a declaration, never an expression.
-  if (!text.empty() && text[0] == '@') return true;
-  size_t end = 0;
-  while (end < text.size() &&
-         (std::isalnum(static_cast<unsigned char>(text[end])) ||
-          text[end] == '_')) {
-    ++end;
-  }
-  std::string word = text.substr(0, end);
-  return word == "let" || word == "var" || word == "const" || word == "fn" ||
-         word == "if" || word == "while" || word == "do" || word == "for" || word == "return" ||
-         word == "break" || word == "continue" || word == "else" ||
-         word == "import" || word == "switch" || word == "struct" ||
-         word == "enum" || word == "native" || word == "extern";
-}
-
 void printReplHelp() {
   std::cout << "commands:\n"
                "  :help            show this help\n"
@@ -232,6 +184,8 @@ void printReplHelp() {
 bool handleCommand(VM& vm, Compiler& compiler, const std::string& command, const std::string& argv0,
                    const Parser::EnumScanner& replScanner,
                    const Parser::InterfaceScanner& replInterfaceScanner,
+                   const Parser::AnnotationScanner& replAnnotationScanner,
+                   const Parser::StructScanner& replStructScanner,
                    std::unordered_map<std::string, Parser::InterfaceInfo>& replInterfaces,
                    TypeRule typeRule) {
   if (command == ":quit" || command == ":q" || command == ":exit")
@@ -306,11 +260,24 @@ bool handleCommand(VM& vm, Compiler& compiler, const std::string& command, const
         ~ScannerGuard() { compiler.setEnumScanner(std::move(saved)); }
       } guard{compiler, replScanner};
       compiler.setEnumScanner(fileScanners.enums);
+      struct AnnotationScannerGuard {
+        Compiler& compiler;
+        Parser::AnnotationScanner saved;
+        ~AnnotationScannerGuard() { compiler.setAnnotationScanner(std::move(saved)); }
+      } annotationGuard{compiler, replAnnotationScanner};
+      compiler.setAnnotationScanner(fileScanners.annotations);
+      struct StructScannerGuard {
+        Compiler& compiler;
+        Parser::StructScanner saved;
+        ~StructScannerGuard() { compiler.setStructScanner(std::move(saved)); }
+      } structGuard{compiler, replStructScanner};
+      compiler.setStructScanner(fileScanners.structs);
       compiler.setStrictTypes(strictForSource(source, typeRule));
       Parser parser(lex(source), path);
       installModuleProbes(parser, fileScanners);
       parser.seedInterfaces(replInterfaces);
       parser.seedStructNames(compiler.structNames());
+      parser.seedGenericStructArities(compiler.genericStructArities());
       parser.seedClassNames(compiler.classNames());
       parser.seedClassInfos(compiler.classInfos());
       parser.seedEnumNames(compiler.enumNames());
@@ -370,6 +337,8 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
   compiler.setImportLoader(makeImportLoader(replResolver));
   compiler.setEnumScanner(scanners.enums);
   compiler.setInterfaceScanner(scanners.interfaces);
+  compiler.setAnnotationScanner(scanners.annotations);
+  compiler.setStructScanner(scanners.structs);
 
   std::cout << "Oskel " << kVersion
             << " - a small scripting language written in C++\n";
@@ -392,7 +361,7 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
     }
     if (buffer.empty() && !trimmed.empty() && trimmed[0] == ':') {
       if (handleCommand(vm, compiler, trimmed, argv0, scanners.enums, scanners.interfaces,
-                        replInterfaces, typeRule))
+                        scanners.annotations, scanners.structs, replInterfaces, typeRule))
         break;
       continue;
     }
@@ -413,24 +382,24 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
       continue;
     }
 
-    // A new REPL entry that begins with a statement keyword is parsed as a
-    // program; everything else is first tried as a bare expression.
-    size_t firstNewline = buffer.find('\n');
-    std::string firstLineText = firstNewline == std::string::npos
-                                    ? buffer
-                                    : buffer.substr(0, firstNewline);
-
-    if (!isStatementStart(trim(firstLineText))) {
+    // An entry is parsed structurally: it is tried as a bare expression first
+    // and, when that parse fails (a `let`, a `fn`, an `import`, ...), as a
+    // program. A declaration can never parse as an expression, so the split
+    // does not depend on a keyword list that would have to track the grammar.
+    {
       try {
         Parser expressionParser(tokens, "<repl>");
         installModuleProbes(expressionParser, scanners);
         expressionParser.seedInterfaces(replInterfaces);
         expressionParser.seedStructNames(compiler.structNames());
+        expressionParser.seedGenericStructArities(compiler.genericStructArities());
         expressionParser.seedClassNames(compiler.classNames());
         expressionParser.seedClassInfos(compiler.classInfos());
         expressionParser.seedEnumNames(compiler.enumNames());
         expressionParser.seedEnumValues(compiler.enumValues(), compiler.enumMemberOwners());
-        auto expr = expressionParser.parseFullExpression();
+        // An entry typed with its terminator (`x + 1;`) is still an expression
+        // here: a statement would run without printing the value.
+        auto expr = expressionParser.parseFullExpression(true);
         Bytecode bytecode = compiler.compileExpression(expr);
         Value value = vm.run(bytecode);
         publishReplValue(vm, value);
@@ -452,6 +421,7 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
       installModuleProbes(parser, scanners);
       parser.seedInterfaces(replInterfaces);
       parser.seedStructNames(compiler.structNames());
+      parser.seedGenericStructArities(compiler.genericStructArities());
       parser.seedClassNames(compiler.classNames());
       parser.seedClassInfos(compiler.classInfos());
       parser.seedEnumNames(compiler.enumNames());
@@ -469,6 +439,7 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
           installModuleProbes(parser, scanners);
           parser.seedInterfaces(replInterfaces);
           parser.seedStructNames(compiler.structNames());
+          parser.seedGenericStructArities(compiler.genericStructArities());
           parser.seedClassNames(compiler.classNames());
           parser.seedClassInfos(compiler.classInfos());
           parser.seedEnumNames(compiler.enumNames());
@@ -479,9 +450,11 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
             replInterfaces[entry.first] = entry.second;
           }
         } catch (const CompileError &retry) {
-          bool incomplete =
-              retry.message.find("end of input") != std::string::npos ||
-              retry.message.find("unterminated") != std::string::npos;
+          // The appended `;` can land right after a `}`, which the language
+          // rejects; that says the entry is still open, not that it is wrong.
+          bool incomplete = retry.message.find("end of input") != std::string::npos ||
+                            retry.message.find("unterminated") != std::string::npos ||
+                            retry.message.find("is not allowed after '}'") != std::string::npos;
           if (incomplete)
             continue;
           printCompileError("<repl>", buffer, retry, platformPosix());
@@ -538,6 +511,13 @@ int main(int argc, char **argv) {
 
   std::vector<std::string> arguments(argv + 1, argv + argc);
 
+  // `oskel fmt <file.oskl> ...`: the formatter. The executable `oskel-fmt`
+  // hands the same arguments to the same function, so the two cannot drift.
+  if (!arguments.empty() && arguments[0] == "fmt") {
+    return oskel_fmt::runCommand(std::vector<std::string>(arguments.begin() + 1, arguments.end()),
+                                 "oskel fmt");
+  }
+
   // `oskel --list-tests <file.oskl> [-o <out>]`: front-end-only discovery for
   // `oskelp test`, sharing `runListTestsCommand` with `oskelc` so both report
   // exactly the same names.
@@ -546,20 +526,36 @@ int main(int argc, char **argv) {
                                argv[0], "oskel", kUsage);
   }
 
-  // `oskel build <file.oskl> [-o <out>]`: the AOT backend. It is a subcommand,
-  // not a script, so it is intercepted before the ordinary argument parsing.
-  // The work is `runBuildCommand`, the same function `oskelc` drives, so the
-  // alias cannot drift from the compiler.
+  // `oskel --docs-json <file.oskl|.oskc> [-o <out>]`: the documentation model of one
+  // module, with the doc comments the parser attached. Front-end only, shared
+  // with `oskelc`; `oskeldoc` renders it.
+  if (!arguments.empty() && arguments[0] == "--docs-json") {
+    return runDocsCommand(std::vector<std::string>(arguments.begin() + 1, arguments.end()), argv[0],
+                          "oskel", kUsage);
+  }
+
+  // `oskel --annotations-json <file.oskl> [-o <out>]`: the annotations model of
+  // one module -- every `@interface` and every use with its arguments resolved.
+  // Front-end only, shared with `oskelc`; a processor reads it instead of
+  // parsing Oskel again.
+  if (!arguments.empty() && arguments[0] == "--annotations-json") {
+    return runAnnotationsCommand(std::vector<std::string>(arguments.begin() + 1, arguments.end()),
+                                 argv[0], "oskel", kUsage);
+  }
+
+  // `oskel build <file.oskl> ...`: the engine owns the VM and the compiler owns
+  // the artifact, so the subcommand starts `oskelc` with the same arguments and
+  // returns its exit status. Keeping the build in a child process is what lets
+  // this binary link without the AOT backend.
   if (!arguments.empty() && arguments[0] == "build") {
-    return runBuildCommand(
-        std::vector<std::string>(arguments.begin() + 1, arguments.end()),
-        argv[0], "oskel build", kUsage);
+    return runCompiler(std::vector<std::string>(arguments.begin() + 1, arguments.end()), argv[0]);
   }
 
   std::string file;
   std::string evalCode;
   bool hasEval = false;
   bool checkOnly = false;
+  bool jsonOutput = false;
   bool useJit = true;
   std::vector<std::string> scriptArgs;
   TypeRule typeRule = TypeRule::Auto;
@@ -587,6 +583,10 @@ int main(int argc, char **argv) {
     }
     if (arg == "-c" || arg == "--check") {
       checkOnly = true;
+      continue;
+    }
+    if (arg == "--json") {
+      jsonOutput = true;
       continue;
     }
     if (arg == "--no-jit") {
@@ -620,8 +620,14 @@ int main(int argc, char **argv) {
     break;
   }
 
+  if (jsonOutput && !checkOnly) {
+    std::cerr << "oskel: option '--json' requires '--check'\n";
+    return 64;
+  }
+
   if (hasEval)
-    return runSource(evalCode, "<eval>", scriptArgs, checkOnly, argv[0], useJit, typeRule);
+    return runSource(evalCode, "<eval>", scriptArgs, checkOnly, argv[0], useJit, typeRule,
+                     jsonOutput);
 
   if (!file.empty()) {
     // A `.oskc` argument is the compiled form of a program: the VM runs the
@@ -636,7 +642,7 @@ int main(int argc, char **argv) {
       std::cerr << "oskel: cannot read file '" << file << "'\n";
       return 66;
     }
-    return runSource(source, file, scriptArgs, checkOnly, argv[0], useJit, typeRule);
+    return runSource(source, file, scriptArgs, checkOnly, argv[0], useJit, typeRule, jsonOutput);
   }
 
   if (checkOnly) {

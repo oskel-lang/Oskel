@@ -50,8 +50,11 @@ fn outer(): int|error {
 }
 let propagated = outer();
 assertEq(isError(propagated), true);
-assertEq(propagated.message, "boom");
-assertEq(propagated.code, 7);
+// `outer()` returns `int | error`, and only the error half has these members, so
+// the value narrows through the checked downcast first.
+let failed = propagated as error;
+assertEq(failed.message, "boom");
+assertEq(failed.code, 7);
 
 // A successful `try` yields the operand unchanged and execution continues.
 fn good(): int { return 5; }

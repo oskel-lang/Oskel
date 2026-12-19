@@ -1,0 +1,65 @@
+// std.tar: creating, listing and extracting, the ustar prefix split, the PAX
+// fallback for a path that does not fit, and the dedicated refusals.
+import std.tar.*;
+import std.bytes.*;
+
+let longName = "dir/" + "x".repeat(120) + "/file.txt";
+let veryLong = "a/" + "y".repeat(140) + "/" + "z".repeat(140) + "/deep.txt";
+let archive = create([
+  { name: "hello.txt", data: fromString("hello tar") },
+  { name: "empty.txt", data: [] },
+  { name: "dir", type: "dir" },
+  { name: "dir/nested.bin", data: [0, 1, 2, 250], mode: 0x1A4, mtime: 1700000000 },
+  { name: longName, data: fromString("long") },
+  { name: veryLong, data: fromString("very long") },
+  { name: "link", type: "symlink", linkname: "hello.txt" }
+]);
+assertEq(len(archive) % 512, 0);
+assertEq(str(names(archive)),
+  str(["hello.txt", "empty.txt", "dir/", "dir/nested.bin", longName, veryLong, "link"]));
+assert(has(archive, "dir/nested.bin"));
+assert(!has(archive, "nope"));
+assertEq(toString(extract(archive, "hello.txt")), "hello tar");
+assertEq(len(extract(archive, "empty.txt")), 0);
+assertEq(str(extract(archive, "dir/nested.bin")), str([0, 1, 2, 250]));
+assertEq(toString(extract(archive, longName)), "long");
+assertEq(toString(extract(archive, veryLong)), "very long");
+let made = entries(archive);
+assertEq(made[0].type, "0");
+assertEq(made[2].type, "5");
+assertEq(made[6].type, "2");
+assertEq(made[6].linkname, "hello.txt");
+assertEq(made[3].mode, 0x1A4);
+assertEq(made[3].mtime, 1700000000);
+assertEq(made[3].size, 4);
+assertEq(len(entries(create([]))), 0);
+
+// Error paths.
+let missing = pcall(() => extract(archive, "nope"));
+assert(!missing.ok);
+assert(missing.error.message.contains("no entry 'nope'"));
+let notFile = pcall(() => extract(archive, "dir/"));
+assert(!notFile.ok);
+assert(notFile.error.message.contains("not a regular file"));
+
+let corrupt = archive.clone();
+corrupt[0] = corrupt[0] + 1;
+let badChecksum = pcall(() => entries(corrupt));
+assert(!badChecksum.ok);
+assert(badChecksum.error.message.contains("bad header checksum"));
+
+let truncated = pcall(() => entries(archive[0:515]));
+assert(!truncated.ok);
+assert(truncated.error.message.contains("truncated"));
+
+let junk = [];
+var i = 0;
+while (i < 1024) {
+  junk.push(0x41);
+  i = i + 1;
+}
+let notTar = pcall(() => entries(junk));
+assert(!notTar.ok);
+assert(notTar.error.message.contains("std.tar:"));
+
+print("std.tar ok");

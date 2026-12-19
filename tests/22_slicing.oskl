@@ -53,6 +53,19 @@ assertEq(u[0:4], "café");
 assertEq(len(u[0:3]), 3);
 assertEq(u[-2:], "é😀");
 
+// `len` and indexing count code points, not bytes, and both walk the same
+// string repeatedly: a 4-byte code point must be one index and one length unit.
+assertEq(len(u), 5);
+assertEq(u[0], "c");
+assertEq(u[3], "é");
+assertEq(u[4], "😀");
+assertEq(u[-1], "😀");
+let mixed = "a😀b";
+assertEq(len(mixed), 3);
+assertEq(mixed[1], "😀");
+assertEq(mixed[2], "b");
+assertEq(len(""), 0);
+
 // --- slices compose with the rest of the expression grammar ---------------
 
 let grid = [[1, 2, 3], [4, 5, 6]];

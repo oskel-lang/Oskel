@@ -1,0 +1,64 @@
+// Skip-list collections on the VM and the AOT backend.
+//
+// The level of every node comes from a counter, so the structure is
+// reproducible and this fixture can assert the ordering, not the shape.
+import std.collections.SkipListMap;
+import std.collections.SkipListSet;
+
+fn main(): void {
+  let set = SkipListSet((a: any, b: any) => a < b);
+  var i = 0;
+  while (i < 100) {
+    set.add(i);
+    i = i + 1;
+  }
+  set.add(50);
+  print(set.size(), set.first(), set.last(), set.contains(42), set.contains(100));
+  print(set.remove(42), set.contains(42), set.remove(1000), set.size());
+  print(set.remove(0), set.first());
+  set.add(0);
+  print(set.first(), set.remove(99), set.last());
+  set.add(99);
+  print(set.last());
+  print(set.toArray()[0: 5], set.toArray()[95: 100]);
+  print(set.between(10, 15), set.firstOr(-1), set.lastOr(-1));
+
+  let other = SkipListSet((a: any, b: any) => a < b);
+  other.add(1).add(2).add(3).addAll([4, 5]);
+  print(other.intersection(set).toArray(), other.union(set).size());
+  print(other.difference(set).toArray(), other.isSubsetOf(set), other.equals(other));
+  let seen = [];
+  other.each((value: any) => {
+    seen[len(seen)] = value;
+  });
+  print(seen, other.height() > 0, other.clear().size());
+
+  let map = SkipListMap((a: any, b: any) => a < b);
+  i = 0;
+  while (i < 100) {
+    map.put(i, i * i);
+    i = i + 1;
+  }
+  map.put(50, -1);
+  print(map.size(), map.firstKey(), map.lastKey(), map.get(9), map.get(100));
+  print(map.getOr(9, -1), map.getOr(100, -1), map.has(50), map.has(101));
+  print(map.keys()[0: 3], map.values()[97: 100], map.entries()[0]);
+  print(map.firstEntry(), map.lastEntry(), map.remove(50), map.has(50));
+  let pairs = [];
+  map.each((key: any, value: any) => {
+    if (key < 3) {
+      pairs[len(pairs)] = [key, value];
+    }
+  });
+  print(pairs, map.height() > 0, map.clear().size());
+
+  let empty = SkipListSet((a: any, b: any) => a < b);
+  print(pcall(() => empty.first()).ok, pcall(() => empty.last()).ok);
+  print(empty.firstOr("none"), empty.lastOr("none"));
+  let emptyMap = SkipListMap((a: any, b: any) => a < b);
+  print(emptyMap.firstKey(), emptyMap.lastKey(), emptyMap.firstEntry(), emptyMap.lastEntry());
+
+  print("skip list ok");
+}
+
+main();

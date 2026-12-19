@@ -1,0 +1,56 @@
+// Blocking collection classes on the VM and the hosted AOT backend.
+//
+// Every class is plain Oskel over `std.thread`. The fixture keeps the number
+// of live mutexes small because a hosted image has a fixed 64-slot table.
+import std.collections.concurrent as concurrent;
+import std.thread;
+
+fn main(): void {
+  let linked = concurrent.LinkedBlockingQueue(2);
+  linked.put("a").put("b");
+  print(linked.size(), linked.capacity(), linked.offer("c"), linked.poll(), linked.take());
+  linked.put("c");
+  let seen = [];
+  linked.each((value: any) => {
+    seen[len(seen)] = value;
+  });
+  print(seen, linked.size(), linked.drain(), linked.isEmpty());
+  linked.put("x").close();
+  print(pcall(() => linked.put("y")).ok, isError(linked.take()), isError(linked.take()));
+
+  let priority = concurrent.PriorityBlockingQueue((a: any, b: any) => a < b);
+  priority.put(3).put(1).put(2);
+  print(priority.peekOr(0), priority.take(), priority.toArray(), priority.drain());
+  print(priority.size(), priority.isEmpty(), priority.isFull(), priority.remainingCapacity());
+  priority.put(4).close();
+  print(pcall(() => priority.put(5)).ok, isError(priority.take()), isError(priority.take()));
+
+  let delayed = concurrent.DelayQueue();
+  delayed.put("first", 10);
+  delayed.put("second", 60);
+  print(delayed.size(), delayed.poll());
+  print(delayed.take());
+  print(delayed.take());
+  delayed.close();
+  print(isError(delayed.take()), delayed.isFull(), delayed.remainingCapacity());
+
+  let sync = concurrent.SynchronousQueue();
+  let waiter = thread.start(() => sync.take());
+  sync.put(42);
+  print(waiter.join(), sync.size(), sync.capacity(), sync.remainingCapacity());
+  let waiter2 = thread.start(() => sync.take());
+  var offered = false;
+  while (!offered) {
+    offered = sync.offer(7);
+    if (!offered) {
+      thread.pause(1);
+    }
+  }
+  print(offered, waiter2.join());
+  sync.close();
+  print(isError(sync.take()), pcall(() => sync.put(8)).ok);
+
+  print("blocking collections ok");
+}
+
+main();

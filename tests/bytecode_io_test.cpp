@@ -209,6 +209,24 @@ void testRoundTripPreservesEverything() {
   check(!original.constants.empty(), "fixture should produce constants");
 }
 
+// The documentation model rides after the chunk and only when the source asked
+// for it, so a plain image keeps the erasure contract (two sources that differ
+// only in doc text still compile to the same bytes).
+void testDocsAreOptionalAndRoundTrip() {
+  const Bytecode plain = compileToChunk("fn f(): void {}", "docs.oskl");
+  check(plain.docs.empty(), "a plain compile must not carry a doc model");
+
+  Bytecode documented = plain;
+  documented.docs = "{\"formatVersion\": 1}";
+  const Bytecode restored = roundTrip(documented);
+  check(restored.docs == documented.docs, "the doc model must survive the round trip");
+
+  const std::vector<std::uint8_t> plain_image = writeBytecodeImage(plain);
+  const std::vector<std::uint8_t> documented_image = writeBytecodeImage(documented);
+  check(documented_image.size() > plain_image.size(),
+        "a documented image must be larger than a plain one");
+}
+
 void testRoundTripIsDeterministic() {
   const Bytecode chunk = compileToChunk(kRichProgram, "rich.oskl");
   const std::vector<std::uint8_t> first = writeBytecodeImage(chunk);
@@ -562,6 +580,7 @@ void testDeclaredTypesRoundTrip() {
 int main() {
   testRoundTripPreservesEverything();
   testDeclaredTypesRoundTrip();
+  testDocsAreOptionalAndRoundTrip();
   testRoundTripIsDeterministic();
   testHeaderIsLittleEndianAndFixed();
   testNoFfiNeedsNoCapability();

@@ -1,0 +1,140 @@
+// Thread-safe collections on the VM and the hosted AOT backend.
+//
+// `ConcurrentMap.update` is one locked read-modify-write, so four workers
+// incrementing one counter must reach exactly 400. `BlockingQueue` parks a
+// producer on a full queue and a consumer on an empty one; the drained total
+// is exact whatever the interleaving. No thread, mutex or channel id is
+// printed, because those numbers differ between the engines.
+import std.collections.concurrent as concurrent;
+import std.thread;
+
+fn main(): void {
+  let map = concurrent.ConcurrentMap();
+  map.put("a", 1).put(1, "one").put("1", "string one");
+  print(map.size(), map.get("a"), map.get(1), map.get("1"));
+  print(map.has(1), map.has("1"), map.putIfAbsent("a", 9), map.get("a"));
+  print(map.putIfAbsent("b", 2), map.get("b"), map.replace("b", 3), map.get("b"));
+  print(map.replace("missing", 0), map.remove("b"), map.remove("b"));
+  print(map.keys(), map.values(), map.entries());
+  map.update("a", (v: any) => v + 1);
+  print(map.get("a"));
+  map.clear();
+  print(map.size(), map.isEmpty());
+
+  let alias = concurrent.ConcurrentHashMap();
+  alias.put("k", 1);
+  print(alias.get("k"), type(alias), alias.size());
+
+  let workers = [];
+  var i = 0;
+  while (i < 4) {
+    workers[len(workers)] = thread.start(() => {
+      var j = 0;
+      while (j < 100) {
+        map.update("count", (v: any) => (v == nil ? 1 : v + 1));
+        j = j + 1;
+      }
+      return 0;
+    });
+    i = i + 1;
+  }
+  for worker in workers {
+    worker.join();
+  }
+  print(map.get("count"));
+
+  let queue = concurrent.BlockingQueue(2);
+  print(queue.put(1).put(2).size(), queue.offer(3), queue.isFull());
+  print(queue.take(), queue.poll(), queue.peekOr("empty"));
+  queue.put("x");
+  print(queue.drain(), queue.isEmpty(), queue.remainingCapacity());
+
+  let producer = thread.start(() => {
+    var value = 1;
+    while (value <= 6) {
+      queue.put(value);
+      value = value + 1;
+    }
+    return "done";
+  });
+  var total = 0;
+  var got = 0;
+  while (got < 6) {
+    total = total + queue.take();
+    got = got + 1;
+  }
+  print(producer.join(), total);
+
+  let closed = concurrent.BlockingQueue(1);
+  closed.put("a").close();
+  print(closed.take());
+  print(closed.take().message.contains("closed"));
+  print(pcall(() => closed.put("b")).ok);
+
+  let unbounded = concurrent.BlockingQueue(0);
+  unbounded.put(1).put(2).put(3);
+  print(unbounded.capacity(), unbounded.remainingCapacity(), unbounded.size());
+  print(pcall(() => concurrent.BlockingQueue(-1)).error.message);
+
+  let cow = concurrent.CopyOnWriteArrayList();
+  cow.add(1).add(2).addAll([3, 4]);
+  print(cow.size(), cow.get(0), cow.getOr(9, "none"), cow.contains(3), cow.indexOf(4));
+  print(cow.addIfAbsent(2), cow.addIfAbsent(5), cow.size());
+  print(cow.set(0, 9).removeAt(1), cow.toArray(), cow.snapshot());
+  print(cow.remove(9), cow.toArray(), cow.first(), cow.last());
+  cow.clear();
+  print(cow.isEmpty(), cow.size());
+
+  let cowSet = concurrent.CopyOnWriteArraySet();
+  print(cowSet.add("a").add("a").size(), cowSet.add("b").size());
+  print(cowSet.contains("a"), cowSet.remove("a"), cowSet.remove("a"), cowSet.toArray());
+
+  let clq = concurrent.ConcurrentLinkedQueue();
+  print(clq.add(1).offer(2), clq.offer(3), clq.size(), clq.peek(), clq.poll());
+  print(clq.toArray(), clq.contains(2), clq.drain(), clq.isEmpty());
+
+  let cld = concurrent.ConcurrentLinkedDeque();
+  cld.addFirst(2).addLast(3).addFirst(1);
+  print(cld.toArray(), cld.peekFirst(), cld.peekLast(), cld.size());
+  print(cld.pollFirst(), cld.pollLast(), cld.toArray());
+
+  let abq = concurrent.ArrayBlockingQueue(2);
+  print(abq.put(1).put(2).size(), abq.isFull(), abq.offer(3), abq.remainingCapacity());
+  print(abq.take(), abq.poll(), abq.peekOr("empty"), abq.isEmpty());
+
+  let lbd = concurrent.LinkedBlockingDeque(2);
+  lbd.putFirst(2).putLast(3);
+  print(lbd.size(), lbd.isFull(), lbd.offerFirst(1), lbd.toArray());
+  print(lbd.takeFirst(), lbd.takeLast(), lbd.isEmpty());
+  lbd.putLast("x").close();
+  print(lbd.takeLast(), lbd.takeLast().message.contains("closed"),
+  pcall(() => lbd.putLast("y")).ok);
+
+  let sharedList = concurrent.CopyOnWriteArrayList();
+  let sharedQueue = concurrent.ConcurrentLinkedQueue();
+  let workers2 = [];
+  var w = 0;
+  while (w < 4) {
+    workers2[len(workers2)] = thread.start(() => {
+      var j = 0;
+      while (j < 50) {
+        sharedList.add(j);
+        sharedQueue.offer(j);
+        j = j + 1;
+      }
+      return 0;
+    });
+    w = w + 1;
+  }
+  for worker in workers2 {
+    worker.join();
+  }
+  print(sharedList.size(), sharedQueue.size());
+  print(pcall(() => concurrent.CopyOnWriteArrayList().first()).ok);
+  print(pcall(() => concurrent.ConcurrentLinkedQueue().offer(nil)).ok);
+  print(pcall(() => concurrent.ArrayBlockingQueue(0)).ok);
+
+  print("concurrent collections ok");
+}
+
+main();

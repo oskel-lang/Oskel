@@ -1,0 +1,232 @@
+// Fixture for `oskel build` and WebAssembly: the `std.collections` classes.
+//
+// The classes are plain Oskel over arrays, maps and closures, so every engine
+// must print the same lines. The harness compares stdout byte for byte; there
+// is no assertion here, so a divergence shows up as a diff instead of hiding
+// behind an expected value. Panic paths stay in `153_std_collection_classes`
+// because a raised runtime error would end the process.
+
+import std.collections.Stack;
+import std.collections.Queue;
+import std.collections.Deque;
+import std.collections.Set;
+import std.collections.Bag;
+import std.collections.PriorityQueue;
+import std.collections.LruCache;
+import std.collections.RingBuffer;
+import std.collections.LinkedList;
+import std.collections.SortedSet;
+import std.collections.SortedMap;
+import std.collections.MultiMap;
+import std.collections.Trie;
+import std.collections.UnionFind;
+import std.collections.BitSet;
+import std.collections as c;
+import { Stack, Set } from std.collections;
+
+// --- Stack ------------------------------------------------------------------
+
+let stack = Stack();
+stack.push(1).push(2).push(3);
+print("stack =", stack.size(), stack.isEmpty(), stack.peek(), stack.contains(2));
+print("stack =", stack.pop(), stack.pop(), stack.toArray(), stack.popOr("empty"));
+
+// --- Queue ------------------------------------------------------------------
+
+let queue = Queue();
+queue.enqueue("a").push("b").enqueue("c");
+print("queue =", queue.size(), queue.peek(), queue.contains("b"), queue.toArray());
+print("queue =", queue.dequeue(), queue.dequeueOr("empty"), queue.toArray());
+var qn = 0;
+while (qn < 40) {
+  queue.enqueue(qn);
+  qn = qn + 1;
+}
+print("queue =", queue.size(), queue.peek(), queue.dequeue(), queue.dequeue(), queue.size());
+
+// --- Deque ------------------------------------------------------------------
+
+let deque = c.Deque();
+deque.pushBack(2).pushFront(1).pushBack(3);
+print("deque =", deque.size(), deque.peekFront(), deque.peekBack(), deque.toArray());
+print("deque =", deque.popFront(), deque.popBack(), deque.toArray());
+var dn = 0;
+while (dn < 12) {
+  deque.pushBack(dn);
+  dn = dn + 1;
+}
+print("deque =", deque.size(), deque.peekFront(), deque.peekBack(), deque.toArray());
+print("deque =", deque.popFrontOr("empty"), deque.popBackOr("empty"), deque.size());
+
+// --- Set --------------------------------------------------------------------
+
+let set = Set();
+set.add("a").add("b").add("a").add(1).add("1");
+print("set =", set.size(), set.contains("a"), set.contains(2), set.toArray());
+let other = Set();
+other.add("b").add("c").add(2);
+print("set =", set.union(other).toArray(), set.intersection(other).toArray(), set.difference(other).toArray());
+print("set =", set.isSubsetOf(set.union(other)), set.equals(set.union(other)), other.remove("b"), other.toArray());
+
+// --- Bag --------------------------------------------------------------------
+
+let bag = Bag();
+bag.add("a").add("a").add("b").addN("c", 3);
+print("bag =", bag.size(), bag.uniqueSize(), bag.count("a"), bag.count("z"), bag.toArray());
+print("bag =", bag.unique(), bag.toMap());
+print("bag =", bag.remove("a"), bag.count("a"), bag.removeAll("c"), bag.size(), bag.toArray());
+
+// --- PriorityQueue ----------------------------------------------------------
+
+let minHeap = PriorityQueue((a: any, b: any) => a < b);
+minHeap.push(3).push(1).push(4).push(1).push(5).push(9).push(2).push(6);
+print("pq =", minHeap.size(), minHeap.peek(), minHeap.contains(5), minHeap.toArray());
+print("pq =", minHeap.pop(), minHeap.pop(), minHeap.pop(), minHeap.toArray());
+let maxHeap = PriorityQueue((a: any, b: any) => a > b);
+maxHeap.pushAll([3, 1, 4, 1, 5]);
+print("pq =", maxHeap.toArray(), maxHeap.popOr("empty"), maxHeap.size());
+
+// --- LruCache ---------------------------------------------------------------
+
+let cache = LruCache(2);
+cache.put("a", 1).put("b", 2).get("a");
+print("lru =", cache.size(), cache.capacity(), cache.has("a"), cache.keys(), cache.values());
+cache.put("c", 3);
+print("lru =", cache.has("b"), cache.keys(), cache.values(), cache.entries());
+print("lru =", cache.getOr("b", "miss"), cache.peek("a"), cache.leastRecent(), cache.mostRecent());
+cache.put("n", nil);
+print("lru =", cache.has("n"), cache.get("n"), cache.size(), cache.keys());
+print("lru =", cache.remove("a"), cache.remove("a"), cache.keys(), cache.clear().size());
+
+// --- type-tagged keys -------------------------------------------------------
+
+let typedSet = Set();
+typedSet.add(1).add("1").add(true).add("true");
+print("typed =", typedSet.size(), typedSet.toArray(), typedSet.contains(1), typedSet.contains("1"));
+
+let typedBag = Bag();
+typedBag.add(1).add("1").add(1);
+print("typed =", typedBag.count(1), typedBag.count("1"), typedBag.uniqueSize(), typedBag.toMap());
+
+let typedCache = LruCache(3);
+typedCache.put(1, "int").put("1", "string").put(true, "bool");
+print("typed =", typedCache.size(), typedCache.get(1), typedCache.get("1"), typedCache.keys(), typedCache.entries());
+
+// --- RingBuffer -------------------------------------------------------------
+
+let ring = RingBuffer(3);
+ring.write(1).write(2).write(3);
+print("ring =", ring.size(), ring.capacity(), ring.isEmpty(), ring.isFull(), ring.toArray());
+ring.write(4).write(5);
+print("ring =", ring.size(), ring.toArray(), ring.peek(), ring.contains(4));
+print("ring =", ring.read(), ring.readOr("empty"), ring.toArray(), ring.clear().isEmpty());
+
+
+// --- LinkedList -------------------------------------------------------------
+
+let list = LinkedList();
+list.pushBack(2).pushFront(1).pushBack(3);
+print("list =", list.size(), list.isEmpty(), list.peekFront(), list.peekBack(), list.toArray());
+list.insertAt(1, 9);
+print("list =", list.toArray(), list.indexOf(2), list.contains(9));
+print("list =", list.removeAt(1), list.remove(3), list.popFront(), list.popBack(), list.toArray());
+list.pushBack(10).pushBack(11).pushBack(12);
+list.removeAt(1);
+list.pushFront(9).pushBack(13);
+print("list =", list.toArray(), list.remove(10), list.toArray(), list.popFrontOr("empty"));
+var listSeen = [];
+list.each(x: any => listSeen[len(listSeen)] = x);
+print("list =", listSeen, list.clear().isEmpty());
+
+// --- SortedSet --------------------------------------------------------------
+
+let sorted = SortedSet((a: any, b: any) => a < b);
+sorted.add(3).add(1).add(2).add(1);
+print("sset =", sorted.toArray(), sorted.first(), sorted.last(), sorted.contains(2), sorted.between(1, 3));
+let sortedOther = SortedSet((a: any, b: any) => a < b);
+sortedOther.addAll([3, 4, 6]);
+print("sset =", sorted.union(sortedOther).toArray(), sorted.intersection(sortedOther).toArray(), sorted.difference(sortedOther).toArray());
+print("sset =", sorted.isSubsetOf(sorted.union(sortedOther)), sorted.equals(sorted.intersection(sortedOther)), sorted.remove(2), sorted.toArray());
+
+// --- SortedMap --------------------------------------------------------------
+
+let sortedMap = SortedMap((a: any, b: any) => a < b);
+sortedMap.put("b", 2).put("a", 1).put("c", 3);
+print("smap =", sortedMap.keys(), sortedMap.values(), sortedMap.entries(), sortedMap.firstKey(), sortedMap.lastKey());
+sortedMap.put("a", 10);
+print("smap =", sortedMap.get("a"), sortedMap.getOr("z", 0), sortedMap.has("b"), sortedMap.remove("b"), sortedMap.keys());
+var sortedPairs = [];
+sortedMap.each((k: any, v: any) => sortedPairs[len(sortedPairs)] = [k, v]);
+print("smap =", sortedPairs, sortedMap.firstEntry(), sortedMap.lastEntry(), sortedMap.clear().isEmpty());
+
+// --- MultiMap ---------------------------------------------------------------
+
+let multi = MultiMap();
+multi.put("fruit", "apple").put("fruit", "pear").put("veg", "leek");
+print("mmap =", multi.keys(), multi.get("fruit"), multi.values(), multi.entries(), multi.size(), multi.keyCount());
+print("mmap =", multi.containsEntry("fruit", "pear"), multi.removeValue("fruit", "apple"), multi.get("fruit"));
+print("mmap =", multi.removeValue("fruit", "pear"), multi.keys(), multi.remove("veg"), multi.isEmpty());
+multi.put(1, "int").put("1", "string");
+var multiSeen = [];
+multi.each((k: any, v: any) => multiSeen[len(multiSeen)] = [k, v]);
+print("mmap =", multi.keyCount(), multi.get(1), multi.get("1"), multiSeen, multi.clear().isEmpty());
+
+// --- Trie -------------------------------------------------------------------
+
+let trie = Trie();
+trie.insert("car").insert("cart").insert("cat").insert("car");
+print("trie =", trie.size(), trie.contains("car"), trie.contains("ca"), trie.startsWith("ca"), trie.words());
+print("trie =", trie.remove("cart"), trie.words(), trie.remove("ca"), trie.remove("car"), trie.words());
+trie.insert("");
+print("trie =", trie.contains(""), trie.words(), trie.remove(""), trie.remove("cat"), trie.isEmpty());
+
+// --- UnionFind --------------------------------------------------------------
+
+let uf = UnionFind();
+uf.add("a");
+print("uf =", uf.size(), uf.componentCount(), uf.find("a"), uf.connected("a", "b"));
+print("uf =", uf.union("a", "b"), uf.union("b", "a"), uf.union("b", "c"), uf.connected("a", "c"));
+print("uf =", uf.componentSize("b"), uf.componentCount(), uf.groups());
+uf.find("d");
+print("uf =", uf.size(), uf.componentCount(), uf.connected("d", "a"), uf.groups());
+print("uf =", uf.union(1, "1"), uf.connected(1, "1"), uf.connected(1, 2), uf.componentCount(), uf.clear().componentCount());
+
+// --- BitSet -----------------------------------------------------------------
+
+let bits = BitSet();
+bits.add(3).add(7).add(3).add(40);
+print("bits =", bits.count(), bits.size(), bits.has(7), bits.has(8), bits.toArray());
+print("bits =", bits.remove(7), bits.remove(7), bits.toArray());
+bits.add(31).add(32).add(63).add(64);
+print("bits =", bits.toArray(), bits.count(), bits.remove(63), bits.has(64));
+let moreBits = BitSet();
+moreBits.add(3).add(40).add(100);
+print("bits =", bits.union(moreBits).toArray(), bits.intersection(moreBits).toArray(), bits.difference(moreBits).toArray());
+print("bits =", moreBits.difference(bits).toArray(), bits.isSubsetOf(bits.union(moreBits)), bits.equals(bits.intersection(moreBits)));
+print("bits =", bits.toggle(7).has(7), bits.toggle(7).has(7), bits.clear().isEmpty());
+var bitSeen = [];
+bits.add(3).add(31).add(64);
+bits.each((i: any) => bitSeen[len(bitSeen)] = i);
+print("bits =", bitSeen);
+
+// --- facade bindings --------------------------------------------------------
+
+let facadeList = c.LinkedList();
+facadeList.pushBack("x");
+let facadeBits = BitSet();
+facadeBits.add(2);
+print("facade =", facadeList.toArray(), facadeBits.toArray(), LinkedList().isEmpty(), SortedMap((a: any, b: any) => a < b).isEmpty());
+
+// --- chaining and copies ----------------------------------------------------
+
+let chain = Stack();
+chain.push("x").push("y");
+let snapshot = chain.toArray();
+snapshot[0] = "changed";
+print("chain =", chain.toArray(), snapshot);
+
+var visited = [];
+let q2 = Queue();
+q2.enqueue(1).enqueue(2).enqueue(3);
+q2.each(x: any => visited[len(visited)] = x * 10);
+print("each =", visited);

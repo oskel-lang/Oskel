@@ -1202,6 +1202,92 @@ static void test_exec_sqrtsd() {
   // A negative operand produces the canonical quiet NaN.
   check(std::isnan(fn(-1.0)), "exec: sqrt(-1.0) is NaN");
 }
+
+static void test_exec_ucomisd() {
+  // `ucomisd xmm0, xmm0` sets PF for an unordered operand, which is the only
+  // way to test a NaN: `bool isNan(double x) { return x != x; }` compiles to
+  // `ucomisd xmm0, xmm0 ; setp al ; movzx rax, al ; ret`.
+  CodeGen g;
+  g.ucomisd(kXmmBase + 0, kXmmBase + 0);
+  g.setcc(Jcc::P, X64Reg::Rax);
+  g.movzx(X64Reg::Rax, X64Reg::Rax);
+  g.retInsn();
+  auto fn = reinterpret_cast<std::int64_t (*)(double)>(emitExecutable(g.code()));
+  check(fn(std::nan("")) == 1, "exec: ucomisd reports a quiet NaN through PF");
+  check(fn(1.5) == 0, "exec: ucomisd clears PF for an ordered value");
+  check(fn(-0.0) == 0, "exec: ucomisd clears PF for negative zero");
+}
+
+static void test_exec_push_pop_all_registers() {
+  // The extended encodings are what a wrong REX.B breaks. Push the callee-saved
+  // registers and the two argument registers, give each a distinct value, add
+  // them while they hold it and pop them in reverse before returning: a `mov`
+  // that named the wrong register makes the sum wrong, and a push or pop that
+  // named the wrong one leaves the stack unbalanced, so the `ret` faults
+  // instead of returning 127.
+  CodeGen g;
+  const X64Reg regs[] = {X64Reg::Rbx, X64Reg::Rdi, X64Reg::Rsi,
+                         X64Reg::R12, X64Reg::R13, X64Reg::R14, X64Reg::R15};
+  const std::int64_t values[] = {1, 2, 4, 8, 16, 32, 64};
+  const std::size_t count = sizeof(regs) / sizeof(regs[0]);
+  for (std::size_t i = 0; i < count; ++i) g.push(regs[i]);
+  for (std::size_t i = 0; i < count; ++i) g.movImm(regs[i], values[i]);
+  g.movReg(X64Reg::Rax, regs[0]);
+  for (std::size_t i = 1; i < count; ++i) g.addReg(X64Reg::Rax, regs[i]);
+  for (std::size_t i = count; i-- > 0;) g.pop(regs[i]);
+  g.retInsn();
+  auto fn = reinterpret_cast<std::int64_t (*)()>(emitExecutable(g.code()));
+  std::int64_t result = fn();
+  check(result == 127,
+        "exec: push/pop writes and restores every saved register (got " +
+            std::to_string(result) + ")");
+}
+
+static void test_exec_x87_fmod() {
+  // The `%` body for doubles. SSE has no remainder instruction, so the runtime
+  // helper crosses to the x87 unit through the stack and reduces with `fprem`
+  // until C2 is clear. Executing the sequence is the only way to prove the
+  // loop terminates and the FPU stack is drained:
+  //   sub rsp, 16 ; movsd [rsp], xmm0 ; movsd [rsp+8], xmm1
+  //   fld qword [rsp+8] ; fld qword [rsp]
+  //   top: fprem ; fnstsw ax ; test ah, 4 ; jne top
+  //   fstp qword [rsp] ; fstp st(0) ; movsd xmm0, [rsp] ; add rsp, 16 ; ret
+  CodeGen g;
+  CodeGen::Label top = g.newLabel();
+  g.subRegImm32(X64Reg::Rsp, 16);
+  g.movsdFromXmm(X64Reg::Rsp, 0, kXmmBase + 0);
+  g.movsdFromXmm(X64Reg::Rsp, 8, kXmmBase + 1);
+  g.fldM64(X64Reg::Rsp, 8);
+  g.fldM64(X64Reg::Rsp, 0);
+  g.bind(top);
+  g.fprem();
+  g.fnstswAx();
+  g.testAhImm8(0x04);
+  g.jcc(Jcc::Ne, top);
+  g.fstpM64(X64Reg::Rsp, 0);
+  g.fstpSt0();
+  g.movsdToXmm(kXmmBase + 0, X64Reg::Rsp, 0);
+  g.addImm32(X64Reg::Rsp, 16);
+  g.retInsn();
+  // `finalize()` is what patches the backward `jcc`; emitting without it left
+  // the loop body running once and produced the partial remainder.
+  auto fn = reinterpret_cast<double (*)(double, double)>(
+      emitExecutable((g.finalize(), g.code())));
+  // One reduction, an exact multiple, a negative dividend (the sign follows
+  // it), several pairs that need more than one `fprem`, a large dividend and a
+  // zero dividend.
+  const double cases[][2] = {{7.0, 3.0},   {-7.0, 3.0}, {7.5, 2.5},
+                             {1.0, 0.7},   {5.0, 0.1},  {1e300, 3.0},
+                             {0.0, 3.0},   {2.0, 7.0}};
+  for (const auto& c : cases) {
+    double got = fn(c[0], c[1]);
+    double want = std::fmod(c[0], c[1]);
+    char label[96];
+    std::snprintf(label, sizeof(label), "exec: x87 fmod(%.17g, %.17g) matches std::fmod",
+                  c[0], c[1]);
+    check(got == want, label);
+  }
+}
 #endif
 
 // Byte-exact encodings for the x87 helpers float `%` uses. Verified against
@@ -1272,6 +1358,9 @@ int main() {
   test_exec_syscall_write();
   test_exec_setcc();
   test_exec_sqrtsd();
+  test_exec_ucomisd();
+  test_exec_push_pop_all_registers();
+  test_exec_x87_fmod();
 #else
   std::printf("skipped: execution tests require Linux x86-64\n");
 #endif

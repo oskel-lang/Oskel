@@ -1,0 +1,125 @@
+// std.zstd: the frame layer (raw and RLE blocks, XXH64 checksum, skippable
+// frames, concatenated frames) and the encoder.
+import std.zstd.*;
+import std.bytes.*;
+
+var text = "";
+var i = 0;
+while (i < 60) {
+  text = text + "The quick brown fox jumps over the lazy dog. ";
+  i = i + 1;
+}
+let frame = encode(fromString(text));
+assertEq(toString(decode(frame)), text);
+assert(isZstd(frame));
+assert(!isZstd([]));
+assert(!isZstd([0x28, 0xB5, 0x2F]));
+assertEq(len(decode(encode([]))), 0);
+assertEq(toString(decode(encode(fromString("")))), "");
+
+// A run-length block compresses a single repeated byte.
+let zeros = [];
+var j = 0;
+while (j < 1000) {
+  zeros.push(0);
+  j = j + 1;
+}
+let zeroFrame = encode(zeros);
+assert(len(zeroFrame) < 30);
+assertEq(decode(zeroFrame), zeros);
+
+let allBytes = [];
+var b = 0;
+while (b < 256) {
+  allBytes.push(b);
+  b = b + 1;
+}
+assertEq(decode(encode(allBytes)), allBytes);
+
+// Concatenated frames decode as one payload.
+let alpha = fromString("alpha");
+let beta = fromString("beta");
+let cat = encode(alpha);
+for value in encode(beta) {
+  cat.push(value);
+}
+let expected = [];
+for value in alpha {
+  expected.push(value);
+}
+for value in beta {
+  expected.push(value);
+}
+assertEq(decode(cat), expected);
+
+// A skippable frame is ignored and the frame after it is decoded.
+let skip = [0x50, 0x2A, 0x4D, 0x18, 3, 0, 0, 0, 9, 8, 7];
+for value in encode(alpha) {
+  skip.push(value);
+}
+assertEq(decode(skip), expected[0:5]);
+
+// The checksum is verified.
+let bad = encode(alpha);
+bad[len(bad) - 1] = (bad[len(bad) - 1] + 1) % 256;
+let badResult = pcall(() => decode(bad));
+assert(!badResult.ok);
+assert(badResult.error.message.contains("checksum"));
+
+// A compressed block: the frame is the reference implementation's output for
+// the same text, so the Huffman literals and the FSE sequences must decode
+// to exactly it.
+let compressed = [0x28, 0xB5, 0x2F, 0xFD, 0x64, 0x8C, 0x09, 0xB5, 0x01, 0x00, 0xD4, 0x02, 0x54, 0x68, 0x65, 0x20, 0x71, 0x75, 0x69, 0x63, 0x6B, 0x20, 0x62, 0x72, 0x6F, 0x77, 0x6E, 0x20, 0x66, 0x6F, 0x78, 0x20, 0x6A, 0x75, 0x6D, 0x70, 0x73, 0x20, 0x6F, 0x76, 0x65, 0x72, 0x20, 0x74, 0x68, 0x65, 0x20, 0x6C, 0x61, 0x7A, 0x79, 0x20, 0x64, 0x6F, 0x67, 0x2E, 0x20, 0x01, 0x00, 0xE5, 0x12, 0xF4, 0x55, 0x19, 0x9C, 0x27, 0x88, 0xF4];
+let compressedOut = decode(compressed);
+assertEq(len(compressedOut), 2700);
+assertEq(toString(compressedOut), text);
+assert(len(compressed) < 100);
+
+// The encoder compresses: a repeated English sentence is Huffman-coded as one
+// compressed block of literals, and the frame is a fraction of the input.
+let sentence = encode(fromString(text));
+assert(len(sentence) < len(fromString(text)) * 3 / 4);
+assertEq(toString(decode(sentence)), text);
+
+// Every block is independent, so a payload above the 128 KiB block size is
+// several compressed blocks that still decode as one.
+var big = "";
+var k = 0;
+while (k < 4000) {
+  big = big + "The quick brown fox jumps over the lazy dog. ";
+  k = k + 1;
+}
+let bigData = fromString(big);
+let bigFrame = encode(bigData);
+assert(len(bigFrame) < len(bigData) * 3 / 4);
+assertEq(decode(bigFrame), bigData);
+
+// A table whose shortest code is longer than one bit: four equally frequent
+// symbols give every code two bits, and the decoder has to derive the table
+// size from the weights rather than from the largest one.
+let four = [];
+var seed = 12345;
+var n = 0;
+while (n < 20000) {
+  seed = (seed * 1103515245 + 12345) % 2147483648;
+  four.push(48 + seed % 4);
+  n = n + 1;
+}
+let fourFrame = encode(four);
+assert(len(fourFrame) < len(four) / 2);
+assertEq(decode(fourFrame), four);
+
+// A byte above 128 leaves the direct weight description unable to name the
+// alphabet, so the block stays raw: the frame costs its headers, never a byte.
+let highFrame = encode(allBytes);
+assert(len(highFrame) <= len(allBytes) + 16);
+assertEq(decode(highFrame), allBytes);
+
+// Truncation and a wrong magic are errors.
+let truncated = pcall(() => decode([0x28, 0xB5, 0x2F, 0xFD]));
+assert(!truncated.ok);
+let wrong = pcall(() => decode([1, 2, 3, 4]));
+assert(!wrong.ok);
+assert(wrong.error.message.contains("not a zstd frame"));
+
+print("std.zstd ok");

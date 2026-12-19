@@ -1,0 +1,363 @@
+/**
+ * Standard library: tar archives (POSIX ustar, with PAX and GNU extensions
+ * read).
+ *
+ * Imported as `import std.tar;` (qualified: `std.tar.extract`),
+ * `import std.tar.*;` or `import { extract } from std.tar;`.
+ *
+ * `entries` walks the 512-byte headers and answers one map per entry
+ * (`name`, `data`, `type`, `mode`, `mtime`, `linkname`); `names`, `has` and
+ * `extract` look one up by name, and `create` writes an archive from maps
+ * carrying `name` and `data` (and an optional `type`, `mode` and `mtime`).
+ *
+ * The reader accepts the ustar prefix field, a PAX extended header (`x`/`g`)
+ * and the GNU long-name (`L`) and long-link (`K`) records, because that is
+ * what `tar` and Python's `tarfile` emit for a long or non-ASCII path. Every
+ * header's checksum is verified. The writer emits ustar, splits a long path
+ * over the prefix field and falls back to a PAX `path` record for a name that
+ * still does not fit.
+ *
+ * The module is pure Oskel over arrays and strings, so the VM, a native
+ * binary and WebAssembly agree byte for byte.
+ */
+
+import std.bytes;
+
+const _BLOCK = 512;
+
+fn _putString(out: array, at: int, width: int, text: string): void {
+  let raw = bytes.fromString(text);
+  var i = 0;
+  while (i < width && i < len(raw)) {
+    out[at + i] = raw[i];
+    i = i + 1;
+  }
+}
+
+fn _putOctal(out: array, at: int, width: int, value: int): void {
+  var digits = "";
+  var rest = value;
+  while (rest > 0) {
+    digits = str(rest % 8) + digits;
+    rest = rest / 8;
+  }
+  while (len(digits) < width - 1) {
+    digits = "0" + digits;
+  }
+  _putString(out, at, width - 1, digits);
+  out[at + width - 1] = 0;
+}
+
+fn _octal(header: array, at: int, width: int): int {
+  var value = 0;
+  var i = 0;
+  while (i < width) {
+    let b = header[at + i];
+    if (b == 0 || b == 0x20) {
+      break;
+    }
+    if (b < 0x30 || b > 0x37) {
+      panic("std.tar: bad octal field in a header");
+    }
+    value = value * 8 + (b - 0x30);
+    i = i + 1;
+  }
+  return value;
+}
+
+fn _field(header: array, at: int, width: int): string {
+  var end = at;
+  while (end < at + width && header[end] != 0) {
+    end = end + 1;
+  }
+  return bytes.toString(header[at: end]);
+}
+
+fn _checksum(header: array): int {
+  var sum = 0;
+  var i = 0;
+  while (i < _BLOCK) {
+    if (i >= 148 && i < 156) {
+      sum = sum + 0x20;
+    } else {
+      sum = sum + header[i];
+    }
+    i = i + 1;
+  }
+  return sum;
+}
+
+fn _blank(block: array): bool {
+  for b in block {
+    if (b != 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+fn _padded(data: array): array {
+  let out = [];
+  for b in data {
+    out.push(b);
+  }
+  while (len(out) % _BLOCK != 0) {
+    out.push(0);
+  }
+  return out;
+}
+
+fn _paxRecord(key: string, value: string): string {
+  let body = " " + key + "=" + value + "\n";
+  var total = len(bytes.fromString(body)) + 1;
+  var guard = 0;
+  while (guard < 4 && len(bytes.fromString(str(total))) + len(bytes.fromString(body)) != total) {
+    total = len(bytes.fromString(str(total))) + len(bytes.fromString(body));
+    guard = guard + 1;
+  }
+  return str(total) + body;
+}
+
+fn _parsePax(data: array): map {
+  let out = {};
+  var at = 0;
+  while (at < len(data)) {
+    var space = at;
+    while (space < len(data) && data[space] != 0x20) {
+      space = space + 1;
+    }
+    if (space >= len(data)) {
+      panic("std.tar: corrupt pax extended header");
+    }
+    let length = int(bytes.toString(data[at: space]));
+    let end = at + length;
+    if (length <= 0 || end > len(data)) {
+      panic("std.tar: corrupt pax extended header");
+    }
+    let record = bytes.toString(data[space + 1: end - 1]);
+    let equals = record.indexOf("=");
+    if (equals > 0) {
+      out[record[0: equals]] = record[equals + 1: len(record)];
+    }
+    at = end;
+  }
+  return out;
+}
+
+fn _readHeader(header: array): map {
+  let stored = _octal(header, 148, 8);
+  if (stored != _checksum(header)) {
+    panic("std.tar: bad header checksum");
+  }
+  let name = _field(header, 0, 100);
+  let prefix = _field(header, 345, 155);
+  let typeByte = header[156];
+  let type = typeByte == 0 ? "0" : chr(typeByte);
+  return {
+    name: prefix == "" ? name : prefix + "/" + name,
+    size: _octal(header, 124, 12),
+    mode: _octal(header, 100, 8),
+    mtime: _octal(header, 136, 12),
+    type: type,
+    linkname: _field(header, 157, 100)
+  };
+}
+
+/** Every entry of `data`, as a map per entry. */
+@MustUse
+fn entries(data: array): array {
+  let out = [];
+  var at = 0;
+  var pending = {};
+  var pendingLongName = "";
+  var pendingLongLink = "";
+  while (at + _BLOCK <= len(data)) {
+    let header = data[at: at + _BLOCK];
+    if (_blank(header)) {
+      break;
+    }
+    let info = _readHeader(header);
+    let size = info.size;
+    let start = at + _BLOCK;
+    let end = start + size;
+    if (end > len(data)) {
+      panic("std.tar: truncated entry data");
+    }
+    let body = data[start: end];
+    let next = start + (size + _BLOCK - 1) / _BLOCK * _BLOCK;
+    if (info.type == "x" || info.type == "g") {
+      let records = _parsePax(body);
+      for key in records {
+        pending[key] = records[key];
+      }
+      at = next;
+      continue;
+    }
+    if (info.type == "L") {
+      pendingLongName = bytes.toString(body);
+      if (pendingLongName.contains("\0")) {
+        pendingLongName = pendingLongName[0: pendingLongName.indexOf("\0")];
+      }
+      at = next;
+      continue;
+    }
+    if (info.type == "K") {
+      pendingLongLink = bytes.toString(body);
+      if (pendingLongLink.contains("\0")) {
+        pendingLongLink = pendingLongLink[0: pendingLongLink.indexOf("\0")];
+      }
+      at = next;
+      continue;
+    }
+    var name = info.name;
+    if (pending.path != nil) {
+      name = pending.path;
+    }
+    if (pendingLongName != "") {
+      name = pendingLongName;
+    }
+    var linkname = info.linkname;
+    if (pending.linkpath != nil) {
+      linkname = pending.linkpath;
+    }
+    if (pendingLongLink != "") {
+      linkname = pendingLongLink;
+    }
+    let payload = info.type == "0" || info.type == "7" ? body : [];
+    out.push({ name: name, data: payload, type: info.type, mode: info.mode,
+      mtime: info.mtime, linkname: linkname, size: info.size });
+    pending = {};
+    pendingLongName = "";
+    pendingLongLink = "";
+    at = next;
+  }
+  return out;
+}
+
+/** The names of every entry of `data`, in archive order. */
+@MustUse
+fn names(data: array): array {
+  let out = [];
+  for entry in entries(data) {
+    out.push(entry.name);
+  }
+  return out;
+}
+
+/** Whether `data` holds an entry called `name`. */
+fn has(data: array, name: string): bool {
+  for entry in entries(data) {
+    if (entry.name == name) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The contents of the regular-file entry called `name`. */
+@MustUse
+fn extract(data: array, name: string): array {
+  for entry in entries(data) {
+    if (entry.name == name) {
+      if (entry.type != "0" && entry.type != "7") {
+        panic("std.tar: '" + name + "' is not a regular file");
+      }
+      return entry.data;
+    }
+  }
+  panic("std.tar: no entry '" + name + "'");
+}
+
+fn _splitName(name: string): map {
+  let raw = bytes.fromString(name);
+  if (len(raw) <= 100) {
+    return { name: name, prefix: "", fits: true };
+  }
+  var cut = len(raw) - 1;
+  while (cut > 0) {
+    if (raw[cut] == 0x2F && cut <= 155 && len(raw) - cut - 1 <= 100 && len(raw) - cut - 1 > 0) {
+      return { name: bytes.toString(raw[cut + 1: len(raw)]),
+        prefix: bytes.toString(raw[0: cut]), fits: true };
+    }
+    cut = cut - 1;
+  }
+  return { name: bytes.toString(raw[0: 100]), prefix: "", fits: false };
+}
+
+fn _header(name: string, prefix: string, size: int, mode: int, mtime: int, type: string,
+linkname: string): array {
+  let header = [];
+  var i = 0;
+  while (i < _BLOCK) {
+    header.push(0);
+    i = i + 1;
+  }
+  _putString(header, 0, 100, name);
+  _putOctal(header, 100, 8, mode);
+  _putOctal(header, 108, 8, 0);
+  _putOctal(header, 116, 8, 0);
+  _putOctal(header, 124, 12, size);
+  _putOctal(header, 136, 12, mtime);
+  _putString(header, 148, 8, "        ");
+  header[156] = bytes.fromString(type)[0];
+  _putString(header, 257, 6, "ustar");
+  _putString(header, 263, 2, "00");
+  _putString(header, 157, 100, linkname);
+  _putString(header, 345, 155, prefix);
+  let sum = _checksum(header);
+  var octal = "";
+  var rest = sum;
+  while (rest > 0) {
+    octal = str(rest % 8) + octal;
+    rest = rest / 8;
+  }
+  while (len(octal) < 6) {
+    octal = "0" + octal;
+  }
+  _putString(header, 148, 8, octal + "\0 ");
+  return header;
+}
+
+/** A tar archive holding `entries` (each a map with `name` and `data`). */
+@MustUse
+fn create(entries: array): array {
+  let out = [];
+  for entry in entries {
+    let type = entry.type == nil ? "file" : entry.type;
+    let payload = entry.data == nil ? [] : entry.data;
+    let mode = entry.mode == nil ? (type == "dir" ? 0x1ED : 0x1A4) : entry.mode;
+    let mtime = entry.mtime == nil ? 0 : entry.mtime;
+    var name = entry.name;
+    if (type == "dir" && !name.endsWith("/")) {
+      name = name + "/";
+    }
+    let split = _splitName(name);
+    if (!split.fits) {
+      let record = _paxRecord("path", name);
+      let raw = bytes.fromString(record);
+      for b in _header("PaxHeader", "", len(raw), 0x1A4, mtime, "x", "") {
+        out.push(b);
+      }
+      for b in _padded(raw) {
+        out.push(b);
+      }
+    }
+    let flag = type == "dir" ? "5" : (type == "symlink" ? "2" : "0");
+    let size = flag == "0" ? len(payload) : 0;
+    for b in _header(split.name, split.prefix, size, mode, mtime, flag,
+    type == "symlink" ? entry.linkname : "") {
+      out.push(b);
+    }
+    if (flag == "0") {
+      for b in _padded(payload) {
+        out.push(b);
+      }
+    }
+  }
+  var i = 0;
+  while (i < 2 * _BLOCK) {
+    out.push(0);
+    i = i + 1;
+  }
+  return out;
+}

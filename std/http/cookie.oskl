@@ -1,0 +1,514 @@
+/**
+ * Standard library: HTTP cookies (RFC 6265).
+ *
+ * Imported as `import std.http.cookie;` (qualified:
+ * `std.http.cookie.parseHeader`), `import std.http.cookie.*;` or with an
+ * alias.
+ *
+ * `parseHeader` reads the `Cookie` request field, `formatCookie` writes one
+ * pair, `parseSetCookie` reads a `Set-Cookie` response field with its
+ * attributes and `formatSetCookie` writes it back. A cookie is a plain map,
+ * so the engine needs no runtime type:
+ *
+ *   {
+ *     name, value, path, domain, expires, expiresAt, maxAge,
+ *     secure, httpOnly, sameSite, extensions
+ *   }
+ *
+ * `expiresAt` is Unix epoch seconds when the `Expires` attribute parsed;
+ * `maxAge` is the raw seconds from `Max-Age`. `CookieJar` (the class module
+ * `std.http.CookieJar`) stores the parsed cookies and builds the request
+ * header.
+ *
+ * Values are validated as RFC 6265 `cookie-octet` text. A value that needs
+ * other bytes must be percent-encoded by the caller, which keeps the wire
+ * form unambiguous. The module is plain Oskel over strings, arrays, maps and
+ * `std.datetime`, so the VM, `oskel build` and WebAssembly agree.
+ */
+
+import std.datetime as _datetime;
+
+let _MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+"Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// True when `c` is an RFC 9110 token character.
+fn _isTokenChar(c: string): bool {
+  if (c >= "a" && c <= "z") { return true; }
+  if (c >= "A" && c <= "Z") { return true; }
+  if (c >= "0" && c <= "9") { return true; }
+  return c == "!" || c == "#" || c == "$" || c == "%" || c == "&" ||
+  c == "'" || c == "*" || c == "+" || c == "-" || c == "." ||
+  c == "^" || c == "_" || c == "`" || c == "|" || c == "~";
+}
+
+// True when `text` is a non-empty token.
+fn _isToken(text: string): bool {
+  if (len(text) == 0) {
+    return false;
+  }
+  for c in text {
+    if (!_isTokenChar(c)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// True when `text` is an RFC 6265 cookie value (empty allowed).
+fn _isCookieValue(text: string): bool {
+  for c in text {
+    let code = ord(c);
+    if (code == 0x21) { continue; }
+    if (code >= 0x23 && code <= 0x2B) { continue; }
+    if (code >= 0x2D && code <= 0x3A) { continue; }
+    if (code >= 0x3C && code <= 0x5B) { continue; }
+    if (code >= 0x5D && code <= 0x7E) { continue; }
+    return false;
+  }
+  return true;
+}
+
+// Splits on `;` while a quoted value may carry one.
+fn _splitSemicolon(text: string): array {
+  let out = [];
+  var current = "";
+  var quoted = false;
+  var escaped = false;
+  var i = 0;
+  while (i < len(text)) {
+    let c = text[i];
+    if (escaped) {
+      current = current + c;
+      escaped = false;
+    } else if (quoted && c == "\\") {
+      current = current + c;
+      escaped = true;
+    } else if (c == "\"") {
+      quoted = !quoted;
+      current = current + c;
+    } else if (c == ";" && !quoted) {
+      out.push(current);
+      current = "";
+    } else {
+      current = current + c;
+    }
+    i = i + 1;
+  }
+  out.push(current);
+  return out;
+}
+
+// Removes the quotes around a quoted-string and unescapes its backslashes.
+fn _unquote(value: string): string {
+  if (len(value) < 2 || value[0] != "\"" || value[len(value) - 1] != "\"") {
+    return value;
+  }
+  let inner = value[1: len(value) - 1];
+  var out = "";
+  var escaped = false;
+  for c in inner {
+    if (escaped) {
+      out = out + c;
+      escaped = false;
+    } else if (c == "\\") {
+      escaped = true;
+    } else {
+      out = out + c;
+    }
+  }
+  return out;
+}
+
+// True when every character is a decimal digit.
+fn _allDigits(text: string): bool {
+  if (len(text) == 0) {
+    return false;
+  }
+  for c in text {
+    if (c < "0" || c > "9") {
+      return false;
+    }
+  }
+  return true;
+}
+
+// A signed decimal integer, or nil.
+fn _parseInt(text: string): any {
+  var start = 0;
+  var negative = false;
+  if (len(text) > 0 && text[0] == "-") {
+    negative = true;
+    start = 1;
+  }
+  let digits = text[start: len(text)];
+  if (!_allDigits(digits)) {
+    return nil;
+  }
+  var value = 0;
+  for c in digits {
+    value = value * 10 + (ord(c) - ord("0"));
+  }
+  if (negative) {
+    return -value;
+  }
+  return value;
+}
+
+// The month number of an English three-letter name, or -1.
+fn _monthNumber(name: string): int {
+  var i = 0;
+  while (i < len(_MONTHS)) {
+    if (name.lower() == _MONTHS[i].lower()) {
+      return i + 1;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// Parses `HH:MM:SS` into `{ok, hour, minute, second}`.
+fn _parseClock(text: string): map {
+  let parts = text.split(":");
+  if (len(parts) != 3) {
+    return {ok: false, hour: 0, minute: 0, second: 0};
+  }
+  let hour = _parseInt(parts[0]);
+  let minute = _parseInt(parts[1]);
+  let second = _parseInt(parts[2]);
+  if (hour == nil || minute == nil || second == nil) {
+    return {ok: false, hour: 0, minute: 0, second: 0};
+  }
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59 ||
+  second < 0 || second > 59) {
+    return {ok: false, hour: 0, minute: 0, second: 0};
+  }
+  return {ok: true, hour: hour, minute: minute, second: second};
+}
+
+// Parses the three HTTP-date forms into epoch seconds, or nil.
+fn _parseHttpDate(text: string): any {
+  let parts = [];
+  for part in text.trim().split(" ") {
+    if (part != "") {
+      parts.push(part);
+    }
+  }
+  var day = 0;
+  var month = 0;
+  var year = 0;
+  var clock = "";
+  if (len(parts) == 6) {
+    day = _parseInt(parts[1]);
+    month = _monthNumber(parts[2]);
+    year = _parseInt(parts[3]);
+    clock = parts[4];
+  } else if (len(parts) == 4 && parts[1].indexOf("-") >= 0) {
+    let dateParts = parts[1].split("-");
+    if (len(dateParts) != 3) {
+      return nil;
+    }
+    day = _parseInt(dateParts[0]);
+    month = _monthNumber(dateParts[1]);
+    year = _parseInt(dateParts[2]);
+    clock = parts[2];
+  } else if (len(parts) == 5) {
+    month = _monthNumber(parts[1]);
+    day = _parseInt(parts[2]);
+    clock = parts[3];
+    year = _parseInt(parts[4]);
+  } else {
+    return nil;
+  }
+  if (day == nil || month == nil || year == nil || day < 1) {
+    return nil;
+  }
+  if (year < 100) {
+    year = year >= 70 ? 1900 + year : 2000 + year;
+  }
+  if (month < 1 || month > 12 || year < 1 ||
+  day > _datetime.daysInMonth(year, month)) {
+    return nil;
+  }
+  let time = _parseClock(clock);
+  if (!time.ok) {
+    return nil;
+  }
+  return _datetime.toEpoch(_datetime.datetime(year, month, day,
+  time.hour, time.minute, time.second));
+}
+
+// A two-digit field.
+fn _pad2(value: int): string {
+  return str(value).padStart(2, "0");
+}
+
+// The IMF-fixdate form of `epoch` seconds.
+fn _formatHttpDate(epoch: int): string {
+  let dt = _datetime.fromEpoch(epoch, 0);
+  return _datetime.weekdayName(dt)[0: 3] + ", " + _pad2(dt.day) + " " +
+  _datetime.monthName(dt)[0: 3] + " " + str(dt.year).padStart(4, "0") + " " +
+  _pad2(dt.hour) + ":" + _pad2(dt.minute) + ":" + _pad2(dt.second) + " GMT";
+}
+
+// True when a stored cookie has expired at `now`.
+/** True when `cookie` has an `expiresAt` at or before `now`. */
+@MustUse
+fn isExpired(cookie: any, now: int): bool {
+  if (cookie.expiresAt == nil) {
+    return false;
+  }
+  return cookie.expiresAt <= now;
+}
+
+// The default path of a request target, per RFC 6265 §5.1.4.
+/** Returns the default cookie path for a request target. */
+@MustUse
+fn defaultPath(requestPath: string): string {
+  if (requestPath == "" || requestPath[0] != "/") {
+    return "/";
+  }
+  var last = -1;
+  var i = 0;
+  while (i < len(requestPath)) {
+    if (requestPath[i] == "/") {
+      last = i;
+    }
+    i = i + 1;
+  }
+  if (last <= 0) {
+    return "/";
+  }
+  return requestPath[0: last];
+}
+
+// True when `host` is `domain` or a subdomain of it.
+/** True when `host` domain-matches `domain`. */
+@MustUse
+fn domainMatches(host: string, domain: string, hostOnly: bool): bool {
+  let h = host.lower();
+  let d = domain.lower();
+  if (h == d) {
+    return true;
+  }
+  if (hostOnly) {
+    return false;
+  }
+  return h.endsWith("." + d);
+}
+
+// True when `requestPath` path-matches `cookiePath`, per RFC 6265 §5.1.4.
+/** True when `requestPath` path-matches `cookiePath`. */
+@MustUse
+fn pathMatches(requestPath: string, cookiePath: string): bool {
+  if (requestPath == cookiePath) {
+    return true;
+  }
+  if (!requestPath.startsWith(cookiePath)) {
+    return false;
+  }
+  if (cookiePath.endsWith("/")) {
+    return true;
+  }
+  return requestPath[len(cookiePath): len(cookiePath) + 1] == "/";
+}
+
+// Reads a `Cookie` request field without aborting.
+/** Returns `{ok, value, error}` instead of raising on a malformed header. */
+@MustUse
+fn tryParseHeader(text: string): map {
+  let out = [];
+  for part in _splitSemicolon(text) {
+    let pair = part.trim();
+    if (pair == "") {
+      continue;
+    }
+    let equals = pair.indexOf("=");
+    if (equals <= 0) {
+      return {ok: false, value: nil,
+        error: "std.http.cookie.parseHeader: expected 'name=value', got '" + pair + "'"};
+    }
+    let name = pair[0: equals].trim();
+    let value = _unquote(pair[equals + 1: len(pair)].trim());
+    if (!_isToken(name)) {
+      return {ok: false, value: nil,
+        error: "std.http.cookie.parseHeader: '" + name + "' is not a valid cookie name"};
+    }
+    if (!_isCookieValue(value)) {
+      return {ok: false, value: nil,
+        error: "std.http.cookie.parseHeader: '" + value + "' is not a valid cookie value"};
+    }
+    out.push({name: name, value: value});
+  }
+  return {ok: true, value: out, error: nil};
+}
+
+/** Parses a `Cookie` request field; a malformed one raises. */
+@MustUse
+fn parseHeader(text: string): array {
+  let result = tryParseHeader(text);
+  if (!result.ok) {
+    panic(result.error);
+  }
+  return result.value;
+}
+
+/** Returns the `name=value` text of one cookie pair. */
+@MustUse
+fn formatCookie(name: string, value: string): string {
+  if (!_isToken(name)) {
+    panic("std.http.cookie.formatCookie: '" + name + "' is not a valid cookie name");
+  }
+  if (!_isCookieValue(value)) {
+    panic("std.http.cookie.formatCookie: '" + value + "' is not a valid cookie value");
+  }
+  return name + "=" + value;
+}
+
+// Reads a `Set-Cookie` response field without aborting.
+/** Returns `{ok, value, error}` instead of raising on a malformed `Set-Cookie`. */
+@MustUse
+fn tryParseSetCookie(text: string): map {
+  let parts = _splitSemicolon(text);
+  let first = parts[0].trim();
+  let equals = first.indexOf("=");
+  if (equals <= 0) {
+    return {ok: false, value: nil,
+      error: "std.http.cookie.parseSetCookie: expected 'name=value', got '" + first + "'"};
+  }
+  let name = first[0: equals].trim();
+  let value = _unquote(first[equals + 1: len(first)].trim());
+  if (!_isToken(name)) {
+    return {ok: false, value: nil,
+      error: "std.http.cookie.parseSetCookie: '" + name + "' is not a valid cookie name"};
+  }
+  if (!_isCookieValue(value)) {
+    return {ok: false, value: nil,
+      error: "std.http.cookie.parseSetCookie: '" + value + "' is not a valid cookie value"};
+  }
+  let cookie = {
+    name: name,
+    value: value,
+    path: nil,
+    domain: nil,
+    expires: nil,
+    expiresAt: nil,
+    maxAge: nil,
+    secure: false,
+    httpOnly: false,
+    sameSite: nil,
+    extensions: []
+  };
+  var i = 1;
+  while (i < len(parts)) {
+    let part = parts[i].trim();
+    if (part != "") {
+      let equalsAttribute = part.indexOf("=");
+      let attribute = equalsAttribute < 0
+      ? part.lower()
+      : part[0: equalsAttribute].trim().lower();
+      let attributeValue = equalsAttribute < 0
+      ? ""
+      : _unquote(part[equalsAttribute + 1: len(part)].trim());
+      if (attribute == "expires") {
+        let epoch = _parseHttpDate(attributeValue);
+        if (epoch == nil) {
+          return {ok: false, value: nil,
+            error: "std.http.cookie.parseSetCookie: invalid Expires '" + attributeValue + "'"};
+        }
+        cookie.expires = attributeValue;
+        cookie.expiresAt = epoch;
+      } else if (attribute == "max-age") {
+        let seconds = _parseInt(attributeValue);
+        if (seconds == nil) {
+          return {ok: false, value: nil,
+            error: "std.http.cookie.parseSetCookie: invalid Max-Age '" + attributeValue + "'"};
+        }
+        cookie.maxAge = seconds;
+      } else if (attribute == "domain") {
+        var domain = attributeValue.lower();
+        if (domain.startsWith(".")) {
+          domain = domain[1: len(domain)];
+        }
+        if (domain == "") {
+          return {ok: false, value: nil,
+            error: "std.http.cookie.parseSetCookie: empty Domain"};
+        }
+        cookie.domain = domain;
+      } else if (attribute == "path") {
+        if (attributeValue == "" || attributeValue[0] != "/") {
+          return {ok: false, value: nil,
+            error: "std.http.cookie.parseSetCookie: invalid Path '" + attributeValue + "'"};
+        }
+        cookie.path = attributeValue;
+      } else if (attribute == "secure") {
+        cookie.secure = true;
+      } else if (attribute == "httponly") {
+        cookie.httpOnly = true;
+      } else if (attribute == "samesite") {
+        let lowered = attributeValue.lower();
+        if (lowered == "strict") {
+          cookie.sameSite = "Strict";
+        } else if (lowered == "lax") {
+          cookie.sameSite = "Lax";
+        } else if (lowered == "none") {
+          cookie.sameSite = "None";
+        } else {
+          return {ok: false, value: nil,
+            error: "std.http.cookie.parseSetCookie: invalid SameSite '" + attributeValue + "'"};
+        }
+      } else {
+        cookie.extensions.push(part);
+      }
+    }
+    i = i + 1;
+  }
+  return {ok: true, value: cookie, error: nil};
+}
+
+/** Parses a `Set-Cookie` response field; a malformed one raises. */
+@MustUse
+fn parseSetCookie(text: string): map {
+  let result = tryParseSetCookie(text);
+  if (!result.ok) {
+    panic(result.error);
+  }
+  return result.value;
+}
+
+/** Returns the `Set-Cookie` text of a cookie map. */
+@MustUse
+fn formatSetCookie(cookie: any): string {
+  if (type(cookie) != "map" || cookie.name == nil || cookie.value == nil) {
+    panic("std.http.cookie.formatSetCookie: expected a cookie map");
+  }
+  var out = formatCookie(str(cookie.name), str(cookie.value));
+  if (cookie.expires != nil) {
+    out = out + "; Expires=" + str(cookie.expires);
+  } else if (cookie.expiresAt != nil) {
+    out = out + "; Expires=" + _formatHttpDate(cookie.expiresAt);
+  }
+  if (cookie.maxAge != nil) {
+    out = out + "; Max-Age=" + str(cookie.maxAge);
+  }
+  if (cookie.domain != nil && str(cookie.domain) != "") {
+    out = out + "; Domain=" + str(cookie.domain);
+  }
+  if (cookie.path != nil && str(cookie.path) != "") {
+    out = out + "; Path=" + str(cookie.path);
+  }
+  if (cookie.secure) {
+    out = out + "; Secure";
+  }
+  if (cookie.httpOnly) {
+    out = out + "; HttpOnly";
+  }
+  if (cookie.sameSite != nil) {
+    out = out + "; SameSite=" + str(cookie.sameSite);
+  }
+  if (cookie.extensions != nil) {
+    for extension in cookie.extensions {
+      out = out + "; " + str(extension);
+    }
+  }
+  return out;
+}

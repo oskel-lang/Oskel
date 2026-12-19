@@ -8,10 +8,14 @@
 //   argc() -> i32                arg(index) -> i32
 //   pcall(args, argc, closure, result, message, cap) -> i32
 //   pow(f64, f64) -> f64         sin/cos/tan/log/exp(f64) -> f64
+//   fsOpen/fsRead/fsWrite/fsSeek/fsClose/fsRemove/fsRename/fsMkdir/fsRmdir/
+//   fsList/fsListName/fsStat/fsCwd/fsChdir  -- the `std.fs` surface
 //
 // `write` receives bytes, not a pointer, so a host never has to know the
 // linear-memory layout. The Node CLI, the browser demo and the WASI adapter
-// all build on this module.
+// all build on this module. The `fs*` imports delegate to `options.fs`; a host
+// without one (a browser) raises a runtime error when a program asks for a
+// file, so the same module still instantiates.
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -79,13 +83,30 @@ export function createOskelImports(options = {}) {
 
   // The host allocates the string block through the module's scratch allocator,
   // so the runtime can use the returned pointer as a `str` payload directly.
-  function storeString(text) {
-    const bytes = encoder.encode(String(text));
+  function storeBytes(bytes) {
     const ptr = instance.exports.__oskel_alloc(8 + bytes.length) >>> 0;
     const view = new DataView(instance.exports.memory.buffer);
     view.setBigUint64(ptr, BigInt(bytes.length), true);
     new Uint8Array(instance.exports.memory.buffer, ptr + 8, bytes.length).set(bytes);
     return ptr;
+  }
+
+  function storeString(text) {
+    return storeBytes(encoder.encode(String(text)));
+  }
+
+  const fsHost = options.fs ?? null;
+  let lastList = [];
+
+  function needFs() {
+    if (fsHost === null) {
+      throw new RuntimeErrorSignal('the host does not provide a file system');
+    }
+    return fsHost;
+  }
+
+  function decodeRange(ptr, len) {
+    return decoder.decode(new Uint8Array(instance.exports.memory.buffer, ptr >>> 0, len >>> 0));
   }
 
   const imports = {
@@ -108,6 +129,66 @@ export function createOskelImports(options = {}) {
         const value = Number(ms);
         if (onSleep) onSleep(value);
         sleep(value);
+      },
+      fsOpen(ptr, len, mode) {
+        const handle = needFs().open(decodeRange(ptr, len), mode >>> 0);
+        return handle === null || handle === undefined ? -1 : handle;
+      },
+      fsRead(handle, count) {
+        const bytes = needFs().read(handle >>> 0, Number(count));
+        return storeBytes(bytes === null || bytes === undefined ? new Uint8Array(0) : bytes);
+      },
+      fsWrite(handle, ptr, len) {
+        const bytes = new Uint8Array(instance.exports.memory.buffer, ptr >>> 0, len >>> 0);
+        const written = needFs().write(handle >>> 0, bytes);
+        return written === null || written === undefined ? -1 : written;
+      },
+      fsSeek(handle, offset, origin) {
+        const position = needFs().seek(handle >>> 0, offset, origin >>> 0);
+        return position === null || position === undefined ? -1n : BigInt(position);
+      },
+      fsClose(handle) {
+        return needFs().close(handle >>> 0) ? 0 : -1;
+      },
+      fsRemove(ptr, len) {
+        return needFs().remove(decodeRange(ptr, len)) ? 0 : -1;
+      },
+      fsRename(fromPtr, fromLen, toPtr, toLen) {
+        return needFs().rename(decodeRange(fromPtr, fromLen), decodeRange(toPtr, toLen)) ? 0 : -1;
+      },
+      fsMkdir(ptr, len) {
+        return needFs().mkdir(decodeRange(ptr, len)) ? 0 : -1;
+      },
+      fsRmdir(ptr, len) {
+        return needFs().rmdir(decodeRange(ptr, len)) ? 0 : -1;
+      },
+      fsList(ptr, len) {
+        const names = needFs().list(decodeRange(ptr, len));
+        if (names === null || names === undefined) return -1;
+        lastList = names;
+        return names.length;
+      },
+      fsListName(index) {
+        const name = lastList[index >>> 0];
+        return name === undefined ? storeString('') : storeString(name);
+      },
+      fsStat(ptr, len, out) {
+        const info = needFs().stat(decodeRange(ptr, len));
+        if (info === null || info === undefined) return -1;
+        const address = out >>> 0;
+        const view = new DataView(instance.exports.memory.buffer);
+        view.setBigInt64(address, BigInt(info.size), true);
+        view.setBigInt64(address + 8, BigInt(info.modified), true);
+        view.setBigInt64(address + 16, info.isFile ? 1n : 0n, true);
+        view.setBigInt64(address + 24, info.isDir ? 1n : 0n, true);
+        return 0;
+      },
+      fsCwd() {
+        const cwd = needFs().cwd();
+        return cwd === null || cwd === undefined ? 0 : storeString(cwd);
+      },
+      fsChdir(ptr, len) {
+        return needFs().chdir(decodeRange(ptr, len)) ? 0 : -1;
       },
       memSize() {
         return BigInt(memSize());

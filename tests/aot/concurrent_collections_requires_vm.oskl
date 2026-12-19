@@ -1,0 +1,8 @@
+// Input for tests/build_error.cmake: the concurrent collection facade imports
+// std.thread, so a freestanding image has no host thread runtime to bind.
+import std.collections.concurrent as concurrent;
+
+fn main(): void {
+  let map = concurrent.ConcurrentMap();
+  map.put("a", 1);
+}

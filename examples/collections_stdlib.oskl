@@ -24,12 +24,12 @@ import { groupBy, sortBy } from std.collections;
 // A sale is a map; the module works on any element type, because every helper
 // takes a function.
 let sales = [
-  {"region": "north", "amount": 120, "units": 3},
-  {"region": "south", "amount": 80,  "units": 2},
-  {"region": "north", "amount": 200, "units": 5},
-  {"region": "east",  "amount": 50,  "units": 1},
-  {"region": "south", "amount": 90,  "units": 4},
-  {"region": "north", "amount": 30,  "units": 1}
+{"region": "north", "amount": 120, "units": 3},
+{"region": "south", "amount": 80, "units": 2},
+{"region": "north", "amount": 200, "units": 5},
+{"region": "east", "amount": 50, "units": 1},
+{"region": "south", "amount": 90, "units": 4},
+{"region": "north", "amount": 30, "units": 1}
 ];
 
 // --- mapping and filtering --------------------------------------------------
@@ -100,3 +100,169 @@ print("busiest = ${len(busiest)} groups, largest ${len(busiest[0])}");
 // The import forms all reach the same functions.
 print("alias   = ${c.reverse([1, 2, 3])}");
 print("selective = ${sort([2, 1])} ${groupBy([1, 2, 3, 4], (x: any) => x % 2)}");
+
+// --- collection classes -----------------------------------------------------
+
+// The stateful collections are class modules (`std.collections.Stack`, ...).
+// The wildcard import above exposes them through the facade; a direct
+// `import std.collections.Stack;` would bind the class itself.
+let array = ArrayList();
+array.addAll([3, 1, 2]).insertAt(1, 9);
+array.sort((a: any, b: any) => a < b);
+print("array   = ${array.toArray()} first=${array.first()} last=${array.last()}");
+
+let stack = Stack();
+stack.push("a").push("b");
+print("stack   = ${stack.toArray()} top=${stack.peek()}");
+
+let queue = Queue();
+queue.enqueue(1).enqueue(2).enqueue(3);
+print("queue   = ${queue.dequeue()} left=${queue.toArray()}");
+
+let regions = Set();
+for region in map(sales, (s: any) => s.region) {
+  regions.add(region);
+}
+print("set     = ${regions.size()} regions: ${regions.toArray()}");
+
+let typed = Set();
+typed.add(1).add("1");
+print("typed   = ${typed.size()} (1 and \"1\" are distinct)");
+
+let hashSet = HashSet();
+hashSet.add("b").add("a").add("b");
+print("hashSet = ${hashSet.toArray()} size=${hashSet.size()}");
+
+let linkedSet = LinkedHashSet();
+linkedSet.add("b").add("a").add("b");
+print("linkedSet = ${linkedSet.toArray()} size=${linkedSet.size()}");
+
+let hashMap = HashMap();
+hashMap.put("b", 2).put("a", 1).put(1, "int").put("1", "string");
+print("hashMap = ${hashMap.keys()} a=${hashMap.get("a")} int=${hashMap.get(1)}");
+
+let linkedMap = LinkedHashMap();
+linkedMap.put("b", 2).put("a", 1).put("c", 3);
+linkedMap.remove("a");
+linkedMap.put("a", 4);
+print("linkedMap = ${linkedMap.keys()} ${linkedMap.values()}");
+
+let bulk = ArrayList();
+bulk.addAll([1, 2, 3, 2, 4]);
+bulk.removeIf((x: any) => x == 2);
+bulk.retainAll([1, 3, 4]);
+print("bulk     = ${bulk.toArray()} all=${bulk.containsAll([1, 4])} equal=${bulk.equals(ArrayList().addAll([1, 3, 4]))}");
+
+let counters = HashMap();
+counters.put("a", 1);
+print("compute  = ${counters.computeIfAbsent("b", (k: any) => 2)} ${counters.compute("a", (k: any, v: any) => v + 1)}");
+print("merge    = ${counters.merge("a", 10, (a: any, b: any) => a + b)} keys=${counters.keySet().toArray()}");
+counters.replaceAll((k: any, v: any) => v * 2);
+print("replace  = ${counters.entrySet()}");
+
+let arrayDeque = ArrayDeque();
+arrayDeque.pushBack(2).pushFront(1);
+print("arrayDeque = ${arrayDeque.toArray()} front=${arrayDeque.popFront()}");
+
+let linkedQueue = LinkedQueue();
+linkedQueue.enqueue("a").enqueue("b");
+print("linkedQueue = ${linkedQueue.toArray()} first=${linkedQueue.dequeue()}");
+
+let linkedStack = LinkedStack();
+linkedStack.push("a").push("b");
+print("linkedStack = ${linkedStack.toArray()} top=${linkedStack.pop()}");
+
+let regionBag = Bag();
+for sale in sales {
+  regionBag.add(sale.region);
+}
+print("bag     = ${regionBag.count("north")} north, ${regionBag.uniqueSize()} distinct");
+
+let amounts = PriorityQueue((a: any, b: any) => a < b);
+amounts.pushAll(map(sales, (s: any) => s.amount));
+print("pq      = ${amounts.toArray()}");
+
+let cache = LruCache(2);
+cache.put("a", 1).put("b", 2).get("a");
+cache.put("c", 3);
+print("lru     = ${cache.keys()} values=${cache.values()}");
+
+let ring = RingBuffer(3);
+ring.write(1).write(2).write(3).write(4);
+print("ring    = ${ring.toArray()}");
+
+// --- more stateful collections ---------------------------------------------
+
+let list = LinkedList();
+list.pushBack(2).pushFront(1).pushBack(3);
+list.insertAt(1, 9);
+print("list    = ${list.toArray()} size=${list.size()}");
+
+let sorted = SortedSet((a: any, b: any) => a < b);
+sorted.addAll([3, 1, 2, 1]);
+print("sorted  = ${sorted.toArray()} first=${sorted.first()}");
+
+let sortedMap = SortedMap((a: any, b: any) => a < b);
+sortedMap.put("b", 2).put("a", 1).put("c", 3);
+print("smap    = ${sortedMap.keys()} ${sortedMap.values()}");
+
+let multi = MultiMap();
+multi.put("fruit", "apple").put("fruit", "pear").put("veg", "leek");
+print("mmap    = ${multi.keys()} ${multi.get("fruit")} values=${multi.size()}");
+
+let treeMulti = TreeMultiMap((a: any, b: any) => a < b);
+treeMulti.put("b", 2).put("a", 1).put("b", 20);
+print("tmmap   = ${treeMulti.keys()} ${treeMulti.get("b")} floor=${treeMulti.floorKey("bb")}");
+
+let bi = Bimap();
+bi.put("a", 1).put("b", 2);
+print("bimap   = ${bi.entries()} inverse=${bi.getKey(1)}");
+bi.forcePut("b", 1);
+print("bimap2  = ${bi.entries()}");
+
+let trieMap = TrieMap();
+trieMap.put("car", 1).put("cart", 2).put("cat", 3);
+print("triemap = ${trieMap.keysWithPrefix("car")} longest=${trieMap.longestPrefixOf("carton")}");
+
+let multiSet = Multiset();
+multiSet.add("x").add("x").add("y");
+print("mset    = ${multiSet.toArray()} count=${multiSet.count("x")}");
+
+let treeMultiSet = TreeMultiSet((a: any, b: any) => a < b);
+treeMultiSet.add(3).add(1).add(3);
+print("tmset   = ${treeMultiSet.toArray()} count3=${treeMultiSet.count(3)}");
+
+let trie = Trie();
+trie.insert("car").insert("cart").insert("cat");
+print("trie    = ${trie.words()} prefix=${trie.startsWith("ca")}");
+
+let uf = UnionFind();
+uf.union("a", "b");
+uf.union("b", "c");
+print("uf      = connected=${uf.connected("a", "c")} groups=${uf.groups()}");
+
+let bits = BitSet();
+bits.add(3).add(7).add(40);
+print("bits    = ${bits.toArray()} count=${bits.count()}");
+
+// --- trees, graphs and sorted bags -----------------------------------------
+
+let treeSet = TreeSet((a: any, b: any) => a < b);
+treeSet.addAll([3, 1, 2, 1]);
+print("treeSet = ${treeSet.toArray()} height=${treeSet.height()}");
+
+let treeMap = TreeMap((a: any, b: any) => a < b);
+treeMap.put("b", 2).put("a", 1).put("c", 3);
+print("treeMap = ${treeMap.keys()} ${treeMap.values()}");
+
+let sortedBag = SortedBag((a: any, b: any) => a < b);
+sortedBag.add(3).add(1).add(3);
+print("sbag    = ${sortedBag.toArray()} count3=${sortedBag.count(3)}");
+
+let graph = Graph();
+graph.addEdge("a", "b").addEdge("b", "c").addWeightedEdge("a", "c", 5);
+print("graph   = ${graph.bfs("a")} path=${graph.shortestPath("a", "c")}");
+
+let digraph = Digraph();
+digraph.addEdge("a", "b").addEdge("a", "c").addEdge("b", "d").addEdge("c", "d");
+print("digraph = ${digraph.topologicalSort()} in(d)=${digraph.inNeighbors("d")}");

@@ -1,0 +1,148 @@
+/**
+ * `std.collections.UnionFind` is a class module: one file, one public class.
+ * The PascalCase file name is what makes `import std.collections.UnionFind;`
+ * bind the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A disjoint-set (union-find) structure with union by size and path
+ * compression.
+ *
+ *   import std.collections.UnionFind;
+ *
+ *   let uf = UnionFind();
+ *   uf.union("a", "b");
+ *   uf.connected("a", "b")    // true
+ *   uf.find("a")              // "a" or "b" (the representative)
+ *   uf.componentCount()       // 1
+ *
+ * Values are normalized with the private type-tagged key, so `1` and `"1"`
+ * are different elements. `find` and `union` add an unknown value first;
+ * `connected` and `componentSize` do not mutate the structure.
+ */
+import std.collections.key as keycodec;
+
+/** A disjoint-set structure. */
+class UnionFind {
+  /** `keycodec.encode(value)` -> its parent's encoded key. */
+  _parent: map = {};
+  /** `keycodec.encode(value)` -> the original value. */
+  _values: map = {};
+  /** `keycodec.encode(root)` -> the number of elements in the component. */
+  _size: map = {};
+  /** How many components the structure holds. */
+  _count: int = 0;
+
+  // Adds `value` as a singleton when it is new.
+  fn _add(value: any): string {
+    let encoded = keycodec.encode(value);
+    if (self._parent[encoded] == nil) {
+      self._parent[encoded] = encoded;
+      self._values[encoded] = value;
+      self._size[encoded] = 1;
+      self._count = self._count + 1;
+    }
+    return encoded;
+  }
+
+  // Finds the representative of `encoded`, compressing the path.
+  fn _findKey(encoded: string): string {
+    var root = encoded;
+    while (self._parent[root] != root) {
+      root = self._parent[root];
+    }
+    var current = encoded;
+    while (self._parent[current] != current) {
+      let next = self._parent[current];
+      self._parent[current] = root;
+      current = next;
+    }
+    return root;
+  }
+
+  /** Adds `value` as a singleton and returns the structure. */
+  fn add(value: any): UnionFind {
+    self._add(value);
+    return self;
+  }
+
+  /** Returns the representative of `value`, adding it when it is new. */
+  fn find(value: any): any {
+    let encoded = self._add(value);
+    return self._values[self._findKey(encoded)];
+  }
+
+  /** Merges the components of `a` and `b`; returns whether they were apart. */
+  fn union(a: any, b: any): bool {
+    var left = self._findKey(self._add(a));
+    var right = self._findKey(self._add(b));
+    if (left == right) {
+      return false;
+    }
+    if (self._size[left] < self._size[right]) {
+      let swap = left;
+      left = right;
+      right = swap;
+    }
+    self._parent[right] = left;
+    self._size[left] = self._size[left] + self._size[right];
+    self._count = self._count - 1;
+    return true;
+  }
+
+  /** True when `a` and `b` are known and in the same component. */
+  fn connected(a: any, b: any): bool {
+    let left = keycodec.encode(a);
+    let right = keycodec.encode(b);
+    if (self._parent[left] == nil || self._parent[right] == nil) {
+      return false;
+    }
+    return self._findKey(left) == self._findKey(right);
+  }
+
+  /** Returns the size of `value`'s component, or 0 when it is unknown. */
+  fn componentSize(value: any): int {
+    let encoded = keycodec.encode(value);
+    if (self._parent[encoded] == nil) {
+      return 0;
+    }
+    return self._size[self._findKey(encoded)];
+  }
+
+  /** Returns how many elements the structure holds. */
+  fn size(): int {
+    return len(self._values);
+  }
+
+  /** Returns how many disjoint components the structure holds. */
+  fn componentCount(): int {
+    return self._count;
+  }
+
+  /** Returns the elements grouped by component, in first-seen order. */
+  fn groups(): array {
+    let byRoot = {};
+    let roots = [];
+    for encoded, parent in self._parent {
+      let root = self._findKey(encoded);
+      if (byRoot[root] == nil) {
+        byRoot[root] = [];
+        roots[len(roots)] = root;
+      }
+      let bucket = byRoot[root];
+      bucket[len(bucket)] = self._values[encoded];
+    }
+    let out = [];
+    for root in roots {
+      out[len(out)] = byRoot[root];
+    }
+    return out;
+  }
+
+  /** Empties the structure and returns it. */
+  fn clear(): UnionFind {
+    self._parent = {};
+    self._values = {};
+    self._size = {};
+    self._count = 0;
+    return self;
+  }
+}

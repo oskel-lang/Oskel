@@ -1,0 +1,185 @@
+// Fixture for `oskel build` (tests/build_binary.cmake) and WebAssembly
+// (tests/wasm_case.cmake): `std.sql` on a compiled target.
+//
+// The module is pure Oskel over the portable primitive surface, so the native
+// binary and the WebAssembly module must agree with the development VM byte
+// for byte. Every line is deterministic and prints a value; the harness
+// compares stdout.
+
+import std.sql;
+import std.sql.*;
+import std.sql as s;
+
+// --- tokens -----------------------------------------------------------------
+
+print("tokens =", len(tokenize("select id, name from people")));
+let positions = tokenize("a\n  b");
+print("positions =", positions[0].line, positions[0].column, positions[1].line,
+  positions[1].column, positions[1].start, positions[1].end);
+print("operator =", tokenize("1 + x, 'y'")[1].kind);
+print("string =", repr(tokenize("'it''s'")[0].value));
+print("ident =", repr(tokenize("\"a\"\"b\"")[0].value));
+print("backtick =", repr(tokenize("`a``b`")[0].value));
+print("bracket =", repr(tokenize("[a b]")[0].value));
+print("number =", tokenize("1 1.5 .5 1. 1e3 1.5e-2 0x1F")[3].text);
+print("parameter =", tokenize("? ?12 :name @x $y")[2].text);
+print("arrows =", tokenize("a->>b->c")[1].text, tokenize("a->>b->c")[3].text);
+print("comment =", repr(tokenize("-- hi\nselect /* x */ 1")[0].text));
+print("unicode =", tokenize("café")[0].text);
+
+print("tryBad =", tryTokenize("'oops").ok, tryTokenize("'oops").error);
+print("valid =", isValid("select ?1"), isValid("select ?0"));
+
+// --- statements -------------------------------------------------------------
+
+print("split =", splitStatements("select ';'; select 2; -- tail"));
+print("splitEmpty =", splitStatements("/* only */"));
+print("splitComment =", splitStatements("-- a; b\nselect 1"));
+
+// --- quoting ----------------------------------------------------------------
+
+print("ident =", quoteIdent("a\"b"));
+print("qualified =", quoteQualified(["main", "people"]));
+print("literal =", quoteLiteral("it's"));
+print("values =", quoteValue(nil), quoteValue(true), quoteValue(42),
+  quoteValue(1.0), quoteValue(1.5));
+print("blob =", quoteValue([0, 15, 255]));
+
+// --- placeholders and binding -----------------------------------------------
+
+print("placeholders =", placeholders(3));
+print("count =", parameterCount("select ?5, ?"));
+
+let q = bindNamed("select * from t where a = :a and b = :b", {":a": 1, ":b": "x"});
+print("bind =", q.sql, q.params);
+let repeated = bindNamed("select :a, :a", {":a": 7});
+print("repeat =", repeated.sql, repeated.params);
+let distinct = bindNamed("select :a, @a", {":a": 1, "@a": 2});
+print("distinct =", distinct.sql, distinct.params);
+let literal = bindNamed("select '?', :a -- :a", {":a": 9});
+print("literalParam =", literal.sql, literal.params);
+let gap = bindNamed("select ?5, ?1", {"?5": 50, "?1": 10, "?2": 2, "?3": 3, "?4": 4});
+print("gap =", gap.sql, gap.params);
+
+let missing = tryBindNamed("select :a", {});
+print("missing =", missing.ok, missing.error);
+let anonymous = tryBindNamed("select ?", {});
+print("anonymous =", anonymous.ok, anonymous.error);
+let bad = tryBindNamed("select 'oops", {});
+print("bad =", bad.ok, bad.error);
+
+// --- the alias and the qualified form ---------------------------------------
+
+print("alias =", s.quoteIdent("x"), std.sql.quoteLiteral("x"));
+
+// --- the query builder ------------------------------------------------------
+
+let list = select({
+  table: "people",
+  columns: ["id", "name"],
+  where: {op: "and", parts: [
+    {op: "eq", column: "active", value: true},
+    {op: "ge", column: "age", value: 18}]},
+  orderBy: [{column: "name"}, {column: "age", desc: true}],
+  limit: 10,
+  offset: 20});
+print("select =", list.sql, list.params);
+print("selectAll =", select({table: "main.people"}).sql);
+let nested = select({table: "t", where: {op: "or", parts: [
+  {op: "eq", column: "a", value: 1},
+  {op: "not", part: {op: "isNull", column: "b"}}]}});
+print("nested =", nested.sql, nested.params);
+print("in =", select({table: "t", where: {op: "in", column: "id", values: [1, 2, 3]}}).sql);
+print("between =", select({table: "t", where: {op: "between", column: "age",
+  low: 1, high: 2}}).sql);
+print("like =", select({table: "t", where: {op: "like", column: "name",
+  value: "%a%"}}).sql);
+print("column =", select({table: "t", where: {op: "column", left: "a.id",
+  operator: "=", right: "b.person_id"}}).sql);
+print("grouped =", select({table: "t", columns: [{sql: "count(*)", as: "n"}],
+  groupBy: ["kind"], having: {op: "gt", column: "n", value: 2}}).sql);
+let inserted = insert({table: "people", row: {name: "Ada", age: 30}});
+print("insert =", inserted.sql, inserted.params);
+let bulk = insertMany({table: "people", columns: ["name", "age"],
+  rows: [["Ada", 30], ["Bob", 25]]});
+print("insertMany =", bulk.sql, bulk.params);
+let updated = update({table: "people", set: {name: "Ada"},
+  where: {op: "eq", column: "id", value: 1}});
+print("update =", updated.sql, updated.params);
+print("delete =", deleteFrom({table: "people",
+  where: {op: "eq", column: "id", value: 1}}).sql);
+print("names =", splitQualified("main.people"), quoteName("main.people"));
+
+// --- joins, upsert, minify and format ---------------------------------------
+
+let joined = select({table: "people", alias: "p", columns: ["p.id", "o.total"],
+  join: [{table: "orders", kind: "left", alias: "o",
+    on: {op: "column", left: "o.person_id", operator: "=", right: "p.id"}}],
+  where: {op: "gt", column: "o.total", value: 100}});
+print("join =", joined.sql, joined.params);
+let two = select({table: "a", join: [
+  {table: "b", on: {op: "eq", column: "b.x", value: 1}},
+  {table: "c", kind: "cross"}]});
+print("two =", two.sql, two.params);
+let up = upsert({table: "people", row: {id: 1, name: "Ada"},
+  conflict: ["id"], update: ["name"]});
+print("upsert =", up.sql, up.params);
+print("upsertAll =", upsert({table: "people",
+  row: {id: 1, name: "Ada", age: 36}, conflict: ["id"]}).sql);
+print("minify =", minify("SELECT  a , b\nFROM t -- hi\nWHERE x = 'a  b';"));
+print("format:");
+print(format("select a,b from t left join u on u.id=t.id where x=1"));
+print("formatUpsert:");
+print(format("insert into t (a,b) values (1,2) on conflict (a) do update set b=excluded.b;"));
+
+// --- subqueries, CTEs and RETURNING -----------------------------------------
+
+let inner = select({table: "orders", columns: ["person_id"],
+  where: {op: "gt", column: "total", value: 100}});
+print("inSub =", select({table: "people", columns: ["id"],
+  where: {op: "in", column: "id", query: inner}}).sql);
+print("exists =", select({table: "people", where: {op: "notExists",
+  query: inner}}).sql);
+print("cte =", select({with: [{name: "active", query:
+    select({table: "people", columns: ["id"],
+      where: {op: "eq", column: "active", value: true}})}],
+  table: "active", columns: ["id"]}).sql);
+print("cteTwo =", select({with: [
+    {name: "a", query: select({table: "t", where: {op: "eq", column: "x", value: 1}})},
+    {name: "b", columns: ["id"], query: select({table: "u",
+      where: {op: "eq", column: "y", value: 2}})}],
+  table: "a", where: {op: "eq", column: "z", value: 3}}).sql);
+print("returning =", upsert({table: "people", row: {id: 1, name: "Ada"},
+  conflict: ["id"], returning: ["id"]}).sql);
+print("returningMany =", insertMany({table: "t", columns: ["a"], rows: [[1], [2]],
+  returning: [{sql: "count(*)"}]}).sql);
+
+// --- compound statements, CASE and write limits -----------------------------
+
+let left = select({table: "t", columns: ["id"],
+  where: {op: "eq", column: "x", value: 1}});
+let right = select({table: "u", columns: ["id"],
+  where: {op: "eq", column: "y", value: 2}});
+print("union =", union({queries: [left, right], all: true,
+  orderBy: [{column: "id"}], limit: 3}).sql);
+print("case =", select({table: "people", columns: [
+  {cases: [{when: {op: "lt", column: "age", value: 18}, then: "minor"}],
+   otherwise: "adult", as: "group"}]}).sql);
+print("updateLimit =", update({table: "t", set: {a: 1},
+  orderBy: [{column: "id"}], limit: 2}).sql);
+
+// --- the fluent builder -----------------------------------------------------
+
+let fluent = table("people").select(["id", "name"])
+  .where("active").eq(true)
+  .where("age").ge(18)
+  .or("role").eq("admin")
+  .orderDesc("name")
+  .limit(3)
+  .build();
+print("fluent =", fluent.sql, fluent.params);
+print("join =", table("people").alias("p").select(["p.id"])
+  .leftJoin("orders", "o").on("o.person_id").eqColumn("p.id")
+  .build().sql);
+print("write =", table("t").update({a: 1}).where("id").eq(1)
+  .limit(1).build().sql);

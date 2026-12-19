@@ -1,33 +1,35 @@
-// Standard library: URLs (RFC 3986).
-//
-// Imported as `import std.url;` (qualified: `std.url.parse`),
-// `import std.url.*;` (unqualified: `parse`), `import std.url as u;` or
-// `import { parse, resolve } from std.url;`.
-//
-// A parsed URL is an ordinary map:
-//
-//   {
-//     scheme: "https" or nil,
-//     user: "ada" or nil,
-//     password: "secret" or nil,
-//     host: "example.com" or nil,
-//     port: 8443 or nil,
-//     path: "/a/b",
-//     query: "q=1&x=2" or nil,
-//     fragment: "top" or nil,
-//   }
-//
-// `parse` keeps the components percent-encoded, so `format(parse(text))` is
-// the input again; the `decode*` helpers turn a component into text. The
-// module covers the generic syntax, relative resolution (RFC 3986 §5.2) and
-// the `application/x-www-form-urlencoded` query form (`+` is a space).
-//
-// `hostPort`/`defaultPort` complete the authority with the scheme's default
-// port, taking the default table and the IPv6 bracketing from `std.net`.
-//
-// It is plain Oskel over indexing, slicing, `len`, `ord`/`chr`, `str`, `type`,
-// `panic`, `split`/`join`, closures and `std.net`, so it behaves identically on
-// the development VM, under `oskel build` and on WebAssembly.
+/**
+ * Standard library: URLs (RFC 3986).
+ *
+ * Imported as `import std.url;` (qualified: `std.url.parse`),
+ * `import std.url.*;` (unqualified: `parse`), `import std.url as u;` or
+ * `import { parse, resolve } from std.url;`.
+ *
+ * A parsed URL is an ordinary map:
+ *
+ *   {
+ *     scheme: "https" or nil,
+ *     user: "ada" or nil,
+ *     password: "secret" or nil,
+ *     host: "example.com" or nil,
+ *     port: 8443, "" for an empty port, or nil,
+ *     path: "/a/b",
+ *     query: "q=1&x=2" or nil,
+ *     fragment: "top" or nil,
+ *   }
+ *
+ * `parse` keeps the components percent-encoded, so `format(parse(text))` is
+ * the input again; the `decode*` helpers turn a component into text. The
+ * module covers the generic syntax, relative resolution (RFC 3986 §5.2) and
+ * the `application/x-www-form-urlencoded` query form (`+` is a space).
+ *
+ * `hostPort`/`defaultPort` complete the authority with the scheme's default
+ * port, taking the default table and the IPv6 bracketing from `std.net`.
+ *
+ * It is plain Oskel over indexing, slicing, `len`, `ord`/`chr`, `str`, `type`,
+ * `panic`, `split`/`join`, closures and `std.net`, so it behaves identically on
+ * the development VM, under `oskel build` and on WebAssembly.
+ */
 
 import std.bytes as _bytes;
 import std.net as _net;
@@ -99,8 +101,8 @@ fn _parseAuthority(authority: string): map {
   }
   var hostPort = authority;
   if (at >= 0) {
-    let userInfo = authority[0:at];
-    hostPort = authority[at + 1:len(authority)];
+    let userInfo = authority[0: at];
+    hostPort = authority[at + 1: len(authority)];
     var colon = -1;
     i = 0;
     while (i < len(userInfo)) {
@@ -111,8 +113,8 @@ fn _parseAuthority(authority: string): map {
       i = i + 1;
     }
     if (colon >= 0) {
-      user = userInfo[0:colon];
-      password = userInfo[colon + 1:len(userInfo)];
+      user = userInfo[0: colon];
+      password = userInfo[colon + 1: len(userInfo)];
     } else {
       user = userInfo;
     }
@@ -131,13 +133,13 @@ fn _parseAuthority(authority: string): map {
       return {user: user, password: password, host: nil, port: nil,
         error: "std.url.parse: unterminated IPv6 address"};
     }
-    host = hostPort[0:close + 1];
+    host = hostPort[0: close + 1];
     if (close + 1 < len(hostPort)) {
       if (hostPort[close + 1] != ":") {
         return {user: user, password: password, host: nil, port: nil,
           error: "std.url.parse: unexpected character after an IPv6 address"};
       }
-      let portText = hostPort[close + 2:len(hostPort)];
+      let portText = hostPort[close + 2: len(hostPort)];
       if (len(portText) > 0) {
         if (!_allDigits(portText)) {
           return {user: user, password: password, host: nil, port: nil,
@@ -149,6 +151,10 @@ fn _parseAuthority(authority: string): map {
             error: "std.url.parse: the port is above 65535"};
         }
         port = value;
+      } else {
+        // A colon with nothing after it is an empty port, which RFC 3986
+        // allows. Keep it as "" so `format` can reproduce the delimiter.
+        port = "";
       }
     }
     return {user: user, password: password, host: host, port: port, error: nil};
@@ -164,7 +170,7 @@ fn _parseAuthority(authority: string): map {
     i = i + 1;
   }
   if (colons == 1) {
-    let portText = hostPort[last + 1:len(hostPort)];
+    let portText = hostPort[last + 1: len(hostPort)];
     if (len(portText) > 0) {
       if (!_allDigits(portText)) {
         return {user: user, password: password, host: nil, port: nil,
@@ -176,8 +182,10 @@ fn _parseAuthority(authority: string): map {
           error: "std.url.parse: the port is above 65535"};
       }
       port = value;
+    } else {
+      port = "";
     }
-    host = hostPort[0:last];
+    host = hostPort[0: last];
   } else {
     host = hostPort;
   }
@@ -185,6 +193,7 @@ fn _parseAuthority(authority: string): map {
 }
 
 // Parses a URL without aborting. The result is `{ok, value, error}`.
+/** Returns `{ok, value, error}` instead of raising on a malformed URL. */
 @MustUse
 fn tryParse(text: any): map {
   if (type(text) != "string") {
@@ -198,7 +207,7 @@ fn tryParse(text: any): map {
       j = j + 1;
     }
     if (j < len(text) && text[j] == ":") {
-      scheme = text[0:j];
+      scheme = text[0: j];
       i = j + 1;
     }
   }
@@ -212,7 +221,7 @@ fn tryParse(text: any): map {
     while (end < len(text) && text[end] != "/" && text[end] != "?" && text[end] != "#") {
       end = end + 1;
     }
-    let authority = _parseAuthority(text[i:end]);
+    let authority = _parseAuthority(text[i: end]);
     if (authority.error != nil) {
       return {ok: false, value: nil, error: authority.error};
     }
@@ -226,7 +235,7 @@ fn tryParse(text: any): map {
   while (pathEnd < len(text) && text[pathEnd] != "?" && text[pathEnd] != "#") {
     pathEnd = pathEnd + 1;
   }
-  let path = text[i:pathEnd];
+  let path = text[i: pathEnd];
   i = pathEnd;
   var query = nil;
   if (i < len(text) && text[i] == "?") {
@@ -235,27 +244,28 @@ fn tryParse(text: any): map {
     while (end < len(text) && text[end] != "#") {
       end = end + 1;
     }
-    query = text[i:end];
+    query = text[i: end];
     i = end;
   }
   var fragment = nil;
   if (i < len(text) && text[i] == "#") {
-    fragment = text[i + 1:len(text)];
+    fragment = text[i + 1: len(text)];
   }
   return {ok: true, value: {
-    scheme: scheme,
-    user: user,
-    password: password,
-    host: host,
-    port: port,
-    path: path,
-    query: query,
-    fragment: fragment,
-  }, error: nil};
+      scheme: scheme,
+      user: user,
+      password: password,
+      host: host,
+      port: port,
+      path: path,
+      query: query,
+      fragment: fragment,
+    }, error: nil};
 }
 
 // Parses a URL. A malformed value is a runtime error; use `tryParse` or
 // `isValid` to test without aborting.
+/** Parses `text` into a URL map (scheme, userinfo, host, port, path, query, fragment). */
 @MustUse
 fn parse(text: any): map {
   let result = tryParse(text);
@@ -266,6 +276,7 @@ fn parse(text: any): map {
 }
 
 // True when `text` is a URL the parser accepts.
+/** True when `text` is an absolute URL this module accepts. */
 @MustUse
 fn isValid(text: any): bool {
   return tryParse(text).ok;
@@ -275,6 +286,7 @@ fn isValid(text: any): bool {
 
 // The text of a parsed URL. A nil component is omitted; `path` defaults to the
 // empty string.
+/** Renders a URL map back to text. */
 @MustUse
 fn format(url: any): string {
   if (type(url) != "map") {
@@ -342,18 +354,21 @@ fn _encode(s: any, extra: string): string {
 
 // Percent-encodes every character outside the unreserved set. A space becomes
 // `%20`; use `encodeQueryComponent` for the form form.
+/** Percent-encodes everything but the unreserved characters. */
 @MustUse
 fn encodeComponent(s: any): string {
   return _encode(s, "");
 }
 
 // Percent-encodes a path, keeping `/` and `:` readable.
+/** Percent-encodes a path, keeping `/` and the path punctuation. */
 @MustUse
 fn encodePath(s: any): string {
   return _encode(s, "/:");
 }
 
 // Percent-encodes a query name or value; a space becomes `+`.
+/** Percent-encodes a query key or value (a space becomes `+`). */
 @MustUse
 fn encodeQueryComponent(s: any): string {
   return _encode(s, "").replace("%20", "+");
@@ -365,7 +380,7 @@ fn _decode(s: any, plusAsSpace: bool): string {
   if (type(s) != "string") {
     panic("std.url.decode: expected a string");
   }
-  var bytes = [];
+  let bytes = [];
   var i = 0;
   while (i < len(s)) {
     let c = s[i];
@@ -394,24 +409,42 @@ fn _decode(s: any, plusAsSpace: bool): string {
 }
 
 // Decodes percent sequences; `+` stays a plus.
+/** Decodes `%XX` escapes; a malformed escape raises. */
 @MustUse
 fn decodeComponent(s: any): string {
   return _decode(s, false);
 }
 
 // Decodes percent sequences; `+` becomes a space (form encoding).
+/** Decodes a query key or value, turning `+` into a space. */
 @MustUse
 fn decodeQueryComponent(s: any): string {
   return _decode(s, true);
+}
+
+// Percent-encodes for `application/x-www-form-urlencoded`, where a space is
+// `+` rather than `%20`.
+/** Encodes `s` as `application/x-www-form-urlencoded`. */
+@MustUse
+fn encodeForm(s: any): string {
+  return encodeComponent(s).replace("%20", "+");
+}
+
+// Decodes `application/x-www-form-urlencoded` text (`+` becomes a space).
+/** Decodes `application/x-www-form-urlencoded` text. */
+@MustUse
+fn decodeForm(s: any): string {
+  return decodeQueryComponent(s);
 }
 
 // --- query strings ---------------------------------------------------------
 
 // The `{name, value}` pairs of a query string, decoded. Empty segments and a
 // trailing `&` are ignored; a name without `=` has the empty value.
+/** Parses a query string into `{name, value}` pairs. */
 @MustUse
 fn parseQuery(query: any): array {
-  var out = [];
+  let out = [];
   if (query == nil || len(query) == 0) {
     return out;
   }
@@ -432,8 +465,8 @@ fn parseQuery(query: any): array {
       out[len(out)] = {name: decodeQueryComponent(part), value: ""};
     } else {
       out[len(out)] = {
-        name: decodeQueryComponent(part[0:eq]),
-        value: decodeQueryComponent(part[eq + 1:len(part)]),
+        name: decodeQueryComponent(part[0: eq]),
+        value: decodeQueryComponent(part[eq + 1: len(part)]),
       };
     }
   }
@@ -441,9 +474,10 @@ fn parseQuery(query: any): array {
 }
 
 // A query map with the last value of each name.
+/** Parses a query string into a map (the last value wins). */
 @MustUse
 fn parseQueryMap(query: any): map {
-  var out = {};
+  let out = {};
   for pair in parseQuery(query) {
     out[pair.name] = pair.value;
   }
@@ -451,9 +485,10 @@ fn parseQueryMap(query: any): map {
 }
 
 // A query map with every value of each name, in order.
+/** Parses a query string into a map of arrays (every value kept). */
 @MustUse
 fn parseQueryAll(query: any): map {
-  var out = {};
+  let out = {};
   for pair in parseQuery(query) {
     if (out[pair.name] == nil) {
       out[pair.name] = [];
@@ -464,6 +499,7 @@ fn parseQueryAll(query: any): map {
 }
 
 // The first value of `name` in a query, or nil.
+/** Returns the first value of `name` in `query`, or `nil`. */
 @MustUse
 fn queryGet(query: any, name: string): any {
   for pair in parseQuery(query) {
@@ -475,9 +511,10 @@ fn queryGet(query: any, name: string): any {
 }
 
 // Every value of `name` in a query, in order.
+/** Returns every value of `name` in `query`. */
 @MustUse
 fn queryGetAll(query: any, name: string): array {
-  var out = [];
+  let out = [];
   for pair in parseQuery(query) {
     if (pair.name == name) {
       out[len(out)] = pair.value;
@@ -488,26 +525,49 @@ fn queryGetAll(query: any, name: string): array {
 
 // Builds a query string from `{name, value}` pairs, form-encoded and joined
 // with `&`. An empty array is the empty string.
+/** Renders `{name, value}` pairs as a query string. */
 @MustUse
 fn buildQuery(pairs: any): string {
-  if (type(pairs) != "array") {
-    panic("std.url.buildQuery: expected an array of {name, value} pairs");
+  let parts = [];
+  if (type(pairs) == "map") {
+    for name in pairs {
+      parts[len(parts)] = encodeQueryComponent(name)
+      + "=" + encodeQueryComponent(str(pairs[name] ?? ""));
+    }
+    return parts.join("&");
   }
-  var parts = [];
+  if (type(pairs) != "array") {
+    panic("std.url.buildQuery: expected an array of {name, value} pairs or a map");
+  }
   for pair in pairs {
     if (type(pair) != "map") {
       panic("std.url.buildQuery: every pair must be a map");
     }
     parts[len(parts)] = encodeQueryComponent(str(pair.name))
-      + "=" + encodeQueryComponent(pair.value == nil ? "" : str(pair.value));
+    + "=" + encodeQueryComponent(str(pair.value ?? ""));
   }
   return parts.join("&");
+}
+
+// A copy of `url` (text or map) with its query replaced by `pairs`; the input
+// is not modified.
+/** Returns a copy of `url` with its query replaced by `pairs`. */
+@MustUse
+fn withQuery(url: any, pairs: any): map {
+  let base = _asMap(url);
+  let out = {};
+  for key in base {
+    out[key] = base[key];
+  }
+  out.query = buildQuery(pairs);
+  return out;
 }
 
 // --- relative resolution ---------------------------------------------------
 
 // RFC 3986 §5.2.4: removes the `.` and `..` segments of a path. The empty
 // segments of `//` are preserved, because they are meaningful in a path.
+/** Resolves `.` and `..` segments in a path (RFC 3986 §5.2.4). */
 @MustUse
 fn removeDotSegments(path: any): string {
   if (type(path) != "string") {
@@ -516,16 +576,16 @@ fn removeDotSegments(path: any): string {
   var input = path;
   var output = "";
   while (len(input) > 0) {
-    if (input[0:3] == "../") {
-      input = input[3:len(input)];
-    } else if (input[0:2] == "./") {
-      input = input[2:len(input)];
-    } else if (input[0:3] == "/./") {
-      input = "/" + input[3:len(input)];
+    if (input[0: 3] == "../") {
+      input = input[3: len(input)];
+    } else if (input[0: 2] == "./") {
+      input = input[2: len(input)];
+    } else if (input[0: 3] == "/./") {
+      input = "/" + input[3: len(input)];
     } else if (input == "/.") {
       input = "/";
-    } else if (input[0:4] == "/../") {
-      input = "/" + input[4:len(input)];
+    } else if (input[0: 4] == "/../") {
+      input = "/" + input[4: len(input)];
       output = _removeLastSegment(output);
     } else if (input == "/..") {
       input = "/";
@@ -550,8 +610,8 @@ fn removeDotSegments(path: any): string {
         output = output + input;
         input = "";
       } else {
-        output = output + input[0:slash];
-        input = input[slash:len(input)];
+        output = output + input[0: slash];
+        input = input[slash: len(input)];
       }
     }
   }
@@ -568,7 +628,7 @@ fn _removeLastSegment(output: string): string {
   if (i < 0) {
     return "";
   }
-  return output[0:i];
+  return output[0: i];
 }
 
 // RFC 3986 §5.2.3: merges a relative path into the base path.
@@ -584,16 +644,17 @@ fn _merge(basePath: string, refPath: string, baseHasAuthority: bool): string {
   if (i < 0) {
     return refPath;
   }
-  return basePath[0:i + 1] + refPath;
+  return basePath[0: i + 1] + refPath;
 }
 
 // Resolves `reference` against `base` (RFC 3986 §5.2.2). Both arguments are
 // URL strings; the result is the absolute target as text.
+/** Resolves `reference` against the absolute `base` (RFC 3986 §5.2). */
 @MustUse
 fn resolve(base: any, reference: any): string {
   let b = parse(base);
   let r = parse(reference);
-  var target = {};
+  let target = {};
   if (r.scheme != nil) {
     target.scheme = r.scheme;
     target.user = r.user;
@@ -618,13 +679,13 @@ fn resolve(base: any, reference: any): string {
       target.port = b.port;
       if (r.path == "") {
         target.path = b.path;
-        target.query = r.query != nil ? r.query : b.query;
+        target.query = r.query ?? b.query;
       } else {
         if (r.path[0] == "/") {
           target.path = removeDotSegments(r.path);
         } else {
           target.path = removeDotSegments(_merge(b.path, r.path,
-            b.host != nil || b.user != nil || b.port != nil));
+          b.host != nil || b.user != nil || b.port != nil));
         }
         target.query = r.query;
       }
@@ -636,6 +697,7 @@ fn resolve(base: any, reference: any): string {
 
 // The `scheme://[user[:password]@]host[:port]` part of a URL, or nil when it
 // has no scheme or no host.
+/** Returns the `scheme://host[:port]` origin of `url`. */
 @MustUse
 fn origin(url: any): any {
   let u = parse(url);
@@ -651,13 +713,14 @@ fn origin(url: any): any {
     out = out + "@";
   }
   out = out + str(u.host);
-  if (u.port != nil) {
+  if (u.port != nil && u.port != "") {
     out = out + ":" + str(u.port);
   }
   return out;
 }
 
 // True when `text` has a scheme, i.e. it is an absolute URL.
+/** True when `text` starts with a scheme. */
 @MustUse
 fn isAbsolute(text: any): bool {
   return parse(text).scheme != nil;
@@ -677,7 +740,7 @@ fn _asMap(url: any): map {
 // The port a URL connects to: the explicit one, or the scheme's default.
 @MustUse
 fn _effectivePort(u: map): any {
-  if (u.port != nil) {
+  if (u.port != nil && u.port != "") {
     return u.port;
   }
   return _net.defaultPort(u.scheme);
@@ -691,6 +754,7 @@ fn _effectivePort(u: map): any {
 //   defaultPort("http://example.com:8080/a") -> 8080
 //   defaultPort(parse("ftp://x/"))           -> 21
 //   defaultPort("/relative")                 -> nil
+/** Returns the default port of the URL scheme, or `nil`. */
 @MustUse
 fn defaultPort(url: any): any {
   return _effectivePort(_asMap(url));
@@ -705,6 +769,7 @@ fn defaultPort(url: any): any {
 //   hostPort("http://example.com:8080/a") -> "example.com:8080"
 //   hostPort("http://[::1]/x")            -> "[::1]:80"
 //   hostPort("mailto:a@b")                -> nil
+/** Returns `host:port` with the port omitted when it is the scheme default. */
 @MustUse
 fn hostPort(url: any): any {
   let u = _asMap(url);
@@ -716,7 +781,7 @@ fn hostPort(url: any): any {
     return nil;
   }
   if (host[0] == "[" && host[len(host) - 1] == "]") {
-    host = host[1:len(host) - 1];
+    host = host[1: len(host) - 1];
   }
   return _net.joinHostPort(host, _effectivePort(u));
 }

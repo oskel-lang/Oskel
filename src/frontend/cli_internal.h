@@ -7,6 +7,7 @@
 #include "bytecode_io.h"
 #include "compiler.h"
 #include "frontend/module_resolver.h"
+#include "platform.h"
 #include "frontend/parser.h"
 #include "native/target.h"
 
@@ -27,21 +28,31 @@ extern const char *kVersion;
 // imports resolve here; `$OSKEL_STDLIB` overrides the search.
 std::string standardLibraryDir(const std::string& argv0);
 
+// Full path of `name` on `$PATH` (with the Windows extensions), or empty when
+// it is not there; and whether a path names a file that can be executed.
+std::string findExecutableInPath(const std::string& name);
+bool isExecutableFile(const std::string& path);
+
 // Installed-packages root: `$OSKEL_PACKAGES`, else `$HOME/.oskel/packages`.
 std::string packagesDir();
 
 // Resolver for a program named `name`: imports resolve from the project root,
 // the directory of the file being compiled (or the working directory for
 // `-e`/stdin).
-ModuleResolver resolverFor(const std::string& name, const std::string& argv0);
+ModuleResolver resolverFor(const std::string& name, const std::string& argv0,
+                           const std::string& platform = hostPlatformName());
 
 // The module loader the compiler uses for `import` declarations.
-Compiler::ImportLoader makeImportLoader(ModuleResolver resolver);
+// `deps`, when not null, collects the file of every module the loader reads.
+Compiler::ImportLoader makeImportLoader(ModuleResolver resolver,
+                                        std::vector<std::string>* deps = nullptr);
 
 struct ModuleScanners {
   Parser::EnumScanner enums;
   Parser::InterfaceScanner interfaces;
   Parser::ClassScanner classes;
+  Parser::AnnotationScanner annotations;
+  Parser::StructScanner structs;
   // "<path>:<line>: <error>" for every module a probe could not parse, in the
   // order the probes hit them. A probe swallows the error because the compiler
   // reports it when it loads the module; the parser names the first one when an
@@ -50,9 +61,10 @@ struct ModuleScanners {
   std::shared_ptr<std::vector<std::string>> failures;
 };
 
-// Builds the three module probes over one shared resolver. They are wired to
-// each other, so a probe parsing a module that mixes enums, interfaces and
-// class inheritance still sees every imported declaration.
+// Builds the five module probes over one shared resolver. They are wired to
+// each other, so a probe parsing a module that mixes enums, structs,
+// interfaces, class inheritance and annotations still sees every imported
+// declaration.
 ModuleScanners makeModuleScanners(ModuleResolver resolver);
 
 // Installs the probes and their failure log on a parser, so a type annotation
@@ -103,23 +115,40 @@ int linkHostedObject(const std::string& objectPath, const std::string& output,
                      const std::vector<std::string>& linkObjects,
                      const std::vector<std::string>& runPaths);
 
+// Links a relocatable object into a **shared** library with the host C
+// compiler (PHASE 10.5): `$CC -shared` on Linux, `-dynamiclib` on macOS and
+// `cl /LD` on Windows, which is what `--emit-shared` delegates to until the
+// own linker grows `ET_DYN`, a `SONAME` and GOT-based PIC. `exports` names the
+// symbols a Windows DLL must export; the ELF and Mach-O writers already export
+// every global symbol, so the list is only read on Windows. Returns 0 on
+// success and 65 when the toolchain is missing or the link fails.
+int linkHostedSharedObject(const std::string& objectPath, const std::string& output,
+                           const Target& target, const std::string& tool,
+                           const std::vector<std::string>& linkLibs,
+                           const std::vector<std::string>& libraryPaths,
+                           const std::vector<std::string>& linkObjects,
+                           const std::vector<std::string>& runPaths,
+                           const std::vector<std::string>& exports);
+
 // Compiles `source` (resolving imports) and writes a native binary to
 // `output`. Returns 0 on success, 65 for compile errors and 74 for a write
 // failure. `tool` names the binary in diagnostics (`oskel build` or `oskelc`).
 // `linker` selects how a hosted object is closed and `emitObject` stops after
-// writing that object (the input of `oskelld`). `linkLibs` and `linkObjects`
+// writing that object (the input of `oskelld`); `emitShared` closes it into a
+// shared library instead (PHASE 10.5). `linkLibs` and `linkObjects`
 // reach the hosted linker; both are empty in freestanding mode. When
 // `autoHostedForUi` is set, a program that imports a native UI backend selects
 // the hosted mode and the bundled libraries itself; an explicit mode still
-// wins.
-int buildBinary(const std::string& source, const std::string& name,
-                const std::string& output, const std::string& argv0,
-                const Target& target, LinkMode mode, Linker linker,
-                bool emitObject, bool autoHostedForUi,
-                const std::vector<std::string>& linkLibs,
+// wins. `deps`, when not null, receives the file of every module the program
+// read, so the caller can write the list `--deps-file` asks for.
+int buildBinary(const std::string& source, const std::string& name, const std::string& output,
+                const std::string& argv0, const Target& target, LinkMode mode, Linker linker,
+                bool emitObject, bool emitShared, bool autoHostedForUi, bool sourcePositions,
+                bool sourceTable, bool sourceSnippet, const std::vector<std::string>& linkLibs,
                 const std::vector<std::string>& libraryPaths,
-                const std::vector<std::string>& linkObjects,
-                const std::string& tool);
+                const std::vector<std::string>& linkObjects, const std::string& headerPath,
+                const std::string& tool, TypeRule typeRule,
+                std::vector<std::string>* deps = nullptr);
 
 // Compiles a `.oskc` file (the already-compiled form of a program) to a native
 // binary. The file carries the FFI capabilities it was validated against, and
@@ -128,11 +157,12 @@ int buildBinary(const std::string& source, const std::string& name,
 // mis-compiled binary. Returns 0 on success, 65 for a lowering error, 66 for an
 // unreadable or malformed file and 74 for a write failure.
 int buildBinaryFromBytecode(const std::string& path, const std::string& output,
-                            const Target& target, LinkMode mode, Linker linker,
-                            bool emitObject, const std::vector<std::string>& linkLibs,
+                            const Target& target, LinkMode mode, Linker linker, bool emitObject,
+                            bool emitShared, bool sourcePositions, bool sourceTable,
+                            bool sourceSnippet, const std::vector<std::string>& linkLibs,
                             const std::vector<std::string>& libraryPaths,
                             const std::vector<std::string>& linkObjects,
-                            const std::string& tool);
+                            const std::string& headerPath, const std::string& tool);
 
 // Reads a `.oskc` image, checks its FFI capabilities against `destination` and
 // rebuilds the chunk. `needs` receives the requirement bitset the header
@@ -161,16 +191,39 @@ int runBytecodeCommand(const std::vector<std::string>& arguments,
 // `@Test` functions, one per line, to stdout or to `output`. Used by `oskelp`
 // to discover tests without linking the engine; a file with no `@Test`
 // functions writes nothing and succeeds.
+// `oskelc --dump-liveness <file.oskl>`: front-end-only, prints every proto's
+// instructions with the registers live on entry and on exit. With `withPlan`
+// it appends the register allocation those live sets produce, which is the
+// `--dump-register-plan` query.
+int runDumpLivenessCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                           const std::string& tool, const std::string& usage,
+                           bool withPlan = false);
 int runListTestsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
                         const std::string& tool, const std::string& usage);
 
+// `oskel --docs-json <file.oskl> [-o <out>]`: front-end-only. Parses the file
+// and writes the documentation model (doc comments attached to declarations)
+// as JSON, with no lowering and no binary. `oskeldoc` renders it.
+int runDocsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                   const std::string& tool, const std::string& usage);
+
+// `oskel --annotations-json <file.oskl> [-o <out>]`: front-end-only. Parses the
+// file and writes its `@interface` declarations and every annotation use with
+// the arguments resolved, as JSON. A processor reads it instead of parsing
+// Oskel again; nothing is lowered and no bytecode changes.
+int runAnnotationsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                          const std::string& tool, const std::string& usage);
+
 // Parses the AOT command line
 // (`<file.oskl> [-o <out>] [--target T] [--mode M] [--link-lib L]`) and writes
-// the binary. Shared by `oskel build` and by `oskelc`, so the two cannot drift:
-// `oskel build` is a thin alias over this function.
+// the binary. `oskelc` drives it; `oskel` does not link it (see `cli_emit.cpp`).
 //
-// `tool` is the name used in diagnostics and in the usage line (`oskel build`
-// or `oskelc`).
+// `tool` is the name used in diagnostics and in the usage line.
 int runBuildCommand(const std::vector<std::string>& arguments,
                     const std::string& argv0, const std::string& tool,
                     const std::string& usage);
+
+// Runs `oskelc` with `arguments` and returns its exit status: what `oskel build`
+// does. The compiler is `$OSKELC`, else the `oskelc` installed beside this
+// executable, else the first one on `PATH`; 69 when none of them exists.
+int runCompiler(const std::vector<std::string>& arguments, const std::string& argv0);

@@ -1,0 +1,71 @@
+// `x as T` (item 43d): the checked downcast, the one way out of `any`.
+//
+// A cast is a **type test**, not a conversion: `1 as double` fails because the
+// value really is an `int` (`double(1)` is the conversion). The test is the same
+// `type(v) == "T"` comparison a `match` type pattern makes, so the VM, the
+// compiled image and the module agree by construction -- and the failure
+// message quotes both types, which is why the `pcall` block below can print it
+// byte for byte on all three engines.
+
+class Point {
+  x: int = 0;
+  y: int = 0;
+
+  fn sum(): int {
+    return self.x + self.y;
+  }
+}
+
+// The value a cast rejects is the value the program actually holds, so the
+// message names the real type, not the one the program hoped for.
+fn caught(body: fn(): any): string {
+  let result = pcall(body);
+  return result.error.message;
+}
+
+var anyInt: any = 42;
+var anyText: any = "oskel";
+var anyList: any = [1, 2, 3];
+var anyMap: any = { a: 1 };
+var anyBool: any = true;
+var anyDouble: any = 1.5;
+var anyNil: any = nil;
+var anyError: any = error("boom", 7);
+var anyRange: any = 1..4;
+var anyFn: any = (n: int) => n * 2;
+
+print(anyInt as int);
+print((anyInt as int) + 1);
+print((anyText as string).upper());
+print((anyList as array).length);
+print((anyMap as map)["a"]);
+print(anyBool as bool);
+print(anyDouble as double);
+print((anyError as error).message);
+print((anyRange as range).toArray().length);
+print((anyFn as function)(21));
+
+// A class instance reports its class name, which is what a cast to the class
+// tests; the narrowed value keeps its methods.
+let point: Point = Point();
+point.x = 3;
+point.y = 4;
+var boxed: any = point;
+print((boxed as Point).sum());
+print(type(boxed as Point));
+
+// A value the compiler already knows is the target needs no test at all, so
+// this line cannot fail even though the check is not emitted for it.
+let known: int = 3;
+print(known as int);
+
+// The failures. Each is a raised error, so `pcall` observes the text.
+print(caught(() => { let s: string = anyInt as string; return s; }));
+print(caught(() => { let m: map = anyList as map; return m; }));
+print(caught(() => { let n: int = boxed as int; return n; }));
+print(caught(() => { let n: int = anyNil as int; return n; }));
+// A cast is a type test, not a conversion: an `int` is not a `double`.
+print(caught(() => { let d: double = anyInt as double; return d; }));
+print(caught(() => { let f: fn(): any = anyInt as function; return f; }));
+
+print("done");

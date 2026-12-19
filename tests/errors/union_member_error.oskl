@@ -1,0 +1,14 @@
+// expect-exit: 65
+// expect-message: type 'error \| int' has no member 'message'
+// `error | int` is the shape a fallible helper returns. The error half carries
+// `message`, the int half does not, so the read is rejected until `isError(v)`
+// or a `match` arm narrows the value.
+fn risky(fail: bool): error | int {
+  if (fail) {
+    return error("boom", 1);
+  }
+  return 7;
+}
+
+let v: error | int = risky(true);
+print(v.message);

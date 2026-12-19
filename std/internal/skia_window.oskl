@@ -1,45 +1,95 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
-// Internal: present a `std.ui` tree through Skia and SDL3.
-//
-// `std.ui.window` is the public entry point. This module owns the SDL window,
-// the streaming texture and the raster Skia surface; it never appears in user
-// code or in the public documentation.
-//
-// A frame compares its display list with the previous one, clears and redraws
-// only the changed rectangle, copies that rectangle out of the snapshot and
-// uploads it to the SDL texture. The canvas keeps the rest of the frame, so a
-// hover repaints one widget instead of the window. A frame with no damage is
-// not presented. `maxFrames <= 0` runs until the user closes the window or
-// presses Escape; a positive value makes the loop finite for a headless test.
+/**
+ * Internal: present a `std.ui` tree through Skia and SDL3.
+ *
+ * `std.ui.window` is the public entry point. This module owns the SDL window,
+ * the streaming texture and the raster Skia surface; it never appears in user
+ * code or in the public documentation.
+ *
+ * A frame compares its display list with the previous one, clears and redraws
+ * only the changed rectangle, copies that rectangle out of the snapshot and
+ * uploads it to the SDL texture. The canvas keeps the rest of the frame, so a
+ * hover repaints one widget instead of the window. A frame with no damage is
+ * not presented. `maxFrames <= 0` runs until the user closes the window or
+ * presses Escape; a positive value makes the loop finite for a headless test.
+ */
 
 import std.internal.sdl as sdl;
 import std.internal.skia as skia;
 import std.internal.skia_ui as skia_ui;
 import std.ui as ui;
 
-// Skia's real font metric, shared by layout and drawing.
-fn measure(text, size): int {
+// Skia's real font metric, shared by layout and drawing. The optional third
+// argument is a font weight.
+/** Measures `text` with the renderer's font. */
+fn measure(text: string, size: int, rest: any...): int {
+  if (len(rest) > 0) {
+    return skia_ui.measure(text, size, rest[0]);
+  }
   return skia_ui.measure(text, size);
 }
 
-// Owns the raster surface and the streaming texture that present one frame.
-// A resize recreates all of them together, so no frame can upload a buffer of
-// the old size into a texture of the new one.
+// The stable spelling `ui.keyDown` hands a handler. Letters and digits are
+// their own character; every special key keeps the name the documentation
+// lists, and an unlisted code falls back to `key:<code>`.
+fn keyName(code: int): string {
+  if (code == sdl.SDLK_ESCAPE) { return "Escape"; }
+  if (code == sdl.SDLK_TAB) { return "Tab"; }
+  if (code == sdl.SDLK_RETURN) { return "Enter"; }
+  if (code == sdl.SDLK_SPACE) { return "Space"; }
+  if (code == sdl.SDLK_BACKSPACE) { return "Backspace"; }
+  if (code == sdl.SDLK_DELETE) { return "Delete"; }
+  if (code == sdl.SDLK_HOME) { return "Home"; }
+  if (code == sdl.SDLK_END) { return "End"; }
+  if (code == sdl.SDLK_PAGEUP) { return "PageUp"; }
+  if (code == sdl.SDLK_PAGEDOWN) { return "PageDown"; }
+  if (code == sdl.SDLK_LEFT) { return "Left"; }
+  if (code == sdl.SDLK_RIGHT) { return "Right"; }
+  if (code == sdl.SDLK_UP) { return "Up"; }
+  if (code == sdl.SDLK_DOWN) { return "Down"; }
+  if (code >= 48 && code <= 57) { return chr(code); }
+  if (code >= 97 && code <= 122) { return chr(code); }
+  return "key:" + str(code);
+}
+
+/**
+ * Owns the raster surface and the streaming texture that present one frame.
+ * A resize recreates all of them together, so no frame can upload a buffer of
+ * the old size into a texture of the new one.
+ */
 class Target {
+  /** The window width in pixels. */
   width: int;
+  /** The window height in pixels. */
   height: int;
+  /** The logical width. */
+  logicalWidth: int;
+  /** The logical height. */
+  logicalHeight: int;
+  /** The display scale factor. */
+  scale: double;
+  /** The SDL renderer. */
   renderer: ptr;
+  /** The streaming texture the frame is uploaded to. */
   texture: ptr;
+  /** The Skia surface. */
   surface;
+  /** The Skia canvas. */
   canvas;
+  /** The frame pixels. */
   pixels: ptr;
+  /** The previous frame, used for damage tracking. */
   previous;
+  /** True once the frame was presented. */
   presented: int;
+  /** Creates a window and its Skia surface. */
 
   fn init(renderer: ptr, width: int, height: int) {
     self.renderer = renderer;
     self.width = width;
     self.height = height;
+    self.logicalWidth = width;
+    self.logicalHeight = height;
+    self.scale = 1.0;
     self.texture = nil;
     self.surface = nil;
     self.pixels = nil;
@@ -49,8 +99,8 @@ class Target {
 
   fn _create(): bool {
     self.texture = sdl.createTexture(
-      self.renderer, sdl.SDL_PIXELFORMAT_ARGB8888,
-      sdl.SDL_TEXTUREACCESS_STREAMING, self.width, self.height);
+    self.renderer, sdl.SDL_PIXELFORMAT_ARGB8888,
+    sdl.SDL_TEXTUREACCESS_STREAMING, self.width, self.height);
     if (self.texture == nil) {
       return false;
     }
@@ -63,6 +113,7 @@ class Target {
     self.previous = nil;
     return true;
   }
+  /** Closes the window. */
 
   fn close() {
     if (self.texture != nil) {
@@ -77,26 +128,51 @@ class Target {
   }
 
   // Force the next frame to repaint the whole window.
+  /** Requests a repaint. */
   fn invalidate(): void {
     self.previous = nil;
   }
+  /** Resizes the window. */
 
   fn resize(width: int, height: int): bool {
     self.close();
     self.width = width;
     self.height = height;
+    self.logicalWidth = width;
+    self.logicalHeight = height;
+    self.scale = 1.0;
     return self._create();
   }
 
+  // A high-density window has a logical size and a larger pixel size. The
+  // surface and texture follow the pixels; layout and commands stay logical.
+  /** Resizes the pixel buffer. */
+  fn resizePixels(logicalWidth: int, logicalHeight: int,
+  pixelWidth: int, pixelHeight: int): bool {
+    self.close();
+    self.logicalWidth = logicalWidth;
+    self.logicalHeight = logicalHeight;
+    self.width = pixelWidth;
+    self.height = pixelHeight;
+    if (logicalWidth > 0) {
+      self.scale = float(pixelWidth) / float(logicalWidth);
+    } else {
+      self.scale = 1.0;
+    }
+    return self._create();
+  }
+  /** Returns the current frame buffer. */
+
   fn frame(root): bool {
     let commands = ui.commands(root);
-    let damage = ui.damage(self.previous, commands, self.width, self.height);
+    let damage = ui.damage(self.previous, commands, self.logicalWidth,
+    self.logicalHeight);
     if (len(damage) == 0) {
       self.previous = commands;
       return true;
     }
 
-    skia_ui.renderDamage(commands, self.canvas, damage);
+    skia_ui.renderDamageScaled(commands, self.canvas, damage, self.scale);
     self.previous = commands;
 
     let image = self.surface.makeImageSnapshot();
@@ -108,14 +184,24 @@ class Target {
     let y = damage[1];
     let w = damage[2];
     let h = damage[3];
-    if (!skia.readPixelsRect(image, self.pixels, w * 4, x, y, w, h)) {
+    let px = int(float(x) * self.scale);
+    let py = int(float(y) * self.scale);
+    var pw = int(float(x + w) * self.scale) - px;
+    var ph = int(float(y + h) * self.scale) - py;
+    if (pw <= 0) {
+      pw = 1;
+    }
+    if (ph <= 0) {
+      ph = 1;
+    }
+    if (!skia.readPixelsRect(image, self.pixels, pw * 4, px, py, pw, ph)) {
       image.close();
       return false;
     }
     image.close();
 
-    if (!sdl.updateTextureRect(self.texture, x, y, w, h, self.pixels,
-                               w * 4)) {
+    if (!sdl.updateTextureRect(self.texture, px, py, pw, ph, self.pixels,
+    pw * 4)) {
       return false;
     }
     if (!sdl.renderTexture(self.renderer, self.texture)) {
@@ -132,11 +218,24 @@ class Target {
 // Dispatch a complete press/release at window coordinates to the deepest
 // interactive widget. Returns true when a handler ran, so the caller can lay
 // the tree out again.
-fn click(root, x, y): bool {
+/** Sends a synthetic click at `x, y`. */
+fn click(root: any, x: int, y: int): bool {
   return ui.click(root, x, y);
 }
 
-fn run(title, root, width, height, maxFrames): int {
+// The window's physical size. SDL3 reports a high-density window's logical
+// size through `SDL_GetWindowSize` and its backing pixels here.
+fn _windowPixelSize(window: ptr): array {
+  let w = buffer(4);
+  let h = buffer(4);
+  if (!sdl.SDL_GetWindowSizeInPixels(window, w, h)) {
+    return [0, 0];
+  }
+  return [sdl.loadU32(w, 0), sdl.loadU32(h, 0)];
+}
+/** Runs the event loop, rendering `root` until the window closes. */
+
+fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
   if (!sdl.initVideo()) {
     panic("SDL_Init: " + sdl.lastError());
   }
@@ -145,7 +244,8 @@ fn run(title, root, width, height, maxFrames): int {
   }
 
   let window = sdl.SDL_CreateWindow(title, width, height,
-                                    sdl.SDL_WINDOW_RESIZABLE);
+  sdl.SDL_WINDOW_RESIZABLE |
+  sdl.SDL_WINDOW_HIGH_PIXEL_DENSITY);
   if (window == nil) {
     panic("SDL_CreateWindow: " + sdl.lastError());
   }
@@ -165,7 +265,21 @@ fn run(title, root, width, height, maxFrames): int {
     sdl.SDL_DestroyRenderer(renderer);
   }
 
-  let target = Target(renderer, width, height);
+  let initialPixels = _windowPixelSize(window);
+  var pixelWidth = initialPixels[0];
+  var pixelHeight = initialPixels[1];
+  if (pixelWidth <= 0 || pixelHeight <= 0) {
+    pixelWidth = width;
+    pixelHeight = height;
+  }
+  let target = Target(renderer, pixelWidth, pixelHeight);
+  target.logicalWidth = width;
+  target.logicalHeight = height;
+  if (width > 0) {
+    target.scale = float(pixelWidth) / float(width);
+  } else {
+    target.scale = 1.0;
+  }
   if (target.texture == nil || target.surface == nil) {
     panic("Skia/SDL: could not create the frame target");
   }
@@ -179,12 +293,17 @@ fn run(title, root, width, height, maxFrames): int {
   let event = sdl.eventBuffer();
   var viewWidth = width;
   var viewHeight = height;
+  _ = ui.flush();
   ui.layoutWith(root, viewWidth, viewHeight, measure);
 
   var running = true;
   var frames = 0;
   var wasComposing = false;
   while (running && (maxFrames <= 0 || frames < maxFrames)) {
+    if (ui.flush()) {
+      ui.layoutWith(root, viewWidth, viewHeight, measure);
+    }
+    _ = ui.tickAnimations(root);
     while (sdl.SDL_PollEvent(event)) {
       let kind = sdl.eventType(event);
       if (kind == sdl.SDL_EVENT_QUIT) {
@@ -192,8 +311,16 @@ fn run(title, root, width, height, maxFrames): int {
       }
       if (kind == sdl.SDL_EVENT_KEY_DOWN) {
         let key = sdl.keyCode(event);
-        if (key == sdl.SDLK_ESCAPE) {
-          running = false;
+        let routed = ui.keyDown(root, keyName(key), sdl.ctrlDown(),
+        sdl.shiftDown(), sdl.altDown());
+        if (routed) {
+          // A handler called `preventDefault`: the window's own action is off.
+        } else if (key == sdl.SDLK_ESCAPE) {
+          if (ui.dismissPopups(root)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          } else {
+            running = false;
+          }
         } else if (key == sdl.SDLK_TAB) {
           if (sdl.shiftDown()) {
             _ = ui.focusPrevious(root);
@@ -209,11 +336,23 @@ fn run(title, root, width, height, maxFrames): int {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_BACKSPACE) {
-          if (ui.backspaceFocused(root)) {
+          var changed = false;
+          if (sdl.ctrlDown()) {
+            changed = ui.deleteWordBackwardFocused(root);
+          } else {
+            changed = ui.backspaceFocused(root);
+          }
+          if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_DELETE) {
-          if (ui.deleteFocused(root)) {
+          var changed = false;
+          if (sdl.ctrlDown()) {
+            changed = ui.deleteWordForwardFocused(root);
+          } else {
+            changed = ui.deleteFocused(root);
+          }
+          if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (sdl.ctrlDown() && key == sdl.SDLK_A) {
@@ -235,68 +374,150 @@ fn run(title, root, width, height, maxFrames): int {
           if (ui.pasteFocused(root, sdl.clipboardText())) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
-        } else if (key == sdl.SDLK_HOME) {
+        } else if (sdl.ctrlDown() && key == sdl.SDLK_Z) {
           var changed = false;
           if (sdl.shiftDown()) {
-            changed = ui.selectHomeFocused(root);
+            changed = ui.redoFocused(root);
           } else {
-            changed = ui.homeFocused(root);
+            changed = ui.undoFocused(root);
+          }
+          if (changed) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (sdl.ctrlDown() && key == sdl.SDLK_Y) {
+          if (ui.redoFocused(root)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (key == sdl.SDLK_HOME) {
+          var changed = false;
+          if (sdl.ctrlDown()) {
+            if (sdl.shiftDown()) {
+              changed = ui.selectDocumentHomeFocused(root);
+            } else {
+              changed = ui.documentHomeFocused(root);
+            }
+          }
+          if (!changed) {
+            if (sdl.shiftDown()) {
+              changed = ui.selectHomeFocused(root);
+            } else {
+              changed = ui.homeFocused(root);
+            }
           }
           if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_END) {
           var changed = false;
-          if (sdl.shiftDown()) {
-            changed = ui.selectEndFocused(root);
-          } else {
-            changed = ui.endFocused(root);
+          if (sdl.ctrlDown()) {
+            if (sdl.shiftDown()) {
+              changed = ui.selectDocumentEndFocused(root);
+            } else {
+              changed = ui.documentEndFocused(root);
+            }
+          }
+          if (!changed) {
+            if (sdl.shiftDown()) {
+              changed = ui.selectEndFocused(root);
+            } else {
+              changed = ui.endFocused(root);
+            }
           }
           if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_PAGEUP) {
-          if (ui.pageFocused(root, -1)) {
+          var changed = false;
+          if (sdl.shiftDown()) {
+            changed = ui.selectPageFocused(root, -1);
+          }
+          if (!changed) {
+            changed = ui.pageFocused(root, -1);
+          }
+          if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_PAGEDOWN) {
-          if (ui.pageFocused(root, 1)) {
+          var changed = false;
+          if (sdl.shiftDown()) {
+            changed = ui.selectPageFocused(root, 1);
+          }
+          if (!changed) {
+            changed = ui.pageFocused(root, 1);
+          }
+          if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_LEFT) {
           var changed = false;
-          if (sdl.shiftDown()) {
+          if (sdl.ctrlDown()) {
+            if (sdl.shiftDown()) {
+              changed = ui.selectWordLeftFocused(root);
+            } else {
+              changed = ui.wordLeftFocused(root);
+              if (!changed) {
+                changed = ui.adjustFocused(root, -1);
+              }
+            }
+          } else if (sdl.shiftDown()) {
             changed = ui.extendCaretFocused(root, -1);
           } else {
-            changed = ui.moveCaretFocused(root, -1) || ui.adjustFocused(root, -1);
+            changed = ui.moveCaretFocused(root, -1) ||
+            ui.collapseFocused(root) ||
+            ui.adjustFocused(root, -1);
           }
           if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_RIGHT) {
           var changed = false;
-          if (sdl.shiftDown()) {
+          if (sdl.ctrlDown()) {
+            if (sdl.shiftDown()) {
+              changed = ui.selectWordRightFocused(root);
+            } else {
+              changed = ui.wordRightFocused(root);
+              if (!changed) {
+                changed = ui.adjustFocused(root, 1);
+              }
+            }
+          } else if (sdl.shiftDown()) {
             changed = ui.extendCaretFocused(root, 1);
           } else {
-            changed = ui.moveCaretFocused(root, 1) || ui.adjustFocused(root, 1);
+            changed = ui.moveCaretFocused(root, 1) ||
+            ui.expandFocused(root) ||
+            ui.adjustFocused(root, 1);
           }
           if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_UP) {
-          if (ui.adjustFocused(root, -1)) {
+          var changed = false;
+          if (sdl.shiftDown()) {
+            changed = ui.selectAdjustFocused(root, -1);
+          }
+          if (!changed) {
+            changed = ui.adjustFocused(root, -1);
+          }
+          if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_DOWN) {
-          if (ui.adjustFocused(root, 1)) {
+          var changed = false;
+          if (sdl.shiftDown()) {
+            changed = ui.selectAdjustFocused(root, 1);
+          }
+          if (!changed) {
+            changed = ui.adjustFocused(root, 1);
+          }
+          if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         }
       }
       if (kind == sdl.SDL_EVENT_TEXT_EDITING) {
         if (ui.composeFocused(root, sdl.textEditing(event),
-                              sdl.textEditingStart(event),
-                              sdl.textEditingLength(event))) {
+        sdl.textEditingStart(event),
+        sdl.textEditingLength(event))) {
           ui.layoutWith(root, viewWidth, viewHeight, measure);
         }
       }
@@ -308,17 +529,27 @@ fn run(title, root, width, height, maxFrames): int {
       if (kind == sdl.SDL_EVENT_WINDOW_EXPOSED) {
         target.invalidate();
       }
-      if (kind == sdl.SDL_EVENT_WINDOW_RESIZED) {
+      if (kind == sdl.SDL_EVENT_WINDOW_RESIZED ||
+      kind == sdl.SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
         let sizeW = buffer(4);
         let sizeH = buffer(4);
         if (sdl.SDL_GetWindowSize(window, sizeW, sizeH)) {
           let nextW = sdl.loadU32(sizeW, 0);
           let nextH = sdl.loadU32(sizeH, 0);
+          let nextPixels = _windowPixelSize(window);
+          var nextPixelW = nextPixels[0];
+          var nextPixelH = nextPixels[1];
+          if (nextPixelW <= 0 || nextPixelH <= 0) {
+            nextPixelW = nextW;
+            nextPixelH = nextH;
+          }
           if (nextW > 0 && nextH > 0 &&
-              (nextW != viewWidth || nextH != viewHeight)) {
+          (nextW != viewWidth || nextH != viewHeight ||
+          nextPixelW != target.width || nextPixelH != target.height)) {
             viewWidth = nextW;
             viewHeight = nextH;
-            if (!target.resize(viewWidth, viewHeight)) {
+            if (!target.resizePixels(viewWidth, viewHeight, nextPixelW,
+            nextPixelH)) {
               panic("Skia/SDL: could not resize the frame target");
             }
             ui.layoutWith(root, viewWidth, viewHeight, measure);
@@ -326,11 +557,11 @@ fn run(title, root, width, height, maxFrames): int {
         }
       }
       if (kind == sdl.SDL_EVENT_WINDOW_MOUSE_LEAVE ||
-          kind == sdl.SDL_EVENT_WINDOW_FOCUS_LOST) {
+      kind == sdl.SDL_EVENT_WINDOW_FOCUS_LOST) {
         _ = ui.pointerCancel(root);
       }
       if (kind == sdl.SDL_EVENT_WINDOW_FOCUS_LOST &&
-          ui.cancelCompositionFocused(root)) {
+      ui.cancelCompositionFocused(root)) {
         ui.layoutWith(root, viewWidth, viewHeight, measure);
       }
       if (kind == sdl.SDL_EVENT_MOUSE_MOTION) {
@@ -340,20 +571,21 @@ fn run(title, root, width, height, maxFrames): int {
         }
       }
       if (kind == sdl.SDL_EVENT_MOUSE_BUTTON_DOWN &&
-          sdl.mouseButton(event) == sdl.SDL_BUTTON_LEFT) {
-        if (ui.pointerDown(root, int(sdl.mouseX(event)), int(sdl.mouseY(event)))) {
+      sdl.mouseButton(event) == sdl.SDL_BUTTON_LEFT) {
+        if (ui.pointerDownWithShift(root, int(sdl.mouseX(event)),
+        int(sdl.mouseY(event)), sdl.shiftDown())) {
           ui.layoutWith(root, viewWidth, viewHeight, measure);
         }
       }
       if (kind == sdl.SDL_EVENT_MOUSE_BUTTON_UP &&
-          sdl.mouseButton(event) == sdl.SDL_BUTTON_LEFT) {
+      sdl.mouseButton(event) == sdl.SDL_BUTTON_LEFT) {
         if (ui.pointerUp(root, int(sdl.mouseX(event)), int(sdl.mouseY(event)))) {
           ui.layoutWith(root, viewWidth, viewHeight, measure);
         }
       }
       if (kind == sdl.SDL_EVENT_MOUSE_WHEEL) {
         let scroll = ui.scrollAt(root, int(sdl.wheelMouseX(event)),
-                                 int(sdl.wheelMouseY(event)));
+        int(sdl.wheelMouseY(event)));
         if (scroll != nil) {
           let deltaX = -int(sdl.wheelX(event) * float(scroll.step));
           let deltaY = -int(sdl.wheelY(event) * float(scroll.step));
@@ -386,7 +618,7 @@ fn run(title, root, width, height, maxFrames): int {
     let inputArea = ui.textInputArea(root);
     if (len(inputArea) == 5) {
       _ = sdl.setTextInputArea(window, inputArea[0], inputArea[1], inputArea[2],
-                               inputArea[3], inputArea[4]);
+      inputArea[3], inputArea[4]);
     } else {
       _ = sdl.clearTextInputArea(window);
     }

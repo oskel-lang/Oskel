@@ -1,0 +1,11 @@
+// expect-exit: 65
+// expect-message: '@Override' applies only to a method
+// A field is not a method: `@Override` cannot decorate it.
+class Animal {
+  name: string;
+}
+
+class Dog extends Animal {
+  @Override
+  bark: string;
+}

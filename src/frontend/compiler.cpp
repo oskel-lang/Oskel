@@ -1,4 +1,5 @@
 #include "compiler.h"
+#include "builtin_purity.h"
 
 #include <algorithm>
 #include <memory>
@@ -9,12 +10,14 @@
 #include "core/errors.h"
 #include "core/util.h"
 #include "ffi_types.h"
+#include "native/methods.h"
 
 namespace {
 
 // Throws a compile error with the position of the current node.
-[[noreturn]] void fail(const std::string& message, int line, int col) {
-  throw CompileError{message, line, col};
+[[noreturn]] void fail(const std::string& message, int line, int col,
+                       const std::string& code = diag::kSemantic) {
+  throw CompileError{message, line, col, code};
 }
 
 // Maximum nesting depth of the compiler's recursive AST walk. It bounds the C++
@@ -27,6 +30,51 @@ namespace {
 // reaches.
 constexpr int kMaxCompileDepth = 256;
 
+// True for a `nil` literal, the right-hand side of the `x != nil` narrowing
+// check (PHASE 6.7.4).
+bool isNilLiteral(const Expr& expr) {
+  const auto* literal = std::get_if<LiteralExpr>(&expr.node);
+  return literal != nullptr && literal->value.isNil();
+}
+
+// True when a statement cannot fall through: `return`, `break`, `continue`, a
+// block whose last statement cannot fall through, an `if` with both branches
+// closed, or a `switch` with a `default` and every clause closed. Used by the
+// flow narrowing: `if (isError(v)) { return ...; }` proves `v` is not an error
+// on the code that follows. Anything the walk does not list falls through, so a
+// construct it does not understand loses the narrowing instead of widening it.
+bool stmtAlwaysExits(const Stmt& stmt) {
+  return std::visit(
+      [](const auto& node) -> bool {
+        using T = std::decay_t<decltype(node)>;
+        if constexpr (std::is_same_v<T, ReturnStmt> || std::is_same_v<T, BreakStmt> ||
+                      std::is_same_v<T, ContinueStmt>) {
+          return true;
+        } else if constexpr (std::is_same_v<T, BlockStmt>) {
+          return !node.stmts.empty() && stmtAlwaysExits(*node.stmts.back());
+        } else if constexpr (std::is_same_v<T, IfStmt>) {
+          return node.elseBranch != nullptr && stmtAlwaysExits(*node.thenBranch) &&
+                 stmtAlwaysExits(*node.elseBranch);
+        } else if constexpr (std::is_same_v<T, SwitchStmt>) {
+          if (node.defaultBody == nullptr || !stmtAlwaysExits(*node.defaultBody)) return false;
+          for (const SwitchCase& clause : node.cases) {
+            if (clause.body == nullptr || !stmtAlwaysExits(*clause.body)) return false;
+          }
+          return true;
+        } else if constexpr (std::is_same_v<T, MatchStmt>) {
+          // The match is exhaustive, so one of the arms or the `default` always
+          // runs; every one of them must leave the statement.
+          if (node.defaultBody == nullptr || !stmtAlwaysExits(*node.defaultBody)) return false;
+          for (const MatchArm& arm : node.arms) {
+            if (arm.body == nullptr || !stmtAlwaysExits(*arm.body)) return false;
+          }
+          return true;
+        }
+        return false;
+      },
+      stmt.node);
+}
+
 // True when the static type is a `Future`, including a union that can hold one.
 // A union is rejected because the runtime value may be the future branch.
 bool isFutureType(const TypeRef& type) {
@@ -36,6 +84,84 @@ bool isFutureType(const TypeRef& type) {
     if (alternative == "Future") return true;
   }
   return false;
+}
+
+// Compile-time substitution for generic declarations (post-1.0 generics). A type
+// parameter is just a name in the current declaration's scope; the runtime
+// value is still dynamic, so a generic function is compiled once and every call
+// only checks its arguments against the substituted signature.
+using TypeBindings = std::unordered_map<std::string, TypeRef>;
+
+bool isTypeParameter(const std::string& name, const std::vector<std::string>& params) {
+  return std::find(params.begin(), params.end(), name) != params.end();
+}
+
+bool sameInferredType(const TypeRef& a, const TypeRef& b) {
+  if (!a.isPresent() || !b.isPresent()) return true;
+  if (a.name != b.name || a.nullable != b.nullable || a.typeArgs.size() != b.typeArgs.size()) {
+    return false;
+  }
+  for (std::size_t i = 0; i < a.typeArgs.size(); ++i) {
+    if (!sameInferredType(a.typeArgs[i], b.typeArgs[i])) return false;
+  }
+  return true;
+}
+
+TypeRef substituteType(const TypeRef& type, const TypeBindings& bindings) {
+  if (!type.isPresent()) return type;
+  auto bound = bindings.find(type.name);
+  if (bound != bindings.end()) {
+    TypeRef result = bound->second;
+    result.nullable = result.nullable || type.nullable;
+    return result;
+  }
+  TypeRef result = type;
+  for (TypeRef& arg : result.typeArgs) arg = substituteType(arg, bindings);
+  for (std::string& alternative : result.alternatives) {
+    auto replacement = bindings.find(alternative);
+    if (replacement != bindings.end() && replacement->second.isPresent()) {
+      alternative = replacement->second.name;
+    }
+  }
+  for (std::string& callbackParam : result.callbackParams) {
+    auto replacement = bindings.find(callbackParam);
+    if (replacement != bindings.end() && replacement->second.isPresent()) {
+      callbackParam = replacement->second.name;
+    }
+  }
+  if (!result.callbackReturn.empty()) {
+    auto replacement = bindings.find(result.callbackReturn);
+    if (replacement != bindings.end() && replacement->second.isPresent()) {
+      result.callbackReturn = replacement->second.name;
+    }
+  }
+  return result;
+}
+
+// Infers the type arguments of a generic declaration from one parameter
+// pattern and one actual argument. A parameter that is not a type parameter is
+// not a constraint here: the ordinary assignability check runs after the
+// substitution. Returns false when an already-bound parameter is contradicted.
+bool unifyType(const TypeRef& pattern, const TypeRef& actual,
+               const std::vector<std::string>& typeParams, TypeBindings& bindings) {
+  if (!pattern.isPresent() || pattern.name == "any") return true;
+  if (isTypeParameter(pattern.name, typeParams)) {
+    if (!actual.isPresent() || actual.name == "nil") return true;
+    auto found = bindings.find(pattern.name);
+    if (found == bindings.end()) {
+      bindings[pattern.name] = actual;
+      return true;
+    }
+    return sameInferredType(found->second, actual);
+  }
+  if (!actual.isPresent() || pattern.name != actual.name ||
+      pattern.typeArgs.size() != actual.typeArgs.size()) {
+    return true;
+  }
+  for (std::size_t i = 0; i < pattern.typeArgs.size(); ++i) {
+    if (!unifyType(pattern.typeArgs[i], actual.typeArgs[i], typeParams, bindings)) return false;
+  }
+  return true;
 }
 
 // Cancellation (PHASE 11.2.5b) and chaining (PHASE 11.2.6). These are the
@@ -82,7 +208,8 @@ bool exprContainsAsync(const Expr& expr) {
             if (entry.value && exprContainsAsync(*entry.value)) return true;
           }
           return false;
-        } else if constexpr (std::is_same_v<T, UnaryExpr> || std::is_same_v<T, NonNullExpr>) {
+        } else if constexpr (std::is_same_v<T, UnaryExpr> || std::is_same_v<T, NonNullExpr> ||
+                             std::is_same_v<T, AsExpr>) {
           return node.operand && exprContainsAsync(*node.operand);
         } else if constexpr (std::is_same_v<T, BinaryExpr>) {
           return (node.lhs && exprContainsAsync(*node.lhs)) ||
@@ -127,8 +254,18 @@ bool exprContainsAsync(const Expr& expr) {
                  (node.fallback && exprContainsAsync(*node.fallback));
         } else if constexpr (std::is_same_v<T, LambdaExpr>) {
           return node.isAsync || (node.body && stmtContainsAsync(*node.body));
-        } else {
+        } else if constexpr (std::is_same_v<T, MatchExpr>) {
+          if (node.subject && exprContainsAsync(*node.subject)) return true;
+          for (const MatchArm& arm : node.arms) {
+            if (arm.guard && exprContainsAsync(*arm.guard)) return true;
+            if (arm.value && exprContainsAsync(*arm.value)) return true;
+          }
+          return node.defaultValue && exprContainsAsync(*node.defaultValue);
+        } else if constexpr (std::is_same_v<T, LiteralExpr> || std::is_same_v<T, VariableExpr>) {
           return false;
+        } else {
+          static_assert(astDependentFalse<T>,
+                        "exprContainsAsync: add the new expression node here");
         }
       },
       expr.node);
@@ -178,6 +315,15 @@ bool stmtContainsAsync(const Stmt& stmt) {
             if (entry.body && stmtContainsAsync(*entry.body)) return true;
           }
           return node.defaultBody && stmtContainsAsync(*node.defaultBody);
+        } else if constexpr (std::is_same_v<T, MatchStmt>) {
+          if (node.subject && exprContainsAsync(*node.subject)) return true;
+          for (const MatchArm& arm : node.arms) {
+            // A pattern value is a constant (the parser admits no call there),
+            // so only the guard and the body can contain an `async` form.
+            if (arm.guard && exprContainsAsync(*arm.guard)) return true;
+            if (arm.body && stmtContainsAsync(*arm.body)) return true;
+          }
+          return node.defaultBody && stmtContainsAsync(*node.defaultBody);
         } else if constexpr (std::is_same_v<T, DeferStmt>) {
           return node.body && stmtContainsAsync(*node.body);
         } else if constexpr (std::is_same_v<T, ExternBlockStmt>) {
@@ -185,8 +331,13 @@ bool stmtContainsAsync(const Stmt& stmt) {
             if (decl.body && stmtContainsAsync(*decl.body)) return true;
           }
           return false;
-        } else {
+        } else if constexpr (std::is_same_v<T, StructDeclStmt> || std::is_same_v<T, EnumDeclStmt> ||
+                             std::is_same_v<T, AnnotationDeclStmt> ||
+                             std::is_same_v<T, BreakStmt> || std::is_same_v<T, ContinueStmt> ||
+                             std::is_same_v<T, ImportStmt>) {
           return false;
+        } else {
+          static_assert(astDependentFalse<T>, "stmtContainsAsync: add the new statement node here");
         }
       },
       stmt.node);
@@ -202,7 +353,7 @@ bool exprContainsSuspension(const Expr& expr) {
         using T = std::decay_t<decltype(node)>;
         if constexpr (std::is_same_v<T, AwaitExpr> || std::is_same_v<T, YieldExpr>) {
           return true;
-        } else if constexpr (std::is_same_v<T, SpawnExpr>) {
+        } else if constexpr (std::is_same_v<T, SpawnExpr> || std::is_same_v<T, AsExpr>) {
           return node.operand && exprContainsSuspension(*node.operand);
         } else if constexpr (std::is_same_v<T, InterpExpr>) {
           for (const InterpPart& part : node.parts) {
@@ -263,8 +414,20 @@ bool exprContainsSuspension(const Expr& expr) {
         } else if constexpr (std::is_same_v<T, CatchExpr>) {
           return (node.operand && exprContainsSuspension(*node.operand)) ||
                  (node.fallback && exprContainsSuspension(*node.fallback));
-        } else {
+        } else if constexpr (std::is_same_v<T, MatchExpr>) {
+          if (node.subject && exprContainsSuspension(*node.subject)) return true;
+          for (const MatchArm& arm : node.arms) {
+            if (arm.guard && exprContainsSuspension(*arm.guard)) return true;
+            if (arm.value && exprContainsSuspension(*arm.value)) return true;
+          }
+          return node.defaultValue && exprContainsSuspension(*node.defaultValue);
+        } else if constexpr (std::is_same_v<T, LiteralExpr> || std::is_same_v<T, VariableExpr> ||
+                             std::is_same_v<T, LambdaExpr>) {
+          // A lambda body is its own step, so its `await` is not this one's.
           return false;
+        } else {
+          static_assert(astDependentFalse<T>,
+                        "exprContainsSuspension: add the new expression node here");
         }
       },
       expr.node);
@@ -312,10 +475,26 @@ bool stmtContainsSuspension(const Stmt& stmt) {
             if (entry.body && stmtContainsSuspension(*entry.body)) return true;
           }
           return node.defaultBody && stmtContainsSuspension(*node.defaultBody);
+        } else if constexpr (std::is_same_v<T, MatchStmt>) {
+          if (node.subject && exprContainsSuspension(*node.subject)) return true;
+          for (const MatchArm& arm : node.arms) {
+            if (arm.guard && exprContainsSuspension(*arm.guard)) return true;
+            if (arm.body && stmtContainsSuspension(*arm.body)) return true;
+          }
+          return node.defaultBody && stmtContainsSuspension(*node.defaultBody);
         } else if constexpr (std::is_same_v<T, DeferStmt>) {
           return node.body && stmtContainsSuspension(*node.body);
-        } else {
+        } else if constexpr (std::is_same_v<T, FnDeclStmt>) {
+          // A nested function is its own step; its body does not suspend this one.
           return false;
+        } else if constexpr (std::is_same_v<T, StructDeclStmt> || std::is_same_v<T, EnumDeclStmt> ||
+                             std::is_same_v<T, AnnotationDeclStmt> ||
+                             std::is_same_v<T, BreakStmt> || std::is_same_v<T, ContinueStmt> ||
+                             std::is_same_v<T, ImportStmt> || std::is_same_v<T, ExternBlockStmt>) {
+          return false;
+        } else {
+          static_assert(astDependentFalse<T>,
+                        "stmtContainsSuspension: add the new statement node here");
         }
       },
       stmt.node);
@@ -503,7 +682,19 @@ fn __oskel_async_drain() {
       // cannot settle. `await` and `finish` report it as a deadlock.
       return;
     }
-    $wait(__oskel_async_park_fds, __oskel_async_park_ms);
+    let woke = $wait(__oskel_async_park_fds, __oskel_async_park_ms);
+    // A descriptor wake-up does not say which task owns it. Requeue every
+    // task waiting on a descriptor so each can re-check its own `$wait([f], 0)`;
+    // the ones whose descriptor is still idle publish it again and yield. A
+    // timer wake-up leaves them parked, because their deadline may be later.
+    if (woke && __oskel_async_park_fds.length > 0) {
+      for task in __oskel_async_ready {
+        if (task["waitFds"] != nil) {
+          task["waitFds"] = nil;
+          task["deadline"] = nil;
+        }
+      }
+    }
   }
 }
 
@@ -1157,7 +1348,7 @@ int Compiler::emitJump(OpCode op, int a) {
 
 void Compiler::patchJump(int index, int target) {
   if (index < 0 || static_cast<size_t>(index) >= bc_.code.size()) {
-    fail("internal compiler error: invalid jump", 0, 0);
+    fail("internal compiler error: invalid jump", 0, 0, diag::kInternal);
   }
   bc_.code[static_cast<size_t>(index)].jump = target;
 }
@@ -1174,7 +1365,18 @@ void Compiler::pushScope() {
 
 void Compiler::popScope() {
   if (scopes_.size() <= 1) return;
-  nextLocal_ = scopes_.back().baseSlot;
+  const int baseSlot = scopes_.back().baseSlot;
+  // A slot a scope hands back is reused by a later sibling scope. The narrowing
+  // is keyed by slot, so the entries of the scope that is leaving must go or
+  // the next binding at the same slot inherits the old alternative.
+  for (auto it = narrowing_.locals.begin(); it != narrowing_.locals.end();) {
+    if (it->first >= baseSlot) {
+      it = narrowing_.locals.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  nextLocal_ = baseSlot;
   scopes_.pop_back();
 }
 
@@ -1186,6 +1388,9 @@ int Compiler::allocLocalSlot() {
 
 int Compiler::declareLocal(const std::string& name, bool isImmutable, const TypeRef& type) {
   int slot = allocLocalSlot();
+  // A fresh binding owns the slot: any narrowing the slot carried from an
+  // earlier binding no longer describes it.
+  narrowing_.locals.erase(slot);
   Scope& scope = scopes_.back();
   LocalVar var{name, slot, isImmutable, type};
   var.boxed = boxLocals_ && name != "$frame";
@@ -1287,6 +1492,9 @@ const EnumMember* Compiler::checkCaseLabelName(const std::string& name, int line
 // --------------------------------------------------------------- type checks
 
 void Compiler::declareGlobalType(const std::string& name, const TypeRef& type) {
+  // A declaration re-binds the name, so a narrowing recorded for the previous
+  // binding no longer describes it.
+  narrowing_.globals.erase(name);
   if (type.isPresent()) {
     globalTypes_[name] = type;
   } else {
@@ -1401,7 +1609,22 @@ std::string Compiler::assignError(const TypeRef& from, const TypeRef& to,
            context + ": an enum value is not an int (convert it explicitly with 'int(...)')";
   }
 
-  if (from.name == to.name) return "";
+  if (from.name == to.name) {
+    // A bare generic name is the unknown instantiation, like `any`; an explicit
+    // one is checked argument by argument (`Box<int>` is not `Box<string>`).
+    if (from.typeArgs.empty() || to.typeArgs.empty()) return "";
+    if (from.typeArgs.size() != to.typeArgs.size()) {
+      return "cannot assign '" + describeType(from) + "' to '" + describeType(to) + "' in " +
+             context + ": different generic arity";
+    }
+    for (std::size_t i = 0; i < to.typeArgs.size(); ++i) {
+      if (!assignError(from.typeArgs[i], to.typeArgs[i], context).empty()) {
+        return "cannot assign '" + describeType(from) + "' to '" + describeType(to) + "' in " +
+               context;
+      }
+    }
+    return "";
+  }
 
   // A class instance is a plain map at run time, but its declared hierarchy is
   // still known: a child fits a base class and any interface its base (or the
@@ -1506,8 +1729,37 @@ void Compiler::checkNativeCall(const std::string& name, const NativeSig& sig,
 // It never rejects a call whose callee the table does not know: an indirect
 // call (`let g = f; g(...)`) and a reassigned name both fall through to the
 // run-time guard, which keeps the exact `f() expects N argument(s)` message.
+bool Compiler::inferGenericBindings(const std::vector<std::string>& typeParams,
+                                    const std::vector<Param>& params,
+                                    const std::vector<TypeRef>& explicitArgs,
+                                    const NativeCallArgs& args,
+                                    std::unordered_map<std::string, TypeRef>& bindings) const {
+  bindings.clear();
+  if (typeParams.empty()) return true;
+  if (!explicitArgs.empty()) {
+    if (explicitArgs.size() != typeParams.size()) return false;
+    for (std::size_t i = 0; i < typeParams.size(); ++i) {
+      bindings[typeParams[i]] = explicitArgs[i];
+    }
+    return true;
+  }
+  if (params.empty()) return true;
+  const bool variadic = !params.empty() && params.back().variadic;
+  const std::size_t required = params.size() - (variadic ? 1 : 0);
+  for (std::size_t i = 0; i < args.types.size(); ++i) {
+    const std::size_t slot = (variadic && i >= required) ? params.size() - 1 : i;
+    if (slot >= params.size()) break;
+    const TypeRef& param = params[slot].type;
+    if (!param.isPresent()) continue;
+    if (!unifyType(param, args.types[i], typeParams, bindings)) return false;
+  }
+  return true;
+}
+
 void Compiler::checkUserCall(const std::string& name, const std::vector<Param>& params,
-                             const NativeCallArgs& args, int line, int col) {
+                             const std::vector<std::string>& typeParams,
+                             const std::vector<TypeRef>& typeArgs, const NativeCallArgs& args,
+                             int line, int col) {
   const bool variadic = !params.empty() && params.back().variadic;
   const std::size_t required = params.size() - (variadic ? 1 : 0);
   const std::size_t got = args.types.size();
@@ -1518,16 +1770,95 @@ void Compiler::checkUserCall(const std::string& name, const std::vector<Param>& 
              std::to_string(got),
          line, col);
   }
+
+  TypeBindings bindings;
+  if (typeParams.empty()) {
+    if (!typeArgs.empty()) {
+      fail("'" + name + "' is not generic; remove the type arguments", line, col);
+    }
+  } else {
+    if (!typeArgs.empty() && typeArgs.size() != typeParams.size()) {
+      fail("'" + name + "' expects " + std::to_string(typeParams.size()) + " type argument" +
+               (typeParams.size() == 1 ? "" : "s") + ", got " + std::to_string(typeArgs.size()),
+           line, col);
+    }
+    if (!inferGenericBindings(typeParams, params, typeArgs, args, bindings)) {
+      fail("cannot infer the type arguments of '" + name +
+               "': the arguments disagree; write them explicitly",
+           line, col);
+    }
+    for (const std::string& param : typeParams) {
+      if (bindings.find(param) == bindings.end()) {
+        fail("cannot infer type parameter '" + param + "' of '" + name + "'; write '" + name +
+                 "<...>(...)' explicitly",
+             line, col);
+      }
+    }
+  }
+
   // Every supplied argument is checked; for a variadic call the extras all bind
-  // the element type of the last parameter.
+  // the element type of the last parameter. A generic parameter is replaced by
+  // the type inferred (or written) at this call site.
   for (std::size_t i = 0; i < got; ++i) {
     const std::size_t slot = (variadic && i >= required) ? params.size() - 1 : i;
-    const TypeRef& param = params[slot].type;
+    TypeRef param = substituteType(params[slot].type, bindings);
     if (!param.isPresent()) continue;
     checkArgumentAssignable(args.types[i], param,
                             "argument " + std::to_string(i + 1) + " of '" + name + "'",
                             args.lines[i], args.cols[i]);
   }
+}
+
+TypeRef Compiler::inferUserCallReturn(const CallExpr& call, const std::string& name) const {
+  auto returns = functionReturnTypes_.find(name);
+  if (returns == functionReturnTypes_.end()) return TypeRef{};
+  auto params = functionParams_.find(name);
+  auto typeParams = functionTypeParams_.find(name);
+  if (params == functionParams_.end() || typeParams == functionTypeParams_.end() ||
+      typeParams->second.empty()) {
+    return returns->second;
+  }
+  TypeBindings bindings;
+  if (!inferGenericBindings(typeParams->second, params->second, call.typeArgs,
+                            captureCallArgs(call), bindings)) {
+    return TypeRef{};
+  }
+  for (const std::string& param : typeParams->second) {
+    if (bindings.find(param) == bindings.end()) return TypeRef{};
+  }
+  return substituteType(returns->second, bindings);
+}
+
+TypeRef Compiler::inferStructLiteralType(const StructLitExpr& literal) const {
+  TypeRef result{literal.typeName, false};
+  auto typeParams = structTypeParams_.find(literal.typeName);
+  if (typeParams == structTypeParams_.end() || typeParams->second.empty()) return result;
+  if (!literal.typeArgs.empty()) {
+    result.typeArgs = literal.typeArgs;
+    return result;
+  }
+  auto fields = structDefs_.find(literal.typeName);
+  if (fields == structDefs_.end()) return TypeRef{};
+  TypeBindings bindings;
+  for (const StructLitEntry& entry : literal.entries) {
+    const StructField* field = nullptr;
+    for (const StructField& candidate : fields->second) {
+      if (candidate.name == entry.name) {
+        field = &candidate;
+        break;
+      }
+    }
+    if (field == nullptr || !field->type.isPresent()) continue;
+    if (!unifyType(field->type, inferExprType(*entry.value), typeParams->second, bindings)) {
+      return TypeRef{};
+    }
+  }
+  for (const std::string& param : typeParams->second) {
+    auto found = bindings.find(param);
+    if (found == bindings.end()) return TypeRef{};
+    result.typeArgs.push_back(found->second);
+  }
+  return result;
 }
 
 // Infers the type of every argument of `call` and records its position. The
@@ -1656,12 +1987,45 @@ void Compiler::flushModuleNativeUses() {
       checkNativeCall(path + "." + member, sig->second, use.callArgs, use.line, use.col);
     }
   }
+  // A qualified read of a deprecated export is the same warning the direct form
+  // gives, so `m.old()` cannot slip through the module boundary. The member is
+  // resolved against the module's public deprecations, which `importModule`
+  // carried beside its symbols.
+  for (const PendingModuleUse& use : pendingModuleUses_) {
+    std::string path;
+    std::string member;
+    if (!moduleExportOf(use.root, use.members, path, member)) continue;
+    auto module = loadedModules_.find(path);
+    if (module == loadedModules_.end()) continue;
+    auto deprecation = module->second.deprecated.find(member);
+    if (deprecation == module->second.deprecated.end()) continue;
+    warnDeprecated(member, use.line, use.col, deprecation->second);
+  }
   pendingModuleUses_.clear();
 }
 
+// A read that resolved to a global at the use site may name a wildcard or
+// selective import that is only recorded once its `import` statement is
+// compiled. Resolving the queue here, after every import has loaded, reports a
+// deprecated export no matter where the `import` sits in the file.
+void Compiler::flushDeferredDeprecations() {
+  for (const PendingGlobalRead& use : pendingGlobalReads_) {
+    auto binding = importedNames_.find(use.name);
+    if (binding == importedNames_.end() || binding->second.kind != ImportBinding::Kind::Name) {
+      continue;
+    }
+    auto module = loadedModules_.find(binding->second.module);
+    if (module == loadedModules_.end()) continue;
+    auto deprecation = module->second.deprecated.find(use.name);
+    if (deprecation == module->second.deprecated.end()) continue;
+    warnDeprecated(use.name, use.line, use.col, deprecation->second);
+  }
+  pendingGlobalReads_.clear();
+}
+
 // Records a non-fatal diagnostic (PHASE 6.7.5).
-void Compiler::warn(const std::string& message, int line, int col) {
-  warnings_.push_back(Warning{message, line, col});
+void Compiler::warn(const std::string& message, int line, int col, const std::string& code) {
+  warnings_.push_back(Warning{message, line, col, code});
 }
 
 // Whether a call to `name` must use its result (PHASE 6.7.5). Resolution
@@ -1689,7 +2053,55 @@ void Compiler::checkDiscardedCall(const Expr& expr) {
   if (!mustUseFor(callee->name)) return;
   warn("the result of '@MustUse' function '" + callee->name +
            "' is discarded; assign it to '_' to acknowledge",
-       expr.line, expr.col);
+       expr.line, expr.col, diag::kUnusedMustUse);
+}
+
+// The `@Deprecated` state of a read of `name`. Mirrors `mustUseFor`: a local or
+// upvalue that shadows the name is a different function and carries its own
+// flag, so the check is skipped for it. A native is in `deprecatedGlobals_`
+// too, so it needs no separate signature lookup.
+Deprecation Compiler::deprecationFor(const std::string& name) const {
+  LocalVar local;
+  if (resolveLocalIn(scopes_, name, local)) return local.deprecation;
+  for (auto frame = funcStack_.rbegin(); frame != funcStack_.rend(); ++frame) {
+    if (resolveLocalIn(frame->scopes, name, local)) return local.deprecation;
+  }
+  auto found = deprecatedGlobals_.find(name);
+  return found == deprecatedGlobals_.end() ? Deprecation{} : found->second;
+}
+
+// A use of a `@Deprecated` function is a warning, never an error, so a program
+// that would have run still runs and keeps its exit code (docs/language.md
+// §4.6). The body of a deprecated function reading its own name is recursion,
+// not a use the author can remove, so it is skipped.
+void Compiler::warnDeprecated(const std::string& name, int line, int col, Deprecation deprecation) {
+  for (const std::string& compiling : deprecatedBodies_) {
+    if (compiling == name) return;
+  }
+  if (deprecation.forRemoval) {
+    warn("function '" + name + "' is deprecated and will be removed", line, col, diag::kDeprecated);
+    return;
+  }
+  warn("function '" + name + "' is deprecated", line, col, diag::kDeprecated);
+}
+
+void Compiler::clearFunctionFlags(const std::string& name) {
+  auto clear = [&](std::vector<Scope>& scopes) -> bool {
+    for (auto scope = scopes.rbegin(); scope != scopes.rend(); ++scope) {
+      auto binding = scope->vars.find(name);
+      if (binding == scope->vars.end()) continue;
+      binding->second.isMustUse = false;
+      binding->second.deprecation = Deprecation{};
+      return true;
+    }
+    return false;
+  };
+  if (clear(scopes_)) return;
+  for (auto frame = funcStack_.rbegin(); frame != funcStack_.rend(); ++frame) {
+    if (clear(frame->scopes)) return;
+  }
+  mustUseGlobals_.erase(name);
+  deprecatedGlobals_.erase(name);
 }
 
 void Compiler::checkFieldAssign(const MemberExpr& member, const AssignExpr& assign) {
@@ -1699,7 +2111,14 @@ void Compiler::checkFieldAssign(const MemberExpr& member, const AssignExpr& assi
   // statically: a local or global binding with an annotation, `self` inside a
   // method, or a constructor call.
   TypeRef objectType = inferExprType(*member.object);
-  if (!objectType.isPresent() || objectType.nullable || objectType.isUnion()) return;
+  if (!objectType.isPresent() || objectType.nullable) return;
+  // A union receiver has to answer the member on every alternative, or the write
+  // raises on the branch the caller did not consider; a class without the field
+  // rejects it at run time, so the union that disagrees is a mistake.
+  if (objectType.isUnion()) {
+    checkUnionMember(objectType, member.name, assign.target->line, assign.target->col);
+    return;
+  }
   auto found = classDefs_.find(objectType.name);
   if (found == classDefs_.end()) return;
   for (const StructField& field : found->second) {
@@ -1729,9 +2148,9 @@ void Compiler::checkFieldAssign(const MemberExpr& member, const AssignExpr& assi
   // real one keeps returning its old value, so it is reported as a warning.
   std::string closest = closestDeclaredName(member.name, found->second);
   if (!closest.empty()) {
-    warn("'" + member.name + "' is not a field of class '" + objectType.name +
-             "' (did you mean '" + closest + "'?); the assignment adds a new key",
-         assign.target->line, assign.target->col);
+    warn("'" + member.name + "' is not a field of class '" + objectType.name + "' (did you mean '" +
+             closest + "'?); the assignment adds a new key",
+         assign.target->line, assign.target->col, diag::kNoSuchField);
   }
 }
 
@@ -1796,7 +2215,7 @@ void Compiler::checkMethodReassign(const std::string& className, const ClassMeth
   if (valueType.name == "function") return;
   fail("cannot assign '" + describeType(valueType) + "' to " + context +
            ": a method is a function and would stop being callable",
-       assign.value->line, assign.value->col);
+       assign.value->line, assign.value->col, diag::kNotAssignable);
 }
 
 void Compiler::checkMethodArity(const ClassMethodSig& method, const std::vector<Param>& params,
@@ -1814,6 +2233,91 @@ void Compiler::checkMethodArity(const ClassMethodSig& method, const std::vector<
        line, col);
 }
 
+bool Compiler::memberTypeOf(const TypeRef& receiver, const std::string& name, TypeRef& type,
+                            bool closedAggregate) const {
+  const std::string& owner = receiver.name;
+  // An open owner answers any name: a map stores keys under any spelling, `any`
+  // is the dynamic type, and a name this module does not declare (an imported
+  // class) is a type the compiler cannot see into, so it is not guessed at.
+  if (owner == "any" || owner == "map") return true;
+  if (isFutureType(receiver)) return isFutureMemberName(name);
+  if (owner == "error") {
+    if (name == "message") {
+      type = TypeRef{"string", false};
+      return true;
+    }
+    if (name == "code") {
+      type = TypeRef{"int", false};
+      return true;
+    }
+    return false;
+  }
+  if (owner == "string" || owner == "array" || owner == "range") {
+    // `length` (and a string's `byteLength`) is a property, not a method, so the
+    // shared catalogue does not carry it.
+    if (name == "length" || (owner == "string" && name == "byteLength")) {
+      type = TypeRef{"int", false};
+      return true;
+    }
+    const native::methods::Owner kind = owner == "string"  ? native::methods::Owner::String
+                                        : owner == "array" ? native::methods::Owner::Array
+                                                           : native::methods::Owner::Range;
+    for (const native::methods::Entry& entry : native::methods::kEntries) {
+      if (entry.owner == kind && entry.name == name) return true;
+    }
+    return false;
+  }
+  if (const std::vector<StructField>* fields = lookupAggregateFields(owner)) {
+    for (const StructField& field : *fields) {
+      if (field.name != name) continue;
+      type = field.type;
+      return true;
+    }
+    auto methods = classMethodDefs_.find(owner);
+    if (methods != classMethodDefs_.end()) {
+      for (const ClassMethodSig& method : methods->second) {
+        if (method.name == name) return true;
+      }
+    }
+    // A class is closed for a union, where an alternative that lacks the member
+    // is what makes the union's own surface wrong; a single instance is a map,
+    // so a key added after construction stays readable and `closedAggregate` is
+    // false there.
+    return !closedAggregate;
+  }
+  // `int`, `double`, `float`, `bool`, `nil`, `function`, `cstring`, `ptr` and
+  // `void` answer no member at all.
+  return !isKnownTypeName(owner);
+}
+
+TypeRef Compiler::checkUnionMember(const TypeRef& receiver, const std::string& name, int line,
+                                   int col) const {
+  std::vector<TypeRef> types;
+  types.reserve(receiver.members().size());
+  for (const std::string& alternative : receiver.members()) {
+    TypeRef type;
+    if (!memberTypeOf(TypeRef{alternative, false}, name, type, /*closedAggregate=*/true)) {
+      fail("type '" + describeType(receiver) + "' has no member '" + name + "'", line, col);
+    }
+    types.push_back(type);
+  }
+  // The result is typed only when every alternative agrees on it; otherwise the
+  // caller keeps the unknown type it had before.
+  for (const TypeRef& type : types) {
+    if (!type.isPresent() || type.name != types.front().name) return TypeRef{};
+  }
+  return types.front();
+}
+
+TypeRef Compiler::checkBuiltinMember(const TypeRef& receiver, const std::string& name, int line,
+                                     int col) const {
+  TypeRef type;
+  if (!memberTypeOf(receiver, name, type, /*closedAggregate=*/false)) {
+    fail("type '" + describeType(receiver) + "' has no member '" + name + "'", line, col);
+  }
+  return type;
+}
+
 TypeRef Compiler::inferExprType(const Expr& expr) const {
   DepthGuard guard(*this);
   if (const auto* literal = std::get_if<LiteralExpr>(&expr.node)) {
@@ -1829,7 +2333,11 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
   }
   if (const auto* variable = std::get_if<VariableExpr>(&expr.node)) {
     LocalVar local;
-    if (resolveLocal(variable->name, local)) return local.type;
+    if (resolveLocal(variable->name, local)) {
+      auto narrowed = narrowing_.locals.find(local.slot);
+      if (narrowed != narrowing_.locals.end()) return narrowed->second;
+      return local.type;
+    }
     // Inside a method `self` is the instance, captured from the constructor's
     // own `self` binding. It resolves as an upvalue, not as a local of this
     // frame, so the local lookup above misses it; typing it here is what lets
@@ -1839,6 +2347,8 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
     if (variable->name == "self" && !currentOwnerClass_.empty()) {
       return TypeRef{currentOwnerClass_, false};
     }
+    auto narrowed = narrowing_.globals.find(variable->name);
+    if (narrowed != narrowing_.globals.end()) return narrowed->second;
     TypeRef global;
     if (lookupGlobalType(variable->name, global)) return global;
     return TypeRef{};
@@ -1846,7 +2356,7 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
   // A struct literal has the struct's own type, so `let p: Point = Point { ... }`
   // is checked like any other annotated binding.
   if (const auto* literal = std::get_if<StructLitExpr>(&expr.node)) {
-    return TypeRef{literal->typeName, false};
+    return inferStructLiteralType(*literal);
   }
   // `a!!` narrows away the nullability of its operand (PHASE 6.5).
   if (const auto* assertion = std::get_if<NonNullExpr>(&expr.node)) {
@@ -1856,6 +2366,7 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
   }
   // `spawn f()` (PHASE 11.2.2): the factory call yields a Future.
   if (std::get_if<SpawnExpr>(&expr.node) != nullptr) return TypeRef{"Future", false};
+  if (const auto* cast = std::get_if<AsExpr>(&expr.node)) return cast->type;
   // `yield()` (PHASE 11.2.2): the helper returns nil.
   if (std::get_if<YieldExpr>(&expr.node) != nullptr) return TypeRef{"nil", false};
   // `await f()` (PHASE 11.1): the payload of an async function, recovered from
@@ -1865,7 +2376,23 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
     if (const auto* call = std::get_if<CallExpr>(&awaited->operand->node)) {
       if (const auto* callee = std::get_if<VariableExpr>(&call->callee->node)) {
         auto found = asyncReturnTypes_.find(callee->name);
-        if (found != asyncReturnTypes_.end()) return found->second;
+        if (found != asyncReturnTypes_.end()) {
+          auto typeParams = functionTypeParams_.find(callee->name);
+          auto params = functionParams_.find(callee->name);
+          if (typeParams == functionTypeParams_.end() || typeParams->second.empty() ||
+              params == functionParams_.end()) {
+            return found->second;
+          }
+          TypeBindings bindings;
+          if (!inferGenericBindings(typeParams->second, params->second, call->typeArgs,
+                                    captureCallArgs(*call), bindings)) {
+            return TypeRef{};
+          }
+          for (const std::string& param : typeParams->second) {
+            if (bindings.find(param) == bindings.end()) return TypeRef{};
+          }
+          return substituteType(found->second, bindings);
+        }
       }
     }
     return TypeRef{};
@@ -1926,28 +2453,61 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
       }
       // A user function with a declared return type gives the call a type, so
       // `let c = make(); c.field = ...` is checked against the field's
-      // annotation. An unannotated function stays unknown.
-      auto returns = functionReturnTypes_.find(callee->name);
-      if (returns != functionReturnTypes_.end() && !resolveLocal(callee->name, local)) {
-        return returns->second;
+      // annotation. An unannotated function stays unknown. A generic function's
+      // type parameters are substituted from this call site (post-1.0 generics).
+      if (!resolveLocal(callee->name, local)) {
+        TypeRef inferred = inferUserCallReturn(*call, callee->name);
+        if (inferred.isPresent()) return inferred;
       }
     }
   }
   // A field of a statically known instance has the field's declared type, so a
   // chained write (`d.inner.n = ...`) is checked like a direct one.
   if (const auto* member = std::get_if<MemberExpr>(&expr.node)) {
-    if (member->safe) return TypeRef{};
+    if (member->safe) {
+      // `x?.m` answers nil when x is nil, so the member has to exist on the type
+      // x names; the result stays unknown because it is nullable.
+      TypeRef objectType = inferExprType(*member->object);
+      if (!objectType.isPresent()) return TypeRef{};
+      if (objectType.isUnion()) {
+        checkUnionMember(objectType, member->name, expr.line, expr.col);
+      } else if (lookupAggregateFields(objectType.name) == nullptr) {
+        checkBuiltinMember(TypeRef{objectType.name, false}, member->name, expr.line, expr.col);
+      }
+      return TypeRef{};
+    }
     std::string enumName;
     if (resolveEnumMemberPath(*member, enumName) != nullptr) {
       return TypeRef{enumName, false};
     }
     if (!enumName.empty()) return TypeRef{};
     TypeRef objectType = inferExprType(*member->object);
-    if (!objectType.isPresent() || objectType.nullable || objectType.isUnion()) return TypeRef{};
+    if (!objectType.isPresent() || objectType.nullable) return TypeRef{};
+    // A union narrows to one alternative at run time, so a member is typed only
+    // when every alternative answers it (`checkUnionMember` rejects the one that
+    // does not, which is what makes `r.upper()` on `int | string` an error).
+    if (objectType.isUnion()) {
+      return checkUnionMember(objectType, member->name, expr.line, expr.col);
+    }
     if (const auto* fields = lookupAggregateFields(objectType.name)) {
       for (const StructField& field : *fields) {
-        if (field.name == member->name) return field.type;
+        if (field.name != member->name) continue;
+        TypeRef fieldType = field.type;
+        auto typeParams = structTypeParams_.find(objectType.name);
+        if (typeParams != structTypeParams_.end() &&
+            typeParams->second.size() == objectType.typeArgs.size()) {
+          TypeBindings bindings;
+          for (std::size_t i = 0; i < typeParams->second.size(); ++i) {
+            bindings[typeParams->second[i]] = objectType.typeArgs[i];
+          }
+          fieldType = substituteType(fieldType, bindings);
+        }
+        return fieldType;
       }
+    } else {
+      // A builtin owner answers a fixed set of names, so a name outside it is a
+      // typo; a class or struct is a map at run time and stays open.
+      return checkBuiltinMember(objectType, member->name, expr.line, expr.col);
     }
   }
   return TypeRef{};  // any other shape: unknown, so no check
@@ -2039,6 +2599,7 @@ void Compiler::resetChunk(const std::string& name) {
   nextLocal_ = 0;
   maxLocal_ = 0;
   scopes_.clear();
+  narrowing_ = NarrowingState{};
   loops_.clear();
   deferStack_.clear();
   funcStack_.clear();
@@ -2046,8 +2607,6 @@ void Compiler::resetChunk(const std::string& name) {
   currentReturnType_ = TypeRef{};
   currentOwnerClass_.clear();
   lastWasConditionalReturn_ = false;
-  predeclaredLetSlots_.clear();
-  predeclaredFnSlots_.clear();
   inFunction_ = false;
   currentIsAsync_ = false;
   currentAsyncBody_ = false;
@@ -2059,11 +2618,14 @@ void Compiler::resetChunk(const std::string& name) {
   moduleImportNames_.clear();
   loadingStack_.clear();
   pendingModuleUses_.clear();
+  pendingGlobalReads_.clear();
+  deprecatedBodies_.clear();
   declaredGlobals_.clear();
   warnings_.clear();
 }
 
 void Compiler::clearSession() {
+  narrowing_ = NarrowingState{};
   globalConsts_.clear();
   userGlobals_.clear();
   globalTypes_.clear();
@@ -2083,8 +2645,11 @@ void Compiler::clearSession() {
   asyncPrelude_ = false;
   asyncPreludeEmitted_ = false;
   functionParams_.clear();
+  functionTypeParams_.clear();
+  structTypeParams_.clear();
   externSignatures_.clear();
   mustUseGlobals_.clear();
+  deprecatedGlobals_.clear();
   loadedModules_.clear();
   materializedModules_.clear();
   namespaces_.clear();
@@ -2127,6 +2692,9 @@ Bytecode Compiler::compileTopLevelBody(const StmtPtr& program) {
     // Imported enums are metadata as well, and a hoisted function may use one
     // before the `import` statement is compiled (PHASE 6.9 across modules).
     registerImportedEnums(*block);
+    // Imported struct shapes are the same kind of metadata: a literal of an
+    // imported struct must be validated before the `import` is compiled.
+    registerImportedStructs(*block);
     registerDeclaredGlobals(*block);
     // Register native signatures too: a hoisted function may call one and must
     // be checked against its signature.
@@ -2137,6 +2705,9 @@ Bytecode Compiler::compileTopLevelBody(const StmtPtr& program) {
     // Register `@MustUse` flags as well, for the same reason: a hoisted
     // function is compiled before the declarations that follow it.
     registerMustUseDecls(*block);
+    // `@Deprecated` reads are checked the same way, including a native declared
+    // later in the file.
+    registerDeprecatedDecls(*block);
     // Register the module binding paths, so a hoisted function that reads a
     // module's native export (`std.math.pow`) is recognised before the `import`
     // statement is compiled (PHASE 7f.2).
@@ -2168,6 +2739,9 @@ Bytecode Compiler::compileTopLevelBody(const StmtPtr& program) {
   // to module native exports and record the ones that name a `native fn` on the
   // chunk's proto (PHASE 7f.2).
   flushModuleNativeUses();
+  // The same point resolves a read that named a deprecated export through a
+  // wildcard/selective import.
+  flushDeferredDeprecations();
 
   // A script's async tasks run to completion before the process exits, so an
   // `async fn main` needs no top-level `await` (PHASE 11.2.2). The helpers are
@@ -2257,9 +2831,12 @@ Compiler::SessionSnapshot Compiler::snapshotSession() const {
   snapshot.functionReturnTypes = functionReturnTypes_;
   snapshot.asyncReturnTypes = asyncReturnTypes_;
   snapshot.functionParams = functionParams_;
+  snapshot.functionTypeParams = functionTypeParams_;
+  snapshot.structTypeParams = structTypeParams_;
   snapshot.nativeSigs = nativeSigs_;
   snapshot.externSignatures = externSignatures_;
   snapshot.mustUseGlobals = mustUseGlobals_;
+  snapshot.deprecatedGlobals = deprecatedGlobals_;
   snapshot.loadedModules = loadedModules_;
   snapshot.materializedModules = materializedModules_;
   snapshot.namespaces = namespaces_;
@@ -2285,9 +2862,12 @@ void Compiler::restoreSession(SessionSnapshot snapshot) {
   functionReturnTypes_ = std::move(snapshot.functionReturnTypes);
   asyncReturnTypes_ = std::move(snapshot.asyncReturnTypes);
   functionParams_ = std::move(snapshot.functionParams);
+  functionTypeParams_ = std::move(snapshot.functionTypeParams);
+  structTypeParams_ = std::move(snapshot.structTypeParams);
   nativeSigs_ = std::move(snapshot.nativeSigs);
   externSignatures_ = std::move(snapshot.externSignatures);
   mustUseGlobals_ = std::move(snapshot.mustUseGlobals);
+  deprecatedGlobals_ = std::move(snapshot.deprecatedGlobals);
   loadedModules_ = std::move(snapshot.loadedModules);
   materializedModules_ = std::move(snapshot.materializedModules);
   namespaces_ = std::move(snapshot.namespaces);
@@ -2378,6 +2958,12 @@ Bytecode compileProgram(const StmtPtr& program) { return Compiler{}.compile(prog
 // ----------------------------------------------------------------- statements
 
 void Compiler::compileBlockBody(const BlockStmt& block) {
+  registerBlockMetadata(block);
+  hoistBlockFunctions(block);
+  compileBlockStatements(block);
+}
+
+void Compiler::registerBlockMetadata(const BlockStmt& block) {
   // A `struct` is compile-time metadata, so register the whole block's shapes
   // before compiling anything: a hoisted function that builds a literal must
   // already see them.
@@ -2385,6 +2971,7 @@ void Compiler::compileBlockBody(const BlockStmt& block) {
   registerClassDecls(block);
   registerEnumDecls(block);
   registerImportedEnums(block);
+  registerImportedStructs(block);
   registerNativeDecls(block);
   registerMustUseDecls(block);
   // Register the module binding paths before hoisting, so a hoisted function
@@ -2393,6 +2980,9 @@ void Compiler::compileBlockBody(const BlockStmt& block) {
   // recorded (PHASE 7f.2). Imports are top-level only, so a nested block has
   // none and the call is a no-op.
   registerImportBindings(block);
+}
+
+void Compiler::hoistBlockFunctions(const BlockStmt& block) {
   // Function declarations are hoisted within their block, so a call can appear
   // before the declaration and mutually recursive local functions can resolve
   // each other. Block-local `let`/`var` declarations also need their slots
@@ -2412,6 +3002,7 @@ void Compiler::compileBlockBody(const BlockStmt& block) {
     std::unordered_map<std::string, TypeRef> blockTypes;
     std::unordered_map<std::string, bool> blockNatives;
     std::unordered_map<std::string, bool> blockMustUse;
+    std::unordered_map<std::string, Deprecation> blockDeprecated;
     std::unordered_map<std::string, bool> blockImmutable;
     for (const auto& [name, local] : scopes_.back().vars) {
       blockSlots[name] = local.slot;
@@ -2445,11 +3036,11 @@ void Compiler::compileBlockBody(const BlockStmt& block) {
         blockImmutable[let->name] = let->kind != Tok::Var;
         auto found = blockSlots.find(let->name);
         if (let->kind == Tok::Var && found != blockSlots.end()) {
-          predeclaredLetSlots_[let] = found->second;
+          let->predeclaredSlot = found->second;
         } else {
           int slot = allocLocalSlot();
           blockSlots[let->name] = slot;
-          predeclaredLetSlots_[let] = slot;
+          let->predeclaredSlot = slot;
           // Create the cell before any closure is built: a hoisted function
           // captures the slot while it is still nil, so the cell must already
           // exist and be the one the later declaration fills in. A suspending
@@ -2467,6 +3058,7 @@ void Compiler::compileBlockBody(const BlockStmt& block) {
         blockTypes[fn->name] = TypeRef{"function", false};
         blockNatives[fn->name] = fn->isNative;
         blockMustUse[fn->name] = fn->mustUse;
+        blockDeprecated[fn->name] = fn->deprecation;
         auto found = blockSlots.find(fn->name);
         int slot;
         if (found != blockSlots.end()) {
@@ -2483,7 +3075,7 @@ void Compiler::compileBlockBody(const BlockStmt& block) {
             emit(OpCode::DECLLOCAL, nilReg, slot);
           }
         }
-        predeclaredFnSlots_[fn] = slot;
+        fn->predeclaredSlot = slot;
       }
     }
     if (nilReg >= 0) freeReg();
@@ -2498,6 +3090,7 @@ void Compiler::compileBlockBody(const BlockStmt& block) {
                    blockTypes[name],
                    blockNatives[name],
                    blockMustUse[name]};
+      var.deprecation = blockDeprecated[name];
       var.boxed = boxLocals_;
       scopes_.back().vars[name] = var;
     }
@@ -2514,8 +3107,9 @@ void Compiler::compileBlockBody(const BlockStmt& block) {
     for (const auto& child : block.stmts) {
       if (!child) continue;
       if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
-        int slot = predeclaredFnSlots_[fn];
+        int slot = fn->predeclaredSlot;
         LocalVar var{fn->name, slot, false, TypeRef{"function", false}, fn->isNative, fn->mustUse};
+        var.deprecation = fn->deprecation;
         var.boxed = boxLocals_;
         scopes_.back().vars[fn->name] = var;
       }
@@ -2530,6 +3124,9 @@ void Compiler::compileBlockBody(const BlockStmt& block) {
       }
     }
   }
+}
+
+void Compiler::compileBlockStatements(const BlockStmt& block) {
   for (const auto& child : block.stmts) {
     if (!child) continue;
     if (std::holds_alternative<FnDeclStmt>(child->node)) continue;
@@ -2584,6 +3181,7 @@ void Compiler::compileStmt(const Stmt& stmt) {
                  [&](const ForStmt& s) { compileFor(s); },
                  [&](const ForInStmt& s) { compileForIn(s); },
                  [&](const SwitchStmt& s) { compileSwitch(s); },
+                 [&](const MatchStmt& s) { compileMatch(s); },
                  [&](const BreakStmt&) { compileBreak(stmt); },
                  [&](const ContinueStmt&) { compileContinue(stmt); },
                  [&](const DeferStmt& s) { compileDefer(s); },
@@ -2591,7 +3189,7 @@ void Compiler::compileStmt(const Stmt& stmt) {
                  [&](const ExternBlockStmt& s) { compileExternBlock(s, stmt.line, stmt.col); },
                  [&](const auto&) {
                    fail("this statement is not supported by the bytecode compiler yet (Phase 6)",
-                        stmt.line, stmt.col);
+                        stmt.line, stmt.col, diag::kUnsupported);
                  },
              },
              stmt.node);
@@ -2639,15 +3237,17 @@ void Compiler::compileLet(const LetStmt& s) {
     nativeSigs_.erase(s.name);
     functionReturnTypes_.erase(s.name);
     functionParams_.erase(s.name);
-    // The binding is no longer the `@MustUse` function it may have shadowed.
+    functionTypeParams_.erase(s.name);
+    // The binding is no longer the `@MustUse`/`@Deprecated` function it may
+    // have shadowed.
     mustUseGlobals_.erase(s.name);
+    deprecatedGlobals_.erase(s.name);
   } else {
     // `compileBlockBody` reserved a slot (and created its cell) for every
     // direct declaration of the block. Fill that cell instead of allocating a
     // second one, so hoisted closures keep sharing it.
-    auto predeclared = predeclaredLetSlots_.find(&s);
-    if (predeclared != predeclaredLetSlots_.end()) {
-      int slot = predeclared->second;
+    if (s.predeclaredSlot >= 0) {
+      int slot = s.predeclaredSlot;
       if (boxLocals_) {
         emitBoxedLocalWrite(slot, reg, currentLine_, currentCol_);
       } else {
@@ -2708,6 +3308,10 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   // restored around the module, exactly as `compileFunctionProto` does for a
   // function. A module that imports another module nests these save/restores.
   Bytecode savedChunk = std::move(bc_);
+  // A module body is its own frame: the narrowing of the importing chunk does
+  // not apply to it.
+  NarrowingState savedNarrowing = std::move(narrowing_);
+  narrowing_ = NarrowingState{};
   auto savedUpvalueNames = std::move(currentUpvalueNames_);
   const int savedNextReg = nextReg_;
   const int savedMaxReg = maxReg_;
@@ -2719,8 +3323,6 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   const int savedCol = currentCol_;
   const bool savedInFunction = inFunction_;
   const bool savedModuleBody = moduleBody_;
-  auto savedLetSlots = std::move(predeclaredLetSlots_);
-  auto savedFnSlots = std::move(predeclaredFnSlots_);
   auto savedGlobalConsts = std::move(globalConsts_);
   auto savedUserGlobals = std::move(userGlobals_);
   auto savedGlobalTypes = std::move(globalTypes_);
@@ -2736,6 +3338,8 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   auto savedFunctionParams = std::move(functionParams_);
   auto savedNativeSigs = std::move(nativeSigs_);
   auto savedMustUseGlobals = std::move(mustUseGlobals_);
+  auto savedDeprecatedGlobals = std::move(deprecatedGlobals_);
+  auto savedDeprecatedBodies = std::move(deprecatedBodies_);
   std::deque<FuncState> savedFuncStack = std::move(funcStack_);
   // A module's imports are its own: the namespace tables, bound names and
   // wildcard bindings it creates must not be visible to the importing program
@@ -2746,6 +3350,7 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   auto savedImportedNames = std::move(importedNames_);
   auto savedModuleByBindingPath = std::move(moduleByBindingPath_);
   auto savedPendingModuleUses = std::move(pendingModuleUses_);
+  auto savedPendingGlobalReads = std::move(pendingGlobalReads_);
   auto savedEnumNames = std::move(enumNames_);
   auto savedEnumMembers = std::move(enumMembers_);
   auto savedEnumMemberOwners = std::move(enumMemberOwners_);
@@ -2767,8 +3372,6 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   moduleBody_ = true;
   modulePath_ = path;
   moduleImportNames_.clear();
-  predeclaredLetSlots_.clear();
-  predeclaredFnSlots_.clear();
   globalConsts_.clear();
   userGlobals_.clear();
   globalTypes_.clear();
@@ -2778,6 +3381,9 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   asyncReturnTypes_.clear();
   functionParams_.clear();
   mustUseGlobals_.clear();
+  deprecatedGlobals_.clear();
+  deprecatedBodies_.clear();
+  pendingGlobalReads_.clear();
   namespaces_.clear();
   importedNames_.clear();
   enumNames_.clear();
@@ -2793,12 +3399,17 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
     for (const auto& child : block->stmts) {
       if (!child) continue;
       const std::string* name = nullptr;
+      bool isPublic = false;
       if (const auto* let = std::get_if<LetStmt>(&child->node)) {
         name = &let->name;
+        isPublic = let->isPublic;
       } else if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
         name = &fn->name;
+        isPublic = fn->isPublic;
       }
-      if (name != nullptr && !name->empty() && (*name)[0] != '_') {
+      // A leading '_' is the private marker; `@Public` is the one way to export
+      // such a name.
+      if (name != nullptr && !name->empty() && ((*name)[0] != '_' || isPublic)) {
         symbols.push_back(*name);
       }
     }
@@ -2814,8 +3425,10 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
 
   // Resolve the module's own qualified accesses to native exports now that its
   // imports are loaded, so a module that reads `std.math.pow` internally records
-  // the use on its proto (PHASE 7f.2).
+  // the use on its proto (PHASE 7f.2), and report the module's own uses of a
+  // deprecated import.
   flushModuleNativeUses();
+  flushDeferredDeprecations();
 
   ImportedModule module;
   module.path = path;
@@ -2829,6 +3442,20 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   for (const std::string& name : module.symbols) {
     auto sig = nativeSigs_.find(name);
     if (sig != nativeSigs_.end()) module.nativeSigs.emplace(name, sig->second);
+  }
+  // A public name declared `@Deprecated` travels with the module, so the
+  // importing program warns at the use site (`m.old()`, or a wildcard/selective
+  // import) without re-parsing the module. The module's declarations are locals
+  // of its frame, not globals, so the flag is read from the AST that was just
+  // compiled instead of from `deprecatedGlobals_`.
+  if (block) {
+    for (const auto& child : block->stmts) {
+      if (!child) continue;
+      const auto* decl = std::get_if<FnDeclStmt>(&child->node);
+      if (!decl || !decl->deprecation.present) continue;
+      if (decl->name.empty() || (decl->name[0] == '_' && !decl->isPublic)) continue;
+      module.deprecated[decl->name] = decl->deprecation;
+    }
   }
   // Enums are compile-time metadata, so they are not in `symbols`; carry the
   // module's own declarations beside it for the importer that names the enum
@@ -2856,8 +3483,6 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   currentCol_ = savedCol;
   inFunction_ = savedInFunction;
   moduleBody_ = savedModuleBody;
-  predeclaredLetSlots_ = std::move(savedLetSlots);
-  predeclaredFnSlots_ = std::move(savedFnSlots);
   globalConsts_ = std::move(savedGlobalConsts);
   userGlobals_ = std::move(savedUserGlobals);
   globalTypes_ = std::move(savedGlobalTypes);
@@ -2873,17 +3498,21 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   functionParams_ = std::move(savedFunctionParams);
   nativeSigs_ = std::move(savedNativeSigs);
   mustUseGlobals_ = std::move(savedMustUseGlobals);
+  deprecatedGlobals_ = std::move(savedDeprecatedGlobals);
+  deprecatedBodies_ = std::move(savedDeprecatedBodies);
   funcStack_ = std::move(savedFuncStack);
   namespaces_ = std::move(savedNamespaces);
   importedNames_ = std::move(savedImportedNames);
   moduleByBindingPath_ = std::move(savedModuleByBindingPath);
   pendingModuleUses_ = std::move(savedPendingModuleUses);
+  pendingGlobalReads_ = std::move(savedPendingGlobalReads);
   enumNames_ = std::move(savedEnumNames);
   enumMembers_ = std::move(savedEnumMembers);
   enumMemberOwners_ = std::move(savedEnumMemberOwners);
   declaredGlobals_ = std::move(savedDeclaredGlobals);
   modulePath_ = std::move(savedModulePath);
   moduleImportNames_ = std::move(savedModuleImportNames);
+  narrowing_ = std::move(savedNarrowing);
   return module;
 }
 
@@ -2909,12 +3538,24 @@ void Compiler::compileModuleBody(const StmtPtr& program) {
 
   // Return the module's public surface as a table: { name = value, ... }.
   // Every top-level declaration lives in the scope pushed above; one that
-  // starts with '_' stays private and is simply left out of the table.
+  // starts with '_' stays private and is simply left out of the table, unless
+  // it carries `@Public`.
+  std::unordered_set<std::string> publicNames;
+  if (const auto* block = program ? std::get_if<BlockStmt>(&program->node) : nullptr) {
+    for (const auto& child : block->stmts) {
+      if (!child) continue;
+      if (const auto* let = std::get_if<LetStmt>(&child->node)) {
+        if (let->isPublic) publicNames.insert(let->name);
+      } else if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
+        if (fn->isPublic) publicNames.insert(fn->name);
+      }
+    }
+  }
   int table = allocReg();
   emit(OpCode::NEWTABLE, table, 0, 1);
   for (const auto& entry : scopes_.back().vars) {
     const std::string& name = entry.first;
-    if (name.empty() || name[0] == '_') continue;
+    if (name.empty() || (name[0] == '_' && publicNames.count(name) == 0)) continue;
     int value = allocReg();
     emit(OpCode::GETLOCAL, value, entry.second.slot);
     emit(OpCode::SETTABLE, value, table, -addString(name) - 1);
@@ -3050,17 +3691,37 @@ void Compiler::compileImport(const ImportStmt& import, int line, int col) {
         interfaces.insert(entry.first);
       }
     }
+    // An annotation is a compile-time export too: the parser already made its
+    // name visible, and importing it binds nothing.
+    std::unordered_set<std::string> annotations;
+    if (annotationScanner_) {
+      for (const auto& entry : annotationScanner_(import.module)) {
+        annotations.insert(entry.first);
+      }
+    }
+    // A struct is a compile-time export as well: the parser made its name a type
+    // and `registerImportedStructs` gave it its shape, so importing it binds
+    // nothing. Only the public names count, as everywhere else.
+    std::unordered_set<std::string> structs;
+    if (structScanner_) {
+      for (const auto& entry : structScanner_(import.module)) {
+        if (!entry.first.empty() && entry.first[0] != '_') structs.insert(entry.first);
+      }
+    }
     for (const std::string& name : names) {
       const bool isValue = std::find(module.symbols.begin(), module.symbols.end(), name) !=
                            module.symbols.end();
       if (!isValue && module.enums.find(name) == module.enums.end() &&
-          interfaces.find(name) == interfaces.end()) {
+          interfaces.find(name) == interfaces.end() &&
+          annotations.find(name) == annotations.end() && structs.find(name) == structs.end()) {
         fail("module '" + import.module + "' has no export named '" + name + "'", line, col);
       }
     }
     names.erase(std::remove_if(names.begin(), names.end(),
                                [&](const std::string& name) {
-                                 return interfaces.find(name) != interfaces.end();
+                                 return interfaces.find(name) != interfaces.end() ||
+                                        annotations.find(name) != annotations.end() ||
+                                        structs.find(name) != structs.end();
                                }),
                 names.end());
   }
@@ -3501,6 +4162,24 @@ void Compiler::compileNameImport(const ImportedModule& module,
   }
 }
 
+namespace {
+// The types a C caller can pass and receive without an object model: a scalar,
+// a NUL-terminated byte string, or an opaque handle. Everything else -- a
+// `str`, an array, a map, a range, an error, a `Future`, a class or a struct --
+// needs a convention this ABI does not define, so an `export fn` that mentions
+// one is rejected instead of exported with a shape C cannot describe.
+bool isExportTypeName(const std::string& name) {
+  return name == "int" || name == "double" || name == "bool" || name == "cstring" || name == "ptr";
+}
+// A `ptr` is accepted as a parameter -- the caller's address is boxed into a
+// handle Oskel can use -- but not as a return: the C caller would receive the
+// arena handle, not the address it gave. A `cstring` has a real C spelling in
+// both directions, so it stays.
+bool isExportReturnTypeName(const std::string& name) {
+  return name == "int" || name == "double" || name == "bool" || name == "cstring";
+}
+}  // namespace
+
 void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
   currentLine_ = line;
   currentCol_ = col;
@@ -3511,7 +4190,48 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
   // internal mode, so a user cannot reach that escape by naming a function.
   const bool synthesized = fn.isClassConstructor || (!fn.name.empty() && fn.name[0] == '$');
   if (!synthesized) requireAnnotations(fn.params, fn.returnType, "fn '" + fn.name + "'", line, col);
+  if (fn.isExport) {
+    // `export fn` (PHASE 10.5): the function stays ordinary code, but its
+    // signature must be one a C caller can spell, and the name must be unique
+    // among the module's exports. Both are compile-time facts, so they are
+    // reported here rather than at link time.
+    for (const Param& param : fn.params) {
+      if (!param.type.isPresent() || isExportTypeName(param.type.name)) continue;
+      throw CompileError{"export fn '" + fn.name + "': parameter '" + param.name + "' has type '" +
+                             param.type.name +
+                             "', which a C caller cannot pass; an export takes int, double, "
+                             "bool, cstring or ptr",
+                         line, col, "export-fn-type"};
+    }
+    if (fn.returnType.isPresent() && fn.returnType.name != "void" &&
+        !isExportReturnTypeName(fn.returnType.name)) {
+      throw CompileError{"export fn '" + fn.name + "': return type '" + fn.returnType.name +
+                             "' cannot cross the C boundary; an export returns int, double, "
+                             "bool, cstring or nothing",
+                         line, col, "export-fn-type"};
+    }
+    if (!fn.params.empty() && fn.params.back().variadic) {
+      throw CompileError{
+          "export fn '" + fn.name + "' cannot be variadic: a C caller needs a fixed signature",
+          line, col, "export-fn-variadic"};
+    }
+    for (const ExportedFunction& existing : bc_.exportedFns) {
+      if (existing.name == fn.name) {
+        throw CompileError{"export fn '" + fn.name + "' is exported twice", line, col,
+                           "export-fn-duplicate"};
+      }
+    }
+    ExportedFunction entry;
+    entry.name = fn.name;
+    entry.returnType = fn.returnType.isPresent() ? fn.returnType.name : std::string("void");
+    for (const Param& param : fn.params) entry.paramTypes.push_back(param.type.name);
+    bc_.exportedFns.push_back(std::move(entry));
+  }
   int reg = allocReg();
+  // The body of a deprecated function may call itself (directly, or through a
+  // closure it creates); that is recursion, not a use the author can remove, so
+  // the warning is suppressed while it is compiled.
+  if (fn.deprecation.present) deprecatedBodies_.push_back(fn.name);
   if (fn.isNative) {
     // A `native fn` has no body: it binds the name to the function the host
     // registered under the same name (the registry `registerBuiltins` fills).
@@ -3540,6 +4260,7 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
                                      std::string(), false);
     emit(OpCode::CLOSURE, reg, child);
   }
+  if (fn.deprecation.present) deprecatedBodies_.pop_back();
 
   if (inGlobalScope()) {
     // Top-level functions are globals; the interpreter hoists them in the global
@@ -3563,6 +4284,7 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
       functionReturnTypes_.erase(fn.name);
       asyncReturnTypes_.erase(fn.name);
       functionParams_.erase(fn.name);
+      functionTypeParams_.erase(fn.name);
     } else {
       if (fn.isAsync) {
         // An async function returns `Future` at the call site; its annotation
@@ -3582,6 +4304,11 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
       // parameter's type. A function defined inside another body is *not*
       // global, so its entry must not leak a signature to the enclosing scope.
       functionParams_[fn.name] = fn.params;
+      if (fn.typeParams.empty()) {
+        functionTypeParams_.erase(fn.name);
+      } else {
+        functionTypeParams_[fn.name] = fn.typeParams;
+      }
       nativeSigs_.erase(fn.name);
     }
     // `@MustUse` (PHASE 6.7.5) is tracked separately from the signature: a
@@ -3591,19 +4318,26 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
     } else {
       mustUseGlobals_.erase(fn.name);
     }
+    // `@Deprecated` is tracked for every global function, natives included.
+    // The binding that wins is the one whose declaration was compiled last.
+    if (fn.deprecation.present) {
+      deprecatedGlobals_[fn.name] = fn.deprecation;
+    } else {
+      deprecatedGlobals_.erase(fn.name);
+    }
   } else {
     // Local declaration: a frame slot holding the closure value (PHASE 6b).
     // `compileBlockBody` reserves the slot so mutual recursion resolves and a
     // later declaration can reuse the same cell; fill it in place.
-    auto predeclared = predeclaredFnSlots_.find(&fn);
-    if (predeclared != predeclaredFnSlots_.end()) {
-      int slot = predeclared->second;
+    if (fn.predeclaredSlot >= 0) {
+      int slot = fn.predeclaredSlot;
       if (boxLocals_) {
         emitBoxedLocalWrite(slot, reg, currentLine_, currentCol_);
       } else {
         emit(OpCode::SETLOCAL, reg, slot);
       }
       LocalVar var{fn.name, slot, false, TypeRef{"function", false}, fn.isNative, fn.mustUse};
+      var.deprecation = fn.deprecation;
       var.boxed = boxLocals_;
       scopes_.back().vars[fn.name] = var;
     } else {
@@ -3616,6 +4350,7 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
         }
         existing->second.isNative = fn.isNative;
         existing->second.isMustUse = fn.mustUse;
+        existing->second.deprecation = fn.deprecation;
       } else {
         int slot = declareLocal(fn.name, false, TypeRef{"function", false});
         if (boxLocals_) {
@@ -3627,6 +4362,7 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
         }
         scopes_.back().vars[fn.name].isNative = fn.isNative;
         scopes_.back().vars[fn.name].isMustUse = fn.mustUse;
+        scopes_.back().vars[fn.name].deprecation = fn.deprecation;
       }
     }
   }
@@ -3661,6 +4397,11 @@ void Compiler::compileStructDecl(const StructDeclStmt& decl, int line, int col) 
          line, col);
   }
   structDefs_[decl.name] = decl.fields;
+  if (!decl.typeParams.empty()) {
+    structTypeParams_[decl.name] = decl.typeParams;
+  } else {
+    structTypeParams_.erase(decl.name);
+  }
 }
 
 // Registers every `struct` declared directly in `block` before anything else in
@@ -3672,6 +4413,11 @@ void Compiler::registerStructDecls(const BlockStmt& block) {
     if (!child) continue;
     if (const auto* decl = std::get_if<StructDeclStmt>(&child->node)) {
       structDefs_[decl->name] = decl->fields;
+      if (!decl->typeParams.empty()) {
+        structTypeParams_[decl->name] = decl->typeParams;
+      } else {
+        structTypeParams_.erase(decl->name);
+      }
     }
   }
 }
@@ -3785,6 +4531,73 @@ void Compiler::registerImportedEnums(const BlockStmt& block) {
   }
 }
 
+// Registers the `struct` shapes the block's imports bind. A struct is
+// compile-time metadata, so an imported one is invisible to `structDefs_` until
+// this runs: a literal of it would be rejected as an unknown struct and an
+// `extern "C"` signature naming it would be marshalled as a scalar. The rules
+// match `registerImportedEnums`: a selective or wildcard import exposes the
+// names bare, a qualified or aliased one as `<binding>.<Name>`, and a local
+// declaration of the same name wins.
+void Compiler::registerImportedStructs(const BlockStmt& block) {
+  if (!structScanner_) return;
+  auto registerOne = [&](const std::string& visible, const Parser::StructInfo& info) {
+    if (visible.empty()) return;
+    if (structDefs_.count(visible) != 0 || classNames_.count(visible) != 0 ||
+        enumNames_.count(visible) != 0) {
+      return;
+    }
+    structDefs_[visible] = info.fields;
+    if (!info.typeParams.empty()) {
+      structTypeParams_[visible] = info.typeParams;
+    } else {
+      structTypeParams_.erase(visible);
+    }
+  };
+  for (const auto& child : block.stmts) {
+    if (!child) continue;
+    const auto* import = std::get_if<ImportStmt>(&child->node);
+    if (!import) continue;
+    // Read the shapes through the cached scanner the parser already uses. Loading
+    // the module here would run its body's imports before the import statement
+    // does (see `registerImportedEnums`).
+    const auto structs = structScanner_(import->module);
+    if (structs.empty()) continue;
+    if (import->mode == ImportStmt::Mode::Selective) {
+      for (const std::string& name : import->names) {
+        if (name.empty() || name[0] == '_') continue;
+        auto found = structs.find(name);
+        if (found != structs.end()) registerOne(name, found->second);
+      }
+      continue;
+    }
+    if (import->mode == ImportStmt::Mode::Wildcard) {
+      for (const auto& entry : structs) {
+        if (entry.first.empty() || entry.first[0] == '_') continue;
+        registerOne(entry.first, entry.second);
+      }
+      continue;
+    }
+    // Qualified (optionally aliased): `geom.Point`, `g.Point`, `pkg.geom.Point`.
+    const std::string bindingPath = import->alias.empty() ? import->module : import->alias;
+    for (const auto& entry : structs) {
+      if (entry.first.empty() || entry.first[0] == '_') continue;
+      registerOne(bindingPath + "." + entry.first, entry.second);
+    }
+    if (import->alias.empty()) {
+      const std::size_t dot = import->module.rfind('.');
+      if (dot != std::string::npos) {
+        const std::string shortName = import->module.substr(dot + 1);
+        if (shortName != import->module.substr(0, import->module.find('.'))) {
+          for (const auto& entry : structs) {
+            if (entry.first.empty() || entry.first[0] == '_') continue;
+            registerOne(shortName + "." + entry.first, entry.second);
+          }
+        }
+      }
+    }
+  }
+}
+
 // Collects the top-level binding names of `block` before anything is emitted.
 // A declared binding shadows a bare enum member, so resolving `RED` must not
 // depend on whether the declaration was compiled before the use (a hoisted
@@ -3891,6 +4704,18 @@ void Compiler::registerMustUseDecls(const BlockStmt& block) {
   }
 }
 
+// The `@Deprecated` counterpart of `registerMustUseDecls`. A native is included
+// here, because its flag lives in this set rather than in `NativeSig`.
+void Compiler::registerDeprecatedDecls(const BlockStmt& block) {
+  if (!inGlobalScope()) return;
+  for (const auto& child : block.stmts) {
+    if (!child) continue;
+    if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
+      if (fn->deprecation.present) deprecatedGlobals_[fn->name] = fn->deprecation;
+    }
+  }
+}
+
 // `asm fn` (PHASE 13) is a native binding whose implementation is machine
 // code. The compiler validates the C-ABI signature with the same rules as
 // `extern "C"` and records the body on the proto for the AOT backend; the
@@ -3898,63 +4723,53 @@ void Compiler::registerMustUseDecls(const BlockStmt& block) {
 // registers the signature for call-site checking. The VM and WebAssembly never
 // execute the body: the VM seeds a trap and WebAssembly rejects a used one.
 //
-// This slice keeps the body straight-line and GPR-only, so a struct, a
-// callback, a variadic parameter or a floating-point parameter/return is
-// rejected here instead of being silently marshalled into the wrong register.
+// The AOT prologue normalizes the target ABI into a target-neutral body
+// contract: integer/pointer/callback parameters use the GPRs, float/double
+// parameters use the SSE registers, a struct parameter arrives as a pointer to
+// a private copy in the next GPR, a struct return uses `r10` as its buffer
+// pointer, and a C variadic exposes its tail through `r11` (frame) and `r12`
+// (count). The compiler only rejects shapes the FFI vocabulary cannot describe;
+// the register budget and the aggregate layout are checked while lowering.
 void Compiler::compileAsmSignature(const FnDeclStmt& fn, int line, int col) {
   std::vector<ffi::TypeSpec> paramTypes;
   paramTypes.reserve(fn.params.size());
   for (const Param& param : fn.params) {
     if (param.variadic) {
-      fail("asm function '" + fn.name + "' cannot be variadic", line, col);
+      fail("asm function '" + fn.name +
+               "' cannot use a rest parameter; use a bare '...' for a C variadic",
+           line, col);
     }
     rejectUnionForFfi(param.type, "parameter of asm function '" + fn.name + "'", line, col);
     ffi::TypeSpec spec = resolveTypeSpec(param.type);
-    if (spec.isStruct || spec.isCallback) {
-      fail("asm function '" + fn.name +
-               "': only scalar integer and pointer parameters are supported by the x86-64 "
-               "backend",
-           line, col);
-    }
-    ffi::ParamClass cls = ffi::ParamClass::Int;
-    if (!ffi::classifyParam(spec.scalarType, cls)) {
-      fail("asm function '" + fn.name + "': unsupported parameter type '" + spec.scalarType + "'",
-           line, col);
-    }
-    if (cls == ffi::ParamClass::Float || cls == ffi::ParamClass::Double) {
-      fail("asm function '" + fn.name +
-               "': floating-point parameters are not supported yet (the body is GPR-only)",
-           line, col);
+    if (!spec.isStruct && !spec.isCallback) {
+      if (ffi::ParamClass ignored = ffi::ParamClass::Int;
+          !ffi::classifyParam(spec.scalarType, ignored)) {
+        fail("asm function '" + fn.name + "': unsupported parameter type '" + spec.scalarType + "'",
+             line, col);
+      }
     }
     paramTypes.push_back(std::move(spec));
   }
   rejectUnionForFfi(fn.returnType, "return type of asm function '" + fn.name + "'", line, col);
   ffi::TypeSpec returnType = resolveTypeSpec(fn.returnType);
-  if (returnType.isStruct || returnType.isCallback) {
-    fail("asm function '" + fn.name +
-             "': only scalar integer and pointer returns are supported by the x86-64 backend",
-         line, col);
+  if (returnType.isCallback) {
+    fail("asm function '" + fn.name + "': a callback cannot be a return type", line, col);
   }
-  ffi::ReturnClass ret = ffi::ReturnClass::Int;
-  if (!returnType.scalarType.empty() && returnType.scalarType != "void") {
+  if (!returnType.isStruct && !returnType.scalarType.empty() && returnType.scalarType != "void") {
+    ffi::ReturnClass ret = ffi::ReturnClass::Int;
     if (!ffi::classifyReturn(returnType.scalarType, ret)) {
       fail(
           "asm function '" + fn.name + "': unsupported return type '" + returnType.scalarType + "'",
           line, col);
     }
-    if (ret == ffi::ReturnClass::Float || ret == ffi::ReturnClass::Double) {
-      fail("asm function '" + fn.name +
-               "': floating-point returns are not supported yet (the body is GPR-only)",
-           line, col);
-    }
   }
   const std::string problem =
-      ffi::validateSignature(paramTypes, returnType, /*cVariadic=*/false, abiCapabilities_);
+      ffi::validateSignature(paramTypes, returnType, fn.cVariadic, abiCapabilities_);
   if (!problem.empty()) fail("asm function '" + fn.name + "': " + problem, line, col);
   // An `asm fn` and an `extern "C"` symbol share one name space: the engine and
   // the AOT backend bind a name once, so two declarations with different
   // signatures would silently use the wrong one.
-  const std::string signature = ffi::canonicalSignature(paramTypes, returnType, false);
+  const std::string signature = ffi::canonicalSignature(paramTypes, returnType, fn.cVariadic);
   auto previous = externSignatures_.find(fn.name);
   if (previous != externSignatures_.end() && previous->second != signature) {
     fail("asm function '" + fn.name + "' conflicts with another declaration of the same name (" +
@@ -3963,7 +4778,7 @@ void Compiler::compileAsmSignature(const FnDeclStmt& fn, int line, int col) {
   }
   externSignatures_[fn.name] = signature;
   bc_.asmFns.push_back(
-      AsmFunction{fn.name, std::move(paramTypes), std::move(returnType), fn.asmBody});
+      AsmFunction{fn.name, std::move(paramTypes), std::move(returnType), fn.cVariadic, fn.asmBody});
 }
 
 // An `extern "C" { ... }` block emits no bytecode of its own: each declaration
@@ -4221,6 +5036,11 @@ int Compiler::compileFunctionProto(const std::string& name, const std::vector<Pa
   // Save the parent chunk and its compilation state. Functions are compiled
   // into their own proto with fresh registers, locals, scopes and loops.
   Bytecode parent = std::move(bc_);
+  // The narrowing of the enclosing frame does not apply to this body: its local
+  // slots restart at zero, and the body may run after the branch that narrowed
+  // a variable has exited.
+  NarrowingState parentNarrowing = std::move(narrowing_);
+  narrowing_ = NarrowingState{};
   auto parentUpvalueNames = std::move(currentUpvalueNames_);
   const int parentNextReg = nextReg_;
   const int parentMaxReg = maxReg_;
@@ -4338,7 +5158,7 @@ int Compiler::compileFunctionProto(const std::string& name, const std::vector<Pa
   }
 
   if (!body) {
-    fail("internal compiler error: function body is missing", line, col);
+    fail("internal compiler error: function body is missing", line, col, diag::kInternal);
   }
   if (const auto* block = std::get_if<BlockStmt>(&body->node)) {
     compileBlockBody(*block);
@@ -4393,6 +5213,7 @@ int Compiler::compileFunctionProto(const std::string& name, const std::vector<Pa
 
   int index = static_cast<int>(bc_.children.size());
   bc_.children.push_back(std::make_shared<Bytecode>(std::move(proto)));
+  narrowing_ = std::move(parentNarrowing);
   return index;
 }
 
@@ -4416,8 +5237,8 @@ int Compiler::compileAsyncFunctionValue(const std::string& name, const std::vect
     ExprPtr value =
         makeExpr(IndexExpr{std::move(args), literal(Value(static_cast<int64_t>(i)))}, line, col);
     TypeRef type = param.variadic ? TypeRef{"array", false} : param.type;
-    bodyStatements.push_back(
-        makeStmt(LetStmt{param.name, type, std::move(value), Tok::Let}, line, col));
+    bodyStatements.push_back(makeStmt(
+        LetStmt{param.name, type, std::move(value), Tok::Let, -1, DocComment{}}, line, col));
   }
   if (const auto* block = std::get_if<BlockStmt>(&body->node)) {
     for (const StmtPtr& statement : block->stmts) bodyStatements.push_back(statement);
@@ -4432,7 +5253,13 @@ int Compiler::compileAsyncFunctionValue(const std::string& name, const std::vect
   int stepReg = allocReg();
   emit(OpCode::CLOSURE, stepReg, stepChild);
   int stepSlot = declareLocal("$asyncStep", false, TypeRef{"function", false});
-  emit(OpCode::DECLLOCAL, stepReg, stepSlot);
+  if (boxLocals_) {
+    int box = emitBoxNew(stepReg, line, col);
+    emit(OpCode::DECLLOCAL, box, stepSlot);
+    freeReg();
+  } else {
+    emit(OpCode::DECLLOCAL, stepReg, stepSlot);
+  }
   freeReg();
 
   // The factory is what the function name binds to. It builds the pending
@@ -4464,11 +5291,12 @@ int Compiler::compileAsyncFunctionValue(const std::string& name, const std::vect
   std::vector<StmtPtr> factoryStatements;
   factoryStatements.push_back(
       makeStmt(LetStmt{"$future", TypeRef{}, makeExpr(MapExpr{std::move(futureEntries)}, line, col),
-                       Tok::Let},
+                       Tok::Let, -1, DocComment{}},
                line, col));
-  factoryStatements.push_back(makeStmt(
-      LetStmt{"$task", TypeRef{}, makeExpr(MapExpr{std::move(taskEntries)}, line, col), Tok::Let},
-      line, col));
+  factoryStatements.push_back(
+      makeStmt(LetStmt{"$task", TypeRef{}, makeExpr(MapExpr{std::move(taskEntries)}, line, col),
+                       Tok::Let, -1, DocComment{}},
+               line, col));
   ExprPtr taskId =
       makeExpr(IndexExpr{variable("$task"), literal(Value(std::string("id")))}, line, col);
   factoryStatements.push_back(makeStmt(
@@ -4551,14 +5379,13 @@ int Compiler::compileLambda(const LambdaExpr& lambda, int line, int col) {
   // frame, which would dangle a reference into it.
   const std::string owner = lambda.ownerClass.empty() ? currentOwnerClass_ : lambda.ownerClass;
   const std::string name = lambda.name.empty() ? "<anonymous>" : lambda.name;
-  // Only a lambda the source actually wrote is checked, and only its
-  // parameters: the parser synthesizes one per class method (whose signature the
-  // class declaration already validates) and the grammar has no `: ret` position
-  // for a lambda, so its return type comes from the body.
-  if (lambda.name.empty() && lambda.ownerClass.empty()) {
-    requireAnnotations(lambda.params, lambda.returnType, "a lambda", line, col,
-                       /*requireReturnType=*/false);
-  }
+  // A lambda infers its parameter types from its context -- a call argument's
+  // callback, or the annotation on the binding it is assigned to -- and is
+  // dynamic when there is none, so a lambda is never rejected here. Only a named
+  // `fn` must spell out every type (see `requireAnnotations`). The parser
+  // synthesizes a lambda per class method (whose signature the class
+  // declaration already validates), and the grammar has no `: ret` position, so
+  // the return type comes from the body.
   if (lambda.isAsync) {
     return compileAsyncFunctionValue(name, lambda.params, lambda.body, line, col, lambda.returnType,
                                      owner);
@@ -4570,41 +5397,555 @@ int Compiler::compileLambda(const LambdaExpr& lambda, int line, int col) {
   return reg;
 }
 
+void Compiler::narrowTo(NarrowingState& state, const Expr& target, const TypeRef& type) const {
+  if (!type.isPresent()) return;
+  const auto* variable = std::get_if<VariableExpr>(&target.node);
+  if (variable == nullptr) return;
+  LocalVar local;
+  if (resolveLocal(variable->name, local)) {
+    state.locals[local.slot] = type;
+    return;
+  }
+  // An upvalue is not typed by `inferExprType`, so a narrowing on it would be
+  // invisible; skip it rather than record a global entry that names a local of
+  // an enclosing frame.
+  if (currentUpvalueNames_.count(variable->name) != 0) return;
+  state.globals[variable->name] = type;
+}
+
+TypeRef Compiler::narrowedTypeOf(const Expr& target, const NarrowingState& state) const {
+  const auto* variable = std::get_if<VariableExpr>(&target.node);
+  if (variable != nullptr) {
+    LocalVar local;
+    if (resolveLocal(variable->name, local)) {
+      auto narrowed = state.locals.find(local.slot);
+      if (narrowed != state.locals.end()) return narrowed->second;
+    } else {
+      auto narrowed = state.globals.find(variable->name);
+      if (narrowed != state.globals.end()) return narrowed->second;
+    }
+  }
+  return inferExprType(target);
+}
+
+TypeRef Compiler::withoutNullability(const Expr& target, const NarrowingState& state) const {
+  TypeRef type = narrowedTypeOf(target, state);
+  if (!type.isPresent()) return TypeRef{};
+  type.nullable = false;
+  return type;
+}
+
+TypeRef Compiler::complementFor(const Expr& target, const std::string& member,
+                                const NarrowingState& state) const {
+  TypeRef current = narrowedTypeOf(target, state);
+  if (!current.isPresent() || current.name == "any") return TypeRef{};
+  if (current.isUnion()) {
+    TypeRef result;
+    bool any = false;
+    for (const std::string& alternative : current.members()) {
+      if (alternative == member) continue;
+      if (!any) {
+        result.name = alternative;
+        any = true;
+      } else if (alternative != result.name) {
+        result.alternatives.push_back(alternative);
+      }
+    }
+    if (!any) return TypeRef{};
+    result.nullable = current.nullable && member != "nil";
+    return result;
+  }
+  if (current.name == member) {
+    // The only member is gone; all that can remain is `nil`.
+    if (current.nullable && member != "nil") return TypeRef{"nil", false};
+    return TypeRef{};
+  }
+  // Removing a member the type never had leaves it unchanged, and the declared
+  // type already says so.
+  return TypeRef{};
+}
+
+void Compiler::collectNarrowing(const Expr& condition, bool positive, NarrowingState& state) const {
+  if (const auto* unary = std::get_if<UnaryExpr>(&condition.node)) {
+    if (unary->op == Tok::Bang) {
+      collectNarrowing(*unary->operand, !positive, state);
+      return;
+    }
+  }
+  if (const auto* binary = std::get_if<BinaryExpr>(&condition.node)) {
+    if (binary->op == Tok::AmpAmp) {
+      // A true conjunction proves both sides; a false one proves neither, since
+      // either operand may have failed.
+      if (positive) {
+        collectNarrowing(*binary->lhs, true, state);
+        collectNarrowing(*binary->rhs, true, state);
+      }
+      return;
+    }
+    if (binary->op == Tok::PipePipe) {
+      // Only a false disjunction proves both sides false.
+      if (!positive) {
+        collectNarrowing(*binary->lhs, false, state);
+        collectNarrowing(*binary->rhs, false, state);
+      }
+      return;
+    }
+    if (binary->op == Tok::EqEq || binary->op == Tok::BangEq) {
+      const bool equal = binary->op == Tok::EqEq;
+      const bool matches = positive == equal;
+
+      // `type(x) == "T"` / `"T" == type(x)`. The call is only the builtin when
+      // the name is not shadowed by a binding.
+      LocalVar local;
+      const bool typeIsBuiltin = !resolveLocal("type", local) &&
+                                 currentUpvalueNames_.count("type") == 0 &&
+                                 declaredGlobals_.count("type") == 0;
+      const Expr* subject = nullptr;
+      std::string member;
+      if (typeIsBuiltin) {
+        auto typeSubject = [&](const Expr& callExpr, const Expr& value) -> const Expr* {
+          const auto* call = std::get_if<CallExpr>(&callExpr.node);
+          if (call == nullptr || call->args.size() != 1) return nullptr;
+          const auto* callee = std::get_if<VariableExpr>(&call->callee->node);
+          if (callee == nullptr || callee->name != "type") return nullptr;
+          const auto* literal = std::get_if<LiteralExpr>(&value.node);
+          if (literal == nullptr || !literal->value.isStr()) return nullptr;
+          member = literal->value.asStr();
+          return call->args[0].get();
+        };
+        subject = typeSubject(*binary->lhs, *binary->rhs);
+        if (subject == nullptr) subject = typeSubject(*binary->rhs, *binary->lhs);
+      }
+      if (subject != nullptr) {
+        if (matches) {
+          narrowTo(state, *subject, TypeRef{member, false});
+        } else {
+          TypeRef rest = complementFor(*subject, member, state);
+          if (rest.isPresent()) narrowTo(state, *subject, rest);
+        }
+        return;
+      }
+
+      // `x == nil` / `x != nil`: the false branch of one is the true branch of
+      // the other, so both spellings narrow the same way.
+      const Expr* nilSubject = nullptr;
+      if (isNilLiteral(*binary->rhs) && std::get_if<VariableExpr>(&binary->lhs->node) != nullptr) {
+        nilSubject = binary->lhs.get();
+      } else if (isNilLiteral(*binary->lhs) &&
+                 std::get_if<VariableExpr>(&binary->rhs->node) != nullptr) {
+        nilSubject = binary->rhs.get();
+      }
+      if (nilSubject != nullptr) {
+        if (matches) {
+          narrowTo(state, *nilSubject, TypeRef{"nil", false});
+        } else {
+          TypeRef rest = withoutNullability(*nilSubject, state);
+          if (rest.isPresent()) narrowTo(state, *nilSubject, rest);
+        }
+      }
+      return;
+    }
+    return;
+  }
+  if (const auto* call = std::get_if<CallExpr>(&condition.node)) {
+    if (call->args.size() != 1) return;
+    const auto* callee = std::get_if<VariableExpr>(&call->callee->node);
+    if (callee == nullptr || callee->name != "isError") return;
+    LocalVar local;
+    if (resolveLocal("isError", local) || currentUpvalueNames_.count("isError") != 0 ||
+        declaredGlobals_.count("isError") != 0) {
+      return;
+    }
+    const Expr& subject = *call->args[0];
+    if (positive) {
+      narrowTo(state, subject, TypeRef{"error", false});
+    } else {
+      TypeRef rest = complementFor(subject, "error", state);
+      if (rest.isPresent()) narrowTo(state, subject, rest);
+    }
+  }
+}
+
 void Compiler::compileIf(const IfStmt& s) {
   int condition = compileExpr(*s.condition);
   int elseJump = emitJump(OpCode::JMP_IF_FALSE, condition);
   freeReg();
 
+  // The condition is compiled, so an upvalue it mentioned is now known and
+  // `collectNarrowing` will not mistake it for a global. Each branch gets its
+  // own copy of the narrowing in force; a nested `else if` starts from the
+  // negation of the outer condition.
+  const NarrowingState saved = narrowing_;
+  NarrowingState thenState = narrowing_;
+  collectNarrowing(*s.condition, true, thenState);
+  NarrowingState elseState = narrowing_;
+  collectNarrowing(*s.condition, false, elseState);
+
   // The `then` branch always creates a scope, like `execBlock(..., true)`.
+  narrowing_ = std::move(thenState);
   compileScopedBlock(*s.thenBranch);
+  // A `then` branch that cannot fall through means reaching the statement after
+  // the `if` proves the condition false, so the negation stays in force there.
+  const bool thenExits = stmtAlwaysExits(*s.thenBranch);
 
   if (s.elseBranch) {
     int endJump = emitJump(OpCode::JMP);
     patchJump(elseJump, currentOffset());
     // `else { ... }` creates a scope because it is a BlockStmt; `else if` is
     // compiled in the current scope, exactly like `exec` in the interpreter.
+    narrowing_ = std::move(elseState);
     compileStmt(*s.elseBranch);
     patchJump(endJump, currentOffset());
+    narrowing_ = saved;
   } else {
     patchJump(elseJump, currentOffset());
+    narrowing_ = thenExits ? std::move(elseState) : saved;
   }
 }
 
+// ------------------------------------------------------- the implicit arena mark
+//
+// A loop is the shape the arena cannot bound on its own: the frame rewind
+// (`protoReleasesArena`, PHASE 14.1) fires once, when the frame returns, and a
+// streaming loop usually stores into a container declared outside it -- exactly
+// the escape that rule refuses -- so an iteration's temporaries pile up until
+// the function ends. The explicit pair (`arenaMark`/`arenaRelease`, item 49)
+// solves it, but asking the programmer to write it puts a memory detail in the
+// source of every hot loop. This pass adds it: when an iteration provably keeps
+// its allocations to itself, the compiler emits the same pair itself.
+//
+// The rule is a fail-closed whitelist. `arenaStmtIsClean`/`arenaExprIsClean`
+// accept only the node kinds whose evaluation cannot move an arena value out of
+// the iteration -- a call to a builtin that keeps no argument, a closure, a
+// `defer`, a `try` and an `async` form are all refused -- and an assignment is
+// accepted only when its value is provably a scalar (`arenaShapeOf`), because
+// `last = str(x)` would hand out text the release is about to free. A node kind
+// the walk does not list refuses the mark, so a language addition is safe by
+// default instead of silently mis-compiled.
+namespace {
+
+bool isScalarTypeName(const std::string& name) {
+  return name == "int" || name == "double" || name == "float" || name == "bool" || name == "nil";
+}
+
+// Builtins whose *result* is a scalar whatever the arguments are, so assigning
+// one to a variable declared outside the loop hands nothing into the arena.
+// `str`, `repr`, `chr`, `type` and `input` answer a string and are deliberately
+// absent.
+bool scalarResultBuiltin(const std::string& name) {
+  static const char* const kNames[] = {"len",  "ord",   "int",  "double", "bool", "isError",
+                                       "abs",  "min",   "max",  "floor",  "ceil", "round",
+                                       "sqrt", "clock", "time", "random", "seed", "memSize"};
+  for (const char* candidate : kNames) {
+    if (name == candidate) return true;
+  }
+  return false;
+}
+
+bool isComparisonOrLogical(Tok op) {
+  return op == Tok::EqEq || op == Tok::BangEq || op == Tok::Lt || op == Tok::LtEq ||
+         op == Tok::Gt || op == Tok::GtEq || op == Tok::AmpAmp || op == Tok::PipePipe;
+}
+
+}  // namespace
+
+Compiler::ArenaShape Compiler::arenaShapeOf(const Expr& expr) const {
+  if (const auto* literal = std::get_if<LiteralExpr>(&expr.node)) {
+    return isScalarTypeName(literal->value.typeName()) ? ArenaShape::Scalar : ArenaShape::Arena;
+  }
+  if (const auto* variable = std::get_if<VariableExpr>(&expr.node)) {
+    LocalVar local;
+    if (resolveLocal(variable->name, local)) {
+      const TypeRef& type = local.type;
+      if (type.isPresent() && !type.isUnion() && isScalarTypeName(type.name)) {
+        return ArenaShape::Scalar;
+      }
+      return ArenaShape::Unknown;
+    }
+    // A top-level `var total = 0` is typed by `declareGlobalType`, so a loop at
+    // the top level reads the same answer a loop in a function gets.
+    TypeRef global;
+    if (lookupGlobalType(variable->name, global) && global.isPresent() && !global.isUnion() &&
+        isScalarTypeName(global.name)) {
+      return ArenaShape::Scalar;
+    }
+    return ArenaShape::Unknown;
+  }
+  if (const auto* unary = std::get_if<UnaryExpr>(&expr.node)) {
+    return arenaShapeOf(*unary->operand) == ArenaShape::Scalar ? ArenaShape::Scalar
+                                                               : ArenaShape::Unknown;
+  }
+  if (const auto* binary = std::get_if<BinaryExpr>(&expr.node)) {
+    // A comparison or a logical operator answers a bool from any two operands.
+    if (isComparisonOrLogical(binary->op)) return ArenaShape::Scalar;
+    // Arithmetic is scalar only when both sides are: `+` on either a string or
+    // an unknown operand builds a string, which lives in the arena.
+    if (arenaShapeOf(*binary->lhs) == ArenaShape::Scalar &&
+        arenaShapeOf(*binary->rhs) == ArenaShape::Scalar) {
+      return ArenaShape::Scalar;
+    }
+    return ArenaShape::Unknown;
+  }
+  if (const auto* ternary = std::get_if<TernaryExpr>(&expr.node)) {
+    // Only the branches' shape matters: the condition is read, never stored.
+    return arenaShapeOf(*ternary->thenExpr) == ArenaShape::Scalar &&
+                   arenaShapeOf(*ternary->elseExpr) == ArenaShape::Scalar
+               ? ArenaShape::Scalar
+               : ArenaShape::Unknown;
+  }
+  if (const auto* assign = std::get_if<AssignExpr>(&expr.node)) {
+    // An assignment answers the value it stored, so `s = s + i * 2` is scalar
+    // when both sides are. Without this case the shape was unknown, which set
+    // `arenaAllocates_` and gave every loop with a plain assignment an arena
+    // pair -- `arith` paid a rewind call per iteration for garbage that did
+    // not exist. A compound operator combines the target and the value, so a
+    // `s += 1` on a string stays unknown; `++`/`--` answer the target.
+    if (assign->value == nullptr) return arenaShapeOf(*assign->target);
+    if (assign->op == Tok::Eq) return arenaShapeOf(*assign->value);
+    return arenaShapeOf(*assign->target) == ArenaShape::Scalar &&
+                   arenaShapeOf(*assign->value) == ArenaShape::Scalar
+               ? ArenaShape::Scalar
+               : ArenaShape::Unknown;
+  }
+  if (const auto* assertion = std::get_if<NonNullExpr>(&expr.node)) {
+    return arenaShapeOf(*assertion->operand);
+  }
+  if (const auto* call = std::get_if<CallExpr>(&expr.node)) {
+    if (const auto* callee = std::get_if<VariableExpr>(&call->callee->node)) {
+      LocalVar local;
+      // A local, a global the program declared or a class of the same name is
+      // not the builtin, so its result is not known here.
+      if (!resolveLocal(callee->name, local) && userGlobals_.count(callee->name) == 0 &&
+          scalarResultBuiltin(callee->name)) {
+        return ArenaShape::Scalar;
+      }
+    }
+    return ArenaShape::Unknown;
+  }
+  return ArenaShape::Unknown;
+}
+
+bool Compiler::arenaExprIsClean(const Expr& expr) const {
+  // Anything whose value is not provably a scalar may build a string, an array
+  // or a map, which is what makes the pair worth its two instructions.
+  if (arenaShapeOf(expr) != ArenaShape::Scalar) arenaAllocates_ = true;
+  return std::visit(
+      [&](const auto& node) {
+        using T = std::decay_t<decltype(node)>;
+        if constexpr (std::is_same_v<T, LiteralExpr> || std::is_same_v<T, VariableExpr>) {
+          return true;
+        } else if constexpr (std::is_same_v<T, InterpExpr>) {
+          for (const InterpPart& part : node.parts) {
+            if (part.isText()) continue;
+            if (part.expr() == nullptr || !arenaExprIsClean(*part.expr())) return false;
+          }
+          return true;
+        } else if constexpr (std::is_same_v<T, ArrayExpr>) {
+          for (const ExprPtr& element : node.elements) {
+            if (element == nullptr || !arenaExprIsClean(*element)) return false;
+          }
+          return true;
+        } else if constexpr (std::is_same_v<T, MapExpr>) {
+          for (const MapEntry& entry : node.entries) {
+            if (entry.keyExpr != nullptr && !arenaExprIsClean(*entry.keyExpr)) return false;
+            if (entry.value == nullptr || !arenaExprIsClean(*entry.value)) return false;
+          }
+          return true;
+        } else if constexpr (std::is_same_v<T, StructLitExpr>) {
+          for (const StructLitEntry& entry : node.entries) {
+            if (entry.value == nullptr || !arenaExprIsClean(*entry.value)) return false;
+          }
+          return true;
+        } else if constexpr (std::is_same_v<T, UnaryExpr>) {
+          return node.operand != nullptr && arenaExprIsClean(*node.operand);
+        } else if constexpr (std::is_same_v<T, BinaryExpr>) {
+          return node.lhs != nullptr && node.rhs != nullptr && arenaExprIsClean(*node.lhs) &&
+                 arenaExprIsClean(*node.rhs);
+        } else if constexpr (std::is_same_v<T, AssignExpr>) {
+          // Only a plain variable may be assigned, and only a scalar. A write
+          // into a container is refused whatever the value is: the container's
+          // *storage* lives in the arena, so `out[len(out)] = 0` on an array
+          // declared outside the loop can reallocate the element block above the
+          // mark while `out` still points at it -- the release then frees the
+          // array the next turn writes through. The key has the same problem
+          // (`m["k${i}"] = v` stores the built key), and a field write is a
+          // container write too. Both were real mis-compiles before this rule.
+          if (node.target == nullptr || std::get_if<VariableExpr>(&node.target->node) == nullptr) {
+            return false;
+          }
+          if (node.value != nullptr && arenaShapeOf(*node.value) != ArenaShape::Scalar) {
+            return false;
+          }
+          return arenaExprIsClean(*node.target) &&
+                 (node.value == nullptr || arenaExprIsClean(*node.value));
+        } else if constexpr (std::is_same_v<T, TernaryExpr>) {
+          return node.condition != nullptr && node.thenExpr != nullptr &&
+                 node.elseExpr != nullptr && arenaExprIsClean(*node.condition) &&
+                 arenaExprIsClean(*node.thenExpr) && arenaExprIsClean(*node.elseExpr);
+        } else if constexpr (std::is_same_v<T, CallExpr>) {
+          // Only a direct call of a builtin that keeps no argument: a method
+          // (`xs.push(i)`) stores the value, and user code may do anything.
+          const auto* callee = std::get_if<VariableExpr>(&node.callee->node);
+          if (callee == nullptr || !builtinKeepsNoArguments(callee->name)) return false;
+          LocalVar local;
+          if (resolveLocal(callee->name, local) || userGlobals_.count(callee->name) != 0) {
+            return false;
+          }
+          for (const ExprPtr& arg : node.args) {
+            if (arg == nullptr || !arenaExprIsClean(*arg)) return false;
+          }
+          return true;
+        } else if constexpr (std::is_same_v<T, IndexExpr>) {
+          return node.object != nullptr && node.index != nullptr &&
+                 arenaExprIsClean(*node.object) && arenaExprIsClean(*node.index);
+        } else if constexpr (std::is_same_v<T, SliceExpr>) {
+          return node.object != nullptr && arenaExprIsClean(*node.object) &&
+                 (node.start == nullptr || arenaExprIsClean(*node.start)) &&
+                 (node.end == nullptr || arenaExprIsClean(*node.end)) &&
+                 (node.step == nullptr || arenaExprIsClean(*node.step));
+        } else if constexpr (std::is_same_v<T, MemberExpr>) {
+          return node.object != nullptr && arenaExprIsClean(*node.object);
+        } else if constexpr (std::is_same_v<T, NonNullExpr>) {
+          return node.operand != nullptr && arenaExprIsClean(*node.operand);
+        } else if constexpr (std::is_same_v<T, RangeExpr>) {
+          return node.start != nullptr && node.end != nullptr && arenaExprIsClean(*node.start) &&
+                 arenaExprIsClean(*node.end);
+        } else {
+          // `LambdaExpr`, `AwaitExpr`, `SpawnExpr`, `YieldExpr`, `TryExpr`,
+          // `CatchExpr` and anything added later: refuse the mark.
+          return false;
+        }
+      },
+      expr.node);
+}
+
+bool Compiler::arenaStmtIsClean(const Stmt& stmt) const {
+  return std::visit(
+      [&](const auto& node) {
+        using T = std::decay_t<decltype(node)>;
+        if constexpr (std::is_same_v<T, ExprStmt>) {
+          return node.expr != nullptr && arenaExprIsClean(*node.expr);
+        } else if constexpr (std::is_same_v<T, LetStmt>) {
+          return node.init == nullptr || arenaExprIsClean(*node.init);
+        } else if constexpr (std::is_same_v<T, BlockStmt>) {
+          for (const StmtPtr& inner : node.stmts) {
+            if (inner == nullptr || !arenaStmtIsClean(*inner)) return false;
+          }
+          return true;
+        } else if constexpr (std::is_same_v<T, IfStmt>) {
+          return node.condition != nullptr && arenaExprIsClean(*node.condition) &&
+                 node.thenBranch != nullptr && arenaStmtIsClean(*node.thenBranch) &&
+                 (node.elseBranch == nullptr || arenaStmtIsClean(*node.elseBranch));
+        } else if constexpr (std::is_same_v<T, WhileStmt>) {
+          return node.condition != nullptr && arenaExprIsClean(*node.condition) &&
+                 node.body != nullptr && arenaStmtIsClean(*node.body);
+        } else if constexpr (std::is_same_v<T, DoWhileStmt>) {
+          return node.condition != nullptr && arenaExprIsClean(*node.condition) &&
+                 node.body != nullptr && arenaStmtIsClean(*node.body);
+        } else if constexpr (std::is_same_v<T, ForStmt>) {
+          // `init` runs before the mark, so only the condition, the step and the
+          // body are inside the region.
+          return (node.condition == nullptr || arenaExprIsClean(*node.condition)) &&
+                 (node.step == nullptr || arenaExprIsClean(*node.step)) && node.body != nullptr &&
+                 arenaStmtIsClean(*node.body);
+        } else if constexpr (std::is_same_v<T, ForInStmt>) {
+          // The iterable is evaluated before the mark; `ITER` gives the body a
+          // value the loop variable is re-declared with each turn, so the body
+          // is the only part that must stay inside.
+          return node.body != nullptr && arenaStmtIsClean(*node.body);
+        } else if constexpr (std::is_same_v<T, SwitchStmt>) {
+          if (node.subject == nullptr || !arenaExprIsClean(*node.subject)) return false;
+          for (const SwitchCase& entry : node.cases) {
+            for (const ExprPtr& value : entry.values) {
+              if (value == nullptr || !arenaExprIsClean(*value)) return false;
+            }
+            if (entry.body != nullptr && !arenaStmtIsClean(*entry.body)) return false;
+          }
+          return node.defaultBody == nullptr || arenaStmtIsClean(*node.defaultBody);
+        } else if constexpr (std::is_same_v<T, MatchStmt>) {
+          if (node.subject == nullptr || !arenaExprIsClean(*node.subject)) return false;
+          for (const MatchArm& arm : node.arms) {
+            if (arm.guard != nullptr && !arenaExprIsClean(*arm.guard)) return false;
+            if (arm.body != nullptr && !arenaStmtIsClean(*arm.body)) return false;
+          }
+          return node.defaultBody == nullptr || arenaStmtIsClean(*node.defaultBody);
+        } else if constexpr (std::is_same_v<T, ReturnStmt>) {
+          // A `return` leaves the region without running the release, so a
+          // returned arena value stays alive with the frame that owns it.
+          return node.value == nullptr || arenaExprIsClean(*node.value);
+        } else if constexpr (std::is_same_v<T, BreakStmt> || std::is_same_v<T, ContinueStmt>) {
+          return true;
+        } else {
+          // `defer`, a declaration, an import, an `extern` block, and anything
+          // added later: refuse the mark.
+          return false;
+        }
+      },
+      stmt.node);
+}
+
+bool Compiler::arenaLoopIsEligible(const Stmt& body,
+                                   std::initializer_list<const Expr*> inside) const {
+  // An async frame boxes its locals in the arena itself, and the state machine
+  // resumes through those boxes: a release would free the state it is about to
+  // read.
+  if (boxLocals_) return false;
+  arenaAllocates_ = false;
+  for (const Expr* expr : inside) {
+    if (expr != nullptr && !arenaExprIsClean(*expr)) return false;
+  }
+  if (!arenaStmtIsClean(body)) return false;
+  // A loop that provably allocates nothing gains nothing from the pair, and two
+  // instructions per turn in the interpreter's hot path is a worse trade than
+  // the memory they would save: `(acc + i) % 1000` must stay untouched.
+  return arenaAllocates_;
+}
+
+int Compiler::beginArenaScope() {
+  // The mark lives in a frame local of its own: a register would not survive
+  // the body, and a `$`-prefixed name cannot collide with a source identifier
+  // (the lexer has no such token).
+  int slot = declareLocal("$arena" + std::to_string(++arenaScopes_), false);
+  int reg = allocReg();
+  emit(OpCode::ARENA_MARK, reg);
+  emit(OpCode::DECLLOCAL, reg, slot);
+  freeReg();
+  return slot;
+}
+
+void Compiler::endArenaScope(int markSlot) {
+  if (markSlot < 0) return;
+  int reg = allocReg();
+  emit(OpCode::GETLOCAL, reg, markSlot);
+  emit(OpCode::ARENA_RELEASE, reg);
+  freeReg();
+}
+
 void Compiler::compileWhile(const WhileStmt& s) {
+  // The implicit arena mark (see `arenaLoopIsEligible`): the condition runs
+  // inside the region, so it must be as clean as the body.
+  int mark = arenaLoopIsEligible(*s.body, {s.condition.get()}) ? beginArenaScope() : -1;
   int loopStart = currentOffset();
   int condition = compileExpr(*s.condition);
   int exitJump = emitJump(OpCode::JMP_IF_FALSE, condition);
   freeReg();
 
-  loops_.push_back(Loop{});
+  // The condition holds on entry to the body, so `while (x != nil) { ... }`
+  // narrows `x` exactly as `if (x != nil) { ... }` does. The saved state is
+  // restored after the loop: a `break` leaves with the condition still true, so
+  // the negation cannot be assumed there.
+  const NarrowingState savedNarrowing = narrowing_;
+  collectNarrowing(*s.condition, true, narrowing_);
+
   // `while` has no scope of its own; the body's scope (pushed by
   // `compileScopedBlock`) is one deeper. A `break`/`continue` unwinds down to
   // it, so a `defer` in the body runs even when the loop is left early.
-  loops_.back().deferMinDepth = scopes_.size() + 1;
+  LoopScope loopScope(loops_, scopes_.size() + 1, s.label);
   compileScopedBlock(*s.body);
-  Loop loop = std::move(loops_.back());
-  loops_.pop_back();
+  Loop loop = loopScope.finish();
+  narrowing_ = savedNarrowing;
 
+  endArenaScope(mark);  // the iteration's temporaries, unless a `continue` jumped over it
   int backJump = emitJump(OpCode::JMP);
   patchJump(backJump, loopStart);
 
@@ -4612,23 +5953,28 @@ void Compiler::compileWhile(const WhileStmt& s) {
   patchJump(exitJump, after);
   for (int index : loop.breaks) patchJump(index, after);
   for (int index : loop.continues) patchJump(index, loopStart);  // re-evaluates the condition
+  endArenaScope(mark);  // the final condition's temporaries, and a `break`'s
 }
 
 // `do { body } while (cond);` (PHASE 6.5). The body runs first, so its scope is
 // entered before the condition is compiled. `continue` jumps to the condition
 // test (not the top of the body), and `break` leaves the loop.
 void Compiler::compileDoWhile(const DoWhileStmt& s) {
+  int mark = arenaLoopIsEligible(*s.body, {s.condition.get()}) ? beginArenaScope() : -1;
   int loopStart = currentOffset();
 
-  loops_.push_back(Loop{});
   // The body is a block whose scope is one deeper than the loop's; a
   // `break`/`continue` unwinds down to it so a `defer` in the body runs.
-  loops_.back().deferMinDepth = scopes_.size() + 1;
+  LoopScope loopScope(loops_, scopes_.size() + 1, s.label);
   compileScopedBlock(*s.body);
-  Loop loop = std::move(loops_.back());
-  loops_.pop_back();
+  Loop loop = loopScope.finish();
 
   // The condition is tested after every iteration; `continue` re-tests it.
+  // Nothing is narrowed here: the first pass runs before the test, so the body
+  // cannot assume the condition holds.
+  // The release sits before that target, so a `continue` skips it -- the
+  // conservative direction.
+  endArenaScope(mark);
   int conditionStart = currentOffset();
   int condition = compileExpr(*s.condition);
   freeReg();
@@ -4638,6 +5984,7 @@ void Compiler::compileDoWhile(const DoWhileStmt& s) {
   int after = currentOffset();
   for (int index : loop.breaks) patchJump(index, after);
   for (int index : loop.continues) patchJump(index, conditionStart);
+  endArenaScope(mark);
 }
 
 void Compiler::compileFor(const ForStmt& s) {
@@ -4645,24 +5992,34 @@ void Compiler::compileFor(const ForStmt& s) {
   pushScope();
   if (s.init) compileStmt(*s.init);
 
+  // The mark comes after `init`: `for (var s = ...; ...)` must keep its
+  // initializer across the iterations, and an assignment of an arena value to
+  // that variable is refused by the analysis, so the step cannot hand one in
+  // either.
+  int mark =
+      arenaLoopIsEligible(*s.body, {s.condition.get(), s.step.get()}) ? beginArenaScope() : -1;
   int loopStart = currentOffset();
   int exitJump = -1;
+  const NarrowingState savedNarrowing = narrowing_;
   if (s.condition) {
     int condition = compileExpr(*s.condition);
     exitJump = emitJump(OpCode::JMP_IF_FALSE, condition);
     freeReg();
+    // The condition holds on entry to the body, like `while`'s.
+    collectNarrowing(*s.condition, true, narrowing_);
   }
 
-  loops_.push_back(Loop{});
   // Unwind down to the body's scope (one deeper than the `for` scope) so a
   // `defer` in the body runs on `break`/`continue`.
-  loops_.back().deferMinDepth = scopes_.size() + 1;
+  LoopScope loopScope(loops_, scopes_.size() + 1, s.label);
   compileScopedBlock(*s.body);
-  Loop loop = std::move(loops_.back());
-  loops_.pop_back();
+  Loop loop = loopScope.finish();
+  narrowing_ = savedNarrowing;
 
-  // `continue` jumps to the step, not to the condition.
+  // `continue` jumps to the step, not to the condition, so the release is
+  // emitted at the step's own offset: both paths run it.
   int stepStart = currentOffset();
+  endArenaScope(mark);
   if (s.step) {
     compileExpr(*s.step);
     freeReg();
@@ -4675,6 +6032,7 @@ void Compiler::compileFor(const ForStmt& s) {
   if (exitJump >= 0) patchJump(exitJump, after);
   for (int index : loop.breaks) patchJump(index, after);
   for (int index : loop.continues) patchJump(index, stepStart);
+  endArenaScope(mark);
 
   popScope();
 }
@@ -4694,6 +6052,9 @@ void Compiler::compileForIn(const ForInStmt& s) {
   // The register is only reserved when the loop has a value variable.
   int value = s.valueVar.empty() ? -1 : allocReg();
 
+  // The iterable and the four loop registers are established before the mark,
+  // so the release can never free them: they are allocated below the region.
+  int mark = arenaLoopIsEligible(*s.body, {}) ? beginArenaScope() : -1;
   int loopStart = currentOffset();
   int iterIndex = emit(OpCode::ITER, item, iterable, cursor);
   // ITER takes four register operands: the item (a), the iterable (b), the
@@ -4706,7 +6067,24 @@ void Compiler::compileForIn(const ForInStmt& s) {
   // Each turn gets a fresh cell for the loop variable, so closures created in
   // the body capture the value of their own iteration (interpreter parity).
   pushScope();
-  int slot = declareLocal(s.var, false);
+  // The loop variable takes the iterable's element type when it is known: an
+  // `int` from a range, the character of a `string`, the key of a `map` and the
+  // argument of an `array<T>`. A `match` on the variable then has a subject
+  // type to check exhaustiveness against.
+  TypeRef itemType;
+  if (std::holds_alternative<RangeExpr>(s.iterable->node)) {
+    itemType = TypeRef{"int"};
+  } else {
+    const TypeRef iterableType = inferExprType(*s.iterable);
+    if (iterableType.isPresent() && !iterableType.isUnion()) {
+      if (iterableType.name == "string" || iterableType.name == "map") {
+        itemType = TypeRef{"string"};
+      } else if (iterableType.name == "array" && !iterableType.typeArgs.empty()) {
+        itemType = iterableType.typeArgs.front();
+      }
+    }
+  }
+  int slot = declareLocal(s.var, false, itemType);
   if (boxLocals_) {
     int box = emitBoxNew(item, currentLine_, currentCol_);
     emit(OpCode::DECLLOCAL, box, slot);
@@ -4729,10 +6107,9 @@ void Compiler::compileForIn(const ForInStmt& s) {
     }
   }
 
-  loops_.push_back(Loop{});
   // `for-in` compiles the body inline in the loop-variable scope, so that
   // scope (the current one) is the depth `break`/`continue` unwind to.
-  loops_.back().deferMinDepth = scopes_.size();
+  LoopScope loopScope(loops_, scopes_.size(), s.label);
   if (const auto* block = std::get_if<BlockStmt>(&s.body->node)) {
     compileBlockBody(*block);
   } else {
@@ -4740,9 +6117,9 @@ void Compiler::compileForIn(const ForInStmt& s) {
   }
   // End of a normal iteration: the body's deferred blocks run before looping.
   emitDeferredBlocks(scopes_.size());
-  Loop loop = std::move(loops_.back());
-  loops_.pop_back();
+  Loop loop = loopScope.finish();
 
+  endArenaScope(mark);
   int backJump = emitJump(OpCode::JMP);
   patchJump(backJump, loopStart);
 
@@ -4750,6 +6127,7 @@ void Compiler::compileForIn(const ForInStmt& s) {
   patchJump(exitJump, after);
   for (int index : loop.breaks) patchJump(index, after);
   for (int index : loop.continues) patchJump(index, loopStart);
+  endArenaScope(mark);
 
   popScope();
   freeReg(nextReg_ - iterable);
@@ -4827,7 +6205,8 @@ void Compiler::compileSwitch(const SwitchStmt& s) {
                  line, col);
           }
           if (!coveredMembers.insert(name->name).second) {
-            warn("case '" + name->name + "' is repeated in this switch", line, col);
+            warn("case '" + name->name + "' is repeated in this switch", line, col,
+                 diag::kDuplicateCase);
           }
           emitConstantMatch(member->value);
           continue;
@@ -4845,9 +6224,8 @@ void Compiler::compileSwitch(const SwitchStmt& s) {
                    line, col);
             }
             if (!coveredMembers.insert(member->name).second) {
-              warn("case '" + enumName + "." + member->name +
-                       "' is repeated in this switch",
-                   line, col);
+              warn("case '" + enumName + "." + member->name + "' is repeated in this switch", line,
+                   col, diag::kDuplicateCase);
             }
             emitConstantMatch(found->value);
             continue;
@@ -4863,7 +6241,9 @@ void Compiler::compileSwitch(const SwitchStmt& s) {
                        "' is not nullable",
                    line, col);
             }
-            if (nilCovered) warn("case 'nil' is repeated in this switch", line, col);
+            if (nilCovered) {
+              warn("case 'nil' is repeated in this switch", line, col, diag::kDuplicateCase);
+            }
             nilCovered = true;
             int value = compileExpr(*label);
             emit(OpCode::EQ, value, subject, value);
@@ -4956,29 +6336,625 @@ void Compiler::compileSwitch(const SwitchStmt& s) {
   freeReg();  // release the subject register
 }
 
+// ------------------------------------------------------------------ match (6.10.1)
+//
+// `match` is sugar over opcodes that already exist: `EQ`, `IN`, `GETTABLE`, `LT`
+// and a call to a builtin every backend seeds (`type`, `len`, `$slice`). No
+// opcode, no runtime type and no VM change are involved, so the VM, the AOT
+// backend and WebAssembly agree by construction.
+
+namespace {
+
+bool patternIsCatchAll(const Pattern& pattern) {
+  return std::holds_alternative<WildcardPattern>(pattern.node) ||
+         std::holds_alternative<BindingPattern>(pattern.node);
+}
+
+bool patternBinds(const Pattern& pattern) {
+  if (std::holds_alternative<BindingPattern>(pattern.node)) return true;
+  if (const auto* error = std::get_if<ErrorPattern>(&pattern.node)) return !error->binding.empty();
+  if (const auto* structure = std::get_if<StructPattern>(&pattern.node)) {
+    for (const auto& field : structure->fields) {
+      if (field.second && patternBinds(*field.second)) return true;
+    }
+  }
+  if (const auto* array = std::get_if<ArrayPattern>(&pattern.node)) {
+    for (const PatternPtr& element : array->elements) {
+      if (element && patternBinds(*element)) return true;
+    }
+    if (array->rest && patternBinds(*array->rest)) return true;
+  }
+  return false;
+}
+
+bool literalIsNil(const Expr& value) {
+  const auto* literal = std::get_if<LiteralExpr>(&value.node);
+  return literal != nullptr && literal->value.isNil();
+}
+
+bool literalIsBool(const Expr& value, bool expected) {
+  const auto* literal = std::get_if<LiteralExpr>(&value.node);
+  return literal != nullptr && literal->value.isBool() && literal->value.asBool() == expected;
+}
+
+}  // namespace
+
+void Compiler::requirePatternBuiltin(const std::string& name, int line, int col) {
+  LocalVar local;
+  if (resolveLocal(name, local) || currentUpvalueNames_.count(name) != 0 ||
+      declaredGlobals_.count(name) != 0) {
+    fail("a pattern needs the builtin '" + name + "', which this program shadows", line, col);
+  }
+}
+
+int Compiler::compilePatternValue(const Expr& value, int line, int col) {
+  if (const auto* variable = std::get_if<VariableExpr>(&value.node)) {
+    LocalVar local;
+    bool immutable = false;
+    if (resolveLocal(variable->name, local)) {
+      if (!local.isImmutable) {
+        fail("a pattern value must be constant; '" + variable->name + "' is mutable", line, col);
+      }
+      immutable = true;
+    } else {
+      for (FuncState* frame = funcStack_.empty() ? nullptr : &funcStack_.back(); frame != nullptr;
+           frame = frame->enclosing) {
+        if (resolveLocalIn(frame->scopes, variable->name, local)) {
+          if (!local.isImmutable) {
+            fail("a pattern value must be constant; '" + variable->name + "' is mutable", line,
+                 col);
+          }
+          immutable = true;
+          break;
+        }
+      }
+    }
+    if (!immutable && globalConsts_.find(variable->name) == globalConsts_.end()) {
+      // A bare enum member is a fixed value that is not a runtime binding.
+      std::string reason;
+      if (const EnumMember* member = lookupBareEnumMember(variable->name, reason)) {
+        int reg = allocReg();
+        emit(OpCode::LOADK, reg, addConstant(Value(member->value)));
+        return reg;
+      }
+      if (!reason.empty()) fail(reason, line, col);
+      fail("a pattern value must be a literal, a constant name or an enum member; write 'let " +
+               variable->name + "' to bind the subject",
+           line, col);
+    }
+    return compileExpr(value);
+  }
+  if (const auto* member = std::get_if<MemberExpr>(&value.node)) {
+    std::string enumName;
+    if (const EnumMember* found = resolveEnumMemberPath(*member, enumName)) {
+      int reg = allocReg();
+      emit(OpCode::LOADK, reg, addConstant(Value(found->value)));
+      return reg;
+    }
+    if (!enumName.empty()) {
+      fail("enum '" + enumName + "' has no member '" + member->name + "'", line, col);
+    }
+    fail("a pattern value must be a literal, a constant name or an enum member", line, col);
+  }
+  if (const auto* unary = std::get_if<UnaryExpr>(&value.node)) {
+    if ((unary->op == Tok::Minus || unary->op == Tok::Plus) && unary->operand &&
+        std::holds_alternative<LiteralExpr>(unary->operand->node)) {
+      return compileExpr(value);
+    }
+  }
+  if (!std::holds_alternative<LiteralExpr>(value.node)) {
+    fail("a pattern value must be a literal, a constant name or an enum member", line, col);
+  }
+  return compileExpr(value);
+}
+
+bool Compiler::emitPatternTest(const Pattern& pattern, int subject, const TypeRef& valueType,
+                               std::vector<PatternBinding>& bindings, std::vector<int>& failJumps) {
+  const int line = pattern.line;
+  const int col = pattern.col;
+  // A refutable test emits `JMP_IF_FALSE -> failJumps` and falls through on a
+  // match, so a nested pattern that fails never reaches the next test.
+  auto typeTest = [&](const std::string& expectedType) {
+    requirePatternBuiltin("type", line, col);
+    int actual = compileHelperCall("type", {subject}, line, col);
+    int expected = allocReg();
+    emit(OpCode::LOADK, expected, addConstant(Value(expectedType)));
+    emit(OpCode::EQ, expected, actual, expected);
+    failJumps.push_back(emitJump(OpCode::JMP_IF_FALSE, expected));
+    freeReg(nextReg_ - actual);
+  };
+
+  return std::visit(
+      [&](const auto& node) -> bool {
+        using T = std::decay_t<decltype(node)>;
+        if constexpr (std::is_same_v<T, WildcardPattern>) {
+          return true;
+        } else if constexpr (std::is_same_v<T, BindingPattern>) {
+          bindings.push_back(PatternBinding{node.name, valueType, subject, line, col});
+          return true;
+        } else if constexpr (std::is_same_v<T, LiteralPattern>) {
+          int value = compilePatternValue(*node.value, line, col);
+          emit(OpCode::EQ, value, subject, value);
+          failJumps.push_back(emitJump(OpCode::JMP_IF_FALSE, value));
+          freeReg();
+          return false;
+        } else if constexpr (std::is_same_v<T, RangePattern>) {
+          // `IN` raises on a non-integer, so the range is only tested on an
+          // integer subject; the type test keeps the pattern total.
+          typeTest("int");
+          RangeExpr range;
+          range.start = node.begin;
+          range.end = node.end;
+          range.inclusive = node.inclusive;
+          int result = compileRange(range, line, col);
+          emit(OpCode::IN, result, subject, result);
+          failJumps.push_back(emitJump(OpCode::JMP_IF_FALSE, result));
+          freeReg();
+          return false;
+        } else if constexpr (std::is_same_v<T, TypePattern>) {
+          typeTest(node.name);
+          return false;
+        } else if constexpr (std::is_same_v<T, ErrorPattern>) {
+          typeTest("error");
+          if (!node.binding.empty()) {
+            bindings.push_back(PatternBinding{node.binding, TypeRef{"error"}, subject, line, col});
+          }
+          return false;
+        } else if constexpr (std::is_same_v<T, StructPattern>) {
+          const bool isClass = classNames_.count(node.typeName) != 0;
+          const auto definition = structDefs_.find(node.typeName);
+          if (!isClass && definition == structDefs_.end()) {
+            fail("unknown type '" + node.typeName + "' in a struct pattern", line, col,
+                 diag::kUnknownType);
+          }
+          // A struct is erased to a map, so the runtime can only prove "is a
+          // map"; a class instance carries its class name.
+          typeTest(isClass ? node.typeName : std::string("map"));
+          const std::vector<StructField>* fields =
+              definition == structDefs_.end() ? nullptr : &definition->second;
+          for (const auto& field : node.fields) {
+            TypeRef fieldType;
+            if (fields != nullptr) {
+              for (const StructField& declared : *fields) {
+                if (declared.name == field.first) {
+                  fieldType = declared.type;
+                  break;
+                }
+              }
+            }
+            // A member read: the negative key is the name's constant index,
+            // which is what tells the VM to use `memberGet` (a class instance
+            // rejects `indexGet`).
+            int value = allocReg();
+            emit(OpCode::GETTABLE, value, subject, -addString(field.first) - 1);
+            if (field.second) {
+              emitPatternTest(*field.second, value, fieldType, bindings, failJumps);
+            }
+          }
+          return false;
+        } else if constexpr (std::is_same_v<T, ArrayPattern>) {
+          typeTest("array");
+          requirePatternBuiltin("len", line, col);
+          int length = compileHelperCall("len", {subject}, line, col);
+          int wanted = allocReg();
+          emit(OpCode::LOADK, wanted,
+               addConstant(Value(static_cast<int64_t>(node.elements.size()))));
+          if (node.rest) {
+            int tooShort = allocReg();
+            emit(OpCode::LT, tooShort, length, wanted);
+            failJumps.push_back(emitJump(OpCode::JMP_IF_TRUE, tooShort));
+          } else {
+            emit(OpCode::EQ, wanted, length, wanted);
+            failJumps.push_back(emitJump(OpCode::JMP_IF_FALSE, wanted));
+          }
+          freeReg(nextReg_ - length);
+          for (size_t i = 0; i < node.elements.size(); ++i) {
+            // `value` is allocated below the index so `freeReg()` can pop the
+            // index and leave the element alive for a nested binding.
+            int value = allocReg();
+            int index = allocReg();
+            emit(OpCode::LOADK, index, addConstant(Value(static_cast<int64_t>(i))));
+            emit(OpCode::GETTABLE, value, subject, index);
+            freeReg();
+            emitPatternTest(*node.elements[i], value, TypeRef{}, bindings, failJumps);
+          }
+          if (node.rest) {
+            int start = allocReg();
+            emit(OpCode::LOADK, start,
+                 addConstant(Value(static_cast<int64_t>(node.elements.size()))));
+            int end = allocReg();
+            emit(OpCode::LOADK, end, addConstant(Value()));
+            int step = allocReg();
+            emit(OpCode::LOADK, step, addConstant(Value()));
+            int rest = compileHelperCall("$slice", {subject, start, end, step}, line, col);
+            emit(OpCode::MOVE, start, rest);
+            freeReg(nextReg_ - start - 1);  // keep `start`, now holding the rest
+            emitPatternTest(*node.rest, start, TypeRef{"array"}, bindings, failJumps);
+          }
+          return false;
+        }
+        return false;
+      },
+      pattern.node);
+}
+
+TypeRef Compiler::patternNarrowType(const Pattern& pattern) const {
+  if (const auto* type = std::get_if<TypePattern>(&pattern.node)) return TypeRef{type->name};
+  if (std::holds_alternative<ErrorPattern>(pattern.node)) return TypeRef{"error"};
+  if (const auto* structure = std::get_if<StructPattern>(&pattern.node)) {
+    // A class pattern proves the class; a struct pattern only proves "is a map",
+    // which narrows nothing.
+    if (classNames_.count(structure->typeName) != 0) return TypeRef{structure->typeName};
+  }
+  if (const auto* literal = std::get_if<LiteralPattern>(&pattern.node)) {
+    if (literalIsNil(*literal->value)) return TypeRef{"nil"};
+  }
+  return TypeRef{};
+}
+
+void Compiler::checkMatchExhaustive(const Expr& subject, const std::vector<MatchArm>& arms,
+                                    bool hasDefault, const TypeRef& subjectType) {
+  // A catch-all without a guard makes the match exhaustive whatever the subject
+  // is; a guarded one can fall through, so it proves nothing.
+  bool catchAll = false;
+  std::unordered_set<std::string> coveredTypes;
+  std::unordered_set<std::string> coveredMembers;
+  bool coveredNil = false;
+  bool coveredTrue = false;
+  bool coveredFalse = false;
+
+  for (const MatchArm& arm : arms) {
+    const bool guarded = arm.guard != nullptr;
+    for (const PatternPtr& pattern : arm.patterns) {
+      if (!pattern) continue;
+      if (patternIsCatchAll(*pattern) && !guarded) catchAll = true;
+      if (guarded) continue;  // a guard can fail, so it covers nothing
+      std::visit(
+          [&](const auto& node) {
+            using T = std::decay_t<decltype(node)>;
+            if constexpr (std::is_same_v<T, TypePattern>) {
+              // A class pattern is a runtime type test, but a subclass instance
+              // reports its own class name, so it cannot prove the alternative
+              // is gone; only the builtin runtime types count.
+              if (classNames_.count(node.name) == 0) coveredTypes.insert(node.name);
+            } else if constexpr (std::is_same_v<T, ErrorPattern>) {
+              coveredTypes.insert("error");
+            } else if constexpr (std::is_same_v<T, LiteralPattern>) {
+              if (literalIsNil(*node.value)) {
+                coveredNil = true;
+              } else if (literalIsBool(*node.value, true)) {
+                coveredTrue = true;
+              } else if (literalIsBool(*node.value, false)) {
+                coveredFalse = true;
+              } else if (const auto* member = std::get_if<MemberExpr>(&node.value->node)) {
+                std::string enumName;
+                if (const EnumMember* found = resolveEnumMemberPath(*member, enumName)) {
+                  coveredMembers.insert(found->name);
+                }
+              } else if (const auto* variable = std::get_if<VariableExpr>(&node.value->node)) {
+                std::string reason;
+                if (const EnumMember* found = lookupBareEnumMember(variable->name, reason)) {
+                  coveredMembers.insert(found->name);
+                }
+              }
+            }
+          },
+          pattern->node);
+    }
+  }
+  if (catchAll || hasDefault) return;
+
+  const int line = subject.line;
+  const int col = subject.col;
+  const std::string subjectName = subjectType.isPresent() ? subjectType.name : std::string();
+
+  auto missingMessage = [&](const std::vector<std::string>& missing) {
+    std::string message = "match on ";
+    message += subjectName.empty() ? "the subject" : "'" + subjectName + "'";
+    message += " is not exhaustive; missing ";
+    for (size_t i = 0; i < missing.size(); ++i) {
+      if (i != 0) message += ", ";
+      message += "'" + missing[i] + "'";
+    }
+    return message;
+  };
+
+  // `bool` has two values, so the two literals cover it.
+  if (subjectType.isPresent() && !subjectType.isUnion() && !subjectType.nullable &&
+      subjectType.name == "bool") {
+    if (coveredTrue && coveredFalse) return;
+    fail("match on 'bool' is not exhaustive; add 'case false' or a 'default' arm", line, col);
+  }
+
+  // An enum subject must cover every member, plus `nil` when it is nullable.
+  if (subjectType.isPresent() && !subjectType.isUnion() && subjectType.name != "any" &&
+      isEnumTypeName(subjectType.name)) {
+    std::vector<std::string> missing;
+    if (const std::vector<EnumMember>* members = lookupEnumMembers(subjectType.name)) {
+      for (const EnumMember& member : *members) {
+        if (coveredMembers.count(member.name) == 0) {
+          missing.push_back(subjectType.name + "." + member.name);
+        }
+      }
+    }
+    if (subjectType.nullable && !coveredNil) missing.push_back("nil");
+    if (missing.empty()) return;
+    fail(missingMessage(missing), line, col);
+  }
+
+  // A union (or a nullable type) is exhaustive when every alternative has a
+  // type pattern.
+  std::vector<std::string> alternatives;
+  if (subjectType.isPresent() && subjectType.name != "any") {
+    alternatives = subjectType.members();
+  }
+  const bool needsNil = subjectType.nullable;
+  if (!alternatives.empty() || needsNil) {
+    std::vector<std::string> missing;
+    for (const std::string& alternative : alternatives) {
+      if (coveredTypes.count(alternative) == 0) missing.push_back(alternative);
+    }
+    if (needsNil && !coveredNil) missing.push_back("nil");
+    if (missing.empty()) return;
+    // A single runtime type has no alternatives to list; the fix is a catch-all
+    // (or the type pattern that matches every value of it).
+    if (!subjectType.isUnion() && !needsNil) {
+      fail("match on '" + subjectName + "' is not exhaustive; add a 'default' arm", line, col);
+    }
+    fail(missingMessage(missing), line, col);
+  }
+
+  fail("match on " + (subjectName.empty() ? std::string("the subject") : "'" + subjectName + "'") +
+           " is not exhaustive; add a 'default' arm",
+       line, col);
+}
+
+void Compiler::checkMatchArms(const std::vector<MatchArm>& arms) {
+  // An or-pattern cannot bind: the arm body would see a name only one of the
+  // alternatives produced. A catch-all makes every later pattern and arm
+  // unreachable unless a guard can still fail.
+  for (size_t i = 0; i < arms.size(); ++i) {
+    const MatchArm& arm = arms[i];
+    for (size_t k = 0; k < arm.patterns.size(); ++k) {
+      const PatternPtr& pattern = arm.patterns[k];
+      if (!pattern) continue;
+      if (arm.patterns.size() > 1 && patternBinds(*pattern)) {
+        fail("an arm with several patterns cannot bind names; split it into one arm per pattern",
+             pattern->line, pattern->col);
+      }
+      if (patternIsCatchAll(*pattern) && arm.guard == nullptr &&
+          (k + 1 < arm.patterns.size() || i + 1 < arms.size())) {
+        fail("unreachable pattern after a catch-all; a 'let'/'_' pattern must be the last one",
+             pattern->line, pattern->col);
+      }
+    }
+  }
+}
+
+void Compiler::compileMatch(const MatchStmt& s) {
+  const TypeRef subjectType = inferExprType(*s.subject);
+  checkMatchArms(s.arms);
+  checkMatchExhaustive(*s.subject, s.arms, s.defaultBody != nullptr, subjectType);
+
+  const int subject = compileExpr(*s.subject);
+  const int base = nextReg_;
+  const NarrowingState saved = narrowing_;
+
+  const size_t armCount = s.arms.size();
+  std::vector<int> testStart(armCount, 0);
+  std::vector<int> bodyStart(armCount, 0);
+  std::vector<std::vector<int>> matchJumps(armCount);
+  std::vector<std::vector<int>> guardJumps(armCount);
+  std::vector<int> noMatch(armCount, -1);
+  std::vector<int> endJumps;
+
+  for (size_t i = 0; i < armCount; ++i) {
+    const MatchArm& arm = s.arms[i];
+    testStart[i] = currentOffset();
+    std::vector<PatternBinding> bindings;
+    std::vector<int> pendingFails;
+    for (const PatternPtr& pattern : arm.patterns) {
+      const int patternStart = currentOffset();
+      for (int jump : pendingFails) patchJump(jump, patternStart);
+      pendingFails.clear();
+      emitPatternTest(*pattern, subject, subjectType, bindings, pendingFails);
+      // A matching pattern falls through to here; the body start is patched
+      // once every pattern of the arm has been emitted.
+      matchJumps[i].push_back(emitJump(OpCode::JMP));
+    }
+    const int fallThrough = currentOffset();
+    for (int jump : pendingFails) patchJump(jump, fallThrough);
+    noMatch[i] = emitJump(OpCode::JMP);
+
+    bodyStart[i] = currentOffset();
+    for (int jump : matchJumps[i]) patchJump(jump, bodyStart[i]);
+
+    // The pattern test proves the type, so the arm body sees the subject
+    // narrowed (PHASE 6.7.4's narrowing, reused).
+    narrowing_ = saved;
+    if (arm.patterns.size() == 1) {
+      const TypeRef narrowed = patternNarrowType(*arm.patterns.front());
+      if (narrowed.isPresent()) narrowTo(narrowing_, *s.subject, narrowed);
+    }
+    pushScope();
+    for (const PatternBinding& binding : bindings) {
+      const int slot = declareLocal(binding.name, true, binding.type);
+      if (boxLocals_) {
+        int box = emitBoxNew(binding.reg, binding.line, binding.col);
+        emit(OpCode::DECLLOCAL, box, slot);
+        freeReg();
+      } else {
+        emit(OpCode::DECLLOCAL, binding.reg, slot);
+      }
+    }
+    // The bound values live in locals now, so the test registers are dead.
+    if (nextReg_ > base) freeReg(nextReg_ - base);
+    if (arm.guard) {
+      int guard = compileExpr(*arm.guard);
+      guardJumps[i].push_back(emitJump(OpCode::JMP_IF_FALSE, guard));
+      freeReg();
+    }
+    if (const auto* block = std::get_if<BlockStmt>(&arm.body->node)) {
+      compileBlockBody(*block);
+    } else {
+      compileStmt(*arm.body);
+    }
+    emitDeferredBlocks(scopes_.size());
+    endJumps.push_back(emitJump(OpCode::JMP));
+    popScope();
+    if (nextReg_ > base) freeReg(nextReg_ - base);
+  }
+
+  narrowing_ = saved;
+  const int defaultStart = currentOffset();
+  if (s.defaultBody) compileScopedBlock(*s.defaultBody);
+  const int end = currentOffset();
+
+  for (size_t i = 0; i < armCount; ++i) {
+    const int target = (i + 1 < armCount) ? testStart[i + 1] : defaultStart;
+    patchJump(noMatch[i], target);
+    for (int jump : guardJumps[i]) patchJump(jump, target);
+  }
+  for (int jump : endJumps) patchJump(jump, end);
+  freeReg();  // the subject
+}
+
+int Compiler::compileMatchExpr(const MatchExpr& s) {
+  const TypeRef subjectType = inferExprType(*s.subject);
+  checkMatchArms(s.arms);
+  checkMatchExhaustive(*s.subject, s.arms, s.defaultValue != nullptr, subjectType);
+
+  const int subject = compileExpr(*s.subject);
+  // A value the static check could not prove (a subject whose runtime type is
+  // outside the one it was declared with) answers nil instead of whatever the
+  // last failed test left in the slot.
+  const int result = allocReg();
+  emit(OpCode::LOADK, result, addConstant(Value()));
+  const int base = nextReg_;
+  const NarrowingState saved = narrowing_;
+
+  const size_t armCount = s.arms.size();
+  std::vector<int> testStart(armCount, 0);
+  std::vector<int> bodyStart(armCount, 0);
+  std::vector<std::vector<int>> matchJumps(armCount);
+  std::vector<std::vector<int>> guardJumps(armCount);
+  std::vector<int> noMatch(armCount, -1);
+  std::vector<int> endJumps;
+
+  for (size_t i = 0; i < armCount; ++i) {
+    const MatchArm& arm = s.arms[i];
+    testStart[i] = currentOffset();
+    std::vector<PatternBinding> bindings;
+    std::vector<int> pendingFails;
+    for (const PatternPtr& pattern : arm.patterns) {
+      const int patternStart = currentOffset();
+      for (int jump : pendingFails) patchJump(jump, patternStart);
+      pendingFails.clear();
+      emitPatternTest(*pattern, subject, subjectType, bindings, pendingFails);
+      matchJumps[i].push_back(emitJump(OpCode::JMP));
+    }
+    const int fallThrough = currentOffset();
+    for (int jump : pendingFails) patchJump(jump, fallThrough);
+    noMatch[i] = emitJump(OpCode::JMP);
+
+    bodyStart[i] = currentOffset();
+    for (int jump : matchJumps[i]) patchJump(jump, bodyStart[i]);
+
+    narrowing_ = saved;
+    if (arm.patterns.size() == 1) {
+      const TypeRef narrowed = patternNarrowType(*arm.patterns.front());
+      if (narrowed.isPresent()) narrowTo(narrowing_, *s.subject, narrowed);
+    }
+    pushScope();
+    for (const PatternBinding& binding : bindings) {
+      const int slot = declareLocal(binding.name, true, binding.type);
+      if (boxLocals_) {
+        int box = emitBoxNew(binding.reg, binding.line, binding.col);
+        emit(OpCode::DECLLOCAL, box, slot);
+        freeReg();
+      } else {
+        emit(OpCode::DECLLOCAL, binding.reg, slot);
+      }
+    }
+    if (nextReg_ > base) freeReg(nextReg_ - base);
+    if (arm.guard) {
+      int guard = compileExpr(*arm.guard);
+      guardJumps[i].push_back(emitJump(OpCode::JMP_IF_FALSE, guard));
+      freeReg();
+    }
+    const int value = compileExpr(*arm.value);
+    emit(OpCode::MOVE, result, value);
+    freeReg();  // the arm's value
+    endJumps.push_back(emitJump(OpCode::JMP));
+    popScope();
+    if (nextReg_ > base) freeReg(nextReg_ - base);
+  }
+
+  narrowing_ = saved;
+  const int defaultStart = currentOffset();
+  if (s.defaultValue) {
+    const int value = compileExpr(*s.defaultValue);
+    emit(OpCode::MOVE, result, value);
+    freeReg();
+  }
+  const int end = currentOffset();
+
+  for (size_t i = 0; i < armCount; ++i) {
+    const int target = (i + 1 < armCount) ? testStart[i + 1] : defaultStart;
+    patchJump(noMatch[i], target);
+    for (int jump : guardJumps[i]) patchJump(jump, target);
+  }
+  for (int jump : endJumps) patchJump(jump, end);
+
+  // Answer the value in the subject's slot, the lowest register of the two, so
+  // the caller frees it like any other expression (`compileTernary` does the
+  // same with its condition).
+  emit(OpCode::MOVE, subject, result);
+  freeReg();  // the result slot
+  return subject;
+}
+
+size_t Compiler::loopTarget(const std::string& label) const {
+  if (label.empty()) return loops_.empty() ? 0 : loops_.size() - 1;
+  for (size_t i = loops_.size(); i-- > 0;) {
+    if (loops_[i].label == label) return i;
+  }
+  return loops_.size();
+}
+
 void Compiler::compileBreak(const Stmt& stmt) {
   if (loops_.empty()) fail("'break' outside of a loop", stmt.line, stmt.col);
+  const std::string& label = std::get<BreakStmt>(stmt.node).label;
+  size_t target = loopTarget(label);
+  if (target >= loops_.size()) {
+    fail("unknown loop label '" + label + "'", stmt.line, stmt.col, diag::kUnknownName);
+  }
   // A `break` that would leave a `defer` body is rejected: the deferred block
   // is inlined at the scope exit, so jumping out of it mid-teardown would make
   // the order in which deferred blocks run ambiguous (and could re-enter the
   // same block while it is being emitted). A loop declared inside the deferred
-  // body raises `loops_.size()` past the recorded depth and is still allowed.
-  if (!deferStack_.empty() && deferStack_.back().loopDepth >= loops_.size()) {
+  // body sits above `loopDepth` and is still allowed.
+  if (!deferStack_.empty() && deferStack_.back().loopDepth > target) {
     fail("'break' is not allowed inside a 'defer' block", stmt.line, stmt.col);
   }
-  emitDeferredBlocks(loops_.back().deferMinDepth);
+  emitDeferredBlocks(loops_[target].deferMinDepth);
   int jump = emitJump(OpCode::JMP);
-  loops_.back().breaks.push_back(jump);
+  loops_[target].breaks.push_back(jump);
 }
 
 void Compiler::compileContinue(const Stmt& stmt) {
   if (loops_.empty()) fail("'continue' outside of a loop", stmt.line, stmt.col);
-  if (!deferStack_.empty() && deferStack_.back().loopDepth >= loops_.size()) {
+  const std::string& label = std::get<ContinueStmt>(stmt.node).label;
+  size_t target = loopTarget(label);
+  if (target >= loops_.size()) {
+    fail("unknown loop label '" + label + "'", stmt.line, stmt.col, diag::kUnknownName);
+  }
+  if (!deferStack_.empty() && deferStack_.back().loopDepth > target) {
     fail("'continue' is not allowed inside a 'defer' block", stmt.line, stmt.col);
   }
-  emitDeferredBlocks(loops_.back().deferMinDepth);
+  emitDeferredBlocks(loops_[target].deferMinDepth);
   int jump = emitJump(OpCode::JMP);
-  loops_.back().continues.push_back(jump);
+  loops_[target].continues.push_back(jump);
 }
 
 void Compiler::compileDefer(const DeferStmt& stmt) {
@@ -4986,7 +6962,8 @@ void Compiler::compileDefer(const DeferStmt& stmt) {
     fail("'defer' outside of a function", currentLine_, currentCol_);
   }
   if (!stmt.body) {
-    fail("internal compiler error: defer body is missing", currentLine_, currentCol_);
+    fail("internal compiler error: defer body is missing", currentLine_, currentCol_,
+         diag::kInternal);
   }
   // The block is not emitted where it appears: it is queued on the enclosing
   // scope and emitted (LIFO) at every point where that scope exits. Registering
@@ -5017,7 +6994,7 @@ void Compiler::emitDeferredBlocks(size_t minDepth) {
 
 // ---------------------------------------------------------------- expressions
 
-int Compiler::compileVariable(const std::string& name) {
+int Compiler::compileVariable(const std::string& name, int line, int col) {
   LocalVar local;
   int reg = allocReg();
   // A read of a `native fn`/`extern "C"` binding is a use of a host function.
@@ -5028,7 +7005,14 @@ int Compiler::compileVariable(const std::string& name) {
   // `native fn`) reaches the body as a `GETUPVAL`, which leaves no `GETGLOBAL`
   // for the lowerer to count.
   if (nativeSigFor(name) != nullptr) recordNativeUse(name);
+  // Every read of a `@Deprecated` binding warns, whatever the enclosing
+  // expression does with it: a call, a callback reference and `let g = old`
+  // all name the deprecated function. The check must run before the branches
+  // below because `resolveUpvalue` records a capture and cannot be called
+  // twice.
+  const Deprecation deprecation = deprecationFor(name);
   if (resolveLocal(name, local)) {
+    if (deprecation.present) warnDeprecated(name, line, col, deprecation);
     if (local.boxed) {
       int box = allocReg();
       emit(OpCode::GETLOCAL, box, local.slot);
@@ -5039,6 +7023,7 @@ int Compiler::compileVariable(const std::string& name) {
       emit(OpCode::GETLOCAL, reg, local.slot);
     }
   } else if (int upvalue = resolveUpvalue(name); upvalue >= 0) {
+    if (deprecation.present) warnDeprecated(name, line, col, deprecation);
     // Captured by an enclosing function: a shared cell reached through the
     // closure's upvalue list (PHASE 6b). A boxed capture is read through its
     // one-element array (PHASE 11.2.3).
@@ -5052,6 +7037,14 @@ int Compiler::compileVariable(const std::string& name) {
       emit(OpCode::GETUPVAL, reg, upvalue);
     }
   } else {
+    // A global that is not deprecated yet may become one through an import
+    // compiled later in the file (a hoisted function runs before its `import`
+    // statement), so the read is queued and resolved at chunk end.
+    if (deprecation.present) {
+      warnDeprecated(name, line, col, deprecation);
+    } else {
+      pendingGlobalReads_.push_back(PendingGlobalRead{name, line, col});
+    }
     emit(OpCode::GETGLOBAL, reg, addString(importBindingName(name)));
   }
   return reg;
@@ -5063,6 +7056,9 @@ int Compiler::compileCall(const CallExpr& call, int line, int col) {
   // Types are metadata only, so the emitted code is the same either way.
   if (const auto* callee = std::get_if<VariableExpr>(&call.callee->node)) {
     if (const NativeSig* sig = nativeSigFor(callee->name)) {
+      if (!call.typeArgs.empty()) {
+        fail("'" + callee->name + "' is not generic; remove the type arguments", line, col);
+      }
       checkNativeCall(callee->name, *sig, captureCallArgs(call), line, col);
     } else if (LocalVar shadowing; !resolveLocal(callee->name, shadowing)) {
       // A direct call to a user function is checked the same way, using the
@@ -5073,7 +7069,11 @@ int Compiler::compileCall(const CallExpr& call, int line, int col) {
       // still the declared function.
       auto params = functionParams_.find(callee->name);
       if (params != functionParams_.end()) {
-        checkUserCall(callee->name, params->second, captureCallArgs(call), line, col);
+        auto typeParams = functionTypeParams_.find(callee->name);
+        static const std::vector<std::string> noTypeParams;
+        checkUserCall(callee->name, params->second,
+                      typeParams == functionTypeParams_.end() ? noTypeParams : typeParams->second,
+                      call.typeArgs, captureCallArgs(call), line, col);
       }
     }
   }
@@ -5094,17 +7094,30 @@ int Compiler::compileCall(const CallExpr& call, int line, int col) {
   int callee = compileExpr(*call.callee);
   callCalleeMember_ = savedCalleeMember;
   callCalleeArgs_ = std::move(savedCalleeArgs);
+  // A member callee (`xs.push(i)`) reads the method only to call it, so the
+  // access is marked and the VM resolves it through its bound-method cache
+  // instead of allocating a closure per call. The marked value never escapes,
+  // so `xs.push == xs.push` still compares two fresh closures.
+  std::size_t memberAccessAt = 0;
+  bool memberCallee = false;
+  if (!bc_.code.empty() && bc_.code.back().op == OpCode::GETTABLE && bc_.code.back().a == callee &&
+      bc_.code.back().c < 0) {
+    memberAccessAt = bc_.code.size() - 1;
+    memberCallee = true;
+  }
   for (const auto& arg : call.args) {
     int expected = nextReg_;
     int reg = compileExpr(*arg);
     if (reg != expected) {
-      fail("internal compiler error: call arguments are not contiguous", line, col);
+      fail("internal compiler error: call arguments are not contiguous", line, col,
+           diag::kInternal);
     }
   }
 
   currentLine_ = line;
   currentCol_ = col;
   emit(OpCode::CALL, callee, static_cast<int>(call.args.size()));
+  if (memberCallee) bc_.code[memberAccessAt].e = 1;
   freeReg(static_cast<int>(call.args.size()));
   return callee;
 }
@@ -5115,8 +7128,8 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
     std::string enumName;
     resolveEnumMemberPath(*member, enumName);
     if (!enumName.empty()) {
-      fail("cannot assign to enum member '" + enumName + "." + member->name + "'", line,
-           col);
+      fail("cannot assign to enum member '" + enumName + "." + member->name + "'", line, col,
+           diag::kNotAssignable);
     }
     std::string root;
     std::vector<std::string> parts;
@@ -5124,20 +7137,20 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
       std::string full = root;
       for (const std::string& part : parts) full += "." + part;
       if (isEnumTypeName(full)) {
-        fail("cannot assign to enum '" + full + "'", line, col);
+        fail("cannot assign to enum '" + full + "'", line, col, diag::kNotAssignable);
       }
     }
   }
   if (const auto* target = std::get_if<VariableExpr>(&assign.target->node)) {
     const std::string& name = target->name;
     if (isEnumTypeName(name)) {
-      fail("cannot assign to enum '" + name + "'", line, col);
+      fail("cannot assign to enum '" + name + "'", line, col, diag::kNotAssignable);
     }
     LocalVar local;
     bool isLocal = resolveLocal(name, local);
 
     if (isLocal && local.isImmutable) {
-      fail("cannot assign to immutable variable '" + name + "'", line, col);
+      fail("cannot assign to immutable variable '" + name + "'", line, col, diag::kNotAssignable);
     }
     // A captured local of an enclosing function becomes an upvalue read/write
     // on the shared cell (PHASE 6b). The lookup must happen after the compile
@@ -5145,7 +7158,7 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
     // doing it first keeps the resolution stable and mirrors `compileVariable`.
     int upvalueSlot = isLocal ? -1 : resolveUpvalue(name);
     if (!isLocal && upvalueSlot < 0 && globalConsts_.find(name) != globalConsts_.end()) {
-      fail("cannot assign to immutable variable '" + name + "'", line, col);
+      fail("cannot assign to immutable variable '" + name + "'", line, col, diag::kNotAssignable);
     }
 
     // A local of a suspending async body, and an upvalue that captures one, is
@@ -5201,6 +7214,7 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
     // declared or inferred type. Compound assignments (+=, ...) are left alone
     // because their result type is not tracked statically.
     if (assign.op == Tok::Eq) {
+      TypeRef assignedType = inferExprType(*assign.value);
       TypeRef targetType;
       if (isLocal) {
         targetType = local.type;
@@ -5208,8 +7222,25 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
         lookupGlobalType(name, targetType);
       }
       if (targetType.isPresent()) {
-        checkAssignable(inferExprType(*assign.value), targetType, "'" + name + "'",
-                        assign.value->line, assign.value->col);
+        checkAssignable(assignedType, targetType, "'" + name + "'", assign.value->line,
+                        assign.value->col);
+      }
+      // The write re-establishes the flow narrowing from the value just
+      // stored; an unknown value clears it and falls back to the declared
+      // type. A nested function's own slots are never narrowed, so the local
+      // entry is only meaningful for this frame.
+      if (isLocal) {
+        if (assignedType.isPresent()) {
+          narrowing_.locals[local.slot] = assignedType;
+        } else {
+          narrowing_.locals.erase(local.slot);
+        }
+      } else if (upvalueSlot < 0) {
+        if (assignedType.isPresent()) {
+          narrowing_.globals[name] = assignedType;
+        } else {
+          narrowing_.globals.erase(name);
+        }
       }
       // A global function is a first-class value: `f = (x, y) => x + y;`
       // replaces it with a function of a different arity. The recorded
@@ -5218,12 +7249,15 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
       // run-time guard rather than be rejected against a stale signature.
       if (!isLocal && upvalueSlot < 0) {
         functionParams_.erase(name);
+        functionTypeParams_.erase(name);
       }
     }
 
     if (assign.op == Tok::Eq) {
       int value = compileExpr(*assign.value);
       writeTarget(value);
+      // The value is compiled first, so `old = old;` still reports the read.
+      clearFunctionFlags(name);
       return value;
     }
 
@@ -5251,12 +7285,28 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
     if (isLogicalAssignOp(assign.op)) {
       int current = allocReg();
       readTarget(current);
+      // The result is either the old value or the right-hand side, so the
+      // narrowed alternative no longer holds.
+      if (isLocal) {
+        narrowing_.locals.erase(local.slot);
+      } else if (upvalueSlot < 0) {
+        narrowing_.globals.erase(name);
+      }
       return compileLogicalAssign(assign, current, [&] { writeTarget(current); });
     }
 
     OpCode op;
     if (!compoundOpCode(assign.op, op)) {
-      fail("unsupported compound assignment operator", assign.opLine, assign.opCol);
+      fail("unsupported compound assignment operator", assign.opLine, assign.opCol,
+           diag::kUnsupported);
+    }
+
+    // `x += y` can change the alternative (`s += 1` stays a string, `n += 1.5`
+    // becomes a double), so the narrowed type is dropped.
+    if (isLocal) {
+      narrowing_.locals.erase(local.slot);
+    } else if (upvalueSlot < 0) {
+      narrowing_.globals.erase(name);
     }
 
     int current = allocReg();
@@ -5333,7 +7383,8 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
 
   OpCode op;
   if (!compoundOpCode(assign.op, op)) {
-    fail("unsupported compound assignment operator", assign.opLine, assign.opCol);
+    fail("unsupported compound assignment operator", assign.opLine, assign.opCol,
+         diag::kUnsupported);
   }
 
   int current = allocReg();
@@ -5457,6 +7508,44 @@ int Compiler::compileHelperCall(const std::string& helper, const std::vector<int
   return callee;
 }
 
+// `x as T` (item 43d). Types are erased, so the check is the program's own
+// `type(v) == "T"` comparison: the same test a `match` type pattern makes, built
+// from existing opcodes, which is why the VM, a compiled image and a module
+// agree by construction. The message quotes both types, so a failure says what
+// the value really was.
+int Compiler::compileAs(const AsExpr& cast, int line, int col) {
+  const int value = compileExpr(*cast.operand);
+  const TypeRef source = inferExprType(*cast.operand);
+  // A value the compiler already knows is the target needs no test: the check
+  // could only succeed, and `any` is the one type that is never equal here.
+  if (source.isPresent() && !source.nullable && source.alternatives.empty() &&
+      source.name == cast.type.name) {
+    return value;
+  }
+  const int actual = compileHelperCall("type", {value}, line, col);
+  const int expected = allocReg();
+  emit(OpCode::LOADK, expected, addString(cast.type.name));
+  const int equal = allocReg();
+  emit(OpCode::EQ, equal, actual, expected);
+  const int passed = emitJump(OpCode::JMP_IF_TRUE, equal);
+  const int prefix = allocReg();
+  emit(OpCode::LOADK, prefix, addString("cannot cast '"));
+  const int withActual = allocReg();
+  emit(OpCode::ADD, withActual, prefix, actual);
+  const int suffix = allocReg();
+  emit(OpCode::LOADK, suffix, addString("' to '" + cast.type.name + "'"));
+  const int message = allocReg();
+  emit(OpCode::ADD, message, withActual, suffix);
+  compileHelperCall("panic", {message}, line, col);
+  // `panic` never returns; the jump keeps the register window straight for the
+  // code after the expression.
+  const int done = emitJump(OpCode::JMP);
+  patchJump(passed, currentOffset());
+  patchJump(done, currentOffset());
+  freeReg(nextReg_ - value - 1);
+  return value;
+}
+
 int Compiler::compileToString(int source, int line, int col) {
   return compileHelperCall("$str", {source}, line, col);
 }
@@ -5476,7 +7565,9 @@ int Compiler::compileArray(const ArrayExpr& array) {
 
 int Compiler::compileMap(const MapExpr& map) {
   int table = allocReg();
-  emit(OpCode::NEWTABLE, table, 0, 1);
+  // `b` is the entry count: a capacity hint the VM and WebAssembly ignore and
+  // the AOT backend uses to allocate the entry block once.
+  emit(OpCode::NEWTABLE, table, static_cast<int>(map.entries.size()), 1);
   for (const MapEntry& entry : map.entries) {
     int key;
     if (entry.keyExpr) {
@@ -5503,7 +7594,7 @@ int Compiler::compileMap(const MapExpr& map) {
 int Compiler::compileStructLiteral(const StructLitExpr& literal, int line, int col) {
   auto found = structDefs_.find(literal.typeName);
   if (found == structDefs_.end()) {
-    fail("unknown struct '" + literal.typeName + "'", line, col);
+    fail("unknown struct '" + literal.typeName + "'", line, col, diag::kUnknownName);
   }
   const std::vector<StructField>& fields = found->second;
 
@@ -5520,7 +7611,8 @@ int Compiler::compileStructLiteral(const StructLitExpr& literal, int line, int c
       }
     }
     if (declared == nullptr) {
-      fail("unknown field '" + entry.name + "' in struct '" + literal.typeName + "'", line, col);
+      fail("unknown field '" + entry.name + "' in struct '" + literal.typeName + "'", line, col,
+           diag::kUnknownName);
     }
     provided[entry.name] = &entry;
   }
@@ -5530,20 +7622,65 @@ int Compiler::compileStructLiteral(const StructLitExpr& literal, int line, int c
     }
   }
 
-  // Lower to a map, in declaration order so the runtime table has a stable
+  // Resolve the generic arguments of `Box<int> { ... }` (post-1.0 generics). An explicit
+  // list is used as written; otherwise each field value contributes to the
+  // inference (`Box { value: 1 }` gives `Box<int>`). The value itself stays a
+  // plain map: the arguments are erased after this check.
+  TypeBindings bindings;
+  auto typeParams = structTypeParams_.find(literal.typeName);
+  const bool generic = typeParams != structTypeParams_.end() && !typeParams->second.empty();
+  if (!literal.typeArgs.empty()) {
+    if (!generic) {
+      fail("struct '" + literal.typeName + "' is not generic; remove the type arguments", line,
+           col);
+    }
+    if (literal.typeArgs.size() != typeParams->second.size()) {
+      fail("struct '" + literal.typeName + "' expects " +
+               std::to_string(typeParams->second.size()) + " type argument" +
+               (typeParams->second.size() == 1 ? "" : "s") + ", got " +
+               std::to_string(literal.typeArgs.size()),
+           line, col);
+    }
+    for (std::size_t i = 0; i < typeParams->second.size(); ++i) {
+      bindings[typeParams->second[i]] = literal.typeArgs[i];
+    }
+  } else if (generic) {
+    for (const StructField& field : fields) {
+      if (!field.type.isPresent()) continue;
+      auto entry = provided.find(field.name);
+      if (entry == provided.end()) continue;
+      if (!unifyType(field.type, inferExprType(*entry->second->value), typeParams->second,
+                     bindings)) {
+        fail("cannot infer the type arguments of struct '" + literal.typeName +
+                 "': the fields disagree; write them explicitly",
+             line, col);
+      }
+    }
+    for (const std::string& param : typeParams->second) {
+      if (bindings.find(param) == bindings.end()) {
+        fail("cannot infer type parameter '" + param + "' of struct '" + literal.typeName +
+                 "'; write '" + literal.typeName + "<...> { ... }' explicitly",
+             line, col);
+      }
+    }
+  }
+
+  // Lower to a map whose entries follow the *declaration* order, not the
+  // literal's order, so every value of the struct has the same runtime table
   // shape. Each value is checked against its field's annotation when it has
   // one.
   int table = allocReg();
-  emit(OpCode::NEWTABLE, table, 0, 1);
+  emit(OpCode::NEWTABLE, table, static_cast<int>(fields.size()), 1);
   for (const StructField& field : fields) {
     const StructLitEntry& entry = *provided[field.name];
     // The key is interned before the value, matching `compileMap`, so a struct
     // literal is byte-identical to the map literal it lowers to.
     int key = -addString(field.name) - 1;
     int value = compileExpr(*entry.value);
-    if (field.type.isPresent()) {
+    TypeRef fieldType = substituteType(field.type, bindings);
+    if (fieldType.isPresent()) {
       TypeRef valueType = inferExprType(*entry.value);
-      checkAssignable(valueType, field.type, "field '" + field.name + "'", entry.value->line,
+      checkAssignable(valueType, fieldType, "field '" + field.name + "'", entry.value->line,
                       entry.value->col);
     }
     emit(OpCode::SETTABLE, value, table, key);
@@ -5625,7 +7762,7 @@ void Compiler::emitBoxedUpvalueWrite(int index, int value, int line, int col) {
 int Compiler::asyncFrameSlot(int line, int col) {
   LocalVar local;
   if (!resolveLocal("$frame", local)) {
-    fail("internal compiler error: async step has no $frame", line, col);
+    fail("internal compiler error: async step has no $frame", line, col, diag::kInternal);
   }
   return local.slot;
 }
@@ -5903,12 +8040,15 @@ int Compiler::compileExpr(const Expr& expr) {
               emit(OpCode::LOADK, reg, addConstant(value));
               return reg;
             }
-            fail("unsupported literal in the bytecode compiler", expr.line, expr.col);
+            fail("unsupported literal in the bytecode compiler", expr.line, expr.col,
+                 diag::kUnsupported);
           },
           [&](const InterpExpr& interpolation) -> int {
             return compileInterpolation(interpolation, expr.line, expr.col);
           },
-          [&](const VariableExpr& variable) -> int { return compileVariable(variable.name); },
+          [&](const VariableExpr& variable) -> int {
+            return compileVariable(variable.name, expr.line, expr.col);
+          },
           [&](const ArrayExpr& array) -> int { return compileArray(array); },
           [&](const MapExpr& map) -> int { return compileMap(map); },
           [&](const StructLitExpr& literal) -> int {
@@ -5919,7 +8059,7 @@ int Compiler::compileExpr(const Expr& expr) {
             if (unary.op == Tok::Plus) return operand;  // +x is x
             UnaryOp op;
             if (!unaryOpCode(unary.op, op)) {
-              fail("unsupported unary operator", expr.line, expr.col);
+              fail("unsupported unary operator", expr.line, expr.col, diag::kUnsupported);
             }
             // Point runtime errors at the operator, like the interpreter.
             currentLine_ = expr.line;
@@ -5995,6 +8135,7 @@ int Compiler::compileExpr(const Expr& expr) {
             return compileLambda(lambda, expr.line, expr.col);
           },
           [&](const TernaryExpr& ternary) -> int { return compileTernary(ternary); },
+          [&](const MatchExpr& match) -> int { return compileMatchExpr(match); },
           [&](const IndexExpr& index) -> int {
             checkFutureAccess(*index.object, expr.line, expr.col);
             int object = compileExpr(*index.object);
@@ -6013,6 +8154,22 @@ int Compiler::compileExpr(const Expr& expr) {
             // method form works whatever the receiver's static type is.
             if (member.object && !isFutureMemberName(member.name)) {
               checkFutureAccess(*member.object, expr.line, expr.col);
+            }
+            // A union receiver narrows to one alternative at run time, so a
+            // member only some alternatives answer would raise on the others.
+            // This covers the read and the call form; `checkFieldAssign` holds
+            // the same rule for a write.
+            if (member.object) {
+              TypeRef receiver = inferExprType(*member.object);
+              if (receiver.isUnion()) {
+                checkUnionMember(receiver, member.name, expr.line, expr.col);
+              } else if (receiver.isPresent() && lookupAggregateFields(receiver.name) == nullptr) {
+                // A builtin owner (`string`, `array`, `range`, `error`, a scalar)
+                // answers a fixed set of names; a class or struct is a map at run
+                // time, so only the builtin surface is closed here. A nullable
+                // receiver is checked on the type its name carries.
+                checkBuiltinMember(TypeRef{receiver.name, false}, member.name, expr.line, expr.col);
+              }
             }
             // `Color.RED` and the imported `geom.Color.RED` (PHASE 6.9) are
             // compile-time constants, not table reads: emit a `LOADK` of the
@@ -6085,6 +8242,7 @@ int Compiler::compileExpr(const Expr& expr) {
             freeReg(nextReg_ - operand - 1);
             return operand;
           },
+          [&](const AsExpr& cast) -> int { return compileAs(cast, expr.line, expr.col); },
           [&](const AwaitExpr& awaited) -> int {
             return compileAwait(awaited, expr.line, expr.col);
           },
@@ -6115,7 +8273,7 @@ int Compiler::compileExpr(const Expr& expr) {
           [&](const CatchExpr& node) -> int { return compileCatch(node, expr.line, expr.col); },
           [&](const auto&) -> int {
             fail("this expression is not supported by the bytecode compiler yet (Phase 6)",
-                 expr.line, expr.col);
+                 expr.line, expr.col, diag::kUnsupported);
           },
       },
       expr.node);

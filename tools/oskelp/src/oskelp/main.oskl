@@ -1,0 +1,381 @@
+/**
+ * `oskelp`, the Oskel project and package manager, written in Oskel.
+ *
+ * This is the implementation. The `oskelp` executable is a small launcher that
+ * finds the engine and runs this file on the VM; it owns no project logic.
+ */
+
+import oskelp.arguments as cli;
+import oskelp.commands as commands;
+
+// The engine version this program reports. CMake fails configure when this
+// constant and `include/version.h` disagree.
+const VERSION = "0.7.0";
+
+// The help text. `usage` writes it to stdout (a help request); `usageError`
+// writes it to stderr, where the reference puts it for an unknown command.
+fn _usageLines(): array {
+  let lines = [];
+  lines.push("usage:");
+  lines.push("  oskelp new <dir> [--name <name>] [--vcs none|git]");
+  lines.push("  oskelp init [dir] [--name <name>] [--vcs none|git]");
+  lines.push("  oskelp add <name> [--version <requirement>] [--package <name>]");
+  lines.push("             [--manifest-path <file>]");
+  lines.push("  oskelp add <name> --path <path> [--version <v>] [--package <name>]");
+  lines.push("             [--manifest-path <file>]");
+  lines.push("  oskelp add --path <path> [--version <v>] [--package <name>]");
+  lines.push("             [--manifest-path <file>]");
+  lines.push("  oskelp remove <name> [--package <name>] [--manifest-path <file>]");
+  lines.push("  oskelp publish [--registry <dir>] [--package <name>]");
+  lines.push("                 [--manifest-path <file>]");
+  lines.push("  oskelp yank <name> --version <version> [--undo] [--registry <dir>]");
+  lines.push("  oskelp update [<name>] [--precise <version>]");
+  lines.push("                [--manifest-path <file>]");
+  lines.push("  oskelp outdated [--manifest-path <file>]");
+  lines.push("  oskelp build [--target <name>] [--mode <name>] [--locked]");
+  lines.push("               [--package <name>] [--manifest-path <file>]");
+  lines.push("  oskelp run [--native] [--target <name>] [--mode <name>] [--locked]");
+  lines.push("             [--package <name>] [--manifest-path <file>] [-- <args>...]");
+  lines.push("  oskelp check [--locked] [--package <name>] [--manifest-path <file>]");
+  lines.push("  oskelp test [<filter>] [--native] [--target <name>] [--mode <name>]");
+  lines.push("              [--locked] [--package <name>] [--manifest-path <file>]");
+  lines.push("  oskelp bench [<filter>] [--native] [--target <name>] [--mode <name>]");
+  lines.push("               [--iterations <n>] [--locked] [--package <name>]");
+  lines.push("               [--manifest-path <file>]");
+  lines.push("  oskelp annotations [--package <name>] [--output <file>]");
+  lines.push("                    [--manifest-path <file>]");
+  lines.push("  oskelp metadata [--no-deps] [--format-version 1] [--locked]");
+  lines.push("                  [--package <name>] [--manifest-path <file>]");
+  lines.push("  oskelp clean [--manifest-path <file>]");
+  lines.push("  oskelp tree [--package <name>] [--manifest-path <file>]");
+  lines.push("");
+  lines.push("options:");
+  lines.push("  -h, --help      show this help");
+  lines.push("  -v, --version   show the version");
+  lines.push("");
+  lines.push("`oskelp add` and `oskelp remove` edit oskel.toml in place and refresh");
+  lines.push("oskel.lock and .oskel/deps. `add` takes `--path` for a path dependency or");
+  lines.push("`--version <requirement>` for one from the registry named by");
+  lines.push("OSKEL_REGISTRY; without `--version` it uses the latest published release");
+  lines.push("and writes a caret requirement. `oskelp publish` copies the package to");
+  lines.push("that registry; `oskelp yank` hides a published version from new");
+  lines.push("selections without deleting it (an existing lockfile pin keeps working).");
+  lines.push("`oskelp update` re-resolves every package, or only <name>,");
+  lines.push("and rewrites oskel.lock; `--precise <version>` pins that registry package");
+  lines.push("to one version. `oskelp outdated` prints the available registry updates.");
+  lines.push("`oskelp build` compiles the project's entry point to a native binary;");
+  lines.push("`oskelp run` runs it on the VM unless --native is given. Both resolve the");
+  lines.push("dependencies in oskel.toml and materialise them under .oskel/deps.");
+  lines.push("There is one build profile: no --release and no --debug, because the AOT");
+  lines.push("backend has no optimization level to select and target/<name> is the same");
+  lines.push("image either way.");
+  lines.push("`oskelp bench` runs the programs under benches/ and reports their best");
+  lines.push("wall-clock time; --iterations repeats each one before the best is kept.");
+  lines.push("`oskelp metadata` prints the workspace, packages, targets and resolved");
+  lines.push("dependencies as JSON; --no-deps skips dependency resolution.");
+  lines.push("`oskelp annotations` prints the project's annotation model: every module's");
+  lines.push("declared @interface and every use with its folded arguments. A package that");
+  lines.push("declares [annotations] processors runs them before every command that");
+  lines.push("compiles, over that same document, in rounds: a processor may consume");
+  lines.push("another processor's output, never its own, and a pass that changes nothing");
+  lines.push("ends after that round.");
+  lines.push("A [workspace] in oskel.toml shares one oskel.lock, one .oskel/deps and");
+  lines.push("one target/ across its members; --package/-p selects one member when a");
+  lines.push("command would otherwise be ambiguous.");
+  return lines;
+}
+
+/** Prints the command list. */
+fn usage(): void {
+  print("oskelp " + VERSION);
+  print("");
+  for line in _usageLines() {
+    print(line);
+  }
+}
+
+/** Prints the usage hint after an error. */
+fn usageError(): void {
+  for line in _usageLines() {
+    eprint(line);
+  }
+}
+
+// `--iterations` takes a positive decimal integer, the shape the reference's
+// `parsePositiveInt` accepts.
+fn _positiveInt(text: string): bool {
+  if (len(text) == 0) {
+    return false;
+  }
+  var value = 0;
+  for c in text {
+    if (c < "0" || c > "9") {
+      return false;
+    }
+    value = value * 10 + (ord(c) - 48);
+    if (value > 2147483647) {
+      return false;
+    }
+  }
+  return value >= 1;
+}
+
+fn _manifestPath(parsed: map): string {
+  let given = cli.value(parsed, "manifest-path");
+  return given == "" ? "." : given;
+}
+
+let argv = args();
+if (len(argv) == 0) {
+  usage();
+  exit(64);
+}
+
+let command = argv[0];
+if (command == "-h" || command == "--help" || command == "help") {
+  usage();
+  exit(0);
+}
+if (command == "-v" || command == "--version") {
+  print("oskelp " + VERSION);
+  exit(0);
+}
+
+let arguments = argv.slice(1);
+var code = 64;
+
+// The two answers every command shares: an unknown option or a missing value
+// is a usage error (64), and `-h`/`--help` prints the help and succeeds.
+//
+// `accepted` is what the command allows and `valued` is what consumes the next
+// word: an option in `accepted` alone is a flag, so its value would fall through
+// as a positional. Every project command lists the same five (the reference had
+// one parser for all of them) and ignores the ones it does not use.
+fn _parsed(command: string, arguments: array, valued: array, accepted: array, separator: string): map {
+  let parsed = cli.parse(arguments, command, valued, accepted, separator);
+  if (!parsed.ok) {
+    eprint(parsed.error);
+    exit(64);
+  }
+  if (parsed.flags.has("help")) {
+    usage();
+    exit(0);
+  }
+  return parsed;
+}
+
+fn _unexpected(command: string, argument: string): void {
+  eprint("oskelp ${command}: unexpected argument '${argument}'");
+  exit(64);
+}
+
+// A command that takes no positional argument rejects the first one, and the
+// reference names it.
+fn _noPositionals(command: string, parsed: map): void {
+  if (len(parsed.positionals) > 0) {
+    _unexpected(command, parsed.positionals[0]);
+  }
+}
+
+if (command == "new") {
+  let parsed = _parsed("new", arguments, ["name", "vcs"], ["help", "name", "vcs"], "unknown");
+  if (len(parsed.positionals) > 1) {
+    eprint("oskelp new: a single directory is expected");
+    exit(64);
+  }
+  if (len(parsed.positionals) == 0) {
+    eprint("oskelp new: a directory is required");
+    exit(64);
+  }
+  let vcs = cli.value(parsed, "vcs") == "" ? "git" : cli.value(parsed, "vcs");
+  code = commands.commandNew(cli.positional(parsed, 0), cli.value(parsed, "name"), vcs);
+} else if (command == "init") {
+  let parsed = _parsed("init", arguments, ["name", "vcs"], ["help", "name", "vcs"], "unknown");
+  if (len(parsed.positionals) > 1) {
+    eprint("oskelp init: a single directory is expected");
+    exit(64);
+  }
+  let vcs = cli.value(parsed, "vcs") == "" ? "git" : cli.value(parsed, "vcs");
+  code = commands.commandInit(cli.positional(parsed, 0), cli.value(parsed, "name"), vcs);
+} else if (command == "add") {
+  let parsed = _parsed("add", arguments, ["path", "version", "package", "manifest-path"],
+  ["help", "path", "version", "package", "manifest-path"], "unknown");
+  if (len(parsed.positionals) > 1) {
+    eprint("oskelp add: a single dependency name is expected");
+    exit(64);
+  }
+  if (len(parsed.positionals) == 0 && cli.value(parsed, "path") == "") {
+    eprint("oskelp add: a dependency name or --path is required");
+    exit(64);
+  }
+  code = commands.commandAdd(cli.positional(parsed, 0), cli.value(parsed, "path"),
+  cli.value(parsed, "version"), _manifestPath(parsed),
+  cli.value(parsed, "package"));
+} else if (command == "remove") {
+  let parsed = _parsed("remove", arguments, ["package", "manifest-path"],
+  ["help", "package", "manifest-path"], "unknown");
+  if (len(parsed.positionals) > 1) {
+    eprint("oskelp remove: a single dependency name is expected");
+    exit(64);
+  }
+  if (len(parsed.positionals) == 0) {
+    eprint("oskelp remove: a dependency name is required");
+    exit(64);
+  }
+  code = commands.commandRemove(cli.positional(parsed, 0), _manifestPath(parsed),
+  cli.value(parsed, "package"));
+} else if (command == "publish") {
+  let parsed = _parsed("publish", arguments, ["registry", "package", "manifest-path"],
+  ["help", "registry", "package", "manifest-path"], "unknown");
+  _noPositionals("publish", parsed);
+  code = commands.commandPublish(_manifestPath(parsed), cli.value(parsed, "package"),
+  cli.value(parsed, "registry"));
+} else if (command == "yank") {
+  let parsed = _parsed("yank", arguments, ["version", "registry"],
+  ["help", "version", "registry", "undo"], "unknown");
+  if (len(parsed.positionals) > 1) {
+    eprint("oskelp yank: a single package name is expected");
+    exit(64);
+  }
+  if (len(parsed.positionals) == 0) {
+    eprint("oskelp yank: a package name is required");
+    exit(64);
+  }
+  if (cli.value(parsed, "version") == "") {
+    eprint("oskelp yank: --version <version> is required");
+    exit(64);
+  }
+  code = commands.commandYank(cli.positional(parsed, 0), cli.value(parsed, "version"),
+  cli.value(parsed, "registry"), parsed.flags.has("undo"));
+} else if (command == "update") {
+  let parsed = _parsed("update", arguments, ["precise", "manifest-path"],
+  ["help", "precise", "manifest-path"], "unknown");
+  if (len(parsed.positionals) > 1) {
+    eprint("oskelp update: a single package name is expected");
+    exit(64);
+  }
+  code = commands.commandUpdate(_manifestPath(parsed), cli.positional(parsed, 0),
+  cli.value(parsed, "precise"));
+} else if (command == "outdated") {
+  // `outdated` has no unknown-option branch: a stray option is an unexpected
+  // argument, the same as a stray positional.
+  let parsed = cli.parse(arguments, "outdated", ["manifest-path"],
+  ["help", "manifest-path"], "unexpected");
+  if (!parsed.ok) {
+    if (parsed.kind == "unknown") {
+      eprint("oskelp outdated: unexpected argument '${parsed.argument}'");
+    } else {
+      eprint(parsed.error);
+    }
+    exit(64);
+  }
+  if (parsed.flags.has("help")) {
+    usage();
+    exit(0);
+  }
+  _noPositionals("outdated", parsed);
+  code = commands.commandOutdated(_manifestPath(parsed));
+} else if (command == "build") {
+  let parsed = _parsed("build", arguments, ["target", "mode", "package", "manifest-path"],
+  ["help", "locked", "target", "mode", "package", "manifest-path"], "unexpected");
+  _noPositionals("build", parsed);
+  code = commands.commandBuild(_manifestPath(parsed), cli.value(parsed, "target"),
+  cli.value(parsed, "mode"), parsed.flags.has("locked"),
+  cli.value(parsed, "package"));
+} else if (command == "run") {
+  let parsed = _parsed("run", arguments, ["target", "mode", "package", "manifest-path"],
+  ["help", "locked", "native", "target", "mode", "package", "manifest-path"],
+  "rest");
+  // A positional before `--` is the program's too, and in the order it was
+  // written: everything after `--` follows.
+  let extra = [];
+  for argument in parsed.positionals {
+    extra.push(argument);
+  }
+  for argument in parsed.rest {
+    extra.push(argument);
+  }
+  code = commands.commandRun(_manifestPath(parsed), parsed.flags.has("native"),
+  cli.value(parsed, "target"), cli.value(parsed, "mode"),
+  parsed.flags.has("locked"), extra,
+  cli.value(parsed, "package"));
+} else if (command == "check") {
+  let parsed = _parsed("check", arguments, ["target", "mode", "package", "manifest-path"],
+  ["help", "locked", "target", "mode", "package", "manifest-path"],
+  "unexpected");
+  _noPositionals("check", parsed);
+  code = commands.commandCheck(_manifestPath(parsed), parsed.flags.has("locked"),
+  cli.value(parsed, "package"));
+} else if (command == "test") {
+  let parsed = _parsed("test", arguments, ["target", "mode", "package", "manifest-path"],
+  ["help", "locked", "native", "target", "mode", "package", "manifest-path"],
+  "unexpected");
+  if (len(parsed.positionals) > 1) {
+    eprint("oskelp test: a single filter is expected");
+    exit(64);
+  }
+  code = commands.commandTest(_manifestPath(parsed), cli.positional(parsed, 0),
+  parsed.flags.has("native"), cli.value(parsed, "target"),
+  cli.value(parsed, "mode"), parsed.flags.has("locked"),
+  cli.value(parsed, "package"));
+} else if (command == "bench") {
+  let parsed = _parsed("bench", arguments,
+  ["target", "mode", "package", "manifest-path", "iterations"],
+  ["help", "locked", "native", "target", "mode", "package",
+  "manifest-path", "iterations"], "unexpected");
+  if (len(parsed.positionals) > 1) {
+    eprint("oskelp bench: a single filter is expected");
+    exit(64);
+  }
+  var iterations = 1;
+  let given = cli.value(parsed, "iterations");
+  if (given != "") {
+    if (!_positiveInt(given)) {
+      eprint("oskelp bench: --iterations expects a positive integer");
+      exit(64);
+    }
+    iterations = int(given);
+  }
+  code = commands.commandBench(_manifestPath(parsed), cli.positional(parsed, 0),
+  parsed.flags.has("native"), cli.value(parsed, "target"),
+  cli.value(parsed, "mode"), parsed.flags.has("locked"),
+  iterations, cli.value(parsed, "package"));
+} else if (command == "annotations") {
+  let parsed = _parsed("annotations", arguments, ["package", "manifest-path", "output"],
+  ["help", "package", "manifest-path", "output"], "unexpected");
+  _noPositionals("annotations", parsed);
+  code = commands.commandAnnotations(_manifestPath(parsed), cli.value(parsed, "package"),
+  cli.value(parsed, "output"));
+} else if (command == "metadata") {
+  let parsed = _parsed("metadata", arguments,
+  ["format-version", "target", "mode", "package", "manifest-path"],
+  ["help", "locked", "no-deps", "format-version", "target", "mode",
+  "package", "manifest-path"], "unexpected");
+  _noPositionals("metadata", parsed);
+  let format = cli.value(parsed, "format-version");
+  if (format != "" && format != "1") {
+    eprint("oskelp metadata: unsupported --format-version '${format}'");
+    exit(64);
+  }
+  code = commands.commandMetadata(_manifestPath(parsed), parsed.flags.has("locked"),
+  cli.value(parsed, "package"), parsed.flags.has("no-deps"), 1);
+} else if (command == "tree") {
+  let parsed = _parsed("tree", arguments, ["target", "mode", "package", "manifest-path"],
+  ["help", "locked", "target", "mode", "package", "manifest-path"],
+  "unexpected");
+  _noPositionals("tree", parsed);
+  code = commands.commandTree(_manifestPath(parsed), cli.value(parsed, "package"));
+} else if (command == "clean") {
+  let parsed = _parsed("clean", arguments, ["target", "mode", "package", "manifest-path"],
+  ["help", "locked", "target", "mode", "package", "manifest-path"],
+  "unexpected");
+  _noPositionals("clean", parsed);
+  code = commands.commandClean(_manifestPath(parsed));
+} else {
+  eprint("oskelp: unknown command '${command}'");
+  eprint("");
+  usageError();
+  code = 64;
+}
+
+exit(code);

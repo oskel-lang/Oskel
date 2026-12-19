@@ -1,0 +1,36 @@
+// A large document parses in time linear in its size.
+//
+// `len(s)` and `s[i]` are the primitives every scanner is built on, and they
+// used to rescan the whole text on each call: parsing a document of `n`
+// characters cost O(n^2), and a 43 KB model took minutes. This fixture builds
+// a ~20 KB document and parses it. The linear path finishes in milliseconds;
+// a quadratic one takes tens of seconds, which is why CTest registers this
+// test with a TIMEOUT (see CMakeLists.txt) instead of the suite default.
+//
+// The prints are the checksum, so the test also pins that the parse is right.
+
+import std.json;
+
+var text = "[";
+var i = 0;
+while (i < 400) {
+  if (i > 0) {
+    text = text + ",";
+  }
+  text = text + "{\"id\":" + str(i) + ",\"name\":\"item-" + str(i) + "\",\"tags\":[1,2,3]}";
+  i = i + 1;
+}
+text = text + "]";
+
+let parsed = std.json.parse(text);
+print(len(text));
+print(len(parsed));
+
+var sum = 0;
+var tags = 0;
+for item in parsed {
+  sum = sum + item["id"];
+  tags = tags + len(item["tags"]);
+}
+print(sum);
+print(tags);

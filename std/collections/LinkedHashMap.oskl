@@ -1,0 +1,171 @@
+/**
+ * `std.collections.LinkedHashMap` is a class module: one file, one public
+ * class. The PascalCase file name is what makes
+ * `import std.collections.LinkedHashMap;` bind the class itself instead of
+ * the module table (docs/language.md §18.6).
+ *
+ * A hash map that guarantees insertion order.
+ *
+ *   import std.collections.LinkedHashMap;
+ *
+ *   let m = LinkedHashMap();
+ *   m.put("b", 2).put("a", 1).put("c", 3);
+ *   m.keys()       // ["b", "a", "c"]
+ *
+ * It has the `HashMap` surface: type-tagged scalar keys, `put`, `get`,
+ * `getOr`/`getOrDefault`, `has`, `remove`, `putIfAbsent`, `replace`, `putAll`,
+ * `computeIfAbsent`, `computeIfPresent`, `compute`, `merge`, `replaceAll`,
+ * `keys`, `values`, `entries`/`entrySet`, `keySet`, `size`, `isEmpty`, `clear`,
+ * `each` and `forEach`.
+ */
+import std.collections.HashMap as HashMap;
+import std.collections.HashSet as HashSet;
+
+/** A hash map with guaranteed insertion order. */
+class LinkedHashMap {
+  /** The underlying hash map; its slot order is the insertion order. */
+  _inner: HashMap;
+
+  /** Creates an empty map. */
+  fn init(): void {
+    self._inner = HashMap();
+  }
+
+  /** Stores `value` under `key` and returns the map, for chaining. */
+  fn put(key: any, value: any): LinkedHashMap {
+    self._inner.put(key, value);
+    return self;
+  }
+
+  /** Inserts only when `key` is absent; answers whether it inserted. */
+  fn putIfAbsent(key: any, value: any): bool {
+    return self._inner.putIfAbsent(key, value);
+  }
+
+  /** Replaces an existing key; answers whether the key was present. */
+  fn replace(key: any, value: any): bool {
+    return self._inner.replace(key, value);
+  }
+
+  /** Stores `f(key)` when `key` is absent and returns the current value. */
+  fn computeIfAbsent(key: any, f: function): any {
+    return self._inner.computeIfAbsent(key, f);
+  }
+
+  /** Applies `f(key, old)` when present; a `nil` result removes the key. */
+  fn computeIfPresent(key: any, f: function): any {
+    return self._inner.computeIfPresent(key, f);
+  }
+
+  /** Applies `f(key, old)` for an absent (`nil`) or present key; `nil` removes. */
+  fn compute(key: any, f: function): any {
+    return self._inner.compute(key, f);
+  }
+
+  /** Merges `value` into `key` with `f(old, value)`; `nil` removes the key. */
+  fn merge(key: any, value: any, f: function): any {
+    return self._inner.merge(key, value, f);
+  }
+
+  /** Replaces every value with `f(key, value)` and returns the map. */
+  fn replaceAll(f: function): LinkedHashMap {
+    self._inner.replaceAll(f);
+    return self;
+  }
+
+  /** Copies every entry of `other` into this map and returns the map. */
+  fn putAll(other: any): LinkedHashMap {
+    for entry in other.entries() {
+      self.put(entry[0], entry[1]);
+    }
+    return self;
+  }
+
+  /** Returns the value under `key`, or `nil` when absent. */
+  fn get(key: any): any {
+    return self._inner.get(key);
+  }
+
+  /** Returns the value under `key`, or `fallback` when absent. */
+  fn getOr(key: any, fallback: any): any {
+    return self._inner.getOr(key, fallback);
+  }
+
+  /** Alias of `getOr`, for callers used to `Map.getOrDefault`. */
+  fn getOrDefault(key: any, fallback: any): any {
+    return self._inner.getOrDefault(key, fallback);
+  }
+
+  /** True when `key` is present. */
+  fn has(key: any): bool {
+    return self._inner.has(key);
+  }
+
+  /** Alias of `has`, for callers used to `Map.containsKey`. */
+  fn containsKey(key: any): bool {
+    return self._inner.containsKey(key);
+  }
+
+  /** True when some entry holds `value`. */
+  fn containsValue(value: any): bool {
+    return self._inner.containsValue(value);
+  }
+
+  /** Removes `key`; returns whether it was present. */
+  fn remove(key: any): bool {
+    return self._inner.remove(key);
+  }
+
+  /** Returns a copy of the keys in insertion order. */
+  fn keys(): array {
+    return self._inner.keys();
+  }
+
+  /** Returns a copy of the values in insertion order. */
+  fn values(): array {
+    return self._inner.values();
+  }
+
+  /** Returns a copy of the `[key, value]` entries in insertion order. */
+  fn entries(): array {
+    return self._inner.entries();
+  }
+
+  /** Alias of `entries`, for callers used to `Map.entrySet`. */
+  fn entrySet(): array {
+    return self._inner.entrySet();
+  }
+
+  /** Returns the keys as a `HashSet`; the map is unchanged. */
+  fn keySet(): HashSet {
+    return self._inner.keySet();
+  }
+
+  /** Calls `f(key, value)` for every entry in insertion order. */
+  fn each(f: function): LinkedHashMap {
+    self._inner.each(f);
+    return self;
+  }
+
+  /** Alias of `each`, for callers used to `Map.forEach`. */
+  fn forEach(f: function): LinkedHashMap {
+    self._inner.forEach(f);
+    return self;
+  }
+
+  /** Returns how many entries the map holds. */
+  fn size(): int {
+    return self._inner.size();
+  }
+
+  /** True when the map holds no entries. */
+  fn isEmpty(): bool {
+    return self._inner.isEmpty();
+  }
+
+  /** Empties the map and returns it. */
+  fn clear(): LinkedHashMap {
+    self._inner.clear();
+    return self;
+  }
+}

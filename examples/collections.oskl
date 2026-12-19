@@ -1,9 +1,9 @@
 // Arrays, maps and higher-order functions.
 
 var people = [
-  {name: "Ada", age: 36},
-  {name: "Grace", age: 45},
-  {name: "Alan", age: 41},
+{name: "Ada", age: 36},
+{name: "Grace", age: 45},
+{name: "Alan", age: 41},
 ];
 
 var names = people.map((p: any) => p.name);

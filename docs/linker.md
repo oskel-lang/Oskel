@@ -32,6 +32,16 @@ the VM's output. `--linker own` is opt-in; `host` stays the default. The
 freestanding path is emitted by the backend and never goes through the linker,
 so its bytes are unchanged.
 
+The linker core is host-independent: a Linux host can close a hosted Windows
+PE or macOS Mach-O with `--target windows-x64` or `--target macos-x64`, and
+`tests/cross_targets.cmake` builds every container from one host. The arm64
+Mach-O writer closes an `aarch64-macos-aapcs64` object the same way
+(`--target macos-arm64`), and `oskel build --target macos-arm64 --linker own`
+uses it without a C toolchain; the relocatable (`-r`) arm64 merge is the one
+half still missing. The one cross-link that still needs target state is the
+hosted Linux image, whose symbols are checked against the target libc; a
+freestanding Linux image needs nothing.
+
 ## `oskelld`
 
 ```
@@ -44,7 +54,10 @@ options:
   -v, --version              show the version
   -o, --output <file>        output path (default: a.out)
   -r, --relocatable          combine the inputs into a new ET_REL object
-  --target <name>            target (default: x86_64-linux-sysv)
+  --emit-archive             pack the inputs into a library archive
+  --target <name>            target (default: the host); linux-x64,
+                             windows-x64, macos-x64 or macos-arm64
+                             (canonical names too)
   --link-lib <name>          shared library to link (repeatable), e.g. SDL3
   -L, --library-path <dir>   where to find lib<name>.so (repeatable)
 ```
@@ -54,9 +67,37 @@ System V/GNU `ar` archives. An archive member is pulled in only when it defines
 a still-undefined symbol; a thin archive is rejected. `-r` leaves external
 symbols undefined, so `--link-lib`/`-L` apply only to an executable link.
 
+An executable link seeds `main`, the symbol the generated `_start` calls, so
+`oskelld libprogram.a -o program` links a program whose only object lives in an
+archive. Without the seed no object would ever request `main` and the archive
+would contribute nothing; `-r` passes no seed and keeps leaving every symbol
+undefined.
+
 `oskel build` also accepts `--emit-object` (write the relocatable object
 instead of linking), `--link-object <file>` (repeatable, merge a pre-built
 object through either linker) and `--link-lib <name>` / `-L <dir>`.
+
+### Libraries (`--emit-archive`)
+
+`oskelld --emit-archive <objects> -o libfoo.a` packs relocatable objects into
+the container a linker consumes as one library:
+
+| target | container | index |
+|--------|-----------|-------|
+| `x86_64-linux-sysv` | System V/GNU `ar` | `/` symbol index (big-endian) |
+| `x86_64-macos-sysv` | System V/GNU `ar` | `/` symbol index (big-endian) |
+| `x86_64-windows-win64` | MSVC `.lib` | both linker members |
+
+The symbol index is what lets `ld`/`cl` pull a member in by name without a
+separate `ranlib`/`lib` step; the own linker ignores it and scans each member
+own symbol table instead, so one file serves both. A long member name goes to
+the `//` table (`name/\n` for `ar`, `name` + NUL for `.lib`) and the header
+references it as `/N`. Members are stored with a fixed mode and a zero
+timestamp/uid/gid, so two runs over the same objects are byte-identical.
+
+A library is only as useful as the symbols its members export, and today the
+emitted object exports `main` alone: `--emit-archive` packages objects, while
+a C-callable export surface (`export fn`) is still to come (BACKLOG §6).
 
 ## Targets
 
@@ -179,12 +220,14 @@ DLL, an ILT/IAT per DLL and a `jmp [rip + IAT]` thunk per import. A generated
   layout settles in one pass and no region is patched after hashing.
   `codesign --verify --strict` recomputes every page hash on macOS CI.
 - **`-r`**: `linkRelocatableMachO` combines objects into a new `MH_OBJECT`.
-- **ARM64** (PHASE 10.3f) has the container halves only: `buildRelocatableObject`
-  emits an `MH_OBJECT` with `CPU_TYPE_ARM64` and the four AArch64 relocation
-  shapes, and `linkMachOExecutable` emits an `MH_EXECUTE` with 12-byte
-  `adrp`/`ldr`/`br` stubs and `BRANCH26`/`UNSIGNED` relocations. There is no
-  arm64 code emitter yet, so no arm64 image is runnable; `PAGE21`/`PAGEOFF12`,
-  arm64 compact unwind and arm64 `-r` are rejected.
+- **ARM64** (PHASE 10.3f) has the container halves and the runtime prelude:
+  `buildRelocatableObject` emits an `MH_OBJECT` with `CPU_TYPE_ARM64` and the
+  four AArch64 relocation shapes, `linkMachOExecutable` emits an `MH_EXECUTE`
+  with 12-byte `adrp`/`ldr`/`br` stubs and `BRANCH26`/`UNSIGNED` relocations,
+  and `arm64::emitRuntimePrelude` emits `oskel_write`/`oskel_exit` over
+  libSystem plus an entry that writes a message. The scalar lowering and
+  `print` are the next piece, so no arm64 Oskel program is runnable yet;
+  `PAGE21`/`PAGEOFF12`, arm64 compact unwind and arm64 `-r` are rejected.
 
 ## Diagnostics and exit codes
 
@@ -202,6 +245,10 @@ lowering/link messages and never writes a mis-compiled binary.
   data import, `LC_FUNCTION_STARTS`, `__unwind_info`, code signature.
 - `link_macho_arm64_test` — arm64 `MH_OBJECT`/`MH_EXECUTE` structure (header,
   `adrp`/`ldr`/`br` stub, `bl`, `LC_FUNCTION_STARTS`, signature); not executed.
+- `archive_test` — the archive writer: `ar`/`.lib` container, `/` symbol
+  index, `//` long-name table, determinism, and a link from the archive alone.
+- `oskel.build_archive` — `--emit-object` → `--emit-archive` → `oskelld lib.a`
+  → run, compared with the VM.
 - `oskel.build_hosted_own`, `oskel.build_hosted_own_windows`,
   `oskel.build_hosted_own_macos` — end to end, compared with the VM. The macOS
   one runs the image on `macos-15-intel` and checks `otool -l`/`unwinddump`.
@@ -213,4 +260,15 @@ lowering/link messages and never writes a mis-compiled binary.
 - TLS and the C++ runtime are not supported on ELF; a symbol defined in an
   ignored section is reported by name.
 - The Mach-O executable link takes one object (use `-r` to combine several).
+- Writable data is emitted for every x86-64 object and placed by every linker:
+  ELF `.data` in the RW `PT_LOAD`, COFF `.data` in a writable PE section,
+  Mach-O `__DATA,__data` after `__got` in the `__DATA` segment. The reference
+  names one local symbol at the base of the block (`oskel_data`) and carries
+  its offset in the field, because neither COFF nor Mach-O has an addend slot:
+  the linker reads the field and adds it, so a `lea` into the middle of the
+  block resolves without a second symbol. The arm64 Mach-O writer still
+  rejects a block -- data there needs an ADRP/PAGEOFF12 pair it does not emit
+  -- and so does the Mach-O `-r` merge, which would have to rename each
+  object's `oskel_data`. Nothing lowers a program with writable state yet, so
+  neither gap is reachable (BACKLOG section 6 item 28).
 - `-r` does not carry `__compact_unwind` into a combined Mach-O object yet.

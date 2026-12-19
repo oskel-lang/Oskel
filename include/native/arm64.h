@@ -47,7 +47,9 @@ class Encoder {
 
   Label newLabel();
   void bind(Label label);
-  // Throws `std::logic_error` when a branch still names an unbound label.
+  /**
+   * Throws `std::logic_error` when a branch still names an unbound label.
+   */
   void finalize();
 
   // Moves.
@@ -55,15 +57,26 @@ class Encoder {
   void movk(int rd, std::uint16_t imm, int shift = 0);
   void movn(int rd, std::uint16_t imm, int shift = 0);
   void movReg(int rd, int rm);
-  // Materialises a 64-bit constant with one movz and one movk per non-zero
-  // 16-bit chunk above the lowest.
+  /**
+   * Materialises a 64-bit constant with one movz and one movk per non-zero
+   * 16-bit chunk above the lowest.
+   */
   void movImm64(int rd, std::uint64_t value);
 
-  // Arithmetic and logical.
+  /**
+   * Arithmetic and logical.
+   */
   void addImm(int rd, int rn, std::uint32_t imm, bool shift12 = false);
   void subImm(int rd, int rn, std::uint32_t imm, bool shift12 = false);
   void addReg(int rd, int rn, int rm);
   void subReg(int rd, int rn, int rm);
+  // The stack pointer is only an operand in the *extended* register form of
+  // `add`/`sub`; the shifted form reads `31` as XZR. These three are the shapes
+  // the dynamic stack buffer of `double(string)` needs, where a length is not
+  // an immediate.
+  void addSpReg(int rm);            // add sp, sp, x<rm>
+  void subSpReg(int rm);            // sub sp, sp, x<rm>
+  void addSpToReg(int rd, int rm);  // add x<rd>, sp, x<rm>
   void andReg(int rd, int rn, int rm);
   void orrReg(int rd, int rn, int rm);
   void eorReg(int rd, int rn, int rm);
@@ -76,7 +89,37 @@ class Encoder {
   void lsrImm(int rd, int rn, int shift);
   void asrImm(int rd, int rn, int shift);
 
-  // Loads and stores, 64-bit.
+  /**
+   * Scalar double arithmetic (AAPCS64 d0..d7). The Oskel Float payload is a
+   * binary32 widened to binary64, so every numeric helper works in double and
+   * rounds a Float result back through `fcvtToSingle`/`fcvtToDouble`.
+   */
+  void fadd(int rd, int rn, int rm);
+  void fsub(int rd, int rn, int rm);
+  void fmul(int rd, int rn, int rm);
+  void fdiv(int rd, int rn, int rm);
+  void fneg(int rd, int rn);
+  void fcmp(int rn, int rm);
+  void fcmpZero(int rn);
+  void fmovToFp(int rd, int rn);      // fmov d<rd>, x<rn>
+  void fmovFromFp(int rd, int rn);    // fmov x<rd>, d<rn>
+  void fmovToFp32(int rd, int rn);    // fmov s<rd>, w<rn>
+  void fmovFromFp32(int rd, int rn);  // fmov w<rd>, s<rn>
+  void scvtf(int rd, int rn);         // scvtf d<rd>, x<rn>
+  void fcvtToDouble(int rd, int rn);  // fcvt d<rd>, s<rn>
+  void fcvtToSingle(int rd, int rn);  // fcvt s<rd>, d<rn>
+  void fcvtzs(int rd, int rn);        // fcvtzs x<rd>, d<rn> (toward zero)
+  // Single-source floating point: the four `std.math` primitives the ISA
+  // computes exactly. `frintp` is `ceil`, `frintm` is `floor` and `frinta` is
+  // C's `round` (nearest, ties away from zero), which is what the VM calls.
+  void fsqrt(int rd, int rn);   // fsqrt d<rd>, d<rn>
+  void frintp(int rd, int rn);  // frintp d<rd>, d<rn>
+  void frintm(int rd, int rn);  // frintm d<rd>, d<rn>
+  void frinta(int rd, int rn);  // frinta d<rd>, d<rn>
+
+  /**
+   * Loads and stores, 64-bit.
+   */
   void ldrUoff(int rt, int rn, std::uint32_t off);
   void strUoff(int rt, int rn, std::uint32_t off);
   void stpOff(int rt, int rt2, int rn, int imm7);
@@ -87,14 +130,52 @@ class Encoder {
   // Branches.
   void b(Label label);
   void bl(Label label);
+  /**
+   * Emits a `bl` whose target is an external symbol, and answers the offset of
+   * the instruction so the object writer can record a `BRANCH26` relocation.
+   */
+  std::size_t blExternal();
   void bCond(Cond cond, Label label);
   void cbz(int rt, Label label);
   void cbnz(int rt, Label label);
   void ret();
+  void blr(int rn);
   void svc(std::uint16_t imm);
+  /**
+   * Pads with zero bytes until the code is a multiple of `boundary`. Only for
+   * data placed after the final `ret`: the padding is not executable.
+   */
+  void align(std::size_t boundary);
+
+  /**
+   * PC-relative addresses and literal loads. `adr` reaches +/-1 MiB,
+   * `ldrLiteral` +/-1 MiB in 4-byte units and `adrp` a 4 GiB page range; a
+   * target out of range throws instead of truncating.
+   */
+  void adr(int rd, Label label);
+  void adrp(int rd, Label label);
+  void ldrLiteral(int rt, Label label);
+
+  /**
+   * Remaining integer instructions the runtime prelude needs.
+   */
+  void msub(int rd, int rn, int rm, int ra);
+  void cset(int rd, Cond cond);
+  void tst(int rn, int rm);
+  void neg(int rd, int rm);
+  void mvn(int rd, int rm);
+  void ldrb(int rt, int rn, std::uint32_t off);
+  void strb(int rt, int rn, std::uint32_t off);
+  void ldrsb(int rt, int rn, std::uint32_t off);
+
+  /**
+   * Appends raw bytes (a string literal) after the code. The caller is
+   * responsible for keeping any later instruction 4-byte aligned.
+   */
+  void rawBytes(const std::string& bytes);
 
  private:
-  enum class PatchKind { Imm26, Imm19 };
+  enum class PatchKind { Imm26, Imm19, Adr21, Adrp21 };
 
   struct Patch {
     std::size_t at;

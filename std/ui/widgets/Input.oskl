@@ -1,0 +1,620 @@
+/**
+ * `std.ui.widgets.Input` is a class module: one file, one public class.
+ */
+
+import std.ui.widgets.TextField as TextField;
+import std.ui.widgets.internal as internal;
+
+/**
+ * A multi-line text input. It shares TextField's value, selection, clipboard
+ * and IME model; newlines start rows and a long row soft-wraps at its last
+ * space, or at a character boundary for one long word. The field scrolls
+ * vertically to keep the caret visible. Return inserts a newline unless
+ * `withSubmit` installed an `onSubmit`, in which case it submits.
+ */
+class Input extends TextField {
+  rows: int = 4;
+  lineHeight: int;
+  scrollY: int = 0;
+  caretY: int = 0;
+  lineTexts: array;
+  selectionRects: array;
+  compositionY: int = 0;
+  preferredWidth: int = 240;
+  measureFn: any = nil;
+  scrollPinned: bool = false;
+  lastCaret: int = 0;
+  lastValue: string = "";
+
+  /** Creates the widget. */
+  fn init(value: string, placeholder: string, onChange: function) {
+    super (value, placeholder, onChange);
+    self.rows = 4;
+    self.lineHeight = int(self.size * 1.4);
+    self.lineTexts = [];
+    self.selectionRects = [];
+    self.lastValue = value;
+  }
+
+  /** Returns the widget with `rows` rows. */
+  fn withRows(rows: int) {
+    self.rows = rows;
+    if (self.rows < 1) {
+      self.rows = 1;
+    }
+    return self;
+  }
+
+  /** Returns the widget with its preferred width. */
+  fn withPreferredWidth(width: int) {
+    self.preferredWidth = width;
+    return self;
+  }
+
+  /** Measures the widget within `maxWidth` using `measure` for text. */
+  fn measure(maxWidth: int, measure: function): array {
+    self.lineHeight = int(self.size * 1.4);
+    var width = maxWidth;
+    if (width <= 0 || width > self.preferredWidth) {
+      width = self.preferredWidth;
+    }
+    return [width, self.rows * self.lineHeight + self.padding * 2];
+  }
+
+  fn _wrapWidth(): int {
+    var width = self.w - self.padding * 2;
+    if (self.w <= 0) {
+      width = self.preferredWidth - self.padding * 2;
+    }
+    if (width < 1) {
+      width = 1;
+    }
+    return width;
+  }
+
+  // Split one paragraph into rows that fit the field. A break prefers the last
+  // space on the row, so a word moves whole to the next row; a word wider than
+  // the field still breaks at a character boundary. The space stays at the end
+  // of the row it follows, which keeps every source index on one row.
+  fn _wrap(start: int, paragraph: string): array {
+    let out = [];
+    let width = self._wrapWidth();
+    if (len(paragraph) == 0) {
+      out[len(out)] = {start: start, end: start, text: ""};
+      return out;
+    }
+    var begin = 0;
+    var lastSpace = -1;
+    var i = 0;
+    while (i < len(paragraph)) {
+      let end = i + 1;
+      if (end - begin > 1 && self._measure(paragraph[begin: end]) > width) {
+        var cut = end - 1;
+        if (lastSpace > begin) {
+          cut = lastSpace + 1;
+        }
+        out[len(out)] = {start: start + begin, end: start + cut,
+          text: paragraph[begin: cut]};
+        begin = cut;
+        lastSpace = -1;
+        i = cut;
+        continue;
+      }
+      if (paragraph[i] == " ") {
+        lastSpace = i;
+      }
+      i = i + 1;
+    }
+    out[len(out)] = {start: start + begin, end: start + len(paragraph),
+      text: paragraph[begin:]};
+    return out;
+  }
+
+  // Every explicit newline starts a row; a row wider than the field wraps at a
+  // space or, for a single long word, at a character boundary.
+  fn _lines(text: string): array {
+    let out = [];
+    var start = 0;
+    for paragraph in text.split("\n") {
+      for line in self._wrap(start, paragraph) {
+        out[len(out)] = line;
+      }
+      start = start + len(paragraph) + 1;
+    }
+    if (len(out) == 0) {
+      out[len(out)] = {start: 0, end: 0, text: ""};
+    }
+    return out;
+  }
+
+  fn _lineIndex(lines: array, index: int): int {
+    var i = 0;
+    while (i < len(lines)) {
+      if (index <= lines[i].end) {
+        return i;
+      }
+      i = i + 1;
+    }
+    return len(lines) - 1;
+  }
+
+  fn _measure(text: string): int {
+    let metric = self.measureFn;
+    if (metric != nil) {
+      return metric(text, self.size);
+    }
+    return internal.fixedAdvance(text, self.size);
+  }
+
+  /** Places the widget at `x, y` with size `w, h`. */
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    self.x = x;
+    self.y = y;
+    self.w = w;
+    self.h = h;
+    self.measureFn = measure;
+    self.lineHeight = int(self.size * 1.4);
+    if (self.caret != self.lastCaret || self.value != self.lastValue) {
+      self.scrollPinned = false;
+    }
+    self.lastCaret = self.caret;
+    self.lastValue = self.value;
+    let shown = self.displayText();
+    let lines = self._lines(shown);
+    self.lineTexts = [];
+    for line in lines {
+      self.lineTexts[len(self.lineTexts)] = line.text;
+    }
+    var innerWidth = w - self.padding * 2;
+    if (innerWidth < 0) {
+      innerWidth = 0;
+    }
+    var innerHeight = h - self.padding * 2;
+    if (innerHeight < 0) {
+      innerHeight = 0;
+    }
+    var caretIndex = self.caret;
+    if (self.composing()) {
+      caretIndex = self.selectionStart() + self.compositionStart +
+      self.compositionLength;
+    }
+    let lineIndex = self._lineIndex(lines, caretIndex);
+    let line = lines[lineIndex];
+    var column = caretIndex - line.start;
+    if (column < 0) {
+      column = 0;
+    }
+    if (column > len(line.text)) {
+      column = len(line.text);
+    }
+    let lineWidth = measure(line.text, self.size);
+    let caretOffset = measure(line.text[0: column], self.size);
+    if (caretOffset - self.scrollX > innerWidth) {
+      self.scrollX = caretOffset - innerWidth;
+    }
+    if (caretOffset - self.scrollX < 0) {
+      self.scrollX = caretOffset;
+    }
+    var maxScrollX = lineWidth - innerWidth;
+    if (maxScrollX < 0) {
+      maxScrollX = 0;
+    }
+    if (self.scrollX > maxScrollX) {
+      self.scrollX = maxScrollX;
+    }
+    if (self.scrollX < 0) {
+      self.scrollX = 0;
+    }
+    if (!self.scrollPinned) {
+      let caretTop = y + self.padding + lineIndex * self.lineHeight - self.scrollY;
+      if (caretTop < y + self.padding) {
+        self.scrollY = lineIndex * self.lineHeight;
+      }
+      if (caretTop + self.lineHeight > y + h - self.padding) {
+        self.scrollY = (lineIndex + 1) * self.lineHeight - innerHeight;
+      }
+    }
+    var maxScrollY = len(lines) * self.lineHeight - innerHeight;
+    if (maxScrollY < 0) {
+      maxScrollY = 0;
+    }
+    if (self.scrollY > maxScrollY) {
+      self.scrollY = maxScrollY;
+    }
+    if (self.scrollY < 0) {
+      self.scrollY = 0;
+    }
+    self.caretY = y + self.padding + lineIndex * self.lineHeight - self.scrollY;
+    let maxX = x + w - self.padding;
+    self.caretX = x + self.padding + caretOffset - self.scrollX;
+    if (self.caretX > maxX) {
+      self.caretX = maxX;
+    }
+    if (self.caretX < x + self.padding) {
+      self.caretX = x + self.padding;
+    }
+
+    self.selectionRects = [];
+    if (!self.composing() && self.hasSelection()) {
+      let selStart = self.selectionStart();
+      let selEnd = self.selectionEnd();
+      var i = 0;
+      for line in lines {
+        let from = internal.max(selStart, line.start);
+        var to = selEnd;
+        if (to > line.end) {
+          to = line.end;
+        }
+        if (from < to) {
+          let left = x + self.padding +
+          measure(line.text[0: from - line.start], self.size) -
+          self.scrollX;
+          let right = x + self.padding +
+          measure(line.text[0: to - line.start], self.size) -
+          self.scrollX;
+          var clippedLeft = left;
+          var clippedRight = right;
+          if (clippedLeft < x + self.padding) {
+            clippedLeft = x + self.padding;
+          }
+          if (clippedRight > maxX) {
+            clippedRight = maxX;
+          }
+          if (clippedRight > clippedLeft) {
+            self.selectionRects[len(self.selectionRects)] = [
+            clippedLeft,
+            y + self.padding + i * self.lineHeight - self.scrollY,
+            clippedRight - clippedLeft,
+            self.lineHeight
+            ];
+          }
+        }
+        i = i + 1;
+      }
+    }
+
+    self.compositionW = 0;
+    self.selectionW = 0;
+    if (self.composing()) {
+      let start = self.selectionStart() + self.compositionStart;
+      let end = start + self.compositionLength;
+      let compLine = self._lineIndex(lines, start);
+      let compInfo = lines[compLine];
+      var compColumn = start - compInfo.start;
+      if (compColumn < 0) {
+        compColumn = 0;
+      }
+      if (compColumn > len(compInfo.text)) {
+        compColumn = len(compInfo.text);
+      }
+      self.compositionX = x + self.padding +
+      measure(compInfo.text[0: compColumn], self.size) -
+      self.scrollX;
+      self.compositionY = y + self.padding + compLine * self.lineHeight -
+      self.scrollY;
+      self.compositionW = measure(self.composition, self.size);
+      if (self.compositionLength > 0) {
+        let endLine = self._lineIndex(lines, end);
+        if (endLine == compLine) {
+          var endColumn = end - compInfo.start;
+          if (endColumn > len(compInfo.text)) {
+            endColumn = len(compInfo.text);
+          }
+          var left = self.compositionX;
+          var right = x + self.padding +
+          measure(compInfo.text[0: endColumn], self.size) -
+          self.scrollX;
+          if (left < x + self.padding) {
+            left = x + self.padding;
+          }
+          if (right > maxX) {
+            right = maxX;
+          }
+          if (right > left) {
+            self.selectionX = left;
+            self.selectionW = right - left;
+          }
+        }
+      }
+    }
+    return self;
+  }
+
+  /** Appends the widget's display-list commands to `out`. */
+  fn collect(out: array) {
+    var fill = self.background;
+    if (self.disabled) {
+      fill = self.disabledBackground;
+    } else if (self.pressed) {
+      fill = self.pressedBackground;
+    } else if (self.focus) {
+      fill = self.focusBackground;
+    } else if (self.hover) {
+      fill = self.hoverBackground;
+    }
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0,
+    self.radius);
+    var innerWidth = self.w - self.padding * 2;
+    if (innerWidth < 0) {
+      innerWidth = 0;
+    }
+    var innerHeight = self.h - self.padding * 2;
+    if (innerHeight < 0) {
+      innerHeight = 0;
+    }
+    if (innerWidth > 0 && innerHeight > 0) {
+      internal.push(out, "clip", self.x + self.padding, self.y + self.padding,
+      innerWidth, innerHeight, 0, "", 0);
+    }
+    if (!self.disabled) {
+      for rect in self.selectionRects {
+        internal.push(out, "rect", rect[0], rect[1], rect[2], rect[3],
+        self.selectionColor, "", 0);
+      }
+      if (self.composing() && self.selectionW > 0) {
+        internal.push(out, "rect", self.selectionX, self.compositionY,
+        self.selectionW, self.lineHeight, self.selectionColor, "", 0);
+      }
+    }
+    let shown = self.disabled ? self.value : self.displayText();
+    let placeholderShown = shown == "";
+    var shownColor = placeholderShown ? self.placeholderColor : self.color;
+    if (self.disabled) {
+      shownColor = self.disabledColor;
+    }
+    var lines = self.lineTexts;
+    if (placeholderShown) {
+      lines = [self.placeholder];
+    }
+    var i = 0;
+    for text in lines {
+      let top = self.y + self.padding + i * self.lineHeight - self.scrollY;
+      internal.push(out, "text", self.x + self.padding - self.scrollX,
+      top + int((self.lineHeight + self.size) / 2),
+      innerWidth, self.size, shownColor, text, self.size);
+      i = i + 1;
+    }
+    if (!self.disabled && self.composing() && self.compositionW > 0) {
+      internal.push(out, "rect", self.compositionX,
+      self.compositionY + int((self.lineHeight + self.size) / 2) + 2,
+      self.compositionW, 1, self.color, "", 0);
+    }
+    if (!self.disabled && self.focus) {
+      internal.push(out, "rect", self.caretX,
+      self.caretY + int((self.lineHeight - self.size) / 2), 1,
+      self.size, self.color, "", 0);
+    }
+    if (innerWidth > 0 && innerHeight > 0) {
+      internal.push(out, "clipEnd", 0, 0, 0, 0, 0, "", 0);
+    }
+    if (!self.disabled && self.focus) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+      self.focusWidth);
+    }
+  }
+
+  /** Updates the pressed state for `x, y`; true when it changed. */
+  fn setPressed(x: int, y: int): bool {
+    if (self.disabled) {
+      return false;
+    }
+    let over = self.contains(x, y);
+    var changed = self.clearComposition();
+    if (self.pressed != over) {
+      self.pressed = over;
+      changed = true;
+    }
+    if (!over) {
+      self.clickCount = 0;
+      self.dragMode = 0;
+      if (self.dragging) {
+        self.dragging = false;
+        changed = true;
+      }
+      return changed;
+    }
+    let count = self._noteClick(x, y);
+    self.dragging = true;
+    if (self.shiftSelect) {
+      self.clickCount = 0;
+      self.dragMode = 1;
+      if (self.selectTo(self._indexAtPoint(x, y))) {
+        changed = true;
+      }
+      return changed;
+    }
+    self.dragMode = count;
+    if (self._clickSelect(self._indexAtPoint(x, y), count)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Drags to `x, y`; true when the drag continued. */
+  fn dragTo(x: int, y: int): bool {
+    if (self.disabled || !self.dragging) {
+      return false;
+    }
+    return self.selectTo(self._dragIndex(self._indexAtPoint(x, y)));
+  }
+
+  fn _indexAtPoint(x: int, y: int): int {
+    let lines = self._lines(self.value);
+    var line = 0;
+    if (self.lineHeight > 0) {
+      line = int((y - (self.y + self.padding) + self.scrollY) / self.lineHeight);
+    }
+    if (line < 0) {
+      line = 0;
+    }
+    if (line >= len(lines)) {
+      line = len(lines) - 1;
+    }
+    let info = lines[line];
+    let target = x - (self.x + self.padding) + self.scrollX;
+    var best = 0;
+    var bestDistance = -1;
+    var i = 0;
+    while (i <= len(info.text)) {
+      var distance = self._measure(info.text[0: i]) - target;
+      if (distance < 0) {
+        distance = -distance;
+      }
+      if (bestDistance < 0 || distance < bestDistance) {
+        best = i;
+        bestDistance = distance;
+      }
+      i = i + 1;
+    }
+    return info.start + best;
+  }
+
+  /** Moves the caret to the start of the line; true when it moved. */
+  fn home(): bool {
+    let lines = self._lines(self.value);
+    let index = self._lineIndex(lines, self.caret);
+    return self.caretTo(lines[index].start);
+  }
+
+  /** Moves the caret to the end of the line; true when it moved. */
+  fn end(): bool {
+    let lines = self._lines(self.value);
+    let index = self._lineIndex(lines, self.caret);
+    return self.caretTo(lines[index].end);
+  }
+
+  /** Extends the selection to the start of the line; true when it moved. */
+  fn selectHome(): bool {
+    let lines = self._lines(self.value);
+    let index = self._lineIndex(lines, self.caret);
+    return self.selectTo(lines[index].start);
+  }
+
+  /** Extends the selection to the end of the line; true when it moved. */
+  fn selectEnd(): bool {
+    let lines = self._lines(self.value);
+    let index = self._lineIndex(lines, self.caret);
+    return self.selectTo(lines[index].end);
+  }
+
+  // The caret index one row away, preserving the horizontal offset as closely
+  // as the target row allows; -1 means the caret cannot move.
+  fn _rowTarget(delta: int): int {
+    if (self.disabled || delta == 0) {
+      return -1;
+    }
+    let lines = self._lines(self.value);
+    let current = self._lineIndex(lines, self.caret);
+    var target = current + delta;
+    if (target < 0) {
+      target = 0;
+    }
+    if (target >= len(lines)) {
+      target = len(lines) - 1;
+    }
+    if (target == current) {
+      return -1;
+    }
+    let currentInfo = lines[current];
+    var column = self.caret - currentInfo.start;
+    if (column < 0) {
+      column = 0;
+    }
+    if (column > len(currentInfo.text)) {
+      column = len(currentInfo.text);
+    }
+    let offset = self._measure(currentInfo.text[0: column]);
+    let targetInfo = lines[target];
+    var best = 0;
+    var bestDistance = -1;
+    var i = 0;
+    while (i <= len(targetInfo.text)) {
+      var distance = self._measure(targetInfo.text[0: i]) - offset;
+      if (distance < 0) {
+        distance = -distance;
+      }
+      if (bestDistance < 0 || distance < bestDistance) {
+        best = i;
+        bestDistance = distance;
+      }
+      i = i + 1;
+    }
+    return targetInfo.start + best;
+  }
+
+  /** Adjusts the value by `delta`; true when it changed. */
+  fn adjust(delta: int): bool {
+    let target = self._rowTarget(delta);
+    if (target < 0) {
+      return false;
+    }
+    return self.caretTo(target);
+  }
+
+  /** Adjusts the selection by `delta`; true when it changed. */
+  fn adjustSelect(delta: int): bool {
+    let target = self._rowTarget(delta);
+    if (target < 0) {
+      return false;
+    }
+    return self.selectTo(target);
+  }
+
+  /** Moves the caret by `delta` pages; true when it moved. */
+  fn page(delta: int): bool {
+    return self.adjust(delta * self.rows);
+  }
+
+  /** Extends the selection by `delta` pages; true when it moved. */
+  fn pageSelect(delta: int): bool {
+    let target = self._rowTarget(delta * self.rows);
+    if (target < 0) {
+      return false;
+    }
+    return self.selectTo(target);
+  }
+
+  // Wheel scrolling moves the viewport without moving the caret. The next
+  // caret or value change clears the pin, so typing and keyboard navigation
+  // bring the caret back into view.
+  /** Scrolls vertically by `delta`; true when it moved. */
+  fn scrollBy(delta: int): bool {
+    if (self.disabled || delta == 0) {
+      return false;
+    }
+    var innerHeight = self.h - self.padding * 2;
+    if (innerHeight < 0) {
+      innerHeight = 0;
+    }
+    var maxScrollY = len(self.lineTexts) * self.lineHeight - innerHeight;
+    if (maxScrollY < 0) {
+      maxScrollY = 0;
+    }
+    var next = self.scrollY + delta;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next > maxScrollY) {
+      next = maxScrollY;
+    }
+    if (next == self.scrollY) {
+      return false;
+    }
+    self.scrollY = next;
+    self.scrollPinned = true;
+    return true;
+  }
+
+  // Return inserts a newline unless an `onSubmit` callback was installed.
+  /** Submits the current value; true when handled. */
+  fn submit(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    if (self.onSubmit != nil) {
+      self.onSubmit(self.value);
+      return true;
+    }
+    return self.insert("\n");
+  }
+}

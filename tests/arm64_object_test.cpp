@@ -157,8 +157,63 @@ static void testX86ObjectUnchanged() {
   check(relocLength(info) == 2u, "x86-64 call spans four bytes");
 }
 
+// The arm64 compact unwind table and the local `__text` symbols
+// LC_FUNCTION_STARTS is rebuilt from: one frame-based function (x19/x20 saved)
+// and one without a frame.
+static void testArm64Unwind() {
+  std::vector<std::uint8_t> text;
+  for (int i = 0; i < 4; ++i) put32(text, 0xD65F03C0);  // four rets
+  std::vector<Arm64Function> functions = {{0, 8, true}, {8, 16, false}};
+  const std::vector<std::uint8_t> obj =
+      buildRelocatableObject(Target::macArm64(), text, {}, {}, {}, {}, {}, functions);
+
+  const std::size_t seg = findCommand(obj, 0x19);
+  check(seg != 0, "unwind object has LC_SEGMENT_64");
+  if (seg == 0) return;
+  check(read32(obj, seg + 64) == 2u, "unwind object has __text and __compact_unwind");
+  const std::size_t compact = seg + 72 + 80;
+  check(nameIs(obj, compact, "__compact_unwind"), "second section is __compact_unwind");
+  check(nameIs(obj, compact + 16, "__LD"), "the compact section lives in __LD");
+  check(read32(obj, compact + 40) == 64u, "two 32-byte compact entries");
+  const std::uint32_t dataOffset = read32(obj, compact + 48);
+  const std::uint32_t relocOffset = read32(obj, compact + 56);
+  check(read32(obj, compact + 60) == 2u, "each compact entry has a relocation");
+  if (read32(obj, compact + 60) != 2u) return;
+
+  check(read32(obj, dataOffset) == 0u, "entry 0 starts at offset 0");
+  check(read32(obj, dataOffset + 8) == 8u, "entry 0 is eight bytes long");
+  check(read32(obj, dataOffset + 12) == 0x02000001u,
+        "entry 0 is UNWIND_ARM64_MODE_FRAME with the x19/x20 pair");
+  check(read32(obj, dataOffset + 32) == 8u, "entry 1 starts at offset 8");
+  check(read32(obj, dataOffset + 44) == 0x02000000u,
+        "entry 1 is UNWIND_ARM64_MODE_FRAME with no saved pair");
+
+  // Each functionAddress is a local relocation: section ordinal 1, eight bytes,
+  // UNSIGNED, with the function's offset as the field's addend.
+  const std::uint32_t r0 = read32(obj, relocOffset + 4);
+  check(relocSymbol(r0) == 1u, "compact relocation names the __text section");
+  check(relocExtern(r0) == 0u, "compact relocation is local");
+  check(relocLength(r0) == 3u, "compact relocation spans eight bytes");
+  check(relocType(r0) == 0u, "compact relocation is UNSIGNED");
+  check(read32(obj, relocOffset + 8) == 32u, "second entry's addend follows the first");
+
+  const std::size_t symtab = findCommand(obj, 0x2);
+  check(symtab != 0, "unwind object has LC_SYMTAB");
+  if (symtab == 0) return;
+  const std::uint32_t symoff = read32(obj, symtab + 8);
+  const std::uint32_t nsyms = read32(obj, symtab + 12);
+  check(nsyms == 3u, "the symbol table is the null entry plus two functions");
+  for (std::uint32_t i = 1; i < nsyms && i < 3; ++i) {
+    const std::size_t sym = symoff + i * 16;
+    check(obj[sym + 4] == 0x0Eu, "oskel_fn is a local N_SECT symbol");
+    check(obj[sym + 5] == 1u, "oskel_fn names the __text section");
+    check(read32(obj, sym + 8) == (i - 1) * 8u, "oskel_fn names the function's offset");
+  }
+}
+
 int main() {
   testArm64Object();
+  testArm64Unwind();
   testX86ObjectUnchanged();
   if (g_failures != 0) {
     std::printf("%d failure(s)\n", g_failures);

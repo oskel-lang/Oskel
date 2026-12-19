@@ -1,0 +1,305 @@
+/**
+ * `std.collections.LinkedList` is a class module: one file, one public class.
+ * The PascalCase file name is what makes `import std.collections.LinkedList;`
+ * bind the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A doubly linked list with O(1) insertion and removal at either end.
+ *
+ *   import std.collections.LinkedList;
+ *
+ *   let xs = LinkedList();
+ *   xs.pushBack(2).pushFront(1).pushBack(3);
+ *   xs.toArray()    // [1, 2, 3]
+ *   xs.popFront()   // 1
+ *   xs.popBack()    // 3
+ *
+ * The nodes live in parallel arrays (`_values`, `_next`, `_prev`) and removed
+ * slots are recycled through `_free`, so growing the list does not allocate a
+ * node object per element. An index-based operation walks from the head, so
+ * `insertAt`/`removeAt` are O(n); the end operations are O(1).
+ */
+
+/** A doubly linked list with O(1) operations at both ends. */
+class LinkedList {
+  /** The value held by each slot; a removed slot is `nil`. */
+  _values: array = [];
+  /** The next slot, or `-1` at the back. */
+  _next: array = [];
+  /** The previous slot, or `-1` at the front. */
+  _prev: array = [];
+  /** Removed slots ready for reuse. */
+  _free: array = [];
+  /** The first live slot, or `-1` when the list is empty. */
+  _head: int = -1;
+  /** The last live slot, or `-1` when the list is empty. */
+  _tail: int = -1;
+  /** How many live values the list holds. */
+  _count: int = 0;
+
+  // Claims a slot for `value`, reusing a free one when possible.
+  fn _newSlot(value: any): int {
+    var slot = 0;
+    if (len(self._free) > 0) {
+      slot = self._free[len(self._free) - 1];
+      self._free = self._free[0: len(self._free) - 1];
+      self._values[slot] = value;
+    } else {
+      slot = len(self._values);
+      self._values[slot] = value;
+      self._next[slot] = -1;
+      self._prev[slot] = -1;
+    }
+    return slot;
+  }
+
+  // Detaches `slot` from its neighbours.
+  fn _unlink(slot: int): void {
+    let previous = self._prev[slot];
+    let next = self._next[slot];
+    if (previous != -1) {
+      self._next[previous] = next;
+    } else {
+      self._head = next;
+    }
+    if (next != -1) {
+      self._prev[next] = previous;
+    } else {
+      self._tail = previous;
+    }
+  }
+
+  // Returns `slot` to the free list.
+  fn _release(slot: int): void {
+    self._values[slot] = nil;
+    self._next[slot] = -1;
+    self._prev[slot] = -1;
+    self._free[len(self._free)] = slot;
+  }
+
+  // Returns the slot at `index`; the caller has already checked the bounds.
+  fn _nodeAt(index: int): int {
+    var slot = self._head;
+    var i = 0;
+    while (i < index) {
+      slot = self._next[slot];
+      i = i + 1;
+    }
+    return slot;
+  }
+
+  /** Adds `value` at the front and returns the list, for chaining. */
+  fn pushFront(value: any): LinkedList {
+    let slot = self._newSlot(value);
+    self._prev[slot] = -1;
+    self._next[slot] = self._head;
+    if (self._head != -1) {
+      self._prev[self._head] = slot;
+    } else {
+      self._tail = slot;
+    }
+    self._head = slot;
+    self._count = self._count + 1;
+    return self;
+  }
+
+  /** Adds `value` at the back and returns the list, for chaining. */
+  fn pushBack(value: any): LinkedList {
+    let slot = self._newSlot(value);
+    self._next[slot] = -1;
+    self._prev[slot] = self._tail;
+    if (self._tail != -1) {
+      self._next[self._tail] = slot;
+    } else {
+      self._head = slot;
+    }
+    self._tail = slot;
+    self._count = self._count + 1;
+    return self;
+  }
+
+  /** Removes and returns the front value; panics when empty. */
+  fn popFront(): any {
+    if (self._head == -1) {
+      panic("LinkedList.popFront: the list is empty");
+    }
+    let slot = self._head;
+    let value = self._values[slot];
+    self._unlink(slot);
+    self._release(slot);
+    self._count = self._count - 1;
+    return value;
+  }
+
+  /** Removes and returns the front value, or `fallback` when empty. */
+  fn popFrontOr(fallback: any): any {
+    if (self._head == -1) {
+      return fallback;
+    }
+    return self.popFront();
+  }
+
+  /** Removes and returns the back value; panics when empty. */
+  fn popBack(): any {
+    if (self._tail == -1) {
+      panic("LinkedList.popBack: the list is empty");
+    }
+    let slot = self._tail;
+    let value = self._values[slot];
+    self._unlink(slot);
+    self._release(slot);
+    self._count = self._count - 1;
+    return value;
+  }
+
+  /** Removes and returns the back value, or `fallback` when empty. */
+  fn popBackOr(fallback: any): any {
+    if (self._tail == -1) {
+      return fallback;
+    }
+    return self.popBack();
+  }
+
+  /** Returns the front value without removing it; panics when empty. */
+  fn peekFront(): any {
+    if (self._head == -1) {
+      panic("LinkedList.peekFront: the list is empty");
+    }
+    return self._values[self._head];
+  }
+
+  /** Returns the front value, or `fallback` when empty. */
+  fn peekFrontOr(fallback: any): any {
+    if (self._head == -1) {
+      return fallback;
+    }
+    return self._values[self._head];
+  }
+
+  /** Returns the back value without removing it; panics when empty. */
+  fn peekBack(): any {
+    if (self._tail == -1) {
+      panic("LinkedList.peekBack: the list is empty");
+    }
+    return self._values[self._tail];
+  }
+
+  /** Returns the back value, or `fallback` when empty. */
+  fn peekBackOr(fallback: any): any {
+    if (self._tail == -1) {
+      return fallback;
+    }
+    return self._values[self._tail];
+  }
+
+  /** Inserts `value` before `index` (0..size) and returns the list. */
+  fn insertAt(index: int, value: any): LinkedList {
+    if (index < 0 || index > self._count) {
+      panic("LinkedList.insertAt: index out of range");
+    }
+    if (index == 0) {
+      return self.pushFront(value);
+    }
+    if (index == self._count) {
+      return self.pushBack(value);
+    }
+    let node = self._nodeAt(index);
+    let previous = self._prev[node];
+    let slot = self._newSlot(value);
+    self._prev[slot] = previous;
+    self._next[slot] = node;
+    self._next[previous] = slot;
+    self._prev[node] = slot;
+    self._count = self._count + 1;
+    return self;
+  }
+
+  /** Removes and returns the value at `index`; panics when out of range. */
+  fn removeAt(index: int): any {
+    if (index < 0 || index >= self._count) {
+      panic("LinkedList.removeAt: index out of range");
+    }
+    let slot = self._nodeAt(index);
+    let value = self._values[slot];
+    self._unlink(slot);
+    self._release(slot);
+    self._count = self._count - 1;
+    return value;
+  }
+
+  /** Removes the first structurally equal value; returns whether it existed. */
+  fn remove(value: any): bool {
+    var slot = self._head;
+    while (slot != -1) {
+      if (self._values[slot] == value) {
+        self._unlink(slot);
+        self._release(slot);
+        self._count = self._count - 1;
+        return true;
+      }
+      slot = self._next[slot];
+    }
+    return false;
+  }
+
+  /** Returns the index of the first structurally equal value, or `-1`. */
+  fn indexOf(value: any): int {
+    var slot = self._head;
+    var i = 0;
+    while (slot != -1) {
+      if (self._values[slot] == value) {
+        return i;
+      }
+      slot = self._next[slot];
+      i = i + 1;
+    }
+    return -1;
+  }
+
+  /** True when a structurally equal value is present. */
+  fn contains(value: any): bool {
+    return self.indexOf(value) != -1;
+  }
+
+  /** Returns how many values the list holds. */
+  fn size(): int {
+    return self._count;
+  }
+
+  /** True when the list holds no values. */
+  fn isEmpty(): bool {
+    return self._count == 0;
+  }
+
+  /** Empties the list and returns it. */
+  fn clear(): LinkedList {
+    self._values = [];
+    self._next = [];
+    self._prev = [];
+    self._free = [];
+    self._head = -1;
+    self._tail = -1;
+    self._count = 0;
+    return self;
+  }
+
+  /** Returns a copy of the values, front to back. */
+  fn toArray(): array {
+    let out = [];
+    var slot = self._head;
+    while (slot != -1) {
+      out[len(out)] = self._values[slot];
+      slot = self._next[slot];
+    }
+    return out;
+  }
+
+  /** Calls `f(value)` for every value, front to back. */
+  fn each(f: function): LinkedList {
+    var slot = self._head;
+    while (slot != -1) {
+      f(self._values[slot]);
+      slot = self._next[slot];
+    }
+    return self;
+  }
+}

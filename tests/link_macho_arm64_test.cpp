@@ -136,6 +136,23 @@ static void testArm64Executable() {
   check(stubs.reserved2 == 12u, "arm64 stub stride is twelve bytes");
   check(got.size == 8u, "arm64 __got slot is eight bytes");
 
+  // arm64 macOS maps memory in 16 KiB pages, so a segment boundary that is only
+  // 4 KiB aligned puts `__TEXT` executable and `__DATA` writable inside one
+  // hardware page and the kernel kills the image at exec -- while `codesign`
+  // still calls it valid, because it hashes 4 KiB pages. This is the only place
+  // that can be caught without an arm64 host.
+  bool segmentsAligned = true;
+  for (std::uint32_t i = 0, at = 32; i < read32(image, 16); ++i) {
+    const std::uint32_t size = read32(image, at + 4);
+    if (read32(image, at) == 0x19u && fixedName(image, at + 8) != "__LINKEDIT") {
+      if (read64(image, at + 24) % 0x4000 != 0 || read64(image, at + 40) % 0x4000 != 0) {
+        segmentsAligned = false;
+      }
+    }
+    at += size;
+  }
+  check(segmentsAligned, "arm64 segments start on a 16 KiB boundary");
+
   const std::uint32_t adrp = read32(image, stubs.offset);
   const std::uint32_t ldr = read32(image, stubs.offset + 4);
   const std::uint32_t br = read32(image, stubs.offset + 8);
@@ -161,10 +178,79 @@ static void testArm64Executable() {
 
   check(findCommand(image, 0x26) != 0, "arm64 image has LC_FUNCTION_STARTS");
   check(findCommand(image, 0x1D) != 0, "arm64 image has LC_CODE_SIGNATURE");
+  // 11 is the first macOS release that runs arm64, so the loader refuses an
+  // arm64 image whose deployment target is below it: the command names 11.0
+  // and not the 10.15 an x86-64 image keeps.
+  const std::size_t build = findCommand(image, 0x32);
+  check(build != 0, "arm64 image has LC_BUILD_VERSION");
+  if (build != 0) {
+    check(read32(image, build + 8) == 1u, "arm64 build version names platform macOS");
+    check(read32(image, build + 12) == ((11u << 16) | 0u),
+          "arm64 image names macOS 11.0 as its deployment target");
+  }
+}
+
+// `__unwind_info` and `LC_FUNCTION_STARTS`: the linker turns the object's
+// `__compact_unwind` entries into the output-only table and rebuilds the start
+// table from the local `__text` symbols.
+static void testArm64UnwindExecutable() {
+  std::vector<std::uint8_t> text;
+  for (int i = 0; i < 4; ++i) put32(text, 0xD65F03C0);  // four rets
+  std::vector<Arm64Function> functions = {{0, 8, true}, {8, 16, false}};
+  std::vector<ExportedSymbol> exports = {{"main", 0}};
+  const std::vector<std::uint8_t> object =
+      buildRelocatableObject(Target::macArm64(), text, {}, {}, exports, {}, {}, functions);
+
+  LinkOptions options;
+  options.target = Target::macArm64();
+  std::vector<LinkInput> inputs = {{"object", object}};
+  const std::vector<std::uint8_t> image = linkMachOExecutable(inputs, options);
+
+  const Section textSection = findSection(image, "__TEXT", "__text");
+  const Section unwind = findSection(image, "__TEXT", "__unwind_info");
+  check(textSection.found, "unwind image has __text");
+  check(unwind.found, "unwind image has __TEXT,__unwind_info");
+  if (!textSection.found || !unwind.found) return;
+
+  check(read32(image, unwind.offset) == 1u, "unwind_info version is 1");
+  check(read32(image, unwind.offset + 24) == 2u, "the index is one page plus a sentinel");
+  const std::uint32_t page = read32(image, unwind.offset + 32);
+  check(read32(image, unwind.offset + page) == 2u, "the page is UNWIND_SECOND_LEVEL_REGULAR");
+  check((read32(image, unwind.offset + page + 4) >> 16) == 2u, "the page holds both functions");
+  check(read32(image, unwind.offset + page + 8) == textSection.offset, "the first entry is __text");
+  check(read32(image, unwind.offset + page + 12) == 0x02000001u,
+        "the first entry is a frame with x19/x20");
+  check(read32(image, unwind.offset + page + 16) == textSection.offset + 8u,
+        "the second entry follows the first");
+  check(read32(image, unwind.offset + page + 20) == 0x02000000u,
+        "the second entry is a frame with no saved pair");
+
+  const std::size_t cmd = findCommand(image, 0x26);
+  check(cmd != 0, "unwind image has LC_FUNCTION_STARTS");
+  if (cmd == 0) return;
+  const std::uint32_t dataoff = read32(image, cmd + 8);
+  const std::uint32_t datasize = read32(image, cmd + 12);
+  check(datasize >= 3u, "the start table is not empty");
+  std::size_t at = dataoff;
+  const auto uleb = [&]() {
+    std::uint64_t value = 0;
+    int shift = 0;
+    while (true) {
+      const std::uint8_t byte = image[at++];
+      value |= static_cast<std::uint64_t>(byte & 0x7Fu) << shift;
+      if ((byte & 0x80u) == 0) break;
+      shift += 7;
+    }
+    return value;
+  };
+  check(uleb() == textSection.offset, "the first start is __text");
+  check(uleb() == 8u, "the second start is the next function");
+  check(uleb() == 0u, "the table is terminated");
 }
 
 int main() {
   testArm64Executable();
+  testArm64UnwindExecutable();
   if (g_failures != 0) {
     std::printf("%d failure(s)\n", g_failures);
     return 1;

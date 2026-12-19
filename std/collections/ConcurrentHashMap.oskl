@@ -1,0 +1,111 @@
+/**
+ * `std.collections.ConcurrentHashMap` is a class module: one file, one public
+ * class. The PascalCase file name is what makes
+ * `import std.collections.ConcurrentHashMap;` bind the class itself instead of
+ * the module table (docs/language.md §18.6).
+ *
+ * The conventional `ConcurrentHashMap` spelling of `ConcurrentMap`: a map safe
+ * to share between OS threads. It delegates the complete `ConcurrentMap`
+ * surface (`put`, `putIfAbsent`, `get`, `getOr`, `has`, `replace`, `remove`,
+ * `update`, `keys`, `values`, `entries`, `each`, `size`, `isEmpty` and
+ * `clear`) to one inner map, so the two names cannot drift apart.
+ *
+ * This module reaches `std.thread` through `ConcurrentMap`, so a freestanding
+ * or WebAssembly image refuses it with the thread module's hosted-only error.
+ *
+ *   import std.collections.concurrent as concurrent;
+ *
+ *   let m = concurrent.ConcurrentHashMap();
+ *   m.put("a", 1);
+ */
+import std.collections.ConcurrentMap as ConcurrentMap;
+
+/** The conventional `ConcurrentHashMap` spelling of `ConcurrentMap`. */
+class ConcurrentHashMap {
+  /** The underlying mutex-protected map. */
+  _inner: ConcurrentMap;
+
+  /** Creates an empty concurrent map. */
+  fn init(): void {
+    self._inner = ConcurrentMap();
+  }
+
+  /** Stores `value` under `key` and returns the map. */
+  fn put(key: any, value: any): ConcurrentHashMap {
+    self._inner.put(key, value);
+    return self;
+  }
+
+  /** Stores `value` only when `key` is absent; returns whether it inserted. */
+  fn putIfAbsent(key: any, value: any): bool {
+    return self._inner.putIfAbsent(key, value);
+  }
+
+  /** Returns the value under `key`, or `nil` when absent. */
+  fn get(key: any): any {
+    return self._inner.get(key);
+  }
+
+  /** Returns the value under `key`, or `fallback` when absent. */
+  fn getOr(key: any, fallback: any): any {
+    return self._inner.getOr(key, fallback);
+  }
+
+  /** True when `key` is present. */
+  fn has(key: any): bool {
+    return self._inner.has(key);
+  }
+
+  /** Replaces the value under `key`; returns whether it was present. */
+  fn replace(key: any, value: any): bool {
+    return self._inner.replace(key, value);
+  }
+
+  /** Removes `key`; returns whether it was present. */
+  fn remove(key: any): bool {
+    return self._inner.remove(key);
+  }
+
+  /** Applies `f(current)` under the lock and stores the result. */
+  fn update(key: any, f: function): ConcurrentHashMap {
+    self._inner.update(key, f);
+    return self;
+  }
+
+  /** Returns a copy of the keys in first-insertion order. */
+  fn keys(): array {
+    return self._inner.keys();
+  }
+
+  /** Returns a copy of the values in key order. */
+  fn values(): array {
+    return self._inner.values();
+  }
+
+  /** Returns a copy of the `[key, value]` entries in key order. */
+  fn entries(): array {
+    return self._inner.entries();
+  }
+
+  /** Calls `f(key, value)` for every entry, outside the lock. */
+  fn each(f: function): ConcurrentHashMap {
+    self._inner.each(f);
+    return self;
+  }
+
+  /** Returns how many entries the map holds. */
+  fn size(): int {
+    return self._inner.size();
+  }
+
+  /** True when the map holds no entries. */
+  fn isEmpty(): bool {
+    return self._inner.isEmpty();
+  }
+
+  /** Empties the map and returns it. */
+  fn clear(): ConcurrentHashMap {
+    self._inner.clear();
+    return self;
+  }
+}

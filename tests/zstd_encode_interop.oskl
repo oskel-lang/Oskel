@@ -1,0 +1,16 @@
+// Encodes every `name:hex` line read from standard input and prints the frame
+// back as `name:hex`. `tests/check_zstd_encoder_interop.py` decompresses each
+// frame with Python's `zstandard` and compares it with the input.
+import std.zstd.*;
+import std.bytes.*;
+
+while (true) {
+  let line = input();
+  if (line == nil) {
+    break;
+  }
+  let colon = line.indexOf(":");
+  let name = line[0:colon];
+  let data = hexDecode(line[colon + 1:len(line)]);
+  print(name + ":" + hexEncode(encode(data)));
+}

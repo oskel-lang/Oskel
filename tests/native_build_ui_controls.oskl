@@ -1,0 +1,350 @@
+// Floating-point sliders and sortable tables: layout, display list, pointer,
+// keyboard, callback and disabled behaviour must agree on the VM, under
+// `oskel build` and on WebAssembly.
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+fn assertNear(actual: double, expected: double): void {
+  if (actual > expected + 0.000001 || actual < expected - 0.000001) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn countKind(commands: array, kind: string): int {
+  var count = 0;
+  for i in 0..len(commands) {
+    if (commands[i].kind == kind) {
+      count = count + 1;
+    }
+  }
+  return count;
+}
+
+fn findText(commands: array, text: string): any {
+  for i in 0..len(commands) {
+    if (commands[i].kind == "text" && commands[i].text == text) {
+      return commands[i];
+    }
+  }
+  return nil;
+}
+
+fn findCommand(commands: array, kind: string): any {
+  for i in 0..len(commands) {
+    if (commands[i].kind == kind) {
+      return commands[i];
+    }
+  }
+  return nil;
+}
+
+fn findColor(commands: array, color: int): any {
+  for i in 0..len(commands) {
+    if (commands[i].kind == "rect" && commands[i].color == color) {
+      return commands[i];
+    }
+  }
+  return nil;
+}
+
+// A DoubleSlider maps the pointer and the arrow keys to a double, snaps to the
+// configured step and reports changes through onChange.
+var floatValue = 0.0;
+var floatCount = 0;
+fn onFloat(value: double): void {
+  floatValue = value;
+  floatCount = floatCount + 1;
+}
+
+let floatSlider = ui.DoubleSlider(0.0, 1.0, 0.25, onFloat)
+  .withStep(0.1)
+  .withTicks(0.25);
+let floatRoot = ui.Window("Double slider", 200, 24, floatSlider);
+ui.layout(floatRoot, 200, 24);
+assertEq(type(floatSlider), "DoubleSlider");
+assertNear(floatSlider.value, 0.3);
+assertEq(floatSlider.measure(200, (text: any, size: any) => len(text) * size)[0],
+         160);
+assertEq(floatSlider.measure(200, (text: any, size: any) => len(text) * size)[1],
+         24);
+assertEq(len(ui.commands(floatSlider)), 8);
+assertEq(type(ui.hitTest(floatRoot, 100, 12)), "DoubleSlider");
+assertEq(type(ui.focusNext(floatRoot)), "DoubleSlider");
+assert(floatSlider.focus);
+assert(findCommand(ui.commands(floatSlider), "focus") != nil);
+
+assert(ui.pointerDown(floatRoot, 100, 12));
+assertNear(floatSlider.value, 0.5);
+assertNear(floatValue, 0.5);
+assertEq(floatCount, 1);
+assert(ui.pointerDrag(floatRoot, 146, 12));
+assertNear(floatSlider.value, 0.8);
+assertNear(floatValue, 0.8);
+assertEq(floatCount, 2);
+assert(ui.pointerDrag(floatRoot, 300, 12));
+assertNear(floatSlider.value, 1.0);
+assertEq(floatCount, 3);
+assertEq(ui.pointerUp(floatRoot, 300, 12), false);
+assert(!floatSlider.pressed);
+
+assertEq(ui.adjustFocused(floatRoot, -1), true);
+assertNear(floatSlider.value, 0.9);
+assertEq(ui.adjustFocused(floatRoot, -10), true);
+assertNear(floatSlider.value, 0.0);
+assertEq(ui.adjustFocused(floatRoot, -1), false);
+assertEq(ui.activateFocused(floatRoot), false);
+
+// `withTicks(0)` hides the marks, and the style methods reach the inner track.
+floatSlider.focus = false;
+_ = floatSlider.withTicks(0);
+assertEq(len(ui.commands(floatSlider)), 3);
+_ = floatSlider.withStyle(0xFF111111, 0xFF222222, 0xFF333333);
+assertEq(ui.commands(floatSlider)[0].color, 0xFF111111);
+assertEq(ui.commands(floatSlider)[1].color, 0xFF222222);
+assertEq(ui.commands(floatSlider)[2].color, 0xFF333333);
+
+// A vertical double slider fills upward and swaps its preferred dimensions.
+var verticalFloat = 0.0;
+fn onVerticalFloat(value: double): void {
+  verticalFloat = value;
+}
+let verticalSlider = ui.DoubleSlider(0.0, 10.0, 5.0, onVerticalFloat)
+  .withStep(1.0)
+  .withVertical(true);
+assertEq(verticalSlider.measure(200, (text: any, size: any) => len(text) * size)[0],
+         24);
+assertEq(verticalSlider.measure(200, (text: any, size: any) => len(text) * size)[1],
+         160);
+let verticalRoot = ui.Window("Vertical double slider", 24, 160, verticalSlider);
+ui.layout(verticalRoot, 24, 160);
+assert(ui.pointerDown(verticalRoot, 11, 8));
+assertNear(verticalSlider.value, 10.0);
+assertNear(verticalFloat, 10.0);
+assert(ui.pointerDrag(verticalRoot, 11, 80));
+assertNear(verticalSlider.value, 5.0);
+assert(ui.pointerDrag(verticalRoot, 11, 152));
+assertNear(verticalSlider.value, 0.0);
+assertEq(ui.pointerUp(verticalRoot, 11, 152), false);
+assertEq(ui.adjustFocused(verticalRoot, -1), true);
+assertNear(verticalSlider.value, 1.0);
+assertEq(ui.adjustFocused(verticalRoot, 1), true);
+assertNear(verticalSlider.value, 0.0);
+
+// Disabling clears the pointer state and blocks every interaction.
+let disabledFloat = ui.DoubleSlider(0.0, 1.0, 0.5, onFloat).withDisabled(true);
+let disabledRoot = ui.Window("Disabled double slider", 200, 24, disabledFloat);
+ui.layout(disabledRoot, 200, 24);
+assertEq(ui.click(disabledRoot, 100, 12), false);
+assertNear(disabledFloat.value, 0.5);
+assertEq(disabledFloat.adjust(1), false);
+assertEq(disabledFloat.setPressed(100, 12), false);
+assertEq(disabledFloat.dragTo(100, 12), false);
+assertEq(type(ui.hitTest(disabledRoot, 100, 12)), "nil");
+assert(findColor(ui.commands(disabledFloat), disabledFloat.inner.disabledColor) != nil);
+
+// A sortable table sorts on a header click and flips the direction on a second
+// click; the active header shows the direction marker.
+var sortCount = 0;
+var lastSortColumn = -1;
+var lastSortAscending = false;
+fn onSort(column: int, ascending: bool): void {
+  sortCount = sortCount + 1;
+  lastSortColumn = column;
+  lastSortAscending = ascending;
+}
+let table = ui.Table(["Name", "Age"],
+  [["b", "2"], ["a", "3"], ["c", "1"]])
+  .withSortable(onSort);
+let tableRoot = ui.Window("Sortable table", 240, 140, table);
+ui.layout(tableRoot, 240, 140);
+assertEq(type(table), "Table");
+assertEq(table.hitTest(20, 20), table);
+assert(ui.pointerDown(tableRoot, 20, 20));
+_ = ui.pointerUp(tableRoot, 20, 20);
+assertEq(table.sortColumn, 0);
+assertEq(table.sortAscending, true);
+assertEq(table.rows[0][0], "a");
+assertEq(table.rows[1][0], "b");
+assertEq(table.rows[2][0], "c");
+assertEq(sortCount, 1);
+assertEq(lastSortColumn, 0);
+assertEq(lastSortAscending, true);
+assert(findText(ui.commands(table), "Name") != nil);
+assertEq(countKind(ui.commands(table), "line"), 2);
+assertEq(table.selected, -1);
+
+assert(ui.pointerDown(tableRoot, 20, 20));
+_ = ui.pointerUp(tableRoot, 20, 20);
+assertEq(table.sortAscending, false);
+assertEq(table.rows[0][0], "c");
+assertEq(table.rows[2][0], "a");
+assertEq(sortCount, 2);
+assert(findText(ui.commands(table), "Name") != nil);
+assertEq(countKind(ui.commands(table), "line"), 2);
+
+// A direct sort by another column reports the new order and rejects a column
+// that does not exist.
+assertEq(table.withSortColumn(1, true), table);
+assertEq(table.sortColumn, 1);
+assertEq(table.rows[0][1], "1");
+assertEq(table.rows[2][1], "3");
+assertEq(sortCount, 3);
+assertEq(lastSortColumn, 1);
+assertEq(lastSortAscending, true);
+assertEq(table.sortBy(9, true), false);
+assertEq(table.sortBy(-1, true), false);
+
+// A sortable table can also be selectable: sorting resets the selection, and a
+// row click still reports its index after the order changed.
+var tablePick = -1;
+fn onTablePick(index: int): void {
+  tablePick = index;
+}
+_ = table.withSelectable(onTablePick);
+assertEq(table.selected, -1);
+assert(ui.pointerDown(tableRoot, 20, 44));
+_ = ui.pointerUp(tableRoot, 20, 44);
+assertEq(table.selected, 0);
+assertEq(tablePick, 0);
+assert(ui.pointerDown(tableRoot, 20, 20));
+_ = ui.pointerUp(tableRoot, 20, 20);
+assertEq(table.selected, -1);
+
+// Relative column weights, right/center alignment and a custom header style
+// follow the same display list on every engine.
+let weightedTable = ui.Table(["A", "B", "C"], [["one", "two", "x"]])
+  .withColumnWeights([1, 2, 1])
+  .withAlignments(["left", "right", "center"])
+  .withHeaderStyle(0xFFF1F5F9, 0xFF475569, 30);
+let weightedRoot = ui.Window("Weighted table", 240, 80, weightedTable);
+ui.layout(weightedRoot, 240, 80);
+let weightedCommands = ui.commands(weightedTable);
+assertEq(weightedCommands[1].h, 30);
+assertEq(weightedCommands[1].color, 0xFFF1F5F9);
+assertEq(findText(weightedCommands, "A").x, 16);
+assertEq(findText(weightedCommands, "B").x, 160);
+assertEq(findText(weightedCommands, "B").w, 8);
+assertEq(findText(weightedCommands, "C").x, 200);
+assertEq(findText(weightedCommands, "two").x, 143);
+// A resizable table drags a header divider and keeps the new width across a
+// relayout; the last column absorbs the remaining space.
+let resizable = ui.Table(["A", "B", "C"], [["1", "2", "3"]])
+  .withResizable(true);
+let resizeRoot = ui.Window("Resizable table", 300, 100, resizable);
+ui.layout(resizeRoot, 300, 100);
+let startWidth = resizable._widths[0];
+let dividerX = resizable.x + resizable.padding + startWidth;
+let headerY = resizable.y + resizable.padding + 5;
+assert(ui.pointerDown(resizeRoot, dividerX, headerY));
+assertEq(resizable.resizing, true);
+assert(ui.pointerDrag(resizeRoot, dividerX + 24, headerY));
+assertEq(resizable.columnWidths[0], startWidth + 24);
+_ = ui.pointerUp(resizeRoot, dividerX + 24, headerY);
+assertEq(resizable.resizing, false);
+ui.layout(resizeRoot, 300, 100);
+assertEq(resizable._widths[0], startWidth + 24);
+assert(findColor(ui.commands(resizable), resizable.resizeColor) != nil);
+
+let blankTable = ui.Table(["A", "B"], [["one", ""]])
+  .withAlignments(["left", "right"]);
+let blankRoot = ui.Window("Blank right cell", 240, 80, blankTable);
+ui.layout(blankRoot, 240, 80);
+let blankCell = findText(ui.commands(blankTable), "");
+assert(blankCell != nil);
+assertEq(blankCell.w, 0);
+assert(blankCell.x + blankCell.w <= blankTable.x + blankTable.w);
+
+// An editable table starts on Enter (or a second click on the selected cell),
+// inserts and deletes text at the caret, and reports the committed value.
+var editedRow = -1;
+var editedColumn = -1;
+var editedValue = "";
+fn onEdit(row: int, column: int, value: string): void {
+  editedRow = row;
+  editedColumn = column;
+  editedValue = value;
+}
+let editable = ui.Table(["A", "B"], [["one", "two"], ["three", "four"]])
+  .withEditable(onEdit);
+let editableRoot = ui.Window("Editable table", 240, 120, editable);
+ui.layout(editableRoot, 240, 120);
+assertEq(type(ui.focusNext(editableRoot)), "Table");
+assertEq(editable.selected, -1);
+editable.selectedColumn = 1;
+assert(ui.submitFocused(editableRoot));
+assertEq(editable.selected, 0);
+assertEq(editable.editing, true);
+assertEq(editable.editValue, "two");
+assert(ui.insertText(editableRoot, "!"));
+assertEq(editable.editValue, "two!");
+assert(ui.backspaceFocused(editableRoot));
+assertEq(editable.editValue, "two");
+assert(ui.insertText(editableRoot, "2"));
+assertEq(editable.editValue, "two2");
+let editArea = ui.textInputArea(editableRoot);
+assertEq(len(editArea), 5);
+assert(editArea[2] > 0);
+assert(ui.submitFocused(editableRoot));
+assertEq(editable.editing, false);
+assertEq(editable.rows[0][1], "two2");
+assertEq(editedRow, 0);
+assertEq(editedColumn, 1);
+assertEq(editedValue, "two2");
+
+assert(editable.select(1));
+editable.selectedColumn = 0;
+assert(editable.beginEdit());
+assertEq(editable.editValue, "three");
+assert(editable.moveEditCaret(-1));
+assert(editable.deleteEdit());
+assertEq(editable.editValue, "thre");
+assert(editable.cancelEdit());
+assertEq(editable.editing, false);
+assertEq(editable.rows[1][0], "three");
+
+// A second click on the selected cell enters edit mode; a click on another
+// cell moves the column and keeps the table in selection mode.
+assert(editable.select(0));
+editable.selectedColumn = 0;
+assert(ui.pointerDown(editableRoot, 20, 44));
+_ = ui.pointerUp(editableRoot, 20, 44);
+assertEq(editable.editing, true);
+assert(ui.pointerDown(editableRoot, 140, 44));
+_ = ui.pointerUp(editableRoot, 140, 44);
+assertEq(editable.editing, false);
+assertEq(editable.selectedColumn, 1);
+
+// A table with short rows sorts the missing cells as empty strings, and a
+// disabled table does not sort at all.
+let short = ui.Table(["A", "B"], [["b"], ["a", "2"], ["c", "1"]])
+  .withSortable(nil);
+let shortRoot = ui.Window("Short sortable table", 160, 100, short);
+ui.layout(shortRoot, 160, 100);
+assertEq(short.sortBy(1, true), true);
+assertEq(short.rows[0][0], "b");
+assertEq(short.rows[1][0], "c");
+assertEq(short.rows[2][0], "a");
+_ = short.withDisabled(true);
+assertEq(ui.click(shortRoot, 20, 20), false);
+assertEq(short.sortColumn, 1);
+
+// A display-only table that was never made sortable still lets a click fall
+// through, exactly as before.
+let plain = ui.Table(["A"], [["x"]]);
+let plainRoot = ui.Window("Plain table", 80, 80, plain);
+ui.layout(plainRoot, 80, 80);
+assertEq(ui.click(plainRoot, 10, 10), false);
+assert(plain.hitTest(10, 10) == nil);
+
+print("ui controls ok");

@@ -1,0 +1,226 @@
+/**
+ * `std.ui.widgets.Expander` is a class module: one file, one public class.
+ */
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+/**
+ * A disclosure section: a clickable header with a child that shows while
+ * `expanded` is true. A click or Space toggles it and the measured height
+ * follows the state. `withStyle` and `withPadding` adjust the look.
+ */
+class Expander extends Component implements contracts.Interactive {
+  title: string;
+  expanded: bool;
+  child;
+  size: int = 14;
+  padding: int = 8;
+  headerHeight: int = 32;
+  background: int = 0xFFF9FAFB;
+  hoverBackground: int = 0xFFF3F4F6;
+  pressedBackground: int = 0xFFE5E7EB;
+  color: int = 0xFF111827;
+  markerColor: int = 0xFF6B7280;
+  disabledBackground: int = 0xFFF3F4F6;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+
+  /** Creates the widget. */
+  fn init(title: string, expanded: bool, child) {
+    self.title = title;
+    self.expanded = expanded;
+    self.child = child;
+  }
+
+  /** Returns the widget with its colours set. */
+  fn withStyle(background: int, hoverBackground: int, pressedBackground: int,
+  color: int) {
+    self.background = background;
+    self.hoverBackground = hoverBackground;
+    self.pressedBackground = pressedBackground;
+    self.color = color;
+    return self;
+  }
+
+  /** Returns the widget with `padding` pixels of inner space. */
+  fn withPadding(padding: int) {
+    self.padding = padding > 0 ? padding : 0;
+    return self;
+  }
+
+  /** Returns the widget with `height` header height. */
+  fn withHeaderHeight(height: int) {
+    self.headerHeight = height > 0 ? height : 32;
+    return self;
+  }
+
+  /** Returns the widget with its `disabled` flag set from `enabled`. */
+  fn withDisabled(enabled: bool) {
+    _ = super.withDisabled(enabled);
+    _ = self.child.withDisabled(enabled);
+    return self;
+  }
+
+  /** Measures the widget within `maxWidth` using `measure` for text. */
+  fn measure(maxWidth: int, measure: function): array {
+    var width = measure(self.title, self.size) + self.padding * 2 + self.size + 6;
+    var height = self.headerHeight;
+    if (self.expanded) {
+      var innerWidth = maxWidth - self.padding * 2;
+      if (innerWidth < 0) {
+        innerWidth = 0;
+      }
+      let inner = self.child.measure(innerWidth, measure);
+      width = internal.max(width, inner[0] + self.padding * 2);
+      height = height + self.padding + inner[1] + self.padding;
+    }
+    return [width, height];
+  }
+
+  /** Places the widget at `x, y` with size `w, h`. */
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    if (self.expanded) {
+      var innerWidth = w - self.padding * 2;
+      var innerHeight = h - self.headerHeight - self.padding * 2;
+      if (innerWidth < 0) {
+        innerWidth = 0;
+      }
+      if (innerHeight < 0) {
+        innerHeight = 0;
+      }
+      internal.inheritViewport(self, self.child);
+      self.child.place(x + self.padding, y + self.headerHeight + self.padding,
+      innerWidth, innerHeight, measure);
+    }
+    return self;
+  }
+
+  /** Appends the widget's display-list commands to `out`. */
+  fn collect(out: array) {
+    var fill = self.background;
+    if (self.disabled) {
+      fill = self.disabledBackground;
+    } else if (self.pressed) {
+      fill = self.pressedBackground;
+    } else if (self.hover) {
+      fill = self.hoverBackground;
+    }
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.headerHeight, fill,
+    "", 0, self.radius);
+    let baseline = self.y + int((self.headerHeight + self.size) / 2);
+    internal.icon(out, self.expanded ? "chevron-down" : "chevron-right",
+    self.x + self.padding, self.y + int((self.headerHeight - self.size) / 2),
+    self.size, self.disabled ? self.disabledColor : self.markerColor);
+    internal.push(out, "text", self.x + self.padding + self.size + 6, baseline,
+    self.w - self.padding * 2 - self.size - 6, self.size,
+    self.disabled ? self.disabledColor : self.color, self.title,
+    self.size);
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.headerHeight,
+      self.focusColor, "", self.focusWidth);
+    }
+    if (self.expanded) {
+      self.child.collect(out);
+    }
+  }
+
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
+  fn hitTest(x: int, y: int) {
+    if (self.disabled || !internal.contains(self, x, y)) {
+      return nil;
+    }
+    if (self.expanded && y >= self.y + self.headerHeight) {
+      let hit = self.child.hitTest(x, y);
+      if (hit != nil) {
+        return hit;
+      }
+    }
+    if (y < self.y + self.headerHeight) {
+      return self;
+    }
+    return nil;
+  }
+
+  /** Updates the hover state for `x, y`; true when it changed. */
+  fn setHover(x: int, y: int): bool {
+    var changed = super.setHover(x, y);
+    if (self.disabled) {
+      if (self.child.setHover(-1, -1)) {
+        changed = true;
+      }
+      return changed;
+    }
+    if (self.expanded) {
+      if (self.child.setHover(x, y)) {
+        changed = true;
+      }
+    } else if (self.child.setHover(-1, -1)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Updates the pressed state for `x, y`; true when it changed. */
+  fn setPressed(x: int, y: int): bool {
+    var changed = super.setPressed(x, y);
+    if (self.disabled) {
+      if (self.child.setPressed(-1, -1)) {
+        changed = true;
+      }
+      return changed;
+    }
+    if (self.expanded) {
+      if (self.child.setPressed(x, y)) {
+        changed = true;
+      }
+    } else if (self.child.setPressed(-1, -1)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Clears the pressed state; true when it was set. */
+  fn clearPressed(): bool {
+    var changed = super.clearPressed();
+    if (self.child.clearPressed()) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Expands the focused node; true when it was collapsed. */
+  fn expand(): bool {
+    if (self.disabled || self.expanded) {
+      return false;
+    }
+    self.expanded = true;
+    return true;
+  }
+
+  /** Collapses the focused node; true when it was expanded. */
+  fn collapse(): bool {
+    if (self.disabled || !self.expanded) {
+      return false;
+    }
+    self.expanded = false;
+    return true;
+  }
+
+  /** Toggles item `index`; true when it changed. */
+  fn toggle(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    self.expanded = !self.expanded;
+    return true;
+  }
+
+  /** Activates the widget; true when it handled the activation. */
+  fn activate(): bool {
+    return self.toggle();
+  }
+}

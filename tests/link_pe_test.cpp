@@ -388,6 +388,51 @@ void testRelocatable() {
         "the helper body is at its merged offset");
 }
 
+// The object carries sixteen bytes of writable state; `main` is a `lea` into
+// the middle of it, so the displacement the linker writes proves the
+// relocation named `.data` and not something else.
+void testCoffDataSection() {
+  const std::vector<std::uint8_t> text = {0x48, 0x8D, 0x05, 0x00,
+                                          0x00, 0x00, 0x00,  // lea rax, [rip + .data+8]
+                                          0xC3};             // ret
+  ExternalRef toData;
+  toData.patchAt = 3;
+  toData.sectionRelative = true;
+  toData.addend = 8;
+  std::vector<std::uint8_t> block(16);
+  for (std::size_t i = 0; i < block.size(); ++i) {
+    block[i] = static_cast<std::uint8_t>(0xA0 + i);
+  }
+  const std::vector<std::uint8_t> object =
+      buildRelocatableObject(Target::winX64(), text, {}, {toData}, {{"main", 0}}, {}, block);
+
+  LinkOptions options;
+  options.target = Target::winX64();
+  const std::vector<std::uint8_t> pe =
+      linkHostedExecutable(std::vector<LinkInput>{{"data.obj", object}}, options);
+
+  const std::size_t data = findSection(pe, ".data");
+  check(data != 0, "the COFF .data becomes a PE .data section");
+  if (data == 0) return;
+  const std::uint32_t dataRva = read32(pe, data + 12);
+  const std::uint32_t dataSize = read32(pe, data + 16);
+  const std::uint32_t dataRaw = read32(pe, data + 20);
+  check(dataSize >= block.size(), "the writable block is placed whole");
+  check(std::memcmp(pe.data() + dataRaw, block.data(), block.size()) == 0,
+        "the writable block reaches the image byte for byte");
+  check((read32(pe, data + 36) & 0x80000000u) != 0, "the .data section is writable");
+
+  const std::size_t textSection = findSection(pe, ".text");
+  check(textSection != 0, "the image has a .text section");
+  if (textSection == 0) return;
+  const std::uint32_t textRva = read32(pe, textSection + 12);
+  const std::uint32_t textRaw = read32(pe, textSection + 20);
+  const std::int32_t displacement = static_cast<std::int32_t>(read32(pe, textRaw + 3));
+  const std::uint64_t target =
+      static_cast<std::uint64_t>(static_cast<std::int64_t>(textRva) + 3 + 4 + displacement);
+  check(target == static_cast<std::uint64_t>(dataRva) + 8,
+        "the lea displacement lands on .data + 8");
+}
 
 void appendArchiveMember(std::vector<std::uint8_t>& archive,
                          const std::string& name,
@@ -588,6 +633,54 @@ void testContainerStructure() {
 
 }  // namespace
 
+void testWinsockImport() {
+  // `std.internal.net` on Windows binds the Winsock entry points by their
+  // plain names. The own linker must group them under `ws2_32.dll`; a fallback
+  // to kernel32/ucrtbase produces an image the loader cannot bind.
+  const std::vector<std::uint8_t> text = {0xE8, 0, 0, 0, 0, 0xC3};  // call rel32; ret
+  std::vector<ExternalRef> externals;
+  externals.push_back(ExternalRef{1, "WSAStartup", true});
+  std::vector<ExportedSymbol> exports;
+  exports.push_back(ExportedSymbol{"main", 0});
+  const std::vector<std::uint8_t> object = buildRelocatableObject(
+      Target::winX64(), text, {}, externals, exports);
+  LinkOptions options;
+  options.target = Target::winX64();
+  const std::vector<std::uint8_t> pe = linkHostedExecutable(
+      std::vector<LinkInput>{{"net.obj", object}}, options);
+  const std::size_t idata = findSection(pe, ".idata");
+  check(idata != 0, "the Winsock image has .idata");
+  if (idata == 0) return;
+  const std::uint32_t size = read32(pe, idata + 8);
+  const std::uint32_t offset = read32(pe, idata + 20);
+  check(contains(pe, offset, size, "WSAStartup"), "imports WSAStartup");
+  check(contains(pe, offset, size, "ws2_32.dll"), "imports ws2_32.dll");
+}
+
+void testDnsImport() {
+  // `std.internal.net.resolveIPv4` binds `getaddrinfo` by its plain name. The
+  // own linker must group it under `ws2_32.dll`; a fallback to kernel32 or
+  // ucrtbase produces an image the loader cannot bind.
+  const std::vector<std::uint8_t> text = {0xE8, 0, 0, 0, 0, 0xC3};  // call rel32; ret
+  std::vector<ExternalRef> externals;
+  externals.push_back(ExternalRef{1, "getaddrinfo", true});
+  std::vector<ExportedSymbol> exports;
+  exports.push_back(ExportedSymbol{"main", 0});
+  const std::vector<std::uint8_t> object =
+      buildRelocatableObject(Target::winX64(), text, {}, externals, exports);
+  LinkOptions options;
+  options.target = Target::winX64();
+  const std::vector<std::uint8_t> pe =
+      linkHostedExecutable(std::vector<LinkInput>{{"dns.obj", object}}, options);
+  const std::size_t idata = findSection(pe, ".idata");
+  check(idata != 0, "the DNS image has .idata");
+  if (idata == 0) return;
+  const std::uint32_t size = read32(pe, idata + 8);
+  const std::uint32_t offset = read32(pe, idata + 20);
+  check(contains(pe, offset, size, "getaddrinfo"), "imports getaddrinfo");
+  check(contains(pe, offset, size, "ws2_32.dll"), "imports ws2_32.dll");
+}
+
 void testAotUnwind() {
   const std::vector<std::uint8_t> text(32, 0x90);
   const std::vector<FunctionUnwind> functions = {
@@ -596,7 +689,7 @@ void testAotUnwind() {
       {32, 48, 0, 4, false, {}, {}},     // the main wrapper: push + mov, no sub
       {48, 64, 16, 9, false, {3}, {5}},  // push rbx after the mov, then sub rsp, 16
   };
-  const std::vector<std::uint8_t> pe = buildStaticPe(Target::winX64(), text, {}, 0, functions);
+  const std::vector<std::uint8_t> pe = buildStaticPe(Target::winX64(), text, 0, functions);
   const std::size_t oh = 0x44 + 20;
   const std::uint32_t exceptionRva = read32(pe, oh + 112 + 3 * 8);
   const std::uint32_t exceptionSize = read32(pe, oh + 112 + 3 * 8 + 4);
@@ -759,7 +852,10 @@ int main() {
   testTlsCallbacks();
   testAotUnwind();
   testRelocatable();
+  testCoffDataSection();
   testArchive();
   testContainerStructure();
+  testWinsockImport();
+  testDnsImport();
   return failures == 0 ? 0 : 1;
 }

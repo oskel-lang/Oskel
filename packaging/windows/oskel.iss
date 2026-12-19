@@ -1,15 +1,21 @@
 ; Inno Setup script for the Oskel development engine on Windows.
 ;
 ; Build with:
-;   iscc /DAppVersion=0.5.0 /DStageDir=C:\path\to\stage packaging\windows\oskel.iss
+;   iscc /DAppVersion=0.7.0 /DStageDir=C:\path\to\stage packaging\windows\oskel.iss
 ;
 ; `StageDir` is the tree produced by `cmake --install --prefix stage`:
 ;   stage\bin\oskel.exe     the development engine (VM, REPL)
 ;   stage\bin\oskelc.exe    the host compiler (AOT, no interpreter)
 ;   stage\bin\oskelld.exe   the project's own linker
 ;   stage\bin\oskelp.exe    the project and package manager
+;   stage\bin\oskeldoc.exe  the documentation generator
+;   stage\bin\oskel-fmt.exe the formatter
+;   stage\bin\oskel-lsp.exe the language server
+;   stage\bin\oskel-frontend.dll  its private ABI library
 ;   stage\bin\oskel.ico     the language icon (also embedded in every .exe)
 ;   stage\share\oskel\std\*.oskl
+;   stage\share\oskelp\src\oskelp\*.oskl   (the Oskel oskelp implementation)
+;   stage\share\oskeldoc\src\oskeldoc\*.oskl (the Oskel oskeldoc implementation)
 ;   stage\lib\oskel\ui\*        (bundled SDL3 and Skia shim)
 ; The installer reproduces that layout under the install directory, so the
 ; engine resolves `import std.math` through `..\share\oskel\std` relative to the
@@ -18,10 +24,10 @@
 ; The release workflow always passes /DAppVersion; this fallback only keeps a
 ; local build from inheriting an old release number.
 #ifndef AppVersion
-  #define AppVersion "0.5.0"
+  #define AppVersion "0.7.0"
 #endif
 ; VersionInfoProductVersion only accepts numbers separated by dots. A release
-; tag such as `v0.5.0-rc1` still gets a valid binary product version.
+; tag such as `v0.6.0-rc1` still gets a valid binary product version.
 #if Pos("-", AppVersion) > 0
   #define AppVersionBase Copy(AppVersion, 1, Pos("-", AppVersion) - 1)
 #else
@@ -108,6 +114,8 @@ Source: "{#StageDir}\bin\*.dll"; DestDir: "{app}\bin"; Flags: ignoreversion rest
 ; the shell picks the association's icon instead of the executable's.
 Source: "{#StageDir}\bin\oskel.ico"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "{#StageDir}\share\oskel\std\*"; DestDir: "{app}\share\oskel\std"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\share\oskelp\src\*"; DestDir: "{app}\share\oskelp\src"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\share\oskeldoc\src\*"; DestDir: "{app}\share\oskeldoc\src"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\lib\oskel\ui\*"; DestDir: "{app}\lib\oskel\ui"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion

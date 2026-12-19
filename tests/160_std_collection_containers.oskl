@@ -1,0 +1,243 @@
+// std.collections: the array, hash-map and hash-set class modules.
+//
+// `ArrayList`, `HashMap`, `LinkedHashMap`, `HashSet` and `LinkedHashSet` are
+// plain Oskel over arrays, maps and closures, so the VM, the AOT backend and
+// WebAssembly must agree. This fixture also pins the panic paths.
+
+import std.collections;
+import std.collections.*;
+import std.collections as c;
+import { ArrayList, HashMap } from std.collections;
+import std.collections.ArrayList;
+import std.collections.HashMap;
+import std.collections.LinkedHashMap;
+import std.collections.HashSet;
+import std.collections.LinkedHashSet;
+
+// --- import forms -----------------------------------------------------------
+
+let viaQualified = std.collections.ArrayList();
+viaQualified.add(1);
+assertEq(viaQualified.toArray(), [1]);
+
+let viaWildcard = HashMap();
+viaWildcard.put("a", 1);
+assertEq(viaWildcard.get("a"), 1);
+
+let viaAlias = c.LinkedHashMap();
+viaAlias.put("a", 1);
+assertEq(viaAlias.keys(), ["a"]);
+
+let viaSelective = ArrayList();
+viaSelective.add(2);
+assertEq(viaSelective.toArray(), [2]);
+
+let typed: ArrayList = ArrayList();
+typed.add(3);
+assertEq(typed.toArray(), [3]);
+
+let typedMap: HashMap = HashMap();
+typedMap.put("k", 1);
+assertEq(typedMap.get("k"), 1);
+
+let typedLinkedMap: LinkedHashMap = LinkedHashMap();
+typedLinkedMap.put("k", 1);
+assertEq(typedLinkedMap.keys(), ["k"]);
+
+let typedSet: HashSet = HashSet();
+typedSet.add("k");
+assertEq(typedSet.toArray(), ["k"]);
+
+let typedLinkedSet: LinkedHashSet = LinkedHashSet();
+typedLinkedSet.add("k");
+assertEq(typedLinkedSet.toArray(), ["k"]);
+
+// --- ArrayList --------------------------------------------------------------
+
+let xs = ArrayList();
+assertEq(xs.size(), 0);
+assertEq(xs.isEmpty(), true);
+assertEq(xs.getOr(0, "empty"), "empty");
+assertEq(xs.firstOr("empty"), "empty");
+assertEq(xs.lastOr("empty"), "empty");
+
+assertEq(xs.add(3), xs);
+xs.add(1).add(2);
+assertEq(xs.size(), 3);
+assertEq(xs.toArray(), [3, 1, 2]);
+assertEq(xs.get(0), 3);
+assertEq(xs.getOr(9, "fallback"), "fallback");
+assertEq(xs.set(1, 9), xs);
+assertEq(xs.toArray(), [3, 9, 2]);
+assertEq(xs.indexOf(9), 1);
+assertEq(xs.lastIndexOf(9), 1);
+assertEq(xs.contains(2), true);
+assertEq(xs.contains(7), false);
+
+assertEq(xs.insertAt(1, 8), xs);
+assertEq(xs.toArray(), [3, 8, 9, 2]);
+assertEq(xs.insertAll(0, [0, -1]), xs);
+assertEq(xs.toArray(), [0, -1, 3, 8, 9, 2]);
+assertEq(xs.removeAt(0), 0);
+assertEq(xs.toArray(), [-1, 3, 8, 9, 2]);
+assertEq(xs.remove(8), true);
+assertEq(xs.remove(8), false);
+assertEq(xs.toArray(), [-1, 3, 9, 2]);
+assertEq(xs.first(), -1);
+assertEq(xs.last(), 2);
+
+let sliced = xs.slice(1, 3);
+assertEq(sliced.toArray(), [3, 9]);
+assertEq(xs.subList(2, 4).toArray(), [9, 2]);
+sliced.set(0, 99);
+assertEq(xs.toArray(), [-1, 3, 9, 2]);
+
+xs.sort((a: any, b: any) => a < b);
+assertEq(xs.toArray(), [-1, 2, 3, 9]);
+assertEq(xs.reversed().toArray(), [9, 3, 2, -1]);
+assertEq(xs.toArray(), [-1, 2, 3, 9]);
+assertEq(xs.sorted((a: any, b: any) => a > b).toArray(), [9, 3, 2, -1]);
+assertEq(xs.reverse(), xs);
+assertEq(xs.toArray(), [9, 3, 2, -1]);
+
+let copied = xs.toArray();
+copied[0] = 100;
+assertEq(xs.toArray(), [9, 3, 2, -1]);
+
+var seen = [];
+xs.each(x: any => seen[len(seen)] = x);
+assertEq(seen, [9, 3, 2, -1]);
+assertEq(xs.clear(), xs);
+assertEq(xs.isEmpty(), true);
+
+let getPanic = pcall(() => ArrayList().get(0));
+assertEq(getPanic.error.message, "ArrayList: index out of range");
+let insertPanic = pcall(() => ArrayList().insertAt(1, 1));
+assertEq(insertPanic.error.message, "ArrayList.insertAt: index out of range");
+let slicePanic = pcall(() => ArrayList().slice(0, 1));
+assertEq(slicePanic.error.message, "ArrayList.slice: index out of range");
+let firstPanic = pcall(() => ArrayList().first());
+assertEq(firstPanic.error.message, "ArrayList.first: the list is empty");
+
+// --- HashMap ----------------------------------------------------------------
+
+let map = HashMap();
+assertEq(map.size(), 0);
+assertEq(map.isEmpty(), true);
+assertEq(map.get("missing"), nil);
+assertEq(map.getOr("missing", "fallback"), "fallback");
+assertEq(map.has("missing"), false);
+
+assertEq(map.put("b", 2), map);
+map.put("a", 1).put("c", 3);
+assertEq(map.size(), 3);
+assertEq(map.get("a"), 1);
+assertEq(map.getOr("z", 0), 0);
+assertEq(map.has("b"), true);
+assertEq(map.containsKey("c"), true);
+assertEq(map.containsValue(2), true);
+assertEq(map.containsValue(9), false);
+assertEq(map.keys(), ["b", "a", "c"]);
+assertEq(map.values(), [2, 1, 3]);
+assertEq(map.entries(), [["b", 2], ["a", 1], ["c", 3]]);
+
+// Updating a key keeps its position and replaces the value.
+map.put("a", 10);
+assertEq(map.keys(), ["b", "a", "c"]);
+assertEq(map.get("a"), 10);
+assertEq(map.putIfAbsent("a", 99), false);
+assertEq(map.get("a"), 10);
+assertEq(map.putIfAbsent("d", 4), true);
+assertEq(map.get("d"), 4);
+assertEq(map.replace("d", 40), true);
+assertEq(map.replace("z", 0), false);
+assertEq(map.get("d"), 40);
+
+// A key is type-tagged: `1` and `"1"` are different entries.
+map.put(1, "int").put("1", "string").put(nil, "nil");
+assertEq(map.size(), 7);
+assertEq(map.get(1), "int");
+assertEq(map.get("1"), "string");
+assertEq(map.get(nil), "nil");
+
+let mapCopy = HashMap();
+mapCopy.put("x", 1);
+assertEq(map.putAll(mapCopy), map);
+assertEq(map.get("x"), 1);
+
+let linkedCopy = LinkedHashMap();
+linkedCopy.put("y", 2);
+assertEq(map.putAll(linkedCopy), map);
+assertEq(map.get("y"), 2);
+
+var mapSeen = [];
+map.each((k: any, v: any) => mapSeen[len(mapSeen)] = [k, v]);
+assertEq(len(mapSeen), map.size());
+
+assertEq(map.remove("a"), true);
+assertEq(map.remove("a"), false);
+assertEq(map.has("a"), false);
+assertEq(map.size(), 8);
+assertEq(map.get("b"), 2);
+
+// Churn enough entries to force the tombstone compaction.
+let churn = HashMap();
+var i = 0;
+while (i < 80) {
+  churn.put(i, i);
+  i = i + 1;
+}
+i = 0;
+while (i < 70) {
+  churn.remove(i);
+  i = i + 1;
+}
+assertEq(churn.size(), 10);
+assertEq(churn.get(75), 75);
+assertEq(churn.has(0), false);
+assertEq(churn.keys(), [70, 71, 72, 73, 74, 75, 76, 77, 78, 79]);
+
+let keyPanic = pcall(() => HashMap().put([1], "bad"));
+assertEq(keyPanic.error.message, "collection keys must be nil, bool, int, float, double or string, got 'array'");
+
+// --- LinkedHashMap ----------------------------------------------------------
+
+let linked = LinkedHashMap();
+linked.put("b", 2).put("a", 1).put("c", 3);
+assertEq(linked.keys(), ["b", "a", "c"]);
+linked.remove("a");
+linked.put("a", 4);
+assertEq(linked.keys(), ["b", "c", "a"]);
+assertEq(linked.values(), [2, 3, 4]);
+assertEq(linked.get("a"), 4);
+assertEq(linked.size(), 3);
+
+// --- HashSet / LinkedHashSet ------------------------------------------------
+
+let set = HashSet();
+assertEq(set.size(), 0);
+set.add("a").add("b").add("a").add(1).add("1");
+assertEq(set.size(), 4);
+assertEq(set.toArray(), ["a", "b", 1, "1"]);
+assertEq(set.contains("a"), true);
+assertEq(set.contains(2), false);
+assertEq(set.remove("a"), true);
+assertEq(set.remove("a"), false);
+assertEq(set.toArray(), ["b", 1, "1"]);
+assertEq(type(set), "HashSet");
+
+let linkedSet = LinkedHashSet();
+linkedSet.add("b").add("a").add("b");
+assertEq(linkedSet.size(), 2);
+assertEq(linkedSet.toArray(), ["b", "a"]);
+assertEq(type(linkedSet), "LinkedHashSet");
+
+let setOther = HashSet();
+setOther.add(1).add("c");
+assertEq(set.union(setOther).toArray(), ["b", 1, "1", "c"]);
+assertEq(set.intersection(setOther).toArray(), [1]);
+assertEq(set.difference(setOther).toArray(), ["b", "1"]);
+assertEq(set.isSubsetOf(set.union(setOther)), true);
+assertEq(set.equals(set.union(setOther)), false);
+
+print("containers ok");

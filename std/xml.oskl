@@ -1,0 +1,425 @@
+/**
+ * Standard library: XML.
+ *
+ * Imported as `import std.xml;` (qualified: `std.xml.parse`),
+ * `import std.xml.*;` or `import { parse, findAll } from std.xml;`.
+ *
+ * A document is a map -- `{ name, attrs, children, text }` -- so the module
+ * needs no new type: `parse` reads a document, `child`/`findAll` walk it,
+ * `attr`/`text` read it and `toText` writes it back. The parser accepts the
+ * XML declaration, comments, processing instructions, a `DOCTYPE` (with or
+ * without an internal subset) and `CDATA` sections, decodes the five named
+ * entities and the numeric forms, and reports a mismatch with its line and
+ * column (`std.xml: 3:14: mismatched closing tag 'b' for 'a'`).
+ *
+ * It is pure Oskel over strings and arrays, so the VM, a native binary and
+ * WebAssembly agree byte for byte.
+ */
+
+let _NAMED = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: "\"",
+  apos: "'"
+};
+
+fn _isSpace(c: string): bool {
+  return c == " " || c == "\t" || c == "\n" || c == "\r";
+}
+
+fn _isNameChar(c: string): bool {
+  let code = ord(c);
+  return (code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5A) ||
+  (code >= 0x61 && code <= 0x7A) || c == "_" || c == ":" || c == "-" || c == ".";
+}
+
+fn _lineColumn(text: string, at: int): map {
+  var line = 1;
+  var column = 1;
+  var i = 0;
+  while (i < at && i < len(text)) {
+    if (text[i] == "\n") {
+      line = line + 1;
+      column = 1;
+    } else {
+      column = column + 1;
+    }
+    i = i + 1;
+  }
+  return { line: line, column: column };
+}
+
+fn _fail(text: string, at: int, message: string): void {
+  let position = _lineColumn(text, at);
+  panic("std.xml: " + str(position.line) + ":" + str(position.column) + ": " + message);
+}
+
+fn _startsWithAt(text: string, at: int, needle: string): bool {
+  if (len(text) - at < len(needle)) {
+    return false;
+  }
+  return text[at: at + len(needle)] == needle;
+}
+
+fn _findChar(text: string, from: int, needle: string): int {
+  var at = from;
+  while (at < len(text)) {
+    if (text[at] == needle) {
+      return at;
+    }
+    at = at + 1;
+  }
+  return len(text);
+}
+
+fn _skipSpace(text: string, at: int): int {
+  var position = at;
+  while (position < len(text) && _isSpace(text[position])) {
+    position = position + 1;
+  }
+  return position;
+}
+
+fn _readName(text: string, at: int, what: string): map {
+  if (at >= len(text) || !_isNameChar(text[at])) {
+    _fail(text, at, "expected " + what);
+  }
+  var end = at;
+  while (end < len(text) && _isNameChar(text[end])) {
+    end = end + 1;
+  }
+  return { name: text[at: end], at: end };
+}
+
+/** The text an entity reference stands for; `&amp;` -> `&`. */
+@MustUse
+fn unescape(text: string): string {
+  if (text.indexOf("&") < 0) {
+    return text;
+  }
+  var out = "";
+  var at = 0;
+  while (at < len(text)) {
+    let start = _findChar(text, at, "&");
+    out = out + text[at: start];
+    if (start >= len(text)) {
+      break;
+    }
+    let end = _findChar(text, start + 1, ";");
+    if (end >= len(text)) {
+      _fail(text, start, "unterminated entity reference");
+    }
+    let body = text[start + 1: end];
+    if (len(body) > 1 && body[0] == "#") {
+      var code = 0;
+      if (body[1] == "x" || body[1] == "X") {
+        let digits = body[2: len(body)];
+        if (len(digits) == 0) {
+          _fail(text, start, "an empty character reference");
+        }
+        for digit in digits {
+          let value = _hexValue(digit);
+          code = code * 16 + value;
+        }
+      } else {
+        code = int(body[1: len(body)]);
+      }
+      out = out + chr(code);
+    } else if (_NAMED[body] != nil) {
+      out = out + _NAMED[body];
+    } else {
+      _fail(text, start, "unknown entity '&" + body + ";'");
+    }
+    at = end + 1;
+  }
+  return out;
+}
+
+fn _hexValue(digit: string): int {
+  let code = ord(digit);
+  if (code >= 0x30 && code <= 0x39) {
+    return code - 0x30;
+  }
+  if (code >= 0x61 && code <= 0x66) {
+    return code - 0x61 + 10;
+  }
+  if (code >= 0x41 && code <= 0x46) {
+    return code - 0x41 + 10;
+  }
+  panic("std.xml: '" + digit + "' is not a hexadecimal digit");
+}
+
+/** The text with `&`, `<`, `>`, `"` and `'` escaped. */
+@MustUse
+fn escape(text: string): string {
+  var out = "";
+  for c in text {
+    if (c == "&") {
+      out = out + "&amp;";
+    } else if (c == "<") {
+      out = out + "&lt;";
+    } else if (c == ">") {
+      out = out + "&gt;";
+    } else if (c == "\"") {
+      out = out + "&quot;";
+    } else if (c == "'") {
+      out = out + "&apos;";
+    } else {
+      out = out + c;
+    }
+  }
+  return out;
+}
+
+fn _skipMisc(text: string, at: int): int {
+  var position = at;
+  while (position < len(text)) {
+    position = _skipSpace(text, position);
+    if (_startsWithAt(text, position, "<!--")) {
+      let end = _findChar(text, position + 4, "-");
+      if (end >= len(text) || !_startsWithAt(text, end, "-->")) {
+        _fail(text, position, "unterminated comment");
+      }
+      position = end + 3;
+    } else if (_startsWithAt(text, position, "<?")) {
+      let end = _findChar(text, position + 2, "?");
+      if (end >= len(text) || !_startsWithAt(text, end, "?>")) {
+        _fail(text, position, "unterminated processing instruction");
+      }
+      position = end + 2;
+    } else if (_startsWithAt(text, position, "<!")) {
+      let end = _findChar(text, position + 2, ">");
+      if (end >= len(text)) {
+        _fail(text, position, "unterminated declaration");
+      }
+      position = end + 1;
+    } else {
+      return position;
+    }
+  }
+  return position;
+}
+
+fn _element(text: string, at: int): map {
+  let head = _readName(text, at + 1, "an element name");
+  var position = head.at;
+  let attrs = {};
+  var selfClosing = false;
+  while (true) {
+    position = _skipSpace(text, position);
+    if (position >= len(text)) {
+      _fail(text, position, "unterminated start tag '<" + head.name + "'");
+    }
+    let c = text[position];
+    if (c == "/") {
+      if (!_startsWithAt(text, position, "/>")) {
+        _fail(text, position, "expected '>' after '/'");
+      }
+      selfClosing = true;
+      position = position + 2;
+      break;
+    }
+    if (c == ">") {
+      position = position + 1;
+      break;
+    }
+    let attribute = _readName(text, position, "an attribute name");
+    position = _skipSpace(text, attribute.at);
+    if (position >= len(text) || text[position] != "=") {
+      _fail(text, position, "expected '=' after the attribute '" + attribute.name + "'");
+    }
+    position = _skipSpace(text, position + 1);
+    if (position >= len(text)) {
+      _fail(text, position, "expected a value for the attribute '" + attribute.name + "'");
+    }
+    let quote = text[position];
+    if (quote != "\"" && quote != "'") {
+      _fail(text, position, "expected a quoted value for the attribute '" + attribute.name + "'");
+    }
+    let end = _findChar(text, position + 1, quote);
+    if (end >= len(text)) {
+      _fail(text, position, "unterminated value for the attribute '" + attribute.name + "'");
+    }
+    if (attrs[attribute.name] != nil) {
+      _fail(text, position, "the attribute '" + attribute.name + "' is declared twice");
+    }
+    attrs[attribute.name] = unescape(text[position + 1: end]);
+    position = end + 1;
+  }
+  let node = { name: head.name, attrs: attrs, children: [], text: "" };
+  if (selfClosing) {
+    return { node: node, at: position };
+  }
+  var content = "";
+  while (true) {
+    if (position >= len(text)) {
+      _fail(text, position, "unclosed element '<" + head.name + ">'");
+    }
+    if (text[position] != "<") {
+      let next = _findChar(text, position, "<");
+      content = content + unescape(text[position: next]);
+      position = next;
+      continue;
+    }
+    if (_startsWithAt(text, position, "</")) {
+      let closing = _readName(text, position + 2, "a closing tag name");
+      if (closing.name != head.name) {
+        _fail(text, position, "mismatched closing tag '" + closing.name + "' for '" + head.name + "'");
+      }
+      position = _skipSpace(text, closing.at);
+      if (position >= len(text) || text[position] != ">") {
+        _fail(text, position, "expected '>' to close '</" + closing.name + "'");
+      }
+      position = position + 1;
+      break;
+    }
+    if (_startsWithAt(text, position, "<!--")) {
+      let end = _findChar(text, position + 4, "-");
+      if (end >= len(text) || !_startsWithAt(text, end, "-->")) {
+        _fail(text, position, "unterminated comment");
+      }
+      position = end + 3;
+      continue;
+    }
+    if (_startsWithAt(text, position, "<![CDATA[")) {
+      let end = _findChar(text, position + 9, "]");
+      if (end >= len(text) || !_startsWithAt(text, end, "]]>")) {
+        _fail(text, position, "unterminated CDATA section");
+      }
+      content = content + text[position + 9: end];
+      position = end + 3;
+      continue;
+    }
+    if (_startsWithAt(text, position, "<?")) {
+      let end = _findChar(text, position + 2, "?");
+      if (end >= len(text) || !_startsWithAt(text, end, "?>")) {
+        _fail(text, position, "unterminated processing instruction");
+      }
+      position = end + 2;
+      continue;
+    }
+    if (_startsWithAt(text, position, "<!")) {
+      _fail(text, position, "unexpected declaration inside '<" + head.name + ">'");
+    }
+    let child = _element(text, position);
+    node.children.push(child.node);
+    position = child.at;
+  }
+  node.text = content;
+  return { node: node, at: position };
+}
+
+/** The document's root element. */
+@MustUse
+fn parse(text: string): map {
+  let at = _skipMisc(text, 0);
+  if (at >= len(text)) {
+    _fail(text, at, "the document has no root element");
+  }
+  if (text[at] != "<") {
+    _fail(text, at, "expected a root element");
+  }
+  let root = _element(text, at);
+  let after = _skipMisc(text, root.at);
+  if (after < len(text)) {
+    _fail(text, after, "trailing content after the root element");
+  }
+  return root.node;
+}
+
+/** `parse`, with a failure answered as an `error` value. */
+@MustUse
+fn tryParse(text: string): map {
+  let attempt = pcall(() => parse(text));
+  if (attempt.ok) {
+    return { ok: true, value: attempt.value, error: nil };
+  }
+  return { ok: false, value: nil, error: attempt.error };
+}
+
+/** The element's name. */
+@MustUse
+fn name(node: map): string {
+  return node.name;
+}
+
+/** The attribute's value, or `nil` when the element does not carry it. */
+@MustUse
+fn attr(node: map, key: string): string ? {
+  return node.attrs[key];
+}
+
+/** The element's child elements, in document order. */
+@MustUse
+fn children(node : map): array {
+  return node.children;
+}
+
+/** The first child element called `wanted`, or `nil`. */
+@MustUse
+fn child(node: map, wanted: string): map ? {
+  for entry in node.children {
+    if (entry.name == wanted) {
+      return entry;
+    }
+  }
+  return nil;
+}
+
+fn _collect(node : map, wanted: string, out: array): void {
+  if (node.name == wanted) {
+    out.push(node);
+  }
+  for entry in node.children {
+    _collect(entry, wanted, out);
+  }
+}
+
+/** Every descendant (and the element itself) called `wanted`. */
+@MustUse
+fn findAll(node: map, wanted: string): array {
+  let out = [];
+  _collect(node, wanted, out);
+  return out;
+}
+
+/** The character data directly inside the element. */
+@MustUse
+fn text(node: map): string {
+  return node.text;
+}
+
+fn _collectText(node: map, out: array): void {
+  if (node.text != "") {
+    out.push(node.text);
+  }
+  for entry in node.children {
+    _collectText(entry, out);
+  }
+}
+
+/** The character data of the element and of every descendant, joined. */
+@MustUse
+fn allText(node: map): string {
+  let parts = [];
+  _collectText(node, parts);
+  return parts.join("");
+}
+
+/** The element as XML text; an empty element is written `<name/>`. */
+@MustUse
+fn toText(node: map): string {
+  var out = "<" + node.name;
+  for key in node.attrs {
+    out = out + " " + key + "=\"" + escape(node.attrs[key]) + "\"";
+  }
+  if (len(node.children) == 0 && node.text == "") {
+    return out + "/>";
+  }
+  out = out + ">" + escape(node.text);
+  for entry in node.children {
+    out = out + toText(entry);
+  }
+  return out + "</" + node.name + ">";
+}

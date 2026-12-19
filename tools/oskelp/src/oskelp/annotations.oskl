@@ -1,0 +1,330 @@
+/**
+ * Annotation processing: the project model and the processors `oskelp` runs
+ * before compiling.
+ *
+ * A package declares its processors in `oskel.toml`:
+ *
+ * ```toml
+ * [annotations]
+ * processors = ["processors/routes.oskl"]
+ * output = "src/generated"
+ * ```
+ *
+ * `prepare` writes the model of every module under `src/` (one
+ * `oskel --annotations-json` per file) into `target/annotations/`, merges them
+ * into one document and runs each processor with that document and the output
+ * directory. A processor is an ordinary Oskel program, so it reads the model the
+ * compiler produced and nothing parses Oskel a second time; it writes the
+ * modules it generates into `output`, which lives under `src/` so they are
+ * ordinary modules of the package.
+ *
+ * The processors run in **rounds**. A round collects the model again, so the
+ * modules the previous rounds generated are ordinary modules of the model, and
+ * each processor is handed that model with its *own* output removed: a
+ * processor never reads back a module it generated, which is what stops one
+ * pass from feeding itself. The document records who generated each module
+ * (`generated`: `{module, processor}`), so a processor can see that a module is
+ * generated and by whom. A round whose processors leave `output` byte for byte
+ * unchanged ends the pass; a processor that keeps generating new modules hits
+ * `kMaxRounds` and fails the command instead of looping forever.
+ *
+ * The contract of a processor, in one place:
+ *
+ * ```sh
+ * oskel --no-jit <processor.oskl> <model.json> <output-dir>
+ * ```
+ *
+ * `args()[0]` is the merged model (`formatVersion`, `package`, `modules`,
+ * `generated`) and `args()[1]` is the directory to write into. A non-zero exit
+ * fails the command, and the compiler then sees whatever the processors wrote.
+ */
+
+import std.fs;
+import std.path as path;
+
+import oskelp.files as files;
+import oskelp.project as project;
+
+const kModelVersion = 1;
+
+// The pass stops when a round changes nothing; this cap is the backstop for a
+// processor that keeps generating new modules (one per round, forever).
+const kMaxRounds = 8;
+
+// `oskelc` is enough for the query; the engine runs the processors themselves.
+fn _queryTool(): map {
+  let compiler = project.findTool("oskelc");
+  if (compiler != "") {
+    return {ok: true, error: "", program: compiler};
+  }
+  let engine = project.findTool("oskel");
+  if (engine != "") {
+    return {ok: true, error: "", program: engine};
+  }
+  return {ok: false, error: "cannot find 'oskelc' or 'oskel'; set $OSKELC or $OSKEL"};
+}
+
+/**
+ * The model file of one module: `src/app/routes.oskl` becomes
+ * `<modelDir>/app/routes.json`, so the tree mirrors the module tree.
+ */
+fn modelFile(modelDir: string, sourceDir: string, file: string): string {
+  let relative = path.relative(sourceDir, file);
+  return path.join(modelDir, path.withExtension(relative, ".json"));
+}
+
+// Whether `file` lives strictly under `directory`; both are absolute and
+// normalised. An empty relative path is the directory itself.
+fn _isInside(directory: string, file: string): bool {
+  let relative = path.relative(directory, file);
+  return relative != "" && !path.isAbsolute(relative) && relative != ".." &&
+  !relative.startsWith("../") && !relative.startsWith("..\\");
+}
+
+/**
+ * The document a processor reads: the package name, one entry per module, each
+ * the compiler's own model, in source order, and the modules the processors
+ * generated, each with the processor that wrote it.
+ */
+fn document(packageName: string, modules: array, generated: array): string {
+  return "{\"formatVersion\": ${kModelVersion}, \"package\": \"${packageName}\", " +
+  "\"modules\": [" + modules.join(", ") + "], " +
+  "\"generated\": [" + generated.join(", ") + "]}\n";
+}
+
+fn _allDocuments(modules: array): array {
+  let documents = [];
+  for module in modules {
+    documents.push(module.doc);
+  }
+  return documents;
+}
+
+// The modules `skip` may read: every source module plus the generated modules
+// of the *other* processors. A processor's own output is left out, so a module
+// it wrote cannot feed the pass that wrote it.
+fn _documentsFor(modules: array, skip: string): array {
+  let documents = [];
+  for module in modules {
+    if (module.generatedBy != skip) {
+      documents.push(module.doc);
+    }
+  }
+  return documents;
+}
+
+fn _generatedEntries(modules: array): array {
+  let entries = [];
+  for module in modules {
+    if (module.generatedBy != "") {
+      entries.push("{\"module\": \"${module.file}\", " +
+      "\"processor\": \"${module.generatedBy}\"}");
+    }
+  }
+  return entries;
+}
+
+/**
+ * Writes one model per module under `src/` into `modelDir` and answers the
+ * merged document as `value`, plus one entry per module in `modules`
+ * (`{file, doc, generatedBy}`). `{ok, error, exit, value, modules}`.
+ *
+ * `generated` maps a path relative to `output` to the processor that wrote it;
+ * with `includeGenerated` the modules in `output` are part of the model (a
+ * later round), and without it they are skipped (the query, which reports the
+ * sources rather than a previous run's output).
+ */
+fn collect(member: map, depsDir: string, modelDir: string, generated: map,
+includeGenerated: bool): map {
+  let tool = _queryTool();
+  if (!tool.ok) {
+    return {ok: false, error: tool.error, exit: 1, value: "", modules: []};
+  }
+  let sourceDir = path.join(member.dir, "src");
+  // A build clears the output before collecting, so the first round describes
+  // the sources only; a later round includes what the previous ones generated.
+  var outputDir = "";
+  if (len(member.annotations.processors) > 0) {
+    let output = outputDirectory(member);
+    if (output.ok) {
+      outputDir = output.value;
+    }
+  }
+  files.removeTree(modelDir);
+  files.makeDirs(modelDir);
+  let modules = [];
+  for file in files.sourceFiles(sourceDir) {
+    let inside = outputDir != "" && _isInside(outputDir, file);
+    if (inside && !includeGenerated) {
+      continue;
+    }
+    var generatedBy = "";
+    if (inside) {
+      let key = path.normalize(path.relative(outputDir, file));
+      if (generated.has(key)) {
+        generatedBy = generated[key];
+      }
+    }
+    let target = modelFile(modelDir, sourceDir, file);
+    files.makeDirs(path.dirname(target));
+    let code = project.run(tool.program, ["--annotations-json", file, "-o", target],
+    project.environment(member, depsDir), member.dir);
+    if (code != 0) {
+      return {
+        ok: false,
+        error: "cannot read the annotations of '${file}' " +
+        "(the compiler exited with status ${code})",
+        exit: code,
+        value: "",
+        modules: []
+      };
+    }
+    modules.push({
+      file: path.normalize(path.relative(member.dir, file)),
+      doc: fs.readText(target).trim(),
+      generatedBy: generatedBy
+    });
+  }
+  let merged = document(member.name, _allDocuments(modules), _generatedEntries(modules));
+  // The merged document is what a processor is handed, so it is written beside
+  // the per-module models: a failed processor can be debugged by reading it.
+  fs.writeText(path.join(modelDir, "annotations.json"), merged);
+  return {ok: true, error: "", exit: 0, value: merged, modules: modules};
+}
+
+/**
+ * `output` must be strictly inside `src/`: that is the one directory the
+ * compiler searches for modules, so a generated module anywhere else could not
+ * be imported, and a value naming `src/` itself (or a parent) would be deleted
+ * wholesale by the refresh.
+ */
+fn outputDirectory(member: map): map {
+  let declared = member.annotations.output;
+  let sourceDir = path.normalize(path.join(member.dir, "src"));
+  let output = path.normalize(path.join(member.dir, declared));
+  if (!_isInside(sourceDir, output)) {
+    return {
+      ok: false,
+      error: "[annotations] 'output' must be a directory inside 'src/' so the " +
+      "generated modules can be imported: '${declared}'"
+    };
+  }
+  return {ok: true, error: "", value: output};
+}
+
+// The `.oskl` files under `directory`, keyed by their path relative to it, with
+// their text: the state a round compares to decide whether it changed anything.
+fn _snapshot(directory: string): map {
+  let snapshot = {};
+  for file in files.sourceFiles(directory) {
+    snapshot[path.normalize(path.relative(directory, file))] = fs.readText(file);
+  }
+  return snapshot;
+}
+
+// Credits every file a processor added or rewrote to that processor, so the
+// next round knows whose output it is.
+fn _record(generated: map, before: map, after: map, spelling: string): void {
+  for key in after.keys() {
+    if (!before.has(key) || before[key] != after[key]) {
+      generated[key] = spelling;
+    }
+  }
+}
+
+/**
+ * Runs one member's processors. A member without processors is a no-op.
+ * Answers `{ok, error, exit}`.
+ */
+fn prepareMember(member: map, depsDir: string): map {
+  let declared = member.annotations;
+  if (len(declared.processors) == 0) {
+    return {ok: true, error: "", exit: 0};
+  }
+  let output = outputDirectory(member);
+  if (!output.ok) {
+    return {ok: false, error: output.error, exit: 1};
+  }
+  let engine = project.findTool("oskel");
+  if (engine == "") {
+    return {
+      ok: false,
+      error: "annotation processors need the engine: cannot find 'oskel'; set $OSKEL",
+      exit: 1
+    };
+  }
+  let programs = [];
+  for processor in declared.processors {
+    let program = path.normalize(path.join(member.dir, processor));
+    if (!fs.exists(program)) {
+      return {ok: false, error: "annotation processor '${processor}' does not exist", exit: 1};
+    }
+    programs.push({program: program, spelling: processor});
+  }
+  let modelDir = path.join(path.join(member.dir, "target"), "annotations");
+  // The output directory belongs to the processors: a file from a previous run
+  // must not survive into this one.
+  files.removeTree(output.value);
+  files.makeDirs(output.value);
+  let modelPath = path.join(modelDir, "annotations.json");
+  // `generated` maps an output-relative path to the processor that wrote it;
+  // it is what the model reports and what removes a processor's own output from
+  // the document it reads.
+  let generated = {};
+  var rounds = 1;
+  var settled = false;
+  while (rounds <= kMaxRounds) {
+    let collected = collect(member, depsDir, modelDir, generated, true);
+    if (!collected.ok) {
+      return collected;
+    }
+    fs.writeText(modelPath, document(member.name, _allDocuments(collected.modules),
+    _generatedEntries(collected.modules)));
+    let before = _snapshot(output.value);
+    var index = 0;
+    while (index < len(programs)) {
+      let processor = programs[index];
+      let model = document(member.name, _documentsFor(collected.modules, processor.spelling),
+      _generatedEntries(collected.modules));
+      let processorModel = path.join(modelDir, "processor-${index}.json");
+      fs.writeText(processorModel, model);
+      let stepBefore = _snapshot(output.value);
+      let code = project.run(engine, [processor.program, processorModel, output.value],
+      project.environment(member, depsDir), member.dir);
+      if (code != 0) {
+        return {
+          ok: false,
+          error: "annotation processor '${processor.spelling}' exited with status ${code}",
+          exit: code
+        };
+      }
+      _record(generated, stepBefore, _snapshot(output.value), processor.spelling);
+      index = index + 1;
+    }
+    if (_snapshot(output.value) == before) {
+      settled = true;
+      break;
+    }
+    rounds = rounds + 1;
+  }
+  if (!settled) {
+    return {
+      ok: false,
+      error: "annotation processing did not settle after ${kMaxRounds} rounds: " +
+      "a processor keeps generating new modules",
+      exit: 1
+    };
+  }
+  return {ok: true, error: "", exit: 0};
+}
+
+/** Runs the processors of every member that declares them, in order. */
+fn prepare(workspace: map, depsDir: string): map {
+  for member in workspace.members {
+    let result = prepareMember(member, depsDir);
+    if (!result.ok) {
+      return result;
+    }
+  }
+  return {ok: true, error: "", exit: 0};
+}

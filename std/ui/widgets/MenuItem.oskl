@@ -1,0 +1,56 @@
+/**
+ * `std.ui.widgets.MenuItem` is a class module: one file, one public class.
+ */
+
+/**
+ * One row of a `Menu`: a label plus an optional shortcut, icon and check or
+ * disabled state. A plain string still works; mixing strings and `MenuItem`
+ * values in the same menu is supported.
+ */
+class MenuItem {
+  label: string;
+  shortcut: string = "";
+  icon: string = "";
+  disabled: bool = false;
+  checkable: bool = false;
+  checked: bool = false;
+
+  /** Creates an item with `label`. */
+  fn init(label: string) {
+    self.label = label;
+  }
+
+  /** Returns the item with `shortcut` shown at the right edge. */
+  fn withShortcut(shortcut: string) {
+    self.shortcut = shortcut;
+    return self;
+  }
+
+  /** Returns the item with a vector `icon` name (or text glyph) before the label. */
+  fn withIcon(icon: string) {
+    self.icon = icon;
+    return self;
+  }
+
+  /** Returns the item with its `disabled` flag set. */
+  fn withDisabled(disabled: bool) {
+    self.disabled = disabled;
+    return self;
+  }
+
+  /** Returns the item with a check box shown before the label. */
+  fn withCheckable(checkable: bool) {
+    self.checkable = checkable;
+    if (!checkable) {
+      self.checked = false;
+    }
+    return self;
+  }
+
+  /** Returns the item checked; checking an item makes it checkable. */
+  fn withChecked(checked: bool) {
+    self.checkable = true;
+    self.checked = checked;
+    return self;
+  }
+}

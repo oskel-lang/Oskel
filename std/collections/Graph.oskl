@@ -1,0 +1,495 @@
+/**
+ * `std.collections.Graph` is a class module: one file, one public class.
+ * The PascalCase file name is what makes `import std.collections.Graph;`
+ * bind the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * An undirected graph with optional non-negative integer edge weights.
+ *
+ *   import std.collections.Graph;
+ *
+ *   let g = Graph();
+ *   g.addEdge("a", "b").addEdge("b", "c");
+ *   g.bfs("a")            // ["a", "b", "c"]
+ *   g.components()        // [["a", "b", "c"]]
+ *   g.shortestPath("a", "c")   // ["a", "b", "c"]
+ *
+ * Vertices are scalar values (`nil`, `bool`, `int`, `float`, `double`,
+ * `string`) and are type-tagged, so `1` and `"1"` are different vertices.
+ * The graph is not synchronized; use an external mutex when workers share it.
+ * `Digraph` is the directed variant.
+ */
+import std.collections.key as keycodec;
+
+/** An undirected graph with non-negative integer edge weights. */
+class Graph {
+  /** Encoded vertex -> (encoded neighbor -> weight). */
+  _adj: map = {};
+  /** Encoded vertex -> incoming edges; used by `Digraph`. */
+  _reverse: map = {};
+  /** Encoded vertex -> original vertex. */
+  _values: map = {};
+  /** Encoded vertices in first-seen order. */
+  _order: array = [];
+  /** Number of edges. */
+  _edges: int = 0;
+  /** True for a directed graph. */
+  _directed: bool = false;
+
+  /** Creates an empty undirected graph. */
+  fn init(): void {
+    self._adj = {};
+    self._reverse = {};
+    self._values = {};
+    self._order = [];
+    self._edges = 0;
+    self._directed = false;
+  }
+
+  fn _ensure(value: any): string {
+    let encoded = keycodec.encode(value);
+    if (self._adj[encoded] == nil) {
+      self._adj[encoded] = {};
+      self._reverse[encoded] = {};
+      self._values[encoded] = value;
+      self._order[len(self._order)] = encoded;
+    }
+    return encoded;
+  }
+
+  /** True when this graph is directed. */
+  fn isDirected(): bool {
+    return self._directed;
+  }
+
+  /** Adds a vertex and returns the graph, for chaining. */
+  fn addVertex(value: any): Graph {
+    self._ensure(value);
+    return self;
+  }
+
+  /** True when the graph has `value` as a vertex. */
+  fn hasVertex(value: any): bool {
+    return self._adj[keycodec.encode(value)] != nil;
+  }
+
+  /** Adds an unweighted edge (weight 1) and returns the graph. */
+  fn addEdge(a: any, b: any): Graph {
+    return self.addWeightedEdge(a, b, 1);
+  }
+
+  /** Adds an edge with `weight` and returns the graph. */
+  fn addWeightedEdge(a: any, b: any, weight: int): Graph {
+    if (weight < 0) {
+      panic("Graph.addWeightedEdge: weight must be non-negative");
+    }
+    let left = self._ensure(a);
+    let right = self._ensure(b);
+    if (self._directed) {
+      if (self._adj[left][right] == nil) {
+        self._edges = self._edges + 1;
+      }
+      self._adj[left][right] = weight;
+      self._reverse[right][left] = weight;
+    } else {
+      if (self._adj[left][right] == nil) {
+        self._edges = self._edges + 1;
+      }
+      self._adj[left][right] = weight;
+      self._adj[right][left] = weight;
+    }
+    return self;
+  }
+
+  /** True when the edge `a -> b` exists (or `a -- b` when undirected). */
+  fn hasEdge(a: any, b: any): bool {
+    let left = keycodec.encode(a);
+    let right = keycodec.encode(b);
+    if (self._adj[left] == nil) {
+      return false;
+    }
+    return self._adj[left][right] != nil;
+  }
+
+  /** The edge weight, or `nil` when the edge is absent. */
+  fn weight(a: any, b: any): any {
+    let left = keycodec.encode(a);
+    let right = keycodec.encode(b);
+    if (self._adj[left] == nil) {
+      return nil;
+    }
+    return self._adj[left][right];
+  }
+
+  /** Removes an edge; returns whether it was present. */
+  fn removeEdge(a: any, b: any): bool {
+    if (!self.hasEdge(a, b)) {
+      return false;
+    }
+    let left = keycodec.encode(a);
+    let right = keycodec.encode(b);
+    self._adj[left].delete(right);
+    if (self._directed) {
+      self._reverse[right].delete(left);
+    } else {
+      self._adj[right].delete(left);
+    }
+    self._edges = self._edges - 1;
+    return true;
+  }
+
+  /** Removes a vertex and every incident edge. */
+  fn removeVertex(value: any): bool {
+    let encoded = keycodec.encode(value);
+    if (self._adj[encoded] == nil) {
+      return false;
+    }
+    let outgoing = [];
+    for neighbor in self._adj[encoded] {
+      outgoing[len(outgoing)] = neighbor;
+    }
+    if (self._directed) {
+      for neighbor in outgoing {
+        self._reverse[neighbor].delete(encoded);
+        self._edges = self._edges - 1;
+      }
+      let incoming = [];
+      for source in self._reverse[encoded] {
+        incoming[len(incoming)] = source;
+      }
+      for source in incoming {
+        if (source != encoded) {
+          self._adj[source].delete(encoded);
+          self._edges = self._edges - 1;
+        }
+      }
+    } else {
+      for neighbor in outgoing {
+        if (neighbor != encoded) {
+          self._adj[neighbor].delete(encoded);
+        }
+        self._edges = self._edges - 1;
+      }
+    }
+    self._adj.delete(encoded);
+    self._reverse.delete(encoded);
+    self._values.delete(encoded);
+    let order = [];
+    for item in self._order {
+      if (item != encoded) {
+        order[len(order)] = item;
+      }
+    }
+    self._order = order;
+    return true;
+  }
+
+  /** Every vertex in first-seen order. */
+  fn vertices(): array {
+    let out = [];
+    for encoded in self._order {
+      out[len(out)] = self._values[encoded];
+    }
+    return out;
+  }
+
+  /** The outgoing neighbors of `value`, in edge-insertion order. */
+  fn neighbors(value: any): array {
+    let encoded = keycodec.encode(value);
+    let out = [];
+    if (self._adj[encoded] == nil) {
+      return out;
+    }
+    for neighbor in self._adj[encoded] {
+      out[len(out)] = self._values[neighbor];
+    }
+    return out;
+  }
+
+  /** The incoming neighbors of `value` (the same as `neighbors` when undirected). */
+  fn inNeighbors(value: any): array {
+    if (!self._directed) {
+      return self.neighbors(value);
+    }
+    let encoded = keycodec.encode(value);
+    let out = [];
+    if (self._reverse[encoded] == nil) {
+      return out;
+    }
+    for source in self._reverse[encoded] {
+      out[len(out)] = self._values[source];
+    }
+    return out;
+  }
+
+  /** The number of outgoing edges from `value`. */
+  fn degree(value: any): int {
+    let encoded = keycodec.encode(value);
+    if (self._adj[encoded] == nil) {
+      return 0;
+    }
+    return len(self._adj[encoded]);
+  }
+
+  /** The number of incoming edges to `value`. */
+  fn inDegree(value: any): int {
+    let encoded = keycodec.encode(value);
+    if (self._reverse[encoded] == nil) {
+      return 0;
+    }
+    return len(self._reverse[encoded]);
+  }
+
+  /** Number of vertices. */
+  fn size(): int {
+    return len(self._order);
+  }
+
+  /** Number of edges. */
+  fn edgeCount(): int {
+    return self._edges;
+  }
+
+  /** True when the graph has no vertices. */
+  fn isEmpty(): bool {
+    return len(self._order) == 0;
+  }
+
+  /** Empties the graph and returns it. */
+  fn clear(): Graph {
+    self._adj = {};
+    self._reverse = {};
+    self._values = {};
+    self._order = [];
+    self._edges = 0;
+    return self;
+  }
+
+  /** Vertices reachable from `start` in breadth-first order. */
+  fn bfs(start: any): array {
+    let root = keycodec.encode(start);
+    let out = [];
+    if (self._adj[root] == nil) {
+      return out;
+    }
+    let queue = [root];
+    let seen = {};
+    seen[root] = true;
+    var head = 0;
+    while (head < len(queue)) {
+      let current = queue[head];
+      head = head + 1;
+      out[len(out)] = self._values[current];
+      for neighbor in self._adj[current] {
+        if (seen[neighbor] == nil) {
+          seen[neighbor] = true;
+          queue[len(queue)] = neighbor;
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Vertices reachable from `start` in depth-first order. */
+  fn dfs(start: any): array {
+    let root = keycodec.encode(start);
+    let out = [];
+    if (self._adj[root] == nil) {
+      return out;
+    }
+    var stack = [root];
+    let seen = {};
+    while (len(stack) > 0) {
+      let current = stack[len(stack) - 1];
+      stack = stack[0: len(stack) - 1];
+      if (seen[current] == nil) {
+        seen[current] = true;
+        out[len(out)] = self._values[current];
+        let neighbors = [];
+        for neighbor in self._adj[current] {
+          neighbors[len(neighbors)] = neighbor;
+        }
+        var i = len(neighbors) - 1;
+        while (i >= 0) {
+          stack[len(stack)] = neighbors[i];
+          i = i - 1;
+        }
+      }
+    }
+    return out;
+  }
+
+  /** True when `end` is reachable from `start`. */
+  fn hasPath(start: any, end: any): bool {
+    let root = keycodec.encode(start);
+    let target = keycodec.encode(end);
+    if (self._adj[root] == nil || self._adj[target] == nil) {
+      return false;
+    }
+    var stack = [root];
+    let seen = {};
+    while (len(stack) > 0) {
+      let current = stack[len(stack) - 1];
+      stack = stack[0: len(stack) - 1];
+      if (current == target) {
+        return true;
+      }
+      if (seen[current] == nil) {
+        seen[current] = true;
+        for neighbor in self._adj[current] {
+          stack[len(stack)] = neighbor;
+        }
+      }
+    }
+    return false;
+  }
+
+  fn _componentNeighbors(encoded: string): array {
+    let out = [];
+    for neighbor in self._adj[encoded] {
+      out[len(out)] = neighbor;
+    }
+    if (self._directed) {
+      for source in self._reverse[encoded] {
+        out[len(out)] = source;
+      }
+    }
+    return out;
+  }
+
+  /** Connected components; for a `Digraph` these are weak components. */
+  fn components(): array {
+    let out = [];
+    let seen = {};
+    for root in self._order {
+      if (seen[root] == nil) {
+        let group = [];
+        let queue = [root];
+        seen[root] = true;
+        var head = 0;
+        while (head < len(queue)) {
+          let current = queue[head];
+          head = head + 1;
+          group[len(group)] = self._values[current];
+          for neighbor in self._componentNeighbors(current) {
+            if (seen[neighbor] == nil) {
+              seen[neighbor] = true;
+              queue[len(queue)] = neighbor;
+            }
+          }
+        }
+        out[len(out)] = group;
+      }
+    }
+    return out;
+  }
+
+  /** A topological order; panics on an undirected graph or a cycle. */
+  fn topologicalSort(): array {
+    if (!self._directed) {
+      panic("Graph.topologicalSort requires a directed graph");
+    }
+    let indegree = {};
+    for encoded in self._order {
+      indegree[encoded] = 0;
+    }
+    for encoded in self._order {
+      for neighbor in self._adj[encoded] {
+        indegree[neighbor] = indegree[neighbor] + 1;
+      }
+    }
+    let queue = [];
+    for encoded in self._order {
+      if (indegree[encoded] == 0) {
+        queue[len(queue)] = encoded;
+      }
+    }
+    let out = [];
+    var head = 0;
+    while (head < len(queue)) {
+      let current = queue[head];
+      head = head + 1;
+      out[len(out)] = self._values[current];
+      for neighbor in self._adj[current] {
+        indegree[neighbor] = indegree[neighbor] - 1;
+        if (indegree[neighbor] == 0) {
+          queue[len(queue)] = neighbor;
+        }
+      }
+    }
+    if (len(out) != len(self._order)) {
+      panic("Graph.topologicalSort: the graph has a cycle");
+    }
+    return out;
+  }
+
+  fn _dijkstra(start: any): array {
+    let root = keycodec.encode(start);
+    let dist = {};
+    let previous = {};
+    let done = {};
+    dist[root] = 0;
+    while (true) {
+      var best = "";
+      var bestDistance = nil;
+      for encoded in self._order {
+        if (done[encoded] == nil && dist[encoded] != nil) {
+          if (bestDistance == nil || dist[encoded] < bestDistance) {
+            best = encoded;
+            bestDistance = dist[encoded];
+          }
+        }
+      }
+      if (best == "") {
+        break;
+      }
+      done[best] = true;
+      for neighbor in self._adj[best] {
+        let candidate = bestDistance + self._adj[best][neighbor];
+        if (dist[neighbor] == nil || candidate < dist[neighbor]) {
+          dist[neighbor] = candidate;
+          previous[neighbor] = best;
+        }
+      }
+    }
+    return [dist, previous];
+  }
+
+  /** The shortest distance, or `nil` when unreachable. */
+  fn shortestDistance(start: any, end: any): any {
+    if (!self.hasVertex(start) || !self.hasVertex(end)) {
+      return nil;
+    }
+    let result = self._dijkstra(start);
+    return result[0][keycodec.encode(end)];
+  }
+
+  /** The shortest path as vertices, or `[]` when unreachable. */
+  fn shortestPath(start: any, end: any): array {
+    if (!self.hasVertex(start) || !self.hasVertex(end)) {
+      return [];
+    }
+    let target = keycodec.encode(end);
+    let root = keycodec.encode(start);
+    let result = self._dijkstra(start);
+    if (result[0][target] == nil) {
+      return [];
+    }
+    let reversed = [];
+    var current = target;
+    while (current != root) {
+      reversed[len(reversed)] = self._values[current];
+      current = result[1][current];
+      if (current == nil) {
+        return [];
+      }
+    }
+    reversed[len(reversed)] = self._values[root];
+    let out = [];
+    var i = len(reversed) - 1;
+    while (i >= 0) {
+      out[len(out)] = reversed[i];
+      i = i - 1;
+    }
+    return out;
+  }
+}

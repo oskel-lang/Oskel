@@ -19,10 +19,16 @@ struct Mixed {
   b: double;
 }
 
+struct Outer {
+  p: Point;
+  n: int32;
+}
+
 extern "C" {
   fn call_point(cb: fn(): Point): Point;
   fn call_big(cb: fn(): Big): Big;
   fn call_mixed(cb: fn(): Mixed): Mixed;
+  fn call_outer(cb: fn(): Outer): Outer;
 }
 
 fn point(): Point {
@@ -49,5 +55,40 @@ assertEq(b.c, 30);
 let m = call_mixed(mixed);
 assertEq(m.a, 7);
 assertEq(m.b, 3.5);
+
+// A returned map that does not match the declared shape fails with the VM's
+// wording, and a nested failure names its whole field path.
+fn missingField(): Point {
+  return { x: 3 };
+}
+
+let missing = pcall(() => call_point(missingField));
+assertEq(missing.ok, false);
+print(missing.error);
+
+fn missingNested(): Outer {
+  return { p: { x: 1 }, n: 2 };
+}
+
+let nested = pcall(() => call_outer(missingNested));
+assertEq(nested.ok, false);
+print(nested.error);
+
+fn nestedNotStruct(): Outer {
+  return { p: 5, n: 2 };
+}
+
+let notStructResult = pcall(() => call_outer(nestedNotStruct));
+assertEq(notStructResult.ok, false);
+print(notStructResult.error);
+
+fn scalarReturn(): Point {
+  let value: any = 5;
+  return value;
+}
+
+let scalar = pcall(() => call_point(scalarReturn));
+assertEq(scalar.ok, false);
+print(scalar.error);
 
 print("callback struct return ok");

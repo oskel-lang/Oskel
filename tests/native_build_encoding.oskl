@@ -1,0 +1,19 @@
+// std.encoding on the VM and in a compiled image.
+import std.encoding.*;
+import std.bytes.*;
+
+var text = "";
+var i = 0;
+while (i < 40) {
+  text = text + "The quick brown fox jumps over the lazy dog. ";
+  i = i + 1;
+}
+print("base32 =", base32Encode(fromString(text)));
+print("base32 round =", toString(base32Decode(base32Encode(fromString(text)))) == text);
+print("base85 =", base85Encode(fromString(text)));
+print("base85 round =", toString(base85Decode(base85Encode(fromString(text)))) == text);
+print("zeros =", base85Encode([0, 0, 0, 0, 1, 2, 3]));
+print("vectors =", base32Encode(fromString("foobar")), base85Encode(fromString("hello world")));
+print("puny =", punycodeEncode("ñandú"), punycodeEncode("münchen"), punycodeEncode("日本語"));
+print("puny round =", punycodeDecode("and-6ma2c"), punycodeDecode("mnchen-3ya"));
+print("empty =", len(base32Encode([])), len(base85Encode([])), punycodeEncode(""));

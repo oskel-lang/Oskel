@@ -1,0 +1,59 @@
+# std.hash
+
+Standard library: hashes and message authentication.
+
+Imported as `import std.hash;` (qualified: `std.hash.sha256`),
+`import std.hash.*;` (unqualified: `sha256`), `import std.hash as h;` or
+`import { sha256Hex, hmacSha256Hex } from std.hash;`.
+
+Every function accepts either a string (hashed as its UTF-8 bytes) or an
+array of bytes in `0..255`, and returns the digest as an array of bytes.
+The `...Hex` forms return lowercase hexadecimal text, and `crc32` returns an
+unsigned 32-bit integer.
+
+SHA-256, SHA-1 and HMAC-SHA256 are implemented over 32-bit arithmetic
+(`&`, `|`, `^`, `<<`, `>>`, `~`), so the module is plain Oskel and behaves
+identically on the development VM, under `oskel build` and on WebAssembly.
+SHA-1 is provided for legacy protocols and UUID v5; use SHA-256 for new
+designs. The hashes are not constant-time, and `constantTimeEqual` is the
+comparison helper for a tag or a digest that an attacker can time.
+
+The module is not a replacement for a vetted crypto library when the
+threat model needs one: it has no SHA-512, no key derivation and no
+streaming API. A digest of a few kilobytes is fast enough; hashing a large
+file in one call copies the whole input into the padding buffer.
+
+## Functions
+
+### `sha256(input: any): array`
+
+Returns the SHA-256 digest of `input` (a string or a byte array).
+
+### `sha256Hex(input: any): string`
+
+Returns the SHA-256 digest as lower-case hexadecimal.
+
+### `sha1(input: any): array`
+
+Returns the SHA-1 digest of `input`.
+
+### `sha1Hex(input: any): string`
+
+Returns the SHA-1 digest as lower-case hexadecimal.
+
+### `hmacSha256(key: any, message: any): array`
+
+Returns the HMAC-SHA-256 of `message` under `key`.
+
+### `hmacSha256Hex(key: any, message: any): string`
+
+Returns the HMAC-SHA-256 as lower-case hexadecimal.
+
+### `crc32(input: any): int`
+
+Returns the CRC-32 of `input` as an unsigned `int`.
+
+### `constantTimeEqual(left: any, right: any): bool`
+
+Compares two byte arrays without an early exit.
+

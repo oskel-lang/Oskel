@@ -1,0 +1,67 @@
+/**
+ * `std.collections.concurrent` is the thread-safe collection facade.
+ *
+ *   import std.collections.concurrent as concurrent;
+ *
+ *   let m = concurrent.ConcurrentMap();
+ *   let h = concurrent.ConcurrentHashMap();
+ *   let q = concurrent.BlockingQueue(16);
+ *   let c = concurrent.CopyOnWriteArrayList();
+ *
+ * It is deliberately separate from `std.collections`: these classes import
+ * `std.thread`, so importing this facade makes the program a hosted one. A
+ * program that only needs the portable collections keeps importing
+ * `std.collections` and still builds freestanding and for WebAssembly.
+ */
+import std.collections.ConcurrentHashMap as _ConcurrentHashMap;
+import std.collections.ConcurrentMap as _ConcurrentMap;
+import std.collections.BlockingQueue as _BlockingQueue;
+import std.collections.ArrayBlockingQueue as _ArrayBlockingQueue;
+import std.collections.ConcurrentLinkedDeque as _ConcurrentLinkedDeque;
+import std.collections.ConcurrentLinkedQueue as _ConcurrentLinkedQueue;
+import std.collections.CopyOnWriteArrayList as _CopyOnWriteArrayList;
+import std.collections.CopyOnWriteArraySet as _CopyOnWriteArraySet;
+import std.collections.LinkedBlockingDeque as _LinkedBlockingDeque;
+import std.collections.LinkedBlockingQueue as _LinkedBlockingQueue;
+import std.collections.PriorityBlockingQueue as _PriorityBlockingQueue;
+import std.collections.SynchronousQueue as _SynchronousQueue;
+import std.collections.DelayQueue as _DelayQueue;
+
+/** A mutex-protected map. */
+let ConcurrentMap = _ConcurrentMap;
+
+/** The conventional `ConcurrentHashMap` spelling of `ConcurrentMap`. */
+let ConcurrentHashMap = _ConcurrentHashMap;
+
+/** A blocking FIFO queue with an optional capacity. */
+let BlockingQueue = _BlockingQueue;
+
+/** A bounded blocking FIFO queue. */
+let ArrayBlockingQueue = _ArrayBlockingQueue;
+
+/** A mutex-protected unbounded FIFO queue. */
+let ConcurrentLinkedQueue = _ConcurrentLinkedQueue;
+
+/** A mutex-protected double-ended queue. */
+let ConcurrentLinkedDeque = _ConcurrentLinkedDeque;
+
+/** A bounded or unbounded blocking double-ended queue. */
+let LinkedBlockingDeque = _LinkedBlockingDeque;
+
+/** A linked FIFO queue with an optional capacity. */
+let LinkedBlockingQueue = _LinkedBlockingQueue;
+
+/** An unbounded blocking priority queue. */
+let PriorityBlockingQueue = _PriorityBlockingQueue;
+
+/** A zero-capacity rendezvous queue. */
+let SynchronousQueue = _SynchronousQueue;
+
+/** A blocking queue whose elements become available after a delay. */
+let DelayQueue = _DelayQueue;
+
+/** A thread-safe list with copy-on-write snapshots. */
+let CopyOnWriteArrayList = _CopyOnWriteArrayList;
+
+/** A thread-safe set with copy-on-write snapshots. */
+let CopyOnWriteArraySet = _CopyOnWriteArraySet;

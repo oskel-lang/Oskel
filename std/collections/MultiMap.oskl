@@ -1,0 +1,215 @@
+/**
+ * `std.collections.MultiMap` is a class module: one file, one public class.
+ * The PascalCase file name is what makes `import std.collections.MultiMap;`
+ * bind the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A map from a key to the list of values stored under it.
+ *
+ *   import std.collections.MultiMap;
+ *
+ *   let m = MultiMap();
+ *   m.put("fruit", "apple").put("fruit", "pear").put("veg", "leek");
+ *   m.get("fruit")     // ["apple", "pear"]
+ *   m.size()           // 3 values
+ *   m.keyCount()       // 2 keys
+ *
+ * Keys are normalized with the private type-tagged key, so `1` and `"1"` are
+ * different keys. Only scalar keys are accepted; a container or class instance
+ * raises a runtime error. `get` returns a copy, so changing it does not change
+ * the map.
+ */
+import std.collections.key as keycodec;
+
+/** A map from a key to a list of values. */
+class MultiMap {
+  /** Encoded keys in first-seen order. */
+  _order: array = [];
+  /** `keycodec.encode(key)` -> the original key. */
+  _originals: map = {};
+  /** `keycodec.encode(key)` -> the array of values. */
+  _values: map = {};
+
+  // Returns the encoded key, creating an empty bucket for a new key.
+  fn _ensure(key: any): string {
+    let encoded = keycodec.encode(key);
+    if (self._values[encoded] == nil) {
+      self._values[encoded] = [];
+      self._originals[encoded] = key;
+      self._order[len(self._order)] = encoded;
+    }
+    return encoded;
+  }
+
+  /** Adds `value` under `key` and returns the map, for chaining. */
+  fn put(key: any, value: any): MultiMap {
+    let encoded = self._ensure(key);
+    let bucket = self._values[encoded];
+    bucket[len(bucket)] = value;
+    return self;
+  }
+
+  /** Alias for `put`. */
+  fn add(key: any, value: any): MultiMap {
+    return self.put(key, value);
+  }
+
+  /** Returns a copy of the values under `key` (empty when absent). */
+  fn get(key: any): array {
+    let encoded = keycodec.encode(key);
+    if (self._values[encoded] == nil) {
+      return [];
+    }
+    let bucket = self._values[encoded];
+    return bucket[0: len(bucket)];
+  }
+
+  /** Returns a copy of the values under `key`, or `fallback` when absent. */
+  fn getOr(key: any, fallback: any): any {
+    let encoded = keycodec.encode(key);
+    if (self._values[encoded] == nil) {
+      return fallback;
+    }
+    let bucket = self._values[encoded];
+    return bucket[0: len(bucket)];
+  }
+
+  /** True when `key` has at least one value. */
+  fn containsKey(key: any): bool {
+    return self._values[keycodec.encode(key)] != nil;
+  }
+
+  /** True when `value` is stored under `key` (structural equality). */
+  fn containsEntry(key: any, value: any): bool {
+    let encoded = keycodec.encode(key);
+    if (self._values[encoded] == nil) {
+      return false;
+    }
+    for x in self._values[encoded] {
+      if (x == value) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Removes every value under `key`; returns whether the key existed. */
+  fn remove(key: any): bool {
+    let encoded = keycodec.encode(key);
+    if (self._values[encoded] == nil) {
+      return false;
+    }
+    self._values.delete(encoded);
+    self._originals.delete(encoded);
+    let order = [];
+    for k in self._order {
+      if (k != encoded) {
+        order[len(order)] = k;
+      }
+    }
+    self._order = order;
+    return true;
+  }
+
+  /** Removes the first structurally equal value under `key`. */
+  fn removeValue(key: any, value: any): bool {
+    let encoded = keycodec.encode(key);
+    if (self._values[encoded] == nil) {
+      return false;
+    }
+    let bucket = self._values[encoded];
+    let out = [];
+    var removed = false;
+    for x in bucket {
+      if (!removed && x == value) {
+        removed = true;
+      } else {
+        out[len(out)] = x;
+      }
+    }
+    if (!removed) {
+      return false;
+    }
+    if (len(out) == 0) {
+      self._values.delete(encoded);
+      self._originals.delete(encoded);
+      let order = [];
+      for k in self._order {
+        if (k != encoded) {
+          order[len(order)] = k;
+        }
+      }
+      self._order = order;
+    } else {
+      self._values[encoded] = out;
+    }
+    return true;
+  }
+
+  /** Returns the keys, first-seen order. */
+  fn keys(): array {
+    let out = [];
+    for encoded in self._order {
+      out[len(out)] = self._originals[encoded];
+    }
+    return out;
+  }
+
+  /** Returns every value, flattened in key order. */
+  fn values(): array {
+    let out = [];
+    for encoded in self._order {
+      for value in self._values[encoded] {
+        out[len(out)] = value;
+      }
+    }
+    return out;
+  }
+
+  /** Returns every `[key, value]` pair, in key order. */
+  fn entries(): array {
+    let out = [];
+    for encoded in self._order {
+      for value in self._values[encoded] {
+        out[len(out)] = [self._originals[encoded], value];
+      }
+    }
+    return out;
+  }
+
+  /** Calls `f(key, value)` for every stored value. */
+  fn each(f: function): MultiMap {
+    for encoded in self._order {
+      for value in self._values[encoded] {
+        f(self._originals[encoded], value);
+      }
+    }
+    return self;
+  }
+
+  /** Returns how many values the map holds. */
+  fn size(): int {
+    var n = 0;
+    for encoded in self._order {
+      n = n + len(self._values[encoded]);
+    }
+    return n;
+  }
+
+  /** Returns how many distinct keys the map holds. */
+  fn keyCount(): int {
+    return len(self._order);
+  }
+
+  /** True when the map holds no values. */
+  fn isEmpty(): bool {
+    return len(self._order) == 0;
+  }
+
+  /** Empties the map and returns it. */
+  fn clear(): MultiMap {
+    self._order = [];
+    self._originals = {};
+    self._values = {};
+    return self;
+  }
+}

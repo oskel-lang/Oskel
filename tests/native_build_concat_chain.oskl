@@ -1,0 +1,93 @@
+// `a + b + c` is one allocation (PHASE 14.10).
+//
+// The lowering fuses a left-deep concatenation into `oskel_concat_parts`, so a
+// chain of three or more string parts allocates the result once instead of once
+// per `+`. A chain that is not all strings has to fall back to the individual
+// `ADD`s and produce exactly what the unfused code did, so this fixture covers
+// both sides: the fused shapes and the ones that must keep the old path.
+
+fn join3(a: string, b: string, c: string): string {
+  return a + b + c;
+}
+
+fn join5(a: string, b: string, c: string, d: string, e: string): string {
+  return a + b + c + d + e;
+}
+
+fn label(n: int): string {
+  return "n=" + str(n) + "!";
+}
+
+print(join3("a", "b", "c"));
+print(join5("1", "2", "3", "4", "5"));
+print(label(42));
+print("x" + str(1) + "y" + str(2) + "z");
+
+// The accumulator is a loop variable, so the chain reads its own previous value.
+var acc = "";
+var i = 0;
+while (i < 5) {
+  acc = acc + "<" + str(i) + ">";
+  i = i + 1;
+}
+print(acc);
+
+// A chain in a function that is called repeatedly.
+var out = "";
+var k = 0;
+while (k < 3) {
+  out = out + join3("p", str(k), "q");
+  k = k + 1;
+}
+print(out);
+
+// Not all strings: an int part makes every `ADD` take the arithmetic path.
+var n = 1;
+print(n + 2 + 3);
+print(1 + 2 + 3 + 4);
+var m = 10;
+print(m + 1 + 2);
+
+// Not all strings: an array part is an array concatenation, not text.
+var xs = [1] + [2] + [3];
+print(xs);
+print(len(xs));
+
+// A chain whose parts come from an index and a field read.
+var box = { a: "k", b: "v" };
+print(box.a + box.b + str(len(xs)));
+
+// An `int` part is rendered straight into the result: the `str` call that would
+// have built a temporary is left out, and the digits are formatted by the
+// concatenation itself. The edges are the ones a digit writer gets wrong.
+print("min=" + str(-9223372036854775807 - 1) + ".");
+print("zero=" + str(0) + " neg=" + str(-7) + ".");
+var big = 9223372036854775807;
+print("max=" + str(big) + ".");
+
+// Two integer parts in one chain, with the operand slots reused between them.
+var j = 0;
+var pair = "";
+while (j < 3) {
+  pair = pair + "(" + str(j) + "," + str(j + 1) + ")";
+  j = j + 1;
+}
+print(pair);
+
+// The `str` result is read again after the chain, so the call must stay: the
+// fused path leaves the slot unwritten only when the chain is its only reader.
+fn keep(n: int): string {
+  var text = str(n);
+  var joined = "[" + text + "]";
+  return joined + text;
+}
+print(keep(7));
+
+// An operand that is not an `int` takes the string path at run time, so a
+// `str` over a string, a float or a bool still renders.
+var any: any = "text";
+print("<" + str(any) + ">");
+any = 2.5;
+print("<" + str(any) + ">");
+any = true;
+print("<" + str(any) + ">");

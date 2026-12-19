@@ -1,0 +1,28 @@
+// std.tar on the VM and in a compiled image: create, list, extract.
+import std.tar.*;
+import std.bytes.*;
+
+var text = "";
+var i = 0;
+while (i < 40) {
+  text = text + "The quick brown fox jumps over the lazy dog. ";
+  i = i + 1;
+}
+let longName = "dir/" + "x".repeat(120) + "/file.txt";
+let archive = create([
+  { name: "text.txt", data: fromString(text) },
+  { name: "raw.bin", data: [1, 2, 3, 4, 5], mode: 0x1A4, mtime: 1700000000 },
+  { name: "empty.txt", data: [] },
+  { name: "dir", type: "dir" },
+  { name: longName, data: fromString("long") }
+]);
+print("names =", str(names(archive)));
+print("text =", toString(extract(archive, "text.txt")) == text);
+print("raw =", str(extract(archive, "raw.bin")));
+print("empty =", len(extract(archive, "empty.txt")));
+print("long =", toString(extract(archive, longName)));
+print("has =", has(archive, "raw.bin"), has(archive, "nope"));
+let made = entries(archive);
+print("types =", made[0].type, made[3].type);
+print("meta =", made[1].mode, made[1].mtime, made[1].size);
+print("empty archive =", len(entries(create([]))));

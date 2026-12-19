@@ -1,0 +1,12 @@
+// A descriptor `poll` rejects is "nothing ready", not a target gap.
+//
+// `awaitReady` parks on the descriptor through `$wait`. `Platform::waitReadable`
+// turns a `poll` error into zero ready descriptors, so the image must answer
+// false too; it used to surface the negative return as the bare-metal
+// "not supported on this target" error.
+async fn main(): void {
+  let ready = await awaitReady(999999, 0);
+  print(str(ready));
+}
+
+main();

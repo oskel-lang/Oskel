@@ -1,0 +1,139 @@
+// `std.http.mime` and `std.http.cookie` on the VM: media types, cookie
+// fields, HTTP dates, domain/path matching and the cookie jar.
+//
+// The native fixture prints the same operations; this file also pins the
+// raising forms through `pcall`.
+
+import std.http.mime as mime;
+import std.http.cookie as cookie;
+import std.http.CookieJar as CookieJar;
+
+// --- media types -----------------------------------------------------------
+
+assertEq(mime.typeFor("index.HTML"), "text/html");
+assertEq(mime.typeFor("/assets/logo.PNG?size=2#top"), "image/png");
+assertEq(mime.typeFor("README"), "application/octet-stream");
+assertEq(mime.typeFor("C:\\dir.name\\a"), "application/octet-stream");
+assertEq(mime.typeFor("C:\\dir.name\\a.PNG"), "image/png");
+assertEq(mime.extensionFor("application/json; charset=utf-8"), "json");
+assertEq(mime.extensionFor("application/x-unknown"), "");
+
+let parsed = mime.parseType("Text/HTML; Charset=\"UTF-8\"; boundary=\"a;b\"");
+assertEq(parsed.mediaType, "text/html");
+assertEq(parsed.type, "text");
+assertEq(parsed.subtype, "html");
+assertEq(parsed.parameters["charset"], "UTF-8");
+assertEq(parsed.parameters["boundary"], "a;b");
+assertEq(mime.formatType("text/html", {charset: "utf-8"}), "text/html; charset=utf-8");
+assertEq(mime.formatType("text/plain", {note: "two words"}),
+"text/plain; note=\"two words\"");
+assertEq(mime.charsetOf("text/plain; charset=utf-8"), "utf-8");
+assertEq(mime.charsetOf("text/plain"), nil);
+assertEq(mime.isTextual("application/json"), true);
+assertEq(mime.isTextual("image/png"), false);
+assertEq(mime.isTextual("nonsense"), false);
+assertEq(pcall(() => mime.parseType("nope")).error.message,
+"std.http.mime.parseType: expected 'type/subtype', got 'nope'");
+assertEq(pcall(() => mime.formatType("nope", {})).error.message,
+"std.http.mime.parseType: expected 'type/subtype', got 'nope'");
+assertEq(pcall(() => mime.formatType("text/plain", {"bad name": "x"})).error.message,
+"std.http.mime.formatType: 'bad name' is not a valid parameter name");
+
+// --- cookie fields ---------------------------------------------------------
+
+assertEq(cookie.parseHeader("a=1; b=\"two\"; empty="),
+[{name: "a", value: "1"}, {name: "b", value: "two"},
+{name: "empty", value: ""}]);
+assertEq(cookie.formatCookie("a", "1"), "a=1");
+assertEq(pcall(() => cookie.formatCookie("a b", "1")).error.message,
+"std.http.cookie.formatCookie: 'a b' is not a valid cookie name");
+assertEq(pcall(() => cookie.parseHeader("no-equals")).error.message,
+"std.http.cookie.parseHeader: expected 'name=value', got 'no-equals'");
+
+let set = cookie.parseSetCookie(
+"sid=abc; Path=/app; Domain=.Example.com; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Secure; HttpOnly; SameSite=Lax; Partitioned");
+assertEq(set.name, "sid");
+assertEq(set.value, "abc");
+assertEq(set.path, "/app");
+assertEq(set.domain, "example.com");
+assertEq(set.expires, "Wed, 21 Oct 2015 07:28:00 GMT");
+assertEq(set.expiresAt, 1445412480);
+assertEq(set.secure, true);
+assertEq(set.httpOnly, true);
+assertEq(set.sameSite, "Lax");
+assertEq(set.extensions, ["Partitioned"]);
+assertEq(cookie.formatSetCookie(set),
+"sid=abc; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Domain=example.com; Path=/app; Secure; HttpOnly; SameSite=Lax; Partitioned");
+assertEq(cookie.formatSetCookie(cookie.parseSetCookie("sid=abc; Max-Age=60; Secure")),
+"sid=abc; Max-Age=60; Secure");
+assertEq(cookie.parseSetCookie("a=1; Expires=Sunday, 06-Nov-94 08:49:37 GMT").expiresAt,
+784111777);
+assertEq(cookie.parseSetCookie("a=1; Expires=Sun Nov  6 08:49:37 1994").expiresAt,
+784111777);
+assertEq(cookie.formatSetCookie({name: "a", value: "1", expiresAt: 784111777}),
+"a=1; Expires=Sun, 06 Nov 1994 08:49:37 GMT");
+assertEq(cookie.isExpired({expiresAt: 10}, 10), true);
+assertEq(cookie.isExpired({expiresAt: 10}, 9), false);
+assertEq(cookie.isExpired({expiresAt: nil}, 9), false);
+
+assertEq(pcall(() => cookie.parseSetCookie("sid=abc; Expires=never")).error.message,
+"std.http.cookie.parseSetCookie: invalid Expires 'never'");
+assertEq(pcall(() => cookie.parseSetCookie("sid=abc; SameSite=Sometimes")).error.message,
+"std.http.cookie.parseSetCookie: invalid SameSite 'Sometimes'");
+
+assertEq(cookie.defaultPath("/app/home"), "/app");
+assertEq(cookie.defaultPath("/app"), "/");
+assertEq(cookie.defaultPath("relative"), "/");
+assertEq(cookie.domainMatches("example.com", "example.com", true), true);
+assertEq(cookie.domainMatches("sub.example.com", "example.com", false), true);
+assertEq(cookie.domainMatches("sub.example.com", "example.com", true), false);
+assertEq(cookie.domainMatches("notexample.com", "example.com", false), false);
+assertEq(cookie.pathMatches("/app/home", "/app"), true);
+assertEq(cookie.pathMatches("/application", "/app"), false);
+assertEq(cookie.pathMatches("/app", "/app"), true);
+
+// --- cookie jar ------------------------------------------------------------
+
+let jar = CookieJar();
+jar.store("sid=abc; Path=/app; Domain=example.com; Secure; HttpOnly; SameSite=Lax",
+"https://example.com/app/login");
+assertEq(jar.size(), 1);
+assertEq(jar.headerFor("https://example.com/app/home"), "sid=abc");
+assertEq(jar.headerFor("https://example.com/app"), "sid=abc");
+assertEq(jar.headerFor("https://example.com/application"), "");
+assertEq(jar.headerFor("https://sub.example.com/app/home"), "sid=abc");
+assertEq(jar.headerFor("https://notexample.com/app/home"), "");
+assertEq(jar.headerFor("http://example.com/app/home"), "");
+
+jar.store("theme=dark; Path=/", "https://example.com/app/login");
+assertEq(jar.size(), 2);
+assertEq(jar.headerFor("https://example.com/app/home"), "sid=abc; theme=dark");
+
+jar.storeHeaders([
+{name: "Set-Cookie", value: "lang=es; Path=/"},
+{name: "X-Other", value: "ignored"}
+], "https://example.com/");
+assertEq(jar.headerFor("https://example.com/"), "theme=dark; lang=es");
+
+jar.store("sid=; Max-Age=0; Path=/app", "https://example.com/app/login");
+assertEq(jar.size(), 2);
+assertEq(jar.headerFor("https://example.com/app/home"), "theme=dark; lang=es");
+
+jar.store("old=1; Expires=Wed, 21 Oct 2015 07:28:00 GMT", "https://example.com/");
+assertEq(jar.size(), 2);
+assertEq(pcall(() => jar.store("bad=1; Domain=other.com", "https://example.com/")).error.message,
+"std.http.CookieJar: domain 'other.com' does not match host 'example.com'");
+
+let cookies = jar.cookies();
+assertEq(len(cookies), 2);
+assertEq(cookies[0].name, "theme");
+assertEq(cookies[1].name, "lang");
+assertEq(jar.clear().size(), 0);
+assertEq(jar.isEmpty(), true);
+
+let scoped = CookieJar();
+scoped.store("a=1", "https://example.com/app/login");
+assertEq(scoped.headerFor("https://example.com/app/x"), "a=1");
+assertEq(scoped.headerFor("https://example.com/other"), "");
+
+print("std.http cookie/mime ok");

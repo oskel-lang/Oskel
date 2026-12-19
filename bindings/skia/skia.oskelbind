@@ -39,10 +39,42 @@ function drawText(canvas: Canvas, text: string, x: float, y: float, font: const 
 # renderer instead of the fixed headless advance.
 function measureText(text: string, size: float): float cpp "skia_bridge::measureText"
 
+# The same advance with an installed family or a font file. An empty family and
+# an empty file mean the default face; a missing family or unreadable file also
+# falls back to it, so a layout never fails on a host without the font.
+function measureTextFamily(text: string, size: float, family: string, file: string): float cpp "skia_bridge::measureTextFamily"
+
+# The advance at a font weight, so a bold label is measured with the face it is
+# drawn with.
+function measureTextStyled(text: string, size: float, weight: int, family: string, file: string): float cpp "skia_bridge::measureTextStyled"
+
+# Draws `text` with a font whose family, file and weight were set through
+# `Font.setStyle`, and an optional letter spacing.
+function drawTextStyled(canvas: Canvas, text: string, x: float, y: float, font: const Font&, spacing: float, paint: const Paint&): void cpp "skia_bridge::drawTextStyled"
+
+# A rounded rectangle whose `corners` mask selects which corners are rounded
+# (bit 0 top-left, bit 1 top-right, bit 2 bottom-right, bit 3 bottom-left).
+function fillRoundRect(canvas: Canvas, x: float, y: float, w: float, h: float, radius: float, corners: int, paint: const Paint&): void cpp "skia_bridge::fillRoundRectStyled"
+
+# A two-stop linear fill of `rect`; `vertical` runs top to bottom, otherwise
+# left to right.
+function fillGradientRect(canvas: Canvas, rect: const Rect&, radius: float, corners: int, from: uint32, to: uint32, vertical: bool): void cpp "skia_bridge::fillGradientRect"
+
+# A blurred, offset copy of `rect`, for an elevation.
+function drawShadow(canvas: Canvas, rect: const Rect&, radius: float, corners: int, blur: float, dy: float, color: uint32): void cpp "skia_bridge::drawShadow"
+
+# Clips to a rounded rectangle with the same `corners` mask.
+function clipRoundRect(canvas: Canvas, x: float, y: float, w: float, h: float, radius: float, corners: int): void cpp "skia_bridge::clipRoundRect"
+
 # Draw a decoded image into the given destination rectangle. The facade keeps
 # the sampling options out of the descriptor, so a Skia version bump only
 # touches the C++ side.
 function drawImage(canvas: Canvas, image: Image, x: float, y: float, w: float, h: float, paint: const Paint&): void cpp "skia_bridge::drawImage"
+
+# A stroked line is the icon primitive: the UI draws chevrons, checks and
+# arrows from a handful of segments, so no image asset is needed.
+function setStroke(paint: Paint, width: float): void cpp "skia_bridge::setStroke"
+function drawLine(canvas: Canvas, x1: float, y1: float, x2: float, y2: float, paint: const Paint&): void cpp "skia_bridge::drawLine"
 
 class Rect {
   cpp "SkRect"
@@ -66,6 +98,9 @@ class Font {
   ctor()
   dtor
   method setSize(size: float): void
+  method setFamily(family: string): bool
+  method setFile(path: string): bool
+  method setStyle(family: string, file: string, weight: int): bool
 }
 
 class Canvas {
@@ -74,6 +109,7 @@ class Canvas {
   method clear(color: uint32): void
   method save(): int
   method restore(): void
+  method scale(sx: float, sy: float): void
   method clipRect(rect: const Rect&): void
   method drawRect(rect: const Rect&, paint: const Paint&): void
   method drawCircle(cx: float, cy: float, radius: float, paint: const Paint&): void

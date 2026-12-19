@@ -43,13 +43,11 @@ bool Value::truthy() const {
 }
 
 bool Value::equals(const Value& other) const {
-  std::vector<std::pair<const RefCounted*, const RefCounted*>> visited;
+  EqualityVisited visited;
   return equalsImpl(other, visited);
 }
 
-bool Value::equalsImpl(
-    const Value& other,
-    std::vector<std::pair<const RefCounted*, const RefCounted*>>& visited) const {
+bool Value::equalsImpl(const Value& other, EqualityVisited& visited) const {
   if (isNumber() && other.isNumber()) {
     if (isInt() && other.isInt()) return asInt() == other.asInt();
     return number() == other.number();
@@ -77,10 +75,8 @@ bool Value::equalsImpl(
       // forever.
       const RefCounted* self = data.array.get();
       const RefCounted* that = other.data.array.get();
-      for (const auto& pair : visited) {
-        if (pair.first == self && pair.second == that) return true;
-      }
-      visited.emplace_back(self, that);
+      if (visited.count({self, that}) != 0) return true;
+      visited.emplace(self, that);
       const auto& a = arr().items;
       const auto& b = other.arr().items;
       if (a.size() != b.size()) return false;
@@ -92,19 +88,20 @@ bool Value::equalsImpl(
     case VType::Map: {
       const RefCounted* self = data.map.get();
       const RefCounted* that = other.data.map.get();
-      // A class instance is an object: equality is identity, never structural.
       const Map& a = map();
       const Map& b = other.map();
+      // A class instance compares structurally over its declared fields: the
+      // method table lives outside `entries`, so the method closures never take
+      // part in `==`. The class name is part of the identity, so an instance is
+      // never equal to a plain map or to an instance of a different class.
       if (!a.className.empty() || !b.className.empty()) {
-        return a.className == b.className && self == that;
+        if (a.className != b.className) return false;
       }
-      for (const auto& pair : visited) {
-        if (pair.first == self && pair.second == that) return true;
-      }
-      visited.emplace_back(self, that);
+      if (visited.count({self, that}) != 0) return true;
+      visited.emplace(self, that);
       if (a.size() != b.size()) return false;
       for (const auto& entry : a.entries) {
-        const Value* v = b.get(entry.first);
+        const Value* v = b.getCanonical(entry.first);
         if (!v || !entry.second.equalsImpl(*v, visited)) return false;
       }
       return true;
@@ -212,7 +209,7 @@ static void writeValue(std::string& out, const Value& value, bool repr, int dept
       }
       for (size_t i = 0; i < entries.size(); ++i) {
         if (i) out += ", ";
-        out += quoteString(entries[i].first);
+        writeValue(out, map.keys[i], true, depth + 1);
         out += ": ";
         writeValue(out, entries[i].second, true, depth + 1);
       }
@@ -270,45 +267,154 @@ std::string Value::repr() const {
   return out;
 }
 
-bool Map::has(const std::string& key) const { return index.find(key) != index.end(); }
-
-const Value* Map::get(const std::string& key) const {
-  auto it = index.find(key);
-  if (it == index.end()) return nullptr;
-  return &entries[it->second].second;
+std::string canonicalMapKeyLiteral(const Value& key) {
+  if (key.isStr()) {
+    const std::string& text = key.asStr();
+    if (text.empty() || text[0] != '\x01') return text;
+    std::string out;
+    out.reserve(text.size() + 2);
+    out.push_back('\x01');
+    out.push_back('s');
+    out += text;
+    return out;
+  }
+  return key.toString();
 }
 
-Value* Map::get(const std::string& key) {
-  auto it = index.find(key);
-  if (it == index.end()) return nullptr;
-  return &entries[it->second].second;
+std::string canonicalMapKeyTyped(const Value& key) {
+  constexpr char kTag = '\x01';
+  if (key.isStr()) {
+    const std::string& text = key.asStr();
+    if (text.empty() || text[0] != kTag) return text;
+    std::string out;
+    out.reserve(text.size() + 2);
+    out.push_back(kTag);
+    out.push_back('s');
+    out += text;
+    return out;
+  }
+  std::string out;
+  out.push_back(kTag);
+  if (key.isNil()) {
+    out.push_back('n');
+  } else if (key.isBool()) {
+    out.push_back('b');
+    out.push_back(key.asBool() ? '1' : '0');
+  } else if (key.isInt()) {
+    out.push_back('i');
+    out += std::to_string(key.asInt());
+  } else if (key.isFloat()) {
+    out.push_back('f');
+    out += key.toString();
+  } else if (key.isDouble()) {
+    out.push_back('d');
+    out += key.toString();
+  } else {
+    out.push_back('o');
+    out += key.typeName();
+    out.push_back(':');
+    out += key.toString();
+  }
+  return out;
 }
 
-void Map::set(const std::string& key, Value value) {
+std::size_t Map::findCanonical(const std::string& key) const {
+  if (index.empty()) {
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+      if (entries[i].first == key) return i;
+    }
+    return npos;
+  }
   auto it = index.find(key);
-  if (it != index.end()) {
-    entries[it->second].second = std::move(value);
+  return it == index.end() ? npos : it->second;
+}
+
+std::size_t Map::find(const Value& key) const { return findCanonical(canonicalMapKeyLiteral(key)); }
+
+std::size_t Map::findTyped(const Value& key) const {
+  return findCanonical(canonicalMapKeyTyped(key));
+}
+
+bool Map::has(const Value& key) const { return find(key) != npos; }
+
+bool Map::hasTyped(const Value& key) const { return findTyped(key) != npos; }
+
+const Value* Map::get(const Value& key) const { return getCanonical(canonicalMapKeyLiteral(key)); }
+
+const Value* Map::getTyped(const Value& key) const {
+  return getCanonical(canonicalMapKeyTyped(key));
+}
+
+Value* Map::get(const Value& key) {
+  const std::size_t at = find(key);
+  if (at == npos) return nullptr;
+  return &entries[at].second;
+}
+
+const Value* Map::getCanonical(const std::string& key) const {
+  const std::size_t at = findCanonical(key);
+  if (at == npos) return nullptr;
+  return &entries[at].second;
+}
+
+void Map::set(const Value& key, Value value) {
+  // A literal or index key is exposed as its string form, so `m[1]` and
+  // `m["1"]` iterate as the same `"1"` entry; only a map method key keeps the
+  // value the program passed.
+  std::string canonical = canonicalMapKeyLiteral(key);
+  Value original = key.isStr() ? key : Value(canonical);
+  setCanonical(canonical, std::move(value), original);
+}
+
+void Map::setTyped(const Value& key, Value value) {
+  Value original = key;
+  setCanonical(canonicalMapKeyTyped(original), std::move(value), original);
+}
+
+void Map::setCanonical(const std::string& key, Value value, const Value& original) {
+  const std::size_t at = findCanonical(key);
+  if (at != npos) {
+    entries[at].second = std::move(value);
     return;
   }
-  index.emplace(key, entries.size());
   entries.emplace_back(key, std::move(value));
+  keys.push_back(original);
+  if (index.empty()) {
+    if (entries.size() > kIndexThreshold) rebuildIndex();
+  } else {
+    index.emplace(key, entries.size() - 1);
+  }
 }
 
-bool Map::erase(const std::string& key) {
-  auto it = index.find(key);
-  if (it == index.end()) return false;
-  entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(it->second));
-  rebuildIndex();
+bool Map::erase(const Value& key) { return eraseCanonical(canonicalMapKeyLiteral(key)); }
+
+bool Map::eraseTyped(const Value& key) { return eraseCanonical(canonicalMapKeyTyped(key)); }
+
+bool Map::eraseCanonical(const std::string& key) {
+  const std::size_t at = findCanonical(key);
+  if (at == npos) return false;
+  entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(at));
+  keys.erase(keys.begin() + static_cast<std::ptrdiff_t>(at));
+  if (!index.empty()) {
+    if (entries.size() > kIndexThreshold) {
+      rebuildIndex();
+    } else {
+      index.clear();
+    }
+  }
   return true;
 }
 
 void Map::clear() {
   entries.clear();
+  keys.clear();
   index.clear();
 }
 
 void Map::rebuildIndex() {
   index.clear();
+  if (entries.size() <= kIndexThreshold) return;
+  index.reserve(entries.size());
   for (size_t i = 0; i < entries.size(); ++i) index.emplace(entries[i].first, i);
 }
 
@@ -432,6 +538,48 @@ size_t utf8Length(const std::string& s) {
   return count;
 }
 
+StringObj::~StringObj() { delete starts_.load(std::memory_order_relaxed); }
+
+std::size_t StringObj::length() const {
+  std::int64_t count = codePointCount.load(std::memory_order_acquire);
+  if (count < 0) {
+    count = static_cast<std::int64_t>(utf8Length(value));
+    codePointCount.store(count, std::memory_order_release);
+  }
+  return static_cast<std::size_t>(count);
+}
+
+const std::vector<std::size_t>& StringObj::codePointStarts() const {
+  const std::vector<std::size_t>* table = starts_.load(std::memory_order_acquire);
+  if (!table) {
+    auto* built = new std::vector<std::size_t>();
+    built->reserve(value.size());
+    for (std::size_t i = 0; i < value.size(); ++i) {
+      if ((static_cast<unsigned char>(value[i]) & 0xC0) != 0x80) {
+        built->push_back(i);
+      }
+    }
+    codePointCount.store(static_cast<std::int64_t>(built->size()), std::memory_order_release);
+    const std::vector<std::size_t>* expected = nullptr;
+    if (!starts_.compare_exchange_strong(expected, built, std::memory_order_acq_rel)) {
+      // Another thread published the table first; both compute the same one.
+      delete built;
+      table = expected;
+    } else {
+      table = built;
+    }
+  }
+  return *table;
+}
+
+std::string StringObj::charAt(std::int64_t index) const {
+  const auto& starts = codePointStarts();
+  const std::size_t i = static_cast<std::size_t>(index);
+  const std::size_t begin = starts[i];
+  const std::size_t end = i + 1 < starts.size() ? starts[i + 1] : value.size();
+  return value.substr(begin, end - begin);
+}
+
 std::vector<std::string> utf8Chars(const std::string& s) {
   std::vector<std::string> chars;
   std::string current;
@@ -511,6 +659,7 @@ std::size_t mapRefCount(const GcNode& node) {
 
 void mapVisit(const GcNode& node, GcNode::Visitor visitor, void* context) {
   const Map& map = static_cast<const Map&>(node);
+  for (const Value& key : map.keys) gcVisit(key, visitor, context);
   for (const auto& entry : map.entries) {
     gcVisit(entry.second, visitor, context);
   }
@@ -540,6 +689,7 @@ void functionVisit(const GcNode& node, GcNode::Visitor visitor, void* context) {
   for (const auto& captured : function.capturedGcNodes) {
     if (captured) visitor(*static_cast<GcNode*>(captured.get()), context);
   }
+  if (function.hasSelf) gcVisit(function.selfReceiver, visitor, context);
 }
 
 void functionClear(GcNode& node) {
@@ -547,6 +697,8 @@ void functionClear(GcNode& node) {
   function.native = nullptr;
   function.upvalues.clear();
   function.capturedGcNodes.clear();
+  function.hasSelf = false;
+  function.selfReceiver = Value();
 }
 
 std::size_t cellRefCount(const GcNode& node) {

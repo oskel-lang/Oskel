@@ -23,6 +23,7 @@ async function main() {
     return 65;
   }
   const { runOskel } = await import('../hosts/wasm/oskel_host.mjs');
+  const { createNodeFs } = await import('../hosts/wasm/node_fs.mjs');
   const args = process.argv.slice(3);
   const byte = Buffer.alloc(1);
   function readLine(prompt) {
@@ -50,6 +51,7 @@ async function main() {
     },
     args,
     readLine,
+    fs: createNodeFs(),
     memSize: () => BigInt(os.totalmem()),
     onSleep(ms) {
       sleptMs += ms;

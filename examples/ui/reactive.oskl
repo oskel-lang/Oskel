@@ -1,0 +1,63 @@
+// A reactive `std.ui` window: signals hold the state, a computed derives a
+// second value and `ui.bind` updates the labels in place. The window loop
+// calls `ui.flush` once per frame and lays the tree out again only when a
+// bound widget changed.
+//
+//   LD_PRELOAD=bindings/skia/build/libskia_shim.so \
+//     oskel examples/ui/reactive.oskl
+//
+// or as a native binary (Linux x86-64, hosted link mode):
+//
+//   LIBRARY_PATH=bindings/skia/build oskel build examples/ui/reactive.oskl \
+//     --mode hosted --link-lib SDL3 --link-lib skia_shim -o ui-reactive
+//   LD_LIBRARY_PATH=bindings/skia/build ./ui-reactive
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 360;
+const HEIGHT = 220;
+
+let theme = ui.darkTheme();
+let count = ui.signal(0);
+let doubled = count.map((value: any) => value * 2);
+let countLabel = ui.Text("Count: 0", 28);
+let doubleLabel = ui.Text("Double: 0", 16);
+
+ui.bind(count, (value: any) => {
+  countLabel.content = "Count: " + str(value);
+});
+ui.bind(doubled, (value: any) => {
+  doubleLabel.content = "Double: " + str(value);
+});
+
+let root = ui.Window("Reactive counter", WIDTH, HEIGHT,
+ui.Column(12, [
+countLabel,
+doubleLabel.withColor(theme.muted),
+ui.Row(8, [
+ui.Button("-", () => count.update((value: any) => value - 1)),
+ui.Button("+", () => count.update((value: any) => value + 1)),
+ui.Button("Reset", () => count.set(0)),
+]),
+]));
+root.background = theme.background;
+ui.applyTheme(root, theme);
+_ = ui.flush();
+ui.layout(root, WIDTH, HEIGHT);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  // `tools/capture_ui_screenshots.py` renders this display list without SDL3.
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+    "tree": ui.describe(root),
+  }));
+} else {
+  // maxFrames <= 0 runs until the window closes or Escape is pressed.
+  ui_window.run("Reactive counter", root, WIDTH, HEIGHT, 0);
+}

@@ -36,6 +36,14 @@ constexpr std::uint32_t kHeaderSize = 32;
 constexpr std::uint32_t kSegmentCommandSize = 72;
 constexpr std::uint32_t kSectionSize = 80;
 constexpr std::uint32_t kPageSize = 0x1000;
+// arm64 macOS maps memory in 16 KiB pages, so a segment boundary that is only
+// 4 KiB aligned puts two protections inside one hardware page: the kernel
+// cannot map `__TEXT` executable and `__DATA` writable over the same page and
+// kills the image at exec, while `codesign` still calls it valid because it
+// hashes 4 KiB pages. Apple's `ld` aligns arm64 segments to 16 KiB and keeps
+// the signature's own page size at 4096, which is what these two constants
+// keep apart.
+constexpr std::uint32_t kArm64SegmentAlignment = 0x4000;
 constexpr std::uint64_t kTextVmaddr = 0x100000000;
 constexpr std::uint32_t kSectionTypeNonLazySymbolPointers = 6;
 constexpr std::uint32_t kSectionTypeSymbolStubs = 8;
@@ -50,6 +58,9 @@ constexpr std::uint32_t kStubSizeArm64 = 12;
 constexpr std::uint32_t kArm64BrX16 = 0xD61F0200;
 constexpr std::uint32_t kPlatformMacOs = 1;
 constexpr std::uint32_t kMacOs10_15 = (10u << 16) | (15u << 8);
+// 11 is the first macOS release that runs arm64, so an arm64 image tagged below
+// it is refused by the loader; x86-64 keeps 10.15.
+constexpr std::uint32_t kMacOs11_0 = (11u << 16);
 constexpr std::uint32_t kMhFlags = 0x4 | 0x80;  // MH_DYLDLINK | MH_TWOLEVEL
 constexpr std::uint8_t kNExt = 0x01;
 constexpr std::uint8_t kNUndef = 0x00;
@@ -169,6 +180,8 @@ struct MachCompact {
 struct MachObject {
   std::vector<std::uint8_t> text;
   std::vector<std::uint8_t> rodata;
+  std::vector<std::uint8_t> data;
+  std::uint8_t dataSection = 0;  // the `__data` ordinal, 0 when absent
   std::vector<MachReloc> relocs;
   std::vector<MachSymbol> symbols;
   std::vector<MachCompact> compact;
@@ -197,6 +210,12 @@ MachObject parseMachObject(const LinkInput& input) {
   std::uint64_t symOffset = 0;
   std::uint64_t symCount = 0;
   std::uint64_t strOffset = 0;
+  std::uint64_t dataOffset = 0;
+  std::uint64_t dataSize = 0;
+  std::uint8_t dataSection = 0;
+  // Section ordinals are counted across every segment in load-command order,
+  // which is what an `n_sect` names. They are 1-based: `__text` is 1.
+  std::uint8_t sectionOrdinal = 1;
   std::uint64_t compactOffset = 0;
   std::uint64_t compactSize = 0;
   std::uint64_t compactRelocOffset = 0;
@@ -225,6 +244,10 @@ MachObject parseMachObject(const LinkInput& input) {
         } else if (segmentName == "__TEXT" && sectionName == "__const") {
           constOffset = offset;
           constSize = bytes;
+        } else if (segmentName == "__DATA" && sectionName == "__data") {
+          dataOffset = offset;
+          dataSize = bytes;
+          dataSection = sectionOrdinal;
         } else if (segmentName == "__LD" && sectionName == "__compact_unwind") {
           compactOffset = offset;
           compactSize = bytes;
@@ -232,6 +255,7 @@ MachObject parseMachObject(const LinkInput& input) {
           compactRelocCount = reader.u32(section + 60);
         }
         section += kSectionSize;
+        ++sectionOrdinal;
       }
     } else if (cmd == kSymtab) {
       symOffset = reader.u32(command + 8);
@@ -244,6 +268,10 @@ MachObject parseMachObject(const LinkInput& input) {
   MachObject object;
   object.text = reader.bytes(textOffset, textSize);
   if (constSize != 0) object.rodata = reader.bytes(constOffset, constSize);
+  if (dataSize != 0) {
+    object.data = reader.bytes(dataOffset, dataSize);
+    object.dataSection = dataSection;
+  }
   object.symbols.reserve(static_cast<std::size_t>(symCount));
   for (std::uint64_t i = 0; i < symCount; ++i) {
     const std::uint64_t base = symOffset + i * 16;
@@ -374,6 +402,7 @@ std::vector<std::uint8_t> linkMachOExecutable(
     throw LinkError("the Mach-O linker takes one object for now");
   }
   const bool arm64 = options.target.arch == Arch::Aarch64;
+  const std::uint32_t minOs = arm64 ? kMacOs11_0 : kMacOs10_15;
   if ((options.target.arch != Arch::X86_64 && !arm64) ||
       options.target.os != Os::MacOs) {
     throw LinkError(
@@ -384,16 +413,14 @@ std::vector<std::uint8_t> linkMachOExecutable(
   const std::vector<std::string>& imports = object.imports;
   const bool hasConst = !object.rodata.empty();
   const bool hasImports = !imports.empty();
+  const bool hasData = !object.data.empty();
   const bool hasUnwind = !object.compact.empty();
-  if (arm64 && hasUnwind) {
-    throw LinkError("arm64 compact unwind is not supported yet");
-  }
   const std::string dylinkerName = "/usr/lib/dyld";
   const std::string dylibName = "/usr/lib/libSystem.B.dylib";
 
   const std::uint32_t textSections =
       1u + (hasConst ? 1u : 0u) + (hasImports ? 1u : 0u) + (hasUnwind ? 1u : 0u);
-  const std::uint32_t dataSections = hasImports ? 1u : 0u;
+  const std::uint32_t dataSections = (hasImports ? 1u : 0u) + (hasData ? 1u : 0u);
   const std::uint32_t dylinkerSize =
       static_cast<std::uint32_t>(alignUp(12 + dylinkerName.size() + 1, 8));
   const std::uint32_t dylibSize =
@@ -467,11 +494,17 @@ std::vector<std::uint8_t> linkMachOExecutable(
     }
   }
   const std::uint64_t unwindSize = unwindInfo.size();
+  const std::uint64_t segmentAlignment = arm64 ? kArm64SegmentAlignment : kPageSize;
   const std::uint64_t textFileSize =
-      alignUp(hasUnwind ? unwindFileOffset + unwindSize : textDataEnd, kPageSize);
+      alignUp(hasUnwind ? unwindFileOffset + unwindSize : textDataEnd, segmentAlignment);
   const std::uint64_t dataFileOffset = textFileSize;
-  const std::uint64_t dataFileSize = hasImports ? alignUp(gotSize, kPageSize) : 0;
+  // `__got` comes first (when there are imports), then the object's `__data`.
+  const std::uint64_t dataSectionOffset = hasImports ? gotSize : 0;
+  const std::uint64_t dataBytes = hasData ? object.data.size() : 0;
+  const std::uint64_t dataFileSize =
+      (hasImports || hasData) ? alignUp(dataSectionOffset + dataBytes, segmentAlignment) : 0;
   const std::uint64_t dataVmaddr = kTextVmaddr + textFileSize;
+  const std::uint64_t dataSectionVmaddr = dataVmaddr + dataSectionOffset;
   const std::uint64_t linkeditFileOffset = dataFileOffset + dataFileSize;
   const std::uint64_t linkeditVmaddr = dataVmaddr + dataFileSize;
 
@@ -584,9 +617,11 @@ std::vector<std::uint8_t> linkMachOExecutable(
         target = kTextVmaddr + textFileOffset + symbol.value;
       } else if (symbol.section == 2 && hasConst) {
         target = kTextVmaddr + textFileOffset + symbol.value;
+      } else if (symbol.section == object.dataSection && hasData) {
+        target = dataSectionVmaddr + symbol.value;
       } else {
         throw LinkError("a Mach-O relocation names '" + reloc.symbol +
-                        "', which is not in __text or __const");
+                        "', which is not in __text, __const or __data");
       }
     } else {
       const auto found = importIndex.find(reloc.symbol);
@@ -622,8 +657,10 @@ std::vector<std::uint8_t> linkMachOExecutable(
                         std::to_string(reloc.type) + " yet");
       }
     } else {
-      const std::int32_t displacement =
-          static_cast<std::int32_t>(target - (field + 4));
+      // Mach-O carries the addend in the field, so a reference into the middle
+      // of a section (`__data + offset`) resolves without a second symbol.
+      const std::uint32_t addend = get32(text, reloc.address);
+      const std::int32_t displacement = static_cast<std::int32_t>(target + addend - (field + 4));
       put32(text, reloc.address, static_cast<std::uint32_t>(displacement));
     }
   }
@@ -662,7 +699,7 @@ std::vector<std::uint8_t> linkMachOExecutable(
   const std::uint64_t signatureBytes =
       codesign::signatureSize(kSignatureIdentifier, signatureSlots);
   const std::uint64_t linkeditSize = signatureOffset + signatureBytes - linkeditFileOffset;
-  const std::uint64_t linkeditVmsize = alignUp(linkeditSize, kPageSize);
+  const std::uint64_t linkeditVmsize = alignUp(linkeditSize, segmentAlignment);
 
   std::vector<std::uint8_t> out(static_cast<std::size_t>(signatureOffset + signatureBytes), 0);
   put32(out, 0, kMagic64);
@@ -746,6 +783,10 @@ std::vector<std::uint8_t> linkMachOExecutable(
                                           dataFileOffset, dataFileSize, 3, 3,
                                           dataSections);
   section = dataCommand + kSegmentCommandSize;
+  if (hasData) {
+    writeSection("__data", "__DATA", dataSectionVmaddr, dataBytes,
+                 static_cast<std::uint32_t>(dataFileOffset + dataSectionOffset), 3, 0, 0, 0);
+  }
   if (hasImports) {
     // `__got` follows `__stubs` in the indirect symbol table: the first
     // `imports.size()` entries describe the stubs, the next block the GOT
@@ -785,8 +826,8 @@ std::vector<std::uint8_t> linkMachOExecutable(
   put32(out, cmd, kBuildVersion);
   put32(out, cmd + 4, 24);
   put32(out, cmd + 8, kPlatformMacOs);
-  put32(out, cmd + 12, kMacOs10_15);
-  put32(out, cmd + 16, kMacOs10_15);
+  put32(out, cmd + 12, minOs);
+  put32(out, cmd + 16, minOs);
   put32(out, cmd + 20, 0);
   cmd += 24;
   put32(out, cmd, kSymtab);
@@ -846,6 +887,10 @@ std::vector<std::uint8_t> linkMachOExecutable(
   if (hasImports) std::memcpy(out.data() + stubsFileOffset, stubs.data(), stubs.size());
   if (hasUnwind) std::memcpy(out.data() + unwindFileOffset, unwindInfo.data(), unwindInfo.size());
   if (hasImports) std::memcpy(out.data() + dataFileOffset, got.data(), got.size());
+  if (hasData) {
+    std::memcpy(out.data() + dataFileOffset + dataSectionOffset, object.data.data(),
+                object.data.size());
+  }
   std::memcpy(out.data() + symoff, symtab.data(), symtab.size());
   std::memcpy(out.data() + stroff, strtab.data(), strtab.size());
   if (!indirect.empty()) std::memcpy(out.data() + indirectsymoff, indirect.data(), indirect.size());
@@ -871,15 +916,31 @@ std::vector<std::uint8_t> linkMachOExecutable(
 std::vector<std::uint8_t> linkRelocatableMachO(
     const std::vector<LinkInput>& inputs, const LinkOptions& options) {
   if (inputs.empty()) throw LinkError("no input objects");
-  if (options.target.arch == Arch::Aarch64) {
-    throw LinkError("the arm64 Mach-O relocatable link is not supported yet");
+  if (options.target.os != Os::MacOs ||
+      (options.target.arch != Arch::X86_64 && options.target.arch != Arch::Aarch64)) {
+    throw LinkError(
+        "the Mach-O relocatable link supports x86_64-macos-sysv and "
+        "aarch64-macos-aapcs64 only");
   }
-  if (options.target.arch != Arch::X86_64 || options.target.os != Os::MacOs) {
-    throw LinkError("the Mach-O relocatable link supports x86_64-macos-sysv only");
-  }
+  // The merge is arch-agnostic: it copies each object's text and rodata,
+  // renumbers the symbols and re-emits every relocation with the type, the
+  // pcrel bit and the length the input carried, so an arm64 `BRANCH26`,
+  // `PAGE21`/`PAGEOFF12` pair or `UNSIGNED` word survives unchanged. Only the
+  // header's CPU fields name the arch.
+  const bool arm64 = options.target.arch == Arch::Aarch64;
+  const std::uint32_t minOs = arm64 ? kMacOs11_0 : kMacOs10_15;
   std::vector<MachObject> objects;
   objects.reserve(inputs.size());
-  for (const LinkInput& input : inputs) objects.push_back(parseMachObject(input));
+  for (const LinkInput& input : inputs) {
+    objects.push_back(parseMachObject(input));
+    // Each object names its own `__data` with the same local symbol, so a merge
+    // would have to rename them per object; until it does, a block is reported
+    // rather than dropped (BACKLOG section 6 item 28).
+    if (!objects.back().data.empty()) {
+      throw LinkError("the Mach-O relocatable link does not merge writable data yet: '" +
+                      input.name + "'");
+    }
+  }
 
   std::uint64_t textSize = 0;
   std::uint64_t constSize = 0;
@@ -1012,8 +1073,8 @@ std::vector<std::uint8_t> linkRelocatableMachO(
   std::vector<std::uint8_t> out;
   out.reserve(static_cast<std::size_t>(strtabOffset + strtab.size()));
   push32(out, kMagic64);
-  push32(out, kCpuX86_64);
-  push32(out, kCpuSubtypeX86_64All);
+  push32(out, arm64 ? kCpuArm64 : kCpuX86_64);
+  push32(out, arm64 ? kCpuSubtypeArm64All : kCpuSubtypeX86_64All);
   push32(out, kFileTypeObject);
   push32(out, 3);  // segment, build version, symtab
   push32(out, sizeofcmds);
@@ -1063,8 +1124,8 @@ std::vector<std::uint8_t> linkRelocatableMachO(
   push32(out, kBuildVersion);
   push32(out, 24);
   push32(out, kPlatformMacOs);
-  push32(out, kMacOs10_15);
-  push32(out, kMacOs10_15);
+  push32(out, minOs);
+  push32(out, minOs);
   push32(out, 0);
 
   push32(out, kSymtab);

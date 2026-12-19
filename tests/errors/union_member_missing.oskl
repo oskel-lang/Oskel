@@ -1,0 +1,14 @@
+// expect-exit: 65
+// expect-message: type 'int \| string' has no member 'upper'
+// A union narrows to one alternative at run time, so a member only the string
+// half answers would raise on the int half. `match` and
+// `if (type(r) == "string")` are what make the member available.
+fn pick(flag: bool): int | string {
+  if (flag) {
+    return "x";
+  }
+  return 1;
+}
+
+let r: int | string = pick(true);
+print(r.upper());

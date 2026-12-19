@@ -1,0 +1,142 @@
+// PHASE 6.8: a class builds its method table once and shares it between every
+// instance. The stored bodies are unbound -- they read `self` from their first
+// captured slot -- so each read binds the receiver, and a nested call on a
+// different instance must not see the outer one's receiver.
+//
+// The identity of a read is pinned too: the same receiver and name answer the
+// same bound method (the fused call reuses it), while two instances answer two
+// different ones, which is what a per-instance table used to give for free.
+
+class Point {
+  x: int;
+  y: int;
+
+  fn init(x: int, y: int) {
+    self.x = x;
+    self.y = y;
+  }
+
+  fn dot(o: Point): int {
+    return self.x * o.x + self.y * o.y;
+  }
+
+  fn norm2(): int {
+    return self.dot(self);
+  }
+
+  // Reentrancy: the receiver changes twice inside one expression, so a shared
+  // closure that stored `self` in place would answer the wrong instance.
+  fn cross(o: Point): int {
+    return self.dot(o) + o.dot(self) + o.norm2();
+  }
+}
+
+var a = Point(1, 2);
+var b = Point(3, 4);
+var c = Point(5, 6);
+
+print(a.dot(b), b.dot(a), a.norm2(), b.norm2());
+print(a.cross(b), b.cross(c), c.cross(a));
+print(a.x, a.y, b.x, b.y, c.x, c.y);
+print(type(a), len(a), a);
+
+// A read is a bound value: the same receiver and name answer the same one, a
+// different receiver answers a different one.
+var f = a.dot;
+var g = a.dot;
+var h = b.dot;
+print(f == g, f == h, f(b), h(a));
+
+// The receiver survives the read: the bound method still answers for `a`
+// after `b` has been used.
+print(f(b), f(c), h(c));
+
+// A reassignment reaches only the instance it was made on.
+a.dot = (o: Point) => 99;
+print(a.dot(b), b.dot(a), f(b));
+
+// A method that never mentions `self` keeps working (it captures nothing).
+class Counter {
+  n: int;
+
+  fn init() {
+    self.n = 0;
+  }
+
+  fn bump(): int {
+    self.n = self.n + 1;
+    return self.n;
+  }
+}
+
+var k = Counter();
+k.bump();
+k.bump();
+print(k.bump(), k.n, type(k));
+
+// A loop over fresh instances: the table is built once for the class, not once
+// per instance, and every turn still sees its own receiver.
+var total = 0;
+for i in 0..100 {
+  var p = Point(i, 1);
+  total = total + p.dot(p);
+}
+print(total);
+
+// A method that never mentions `self` captures nothing, so it cannot be
+// rebound -- and it must not cost the whole class its shared table. It used to:
+// `analyzeMethodBuilder` required exactly one upvalue per body, so one factory
+// method sent the class back to a per-instance table and every construction
+// rebuilt the N method closures (2.8x the construction, measured).
+class Constant {
+  tag: int;
+
+  fn init(tag: int) {
+    self.tag = tag;
+  }
+
+  fn answer(): int {
+    return 42;
+  }
+
+  fn add3(a: int, b: int): int {
+    return a + b + 3;
+  }
+
+  fn describe(): string {
+    return "constant";
+  }
+
+  fn tagValue(): int {
+    return self.tag;
+  }
+}
+
+var c1 = Constant(7);
+var c2 = Constant(9);
+print(c1.answer(), c2.answer(), c1.add3(1, 2), c2.add3(10, 20));
+print(c1.describe(), c2.describe(), c1.tagValue(), c2.tagValue());
+print(type(c1), len(c1), c1);
+
+// A factory that never touches `self`: the body takes no upvalue, and the
+// class still shares one table with the method that does read `self`.
+class Factory {
+  n: int;
+
+  fn init(n: int) {
+    self.n = n;
+  }
+
+  fn make(n: int): Factory {
+    return Factory(n);
+  }
+
+  fn plus(o: Factory): Factory {
+    return Factory(self.n + o.n);
+  }
+}
+
+var f1 = Factory(1);
+var f2 = f1.make(41);
+var f3 = f1.plus(f2);
+print(f2.n, f3.n, type(f3), len(f3));

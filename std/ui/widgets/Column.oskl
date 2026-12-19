@@ -1,0 +1,108 @@
+/**
+ * `std.ui.widgets.Column` is a class module: one file, one public class.
+ */
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+/**
+ * A vertical stack. `gap` is the space between two children.
+ */
+class Column extends Component {
+  gap: int;
+  children: array;
+
+  /** Creates the widget. */
+  fn init(gap: int, children: array) {
+    self.gap = gap;
+    self.children = children;
+  }
+
+  /** Measures the widget within `maxWidth` using `measure` for text. */
+  fn measure(maxWidth: int, measure: function): array {
+    var width = 0;
+    var height = 0;
+    var first = true;
+    for child in self.children {
+      let size = child.measure(maxWidth, measure);
+      width = internal.max(width, size[0]);
+      if (first) {
+        height = size[1];
+        first = false;
+      } else {
+        height = height + self.gap + size[1];
+      }
+    }
+    return [width, height];
+  }
+
+  /** Places the widget at `x, y` with size `w, h`. */
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    var cursor = y;
+    for child in self.children {
+      let size = child.measure(w, measure);
+      internal.inheritViewport(self, child);
+      child.place(x, cursor, w, size[1], measure);
+      cursor = cursor + size[1] + self.gap;
+    }
+    return self;
+  }
+
+  /** Appends the widget's display-list commands to `out`. */
+  fn collect(out: array) {
+    for index in internal.paintOrder(self.children) {
+      self.children[index].collect(out);
+    }
+  }
+
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
+  fn hitTest(x: int, y: int) {
+    if (!internal.contains(self, x, y)) {
+      return nil;
+    }
+    let order = internal.paintOrder(self.children);
+    var position = len(order) - 1;
+    while (position >= 0) {
+      let hit = self.children[order[position]].hitTest(x, y);
+      if (hit != nil) {
+        return hit;
+      }
+      position = position - 1;
+    }
+    return nil;
+  }
+
+  /** Updates the hover state for `x, y`; true when it changed. */
+  fn setHover(x: int, y: int): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.setHover(x, y)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /** Updates the pressed state for `x, y`; true when it changed. */
+  fn setPressed(x: int, y: int): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.setPressed(x, y)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /** Clears the pressed state; true when it was set. */
+  fn clearPressed(): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.clearPressed()) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+}

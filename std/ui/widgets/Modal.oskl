@@ -1,0 +1,300 @@
+/**
+ * `std.ui.widgets.Modal` is a class module: one file, one public class.
+ */
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+/**
+ * A modal dialog layer: a scrim, a centered card with a title and one child,
+ * and an optional close button. Place it as `Window.withOverlay(modal, 0, 0)`
+ * so it covers the content; while it is visible, focus traversal is trapped in
+ * the modal. `onClose` runs for the close button, a click on the scrim when
+ * `dismissible` is true, and `close()`. `close()` also hides the layer.
+ */
+class Modal extends Component implements contracts.Interactive {
+  title: string;
+  child;
+  width: int;
+  height: int;
+  onClose: any;
+  visible: bool = true;
+  dismissible: bool = true;
+  padding: int = 16;
+  titleHeight: int = 36;
+  closeSize: int = 24;
+  scrimColor: int = 0x99000000;
+  background: int = 0xFFFFFFFF;
+  borderColor: int = 0xFFE5E7EB;
+  color: int = 0xFF111827;
+  mutedColor: int = 0xFF6B7280;
+  closeHoverColor: int = 0xFF111827;
+  cardX: int = 0;
+  cardY: int = 0;
+  cardW: int = 0;
+  cardH: int = 0;
+  pressedIndex: int = -1;
+  hoverClose: bool = false;
+  shadowColor: int = 0x44000000;
+  shadowBlur: int = 32;
+  shadowDy: int = 12;
+  titleWeight: int = 600;
+
+  /** Creates the widget. */
+  fn init(title: string, child, width: int, height: int, onClose: any) {
+    self.title = title;
+    self.child = child;
+    self.width = width;
+    self.height = height;
+    self.onClose = onClose;
+  }
+
+  /** Returns the widget with its padding and font size set. */
+  fn withSize(width: int, height: int) {
+    self.width = width > 0 ? width : 320;
+    self.height = height > 0 ? height : 200;
+    return self;
+  }
+
+  /** Returns the widget dismissing on an outside click or not. */
+  fn withDismissible(dismissible: bool) {
+    self.dismissible = dismissible;
+    return self;
+  }
+
+  /** Returns the widget with `padding` pixels of inner space. */
+  fn withPadding(padding: int) {
+    self.padding = padding > 0 ? padding : 0;
+    return self;
+  }
+
+  /** Returns the widget with its colours set. */
+  fn withStyle(background: int, borderColor: int, color: int,
+  mutedColor: int) {
+    self.background = background;
+    self.borderColor = borderColor;
+    self.color = color;
+    self.mutedColor = mutedColor;
+    return self;
+  }
+
+  /** Returns the overlay with its scrim colour. */
+  fn withScrim(color: int) {
+    self.scrimColor = color;
+    return self;
+  }
+
+  /** Returns the widget shown or hidden. */
+  fn withVisible(visible: bool) {
+    self.visible = visible;
+    return self;
+  }
+
+  /** Shows the widget. */
+  fn show() {
+    self.visible = true;
+    return self;
+  }
+
+  /** Hides the widget. */
+  fn hide() {
+    self.visible = false;
+    return self;
+  }
+
+  /** Returns the widget with its `disabled` flag set from `enabled`. */
+  fn withDisabled(enabled: bool) {
+    self.disabled = enabled;
+    _ = self.child.withDisabled(enabled);
+    return self;
+  }
+
+  fn _closeRect(): array {
+    return [self.cardX + self.cardW - self.padding - self.closeSize,
+    self.cardY + (self.titleHeight - self.closeSize) / 2,
+    self.closeSize, self.closeSize];
+  }
+
+  fn _insideCard(x: int, y: int): bool {
+    return x >= self.cardX && x < self.cardX + self.cardW &&
+    y >= self.cardY && y < self.cardY + self.cardH;
+  }
+
+  fn _insideClose(x: int, y: int): bool {
+    if (self.onClose == nil) {
+      return false;
+    }
+    let rect = self._closeRect();
+    return x >= rect[0] && x < rect[0] + rect[2] &&
+    y >= rect[1] && y < rect[1] + rect[3];
+  }
+
+  /** Measures the widget within `maxWidth` using `measure` for text. */
+  fn measure(maxWidth: int, measure: function): array {
+    if (!self.visible) {
+      return [0, 0];
+    }
+    if (self.viewW > 0 && self.viewH > 0) {
+      return [self.viewW, self.viewH];
+    }
+    var width = self.width;
+    if (maxWidth > 0 && width > maxWidth) {
+      width = maxWidth;
+    }
+    return [width, self.height];
+  }
+
+  /** Places the widget at `x, y` with size `w, h`. */
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    if (!self.visible) {
+      return self;
+    }
+    self.cardW = self.width;
+    self.cardH = self.height;
+    if (self.cardW > w) {
+      self.cardW = w;
+    }
+    if (self.cardH > h) {
+      self.cardH = h;
+    }
+    self.cardX = x + (w - self.cardW) / 2;
+    self.cardY = y + (h - self.cardH) / 2;
+    var innerW = self.cardW - self.padding * 2;
+    var innerH = self.cardH - self.titleHeight - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    if (innerH < 0) {
+      innerH = 0;
+    }
+    internal.inheritViewport(self, self.child);
+    self.child.place(self.cardX + self.padding,
+    self.cardY + self.titleHeight + self.padding,
+    innerW, innerH, measure);
+    return self;
+  }
+
+  /** Appends the widget's display-list commands to `out`. */
+  fn collect(out: array) {
+    if (!self.visible) {
+      return;
+    }
+    internal.push(out, "rect", self.x, self.y, self.w, self.h,
+    self.scrimColor, "", 0);
+    let innerRadius = self.radius > 1 ? self.radius - 1 : 0;
+    let card = internal.pushRound(out, "rect", self.cardX, self.cardY,
+    self.cardW, self.cardH, self.borderColor, "", 0, self.radius);
+    if (self.shadowColor != 0 && self.shadowBlur > 0) {
+      _ = internal.withShadow(card, self.shadowColor, self.shadowBlur,
+      self.shadowDy);
+    }
+    internal.pushRound(out, "rect", self.cardX + 1, self.cardY + 1,
+    self.cardW - 2, self.cardH - 2, self.background, "", 0,
+    innerRadius);
+    let baseline = self.cardY + int((self.titleHeight + 16) / 2);
+    let title = internal.push(out, "text", self.cardX + self.padding, baseline,
+    self.cardW - self.padding * 2 - self.closeSize - 8, 16,
+    self.color, self.title, 16);
+    if (self.titleWeight != 400) {
+      _ = internal.withTextStyle(title, self.titleWeight, 0, 0);
+    }
+    if (self.onClose != nil) {
+      let rect = self._closeRect();
+      let closeColor = self.hoverClose ? self.closeHoverColor : self.mutedColor;
+      let closeIcon = internal.min(12, rect[2] - 8);
+      internal.icon(out, "x", rect[0] + int((rect[2] - closeIcon) / 2),
+      rect[1] + int((rect[3] - closeIcon) / 2), closeIcon, closeColor);
+    }
+    self.child.collect(out);
+  }
+
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
+  fn hitTest(x: int, y: int) {
+    if (!self.visible || !internal.contains(self, x, y)) {
+      return nil;
+    }
+    let hit = self.child.hitTest(x, y);
+    if (hit != nil) {
+      return hit;
+    }
+    return self;
+  }
+
+  /** Updates the hover state for `x, y`; true when it changed. */
+  fn setHover(x: int, y: int): bool {
+    if (!self.visible) {
+      return false;
+    }
+    var changed = super.setHover(x, y);
+    let nextClose = self._insideClose(x, y);
+    if (self.hoverClose != nextClose) {
+      self.hoverClose = nextClose;
+      changed = true;
+    }
+    if (self.child.setHover(x, y)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Updates the pressed state for `x, y`; true when it changed. */
+  fn setPressed(x: int, y: int): bool {
+    if (!self.visible) {
+      return false;
+    }
+    var changed = super.setPressed(x, y);
+    var next = -1;
+    if (self._insideClose(x, y)) {
+      next = 0;
+    } else if (!self._insideCard(x, y)) {
+      next = 1;
+    }
+    if (self.pressedIndex != next) {
+      self.pressedIndex = next;
+      changed = true;
+    }
+    if (self.child.setPressed(x, y)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Clears the pressed state; true when it was set. */
+  fn clearPressed(): bool {
+    var changed = super.clearPressed();
+    if (self.child.clearPressed()) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Closes the widget. */
+  fn close(): bool {
+    if (self.onClose == nil) {
+      return false;
+    }
+    self.visible = false;
+    self.pressedIndex = -1;
+    self.hoverClose = false;
+    self.onClose();
+    return true;
+  }
+
+  /** Activates the widget; true when it handled the activation. */
+  fn activate(): bool {
+    let index = self.pressedIndex;
+    self.pressedIndex = -1;
+    if (self.disabled) {
+      return false;
+    }
+    if (index == 0) {
+      return self.close();
+    }
+    if (index == 1 && self.dismissible) {
+      return self.close();
+    }
+    return false;
+  }
+}

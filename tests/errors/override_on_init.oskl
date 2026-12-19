@@ -1,0 +1,12 @@
+// expect-exit: 65
+// expect-message: '@Override' cannot be applied to 'init'
+// `init` defines the child's constructor signature, so it overrides nothing.
+class Animal {
+  name: string;
+  fn init(name: string) { self.name = name; }
+}
+
+class Dog extends Animal {
+  @Override
+  fn init(name: string) { super(name); }
+}

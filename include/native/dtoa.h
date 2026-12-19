@@ -20,11 +20,13 @@
 // emitted, so the emitted code only has to match a known-correct reference.
 namespace dtoa {
 
-// A bignum used by the digit generator: an 8-byte limb count followed by
-// 32-bit limbs, each stored in an 8-byte slot, so a limb is always a full
-// machine word and the multiply can use a 64-bit `imul` whose low half is the
-// exact 32x32 product. 48 limbs is comfortably above the 34 the largest double
-// needs, leaving room for the intermediate `r*10` and the fix-up scaling.
+/**
+ * A bignum used by the digit generator: an 8-byte limb count followed by
+ * 32-bit limbs, each stored in an 8-byte slot, so a limb is always a full
+ * machine word and the multiply can use a 64-bit `imul` whose low half is the
+ * exact 32x32 product. 48 limbs is comfortably above the 34 the largest double
+ * needs, leaving room for the intermediate `r*10` and the fix-up scaling.
+ */
 constexpr int kLimbs = 48;
 
 struct Bignum {
@@ -32,9 +34,11 @@ struct Bignum {
   std::uint64_t w[kLimbs];
 };
 
-// Scratch block for one conversion. Declared as a struct so the emitter uses
-// `offsetof` for every field instead of hand-counted byte offsets, which is
-// how a layout bug would otherwise slip in silently.
+/**
+ * Scratch block for one conversion. Declared as a struct so the emitter uses
+ * `offsetof` for every field instead of hand-counted byte offsets, which is
+ * how a layout bug would otherwise slip in silently.
+ */
 struct Scratch {
   Bignum r, s, mp, mm, t;  // Dragon4 state: value, scale, upper/lower margins
   char digits[64];         // significant digits, ASCII '0'..'9'
@@ -59,15 +63,19 @@ struct Scratch {
   void* outp;              // caller's output buffer (kept across helper calls)
 };
 
-// Size of one Scratch block. A caller (the runtime's `print`, or a test) owns
-// the block; `formatDouble` receives it as its fourth argument.
+/**
+ * Size of one Scratch block. A caller (the runtime's `print`, or a test) owns
+ * the block; `formatDouble` receives it as its fourth argument.
+ */
 constexpr std::size_t kScratchBytes = sizeof(Scratch);
 
-// Labels for the bignum subroutines and the generator, so a test can exercise
-// each one in isolation (see `tests/dtoa_test.cpp`) instead of only through
-// the formatter. All helpers take their arguments in rdi/rsi and clobber
-// rax, rcx, rdx, rsi, rdi, r8-r11; rbx (the scratch base) and r12-r15 (the
-// arena registers) are preserved.
+/**
+ * Labels for the bignum subroutines and the generator, so a test can exercise
+ * each one in isolation (see `tests/dtoa_test.cpp`) instead of only through
+ * the formatter. All helpers take their arguments in rdi/rsi and clobber
+ * rax, rcx, rdx, rsi, rdi, r8-r11; rbx (the scratch base) and r12-r15 (the
+ * arena registers) are preserved.
+ */
 struct DtoaHandles {
   CodeGen::Label bnSetU64;    // void bn_set_u64(Bignum* bn, long value)
   CodeGen::Label bnSetU32;    // void bn_set_u32(Bignum* bn, long value)
@@ -100,15 +108,17 @@ inline DtoaHandles newDtoaHandles(CodeGen& code) {
   return h;
 }
 
-// Emits every bignum helper plus the Dragon4 generator and the formatter, and
-// binds `handles`. `formatDouble` has the signature
-//
-//   long oskel_format_double(long tag, long payload, char* out)
-//
-// `tag`/`payload` are an `AotValue` (a Float or Double tag with the IEEE-754
-// bit pattern as payload). The text is written to `out` without a NUL
-// terminator and the byte length is returned, so the caller writes it with one
-// `oskel_write`. The function makes calls, so it preserves rbx, rbp and r12-r15.
+/**
+ * Emits every bignum helper plus the Dragon4 generator and the formatter, and
+ * binds `handles`. `formatDouble` has the signature
+ *
+ * long oskel_format_double(long tag, long payload, char* out)
+ *
+ * `tag`/`payload` are an `AotValue` (a Float or Double tag with the IEEE-754
+ * bit pattern as payload). The text is written to `out` without a NUL
+ * terminator and the byte length is returned, so the caller writes it with one
+ * `oskel_write`. The function makes calls, so it preserves rbx, rbp and r12-r15.
+ */
 void emitDtoa(CodeGen& code, const DtoaHandles& handles);
 
 }  // namespace dtoa

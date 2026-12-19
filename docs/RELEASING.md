@@ -6,8 +6,8 @@ upload step.
 
 ## 1. Version
 
-`0.5.0` is the single source of truth for the version in `include/version.h`
-(`OSKEL_VERSION`) and `CMakeLists.txt` (`project(oskel VERSION 0.5.0 ...)`).
+`0.6.0` is the single source of truth for the version in `include/version.h`
+(`OSKEL_VERSION`) and `CMakeLists.txt` (`project(oskel VERSION 0.6.0 ...)`).
 `src/main.cpp` reads the header, so the binary's `--version`, the installers and
 the package names can never drift. The CMake configure step **fails** when the
 two disagree, and the `version_consistency` test checks the built binary prints
@@ -22,11 +22,11 @@ grep '^project(' CMakeLists.txt
 
 The CI derives the version from the tag when releasing (`v0.1.0` → `0.1.0`) and
 from `CMakeLists.txt` on a branch push or pull request, so a branch build is
-packaged as `0.5.0` too.
+packaged as `0.6.0` too.
 
 ## 2. Pre-flight
 
-From a clean checkout of `develop`, build the bundled UI dependencies first so
+From a clean checkout of `main`, build the bundled UI dependencies first so
 the local build matches the artifacts:
 
 ```sh
@@ -86,28 +86,30 @@ instead of on the platform that builds the artifact. Each format ships the mark:
 
 ## 3. Cut the release
 
-The release branch model is `develop` → `main` (see `CONVENTIONS.md` §2).
-Shipping means the code that is tagged is on `main`:
+There is one long-lived branch, `main` (see `CONVENTIONS.md` §2): every task
+lands there through a pull request, and shipping means the code that is tagged
+is on `main`:
 
 ```sh
 git checkout main
 git pull --rebase origin main
-git merge --no-ff develop        # or open and merge a release/x.y.z PR
-git push origin main
+# a release/x.y.z PR lands here first if the line needed stabilising
 
-git tag -a v0.5.0 -m "Oskel 0.5.0"
-git push origin v0.5.0
+git tag -a v0.6.0 -m "Oskel 0.6.0"
+git push origin v0.6.0
 ```
 
 The tag push triggers `.github/workflows/artifacts.yml`, which:
 
 1. builds and tests on Linux, Windows and macOS (arm64 and Intel);
 2. packages the engine (`oskel` + `share/oskel/std`), the Windows installer,
-   the Linux `.deb`/`.rpm`, the arm64 macOS `.pkg`/`.dmg` and the VS Code
-   extension;
+   the Linux `.deb`/`.rpm`, the arm64 macOS `.pkg`/`.dmg`, the VS Code
+   extension (`.vsix`) and the NetBeans module (`.nbm`);
 3. creates the GitHub Release with `--generate-notes` and a `SHA256SUMS` file.
 
-Branch pushes and pull requests stop at the artifacts; only a tag publishes.
+Only a tag publishes. The workflow does not run on a pull request or a branch
+push: it also runs nightly at 02:00 UTC and on a manual `workflow_dispatch`,
+and those two stop at the artifacts.
 
 Do **not** create the release in the GitHub UI first. The workflow creates it
 from the tag, and it now reuses an existing release instead of failing, but a
@@ -129,22 +131,27 @@ are correct.
   survives an upload and silently hides a final release from the "Latest" slot:
 
   ```sh
-  gh release view v0.5.0 --json isPrerelease,isDraft,assets \
+  gh release view v0.6.0 --json isPrerelease,isDraft,assets \
     -q '.isPrerelease, .isDraft, (.assets | length)'
   gh api repos/yasmramos/Oskel/releases/latest -q '.tag_name'
   ```
 
-  A final release prints `false`, `false`, `10` and then its own tag.
+  A final release prints `false`, `false`, `11` and then its own tag.
 - Check the release assets:
 
   ```sh
-  gh release view v0.5.0
+  gh release view v0.6.0
   ```
+
+- Install the NetBeans module from the `.nbm` in the IDE: *Tools -> Plugins ->
+  Downloaded -> Add Plugins*, select `org-netbeans-modules-oskel.nbm` and
+  install it. The file is unsigned, so the plugin manager asks for confirmation;
+  that is the expected prompt, not a broken package.
 
 - Download and verify the checksums:
 
   ```sh
-  gh release download v0.5.0
+  gh release download v0.6.0
   sha256sum -c SHA256SUMS
   ```
 
@@ -199,5 +206,5 @@ test tags or drafts.
 
 - Bump the version in `CMakeLists.txt` and `editors/vscode/package.json` for
   the next development cycle if the release closes a line.
-- Merge the release branch back into `develop` so the changelog entry and the
-  version bump are not lost.
+- If a `release/x.y.z` branch was used, make sure its changelog entry and
+  version bump reached `main` before the tag, so nothing is lost.

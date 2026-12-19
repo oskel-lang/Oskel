@@ -1,0 +1,40 @@
+// `@Override` asserts that a method overrides one the parent declares or one an
+// implemented interface requires. It is compile-time metadata, so this program
+// behaves exactly like the same program without the annotation; the AOT parity
+// entry proves the compiled image does too.
+interface Speaker {
+  fn speak(): string;
+  fn loud(): string { return self.speak().upper(); }
+}
+
+class Animal {
+  name: string;
+  fn init(name: string) { self.name = name; }
+  fn speak(): string { return "..."; }
+  fn describe(): string { return self.name + ":" + self.speak(); }
+}
+
+class Dog extends Animal implements Speaker {
+  fn init(name: string) { super(name); }
+  @Override
+  fn speak(): string { return "woof"; }
+}
+
+class Puppy extends Dog {
+  @Override
+  fn speak(): string { return "yip"; }
+  fn parentSpeak(): string { return super.speak(); }
+}
+
+class Robot implements Speaker {
+  @Override
+  fn speak(): string { return "beep"; }
+}
+
+print(Animal("Rex").describe());
+print(Dog("Rex").describe());
+print(Puppy("Bit").describe());
+print(Puppy("Bit").parentSpeak());
+print(Dog("Rex").loud());
+print(Robot().speak());
+print(type(Puppy("Bit")));

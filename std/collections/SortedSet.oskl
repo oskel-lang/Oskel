@@ -1,0 +1,391 @@
+/**
+ * `std.collections.SortedSet` is a class module: one file, one public class.
+ * The PascalCase file name is what makes `import std.collections.SortedSet;`
+ * bind the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A set kept in the order of a caller-supplied comparator.
+ *
+ *   import std.collections.SortedSet;
+ *
+ *   let s = SortedSet((a: any, b: any) => a < b);
+ *   s.add(3).add(1).add(2);
+ *   s.toArray()    // [1, 2, 3]
+ *   s.first()      // 1
+ *
+ * The comparator defines both the order and equality: two values are the same
+ * member when `less(a, b)` and `less(b, a)` are both false. The comparator
+ * must therefore accept every value the set can hold; mixing types it cannot
+ * compare is a runtime error raised by the comparator itself.
+ *
+ * The members live in an AVL tree, so insertion, removal and lookup are
+ * O(log n). `TreeSet` is the same engine under the conventional name.
+ */
+import { NavigableSet } from std.collections.contracts;
+
+/** A set kept in comparator order. */
+class SortedSet implements NavigableSet {
+  /** One key per tree node, indexed by the node slot. */
+  _keys: array = [];
+  /** Left child slot, or -1. */
+  _left: array = [];
+  /** Right child slot, or -1. */
+  _right: array = [];
+  /** Subtree height, 1 for a leaf. */
+  _height: array = [];
+  /** Recycled node slots. */
+  _free: array = [];
+  /** Root slot, or -1. */
+  _root: int = -1;
+  /** Number of members. */
+  _size: int = 0;
+  /** True for the pair that comes first. */
+  _less: function;
+
+  /** Creates an empty set ordered by `less(a, b)`. */
+  fn init(less: function): void {
+    self._keys = [];
+    self._left = [];
+    self._right = [];
+    self._height = [];
+    self._free = [];
+    self._root = -1;
+    self._size = 0;
+    self._less = less;
+  }
+
+  fn _heightAt(node: int): int {
+    if (node < 0) {
+      return 0;
+    }
+    return self._height[node];
+  }
+
+  fn _update(node: int): void {
+    let leftHeight = self._heightAt(self._left[node]);
+    let rightHeight = self._heightAt(self._right[node]);
+    self._height[node] = 1 + (leftHeight > rightHeight ? leftHeight : rightHeight);
+  }
+
+  fn _newNode(key: any): int {
+    var slot = -1;
+    if (len(self._free) > 0) {
+      slot = self._free[len(self._free) - 1];
+      self._free = self._free[0: len(self._free) - 1];
+    } else {
+      slot = len(self._keys);
+    }
+    self._keys[slot] = key;
+    self._left[slot] = -1;
+    self._right[slot] = -1;
+    self._height[slot] = 1;
+    return slot;
+  }
+
+  fn _release(slot: int): void {
+    self._keys[slot] = nil;
+    self._left[slot] = -1;
+    self._right[slot] = -1;
+    self._height[slot] = 0;
+    self._free[len(self._free)] = slot;
+  }
+
+  fn _rotateLeft(node: int): int {
+    let pivot = self._right[node];
+    let moved = self._left[pivot];
+    self._right[node] = moved;
+    self._left[pivot] = node;
+    self._update(node);
+    self._update(pivot);
+    return pivot;
+  }
+
+  fn _rotateRight(node: int): int {
+    let pivot = self._left[node];
+    let moved = self._right[pivot];
+    self._left[node] = moved;
+    self._right[pivot] = node;
+    self._update(node);
+    self._update(pivot);
+    return pivot;
+  }
+
+  fn _rebalance(node: int): int {
+    self._update(node);
+    let balance = self._heightAt(self._left[node]) - self._heightAt(self._right[node]);
+    if (balance > 1) {
+      let left = self._left[node];
+      if (self._heightAt(self._left[left]) < self._heightAt(self._right[left])) {
+        self._left[node] = self._rotateLeft(left);
+      }
+      return self._rotateRight(node);
+    }
+    if (balance < -1) {
+      let right = self._right[node];
+      if (self._heightAt(self._right[right]) < self._heightAt(self._left[right])) {
+        self._right[node] = self._rotateRight(right);
+      }
+      return self._rotateLeft(node);
+    }
+    return node;
+  }
+
+  fn _insert(node: int, key: any): int {
+    if (node < 0) {
+      self._size = self._size + 1;
+      return self._newNode(key);
+    }
+    if (self._less(key, self._keys[node])) {
+      self._left[node] = self._insert(self._left[node], key);
+    } else if (self._less(self._keys[node], key)) {
+      self._right[node] = self._insert(self._right[node], key);
+    } else {
+      return node;
+    }
+    return self._rebalance(node);
+  }
+
+  fn _minNode(node: int): int {
+    var current = node;
+    while (self._left[current] >= 0) {
+      current = self._left[current];
+    }
+    return current;
+  }
+
+  fn _maxNode(node: int): int {
+    var current = node;
+    while (self._right[current] >= 0) {
+      current = self._right[current];
+    }
+    return current;
+  }
+
+  fn _removeMin(node: int): int {
+    if (self._left[node] < 0) {
+      let right = self._right[node];
+      self._release(node);
+      return right;
+    }
+    self._left[node] = self._removeMin(self._left[node]);
+    return self._rebalance(node);
+  }
+
+  fn _remove(node: int, key: any): int {
+    if (node < 0) {
+      return -1;
+    }
+    if (self._less(key, self._keys[node])) {
+      self._left[node] = self._remove(self._left[node], key);
+    } else if (self._less(self._keys[node], key)) {
+      self._right[node] = self._remove(self._right[node], key);
+    } else {
+      if (self._left[node] < 0) {
+        let right = self._right[node];
+        self._release(node);
+        self._size = self._size - 1;
+        return right;
+      }
+      if (self._right[node] < 0) {
+        let left = self._left[node];
+        self._release(node);
+        self._size = self._size - 1;
+        return left;
+      }
+      let successor = self._minNode(self._right[node]);
+      self._keys[node] = self._keys[successor];
+      self._right[node] = self._removeMin(self._right[node]);
+      self._size = self._size - 1;
+    }
+    return self._rebalance(node);
+  }
+
+  fn _findNode(key: any): int {
+    var node = self._root;
+    while (node >= 0) {
+      if (self._less(key, self._keys[node])) {
+        node = self._left[node];
+      } else if (self._less(self._keys[node], key)) {
+        node = self._right[node];
+      } else {
+        return node;
+      }
+    }
+    return -1;
+  }
+
+  fn _collect(node: int, out: array): void {
+    if (node < 0) {
+      return;
+    }
+    self._collect(self._left[node], out);
+    out[len(out)] = self._keys[node];
+    self._collect(self._right[node], out);
+  }
+
+  /** Adds `value` when it is not already present and returns the set. */
+  fn add(value: any): SortedSet {
+    self._root = self._insert(self._root, value);
+    return self;
+  }
+
+  /** Adds every element of `values` and returns the set. */
+  fn addAll(values: array): SortedSet {
+    for value in values {
+      self.add(value);
+    }
+    return self;
+  }
+
+  /** True when a comparator-equal value is present. */
+  fn contains(value: any): bool {
+    return self._findNode(value) >= 0;
+  }
+
+  /** True when `a` comes before `b` in this set's order. */
+  fn less(a: any, b: any): bool {
+    return self._less(a, b);
+  }
+
+  /** Removes `value`; returns whether it was present. */
+  fn remove(value: any): bool {
+    if (self._findNode(value) < 0) {
+      return false;
+    }
+    self._root = self._remove(self._root, value);
+    return true;
+  }
+
+  /** Returns the first value; panics when empty. */
+  fn first(): any {
+    if (self._root < 0) {
+      panic("SortedSet.first: the set is empty");
+    }
+    return self._keys[self._minNode(self._root)];
+  }
+
+  /** Returns the first value, or `fallback` when empty. */
+  fn firstOr(fallback: any): any {
+    if (self._root < 0) {
+      return fallback;
+    }
+    return self._keys[self._minNode(self._root)];
+  }
+
+  /** Returns the last value; panics when empty. */
+  fn last(): any {
+    if (self._root < 0) {
+      panic("SortedSet.last: the set is empty");
+    }
+    return self._keys[self._maxNode(self._root)];
+  }
+
+  /** Returns the last value, or `fallback` when empty. */
+  fn lastOr(fallback: any): any {
+    if (self._root < 0) {
+      return fallback;
+    }
+    return self._keys[self._maxNode(self._root)];
+  }
+
+  /** Returns the members in `[low, high)` comparator order. */
+  fn between(low: any, high: any): array {
+    let out = [];
+    for value in self.toArray() {
+      if (!self._less(value, low) && self._less(value, high)) {
+        out[len(out)] = value;
+      }
+    }
+    return out;
+  }
+
+  /** Returns a new set with the members of both sets. */
+  fn union(other: SortedSet): SortedSet {
+    let out = SortedSet(self._less);
+    for value in self.toArray() {
+      out.add(value);
+    }
+    for value in other.toArray() {
+      out.add(value);
+    }
+    return out;
+  }
+
+  /** Returns a new set with the members present in both sets. */
+  fn intersection(other: SortedSet): SortedSet {
+    let out = SortedSet(self._less);
+    for value in self.toArray() {
+      if (other.contains(value)) {
+        out.add(value);
+      }
+    }
+    return out;
+  }
+
+  /** Returns a new set with the members of this set that `other` lacks. */
+  fn difference(other: SortedSet): SortedSet {
+    let out = SortedSet(self._less);
+    for value in self.toArray() {
+      if (!other.contains(value)) {
+        out.add(value);
+      }
+    }
+    return out;
+  }
+
+  /** True when every member of this set is in `other`. */
+  fn isSubsetOf(other: SortedSet): bool {
+    for value in self.toArray() {
+      if (!other.contains(value)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** True when both sets hold the same members. */
+  fn equals(other: SortedSet): bool {
+    return self.size() == other.size() && self.isSubsetOf(other);
+  }
+
+  /** Returns how many members the set holds. */
+  fn size(): int {
+    return self._size;
+  }
+
+  /** True when the set holds no members. */
+  fn isEmpty(): bool {
+    return self._size == 0;
+  }
+
+  /** Returns the AVL height, useful for diagnostics and tests. */
+  fn height(): int {
+    return self._heightAt(self._root);
+  }
+
+  /** Empties the set and returns it. */
+  fn clear(): SortedSet {
+    self._keys = [];
+    self._left = [];
+    self._right = [];
+    self._height = [];
+    self._free = [];
+    self._root = -1;
+    self._size = 0;
+    return self;
+  }
+
+  /** Returns a copy of the members in comparator order. */
+  fn toArray(): array {
+    let out = [];
+    self._collect(self._root, out);
+    return out;
+  }
+
+  /** Calls `f(value)` for every member in comparator order. */
+  fn each(f: function): SortedSet {
+    for value in self.toArray() {
+      f(value);
+    }
+    return self;
+  }
+}

@@ -11,7 +11,9 @@ namespace {
 // Raw Linux x86-64 syscall gate. The System V register order is
 // rax (number), rdi, rsi, rdx, r10, r8, r9. rcx and r11 are clobbered by
 // `syscall` itself, so they are declared as clobbers; "memory" keeps the
-// compiler from reordering memory accesses across the gate.
+// compiler from reordering memory accesses across the gate. MSVC does not
+// accept this inline asm, which is why the class only compiles this path for
+// GCC/Clang on Linux x86-64 and every other host uses the stub below.
 long rawSyscall(long number, long a1, long a2, long a3, long a4, long a5,
                 long a6) noexcept {
   long result;
@@ -104,13 +106,13 @@ std::size_t PlatformFreestanding::read(int fd, char* buffer, std::size_t length)
   return static_cast<std::size_t>(n);
 }
 
-int PlatformFreestanding::open(const char* path, OpenMode mode) {
+int PlatformFreestanding::open(const char* path, OpenMode mode, unsigned permission) {
   int flags = kOReadOnly;
   if (mode == OpenMode::Write) flags = kOWriteOnly | kOCreate | kOTrunc;
   if (mode == OpenMode::Append) flags = kOWriteOnly | kOCreate | kOAppend;
   long fd;
   do {
-    fd = rawSyscall(kSysOpenAt, kAtFdcwd, reinterpret_cast<long>(path), flags, 0644, 0, 0);
+    fd = rawSyscall(kSysOpenAt, kAtFdcwd, reinterpret_cast<long>(path), flags, permission, 0, 0);
   } while (isInterrupted(fd));
   if (isError(fd)) return kInvalidFd;
   return static_cast<int>(fd);
@@ -147,8 +149,8 @@ std::int64_t PlatformFreestanding::tell(int fd) {
 // bytes) and a timespec is {long sec, long nsec}. The kernel does not write
 // past `count` entries, so the caller's `ready` array only needs room for the
 // descriptors it asked about.
-int PlatformFreestanding::waitReadable(const int* fds, std::size_t count, int timeoutMs,
-                                       int* ready) {
+int PlatformFreestanding::waitReadable(const std::int64_t* fds, std::size_t count, int timeoutMs,
+                                       std::int64_t* ready) {
   struct PollFd {
     int fd;
     short events;
@@ -170,7 +172,7 @@ int PlatformFreestanding::waitReadable(const int* fds, std::size_t count, int ti
   PollFd set[64];
   if (count > sizeof set / sizeof set[0]) return -1;
   for (std::size_t i = 0; i < count; ++i) {
-    set[i] = PollFd{fds[i], static_cast<short>(1), 0};  // POLLIN
+    set[i] = PollFd{static_cast<int>(fds[i]), static_cast<short>(1), 0};  // POLLIN
   }
   const long result = rawSyscall(kSysPoll, reinterpret_cast<long>(set), static_cast<long>(count),
                                  timeoutMs, 0, 0, 0);
@@ -285,6 +287,10 @@ void PlatformFreestanding::exit(int code) {
 }
 
 void* PlatformFreestanding::alloc(std::size_t size, std::size_t alignment) {
+  // `Arena` validates its own callers, but this is the public platform
+  // contract: a zero alignment has no mask, and a non-power-of-two one rounds
+  // to the wrong address instead of failing.
+  if (alignment == 0 || (alignment & (alignment - 1)) != 0) return nullptr;
   if (cursor_ == nullptr) {
     long region = rawSyscall(kSysMmap, 0, static_cast<long>(regionSize_),
                              kProtReadWrite, kMapPrivateAnon, -1, 0);
@@ -332,11 +338,13 @@ void PlatformFreestanding::write(int, const char*, std::size_t) { unsupported();
 void PlatformFreestanding::writeErr(const char*, std::size_t) { unsupported(); }
 void PlatformFreestanding::flush(int) { unsupported(); }
 std::size_t PlatformFreestanding::read(int, char*, std::size_t) { unsupported(); }
-int PlatformFreestanding::open(const char*, OpenMode) { unsupported(); }
+int PlatformFreestanding::open(const char*, OpenMode, unsigned) { unsupported(); }
 void PlatformFreestanding::close(int) { unsupported(); }
 bool PlatformFreestanding::seek(int, std::int64_t, SeekOrigin) { unsupported(); }
 std::int64_t PlatformFreestanding::tell(int) { unsupported(); }
-int PlatformFreestanding::waitReadable(const int*, std::size_t, int, int*) { unsupported(); }
+int PlatformFreestanding::waitReadable(const std::int64_t*, std::size_t, int, std::int64_t*) {
+  unsupported();
+}
 bool PlatformFreestanding::remove(const char*) { unsupported(); }
 bool PlatformFreestanding::rename(const char*, const char*) { unsupported(); }
 bool PlatformFreestanding::makeDirectory(const char*) { unsupported(); }

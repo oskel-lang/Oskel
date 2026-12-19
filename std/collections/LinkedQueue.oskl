@@ -1,0 +1,93 @@
+/**
+ * `std.collections.LinkedQueue` is a class module: one file, one public class.
+ * The PascalCase file name is what makes `import std.collections.LinkedQueue;`
+ * bind the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * The conventional `LinkedQueue` spelling of `Queue`: a first-in, first-out
+ * collection. It delegates the complete `Queue` surface (`enqueue`/`push`,
+ * `dequeue`, `peek`, the `*Or` forms, `contains`, `size`, `isEmpty`, `clear`,
+ * `toArray` and `each`) to one inner queue, so the two names cannot drift
+ * apart.
+ *
+ *   import std.collections.LinkedQueue;
+ *
+ *   let q = LinkedQueue();
+ *   q.enqueue("a").enqueue("b");
+ *   q.dequeue()    // "a"
+ */
+import std.collections.Queue as Queue;
+
+/** The conventional `LinkedQueue` spelling of `Queue`. */
+class LinkedQueue {
+  /** The underlying FIFO queue. */
+  _inner: Queue;
+
+  /** Creates an empty queue. */
+  fn init(): void {
+    self._inner = Queue();
+  }
+
+  /** Appends `value` and returns the queue. */
+  fn enqueue(value: any): LinkedQueue {
+    self._inner.enqueue(value);
+    return self;
+  }
+
+  /** Alias for `enqueue`. */
+  fn push(value: any): LinkedQueue {
+    self._inner.push(value);
+    return self;
+  }
+
+  /** Removes and returns the oldest element; panics when empty. */
+  fn dequeue(): any {
+    return self._inner.dequeue();
+  }
+
+  /** Removes and returns the oldest element, or `fallback` when empty. */
+  fn dequeueOr(fallback: any): any {
+    return self._inner.dequeueOr(fallback);
+  }
+
+  /** Returns the oldest element without removing it; panics when empty. */
+  fn peek(): any {
+    return self._inner.peek();
+  }
+
+  /** Returns the oldest element, or `fallback` when empty. */
+  fn peekOr(fallback: any): any {
+    return self._inner.peekOr(fallback);
+  }
+
+  /** Returns how many elements the queue holds. */
+  fn size(): int {
+    return self._inner.size();
+  }
+
+  /** True when the queue holds no elements. */
+  fn isEmpty(): bool {
+    return self._inner.isEmpty();
+  }
+
+  /** True when `value` is present. */
+  fn contains(value: any): bool {
+    return self._inner.contains(value);
+  }
+
+  /** Empties the queue and returns it. */
+  fn clear(): LinkedQueue {
+    self._inner.clear();
+    return self;
+  }
+
+  /** Returns a copy of the elements in arrival order. */
+  fn toArray(): array {
+    return self._inner.toArray();
+  }
+
+  /** Calls `f(element)` for every element in arrival order. */
+  fn each(f: function): LinkedQueue {
+    self._inner.each(f);
+    return self;
+  }
+}

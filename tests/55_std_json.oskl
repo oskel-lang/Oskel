@@ -85,6 +85,15 @@ assertEq(
 );
 assertEq(std.json.stringify([1], 0), "[1]");
 
+// Two typed method keys can share one JSON spelling; stringify refuses to emit
+// an object with a duplicate key instead of silently dropping one.
+var duplicateKeys = {};
+duplicateKeys.set(1, "int");
+duplicateKeys.set("1", "str");
+let duplicate = pcall(() => std.json.stringify(duplicateKeys));
+assert(!duplicate.ok);
+assertEq(duplicate.error.message, "json.stringify: duplicate object key '1'");
+
 // --- round trips ------------------------------------------------------------
 let doc = {"name": "Ada", "age": 36, "tags": ["a", "b"], "meta": {"ok": true, "score": 1.5}};
 let text = std.json.stringify(doc);
@@ -144,5 +153,117 @@ fn nest(n: int): string {
 assertEq(std.json.isValid(nest(50)), true);
 assertEq(std.json.isValid(nest(300)), false);
 assertEq(std.json.tryParse(nest(300)).ok, false);
+
+// --- JSON Pointer (RFC 6901) ------------------------------------------------
+
+let doc = std.json.parse("{\"a\": {\"b\": [10, 20, {\"c\": null}]}, \"\": 1, \"x/y\": 2, \"m~n\": 3}");
+
+assertEq(std.json.pointer(doc, ""), doc);
+assertEq(std.json.pointer(doc, "/a/b/0"), 10);
+assertEq(std.json.pointer(doc, "/a/b/2/c"), nil);
+assertEq(std.json.pointer(doc, "/"), 1);
+assertEq(std.json.pointer(doc, "/x~1y"), 2);
+assertEq(std.json.pointer(doc, "/m~0n"), 3);
+
+assert(std.json.hasPointer(doc, "/a/b/1"));
+assert(!std.json.hasPointer(doc, "/a/b/3"));
+assert(!std.json.hasPointer(doc, "/nope"));
+assert(std.json.hasPointer(doc, "/a/b/2/c"));
+
+let badPointer = std.json.tryPointer(doc, "a");
+assert(!badPointer.ok);
+assert(badPointer.error.contains("must start with '/'"));
+assert(!std.json.tryPointer(doc, "/a/b/01").ok);
+assert(!std.json.tryPointer(doc, "/a/b/-").ok);
+assert(!std.json.tryPointer(doc, "/a/b/3").ok);
+assert(!std.json.tryPointer(doc, "/a/b/0/x").ok);
+assert(!std.json.tryPointer(doc, "/a/~2").ok);
+assertEq(std.json.tryPointer(doc, "/a/b/1").value, 20);
+
+// --- JSON Patch (RFC 6902) --------------------------------------------------
+
+let patched = std.json.applyPatch(
+  {"a": {"b": [1, 2]}, "x": 1},
+  [
+    {"op": "add", "path": "/a/b/-", "value": 3},
+    {"op": "replace", "path": "/a/b/0", "value": 10},
+    {"op": "remove", "path": "/x"},
+    {"op": "add", "path": "/y", "value": {"z": true}},
+    {"op": "test", "path": "/y/z", "value": true},
+  ]);
+assertEq(patched, {"a": {"b": [10, 2, 3]}, "y": {"z": true}});
+
+let original = {"a": [1, 2]};
+let replaced = std.json.setPointer(original, "/a/1", 9);
+assertEq(replaced, {"a": [1, 9]});
+assertEq(original, {"a": [1, 2]});
+
+assertEq(std.json.addPointer({"a": [1]}, "/a/1", 2), {"a": [1, 2]});
+assertEq(std.json.addPointer({"a": [1]}, "/a/-", 2), {"a": [1, 2]});
+assertEq(std.json.addPointer({"a": [1]}, "/a/0", 0), {"a": [0, 1]});
+assertEq(std.json.removePointer({"a": [1, 2], "b": 3}, "/b"), {"a": [1, 2]});
+
+assertEq(std.json.applyPatch({"a": {"n": 1}}, [{"op": "copy", "from": "/a", "path": "/b"}]),
+  {"a": {"n": 1}, "b": {"n": 1}});
+assertEq(std.json.applyPatch({"a": [1, 2, 3]}, [{"op": "move", "from": "/a/0", "path": "/a/2"}]),
+  {"a": [2, 3, 1]});
+assertEq(std.json.applyPatch({"a": 1}, [{"op": "replace", "path": "", "value": 2}]), 2);
+
+let failed = std.json.tryApplyPatch({"a": 1}, [{"op": "remove", "path": "/b"}]);
+assert(!failed.ok);
+assert(failed.error.contains("is not in the object"));
+let badOp = std.json.tryApplyPatch({}, [{"op": "nope", "path": ""}]);
+assert(!badOp.ok);
+assert(badOp.error.contains("unknown operation"));
+let failedTest = std.json.tryApplyPatch({"a": 1}, [{"op": "test", "path": "/a", "value": 2}]);
+assert(!failedTest.ok);
+assert(failedTest.error.contains("test failed"));
+
+// --- JsonReader -------------------------------------------------------------
+
+let reader = std.json.JsonReader("1\n[2, 3]\n{\"a\": 4}\nnull\n");
+assertEq(reader.next(), 1);
+assertEq(reader.next(), [2, 3]);
+assertEq(reader.next().a, 4);
+assertEq(reader.next(), nil);
+assert(reader.eof());
+assert(!std.json.JsonReader("null").eof());
+let emptyReader = std.json.JsonReader("   ");
+assert(emptyReader.eof());
+assertEq(emptyReader.next(), nil);
+let badReader = std.json.JsonReader("1 x");
+assertEq(badReader.next(), 1);
+let badNext = pcall(() => badReader.next());
+assert(!badNext.ok);
+assert(badNext.error.message.contains("json.parse"));
+
+// --- JsonLines --------------------------------------------------------------
+
+let lines = std.json.JsonLines();
+lines.feed("1\n2\n{\"a\":");
+assert(lines.hasNext());
+assertEq(lines.next(), 1);
+assertEq(lines.next(), 2);
+assert(!lines.hasNext());
+lines.feed("3}\n");
+assertEq(lines.next().a, 3);
+assert(!lines.hasNext());
+lines.feed("4");
+assert(!lines.hasNext());
+lines.close();
+assert(lines.hasNext());
+assertEq(lines.next(), 4);
+assert(!lines.hasNext());
+assert(lines.eof());
+let badLines = std.json.JsonLines();
+badLines.feed("nope\n");
+let badLine = pcall(() => badLines.next());
+assert(!badLine.ok);
+assert(badLine.error.message.contains("json.parse"));
+let emptyLines = std.json.JsonLines();
+emptyLines.feed("\n  \n");
+assert(!emptyLines.hasNext());
+emptyLines.close();
+assert(emptyLines.eof());
 
 print("std.json ok");

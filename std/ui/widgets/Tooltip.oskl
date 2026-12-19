@@ -1,0 +1,223 @@
+/**
+ * `std.ui.widgets.Tooltip` is a class module: one file, one public class.
+ */
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+/**
+ * A small floating label. Build it, place it through
+ * `Window.withOverlay(tooltip, x, y)` and toggle `show()`/`hide()` from the
+ * owner's hover state. `withAnchor(widgetOrRect, gap)` places it above that
+ * anchor and flips it below or clamps it to the viewport when the preferred
+ * side does not fit; `withPlacement("bottom")` starts below instead.
+ * `withTimeout(ms)` makes `show()` expire automatically through
+ * `ui.tickAnimations(root)`. It never takes focus or pointer events.
+ */
+class Tooltip extends Component {
+  message: string;
+  visible: bool = false;
+  timeoutMs: int = 0;
+  shownAt: double = 0.0;
+  size: int = 12;
+  paddingX: int = 8;
+  paddingY: int = 4;
+  background: int = 0xF0111827;
+  color: int = 0xFFFFFFFF;
+  borderColor: int = 0xFF374151;
+  anchor: any = nil;
+  gap: int = 6;
+  placement: string = "top";
+  shadowColor: int = 0x33000000;
+  shadowBlur: int = 12;
+  shadowDy: int = 4;
+
+  /** Creates the widget. */
+  fn init(message: string) {
+    self.message = message;
+    self.shownAt = clock();
+  }
+
+  /** Returns the widget with its colours set. */
+  fn withStyle(background: int, color: int, borderColor: int) {
+    self.background = background;
+    self.color = color;
+    self.borderColor = borderColor;
+    return self;
+  }
+
+  /** Returns the widget with its padding and font size set. */
+  fn withSize(size: int, paddingX: int, paddingY: int) {
+    self.size = size > 0 ? size : 12;
+    self.paddingX = paddingX > 0 ? paddingX : 0;
+    self.paddingY = paddingY > 0 ? paddingY : 0;
+    return self;
+  }
+
+  /** Returns the widget shown or hidden. */
+  fn withVisible(visible: bool) {
+    if (visible && !self.visible) {
+      self.shownAt = clock();
+    }
+    self.visible = visible;
+    return self;
+  }
+
+  /** Returns the widget anchored to `anchor` (a widget or `[x, y, w, h]`). */
+  fn withAnchor(anchor: any, gap: int) {
+    self.anchor = anchor;
+    self.gap = gap >= 0 ? gap : 0;
+    return self;
+  }
+
+  /** Returns the widget preferring `top` or `bottom` around its anchor. */
+  fn withPlacement(placement: string) {
+    if (placement == "top" || placement == "bottom") {
+      self.placement = placement;
+    }
+    return self;
+  }
+
+  /** Returns the widget with `timeout` set. */
+  fn withTimeout(ms: int) {
+    self.timeoutMs = ms > 0 ? ms : 0;
+    if (self.visible) {
+      self.shownAt = clock();
+    }
+    return self;
+  }
+
+  /** Shows the widget. */
+  fn show() {
+    self.visible = true;
+    self.shownAt = clock();
+    return self;
+  }
+
+  /** Shows `message` for `ms` milliseconds. */
+  fn showFor(ms: int) {
+    _ = self.withTimeout(ms);
+    return self.show();
+  }
+
+  /** Hides the widget. */
+  fn hide() {
+    self.visible = false;
+    return self;
+  }
+
+  /** Advances the animation to `now`; true when another frame is needed. */
+  fn tickAt(now: double): bool {
+    if (!self.visible || self.timeoutMs <= 0) {
+      return false;
+    }
+    if (now - self.shownAt >= double(self.timeoutMs) / 1000.0) {
+      self.visible = false;
+      return true;
+    }
+    return false;
+  }
+
+  /** Advances the widget's animation; true when another frame is needed. */
+  fn tick(): bool {
+    return self.tickAt(clock());
+  }
+
+  /** Measures the widget within `maxWidth` using `measure` for text. */
+  fn measure(maxWidth: int, measure: function): array {
+    if (!self.visible) {
+      return [0, 0];
+    }
+    var width = measure(self.message, self.size) + self.paddingX * 2;
+    if (maxWidth > 0 && width > maxWidth) {
+      width = maxWidth;
+    }
+    return [width, int(self.size * 1.4) + self.paddingY * 2];
+  }
+
+  fn _anchorRect(): array {
+    if (type(self.anchor) == "array") {
+      return self.anchor;
+    }
+    return [self.anchor.x, self.anchor.y, self.anchor.w, self.anchor.h];
+  }
+
+  /** Places the widget at `x, y` with size `w, h`. */
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    if (self.anchor == nil) {
+      super.place(x, y, w, h, measure);
+      return self;
+    }
+    let anchor = self._anchorRect();
+    let maxWidth = self.viewW > 0 ? self.viewW : w;
+    let size = self.measure(maxWidth, measure);
+    var panelW = size[0];
+    var panelH = size[1];
+    if (self.viewW > 0 && panelW > self.viewW) {
+      panelW = self.viewW;
+    }
+    if (self.viewH > 0 && panelH > self.viewH) {
+      panelH = self.viewH;
+    }
+    var px = anchor[0] + anchor[2] / 2 - panelW / 2;
+    var py = anchor[1] - self.gap - panelH;
+    if (self.placement == "bottom") {
+      py = anchor[1] + anchor[3] + self.gap;
+    }
+    let top = self.viewY;
+    let bottom = self.viewY + self.viewH;
+    if (self.viewH > 0) {
+      if (self.placement == "bottom") {
+        if (py + panelH > bottom && anchor[1] - self.gap - panelH >= top) {
+          py = anchor[1] - self.gap - panelH;
+        }
+      } else if (py < top &&
+      anchor[1] + anchor[3] + self.gap + panelH <= bottom) {
+        py = anchor[1] + anchor[3] + self.gap;
+      }
+      if (py < top) {
+        py = top;
+      }
+      if (py + panelH > bottom) {
+        py = bottom - panelH;
+      }
+    }
+    let left = self.viewX;
+    let right = self.viewX + self.viewW;
+    if (self.viewW > 0) {
+      if (px + panelW > right) {
+        px = right - panelW;
+      }
+      if (px < left) {
+        px = left;
+      }
+    }
+    super.place(px, py, panelW, panelH, measure);
+    return self;
+  }
+
+  /** Appends the widget's display-list commands to `out`. */
+  fn collect(out: array) {
+    if (!self.visible) {
+      return;
+    }
+    let innerRadius = self.radius > 1 ? self.radius - 1 : 0;
+    let border = internal.pushRound(out, "rect", self.x, self.y, self.w,
+    self.h, self.borderColor, "", 0, self.radius);
+    if (self.shadowColor != 0 && self.shadowBlur > 0) {
+      _ = internal.withShadow(border, self.shadowColor, self.shadowBlur,
+      self.shadowDy);
+    }
+    internal.pushRound(out, "rect", self.x + 1, self.y + 1, self.w - 2,
+    self.h - 2, self.background, "", 0, innerRadius);
+    internal.push(out, "text", self.x + self.paddingX,
+    self.y + self.paddingY + self.size,
+    self.w - self.paddingX * 2, self.size, self.color, self.message,
+    self.size);
+  }
+
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
+  fn hitTest(x: int, y: int) {
+    return nil;
+  }
+}

@@ -159,6 +159,11 @@ static void test_platform_roundtrip() {
   void* p2 = platform.alloc(32, 16);
   check(p1 != nullptr && p2 != nullptr && p1 != p2, "platform alloc returns distinct blocks");
   check(reinterpret_cast<std::uintptr_t>(p1) % 16 == 0, "platform alloc honours alignment");
+  check(platform.alloc(16, 0) == nullptr, "platform alloc rejects a zero alignment");
+  check(platform.alloc(16, 3) == nullptr, "platform alloc rejects a non-power-of-two alignment");
+  void* p3 = platform.alloc(32, 64);
+  check(p3 != nullptr && reinterpret_cast<std::uintptr_t>(p3) % 64 == 0,
+        "platform alloc honours a wider alignment");
   platform.dealloc(p1);  // no-op, must not crash
 }
 
@@ -657,11 +662,10 @@ static void test_map_methods() {
   check(arity.output.find("has() expects 1 argument") != std::string::npos,
         "a wrong-arity map method reports the arity error");
 
-  Bytecode badType = compileSource("var m = {};\nprint(m.get(5));\n");
-  RunResult type = buildAndRun("/tmp/oskel_map_methods_type", badType);
-  check(type.exitCode == 70, "a non-string map key exits 70");
-  check(type.output.find("get() expects a string key") != std::string::npos,
-        "a non-string map key reports the type error");
+  Bytecode typedKey = compileSource("var m = {};\nprint(m.get(5));\n");
+  RunResult typed = buildAndRun("/tmp/oskel_map_methods_typed_key", typedKey);
+  check(typed.exitCode == 0, "a typed map key is accepted");
+  check(typed.output == "nil\n", "a missing typed map key yields nil");
 
   Bytecode badMerge = compileSource("var m = {};\nprint(m.merge(5));\n");
   RunResult merge = buildAndRun("/tmp/oskel_map_methods_merge", badMerge);
@@ -1472,6 +1476,11 @@ static void test_boxed_runtime_print() {
   cg.bind(mainLabel);
   cg.push(X64Reg::Rbp);
   cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  // The Float/Double branch formats into the shared dtoa block, which is
+  // allocated from the arena and cached in one global slot.
+  cg.callLabel(entry.initArena);
+  cg.movImm(X64Reg::Rdi, 1);
+  cg.callLabel(rt.initGlobals);
   printValue(AotTag::Int, 42);
   printValue(AotTag::Int, -7);
   printValue(AotTag::Bool, 1);
@@ -1490,7 +1499,10 @@ static void test_boxed_runtime_print() {
   cg.retInsn();
 
   std::uint64_t start = emitFreestandingRuntime(cg, entry, mainLabel);
-  emitAotRuntime(cg, rt, entry);
+  emitAotRuntime(cg, rt, entry, /*externThunks=*/nullptr, /*hosted=*/false,
+                 /*hasInput=*/false, /*bareMetal=*/false, /*randomStateSlot=*/-1,
+                 /*pcallHandlerSlot=*/-1, AotRuntimeExtras{}, /*callbacks=*/nullptr,
+                 /*pcallKeySlot=*/-1, /*dtoaSlot=*/0);
   cg.finalize();
 
   std::vector<std::uint8_t> elf =
@@ -1543,7 +1555,7 @@ static void test_boxed_runtime_globals() {
   cg.push(X64Reg::Rbp);
   cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
   cg.callLabel(entry.initArena);
-  cg.movImm(X64Reg::Rdi, 3);
+  cg.movImm(X64Reg::Rdi, 4);  // three program slots plus the dtoa block's
   cg.callLabel(rt.initGlobals);
   setInt(0, 7);
   setInt(2, -9);
@@ -1564,7 +1576,8 @@ static void test_boxed_runtime_globals() {
   std::uint64_t start = emitFreestandingRuntime(cg, entry, mainLabel);
   AotRuntimeExtras extras;
   extras.needsGlobalGetChecked = true;
-  emitAotRuntime(cg, rt, entry, nullptr, false, false, false, -1, -1, extras);
+  emitAotRuntime(cg, rt, entry, nullptr, false, false, false, -1, -1, extras,
+                 /*callbacks=*/nullptr, /*pcallKeySlot=*/-1, /*dtoaSlot=*/3);
   // The message blob, bound after every code path has returned.
   cg.bind(messageLabel);
   const std::uint64_t length = unsetMessage.size();

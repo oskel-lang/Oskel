@@ -1,0 +1,50 @@
+// `std.zstd` under `oskel build` and WebAssembly: the frame parser, the RLE
+// blocks and XXH64 must agree with the VM.
+import std.zstd.*;
+import std.bytes.*;
+
+var text = "";
+var i = 0;
+while (i < 60) {
+  text = text + "The quick brown fox jumps over the lazy dog. ";
+  i = i + 1;
+}
+let frame = encode(fromString(text));
+print("frame =", len(frame), toString(decode(frame)) == text);
+let zeros = [];
+var j = 0;
+while (j < 1000) {
+  zeros.push(0);
+  j = j + 1;
+}
+let zf = encode(zeros);
+print("rle =", len(zf), decode(zf) == zeros);
+print("empty =", len(decode(encode([]))));
+print("check =", checksum(fromString("abc")));
+let allBytes = [];
+var b = 0;
+while (b < 256) {
+  allBytes.push(b);
+  b = b + 1;
+}
+print("bytes =", decode(encode(allBytes)) == allBytes);
+let compressed = [0x28, 0xB5, 0x2F, 0xFD, 0x64, 0x8C, 0x09, 0xB5, 0x01, 0x00, 0xD4, 0x02, 0x54, 0x68, 0x65, 0x20, 0x71, 0x75, 0x69, 0x63, 0x6B, 0x20, 0x62, 0x72, 0x6F, 0x77, 0x6E, 0x20, 0x66, 0x6F, 0x78, 0x20, 0x6A, 0x75, 0x6D, 0x70, 0x73, 0x20, 0x6F, 0x76, 0x65, 0x72, 0x20, 0x74, 0x68, 0x65, 0x20, 0x6C, 0x61, 0x7A, 0x79, 0x20, 0x64, 0x6F, 0x67, 0x2E, 0x20, 0x01, 0x00, 0xE5, 0x12, 0xF4, 0x55, 0x19, 0x9C, 0x27, 0x88, 0xF4];
+let compressedOut = decode(compressed);
+print("compressed =", len(compressedOut), toString(compressedOut) == text);
+
+// The encoder is deterministic and platform-independent: the same input gives
+// the same bytes on the VM, in a compiled image and in a WebAssembly module.
+let sentenceFrame = encode(fromString(text));
+print("encoded =", len(sentenceFrame), decode(sentenceFrame) == fromString(text));
+print("encoded hex =", hexEncode(sentenceFrame[0:16]));
+let four = [];
+var seed = 12345;
+var n = 0;
+while (n < 4000) {
+  seed = (seed * 1103515245 + 12345) % 2147483648;
+  four.push(48 + seed % 4);
+  n = n + 1;
+}
+let fourFrame = encode(four);
+print("four =", len(fourFrame), decode(fourFrame) == four);
+print("four hex =", hexEncode(fourFrame[0:16]));

@@ -4,25 +4,60 @@ Instructions for AI agents working on Oskel. The project conventions (the
 language specification, the architecture rules and the development phases) live
 in `DEVELOPMENT.md`; this file records how to deliver work and how to behave.
 
+The system-level description -- the value model, the runtime contract, the
+module ABI and the portability strategy -- is `docs/architecture.md`.
+Read it before changing the engine; `DEVELOPMENT.md` is the phase plan.
+
+Open backlog items are in `docs/BACKLOG.md`; a finished one moves to
+`docs/BACKLOG_CLOSED.md`, which keeps its full text and an index of every closed
+item. Item numbers are stable and never reused, so a `§N #M` reference that is
+not in `docs/BACKLOG.md` resolves in `docs/BACKLOG_CLOSED.md`. The closed
+index therefore never reuses a number the active list still answers: a
+closed item that would collide moves to the next free number (a sweep, not a
+rename, with every reference that meant it repointed in the same change),
+and `tools/backlog_numbers.py` -- CTest `backlog_numbers` -- fails the suite on
+a collision, on a number repeated inside one section, or on a reference that
+names an item neither file has.
+
 ## Delivery
 
 - **Bring the remote changes before starting any work.** Run
   `git fetch origin` and merge (or reset the base to) the current
-  `origin/develop` **before** creating the work branch. Do it again before
+  `origin/main` **before** creating the work branch. Do it again before
   opening the PR and after any other PR lands. Starting from a stale tree is
-  what turns a clean PR into a conflict: `develop` moves while the branch is
+  what turns a clean PR into a conflict: `main` moves while the branch is
   being written, and a later PR that touches the same lines makes the branch
   `dirty` without any push to it.
-- **Every finished task ends with a pull request against `develop`.** Do not
-  wait to be asked. `develop` is the base branch (CONVENTIONS.md).
+- **Every finished task ends with a pull request against `main`.** Do not
+  wait to be asked. `main` is the base branch (CONVENTIONS.md §2).
 - Branch naming: `feat/phase-X.Y.Z-<slug>`, `fix/<slug>`, `docs/<slug>`.
 - Commit messages: English, Conventional Commits, imperative summary.
   Author/committer `yasmramos <yasmramos95@gmail.com>`. **No AI attribution**
   of any kind (see Commit authorship below): no `Generated with ...`, no
   `Co-Authored-By:` bot trailers.
 - One logical change per commit.
+- **A pull request that changes the rendered UI must include screenshots.**
+  Attach at least one image of the new state to the PR body. When the change is
+  interaction-only, attach a short GIF (preferred) or two before/after frames:
+  a still image cannot show motion. Generate it from a real example with
+  `python3 tools/capture_ui_screenshots.py --only <name>` (add `--gif` for the
+  animated examples) or the headless `--dump` renderer, and commit the image
+  beside the example. A text-only description is not enough for a widget,
+  layout, theme or window change; a backend-only change that leaves the
+  display list identical may cite the existing screenshot instead.
+- **A defect you find is yours to fix.** When a run, a review or a failing job
+  turns up a bug outside the task you were given -- a red test on another
+  platform, a fixture that only passes on a fresh tree, a doc that drifted --
+  fix it in the same session, with its own commit (and its own PR when it is
+  unrelated), instead of reporting it as a caveat and moving on. A BACKLOG
+  entry is the last resort, not the first: it is for work that genuinely
+  cannot be done yet (a platform nobody can test, a design decision that is
+  not yours to take), and it has to name what unblocks it.
 - Before opening the PR: build clean and the full CTest suite green
   (`ctest` in the build directory).
+- **Never block the session on a build or a test run.** The user gets an
+  answer while the compiler runs, not after it: start the build in the
+  background, keep working, and monitor the log (see Build and tests).
 
 ### A pull request is not finished until it is mergeable
 
@@ -39,17 +74,20 @@ what is not true rather than reporting it as a caveat:
   API (`GET /repos/{owner}/{repo}/pulls/{n}`) — `gh pr view` and the tool that
   creates the PR both report the state as computed *before* the last push, and
   GitHub needs a moment to recompute after a push, so re-read until the field is
-  no longer `null`. A `dirty` state means a conflict with `develop`: merge
-  `develop` in, resolve it, re-run the suite, push. A `behind` state means the
+  no longer `null`. A `dirty` state means a conflict with `main`: merge
+  `main` in, resolve it, re-run the suite, push. A `behind` state means the
   branch needs the base merged in. Never open a PR and leave it conflicting.
-- **The base is `develop`**, never `main` (only a release targets `main`).
+- **The base is `main`.** The repository keeps one long-lived branch: every
+  task lands on `main` through a pull request, and a release is a tag cut on it
+  (CONVENTIONS.md §2). A PR based on `develop` names a branch that no longer
+  exists, and GitHub closes it the moment that base is deleted.
 - **Every CI job is green**, not just the one you expected to break. Read each
   failing job's log and name the real cause. A red job that is infrastructure
   (a registry 503, a runner image change) is re-run once and then reported as
   infrastructure, with the evidence — never as "probably flaky".
-- **The suite is green *on the merge commit*.** CI tests `develop` merged with
+- **The suite is green *on the merge commit*.** CI tests `main` merged with
   the branch, so a file another PR added after you branched is already in the
-  tree CI builds. Run `git fetch && git merge origin/develop` locally and run
+  tree CI builds. Run `git fetch && git merge origin/main` locally and run
   `ctest` before pushing, or a hard-coded path in someone else's new test will
   fail all eight runners (that is exactly how `vscode_grammar` broke).
 - **When several PRs are open at once, open them in dependency order and
@@ -66,10 +104,37 @@ what is not true rather than reporting it as a caveat:
 ## CI
 
 - Two workflows: `cmake-multi-platform.yml` builds and runs the full CTest
-  suite, and `artifacts.yml` builds the release artifacts. Both cover Linux,
-  Windows and macOS — keep the three in step. A platform missing from the
-  `cmake-multi-platform.yml` matrix passes CI while never being built, which
-  is how a macOS-only break slips through.
+  suite on every pull request, and `artifacts.yml` builds the release
+  artifacts. Both cover Linux, Windows and macOS — keep the three in step. A
+  platform missing from the `cmake-multi-platform.yml` matrix passes CI while
+  never being built, which is how a macOS-only break slips through.
+- `cmake-multi-platform.yml` carries a `netbeans` job beside the matrix: it
+  installs Apache NetBeans 32 (the `netbeans-32-bin.zip` from `dlcdn.apache.org`,
+  verified against Apache's `.sha512` and cached by version), points
+  `NETBEANS_HOME` at the unpacked platform and runs `netbeans_module`, which is
+  the only place `ant netbeans` compiles the module's NetBeans-facing classes
+  and the generated layer is read back. Without it the module build is skipped
+  on every runner and a Java source that stopped compiling ships green. One
+  Linux job covers it because the module's Java is portable; the job compiles
+  and validates the module, it does not start the IDE.
+- `artifacts.yml` does **not** run on a pull request or a branch push: a `v*`
+  tag publishes, and a nightly run at 02:00 UTC (plus a manual
+  `workflow_dispatch`) keeps the packaging path honest without building
+  installers on every PR. The gate for a pull request is
+  `cmake-multi-platform.yml` alone.
+- **A closed pull request cancels the run its branch still has queued.** Both
+  `cmake-multi-platform.yml` and `format.yml` also trigger on
+  `pull_request: closed`: the run joins the pull request's concurrency group,
+  so it cancels the run still queued (or running) for that branch, and every
+  job skips the event itself. A queued run is otherwise never cancelled when
+  its pull request is merged, and every merge left an eleven-job run behind —
+  31 of them waiting at once put jobs twelve hours back and cost a macOS job
+  the 24-hour limit. A push to `main` does not cancel the run in progress for
+  the same reason: the newest merge waits behind it, so a run reaches the end
+  and the merge commit is actually verified. The group is the **pull request
+  number**, never `github.ref`: on a `closed` event the ref names the base
+  branch, and a ref-keyed group made every merge cancel the `main` build
+  instead of its own.
 - The `cmake-multi-platform.yml` matrix is `os` × `c_compiler` with
   `include`/`exclude` pinning one `cpp_compiler` per job. Adding an `os` means
   adding its real compiler to `include` *and* excluding the impossible pairs,
@@ -93,9 +158,41 @@ what is not true rather than reporting it as a caveat:
   tree. Unpin only after a newer snapshot is verified to boot.
   `bare_metal_test` also carries its own `TIMEOUT 300`, so the next emulator
   regression costs five minutes instead of the whole job.
+- The `Format` workflow (`format.yml`) checks **only the lines the pull request
+  changes**, against the pull request's base sha, with `clang-format==23.1.5`.
+  A build-clean branch can still be red there, so reproduce it before pushing:
+  `pip install clang-format==23.1.5`, then
+  `git clang-format --binary clang-format --diff --extensions c,cc,cpp,h,hpp
+  <base-sha> -- . ':(exclude)src/core/unicode_case.cpp'
+  ':(exclude)include/unicode_case.h'`; `--diff` prints what it wants and exits
+  1, and the same command without `--diff` applies it. A hand-wrapped call that
+  clang-format would join onto one line is exactly how this fails while every
+  build is green.
+- **Every text file is LF, and `.gitattributes` is what enforces it.** A CRLF
+  working tree turns two tests red for reasons that look unrelated:
+  `oskel fmt --check` reports the file as one it would rewrite
+  (`filecheck.format_check`) and `std_docs` sees every committed `docs/std`
+  page as stale, because the checked-out bytes carry a carriage return and the
+  freshly rendered ones do not. Windows runners check out with
+  `core.autocrlf` on, so `* text=auto eol=lf` is what keeps the tree
+  byte-identical; `.bat`/`.cmd` are the exception and keep CRLF.
 
 ## Build and tests
 
+- **A build or a test run never blocks the session.** `cmake --build` and
+  `ctest` take minutes on this tree, so running them in the foreground leaves
+  the user without a reply while the tool waits, and a soft timeout can abort
+  the build halfway. Start them in the background with the output redirected to
+  a log and the PID recorded:
+  `cmake --build build -j4 > /tmp/oskel-build.log 2>&1 & echo $! > /tmp/oskel-build.pid`,
+  and the same shape for the suite from the build directory:
+  `(cd build && ctest --parallel 4) > /tmp/oskel-ctest.log 2>&1 &`.
+  Keep working on the next step (read the diff, review a file, prepare the
+  commit) and poll with `tail`, `grep` and `kill -0`; report the result only
+  after the process has exited and the log's final status has been read. Never
+  `sleep`-loop on it, never call a suite green before seeing its summary, and
+  never leave a background build orphaned: a failed one is read, fixed and
+  restarted in the same session.
 - `cmake -S . -B build && cmake --build build -j4 && (cd build && ctest)`.
   The suite globs `tests/*.oskl` and `examples/*.oskl` at **configure time**, so
   a new example or test needs `cmake -S . -B build` again before `ctest` picks
@@ -106,10 +203,29 @@ what is not true rather than reporting it as a caveat:
   never-assigned global, which `oskel build` refuses) fails the suite. It does
   not *run* the images -- several examples are interactive -- so the VM output is
   the reference. `tui_editor.oskl` is excluded from the build guard: it reads the
-  terminal through `extern "C"`, so it is a hosted-only program. On Windows the
-  guard *pins* the `args()` refusal for `full.oskl` (the freestanding image has no
-  command line, PHASE 10.3b) instead of skipping it, and fails once the argument
-  vector lands, so the exception cannot outlive the gap.
+  terminal through `extern "C"`, so it is a hosted-only program.
+- Full projects under `examples/<name>/` are outside the `examples/*.oskl`
+  glob. `examples/ledger` is driven by `oskelp.example_ledger`;
+  `examples/baremetal-hello` is driven by `oskelp.example_baremetal`
+  (`tests/run_example_baremetal.cmake`), which runs `oskelp check` and
+  `oskelp test`, builds the multiboot image and boots it under QEMU when
+  `qemu-system-x86_64` is on `PATH`. The kernel is a project, not a globbed
+  example, so adding or changing it does not need a new `examples.<name>` entry.
+- A user `@interface` may be **declared in one module and used in another**.
+  The parser probes the provider through `Parser::AnnotationScanner`, the fourth
+  module scanner beside enums, interfaces and classes (`ModuleScanners` in
+  `src/frontend/cli.cpp` cross-wires all four, and every driver must set it:
+  `cli.cpp`, `cli_emit.cpp`, `check.cpp` and `main.cpp` -- a driver that forgets
+  it rejects the imported use as `unknown attribute`). An import seeds the
+  spelling (`Route`, or `alias.Route` for a qualified import), the declaration
+  is validated against the provider's fields and defaults, and the AST records
+  the declaring module on `AnnotationUse::module`. A local declaration owns its
+  plain name; two imports binding one plain name to different modules is
+  `ambiguous annotation '@X'`, never a silent pick. A name starting with `_` is
+  private and the scanner must not export it. A selective import of an
+  annotation is accepted by `compileImport` as a compile-time export with no
+  table entry, which is why the annotation map is consulted there and why
+  `--annotations-json` reports the declaration only in its own module.
 - `@Test` marks a top-level `fn` with no parameters and a `void` (or omitted)
   return type; `Test` is reserved like `MustUse`, so `@interface Test` is an
   error. `oskelc --list-tests <file> [-o <out>]` (and `oskel --list-tests`) is
@@ -156,6 +272,39 @@ what is not true rather than reporting it as a caveat:
   `.oskel/deps` (`prepareProject(..., materialize=false)`). Paths are normalized
   to forward slashes, and the schema is documented in `docs/oskelp.md`; keep the
   e2e assertions in `tests/run_oskelp_case.cmake` in step with it.
+- Annotation processors live in `tools/oskelp/src/oskelp/annotations.oskl` and
+  hang off `commands.oskl`'s `_prepareProject(manifestPath, locked, process)`,
+  which every compiling command calls; `metadata` and `annotations` pass
+  `process = false`, because they report the model instead of building it. The
+  hook is a module-level function, not a call inside `project.prepare`, because
+  `annotations.oskl` imports `project` for `run`/`findTool` and a reverse import
+  would be a cycle. The model is the compiler's: one `--annotations-json` per
+  module under `src/` into `target/annotations/`, merged by **string
+  concatenation** into `{"formatVersion", "package", "modules": [<doc>, ...],
+  "generated": [{"module", "processor"}, ...]}` (no second JSON writer), which
+  is also what `oskelp annotations` prints. A
+  processor is an ordinary Oskel *program* (top-level code, not `fn main`,
+  which never runs) receiving `args()[0]` = the model and `args()[1]` = the
+  output directory, and it needs `$OSKEL` (the engine), not just `oskelc`. The
+  processors run in **rounds** (`kMaxRounds = 8`): each round re-collects the
+  model, so a module one processor generated is an ordinary module of the next
+  round; a processor's own output is removed from the document it reads (the
+  `generated` list is how the runner knows whose it is, and how a processor can
+  see that a module is generated); and a round whose processors leave `output`
+  byte for byte unchanged ends the pass. A processor that keeps generating new
+  modules fails with `annotation processing did not settle after 8 rounds: a
+  processor keeps generating new modules` (exit 1) instead of looping. The
+  output directory must be strictly inside `src/` -- the one module root, and a
+  value naming `src/` itself would be deleted by the refresh -- and is cleared
+  on every run, so a stale generated module cannot survive. A generated module
+  keeps the class-module rule: a PascalCase file name must export exactly one
+  public name, so a generated namespace module is lowercase. A dependency
+  exposes exactly `src/<package>/` (materialised as `.oskel/deps/<name>/`), so
+  a package a consumer imports must generate inside `src/<name>/`; the default
+  `src/generated` is for an application. `oskelp publish` runs the member's
+  processors before copying and ships the processor files, so the published
+  copy is current and still builds on its own, and it refuses a processor that
+  lives outside the package directory.
 - The bare-metal boot tests need `qemu-system-x86_64` (`apt install
   qemu-system-x86` on Debian/Ubuntu, `brew install qemu` on macOS, `choco
   install qemu` on Windows). Without it `bare_metal_test` skips the
@@ -167,6 +316,30 @@ what is not true rather than reporting it as a caveat:
 - `oskel build` prints lowering errors (unsupported builtins, unlowered
   opcodes) and exits 65 without writing a binary; it never emits a
   mis-compiled one.
+- `oskelp` (`tools/oskelp`) is implemented in Oskel. The `oskelp` executable is
+  a launcher (`tools/oskelp_launcher.cpp`) that finds `oskel` and the source
+  tree and runs `oskel --no-jit tools/oskelp/src/oskelp/main.oskl`; there is no
+  C++ copy of the project manager. A command-line change lands in
+  `tools/oskelp/src/oskelp/main.oskl`; `oskelp.oskl_suite` runs the package
+  suite through the launcher, `oskelp.oskl_native` builds the same program with
+  `oskel build --mode hosted` and runs the suite through that image where the
+  AOT backend can run, and `oskelp.end_to_end` drives the whole workflow. Its
+  `tools/oskelp/tests/*.oskl` are globbed at **configure** time like the rest.
+  Probe `build/oskelp <command> ...` before changing a message: the suite pins
+  the wording, and one failure is worded differently per command. An unknown
+  option is
+  `oskelp <command>: unknown option '<arg>'` (64) except in `outdated`, which
+  has no unknown-option branch and calls a stray option an *unexpected
+  argument*; `--` is an unknown option to the hand-written commands, an
+  unexpected argument to the project ones and forwarded by `run`; and a valued
+  option with no value is `oskelp: option '--target' needs an argument`, with
+  the bare `oskelp:` prefix rather than the command's. `-h` prints the help and
+  stops. `--name=value` is accepted.
+- `OSKEL_MODULE_ROOT` leaks into CTest: exporting it in a shell to run one
+  script makes every later module test fail in 0.01 s with a missing-module
+  error, because CTest inherits the variable. Pass it per command
+  (`OSKEL_MODULE_ROOT=... ./build/oskel -c file`) and run the suite with
+  `env -u OSKEL_MODULE_ROOT ctest`.
 - Every `tests/*.oskl` script the AOT backend can compile belongs to
   `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which drives
   `tests/build_binary.cmake` for each one (build with `oskel build`, run both
@@ -201,8 +374,11 @@ what is not true rather than reporting it as a caveat:
   has no member 'nope'`), the two-operand form (`cannot compare 'int' with
   'string'`, `operator 'in' is not supported for 'int' and 'int'`,
   `unsupported operand types for '+': 'int' and 'string'`) and the callback
-  method's own name (`map() must be a function, got 'int'`). The only tail
-  still missing is the FFI struct-field name (BACKLOG §6 item 25). The file
+  method's own name (`map() must be a function, got 'int'`). The FFI
+  struct-field name is covered for a callback's returned struct, nested path
+  included (`the struct returned by a callback, field 'p' is missing field
+  'y'`); a struct *argument* still reports the generic extern-type message.
+  The file
   builtins name the function too (`fsRead() expects a file handle`), and
   `$slice` checks the receiver before the bounds so `5[1:2]` names the receiver
   in both engines.
@@ -250,16 +426,75 @@ what is not true rather than reporting it as a caveat:
   label". A new non-label field must trip the `static_assert`, not shift every
   handle by one. `RuntimeHandles` (`include/native/entry.h`, the prelude's
   handles) had the same hand-written list and now uses the same sweep.
+- **The builtin vocabulary has one owner: `include/native/builtin_catalogue.h`.** Every
+  engine writes the same 91 names by hand -- the VM's `addNative` registry, the
+  x86-64 lowerer's seed table and the WebAssembly backend's `name == "..."`
+  dispatch -- so a builtin added to one and forgotten in another only fails when
+  a program runs on the other engine (the WebAssembly backend seeds a missing
+  name as a trapping closure, a run-time failure on Node and WASI alone). The
+  table gives each name a family that says *why* a destination lacks it:
+  `Core` (all three engines), `Files` (WebAssembly reaches it through the
+  host's file imports), `Threads`, `Loader`, `Errno` (hosted surfaces
+  WebAssembly has none of) and `HostAddress` (`cstrAt`, which dereferences a raw
+  address and is meaningless in linear memory). The x86-64 backend's bare-metal
+  and freestanding rejection loops read their names from
+  `namesOf<Family>()`, and `tests/check_builtin_catalogue.cmake` (CTest
+  `builtin_catalogue`) verifies that the VM and the x86-64 backend implement
+  every name and the WebAssembly backend exactly `Core` + `Files` -- and that no
+  engine has a name the table does not declare.
+- **The runtime's text has one owner: `include/native/messages.h`.** A runtime
+  error is observable through `pcall`, so the three engines must word the same
+  failure identically -- and the AOT wording must start with the VM's. The
+  sentence used to be typed once per engine (`rt.fail("...")`,
+  `addText("...")`, `pool.addString("...")`), which is how a reworded message
+  landed on one engine while the others stayed right. The header owns 143
+  shared sentences and fragments (a name ending in `Fragment` is a piece an
+  engine concatenates: a prefix a type name follows, or the `, got '` tail);
+  the VM, the x86-64 runtime and the WebAssembly backend reference the
+  constants, and `tests/check_message_parity.cmake` (CTest `message_parity`)
+  fails when a quoted copy of one comes back into an engine. It skips comment
+  lines, so a comment may still describe a message.
+- **The bound method vocabulary has one owner: `include/native/methods.h`.**
+  It lists every `(name, owner, selector)` the four receivers answer -- array
+  24, map 10, string 24, range 2 -- and the *bodies* stay per engine, because a
+  body is emitted code. The x86-64 backend generates its `has*Methods` gates and
+  its `repr` display islands from it (so a bound method's name and its selector
+  cannot disagree), and `wasm.cpp` pins its own selector-numbered table to the
+  vocabulary with a `static_assert` on the (name, owner) set. The VM's four
+  binders are hand-written `if (name == "...")` chains that no compiler can
+  inspect, so `tests/check_method_parity.cmake` (CTest `method_parity`) reads
+  them and compares the per-owner sets: a method added to the vocabulary without
+  a VM binder, or the other way round, fails the suite. Adding a method means an
+  entry here, a body in each engine that must support it, and -- for x86-64 --
+  a `methodLabel(...)` entry in the binder table (the table's order *is* the
+  selector order).
+- **The boxed value layout has one owner: `include/native/value.h`.** It
+  derives every offset and size the emitters address (`offsetof`/`sizeof`) and
+  pins them with `static_assert`s, so a layout change is one edit that either
+  follows through every backend or fails to compile in all of them. The
+  x86-64 lowering and runtime, the arm64 lowering and `wasm.cpp` read
+  `kAotValueSize`/`kAotValuePayloadOffset` and the container offsets from it;
+  `src/core/value.h` does the same for the hosted `Value` (`kValueSize`,
+  `kValuePayloadOffset`), which is the layout the JIT's frame addresses as
+  memory. Never write `+ 8` or `* 16` for a value slot in a backend: five
+  hand-written copies is how the WebAssembly map header drifted to five words
+  (40 bytes, `className` at 24) while x86-64 had seven (56, at 40) and both
+  called themselves "shared with `native/value.h`". WebAssembly now uses the
+  x86-64 header and leaves the lazy-index words zero, because it scans.
 - The AOT arena is not a fixed region: when an allocation no longer fits,
   `oskel_alloc` calls `oskel_arena_grow`, which maps a fresh chunk
   (`mmap` freestanding Linux, `VirtualAlloc` freestanding Windows, `malloc`
-  hosted, the same chunk size as the initial 1 MiB unless the request is
-  larger), repoints the r13/r14 cursor/end pair at it and retries. The
-  exhausted chunk is abandoned, so peak memory is the sum of the chunks -- a
-  bump region has no free -- but no region size caps a program any more. Bare
-  metal has no page allocator and binds the grow handle to a thunk that returns
-  0, so its `.bss` region stays the hard ceiling and the allocator reports
-  "out of memory" there, never a pointer past the segment.
+  hosted), repoints the r13/r14 cursor/end pair at it and retries. A chunk is
+  `max(request + reserve, 1 MiB, 2 * the chunk it follows)`, so a workload that
+  keeps outgrowing one chunk converges on a chunk large enough for it instead of
+  mapping the same size forever. The chunk it leaves is abandoned -- a bump
+  region has no free -- so peak memory is the sum of the chunks, but no region
+  size caps a program any more. Every chunk carries a footer at `[kAotArenaEnd]`
+  (its base and its length, 16 bytes the allocator never hands out); the base is
+  what lets a rewinding frame tell whether its mark still lies in the current
+  chunk. Bare metal has no page allocator and binds the grow handle to a thunk
+  that returns 0, so its `.bss` region stays the hard ceiling and the allocator
+  reports "out of memory" there, never a pointer past the segment.
 - `oskel_alloc` clobbers **only** rax (the result) and the r10/r11 scratch pair;
   every other register survives. That is not the System V convention, but the
   emitted helpers are written against it -- `oskel_concat` reads the second
@@ -269,16 +504,19 @@ what is not true rather than reporting it as a caveat:
   program crash the moment the first growth ran; if a helper needs to follow
   System V across an allocation, it must save its own state first.
 - A runtime error in a compiled binary names the source position
-  (`oskel: FILE:LINE: <message>`), so a failure is locatable without a
-  debugger (PHASE 7g.3). The lowering publishes the line into a hidden global
-  before the instruction runs, deduplicated per line change **and always
-  republished at a jump target** — a fall-through path can skip the store that
-  published, so an `if` inside a loop would otherwise report a stale line. The
-  path travels in the `.oskc` chunk, which is what makes a build from the image
-  emit the same bytes as a build from the source. `--no-source-positions`
-  drops both the store and the path and reproduces the historical freestanding
-  image byte for byte; that flag is the frozen-image escape hatch, and removing
-  it breaks the byte-for-byte contract below.
+  (`oskel: FILE:LINE:COL: <message>`), quotes the failing line with the VM's
+  caret, and prints the same bounded `stack trace:`, so a failure is locatable
+  without a debugger (PHASE 7g.3). The lowering publishes the line and column
+  into hidden globals before the instruction runs, deduplicated per position
+  change **and always republished at a jump target** — a fall-through path can
+  skip the store that published, so an `if` inside a loop would otherwise
+  report a stale position. The path travels in the `.oskc` chunk, which is what
+  makes a build from the image emit the same bytes as a build from the source;
+  `oskel build` also reads that `.oskl` so the snippet can quote it (a missing
+  file loses only the snippet). `--no-source-positions` drops the stores, the
+  path, the embedded text and the trace and reproduces the historical
+  freestanding image byte for byte; that flag is the frozen-image escape hatch,
+  and removing it breaks the byte-for-byte contract below.
 - The AOT backend has two link modes (`LinkMode`, PHASE 7f.3/7f.4), chosen on
   the command line and never in the source: `freestanding` (the default on
   Linux and Windows) is the self-contained image (no libc, no linker, `ldd`
@@ -316,8 +554,29 @@ what is not true rather than reporting it as a caveat:
   surface; `tests/native_build_ui.oskl` is its VM/AOT fixture.
 - `std.io` is **in-memory text streams, not file I/O**. `StringReader` and
   `StringWriter` are classes (maps with closures), and `splitLines`/`joinLines`
-  are free functions. `tests/62_std_io.oskl` is the VM test and
+  are free functions. `tests/116_std_io.oskl` is the VM test and
   `tests/native_build_io.oskl` the VM/AOT/WASM parity fixture.
+- `std.os.process` is the one standard-library module that is **hosted-only by
+  import**. It declares the C library's `getenv` and `system`, so the compiler
+  records the requirement on the module (`HostRequirements::process`, the
+  `kOskcNeedsProcess` header bit) and `runBuildCommand` refuses it by name --
+  `std.os.process requires a hosted binary; add '--mode hosted'`, or
+  `std.os.process is unavailable on WebAssembly; it runs the host shell` -- with
+  exit 65, rather than letting the lowerer report whichever symbol it reaches
+  first. It is deliberately **not** re-exported from `std.os`, which must keep
+  building freestanding: a re-export is a `GETGLOBAL` of a host binding, and it
+  would drag every `cwd`/`chdir` program into the same refusal. `env`, `hasEnv`
+  and `envOr` wrap `getenv` because the raw binding answers a `cstring` (NULL
+  when the variable is unset); `exec` decodes the POSIX wait status (exit code in
+  the high byte, a signal death as `128 + signal`) and answers the code directly
+  on Windows, and both `-1` and `0xFFFFFFFF` mean "the shell did not start"
+  because the ABI may hand the value back either way. `exec` runs the *shell*,
+  so `shellQuote` is part of the contract: POSIX single quotes with `'\''` for
+  an embedded quote, `cmd.exe` double quotes with a doubled embedded one.
+  Fixtures: `tests/94_std_process.oskl` (VM, all three platforms),
+  `tests/native_build_process.oskl` (`oskel.build_process_hosted`, VM parity)
+  and `tests/aot/process_needs_host.oskl` (`oskel.build_process_requires_host`
+  and `oskel.build_process_rejects_wasm`).
 - `std.fs` is the disk module, split three ways: the facade (`std.fs`), the
   class module `std.fs.File` and the namespace `std.fs.dir`. The streaming half
   (`fsOpen`/`fsRead`/`fsWrite`/`fsSeek`/`fsClose`, plus `readFile`,
@@ -339,7 +598,7 @@ what is not true rather than reporting it as a caveat:
   "needs a file system" message, never a mis-compiled image. `listDir` sorts
   in `std.fs.dir`, so the host order does not reach the program. Fixtures:
   `tests/native_build_fs.oskl` (both halves, freestanding parity),
-  `oskel.build_fs_hosted` (hosted parity) and `tests/64_std_fs.oskl` (VM
+  `oskel.build_fs_hosted` (hosted parity) and `tests/118_std_fs.oskl` (VM
   directory/error paths). The `fsClose` emitter saves only `rbx`, so it
   reserves 8 extra bytes before
   calling the close thunk: Windows C APIs require `rsp` 16-byte aligned at the
@@ -353,6 +612,19 @@ what is not true rather than reporting it as a caveat:
   and exit 1 where a runtime error must exit 70. The `$wait` descriptor path is
   the one frame that allocates and then fails; the Windows wait binding now
   makes it succeed, so no fixture reaches that refusal there any more.
+- `std.toml` is the format `oskel.toml` and `oskel.lock` are written in, and
+  the manifest layer the Oskel `oskelp` uses. A document is the
+  language's own model -- a table is a `map`, a table array an array of maps --
+  so the module needs no new type. `parse`/`tryParse` report
+  `std.toml: line:column: reason`, `render` sorts keys and writes scalars before
+  sub-tables, and `setValue`/`removeKey` edit the **text** so comments, blank
+  lines and the file's CRLF survive an edit, which is what `oskelp add` and
+  `oskelp remove` need. Multi-line strings and the date/time types are out of
+  scope on purpose: a manifest uses neither, and a date is kept as the text it
+  was written as. Fixtures: `tests/141_std_toml.oskl` (VM),
+  `tests/native_build_toml.oskl` (the same file built by
+  `oskel.build_binary_toml` and `oskel.build_wasm_toml`, so the module stays on
+  the portable primitive surface).
 - A module whose last path segment is **PascalCase** is a **class module**
   (`docs/language.md` §18.6). It exports exactly one public name, the file name,
   and every other top-level name starts with `_`. `import std.io.StringReader;`
@@ -373,6 +645,22 @@ what is not true rather than reporting it as a caveat:
   leaf in `namespaces_` and `ensureNamespace` reads the existing table; do not
   put back a bare `SETTABLE` for the leaf, because that drops the child paths
   (and a class path such as `std.io.StringReader` that was bound first).
+- A `struct` is compile-time metadata, so an importer cannot read it from the
+  module table: the shape travels through a probe. `Parser::StructScanner` (the
+  same cached per-module scan the enum, interface, class and annotation
+  scanners use) feeds `seedImportedStructs`, which makes the name a type name
+  and a literal form in the importing module, and
+  `Compiler::registerImportedStructs` records the fields so
+  `compileStructLiteral` validates an imported literal against the other file's
+  declaration. **Both the root chunk and every block need the call**: the root
+  has its own registration list in `compileTopLevelBody`, and a call only in
+  `registerBlockMetadata` leaves every top-level import unregistered, because
+  imports are top-level only. A selective import may name a struct even though
+  it binds nothing, like an interface or an annotation. Two traps when adding
+  another metadata kind: the dotted-name lookahead starts at offset **0** after
+  `match(Tok::Ident)` (the name is already consumed), and the compiler's
+  selective-import validation needs the new kind or the import is reported as
+  "has no export named".
 - `sort`/`sorted` are the only collection methods whose comparator is arbitrary
   program code, so their AOT body calls back through `oskel_call` from inside a
   bottom-up stable merge sort (a recursive one would deepen the program's stack
@@ -543,7 +831,7 @@ what is not true rather than reporting it as a caveat:
   `pcall` handler that recovers would leave the channel locked forever. A handle's
   numeric value is **not** comparable across engines: the VM numbers threads,
   mutexes and channels from one `nextId_` counter while the image keeps one table
-  per surface (BACKLOG §6 item 43), so a fixture must never print a handle and
+  per surface (BACKLOG §6 item 60), so a fixture must never print a handle and
   an error that names one is only comparable by its tail. Fixture:
   `tests/native_build_thread_channel.oskl` -- an unbounded FIFO of mixed types,
   a channel bounded at two with a producer and a consumer (a lost wake-up hangs
@@ -580,11 +868,18 @@ what is not true rather than reporting it as a caveat:
   links `tests/hosted/memory_struct_helper.c`, because no libc symbol exercises
   that shape), and `tests/native_build_extern_struct_win64.oskl` with
   `tests/hosted/win64_struct_helper.c` the Windows-only shapes. A struct passed
-  to a callback is rejected by both engines, and a struct in the *fixed prefix*
-  of a C variadic is unimplemented -- `validateSignature` refuses it with a
-  dedicated message on both engines rather than mis-compiling the call (PHASE
-  7f.14, BACKLOG §6 item 45); a scalar prefix and a struct in the tail walker's
-  own paths are done.
+  to a callback is rejected by both engines. A struct in the *fixed prefix* of a
+  C variadic works on both, because the prefix is placed by the ordinary struct
+  path -- `callDynamic` in the VM, and in the thunk one `AotThunkParam` per
+  eightbyte, so the tail's `fixedGpr`/`fixedSse` counts count eightbytes and a
+  class-MEMORY struct travels in `stackArgs` -- and only the tail is special
+  (PHASE 7f.14, BACKLOG §6 item 45). What the AOT backend still refuses is a
+  fixed prefix that *spills*: the tail's outgoing area is reserved below the
+  fixed frame, so the prefix must stay in the registers. That limit predates the
+  struct case, applies to scalars too, and now has a dedicated message naming the
+  rule (`tests/errors/variadic_prefix_spill.oskl`) instead of the generic "no
+  stub". `tests/native_build_variadic_prefix.oskl` runs the three supported
+  shapes against the VM through the preloaded helper.
 - A bound method call allocates nothing, on either backend (BACKLOG §6 items 35
   and 39). `xs.push(i)` compiles to `GETTABLE R[a], R[b], <const name>` plus the
   argument evaluations and `CALL R[a], n`, so the two instructions are **not**
@@ -626,9 +921,96 @@ what is not true rather than reporting it as a caveat:
   Measured effect: `fib` 48.7 -> 27.8 ms, a 20M-iteration loop 350 -> 137 ms.
   The remaining gap is the call itself (`oskel_call` plus the argument window
   copy and the arity check in the callee), ~10 ns against ~1.5 ns for C.
+  A frame stores the closure it was entered with in the `self` slot only when
+  a proto can read it back: `GETUPVAL`/`SETUPVAL` walk the captured cells
+  through it and a `CLOSURE` can re-export an upvalue the frame has, and
+  neither exists without an upvalue table (`frame.writesSelf`). The slot stays
+  reserved, because the frame shape is fixed, but the store is gone -- 22 772
+  of them over the 218 AOT fixtures, 62 080 bytes of `.text`. Do not reuse
+  `frame.hasSelf` for this: that flag means "this is a function proto, not the
+  root chunk", and it decides which epilogue a `RETURN` emits and whether a
+  `HALT` is rejected, so clearing it for a proto with no upvalues makes the
+  frame run the root epilogue and mis-compiles the body.
+  A function's epilogue ends in `leave` (`c9`), not `mov rsp, rbp; pop rbp`:
+  one byte instead of four and one instruction instead of two, on every
+  `RETURN` of every proto. Over the 218 AOT fixtures that is 234 354
+  instructions and 714 032 bytes of `.text` fewer, and `fib` does not move
+  (17.6 against 17.8 ms over 21 runs), because the `leave` uop count is the
+  same as the pair it replaces on the cores we measured.
+- An `int` constant a `LOADK` defines for its only consumer is folded into
+  that consumer, and the `LOADK` is not emitted at all: `x + 1` is one
+  `add $1` instead of two stores, two loads and a tag check. The fold is the
+  carry's trade one instruction wider, and it proves the same things -- the
+  `LOADK` is the value's last use (`plan.values[].last == def + 1`, so nothing
+  else reads the slot), neither instruction is a jump target, and the consumer
+  is `ADD`/`SUB`/`MUL` or one of the six comparisons. A constant beyond `imm32`
+  goes into the payload register rather than an immediate, and a folded operand
+  is materialized as a tagged value on the helper's path, which is what keeps
+  `double + 1` and the operand-type message right. Two shapes must **not**
+  fold: a `LOADK` in a concat chain or feeding one (`chainedIndices`), because
+  the chain stages its parts by reading their slots, and anything the promoting
+  pass owns. A folded `LOADK` writes no register, so the **carry survives it**:
+  the consumer still skips the load of the side the previous `ADD` left in
+  `rdi:rsi` (dropping the carry there cost `x + 1 + 2` a reload per chained
+  operation). Measured over the 196 AOT fixtures: 373 804 instructions and
+  1 376 856 bytes of `.text` fewer, with no image larger. The timings (`fib`,
+  `arith`, `classes`) stay inside the placement noise §6 item 59 documents, so
+  the counts are the metric of record here.
+  `tests/native_build_int_const_operand.oskl` pins both operand positions, the
+  imm32 and register forms, the refusals, the slow path and the carry.
+  The fold reaches **every scalar type** (`int`, `bool`, `nil`, `float`,
+  `double`) and the consumers that read one value rather than a pair: `RETURN`,
+  `SETTABLE` (both the index and the member form), `SETGLOBAL` and `MOVE`, which
+  is where most of it lands -- 108 633 `LOADK`+`RETURN` and 60 928
+  `LOADK`+`SETTABLE` in the fixture corpus. A string keeps its `LOADK` (its
+  bytes are a label the definition emits), and a constant in an argument window
+  or an interpolation keeps its slot (the window and the concat chain read
+  slots). Measured over the 218 AOT fixtures against `main`: 375 050
+  instructions and 1 019 536 bytes of `.text` fewer, no image larger. The
+  consumer checks the folded register (`foldedOperand(folded, instr.a)`), which
+  is what caught a `memberSet` branch that skipped the `LOADK` without
+  consuming it. Fixture: `tests/native_build_typed_constants.oskl`.
+- The loop register promotion covers an `int` **global**, not only a local
+  (BACKLOG §6 item 42): the body keeps the value in a register and
+  `emitPromotedPublish` writes the global table once, at the exit label, so the
+  loop condition, a `break` and the loop ending all leave it consistent --
+  `promotedOpcode`'s ban on `CALL` is what makes nothing else able to observe it
+  mid-loop. The gate is `globalsWrittenNonInt`, the greatest fixed point of
+  "every `SETGLOBAL` of the name in the chunk stores a slot `slotTypes` proves
+  `Int`" (assumed proven on the way in, so `acc = acc + i` grounds itself in its
+  own initialiser), plus "the loop's read is not a `checkedGlobalReads` read",
+  because an unset global is `nil`, not `0` -- which is also why a function loop
+  reading a top-level `var` stays unpromoted. `IntGlobals` is the parameter that
+  lets `slotTypes` type a `GETGLOBAL` result, and `promotedLoops` is its only
+  caller: an emitter must never start trusting a global. Three traps, each a
+  mis-compile first: `instrReadsReg` must not read `GETGLOBAL`'s or
+  `SETGLOBAL`'s `b` (a constant index, not a register); `LOADK` still writes its
+  register when it owns one, because a slot reused by another value in the range
+  otherwise keeps the previous iteration's payload (`g = 7` published 4); and a
+  store of a *pure* constant (a register with no entry in `loop.values`) keeps
+  the unpromoted path instead of reading a slot nothing wrote.
+  `tests/native_build_loop_globals.oskl` pins both halves against the VM.
 
-- The AOT arena is a bump allocator with no reclamation; PHASE 14.1 hands it
-  back per frame. A proto rewinds the cursor to its entry mark on return when
+- `ADD`/`SUB`/`MUL` leave their result in **rdi:rsi**, the pair every binary
+  helper takes its left operand in, and `lowerInstruction` carries the slot it
+  wrote to the next instruction when the instructions in between are
+  transparent (`LOADK`, `MOVE`, `GETLOCAL`, an unchecked `GETGLOBAL`), so the
+  consumer skips its two loads. The set is a whitelist, not a rule about
+  "cheap" opcodes: `SETGLOBAL` stages its value in **rsi**, so adding an
+  instruction to it without reading its emission mis-compiles the next
+  consumer, and a jump target always drops the carry. `oskelc` images shrink by
+  the instructions removed, but the suite's timings do not move: they are
+  placement-bound, a 12-byte shift of the image is worth 2x on `arith`
+  (BACKLOG §6 item 59).
+
+- The AOT arena is a bump allocator, and three layers hand it back: the frame
+  rewind (14.1), the implicit loop mark and the explicit `mem.scoped` pair, and
+  a mark-and-sweep collector (14.2) reached from `oskel_alloc`'s failure path
+  and enabled on every target -- so a value that escapes to a global is
+  reclaimed too (1M JSON lines: 1.08 GB -> ~10 MB). The design record, including
+  the rules each crash taught, is `docs/phase14-arena-design.md`; do not
+  reintroduce a statement here that the collector makes false.
+  A proto rewinds the cursor to its entry mark on return when
   nothing it allocates can outlive the frame: it has no
   `SETGLOBAL`/`SETUPVAL`/`CLOSURE`/`SETTABLE`, and every `CALL` targets a
   builtin that does not retain its arguments (`kPureBuiltins` in
@@ -638,10 +1020,77 @@ what is not true rather than reporting it as a caveat:
   `return` of a frame-built value is never freed. A new pure builtin belongs in
   that list; a builtin that stores its argument must never be added to it, or
   the caller frees memory the callee still holds. A proto that does not qualify
-  emits byte-for-byte the same code as before (no frame slot, no mark). What
-  the marks cannot reclaim is a value that reaches a global, a later frame or a
-  caller's array -- that needs a collector, and `tests/native_build_arena_scope.oskl`
-  pins both halves.
+  emits byte-for-byte the same code as before (no frame slot, no mark).
+- The **implicit loop mark** extends the same rewind to every iteration:
+  `Compiler::arenaLoopIsEligible` wraps a `while`/`do`/`for`/`for-in` whose body
+  provably keeps its allocations to itself in `ARENA_MARK`/`ARENA_RELEASE`, and
+  emits the release at the back edge *and* once after the loop (so a `break`,
+  the final condition's temporaries and the exit path are handed back too).
+  Three rules, each a real mis-compile first. **Only a plain variable may be
+  assigned, and only a scalar**: a write into a container can reallocate its
+  storage above the mark while the container still points at it
+  (`out[len(out)] = 0` on an array declared outside the loop), and an
+  interpolated key is stored in the map (`m["k${i}"] = v`), so both escaped.
+  **A loop that provably allocates nothing gets no pair**: the interpreter
+  would pay two instructions per turn for garbage that does not exist, and
+  `arith`'s `(acc + i) % 1000` must stay untouched. **The release goes after
+  the `continue` target** -- skipping it keeps garbage alive, releasing at the
+  target would free a value the next turn reads.
+  The pair is two opcodes, not calls to `arenaMark()`/`arenaRelease()`: the JIT
+  refuses a proto that calls anything, so calls would cost every loop its
+  compilation, and the interpreter would pay two global lookups per turn. The
+  VM answers the mark with `0` and ignores the release (it reclaims through the
+  cycle collector), which is why the value is never observable and the three
+  engines stay comparable; the AOT's mark is the real `r13` cursor and its
+  release is one call to `oskel_arena_rewind`, which shares the clamp with the
+  builtin (`emitArenaRewindBody`). The analysis reads the *type* of a local
+  (`arenaShapeOf`), so a `var` whose initializer is a scalar is scalar; an
+  unannotated parameter, a member read, a ternary of two unknowns and every
+  string are not. An **assignment** answers the shape of the value it stores
+  (`s = s + i * 2` is scalar), and that case is what keeps a loop like `arith`'s
+  free of the pair: without it every loop that assigned anything looked like it
+  allocated, and the `oskel_arena_rewind` call at the back edge cost 175 ms
+  against 12 ms for the same 20 000 000-iteration loop. A compound operator
+  combines both sides (`s += 1` on a string stays unknown) and `++`/`--` answer
+  the target. `tests/native_build_arena_loop_scope.oskl` is the fixture and
+  `compiler_test`'s `testScalarAssignmentLoopHasNoArenaScope` pins the absence
+  of the opcodes.
+- A frame that outgrows its chunk must not rewind to a mark the end register no
+  longer describes: the cursor would be paired with a foreign chunk's end, and
+  the next allocation would hand out memory past that mapping. The epilogue
+  therefore range-checks the mark against the **current** chunk's `[base, end)`
+  -- read from the footer at `[kAotArenaEnd]` -- and, when the mark is outside,
+  keeps the chunk the frame grew into and restarts it from its base. Never
+  compare two chunks' bases to decide this: `mmap` hands addresses out
+  *downward*, so a later chunk usually sits below the one it replaced, and a
+  `mark >= base` test rewound into the old chunk and mapped a fresh one on every
+  call (a 200-call `str(bigArray)` loop reached ~1 GB and then failed to map).
+  What the marks cannot reclaim is a value that reaches a global, a later frame
+  or a caller's array -- that needs a collector.
+  `tests/native_build_arena_scope.oskl` pins the plain rewind,
+  `tests/native_build_arena_reuse.oskl` the growth half, and
+  `oskel.build_binary_arena_reuse_limit` runs the image under `ulimit -v`
+  (`OSKEL_RUN_LIMIT_KB` in `tests/build_binary.cmake`, which also asserts the
+  ceiling is really in force) so a per-call chunk costs a failure, not a swap.
+- The **explicit** arena scope is `arenaMark()`/`arenaRelease(mark)` plus
+  `std.mem.scoped(body)` (BACKLOG §6 item 49). `arenaMark` answers the cursor as
+  an `int`, `arenaRelease` rewinds it, and a mark outside the current chunk
+  restarts that chunk from its base -- the epilogue's fallback, so any integer
+  is safe to pass and a forged mark costs a wasted chunk, never a crash. The
+  pair is seeded on every target and every engine: the AOT pair is two `mov`s on
+  `r13` with the arity/type guards, the module's cursor is its one mutable
+  global (`gget`/`gset`, ignoring a mark past the cursor), and the VM has no
+  arena at all, so its mark is `0` and its release is a no-op. A mark is
+  therefore **not** comparable across engines: never print one.
+  `std.mem.scoped` releases only when the body answered a scalar (`nil`, `bool`,
+  `int`, `float`, `double`), because a string or a container built inside the
+  block lives in the memory the release hands back; a body that raises leaves
+  its block unreleased, and there is no `defer` in the wrapper because
+  WebAssembly has no such statement. Fixtures:
+  `tests/native_build_arena_release.oskl` (VM/AOT parity plus the 48 MiB
+  ceiling, 258.8 MB -> 5.2 MB on the same loop) and
+  `tests/native_build_wasm_arena_release.oskl` (the module, same shapes and
+  sizes; its render became linear with BACKLOG §6 item 62).
 - A builtin whose argument window the AOT backend walks by hand has to read
   `args[i]` **downward**: `slotOffset` is `-16 * (index + 1)`, so `args[1]` sits
   16 bytes *below* `args[0]` (`-16` tag, `-8` payload), not at `+16`/`+24`. A
@@ -690,10 +1139,10 @@ what is not true rather than reporting it as a caveat:
   arithmetic, bitwise, shift and power helpers name the operator from the
   selector they already receive (`unsupported operand types for '+': 'int' and
   'string'`), and a shift by a non-integer reports that pair rather than the
-  count range. One tail is still truncated: the FFI struct-field name (`the
-  struct returned by a callback is missing field`), which names a C layout
-  field; its names are static, so the fix is a pre-built message per field
-  (BACKLOG §6 item 25).
+  count range. The FFI struct-field name is a pre-built message per field
+  (`AotStructMessages`), nested path included, so a returned map that misses a
+  field reports the VM's sentence; a struct *argument* still uses the generic
+  extern-type message.
 - A *direct* call to a user function is checked at compile time — arity and
   argument types against the annotations — by `Compiler::checkUserCall`, using
   the parameter list `functionParams_` records at the declaration. It mirrors
@@ -775,7 +1224,7 @@ what is not true rather than reporting it as a caveat:
   shifts the declared parameters one integer register along. The VM and the AOT
   backend both keep a callback alive past the extern call now: `Runtime`
   retains the `CallbackObj` and the CLI's `VM` is process-lifetime, because an
-  `atexit` handler runs after the chunk returns (BACKLOG §6 item 27). A struct
+  `atexit` handler runs after the chunk returns (BACKLOG §6 item 57). A struct
   parameter is supported too (PHASE 7f.13): a register-class struct is rebuilt
   from its eightbytes in the C register file and a class-MEMORY struct from the
   incoming stack area, then boxed into the same map shape a struct return uses.
@@ -893,6 +1342,161 @@ what is not true rather than reporting it as a caveat:
   bit pattern in the low 32 bits of an xmm register, so a fixture must also keep
   a value that would differ under a naive cast (`0.0` instead of the real
   number); otherwise the regression the test exists to catch goes unnoticed.
+- A C++ test binary prints **nothing** when it passes: a failure names the
+  check it broke, and the run says nothing else. `pe_test`'s `check()` printed
+  `ok: <name>` per assertion, so a green run buried a real failure among
+  forty-four lines of noise (BACKLOG §19 #16). A new test binary follows the
+  same rule and prints a summary or nothing, never a line per assertion.
+
+## Classes in the AOT backend (shared method tables)
+
+- A `$class$fields$Name` builder whose map is a list of constant pairs is
+  filled **in place** (PHASE 14.15): `analyzeFieldBuilder` matches the shape and
+  the backend writes the entries itself -- one allocation, then the key's
+  address, the value and the original key per entry, in declaration order --
+  instead of one `SETTABLE` call per field. The entries are exactly what the
+  helper inserts, so the map is indistinguishable; a field whose initializer is
+  an expression, a class with a parent (its builder calls the parent's first)
+  and a builder with no fields keep their code. `LoweredChunk::instanceBuilds`
+  counts the fast path because the difference is invisible in behaviour, which
+  is why `lower_test` asks the counter and `tests/native_build_ctor.oskl` the
+  output.
+- A `class` is parser sugar (DEVELOPMENT.md PHASE 6.8), and the AOT backend
+  builds the method table **once** for a class it can prove is uniform: the
+  constructor body is exactly the desugared shape (`NEWTABLE` entries,
+  `NEWTABLE` methods, one `SETTABLE self.<name> = CLOSURE` per method, return),
+  every method body's only upvalue is `self`, and no method name is read as a
+  **value**
+  (`let f = obj.name`) or reached through `super`. Inheritance or such a read
+  keeps the per-instance table; `init` does **not** -- the builder is a
+  separate proto and its shape is the same with or without one, so the table is
+  built once and cached in both cases. The full rules and the measurement are
+  in DEVELOPMENT.md.
+- The shared table stores the method bodies tagged `AotTag::Unbound`, not
+  `Func`. `bound_call` that finds one appends the receiver to a fresh argument
+  window and calls the body directly (no closure, no cell, no `oskel_call`);
+  the body reads its receiver from a hidden local slot. The tag must never
+  reach a program value: the sharing analysis is what guarantees it, so a
+  change to the detection that lets an `Unbound` escape is a mis-compile.
+- The cache slot and the unbound marker are one decision, not two: the same
+  `sharedCacheSlot` gate makes the builder's `CLOSURE`s store `Unbound` bodies
+  and makes the builder cache its table. Disabling the cache alone (an
+  experiment that measured the construction cost) leaves `unboundSelfSlots`
+  rewriting every body to take `self` as a trailing argument while the builder
+  hands out bound closures, and every construction dies with the nonsensical
+  `P.init() expects 2 arguments, got 2`. A change to one must keep the other.
+- Do **not** mark an unbound body by tagging its code pointer. Code addresses
+  are not aligned: bit 0 is set on roughly half of ordinary closures, so every
+  per-instance method was called with an extra receiver argument and a method
+  that read `self.x` segfaulted. A separate value tag is the marker.
+- **A literal's block rides in the header's allocation (PHASE 14.16).**
+  `oskel_table_new` sizes one `oskel_alloc` as `headerSize + count * itemSize`
+  and points the block at `header + headerSize`, so a class instance costs one
+  allocation instead of two. The only code that may assume otherwise is
+  `oskel_block_ensure`: it copies `length * itemSize` bytes out of the old
+  block and repoints, which is what makes growth out of the header's allocation
+  correct. Never derive the block's address from anything but the field, and
+  keep `kAotMapHeaderSize`/`kAotArrayHeaderSize` multiples of 8 -- the block
+  starts at that offset and its entries are 8-byte aligned.
+- A method reassignment (`obj.name = fn ...`) copies the table before writing
+  (copy-on-write), so the write stays on that instance; the copy is
+  unconditional because a reassignment is rare. `map.clone()` copies the entries
+  and nothing else, so a clone of an instance is a plain map -- no class name and
+  no method table, exactly as the VM and the WebAssembly backend answer it. The
+  copy helper (`oskel_map_copy`) keeps both because the method-table write needs
+  them, which is why the clone drops them again right after the copy.
+- Fixture: `tests/native_build_shared_methods.oskl`
+  (`oskel.build_binary_shared_methods`), which covers a method that reads and
+  mutates `self`, parameters, a method calling a method, a nested closure
+  capturing `self`, a `length` method, a reassignment and the non-shared path.
+- A fused call site whose name belongs to a shareable class carries an **inline
+  cache** (PHASE 14.13): two hidden slots, the class's method-table pointer and
+  the body, checked inline before the name dispatch. The key is the table
+  pointer because the table is immutable per class — `memberSet` copies it
+  before a method write — and a field cannot share a method's name, so a pointer
+  match proves the cached body is what the name resolves to. Publish order is
+  body-then-key and the read order is key-then-body; reversing either lets a
+  worker validate a key against the previous class's body. The site passes the
+  entry's address in **r10**, which `bound_call` parks in `kMemberPublishSlot`
+  before r10 becomes scratch — a site with no entry must still pass 0
+  (`xor r10d, r10d`) whenever the program has any cache, because the frame slot
+  is reserved only then. The window builder lives once, in
+  `oskel_call_unbound`: `bound_call`'s shared branch and the cache's hit path
+  both call it, and the hit path must materialize the argument window before it
+  overwrites rdi/rsi with the helper's own arguments.
+  `tests/native_build_dispatch_ic.oskl` pins the hit, the two-class site, a map
+  field of the same name, an array at a class-method name, a reassignment, a
+  child class and a twenty-method table.
+- A member read or write with a **constant name** carries a **field inline
+  cache** (PHASE 14.14): three hidden slots -- the class name the receiver
+  carries, the entry index and the canonical key stored at that index -- checked
+  inline before the entry is touched. The class name is what makes the index
+  meaningful (one field builder lays out every instance of a class, so the
+  declared fields sit at the same indices) and the key pointer is what makes a
+  stale index harmless; the length check keeps the hit path sound on its own
+  terms, because a `delete` shifts the entries down. A plain map carries no
+  class name, so it never caches and keeps `memberGet`/`memberSet` and their
+  diagnostics. The gate is the presence of a class (`isMethodBuilder`), not of a
+  shareable method table: a class with inheritance keeps a per-instance method
+  table but its fields are still built in declaration order. The hit path reads
+  the value **payload first, tag last** -- the entry address lives in rax, so
+  the tag load is what overwrites it -- and `storeValue`'s convention is tag in
+  rax, payload in rdx; getting the pair backwards shipped `p.x` as a `bool` with
+  no fault. The publish runs on the miss path **before** the helper (a class
+  instance never appends a field, so the entry cannot move), and it pushes
+  rdi/rsi/rdx/rcx/r8/r9 because a member *write* keeps its value in r8:r9.
+  `oskel_field_cache` must park its slot pointer in a reserved frame word:
+  `[rbp-24]` under two pushes is *below* rsp, and the callee's own prologue
+  overwrote it -- every instance read segfaulted.
+  `tests/native_build_field_ic.oskl` pins the monomorphic loop, two instances of
+  one class at a site, two classes, the same field at a different index, a plain
+  map, a clone, a method read as a value, a `delete` then a write, every tag a
+  field can hold, a parent/child pair and a field named `length`.
+
+## Classes in the VM (shared method tables)
+
+- The VM shares a class's method table too, and it shares **more** than the AOT:
+  the shape check is `analyzeMethodBuilder` (`include/native/method_table.h`,
+  implemented in `src/frontend/native/method_table.cpp`), which is the single
+  source both engines read, so a change to the desugaring must keep it green on
+  both. `VM::prepareSharedMethodTables` marks every matching proto at load
+  (`Bytecode::sharedMethodSlot`, `mutable` and never serialized, so a `.oskc`
+  image is analysed again when it is loaded), the builder's first call caches
+  its table in `sharedMethodTables_` from `leaveFrame`, and a later `CALL` to
+  that builder answers from the cache **without a frame**.
+- The stored bodies stay unbound: they read `self` from upvalue 0. `memberGet`
+  and the fused `boundMethodFor` bind the receiver with `ops::bindUserMethod`
+  (a `Function` with `hasSelf` and `selfReceiver`), and `pushFrameImpl`
+  substitutes a **fresh cell** holding the receiver for upvalue 0 in that
+  frame's copy of the window. Never write the receiver into the shared
+  closure's cell: the cell belongs to the class, a reentrant call on another
+  instance would clobber it, and the outer frame would read the wrong `self`
+  (`tests/102_shared_method_table.oskl`'s `cross` is the shape that catches it).
+- The VM shares under the **same** rules as the AOT, and both read them from
+  `memberNamesReadAsValue`/`isShareableTable`: a method name read as a value
+  anywhere in the chunk, or a `$`-prefixed entry (`$super$Parent`), keeps the
+  class on the per-instance table. A read has to answer a bound closure and a
+  shared table stores unbound bodies, so sharing it would change
+  `p.m == p.m` (the per-instance table answers the same closure twice, and
+  `tests/102_shared_method_table.oskl` pins that). A method body is either
+  unbound over `self` (its single upvalue, index 0) or captures nothing at all;
+  a body with **no** upvalue is accepted and simply never reads the receiver the
+  call appends. Requiring exactly one upvalue made one factory method
+  (`fn make(): P { return P(); }`) cost the whole class its table, and every
+  instance then rebuilt the N method closures -- 2.8x the construction,
+  measured; `lower_test`'s `testSelfLessMethodKeepsTheTableShareable` pins the
+  analysis and `tests/102_shared_method_table.oskl` the behaviour.
+- Reading a method twice from one instance answers the same value (the fused
+  bound-method cache holds it) and two instances answer different ones, which
+  is what the per-instance table gave for free. A reassignment
+  (`p.m = fn ...`) copies the table first (`memberSet`), so the class's other
+  instances keep the original method; that is the same copy-on-write the AOT
+  does.
+- The bound `Function`'s receiver is traced (`functionVisit`) and cleared
+  (`functionClear`); without the visit a bound method stored in a global would
+  let the collector free the instance it points at.
+- The WASM backend keeps the per-instance table: its `memberGet` is emitted once
+  for the whole program and has no per-proto flag to branch on yet.
 
 ## The type system: strong typing, `any` as the only dynamic type
 
@@ -916,6 +1520,21 @@ annotation at a point the checker does not see, so a backend that specializes on
 it must first prove the value holds the type (the JIT's dataflow analysis is the
 reference). A mis-compiled binary is worse than a slow one.
 
+**`x as T` is the checked downcast, and it is front-end only.** `any` is the
+only dynamic type, so the way back out of it must be able to fail: the compiler
+lowers `x as T` to the same `type(v) == "T"` comparison a `match` type pattern
+builds, then to a `panic` whose message (`cannot cast 'X' to 'T'`) it assembles
+with `+`, so no opcode, no builtin and no engine change is involved and the VM,
+the AOT image and WebAssembly agree by construction. The target vocabulary is
+`isPatternTypeName` plus a class name; a nullable or a union is rejected because
+those are alternatives and `match` already asks for them one arm at a time. A
+cast is a **type test, not a conversion** (`1 as double` fails; `double(1)`
+converts), and when the compiler already knows the value's type no test is
+emitted. `as` stays contextual -- it is not a keyword, so no program loses the
+name -- which is also why the grammar needs no new entry. An implicit `any` ->
+narrow assignment is still unchecked; that is the remaining half of BACKLOG item
+43(c), not a bug in the cast.
+
 **The signature rule is the default (BACKLOG item 43).** Every compile rejects
 a user-written `fn` or lambda whose parameter or return type is not spelled out,
 and the error names `any` as the escape. Two things keep a file that predates
@@ -934,13 +1553,35 @@ corpus are clean.
 
 ## Benchmarks
 
-- `benchmarks/` holds the suite: `startup`, `fib`, `arrays` and `strings`,
-  each written once per language, all printing the same checksum.
+- `benchmarks/` holds the suite: `startup`, `fib`, `arith`, `arrays`,
+  `strings`, `classes` and `classes-shared`, each written once per language
+  where the shape exists, all printing the same checksum. `classes` is the row
+  that measures the class representation (construction, method dispatch, field
+  access) and `cpp` is its zero-overhead reference column; `classes-shared` is
+  the same workload over a class with no `init`, the only shape the AOT backend
+  gives a shared method table, so it is **Oskel-only** and every other column
+  reports `n/a` with the missing file named (an `Unavailable`, not a `fail`).
+  `arith` measures a loop inside a leaf function, which the JIT now compiles on
+  its first call (`Jit::getHot` compiles a proto that has a backward branch
+  immediately) and the AOT register allocator still wins.
   `python3 benchmarks/run.py` runs what is installed and prints a Markdown
   table; `--output docs/benchmarks.md` regenerates the checked-in one. It is
   not in CI: it needs `cc`, `node`, `lua` and `luajit`, and a timing test on a
   shared runner is a flaky test, so it is a developer tool run after a change
   to allocation, the call path, method dispatch or the arena.
+- The JIT is a set of parallel opcode tables, not one switch: `analyze`'s
+  transfer function, the verifier, the constant propagation (its reads and its
+  transfer), the `defConst` purity list, `instrReads`/`instrWrites`, the
+  liveness pass behind `regResident` and the emitter each name the arithmetic
+  opcodes by hand. Teaching the JIT an opcode means adding it to **all** of
+  them; a missing one fails no build, because `instrWrites` and the liveness
+  pass fall through to `default:` -- the allocator then believes the
+  destination still holds its old register and the body computes with the stale
+  value (`i % 8` summed `i`). And a helper whose result the emitter needs must
+  be called *outside* an `assert`: the build is Release, so `NDEBUG` strips the
+  call with the assert, `constIn` never ran, and the emitted `idiv` divided by
+  the variable's zero initialiser (SIGFPE). `jit_test` is what catches both,
+  because its fixtures run the same source on the VM and compare.
 - **The VM's output is the reference.** The runner refuses to time an
   implementation whose output differs, so a divergence between engines fails
   the cell (`fail`) instead of becoming a number. A new benchmark therefore
@@ -951,6 +1592,75 @@ corpus are clean.
   value is the median of `--reps` runs after one warm-up. The `startup` row is
   the baseline: an empty Node process costs ~28 ms against ~0.2 ms for a static
   Oskel image, so a single-digit-millisecond row is mostly start-up.
+- The `## Peak RSS` table comes from `benchmarks/maxrss.c`, not from `wait4` on
+  a `posix_spawn`ed child. A `fork` copies the runner's page tables into the
+  child, so the copied pages are resident before the program starts and every
+  cell floors at the runner's own ~10 MiB -- C's 9 MiB `memory` row reported
+  16, and a small program's real peak was invisible. The helper `vfork`s and
+  execs, so the measurement is the program's own; it is built `-static` because
+  the launcher's peak is still the floor (a dynamic one adds ~0.6 MiB), with a
+  plain build as the fallback where there is no static libc. `vfork`/`wait4`
+  are POSIX only, so Windows keeps `n/a` for that column.
+- A local cell is recycled, not freed, when its frame returns: `leaveFrame` and
+  `unwindFramesTo` hand the cells of `locals_[localBase..]` to `cellPool_` when
+  `Ref::unique()` says nothing else holds them, and `DECLLOCAL` takes one from
+  the pool (a captured cell belongs to its closure and must never be pooled).
+  The pool is bounded by `kMaxPooledCells` and clears each cell's value on the
+  way in.
+- `Map` scans its `entries` while it holds at most `Map::kIndexThreshold` (8)
+  of them and keeps `index` (key -> position) only above that, so a small map
+  allocates its entries and nothing else. `Map::find` is the one lookup the
+  accessors go through; `set` builds the index when the ninth key arrives and
+  `erase` rebuilds or drops it, so `index.empty()` always means "scan". Do not
+  reintroduce a hash insert on the small path: a record, a config table and a
+  class instance are what a program builds most, and the index cost more than
+  the scan for every one of them.
+- `len(s)` and `s[i]` are **O(1) after the first call**: the immutable string
+  body caches its code-point count and, on the first index, the byte offset of
+  every code point (`StringObj::length`/`charAt`, published with a
+  compare-and-swap because `std.thread` workers share a string). Every scanner
+  is written `while (i < len(s))`, so a per-access rescan (`utf8Chars`,
+  `utf8Len`) makes it O(n^2): that is what took `oskeldoc` 44 s on one module
+  and 3m13s on a 43 KB JSON model before the cache, and 0.14 s after. Never
+  reintroduce the rescan on the VM path; `tests/json_large.oskl` (registered
+  with `TIMEOUT 30`) fails when it comes back. The AOT and WebAssembly backends
+  still rescan -- `AotString` has no room for the table (BACKLOG §6 #51), so a
+  compiled image of the same scanner is quadratic, which is why that fixture is
+  VM-only.
+- A member access that is only a call callee (`xs.push(i)`) is marked by the
+  compiler (`Instruction::e` on the `GETTABLE`) and the VM answers it from
+  `VM::boundMethods_`, a 32-slot cache keyed by receiver identity and method
+  name, instead of binding a closure per call. A member *read* as a value is
+  not marked, so `xs.push == xs.push` stays `false` — the property the AOT
+  backend's own fusion preserves. The cache must hold the **receiver**, not
+  just its address: a string's bound method copies the text, so an
+  address-keyed entry outlived the string and answered a later string allocated
+  at the same address, which silently corrupted `padEnd` and every text module.
+  `length`, a map field, a class method and anything `bindMethod` does not
+  recognise fall through to `memberGet`.
+- The globals table is locked only while `runtimeThreadCount() > 0`. That is sound because `runtimeThreadStarted()`
+  runs before the worker's `std::thread` exists and `runtimeThreadFinished()`
+  runs after the worker has stopped touching the runtime, so a zero count means
+  the main thread is the only reachable writer. Do not extend the pattern to a
+  table a worker can reach without the counter being up.
+- The interpreter's dispatch loop caches the current frame: its chunk, its
+  instruction count and the register/local windows are re-derived only when
+  `frames_.size()` **or** a shared-stack `data()` pointer changes -- a nested
+  `call()` can grow and shrink the stack and leave the same frame count behind
+  a new allocation. The `reg`/`loc` windows are for opcodes that cannot call
+  back into the VM; a native, a builtin or a closure may push a frame and
+  reallocate the stacks, so those cases keep the checked `getReg`/`localAt`,
+  whose failure path is out of line (`regFail`/`localFail`) so the accessor
+  inlines. A debug `assert` re-checks the window against the frame. The
+  `int`/`int` arithmetic and comparison fast paths must stay `ops::binary`'s
+  own arithmetic: wrapping through `uint64_t`, with the `INT64_MIN / -1`
+  guards and the zero-divisor failure left to the helper.
+- `CALL` reads its arguments out of the caller's register window
+  (`pushOskelFrameFromWindow`), so a call allocates nothing; only a native
+  still gets an owned `std::vector`, because it keeps its arguments across a
+  re-entry. The copy into the callee's window is deliberate: a string or an
+  array argument must still be usable in the caller after the call, so never
+  move out of the caller's registers.
 - `join` is **linear** in all three engines, and it is the shape that regressed
   once (BACKLOG §6 item 36): the AOT body appends to an `AotStringBuilder`,
   whose growth doubles the block, and the WASM body renders every part once,
@@ -963,6 +1673,30 @@ corpus are clean.
   correctness as well as on speed. Any new bulk-string path (an accumulator in
   a loop) is the same bug waiting to happen: measure it with
   `python3 benchmarks/run.py --only strings`.
+- A `a + b + c` chain is one allocation in the x86-64 backend (`concatChains`
+  + `oskel_concat_parts`, PHASE 14.10). Each `ADD` of the run stages its own
+  part into a stack window and checks it against `Str`; the last one calls the
+  helper. The fallback replays the *whole range* (the `ADD`s and the
+  instructions between them), so the analysis has to prove that the range is
+  straight line, that nothing in it reads or writes the accumulator, and that
+  every instruction in it is a `LOADK`, `MOVE` or `GETGLOBAL`. Dropping any of
+  the three is a mis-compile that only shows when a part is not a string:
+  replaying only the `ADD`s re-reads an operand slot the skipped `LOADK` never
+  rewrote (an `int` chain computed `a + b + b`), and staging a part whose slot
+  the accumulator aliases reads the initial value instead of the intermediate.
+  `tests/native_build_concat_chain.oskl` covers both sides. On
+  `benchmarks/memory.oskl` it is 24.62 -> 19.12 MiB and 59.7 -> 48.9 ms.
+- The WASM `str`/`repr` of an array or a map had the same defect (BACKLOG §6
+  item 61, 40 000 elements ran the module out of memory) and now share one
+  emitter with `join`: `Runtime::emitAssembleParts` totals the parts in a table
+  the caller fills, then allocates the result exactly once. Its last three
+  parameters are **local indices**, not constants -- a pool address passed as a
+  local index emits `local.get <address>` and the module fails validation with
+  `invalid local index` -- so a branch that has a constant separator or bracket
+  stores it in a local first. `oskel.build_wasm_str_repr_large` pins a 40 000
+  element array, a 2 000-field map, the nested shapes, the empty ones and a
+  class instance; the module half of the arena fixture is at the AOT size
+  again, since the render it wraps is linear now.
 - `hosts/wasm/oskel_host.mjs` masks the three `oskel.write` parameters with
   `>>> 0`. The JS API passes an `i32` as a *signed* number, so an address above
   2 GiB arrives negative and `new Uint8Array` rejects it with a `RangeError`
@@ -1051,7 +1785,30 @@ corpus are clean.
   `sh_offset` may equal the following non-alloc section's offset.
 - The data helper is built twice, `-fno-pie` and `-fPIC`, to exercise direct
   `PC32`/`R_X86_64_64` and `GOTPCREL`; both are `-fno-sanitize=all` under ASan
-  because they are linked into a plain emitted binary.
+  because they are linked into a plain emitted binary.- Writable state travels the same way in every x86-64 container:
+  `buildRelocatableObject` takes a `data` block, `CodeGen::leaRipData` reaches
+  it and `LoweredChunk::data` carries it. ELF emits `.data` with a relocation
+  whose addend stays in `r_addend`; COFF and Mach-O have no addend slot, so the
+  reference names one local symbol at the base of the block (`oskel_data` on
+  Mach-O) and the offset travels in the field, which both linkers read as the
+  addend. That is why `tests/link_macho_test.cpp` spells the `lea` with its
+  full four-byte displacement: a short field is read as a non-zero addend.
+  The arm64 Mach-O writer rejects a block (it would need an ADRP/PAGEOFF12
+  pair) and so does the Mach-O `-r` merge (it would have to rename each
+  object's `oskel_data`); neither is reachable today, since nothing lowers a
+  program with writable state yet (BACKLOG section 6 item 28).- `export fn` (PHASE 10.5) is the library entry point. It is an ordinary
+  function for Oskel code -- the modifier adds an external symbol, not a new
+  kind of callable -- so it adds no opcode and the VM runs it unchanged. The
+  compiler validates the signature (`int`, `double`, `bool`, `cstring`, `ptr`
+  and nothing) and records `Bytecode::exportedFns`, which is serialized in
+  `bytecode_io` because the wrapper is emitted after the body and must not
+  re-derive the types. `export` is a keyword now, so the VS Code grammar
+  carries it. `oskel build` still stops with "export fn 'X' has no C entry
+  point yet" and exit 65: the wrapper is the remaining piece, and exporting the
+  internal convention would produce a symbol a C compiler calls wrongly.
+  `tests/export_fn.oskl` is the VM half and is deliberately absent from
+  `oskel_aot_parity_fixtures`; `oskel.build_rejects_export_fn` pins the
+  refusal. `docs/library.md` describes the state block the wrapper needs.
 
 ## The own Windows PE linker (PHASE 10.3a)
 
@@ -1079,6 +1836,13 @@ corpus are clean.
   zero. Writing at the RVA directly threw "internal: PE write out of range";
   `buildIdata` subtracts `kIdataRva` for every write. Keep the two coordinate
   systems separate.
+- The freestanding image's `.idata` is built from a static list in
+  `src/frontend/native/pe.cpp`, and it groups its imports the same way: one
+  descriptor per DLL, each with its own terminated ILT/IAT run, so the prelude's
+  entry point can call `msvcrt.dll`'s `__getmainargs` (kernel32 does not export
+  it) and still address every other slot through `importIatRva`. `pe_test` walks
+  the descriptors and checks each run's names against the `PeImport` order, so
+  adding an import means adding its name and its DLL to that table.
 - Imports are grouped by DLL: `kernel32.dll` for the Windows API and
   `ucrtbase.dll` for `_write`/`_read`/`_open`/`_close`/`_setmode`/
   `_get_osfhandle`/`malloc`/`exit`/`_time64` and the other `_`-prefixed UCRT
@@ -1093,8 +1857,10 @@ corpus are clean.
 - The generated `_start` is `sub rsp, 8`; `xor ecx, ecx`; `xor edx, edx`;
   `call main`; `mov ecx, eax`; `call [rip + ExitProcess IAT]`; `hlt`. The
   `sub rsp, 8` is required: the entry point arrives at 8 mod 16 and `main`
-  must see the Microsoft x64 alignment. `argc=0, argv=NULL`; `args()` is empty
-  until 10.3b adds `GetCommandLineA`. The image is non-PIE
+  must see the Microsoft x64 alignment. The freestanding image has no such
+  `_start` -- its PE entry point is the prelude's own stub -- and that stub
+  parses the command line with `__getmainargs` so `args()` works there too. The
+  image is non-PIE
   (`IMAGE_FILE_RELOCS_STRIPPED`, fixed `0x140000000`), so the loader needs no
   base relocations.
 - `tests/link_pe_test.cpp` (all platforms) builds a COFF object with
@@ -1147,6 +1913,22 @@ corpus are clean.
   `push rbp`); a helper with a different prologue is left out rather than
   described wrongly, and a `push` that happens after the `sub` (mid-body) is
   not part of the prologue.
+- **An arm64 image is laid out in 16 KiB granules and signed in 4 KiB ones.**
+  The kernel maps memory in 16 KiB pages while `LC_CODE_SIGNATURE` hashes 4 KiB
+  pages, so a segment boundary that is only 4 KiB aligned puts `__TEXT`
+  executable and `__DATA` writable inside one hardware page, and the kernel
+  kills the image at exec with no message while `codesign --verify` still calls
+  it valid. `linkMachOExecutable` aligns arm64 segments to 0x4000
+  (`kArm64SegmentAlignment`) and keeps the signature's page size at 4096, which
+  is what Apple's `ld` does; `link_macho_arm64_test` pins the boundary on every
+  host. The x86-64 layout keeps its 4 KiB boundaries byte for byte. The
+  signature itself is one blob -- a `CS_SuperBlob` holding the CodeDirectory and
+  nothing else, `CS_ADHOC | CS_LINKER_SIGNED`, `nSpecialSlots = 0`, `execSeg`
+  naming `__TEXT` with `MAIN_BINARY` -- which is what `ld64.lld
+  -adhoc_codesign` writes; a requirements blob beside it was the one place the
+  writer disagreed with the linker, because nothing hashed the blob the
+  superblob named. `ld64.lld-19` from the `lld` package links the arm64 object
+  on a Linux host, so the reference shape is checkable without a Mac.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
   `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`/
@@ -1201,15 +1983,183 @@ corpus are clean.
   arm64 object carries no `__compact_unwind` yet. `linkMachOExecutable` accepts
   `aarch64-macos-aapcs64` too: `CPU_TYPE_ARM64`, a 12-byte `adrp`/`ldr`/`br`
   stub per import (`kStubSizeArm64`) and `BRANCH26`/`UNSIGNED` relocations;
-  `PAGE21`/`PAGEOFF12`, arm64 compact unwind and arm64 `-r` are rejected until
-  the emitter needs them. `link_macho_arm64_test` pins the image structure; it
+  `PAGE21`/`PAGEOFF12` and arm64 compact unwind are rejected until the emitter
+  needs them. `linkRelocatableMachO` (`-r`) takes arm64 too: the merge copies
+  each object's text and rodata and re-emits every relocation with the type,
+  the pcrel bit and the length the input carried, so only the header's CPU
+  fields name the arch, and `link_macho_test`'s arm64 case follows a merged
+  `BRANCH26` into the executable. `link_macho_arm64_test` pins the image structure; it
   is not executed because there is no arm64 code emitter yet. The lowering
   starts with `arm64::lowerEmptyMain` (`include/native/arm64_lower.h`): a frame
   record, a zero return value and `ret`, wrapped by `arm64_lower_test` into an
   `MH_OBJECT` and a structural `MH_EXECUTE`. `arm64::lowerArm64Chunk` lowers
-  `LOADK` (nil/bool/int), `MOVE`, `RETURN` and `HALT` over a 16-byte register
-  file based at x19; any other opcode throws `LoweringError`. The CLI still
-  rejects the target; the runtime and `print` are the next pieces.
+  the scalar surface over a 16-byte register file based at x19: `LOADK`
+  (nil/bool/int/float/double/string), `MOVE`, the integer arithmetic and
+  comparison opcodes, `UNOP`, the branches, `GETGLOBAL`/`SETGLOBAL`,
+  `DECLLOCAL`/`SETLOCAL`/`GETLOCAL`, `ARENA_MARK`/`ARENA_RELEASE`, `CALL`,
+  `RETURN` and `HALT`; any other opcode throws `LoweringError`. The runtime
+  prelude and entry are `arm64::emitRuntimePrelude` (`oskel_write` and
+  `oskel_exit` call libSystem's `write`/`exit` through `BRANCH26` relocations)
+  and `arm64::lowerArm64Program`, which emits the whole image: `oskel_fail`,
+  the integer arithmetic and comparison helpers, `oskel_call`, a `print` over
+  `str`/`int`/`bool`/`nil`, the globals table (seeded with `print`), the
+  locals area and a `main` that preserves the callee-saved `x22`.
+  `arm64_runtime_test` checks the words, the object and the image on every host
+  and runs a hello, an arithmetic, a loop and a bool/nil/branch fixture on an
+  arm64 macOS host. **The target is on the CLI**: `emitNativeImage` dispatches
+  on `isArm64Target` before `lowerToX64`, writes the Mach-O object and closes
+  it with the host C compiler (`-arch arm64`, the *destination*'s arch) or
+  `--linker own`; the mode is hosted-only, because macOS has no freestanding
+  image. `isOwnLinkerTarget` accepts `aarch64-macos-aapcs64` and
+  `linkRelocatableMachO` still refuses `-r` there. An `export fn` is refused
+  with the x86-64 freestanding wording ("no C entry point yet"), because the
+  arm64 emitter writes no wrapper. `oskelc.parity_arm64` and
+  `oskel.build_rejects_arm64_freestanding` run on every host (the image builds
+  everywhere; only an arm64 runner executes it), and `oskel.build_arm64` /
+  `oskel.build_arm64_own` are the execution gates on `macos-latest`.
+  **The arm64 half is testable on an x86-64 machine**: `--target linux-arm64`
+  (`aarch64-linux-aapcs64`) runs the same lowering into an **ELF64** object
+  (`e_machine` 183, `R_AARCH64_CALL26` for a `bl` with addend 0 -- the branch
+  encodes its own displacement, unlike the x86-64 pair's `-4`), the link is
+  closed statically by `aarch64-linux-gnu-gcc` (`hostedLinkerCommandFor`
+  prefers it when `$CC` is unset) and the image runs under `qemu-aarch64`, so
+  `oskel.build_arm64_linux` compares it with the VM on every Linux runner
+  (`apt install gcc-aarch64-linux-gnu libc6-arm64-cross qemu-user`, which CI
+  does). That loop is how the one real arm64 codegen bug was found:
+  `emitFormatDouble`'s exponent loop used **x18**, which Darwin reserves as the
+  platform register (libSystem keeps the thread pointer there) -- the image
+  printed garbage doubles and crashed in `malloc` on Apple Silicon while the
+  same lowering was correct on Linux, where x18 is free. **x18 is never a
+  scratch register**: `Encoder::requireReg` rejects it, and the scratch set is
+  x9-x15, x16/x17 (IP0/IP1) and a dead callee-saved x19-x28 inside a helper
+  that saved it. A destination whose architecture is not the host's runs
+  through `-DOSKEL_EMULATOR` in `tests/build_binary.cmake`.
+  **x9-x17 do not survive a call.** They are caller-saved, so a value a helper
+  still needs after `bl malloc`/`bl rt.fail`/a runtime helper belongs in
+  x19-x28, which every helper pushes. The rule is invisible to the fixture that
+  would test it: `emitStringIndex`/`emitStringStep` kept a code point's byte
+  length in x11 across `malloc`, glibc 2.41 left that register alone so the
+  qemu loop printed the right answer, and glibc 2.43 (the Ubuntu 26.04 runner)
+  made the same image die with SIGSEGV on the first `s[i]` -- the length was
+  garbage, the copy loop walked off the string and the crash surfaced at the
+  next allocation. Both now carry the length in x21, and
+  `oskel.check_arm64_scratch_registers` (`tests/check_arm64_scratch.cmake` +
+  `tests/arm64_scratch_check.py`) disassembles an emitted object with
+  `aarch64-linux-gnu-objdump` and fails on any scratch register read after a
+  call, which is the only way an x86-64 runner can see this class of bug.
+
+  The whole string-method surface is lowered (`split` with its three shapes,
+  `lines`, `replace`/`replaceFirst`, `padStart`/`padEnd`, and `upper`/`lower` over the
+  VM's own Unicode case runs), and so are the four `Core` builtins that come
+  first: `type()` over an interned type-name table (a class instance answers
+  its class, read from the map's `className`), `len()` over a string, an array
+  and a map, `ord()` and `chr()` over one- to four-byte code points. A wrong
+  argument type builds the VM's full tail (`ord() expects a string argument,
+  got 'int'`) by concatenating a prefix, the type name and the quote through
+  `rt.concat` -- the `string method argument must be a string` shorthand is
+  now the *methods*' wording only. A builtin's body is emitted only for a
+  program that reads its name, so an image without it keeps its imports
+  (`hello` still imports the same twenty-nine libSystem symbols) and its
+  bytes. An `extern "C"` declaration is a thunk too (AAPCS64): the integer and
+  pointer parameters take x0-x7 in declaration order, the floating ones v0-v7,
+  and the call is one `bl` to the symbol; every argument is *staged* into the
+  frame first and the ABI registers are loaded last, because marshalling a
+  string argument calls `malloc` and a copy that would clobber a register
+  already loaded is a mis-compile. The result is boxed per return class --
+  `int`/`bool` normalized to their declared width, `double`/`float` as
+  binary64/binary32, `cstring` as an `AotPtr` of kind `CString` that owns the
+  bytes and their terminator (`length` counts both, as `cstring(text)` does,
+  and NULL is `nil`), and `ptr` as a `Void` handle -- so `type()` reports
+  `cstring`/`ptr`, `print`/`str` render the text and `==` compares identity,
+  which is what the VM answers. A struct by value, a callback and a C variadic
+  are refused *by name* when the program reads the declaration (an unused one
+  stays harmless), because AAPCS64 marshals them through x8/HFA rules this
+  thunk does not implement yet. The compiler's eight-value cap
+  (`kMaxExternArgs`) coincides with x0-x7/v0-v7, so the outgoing-stack path the
+  emitter carries is unreachable from Oskel source today; it exists so a
+  widened bound stays correct. `int`, `float`, `bool` and `isError` are
+  lowered too, and they are the first builtins whose answer depends on the
+  *text* of a string: `int` picks the base from the literal prefix (`0x`/`0b`/
+  `0o`, decimal otherwise -- never `strtoll`'s base-0 guess, which reads `010`
+  as octal and rejects `0o`), `float` lowercases its copy and keeps a
+  non-finite result only when the text spells `inf`/`infinity`/`nan` (`1e400`
+  is `cannot convert ... to float (use inf, -inf or nan)`, and a finite value
+  that narrows to an infinity is `out of range`), and both trim, copy into a
+  NUL-terminated stack block and parse with `strtoll`/`strtod` so the answer
+  matches the VM's own parse; a number is truncated only after the VM's two
+  checks, because a non-finite value and an out-of-range one report different
+  messages. The failure texts are the VM's word for word (`cannot convert
+  '<text>' to int`, `float is out of the integer range`, `cannot convert an
+  empty string to float`), pinned by `arm64_runtime_test`'s
+  `runImageFailure`. The numeric half of `std.math` is bound too:
+  `sqrt` (`fsqrt`), `floor`/`ceil`/`round` (`frintm`/`frintp`/`frinta`, an
+  `int` argument answered unchanged), the six libSystem calls (`pow`, `log`,
+  `exp`, `sin`, `cos`, `tan`), `double()` over
+  `int`/`bool`/`float`/`double`/`string` and `panic()`/`panic(value)`, so
+  `abs`, `min`, `max`, `clamp`, `sign`, `log2`, `log10`, `hypot`, `lerp`,
+  `approxEqual`, `isNaN`, `isFinite`, `isInfinite`, `roundTo`, `gcd` and
+  `lcm` -- ordinary functions in `std/math.oskl` over those names -- now run in
+  an arm64 image. `double(string)` trims the text into a dynamically sized
+  stack buffer and requires the whole trimmed text to be consumed (`strtod`'s
+  end pointer must land on the terminator); `inf`/`infinity`/`nan` are accepted
+  in any case and with a sign, and an infinity the text did not spell is the
+  VM's `(use inf, -inf or nan)` error. Ranges and the error surface are
+  lowered too: `..`/`..=` build the 16-byte `AotRange` (`$range`/`range()`),
+  `for-in` walks one in either direction, `len`/`length` answer the saturated
+  distance, `==` compares the bounds (a fresh header per `..` makes identity
+  useless) and `str`/`print`/`repr` render `a..b`/`a..=b` through one helper;
+  `error(message[, code])` builds the 16-byte `AotError`, `isError`/`$isError`
+  read its tag, `$nonNull` (`a!!`) answers its argument or raises the VM's
+  sentence, `.message`/`.code` are the two members, `assert` reports its string
+  argument (or `assertion failed`) and `panic` reports `str(value)` through
+  `oskel_fail` with exit 70. A map's literal/index key is rendered through
+  `str` by one helper (`oskel_map_key`, escaping a string that begins with the
+  tag byte), so `{1: ...}` and `{"1": ...}` name one entry. The four bit casts
+  are bound too: a Float/Double slot's payload is its binary64 pattern, so
+  `doubleBits`/`bitsDouble` are tag changes and `floatBits`/`bitsFloat` narrow
+  to binary32 and widen back around `fmov`, which is the representation
+  `std.mem`'s float accessors read and write; each quotes the VM's argument and
+  arity sentences. A runtime error names its source position:
+  `lowerArm64Program` takes a `DebugSource`, reserves two hidden globals after
+  every user global when it carries a path, the lowering publishes
+  `(line, column)` before an instruction whose position changed *and* at every
+  jump target (a deduplicated store is stale on a path that reached the
+  instruction from elsewhere), and `oskel_fail` prints `oskel: FILE:LINE:COL: `
+  before the message -- the x86-64 prefix and the VM's position. The arity
+  guard prints it too, through the one shared `emitFailPrefix`. The blobs and
+  the slots exist only when a path does, so `--no-source-positions` keeps the
+  image byte for byte; the snippet and the bounded `stack trace:` are still
+  missing (they need the source text and the function range table). Classes are
+  lowered: `$setClass` writes the class name and the method table into the
+  instance header, a member call binds the receiver into the body's `self`
+  cell, and a field is decided by *presence* (a field holding `nil` still
+  shadows a method of the same name, so a `mapGet` value test is not enough).
+  An unknown field write raises the VM's `class 'X' has no field 'y'` and a
+  not-callable callee the VM's `cannot call a value of type '<t>'`. Inheritance
+  works because `map.clone()` is lowered -- it copies the entries and nothing
+  else, so a clone of an instance is a plain map, and the desugaring needs it
+  for `$super$`; a plain map's own entry is a callee, which is how `super.m()`
+  reaches the parent's table. What is still missing is the rest of the
+  collection methods (`xs.push`, `m.keys`, a range's `contains`/`toArray`) and
+  the `in` opcode; the bound-method surface beyond the inlined string fast path
+  (item 56), which is also what the type-tagged map *method* keys need
+  (item 50), the
+  struct/callback/variadic half of the extern thunk and the `-r` relocatable
+  merge (item 28); the fixture is `tests/native_build_arm64.oskl`, also on the
+  x86-64 parity list so its expectations are checked on every runner, and
+  `arm64_runtime_test`'s execution half pins the builtins, the extern thunks
+  and the container rendering (values and failure texts) on an Apple Silicon
+  host.
+  `print`/`str` of an array or a map answers the whole text as one
+  `AotString` from `oskel_repr`, so the two share it: a string is *quoted*
+  inside a container (the VM's `repr` form) and bare at the top level
+  (`print`'s display form), and a value past depth 8 renders `...`, which is
+  what keeps a nest finite without a collector-aware cycle check. The pieces
+  are joined with `oskel_concat`, so a large container is quadratic --
+  acceptable while the backend has no string builder, and the reason a
+  `join`-shaped workload must not be pointed at an arm64 image yet. The map key
+  is the entry's *canonical* key: the arm64 map stores no second copy of the
+  original, and a string key's canonical form is the text itself.
 - The multi-object e2e helper is an `OBJECT` library compiled with
   `-fno-sanitize=all` when the build is sanitized: the object is linked into a
   plain emitted binary that does not carry the ASan runtime. The archive test
@@ -1224,6 +2174,105 @@ corpus are clean.
   `/usr/local/bin/oskelld`, `{app}\bin\oskelld.exe`) beside `oskelc`, `oskelp`
   and `bindgen`, and `oskelc_has_no_vm` scans it for VM/JIT symbols too.
 
+## The library build (PHASE 10.4/10.5)
+
+- A relocatable Mach-O object carries **one unnamed `LC_SEGMENT_64`** holding
+  every section, `__data` included; its `addr` is the section's offset inside
+  that segment (`dataOffset - textOffset`), not a segment of its own. A second
+  `__DATA` segment command starts at `vmaddr` 0 like the unnamed one, and ld64
+  refuses the object ("vm range of segment '' overlaps segment '__DATA'") -- a
+  data-less object never shows it, which is why the hosted backend worked for
+  months and the library build broke on macOS the day it was added.
+  `tests/object_test.cpp` (`testMachODataSegment`) parses the *object* for this:
+  the executable the project's own linker builds from it hides the defect,
+  because that linker reads the section's file offset, not the segment's address.
+- A registration placed inside a platform gate that excludes the platform is
+  invisible, not skipped: `oskel.build_library_macos` sat inside the
+  `Linux OR WIN32` x86-64 block and never ran on macOS, the platform it exists
+  for. Derive the registered list with `ctest -N` when adding a test, and check
+  the *platform's* job log names it. A rejection fixture has to name the target
+  it is about, because the default mode is the host's: macOS has no freestanding
+  image and defaults to hosted, where an `export fn` is a valid library, so
+  `oskel.build_rejects_freestanding_export_fn` passes `-DOSKEL_TARGET=x86_64-linux-sysv`.
+- A module-level `export fn` is an ordinary Oskel function plus a C entry point.
+  `oskel build --mode hosted --emit-object` emits the object; the VM runs the
+  same file unchanged. The object defines **no `main`** and exports one symbol
+  per `export fn` plus `oskel_module_init`. `--emit-object` requires hosted: a
+  freestanding image has no host and no linker, so an `export fn` there is a
+  dedicated message and exit 65 (`oskel.build_rejects_freestanding_export_fn`),
+  never the internal convention exported.
+- The wrapper **is** `emitCallbackBody` with
+  `AotCallbackSignature::libraryState`: the context address comes from
+  `lea [rip + oskel_data]` instead of `r10`, and the body gains a first-call
+  step. Do not fork a second argument-window/return-conversion emitter -- the
+  two would drift.
+- The state block is 48 bytes of `.data` (`kLibraryStateSize`), deliberately the
+  callback context layout so one emitter serves both: `+16` global table base
+  (also the "body has run" flag), `+24` pointer to the arena state, `+32`
+  cursor, `+40` end. `emitRootEpilogue(cg, callbackStateSlot, libraryState)`
+  publishes it on every root exit, so the next call resumes from the program's
+  current arena. C may hold a pointer the library returned, so the block is
+  process-lifetime.
+- **Stage the C arguments before the module init.** The init runs the module
+  body, which clobbers every caller-saved register; reading an argument
+  afterwards hands the box a stale value. A `cstring` parameter arrived as
+  garbage and the process segfaulted -- the first version had the init before
+  the staging and every scalar test still passed, because `add`/`scale` were
+  called after an explicit `oskel_module_init`.
+- **The callback message blobs are interned when a body is emitted, not when an
+  `extern "C"` block exists.** `msgExternType`, `msgCStringTooLong`,
+  `msgCallback`, `msgCallbackStruct` and `msgCallbackField` were guarded by
+  `externThunks != nullptr`, so a pure library build left `msgExternType`
+  unbound and the body's `bad` path referenced label `-1` ("codegen: finalize
+  with unbound label references"). The guard is now
+  `externThunks != nullptr || !callbacks->empty()`; a program with neither keeps
+  every blob unbound and its image byte for byte.
+- The signature surface: a parameter is `int`, `double`, `bool`, `cstring` or
+  `ptr`; a return is the first four or nothing. `ptr` is parameter-only -- a
+  `ptr` return gives the caller an arena handle, not its own address
+  (`tests/errors/export_fn_return_ptr.oskl`). `int` is a C `int` (32-bit,
+  sign-extended into the payload), matching `extern "C"`.
+- Tests: `tests/export_fn_library.oskl` is both a VM fixture (the `tests/*.oskl`
+  glob) and the library `tests/hosted/export_fn_caller.c` links;
+  `tests/build_library.cmake` drives it and is registered three times --
+  `oskel.build_library` (Linux x86-64, the execution gate),
+  `oskel.build_library_macos` (builds and links on an arm64 host, skips the run)
+  and `oskel.build_library_windows` (MSVC or a POSIX-dialect mingw). The Windows
+  object can be inspected without a Windows host:
+  `oskel build --target x86_64-windows-win64 --mode hosted --emit-object` gives
+  a COFF object with a 48-byte `.data` and one `IMAGE_REL_AMD64_REL32 .data`
+  per entry point.
+- `--emit-shared` closes the object into a shared library through the host C
+  compiler: `$CC -shared` (plus `-Wl,-soname,<file>` on Linux), `-dynamiclib`
+  on macOS and `cl /LD` on Windows, which is what `linkHostedSharedObject`
+  builds. The object is already PIC (RIP-relative references, `PLT32` calls),
+  so no `-fPIC` pass is involved. The ELF and Mach-O writers export every
+  global symbol; a COFF object marks none, so the Windows link names each
+  `export fn` and `oskel_module_init` (`/EXPORT:`, or `--export-all-symbols`
+  for mingw), and `/IMPLIB:` keeps the import library beside the DLL. The own
+  linker has no `ET_DYN` writer, so `--emit-shared --linker own` is rejected
+  with exit 64; `--emit-object` and `--emit-shared` are mutually exclusive.
+  Tests: `oskel.build_library_shared` (Linux, the execution gate),
+  `oskel.build_library_shared_macos` (links, skips the run on arm64) and
+  `oskel.build_library_shared_windows`.
+- `--emit-header <file>` writes the C header of a library build: one prototype
+  per `export fn` plus `oskel_module_init`, from the chunk's own export list
+  (`renderExportHeader` in `src/frontend/export_header.cpp`), so the header
+  cannot drift from the object. The mapping is the validated export surface
+  (`int`, `double`, `bool`, `cstring` -> `const char*`, `ptr` -> `void*`, none
+  -> `void`); parameters are `arg0`, `arg1`, ... because the export list
+  carries types, not names. The guard is `OSKEL_<FILE>_H` (the extension is
+  stripped) and the file is wrapped in `extern "C"`. It requires
+  `--emit-object` or `--emit-shared` -- a header beside an executable would
+  declare symbols the image lacks -- and a missing value or a missing library
+  flag is exit 64 with its own message (`oskel.build_emit_header_usage`).
+  Tests: `oskel.build_library_header` (Linux), `..._header_windows` and
+  `..._header_macos`, which compile the caller from the generated header
+  (`tests/hosted/export_fn_header_caller.c`), so a wrongly mapped type fails to
+  compile.
+- Not done yet: the arm64 Mach-O ADRP/PAGEOFF12 pair for the block and the
+  Mach-O `-r` rename of `oskel_data`. BACKLOG §6 item 28 tracks them.
+
 ## The WebAssembly backend (PHASE 9)
 
 - `oskel build --target wasm32-freestanding-wasm` emits a `.wasm` module. The
@@ -1236,14 +2285,29 @@ corpus are clean.
   `oskel.fail(ptr, len)`, `oskel.time() -> i64`, `oskel.clock() -> f64`,
   `oskel.sleep(ms)` (the async timer's park; `$wait([], ms)` calls it),
   `oskel.input(promptPtr, promptLen) -> i32`, `oskel.argc() -> i32`,
-  `oskel.arg(index) -> i32`, `oskel.pcall(...) -> i32` and
-  `pow`/`sin`/`cos`/`tan`/`log`/`exp`. It exports `_start`, `memory`,
+  `oskel.arg(index) -> i32`, `oskel.pcall(...) -> i32`, the `oskel.fs*` family
+  and `pow`/`sin`/`cos`/`tan`/`log`/`exp`. It exports `_start`, `memory`,
   `__oskel_invoke` and `__oskel_alloc`. `input` and `args` allocate their
   string blocks through `__oskel_alloc`; 0 from `input` is end of input, which
   the runtime maps to `nil`, while an empty line is `""`.
   `hosts/wasm/oskel_host.mjs` is the portable host; `tests/run_wasm.cjs` is its
   Node CLI and `hosts/wasm/wasi.mjs` maps the same surface onto
   `wasi_snapshot_preview1`. The tests are skipped where Node is absent.
+- The file family is lowered too (`readFile`, `writeFile`, `fileExists` and
+  the thirteen `fs*` names): the module owns the argument checks, the string
+  boxing and the error wording, and the host only moves paths, descriptors and
+  bytes. The host surface is `open`/`read`/`write`/`seek`/`close`/`remove`/
+  `rename`/`mkdir`/`rmdir`/`list`/`stat`/`cwd`/`chdir`, supplied as
+  `options.fs`: `hosts/wasm/node_fs.mjs` maps it onto `node:fs` (tracking the
+  position itself, because Node has positional reads rather than `lseek`) and
+  `createWasiFs` maps it onto `path_open`/`fd_read`/`fd_seek`/`fd_readdir`/
+  `path_filestat_get` over the preopens, with a virtual `cwd` because WASI has
+  no `chdir`. A host without one (the browser demo) raises
+  `the host does not provide a file system` from the import, so the module
+  still instantiates. `tests/native_build_wasm_fs.oskl` runs the same program
+  on the VM and the module and compares them byte for byte under both hosts
+  (`oskel.build_wasm_fs`, `oskel.build_wasm_fs_wasi`); it is out of the VM glob
+  because each harness run already uses the VM as its reference.
 - `pcall` is a host trampoline, not a WASM exception. The builtin builds the
   argument window and calls `oskel.pcall`; the host calls `__oskel_invoke`
   inside a `try`. A runtime error reaches it through `oskel.fail`, so only the
@@ -1432,7 +2496,7 @@ corpus are clean.
   program-level `let buffer = ...` shadows the builtin inside `std.mem` (it did,
   in the first test run). A new builtin the module uses needs the same
   treatment.
-- Tests: `tests/85_std_mem.oskl` is the VM fixture (including the error paths
+- Tests: `tests/139_std_mem.oskl` is the VM fixture (including the error paths
   through `pcall`); `tests/native_build_mem.oskl` is shared by
   `oskel.build_binary_mem` and `oskel.build_wasm_mem`, which compare it with the
   VM byte for byte. `tests/native_build_mem_ptr_at.oskl` proves a hosted
@@ -1445,19 +2509,43 @@ corpus are clean.
   `open`, `openOrNil`, `has`, `symbol`, `symbolOrNil`, `bind`, `bindNamed`,
   `resolve`, and the pointer helpers `isNull`, `address`, `pointer`. The module
   captures the three builtins when it loads (the same namespace rule `std.mem`
-  follows). Increment 1 of BACKLOG §6 item 46 has landed: a **hosted** image
+  follows). Both halves of BACKLOG §6 item 46 have landed: a **hosted** image
   seeds `dlopen`/`dlsym` (`emitDlopenBuiltin`/`emitDlsymBuiltin`, gated by
   `extras.dynamicLoader`, which the lowerer sets only when the program reads one
-  of the two names), so `open`/`symbol`/`has` and the `*OrNil` probes work in
-  `oskel build --mode hosted` on Linux, macOS x86-64 and Windows. `cfn` — and
-  with it `bind`/`bindNamed`/`resolve` — still refuses on every target with a
-  dedicated message, because the call thunk needs the prototype at compile
-  time; a freestanding image and WebAssembly also refuse the loader itself.
-  Never seed a stub for `cfn`: the answer there is an `extern "C"` declaration.
-  `tests/native_build_dyn_ffi_loader.oskl` pins the VM/AOT parity, and the
-  refusals stay in `native_build_dyn_ffi.oskl` (freestanding), `_cfn.oskl`
-  (every target) and `native_build_std_ffi.oskl` (hosted rejects the module's
-  `cfn` capture, freestanding its `dlopen`).
+  of the two names) and `cfn` (`emitCfnBuiltin`, gated by `extras.hasCfn`), so
+  `open`/`symbol`/`has`/`bind`/`bindNamed`/`resolve` work in `oskel build
+  --mode hosted` on Linux, macOS x86-64 and Windows. A freestanding image and
+  WebAssembly still refuse all three with `dynamicFfiRefusal`, because neither
+  has a loader; `tests/native_build_dyn_ffi_loader.oskl` and
+  `tests/native_build_cfn.oskl` and `native_build_std_ffi.oskl` (the module's
+  `resolve`, which passes its prototype to `cfn` as a variable) pin the VM/AOT
+  parity, and the refusals stay in `native_build_dyn_ffi.oskl` and `_cfn.oskl`,
+  both freestanding.
+- `cfn` in a hosted image is a **compile-time** decision with a run-time match.
+  The lowering offers every string constant that `ffi::parseSignature` accepts
+  and `ffi::validateSignature` approves -- not the argument of each `cfn(...)`
+  call site, because which call site passes a text is a run-time decision (a
+  program may keep it in a variable) -- and builds one thunk per distinct
+  prototype through the same `buildThunk` an `extern "C"` declaration uses, with
+  `AotExternThunk::indirect` set. The builtin compares the text against those
+  literals and builds a closure over the matching thunk with the address in its
+  first upvalue cell; the thunk reads the cell and calls. Three traps:
+  (1) the call is `call r11`, never `rax` -- a variadic call keeps its vector
+  count in `al`, so `rax` is reserved at that point, and `r11` is free after the
+  argument staging; (2) `self` (`rdx`) is an argument register, so the thunk
+  saves it at entry in a slot reserved **only** for the indirect shape (the
+  stage base shifts by 16 and `frameBytes` grows by 16), which is what keeps
+  every `extern "C"` thunk's frame byte for byte; (3) the dispatch compares the
+  text inline -- the `strEquals` label is local to the comparison helper, not a
+  handle, so it cannot be reached from another emitter. A prototype computed at
+  run time has no thunk and fails with a dedicated message pointing at
+  `extern "C"`; the null address keeps the engine's `cannot bind 'cfn' at
+  address 0` (the engine interpolates the name argument, the image quotes the
+  default spelling). `hasCfn` is `unassignedRead("cfn")` -- **not** its
+  negation: with the inversion the builtin was seeded but never emitted, and the
+  only symptom was "codegen: finalize with unbound label references" at the end
+  of codegen. `tests/check_builtin_parity.cmake`'s `vm_only` list is now empty,
+  which is the check that no builtin is VM-only.
 - The Windows half of the loader is not the POSIX half with different symbol
   names. `dlopen(nil)` is `GetModuleHandleA(NULL)` there, because
   `LoadLibraryA(NULL)` fails; a module handle exports only its own names, so
@@ -1484,7 +2572,7 @@ corpus are clean.
   answer `nil`/`false`, so a version probe costs no `pcall`. `pointer(0)` is
   `nil` because `intToPtr(0)` is `nil` in this engine, which is why `isNull`
   takes `ptr?` rather than `ptr`.
-- Tests: `tests/91_std_ffi.oskl` is the VM fixture (calls, probes, both failure
+- Tests: `tests/140_std_ffi.oskl` is the VM fixture (calls, probes, both failure
   policies, the pointer round trip); `tests/native_build_std_ffi.oskl` is
   registered for the freestanding, hosted and WASM destinations through
   `tests/build_error.cmake` (hosted rejects the module's `cfn` capture), and the
@@ -1542,6 +2630,25 @@ corpus are clean.
   would be unsafe. Worker-created cycles are reclaimed after the last join, and
   `gcCollect`/`gcCollectIfNeeded` return early while a worker is alive. The
   counter lives in `src/core/gc.cpp` so `oskelc` links it without the runtime.
+- The trigger is `gcThresholdFor(live) = clamp(live, kGcMinThreshold,
+  kGcMaxThreshold)` (10 000 .. 1 048 576) in `src/core/gc.h`. Growing with the
+  live set keeps the collector's `O(live)` cost constant per allocation; the
+  **cap** is what bounds peak memory, because an uncapped threshold on a
+  program holding millions of live objects lets millions of garbage ones pile
+  up before the next pass. Above the cap a collection costs more per
+  allocation -- that trade is deliberate, do not drop the cap. It is a pure
+  function so `gc_test` can pin the curve without allocating a million objects;
+  `gc_test` also has a stress-only case (one `gcCollectIfNeeded()` must reclaim
+  a dropped cycle) and the fixture below exercises the concurrent half.
+- `tests/89_std_thread_gc.oskl` is the multi-worker allocation fixture: four
+  workers build and drop a self-referencing array plus a closure over a map 200
+  times each, publish a map per iteration through a `Channel`, and the main
+  thread keeps every message past the joins. It is deterministic (exact
+  checksum and counts) and runs on the VM, under `-DOSKEL_GC_STRESS=ON` and as
+  a hosted image (`oskel.build_hosted_thread_gc`). A fixture like this is the
+  only place the atomic count and the thread-local destruction list run
+  concurrently: `87_std_thread.oskl`/`88_std_thread_sync.oskl` are serial by
+  design.
 - Shared mutable arrays, maps and globals are the programmer's responsibility,
   exactly as in Java: `Mutex`/`Channel` are the synchronization points. The
   runtime guarantees atomic ownership transfer and a safe collector, not
@@ -1571,6 +2678,102 @@ corpus are clean.
   `tests/aot/thread_requires_vm.oskl` through
   `tests/build_error.cmake` (freestanding rejection). The grammar check requires every new builtin in
   `editors/vscode/syntaxes/oskel.tmLanguage.json`.
+
+## The standard database layer (`std/database.oskl`)
+
+- `std.database` is the **contract**, not a driver: `Driver`, `Connection`,
+  `Statement` and `ResultSet` are abstract classes, and a driver module extends
+  the first three. `std.database.sqlite` is the first driver. The core module
+  must stay portable -- it imports only `std.url` -- so never add a driver
+  import or a host builtin to it. A driver is a separate module and registers
+  itself at load; `import std.database.sqlite;` is the discovery step, because
+  Oskel has no reflection.
+- A driver implements **total primitives** returning `{ok, value, error}` and
+  never raises: `Connection._prepare/_begin/_commit/_rollback/_close/_meta` and
+  `Statement._bindOne/_clearBindings/_parameterCount/_columns/_meta/_step/_row/
+  _reset/_finalize/_changes/_lastInsertId` (plus optional `_value`). The base
+  classes own the raising form, the `try*` form, `lastError`, the `ResultSet`
+  wrapper, transactions, batching, savepoints and metadata. Do not fork a second
+  argument/cursor/error path into a driver; a primitive that raises breaks the
+  contract and the `try*` forms.
+- `type()` of a class instance is the **class name**, not `"map"`, so
+  `_tryConnect` recognises a driver's `DbError` with `type(err) == "DbError"`;
+  field access works, but a `type(...) == "map"` test does not. A literal
+  `{sql, params}` is a map and `_sqlText`/`_sqlValues` use that test.
+- `panic(error(message, code))` loses the code: the caught value keeps the
+  message only. That is why the structured error lives on `lastError()` and on
+  the `try*` result, and why the docs say the raising form carries the message.
+  Do not promise a code through `try`/`catch`.
+- `ResultSet` tracks `_done` and returns `false` without stepping again after
+  the cursor is exhausted. Re-stepping a finished SQLite statement is
+  `SQLITE_MISUSE`, and JDBC callers legitimately call `next()` repeatedly.
+  `get(index)` goes through `Statement._value` so a duplicate column name keeps
+  both positions exact; the default `_value` reads the row map (last duplicate
+  wins), which is why the SQLite driver overrides it with
+  `std.sqlite.Statement.value`.
+- `std.database.sqlite` enables SQLite's extended result codes on connect and
+  maps them onto the ANSI/PostgreSQL SQLSTATE names (`2067`/`1555` -> `23505`,
+  `787` -> `23503`, `1299` -> `23502`, `275` -> `23514`, `5`/`6` -> `40001`,
+  `8` -> `25006`, and so on). A prepare failure is `SQLITE_ERROR` for both a
+  syntax error and a missing table, so `_prepareState` reads the message and
+  reports `42601`/`42P01`/`42703`. The driver is hosted-only: a freestanding or
+  WebAssembly destination refuses the used symbols with exit 65 and names
+  `memcpy` or a `sqlite3_*` symbol.
+- `_SqliteConnection._close` finalises every statement it created before
+  `sqlite3_close`, because SQLite reports BUSY for an open statement and the
+  base class cannot know the driver's handles. The list is append-only and
+  `close()` is idempotent, so a closed statement is harmless.
+- `std.sqlite` gained two additive helpers the driver uses: `Statement.set(
+  index, value)` (1-based, binds one position) and `Statement.declType(index)`
+  (the declared type, `nil` for an expression). `bindings/sqlite/
+  sqlite3_subset.h` gained `sqlite3_column_decltype` and the extended
+  constraint defines as **literal** values, because `bindgen` reads only
+  `#define NAME literal`; regenerate with `./build/bindgen ... >
+  std/internal/sqlite_bindings.oskl` and keep `sqlite.bindgen` green.
+- Tests: `tests/107_std_database.oskl` (VM, SQLite, every API path),
+  `oskel.build_hosted_database` (the same file through `oskel build --mode
+  hosted --link-lib sqlite3`, output identical to the VM),
+  `tests/native_build_database.oskl` (the core over a fake driver; registered
+  for AOT and WebAssembly through the `std_module` foreach),
+  `oskel.build_database_freestanding` and `oskel.build_database_rejects_wasm`
+  (exit 65, `memcpy|sqlite3_`). `107_std_database` is skipped when
+  `OSKEL_SQLITE_FOUND` is false and `native_build_database_freestanding` is
+  skipped by the VM glob, like the SQLite fixtures.
+- `std.database.postgres` is the second driver, a new module rather than a
+  change to the core: the SQLSTATE vocabulary was already PostgreSQL's. It
+  registers the `postgres`/`postgresql` schemes, turns the URL into a libpq
+  conninfo string, passes parameters as **unknown** types (a cast is needed
+  where the server cannot infer), and maps `bytea` to an array of bytes,
+  `boolean`/integer/float to their Oskel types and every other type to text.
+  `lastInsertId` is `nil` and `generatedKeys()` is `[]`; a generated key is
+  read with `RETURNING` and `query()`.
+- The binding module is `std/internal/postgres_bindings.oskl`, generated from
+  `bindings/postgres/libpq_subset.h` by `bindgen`; `postgres.bindgen` compares
+  the whole file. The driver imports it with `.*` and calls `PQ*` unqualified:
+  that leaves a `GETGLOBAL` the lowerer counts, which is what makes a used
+  symbol a clean exit-65 refusal on freestanding and WebAssembly. A qualified
+  `pg.PQconnectdb` goes through `GETTABLE` and is invisible to that count, so
+  do not "tidy" the import back to `as pg`.
+- `?`/`?n` placeholders are rewritten to `$n` only when the statement has no
+  `$n` already, so the JSONB `?` operator survives a statement written with
+  `$1`. The scanner skips string literals, quoted identifiers and comments.
+- `_updateCount` is the PostgreSQL `PQcmdTuples` value; the name cannot be
+  `_changes`, which the base `Statement` already declares as a field.
+- Tests: `tests/108_std_postgres.oskl` (VM; skipped unless
+  `OSKEL_TEST_POSTGRES_URL` is set), `oskel.build_hosted_postgres` (the same
+  file through `oskel build --mode hosted --link-lib pq`, output identical to
+  the VM), `oskel.build_postgres_freestanding` and
+  `oskel.build_postgres_rejects_wasm` (exit 65, a `PQ*` name). The VM fixture
+  is registered by the glob only when `OSKEL_POSTGRES_FOUND`; the hosted test
+  also requires `OSKEL_TEST_POSTGRES_URL`. CI installs PostgreSQL on every
+  matrix runner (Linux `postgresql`+`libpq-dev`, macOS `postgresql@17`+`libpq`,
+  Windows Chocolatey `postgresql`), starts it and exports the URL, so the test
+  runs instead of skipping. The ASan/UBSan and GC-stress jobs do not install
+  libpq and therefore skip the runtime fixture.
+- The WebAssembly backend rejects a used `extern "C"` symbol by the same read
+  count the AOT backend uses (a declaration is one read, a call is a second),
+  because an unqualified call through a `.*` import has no `nativeUses` entry.
+  Without it `PQconnectdb` bound `nil` and the module built.
 
 ## SQLite3 (`std/sqlite.oskl`)
 
@@ -1704,14 +2907,36 @@ corpus are clean.
   language keywords; the assembler (`src/frontend/native/asm.cpp`) owns the
   mnemonic/register/operand vocabulary. A new instruction means adding a
   `CodeGen` emitter and a case in `emitInstruction`, never a raw byte escape.
-- The supported surface is GPR-only: `mov` (register, immediate,
-  `[base+disp]`), `add`/`sub`/`and`/`or`/`xor`/`cmp` (register or
-  sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`, `push`/`pop`,
-  `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
+- The supported surface is GPR plus scalar SSE double: `mov` (register, immediate,
+  `[base+disp]` or `[base+index*scale+disp]`, and
+  `byte`/`word`/`dword`/`qword [mem], imm`), `add`/`sub`/`and`/`or`/`xor`/
+  `cmp` (register or sign-extended imm32), `shl`/`shr` (imm8 or `cl`), `lea`,
+  `push`/`pop`, `syscall`, `nop`, `hlt`, `cli`/`sti`/`cld`, `iretq`, `int imm8`,
   `in al, dx`, `out dx, al`, `cpuid`, `rdtsc`, `test` (`test al, imm8`,
   `test r64, imm`, `test r64, r64`), `jmp` and the `jcc` family with the Intel
-  aliases. A 32-bit sub-register, an indexed memory operand or an SSE register
+  aliases. The SSE side is `xmm0`..`xmm15`, `movsd`, `movq`,
+  `addsd`/`subsd`/`mulsd`/`divsd`, `sqrtsd`, `ucomisd`, `xorps`,
+  `cvtsi2sd`, `cvttsd2si`, `cvtsd2ss` and `cvtss2sd`; `jp`/`jnp` expose the
+  parity flag for `ucomisd`. A memory operand's index is a 64-bit register and
+  its scale is 1/2/4/8; `rsp`/`r12` cannot be an index. A 32-bit index, an
+  unsupported scale, a 32-bit sub-register, an xmm register in a GPR-only
+  instruction, a GPR where an xmm operand is required, or an xmm memory base
   is a clear build error (exit 65) with the instruction's line and column.
+  `float`/`double` parameters arrive in `xmm0`, `xmm1`, ... and a floating-point
+  result returns in `xmm0`; integer/pointer arguments keep the System V GPRs,
+  and a Win64 build remaps its positional GPR/XMM registers into that contract.
+  A struct parameter arrives as a pointer to a private copy in the next body
+  GPR and a struct return writes through `r10` (or the hidden `sret` pointer), a
+  callback parameter is a C function pointer a body `call`s, and a C variadic
+  exposes its tail through `r11` with the count in `r12` (PHASE 13.8). A
+  callback is still rejected as a *return* type.
+- A memory operand may carry `byte`/`word`/`dword`/`qword` before the bracket.
+  `mov [mem], imm` needs it because the immediate alone has no width; on a
+  register form the width must match the register. The parser stores it in
+  `AsmOperand::width`, `memoryOperand` maps it to `RegWidth`, and
+  `CodeGen::movImmToMemSized`/`movImmToMemIndexedSized` emit the matching
+  opcode. `byte` is `C6 /0 ib`, `word` adds `0x66` and `C7 /0 iw`, `dword` is
+  `C7 /0 id`, and `qword` is the sign-extended `C7 /0 id`.
 - Labels and branches (PHASE 16.1) are part of that surface: `@name:` defines
   a target, `jmp`/`jcc` take one as their only operand, and every label is
   bound to a `CodeGen::Label` before the first instruction is emitted, so a
@@ -1746,11 +2971,15 @@ corpus are clean.
   unused declaration is harmless. The WebAssembly backend rejects a *used* one
   with `asm function '<name>' is only available for x86-64 native targets` and
   exit 65; an unused one binds `nil` and builds.
-- `.oskc` is version 7: version 7 added the asm label definitions and the
-  label operand kind, version 6 the channel/thread runtime tables, version 5
-  the resolved callback parameter shapes, version 4 the proto
-  parameter/return types, version 3 the bodies and version 2 `sourcePath`. `oskelc -c` writes them
-  and `oskelc <image>` assembles them, so a change to `AsmFunction`/`AsmOperand`
+- `.oskc` is version 11: version 11 adds the optional documentation model after
+  the chunk, version 10 the two arena-scope opcodes, version 9 the asm explicit
+  memory width, version 8 the asm scaled index register and scale, version 7
+  the asm label definitions and the label operand kind, version 6 the
+  channel/thread runtime tables, version 5 the resolved callback parameter
+  shapes, version 4 the proto parameter/return types, version 3 the bodies and
+  version 2 `sourcePath`.
+  `oskelc -c` writes them and
+  `oskelc <image>` assembles them, so a change to `AsmFunction`/`AsmOperand`
   must update `writeChunk`/`readChunk` and the layout comment in
   `include/bytecode_io.h`.
 - Tests: `tests/asm_case.cmake` builds and runs `native_build_asm.oskl` against
@@ -1758,11 +2987,12 @@ corpus are clean.
   compare with the VM, because the VM cannot execute the body. Do not route a
   calling fixture through `tests/build_binary.cmake`. The VM glob skips
   `native_build_asm`, `native_build_asm_branches`, `asm_bad_mnemonic`,
-  `asm_frame*`, `asm_high_byte`, `asm_mem_base32` and the three
-  `asm_label_*` fixtures; `asm_parse.oskl` and `asm_privileged.oskl` stay in it
-  because they only declare asm functions. `native_build_asm_branches` is the
-  only body that runs on Windows (the macOS runners are arm64 and cannot
-  execute an x86-64 image), and it runs through `asm_case.cmake` and through
+  `asm_frame*`, `asm_high_byte*`, `asm_mem_width*`, `asm_mem_base32`,
+  `asm_mem_index*` and the three `asm_label_*` fixtures; `asm_parse.oskl` and
+  `asm_privileged.oskl` stay in it because they only declare asm functions.
+  `native_build_asm_branches` is the only body that runs on Windows (the macOS
+  runners are arm64 and cannot execute an x86-64 image), and it runs through
+  `asm_case.cmake` and through
   `asm_oskc_roundtrip.cmake` so a label survives the image.
   `tests/asm_vm_trap.cmake`, `tests/asm_wasm_reject.cmake` and
   `tests/check/asm_*.oskl` pin the failure paths and the cross-platform front
@@ -1828,8 +3058,8 @@ corpus are clean.
   obj.m()` would otherwise await a payload. An async method is still a factory
   closure in the instance map.
 - Tests: `tests/65_async.oskl` (payloads, recursion, values, methods, error
-  values), `tests/65_async_modules.oskl` (imported async functions),
-  `tests/71_async_scheduler.oskl` (spawn, yield, order, async main) and
+  values), `tests/119_async_modules.oskl` (imported async functions),
+  `tests/125_async_scheduler.oskl` (spawn, yield, order, async main) and
   `tests/72_async_top_level.oskl` (top-level await in a `let`, `if` and loop)
   run on the VM; `oskel.build_binary_async*` and `oskel.build_wasm_async*`
   compare them byte for byte, and
@@ -1842,17 +3072,20 @@ corpus are clean.
 ## Inline assembly (`asm fn`, PHASE 13)
 
 - The x86-64 assembler accepts the 64-bit GPRs, the 32-bit sub-registers
-  (`eax`..`r15d`), the 16-bit sub-registers (`ax`..`r15w`) and the low-byte
-  sub-registers (`al`..`r15b`, including `spl`/`bpl`/`sil`/`dil`). A 32-bit
-  write zero-extends into its 64-bit register; a 16/8-bit write leaves the
-  upper bits alone, which is the ISA rule. The two register operands of one
-  instruction must have the same width. `push`/`pop` accept 64-bit and 16-bit
-  registers; long mode has no 32-bit or byte form.
-- The high-byte registers (`ah`, `ch`, `dh`, `bh`) are rejected by name: a REX
-  prefix turns register numbers 4-7 into `spl`/`bpl`/`sil`/`dil`, so encoding
-  them through the byte path would silently select a different register. The
-  byte forms always force a REX prefix for exactly that reason, and the 16-bit
-  forms put `0x66` before the REX prefix.
+  (`eax`..`r15d`), the 16-bit sub-registers (`ax`..`r15w`) and the byte
+  sub-registers (`al`..`r15b`, including `spl`/`bpl`/`sil`/`dil`, plus the
+  high-byte `ah`/`ch`/`dh`/`bh`). A 32-bit write zero-extends into its 64-bit
+  register; a 16/8-bit write leaves the upper bits alone, which is the ISA rule.
+  The two register operands of one instruction must have the same width.
+  `push`/`pop` accept 64-bit and 16-bit registers; long mode has no 32-bit or
+  byte form.
+- The high-byte registers use ModRM codes 4-7 and must be encoded without REX:
+  a REX prefix would turn those codes into `spl`/`bpl`/`sil`/`dil`. They
+  therefore cannot share an instruction with an extended register, with
+  `spl`/`bpl`/`sil`/`dil`, or with a memory base/index that needs REX; the
+  assembler rejects that combination with the instruction's position. The
+  low-byte forms always force a REX prefix for exactly that reason, and the
+  16-bit forms put `0x66` before the REX prefix.
 - `mov r/m8, r8` is `88 /r`, `mov r8, r/m8` is `8A /r`; the ALU byte opcodes
   are `00`/`28`/`20`/`08`/`30`/`38` and the immediate form is `80 /digit ib`.
   The 16-bit forms use the same opcodes as 32/64-bit with the `0x66` prefix.
@@ -1865,10 +3098,28 @@ corpus are clean.
   `aluImm32`, `shift32`) already had the fields right.
 - A memory operand's base must be a 64-bit register: 32-bit addressing does not
   exist in 64-bit mode, so `[eax]` is a clear lowering error.
+- XMM operands are encoded as `kXmmBase + N` for every `CodeGen` SSE method
+  that subtracts `kXmmBase` (`movsdToXmm`, `movsdFromXmm`, `movqToXmm`,
+  `movqFromXmm`, `cvtsi2sd`, `cvttsd2si`); `sseRegOp` masks with `0x0F`, so
+  passing the raw 0-15 index there happens to work but is not the contract.
+  The indexed `movsd` forms use `sseMemOpIndexed`, which sets REX.R for the xmm
+  reg field, REX.X for the SIB index and REX.B for the base.
+- `movsd` is xmm/xmm, xmm/[base+disp] and [base+disp]/xmm, including the
+  indexed form. `movq` is the only xmm <-> GPR bridge and rejects a GPR-to-GPR
+  move. `addsd`/`subsd`/`mulsd`/`divsd`/`sqrtsd`/`ucomisd`/`xorps`/
+  `cvtsd2ss`/`cvtss2sd` take two xmm registers; `cvtsi2sd` takes an xmm
+  destination and a 64-bit GPR source, `cvttsd2si` the reverse.
 - `tests/native_build_asm.oskl` executes on Linux; `tests/asm_privileged.oskl`
   builds the same 32/16/8-bit forms on every host without calling them.
-  `tests/asm_high_byte.oskl`, `tests/asm_mem_base32.oskl` and
-  `tests/asm_frame32.oskl` pin the rejection paths.
+  `tests/asm_high_byte.oskl`, `tests/asm_high_byte_spl.oskl`,
+  `tests/asm_high_byte_mem.oskl`, `tests/asm_high_byte_mem_store.oskl`,
+  `tests/asm_high_byte_index.oskl`, `tests/asm_mem_width_mismatch.oskl`,
+  `tests/asm_mem_width_imm.oskl`, `tests/asm_mem_width_lea.oskl`,
+  `tests/asm_mem_base32.oskl`, `tests/asm_sse_gpr.oskl`, `tests/asm_sse_mix.oskl`,
+  `tests/asm_sse_movq.oskl`, `tests/asm_sse_base.oskl`,
+  `tests/asm_mem_index32.oskl`, `tests/asm_mem_index_rsp.oskl`,
+  `tests/asm_mem_index_scale.oskl` and `tests/asm_frame32.oskl` pin the
+  rejection paths.
 
 ### The async drain runs by deadline, not by queue position
 
@@ -1937,6 +3188,14 @@ corpus are clean.
 - `$`-prefixed builtins (`$str`, `$slice`, `$range`, `$isError`, `$nonNull`)
   are compiler-private: Oskel source cannot spell them, so the grammar must not
   offer them and the test skips them on purpose.
+- Every regex in the grammar runs on **Oniguruma** — VS Code's
+  vscode-oniguruma and NetBeans' TM4E alike — and Oniguruma has no
+  variable-length look-behind. `(?<=:\s*)[A-Z][A-Za-z0-9_]*` shipped that way:
+  VS Code dropped the rule without a word (an annotation was never
+  highlighted), and NetBeans threw while it rebuilt the token hierarchy, so the
+  file could not even be typed into. Match the delimiter and capture the token
+  instead; `vscode_grammar` fails on any look-behind whose body can match more
+  than one length, so a new rule cannot reintroduce one.
 - **Diagnostics** are the compiler's own, not a language server's. On save (and
   on `Oskel: Check file`) `extension.js` runs `oskel -c <file>` and turns its
   stderr into a `DiagnosticCollection`; `src/diagnostics.js` does the parsing and
@@ -1982,6 +3241,162 @@ corpus are clean.
 - Keep `package.json` free of a `dependencies` block: the extension ships as
   plain CommonJS.
 
+## The NetBeans module
+
+- `editors/netbeans` is a NetBeans module (`org.netbeans.modules.oskel`) that
+  gives the IDE the same language support the VS Code extension has: the
+  TextMate grammar, auto-closing pairs, Enter indentation, code templates,
+  toggle comment, folding and `oskel -c` diagnostics. It is built with the
+  NetBeans harness (`ant netbeans`, `ant nbm`), not by CMake, and it has no
+  third-party dependency: the only program it runs is the engine, and only for
+  diagnostics.
+- **There is one grammar, not two.** `src/org/netbeans/modules/oskel/oskel.tmLanguage.json`
+  is a byte-for-byte copy of `editors/vscode/syntaxes/oskel.tmLanguage.json`;
+  `tests/check_netbeans_module.cmake` (CTest `netbeans_module`) fails when they
+  differ. When the language grows a word, edit the VS Code grammar and copy it
+  over — never edit the copy. `@GrammarRegistration` reads the file's own
+  `scopeName` (`source.oskl`), so renaming the scope renames what both editors
+  bind.
+- The MIME mapping is `@MIMEResolver.ExtensionRegistration` on
+  `OskelDataObject`, not a resolver XML: a hand-written
+  `Services/MIMEResolver/*.xml` is ignored by the platform ("Ineffective
+  registration ... use @MIMEResolver.Registration", bug #191777) and only shows
+  up as a warning in `messages.log`, which is how it was found. `DataObject.Registration`
+  writes the loader, `Editors/text/x-oskel` and the node actions;
+  `GrammarRegistration` writes the grammar entry; the three annotations plus
+  `resources/layer.xml` (actions, options, kit) are the whole registration.
+- **The options category and its panel are two registrations.**
+  `@OptionsPanelController.ContainerRegistration` (on the package, in
+  `package-info.java`) creates the "Oskel" category and nothing else;
+  `@OptionsPanelController.SubRegistration(location = "Oskel")` on
+  `OskelOptionsPanelController` is what puts the panel inside it. The container
+  shipped without the sub-registration, so the category opened on an empty
+  panel while every check stayed green — the annotations are only processed by
+  the module build, and a `--nogui` run cannot see an empty panel. A GUI
+  session found it. `check_netbeans_module.cmake` now compares the container's
+  `id` with the controller's `location`, so the pair cannot drift apart again.
+- The classes that import nothing from NetBeans (`OskelCompiler`,
+  `OskelDiagnostics`, `OskelPairing`, `OskelIndentation`, `OskelComments`,
+  `OskelFolding`) carry the logic, so they can be compiled and driven without an
+  IDE. The NetBeans harness cannot
+  run a unit test here — a binary distribution does not ship `nbjunit` — so
+  `editors/netbeans/test/OskelSelfTest.java` is plain Java with a `main`, and
+  the CTest step compiles it with `javac` and runs it against the real engine.
+  Do not move that logic into the Swing/NetBeans classes: the test is what pins
+  it.
+- The diagnostic expectations are **not** hard-coded columns. The compiler
+  prints the offending line and a caret under the position, and the self test
+  reads the caret out of that snippet and compares it with what
+  `OskelDiagnostics.parse` produced. That is what pins the UTF-8 byte column
+  (the compiler's unit) to the UTF-16 column a Swing document needs; a
+  hard-coded number would drift silently the first time an error message moved.
+  `oskel -c` is the check — `oskelc -c` writes a `.oskc` image beside the
+  source, so a check on save would write into the user's tree.
+- Code templates are checked in **both** directions: every template, expanded
+  the way the editor expands it (`${NAME default="x"}` → `x`, `${NAME}` and
+  `${cursor}` → empty), is compiled with the real `oskel -c`, and every VS Code
+  snippet prefix must have a template, so neither editor silently loses a
+  construct. A template cannot spell Oskel's `${expr}` interpolation, because
+  that is NetBeans' own parameter syntax; the `print` template inserts a plain
+  string and says so.
+- `NETBEANS_HOME` turns on the last step of the check (the real `ant netbeans`,
+  which compiles every source and validates the layer). Without it — or without
+  `ant`/a JDK — the step reports the skip and the static checks still run. The
+  module build is where the NetBeans-facing classes (data object, kit, hooks,
+  actions, options panel) are compiled at all.
+- **`toggle-comment` is the kit's own action, not the platform's.** The base
+  kit builds its action around a line-comment prefix that a kit without a syntax
+  support never has, so the Source menu showed "Toggle Comment" greyed out and
+  `Ctrl-/` did nothing. `OskelEditorKit.getCustomActions()` answers
+  `OskelToggleCommentAction` under the name `ExtKit.toggleCommentAction`; the
+  actions a kit answers from `getCustomActions` are merged **last**, so one that
+  carries a platform action's name replaces it for this MIME type only, and the
+  key binding and the menu item find it unchanged. The action edits through
+  `AbstractDocument`, not `BaseDocument`: one `replace` is already an atomic,
+  undoable edit, and the plain Swing type keeps the module from depending on the
+  editor's document implementation (using `BaseDocument` here needs
+  `LineDocument` and `CustomUndoDocument` on the compile classpath).
+- **Folding is a `FoldManager` behind a MIME-registered factory**
+  (`@MimeRegistration(service = FoldManagerFactory.class)`), and it *diffs*
+  instead of rebuilding: a range that is still one of the ranges
+  `OskelFolding.regions` finds is left alone, so an expanded block stays
+  expanded while the text around it is edited. Braces inside a string or a
+  comment must not open a block — that is why the scan is a state machine and
+  why the fixture pins `var s = "{"` — and a marker pair that starts inside a
+  block and ends outside it is dropped rather than added, because the fold
+  hierarchy cannot hold ranges that cross. The module declares
+  `org.netbeans.modules.editor.fold` in `nbproject/project.xml`; the dependency
+  travels in the jar manifest (`OpenIDE-Module-Module-Dependencies`), which is
+  what the running IDE reads.
+- Headless smoke test, no display needed: build the cluster
+  (`ant netbeans`), copy `build/cluster` into an extra cluster and start
+  `netbeans --userdir ... --cachedir ... --nogui` with
+  `netbeans_extraclusters=<cluster>`. The module must appear enabled in
+  `<userdir>/var/log/messages.log` with no `WARNING` naming it and no
+  `Exception` anywhere. That is what caught the ineffective resolver
+  registration; a `--nogui` run does not exercise the editor UI, so a change to
+  the typing hooks still wants a GUI session.
+
+## Documentation comments and `oskeldoc`
+
+- A doc comment is `/** ... */` or a line of `///`, attached to the declaration
+  that follows it. The **lexer** decides what documents what: `skipTrivia`
+  fills `Token::doc` (markers and the `*` gutter stripped, adjacent `///` lines
+  joined), only a comment that starts its line documents, and an ordinary
+  comment in between clears it. The parser moves the text out of the token
+  (`Parser::takeDoc`) and onto the declaration's `DocComment doc`; the field is
+  compile-time metadata and never reaches the bytecode. `tests/docs_erasure.cmake`
+  pins that two sources with different doc text and the same shape compile to
+  the same `.oskc`.
+- `oskel --docs-json <file.oskl> [-o <out>]` and the `oskelc` twin are
+  front-end queries (`runDocsCommand` in `cli.cpp`). They lex, parse with the
+  module probes, and call `docsJson` (`src/frontend/docs.cpp`), which is the
+  one model writer; `docs.h` documents the schema. Nothing lowers and nothing
+  writes a binary. They also take a **`.oskc` image**: `oskelc -c --emit-docs`
+  embeds the model after the chunk (one string, root only) and the query reads
+  it back, so an installed image whose source is gone still renders. A plain
+  image is refused by name with exit 65, never `{}`; the model is opt-in on the
+  writer so a normal compile keeps the erasure contract
+  (`tests/docs_erasure.cmake`, `bytecode_io_test`).
+- `oskeldoc` is written in Oskel (`tools/oskeldoc/src/oskeldoc/*.oskl`) and the
+  executable is the same bootstrap `oskelp` uses (`tools/tool_launcher.h`,
+  configured by `tools/oskeldoc_launcher.cpp`): it finds `oskel` and the source
+  tree and runs `oskel --no-jit <main.oskl> <args>`. There is **no second
+  parser**: the tool asks `oskel --docs-json` for each module and renders the
+  model. Adding a declaration kind means, in one change: a `DocComment doc` on
+  its AST node, the attach in the parser, the emit in `docs.cpp`, the section
+  in `tools/oskeldoc/src/oskeldoc/markdown.oskl`, and a line in
+  `tests/docs_test.cpp` and `tests/docs/docs_sample.oskl`.
+- The tags are `@param`/`@arg`, `@return`/`@returns`, `@raises`/`@throws`,
+  `@since`, `@deprecated`, `@see` and `@example`; an unknown tag is kept and
+  rendered so a typo is visible. `{@link X}`, `{@code X}` and `{@literal X}`
+  are resolved inline. `oskeldoc` reports a `@param` that names no parameter and
+  a `@return` on a void function; `--strict` turns the first report into exit 1.
+- `oskeldoc` writes Markdown by default, a semantic HTML page with `--format
+  html` (`<section>` per kind, `<article>` per declaration, the tags as `<dl>`,
+  the comment body through a small Markdown-subset converter in `html.oskl`)
+  and the JSON model with `--format json`. A doc comment at the top of a file,
+  separated from the first declaration by a blank line, documents the module;
+  rendered pages hide `_`-prefixed private names.
+  `--out <dir>` writes one page per module and an `index.md` when there is more
+  than one; the `index.md` summary is the module doc's first *sentence* (a doc
+  comment is wrapped at the source margin, so its first line is a fragment),
+  and the HTML body converts a pipe table and an indentation-nested `-` list --
+  a construct outside that subset stays in its paragraph. `docs/std` is the
+  checked-in tree, and the `std_docs` test (`tests/check_std_docs.cmake`)
+  re-renders it and compares every page, so an edited comment that was not
+  regenerated fails, and so does a page no module produces any more. Regenerate
+  it with `./build/oskeldoc --out docs/std std`. Every packaging format ships
+  `oskeldoc` and `share/oskeldoc/src`, beside `oskelp`; the launcher resolves
+  the source tree the same way, and the CMake configure step refuses a version
+  drift between `tools/oskeldoc/src/oskeldoc/main.oskl` and
+  `include/version.h`.
+- Tests: `docs_test` (lexer normalization, attachment, JSON), `oskel.docs_json`
+  (the CLI shape and `-o`/stdout equivalence), `oskel.docs_erasure` (the text
+  is not in the image) and `oskeldoc.end_to_end` (the launcher, Markdown,
+  JSON, `--out`, `--strict` and usage errors). The last two are portable and
+  run on every platform the engine builds on.
+
 ## Release and artifacts
 
 - The maintainer checklist lives in `docs/RELEASING.md`; the release notes live
@@ -1991,7 +3406,8 @@ corpus are clean.
   (`packaging/windows/oskel.iss`, `packaging/linux/package-linux.sh`,
   `packaging/macos/package-macos.sh`), uploads them as artifacts, and publishes
   a GitHub Release with a `SHA256SUMS` file when a `v*` tag is pushed. Only a
-  tag releases; branch pushes and pull requests stop at the artifacts.
+  tag releases; the nightly and a manual run stop at the artifacts, and a pull
+  request or a branch push does not trigger the workflow at all.
 - **The icon is generated, never edited.** `assets/make-icons.py` (standard
   library only, no dependency) renders one piece of geometry into the PNG set,
   `assets/oskel.ico`, `assets/oskel.icns`, `assets/oskel-icon.svg` and the
@@ -2066,10 +3482,33 @@ corpus are clean.
   hard-coding the path. `dpkg-deb`/`pkgbuild`/`hdiutil` are on their images;
   `rpmbuild` is installed on demand and the `.rpm` is skipped, not failed, if it
   cannot be.
+- The NetBeans module ships as a `.nbm` beside the `.vsix`: `ant nbm` in
+  `editors/netbeans` produces `org-netbeans-modules-oskel.nbm`, and
+  `artifacts.yml` builds it on the Linux runner with the same
+  `install-netbeans` action the `netbeans` CI job uses, so the platform the
+  module is compiled against and the one it is packaged with cannot drift. The
+  file is unsigned on purpose (a release has no signing key); NetBeans asks for
+  confirmation on install, which is the documented path in
+  `docs/RELEASING.md` and `editors/netbeans/README.md`.
 - `oskelc` (the host compiler) is the second entry point over the same front
   end: `oskel` links the runtime on top of it (VM, JIT, builtins, FFI
   marshalling) and `oskelc` links the front end alone, so the shipped compiler
-  carries no interpreter. The directory a file lives in decides which library it
+  carries no interpreter.
+- **The engine does not build, and the compiler does not run.** `oskel build`
+  starts `oskelc` in a child process (`runCompiler` in `src/frontend/cli.cpp`:
+  `posix_spawn` on POSIX, `CreateProcessA` on Windows) and returns its exit
+  status unchanged, so a usage error is still 64, a lowering error 65 and a
+  write failure 74. The artifact path -- `runBuildCommand`, `buildBinary`, the
+  lowering driver, the object writers, the host link and the linkers -- lives in
+  `src/frontend/cli_emit.cpp`, which only `oskelc` links; a single reference
+  from `cli.cpp` pulls that object into `oskel` and the whole AOT backend with
+  it. `CodeGen` is the exception and stays: the JIT and the FFI trampoline emit
+  machine code at run time and share the assembler, so only the lowering and the
+  containers are forbidden. `oskel_has_no_aot_backend` checks the symbol table
+  and `oskel.build_forwards` checks the forwarding (the binary, the propagated
+  code, the missing-compiler message). `$OSKELC` names the compiler, otherwise
+  it is the `oskelc` beside the executable and then `PATH`; a missing one is
+  exit 69, never an in-process fallback. The directory a file lives in decides which library it
   belongs to: `src/core/`
   (Value, cycle collector, platform layer), `src/frontend/` (lexer, parser,
   bytecode compiler, AOT backend) and `src/runtime/` (VM, JIT, builtins,
@@ -2098,15 +3537,33 @@ corpus are clean.
   (BACKLOG §6 item 25 landed the pointer, file, `clock`, `args` and
   `std.fs.dir` builtins). Several names
   are seeded per target rather than everywhere, and each has a lowerer gate with
-  its own message: the streaming file builtins and `input` on anything but bare metal,
-  `args` where the entry receives an argument vector (Linux freestanding and
-  hosted), and `memSize` which only bare metal backs. The gate matters because
+  its own message: the streaming file builtins on anything but bare metal,
+  `args` on a bare-metal boot, which has no command line (every other prelude
+  provides one). The gate matters because
   the fallback message --
   "global 'X' is read but never assigned" -- is what a *typo* produces, so a
   program that spelled a real builtin correctly must not see it. A `native fn`
   used as a rejection fixture therefore has to be a symbol the backend has *no*
   binding for (`getpid`, not `clock`) -- `clock` became a builtin and stopped
-  working as that fixture.
+  working as that fixture. `input()` is the exception to the per-target gates:
+  every prelude binds `entry.read` now (bare metal the keyboard, the rest a line
+  reader over standard input), so `emitLineReader` is emitted only when the
+  program mentions the name, and an image that does not call it stays byte for
+  byte. The reader answers -1 at the end of the input, which the builtin turns
+  into `nil`; `tests/build_binary.cmake` feeds the same `OSKEL_STDIN` file to
+  the VM and the image, and `native_build_input` is out of the VM glob because
+  the glob would block on a terminal.
+- **A native never owns its argument vector.** The VM keeps one vector per
+  native call depth (`VM::nativeArgsSlot`, a `std::deque` so a deeper call never
+  moves the slot a live one is reading), `CALL` refills it and `callNativeAt`
+  clears it on the way out, so a builtin in a loop allocates nothing
+  (BACKLOG §1 #4, closed). A builtin must therefore copy anything it keeps, and
+  a builtin that re-enters the VM (`map`, `filter`, a comparator) runs one depth
+  deeper and takes the next vector -- that is what keeps the arguments its
+  caller is still reading valid. `nativeArgsSlot` grows *to* the depth in use,
+  not by one: a call reached from C++ (`map` invoking a VM closure) skips the
+  depths below it, and indexing past the end there corrupted the heap
+  (`tests/vm_test.cpp::testNativeCallReusesOneBufferPerDepth`).
 - A check that reads the source tree must name the *basename* of the file it
   wants, never a fixed `src/<name>.cpp` path, and must fail loudly when the file
   is missing. `tests/check_vscode_grammar.cmake` reads the keyword table, the
@@ -2271,11 +3728,31 @@ corpus are clean.
   and exits 101 when one fails, `oskelp bench [<filter>]` times
   `benches/**/*.oskl` the same way, and `oskelp metadata` emits the JSON graph
   for tooling without materialising `.oskel/deps`.
+  `oskelp build` (and `run --native`) is **cached** in
+  `target/.oskelp/<name>/`: the compiler writes the files it read with
+  `oskelc --deps-file <file>` (one absolute path per line, the root source
+  first, the `std` modules included, deduplicated and in load order) and
+  `oskelp` stores a copy of each beside a `manifest` naming the compiler, its
+  size and modification time, the target, the mode, the entry and output paths
+  and the binary's size. The check compares **contents**, never timestamps: an
+  Oskel source is small, and a second-granularity mtime would let an edit that
+  keeps the size and lands in the same second serve a stale binary -- the e2e
+  case edits `Hello, ` to `Howdy, ` (same length) to pin exactly that. The
+  manifest is deleted before the copies are rewritten and written again last,
+  so an interrupted store leaves no entry instead of one that describes copies
+  it never finished; a missing, unreadable or malformed entry is a rebuild.
+  `clean` removes `target/`, and the cache with it. A compiler that answers a
+  usage error for `--deps-file` (an older engine named on `$OSKELC`) is retried
+  once without it and keeps no entry, and a compiler that cannot be stat'd (a
+  bare command name) is never cached: the identity is what makes an entry
+  trustworthy. A build that prints
+  `built target/<name>` ran the compiler; `up to date target/<name>` did not,
+  so the e2e asserts the message, not just the exit code.
   `tests/run_oskelp_case.cmake` drives the real binary through the whole
   workflow, including publish/consume, `add` without
-  `--version`, `outdated`, `update --precise`, `yank`/`--undo`, `--locked` and
-  a `[workspace]`, so a change to the manifest, the lockfile or a command must
-  keep that test green. A `[workspace]` root owns one `oskel.lock`,
+  `--version`, `outdated`, `update --precise`, `yank`/`--undo`, `--locked`, the
+  build cache and a `[workspace]`, so a change to the manifest, the lockfile or
+  a command must keep that test green. A `[workspace]` root owns one `oskel.lock`,
   `.oskel/deps` and `target/`; `Workspace::root` is a **synthetic** manifest
   (`__oskelp_workspace__`) whose dependencies are the member paths, so the
   existing resolver sees one graph and the members are flagged
@@ -2286,6 +3763,83 @@ corpus are clean.
   `remove` and `publish` call `selectOneMember` and need `--package`, the
   invoked member, or the only member. A registry requirement that names a
   member is rejected, because the workspace copy is the one the build uses.
+
+## Tooling migration and the front end C ABI
+
+- `include/oskel_frontend_c.h` is ABI version 2 over the C++ front end. It
+  exposes `check`, `format`, `complete`, `signature_help`, `hover`,
+  `definition`, `prepare_rename`, `rename`, their `_project` cross-file
+  variants, `read_stdin` and `version` as opaque
+  `oskel_frontend_result` handles whose JSON is read with
+  `oskel_frontend_result_json` and released with
+  `oskel_frontend_result_free`. Do not return a bare `char *` the caller frees:
+  an Oskel `cstring` argument is copied by the FFI thunk, so passing a
+  C-owned pointer back to `free` frees a copy. The handle keeps the allocation
+  identity in C. `read_stdin` is the one host primitive: it reads exactly the
+  requested byte count without iostream buffering, because a JSON-RPC body is
+  not newline-terminated.
+- `oskel-frontend` (`liboskel-frontend.so`/`.dylib`,
+  `oskel-frontend.dll`) is a **shared** library linked from the static
+  `oskel_frontend`; it carries the C++ runtime, so a hosted Oskel image can link
+  it with `-L <dir> --link-lib oskel-frontend` and stay a plain C-ABI
+  consumer. `src/frontend/frontend_c.cpp` is excluded from `oskel_frontend` so
+  the compiler does not carry the ABI unused.
+- `tests/frontend_c_test.cpp` pins the JSON shape, ownership, navigation
+  queries and version; it runs on every platform. The cross-file index is
+  `tools/lsp_project.cpp`: it parses the open buffer, resolves each `import`
+  with the compiler's `ModuleResolver` and indexes the public names of the
+  modules, so definition, hover and rename understand qualified, alias,
+  selective and wildcard imports. The resolver helpers (`executablePath`,
+  `standardLibraryDir`, `packagesDir`, `resolverFor`) live in
+  `src/frontend/module_resolver.cpp`, so the C ABI does not pull `cli.cpp` in
+  just to find the standard library.
+  `tests/run_frontend_c_spike.cmake` builds `tools/lsp/spike/check.oskl` and
+  runs it, and is registered only on x86-64 because the hosted image is
+  x86-64. `tools/lsp/src/oskel_lsp/main.oskl` is the Oskel language server:
+  it owns JSON-RPC, the document store, capabilities, diagnostics, formatting
+  and the dispatch of completion, signature help, hover, definition and rename;
+  the language answers
+  come from the ABI. The document store advertises incremental sync
+  (`change: 2`) and applies every `contentChanges` entry: a range is converted
+  from UTF-16 columns to a byte/code-point offset before it is spliced, so an
+  emoji before the edit does not shift it. The C++ server and the Oskel image
+  share the same session in `tests/lsp_session.py`, including that edit.
+  Workspace roots come from `rootUri`/`rootPath`, `initializationOptions` and
+  `workspace/didChangeConfiguration` through
+  `oskel_frontend_set_project_config`; an empty `moduleRoot`/`packagesDir`
+  falls back to the document directory and `$OSKEL_MODULE_ROOT`/`$OSKEL_PACKAGES`.
+  `workspace/symbol` scans the same root through
+  `oskel_frontend_workspace_symbols`; it parses every `.oskl` file, skips VCS,
+  build and dependency directories and caps the answer at 200.
+  `textDocument/references` shares the rename resolver through
+  `oskel_frontend_references_project`; `includeDeclaration` removes the
+  declaration from the answer, and an imported export is searched in its
+  defining module as well as the open document. `textDocument/documentSymbol`
+  returns the outline through `oskel_frontend_document_symbols`: every
+  top-level declaration, private names included, with class/struct/enum
+  members as children; `symbolKind` in `lsp_completion.cpp` is the single
+  CompletionItemKind -> SymbolKind mapping, shared with `workspace/symbol`.
+  `textDocument/documentHighlight` reuses the references resolver through
+  `oskel_frontend_document_highlights`; the declaration comes from
+  `definition`, not from `prepareRename` (the cursor's own range is the use, so
+  that mistake marked the call as a write), and a following assignment
+  operator or `++`/`--` is what makes an occurrence a write. `textDocument/foldingRange`
+  answers through `oskel_frontend_folding_ranges`: a multi-line brace block
+  folds to the line before its closing brace, and consecutive imports fold as
+  one `imports` region. It lexes instead of parsing, so a syntax error does not
+  disable folding. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
+  `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. On
+  those platforms CMake installs the image as `oskel-lsp` beside its private
+  `oskel-frontend` library; the image carries an `$ORIGIN` rpath (`@loader_path`
+  on macOS), and Windows keeps the DLL in the same `bin`. `oskel.lsp_install`
+  runs the session from `cmake --install` output with the library path
+  variables unset, so a missing rpath or an unshipped library fails. The Linux,
+  Windows and macOS packages ship the pair. The C++ `oskel-lsp` remains the
+  fallback on arm64, where the hosted image cannot execute.
+- The roadmap, the phase boundaries and the non-goals are in
+  `docs/tooling-migration.md`. The rule is one active implementation at a time,
+  parity tests before deleting the C++ side, and **no second parser**: a query
+  the tool needs is added to the ABI, never answered by a second grammar.
 
 ## Commit authorship
 
@@ -2298,6 +3852,57 @@ made with the owner's name and email only, e.g.
 overrides any default agent commit convention.
 
 ---
+
+## Delivery order: the AOT backend first, the VM second
+
+`oskel` (the VM) is the engine you develop against, and its output is the
+reference every parity fixture compares with -- but it is **not** where a
+feature starts. A new feature is written in the **AOT backend first**, and only
+then in the VM. Never the other way round.
+
+- The AOT backend is what a user ships and the destination with the hard
+  constraints: no host, no collector, a bump arena, no C library in freestanding
+  mode, and byte-for-byte parity with the VM. A design that survives there is
+  expressible in the value model; a design that only works in the VM has not
+  met the constraints that matter.
+- Writing it there first is also what keeps the lowered half from becoming an
+  afterthought. "The VM already works, port it later" is exactly how a feature
+  reaches `main` with its AOT half missing, refused at build time, or
+  mis-compiled for the shapes the corpus does not cover.
+- The VM still lands **in the same change**, and it is the reference for
+  observable behaviour: the parity fixtures run both engines over one source
+  (`tests/build_binary.cmake`), so the VM's output is what says the feature is
+  correct. "AOT first" orders the work; it does not make the VM optional.
+
+Concretely:
+
+1. Design against the lowering first: which opcodes, which runtime helpers, what
+   the arena does, which runtime-error text (the VM's, from
+   `include/native/messages.h`), and how the shape is refused when the backend
+   cannot express it -- exit 65 with a dedicated message, never a mis-compiled
+   image.
+2. Write the AOT half and its fixture (a `tests/native_build_*.oskl` on the
+   `oskel_aot_parity_fixtures` list).
+3. Write the VM half and compare the two outputs byte for byte. A VM that
+   disagrees with the image is the bug to fix, not the acceptance criterion to
+   relax.
+4. WebAssembly, the arm64 lowering and the JIT come after, in the order the
+   feature reaches them.
+
+A feature that is genuinely VM-only -- the cycle collector, the JIT, an FFI
+trampoline, behaviour only `pcall` can observe with no image equivalent -- is
+the exception, and the checklist below says so and `docs/BACKLOG.md` §6 records
+the gap. A feature that exists only in the VM without that entry is unfinished;
+one that exists only in the AOT is a bug.
+
+Do not prototype in the VM and plan to port. Do not write the AOT half by
+copying what the VM happened to do either: the VM is allowed shortcuts (the
+collector, exceptions, C library calls) that the image does not have.
+
+PHASE 14.15 through 14.17 are the reference for this order: each one changed
+the AOT lowering first, left the VM implementation untouched because the
+observable behaviour did not change, and proved the result with the parity
+fixtures and the VM's own output.
 
 ## Mandatory checklist for every new feature
 
@@ -2312,7 +3917,8 @@ user:
 - Do I need new logic in the VM? → which one
 - Do I need new logic in the compiler? → which one
 - Does the feature need AOT support, or is it VM-only? → the AOT backend
-  (PHASE 7) is a first-class target, not an afterthought
+  (PHASE 7) is a first-class target and it comes **first**: write the lowering
+  before the VM (`Delivery order`, above). A VM-only feature names its reason.
 - Which platforms and backends does this touch? → Linux, Windows and macOS;
   the VM, the AOT backend and WebAssembly where they apply; the VS Code
   grammar and snippets for syntax; every packaging format. A feature that
@@ -2325,7 +3931,9 @@ Without this checklist complete and approved, **do not proceed to code**.
 Every new feature lands in the **VM and the AOT backend in the same change**.
 The development engine (`oskel`) and a compiled binary (`oskel build`) are two
 front ends of one language; a feature that works only in the VM is unfinished,
-and a feature that works only in AOT is a bug. Concretely:
+and a feature that works only in AOT is a bug. Within that change the lowering
+is written **first** and the VM second (`Delivery order`, above): the VM is the
+reference for behaviour, not the starting point. Concretely:
 
 - A new opcode, builtin or standard-library entry is lowered by the AOT backend
   in the same commit (or, when the backend genuinely cannot support it yet, it
@@ -2353,33 +3961,60 @@ and a feature that works only in AOT is a bug. Concretely:
   the parser need it: the builder panics with the message the parser returns as
   `{ok, value, error}`, so `tryParseRequest`/`tryParseResponse` stay total and
   never leak a panic out of a `try` call. `text()` frames the body it carries --
-  it adds `Content-Length` when the block declares neither it nor
+  it adds `Content-Length` from the body's **byte** length (`std.bytes.byteLength`,
+  never `len`, which counts code points) when the block declares neither it nor
   `Transfer-Encoding` -- so a message that arrived without framing gains one
-  when it is written back; `parseRequest` itself never adds a field. An IPv6
+  when it is written back; `parseRequest` itself never adds a field of its own
+  (the trailers a chunked peer sent are fields of the message and are kept).
+  A `Transfer-Encoding` whose final coding is `chunked` is decoded inside
+  `tryParseRequest`/`tryParseResponse`: the chunk sizes are hexadecimal **byte**
+  counts walked over `std.bytes.fromString`, an `;extension` is ignored, the
+  trailers become ordinary fields, `Trailer` and any `Content-Length` are
+  dropped, and the `Transfer-Encoding` keeps the codings in front of `chunked`
+  (`gzip, chunked` leaves `gzip`). A malformed size, a truncated chunk, a
+  missing CRLF or an invalid trailer is an error the `try` forms return. An IPv6
   authority is bracketed even without a port (`Host: [::1]`), which is why
   `Request.authority()` does not simply forward to `std.net.joinHostPort` (that
   brackets only the form carrying a port). Like `std.net` it opens no socket,
-  and the transport/TLS half stays BACKLOG §6 item 40; the fixture
+  and the TLS half stays BACKLOG §6 item 40; the fixture
   (`tests/native_build_http.oskl`) is registered through the same `std_module`
   foreach, and the VM-only `pcall` block stays in `tests/85_std_http.oskl`.
-- `std.internal.net` is the socket binding: `extern "C"` over the POSIX surface
-  (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getsockname`/
-  `shutdown`/`close`) with a `sockaddr_in` assembled through the pointer
-  builtins, so no struct crosses the FFI boundary. It is hosted Linux and macOS
-  only, and the compiler says so *by module*, not by symbol: `std.internal.net`
-  is recorded as a host requirement in `cli.cpp` (and as
-  `kOskcNeedsSockets` in a `.oskc` header), so a freestanding or WebAssembly
-  destination reports "requires a hosted binary" / "is unavailable on
-  WebAssembly" instead of whichever libc symbol the lowerer reaches first
-  ("symbol 'close' cannot be resolved"), which reads like a typo. Windows has
-  no binding yet and is rejected with its own message; `WSAStartup`,
-  `closesocket` and the 64-bit `SOCKET` are BACKLOG §6 item 40. The gate lives
-  in `emitNativeImage`, the mode is **not** switched automatically (unlike
-  `std.ui`), and the refusals are
-  `oskel.build_net_{freestanding,wasm,windows}_error`, with
+- `std.internal.net` is the socket binding: `extern "C"` over the host surface
+  with a `sockaddr_in` assembled through the pointer builtins, so no struct
+  crosses the FFI boundary. Linux and macOS load the POSIX file (`net.oskl`:
+  `socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getsockname`/
+  `shutdown`/`close`); a Windows destination loads `net.windows.oskl`, the
+  Winsock variant (`WSAStartup` at module load, a 64-bit `SOCKET`, `int`
+  lengths and `closesocket`). The helpers work in **bytes**: `sendAll` walks a
+  `std.mem.Buffer` and counts UTF-8 bytes, and `recvExact`/`recvSome`/
+  `recvUntilClose` collect the byte values and decode them with
+  `std.bytes.toString`, so a multibyte payload round-trips; a stream that is
+  not valid UTF-8 is a runtime error naming the helper. The old `chr`-per-byte
+  build re-encoded `C3 A9` as `"Ã©"` and made every non-ASCII body wrong. The
+  resolver chooses it by target, not by a
+  symbol name, so the compiler still says *by module* what the destination
+  needs: `std.internal.net` is recorded as a host requirement in `cli.cpp`
+  (and as `kOskcNeedsSockets` in a `.oskc` header), so a freestanding or
+  WebAssembly destination reports "requires a hosted binary" / "is unavailable
+  on WebAssembly" instead of whichever symbol the lowerer reaches first. The
+  gate lives in `emitNativeImage`, the mode is **not** switched automatically
+  (unlike `std.ui`), and the refusals are
+  `oskel.build_net_{freestanding,wasm}_error`, with
   `oskelc.oskc_net_requirement` proving the image records and applies the bit.
   `tests/native_build_net_freestanding.oskl` is the shared input and stays out
-  of the script glob.
+  of the script glob. `std.internal.net_async` parks in the same wait hook:
+  `poll(2)` on Linux/macOS and `WSAPoll` on Windows, so it runs on all three
+  hosted platforms; only freestanding and WebAssembly refuse it.
+- A module may carry **platform variants**: `ModuleResolver` tries
+  `<stem>.<platform>.oskl` before `<stem>.oskl`, with the host name for the VM
+  (`hostPlatformName()`, the same spelling `platform()` reports) and the target
+  OS for `oskel build` (`platformNameForTarget`). The module keeps the import
+  path as its name, so `import std.internal.net` is `std.internal.net` on every
+  target and the host requirements cannot miss the variant.
+  `std/internal/net.windows.oskl` is the first user. `oskelc -c` resolves for
+  the host, so a `.oskc` compiled on one platform carries that platform's
+  binding; building it for another target needs the source path (or a host
+  whose platform matches the destination).
 - `std.http.client` is the *transport* half and lives in its own module
   (`std/http/client.oskl`) so `std.http` never opens a socket: importing
   `std.http.client` loads `std.internal.net`, which is what makes the program a
@@ -2391,14 +4026,16 @@ and a feature that works only in AOT is a bug. Concretely:
   who)` in the binding take the caller's name: its diagnostics say
   `std.http.client.receive: the reply exceeds N bytes`, not the binding's. A
   failed `recv` is a panic there rather than a short read, because a caller that
-  framed the message by EOF cannot tell a truncated body from a complete one.
-  The building blocks (`open`/`sendRequest`/`receive`/`readResponse`/`close`)
+  framed the message by EOF cannot tell a truncated body from a complete one. A
+  chunked reply is decoded by `tryParseResponse`, so the `Response` body is the
+  payload and the trailers are ordinary fields; `receive` returns UTF-8 text,
+  not raw bytes. The building blocks (`open`/`sendRequest`/`receive`/`readResponse`/`close`)
   exist because `request`/`get` block until the peer answers: one thread cannot
-  play both ends, so `tests/72_http_client.oskl` interleaves the server side
-  (VM and hosted AOT parity) while `tests/72_http_client_roundtrip.oskl` puts
+  play both ends, so `tests/132_http_client.oskl` interleaves the server side
+  (VM and hosted AOT parity) while `tests/133_http_client_roundtrip.oskl` puts
   the server in a `std.thread` worker and covers the composed path (VM only,
-  because `std.thread` is). No DNS and no TLS: `host` is dotted-quad text and
-  the scheme is `http`.
+  because `std.thread` is). `host` is resolved with `getaddrinfo`
+  (`std.internal.net.resolveIPv4`), and there is no TLS: the scheme is `http`.
 - The tests prove the parity: an AOT fixture (`tests/native_build_*.oskl`,
   built and run by `tests/build_binary.cmake`) compares the compiled output with
   the VM byte for byte, so a divergence cannot ship silently. The harness passes

@@ -209,6 +209,20 @@ assertEq(keyed["nil"], "nothing");
 assertEq(keyed["4"], "four");
 assertEq(keyed["k2"], "two");
 
+// A map *method* key keeps its type: `set(1, ...)` and `set("1", ...)` are
+// different entries, unlike a literal or index key, which is stringified.
+var methodKeys = {};
+methodKeys.set(1, "int");
+methodKeys.set("1", "str");
+assertEq(methodKeys.length, 2);
+assertEq(methodKeys.get(1), "int");
+assertEq(methodKeys.get("1"), "str");
+assert(methodKeys.has(1));
+assert(methodKeys.has("1"));
+assert(methodKeys.delete(1));
+assertEq(methodKeys.length, 1);
+assertEq(methodKeys.get("1"), "str");
+
 // Range iteration is lazy: huge ranges never materialize an array.
 var counted = 0;
 for i in 0..1000000000 {

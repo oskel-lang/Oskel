@@ -1,0 +1,218 @@
+# Documentation
+
+- [std.bytes](std.bytes.md) — Standard library: bytes and binary codecs.
+- [std.cli](std.cli.md) — Standard library: command-line argument parsing.
+- [std.clib](std.clib.md) — Standard library: the C error surface.
+- [std.collections](std.collections.md) — Standard library: array helpers and collection classes.
+- [std.collections.ArrayBlockingQueue](std.collections.ArrayBlockingQueue.md) — `std.collections.ArrayBlockingQueue` is a class module: one file, one public class.
+- [std.collections.ArrayDeque](std.collections.ArrayDeque.md) — `std.collections.ArrayDeque` is a class module: one file, one public class.
+- [std.collections.ArrayList](std.collections.ArrayList.md) — `std.collections.ArrayList` is a class module: one file, one public class.
+- [std.collections.Bag](std.collections.Bag.md) — `std.collections.Bag` is a class module: one file, one public class.
+- [std.collections.Bimap](std.collections.Bimap.md) — `std.collections.Bimap` is a class module: one file, one public class.
+- [std.collections.BitSet](std.collections.BitSet.md) — `std.collections.BitSet` is a class module: one file, one public class.
+- [std.collections.BlockingQueue](std.collections.BlockingQueue.md) — `std.collections.BlockingQueue` is a class module: one file, one public class.
+- [std.collections.ConcurrentHashMap](std.collections.ConcurrentHashMap.md) — `std.collections.ConcurrentHashMap` is a class module: one file, one public class.
+- [std.collections.ConcurrentLinkedDeque](std.collections.ConcurrentLinkedDeque.md) — `std.collections.ConcurrentLinkedDeque` is a class module: one file, one public class.
+- [std.collections.ConcurrentLinkedQueue](std.collections.ConcurrentLinkedQueue.md) — `std.collections.ConcurrentLinkedQueue` is a class module: one file, one public class.
+- [std.collections.ConcurrentMap](std.collections.ConcurrentMap.md) — `std.collections.ConcurrentMap` is a class module: one file, one public class.
+- [std.collections.CopyOnWriteArrayList](std.collections.CopyOnWriteArrayList.md) — `std.collections.CopyOnWriteArrayList` is a class module: one file, one public class.
+- [std.collections.CopyOnWriteArraySet](std.collections.CopyOnWriteArraySet.md) — `std.collections.CopyOnWriteArraySet` is a class module: one file, one public class.
+- [std.collections.DelayQueue](std.collections.DelayQueue.md) — `std.collections.DelayQueue` is a class module: one file, one public class.
+- [std.collections.Deque](std.collections.Deque.md) — `std.collections.Deque` is a class module: one file, one public class.
+- [std.collections.Digraph](std.collections.Digraph.md) — `std.collections.Digraph` is a class module: one file, one public class.
+- [std.collections.Graph](std.collections.Graph.md) — `std.collections.Graph` is a class module: one file, one public class.
+- [std.collections.HashMap](std.collections.HashMap.md) — `std.collections.HashMap` is a class module: one file, one public class.
+- [std.collections.HashSet](std.collections.HashSet.md) — `std.collections.HashSet` is a class module: one file, one public class.
+- [std.collections.LinkedBlockingDeque](std.collections.LinkedBlockingDeque.md) — `std.collections.LinkedBlockingDeque` is a class module: one file, one public class.
+- [std.collections.LinkedBlockingQueue](std.collections.LinkedBlockingQueue.md) — `std.collections.LinkedBlockingQueue` is a class module: one file, one public class.
+- [std.collections.LinkedHashMap](std.collections.LinkedHashMap.md) — `std.collections.LinkedHashMap` is a class module: one file, one public class.
+- [std.collections.LinkedHashSet](std.collections.LinkedHashSet.md) — `std.collections.LinkedHashSet` is a class module: one file, one public class.
+- [std.collections.LinkedList](std.collections.LinkedList.md) — `std.collections.LinkedList` is a class module: one file, one public class.
+- [std.collections.LinkedQueue](std.collections.LinkedQueue.md) — `std.collections.LinkedQueue` is a class module: one file, one public class.
+- [std.collections.LinkedStack](std.collections.LinkedStack.md) — `std.collections.LinkedStack` is a class module: one file, one public class.
+- [std.collections.LruCache](std.collections.LruCache.md) — `std.collections.LruCache` is a class module: one file, one public class.
+- [std.collections.MultiMap](std.collections.MultiMap.md) — `std.collections.MultiMap` is a class module: one file, one public class.
+- [std.collections.Multiset](std.collections.Multiset.md) — `std.collections.Multiset` is a class module: one file, one public class.
+- [std.collections.PriorityBlockingQueue](std.collections.PriorityBlockingQueue.md) — `std.collections.PriorityBlockingQueue` is a class module: one file, one public class.
+- [std.collections.PriorityQueue](std.collections.PriorityQueue.md) — `std.collections.PriorityQueue` is a class module: one file, one public class.
+- [std.collections.Queue](std.collections.Queue.md) — `std.collections.Queue` is a class module: one file, one public class.
+- [std.collections.RingBuffer](std.collections.RingBuffer.md) — `std.collections.RingBuffer` is a class module: one file, one public class.
+- [std.collections.Set](std.collections.Set.md) — `std.collections.Set` is a class module: one file, one public class.
+- [std.collections.SkipListMap](std.collections.SkipListMap.md) — `std.collections.SkipListMap` is a class module: one file, one public class.
+- [std.collections.SkipListSet](std.collections.SkipListSet.md) — `std.collections.SkipListSet` is a class module: one file, one public class.
+- [std.collections.SortedBag](std.collections.SortedBag.md) — `std.collections.SortedBag` is a class module: one file, one public class.
+- [std.collections.SortedMap](std.collections.SortedMap.md) — `std.collections.SortedMap` is a class module: one file, one public class.
+- [std.collections.SortedSet](std.collections.SortedSet.md) — `std.collections.SortedSet` is a class module: one file, one public class.
+- [std.collections.Stack](std.collections.Stack.md) — `std.collections.Stack` is a class module: one file, one public class.
+- [std.collections.SynchronousQueue](std.collections.SynchronousQueue.md) — `std.collections.SynchronousQueue` is a class module: one file, one public class.
+- [std.collections.TreeBag](std.collections.TreeBag.md) — `std.collections.TreeBag` is a class module: one file, one public class.
+- [std.collections.TreeMap](std.collections.TreeMap.md) — `std.collections.TreeMap` is a class module: one file, one public class.
+- [std.collections.TreeMultiMap](std.collections.TreeMultiMap.md) — `std.collections.TreeMultiMap` is a class module: one file, one public class.
+- [std.collections.TreeMultiSet](std.collections.TreeMultiSet.md) — `std.collections.TreeMultiSet` is a class module: one file, one public class.
+- [std.collections.TreeSet](std.collections.TreeSet.md) — `std.collections.TreeSet` is a class module: one file, one public class.
+- [std.collections.Trie](std.collections.Trie.md) — `std.collections.Trie` is a class module: one file, one public class.
+- [std.collections.TrieMap](std.collections.TrieMap.md) — `std.collections.TrieMap` is a class module: one file, one public class.
+- [std.collections.UnionFind](std.collections.UnionFind.md) — `std.collections.UnionFind` is a class module: one file, one public class.
+- [std.collections.concurrent](std.collections.concurrent.md) — `std.collections.concurrent` is the thread-safe collection facade.
+- [std.collections.contracts](std.collections.contracts.md) — Compile-time contracts for comparator-ordered collections.
+- [std.collections.key](std.collections.key.md) — Internal key codec for the `std.collections` classes.
+- [std.compress](std.compress.md) — Standard library: DEFLATE, zlib and gzip.
+- [std.csv](std.csv.md) — Standard library: CSV (RFC 4180) parsing and serialization.
+- [std.database](std.database.md) — Standard library: the database API (JDBC-style).
+- [std.database.postgres](std.database.postgres.md) — Standard library: the PostgreSQL driver for `std.database`.
+- [std.database.sqlite](std.database.sqlite.md) — Standard library: the SQLite3 driver for `std.database`.
+- [std.date](std.date.md) — Civil dates as a class: `std.date` is the facade over the `std.date.Date` class module and the `std.datetime` civil-date functions.
+- [std.date.Date](std.date.Date.md) — `std.date.Date` is a class module: one file, one public class.
+- [std.datetime](std.datetime.md) — Standard library: dates and time.
+- [std.decimal](std.decimal.md) — Arbitrary-precision decimal arithmetic.
+- [std.decimal.BigDecimal](std.decimal.BigDecimal.md) — Standard library: arbitrary-precision decimal arithmetic.
+- [std.encoding](std.encoding.md) — Standard library: text encodings.
+- [std.ffi](std.ffi.md) — Standard library: the dynamic FFI surface.
+- [std.fs](std.fs.md) — Standard library: streaming files.
+- [std.fs.File](std.fs.File.md) — `std.fs.File` is a class module: one file, one public class.
+- [std.fs.dir](std.fs.dir.md) — Standard library: directories and file metadata.
+- [std.glob](std.glob.md) — Standard library: glob patterns.
+- [std.hash](std.hash.md) — Standard library: hashes and message authentication.
+- [std.http](std.http.md) — HTTP/1.1 messages.
+- [std.http.CookieJar](std.http.CookieJar.md) — `std.http.CookieJar` is a class module: one file, one public class.
+- [std.http.Request](std.http.Request.md) — `std.http.Request` is a class module: one file, one public class.
+- [std.http.Response](std.http.Response.md) — `std.http.Response` is a class module: one file, one public class.
+- [std.http.client](std.http.client.md) — The transport half of HTTP: the piece that moves `std.http` messages over a TCP connection.
+- [std.http.cookie](std.http.cookie.md) — Standard library: HTTP cookies (RFC 6265).
+- [std.http.headers](std.http.headers.md) — Standard library: HTTP field lines (RFC 9110 §5).
+- [std.http.message](std.http.message.md) — Standard library: HTTP/1.1 message parsing.
+- [std.http.mime](std.http.mime.md) — Standard library: MIME media types.
+- [std.http.status](std.http.status.md) — Standard library: HTTP status codes (RFC 9110 §15).
+- [std.http.target](std.http.target.md) — Standard library: the request-target forms of RFC 9112 §3.2.
+- [std.ini](std.ini.md) — Standard library: INI configuration files.
+- [std.internal.net](std.internal.net.md) — Internal standard library: TCP sockets.
+- [std.internal.net.windows](std.internal.net.windows.md) — Internal standard library: TCP sockets, Windows/Winsock variant.
+- [std.internal.net_async](std.internal.net_async.md) — Internal standard library: asynchronous socket reads.
+- [std.internal.postgres_bindings](std.internal.postgres_bindings.md)
+- [std.internal.sdl](std.internal.sdl.md)
+- [std.internal.skia](std.internal.skia.md)
+- [std.internal.skia_ui](std.internal.skia_ui.md) — Internal Skia backend for the display list produced by `std.ui`.
+- [std.internal.skia_window](std.internal.skia_window.md) — Internal: present a `std.ui` tree through Skia and SDL3.
+- [std.internal.sqlite_bindings](std.internal.sqlite_bindings.md)
+- [std.io](std.io.md) — In-memory text streams.
+- [std.io.StringReader](std.io.StringReader.md) — `std.io.StringReader` is a class module: one file, one public class.
+- [std.io.StringWriter](std.io.StringWriter.md) — `std.io.StringWriter` is a class module: one file, one public class.
+- [std.io.reader](std.io.reader.md) — Namespace module for the reader half of `std.io`.
+- [std.io.text](std.io.text.md) — Shared text primitives for `std.io`.
+- [std.io.writer](std.io.writer.md) — Namespace module for the writer half of `std.io`.
+- [std.json](std.json.md) — Standard library: JSON.
+- [std.log](std.log.md) — Standard library: leveled logging.
+- [std.log.file](std.log.file.md) — Standard library: file appenders for `std.log`.
+- [std.math](std.math.md) — Standard library: math.
+- [std.mem](std.mem.md) — Standard library: safe memory buffers over the FFI handle.
+- [std.net](std.net.md) — Standard library: network addresses and host/port text.
+- [std.os](std.os.md) — Standard library: process and host operating system.
+- [std.os.process](std.os.process.md) — Standard library: child processes and the environment.
+- [std.path](std.path.md) — Standard library: filesystem paths.
+- [std.rand](std.rand.md) — Standard library: randomness, sampling and distributions.
+- [std.regex](std.regex.md) — Standard library: regular expressions.
+- [std.semver](std.semver.md) — Standard library: semantic versions (SemVer 2.0.0) and ranges.
+- [std.sql](std.sql.md) — Standard library: SQL text.
+- [std.sqlite](std.sqlite.md) — Standard library: SQLite3.
+- [std.stats](std.stats.md) — Standard library: descriptive statistics.
+- [std.strings](std.strings.md) — Standard library: text helpers.
+- [std.sys](std.sys.md) — Standard library: portable system primitives.
+- [std.tar](std.tar.md) — Standard library: tar archives (POSIX ustar, with PAX and GNU extensions read).
+- [std.terminal](std.terminal.md) — Standard library: ANSI terminal styling.
+- [std.test](std.test.md) — Standard library: a small test framework.
+- [std.thread](std.thread.md) — Standard library: OS threads, mutexes and channels (PHASE 15.1).
+- [std.toml](std.toml.md) — Standard library: TOML, the format `oskel.toml` and `oskel.lock` are written in.
+- [std.ui](std.ui.md) — Standard library: declarative widgets and a headless layout.
+- [std.ui.animation](std.ui.animation.md) — Animation primitives for `std.ui`.
+- [std.ui.browser](std.ui.browser.md) — Browser event bridge for a `std.ui` tree.
+- [std.ui.layout](std.ui.layout.md) — Standard library: layout containers.
+- [std.ui.reactive](std.ui.reactive.md) — Reactive state for `std.ui`: signals, computed values and effects.
+- [std.ui.theme](std.ui.theme.md) — Design tokens for `std.ui`.
+- [std.ui.widgets.Accordion](std.ui.widgets.Accordion.md) — `std.ui.widgets.Accordion` is a class module: one file, one public class.
+- [std.ui.widgets.Alert](std.ui.widgets.Alert.md) — `std.ui.widgets.Alert` is a class module: one file, one public class.
+- [std.ui.widgets.Avatar](std.ui.widgets.Avatar.md) — `std.ui.widgets.Avatar` is a class module: one file, one public class.
+- [std.ui.widgets.Badge](std.ui.widgets.Badge.md) — `std.ui.widgets.Badge` is a class module: one file, one public class.
+- [std.ui.widgets.Breadcrumb](std.ui.widgets.Breadcrumb.md) — `std.ui.widgets.Breadcrumb` is a class module: one file, one public class.
+- [std.ui.widgets.Button](std.ui.widgets.Button.md) — `std.ui.widgets.Button` is a class module: one file, one public class.
+- [std.ui.widgets.Calendar](std.ui.widgets.Calendar.md) — `std.ui.widgets.Calendar` is a class module: one file, one public class.
+- [std.ui.widgets.Card](std.ui.widgets.Card.md) — `std.ui.widgets.Card` is a class module: one file, one public class.
+- [std.ui.widgets.Carousel](std.ui.widgets.Carousel.md) — `std.ui.widgets.Carousel` is a class module: one file, one public class.
+- [std.ui.widgets.Checkbox](std.ui.widgets.Checkbox.md) — `std.ui.widgets.Checkbox` is a class module: one file, one public class.
+- [std.ui.widgets.Chip](std.ui.widgets.Chip.md) — `std.ui.widgets.Chip` is a class module: one file, one public class.
+- [std.ui.widgets.CodeEditor](std.ui.widgets.CodeEditor.md) — `std.ui.widgets.CodeEditor` is a class module: one file, one public class.
+- [std.ui.widgets.ColorPicker](std.ui.widgets.ColorPicker.md) — `std.ui.widgets.ColorPicker` is a class module: one file, one public class.
+- [std.ui.widgets.Column](std.ui.widgets.Column.md) — `std.ui.widgets.Column` is a class module: one file, one public class.
+- [std.ui.widgets.Combobox](std.ui.widgets.Combobox.md) — `std.ui.widgets.Combobox` is a class module: one file, one public class.
+- [std.ui.widgets.CommandPalette](std.ui.widgets.CommandPalette.md) — `std.ui.widgets.CommandPalette` is a class module: one file, one public class.
+- [std.ui.widgets.Component](std.ui.widgets.Component.md) — `std.ui.widgets.Component` is a class module: one file, one public class.
+- [std.ui.widgets.ContextMenu](std.ui.widgets.ContextMenu.md) — `std.ui.widgets.ContextMenu` is a class module: one file, one public class.
+- [std.ui.widgets.DatePicker](std.ui.widgets.DatePicker.md) — `std.ui.widgets.DatePicker` is a class module: one file, one public class.
+- [std.ui.widgets.DateRangePicker](std.ui.widgets.DateRangePicker.md) — `std.ui.widgets.DateRangePicker` is a class module: one file, one public class.
+- [std.ui.widgets.Dialog](std.ui.widgets.Dialog.md) — `std.ui.widgets.Dialog` is a class module: one file, one public class.
+- [std.ui.widgets.Divider](std.ui.widgets.Divider.md) — `std.ui.widgets.Divider` is a class module: one file, one public class.
+- [std.ui.widgets.DoubleSlider](std.ui.widgets.DoubleSlider.md) — `std.ui.widgets.DoubleSlider` is a class module: one file, one public class.
+- [std.ui.widgets.Drawer](std.ui.widgets.Drawer.md) — `std.ui.widgets.Drawer` is a class module: one file, one public class.
+- [std.ui.widgets.EmptyState](std.ui.widgets.EmptyState.md) — `std.ui.widgets.EmptyState` is a class module: one file, one public class.
+- [std.ui.widgets.Event](std.ui.widgets.Event.md) — `std.ui.widgets.Event` is a class module: one file, one public class.
+- [std.ui.widgets.Expander](std.ui.widgets.Expander.md) — `std.ui.widgets.Expander` is a class module: one file, one public class.
+- [std.ui.widgets.FilePicker](std.ui.widgets.FilePicker.md) — `std.ui.widgets.FilePicker` is a class module: one file, one public class.
+- [std.ui.widgets.FormField](std.ui.widgets.FormField.md) — `std.ui.widgets.FormField` is a class module: one file, one public class.
+- [std.ui.widgets.Icon](std.ui.widgets.Icon.md) — `std.ui.widgets.Icon` is a class module: one file, one public class.
+- [std.ui.widgets.IconButton](std.ui.widgets.IconButton.md) — `std.ui.widgets.IconButton` is a class module: one file, one public class.
+- [std.ui.widgets.Image](std.ui.widgets.Image.md) — `std.ui.widgets.Image` is a class module: one file, one public class.
+- [std.ui.widgets.Input](std.ui.widgets.Input.md) — `std.ui.widgets.Input` is a class module: one file, one public class.
+- [std.ui.widgets.Link](std.ui.widgets.Link.md) — `std.ui.widgets.Link` is a class module: one file, one public class.
+- [std.ui.widgets.List](std.ui.widgets.List.md) — `std.ui.widgets.List` is a class module: one file, one public class.
+- [std.ui.widgets.Menu](std.ui.widgets.Menu.md) — `std.ui.widgets.Menu` is a class module: one file, one public class.
+- [std.ui.widgets.MenuBar](std.ui.widgets.MenuBar.md) — `std.ui.widgets.MenuBar` is a class module: one file, one public class.
+- [std.ui.widgets.MenuItem](std.ui.widgets.MenuItem.md) — `std.ui.widgets.MenuItem` is a class module: one file, one public class.
+- [std.ui.widgets.Modal](std.ui.widgets.Modal.md) — `std.ui.widgets.Modal` is a class module: one file, one public class.
+- [std.ui.widgets.NumberField](std.ui.widgets.NumberField.md) — `std.ui.widgets.NumberField` is a class module: one file, one public class.
+- [std.ui.widgets.OtpInput](std.ui.widgets.OtpInput.md) — `std.ui.widgets.OtpInput` is a class module: one file, one public class.
+- [std.ui.widgets.Padding](std.ui.widgets.Padding.md) — `std.ui.widgets.Padding` is a class module: one file, one public class.
+- [std.ui.widgets.Pagination](std.ui.widgets.Pagination.md) — `std.ui.widgets.Pagination` is a class module: one file, one public class.
+- [std.ui.widgets.Panel](std.ui.widgets.Panel.md) — `std.ui.widgets.Panel` is a class module: one file, one public class.
+- [std.ui.widgets.PasswordField](std.ui.widgets.PasswordField.md) — `std.ui.widgets.PasswordField` is a class module: one file, one public class.
+- [std.ui.widgets.Popover](std.ui.widgets.Popover.md) — `std.ui.widgets.Popover` is a class module: one file, one public class.
+- [std.ui.widgets.ProgressBar](std.ui.widgets.ProgressBar.md) — `std.ui.widgets.ProgressBar` is a class module: one file, one public class.
+- [std.ui.widgets.Radio](std.ui.widgets.Radio.md) — `std.ui.widgets.Radio` is a class module: one file, one public class.
+- [std.ui.widgets.RadioGroup](std.ui.widgets.RadioGroup.md) — `std.ui.widgets.RadioGroup` is a class module: one file, one public class.
+- [std.ui.widgets.Rating](std.ui.widgets.Rating.md) — `std.ui.widgets.Rating` is a class module: one file, one public class.
+- [std.ui.widgets.Row](std.ui.widgets.Row.md) — `std.ui.widgets.Row` is a class module: one file, one public class.
+- [std.ui.widgets.Scroll](std.ui.widgets.Scroll.md) — `std.ui.widgets.Scroll` is a class module: one file, one public class.
+- [std.ui.widgets.SearchField](std.ui.widgets.SearchField.md) — `std.ui.widgets.SearchField` is a class module: one file, one public class.
+- [std.ui.widgets.SegmentedControl](std.ui.widgets.SegmentedControl.md) — `std.ui.widgets.SegmentedControl` is a class module: one file, one public class.
+- [std.ui.widgets.Select](std.ui.widgets.Select.md) — `std.ui.widgets.Select` is a class module: one file, one public class.
+- [std.ui.widgets.Skeleton](std.ui.widgets.Skeleton.md) — `std.ui.widgets.Skeleton` is a class module: one file, one public class.
+- [std.ui.widgets.Slider](std.ui.widgets.Slider.md) — `std.ui.widgets.Slider` is a class module: one file, one public class.
+- [std.ui.widgets.Spacer](std.ui.widgets.Spacer.md) — `std.ui.widgets.Spacer` is a class module: one file, one public class.
+- [std.ui.widgets.Sparkline](std.ui.widgets.Sparkline.md) — `std.ui.widgets.Sparkline` is a class module: one file, one public class.
+- [std.ui.widgets.Spinner](std.ui.widgets.Spinner.md) — `std.ui.widgets.Spinner` is a class module: one file, one public class.
+- [std.ui.widgets.SplitButton](std.ui.widgets.SplitButton.md) — `std.ui.widgets.SplitButton` is a class module: one file, one public class.
+- [std.ui.widgets.StatusBar](std.ui.widgets.StatusBar.md) — `std.ui.widgets.StatusBar` is a class module: one file, one public class.
+- [std.ui.widgets.Stepper](std.ui.widgets.Stepper.md) — `std.ui.widgets.Stepper` is a class module: one file, one public class.
+- [std.ui.widgets.Switch](std.ui.widgets.Switch.md) — `std.ui.widgets.Switch` is a class module: one file, one public class.
+- [std.ui.widgets.TabView](std.ui.widgets.TabView.md) — `std.ui.widgets.TabView` is a class module: one file, one public class.
+- [std.ui.widgets.Table](std.ui.widgets.Table.md) — `std.ui.widgets.Table` is a class module: one file, one public class.
+- [std.ui.widgets.Tabs](std.ui.widgets.Tabs.md) — `std.ui.widgets.Tabs` is a class module: one file, one public class.
+- [std.ui.widgets.TagInput](std.ui.widgets.TagInput.md) — `std.ui.widgets.TagInput` is a class module: one file, one public class.
+- [std.ui.widgets.Text](std.ui.widgets.Text.md) — `std.ui.widgets.Text` is a class module: one file, one public class.
+- [std.ui.widgets.TextField](std.ui.widgets.TextField.md) — `std.ui.widgets.TextField` is a class module: one file, one public class.
+- [std.ui.widgets.TimePicker](std.ui.widgets.TimePicker.md) — `std.ui.widgets.TimePicker` is a class module: one file, one public class.
+- [std.ui.widgets.Timeline](std.ui.widgets.Timeline.md) — `std.ui.widgets.Timeline` is a class module: one file, one public class.
+- [std.ui.widgets.Toast](std.ui.widgets.Toast.md) — `std.ui.widgets.Toast` is a class module: one file, one public class.
+- [std.ui.widgets.ToastStack](std.ui.widgets.ToastStack.md) — `std.ui.widgets.ToastStack` is a class module: one file, one public class.
+- [std.ui.widgets.ToggleButton](std.ui.widgets.ToggleButton.md) — `std.ui.widgets.ToggleButton` is a class module: one file, one public class.
+- [std.ui.widgets.Toolbar](std.ui.widgets.Toolbar.md) — `std.ui.widgets.Toolbar` is a class module: one file, one public class.
+- [std.ui.widgets.Tooltip](std.ui.widgets.Tooltip.md) — `std.ui.widgets.Tooltip` is a class module: one file, one public class.
+- [std.ui.widgets.TransferList](std.ui.widgets.TransferList.md) — `std.ui.widgets.TransferList` is a class module: one file, one public class.
+- [std.ui.widgets.TreeView](std.ui.widgets.TreeView.md) — `std.ui.widgets.TreeView` is a class module: one file, one public class.
+- [std.ui.widgets.Window](std.ui.widgets.Window.md) — `std.ui.widgets.Window` is a class module: one file, one public class.
+- [std.ui.widgets.contracts](std.ui.widgets.contracts.md) — Widget contracts for `std.ui`.
+- [std.ui.widgets.internal](std.ui.widgets.internal.md) — Shared primitives and tree traversal for `std.ui`.
+- [std.ui.window](std.ui.window.md) — Public: run a `std.ui` tree in an SDL3 window, rendered by Skia.
+- [std.url](std.url.md) — Standard library: URLs (RFC 3986).
+- [std.uuid](std.uuid.md) — Standard library: UUIDs.
+- [std.xml](std.xml.md) — Standard library: XML.
+- [std.zip](std.zip.md) — Standard library: ZIP archives (PKWARE APPNOTE 6.3).
+- [std.zstd](std.zstd.md)

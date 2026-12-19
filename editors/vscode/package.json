@@ -2,7 +2,7 @@
   "name": "oskel",
   "displayName": "Oskel",
   "description": "Oskel language support for VS Code: syntax highlighting, editor configuration, snippets and compiler diagnostics (.oskl).",
-  "version": "0.5.0",
+  "version": "0.7.0",
   "publisher": "oskel-lang",
   "license": "MIT",
   "repository": {
@@ -76,8 +76,23 @@
         "category": "Oskel"
       },
       {
+        "command": "oskel.previewUi",
+        "title": "Preview UI",
+        "category": "Oskel"
+      },
+      {
+        "command": "oskel.designUi",
+        "title": "Design UI",
+        "category": "Oskel"
+      },
+      {
         "command": "oskel.clearDiagnostics",
         "title": "Clear diagnostics",
+        "category": "Oskel"
+      },
+      {
+        "command": "oskel.startLanguageServer",
+        "title": "Start Language Server",
         "category": "Oskel"
       }
     ],
@@ -88,8 +103,32 @@
           "when": "editorLangId == oskel"
         },
         {
+          "command": "oskel.previewUi",
+          "when": "editorLangId == oskel"
+        },
+        {
+          "command": "oskel.designUi",
+          "when": "editorLangId == oskel"
+        },
+        {
           "command": "oskel.clearDiagnostics",
           "when": "editorLangId == oskel"
+        },
+        {
+          "command": "oskel.startLanguageServer",
+          "when": "editorLangId == oskel"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "oskel.previewUi",
+          "when": "editorLangId == oskel",
+          "group": "navigation"
+        },
+        {
+          "command": "oskel.designUi",
+          "when": "editorLangId == oskel",
+          "group": "navigation"
         }
       ]
     },
@@ -109,7 +148,12 @@
         "oskel.check.path": {
           "type": "string",
           "default": "",
-          "description": "Path to the 'oskel' compiler. Empty uses the one on PATH; a relative path resolves against the first workspace folder. 'oskelc' has no check mode."
+          "description": "Path to the 'oskel' compiler. Empty uses the one on PATH; a relative path resolves against the first workspace folder. ('oskelc -c' writes a .oskc image, so the check runs the engine.)"
+        },
+        "oskel.lsp.path": {
+          "type": "string",
+          "default": "",
+          "description": "Path to 'oskel-lsp'. Empty looks beside 'oskel.check.path' and then on PATH."
         }
       }
     },

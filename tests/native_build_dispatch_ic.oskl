@@ -1,0 +1,177 @@
+// VM/AOT parity fixture for the method-dispatch inline cache (PHASE 14.13).
+//
+// Every call below is the same fused `GETTABLE`+`CALL` shape, so the cache is
+// exercised where it can hit (one class at a site), where it must miss (a
+// second class at the same site, a map with a field of the same name, an array
+// at a class-method name), where copy-on-write invalidates it by pointer (a
+// method reassignment) and where the table is per instance so it never hits
+// (inheritance). The wide class pins the linear name scan the cache removes;
+// `length` pins that a class method still wins over the map member. The VM runs
+// the same file, and the two outputs must match byte for byte.
+
+class Counter {
+  n: int;
+
+  fn init(n: int): void {
+    self.n = n;
+  }
+
+  fn bump(k: int): int {
+    self.n = self.n + k;
+    return self.n;
+  }
+
+  fn total(): int {
+    return self.n;
+  }
+
+  // A non-int result and a non-int argument at the same cached site.
+  fn tag(s: string): string {
+    return s + "!";
+  }
+}
+
+class Twice {
+  n: int;
+
+  fn init(n: int): void {
+    self.n = n;
+  }
+
+  fn bump(k: int): int {
+    self.n = self.n + k * 2;
+    return self.n;
+  }
+}
+
+// One site, two classes: the cache alternates and every call takes the slow
+// path, which must still resolve the right body.
+fn drive(o: any, k: int): int {
+  return o.bump(k);
+}
+
+class Pusher {
+  base: int;
+
+  fn init(base: int): void {
+    self.base = base;
+  }
+
+  fn push(x: int): int {
+    return self.base + x;
+  }
+}
+
+class Sized {
+  n: int;
+
+  fn init(n: int): void {
+    self.n = n;
+  }
+
+  fn length(): int {
+    return self.n;
+  }
+}
+
+class Base {
+  v: int;
+
+  fn init(v: int): void {
+    self.v = v;
+  }
+
+  fn get(): int {
+    return self.v;
+  }
+}
+
+class Child extends Base {
+  fn init(v: int): void {
+    super(v);
+  }
+
+  fn get(): int {
+    return self.v * 2;
+  }
+}
+
+// A table wide enough that the linear scan dominates the call.
+class Wide {
+  x: int;
+
+  fn init(x: int): void {
+    self.x = x;
+  }
+
+  fn m01(): int { return self.x + 1; }
+  fn m02(): int { return self.x + 2; }
+  fn m03(): int { return self.x + 3; }
+  fn m04(): int { return self.x + 4; }
+  fn m05(): int { return self.x + 5; }
+  fn m06(): int { return self.x + 6; }
+  fn m07(): int { return self.x + 7; }
+  fn m08(): int { return self.x + 8; }
+  fn m09(): int { return self.x + 9; }
+  fn m10(): int { return self.x + 10; }
+  fn m11(): int { return self.x + 11; }
+  fn m12(): int { return self.x + 12; }
+  fn m13(): int { return self.x + 13; }
+  fn m14(): int { return self.x + 14; }
+  fn m15(): int { return self.x + 15; }
+  fn m16(): int { return self.x + 16; }
+  fn m17(): int { return self.x + 17; }
+  fn m18(): int { return self.x + 18; }
+  fn m19(): int { return self.x + 19; }
+  fn m20(): int { return self.x + 20; }
+}
+
+// Monomorphic: the site caches the class's table on the first call.
+var c = Counter(0);
+var i = 0;
+while (i < 5) {
+  c.bump(1);
+  i = i + 1;
+}
+print("mono ${c.total()}");
+print("text ${c.tag("a")} ${c.tag("b")}");
+
+// Polymorphic: two classes share the site inside `drive`.
+var t = Twice(0);
+var j = 0;
+var acc = 0;
+while (j < 6) {
+  acc = acc + drive(c, 1);
+  acc = acc + drive(t, 1);
+  j = j + 1;
+}
+print("poly ${acc} ${c.total()} ${t.n}");
+
+// A map with a field of the same name: no method table, so no hit.
+var holder = { bump: (k: int) => k + 100 };
+print("field ${holder.bump(1)}");
+
+// An array at a class-method name: the tag check sends it to the array path.
+var ps = Pusher(10);
+var xs = [1];
+xs.push(2);
+print("array ${ps.push(5)} ${len(xs)}");
+
+// A method reassignment copies the table, so the site's key stops matching.
+var r = Counter(0);
+print("reassign ${r.bump(1)} ${r.bump(2)}");
+r.bump = (k: int) => k * 10;
+print("reassign ${r.bump(2)} ${c.bump(1)}");
+
+// Inheritance keeps the per-instance table: the site never hits.
+var ch = Child(7);
+print("child ${ch.get()} ${ch.get()}");
+
+// A class method named `length` wins over the map length, cached or not.
+var sz = Sized(4);
+var m = { a: 1, b: 2 };
+print("length ${sz.length()} ${len(m)}");
+
+// The wide table: one hit, then the body from the cache.
+var w = Wide(5);
+print("wide ${w.m20()} ${w.m01()} ${w.m20()}");

@@ -1,2617 +1,302 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
-// Standard library: declarative widgets and a headless layout.
-//
-// Imported as `import std.ui as ui;` (qualified: `ui.Column`), as
-// `import std.ui.*;`, or with a selective import.
-//
-// The module is pure Oskel over the portable primitive surface (classes,
-// arrays, maps, indexing, `len`, `int`, `for ... in`, closures and the
-// operators), so a widget tree behaves identically on the development VM and
-// under `oskel build`. It produces a display list; a backend (Skia, SDL, a
-// test) consumes the list. The module never calls a window or graphics API
-// itself.
-//
-// The display list carries `rect`, `text`, `focus`, `image`, `clip` and
-// `clipEnd` commands. `clip` opens a rectangular clip that stays active until
-// the matching `clipEnd`; a renderer must restore the previous clip there.
-//
-//   import std.ui as ui;
-//
-//   let root = ui.Window("Demo", 320, 200,
-//     ui.Column(8, [
-//       ui.Text("Hello", 24),
-//       ui.Button("OK", () => print("clicked")),
-//       ui.Checkbox("Accept", false, (checked) => print(checked)),
-//     ]));
-//   ui.layout(root, 320, 200);
-//   for cmd in ui.commands(root) {
-//     // cmd.kind is "rect" or "text"; a backend draws it.
-//   }
-//
-// A widget is a class extending `Component`, which implements `Widget`. The
-// base owns bounds and pointer/focus state; each subclass owns its measurement,
-// display-list emission and, when it has children, their traversal. `layout`
-// and `commands` are thin entry points. Oskel erases classes to maps with a
-// method table, so the VM and the AOT backend run the same code.
-//
-// Layout is deliberately small: a column stacks its children, a row places
-// them side by side, padding insets one child, and a panel paints a surface
-// around one child. `layout` measures text with
-// a fixed 0.6 advance per character and a 1.4 line height, which keeps a
-// headless layout deterministic. A renderer that owns a real font passes its
-// own measurer to `layoutWith`; the tree itself never calls a graphics API.
+/**
+ * Standard library: declarative widgets and a headless layout.
+ *
+ * Imported as `import std.ui as ui;` (qualified: `ui.Column`), as
+ * `import std.ui.*;`, or with a selective import. The widget classes live in
+ * their own class modules under `std/ui/widgets/`, and the primitives and
+ * tree traversal they share in `std/ui/widgets/internal.oskl`; the layout
+ * containers live in `std/ui/layout.oskl`; this file is the facade.
+ * It re-exports the constructors and keeps the layout, display-list, focus
+ * and pointer entry points.
+ *
+ * To extend the base class, import `std.ui.widgets.Component` directly; a class
+ * re-exported through this facade is a value, not a parser-visible class.
+ *
+ * The module is pure Oskel over the portable primitive surface (classes,
+ * arrays, maps, indexing, `len`, `int`, `for ... in`, closures and the
+ * operators), so a widget tree behaves identically on the development VM and
+ * under `oskel build`. It produces a display list; a backend (Skia, SDL, a
+ * test) consumes the list. The module never calls a window or graphics API
+ * itself.
+ *
+ * `std/ui/reactive.oskl` is the signal graph: `signal` holds mutable state,
+ * `computed` derives a lazily memoized value and `effect` runs a side effect
+ * when anything it read changes. `bind` updates a widget in place and marks
+ * the tree dirty; `flush` runs the queued effects once per frame, and the
+ * window loop calls it. The graph is plain Oskel too, so it behaves
+ * identically on the VM, under `oskel build` and on WebAssembly.
+ *
+ * The display list carries `rect`, `text`, `focus`, `image`, `clip` and
+ * `clipEnd` commands. `clip` opens a rectangular clip that stays active until
+ * the matching `clipEnd`; a renderer must restore the previous clip there.
+ * `Window.withOverlay` adds one overlay layer that is painted after the content
+ * and hit-tested first, which is how a popup escapes the content tree.
+ *
+ *   import std.ui as ui;
+ *
+ *   let root = ui.Window("Demo", 320, 200,
+ *     ui.Column(8, [
+ *       ui.Text("Hello", 24),
+ *       ui.Button("OK", () => print("clicked")),
+ *       ui.Checkbox("Accept", false, (checked) => print(checked)),
+ *     ]));
+ *   ui.layout(root, 320, 200);
+ *   for cmd in ui.commands(root) {
+ *     // cmd.kind is "rect" or "text"; a backend draws it.
+ *   }
+ *
+ * Layout is deliberately small: a column stacks its children, a row places
+ * them side by side, `FlexLayout`/`GridLayout`/`StackLayout` cover flex, grid
+ * and overlay composition, `CenterLayout` centers one child, `SplitLayout`
+ * divides a box into two panes, `BorderLayout` names five regions,
+ * `DockLayout` docks children to the edges, `FlowLayout` wraps a line and
+ * `AspectRatioLayout` locks one child to a ratio; padding insets one child,
+ * and a panel paints a surface around one child. `layout` measures text with a
+ * fixed 0.6 advance per character and a 1.4 line height, which keeps a
+ * headless layout deterministic. A renderer that owns a real font passes its
+ * own measurer to `layoutWith`; the tree itself never calls a graphics API.
+ */
 
-// --- contracts --------------------------------------------------------------
+import std.ui.widgets.Component as ComponentClass;
+import std.ui.widgets.Window as WindowClass;
+import std.ui.widgets.Column as ColumnClass;
+import std.ui.widgets.Row as RowClass;
+import std.ui.widgets.Padding as PaddingClass;
+import std.ui.widgets.Panel as PanelClass;
+import std.ui.widgets.Spacer as SpacerClass;
+import std.ui.widgets.Scroll as ScrollClass;
+import std.ui.widgets.Image as ImageClass;
+import std.ui.widgets.Text as TextClass;
+import std.ui.widgets.Button as ButtonClass;
+import std.ui.widgets.SplitButton as SplitButtonClass;
+import std.ui.widgets.Checkbox as CheckboxClass;
+import std.ui.widgets.Slider as SliderClass;
+import std.ui.widgets.DoubleSlider as DoubleSliderClass;
+import std.ui.widgets.List as ListClass;
+import std.ui.widgets.Table as TableClass;
+import std.ui.widgets.TransferList as TransferListClass;
+import std.ui.widgets.TreeView as TreeViewClass;
+import std.ui.widgets.Breadcrumb as BreadcrumbClass;
+import std.ui.widgets.Menu as MenuClass;
+import std.ui.widgets.MenuItem as MenuItemClass;
+import std.ui.widgets.MenuBar as MenuBarClass;
+import std.ui.widgets.TextField as TextFieldClass;
+import std.ui.widgets.OtpInput as OtpInputClass;
+import std.ui.widgets.SearchField as SearchFieldClass;
+import std.ui.widgets.PasswordField as PasswordFieldClass;
+import std.ui.widgets.NumberField as NumberFieldClass;
+import std.ui.widgets.TagInput as TagInputClass;
+import std.ui.widgets.Input as InputClass;
+import std.ui.widgets.Divider as DividerClass;
+import std.ui.widgets.Badge as BadgeClass;
+import std.ui.widgets.ProgressBar as ProgressBarClass;
+import std.ui.widgets.Switch as SwitchClass;
+import std.ui.widgets.Radio as RadioClass;
+import std.ui.widgets.RadioGroup as RadioGroupClass;
+import std.ui.widgets.Tabs as TabsClass;
+import std.ui.widgets.Expander as ExpanderClass;
+import std.ui.widgets.Rating as RatingClass;
+import std.ui.widgets.Card as CardClass;
+import std.ui.widgets.Carousel as CarouselClass;
+import std.ui.widgets.FormField as FormFieldClass;
+import std.ui.widgets.Chip as ChipClass;
+import std.ui.widgets.Pagination as PaginationClass;
+import std.ui.widgets.Stepper as StepperClass;
+import std.ui.widgets.Alert as AlertClass;
+import std.ui.widgets.Select as SelectClass;
+import std.ui.widgets.TabView as TabViewClass;
+import std.ui.widgets.Sparkline as SparklineClass;
+import std.ui.widgets.Spinner as SpinnerClass;
+import std.ui.widgets.Modal as ModalClass;
+import std.ui.widgets.Dialog as DialogClass;
+import std.ui.widgets.ContextMenu as ContextMenuClass;
+import std.ui.widgets.Popover as PopoverClass;
+import std.ui.widgets.Toast as ToastClass;
+import std.ui.widgets.ToastStack as ToastStackClass;
+import std.ui.widgets.Tooltip as TooltipClass;
+import std.ui.widgets.Icon as IconClass;
+import std.ui.widgets.IconButton as IconButtonClass;
+import std.ui.widgets.Link as LinkClass;
+import std.ui.widgets.Avatar as AvatarClass;
+import std.ui.widgets.Skeleton as SkeletonClass;
+import std.ui.widgets.EmptyState as EmptyStateClass;
+import std.ui.widgets.Toolbar as ToolbarClass;
+import std.ui.widgets.StatusBar as StatusBarClass;
+import std.ui.widgets.SegmentedControl as SegmentedControlClass;
+import std.ui.widgets.ToggleButton as ToggleButtonClass;
+import std.ui.widgets.Combobox as ComboboxClass;
+import std.ui.widgets.Calendar as CalendarClass;
+import std.ui.widgets.DatePicker as DatePickerClass;
+import std.ui.widgets.DateRangePicker as DateRangePickerClass;
+import std.ui.widgets.TimePicker as TimePickerClass;
+import std.ui.widgets.ColorPicker as ColorPickerClass;
+import std.ui.widgets.FilePicker as FilePickerClass;
+import std.ui.widgets.CodeEditor as CodeEditorClass;
+import std.ui.widgets.Accordion as AccordionClass;
+import std.ui.widgets.Timeline as TimelineClass;
+import std.ui.widgets.Drawer as DrawerClass;
+import std.ui.widgets.CommandPalette as CommandPaletteClass;
+import std.ui.widgets.Event as EventClass;
+import std.ui.widgets.internal as internal;
+import std.ui.layout as layoutModule;
+import std.ui.theme as themeModule;
+import std.ui.animation as animationModule;
+import std.ui.reactive as reactiveModule;
 
-interface Widget {
-  fn measure(maxWidth: int, measure: function): array;
-  fn place(x: int, y: int, w: int, h: int, measure: function);
-  fn collect(out: array);
-  fn hitTest(x: int, y: int);
-  fn setHover(x: int, y: int): bool;
-  fn setPressed(x: int, y: int): bool;
-  fn clearPressed(): bool;
+let Component = ComponentClass;
+let Event = EventClass;
+let Window = WindowClass;
+let Column = ColumnClass;
+let Row = RowClass;
+let Padding = PaddingClass;
+let Panel = PanelClass;
+let Spacer = SpacerClass;
+let Scroll = ScrollClass;
+let Image = ImageClass;
+let Text = TextClass;
+let Button = ButtonClass;
+let SplitButton = SplitButtonClass;
+let Checkbox = CheckboxClass;
+let Slider = SliderClass;
+let DoubleSlider = DoubleSliderClass;
+let List = ListClass;
+let Table = TableClass;
+let TransferList = TransferListClass;
+let TreeView = TreeViewClass;
+let Breadcrumb = BreadcrumbClass;
+let Menu = MenuClass;
+let MenuItem = MenuItemClass;
+let MenuBar = MenuBarClass;
+let TextField = TextFieldClass;
+let OtpInput = OtpInputClass;
+let SearchField = SearchFieldClass;
+let PasswordField = PasswordFieldClass;
+let NumberField = NumberFieldClass;
+let TagInput = TagInputClass;
+let Input = InputClass;
+let Divider = DividerClass;
+let Badge = BadgeClass;
+let ProgressBar = ProgressBarClass;
+let Switch = SwitchClass;
+let Radio = RadioClass;
+let RadioGroup = RadioGroupClass;
+let Tabs = TabsClass;
+let Expander = ExpanderClass;
+let Rating = RatingClass;
+let Card = CardClass;
+let Carousel = CarouselClass;
+let FormField = FormFieldClass;
+let Chip = ChipClass;
+let Pagination = PaginationClass;
+let Stepper = StepperClass;
+let Alert = AlertClass;
+let Select = SelectClass;
+let TabView = TabViewClass;
+let Sparkline = SparklineClass;
+let Spinner = SpinnerClass;
+let Modal = ModalClass;
+let Dialog = DialogClass;
+let ContextMenu = ContextMenuClass;
+let Popover = PopoverClass;
+let Toast = ToastClass;
+let ToastStack = ToastStackClass;
+let Tooltip = TooltipClass;
+let Icon = IconClass;
+let IconButton = IconButtonClass;
+let Link = LinkClass;
+let Avatar = AvatarClass;
+let Skeleton = SkeletonClass;
+let EmptyState = EmptyStateClass;
+let Toolbar = ToolbarClass;
+let StatusBar = StatusBarClass;
+let SegmentedControl = SegmentedControlClass;
+let ToggleButton = ToggleButtonClass;
+let Combobox = ComboboxClass;
+let Calendar = CalendarClass;
+let DatePicker = DatePickerClass;
+let DateRangePicker = DateRangePickerClass;
+let TimePicker = TimePickerClass;
+let ColorPicker = ColorPickerClass;
+let FilePicker = FilePickerClass;
+let CodeEditor = CodeEditorClass;
+let Accordion = AccordionClass;
+let Timeline = TimelineClass;
+let Drawer = DrawerClass;
+let CommandPalette = CommandPaletteClass;
+let FlexLayout = layoutModule.FlexLayout;
+let GridLayout = layoutModule.GridLayout;
+let StackLayout = layoutModule.StackLayout;
+let Overlay = layoutModule.Overlay;
+let CenterLayout = layoutModule.CenterLayout;
+let SplitLayout = layoutModule.SplitLayout;
+let BorderLayout = layoutModule.BorderLayout;
+let DockLayout = layoutModule.DockLayout;
+let FlowLayout = layoutModule.FlowLayout;
+let AspectRatioLayout = layoutModule.AspectRatioLayout;
+let Theme = themeModule.Theme;
+let lightTheme = themeModule.light;
+let darkTheme = themeModule.dark;
+let Tween = animationModule.Tween;
+let Animated = animationModule.Animated;
+let ease = animationModule.ease;
+let lerp = animationModule.lerp;
+let lerpInt = animationModule.lerpInt;
+let clamp01 = animationModule.clamp01;
+let Signal = reactiveModule.Signal;
+let Computed = reactiveModule.Computed;
+let Effect = reactiveModule.Effect;
+let signal = reactiveModule.signal;
+let computed = reactiveModule.computed;
+let effect = reactiveModule.effect;
+let untrack = reactiveModule.untrack;
+
+var _uiDirty: bool = false;
+
+/**
+ * Marks the widget tree as changed, so the next `flush` re-lays it out. A raw
+ * `effect` that mutates a widget calls it; `bind` calls it for you.
+ */
+fn invalidate(): void {
+  _uiDirty = true;
 }
 
-interface Interactive {
-  fn activate(): bool;
+/**
+ * Runs `apply` whenever `source` or anything else `apply` reads changes. The
+ * first run is immediate. The window loop calls `flush` once per frame and
+ * lays the tree out again when a bound value changed.
+ *
+ *   let label = ui.Text("0", 24);
+ *   ui.bind(count, (value: any) => { label.content = str(value); });
+ */
+fn bind(source: any, apply: function): any {
+  return reactiveModule.effect(() => {
+    apply(source.get());
+    _uiDirty = true;
+  });
 }
 
-// The common base for every widget. It owns bounds and pointer/focus state and
-// supplies the no-op defaults a subclass inherits; it deliberately stops at
-// the display list, so it never paints, listens for events or knows a backend.
-// A non-interactive widget overrides `hitTest` to return nil, which also keeps
-// the inherited pointer helpers inert.
-class Component implements Widget {
-  x: int = 0;
-  y: int = 0;
-  w: int = 0;
-  h: int = 0;
-  hover: bool = false;
-  pressed: bool = false;
-  focus: bool = false;
-  disabled: bool = false;
-
-  fn init() {}
-
-  fn withDisabled(enabled: bool) {
-    self.disabled = enabled;
-    if (enabled) {
-      self.hover = false;
-      self.pressed = false;
-      self.focus = false;
-      _ = self.clearPressed();
-    }
-    return self;
-  }
-
-  fn contains(x: int, y: int): bool {
-    return x >= self.x && x < self.x + self.w &&
-           y >= self.y && y < self.y + self.h;
-  }
-
-  fn measure(maxWidth: int, measure: function): array {
-    return [0, 0];
-  }
-
-  fn place(x: int, y: int, w: int, h: int, measure: function) {
-    self.x = x;
-    self.y = y;
-    self.w = w;
-    self.h = h;
-    return self;
-  }
-
-  fn collect(out: array) {}
-
-  fn hitTest(x: int, y: int) {
-    if (self.disabled) {
-      return nil;
-    }
-    if (self.contains(x, y)) {
-      return self;
-    }
-    return nil;
-  }
-
-  fn setHover(x: int, y: int): bool {
-    let next = self.hitTest(x, y) == self;
-    if (self.hover != next) {
-      self.hover = next;
-      return true;
-    }
-    return false;
-  }
-
-  fn setPressed(x: int, y: int): bool {
-    let next = self.hitTest(x, y) == self;
-    if (self.pressed != next) {
-      self.pressed = next;
-      return true;
-    }
-    return false;
-  }
-
-  fn clearPressed(): bool {
-    if (self.pressed) {
-      self.pressed = false;
-      return true;
-    }
-    return false;
-  }
-}
-
-// --- widgets ----------------------------------------------------------------
-
-// A top-level window. `child` is usually a column or a row.
-class Window extends Component {
-  title: string;
-  width: int;
-  height: int;
-  child;
-  background: int = 0xFFFFFFFF;
-
-  fn init(title: string, width: int, height: int, child) {
-    self.title = title;
-    self.width = width;
-    self.height = height;
-    self.child = child;
-  }
-
-  fn measure(maxWidth: int, measure: function): array {
-    return [self.width, self.height];
-  }
-
-  fn place(x: int, y: int, w: int, h: int, measure: function) {
-    super.place(x, y, self.width, self.height, measure);
-    self.child.place(x, y, self.width, self.height, measure);
-    return self;
-  }
-
-  fn collect(out: array) {
-    _push(out, "rect", self.x, self.y, self.w, self.h, self.background, "", 0);
-    self.child.collect(out);
-  }
-
-  fn hitTest(x: int, y: int) {
-    if (!_contains(self, x, y)) {
-      return nil;
-    }
-    return self.child.hitTest(x, y);
-  }
-
-  fn setHover(x: int, y: int): bool {
-    return self.child.setHover(x, y);
-  }
-
-  fn setPressed(x: int, y: int): bool {
-    return self.child.setPressed(x, y);
-  }
-
-  fn clearPressed(): bool {
-    return self.child.clearPressed();
-  }
-}
-
-// A vertical stack. `gap` is the space between two children.
-class Column extends Component {
-  gap: int;
-  children: array;
-
-  fn init(gap: int, children: array) {
-    self.gap = gap;
-    self.children = children;
-  }
-
-  fn measure(maxWidth: int, measure: function): array {
-    var width = 0;
-    var height = 0;
-    var first = true;
-    for child in self.children {
-      let size = child.measure(maxWidth, measure);
-      width = _max(width, size[0]);
-      if (first) {
-        height = size[1];
-        first = false;
-      } else {
-        height = height + self.gap + size[1];
-      }
-    }
-    return [width, height];
-  }
-
-  fn place(x: int, y: int, w: int, h: int, measure: function) {
-    super.place(x, y, w, h, measure);
-    var cursor = y;
-    for child in self.children {
-      let size = child.measure(w, measure);
-      child.place(x, cursor, w, size[1], measure);
-      cursor = cursor + size[1] + self.gap;
-    }
-    return self;
-  }
-
-  fn collect(out: array) {
-    for child in self.children {
-      child.collect(out);
-    }
-  }
-
-  fn hitTest(x: int, y: int) {
-    if (!_contains(self, x, y)) {
-      return nil;
-    }
-    for child in self.children {
-      let hit = child.hitTest(x, y);
-      if (hit != nil) {
-        return hit;
-      }
-    }
-    return nil;
-  }
-
-  fn setHover(x: int, y: int): bool {
-    var changed = false;
-    for child in self.children {
-      if (child.setHover(x, y)) {
-        changed = true;
-      }
-    }
-    return changed;
-  }
-
-  fn setPressed(x: int, y: int): bool {
-    var changed = false;
-    for child in self.children {
-      if (child.setPressed(x, y)) {
-        changed = true;
-      }
-    }
-    return changed;
-  }
-
-  fn clearPressed(): bool {
-    var changed = false;
-    for child in self.children {
-      if (child.clearPressed()) {
-        changed = true;
-      }
-    }
-    return changed;
-  }
-}
-
-// A horizontal stack. `gap` is the space between two children.
-class Row extends Component {
-  gap: int;
-  children: array;
-
-  fn init(gap: int, children: array) {
-    self.gap = gap;
-    self.children = children;
-  }
-
-  fn measure(maxWidth: int, measure: function): array {
-    var width = 0;
-    var height = 0;
-    var first = true;
-    for child in self.children {
-      let size = child.measure(maxWidth, measure);
-      if (first) {
-        width = size[0];
-        first = false;
-      } else {
-        width = width + self.gap + size[0];
-      }
-      height = _max(height, size[1]);
-    }
-    return [width, height];
-  }
-
-  fn place(x: int, y: int, w: int, h: int, measure: function) {
-    super.place(x, y, w, h, measure);
-    var cursor = x;
-    for child in self.children {
-      let size = child.measure(w, measure);
-      child.place(cursor, y, size[0], h, measure);
-      cursor = cursor + size[0] + self.gap;
-    }
-    return self;
-  }
-
-  fn collect(out: array) {
-    for child in self.children {
-      child.collect(out);
-    }
-  }
-
-  fn hitTest(x: int, y: int) {
-    if (!_contains(self, x, y)) {
-      return nil;
-    }
-    for child in self.children {
-      let hit = child.hitTest(x, y);
-      if (hit != nil) {
-        return hit;
-      }
-    }
-    return nil;
-  }
-
-  fn setHover(x: int, y: int): bool {
-    var changed = false;
-    for child in self.children {
-      if (child.setHover(x, y)) {
-        changed = true;
-      }
-    }
-    return changed;
-  }
-
-  fn setPressed(x: int, y: int): bool {
-    var changed = false;
-    for child in self.children {
-      if (child.setPressed(x, y)) {
-        changed = true;
-      }
-    }
-    return changed;
-  }
-
-  fn clearPressed(): bool {
-    var changed = false;
-    for child in self.children {
-      if (child.clearPressed()) {
-        changed = true;
-      }
-    }
-    return changed;
-  }
-}
-
-// Insets one child by `all` pixels on every side.
-class Padding extends Component {
-  all: int;
-  child;
-
-  fn init(all: int, child) {
-    self.all = all;
-    self.child = child;
-  }
-
-  fn measure(maxWidth: int, measure: function): array {
-    let inner = self.child.measure(maxWidth, measure);
-    return [inner[0] + self.all * 2, inner[1] + self.all * 2];
-  }
-
-  fn place(x: int, y: int, w: int, h: int, measure: function) {
-    super.place(x, y, w, h, measure);
-    self.child.place(x + self.all, y + self.all, w - self.all * 2,
-                     h - self.all * 2, measure);
-    return self;
-  }
-
-  fn collect(out: array) {
-    self.child.collect(out);
-  }
-
-  fn hitTest(x: int, y: int) {
-    if (!_contains(self, x, y)) {
-      return nil;
-    }
-    return self.child.hitTest(x, y);
-  }
-
-  fn setHover(x: int, y: int): bool {
-    return self.child.setHover(x, y);
-  }
-
-  fn setPressed(x: int, y: int): bool {
-    return self.child.setPressed(x, y);
-  }
-
-  fn clearPressed(): bool {
-    return self.child.clearPressed();
-  }
-}
-
-// A filled surface around one child. `padding` insets the child on every
-// side; `withSize(width, height)` pins either dimension (0 leaves it measured)
-// so a row of cards can share one width.
-class Panel extends Component {
-  background: int;
-  padding: int;
-  width: int = 0;
-  height: int = 0;
-  child;
-
-  fn init(background: int, padding: int, child) {
-    self.background = background;
-    self.padding = padding;
-    self.child = child;
-  }
-
-  fn withSize(width: int, height: int) {
-    self.width = width;
-    self.height = height;
-    return self;
-  }
-
-  fn measure(maxWidth: int, measure: function): array {
-    var available = maxWidth - self.padding * 2;
-    if (available < 0) {
-      available = 0;
-    }
-    let inner = self.child.measure(available, measure);
-    var width = inner[0] + self.padding * 2;
-    var height = inner[1] + self.padding * 2;
-    if (self.width > 0) {
-      width = self.width;
-    }
-    if (self.height > 0) {
-      height = self.height;
-    }
-    return [width, height];
-  }
-
-  fn place(x: int, y: int, w: int, h: int, measure: function) {
-    super.place(x, y, w, h, measure);
-    var innerWidth = w - self.padding * 2;
-    var innerHeight = h - self.padding * 2;
-    if (innerWidth < 0) {
-      innerWidth = 0;
-    }
-    if (innerHeight < 0) {
-      innerHeight = 0;
-    }
-    self.child.place(x + self.padding, y + self.padding, innerWidth,
-                     innerHeight, measure);
-    return self;
-  }
-
-  fn collect(out: array) {
-    _push(out, "rect", self.x, self.y, self.w, self.h, self.background, "", 0);
-    self.child.collect(out);
-  }
-
-  fn hitTest(x: int, y: int) {
-    if (!_contains(self, x, y)) {
-      return nil;
-    }
-    return self.child.hitTest(x, y);
-  }
-
-  fn setHover(x: int, y: int): bool {
-    return self.child.setHover(x, y);
-  }
-
-  fn setPressed(x: int, y: int): bool {
-    return self.child.setPressed(x, y);
-  }
-
-  fn clearPressed(): bool {
-    return self.child.clearPressed();
-  }
-}
-
-// Empty vertical space.
-class Spacer extends Component {
-  height: int;
-
-  fn init(height: int) {
-    self.height = height;
-  }
-
-  fn measure(maxWidth: int, measure: function): array {
-    return [0, self.height];
-  }
-
-  fn hitTest(x: int, y: int) {
-    return nil;
-  }
-}
-
-// A fixed-size viewport over one child. `viewport` is the visible height;
-// the child keeps its measured size and is translated by `offset` (and
-// `offsetX` when horizontal scrolling is enabled). Drawing is clipped to the
-// viewport, and both offsets clamp to the content. When an axis overflows, a
-// scrollbar is drawn over its edge; `withScrollbar(false)` hides both.
-class Scroll extends Component {
-  viewport: int;
-  step: int = 40;
-  offset: int = 0;
-  offsetX: int = 0;
-  contentHeight: int = 0;
-  contentWidth: int = 0;
-  horizontal: bool = false;
-  scrollbar: bool = true;
-  barWidth: int = 6;
-  barMargin: int = 2;
-  minThumbHeight: int = 16;
-  minThumbWidth: int = 16;
-  barColor: int = 0xFFE5E7EB;
-  thumbColor: int = 0xFF9CA3AF;
-  thumbHoverColor: int = 0xFF6B7280;
-  thumbPressedColor: int = 0xFF4B5563;
-  dragging: bool = false;
-  draggingX: bool = false;
-  dragOffset: int = 0;
-  dragOffsetX: int = 0;
-  hoverX: bool = false;
-  pressedX: bool = false;
-  child;
-
-  fn init(viewport: int, child) {
-    self.viewport = viewport;
-    self.child = child;
-  }
-
-  fn withStep(step: int) {
-    self.step = step;
-    return self;
-  }
-
-  fn withScrollbar(enabled: bool) {
-    self.scrollbar = enabled;
-    return self;
-  }
-
-  // Opt in to horizontal overflow. A vertical-only Scroll keeps giving its
-  // child the viewport width, so existing layouts do not change.
-  fn withHorizontal(enabled: bool) {
-    self.horizontal = enabled;
-    return self;
-  }
-
-  fn measure(maxWidth: int, measure: function): array {
-    let inner = self.child.measure(maxWidth, measure);
-    return [inner[0], self.viewport];
-  }
-
-  fn place(x: int, y: int, w: int, h: int, measure: function) {
-    super.place(x, y, w, self.viewport, measure);
-    let inner = self.child.measure(w, measure);
-    self.contentWidth = inner[0];
-    self.contentHeight = inner[1];
-    self._clamp();
-    var childWidth = w;
-    if (self.horizontal && self.contentWidth > childWidth) {
-      childWidth = self.contentWidth;
-    }
-    self.child.place(x - self.offsetX, y - self.offset, childWidth,
-                     self.contentHeight, measure);
-    return self;
-  }
-
-  fn maxOffset(): int {
-    let limit = self.contentHeight - self.h;
-    if (limit < 0) {
-      return 0;
-    }
-    return limit;
-  }
-
-  fn maxOffsetX(): int {
-    if (!self.horizontal) {
-      return 0;
-    }
-    let limit = self.contentWidth - self.w;
-    if (limit < 0) {
-      return 0;
-    }
-    return limit;
-  }
-
-  fn hasScrollbar(): bool {
-    if (!self.scrollbar) {
-      return false;
-    }
-    return self.maxOffset() > 0 && self._trackHeight() > 0;
-  }
-
-  fn hasScrollbarX(): bool {
-    if (!self.horizontal || !self.scrollbar) {
-      return false;
-    }
-    return self.maxOffsetX() > 0 && self._trackWidth() > 0;
-  }
-
-  fn _clamp() {
-    let limit = self.maxOffset();
-    if (self.offset > limit) {
-      self.offset = limit;
-    }
-    if (self.offset < 0) {
-      self.offset = 0;
-    }
-    let limitX = self.maxOffsetX();
-    if (self.offsetX > limitX) {
-      self.offsetX = limitX;
-    }
-    if (self.offsetX < 0) {
-      self.offsetX = 0;
-    }
-  }
-
-  // Positive `delta` moves the content up (towards the end of the content).
-  fn scrollBy(delta: int): bool {
-    var next = self.offset + delta;
-    let limit = self.maxOffset();
-    if (next < 0) {
-      next = 0;
-    }
-    if (next > limit) {
-      next = limit;
-    }
-    if (next == self.offset) {
-      return false;
-    }
-    self.offset = next;
+/**
+ * Runs the queued effects and answers whether a bound widget changed, so the
+ * caller can lay the tree out again. The window loop calls it once per frame;
+ * a headless caller calls it before `layout`.
+ */
+fn flush(): bool {
+  _ = reactiveModule.flush();
+  if (_uiDirty) {
+    _uiDirty = false;
     return true;
-  }
-
-  // Positive `delta` moves the content left (towards the end of the content).
-  fn scrollByX(delta: int): bool {
-    var next = self.offsetX + delta;
-    let limit = self.maxOffsetX();
-    if (next < 0) {
-      next = 0;
-    }
-    if (next > limit) {
-      next = limit;
-    }
-    if (next == self.offsetX) {
-      return false;
-    }
-    self.offsetX = next;
-    return true;
-  }
-
-  fn scrollTo(value: int): bool {
-    var next = value;
-    let limit = self.maxOffset();
-    if (next < 0) {
-      next = 0;
-    }
-    if (next > limit) {
-      next = limit;
-    }
-    if (next == self.offset) {
-      return false;
-    }
-    self.offset = next;
-    return true;
-  }
-
-  fn scrollToX(value: int): bool {
-    var next = value;
-    let limit = self.maxOffsetX();
-    if (next < 0) {
-      next = 0;
-    }
-    if (next > limit) {
-      next = limit;
-    }
-    if (next == self.offsetX) {
-      return false;
-    }
-    self.offsetX = next;
-    return true;
-  }
-
-  // Moves the content by one viewport. A zero-height frame falls back to one
-  // wheel step so a headless Scroll still pages.
-  fn page(delta: int): bool {
-    if (delta == 0) {
-      return false;
-    }
-    var step = self.h;
-    if (step <= 0) {
-      step = self.step;
-    }
-    return self.scrollBy(delta * step);
-  }
-
-  fn _trackX(): int {
-    return self.x + self.w - self.barWidth - self.barMargin;
-  }
-
-  fn _trackY(): int {
-    return self.y + self.barMargin;
-  }
-
-  fn _trackHeight(): int {
-    let height = self.h - self.barMargin * 2;
-    if (height < 0) {
-      return 0;
-    }
-    return height;
-  }
-
-  fn _thumbHeight(): int {
-    let track = self._trackHeight();
-    if (track <= 0) {
-      return 0;
-    }
-    if (self.contentHeight <= 0) {
-      return track;
-    }
-    var thumb = int(float(track) * float(self.h) / float(self.contentHeight));
-    var minimum = self.minThumbHeight;
-    if (minimum > track) {
-      minimum = track;
-    }
-    if (thumb < minimum) {
-      thumb = minimum;
-    }
-    if (thumb > track) {
-      thumb = track;
-    }
-    return thumb;
-  }
-
-  fn _thumbY(): int {
-    let limit = self.maxOffset();
-    if (limit <= 0) {
-      return self._trackY();
-    }
-    let span = self._trackHeight() - self._thumbHeight();
-    if (span <= 0) {
-      return self._trackY();
-    }
-    return self._trackY() + int(float(span) * float(self.offset) / float(limit));
-  }
-
-  fn trackRect(): array {
-    return [self._trackX(), self._trackY(), self.barWidth, self._trackHeight()];
-  }
-
-  fn thumbRect(): array {
-    return [self._trackX(), self._thumbY(), self.barWidth, self._thumbHeight()];
-  }
-
-  fn _hTrackX(): int {
-    return self.x + self.barMargin;
-  }
-
-  fn _hTrackY(): int {
-    return self.y + self.h - self.barWidth - self.barMargin;
-  }
-
-  // The horizontal track stops before the vertical bar when both are shown,
-  // so the two thumbs never share the bottom-right corner.
-  fn _trackWidth(): int {
-    var width = self.w - self.barMargin * 2;
-    if (self.hasScrollbar()) {
-      width = width - self.barWidth - self.barMargin;
-    }
-    if (width < 0) {
-      return 0;
-    }
-    return width;
-  }
-
-  fn _thumbWidth(): int {
-    let track = self._trackWidth();
-    if (track <= 0) {
-      return 0;
-    }
-    if (self.contentWidth <= 0) {
-      return track;
-    }
-    var thumb = int(float(track) * float(self.w) / float(self.contentWidth));
-    var minimum = self.minThumbWidth;
-    if (minimum > track) {
-      minimum = track;
-    }
-    if (thumb < minimum) {
-      thumb = minimum;
-    }
-    if (thumb > track) {
-      thumb = track;
-    }
-    return thumb;
-  }
-
-  fn _thumbX(): int {
-    let limit = self.maxOffsetX();
-    if (limit <= 0) {
-      return self._hTrackX();
-    }
-    let span = self._trackWidth() - self._thumbWidth();
-    if (span <= 0) {
-      return self._hTrackX();
-    }
-    return self._hTrackX() + int(float(span) * float(self.offsetX) / float(limit));
-  }
-
-  fn hTrackRect(): array {
-    return [self._hTrackX(), self._hTrackY(), self._trackWidth(), self.barWidth];
-  }
-
-  fn hThumbRect(): array {
-    return [self._thumbX(), self._hTrackY(), self._thumbWidth(), self.barWidth];
-  }
-
-  fn _overTrack(x: int, y: int): bool {
-    if (!self.hasScrollbar()) {
-      return false;
-    }
-    let track = self.trackRect();
-    return x >= track[0] && x < track[0] + track[2] &&
-           y >= track[1] && y < track[1] + track[3];
-  }
-
-  fn _overThumb(x: int, y: int): bool {
-    if (!self.hasScrollbar()) {
-      return false;
-    }
-    let thumb = self.thumbRect();
-    return x >= thumb[0] && x < thumb[0] + thumb[2] &&
-           y >= thumb[1] && y < thumb[1] + thumb[3];
-  }
-
-  fn _overTrackX(x: int, y: int): bool {
-    if (!self.hasScrollbarX()) {
-      return false;
-    }
-    let track = self.hTrackRect();
-    return x >= track[0] && x < track[0] + track[2] &&
-           y >= track[1] && y < track[1] + track[3];
-  }
-
-  fn _overThumbX(x: int, y: int): bool {
-    if (!self.hasScrollbarX()) {
-      return false;
-    }
-    let thumb = self.hThumbRect();
-    return x >= thumb[0] && x < thumb[0] + thumb[2] &&
-           y >= thumb[1] && y < thumb[1] + thumb[3];
-  }
-
-  fn collect(out: array) {
-    _push(out, "clip", self.x, self.y, self.w, self.h, 0, "", 0);
-    self.child.collect(out);
-    if (self.hasScrollbar()) {
-      _push(out, "rect", self._trackX(), self._trackY(), self.barWidth,
-            self._trackHeight(), self.barColor, "", 0);
-      var fill = self.thumbColor;
-      if (self.dragging || self.pressed) {
-        fill = self.thumbPressedColor;
-      } else if (self.hover) {
-        fill = self.thumbHoverColor;
-      }
-      _push(out, "rect", self._trackX(), self._thumbY(), self.barWidth,
-            self._thumbHeight(), fill, "", 0);
-    }
-    if (self.hasScrollbarX()) {
-      _push(out, "rect", self._hTrackX(), self._hTrackY(), self._trackWidth(),
-            self.barWidth, self.barColor, "", 0);
-      var fillX = self.thumbColor;
-      if (self.draggingX || self.pressedX) {
-        fillX = self.thumbPressedColor;
-      } else if (self.hoverX) {
-        fillX = self.thumbHoverColor;
-      }
-      _push(out, "rect", self._thumbX(), self._hTrackY(), self._thumbWidth(),
-            self.barWidth, fillX, "", 0);
-    }
-    _push(out, "clipEnd", self.x, self.y, self.w, self.h, 0, "", 0);
-  }
-
-  fn hitTest(x: int, y: int) {
-    if (!_contains(self, x, y)) {
-      return nil;
-    }
-    if (self._overTrack(x, y) || self._overTrackX(x, y)) {
-      return self;
-    }
-    return self.child.hitTest(x, y);
-  }
-
-  fn setHover(x: int, y: int): bool {
-    var changed = false;
-    let overThumb = self._overThumb(x, y);
-    if (self.hover != overThumb) {
-      self.hover = overThumb;
-      changed = true;
-    }
-    let overThumbX = self._overThumbX(x, y);
-    if (self.hoverX != overThumbX) {
-      self.hoverX = overThumbX;
-      changed = true;
-    }
-    if (self.dragging || self.draggingX) {
-      if (self.child.setHover(-1, -1)) {
-        changed = true;
-      }
-      return changed;
-    }
-    if (self._overTrack(x, y) || self._overTrackX(x, y)) {
-      if (self.child.setHover(-1, -1)) {
-        changed = true;
-      }
-      return changed;
-    }
-    if (self.child.setHover(x, y)) {
-      changed = true;
-    }
-    return changed;
-  }
-
-  fn setPressed(x: int, y: int): bool {
-    if (!_contains(self, x, y)) {
-      return self.child.setPressed(-1, -1);
-    }
-    if (self._overThumb(x, y)) {
-      self.dragging = true;
-      self.dragOffset = y - self._thumbY();
-      self.pressed = true;
-      self.pressedX = false;
-      _ = self.child.clearPressed();
-      return true;
-    }
-    if (self._overThumbX(x, y)) {
-      self.draggingX = true;
-      self.dragOffsetX = x - self._thumbX();
-      self.pressedX = true;
-      self.pressed = false;
-      _ = self.child.clearPressed();
-      return true;
-    }
-    if (self._overTrack(x, y)) {
-      var delta = self.h;
-      if (y < self._thumbY()) {
-        delta = -self.h;
-      }
-      _ = self.scrollBy(delta);
-      self.pressed = true;
-      self.pressedX = false;
-      self.dragging = false;
-      _ = self.child.clearPressed();
-      return true;
-    }
-    if (self._overTrackX(x, y)) {
-      var delta = self.w;
-      if (delta <= 0) {
-        delta = self.step;
-      }
-      if (x < self._thumbX()) {
-        delta = -delta;
-      }
-      _ = self.scrollByX(delta);
-      self.pressedX = true;
-      self.pressed = false;
-      self.draggingX = false;
-      _ = self.child.clearPressed();
-      return true;
-    }
-    self.pressed = false;
-    self.pressedX = false;
-    self.dragging = false;
-    self.draggingX = false;
-    return self.child.setPressed(x, y);
-  }
-
-  // Moves the thumb with the pointer while a drag is active. The thumb start is
-  // clamped to the track, so dragging past either end lands on the limit.
-  fn dragTo(x: int, y: int): bool {
-    var changed = false;
-    if (self.dragging) {
-      let span = self._trackHeight() - self._thumbHeight();
-      if (span > 0) {
-        var thumbY = y - self.dragOffset - self._trackY();
-        if (thumbY < 0) {
-          thumbY = 0;
-        }
-        if (thumbY > span) {
-          thumbY = span;
-        }
-        let target = int(float(thumbY) * float(self.maxOffset()) / float(span) + 0.5);
-        if (self.scrollTo(target)) {
-          changed = true;
-        }
-      }
-    }
-    if (self.draggingX) {
-      let span = self._trackWidth() - self._thumbWidth();
-      if (span > 0) {
-        var thumbX = x - self.dragOffsetX - self._hTrackX();
-        if (thumbX < 0) {
-          thumbX = 0;
-        }
-        if (thumbX > span) {
-          thumbX = span;
-        }
-        let target = int(float(thumbX) * float(self.maxOffsetX()) / float(span) + 0.5);
-        if (self.scrollToX(target)) {
-          changed = true;
-        }
-      }
-    }
-    return changed;
-  }
-
-  fn clearPressed(): bool {
-    var changed = false;
-    if (self.pressed) {
-      self.pressed = false;
-      changed = true;
-    }
-    if (self.pressedX) {
-      self.pressedX = false;
-      changed = true;
-    }
-    if (self.dragging) {
-      self.dragging = false;
-      changed = true;
-    }
-    if (self.draggingX) {
-      self.draggingX = false;
-      changed = true;
-    }
-    if (self.child.clearPressed()) {
-      changed = true;
-    }
-    return changed;
-  }
-
-  fn activate(): bool {
-    return false;
-  }
-}
-
-// A bitmap loaded from `source` by the renderer and drawn into a `width` by
-// `height` box. The widget itself only carries the path, the box and the fit
-// mode, so it stays on the portable surface and a headless test can inspect the
-// command.
-class Image extends Component {
-  source: string;
-  width: int;
-  height: int;
-  fit: string = "fill";
-
-  fn init(source: string, width: int, height: int) {
-    self.source = source;
-    self.width = width;
-    self.height = height;
-  }
-
-  // `"fill"` (the default) stretches into the box; `"contain"` preserves the
-  // source aspect ratio and centers it; `"cover"` fills the box and clips the
-  // overflow. An unknown mode behaves like `"fill"`.
-  fn withFit(fit: string) {
-    self.fit = fit;
-    return self;
-  }
-
-  fn measure(maxWidth: int, measure: function): array {
-    return [self.width, self.height];
-  }
-
-  fn place(x: int, y: int, w: int, h: int, measure: function) {
-    super.place(x, y, self.width, self.height, measure);
-    return self;
-  }
-
-  fn collect(out: array) {
-    _push(out, "image", self.x, self.y, self.w, self.h, 0, self.source,
-          _imageFitCode(self.fit));
-  }
-
-  fn hitTest(x: int, y: int) {
-    return nil;
-  }
-}
-
-// Black text at `size`. Use `withColor` for an explicit ARGB colour and
-// `withWrap` to break long lines at the available width.
-class Text extends Component {
-  content: string;
-  size: int;
-  color: int = 0xFF000000;
-  wrap: bool = false;
-  lines: array;
-  lineHeight: int;
-
-  fn init(content: string, size: int) {
-    self.content = content;
-    self.size = size;
-    self.lines = [content];
-    self.lineHeight = int(size * 1.4);
-  }
-
-  fn withColor(color: int) {
-    self.color = color;
-    return self;
-  }
-
-  fn withWrap() {
-    self.wrap = true;
-    return self;
-  }
-
-  fn measure(maxWidth: int, measure: function): array {
-    self.lineHeight = int(self.size * 1.4);
-    if (self.wrap && maxWidth > 0) {
-      self.lines = _wrapText(self.content, self.size, maxWidth, measure);
-    } else {
-      self.lines = [self.content];
-    }
-    var width = 0;
-    for line in self.lines {
-      width = _max(width, measure(line, self.size));
-    }
-    return [width, len(self.lines) * self.lineHeight];
-  }
-
-  fn place(x: int, y: int, w: int, h: int, measure: function) {
-    super.place(x, y, w, h, measure);
-    if (self.wrap && w > 0) {
-      self.lines = _wrapText(self.content, self.size, w, measure);
-    }
-    return self;
-  }
-
-  fn collect(out: array) {
-    var baseline = self.y + self.size;
-    for line in self.lines {
-      _push(out, "text", self.x, baseline, self.w, self.lineHeight, self.color,
-            line, self.size);
-      baseline = baseline + self.lineHeight;
-    }
-  }
-
-  fn hitTest(x: int, y: int) {
-    return nil;
-  }
-}
-
-// A blue button with white text and distinct hover/pressed shades.
-// `withStyle` and `withStates` replace the colours after construction.
-class Button extends Component implements Interactive {
-  label: string;
-  onClick: function;
-  size: int = 14;
-  background: int = 0xFF2563EB;
-  hoverBackground: int = 0xFF1D4ED8;
-  pressedBackground: int = 0xFF1E40AF;
-  color: int = 0xFFFFFFFF;
-  disabledBackground: int = 0xFFE5E7EB;
-  disabledColor: int = 0xFF9CA3AF;
-  focusColor: int = 0xFF111827;
-  focusWidth: int = 2;
-
-  fn init(label: string, onClick: function) {
-    self.label = label;
-    self.onClick = onClick;
-  }
-
-  fn withStyle(background: int, color: int) {
-    return self.withStates(background, background, background, color);
-  }
-
-  fn withStates(background: int, hoverBackground: int, pressedBackground: int,
-                color: int) {
-    self.background = background;
-    self.hoverBackground = hoverBackground;
-    self.pressedBackground = pressedBackground;
-    self.color = color;
-    return self;
-  }
-
-  fn measure(maxWidth: int, measure: function): array {
-    return [measure(self.label, self.size) + 24, int(self.size * 1.4) + 16];
-  }
-
-  fn collect(out: array) {
-    var fill = self.background;
-    if (self.disabled) {
-      fill = self.disabledBackground;
-    } else if (self.pressed) {
-      fill = self.pressedBackground;
-    } else if (self.hover) {
-      fill = self.hoverBackground;
-    }
-    let textColor = self.disabled ? self.disabledColor : self.color;
-    _push(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0);
-    _push(out, "text", self.x + 12, self.y + int((self.h + self.size) / 2),
-          self.w - 24, self.size, textColor, self.label, self.size);
-    if (self.focus && !self.disabled) {
-      _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
-            self.focusWidth);
-    }
-  }
-
-  fn activate(): bool {
-    if (self.disabled) {
-      return false;
-    }
-    self.onClick();
-    return true;
-  }
-}
-
-// A checkbox with a label. A click toggles `checked` and calls
-// `onChange(checked)`; the callback sees the new state.
-class Checkbox extends Component implements Interactive {
-  label: string;
-  checked: bool;
-  onChange: function;
-  size: int = 14;
-  box: int = 16;
-  gap: int = 8;
-  background: int = 0xFFE5E7EB;
-  hoverBackground: int = 0xFFD1D5DB;
-  pressedBackground: int = 0xFF9CA3AF;
-  checkedColor: int = 0xFF2563EB;
-  color: int = 0xFF000000;
-  disabledBackground: int = 0xFFE5E7EB;
-  disabledColor: int = 0xFF9CA3AF;
-  focusColor: int = 0xFF111827;
-  focusWidth: int = 2;
-
-  fn init(label: string, checked: bool, onChange: function) {
-    self.label = label;
-    self.checked = checked;
-    self.onChange = onChange;
-  }
-
-  fn measure(maxWidth: int, measure: function): array {
-    let labelWidth = measure(self.label, self.size);
-    return [self.box + self.gap + labelWidth,
-            _max(self.box, int(self.size * 1.4))];
-  }
-
-  fn collect(out: array) {
-    var fill = self.background;
-    if (self.disabled) {
-      fill = self.disabledBackground;
-    } else if (self.pressed) {
-      fill = self.pressedBackground;
-    } else if (self.hover) {
-      fill = self.hoverBackground;
-    }
-    _push(out, "rect", self.x, self.y, self.box, self.box, fill, "", 0);
-    if (self.checked) {
-      let inset = int(self.box / 4);
-      let checkedFill = self.disabled ? self.disabledColor : self.checkedColor;
-      _push(out, "rect", self.x + inset, self.y + inset,
-            self.box - inset * 2, self.box - inset * 2, checkedFill, "", 0);
-    }
-    let textColor = self.disabled ? self.disabledColor : self.color;
-    _push(out, "text", self.x + self.box + self.gap,
-          self.y + int((self.h + self.size) / 2),
-          self.w - self.box - self.gap, self.size, textColor, self.label,
-          self.size);
-    if (self.focus && !self.disabled) {
-      _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
-            self.focusWidth);
-    }
-  }
-
-  fn activate(): bool {
-    if (self.disabled) {
-      return false;
-    }
-    self.checked = !self.checked;
-    self.onChange(self.checked);
-    return true;
-  }
-}
-
-// A horizontal integer slider. `onChange` sees the new value after a pointer
-// press or drag, or after an arrow key when the slider has focus. The track,
-// filled range and thumb are rect commands; a focused slider appends a focus
-// ring. The widget is display-list only, so it never calls a backend.
-class Slider extends Component implements Interactive {
-  min: int;
-  max: int;
-  value: int;
-  onChange: function;
-  step: int = 1;
-  preferredWidth: int = 160;
-  preferredHeight: int = 24;
-  trackHeight: int = 6;
-  thumbSize: int = 16;
-  trackColor: int = 0xFFE5E7EB;
-  fillColor: int = 0xFF2563EB;
-  thumbColor: int = 0xFFFFFFFF;
-  thumbHoverColor: int = 0xFFF3F4F6;
-  thumbPressedColor: int = 0xFFD1D5DB;
-  disabledBackground: int = 0xFFE5E7EB;
-  disabledColor: int = 0xFF9CA3AF;
-  focusColor: int = 0xFF111827;
-  focusWidth: int = 2;
-  dragging: bool = false;
-
-  fn init(min: int, max: int, value: int, onChange: function) {
-    self.min = min;
-    self.max = max;
-    self.value = value;
-    self.onChange = onChange;
-    if (self.max < self.min) {
-      self.max = self.min;
-    }
-    if (self.value < self.min) {
-      self.value = self.min;
-    }
-    if (self.value > self.max) {
-      self.value = self.max;
-    }
-  }
-
-  fn withStep(step: int) {
-    self.step = step;
-    if (self.step < 1) {
-      self.step = 1;
-    }
-    self.value = self._snap(self.value);
-    return self;
-  }
-
-  fn withStyle(trackColor: int, fillColor: int, thumbColor: int) {
-    self.trackColor = trackColor;
-    self.fillColor = fillColor;
-    self.thumbColor = thumbColor;
-    return self;
-  }
-
-  fn measure(maxWidth: int, measure: function): array {
-    return [self.preferredWidth, self.preferredHeight];
-  }
-
-  fn collect(out: array) {
-    var trackWidth = self.w - self.thumbSize;
-    if (trackWidth < 0) {
-      trackWidth = 0;
-    }
-    let trackX = self.x + int(self.thumbSize / 2);
-    let trackY = self.y + int((self.h - self.trackHeight) / 2);
-    let filled = int(double(trackWidth) * self._fraction());
-    let thumbX = trackX + filled - int(self.thumbSize / 2);
-    let thumbY = self.y + int((self.h - self.thumbSize) / 2);
-    var thumb = self.thumbColor;
-    if (self.disabled) {
-      thumb = self.disabledBackground;
-    } else if (self.pressed) {
-      thumb = self.thumbPressedColor;
-    } else if (self.hover) {
-      thumb = self.thumbHoverColor;
-    }
-    let trackColor = self.disabled ? self.disabledBackground : self.trackColor;
-    let fillColor = self.disabled ? self.disabledColor : self.fillColor;
-    _push(out, "rect", trackX, trackY, trackWidth, self.trackHeight,
-          trackColor, "", 0);
-    _push(out, "rect", trackX, trackY, filled, self.trackHeight, fillColor,
-          "", 0);
-    _push(out, "rect", thumbX, thumbY, self.thumbSize, self.thumbSize, thumb,
-          "", 0);
-    if (self.focus && !self.disabled) {
-      _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
-            self.focusWidth);
-    }
-  }
-
-  fn setPressed(x: int, y: int): bool {
-    if (self.disabled || !self.contains(x, y)) {
-      return false;
-    }
-    self.pressed = true;
-    self.dragging = true;
-    _ = self._setFromX(x);
-    return true;
-  }
-
-  fn dragTo(x: int, y: int): bool {
-    if (self.disabled || !self.dragging) {
-      return false;
-    }
-    return self._setFromX(x);
-  }
-
-  fn clearPressed(): bool {
-    var changed = false;
-    if (self.pressed) {
-      self.pressed = false;
-      changed = true;
-    }
-    if (self.dragging) {
-      self.dragging = false;
-      changed = true;
-    }
-    return changed;
-  }
-
-  // Moves the value by `delta` steps; the window loop maps the arrow keys to
-  // this when the focused widget is a Slider.
-  fn adjust(delta: int): bool {
-    if (self.disabled || delta == 0) {
-      return false;
-    }
-    let next = self._snap(self.value + delta * self.step);
-    if (next == self.value) {
-      return false;
-    }
-    self.value = next;
-    self.onChange(next);
-    return true;
-  }
-
-  fn activate(): bool {
-    return false;
-  }
-
-  fn _fraction(): double {
-    if (self.max <= self.min) {
-      return 0.0;
-    }
-    return double(self.value - self.min) / double(self.max - self.min);
-  }
-
-  fn _snap(value: int): int {
-    var next = value;
-    if (next < self.min) {
-      next = self.min;
-    }
-    if (next > self.max) {
-      next = self.max;
-    }
-    if (self.step > 1) {
-      let steps = int(double(next - self.min) / double(self.step) + 0.5);
-      next = self.min + steps * self.step;
-      if (next > self.max) {
-        next = self.max;
-      }
-    }
-    return next;
-  }
-
-  fn _setFromX(x: int): bool {
-    if (self.disabled) {
-      return false;
-    }
-    var next = self.value;
-    let span = self.w - self.thumbSize;
-    if (span > 0 && self.max > self.min) {
-      var ratio = double(x - (self.x + int(self.thumbSize / 2))) / double(span);
-      if (ratio < 0.0) {
-        ratio = 0.0;
-      }
-      if (ratio > 1.0) {
-        ratio = 1.0;
-      }
-      next = self.min + int(ratio * double(self.max - self.min) + 0.5);
-    }
-    next = self._snap(next);
-    if (next == self.value) {
-      return false;
-    }
-    self.value = next;
-    self.onChange(next);
-    return true;
-  }
-}
-
-// A vertical list of strings. A click selects a row, and the arrow keys move
-// the selection while the list has focus; `onSelect` sees the new index.
-// Selected and hovered rows paint a background rectangle, and the rows are text
-// commands, so a list works inside a `Scroll` without a backend change.
-class List extends Component implements Interactive {
-  items: array;
-  selected: int;
-  onSelect: function;
-  rowHeight: int = 24;
-  padding: int = 8;
-  size: int = 14;
-  preferredWidth: int = 160;
-  background: int = 0xFFFFFFFF;
-  hoverBackground: int = 0xFFF3F4F6;
-  selectedBackground: int = 0xFFDBEAFE;
-  color: int = 0xFF111827;
-  selectedColor: int = 0xFF1D4ED8;
-  disabledBackground: int = 0xFFF9FAFB;
-  disabledColor: int = 0xFF9CA3AF;
-  focusColor: int = 0xFF111827;
-  focusWidth: int = 2;
-  hoverIndex: int = -1;
-
-  fn init(items: array, selected: int, onSelect: function) {
-    self.items = items;
-    self.selected = selected;
-    self.onSelect = onSelect;
-    if (len(self.items) == 0) {
-      self.selected = -1;
-    } else if (self.selected >= len(self.items)) {
-      self.selected = len(self.items) - 1;
-    }
-  }
-
-  fn withRowHeight(rowHeight: int) {
-    self.rowHeight = rowHeight;
-    if (self.rowHeight < 1) {
-      self.rowHeight = 1;
-    }
-    return self;
-  }
-
-  fn withSize(size: int) {
-    self.size = size;
-    return self;
-  }
-
-  fn withStyle(background: int, hoverBackground: int, selectedBackground: int,
-               color: int, selectedColor: int) {
-    self.background = background;
-    self.hoverBackground = hoverBackground;
-    self.selectedBackground = selectedBackground;
-    self.color = color;
-    self.selectedColor = selectedColor;
-    return self;
-  }
-
-  fn withDisabled(enabled: bool) {
-    super.withDisabled(enabled);
-    if (enabled) {
-      self.hoverIndex = -1;
-    }
-    return self;
-  }
-
-  fn measure(maxWidth: int, measure: function): array {
-    return [self.preferredWidth,
-            len(self.items) * self.rowHeight + self.padding * 2];
-  }
-
-  fn collect(out: array) {
-    let background = self.disabled ? self.disabledBackground : self.background;
-    _push(out, "rect", self.x, self.y, self.w, self.h, background, "", 0);
-    var textWidth = self.w - self.padding * 2;
-    if (textWidth < 0) {
-      textWidth = 0;
-    }
-    var rowY = self.y + self.padding;
-    var index = 0;
-    for item in self.items {
-      if (!self.disabled) {
-        if (index == self.selected) {
-          _push(out, "rect", self.x, rowY, self.w, self.rowHeight,
-                self.selectedBackground, "", 0);
-        } else if (index == self.hoverIndex) {
-          _push(out, "rect", self.x, rowY, self.w, self.rowHeight,
-                self.hoverBackground, "", 0);
-        }
-      }
-      var textColor = self.disabled ? self.disabledColor : self.color;
-      if (!self.disabled && index == self.selected) {
-        textColor = self.selectedColor;
-      }
-      _push(out, "text", self.x + self.padding,
-            rowY + int((self.rowHeight + self.size) / 2),
-            textWidth, self.size, textColor, item, self.size);
-      rowY = rowY + self.rowHeight;
-      index = index + 1;
-    }
-    if (self.focus && !self.disabled) {
-      _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
-            self.focusWidth);
-    }
-  }
-
-  fn setHover(x: int, y: int): bool {
-    if (self.disabled) {
-      var changed = false;
-      if (self.hover) {
-        self.hover = false;
-        changed = true;
-      }
-      if (self.hoverIndex != -1) {
-        self.hoverIndex = -1;
-        changed = true;
-      }
-      return changed;
-    }
-    let index = self._rowAt(x, y);
-    var changed = false;
-    if (self.hoverIndex != index) {
-      self.hoverIndex = index;
-      changed = true;
-    }
-    let over = self.contains(x, y);
-    if (self.hover != over) {
-      self.hover = over;
-      changed = true;
-    }
-    return changed;
-  }
-
-  fn setPressed(x: int, y: int): bool {
-    if (self.disabled) {
-      if (self.pressed) {
-        self.pressed = false;
-        return true;
-      }
-      return false;
-    }
-    var changed = false;
-    let row = self._rowAt(x, y);
-    if (row < 0) {
-      if (self.pressed) {
-        self.pressed = false;
-        changed = true;
-      }
-      return changed;
-    }
-    if (!self.pressed) {
-      self.pressed = true;
-      changed = true;
-    }
-    if (self.select(row)) {
-      changed = true;
-    }
-    return changed;
-  }
-
-  // Moves the selection by `delta` rows; the window loop maps the arrow keys to
-  // this through `adjustFocused`.
-  fn adjust(delta: int): bool {
-    if (self.disabled || len(self.items) == 0 || delta == 0) {
-      return false;
-    }
-    var index = self.selected;
-    if (index < 0) {
-      if (delta < 0) {
-        index = len(self.items) - 1;
-      } else {
-        index = 0;
-      }
-    } else {
-      index = index + delta;
-    }
-    return self.select(index);
-  }
-
-  fn selectFirst(): bool {
-    return self.select(0);
-  }
-
-  fn selectLast(): bool {
-    return self.select(len(self.items) - 1);
-  }
-
-  // Moves the selection by one viewport of rows. `h` is the laid-out frame, so
-  // a standalone list pages by what is visible; an empty frame falls back to
-  // one row.
-  fn page(delta: int): bool {
-    if (delta == 0) {
-      return false;
-    }
-    var rows = 1;
-    let usable = self.h - self.padding * 2;
-    if (self.rowHeight > 0 && usable >= self.rowHeight) {
-      rows = int(usable / self.rowHeight);
-    }
-    return self.adjust(delta * rows);
-  }
-
-  fn select(index: int): bool {
-    if (self.disabled || len(self.items) == 0) {
-      return false;
-    }
-    var next = index;
-    if (next < 0) {
-      next = 0;
-    }
-    if (next >= len(self.items)) {
-      next = len(self.items) - 1;
-    }
-    if (next == self.selected) {
-      return false;
-    }
-    self.selected = next;
-    if (self.onSelect != nil) {
-      self.onSelect(next);
-    }
-    return true;
-  }
-
-  fn activate(): bool {
-    return false;
-  }
-
-  fn _rowAt(x: int, y: int): int {
-    if (!self.contains(x, y)) {
-      return -1;
-    }
-    if (self.rowHeight < 1) {
-      return -1;
-    }
-    let top = self.y + self.padding;
-    if (y < top) {
-      return -1;
-    }
-    let row = int((y - top) / self.rowHeight);
-    if (row < 0 || row >= len(self.items)) {
-      return -1;
-    }
-    return row;
-  }
-}
-
-// A vertical action menu. Hovering or moving with the arrow keys highlights a
-// row, and activating it (click, Return or Space) runs `onSelect(index)`. Unlike
-// `List`, the highlight is not a persistent selection: it follows the pointer
-// and the keyboard, and only activation calls back.
-class Menu extends List {
-  fn init(items: array, onSelect: function) {
-    super(items, -1, onSelect);
-  }
-
-  fn withMenuStyle(background: int, activeBackground: int, color: int,
-                   activeColor: int) {
-    self.background = background;
-    self.selectedBackground = activeBackground;
-    self.hoverBackground = activeBackground;
-    self.color = color;
-    self.selectedColor = activeColor;
-    return self;
-  }
-
-  fn withDisabled(enabled: bool) {
-    super.withDisabled(enabled);
-    if (enabled) {
-      self.selected = -1;
-    }
-    return self;
-  }
-
-  fn setHover(x: int, y: int): bool {
-    if (self.disabled) {
-      return super.setHover(x, y);
-    }
-    var changed = super.setHover(x, y);
-    let index = self._rowAt(x, y);
-    if (self.selected != index) {
-      self.selected = index;
-      changed = true;
-    }
-    return changed;
-  }
-
-  // The highlight is the menu's active row; changing it never runs the action.
-  fn select(index: int): bool {
-    if (self.disabled || len(self.items) == 0) {
-      return false;
-    }
-    var next = index;
-    if (next < 0) {
-      next = 0;
-    }
-    if (next >= len(self.items)) {
-      next = len(self.items) - 1;
-    }
-    if (next == self.selected) {
-      return false;
-    }
-    self.selected = next;
-    return true;
-  }
-
-  fn activate(): bool {
-    if (self.disabled || self.selected < 0 ||
-        self.selected >= len(self.items)) {
-      return false;
-    }
-    if (self.onSelect != nil) {
-      self.onSelect(self.selected);
-    }
-    return true;
-  }
-}
-
-// A single-line text input. The value is edited at `caret`; `onChange` sees the
-// new value after every edit and `onSubmit` runs on Return. A TextField takes
-// focus from Tab or a click, and the window loop feeds it SDL text input.
-class TextField extends Component {
-  value: string;
-  placeholder: string;
-  onChange: function;
-  onSubmit: function = nil;
-  size: int = 14;
-  padding: int = 12;
-  background: int = 0xFFFFFFFF;
-  focusBackground: int = 0xFFF9FAFB;
-  hoverBackground: int = 0xFFF3F4F6;
-  pressedBackground: int = 0xFFE5E7EB;
-  color: int = 0xFF111827;
-  placeholderColor: int = 0xFF9CA3AF;
-  disabledBackground: int = 0xFFF9FAFB;
-  disabledColor: int = 0xFF9CA3AF;
-  focusColor: int = 0xFF111827;
-  focusWidth: int = 2;
-  caret: int = 0;
-  caretX: int = 0;
-  anchor: int = 0;
-  selectionX: int = 0;
-  selectionW: int = 0;
-  selectionColor: int = 0xFFDBEAFE;
-  composition: string = "";
-  compositionStart: int = 0;
-  compositionLength: int = 0;
-  compositionX: int = 0;
-  compositionW: int = 0;
-  scrollX: int = 0;
-  dragging: bool = false;
-  charX: array;
-
-  fn init(value: string, placeholder: string, onChange: function) {
-    self.value = value;
-    self.placeholder = placeholder;
-    self.onChange = onChange;
-    self.caret = len(value);
-    self.anchor = self.caret;
-    self.composition = "";
-    self.compositionStart = 0;
-    self.compositionLength = 0;
-    self.charX = [];
-  }
-
-  fn withSubmit(callback: function) {
-    self.onSubmit = callback;
-    return self;
-  }
-
-  fn withStyle(background: int, focusBackground: int, color: int,
-               placeholderColor: int) {
-    self.background = background;
-    self.focusBackground = focusBackground;
-    self.color = color;
-    self.placeholderColor = placeholderColor;
-    return self;
-  }
-
-  fn withDisabled(enabled: bool) {
-    super.withDisabled(enabled);
-    if (enabled) {
-      _ = self.clearComposition();
-    }
-    return self;
-  }
-
-  fn composing(): bool {
-    return self.composition != "";
-  }
-
-  fn displayText(): string {
-    if (!self.composing()) {
-      return self.value;
-    }
-    let start = self.selectionStart();
-    let end = self.selectionEnd();
-    return self.value[0:start] + self.composition + self.value[end:len(self.value)];
-  }
-
-  fn measure(maxWidth: int, measure: function): array {
-    var shown = self.displayText();
-    if (shown == "") {
-      shown = self.placeholder;
-    }
-    return [measure(shown, self.size) + self.padding * 2,
-            int(self.size * 1.4) + 16];
-  }
-
-  fn place(x: int, y: int, w: int, h: int, measure: function) {
-    super.place(x, y, w, h, measure);
-    self.charX = [];
-    var i = 0;
-    while (i <= len(self.value)) {
-      self.charX[i] = x + self.padding + measure(self.value[0:i], self.size);
-      i = i + 1;
-    }
-    let shown = self.displayText();
-    let minX = x + self.padding;
-    let maxX = x + w - self.padding;
-    var innerWidth = w - self.padding * 2;
-    if (innerWidth < 0) {
-      innerWidth = 0;
-    }
-    var caretIndex = self.caret;
-    self.compositionW = 0;
-    if (self.composing()) {
-      let start = self.selectionStart();
-      caretIndex = start + self.compositionStart + self.compositionLength;
-      self.compositionX = minX + measure(self.value[0:start], self.size);
-      self.compositionW = measure(self.composition, self.size);
-    }
-    let caretOffset = measure(shown[0:caretIndex], self.size);
-    let textWidth = measure(shown, self.size);
-    if (caretOffset - self.scrollX > innerWidth) {
-      self.scrollX = caretOffset - innerWidth;
-    }
-    if (caretOffset - self.scrollX < 0) {
-      self.scrollX = caretOffset;
-    }
-    var maxScroll = textWidth - innerWidth;
-    if (maxScroll < 0) {
-      maxScroll = 0;
-    }
-    if (self.scrollX > maxScroll) {
-      self.scrollX = maxScroll;
-    }
-    if (self.scrollX < 0) {
-      self.scrollX = 0;
-    }
-    if (self.composing()) {
-      self.compositionX = self.compositionX - self.scrollX;
-    }
-    self.caretX = minX + caretOffset - self.scrollX;
-    if (self.caretX > maxX) {
-      self.caretX = maxX;
-    }
-    if (self.caretX < minX) {
-      self.caretX = minX;
-    }
-    self.selectionW = 0;
-    if (self.composing()) {
-      if (self.compositionLength > 0) {
-        let start = self.selectionStart();
-        var left = minX + measure(shown[0:start + self.compositionStart],
-                                  self.size) - self.scrollX;
-        var right = minX + measure(
-          shown[0:start + self.compositionStart + self.compositionLength],
-          self.size) - self.scrollX;
-        if (left < minX) {
-          left = minX;
-        }
-        if (right > maxX) {
-          right = maxX;
-        }
-        if (right > left) {
-          self.selectionX = left;
-          self.selectionW = right - left;
-        }
-      }
-    } else if (self.hasSelection()) {
-      var left = self.charX[self.selectionStart()] - self.scrollX;
-      var right = self.charX[self.selectionEnd()] - self.scrollX;
-      if (left < minX) {
-        left = minX;
-      }
-      if (right > maxX) {
-        right = maxX;
-      }
-      if (right > left) {
-        self.selectionX = left;
-        self.selectionW = right - left;
-      }
-    }
-    return self;
-  }
-
-  fn collect(out: array) {
-    var fill = self.background;
-    if (self.disabled) {
-      fill = self.disabledBackground;
-    } else if (self.pressed) {
-      fill = self.pressedBackground;
-    } else if (self.focus) {
-      fill = self.focusBackground;
-    } else if (self.hover) {
-      fill = self.hoverBackground;
-    }
-    _push(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0);
-    var innerWidth = self.w - self.padding * 2;
-    if (innerWidth < 0) {
-      innerWidth = 0;
-    }
-    if (innerWidth > 0) {
-      _push(out, "clip", self.x + self.padding, self.y, innerWidth, self.h, 0,
-            "", 0);
-    }
-    if (!self.disabled && self.selectionW > 0) {
-      _push(out, "rect", self.selectionX,
-            self.y + int((self.h - self.size) / 2), self.selectionW,
-            self.size, self.selectionColor, "", 0);
-    }
-    var shown = self.disabled ? self.value : self.displayText();
-    let placeholderShown = shown == "";
-    if (placeholderShown) {
-      shown = self.placeholder;
-    }
-    var shownColor = placeholderShown ? self.placeholderColor : self.color;
-    if (self.disabled) {
-      shownColor = self.disabledColor;
-    }
-    _push(out, "text", self.x + self.padding - self.scrollX,
-          self.y + int((self.h + self.size) / 2),
-          innerWidth, self.size, shownColor, shown, self.size);
-    if (!self.disabled && self.compositionW > 0) {
-      _push(out, "rect", self.compositionX,
-            self.y + int((self.h + self.size) / 2) + 2, self.compositionW, 1,
-            self.color, "", 0);
-    }
-    if (!self.disabled && self.focus) {
-      _push(out, "rect", self.caretX, self.y + int((self.h - self.size) / 2), 1,
-            self.size, self.color, "", 0);
-    }
-    if (innerWidth > 0) {
-      _push(out, "clipEnd", 0, 0, 0, 0, 0, "", 0);
-    }
-    if (!self.disabled && self.focus) {
-      _push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
-            self.focusWidth);
-    }
-  }
-
-  // A TextField does not activate on Space; the text input event inserts the
-  // space. Return is routed through `submit`.
-  fn activate(): bool {
-    return false;
-  }
-
-  fn setPressed(x: int, y: int): bool {
-    if (self.disabled) {
-      return false;
-    }
-    let over = self.contains(x, y);
-    var changed = self.clearComposition();
-    if (self.pressed != over) {
-      self.pressed = over;
-      changed = true;
-    }
-    if (!over) {
-      if (self.dragging) {
-        self.dragging = false;
-        changed = true;
-      }
-      return changed;
-    }
-    self.dragging = true;
-    if (self.caretTo(self._indexAt(x))) {
-      changed = true;
-    }
-    return changed;
-  }
-
-  fn dragTo(x: int, y: int): bool {
-    if (self.disabled || !self.dragging) {
-      return false;
-    }
-    return self.selectTo(self._indexAt(x));
-  }
-
-  fn clearPressed(): bool {
-    var changed = false;
-    if (self.pressed) {
-      self.pressed = false;
-      changed = true;
-    }
-    if (self.dragging) {
-      self.dragging = false;
-      changed = true;
-    }
-    return changed;
-  }
-
-  // The character boundary nearest to `x`, clamped to the field's text area.
-  fn _indexAt(x: int): int {
-    if (len(self.charX) == 0) {
-      return self.caret;
-    }
-    let left = self.x + self.padding;
-    let right = self.x + self.w - self.padding;
-    var target = x;
-    if (target < left) {
-      target = left;
-    }
-    if (target > right) {
-      target = right;
-    }
-    target = target + self.scrollX;
-    var best = 0;
-    var bestDistance = self.charX[0] - target;
-    if (bestDistance < 0) {
-      bestDistance = -bestDistance;
-    }
-    var i = 1;
-    while (i < len(self.charX)) {
-      var distance = self.charX[i] - target;
-      if (distance < 0) {
-        distance = -distance;
-      }
-      if (distance < bestDistance) {
-        best = i;
-        bestDistance = distance;
-      }
-      i = i + 1;
-    }
-    return best;
-  }
-
-  fn selectionStart(): int {
-    if (self.anchor < self.caret) {
-      return self.anchor;
-    }
-    return self.caret;
-  }
-
-  fn selectionEnd(): int {
-    if (self.anchor > self.caret) {
-      return self.anchor;
-    }
-    return self.caret;
-  }
-
-  fn hasSelection(): bool {
-    return self.anchor != self.caret;
-  }
-
-  // `text` is SDL's composing string; `start`/`length` select the part the IME
-  // will replace. SDL uses -1 for "not set", so both map to a caret at the end
-  // of the composition.
-  fn setComposition(text: string, start: int, length: int): bool {
-    if (self.disabled) {
-      return false;
-    }
-    if (text == "") {
-      return self.clearComposition();
-    }
-    var nextStart = start;
-    var nextLength = length;
-    if (nextStart < 0) {
-      nextStart = len(text);
-    }
-    if (nextLength < 0) {
-      nextLength = 0;
-    }
-    if (nextStart > len(text)) {
-      nextStart = len(text);
-    }
-    if (nextStart + nextLength > len(text)) {
-      nextLength = len(text) - nextStart;
-    }
-    if (self.composition == text && self.compositionStart == nextStart &&
-        self.compositionLength == nextLength) {
-      return false;
-    }
-    self.composition = text;
-    self.compositionStart = nextStart;
-    self.compositionLength = nextLength;
-    return true;
-  }
-
-  fn clearComposition(): bool {
-    if (!self.composing() && self.compositionStart == 0 &&
-        self.compositionLength == 0) {
-      return false;
-    }
-    self.composition = "";
-    self.compositionStart = 0;
-    self.compositionLength = 0;
-    self.compositionW = 0;
-    return true;
-  }
-
-  fn selectedText(): string {
-    if (!self.hasSelection()) {
-      return "";
-    }
-    return self.value[self.selectionStart():self.selectionEnd()];
-  }
-
-  fn _replaceRange(start: int, end: int, text: string): bool {
-    if (self.disabled) {
-      return false;
-    }
-    var changed = self.clearComposition();
-    if (start == end && text == "") {
-      return changed;
-    }
-    self.value = self.value[0:start] + text + self.value[end:len(self.value)];
-    self.caret = start + len(text);
-    self.anchor = self.caret;
-    if (self.onChange != nil) {
-      self.onChange(self.value);
-    }
-    return true;
-  }
-
-  fn insert(text: string): bool {
-    if (self.disabled) {
-      return false;
-    }
-    if (text == "") {
-      return self.clearComposition();
-    }
-    return self._replaceRange(self.selectionStart(), self.selectionEnd(), text);
-  }
-
-  fn backspace(): bool {
-    if (self.disabled || self.composing()) {
-      return false;
-    }
-    if (self.hasSelection()) {
-      return self._replaceRange(self.selectionStart(), self.selectionEnd(), "");
-    }
-    if (self.caret <= 0) {
-      return false;
-    }
-    return self._replaceRange(self.caret - 1, self.caret, "");
-  }
-
-  fn deleteForward(): bool {
-    if (self.disabled || self.composing()) {
-      return false;
-    }
-    if (self.hasSelection()) {
-      return self._replaceRange(self.selectionStart(), self.selectionEnd(), "");
-    }
-    if (self.caret >= len(self.value)) {
-      return false;
-    }
-    return self._replaceRange(self.caret, self.caret + 1, "");
-  }
-
-  fn setCaret(index: int, extend: bool): bool {
-    if (self.disabled) {
-      return false;
-    }
-    var changed = self.clearComposition();
-    var next = index;
-    if (next < 0) {
-      next = 0;
-    }
-    if (next > len(self.value)) {
-      next = len(self.value);
-    }
-    if (!extend) {
-      if (next == self.caret && self.anchor == next) {
-        return changed;
-      }
-      self.caret = next;
-      self.anchor = next;
-      return true;
-    }
-    if (next == self.caret) {
-      return changed;
-    }
-    self.caret = next;
-    return true;
-  }
-
-  fn caretTo(index: int): bool {
-    return self.setCaret(index, false);
-  }
-
-  fn selectTo(index: int): bool {
-    return self.setCaret(index, true);
-  }
-
-  fn moveCaret(delta: int): bool {
-    return self.setCaret(self.caret + delta, false);
-  }
-
-  fn extendCaret(delta: int): bool {
-    return self.setCaret(self.caret + delta, true);
-  }
-
-  fn selectAll(): bool {
-    if (self.disabled) {
-      return false;
-    }
-    var changed = self.clearComposition();
-    if (len(self.value) == 0) {
-      return changed;
-    }
-    if (self.anchor == 0 && self.caret == len(self.value)) {
-      return changed;
-    }
-    self.anchor = 0;
-    self.caret = len(self.value);
-    return true;
-  }
-
-  fn copy(): string {
-    return self.selectedText();
-  }
-
-  fn cut(): string {
-    if (self.disabled) {
-      return "";
-    }
-    let text = self.selectedText();
-    if (text == "") {
-      _ = self.clearComposition();
-      return "";
-    }
-    _ = self._replaceRange(self.selectionStart(), self.selectionEnd(), "");
-    return text;
-  }
-
-  fn paste(text: string): bool {
-    return self.insert(text);
-  }
-
-  fn submit(): bool {
-    if (self.disabled || self.onSubmit == nil) {
-      return false;
-    }
-    self.onSubmit(self.value);
-    return true;
-  }
-}
-
-// --- shared helpers ---------------------------------------------------------
-
-fn _max(a, b) {
-  if (a > b) {
-    return a;
-  }
-  return b;
-}
-
-// The default advance used when no renderer supplies a font metric.
-fn _fixedAdvance(text, size): int {
-  return int(len(text) * size * 0.6);
-}
-
-// Splits `content` into lines no wider than `maxWidth`. Explicit newlines stay
-// hard breaks; a word wider than the line is split between characters so it
-// never overflows.
-fn _wrapText(content, size, maxWidth, measure): array {
-  var lines = [];
-  for paragraph in content.split("\n") {
-    if (paragraph == "") {
-      lines[len(lines)] = "";
-      continue;
-    }
-    var current = "";
-    for word in paragraph.split(" ") {
-      if (word == "") {
-        continue;
-      }
-      let candidate = current == "" ? word : current + " " + word;
-      if (measure(candidate, size) <= maxWidth) {
-        current = candidate;
-        continue;
-      }
-      if (current != "") {
-        lines[len(lines)] = current;
-        current = "";
-      }
-      if (measure(word, size) <= maxWidth) {
-        current = word;
-        continue;
-      }
-      var piece = "";
-      for ch in word {
-        let next = piece + ch;
-        if (piece != "" && measure(next, size) > maxWidth) {
-          lines[len(lines)] = piece;
-          piece = ch;
-        } else {
-          piece = next;
-        }
-      }
-      current = piece;
-    }
-    if (current != "") {
-      lines[len(lines)] = current;
-    }
-  }
-  if (len(lines) == 0) {
-    lines[len(lines)] = "";
-  }
-  return lines;
-}
-
-fn _contains(node, x, y) {
-  return x >= node.x && x < node.x + node.w && y >= node.y && y < node.y + node.h;
-}
-
-// Interactive widgets in tree order. Focus traversal is deliberately a free
-// helper over the class names, so adding a widget does not widen `Widget` with
-// a method every container has to forward.
-fn _collectFocusable(node, out) {
-  let kind = type(node);
-  if (kind == "Button" || kind == "Checkbox" || kind == "TextField" ||
-      kind == "Slider" || kind == "List" || kind == "Menu") {
-    if (!node.disabled) {
-      out[len(out)] = node;
-    }
-    return;
-  }
-  if (kind == "Window" || kind == "Padding" || kind == "Panel" ||
-      kind == "Scroll") {
-    _collectFocusable(node.child, out);
-    return;
-  }
-  if (kind == "Column" || kind == "Row") {
-    for child in node.children {
-      _collectFocusable(child, out);
-    }
-  }
-}
-
-fn _focusAt(list, index) {
-  var i = 0;
-  while (i < len(list)) {
-    if (i != index && list[i].focus && type(list[i]) == "TextField") {
-      _ = list[i].clearComposition();
-    }
-    list[i].focus = i == index;
-    i = i + 1;
-  }
-  return list[index];
-}
-
-fn _focusedIndex(list): int {
-  var i = 0;
-  while (i < len(list)) {
-    if (list[i].focus) {
-      return i;
-    }
-    i = i + 1;
-  }
-  return -1;
-}
-
-// Focus the interactive widget under the pointer, if there is one. Returns
-// whether the focused widget changed.
-fn _focusHit(root, x, y): bool {
-  let hit = root.hitTest(x, y);
-  if (hit == nil) {
-    return clearFocus(root);
-  }
-  let kind = type(hit);
-  if (kind == "Scroll") {
-    return false;
-  }
-  if (kind != "Button" && kind != "Checkbox" && kind != "TextField" &&
-      kind != "Slider" && kind != "List" && kind != "Menu") {
-    return clearFocus(root);
-  }
-  var list = [];
-  _collectFocusable(root, list);
-  let index = _focusedIndex(list);
-  var next = -1;
-  var i = 0;
-  while (i < len(list)) {
-    if (list[i].x == hit.x && list[i].y == hit.y) {
-      next = i;
-    }
-    i = i + 1;
-  }
-  if (next < 0 || next == index) {
-    return false;
-  }
-  _ = _focusAt(list, next);
-  return true;
-}
-
-// The deepest Scroll under `(x, y)`, or nil. Coordinates are translated into
-// the child's content space at every Scroll boundary.
-fn _scrollHit(node, x, y) {
-  let kind = type(node);
-  if (kind == "Scroll") {
-    if (!_contains(node, x, y)) {
-      return nil;
-    }
-    let hit = _scrollHit(node.child, x + node.offsetX, y + node.offset);
-    if (hit != nil) {
-      return hit;
-    }
-    return node;
-  }
-  if (kind == "Window" || kind == "Padding" || kind == "Panel") {
-    return _scrollHit(node.child, x, y);
-  }
-  if (kind == "Column" || kind == "Row") {
-    for child in node.children {
-      let hit = _scrollHit(child, x, y);
-      if (hit != nil) {
-        return hit;
-      }
-    }
-  }
-  return nil;
-}
-
-// The `Scroll`, `Slider` or `TextField` whose drag is active, or nil. A drag
-// continues after the pointer leaves the widget, so this walks the whole tree
-// instead of asking the hit test.
-fn _draggingControl(node) {
-  let kind = type(node);
-  if (kind == "Scroll") {
-    if (node.dragging || node.draggingX) {
-      return node;
-    }
-    return _draggingControl(node.child);
-  }
-  if (kind == "Slider" || kind == "TextField") {
-    if (node.dragging) {
-      return node;
-    }
-    return nil;
-  }
-  if (kind == "Window" || kind == "Padding" || kind == "Panel") {
-    return _draggingControl(node.child);
-  }
-  if (kind == "Column" || kind == "Row") {
-    for child in node.children {
-      let hit = _draggingControl(child);
-      if (hit != nil) {
-        return hit;
-      }
-    }
-  }
-  return nil;
-}
-
-fn _containsNode(node, target): bool {
-  if (node == target) {
-    return true;
-  }
-  let kind = type(node);
-  if (kind == "Window" || kind == "Padding" || kind == "Scroll") {
-    return _containsNode(node.child, target);
-  }
-  if (kind == "Column" || kind == "Row") {
-    for child in node.children {
-      if (_containsNode(child, target)) {
-        return true;
-      }
-    }
   }
   return false;
-}
-
-// The nearest Scroll that contains `target`, or nil. Nested Scrolls win over
-// their parent, so PageUp/PageDown move the viewport the focused widget lives
-// in rather than the outer one.
-fn _scrollAncestor(node, target) {
-  let kind = type(node);
-  if (kind == "Scroll") {
-    let inner = _scrollAncestor(node.child, target);
-    if (inner != nil) {
-      return inner;
-    }
-    if (_containsNode(node.child, target)) {
-      return node;
-    }
-    return nil;
-  }
-  if (kind == "Window" || kind == "Padding") {
-    return _scrollAncestor(node.child, target);
-  }
-  if (kind == "Column" || kind == "Row") {
-    for child in node.children {
-      let hit = _scrollAncestor(child, target);
-      if (hit != nil) {
-        return hit;
-      }
-    }
-  }
-  return nil;
-}
-
-fn _imageFitCode(fit: string): int {
-  if (fit == "contain") {
-    return 1;
-  }
-  if (fit == "cover") {
-    return 2;
-  }
-  return 0;
 }
 
 // Destination rectangle for an image drawn with `fit` into `(x, y, w, h)`.
 // `"contain"` fits the whole image and centers it; `"cover"` fills the box and
 // overflows, so the renderer clips it. Any other mode returns the box.
+/** Fits an image of `naturalWidth` x `naturalHeight` into `x, y, w, h` (`contain` or `cover`) and returns the drawn rectangle. */
 fn imageRect(x: int, y: int, w: int, h: int,
-             naturalWidth: int, naturalHeight: int, fit: string): array {
+naturalWidth: int, naturalHeight: int, fit: string): array {
   if ((fit != "contain" && fit != "cover") || w <= 0 || h <= 0 ||
-      naturalWidth <= 0 || naturalHeight <= 0) {
+  naturalWidth <= 0 || naturalHeight <= 0) {
     return [x, y, w, h];
   }
   let scaleX = float(w) / float(naturalWidth);
@@ -2627,82 +312,597 @@ fn imageRect(x: int, y: int, w: int, h: int,
   let fittedWidth = int(float(naturalWidth) * scale + 0.5);
   let fittedHeight = int(float(naturalHeight) * scale + 0.5);
   return [x + (w - fittedWidth) / 2, y + (h - fittedHeight) / 2,
-          fittedWidth, fittedHeight];
+  fittedWidth, fittedHeight];
 }
 
-fn _push(out, kind, x, y, w, h, color, content, size) {
-  out[len(out)] = {
-    kind: kind,
-    x: x,
-    y: y,
-    w: w,
-    h: h,
-    color: color,
-    text: content,
-    size: size,
-  };
+// A Dialog with Cancel and a labelled confirm action. The confirm handler runs
+// before the dialog closes, so it can read or mutate the state the dialog was
+// about.
+/** Builds a dialog with `title`, `message` and a confirm button. */
+fn ConfirmDialog(title: string, message: string, confirmLabel: string,
+onConfirm: function, onClose: any): any {
+  let dialog = Dialog(title, message, 380, 210, onClose);
+  let cancel = Button("Cancel", () => { _ = dialog.close(); });
+  let confirm = Button(confirmLabel, () => {
+    onConfirm();
+    _ = dialog.close();
+  });
+  return dialog.withButtons([cancel, confirm]);
 }
 
-// --- entry points -----------------------------------------------------------
+// Copies a theme's palette and radii onto a widget tree. A field is replaced
+// only while it still holds the widget's built-in default, or the value an
+// earlier `applyTheme` wrote there, so a value set with `withColor` or
+// `withStyle` is kept and a second `applyTheme` switches the theme. Call it
+// after building the tree and before the first `layout`. The walk reaches the
+// window's menu bar and overlay and every submenu a `Menu` owns.
+/** Applies `theme` to every widget under `root`. */
+fn applyTheme(root: any, theme: any): void {
+  internal.walk(root, (node: any) => _applyThemeNode(node, theme));
+}
+
+fn _themeRadius(node: any, radius: int): void {
+  node.radius = _themeSet(node, "radius", node.radius, 0, radius);
+}
+
+// Replaces `current` with `next` when the field still holds the widget's
+// built-in default, or the value an earlier `applyTheme` put there. The second
+// case is what makes a theme switch work: after `applyTheme(root, dark)` the
+// fields no longer hold their defaults, but they hold exactly what the theme
+// wrote, so `applyTheme(root, light)` can replace them again. A value the
+// program set itself matches neither and is kept.
+fn _themeSet(node: any, key: string, current: int, fallback: int, next: int): int {
+  if (node._themeApplied == nil) {
+    node._themeApplied = {};
+  }
+  let applied = node._themeApplied[key];
+  if (applied != nil && current == applied) {
+    node._themeApplied[key] = next;
+    return next;
+  }
+  if (current == fallback) {
+    node._themeApplied[key] = next;
+    return next;
+  }
+  return current;
+}
+
+fn _themeAlert(node: any, t: any): void {
+  if (node.kind == "success") {
+    node.background = _themeSet(node, "background", node.background,
+    0xFFECFDF5, t.successSoft);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor,
+    0xFFA7F3D0, t.success);
+    node.accentColor = _themeSet(node, "accentColor", node.accentColor,
+    0xFF059669, t.success);
+    node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor,
+    0xFFD1FAE5, t.surface);
+    node.pressedColor = _themeSet(node, "pressedColor", node.pressedColor,
+    0xFFA7F3D0, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF065F46, t.text);
+    node.closeColor = _themeSet(node, "closeColor", node.closeColor,
+    0xFF065F46, t.text);
+  } else if (node.kind == "warning") {
+    node.background = _themeSet(node, "background", node.background,
+    0xFFFFFBEB, t.warningSoft);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor,
+    0xFFFDE68A, t.warning);
+    node.accentColor = _themeSet(node, "accentColor", node.accentColor,
+    0xFFD97706, t.warning);
+    node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor,
+    0xFFFEF3C7, t.surface);
+    node.pressedColor = _themeSet(node, "pressedColor", node.pressedColor,
+    0xFFFDE68A, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF92400E, t.text);
+    node.closeColor = _themeSet(node, "closeColor", node.closeColor,
+    0xFF92400E, t.text);
+  } else if (node.kind == "error") {
+    node.background = _themeSet(node, "background", node.background,
+    0xFFFEF2F2, t.dangerSoft);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor,
+    0xFFFECACA, t.danger);
+    node.accentColor = _themeSet(node, "accentColor", node.accentColor,
+    0xFFDC2626, t.danger);
+    node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor,
+    0xFFFEE2E2, t.surface);
+    node.pressedColor = _themeSet(node, "pressedColor", node.pressedColor,
+    0xFFFECACA, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF991B1B, t.text);
+    node.closeColor = _themeSet(node, "closeColor", node.closeColor,
+    0xFF991B1B, t.text);
+  } else {
+    node.background = _themeSet(node, "background", node.background,
+    0xFFEFF6FF, t.accentSoft);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor,
+    0xFFBFDBFE, t.accent);
+    node.accentColor = _themeSet(node, "accentColor", node.accentColor,
+    0xFF2563EB, t.accent);
+    node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor,
+    0xFFDBEAFE, t.surface);
+    node.pressedColor = _themeSet(node, "pressedColor", node.pressedColor,
+    0xFFBFDBFE, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF1E3A8A, t.text);
+    node.closeColor = _themeSet(node, "closeColor", node.closeColor,
+    0xFF1E3A8A, t.text);
+  }
+  _themeRadius(node, t.radiusMedium);
+}
+
+fn _themeList(node: any, t: any): void {
+  node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+  node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+  node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFFDBEAFE, t.accentSoft);
+  node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+  node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF1D4ED8, t.accent);
+  node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+  node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+  node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+  _themeRadius(node, t.radiusSmall);
+}
+
+fn _themeSelect(node: any, t: any): void {
+  node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+  node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFD1D5DB, t.border);
+  node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+  node.activeBackground = _themeSet(node, "activeBackground", node.activeBackground, 0xFFEFF6FF, t.accentSoft);
+  node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+  node.activeColor = _themeSet(node, "activeColor", node.activeColor, 0xFF1D4ED8, t.accent);
+  node.arrowColor = _themeSet(node, "arrowColor", node.arrowColor, 0xFF6B7280, t.muted);
+  node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF3F4F6, t.disabledBackground);
+  node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+  node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+  _themeRadius(node, t.radiusSmall);
+}
+
+fn _applyThemeNode(node: any, t: any): void {
+  let kind = type(node);
+  if (kind == "OtpInput") {
+    node.boxBackground = _themeSet(node, "boxBackground", node.boxBackground, 0xFFF9FAFB, t.surface);
+    node.boxBorder = _themeSet(node, "boxBorder", node.boxBorder, 0xFFE5E7EB, t.border);
+    node.boxColor = _themeSet(node, "boxColor", node.boxColor, 0xFF111827, t.text);
+    node.boxFocusColor = _themeSet(node, "boxFocusColor", node.boxFocusColor, 0xFF111827, t.accent);
+  }
+  if (kind == "Window") {
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+  } else if (kind == "Text") {
+    // Two defaults share this field (the body ink and the muted ink).
+    if (node.color == 0xFF6B7280) {
+      node.color = _themeSet(node, "color", node.color, 0xFF6B7280, t.muted);
+    } else {
+      node.color = _themeSet(node, "color", node.color, 0xFF000000, t.text);
+    }
+  } else if (kind == "Button" || kind == "IconButton" ||
+  kind == "ToggleButton" || kind == "SplitButton") {
+    node.background = _themeSet(node, "background", node.background, 0xFF2563EB, t.accent);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFF1D4ED8, t.accentHover);
+    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFF1E40AF, t.accentPressed);
+    node.color = _themeSet(node, "color", node.color, 0xFFFFFFFF, t.onAccent);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFE5E7EB, t.disabledBackground);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    if (kind == "SplitButton") {
+      node.arrowBackground = _themeSet(node, "arrowBackground", node.arrowBackground, 0xFF1D4ED8, t.accentHover);
+      node.arrowHoverBackground = _themeSet(node, "arrowHoverBackground", node.arrowHoverBackground, 0xFF1E40AF, t.accentPressed);
+    }
+    if (kind == "ToggleButton") {
+      node.checkedBackground = _themeSet(node, "checkedBackground", node.checkedBackground, 0xFFDBEAFE, t.accentSoft);
+      node.checkedHoverBackground = _themeSet(node, "checkedHoverBackground", node.checkedHoverBackground, 0xFFBFDBFE, t.accentSoft);
+      node.checkedPressedBackground = _themeSet(node, "checkedPressedBackground", node.checkedPressedBackground, 0xFF93C5FD, t.accentSoft);
+      node.checkedColor = _themeSet(node, "checkedColor", node.checkedColor, 0xFF1D4ED8, t.accent);
+    }
+    _themeRadius(node, t.radiusMedium);
+  } else if (kind == "Checkbox") {
+    node.background = _themeSet(node, "background", node.background, 0xFFE5E7EB, t.surfaceAlt);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFD1D5DB, t.border);
+    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFF9CA3AF, t.muted);
+    node.checkedColor = _themeSet(node, "checkedColor", node.checkedColor, 0xFF2563EB, t.accent);
+    node.color = _themeSet(node, "color", node.color, 0xFF000000, t.text);
+    node.markColor = _themeSet(node, "markColor", node.markColor, 0xFFFFFFFF, t.onAccent);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFE5E7EB, t.disabledBackground);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Badge") {
+    node.background = _themeSet(node, "background", node.background, 0xFFE5E7EB, t.surfaceAlt);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    _themeRadius(node, t.radiusPill);
+  } else if (kind == "Chip") {
+    node.background = _themeSet(node, "background", node.background, 0xFFF3F4F6, t.surfaceAlt);
+    node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFFDBEAFE, t.accentSoft);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
+    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFBFDBFE, t.accentSoft);
+    node.color = _themeSet(node, "color", node.color, 0xFF374151, t.text);
+    node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF1D4ED8, t.accent);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.disabledBackground);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    _themeRadius(node, t.radiusPill);
+  } else if (kind == "Icon") {
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+  } else if (kind == "Link") {
+    node.color = _themeSet(node, "color", node.color, 0xFF2563EB, t.accent);
+    node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor, 0xFF1D4ED8, t.accentHover);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+  } else if (kind == "Avatar") {
+    node.background = _themeSet(node, "background", node.background, 0xFFE5E7EB, t.surfaceAlt);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+  } else if (kind == "Skeleton") {
+    node.color = _themeSet(node, "color", node.color, 0xFFE5E7EB, t.border);
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Toolbar" || kind == "StatusBar") {
+    node.background = _themeSet(node, "background", node.background, 0xFFF9FAFB, t.surfaceAlt);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+  } else if (kind == "Divider") {
+    node.color = _themeSet(node, "color", node.color, 0xFFE5E7EB, t.border);
+  } else if (kind == "ProgressBar") {
+    node.track = _themeSet(node, "track", node.track, 0xFFE5E7EB, t.surfaceAlt);
+    node.fill = _themeSet(node, "fill", node.fill, 0xFF2563EB, t.accent);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "TextField" || kind == "Input" || kind == "OtpInput" || kind == "SearchField" || kind == "PasswordField" || kind == "NumberField" || kind == "TimePicker" ||
+  kind == "Combobox" || kind == "CodeEditor") {
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.focusBackground = _themeSet(node, "focusBackground", node.focusBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFE5E7EB, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    node.placeholderColor = _themeSet(node, "placeholderColor", node.placeholderColor, 0xFF9CA3AF, t.muted);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    if (kind == "NumberField") {
+      node.stepperBackground = _themeSet(node, "stepperBackground", node.stepperBackground, 0xFFF3F4F6, t.surfaceAlt);
+      node.stepperColor = _themeSet(node, "stepperColor", node.stepperColor, 0xFF111827, t.text);
+    }
+    node.selectionColor = _themeSet(node, "selectionColor", node.selectionColor, 0xFFDBEAFE, t.accentSoft);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    if (kind == "Combobox") {
+      node.listBackground = _themeSet(node, "listBackground", node.listBackground, 0xFFFFFFFF, t.surface);
+      node.listBorderColor = _themeSet(node, "listBorderColor", node.listBorderColor, 0xFFD1D5DB, t.border);
+      node.rowHover = _themeSet(node, "rowHover", node.rowHover, 0xFFF3F4F6, t.background);
+      node.rowActive = _themeSet(node, "rowActive", node.rowActive, 0xFFEFF6FF, t.accentSoft);
+      node.rowColor = _themeSet(node, "rowColor", node.rowColor, 0xFF111827, t.text);
+      node.rowActiveColor = _themeSet(node, "rowActiveColor", node.rowActiveColor, 0xFF1D4ED8, t.accent);
+      node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF6B7280, t.muted);
+    }
+    if (kind == "CodeEditor") {
+      node.gutterBackground = _themeSet(node, "gutterBackground", node.gutterBackground, 0xFFF9FAFB, t.surfaceAlt);
+      node.gutterColor = _themeSet(node, "gutterColor", node.gutterColor, 0xFF9CA3AF, t.muted);
+    }
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Calendar" || kind == "DatePicker") {
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+    node.headerColor = _themeSet(node, "headerColor", node.headerColor, 0xFF111827, t.text);
+    node.color = _themeSet(node, "color", node.color, 0xFF374151, t.text);
+    node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF9CA3AF, t.muted);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+    node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFF2563EB, t.accent);
+    node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFFFFFFFF, t.onAccent);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "ColorPicker") {
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+    node.markColor = _themeSet(node, "markColor", node.markColor, 0xFF111827, t.text);
+    node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor, 0xFF9CA3AF, t.muted);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "FilePicker") {
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.headerBackground = _themeSet(node, "headerBackground", node.headerBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF6B7280, t.muted);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+    node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFFDBEAFE, t.accentSoft);
+    node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF1D4ED8, t.accent);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Accordion") {
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+    node.headerBackground = _themeSet(node, "headerBackground", node.headerBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.headerHover = _themeSet(node, "headerHover", node.headerHover, 0xFFF3F4F6, t.background);
+    node.headerActive = _themeSet(node, "headerActive", node.headerActive, 0xFFEFF6FF, t.accentSoft);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF6B7280, t.muted);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Timeline") {
+    node.lineColor = _themeSet(node, "lineColor", node.lineColor, 0xFFE5E7EB, t.border);
+    node.dotColor = _themeSet(node, "dotColor", node.dotColor, 0xFF9CA3AF, t.muted);
+    node.doneColor = _themeSet(node, "doneColor", node.doneColor, 0xFF16A34A, t.success);
+    node.activeColor = _themeSet(node, "activeColor", node.activeColor, 0xFF2563EB, t.accent);
+    node.errorColor = _themeSet(node, "errorColor", node.errorColor, 0xFFDC2626, t.danger);
+    node.pendingColor = _themeSet(node, "pendingColor", node.pendingColor, 0xFF9CA3AF, t.muted);
+    node.titleColor = _themeSet(node, "titleColor", node.titleColor, 0xFF111827, t.text);
+    node.descriptionColor = _themeSet(node, "descriptionColor", node.descriptionColor, 0xFF6B7280, t.muted);
+    node.timeColor = _themeSet(node, "timeColor", node.timeColor, 0xFF9CA3AF, t.muted);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+  } else if (kind == "Drawer") {
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "CommandPalette") {
+    node.panelBackground = _themeSet(node, "panelBackground", node.panelBackground, 0xFFFFFFFF, t.surface);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+    node.rowHover = _themeSet(node, "rowHover", node.rowHover, 0xFFF3F4F6, t.background);
+    node.rowActive = _themeSet(node, "rowActive", node.rowActive, 0xFFEFF6FF, t.accentSoft);
+    node.rowColor = _themeSet(node, "rowColor", node.rowColor, 0xFF111827, t.text);
+    node.rowActiveColor = _themeSet(node, "rowActiveColor", node.rowActiveColor, 0xFF1D4ED8, t.accent);
+    node.hintColor = _themeSet(node, "hintColor", node.hintColor, 0xFF6B7280, t.muted);
+    node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF9CA3AF, t.disabledText);
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    node.placeholderColor = _themeSet(node, "placeholderColor", node.placeholderColor, 0xFF9CA3AF, t.muted);
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Alert" || kind == "Toast") {
+    _themeAlert(node, t);
+  } else if (kind == "Select") {
+    _themeSelect(node, t);
+  } else if (kind == "List" || kind == "Table" || kind == "TreeView" ||
+  kind == "Menu" || kind == "ContextMenu") {
+    _themeList(node, t);
+    if (kind == "Table") {
+      node.headerBackground = _themeSet(node, "headerBackground", node.headerBackground, 0xFFE5E7EB, t.surfaceAlt);
+      node.headerColor = _themeSet(node, "headerColor", node.headerColor, 0xFF374151, t.text);
+      node.resizeColor = _themeSet(node, "resizeColor", node.resizeColor, 0xFF9CA3AF, t.muted);
+      node.editBackground = _themeSet(node, "editBackground", node.editBackground, 0xFFEFF6FF, t.accentSoft);
+      node.editColor = _themeSet(node, "editColor", node.editColor, 0xFF111827, t.text);
+    }
+    if (kind == "TreeView") {
+      node.editBackground = _themeSet(node, "editBackground", node.editBackground, 0xFFEFF6FF, t.accentSoft);
+      node.editColor = _themeSet(node, "editColor", node.editColor, 0xFF111827, t.text);
+      node.dropBackground = _themeSet(node, "dropBackground", node.dropBackground, 0xFFE0E7FF, t.accentSoft);
+    }
+    if (kind == "Menu" || kind == "ContextMenu") {
+      node.separatorColor = _themeSet(node, "separatorColor", node.separatorColor, 0xFFE5E7EB, t.border);
+      node.scrollbarColor = _themeSet(node, "scrollbarColor", node.scrollbarColor, 0xFF9CA3AF, t.muted);
+    }
+    if (kind == "ContextMenu") {
+      node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+      if (node.shadowColor == 0x33000000) {
+        node.shadowColor = t.dark ? 0x66000000 : 0x22000000;
+      }
+    }
+  } else if (kind == "MenuBar") {
+    node.background = _themeSet(node, "background", node.background, 0xFFF3F4F6, t.surfaceAlt);
+    node.activeBackground = _themeSet(node, "activeBackground", node.activeBackground, 0xFFDBEAFE, t.accentSoft);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    node.activeColor = _themeSet(node, "activeColor", node.activeColor, 0xFF1D4ED8, t.accent);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+  } else if (kind == "Breadcrumb") {
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+    node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFFDBEAFE, t.accentSoft);
+    node.color = _themeSet(node, "color", node.color, 0xFF6B7280, t.muted);
+    node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF1D4ED8, t.accent);
+    node.separatorColor = _themeSet(node, "separatorColor", node.separatorColor, 0xFF9CA3AF, t.muted);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Pagination") {
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.activeBackground = _themeSet(node, "activeBackground", node.activeBackground, 0xFF2563EB, t.accent);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
+    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFDBEAFE, t.accentSoft);
+    node.color = _themeSet(node, "color", node.color, 0xFF374151, t.text);
+    node.activeColor = _themeSet(node, "activeColor", node.activeColor, 0xFFFFFFFF, t.onAccent);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Stepper") {
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.buttonBackground = _themeSet(node, "buttonBackground", node.buttonBackground, 0xFFF3F4F6, t.surfaceAlt);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
+    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFDBEAFE, t.accentSoft);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Tabs" || kind == "SegmentedControl") {
+    node.background = _themeSet(node, "background", node.background, 0xFFF3F4F6, t.surfaceAlt);
+    node.activeBackground = _themeSet(node, "activeBackground", node.activeBackground, 0xFFFFFFFF, t.surface);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF6B7280, t.muted);
+    node.activeColor = _themeSet(node, "activeColor", node.activeColor, 0xFF111827, t.text);
+    node.underlineColor = _themeSet(node, "underlineColor", node.underlineColor, 0xFF2563EB, t.accent);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF3F4F6, t.surfaceAlt);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Expander") {
+    node.background = _themeSet(node, "background", node.background, 0xFFF9FAFB, t.surfaceAlt);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFE5E7EB, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    node.markerColor = _themeSet(node, "markerColor", node.markerColor, 0xFF6B7280, t.muted);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF3F4F6, t.disabledBackground);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Radio") {
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFF9CA3AF, t.muted);
+    node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF2563EB, t.accent);
+    node.color = _themeSet(node, "color", node.color, 0xFF000000, t.text);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    if (node.radius == 0) {
+      node.radius = int(node.box / 2);
+    }
+  } else if (kind == "Switch") {
+    node.trackColor = _themeSet(node, "trackColor", node.trackColor, 0xFFD1D5DB, t.border);
+    node.onColor = _themeSet(node, "onColor", node.onColor, 0xFF2563EB, t.accent);
+    node.thumbColor = _themeSet(node, "thumbColor", node.thumbColor, 0xFFFFFFFF, t.surface);
+    node.color = _themeSet(node, "color", node.color, 0xFF000000, t.text);
+    node.disabledTrack = _themeSet(node, "disabledTrack", node.disabledTrack, 0xFFE5E7EB, t.disabledBackground);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+  } else if (kind == "Slider") {
+    node.trackColor = _themeSet(node, "trackColor", node.trackColor, 0xFFE5E7EB, t.border);
+    node.fillColor = _themeSet(node, "fillColor", node.fillColor, 0xFF2563EB, t.accent);
+    node.thumbColor = _themeSet(node, "thumbColor", node.thumbColor, 0xFFFFFFFF, t.surface);
+    node.thumbHoverColor = _themeSet(node, "thumbHoverColor", node.thumbHoverColor, 0xFFF3F4F6, t.background);
+    node.thumbPressedColor = _themeSet(node, "thumbPressedColor", node.thumbPressedColor, 0xFFD1D5DB, t.border);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFE5E7EB, t.disabledBackground);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    node.tickColor = _themeSet(node, "tickColor", node.tickColor, 0xFF111827, t.muted);
+  } else if (kind == "Rating") {
+    node.emptyColor = _themeSet(node, "emptyColor", node.emptyColor, 0xFFD1D5DB, t.border);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFFE5E7EB, t.disabledBackground);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+  } else if (kind == "Scroll") {
+    node.barColor = _themeSet(node, "barColor", node.barColor, 0xFFE5E7EB, t.border);
+    node.thumbColor = _themeSet(node, "thumbColor", node.thumbColor, 0xFF9CA3AF, t.muted);
+    node.thumbHoverColor = _themeSet(node, "thumbHoverColor", node.thumbHoverColor, 0xFF6B7280, t.text);
+    node.thumbPressedColor = _themeSet(node, "thumbPressedColor", node.thumbPressedColor, 0xFF4B5563, t.text);
+  } else if (kind == "Card") {
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+    node.titleBackground = _themeSet(node, "titleBackground", node.titleBackground, 0xFFFFFFFF, t.surface);
+    node.titleColor = _themeSet(node, "titleColor", node.titleColor, 0xFF111827, t.text);
+    _themeRadius(node, t.radiusLarge);
+  } else if (kind == "Modal" || kind == "Dialog") {
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF6B7280, t.muted);
+    node.closeHoverColor = _themeSet(node, "closeHoverColor", node.closeHoverColor, 0xFF111827, t.text);
+    _themeRadius(node, t.radiusLarge);
+  } else if (kind == "Popover") {
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+    if (node.shadowColor == 0x33000000) {
+      node.shadowColor = t.dark ? 0x66000000 : 0x22000000;
+    }
+    _themeRadius(node, t.radiusLarge);
+  } else if (kind == "Sparkline") {
+    node.color = _themeSet(node, "color", node.color, 0xFF2563EB, t.accent);
+    node.lastColor = _themeSet(node, "lastColor", node.lastColor, 0xFF1D4ED8, t.accent);
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Spinner") {
+    node.color = _themeSet(node, "color", node.color, 0xFF2563EB, t.accent);
+    node.trackColor = _themeSet(node, "trackColor", node.trackColor, 0xFFE5E7EB, t.border);
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Tooltip") {
+    if (node.background == 0xF0111827) {
+      node.background = t.dark ? t.surfaceAlt : t.text;
+    }
+    if (node.color == 0xFFFFFFFF) {
+      node.color = t.dark ? t.text : t.surface;
+    }
+    if (node.borderColor == 0xFF374151) {
+      node.borderColor = t.dark ? t.border : t.text;
+    }
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "FormField") {
+    if (len(node.children) > 0 && node.children[0].color == 0xFF374151) {
+      node.children[0].color = t.muted;
+    }
+  }
+}
+
+fn _applyRootFont(root: any): void {
+  if (type(root) == "Window") {
+    internal.setDefaultFont(root.fontFamily, root.fontFile);
+  } else {
+    internal.setDefaultFont("", "");
+  }
+}
 
 // Measures and places the tree with the default fixed advance.
-fn layout(root, width, height) {
-  return layoutWith(root, width, height, _fixedAdvance);
+/** Lays `root` out for a `width` x `height` surface. */
+fn layout(root: any, width: int, height: int): void {
+  layoutWith(root, width, height, internal.fixedAdvance);
 }
 
 // Measures and places the tree with a renderer-supplied `measure(text, size)`
-// that returns the advance width in pixels. A window uses its own size; any
-// other root uses the viewport passed here.
-fn layoutWith(root, width, height, measure) {
+// that returns the advance width in pixels. A window uses its own size unless
+// it opted into `withResponsive()`; any other root uses the viewport passed
+// here.
+/** Lays `root` out, measuring text with `measure`. */
+fn layoutWith(root: any, width: int, height: int, measure: function): void {
+  _applyRootFont(root);
   if (type(root) == "Window") {
-    return root.place(0, 0, root.width, root.height, measure);
+    if (root.responsive && width > 0 && height > 0) {
+      root.width = width;
+      root.height = height;
+    }
+    root.place(0, 0, root.width, root.height, measure);
+    return;
   }
-  return root.place(0, 0, width, height, measure);
+  root.place(0, 0, width, height, measure);
 }
 
 // The draw commands for a laid-out tree, in paint order.
+/** Returns the display list for the laid-out tree. */
 @MustUse
-fn commands(root) {
-  var out = [];
+fn commands(root: any): array {
+  _applyRootFont(root);
+  let out = [];
   root.collect(out);
   return out;
 }
 
-// A text command's `y` is the baseline; the glyphs sit above it.
-fn _commandBounds(cmd): array {
-  if (cmd.kind == "text") {
-    return [cmd.x, cmd.y - cmd.size, cmd.w, cmd.h];
+// The widget tree as plain data: each node's kind, its laid-out frame and its
+// children. `commands` says what to paint; this says what the program built, so
+// a tool (a designer, a debugger, a test) can show the structure the display
+// list does not name. A node without a frame answers `nil` for its bounds.
+/** Returns the laid-out tree as nested maps of kind, frame and children. */
+@MustUse
+fn describe(root: any): map {
+  let node = {
+    "kind": type(root),
+    "x": root.x,
+    "y": root.y,
+    "w": root.w,
+    "h": root.h,
+  };
+  let kids = _describeChildren(root);
+  if (len(kids) > 0) {
+    node["children"] = kids;
   }
-  return [cmd.x, cmd.y, cmd.w, cmd.h];
+  return node;
 }
 
-fn _unionDamage(state, bounds): void {
-  if (bounds[0] < state[0]) {
-    state[0] = bounds[0];
+fn _describeChildren(root: any): array {
+  let out = [];
+  if (root.children != nil) {
+    for child in root.children {
+      if (child != nil) {
+        out.push(describe(child));
+      }
+    }
+  } else if (root.child != nil) {
+    out.push(describe(root.child));
   }
-  if (bounds[1] < state[1]) {
-    state[1] = bounds[1];
-  }
-  if (bounds[0] + bounds[2] > state[2]) {
-    state[2] = bounds[0] + bounds[2];
-  }
-  if (bounds[1] + bounds[3] > state[3]) {
-    state[3] = bounds[1] + bounds[3];
-  }
-  state[4] = true;
+  return out;
 }
 
 // The smallest rectangle that differs between two display lists, or `[]` when
 // they paint the same pixels. A `nil` previous list means a full repaint. The
 // result is clamped to the viewport and padded by one pixel for antialiasing.
-// A changed clip invalidates the whole frame: the commands after it can move
-// or disappear without their own bounds changing.
+// A clip contributes its own rectangle, not the whole frame: only the pixels
+// inside the old clip or the new one can differ.
+/** Returns the display-list commands that changed between two frames. */
 @MustUse
-fn damage(previous, current, width: int, height: int): array {
+fn damage(previous: any, current: array, width: int, height: int): array {
   if (previous == nil) {
     return [0, 0, width, height];
   }
-  var state = [width, height, 0, 0, false];
+  let state = [width, height, 0, 0, false];
   var count = len(previous);
   if (len(current) > count) {
     count = len(current);
@@ -2723,26 +923,27 @@ fn damage(previous, current, width: int, height: int): array {
     if (before == nil || after == nil) {
       changed = true;
     } else if (before.kind != after.kind || before.x != after.x ||
-               before.y != after.y || before.w != after.w ||
-               before.h != after.h || before.color != after.color ||
-               before.text != after.text || before.size != after.size) {
+    before.y != after.y || before.w != after.w ||
+    before.h != after.h || before.color != after.color ||
+    before.text != after.text || before.size != after.size ||
+    before.radius != after.radius ||
+    before.family != after.family ||
+    before.fontFile != after.fontFile ||
+    before.style != after.style) {
       changed = true;
     }
     if (!changed) {
       continue;
     }
-    if (before != nil &&
-        (before.kind == "clip" || before.kind == "clipEnd")) {
-      return [0, 0, width, height];
-    }
-    if (after != nil && (after.kind == "clip" || after.kind == "clipEnd")) {
-      return [0, 0, width, height];
-    }
+    // A clip is not a reason to repaint the frame: only the pixels inside the
+    // old clip or the new one can differ, so the two rectangles are enough.
+    // The commands after a moved clip compare unequal too, and their bounds
+    // are unioned with it, so a content change inside the clip is covered.
     if (before != nil) {
-      _unionDamage(state, _commandBounds(before));
+      internal.unionDamage(state, internal.commandBounds(before));
     }
     if (after != nil) {
-      _unionDamage(state, _commandBounds(after));
+      internal.unionDamage(state, internal.commandBounds(after));
     }
   }
   if (!state[4]) {
@@ -2770,134 +971,212 @@ fn damage(previous, current, width: int, height: int): array {
   return [minX, minY, maxX - minX, maxY - minY];
 }
 
-// The deepest interactive widget (`Button`, `Checkbox`, `TextField`, `Slider`,
-// `List` or `Menu`) under `(x, y)`, or nil.
+// The deepest interactive widget (`Button`, `Checkbox`, `Chip`, `Select`,
+// `TextField`, `Input`, `Slider`, `Pagination`, `Stepper`, `List` or `Menu`)
+// under `(x, y)`, or nil.
+/** Returns the deepest interactive widget at `x, y`, or `nil`. */
 @MustUse
-fn hitTest(root, x, y) {
+fn hitTest(root: any, x: int, y: int): any {
   return root.hitTest(x, y);
 }
 
-// Focus traversal and keyboard activation. `focusNext`/`focusPrevious` cycle
-// through `Button`, `Checkbox`, `TextField`, `Slider`, `List` and `Menu` in tree
-// order; `activateFocused` runs the focused widget's action. The window loop maps
-// Tab, Return and Space to these, and a headless caller can drive the same state
-// directly.
+// Widget queries. `findById` reads the identifier set with
+// `Component.withId(id)`, `find` runs a predicate over every node and
+// `findAll` selects one widget type; all three walk `children`, `child`,
+// `overlay` and `menuBar`, so an overlay is part of the tree.
+/** Returns the widget named `id`, or `nil`. */
 @MustUse
-fn focusNext(root) {
-  var list = [];
-  _collectFocusable(root, list);
+fn findById(root: any, id: string): any {
+  return internal.findById(root, id);
+}
+
+/** Returns every widget for which `predicate(widget)` is true. */
+@MustUse
+fn find(root: any, predicate: function): array {
+  let out = [];
+  internal.collectWhere(root, predicate, out);
+  return out;
+}
+
+/** Returns every widget whose `type()` is `kind`. */
+@MustUse
+fn findAll(root: any, kind: string): array {
+  return find(root, (node: any) => type(node) == kind);
+}
+
+// Scrolls every ancestor `Scroll` until `target` is visible, inner first, and
+// returns whether an offset moved. Lay the tree out again after a true result.
+/** Scrolls `target` into view; true when an offset changed. */
+@MustUse
+fn scrollIntoView(root: any, target: any): bool {
+  return internal.scrollIntoView(root, target);
+}
+
+// Form validation. Every `FormField` in the tree runs its own validator, the
+// first one that fails takes the focus and the answer says whether the whole
+// form passed. A field with no validator passes unless it already shows an
+// error, so a message the program set itself is not cleared by accident.
+/** Validates every `FormField`; true when all pass. */
+@MustUse
+fn validate(root: any): bool {
+  let fields = findAll(root, "FormField");
+  var ok = true;
+  var first = nil;
+  for field in fields {
+    if (!field.validate()) {
+      ok = false;
+      if (first == nil) {
+        first = field.content;
+      }
+    }
+  }
+  if (first != nil) {
+    _ = internal.focusWidget(root, first);
+  }
+  return ok;
+}
+
+// Focus traversal and keyboard activation. `focusNext`/`focusPrevious` cycle
+// through `Button`, `Checkbox`, `Chip`, `Select`, `TextField`, `Input`,
+// `Slider`, `Pagination`, `Stepper`, `List` and `Menu` in tree order;
+// `activateFocused` runs the focused widget's action. The window
+// loop maps Tab, Return and Space to these, and a headless caller can drive the
+// same state directly.
+/** Moves the focus to the next focusable widget and returns it. */
+@MustUse
+fn focusNext(root: any): any {
+  let list = [];
+  internal.collectFocusable(root, list);
   if (len(list) == 0) {
     return nil;
   }
-  let index = _focusedIndex(list);
+  let index = internal.focusedIndex(list);
   var next = 0;
   if (index >= 0) {
     next = (index + 1) % len(list);
   }
-  return _focusAt(list, next);
+  return internal.focusAt(list, next);
 }
 
+/** Moves the focus to the previous focusable widget and returns it. */
 @MustUse
-fn focusPrevious(root) {
-  var list = [];
-  _collectFocusable(root, list);
+fn focusPrevious(root: any): any {
+  let list = [];
+  internal.collectFocusable(root, list);
   if (len(list) == 0) {
     return nil;
   }
-  let index = _focusedIndex(list);
+  let index = internal.focusedIndex(list);
   var next = len(list) - 1;
   if (index >= 0) {
     next = (index - 1 + len(list)) % len(list);
   }
-  return _focusAt(list, next);
+  return internal.focusAt(list, next);
 }
 
+/** Clears the focus; true when something had it. */
 @MustUse
-fn clearFocus(root): bool {
-  var list = [];
-  _collectFocusable(root, list);
-  var changed = false;
-  for node in list {
-    if (node.focus) {
-      if (type(node) == "TextField") {
-        _ = node.clearComposition();
-      }
-      node.focus = false;
-      changed = true;
-    }
-  }
-  return changed;
+fn clearFocus(root: any): bool {
+  return internal.clearFocus(root);
 }
 
+/** Activates the focused widget (a button press); true when handled. */
 @MustUse
-fn activateFocused(root): bool {
-  var list = [];
-  _collectFocusable(root, list);
-  let index = _focusedIndex(list);
+fn activateFocused(root: any): bool {
+  let list = [];
+  internal.collectFocusable(root, list);
+  let index = internal.focusedIndex(list);
   if (index < 0) {
     return false;
   }
   return list[index].activate();
 }
 
-fn _focusedNode(root) {
-  var list = [];
-  _collectFocusable(root, list);
-  let index = _focusedIndex(list);
-  if (index < 0) {
-    return nil;
-  }
-  return list[index];
-}
-
-// Return on a TextField submits it; on a Button or Checkbox it is the same as
-// Space. A TextField's `activate` is deliberately a no-op so a space reaches it
-// through SDL's text input instead of running twice.
+// Return on a TextField submits it; an Input without `onSubmit` inserts a
+// newline instead. On a Button or Checkbox it is the same as Space. A text
+// field's `activate` is deliberately a no-op so a space reaches it through
+// SDL's text input instead of running twice.
+/** Submits the focused field; true when handled. */
 @MustUse
-fn submitFocused(root): bool {
-  let node = _focusedNode(root);
+fn submitFocused(root: any): bool {
+  let node = internal.focusedNode(root);
   if (node == nil) {
     return false;
   }
-  if (type(node) == "TextField") {
+  if (internal.isTextInput(node)) {
     return node.submit();
+  }
+  if (type(node) == "Select") {
+    return node.submit();
+  }
+  if (type(node) == "Table") {
+    if (node.editing) {
+      return node.submitEdit();
+    }
+    return node.activate();
+  }
+  if (type(node) == "TreeView") {
+    if (node.editing) {
+      return node.submitEdit();
+    }
+    return node.activate();
   }
   return node.activate();
 }
 
+/** Inserts `text` at the focused field's caret; true when handled. */
 @MustUse
-fn insertText(root, text): bool {
-  let node = _focusedNode(root);
-  if (node == nil || type(node) != "TextField") {
+fn insertText(root: any, text: string): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil) {
     return false;
   }
-  return node.insert(text);
+  if (internal.isTextInput(node)) {
+    return node.insert(text);
+  }
+  if (type(node) == "Menu" || type(node) == "ContextMenu" ||
+  type(node) == "MenuBar") {
+    return node.typeahead(text);
+  }
+  if (type(node) == "Select" && node.searchable && node.expanded) {
+    return node.search(text);
+  }
+  if (type(node) == "Table") {
+    return node.insertEdit(text);
+  }
+  if (type(node) == "TreeView") {
+    return node.insertEdit(text);
+  }
+  return false;
 }
 
 // SDL's text-editing event carries the composing string and the range the IME
 // will replace; the value is untouched until the final text-input event.
+/** Replaces `length` characters at `start` with `text` (IME composition). */
 @MustUse
-fn composeFocused(root, text, start, length): bool {
-  let node = _focusedNode(root);
-  if (node == nil || type(node) != "TextField") {
+fn composeFocused(root: any, text: string, start: int, length: int): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
     return false;
   }
   return node.setComposition(text, start, length);
 }
 
+/** Cancels the focused field's IME composition. */
 @MustUse
-fn cancelCompositionFocused(root): bool {
-  let node = _focusedNode(root);
-  if (node == nil || type(node) != "TextField") {
+fn cancelCompositionFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
     return false;
   }
   return node.clearComposition();
 }
 
 // Whether the focused text field is showing an IME composition.
-fn composing(root): bool {
-  let node = _focusedNode(root);
-  if (node == nil || type(node) != "TextField") {
+/** True while the focused field composes IME text. */
+fn composing(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
     return false;
   }
   return node.composing();
@@ -2905,36 +1184,70 @@ fn composing(root): bool {
 
 // Window-coordinate rectangle of the focused text field and the caret offset
 // from its left edge, for SDL_SetTextInputArea. Empty when no field has focus.
-fn textInputArea(root): array {
-  let node = _focusedNode(root);
-  if (node == nil || type(node) != "TextField") {
+/** Returns the focused field's caret rectangle. */
+fn textInputArea(root: any): array {
+  let node = internal.focusedNode(root);
+  if (node == nil) {
+    return [];
+  }
+  if (type(node) == "Table" || type(node) == "TreeView") {
+    return node.editArea();
+  }
+  if (!internal.isTextInput(node)) {
     return [];
   }
   return [node.x, node.y, node.w, node.h, node.caretX - node.x];
 }
 
+/** Deletes the character before the caret; true when handled. */
 @MustUse
-fn backspaceFocused(root): bool {
-  let node = _focusedNode(root);
-  if (node == nil || type(node) != "TextField") {
+fn backspaceFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil) {
     return false;
   }
-  return node.backspace();
+  if (internal.isTextInput(node)) {
+    return node.backspace();
+  }
+  if (type(node) == "Select" && node.searchable && node.expanded) {
+    return node.searchBackspace();
+  }
+  if (type(node) == "Table") {
+    return node.backspaceEdit();
+  }
+  if (type(node) == "TreeView") {
+    return node.backspaceEdit();
+  }
+  return false;
 }
 
+/** Deletes the character after the caret; true when handled. */
 @MustUse
-fn deleteFocused(root): bool {
-  let node = _focusedNode(root);
-  if (node == nil || type(node) != "TextField") {
+fn deleteFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil) {
+    return false;
+  }
+  if (type(node) == "Table" || type(node) == "TreeView") {
+    return node.deleteEdit();
+  }
+  if (!internal.isTextInput(node)) {
     return false;
   }
   return node.deleteForward();
 }
 
+/** Moves the caret by `delta` characters. */
 @MustUse
-fn moveCaretFocused(root, delta): bool {
-  let node = _focusedNode(root);
-  if (node == nil || type(node) != "TextField") {
+fn moveCaretFocused(root: any, delta: int): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil) {
+    return false;
+  }
+  if (type(node) == "Table" || type(node) == "TreeView") {
+    return node.moveEditCaret(delta);
+  }
+  if (!internal.isTextInput(node)) {
     return false;
   }
   return node.moveCaret(delta);
@@ -2942,150 +1255,384 @@ fn moveCaretFocused(root, delta): bool {
 
 // Home moves a text field's caret to the start or selects the first row of a
 // list/menu; End does the same at the other end.
+/** Moves the caret to the start of the line. */
 @MustUse
-fn homeFocused(root): bool {
-  let node = _focusedNode(root);
+fn homeFocused(root: any): bool {
+  let node = internal.focusedNode(root);
   if (node == nil) {
     return false;
   }
   let kind = type(node);
-  if (kind == "TextField") {
-    return node.caretTo(0);
+  if (internal.isTextInput(node)) {
+    return node.home();
   }
-  if (kind == "List" || kind == "Menu") {
+  if (kind == "List" || kind == "Table" || kind == "TreeView" ||
+  kind == "Breadcrumb" || kind == "Menu" ||
+  kind == "ContextMenu" || kind == "Tabs" ||
+  kind == "SegmentedControl" ||
+  kind == "Rating" || kind == "Pagination" || kind == "Stepper" ||
+  kind == "Select" || kind == "Calendar" || kind == "DatePicker" ||
+  kind == "ColorPicker" || kind == "FilePicker" ||
+  kind == "Accordion") {
     return node.selectFirst();
   }
   return false;
 }
 
+/** Moves the caret to the end of the line. */
 @MustUse
-fn endFocused(root): bool {
-  let node = _focusedNode(root);
+fn endFocused(root: any): bool {
+  let node = internal.focusedNode(root);
   if (node == nil) {
     return false;
   }
   let kind = type(node);
-  if (kind == "TextField") {
-    return node.caretTo(len(node.value));
+  if (internal.isTextInput(node)) {
+    return node.end();
   }
-  if (kind == "List" || kind == "Menu") {
+  if (kind == "List" || kind == "Table" || kind == "TreeView" ||
+  kind == "Breadcrumb" || kind == "Menu" ||
+  kind == "ContextMenu" || kind == "Tabs" ||
+  kind == "SegmentedControl" ||
+  kind == "Rating" || kind == "Pagination" || kind == "Stepper" ||
+  kind == "Select" || kind == "Calendar" || kind == "DatePicker" ||
+  kind == "ColorPicker" || kind == "FilePicker" ||
+  kind == "Accordion") {
     return node.selectLast();
   }
   return false;
 }
 
+/** Moves the caret to the start of the document. */
 @MustUse
-fn selectAllFocused(root): bool {
-  let node = _focusedNode(root);
-  if (node == nil || type(node) != "TextField") {
+fn documentHomeFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.documentStart();
+}
+
+/** Moves the caret to the end of the document. */
+@MustUse
+fn documentEndFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.documentEnd();
+}
+
+/** Extends the selection to the start of the document. */
+@MustUse
+fn selectDocumentHomeFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.selectDocumentStart();
+}
+
+/** Extends the selection to the end of the document. */
+@MustUse
+fn selectDocumentEndFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.selectDocumentEnd();
+}
+
+/** Selects the whole field. */
+@MustUse
+fn selectAllFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
     return false;
   }
   return node.selectAll();
 }
 
+/** Extends the selection by `delta` characters. */
 @MustUse
-fn extendCaretFocused(root, delta): bool {
-  let node = _focusedNode(root);
-  if (node == nil || type(node) != "TextField") {
+fn extendCaretFocused(root: any, delta: int): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
     return false;
   }
   return node.extendCaret(delta);
 }
 
+/** Moves the caret one word left. */
 @MustUse
-fn selectHomeFocused(root): bool {
-  let node = _focusedNode(root);
-  if (node == nil || type(node) != "TextField") {
+fn wordLeftFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
     return false;
   }
-  return node.selectTo(0);
+  return node.wordLeft();
 }
 
+/** Moves the caret one word right. */
 @MustUse
-fn selectEndFocused(root): bool {
-  let node = _focusedNode(root);
-  if (node == nil || type(node) != "TextField") {
+fn wordRightFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
     return false;
   }
-  return node.selectTo(len(node.value));
+  return node.wordRight();
 }
 
+/** Extends the selection one word left. */
 @MustUse
-fn copyFocused(root): string {
-  let node = _focusedNode(root);
-  if (node == nil || type(node) != "TextField") {
+fn selectWordLeftFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.selectWordLeft();
+}
+
+/** Extends the selection one word right. */
+@MustUse
+fn selectWordRightFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.selectWordRight();
+}
+
+/** Deletes the word before the caret. */
+@MustUse
+fn deleteWordBackwardFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.deleteWordBackward();
+}
+
+/** Deletes the word after the caret. */
+@MustUse
+fn deleteWordForwardFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.deleteWordForward();
+}
+
+/** Extends the selection to the start of the line. */
+@MustUse
+fn selectHomeFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.selectHome();
+}
+
+/** Extends the selection to the end of the line. */
+@MustUse
+fn selectEndFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.selectEnd();
+}
+
+/** Returns the selected text, empty when nothing is selected. */
+@MustUse
+fn copyFocused(root: any): string {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
     return "";
   }
   return node.copy();
 }
 
+/** Removes and returns the selected text. */
 @MustUse
-fn cutFocused(root): string {
-  let node = _focusedNode(root);
-  if (node == nil || type(node) != "TextField") {
+fn cutFocused(root: any): string {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
     return "";
   }
   return node.cut();
 }
 
+/** Inserts `text` at the caret, replacing the selection. */
 @MustUse
-fn pasteFocused(root, text): bool {
-  let node = _focusedNode(root);
-  if (node == nil || type(node) != "TextField") {
+fn pasteFocused(root: any, text: string): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
     return false;
   }
   return node.paste(text);
 }
 
-// PageUp/PageDown move the focused list or menu by one viewport. When that
-// widget has no page action left (or the focus is a button, checkbox, field or
-// slider), the nearest enclosing Scroll pages instead; a text field is
-// single-line, so the keys do not move its caret.
+/** Undoes the focused field's last edit. */
 @MustUse
-fn pageFocused(root, delta): bool {
-  let node = _focusedNode(root);
+fn undoFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.undo();
+}
+
+/** Redoes the focused field's last edit. */
+@MustUse
+fn redoFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.redo();
+}
+
+// PageUp/PageDown move the focused list, menu or multi-line Input by one
+// viewport. When that widget has no page action left (or the focus is a button,
+// checkbox, single-line field or slider), the nearest enclosing Scroll pages
+// instead.
+/** Moves the caret by `delta` pages. */
+@MustUse
+fn pageFocused(root: any, delta: int): bool {
+  let node = internal.focusedNode(root);
   if (node == nil) {
     return false;
   }
   let kind = type(node);
-  if (kind == "List" || kind == "Menu") {
+  if (kind == "List" || kind == "Table" || kind == "TreeView" ||
+  kind == "Menu" || kind == "ContextMenu") {
     if (node.page(delta)) {
       return true;
     }
   }
-  let scroll = _scrollAncestor(root, node);
+  if (kind == "Input" || kind == "CodeEditor") {
+    if (node.page(delta)) {
+      return true;
+    }
+  }
+  let scroll = internal.scrollAncestor(root, node);
   if (scroll == nil) {
     return false;
   }
   return scroll.page(delta);
 }
 
+/** Extends the selection by `delta` pages. */
 @MustUse
-fn adjustFocused(root, delta): bool {
-  let node = _focusedNode(root);
+fn selectPageFocused(root: any, delta: int): bool {
+  let node = internal.focusedNode(root);
   if (node == nil) {
     return false;
   }
   let kind = type(node);
-  if (kind != "Slider" && kind != "List" && kind != "Menu") {
+  if (kind != "Input" && kind != "CodeEditor") {
+    return false;
+  }
+  return node.pageSelect(delta);
+}
+
+/** Extends the selection by `delta` characters. */
+@MustUse
+fn selectAdjustFocused(root: any, delta: int): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil) {
+    return false;
+  }
+  let kind = type(node);
+  if (kind != "Input" && kind != "CodeEditor") {
+    return false;
+  }
+  return node.adjustSelect(delta);
+}
+
+/** Adjusts the focused value widget by `delta`. */
+@MustUse
+fn adjustFocused(root: any, delta: int): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil) {
+    return false;
+  }
+  let kind = type(node);
+  if (kind != "Slider" && kind != "DoubleSlider" && kind != "List" &&
+  kind != "Table" && kind != "TreeView" && kind != "Breadcrumb" &&
+  kind != "Menu" && kind != "Input" && kind != "TimePicker" && kind != "ContextMenu" &&
+  kind != "MenuBar" &&
+  kind != "Switch" && kind != "Radio" && kind != "Tabs" &&
+  kind != "SegmentedControl" &&
+  kind != "Rating" && kind != "Pagination" && kind != "Stepper" &&
+  kind != "Select" && kind != "Combobox" && kind != "Calendar" &&
+  kind != "DatePicker" && kind != "ColorPicker" &&
+  kind != "FilePicker" && kind != "CodeEditor" &&
+  kind != "Accordion" && kind != "CommandPalette") {
     return false;
   }
   return node.adjust(delta);
 }
 
+// Right/Left on a focused Menu move into or out of a submenu. Other widgets
+// keep the old Left/Right behaviour (caret movement or list adjustment).
+/** Expands the focused tree node. */
+@MustUse
+fn expandFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil) {
+    return false;
+  }
+  let kind = type(node);
+  if (kind == "Expander" || kind == "TreeView") {
+    return node.expand();
+  }
+  if (kind != "Menu" && kind != "ContextMenu" && kind != "MenuBar") {
+    return false;
+  }
+  return node.expand();
+}
+
+/** Collapses the focused tree node. */
+@MustUse
+fn collapseFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil) {
+    return false;
+  }
+  let kind = type(node);
+  if (kind == "Expander" || kind == "TreeView") {
+    return node.collapse();
+  }
+  if (kind != "Menu" && kind != "ContextMenu" && kind != "MenuBar") {
+    return false;
+  }
+  return node.collapse();
+}
+
 // The deepest `Scroll` under `(x, y)`, or nil. A window uses it to read the
 // widget's `step` before calling `scrollBy`.
+/** Returns the scrollable ancestor of the widget at `x, y`. */
 @MustUse
-fn scrollAt(root, x, y) {
-  return _scrollHit(root, x, y);
+fn scrollAt(root: any, x: int, y: int): any {
+  return internal.scrollHit(root, x, y);
 }
 
 // Scrolls the deepest `Scroll` under `(x, y)` by `delta` pixels (positive
 // moves the content up). Returns whether the offset changed, so the caller can
 // lay the tree out again.
+/** Scrolls vertically at `x, y` by `delta`; true when handled. */
 @MustUse
-fn wheel(root, x, y, delta): bool {
-  let scroll = _scrollHit(root, x, y);
+fn wheel(root: any, x: int, y: int, delta: int): bool {
+  _ = internal.dispatchWheel(root, x, y, delta);
+  let target = root.hitTest(x, y);
+  if (target != nil && type(target) == "Input") {
+    if (target.scrollBy(delta)) {
+      return true;
+    }
+  }
+  let scroll = internal.scrollHit(root, x, y);
   if (scroll == nil) {
     return false;
   }
@@ -3094,27 +1641,56 @@ fn wheel(root, x, y, delta): bool {
 
 // Scrolls the deepest `Scroll` under `(x, y)` horizontally by `delta` pixels
 // (positive moves the content left). Returns whether the offset changed.
+/** Scrolls horizontally at `x, y` by `delta`; true when handled. */
 @MustUse
-fn wheelX(root, x, y, delta): bool {
-  let scroll = _scrollHit(root, x, y);
+fn wheelX(root: any, x: int, y: int, delta: int): bool {
+  let scroll = internal.scrollHit(root, x, y);
   if (scroll == nil) {
     return false;
   }
   return scroll.scrollByX(delta);
 }
 
+// Routes a named event through the tree at `(x, y)`: capture from the root to
+// the hit widget, then the target, then bubble back. Handlers installed with
+// `Component.on(kind, fn)` receive the `Event`; `stopPropagation()` ends the
+// walk and `preventDefault()` marks it handled. `pointerdown`, `pointerup`,
+// `pointermove`, `click` and `wheel` are dispatched automatically by the
+// pointer helpers; this entry point is for a custom kind and for tests.
+/** Dispatches `kind` at `x, y`; true when a handler ran. */
+@MustUse
+fn dispatch(root: any, kind: string, x: int, y: int): bool {
+  return internal.dispatchNamed(root, kind, x, y, true);
+}
+
+// Routes a `keydown` to the focused widget (or to the root when nothing is
+// focused) and lets it bubble. `key` is `Escape`, `Enter`, `Tab`, `Space`,
+// `Backspace`, `Delete`, `Home`, `End`, `PageUp`, `PageDown`, `Left`, `Right`,
+// `Up`, `Down`, a lowercase letter or digit, or `key:<code>` for anything
+// else. A handler that calls `preventDefault()` suppresses the window's own
+// handling of the key; the return value says whether that happened.
+/** Routes a key event; true when a handler suppressed the default action. */
+@MustUse
+fn keyDown(root: any, key: string, ctrl: bool, shift: bool, alt: bool): bool {
+  return internal.dispatchKey(root, key, ctrl, shift, alt);
+}
+
 // Updates the hovered interactive widget under `(x, y)`. Returns whether a
 // widget changed state, so a caller can decide to redraw.
+/** Moves the pointer to `x, y`. */
 @MustUse
-fn pointerMove(root, x, y): bool {
-  return root.setHover(x, y);
+fn pointerMove(root: any, x: int, y: int): bool {
+  let changed = root.setHover(x, y);
+  _ = internal.dispatchNamed(root, "pointermove", x, y, true);
+  return changed;
 }
 
 // Continues a scrollbar or slider drag under `(x, y)`. Returns whether the
 // value changed, so the caller can lay the tree out again.
+/** Moves the pointer with the button held. */
 @MustUse
-fn pointerDrag(root, x, y): bool {
-  let control = _draggingControl(root);
+fn pointerDrag(root: any, x: int, y: int): bool {
+  let control = internal.draggingControl(root);
   if (control == nil) {
     return false;
   }
@@ -3123,45 +1699,158 @@ fn pointerDrag(root, x, y): bool {
 
 // Marks the interactive widget under `(x, y)` as pressed and clears every
 // other one.
+/** Presses the pointer at `x, y`; true when handled. */
 @MustUse
-fn pointerDown(root, x, y): bool {
+fn pointerDown(root: any, x: int, y: int): bool {
+  return pointerDownWithShift(root, x, y, false);
+}
+
+// A Shift+click keeps the anchor and moves the caret, so the selection spans
+// from the previous caret to the clicked position. Other widgets ignore it.
+/** Presses the pointer, extending a selection when `shift`. */
+@MustUse
+fn pointerDownWithShift(root: any, x: int, y: int, shift: bool): bool {
   let hovered = root.setHover(x, y);
+  var target = nil;
+  if (shift) {
+    target = root.hitTest(x, y);
+    if (target != nil && internal.isTextInput(target)) {
+      target.shiftSelect = true;
+    }
+  }
   let pressed = root.setPressed(x, y);
-  let focused = _focusHit(root, x, y);
+  if (target != nil && internal.isTextInput(target)) {
+    target.shiftSelect = false;
+  }
+  let focused = internal.focusHit(root, x, y);
+  _ = internal.dispatchNamed(root, "pointerdown", x, y, true);
   return hovered || pressed || focused;
 }
 
 // Clears hover and pressed when the pointer leaves the window or the window
 // loses focus, so no widget keeps a stale highlight.
+/** Cancels the pointer interaction. */
 @MustUse
-fn pointerCancel(root): bool {
+fn pointerCancel(root: any): bool {
   let hovered = root.setHover(-1, -1);
   let pressed = root.clearPressed();
   return hovered || pressed;
 }
 
+// Closes every open popup submenu, expanded Select and dismissible visible
+// Modal in the tree; Escape and an outside click use it. Returns whether one
+// was open.
+/** Closes any open popup; true when one was open. */
+@MustUse
+fn dismissPopups(root: any): bool {
+  return internal.dismissPopups(root);
+}
+
 // Releases the pointer. A button's `onClick` or a checkbox's `onChange` runs
 // only when the press and the release land on the same widget; the pressed
 // state is always cleared.
+/** Releases the pointer at `x, y`; true when handled. */
 @MustUse
-fn pointerUp(root, x, y): bool {
+fn pointerUp(root: any, x: int, y: int): bool {
   _ = root.setHover(x, y);
   let hit = root.hitTest(x, y);
   var pressed = false;
   if (hit != nil && hit.pressed) {
     pressed = true;
   }
+  let dropping = hit != nil && type(hit) == "TreeView" && hit.dragging;
+  if (dropping) {
+    let moved = hit.dropDrag();
+    _ = root.clearPressed();
+    _ = internal.dispatchNamed(root, "pointerup", x, y, true);
+    return moved;
+  }
   _ = root.clearPressed();
   if (!pressed) {
+    _ = internal.dispatchNamed(root, "pointerup", x, y, true);
     return false;
   }
-  return hit.activate();
+  let handled = hit.activate();
+  _ = internal.dispatchNamed(root, "pointerup", x, y, true);
+  return handled;
 }
 
 // A complete press/release at one point, for headless callers. Returns whether
 // a handler ran or a checkbox changed state.
+/** Clicks at `x, y` (press and release); true when handled. */
 @MustUse
-fn click(root, x, y): bool {
+fn click(root: any, x: int, y: int): bool {
   _ = pointerDown(root, x, y);
-  return pointerUp(root, x, y);
+  let handled = pointerUp(root, x, y);
+  _ = internal.dispatchNamed(root, "click", x, y, true);
+  return handled;
+}
+
+// Advance every animated or timed widget in the tree (Spinner, Toast,
+// Tooltip and an indeterminate ProgressBar). The window loop calls this once
+// per frame; a headless test can call it directly. Returns whether anything
+// changed, so a caller may force a repaint.
+/** Advances animations; true when another frame is needed. */
+@MustUse
+fn tickAnimations(node: any): bool {
+  let kind = type(node);
+  if (kind == "Spinner" || kind == "Toast" || kind == "Tooltip" ||
+  kind == "ProgressBar" || kind == "ToastStack") {
+    return node.tick();
+  }
+  if (kind == "Animated") {
+    var changed = node.tick();
+    if (tickAnimations(node.child)) {
+      changed = true;
+    }
+    return changed;
+  }
+  if (kind == "Window") {
+    var changed = false;
+    if (node.menuBar != nil && tickAnimations(node.menuBar)) {
+      changed = true;
+    }
+    if (tickAnimations(node.child)) {
+      changed = true;
+    }
+    if (node.overlay != nil && tickAnimations(node.overlay)) {
+      changed = true;
+    }
+    return changed;
+  }
+  if (kind == "Expander") {
+    if (node.expanded && tickAnimations(node.child)) {
+      return true;
+    }
+    return false;
+  }
+  if (internal.isSingleChild(kind)) {
+    let child = internal.visibleChild(node);
+    if (child != nil) {
+      return tickAnimations(child);
+    }
+    return false;
+  }
+  if (internal.isColumnLike(kind)) {
+    var changed = false;
+    for child in node.children {
+      if (tickAnimations(child)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+  return false;
+}
+
+// The semantic tree a screen reader consumes. Standard widgets get their role
+// automatically and `Component.withAccessibility(role, label)` overrides it;
+// each entry carries its role, label, current value, disabled and focus state,
+// and window-relative bounds. Widgets with no role are decorative and stay out.
+/** Returns the accessibility tree in paint order. */
+@MustUse
+fn accessibility(root: any): array {
+  let out = [];
+  internal.collectAccessibility(root, out);
+  return out;
 }

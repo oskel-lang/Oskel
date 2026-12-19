@@ -23,13 +23,9 @@
 #include "frontend/parser.h"
 #include "native/codegen.h"
 #include "native/lower.h"
+#include "native/method_table.h"
 #include "native/target.h"
 #include "native/value.h"
-
-#if defined(__linux__) && defined(__x86_64__)
-#define LOWER_EXEC_TESTS 1
-#include <sys/mman.h>
-#include <unistd.h>
 
 // The snippets in this suite predate the strict signature rule (BACKLOG item
 // 43), so they compile loose; the rule itself is covered by `compiler_test`
@@ -40,6 +36,10 @@ Bytecode compileLoose(const StmtPtr& program) {
   return compiler.compile(program);
 }
 
+#if defined(__linux__) && defined(__x86_64__)
+#define LOWER_EXEC_TESTS 1
+#include <sys/mman.h>
+#include <unistd.h>
 #endif
 
 static int g_failures = 0;
@@ -117,11 +117,71 @@ static void testDiagnosticsAreOptIn() {
         "without a source path the line numbers must not reach the image");
 
   check(lowerToX64(Target::linuxX64(), withLines, CodeGen{}, LinkMode::Freestanding,
-                   DebugSource{"prog.oskl"})
+                   DebugSource{"prog.oskl", ""})
                 .code != lowerToX64(Target::linuxX64(), withoutLines, CodeGen{},
-                                    LinkMode::Freestanding, DebugSource{"prog.oskl"})
+                                    LinkMode::Freestanding, DebugSource{"prog.oskl", ""})
                              .code,
         "with a source path the line numbers must reach the image");
+}
+
+// A method body that never mentions `self` captures nothing, so it cannot be
+// rebound and must not disqualify the class's shared table. Requiring exactly
+// one upvalue per body did disqualify it: one factory method (`fn make(): P`)
+// sent every instance back to a per-instance table, and each construction then
+// rebuilt the N method closures -- 2.8x the construction, measured.
+static void testSelfLessMethodKeepsTheTableShareable() {
+  auto tokens =
+      lex("class P {\n"
+          "  x: int;\n"
+          "  fn make(n: int): P { return P(n); }\n"
+          "  fn get(): int { return self.x; }\n"
+          "}\n");
+  Parser parser(std::move(tokens), "<lower-test>");
+  const Bytecode chunk = compileLoose(parser.parseProgram());
+  MethodTableShape shape;
+  bool analysed = false;
+  std::vector<const Bytecode*> pending{&chunk};
+  while (!pending.empty()) {
+    const Bytecode* proto = pending.back();
+    pending.pop_back();
+    if (proto->name == "$class$methods$P") analysed = analyzeMethodBuilder(*proto, shape);
+    for (const std::shared_ptr<Bytecode>& child : proto->children) {
+      if (child) pending.push_back(child.get());
+    }
+  }
+  check(analysed, "a builder with a self-less method is recognised as a table");
+  check(shape.methods.size() == 2, "both methods are in the recognised table");
+  check(analysed && isShareableTable(shape, memberNamesReadAsValue(chunk)),
+        "a self-less method does not disqualify the shared table");
+}
+
+// A field builder whose map is a list of constant pairs is filled in place
+// (PHASE 14.15). The fast path is invisible in behaviour by design -- the map
+// it writes is the one the helper builds -- so the counter is what proves it
+// ran, and the refused shapes prove the analysis stays narrow.
+static void testFieldBuilderIsFilledInPlace() {
+  auto lowerSource = [](const std::string& source) {
+    auto tokens = lex(source);
+    Parser parser(std::move(tokens), "<lower-test>");
+    const Bytecode chunk = compileLoose(parser.parseProgram());
+    return lowerToX64(Target::linuxX64(), chunk, CodeGen{}, LinkMode::Freestanding, DebugSource{},
+                      false);
+  };
+  // The builder proto keeps its own fill, and PHASE 14.17 gives the constructor
+  // one too, so a matched class counts both sites.
+  check(lowerSource("class P {\n  x: int;\n  y: int = 7;\n}\nvar p = P();\n").instanceBuilds == 2,
+        "a builder of constant pairs is filled in place, in the builder and the constructor");
+  // No fields: `analyzeFieldBuilder` refuses an empty map, so neither site fills.
+  check(lowerSource("class P {\n}\nvar p = P();\n").instanceBuilds == 0,
+        "a class with no fields keeps both calls");
+  check(
+      lowerSource("class P {\n  x: string = \"a\" + \"b\";\n}\nvar p = P();\n").instanceBuilds == 0,
+      "an expression initializer keeps the builder's code");
+  // The child's builder starts by calling the parent's, so only the parent's
+  // map is filled in place.
+  check(lowerSource("class P {\n  x: int;\n}\nclass Q extends P {\n  y: int;\n}\nvar q = Q();\n")
+                .instanceBuilds == 1,
+        "a class with a parent keeps the child builder's code");
 }
 
 static void testImageIsSelfContained() {
@@ -136,27 +196,29 @@ static void testImageIsSelfContained() {
   check(chunk.programEntry != chunk.processEntry, "the chunk and _start entries differ");
 }
 
-static void testMemSizeTargetGate() {
-  // `memSize()` is the bare-metal-only builtin: its value comes from the boot
-  // loader's memory map, which no hosted prelude provides. On a hosted target
-  // the lowerer names that limitation instead of leaving the generic "read but
-  // never assigned", so a program that calls it fails the build with a message
-  // that points at the target.
+static void testMemSizeSeededEverywhere() {
+  // `memSize()` is the machine's physical memory, and every prelude binds the
+  // handle it reads -- `sysinfo(2)` on Linux, `GlobalMemoryStatusEx` on Windows,
+  // `sysconf` in the hosted POSIX mode, the multiboot map on bare metal -- so a
+  // plain read lowers on every native target instead of naming a limitation.
   auto proto = makeProto({instr(OpCode::GETGLOBAL, 0, 0), instr(OpCode::HALT)},
                          {Value(std::string("memSize"))}, 1);
-  check(loweringThrows(proto, "memSize() is only available on the bare-metal target"),
-        "memSize() on a hosted target names the bare-metal-only limitation");
+  check(!lower(proto).code.empty(), "memSize() lowers on the host freestanding target");
+  check(!lowerToX64(Target::linuxX64(), proto, CodeGen{}, LinkMode::Hosted).code.empty(),
+        "memSize() lowers on the hosted Linux target");
+  check(!lowerToX64(Target::winX64(), proto, CodeGen{}).code.empty(),
+        "memSize() lowers on the freestanding Windows target");
+  check(!lowerToX64(Target::macX64(), proto, CodeGen{}, LinkMode::Hosted).code.empty(),
+        "memSize() lowers on the hosted macOS target");
+  check(!lowerToX64(Target::bareMetalX64(), proto, CodeGen{}).code.empty(),
+        "memSize() lowers on the bare-metal target");
 
-  // A user binding of the same name shadows the builtin, exactly like `print`:
-  // `var memSize = 5` lowers on every target, so the rejection must not fire.
+  // A user binding of the same name still shadows the builtin, exactly like
+  // `print`: `var memSize = 5` lowers without reaching the seeded builtin.
   auto shadow = makeProto({instr(OpCode::LOADK, 0, 0), instr(OpCode::SETGLOBAL, 0, 1),
                            instr(OpCode::GETGLOBAL, 1, 1), instr(OpCode::HALT)},
                           {Value(static_cast<int64_t>(5)), Value(std::string("memSize"))}, 2);
-  check(!lower(shadow).code.empty(), "a user binding named memSize lowers on a hosted target");
-
-  // On bare metal the builtin is seeded, so the plain read lowers.
-  LoweredChunk bare = lowerToX64(Target::bareMetalX64(), proto, CodeGen{});
-  check(!bare.code.empty(), "memSize() lowers on the bare-metal target");
+  check(!lower(shadow).code.empty(), "a user binding named memSize lowers");
 }
 
 static bool loweringThrowsOn(const Target& target, const Bytecode& proto,
@@ -170,17 +232,20 @@ static bool loweringThrowsOn(const Target& target, const Bytecode& proto,
 }
 
 static void testBackingTargetGates() {
-  // `args()` needs the `(argc, argv)` the process entry hands `main`. The Linux
-  // freestanding `_start` and the hosted runtime (the Windows `main` wrapper
-  // and the own linker's `__getmainargs`) pass one, so it lowers there; a
-  // freestanding Windows image and bare metal have no command line, so on those
-  // the lowerer names the limitation instead of the generic "read but never
-  // assigned" a typo produces.
+  // `args()` needs the `(argc, argv)` the process entry hands `main`. Every
+  // prelude but bare metal's provides one: the Linux `_start` reads the initial
+  // stack, the Windows entry point parses the command line with
+  // `__getmainargs`, and the hosted runtime takes the C runtime's `main`
+  // arguments. A bare-metal boot has no command line, so there the lowerer
+  // names the limitation instead of the generic "read but never assigned" a
+  // typo produces.
   auto argsProto = makeProto({instr(OpCode::GETGLOBAL, 0, 0), instr(OpCode::HALT)},
                              {Value(std::string("args"))}, 1);
   check(!lower(argsProto).code.empty(), "args() lowers on the Linux target");
-  check(loweringThrowsOn(Target::winX64(), argsProto, "args() needs a process argument vector"),
-        "args() on a freestanding Windows image names the missing argument vector");
+  check(!lowerToX64(Target::winX64(), argsProto, CodeGen{}).code.empty(),
+        "args() lowers on the freestanding Windows target");
+  check(!lowerToX64(Target::winX64(), argsProto, CodeGen{}, LinkMode::Hosted).code.empty(),
+        "args() lowers on the hosted Windows target");
   check(loweringThrowsOn(Target::bareMetalX64(), argsProto, "args() needs a process argument vector"),
         "args() on bare metal names the missing argument vector");
 
@@ -208,15 +273,14 @@ static void testBackingTargetGates() {
           "a directory builtin on bare metal names the missing file system");
   }
 
-  // `input()` reads the keyboard through `entry.read`, which only the bare-metal
-  // prelude binds: on a hosted target it names the limitation instead of the
-  // generic unassigned-global error.
+  // `input()` reads through `entry.read`, which every prelude binds now: the
+  // keyboard on bare metal and a line reader over standard input elsewhere.
   auto inputProto = makeProto({instr(OpCode::GETGLOBAL, 0, 0), instr(OpCode::HALT)},
                               {Value(std::string("input"))}, 1);
-  check(loweringThrowsOn(Target::linuxX64(), inputProto, "input() needs a keyboard"),
-        "input() on Linux names the missing keyboard");
-  check(loweringThrowsOn(Target::winX64(), inputProto, "input() needs a keyboard"),
-        "input() on Windows names the missing keyboard");
+  check(!lowerToX64(Target::linuxX64(), inputProto, CodeGen{}).code.empty(),
+        "input() lowers on the Linux target");
+  check(!lowerToX64(Target::winX64(), inputProto, CodeGen{}).code.empty(),
+        "input() lowers on the Windows target");
   check(!lowerToX64(Target::bareMetalX64(), inputProto, CodeGen{}).code.empty(),
         "input() lowers on the bare-metal target");
 
@@ -1360,9 +1424,11 @@ static void testExecCompiledCapture() {
 #endif  // LOWER_EXEC_TESTS
 
 int main() {
+  testSelfLessMethodKeepsTheTableShareable();
+  testFieldBuilderIsFilledInPlace();
   testDiagnosticsAreOptIn();
   testImageIsSelfContained();
-  testMemSizeTargetGate();
+  testMemSizeSeededEverywhere();
   testBackingTargetGates();
   testCollectionsLower();
   testIterOperandsLower();

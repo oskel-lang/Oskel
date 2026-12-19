@@ -5,13 +5,18 @@
 
 #include "platform.h"
 
-// Development-engine Platform implementation.
-//
-// This is the only implementation allowed to use libc and the C++ standard
-// library; the freestanding AOT runtime (PHASE 7c) provides its own. It keeps
-// no state of its own: standard descriptors 0/1/2 map to the C++ streams and
-// every other descriptor is the host's real file descriptor, so `open` and
-// `close` behave exactly like the C runtime's.
+/**
+ * The development engine's `Platform`.
+ *
+ * This is the only implementation allowed to use libc and the C++ standard
+ * library; the freestanding AOT runtime provides its own. It keeps no state of
+ * its own: standard descriptors 0/1/2 map to the C++ streams and every other
+ * descriptor is the host's real file descriptor, so `open` and `close` behave
+ * exactly like the C runtime's.
+ *
+ * Every member implements the contract documented on `Platform`; only the
+ * differences are noted here.
+ */
 class PlatformPosix final : public Platform {
  public:
   void write(int fd, const char* data, std::size_t length) override;
@@ -19,11 +24,12 @@ class PlatformPosix final : public Platform {
   void flush(int fd) override;
   std::size_t read(int fd, char* buffer, std::size_t length) override;
 
-  int open(const char* path, OpenMode mode) override;
+  int open(const char* path, OpenMode mode, unsigned permission = 0644) override;
   void close(int fd) override;
   bool seek(int fd, std::int64_t offset, SeekOrigin origin) override;
   std::int64_t tell(int fd) override;
-  int waitReadable(const int* fds, std::size_t count, int timeoutMs, int* ready) override;
+  int waitReadable(const std::int64_t* fds, std::size_t count, int timeoutMs,
+                   std::int64_t* ready) override;
 
   bool remove(const char* path) override;
   bool rename(const char* from, const char* to) override;

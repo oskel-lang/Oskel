@@ -1,0 +1,148 @@
+/**
+ * `std.ui.widgets.Button` is a class module: one file, one public class.
+ */
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+/**
+ * A blue button with white text and distinct hover/pressed shades.
+ * `withStyle` and `withStates` replace the colours after construction.
+ */
+class Button extends Component implements contracts.Interactive {
+  label: string;
+  onClick: function;
+  icon: string = "";
+  size: int = 14;
+  background: int = 0xFF2563EB;
+  hoverBackground: int = 0xFF1D4ED8;
+  pressedBackground: int = 0xFF1E40AF;
+  color: int = 0xFFFFFFFF;
+  disabledBackground: int = 0xFFE5E7EB;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  weight: int = 400;
+  letterSpacing: int = 0;
+  gradient: bool = false;
+  gradientTo: int = 0;
+  shadowColor: int = 0;
+  shadowBlur: int = 0;
+  shadowDy: int = 0;
+
+  /** Creates the widget. */
+  fn init(label: string, onClick: function) {
+    self.label = label;
+    self.onClick = onClick;
+  }
+
+  /** Returns the widget with a vector `icon` instead of a text label. */
+  fn withIcon(icon: string) {
+    self.icon = icon;
+    return self;
+  }
+
+  /** Returns the widget with a font weight (100..900). */
+  fn withWeight(weight: int) {
+    self.weight = weight;
+    return self;
+  }
+
+  /** Returns the widget with extra space between code points. */
+  fn withLetterSpacing(spacing: int) {
+    self.letterSpacing = spacing;
+    return self;
+  }
+
+  /** Returns the widget with a two-stop vertical fill to `to`. */
+  fn withGradient(to: int) {
+    self.gradient = true;
+    self.gradientTo = to;
+    return self;
+  }
+
+  /** Returns the widget with a drop shadow. */
+  fn withShadow(color: int, blur: int, dy: int) {
+    self.shadowColor = color;
+    self.shadowBlur = blur;
+    self.shadowDy = dy;
+    return self;
+  }
+
+  /** Returns the widget with its colours set. */
+  fn withStyle(background: int, color: int) {
+    return self.withStates(background, background, background, color);
+  }
+
+  /** Returns the widget with its state colours set. */
+  fn withStates(background: int, hoverBackground: int, pressedBackground: int,
+  color: int) {
+    self.background = background;
+    self.hoverBackground = hoverBackground;
+    self.pressedBackground = pressedBackground;
+    self.color = color;
+    return self;
+  }
+
+  /** Measures the widget within `maxWidth` using `measure` for text. */
+  fn measure(maxWidth: int, measure: function): array {
+    var textWidth = 0;
+    if (self.weight != 400) {
+      textWidth = measure(self.label, self.size, self.weight);
+    } else {
+      textWidth = measure(self.label, self.size);
+    }
+    if (self.icon != "" && textWidth == 0) {
+      textWidth = self.size;
+    }
+    return [textWidth + 24, int(self.size * 1.4) + 16];
+  }
+
+  /** Appends the widget's display-list commands to `out`. */
+  fn collect(out: array) {
+    var fill = self.background;
+    if (self.disabled) {
+      fill = self.disabledBackground;
+    } else if (self.pressed) {
+      fill = self.pressedBackground;
+    } else if (self.hover) {
+      fill = self.hoverBackground;
+    }
+    let textColor = self.disabled ? self.disabledColor : self.color;
+    let surface = internal.pushRound(out, "rect", self.x, self.y, self.w,
+    self.h, fill, "", 0, self.radius);
+    if (self.shadowColor != 0) {
+      _ = internal.withShadow(surface, self.shadowColor, self.shadowBlur,
+      self.shadowDy);
+    }
+    if (self.gradient && !self.disabled) {
+      _ = internal.withGradient(surface, self.gradientTo, 0);
+    }
+    if (self.icon != "") {
+      internal.icon(out, self.icon,
+      self.x + int((self.w - self.size) / 2),
+      self.y + int((self.h - self.size) / 2), self.size, textColor);
+    } else {
+      // The label is centered in the inner box, so a button stretched by a
+      // Column keeps its text centered instead of pinned to the left edge.
+      let label = internal.push(out, "text", self.x + 12,
+      self.y + int((self.h + self.size) / 2),
+      self.w - 24, self.size, textColor, self.label, self.size);
+      _ = internal.withTextStyle(label, self.weight, 1, self.letterSpacing);
+    }
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",
+      self.focusWidth);
+    }
+  }
+
+  /** Activates the widget; true when it handled the activation. */
+  fn activate(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    self.onClick();
+    return true;
+  }
+}

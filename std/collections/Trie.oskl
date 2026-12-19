@@ -1,0 +1,171 @@
+/**
+ * `std.collections.Trie` is a class module: one file, one public class.
+ * The PascalCase file name is what makes `import std.collections.Trie;` bind
+ * the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A prefix tree over strings.
+ *
+ *   import std.collections.Trie;
+ *
+ *   let t = Trie();
+ *   t.insert("car").insert("cart").insert("cat");
+ *   t.contains("car")     // true
+ *   t.startsWith("ca")    // true
+ *   t.words()             // ["car", "cart", "cat"]
+ *
+ * Each node is a map with `end` and `children`; a child is keyed by one
+ * character. `words()` walks the children in insertion order, not sorted
+ * order. Removing the last word under a branch prunes the empty nodes.
+ */
+
+/** A prefix tree over strings. */
+class Trie {
+  /** The root node: `{end: false, children: {}}`. */
+  _root: map;
+  /** How many distinct words the trie holds. */
+  _count: int = 0;
+
+  /** Creates an empty trie. */
+  fn init(): void {
+    self._root = {"end": false, "children": {}};
+    self._count = 0;
+  }
+
+  // A fresh node with no children and no word terminator.
+  fn _node(): map {
+    return {"end": false, "children": {}};
+  }
+
+  // The node reached by `word`, or `nil` when the path is missing.
+  fn _find(word: string): any {
+    var node = self._root;
+    for ch in word {
+      let children = node["children"];
+      let next = children[ch];
+      if (next == nil) {
+        return nil;
+      }
+      node = next;
+    }
+    return node;
+  }
+
+  /** Inserts `word` and returns the trie, for chaining. */
+  fn insert(word: string): Trie {
+    if (type(word) != "string") {
+      panic("Trie.insert: the word must be a string");
+    }
+    var node = self._root;
+    for ch in word {
+      let children = node["children"];
+      var next = children[ch];
+      if (next == nil) {
+        next = self._node();
+        children[ch] = next;
+      }
+      node = next;
+    }
+    if (!node["end"]) {
+      node["end"] = true;
+      self._count = self._count + 1;
+    }
+    return self;
+  }
+
+  /** True when `word` was inserted. */
+  fn contains(word: string): bool {
+    let node = self._find(word);
+    if (node == nil) {
+      return false;
+    }
+    return node["end"];
+  }
+
+  /** True when any inserted word starts with `prefix`. */
+  fn startsWith(prefix: string): bool {
+    return self._find(prefix) != nil;
+  }
+
+  /** Removes `word`; returns whether it was present. */
+  fn remove(word: string): bool {
+    var node = self._root;
+    let parents = [];
+    let chars = [];
+    for ch in word {
+      let children = node["children"];
+      let next = children[ch];
+      if (next == nil) {
+        return false;
+      }
+      parents[len(parents)] = node;
+      chars[len(chars)] = ch;
+      node = next;
+    }
+    if (!node["end"]) {
+      return false;
+    }
+    node["end"] = false;
+    self._count = self._count - 1;
+    var i = len(parents) - 1;
+    while (i >= 0) {
+      let parent = parents[i];
+      let child = parent["children"][chars[i]];
+      let grandchildren = child["children"];
+      if (!child["end"] && len(grandchildren) == 0) {
+        parent["children"].delete(chars[i]);
+      } else {
+        break;
+      }
+      i = i - 1;
+    }
+    return true;
+  }
+
+  // Depth-first collection of the words below `node`.
+  fn _collect(node: map, prefix: string, out: array): void {
+    if (node["end"]) {
+      out[len(out)] = prefix;
+    }
+    let children = node["children"];
+    for ch, child in children {
+      self._collect(child, prefix + ch, out);
+    }
+  }
+
+  /** Returns every word in depth-first insertion order. */
+  fn words(): array {
+    let out = [];
+    self._collect(self._root, "", out);
+    return out;
+  }
+
+  /** Alias for `words`. */
+  fn keys(): array {
+    return self.words();
+  }
+
+  /** Calls `f(word)` for every word. */
+  fn each(f: function): Trie {
+    for word in self.words() {
+      f(word);
+    }
+    return self;
+  }
+
+  /** Returns how many distinct words the trie holds. */
+  fn size(): int {
+    return self._count;
+  }
+
+  /** True when the trie holds no words. */
+  fn isEmpty(): bool {
+    return self._count == 0;
+  }
+
+  /** Empties the trie and returns it. */
+  fn clear(): Trie {
+    self._root = {"end": false, "children": {}};
+    self._count = 0;
+    return self;
+  }
+}

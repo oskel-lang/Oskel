@@ -1,0 +1,5 @@
+// expect-exit: 65
+// A union target is the same shape as a nullable one: `match` asks for the
+// alternatives one arm at a time, and each arm is the cast it needs.
+var value: any = 1;
+print(value as int | string);

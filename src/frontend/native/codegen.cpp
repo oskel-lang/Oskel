@@ -224,6 +224,49 @@ void CodeGen::modRmDisp(std::uint8_t regField, std::uint8_t rm, std::int64_t dis
   }
 }
 
+void CodeGen::modRmSib(std::uint8_t regField, std::uint8_t base, std::uint8_t index, int scale,
+                       std::int64_t disp) {
+  if ((index & 7) == 4) {
+    throw std::logic_error("codegen: rsp/r12 cannot be a SIB index register");
+  }
+  std::uint8_t scaleBits = 0;
+  switch (scale) {
+    case 1:
+      scaleBits = 0;
+      break;
+    case 2:
+      scaleBits = 1;
+      break;
+    case 4:
+      scaleBits = 2;
+      break;
+    case 8:
+      scaleBits = 3;
+      break;
+    default:
+      throw std::logic_error("codegen: invalid SIB scale");
+  }
+
+  const std::uint8_t lowBase = static_cast<std::uint8_t>(base & 7);
+  const bool baseNeedsDisp = lowBase == 5;  // rbp/r13: mod=00 means no base
+  std::uint8_t mod;
+  if (disp == 0 && !baseNeedsDisp) {
+    mod = 0x00;
+  } else if (disp >= -128 && disp <= 127) {
+    mod = 0x01;
+  } else {
+    mod = 0x02;
+  }
+
+  emitByte(static_cast<std::uint8_t>((mod << 6) | ((regField & 7) << 3) | 0x04));
+  emitByte(static_cast<std::uint8_t>((scaleBits << 6) | ((index & 7) << 3) | lowBase));
+  if (mod == 0x01) {
+    emitByte(static_cast<std::uint8_t>(static_cast<std::int8_t>(disp)));
+  } else if (mod == 0x02) {
+    emit32(static_cast<std::int32_t>(disp));
+  }
+}
+
 void CodeGen::movImm(X64Reg dst, std::int64_t value) {
   std::uint8_t d = enc(dst);
   if (value >= -2147483648LL && value <= 2147483647LL) {
@@ -353,6 +396,29 @@ void CodeGen::movImmToMem32(X64Reg base, std::int64_t disp, std::int64_t value) 
   emit32(static_cast<std::int32_t>(value));
 }
 
+void CodeGen::movImmToMemSized(X64Reg base, std::int64_t disp, std::int64_t value,
+                               OperandSize size) {
+  if (size == OperandSize::Qword) {
+    movImmToMem(base, disp, value);
+    return;
+  }
+  if (size == OperandSize::Dword) {
+    movImmToMem32(base, disp, value);
+    return;
+  }
+  std::uint8_t b = enc(base);
+  const bool byteForm = size == OperandSize::Byte;
+  if (!byteForm) emitByte(0x66);
+  rex(false, 0, false, 0, b);
+  emitByte(byteForm ? 0xC6 : 0xC7);
+  modRmDisp(0, b, disp);
+  if (byteForm) {
+    emitByte(static_cast<std::uint8_t>(value));
+  } else {
+    emit16(static_cast<std::uint16_t>(value));
+  }
+}
+
 // mov r/m8, imm8: opcode C6 /0. `storeToMem` covers 64-bit stores only; the
 // integer-to-text routine writes individual characters, so it needs the
 // byte form. No REX.W, but a REX prefix still selects spl/bpl/sil/dil.
@@ -376,6 +442,69 @@ void CodeGen::movByteToMem(X64Reg base, std::int64_t disp, X64Reg src) {
   emitByte(byte);
   emitByte(0x88);
   modRmDisp(s, b, disp);
+}
+
+// High-byte forms. A REX prefix is never emitted: with one, ModRM codes 4-7
+// name spl/bpl/sil/dil instead of ah/ch/dh/bh. The caller has already rejected
+// every operand that would require REX (r8-r15, or spl/bpl/sil/dil).
+void CodeGen::movHighByteReg(std::uint8_t dst, std::uint8_t src) {
+  emitByte(0x88);  // mov r/m8, r8
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((src & 7) << 3) | (dst & 7)));
+}
+
+void CodeGen::movHighByteImm(std::uint8_t dst, std::int64_t value) {
+  emitByte(static_cast<std::uint8_t>(0xB0 + (dst & 7)));  // mov r8, imm8
+  emitByte(static_cast<std::uint8_t>(value));
+}
+
+void CodeGen::movHighByteToMem(std::uint8_t src, X64Reg base, std::int64_t disp) {
+  emitByte(0x88);
+  modRmDisp(src, enc(base), disp);
+}
+
+void CodeGen::movHighByteToMemIndexed(std::uint8_t src, X64Reg base, X64Reg index, int scale,
+                                      std::int64_t disp) {
+  emitByte(0x88);
+  modRmSib(src, enc(base), enc(index), scale, disp);
+}
+
+void CodeGen::movHighByteFromMem(std::uint8_t dst, X64Reg base, std::int64_t disp) {
+  emitByte(0x8A);
+  modRmDisp(dst, enc(base), disp);
+}
+
+void CodeGen::movHighByteFromMemIndexed(std::uint8_t dst, X64Reg base, X64Reg index, int scale,
+                                        std::int64_t disp) {
+  emitByte(0x8A);
+  modRmSib(dst, enc(base), enc(index), scale, disp);
+}
+
+void CodeGen::aluHighByteReg(AluOp op, std::uint8_t dst, std::uint8_t src) {
+  emitByte(aluOpcode(op, true));
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((src & 7) << 3) | (dst & 7)));
+}
+
+void CodeGen::aluHighByteImm(AluOp op, std::uint8_t dst, std::int64_t value) {
+  emitByte(0x80);
+  emitByte(static_cast<std::uint8_t>(0xC0 | (aluDigit(op) << 3) | (dst & 7)));
+  emitByte(static_cast<std::uint8_t>(value));
+}
+
+void CodeGen::shiftHighByte(std::uint8_t dst, bool left, bool byCl, std::uint8_t count) {
+  emitByte(byCl ? 0xD2 : 0xC0);
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((left ? 4 : 5) << 3) | (dst & 7)));
+  if (!byCl) emitByte(count);
+}
+
+void CodeGen::testHighByteImm(std::uint8_t dst, std::int64_t value) {
+  emitByte(0xF6);  // test r/m8, imm8 (/0)
+  emitByte(static_cast<std::uint8_t>(0xC0 | (dst & 7)));
+  emitByte(static_cast<std::uint8_t>(value));
+}
+
+void CodeGen::testHighByteReg(std::uint8_t dst, std::uint8_t src) {
+  emitByte(0x84);  // test r/m8, r8
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((src & 7) << 3) | (dst & 7)));
 }
 
 void CodeGen::leaRip(X64Reg dst, std::int32_t ripDelta) {
@@ -725,6 +854,76 @@ void CodeGen::leaMemSized(X64Reg dst, X64Reg base, std::int64_t disp, OperandSiz
   modRmDisp(d, b, disp);
 }
 
+void CodeGen::movToMemIndexedSized(X64Reg base, X64Reg index, int scale, std::int64_t disp,
+                                   X64Reg src, OperandSize size) {
+  std::uint8_t b = enc(base);
+  std::uint8_t i = enc(index);
+  std::uint8_t s = enc(src);
+  const bool byteForm = size == OperandSize::Byte;
+  if (size == OperandSize::Word) emitByte(0x66);
+  rex(size == OperandSize::Qword, s, true, i, b, byteForm);
+  emitByte(byteForm ? 0x88 : 0x89);
+  modRmSib(s, b, i, scale, disp);
+}
+
+void CodeGen::movFromMemIndexedSized(X64Reg dst, X64Reg base, X64Reg index, int scale,
+                                     std::int64_t disp, OperandSize size) {
+  std::uint8_t d = enc(dst);
+  std::uint8_t b = enc(base);
+  std::uint8_t i = enc(index);
+  const bool byteForm = size == OperandSize::Byte;
+  if (size == OperandSize::Word) emitByte(0x66);
+  rex(size == OperandSize::Qword, d, true, i, b, byteForm);
+  emitByte(byteForm ? 0x8A : 0x8B);
+  modRmSib(d, b, i, scale, disp);
+}
+
+void CodeGen::leaMemIndexedSized(X64Reg dst, X64Reg base, X64Reg index, int scale,
+                                 std::int64_t disp, OperandSize size) {
+  if (size == OperandSize::Byte) {
+    throw std::logic_error("codegen: lea has no byte form");
+  }
+  std::uint8_t d = enc(dst);
+  std::uint8_t b = enc(base);
+  std::uint8_t i = enc(index);
+  if (size == OperandSize::Word) emitByte(0x66);
+  rex(size == OperandSize::Qword, d, true, i, b);
+  emitByte(0x8D);
+  modRmSib(d, b, i, scale, disp);
+}
+
+void CodeGen::movImmToMemIndexed(X64Reg base, X64Reg index, int scale, std::int64_t disp,
+                                 std::int64_t value) {
+  std::uint8_t b = enc(base);
+  std::uint8_t i = enc(index);
+  rex(true, 0, true, i, b);
+  emitByte(0xC7);
+  modRmSib(0, b, i, scale, disp);
+  emit32(static_cast<std::int32_t>(value));
+}
+
+void CodeGen::movImmToMemIndexedSized(X64Reg base, X64Reg index, int scale, std::int64_t disp,
+                                      std::int64_t value, OperandSize size) {
+  if (size == OperandSize::Qword) {
+    movImmToMemIndexed(base, index, scale, disp, value);
+    return;
+  }
+  std::uint8_t b = enc(base);
+  std::uint8_t i = enc(index);
+  const bool byteForm = size == OperandSize::Byte;
+  if (size == OperandSize::Word) emitByte(0x66);
+  rex(false, 0, true, i, b);
+  emitByte(byteForm ? 0xC6 : 0xC7);
+  modRmSib(0, b, i, scale, disp);
+  if (byteForm) {
+    emitByte(static_cast<std::uint8_t>(value));
+  } else if (size == OperandSize::Word) {
+    emit16(static_cast<std::uint16_t>(value));
+  } else {
+    emit32(static_cast<std::int32_t>(value));
+  }
+}
+
 void CodeGen::aluRegSized(AluOp op, X64Reg dst, X64Reg src, OperandSize size) {
   if (size == OperandSize::Qword) {
     switch (op) {
@@ -858,6 +1057,16 @@ void CodeGen::bsrReg(X64Reg dst, X64Reg src) {
   rex(true, d, false, 0, s);
   emitByte(0x0F);
   emitByte(0xBD);
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((d & 0x07) << 3) | (s & 0x07)));
+}
+
+// bsf r64, r/m64: 0F BC /r with REX.W.
+void CodeGen::bsfReg(X64Reg dst, X64Reg src) {
+  std::uint8_t d = enc(dst);
+  std::uint8_t s = enc(src);
+  rex(true, d, false, 0, s);
+  emitByte(0x0F);
+  emitByte(0xBC);
   emitByte(static_cast<std::uint8_t>(0xC0 | ((d & 0x07) << 3) | (s & 0x07)));
 }
 
@@ -1061,6 +1270,46 @@ void CodeGen::movqFromXmm(X64Reg dst, int xmm) {
   emitByte(static_cast<std::uint8_t>(0xC0 | ((s & 0x07) << 3) | (d & 0x07)));
 }
 
+void CodeGen::movdquToXmm(int xmm, X64Reg base, std::int64_t disp) {
+  sseMemOp(0xF3, 0x6F, xmm, base, disp);
+}
+
+void CodeGen::movdToXmm(int xmm, X64Reg src) {
+  // 66 0F 6E /r: reg field = xmm (REX.R), rm field = GPR (REX.B). No REX.W:
+  // the low 32 bits of the GPR are the source.
+  std::uint8_t d = static_cast<std::uint8_t>(xmm - kXmmBase);
+  std::uint8_t s = enc(src);
+  std::uint8_t byte = 0x40;
+  if (d >= 8) byte |= 0x04;
+  if (s >= 8) byte |= 0x01;
+  emitByte(0x66);
+  if (byte != 0x40) emitByte(byte);
+  emitByte(0x0F);
+  emitByte(0x6E);
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((d & 0x07) << 3) | (s & 0x07)));
+}
+
+void CodeGen::pshufd(int dstXmm, int srcXmm, std::uint8_t imm) {
+  sseRegOp(0x66, 0x70, dstXmm, srcXmm);
+  emitByte(imm);
+}
+
+void CodeGen::pcmpeqb(int dstXmm, int srcXmm) { sseRegOp(0x66, 0x74, dstXmm, srcXmm); }
+
+void CodeGen::pmovmskb(X64Reg dst, int xmm) {
+  // 66 0F D7 /r: reg field = GPR destination (REX.R), rm field = xmm (REX.B).
+  std::uint8_t d = enc(dst);
+  std::uint8_t s = static_cast<std::uint8_t>(xmm - kXmmBase);
+  std::uint8_t byte = 0x40;
+  if (d >= 8) byte |= 0x04;
+  if (s >= 8) byte |= 0x01;
+  emitByte(0x66);
+  if (byte != 0x40) emitByte(byte);
+  emitByte(0x0F);
+  emitByte(0xD7);
+  emitByte(static_cast<std::uint8_t>(0xC0 | ((d & 0x07) << 3) | (s & 0x07)));
+}
+
 void CodeGen::sseMemOp(std::uint8_t prefix, std::uint8_t opcode, int xmm, X64Reg base,
                        std::int64_t disp) {
   std::uint8_t d = static_cast<std::uint8_t>(xmm - kXmmBase);
@@ -1085,6 +1334,33 @@ void CodeGen::movsdFromXmm(X64Reg base, std::int64_t disp, int xmm) {
   // exactly what `storeToMem` emits; routing through it keeps one single
   // implementation of the SSE store encoding.
   storeToMem(base, disp, static_cast<std::uint8_t>(xmm), true);
+}
+
+void CodeGen::sseMemOpIndexed(std::uint8_t prefix, std::uint8_t opcode, int xmm, X64Reg base,
+                              X64Reg index, int scale, std::int64_t disp) {
+  std::uint8_t d = static_cast<std::uint8_t>(xmm - kXmmBase);
+  std::uint8_t b = enc(base);
+  std::uint8_t i = enc(index);
+  // REX.R selects xmm8-15 in the reg field; REX.X/REX.B select r8-r15 in the
+  // SIB index/base fields.
+  std::uint8_t byte = 0x40;
+  if (d >= 8) byte |= 0x04;
+  if (i >= 8) byte |= 0x02;
+  if (b >= 8) byte |= 0x01;
+  if (prefix != 0) emitByte(prefix);
+  if (byte != 0x40) emitByte(byte);
+  emitByte(0x0F);
+  emitByte(opcode);
+  modRmSib(d, b, i, scale, disp);
+}
+
+void CodeGen::movsdToXmmIndexed(int xmm, X64Reg base, X64Reg index, int scale, std::int64_t disp) {
+  sseMemOpIndexed(0xF2, 0x10, xmm, base, index, scale, disp);
+}
+
+void CodeGen::movsdFromXmmIndexed(X64Reg base, X64Reg index, int scale, std::int64_t disp,
+                                  int xmm) {
+  sseMemOpIndexed(0xF2, 0x11, xmm, base, index, scale, disp);
 }
 
 void CodeGen::cvttsd2si(X64Reg dst, int srcXmm) {
@@ -1179,6 +1455,23 @@ void CodeGen::leaRipExternal(X64Reg dst, const std::string& symbol) {
   externalRefs_.push_back(std::move(ref));
 }
 
+// `lea dst, [rip + .data + offset]`: the same encoding as `leaRipExternal`,
+// but the relocation names the object's own `.data` section and carries the
+// offset as its addend.
+void CodeGen::leaRipData(X64Reg dst, std::int64_t offset) {
+  std::uint8_t d = enc(dst);
+  rex(true, d, false, 0, 5);
+  emitByte(0x8D);
+  emitByte(static_cast<std::uint8_t>((0x00 << 6) | ((d & 0x07) << 3) | 0x05));
+  ExternalRef ref;
+  ref.patchAt = code_.size();
+  ref.call = false;
+  ref.sectionRelative = true;
+  ref.addend = offset;
+  for (int i = 0; i < 4; ++i) put8(code_, 0);
+  externalRefs_.push_back(std::move(ref));
+}
+
 void CodeGen::exportSymbol(const std::string& name, std::size_t offset) {
   exportedSymbols_.push_back(ExportedSymbol{name, offset});
 }
@@ -1229,6 +1522,8 @@ void CodeGen::syscallInsn() {
 }
 
 void CodeGen::retInsn() { emitByte(0xC3); }
+
+void CodeGen::leaveInsn() { emitByte(0xC9); }
 
 void CodeGen::ud2() {
   emitByte(0x0F);

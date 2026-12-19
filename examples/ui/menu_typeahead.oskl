@@ -1,0 +1,58 @@
+// A focused menu where typing a prefix jumps to the matching row.
+//
+//   oskel examples/ui/menu_typeahead.oskl
+//   oskel examples/ui/menu_typeahead.oskl --dump 2
+//   python3 tools/capture_ui_screenshots.py --only menu_typeahead --gif
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 420;
+const HEIGHT = 300;
+
+let theme = ui.darkTheme();
+let menu = ui.Menu(["Open", "Save", "Save As", "Close", "Settings"], nil);
+let root = ui.Window("Oskel menu typeahead", WIDTH, HEIGHT,
+ui.Padding(24, ui.Column(14, [
+ui.Text("Type a prefix to jump", theme.fontHeading),
+ui.Text("Try s, sa or set.", theme.fontBody).withColor(theme.muted),
+menu,
+])));
+root.background = theme.background;
+ui.applyTheme(root, theme);
+
+fn main(): void {
+  let argv = args();
+  if (len(argv) > 0 && argv[0] == "--dump") {
+    let step = len(argv) > 1 ? int(argv[1]) : 2;
+    ui.layout(root, WIDTH, HEIGHT);
+    if (step >= 1) {
+      _ = menu.typeahead("s");
+    }
+    if (step >= 2) {
+      _ = menu.typeahead("a");
+    }
+    if (step >= 3) {
+      _ = menu.typeahead("v");
+    }
+    if (step >= 4) {
+      _ = menu.typeahead("e");
+    }
+    if (step >= 5) {
+      _ = menu.typeahead("t");
+    }
+    ui.layout(root, WIDTH, HEIGHT);
+    print(json.stringify({
+      "width": WIDTH,
+      "height": HEIGHT,
+      "background": root.background,
+      "commands": ui.commands(root),
+      "tree": ui.describe(root),
+    }));
+  } else {
+    ui_window.run("Oskel menu typeahead", root, WIDTH, HEIGHT, 0);
+  }
+}
+
+main();

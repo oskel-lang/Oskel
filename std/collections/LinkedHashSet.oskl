@@ -1,0 +1,123 @@
+/**
+ * `std.collections.LinkedHashSet` is a class module: one file, one public
+ * class. The PascalCase file name is what makes
+ * `import std.collections.LinkedHashSet;` bind the class itself instead of
+ * the module table (docs/language.md §18.6).
+ *
+ * An insertion-ordered set of unique values.
+ *
+ *   import std.collections.LinkedHashSet;
+ *
+ *   let s = LinkedHashSet();
+ *   s.add("b").add("a").add("b");
+ *   s.toArray()    // ["b", "a"]
+ *
+ * It is the explicit insertion-ordered spelling of `HashSet`; the underlying
+ * `Set` engine already preserves first-seen order.
+ */
+import std.collections.Set as Set;
+
+/** An insertion-ordered set; the explicit `LinkedHashSet` spelling. */
+class LinkedHashSet {
+  /** The underlying insertion-ordered set. */
+  _inner: Set;
+
+  /** Creates an empty set. */
+  fn init(): void {
+    self._inner = Set();
+  }
+
+  /** Adds `value` when it is not present and returns the set. */
+  fn add(value: any): LinkedHashSet {
+    self._inner.add(value);
+    return self;
+  }
+
+  /** Adds every element of `values` and returns the set. */
+  fn addAll(values: array): LinkedHashSet {
+    self._inner.addAll(values);
+    return self;
+  }
+
+  /** Removes `value`; returns whether it was present. */
+  fn remove(value: any): bool {
+    return self._inner.remove(value);
+  }
+
+  /** True when `value` is in the set. */
+  fn contains(value: any): bool {
+    return self._inner.contains(value);
+  }
+
+  /** Returns how many elements the set holds. */
+  fn size(): int {
+    return self._inner.size();
+  }
+
+  /** True when the set holds no elements. */
+  fn isEmpty(): bool {
+    return self._inner.isEmpty();
+  }
+
+  /** Empties the set and returns it. */
+  fn clear(): LinkedHashSet {
+    self._inner.clear();
+    return self;
+  }
+
+  /** Returns a copy of the elements, first-seen order. */
+  fn toArray(): array {
+    return self._inner.toArray();
+  }
+
+  /** Calls `f(element)` for every element, first-seen order. */
+  fn each(f: function): LinkedHashSet {
+    self._inner.each(f);
+    return self;
+  }
+
+  /** Returns a new set with the elements of both sets. */
+  fn union(other: LinkedHashSet): LinkedHashSet {
+    let out = LinkedHashSet();
+    out.addAll(self.toArray());
+    out.addAll(other.toArray());
+    return out;
+  }
+
+  /** Returns a new set with the elements present in both sets. */
+  fn intersection(other: LinkedHashSet): LinkedHashSet {
+    let out = LinkedHashSet();
+    for value in self.toArray() {
+      if (other.contains(value)) {
+        out.add(value);
+      }
+    }
+    return out;
+  }
+
+  /** Returns a new set with the elements of this set that `other` lacks. */
+  fn difference(other: LinkedHashSet): LinkedHashSet {
+    let out = LinkedHashSet();
+    for value in self.toArray() {
+      if (!other.contains(value)) {
+        out.add(value);
+      }
+    }
+    return out;
+  }
+
+  /** True when every element of this set is in `other`. */
+  fn isSubsetOf(other: LinkedHashSet): bool {
+    for value in self.toArray() {
+      if (!other.contains(value)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** True when both sets hold the same elements. */
+  fn equals(other: LinkedHashSet): bool {
+    return self.size() == other.size() && self.isSubsetOf(other);
+  }
+}

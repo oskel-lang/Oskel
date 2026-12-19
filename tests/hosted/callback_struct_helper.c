@@ -18,6 +18,12 @@ typedef struct {
   double b;
 } Mixed;
 
+typedef struct {
+  Point p;
+  int n;
+} Outer;
+
 Point call_point(Point (*cb)(void)) { return cb(); }
 Big call_big(Big (*cb)(void)) { return cb(); }
 Mixed call_mixed(Mixed (*cb)(void)) { return cb(); }
+Outer call_outer(Outer (*cb)(void)) { return cb(); }

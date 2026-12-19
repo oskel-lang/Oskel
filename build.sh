@@ -1,7 +1,8 @@
 #!/usr/bin/env sh
 # Builds the development engine into build/oskel, the host compiler into
-# build/oskelc, the binding generator into build/bindgen and the linter into
-# build/oskelint.
+# build/oskelc, the binding generator into build/bindgen, the linter into
+# build/oskelint, the formatter into build/oskel-fmt and the language server
+# into build/oskel-lsp.
 # Usage: ./build.sh
 #   CXX=clang++ ./build.sh
 #   CXXFLAGS="-O0 -g" ./build.sh
@@ -82,11 +83,16 @@ echo "Built build/oskelld"
 "$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/bindgen tools/bindgen.cpp tools/cxxbind.cpp tools/bindgen_main.cpp
 echo "Built build/bindgen"
 
-# The project and package manager: another standalone tool, so it is built on
-# its own. It drives `oskel`/`oskelc` as child processes and links no engine
-# code.
-"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/oskelp tools/oskelp.cpp tools/oskelp_main.cpp
+# The project and package manager: the implementation is the Oskel program in
+# tools/oskelp/src. This small launcher finds `oskel` and runs the VM on it; it
+# links no engine code.
+"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/oskelp tools/oskelp_launcher.cpp
 echo "Built build/oskelp"
+
+# The documentation generator: also an Oskel program in tools/oskeldoc/src, and
+# also a launcher that links no engine code.
+"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/oskeldoc tools/oskeldoc_launcher.cpp
+echo "Built build/oskeldoc"
 
 # The linter. Unlike the two tools above it links the engine, because its rule
 # asks `registerBuiltins` which names are builtins instead of keeping a second
@@ -95,3 +101,17 @@ echo "Built build/oskelp"
 "$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/oskelint \
     tools/oskelint.cpp tools/oskelint_main.cpp $FRONTEND_SOURCES $RUNTIME_SOURCES $SDL3_LIBS
 echo "Built build/oskelint"
+
+# The formatter. It shares the compiler's token stream (`lexWithTrivia`) and
+# links the front end only, so it carries no VM.
+# shellcheck disable=SC2086
+"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/oskel-fmt \
+    tools/oskel_fmt_main.cpp $FRONTEND_SOURCES
+echo "Built build/oskel-fmt"
+
+# The language server. It shares the front end with the compiler and the
+# formatter, so an editor sees the same diagnostics and the same layout.
+# shellcheck disable=SC2086
+"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/oskel-lsp \
+    tools/oskel_lsp_main.cpp tools/lsp_json.cpp $FRONTEND_SOURCES
+echo "Built build/oskel-lsp"

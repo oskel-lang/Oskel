@@ -1,0 +1,276 @@
+/**
+ * `std.collections.DelayQueue` is a class module: one file, one public class.
+ * The PascalCase file name is what makes `import std.collections.DelayQueue;`
+ * bind the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A blocking queue whose elements become available after a per-element delay.
+ *
+ *   import std.collections.concurrent;
+ *
+ *   let q = concurrent.DelayQueue();
+ *   q.put("later", 1000);
+ *   q.take()       // "later", after about one second
+ *
+ * `put`/`offer` take the value and a delay in milliseconds. The only wall
+ * clock the portable surface exposes is `time()`, in whole seconds, so a
+ * delay is rounded up to the next second; `take` parks until the earliest
+ * deadline has passed and `poll`/`peekOr` only answer an already-due value.
+ * `close` wakes a consumer parked on an empty queue, which then returns an
+ * error value. This module imports `std.thread`, so freestanding and
+ * WebAssembly images refuse it with the thread module's hosted-only error.
+ */
+import std.thread;
+
+/** A blocking queue ordered by per-element deadlines. */
+class DelayQueue {
+  _lock;
+  _notEmpty;
+  _items: array = [];
+  _closed: bool = false;
+
+  /** Creates an empty delay queue. */
+  fn init(): void {
+    self._lock = thread.Mutex();
+    self._notEmpty = thread.Condition();
+    self._items = [];
+    self._closed = false;
+  }
+
+  fn _swap(a: int, b: int): void {
+    let entry = self._items[a];
+    self._items[a] = self._items[b];
+    self._items[b] = entry;
+  }
+
+  fn _siftUp(index: int): void {
+    var i = index;
+    while (i > 0) {
+      let parent = int((i - 1) / 2);
+      if (self._items[i]["deadline"] >= self._items[parent]["deadline"]) {
+        break;
+      }
+      self._swap(i, parent);
+      i = parent;
+    }
+  }
+
+  fn _siftDown(index: int): void {
+    var i = index;
+    while (true) {
+      let left = 2 * i + 1;
+      let right = left + 1;
+      var best = i;
+      if (left < len(self._items) && self._items[left]["deadline"] < self._items[best]["deadline"]) {
+        best = left;
+      }
+      if (right < len(self._items) && self._items[right]["deadline"] < self._items[best]["deadline"]) {
+        best = right;
+      }
+      if (best == i) {
+        break;
+      }
+      self._swap(i, best);
+      i = best;
+    }
+  }
+
+  fn _popMin(): any {
+    let entry = self._items[0];
+    let last = self._items[len(self._items) - 1];
+    self._items = self._items[0: len(self._items) - 1];
+    if (len(self._items) > 0) {
+      self._items[0] = last;
+      self._siftDown(0);
+    }
+    return entry["value"];
+  }
+
+  fn _deadline(delayMs: int): int {
+    let seconds = int(ceil(double(delayMs) / 1000.0));
+    return time() + seconds;
+  }
+
+  fn _checkDelay(delayMs: int): void {
+    if (delayMs < 0) {
+      panic("DelayQueue: the delay must be zero or positive");
+    }
+  }
+
+  /** Adds `value` after `delayMs` milliseconds, rounded up to whole seconds. */
+  fn put(value: any, delayMs: int): DelayQueue {
+    self._checkDelay(delayMs);
+    self._lock.with(() => {
+      if (self._closed) {
+        panic("DelayQueue.put: the queue is closed");
+      }
+      self._items[len(self._items)] = {
+        value: value,
+        deadline: self._deadline(delayMs)
+      };
+      self._siftUp(len(self._items) - 1);
+      self._notEmpty.signal();
+    });
+    return self;
+  }
+
+  /** Adds `value` after `delayMs` without blocking; false after close. */
+  fn offer(value: any, delayMs: int): bool {
+    self._checkDelay(delayMs);
+    return self._lock.with(() => {
+      if (self._closed) {
+        return false;
+      }
+      self._items[len(self._items)] = {
+        value: value,
+        deadline: self._deadline(delayMs)
+      };
+      self._siftUp(len(self._items) - 1);
+      self._notEmpty.signal();
+      return true;
+    });
+  }
+
+  /** Waits for the earliest deadline and returns that value. */
+  fn take(): any {
+    self._lock.lock();
+    while (true) {
+      if (len(self._items) == 0) {
+        if (self._closed) {
+          self._lock.unlock();
+          return error("DelayQueue.take: the queue is closed");
+        }
+        self._notEmpty.wait(self._lock);
+      } else {
+        let entry = self._items[0];
+        let now = time();
+        if (now >= entry["deadline"]) {
+          let value = self._popMin();
+          self._lock.unlock();
+          return value;
+        }
+        var waitMs = (entry["deadline"] - now) * 1000;
+        if (waitMs < 1) {
+          waitMs = 1;
+        }
+        self._lock.unlock();
+        thread.pause(waitMs);
+        self._lock.lock();
+      }
+    }
+  }
+
+  /** Removes and returns the earliest value whose deadline passed, or `nil`. */
+  fn poll(): any {
+    return self._lock.with(() => {
+      if (len(self._items) == 0) {
+        return nil;
+      }
+      if (time() < self._items[0]["deadline"]) {
+        return nil;
+      }
+      return self._popMin();
+    });
+  }
+
+  /** Returns the earliest due value without removing it, or `fallback`. */
+  fn peekOr(fallback: any): any {
+    return self._lock.with(() => {
+      if (len(self._items) == 0) {
+        return fallback;
+      }
+      if (time() < self._items[0]["deadline"]) {
+        return fallback;
+      }
+      return self._items[0]["value"];
+    });
+  }
+
+  /** Returns how many values are queued. */
+  fn size(): int {
+    return self._lock.with(() => len(self._items));
+  }
+
+  /** True when the queue holds nothing. */
+  fn isEmpty(): bool {
+    return self.size() == 0;
+  }
+
+  /** Delay queues are unbounded. */
+  fn isFull(): bool {
+    return false;
+  }
+
+  /** Unbounded queues report -1. */
+  fn remainingCapacity(): int {
+    return -1;
+  }
+
+  /** The configured capacity; 0 means unbounded. */
+  fn capacity(): int {
+    return 0;
+  }
+
+  /** True after `close`. */
+  fn isClosed(): bool {
+    return self._lock.with(() => self._closed);
+  }
+
+  /** Closes the queue and wakes every parked caller. */
+  fn close(): DelayQueue {
+    self._lock.with(() => {
+      self._closed = true;
+      self._notEmpty.broadcast();
+    });
+    return self;
+  }
+
+  /** Removes and returns every value in deadline order. */
+  fn drain(): array {
+    return self._lock.with(() => {
+      let out = [];
+      while (len(self._items) > 0) {
+        out[len(out)] = self._popMin();
+      }
+      return out;
+    });
+  }
+
+  /** Empties the queue and returns it. */
+  fn clear(): DelayQueue {
+    self._lock.with(() => {
+      self._items = [];
+    });
+    return self;
+  }
+
+  /** True when `value` is queued (structural equality). */
+  fn contains(value: any): bool {
+    return self._lock.with(() => {
+      for entry in self._items {
+        if (entry["value"] == value) {
+          return true;
+        }
+      }
+      return false;
+    });
+  }
+
+  /** Returns a copy of the values in deadline order. */
+  fn toArray(): array {
+    let out = self._lock.with(() => self._items[0: len(self._items)]);
+    out.sort((a: any, b: any) => a["deadline"] < b["deadline"]);
+    let values = [];
+    for entry in out {
+      values[len(values)] = entry["value"];
+    }
+    return values;
+  }
+
+  /** Calls `f(value)` for every value in deadline order. */
+  fn each(f: function): DelayQueue {
+    for value in self.toArray() {
+      f(value);
+    }
+    return self;
+  }
+}

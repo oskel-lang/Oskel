@@ -55,6 +55,7 @@ extern "C" {
   fn SDL_SetWindowTitle(window: ptr, title: cstring): bool;
   fn SDL_SetWindowPosition(window: ptr, x: int32, y: int32): bool;
   fn SDL_GetWindowSize(window: ptr, w: ptr, h: ptr): bool;
+  fn SDL_GetWindowSizeInPixels(window: ptr, w: ptr, h: ptr): bool;
   fn SDL_CreateSurface(width: int32, height: int32, format: uint32): ptr;
   fn SDL_DestroySurface(surface: ptr): void;
   fn SDL_ReadSurfacePixel(surface: ptr, x: int32, y: int32, r: ptr, g: ptr, b: ptr, a: ptr): bool;
@@ -115,6 +116,7 @@ const SDL_WINDOW_HIGH_PIXEL_DENSITY = 0x00002000;
 const SDL_EVENT_QUIT = 0x00000100;
 const SDL_EVENT_WINDOW_EXPOSED = 0x00000204;
 const SDL_EVENT_WINDOW_RESIZED = 0x00000206;
+const SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED = 0x00000207;
 const SDL_EVENT_WINDOW_MOUSE_LEAVE = 0x0000020D;
 const SDL_EVENT_WINDOW_FOCUS_LOST = 0x0000020F;
 const SDL_EVENT_KEY_DOWN = 0x00000300;
@@ -136,6 +138,8 @@ const SDLK_A = 97;
 const SDLK_C = 99;
 const SDLK_V = 118;
 const SDLK_X = 120;
+const SDLK_Y = 121;
+const SDLK_Z = 122;
 const SDLK_DELETE = 127;
 const SDLK_HOME = 1073741898;
 const SDLK_PAGEUP = 1073741899;
@@ -174,9 +178,9 @@ const SDL_EVENT_WHEEL_MOUSE_Y_OFFSET = 40;
 // Little-endian 32-bit accessors over the byte buffer the pointer builtins own.
 fn loadU32(buffer: ptr, offset: int): int {
   return loadByte(buffer, offset)
-       | (loadByte(buffer, offset + 1) << 8)
-       | (loadByte(buffer, offset + 2) << 16)
-       | (loadByte(buffer, offset + 3) << 24);
+  | (loadByte(buffer, offset + 1) << 8)
+  | (loadByte(buffer, offset + 2) << 16)
+  | (loadByte(buffer, offset + 3) << 24);
 }
 
 fn storeU32(buffer: ptr, offset: int, value: int): void {
@@ -358,7 +362,7 @@ fn stopTextInput(window: ptr): bool {
 // `SDL_Rect` is four `int`s; the cursor is an offset from the rectangle's left
 // edge in window coordinates, not a byte index into the text.
 fn setTextInputArea(window: ptr, x: int, y: int, w: int, h: int,
-                    cursor: int): bool {
+cursor: int): bool {
   let rect = buffer(SDL_RECT_BYTES);
   storeU32(rect, 0, x);
   storeU32(rect, 4, y);
@@ -381,6 +385,10 @@ fn shiftDown(): bool {
 
 fn ctrlDown(): bool {
   return (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
+}
+
+fn altDown(): bool {
+  return (SDL_GetModState() & SDL_KMOD_ALT) != 0;
 }
 
 // Ctrl chords do not produce text input; AltGr arrives as Ctrl+Alt (or
@@ -468,7 +476,7 @@ fn updateTexture(texture: ptr, pixels: ptr, pitch: int): bool {
 // Upload one tightly packed rectangle. `pixels` starts at the rectangle's
 // top-left corner, so `pitch` is the rectangle's width in bytes.
 fn updateTextureRect(texture: ptr, x: int, y: int, w: int, h: int,
-                     pixels: ptr, pitch: int): bool {
+pixels: ptr, pitch: int): bool {
   let rect = buffer(SDL_RECT_BYTES);
   storeU32(rect, 0, x);
   storeU32(rect, 4, y);

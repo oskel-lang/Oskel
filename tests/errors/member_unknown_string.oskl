@@ -1,0 +1,8 @@
+// expect-exit: 65
+// expect-message: type 'string' has no member 'uppr'
+// A string answers a fixed set of methods, so a name outside it is a typo: the
+// runtime would raise `type 'string' has no member 'uppr'` only when the line
+// runs, and a native build would reject it at build time. The checker says so
+// where the name is written.
+let text: string = "x";
+print(text.uppr());

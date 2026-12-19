@@ -1,0 +1,206 @@
+/**
+ * `std.collections.ConcurrentMap` is a class module: one file, one public class.
+ * The PascalCase file name is what makes `import std.collections.ConcurrentMap;`
+ * bind the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A map safe to share between OS threads. Every operation holds one mutex, so
+ * a `put` from one worker is never observed half-written by another.
+ *
+ *   import std.collections.concurrent;
+ *
+ *   let m = concurrent.ConcurrentMap();
+ *   m.put("a", 1).put("b", 2);
+ *   m.update("a", (v: any) => v + 1);
+ *
+ * Keys are type-tagged, so `1` and `"1"` are different keys. `update` runs its
+ * callback while the map is locked; the callback must not call this map (that
+ * would deadlock a non-recursive mutex). `keys`, `values` and `entries` return
+ * copies, so iterating one does not hold the lock.
+ *
+ * This module imports `std.thread`, so a freestanding or WebAssembly image
+ * refuses it with the thread module's hosted-only error.
+ */
+import std.thread;
+import std.collections.key as keycodec;
+
+/** A mutex-protected map. */
+class ConcurrentMap {
+  _lock;
+  _values: map = {};
+  _present: map = {};
+  _originals: map = {};
+  _order: array = [];
+
+  /** Creates an empty concurrent map. */
+  fn init(): void {
+    self._lock = thread.Mutex();
+    self._values = {};
+    self._present = {};
+    self._originals = {};
+    self._order = [];
+  }
+
+  /** Stores `value` under `key` and returns the map, for chaining. */
+  fn put(key: any, value: any): ConcurrentMap {
+    self._lock.with(() => {
+      let encoded = keycodec.encode(key);
+      if (self._present[encoded] == nil) {
+        self._present[encoded] = true;
+        self._originals[encoded] = key;
+        self._order[len(self._order)] = encoded;
+      }
+      self._values[encoded] = value;
+    });
+    return self;
+  }
+
+  /** Stores `value` only when `key` is absent; returns whether it inserted. */
+  fn putIfAbsent(key: any, value: any): bool {
+    return self._lock.with(() => {
+      let encoded = keycodec.encode(key);
+      if (self._present[encoded] != nil) {
+        return false;
+      }
+      self._present[encoded] = true;
+      self._originals[encoded] = key;
+      self._order[len(self._order)] = encoded;
+      self._values[encoded] = value;
+      return true;
+    });
+  }
+
+  /** Returns the value under `key`, or `nil` when absent. */
+  fn get(key: any): any {
+    return self._lock.with(() => {
+      return self._values[keycodec.encode(key)];
+    });
+  }
+
+  /** Returns the value under `key`, or `fallback` when absent. */
+  fn getOr(key: any, fallback: any): any {
+    return self._lock.with(() => {
+      let encoded = keycodec.encode(key);
+      if (self._present[encoded] == nil) {
+        return fallback;
+      }
+      return self._values[encoded];
+    });
+  }
+
+  /** True when `key` is present. */
+  fn has(key: any): bool {
+    return self._lock.with(() => {
+      return self._present[keycodec.encode(key)] != nil;
+    });
+  }
+
+  /** Replaces the value under `key`; returns whether it was present. */
+  fn replace(key: any, value: any): bool {
+    return self._lock.with(() => {
+      let encoded = keycodec.encode(key);
+      if (self._present[encoded] == nil) {
+        return false;
+      }
+      self._values[encoded] = value;
+      return true;
+    });
+  }
+
+  /** Removes `key`; returns whether it was present. */
+  fn remove(key: any): bool {
+    return self._lock.with(() => {
+      let encoded = keycodec.encode(key);
+      if (self._present[encoded] == nil) {
+        return false;
+      }
+      self._present.delete(encoded);
+      self._values.delete(encoded);
+      self._originals.delete(encoded);
+      let order = [];
+      for item in self._order {
+        if (item != encoded) {
+          order[len(order)] = item;
+        }
+      }
+      self._order = order;
+      return true;
+    });
+  }
+
+  /** Applies `f(current)` under the lock and stores the result. */
+  fn update(key: any, f: function): ConcurrentMap {
+    self._lock.with(() => {
+      let encoded = keycodec.encode(key);
+      if (self._present[encoded] == nil) {
+        self._present[encoded] = true;
+        self._originals[encoded] = key;
+        self._order[len(self._order)] = encoded;
+      }
+      self._values[encoded] = f(self._values[encoded]);
+    });
+    return self;
+  }
+
+  /** Returns a copy of the keys in first-insertion order. */
+  fn keys(): array {
+    return self._lock.with(() => {
+      let out = [];
+      for encoded in self._order {
+        out[len(out)] = self._originals[encoded];
+      }
+      return out;
+    });
+  }
+
+  /** Returns a copy of the values in key order. */
+  fn values(): array {
+    return self._lock.with(() => {
+      let out = [];
+      for encoded in self._order {
+        out[len(out)] = self._values[encoded];
+      }
+      return out;
+    });
+  }
+
+  /** Returns a copy of the `[key, value]` entries in key order. */
+  fn entries(): array {
+    return self._lock.with(() => {
+      let out = [];
+      for encoded in self._order {
+        out[len(out)] = [self._originals[encoded], self._values[encoded]];
+      }
+      return out;
+    });
+  }
+
+  /** Calls `f(key, value)` for every entry, outside the lock. */
+  fn each(f: function): ConcurrentMap {
+    let snapshot = self.entries();
+    for entry in snapshot {
+      f(entry[0], entry[1]);
+    }
+    return self;
+  }
+
+  /** Returns how many entries the map holds. */
+  fn size(): int {
+    return self._lock.with(() => len(self._order));
+  }
+
+  /** True when the map holds no entries. */
+  fn isEmpty(): bool {
+    return self.size() == 0;
+  }
+
+  /** Empties the map and returns it. */
+  fn clear(): ConcurrentMap {
+    self._lock.with(() => {
+      self._values = {};
+      self._present = {};
+      self._originals = {};
+      self._order = [];
+    });
+    return self;
+  }
+}

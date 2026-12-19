@@ -1,0 +1,1775 @@
+/**
+ * Standard library: layout containers.
+ *
+ * A layout is a `Component` that positions its children; it paints nothing
+ * itself. `Layout` holds the shared children/padding/walk behavior.
+ * `FlexLayout` is a row or a column with optional wrapping, main-axis
+ * distribution and cross-axis alignment; `GridLayout` is a fixed-column grid;
+ * `StackLayout` overlays its children in one box; `CenterLayout` centers one
+ * child; `SplitLayout` divides a box into two panes; `BorderLayout` names five
+ * regions; `DockLayout` docks children to the edges in insertion order;
+ * `FlowLayout` wraps a left-to-right line; `AspectRatioLayout` locks one child
+ * to a width-to-height ratio. The enums below keep the configuration typed; a
+ * string cannot be passed by mistake.
+ *
+ *   import std.ui as ui;
+ *   import std.ui.layout as layout;
+ *
+ *   let row = layout.FlexLayout(layout.Direction.ROW, [
+ *     ui.Text("A", 14).withFlex(1, 1, -1),
+ *     ui.Text("B", 14).withFlex(2, 1, -1),
+ *   ])
+ *     .withGap(8)
+ *     .withJustify(layout.Justify.SPACE_BETWEEN)
+ *     .withAlign(layout.Align.CENTER);
+ *
+ * The module is pure Oskel over the portable primitive surface, so the VM,
+ * `oskel build` and WebAssembly agree by construction.
+ */
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+enum Direction {
+  ROW,
+  COLUMN,
+}
+
+enum Justify {
+  START,
+  CENTER,
+  END,
+  SPACE_BETWEEN,
+  SPACE_AROUND,
+  SPACE_EVENLY,
+}
+
+enum Align {
+  START,
+  CENTER,
+  END,
+  STRETCH,
+}
+
+enum AlignContent {
+  START,
+  CENTER,
+  END,
+  STRETCH,
+  SPACE_BETWEEN,
+  SPACE_AROUND,
+  SPACE_EVENLY,
+}
+
+fn _isRow(direction: Direction): bool {
+  return direction == Direction.ROW;
+}
+
+fn _mainOf(size: array, row: bool): int {
+  if (row) {
+    return size[0];
+  }
+  return size[1];
+}
+
+fn _crossOf(size: array, row: bool): int {
+  if (row) {
+    return size[1];
+  }
+  return size[0];
+}
+
+fn _basisOf(child: any, intrinsic: int): int {
+  if (child.flexBasis >= 0) {
+    return child.flexBasis;
+  }
+  return intrinsic;
+}
+
+fn _allIndices(count: int): array {
+  let indexes = [];
+  for i in 0..count {
+    indexes[len(indexes)] = i;
+  }
+  return indexes;
+}
+
+// Packs child indices into lines whose base sizes fit `available`. A child
+// wider than the line gets a line of its own and is shrunk later.
+fn _packLines(bases: array, available: int, gap: int): array {
+  let lines = [];
+  var line = [];
+  var used = 0;
+  for i in 0..len(bases) {
+    let base = bases[i];
+    if (len(line) == 0) {
+      line[len(line)] = i;
+      used = base;
+    } else if (available > 0 && used + gap + base > available) {
+      lines[len(lines)] = line;
+      line = [];
+      line[len(line)] = i;
+      used = base;
+    } else {
+      line[len(line)] = i;
+      used = used + gap + base;
+    }
+  }
+  if (len(line) > 0) {
+    lines[len(lines)] = line;
+  }
+  return lines;
+}
+
+fn _lineMain(values: array, line: array, gap: int): int {
+  var total = 0;
+  for i in 0..len(line) {
+    if (i > 0) {
+      total = total + gap;
+    }
+    total = total + values[line[i]];
+  }
+  return total;
+}
+
+fn _lineMax(values: array, line: array): int {
+  var result = 0;
+  for i in 0..len(line) {
+    if (values[line[i]] > result) {
+      result = values[line[i]];
+    }
+  }
+  return result;
+}
+
+// Resolves the main-axis sizes of one line. `grow` shares the free space and
+// `shrink` removes the overflow; the last participant takes the rounding
+// remainder so the sizes add up exactly.
+fn _resolveMain(bases: array, grows: array, shrinks: array,
+line: array, available: int, gap: int): array {
+  let mains = [];
+  for i in 0..len(bases) {
+    mains[i] = bases[i];
+  }
+  let free = available - _lineMain(bases, line, gap);
+  if (free > 0) {
+    var totalGrow = 0;
+    for i in line {
+      totalGrow = totalGrow + grows[i];
+    }
+    if (totalGrow > 0) {
+      var remaining = free;
+      var remainingGrow = totalGrow;
+      for i in line {
+        if (grows[i] > 0) {
+          var share = 0;
+          if (remainingGrow == grows[i]) {
+            share = remaining;
+          } else {
+            share = remaining * grows[i] / remainingGrow;
+          }
+          mains[i] = bases[i] + share;
+          remaining = remaining - share;
+          remainingGrow = remainingGrow - grows[i];
+        }
+      }
+    }
+  } else if (free < 0) {
+    var totalWeight = 0;
+    for i in line {
+      totalWeight = totalWeight + shrinks[i] * bases[i];
+    }
+    if (totalWeight > 0) {
+      var remaining = -free;
+      var remainingWeight = totalWeight;
+      for i in line {
+        let weight = shrinks[i] * bases[i];
+        if (weight > 0) {
+          var share = 0;
+          if (remainingWeight == weight) {
+            share = remaining;
+          } else {
+            share = remaining * weight / remainingWeight;
+          }
+          var next = bases[i] - share;
+          if (next < 0) {
+            next = 0;
+          }
+          mains[i] = next;
+          remaining = remaining - share;
+          remainingWeight = remainingWeight - weight;
+        }
+      }
+    }
+  }
+  return mains;
+}
+
+// Start offset and gap between items for the main axis.
+fn _justifyDist(mode: Justify, free: int, count: int, gap: int): array {
+  var space = free;
+  if (space < 0) {
+    space = 0;
+  }
+  if (mode == Justify.CENTER) {
+    return [space / 2, gap];
+  }
+  if (mode == Justify.END) {
+    return [space, gap];
+  }
+  if (mode == Justify.SPACE_BETWEEN) {
+    var between = gap;
+    if (count > 1) {
+      between = gap + space / (count - 1);
+    }
+    return [0, between];
+  }
+  if (mode == Justify.SPACE_AROUND) {
+    if (count <= 0) {
+      return [0, gap];
+    }
+    let unit = space / count;
+    return [unit / 2, gap + unit];
+  }
+  if (mode == Justify.SPACE_EVENLY) {
+    let unit = space / (count + 1);
+    return [unit, gap + unit];
+  }
+  return [0, gap];
+}
+
+// Start offset and gap between wrapped lines for the cross axis. `STRETCH`
+// grows the line sizes before this is called, so it only needs the base gap.
+fn _lineDist(mode: AlignContent, free: int, count: int, gap: int): array {
+  var space = free;
+  if (space < 0) {
+    space = 0;
+  }
+  if (mode == AlignContent.CENTER) {
+    return [space / 2, gap];
+  }
+  if (mode == AlignContent.END) {
+    return [space, gap];
+  }
+  if (mode == AlignContent.SPACE_BETWEEN) {
+    var between = gap;
+    if (count > 1) {
+      between = gap + space / (count - 1);
+    }
+    return [0, between];
+  }
+  if (mode == AlignContent.SPACE_AROUND) {
+    if (count <= 0) {
+      return [0, gap];
+    }
+    let unit = space / count;
+    return [unit / 2, gap + unit];
+  }
+  if (mode == AlignContent.SPACE_EVENLY) {
+    let unit = space / (count + 1);
+    return [unit, gap + unit];
+  }
+  return [0, gap];
+}
+
+fn _alignOffset(mode: Align, lineCross: int, itemCross: int): int {
+  if (mode == Align.CENTER) {
+    return (lineCross - itemCross) / 2;
+  }
+  if (mode == Align.END) {
+    return lineCross - itemCross;
+  }
+  return 0;
+}
+
+class Layout extends Component {
+  children: array;
+  padding: int = 0;
+
+  /** Creates the widget. */
+  fn init(children: array) {
+    self.children = children;
+  }
+
+  /** Returns the widget with `padding` pixels of inner space. */
+  fn withPadding(padding: int) {
+    self.padding = padding > 0 ? padding : 0;
+    return self;
+  }
+
+  /** Returns the widget with its `disabled` flag set from `enabled`. */
+  fn withDisabled(enabled: bool) {
+    _ = super.withDisabled(enabled);
+    for child in self.children {
+      _ = child.withDisabled(enabled);
+    }
+    return self;
+  }
+
+  fn _paintOrder(): array {
+    return internal.paintOrder(self.children);
+  }
+
+  /** Appends the widget's display-list commands to `out`. */
+  fn collect(out: array) {
+    for index in self._paintOrder() {
+      self.children[index].collect(out);
+    }
+  }
+
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
+  fn hitTest(x: int, y: int) {
+    if (!internal.contains(self, x, y)) {
+      return nil;
+    }
+    let order = self._paintOrder();
+    var position = len(order) - 1;
+    while (position >= 0) {
+      let hit = self.children[order[position]].hitTest(x, y);
+      if (hit != nil) {
+        return hit;
+      }
+      position = position - 1;
+    }
+    return nil;
+  }
+
+  /** Updates the hover state for `x, y`; true when it changed. */
+  fn setHover(x: int, y: int): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.setHover(x, y)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /** Updates the pressed state for `x, y`; true when it changed. */
+  fn setPressed(x: int, y: int): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.setPressed(x, y)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /** Clears the pressed state; true when it was set. */
+  fn clearPressed(): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.clearPressed()) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+}
+
+class FlexLayout extends Layout {
+  direction: Direction;
+  gap: int = 0;
+  justify: Justify = Justify.START;
+  align: Align = Align.STRETCH;
+  wrap: bool = false;
+  alignContent: AlignContent = AlignContent.START;
+
+  /** Creates the widget. */
+  fn init(direction: Direction, children: array) {
+    self.direction = direction;
+    super (children);
+  }
+
+  /** Returns the widget with `direction`. */
+  fn withDirection(direction: Direction) {
+    self.direction = direction;
+    return self;
+  }
+
+  /** Returns the widget with `gap` pixels between children. */
+  fn withGap(gap: int) {
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  /** Returns the widget with `justify`. */
+  fn withJustify(justify: Justify) {
+    self.justify = justify;
+    return self;
+  }
+
+  /** Returns the widget aligned along the main axis. */
+  fn withAlign(align: Align) {
+    self.align = align;
+    return self;
+  }
+
+  /** Returns the widget with line wrapping on or off. */
+  fn withWrap(enabled: bool) {
+    self.wrap = enabled;
+    return self;
+  }
+
+  /** Returns the widget with its lines aligned. */
+  fn withAlignContent(alignContent: AlignContent) {
+    self.alignContent = alignContent;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let row = _isRow(self.direction);
+    var innerMax = maxWidth - self.padding * 2;
+    if (innerMax < 0) {
+      innerMax = 0;
+    }
+    if (len(self.children) == 0) {
+      return [self.padding * 2, self.padding * 2];
+    }
+    let bases = [];
+    let crosses = [];
+    for child in self.children {
+      let size = child.measure(innerMax, measure);
+      bases[len(bases)] = _basisOf(child, _mainOf(size, row));
+      crosses[len(crosses)] = _crossOf(size, row);
+    }
+    if (!self.wrap || !row || innerMax <= 0) {
+      let main = _lineMain(bases, _allIndices(len(bases)), self.gap);
+      let cross = _lineMax(crosses, _allIndices(len(crosses)));
+      if (row) {
+        return [main + self.padding * 2, cross + self.padding * 2];
+      }
+      return [cross + self.padding * 2, main + self.padding * 2];
+    }
+    let lines = _packLines(bases, innerMax, self.gap);
+    var mainMax = 0;
+    var crossTotal = 0;
+    for line in lines {
+      let main = _lineMain(bases, line, self.gap);
+      if (main > mainMax) {
+        mainMax = main;
+      }
+      crossTotal = crossTotal + _lineMax(crosses, line);
+    }
+    crossTotal = crossTotal + self.gap * (len(lines) - 1);
+    return [mainMax + self.padding * 2, crossTotal + self.padding * 2];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    let row = _isRow(self.direction);
+    let innerX = x + self.padding;
+    let innerY = y + self.padding;
+    var innerW = w - self.padding * 2;
+    var innerH = h - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    if (innerH < 0) {
+      innerH = 0;
+    }
+    let count = len(self.children);
+    if (count == 0) {
+      return self;
+    }
+    let mainAvail = row ? innerW : innerH;
+    let crossAvail = row ? innerH : innerW;
+    let bases = [];
+    let crosses = [];
+    let grows = [];
+    let shrinks = [];
+    for child in self.children {
+      let size = child.measure(innerW, measure);
+      bases[len(bases)] = _basisOf(child, _mainOf(size, row));
+      crosses[len(crosses)] = _crossOf(size, row);
+      grows[len(grows)] = child.flexGrow;
+      shrinks[len(shrinks)] = child.flexShrink;
+    }
+    var lines = [];
+    if (self.wrap) {
+      lines = _packLines(bases, mainAvail, self.gap);
+    } else {
+      lines[0] = _allIndices(count);
+    }
+    let lineCrosses = [];
+    for line in lines {
+      lineCrosses[len(lineCrosses)] = _lineMax(crosses, line);
+    }
+    if (!self.wrap) {
+      lineCrosses[0] = crossAvail;
+    } else if (self.alignContent == AlignContent.STRETCH) {
+      var used = self.gap * (len(lines) - 1);
+      for value in lineCrosses {
+        used = used + value;
+      }
+      let free = crossAvail - used;
+      if (free > 0) {
+        var remaining = free;
+        var left = len(lines);
+        for i in 0..len(lines) {
+          let share = remaining / left;
+          lineCrosses[i] = lineCrosses[i] + share;
+          remaining = remaining - share;
+          left = left - 1;
+        }
+      }
+    }
+    var lineUsed = self.gap * (len(lines) - 1);
+    for value in lineCrosses {
+      lineUsed = lineUsed + value;
+    }
+    let lineDist = _lineDist(self.alignContent, crossAvail - lineUsed,
+    len(lines), self.gap);
+    var lineStart = lineDist[0];
+    let lineY = [];
+    for i in 0..len(lines) {
+      lineY[i] = lineStart;
+      lineStart = lineStart + lineCrosses[i] + lineDist[1];
+    }
+    for li in 0..len(lines) {
+      let line = lines[li];
+      let mains = _resolveMain(bases, grows, shrinks, line, mainAvail, self.gap);
+      let used = _lineMain(mains, line, self.gap);
+      let dist = _justifyDist(self.justify, mainAvail - used, len(line), self.gap);
+      var cursor = (row ? innerX : innerY) + dist[0];
+      let crossBase = row ? innerY : innerX;
+      for j in 0..len(line) {
+        if (j > 0) {
+          cursor = cursor + dist[1];
+        }
+        let index = line[j];
+        var itemCross = crosses[index];
+        if (self.align == Align.STRETCH) {
+          itemCross = lineCrosses[li];
+        } else if (itemCross > lineCrosses[li]) {
+          itemCross = lineCrosses[li];
+        }
+        let crossPos = crossBase + lineY[li] +
+        _alignOffset(self.align, lineCrosses[li], itemCross);
+        if (row) {
+          internal.inheritViewport(self, self.children[index]);
+          self.children[index].place(cursor, crossPos, mains[index],
+          itemCross, measure);
+        } else {
+          internal.inheritViewport(self, self.children[index]);
+          self.children[index].place(crossPos, cursor, itemCross,
+          mains[index], measure);
+        }
+        cursor = cursor + mains[index];
+      }
+    }
+    return self;
+  }
+}
+
+/**
+ * A fixed-column grid. Cells share the inner width equally; each row is as tall
+ * as its tallest measured child. A grid wraps its children left to right and
+ * top to bottom, so `columns` is the only structural parameter.
+ */
+class GridLayout extends Layout {
+  columns: int;
+  gap: int = 0;
+
+  /** Creates the widget. */
+  fn init(columns: int, children: array) {
+    self.columns = columns > 0 ? columns : 1;
+    super (children);
+  }
+
+  /** Returns the widget with `columns` columns. */
+  fn withColumns(columns: int) {
+    self.columns = columns > 0 ? columns : 1;
+    return self;
+  }
+
+  /** Returns the widget with `gap` pixels between children. */
+  fn withGap(gap: int) {
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  fn _columnCount(): int {
+    return self.columns > 0 ? self.columns : 1;
+  }
+
+  fn _cellWidth(inner: int): int {
+    let count = self._columnCount();
+    let usable = inner - self.gap * (count - 1);
+    if (usable < 0) {
+      return 0;
+    }
+    return usable / count;
+  }
+
+  fn _rowCount(total: int): int {
+    if (total == 0) {
+      return 0;
+    }
+    let count = self._columnCount();
+    return (total + count - 1) / count;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let count = self._columnCount();
+    var innerMax = maxWidth - self.padding * 2;
+    if (innerMax < 0) {
+      innerMax = 0;
+    }
+    if (len(self.children) == 0) {
+      return [self.padding * 2, self.padding * 2];
+    }
+    let cell = innerMax > 0 ? self._cellWidth(innerMax) : 0;
+    let widths = [];
+    let heights = [];
+    var i = 0;
+    for child in self.children {
+      let size = child.measure(cell, measure);
+      let column = i % count;
+      if (column >= len(widths)) {
+        widths[column] = 0;
+      }
+      if (size[0] > widths[column]) {
+        widths[column] = size[0];
+      }
+      heights[len(heights)] = size[1];
+      i = i + 1;
+    }
+    var natural = self.padding * 2 + self.gap * (len(widths) - 1);
+    for width in widths {
+      natural = natural + width;
+    }
+    var height = self.padding * 2;
+    let rows = self._rowCount(len(self.children));
+    for row in 0..rows {
+      if (row > 0) {
+        height = height + self.gap;
+      }
+      var rowHeight = 0;
+      for column in 0..count {
+        let index = row * count + column;
+        if (index < len(heights) && heights[index] > rowHeight) {
+          rowHeight = heights[index];
+        }
+      }
+      height = height + rowHeight;
+    }
+    return [natural, height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    let total = len(self.children);
+    if (total == 0) {
+      return self;
+    }
+    let count = self._columnCount();
+    let innerX = x + self.padding;
+    let innerY = y + self.padding;
+    var innerW = w - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    let cell = self._cellWidth(innerW);
+    let rows = self._rowCount(total);
+    let rowHeights = [];
+    for row in 0..rows {
+      var rowHeight = 0;
+      for column in 0..count {
+        let index = row * count + column;
+        if (index < total) {
+          let size = self.children[index].measure(cell, measure);
+          if (size[1] > rowHeight) {
+            rowHeight = size[1];
+          }
+        }
+      }
+      rowHeights[row] = rowHeight;
+    }
+    var cursorY = innerY;
+    for row in 0..rows {
+      var cursorX = innerX;
+      for column in 0..count {
+        let index = row * count + column;
+        if (index < total) {
+          internal.inheritViewport(self, self.children[index]);
+          self.children[index].place(cursorX, cursorY, cell,
+          rowHeights[row], measure);
+        }
+        cursorX = cursorX + cell + self.gap;
+      }
+      cursorY = cursorY + rowHeights[row] + self.gap;
+    }
+    return self;
+  }
+}
+
+/**
+ * A stack places every child in the same box, so later children paint over
+ * earlier ones. `STRETCH` fills the box; the other alignments use the child's
+ * measured size. Hit testing walks the children in reverse paint order, so the
+ * topmost widget wins.
+ */
+class StackLayout extends Layout {
+  align: Align = Align.STRETCH;
+
+  /** Creates the widget. */
+  fn init(children: array) {
+    super (children);
+  }
+
+  /** Returns the widget aligned along the main axis. */
+  fn withAlign(align: Align) {
+    self.align = align;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var innerMax = maxWidth - self.padding * 2;
+    if (innerMax < 0) {
+      innerMax = 0;
+    }
+    if (len(self.children) == 0) {
+      return [self.padding * 2, self.padding * 2];
+    }
+    var maxW = 0;
+    var maxH = 0;
+    for child in self.children {
+      let size = child.measure(innerMax, measure);
+      if (size[0] > maxW) {
+        maxW = size[0];
+      }
+      if (size[1] > maxH) {
+        maxH = size[1];
+      }
+    }
+    let width = maxW + self.padding * 2;
+    return [width, maxH + self.padding * 2];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    let innerX = x + self.padding;
+    let innerY = y + self.padding;
+    var innerW = w - self.padding * 2;
+    var innerH = h - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    if (innerH < 0) {
+      innerH = 0;
+    }
+    for child in self.children {
+      let size = child.measure(innerW, measure);
+      var itemW = innerW;
+      var itemH = innerH;
+      if (self.align != Align.STRETCH) {
+        itemW = size[0] > innerW ? innerW : size[0];
+        itemH = size[1] > innerH ? innerH : size[1];
+      }
+      let itemX = innerX + _alignOffset(self.align, innerW, itemW);
+      let itemY = innerY + _alignOffset(self.align, innerH, itemH);
+      internal.inheritViewport(self, child);
+      child.place(itemX, itemY, itemW, itemH, measure);
+    }
+    return self;
+  }
+
+  fn _childFor(target: any): any {
+    let order = self._paintOrder();
+    var position = len(order) - 1;
+    while (position >= 0) {
+      let child = self.children[order[position]];
+      if (child.hitTest(target.x, target.y) == target) {
+        return child;
+      }
+      position = position - 1;
+    }
+    return nil;
+  }
+
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
+  fn hitTest(x: int, y: int) {
+    if (!internal.contains(self, x, y)) {
+      return nil;
+    }
+    let order = self._paintOrder();
+    var position = len(order) - 1;
+    while (position >= 0) {
+      let hit = self.children[order[position]].hitTest(x, y);
+      if (hit != nil) {
+        return hit;
+      }
+      position = position - 1;
+    }
+    return nil;
+  }
+
+  /** Updates the hover state for `x, y`; true when it changed. */
+  fn setHover(x: int, y: int): bool {
+    let target = self.hitTest(x, y);
+    let top = target == nil ? nil : self._childFor(target);
+    var changed = false;
+    for child in self.children {
+      if (child == top) {
+        if (child.setHover(x, y)) {
+          changed = true;
+        }
+      } else {
+        if (child.setHover(-1, -1)) {
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+
+  /** Updates the pressed state for `x, y`; true when it changed. */
+  fn setPressed(x: int, y: int): bool {
+    let target = self.hitTest(x, y);
+    let top = target == nil ? nil : self._childFor(target);
+    var changed = false;
+    for child in self.children {
+      if (child == top) {
+        if (child.setPressed(x, y)) {
+          changed = true;
+        }
+      } else {
+        if (child.setPressed(-1, -1)) {
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+}
+
+/**
+ * A single child centered in the available box. `withAlignment` chooses how
+ * each axis distributes the leftover space; `STRETCH` keeps the old fill
+ * behaviour on that axis. It is a plain container and takes no focus.
+ * A viewport-filling layer container. Every child receives the whole inner
+ * box, later children paint on top and hit testing walks in reverse paint
+ * order. Use it as a `Window` overlay when several layers (a modal, a toast, a
+ * tooltip) must share the one overlay slot; unlike `StackLayout` it fills the
+ * viewport instead of shrink-wrapping its children.
+ */
+class Overlay extends Layout {
+  positions: array = [];
+
+  /** Creates the widget. */
+  fn init(children: array) {
+    super (children);
+    var i = 0;
+    while (i < len(children)) {
+      self.positions[len(self.positions)] = nil;
+      i = i + 1;
+    }
+  }
+
+  // Place a child at a fixed offset inside the overlay instead of filling the
+  // viewport. The offset is relative to the overlay's padding box.
+  /** Adds `child` at `x, y`. */
+  fn add(child, x: int, y: int) {
+    self.children[len(self.children)] = child;
+    self.positions[len(self.positions)] = [x, y];
+    return self;
+  }
+
+  fn _position(index: int): any {
+    if (index < len(self.positions)) {
+      return self.positions[index];
+    }
+    return nil;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var width = maxWidth;
+    if (self.viewW > 0) {
+      width = self.viewW;
+    }
+    var innerW = width - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    var maxH = 0;
+    for child in self.children {
+      let size = child.measure(innerW, measure);
+      if (size[1] > maxH) {
+        maxH = size[1];
+      }
+    }
+    var height = self.viewH;
+    if (height <= 0) {
+      height = maxH + self.padding * 2;
+    }
+    return [width, height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    let innerX = x + self.padding;
+    let innerY = y + self.padding;
+    var innerW = w - self.padding * 2;
+    var innerH = h - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    if (innerH < 0) {
+      innerH = 0;
+    }
+    var i = 0;
+    while (i < len(self.children)) {
+      let child = self.children[i];
+      _ = child.withViewport(innerX, innerY, innerW, innerH);
+      let size = child.measure(innerW, measure);
+      let position = self._position(i);
+      if (position == nil) {
+        internal.inheritViewport(self, child);
+        child.place(innerX, innerY, innerW, innerH, measure);
+      } else {
+        internal.inheritViewport(self, child);
+        child.place(innerX + position[0], innerY + position[1],
+        size[0], size[1], measure);
+      }
+      i = i + 1;
+    }
+    return self;
+  }
+
+  fn _childFor(target: any): any {
+    let order = self._paintOrder();
+    var position = len(order) - 1;
+    while (position >= 0) {
+      let child = self.children[order[position]];
+      if (child.hitTest(target.x, target.y) == target) {
+        return child;
+      }
+      position = position - 1;
+    }
+    return nil;
+  }
+
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
+  fn hitTest(x: int, y: int) {
+    if (!internal.contains(self, x, y)) {
+      return nil;
+    }
+    let order = self._paintOrder();
+    var position = len(order) - 1;
+    while (position >= 0) {
+      let hit = self.children[order[position]].hitTest(x, y);
+      if (hit != nil) {
+        return hit;
+      }
+      position = position - 1;
+    }
+    return nil;
+  }
+
+  /** Updates the hover state for `x, y`; true when it changed. */
+  fn setHover(x: int, y: int): bool {
+    let target = self.hitTest(x, y);
+    let top = target == nil ? nil : self._childFor(target);
+    var changed = false;
+    for child in self.children {
+      if (child == top) {
+        if (child.setHover(x, y)) {
+          changed = true;
+        }
+      } else {
+        if (child.setHover(-1, -1)) {
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+
+  /** Updates the pressed state for `x, y`; true when it changed. */
+  fn setPressed(x: int, y: int): bool {
+    let target = self.hitTest(x, y);
+    let top = target == nil ? nil : self._childFor(target);
+    var changed = false;
+    for child in self.children {
+      if (child == top) {
+        if (child.setPressed(x, y)) {
+          changed = true;
+        }
+      } else {
+        if (child.setPressed(-1, -1)) {
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+
+  /** Clears the pressed state; true when it was set. */
+  fn clearPressed(): bool {
+    var changed = false;
+    for child in self.children {
+      if (child.clearPressed()) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+}
+
+class CenterLayout extends Layout {
+  child;
+  horizontal: Align = Align.CENTER;
+  vertical: Align = Align.CENTER;
+
+  /** Creates the widget. */
+  fn init(child) {
+    self.child = child;
+    super ([child]);
+  }
+
+  /** Returns the widget aligned horizontally and vertically. */
+  fn withAlignment(horizontal: Align, vertical: Align) {
+    self.horizontal = horizontal;
+    self.vertical = vertical;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var innerMax = maxWidth - self.padding * 2;
+    if (innerMax < 0) {
+      innerMax = 0;
+    }
+    let size = self.child.measure(innerMax, measure);
+    return [size[0] + self.padding * 2, size[1] + self.padding * 2];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    let innerX = x + self.padding;
+    let innerY = y + self.padding;
+    var innerW = w - self.padding * 2;
+    var innerH = h - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    if (innerH < 0) {
+      innerH = 0;
+    }
+    let size = self.child.measure(innerW, measure);
+    var itemW = innerW;
+    var itemH = innerH;
+    if (self.horizontal != Align.STRETCH) {
+      itemW = size[0] > innerW ? innerW : size[0];
+    }
+    if (self.vertical != Align.STRETCH) {
+      itemH = size[1] > innerH ? innerH : size[1];
+    }
+    let itemX = innerX + _alignOffset(self.horizontal, innerW, itemW);
+    let itemY = innerY + _alignOffset(self.vertical, innerH, itemH);
+    internal.inheritViewport(self, self.child);
+    self.child.place(itemX, itemY, itemW, itemH, measure);
+    return self;
+  }
+}
+
+/**
+ * Two panes split by `ratio` percent along `direction`. The first pane gets
+ * `ratio` percent of the space left after `gap`; the second takes the rest.
+ * `withDivider(true)` paints a one-pixel rule inside the gap. It is a plain
+ * container and takes no focus.
+ */
+class SplitLayout extends Layout {
+  direction: Direction;
+  ratio: int = 50;
+  gap: int = 0;
+  divider: bool = false;
+  dividerColor: int = 0xFFE5E7EB;
+  _firstMain: int = 0;
+
+  /** Creates the widget. */
+  fn init(direction: Direction, first: any, second: any) {
+    self.direction = direction;
+    super ([first, second]);
+  }
+
+  /** Returns the widget with `direction`. */
+  fn withDirection(direction: Direction) {
+    self.direction = direction;
+    return self;
+  }
+
+  /** Returns the widget with `percent` progress. */
+  fn withRatio(percent: int) {
+    var next = percent;
+    if (next < 1) {
+      next = 1;
+    }
+    if (next > 99) {
+      next = 99;
+    }
+    self.ratio = next;
+    return self;
+  }
+
+  /** Returns the widget with `gap` pixels between children. */
+  fn withGap(gap: int) {
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  /** Returns the list with dividers on or off. */
+  fn withDivider(enabled: bool) {
+    self.divider = enabled;
+    return self;
+  }
+
+  /** Returns the widget with `color` divider colour. */
+  fn withDividerColor(color: int) {
+    self.dividerColor = color;
+    return self;
+  }
+
+  fn _row(): bool {
+    return self.direction == Direction.ROW;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var innerMax = maxWidth - self.padding * 2;
+    if (innerMax < 0) {
+      innerMax = 0;
+    }
+    let first = self.children[0].measure(innerMax, measure);
+    let second = self.children[1].measure(innerMax, measure);
+    if (self._row()) {
+      return [first[0] + self.gap + second[0] + self.padding * 2,
+      internal.max(first[1], second[1]) + self.padding * 2];
+    }
+    return [internal.max(first[0], second[0]) + self.padding * 2,
+    first[1] + self.gap + second[1] + self.padding * 2];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    let innerX = x + self.padding;
+    let innerY = y + self.padding;
+    var innerW = w - self.padding * 2;
+    var innerH = h - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    if (innerH < 0) {
+      innerH = 0;
+    }
+    let main = self._row() ? innerW : innerH;
+    var available = main - self.gap;
+    if (available < 0) {
+      available = 0;
+    }
+    var firstMain = available * self.ratio / 100;
+    if (firstMain < 0) {
+      firstMain = 0;
+    }
+    if (firstMain > available) {
+      firstMain = available;
+    }
+    self._firstMain = firstMain;
+    let secondMain = available - firstMain;
+    if (self._row()) {
+      internal.inheritViewport(self, self.children[0]);
+      self.children[0].place(innerX, innerY, firstMain, innerH, measure);
+      internal.inheritViewport(self, self.children[1]);
+      self.children[1].place(innerX + firstMain + self.gap, innerY,
+      secondMain, innerH, measure);
+    } else {
+      internal.inheritViewport(self, self.children[0]);
+      self.children[0].place(innerX, innerY, innerW, firstMain, measure);
+      internal.inheritViewport(self, self.children[1]);
+      self.children[1].place(innerX, innerY + firstMain + self.gap,
+      innerW, secondMain, measure);
+    }
+    return self;
+  }
+
+  /** Appends the widget's display-list commands to `out`. */
+  fn collect(out: array) {
+    super.collect(out);
+    if (!self.divider) {
+      return;
+    }
+    let halfGap = self.gap / 2;
+    if (self._row()) {
+      internal.push(out, "rect",
+      self.x + self.padding + self._firstMain + halfGap,
+      self.y + self.padding, 1,
+      self.h - self.padding * 2, self.dividerColor, "", 0);
+    } else {
+      internal.push(out, "rect",
+      self.x + self.padding,
+      self.y + self.padding + self._firstMain + halfGap,
+      self.w - self.padding * 2, 1, self.dividerColor, "", 0);
+    }
+  }
+}
+
+// A five-region container. North and south span the full width, west and east
+// take the middle band, and the center fills whatever is left. A missing
+// region collapses and the remaining regions take its space. Every region is
+// stretched across the other axis, and `gap` separates adjacent regions.
+class BorderLayout extends Layout {
+  north;
+  south;
+  west;
+  east;
+  center;
+  gap: int = 0;
+
+  /** Creates the widget. */
+  fn init(center: any) {
+    self.center = center;
+    super ([]);
+    self._refresh();
+  }
+
+  /** Returns the widget with `gap` pixels between children. */
+  fn withGap(gap: int) {
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  /** Returns the border layout with `child` in the centre slot. */
+  fn withCenter(child) {
+    self.center = child;
+    self._refresh();
+    return self;
+  }
+
+  /** Returns the border layout with `child` in the north slot. */
+  fn withNorth(child) {
+    self.north = child;
+    self._refresh();
+    return self;
+  }
+
+  /** Returns the border layout with `child` in the south slot. */
+  fn withSouth(child) {
+    self.south = child;
+    self._refresh();
+    return self;
+  }
+
+  /** Returns the border layout with `child` in the west slot. */
+  fn withWest(child) {
+    self.west = child;
+    self._refresh();
+    return self;
+  }
+
+  /** Returns the border layout with `child` in the east slot. */
+  fn withEast(child) {
+    self.east = child;
+    self._refresh();
+    return self;
+  }
+
+  fn _refresh() {
+    let list = [];
+    if (self.north != nil) {
+      list[len(list)] = self.north;
+    }
+    if (self.west != nil) {
+      list[len(list)] = self.west;
+    }
+    if (self.center != nil) {
+      list[len(list)] = self.center;
+    }
+    if (self.east != nil) {
+      list[len(list)] = self.east;
+    }
+    if (self.south != nil) {
+      list[len(list)] = self.south;
+    }
+    self.children = list;
+  }
+
+  fn _region(child, inner: int, measure: function): array {
+    if (child == nil) {
+      return [0, 0];
+    }
+    return child.measure(inner, measure);
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var inner = maxWidth - self.padding * 2;
+    if (inner < 0) {
+      inner = 0;
+    }
+    let north = self._region(self.north, inner, measure);
+    let south = self._region(self.south, inner, measure);
+    let west = self._region(self.west, inner, measure);
+    let east = self._region(self.east, inner, measure);
+    let center = self._region(self.center, inner, measure);
+    var middleWidth = 0;
+    var middleCount = 0;
+    if (self.west != nil) {
+      middleWidth = middleWidth + west[0];
+      middleCount = middleCount + 1;
+    }
+    if (self.center != nil) {
+      middleWidth = middleWidth + center[0];
+      middleCount = middleCount + 1;
+    }
+    if (self.east != nil) {
+      middleWidth = middleWidth + east[0];
+      middleCount = middleCount + 1;
+    }
+    if (middleCount > 1) {
+      middleWidth = middleWidth + self.gap * (middleCount - 1);
+    }
+    let width = internal.max(internal.max(north[0], south[0]), middleWidth) +
+    self.padding * 2;
+    let middleHeight = internal.max(internal.max(west[1], center[1]), east[1]);
+    var height = self.padding * 2;
+    var vertical = 0;
+    if (self.north != nil) {
+      height = height + north[1];
+      vertical = vertical + 1;
+    }
+    if (self.south != nil) {
+      height = height + south[1];
+      vertical = vertical + 1;
+    }
+    if (self.west != nil || self.center != nil || self.east != nil) {
+      height = height + middleHeight;
+      vertical = vertical + 1;
+    }
+    if (vertical > 1) {
+      height = height + self.gap * (vertical - 1);
+    }
+    return [width, height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    let innerX = x + self.padding;
+    let innerY = y + self.padding;
+    var innerW = w - self.padding * 2;
+    var innerH = h - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    if (innerH < 0) {
+      innerH = 0;
+    }
+    let north = self._region(self.north, innerW, measure);
+    let south = self._region(self.south, innerW, measure);
+    let west = self._region(self.west, innerW, measure);
+    let east = self._region(self.east, innerW, measure);
+    let northH = self.north == nil ? 0 : north[1];
+    let southH = self.south == nil ? 0 : south[1];
+    let westW = self.west == nil ? 0 : west[0];
+    let eastW = self.east == nil ? 0 : east[0];
+    if (self.north != nil) {
+      internal.inheritViewport(self, self.north);
+      self.north.place(innerX, innerY, innerW, northH, measure);
+    }
+    var middleY = innerY;
+    if (self.north != nil) {
+      middleY = innerY + northH + self.gap;
+    }
+    var middleH = innerH - northH - southH;
+    if (self.north != nil) {
+      middleH = middleH - self.gap;
+    }
+    if (self.south != nil) {
+      middleH = middleH - self.gap;
+    }
+    if (middleH < 0) {
+      middleH = 0;
+    }
+    var cursorX = innerX;
+    if (self.west != nil) {
+      internal.inheritViewport(self, self.west);
+      self.west.place(cursorX, middleY, westW, middleH, measure);
+      cursorX = cursorX + westW + self.gap;
+    }
+    var centerW = innerW - westW - eastW;
+    if (self.west != nil) {
+      centerW = centerW - self.gap;
+    }
+    if (self.east != nil) {
+      centerW = centerW - self.gap;
+    }
+    if (centerW < 0) {
+      centerW = 0;
+    }
+    if (self.center != nil) {
+      internal.inheritViewport(self, self.center);
+      self.center.place(cursorX, middleY, centerW, middleH, measure);
+    }
+    if (self.east != nil) {
+      internal.inheritViewport(self, self.east);
+      self.east.place(innerX + innerW - eastW, middleY, eastW, middleH,
+      measure);
+    }
+    if (self.south != nil) {
+      internal.inheritViewport(self, self.south);
+      self.south.place(innerX, innerY + innerH - southH, innerW, southH,
+      measure);
+    }
+    return self;
+  }
+}
+
+enum Edge {
+  TOP,
+  BOTTOM,
+  LEFT,
+  RIGHT,
+  FILL,
+}
+
+// An ordered edge container. Each child is added with an `Edge`: top and
+// bottom children span the current width, left and right children span the
+// current height, and fill children take the rectangle left after the edges
+// already added. Insertion order is the layout order, so add the fill child
+// last. `gap` separates every region.
+class DockLayout extends Layout {
+  edges: array = [];
+  gap: int = 0;
+
+  /** Creates the widget. */
+  fn init() {
+    super ([]);
+  }
+
+  /** Returns the widget with `gap` pixels between children. */
+  fn withGap(gap: int) {
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  /** Adds `child` at `x, y`. */
+  fn add(child, edge: Edge) {
+    self.children[len(self.children)] = child;
+    self.edges[len(self.edges)] = edge;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var inner = maxWidth - self.padding * 2;
+    if (inner < 0) {
+      inner = 0;
+    }
+    if (len(self.children) == 0) {
+      return [self.padding * 2, self.padding * 2];
+    }
+    var topH = 0;
+    var bottomH = 0;
+    var leftW = 0;
+    var rightW = 0;
+    var topW = 0;
+    var bottomW = 0;
+    var leftH = 0;
+    var rightH = 0;
+    var fillW = 0;
+    var fillH = 0;
+    var fillCount = 0;
+    var topCount = 0;
+    var bottomCount = 0;
+    var leftCount = 0;
+    var rightCount = 0;
+    var i = 0;
+    while (i < len(self.children)) {
+      let size = self.children[i].measure(inner, measure);
+      let edge = self.edges[i];
+      if (edge == Edge.TOP) {
+        topH = topH + size[1];
+        topW = internal.max(topW, size[0]);
+        topCount = topCount + 1;
+      } else if (edge == Edge.BOTTOM) {
+        bottomH = bottomH + size[1];
+        bottomW = internal.max(bottomW, size[0]);
+        bottomCount = bottomCount + 1;
+      } else if (edge == Edge.LEFT) {
+        leftW = leftW + size[0];
+        leftH = leftH + size[1];
+        leftCount = leftCount + 1;
+      } else if (edge == Edge.RIGHT) {
+        rightW = rightW + size[0];
+        rightH = rightH + size[1];
+        rightCount = rightCount + 1;
+      } else {
+        fillW = internal.max(fillW, size[0]);
+        fillH = internal.max(fillH, size[1]);
+        fillCount = fillCount + 1;
+      }
+      i = i + 1;
+    }
+    var horizontal = leftCount + rightCount;
+    if (fillCount > 0) {
+      horizontal = horizontal + 1;
+    }
+    var vertical = topCount + bottomCount;
+    if (fillCount > 0) {
+      vertical = vertical + 1;
+    }
+    var stackW = leftW + fillW + rightW;
+    if (horizontal > 1) {
+      stackW = stackW + self.gap * (horizontal - 1);
+    }
+    var stackH = topH + fillH + bottomH;
+    if (vertical > 1) {
+      stackH = stackH + self.gap * (vertical - 1);
+    }
+    let width = internal.max(internal.max(topW, bottomW), stackW) +
+    self.padding * 2;
+    let height = internal.max(internal.max(leftH, rightH), stackH) +
+    self.padding * 2;
+    return [width, height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    var left = x + self.padding;
+    var top = y + self.padding;
+    var right = x + w - self.padding;
+    var bottom = y + h - self.padding;
+    if (right < left) {
+      right = left;
+    }
+    if (bottom < top) {
+      bottom = top;
+    }
+    var i = 0;
+    while (i < len(self.children)) {
+      let child = self.children[i];
+      let edge = self.edges[i];
+      var width = right - left;
+      var height = bottom - top;
+      if (width < 0) {
+        width = 0;
+      }
+      if (height < 0) {
+        height = 0;
+      }
+      let size = child.measure(width, measure);
+      if (edge == Edge.TOP) {
+        internal.inheritViewport(self, child);
+        child.place(left, top, width, size[1], measure);
+        top = top + size[1] + self.gap;
+      } else if (edge == Edge.BOTTOM) {
+        internal.inheritViewport(self, child);
+        child.place(left, bottom - size[1], width, size[1], measure);
+        bottom = bottom - size[1] - self.gap;
+      } else if (edge == Edge.LEFT) {
+        internal.inheritViewport(self, child);
+        child.place(left, top, size[0], height, measure);
+        left = left + size[0] + self.gap;
+      } else if (edge == Edge.RIGHT) {
+        internal.inheritViewport(self, child);
+        child.place(right - size[0], top, size[0], height, measure);
+        right = right - size[0] - self.gap;
+      } else {
+        internal.inheritViewport(self, child);
+        child.place(left, top, width, height, measure);
+      }
+      i = i + 1;
+    }
+    return self;
+  }
+}
+
+// A left-to-right flow that wraps at the available width. Unlike `FlexLayout`
+// it has no grow or shrink: every child keeps its measured width, and the
+// lines are aligned with `justify` and `align`. `gap` separates items on a
+// line and `lineGap` separates the lines themselves.
+class FlowLayout extends Layout {
+  gap: int = 0;
+  lineGap: int = 0;
+  justify: Justify = Justify.START;
+  align: Align = Align.START;
+
+  /** Creates the widget. */
+  fn init(children: array) {
+    super (children);
+  }
+
+  /** Returns the widget with `gap` pixels between children. */
+  fn withGap(gap: int) {
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  /** Returns the widget with `gap` line gap. */
+  fn withLineGap(gap: int) {
+    self.lineGap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  /** Returns the widget with `justify`. */
+  fn withJustify(justify: Justify) {
+    self.justify = justify;
+    return self;
+  }
+
+  /** Returns the widget aligned along the main axis. */
+  fn withAlign(align: Align) {
+    self.align = align;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var inner = maxWidth - self.padding * 2;
+    if (inner < 0) {
+      inner = 0;
+    }
+    if (len(self.children) == 0) {
+      return [self.padding * 2, self.padding * 2];
+    }
+    let bases = [];
+    let crosses = [];
+    for child in self.children {
+      let size = child.measure(inner, measure);
+      bases[len(bases)] = size[0];
+      crosses[len(crosses)] = size[1];
+    }
+    let lines = _packLines(bases, inner, self.gap);
+    var mainMax = 0;
+    var crossTotal = 0;
+    for line in lines {
+      mainMax = internal.max(mainMax, _lineMain(bases, line, self.gap));
+      crossTotal = crossTotal + _lineMax(crosses, line);
+    }
+    crossTotal = crossTotal + self.lineGap * (len(lines) - 1);
+    return [mainMax + self.padding * 2, crossTotal + self.padding * 2];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    let innerX = x + self.padding;
+    let innerY = y + self.padding;
+    var innerW = w - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    if (len(self.children) == 0) {
+      return self;
+    }
+    let bases = [];
+    let crosses = [];
+    for child in self.children {
+      let size = child.measure(innerW, measure);
+      bases[len(bases)] = size[0];
+      crosses[len(crosses)] = size[1];
+    }
+    let lines = _packLines(bases, innerW, self.gap);
+    var lineY = innerY;
+    for line in lines {
+      let lineCross = _lineMax(crosses, line);
+      let used = _lineMain(bases, line, self.gap);
+      let dist = _justifyDist(self.justify, innerW - used, len(line),
+      self.gap);
+      var cursor = innerX + dist[0];
+      for j in 0..len(line) {
+        if (j > 0) {
+          cursor = cursor + dist[1];
+        }
+        let index = line[j];
+        var itemH = lineCross;
+        if (self.align != Align.STRETCH) {
+          itemH = crosses[index] > lineCross ? lineCross : crosses[index];
+        }
+        let itemY = lineY + _alignOffset(self.align, lineCross, itemH);
+        internal.inheritViewport(self, self.children[index]);
+        self.children[index].place(cursor, itemY, bases[index], itemH,
+        measure);
+        cursor = cursor + bases[index];
+      }
+      lineY = lineY + lineCross + self.lineGap;
+    }
+    return self;
+  }
+}
+
+// A single child constrained to a width-to-height ratio. `measure` starts from
+// the child's measured width, and `place` fits the ratio inside the frame the
+// parent gives it, then aligns the result with `withAlignment`.
+class AspectRatioLayout extends Layout {
+  child;
+  ratio: double = 1.0;
+  horizontal: Align = Align.CENTER;
+  vertical: Align = Align.CENTER;
+
+  /** Creates the widget. */
+  fn init(ratio: double, child: any) {
+    self.ratio = ratio > 0.0 ? ratio : 1.0;
+    self.child = child;
+    super ([child]);
+  }
+
+  /** Returns the widget with `percent` progress. */
+  fn withRatio(ratio: double) {
+    self.ratio = ratio > 0.0 ? ratio : 1.0;
+    return self;
+  }
+
+  /** Returns the widget aligned horizontally and vertically. */
+  fn withAlignment(horizontal: Align, vertical: Align) {
+    self.horizontal = horizontal;
+    self.vertical = vertical;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var inner = maxWidth - self.padding * 2;
+    if (inner < 0) {
+      inner = 0;
+    }
+    let natural = self.child.measure(inner, measure);
+    var width = natural[0];
+    if (width <= 0 && inner > 0) {
+      width = inner;
+    }
+    if (inner > 0 && width > inner) {
+      width = inner;
+    }
+    var height = int(width / self.ratio);
+    if (height < 0) {
+      height = 0;
+    }
+    return [width + self.padding * 2, height + self.padding * 2];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    let innerX = x + self.padding;
+    let innerY = y + self.padding;
+    var innerW = w - self.padding * 2;
+    var innerH = h - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    if (innerH < 0) {
+      innerH = 0;
+    }
+    var width = innerW;
+    var height = int(width / self.ratio);
+    if (height > innerH) {
+      height = innerH;
+      width = int(height * self.ratio);
+    }
+    if (width < 0) {
+      width = 0;
+    }
+    if (height < 0) {
+      height = 0;
+    }
+    let itemX = innerX + _alignOffset(self.horizontal, innerW, width);
+    let itemY = innerY + _alignOffset(self.vertical, innerH, height);
+    internal.inheritViewport(self, self.child);
+    self.child.place(itemX, itemY, width, height, measure);
+    return self;
+  }
+}

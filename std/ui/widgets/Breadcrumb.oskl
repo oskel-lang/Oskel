@@ -1,0 +1,580 @@
+/**
+ * `std.ui.widgets.Breadcrumb` is a class module: one file, one public class.
+ */
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+import std.ui.widgets.Menu as Menu;
+
+/**
+ * A horizontal trail of labels. `selected` is the active index; a click selects
+ * the label under the pointer, Left/Right move the selection while focused and
+ * Home/End jump to the first or last item. `onSelect(index)` runs on every
+ * change. The labels and separators are text commands, so a trail works without
+ * a backend change.
+ */
+class Breadcrumb extends Component implements contracts.Interactive {
+  labels: array;
+  selected: int;
+  onSelect: function;
+  size: int = 14;
+  paddingX: int = 10;
+  paddingY: int = 6;
+  gap: int = 4;
+  separator: string = "/";
+  background: int = 0xFFFFFFFF;
+  hoverBackground: int = 0xFFF3F4F6;
+  selectedBackground: int = 0xFFDBEAFE;
+  color: int = 0xFF6B7280;
+  selectedColor: int = 0xFF1D4ED8;
+  separatorColor: int = 0xFF9CA3AF;
+  disabledBackground: int = 0xFFF9FAFB;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  widths: array = [];
+  separatorWidth: int = 0;
+  hoverIndex: int = -1;
+  pressedIndex: int = -1;
+  disabledItems: map = {};
+  maxItems: int = 0;
+  overflowOpen: bool = false;
+  overflowMenu: any = nil;
+  visibleLabels: array = [];
+  visibleIndexes: array = [];
+
+  /** Creates the widget. */
+  fn init(labels: array, selected: int, onSelect: function) {
+    self.labels = labels;
+    self.selected = selected;
+    self.onSelect = onSelect;
+    if (len(self.labels) == 0) {
+      self.selected = -1;
+    } else if (self.selected < 0) {
+      self.selected = -1;
+    } else if (self.selected >= len(self.labels)) {
+      self.selected = len(self.labels) - 1;
+    }
+  }
+
+  /** Returns the widget with its padding and font size set. */
+  fn withSize(paddingX: int, paddingY: int, size: int) {
+    self.paddingX = paddingX > 0 ? paddingX : 0;
+    self.paddingY = paddingY > 0 ? paddingY : 0;
+    self.size = size > 0 ? size : 14;
+    return self;
+  }
+
+  /** Returns the widget with `gap` pixels between children. */
+  fn withGap(gap: int) {
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  /** Returns the widget with `separator` between items. */
+  fn withSeparator(separator: string) {
+    self.separator = separator;
+    return self;
+  }
+
+  /** Returns the widget with `color` separator colour. */
+  fn withSeparatorColor(color: int) {
+    self.separatorColor = color;
+    return self;
+  }
+
+  // Collapse a long trail to the root, an ellipsis and the last items. The
+  // ellipsis opens a menu with the hidden entries. `maxItems` counts the
+  // visible labels and the ellipsis; values below three disable the collapse.
+  /** Returns the widget collapsing items beyond `maxItems` into an overflow menu. */
+  fn withOverflow(maxItems: int) {
+    self.maxItems = maxItems;
+    self.overflowOpen = false;
+    self.overflowMenu = nil;
+    return self;
+  }
+
+  fn _usesOverflow(): bool {
+    return self.maxItems >= 3 && len(self.labels) > self.maxItems;
+  }
+
+  fn _hiddenStart(): int {
+    if (!self._usesOverflow()) {
+      return -1;
+    }
+    var tail = self.maxItems - 2;
+    if (tail < 1) {
+      tail = 1;
+    }
+    let start = len(self.labels) - tail;
+    return start < 1 ? 1 : start;
+  }
+
+  fn _hiddenIndexes(): array {
+    let out = [];
+    let start = self._hiddenStart();
+    if (start < 0) {
+      return out;
+    }
+    var i = 1;
+    while (i < start) {
+      out[len(out)] = i;
+      i = i + 1;
+    }
+    return out;
+  }
+
+  fn _buildVisible() {
+    self.visibleLabels = [];
+    self.visibleIndexes = [];
+    if (!self._usesOverflow()) {
+      var i = 0;
+      while (i < len(self.labels)) {
+        self.visibleLabels[len(self.visibleLabels)] = self.labels[i];
+        self.visibleIndexes[len(self.visibleIndexes)] = i;
+        i = i + 1;
+      }
+      return;
+    }
+    self.visibleLabels[0] = self.labels[0];
+    self.visibleIndexes[0] = 0;
+    self.visibleLabels[1] = "...";
+    self.visibleIndexes[1] = -2;
+    let start = self._hiddenStart();
+    var i = start;
+    while (i < len(self.labels)) {
+      self.visibleLabels[len(self.visibleLabels)] = self.labels[i];
+      self.visibleIndexes[len(self.visibleIndexes)] = i;
+      i = i + 1;
+    }
+  }
+
+  fn _entryFor(index: int): int {
+    var i = 0;
+    while (i < len(self.visibleIndexes)) {
+      if (self.visibleIndexes[i] == index) {
+        return i;
+      }
+      i = i + 1;
+    }
+    if (self._usesOverflow() && index > 0 && index < self._hiddenStart()) {
+      return 1;
+    }
+    return -1;
+  }
+
+  /** Returns the widget with its colours set. */
+  fn withStyle(background: int, hoverBackground: int, selectedBackground: int,
+  color: int, selectedColor: int) {
+    self.background = background;
+    self.hoverBackground = hoverBackground;
+    self.selectedBackground = selectedBackground;
+    self.color = color;
+    self.selectedColor = selectedColor;
+    return self;
+  }
+
+  /** Returns the widget with its `disabled` flag set from `enabled`. */
+  fn withDisabled(enabled: bool) {
+    super.withDisabled(enabled);
+    if (enabled) {
+      self.hoverIndex = -1;
+      self.pressedIndex = -1;
+      self.overflowOpen = false;
+    }
+    return self;
+  }
+
+  /** Returns the list with item `index` disabled. */
+  fn withDisabledItem(index: int, disabled: bool) {
+    if (index < 0 || index >= len(self.labels)) {
+      return self;
+    }
+    self.disabledItems[str(index)] = disabled;
+    if (disabled) {
+      if (self.hoverIndex == index) {
+        self.hoverIndex = -1;
+      }
+      if (self.pressedIndex == index) {
+        self.pressedIndex = -1;
+      }
+    }
+    return self;
+  }
+
+  /** Returns the list with `indexes` disabled. */
+  fn withDisabledItems(indexes: array) {
+    for index in indexes {
+      _ = self.withDisabledItem(index, true);
+    }
+    return self;
+  }
+
+  /** True when item `index` is disabled. */
+  fn isItemDisabled(index: int): bool {
+    if (index < 0 || index >= len(self.labels)) {
+      return false;
+    }
+    return self.disabledItems[str(index)] == true;
+  }
+
+  fn _measureItems(measure: function): array {
+    self._buildVisible();
+    let widths = [];
+    var i = 0;
+    while (i < len(self.visibleLabels)) {
+      widths[len(widths)] = measure(self.visibleLabels[i], self.size) +
+      self.paddingX * 2;
+      i = i + 1;
+    }
+    self.widths = widths;
+    self.separatorWidth = measure(self.separator, self.size);
+    return widths;
+  }
+
+  fn _totalWidth(widths: array): int {
+    var width = self.paddingX * 2;
+    var i = 0;
+    while (i < len(widths)) {
+      if (i > 0) {
+        width = width + self.separatorWidth + self.gap * 2;
+      }
+      width = width + widths[i];
+      i = i + 1;
+    }
+    return width;
+  }
+
+  /** Measures the widget within `maxWidth` using `measure` for text. */
+  fn measure(maxWidth: int, measure: function): array {
+    let widths = self._measureItems(measure);
+    return [self._totalWidth(widths), int(self.size * 1.4) + self.paddingY * 2];
+  }
+
+  /** Places the widget at `x, y` with size `w, h`. */
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    _ = self._measureItems(measure);
+    self._placeOverflow(measure);
+    return self;
+  }
+
+  fn _itemX(index: int): int {
+    var x = self.x + self.paddingX;
+    var i = 0;
+    while (i < index && i < len(self.widths)) {
+      x = x + self.widths[i] + self.gap + self.separatorWidth + self.gap;
+      i = i + 1;
+    }
+    return x;
+  }
+
+  /** Appends the widget's display-list commands to `out`. */
+  fn collect(out: array) {
+    let background = self.disabled ? self.disabledBackground : self.background;
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, background,
+    "", 0, self.radius);
+    var x = self.x + self.paddingX;
+    var i = 0;
+    while (i < len(self.widths)) {
+      let width = self.widths[i];
+      let index = self.visibleIndexes[i];
+      let ellipsis = index == -2;
+      let itemDisabled = !ellipsis && self.isItemDisabled(index);
+      let selectedHere = ellipsis ? self._entryFor(self.selected) == i
+      : index == self.selected;
+      let hoverHere = ellipsis ? self.hoverIndex == -2 : index == self.hoverIndex;
+      var fill = 0;
+      var hasFill = false;
+      if (!self.disabled && !itemDisabled) {
+        if (selectedHere) {
+          fill = self.selectedBackground;
+          hasFill = true;
+        } else if (hoverHere) {
+          fill = self.hoverBackground;
+          hasFill = true;
+        }
+      }
+      if (hasFill) {
+        internal.push(out, "rect", x, self.y, width, self.h, fill, "", 0);
+      }
+      var textColor = selectedHere ? self.selectedColor : self.color;
+      if (self.disabled || itemDisabled) {
+        textColor = self.disabledColor;
+      }
+      internal.push(out, "text", x + self.paddingX,
+      self.y + int((self.h + self.size) / 2),
+      width - self.paddingX * 2, self.size, textColor, self.visibleLabels[i],
+      self.size);
+      if (i + 1 < len(self.widths)) {
+        internal.push(out, "text", x + width + self.gap,
+        self.y + int((self.h + self.size) / 2),
+        self.separatorWidth, self.size, self.separatorColor, self.separator,
+        self.size);
+      }
+      x = x + width + self.gap + self.separatorWidth + self.gap;
+      i = i + 1;
+    }
+    let focusEntry = self._entryFor(self.selected);
+    if (self.focus && !self.disabled && focusEntry >= 0 &&
+    !self.isItemDisabled(self.selected)) {
+      internal.push(out, "focus", self._itemX(focusEntry), self.y,
+      self.widths[focusEntry], self.h, self.focusColor, "",
+      self.focusWidth);
+    }
+    if (self.overflowOpen && self.overflowMenu != nil) {
+      self.overflowMenu.collect(out);
+    }
+  }
+
+  fn _trailHeight(): int {
+    return int(self.size * 1.4) + self.paddingY * 2;
+  }
+
+  fn _placeOverflow(measure: function) {
+    if (!self.overflowOpen || self.overflowMenu == nil) {
+      return;
+    }
+    let size = self.overflowMenu.measure(0, measure);
+    var width = size[0];
+    if (width < 120) {
+      width = 120;
+    }
+    var height = size[1];
+    let trailBottom = self.y + self._trailHeight();
+    if (self.viewH > 0) {
+      let available = self.viewY + self.viewH - trailBottom;
+      if (available > 0 && height > available) {
+        height = available;
+      }
+    }
+    let x = self._itemX(1);
+    var menuY = trailBottom;
+    if (self.viewH > 0) {
+      let bottom = self.viewY + self.viewH;
+      if (menuY + height > bottom) {
+        let above = self.y + self._trailHeight() - height;
+        if (above >= self.viewY) {
+          menuY = above;
+        } else {
+          menuY = bottom - height;
+          if (menuY < self.viewY) {
+            menuY = self.viewY;
+          }
+        }
+      }
+    }
+    _ = self.overflowMenu.withViewport(self.viewX, self.viewY, self.viewW,
+    self.viewH);
+    self.overflowMenu.place(x, menuY, width, height, measure);
+  }
+
+  fn _openOverflow(): bool {
+    let hidden = self._hiddenIndexes();
+    if (len(hidden) == 0) {
+      return false;
+    }
+    let labels = [];
+    for index in hidden {
+      labels[len(labels)] = self.labels[index];
+    }
+    self.overflowMenu = Menu(labels, (index: any) => self._pickHidden(index));
+    self.overflowMenu.preferredWidth = 140;
+    self.overflowOpen = true;
+    self.overflowMenu.scrollOffset = 0;
+    return true;
+  }
+
+  fn _pickHidden(index: int) {
+    let hidden = self._hiddenIndexes();
+    if (index >= 0 && index < len(hidden)) {
+      _ = self.select(hidden[index]);
+    }
+    self.overflowOpen = false;
+  }
+
+  /** Closes the overflow menu; true when one was open. */
+  fn closeOverflow(): bool {
+    if (!self.overflowOpen) {
+      return false;
+    }
+    self.overflowOpen = false;
+    return true;
+  }
+
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
+  fn hitTest(x: int, y: int) {
+    if (self.disabled) {
+      return nil;
+    }
+    if (self.overflowOpen && self.overflowMenu != nil) {
+      let hit = self.overflowMenu.hitTest(x, y);
+      if (hit != nil) {
+        return hit;
+      }
+    }
+    if (!internal.contains(self, x, y)) {
+      return nil;
+    }
+    return self;
+  }
+
+  fn _indexAt(x: int): int {
+    var cursor = self.x + self.paddingX;
+    var i = 0;
+    while (i < len(self.widths)) {
+      if (x >= cursor && x < cursor + self.widths[i]) {
+        return self.visibleIndexes[i];
+      }
+      cursor = cursor + self.widths[i] + self.gap + self.separatorWidth + self.gap;
+      i = i + 1;
+    }
+    return -1;
+  }
+
+  /** Updates the hover state for `x, y`; true when it changed. */
+  fn setHover(x: int, y: int): bool {
+    if (self.overflowOpen && self.overflowMenu != nil &&
+    self.overflowMenu.hitTest(x, y) != nil) {
+      let changed = self.overflowMenu.setHover(x, y);
+      if (self.hoverIndex != -1) {
+        self.hoverIndex = -1;
+        return true;
+      }
+      return changed;
+    }
+    var changed = super.setHover(x, y);
+    var next = (self.disabled || !self.contains(x, y)) ? -1 : self._indexAt(x);
+    if (next >= 0 && self.isItemDisabled(next)) {
+      next = -1;
+    }
+    if (self.hoverIndex != next) {
+      self.hoverIndex = next;
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Updates the pressed state for `x, y`; true when it changed. */
+  fn setPressed(x: int, y: int): bool {
+    if (self.overflowOpen && self.overflowMenu != nil) {
+      if (self.overflowMenu.hitTest(x, y) != nil) {
+        return self.overflowMenu.setPressed(x, y);
+      }
+      let changed = self.overflowMenu.setPressed(-1, -1);
+      self.overflowOpen = false;
+      if (!self.contains(x, y)) {
+        return changed;
+      }
+    }
+    var changed = super.setPressed(x, y);
+    var next = (self.disabled || !self.contains(x, y)) ? -1 : self._indexAt(x);
+    if (next >= 0 && self.isItemDisabled(next)) {
+      next = -1;
+    }
+    if (self.pressedIndex != next) {
+      self.pressedIndex = next;
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Clears the pressed state; true when it was set. */
+  fn clearPressed(): bool {
+    var changed = super.clearPressed();
+    if (self.overflowMenu != nil && self.overflowMenu.clearPressed()) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  /** Activates the widget; true when it handled the activation. */
+  fn activate(): bool {
+    let index = self.pressedIndex;
+    self.pressedIndex = -1;
+    if (self.disabled) {
+      return false;
+    }
+    if (index == -2) {
+      return self._openOverflow();
+    }
+    if (index < 0 || index >= len(self.labels) ||
+    index == self.selected || self.isItemDisabled(index)) {
+      return false;
+    }
+    self.selected = index;
+    if (self.onSelect != nil) {
+      self.onSelect(index);
+    }
+    return true;
+  }
+
+  /** Selects item `index`; true when it changed. */
+  fn select(index: int): bool {
+    if (self.disabled || index < 0 || index >= len(self.labels) ||
+    index == self.selected || self.isItemDisabled(index)) {
+      return false;
+    }
+    self.selected = index;
+    if (self.onSelect != nil) {
+      self.onSelect(index);
+    }
+    return true;
+  }
+
+  /** Adjusts the value by `delta`; true when it changed. */
+  fn adjust(delta: int): bool {
+    if (self.disabled || len(self.labels) == 0 || delta == 0) {
+      return false;
+    }
+    if (self.overflowOpen && self.overflowMenu != nil) {
+      return self.overflowMenu.adjust(delta);
+    }
+    var next = self.selected;
+    if (next < 0) {
+      next = delta < 0 ? len(self.labels) - 1 : 0;
+    } else {
+      next = next + delta;
+      if (next < 0) {
+        next = 0;
+      }
+      if (next >= len(self.labels)) {
+        next = len(self.labels) - 1;
+      }
+    }
+    let direction = delta < 0 ? -1 : 1;
+    while (next >= 0 && next < len(self.labels) &&
+    self.isItemDisabled(next)) {
+      next = next + direction;
+    }
+    if (next < 0 || next >= len(self.labels)) {
+      return false;
+    }
+    return self.select(next);
+  }
+
+  /** Selects the first item; true when it changed. */
+  fn selectFirst(): bool {
+    var index = 0;
+    while (index < len(self.labels) && self.isItemDisabled(index)) {
+      index = index + 1;
+    }
+    if (index >= len(self.labels)) {
+      return false;
+    }
+    return self.select(index);
+  }
+
+  /** Selects the last item; true when it changed. */
+  fn selectLast(): bool {
+    var index = len(self.labels) - 1;
+    while (index >= 0 && self.isItemDisabled(index)) {
+      index = index - 1;
+    }
+    if (index < 0) {
+      return false;
+    }
+    return self.select(index);
+  }
+}

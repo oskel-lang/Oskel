@@ -1,0 +1,57 @@
+// A menu bar where typing a prefix opens the matching top-level menu.
+//
+//   oskel examples/ui/menubar_typeahead.oskl
+//   oskel examples/ui/menubar_typeahead.oskl --dump 2
+//   python3 tools/capture_ui_screenshots.py --only menubar_typeahead --gif
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 520;
+const HEIGHT = 320;
+
+let theme = ui.darkTheme();
+let file = ui.Menu(["New", "Open", "Close"], nil);
+let edit = ui.Menu(["Undo", "Copy", "Paste"], nil);
+let view = ui.Menu(["Zoom in", "Zoom out"], nil);
+let bar = ui.MenuBar(["File", "Edit", "View"], [file, edit, view]);
+let root = ui.Window("Oskel menu bar typeahead", WIDTH, HEIGHT,
+ui.Padding(24, ui.Column(14, [
+ui.Text("Type a prefix to open a menu", theme.fontHeading),
+ui.Text("Try e, then p for Paste.", theme.fontBody).withColor(theme.muted),
+ui.Panel(theme.surfaceAlt, 12, ui.Text("The open menu is painted over the content.", theme.fontBody))
+.withSize(360, 80),
+]))).withMenuBar(bar);
+root.background = theme.background;
+ui.applyTheme(root, theme);
+
+fn main(): void {
+  let argv = args();
+  if (len(argv) > 0 && argv[0] == "--dump") {
+    let step = len(argv) > 1 ? int(argv[1]) : 2;
+    ui.layout(root, WIDTH, HEIGHT);
+    if (step >= 1) {
+      _ = bar.typeahead("e");
+    }
+    if (step >= 2) {
+      _ = bar.typeahead("p");
+    }
+    if (step >= 3) {
+      _ = bar.closeMenu();
+      _ = bar.typeahead("v");
+    }
+    ui.layout(root, WIDTH, HEIGHT);
+    print(json.stringify({
+      "width": WIDTH,
+      "height": HEIGHT,
+      "background": root.background,
+      "commands": ui.commands(root),
+      "tree": ui.describe(root),
+    }));
+  } else {
+    ui_window.run("Oskel menu bar typeahead", root, WIDTH, HEIGHT, 0);
+  }
+}
+
+main();

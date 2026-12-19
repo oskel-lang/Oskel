@@ -1,0 +1,15 @@
+// Media types and cookies, both plain Oskel: the same program runs on the VM,
+// under `oskel build` and on WebAssembly.
+
+import std.http.mime as mime;
+import std.http.CookieJar as CookieJar;
+
+print("index.html ->", mime.typeFor("index.html"));
+print("logo.png ->", mime.typeFor("/assets/logo.png?size=2"));
+print("json ->", mime.extensionFor("application/json; charset=utf-8"));
+
+let jar = CookieJar();
+jar.store("sid=abc; Path=/app; Secure; HttpOnly; SameSite=Lax",
+"https://example.com/app/login");
+print("secure request ->", jar.headerFor("https://example.com/app/home"));
+print("plain request ->", repr(jar.headerFor("http://example.com/app/home")));

@@ -1,0 +1,238 @@
+/**
+ * `std.ui.widgets.Component` is a class module: one file, one public class.
+ */
+
+import std.ui.widgets.contracts as contracts;
+
+/**
+ * The common base for every widget. It owns bounds and pointer/focus state and
+ * supplies the no-op defaults a subclass inherits; it deliberately stops at
+ * the display list, so it never paints, listens for events or knows a backend.
+ * A non-interactive widget overrides `hitTest` to return nil, which also keeps
+ * the inherited pointer helpers inert.
+ */
+class Component implements contracts.Widget {
+  x: int = 0;
+  y: int = 0;
+  w: int = 0;
+  h: int = 0;
+  // Stable identifier for `ui.findById`; empty when unnamed.
+  id: string = "";
+  hover: bool = false;
+  pressed: bool = false;
+  focus: bool = false;
+  disabled: bool = false;
+  // Semantic name for an accessibility backend; empty means the widget is
+  // decorative and stays out of `ui.accessibility`.
+  accessibilityRole: string = "";
+  accessibilityLabel: string = "";
+  flexGrow: int = 0;
+  flexShrink: int = 1;
+  flexBasis: int = -1;
+  viewX: int = 0;
+  viewY: int = 0;
+  viewW: int = 0;
+  viewH: int = 0;
+  radius: int = 0;
+  // Sibling paint and hit-test order inside a layout container. A higher value
+  // paints later and wins the pointer; equal values keep insertion order.
+  zIndex: int = 0;
+  // Palette fields `applyTheme` wrote and the value it wrote, so a second
+  // `applyTheme` can switch the theme without touching a style the program set.
+  _themeApplied: any = nil;
+  // Event handlers keyed by kind, installed with `on`.
+  listeners: map = {};
+  // Window-relative rectangle of the clipping ancestor that owns this
+  // widget. A zero height means "no clipping information", so a standalone
+  // widget paints all of itself. A `Scroll` sets it on its content, and the
+  // containers pass it down, so a virtualized `List` can skip hidden rows.
+  visibleY: int = 0;
+  visibleH: int = 0;
+
+  /** Creates the component. */
+  fn init() {}
+
+  // The rectangle a floating child must stay inside. Zero width or height
+  // means unbounded, which keeps a standalone widget layout unchanged.
+  /** Returns the component with the rectangle a floating child must stay inside. */
+  fn withViewport(x: int, y: int, w: int, h: int) {
+    self.viewX = x;
+    self.viewY = y;
+    self.viewW = w;
+    self.viewH = h;
+    return self;
+  }
+
+  /** Returns the component with its `disabled` flag set from `enabled`. */
+  // Roles follow the platform vocabulary (`button`, `checkbox`, `textbox`,
+  // `slider`, `list`, `table`, `dialog`, ...); `label` is what a screen reader
+  // announces. A widget with no role is skipped by `ui.accessibility`.
+  /** Returns the component with an accessibility role and label. */
+  fn withAccessibility(role: string, label: string) {
+    self.accessibilityRole = role;
+    self.accessibilityLabel = label;
+    return self;
+  }
+
+  fn withDisabled(enabled: bool) {
+    self.disabled = enabled;
+    if (enabled) {
+      self.hover = false;
+      self.pressed = false;
+      self.focus = false;
+      _ = self.clearPressed();
+    }
+    return self;
+  }
+
+  // Flex item properties read by `std.ui.layout.FlexLayout`: `grow` shares
+  // leftover main-axis space, `shrink` removes overflow, and a non-negative
+  // `basis` replaces the measured main size. A negative basis means automatic.
+  /** Returns the component with its flex grow, shrink and basis factors set. */
+  fn withFlex(grow: int, shrink: int, basis: int) {
+    self.flexGrow = grow > 0 ? grow : 0;
+    self.flexShrink = shrink > 0 ? shrink : 0;
+    self.flexBasis = basis;
+    return self;
+  }
+
+  // A name that survives a relayout, so a program can find the widget again
+  // without keeping a reference to it.
+  /** Returns the component with `id` as its stable identifier. */
+  fn withId(id: string) {
+    self.id = id;
+    return self;
+  }
+
+  // Rounds the corners of the widget's own surface. The value is in pixels and
+  // a renderer clamps it to half the shorter side; zero keeps the square
+  // rectangle every widget painted before this existed.
+  /** Returns the component with `radius` pixels of corner rounding. */
+  fn withRadius(radius: int) {
+    self.radius = radius > 0 ? radius : 0;
+    return self;
+  }
+
+  /** Returns the component with its sibling paint order set. */
+  fn withZIndex(index: int) {
+    self.zIndex = index;
+    return self;
+  }
+
+  // Registers `handler` for `kind` (`pointerdown`, `pointerup`, `pointermove`,
+  // `click` or `wheel`). The event reaches the target first and then bubbles
+  // through its ancestors, so one handler on a container can observe clicks on
+  // any child.
+  /** Returns the component with `handler` added for `kind`. */
+  fn on(kind: string, handler: function) {
+    if (self.listeners[kind] == nil) {
+      self.listeners[kind] = [];
+    }
+    self.listeners[kind][len(self.listeners[kind])] = handler;
+    return self;
+  }
+
+  /** Returns the component with `handler` removed from `kind`. */
+  fn off(kind: string, handler: function) {
+    let handlers = self.listeners[kind];
+    if (handlers == nil) {
+      return self;
+    }
+    let kept = [];
+    for existing in handlers {
+      if (existing != handler) {
+        kept[len(kept)] = existing;
+      }
+    }
+    self.listeners[kind] = kept;
+    return self;
+  }
+
+  /** Runs this component's handlers for `event`; true when one ran. */
+  fn emit(event: any): bool {
+    let handlers = self.listeners[event.kind];
+    if (handlers == nil) {
+      return false;
+    }
+    var handled = false;
+    for handler in handlers {
+      event.handled = true;
+      handler(event);
+      handled = true;
+      if (event.propagationStopped) {
+        return true;
+      }
+    }
+    return handled;
+  }
+
+  /** Returns the component with the visible range of its clipping ancestor. */
+  fn withVisibleRange(y: int, h: int) {
+    self.visibleY = y;
+    self.visibleH = h;
+    return self;
+  }
+
+  /** True when `x, y` lies inside the component's frame. */
+  fn contains(x: int, y: int): bool {
+    return x >= self.x && x < self.x + self.w &&
+    y >= self.y && y < self.y + self.h;
+  }
+
+  /** Returns the component's `[width, height]`; a plain component is zero-sized. */
+  fn measure(maxWidth: int, measure: function): array {
+    return [0, 0];
+  }
+
+  /** Places the component at `x, y` with size `w, h`. */
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    self.x = x;
+    self.y = y;
+    self.w = w;
+    self.h = h;
+    return self;
+  }
+
+  /** Appends the component's display-list commands to `out`; a plain component draws nothing. */
+  fn collect(out: array) {}
+
+  /** Returns the deepest interactive component at `x, y`, or `nil`. */
+  fn hitTest(x: int, y: int) {
+    if (self.disabled) {
+      return nil;
+    }
+    if (self.contains(x, y)) {
+      return self;
+    }
+    return nil;
+  }
+
+  /** Updates the hover state for `x, y`; true when it changed. */
+  fn setHover(x: int, y: int): bool {
+    let next = self.hitTest(x, y) == self;
+    if (self.hover != next) {
+      self.hover = next;
+      return true;
+    }
+    return false;
+  }
+
+  /** Updates the pressed state for `x, y`; true when it changed. */
+  fn setPressed(x: int, y: int): bool {
+    let next = self.hitTest(x, y) == self;
+    if (self.pressed != next) {
+      self.pressed = next;
+      return true;
+    }
+    return false;
+  }
+
+  /** Clears the pressed state; true when it was set. */
+  fn clearPressed(): bool {
+    if (self.pressed) {
+      self.pressed = false;
+      return true;
+    }
+    return false;
+  }
+}
