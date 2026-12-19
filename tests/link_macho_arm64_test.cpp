@@ -136,6 +136,23 @@ static void testArm64Executable() {
   check(stubs.reserved2 == 12u, "arm64 stub stride is twelve bytes");
   check(got.size == 8u, "arm64 __got slot is eight bytes");
 
+  // arm64 macOS maps memory in 16 KiB pages, so a segment boundary that is only
+  // 4 KiB aligned puts `__TEXT` executable and `__DATA` writable inside one
+  // hardware page and the kernel kills the image at exec -- while `codesign`
+  // still calls it valid, because it hashes 4 KiB pages. This is the only place
+  // that can be caught without an arm64 host.
+  bool segmentsAligned = true;
+  for (std::uint32_t i = 0, at = 32; i < read32(image, 16); ++i) {
+    const std::uint32_t size = read32(image, at + 4);
+    if (read32(image, at) == 0x19u && fixedName(image, at + 8) != "__LINKEDIT") {
+      if (read64(image, at + 24) % 0x4000 != 0 || read64(image, at + 40) % 0x4000 != 0) {
+        segmentsAligned = false;
+      }
+    }
+    at += size;
+  }
+  check(segmentsAligned, "arm64 segments start on a 16 KiB boundary");
+
   const std::uint32_t adrp = read32(image, stubs.offset);
   const std::uint32_t ldr = read32(image, stubs.offset + 4);
   const std::uint32_t br = read32(image, stubs.offset + 8);

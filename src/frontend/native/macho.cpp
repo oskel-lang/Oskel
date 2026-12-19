@@ -36,6 +36,14 @@ constexpr std::uint32_t kHeaderSize = 32;
 constexpr std::uint32_t kSegmentCommandSize = 72;
 constexpr std::uint32_t kSectionSize = 80;
 constexpr std::uint32_t kPageSize = 0x1000;
+// arm64 macOS maps memory in 16 KiB pages, so a segment boundary that is only
+// 4 KiB aligned puts two protections inside one hardware page: the kernel
+// cannot map `__TEXT` executable and `__DATA` writable over the same page and
+// kills the image at exec, while `codesign` still calls it valid because it
+// hashes 4 KiB pages. Apple's `ld` aligns arm64 segments to 16 KiB and keeps
+// the signature's own page size at 4096, which is what these two constants
+// keep apart.
+constexpr std::uint32_t kArm64SegmentAlignment = 0x4000;
 constexpr std::uint64_t kTextVmaddr = 0x100000000;
 constexpr std::uint32_t kSectionTypeNonLazySymbolPointers = 6;
 constexpr std::uint32_t kSectionTypeSymbolStubs = 8;
@@ -486,14 +494,15 @@ std::vector<std::uint8_t> linkMachOExecutable(
     }
   }
   const std::uint64_t unwindSize = unwindInfo.size();
+  const std::uint64_t segmentAlignment = arm64 ? kArm64SegmentAlignment : kPageSize;
   const std::uint64_t textFileSize =
-      alignUp(hasUnwind ? unwindFileOffset + unwindSize : textDataEnd, kPageSize);
+      alignUp(hasUnwind ? unwindFileOffset + unwindSize : textDataEnd, segmentAlignment);
   const std::uint64_t dataFileOffset = textFileSize;
   // `__got` comes first (when there are imports), then the object's `__data`.
   const std::uint64_t dataSectionOffset = hasImports ? gotSize : 0;
   const std::uint64_t dataBytes = hasData ? object.data.size() : 0;
   const std::uint64_t dataFileSize =
-      (hasImports || hasData) ? alignUp(dataSectionOffset + dataBytes, kPageSize) : 0;
+      (hasImports || hasData) ? alignUp(dataSectionOffset + dataBytes, segmentAlignment) : 0;
   const std::uint64_t dataVmaddr = kTextVmaddr + textFileSize;
   const std::uint64_t dataSectionVmaddr = dataVmaddr + dataSectionOffset;
   const std::uint64_t linkeditFileOffset = dataFileOffset + dataFileSize;
@@ -690,7 +699,7 @@ std::vector<std::uint8_t> linkMachOExecutable(
   const std::uint64_t signatureBytes =
       codesign::signatureSize(kSignatureIdentifier, signatureSlots);
   const std::uint64_t linkeditSize = signatureOffset + signatureBytes - linkeditFileOffset;
-  const std::uint64_t linkeditVmsize = alignUp(linkeditSize, kPageSize);
+  const std::uint64_t linkeditVmsize = alignUp(linkeditSize, segmentAlignment);
 
   std::vector<std::uint8_t> out(static_cast<std::size_t>(signatureOffset + signatureBytes), 0);
   put32(out, 0, kMagic64);
