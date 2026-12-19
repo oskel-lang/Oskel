@@ -6611,12 +6611,17 @@ std::size_t emitStringIndex(Encoder& e, Encoder::Label label, const Runtime& rt,
   e.bind(len2);
   e.bind(len3);
   e.addImm(0, 11, static_cast<std::uint32_t>(kAotStringHeaderSize));
+  // The code-point length crosses `malloc`, which is free to clobber every
+  // scratch register: x11 would come back as garbage and the copy would run
+  // past the block. x21 (the string's code-point count) is dead once the
+  // bounds are checked, and the prologue already saved it.
+  e.movReg(21, 11);
   const std::size_t mallocCall = e.blExternal();
   e.movReg(24, 0);
-  e.strUoff(11, 24, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.strUoff(21, 24, static_cast<std::uint32_t>(kAotStringLengthOffset));
   e.movz(12, 0);
   e.bind(copyLoop);
-  e.cmpReg(12, 11);
+  e.cmpReg(12, 21);
   e.bCond(Encoder::Ge, copyDone);
   e.addReg(13, 19, 22);
   e.addReg(13, 13, 12);
@@ -6674,12 +6679,15 @@ std::size_t emitStringStep(Encoder& e, Encoder::Label label) {
   e.movz(11, 4);
   e.bind(lenDone);
   e.addImm(0, 11, static_cast<std::uint32_t>(kAotStringHeaderSize));
+  // Same rule as `oskel_string_index`: the length must survive the `malloc`.
+  // x21 held the string's byte length, which the bounds check above consumed.
+  e.movReg(21, 11);
   const std::size_t mallocCall = e.blExternal();
   e.movReg(22, 0);
-  e.strUoff(11, 22, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.strUoff(21, 22, static_cast<std::uint32_t>(kAotStringLengthOffset));
   e.movz(12, 0);
   e.bind(copyLoop);
-  e.cmpReg(12, 11);
+  e.cmpReg(12, 21);
   e.bCond(Encoder::Ge, copyDone);
   e.addReg(13, 19, 20);
   e.addReg(13, 13, 12);
@@ -6689,7 +6697,7 @@ std::size_t emitStringStep(Encoder& e, Encoder::Label label) {
   e.addImm(12, 12, 1);
   e.b(copyLoop);
   e.bind(copyDone);
-  e.addReg(0, 20, 11);
+  e.addReg(0, 20, 21);
   e.movReg(1, 22);
   e.ldpPost(21, 22, 31, 2);
   e.ldpPost(19, 20, 31, 2);
