@@ -1276,7 +1276,7 @@ std::vector<std::uint8_t> linkWindowsExecutable(
   put16(out, oh + 48, 6);
   put32(out, oh + 56, static_cast<std::uint32_t>(sizeOfImage));
   put32(out, oh + 60, static_cast<std::uint32_t>(sizeOfHeaders));
-  put16(out, oh + 68, 3);
+  put16(out, oh + 68, static_cast<std::uint16_t>(options.subsystem));
   put16(out, oh + 70, kDllCharacteristicsNxCompat);
   put64(out, oh + 72, kPeStackReserve);
   put64(out, oh + 80, kPeStackCommit);

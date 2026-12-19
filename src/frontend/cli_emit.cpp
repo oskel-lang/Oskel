@@ -243,6 +243,9 @@ struct HostRequirements {
   bool sockets = false;
   bool clib = false;
   bool process = false;
+  // The program opens its own window, so its Windows image is a GUI binary:
+  // the loader then creates no console behind the frame.
+  bool window = false;
 
   bool anyUi() const { return sdl || skia; }
 
@@ -255,6 +258,7 @@ struct HostRequirements {
     if (sockets) value |= kOskcNeedsSockets;
     if (clib) value |= kOskcNeedsClib;
     if (process) value |= kOskcNeedsProcess;
+    if (window) value |= kOskcNeedsWindow;
     return value;
   }
 
@@ -265,6 +269,7 @@ struct HostRequirements {
     needs.sockets = (value & kOskcNeedsSockets) != 0;
     needs.clib = (value & kOskcNeedsClib) != 0;
     needs.process = (value & kOskcNeedsProcess) != 0;
+    needs.window = (value & kOskcNeedsWindow) != 0;
     return needs;
   }
 };
@@ -298,6 +303,11 @@ HostRequirements hostRequirements(const std::vector<std::string>& modulePaths,
       needs.skia = true;
       needs.sdl = true;
     }
+    // `std.ui.window` is the public presentation entry point: a program that
+    // imports it opens a real window, which is what makes it a GUI binary on
+    // Windows. `std.internal.sdl` alone is a headless binding (its tests run
+    // with a dummy driver and print), so it keeps the console.
+    if (isModule("std.ui.window")) needs.window = true;
   }
 
   // A program may also declare an `SDL_*`/`skia_*` symbol directly, without
@@ -421,7 +431,7 @@ int linkHostedObject(const std::string& objectPath, const std::string& output, c
                      const std::string& tool, const std::vector<std::string>& linkLibs,
                      const std::vector<std::string>& libraryPaths,
                      const std::vector<std::string>& linkObjects,
-                     const std::vector<std::string>& runPaths) {
+                     const std::vector<std::string>& runPaths, PeSubsystem subsystem) {
   const std::string compiler = hostedLinkerCommandFor(target);
   auto isPath = [](const std::string& lib) {
     return lib.find('/') != std::string::npos || lib.find('\\') != std::string::npos;
@@ -436,8 +446,13 @@ int linkHostedObject(const std::string& objectPath, const std::string& output, c
     for (const std::string& object : linkObjects) {
       command += " " + shellQuote(object);
     }
-    command += " /Fe:" + shellQuote(output) +
-               " /link /SUBSYSTEM:CONSOLE"
+    // A GUI image has no console window: `/SUBSYSTEM:WINDOWS` and the CRT entry
+    // that calls the `main` this backend emits, because the default entry of
+    // that subsystem looks for `WinMain`.
+    const std::string subsystemFlags = subsystem == PeSubsystem::Windows
+                                           ? " /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup"
+                                           : " /SUBSYSTEM:CONSOLE";
+    command += " /Fe:" + shellQuote(output) + " /link" + subsystemFlags +
                " libcmt.lib libucrt.lib libvcruntime.lib kernel32.lib"
                " ws2_32.lib";
     for (const std::string& dir : libraryPaths) {
@@ -461,7 +476,15 @@ int linkHostedObject(const std::string& objectPath, const std::string& output, c
     // what makes the artifact runnable there without a cross sysroot.
     if (target.arch == Arch::Aarch64 && target.os == Os::Linux) command += " -static";
     if (target.os == Os::MacOs) command += std::string(" -arch ") + machOArchFlag(target);
-    if (target.os == Os::Windows) command += " -lws2_32";
+    if (target.os == Os::Windows) {
+      command += " -lws2_32";
+      // `-mwindows` would also select mingw's GUI CRT entry, which calls
+      // `WinMain`; this backend emits `main`, so the subsystem and the console
+      // CRT entry are named separately.
+      if (subsystem == PeSubsystem::Windows) {
+        command += " -Wl,--subsystem,windows -Wl,-e,mainCRTStartup";
+      }
+    }
     // `std.thread` (PHASE 15.2a) reaches pthread_create/join through the hosted
     // prelude. glibc before 2.34 keeps them in libpthread, so name the flag on
     // every POSIX hosted link; macOS accepts it through libSystem.
@@ -641,9 +664,13 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
                     const std::vector<std::string>& linkLibs,
                     const std::vector<std::string>& libraryPaths,
                     const std::vector<std::string>& linkObjects, const std::string& tool,
-                    const std::string& sourceName) {
+                    const std::string& sourceName,
+                    std::optional<PeSubsystem> subsystemOverride = std::nullopt) {
   std::vector<std::uint8_t> image;
   const bool usesUi = host.anyUi() && !isWasmTarget(target);
+  // A Windows image of a window program is a GUI binary, so the loader creates
+  // no console behind the frame. `--subsystem` overrides the default.
+  const PeSubsystem subsystem = subsystemOverride.value_or(subsystemForProgram(host.window));
   std::vector<std::string> effectiveLinkLibs = linkLibs;
   std::vector<std::string> effectiveLibraryPaths = libraryPaths;
   std::vector<std::string> runPaths;
@@ -799,6 +826,7 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
         options.target = target;
         options.libraries = effectiveLinkLibs;
         options.libraryPaths = effectiveLibraryPaths;
+        options.subsystem = subsystem;
         image = linkHostedExecutable(inputs, options);
       } else {
         // The historical path: the host C compiler resolves libc and writes the
@@ -811,8 +839,9 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
           platformPosix().writeErr(message.data(), message.size());
           return 74;
         }
-        const int linkStatus = linkHostedObject(objectPath, output, target, tool, effectiveLinkLibs,
-                                                effectiveLibraryPaths, linkObjects, runPaths);
+        const int linkStatus =
+            linkHostedObject(objectPath, output, target, tool, effectiveLinkLibs,
+                             effectiveLibraryPaths, linkObjects, runPaths, subsystem);
         std::remove(objectPath.c_str());
         if (linkStatus == 0 && usesUi && target.os == Os::Windows) {
           copyUiRuntimeBeside(output);
@@ -900,7 +929,8 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
                 bool sourceTable, bool sourceSnippet, const std::vector<std::string>& linkLibs,
                 const std::vector<std::string>& libraryPaths,
                 const std::vector<std::string>& linkObjects, const std::string& headerPath,
-                const std::string& tool, TypeRule typeRule, std::vector<std::string>* deps) {
+                const std::string& tool, TypeRule typeRule, std::optional<PeSubsystem> subsystem,
+                std::vector<std::string>* deps) {
   std::vector<Token> tokens;
   try {
     tokens = lex(source);
@@ -956,7 +986,7 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
   const int status = emitNativeImage(bytecode, output, target, mode, linker, emitObject, emitShared,
                                      autoHostedForUi, sourcePositions, sourceTable, sourceSnippet,
                                      hostRequirements(compiler.loadedModulePaths(), bytecode),
-                                     linkLibs, libraryPaths, linkObjects, tool, name);
+                                     linkLibs, libraryPaths, linkObjects, tool, name, subsystem);
   if (status == 0 && !headerPath.empty()) return writeExportHeader(bytecode, headerPath, tool);
   return status;
 }
@@ -1032,14 +1062,15 @@ int buildBinaryFromBytecode(const std::string& path, const std::string& output,
                             bool sourceSnippet, const std::vector<std::string>& linkLibs,
                             const std::vector<std::string>& libraryPaths,
                             const std::vector<std::string>& linkObjects,
-                            const std::string& headerPath, const std::string& tool) {
+                            const std::string& headerPath, const std::string& tool,
+                            std::optional<PeSubsystem> subsystem) {
   Bytecode chunk;
   std::uint32_t needs = 0;
   if (!loadBytecodeImage(path, targetAbiCapabilities(target), chunk, needs, tool)) return 66;
   const int status = emitNativeImage(chunk, output, target, mode, linker, emitObject, emitShared,
                                      /*autoHostedForUi=*/true, sourcePositions, sourceTable,
                                      sourceSnippet, HostRequirements::fromBits(needs), linkLibs,
-                                     libraryPaths, linkObjects, tool, path);
+                                     libraryPaths, linkObjects, tool, path, subsystem);
   if (status == 0 && !headerPath.empty()) return writeExportHeader(chunk, headerPath, tool);
   return status;
 }
@@ -1238,6 +1269,7 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
   bool buildSourceSnippet = false;
   TypeRule buildTypeRule = TypeRule::Auto;
   Linker buildLinker = Linker::Host;
+  std::optional<PeSubsystem> buildSubsystem;
   bool buildEmitObject = false;
   bool buildEmitShared = false;
   std::string buildHeader;
@@ -1324,6 +1356,20 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
         return 64;
       }
       buildModeExplicit = true;
+      continue;
+    }
+    if (arg == "--subsystem") {
+      if (i + 1 >= arguments.size()) {
+        std::cerr << tool << ": option '" << arg << "' needs an argument\n";
+        return 64;
+      }
+      const std::string name = arguments[++i];
+      PeSubsystem parsed = PeSubsystem::Console;
+      if (!parseSubsystemName(name, parsed)) {
+        std::cerr << tool << ": unknown subsystem '" << name << "' (supported: console, windows)\n";
+        return 64;
+      }
+      buildSubsystem = parsed;
       continue;
     }
     if (arg == "--link-lib") {
@@ -1429,6 +1475,26 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
               << "'\n";
     return 64;
   }
+  // `--subsystem` describes a Windows executable image, and the freestanding one
+  // is the frozen-image escape hatch that keeps its console subsystem; a hosted
+  // link is the only one the flag can describe.
+  if (buildSubsystem.has_value()) {
+    if (buildTarget.os != Os::Windows) {
+      std::cerr << tool << ": '--subsystem' applies to the " << targetName(Target::winX64())
+                << " target only\n";
+      return 64;
+    }
+    if (buildMode != LinkMode::Hosted) {
+      std::cerr << tool << ": '--subsystem' requires '--mode " << linkModeName(LinkMode::Hosted)
+                << "'\n";
+      return 64;
+    }
+    if (buildEmitObject || buildEmitShared) {
+      std::cerr << tool << ": '--subsystem' applies to an executable image, not to "
+                << (buildEmitObject ? "'--emit-object'" : "'--emit-shared'") << "\n";
+      return 64;
+    }
+  }
   if (!buildLinkObjects.empty() && buildEmitObject) {
     std::cerr << tool
               << ": '--link-object' and '--emit-object' are mutually "
@@ -1523,7 +1589,7 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
     const int code = buildBinaryFromBytecode(
         buildFile, buildOutput, buildTarget, buildMode, buildLinker, buildEmitObject,
         buildEmitShared, buildSourcePositions, buildSourceTable, buildSourceSnippet, buildLinkLibs,
-        buildLibraryPaths, buildLinkObjects, buildHeader, tool);
+        buildLibraryPaths, buildLinkObjects, buildHeader, tool, buildSubsystem);
     // An image carries its own modules, so the list is the image alone.
     if (code == 0 && !buildDepsFile.empty()) {
       buildDeps.push_back(buildFile);
@@ -1543,7 +1609,7 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
       buildBinary(buildSource, buildFile, buildOutput, argv0, buildTarget, buildMode, buildLinker,
                   buildEmitObject, buildEmitShared, !buildModeExplicit, buildSourcePositions,
                   buildSourceTable, buildSourceSnippet, buildLinkLibs, buildLibraryPaths,
-                  buildLinkObjects, buildHeader, tool, buildTypeRule, &buildDeps);
+                  buildLinkObjects, buildHeader, tool, buildTypeRule, buildSubsystem, &buildDeps);
   if (code == 0 && !buildDepsFile.empty() && !writeDepsFile(buildDepsFile, buildDeps)) {
     std::cerr << tool << ": warning: cannot write deps file '" << buildDepsFile << "'\n";
   }

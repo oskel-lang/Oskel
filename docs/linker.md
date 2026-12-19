@@ -60,6 +60,8 @@ options:
                              (canonical names too)
   --link-lib <name>          shared library to link (repeatable), e.g. SDL3
   -L, --library-path <dir>   where to find lib<name>.so (repeatable)
+  --subsystem <name>         the Windows image's subsystem: console
+                             (default) or windows (no console window)
 ```
 
 Inputs are relocatable objects (`oskel build --mode hosted --emit-object`) or
@@ -76,6 +78,15 @@ undefined.
 `oskel build` also accepts `--emit-object` (write the relocatable object
 instead of linking), `--link-object <file>` (repeatable, merge a pre-built
 object through either linker) and `--link-lib <name>` / `-L <dir>`.
+
+`--subsystem windows` writes the PE32+ optional header with subsystem 2
+(`IMAGE_SUBSYSTEM_WINDOWS_GUI`) instead of 3 (`IMAGE_SUBSYSTEM_WINDOWS_CUI`),
+so the loader creates no console window for the process. `oskel build` derives
+the value from the program -- a `std.ui.window` import means a GUI image -- and
+the flag overrides it; `oskelld` has no program to inspect, so it defaults to
+the console and takes the flag directly. It applies to an executable Windows
+image only: `-r`, `--emit-archive` and the ELF and Mach-O writers have no such
+field.
 
 ### Libraries (`--emit-archive`)
 

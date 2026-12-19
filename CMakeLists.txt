@@ -1109,6 +1109,34 @@ if(BUILD_TESTING)
   oskel_add_cpp_test(link_macho_test)
   oskel_add_cpp_test(link_macho_arm64_test)
   oskel_add_cpp_test(archive_test)
+  # The PE subsystem decides whether a Windows image gets a console window: a
+  # program that opens a window (`std.ui.window`) is a GUI binary, and every
+  # other program keeps its console. `--subsystem` overrides the default. The
+  # image comes from the project's own PE linker, so the check reads the
+  # optional header on every host -- no Windows machine and no C toolchain.
+  add_test(NAME oskel.build_windows_subsystem
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_COMPILER=$<TARGET_FILE:oskelc>"
+      "-DOSKEL_LD=$<TARGET_FILE:oskelld>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_hello.oskl"
+      "-DOSKEL_UI_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/examples/ui/hello.oskl"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/windows-subsystem-test"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_windows_subsystem.cmake")
+
+  # The end-to-end half of the same rule, on the platform it applies to: a real
+  # `std.ui.window` program through the host C linker, whose image must say
+  # subsystem 2. It needs the UI bundle, so it is registered only where CMake
+  # found both halves of it.
+  if(WIN32 AND OSKEL_SDL3_FOUND AND OSKEL_SKIA_FOUND)
+    add_test(NAME oskel.build_windows_ui_subsystem
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/examples/ui/hello.oskl"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/windows-subsystem-test"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_windows_ui_subsystem.cmake")
+  endif()
+
   if(APPLE)
     add_test(NAME oskel.build_hosted_own_macos
       COMMAND ${CMAKE_COMMAND}

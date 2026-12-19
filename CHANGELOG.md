@@ -10,6 +10,14 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`--subsystem console|windows` on `oskel build`, `oskelc` and `oskelld`.**
+  The flag sets the PE32+ subsystem of a hosted Windows image: `windows` (2) is
+  the GUI subsystem, whose loader creates no console, and `console` (3) is the
+  default. `oskel build`/`oskelc` derive the value from the program -- a
+  `std.ui.window` import means a GUI image -- and the flag overrides it;
+  `oskelld` has no program to inspect and takes the flag directly. The window
+  requirement travels in the `.oskc` header (`kOskcNeedsWindow`), so a build
+  from an image makes the same decision the source does.
 - **arm64: classes, inheritance and `map.clone()`.** The class builder's
   `$setClass` writes the class name and the method table into the instance
   header, a member call binds the receiver into the body's `self` cell, and a
@@ -260,6 +268,15 @@ may change between minor versions.
   encoding needs no stack size, so a frame of any size is described exactly. The
   x86-64 object and image stay byte for byte.
 ### Fixed
+- **A Windows UI program no longer gets a console window behind the frame.** The
+  image of a program that imports `std.ui.window` is written with the PE GUI
+  subsystem (`/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` through `cl`,
+  `--subsystem,windows` plus the console CRT entry for mingw, and the same
+  field in the own PE linker), so the loader creates no `cmd` window. The
+  handles the process inherits from the terminal it was started from stay
+  valid, so `print` still reaches that terminal; started from Explorer the
+  image has no console at all, as in any GUI program. Every other program keeps
+  the console subsystem.
 - **arm64: the Mach-O deployment target.** The object writer and the linked
   executable tagged every image `minos 10.15`, and 11 is the first macOS release
   that runs arm64, so the loader refuses an arm64 image built below it. An

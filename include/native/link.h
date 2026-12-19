@@ -62,6 +62,28 @@ struct LinkInput {
   std::vector<std::uint8_t> bytes;
 };
 
+/**
+ * The PE subsystem a Windows image is written with. `Console` (3) gives the
+ * process a console window; `Windows` (2) is the GUI subsystem, whose loader
+ * creates no console, so a program that opens its own window does not get a
+ * black `cmd` frame behind it. The ELF and Mach-O writers ignore the field.
+ */
+enum class PeSubsystem : std::uint16_t { Windows = 2, Console = 3 };
+
+/**
+ * The subsystem a program's Windows image is written with. A program that
+ * opens a window is a GUI binary; everything else keeps the console subsystem,
+ * so a `print` stays visible. The handles a GUI process inherits from a
+ * terminal it was started from stay valid, so `print` still reaches that
+ * terminal and only the extra console window is gone.
+ */
+constexpr PeSubsystem subsystemForProgram(bool windowProgram) {
+  return windowProgram ? PeSubsystem::Windows : PeSubsystem::Console;
+}
+
+/** The `--subsystem` spelling: `console` or `windows`. False on any other name. */
+bool parseSubsystemName(const std::string& name, PeSubsystem& out);
+
 struct LinkOptions {
   Target target = Target::linuxX64();
   /**
@@ -76,6 +98,8 @@ struct LinkOptions {
    * finds the `DT_NEEDED` sonames at run time.
    */
   std::vector<std::string> libraryPaths;
+  /** The PE subsystem; only the Windows x86-64 writer reads it. */
+  PeSubsystem subsystem = PeSubsystem::Console;
 };
 
 /**
