@@ -39,9 +39,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 16 | ELF and PE emitters (`src/frontend/native/elf.cpp`, `src/frontend/native/pe.cpp`) | 0 | 0 | 0 | 2 | 4 | 2 |
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
-| 19 | Tests | 0 | 0 | 2 | 0 | 13 | 2 |
+| 19 | Tests | 0 | 1 | 2 | 0 | 13 | 3 |
 | 20 | Tooling and project | 0 | 0 | 3 | 1 | 38 | 4 |
-| | **Total** | **0** | **9** | **36** | **17** | **227** | **62** |
+| | **Total** | **0** | **10** | **36** | **17** | **227** | **63** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1289,7 +1289,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 13. **[P2]** Add `elf_test.cpp` for non-empty `rodata`, `entryOffset != 0` and
     the error paths.
 
-14. **[P1]** `native_build_blocking_collections` hung once under
+17. **[P1]** `native_build_blocking_collections` hung once under
     `ctest --parallel 6`: the VM process sat at 0:00 CPU with the fixture's
     first lines done, so it was parked, not spinning. It does not reproduce --
     three runs alone and six concurrently all exit 0 in under a second -- so the
