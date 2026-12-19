@@ -415,14 +415,24 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     CS_LINKER_SIGNED`, SHA-256, 4 KiB pages, `nCodeSlots` equal to
     `ceil(codeLimit / 4096)`, `codeLimit` equal to the signature offset, the
     identifier, and `execSegBase 0` / `execSegLimit` = `__TEXT` / flags
-    `MAIN_BINARY`. The one inconsistency left is that the superblob declares a
-    `CS_SLOT_REQUIREMENTS` blob while the CodeDirectory has `nSpecialSlots = 0`
-    -- no special slot hash covers it. An `ld`-signed image (the one class that
-    runs) is the reference: either hash the requirements into special slot 2
-    with `nSpecialSlots = 3` (what `codesign --sign -` writes), or drop the
-    blob and make the superblob hold the CodeDirectory alone (what a linker
-    writes). That diff is the next step, on an arm64 macOS host, with `lldb`
-    on the kill. The pointer builtins
+    `MAIN_BINARY`. The superblob declared a `CS_SLOT_REQUIREMENTS` blob that
+    `nSpecialSlots = 0` did not hash; it now holds the CodeDirectory alone,
+    which is what `ld64.lld -adhoc_codesign` writes and what an image emitted
+    here now has field for field (`count=1`, `flags=0x20002`, `nSpecialSlots=0`,
+    `Page size=4096`, `Internal requirements=none`). arm64 segments were also
+    aligned to 4 KiB while the kernel maps 16 KiB pages, so `__DATA` shared a
+    hardware page with the tail of `__TEXT` and no protection could be applied
+    to it; they are 16 KiB aligned now, as Apple's `ld` does. Neither changed
+    the outcome: the image is still killed at exec, and the two images the
+    runner builds from the *same program* -- `oskel.build_arm64` through Apple's
+    `ld`, which runs, and `oskel.build_arm64_own` through this linker, which
+    does not -- now agree in every field `codesign -d` prints
+    (`CodeDirectory v=20400 flags=0x20002 hashes=N+0`, `VersionPlatform=1`,
+    `Executable Segment base=0 limit=<__TEXT> flags=0x1`, `Page size=4096`).
+    What is left is therefore something the kernel reads and `codesign` does
+    not, and it needs an arm64 macOS host: `lldb` on the killed image, or a
+    byte diff of those two images (`otool -l` already shows the same segment
+    table and load-command set). The pointer builtins
     landed too (`cstring`, `buffer`, `bufferPtrAt`, `cstr`, `byteLen`,
     `loadByte`, `storeByte`, `intToPtr`, `ptrToInt`, `free`) with the arena pair
     (`arenaMark` answers 0 and `arenaRelease` is a no-op, because an image
