@@ -177,14 +177,12 @@ inline SkRRect roundedRect(const SkRect& rect, float radius, int corners) {
   return rrect;
 }
 
-inline SkRRect roundedRect(float x, float y, float w, float h, float radius,
-                           int corners) {
+inline SkRRect roundedRect(float x, float y, float w, float h, float radius, int corners) {
   return roundedRect(SkRect::MakeXYWH(x, y, w, h), radius, corners);
 }
 
-inline void fillRoundRectStyled(SkCanvas* canvas, float x, float y, float w,
-                                float h, float radius, int corners,
-                                const SkPaint& paint) {
+inline void fillRoundRectStyled(SkCanvas* canvas, float x, float y, float w, float h, float radius,
+                                int corners, const SkPaint& paint) {
   if (canvas == nullptr || w <= 0.0f || h <= 0.0f) {
     return;
   }
@@ -193,45 +191,41 @@ inline void fillRoundRectStyled(SkCanvas* canvas, float x, float y, float w,
 
 // A two-stop linear fill over `rect`. `vertical` runs top to bottom;
 // otherwise left to right.
-inline void fillGradientRect(SkCanvas* canvas, const SkRect& rect,
-                             float radius, int corners, uint32_t from,
-                             uint32_t to, bool vertical) {
+inline void fillGradientRect(SkCanvas* canvas, const SkRect& rect, float radius, int corners,
+                             uint32_t from, uint32_t to, bool vertical) {
   if (canvas == nullptr || rect.width() <= 0.0f || rect.height() <= 0.0f) {
     return;
   }
   const SkPoint points[2] = {
       SkPoint::Make(rect.fLeft, rect.fTop),
-      vertical ? SkPoint::Make(rect.fLeft, rect.fBottom)
-               : SkPoint::Make(rect.fRight, rect.fTop),
+      vertical ? SkPoint::Make(rect.fLeft, rect.fBottom) : SkPoint::Make(rect.fRight, rect.fTop),
   };
   const SkColor colors[2] = {from, to};
   SkPaint paint;
   paint.setAntiAlias(true);
-  paint.setShader(SkGradientShader::MakeLinear(points, colors, nullptr, 2,
-                                               SkTileMode::kClamp));
+  paint.setShader(SkGradientShader::MakeLinear(points, colors, nullptr, 2, SkTileMode::kClamp));
   canvas->drawRRect(roundedRect(rect, radius, corners), paint);
 }
 
 // A blurred copy of `rect`, offset `dy` down. The blur is a normal-style mask
 // filter; `blur` is the visual radius, so the sigma is half of it.
-inline void drawShadow(SkCanvas* canvas, const SkRect& rect, float radius,
-                       int corners, float blur, float dy, uint32_t color) {
+inline void drawShadow(SkCanvas* canvas, const SkRect& rect, float radius, int corners, float blur,
+                       float dy, uint32_t color) {
   if (canvas == nullptr || rect.width() <= 0.0f || rect.height() <= 0.0f) {
     return;
   }
   SkPaint paint;
   paint.setAntiAlias(true);
   paint.setColor(color);
-  paint.setMaskFilter(
-      SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, std::max(0.1f, blur / 2.0f)));
+  paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, std::max(0.1f, blur / 2.0f)));
   canvas->save();
   canvas->translate(0.0f, dy);
   canvas->drawRRect(roundedRect(rect, radius, corners), paint);
   canvas->restore();
 }
 
-inline void clipRoundRect(SkCanvas* canvas, float x, float y, float w, float h,
-                          float radius, int corners) {
+inline void clipRoundRect(SkCanvas* canvas, float x, float y, float w, float h, float radius,
+                          int corners) {
   if (canvas == nullptr) {
     return;
   }
@@ -240,9 +234,8 @@ inline void clipRoundRect(SkCanvas* canvas, float x, float y, float w, float h,
 
 // Draws `text` one code point at a time, advancing by the glyph's own width
 // plus `spacing`. A zero spacing is the single `drawString` call.
-inline void drawTextSpaced(SkCanvas* canvas, const char* text, float x, float y,
-                           float spacing, const Font& font,
-                           const SkPaint& paint) {
+inline void drawTextSpaced(SkCanvas* canvas, const char* text, float x, float y, float spacing,
+                           const Font& font, const SkPaint& paint) {
   if (canvas == nullptr || text == nullptr) {
     return;
   }
@@ -266,9 +259,7 @@ inline void drawTextSpaced(SkCanvas* canvas, const char* text, float x, float y,
       glyph[i] = p[i];
     }
     canvas->drawString(glyph, cursor, y, font.font, paint);
-    cursor += font.font.measureText(glyph, std::strlen(glyph),
-                                    SkTextEncoding::kUTF8) +
-              spacing;
+    cursor += font.font.measureText(glyph, std::strlen(glyph), SkTextEncoding::kUTF8) + spacing;
     p += std::strlen(glyph);
   }
 }
@@ -276,18 +267,15 @@ inline void drawTextSpaced(SkCanvas* canvas, const char* text, float x, float y,
 // The typeface for a family or file at a weight. A missing family or file
 // falls back to the default face, so a layout never fails on a host without
 // the font.
-inline sk_sp<SkTypeface> matchTypeface(const char* family, const char* file,
-                                       int weight) {
+inline sk_sp<SkTypeface> matchTypeface(const char* family, const char* file, int weight) {
   sk_sp<SkFontMgr> manager = fontManager();
   if (file != nullptr && file[0] != '\0') {
-    sk_sp<SkTypeface> typeface =
-        manager != nullptr ? manager->makeFromFile(file) : nullptr;
+    sk_sp<SkTypeface> typeface = manager != nullptr ? manager->makeFromFile(file) : nullptr;
     if (typeface != nullptr) {
       return typeface;
     }
   }
-  const SkFontStyle style(std::max(100, std::min(900, weight)),
-                          SkFontStyle::kNormal_Width,
+  const SkFontStyle style(std::max(100, std::min(900, weight)), SkFontStyle::kNormal_Width,
                           SkFontStyle::kUpright_Slant);
   if (manager == nullptr) {
     return defaultTypeface();
@@ -302,16 +290,15 @@ inline sk_sp<SkTypeface> matchTypeface(const char* family, const char* file,
   return match != nullptr ? match : defaultTypeface();
 }
 
-inline float measureTextStyled(const char* text, float size, int weight,
-                               const char* family, const char* file) {
+inline float measureTextStyled(const char* text, float size, int weight, const char* family,
+                               const char* file) {
   if (text == nullptr) {
     return 0.0f;
   }
   Font font;
   font.font.setTypeface(matchTypeface(family, file, weight));
   font.setSize(size);
-  return font.font.measureText(text, std::strlen(text),
-                               SkTextEncoding::kUTF8);
+  return font.font.measureText(text, std::strlen(text), SkTextEncoding::kUTF8);
 }
 
 inline bool Font::setStyle(const char* family, const char* file, int weight) {
@@ -319,9 +306,8 @@ inline bool Font::setStyle(const char* family, const char* file, int weight) {
   return true;
 }
 
-inline void drawTextStyled(SkCanvas* canvas, const char* text, float x, float y,
-                           const Font& font, float spacing,
-                           const SkPaint& paint) {
+inline void drawTextStyled(SkCanvas* canvas, const char* text, float x, float y, const Font& font,
+                           float spacing, const SkPaint& paint) {
   if (canvas == nullptr || text == nullptr) {
     return;
   }
