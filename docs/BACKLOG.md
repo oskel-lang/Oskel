@@ -1286,6 +1286,18 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 13. **[P2]** Add `elf_test.cpp` for non-empty `rodata`, `entryOffset != 0` and
     the error paths.
 
+14. **[P1]** `native_build_blocking_collections` hung once under
+    `ctest --parallel 6`: the VM process sat at 0:00 CPU with the fixture's
+    first lines done, so it was parked, not spinning. It does not reproduce --
+    three runs alone and six concurrently all exit 0 in under a second -- so the
+    suspect is a lost wake-up in the `Condition.wait`/`signal` pair the blocking
+    collections park on (`std/thread.oskl`, PHASE 15.3): a signal that arrives
+    between the predicate check and the park is only safe because the generation
+    token makes a *stale* token useless, and nothing carries a token posted
+    before the waiter read it. Reproducing it needs a targeted stress fixture
+    (a thread that signals in a tight loop against one that waits), which is
+    what would turn this from a flake into a fix.
+
 ---
 
 ## 20. Tooling and project
