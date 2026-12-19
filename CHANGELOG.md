@@ -260,6 +260,10 @@ may change between minor versions.
   encoding needs no stack size, so a frame of any size is described exactly. The
   x86-64 object and image stay byte for byte.
 ### Fixed
+- **arm64: the Mach-O deployment target.** The object writer and the linked
+  executable tagged every image `minos 10.15`, and 11 is the first macOS release
+  that runs arm64, so the loader refuses an arm64 image built below it. An
+  arm64 image now names 11.0 and an x86-64 one keeps 10.15.
 - **`extends`/`implements` name the modules the file imports when the parent is
   unknown.** A plain `import modules.animals;` binds `animals.Animal`, so
   `class Dog extends Animal` failed with `class 'Dog' extends unknown class

@@ -389,7 +389,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     host running `lldb` on the image (or a diagnostic step on that runner). The
     `arm64_runtime_test` half of it is fixed: the C-variadic refusal case now
     compiles against the AOT destination, so the runner reaches the execution
-    checks instead of aborting on the first fixture. The pointer builtins
+    checks instead of aborting on the first fixture. The images themselves were
+    tagged `minos 10.15` on every arch, and 11 is the first macOS release that
+    runs arm64, so the loader refuses an arm64 image built below it -- the
+    object and the linked executable now name 11.0 for arm64 and keep 10.15 for
+    x86-64 (`link_macho_arm64_test`, `link_macho_test`). What the next
+    `macos-latest` run answers is whether that was the whole of it: the
+    cc-linked image printed nine correct lines and then died in the float
+    section, which is a second defect and not a tagging one. The pointer builtins
     landed too (`cstring`, `buffer`, `bufferPtrAt`, `cstr`, `byteLen`,
     `loadByte`, `storeByte`, `intToPtr`, `ptrToInt`, `free`) with the arena pair
     (`arenaMark` answers 0 and `arenaRelease` is a no-op, because an image
