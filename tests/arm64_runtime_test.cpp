@@ -36,12 +36,12 @@
 
 static int g_failures = 0;
 
+// A passing check says nothing: a failure names the check it broke and the
+// run prints a summary, so a green run is one line.
 static void check(bool condition, const char* what) {
   if (!condition) {
     std::printf("FAIL: %s\n", what);
     ++g_failures;
-  } else {
-    std::printf("ok: %s\n", what);
   }
 }
 
@@ -505,6 +505,44 @@ static const char* const kExternSource =
 [[maybe_unused]] static const char* const kBitsFloatTypeSource = "print(bitsFloat(\"x\"));\n";
 [[maybe_unused]] static const char* const kBitCastAritySource = "print(bitsFloat(1, 2));\n";
 
+// The pointer builtins: a `Ptr` is a header plus the bytes it owns, `free`
+// retires the handle, and the arena pair answers the VM's 0/no-op shape.
+[[maybe_unused]] static const char* const kPointerSource =
+    "let cs = cstring(\"hi\");\n"
+    "print(type(cs), byteLen(cs), cstr(cs));\n"
+    "print(byteLen(cstring(\"\")), byteLen(cstring(\"abc\")));\n"
+    "let buf = buffer(3);\n"
+    "print(type(buf), byteLen(buf), buf);\n"
+    "print(storeByte(buf, 0, 65), storeByte(buf, 2, 66));\n"
+    "print(loadByte(buf, 0), loadByte(buf, 2), cstr(buf));\n"
+    "let borrowed = bufferPtrAt(buf, 1);\n"
+    "print(type(borrowed), byteLen(borrowed));\n"
+    "print(type(intToPtr(9)), ptrToInt(intToPtr(9)));\n"
+    "print(free(cs), free(buf), cstr(cstring(\"z\")));\n";
+
+[[maybe_unused]] static const char* const kArenaSource =
+    "let m = arenaMark();\n"
+    "print(m, type(arenaRelease(m)));\n"
+    "print(type(arenaMark()), len([1, 2, 3]));\n";
+
+// The pointer builtins' argument and lifetime errors, word for word.
+[[maybe_unused]] static const char* const kCstringTypeSource = "print(cstring(1));\n";
+[[maybe_unused]] static const char* const kBufferNegativeSource = "print(buffer(-1));\n";
+[[maybe_unused]] static const char* const kLoadByteRangeSource = "print(loadByte(buffer(2), 9));\n";
+[[maybe_unused]] static const char* const kLoadByteVoidSource =
+    "print(loadByte(intToPtr(7), 0));\n";
+[[maybe_unused]] static const char* const kStoreByteCStringSource =
+    "print(storeByte(cstring(\"a\"), 0, 1));\n";
+[[maybe_unused]] static const char* const kBufferPtrAtRangeSource =
+    "print(bufferPtrAt(buffer(1), 5));\n";
+[[maybe_unused]] static const char* const kCstrTypeSource = "print(cstr(5));\n";
+[[maybe_unused]] static const char* const kFreeTwiceSource =
+    "let c = cstring(\"a\");\nfree(c);\nfree(c);\n";
+[[maybe_unused]] static const char* const kFreedByteLenSource =
+    "let c = cstring(\"a\");\nfree(c);\nprint(byteLen(c));\n";
+[[maybe_unused]] static const char* const kArenaMarkAritySource = "print(arenaMark(1));\n";
+[[maybe_unused]] static const char* const kArenaReleaseTypeSource = "print(arenaRelease(\"x\"));\n";
+
 #if defined(__APPLE__) && defined(__aarch64__)
 static void testExecution() {
   const arm64::RuntimePrelude prelude = arm64::emitRuntimePrelude("hello\n");
@@ -589,6 +627,46 @@ static void testExecution() {
                   "bitsFloat quotes the argument type");
   runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kBitCastAritySource))), 70,
                   "bitsFloat() expects 1 argument, got 2", "a bit cast reports its arity");
+
+  // The pointer builtins and the arena pair, then their failure paths.
+  runImage(linkProgram(arm64::lowerArm64Program(compileSource(kPointerSource))),
+           "cstring 2 hi\n"
+           "0 3\n"
+           "ptr 3 <ptr>\n"
+           "nil nil\n"
+           "65 66 AB\n"
+           "ptr 0\n"
+           "ptr 9\n"
+           "nil nil z\n",
+           "the pointer image matches the VM");
+  runImage(linkProgram(arm64::lowerArm64Program(compileSource(kArenaSource))), "0 nil\nint 3\n",
+           "the arena pair answers the VM's 0 and no-op");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kCstringTypeSource))), 70,
+                  "cstring() expects a string argument, got 'int'",
+                  "cstring quotes the argument type");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kBufferNegativeSource))), 70,
+                  "buffer() size must not be negative", "buffer rejects a negative size");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kLoadByteRangeSource))), 70,
+                  "loadByte() index 9 is out of range", "loadByte names the index it rejected");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kLoadByteVoidSource))), 70,
+                  "loadByte() needs a cstring or buffer", "loadByte rejects a void handle");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kStoreByteCStringSource))), 70,
+                  "storeByte() needs a buffer (a cstring is read-only)",
+                  "storeByte rejects a cstring");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kBufferPtrAtRangeSource))), 70,
+                  "bufferPtrAt() offset is out of range",
+                  "bufferPtrAt reports an offset out of range");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kCstrTypeSource))), 70,
+                  "cstr() expects a pointer argument, got 'int'", "cstr quotes the argument type");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kFreeTwiceSource))), 70,
+                  "free() used a pointer after it was freed", "a second free is rejected");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kFreedByteLenSource))), 70,
+                  "byteLen() used a pointer after it was freed", "a reader rejects a freed handle");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kArenaMarkAritySource))), 70,
+                  "arenaMark() expects 0 arguments, got 1", "arenaMark reports its arity");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(compileSource(kArenaReleaseTypeSource))), 70,
+                  "arenaRelease() expects an integer argument, got 'string'",
+                  "arenaRelease quotes the argument type");
 
   // The failure paths: `panic` renders its argument (a string's bytes, an
   // error value's message), `assert` names its own message, and `!!` reports
@@ -1755,7 +1833,7 @@ int main() {
 #if defined(__APPLE__) && defined(__aarch64__)
   testExecution();
 #else
-  std::printf("ok: execution skipped (the host cannot run an arm64 image)\n");
+  std::printf("note: execution skipped (the host cannot run an arm64 image)\n");
 #endif
   if (g_failures != 0) {
     std::printf("%d failure(s)\n", g_failures);

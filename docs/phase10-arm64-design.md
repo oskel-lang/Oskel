@@ -10,7 +10,9 @@ their conversions, string constants, closures and variadics, arrays, maps
 (literal/index keys included), ranges (`..`, `..=`, `range(n)`, `range(a, b)`),
 the error surface (`error`, `isError`/`$isError`, `$nonNull`, `assert`, `panic`,
 `repr`), the four bit casts (`doubleBits`, `bitsDouble`, `floatBits`,
-`bitsFloat`), the string methods `contains`, `startsWith`, `endsWith`, `indexOf`,
+`bitsFloat`), the pointer builtins (`cstring`, `buffer`, `bufferPtrAt`, `cstr`,
+`byteLen`, `loadByte`, `storeByte`, `intToPtr`, `ptrToInt`, `free`) with the
+`arenaMark`/`arenaRelease` pair, the string methods `contains`, `startsWith`, `endsWith`, `indexOf`,
 `repeat`, `reversed`, `length` and the numeric half of `std.math`. The CLI routes
 the target: `oskel build --target macos-arm64`/`aarch64-macos-aapcs64` emits the
 Mach-O object and closes it with the host C compiler or `--linker own`; an
@@ -23,6 +25,12 @@ Each closes with its own fixture; the order is the "Order of work" list below.
 - **String constants and boxed upvalues** (step 4, done): a non-scalar `LOADK`
   reaches the `__const` data section through ADRP/PAGEOFF12, and a boxed upvalue
   uses the x86-64 runtime's cell layout.
+- **Class instances** (`§6 #50`/`#56`): `$setClass` stores the class name and
+  the method map in the instance header (both words exist and are zeroed by
+  `oskel_map_new`), but `member_get` never consults `methods`, so a method read
+  answers `nil` and `type()` would not name the class either. This is what
+  keeps `std.mem` -- whose `Buffer`/`Span`/`Reader`/`Writer` are classes -- off
+  an arm64 image; the pointer builtins it calls are already lowered.
 - **Bound methods** (`§6 #56`): the inlined string fast path is the whole
   surface; a map method (`§6 #50`) is one of the bodies the missing
   `member_get`/`bound_call` pair would dispatch to. The literal/index map key

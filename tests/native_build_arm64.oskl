@@ -225,3 +225,38 @@ print(doubleBits(0.0), doubleBits(-0.0), doubleBits(1.0));
 print(floatBits(0.1), bitsFloat(floatBits(0.1)));
 print(type(bitsFloat(1069547520)), bitsFloat(1069547520));
 print(floatBits(1.0e30), floatBits(-2.5f));
+
+// The pointer builtins (`std.mem`'s handle surface). A `Ptr` is a header plus
+// the bytes it owns in one allocation, `free` only retires the handle, and
+// `type` reports `cstring` for a C string and `ptr` for the rest.
+let cs = cstring("hello");
+print(type(cs), byteLen(cs), cstr(cs));
+print(cstr(cs), byteLen(cstring("")));
+let buf = buffer(4);
+print(type(buf), byteLen(buf), buf);
+print(storeByte(buf, 0, 65), storeByte(buf, 3, 66));
+print(loadByte(buf, 0), loadByte(buf, 3), byteLen(buf));
+print(cstr(buf));
+let borrowed = bufferPtrAt(buf, 1);
+print(type(borrowed), byteLen(borrowed));
+print(ptrToInt(intToPtr(7)));
+print(type(intToPtr(7)), intToPtr(7));
+free(cs);
+free(buf);
+print("freed");
+
+// The arena pair: an image allocates from the host, so the mark is 0 and the
+// release is a no-op -- the same observable shape the VM has.
+let mark = arenaMark();
+print(mark, type(arenaRelease(mark)));
+print(len([1, 2, 3]));
+
+// A C string counts bytes, not code points, and a buffer keeps its NULs.
+let wide = cstring("héllo");
+print(byteLen(wide), len(cstr(wide)));
+let nuls = buffer(3);
+storeByte(nuls, 0, 104);
+storeByte(nuls, 1, 0);
+storeByte(nuls, 2, 105);
+print(byteLen(nuls), cstr(nuls), loadByte(nuls, 1));
+print(ptrToInt(intToPtr(0)), type(intToPtr(0)));

@@ -202,6 +202,67 @@ struct Runtime {
   Message bitsFloatArity;
   Message bitsFloatTypePrefix;
 
+  // The pointer builtins: one body each, plus the sentences they share.
+  Encoder::Label cstringBody;
+  Encoder::Label bufferBody;
+  Encoder::Label bufferPtrAtBody;
+  Encoder::Label cstrBody;
+  Encoder::Label byteLenBody;
+  Encoder::Label loadByteBody;
+  Encoder::Label storeByteBody;
+  Encoder::Label intToPtrBody;
+  Encoder::Label ptrToIntBody;
+  Encoder::Label freeBody;
+  Message cstringArity;
+  Message cstringTypePrefix;
+  Message bufferArity;
+  Message bufferSizePrefix;
+  Message bufferNegative;
+  Message bufferPtrAtArity;
+  Message bufferPtrAtValuePrefix;
+  Message bufferPtrAtOffsetPrefix;
+  Message bufferPtrAtNeedsBuffer;
+  Message bufferPtrAtRange;
+  Message bufferPtrAtFreed;
+  Message cstrArity;
+  Message cstrTypePrefix;
+  Message cstrFreed;
+  Message byteLenArity;
+  Message byteLenTypePrefix;
+  Message byteLenFreed;
+  Message loadByteArity;
+  Message loadByteValuePrefix;
+  Message loadByteIndexPrefix;
+  Message loadByteNeedsBuffer;
+  Message loadByteIndexFragment;
+  Message loadByteRangeSuffix;
+  Message loadByteFreed;
+  Message storeByteArity;
+  Message storeByteValuePrefix;
+  Message storeByteIndexPrefix;
+  Message storeByteBytePrefix;
+  Message storeByteNeedsBuffer;
+  Message storeByteIndexFragment;
+  Message storeByteRangeSuffix;
+  Message storeByteByteRange;
+  Message storeByteFreed;
+  Message intToPtrArity;
+  Message intToPtrPrefix;
+  Message ptrToIntArity;
+  Message ptrToIntPrefix;
+  Message ptrToIntFreed;
+  Message freeArity;
+  Message freeTypePrefix;
+  Message freeFreed;
+
+  // The arena pair. An image has no bump arena to rewind -- it mallocs -- so
+  // `arenaMark()` answers 0 and `arenaRelease` is a no-op, exactly the VM's.
+  Encoder::Label arenaMarkBody;
+  Encoder::Label arenaReleaseBody;
+  Message arenaMarkArity;
+  Message arenaReleaseArity;
+  Message arenaReleaseType;
+
   // `std.math`: one body per unary name the program reads, plus `pow` and the
   // `double()` conversion.
   std::vector<MathBuiltin> math;
@@ -473,6 +534,20 @@ struct GlobalPlan {
   // Reserved after every user global when the image carries a source path.
   int sourceLineSlot = -1;
   int sourceColSlot = -1;
+
+  // The pointer builtins (`std.mem`'s handle surface).
+  int cstringSlot = -1;
+  int bufferSlot = -1;
+  int bufferPtrAtSlot = -1;
+  int cstrSlot = -1;
+  int byteLenSlot = -1;
+  int loadByteSlot = -1;
+  int storeByteSlot = -1;
+  int intToPtrSlot = -1;
+  int ptrToIntSlot = -1;
+  int freeSlot = -1;
+  int arenaMarkSlot = -1;
+  int arenaReleaseSlot = -1;
 
   GlobalPlan() { mathSlots.fill(-1); }
 };
@@ -2696,6 +2771,574 @@ void emitBitCastBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, Bit
   emitArityFailCall(e, rt.arityFail, arity);
   e.bind(failType);
   emitTypeFail(e, rt, 9, 20, typePrefix);
+}
+// --- The pointer builtins (section 6 #30) ------------------------------------
+//
+// `std.mem`'s handle surface. A `Ptr` payload is an `AotPtr` header (kind,
+// data, length, released); the header and the bytes it owns ride in one
+// allocation, the way a literal's block rides in its map header. The arena
+// never reclaims, so `free` only sets `released` and every reader rejects a
+// released handle -- that is what turns a use-after-free into the VM's
+// reported error instead of a wild read.
+
+// Branches to `typeFail` unless x<tagReg> is a `Ptr`, then to `freedFail` when
+// the handle was released. The caller words both sentences.
+void emitRequirePtr(Encoder& e, int tagReg, int payloadReg, Encoder::Label typeFail,
+                    Encoder::Label freedFail) {
+  e.cmpImm(tagReg, static_cast<std::uint32_t>(kTagPtr));
+  e.bCond(Encoder::Ne, typeFail);
+  e.ldrUoff(9, payloadReg, static_cast<std::uint32_t>(kAotPtrReleasedOffset));
+  e.cbnz(9, freedFail);
+}
+
+// `"<prefix>" + the decimal index + "<suffix>"`: a bounds message names the
+// index, so it is assembled the way `emitTypeFail` assembles a type tail.
+void emitIndexFail(Encoder& e, const Runtime& rt, int indexReg, const Message& prefix,
+                   const Message& suffix) {
+  e.movReg(0, indexReg);
+  e.bl(rt.intStr);
+  e.movReg(3, 0);
+  e.adr(1, prefix.label);
+  e.movz(0, static_cast<std::uint16_t>(kTagStr));
+  e.movz(2, static_cast<std::uint16_t>(kTagStr));
+  e.bl(rt.concat);
+  e.adr(3, suffix.label);
+  e.movz(2, static_cast<std::uint16_t>(kTagStr));
+  e.bl(rt.concat);
+  e.movReg(9, 1);
+  e.ldrUoff(1, 9, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.addImm(0, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.b(rt.fail);
+}
+
+// Writes the four header words: x<hdr> holds the header, `kind` the handle's
+// kind, x<data> its bytes and x<length> how many (a cstring counts its NUL).
+void emitPtrHeader(Encoder& e, int hdr, std::uint16_t kind, int data, int length) {
+  e.movz(9, kind);
+  e.strUoff(9, hdr, static_cast<std::uint32_t>(kAotPtrKindOffset));
+  e.strUoff(data, hdr, static_cast<std::uint32_t>(kAotPtrDataOffset));
+  e.strUoff(length, hdr, static_cast<std::uint32_t>(kAotPtrLengthOffset));
+  e.strUoff(31, hdr, static_cast<std::uint32_t>(kAotPtrReleasedOffset));
+}
+
+// `cstring(s)`: the text plus a terminating NUL, exactly what C expects.
+std::size_t emitCstringBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label,
+                               const Message& arity, const Message& typePrefix) {
+  Encoder::Label failArity = e.newLabel();
+  Encoder::Label failType = e.newLabel();
+  Encoder::Label copy = e.newLabel();
+  Encoder::Label copied = e.newLabel();
+  Encoder::Label finish = e.newLabel();
+  e.bind(label);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);
+  e.cmpImm(1, 1);
+  e.bCond(Encoder::Ne, failArity);
+  e.ldrUoff(9, 19, 0);
+  e.ldrUoff(20, 19, 8);  // the AotString*
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagStr));
+  e.bCond(Encoder::Ne, failType);
+  e.ldrUoff(21, 20, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.addImm(0, 21, static_cast<std::uint32_t>(kAotPtrHeaderSize) + 1);
+  const std::size_t mallocCall = e.blExternal();
+  e.movReg(22, 0);                                                  // header
+  e.addImm(23, 22, static_cast<std::uint32_t>(kAotPtrHeaderSize));  // bytes
+  e.movz(24, 0);
+  e.bind(copy);
+  e.cmpReg(24, 21);
+  e.bCond(Encoder::Ge, copied);
+  e.addReg(9, 20, 24);
+  e.ldrb(10, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.addReg(11, 23, 24);
+  e.strb(10, 11, 0);
+  e.addImm(24, 24, 1);
+  e.b(copy);
+  e.bind(copied);
+  e.addReg(9, 23, 21);
+  e.strb(31, 9, 0);  // the NUL C reads
+  e.addImm(21, 21, 1);
+  emitPtrHeader(e, 22, static_cast<std::uint16_t>(AotPtrKind::CString), 23, 21);
+  e.movReg(1, 22);
+  e.movz(0, static_cast<std::uint16_t>(kTagPtr));
+  e.b(finish);
+  e.bind(finish);
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, arity);
+  e.bind(failType);
+  emitTypeFail(e, rt, 9, 20, typePrefix);
+  return mallocCall;
+}
+
+// `buffer(n)`: `n` zero-initialised bytes the program owns.
+std::size_t emitBufferBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label,
+                              const Message& arity, const Message& sizePrefix,
+                              const Message& negative) {
+  Encoder::Label failArity = e.newLabel();
+  Encoder::Label failType = e.newLabel();
+  Encoder::Label failNegative = e.newLabel();
+  Encoder::Label zero = e.newLabel();
+  Encoder::Label zeroed = e.newLabel();
+  Encoder::Label finish = e.newLabel();
+  e.bind(label);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);
+  e.cmpImm(1, 1);
+  e.bCond(Encoder::Ne, failArity);
+  e.ldrUoff(9, 19, 0);
+  e.ldrUoff(20, 19, 8);  // the size
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, failType);
+  e.cmpImm(20, 0);
+  e.bCond(Encoder::Lt, failNegative);
+  e.addImm(0, 20, static_cast<std::uint32_t>(kAotPtrHeaderSize));
+  const std::size_t mallocCall = e.blExternal();
+  e.movReg(22, 0);
+  e.addImm(23, 22, static_cast<std::uint32_t>(kAotPtrHeaderSize));
+  e.movz(24, 0);
+  e.bind(zero);
+  e.cmpReg(24, 20);
+  e.bCond(Encoder::Ge, zeroed);
+  e.addReg(9, 23, 24);
+  e.strb(31, 9, 0);
+  e.addImm(24, 24, 1);
+  e.b(zero);
+  e.bind(zeroed);
+  emitPtrHeader(e, 22, static_cast<std::uint16_t>(AotPtrKind::Buffer), 23, 20);
+  e.movReg(1, 22);
+  e.movz(0, static_cast<std::uint16_t>(kTagPtr));
+  e.b(finish);
+  e.bind(finish);
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, arity);
+  e.bind(failType);
+  emitTypeFail(e, rt, 9, 20, sizePrefix);
+  e.bind(failNegative);
+  emitFailCall(e, rt.fail, negative);
+  return mallocCall;
+}
+
+// `bufferPtrAt(b, i)`: a borrowed `void *` into a buffer at `i`, for a C call
+// that writes a subrange in place. The handle owns nothing.
+std::size_t emitBufferPtrAtBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label,
+                                   const Message& arity, const Message& valuePrefix,
+                                   const Message& offsetPrefix, const Message& needsBuffer,
+                                   const Message& range, const Message& freed) {
+  Encoder::Label failArity = e.newLabel();
+  Encoder::Label failType = e.newLabel();
+  Encoder::Label failFreed = e.newLabel();
+  Encoder::Label failOffsetType = e.newLabel();
+  Encoder::Label failNeedsBuffer = e.newLabel();
+  Encoder::Label failRange = e.newLabel();
+  Encoder::Label finish = e.newLabel();
+  e.bind(label);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);
+  e.cmpImm(1, 2);
+  e.bCond(Encoder::Ne, failArity);
+  e.ldrUoff(9, 19, 0);
+  e.ldrUoff(20, 19, 8);  // the handle
+  emitRequirePtr(e, 9, 20, failType, failFreed);
+  e.ldrUoff(9, 19, 16);
+  e.ldrUoff(21, 19, 24);  // the offset
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, failOffsetType);
+  e.ldrUoff(9, 20, static_cast<std::uint32_t>(kAotPtrKindOffset));
+  e.cmpImm(9, static_cast<std::uint32_t>(AotPtrKind::Buffer));
+  e.bCond(Encoder::Ne, failNeedsBuffer);
+  e.ldrUoff(22, 20, static_cast<std::uint32_t>(kAotPtrLengthOffset));
+  e.cmpImm(21, 0);
+  e.bCond(Encoder::Lt, failRange);
+  e.cmpReg(21, 22);
+  e.bCond(Encoder::Ge, failRange);
+  e.ldrUoff(23, 20, static_cast<std::uint32_t>(kAotPtrDataOffset));
+  e.addReg(23, 23, 21);
+  e.movz(0, static_cast<std::uint32_t>(kAotPtrHeaderSize));
+  const std::size_t mallocCall = e.blExternal();
+  e.movReg(22, 0);
+  emitPtrHeader(e, 22, static_cast<std::uint16_t>(AotPtrKind::Void), 23, 31);
+  e.movReg(1, 22);
+  e.movz(0, static_cast<std::uint16_t>(kTagPtr));
+  e.b(finish);
+  e.bind(finish);
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, arity);
+  e.bind(failType);
+  emitTypeFail(e, rt, 9, 20, valuePrefix);
+  e.bind(failFreed);
+  emitFailCall(e, rt.fail, freed);
+  e.bind(failOffsetType);
+  emitTypeFail(e, rt, 9, 21, offsetPrefix);
+  e.bind(failNeedsBuffer);
+  emitFailCall(e, rt.fail, needsBuffer);
+  e.bind(failRange);
+  emitFailCall(e, rt.fail, range);
+  return mallocCall;
+}
+
+// `cstr(p)`: the bytes back as a Oskel string. A `cstring` stops at the first
+// NUL, like C; a buffer yields all its bytes.
+void emitCstrBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, const Message& arity,
+                     const Message& typePrefix, const Message& freed) {
+  Encoder::Label failArity = e.newLabel();
+  Encoder::Label failType = e.newLabel();
+  Encoder::Label failFreed = e.newLabel();
+  Encoder::Label scan = e.newLabel();
+  Encoder::Label scanned = e.newLabel();
+  Encoder::Label haveLength = e.newLabel();
+  Encoder::Label finish = e.newLabel();
+  e.bind(label);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);
+  e.cmpImm(1, 1);
+  e.bCond(Encoder::Ne, failArity);
+  e.ldrUoff(9, 19, 0);
+  e.ldrUoff(20, 19, 8);
+  emitRequirePtr(e, 9, 20, failType, failFreed);
+  e.ldrUoff(21, 20, static_cast<std::uint32_t>(kAotPtrKindOffset));
+  e.ldrUoff(22, 20, static_cast<std::uint32_t>(kAotPtrDataOffset));
+  e.ldrUoff(23, 20, static_cast<std::uint32_t>(kAotPtrLengthOffset));
+  e.cmpImm(21, static_cast<std::uint32_t>(AotPtrKind::CString));
+  e.bCond(Encoder::Ne, haveLength);
+  e.movz(24, 0);
+  e.bind(scan);
+  e.cmpReg(24, 23);
+  e.bCond(Encoder::Ge, scanned);
+  e.addReg(9, 22, 24);
+  e.ldrb(10, 9, 0);
+  e.cbz(10, scanned);
+  e.addImm(24, 24, 1);
+  e.b(scan);
+  e.bind(scanned);
+  e.movReg(23, 24);
+  e.bind(haveLength);
+  e.movReg(0, 22);
+  e.movReg(1, 23);
+  e.bl(rt.strFromBuf);
+  e.movReg(1, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagStr));
+  e.b(finish);
+  e.bind(finish);
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, arity);
+  e.bind(failType);
+  emitTypeFail(e, rt, 9, 20, typePrefix);
+  e.bind(failFreed);
+  emitFailCall(e, rt.fail, freed);
+}
+
+// `byteLen(p)`: the bytes a handle owns. A `cstring` counts up to (not
+// including) its NUL and a `void *` has no size.
+void emitByteLenBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, const Message& arity,
+                        const Message& typePrefix, const Message& freed) {
+  Encoder::Label failArity = e.newLabel();
+  Encoder::Label failType = e.newLabel();
+  Encoder::Label failFreed = e.newLabel();
+  Encoder::Label zero = e.newLabel();
+  Encoder::Label answer = e.newLabel();
+  Encoder::Label finish = e.newLabel();
+  e.bind(label);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);
+  e.cmpImm(1, 1);
+  e.bCond(Encoder::Ne, failArity);
+  e.ldrUoff(9, 19, 0);
+  e.ldrUoff(20, 19, 8);
+  emitRequirePtr(e, 9, 20, failType, failFreed);
+  e.ldrUoff(21, 20, static_cast<std::uint32_t>(kAotPtrKindOffset));
+  e.ldrUoff(22, 20, static_cast<std::uint32_t>(kAotPtrLengthOffset));
+  e.cmpImm(21, static_cast<std::uint32_t>(AotPtrKind::Void));
+  e.bCond(Encoder::Eq, zero);
+  e.cmpImm(21, static_cast<std::uint32_t>(AotPtrKind::CString));
+  e.bCond(Encoder::Ne, answer);
+  e.cbz(22, answer);  // an empty cstring owns only its NUL
+  e.ldrUoff(23, 20, static_cast<std::uint32_t>(kAotPtrDataOffset));
+  e.addReg(9, 23, 22);
+  e.subImm(9, 9, 1);
+  e.ldrb(10, 9, 0);
+  e.cbnz(10, answer);  // no terminator: the length is what it owns
+  e.subImm(22, 22, 1);
+  e.b(answer);
+  e.bind(zero);
+  e.movz(22, 0);
+  e.bind(answer);
+  e.movReg(1, 22);
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.b(finish);
+  e.bind(finish);
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, arity);
+  e.bind(failType);
+  emitTypeFail(e, rt, 9, 20, typePrefix);
+  e.bind(failFreed);
+  emitFailCall(e, rt.fail, freed);
+}
+
+// `loadByte(p, i)`: one byte (0-255) at `i`, bounds-checked.
+void emitLoadByteBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, const Message& arity,
+                         const Message& valuePrefix, const Message& indexPrefix,
+                         const Message& needsBuffer, const Message& indexFragment,
+                         const Message& rangeSuffix, const Message& freed) {
+  Encoder::Label failArity = e.newLabel();
+  Encoder::Label failType = e.newLabel();
+  Encoder::Label failFreed = e.newLabel();
+  Encoder::Label failIndexType = e.newLabel();
+  Encoder::Label failNeedsBuffer = e.newLabel();
+  Encoder::Label failRange = e.newLabel();
+  Encoder::Label finish = e.newLabel();
+  e.bind(label);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);
+  e.cmpImm(1, 2);
+  e.bCond(Encoder::Ne, failArity);
+  e.ldrUoff(9, 19, 0);
+  e.ldrUoff(20, 19, 8);
+  emitRequirePtr(e, 9, 20, failType, failFreed);
+  e.ldrUoff(9, 19, 16);
+  e.ldrUoff(21, 19, 24);  // the index
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, failIndexType);
+  e.ldrUoff(9, 20, static_cast<std::uint32_t>(kAotPtrKindOffset));
+  e.cmpImm(9, static_cast<std::uint32_t>(AotPtrKind::Void));
+  e.bCond(Encoder::Eq, failNeedsBuffer);
+  e.ldrUoff(22, 20, static_cast<std::uint32_t>(kAotPtrLengthOffset));
+  e.cmpImm(21, 0);
+  e.bCond(Encoder::Lt, failRange);
+  e.cmpReg(21, 22);
+  e.bCond(Encoder::Ge, failRange);
+  e.ldrUoff(23, 20, static_cast<std::uint32_t>(kAotPtrDataOffset));
+  e.addReg(9, 23, 21);
+  e.ldrb(10, 9, 0);
+  e.movReg(1, 10);
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.b(finish);
+  e.bind(finish);
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, arity);
+  e.bind(failType);
+  emitTypeFail(e, rt, 9, 20, valuePrefix);
+  e.bind(failFreed);
+  emitFailCall(e, rt.fail, freed);
+  e.bind(failIndexType);
+  emitTypeFail(e, rt, 9, 21, indexPrefix);
+  e.bind(failNeedsBuffer);
+  emitFailCall(e, rt.fail, needsBuffer);
+  e.bind(failRange);
+  emitIndexFail(e, rt, 21, indexFragment, rangeSuffix);
+}
+
+// `storeByte(p, i, b)`: writes one byte. A `cstring` is read-only, like C's
+// `const char *`, so only a buffer accepts a store.
+void emitStoreByteBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, const Message& arity,
+                          const Message& valuePrefix, const Message& indexPrefix,
+                          const Message& bytePrefix, const Message& needsBuffer,
+                          const Message& indexFragment, const Message& rangeSuffix,
+                          const Message& byteRange, const Message& freed) {
+  Encoder::Label failArity = e.newLabel();
+  Encoder::Label failType = e.newLabel();
+  Encoder::Label failFreed = e.newLabel();
+  Encoder::Label failIndexType = e.newLabel();
+  Encoder::Label failByteType = e.newLabel();
+  Encoder::Label failNeedsBuffer = e.newLabel();
+  Encoder::Label failRange = e.newLabel();
+  Encoder::Label failByte = e.newLabel();
+  Encoder::Label finish = e.newLabel();
+  e.bind(label);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);
+  e.cmpImm(1, 3);
+  e.bCond(Encoder::Ne, failArity);
+  e.ldrUoff(9, 19, 0);
+  e.ldrUoff(20, 19, 8);
+  emitRequirePtr(e, 9, 20, failType, failFreed);
+  e.ldrUoff(9, 19, 16);
+  e.ldrUoff(21, 19, 24);  // the index
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, failIndexType);
+  e.ldrUoff(9, 19, 32);
+  e.ldrUoff(24, 19, 40);  // the byte
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, failByteType);
+  e.ldrUoff(9, 20, static_cast<std::uint32_t>(kAotPtrKindOffset));
+  e.cmpImm(9, static_cast<std::uint32_t>(AotPtrKind::Buffer));
+  e.bCond(Encoder::Ne, failNeedsBuffer);
+  e.ldrUoff(22, 20, static_cast<std::uint32_t>(kAotPtrLengthOffset));
+  e.cmpImm(21, 0);
+  e.bCond(Encoder::Lt, failRange);
+  e.cmpReg(21, 22);
+  e.bCond(Encoder::Ge, failRange);
+  e.cmpImm(24, 0);
+  e.bCond(Encoder::Lt, failByte);
+  e.cmpImm(24, 255);
+  e.bCond(Encoder::Gt, failByte);
+  e.ldrUoff(23, 20, static_cast<std::uint32_t>(kAotPtrDataOffset));
+  e.addReg(9, 23, 21);
+  e.strb(24, 9, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagNil));
+  e.movz(1, 0);
+  e.b(finish);
+  e.bind(finish);
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, arity);
+  e.bind(failType);
+  emitTypeFail(e, rt, 9, 20, valuePrefix);
+  e.bind(failFreed);
+  emitFailCall(e, rt.fail, freed);
+  e.bind(failIndexType);
+  emitTypeFail(e, rt, 9, 21, indexPrefix);
+  e.bind(failByteType);
+  emitTypeFail(e, rt, 9, 24, bytePrefix);
+  e.bind(failNeedsBuffer);
+  emitFailCall(e, rt.fail, needsBuffer);
+  e.bind(failRange);
+  emitIndexFail(e, rt, 21, indexFragment, rangeSuffix);
+  e.bind(failByte);
+  emitFailCall(e, rt.fail, byteRange);
+}
+
+// `intToPtr(t)`: wraps the opaque token a native returned. It is never a
+// dereferenceable address the program can build.
+std::size_t emitIntToPtrBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label,
+                                const Message& arity, const Message& typePrefix) {
+  Encoder::Label failArity = e.newLabel();
+  Encoder::Label failType = e.newLabel();
+  Encoder::Label finish = e.newLabel();
+  e.bind(label);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);
+  e.cmpImm(1, 1);
+  e.bCond(Encoder::Ne, failArity);
+  e.ldrUoff(9, 19, 0);
+  e.ldrUoff(20, 19, 8);  // the token
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, failType);
+  e.movz(0, static_cast<std::uint32_t>(kAotPtrHeaderSize));
+  const std::size_t mallocCall = e.blExternal();
+  e.movReg(22, 0);
+  emitPtrHeader(e, 22, static_cast<std::uint16_t>(AotPtrKind::Void), 20, 31);
+  e.movReg(1, 22);
+  e.movz(0, static_cast<std::uint16_t>(kTagPtr));
+  e.b(finish);
+  e.bind(finish);
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, arity);
+  e.bind(failType);
+  emitTypeFail(e, rt, 9, 20, typePrefix);
+  return mallocCall;
+}
+
+// `ptrToInt(p)`: the token back out.
+void emitPtrToIntBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, const Message& arity,
+                         const Message& typePrefix, const Message& freed) {
+  Encoder::Label failArity = e.newLabel();
+  Encoder::Label failType = e.newLabel();
+  Encoder::Label failFreed = e.newLabel();
+  Encoder::Label finish = e.newLabel();
+  e.bind(label);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);
+  e.cmpImm(1, 1);
+  e.bCond(Encoder::Ne, failArity);
+  e.ldrUoff(9, 19, 0);
+  e.ldrUoff(20, 19, 8);
+  emitRequirePtr(e, 9, 20, failType, failFreed);
+  e.ldrUoff(1, 20, static_cast<std::uint32_t>(kAotPtrDataOffset));
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.b(finish);
+  e.bind(finish);
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, arity);
+  e.bind(failType);
+  emitTypeFail(e, rt, 9, 20, typePrefix);
+  e.bind(failFreed);
+  emitFailCall(e, rt.fail, freed);
+}
+
+// `free(p)`: retires the handle. The arena never reclaims, so this only sets
+// `released` -- and every reader then reports the VM's use-after-free error.
+void emitFreeBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, const Message& arity,
+                     const Message& typePrefix, const Message& freed) {
+  Encoder::Label failArity = e.newLabel();
+  Encoder::Label failType = e.newLabel();
+  Encoder::Label failFreed = e.newLabel();
+  Encoder::Label finish = e.newLabel();
+  e.bind(label);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);
+  e.cmpImm(1, 1);
+  e.bCond(Encoder::Ne, failArity);
+  e.ldrUoff(9, 19, 0);
+  e.ldrUoff(20, 19, 8);
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagPtr));
+  e.bCond(Encoder::Ne, failType);
+  e.ldrUoff(9, 20, static_cast<std::uint32_t>(kAotPtrReleasedOffset));
+  e.cbnz(9, failFreed);
+  e.movz(9, 1);
+  e.strUoff(9, 20, static_cast<std::uint32_t>(kAotPtrReleasedOffset));
+  e.movz(0, static_cast<std::uint16_t>(kTagNil));
+  e.movz(1, 0);
+  e.b(finish);
+  e.bind(finish);
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, arity);
+  e.bind(failType);
+  emitTypeFail(e, rt, 9, 20, typePrefix);
+  e.bind(failFreed);
+  emitFailCall(e, rt.fail, freed);
+}
+
+// `arenaMark()` / `arenaRelease(mark)`: the pair `std.mem.scoped` brackets a
+// block with. The arm64 image has no bump arena -- it allocates from the host --
+// so the mark is 0 and the release does nothing, which is what the VM answers.
+void emitArenaMarkBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label,
+                          const Message& arity) {
+  Encoder::Label failArity = e.newLabel();
+  Encoder::Label finish = e.newLabel();
+  e.bind(label);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);
+  e.cmpImm(1, 0);
+  e.bCond(Encoder::Ne, failArity);
+  e.movz(1, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.b(finish);
+  e.bind(finish);
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, arity);
+}
+
+void emitArenaReleaseBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label,
+                             const Message& arity, const Message& type) {
+  Encoder::Label failArity = e.newLabel();
+  Encoder::Label failType = e.newLabel();
+  Encoder::Label finish = e.newLabel();
+  e.bind(label);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);
+  e.cmpImm(1, 1);
+  e.bCond(Encoder::Ne, failArity);
+  e.ldrUoff(9, 19, 0);
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, failType);
+  e.movz(0, static_cast<std::uint16_t>(kTagNil));
+  e.movz(1, 0);
+  e.b(finish);
+  e.bind(finish);
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, arity);
+  e.bind(failType);
+  emitTypeFail(e, rt, 9, 11, type);
 }
 
 // `chr(n)`: a one-character string for a Unicode scalar value. The surrogate
@@ -8639,6 +9282,30 @@ void collectGlobalsWalk(const Bytecode& proto, GlobalPlan& plan) {
       plan.floatBitsSlot = slotFor("floatBits");
     else if (name == "bitsFloat")
       plan.bitsFloatSlot = slotFor("bitsFloat");
+    else if (name == "cstring")
+      plan.cstringSlot = slotFor("cstring");
+    else if (name == "buffer")
+      plan.bufferSlot = slotFor("buffer");
+    else if (name == "bufferPtrAt")
+      plan.bufferPtrAtSlot = slotFor("bufferPtrAt");
+    else if (name == "cstr")
+      plan.cstrSlot = slotFor("cstr");
+    else if (name == "byteLen")
+      plan.byteLenSlot = slotFor("byteLen");
+    else if (name == "loadByte")
+      plan.loadByteSlot = slotFor("loadByte");
+    else if (name == "storeByte")
+      plan.storeByteSlot = slotFor("storeByte");
+    else if (name == "intToPtr")
+      plan.intToPtrSlot = slotFor("intToPtr");
+    else if (name == "ptrToInt")
+      plan.ptrToIntSlot = slotFor("ptrToInt");
+    else if (name == "free")
+      plan.freeSlot = slotFor("free");
+    else if (name == "arenaMark")
+      plan.arenaMarkSlot = slotFor("arenaMark");
+    else if (name == "arenaRelease")
+      plan.arenaReleaseSlot = slotFor("arenaRelease");
 
     else if (name == "int")
       plan.intSlot = slotFor("int");
@@ -9090,6 +9757,18 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
     if (globals.bitsDoubleSlot >= 0) ++closures;
     if (globals.floatBitsSlot >= 0) ++closures;
     if (globals.bitsFloatSlot >= 0) ++closures;
+    if (globals.cstringSlot >= 0) ++closures;
+    if (globals.bufferSlot >= 0) ++closures;
+    if (globals.bufferPtrAtSlot >= 0) ++closures;
+    if (globals.cstrSlot >= 0) ++closures;
+    if (globals.byteLenSlot >= 0) ++closures;
+    if (globals.loadByteSlot >= 0) ++closures;
+    if (globals.storeByteSlot >= 0) ++closures;
+    if (globals.intToPtrSlot >= 0) ++closures;
+    if (globals.ptrToIntSlot >= 0) ++closures;
+    if (globals.freeSlot >= 0) ++closures;
+    if (globals.arenaMarkSlot >= 0) ++closures;
+    if (globals.arenaReleaseSlot >= 0) ++closures;
     if (globals.chrSlot >= 0) ++closures;
     if (globals.rangeSlot >= 0) ++closures;
     if (globals.rangeFnSlot >= 0) ++closures;
@@ -9144,6 +9823,18 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
     if (globals.bitsDoubleSlot >= 0) seed(globals.bitsDoubleSlot, rt.bitsDoubleBody);
     if (globals.floatBitsSlot >= 0) seed(globals.floatBitsSlot, rt.floatBitsBody);
     if (globals.bitsFloatSlot >= 0) seed(globals.bitsFloatSlot, rt.bitsFloatBody);
+    if (globals.cstringSlot >= 0) seed(globals.cstringSlot, rt.cstringBody);
+    if (globals.bufferSlot >= 0) seed(globals.bufferSlot, rt.bufferBody);
+    if (globals.bufferPtrAtSlot >= 0) seed(globals.bufferPtrAtSlot, rt.bufferPtrAtBody);
+    if (globals.cstrSlot >= 0) seed(globals.cstrSlot, rt.cstrBody);
+    if (globals.byteLenSlot >= 0) seed(globals.byteLenSlot, rt.byteLenBody);
+    if (globals.loadByteSlot >= 0) seed(globals.loadByteSlot, rt.loadByteBody);
+    if (globals.storeByteSlot >= 0) seed(globals.storeByteSlot, rt.storeByteBody);
+    if (globals.intToPtrSlot >= 0) seed(globals.intToPtrSlot, rt.intToPtrBody);
+    if (globals.ptrToIntSlot >= 0) seed(globals.ptrToIntSlot, rt.ptrToIntBody);
+    if (globals.freeSlot >= 0) seed(globals.freeSlot, rt.freeBody);
+    if (globals.arenaMarkSlot >= 0) seed(globals.arenaMarkSlot, rt.arenaMarkBody);
+    if (globals.arenaReleaseSlot >= 0) seed(globals.arenaReleaseSlot, rt.arenaReleaseBody);
     if (globals.chrSlot >= 0) seed(globals.chrSlot, rt.chrBody);
     if (globals.rangeSlot >= 0) seed(globals.rangeSlot, rt.rangeBody);
     if (globals.rangeFnSlot >= 0) seed(globals.rangeFnSlot, rt.rangeFnBody);
@@ -9339,6 +10030,18 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   rt.bitsDoubleBody = e.newLabel();
   rt.floatBitsBody = e.newLabel();
   rt.bitsFloatBody = e.newLabel();
+  rt.cstringBody = e.newLabel();
+  rt.bufferBody = e.newLabel();
+  rt.bufferPtrAtBody = e.newLabel();
+  rt.cstrBody = e.newLabel();
+  rt.byteLenBody = e.newLabel();
+  rt.loadByteBody = e.newLabel();
+  rt.storeByteBody = e.newLabel();
+  rt.intToPtrBody = e.newLabel();
+  rt.ptrToIntBody = e.newLabel();
+  rt.freeBody = e.newLabel();
+  rt.arenaMarkBody = e.newLabel();
+  rt.arenaReleaseBody = e.newLabel();
 
   rt.intBody = e.newLabel();
   rt.floatBody = e.newLabel();
@@ -9417,6 +10120,84 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
     rt.bitsFloatArity = addMessage(e, blobs, "bitsFloat() expects 1 argument");
     rt.bitsFloatTypePrefix =
         addStringMessage(e, blobs, "bitsFloat() expects an integer argument, got '");
+  }
+  // The pointer builtins: one arity sentence and one `, got '<type>'` prefix
+  // per builtin, the sentences they share, and the bounds messages whose index
+  // travels at run time. The text comes from `native/messages.h`, so an engine
+  // never types a second copy of it.
+  const auto typePrefix = [&](const char* sentence) {
+    return addStringMessage(e, blobs, std::string(sentence) + ", got '");
+  };
+  if (globals.cstringSlot >= 0) {
+    rt.cstringArity = addMessage(e, blobs, native::messages::kCstringExpects1Argument);
+    rt.cstringTypePrefix = typePrefix(native::messages::kCstringExpectsAStringArgument);
+  }
+  if (globals.bufferSlot >= 0) {
+    rt.bufferArity = addMessage(e, blobs, native::messages::kBufferExpects1Argument);
+    rt.bufferSizePrefix = typePrefix(native::messages::kBufferExpectsAnIntegerSize);
+    rt.bufferNegative = addMessage(e, blobs, native::messages::kBufferSizeMustNotBeNegative);
+  }
+  if (globals.bufferPtrAtSlot >= 0) {
+    rt.bufferPtrAtArity = addMessage(e, blobs, native::messages::kBufferPtrAtExpects2Arguments);
+    rt.bufferPtrAtValuePrefix = typePrefix(native::messages::kBufferPtrAtExpectsAPointerValue);
+    rt.bufferPtrAtOffsetPrefix = typePrefix(native::messages::kBufferPtrAtExpectsAnIntegerOffset);
+    rt.bufferPtrAtNeedsBuffer = addMessage(e, blobs, native::messages::kBufferPtrAtNeedsABuffer);
+    rt.bufferPtrAtRange = addMessage(e, blobs, native::messages::kBufferPtrAtOffsetIsOutOfRange);
+    rt.bufferPtrAtFreed =
+        addMessage(e, blobs, native::messages::kBufferPtrAtUsedAPointerAfterItWasFreed);
+  }
+  if (globals.cstrSlot >= 0) {
+    rt.cstrArity = addMessage(e, blobs, native::messages::kCstrExpects1Argument);
+    rt.cstrTypePrefix = typePrefix(native::messages::kCstrExpectsAPointerArgument);
+    rt.cstrFreed = addMessage(e, blobs, native::messages::kCstrUsedAPointerAfterItWasFreed);
+  }
+  if (globals.byteLenSlot >= 0) {
+    rt.byteLenArity = addMessage(e, blobs, native::messages::kByteLenExpects1Argument);
+    rt.byteLenTypePrefix = typePrefix(native::messages::kByteLenExpectsAPointerArgument);
+    rt.byteLenFreed = addMessage(e, blobs, native::messages::kByteLenUsedAPointerAfterItWasFreed);
+  }
+  if (globals.loadByteSlot >= 0) {
+    rt.loadByteArity = addMessage(e, blobs, native::messages::kLoadByteExpects2Arguments);
+    rt.loadByteValuePrefix = typePrefix(native::messages::kLoadByteExpectsAPointerValue);
+    rt.loadByteIndexPrefix = typePrefix(native::messages::kLoadByteExpectsAnIntegerIndex);
+    rt.loadByteNeedsBuffer = addMessage(e, blobs, native::messages::kLoadByteNeedsACstringOrBuffer);
+    rt.loadByteIndexFragment = addStringMessage(e, blobs, native::messages::kLoadByteIndexFragment);
+    rt.loadByteRangeSuffix = addStringMessage(e, blobs, native::messages::kIsOutOfRangeFragment);
+    rt.loadByteFreed = addMessage(e, blobs, native::messages::kLoadByteUsedAPointerAfterItWasFreed);
+  }
+  if (globals.storeByteSlot >= 0) {
+    rt.storeByteArity = addMessage(e, blobs, native::messages::kStoreByteExpects3Arguments);
+    rt.storeByteValuePrefix = typePrefix(native::messages::kStoreByteExpectsAPointerValue);
+    rt.storeByteIndexPrefix = typePrefix(native::messages::kStoreByteExpectsAnIntegerIndex);
+    rt.storeByteBytePrefix = typePrefix(native::messages::kStoreByteExpectsAnIntegerByte);
+    rt.storeByteNeedsBuffer =
+        addMessage(e, blobs, native::messages::kStoreByteNeedsABufferACstringIsReadOnly);
+    rt.storeByteIndexFragment =
+        addStringMessage(e, blobs, native::messages::kStoreByteIndexFragment);
+    rt.storeByteRangeSuffix = addStringMessage(e, blobs, native::messages::kIsOutOfRangeFragment);
+    rt.storeByteByteRange = addMessage(e, blobs, native::messages::kStoreByteByteMustBeIn0255);
+    rt.storeByteFreed =
+        addMessage(e, blobs, native::messages::kStoreByteUsedAPointerAfterItWasFreed);
+  }
+  if (globals.intToPtrSlot >= 0) {
+    rt.intToPtrArity = addMessage(e, blobs, native::messages::kIntToPtrExpects1Argument);
+    rt.intToPtrPrefix = typePrefix(native::messages::kIntToPtrExpectsAnIntegerToken);
+  }
+  if (globals.ptrToIntSlot >= 0) {
+    rt.ptrToIntArity = addMessage(e, blobs, native::messages::kPtrToIntExpects1Argument);
+    rt.ptrToIntPrefix = typePrefix(native::messages::kPtrToIntExpectsAPointerArgument);
+    rt.ptrToIntFreed = addMessage(e, blobs, native::messages::kPtrToIntUsedAPointerAfterItWasFreed);
+  }
+  if (globals.arenaMarkSlot >= 0)
+    rt.arenaMarkArity = addMessage(e, blobs, native::messages::kArenaMarkExpects0Arguments);
+  if (globals.arenaReleaseSlot >= 0) {
+    rt.arenaReleaseArity = addMessage(e, blobs, native::messages::kArenaReleaseExpects1Argument);
+    rt.arenaReleaseType = typePrefix(native::messages::kArenaReleaseExpectsAnIntegerArgument);
+  }
+  if (globals.freeSlot >= 0) {
+    rt.freeArity = addMessage(e, blobs, native::messages::kFreeExpects1Argument);
+    rt.freeTypePrefix = typePrefix(native::messages::kFreeExpectsAPointer);
+    rt.freeFreed = addMessage(e, blobs, native::messages::kFreeUsedAPointerAfterItWasFreed);
   }
   rt.lenBadTypePrefix = addStringMessage(e, blobs, "len() is not defined for values of type '");
   rt.ordTypePrefix = addStringMessage(e, blobs, "ord() expects a string argument, got '");
@@ -9743,7 +10524,10 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
       chunkMentions(proto, "assert") || chunkMentions(proto, "isError") ||
       chunkMentions(proto, "$isError") || chunkMentions(proto, "$nonNull") ||
       globals.doubleBitsSlot >= 0 || globals.bitsDoubleSlot >= 0 || globals.floatBitsSlot >= 0 ||
-      globals.bitsFloatSlot >= 0;
+      globals.bitsFloatSlot >= 0 || globals.cstringSlot >= 0 || globals.bufferSlot >= 0 ||
+      globals.bufferPtrAtSlot >= 0 || globals.cstrSlot >= 0 || globals.byteLenSlot >= 0 ||
+      globals.loadByteSlot >= 0 || globals.storeByteSlot >= 0 || globals.intToPtrSlot >= 0 ||
+      globals.ptrToIntSlot >= 0 || globals.freeSlot >= 0 || globals.arenaReleaseSlot >= 0;
   if (usesTypeTail) {
     TypeNames typeNames;
     typeNames.table = {
@@ -9778,6 +10562,43 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   if (globals.bitsFloatSlot >= 0)
     emitBitCastBuiltin(e, rt, rt.bitsFloatBody, BitCastKind::BitsFloat, rt.bitsFloatArity,
                        rt.bitsFloatTypePrefix);
+  std::vector<std::size_t> ptrMallocs;
+  if (globals.cstringSlot >= 0)
+    ptrMallocs.push_back(
+        emitCstringBuiltin(e, rt, rt.cstringBody, rt.cstringArity, rt.cstringTypePrefix));
+  if (globals.bufferSlot >= 0)
+    ptrMallocs.push_back(emitBufferBuiltin(e, rt, rt.bufferBody, rt.bufferArity,
+                                           rt.bufferSizePrefix, rt.bufferNegative));
+  if (globals.bufferPtrAtSlot >= 0)
+    ptrMallocs.push_back(emitBufferPtrAtBuiltin(
+        e, rt, rt.bufferPtrAtBody, rt.bufferPtrAtArity, rt.bufferPtrAtValuePrefix,
+        rt.bufferPtrAtOffsetPrefix, rt.bufferPtrAtNeedsBuffer, rt.bufferPtrAtRange,
+        rt.bufferPtrAtFreed));
+  if (globals.cstrSlot >= 0)
+    emitCstrBuiltin(e, rt, rt.cstrBody, rt.cstrArity, rt.cstrTypePrefix, rt.cstrFreed);
+  if (globals.byteLenSlot >= 0)
+    emitByteLenBuiltin(e, rt, rt.byteLenBody, rt.byteLenArity, rt.byteLenTypePrefix,
+                       rt.byteLenFreed);
+  if (globals.loadByteSlot >= 0)
+    emitLoadByteBuiltin(e, rt, rt.loadByteBody, rt.loadByteArity, rt.loadByteValuePrefix,
+                        rt.loadByteIndexPrefix, rt.loadByteNeedsBuffer, rt.loadByteIndexFragment,
+                        rt.loadByteRangeSuffix, rt.loadByteFreed);
+  if (globals.storeByteSlot >= 0)
+    emitStoreByteBuiltin(e, rt, rt.storeByteBody, rt.storeByteArity, rt.storeByteValuePrefix,
+                         rt.storeByteIndexPrefix, rt.storeByteBytePrefix, rt.storeByteNeedsBuffer,
+                         rt.storeByteIndexFragment, rt.storeByteRangeSuffix, rt.storeByteByteRange,
+                         rt.storeByteFreed);
+  if (globals.intToPtrSlot >= 0)
+    ptrMallocs.push_back(
+        emitIntToPtrBuiltin(e, rt, rt.intToPtrBody, rt.intToPtrArity, rt.intToPtrPrefix));
+  if (globals.ptrToIntSlot >= 0)
+    emitPtrToIntBuiltin(e, rt, rt.ptrToIntBody, rt.ptrToIntArity, rt.ptrToIntPrefix,
+                        rt.ptrToIntFreed);
+  if (globals.freeSlot >= 0)
+    emitFreeBuiltin(e, rt, rt.freeBody, rt.freeArity, rt.freeTypePrefix, rt.freeFreed);
+  if (globals.arenaMarkSlot >= 0) emitArenaMarkBuiltin(e, rt, rt.arenaMarkBody, rt.arenaMarkArity);
+  if (globals.arenaReleaseSlot >= 0)
+    emitArenaReleaseBuiltin(e, rt, rt.arenaReleaseBody, rt.arenaReleaseArity, rt.arenaReleaseType);
   std::vector<ExternalRef> convertExternals;
   if (globals.boolSlot >= 0) emitBoolBuiltin(e, rt, rt.boolBody, rt.boolArity);
   if (globals.isErrorSlot >= 0 || globals.dollarIsErrorSlot >= 0)
@@ -9887,6 +10708,8 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   if (usesLower) externals.push_back(ExternalRef{lowerMalloc, "malloc", true, RelocKind::Branch26});
   if (usesCoreBuiltins)
     externals.push_back(ExternalRef{chrMalloc, "malloc", true, RelocKind::Branch26});
+  for (std::size_t call : ptrMallocs)
+    externals.push_back(ExternalRef{call, "malloc", true, RelocKind::Branch26});
   if (globals.rangeSlot >= 0)
     externals.push_back(ExternalRef{rangeMalloc, "malloc", true, RelocKind::Branch26});
   if (globals.rangeFnSlot >= 0)
