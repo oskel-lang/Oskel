@@ -218,8 +218,7 @@ static std::vector<std::uint8_t> buildElfObject(const Target& target,
     const std::uint32_t symbol =
         ref.sectionRelative ? dataSectionSymbol : symbolIndex.at(ref.symbol);
     std::uint32_t type = ref.call ? kR_x86_64Plt32 : kR_x86_64Pc32;
-    std::int64_t addend =
-        ref.sectionRelative ? ref.addend + kPcRelativeAddend : kPcRelativeAddend;
+    std::int64_t addend = ref.sectionRelative ? ref.addend + kPcRelativeAddend : kPcRelativeAddend;
     if (arm64) {
       // The arm64 lowering only references externals through a `bl`, whose
       // displacement the instruction holds; the page-addressed shapes appear

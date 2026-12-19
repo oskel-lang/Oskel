@@ -117,9 +117,7 @@ struct Target {
    * the arm64 backend testable everywhere instead of only on the one runner
    * that can run a macOS arm64 image.
    */
-  static constexpr Target linuxArm64() {
-    return Target{Arch::Aarch64, Os::Linux, Abi::Aapcs64};
-  }
+  static constexpr Target linuxArm64() { return Target{Arch::Aarch64, Os::Linux, Abi::Aapcs64}; }
   /**
    * Freestanding bare metal: the generated image is a multiboot kernel the
    * boot loader (QEMU `-kernel`, GRUB, Limine) loads and enters directly. It
