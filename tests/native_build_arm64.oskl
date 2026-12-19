@@ -245,10 +245,12 @@ free(cs);
 free(buf);
 print("freed");
 
-// The arena pair: an image allocates from the host, so the mark is 0 and the
-// release is a no-op -- the same observable shape the VM has.
+// The arena pair: a mark is not comparable across engines (the VM answers 0,
+// an image answers its cursor), so the fixture asserts the shape, never the
+// value. `arenaRelease` is a no-op on the VM and a rewind in an image, and
+// both answer nil.
 let mark = arenaMark();
-print(mark, type(arenaRelease(mark)));
+print(type(mark), type(arenaRelease(mark)));
 print(len([1, 2, 3]));
 
 // A C string counts bytes, not code points, and a buffer keeps its NULs.
