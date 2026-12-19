@@ -389,11 +389,23 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     host running `lldb` on the image (or a diagnostic step on that runner). The
     `arm64_runtime_test` half of it is fixed: the C-variadic refusal case now
     compiles against the AOT destination, so the runner reaches the execution
-    checks instead of aborting on the first fixture. Still open: the pointer
-    builtins
-    (`cstring`, `buffer`, `bufferPtrAt`, `loadByte`, `storeByte`, `byteLen`,
-    `intToPtr`, `ptrToInt`, `free`, `cstr`), which is what `std.mem`,
-    `std.clib` and `std.ffi` need; the bound-method
+    checks instead of aborting on the first fixture. The pointer builtins
+    landed too (`cstring`, `buffer`, `bufferPtrAt`, `cstr`, `byteLen`,
+    `loadByte`, `storeByte`, `intToPtr`, `ptrToInt`, `free`) with the arena pair
+    (`arenaMark` answers 0 and `arenaRelease` is a no-op, because an image
+    allocates from the host instead of rewinding a bump region), and a failure
+    now ends its line with the newline the VM's does. Classes landed: the
+    builder's `$setClass` writes the class name and the method table into the
+    instance header, a member call binds the receiver into the body's `self`
+    cell, a field is decided by presence (a field holding `nil` still shadows a
+    method of the same name), an unknown field write raises the VM's
+    `class 'X' has no field 'y'`, and a not-callable callee reports the VM's
+    `cannot call a value of type '<t>'`. Inheritance works because
+    `map.clone()` -- the one collection method the backend lowers, because the
+    class desugaring needs it for `$super$` -- copies the entries and nothing
+    else. Still open: the rest of the collection methods (`xs.push`,
+    `m.keys`, a range's `contains`/`toArray`) and the `in` opcode, the
+    bound-method
     surface beyond the inlined string fast path (item 56), which is also what
     the type-tagged map *method* keys need (item 50), the
     struct/callback/variadic half of the extern thunk (HFA, a small non-HFA
@@ -1087,12 +1099,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 56. **[P2] The arm64 backend has no bound-method surface beyond the inlined
     string fast path.**
-    `GETTABLE` in `arm64_lower.cpp` answers `length`, `byteLength` and the index
-    forms; every other member name reaches `arm64: this member is not lowered
-    yet`, so `let f = xs.push` fails on `arm64-macos-aapcs64`. A fused
-    `xs.push(1)` is worse: `fusedMemberCalls` elides the pair's `GETTABLE` and
-    the inlined `CALL` compares the receiver against `Str` only, so a non-string
-    receiver -- and the five string names the fast path does not inline
+    `GETTABLE` in `arm64_lower.cpp` answers `length`, `byteLength`, the index
+    forms and (for a map) `clone`; every other member name reaches
+    `arm64: this member is not lowered yet`, so `let f = xs.push` fails on
+    `arm64-macos-aapcs64`. A fused `xs.push(1)` is worse: `fusedMemberCalls`
+    elides the pair's `GETTABLE` and the inlined `CALL` dispatches only a
+    string receiver (the nineteen string methods), a class instance (its field
+    and method tables) and a plain map's own entry, so an array method -- and
+    the five string names the fast path does not inline
     (`byteAt`, `byteIndexOf`, `byteSlice`, `parseIntAt`, `parseDoubleAt`) --
     reaches `arm64: this method is not lowered yet`. Both fail cleanly with a
     dedicated message and exit 70, never a mis-compiled image. The target is on

@@ -1708,6 +1708,54 @@ static void testProgram() {
            "5\n3\n2\n65\n233\n8364\n128512\nA\n\xC3\xA9\n\xE2\x82\xAC\n"
            "\xF0\x9F\x98\x80\n",
            "type/len/ord/chr match the VM");
+  // Classes: the builder's `$setClass` writes the class name and the method
+  // table into the instance header, a member call binds the receiver into the
+  // body's `self` cell, a method read as a value answers a bound closure, a
+  // child clones its parent's table and reaches it through `super`, and
+  // `clone` of an instance is a plain map (entries only).
+  const Bytecode classes = compileSource(
+      "class Point {\n"
+      "  x: int = 0;\n"
+      "  y: int = 0;\n"
+      "  fn init(x: int, y: int) {\n"
+      "    self.x = x;\n"
+      "    self.y = y;\n"
+      "  }\n"
+      "  fn sum(): int { return self.x + self.y; }\n"
+      "  fn scale(k: int): int { return self.sum() * k; }\n"
+      "}\n"
+      "class Tagged extends Point {\n"
+      "  tag: string = \"\";\n"
+      "  fn init(x: int, y: int, tag: string) {\n"
+      "    super(x, y);\n"
+      "    self.tag = tag;\n"
+      "  }\n"
+      "  fn sum(): int { return super.sum() + 1; }\n"
+      "}\n"
+      "let p = Point(1, 2);\n"
+      "print(p.sum(), p.scale(3), type(p));\n"
+      "let t = Tagged(1, 2, \"t\");\n"
+      "print(t.sum(), t.scale(2), t.tag, type(t));\n"
+      "let f = p.sum;\n"
+      "print(f(), type(f));\n"
+      "let c = p.clone();\n"
+      "print(type(c), c.x, len(c));\n"
+      "p.y = 9;\n"
+      "print(p.sum(), t.sum());\n");
+  const std::vector<std::uint8_t> classesExecutable =
+      linkProgram(arm64::lowerArm64Program(classes));
+  check(read32(classesExecutable, 12) == 2u, "the class image is MH_EXECUTE");
+  runImage(classesExecutable, "3 9 Point\n4 8 t Tagged\n3 function\nmap 1 2\n10 4\n",
+           "the class surface matches the VM");
+  const Bytecode noField =
+      compileSource("class P {\n  x: int = 1;\n}\nlet p = P();\np.nope = 2;\n");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(noField)), 70,
+                  "class 'P' has no field 'nope'",
+                  "an unknown class field quotes the class and the field");
+  const Bytecode notCallable = compileSource("let x = 1;\nx();\n");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(notCallable)), 70,
+                  "cannot call a value of type 'int'",
+                  "a callee that is not a function quotes its type");
   const Bytecode lenBadType = compileSource("print(len(1));\n");
   const arm64::Arm64Image lenBadTypeImage = arm64::lowerArm64Program(lenBadType);
   runImageFailure(linkProgram(lenBadTypeImage), 70, "len() is not defined for values of type 'int'",
