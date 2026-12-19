@@ -198,6 +198,14 @@ void testHello() {
   const std::size_t dysymtab = findCommand(pe, 0xB);
   check(dysymtab != 0 && read32(pe, dysymtab + 60) == 2, "two indirect symbols");
   check(findCommand(pe, 0x1D) != 0, "the image carries an LC_CODE_SIGNATURE");
+  // An x86-64 image keeps macOS 10.15: the 11.0 floor belongs to arm64, and a
+  // target nobody needs would drop the Intel releases the backend supports.
+  const std::size_t build = findCommand(pe, 0x32);
+  check(build != 0, "the image carries an LC_BUILD_VERSION");
+  if (build != 0) {
+    check(read32(pe, build + 12) == ((10u << 16) | (15u << 8)),
+          "an x86-64 image names macOS 10.15 as its deployment target");
+  }
 }
 
 // A data import: a pcrel `X86_64_RELOC_SIGNED` reference (`call = false`) must
@@ -598,14 +606,16 @@ void testCodeSignature() {
   const std::size_t superblobSize = readBig32(image, dataoff + 4);
   check(superblobSize == datasize, "the superblob length covers the whole signature");
   check(readBig32(image, dataoff) == 0xFADE0CC0, "CS_SuperBlob magic");
-  check(readBig32(image, dataoff + 8) == 2, "two blobs: CodeDirectory and requirements");
+  check(readBig32(image, dataoff + 8) == 1, "one blob: the CodeDirectory, as `ld64.lld` writes");
 
   const std::uint32_t directoryOffset = readBig32(image, dataoff + 16);
   check(readBig32(image, dataoff + 12) == 0, "the first blob is a CodeDirectory");
   const std::size_t directory = dataoff + directoryOffset;
   check(readBig32(image, directory) == 0xFADE0C02, "CS_CodeDirectory magic");
   check(readBig32(image, directory + 8) == 0x20400, "CodeDirectory version 0x20400");
-  check(readBig32(image, directory + 12) == 2, "CS_ADHOC is the only signature flag");
+  // CS_ADHOC | CS_LINKER_SIGNED: the flag set `ld` writes, and the one an arm64
+  // macOS kernel demands before it will run an ad-hoc image at all.
+  check(readBig32(image, directory + 12) == 0x20002, "the signature is ad-hoc and linker-signed");
   check(image[directory + 37] == 2, "hashes are SHA-256");
   check(image[directory + 39] == 12, "pages are 4 KiB");
   const std::uint32_t slots = readBig32(image, directory + 28);
@@ -639,11 +649,11 @@ void testCodeSignature() {
   }
   check(everyPageMatches, "every CodeDirectory hash matches its page in the file");
 
-  const std::size_t requirements = dataoff + readBig32(image, dataoff + 24);
-  check(readBig32(image, requirements) == 0xFADE0C01, "CS_Requirements magic");
-  check(readBig32(image, requirements + 4) == 12, "the requirements blob is 12 bytes");
-  check(readBig32(image, requirements + 8) == 0, "the requirements set is empty");
-  check(requirements + 12 == image.size(), "the requirements blob ends the file");
+  // Nothing follows the CodeDirectory: a requirements blob the superblob
+  // declared but `nSpecialSlots = 0` did not hash was the one place this writer
+  // disagreed with the linker whose images macOS runs.
+  check(directory + readBig32(image, directory + 4) == image.size(),
+        "the CodeDirectory ends the signature");
 }
 
 }  // namespace
