@@ -2033,9 +2033,23 @@ corpus are clean.
   scratch register**: `Encoder::requireReg` rejects it, and the scratch set is
   x9-x15, x16/x17 (IP0/IP1) and a dead callee-saved x19-x28 inside a helper
   that saved it. A destination whose architecture is not the host's runs
-  through `-DOSKEL_EMULATOR` in `tests/build_binary.cmake`. The whole
-  string-method surface is lowered (`split` with its three shapes, `lines`,
-  `replace`/`replaceFirst`, `padStart`/`padEnd`, and `upper`/`lower` over the
+  through `-DOSKEL_EMULATOR` in `tests/build_binary.cmake`.
+  **x9-x17 do not survive a call.** They are caller-saved, so a value a helper
+  still needs after `bl malloc`/`bl rt.fail`/a runtime helper belongs in
+  x19-x28, which every helper pushes. The rule is invisible to the fixture that
+  would test it: `emitStringIndex`/`emitStringStep` kept a code point's byte
+  length in x11 across `malloc`, glibc 2.41 left that register alone so the
+  qemu loop printed the right answer, and glibc 2.43 (the Ubuntu 26.04 runner)
+  made the same image die with SIGSEGV on the first `s[i]` -- the length was
+  garbage, the copy loop walked off the string and the crash surfaced at the
+  next allocation. Both now carry the length in x21, and
+  `oskel.check_arm64_scratch_registers` (`tests/check_arm64_scratch.cmake` +
+  `tests/arm64_scratch_check.py`) disassembles an emitted object with
+  `aarch64-linux-gnu-objdump` and fails on any scratch register read after a
+  call, which is the only way an x86-64 runner can see this class of bug.
+
+  The whole string-method surface is lowered (`split` with its three shapes,
+  `lines`, `replace`/`replaceFirst`, `padStart`/`padEnd`, and `upper`/`lower` over the
   VM's own Unicode case runs), and so are the four `Core` builtins that come
   first: `type()` over an interned type-name table (a class instance answers
   its class, read from the map's `className`), `len()` over a string, an array
