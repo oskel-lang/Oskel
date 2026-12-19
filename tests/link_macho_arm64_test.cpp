@@ -176,6 +176,12 @@ static void testArm64Executable() {
       static_cast<std::uint32_t>((stubs.offset - textSection.offset) / 4) & 0x03FFFFFFu;
   check(imm26 == expectedImm, "arm64 bl reaches the stub");
 
+  // arm64 macOS requires position independence and kills a non-PIE image at
+  // exec with no diagnostic, so the flag is what a host without an arm64 kernel
+  // can check. `MH_NOUNDEFS` comes with it: every import is bound at load.
+  check(read32(image, 24) == 0x200085u,
+        "arm64 image is PIE (MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE)");
+
   check(findCommand(image, 0x26) != 0, "arm64 image has LC_FUNCTION_STARTS");
   check(findCommand(image, 0x1D) != 0, "arm64 image has LC_CODE_SIGNATURE");
   // 11 is the first macOS release that runs arm64, so the loader refuses an
