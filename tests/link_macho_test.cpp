@@ -613,7 +613,9 @@ void testCodeSignature() {
   const std::size_t directory = dataoff + directoryOffset;
   check(readBig32(image, directory) == 0xFADE0C02, "CS_CodeDirectory magic");
   check(readBig32(image, directory + 8) == 0x20400, "CodeDirectory version 0x20400");
-  check(readBig32(image, directory + 12) == 2, "CS_ADHOC is the only signature flag");
+  // CS_ADHOC | CS_LINKER_SIGNED: the flag set `ld` writes, and the one an arm64
+  // macOS kernel demands before it will run an ad-hoc image at all.
+  check(readBig32(image, directory + 12) == 0x20002, "the signature is ad-hoc and linker-signed");
   check(image[directory + 37] == 2, "hashes are SHA-256");
   check(image[directory + 39] == 12, "pages are 4 KiB");
   const std::uint32_t slots = readBig32(image, directory + 28);
