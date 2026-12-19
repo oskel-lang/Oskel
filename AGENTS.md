@@ -2072,22 +2072,22 @@ corpus are clean.
   `doubleBits`/`bitsDouble` are tag changes and `floatBits`/`bitsFloat` narrow
   to binary32 and widen back around `fmov`, which is the representation
   `std.mem`'s float accessors read and write; each quotes the VM's argument and
-  arity sentences. The pointer builtins are bound too -- `cstring`, `buffer`,
-  `bufferPtrAt`, `cstr`, `byteLen`, `loadByte`, `storeByte`, `intToPtr`,
-  `ptrToInt` and `free`, each owning one `AotPtr` header (kind, data, length,
-  released) in a single `malloc`, so a `cstring`'s NUL rides behind the header;
-  `free` only sets `released` and every reader rejects a released handle with
-  the VM's sentence -- along with the `arenaMark`/`arenaRelease` pair, which
-  answers 0 and does nothing because the image allocates from the host instead
-  of rewinding a bump region. A failure now ends its line with the newline the
-  VM's `fail` writes. What is still
-  missing is class instances -- `$setClass` and method dispatch through the
-  map's `methods` (item 50), which is what keeps `std.mem` (whose `Buffer`,
-  `Span`, `Reader` and `Writer` are classes) off an arm64 image; the
-  bound-method surface
+  arity sentences. A runtime error names its source position:
+  `lowerArm64Program` takes a `DebugSource`, reserves two hidden globals after
+  every user global when it carries a path, the lowering publishes
+  `(line, column)` before an instruction whose position changed *and* at every
+  jump target (a deduplicated store is stale on a path that reached the
+  instruction from elsewhere), and `oskel_fail` prints `oskel: FILE:LINE:COL: `
+  before the message -- the x86-64 prefix and the VM's position. The arity
+  guard prints it too, through the one shared `emitFailPrefix`. The blobs and
+  the slots exist only when a path does, so `--no-source-positions` keeps the
+  image byte for byte; the snippet and the bounded `stack trace:` are still
+  missing (they need the source text and the function range table). What is
+  still missing is the pointer builtins (`cstring`/`buffer`/`loadByte`/
+  `storeByte`/`intToPtr`/...), which `std.mem`, `std.clib` and `std.ffi` need;
+  the bound-method surface
   beyond the inlined string fast path (item 56), which is also what the
-  type-tagged map *method* keys need (item 50), the source-position tracking
-  the x86-64 image carries, the
+  type-tagged map *method* keys need (item 50), the
   struct/callback/variadic half of the extern thunk and the `-r` relocatable
   merge (item 28); the fixture is `tests/native_build_arm64.oskl`, also on the
   x86-64 parity list so its expectations are checked on every runner, and

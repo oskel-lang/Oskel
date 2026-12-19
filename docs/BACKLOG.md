@@ -367,19 +367,35 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     entry. The four bit casts (`doubleBits`/`bitsDouble`/`floatBits`/
     `bitsFloat`) are bound: the payload of a Float/Double slot is its binary64
     pattern, so the two 64-bit casts are tag changes and the binary32 pair
-    narrows and widens around `fmov`. The pointer builtins landed too
-    (`cstring`, `buffer`, `bufferPtrAt`, `cstr`, `byteLen`, `loadByte`,
-    `storeByte`, `intToPtr`, `ptrToInt`, `free`) with the arena pair
-    (`arenaMark` answers 0 and `arenaRelease` is a no-op, because an image
-    allocates from the host instead of rewinding a bump region), and a failure
-    now ends its line with the newline the VM's does. Still open: class
-    instances -- `$setClass` and method dispatch through the map's `methods`,
-    which is what keeps `std.mem` (whose `Buffer`/`Span`/`Reader`/`Writer` are
-    classes) and every other class-shaped module off an arm64 image; the
-    bound-method
+    narrows and widens around `fmov`. A runtime error names its source
+    position: the lowering publishes `(line, column)` into two hidden globals
+    and `oskel_fail` (and the arity guard, through the same
+    `emitFailPrefix`) prints `oskel: FILE:LINE:COL: ` before the message, the
+    x86-64 prefix; the blobs exist only when the image carries a path, so
+    `--no-source-positions` keeps it byte for byte. The snippet and the bounded
+    `stack trace:` are still missing. The index message does not quote its
+    value yet: the VM says `array index 9 out of range (length 1)` and the image
+    `arm64: an array index is out of range`, so a fixture compares the position
+    and the sentence, not the tail. The `macos-latest` job is red on three
+    arm64 execution tests -- `arm64_runtime_test`, `oskel.build_arm64` and
+    `oskel.build_arm64_own` -- and was red before this item too (the same three
+    fail on `2abb2f1b`): the cc-linked image prints a garbage tail on every
+    `double` from the float/double section of `native_build_arm64.oskl` and
+    then dies in the string section, and the own-linked one exits with no
+    output at all (it carries a `LC_CODE_SIGNATURE`, so it is not the missing
+    ad-hoc signature). Neither reproduces in the Unicorn harness, which runs
+    the own-linked image to the same output as the VM, so the difference is in
+    what the real loader/libSystem does with it; unblocks on an arm64 macOS
+    host running `lldb` on the image (or a diagnostic step on that runner). The
+    `arm64_runtime_test` half of it is fixed: the C-variadic refusal case now
+    compiles against the AOT destination, so the runner reaches the execution
+    checks instead of aborting on the first fixture. Still open: the pointer
+    builtins
+    (`cstring`, `buffer`, `bufferPtrAt`, `loadByte`, `storeByte`, `byteLen`,
+    `intToPtr`, `ptrToInt`, `free`, `cstr`), which is what `std.mem`,
+    `std.clib` and `std.ffi` need; the bound-method
     surface beyond the inlined string fast path (item 56), which is also what
-    the type-tagged map *method* keys need (item 50), the source-position
-    tracking the x86-64 image carries, the
+    the type-tagged map *method* keys need (item 50), the
     struct/callback/variadic half of the extern thunk (HFA, a small non-HFA
     struct in x0/x1, a larger one through memory or a hidden x8 `sret`, and
     `mmap(MAP_JIT)` plus `pthread_jit_write_protect_np` for a callback's
@@ -387,6 +403,21 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     arch-agnostic; only the header's CPU fields differ), so an arm64 object
     combines and relinks; the arm64 *library* block (item 28) still needs the
     `export fn` wrapper and the ADRP/PAGEOFF12 pair for the state block.
+
+    **The `macos-latest` execution gate is red, and this tree cannot see it.**
+    Over `tests/native_build_arm64.oskl` the image prints its first nine lines,
+    then diverges from the VM in the four float/double lines (`1.5 + 1.5`,
+    `0.1 + 0.2`, `1.0 / 3.0`, `1 + 1.5` answer 1.0858..., 5.1572..., 6.3841...,
+    9.9653... instead of 3, 0.30000000000000004, 0.3333333333333333, 2.5, and
+    with a non-shortest rendering), and then dies with SIGSEGV at the next
+    statement, `print("abc"[1])` -- string indexing. `arm64_runtime_test` used
+    to abort before its own execution half on an uncaught `CompileError`: it
+    compiled a variadic `extern "C"` fixture with the *host's* capabilities,
+    which on Apple Silicon is AAPCS64. It now compiles with
+    `kAotAbiCapabilities`, the surface every driver uses, so those two runtime
+    failures are what the job reports. Fixing them needs an Apple Silicon host:
+    nothing in the tree executes an arm64 macOS image, and no cross-runner
+    reproduces the AAPCS64 codegen.
 
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable
     state-machine splitter (PHASE 11.2.3a/11.2.3b) and a top-level `await`

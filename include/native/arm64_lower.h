@@ -6,6 +6,7 @@
 
 #include "bytecode.h"
 #include "native/codegen.h"
+#include "native/lower.h"
 #include "native/object.h"
 
 // The arm64 lowering (PHASE 10.3f.3). It is a parallel emitter, not a
@@ -95,6 +96,6 @@ struct Arm64Image {
   std::vector<Arm64Function> functions;
 };
 
-Arm64Image lowerArm64Program(const Bytecode& proto);
+Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug = DebugSource{});
 
 }  // namespace arm64

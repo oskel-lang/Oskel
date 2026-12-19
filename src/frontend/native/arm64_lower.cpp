@@ -413,6 +413,17 @@ struct Runtime {
   Message intOutOfRange;
   Message msgExternType;
   Message msgOom;
+
+  // Source positions (PHASE 10.3g). `oskel_fail` prints `oskel: FILE:LINE:COL: `
+  // before the message. The blobs and the two slots exist only when the image
+  // carries a path, so `--no-source-positions` keeps the image byte for byte.
+  int sourceLineSlot = -1;
+  int sourceColSlot = -1;
+  Message textOskelPrefix;   // "oskel: "
+  Message textColon;         // ":"
+  Message textPositionTail;  // ": "
+  Message textNewline;       // "\n"
+  Message textPath;          // the program's path
 };
 
 struct Plan {
@@ -421,6 +432,10 @@ struct Plan {
   std::vector<Encoder::Label>* stringLabels = nullptr;
   std::vector<Blob>* blobs = nullptr;
   std::vector<Arm64Function>* functions = nullptr;
+  // The two hidden globals `oskel_fail` reads for its position prefix; -1 when
+  // the image carries no source path (PHASE 10.3g).
+  int sourceLineSlot = -1;
+  int sourceColSlot = -1;
 };
 
 // The stack frame a proto runs in: the register file at x19, the locals at x20
@@ -516,6 +531,9 @@ struct GlobalPlan {
   int bitsDoubleSlot = -1;
   int floatBitsSlot = -1;
   int bitsFloatSlot = -1;
+  // Reserved after every user global when the image carries a source path.
+  int sourceLineSlot = -1;
+  int sourceColSlot = -1;
 
   // The pointer builtins (`std.mem`'s handle surface).
   int cstringSlot = -1;
@@ -6786,59 +6804,14 @@ std::size_t emitExit(Encoder& e, Encoder::Label label) {
   return call;
 }
 
-// The newline the VM ends every failure with: one byte written from a fresh
-// stack slot, so a message is a whole line rather than a prefix of one.
-void emitFailNewline(Encoder& e, const Runtime& rt) {
-  e.subImm(31, 31, 16);
-  e.movz(9, '\n');
-  e.strb(9, 31, 0);
-  e.movz(0, 2);
-  e.addImm(1, 31, 0);
-  e.movz(2, 1);
-  e.bl(rt.write);
-  e.addImm(31, 31, 16);
-}
-
-void emitFail(Encoder& e, const Runtime& rt) {
-  e.bind(rt.fail);
-  e.stpPre(29, 30, 31, -2);
-  e.addImm(29, 31, 0);
-  e.movReg(2, 1);
-  e.movReg(1, 0);
-  e.movz(0, 2);  // stderr
-  e.bl(rt.write);
-  emitFailNewline(e, rt);
-  e.movz(0, 70);
-  e.bl(rt.exit);
-  e.ret();
-}
-
-// `void oskel_arity_fail(const char* msg, long len, long argc)`: writes the
-// fixed prefix, then `, got ` and the count in decimal, and exits 70 -- the
-// wording the x86-64 backend and the VM share.
-void emitArityFail(Encoder& e, const Runtime& rt, const Message& got) {
-  e.bind(rt.arityFail);
-  e.stpPre(29, 30, 31, -2);
-  e.addImm(29, 31, 0);
-  e.stpPre(19, 20, 31, -2);
-  e.stpPre(21, 22, 31, -2);
-  e.subImm(31, 31, 32);  // the decimal buffer
-  e.movReg(19, 0);       // msg
-  e.movReg(20, 1);       // len
-  e.movReg(21, 2);       // argc
-  e.movz(0, 2);
-  e.movReg(1, 19);
-  e.movReg(2, 20);
-  e.bl(rt.write);
-  e.movz(0, 2);
-  e.adr(1, got.label);
-  e.movImm64(2, got.text.size());
-  e.bl(rt.write);
-  // The count, right to left, into [sp, sp + 16).
+// Writes `reg` in decimal to stderr. The digits are built right to left in the
+// 16 bytes at `[sp, sp + 16)`, which the caller has reserved; x9..x16 are the
+// scratch set and nothing else survives.
+void emitWriteUnsignedDecimal(Encoder& e, const Runtime& rt, int reg) {
   e.addImm(9, 31, 0);
   e.addImm(10, 9, 16);
   e.movReg(11, 10);
-  e.movReg(12, 21);
+  e.movReg(12, reg);
   Encoder::Label digits = e.newLabel();
   Encoder::Label loop = e.newLabel();
   Encoder::Label done = e.newLabel();
@@ -6862,7 +6835,96 @@ void emitArityFail(Encoder& e, const Runtime& rt, const Message& got) {
   e.movz(0, 2);
   e.movReg(1, 11);
   e.bl(rt.write);
-  emitFailNewline(e, rt);
+}
+
+// Writes `oskel: FILE:LINE:COL: ` -- the x86-64 prefix -- from the two hidden
+// globals the lowering publishes, so an arm64 image locates a runtime error the
+// same way. A no-op when the image carries no path. The caller has reserved the
+// 16 bytes of decimal scratch at `[sp, sp + 16)` and keeps nothing it still
+// needs in x9-x16 or x21.
+void emitFailPrefix(Encoder& e, const Runtime& rt) {
+  if (rt.textPath.label.id < 0) return;
+  const auto writeBlob = [&](const Message& message) {
+    e.movz(0, 2);
+    e.adr(1, message.label);
+    e.movImm64(2, message.text.size());
+    e.bl(rt.write);
+  };
+  writeBlob(rt.textOskelPrefix);
+  writeBlob(rt.textPath);
+  writeBlob(rt.textColon);
+  e.ldrUoff(21, kGlobalsBase,
+            static_cast<std::uint32_t>(kSlotSize * rt.sourceLineSlot + kSlotPayload));
+  emitWriteUnsignedDecimal(e, rt, 21);
+  writeBlob(rt.textColon);
+  e.ldrUoff(21, kGlobalsBase,
+            static_cast<std::uint32_t>(kSlotSize * rt.sourceColSlot + kSlotPayload));
+  emitWriteUnsignedDecimal(e, rt, 21);
+  writeBlob(rt.textPositionTail);
+}
+
+// `void oskel_fail(const char* msg, long len)`: writes the message to stderr and
+// exits 70, preceded by the position prefix when the image carries a path.
+void emitFail(Encoder& e, const Runtime& rt) {
+  e.bind(rt.fail);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  if (rt.textPath.label.id < 0) {
+    e.movReg(2, 1);
+    e.movReg(1, 0);
+    e.movz(0, 2);  // stderr
+    e.bl(rt.write);
+    e.movz(0, 70);
+    e.bl(rt.exit);
+    e.ret();
+    return;
+  }
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.subImm(31, 31, 32);  // the decimal buffer the writer builds into
+  e.movReg(19, 0);       // message bytes
+  e.movReg(20, 1);       // message length
+  emitFailPrefix(e, rt);
+  e.movz(0, 2);
+  e.movReg(1, 19);
+  e.movReg(2, 20);
+  e.bl(rt.write);
+  e.movz(0, 2);
+  e.adr(1, rt.textNewline.label);
+  e.movImm64(2, rt.textNewline.text.size());
+  e.bl(rt.write);
+  e.addImm(31, 31, 32);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.movz(0, 70);
+  e.bl(rt.exit);
+  e.ret();
+}
+
+// `void oskel_arity_fail(const char* msg, long len, long argc)`: writes the
+// fixed prefix, then `, got ` and the count in decimal, and exits 70 -- the
+// wording the x86-64 backend and the VM share.
+void emitArityFail(Encoder& e, const Runtime& rt, const Message& got) {
+  e.bind(rt.arityFail);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.subImm(31, 31, 32);  // the decimal buffer
+  e.movReg(19, 0);       // msg
+  e.movReg(20, 1);       // len
+  e.strUoff(2, 31, 16);  // argc, above the digits the writer builds into
+  emitFailPrefix(e, rt);
+  e.movz(0, 2);
+  e.movReg(1, 19);
+  e.movReg(2, 20);
+  e.bl(rt.write);
+  e.movz(0, 2);
+  e.adr(1, got.label);
+  e.movImm64(2, got.text.size());
+  e.bl(rt.write);
+  e.ldrUoff(21, 31, 16);
+  emitWriteUnsignedDecimal(e, rt, 21);
   e.movz(0, 70);
   e.bl(rt.exit);
   e.ret();
@@ -6981,9 +7043,26 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
     return labels[static_cast<std::size_t>(index)];
   };
 
+  int lastLine = -1;
+  int lastCol = -1;
   for (std::size_t i = 0; i < proto.code.size(); ++i) {
     if (labels[i].id >= 0) e.bind(labels[i]);
     const Instruction& ins = proto.code[i];
+    // Publish the position so a runtime error names it (PHASE 10.3g). The
+    // store is deduplicated by (line, column) except at a jump target, where
+    // the path that reached the instruction may have published another one --
+    // the same rule the x86-64 backend follows without a position table.
+    if (plan.sourceLineSlot >= 0 && ins.line > 0 &&
+        (labels[i].id >= 0 || ins.line != lastLine || ins.col != lastCol)) {
+      e.movImm64(9, static_cast<std::uint64_t>(ins.line));
+      e.strUoff(9, kGlobalsBase,
+                static_cast<std::uint32_t>(kSlotSize * plan.sourceLineSlot + kSlotPayload));
+      e.movImm64(9, static_cast<std::uint64_t>(ins.col));
+      e.strUoff(9, kGlobalsBase,
+                static_cast<std::uint32_t>(kSlotSize * plan.sourceColSlot + kSlotPayload));
+      lastLine = ins.line;
+      lastCol = ins.col;
+    }
     switch (ins.op) {
       case OpCode::LOADK: {
         const Value& value = proto.constants.at(static_cast<std::size_t>(ins.b));
@@ -9892,7 +9971,7 @@ RuntimePrelude emitRuntimePrelude(const std::string& message) {
   return prelude;
 }
 
-Arm64Image lowerArm64Program(const Bytecode& proto) {
+Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   // A library build wraps each `export fn` in a C entry point, which the arm64
   // emitter does not write yet. Rejecting it here is what keeps `--emit-object`
   // from handing C an object whose only entry point is `main`.
@@ -9901,6 +9980,12 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
                         "' has no C entry point yet");
   }
   GlobalPlan globals = collectGlobals(proto);
+  // The position slots sit after every user global. The table is zeroed and
+  // `oskel_fail` reads the payload, so neither needs a seed.
+  if (!debug.path.empty()) {
+    globals.sourceLineSlot = globals.count++;
+    globals.sourceColSlot = globals.count++;
+  }
 
   Encoder e;
   Runtime rt;
@@ -10270,6 +10355,16 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
     }
   }
 
+  if (!debug.path.empty()) {
+    rt.sourceLineSlot = globals.sourceLineSlot;
+    rt.sourceColSlot = globals.sourceColSlot;
+    rt.textOskelPrefix = addMessage(e, blobs, "oskel: ");
+    rt.textColon = addMessage(e, blobs, ":");
+    rt.textPositionTail = addMessage(e, blobs, ": ");
+    rt.textNewline = addMessage(e, blobs, "\n");
+    rt.textPath = addMessage(e, blobs, debug.path);
+  }
+
   const std::size_t writeCall = emitWrite(e, rt.write);
   const std::size_t exitCall = emitExit(e, rt.exit);
   emitFail(e, rt);
@@ -10558,6 +10653,8 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   Plan plan;
   plan.rt = &rt;
   plan.globals = &globals.slot;
+  plan.sourceLineSlot = globals.sourceLineSlot;
+  plan.sourceColSlot = globals.sourceColSlot;
   plan.blobs = &blobs;
   std::vector<Arm64Function> functions;
   plan.functions = &functions;
