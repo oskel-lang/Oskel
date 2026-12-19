@@ -79,6 +79,13 @@ static Bytecode compileSource(const std::string& source) {
   Parser parser(std::move(tokens), "<arm64-runtime-test>");
   auto program = parser.parseProgram();
   Compiler compiler;
+  // Every driver compiles with the AOT destination's surface, and the arm64
+  // backend then refuses the shapes its thunk cannot marshal at lowering time.
+  // Leaving the default here asks with the *host's* capabilities instead, which
+  // on Apple Silicon is AAPCS64: the compiler then rejects a variadic
+  // `extern "C"` declaration outright, the `CompileError` escapes the fixtures
+  // that expect a `LoweringError`, and the whole binary aborts.
+  compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
   compiler.setStrictTypes(false);
   return compiler.compile(program);
 }
