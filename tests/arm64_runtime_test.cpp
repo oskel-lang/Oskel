@@ -335,9 +335,12 @@ static void testObjectAndImage() {
 // problem, and the reason is in `codesign`'s verdict rather than in the exit
 // status: print it, so a runner's log names the cause instead of a bare signal.
 static void diagnose(const char* path) {
+  // `--verify` answers "valid on disk"; `-d` is what names the CodeDirectory's
+  // flags, which is the datum that separates an image the kernel accepts from
+  // one it kills at exec while `codesign` still calls it valid.
   const std::string command = std::string("codesign --verify --strict --verbose=4 '") + path +
-                              "' 2>&1; file '" + path + "'; otool -l '" + path +
-                              "' | grep -A4 LC_BUILD_VERSION";
+                              "' 2>&1; codesign -d --verbose=4 '" + path + "' 2>&1; file '" + path +
+                              "'; otool -l '" + path + "' | grep -A4 LC_BUILD_VERSION";
   FILE* pipe = popen(command.c_str(), "r");
   if (pipe == nullptr) return;
   char buffer[256];
