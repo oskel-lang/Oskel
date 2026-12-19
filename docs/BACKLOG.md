@@ -410,12 +410,19 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     Requirement`, is `Mach-O 64-bit executable arm64` and carries
     `LC_BUILD_VERSION platform 1 minos 11.0`, and the kernel still kills it at
     exec. So the signature's hashes, the platform command and the deployment
-    target are all right, and what is left is the part `codesign` does not
-    check -- the CodeDirectory's flags (an `ld`-produced image that runs and
-    ours that does not are the two cases to diff) and what AMFI does with an
-    ad-hoc signature a *custom* linker wrote. That is an arm64 macOS host
-    running `codesign -d --verbose=4 -vvvv` on both images and `lldb` on the
-    kill. The pointer builtins
+    target are all right. Every field the format defines has since been
+    checked against an image emitted here: version `0x20400`, `CS_ADHOC |
+    CS_LINKER_SIGNED`, SHA-256, 4 KiB pages, `nCodeSlots` equal to
+    `ceil(codeLimit / 4096)`, `codeLimit` equal to the signature offset, the
+    identifier, and `execSegBase 0` / `execSegLimit` = `__TEXT` / flags
+    `MAIN_BINARY`. The one inconsistency left is that the superblob declares a
+    `CS_SLOT_REQUIREMENTS` blob while the CodeDirectory has `nSpecialSlots = 0`
+    -- no special slot hash covers it. An `ld`-signed image (the one class that
+    runs) is the reference: either hash the requirements into special slot 2
+    with `nSpecialSlots = 3` (what `codesign --sign -` writes), or drop the
+    blob and make the superblob hold the CodeDirectory alone (what a linker
+    writes). That diff is the next step, on an arm64 macOS host, with `lldb`
+    on the kill. The pointer builtins
     landed too (`cstring`, `buffer`, `bufferPtrAt`, `cstr`, `byteLen`,
     `loadByte`, `storeByte`, `intToPtr`, `ptrToInt`, `free`) with the arena pair
     (`arenaMark` answers 0 and `arenaRelease` is a no-op, because an image
