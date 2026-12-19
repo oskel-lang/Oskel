@@ -59,6 +59,10 @@ the modal. `onClose` runs for the close button, a click on the scrim when
 - `cardH: int`
 - `pressedIndex: int`
 - `hoverClose: bool`
+- `shadowColor: int`
+- `shadowBlur: int`
+- `shadowDy: int`
+- `titleWeight: int`
 
 **Methods**
 

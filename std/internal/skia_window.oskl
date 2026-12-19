@@ -21,26 +21,13 @@ import std.internal.skia as skia;
 import std.internal.skia_ui as skia_ui;
 import std.ui as ui;
 
-/** The 60 Hz frame budget; the loop sleeps only its remainder after the work. */
-const kFrameMs: int = 16;
-
-/** Frames examined since `run` started; a probe for the headless test. */
-var framesExamined: int = 0;
-
-/** Returns the sleep for a frame that took `elapsed` ms. */
-fn frameDelayMs(elapsed: int): int {
-  if (elapsed < 0) {
-    return kFrameMs;
-  }
-  if (elapsed >= kFrameMs) {
-    return 0;
-  }
-  return kFrameMs - elapsed;
-}
-
-// Skia's real font metric, shared by layout and drawing.
+// Skia's real font metric, shared by layout and drawing. The optional third
+// argument is a font weight.
 /** Measures `text` with the renderer's font. */
-fn measure(text: string, size: int): int {
+fn measure(text: string, size: int, rest: any...): int {
+  if (len(rest) > 0) {
+    return skia_ui.measure(text, size, rest[0]);
+  }
   return skia_ui.measure(text, size);
 }
 

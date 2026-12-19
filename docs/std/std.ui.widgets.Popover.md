@@ -51,6 +51,8 @@ does not fit.
 - `background: int`
 - `borderColor: int`
 - `shadowColor: int`
+- `shadowBlur: int`
+- `shadowDy: int`
 - `panelX: int`
 - `panelY: int`
 - `panelW: int`

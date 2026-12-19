@@ -1913,6 +1913,22 @@ corpus are clean.
   `push rbp`); a helper with a different prologue is left out rather than
   described wrongly, and a `push` that happens after the `sub` (mid-body) is
   not part of the prologue.
+- **An arm64 image is laid out in 16 KiB granules and signed in 4 KiB ones.**
+  The kernel maps memory in 16 KiB pages while `LC_CODE_SIGNATURE` hashes 4 KiB
+  pages, so a segment boundary that is only 4 KiB aligned puts `__TEXT`
+  executable and `__DATA` writable inside one hardware page, and the kernel
+  kills the image at exec with no message while `codesign --verify` still calls
+  it valid. `linkMachOExecutable` aligns arm64 segments to 0x4000
+  (`kArm64SegmentAlignment`) and keeps the signature's page size at 4096, which
+  is what Apple's `ld` does; `link_macho_arm64_test` pins the boundary on every
+  host. The x86-64 layout keeps its 4 KiB boundaries byte for byte. The
+  signature itself is one blob -- a `CS_SuperBlob` holding the CodeDirectory and
+  nothing else, `CS_ADHOC | CS_LINKER_SIGNED`, `nSpecialSlots = 0`, `execSeg`
+  naming `__TEXT` with `MAIN_BINARY` -- which is what `ld64.lld
+  -adhoc_codesign` writes; a requirements blob beside it was the one place the
+  writer disagreed with the linker, because nothing hashed the blob the
+  superblob named. `ld64.lld-19` from the `lld` package links the arm64 object
+  on a Linux host, so the reference shape is checkable without a Mac.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
   `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`/
@@ -2017,9 +2033,23 @@ corpus are clean.
   scratch register**: `Encoder::requireReg` rejects it, and the scratch set is
   x9-x15, x16/x17 (IP0/IP1) and a dead callee-saved x19-x28 inside a helper
   that saved it. A destination whose architecture is not the host's runs
-  through `-DOSKEL_EMULATOR` in `tests/build_binary.cmake`. The whole
-  string-method surface is lowered (`split` with its three shapes, `lines`,
-  `replace`/`replaceFirst`, `padStart`/`padEnd`, and `upper`/`lower` over the
+  through `-DOSKEL_EMULATOR` in `tests/build_binary.cmake`.
+  **x9-x17 do not survive a call.** They are caller-saved, so a value a helper
+  still needs after `bl malloc`/`bl rt.fail`/a runtime helper belongs in
+  x19-x28, which every helper pushes. The rule is invisible to the fixture that
+  would test it: `emitStringIndex`/`emitStringStep` kept a code point's byte
+  length in x11 across `malloc`, glibc 2.41 left that register alone so the
+  qemu loop printed the right answer, and glibc 2.43 (the Ubuntu 26.04 runner)
+  made the same image die with SIGSEGV on the first `s[i]` -- the length was
+  garbage, the copy loop walked off the string and the crash surfaced at the
+  next allocation. Both now carry the length in x21, and
+  `oskel.check_arm64_scratch_registers` (`tests/check_arm64_scratch.cmake` +
+  `tests/arm64_scratch_check.py`) disassembles an emitted object with
+  `aarch64-linux-gnu-objdump` and fails on any scratch register read after a
+  call, which is the only way an x86-64 runner can see this class of bug.
+
+  The whole string-method surface is lowered (`split` with its three shapes,
+  `lines`, `replace`/`replaceFirst`, `padStart`/`padEnd`, and `upper`/`lower` over the
   VM's own Unicode case runs), and so are the four `Core` builtins that come
   first: `type()` over an interned type-name table (a class instance answers
   its class, read from the map's `className`), `len()` over a string, an array
@@ -2099,12 +2129,21 @@ corpus are clean.
   guard prints it too, through the one shared `emitFailPrefix`. The blobs and
   the slots exist only when a path does, so `--no-source-positions` keeps the
   image byte for byte; the snippet and the bounded `stack trace:` are still
-  missing (they need the source text and the function range table). What is
-  still missing is the pointer builtins (`cstring`/`buffer`/`loadByte`/
-  `storeByte`/`intToPtr`/...), which `std.mem`, `std.clib` and `std.ffi` need;
-  the bound-method surface
-  beyond the inlined string fast path (item 56), which is also what the
-  type-tagged map *method* keys need (item 50), the
+  missing (they need the source text and the function range table). Classes are
+  lowered: `$setClass` writes the class name and the method table into the
+  instance header, a member call binds the receiver into the body's `self`
+  cell, and a field is decided by *presence* (a field holding `nil` still
+  shadows a method of the same name, so a `mapGet` value test is not enough).
+  An unknown field write raises the VM's `class 'X' has no field 'y'` and a
+  not-callable callee the VM's `cannot call a value of type '<t>'`. Inheritance
+  works because `map.clone()` is lowered -- it copies the entries and nothing
+  else, so a clone of an instance is a plain map, and the desugaring needs it
+  for `$super$`; a plain map's own entry is a callee, which is how `super.m()`
+  reaches the parent's table. What is still missing is the rest of the
+  collection methods (`xs.push`, `m.keys`, a range's `contains`/`toArray`) and
+  the `in` opcode; the bound-method surface beyond the inlined string fast path
+  (item 56), which is also what the type-tagged map *method* keys need
+  (item 50), the
   struct/callback/variadic half of the extern thunk and the `-r` relocatable
   merge (item 28); the fixture is `tests/native_build_arm64.oskl`, also on the
   x86-64 parity list so its expectations are checked on every runner, and

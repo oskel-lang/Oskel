@@ -39,9 +39,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 16 | ELF and PE emitters (`src/frontend/native/elf.cpp`, `src/frontend/native/pe.cpp`) | 0 | 0 | 0 | 2 | 4 | 2 |
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
-| 19 | Tests | 0 | 0 | 2 | 0 | 13 | 2 |
-| 20 | Tooling and project | 0 | 0 | 3 | 0 | 38 | 3 |
-| | **Total** | **0** | **9** | **36** | **16** | **227** | **61** |
+| 19 | Tests | 0 | 1 | 2 | 0 | 13 | 3 |
+| 20 | Tooling and project | 0 | 0 | 3 | 1 | 38 | 4 |
+| | **Total** | **0** | **10** | **36** | **17** | **227** | **63** |
 
 <!-- backlog-dashboard:end -->
 
@@ -390,11 +390,66 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     host running `lldb` on the image (or a diagnostic step on that runner). The
     `arm64_runtime_test` half of it is fixed: the C-variadic refusal case now
     compiles against the AOT destination, so the runner reaches the execution
-    checks instead of aborting on the first fixture. Still open: the pointer
-    builtins
-    (`cstring`, `buffer`, `bufferPtrAt`, `loadByte`, `storeByte`, `byteLen`,
-    `intToPtr`, `ptrToInt`, `free`, `cstr`), which is what `std.mem`,
-    `std.clib` and `std.ffi` need; the bound-method
+    checks instead of aborting on the first fixture. The images themselves were
+    tagged `minos 10.15` on every arch, and 11 is the first macOS release that
+    runs arm64, so the loader refuses an arm64 image built below it -- the
+    object and the linked executable now name 11.0 for arm64 and keep 10.15 for
+    x86-64 (`link_macho_arm64_test`, `link_macho_test`). What the next
+    `macos-latest` run answers is whether that was the whole of it: the
+    cc-linked image printed nine correct lines and then died in the float
+    section, which is a second defect and not a tagging one. The fixture half is
+    fixed: `arm64_runtime_test` kept `testExecution` and one whole fixture block
+    behind `#if __APPLE__ && __aarch64__`, so two sources that stopped compiling
+    (`class P { var x = 1; }`, `fn () => 1`) aborted the binary on the arm64
+    runner and were never compiled anywhere else. Every fixture now compiles and
+    links on every host, the run helpers are no-ops off the arm64 macOS kernel,
+    and a fixture that throws names itself instead of taking the process down.
+    A failed run also prints `codesign --verify --strict`, `codesign -d`, the
+    image's `LC_BUILD_VERSION` and its signal, and `build_binary.cmake` prints
+    the same verdict for a macOS binary that exits non-zero. That verdict is
+    now in hand: the image is `valid on disk`, `satisfies its Designated
+    Requirement`, is `Mach-O 64-bit executable arm64` and carries
+    `LC_BUILD_VERSION platform 1 minos 11.0`, and the kernel still kills it at
+    exec. So the signature's hashes, the platform command and the deployment
+    target are all right. Every field the format defines has since been
+    checked against an image emitted here: version `0x20400`, `CS_ADHOC |
+    CS_LINKER_SIGNED`, SHA-256, 4 KiB pages, `nCodeSlots` equal to
+    `ceil(codeLimit / 4096)`, `codeLimit` equal to the signature offset, the
+    identifier, and `execSegBase 0` / `execSegLimit` = `__TEXT` / flags
+    `MAIN_BINARY`. The superblob declared a `CS_SLOT_REQUIREMENTS` blob that
+    `nSpecialSlots = 0` did not hash; it now holds the CodeDirectory alone,
+    which is what `ld64.lld -adhoc_codesign` writes and what an image emitted
+    here now has field for field (`count=1`, `flags=0x20002`, `nSpecialSlots=0`,
+    `Page size=4096`, `Internal requirements=none`). arm64 segments were also
+    aligned to 4 KiB while the kernel maps 16 KiB pages, so `__DATA` shared a
+    hardware page with the tail of `__TEXT` and no protection could be applied
+    to it; they are 16 KiB aligned now, as Apple's `ld` does. Neither changed
+    the outcome: the image is still killed at exec, and the two images the
+    runner builds from the *same program* -- `oskel.build_arm64` through Apple's
+    `ld`, which runs, and `oskel.build_arm64_own` through this linker, which
+    does not -- now agree in every field `codesign -d` prints
+    (`CodeDirectory v=20400 flags=0x20002 hashes=N+0`, `VersionPlatform=1`,
+    `Executable Segment base=0 limit=<__TEXT> flags=0x1`, `Page size=4096`).
+    What is left is therefore something the kernel reads and `codesign` does
+    not, and it needs an arm64 macOS host: `lldb` on the killed image, or a
+    byte diff of those two images (`otool -l` already shows the same segment
+    table and load-command set). The pointer builtins
+    landed too (`cstring`, `buffer`, `bufferPtrAt`, `cstr`, `byteLen`,
+    `loadByte`, `storeByte`, `intToPtr`, `ptrToInt`, `free`) with the arena pair
+    (`arenaMark` answers 0 and `arenaRelease` is a no-op, because an image
+    allocates from the host instead of rewinding a bump region), and a failure
+    now ends its line with the newline the VM's does. Classes landed: the
+    builder's `$setClass` writes the class name and the method table into the
+    instance header, a member call binds the receiver into the body's `self`
+    cell, a field is decided by presence (a field holding `nil` still shadows a
+    method of the same name), an unknown field write raises the VM's
+    `class 'X' has no field 'y'`, and a not-callable callee reports the VM's
+    `cannot call a value of type '<t>'`. Inheritance works because
+    `map.clone()` -- the one collection method the backend lowers, because the
+    class desugaring needs it for `$super$` -- copies the entries and nothing
+    else. Still open: the rest of the collection methods (`xs.push`,
+    `m.keys`, a range's `contains`/`toArray`) and the `in` opcode, the
+    bound-method
     surface beyond the inlined string fast path (item 56), which is also what
     the type-tagged map *method* keys need (item 50), the
     struct/callback/variadic half of the extern thunk (HFA, a small non-HFA
@@ -1090,12 +1145,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 56. **[P2] The arm64 backend has no bound-method surface beyond the inlined
     string fast path.**
-    `GETTABLE` in `arm64_lower.cpp` answers `length`, `byteLength` and the index
-    forms; every other member name reaches `arm64: this member is not lowered
-    yet`, so `let f = xs.push` fails on `arm64-macos-aapcs64`. A fused
-    `xs.push(1)` is worse: `fusedMemberCalls` elides the pair's `GETTABLE` and
-    the inlined `CALL` compares the receiver against `Str` only, so a non-string
-    receiver -- and the five string names the fast path does not inline
+    `GETTABLE` in `arm64_lower.cpp` answers `length`, `byteLength`, the index
+    forms and (for a map) `clone`; every other member name reaches
+    `arm64: this member is not lowered yet`, so `let f = xs.push` fails on
+    `arm64-macos-aapcs64`. A fused `xs.push(1)` is worse: `fusedMemberCalls`
+    elides the pair's `GETTABLE` and the inlined `CALL` dispatches only a
+    string receiver (the nineteen string methods), a class instance (its field
+    and method tables) and a plain map's own entry, so an array method -- and
+    the five string names the fast path does not inline
     (`byteAt`, `byteIndexOf`, `byteSlice`, `parseIntAt`, `parseDoubleAt`) --
     reaches `arm64: this method is not lowered yet`. Both fail cleanly with a
     dedicated message and exit 70, never a mis-compiled image. The target is on
@@ -1232,6 +1289,18 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 13. **[P2]** Add `elf_test.cpp` for non-empty `rodata`, `entryOffset != 0` and
     the error paths.
 
+17. **[P1]** `native_build_blocking_collections` hung once under
+    `ctest --parallel 6`: the VM process sat at 0:00 CPU with the fixture's
+    first lines done, so it was parked, not spinning. It does not reproduce --
+    three runs alone and six concurrently all exit 0 in under a second -- so the
+    suspect is a lost wake-up in the `Condition.wait`/`signal` pair the blocking
+    collections park on (`std/thread.oskl`, PHASE 15.3): a signal that arrives
+    between the predicate check and the park is only safe because the generation
+    token makes a *stale* token useless, and nothing carries a token posted
+    before the waiter read it. Reproducing it needs a targeted stress fixture
+    (a thread that signals in a tight loop against one that waits), which is
+    what would turn this from a flake into a fix.
+
 ---
 
 ## 20. Tooling and project
@@ -1274,3 +1343,17 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     does not, say so in `docs/oskelp.md` and keep `OSKEL_REGISTRY` explicitly
     local. The local registry already publishes and yanks; the missing decision
     is the trust model, not the code.
+
+54. **[P3]** The display list has no layer or cache hint, so a renderer
+    repaints every command in the damaged rectangle even when only one
+    animated subtree moved. `ui.damage` is already minimal -- it unions the
+    bounds of the commands that changed -- so the gap is compositing, not
+    damage: a node marked as an animation layer should be rasterised once into
+    an offscreen surface and re-blitted while only its transform or opacity
+    changes. That needs three pieces that do not exist yet: a
+    `Component.withLayer()` marker the display list carries as a
+    `layer`/`layerEnd` pair, a renderer-side cache keyed by the layer's command
+    range and a generation counter, and a `damage` rule that keeps a layer's
+    old rectangle when only its transform changed. Until then a moving node
+    repaints its own bounds and nothing else, which is correct but not cheap;
+    the Skia, skia-python and Canvas 2D renderers all repaint on demand.

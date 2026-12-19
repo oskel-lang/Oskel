@@ -67,11 +67,7 @@ Returns the current frame buffer.
 
 ## Functions
 
-### `frameDelayMs(elapsed: int): int`
-
-Returns the sleep for a frame that took `elapsed` ms.
-
-### `measure(text: string, size: int): int`
+### `measure(text: string, size: int, rest...: any): int`
 
 Measures `text` with the renderer's font.
 

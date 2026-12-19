@@ -164,6 +164,8 @@ class Tabs extends Component implements contracts.Interactive {
       }
       internal.pushRound(out, "rect", x, self.y, width, self.h - self.underlineHeight,
       fill, "", 0, self.radius);
+      let tab = out[len(out) - 1];
+      _ = internal.withCorners(tab, 3);
       var textColor = i == self.selected ? self.activeColor : self.color;
       if (self.disabled || itemDisabled) {
         textColor = self.disabledColor;

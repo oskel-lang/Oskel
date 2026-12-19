@@ -36,6 +36,14 @@ constexpr std::uint32_t kHeaderSize = 32;
 constexpr std::uint32_t kSegmentCommandSize = 72;
 constexpr std::uint32_t kSectionSize = 80;
 constexpr std::uint32_t kPageSize = 0x1000;
+// arm64 macOS maps memory in 16 KiB pages, so a segment boundary that is only
+// 4 KiB aligned puts two protections inside one hardware page: the kernel
+// cannot map `__TEXT` executable and `__DATA` writable over the same page and
+// kills the image at exec, while `codesign` still calls it valid because it
+// hashes 4 KiB pages. Apple's `ld` aligns arm64 segments to 16 KiB and keeps
+// the signature's own page size at 4096, which is what these two constants
+// keep apart.
+constexpr std::uint32_t kArm64SegmentAlignment = 0x4000;
 constexpr std::uint64_t kTextVmaddr = 0x100000000;
 constexpr std::uint32_t kSectionTypeNonLazySymbolPointers = 6;
 constexpr std::uint32_t kSectionTypeSymbolStubs = 8;
@@ -50,6 +58,9 @@ constexpr std::uint32_t kStubSizeArm64 = 12;
 constexpr std::uint32_t kArm64BrX16 = 0xD61F0200;
 constexpr std::uint32_t kPlatformMacOs = 1;
 constexpr std::uint32_t kMacOs10_15 = (10u << 16) | (15u << 8);
+// 11 is the first macOS release that runs arm64, so an arm64 image tagged below
+// it is refused by the loader; x86-64 keeps 10.15.
+constexpr std::uint32_t kMacOs11_0 = (11u << 16);
 constexpr std::uint32_t kMhFlags = 0x4 | 0x80;  // MH_DYLDLINK | MH_TWOLEVEL
 constexpr std::uint8_t kNExt = 0x01;
 constexpr std::uint8_t kNUndef = 0x00;
@@ -391,6 +402,7 @@ std::vector<std::uint8_t> linkMachOExecutable(
     throw LinkError("the Mach-O linker takes one object for now");
   }
   const bool arm64 = options.target.arch == Arch::Aarch64;
+  const std::uint32_t minOs = arm64 ? kMacOs11_0 : kMacOs10_15;
   if ((options.target.arch != Arch::X86_64 && !arm64) ||
       options.target.os != Os::MacOs) {
     throw LinkError(
@@ -482,14 +494,15 @@ std::vector<std::uint8_t> linkMachOExecutable(
     }
   }
   const std::uint64_t unwindSize = unwindInfo.size();
+  const std::uint64_t segmentAlignment = arm64 ? kArm64SegmentAlignment : kPageSize;
   const std::uint64_t textFileSize =
-      alignUp(hasUnwind ? unwindFileOffset + unwindSize : textDataEnd, kPageSize);
+      alignUp(hasUnwind ? unwindFileOffset + unwindSize : textDataEnd, segmentAlignment);
   const std::uint64_t dataFileOffset = textFileSize;
   // `__got` comes first (when there are imports), then the object's `__data`.
   const std::uint64_t dataSectionOffset = hasImports ? gotSize : 0;
   const std::uint64_t dataBytes = hasData ? object.data.size() : 0;
   const std::uint64_t dataFileSize =
-      (hasImports || hasData) ? alignUp(dataSectionOffset + dataBytes, kPageSize) : 0;
+      (hasImports || hasData) ? alignUp(dataSectionOffset + dataBytes, segmentAlignment) : 0;
   const std::uint64_t dataVmaddr = kTextVmaddr + textFileSize;
   const std::uint64_t dataSectionVmaddr = dataVmaddr + dataSectionOffset;
   const std::uint64_t linkeditFileOffset = dataFileOffset + dataFileSize;
@@ -686,7 +699,7 @@ std::vector<std::uint8_t> linkMachOExecutable(
   const std::uint64_t signatureBytes =
       codesign::signatureSize(kSignatureIdentifier, signatureSlots);
   const std::uint64_t linkeditSize = signatureOffset + signatureBytes - linkeditFileOffset;
-  const std::uint64_t linkeditVmsize = alignUp(linkeditSize, kPageSize);
+  const std::uint64_t linkeditVmsize = alignUp(linkeditSize, segmentAlignment);
 
   std::vector<std::uint8_t> out(static_cast<std::size_t>(signatureOffset + signatureBytes), 0);
   put32(out, 0, kMagic64);
@@ -813,8 +826,8 @@ std::vector<std::uint8_t> linkMachOExecutable(
   put32(out, cmd, kBuildVersion);
   put32(out, cmd + 4, 24);
   put32(out, cmd + 8, kPlatformMacOs);
-  put32(out, cmd + 12, kMacOs10_15);
-  put32(out, cmd + 16, kMacOs10_15);
+  put32(out, cmd + 12, minOs);
+  put32(out, cmd + 16, minOs);
   put32(out, cmd + 20, 0);
   cmd += 24;
   put32(out, cmd, kSymtab);
@@ -915,6 +928,7 @@ std::vector<std::uint8_t> linkRelocatableMachO(
   // `PAGE21`/`PAGEOFF12` pair or `UNSIGNED` word survives unchanged. Only the
   // header's CPU fields name the arch.
   const bool arm64 = options.target.arch == Arch::Aarch64;
+  const std::uint32_t minOs = arm64 ? kMacOs11_0 : kMacOs10_15;
   std::vector<MachObject> objects;
   objects.reserve(inputs.size());
   for (const LinkInput& input : inputs) {
@@ -1110,8 +1124,8 @@ std::vector<std::uint8_t> linkRelocatableMachO(
   push32(out, kBuildVersion);
   push32(out, 24);
   push32(out, kPlatformMacOs);
-  push32(out, kMacOs10_15);
-  push32(out, kMacOs10_15);
+  push32(out, minOs);
+  push32(out, minOs);
   push32(out, 0);
 
   push32(out, kSymtab);

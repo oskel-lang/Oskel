@@ -59,6 +59,11 @@ class Image extends Component {
 
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
+    let rounded = self.radius > 0;
+    if (rounded) {
+      internal.pushRound(out, "clip", self.x, self.y, self.w, self.h, 0,
+      "", 0, self.radius);
+    }
     if (self.placeholderColor != 0) {
       internal.push(out, "rect", self.x, self.y, self.w, self.h,
       self.placeholderColor, "", 0);
@@ -74,6 +79,9 @@ class Image extends Component {
     }
     internal.push(out, "image", self.x, self.y, self.w, self.h, 0, self.source,
     _imageFitCode(self.fit));
+    if (rounded) {
+      internal.push(out, "clipEnd", 0, 0, 0, 0, 0, "", 0);
+    }
   }
 
   /** Returns the deepest interactive widget at `x, y`, or `nil`. */

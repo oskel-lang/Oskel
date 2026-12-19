@@ -36,6 +36,10 @@ class Modal extends Component implements contracts.Interactive {
   cardH: int = 0;
   pressedIndex: int = -1;
   hoverClose: bool = false;
+  shadowColor: int = 0x44000000;
+  shadowBlur: int = 32;
+  shadowDy: int = 12;
+  titleWeight: int = 600;
 
   /** Creates the widget. */
   fn init(title: string, child, width: int, height: int, onClose: any) {
@@ -180,15 +184,22 @@ class Modal extends Component implements contracts.Interactive {
     internal.push(out, "rect", self.x, self.y, self.w, self.h,
     self.scrimColor, "", 0);
     let innerRadius = self.radius > 1 ? self.radius - 1 : 0;
-    internal.pushRound(out, "rect", self.cardX, self.cardY, self.cardW,
-    self.cardH, self.borderColor, "", 0, self.radius);
+    let card = internal.pushRound(out, "rect", self.cardX, self.cardY,
+    self.cardW, self.cardH, self.borderColor, "", 0, self.radius);
+    if (self.shadowColor != 0 && self.shadowBlur > 0) {
+      _ = internal.withShadow(card, self.shadowColor, self.shadowBlur,
+      self.shadowDy);
+    }
     internal.pushRound(out, "rect", self.cardX + 1, self.cardY + 1,
     self.cardW - 2, self.cardH - 2, self.background, "", 0,
     innerRadius);
     let baseline = self.cardY + int((self.titleHeight + 16) / 2);
-    internal.push(out, "text", self.cardX + self.padding, baseline,
+    let title = internal.push(out, "text", self.cardX + self.padding, baseline,
     self.cardW - self.padding * 2 - self.closeSize - 8, 16,
     self.color, self.title, 16);
+    if (self.titleWeight != 400) {
+      _ = internal.withTextStyle(title, self.titleWeight, 0, 0);
+    }
     if (self.onClose != nil) {
       let rect = self._closeRect();
       let closeColor = self.hoverClose ? self.closeHoverColor : self.mutedColor;

@@ -22,7 +22,6 @@ class ContextMenu extends Menu {
   dismissible: bool = true;
   onClose: any = nil;
   borderColor: int = 0xFFE5E7EB;
-  shadowColor: int = 0x33000000;
   pressedOutside: bool = false;
 
   /** Creates the widget. */
@@ -166,13 +165,13 @@ class ContextMenu extends Menu {
     if (!self.open) {
       return;
     }
-    if (self.shadowColor != 0) {
-      internal.pushRound(out, "rect", self.panelX + 2, self.panelY + 4,
-      self.panelW, self.panelH, self.shadowColor, "", 0, self.radius);
+    let border = internal.pushRound(out, "rect", self.panelX - 1,
+    self.panelY - 1, self.panelW + 2, self.panelH + 2, self.borderColor,
+    "", 0, self.radius + 1);
+    if (self.shadowColor != 0 && self.shadowBlur > 0) {
+      _ = internal.withShadow(border, self.shadowColor, self.shadowBlur,
+      self.shadowDy);
     }
-    internal.pushRound(out, "rect", self.panelX - 1, self.panelY - 1,
-    self.panelW + 2, self.panelH + 2, self.borderColor, "", 0,
-    self.radius + 1);
     super.collect(out);
   }
 

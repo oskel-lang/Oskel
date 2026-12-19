@@ -492,13 +492,13 @@ def skia_color(value: int):
                              (value >> 8) & 0xFF, value & 0xFF)
 
 
-TYPEFACE_CACHE: dict[tuple[str, str], object] = {}
+TYPEFACE_CACHE: dict[tuple[str, str, int], object] = {}
 
 
-def load_typeface(family: str = "", font_file: str = ""):
+def load_typeface(family: str = "", font_file: str = "", weight: int = 400):
     import skia
 
-    key = (family, font_file)
+    key = (family, font_file, weight)
     if key in TYPEFACE_CACHE:
         return TYPEFACE_CACHE[key]
 
@@ -508,8 +508,11 @@ def load_typeface(family: str = "", font_file: str = ""):
         if path.exists():
             typeface = skia.Typeface.MakeFromFile(str(path))
     if typeface is None and family:
-        normal = getattr(skia.FontStyle, "Normal", None)
-        style = normal() if normal else skia.FontStyle()
+        try:
+            style = skia.FontStyle(weight, 5, 0)
+        except Exception:
+            normal = getattr(skia.FontStyle, "Normal", None)
+            style = normal() if normal else skia.FontStyle()
         try:
             typeface = skia.Typeface.MakeFromName(family, style)
         except Exception:
@@ -531,6 +534,47 @@ def load_typeface(family: str = "", font_file: str = ""):
         typeface = make_default() if make_default else None
     TYPEFACE_CACHE[key] = typeface
     return typeface
+
+
+def _style_of(command: dict) -> dict:
+    style = command.get("style")
+    return style if isinstance(style, dict) else {}
+
+
+def _rounded_rect(rect, radius: int, corners: int):
+    import skia
+
+    radius = max(0, min(int(radius), rect.width() // 2, rect.height() // 2))
+    if corners == 15:
+        return skia.RRect.MakeRectXY(rect, radius, radius)
+    try:
+        rrect = skia.RRect()
+        r = float(radius)
+        radii = [(r if corners & (1 << i) else 0.0,
+                  r if corners & (1 << i) else 0.0) for i in range(4)]
+        rrect.setRectRadii(rect, radii)
+        return rrect
+    except Exception:
+        return skia.RRect.MakeRectXY(rect, radius, radius)
+
+
+def _draw_shadow(canvas, command: dict, style: dict, corners: int) -> None:
+    import skia
+
+    blur = int(style.get("shadowBlur") or 0)
+    color = int(style.get("shadowColor") or 0)
+    if blur <= 0 or color == 0:
+        return
+    rect = skia.Rect.MakeXYWH(int(command["x"]), int(command["y"]),
+                              int(command["w"]), int(command["h"]))
+    rrect = _rounded_rect(rect, command.get("radius") or 0, corners)
+    paint = skia.Paint(AntiAlias=True, Color=skia_color(color),
+                       MaskFilter=skia.MaskFilter.MakeBlur(
+                           skia.kNormal_BlurStyle, max(0.1, blur / 2)))
+    canvas.save()
+    canvas.translate(0, float(style.get("shadowDy") or 0))
+    canvas.drawRRect(rrect, paint)
+    canvas.restore()
 
 
 def render_display_list(document: dict, output: Path, scale: int = 1) -> None:
@@ -556,14 +600,33 @@ def render_display_list(document: dict, output: Path, scale: int = 1) -> None:
         if kind == "rect":
             x, y = int(command["x"]), int(command["y"])
             w, h = int(command["w"]), int(command["h"])
+            style = _style_of(command)
+            corners = int(style.get("corners", 15))
             radius = max(0, int(command.get("radius") or 0))
-            paint = skia.Paint(AntiAlias=radius > 0,
-                               Color=skia_color(int(command["color"])))
             rect = skia.Rect.MakeXYWH(x, y, w, h)
-            if radius > 0:
-                radius = min(radius, w // 2, h // 2)
-                canvas.drawRoundRect(rect, radius, radius, paint)
+            _draw_shadow(canvas, command, style, corners)
+            gradient_to = style.get("gradientTo")
+            if gradient_to is not None:
+                vertical = int(style.get("gradientDir") or 0) == 0
+                p0 = skia.Point(x, y)
+                p1 = skia.Point(x, y + h) if vertical else skia.Point(x + w, y)
+                try:
+                    shader = skia.GradientShader.MakeLinear(
+                        [p0, p1],
+                        [skia_color(int(command["color"])),
+                         skia_color(int(gradient_to))])
+                    paint = skia.Paint(AntiAlias=True, Shader=shader)
+                except Exception:
+                    paint = skia.Paint(AntiAlias=True,
+                                       Color=skia_color(int(command["color"])))
+                canvas.drawRRect(_rounded_rect(rect, radius, corners), paint)
+            elif radius > 0 or corners != 15:
+                paint = skia.Paint(AntiAlias=True,
+                                   Color=skia_color(int(command["color"])))
+                canvas.drawRRect(_rounded_rect(rect, radius, corners), paint)
             else:
+                paint = skia.Paint(AntiAlias=False,
+                                   Color=skia_color(int(command["color"])))
                 canvas.drawRect(rect, paint)
         elif kind == "focus":
             x, y = int(command["x"]), int(command["y"])
@@ -593,22 +656,48 @@ def render_display_list(document: dict, output: Path, scale: int = 1) -> None:
             text = command.get("text") or ""
             if not text:
                 continue
+            style = _style_of(command)
             size = max(1, int(command.get("size") or 14))
+            weight = int(style.get("weight") or 400)
+            spacing = int(style.get("letterSpacing") or 0)
+            align = int(style.get("align") or 0)
             family = str(command.get("family") or "")
             font_file = str(command.get("fontFile") or "")
-            key = (size, family, font_file)
+            key = (size, family, font_file, weight)
             if key not in fonts:
-                fonts[key] = skia.Font(load_typeface(family, font_file), size)
+                fonts[key] = skia.Font(load_typeface(family, font_file, weight),
+                                       size)
+            font = fonts[key]
             paint = skia.Paint(AntiAlias=True,
                                Color=skia_color(int(command["color"])))
-            canvas.drawString(text, float(command["x"]), float(command["y"]),
-                              fonts[key], paint)
+            x = float(command["x"])
+            if align:
+                advance = font.measureText(text)
+                if align == 1:
+                    x = float(command["x"]) + (int(command["w"]) - advance) / 2
+                else:
+                    x = float(command["x"]) + int(command["w"]) - advance
+                x = max(float(command["x"]), x)
+            if spacing:
+                cursor = x
+                for ch in text:
+                    canvas.drawString(ch, cursor, float(command["y"]), font,
+                                      paint)
+                    cursor += font.measureText(ch) + spacing
+            else:
+                canvas.drawString(text, x, float(command["y"]), font, paint)
         elif kind == "clip":
+            style = _style_of(command)
+            corners = int(style.get("corners", 15))
+            radius = max(0, int(command.get("radius") or 0))
+            rect = skia.Rect.MakeXYWH(int(command["x"]), int(command["y"]),
+                                      int(command["w"]), int(command["h"]))
             canvas.save()
-            canvas.clipRect(skia.Rect.MakeXYWH(int(command["x"]),
-                                               int(command["y"]),
-                                               int(command["w"]),
-                                               int(command["h"])))
+            if radius > 0 or corners != 15:
+                canvas.clipRRect(_rounded_rect(rect, radius, corners),
+                                 skia.ClipOp.kIntersect, True)
+            else:
+                canvas.clipRect(rect)
         elif kind == "clipEnd":
             canvas.restore()
         elif kind == "image":

@@ -23,6 +23,13 @@ class Button extends Component implements contracts.Interactive {
   disabledColor: int = 0xFF9CA3AF;
   focusColor: int = 0xFF111827;
   focusWidth: int = 2;
+  weight: int = 400;
+  letterSpacing: int = 0;
+  gradient: bool = false;
+  gradientTo: int = 0;
+  shadowColor: int = 0;
+  shadowBlur: int = 0;
+  shadowDy: int = 0;
 
   /** Creates the widget. */
   fn init(label: string, onClick: function) {
@@ -33,6 +40,33 @@ class Button extends Component implements contracts.Interactive {
   /** Returns the widget with a vector `icon` instead of a text label. */
   fn withIcon(icon: string) {
     self.icon = icon;
+    return self;
+  }
+
+  /** Returns the widget with a font weight (100..900). */
+  fn withWeight(weight: int) {
+    self.weight = weight;
+    return self;
+  }
+
+  /** Returns the widget with extra space between code points. */
+  fn withLetterSpacing(spacing: int) {
+    self.letterSpacing = spacing;
+    return self;
+  }
+
+  /** Returns the widget with a two-stop vertical fill to `to`. */
+  fn withGradient(to: int) {
+    self.gradient = true;
+    self.gradientTo = to;
+    return self;
+  }
+
+  /** Returns the widget with a drop shadow. */
+  fn withShadow(color: int, blur: int, dy: int) {
+    self.shadowColor = color;
+    self.shadowBlur = blur;
+    self.shadowDy = dy;
     return self;
   }
 
@@ -53,7 +87,12 @@ class Button extends Component implements contracts.Interactive {
 
   /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
-    var textWidth = measure(self.label, self.size);
+    var textWidth = 0;
+    if (self.weight != 400) {
+      textWidth = measure(self.label, self.size, self.weight);
+    } else {
+      textWidth = measure(self.label, self.size);
+    }
     if (self.icon != "" && textWidth == 0) {
       textWidth = self.size;
     }
@@ -71,16 +110,26 @@ class Button extends Component implements contracts.Interactive {
       fill = self.hoverBackground;
     }
     let textColor = self.disabled ? self.disabledColor : self.color;
-    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0,
-    self.radius);
+    let surface = internal.pushRound(out, "rect", self.x, self.y, self.w,
+    self.h, fill, "", 0, self.radius);
+    if (self.shadowColor != 0) {
+      _ = internal.withShadow(surface, self.shadowColor, self.shadowBlur,
+      self.shadowDy);
+    }
+    if (self.gradient && !self.disabled) {
+      _ = internal.withGradient(surface, self.gradientTo, 0);
+    }
     if (self.icon != "") {
       internal.icon(out, self.icon,
       self.x + int((self.w - self.size) / 2),
       self.y + int((self.h - self.size) / 2), self.size, textColor);
     } else {
-      internal.push(out, "text", self.x + 12,
+      // The label is centered in the inner box, so a button stretched by a
+      // Column keeps its text centered instead of pinned to the left edge.
+      let label = internal.push(out, "text", self.x + 12,
       self.y + int((self.h + self.size) / 2),
       self.w - 24, self.size, textColor, self.label, self.size);
+      _ = internal.withTextStyle(label, self.weight, 1, self.letterSpacing);
     }
     if (self.focus && !self.disabled) {
       internal.push(out, "focus", self.x, self.y, self.w, self.h, self.focusColor, "",

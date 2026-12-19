@@ -1992,6 +1992,7 @@ if(BUILD_TESTING)
   # registered where the cross toolchain and the emulator are both present.
   find_program(OSKEL_AARCH64_CC NAMES aarch64-linux-gnu-gcc)
   find_program(OSKEL_QEMU_AARCH64 NAMES qemu-aarch64 qemu-aarch64-static)
+  find_program(OSKEL_AARCH64_OBJDUMP NAMES aarch64-linux-gnu-objdump)
   if(OSKEL_AARCH64_CC AND OSKEL_QEMU_AARCH64)
     add_test(NAME oskel.build_arm64_linux
       COMMAND ${CMAKE_COMMAND}
@@ -2002,6 +2003,18 @@ if(BUILD_TESTING)
         "-DOSKEL_BUILD_MODE=hosted"
         "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+  endif()
+  # The register discipline is checked on the object, not on the output: the
+  # host libc decides whether a scratch register survives a call, so a fixture
+  # passes on one glibc and crashes on the next (see the harness).
+  if(OSKEL_AARCH64_OBJDUMP)
+    add_test(NAME oskel.check_arm64_scratch_registers
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arm64.oskl"
+        "-DOSKEL_OBJDUMP=${OSKEL_AARCH64_OBJDUMP}"
+        "-DOSKEL_CHECK=${CMAKE_CURRENT_SOURCE_DIR}/tests/arm64_scratch_check.py"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_arm64_scratch.cmake")
   endif()
   if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
     add_test(NAME oskel.build_arm64

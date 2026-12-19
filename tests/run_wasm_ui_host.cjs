@@ -37,6 +37,12 @@ function fakeCanvas() {
   const ctx = new Proxy({}, {
     get(target, key) {
       if (key in target) return target[key];
+      if (key === 'measureText') {
+        return (text) => ({ width: String(text ?? '').length * 7 });
+      }
+      if (key === 'createLinearGradient') {
+        return () => ({ addColorStop() {} });
+      }
       return (...args) => {
         if (key === 'fillText') calls.push(args);
         if (key === 'clearRect') clearRects.push(args);
