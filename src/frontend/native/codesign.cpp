@@ -9,7 +9,6 @@ namespace {
 
 constexpr std::uint32_t kSuperBlobMagic = 0xFADE0CC0;
 constexpr std::uint32_t kCodeDirectoryMagic = 0xFADE0C02;
-constexpr std::uint32_t kRequirementsMagic = 0xFADE0C01;
 constexpr std::uint32_t kCodeDirectoryVersion = 0x20400;
 constexpr std::uint32_t kAdHocFlag = 0x2;  // CS_ADHOC: what `codesign -d` reports
 // CS_LINKER_SIGNED: an image `ld` signed at build time. An arm64 macOS kernel
@@ -18,9 +17,6 @@ constexpr std::uint32_t kAdHocFlag = 0x2;  // CS_ADHOC: what `codesign -d` repor
 constexpr std::uint32_t kLinkerSignedFlag = 0x20000;
 constexpr std::uint8_t kHashTypeSha256 = 2;
 constexpr std::uint32_t kHashSize = 32;
-// An empty `CSMAGIC_REQUIREMENTS` set: magic, length and a zero count, the
-// blob `codesign --sign -` writes for an identity that names no requirement.
-constexpr std::uint32_t kRequirementsSize = 12;
 
 // The CodeDirectory and the superblob are big-endian throughout -- not only
 // their magic, which only looks that way because every blob starts with one.
@@ -139,7 +135,7 @@ std::uint32_t codeSlots(std::uint64_t codeLimit) {
 std::uint64_t alignSignatureOffset(std::uint64_t size) { return (size + 15) / 16 * 16; }
 
 std::size_t signatureSize(const std::string& identifier, std::uint32_t slots) {
-  return kSignaturePreamble + directorySize(identifier, slots) + kRequirementsSize;
+  return kSignaturePreamble + directorySize(identifier, slots);
 }
 
 std::vector<std::uint8_t> adHocSignature(const std::vector<std::uint8_t>& code,
@@ -149,18 +145,16 @@ std::vector<std::uint8_t> adHocSignature(const std::vector<std::uint8_t>& code,
   const std::uint32_t slots = codeSlots(codeLimit);
   const std::uint32_t directory = directorySize(identifier, slots);
   const std::uint32_t total = static_cast<std::uint32_t>(signatureSize(identifier, slots));
-  if (total != kSignaturePreamble + directory + kRequirementsSize) {
+  if (total != kSignaturePreamble + directory) {
     throw std::logic_error("codesign: the signature size disagrees with its parts");
   }
 
   std::vector<std::uint8_t> out(total, 0);
   putBlobHeader(out, 0, kSuperBlobMagic, total);
-  putBig32(out, 8, 2);  // count: the CodeDirectory and the requirements blob
-  // Index entries are (type, offset) pairs, big-endian.
+  putBig32(out, 8, 1);  // count: the CodeDirectory, which is all `ld64.lld` writes
+  // An index entry is a (type, offset) pair, big-endian.
   putBig32(out, 12, 0);  // CS_SLOT_CODE_DIRECTORY
   putBig32(out, 16, static_cast<std::uint32_t>(kSignaturePreamble));
-  putBig32(out, 20, 2);  // CS_SLOT_REQUIREMENTS
-  putBig32(out, 24, static_cast<std::uint32_t>(kSignaturePreamble + directory));
 
   const std::size_t base = kSignaturePreamble;
   putBlobHeader(out, base, kCodeDirectoryMagic, directory);
@@ -203,9 +197,6 @@ std::vector<std::uint8_t> adHocSignature(const std::vector<std::uint8_t>& code,
                 kHashSize);
   }
 
-  const std::size_t requirements = base + directory;
-  putBlobHeader(out, requirements, kRequirementsMagic, kRequirementsSize);
-  putBig32(out, requirements + 8, 0);  // count: no requirement in the set
   return out;
 }
 

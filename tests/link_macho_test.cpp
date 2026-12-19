@@ -606,7 +606,7 @@ void testCodeSignature() {
   const std::size_t superblobSize = readBig32(image, dataoff + 4);
   check(superblobSize == datasize, "the superblob length covers the whole signature");
   check(readBig32(image, dataoff) == 0xFADE0CC0, "CS_SuperBlob magic");
-  check(readBig32(image, dataoff + 8) == 2, "two blobs: CodeDirectory and requirements");
+  check(readBig32(image, dataoff + 8) == 1, "one blob: the CodeDirectory, as `ld64.lld` writes");
 
   const std::uint32_t directoryOffset = readBig32(image, dataoff + 16);
   check(readBig32(image, dataoff + 12) == 0, "the first blob is a CodeDirectory");
@@ -649,11 +649,11 @@ void testCodeSignature() {
   }
   check(everyPageMatches, "every CodeDirectory hash matches its page in the file");
 
-  const std::size_t requirements = dataoff + readBig32(image, dataoff + 24);
-  check(readBig32(image, requirements) == 0xFADE0C01, "CS_Requirements magic");
-  check(readBig32(image, requirements + 4) == 12, "the requirements blob is 12 bytes");
-  check(readBig32(image, requirements + 8) == 0, "the requirements set is empty");
-  check(requirements + 12 == image.size(), "the requirements blob ends the file");
+  // Nothing follows the CodeDirectory: a requirements blob the superblob
+  // declared but `nSpecialSlots = 0` did not hash was the one place this writer
+  // disagreed with the linker whose images macOS runs.
+  check(directory + readBig32(image, directory + 4) == image.size(),
+        "the CodeDirectory ends the signature");
 }
 
 }  // namespace

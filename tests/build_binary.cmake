@@ -143,7 +143,7 @@ if(NOT run_exit EQUAL 0)
   set(signature_verdict "")
   if(CMAKE_HOST_APPLE)
     execute_process(
-      COMMAND sh -c "codesign --verify --strict --verbose=4 '\$0' 2>&1; codesign -d --verbose=4 '\$0' 2>&1; file '\$0'"
+      COMMAND sh -c "codesign --verify --strict --verbose=4 \"\$0\" 2>&1; codesign -d --verbose=4 \"\$0\" 2>&1; file \"\$0\""
         "${out}"
       OUTPUT_VARIABLE signature_verdict
       ERROR_VARIABLE signature_verdict)

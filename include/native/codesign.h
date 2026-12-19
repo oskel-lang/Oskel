@@ -19,10 +19,14 @@
 // file, not because a certificate vouched for it. It is what `codesign --sign -`
 // writes, and what `ld64.lld` puts in an image it links on a non-macOS host.
 //
-// Layout: a `CS_SuperBlob` (`0xfade0cc0`) holding one CodeDirectory
-// (`0xfade0c02`, version `0x20400`, SHA-256). The `execSeg*` fields that arm64
-// reads stay zero, like `ld64.lld` writes them for x86-64; filling them belongs
-// to the ARM64 slice, not to this one.
+// Layout: a `CS_SuperBlob` (`0xfade0cc0`) holding **one** CodeDirectory
+// (`0xfade0c02`, version `0x20400`, SHA-256) and nothing else, which is what
+// `ld64.lld -adhoc_codesign` writes. A requirements blob beside it was the one
+// place this writer disagreed with the linker that produces the images macOS
+// runs: the superblob declared `CS_SLOT_REQUIREMENTS` while the CodeDirectory
+// had `nSpecialSlots = 0`, so no slot hash covered the blob it named. The
+// `execSeg*` fields are the `__TEXT` file range and `CS_EXECSEG_MAIN_BINARY`,
+// the same pair the linker writes for both architectures.
 
 /**
  * SHA-256 of `size` bytes at `data`. Public because the signature is only as
@@ -47,9 +51,9 @@ constexpr std::size_t kCodeDirectoryHeaderSize = 88;
 
 /**
  * `CS_SuperBlob` header (magic, length, count) plus one `(type, offset)` index
- * entry per blob, i.e. where the CodeDirectory begins inside the signature.
+ * entry, i.e. where the CodeDirectory begins inside the signature.
  */
-constexpr std::size_t kSignaturePreamble = 12 + 2 * 8;
+constexpr std::size_t kSignaturePreamble = 12 + 1 * 8;
 
 /**
  * Number of `kPageSize` pages the signature hashes for a `codeLimit`-byte
