@@ -212,6 +212,18 @@ model and standard library are unchanged.
    failed`) and `panic` reports `str(value)` -- an error's message included --
    through `oskel_fail` with exit 70, the VM's wording.
 
+10. (done) Source positions: `arm64::lowerArm64Program` takes a `DebugSource`
+    and, when it names a path, reserves two hidden globals after every user
+    global. The lowering publishes `(line, column)` into them before an
+    instruction whose position changed and at every jump target -- a
+    deduplicated store is stale on a path that reached the instruction from
+    somewhere else -- and `oskel_fail` prints `oskel: FILE:LINE:COL: ` before
+    the message, the x86-64 prefix and the VM's position. The blobs and the
+    slots exist only when a path does, so `--no-source-positions` keeps the
+    image byte for byte. Still missing are the snippet (`--source-snippet`) and
+    the bounded `stack trace:`, which need the source text and the function
+    range table the x86-64 backend carries.
+
 ## Invariants
 
 - The x86-64 paths stay byte-identical; the arm64 work is additive and gated by

@@ -13,7 +13,10 @@ Prints nothing when it passes and names the line when it does not.
 
 import sys
 
-CALLS = {"runImage": 3, "runImageFailure": 4}
+# `runImageFailure` takes an optional fifth argument that makes the expected
+# text a prefix instead of a substring (the source-position tests match the
+# start of the report), so its accepted counts are a set, not one number.
+CALLS = {"runImage": {3}, "runImageFailure": {4, 5}}
 
 
 def calls(path):
@@ -112,9 +115,9 @@ def main(argv):
     for line, name, args, _ in calls(path):
         found += 1
         want = CALLS[name]
-        if args != want:
-            print("%s:%d: %s takes %d arguments, got %d"
-                  % (path, line, name, want, args))
+        if args not in want:
+            print("%s:%d: %s takes %s arguments, got %d"
+                  % (path, line, name, " or ".join(str(w) for w in sorted(want)), args))
             failures += 1
     if found == 0:
         print("%s: no runImage call found" % path)
