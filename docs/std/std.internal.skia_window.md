@@ -64,7 +64,7 @@ Returns the current frame buffer.
 
 ## Functions
 
-### `measure(text: string, size: int): int`
+### `measure(text: string, size: int, rest...: any): int`
 
 Measures `text` with the renderer's font.
 

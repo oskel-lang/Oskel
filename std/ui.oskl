@@ -331,576 +331,318 @@ onConfirm: function, onClose: any): any {
 }
 
 // Copies a theme's palette and radii onto a widget tree. A field is replaced
-// only while it still holds the widget's built-in default, so a value set with
-// `withColor` or `withStyle` is kept; call it after building the tree and
-// before the first `layout`. The walk reaches the window's menu bar and
-// overlay and every submenu a `Menu` owns.
+// only while it still holds the widget's built-in default, or the value an
+// earlier `applyTheme` wrote there, so a value set with `withColor` or
+// `withStyle` is kept and a second `applyTheme` switches the theme. Call it
+// after building the tree and before the first `layout`. The walk reaches the
+// window's menu bar and overlay and every submenu a `Menu` owns.
 /** Applies `theme` to every widget under `root`. */
 fn applyTheme(root: any, theme: any): void {
   internal.walk(root, (node: any) => _applyThemeNode(node, theme));
 }
 
 fn _themeRadius(node: any, radius: int): void {
-  if (node.radius == 0) {
-    node.radius = radius;
+  node.radius = _themeSet(node, "radius", node.radius, 0, radius);
+}
+
+// Replaces `current` with `next` when the field still holds the widget's
+// built-in default, or the value an earlier `applyTheme` put there. The second
+// case is what makes a theme switch work: after `applyTheme(root, dark)` the
+// fields no longer hold their defaults, but they hold exactly what the theme
+// wrote, so `applyTheme(root, light)` can replace them again. A value the
+// program set itself matches neither and is kept.
+fn _themeSet(node: any, key: string, current: int, fallback: int, next: int): int {
+  if (node._themeApplied == nil) {
+    node._themeApplied = {};
   }
+  let applied = node._themeApplied[key];
+  if (applied != nil && current == applied) {
+    node._themeApplied[key] = next;
+    return next;
+  }
+  if (current == fallback) {
+    node._themeApplied[key] = next;
+    return next;
+  }
+  return current;
 }
 
 fn _themeAlert(node: any, t: any): void {
-  let background = node.background;
-  if (background != 0xFFEFF6FF && background != 0xFFECFDF5 &&
-  background != 0xFFFFFBEB && background != 0xFFFEF2F2) {
-    return;
-  }
   if (node.kind == "success") {
-    node.background = t.successSoft;
-    node.borderColor = t.success;
-    node.accentColor = t.success;
-    node.hoverColor = t.surface;
-    node.pressedColor = t.border;
+    node.background = _themeSet(node, "background", node.background,
+    0xFFECFDF5, t.successSoft);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor,
+    0xFFA7F3D0, t.success);
+    node.accentColor = _themeSet(node, "accentColor", node.accentColor,
+    0xFF059669, t.success);
+    node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor,
+    0xFFD1FAE5, t.surface);
+    node.pressedColor = _themeSet(node, "pressedColor", node.pressedColor,
+    0xFFA7F3D0, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF065F46, t.text);
+    node.closeColor = _themeSet(node, "closeColor", node.closeColor,
+    0xFF065F46, t.text);
   } else if (node.kind == "warning") {
-    node.background = t.warningSoft;
-    node.borderColor = t.warning;
-    node.accentColor = t.warning;
-    node.hoverColor = t.surface;
-    node.pressedColor = t.border;
+    node.background = _themeSet(node, "background", node.background,
+    0xFFFFFBEB, t.warningSoft);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor,
+    0xFFFDE68A, t.warning);
+    node.accentColor = _themeSet(node, "accentColor", node.accentColor,
+    0xFFD97706, t.warning);
+    node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor,
+    0xFFFEF3C7, t.surface);
+    node.pressedColor = _themeSet(node, "pressedColor", node.pressedColor,
+    0xFFFDE68A, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF92400E, t.text);
+    node.closeColor = _themeSet(node, "closeColor", node.closeColor,
+    0xFF92400E, t.text);
   } else if (node.kind == "error") {
-    node.background = t.dangerSoft;
-    node.borderColor = t.danger;
-    node.accentColor = t.danger;
-    node.hoverColor = t.surface;
-    node.pressedColor = t.border;
+    node.background = _themeSet(node, "background", node.background,
+    0xFFFEF2F2, t.dangerSoft);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor,
+    0xFFFECACA, t.danger);
+    node.accentColor = _themeSet(node, "accentColor", node.accentColor,
+    0xFFDC2626, t.danger);
+    node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor,
+    0xFFFEE2E2, t.surface);
+    node.pressedColor = _themeSet(node, "pressedColor", node.pressedColor,
+    0xFFFECACA, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF991B1B, t.text);
+    node.closeColor = _themeSet(node, "closeColor", node.closeColor,
+    0xFF991B1B, t.text);
   } else {
-    node.background = t.accentSoft;
-    node.borderColor = t.accent;
-    node.accentColor = t.accent;
-    node.hoverColor = t.surface;
-    node.pressedColor = t.border;
+    node.background = _themeSet(node, "background", node.background,
+    0xFFEFF6FF, t.accentSoft);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor,
+    0xFFBFDBFE, t.accent);
+    node.accentColor = _themeSet(node, "accentColor", node.accentColor,
+    0xFF2563EB, t.accent);
+    node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor,
+    0xFFDBEAFE, t.surface);
+    node.pressedColor = _themeSet(node, "pressedColor", node.pressedColor,
+    0xFFBFDBFE, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF1E3A8A, t.text);
+    node.closeColor = _themeSet(node, "closeColor", node.closeColor,
+    0xFF1E3A8A, t.text);
   }
-  node.color = t.text;
-  node.closeColor = t.text;
   _themeRadius(node, t.radiusMedium);
 }
 
 fn _themeList(node: any, t: any): void {
-  if (node.background == 0xFFFFFFFF) {
-    node.background = t.surface;
-  }
-  if (node.hoverBackground == 0xFFF3F4F6) {
-    node.hoverBackground = t.background;
-  }
-  if (node.selectedBackground == 0xFFDBEAFE) {
-    node.selectedBackground = t.accentSoft;
-  }
-  if (node.color == 0xFF111827) {
-    node.color = t.text;
-  }
-  if (node.selectedColor == 0xFF1D4ED8) {
-    node.selectedColor = t.accent;
-  }
-  if (node.disabledBackground == 0xFFF9FAFB) {
-    node.disabledBackground = t.surfaceAlt;
-  }
-  if (node.disabledColor == 0xFF9CA3AF) {
-    node.disabledColor = t.disabledText;
-  }
-  if (node.focusColor == 0xFF111827) {
-    node.focusColor = t.accent;
-  }
+  node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+  node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+  node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFFDBEAFE, t.accentSoft);
+  node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+  node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF1D4ED8, t.accent);
+  node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+  node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+  node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
   _themeRadius(node, t.radiusSmall);
 }
 
 fn _themeSelect(node: any, t: any): void {
-  if (node.background == 0xFFFFFFFF) {
-    node.background = t.surface;
-  }
-  if (node.borderColor == 0xFFD1D5DB) {
-    node.borderColor = t.border;
-  }
-  if (node.hoverBackground == 0xFFF3F4F6) {
-    node.hoverBackground = t.background;
-  }
-  if (node.activeBackground == 0xFFEFF6FF) {
-    node.activeBackground = t.accentSoft;
-  }
-  if (node.color == 0xFF111827) {
-    node.color = t.text;
-  }
-  if (node.activeColor == 0xFF1D4ED8) {
-    node.activeColor = t.accent;
-  }
-  if (node.arrowColor == 0xFF6B7280) {
-    node.arrowColor = t.muted;
-  }
-  if (node.disabledBackground == 0xFFF3F4F6) {
-    node.disabledBackground = t.disabledBackground;
-  }
-  if (node.disabledColor == 0xFF9CA3AF) {
-    node.disabledColor = t.disabledText;
-  }
-  if (node.focusColor == 0xFF111827) {
-    node.focusColor = t.accent;
-  }
+  node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+  node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFD1D5DB, t.border);
+  node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+  node.activeBackground = _themeSet(node, "activeBackground", node.activeBackground, 0xFFEFF6FF, t.accentSoft);
+  node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+  node.activeColor = _themeSet(node, "activeColor", node.activeColor, 0xFF1D4ED8, t.accent);
+  node.arrowColor = _themeSet(node, "arrowColor", node.arrowColor, 0xFF6B7280, t.muted);
+  node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF3F4F6, t.disabledBackground);
+  node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+  node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
   _themeRadius(node, t.radiusSmall);
 }
 
 fn _applyThemeNode(node: any, t: any): void {
   let kind = type(node);
   if (kind == "OtpInput") {
-    if (node.boxBackground == 0xFFF9FAFB) {
-      node.boxBackground = t.surface;
-    }
-    if (node.boxBorder == 0xFFE5E7EB) {
-      node.boxBorder = t.border;
-    }
-    if (node.boxColor == 0xFF111827) {
-      node.boxColor = t.text;
-    }
-    if (node.boxFocusColor == 0xFF111827) {
-      node.boxFocusColor = t.accent;
-    }
+    node.boxBackground = _themeSet(node, "boxBackground", node.boxBackground, 0xFFF9FAFB, t.surface);
+    node.boxBorder = _themeSet(node, "boxBorder", node.boxBorder, 0xFFE5E7EB, t.border);
+    node.boxColor = _themeSet(node, "boxColor", node.boxColor, 0xFF111827, t.text);
+    node.boxFocusColor = _themeSet(node, "boxFocusColor", node.boxFocusColor, 0xFF111827, t.accent);
   }
   if (kind == "Window") {
-    if (node.background == 0xFFFFFFFF) {
-      node.background = t.surface;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
   } else if (kind == "Text") {
-    if (node.color == 0xFF000000) {
-      node.color = t.text;
-    }
+    // Two defaults share this field (the body ink and the muted ink).
     if (node.color == 0xFF6B7280) {
-      node.color = t.muted;
+      node.color = _themeSet(node, "color", node.color, 0xFF6B7280, t.muted);
+    } else {
+      node.color = _themeSet(node, "color", node.color, 0xFF000000, t.text);
     }
   } else if (kind == "Button" || kind == "IconButton" ||
   kind == "ToggleButton" || kind == "SplitButton") {
-    if (node.background == 0xFF2563EB) {
-      node.background = t.accent;
-    }
-    if (node.hoverBackground == 0xFF1D4ED8) {
-      node.hoverBackground = t.accentHover;
-    }
-    if (node.pressedBackground == 0xFF1E40AF) {
-      node.pressedBackground = t.accentPressed;
-    }
-    if (node.color == 0xFFFFFFFF) {
-      node.color = t.onAccent;
-    }
-    if (node.disabledBackground == 0xFFE5E7EB) {
-      node.disabledBackground = t.disabledBackground;
-    }
-    if (node.disabledColor == 0xFF9CA3AF) {
-      node.disabledColor = t.disabledText;
-    }
-    if (node.focusColor == 0xFF111827) {
-      node.focusColor = t.accent;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFF2563EB, t.accent);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFF1D4ED8, t.accentHover);
+    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFF1E40AF, t.accentPressed);
+    node.color = _themeSet(node, "color", node.color, 0xFFFFFFFF, t.onAccent);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFE5E7EB, t.disabledBackground);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
     if (kind == "SplitButton") {
-      if (node.arrowBackground == 0xFF1D4ED8) {
-        node.arrowBackground = t.accentHover;
-      }
-      if (node.arrowHoverBackground == 0xFF1E40AF) {
-        node.arrowHoverBackground = t.accentPressed;
-      }
+      node.arrowBackground = _themeSet(node, "arrowBackground", node.arrowBackground, 0xFF1D4ED8, t.accentHover);
+      node.arrowHoverBackground = _themeSet(node, "arrowHoverBackground", node.arrowHoverBackground, 0xFF1E40AF, t.accentPressed);
     }
     if (kind == "ToggleButton") {
-      if (node.checkedBackground == 0xFFDBEAFE) {
-        node.checkedBackground = t.accentSoft;
-      }
-      if (node.checkedHoverBackground == 0xFFBFDBFE) {
-        node.checkedHoverBackground = t.accentSoft;
-      }
-      if (node.checkedPressedBackground == 0xFF93C5FD) {
-        node.checkedPressedBackground = t.accentSoft;
-      }
-      if (node.checkedColor == 0xFF1D4ED8) {
-        node.checkedColor = t.accent;
-      }
+      node.checkedBackground = _themeSet(node, "checkedBackground", node.checkedBackground, 0xFFDBEAFE, t.accentSoft);
+      node.checkedHoverBackground = _themeSet(node, "checkedHoverBackground", node.checkedHoverBackground, 0xFFBFDBFE, t.accentSoft);
+      node.checkedPressedBackground = _themeSet(node, "checkedPressedBackground", node.checkedPressedBackground, 0xFF93C5FD, t.accentSoft);
+      node.checkedColor = _themeSet(node, "checkedColor", node.checkedColor, 0xFF1D4ED8, t.accent);
     }
     _themeRadius(node, t.radiusMedium);
   } else if (kind == "Checkbox") {
-    if (node.background == 0xFFE5E7EB) {
-      node.background = t.surfaceAlt;
-    }
-    if (node.hoverBackground == 0xFFD1D5DB) {
-      node.hoverBackground = t.border;
-    }
-    if (node.pressedBackground == 0xFF9CA3AF) {
-      node.pressedBackground = t.muted;
-    }
-    if (node.checkedColor == 0xFF2563EB) {
-      node.checkedColor = t.accent;
-    }
-    if (node.color == 0xFF000000) {
-      node.color = t.text;
-    }
-    if (node.markColor == 0xFFFFFFFF) {
-      node.markColor = t.onAccent;
-    }
-    if (node.disabledBackground == 0xFFE5E7EB) {
-      node.disabledBackground = t.disabledBackground;
-    }
-    if (node.disabledColor == 0xFF9CA3AF) {
-      node.disabledColor = t.disabledText;
-    }
-    if (node.focusColor == 0xFF111827) {
-      node.focusColor = t.accent;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFE5E7EB, t.surfaceAlt);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFD1D5DB, t.border);
+    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFF9CA3AF, t.muted);
+    node.checkedColor = _themeSet(node, "checkedColor", node.checkedColor, 0xFF2563EB, t.accent);
+    node.color = _themeSet(node, "color", node.color, 0xFF000000, t.text);
+    node.markColor = _themeSet(node, "markColor", node.markColor, 0xFFFFFFFF, t.onAccent);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFE5E7EB, t.disabledBackground);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
     _themeRadius(node, t.radiusSmall);
   } else if (kind == "Badge") {
-    if (node.background == 0xFFE5E7EB) {
-      node.background = t.surfaceAlt;
-    }
-    if (node.color == 0xFF111827) {
-      node.color = t.text;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFE5E7EB, t.surfaceAlt);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
     _themeRadius(node, t.radiusPill);
   } else if (kind == "Chip") {
-    if (node.background == 0xFFF3F4F6) {
-      node.background = t.surfaceAlt;
-    }
-    if (node.selectedBackground == 0xFFDBEAFE) {
-      node.selectedBackground = t.accentSoft;
-    }
-    if (node.hoverBackground == 0xFFE5E7EB) {
-      node.hoverBackground = t.border;
-    }
-    if (node.pressedBackground == 0xFFBFDBFE) {
-      node.pressedBackground = t.accentSoft;
-    }
-    if (node.color == 0xFF374151) {
-      node.color = t.text;
-    }
-    if (node.selectedColor == 0xFF1D4ED8) {
-      node.selectedColor = t.accent;
-    }
-    if (node.disabledBackground == 0xFFF9FAFB) {
-      node.disabledBackground = t.disabledBackground;
-    }
-    if (node.disabledColor == 0xFF9CA3AF) {
-      node.disabledColor = t.disabledText;
-    }
-    if (node.focusColor == 0xFF111827) {
-      node.focusColor = t.accent;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFF3F4F6, t.surfaceAlt);
+    node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFFDBEAFE, t.accentSoft);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
+    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFBFDBFE, t.accentSoft);
+    node.color = _themeSet(node, "color", node.color, 0xFF374151, t.text);
+    node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF1D4ED8, t.accent);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.disabledBackground);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
     _themeRadius(node, t.radiusPill);
   } else if (kind == "Icon") {
-    if (node.color == 0xFF111827) {
-      node.color = t.text;
-    }
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
   } else if (kind == "Link") {
-    if (node.color == 0xFF2563EB) {
-      node.color = t.accent;
-    }
-    if (node.hoverColor == 0xFF1D4ED8) {
-      node.hoverColor = t.accentHover;
-    }
-    if (node.disabledColor == 0xFF9CA3AF) {
-      node.disabledColor = t.disabledText;
-    }
-    if (node.focusColor == 0xFF111827) {
-      node.focusColor = t.accent;
-    }
+    node.color = _themeSet(node, "color", node.color, 0xFF2563EB, t.accent);
+    node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor, 0xFF1D4ED8, t.accentHover);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
   } else if (kind == "Avatar") {
-    if (node.background == 0xFFE5E7EB) {
-      node.background = t.surfaceAlt;
-    }
-    if (node.color == 0xFF111827) {
-      node.color = t.text;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFE5E7EB, t.surfaceAlt);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
   } else if (kind == "Skeleton") {
-    if (node.color == 0xFFE5E7EB) {
-      node.color = t.border;
-    }
+    node.color = _themeSet(node, "color", node.color, 0xFFE5E7EB, t.border);
     _themeRadius(node, t.radiusSmall);
   } else if (kind == "Toolbar" || kind == "StatusBar") {
-    if (node.background == 0xFFF9FAFB) {
-      node.background = t.surfaceAlt;
-    }
-    if (node.borderColor == 0xFFE5E7EB) {
-      node.borderColor = t.border;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFF9FAFB, t.surfaceAlt);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
   } else if (kind == "Divider") {
-    if (node.color == 0xFFE5E7EB) {
-      node.color = t.border;
-    }
+    node.color = _themeSet(node, "color", node.color, 0xFFE5E7EB, t.border);
   } else if (kind == "ProgressBar") {
-    if (node.track == 0xFFE5E7EB) {
-      node.track = t.surfaceAlt;
-    }
-    if (node.fill == 0xFF2563EB) {
-      node.fill = t.accent;
-    }
-    if (node.color == 0xFF111827) {
-      node.color = t.text;
-    }
+    node.track = _themeSet(node, "track", node.track, 0xFFE5E7EB, t.surfaceAlt);
+    node.fill = _themeSet(node, "fill", node.fill, 0xFF2563EB, t.accent);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
     _themeRadius(node, t.radiusSmall);
   } else if (kind == "TextField" || kind == "Input" || kind == "OtpInput" || kind == "SearchField" || kind == "PasswordField" || kind == "NumberField" || kind == "TimePicker" ||
   kind == "Combobox" || kind == "CodeEditor") {
-    if (node.background == 0xFFFFFFFF) {
-      node.background = t.surface;
-    }
-    if (node.focusBackground == 0xFFF9FAFB) {
-      node.focusBackground = t.surfaceAlt;
-    }
-    if (node.hoverBackground == 0xFFF3F4F6) {
-      node.hoverBackground = t.background;
-    }
-    if (node.pressedBackground == 0xFFE5E7EB) {
-      node.pressedBackground = t.border;
-    }
-    if (node.color == 0xFF111827) {
-      node.color = t.text;
-    }
-    if (node.placeholderColor == 0xFF9CA3AF) {
-      node.placeholderColor = t.muted;
-    }
-    if (node.disabledBackground == 0xFFF9FAFB) {
-      node.disabledBackground = t.surfaceAlt;
-    }
-    if (node.disabledColor == 0xFF9CA3AF) {
-      node.disabledColor = t.disabledText;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.focusBackground = _themeSet(node, "focusBackground", node.focusBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFE5E7EB, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    node.placeholderColor = _themeSet(node, "placeholderColor", node.placeholderColor, 0xFF9CA3AF, t.muted);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
     if (kind == "NumberField") {
-      if (node.stepperBackground == 0xFFF3F4F6) {
-        node.stepperBackground = t.surfaceAlt;
-      }
-      if (node.stepperColor == 0xFF111827) {
-        node.stepperColor = t.text;
-      }
+      node.stepperBackground = _themeSet(node, "stepperBackground", node.stepperBackground, 0xFFF3F4F6, t.surfaceAlt);
+      node.stepperColor = _themeSet(node, "stepperColor", node.stepperColor, 0xFF111827, t.text);
     }
-    if (node.selectionColor == 0xFFDBEAFE) {
-      node.selectionColor = t.accentSoft;
-    }
-    if (node.focusColor == 0xFF111827) {
-      node.focusColor = t.accent;
-    }
+    node.selectionColor = _themeSet(node, "selectionColor", node.selectionColor, 0xFFDBEAFE, t.accentSoft);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
     if (kind == "Combobox") {
-      if (node.listBackground == 0xFFFFFFFF) {
-        node.listBackground = t.surface;
-      }
-      if (node.listBorderColor == 0xFFD1D5DB) {
-        node.listBorderColor = t.border;
-      }
-      if (node.rowHover == 0xFFF3F4F6) {
-        node.rowHover = t.background;
-      }
-      if (node.rowActive == 0xFFEFF6FF) {
-        node.rowActive = t.accentSoft;
-      }
-      if (node.rowColor == 0xFF111827) {
-        node.rowColor = t.text;
-      }
-      if (node.rowActiveColor == 0xFF1D4ED8) {
-        node.rowActiveColor = t.accent;
-      }
-      if (node.mutedColor == 0xFF6B7280) {
-        node.mutedColor = t.muted;
-      }
+      node.listBackground = _themeSet(node, "listBackground", node.listBackground, 0xFFFFFFFF, t.surface);
+      node.listBorderColor = _themeSet(node, "listBorderColor", node.listBorderColor, 0xFFD1D5DB, t.border);
+      node.rowHover = _themeSet(node, "rowHover", node.rowHover, 0xFFF3F4F6, t.background);
+      node.rowActive = _themeSet(node, "rowActive", node.rowActive, 0xFFEFF6FF, t.accentSoft);
+      node.rowColor = _themeSet(node, "rowColor", node.rowColor, 0xFF111827, t.text);
+      node.rowActiveColor = _themeSet(node, "rowActiveColor", node.rowActiveColor, 0xFF1D4ED8, t.accent);
+      node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF6B7280, t.muted);
     }
     if (kind == "CodeEditor") {
-      if (node.gutterBackground == 0xFFF9FAFB) {
-        node.gutterBackground = t.surfaceAlt;
-      }
-      if (node.gutterColor == 0xFF9CA3AF) {
-        node.gutterColor = t.muted;
-      }
+      node.gutterBackground = _themeSet(node, "gutterBackground", node.gutterBackground, 0xFFF9FAFB, t.surfaceAlt);
+      node.gutterColor = _themeSet(node, "gutterColor", node.gutterColor, 0xFF9CA3AF, t.muted);
     }
     _themeRadius(node, t.radiusSmall);
   } else if (kind == "Calendar" || kind == "DatePicker") {
-    if (node.background == 0xFFFFFFFF) {
-      node.background = t.surface;
-    }
-    if (node.borderColor == 0xFFE5E7EB) {
-      node.borderColor = t.border;
-    }
-    if (node.headerColor == 0xFF111827) {
-      node.headerColor = t.text;
-    }
-    if (node.color == 0xFF374151) {
-      node.color = t.text;
-    }
-    if (node.mutedColor == 0xFF9CA3AF) {
-      node.mutedColor = t.muted;
-    }
-    if (node.hoverBackground == 0xFFF3F4F6) {
-      node.hoverBackground = t.background;
-    }
-    if (node.selectedBackground == 0xFF2563EB) {
-      node.selectedBackground = t.accent;
-    }
-    if (node.selectedColor == 0xFFFFFFFF) {
-      node.selectedColor = t.onAccent;
-    }
-    if (node.disabledBackground == 0xFFF9FAFB) {
-      node.disabledBackground = t.surfaceAlt;
-    }
-    if (node.disabledColor == 0xFF9CA3AF) {
-      node.disabledColor = t.disabledText;
-    }
-    if (node.focusColor == 0xFF111827) {
-      node.focusColor = t.accent;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+    node.headerColor = _themeSet(node, "headerColor", node.headerColor, 0xFF111827, t.text);
+    node.color = _themeSet(node, "color", node.color, 0xFF374151, t.text);
+    node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF9CA3AF, t.muted);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+    node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFF2563EB, t.accent);
+    node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFFFFFFFF, t.onAccent);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
     _themeRadius(node, t.radiusSmall);
   } else if (kind == "ColorPicker") {
-    if (node.background == 0xFFFFFFFF) {
-      node.background = t.surface;
-    }
-    if (node.borderColor == 0xFFE5E7EB) {
-      node.borderColor = t.border;
-    }
-    if (node.markColor == 0xFF111827) {
-      node.markColor = t.text;
-    }
-    if (node.hoverColor == 0xFF9CA3AF) {
-      node.hoverColor = t.muted;
-    }
-    if (node.disabledBackground == 0xFFF9FAFB) {
-      node.disabledBackground = t.surfaceAlt;
-    }
-    if (node.focusColor == 0xFF111827) {
-      node.focusColor = t.accent;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+    node.markColor = _themeSet(node, "markColor", node.markColor, 0xFF111827, t.text);
+    node.hoverColor = _themeSet(node, "hoverColor", node.hoverColor, 0xFF9CA3AF, t.muted);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
     _themeRadius(node, t.radiusSmall);
   } else if (kind == "FilePicker") {
-    if (node.background == 0xFFFFFFFF) {
-      node.background = t.surface;
-    }
-    if (node.headerBackground == 0xFFF9FAFB) {
-      node.headerBackground = t.surfaceAlt;
-    }
-    if (node.borderColor == 0xFFE5E7EB) {
-      node.borderColor = t.border;
-    }
-    if (node.color == 0xFF111827) {
-      node.color = t.text;
-    }
-    if (node.mutedColor == 0xFF6B7280) {
-      node.mutedColor = t.muted;
-    }
-    if (node.hoverBackground == 0xFFF3F4F6) {
-      node.hoverBackground = t.background;
-    }
-    if (node.selectedBackground == 0xFFDBEAFE) {
-      node.selectedBackground = t.accentSoft;
-    }
-    if (node.selectedColor == 0xFF1D4ED8) {
-      node.selectedColor = t.accent;
-    }
-    if (node.disabledBackground == 0xFFF9FAFB) {
-      node.disabledBackground = t.surfaceAlt;
-    }
-    if (node.disabledColor == 0xFF9CA3AF) {
-      node.disabledColor = t.disabledText;
-    }
-    if (node.focusColor == 0xFF111827) {
-      node.focusColor = t.accent;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.headerBackground = _themeSet(node, "headerBackground", node.headerBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF6B7280, t.muted);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+    node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFFDBEAFE, t.accentSoft);
+    node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF1D4ED8, t.accent);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
     _themeRadius(node, t.radiusSmall);
   } else if (kind == "Accordion") {
-    if (node.background == 0xFFFFFFFF) {
-      node.background = t.surface;
-    }
-    if (node.borderColor == 0xFFE5E7EB) {
-      node.borderColor = t.border;
-    }
-    if (node.headerBackground == 0xFFF9FAFB) {
-      node.headerBackground = t.surfaceAlt;
-    }
-    if (node.headerHover == 0xFFF3F4F6) {
-      node.headerHover = t.background;
-    }
-    if (node.headerActive == 0xFFEFF6FF) {
-      node.headerActive = t.accentSoft;
-    }
-    if (node.color == 0xFF111827) {
-      node.color = t.text;
-    }
-    if (node.mutedColor == 0xFF6B7280) {
-      node.mutedColor = t.muted;
-    }
-    if (node.disabledBackground == 0xFFF9FAFB) {
-      node.disabledBackground = t.surfaceAlt;
-    }
-    if (node.disabledColor == 0xFF9CA3AF) {
-      node.disabledColor = t.disabledText;
-    }
-    if (node.focusColor == 0xFF111827) {
-      node.focusColor = t.accent;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+    node.headerBackground = _themeSet(node, "headerBackground", node.headerBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.headerHover = _themeSet(node, "headerHover", node.headerHover, 0xFFF3F4F6, t.background);
+    node.headerActive = _themeSet(node, "headerActive", node.headerActive, 0xFFEFF6FF, t.accentSoft);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF6B7280, t.muted);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
     _themeRadius(node, t.radiusSmall);
   } else if (kind == "Timeline") {
-    if (node.lineColor == 0xFFE5E7EB) {
-      node.lineColor = t.border;
-    }
-    if (node.dotColor == 0xFF9CA3AF) {
-      node.dotColor = t.muted;
-    }
-    if (node.doneColor == 0xFF16A34A) {
-      node.doneColor = t.success;
-    }
-    if (node.activeColor == 0xFF2563EB) {
-      node.activeColor = t.accent;
-    }
-    if (node.errorColor == 0xFFDC2626) {
-      node.errorColor = t.danger;
-    }
-    if (node.pendingColor == 0xFF9CA3AF) {
-      node.pendingColor = t.muted;
-    }
-    if (node.titleColor == 0xFF111827) {
-      node.titleColor = t.text;
-    }
-    if (node.descriptionColor == 0xFF6B7280) {
-      node.descriptionColor = t.muted;
-    }
-    if (node.timeColor == 0xFF9CA3AF) {
-      node.timeColor = t.muted;
-    }
-    if (node.disabledColor == 0xFF9CA3AF) {
-      node.disabledColor = t.disabledText;
-    }
+    node.lineColor = _themeSet(node, "lineColor", node.lineColor, 0xFFE5E7EB, t.border);
+    node.dotColor = _themeSet(node, "dotColor", node.dotColor, 0xFF9CA3AF, t.muted);
+    node.doneColor = _themeSet(node, "doneColor", node.doneColor, 0xFF16A34A, t.success);
+    node.activeColor = _themeSet(node, "activeColor", node.activeColor, 0xFF2563EB, t.accent);
+    node.errorColor = _themeSet(node, "errorColor", node.errorColor, 0xFFDC2626, t.danger);
+    node.pendingColor = _themeSet(node, "pendingColor", node.pendingColor, 0xFF9CA3AF, t.muted);
+    node.titleColor = _themeSet(node, "titleColor", node.titleColor, 0xFF111827, t.text);
+    node.descriptionColor = _themeSet(node, "descriptionColor", node.descriptionColor, 0xFF6B7280, t.muted);
+    node.timeColor = _themeSet(node, "timeColor", node.timeColor, 0xFF9CA3AF, t.muted);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
   } else if (kind == "Drawer") {
-    if (node.background == 0xFFFFFFFF) {
-      node.background = t.surface;
-    }
-    if (node.borderColor == 0xFFE5E7EB) {
-      node.borderColor = t.border;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
     _themeRadius(node, t.radiusSmall);
   } else if (kind == "CommandPalette") {
-    if (node.panelBackground == 0xFFFFFFFF) {
-      node.panelBackground = t.surface;
-    }
-    if (node.borderColor == 0xFFE5E7EB) {
-      node.borderColor = t.border;
-    }
-    if (node.rowHover == 0xFFF3F4F6) {
-      node.rowHover = t.background;
-    }
-    if (node.rowActive == 0xFFEFF6FF) {
-      node.rowActive = t.accentSoft;
-    }
-    if (node.rowColor == 0xFF111827) {
-      node.rowColor = t.text;
-    }
-    if (node.rowActiveColor == 0xFF1D4ED8) {
-      node.rowActiveColor = t.accent;
-    }
-    if (node.hintColor == 0xFF6B7280) {
-      node.hintColor = t.muted;
-    }
-    if (node.mutedColor == 0xFF9CA3AF) {
-      node.mutedColor = t.disabledText;
-    }
-    if (node.background == 0xFFFFFFFF) {
-      node.background = t.surface;
-    }
-    if (node.color == 0xFF111827) {
-      node.color = t.text;
-    }
-    if (node.placeholderColor == 0xFF9CA3AF) {
-      node.placeholderColor = t.muted;
-    }
+    node.panelBackground = _themeSet(node, "panelBackground", node.panelBackground, 0xFFFFFFFF, t.surface);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+    node.rowHover = _themeSet(node, "rowHover", node.rowHover, 0xFFF3F4F6, t.background);
+    node.rowActive = _themeSet(node, "rowActive", node.rowActive, 0xFFEFF6FF, t.accentSoft);
+    node.rowColor = _themeSet(node, "rowColor", node.rowColor, 0xFF111827, t.text);
+    node.rowActiveColor = _themeSet(node, "rowActiveColor", node.rowActiveColor, 0xFF1D4ED8, t.accent);
+    node.hintColor = _themeSet(node, "hintColor", node.hintColor, 0xFF6B7280, t.muted);
+    node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF9CA3AF, t.disabledText);
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    node.placeholderColor = _themeSet(node, "placeholderColor", node.placeholderColor, 0xFF9CA3AF, t.muted);
     _themeRadius(node, t.radiusSmall);
   } else if (kind == "Alert" || kind == "Toast") {
     _themeAlert(node, t);
@@ -910,353 +652,149 @@ fn _applyThemeNode(node: any, t: any): void {
   kind == "Menu" || kind == "ContextMenu") {
     _themeList(node, t);
     if (kind == "Table") {
-      if (node.headerBackground == 0xFFE5E7EB) {
-        node.headerBackground = t.surfaceAlt;
-      }
-      if (node.headerColor == 0xFF374151) {
-        node.headerColor = t.text;
-      }
-      if (node.resizeColor == 0xFF9CA3AF) {
-        node.resizeColor = t.muted;
-      }
-      if (node.editBackground == 0xFFEFF6FF) {
-        node.editBackground = t.accentSoft;
-      }
-      if (node.editColor == 0xFF111827) {
-        node.editColor = t.text;
-      }
+      node.headerBackground = _themeSet(node, "headerBackground", node.headerBackground, 0xFFE5E7EB, t.surfaceAlt);
+      node.headerColor = _themeSet(node, "headerColor", node.headerColor, 0xFF374151, t.text);
+      node.resizeColor = _themeSet(node, "resizeColor", node.resizeColor, 0xFF9CA3AF, t.muted);
+      node.editBackground = _themeSet(node, "editBackground", node.editBackground, 0xFFEFF6FF, t.accentSoft);
+      node.editColor = _themeSet(node, "editColor", node.editColor, 0xFF111827, t.text);
     }
     if (kind == "TreeView") {
-      if (node.editBackground == 0xFFEFF6FF) {
-        node.editBackground = t.accentSoft;
-      }
-      if (node.editColor == 0xFF111827) {
-        node.editColor = t.text;
-      }
-      if (node.dropBackground == 0xFFE0E7FF) {
-        node.dropBackground = t.accentSoft;
-      }
+      node.editBackground = _themeSet(node, "editBackground", node.editBackground, 0xFFEFF6FF, t.accentSoft);
+      node.editColor = _themeSet(node, "editColor", node.editColor, 0xFF111827, t.text);
+      node.dropBackground = _themeSet(node, "dropBackground", node.dropBackground, 0xFFE0E7FF, t.accentSoft);
     }
     if (kind == "Menu" || kind == "ContextMenu") {
-      if (node.separatorColor == 0xFFE5E7EB) {
-        node.separatorColor = t.border;
-      }
-      if (node.scrollbarColor == 0xFF9CA3AF) {
-        node.scrollbarColor = t.muted;
-      }
+      node.separatorColor = _themeSet(node, "separatorColor", node.separatorColor, 0xFFE5E7EB, t.border);
+      node.scrollbarColor = _themeSet(node, "scrollbarColor", node.scrollbarColor, 0xFF9CA3AF, t.muted);
     }
     if (kind == "ContextMenu") {
-      if (node.borderColor == 0xFFE5E7EB) {
-        node.borderColor = t.border;
-      }
+      node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
       if (node.shadowColor == 0x33000000) {
         node.shadowColor = t.dark ? 0x66000000 : 0x22000000;
       }
     }
   } else if (kind == "MenuBar") {
-    if (node.background == 0xFFF3F4F6) {
-      node.background = t.surfaceAlt;
-    }
-    if (node.activeBackground == 0xFFDBEAFE) {
-      node.activeBackground = t.accentSoft;
-    }
-    if (node.hoverBackground == 0xFFE5E7EB) {
-      node.hoverBackground = t.border;
-    }
-    if (node.color == 0xFF111827) {
-      node.color = t.text;
-    }
-    if (node.activeColor == 0xFF1D4ED8) {
-      node.activeColor = t.accent;
-    }
-    if (node.disabledColor == 0xFF9CA3AF) {
-      node.disabledColor = t.disabledText;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFF3F4F6, t.surfaceAlt);
+    node.activeBackground = _themeSet(node, "activeBackground", node.activeBackground, 0xFFDBEAFE, t.accentSoft);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    node.activeColor = _themeSet(node, "activeColor", node.activeColor, 0xFF1D4ED8, t.accent);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
   } else if (kind == "Breadcrumb") {
-    if (node.background == 0xFFFFFFFF) {
-      node.background = t.surface;
-    }
-    if (node.hoverBackground == 0xFFF3F4F6) {
-      node.hoverBackground = t.background;
-    }
-    if (node.selectedBackground == 0xFFDBEAFE) {
-      node.selectedBackground = t.accentSoft;
-    }
-    if (node.color == 0xFF6B7280) {
-      node.color = t.muted;
-    }
-    if (node.selectedColor == 0xFF1D4ED8) {
-      node.selectedColor = t.accent;
-    }
-    if (node.separatorColor == 0xFF9CA3AF) {
-      node.separatorColor = t.muted;
-    }
-    if (node.disabledBackground == 0xFFF9FAFB) {
-      node.disabledBackground = t.surfaceAlt;
-    }
-    if (node.disabledColor == 0xFF9CA3AF) {
-      node.disabledColor = t.disabledText;
-    }
-    if (node.focusColor == 0xFF111827) {
-      node.focusColor = t.accent;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+    node.selectedBackground = _themeSet(node, "selectedBackground", node.selectedBackground, 0xFFDBEAFE, t.accentSoft);
+    node.color = _themeSet(node, "color", node.color, 0xFF6B7280, t.muted);
+    node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF1D4ED8, t.accent);
+    node.separatorColor = _themeSet(node, "separatorColor", node.separatorColor, 0xFF9CA3AF, t.muted);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF9FAFB, t.surfaceAlt);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
     _themeRadius(node, t.radiusSmall);
   } else if (kind == "Pagination") {
-    if (node.background == 0xFFFFFFFF) {
-      node.background = t.surface;
-    }
-    if (node.activeBackground == 0xFF2563EB) {
-      node.activeBackground = t.accent;
-    }
-    if (node.hoverBackground == 0xFFE5E7EB) {
-      node.hoverBackground = t.border;
-    }
-    if (node.pressedBackground == 0xFFDBEAFE) {
-      node.pressedBackground = t.accentSoft;
-    }
-    if (node.color == 0xFF374151) {
-      node.color = t.text;
-    }
-    if (node.activeColor == 0xFFFFFFFF) {
-      node.activeColor = t.onAccent;
-    }
-    if (node.disabledColor == 0xFF9CA3AF) {
-      node.disabledColor = t.disabledText;
-    }
-    if (node.focusColor == 0xFF111827) {
-      node.focusColor = t.accent;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.activeBackground = _themeSet(node, "activeBackground", node.activeBackground, 0xFF2563EB, t.accent);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
+    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFDBEAFE, t.accentSoft);
+    node.color = _themeSet(node, "color", node.color, 0xFF374151, t.text);
+    node.activeColor = _themeSet(node, "activeColor", node.activeColor, 0xFFFFFFFF, t.onAccent);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
     _themeRadius(node, t.radiusSmall);
   } else if (kind == "Stepper") {
-    if (node.background == 0xFFFFFFFF) {
-      node.background = t.surface;
-    }
-    if (node.buttonBackground == 0xFFF3F4F6) {
-      node.buttonBackground = t.surfaceAlt;
-    }
-    if (node.hoverBackground == 0xFFE5E7EB) {
-      node.hoverBackground = t.border;
-    }
-    if (node.pressedBackground == 0xFFDBEAFE) {
-      node.pressedBackground = t.accentSoft;
-    }
-    if (node.color == 0xFF111827) {
-      node.color = t.text;
-    }
-    if (node.disabledColor == 0xFF9CA3AF) {
-      node.disabledColor = t.disabledText;
-    }
-    if (node.focusColor == 0xFF111827) {
-      node.focusColor = t.accent;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.buttonBackground = _themeSet(node, "buttonBackground", node.buttonBackground, 0xFFF3F4F6, t.surfaceAlt);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
+    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFDBEAFE, t.accentSoft);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
     _themeRadius(node, t.radiusSmall);
   } else if (kind == "Tabs" || kind == "SegmentedControl") {
-    if (node.background == 0xFFF3F4F6) {
-      node.background = t.surfaceAlt;
-    }
-    if (node.activeBackground == 0xFFFFFFFF) {
-      node.activeBackground = t.surface;
-    }
-    if (node.hoverBackground == 0xFFE5E7EB) {
-      node.hoverBackground = t.border;
-    }
-    if (node.color == 0xFF6B7280) {
-      node.color = t.muted;
-    }
-    if (node.activeColor == 0xFF111827) {
-      node.activeColor = t.text;
-    }
-    if (node.underlineColor == 0xFF2563EB) {
-      node.underlineColor = t.accent;
-    }
-    if (node.disabledBackground == 0xFFF3F4F6) {
-      node.disabledBackground = t.surfaceAlt;
-    }
-    if (node.disabledColor == 0xFF9CA3AF) {
-      node.disabledColor = t.disabledText;
-    }
-    if (node.focusColor == 0xFF111827) {
-      node.focusColor = t.accent;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFF3F4F6, t.surfaceAlt);
+    node.activeBackground = _themeSet(node, "activeBackground", node.activeBackground, 0xFFFFFFFF, t.surface);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFE5E7EB, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF6B7280, t.muted);
+    node.activeColor = _themeSet(node, "activeColor", node.activeColor, 0xFF111827, t.text);
+    node.underlineColor = _themeSet(node, "underlineColor", node.underlineColor, 0xFF2563EB, t.accent);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF3F4F6, t.surfaceAlt);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
     _themeRadius(node, t.radiusSmall);
   } else if (kind == "Expander") {
-    if (node.background == 0xFFF9FAFB) {
-      node.background = t.surfaceAlt;
-    }
-    if (node.hoverBackground == 0xFFF3F4F6) {
-      node.hoverBackground = t.background;
-    }
-    if (node.pressedBackground == 0xFFE5E7EB) {
-      node.pressedBackground = t.border;
-    }
-    if (node.color == 0xFF111827) {
-      node.color = t.text;
-    }
-    if (node.markerColor == 0xFF6B7280) {
-      node.markerColor = t.muted;
-    }
-    if (node.disabledBackground == 0xFFF3F4F6) {
-      node.disabledBackground = t.disabledBackground;
-    }
-    if (node.disabledColor == 0xFF9CA3AF) {
-      node.disabledColor = t.disabledText;
-    }
-    if (node.focusColor == 0xFF111827) {
-      node.focusColor = t.accent;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFF9FAFB, t.surfaceAlt);
+    node.hoverBackground = _themeSet(node, "hoverBackground", node.hoverBackground, 0xFFF3F4F6, t.background);
+    node.pressedBackground = _themeSet(node, "pressedBackground", node.pressedBackground, 0xFFE5E7EB, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    node.markerColor = _themeSet(node, "markerColor", node.markerColor, 0xFF6B7280, t.muted);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFF3F4F6, t.disabledBackground);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
     _themeRadius(node, t.radiusSmall);
   } else if (kind == "Radio") {
-    if (node.background == 0xFFFFFFFF) {
-      node.background = t.surface;
-    }
-    if (node.borderColor == 0xFF9CA3AF) {
-      node.borderColor = t.muted;
-    }
-    if (node.selectedColor == 0xFF2563EB) {
-      node.selectedColor = t.accent;
-    }
-    if (node.color == 0xFF000000) {
-      node.color = t.text;
-    }
-    if (node.disabledColor == 0xFF9CA3AF) {
-      node.disabledColor = t.disabledText;
-    }
-    if (node.focusColor == 0xFF111827) {
-      node.focusColor = t.accent;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFF9CA3AF, t.muted);
+    node.selectedColor = _themeSet(node, "selectedColor", node.selectedColor, 0xFF2563EB, t.accent);
+    node.color = _themeSet(node, "color", node.color, 0xFF000000, t.text);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
     if (node.radius == 0) {
       node.radius = int(node.box / 2);
     }
   } else if (kind == "Switch") {
-    if (node.trackColor == 0xFFD1D5DB) {
-      node.trackColor = t.border;
-    }
-    if (node.onColor == 0xFF2563EB) {
-      node.onColor = t.accent;
-    }
-    if (node.thumbColor == 0xFFFFFFFF) {
-      node.thumbColor = t.surface;
-    }
-    if (node.color == 0xFF000000) {
-      node.color = t.text;
-    }
-    if (node.disabledTrack == 0xFFE5E7EB) {
-      node.disabledTrack = t.disabledBackground;
-    }
-    if (node.disabledColor == 0xFF9CA3AF) {
-      node.disabledColor = t.disabledText;
-    }
-    if (node.focusColor == 0xFF111827) {
-      node.focusColor = t.accent;
-    }
+    node.trackColor = _themeSet(node, "trackColor", node.trackColor, 0xFFD1D5DB, t.border);
+    node.onColor = _themeSet(node, "onColor", node.onColor, 0xFF2563EB, t.accent);
+    node.thumbColor = _themeSet(node, "thumbColor", node.thumbColor, 0xFFFFFFFF, t.surface);
+    node.color = _themeSet(node, "color", node.color, 0xFF000000, t.text);
+    node.disabledTrack = _themeSet(node, "disabledTrack", node.disabledTrack, 0xFFE5E7EB, t.disabledBackground);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
   } else if (kind == "Slider") {
-    if (node.trackColor == 0xFFE5E7EB) {
-      node.trackColor = t.border;
-    }
-    if (node.fillColor == 0xFF2563EB) {
-      node.fillColor = t.accent;
-    }
-    if (node.thumbColor == 0xFFFFFFFF) {
-      node.thumbColor = t.surface;
-    }
-    if (node.thumbHoverColor == 0xFFF3F4F6) {
-      node.thumbHoverColor = t.background;
-    }
-    if (node.thumbPressedColor == 0xFFD1D5DB) {
-      node.thumbPressedColor = t.border;
-    }
-    if (node.disabledBackground == 0xFFE5E7EB) {
-      node.disabledBackground = t.disabledBackground;
-    }
-    if (node.disabledColor == 0xFF9CA3AF) {
-      node.disabledColor = t.disabledText;
-    }
-    if (node.focusColor == 0xFF111827) {
-      node.focusColor = t.accent;
-    }
-    if (node.tickColor == 0xFF111827) {
-      node.tickColor = t.muted;
-    }
+    node.trackColor = _themeSet(node, "trackColor", node.trackColor, 0xFFE5E7EB, t.border);
+    node.fillColor = _themeSet(node, "fillColor", node.fillColor, 0xFF2563EB, t.accent);
+    node.thumbColor = _themeSet(node, "thumbColor", node.thumbColor, 0xFFFFFFFF, t.surface);
+    node.thumbHoverColor = _themeSet(node, "thumbHoverColor", node.thumbHoverColor, 0xFFF3F4F6, t.background);
+    node.thumbPressedColor = _themeSet(node, "thumbPressedColor", node.thumbPressedColor, 0xFFD1D5DB, t.border);
+    node.disabledBackground = _themeSet(node, "disabledBackground", node.disabledBackground, 0xFFE5E7EB, t.disabledBackground);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFF9CA3AF, t.disabledText);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
+    node.tickColor = _themeSet(node, "tickColor", node.tickColor, 0xFF111827, t.muted);
   } else if (kind == "Rating") {
-    if (node.emptyColor == 0xFFD1D5DB) {
-      node.emptyColor = t.border;
-    }
-    if (node.disabledColor == 0xFFE5E7EB) {
-      node.disabledColor = t.disabledBackground;
-    }
-    if (node.focusColor == 0xFF111827) {
-      node.focusColor = t.accent;
-    }
+    node.emptyColor = _themeSet(node, "emptyColor", node.emptyColor, 0xFFD1D5DB, t.border);
+    node.disabledColor = _themeSet(node, "disabledColor", node.disabledColor, 0xFFE5E7EB, t.disabledBackground);
+    node.focusColor = _themeSet(node, "focusColor", node.focusColor, 0xFF111827, t.accent);
   } else if (kind == "Scroll") {
-    if (node.barColor == 0xFFE5E7EB) {
-      node.barColor = t.border;
-    }
-    if (node.thumbColor == 0xFF9CA3AF) {
-      node.thumbColor = t.muted;
-    }
-    if (node.thumbHoverColor == 0xFF6B7280) {
-      node.thumbHoverColor = t.text;
-    }
-    if (node.thumbPressedColor == 0xFF4B5563) {
-      node.thumbPressedColor = t.text;
-    }
+    node.barColor = _themeSet(node, "barColor", node.barColor, 0xFFE5E7EB, t.border);
+    node.thumbColor = _themeSet(node, "thumbColor", node.thumbColor, 0xFF9CA3AF, t.muted);
+    node.thumbHoverColor = _themeSet(node, "thumbHoverColor", node.thumbHoverColor, 0xFF6B7280, t.text);
+    node.thumbPressedColor = _themeSet(node, "thumbPressedColor", node.thumbPressedColor, 0xFF4B5563, t.text);
   } else if (kind == "Card") {
-    if (node.background == 0xFFFFFFFF) {
-      node.background = t.surface;
-    }
-    if (node.borderColor == 0xFFE5E7EB) {
-      node.borderColor = t.border;
-    }
-    if (node.titleBackground == 0xFFFFFFFF) {
-      node.titleBackground = t.surface;
-    }
-    if (node.titleColor == 0xFF111827) {
-      node.titleColor = t.text;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+    node.titleBackground = _themeSet(node, "titleBackground", node.titleBackground, 0xFFFFFFFF, t.surface);
+    node.titleColor = _themeSet(node, "titleColor", node.titleColor, 0xFF111827, t.text);
     _themeRadius(node, t.radiusLarge);
   } else if (kind == "Modal" || kind == "Dialog") {
-    if (node.background == 0xFFFFFFFF) {
-      node.background = t.surface;
-    }
-    if (node.borderColor == 0xFFE5E7EB) {
-      node.borderColor = t.border;
-    }
-    if (node.color == 0xFF111827) {
-      node.color = t.text;
-    }
-    if (node.mutedColor == 0xFF6B7280) {
-      node.mutedColor = t.muted;
-    }
-    if (node.closeHoverColor == 0xFF111827) {
-      node.closeHoverColor = t.text;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
+    node.color = _themeSet(node, "color", node.color, 0xFF111827, t.text);
+    node.mutedColor = _themeSet(node, "mutedColor", node.mutedColor, 0xFF6B7280, t.muted);
+    node.closeHoverColor = _themeSet(node, "closeHoverColor", node.closeHoverColor, 0xFF111827, t.text);
     _themeRadius(node, t.radiusLarge);
   } else if (kind == "Popover") {
-    if (node.background == 0xFFFFFFFF) {
-      node.background = t.surface;
-    }
-    if (node.borderColor == 0xFFE5E7EB) {
-      node.borderColor = t.border;
-    }
+    node.background = _themeSet(node, "background", node.background, 0xFFFFFFFF, t.surface);
+    node.borderColor = _themeSet(node, "borderColor", node.borderColor, 0xFFE5E7EB, t.border);
     if (node.shadowColor == 0x33000000) {
       node.shadowColor = t.dark ? 0x66000000 : 0x22000000;
     }
     _themeRadius(node, t.radiusLarge);
   } else if (kind == "Sparkline") {
-    if (node.color == 0xFF2563EB) {
-      node.color = t.accent;
-    }
-    if (node.lastColor == 0xFF1D4ED8) {
-      node.lastColor = t.accent;
-    }
+    node.color = _themeSet(node, "color", node.color, 0xFF2563EB, t.accent);
+    node.lastColor = _themeSet(node, "lastColor", node.lastColor, 0xFF1D4ED8, t.accent);
     _themeRadius(node, t.radiusSmall);
   } else if (kind == "Spinner") {
-    if (node.color == 0xFF2563EB) {
-      node.color = t.accent;
-    }
-    if (node.trackColor == 0xFFE5E7EB) {
-      node.trackColor = t.border;
-    }
+    node.color = _themeSet(node, "color", node.color, 0xFF2563EB, t.accent);
+    node.trackColor = _themeSet(node, "trackColor", node.trackColor, 0xFFE5E7EB, t.border);
     _themeRadius(node, t.radiusSmall);
   } else if (kind == "Tooltip") {
     if (node.background == 0xF0111827) {
@@ -1356,8 +894,8 @@ fn _describeChildren(root: any): array {
 // The smallest rectangle that differs between two display lists, or `[]` when
 // they paint the same pixels. A `nil` previous list means a full repaint. The
 // result is clamped to the viewport and padded by one pixel for antialiasing.
-// A changed clip invalidates the whole frame: the commands after it can move
-// or disappear without their own bounds changing.
+// A clip contributes its own rectangle, not the whole frame: only the pixels
+// inside the old clip or the new one can differ.
 /** Returns the display-list commands that changed between two frames. */
 @MustUse
 fn damage(previous: any, current: array, width: int, height: int): array {
@@ -1390,19 +928,17 @@ fn damage(previous: any, current: array, width: int, height: int): array {
     before.text != after.text || before.size != after.size ||
     before.radius != after.radius ||
     before.family != after.family ||
-    before.fontFile != after.fontFile) {
+    before.fontFile != after.fontFile ||
+    before.style != after.style) {
       changed = true;
     }
     if (!changed) {
       continue;
     }
-    if (before != nil &&
-    (before.kind == "clip" || before.kind == "clipEnd")) {
-      return [0, 0, width, height];
-    }
-    if (after != nil && (after.kind == "clip" || after.kind == "clipEnd")) {
-      return [0, 0, width, height];
-    }
+    // A clip is not a reason to repaint the frame: only the pixels inside the
+    // old clip or the new one can differ, so the two rectangles are enough.
+    // The commands after a moved clip compare unequal too, and their bounds
+    // are unioned with it, so a content change inside the clip is covered.
     if (before != nil) {
       internal.unionDamage(state, internal.commandBounds(before));
     }

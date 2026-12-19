@@ -195,8 +195,9 @@ let root = ui.Window("Demo", 320, 200,
 ui.layout(root, 320, 200);
 
 for cmd in ui.commands(root) {
-  // cmd.kind is "rect", "text", "focus", "image", "clip" or "clipEnd";
-  // every command carries a `radius` (0 for a plain rectangle).
+  // cmd.kind is "rect", "text", "focus", "line", "image", "clip" or "clipEnd";
+  // every command carries a `radius` (0 for a plain rectangle) and a `style`
+  // map (see below).
 }
 
 let button = ui.hitTest(root, 10, 40);
@@ -205,6 +206,31 @@ if (button != nil) {
   onClick();
 }
 ```
+
+## Display-list style
+
+A command carries a `style` map for the fields a flat rectangle cannot express.
+A command without one is the simple shape it always was, so a renderer that
+ignores `style` still draws a usable frame.
+
+| key | commands | meaning |
+|-----|----------|---------|
+| `corners` | `rect`, `focus`, `clip` | Bit mask of rounded corners: 1 top-left, 2 top-right, 4 bottom-right, 8 bottom-left. `15` is every corner; a clear bit squares that corner, which is how a tab, an accordion header or a drawer's inner edge gets its shape. |
+| `weight` | `text` | `400` regular, `600` semibold, `700` bold. The same value is what `ui.measureText` uses, so the layout and the glyphs agree. |
+| `letterSpacing` | `text` | Extra pixels between code points. |
+| `align` | `text` | `0` left, `1` center, `2` right, within the command's `w`. |
+| `shadowColor`, `shadowBlur`, `shadowDy` | `rect` | An elevation: a blurred copy of the rounded rectangle, `shadowDy` pixels down. `shadowBlur` is the visual radius. `ui.damage` grows a shadowing rectangle's bounds by twice `shadowBlur` plus the absolute `shadowDy`. |
+| `gradientTo`, `gradientDir` | `rect` | A two-stop linear fill from the command's `color` to `gradientTo`; `gradientDir` is `0` top to bottom and `1` left to right. |
+
+A text command's `h` is its line height, so a wrapped paragraph is one
+command per line and a renderer needs no separate leading field.
+
+`ui.damage(previous, current, width, height)` answers the smallest rectangle
+that differs between two frames, clamped to the viewport and padded one pixel
+for anti-aliasing. A missing previous frame is the whole viewport. A command
+that appears or disappears counts by its own bounds, and a changed `clip` or
+`clipEnd` counts as the union of its old and new rectangle, because the band the
+old clip showed has to be erased or repainted.
 
 ## Reactivity
 
@@ -567,7 +593,8 @@ through the text protocol. Pass `imeElement` with a focused hidden input when
 the page needs IME candidate windows; the host focuses it on pointer down and
 listens for composition there. A frame computes the same damage rectangle as
 `ui.damage` and clears/clips only that rectangle; an unchanged frame paints
-nothing, and a changed clip command repaints the whole viewport. Pass a
+nothing, and a changed clip command repaints the union of its old and new
+rectangle. Pass a
 positive `fps` to `startOskelUi` only when a `Spinner` or a timed `Toast` must
 animate; every frame allocates in the module's bump arena, so an idle loop
 would grow memory. `hosts/wasm/browser_ui.html` is a small demo page and
@@ -661,7 +688,7 @@ they are not part of the public API and are not documented for users.
 | `ColorPicker(selected, onChange)` | grid of colour swatches; a click, the arrow keys, Home/End or `select(index)` changes the selection and calls `onChange(color)`. `withPalette`, `withColumns`, `withSize` and `withStyle` adjust it |
 | `FilePicker(entries, selected, onSelect, onOpen)` | file/folder browser over a caller-supplied array of `{name, dir, size?}` maps; a click selects and opens a row, the arrow keys move the selection and Home/End jump to the ends. `withPath`, `withRowHeight`, `withSize` and `withStyle` adjust it; it never touches the file system |
 | `CodeEditor(value, placeholder, onChange)` | `Input` with a line-number gutter; it keeps every multi-line editing path and adds `insertTab()`, `lineCount()`, `withGutter`, `withTabSize` and `withLanguage`. Syntax highlighting is left to the renderer |
-| `Text(content, size)` | black text; `Text(...).withColor(color)` sets an ARGB colour and `Text(...).withWrap()` breaks long lines at the available width |
+| `Text(content, size)` | black text; `withColor(color)` sets an ARGB colour, `withWeight(400..700)` sets the glyph weight, `withAlign(0|1|2)` sets the horizontal alignment (left, center, right), `withLetterSpacing(px)` sets the tracking, `withLineHeight(px)` sets the baseline distance and `withWrap()` breaks long lines at the available width |
 | `Badge(label)` | small coloured label; `withStyle(background, color)`, `withSize(px)` and `withPadding(x, y)` adjust it. Display-only |
 | `Chip(label, selected, onChange)` | compact toggle label for filters and tags; a click or Space flips `selected` and calls `onChange(selected)`. `withStyle(background, selectedBackground, hoverBackground, color, selectedColor)` and `withSize(paddingX, paddingY, size)` adjust it. Focusable and disabled-aware |
 | `Alert(message, onClose)` | coloured message banner; `withTitle(text)`, `withKind("info"/"success"/"warning"/"error")`, `withStyle(background, borderColor, color, accentColor)` and `withSize(padding, size)` adjust it. When `onClose` is not nil it paints a close button and a click on it runs the callback; otherwise it is display-only |
@@ -676,7 +703,7 @@ they are not part of the public API and are not documented for users.
 | `Toast(message, kind, onClose)` | notification banner with `Alert` colours and an optional close button; `show(message)`, `showFor(message, ms)`, `hide`, `withVisible`, `withTimeout(ms)`, `withKind` and the `Alert` styling methods adjust it. Place it with `Window.withOverlay(toast, x, y)`; `withTimeout` expires it through `ui.tickAnimations(root)` and runs `onClose`, while a zero timeout leaves expiry to the owner |
 | `ToastStack(maxVisible)` | overlay layer that stacks `Toast` notifications; `push(message, kind, timeout)` adds one and returns it, `clear()` removes them all and `count()` reports the visible ones. `withPlacement("top-right")` (the default), `top-left`, `top-center`, `bottom-right`, `bottom-left` or `bottom-center` chooses the corner, and `withGap`, `withMargin` and `withWidth` tune the spacing. When the stack exceeds `maxVisible` it hides the oldest; expired or closed toasts are dropped on the next tick or layout. A hovered toast pauses its countdown and resumes with the remaining time; `withPauseOnHover(false)` turns that off. Place it with `Window.withOverlay(stack, 0, 0)` |
 | `Tooltip(message)` | floating label primitive; `show`, `showFor(ms)`, `hide`, `withVisible`, `withTimeout(ms)`, `withStyle` and `withSize` adjust it. It never takes focus or pointer events. Place it with `Window.withOverlay(tooltip, x, y)` and toggle it from the owner's hover state; a timeout hides it through `ui.tickAnimations(root)`. `withAnchor(widgetOrRect, gap)` centers it above that anchor, flips it below when the top overflows and clamps it to the viewport; `withPlacement("bottom")` starts below |
-| `Button(label, onClick)` | blue button with white text, distinct hover/pressed shades and a focus ring. `withIcon(name)` draws a vector icon instead of the label, so `Button("", onClick).withIcon("x")` is an icon button |
+| `Button(label, onClick)` | blue button with white text, distinct hover/pressed shades and a focus ring. `withIcon(name)` draws a vector icon instead of the label, so `Button("", onClick).withIcon("x")` is an icon button. `withGradient(to)` fills the face with a two-stop gradient; `withShadow(color, blur, dy)` lifts it off the surface |
 | `Carousel(slides, onChange)` | one slide at a time with vector chevron controls and an `n / total` label. `next()`, `previous()` and `goTo(i)` wrap in both directions, an empty list shows `No slides`, and `current()`, `count()` and `index` read it |
 | `OtpInput(digits, onChange)` | a fixed-length numeric code drawn as one box per digit. `insert` drops non-digits and stops at `digits`, `withComplete(onComplete)` runs once the last box fills, and `code()`, `setCode()` and `clear()` read or replace it |
 | `SearchField(value, placeholder, onChange)` | a `TextField` with a vector cross clear control when non-empty and `withSearch(onSearch)`. Return and the clear control call `onSearch(value)`, so a caller can reset results without watching every keystroke |
@@ -710,7 +737,7 @@ they are not part of the public API and are not documented for users.
 | `FormField(label, child)` | vertical label above one child, the usual wrapper for an `Input` or `TextField`; `withGap(px)`, `withLabelSize(px)` and `withLabelColor(color)` adjust it. `withRequired(true)` appends `*` to the label, `withHelp(text)` adds a hint below the child and `withError(text)` replaces that hint with a validation message (`clearError()` removes it, `hasError()` reports it). `withValidator(check)` installs a validator that receives the child and returns `""` when it passes or the message to show; `validate()` runs it. It lays out and focus-walks like a column |
 | `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content vertically, `page(delta)` moves it by one viewport, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default). `withAutoViewport()` takes the height the parent assigns instead of `viewport`, which lets a `FlexLayout` column resize the visible area; give it `withFlex(1, 1, 0)`. When the content overflows, a scrollbar is drawn at the right edge; its thumb can be dragged, and a track click pages towards the pointer. `withScrollbar(false)` hides both bars. `withHorizontal(true)` keeps the child's measured width and adds `offsetX`, `scrollByX(delta)`, `scrollToX(value)`, `maxOffsetX()` and a bottom scrollbar, so a row can be wider than its viewport; give it a fixed width (a `Window`, or a `Panel.withSize`) so the overflow is real. Both axes can overflow at once. A `Scroll` nested inside another clips its child's visible range to the intersection, so a virtualized `List` inside both builds only the rows visible in both. |
 | `Expander(title, expanded, child)` | collapsible section: a header toggles `expanded` on a click or Space and the child is laid out only while expanded. `withHeaderHeight(px)`, `withPadding(px)`, `withStyle(background, hoverBackground, pressedBackground, color)` and `withDisabled(true)` adjust it; disabling it also disables its child |
-| `Image(source, width, height)` | bitmap loaded from `source` and drawn into a `width` by `height` box; the renderer resolves the path. `withFit("contain")` preserves the source ratio and centers the image, `withFit("cover")` fills the box and clips the overflow, and `withFit("fill")` (the default) stretches it. `withPlaceholder(text, background, color)` paints a background and label before the image, so a source that fails to decode still shows a box |
+| `Image(source, width, height)` | bitmap loaded from `source` and drawn into a `width` by `height` box; the renderer resolves the path. `withFit("contain")` preserves the source ratio and centers the image, `withFit("cover")` fills the box and clips the overflow, and `withFit("fill")` (the default) stretches it. `withPlaceholder(text, background, color)` paints a background and label before the image, so a source that fails to decode still shows a box; `withRadius(px)` clips the image to rounded corners |
 | `imageRect(x, y, w, h, naturalWidth, naturalHeight, fit)` | destination rectangle for one of those fit modes; backends use it after decoding the source |
 
 A widget is a class extending `Component`, which implements the `Widget`

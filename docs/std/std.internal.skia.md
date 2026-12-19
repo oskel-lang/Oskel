@@ -65,6 +65,8 @@
 
 #### `setFile(path: string): bool`
 
+#### `setStyle(family: string, file: string, weight: int): bool`
+
 ### `Canvas`
 
 **Fields**
@@ -146,6 +148,18 @@
 
 ### `measureTextFamily(text: string, size: float, family: string, file: string): float`
 
+### `measureTextStyled(text: string, size: float, weight: int, family: string, file: string): float`
+
+### `drawTextStyled(canvas: Canvas, text: string, x: float, y: float, font: Font, spacing: float, paint: Paint): void`
+
+### `fillRoundRect(canvas: Canvas, x: float, y: float, w: float, h: float, radius: float, corners: int, paint: Paint): void`
+
+### `fillGradientRect(canvas: Canvas, rect: Rect, radius: float, corners: int, from: int, to: int, vertical: bool): void`
+
+### `drawShadow(canvas: Canvas, rect: Rect, radius: float, corners: int, blur: float, dy: float, color: int): void`
+
+### `clipRoundRect(canvas: Canvas, x: float, y: float, w: float, h: float, radius: float, corners: int): void`
+
 ### `drawImage(canvas: Canvas, image: Image, x: float, y: float, w: float, h: float, paint: Paint): void`
 
 ### `setStroke(paint: Paint, width: float): void`
@@ -196,6 +210,8 @@ let
 
 ### `oskel_Font_setFile(self: ptr, path: cstring): bool`
 
+### `oskel_Font_setStyle(self: ptr, family: cstring, file: cstring, weight: int32): bool`
+
 ### `oskel_Canvas_clear(self: ptr, color: uint32): void`
 
 ### `oskel_Canvas_save(self: ptr): int32`
@@ -233,6 +249,18 @@ let
 ### `oskel_measureText(text: cstring, size: float): float`
 
 ### `oskel_measureTextFamily(text: cstring, size: float, family: cstring, file: cstring): float`
+
+### `oskel_measureTextStyled(text: cstring, size: float, weight: int32, family: cstring, file: cstring): float`
+
+### `oskel_drawTextStyled(canvas: ptr, text: cstring, x: float, y: float, font: ptr, spacing: float, paint: ptr): void`
+
+### `oskel_fillRoundRect(canvas: ptr, x: float, y: float, w: float, h: float, radius: float, corners: int32, paint: ptr): void`
+
+### `oskel_fillGradientRect(canvas: ptr, rect: ptr, radius: float, corners: int32, from: uint32, to: uint32, vertical: bool): void`
+
+### `oskel_drawShadow(canvas: ptr, rect: ptr, radius: float, corners: int32, blur: float, dy: float, color: uint32): void`
+
+### `oskel_clipRoundRect(canvas: ptr, x: float, y: float, w: float, h: float, radius: float, corners: int32): void`
 
 ### `oskel_drawImage(canvas: ptr, image: ptr, x: float, y: float, w: float, h: float, paint: ptr): void`
 

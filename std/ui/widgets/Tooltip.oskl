@@ -28,6 +28,9 @@ class Tooltip extends Component {
   anchor: any = nil;
   gap: int = 6;
   placement: string = "top";
+  shadowColor: int = 0x33000000;
+  shadowBlur: int = 12;
+  shadowDy: int = 4;
 
   /** Creates the widget. */
   fn init(message: string) {
@@ -199,8 +202,12 @@ class Tooltip extends Component {
       return;
     }
     let innerRadius = self.radius > 1 ? self.radius - 1 : 0;
-    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
-    self.borderColor, "", 0, self.radius);
+    let border = internal.pushRound(out, "rect", self.x, self.y, self.w,
+    self.h, self.borderColor, "", 0, self.radius);
+    if (self.shadowColor != 0 && self.shadowBlur > 0) {
+      _ = internal.withShadow(border, self.shadowColor, self.shadowBlur,
+      self.shadowDy);
+    }
     internal.pushRound(out, "rect", self.x + 1, self.y + 1, self.w - 2,
     self.h - 2, self.background, "", 0, innerRadius);
     internal.push(out, "text", self.x + self.paddingX,

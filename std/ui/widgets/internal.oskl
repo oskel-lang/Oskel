@@ -202,15 +202,25 @@ alt: bool): bool {
   return event.defaultPrevented;
 }
 
-// The default advance used when no renderer supplies a font metric.
-fn fixedAdvance(text: string, size: int): int {
+// The default advance used when no renderer supplies a font metric. The
+// optional third argument is a font weight; the fixed advance ignores it, so a
+// headless layout stays deterministic.
+fn fixedAdvance(text: string, size: int, rest: any...): int {
   return int(len(text) * size * 0.6);
 }
 
 // Splits `content` into lines no wider than `maxWidth`. Explicit newlines stay
 // hard breaks; a word wider than the line is split between characters so it
-// never overflows.
-fn wrapText(content: string, size: int, maxWidth: int, measure: function): array {
+// never overflows. The optional fifth argument is a font weight, forwarded to
+// a measurer that accepts one.
+fn wrapText(content: string, size: int, maxWidth: int, measure: function, rest: any...): array {
+  let weight = len(rest) > 0 ? rest[0] : 400;
+  let metric = (text: any, fontSize: any) => {
+    if (weight == 400) {
+      return measure(text, fontSize);
+    }
+    return measure(text, fontSize, weight);
+  };
   let lines = [];
   for paragraph in content.split("\n") {
     if (paragraph == "") {
@@ -223,7 +233,7 @@ fn wrapText(content: string, size: int, maxWidth: int, measure: function): array
         continue;
       }
       let candidate = current == "" ? word : current + " " + word;
-      if (measure(candidate, size) <= maxWidth) {
+      if (metric(candidate, size) <= maxWidth) {
         current = candidate;
         continue;
       }
@@ -231,14 +241,14 @@ fn wrapText(content: string, size: int, maxWidth: int, measure: function): array
         lines[len(lines)] = current;
         current = "";
       }
-      if (measure(word, size) <= maxWidth) {
+      if (metric(word, size) <= maxWidth) {
         current = word;
         continue;
       }
       var piece = "";
       for ch in word {
         let next = piece + ch;
-        if (piece != "" && measure(next, size) > maxWidth) {
+        if (piece != "" && metric(next, size) > maxWidth) {
           lines[len(lines)] = piece;
           piece = ch;
         } else {
@@ -371,17 +381,25 @@ fn scrollIntoView(root: any, target: any): bool {
   return changed;
 }
 
-fn push(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, content: string, size: int): void {
-  pushRound(out, kind, x, y, w, h, color, content, size, 0);
+fn push(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, content: string, size: int): map {
+  return pushRound(out, kind, x, y, w, h, color, content, size, 0);
 }
 
 // A command whose rectangle has rounded corners of `radius` pixels. A radius
 // of zero is the plain rectangle `push` emits, so a backend that ignores the
 // field still draws the same shape. A renderer clamps the radius to half the
 // shorter side.
+//
+// The optional `style` map is added only by a widget that needs one, so a
+// plain command keeps its original shape and a backend that does not read the
+// map draws the same pixels as before. Its keys are:
+//   weight, align, letterSpacing   text (see `withTextStyle`)
+//   corners                        a radius mask (see `withCorners`)
+//   gradientTo, gradientDir        a fill gradient (see `withGradient`)
+//   shadowColor, shadowBlur, shadowDy  an elevation (see `withShadow`)
 fn pushRound(out: array, kind: string, x: int, y: int, w: int, h: int,
-color: int, content: string, size: int, radius: int): void {
-  out[len(out)] = {
+color: int, content: string, size: int, radius: int): map {
+  let command = {
     kind: kind,
     x: x,
     y: y,
@@ -394,6 +412,78 @@ color: int, content: string, size: int, radius: int): void {
     family: defaultFamily,
     fontFile: defaultFile,
   };
+  out[len(out)] = command;
+  return command;
+}
+
+// The command's style map, created on first use.
+fn styleOf(cmd: map): map {
+  if (cmd.style == nil) {
+    cmd.style = {};
+  }
+  return cmd.style;
+}
+
+// A `weight` (100..900), `align` (0 left, 1 center, 2 right) and
+// `letterSpacing` (extra pixels between code points) for a text command.
+fn withTextStyle(cmd: map, weight: int, align: int, letterSpacing: int): map {
+  let style = styleOf(cmd);
+  style.weight = weight;
+  style.align = align;
+  style.letterSpacing = letterSpacing;
+  return cmd;
+}
+
+// A radius mask: bit 0 top-left, bit 1 top-right, bit 2 bottom-right and
+// bit 3 bottom-left. A clear bit squares that corner; `radius` is the value
+// the set corners use.
+fn withCorners(cmd: map, corners: int): map {
+  styleOf(cmd).corners = corners;
+  return cmd;
+}
+
+// A linear fill from `color` to `to`. `direction` is 0 for top-to-bottom and
+// 1 for left-to-right.
+fn withGradient(cmd: map, to: int, direction: int): map {
+  let style = styleOf(cmd);
+  style.gradientTo = to;
+  style.gradientDir = direction;
+  return cmd;
+}
+
+// An elevation: a blurred copy of the command's rounded rectangle, offset
+// `dy` pixels down. `blur` is the blur radius in pixels and `color` its ARGB
+// value. A zero `color` disables the shadow.
+fn withShadow(cmd: map, color: int, blur: int, dy: int): map {
+  let style = styleOf(cmd);
+  style.shadowColor = color;
+  style.shadowBlur = blur;
+  style.shadowDy = dy;
+  return cmd;
+}
+
+// Reads a style integer without requiring the key.
+fn styleInt(cmd: map, key: string, fallback: int): int {
+  if (cmd.style == nil) {
+    return fallback;
+  }
+  let value = cmd.style[key];
+  if (value == nil) {
+    return fallback;
+  }
+  return value;
+}
+
+// Reads a style boolean without requiring the key.
+fn styleBool(cmd: map, key: string, fallback: bool): bool {
+  if (cmd.style == nil) {
+    return fallback;
+  }
+  let value = cmd.style[key];
+  if (value == nil) {
+    return fallback;
+  }
+  return value;
 }
 
 // A stroked line: the icon vocabulary is built from these segments, so a
@@ -624,6 +714,12 @@ fn visibleModal(node: any): any {
 // a method every container has to forward.
 fn collectFocusable(node: any, out: array): void {
   let kind = type(node);
+  // An overlay that hid itself (a closed Modal, Drawer or Toast) keeps its
+  // children in the tree, but none of them is reachable by Tab. A widget
+  // without a `visible` field reads nil here, so nothing else changes.
+  if (node.visible == false) {
+    return;
+  }
   if (kind == "SplitButton") {
     if (!node.disabled) {
       out[len(out)] = node;
@@ -1112,12 +1208,24 @@ fn dismissPopups(node: any): bool {
   return false;
 }
 
-// A text command's `y` is the baseline; the glyphs sit above it.
+// A text command's `y` is the baseline; the glyphs sit above it. A command
+// with a shadow also paints outside its rectangle, so its damage bounds grow
+// by the blur radius and the vertical offset.
 fn commandBounds(cmd: map): array {
+  let bounds = [cmd.x, cmd.y, cmd.w, cmd.h];
   if (cmd.kind == "text") {
-    return [cmd.x, cmd.y - cmd.size, cmd.w, cmd.h];
+    bounds[1] = cmd.y - cmd.size;
   }
-  return [cmd.x, cmd.y, cmd.w, cmd.h];
+  let blur = styleInt(cmd, "shadowBlur", 0);
+  if (blur > 0 && styleInt(cmd, "shadowColor", 0) != 0) {
+    let pad = blur * 2;
+    let dy = styleInt(cmd, "shadowDy", 0);
+    bounds[0] = bounds[0] - pad;
+    bounds[1] = bounds[1] - pad;
+    bounds[2] = bounds[2] + pad * 2;
+    bounds[3] = bounds[3] + pad * 2 + (dy > 0 ? dy : -dy);
+  }
+  return bounds;
 }
 
 fn unionDamage(state: array, bounds: array): void {

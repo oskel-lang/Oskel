@@ -63,6 +63,10 @@ ui.Button("Delete", () => { remove(); dialog.close(); }),
 - `cardH: int`
 - `pressedIndex: int`
 - `hoverClose: bool`
+- `shadowColor: int`
+- `shadowBlur: int`
+- `shadowDy: int`
+- `titleWeight: int`
 - `message: string`
 - `messageText`
 - `actionRow`

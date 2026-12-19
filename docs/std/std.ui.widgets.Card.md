@@ -50,6 +50,10 @@ inset by `padding`. `withPadding` and `withSize` are the Panel methods, and
 - `titleHeight: int`
 - `titleInset: int`
 - `titleSize: int`
+- `titleWeight: int`
+- `shadowColor: int`
+- `shadowBlur: int`
+- `shadowDy: int`
 
 **Methods**
 
@@ -142,4 +146,12 @@ Returns the widget with `padding` pixels of inner space.
 #### `withStyle(background: int, borderColor: int, titleColor: int, titleBackground: int)`
 
 Returns the widget with its colours set.
+
+#### `withShadow(color: int, blur: int, dy: int)`
+
+Returns the widget with an elevation, or a zero `color` to remove it.
+
+#### `withTitleWeight(weight: int)`
+
+Returns the widget with a title font weight.
 

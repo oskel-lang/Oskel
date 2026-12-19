@@ -669,6 +669,16 @@ assertEq(themedDivider.color, 0xFFE5E7EB);
 assertEq(themedCard.radius, 12);
 assertEq(themedCard.borderColor, 0xFFE5E7EB);
 
+// Switching the theme replaces the values the first call wrote, while a style
+// the program set itself keeps its value.
+let switched = ui.lightTheme();
+switched.text = 0xFF010101;
+ui.applyTheme(themedRoot, switched);
+assertEq(themedText.color, 0xFF010101);
+themedText.withColor(0xFF123456);
+ui.applyTheme(themedRoot, switched);
+assertEq(themedText.color, 0xFF123456);
+
 // The dark theme replaces every default, and an explicit style wins.
 let dark = ui.darkTheme();
 assertEq(dark.dark, true);

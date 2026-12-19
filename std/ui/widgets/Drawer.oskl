@@ -23,6 +23,8 @@ class Drawer extends Component implements contracts.Interactive {
   background: int = 0xFFFFFFFF;
   borderColor: int = 0xFFE5E7EB;
   shadowColor: int = 0x33000000;
+  shadowBlur: int = 32;
+  shadowDy: int = 0;
   panelX: int = 0;
   panelY: int = 0;
   panelW: int = 0;
@@ -167,15 +169,20 @@ class Drawer extends Component implements contracts.Interactive {
     }
     internal.push(out, "rect", self.x, self.y, self.w, self.h,
     self.scrimColor, "", 0);
-    let edge = self.side == "right" ? self.panelX - 4 : self.panelX +
-    self.panelW;
-    internal.push(out, "rect", edge, self.panelY, 4, self.panelH,
-    self.shadowColor, "", 0);
-    internal.pushRound(out, "rect", self.panelX, self.panelY, self.panelW,
-    self.panelH, self.borderColor, "", 0, self.radius);
-    internal.pushRound(out, "rect", self.panelX + 1, self.panelY + 1,
-    self.panelW - 2, self.panelH - 2, self.background, "", 0,
-    self.radius > 1 ? self.radius - 1 : 0);
+    // The inner edge is the rounded one: a right-hand drawer rounds its left
+    // corners, a left-hand drawer its right ones.
+    let corners = self.side == "right" ? 9 : 6;
+    let border = internal.pushRound(out, "rect", self.panelX, self.panelY,
+    self.panelW, self.panelH, self.borderColor, "", 0, self.radius);
+    _ = internal.withCorners(border, corners);
+    if (self.shadowColor != 0 && self.shadowBlur > 0) {
+      _ = internal.withShadow(border, self.shadowColor, self.shadowBlur,
+      self.shadowDy);
+    }
+    let inner = internal.pushRound(out, "rect", self.panelX + 1,
+    self.panelY + 1, self.panelW - 2, self.panelH - 2, self.background,
+    "", 0, self.radius > 1 ? self.radius - 1 : 0);
+    _ = internal.withCorners(inner, corners);
     self.child.collect(out);
   }
 

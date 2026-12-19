@@ -46,6 +46,8 @@ it when `dismissible` is true. The child fills the panel below the padding.
 - `background: int`
 - `borderColor: int`
 - `shadowColor: int`
+- `shadowBlur: int`
+- `shadowDy: int`
 - `panelX: int`
 - `panelY: int`
 - `panelW: int`

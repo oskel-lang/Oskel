@@ -37,6 +37,9 @@ class Component implements contracts.Widget {
   // Sibling paint and hit-test order inside a layout container. A higher value
   // paints later and wins the pointer; equal values keep insertion order.
   zIndex: int = 0;
+  // Palette fields `applyTheme` wrote and the value it wrote, so a second
+  // `applyTheme` can switch the theme without touching a style the program set.
+  _themeApplied: any = nil;
   // Event handlers keyed by kind, installed with `on`.
   listeners: map = {};
   // Window-relative rectangle of the clipping ancestor that owns this

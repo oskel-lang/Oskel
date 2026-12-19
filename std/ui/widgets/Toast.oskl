@@ -30,6 +30,9 @@ class Toast extends Alert {
     self.lineHeight = int(self.size * 1.4);
     self.lines = [message];
     self.shownAt = clock();
+    self.shadowColor = 0x33000000;
+    self.shadowBlur = 16;
+    self.shadowDy = 4;
   }
 
   /** Returns the widget shown or hidden. */

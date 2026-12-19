@@ -66,21 +66,49 @@ function argb(color) {
   return `rgba(${r}, ${g}, ${b}, ${a})`;
 }
 
-function roundRect(ctx, x, y, w, h, radius) {
+function styleOf(cmd) {
+  const style = cmd.style;
+  return style && typeof style === 'object' ? style : {};
+}
+
+function roundRect(ctx, x, y, w, h, radius, corners = 15) {
   const r = Math.max(0, Math.min(radius || 0, Math.min(w, h) / 2));
   if (r <= 0) {
     ctx.rect(x, y, w, h);
     return;
   }
-  if (typeof ctx.roundRect === 'function') {
-    ctx.roundRect(x, y, w, h, r);
+  if (corners === 15) {
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(x, y, w, h, r);
+      return;
+    }
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
     return;
   }
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
+  const rad = [
+    (corners & 1) ? r : 0,
+    (corners & 2) ? r : 0,
+    (corners & 4) ? r : 0,
+    (corners & 8) ? r : 0,
+  ];
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, rad);
+    return;
+  }
+  ctx.moveTo(x + rad[0], y);
+  ctx.lineTo(x + w - rad[1], y);
+  if (rad[1] > 0) ctx.arcTo(x + w, y, x + w, y + rad[1], rad[1]);
+  ctx.lineTo(x + w, y + h - rad[2]);
+  if (rad[2] > 0) ctx.arcTo(x + w, y + h, x + w - rad[2], y + h, rad[2]);
+  ctx.lineTo(x + rad[3], y + h);
+  if (rad[3] > 0) ctx.arcTo(x, y + h, x, y + h - rad[3], rad[3]);
+  ctx.lineTo(x, y + rad[0]);
+  if (rad[0] > 0) ctx.arcTo(x, y, x + rad[0], y, rad[0]);
   ctx.closePath();
 }
 
@@ -373,6 +401,15 @@ export class OskelUiHost {
       return [left, top, Math.abs(cmd.w - cmd.x) + width * 2,
               Math.abs(cmd.h - cmd.y) + width * 2];
     }
+    const style = styleOf(cmd);
+    const blur = Number(style.shadowBlur || 0);
+    const color = Number(style.shadowColor || 0);
+    if (blur > 0 && color !== 0) {
+      const pad = blur * 2;
+      const dy = Math.abs(Number(style.shadowDy || 0));
+      return [(cmd.x || 0) - pad, (cmd.y || 0) - pad,
+              (cmd.w || 0) + pad * 2, (cmd.h || 0) + pad * 2 + dy];
+    }
     return [cmd.x || 0, cmd.y || 0, cmd.w || 0, cmd.h || 0];
   }
 
@@ -394,12 +431,10 @@ export class OskelUiHost {
         before.text !== after.text || before.size !== after.size ||
         before.radius !== after.radius ||
         before.family !== after.family ||
-        before.fontFile !== after.fontFile;
+        before.fontFile !== after.fontFile ||
+        JSON.stringify(before.style ?? null) !==
+          JSON.stringify(after.style ?? null);
       if (!different) continue;
-      if ((before && (before.kind === 'clip' || before.kind === 'clipEnd')) ||
-          (after && (after.kind === 'clip' || after.kind === 'clipEnd'))) {
-        return [0, 0, width, height];
-      }
       for (const cmd of [before, after]) {
         if (!cmd) continue;
         const bounds = this.commandBounds(cmd);
@@ -504,9 +539,11 @@ export class OskelUiHost {
     for (const cmd of commands) {
       const kind = cmd.kind;
       if (kind === 'clip') {
+        const style = styleOf(cmd);
         ctx.save();
         ctx.beginPath();
-        ctx.rect(cmd.x, cmd.y, cmd.w, cmd.h);
+        roundRect(ctx, cmd.x, cmd.y, cmd.w, cmd.h, cmd.radius,
+                  Number(style.corners ?? 15));
         ctx.clip();
         this.clipDepth += 1;
         continue;
@@ -519,9 +556,36 @@ export class OskelUiHost {
         continue;
       }
       if (kind === 'rect') {
-        ctx.fillStyle = argb(cmd.color);
+        const style = styleOf(cmd);
+        const corners = Number(style.corners ?? 15);
+        const shadowColor = Number(style.shadowColor || 0);
+        const blur = Number(style.shadowBlur || 0);
+        if (blur > 0 && shadowColor !== 0) {
+          ctx.save();
+          ctx.shadowColor = argb(shadowColor);
+          ctx.shadowBlur = blur;
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = Number(style.shadowDy || 0);
+          ctx.fillStyle = argb(shadowColor);
+          ctx.beginPath();
+          roundRect(ctx, cmd.x, cmd.y, cmd.w, cmd.h, cmd.radius, corners);
+          ctx.fill();
+          ctx.restore();
+        }
+        const gradientTo = style.gradientTo;
+        if (gradientTo !== undefined && gradientTo !== null) {
+          const vertical = Number(style.gradientDir || 0) === 0;
+          const gradient = vertical
+            ? ctx.createLinearGradient(cmd.x, cmd.y, cmd.x, cmd.y + cmd.h)
+            : ctx.createLinearGradient(cmd.x, cmd.y, cmd.x + cmd.w, cmd.y);
+          gradient.addColorStop(0, argb(cmd.color));
+          gradient.addColorStop(1, argb(gradientTo));
+          ctx.fillStyle = gradient;
+        } else {
+          ctx.fillStyle = argb(cmd.color);
+        }
         ctx.beginPath();
-        roundRect(ctx, cmd.x, cmd.y, cmd.w, cmd.h, cmd.radius);
+        roundRect(ctx, cmd.x, cmd.y, cmd.w, cmd.h, cmd.radius, corners);
         ctx.fill();
         continue;
       }
@@ -537,21 +601,43 @@ export class OskelUiHost {
         continue;
       }
       if (kind === 'focus') {
+        const style = styleOf(cmd);
         ctx.strokeStyle = argb(cmd.color);
         ctx.lineWidth = Math.max(1, cmd.size || 1);
         ctx.beginPath();
-        roundRect(ctx, cmd.x + 0.5, cmd.y + 0.5, cmd.w - 1, cmd.h - 1, cmd.radius);
+        roundRect(ctx, cmd.x + 0.5, cmd.y + 0.5, cmd.w - 1, cmd.h - 1,
+                  cmd.radius, Number(style.corners ?? 15));
         ctx.stroke();
         continue;
       }
       if (kind === 'text') {
+        const style = styleOf(cmd);
         const size = Math.max(1, cmd.size || 14);
+        const weight = Number(style.weight || 400);
+        const spacing = Number(style.letterSpacing || 0);
+        const align = Number(style.align || 0);
         const family = cmd.family
           ? String(cmd.family)
           : 'system-ui, -apple-system, "Segoe UI", sans-serif';
-        ctx.font = `${size}px ${family}`;
+        ctx.font = `${weight} ${size}px ${family}`;
         ctx.fillStyle = argb(cmd.color);
-        ctx.fillText(cmd.text ?? '', cmd.x, cmd.y);
+        const text = cmd.text ?? '';
+        let x = cmd.x;
+        if (align) {
+          const advance = ctx.measureText(text).width;
+          x = align === 1
+            ? cmd.x + (cmd.w - advance) / 2
+            : cmd.x + cmd.w - advance;
+          if (x < cmd.x) x = cmd.x;
+        }
+        if (spacing) {
+          for (const ch of text) {
+            ctx.fillText(ch, x, cmd.y);
+            x += ctx.measureText(ch).width + spacing;
+          }
+        } else {
+          ctx.fillText(text, x, cmd.y);
+        }
         continue;
       }
       if (kind === 'image') {

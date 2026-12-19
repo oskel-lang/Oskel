@@ -40,6 +40,10 @@ Black text at `size`. Use `withColor` for an explicit ARGB colour and
 - `wrap: bool`
 - `lines: array`
 - `lineHeight: int`
+- `weight: int`
+- `align: int`
+- `letterSpacing: int`
+- `lineHeightSet: bool`
 
 **Methods**
 
@@ -124,6 +128,22 @@ Clears the pressed state; true when it was set.
 #### `withColor(color: int)`
 
 Returns the widget with `color`.
+
+#### `withWeight(weight: int)`
+
+Returns the widget with a font weight (100..900).
+
+#### `withAlign(align: int)`
+
+Returns the widget with a text alignment (0 left, 1 center, 2 right).
+
+#### `withLetterSpacing(spacing: int)`
+
+Returns the widget with extra space between code points.
+
+#### `withLineHeight(height: int)`
+
+Returns the widget with an explicit line height.
 
 #### `withWrap()`
 

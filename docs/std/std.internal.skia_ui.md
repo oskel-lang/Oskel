@@ -13,7 +13,7 @@ them before it returns. It understands the commands `std.ui` emits: `rect`,
 
 Clears the text and image caches.
 
-### `measure(text: string, size: int): int`
+### `measure(text: string, size: int, rest...: any): int`
 
 Measures `text` with the renderer's font.
 
@@ -21,7 +21,7 @@ Measures `text` with the renderer's font.
 
 Fills a rectangle.
 
-### `fillRoundRect(canvas: skia.Canvas, paint: skia.Paint, x: int, y: int, w: int, h: int, radius: int): void`
+### `fillRoundRect(canvas: skia.Canvas, paint: skia.Paint, x: int, y: int, w: int, h: int, radius: int, corners: int): void`
 
 Fills a rounded rectangle.
 

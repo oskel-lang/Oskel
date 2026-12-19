@@ -46,6 +46,13 @@ A blue button with white text and distinct hover/pressed shades.
 - `disabledColor: int`
 - `focusColor: int`
 - `focusWidth: int`
+- `weight: int`
+- `letterSpacing: int`
+- `gradient: bool`
+- `gradientTo: int`
+- `shadowColor: int`
+- `shadowBlur: int`
+- `shadowDy: int`
 
 **Methods**
 
@@ -130,6 +137,22 @@ Clears the pressed state; true when it was set.
 #### `withIcon(icon: string)`
 
 Returns the widget with a vector `icon` instead of a text label.
+
+#### `withWeight(weight: int)`
+
+Returns the widget with a font weight (100..900).
+
+#### `withLetterSpacing(spacing: int)`
+
+Returns the widget with extra space between code points.
+
+#### `withGradient(to: int)`
+
+Returns the widget with a two-stop vertical fill to `to`.
+
+#### `withShadow(color: int, blur: int, dy: int)`
+
+Returns the widget with a drop shadow.
 
 #### `withStyle(background: int, color: int)`
 

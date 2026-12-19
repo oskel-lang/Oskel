@@ -42,11 +42,16 @@ fn _image(path: string): any {
 }
 
 // The advance width Skia uses for `text` at `size` with the window's selected
-// family or file. `std.ui.layoutWith` takes this as its measurer, so layout and
-// drawing share one font metric.
+// family or file. The optional third argument is a font weight, so a bold
+// label is measured with the face it is drawn with. `std.ui.layoutWith` takes
+// this as its measurer, so layout and drawing share one font metric.
 /** Measures `text` with the renderer's font. */
-fn measure(text: string, size: int): int {
-  return int(skia.measureTextFamily(text, size,
+fn measure(text: string, size: int, rest: any...): int {
+  var weight = 400;
+  if (len(rest) > 0 && rest[0] != nil) {
+    weight = int(rest[0]);
+  }
+  return int(skia.measureTextStyled(text, size, weight,
   internal.defaultFontFamily(),
   internal.defaultFontFile()) + 0.5);
 }
@@ -58,47 +63,46 @@ fn fillRect(canvas: skia.Canvas, paint: skia.Paint, x: int, y: int, w: int, h: i
   rect.close();
 }
 
-// A rounded rectangle composed from one centre band, two side bands and four
-// corner circles: the Skia shim exposes `drawRect` and `drawCircle`, and this
-// keeps the display list's `radius` field renderable without a new binding.
-// The paint must already have anti-aliasing on; the bands overlap the circles
-// by one pixel so no seam shows at the join.
+// A rounded rectangle with a per-corner mask (bit 0 top-left, bit 1 top-right,
+// bit 2 bottom-right, bit 3 bottom-left). The shim draws it as one SkRRect, so
+// the corners are antialiased as a single shape instead of a band-and-circle
+// composition.
 /** Fills a rounded rectangle. */
 fn fillRoundRect(canvas: skia.Canvas, paint: skia.Paint, x: int, y: int,
-w: int, h: int, radius: int): void {
-  var r = radius;
-  var limit = int(w / 2);
-  if (int(h / 2) < limit) {
-    limit = int(h / 2);
-  }
-  if (r > limit) {
-    r = limit;
-  }
-  if (r <= 0 || w <= 0 || h <= 0) {
-    fillRect(canvas, paint, x, y, w, h);
-    return;
-  }
-  fillRect(canvas, paint, x + r, y, w - r * 2, h);
-  fillRect(canvas, paint, x, y + r, r + 1, h - r * 2);
-  fillRect(canvas, paint, x + w - r - 1, y + r, r + 1, h - r * 2);
-  canvas.drawCircle(float(x + r), float(y + r), float(r), paint);
-  canvas.drawCircle(float(x + w - r), float(y + r), float(r), paint);
-  canvas.drawCircle(float(x + r), float(y + h - r), float(r), paint);
-  canvas.drawCircle(float(x + w - r), float(y + h - r), float(r), paint);
+w: int, h: int, radius: int, corners: int): void {
+  skia.fillRoundRect(canvas, float(x), float(y), float(w), float(h),
+  float(radius), corners, paint);
 }
 
 fn _drawCommand(cmd: map, canvas: skia.Canvas): void {
   if (cmd.kind == "rect") {
-    let paint = skia.Paint();
-    paint.setColor(cmd.color);
-    if (cmd.radius > 0) {
-      paint.setAntiAlias(true);
-      fillRoundRect(canvas, paint, cmd.x, cmd.y, cmd.w, cmd.h, cmd.radius);
-    } else {
-      paint.setAntiAlias(false);
-      fillRect(canvas, paint, cmd.x, cmd.y, cmd.w, cmd.h);
+    let corners = internal.styleInt(cmd, "corners", 15);
+    let shadowColor = internal.styleInt(cmd, "shadowColor", 0);
+    let blur = internal.styleInt(cmd, "shadowBlur", 0);
+    let rect = skia.Rects.make(cmd.x, cmd.y, cmd.x + cmd.w, cmd.y + cmd.h);
+    if (shadowColor != 0 && blur > 0) {
+      skia.drawShadow(canvas, rect, float(cmd.radius), corners, float(blur),
+      float(internal.styleInt(cmd, "shadowDy", 0)), shadowColor);
     }
-    paint.close();
+    let gradientTo = internal.styleInt(cmd, "gradientTo", -1);
+    if (gradientTo >= 0) {
+      skia.fillGradientRect(canvas, rect, float(cmd.radius), corners,
+      cmd.color, gradientTo, internal.styleInt(cmd, "gradientDir", 0) == 0);
+    } else if (cmd.radius > 0 || corners != 15) {
+      let paint = skia.Paint();
+      paint.setColor(cmd.color);
+      paint.setAntiAlias(true);
+      fillRoundRect(canvas, paint, cmd.x, cmd.y, cmd.w, cmd.h, cmd.radius,
+      corners);
+      paint.close();
+    } else {
+      let paint = skia.Paint();
+      paint.setColor(cmd.color);
+      paint.setAntiAlias(false);
+      canvas.drawRect(rect, paint);
+      paint.close();
+    }
+    rect.close();
   } else if (cmd.kind == "focus") {
     let paint = skia.Paint();
     paint.setAntiAlias(false);
@@ -118,18 +122,35 @@ fn _drawCommand(cmd: map, canvas: skia.Canvas): void {
     let paint = skia.Paint();
     paint.setAntiAlias(true);
     paint.setColor(cmd.color);
-    let font = skia.Font();
-    let file = cmd.fontFile;
-    if (file != nil && file != "") {
-      _ = font.setFile(file);
-    } else {
-      let family = cmd.family;
-      if (family != nil && family != "") {
-        _ = font.setFamily(family);
+    let weight = internal.styleInt(cmd, "weight", 400);
+    let spacing = internal.styleInt(cmd, "letterSpacing", 0);
+    let align = internal.styleInt(cmd, "align", 0);
+    var family = "";
+    if (cmd.family != nil) {
+      family = cmd.family;
+    }
+    var file = "";
+    if (cmd.fontFile != nil) {
+      file = cmd.fontFile;
+    }
+    var x = cmd.x;
+    if (align != 0) {
+      let advance = int(skia.measureTextStyled(cmd.text, float(cmd.size),
+      weight, family, file) + 0.5);
+      if (align == 1) {
+        x = cmd.x + int((cmd.w - advance) / 2);
+      } else {
+        x = cmd.x + cmd.w - advance;
+      }
+      if (x < cmd.x) {
+        x = cmd.x;
       }
     }
-    font.setSize(cmd.size);
-    skia.drawText(canvas, cmd.text, cmd.x, cmd.y, font, paint);
+    let font = skia.Font();
+    _ = font.setStyle(family, file, weight);
+    font.setSize(float(cmd.size));
+    skia.drawTextStyled(canvas, cmd.text, float(x), float(cmd.y), font,
+    float(spacing), paint);
     font.close();
     paint.close();
   } else if (cmd.kind == "image") {
@@ -169,9 +190,15 @@ fn _drawCommand(cmd: map, canvas: skia.Canvas): void {
     paint.close();
   } else if (cmd.kind == "clip") {
     _ = canvas.save();
-    let rect = skia.Rects.make(cmd.x, cmd.y, cmd.x + cmd.w, cmd.y + cmd.h);
-    canvas.clipRect(rect);
-    rect.close();
+    let corners = internal.styleInt(cmd, "corners", 15);
+    if (cmd.radius > 0 || corners != 15) {
+      skia.clipRoundRect(canvas, float(cmd.x), float(cmd.y), float(cmd.w),
+      float(cmd.h), float(cmd.radius), corners);
+    } else {
+      let rect = skia.Rects.make(cmd.x, cmd.y, cmd.x + cmd.w, cmd.y + cmd.h);
+      canvas.clipRect(rect);
+      rect.close();
+    }
   } else if (cmd.kind == "clipEnd") {
     canvas.restore();
   }
@@ -189,12 +216,9 @@ fn renderClipped(commands: array, canvas: skia.Canvas, x: int, y: int, w: int, h
   for cmd in commands {
     var visible = cmd.kind == "clip" || cmd.kind == "clipEnd";
     if (!visible) {
-      var top = cmd.y;
-      if (cmd.kind == "text") {
-        top = cmd.y - cmd.size;
-      }
-      visible = cmd.x < x + w && cmd.x + cmd.w > x &&
-      top < y + h && top + cmd.h > y;
+      let bounds = internal.commandBounds(cmd);
+      visible = bounds[0] < x + w && bounds[0] + bounds[2] > x &&
+      bounds[1] < y + h && bounds[1] + bounds[3] > y;
     }
     if (visible) {
       _drawCommand(cmd, canvas);

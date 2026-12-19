@@ -22,6 +22,10 @@ class Card extends Panel {
   titleHeight: int = 28;
   titleInset: int = 12;
   titleSize: int = 16;
+  titleWeight: int = 600;
+  shadowColor: int = 0x22000000;
+  shadowBlur: int = 12;
+  shadowDy: int = 4;
 
   /** Creates the widget. */
   fn init(title: string, child) {
@@ -43,6 +47,20 @@ class Card extends Panel {
     self.borderColor = borderColor;
     self.titleColor = titleColor;
     self.titleBackground = titleBackground;
+    return self;
+  }
+
+  /** Returns the widget with an elevation, or a zero `color` to remove it. */
+  fn withShadow(color: int, blur: int, dy: int) {
+    self.shadowColor = color;
+    self.shadowBlur = blur;
+    self.shadowDy = dy;
+    return self;
+  }
+
+  /** Returns the widget with a title font weight. */
+  fn withTitleWeight(weight: int) {
+    self.titleWeight = weight;
     return self;
   }
 
@@ -77,15 +95,20 @@ class Card extends Panel {
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     let width = self.borderWidth;
-    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
-    self.borderColor, "", 0, self.radius);
+    let border = internal.pushRound(out, "rect", self.x, self.y, self.w,
+    self.h, self.borderColor, "", 0, self.radius);
+    if (self.shadowColor != 0 && self.shadowBlur > 0) {
+      _ = internal.withShadow(border, self.shadowColor, self.shadowBlur,
+      self.shadowDy);
+    }
     let innerRadius = self.radius > width ? self.radius - width : 0;
     internal.pushRound(out, "rect", self.x + width, self.y + width,
     self.w - width * 2, self.h - width * 2, self.background, "", 0,
     innerRadius);
-    internal.pushRound(out, "rect", self.x + width, self.y + width,
-    self.w - width * 2, self.titleHeight, self.titleBackground, "", 0,
-    innerRadius);
+    let strip = internal.pushRound(out, "rect", self.x + width,
+    self.y + width, self.w - width * 2, self.titleHeight,
+    self.titleBackground, "", 0, innerRadius);
+    _ = internal.withCorners(strip, 3);
     // Square the strip's bottom corners: the title sits at the top of the
     // card, so only its top corners follow the card's rounding.
     if (self.radius > width && self.titleHeight > innerRadius) {
@@ -99,9 +122,12 @@ class Card extends Panel {
       if (top < 0) {
         top = 0;
       }
-      internal.push(out, "text", self.x + self.titleInset,
+      let title = internal.push(out, "text", self.x + self.titleInset,
       self.y + top + self.titleSize, self.w - self.titleInset * 2,
       lineHeight, self.titleColor, self.title, self.titleSize);
+      if (self.titleWeight != 400) {
+        _ = internal.withTextStyle(title, self.titleWeight, 0, 0);
+      }
     }
     self.child.collect(out);
   }

@@ -28,6 +28,8 @@ class Popover extends Component implements contracts.Interactive {
   background: int = 0xFFFFFFFF;
   borderColor: int = 0xFFE5E7EB;
   shadowColor: int = 0x33000000;
+  shadowBlur: int = 24;
+  shadowDy: int = 8;
   panelX: int = 0;
   panelY: int = 0;
   panelW: int = 0;
@@ -228,12 +230,12 @@ class Popover extends Component implements contracts.Interactive {
     if (!self.open) {
       return;
     }
-    if (self.shadowColor != 0) {
-      internal.pushRound(out, "rect", self.panelX + 2, self.panelY + 4,
-      self.panelW, self.panelH, self.shadowColor, "", 0, self.radius);
+    let border = internal.pushRound(out, "rect", self.panelX, self.panelY,
+    self.panelW, self.panelH, self.borderColor, "", 0, self.radius);
+    if (self.shadowColor != 0 && self.shadowBlur > 0) {
+      _ = internal.withShadow(border, self.shadowColor, self.shadowBlur,
+      self.shadowDy);
     }
-    internal.pushRound(out, "rect", self.panelX, self.panelY, self.panelW,
-    self.panelH, self.borderColor, "", 0, self.radius);
     internal.pushRound(out, "rect", self.panelX + 1, self.panelY + 1,
     self.panelW - 2, self.panelH - 2, self.background, "", 0,
     self.radius > 1 ? self.radius - 1 : 0);

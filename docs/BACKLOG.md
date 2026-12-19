@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 2 | 0 | 13 | 2 |
-| 20 | Tooling and project | 0 | 0 | 3 | 0 | 38 | 3 |
-| | **Total** | **0** | **9** | **36** | **16** | **227** | **61** |
+| 20 | Tooling and project | 0 | 0 | 3 | 1 | 38 | 4 |
+| | **Total** | **0** | **9** | **36** | **17** | **227** | **62** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1343,3 +1343,17 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     does not, say so in `docs/oskelp.md` and keep `OSKEL_REGISTRY` explicitly
     local. The local registry already publishes and yanks; the missing decision
     is the trust model, not the code.
+
+54. **[P3]** The display list has no layer or cache hint, so a renderer
+    repaints every command in the damaged rectangle even when only one
+    animated subtree moved. `ui.damage` is already minimal -- it unions the
+    bounds of the commands that changed -- so the gap is compositing, not
+    damage: a node marked as an animation layer should be rasterised once into
+    an offscreen surface and re-blitted while only its transform or opacity
+    changes. That needs three pieces that do not exist yet: a
+    `Component.withLayer()` marker the display list carries as a
+    `layer`/`layerEnd` pair, a renderer-side cache keyed by the layer's command
+    range and a generation counter, and a `damage` rule that keeps a layer's
+    old rectangle when only its transform changed. Until then a moving node
+    repaints its own bounds and nothing else, which is correct but not cheap;
+    the Skia, skia-python and Canvas 2D renderers all repaint on demand.
