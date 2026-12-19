@@ -81,17 +81,3 @@ Sends a synthetic click at `x, y`.
 
 Runs the event loop, rendering `root` until the window closes.
 
-## Constants and variables
-
-### `kFrameMs`
-
-const · `int`
-
-The 60 Hz frame budget; the loop sleeps only its remainder after the work.
-
-### `framesExamined`
-
-var · `int`
-
-Frames examined since `run` started; a probe for the headless test.
-
