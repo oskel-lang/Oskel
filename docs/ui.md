@@ -1442,11 +1442,12 @@ build.
   select and clipboard); on an `Input`, Up/Down move by row and PageUp/PageDown
   by one viewport.
 - The window loop computes one damage rectangle between frames and repaints
-  only that region; a frame with no damage is not presented, and each presented
-  frame sleeps 16 ms. A `SDL_EVENT_WINDOW_RESIZED` recreates the raster
-  surface, texture and pixel buffer together and re-runs layout, so a frame
-  never mixes sizes; a resize or an `SDL_EVENT_WINDOW_EXPOSED` forces the next
-  frame to be a full repaint.
+  only that region; a frame with no damage is not presented. An iteration with
+  no queued work skips the display list entirely, and each iteration sleeps
+  only the remainder of a 16 ms slot instead of a fixed delay after the work.
+  A `SDL_EVENT_WINDOW_RESIZED` recreates the raster surface, texture and pixel
+  buffer together and re-runs layout, so a frame never mixes sizes; a resize or
+  an `SDL_EVENT_WINDOW_EXPOSED` forces the next frame to be a full repaint.
 - The native backend emits x86-64, so `std.ui.window` builds and runs with the
   hosted linker on Linux, Windows and Intel macOS. The macOS arm64 runner runs
   the VM half of `cxxbind.skia`; its AOT half is skipped because Rosetta is not
