@@ -403,8 +403,19 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     runner and were never compiled anywhere else. Every fixture now compiles and
     links on every host, the run helpers are no-ops off the arm64 macOS kernel,
     and a fixture that throws names itself instead of taking the process down.
-    A failed run also prints `codesign --verify --strict` and the image's
-    `LC_BUILD_VERSION`, so the next log says why the kernel killed it. The pointer builtins
+    A failed run also prints `codesign --verify --strict`, `codesign -d`, the
+    image's `LC_BUILD_VERSION` and its signal, and `build_binary.cmake` prints
+    the same verdict for a macOS binary that exits non-zero. That verdict is
+    now in hand: the image is `valid on disk`, `satisfies its Designated
+    Requirement`, is `Mach-O 64-bit executable arm64` and carries
+    `LC_BUILD_VERSION platform 1 minos 11.0`, and the kernel still kills it at
+    exec. So the signature's hashes, the platform command and the deployment
+    target are all right, and what is left is the part `codesign` does not
+    check -- the CodeDirectory's flags (an `ld`-produced image that runs and
+    ours that does not are the two cases to diff) and what AMFI does with an
+    ad-hoc signature a *custom* linker wrote. That is an arm64 macOS host
+    running `codesign -d --verbose=4 -vvvv` on both images and `lldb` on the
+    kill. The pointer builtins
     landed too (`cstring`, `buffer`, `bufferPtrAt`, `cstr`, `byteLen`,
     `loadByte`, `storeByte`, `intToPtr`, `ptrToInt`, `free`) with the arena pair
     (`arenaMark` answers 0 and `arenaRelease` is a no-op, because an image
