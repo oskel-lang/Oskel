@@ -223,6 +223,20 @@ jobs:
       # See https://cmake.org/cmake/help/latest/manual/ctest.1.html for more detail
       run: ctest --build-config ${{ matrix.build_type }} --parallel --output-on-failure
 
+    - name: Collect the macOS loader verdict
+      # The arm64 execution tests are red on this runner: the image is killed at
+      # exec with no message from the kernel, from dyld or from the program,
+      # while `codesign --verify --strict` calls the same image valid. Whatever
+      # refuses it only says so in the unified log, which a developer without an
+      # arm64 Mac cannot read -- so a failing run prints it. `sudo` is
+      # passwordless on the GitHub macOS image, and `--last 30m` covers the test
+      # step this runs after.
+      if: failure() && runner.os == 'macOS'
+      run: |
+        sudo log show --last 30m --style compact --info --debug \
+          --predicate '(eventMessage CONTAINS[c] "amfi" OR eventMessage CONTAINS[c] "code signature" OR eventMessage CONTAINS[c] "cs_invalid" OR eventMessage CONTAINS[c] "taskgated" OR eventMessage CONTAINS[c] "oskel-arm64" OR eventMessage CONTAINS[c] "segmentation")' \
+          | tail -300 || true
+
   sanitizers:
     # AddressSanitizer + UndefinedBehaviorSanitizer on the single platform the
     # AOT backend targets. The Release matrix above only proves the code runs;
