@@ -135,7 +135,7 @@ Returns the widget with a font weight (100..900).
 
 #### `withAlign(align: int)`
 
-Returns the widget with a text alignment.
+Returns the widget with a text alignment (0 left, 1 center, 2 right).
 
 #### `withLetterSpacing(spacing: int)`
 

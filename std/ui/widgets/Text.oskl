@@ -41,8 +41,7 @@ class Text extends Component {
     return self;
   }
 
-  // 0 aligns left, 1 centers and 2 aligns right inside the widget's box.
-  /** Returns the widget with a text alignment. */
+  /** Returns the widget with a text alignment (0 left, 1 center, 2 right). */
   fn withAlign(align: int) {
     self.align = align;
     return self;
