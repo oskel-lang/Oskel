@@ -27,8 +27,7 @@ static void check(bool condition, const char* what) {
 }
 
 static std::uint32_t read32(const std::vector<std::uint8_t>& b, std::size_t off) {
-  return static_cast<std::uint32_t>(b[off]) |
-         (static_cast<std::uint32_t>(b[off + 1]) << 8) |
+  return static_cast<std::uint32_t>(b[off]) | (static_cast<std::uint32_t>(b[off + 1]) << 8) |
          (static_cast<std::uint32_t>(b[off + 2]) << 16) |
          (static_cast<std::uint32_t>(b[off + 3]) << 24);
 }
@@ -190,6 +189,41 @@ static void testArm64Executable() {
   }
 }
 
+// `-r`: the merge is arch-agnostic, so an arm64 object goes through it and the
+// result is a valid input for the executable link. It was rejected until the
+// emitter needed it, and a comment in `isOwnLinkerTarget` still said so.
+static void testArm64Relocatable() {
+  std::vector<std::uint8_t> text;
+  put32(text, 0x94000000);  // bl write
+  put32(text, 0xD65F03C0);  // ret
+  std::vector<ExternalRef> refs = {{0, "write", true, RelocKind::Branch26}};
+  std::vector<ExportedSymbol> exports = {{"main", 0}};
+  const std::vector<std::uint8_t> object =
+      buildRelocatableObject(Target::macArm64(), text, {}, refs, exports);
+
+  LinkOptions options;
+  options.target = Target::macArm64();
+  std::vector<LinkInput> inputs = {{"object", object}};
+  const std::vector<std::uint8_t> merged = linkRelocatableMachO(inputs, options);
+
+  check(read32(merged, 4) == 0x0100000Cu, "arm64 merged object keeps CPU_TYPE_ARM64");
+  check(read32(merged, 8) == 0u, "arm64 merged object keeps ARM64_ALL");
+  check(read32(merged, 12) == 1u, "arm64 merged object is MH_OBJECT");
+
+  const std::vector<LinkInput> again = {{"merged", merged}};
+  const std::vector<std::uint8_t> image = linkMachOExecutable(again, options);
+  const Section textSection = findSection(image, "__TEXT", "__text");
+  check(textSection.found, "the executable linked from a merged object has __text");
+  if (textSection.found) {
+    // The linker retargets the branch at the `__stubs` entry, so the word keeps
+    // its `bl` opcode and loses the placeholder displacement.
+    check((read32(image, textSection.offset) >> 26) == 0x25u,
+          "the merged object's bl becomes a bl to the stub");
+  }
+  check(findSection(image, "__DATA", "__got").found,
+        "the executable linked from a merged object binds its import");
+}
+
 // `__unwind_info` and `LC_FUNCTION_STARTS`: the linker turns the object's
 // `__compact_unwind` entries into the output-only table and rebuilds the start
 // table from the local `__text` symbols.
@@ -250,6 +284,7 @@ static void testArm64UnwindExecutable() {
 
 int main() {
   testArm64Executable();
+  testArm64Relocatable();
   testArm64UnwindExecutable();
   if (g_failures != 0) {
     std::printf("%d failure(s)\n", g_failures);

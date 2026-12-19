@@ -2143,9 +2143,13 @@ corpus are clean.
   collection methods (`xs.push`, `m.keys`, a range's `contains`/`toArray`) and
   the `in` opcode; the bound-method surface beyond the inlined string fast path
   (item 56), which is also what the type-tagged map *method* keys need
-  (item 50), the
-  struct/callback/variadic half of the extern thunk and the `-r` relocatable
-  merge (item 28); the fixture is `tests/native_build_arm64.oskl`, also on the
+  (item 50) and the struct/callback/variadic half of the extern thunk
+  (item 28); the `-r` merge itself works -- `linkRelocatableMachO` re-emits
+  each relocation with the type, the pcrel bit and the length the input
+  carried, so a `BRANCH26`, a `PAGE21`/`PAGEOFF12` pair or an `UNSIGNED` word
+  survives unchanged, and `testArm64Relocatable` links a merged object into an
+  executable and checks its `bl` and its import. The fixture is
+  `tests/native_build_arm64.oskl`, also on the
   x86-64 parity list so its expectations are checked on every runner, and
   `arm64_runtime_test`'s execution half pins the builtins, the extern thunks
   and the container rendering (values and failure texts) on an Apple Silicon
