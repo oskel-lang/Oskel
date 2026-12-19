@@ -1289,7 +1289,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 13. **[P2]** Add `elf_test.cpp` for non-empty `rodata`, `entryOffset != 0` and
     the error paths.
 
-17. **[P1]** `native_build_blocking_collections` hung once under
+19. **[P1]** `native_build_blocking_collections` hung once under
     `ctest --parallel 6`: the VM process sat at 0:00 CPU with the fixture's
     first lines done, so it was parked, not spinning. It does not reproduce --
     three runs alone and six concurrently all exit 0 in under a second -- so the
