@@ -1,0 +1,177 @@
+// Stress the wake-up protocol of `std.thread`: a signaller in a tight loop
+// against a waiter, two consumers sharing one condition, a rendezvous queue and
+// a broadcast that has to wake every waiter. A lost wake-up leaves a worker
+// parked forever, so the `join` below never returns and CTest's timeout is what
+// reports it -- the counts only have to be exact when every wake-up arrives.
+//
+// The loops are bounded and the checksums are exact, so the fixture is
+// deterministic: a run that finishes either matches or does not. It is the
+// reproduction the backlog item asked for; the protocol it exercises is
+// `Condition.wait`/`signal`/`broadcast` over the runtime's channel.
+import std.thread;
+import std.collections.concurrent as concurrent;
+
+// One condition per direction: the producer parks while the slot is full and
+// the consumer signals it back, so both sides wait and both wake.
+fn twoConditions(rounds: int): int {
+  let lock = thread.Mutex();
+  let notEmpty = thread.Condition();
+  let notFull = thread.Condition();
+  var full = false;
+  var consumed = 0;
+  let consumer = thread.start(() => {
+    var i = 0;
+    while (i < rounds) {
+      lock.lock();
+      while (!full) {
+        notEmpty.wait(lock);
+      }
+      full = false;
+      consumed = consumed + 1;
+      notFull.signal();
+      lock.unlock();
+      i = i + 1;
+    }
+  });
+  var i = 0;
+  while (i < rounds) {
+    lock.lock();
+    while (full) {
+      notFull.wait(lock);
+    }
+    full = true;
+    notEmpty.signal();
+    lock.unlock();
+    i = i + 1;
+  }
+  consumer.join();
+  return consumed;
+}
+
+// One condition and two consumers: the producer pushes an item and signals
+// exactly once per item, so every signal has to reach a waiter that can take
+// one. The counter moves under the lock, which keeps the checksum exact.
+fn sharedCondition(rounds: int): int {
+  let lock = thread.Mutex();
+  let notEmpty = thread.Condition();
+  var items = [];
+  var taken = 0;
+  let worker = () => {
+    var i = 0;
+    while (i < rounds) {
+      lock.lock();
+      while (len(items) == 0) {
+        notEmpty.wait(lock);
+      }
+      let rest = [];
+      var k = 1;
+      while (k < len(items)) {
+        rest[k - 1] = items[k];
+        k = k + 1;
+      }
+      items = rest;
+      taken = taken + 1;
+      lock.unlock();
+      i = i + 1;
+    }
+  };
+  let a = thread.start(worker);
+  let b = thread.start(worker);
+  var i = 0;
+  while (i < rounds * 2) {
+    lock.lock();
+    items[len(items)] = i;
+    notEmpty.signal();
+    lock.unlock();
+    i = i + 1;
+  }
+  a.join();
+  b.join();
+  return taken;
+}
+
+// A zero-capacity rendezvous: `put` parks until the consumer takes the value,
+// and the consumer parks until a producer arrives.
+fn rendezvous(rounds: int): int {
+  let sync = concurrent.SynchronousQueue();
+  var got = 0;
+  let consumer = thread.start(() => {
+    var i = 0;
+    while (i < rounds) {
+      sync.take();
+      got = got + 1;
+      i = i + 1;
+    }
+  });
+  var i = 0;
+  while (i < rounds) {
+    sync.put(i);
+    i = i + 1;
+  }
+  consumer.join();
+  return got;
+}
+
+// Every waiter parks on the same condition and a single `broadcast` has to wake
+// all of them. The main thread waits until every worker is parked before it
+// broadcasts, and until every worker has woken before it starts the next round,
+// so a lost wake-up leaves one of the `join`s below parked forever instead of a
+// worker simply missing a round that already happened.
+fn broadcastAll(waiters: int, rounds: int): int {
+  let lock = thread.Mutex();
+  let changed = thread.Condition();
+  let progress = thread.Condition();
+  var generation = 0;
+  var parked = 0;
+  var awake = 0;
+  let workers = [];
+  var w = 0;
+  while (w < waiters) {
+    workers[w] = thread.start(() => {
+      var i = 0;
+      while (i < rounds) {
+        lock.lock();
+        parked = parked + 1;
+        progress.signal();
+        let seen = generation;
+        while (generation == seen) {
+          changed.wait(lock);
+        }
+        parked = parked - 1;
+        awake = awake + 1;
+        progress.signal();
+        lock.unlock();
+        i = i + 1;
+      }
+    });
+    w = w + 1;
+  }
+  var i = 0;
+  while (i < rounds) {
+    lock.lock();
+    while (parked < waiters) {
+      progress.wait(lock);
+    }
+    generation = generation + 1;
+    changed.broadcast();
+    let target = (i + 1) * waiters;
+    while (awake < target) {
+      progress.wait(lock);
+    }
+    lock.unlock();
+    i = i + 1;
+  }
+  var k = 0;
+  while (k < waiters) {
+    workers[k].join();
+    k = k + 1;
+  }
+  return awake;
+}
+
+var total = 0;
+total = total + twoConditions(400);
+total = total + sharedCondition(200);
+total = total + rendezvous(200);
+total = total + broadcastAll(4, 100);
+print(total);

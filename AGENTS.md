@@ -2687,9 +2687,18 @@ corpus are clean.
   serializes its read-modify-write operations with a `Mutex` (correct, not
   lock-free), `Condition.wait(lock)` releases `lock`, parks on a `Channel` and
   reacquires `lock`, and `RwLock` uses a `Mutex` plus a `Condition` with a
-  writer-preference count. A condition signal posts a generation token and a
-  waiter accepts only a newer token, so a stale token cannot wake a later
-  waiter. `thread.scope(threads)` joins every thread in a `defer`, including
+  writer-preference count. **A waiter is woken through its own mailbox**: one
+  unbounded `Channel` per thread, shared by every condition, so `signal` and
+  `broadcast` post to the thread they picked and a waiter that wakes up and
+  finds its predicate still false cannot consume the token meant for another.
+  The shared queue this replaces handed a generation token to whichever waiter
+  reached it first and then dropped a stale one, so a `broadcast` to four
+  waiters could spend one of its four tokens on a waiter that had already woken
+  and leave the fourth parked with its predicate true.
+  `tests/stress_thread_wakeup.oskl` hangs on that in under a second and
+  `native_build_thread_sync.oskl` runs the same shape for the hosted image. A
+  token nobody took wakes the next `wait` spuriously, which the predicate loop
+  absorbs. `thread.scope(threads)` joins every thread in a `defer`, including
   when the block exits through a raised error.
 - `ThreadManager` owns the thread records, the mutex registry and the channel
   queues. `threadStart` forks the VM before starting the thread; `join` waits on

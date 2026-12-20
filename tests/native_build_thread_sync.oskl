@@ -7,6 +7,58 @@
 
 import std.thread;
 
+// Several `broadcast` rounds with every waiter parked before each one and every
+// waiter awake before the next: a lost wake-up leaves one of the joins parked
+// forever instead of a worker missing a round that already happened.
+fn broadcastRounds(waiters: int, rounds: int): int {
+  let lock = thread.Mutex();
+  let changed = thread.Condition();
+  let progress = thread.Condition();
+  var generation = 0;
+  var parked = 0;
+  var awake = 0;
+  let workers = [];
+  var w = 0;
+  while (w < waiters) {
+    workers.push(thread.start(() => {
+      var i = 0;
+      while (i < rounds) {
+        lock.lock();
+        parked = parked + 1;
+        progress.signal();
+        let seen = generation;
+        while (generation == seen) {
+          changed.wait(lock);
+        }
+        parked = parked - 1;
+        awake = awake + 1;
+        progress.signal();
+        lock.unlock();
+        i = i + 1;
+      }
+      return 0;
+    }));
+    w = w + 1;
+  }
+  var r = 0;
+  while (r < rounds) {
+    lock.lock();
+    while (parked < waiters) {
+      progress.wait(lock);
+    }
+    generation = generation + 1;
+    changed.broadcast();
+    let target = (r + 1) * waiters;
+    while (awake < target) {
+      progress.wait(lock);
+    }
+    lock.unlock();
+    r = r + 1;
+  }
+  thread.scope(workers);
+  return awake;
+}
+
 fn main(): void {
   let counter = thread.Atomic(0);
   let workers = [];
@@ -93,6 +145,8 @@ fn main(): void {
 
   let scoped = thread.scope([thread.start(() => 21)]);
   print("scope =", len(scoped), scoped[0].isAlive());
+
+  print("broadcast rounds =", broadcastRounds(4, 50));
 
   print("std.thread sync aot ok");
 }

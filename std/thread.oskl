@@ -233,50 +233,84 @@ class Atomic {
  * caller until a matching `signal`/`broadcast`, and reacquires `lock` before it
  * returns. The caller must hold `lock` when it calls `wait`.
  *
- * The queue is a `Channel`: a signal posts a generation token and a waiter
- * accepts only a token newer than the generation it saw when it registered, so
- * a token left by an earlier broadcast cannot wake a later waiter spuriously.
+ * A waiter is woken through its own mailbox, not through one queue shared by
+ * every waiter: `signal` and `broadcast` post a token to the mailbox of the
+ * thread they picked, so a waiter that wakes up and finds its predicate still
+ * false can never consume the token that was meant for somebody else. The
+ * shared-queue design this replaces handed a generation token to whichever
+ * waiter reached the queue first and dropped a stale one, so a `broadcast` to
+ * four waiters could spend one of its four tokens on a waiter that had already
+ * woken and leave the fourth asleep with its predicate true.
+ *
+ * `_waiters` is the id of every parked thread in arrival order; the mailbox is
+ * one unbounded `Channel` per thread, shared by every condition, so the cost is
+ * one channel per thread rather than one per wait. A token left in a mailbox by
+ * a signal nobody consumed wakes the next `wait` spuriously, which the
+ * predicate loop absorbs. The hosted image keeps 64 channels, so a program
+ * whose threads all park on a condition needs one slot per thread.
  */
+let _mailboxes = {};
+let _mailboxesLock = Mutex();
+
+fn _mailboxFor(id: int): Channel {
+  return _mailboxesLock.with(() => {
+    var box = _mailboxes[id];
+    if (box == nil) {
+      box = Channel(0);
+      _mailboxes[id] = box;
+    }
+    return box;
+  });
+}
+
 class Condition {
   _guard: Mutex;
-  _waiters: int;
-  _generation: int;
-  _signals: Channel;
+  _waiters: array = [];
 
   /** Creates a condition variable. */
   fn init(): void {
     self._guard = Mutex();
-    self._waiters = 0;
-    self._generation = 0;
-    self._signals = Channel(0);
+    self._waiters = [];
   }
 
   /** Releases `lock`, parks until signalled and reacquires it. */
   fn wait(lock: Mutex): void {
-    let generation = self._guard.with(() => {
-      self._waiters = self._waiters + 1;
-      return self._generation;
+    let id = currentId();
+    let box = _mailboxFor(id);
+    self._guard.with(() => {
+      self._waiters[len(self._waiters)] = id;
     });
     lock.unlock();
-    var token = 0;
-    while (true) {
-      token = self._signals.receive();
-      if (token > generation) {
-        break;
-      }
-    }
+    box.receive();
     lock.lock();
     self._guard.with(() => {
-      self._waiters = self._waiters - 1;
+      let kept = [];
+      var i = 0;
+      var out = 0;
+      while (i < len(self._waiters)) {
+        if (self._waiters[i] != id) {
+          kept[out] = self._waiters[i];
+          out = out + 1;
+        }
+        i = i + 1;
+      }
+      self._waiters = kept;
     });
   }
 
   /** Wakes one waiter. */
   fn signal(): void {
     self._guard.with(() => {
-      if (self._waiters > 0) {
-        self._generation = self._generation + 1;
-        self._signals.send(self._generation);
+      if (len(self._waiters) > 0) {
+        let id = self._waiters[0];
+        let kept = [];
+        var i = 1;
+        while (i < len(self._waiters)) {
+          kept[i - 1] = self._waiters[i];
+          i = i + 1;
+        }
+        self._waiters = kept;
+        _mailboxFor(id).send(0);
       }
     });
   }
@@ -284,11 +318,12 @@ class Condition {
   /** Wakes every waiter. */
   fn broadcast(): void {
     self._guard.with(() => {
-      var remaining = self._waiters;
-      while (remaining > 0) {
-        self._generation = self._generation + 1;
-        self._signals.send(self._generation);
-        remaining = remaining - 1;
+      let ids = self._waiters;
+      self._waiters = [];
+      var i = 0;
+      while (i < len(ids)) {
+        _mailboxFor(ids[i]).send(0);
+        i = i + 1;
       }
     });
   }
