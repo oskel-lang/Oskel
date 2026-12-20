@@ -27,11 +27,17 @@ the tree dirty; `flush` runs the queued effects once per frame, and the
 window loop calls it. The graph is plain Oskel too, so it behaves
 identically on the VM, under `oskel build` and on WebAssembly.
 
-The display list carries `rect`, `text`, `focus`, `image`, `clip` and
-`clipEnd` commands. `clip` opens a rectangular clip that stays active until
-the matching `clipEnd`; a renderer must restore the previous clip there.
-`Window.withOverlay` adds one overlay layer that is painted after the content
-and hit-tested first, which is how a popup escapes the content tree.
+The display list carries `rect`, `text`, `line`, `focus`, `image`, `clip`
+and `clipEnd` commands. Every command carries a `radius` (zero for a plain
+rectangle, with `style.corners` naming which corners it rounds) and an
+optional `style` map for what a flat rectangle cannot express: a text
+`weight`/`align`/`letterSpacing`, a `gradientTo`/`gradientDir` fill and a
+`shadowColor`/`shadowBlur`/`shadowDy` elevation. `docs/ui.md` lists the keys
+and the widgets that set them. `clip` opens a rectangular clip that stays
+active until the matching `clipEnd`; a renderer must restore the previous
+clip there. `Window.withOverlay` adds one overlay layer that is painted after
+the content and hit-tested first, which is how a popup escapes the content
+tree.
 
   import std.ui as ui;
 
@@ -43,7 +49,7 @@ and hit-tested first, which is how a popup escapes the content tree.
     ]));
   ui.layout(root, 320, 200);
   for cmd in ui.commands(root) {
-    // cmd.kind is "rect" or "text"; a backend draws it.
+    // cmd.kind names the shape; a backend draws it.
   }
 
 Layout is deliberately small: a column stacks its children, a row places
@@ -54,8 +60,12 @@ divides a box into two panes, `BorderLayout` names five regions,
 `AspectRatioLayout` locks one child to a ratio; padding insets one child,
 and a panel paints a surface around one child. `layout` measures text with a
 fixed 0.6 advance per character and a 1.4 line height, which keeps a
-headless layout deterministic. A renderer that owns a real font passes its
-own measurer to `layoutWith`; the tree itself never calls a graphics API.
+headless layout deterministic and is what the display-list screenshot
+renderer uses. A renderer that owns a real font passes its own measurer to
+`layoutWith` -- `std.ui.window` does, so a real window measures with the
+glyphs it draws and `Text`'s `withWrap`, `withLineHeight`, `withAlign`,
+`withWeight` and `withLetterSpacing` reach the layout. The tree itself never
+calls a graphics API.
 
 ## Functions
 
