@@ -41,10 +41,13 @@ imported directly and binds the class itself (docs/language.md §18.6):
   import std.collections.SortedBag;
   import std.collections.TreeBag;
   import std.collections.TreeMultiSet;
+  import std.collections.SortedMultiSet;
   import std.collections.MultiMap;
   import std.collections.TreeMultiMap;
   import std.collections.Bimap;
+  import std.collections.Table;
   import std.collections.Trie;
+  import std.collections.TrieSet;
   import std.collections.TrieMap;
   import std.collections.UnionFind;
   import std.collections.BitSet;
@@ -364,6 +367,10 @@ let
 
 let
 
+### `SortedMultiSet`
+
+let
+
 ### `MultiMap`
 
 let
@@ -376,7 +383,15 @@ let
 
 let
 
+### `Table`
+
+let
+
 ### `Trie`
+
+let
+
+### `TrieSet`
 
 let
 

@@ -4720,7 +4720,7 @@ if(BUILD_TESTING)
       109_annotations_import 110_union_narrowing union_member_common 147_module_public 149_match 150_match_expr
       151_imported_struct 154_unicode_whitespace 158_std_collection_advanced 159_override
       160_std_collection_containers 161_std_collection_aliases member_builtin_surface statement_terminator native_build_memsize
-      163_std_skip_list 164_std_navigable 165_std_tree_multimap 166_std_collection_extras native_build_arm64
+      163_std_skip_list 164_std_navigable 165_std_tree_multimap 166_std_collection_extras 167_std_table_trie_set native_build_arm64
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the
@@ -6208,6 +6208,18 @@ endif()
         "-DOSKEL_TEST_NAME=oskel.build_wasm_collection_extras"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/166_std_collection_extras.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # `Table`, `TrieSet` and `SortedMultiSet` are pure Oskel over the portable
+    # surface, so the module must reproduce the VM output.
+    add_test(NAME oskel.build_wasm_table_trie_set
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_table_trie_set"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/167_std_table_trie_set.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"

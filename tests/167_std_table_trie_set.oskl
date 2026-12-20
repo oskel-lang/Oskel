@@ -1,0 +1,56 @@
+// Table, TrieSet and SortedMultiSet.
+//
+// All three are pure Oskel class modules over the portable primitive surface,
+// so the VM, a native binary and the WebAssembly module print the same lines.
+
+import std.collections.Table;
+import std.collections.TrieSet;
+import std.collections.SortedMultiSet;
+
+// --- Table ------------------------------------------------------------------
+
+let t = Table();
+t.put("north", "q1", 10).put("north", "q2", 20).put("south", "q1", 30);
+print("table", t.size(), t.rowCount(), t.columnCount(), t.rowKeys(), t.columnKeys());
+print("table-get", t.get("north", "q2"), t.getOr("north", "q3", 99), t.has("south", "q1"), t.contains("south", "q2"));
+print("table-row", t.row("north"), t.column("q1"), t.cells());
+print("table-sizes", t.rowSize("north"), t.columnSize("q1"), t.rowSize("missing"), t.columnSize("missing"));
+t.put("north", "q1", 11);
+print("table-replace", t.get("north", "q1"), t.size());
+print("table-remove", t.remove("north", "q2"), t.remove("north", "q2"), t.rowKeys(), t.columnKeys(), t.size());
+print("table-remove-row", t.removeRow("south"), t.rowKeys(), t.columnKeys(), t.size());
+t.put("east", "q1", 40).put("west", "q1", 50);
+print("table-remove-col", t.removeColumn("q1"), t.rowKeys(), t.columnKeys(), t.size(), t.cells());
+t.clear();
+print("table-clear", t.isEmpty(), t.size(), t.rowCount(), t.columnCount());
+
+let nilTable = Table();
+nilTable.put("r", "c", nil);
+print("table-nil", nilTable.has("r", "c"), nilTable.get("r", "c"), nilTable.getOr("r", "c", 7), nilTable.size());
+
+let typed = Table();
+typed.put(1, "c", "int").put("1", "c", "string");
+print("table-typed", typed.rowKeys(), typed.get(1, "c"), typed.get("1", "c"), typed.rowCount());
+
+let t2 = Table();
+t2.put("a", "x", 1).put("a", "y", 2).put("b", "x", 3);
+let transposed = t2.transpose();
+print("table-transpose", transposed.rowKeys(), transposed.columnKeys(), transposed.cells());
+
+// --- TrieSet ----------------------------------------------------------------
+
+let ts = TrieSet();
+ts.add("car").add("cart").add("cat");
+print("trieset", ts.toArray(), ts.keys(), ts.words(), ts.size(), ts.contains("car"), ts.contains("ca"), ts.startsWith("ca"), ts.startsWith("do"));
+print("trieset-remove", ts.remove("cart"), ts.remove("cart"), ts.words(), ts.size());
+ts.clear();
+print("trieset-clear", ts.isEmpty(), ts.toArray());
+
+// --- SortedMultiSet ---------------------------------------------------------
+
+let sms = SortedMultiSet((a: any, b: any) => a < b);
+sms.add(3).add(1).add(3).addN(2, 2);
+print("sms", sms.toArray(), sms.unique(), sms.count(3), sms.uniqueSize(), sms.size(), sms.first(), sms.last());
+print("sms-remove", sms.remove(3), sms.count(3), sms.removeAll(2), sms.toArray());
+sms.clear();
+print("sms-clear", sms.isEmpty(), sms.firstOr("none"));

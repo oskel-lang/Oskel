@@ -1,0 +1,378 @@
+/**
+ * `std.collections.Table` is a class module: one file, one public class. The
+ * PascalCase file name is what makes `import std.collections.Table;` bind the
+ * class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A table indexed by a row key and a column key.
+ *
+ *   import std.collections.Table;
+ *
+ *   let t = Table();
+ *   t.put("north", "q1", 10).put("north", "q2", 20);
+ *   t.put("south", "q1", 30);
+ *   t.get("north", "q2")       // 20
+ *   t.row("north")             // [["q1", 10], ["q2", 20]]
+ *   t.column("q1")             // [["north", 10], ["south", 30]]
+ *   t.cells()                  // [["north", "q1", 10], ...]
+ *
+ * Row and column keys are type-tagged scalars, so `1` and `"1"` are different.
+ * Only scalar keys are accepted; a container or class instance raises a
+ * runtime error. Values may be any value, including `nil`.
+ *
+ * A row or column exists only while it has at least one cell, so removing the
+ * last cell in a row or column removes its key too. `row` and `column` answer
+ * copies of `[key, value]` pairs in the table's own row/column order.
+ */
+import std.collections.key as keycodec;
+
+/** A row/column table with type-tagged scalar keys. */
+class Table {
+  /** Encoded row -> original row. */
+  _rows: map = {};
+  /** Encoded rows in first-seen order. */
+  _rowOrder: array = [];
+  /** Encoded column -> original column. */
+  _columns: map = {};
+  /** Encoded columns in first-seen order. */
+  _columnOrder: array = [];
+  /** Encoded row -> (encoded column -> one-element value bucket). */
+  _cells: map = {};
+  /** Encoded column -> how many live cells it has. */
+  _columnCounts: map = {};
+  /** Number of live cells. */
+  _size: int = 0;
+
+  /** Creates an empty table. */
+  fn init(): void {
+    self._rows = {};
+    self._rowOrder = [];
+    self._columns = {};
+    self._columnOrder = [];
+    self._cells = {};
+    self._columnCounts = {};
+    self._size = 0;
+  }
+
+  // A copy of `xs` without `target`, preserving order.
+  fn _without(xs: array, target: string): array {
+    let out = [];
+    for x in xs {
+      if (x != target) {
+        out[len(out)] = x;
+      }
+    }
+    return out;
+  }
+
+  // Registers a row and its first cell map.
+  fn _ensureRow(encoded: string, row: any): map {
+    var cells = self._cells[encoded];
+    if (cells == nil) {
+      cells = {};
+      self._cells[encoded] = cells;
+      self._rows[encoded] = row;
+      self._rowOrder[len(self._rowOrder)] = encoded;
+    }
+    return cells;
+  }
+
+  // Registers a column the first time a cell uses it.
+  fn _ensureColumn(encoded: string, column: any): void {
+    if (self._columnCounts[encoded] == nil) {
+      self._columns[encoded] = column;
+      self._columnOrder[len(self._columnOrder)] = encoded;
+      self._columnCounts[encoded] = 1;
+    } else {
+      self._columnCounts[encoded] = self._columnCounts[encoded] + 1;
+    }
+  }
+
+  // Drops a row once its last cell is gone.
+  fn _dropRow(encoded: string): void {
+    self._cells.delete(encoded);
+    self._rows.delete(encoded);
+    self._rowOrder = self._without(self._rowOrder, encoded);
+  }
+
+  // Drops a column once its last cell is gone.
+  fn _dropColumn(encoded: string): void {
+    self._columns.delete(encoded);
+    self._columnCounts.delete(encoded);
+    self._columnOrder = self._without(self._columnOrder, encoded);
+  }
+
+  /** Stores `value` at `(row, column)` and returns the table. */
+  fn put(row: any, column: any, value: any): Table {
+    let rowKey = keycodec.encode(row);
+    let columnKey = keycodec.encode(column);
+    let cells = self._ensureRow(rowKey, row);
+    if (cells[columnKey] == nil) {
+      cells[columnKey] = [value];
+      self._ensureColumn(columnKey, column);
+      self._size = self._size + 1;
+    } else {
+      cells[columnKey][0] = value;
+    }
+    return self;
+  }
+
+  /** Returns the value at `(row, column)`, or `nil` when absent. */
+  fn get(row: any, column: any): any {
+    let cells = self._cells[keycodec.encode(row)];
+    if (cells == nil) {
+      return nil;
+    }
+    let bucket = cells[keycodec.encode(column)];
+    if (bucket == nil) {
+      return nil;
+    }
+    return bucket[0];
+  }
+
+  /** Returns the value at `(row, column)`, or `fallback` when absent. */
+  fn getOr(row: any, column: any, fallback: any): any {
+    let cells = self._cells[keycodec.encode(row)];
+    if (cells == nil) {
+      return fallback;
+    }
+    let bucket = cells[keycodec.encode(column)];
+    if (bucket == nil) {
+      return fallback;
+    }
+    return bucket[0];
+  }
+
+  /** True when `(row, column)` holds a cell. */
+  fn has(row: any, column: any): bool {
+    let cells = self._cells[keycodec.encode(row)];
+    if (cells == nil) {
+      return false;
+    }
+    return cells[keycodec.encode(column)] != nil;
+  }
+
+  /** Alias of `has`. */
+  fn contains(row: any, column: any): bool {
+    return self.has(row, column);
+  }
+
+  /** Removes one cell; returns whether it was present. */
+  fn remove(row: any, column: any): bool {
+    let rowKey = keycodec.encode(row);
+    let columnKey = keycodec.encode(column);
+    let cells = self._cells[rowKey];
+    if (cells == nil || cells[columnKey] == nil) {
+      return false;
+    }
+    cells.delete(columnKey);
+    self._size = self._size - 1;
+    let remaining = self._columnCounts[columnKey] - 1;
+    if (remaining == 0) {
+      self._dropColumn(columnKey);
+    } else {
+      self._columnCounts[columnKey] = remaining;
+    }
+    if (len(cells) == 0) {
+      self._dropRow(rowKey);
+    }
+    return true;
+  }
+
+  /** Removes every cell in `row`; returns whether the row existed. */
+  fn removeRow(row: any): bool {
+    let rowKey = keycodec.encode(row);
+    let cells = self._cells[rowKey];
+    if (cells == nil) {
+      return false;
+    }
+    let columns = [];
+    for columnKey, bucket in cells {
+      columns[len(columns)] = columnKey;
+    }
+    for columnKey in columns {
+      self._size = self._size - 1;
+      let remaining = self._columnCounts[columnKey] - 1;
+      if (remaining == 0) {
+        self._dropColumn(columnKey);
+      } else {
+        self._columnCounts[columnKey] = remaining;
+      }
+    }
+    self._dropRow(rowKey);
+    return true;
+  }
+
+  /** Removes every cell in `column`; returns whether the column existed. */
+  fn removeColumn(column: any): bool {
+    let columnKey = keycodec.encode(column);
+    if (self._columnCounts[columnKey] == nil) {
+      return false;
+    }
+    let emptyRows = [];
+    for rowKey in self._rowOrder {
+      let cells = self._cells[rowKey];
+      if (cells != nil && cells[columnKey] != nil) {
+        cells.delete(columnKey);
+        self._size = self._size - 1;
+        if (len(cells) == 0) {
+          emptyRows[len(emptyRows)] = rowKey;
+        }
+      }
+    }
+    for rowKey in emptyRows {
+      self._dropRow(rowKey);
+    }
+    self._dropColumn(columnKey);
+    return true;
+  }
+
+  /** Returns the `[column, value]` cells in `row`, or `[]`. */
+  fn row(row: any): array {
+    let cells = self._cells[keycodec.encode(row)];
+    if (cells == nil) {
+      return [];
+    }
+    let out = [];
+    for columnKey in self._columnOrder {
+      let bucket = cells[columnKey];
+      if (bucket != nil) {
+        out[len(out)] = [self._columns[columnKey], bucket[0]];
+      }
+    }
+    return out;
+  }
+
+  /** Alias of `row`. */
+  fn rowEntries(row: any): array {
+    return self.row(row);
+  }
+
+  /** Returns the `[row, value]` cells in `column`, or `[]`. */
+  fn column(column: any): array {
+    let columnKey = keycodec.encode(column);
+    if (self._columnCounts[columnKey] == nil) {
+      return [];
+    }
+    let out = [];
+    for rowKey in self._rowOrder {
+      let cells = self._cells[rowKey];
+      if (cells != nil) {
+        let bucket = cells[columnKey];
+        if (bucket != nil) {
+          out[len(out)] = [self._rows[rowKey], bucket[0]];
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Alias of `column`. */
+  fn columnEntries(column: any): array {
+    return self.column(column);
+  }
+
+  /** Returns the row keys in first-seen order. */
+  fn rowKeys(): array {
+    let out = [];
+    for rowKey in self._rowOrder {
+      out[len(out)] = self._rows[rowKey];
+    }
+    return out;
+  }
+
+  /** Returns the column keys in first-seen order. */
+  fn columnKeys(): array {
+    let out = [];
+    for columnKey in self._columnOrder {
+      out[len(out)] = self._columns[columnKey];
+    }
+    return out;
+  }
+
+  /** Returns every `[row, column, value]` cell in row/column order. */
+  fn cells(): array {
+    let out = [];
+    for rowKey in self._rowOrder {
+      let cells = self._cells[rowKey];
+      for columnKey in self._columnOrder {
+        let bucket = cells[columnKey];
+        if (bucket != nil) {
+          out[len(out)] = [self._rows[rowKey], self._columns[columnKey], bucket[0]];
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Alias of `cells`, for callers used to `Table.cellSet`. */
+  fn cellSet(): array {
+    return self.cells();
+  }
+
+  /** How many cells the row holds. */
+  fn rowSize(row: any): int {
+    let cells = self._cells[keycodec.encode(row)];
+    if (cells == nil) {
+      return 0;
+    }
+    return len(cells);
+  }
+
+  /** How many cells the column holds. */
+  fn columnSize(column: any): int {
+    let count = self._columnCounts[keycodec.encode(column)];
+    if (count == nil) {
+      return 0;
+    }
+    return count;
+  }
+
+  /** How many rows have at least one cell. */
+  fn rowCount(): int {
+    return len(self._rowOrder);
+  }
+
+  /** How many columns have at least one cell. */
+  fn columnCount(): int {
+    return len(self._columnOrder);
+  }
+
+  /** Returns how many cells the table holds. */
+  fn size(): int {
+    return self._size;
+  }
+
+  /** True when the table holds no cells. */
+  fn isEmpty(): bool {
+    return self._size == 0;
+  }
+
+  /** Calls `f(row, column, value)` for every cell in row/column order. */
+  fn each(f: function): Table {
+    for cell in self.cells() {
+      f(cell[0], cell[1], cell[2]);
+    }
+    return self;
+  }
+
+  /** Returns a new table with rows and columns exchanged. */
+  fn transpose(): Table {
+    let out = Table();
+    for cell in self.cells() {
+      out.put(cell[1], cell[0], cell[2]);
+    }
+    return out;
+  }
+
+  /** Empties the table and returns it. */
+  fn clear(): Table {
+    self._rows = {};
+    self._rowOrder = [];
+    self._columns = {};
+    self._columnOrder = [];
+    self._cells = {};
+    self._columnCounts = {};
+    self._size = 0;
+    return self;
+  }
+}

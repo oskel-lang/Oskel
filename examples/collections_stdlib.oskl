@@ -232,6 +232,18 @@ let treeMultiSet = TreeMultiSet((a: any, b: any) => a < b);
 treeMultiSet.add(3).add(1).add(3);
 print("tmset   = ${treeMultiSet.toArray()} count3=${treeMultiSet.count(3)}");
 
+let sortedMultiSet = SortedMultiSet((a: any, b: any) => a < b);
+sortedMultiSet.add(3).add(1).add(3);
+print("smset   = ${sortedMultiSet.toArray()} count3=${sortedMultiSet.count(3)}");
+
+let table = Table();
+table.put("north", "q1", 10).put("north", "q2", 20).put("south", "q1", 30);
+print("table   = ${table.cells()} rows=${table.rowKeys()} cols=${table.columnKeys()}");
+
+let trieSet = TrieSet();
+trieSet.add("car").add("cart").add("cat");
+print("trieset = ${trieSet.toArray()} prefix=${trieSet.startsWith("ca")}");
+
 let trie = Trie();
 trie.insert("car").insert("cart").insert("cat");
 print("trie    = ${trie.words()} prefix=${trie.startsWith("ca")}");
