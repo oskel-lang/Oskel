@@ -88,6 +88,10 @@ class Encoder {
   void lslImm(int rd, int rn, int shift);
   void lsrImm(int rd, int rn, int shift);
   void asrImm(int rd, int rn, int shift);
+  // The variable-count forms, for `x << n` with a run-time n.
+  void lslv(int rd, int rn, int rm);  // lslv x<rd>, x<rn>, x<rm>
+  void lsrv(int rd, int rn, int rm);  // lsrv x<rd>, x<rn>, x<rm>
+  void asrv(int rd, int rn, int rm);  // asrv x<rd>, x<rn>, x<rm>
 
   /**
    * Scalar double arithmetic (AAPCS64 d0..d7). The Oskel Float payload is a
@@ -140,6 +144,9 @@ class Encoder {
   void cbnz(int rt, Label label);
   void ret();
   void blr(int rn);
+  // `br x<rn>`: an indirect branch that does not link, for a tail jump to an
+  // address the program computed rather than to a label.
+  void br(int rn);
   void svc(std::uint16_t imm);
   /**
    * Pads with zero bytes until the code is a multiple of `boundary`. Only for
