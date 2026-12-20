@@ -305,6 +305,9 @@ struct Runtime {
   Message insertRangePrefix;    // insert() index out of range (length
   Message removeAtRangePrefix;  // removeAt() index out of range (length
   Message closeParen;           // )
+  Message rangeTooLarge;        // range is too large to convert to an array
+  Message concatExpectsArray;   // concat() expects an array
+  Message mergeExpectsMap;      // merge() expects a map
   Message panicArity;
   Message panicWord;
   std::size_t powCall = 0;
@@ -339,6 +342,17 @@ struct Runtime {
   Encoder::Label arrayClear;     // (array) -> x0 the array
   Encoder::Label arrayIndexOf;   // (array, tag, payload) -> x0 the index, -1 absent
   Encoder::Label arrayJoin;      // (array, separator or 0) -> x0 AotString*
+  Encoder::Label arraySlice;     // (array, hasStart, start, hasEnd, end) -> AotArray*
+  Encoder::Label arrayClone;     // (array) -> a fresh array of the same items
+  Encoder::Label arrayReversed;  // (array) -> a fresh array, opposite order
+  Encoder::Label arrayConcat;    // (array, other) -> a fresh joined array
+  Encoder::Label mapDelete;      // (map, key) -> 1/0: the key was there
+  Encoder::Label mapKeys;        // (map) -> an array of the keys
+  Encoder::Label mapValues;      // (map) -> an array of the values
+  Encoder::Label mapEntries;     // (map) -> an array of [key, value] pairs
+  Encoder::Label mapClear;       // (map) -> the map
+  Encoder::Label mapMerge;       // (map, other) -> the map
+  Encoder::Label rangeToArray;   // (range) -> an array of the integers
   Encoder::Label emptyString;    // the AotString a join starts from
   Encoder::Label strEq;       // long oskel_string_equal(AotString* a, AotString* b)
   Encoder::Label concat;      // (aTag, aStr, bTag, bStr) -> x0 tag, x1 AotString*
@@ -7283,6 +7297,409 @@ void emitArrayJoin(Encoder& e, Encoder::Label label, const Runtime& rt) {
   emitArrayHelperEpilogue(e);
 }
 
+// `xs.slice(start?, end?)`: a fresh array over the selected items, with a bound
+// counted from the end when negative and clamped to the array, and `end` never
+// before `start` -- the VM's rule.
+void emitArraySlice(Encoder& e, Encoder::Label label, const Runtime& rt) {
+  Encoder::Label haveStart = e.newLabel();
+  Encoder::Label startNonNegative = e.newLabel();
+  Encoder::Label startNotPastEnd = e.newLabel();
+  Encoder::Label startClamped = e.newLabel();
+  Encoder::Label haveEnd = e.newLabel();
+  Encoder::Label endNonNegative = e.newLabel();
+  Encoder::Label endNotPastEnd = e.newLabel();
+  Encoder::Label endNotBeforeStart = e.newLabel();
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(label);
+  emitArrayHelperPrologue(e);
+  e.movReg(19, 0);  // array
+  e.ldrUoff(22, 19, static_cast<std::uint32_t>(kAotArrayLengthOffset));
+  e.cbnz(1, haveStart);
+  e.movz(20, 0);
+  e.b(startNonNegative);
+  e.bind(haveStart);
+  e.movReg(20, 2);
+  e.cmpImm(20, 0);
+  e.bCond(Encoder::Ge, startNonNegative);
+  e.addReg(20, 20, 22);
+  e.bind(startNonNegative);
+  e.cmpImm(20, 0);
+  e.bCond(Encoder::Ge, startNotPastEnd);
+  e.movz(20, 0);
+  e.bind(startNotPastEnd);
+  e.cmpReg(20, 22);
+  e.bCond(Encoder::Le, startClamped);
+  e.movReg(20, 22);
+  e.bind(startClamped);
+  e.cbnz(3, haveEnd);
+  e.movReg(21, 22);
+  e.b(endNonNegative);
+  e.bind(haveEnd);
+  e.movReg(21, 4);
+  e.cmpImm(21, 0);
+  e.bCond(Encoder::Ge, endNonNegative);
+  e.addReg(21, 21, 22);
+  e.bind(endNonNegative);
+  e.cmpImm(21, 0);
+  e.bCond(Encoder::Ge, endNotPastEnd);
+  e.movz(21, 0);
+  e.bind(endNotPastEnd);
+  e.cmpReg(21, 22);
+  e.bCond(Encoder::Le, endNotBeforeStart);
+  e.movReg(21, 22);
+  e.bind(endNotBeforeStart);
+  e.cmpReg(21, 20);
+  e.bCond(Encoder::Ge, loop);
+  e.movReg(21, 20);
+  e.bind(loop);
+  e.subReg(25, 21, 20);  // count
+  e.movReg(0, 25);
+  e.bl(rt.arrayNew);
+  e.movReg(23, 0);
+  e.movz(24, 0);
+  Encoder::Label copy = e.newLabel();
+  Encoder::Label copied = e.newLabel();
+  e.bind(copy);
+  e.cmpReg(24, 25);
+  e.bCond(Encoder::Ge, copied);
+  e.addReg(9, 20, 24);
+  e.lslImm(10, 9, 4);
+  e.ldrUoff(11, 19, static_cast<std::uint32_t>(kAotArrayItemsOffset));
+  e.addReg(10, 11, 10);
+  e.ldrUoff(2, 10, 0);
+  e.ldrUoff(3, 10, 8);
+  e.movReg(0, 23);
+  e.movReg(1, 24);
+  e.bl(rt.arraySet);
+  e.addImm(24, 24, 1);
+  e.b(copy);
+  e.bind(copied);
+  e.movReg(0, 23);
+  e.b(done);
+  e.bind(done);
+  emitArrayHelperEpilogue(e);
+}
+
+// `xs.clone()`: a fresh array holding the same items.
+void emitArrayClone(Encoder& e, Encoder::Label label, const Runtime& rt) {
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(label);
+  emitArrayHelperPrologue(e);
+  e.movReg(19, 0);
+  e.ldrUoff(20, 19, static_cast<std::uint32_t>(kAotArrayLengthOffset));
+  e.movReg(0, 20);
+  e.bl(rt.arrayNew);
+  e.movReg(21, 0);
+  e.ldrUoff(22, 19, static_cast<std::uint32_t>(kAotArrayItemsOffset));
+  e.movz(23, 0);
+  e.bind(loop);
+  e.cmpReg(23, 20);
+  e.bCond(Encoder::Ge, done);
+  e.lslImm(9, 23, 4);
+  e.addReg(9, 22, 9);
+  e.ldrUoff(2, 9, 0);
+  e.ldrUoff(3, 9, 8);
+  e.movReg(0, 21);
+  e.movReg(1, 23);
+  e.bl(rt.arraySet);
+  e.addImm(23, 23, 1);
+  e.b(loop);
+  e.bind(done);
+  e.movReg(0, 21);
+  emitArrayHelperEpilogue(e);
+}
+
+// `xs.reversed()`: a fresh array with the items in the opposite order.
+void emitArrayReversed(Encoder& e, Encoder::Label label, const Runtime& rt) {
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(label);
+  emitArrayHelperPrologue(e);
+  e.movReg(19, 0);
+  e.ldrUoff(20, 19, static_cast<std::uint32_t>(kAotArrayLengthOffset));
+  e.movReg(0, 20);
+  e.bl(rt.arrayNew);
+  e.movReg(21, 0);
+  e.ldrUoff(22, 19, static_cast<std::uint32_t>(kAotArrayItemsOffset));
+  e.movz(23, 0);
+  e.bind(loop);
+  e.cmpReg(23, 20);
+  e.bCond(Encoder::Ge, done);
+  e.subReg(9, 20, 23);
+  e.subImm(9, 9, 1);
+  e.lslImm(9, 9, 4);
+  e.addReg(9, 22, 9);
+  e.ldrUoff(2, 9, 0);
+  e.ldrUoff(3, 9, 8);
+  e.movReg(0, 21);
+  e.movReg(1, 23);
+  e.bl(rt.arraySet);
+  e.addImm(23, 23, 1);
+  e.b(loop);
+  e.bind(done);
+  e.movReg(0, 21);
+  emitArrayHelperEpilogue(e);
+}
+
+// `xs.concat(other)`: a fresh array with the receiver's items followed by the
+// other array's. The dispatch has already checked that the argument is an
+// array.
+void emitArrayConcat(Encoder& e, Encoder::Label label, const Runtime& rt) {
+  Encoder::Label loopA = e.newLabel();
+  Encoder::Label loopB = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(label);
+  emitArrayHelperPrologue(e);
+  e.movReg(19, 0);  // array
+  e.movReg(24, 1);  // other
+  e.ldrUoff(20, 19, static_cast<std::uint32_t>(kAotArrayLengthOffset));
+  e.ldrUoff(21, 24, static_cast<std::uint32_t>(kAotArrayLengthOffset));
+  e.addReg(0, 20, 21);
+  e.bl(rt.arrayNew);
+  e.movReg(25, 0);
+  e.ldrUoff(22, 19, static_cast<std::uint32_t>(kAotArrayItemsOffset));
+  e.movz(23, 0);
+  e.bind(loopA);
+  e.cmpReg(23, 20);
+  e.bCond(Encoder::Ge, loopB);
+  e.lslImm(9, 23, 4);
+  e.addReg(9, 22, 9);
+  e.ldrUoff(2, 9, 0);
+  e.ldrUoff(3, 9, 8);
+  e.movReg(0, 25);
+  e.movReg(1, 23);
+  e.bl(rt.arraySet);
+  e.addImm(23, 23, 1);
+  e.b(loopA);
+  e.bind(loopB);
+  e.movz(23, 0);
+  e.ldrUoff(22, 24, static_cast<std::uint32_t>(kAotArrayItemsOffset));
+  Encoder::Label loopC = e.newLabel();
+  e.bind(loopC);
+  e.cmpReg(23, 21);
+  e.bCond(Encoder::Ge, done);
+  e.lslImm(9, 23, 4);
+  e.addReg(9, 22, 9);
+  e.ldrUoff(2, 9, 0);
+  e.ldrUoff(3, 9, 8);
+  e.movReg(0, 25);
+  e.addReg(1, 20, 23);
+  e.bl(rt.arraySet);
+  e.addImm(23, 23, 1);
+  e.b(loopC);
+  e.bind(done);
+  e.movReg(0, 25);
+  emitArrayHelperEpilogue(e);
+}
+
+// `oskel_map_delete(map, key) -> long`: the entry goes and the tail moves down
+// a slot; 1 when it was there, 0 otherwise.
+void emitMapDelete(Encoder& e, Encoder::Label label, const Runtime& rt) {
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label found = e.newLabel();
+  Encoder::Label shift = e.newLabel();
+  Encoder::Label compacted = e.newLabel();
+  Encoder::Label missing = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(label);
+  emitArrayHelperPrologue(e);
+  e.movReg(19, 0);  // map
+  e.movReg(20, 1);  // key
+  e.ldrUoff(21, 19, static_cast<std::uint32_t>(kAotMapLengthOffset));
+  e.ldrUoff(22, 19, static_cast<std::uint32_t>(kAotMapEntriesOffset));
+  e.movz(23, 0);
+  e.bind(loop);
+  e.cmpReg(23, 21);
+  e.bCond(Encoder::Ge, missing);
+  e.movz(9, static_cast<std::uint16_t>(kAotMapEntrySize));
+  e.mul(10, 23, 9);
+  e.addReg(10, 22, 10);
+  e.ldrUoff(11, 10, static_cast<std::uint32_t>(kAotMapEntryKeyOffset));
+  e.movReg(0, 11);
+  e.movReg(1, 20);
+  e.bl(rt.strEq);
+  e.cbnz(0, found);
+  e.addImm(23, 23, 1);
+  e.b(loop);
+  e.bind(found);
+  e.movReg(24, 23);
+  e.bind(shift);
+  e.addImm(24, 24, 1);
+  e.cmpReg(24, 21);
+  e.bCond(Encoder::Ge, compacted);
+  e.movz(9, static_cast<std::uint16_t>(kAotMapEntrySize));
+  e.mul(10, 24, 9);
+  e.addReg(10, 22, 10);
+  e.subImm(12, 10, static_cast<std::uint32_t>(kAotMapEntrySize));
+  for (std::uint32_t off = 0; off < kAotMapEntrySize; off += 8) {
+    e.ldrUoff(13, 10, off);
+    e.strUoff(13, 12, off);
+  }
+  e.b(shift);
+  e.bind(compacted);
+  e.subImm(21, 21, 1);
+  e.strUoff(21, 19, static_cast<std::uint32_t>(kAotMapLengthOffset));
+  e.movz(9, 0);
+  e.strUoff(9, 19, static_cast<std::uint32_t>(kAotMapHashCapacityOffset));
+  e.strUoff(9, 19, static_cast<std::uint32_t>(kAotMapHashTableOffset));
+  e.movz(0, 1);
+  e.b(done);
+  e.bind(missing);
+  e.movz(0, 0);
+  e.bind(done);
+  emitArrayHelperEpilogue(e);
+}
+
+// `m.keys()`/`m.values()`/`m.entries()`: a fresh array built from the entries,
+// in insertion order. The key is the canonical text, which is the text itself
+// for a string key (arm64 canonicalises every key, BACKLOG item 28).
+void emitMapProject(Encoder& e, Encoder::Label label, const Runtime& rt, int mode) {
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(label);
+  emitArrayHelperPrologue(e);
+  e.movReg(19, 0);  // map
+  e.ldrUoff(20, 19, static_cast<std::uint32_t>(kAotMapLengthOffset));
+  e.movReg(0, 20);
+  e.bl(rt.arrayNew);
+  e.movReg(21, 0);  // out
+  e.movz(22, 0);    // index
+  e.bind(loop);
+  e.cmpReg(22, 20);
+  e.bCond(Encoder::Ge, done);
+  e.movz(9, static_cast<std::uint16_t>(kAotMapEntrySize));
+  e.mul(10, 22, 9);
+  e.ldrUoff(11, 19, static_cast<std::uint32_t>(kAotMapEntriesOffset));
+  e.addReg(10, 11, 10);
+  if (mode == 0) {
+    e.movz(2, static_cast<std::uint16_t>(kTagStr));
+    e.ldrUoff(3, 10, static_cast<std::uint32_t>(kAotMapEntryKeyOffset));
+  } else if (mode == 1) {
+    e.ldrUoff(2, 10, static_cast<std::uint32_t>(kAotMapEntryValueOffset));
+    e.ldrUoff(3, 10, static_cast<std::uint32_t>(kAotMapEntryValuePayloadOffset));
+  } else {
+    // A two-element array: the key, then the value.
+    e.ldrUoff(24, 10, static_cast<std::uint32_t>(kAotMapEntryKeyOffset));
+    e.ldrUoff(25, 10, static_cast<std::uint32_t>(kAotMapEntryValueOffset));
+    e.ldrUoff(26, 10, static_cast<std::uint32_t>(kAotMapEntryValuePayloadOffset));
+    e.movz(0, 2);
+    e.bl(rt.arrayNew);
+    e.movReg(23, 0);
+    e.movReg(0, 23);
+    e.movz(1, 0);
+    e.movz(2, static_cast<std::uint16_t>(kTagStr));
+    e.movReg(3, 24);
+    e.bl(rt.arraySet);
+    e.movReg(0, 23);
+    e.movz(1, 1);
+    e.movReg(2, 25);
+    e.movReg(3, 26);
+    e.bl(rt.arraySet);
+    e.movz(2, static_cast<std::uint16_t>(kTagArray));
+    e.movReg(3, 23);
+  }
+  e.movReg(0, 21);
+  e.movReg(1, 22);
+  e.bl(rt.arraySet);
+  e.addImm(22, 22, 1);
+  e.b(loop);
+  e.bind(done);
+  e.movReg(0, 21);
+  emitArrayHelperEpilogue(e);
+}
+
+// `m.clear()`: the entries go and the storage stays.
+void emitMapClear(Encoder& e, Encoder::Label label) {
+  e.bind(label);
+  emitArrayHelperPrologue(e);
+  e.movReg(19, 0);
+  e.movz(9, 0);
+  e.strUoff(9, 19, static_cast<std::uint32_t>(kAotMapLengthOffset));
+  e.strUoff(9, 19, static_cast<std::uint32_t>(kAotMapHashCapacityOffset));
+  e.strUoff(9, 19, static_cast<std::uint32_t>(kAotMapHashTableOffset));
+  e.movReg(0, 19);
+  emitArrayHelperEpilogue(e);
+}
+
+// `m.merge(other)`: every entry of the other map is written through the one
+// key store, so an existing key is updated and a new one appended.
+void emitMapMerge(Encoder& e, Encoder::Label label, const Runtime& rt) {
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(label);
+  emitArrayHelperPrologue(e);
+  e.movReg(19, 0);  // map
+  e.movReg(20, 1);  // other
+  e.ldrUoff(21, 20, static_cast<std::uint32_t>(kAotMapLengthOffset));
+  e.movz(22, 0);
+  e.bind(loop);
+  e.cmpReg(22, 21);
+  e.bCond(Encoder::Ge, done);
+  e.movz(9, static_cast<std::uint16_t>(kAotMapEntrySize));
+  e.mul(10, 22, 9);
+  e.ldrUoff(11, 20, static_cast<std::uint32_t>(kAotMapEntriesOffset));
+  e.addReg(10, 11, 10);
+  e.movReg(0, 19);
+  e.ldrUoff(1, 10, static_cast<std::uint32_t>(kAotMapEntryKeyOffset));
+  e.ldrUoff(2, 10, static_cast<std::uint32_t>(kAotMapEntryValueOffset));
+  e.ldrUoff(3, 10, static_cast<std::uint32_t>(kAotMapEntryValuePayloadOffset));
+  e.bl(rt.mapSet);
+  e.addImm(22, 22, 1);
+  e.b(loop);
+  e.bind(done);
+  e.movReg(0, 19);
+  emitArrayHelperEpilogue(e);
+}
+
+// `r.toArray()`: the range's integers as a fresh array, refused above the VM's
+// ceiling rather than built and swapped out.
+void emitRangeToArray(Encoder& e, Encoder::Label label, const Runtime& rt,
+                      const Message& tooLarge) {
+  Encoder::Label ascending = e.newLabel();
+  Encoder::Label haveStep = e.newLabel();
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(label);
+  emitArrayHelperPrologue(e);
+  e.movReg(19, 0);
+  emitRangeLength(e, 19, 20);
+  e.movImm64(9, 10000000);
+  e.cmpReg(20, 9);
+  Encoder::Label fits = e.newLabel();
+  e.bCond(Encoder::Le, fits);
+  emitFailCall(e, rt.fail, tooLarge);
+  e.bind(fits);
+  e.ldrUoff(21, 19, static_cast<std::uint32_t>(kAotRangeStartOffset));
+  e.ldrUoff(22, 19, static_cast<std::uint32_t>(kAotRangeEndOffset));
+  e.cmpReg(22, 21);
+  e.bCond(Encoder::Ge, ascending);
+  e.movn(23, 0);  // -1
+  e.b(haveStep);
+  e.bind(ascending);
+  e.movz(23, 1);
+  e.bind(haveStep);
+  e.movReg(0, 20);
+  e.bl(rt.arrayNew);
+  e.movReg(24, 0);  // out
+  e.movz(25, 0);    // index
+  e.bind(loop);
+  e.cmpReg(25, 20);
+  e.bCond(Encoder::Ge, done);
+  e.movReg(0, 24);
+  e.movReg(1, 25);
+  e.movz(2, static_cast<std::uint16_t>(kTagInt));
+  e.movReg(3, 21);
+  e.bl(rt.arraySet);
+  e.addReg(21, 21, 23);
+  e.addImm(25, 25, 1);
+  e.b(loop);
+  e.bind(done);
+  e.movReg(0, 24);
+  emitArrayHelperEpilogue(e);
+}
+
 // void oskel_map_set(AotMap* map, AotString* key, long tag, long payload):
 // update the matching entry or append a new one (growing first when full).
 void emitMapSet(Encoder& e, Encoder::Label label, Encoder::Label strEq, Encoder::Label mapGrow) {
@@ -8298,29 +8715,171 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             // parent's. No string receiver and no other map member is
             // lowered, so both fall to the one refusal.
             Encoder::Label cloneFail = e.newLabel();
+            Encoder::Label cloneNotMap = e.newLabel();
             e.ldrUoff(9, kRegFileBase, slot(recvReg));
             e.cmpImm(9, static_cast<std::uint32_t>(kTagMap));
-            e.bCond(Encoder::Ne, cloneFail);
+            e.bCond(Encoder::Ne, cloneNotMap);
             if (ins.b != 0) failArity("clone", "0 arguments", ins.b);
             e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
             e.bl(rt.mapClone);
             emitStore(e, ins.a, 0, 1);
             e.b(done);
-            e.bind(cloneFail);
-            emitFailCall(e, rt.fail, rt.methodUnsupported);
-            e.bind(done);
-            break;
+            e.bind(cloneNotMap);
           }
           Encoder::Label unsupported = e.newLabel();
           Encoder::Label stringReceiver = e.newLabel();
           Encoder::Label arrayReceiver = e.newLabel();
+          Encoder::Label mapReceiver = e.newLabel();
+          Encoder::Label rangeReceiver = e.newLabel();
           e.ldrUoff(9, kRegFileBase, slot(recvReg));
           e.cmpImm(9, static_cast<std::uint32_t>(kTagStr));
           e.bCond(Encoder::Eq, stringReceiver);
           e.cmpImm(9, static_cast<std::uint32_t>(kTagArray));
           e.bCond(Encoder::Eq, arrayReceiver);
+          e.cmpImm(9, static_cast<std::uint32_t>(kTagRange));
+          e.bCond(Encoder::Eq, rangeReceiver);
           e.cmpImm(9, static_cast<std::uint32_t>(kTagMap));
-          e.bCond(Encoder::Ne, unsupported);
+          e.bCond(Encoder::Eq, mapReceiver);
+          e.b(unsupported);
+
+          // A range answers `contains` and `toArray`; `length` is a member.
+          e.bind(rangeReceiver);
+          if (name == "contains") {
+            if (ins.b != 1) failArity("contains", "1 argument", ins.b);
+            e.ldrUoff(0, kRegFileBase, slot(ins.a + 1));
+            e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            e.movz(2, static_cast<std::uint16_t>(kTagRange));
+            e.ldrUoff(3, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.bl(rt.contains);
+            emitStore(e, ins.a, 0, 1);
+            e.b(done);
+          } else if (name == "toArray") {
+            if (ins.b != 0) failArity("toArray", "0 arguments", ins.b);
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.bl(rt.rangeToArray);
+            e.movz(9, static_cast<std::uint16_t>(kTagArray));
+            emitStore(e, ins.a, 9, 0);
+            e.b(done);
+          } else {
+            e.b(unsupported);
+          }
+
+          // A map answers its entries as the callee first -- a field, a plain
+          // map's own key -- then the bound methods, then the class table.
+          e.bind(mapReceiver);
+          {
+            const Encoder::Label methodName = addString(e, *plan.blobs, name);
+            Encoder::Label notAField = e.newLabel();
+            Encoder::Label afterMethods = e.newLabel();
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.adr(1, methodName);
+            e.bl(rt.mapHas);
+            e.cbz(0, notAField);
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.adr(1, methodName);
+            e.bl(rt.mapGet);
+            emitStore(e, ins.a, 0, 1);
+            e.b(genericCall);
+            e.bind(notAField);
+            if (name == "has") {
+              if (ins.b != 1) failArity("has", "1 argument", ins.b);
+              e.ldrUoff(0, kRegFileBase, slot(ins.a + 1));
+              e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+              e.bl(rt.mapKey);
+              e.movReg(1, 0);
+              e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+              e.bl(rt.mapHas);
+              e.movz(9, static_cast<std::uint16_t>(kTagBool));
+              emitStore(e, ins.a, 9, 0);
+              e.b(done);
+            } else if (name == "get") {
+              if (ins.b < 1 || ins.b > 2) failArity("get", "between 1 and 2 arguments", ins.b);
+              // A present key may hold nil, so presence is asked first and the
+              // key is canonicalised again for the read.
+              e.ldrUoff(0, kRegFileBase, slot(ins.a + 1));
+              e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+              e.bl(rt.mapKey);
+              e.movReg(1, 0);
+              e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+              e.bl(rt.mapHas);
+              Encoder::Label absent = e.newLabel();
+              e.cbz(0, absent);
+              e.ldrUoff(0, kRegFileBase, slot(ins.a + 1));
+              e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+              e.bl(rt.mapKey);
+              e.movReg(1, 0);
+              e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+              e.bl(rt.mapGet);
+              emitStore(e, ins.a, 0, 1);
+              e.b(done);
+              e.bind(absent);
+              if (ins.b == 2) {
+                e.ldrUoff(9, kRegFileBase, slot(ins.a + 2));
+                e.ldrUoff(10, kRegFileBase, slot(ins.a + 2) + kSlotPayload);
+                emitStore(e, ins.a, 9, 10);
+              } else {
+                e.movz(9, static_cast<std::uint16_t>(kTagNil));
+                emitStore(e, ins.a, 9, 0);
+              }
+              e.b(done);
+            } else if (name == "set") {
+              if (ins.b != 2) failArity("set", "2 arguments", ins.b);
+              e.ldrUoff(0, kRegFileBase, slot(ins.a + 1));
+              e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+              e.bl(rt.mapKey);
+              e.movReg(1, 0);
+              e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+              e.ldrUoff(2, kRegFileBase, slot(ins.a + 2));
+              e.ldrUoff(3, kRegFileBase, slot(ins.a + 2) + kSlotPayload);
+              e.bl(rt.mapSet);
+              e.movz(9, static_cast<std::uint16_t>(kTagMap));
+              e.ldrUoff(10, kRegFileBase, slot(recvReg) + kSlotPayload);
+              emitStore(e, ins.a, 9, 10);
+              e.b(done);
+            } else if (name == "delete") {
+              if (ins.b != 1) failArity("delete", "1 argument", ins.b);
+              e.ldrUoff(0, kRegFileBase, slot(ins.a + 1));
+              e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+              e.bl(rt.mapKey);
+              e.movReg(1, 0);
+              e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+              e.bl(rt.mapDelete);
+              e.movz(9, static_cast<std::uint16_t>(kTagBool));
+              emitStore(e, ins.a, 9, 0);
+              e.b(done);
+            } else if (name == "clear") {
+              if (ins.b != 0) failArity("clear", "0 arguments", ins.b);
+              e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+              e.bl(rt.mapClear);
+              e.movz(9, static_cast<std::uint16_t>(kTagMap));
+              emitStore(e, ins.a, 9, 0);
+              e.b(done);
+            } else if (name == "merge") {
+              if (ins.b != 1) failArity("merge", "1 argument", ins.b);
+              e.ldrUoff(9, kRegFileBase, slot(ins.a + 1));
+              e.cmpImm(9, static_cast<std::uint32_t>(kTagMap));
+              Encoder::Label otherIsMap = e.newLabel();
+              e.bCond(Encoder::Eq, otherIsMap);
+              emitFailCall(e, rt.fail, rt.mergeExpectsMap);
+              e.bind(otherIsMap);
+              e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+              e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+              e.bl(rt.mapMerge);
+              e.movz(9, static_cast<std::uint16_t>(kTagMap));
+              emitStore(e, ins.a, 9, 0);
+              e.b(done);
+            } else if (name == "keys" || name == "values" || name == "entries") {
+              if (ins.b != 0) failArity(name.c_str(), "0 arguments", ins.b);
+              e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+              e.bl(name == "keys" ? rt.mapKeys : (name == "values" ? rt.mapValues : rt.mapEntries));
+              e.movz(9, static_cast<std::uint16_t>(kTagArray));
+              emitStore(e, ins.a, 9, 0);
+              e.b(done);
+            } else {
+              e.b(afterMethods);
+            }
+            e.bind(afterMethods);
+          }
           if (planHasClasses(plan)) {
             // A class instance answers its own method: the binder hands back
             // the body with the receiver captured, and the call is the ordinary
@@ -8665,6 +9224,65 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             }
             e.bl(rt.arrayJoin);
             e.movz(9, static_cast<std::uint16_t>(kTagStr));
+            emitStore(e, ins.a, 9, 0);
+            e.b(done);
+          } else if (name == "slice") {
+            if (ins.b > 2) failArity("slice", "at most 2 arguments", ins.b);
+            for (int arg = 1; arg <= 2; ++arg) {
+              if (ins.b < arg) break;
+              e.ldrUoff(9, kRegFileBase, slot(ins.a + arg));
+              e.cmpImm(9, static_cast<std::uint32_t>(kTagInt));
+              Encoder::Label ok = e.newLabel();
+              e.bCond(Encoder::Eq, ok);
+              e.ldrUoff(10, kRegFileBase, slot(ins.a + arg) + kSlotPayload);
+              failType("slice", arg == 1 ? "an integer start" : "an integer end", 9, 10);
+              e.bind(ok);
+            }
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            if (ins.b >= 1) {
+              e.movz(1, 1);
+              e.ldrUoff(2, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            } else {
+              e.movz(1, 0);
+              e.movz(2, 0);
+            }
+            if (ins.b >= 2) {
+              e.movz(3, 1);
+              e.ldrUoff(4, kRegFileBase, slot(ins.a + 2) + kSlotPayload);
+            } else {
+              e.movz(3, 0);
+              e.movz(4, 0);
+            }
+            e.bl(rt.arraySlice);
+            e.movz(9, static_cast<std::uint16_t>(kTagArray));
+            emitStore(e, ins.a, 9, 0);
+            e.b(done);
+          } else if (name == "concat") {
+            if (ins.b != 1) failArity("concat", "1 argument", ins.b);
+            e.ldrUoff(9, kRegFileBase, slot(ins.a + 1));
+            e.cmpImm(9, static_cast<std::uint32_t>(kTagArray));
+            Encoder::Label otherIsArray = e.newLabel();
+            e.bCond(Encoder::Eq, otherIsArray);
+            emitFailCall(e, rt.fail, rt.concatExpectsArray);
+            e.bind(otherIsArray);
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            e.bl(rt.arrayConcat);
+            e.movz(9, static_cast<std::uint16_t>(kTagArray));
+            emitStore(e, ins.a, 9, 0);
+            e.b(done);
+          } else if (name == "reversed") {
+            if (ins.b != 0) failArity("reversed", "0 arguments", ins.b);
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.bl(rt.arrayReversed);
+            e.movz(9, static_cast<std::uint16_t>(kTagArray));
+            emitStore(e, ins.a, 9, 0);
+            e.b(done);
+          } else if (name == "clone") {
+            if (ins.b != 0) failArity("clone", "0 arguments", ins.b);
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.bl(rt.arrayClone);
+            e.movz(9, static_cast<std::uint16_t>(kTagArray));
             emitStore(e, ins.a, 9, 0);
             e.b(done);
           } else {
@@ -11324,6 +11942,9 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   rt.insertRangePrefix = addStringMessage(e, blobs, "insert() index out of range (length ");
   rt.removeAtRangePrefix = addStringMessage(e, blobs, "removeAt() index out of range (length ");
   rt.closeParen = addStringMessage(e, blobs, ")");
+  rt.rangeTooLarge = addMessage(e, blobs, "range is too large to convert to an array");
+  rt.concatExpectsArray = addMessage(e, blobs, "concat() expects an array");
+  rt.mergeExpectsMap = addMessage(e, blobs, "merge() expects a map");
   rt.indexFail = addMessage(e, blobs, "arm64: cannot index this value yet");
   rt.memberFail = addMessage(e, blobs, "arm64: this member is not lowered yet");
   rt.boundsFail = addMessage(e, blobs, "arm64: an array index is out of range");
@@ -11556,6 +12177,17 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   rt.arrayClear = e.newLabel();
   rt.arrayIndexOf = e.newLabel();
   rt.arrayJoin = e.newLabel();
+  rt.arraySlice = e.newLabel();
+  rt.arrayClone = e.newLabel();
+  rt.arrayReversed = e.newLabel();
+  rt.arrayConcat = e.newLabel();
+  rt.mapDelete = e.newLabel();
+  rt.mapKeys = e.newLabel();
+  rt.mapValues = e.newLabel();
+  rt.mapEntries = e.newLabel();
+  rt.mapClear = e.newLabel();
+  rt.mapMerge = e.newLabel();
+  rt.rangeToArray = e.newLabel();
   rt.strEq = e.newLabel();
   rt.concat = e.newLabel();
   rt.repr = e.newLabel();
@@ -11712,6 +12344,17 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   emitArrayClear(e, rt.arrayClear);
   emitArrayIndexOf(e, rt.arrayIndexOf, rt);
   emitArrayJoin(e, rt.arrayJoin, rt);
+  emitArraySlice(e, rt.arraySlice, rt);
+  emitArrayClone(e, rt.arrayClone, rt);
+  emitArrayReversed(e, rt.arrayReversed, rt);
+  emitArrayConcat(e, rt.arrayConcat, rt);
+  emitMapDelete(e, rt.mapDelete, rt);
+  emitMapProject(e, rt.mapKeys, rt, 0);
+  emitMapProject(e, rt.mapValues, rt, 1);
+  emitMapProject(e, rt.mapEntries, rt, 2);
+  emitMapClear(e, rt.mapClear);
+  emitMapMerge(e, rt.mapMerge, rt);
+  emitRangeToArray(e, rt.rangeToArray, rt, rt.rangeTooLarge);
   const std::size_t concatMalloc = emitConcat(e, rt.concat);
   emitUtf8Length(e, rt.utf8Length);
   const std::size_t stringIndexMalloc = emitStringIndex(e, rt.stringIndex, rt, rt.utf8Length);
