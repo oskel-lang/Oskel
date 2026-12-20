@@ -1879,6 +1879,8 @@ static void testProgram() {
       "print(inc);\n"
       "let e = error(\"boom\", 7);\n"
       "print(isError(e), isError(\"boom\"));\n"
+      "let e2 = error(\"boom\", 7);\n"
+      "print(e == e2, e == error(\"boom\", 8), e != e2);\n"
       "print(len(range(0, 5)), len(range(5, 0)), len(0..=5));\n"
       "assert(true);\n"
       "assert(len(0..=9) == 10, \"len\");\n"
@@ -1886,7 +1888,8 @@ static void testProgram() {
   const arm64::Arm64Image valuesImage = arm64::lowerArm64Program(values);
   const std::vector<std::uint8_t> valuesExecutable = linkProgram(valuesImage);
   check(read32(valuesExecutable, 12) == 2u, "the value-builtin image is MH_EXECUTE");
-  runImage(valuesExecutable, "true false false true\n3 range\n3\n6\n6\ntrue false\n5 5 6\ndone\n",
+  runImage(valuesExecutable,
+           "true false false true\n3 range\n3\n6\n6\ntrue false\ntrue false false\n5 5 6\ndone\n",
            "bool/range/len/error/isError/assert match the VM");
   const Bytecode nonNull = compileSource("let x: int? = nil;\nprint(x!!);\n");
   const arm64::Arm64Image nonNullImage = arm64::lowerArm64Program(nonNull);
