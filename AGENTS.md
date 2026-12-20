@@ -2151,10 +2151,23 @@ corpus are clean.
   through `oskel_concat`, which makes a large join quadratic -- item 56). An
   `insert`/`removeAt` index outside the array raises the VM's own
   `insert() index out of range (length N)`, assembled from a prefix blob, the
-  rendered length and `)`. The `in` opcode is lowered. What is still missing is
-  the map methods (`m.keys`, `m.values`, `m.has`, `m.delete`) and a range's
-  `contains`/`toArray`; the bound-method surface beyond the inlined string fast
-  path (item 56), which is also what the type-tagged map *method* keys need
+  rendered length and `)`. The copying methods answer a fresh array and never
+  touch the receiver: `slice` (a negative bound counts from the end, then
+  clamps, and `end` never lands before `start`), `concat` (an argument that is
+  not an array is the VM's `concat() expects an array`), `reversed` and
+  `clone`. A range answers `contains` (the membership helper with the range as
+  the haystack) and `toArray` (the integers in the range's own direction,
+  refused above ten million with the VM's sentence). A map answers its entries
+  as the callee first -- a field, or a plain map's own key, which is the VM's
+  `memberGet` order -- then `has`/`get`/`set`/`delete`/`clear`/`merge` and
+  `keys`/`values`/`entries`. `get` asks presence before it reads, because a
+  present key may hold nil; `delete` moves the tail down a slot and drops the
+  index; `merge` writes through the one key store, so an existing key is
+  updated rather than duplicated. The `in` opcode is lowered. What is still
+  missing is the callback methods (`map`, `filter`, `each`, `find`, `any`,
+  `all`, `reduce`, `sort`, `sorted`, `sum`); the bound-method surface beyond
+  the inlined string fast path (item 56), which is also what the type-tagged
+  map *method* keys need
   (item 50) and the struct/callback/variadic half of the extern thunk
   (item 28); the `-r` merge itself works -- `linkRelocatableMachO` re-emits
   each relocation with the type, the pcrel bit and the length the input

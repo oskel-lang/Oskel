@@ -501,8 +501,24 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     register). `tests/native_build_arm64.oskl` and `arm64_runtime_test`'s
     `kArrayMethodsSource` pin the whole surface, and the image matches the VM
     byte for byte in the Unicorn harness.
-    Still open: the map methods (`m.keys`, `m.values`, `m.has`, `m.delete`) and
-    a range's `contains`/`toArray`, and a map key that is not a string
+    The copying methods followed: `slice` (a negative bound counts from the end
+    and then clamps, and `end` never lands before `start`), `concat` (a
+    non-array argument raises the VM's `concat() expects an array`), `reversed`
+    and `clone` each answer a fresh array. A range answers `contains` through
+    the same membership helper `in` uses and `toArray` in the range's own
+    direction, refused above ten million with the VM's sentence. The map
+    methods are `has`, `get`, `set`, `delete`, `clear`, `merge`, `keys`,
+    `values` and `entries`: the entries are the callee first (a field, or a
+    plain map's own key -- the VM's `memberGet` order), `get` asks presence
+    before it reads so a key holding nil answers nil rather than the default,
+    `delete` moves the tail down a slot and drops the hash index, and `merge`
+    writes through the one key store so an existing key is updated.
+    `keys`/`entries` answer the canonical key, which is the text itself for a
+    string key -- the canonicalisation item below is what a non-string key
+    still diverges on.
+    Still open: the callback methods (`map`, `filter`, `each`, `find`, `any`,
+    `all`, `reduce`, `sort`, `sorted`, `sum`), and a map key that is not a
+    string
     (`{1: "a"}` builds and `m[1]` answers, because the x86-64 backend stores a
     boxed key; arm64 canonicalises every key to text and reports
     `map keys must be strings`); the bound-method surface beyond the inlined

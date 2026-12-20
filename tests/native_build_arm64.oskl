@@ -355,3 +355,37 @@ let grown = [];
 for i in 0..20 { grown.push(i); }
 print(len(grown), grown.indexOf(19), grown.contains(20), grown.pop(), len(grown));
 print(grown.join(","));
+
+// `slice` counts a negative bound from the end and clamps; `concat`,
+// `reversed` and `clone` answer a fresh array and never touch the receiver.
+let parts = [3, 1, 2];
+print(parts.slice(1), parts.slice(0, 2), parts.slice(-2), parts.slice(1, 1));
+print(parts.slice(9), parts.slice(-9, -1), parts.slice(2, 1));
+print(parts.concat([7, 8]), parts.concat([]));
+print(parts.reversed(), parts.clone(), parts);
+let copy = parts.slice(0, 2);
+copy.push(9);
+print(parts, copy);
+
+// A range converts to an array in its own direction, and answers `contains`
+// through the same membership helper `in` uses.
+print((2..=5).toArray(), (5..2).toArray(), (3..3).toArray());
+print((2..=5).contains(3), (2..=5).contains(6), (5..2).contains(4));
+
+// The map methods: `keys`/`values`/`entries` walk the entries in insertion
+// order, `get` tells an absent key from a key holding nil, and `delete` moves
+// the tail down a slot.
+let table = { a: 1, b: 2 };
+print(table.keys(), table.values(), table.entries());
+print(table.has("a"), table.has("z"), "a" in table);
+print(table.get("b"), table.get("z"), table.get("z", 42));
+let nilValue = { k: nil };
+print(nilValue.has("k"), nilValue.get("k"), nilValue.get("k", 7));
+print(table.set("c", 3), table);
+print(table.delete("a"), table.delete("a"), table);
+print(table.merge({ d: 4, b: 20 }), table);
+print(table.clone(), table);
+print(table.clear(), table);
+print({}.keys(), {}.values(), {}.entries());
+let entries = table.entries();
+print(len(entries), table.has("d"));

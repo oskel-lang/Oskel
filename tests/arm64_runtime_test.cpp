@@ -540,6 +540,24 @@ static const char* const kExternSource =
     "print(len(grown), grown.indexOf(19), grown.contains(20), grown.pop(), len(grown));\n"
     "print(grown.join(\",\"));\n";
 
+// `slice`/`concat`/`reversed`/`clone`, a range's `toArray`/`contains` and the
+// map methods: the keys and values walk the entries in insertion order, `get`
+// tells an absent key from one holding nil, and `delete` moves the tail down.
+[[maybe_unused]] static const char* const kCollectionMethodsSource =
+    "let parts = [3, 1, 2];\n"
+    "print(parts.slice(1), parts.slice(0, 2), parts.slice(-2), parts.slice(1, 1));\n"
+    "print(parts.slice(9), parts.slice(-9, -1), parts.slice(2, 1));\n"
+    "print(parts.concat([7, 8]), parts.reversed(), parts.clone(), parts);\n"
+    "print((2..=5).toArray(), (5..2).toArray(), (2..=5).contains(3), (2..=5).contains(6));\n"
+    "let table = { a: 1, b: 2 };\n"
+    "print(table.keys(), table.values(), table.entries());\n"
+    "print(table.has(\"a\"), table.has(\"z\"), table.get(\"b\"), table.get(\"z\"), "
+    "table.get(\"z\", 42));\n"
+    "print(table.set(\"c\", 3));\n"
+    "print(table.delete(\"a\"), table.delete(\"a\"), table);\n"
+    "print(table.merge({ d: 4, b: 20 }), table);\n"
+    "print(table.clear(), table, {}.keys());\n";
+
 [[maybe_unused]] static const char* const kMembershipSource =
     "let xs = [1, 2, 3];\n"
     "print(2 in xs, 5 in xs);\n"
@@ -716,6 +734,21 @@ static void testExecution() {
            "20 19 false 19 19\n"
            "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18\n",
            "the array-method image matches the VM");
+
+  const arm64::Arm64Image collectionImage =
+      arm64::lowerArm64Program(compileSource(kCollectionMethodsSource));
+  runImage(linkProgram(collectionImage),
+           "[1, 2] [3, 1] [1, 2] []\n"
+           "[] [3, 1] []\n"
+           "[3, 1, 2, 7, 8] [2, 1, 3] [3, 1, 2] [3, 1, 2]\n"
+           "[2, 3, 4, 5] [5, 4, 3] true false\n"
+           "[\"a\", \"b\"] [1, 2] [[\"a\", 1], [\"b\", 2]]\n"
+           "true false 2 nil 42\n"
+           "{\"a\": 1, \"b\": 2, \"c\": 3}\n"
+           "true false {\"b\": 2, \"c\": 3}\n"
+           "{\"b\": 20, \"c\": 3, \"d\": 4} {\"b\": 20, \"c\": 3, \"d\": 4}\n"
+           "{} {} []\n",
+           "the collection-method image matches the VM");
 
   // A map's literal/index key: a non-string key is rendered through `str`, so
   // `{1: ...}` and `{"1": ...}` name one entry, and a string that begins with
