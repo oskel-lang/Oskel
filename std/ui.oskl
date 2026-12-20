@@ -857,13 +857,33 @@ fn layoutWith(root: any, width: int, height: int, measure: function): void {
 }
 
 // The draw commands for a laid-out tree, in paint order.
+//
+// Every call allocates its own list and its own commands, so a caller may hold
+// the result for as long as it likes. A renderer that rebuilds the list every
+// frame uses `commandsReused` instead.
 /** Returns the display list for the laid-out tree. */
 @MustUse
 fn commands(root: any): array {
   _applyRootFont(root);
-  let out = [];
+  let out = internal.beginFreshCommands();
   root.collect(out);
   return out;
+}
+
+// The same display list, built into the buffer from two frames ago.
+//
+// The commands it returns are valid until the call after the next one, which
+// is exactly what a renderer needs: it keeps the previous list to hand to
+// `damage` and builds the next one, and the third frame overwrites the first
+// list nobody holds any more. The list is identical to what `commands` would
+// return for the same tree, so a renderer may mix the two.
+/** Returns the display list, reusing the buffer from two frames ago. */
+@MustUse
+fn commandsReused(root: any): array {
+  _applyRootFont(root);
+  let out = internal.beginReusedCommands();
+  root.collect(out);
+  return internal.endReusedCommands(out);
 }
 
 // The widget tree as plain data: each node's kind, its laid-out frame and its

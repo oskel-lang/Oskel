@@ -168,7 +168,7 @@ class Target {
 
   fn frame(root): bool {
     framesExamined = framesExamined + 1;
-    let commands = ui.commands(root);
+    let commands = ui.commandsReused(root);
     let damage = ui.damage(self.previous, commands, self.logicalWidth,
     self.logicalHeight);
     if (len(damage) == 0) {

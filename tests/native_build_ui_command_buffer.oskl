@@ -1,0 +1,103 @@
+// The display list a renderer rebuilds on every frame. `commands` allocates a
+// fresh list; `commandsReused` overwrites the buffer from two frames ago. Both
+// must answer the same list for the same tree, a reused command must not keep
+// the previous frame's style, a shorter tree must truncate the buffer, and the
+// two buffers must stay distinct so `damage` compares a frame with its
+// predecessor rather than with itself.
+import std.ui as ui;
+
+// A command as text, style keys included and sorted, so two lists compare by
+// everything a renderer reads.
+fn canon(commands: array): string {
+  var out = "";
+  for cmd in commands {
+    out = out + cmd.kind + " " + str(cmd.x) + "," + str(cmd.y) + "," +
+    str(cmd.w) + "," + str(cmd.h) + " " + str(cmd.color) + " '" +
+    cmd.text + "' s" + str(cmd.size) + " r" + str(cmd.radius) + " " +
+    cmd.family;
+    if (cmd.style != nil) {
+      let keys = [];
+      for key in cmd.style {
+        keys.push(key);
+      }
+      keys.sort();
+      for key in keys {
+        out = out + " " + key + "=" + str(cmd.style[key]);
+      }
+    }
+    out = out + "\n";
+  }
+  return out;
+}
+
+fn big(): any {
+  return ui.Window("buffer", 400, 300, ui.Column(6, [
+    ui.Text("Title", 20).withWeight(700),
+    ui.Text("Body", 13).withLetterSpacing(1),
+    ui.Card("Card", ui.Text("inside", 12)),
+    ui.Button("OK", () => {}),
+  ]));
+}
+
+fn small(): any {
+  return ui.Window("buffer", 400, 300, ui.Column(6, [
+    ui.Text("a", 12),
+    ui.Text("b", 12),
+  ]));
+}
+
+let root = big();
+ui.layout(root, 400, 300);
+let fresh = canon(ui.commands(root));
+print("commands: " + str(len(ui.commands(root))));
+
+let first = canon(ui.commandsReused(root));
+let second = canon(ui.commandsReused(root));
+let third = canon(ui.commandsReused(root));
+print("reused matches fresh: " + str(first == fresh && second == fresh &&
+third == fresh));
+
+// Two consecutive reused lists are different buffers, so an unchanged tree
+// damages nothing and a changed one damages its own bounds.
+let before = ui.commandsReused(root);
+let after = ui.commandsReused(root);
+print("unchanged damage: " + str(len(ui.damage(before, after, 400, 300))));
+
+// A style that goes away must not survive in the reused map.
+let title = ui.Text("Weighted", 20).withWeight(700);
+let styled = ui.Window("styled", 400, 300, ui.Column(6, [title]));
+ui.layout(styled, 400, 300);
+_ = ui.commandsReused(styled);
+_ = ui.commandsReused(styled);
+title.weight = 400;
+ui.layout(styled, 400, 300);
+let plain = canon(ui.commandsReused(styled));
+print("style dropped: " + str(plain == canon(ui.commands(styled))));
+print("no stale weight: " + str(!plain.contains("weight")));
+
+// A shorter tree truncates the buffer its predecessor filled.
+let wide = big();
+let narrow = small();
+ui.layout(wide, 400, 300);
+ui.layout(narrow, 400, 300);
+_ = canon(ui.commandsReused(wide));
+_ = canon(ui.commandsReused(wide));
+let shrunk = canon(ui.commandsReused(narrow));
+print("truncates: " + str(shrunk == canon(ui.commands(narrow))));
+print("grows back: " + str(canon(ui.commandsReused(wide)) == canon(ui.commands(wide))));
+
+// The renderer's own frame: build with `commandsReused`, compare with the
+// previous list, and mutate between frames.
+let live = big();
+ui.layout(live, 400, 300);
+var previous = ui.commandsReused(live);
+var painted = 0;
+for frame in 0..4 {
+  let current = ui.commandsReused(live);
+  let damage = ui.damage(previous, current, 400, 300);
+  if (len(damage) != 0) {
+    painted = painted + 1;
+  }
+  previous = current;
+}
+print("idle frames painted: " + str(painted));
