@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "include/core/SkBlurTypes.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkData.h"
 #include "include/core/SkFont.h"
@@ -26,7 +27,7 @@
 #include "include/core/SkRRect.h"
 #include "include/core/SkSamplingOptions.h"
 #include "include/core/SkSurface.h"
-#include "include/effects/SkGradientShader.h"
+#include "include/effects/SkGradient.h"
 
 #if defined(_WIN32)
 // The DirectWrite font manager needs COM on the calling thread, and `ole32` is
@@ -200,10 +201,17 @@ inline void fillGradientRect(SkCanvas* canvas, const SkRect& rect, float radius,
       SkPoint::Make(rect.fLeft, rect.fTop),
       vertical ? SkPoint::Make(rect.fLeft, rect.fBottom) : SkPoint::Make(rect.fRight, rect.fTop),
   };
-  const SkColor colors[2] = {from, to};
+  // The pinned Skia has no `SkGradientShader`: a two-stop fill is the modern
+  // `SkShaders::LinearGradient` over a `SkGradient` description. The interpolation
+  // is premul, which is what the legacy `MakeLinear` did.
+  const SkColor4f colors[2] = {SkColor4f::FromColor(from), SkColor4f::FromColor(to)};
+  SkGradient::Interpolation interpolation;
+  interpolation.fInPremul = SkGradient::Interpolation::InPremul::kYes;
+  const SkGradient gradient(SkGradient::Colors(SkSpan<const SkColor4f>(colors), SkTileMode::kClamp),
+                            interpolation);
   SkPaint paint;
   paint.setAntiAlias(true);
-  paint.setShader(SkGradientShader::MakeLinear(points, colors, nullptr, 2, SkTileMode::kClamp));
+  paint.setShader(SkShaders::LinearGradient(points, gradient));
   canvas->drawRRect(roundedRect(rect, radius, corners), paint);
 }
 
