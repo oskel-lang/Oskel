@@ -468,11 +468,18 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `0x` only for base 16, so a copied `0b` stopped the parse and
     `int("0b101")` failed); `trim`/`trimStart`/`trimEnd` walk the Unicode
     whitespace set instead of the ASCII one; and `==` on two errors compares
-    the code and the message text rather than the payload addresses.
+    the code and the message text rather than the payload addresses. The arity
+    guard's `oskel: ` prefix is emitted only when the chunk carries a source
+    path: a chunk without one interns neither the prefix nor the position blob,
+    and naming them failed the lowering with `arm64: unknown label` (the same
+    guard `oskel_fail` already had).
     Still open: the rest of the collection methods (`xs.push`,
-    `m.keys`, a range's `contains`/`toArray`) and the `in` opcode, the
-    bound-method
-    surface beyond the inlined string fast path (item 56), which is also what
+    `m.keys`, a range's `contains`/`toArray`) and the `in` opcode (opcode 37 is
+    rejected as "not lowered yet"), and a map key that is not a string
+    (`{1: "a"}` builds and `m[1]` answers, because the x86-64 backend stores a
+    boxed key; arm64 canonicalises every key to text and reports
+    `map keys must be strings`); the bound-method surface beyond the inlined
+    string fast path (item 56), which is also what
     the type-tagged map *method* keys need (item 50), the
     struct/callback/variadic half of the extern thunk (HFA, a small non-HFA
     struct in x0/x1, a larger one through memory or a hidden x8 `sret`, and
