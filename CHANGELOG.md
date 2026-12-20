@@ -10,6 +10,13 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.collections` gains `Table`, `TrieSet` and `SortedMultiSet`.**
+  `Table` indexes cells by a row and a column key, keeps both key orders and
+  answers rows, columns, cell sets, counts and `transpose()`. `TrieSet` is the
+  conventional set spelling of `Trie`, and `SortedMultiSet` the conventional
+  spelling of `TreeBag`; both delegate to the existing implementation.
+  `tests/167_std_table_trie_set.oskl` pins the VM, native and WebAssembly
+  output.
 - **`--subsystem console|windows` on `oskel build`, `oskelc` and `oskelld`.**
   The flag sets the PE32+ subsystem of a hosted Windows image: `windows` (2) is
   the GUI subsystem, whose loader creates no console, and `console` (3) is the

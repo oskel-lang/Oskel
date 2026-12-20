@@ -1,0 +1,92 @@
+/**
+ * `std.collections.TrieSet` is a class module: one file, one public class. The
+ * PascalCase file name is what makes `import std.collections.TrieSet;` bind
+ * the class itself instead of the module table (docs/language.md §18.6).
+ *
+ * A set of strings stored in a prefix tree. It is the conventional set
+ * spelling of `Trie` and delegates to one.
+ *
+ *   import std.collections.TrieSet;
+ *
+ *   let s = TrieSet();
+ *   s.add("car").add("cart").add("cat");
+ *   s.contains("car")     // true
+ *   s.startsWith("ca")    // true
+ *   s.words()             // ["car", "cart", "cat"]
+ *
+ * `words()` walks the children in insertion order, not sorted order.
+ */
+import std.collections.Trie;
+
+/** A prefix tree of strings. */
+class TrieSet {
+  _trie: Trie;
+
+  /** Creates an empty trie set. */
+  fn init(): void {
+    self._trie = Trie();
+  }
+
+  /** Inserts `word` and returns the set, for chaining. */
+  fn insert(word: string): TrieSet {
+    self._trie.insert(word);
+    return self;
+  }
+
+  /** Alias of `insert`, for the set surface. */
+  fn add(word: string): TrieSet {
+    return self.insert(word);
+  }
+
+  /** True when `word` is stored. */
+  fn contains(word: string): bool {
+    return self._trie.contains(word);
+  }
+
+  /** True when any stored word starts with `prefix`. */
+  fn startsWith(prefix: string): bool {
+    return self._trie.startsWith(prefix);
+  }
+
+  /** Removes `word`; returns whether it was present. */
+  fn remove(word: string): bool {
+    return self._trie.remove(word);
+  }
+
+  /** Returns every word in depth-first insertion order. */
+  fn words(): array {
+    return self._trie.words();
+  }
+
+  /** Alias of `words`. */
+  fn keys(): array {
+    return self._trie.keys();
+  }
+
+  /** Alias of `words`, for the set surface. */
+  fn toArray(): array {
+    return self._trie.words();
+  }
+
+  /** Calls `f(word)` for every word. */
+  fn each(f: function): TrieSet {
+    self._trie.each(f);
+    return self;
+  }
+
+  /** Returns how many distinct words the set holds. */
+  fn size(): int {
+    return self._trie.size();
+  }
+
+  /** True when the set holds no words. */
+  fn isEmpty(): bool {
+    return self._trie.isEmpty();
+  }
+
+  /** Empties the set and returns it. */
+  fn clear(): TrieSet {
+    self._trie.clear();
+    return self;
+  }
+}

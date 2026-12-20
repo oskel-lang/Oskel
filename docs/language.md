@@ -4771,10 +4771,13 @@ import std.collections.SkipListMap;
 import std.collections.SortedBag;
 import std.collections.TreeBag;
 import std.collections.TreeMultiSet;
+import std.collections.SortedMultiSet;
 import std.collections.MultiMap;
 import std.collections.TreeMultiMap;
 import std.collections.Bimap;
+import std.collections.Table;
 import std.collections.Trie;
+import std.collections.TrieSet;
 import std.collections.TrieMap;
 import std.collections.UnionFind;
 import std.collections.BitSet;
@@ -4833,12 +4836,15 @@ or WebAssembly program must not import the concurrent facade.
 | `SortedBag(less)` | ordered multiset | `add`, `addN`, `count`, `contains`, `remove`, `removeAll`, `first`, `firstOr`, `last`, `lastOr`, `size`, `uniqueSize`, `isEmpty`, `clear`, `toArray`, `unique`, `toMap`, `each` |
 | `TreeBag(less)` | AVL-ordered multiset | the `SortedBag` surface |
 | `TreeMultiSet(less)` | conventional `TreeBag` spelling | the `SortedBag` surface |
+| `SortedMultiSet(less)` | conventional `TreeBag` spelling | the `SortedBag` surface |
 | `Graph()` | undirected weighted graph | `addVertex`, `addEdge`, `addWeightedEdge`, `hasVertex`, `hasEdge`, `weight`, `removeVertex`, `removeEdge`, `vertices`, `neighbors`, `degree`, `bfs`, `dfs`, `hasPath`, `components`, `shortestDistance`, `shortestPath`, `size`, `edgeCount`, `isEmpty`, `clear` |
 | `Digraph()` | directed weighted graph | the `Graph` surface plus `inNeighbors`, `inDegree` and `topologicalSort`; `components` is weak |
 | `MultiMap()` | key to many values | `put`/`add`, `get`, `getOr`, `containsKey`, `containsEntry`, `remove`, `removeValue`, `keys`, `values`, `entries`, `size`, `keyCount`, `isEmpty`, `clear`, `each` |
 | `TreeMultiMap(less)` | comparator-ordered key to many values | `put`/`add`, `get`, `getOr`, `containsKey`, `containsEntry`, `remove`, `removeValue`, `keys`, `values`, `entries` (`[key, values]`), `pairs` (`[key, value]`), `firstKey`, `lastKey`, `firstEntry`, `lastEntry`, `size`, `keyCount`, `isEmpty`, `height`, `clear`, `each`, plus the `NavigableMap` key/entry and range forms |
 | `Bimap()` | bijective map | `put`, `forcePut`, `get`, `getOr`, `getKey`, `getKeyOr`, `hasKey`/`containsKey`, `hasValue`/`containsValue`, `containsEntry`, `removeKey`/`remove`, `removeValue`, `keys`, `values`, `entries`, `inverse`, `size`, `isEmpty`, `clear`, `each` |
+| `Table()` | row/column table | `put`, `get`, `getOr`, `has`/`contains`, `remove`, `removeRow`, `removeColumn`, `row`, `rowEntries`, `column`, `columnEntries`, `rowKeys`, `columnKeys`, `cells`/`cellSet`, `rowSize`, `columnSize`, `rowCount`, `columnCount`, `size`, `isEmpty`, `clear`, `each`, `transpose` |
 | `Trie()` | string prefix tree | `insert`, `contains`, `startsWith`, `remove`, `words`/`keys`, `size`, `isEmpty`, `clear`, `each` |
+| `TrieSet()` | conventional `Trie` spelling | `add`/`insert`, `contains`, `startsWith`, `remove`, `words`/`keys`/`toArray`, `size`, `isEmpty`, `clear`, `each` |
 | `TrieMap()` | string-key prefix map | `put`, `get`, `getOr`, `has`, `remove`, `keys`, `values`, `entries`, `keysWithPrefix`, `valuesWithPrefix`, `entriesWithPrefix`, `startsWith`, `longestPrefixOf`, `size`, `isEmpty`, `clear`, `each` |
 | `UnionFind()` | disjoint sets | `add`, `find`, `union`, `connected`, `componentSize`, `componentCount`, `size`, `groups`, `clear` |
 | `BitSet()` | integer bit set | `add`, `addAll`, `remove`, `toggle`, `has`, `count`/`size`, `isEmpty`, `union`, `intersection`, `difference`, `isSubsetOf`, `equals`, `clear`, `toArray`, `each` |
