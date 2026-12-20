@@ -430,10 +430,23 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     does not -- now agree in every field `codesign -d` prints
     (`CodeDirectory v=20400 flags=0x20002 hashes=N+0`, `VersionPlatform=1`,
     `Executable Segment base=0 limit=<__TEXT> flags=0x1`, `Page size=4096`).
-    What is left is therefore something the kernel reads and `codesign` does
-    not, and it needs an arm64 macOS host: `lldb` on the killed image, or a
-    byte diff of those two images (`otool -l` already shows the same segment
-    table and load-command set). The pointer builtins
+    **Solved: the image was not PIE.** arm64 macOS requires position
+    independence (`ld` refuses `-no_pie` for the architecture) and the kernel
+    kills a non-PIE `MH_EXECUTE` at exec with SIGKILL and no diagnostic at all
+    -- which is why every signature check passed and why the unified log, once
+    CI could read it, had no AMFI entry, no dyld message and no
+    `cs_invalid_page` naming the image. The arm64 header now carries
+    `MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE` (`0x200085`) and the
+    x86-64 half keeps its historical flags byte for byte. The images execute on
+    `macos-latest` now, and what is left is the runtime itself:
+    `arm64_runtime_test` reports twelve mismatches -- float/double printing,
+    `str()` over the scalar types, `int`/`float`/`bool`/`isError`, string
+    concat/length/indexing/iteration/comparison, `trim`/`trimStart`/`trimEnd`,
+    `ord()` on a multi-character string, `assert()` with a non-string message,
+    and the container, map-key, bit-cast, pointer and math images (the math one
+    dies with signal 11). Several of those images print nothing at all, so the
+    first thing to establish on an arm64 host is where they die, not which
+    byte of text differs. The pointer builtins
     landed too (`cstring`, `buffer`, `bufferPtrAt`, `cstr`, `byteLen`,
     `loadByte`, `storeByte`, `intToPtr`, `ptrToInt`, `free`) with the arena pair
     (`arenaMark` answers 0 and `arenaRelease` is a no-op, because an image
@@ -1289,7 +1302,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 13. **[P2]** Add `elf_test.cpp` for non-empty `rodata`, `entryOffset != 0` and
     the error paths.
 
-17. **[P1]** `native_build_blocking_collections` hung once under
+19. **[P1]** `native_build_blocking_collections` hung once under
     `ctest --parallel 6`: the VM process sat at 0:00 CPU with the fixture's
     first lines done, so it was parked, not spinning. It does not reproduce --
     three runs alone and six concurrently all exit 0 in under a second -- so the
