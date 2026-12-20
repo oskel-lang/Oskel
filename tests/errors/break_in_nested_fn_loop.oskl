@@ -1,0 +1,13 @@
+// expect-exit: 65
+// expect-message: 'break' outside of a loop
+// A function declared inside a loop body has no loop of its own: its proto
+// starts with an empty loop stack, so `break` is rejected. The diagnostic is
+// not the point of the fixture -- the compiler used to segfault while unwinding
+// it, because the nested compile moves the loop stack out and the enclosing
+// `for`'s guard then popped an entry that no longer existed. `fuzz_parser`
+// found it; the same shape is a corpus seed.
+var total = 0;
+for (var i = 5; i < 10; i++) {
+  var g = (f) => { break; };
+}
+print(total);

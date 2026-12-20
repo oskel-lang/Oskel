@@ -436,18 +436,32 @@ class Compiler {
   class LoopScope {
    public:
     LoopScope(std::vector<Loop>& loops, size_t deferMinDepth, std::string label = {})
-        : loops_(loops) {
+        : loops_(loops), depth_(loops.size()) {
       loops_.push_back(Loop{});
       loops_.back().deferMinDepth = deferMinDepth;
       loops_.back().label = std::move(label);
     }
-    ~LoopScope() { loops_.pop_back(); }
+    /**
+     * Truncates back to the depth this guard recorded rather than popping one
+     * entry. A nested function or module body moves the whole stack out while it
+     * compiles, and a compile error inside it throws before the move is undone,
+     * so the stack this guard pushed onto can already be empty here -- a bare
+     * `pop_back()` then destroyed an element before `data()` and the compiler
+     * segfaulted on a `break` inside a lambda declared in a loop body.
+     */
+    ~LoopScope() {
+      if (loops_.size() > depth_) loops_.resize(depth_);
+    }
     LoopScope(const LoopScope&) = delete;
     LoopScope& operator=(const LoopScope&) = delete;
-    Loop finish() { return std::move(loops_.back()); }
+    Loop finish() {
+      if (loops_.size() <= depth_) return Loop{};
+      return std::move(loops_.back());
+    }
 
    private:
     std::vector<Loop>& loops_;
+    size_t depth_;
   };
 
   /**
