@@ -381,6 +381,44 @@ fn scrollIntoView(root: any, target: any): bool {
   return changed;
 }
 
+// Frame cost: a renderer rebuilds the display list on every frame, and a fresh
+// map per command is what that mostly pays for. `beginReusedCommands` hands
+// back the buffer from two frames ago and `pushRound` overwrites the maps it
+// already holds, so the list a renderer sees is identical while the allocation
+// is gone. Two buffers, not one: the window keeps the previous list to hand to
+// `damage`, and a single buffer would compare against itself and answer "no
+// damage".
+var _commandBuffers: array = [[], []];
+var _commandBuffer: int = 0;
+var _commandCursor: int = 0;
+var _reusingCommands: bool = false;
+
+// The buffer the next `collect` fills. Its commands are valid until the call
+// after the next one.
+fn beginReusedCommands(): array {
+  _commandBuffer = 1 - _commandBuffer;
+  _commandCursor = 0;
+  _reusingCommands = true;
+  return _commandBuffers[_commandBuffer];
+}
+
+// Ends a reused collection, dropping the commands the buffer's previous use
+// left past the cursor, and returns to the fresh-map path.
+fn endReusedCommands(out: array): array {
+  while (len(out) > _commandCursor) {
+    _ = out.pop();
+  }
+  _reusingCommands = false;
+  return out;
+}
+
+// A fresh list for `commands`, which keeps the historical contract: every call
+// allocates its own commands and a caller may hold the result indefinitely.
+fn beginFreshCommands(): array {
+  _reusingCommands = false;
+  return [];
+}
+
 fn push(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, content: string, size: int): map {
   return pushRound(out, kind, x, y, w, h, color, content, size, 0);
 }
@@ -399,20 +437,30 @@ fn push(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, co
 //   shadowColor, shadowBlur, shadowDy  an elevation (see `withShadow`)
 fn pushRound(out: array, kind: string, x: int, y: int, w: int, h: int,
 color: int, content: string, size: int, radius: int): map {
-  let command = {
-    kind: kind,
-    x: x,
-    y: y,
-    w: w,
-    h: h,
-    color: color,
-    text: content,
-    size: size,
-    radius: radius,
-    family: defaultFamily,
-    fontFile: defaultFile,
-  };
-  out[len(out)] = command;
+  var command: any = nil;
+  if (_reusingCommands && _commandCursor < len(out)) {
+    command = out[_commandCursor];
+    // A style map belongs to one command, so a reused one must not keep the
+    // previous frame's weight, shadow or gradient.
+    if (command.style != nil) {
+      command.delete("style");
+    }
+  } else {
+    command = {};
+    out[len(out)] = command;
+  }
+  command.kind = kind;
+  command.x = x;
+  command.y = y;
+  command.w = w;
+  command.h = h;
+  command.color = color;
+  command.text = content;
+  command.size = size;
+  command.radius = radius;
+  command.family = defaultFamily;
+  command.fontFile = defaultFile;
+  _commandCursor = _commandCursor + 1;
   return command;
 }
 

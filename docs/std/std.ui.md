@@ -113,6 +113,10 @@ Lays `root` out, measuring text with `measure`.
 
 Returns the display list for the laid-out tree.
 
+### `commandsReused(root: any): array`
+
+Returns the display list, reusing the buffer from two frames ago.
+
 ### `describe(root: any): map`
 
 Returns the laid-out tree as nested maps of kind, frame and children.

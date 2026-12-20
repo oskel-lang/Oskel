@@ -49,6 +49,12 @@ the facade never re-exports it.
 
 ### `scrollIntoView(root: any, target: any): bool`
 
+### `beginReusedCommands(): array`
+
+### `endReusedCommands(out: array): array`
+
+### `beginFreshCommands(): array`
+
 ### `push(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, content: string, size: int): map`
 
 ### `pushRound(out: array, kind: string, x: int, y: int, w: int, h: int, color: int, content: string, size: int, radius: int): map`

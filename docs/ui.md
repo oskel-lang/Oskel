@@ -207,6 +207,15 @@ if (button != nil) {
 }
 ```
 
+`commands` allocates a fresh list and a fresh map per command, so a caller may
+hold the result for as long as it likes. A renderer that rebuilds the list every
+frame calls `commandsReused` instead: it fills the buffer from two frames ago
+and overwrites the commands it already holds, which halves the cost of the
+build (`docs/ui-frame-cost.md` has the measurement). The list is identical to
+what `commands` answers, but it is only valid until the call after the next
+one, so a renderer keeps the previous list for `damage` and builds the next
+frame into the other buffer.
+
 ## Display-list style
 
 A command carries a `style` map for the fields a flat rectangle cannot express.
