@@ -538,8 +538,7 @@ static const char* const kExternSource =
     "let grown = [];\n"
     "for i in 0..20 { grown.push(i); }\n"
     "print(len(grown), grown.indexOf(19), grown.contains(20), grown.pop(), len(grown));\n"
-    "print(grown.join(\",\"));\n"
-;
+    "print(grown.join(\",\"));\n";
 
 [[maybe_unused]] static const char* const kMembershipSource =
     "let xs = [1, 2, 3];\n"

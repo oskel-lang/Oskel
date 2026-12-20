@@ -297,9 +297,9 @@ struct Runtime {
   Encoder::Label infText;       // "inf", for the accepted non-finite spellings
   Encoder::Label infinityText;  // "infinity"
   Encoder::Label nanText;       // "nan"
-  Message badInPrefix;        // operator 'in' is not supported for '
-  Message badInMid;           // ' and '
-  Message badInTail;          // '
+  Message badInPrefix;          // operator 'in' is not supported for '
+  Message badInMid;             // ' and '
+  Message badInTail;            // '
   Message strMembershipOperand;
   Message rangeIntType;
   Message insertRangePrefix;    // insert() index out of range (length
@@ -333,13 +333,13 @@ struct Runtime {
   Encoder::Label arrayPush;   // (array, argc, window) -> x0 the array
   Encoder::Label arrayPop;    // (array) -> x0 tag, x1 payload
   Encoder::Label arrayShift;  // (array) -> x0 tag, x1 payload
-  Encoder::Label arrayUnshift;// (array, tag, payload) -> x0 the array
-  Encoder::Label arrayInsert; // (array, index, tag, payload) -> x0 the array
+  Encoder::Label arrayUnshift;   // (array, tag, payload) -> x0 the array
+  Encoder::Label arrayInsert;    // (array, index, tag, payload) -> x0 the array
   Encoder::Label arrayRemoveAt;  // (array, index) -> x0 tag, x1 payload
-  Encoder::Label arrayClear;  // (array) -> x0 the array
-  Encoder::Label arrayIndexOf;// (array, tag, payload) -> x0 the index, -1 absent
-  Encoder::Label arrayJoin;   // (array, separator or 0) -> x0 AotString*
-  Encoder::Label emptyString; // the AotString a join starts from
+  Encoder::Label arrayClear;     // (array) -> x0 the array
+  Encoder::Label arrayIndexOf;   // (array, tag, payload) -> x0 the index, -1 absent
+  Encoder::Label arrayJoin;      // (array, separator or 0) -> x0 AotString*
+  Encoder::Label emptyString;    // the AotString a join starts from
   Encoder::Label strEq;       // long oskel_string_equal(AotString* a, AotString* b)
   Encoder::Label concat;      // (aTag, aStr, bTag, bStr) -> x0 tag, x1 AotString*
   Encoder::Label utf8Length;  // long oskel_utf8_length(AotString* s)
@@ -6964,7 +6964,7 @@ void emitArrayShift(Encoder& e, Encoder::Label label) {
   e.ldrUoff(21, 19, static_cast<std::uint32_t>(kAotArrayItemsOffset));
   e.ldrUoff(23, 21, 0);  // the item the call answers
   e.ldrUoff(24, 21, 8);
-  e.movz(22, 1);         // source index
+  e.movz(22, 1);  // source index
   e.bind(loop);
   e.cmpReg(22, 20);
   e.bCond(Encoder::Ge, shifted);
@@ -7147,7 +7147,7 @@ void emitArrayRemoveAt(Encoder& e, Encoder::Label label, const Runtime& rt) {
   e.addReg(9, 22, 9);
   e.ldrUoff(23, 9, 0);  // the item the call answers
   e.ldrUoff(24, 9, 8);
-  e.movReg(25, 20);     // source index
+  e.movReg(25, 20);  // source index
   e.addImm(25, 25, 1);
   e.bind(loop);
   e.cmpReg(25, 21);
@@ -9101,11 +9101,9 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         // R[a] = R[b] in R[c]: the needle in R[b], the haystack in R[c].
         const Runtime& rt = requireRuntime();
         e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.b));
-        e.ldrUoff(1, kRegFileBase,
-                  static_cast<std::uint32_t>(kSlotSize * ins.b + kSlotPayload));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.b + kSlotPayload));
         e.ldrUoff(2, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.c));
-        e.ldrUoff(3, kRegFileBase,
-                  static_cast<std::uint32_t>(kSlotSize * ins.c + kSlotPayload));
+        e.ldrUoff(3, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.c + kSlotPayload));
         e.bl(rt.contains);
         emitStore(e, ins.a, 0, 1);
         break;
@@ -11321,8 +11319,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   rt.badInPrefix = addStringMessage(e, blobs, "operator 'in' is not supported for '");
   rt.badInMid = addStringMessage(e, blobs, "' and '");
   rt.badInTail = addStringMessage(e, blobs, "'");
-  rt.strMembershipOperand =
-      addMessage(e, blobs, "string membership requires a string operand");
+  rt.strMembershipOperand = addMessage(e, blobs, "string membership requires a string operand");
   rt.rangeIntType = addMessage(e, blobs, "range membership requires an integer");
   rt.insertRangePrefix = addStringMessage(e, blobs, "insert() index out of range (length ");
   rt.removeAtRangePrefix = addStringMessage(e, blobs, "removeAt() index out of range (length ");
