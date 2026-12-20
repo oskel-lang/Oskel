@@ -390,12 +390,29 @@ endif()
 # one is copied beside the build so `ui_runtime.cpp` finds it in a checkout, and
 # installed under `lib/oskel/ui` for the released engine.
 option(OSKEL_ENABLE_SDL3 "Enable SDL3 for the standard UI backend" ON)
+option(OSKEL_ENABLE_STATIC_UI "Build the optional static UI bundle" ON)
+set(OSKEL_UI_STATIC_FLAGS "" CACHE STRING
+    "Newline-separated linker flags for --static-ui (empty: platform default)")
 set(OSKEL_SDL3_FOUND FALSE)
+set(OSKEL_SDL3_STATIC_TARGET "")
+# A packaging step that builds SDL3 twice can name the static archive here when
+# `find_package` selected the shared one. A vcpkg static triplet instead exports
+# `SDL3::SDL3-static`, which the block below picks up directly.
+set(OSKEL_SDL3_STATIC_LIB "" CACHE FILEPATH
+    "Static SDL3 archive for the optional static UI bundle")
+if(NOT OSKEL_SDL3_STATIC_LIB AND DEFINED ENV{OSKEL_SDL3_STATIC_LIB})
+  set(OSKEL_SDL3_STATIC_LIB "$ENV{OSKEL_SDL3_STATIC_LIB}")
+endif()
 if(OSKEL_ENABLE_SDL3)
   find_package(SDL3 QUIET)
   if(SDL3_FOUND)
     set(OSKEL_SDL3_FOUND TRUE)
     get_target_property(_sdl3_type SDL3::SDL3 TYPE)
+    if(TARGET SDL3::SDL3-static)
+      set(OSKEL_SDL3_STATIC_TARGET SDL3::SDL3-static)
+    elseif(_sdl3_type STREQUAL "STATIC_LIBRARY")
+      set(OSKEL_SDL3_STATIC_TARGET SDL3::SDL3)
+    endif()
     if(_sdl3_type STREQUAL "STATIC_LIBRARY")
       target_link_libraries(oskel PRIVATE SDL3::SDL3)
       set_target_properties(oskel PROPERTIES ENABLE_EXPORTS ON)
@@ -450,6 +467,21 @@ if(OSKEL_ENABLE_SDL3)
       else()
         install(FILES "$<TARGET_FILE:SDL3::SDL3>" DESTINATION lib/oskel/ui)
       endif()
+    endif()
+    if(OSKEL_ENABLE_STATIC_UI AND (OSKEL_SDL3_STATIC_TARGET OR OSKEL_SDL3_STATIC_LIB))
+      if(WIN32)
+        set(_sdl3_static_name "SDL3.lib")
+      else()
+        set(_sdl3_static_name "libSDL3.a")
+      endif()
+      if(OSKEL_SDL3_STATIC_TARGET)
+        install(FILES "$<TARGET_FILE:${OSKEL_SDL3_STATIC_TARGET}>"
+                DESTINATION lib/oskel/ui/static RENAME "${_sdl3_static_name}")
+      else()
+        install(FILES "${OSKEL_SDL3_STATIC_LIB}"
+                DESTINATION lib/oskel/ui/static RENAME "${_sdl3_static_name}")
+      endif()
+      set(OSKEL_UI_STATIC_SDL3 TRUE)
     endif()
     message(STATUS "SDL3 found: std.internal.sdl enabled in the development engine")
   else()
@@ -639,6 +671,35 @@ install(TARGETS bindgen RUNTIME DESTINATION bin)
 # Build the Skia bridge when a Skia root is available. The generated module
 # stays in the build tree; the checked-in `std/internal/skia.oskl` is the
 # module the compiler installs, and `cxxbind.generate` keeps the two identical.
+
+# Collects the static archives behind an imported target. vcpkg exposes Skia as
+# an INTERFACE target whose `INTERFACE_LINK_LIBRARIES` name the real archive
+# and its codec dependencies, so the static bundle has to walk that list; a
+# target that is a STATIC_LIBRARY contributes itself.
+function(oskel_collect_static_archives target out)
+  if(NOT TARGET "${target}")
+    return()
+  endif()
+  get_target_property(_type "${target}" TYPE)
+  if(_type STREQUAL "STATIC_LIBRARY")
+    set(${out} ${${out}} "$<TARGET_FILE:${target}>" PARENT_SCOPE)
+  endif()
+  if(_type STREQUAL "STATIC_LIBRARY" OR _type STREQUAL "INTERFACE_LIBRARY")
+    get_target_property(_location "${target}" IMPORTED_LOCATION)
+    if(_location AND _location MATCHES "\\.(a|lib)$")
+      set(${out} ${${out}} "${_location}" PARENT_SCOPE)
+    endif()
+    get_target_property(_deps "${target}" INTERFACE_LINK_LIBRARIES)
+    foreach(_dep IN LISTS _deps)
+      if(TARGET "${_dep}")
+        oskel_collect_static_archives("${_dep}" ${out})
+      elseif(_dep MATCHES "\\.(a|lib)$")
+        set(${out} ${${out}} "${_dep}" PARENT_SCOPE)
+      endif()
+    endforeach()
+  endif()
+endfunction()
+
 if(OSKEL_SKIA_FOUND)
   if(NOT OSKEL_SKIA_TARGET)
     if(NOT EXISTS "${OSKEL_SKIA_DIR}/include/core/SkSurface.h")
@@ -740,6 +801,80 @@ if(OSKEL_SKIA_FOUND)
     ARCHIVE DESTINATION lib/oskel/ui)
   if(OSKEL_SKIA_LIB MATCHES "\\.(so|dylib|dll)$")
     install(FILES "${OSKEL_SKIA_LIB}" DESTINATION lib/oskel/ui)
+  endif()
+
+  # The optional static bundle. `skia_shim_static` is compiled from the same
+  # generated source; the merge step folds the Skia objects into it so the
+  # installed `libskia_shim.a` / `skia_shim.lib` is the only Skia archive the
+  # user's link names. System libraries travel in `ui_static_flags.txt`.
+  if(OSKEL_ENABLE_STATIC_UI)
+    add_library(skia_shim_static STATIC "${OSKEL_SKIA_SHIM_CPP}")
+    target_include_directories(skia_shim_static PRIVATE
+      "${OSKEL_SKIA_GENERATED_DIR}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/bindings/skia")
+    if(MSVC)
+      # The `--static-ui` link uses /MD, so the shim must too; a /MT archive
+      # cannot be mixed into it.
+      set_property(TARGET skia_shim_static PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+    endif()
+    if(WIN32)
+      target_link_libraries(skia_shim_static PRIVATE ole32 usp10)
+    endif()
+    if(OSKEL_SKIA_TARGET)
+      target_link_libraries(skia_shim_static PRIVATE "${OSKEL_SKIA_TARGET}")
+      foreach(_skia_prefix IN LISTS _skia_prefixes)
+        if(_skia_prefix AND EXISTS "${_skia_prefix}/include")
+          target_include_directories(skia_shim_static PRIVATE "${_skia_prefix}/include")
+        endif()
+      endforeach()
+    else()
+      target_include_directories(skia_shim_static PRIVATE "${OSKEL_SKIA_DIR}")
+      target_link_libraries(skia_shim_static PRIVATE "${OSKEL_SKIA_LIB}" ${OSKEL_SKIA_LINK_ARGS})
+    endif()
+    set_target_properties(skia_shim_static PROPERTIES
+      ARCHIVE_OUTPUT_DIRECTORY "${OSKEL_UI_BUILD_DIR}/static")
+    set(_ui_static_archives "$<TARGET_FILE:skia_shim_static>")
+    if(OSKEL_SKIA_TARGET)
+      oskel_collect_static_archives("${OSKEL_SKIA_TARGET}" _ui_static_archives)
+    elseif(OSKEL_SKIA_LIB)
+      list(APPEND _ui_static_archives "${OSKEL_SKIA_LIB}")
+    endif()
+    list(REMOVE_DUPLICATES _ui_static_archives)
+    set(_ui_static_tmp
+        "${OSKEL_UI_BUILD_DIR}/static/skia_shim_bundled${CMAKE_STATIC_LIBRARY_SUFFIX}")
+    set(_ui_static_name
+        "${OSKEL_UI_BUILD_DIR}/static/${CMAKE_STATIC_LIBRARY_PREFIX}skia_shim${CMAKE_STATIC_LIBRARY_SUFFIX}")
+    add_custom_command(TARGET skia_shim_static POST_BUILD
+      COMMAND ${CMAKE_COMMAND}
+              "-DARCHIVES=${_ui_static_archives}"
+              "-DOUTPUT=${_ui_static_tmp}"
+              "-DCMAKE_AR=${CMAKE_AR}"
+              -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/merge_static_archives.cmake"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_ui_static_tmp}" "${_ui_static_name}"
+      VERBATIM)
+    install(FILES "${_ui_static_name}" DESTINATION lib/oskel/ui/static)
+    if(OSKEL_UI_STATIC_SDL3)
+      if(NOT OSKEL_UI_STATIC_FLAGS)
+        if(WIN32)
+          set(OSKEL_UI_STATIC_FLAGS
+              "ole32.lib\nusp10.lib\ngdi32.lib\nuser32.lib\nshell32.lib\nadvapi32.lib\noleaut32.lib\nuuid.lib\nwinmm.lib\nimm32.lib\nversion.lib\nsetupapi.lib")
+        elseif(APPLE)
+          set(OSKEL_UI_STATIC_FLAGS
+              "-lc++\n-framework\nCoreFoundation\n-framework\nCoreGraphics\n-framework\nCoreText\n-framework\nCoreServices\n-framework\nAppKit\n-framework\nIOKit\n-framework\nSecurity")
+        else()
+          set(OSKEL_UI_STATIC_FLAGS
+              "-lstdc++\n-pthread\n-ldl\n-lm\n-lfontconfig\n-lfreetype\n-lpng\n-lz\n-lX11\n-lXext\n-lXrandr\n-lXi\n-lXcursor\n-lXfixes\n-lXss")
+        endif()
+      endif()
+      file(GENERATE OUTPUT "${OSKEL_UI_BUILD_DIR}/static/ui_static_flags.txt"
+           CONTENT "${OSKEL_UI_STATIC_FLAGS}\n")
+      install(FILES "${OSKEL_UI_BUILD_DIR}/static/ui_static_flags.txt"
+              DESTINATION lib/oskel/ui/static)
+      set(OSKEL_UI_STATIC_BUNDLE TRUE)
+    endif()
+  endif()
+  if(OSKEL_UI_STATIC_BUNDLE)
+    message(STATUS "static UI bundle: lib/oskel/ui/static (--static-ui)")
   endif()
   message(STATUS "Skia found: std.ui native backend enabled")
 else()
@@ -918,6 +1053,14 @@ endif()
 include(CTest)
 
 if(BUILD_TESTING)
+
+  # `--static-ui` is an image-only choice; its combinations are refused before
+  # the source is read, so the check is portable and needs no bundle.
+  add_test(NAME oskelc.static_ui_flags
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/01_basics.oskl"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/static_ui_flags.cmake")
 
   # Registers one script in CTest; the expected exit code comes from the
   # first-line `// expect-exit: N` comment, defaulting to 0.

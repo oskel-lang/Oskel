@@ -2,7 +2,9 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
+#include <string>
 #include <system_error>
 #include <vector>
 
@@ -221,6 +223,46 @@ std::string linkLibraryPath(const std::string& name) {
   if (!runtime.empty()) return runtime;
   return findVersioned(directories, name);
 #endif
+}
+
+std::string staticLibraryDirectory() {
+  if (const char* explicitDir = std::getenv("OSKEL_UI_STATIC_LIBDIR")) {
+    if (isRegularFile(joinPath(explicitDir, "ui_static_flags.txt"))) return explicitDir;
+  }
+  for (const std::string& directory : candidateDirectories()) {
+    const std::string candidate = joinPath(directory, "static");
+    if (isRegularFile(joinPath(candidate, "ui_static_flags.txt"))) return candidate;
+  }
+  return {};
+}
+
+std::string staticLibraryPath(const std::string& name) {
+  const std::string directory = staticLibraryDirectory();
+  if (directory.empty()) return {};
+#if defined(_WIN32)
+  std::string path = findInDirectories({directory}, {name + ".lib", "lib" + name + ".a"});
+#else
+  std::string path = findInDirectories({directory}, {"lib" + name + ".a"});
+#endif
+  return path;
+}
+
+std::vector<std::string> staticLinkFlags() {
+  std::vector<std::string> flags;
+  const std::string directory = staticLibraryDirectory();
+  if (directory.empty()) return flags;
+  std::ifstream input(joinPath(directory, "ui_static_flags.txt"));
+  if (!input) return flags;
+  std::string line;
+  while (std::getline(input, line)) {
+    const std::size_t first = line.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) continue;
+    const std::size_t last = line.find_last_not_of(" \t\r\n");
+    line = line.substr(first, last - first + 1);
+    if (line.empty() || line[0] == '#') continue;
+    flags.push_back(line);
+  }
+  return flags;
 }
 
 bool preloadLibraries() {

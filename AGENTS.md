@@ -2883,10 +2883,21 @@ corpus are clean.
   their directory as an rpath; a user does not pass `--link-lib` or
   `LD_LIBRARY_PATH`. `std.internal.sdl` needs only SDL3, the Skia modules need
   only `skia_shim`, and the window module needs both. Windows has no rpath, so
-  a hosted UI image gets the DLLs copied beside it. The bundle installs under
-  `lib/oskel/ui` on all three platforms; the engine loads SDL3 lazily, only
-  when a program asks for one of its symbols, so a non-UI program never opens
-  the UI libraries.
+  the default hosted UI image gets the DLLs copied beside it; `--static-ui`
+  links the optional static bundle instead and ships one file. The bundle
+  installs under `lib/oskel/ui` on all three platforms; the engine loads SDL3
+  lazily, only when a program asks for one of its symbols, so a non-UI program
+  never opens the UI libraries.
+- `--static-ui` is the opt-in single-file image. It links
+  `lib/oskel/ui/static/libSDL3.a` and the merged `libskia_shim.a` (the shim
+  plus every Skia object, produced by `tools/merge_static_archives.cmake`) and
+  reads `ui_static_flags.txt` for the system libraries. `ui_runtime.cpp` owns
+  `staticLibraryDirectory()`/`staticLibraryPath()`/`staticLinkFlags()` and
+  honours `OSKEL_UI_STATIC_LIBDIR`; the shared path is unchanged. A build
+  without the static bundle reports the missing archive by name (exit 65)
+  rather than emitting a half-linked image. The Linux link wraps the archives
+  in `-Wl,--start-group`; Windows links the bundle with `/MD`, because the
+  static Skia archive vcpkg builds uses the DLL CRT.
 - `skia_shim` is built only when `OSKEL_SKIA_DIR` and `OSKEL_SKIA_LIB` are
   supplied. A static Skia is linked into the shim; the shim is stripped in
   Release because the archive otherwise carries its debug information. A

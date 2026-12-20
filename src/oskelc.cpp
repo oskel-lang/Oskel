@@ -53,6 +53,8 @@ const char* kUsage =
     "  --inline-source-positions store the position before each instruction\n"
     "                            instead of using the side table (larger image)\n"
     "  --link-lib <name>         library for the hosted link (repeatable), e.g. SDL3\n"
+    "  --static-ui               link the static UI bundle (SDL3 + skia_shim) into\n"
+    "                            the executable instead of a shared runtime\n"
     "  -L, --library-path <dir>  where the hosted link finds lib<name>.so (repeatable)\n"
     "  --link-object <file>      extra object or ar archive for the hosted link (repeatable)\n"
     "  --linker <name>           how a hosted build is closed: host (default, $CC)\n"

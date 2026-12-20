@@ -421,7 +421,8 @@ int linkHostedObject(const std::string& objectPath, const std::string& output, c
                      const std::string& tool, const std::vector<std::string>& linkLibs,
                      const std::vector<std::string>& libraryPaths,
                      const std::vector<std::string>& linkObjects,
-                     const std::vector<std::string>& runPaths) {
+                     const std::vector<std::string>& runPaths, bool staticUi = false,
+                     const std::vector<std::string>& extraFlags = {}) {
   const std::string compiler = hostedLinkerCommandFor(target);
   auto isPath = [](const std::string& lib) {
     return lib.find('/') != std::string::npos || lib.find('\\') != std::string::npos;
@@ -429,17 +430,23 @@ int linkHostedObject(const std::string& objectPath, const std::string& output, c
   std::string command;
   if (target.os == Os::Windows && isMicrosoftCompiler(compiler)) {
     // The object was not produced by `cl`, so it carries no `.drectve` section
-    // asking the linker for the CRT. Name the static CRT and kernel32
-    // explicitly: without them every runtime symbol (`mainCRTStartup`,
-    // `_write`, `malloc`, `GetTickCount64`, ...) stays unresolved.
-    command = shellQuote(compiler) + " /nologo /MT " + shellQuote(objectPath);
+    // asking the linker for the CRT. Name the CRT and kernel32 explicitly:
+    // without them every runtime symbol (`mainCRTStartup`, `_write`, `malloc`,
+    // `GetTickCount64`, ...) stays unresolved.
+    // The static UI bundle is built against the DLL CRT (Skia's vcpkg static
+    // archive uses /MD), so the executable must use the same runtime. A
+    // non-UI build keeps the historical /MT image.
+    command =
+        shellQuote(compiler) + " /nologo " + (staticUi ? "/MD " : "/MT ") + shellQuote(objectPath);
     for (const std::string& object : linkObjects) {
       command += " " + shellQuote(object);
     }
-    command += " /Fe:" + shellQuote(output) +
-               " /link /SUBSYSTEM:CONSOLE"
-               " libcmt.lib libucrt.lib libvcruntime.lib kernel32.lib"
-               " ws2_32.lib";
+    command += " /Fe:" + shellQuote(output) + " /link /SUBSYSTEM:CONSOLE";
+    if (staticUi) {
+      command += " msvcrt.lib libucrt.lib libvcruntime.lib kernel32.lib ws2_32.lib";
+    } else {
+      command += " libcmt.lib libucrt.lib libvcruntime.lib kernel32.lib ws2_32.lib";
+    }
     for (const std::string& dir : libraryPaths) {
       command += " /LIBPATH:" + shellQuote(dir);
     }
@@ -449,6 +456,7 @@ int linkHostedObject(const std::string& objectPath, const std::string& output, c
                                                                                   : lib + ".lib";
       command += " " + shellQuote(name);
     }
+    for (const std::string& flag : extraFlags) command += " " + shellQuote(flag);
   } else {
     command = shellQuote(compiler) + " " + shellQuote(objectPath);
     for (const std::string& object : linkObjects) {
@@ -470,9 +478,16 @@ int linkHostedObject(const std::string& objectPath, const std::string& output, c
     for (const std::string& dir : runPaths) {
       command += " -Wl,-rpath," + shellQuote(dir);
     }
+    // Static archives can reference each other in either direction; the group
+    // makes the linker revisit them until every symbol is resolved. GNU ld
+    // (Linux, mingw) supports it; ld64 does not.
+    const bool staticGroup = staticUi && target.os != Os::MacOs;
+    if (staticGroup) command += " -Wl,--start-group";
     for (const std::string& lib : linkLibs) {
       command += " " + (isPath(lib) ? shellQuote(lib) : "-l" + lib);
     }
+    if (staticGroup) command += " -Wl,--end-group";
+    for (const std::string& flag : extraFlags) command += " " + shellQuote(flag);
   }
   const int status = runHostedLinkCommand(command);
   if (status != 0) {
@@ -636,7 +651,7 @@ int linkHostedSharedObject(const std::string& objectPath, const std::string& out
 // Returns 0 on success, 65 for a lowering error and 74 for a write failure.
 int emitNativeImage(const Bytecode& bytecode, const std::string& output, const Target& target,
                     LinkMode mode, Linker linker, bool emitObject, bool emitShared,
-                    bool autoHostedForUi, bool sourcePositions, bool sourceTable,
+                    bool autoHostedForUi, bool staticUi, bool sourcePositions, bool sourceTable,
                     bool sourceSnippet, const HostRequirements& host,
                     const std::vector<std::string>& linkLibs,
                     const std::vector<std::string>& libraryPaths,
@@ -647,6 +662,7 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
   std::vector<std::string> effectiveLinkLibs = linkLibs;
   std::vector<std::string> effectiveLibraryPaths = libraryPaths;
   std::vector<std::string> runPaths;
+  std::vector<std::string> staticFlags;
   try {
     // `std.internal.net` is `extern "C"` over the host C library, so a
     // destination that cannot host it says so once, by name, instead of
@@ -676,11 +692,22 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
       if (linker == Linker::Own) {
         throw LoweringError("std.ui requires the host C linker; remove '--linker own'");
       }
-      const std::string sdl = host.sdl ? oskel::ui::linkLibraryPath("SDL3") : std::string();
-      const std::string shim = host.skia ? oskel::ui::linkLibraryPath("skia_shim") : std::string();
+      const std::string sdl = host.sdl ? (staticUi ? oskel::ui::staticLibraryPath("SDL3")
+                                                   : oskel::ui::linkLibraryPath("SDL3"))
+                                       : std::string();
+      const std::string shim = host.skia ? (staticUi ? oskel::ui::staticLibraryPath("skia_shim")
+                                                     : oskel::ui::linkLibraryPath("skia_shim"))
+                                         : std::string();
       if ((host.sdl && sdl.empty()) || (host.skia && shim.empty())) {
         const std::string required =
             host.sdl && host.skia ? "SDL3 and skia_shim" : (host.sdl ? "SDL3" : "skia_shim");
+        if (staticUi) {
+          throw LoweringError(
+              "--static-ui needs the static UI bundle, which this installation "
+              "does not ship; install the Oskel static UI package or set "
+              "OSKEL_UI_STATIC_LIBDIR to the directory that contains " +
+              required);
+        }
         throw LoweringError(
             "std.ui is installed without its native runtime; reinstall Oskel "
             "with UI support or set OSKEL_UI_LIBDIR to the directory that "
@@ -689,10 +716,19 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
       }
       if (!sdl.empty()) appendUnique(effectiveLinkLibs, sdl);
       if (!shim.empty()) appendUnique(effectiveLinkLibs, shim);
-      const std::string directory = oskel::ui::libraryDirectory();
-      if (!directory.empty()) {
-        appendUnique(effectiveLibraryPaths, directory);
-        appendUnique(runPaths, directory);
+      if (staticUi) {
+        staticFlags = oskel::ui::staticLinkFlags();
+        if (staticFlags.empty()) {
+          throw LoweringError(
+              "--static-ui needs ui_static_flags.txt in the static UI bundle; "
+              "reinstall the Oskel static UI package");
+        }
+      } else {
+        const std::string directory = oskel::ui::libraryDirectory();
+        if (!directory.empty()) {
+          appendUnique(effectiveLibraryPaths, directory);
+          appendUnique(runPaths, directory);
+        }
       }
     }
     requireSupportedLinkMode(target, mode);
@@ -812,9 +848,10 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
           return 74;
         }
         const int linkStatus = linkHostedObject(objectPath, output, target, tool, effectiveLinkLibs,
-                                                effectiveLibraryPaths, linkObjects, runPaths);
+                                                effectiveLibraryPaths, linkObjects, runPaths,
+                                                staticUi && usesUi, staticFlags);
         std::remove(objectPath.c_str());
-        if (linkStatus == 0 && usesUi && target.os == Os::Windows) {
+        if (linkStatus == 0 && usesUi && !staticUi && target.os == Os::Windows) {
           copyUiRuntimeBeside(output);
         }
         return linkStatus;
@@ -896,8 +933,9 @@ std::string platformNameForTarget(const Target& target) {
 
 int buildBinary(const std::string& source, const std::string& name, const std::string& output,
                 const std::string& argv0, const Target& target, LinkMode mode, Linker linker,
-                bool emitObject, bool emitShared, bool autoHostedForUi, bool sourcePositions,
-                bool sourceTable, bool sourceSnippet, const std::vector<std::string>& linkLibs,
+                bool emitObject, bool emitShared, bool autoHostedForUi, bool staticUi,
+                bool sourcePositions, bool sourceTable, bool sourceSnippet,
+                const std::vector<std::string>& linkLibs,
                 const std::vector<std::string>& libraryPaths,
                 const std::vector<std::string>& linkObjects, const std::string& headerPath,
                 const std::string& tool, TypeRule typeRule, std::vector<std::string>* deps) {
@@ -953,10 +991,11 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
     printCompileWarning(name, source, warning, platformPosix());
   }
 
-  const int status = emitNativeImage(bytecode, output, target, mode, linker, emitObject, emitShared,
-                                     autoHostedForUi, sourcePositions, sourceTable, sourceSnippet,
-                                     hostRequirements(compiler.loadedModulePaths(), bytecode),
-                                     linkLibs, libraryPaths, linkObjects, tool, name);
+  const int status =
+      emitNativeImage(bytecode, output, target, mode, linker, emitObject, emitShared,
+                      autoHostedForUi, staticUi, sourcePositions, sourceTable, sourceSnippet,
+                      hostRequirements(compiler.loadedModulePaths(), bytecode), linkLibs,
+                      libraryPaths, linkObjects, tool, name);
   if (status == 0 && !headerPath.empty()) return writeExportHeader(bytecode, headerPath, tool);
   return status;
 }
@@ -1028,7 +1067,7 @@ bool loadBytecodeImage(const std::string& path, const ffi::AbiCapabilities& dest
 // malformed file and 74 for a write failure.
 int buildBinaryFromBytecode(const std::string& path, const std::string& output,
                             const Target& target, LinkMode mode, Linker linker, bool emitObject,
-                            bool emitShared, bool sourcePositions, bool sourceTable,
+                            bool emitShared, bool staticUi, bool sourcePositions, bool sourceTable,
                             bool sourceSnippet, const std::vector<std::string>& linkLibs,
                             const std::vector<std::string>& libraryPaths,
                             const std::vector<std::string>& linkObjects,
@@ -1037,9 +1076,9 @@ int buildBinaryFromBytecode(const std::string& path, const std::string& output,
   std::uint32_t needs = 0;
   if (!loadBytecodeImage(path, targetAbiCapabilities(target), chunk, needs, tool)) return 66;
   const int status = emitNativeImage(chunk, output, target, mode, linker, emitObject, emitShared,
-                                     /*autoHostedForUi=*/true, sourcePositions, sourceTable,
-                                     sourceSnippet, HostRequirements::fromBits(needs), linkLibs,
-                                     libraryPaths, linkObjects, tool, path);
+                                     /*autoHostedForUi=*/true, staticUi, sourcePositions,
+                                     sourceTable, sourceSnippet, HostRequirements::fromBits(needs),
+                                     linkLibs, libraryPaths, linkObjects, tool, path);
   if (status == 0 && !headerPath.empty()) return writeExportHeader(chunk, headerPath, tool);
   return status;
 }
@@ -1240,6 +1279,7 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
   Linker buildLinker = Linker::Host;
   bool buildEmitObject = false;
   bool buildEmitShared = false;
+  bool buildStaticUi = false;
   std::string buildHeader;
   std::vector<std::string> buildLinkLibs;
   std::vector<std::string> buildLibraryPaths;
@@ -1378,6 +1418,10 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
       buildEmitShared = true;
       continue;
     }
+    if (arg == "--static-ui") {
+      buildStaticUi = true;
+      continue;
+    }
     if (arg == "--emit-header") {
       if (i + 1 >= arguments.size()) {
         std::cerr << tool << ": option '" << arg << "' needs an argument\n";
@@ -1460,6 +1504,23 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
               << "'\n";
     return 64;
   }
+  if (buildStaticUi && buildEmitObject) {
+    std::cerr << tool << ": '--static-ui' and '--emit-object' are mutually exclusive\n";
+    return 64;
+  }
+  if (buildStaticUi && buildEmitShared) {
+    std::cerr << tool << ": '--static-ui' and '--emit-shared' are mutually exclusive\n";
+    return 64;
+  }
+  if (buildStaticUi && isWasmTarget(buildTarget)) {
+    std::cerr << tool << ": '--static-ui' is not available for the WebAssembly target\n";
+    return 64;
+  }
+  if (buildStaticUi && buildModeExplicit && buildMode != LinkMode::Hosted) {
+    std::cerr << tool << ": '--static-ui' requires '--mode " << linkModeName(LinkMode::Hosted)
+              << "'\n";
+    return 64;
+  }
   if (buildEmitShared && buildLinker == Linker::Own) {
     std::cerr << tool << ": '--emit-shared' requires the host linker; remove '--linker own'\n";
     return 64;
@@ -1522,8 +1583,8 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
   if (isBytecodeImagePath(buildFile)) {
     const int code = buildBinaryFromBytecode(
         buildFile, buildOutput, buildTarget, buildMode, buildLinker, buildEmitObject,
-        buildEmitShared, buildSourcePositions, buildSourceTable, buildSourceSnippet, buildLinkLibs,
-        buildLibraryPaths, buildLinkObjects, buildHeader, tool);
+        buildEmitShared, buildStaticUi, buildSourcePositions, buildSourceTable, buildSourceSnippet,
+        buildLinkLibs, buildLibraryPaths, buildLinkObjects, buildHeader, tool);
     // An image carries its own modules, so the list is the image alone.
     if (code == 0 && !buildDepsFile.empty()) {
       buildDeps.push_back(buildFile);
@@ -1539,11 +1600,11 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
     return 66;
   }
   buildDeps.push_back(buildFile);
-  const int code =
-      buildBinary(buildSource, buildFile, buildOutput, argv0, buildTarget, buildMode, buildLinker,
-                  buildEmitObject, buildEmitShared, !buildModeExplicit, buildSourcePositions,
-                  buildSourceTable, buildSourceSnippet, buildLinkLibs, buildLibraryPaths,
-                  buildLinkObjects, buildHeader, tool, buildTypeRule, &buildDeps);
+  const int code = buildBinary(buildSource, buildFile, buildOutput, argv0, buildTarget, buildMode,
+                               buildLinker, buildEmitObject, buildEmitShared, !buildModeExplicit,
+                               buildStaticUi, buildSourcePositions, buildSourceTable,
+                               buildSourceSnippet, buildLinkLibs, buildLibraryPaths,
+                               buildLinkObjects, buildHeader, tool, buildTypeRule, &buildDeps);
   if (code == 0 && !buildDepsFile.empty() && !writeDepsFile(buildDepsFile, buildDeps)) {
     std::cerr << tool << ": warning: cannot write deps file '" << buildDepsFile << "'\n";
   }
