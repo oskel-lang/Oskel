@@ -6,8 +6,9 @@ architecture rules and the development phases.
 
 The system-level description -- the value model, the runtime contract, the
 module ABI and the portability strategy -- is
-[`docs/architecture.md`](docs/architecture.md). This file is the phase plan and
-the conventions that go with it.
+[`docs/architecture.md`](docs/architecture.md); the one-page route into it is
+[`docs/start-here.md`](docs/start-here.md). This file is the phase plan and the
+conventions that go with it.
 
 ---
 
