@@ -317,3 +317,75 @@ print(copy.label, counter.label, type(copy));
 // map a program builds by hand.
 let handlers = { twice: (n: int) => n * 2, name: "handlers" };
 print(handlers.twice(21), handlers.name, type(handlers.twice));
+
+// The `in` operator: value equality in an array, a substring in a string, the
+// canonical key in a map and the bounds of a range.
+let haystack = [1, 2, 3];
+print(2 in haystack, 5 in haystack, "2" in haystack);
+print("ell" in "hello", "zz" in "hello", "" in "abc");
+let lookup = {"a": 1, "b": 2};
+print("a" in lookup, "c" in lookup);
+let numeric = {1: "a", 2: "b"};
+print(1 in numeric, 3 in numeric, "1" in numeric);
+print(1 in 0..5, 5 in 0..5, 5 in 0..=5);
+print(3 in 5..1, 4 in 5..1, 4 in 5..=1, 0 in 5..1);
+
+// The array methods: the mutations go through the one index store (so growth
+// stays in `oskel_array_set`), `contains` reuses the membership helper with the
+// receiver as the haystack, and `join` renders each item through `str`.
+let xs = [1, 2, 3];
+print(xs.push(4), xs);
+print(xs.push(5, 6), xs);
+print(xs.pop(), xs);
+print(xs.shift(), xs);
+print(xs.unshift(0), xs);
+print(xs.insert(2, 9), xs);
+print(xs.insert(-1, 8), xs);
+print(xs.removeAt(0), xs);
+print(xs.removeAt(-1), xs);
+print(xs.contains(2), xs.contains(99));
+print(xs.indexOf(9), xs.indexOf(99));
+print(xs.join("-"), xs.join(), [1, [2, 3], "x"].join("|"));
+print(xs.clear(), xs);
+let empty = [];
+print(empty.pop(), empty.shift(), empty.join(","), empty.contains(1), empty.indexOf(1));
+print(empty.unshift(1), empty.insert(0, 2), empty.removeAt(0), empty);
+print(empty.push(), empty);
+let grown = [];
+for i in 0..20 { grown.push(i); }
+print(len(grown), grown.indexOf(19), grown.contains(20), grown.pop(), len(grown));
+print(grown.join(","));
+
+// `slice` counts a negative bound from the end and clamps; `concat`,
+// `reversed` and `clone` answer a fresh array and never touch the receiver.
+let parts = [3, 1, 2];
+print(parts.slice(1), parts.slice(0, 2), parts.slice(-2), parts.slice(1, 1));
+print(parts.slice(9), parts.slice(-9, -1), parts.slice(2, 1));
+print(parts.concat([7, 8]), parts.concat([]));
+print(parts.reversed(), parts.clone(), parts);
+let copy = parts.slice(0, 2);
+copy.push(9);
+print(parts, copy);
+
+// A range converts to an array in its own direction, and answers `contains`
+// through the same membership helper `in` uses.
+print((2..=5).toArray(), (5..2).toArray(), (3..3).toArray());
+print((2..=5).contains(3), (2..=5).contains(6), (5..2).contains(4));
+
+// The map methods: `keys`/`values`/`entries` walk the entries in insertion
+// order, `get` tells an absent key from a key holding nil, and `delete` moves
+// the tail down a slot.
+let table = { a: 1, b: 2 };
+print(table.keys(), table.values(), table.entries());
+print(table.has("a"), table.has("z"), "a" in table);
+print(table.get("b"), table.get("z"), table.get("z", 42));
+let nilValue = { k: nil };
+print(nilValue.has("k"), nilValue.get("k"), nilValue.get("k", 7));
+print(table.set("c", 3), table);
+print(table.delete("a"), table.delete("a"), table);
+print(table.merge({ d: 4, b: 20 }), table);
+print(table.clone(), table);
+print(table.clear(), table);
+print({}.keys(), {}.values(), {}.entries());
+let entries = table.entries();
+print(len(entries), table.has("d"));

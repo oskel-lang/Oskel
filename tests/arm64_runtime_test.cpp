@@ -510,6 +510,65 @@ static const char* const kExternSource =
 
 // The map-key fixture: the literal/index form renders a non-string key and
 // escapes a string that begins with the tag byte.
+// The `in` operator over the four container kinds: value equality in an array,
+// a substring in a string, the canonical key in a map and the bounds of a range
+// (ascending and descending, inclusive or not).
+// The array methods: `push`/`pop`/`shift`/`unshift`/`insert`/`removeAt` over the
+// one index store, `clear`, `contains`, `indexOf` and `join` (each item through
+// `str`, so a nested array renders and a string stays bare).
+[[maybe_unused]] static const char* const kArrayMethodsSource =
+    "let xs = [1, 2, 3];\n"
+    "print(xs.push(4), xs);\n"
+    "print(xs.push(5, 6), xs);\n"
+    "print(xs.pop(), xs);\n"
+    "print(xs.shift(), xs);\n"
+    "print(xs.unshift(0), xs);\n"
+    "print(xs.insert(2, 9), xs);\n"
+    "print(xs.insert(-1, 8), xs);\n"
+    "print(xs.removeAt(0), xs);\n"
+    "print(xs.removeAt(-1), xs);\n"
+    "print(xs.contains(2), xs.contains(99));\n"
+    "print(xs.indexOf(9), xs.indexOf(99));\n"
+    "print(xs.join(\"-\"), xs.join(), [1, [2, 3], \"x\"].join(\"|\"));\n"
+    "print(xs.clear(), xs);\n"
+    "let empty = [];\n"
+    "print(empty.pop(), empty.shift(), empty.join(\",\"), empty.contains(1), empty.indexOf(1));\n"
+    "print(empty.unshift(1), empty.insert(0, 2), empty.removeAt(0), empty);\n"
+    "print(empty.push(), empty);\n"
+    "let grown = [];\n"
+    "for i in 0..20 { grown.push(i); }\n"
+    "print(len(grown), grown.indexOf(19), grown.contains(20), grown.pop(), len(grown));\n"
+    "print(grown.join(\",\"));\n";
+
+// `slice`/`concat`/`reversed`/`clone`, a range's `toArray`/`contains` and the
+// map methods: the keys and values walk the entries in insertion order, `get`
+// tells an absent key from one holding nil, and `delete` moves the tail down.
+[[maybe_unused]] static const char* const kCollectionMethodsSource =
+    "let parts = [3, 1, 2];\n"
+    "print(parts.slice(1), parts.slice(0, 2), parts.slice(-2), parts.slice(1, 1));\n"
+    "print(parts.slice(9), parts.slice(-9, -1), parts.slice(2, 1));\n"
+    "print(parts.concat([7, 8]), parts.reversed(), parts.clone(), parts);\n"
+    "print((2..=5).toArray(), (5..2).toArray(), (2..=5).contains(3), (2..=5).contains(6));\n"
+    "let table = { a: 1, b: 2 };\n"
+    "print(table.keys(), table.values(), table.entries());\n"
+    "print(table.has(\"a\"), table.has(\"z\"), table.get(\"b\"), table.get(\"z\"), "
+    "table.get(\"z\", 42));\n"
+    "print(table.set(\"c\", 3));\n"
+    "print(table.delete(\"a\"), table.delete(\"a\"), table);\n"
+    "print(table.merge({ d: 4, b: 20 }), table);\n"
+    "print(table.clear(), table, {}.keys());\n";
+
+[[maybe_unused]] static const char* const kMembershipSource =
+    "let xs = [1, 2, 3];\n"
+    "print(2 in xs, 5 in xs);\n"
+    "print(\"ell\" in \"hello\", \"zz\" in \"hello\", \"\" in \"abc\");\n"
+    "let m = {\"a\": 1, \"b\": 2};\n"
+    "print(\"a\" in m, \"c\" in m);\n"
+    "let n = {1: \"a\", 2: \"b\"};\n"
+    "print(1 in n, 3 in n, \"1\" in n);\n"
+    "print(1 in 0..5, 5 in 0..5, 5 in 0..=5);\n"
+    "print(3 in 5..1, 4 in 5..1, 4 in 5..=1);\n";
+
 [[maybe_unused]] static const char* const kMapKeySource =
     "let m = {};\n"
     "m[1] = \"one\";\n"
@@ -641,6 +700,55 @@ static void testExecution() {
            "5\n4\n3\n2\n1\n"
            "3\n2\n1\n0\n",
            "the range image matches the VM");
+
+  const arm64::Arm64Image membershipImage =
+      arm64::lowerArm64Program(compileSource(kMembershipSource));
+  runImage(linkProgram(membershipImage),
+           "true false\n"
+           "true false true\n"
+           "true false\n"
+           "true false true\n"
+           "true false true\n"
+           "true true true\n",
+           "the membership image matches the VM");
+
+  const arm64::Arm64Image arrayMethodsImage =
+      arm64::lowerArm64Program(compileSource(kArrayMethodsSource));
+  runImage(linkProgram(arrayMethodsImage),
+           "[1, 2, 3, 4] [1, 2, 3, 4]\n"
+           "[1, 2, 3, 4, 5, 6] [1, 2, 3, 4, 5, 6]\n"
+           "6 [1, 2, 3, 4, 5]\n"
+           "1 [2, 3, 4, 5]\n"
+           "[0, 2, 3, 4, 5] [0, 2, 3, 4, 5]\n"
+           "[0, 2, 9, 3, 4, 5] [0, 2, 9, 3, 4, 5]\n"
+           "[0, 2, 9, 3, 4, 8, 5] [0, 2, 9, 3, 4, 8, 5]\n"
+           "0 [2, 9, 3, 4, 8, 5]\n"
+           "5 [2, 9, 3, 4, 8]\n"
+           "true false\n"
+           "1 -1\n"
+           "2-9-3-4-8 29348 1|[2, 3]|x\n"
+           "[] []\n"
+           "nil nil  false -1\n"
+           "[1] [1] 2 [1]\n"
+           "[1] [1]\n"
+           "20 19 false 19 19\n"
+           "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18\n",
+           "the array-method image matches the VM");
+
+  const arm64::Arm64Image collectionImage =
+      arm64::lowerArm64Program(compileSource(kCollectionMethodsSource));
+  runImage(linkProgram(collectionImage),
+           "[1, 2] [3, 1] [1, 2] []\n"
+           "[] [3, 1] []\n"
+           "[3, 1, 2, 7, 8] [2, 1, 3] [3, 1, 2] [3, 1, 2]\n"
+           "[2, 3, 4, 5] [5, 4, 3] true false\n"
+           "[\"a\", \"b\"] [1, 2] [[\"a\", 1], [\"b\", 2]]\n"
+           "true false 2 nil 42\n"
+           "{\"a\": 1, \"b\": 2, \"c\": 3}\n"
+           "true false {\"b\": 2, \"c\": 3}\n"
+           "{\"b\": 20, \"c\": 3, \"d\": 4} {\"b\": 20, \"c\": 3, \"d\": 4}\n"
+           "{} {} []\n",
+           "the collection-method image matches the VM");
 
   // A map's literal/index key: a non-string key is rendered through `str`, so
   // `{1: ...}` and `{"1": ...}` name one entry, and a string that begins with
@@ -1879,6 +1987,8 @@ static void testProgram() {
       "print(inc);\n"
       "let e = error(\"boom\", 7);\n"
       "print(isError(e), isError(\"boom\"));\n"
+      "let e2 = error(\"boom\", 7);\n"
+      "print(e == e2, e == error(\"boom\", 8), e != e2);\n"
       "print(len(range(0, 5)), len(range(5, 0)), len(0..=5));\n"
       "assert(true);\n"
       "assert(len(0..=9) == 10, \"len\");\n"
@@ -1886,7 +1996,8 @@ static void testProgram() {
   const arm64::Arm64Image valuesImage = arm64::lowerArm64Program(values);
   const std::vector<std::uint8_t> valuesExecutable = linkProgram(valuesImage);
   check(read32(valuesExecutable, 12) == 2u, "the value-builtin image is MH_EXECUTE");
-  runImage(valuesExecutable, "true false false true\n3 range\n3\n6\n6\ntrue false\n5 5 6\ndone\n",
+  runImage(valuesExecutable,
+           "true false false true\n3 range\n3\n6\n6\ntrue false\ntrue false false\n5 5 6\ndone\n",
            "bool/range/len/error/isError/assert match the VM");
   const Bytecode nonNull = compileSource("let x: int? = nil;\nprint(x!!);\n");
   const arm64::Arm64Image nonNullImage = arm64::lowerArm64Program(nonNull);

@@ -62,6 +62,15 @@ constexpr std::uint32_t kMacOs10_15 = (10u << 16) | (15u << 8);
 // it is refused by the loader; x86-64 keeps 10.15.
 constexpr std::uint32_t kMacOs11_0 = (11u << 16);
 constexpr std::uint32_t kMhFlags = 0x4 | 0x80;  // MH_DYLDLINK | MH_TWOLEVEL
+// arm64 macOS requires position independence: `ld` refuses `-no_pie` for the
+// architecture and the kernel kills a non-PIE `MH_EXECUTE` at exec with SIGKILL
+// and no diagnostic -- no AMFI entry, no dyld message -- while `codesign` calls
+// the same image valid, because the header flag is not part of the signature.
+// The x86-64 half keeps its historical flags byte for byte; an arm64 image is
+// slid by dyld, which is safe here because every reference is RIP-relative, a
+// `__got` slot is bound rather than rebased, and `LC_MAIN.entryoff` is relative.
+constexpr std::uint32_t kMhArm64Flags =
+    0x1 | 0x4 | 0x80 | 0x200000;  // MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE
 constexpr std::uint8_t kNExt = 0x01;
 constexpr std::uint8_t kNUndef = 0x00;
 constexpr std::uint8_t kNSect = 0x0E;
@@ -708,7 +717,7 @@ std::vector<std::uint8_t> linkMachOExecutable(
   put32(out, 12, kFileTypeExecute);
   put32(out, 16, 14);  // ncmds
   put32(out, 20, sizeofcmds);
-  put32(out, 24, kMhFlags);
+  put32(out, 24, arm64 ? kMhArm64Flags : kMhFlags);
   put32(out, 28, 0);
   const auto writeName = [&](std::size_t offset, const std::string& name, std::size_t width) {
     for (std::size_t i = 0; i < width; ++i) {

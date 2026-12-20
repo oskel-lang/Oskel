@@ -20,6 +20,14 @@ fn assertBool(actual: bool, expected: bool): void {
   }
 }
 
+// Frame pacing sleeps only the remainder of a 16 ms slot.
+assertEq(backend.frameDelayMs(-1), 16);
+assertEq(backend.frameDelayMs(0), 16);
+assertEq(backend.frameDelayMs(1), 15);
+assertEq(backend.frameDelayMs(15), 1);
+assertEq(backend.frameDelayMs(16), 0);
+assertEq(backend.frameDelayMs(17), 0);
+
 var clicks = 0;
 let root = ui.Window("Skia window", 160, 100,
   ui.Column(8, [
@@ -81,6 +89,7 @@ assertEq(scaled.logicalHeight, 60);
 assertEq(int(scaled.scale * 10.0), 20);
 assert(scaled.frame(root));
 assertEq(scaled.presented, 1);
+assertEq(backend.framesExamined, 6);
 scaled.close();
 
 target.close();
@@ -89,7 +98,8 @@ sdl.SDL_DestroyWindow(resizeWindow);
 sdl.quit();
 
 // Two loop iterations prove the full path: draw, snapshot, rectangle read,
-// texture upload, renderer present. The second has no damage, so `run` reports
-// the one frame it presented.
+// texture upload, renderer present. The second has no queued work and no
+// damage, so `run` examines one frame and reports the one it presented.
 assertEq(ui_window.run("Skia window", root, 160, 100, 2), 1);
+assertEq(backend.framesExamined, 1);
 print("skia window ok");

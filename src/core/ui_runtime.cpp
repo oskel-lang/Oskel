@@ -225,13 +225,25 @@ std::string linkLibraryPath(const std::string& name) {
 #endif
 }
 
+namespace {
+
+bool hasStaticBundle(const std::string& directory) {
+  return isRegularFile(joinPath(directory, "ui_static_flags.txt")) ||
+         isRegularFile(joinPath(directory, "libskia_shim.a")) ||
+         isRegularFile(joinPath(directory, "skia_shim.lib")) ||
+         isRegularFile(joinPath(directory, "libSDL3.a")) ||
+         isRegularFile(joinPath(directory, "SDL3.lib"));
+}
+
+}  // namespace
+
 std::string staticLibraryDirectory() {
   if (const char* explicitDir = std::getenv("OSKEL_UI_STATIC_LIBDIR")) {
-    if (isRegularFile(joinPath(explicitDir, "ui_static_flags.txt"))) return explicitDir;
+    if (hasStaticBundle(explicitDir)) return explicitDir;
   }
   for (const std::string& directory : candidateDirectories()) {
     const std::string candidate = joinPath(directory, "static");
-    if (isRegularFile(joinPath(candidate, "ui_static_flags.txt"))) return candidate;
+    if (hasStaticBundle(candidate)) return candidate;
   }
   return {};
 }

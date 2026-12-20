@@ -2139,13 +2139,42 @@ corpus are clean.
   works because `map.clone()` is lowered -- it copies the entries and nothing
   else, so a clone of an instance is a plain map, and the desugaring needs it
   for `$super$`; a plain map's own entry is a callee, which is how `super.m()`
-  reaches the parent's table. What is still missing is the rest of the
-  collection methods (`xs.push`, `m.keys`, a range's `contains`/`toArray`) and
-  the `in` opcode; the bound-method surface beyond the inlined string fast path
-  (item 56), which is also what the type-tagged map *method* keys need
-  (item 50), the
-  struct/callback/variadic half of the extern thunk and the `-r` relocatable
-  merge (item 28); the fixture is `tests/native_build_arm64.oskl`, also on the
+  reaches the parent's table. The array methods are lowered too: `push` appends
+  every argument of the caller's window through the one index store (so growth
+  stays in `oskel_array_set`), `pop`/`shift`/`unshift`/`insert`/`removeAt` move
+  the tail with a 16-byte copy loop -- an insertion shifts the tail *up* from the
+  last item down, a removal *down* from the first one up, because the source
+  must be read before the slot it moves into is written -- and `clear`,
+  `contains` (the membership helper with the receiver as the haystack),
+  `indexOf` (value equality through `oskel_eq`) and `join` (each item through
+  `str`, so a nested array renders and a string stays bare; the pieces go
+  through `oskel_concat`, which makes a large join quadratic -- item 56). An
+  `insert`/`removeAt` index outside the array raises the VM's own
+  `insert() index out of range (length N)`, assembled from a prefix blob, the
+  rendered length and `)`. The copying methods answer a fresh array and never
+  touch the receiver: `slice` (a negative bound counts from the end, then
+  clamps, and `end` never lands before `start`), `concat` (an argument that is
+  not an array is the VM's `concat() expects an array`), `reversed` and
+  `clone`. A range answers `contains` (the membership helper with the range as
+  the haystack) and `toArray` (the integers in the range's own direction,
+  refused above ten million with the VM's sentence). A map answers its entries
+  as the callee first -- a field, or a plain map's own key, which is the VM's
+  `memberGet` order -- then `has`/`get`/`set`/`delete`/`clear`/`merge` and
+  `keys`/`values`/`entries`. `get` asks presence before it reads, because a
+  present key may hold nil; `delete` moves the tail down a slot and drops the
+  index; `merge` writes through the one key store, so an existing key is
+  updated rather than duplicated. The `in` opcode is lowered. What is still
+  missing is the callback methods (`map`, `filter`, `each`, `find`, `any`,
+  `all`, `reduce`, `sort`, `sorted`, `sum`); the bound-method surface beyond
+  the inlined string fast path (item 56), which is also what the type-tagged
+  map *method* keys need
+  (item 50) and the struct/callback/variadic half of the extern thunk
+  (item 28); the `-r` merge itself works -- `linkRelocatableMachO` re-emits
+  each relocation with the type, the pcrel bit and the length the input
+  carried, so a `BRANCH26`, a `PAGE21`/`PAGEOFF12` pair or an `UNSIGNED` word
+  survives unchanged, and `testArm64Relocatable` links a merged object into an
+  executable and checks its `bl` and its import. The fixture is
+  `tests/native_build_arm64.oskl`, also on the
   x86-64 parity list so its expectations are checked on every runner, and
   `arm64_runtime_test`'s execution half pins the builtins, the extern thunks
   and the container rendering (values and failure texts) on an Apple Silicon
@@ -2897,7 +2926,12 @@ corpus are clean.
   without the static bundle reports the missing archive by name (exit 65)
   rather than emitting a half-linked image. The Linux link wraps the archives
   in `-Wl,--start-group`; Windows links the bundle with `/MD`, because the
-  static Skia archive vcpkg builds uses the DLL CRT.
+  static Skia archive vcpkg builds uses the DLL CRT. `OSKEL_UI_STATIC_FLAGS`
+  overrides the generated `ui_static_flags.txt` line by line (one argument per
+  line), which is how a Skia configured with extra codecs gets its libraries.
+  The SDL3 archive is installed as `libSDL3.a`/`SDL3.lib` from
+  `CMAKE_STATIC_LIBRARY_PREFIX`/`SUFFIX`, and a MinGW build gets `-l` system
+  flags rather than MSVC `.lib` names.
 - `skia_shim` is built only when `OSKEL_SKIA_DIR` and `OSKEL_SKIA_LIB` are
   supplied. A static Skia is linked into the shim; the shim is stripped in
   Release because the archive otherwise carries its debug information. A

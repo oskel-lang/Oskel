@@ -430,10 +430,23 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     does not -- now agree in every field `codesign -d` prints
     (`CodeDirectory v=20400 flags=0x20002 hashes=N+0`, `VersionPlatform=1`,
     `Executable Segment base=0 limit=<__TEXT> flags=0x1`, `Page size=4096`).
-    What is left is therefore something the kernel reads and `codesign` does
-    not, and it needs an arm64 macOS host: `lldb` on the killed image, or a
-    byte diff of those two images (`otool -l` already shows the same segment
-    table and load-command set). The pointer builtins
+    **Solved: the image was not PIE.** arm64 macOS requires position
+    independence (`ld` refuses `-no_pie` for the architecture) and the kernel
+    kills a non-PIE `MH_EXECUTE` at exec with SIGKILL and no diagnostic at all
+    -- which is why every signature check passed and why the unified log, once
+    CI could read it, had no AMFI entry, no dyld message and no
+    `cs_invalid_page` naming the image. The arm64 header now carries
+    `MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE` (`0x200085`) and the
+    x86-64 half keeps its historical flags byte for byte. The images execute on
+    `macos-latest` now, and what is left is the runtime itself:
+    `arm64_runtime_test` reports twelve mismatches -- float/double printing,
+    `str()` over the scalar types, `int`/`float`/`bool`/`isError`, string
+    concat/length/indexing/iteration/comparison, `trim`/`trimStart`/`trimEnd`,
+    `ord()` on a multi-character string, `assert()` with a non-string message,
+    and the container, map-key, bit-cast, pointer and math images (the math one
+    dies with signal 11). Several of those images print nothing at all, so the
+    first thing to establish on an arm64 host is where they die, not which
+    byte of text differs. The pointer builtins
     landed too (`cstring`, `buffer`, `bufferPtrAt`, `cstr`, `byteLen`,
     `loadByte`, `storeByte`, `intToPtr`, `ptrToInt`, `free`) with the arena pair
     (`arenaMark` answers 0 and `arenaRelease` is a no-op, because an image
@@ -447,10 +460,69 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `cannot call a value of type '<t>'`. Inheritance works because
     `map.clone()` -- the one collection method the backend lowers, because the
     class desugaring needs it for `$super$` -- copies the entries and nothing
-    else. Still open: the rest of the collection methods (`xs.push`,
-    `m.keys`, a range's `contains`/`toArray`) and the `in` opcode, the
-    bound-method
-    surface beyond the inlined string fast path (item 56), which is also what
+    else. The runtime-error prefix and two conversion paths were repaired
+    against the VM under an emulated harness: `oskel_fail` and the arity guard
+    now take the globals base as a parameter (x2/x3), so a body emitted for a
+    frame with no global table does not read one; `int()` keeps the sign in
+    front of the digits and drops the `0x`/`0b`/`0o` prefix (`strtoll` accepts
+    `0x` only for base 16, so a copied `0b` stopped the parse and
+    `int("0b101")` failed); `trim`/`trimStart`/`trimEnd` walk the Unicode
+    whitespace set instead of the ASCII one; and `==` on two errors compares
+    the code and the message text rather than the payload addresses. The arity
+    guard's `oskel: ` prefix is emitted only when the chunk carries a source
+    path: a chunk without one interns neither the prefix nor the position blob,
+    and naming them failed the lowering with `arm64: unknown label` (the same
+    guard `oskel_fail` already had).
+    The `in` opcode landed: an array is scanned with the value-equality helper,
+    a map through its canonical key (`oskel_map_key` + `oskel_map_has`), a
+    string by substring (`oskel_str_find`, a non-negative offset) and a range
+    by its integer bounds, ascending or descending and inclusive or not, which
+    is what `ops::inRange` answers. Its three failures word the VM's sentences
+    (`operator 'in' is not supported for '<a>' and '<b>'`, built by
+    concatenating the prefix, the two type names from the `type()` table and
+    the closing quote; `string membership requires a string operand`; `range
+    membership requires an integer`), and the two fragments that travel through
+    `concat` are `AotString` blobs (`addStringMessage`), not raw text blobs --
+    the wrong kind reads the text's first bytes as a pointer and faults.
+    The array methods landed: `push` appends each argument of the caller's
+    window through the one index store, `pop`/`shift`/`unshift`/`insert`/
+    `removeAt` move the tail with a 16-byte copy loop (an insertion shifts the
+    tail up from the last item down, a removal down from the first one up, so a
+    source is read before the slot it moves into is written -- the first
+    version shifted the wrong way and repeated the inserted value over the whole
+    array), `clear`, `contains` (the membership helper with the receiver as the
+    haystack), `indexOf` (through `oskel_eq`) and `join` (each item through
+    `str`, so a nested array renders and a string stays bare; the pieces are
+    joined with `oskel_concat`, which is quadratic -- item 56). An
+    `insert`/`removeAt` index outside the array raises the VM's own
+    `insert() index out of range (length N)`, assembled from a prefix blob, the
+    rendered length through `str` and `)`; a `str` render is a builtin body, so
+    the helper parks its state around the call (the body clobbers every scratch
+    register). `tests/native_build_arm64.oskl` and `arm64_runtime_test`'s
+    `kArrayMethodsSource` pin the whole surface, and the image matches the VM
+    byte for byte in the Unicorn harness.
+    The copying methods followed: `slice` (a negative bound counts from the end
+    and then clamps, and `end` never lands before `start`), `concat` (a
+    non-array argument raises the VM's `concat() expects an array`), `reversed`
+    and `clone` each answer a fresh array. A range answers `contains` through
+    the same membership helper `in` uses and `toArray` in the range's own
+    direction, refused above ten million with the VM's sentence. The map
+    methods are `has`, `get`, `set`, `delete`, `clear`, `merge`, `keys`,
+    `values` and `entries`: the entries are the callee first (a field, or a
+    plain map's own key -- the VM's `memberGet` order), `get` asks presence
+    before it reads so a key holding nil answers nil rather than the default,
+    `delete` moves the tail down a slot and drops the hash index, and `merge`
+    writes through the one key store so an existing key is updated.
+    `keys`/`entries` answer the canonical key, which is the text itself for a
+    string key -- the canonicalisation item below is what a non-string key
+    still diverges on.
+    Still open: the callback methods (`map`, `filter`, `each`, `find`, `any`,
+    `all`, `reduce`, `sort`, `sorted`, `sum`), and a map key that is not a
+    string
+    (`{1: "a"}` builds and `m[1]` answers, because the x86-64 backend stores a
+    boxed key; arm64 canonicalises every key to text and reports
+    `map keys must be strings`); the bound-method surface beyond the inlined
+    string fast path (item 56), which is also what
     the type-tagged map *method* keys need (item 50), the
     struct/callback/variadic half of the extern thunk (HFA, a small non-HFA
     struct in x0/x1, a larger one through memory or a hidden x8 `sret`, and
@@ -1289,7 +1361,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 13. **[P2]** Add `elf_test.cpp` for non-empty `rodata`, `entryOffset != 0` and
     the error paths.
 
-17. **[P1]** `native_build_blocking_collections` hung once under
+19. **[P1]** `native_build_blocking_collections` hung once under
     `ctest --parallel 6`: the VM process sat at 0:00 CPU with the fixture's
     first lines done, so it was parked, not spinning. It does not reproduce --
     three runs alone and six concurrently all exit 0 in under a second -- so the
@@ -1357,3 +1429,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     old rectangle when only its transform changed. Until then a moving node
     repaints its own bounds and nothing else, which is correct but not cheap;
     the Skia, skia-python and Canvas 2D renderers all repaint on demand.
+    **Measured before building it** (`docs/ui-frame-cost.md`): a frame costs
+    ~9 us per command to rebuild the display list and ~13 us per command to lay
+    the tree out, linear, so a 961-command tree spends 8.7 ms in `commands()`
+    and 12.3 ms in `layout()` -- the whole 60 Hz budget -- before Skia draws.
+    A layer removes draw calls the renderer already culls and raster area
+    `damage` already bounds, so it does not touch either term. Reusing the
+    command buffer comes first; a layer is worth building only for a subtree
+    whose *drawing* is expensive (a large `Image`, a long paragraph) and whose
+    animation changes only its transform or opacity.

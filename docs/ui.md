@@ -450,7 +450,10 @@ ui_window.run("Demo", root, 320, 200, 0);
 the display list with the previous frame and repaints only the damaged
 rectangle into a raster Skia surface. It copies that rectangle into a tightly
 packed BGRA buffer, uploads it to a streaming `SDL_Texture`, draws the texture
-and presents the renderer. A frame with no damage is not presented. Mouse
+and presents the renderer. A frame with no damage is not presented. The cost of
+that frame is dominated by rebuilding the display list and re-measuring the
+tree, not by drawing: `docs/ui-frame-cost.md` has the measurements and what
+they say about caching an animated subtree. Mouse
 motion updates the hovered widget, a left press marks it pressed, and a release
 on the same widget runs a button's
 `onClick` or toggles a checkbox's `checked` and runs its `onChange`. Releasing
@@ -492,6 +495,23 @@ because a PE import cannot search a directory the executable does not know;
 only when the build has a static SDL3 archive: a source build without one still
 produces the shared runtime, and `--static-ui` reports that the bundle is
 missing instead of emitting a half-linked image.
+
+On Windows the image of a program that imports `std.ui.window` is a GUI binary:
+the PE subsystem is `WINDOWS`, so the loader creates no console window behind
+the frame. The process still inherits the standard handles of the terminal that
+started it, so `print` output reaches that terminal; started from Explorer it
+has no console and the output goes nowhere, as in any GUI program. A program
+that does not import the module keeps the console subsystem, and `--subsystem
+console` forces it back for a window program that wants a visible console:
+
+```sh
+oskel build examples/ui/window.oskl -o ui-window.exe --subsystem console
+```
+
+`--subsystem windows` is the other direction: a program that draws through a raw
+`extern "C"` window API, without `std.ui.window`, gets the GUI image too. Both
+values require `--mode hosted` on the Windows target, because the freestanding
+image keeps its console subsystem.
 
 | Function | Meaning |
 | --- | --- |
@@ -1454,11 +1474,12 @@ build.
   select and clipboard); on an `Input`, Up/Down move by row and PageUp/PageDown
   by one viewport.
 - The window loop computes one damage rectangle between frames and repaints
-  only that region; a frame with no damage is not presented, and each presented
-  frame sleeps 16 ms. A `SDL_EVENT_WINDOW_RESIZED` recreates the raster
-  surface, texture and pixel buffer together and re-runs layout, so a frame
-  never mixes sizes; a resize or an `SDL_EVENT_WINDOW_EXPOSED` forces the next
-  frame to be a full repaint.
+  only that region; a frame with no damage is not presented. An iteration with
+  no queued work skips the display list entirely, and each iteration sleeps
+  only the remainder of a 16 ms slot instead of a fixed delay after the work.
+  A `SDL_EVENT_WINDOW_RESIZED` recreates the raster surface, texture and pixel
+  buffer together and re-runs layout, so a frame never mixes sizes; a resize or
+  an `SDL_EVENT_WINDOW_EXPOSED` forces the next frame to be a full repaint.
 - The native backend emits x86-64, so `std.ui.window` builds and runs with the
   hosted linker on Linux, Windows and Intel macOS. The macOS arm64 runner runs
   the VM half of `cxxbind.skia`; its AOT half is skipped because Rosetta is not

@@ -706,9 +706,17 @@ happens **by module name**, before the lowerer reaches a symbol:
 | `kOskcNeedsSockets` | `std.internal.net` | freestanding / WASM |
 | `kOskcNeedsClib` | `std.clib` | freestanding / WASM |
 | `kOskcNeedsProcess` | `std.os.process` | freestanding / WASM |
+| `kOskcNeedsWindow` | `std.ui.window` | none: it selects the Windows PE GUI subsystem |
 
 The refusal is exit 65 with a dedicated message and a fixture that pins it. It
 is never a silently different behaviour and never a mis-compiled image.
+
+`kOskcNeedsWindow` is the one bit that is not a refusal. A program that opens a
+window links on every destination that can host the UI bundle, but its Windows
+image must not get a console window: the bit makes `emitNativeImage` write the
+PE subsystem `Windows` (2) instead of `Console` (3), so building from a `.oskc`
+image makes the same decision the source does. `--subsystem` overrides it in
+either direction.
 
 ### 5.4 The `.oskc` image
 
