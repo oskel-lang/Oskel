@@ -5786,16 +5786,18 @@ FormatCalls emitFormatDouble(Encoder& e, Encoder::Label label, const Message& fm
   e.stpPre(23, 24, 31, -2);
   e.stpPre(25, 26, 31, -2);
   e.stpPre(27, 28, 31, -2);
-  e.subImm(31, 31, 928);
+  e.subImm(31, 31, 944);
   e.movReg(19, 2);  // out
   e.movReg(20, 1);  // bits
   e.cmpImm(0, static_cast<std::uint32_t>(kTagFloat));
   e.cset(21, Encoder::Eq);  // isFloat
   e.lsrImm(28, 20, 63);     // sign
-  e.addImm(22, 31, 0);      // snprintf buffer (sp)
-  e.addImm(23, 31, 64);     // digits
-  e.addImm(24, 31, 128);    // fixed text
-  e.addImm(25, 31, 528);    // scientific text
+  // [sp] and [sp+8] are the outgoing slots of the variadic `snprintf` call, so
+  // the buffers start above them.
+  e.addImm(22, 31, 16);   // snprintf buffer
+  e.addImm(23, 31, 80);   // digits
+  e.addImm(24, 31, 144);  // fixed text
+  e.addImm(25, 31, 544);  // scientific text
 
   // Exponent and fraction of the binary64 payload.
   e.lsrImm(9, 20, 52);
@@ -5820,6 +5822,12 @@ FormatCalls emitFormatDouble(Encoder& e, Encoder::Label label, const Message& fm
   e.movReg(0, 22);
   e.movz(1, 64);
   e.adr(2, fmt.label);
+  // Apple's arm64 ABI passes every variadic argument in an 8-byte stack slot,
+  // after rounding NSRN up to 8, while Linux's AAPCS64 reads them from x3/d0.
+  // Both copies are written: the slots are what libSystem reads, and the
+  // registers cost nothing where they are the ones the callee reads.
+  e.strUoff(26, 31, 0);  // precision
+  e.strUoff(20, 31, 8);  // the binary64 payload
   e.movReg(3, 26);
   e.fmovToFp(0, 20);
   calls.snprintfCall = e.blExternal();
@@ -6193,7 +6201,7 @@ FormatCalls emitFormatDouble(Encoder& e, Encoder::Label label, const Message& fm
 
   e.bind(finish);
   e.movReg(0, 3);
-  e.addImm(31, 31, 928);
+  e.addImm(31, 31, 944);
   e.ldpPost(27, 28, 31, 2);
   e.ldpPost(25, 26, 31, 2);
   e.ldpPost(23, 24, 31, 2);
