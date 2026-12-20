@@ -7257,17 +7257,21 @@ void emitArityFail(Encoder& e, const Runtime& rt, const Message& got) {
   e.movReg(20, 1);       // len
   e.strUoff(2, 31, 16);  // argc, above the digits the writer builds into
   e.movReg(23, 3);       // globals base, 0 when the caller has none
-  Encoder::Label noPrefix = e.newLabel();
-  Encoder::Label prefixDone = e.newLabel();
-  e.cbz(23, noPrefix);
-  emitFailPrefix(e, rt, 23);
-  e.b(prefixDone);
-  e.bind(noPrefix);
-  e.movz(0, 2);
-  e.adr(1, rt.textOskelPrefix.label);
-  e.movImm64(2, rt.textOskelPrefix.text.size());
-  e.bl(rt.write);
-  e.bind(prefixDone);
+  // A chunk with no source path interns neither the prefix nor the position
+  // blobs, so the branch that names them is emitted only when they exist.
+  if (rt.textPath.label.id >= 0) {
+    Encoder::Label noPrefix = e.newLabel();
+    Encoder::Label prefixDone = e.newLabel();
+    e.cbz(23, noPrefix);
+    emitFailPrefix(e, rt, 23);
+    e.b(prefixDone);
+    e.bind(noPrefix);
+    e.movz(0, 2);
+    e.adr(1, rt.textOskelPrefix.label);
+    e.movImm64(2, rt.textOskelPrefix.text.size());
+    e.bl(rt.write);
+    e.bind(prefixDone);
+  }
   e.movz(0, 2);
   e.movReg(1, 19);
   e.movReg(2, 20);
