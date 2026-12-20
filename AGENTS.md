@@ -2163,11 +2163,22 @@ corpus are clean.
   `keys`/`values`/`entries`. `get` asks presence before it reads, because a
   present key may hold nil; `delete` moves the tail down a slot and drops the
   index; `merge` writes through the one key store, so an existing key is
-  updated rather than duplicated. The `in` opcode is lowered. What is still
-  missing is the callback methods (`map`, `filter`, `each`, `find`, `any`,
-  `all`, `reduce`, `sort`, `sorted`, `sum`); the bound-method surface beyond
-  the inlined string fast path (item 56), which is also what the type-tagged
-  map *method* keys need
+  updated rather than duplicated. The callback methods (`map`, `filter`,
+  `each`, `find`, `any`, `all`, `reduce`) call the program's own closure
+  through `oskel_call`, with the argument window built on the helper's frame:
+  the receiver's items are read one at a time and each answer is written back
+  through the one index store, so a callback that allocates (a `str`, a
+  concatenation, a nested `map`) keeps working. Three rules, each a real
+  mis-compile first. The helper may not touch **x22**, the globals base a
+  callback body reads its globals through, so its own state lives in x19-x21
+  and x23-x26. The window is *upward* from its base, so `reduce` puts the
+  accumulator at `+0` and the item at `+16` -- the reverse handed the callback
+  `(item, acc)`. And a helper that keeps a register across a call has to be one
+  the callee preserves: `emitToStr` copied through x23/x24 without saving them,
+  which truncated every `map`/`reduce` whose callback built a string (the loop
+  state was overwritten), so it now saves the pair. `sort`/`sorted`/`sum` are
+  still missing, as is the bound-method surface beyond the inlined string fast
+  path (item 56), which is also what the type-tagged map *method* keys need
   (item 50) and the struct/callback/variadic half of the extern thunk
   (item 28); the `-r` merge itself works -- `linkRelocatableMachO` re-emits
   each relocation with the type, the pcrel bit and the length the input

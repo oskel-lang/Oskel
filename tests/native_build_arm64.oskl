@@ -389,3 +389,32 @@ print(table.clear(), table);
 print({}.keys(), {}.values(), {}.entries());
 let entries = table.entries();
 print(len(entries), table.has("d"));
+
+// The callback methods call the program's own closure through `oskel_call`, so
+// the window is built on the helper's frame and the closure sees the caller's
+// globals and arena. A callback that allocates (a `str` or a concatenation)
+// must survive the loop, and a nested callback must too.
+let nums = [1, 2, 3, 4];
+print(nums.map((v: any) => v * 10));
+print(nums.map((v: any) => str(v) + "!"));
+print(nums.filter((v: any) => v > 1), nums.filter((v: any) => v > 9));
+print(nums.each((v: any) => v), nums.find((v: any) => v > 2), nums.find((v: any) => v > 9));
+print(nums.any((v: any) => v > 3), nums.any((v: any) => v > 9));
+print(nums.all((v: any) => v > 0), nums.all((v: any) => v > 1));
+print(nums.reduce((a: any, b: any) => a + b), nums.reduce((a: any, b: any) => a + b, 100));
+print(nums.reduce((a: any, b: any) => str(a) + "-" + str(b), "s"));
+print(["a", "b", "c"].reduce((a: any, b: any) => a + b));
+let scale = 3;
+print(nums.map((v: any) => v * scale));
+print(nums.map((v: any) => nums.map((w: any) => v * w)));
+print([["a"], ["b", "c"]].map((row: any) => row.join("-")));
+print(nums.map((v: any) => v * 2).filter((v: any) => v > 4));
+print([].map((v: any) => v), [].filter((v: any) => v), [].any((v: any) => true));
+print([].all((v: any) => false), [].find((v: any) => true), [].each((v: any) => v));
+print([].reduce((a: any, b: any) => a + b, 7));
+print(["x", "yy", "zzz"].map((w: any) => w.length));
+print(["x", "yy", "zzz"].reduce((a: any, b: any) => a.length > b.length ? a : b));
+print(nums.filter((v: any) => v % 2 == 0).map((v: any) => v * v));
+var total = 0;
+nums.each((v: any) => { total = total + v; });
+print(total);

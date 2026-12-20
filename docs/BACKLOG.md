@@ -516,9 +516,18 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `keys`/`entries` answer the canonical key, which is the text itself for a
     string key -- the canonicalisation item below is what a non-string key
     still diverges on.
-    Still open: the callback methods (`map`, `filter`, `each`, `find`, `any`,
-    `all`, `reduce`, `sort`, `sorted`, `sum`), and a map key that is not a
-    string
+    The callback methods `map`, `filter`, `each`, `find`, `any`, `all` and
+    `reduce` followed: the receiver's items are handed to the program's own
+    closure through `oskel_call`, with the window built on the helper's frame,
+    and the answer is written back through the one index store, so a callback
+    that allocates -- a `str`, a concatenation, a nested `map` -- keeps
+    working. Three rules, each a real mis-compile first: the helper may not
+    touch x22 (the globals base a callback body reads its globals through), the
+    window is upward from its base (so `reduce` puts the accumulator first),
+    and a helper that keeps a register across a call has to be one the callee
+    preserves -- `emitToStr` copied through x23/x24 unsaved, which truncated
+    every string-building callback loop, and now saves the pair.
+    Still open: `sort`/`sorted`/`sum`, and a map key that is not a string
     (`{1: "a"}` builds and `m[1]` answers, because the x86-64 backend stores a
     boxed key; arm64 canonicalises every key to text and reports
     `map keys must be strings`); the bound-method surface beyond the inlined

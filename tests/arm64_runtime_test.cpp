@@ -558,6 +558,25 @@ static const char* const kExternSource =
     "print(table.merge({ d: 4, b: 20 }), table);\n"
     "print(table.clear(), table, {}.keys());\n";
 
+// The callback methods call the program's own closure through `oskel_call`, so
+// the window is built on the helper's frame; a callback that allocates (`str`)
+// or one nested inside another must survive the loop, and the helper may not
+// touch the globals base (x22) or the arena pair.
+[[maybe_unused]] static const char* const kCallbackMethodsSource =
+    "let xs = [1, 2, 3];\n"
+    "print(xs.map((v: any) => v * 10));\n"
+    "print(xs.map((v: any) => str(v) + \"!\"));\n"
+    "print(xs.filter((v: any) => v > 1), xs.find((v: any) => v > 1), "
+    "xs.find((v: any) => v > 9));\n"
+    "print(xs.any((v: any) => v > 2), xs.all((v: any) => v > 2), "
+    "xs.each((v: any) => v));\n"
+    "print(xs.reduce((a: any, b: any) => a + b), xs.reduce((a: any, b: any) => a + b, 10));\n"
+    "print(xs.reduce((a: any, b: any) => str(a) + \"-\" + str(b), \"s\"));\n"
+    "let k = 2;\n"
+    "print(xs.map((v: any) => v * k));\n"
+    "print([].map((v: any) => v), [].reduce((a: any, b: any) => a + b, 5), "
+    "[].any((v: any) => true));\n";
+
 [[maybe_unused]] static const char* const kMembershipSource =
     "let xs = [1, 2, 3];\n"
     "print(2 in xs, 5 in xs);\n"
@@ -749,6 +768,19 @@ static void testExecution() {
            "{\"b\": 20, \"c\": 3, \"d\": 4} {\"b\": 20, \"c\": 3, \"d\": 4}\n"
            "{} {} []\n",
            "the collection-method image matches the VM");
+
+  const arm64::Arm64Image callbackImage =
+      arm64::lowerArm64Program(compileSource(kCallbackMethodsSource));
+  runImage(linkProgram(callbackImage),
+           "[10, 20, 30]\n"
+           "[\"1!\", \"2!\", \"3!\"]\n"
+           "[2, 3] 2 nil\n"
+           "true false [1, 2, 3]\n"
+           "6 16\n"
+           "s-1-2-3\n"
+           "[2, 4, 6]\n"
+           "[] 5 false\n",
+           "the callback-method image matches the VM");
 
   // A map's literal/index key: a non-string key is rendered through `str`, so
   // `{1: ...}` and `{"1": ...}` name one entry, and a string that begins with
