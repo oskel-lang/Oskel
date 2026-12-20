@@ -55,7 +55,6 @@ file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
 
 set(common
-  --target x86_64-windows-win64
   --mode hosted
   --linker own
   "${OSKEL_SCRIPT}")
@@ -81,12 +80,12 @@ function(build_image name expected)
 endfunction()
 
 # A program that prints is a console program.
-build_image(console_default 3)
-build_image(console_explicit 3 --subsystem console)
+build_image(console_default 3 --target x86_64-windows-win64)
+build_image(console_explicit 3 --target x86_64-windows-win64 --subsystem console)
 
 # A GUI image is the same program with the other subsystem; the flag is what a
 # program that draws through a raw `extern "C"` window API asks for.
-build_image(gui 2 --subsystem windows)
+build_image(gui 2 --target x86_64-windows-win64 --subsystem windows)
 
 function(expect_rejection name pattern)
   execute_process(
@@ -110,9 +109,16 @@ expect_rejection(unknown_subsystem "unknown subsystem 'graphical'"
 expect_rejection(needs_hosted "requires '--mode hosted'"
   --target x86_64-windows-win64 --subsystem windows
   "${OSKEL_SCRIPT}" -o "${WORK_DIR}/bad.exe")
-expect_rejection(windows_only "applies to the x86_64-windows-win64 target only"
-  --mode hosted --subsystem windows
-  "${OSKEL_SCRIPT}" -o "${WORK_DIR}/bad.exe")
+# `--subsystem` names a Windows property, so a build for another destination
+# rejects it. A Windows host *is* that destination, so the same command line is
+# the valid form there and the check asks for the image instead.
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
+  build_image(host_target 2 --subsystem windows)
+else()
+  expect_rejection(windows_only "applies to the x86_64-windows-win64 target only"
+    --mode hosted --subsystem windows
+    "${OSKEL_SCRIPT}" -o "${WORK_DIR}/bad.exe")
+endif()
 # The compiler marks a window program in the image header. The bit is the
 # fourth `u32` after the magic: magic, version, flags, ABI, requirements.
 function(build_image_file script name)
