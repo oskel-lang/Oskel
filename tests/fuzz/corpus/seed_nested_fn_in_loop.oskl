@@ -1,0 +1,17 @@
+// A function declared in a loop body moves the loop stack into its own proto
+// and restores it on the way out, so the loop's `break`/`continue` still
+// resolve. The same shape with a compile error inside the nested body is
+// `tests/errors/break_in_nested_fn_loop.oskl`.
+var total = 0;
+for (var i = 0; i < 3; i++) {
+  if (i == 1) {
+    continue;
+  }
+  var g = (x: int) => x * 2;
+  fn add(a: int, b: int): int { return a + b; }
+  total += add(g(i), 1);
+  if (i > 1) {
+    break;
+  }
+}
+print(total);
