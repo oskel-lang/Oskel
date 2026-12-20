@@ -460,7 +460,16 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `cannot call a value of type '<t>'`. Inheritance works because
     `map.clone()` -- the one collection method the backend lowers, because the
     class desugaring needs it for `$super$` -- copies the entries and nothing
-    else. Still open: the rest of the collection methods (`xs.push`,
+    else. The runtime-error prefix and two conversion paths were repaired
+    against the VM under an emulated harness: `oskel_fail` and the arity guard
+    now take the globals base as a parameter (x2/x3), so a body emitted for a
+    frame with no global table does not read one; `int()` keeps the sign in
+    front of the digits and drops the `0x`/`0b`/`0o` prefix (`strtoll` accepts
+    `0x` only for base 16, so a copied `0b` stopped the parse and
+    `int("0b101")` failed); `trim`/`trimStart`/`trimEnd` walk the Unicode
+    whitespace set instead of the ASCII one; and `==` on two errors compares
+    the code and the message text rather than the payload addresses.
+    Still open: the rest of the collection methods (`xs.push`,
     `m.keys`, a range's `contains`/`toArray`) and the `in` opcode, the
     bound-method
     surface beyond the inlined string fast path (item 56), which is also what
