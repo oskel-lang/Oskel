@@ -3690,6 +3690,17 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_accessibility.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # `commandsReused` rebuilds the display list into the buffer from two
+    # frames ago: the list must equal what `commands` answers, a dropped style
+    # must not survive in a reused command, and the two buffers must stay
+    # distinct so `damage` compares a frame with its predecessor.
+    add_test(NAME oskel.build_binary_ui_command_buffer
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_ui_command_buffer"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_command_buffer.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # A FormField marks a required label, shows a help line and replaces it
     # with a validation error; the display list must match on the VM and AOT.
     add_test(NAME oskel.build_binary_ui_form_field

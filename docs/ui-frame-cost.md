@@ -53,6 +53,32 @@ budget is 16.6 ms, so a tree of about 900 commands spends the whole budget in
 `commands()` alone, and `commands()` + `layout()` together exhaust it at about
 600 commands -- before Skia draws anything.
 
+### Where inside `commands()` the time goes
+
+A command is a map with eleven string keys, and building one is eleven hash
+inserts. 961 commands per frame, 60 rounds:
+
+| shape | per frame |
+| --- | ---: |
+| `{}` and append, no fields | 0.25 ms |
+| a literal with the eleven fields | 2.77 ms |
+| the eleven field writes into maps that already exist | 1.35 ms |
+
+So the allocation is 9% of the build and the **field writes are the rest**. That
+is why `commandsReused` -- which overwrites the maps from two frames ago instead
+of building new ones -- halves the command build but moves the whole frame by
+about 10%:
+
+| rows | commands | `commands()` | `commandsReused()` |
+| ---: | -------: | -----------: | -----------------: |
+|  120 |      481 |     4.17 ms  |           3.69 ms |
+|  240 |      961 |     8.52 ms  |           7.75 ms |
+
+The remaining lever is the representation itself: a positional command (fields
+in slots rather than keys) removes the inserts, but it changes what every
+renderer, `damage` and the dump read, so it is a contract decision, not a
+refactor. It is deliberately **not** part of this change.
+
 ## Reading
 
 The per-frame cost of an animation is therefore **rebuilding the display list
@@ -69,19 +95,17 @@ that content every frame.
 
 ## Options
 
-**A. Reuse the command buffer.** `commands(root)` allocates a fresh array and
-one map per command on every call. Collecting into a reused array -- keeping the
-maps and overwriting their fields -- removes that allocation. It needs **two**
-buffers, not one: `SkiaFrame` keeps the previous list to hand to `damage`, so a
-single reused array would alias the previous frame and `damage` would compare
-the list with itself and answer `[]`. Alternating two arrays is sound (frame
-`n` overwrites the buffer from frame `n - 2`, which nobody holds any more) and
-halves the allocation instead of removing it; a compact scalar snapshot of the
-previous frame would remove the rest, at the cost of a second representation to
-keep in sync with `damage`. Either way the display list a renderer sees is
-byte-identical, which the screenshot renderer verifies. This attacks the
-dominant term, so **do this first** -- but measure after the double buffer, not
-before it.
+**A. Reuse the command buffer.** Landed as `ui.commandsReused(root)`: it fills
+the array from two frames ago and overwrites the maps it already holds, and the
+window loop uses it. Two buffers, not one, because `SkiaFrame` keeps the
+previous list to hand to `damage`; alternating means frame `n` overwrites the
+buffer from frame `n - 2`, which nobody holds any more. `commands(root)` keeps
+its historical contract -- a fresh list a caller may hold indefinitely -- so a
+tool or a test is unaffected. The reused command's `style` map is deleted before
+the fields are written, or a weight, shadow or gradient would survive the frame
+that dropped it (`tests/native_build_ui_command_buffer.oskl` pins both halves).
+Measured: the command build drops from 2.77 ms to 1.35 ms at 961 commands, and
+the whole frame by about 10% -- see "Where inside `commands()` the time goes".
 
 **B. Re-collect only dirty subtrees.** Each `Component` would carry a `dirty`
 flag, and `collect` would splice a clean subtree's previous commands into the
