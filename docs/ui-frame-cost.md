@@ -70,11 +70,18 @@ that content every frame.
 ## Options
 
 **A. Reuse the command buffer.** `commands(root)` allocates a fresh array and
-one map per command on every call. Collecting into a caller-owned array and
-truncating it -- reusing the maps -- removes the allocation without changing a
-single observable: `damage` compares fields, and nothing in the kit keeps a
-command reference across frames. This is mechanical, testable (the display list
-is byte-identical), and it attacks the dominant term. **Do this first.**
+one map per command on every call. Collecting into a reused array -- keeping the
+maps and overwriting their fields -- removes that allocation. It needs **two**
+buffers, not one: `SkiaFrame` keeps the previous list to hand to `damage`, so a
+single reused array would alias the previous frame and `damage` would compare
+the list with itself and answer `[]`. Alternating two arrays is sound (frame
+`n` overwrites the buffer from frame `n - 2`, which nobody holds any more) and
+halves the allocation instead of removing it; a compact scalar snapshot of the
+previous frame would remove the rest, at the cost of a second representation to
+keep in sync with `damage`. Either way the display list a renderer sees is
+byte-identical, which the screenshot renderer verifies. This attacks the
+dominant term, so **do this first** -- but measure after the double buffer, not
+before it.
 
 **B. Re-collect only dirty subtrees.** Each `Component` would carry a `dirty`
 flag, and `collect` would splice a clean subtree's previous commands into the
