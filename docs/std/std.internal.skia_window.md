@@ -67,6 +67,10 @@ Returns the current frame buffer.
 
 ## Functions
 
+### `frameDelayMs(elapsed: int): int`
+
+Returns the sleep for a frame that took `elapsed` ms.
+
 ### `measure(text: string, size: int, rest...: any): int`
 
 Measures `text` with the renderer's font.
@@ -80,4 +84,18 @@ Sends a synthetic click at `x, y`.
 ### `run(title: string, root: any, width: int, height: int, maxFrames: int): int`
 
 Runs the event loop, rendering `root` until the window closes.
+
+## Constants and variables
+
+### `kFrameMs`
+
+const · `int`
+
+The 60 Hz frame budget; the loop sleeps only its remainder after the work.
+
+### `framesExamined`
+
+var · `int`
+
+Frames examined since `run` started; a probe for the headless test.
 
