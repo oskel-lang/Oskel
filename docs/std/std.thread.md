@@ -146,14 +146,6 @@ Subtracts one and returns the previous value.
 
 ### `Condition`
 
-A condition variable over a `Mutex`. `wait(lock)` releases `lock`, parks the
-caller until a matching `signal`/`broadcast`, and reacquires `lock` before it
-returns. The caller must hold `lock` when it calls `wait`.
-
-The queue is a `Channel`: a signal posts a generation token and a waiter
-accepts only a token newer than the generation it saw when it registered, so
-a token left by an earlier broadcast cannot wake a later waiter spuriously.
-
 **Methods**
 
 #### `init(): void`

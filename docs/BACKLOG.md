@@ -39,9 +39,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 16 | ELF and PE emitters (`src/frontend/native/elf.cpp`, `src/frontend/native/pe.cpp`) | 0 | 0 | 0 | 2 | 4 | 2 |
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
-| 19 | Tests | 0 | 1 | 2 | 0 | 13 | 3 |
+| 19 | Tests | 0 | 0 | 2 | 0 | 14 | 2 |
 | 20 | Tooling and project | 0 | 0 | 3 | 1 | 38 | 4 |
-| | **Total** | **0** | **10** | **36** | **17** | **227** | **63** |
+| | **Total** | **0** | **9** | **36** | **17** | **228** | **62** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1360,18 +1360,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 13. **[P2]** Add `elf_test.cpp` for non-empty `rodata`, `entryOffset != 0` and
     the error paths.
-
-19. **[P1]** `native_build_blocking_collections` hung once under
-    `ctest --parallel 6`: the VM process sat at 0:00 CPU with the fixture's
-    first lines done, so it was parked, not spinning. It does not reproduce --
-    three runs alone and six concurrently all exit 0 in under a second -- so the
-    suspect is a lost wake-up in the `Condition.wait`/`signal` pair the blocking
-    collections park on (`std/thread.oskl`, PHASE 15.3): a signal that arrives
-    between the predicate check and the park is only safe because the generation
-    token makes a *stale* token useless, and nothing carries a token posted
-    before the waiter read it. Reproducing it needs a targeted stress fixture
-    (a thread that signals in a tight loop against one that waits), which is
-    what would turn this from a flake into a fix.
 
 ---
 

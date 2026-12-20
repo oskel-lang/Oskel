@@ -1113,6 +1113,28 @@ numbers are stable and never reused.
 - #15 — Add `codegen_test.cpp` coverage for `callRel`, `emitBytes`, `ucomisd`, all-register `push`/`pop` and the x87 ops. The byte-exact halves already existed (`test_callrel_bytes`, `test_emitbytes_bytes`, `test_ucomisd_bytes`, `test_push_pop_all_registers`, `test_x87`); what was missing is execution, and the three added cases run the emitted code: `ucomisd` + `setp` reports a NaN through PF and clears it for an ordered value and for negative zero, `push`/`pop` of `rbx`, `rdi`, `rsi` and `r12`-`r15` writes and restores every saved register (127, and an unbalanced stack would fault on the `ret`), and the `%` body for doubles -- `fld`/`fprem`/`fnstsw ax`/`test ah, 4`/`jne` -- is compared against `std::fmod` over one reduction, an exact multiple, a negative dividend, pairs that need several `fprem`s and a 1e300 dividend. The last one is what pins `finalize()`: emitting without it leaves the backward `jcc` unpatched, so the loop runs once and returns the partial remainder. (closed).
 - #16 — Remove the debug `printf`s from the C++ test binaries. `testRegisterCount` (`vm_test.cpp`) and `testLeftAssociativePrecedence` (`compiler_test.cpp`) had already lost theirs; the one left was `pe_test.cpp`'s `check()`, which printed `ok: <name>` for every passing assertion. It now prints only the failure, so a green run says nothing beyond the skip line and `all pe tests passed`, and a failure still names the check it broke. (closed).
 - #18 — Add `pe_test.cpp` error-path tests. (closed).
+- #19 — `native_build_blocking_collections` hung once under `ctest --parallel 6`
+  with the VM parked at 0:00 CPU, and it did not reproduce (three runs alone and
+  six concurrently, then 5 000 runs over the VM with and without the JIT, as a
+  hosted image and pinned to one CPU, all clean). The targeted stress fixture
+  the item asked for found the defect one layer up: `Condition.broadcast` lost
+  a wake-up once a waiter had woken and parked again before the rest consumed
+  their tokens. The queue was a single `Channel` shared by every waiter, so a
+  broadcast posted `_waiters` generation tokens and the first waiter to wake and
+  find its predicate false could take a token meant for another; the generation
+  then made it *drop* that token, and the waiter it belonged to stayed parked
+  with its predicate true. `tests/stress_thread_wakeup.oskl` reproduces it
+  deterministically (`broadcastAll`: four waiters, 100 rounds, every waiter
+  parked before each broadcast and awake before the next) and hangs the old
+  implementation in under a second. A waiter is now woken through its own
+  mailbox -- one unbounded `Channel` per thread, shared by every condition -- so
+  `signal`/`broadcast` post to the thread they picked and nobody consumes
+  another waiter's token; a token nobody took wakes the next `wait` spuriously,
+  which the predicate loop absorbs. `native_build_thread_sync.oskl` grew the
+  same shape for the hosted image (four waiters, 50 rounds, VM and image
+  byte-identical), and the three thread fixtures carry `TIMEOUT 60` so a
+  regression fails in a minute instead of sitting on the 1500-second cap.
+  (closed).
 
 ### 20. Tooling and project
 

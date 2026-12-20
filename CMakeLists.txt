@@ -7367,6 +7367,17 @@ endif()
     set_tests_properties(oskel.json_large PROPERTIES TIMEOUT 30)
   endif()
 
+  # The thread fixtures park on `Condition.wait`. A lost wake-up leaves a
+  # worker parked forever, so the suite would sit on the default 1500-second
+  # cap instead of reporting the hang; the same 60-second cap the hosted twins
+  # carry turns it into a failure.
+  foreach(thread_script IN ITEMS stress_thread_wakeup native_build_thread_sync
+                                   native_build_blocking_collections)
+    if(TEST oskel.${thread_script})
+      set_tests_properties(oskel.${thread_script} PROPERTIES TIMEOUT 60)
+    endif()
+  endforeach()
+
   # The PostgreSQL fixture reads its server from the environment; the URL is a
   # configure-time input so CI and a developer select the same server.
   if(OSKEL_POSTGRES_FOUND AND OSKEL_TEST_POSTGRES_URL)
