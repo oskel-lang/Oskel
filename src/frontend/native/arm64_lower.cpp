@@ -8714,7 +8714,6 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             // desugaring calls it: a child's method table is a clone of the
             // parent's. No string receiver and no other map member is
             // lowered, so both fall to the one refusal.
-            Encoder::Label cloneFail = e.newLabel();
             Encoder::Label cloneNotMap = e.newLabel();
             e.ldrUoff(9, kRegFileBase, slot(recvReg));
             e.cmpImm(9, static_cast<std::uint32_t>(kTagMap));
