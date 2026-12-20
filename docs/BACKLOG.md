@@ -473,9 +473,36 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     path: a chunk without one interns neither the prefix nor the position blob,
     and naming them failed the lowering with `arm64: unknown label` (the same
     guard `oskel_fail` already had).
-    Still open: the rest of the collection methods (`xs.push`,
-    `m.keys`, a range's `contains`/`toArray`) and the `in` opcode (opcode 37 is
-    rejected as "not lowered yet"), and a map key that is not a string
+    The `in` opcode landed: an array is scanned with the value-equality helper,
+    a map through its canonical key (`oskel_map_key` + `oskel_map_has`), a
+    string by substring (`oskel_str_find`, a non-negative offset) and a range
+    by its integer bounds, ascending or descending and inclusive or not, which
+    is what `ops::inRange` answers. Its three failures word the VM's sentences
+    (`operator 'in' is not supported for '<a>' and '<b>'`, built by
+    concatenating the prefix, the two type names from the `type()` table and
+    the closing quote; `string membership requires a string operand`; `range
+    membership requires an integer`), and the two fragments that travel through
+    `concat` are `AotString` blobs (`addStringMessage`), not raw text blobs --
+    the wrong kind reads the text's first bytes as a pointer and faults.
+    The array methods landed: `push` appends each argument of the caller's
+    window through the one index store, `pop`/`shift`/`unshift`/`insert`/
+    `removeAt` move the tail with a 16-byte copy loop (an insertion shifts the
+    tail up from the last item down, a removal down from the first one up, so a
+    source is read before the slot it moves into is written -- the first
+    version shifted the wrong way and repeated the inserted value over the whole
+    array), `clear`, `contains` (the membership helper with the receiver as the
+    haystack), `indexOf` (through `oskel_eq`) and `join` (each item through
+    `str`, so a nested array renders and a string stays bare; the pieces are
+    joined with `oskel_concat`, which is quadratic -- item 56). An
+    `insert`/`removeAt` index outside the array raises the VM's own
+    `insert() index out of range (length N)`, assembled from a prefix blob, the
+    rendered length through `str` and `)`; a `str` render is a builtin body, so
+    the helper parks its state around the call (the body clobbers every scratch
+    register). `tests/native_build_arm64.oskl` and `arm64_runtime_test`'s
+    `kArrayMethodsSource` pin the whole surface, and the image matches the VM
+    byte for byte in the Unicorn harness.
+    Still open: the map methods (`m.keys`, `m.values`, `m.has`, `m.delete`) and
+    a range's `contains`/`toArray`, and a map key that is not a string
     (`{1: "a"}` builds and `m[1]` answers, because the x86-64 backend stores a
     boxed key; arm64 canonicalises every key to text and reports
     `map keys must be strings`); the bound-method surface beyond the inlined
