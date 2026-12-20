@@ -450,7 +450,10 @@ ui_window.run("Demo", root, 320, 200, 0);
 the display list with the previous frame and repaints only the damaged
 rectangle into a raster Skia surface. It copies that rectangle into a tightly
 packed BGRA buffer, uploads it to a streaming `SDL_Texture`, draws the texture
-and presents the renderer. A frame with no damage is not presented. Mouse
+and presents the renderer. A frame with no damage is not presented. The cost of
+that frame is dominated by rebuilding the display list and re-measuring the
+tree, not by drawing: `docs/ui-frame-cost.md` has the measurements and what
+they say about caching an animated subtree. Mouse
 motion updates the hovered widget, a left press marks it pressed, and a release
 on the same widget runs a button's
 `onClick` or toggles a checkbox's `checked` and runs its `onChange`. Releasing

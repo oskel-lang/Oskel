@@ -1429,3 +1429,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     old rectangle when only its transform changed. Until then a moving node
     repaints its own bounds and nothing else, which is correct but not cheap;
     the Skia, skia-python and Canvas 2D renderers all repaint on demand.
+    **Measured before building it** (`docs/ui-frame-cost.md`): a frame costs
+    ~9 us per command to rebuild the display list and ~13 us per command to lay
+    the tree out, linear, so a 961-command tree spends 8.7 ms in `commands()`
+    and 12.3 ms in `layout()` -- the whole 60 Hz budget -- before Skia draws.
+    A layer removes draw calls the renderer already culls and raster area
+    `damage` already bounds, so it does not touch either term. Reusing the
+    command buffer comes first; a layer is worth building only for a subtree
+    whose *drawing* is expensive (a large `Image`, a long paragraph) and whose
+    animation changes only its transform or opacity.
