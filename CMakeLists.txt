@@ -630,6 +630,20 @@ elseif(OSKEL_SKIA_DIR AND OSKEL_SKIA_LIB)
   set(OSKEL_SKIA_FOUND TRUE)
 endif()
 
+# The static bundle needs a Skia archive, not a shared object: the merge step
+# folds the objects into the shim, and `ar` cannot take a `.so`.
+set(OSKEL_SKIA_STATIC FALSE)
+if(OSKEL_SKIA_FOUND)
+  if(OSKEL_SKIA_TARGET)
+    get_target_property(_skia_target_type "${OSKEL_SKIA_TARGET}" TYPE)
+    if(_skia_target_type STREQUAL "STATIC_LIBRARY")
+      set(OSKEL_SKIA_STATIC TRUE)
+    endif()
+  elseif(OSKEL_SKIA_LIB MATCHES "\\.(a|lib)$")
+    set(OSKEL_SKIA_STATIC TRUE)
+  endif()
+endif()
+
 # `oskelc`: the host compiler. Sources in, a native image out; it links the front
 # end alone, so the shipped compiler carries neither the VM nor the JIT
 # (DEVELOPMENT.md §2). `tests/check_compiler_boundary.cmake` keeps the include
@@ -804,7 +818,7 @@ if(OSKEL_SKIA_FOUND)
   # generated source; the merge step folds the Skia objects into it so the
   # installed `libskia_shim.a` / `skia_shim.lib` is the only Skia archive the
   # user's link names. System libraries travel in `ui_static_flags.txt`.
-  if(OSKEL_ENABLE_STATIC_UI)
+  if(OSKEL_ENABLE_STATIC_UI AND OSKEL_SKIA_STATIC)
     add_library(skia_shim_static STATIC "${OSKEL_SKIA_SHIM_CPP}")
     target_include_directories(skia_shim_static PRIVATE
       "${OSKEL_SKIA_GENERATED_DIR}"

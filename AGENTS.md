@@ -2931,7 +2931,9 @@ corpus are clean.
   line), which is how a Skia configured with extra codecs gets its libraries.
   The SDL3 archive is installed as `libSDL3.a`/`SDL3.lib` from
   `CMAKE_STATIC_LIBRARY_PREFIX`/`SUFFIX`, and a MinGW build gets `-l` system
-  flags rather than MSVC `.lib` names.
+  flags rather than MSVC `.lib` names. The static half is built only when Skia
+  is a static archive (`OSKEL_SKIA_STATIC`): a shared `libskia.so` never
+  reaches the merge step, and `--static-ui` then reports the missing bundle.
 - `skia_shim` is built only when `OSKEL_SKIA_DIR` and `OSKEL_SKIA_LIB` are
   supplied. A static Skia is linked into the shim; the shim is stripped in
   Release because the archive otherwise carries its debug information. A
