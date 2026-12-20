@@ -658,28 +658,48 @@ void emitStore(Encoder& e, int reg, int tagReg, int payloadReg) {
 
 // `adr x0, message; mov x1, len; b fail` -- a tail call, so the helper never
 // returns and the stack is left for `exit` to discard.
-void emitFailCall(Encoder& e, Encoder::Label fail, const Message& message) {
+// `base` says whether the caller still holds the globals table in x22: a helper
+// that uses x22 as scratch passes `false`, and the message then travels with no
+// source position instead of dereferencing the clobbered register.
+void emitFailCall(Encoder& e, Encoder::Label fail, const Message& message, bool base = true) {
   e.adr(0, message.label);
   e.movImm64(1, message.text.size());
+  if (base) {
+    e.movReg(2, kGlobalsBase);
+  } else {
+    e.movz(2, 0);
+  }
   e.b(fail);
 }
 
 // The arity guard keeps the caller's count in x1; move it out of the way before
 // the message pointer and length take x0/x1, then tail-call the helper that
 // appends `, got N`.
-void emitArityFailCall(Encoder& e, Encoder::Label arityFail, const Message& message) {
+void emitArityFailCall(Encoder& e, Encoder::Label arityFail, const Message& message,
+                       bool base = true) {
   e.movReg(2, 1);
   e.adr(0, message.label);
   e.movImm64(1, message.text.size());
+  if (base) {
+    e.movReg(3, kGlobalsBase);
+  } else {
+    e.movz(3, 0);
+  }
   e.b(arityFail);
 }
 
 // A method's own arity failure: the prefix names the method and the expected
 // count, and the shared body appends `, got N`.
-void emitMethodArityFail(Encoder& e, const Runtime& rt, int argc, const Message& message) {
+void emitMethodArityFail(Encoder& e, const Runtime& rt, int argc, const Message& message,
+                         bool base = true) {
   e.movImm64(2, static_cast<std::uint64_t>(argc));
   e.adr(0, message.label);
   e.movImm64(1, message.text.size());
+  if (base) {
+    e.movReg(3, kGlobalsBase);
+  } else {
+    e.movz(3, 0);
+  }
   e.b(rt.arityFail);
 }
 
@@ -934,6 +954,7 @@ void emitEquality(Encoder& e, Encoder::Label label, const Runtime& rt, Encoder::
   Encoder::Label numericCase = e.newLabel();
   Encoder::Label leftNumber = e.newLabel();
   Encoder::Label rangeCase = e.newLabel();
+  Encoder::Label errorCase = e.newLabel();
   Encoder::Label unsupported = e.newLabel();
   e.bind(label);
   e.cmpReg(0, 2);
@@ -947,7 +968,7 @@ void emitEquality(Encoder& e, Encoder::Label label, const Runtime& rt, Encoder::
   e.cmpImm(0, static_cast<std::uint32_t>(kTagPtr));
   e.bCond(Encoder::Eq, valueCase);
   e.cmpImm(0, static_cast<std::uint32_t>(kTagError));
-  e.bCond(Encoder::Eq, valueCase);
+  e.bCond(Encoder::Eq, errorCase);
   e.cmpImm(0, static_cast<std::uint32_t>(kTagNil));
   e.bCond(Encoder::Eq, nilCase);
   e.cmpImm(0, static_cast<std::uint32_t>(kTagStr));
@@ -965,6 +986,19 @@ void emitEquality(Encoder& e, Encoder::Label label, const Runtime& rt, Encoder::
   e.cset(1, cond);
   e.movz(0, static_cast<std::uint16_t>(kTagBool));
   e.ret();
+
+  // An error compares structurally, like the VM: the code first, then the
+  // message text. Comparing the payload addresses made two `error("a", 0)`
+  // values unequal.
+  e.bind(errorCase);
+  e.ldrUoff(9, 1, static_cast<std::uint32_t>(kAotErrorCodeOffset));
+  e.ldrUoff(10, 3, static_cast<std::uint32_t>(kAotErrorCodeOffset));
+  e.cmpReg(9, 10);
+  e.bCond(Encoder::Ne, notEqual);
+  // The message comparison is the string one, in place.
+  e.ldrUoff(1, 1, static_cast<std::uint32_t>(kAotErrorMessageOffset));
+  e.ldrUoff(3, 3, static_cast<std::uint32_t>(kAotErrorMessageOffset));
+  e.b(strCase);
 
   e.bind(nilCase);
   e.movImm64(1, nilResult);
@@ -1624,9 +1658,9 @@ std::size_t emitToStr(Encoder& e, const Runtime& rt, const Message& trueText,
   e.ret();
 
   e.bind(arityFail);
-  emitArityFailCall(e, rt.arityFail, arity);
+  emitArityFailCall(e, rt.arityFail, arity, false);
   e.bind(bad);
-  emitFailCall(e, rt.fail, rt.toStrBad);
+  emitFailCall(e, rt.fail, rt.toStrBad, false);
   return mallocCall;
 }
 
@@ -1970,21 +2004,21 @@ std::size_t emitSlice(Encoder& e, const Runtime& rt, const Message& notSliceable
   e.ret();
 
   e.bind(failArity);
-  emitArityFailCall(e, rt.arityFail, arity);
+  emitArityFailCall(e, rt.arityFail, arity, false);
   e.bind(failNotSliceable);
-  emitFailCall(e, rt.fail, notSliceable);
+  emitFailCall(e, rt.fail, notSliceable, false);
   for (const auto& entry : recvFails) {
     e.bind(entry.first);
-    emitFailCall(e, rt.fail, entry.second);
+    emitFailCall(e, rt.fail, entry.second, false);
   }
   e.bind(failStartInt);
-  emitFailCall(e, rt.fail, startInt);
+  emitFailCall(e, rt.fail, startInt, false);
   e.bind(failEndInt);
-  emitFailCall(e, rt.fail, endInt);
+  emitFailCall(e, rt.fail, endInt, false);
   e.bind(failStepInt);
-  emitFailCall(e, rt.fail, stepInt);
+  emitFailCall(e, rt.fail, stepInt, false);
   e.bind(failStepZero);
-  emitFailCall(e, rt.fail, stepZero);
+  emitFailCall(e, rt.fail, stepZero, false);
   return mallocCall;
 }
 
@@ -2134,7 +2168,7 @@ std::pair<std::size_t, std::size_t> emitStringRepeat(Encoder& e, const Runtime& 
   e.cmpReg(20, 9);
   Encoder::Label countOk = e.newLabel();
   e.bCond(Encoder::Ge, countOk);
-  emitFailCall(e, rt.fail, rt.repeatNegative);
+  emitFailCall(e, rt.fail, rt.repeatNegative, false);
   e.bind(countOk);
   e.ldrUoff(21, 19, 0);  // len
   Encoder::Label empty = e.newLabel();
@@ -2158,7 +2192,7 @@ std::pair<std::size_t, std::size_t> emitStringRepeat(Encoder& e, const Runtime& 
   e.cmpReg(22, 9);
   Encoder::Label sizeOk = e.newLabel();
   e.bCond(Encoder::Ls, sizeOk);
-  emitFailCall(e, rt.fail, rt.repeatLarge);
+  emitFailCall(e, rt.fail, rt.repeatLarge, false);
   e.bind(sizeOk);
   e.addImm(0, 22, static_cast<std::uint32_t>(kAotStringHeaderSize));
   mallocCall = e.blExternal();
@@ -2405,9 +2439,10 @@ std::size_t emitStringTrim(Encoder& e, const Runtime& rt, Encoder::Label label) 
   e.ldrUoff(21, 19, 0);                                                // len
   e.addImm(22, 19, static_cast<std::uint32_t>(kAotStringDataOffset));  // data
   Encoder::Label beginDone = e.newLabel();
+  e.movz(23, 0);  // begin -- initialised before the `side` test, so the
+                  // side-2 branch reaches `beginDone` with a real zero
   e.cmpImm(20, 2);
   e.bCond(Encoder::Eq, beginDone);  // side == end only
-  e.movz(23, 0);                    // begin
   Encoder::Label beginLoop = e.newLabel();
   e.bind(beginLoop);
   e.cmpReg(23, 21);
@@ -2586,6 +2621,7 @@ void emitTypeFail(Encoder& e, const Runtime& rt, int tagReg, int payloadReg,
   e.movReg(9, 1);
   e.ldrUoff(1, 9, static_cast<std::uint32_t>(offsetof(AotString, length)));
   e.addImm(0, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.movz(2, 0);  // no globals base: the caller may have used x22 as scratch
   e.b(rt.fail);
 }
 
@@ -2617,6 +2653,7 @@ void emitClassFieldFail(Encoder& e, const Runtime& rt, int classReg, int nameReg
   e.movReg(9, 1);
   e.ldrUoff(1, 9, static_cast<std::uint32_t>(offsetof(AotString, length)));
   e.addImm(0, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.movz(2, 0);  // no globals base: the caller may have used x22 as scratch
   e.b(rt.fail);
 }
 
@@ -2654,7 +2691,7 @@ void emitSetClassBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, co
   e.movz(1, 0);
   emitBuiltinEpilogue(e);
   e.bind(failArity);
-  emitArityFailCall(e, rt.arityFail, arity);
+  emitArityFailCall(e, rt.arityFail, arity, false);
   e.bind(failMap);
   emitTypeFail(e, rt, 9, 20, mapPrefix);
   e.bind(failName);
@@ -2982,6 +3019,7 @@ void emitIndexFail(Encoder& e, const Runtime& rt, int indexReg, const Message& p
   e.movReg(9, 1);
   e.ldrUoff(1, 9, static_cast<std::uint32_t>(kAotStringLengthOffset));
   e.addImm(0, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.movz(2, 0);  // no globals base: this helper uses x22 as scratch
   e.b(rt.fail);
 }
 
@@ -3038,7 +3076,7 @@ std::size_t emitCstringBuiltin(Encoder& e, const Runtime& rt, Encoder::Label lab
   e.bind(finish);
   emitBuiltinEpilogue(e);
   e.bind(failArity);
-  emitArityFailCall(e, rt.arityFail, arity);
+  emitArityFailCall(e, rt.arityFail, arity, false);
   e.bind(failType);
   emitTypeFail(e, rt, 9, 20, typePrefix);
   return mallocCall;
@@ -3085,11 +3123,11 @@ std::size_t emitBufferBuiltin(Encoder& e, const Runtime& rt, Encoder::Label labe
   e.bind(finish);
   emitBuiltinEpilogue(e);
   e.bind(failArity);
-  emitArityFailCall(e, rt.arityFail, arity);
+  emitArityFailCall(e, rt.arityFail, arity, false);
   e.bind(failType);
   emitTypeFail(e, rt, 9, 20, sizePrefix);
   e.bind(failNegative);
-  emitFailCall(e, rt.fail, negative);
+  emitFailCall(e, rt.fail, negative, false);
   return mallocCall;
 }
 
@@ -3138,17 +3176,17 @@ std::size_t emitBufferPtrAtBuiltin(Encoder& e, const Runtime& rt, Encoder::Label
   e.bind(finish);
   emitBuiltinEpilogue(e);
   e.bind(failArity);
-  emitArityFailCall(e, rt.arityFail, arity);
+  emitArityFailCall(e, rt.arityFail, arity, false);
   e.bind(failType);
   emitTypeFail(e, rt, 9, 20, valuePrefix);
   e.bind(failFreed);
-  emitFailCall(e, rt.fail, freed);
+  emitFailCall(e, rt.fail, freed, false);
   e.bind(failOffsetType);
   emitTypeFail(e, rt, 9, 21, offsetPrefix);
   e.bind(failNeedsBuffer);
-  emitFailCall(e, rt.fail, needsBuffer);
+  emitFailCall(e, rt.fail, needsBuffer, false);
   e.bind(failRange);
-  emitFailCall(e, rt.fail, range);
+  emitFailCall(e, rt.fail, range, false);
   return mallocCall;
 }
 
@@ -3197,11 +3235,11 @@ void emitCstrBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, const 
   e.bind(finish);
   emitBuiltinEpilogue(e);
   e.bind(failArity);
-  emitArityFailCall(e, rt.arityFail, arity);
+  emitArityFailCall(e, rt.arityFail, arity, false);
   e.bind(failType);
   emitTypeFail(e, rt, 9, 20, typePrefix);
   e.bind(failFreed);
-  emitFailCall(e, rt.fail, freed);
+  emitFailCall(e, rt.fail, freed, false);
 }
 
 // `byteLen(p)`: the bytes a handle owns. A `cstring` counts up to (not
@@ -3245,11 +3283,11 @@ void emitByteLenBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, con
   e.bind(finish);
   emitBuiltinEpilogue(e);
   e.bind(failArity);
-  emitArityFailCall(e, rt.arityFail, arity);
+  emitArityFailCall(e, rt.arityFail, arity, false);
   e.bind(failType);
   emitTypeFail(e, rt, 9, 20, typePrefix);
   e.bind(failFreed);
-  emitFailCall(e, rt.fail, freed);
+  emitFailCall(e, rt.fail, freed, false);
 }
 
 // `loadByte(p, i)`: one byte (0-255) at `i`, bounds-checked.
@@ -3293,15 +3331,15 @@ void emitLoadByteBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, co
   e.bind(finish);
   emitBuiltinEpilogue(e);
   e.bind(failArity);
-  emitArityFailCall(e, rt.arityFail, arity);
+  emitArityFailCall(e, rt.arityFail, arity, false);
   e.bind(failType);
   emitTypeFail(e, rt, 9, 20, valuePrefix);
   e.bind(failFreed);
-  emitFailCall(e, rt.fail, freed);
+  emitFailCall(e, rt.fail, freed, false);
   e.bind(failIndexType);
   emitTypeFail(e, rt, 9, 21, indexPrefix);
   e.bind(failNeedsBuffer);
-  emitFailCall(e, rt.fail, needsBuffer);
+  emitFailCall(e, rt.fail, needsBuffer, false);
   e.bind(failRange);
   emitIndexFail(e, rt, 21, indexFragment, rangeSuffix);
 }
@@ -3359,21 +3397,21 @@ void emitStoreByteBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, c
   e.bind(finish);
   emitBuiltinEpilogue(e);
   e.bind(failArity);
-  emitArityFailCall(e, rt.arityFail, arity);
+  emitArityFailCall(e, rt.arityFail, arity, false);
   e.bind(failType);
   emitTypeFail(e, rt, 9, 20, valuePrefix);
   e.bind(failFreed);
-  emitFailCall(e, rt.fail, freed);
+  emitFailCall(e, rt.fail, freed, false);
   e.bind(failIndexType);
   emitTypeFail(e, rt, 9, 21, indexPrefix);
   e.bind(failByteType);
   emitTypeFail(e, rt, 9, 24, bytePrefix);
   e.bind(failNeedsBuffer);
-  emitFailCall(e, rt.fail, needsBuffer);
+  emitFailCall(e, rt.fail, needsBuffer, false);
   e.bind(failRange);
   emitIndexFail(e, rt, 21, indexFragment, rangeSuffix);
   e.bind(failByte);
-  emitFailCall(e, rt.fail, byteRange);
+  emitFailCall(e, rt.fail, byteRange, false);
 }
 
 // `intToPtr(t)`: wraps the opaque token a native returned. It is never a
@@ -3402,7 +3440,7 @@ std::size_t emitIntToPtrBuiltin(Encoder& e, const Runtime& rt, Encoder::Label la
   e.bind(finish);
   emitBuiltinEpilogue(e);
   e.bind(failArity);
-  emitArityFailCall(e, rt.arityFail, arity);
+  emitArityFailCall(e, rt.arityFail, arity, false);
   e.bind(failType);
   emitTypeFail(e, rt, 9, 20, typePrefix);
   return mallocCall;
@@ -3662,13 +3700,13 @@ std::size_t emitRangeFnBuiltin(Encoder& e, const Runtime& rt, Encoder::Label lab
   e.movz(0, static_cast<std::uint16_t>(kTagRange));
   emitBuiltinEpilogue(e);
   e.bind(failArgc);
-  emitArityFailCall(e, rt.arityFail, arity);
+  emitArityFailCall(e, rt.arityFail, arity, false);
   e.bind(failStart);
   emitTypeFail(e, rt, 20, 21, startInt);
   e.bind(failEnd);
   emitTypeFail(e, rt, 22, 23, endInt);
   e.bind(failOom);
-  emitFailCall(e, rt.fail, oom);
+  emitFailCall(e, rt.fail, oom, false);
   return mallocCall;
 }
 
@@ -3725,13 +3763,13 @@ std::size_t emitErrorBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label
   e.movz(0, static_cast<std::uint16_t>(kTagError));
   emitBuiltinEpilogue(e);
   e.bind(failArityLow);
-  emitArityFailCall(e, rt.arityFail, arity);
+  emitArityFailCall(e, rt.arityFail, arity, false);
   e.bind(failArityHigh);
-  emitArityFailCall(e, rt.arityFail, arity);
+  emitArityFailCall(e, rt.arityFail, arity, false);
   e.bind(failCode);
   emitTypeFail(e, rt, 9, 10, codeType);
   e.bind(failOom);
-  emitFailCall(e, rt.fail, oom);
+  emitFailCall(e, rt.fail, oom, false);
   return mallocCall;
 }
 
@@ -3802,6 +3840,7 @@ void emitAssertBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, cons
   e.ldrUoff(9, 19, 24);
   e.ldrUoff(1, 9, static_cast<std::uint32_t>(kAotStringLengthOffset));
   e.addImm(0, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.movReg(2, kGlobalsBase);
   e.b(rt.fail);
   e.bind(noMsg);
   emitFailCall(e, rt.fail, failed);
@@ -3894,6 +3933,7 @@ void emitFailWithString(Encoder& e, const Runtime& rt) {
   e.movReg(9, 1);
   e.ldrUoff(1, 9, static_cast<std::uint32_t>(offsetof(AotString, length)));
   e.addImm(0, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.movz(2, 0);  // no globals base: the caller may have used x22 as scratch
   e.b(rt.fail);
 }
 
@@ -4059,6 +4099,7 @@ void emitIntBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, const M
   e.addImm(22, 20, static_cast<std::uint32_t>(kAotStringDataOffset));
   e.movz(23, 10);
   e.movz(27, 0);
+  e.movz(8, 0);
   e.ldrb(9, 22, 0);
   e.cmpImm(9, '+');
   e.bCond(Encoder::Eq, haveSign);
@@ -4066,6 +4107,7 @@ void emitIntBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, const M
   e.bCond(Encoder::Ne, checkPrefix);
   e.bind(haveSign);
   e.movz(27, 1);
+  e.movz(8, 1);  // the sign length, kept for the copy below
   e.bind(checkPrefix);
   e.addImm(9, 27, 2);
   e.cmpReg(21, 9);
@@ -4113,24 +4155,32 @@ void emitIntBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, const M
   e.neg(9, 26);
   e.addSpReg(9);
   e.addImm(24, 31, 0);  // `mov x24, sp` is `add x24, sp, #0`: reg 31 is XZR here
-  e.movz(25, 0);
-  e.cbz(27, copyLoop);
+  // The block keeps a leading sign and drops the `0x`/`0b`/`0o` prefix:
+  // `strtoll` accepts a `0x` prefix only for base 16, so a copied `0b`/`0o`
+  // stopped the parse at the `b` and `int("0b101")` failed. x8 is the sign
+  // length, so the digits land right after it.
+  e.movz(25, 0);  // i
+  e.cbz(8, copyLoop);
   e.ldrb(9, 22, 0);
   e.strb(9, 24, 0);
-  e.movz(25, 1);
   e.bind(copyLoop);
-  e.cmpReg(25, 21);
+  e.subReg(12, 21, 27);  // the digits left
+  e.cmpReg(25, 12);
   e.bCond(Encoder::Ge, copyDone);
-  e.addReg(10, 22, 25);
+  e.addReg(10, 22, 27);
+  e.addReg(10, 10, 25);  // text + start + i
   e.ldrb(11, 10, 0);
-  e.addReg(10, 24, 25);
+  e.addReg(10, 8, 25);
+  e.addReg(10, 24, 10);  // block + signLen + i
   e.strb(11, 10, 0);
   e.addImm(25, 25, 1);
   e.b(copyLoop);
   e.bind(copyDone);
-  e.addReg(10, 24, 25);
+  e.subReg(9, 21, 27);
+  e.addReg(9, 9, 8);
+  e.addReg(9, 24, 9);  // block + signLen + digits
   e.movz(11, 0);
-  e.strb(11, 10, 0);
+  e.strb(11, 9, 0);
   e.movReg(0, 24);
   e.addReg(1, 24, 26);
   e.subImm(1, 1, 16);
@@ -4156,15 +4206,15 @@ void emitIntBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, const M
   e.bind(finish);
   emitBuiltinEpilogue(e);
   e.bind(failArity);
-  emitArityFailCall(e, rt.arityFail, arity);
+  emitArityFailCall(e, rt.arityFail, arity, false);
   e.bind(failType);
   emitConvertTypeFail(e, rt, 20, 21, rt.toIntTail);
   e.bind(failNonFinite);
-  emitFailCall(e, rt.fail, rt.nonFiniteToInt);
+  emitFailCall(e, rt.fail, rt.nonFiniteToInt, false);
   e.bind(failRange);
-  emitFailCall(e, rt.fail, rt.intOutOfRange);
+  emitFailCall(e, rt.fail, rt.intOutOfRange, false);
   e.bind(failEmpty);
-  emitFailCall(e, rt.fail, rt.emptyToInt);
+  emitFailCall(e, rt.fail, rt.emptyToInt, false);
   e.bind(failConvert);
   e.addImm(9, 31, 0);
   e.addReg(9, 9, 26);
@@ -4391,11 +4441,11 @@ void emitFloatBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, const
   e.bind(finish);
   emitBuiltinEpilogue(e);
   e.bind(failArity);
-  emitArityFailCall(e, rt.arityFail, arity);
+  emitArityFailCall(e, rt.arityFail, arity, false);
   e.bind(failType);
   emitConvertTypeFail(e, rt, 20, 21, rt.toFloatTail);
   e.bind(failEmpty);
-  emitFailCall(e, rt.fail, rt.emptyToFloat);
+  emitFailCall(e, rt.fail, rt.emptyToFloat, false);
   e.bind(failRange);
   e.addImm(9, 31, 0);
   e.addReg(9, 9, 24);
@@ -5023,7 +5073,7 @@ std::size_t emitStringReplace(Encoder& e, const Runtime& rt, Encoder::Label labe
   e.ldrUoff(24, 21, static_cast<std::uint32_t>(kAotStringLengthOffset));  // toLen
   Encoder::Label notEmpty = e.newLabel();
   e.cbnz(23, notEmpty);
-  emitFailCall(e, rt.fail, empty);
+  emitFailCall(e, rt.fail, empty, false);
   e.bind(notEmpty);
   // Count the matches; `replace` advances past each replacement, which is the
   // VM's own scan.
@@ -5166,11 +5216,11 @@ std::size_t emitStringPad(Encoder& e, const Runtime& rt, Encoder::Label label, c
   e.movImm64(9, 64ull * 1024ull * 1024ull);
   e.cmpReg(25, 9);
   e.bCond(Encoder::Ls, sized);
-  emitFailCall(e, rt.fail, large);
+  emitFailCall(e, rt.fail, large, false);
   e.bind(sized);
   e.ldrUoff(26, 21, static_cast<std::uint32_t>(kAotStringLengthOffset));  // fillLen
   e.cbnz(26, sizedOk);
-  emitFailCall(e, rt.fail, empty);
+  emitFailCall(e, rt.fail, empty, false);
   e.bind(sizedOk);
   // Pass 1: the padding byte length, cycling the fill's code points.
   e.movReg(27, 25);  // remaining
@@ -6266,7 +6316,7 @@ void emitArraySet(Encoder& e, Encoder::Label label, const Runtime& rt) {
   e.ldpPost(29, 30, 31, 2);
   e.ret();
   e.bind(outOfRange);
-  emitFailCall(e, rt.fail, rt.boundsFail);
+  emitFailCall(e, rt.fail, rt.boundsFail, false);
 }
 
 // (tag, payload) oskel_array_get(AotArray* header, long index): a negative
@@ -6892,7 +6942,7 @@ std::size_t emitStringIndex(Encoder& e, Encoder::Label label, const Runtime& rt,
   e.ldpPost(29, 30, 31, 2);
   e.ret();
   e.bind(outOfRange);
-  emitFailCall(e, rt.fail, rt.strBoundsFail);
+  emitFailCall(e, rt.fail, rt.strBoundsFail, false);
   return mallocCall;
 }
 
@@ -7114,11 +7164,13 @@ void emitWriteUnsignedDecimal(Encoder& e, const Runtime& rt, int reg) {
 
 // Writes `oskel: FILE:LINE:COL: ` -- the x86-64 prefix -- from the two hidden
 // globals the lowering publishes, so an arm64 image locates a runtime error the
-// same way. A no-op when the image carries no path. The caller has reserved the
-// 16 bytes of decimal scratch at `[sp, sp + 16)` and keeps nothing it still
-// needs in x9-x16 or x21.
-void emitFailPrefix(Encoder& e, const Runtime& rt) {
-  if (rt.textPath.label.id < 0) return;
+// same way. A no-op when the image carries no path, and when `baseReg` is
+// negative: a helper that uses x22 as scratch passes no base, and the message
+// then travels without a position instead of dereferencing the clobbered
+// register. The caller has reserved the 16 bytes of decimal scratch at
+// `[sp, sp + 16)` and keeps nothing it still needs in x9-x16 or x21.
+void emitFailPrefix(Encoder& e, const Runtime& rt, int baseReg) {
+  if (rt.textPath.label.id < 0 || baseReg < 0) return;
   const auto writeBlob = [&](const Message& message) {
     e.movz(0, 2);
     e.adr(1, message.label);
@@ -7128,18 +7180,18 @@ void emitFailPrefix(Encoder& e, const Runtime& rt) {
   writeBlob(rt.textOskelPrefix);
   writeBlob(rt.textPath);
   writeBlob(rt.textColon);
-  e.ldrUoff(21, kGlobalsBase,
-            static_cast<std::uint32_t>(kSlotSize * rt.sourceLineSlot + kSlotPayload));
+  e.ldrUoff(21, baseReg, static_cast<std::uint32_t>(kSlotSize * rt.sourceLineSlot + kSlotPayload));
   emitWriteUnsignedDecimal(e, rt, 21);
   writeBlob(rt.textColon);
-  e.ldrUoff(21, kGlobalsBase,
-            static_cast<std::uint32_t>(kSlotSize * rt.sourceColSlot + kSlotPayload));
+  e.ldrUoff(21, baseReg, static_cast<std::uint32_t>(kSlotSize * rt.sourceColSlot + kSlotPayload));
   emitWriteUnsignedDecimal(e, rt, 21);
   writeBlob(rt.textPositionTail);
 }
 
-// `void oskel_fail(const char* msg, long len)`: writes the message to stderr and
-// exits 70, preceded by the position prefix when the image carries a path.
+// `void oskel_fail(const char* msg, long len, long base)`: writes the message to
+// stderr and exits 70, preceded by the position prefix when the image carries a
+// path and `base` names the globals table. `base == 0` means the caller is a
+// helper that used x22 as scratch, so the message travels without a position.
 void emitFail(Encoder& e, const Runtime& rt) {
   e.bind(rt.fail);
   e.stpPre(29, 30, 31, -2);
@@ -7156,10 +7208,22 @@ void emitFail(Encoder& e, const Runtime& rt) {
   }
   e.stpPre(19, 20, 31, -2);
   e.stpPre(21, 22, 31, -2);
+  e.stpPre(23, 24, 31, -2);
   e.subImm(31, 31, 32);  // the decimal buffer the writer builds into
   e.movReg(19, 0);       // message bytes
   e.movReg(20, 1);       // message length
-  emitFailPrefix(e, rt);
+  e.movReg(23, 2);       // globals base, 0 when the caller has none
+  Encoder::Label noPrefix = e.newLabel();
+  Encoder::Label prefixDone = e.newLabel();
+  e.cbz(23, noPrefix);
+  emitFailPrefix(e, rt, 23);
+  e.b(prefixDone);
+  e.bind(noPrefix);
+  e.movz(0, 2);
+  e.adr(1, rt.textOskelPrefix.label);
+  e.movImm64(2, rt.textOskelPrefix.text.size());
+  e.bl(rt.write);
+  e.bind(prefixDone);
   e.movz(0, 2);
   e.movReg(1, 19);
   e.movReg(2, 20);
@@ -7169,6 +7233,7 @@ void emitFail(Encoder& e, const Runtime& rt) {
   e.movImm64(2, rt.textNewline.text.size());
   e.bl(rt.write);
   e.addImm(31, 31, 32);
+  e.ldpPost(23, 24, 31, 2);
   e.ldpPost(21, 22, 31, 2);
   e.ldpPost(19, 20, 31, 2);
   e.movz(0, 70);
@@ -7176,20 +7241,37 @@ void emitFail(Encoder& e, const Runtime& rt) {
   e.ret();
 }
 
-// `void oskel_arity_fail(const char* msg, long len, long argc)`: writes the
-// fixed prefix, then `, got ` and the count in decimal, and exits 70 -- the
-// wording the x86-64 backend and the VM share.
+// `void oskel_arity_fail(const char* msg, long len, long argc, long base)`:
+// writes the fixed prefix, then `, got ` and the count in decimal, and exits 70
+// -- the wording the x86-64 backend and the VM share. `base` is the globals
+// table, or 0 from a helper that used x22 as scratch.
 void emitArityFail(Encoder& e, const Runtime& rt, const Message& got) {
   e.bind(rt.arityFail);
   e.stpPre(29, 30, 31, -2);
   e.addImm(29, 31, 0);
   e.stpPre(19, 20, 31, -2);
   e.stpPre(21, 22, 31, -2);
+  e.stpPre(23, 24, 31, -2);
   e.subImm(31, 31, 32);  // the decimal buffer
   e.movReg(19, 0);       // msg
   e.movReg(20, 1);       // len
   e.strUoff(2, 31, 16);  // argc, above the digits the writer builds into
-  emitFailPrefix(e, rt);
+  e.movReg(23, 3);       // globals base, 0 when the caller has none
+  // A chunk with no source path interns neither the prefix nor the position
+  // blobs, so the branch that names them is emitted only when they exist.
+  if (rt.textPath.label.id >= 0) {
+    Encoder::Label noPrefix = e.newLabel();
+    Encoder::Label prefixDone = e.newLabel();
+    e.cbz(23, noPrefix);
+    emitFailPrefix(e, rt, 23);
+    e.b(prefixDone);
+    e.bind(noPrefix);
+    e.movz(0, 2);
+    e.adr(1, rt.textOskelPrefix.label);
+    e.movImm64(2, rt.textOskelPrefix.text.size());
+    e.bl(rt.write);
+    e.bind(prefixDone);
+  }
   e.movz(0, 2);
   e.movReg(1, 19);
   e.movReg(2, 20);
@@ -9130,9 +9212,9 @@ ExternEmit emitExternThunk(Encoder& e, const ExternThunk& thunk, const Runtime& 
   e.ldpPost(29, 30, 31, 2);
   e.ret();
   e.bind(failArity);
-  emitArityFailCall(e, rt.arityFail, thunk.arity);
+  emitArityFailCall(e, rt.arityFail, thunk.arity, false);
   e.bind(failType);
-  emitFailCall(e, rt.fail, rt.msgExternType);
+  emitFailCall(e, rt.fail, rt.msgExternType, false);
   return out;
 }
 
@@ -9646,7 +9728,7 @@ std::size_t emitRepr(Encoder& e, const Runtime& rt, const ReprTexts& texts) {
   e.ret();
 
   e.bind(bad);
-  emitFailCall(e, rt.fail, rt.printBad);
+  emitFailCall(e, rt.fail, rt.printBad, false);
   return 0;
 }
 
@@ -9790,6 +9872,7 @@ void emitFailQuotedText(Encoder& e, const Runtime& rt, const Message& prefix, in
   e.movReg(9, 1);
   e.ldrUoff(1, 9, static_cast<std::uint32_t>(offsetof(AotString, length)));
   e.addImm(0, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.movz(2, 0);  // no globals base: the caller may have used x22 as scratch
   e.b(rt.fail);
 }
 
@@ -9914,7 +9997,7 @@ std::size_t emitMathPow(Encoder& e, const Runtime& rt) {
   emitBuiltinEpilogue(e);
 
   e.bind(failArity);
-  emitArityFailCall(e, rt.arityFail, rt.powArity);
+  emitArityFailCall(e, rt.arityFail, rt.powArity, false);
 
   e.bind(failTypeBase);
   emitTypeFail(e, rt, 20, 21, rt.powTypePrefix);
@@ -9945,6 +10028,7 @@ void emitPanicBuiltin(Encoder& e, const Runtime& rt) {
   e.movReg(9, 1);
   e.ldrUoff(1, 9, static_cast<std::uint32_t>(offsetof(AotString, length)));
   e.addImm(0, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.movReg(2, kGlobalsBase);
   e.b(rt.fail);
 
   e.bind(noArg);
@@ -10148,10 +10232,10 @@ std::size_t emitDoubleBuiltin(Encoder& e, const Runtime& rt) {
   emitBuiltinEpilogue(e);
 
   e.bind(failArity);
-  emitArityFailCall(e, rt.arityFail, rt.doubleArity);
+  emitArityFailCall(e, rt.arityFail, rt.doubleArity, false);
 
   e.bind(failEmpty);
-  emitFailCall(e, rt.fail, rt.doubleEmpty);
+  emitFailCall(e, rt.fail, rt.doubleEmpty, false);
 
   e.bind(failType);
   e.movReg(0, 20);
