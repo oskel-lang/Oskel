@@ -308,6 +308,14 @@ struct Runtime {
   Message rangeTooLarge;        // range is too large to convert to an array
   Message concatExpectsArray;   // concat() expects an array
   Message mergeExpectsMap;      // merge() expects a map
+  Message reduceEmpty;          // reduce() of an empty array needs an initial value
+  Message mapCallbackPrefix;    // map() must be a function, got '
+  Message filterCallbackPrefix;  // filter() must be a function, got '
+  Message eachCallbackPrefix;    // each() must be a function, got '
+  Message findCallbackPrefix;    // find() must be a function, got '
+  Message anyCallbackPrefix;     // any() must be a function, got '
+  Message allCallbackPrefix;     // all() must be a function, got '
+  Message reduceCallbackPrefix;  // reduce() must be a function, got '
   Message panicArity;
   Message panicWord;
   std::size_t powCall = 0;
@@ -346,6 +354,12 @@ struct Runtime {
   Encoder::Label arrayClone;     // (array) -> a fresh array of the same items
   Encoder::Label arrayReversed;  // (array) -> a fresh array, opposite order
   Encoder::Label arrayConcat;    // (array, other) -> a fresh joined array
+  Encoder::Label arrayMap;       // (array, fnTag, fnPayload) -> a fresh array
+  Encoder::Label arrayFilter;    // (array, fnTag, fnPayload) -> the kept items
+  Encoder::Label arrayEach;      // (array, fnTag, fnPayload) -> the receiver
+  Encoder::Label arrayFind;      // (array, fnTag, fnPayload) -> the item or nil
+  Encoder::Label arrayAnyAll;    // (array, fnTag, fnPayload, mode) -> 0/1
+  Encoder::Label arrayReduce;    // (array, fn, hasInit, initTag, initPay) -> value
   Encoder::Label mapDelete;      // (map, key) -> 1/0: the key was there
   Encoder::Label mapKeys;        // (map) -> an array of the keys
   Encoder::Label mapValues;      // (map) -> an array of the values
@@ -1517,7 +1531,8 @@ std::size_t emitToStr(Encoder& e, const Runtime& rt, const Message& trueText,
   e.addImm(29, 31, 0);
   e.stpPre(19, 20, 31, -2);
   e.stpPre(21, 22, 31, -2);
-  e.subImm(31, 31, 96);  // the number buffer
+  e.stpPre(23, 24, 31, -2);  // the copy loop's source and destination
+  e.subImm(31, 31, 96);      // the number buffer
   e.movReg(19, 0);       // args
   e.cmpImm(1, 1);
   e.bCond(Encoder::Ne, arityFail);
@@ -1685,6 +1700,7 @@ std::size_t emitToStr(Encoder& e, const Runtime& rt, const Message& trueText,
 
   e.bind(finish);
   e.addImm(31, 31, 96);
+  e.ldpPost(23, 24, 31, 2);
   e.ldpPost(21, 22, 31, 2);
   e.ldpPost(19, 20, 31, 2);
   e.ldpPost(29, 30, 31, 2);
@@ -7502,6 +7518,290 @@ void emitArrayConcat(Encoder& e, Encoder::Label label, const Runtime& rt) {
   emitArrayHelperEpilogue(e);
 }
 
+// The callback methods: the receiver's items are passed one at a time to the
+// program's own closure through `oskel_call`, so the window is built on this
+// frame -- one 16-byte value, or two for `reduce`. Two registers are not theirs
+// to touch: x22 is the globals base a callback body reads its globals through,
+// and x27/x28 are the arena cursor and end, so the strings a callback builds
+// stay allocated for the caller.
+void emitArrayCallbackPrologue(Encoder& e) {
+  emitArrayHelperPrologue(e);
+  e.subImm(31, 31, 32);  // the argument window
+}
+
+void emitArrayCallbackEpilogue(Encoder& e) {
+  e.addImm(31, 31, 32);
+  emitArrayHelperEpilogue(e);
+}
+
+// The VM's truthiness: a bool answers its payload, everything but nil is true.
+void emitTruthyInX9(Encoder& e) {
+  Encoder::Label notBool = e.newLabel();
+  Encoder::Label falsy = e.newLabel();
+  Encoder::Label have = e.newLabel();
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagBool));
+  e.bCond(Encoder::Ne, notBool);
+  e.movReg(9, 1);
+  e.b(have);
+  e.bind(notBool);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagNil));
+  e.bCond(Encoder::Ne, falsy);
+  e.movz(9, 0);
+  e.b(have);
+  e.bind(falsy);
+  e.movz(9, 1);
+  e.bind(have);
+}
+
+// Item `index` of x19 into the window at sp, and the call itself. The item is
+// read back from the array afterwards rather than kept across the call: x9-x16
+// do not survive it.
+void emitCallbackItem(Encoder& e, int indexReg, int windowSlot) {
+  e.lslImm(9, indexReg, 4);
+  e.ldrUoff(10, 19, static_cast<std::uint32_t>(kAotArrayItemsOffset));
+  e.addReg(9, 10, 9);
+  e.ldrUoff(11, 9, 0);
+  e.ldrUoff(12, 9, 8);
+  e.addImm(9, 31, 0);
+  const auto offset = static_cast<std::uint32_t>(16 * windowSlot);
+  e.strUoff(11, 9, offset);
+  e.strUoff(12, 9, offset + 8);
+}
+
+void emitCallbackCall(Encoder& e, const Runtime& rt, int argc) {
+  e.movReg(0, 20);
+  e.movReg(1, 21);
+  e.movz(2, static_cast<std::uint16_t>(argc));
+  e.addImm(3, 31, 0);
+  e.bl(rt.call);
+}
+
+// `xs.map(fn)`: a fresh array of the answers.
+void emitArrayMap(Encoder& e, Encoder::Label label, const Runtime& rt) {
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(label);
+  emitArrayCallbackPrologue(e);
+  e.movReg(19, 0);
+  e.movReg(20, 1);
+  e.movReg(21, 2);
+  e.ldrUoff(23, 19, static_cast<std::uint32_t>(kAotArrayLengthOffset));
+  e.movReg(0, 23);
+  e.bl(rt.arrayNew);
+  e.movReg(24, 0);
+  e.movz(25, 0);
+  e.bind(loop);
+  e.cmpReg(25, 23);
+  e.bCond(Encoder::Ge, done);
+  emitCallbackItem(e, 25, 0);
+  emitCallbackCall(e, rt, 1);
+  e.movReg(2, 0);
+  e.movReg(3, 1);
+  e.movReg(0, 24);
+  e.movReg(1, 25);
+  e.bl(rt.arraySet);
+  e.addImm(25, 25, 1);
+  e.b(loop);
+  e.bind(done);
+  e.movReg(0, 24);
+  emitArrayCallbackEpilogue(e);
+}
+
+// `xs.filter(fn)`: the items whose answer is truthy, in order.
+void emitArrayFilter(Encoder& e, Encoder::Label label, const Runtime& rt) {
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label keep = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(label);
+  emitArrayCallbackPrologue(e);
+  e.movReg(19, 0);
+  e.movReg(20, 1);
+  e.movReg(21, 2);
+  e.ldrUoff(23, 19, static_cast<std::uint32_t>(kAotArrayLengthOffset));
+  e.movReg(0, 23);
+  e.bl(rt.arrayNew);
+  e.movReg(24, 0);  // out
+  e.movz(25, 0);    // index
+  e.movz(26, 0);    // kept
+  e.bind(loop);
+  e.cmpReg(25, 23);
+  e.bCond(Encoder::Ge, done);
+  emitCallbackItem(e, 25, 0);
+  emitCallbackCall(e, rt, 1);
+  emitTruthyInX9(e);
+  e.cbnz(9, keep);
+  e.addImm(25, 25, 1);
+  e.b(loop);
+  e.bind(keep);
+  emitCallbackItem(e, 25, 0);
+  e.addImm(9, 31, 0);
+  e.ldrUoff(2, 9, 0);
+  e.ldrUoff(3, 9, 8);
+  e.movReg(0, 24);
+  e.movReg(1, 26);
+  e.bl(rt.arraySet);
+  e.addImm(26, 26, 1);
+  e.addImm(25, 25, 1);
+  e.b(loop);
+  e.bind(done);
+  e.movReg(0, 24);
+  emitArrayCallbackEpilogue(e);
+}
+
+// `xs.each(fn)`: the answers are dropped and the receiver is answered.
+void emitArrayEach(Encoder& e, Encoder::Label label, const Runtime& rt) {
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(label);
+  emitArrayCallbackPrologue(e);
+  e.movReg(19, 0);
+  e.movReg(20, 1);
+  e.movReg(21, 2);
+  e.ldrUoff(23, 19, static_cast<std::uint32_t>(kAotArrayLengthOffset));
+  e.movz(25, 0);
+  e.bind(loop);
+  e.cmpReg(25, 23);
+  e.bCond(Encoder::Ge, done);
+  emitCallbackItem(e, 25, 0);
+  emitCallbackCall(e, rt, 1);
+  e.addImm(25, 25, 1);
+  e.b(loop);
+  e.bind(done);
+  e.movReg(0, 19);
+  emitArrayCallbackEpilogue(e);
+}
+
+// `xs.find(fn)`: the first item whose answer is truthy, or nil.
+void emitArrayFind(Encoder& e, Encoder::Label label, const Runtime& rt) {
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label found = e.newLabel();
+  Encoder::Label missing = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(label);
+  emitArrayCallbackPrologue(e);
+  e.movReg(19, 0);
+  e.movReg(20, 1);
+  e.movReg(21, 2);
+  e.ldrUoff(23, 19, static_cast<std::uint32_t>(kAotArrayLengthOffset));
+  e.movz(25, 0);
+  e.bind(loop);
+  e.cmpReg(25, 23);
+  e.bCond(Encoder::Ge, missing);
+  emitCallbackItem(e, 25, 0);
+  emitCallbackCall(e, rt, 1);
+  emitTruthyInX9(e);
+  e.cbnz(9, found);
+  e.addImm(25, 25, 1);
+  e.b(loop);
+  e.bind(found);
+  e.lslImm(9, 25, 4);
+  e.ldrUoff(10, 19, static_cast<std::uint32_t>(kAotArrayItemsOffset));
+  e.addReg(9, 10, 9);
+  e.ldrUoff(0, 9, 0);
+  e.ldrUoff(1, 9, 8);
+  e.b(done);
+  e.bind(missing);
+  e.movz(0, static_cast<std::uint16_t>(kTagNil));
+  e.movz(1, 0);
+  e.bind(done);
+  emitArrayCallbackEpilogue(e);
+}
+
+// `xs.any(fn)` (mode 0) and `xs.all(fn)` (mode 1) in x3, answering 0/1.
+void emitArrayAnyAll(Encoder& e, Encoder::Label label, const Runtime& rt) {
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label yes = e.newLabel();
+  Encoder::Label no = e.newLabel();
+  Encoder::Label allMode = e.newLabel();
+  Encoder::Label next = e.newLabel();
+  Encoder::Label notAll = e.newLabel();
+  Encoder::Label falsy = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(label);
+  emitArrayCallbackPrologue(e);
+  e.movReg(19, 0);
+  e.movReg(20, 1);
+  e.movReg(21, 2);
+  e.movReg(26, 3);  // mode
+  e.ldrUoff(23, 19, static_cast<std::uint32_t>(kAotArrayLengthOffset));
+  e.movz(25, 0);
+  e.bind(loop);
+  e.cmpReg(25, 23);
+  e.bCond(Encoder::Ge, no);
+  emitCallbackItem(e, 25, 0);
+  emitCallbackCall(e, rt, 1);
+  emitTruthyInX9(e);
+  // `any` stops at the first truthy answer, `all` at the first falsy one.
+  e.cbnz(26, allMode);
+  e.cbnz(9, yes);
+  e.b(next);
+  e.bind(allMode);
+  e.cbz(9, falsy);
+  e.bind(next);
+  e.addImm(25, 25, 1);
+  e.b(loop);
+  e.bind(yes);
+  e.movz(0, 1);
+  e.b(done);
+  e.bind(no);
+  e.cbz(26, notAll);
+  e.movz(0, 1);  // `all` reached the end with no falsy answer
+  e.b(done);
+  e.bind(notAll);
+  e.bind(falsy);
+  e.movz(0, 0);
+  e.b(done);
+  e.bind(done);
+  emitArrayCallbackEpilogue(e);
+}
+
+// `xs.reduce(fn[, initial])`: the accumulator is threaded through the window.
+// Without an initial value the first item seeds it, and an empty array is the
+// VM's dedicated failure.
+void emitArrayReduce(Encoder& e, Encoder::Label label, const Runtime& rt,
+                     const Message& emptyFail) {
+  Encoder::Label noInitial = e.newLabel();
+  Encoder::Label seed = e.newLabel();
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(label);
+  emitArrayCallbackPrologue(e);
+  e.movReg(19, 0);  // arr
+  e.movReg(20, 1);  // fn tag
+  e.movReg(21, 2);  // fn payload
+  e.ldrUoff(23, 19, static_cast<std::uint32_t>(kAotArrayLengthOffset));
+  e.cbz(3, noInitial);
+  e.movReg(24, 4);  // accumulator tag
+  e.movReg(26, 5);  // accumulator payload
+  e.movz(25, 0);
+  e.b(loop);
+  e.bind(noInitial);
+  e.cbnz(23, seed);
+  emitFailCall(e, rt.fail, emptyFail);
+  e.bind(seed);
+  e.ldrUoff(10, 19, static_cast<std::uint32_t>(kAotArrayItemsOffset));
+  e.ldrUoff(24, 10, 0);
+  e.ldrUoff(26, 10, 8);
+  e.movz(25, 1);
+  e.bind(loop);
+  e.cmpReg(25, 23);
+  e.bCond(Encoder::Ge, done);
+  // The accumulator is argument zero, the item argument one.
+  emitCallbackItem(e, 25, 1);
+  e.addImm(9, 31, 0);
+  e.strUoff(24, 9, 0);
+  e.strUoff(26, 9, 8);
+  emitCallbackCall(e, rt, 2);
+  e.movReg(24, 0);
+  e.movReg(26, 1);
+  e.addImm(25, 25, 1);
+  e.b(loop);
+  e.bind(done);
+  e.movReg(0, 24);
+  e.movReg(1, 26);
+  emitArrayCallbackEpilogue(e);
+}
+
 // `oskel_map_delete(map, key) -> long`: the entry goes and the tail moves down
 // a slot; 1 when it was there, 0 otherwise.
 void emitMapDelete(Encoder& e, Encoder::Label label, const Runtime& rt) {
@@ -9232,6 +9532,71 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             e.bl(rt.arrayJoin);
             e.movz(9, static_cast<std::uint16_t>(kTagStr));
             emitStore(e, ins.a, 9, 0);
+            e.b(done);
+          } else if (name == "map" || name == "filter" || name == "each" || name == "find" ||
+                     name == "any" || name == "all") {
+            if (ins.b != 1) failArity(name.c_str(), "1 argument", ins.b);
+            e.ldrUoff(9, kRegFileBase, slot(ins.a + 1));
+            Encoder::Label fnOk = e.newLabel();
+            e.cmpImm(9, static_cast<std::uint32_t>(kTagFunc));
+            e.bCond(Encoder::Eq, fnOk);
+            e.ldrUoff(10, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            emitTypeFail(e, rt, 9, 10,
+                         name == "map"      ? rt.mapCallbackPrefix
+                         : name == "filter" ? rt.filterCallbackPrefix
+                         : name == "each"   ? rt.eachCallbackPrefix
+                         : name == "find"   ? rt.findCallbackPrefix
+                         : name == "any"    ? rt.anyCallbackPrefix
+                                            : rt.allCallbackPrefix);
+            e.bind(fnOk);
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.ldrUoff(1, kRegFileBase, slot(ins.a + 1));
+            e.ldrUoff(2, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            if (name == "map") {
+              e.bl(rt.arrayMap);
+              e.movz(9, static_cast<std::uint16_t>(kTagArray));
+              emitStore(e, ins.a, 9, 0);
+            } else if (name == "filter") {
+              e.bl(rt.arrayFilter);
+              e.movz(9, static_cast<std::uint16_t>(kTagArray));
+              emitStore(e, ins.a, 9, 0);
+            } else if (name == "each") {
+              e.bl(rt.arrayEach);
+              e.movz(9, static_cast<std::uint16_t>(kTagArray));
+              emitStore(e, ins.a, 9, 0);
+            } else if (name == "find") {
+              e.bl(rt.arrayFind);
+              emitStore(e, ins.a, 0, 1);
+            } else {
+              e.movz(3, static_cast<std::uint16_t>(name == "all" ? 1 : 0));
+              e.bl(rt.arrayAnyAll);
+              e.movz(9, static_cast<std::uint16_t>(kTagBool));
+              emitStore(e, ins.a, 9, 0);
+            }
+            e.b(done);
+          } else if (name == "reduce") {
+            if (ins.b < 1 || ins.b > 2) failArity("reduce", "between 1 and 2 arguments", ins.b);
+            e.ldrUoff(9, kRegFileBase, slot(ins.a + 1));
+            Encoder::Label fnOk = e.newLabel();
+            e.cmpImm(9, static_cast<std::uint32_t>(kTagFunc));
+            e.bCond(Encoder::Eq, fnOk);
+            e.ldrUoff(10, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            emitTypeFail(e, rt, 9, 10, rt.reduceCallbackPrefix);
+            e.bind(fnOk);
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.ldrUoff(1, kRegFileBase, slot(ins.a + 1));
+            e.ldrUoff(2, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            if (ins.b == 2) {
+              e.movz(3, 1);
+              e.ldrUoff(4, kRegFileBase, slot(ins.a + 2));
+              e.ldrUoff(5, kRegFileBase, slot(ins.a + 2) + kSlotPayload);
+            } else {
+              e.movz(3, 0);
+              e.movz(4, 0);
+              e.movz(5, 0);
+            }
+            e.bl(rt.arrayReduce);
+            emitStore(e, ins.a, 0, 1);
             e.b(done);
           } else if (name == "slice") {
             if (ins.b > 2) failArity("slice", "at most 2 arguments", ins.b);
@@ -11952,6 +12317,14 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   rt.rangeTooLarge = addMessage(e, blobs, "range is too large to convert to an array");
   rt.concatExpectsArray = addMessage(e, blobs, "concat() expects an array");
   rt.mergeExpectsMap = addMessage(e, blobs, "merge() expects a map");
+  rt.reduceEmpty = addMessage(e, blobs, "reduce() of an empty array needs an initial value");
+  rt.mapCallbackPrefix = addMessage(e, blobs, "map() must be a function, got '");
+  rt.filterCallbackPrefix = addMessage(e, blobs, "filter() must be a function, got '");
+  rt.eachCallbackPrefix = addMessage(e, blobs, "each() must be a function, got '");
+  rt.findCallbackPrefix = addMessage(e, blobs, "find() must be a function, got '");
+  rt.anyCallbackPrefix = addMessage(e, blobs, "any() must be a function, got '");
+  rt.allCallbackPrefix = addMessage(e, blobs, "all() must be a function, got '");
+  rt.reduceCallbackPrefix = addMessage(e, blobs, "reduce() must be a function, got '");
   rt.indexFail = addMessage(e, blobs, "arm64: cannot index this value yet");
   rt.memberFail = addMessage(e, blobs, "arm64: this member is not lowered yet");
   rt.boundsFail = addMessage(e, blobs, "arm64: an array index is out of range");
@@ -12188,6 +12561,12 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   rt.arrayClone = e.newLabel();
   rt.arrayReversed = e.newLabel();
   rt.arrayConcat = e.newLabel();
+  rt.arrayMap = e.newLabel();
+  rt.arrayFilter = e.newLabel();
+  rt.arrayEach = e.newLabel();
+  rt.arrayFind = e.newLabel();
+  rt.arrayAnyAll = e.newLabel();
+  rt.arrayReduce = e.newLabel();
   rt.mapDelete = e.newLabel();
   rt.mapKeys = e.newLabel();
   rt.mapValues = e.newLabel();
@@ -12355,6 +12734,12 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   emitArrayClone(e, rt.arrayClone, rt);
   emitArrayReversed(e, rt.arrayReversed, rt);
   emitArrayConcat(e, rt.arrayConcat, rt);
+  emitArrayMap(e, rt.arrayMap, rt);
+  emitArrayFilter(e, rt.arrayFilter, rt);
+  emitArrayEach(e, rt.arrayEach, rt);
+  emitArrayFind(e, rt.arrayFind, rt);
+  emitArrayAnyAll(e, rt.arrayAnyAll, rt);
+  emitArrayReduce(e, rt.arrayReduce, rt, rt.reduceEmpty);
   emitMapDelete(e, rt.mapDelete, rt);
   emitMapProject(e, rt.mapKeys, rt, 0);
   emitMapProject(e, rt.mapValues, rt, 1);
