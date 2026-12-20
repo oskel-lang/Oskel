@@ -46,6 +46,8 @@ const char* kUsage =
     "                             (canonical names too)\n"
     "  --link-lib <name>          shared library to link (repeatable), e.g. SDL3\n"
     "  -L, --library-path <dir>   where to find lib<name>.so (repeatable)\n"
+    "  --subsystem <name>         the Windows image's subsystem: console\n"
+    "                             (default) or windows (no console window)\n"
     "\n"
     "Inputs are ELF64 relocatable objects (`oskel build --mode hosted\n"
     "--emit-object`) or System V/GNU `ar` archives. An archive member is\n"
@@ -79,6 +81,7 @@ int main(int argc, char **argv) {
   std::string output = "a.out";
   bool relocatable = false;
   bool emitArchive = false;
+  bool subsystemGiven = false;
   Target target = Target::linuxX64();
   LinkOptions options;
   options.target = target;
@@ -137,6 +140,20 @@ int main(int argc, char **argv) {
       options.libraries.push_back(arguments[++i]);
       continue;
     }
+    if (arg == "--subsystem") {
+      if (i + 1 >= arguments.size()) {
+        std::cerr << "oskelld: option '" << arg << "' needs an argument\n";
+        return 64;
+      }
+      const std::string name = arguments[++i];
+      if (!parseSubsystemName(name, options.subsystem)) {
+        std::cerr << "oskelld: unknown subsystem '" << name
+                  << "' (supported: console, windows)\n";
+        return 64;
+      }
+      subsystemGiven = true;
+      continue;
+    }
     if (arg == "-L" || arg == "--library-path") {
       if (i + 1 >= arguments.size()) {
         std::cerr << "oskelld: option '" << arg << "' needs an argument\n";
@@ -155,6 +172,21 @@ int main(int argc, char **argv) {
   if (relocatable && emitArchive) {
     std::cerr << "oskelld: '-r' and '--emit-archive' are mutually exclusive\n";
     return 64;
+  }
+  // The subsystem describes a Windows executable image: `-r` and
+  // `--emit-archive` write a container, and the ELF and Mach-O writers have no
+  // such field.
+  if (subsystemGiven) {
+    if (target.os != Os::Windows) {
+      std::cerr << "oskelld: '--subsystem' applies to the " << targetName(Target::winX64())
+                << " target only\n";
+      return 64;
+    }
+    if (relocatable || emitArchive) {
+      std::cerr << "oskelld: '--subsystem' applies to an executable image, not to "
+                << (relocatable ? "'-r'" : "'--emit-archive'") << "\n";
+      return 64;
+    }
   }
   if (inputs.empty()) {
     std::cerr << "oskelld: at least one input is required\n";

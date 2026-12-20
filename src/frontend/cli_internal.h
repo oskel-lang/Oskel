@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -9,6 +10,7 @@
 #include "frontend/module_resolver.h"
 #include "platform.h"
 #include "frontend/parser.h"
+#include "native/link.h"
 #include "native/target.h"
 
 // Shared plumbing for the two entry points of the toolchain.
@@ -148,6 +150,7 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
                 const std::vector<std::string>& libraryPaths,
                 const std::vector<std::string>& linkObjects, const std::string& headerPath,
                 const std::string& tool, TypeRule typeRule,
+                std::optional<PeSubsystem> subsystem = std::nullopt,
                 std::vector<std::string>* deps = nullptr);
 
 // Compiles a `.oskc` file (the already-compiled form of a program) to a native
@@ -162,7 +165,8 @@ int buildBinaryFromBytecode(const std::string& path, const std::string& output,
                             bool sourceSnippet, const std::vector<std::string>& linkLibs,
                             const std::vector<std::string>& libraryPaths,
                             const std::vector<std::string>& linkObjects,
-                            const std::string& headerPath, const std::string& tool);
+                            const std::string& headerPath, const std::string& tool,
+                            std::optional<PeSubsystem> subsystem = std::nullopt);
 
 // Reads a `.oskc` image, checks its FFI capabilities against `destination` and
 // rebuilds the chunk. `needs` receives the requirement bitset the header

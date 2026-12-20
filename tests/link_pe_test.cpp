@@ -764,6 +764,18 @@ int main() {
   check(read16(pe, 0x58) == 0x020B, "optional header is PE32+");
   check(read64(pe, 0x58 + 24) == 0x140000000, "image base is 0x140000000");
   check(read16(pe, 0x58 + 68) == 3, "subsystem is console");
+  // A window program's image is a GUI binary, so the loader creates no console
+  // behind the frame. The mapping is the compiler's, not the writer's.
+  check(subsystemForProgram(false) == PeSubsystem::Console,
+        "a program without a window keeps the console subsystem");
+  check(subsystemForProgram(true) == PeSubsystem::Windows,
+        "a program with a window gets the GUI subsystem");
+  LinkOptions guiOptions;
+  guiOptions.target = Target::winX64();
+  guiOptions.subsystem = subsystemForProgram(true);
+  const std::vector<std::uint8_t> gui =
+      linkHostedExecutable(std::vector<LinkInput>{{"main.obj", object}}, guiOptions);
+  check(read16(gui, 0x58 + 68) == 2, "the GUI image says subsystem 2");
   check(read32(pe, 0x58 + 16) != 0, "the image has an entry point");
 
   const std::size_t idata = findSection(pe, ".idata");

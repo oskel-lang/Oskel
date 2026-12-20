@@ -481,6 +481,23 @@ A source checkout that has not built the bundle can point at a directory with
 the same files through `OSKEL_UI_LIBDIR`; `--link-lib` remains available for a
 custom pair of libraries.
 
+On Windows the image of a program that imports `std.ui.window` is a GUI binary:
+the PE subsystem is `WINDOWS`, so the loader creates no console window behind
+the frame. The process still inherits the standard handles of the terminal that
+started it, so `print` output reaches that terminal; started from Explorer it
+has no console and the output goes nowhere, as in any GUI program. A program
+that does not import the module keeps the console subsystem, and `--subsystem
+console` forces it back for a window program that wants a visible console:
+
+```sh
+oskel build examples/ui/window.oskl -o ui-window.exe --subsystem console
+```
+
+`--subsystem windows` is the other direction: a program that draws through a raw
+`extern "C"` window API, without `std.ui.window`, gets the GUI image too. Both
+values require `--mode hosted` on the Windows target, because the freestanding
+image keeps its console subsystem.
+
 | Function | Meaning |
 | --- | --- |
 | `run(title, root, width, height, maxFrames)` | open a window and run the event loop |

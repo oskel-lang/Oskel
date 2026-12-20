@@ -158,6 +158,14 @@ constexpr std::uint32_t kOskcNeedsClib = 1u << 3;
  * lowerer reaches first.
  */
 constexpr std::uint32_t kOskcNeedsProcess = 1u << 4;
+/**
+ * A program that opens a window (`std.ui.window`). The Windows image of such a
+ * program is written with the GUI subsystem, so the loader creates no console
+ * behind the frame; the module name cannot be recovered later, so it travels
+ * with the image the same way the other requirements do. Every other
+ * destination and every other program keeps the console subsystem.
+ */
+constexpr std::uint32_t kOskcNeedsWindow = 1u << 5;
 
 /**
  * The ABI capability bits, so the file states what it needs without depending
@@ -245,7 +253,8 @@ class BytecodeIoError : public std::runtime_error {
 /**
  * Serializes `root` to a `.oskc` image.
  *
- * `needs` is the requirement bitset (`kOskcNeedsSdl`, `kOskcNeedsSkia`). It is
+ * `needs` is the requirement bitset (`kOskcNeedsSdl`, `kOskcNeedsSkia`,
+ * `kOskcNeedsWindow`, ...). It is
  * an argument rather than something derived from `root` because the modules a
  * program imported are the compiler's knowledge, not the chunk's: the Skia
  * bindings use the ambiguous `oskel_` prefix, so the chunk alone cannot say
@@ -283,7 +292,8 @@ std::uint32_t readBytecodeImageAbi(const std::vector<std::uint8_t>& bytes);
 
 /**
  * The requirement bitset recorded in an image (`kOskcNeedsSdl`,
- * `kOskcNeedsSkia`), read from the header without rebuilding the chunk.
+ * `kOskcNeedsSkia`, `kOskcNeedsWindow`, ...), read from the header without
+ * rebuilding the chunk.
  */
 std::uint32_t readBytecodeImageNeeds(const std::vector<std::uint8_t>& bytes);
 
