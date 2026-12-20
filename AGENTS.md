@@ -2139,10 +2139,22 @@ corpus are clean.
   works because `map.clone()` is lowered -- it copies the entries and nothing
   else, so a clone of an instance is a plain map, and the desugaring needs it
   for `$super$`; a plain map's own entry is a callee, which is how `super.m()`
-  reaches the parent's table. What is still missing is the rest of the
-  collection methods (`xs.push`, `m.keys`, a range's `contains`/`toArray`) and
-  the `in` opcode; the bound-method surface beyond the inlined string fast path
-  (item 56), which is also what the type-tagged map *method* keys need
+  reaches the parent's table. The array methods are lowered too: `push` appends
+  every argument of the caller's window through the one index store (so growth
+  stays in `oskel_array_set`), `pop`/`shift`/`unshift`/`insert`/`removeAt` move
+  the tail with a 16-byte copy loop -- an insertion shifts the tail *up* from the
+  last item down, a removal *down* from the first one up, because the source
+  must be read before the slot it moves into is written -- and `clear`,
+  `contains` (the membership helper with the receiver as the haystack),
+  `indexOf` (value equality through `oskel_eq`) and `join` (each item through
+  `str`, so a nested array renders and a string stays bare; the pieces go
+  through `oskel_concat`, which makes a large join quadratic -- item 56). An
+  `insert`/`removeAt` index outside the array raises the VM's own
+  `insert() index out of range (length N)`, assembled from a prefix blob, the
+  rendered length and `)`. The `in` opcode is lowered. What is still missing is
+  the map methods (`m.keys`, `m.values`, `m.has`, `m.delete`) and a range's
+  `contains`/`toArray`; the bound-method surface beyond the inlined string fast
+  path (item 56), which is also what the type-tagged map *method* keys need
   (item 50) and the struct/callback/variadic half of the extern thunk
   (item 28); the `-r` merge itself works -- `linkRelocatableMachO` re-emits
   each relocation with the type, the pcrel bit and the length the input
