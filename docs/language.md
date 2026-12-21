@@ -1973,8 +1973,9 @@ not as a runtime global.
 > `await`. A top-level `await` is accepted and drains the same queue.
 > Deadlock and unhandled-rejection diagnostics are 11.2.4b, the runtime
 > `Future` tag is 11.2.5, cancellation plus the cooperative `sleep` are
-> 11.2.5b, and async lambdas, `then`/`catch` chaining and the
-> `joinAll`/`allFutures`/`race` combinators are 11.2.6a.
+> 11.2.5b, async lambdas, `then`/`catch` chaining and the
+> `joinAll`/`allFutures`/`race` combinators are 11.2.6a, and 11.2.7 makes a
+> body that raises reject its future.
 
 An `async fn` is a function whose call returns a `Future`; the declared return
 type is the payload type. `await` consumes a future and yields its payload, and
@@ -2024,6 +2025,12 @@ print(name);   // user-7
   `switch`, `defer`, `try` and a ternary branch. `break`, `continue` and
   `return` work across a suspension, and a closure created before the `await`
   keeps sharing its binding after it.
+- A body that **raises** -- `panic`, an out-of-range index, a failing builtin --
+  rejects its future (PHASE 11.2.7). `await` answers the error value, exactly
+  like a body that returned `error(...)`: `isError(await f())` is true,
+  `(await f()) catch d` recovers and `f().catch(cb)` chains without a waiter.
+  A fire-and-forget task whose rejection nobody observes is reported as
+  `async: unhandled rejection: ...` when the script ends.
 - `Future` is a built-in type. `let f: Future = fetchName(1);` is valid, and the
   same future may be awaited more than once.
 - A call to an async function returns `Future`, so `let n: int = await f();`
