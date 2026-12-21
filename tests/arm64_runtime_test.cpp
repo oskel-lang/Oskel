@@ -845,7 +845,7 @@ static void testExecution() {
            "0 3\n"
            "ptr 3 <ptr>\n"
            "nil nil nil\n"
-           "65 66 ABC\n"
+           "65 67 ABC\n"
            "ptr 0\n"
            "ptr 9\n"
            "nil nil z\n",

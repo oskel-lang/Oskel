@@ -551,6 +551,16 @@ the ones that only ever had a one-line record.
     (VM and AOT) and `tests/native_build_wasm_classes.oskl` (VM and WASM) print
     the empty instance, so the three engines cannot drift again.
 
+66. **[P1]** An arm64 image that read `pcall` faulted at the end of the
+    program: it printed its result and then died with SIGSEGV inside libc's
+    cleanup, so `oskel.build_arm64_linux` failed on the `pcall` block
+    `tests/native_build_arm64.oskl` ends with. The handler record lived in
+    `x23` across `oskel_call`, which preserves only `x29`/`x30`, so the reload
+    after the call read a stale pointer: the handler slot was restored from it
+    and `free` released it. The record now comes back from the frame slot the
+    prologue parks it in, on both paths, and the sink no longer moves it into
+    `x22` -- the globals base the abandoned frame hands the resume. (closed).
+
 ### 8. GC (`src/core/gc.cpp`)
 
 5. **[P2]** `gcCollectIfNeeded` under `OSKEL_GC_STRESS` collected at
@@ -996,6 +1006,7 @@ numbers are stable and never reused.
   and the portable standard library; a native UI window, threads, a raw
   FFI/loader, `errno` and sockets stay out by design. (closed).
 - #49 — The AOT arena reclaims: the frame rewind, the implicit loop mark, `arenaMark()`/`arenaRelease()` behind `std.mem.scoped` and a mark-and-sweep collector on every target (1.08 GB -> ~10 MB on a 1M-line scan); design record in `docs/phase14-arena-design.md`. (closed).
+- #66 — An arm64 image that read `pcall` faulted at the end of the program: the handler record lived in `x23` across `oskel_call`, which preserves only `x29`/`x30`, so `free` released a stale pointer; it is reloaded from its frame slot now. (closed).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 
