@@ -4752,25 +4752,30 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
           // gain fields). Publish order is body-then-key and the read order is
           // key-then-body, so on x86-64's store order a worker can never
           // validate a key against the previous class's body.
+          //
+          // PHASE 14.22: the hit calls the body itself, with the receiver in
+          // rdx:rcx and the argument window in the caller's own slots, instead
+          // of hopping through `oskel_call_unbound` (which copies the window
+          // into a fresh one). The callee copies its arguments out of the
+          // window either way, so nothing is shared.
           CodeGen::Label miss = cg.newLabel();
-          loadValue(cg, instr.a, X64Reg::Rdi, X64Reg::Rsi);
-          cg.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(AotTag::Map));
+          loadValue(cg, instr.a, X64Reg::Rdx, X64Reg::Rcx);
+          cg.cmpImm32(X64Reg::Rdx, static_cast<std::int32_t>(AotTag::Map));
           cg.jcc(Jcc::Ne, miss);
-          cg.movFromMem(X64Reg::R10, X64Reg::Rsi, kAotMapMethodsOffset);
+          cg.movFromMem(X64Reg::R10, X64Reg::Rcx, kAotMapMethodsOffset);
           cg.testReg(X64Reg::R10);
           cg.jcc(Jcc::Eq, miss);
           cg.movFromMem(X64Reg::R11, kAotGlobalBase, kSlotSize * cacheSlot + kSlotPayload);
           cg.cmpReg(X64Reg::R10, X64Reg::R11);
           cg.jcc(Jcc::Ne, miss);
-          cg.movFromMem(X64Reg::Rdx, kAotGlobalBase, kSlotSize * (cacheSlot + 1) + kSlotPayload);
-          cg.testReg(X64Reg::Rdx);
+          cg.movFromMem(X64Reg::R11, kAotGlobalBase, kSlotSize * (cacheSlot + 1) + kSlotPayload);
+          cg.testReg(X64Reg::R11);
           cg.jcc(Jcc::Eq, miss);
           materializeWindow(instr.a + 1, instr.a + instr.b);
-          cg.movReg(X64Reg::Rcx, X64Reg::Rdi);
-          cg.movReg(X64Reg::R8, X64Reg::Rsi);
           cg.leaMem(X64Reg::Rdi, kFileBase, slotOffset(instr.a + 1));
           cg.movImm(X64Reg::Rsi, instr.b);
-          cg.callLabel(rt.callUnbound);
+          cg.movFromMem(X64Reg::R11, X64Reg::R11, 0);  // the body's code pointer
+          cg.callReg(X64Reg::R11);
           storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
           cg.jmp(cacheDone);
           cg.bind(miss);
@@ -6680,9 +6685,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
         cg.cmpImm32(X64Reg::Rsi, fixedParams);
         cg.jcc(Jcc::Ge, arityOk);
       } else {
-        // An unbound method takes the receiver as one extra trailing argument;
-        // the message still names the count the program wrote.
-        const int expectedCount = fn.numParams + (unboundSelfSlot >= 0 ? 1 : 0);
+        // An unbound method's receiver rides in registers (PHASE 14.22), so the
+        // count is the declared one and the message names what the program wrote.
+        const int expectedCount = fn.numParams;
         cg.cmpImm32(X64Reg::Rsi, expectedCount);
         cg.jcc(Jcc::Eq, arityOk);
       }
@@ -6722,30 +6727,29 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     // caller's R[a+1]; the file grows *down*, so consecutive registers sit 16
     // bytes *below* each other, and args[i] is at `args - 16*i`. Copying rather
     // than aliasing keeps the callee's writes out of the caller's registers.
+    // The scratch pair is r8:r9, not rax:rdx: an unbound body's receiver
+    // arrives in rdx:rcx and the binding below reads it after this loop.
     for (int i = 0; i < fixedParams; ++i) {
       const std::int64_t off = -kSlotSize * i;
-      cg.movFromMem(X64Reg::Rax, X64Reg::Rdi, off);
-      cg.movFromMem(X64Reg::Rdx, X64Reg::Rdi, off + kSlotPayload);
-      storeValue(cg, i, X64Reg::Rax, X64Reg::Rdx);
+      cg.movFromMem(X64Reg::R8, X64Reg::Rdi, off);
+      cg.movFromMem(X64Reg::R9, X64Reg::Rdi, off + kSlotPayload);
+      storeValue(cg, i, X64Reg::R8, X64Reg::R9);
     }
 
-    // An unbound method body receives its receiver as the trailing argument the
-    // call appended, and keeps it in the hidden local slot the body's `self`
-    // reads resolve to. A nested closure that captures `self` needs a cell, so
-    // the slot goes through `cellNew` exactly like a declared captured local.
+    // An unbound method body receives its receiver in rdx:rcx (PHASE 14.22),
+    // and keeps it in the hidden local slot the body's `self` reads resolve to.
+    // A nested closure that captures `self` needs a cell, so the slot goes
+    // through `cellNew` exactly like a declared captured local.
     if (unboundSelfSlot >= 0) {
-      const std::int64_t off = -kSlotSize * fn.numParams;
       const std::int64_t slot = localSlotOffset(fnRegisters, unboundSelfSlot);
-      cg.movFromMem(X64Reg::Rax, X64Reg::Rdi, off);
-      cg.movFromMem(X64Reg::Rdx, X64Reg::Rdi, off + kSlotPayload);
       if (frame.capturedSlots.count(unboundSelfSlot) != 0) {
-        cg.movReg(X64Reg::Rdi, X64Reg::Rax);
-        cg.movReg(X64Reg::Rsi, X64Reg::Rdx);
+        cg.movReg(X64Reg::Rdi, X64Reg::Rdx);
+        cg.movReg(X64Reg::Rsi, X64Reg::Rcx);
         cg.callLabel(rt.cellNew);
         cg.movToMem(kFileBase, slot, X64Reg::Rax);
       } else {
-        cg.movToMem(kFileBase, slot, X64Reg::Rax);
-        cg.movToMem(kFileBase, slot + kSlotPayload, X64Reg::Rdx);
+        cg.movToMem(kFileBase, slot, X64Reg::Rdx);
+        cg.movToMem(kFileBase, slot + kSlotPayload, X64Reg::Rcx);
       }
     }
 

@@ -1759,6 +1759,15 @@ may change between minor versions.
   body -- an expression, a member read,
   an undeclared field, a call, a `string` constant, a class with a parent --
   keeps the call. Fixture: `tests/native_build_ctor_init_inline.oskl`.
+- **A method call reaches the body itself.** The inline cache already
+  validated the class's method table and the body at the call site, and the
+  site still called a helper that copied the argument window and appended the
+  receiver. The receiver now travels in registers and the site calls the body
+  with the caller's own window: a 0-argument method 19.6 -> 16.8 ns and a
+  one-argument one 20.5 -> 16.7 ns (2 000 000 iterations, median of five),
+  against 12.5 ns for a plain call in both trees, so a dispatch now costs the
+  tag check, the table read, one pointer compare and the call. Fixture:
+  `tests/native_build_method_window.oskl`.
 - **One allocation per instance.** `oskel_table_new` allocated a map's header
   and its entries block in two arena calls, so a one-field instance cost 38 ns
   of which only 10 were the map itself. A literal already knows how many slots

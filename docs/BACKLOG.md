@@ -922,6 +922,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     is now written out by the constructor (14.21), which took that row 48.0 ->
     36.8 ns and made a construction with `init` cost what one without it costs
     (36.8 against 37.1 ns, the difference inside the run-to-run noise).
+    The call itself lost its second frame as well: 14.13's inline cache already
+    validated the class's method-table pointer and the body at the site, and
+    14.22 removed the helper hop it still made -- the receiver rides in
+    `rdx:rcx` and the site calls the body with the caller's own window, which
+    took a 0-argument method 19.6 -> 16.8 ns and a one-argument one 20.5 ->
+    16.7 ns against 12.5 ns for a plain call in both trees. What a dispatch
+    still costs is the tag check, the table read, one pointer compare and the
+    call.
     What is left of the construction rows is the map's allocation, the boxed
     frame, the field fill and the loop. So the next step is one of two
     multi-session pieces, not a fast path:
