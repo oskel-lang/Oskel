@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 11 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 10 | 1 | 52 | 17 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 11 | 1 | 52 | 18 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 2 | 0 | 14 | 2 |
 | 20 | Tooling and project | 0 | 0 | 3 | 1 | 38 | 4 |
-| | **Total** | **0** | **9** | **35** | **17** | **230** | **61** |
+| | **Total** | **0** | **9** | **36** | **17** | **230** | **62** |
 
 <!-- backlog-dashboard:end -->
 
@@ -916,6 +916,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     is now written out by the constructor (14.21), which took that row 48.0 ->
     36.8 ns and made a construction with `init` cost what one without it costs
     (36.8 against 37.1 ns, the difference inside the run-to-run noise).
+    The call itself lost its second frame as well: 14.13's inline cache already
+    validated the class's method-table pointer and the body at the site, and
+    14.22 removed the helper hop it still made -- the receiver rides in
+    `rdx:rcx` and the site calls the body with the caller's own window, which
+    took a 0-argument method 19.6 -> 16.8 ns and a one-argument one 20.5 ->
+    16.7 ns against 12.5 ns for a plain call in both trees. What a dispatch
+    still costs is the tag check, the table read, one pointer compare and the
+    call.
     What is left of the construction rows is the map's allocation, the boxed
     frame, the field fill and the loop. So the next step is one of two
     multi-session pieces, not a fast path:
