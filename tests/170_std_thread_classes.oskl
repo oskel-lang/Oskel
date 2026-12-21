@@ -1,0 +1,43 @@
+// A worker that constructs a class after the main thread has already
+// constructed one.
+//
+// `prepareSharedMethodTables` sizes the parent VM's cache and writes each
+// builder's slot on the shared proto, so a forked VM must start with the same
+// slots. An empty child vector indexed by the parent's slot read out of bounds
+// and crashed the first `Point(...)` or `Request(...)` in a worker.
+
+import std.http.Request as Request;
+import std.thread;
+
+class Point {
+  x: int;
+
+  fn init(x: int): void {
+    self.x = x;
+  }
+
+  fn get(): int {
+    return self.x;
+  }
+}
+
+fn worker(): int {
+  let p = Point(7);
+  assertEq(p.get(), 7);
+  let r = Request("GET", "/worker");
+  assertEq(r.target, "/worker");
+  return p.get();
+}
+
+fn main(): void {
+  let p = Point(3);
+  assertEq(p.get(), 3);
+  let r = Request("GET", "/main");
+  assertEq(r.target, "/main");
+
+  let w = thread.start(() => worker());
+  assertEq(w.join(), 7);
+  print("thread classes ok");
+}
+
+main();

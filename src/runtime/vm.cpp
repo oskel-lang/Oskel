@@ -64,6 +64,12 @@ std::shared_ptr<VM> VM::fork() {
   // The JIT cache and its executable mappings are not shared with workers;
   // the interpreter path is the reference and needs no per-thread state.
   child->jitEnabled_ = false;
+  // `sharedMethodSlot` is written on the shared proto by the parent's
+  // `prepareSharedMethodTables`, so the child's vector must start at the same
+  // size and hold the tables already built. An empty vector indexed by a slot
+  // the parent sized is an out-of-bounds read, which is how a worker that
+  // constructed a class crashed after the main thread had constructed one.
+  child->sharedMethodTables_ = sharedMethodTables_;
   return child;
 }
 
