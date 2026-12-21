@@ -1287,6 +1287,26 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     taking that decision; then the VM helper, the AOT inline step, the WASM
     step and the three fixtures change together.
 
+65. **[P1] An arm64 image that reads `pcall` faults at the end of the
+    program.**
+    `let a = pcall(() => 1);` prints its result and then the process dies with
+    SIGSEGV in a `ret` to address 0, so `oskel.build_arm64_linux` fails on the
+    `pcall` block `tests/native_build_arm64.oskl` ends with. The fault is in
+    `main`'s epilogue, not in the body: the two words `main` saved for
+    `x29`/`x30` are zero when it restores them, so the `pcall` body writes
+    outside the frame it owns. `emitPcallBuiltin` addresses the handler record
+    through `x22` (`kSlotSize * rt.pcallSlot + kSlotPayload`) while
+    `emitPcallCatch` -- the sink that consumes it -- addresses the same global
+    through `x23` and then moves `x23` into `x22`, so the two disagree about
+    which register holds the globals base, and `main` itself uses `x22` for the
+    frame's register file. Every program that mentions `pcall` faults, whether
+    it catches anything or not. Reproduced on a clean `origin/main` with
+    `aarch64-linux-gnu-gcc` and `qemu-aarch64`; the CI runners install no cross
+    compiler, so the test is never registered there and the defect landed
+    green. Unblocked by settling the arm64 register contract (`x22` register
+    file, `x23` globals base, or the reverse) and keeping the record in a frame
+    slot, because the callee's result parks in `x24`/`x25`.
+
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
 1. **[P2]** `Value::equals` for `Array`/`Map` uses a `visited` vector with a
