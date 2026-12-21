@@ -311,12 +311,12 @@ assertEq(badBytes.ok, false);
 assertEq(badBytes.error.message,
   "mem.Writer: expected an array of bytes (integers in 0..255)");
 
-let badDoubleBits = pcall(() => doubleBits(1));
+let badDoubleBits = pcall(() => doubleToBits(1));
 assertEq(badDoubleBits.ok, false);
 assertEq(badDoubleBits.error.message,
   "doubleBits() expects a float or double argument, got 'int'");
 
-let badBitsFloat = pcall(() => bitsFloat(1.5));
+let badBitsFloat = pcall(() => bitsToFloat(1.5));
 assertEq(badBitsFloat.ok, false);
 assertEq(badBitsFloat.error.message,
   "bitsFloat() expects an integer argument, got 'double'");

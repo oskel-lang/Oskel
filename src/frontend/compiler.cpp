@@ -1,4 +1,5 @@
 #include "compiler.h"
+#include "builtin_aliases.h"
 #include "builtin_purity.h"
 
 #include <algorithm>
@@ -7037,6 +7038,19 @@ int Compiler::compileVariable(const std::string& name, int line, int col) {
       emit(OpCode::GETUPVAL, reg, upvalue);
     }
   } else {
+    // `allFutures` is a deprecated alias for `joinAll`
+    // (docs/design-decisions.md D11). Both are globals the async prelude
+    // declares, so the rename is a name substitution and the prelude keeps one
+    // declaration.
+    if (asyncPrelude_) {
+      if (std::string_view replacement = builtin_aliases::preludeReplacement(name);
+          !replacement.empty()) {
+        warn("function '" + name + "' is deprecated; use '" + std::string(replacement) + "'", line,
+             col, diag::kDeprecated);
+        emit(OpCode::GETGLOBAL, reg, addString(importBindingName(std::string(replacement))));
+        return reg;
+      }
+    }
     // A global that is not deprecated yet may become one through an import
     // compiled later in the file (a hoisted function runs before its `import`
     // statement), so the read is queued and resolved at chunk end.
@@ -7045,7 +7059,21 @@ int Compiler::compileVariable(const std::string& name, int line, int col) {
     } else {
       pendingGlobalReads_.push_back(PendingGlobalRead{name, line, col});
     }
-    emit(OpCode::GETGLOBAL, reg, addString(importBindingName(name)));
+    // A builtin's canonical spelling is resolved to the name the engines know
+    // (docs/design-decisions.md D7). The rewrite applies only here, where the
+    // name is a global: a local, an upvalue or a program-declared global of the
+    // same name wins over the builtin.
+    std::string resolvedName = name;
+    if (declaredGlobals_.find(name) == declaredGlobals_.end()) {
+      if (std::string_view engineName = builtin_aliases::engineBuiltin(name); !engineName.empty()) {
+        resolvedName = std::string(engineName);
+      } else if (std::string_view canonical = builtin_aliases::canonicalBuiltin(name);
+                 !canonical.empty()) {
+        warn("builtin '" + name + "' is deprecated; use '" + std::string(canonical) + "'", line,
+             col, diag::kDeprecated);
+      }
+    }
+    emit(OpCode::GETGLOBAL, reg, addString(importBindingName(resolvedName)));
   }
   return reg;
 }
@@ -8155,6 +8183,21 @@ int Compiler::compileExpr(const Expr& expr) {
             if (member.object && !isFutureMemberName(member.name)) {
               checkFutureAccess(*member.object, expr.line, expr.col);
             }
+            // A canonical string-method spelling is resolved to the name the
+            // engines know (docs/design-decisions.md D8), so both spellings
+            // reach the same bound method and the deprecated one warns. The
+            // alias names are specific enough that a map key or module export
+            // spelled the same way is not a realistic collision.
+            std::string memberName = member.name;
+            if (std::string_view engineName = builtin_aliases::engineMethod(memberName);
+                !engineName.empty()) {
+              memberName = std::string(engineName);
+            } else if (std::string_view canonical = builtin_aliases::canonicalMethod(memberName);
+                       !canonical.empty()) {
+              warn(
+                  "method '" + memberName + "' is deprecated; use '" + std::string(canonical) + "'",
+                  expr.line, expr.col, diag::kDeprecated);
+            }
             // A union receiver narrows to one alternative at run time, so a
             // member only some alternatives answer would raise on the others.
             // This covers the read and the call form; `checkFieldAssign` holds
@@ -8162,13 +8205,13 @@ int Compiler::compileExpr(const Expr& expr) {
             if (member.object) {
               TypeRef receiver = inferExprType(*member.object);
               if (receiver.isUnion()) {
-                checkUnionMember(receiver, member.name, expr.line, expr.col);
+                checkUnionMember(receiver, memberName, expr.line, expr.col);
               } else if (receiver.isPresent() && lookupAggregateFields(receiver.name) == nullptr) {
                 // A builtin owner (`string`, `array`, `range`, `error`, a scalar)
                 // answers a fixed set of names; a class or struct is a map at run
                 // time, so only the builtin surface is closed here. A nullable
                 // receiver is checked on the type its name carries.
-                checkBuiltinMember(TypeRef{receiver.name, false}, member.name, expr.line, expr.col);
+                checkBuiltinMember(TypeRef{receiver.name, false}, memberName, expr.line, expr.col);
               }
             }
             // `Color.RED` and the imported `geom.Color.RED` (PHASE 6.9) are
@@ -8210,10 +8253,10 @@ int Compiler::compileExpr(const Expr& expr) {
             // A static member read is the only way the WASM backend can see a
             // bound method at compile time; record the name so it can emit
             // just the helpers the program can reach (PHASE 9.4).
-            bc_.usedMethods.push_back(member.name);
+            bc_.usedMethods.push_back(memberName);
             int object = compileExpr(*member.object);
             if (!member.safe) {
-              int key = -addString(member.name) - 1;
+              int key = -addString(memberName) - 1;
               emit(OpCode::GETTABLE, object, object, key);
               return object;
             }
@@ -8226,7 +8269,7 @@ int Compiler::compileExpr(const Expr& expr) {
             int isNil = allocReg();
             emit(OpCode::EQ, isNil, object, nilReg);
             int skip = emitJump(OpCode::JMP_IF_TRUE, isNil);
-            int key = -addString(member.name) - 1;
+            int key = -addString(memberName) - 1;
             emit(OpCode::GETTABLE, object, object, key);
             patchJump(skip, currentOffset());
             freeReg(nextReg_ - object - 1);

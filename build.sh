@@ -52,6 +52,12 @@ fi
 #                case tables and the JIT. Only `oskel` links these.
 FRONTEND_SOURCES=""
 for source in src/core/*.cpp src/frontend/*.cpp src/frontend/native/*.cpp; do
+    # The C ABI over the front end is its own shared library (CMake's
+    # `oskel_frontend_c`), so it must not land in the compiler's archive: it
+    # pulls the LSP helpers in and every tool would carry it unused.
+    if [ "$source" = "src/frontend/frontend_c.cpp" ]; then
+        continue
+    fi
     FRONTEND_SOURCES="$FRONTEND_SOURCES $source"
 done
 RUNTIME_SOURCES=""
@@ -99,7 +105,7 @@ echo "Built build/oskeldoc"
 # list. It never runs a program, so `oskelc` stays interpreter-free.
 # shellcheck disable=SC2086
 "$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/oskelint \
-    tools/oskelint.cpp tools/oskelint_main.cpp $FRONTEND_SOURCES $RUNTIME_SOURCES $SDL3_LIBS
+    tools/oskelint.cpp tools/oskelint_main.cpp tools/toml.cpp $FRONTEND_SOURCES $RUNTIME_SOURCES $SDL3_LIBS
 echo "Built build/oskelint"
 
 # The formatter. It shares the compiler's token stream (`lexWithTrivia`) and
@@ -113,5 +119,6 @@ echo "Built build/oskel-fmt"
 # formatter, so an editor sees the same diagnostics and the same layout.
 # shellcheck disable=SC2086
 "$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/oskel-lsp \
-    tools/oskel_lsp_main.cpp tools/lsp_json.cpp $FRONTEND_SOURCES
+    tools/oskel_lsp_main.cpp tools/lsp_json.cpp tools/lsp_completion.cpp \
+    tools/lsp_project.cpp -Itools $FRONTEND_SOURCES
 echo "Built build/oskel-lsp"

@@ -430,7 +430,8 @@ animated.start();
 | `Animated.tickAt(now)` / `tick()` | advance the tween and apply the value |
 
 `ui.tickAnimations(root)` recognises an `Animated` wrapper, advances its tween
-and then ticks its child, so a `Spinner` inside a wrapper still animates. The
+and then ticks its child, so a `Spinner` inside a wrapper still animates. It
+also advances every control's hover and press fade (below). The
 facade re-exports `Tween`, `Animated`, `ease`, `lerp`, `lerpInt` and
 `clamp01`; the `Easing` enum stays qualified as
 `animation.Easing` because an enum is not a value. A zero-duration tween is
@@ -438,6 +439,33 @@ complete at `startAt`; a delay postpones the first movement; `withLoop(true)`
 repeats and `withAlternate(true)` reverses every other loop. The module is on
 the portable primitive surface, so the VM, `oskel build` and WebAssembly agree
 by construction.
+
+### Hover and press transitions
+
+A control does not jump from its resting colour to its hover colour: the fill
+fades over `Component.transitionMs` (120 ms by default), the way a web control
+transitions `background` on `:hover`. `Component.hoverT` and `pressT` are the
+two progresses, and `internal.stateFill` blends the three colours by them:
+
+```oskel
+// What every converted widget does, once, in collect:
+let fill = internal.stateFill(self, self.background, self.hoverBackground,
+  self.pressedBackground, self.disabledBackground);
+```
+
+- `ui.tickAnimations(root)` advances the fades and keeps the frame alive while
+  one is in flight, so the window repaints during the fade and goes idle after
+  it. `Button`, `IconButton`, `Chip`, `ToggleButton`, `Checkbox`, `Expander`,
+  `Input`, `TextField`, `Slider` and the `Alert` close button use it.
+- A disabled control answers its disabled colour at once: turning a control off
+  is a state change, not a hover.
+- `transitionMs = 0` snaps, and a tree nobody ticks (a headless test, a static
+  render) snaps too, so its display list stays deterministic. That is why an
+  existing fixture that moves the pointer and inspects `commands` sees the
+  final colour without waiting for a frame.
+- The fade is a per-widget progress, not a per-row one: a `List`, `Menu` or
+  `Table` highlights the row under the pointer through `hoverIndex` and keeps
+  its row colours instant.
 
 ## Window and event loop
 
@@ -492,6 +520,18 @@ oskel build examples/ui/window.oskl -o ui-window
 A source checkout that has not built the bundle can point at a directory with
 the same files through `OSKEL_UI_LIBDIR`; `--link-lib` remains available for a
 custom pair of libraries.
+
+`oskel build --static-ui` links the optional static bundle instead, so the
+executable carries SDL3 and the Skia shim and starts with no `libSDL3` or
+`libskia_shim` beside it. The bundle lives under `lib/oskel/ui/static` and
+`OSKEL_UI_STATIC_LIBDIR` names that `static` directory from a checkout that has
+not installed it.
+On Windows the default hosted link copies the two DLLs beside the image
+because a PE import cannot search a directory the executable does not know;
+`--static-ui` is the way to ship one file there. The static bundle is built
+only when the build has a static SDL3 archive: a source build without one still
+produces the shared runtime, and `--static-ui` reports that the bundle is
+missing instead of emitting a half-linked image.
 
 On Windows the image of a program that imports `std.ui.window` is a GUI binary:
 the PE subsystem is `WINDOWS`, so the loader creates no console window behind
@@ -930,6 +970,25 @@ if (!ui.validate(root)) {
 | --- | --- |
 | `ui.accessibility(root)` | return the semantic tree in paint order: one entry per meaningful widget with `role`, `label`, `value`, `disabled`, `focused` and window-relative bounds |
 | `Component.withAccessibility(role, label)` | override the role and label the tree reports; standard widgets already get their role (`Button` a `button`, `TextField` a `textbox`, `Slider` a `slider`, `Table` a `table`, ...), and a widget with no role is decorative and stays out |
+
+### Pointer feedback
+
+The pointer tells the user what the thing under it does, the way `cursor` does
+on the web. `ui.cursorAt(root, x, y)` answers the kind for a point, and the
+native window applies it on every mouse move:
+
+| Kind | Where |
+| --- | --- |
+| `pointer` | a control that can be activated: `Button`, `Link`, `Checkbox`, `Switch`, `Radio`, `Chip`, `ToggleButton`, a `Combobox`, a `Slider`, a `List` row, a `Tabs` tab |
+| `text` | a text entry: `TextField`, `Input`, `SearchField`, `PasswordField`, `NumberField`, `OtpInput`, `CodeEditor`, `TagInput` |
+| `not-allowed` | a disabled control, found even though a disabled widget is not hit-testable |
+| `default` | everything else |
+
+The kind comes from the widget's accessibility role, so overriding
+`withAccessibility` keeps the pointer consistent; `Component.withCursor(kind)`
+sets it explicitly (`move`, `grab`, `resize`...) and wins over the role. A
+program that owns its event loop reads `ui.cursorAt` and maps the kind to its
+own cursor.
 
 ## Layout
 

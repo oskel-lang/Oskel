@@ -271,6 +271,63 @@ fn contains(node: any, x: int, y: int): bool {
   return x >= node.x && x < node.x + node.w && y >= node.y && y < node.y + node.h;
 }
 
+fn clampUnit(value: double): double {
+  if (value < 0.0) {
+    return 0.0;
+  }
+  if (value > 1.0) {
+    return 1.0;
+  }
+  return value;
+}
+
+// Blends two `0xAARRGGBB` colours channel by channel, rounding to the nearest
+// step so the two ends are exact: a progress of 0 answers `from` and 1 answers
+// `to`, byte for byte.
+fn lerpColor(from: int, to: int, progress: double): int {
+  let p = clampUnit(progress);
+  if (p <= 0.0) {
+    return from;
+  }
+  if (p >= 1.0) {
+    return to;
+  }
+  let fa = (from >> 24) & 0xFF;
+  let fr = (from >> 16) & 0xFF;
+  let fg = (from >> 8) & 0xFF;
+  let fb = from & 0xFF;
+  let ta = (to >> 24) & 0xFF;
+  let tr = (to >> 16) & 0xFF;
+  let tg = (to >> 8) & 0xFF;
+  let tb = to & 0xFF;
+  let a = int(double(fa) + double(ta - fa) * p + 0.5);
+  let r = int(double(fr) + double(tr - fr) * p + 0.5);
+  let g = int(double(fg) + double(tg - fg) * p + 0.5);
+  let b = int(double(fb) + double(tb - fb) * p + 0.5);
+  return (a << 24) | (r << 16) | (g << 8) | b;
+}
+
+// The fill of a control in the state it is in, with the hover and press fades
+// applied. A disabled control answers `disabled` at once -- turning a control
+// off is not a hover -- and a tree nobody ticks snaps, so a headless render is
+// deterministic.
+fn stateFill(node: any, base: int, hover: int, pressed: int, disabled: int): int {
+  if (node.disabled) {
+    return disabled;
+  }
+  if (node._tickAt < 0.0) {
+    if (node.pressed) {
+      return pressed;
+    }
+    if (node.hover) {
+      return hover;
+    }
+    return base;
+  }
+  let hovered = lerpColor(base, hover, node.hoverT);
+  return lerpColor(hovered, pressed, node.pressT);
+}
+
 // The children a widget query descends through: a container's `children`, a
 // single-child widget's `child`, and a `Window`'s overlay and menu bar.
 fn _widgetChildren(node: any): array {
@@ -303,6 +360,30 @@ fn findById(node: any, id: string): any {
     }
   }
   return nil;
+}
+
+// Advances the hover and press fade of every widget in the tree, without
+// building a list: the window loop calls this once per frame, and an idle tree
+// answers false after one field comparison per node.
+fn tickTransitions(node: any): bool {
+  var changed = node.tickTransition();
+  if (node.children != nil) {
+    for child in node.children {
+      if (tickTransitions(child)) {
+        changed = true;
+      }
+    }
+  }
+  if (node.child != nil && tickTransitions(node.child)) {
+    changed = true;
+  }
+  if (node.overlay != nil && tickTransitions(node.overlay)) {
+    changed = true;
+  }
+  if (node.menuBar != nil && tickTransitions(node.menuBar)) {
+    changed = true;
+  }
+  return changed;
 }
 
 fn collectWhere(node: any, predicate: function, out: array): void {
@@ -1406,6 +1487,60 @@ fn defaultA11yRole(kind: string): string {
   return "";
 }
 
+// The role a widget exposes: the explicit `withAccessibility` one, else the
+// default its type carries.
+fn roleOf(node: any): string {
+  if (node.accessibilityRole != "") {
+    return node.accessibilityRole;
+  }
+  return defaultA11yRole(type(node));
+}
+
+// The pointer a role asks for, the way CSS derives `cursor` from the element:
+// anything that can be activated shows the hand, a text field the I-beam, and
+// everything else inherits the arrow. `withCursor` overrides it.
+fn roleCursor(role: string): string {
+  if (role == "button" || role == "link" || role == "checkbox" ||
+  role == "radio" || role == "combobox" || role == "slider" ||
+  role == "spinbutton") {
+    return "pointer";
+  }
+  if (role == "textbox") {
+    return "text";
+  }
+  return "";
+}
+
+// The cursor a widget asks for: its own `withCursor` kind, else the one its
+// role implies. Empty means the widget does not change the pointer.
+fn cursorKindOf(node: any): string {
+  if (node.cursorKind != "") {
+    return node.cursorKind;
+  }
+  return roleCursor(roleOf(node));
+}
+
+// The deepest disabled widget under `(x, y)` that would ask for a cursor if it
+// were enabled. `hitTest` answers nil for a disabled widget, so this second
+// question is what lets the pointer show the slashed circle over a control the
+// program turned off. Bounds are clipped by every ancestor, exactly as the
+// paint is.
+fn disabledCursorTarget(node: any, x: int, y: int): any {
+  if (!contains(node, x, y)) {
+    return nil;
+  }
+  for child in _a11yChildren(node) {
+    let hit = disabledCursorTarget(child, x, y);
+    if (hit != nil) {
+      return hit;
+    }
+  }
+  if (node.disabled && cursorKindOf(node) != "") {
+    return node;
+  }
+  return nil;
+}
+
 fn defaultA11yLabel(node: any, kind: string): string {
   if (node.accessibilityLabel != "") {
     return node.accessibilityLabel;
@@ -1432,10 +1567,7 @@ fn defaultA11yLabel(node: any, kind: string): string {
 // in paint order, with its current bounds and state.
 fn collectAccessibility(node: any, out: array): void {
   let kind = type(node);
-  var role = node.accessibilityRole;
-  if (role == "") {
-    role = defaultA11yRole(kind);
-  }
+  let role = roleOf(node);
   if (role != "") {
     var value = "";
     if (node.value != nil) {

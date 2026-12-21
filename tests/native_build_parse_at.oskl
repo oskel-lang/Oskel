@@ -1,4 +1,4 @@
-// `parseIntAt`/`parseDoubleAt` scan a number from a byte offset without
+// `parseIntAtByte`/`parseDoubleAtByte` scan a number from a byte offset without
 // allocating the substring. The same file runs on the VM, as a native binary
 // and as a WebAssembly module; every line is deterministic.
 
@@ -20,23 +20,23 @@ fn show(f: function): void {
 }
 
 let line = "xx-123.45e2yy";
-print(line.parseIntAt(2), line.parseDoubleAt(2));
-print("500".parseIntAt(0), type("500".parseIntAt(0)));
-print("500.5".parseDoubleAt(0), type("500.5".parseDoubleAt(0)));
-print("+42z".parseIntAt(0), "-7x".parseIntAt(0));
-print("1e2x".parseDoubleAt(0), "1.2.3".parseDoubleAt(0));
-print("1e".parseDoubleAt(0), "7.9".parseIntAt(0));
-print("0.000001x".parseDoubleAt(0), "-0.0x".parseDoubleAt(0));
-print(" 12".parseIntAt(1));
-print("9223372036854775807x".parseIntAt(0), "-9223372036854775808x".parseIntAt(0));
+print(line.parseIntAtByte(2), line.parseDoubleAtByte(2));
+print("500".parseIntAtByte(0), type("500".parseIntAtByte(0)));
+print("500.5".parseDoubleAtByte(0), type("500.5".parseDoubleAtByte(0)));
+print("+42z".parseIntAtByte(0), "-7x".parseIntAtByte(0));
+print("1e2x".parseDoubleAtByte(0), "1.2.3".parseDoubleAtByte(0));
+print("1e".parseDoubleAtByte(0), "7.9".parseIntAtByte(0));
+print("0.000001x".parseDoubleAtByte(0), "-0.0x".parseDoubleAtByte(0));
+print(" 12".parseIntAtByte(1));
+print("9223372036854775807x".parseIntAtByte(0), "-9223372036854775808x".parseIntAtByte(0));
 
-show(() => "x".parseIntAt(0));
-show(() => "12".parseIntAt(-1));
-show(() => "12".parseIntAt(2));
-show(() => "12".parseIntAt("x"));
-show(() => "x".parseDoubleAt(0));
-show(() => "12".parseDoubleAt(2));
-show(() => "12".parseDoubleAt("x"));
-show(() => "9223372036854775808x".parseIntAt(0));
-show(() => "1e999x".parseDoubleAt(0));
-print(message(() => "12".parseIntAt("x")));
+show(() => "x".parseIntAtByte(0));
+show(() => "12".parseIntAtByte(-1));
+show(() => "12".parseIntAtByte(2));
+show(() => "12".parseIntAtByte("x"));
+show(() => "x".parseDoubleAtByte(0));
+show(() => "12".parseDoubleAtByte(2));
+show(() => "12".parseDoubleAtByte("x"));
+show(() => "9223372036854775808x".parseIntAtByte(0));
+show(() => "1e999x".parseDoubleAtByte(0));
+print(message(() => "12".parseIntAtByte("x")));

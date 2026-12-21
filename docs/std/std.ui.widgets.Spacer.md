@@ -20,6 +20,10 @@ Empty vertical space.
 - `focus: bool`
 - `disabled: bool`
 - `accessibilityRole: string`
+- `cursorKind: string`
+- `hoverT: double`
+- `pressT: double`
+- `transitionMs: int`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -45,11 +49,17 @@ Creates the widget.
 
 Returns the component with the rectangle a floating child must stay inside.
 
+#### `withCursor(kind: string)`
+
+Returns the component with an explicit pointer cursor kind.
+
 #### `withAccessibility(role: string, label: string)`
 
 Returns the component with an accessibility role and label.
 
 #### `withDisabled(enabled: bool)`
+
+Returns the component with its `disabled` flag set from `enabled`.
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -114,4 +124,8 @@ Updates the pressed state for `x, y`; true when it changed.
 #### `clearPressed(): bool`
 
 Clears the pressed state; true when it was set.
+
+#### `tickTransition(): bool`
+
+Advances the hover and press fades; true while one is in flight.
 

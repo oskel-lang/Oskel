@@ -10,6 +10,23 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.ui`: pointer feedback.** `ui.cursorAt(root, x, y)` answers the cursor
+  kind for a point -- `pointer` over anything that can be activated, `text`
+  over a text entry, `not-allowed` over a disabled control and `default`
+  elsewhere -- from the widget's accessibility role, so a program that
+  overrides `withAccessibility` keeps the pointer consistent.
+  `Component.withCursor(kind)` sets it explicitly and wins over the role. The
+  native window creates one SDL system cursor per kind, applies it on every
+  mouse move and resets it when the pointer leaves. The kinds are portable
+  strings, so a program that owns its event loop maps them to its own cursor.
+- **`std.ui`: hover and press transitions.** A control fades between its
+  resting, hover and pressed colours over `Component.transitionMs` (120 ms by
+  default) instead of jumping: `Button`, `IconButton`, `Chip`,
+  `ToggleButton`, `Checkbox`, `Expander`, `Input`, `TextField`, `Slider` and
+  the `Alert` close button blend through `internal.stateFill`. The window's
+  `ui.tickAnimations` advances the fades and keeps the frame alive while one
+  is in flight; a disabled control still switches at once, and a tree nobody
+  ticks snaps, so a headless render stays deterministic.
 - **`std.collections` gains `Table`, `TrieSet` and `SortedMultiSet`.**
   `Table` indexes cells by a row and a column key, keeps both key orders and
   answers rows, columns, cell sets, counts and `transpose()`. `TrieSet` is the
@@ -265,6 +282,23 @@ may change between minor versions.
   was missing when `parseIntAt`/`parseDoubleAt` shipped in one engine's string
   binder and not the other's.
 
+### Deprecated
+- **The builtin spellings `loadByte`, `storeByte`, `doubleBits`, `bitsDouble`,
+  `floatBits` and `bitsFloat`, and the string methods `parseIntAt` and
+  `parseDoubleAt`.** The naming convention (`docs/design-decisions.md` D7, D8)
+  is `byte*` for a byte offset and `XtoY` for a conversion, so the canonical
+  spellings are `byteLoad`, `byteStore`, `doubleToBits`, `bitsToDouble`,
+  `floatToBits`, `bitsToFloat`, `parseIntAtByte` and `parseDoubleAtByte`. Both
+  spellings compile and run identically on the VM, a native image and a
+  WebAssembly module; the deprecated one reports a `deprecated` warning naming
+  its replacement. `include/builtin_aliases.h` is the one table and the front
+  end resolves it, so the builtin catalogue keeps one entry per builtin and no
+  engine needs a second name. `byteLen` keeps its name on purpose: it counts the
+  bytes a *pointer handle* owns, while `byteLength` is the *string* property.
+  Fixture: `tests/168_builtin_aliases.oskl`.
+- **`allFutures`.** `joinAll` names the operation; `allFutures` is now a
+  front-end alias that warns and resolves to `joinAll`.
+
 ### Added
 - **arm64 unwind and function-start tables.** `Arm64Image` records every lowered
   function, and the Mach-O object turns each into a local `__text` symbol plus a
@@ -275,6 +309,18 @@ may change between minor versions.
   encoding needs no stack size, so a frame of any size is described exactly. The
   x86-64 object and image stay byte for byte.
 ### Fixed
+- **The arm64 runtime fixtures and the macOS arm64 build tests match the
+  current runtime.** `assert(false, value)` renders a non-string message
+  through `str()` on arm64, as the VM does, instead of always reporting
+  `assertion failed`. The hello image's import set is the one it needs, so
+  `pow` is imported only by a program that uses `**`, the
+  multi-character `ord()` failure uses the VM's wording, the UTF-8 index
+  expectation is the real `é` (not its double-encoded spelling), and the
+  pointer fixture writes every buffer byte before `cstr()`, so it no longer
+  compares against a truncated string. `oskel.build_arm64` and
+  `oskel.build_arm64_own` pass `--mode hosted` explicitly, and
+  `build_binary.cmake` skips its `ldd` assertion on macOS, which has neither a
+  freestanding image nor `ldd`.
 - **A Windows UI program no longer gets a console window behind the frame.** The
   image of a program that imports `std.ui.window` is written with the PE GUI
   subsystem (`/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` through `cl`,

@@ -27,7 +27,7 @@ fn readHead(peer: int): string {
     }
     var i = 0;
     while (i < n) {
-      text = text + chr(loadByte(bytes, i));
+      text = text + chr(byteLoad(bytes, i));
       i = i + 1;
     }
     if (len(text) > MAX_HEAD) {

@@ -17,10 +17,10 @@ fn sum8(a: int32, b: int32, c: int32, d: int32, e: int32, f: int32,
 }
 
 fn storeInt(p: ptr, offset: int32, value: int32): void {
-  storeByte(p, offset, value & 255);
-  storeByte(p, offset + 1, (value >> 8) & 255);
-  storeByte(p, offset + 2, (value >> 16) & 255);
-  storeByte(p, offset + 3, (value >> 24) & 255);
+  byteStore(p, offset, value & 255);
+  byteStore(p, offset + 1, (value >> 8) & 255);
+  byteStore(p, offset + 2, (value >> 16) & 255);
+  byteStore(p, offset + 3, (value >> 24) & 255);
 }
 
 assertEq(call7(sum7, 1, 2, 3, 4, 5, 6, 7), 28);

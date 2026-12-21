@@ -1,0 +1,36 @@
+// The canonical builtin spellings (docs/design-decisions.md D7, D8): a byte
+// offset is spelled `byte*` and a conversion `XtoY`. The front end resolves the
+// canonical spelling to the name the engines implement, so both spellings run
+// identically on the VM, in a compiled image and in a WebAssembly module.
+//
+// The deprecated spellings are exercised too. They warn (stderr) and still run,
+// and the stdout must not depend on which spelling was used -- that is what
+// makes the rename a deprecation rather than a break.
+
+// --- byte* offsets ---------------------------------------------------------
+let cs = cstring("hello");
+print(byteLen(cs)); // 5
+print(byteLoad(cs, 1)); // 101 ('e')
+
+let buf = buffer(4);
+byteStore(buf, 0, 65);
+byteStore(buf, 3, 66);
+print(byteLen(buf), byteLoad(buf, 0), byteLoad(buf, 3)); // 4 65 66
+
+// --- XtoY conversions ------------------------------------------------------
+print(bitsToDouble(doubleToBits(1.5))); // 1.5
+print(bitsToFloat(floatToBits(2.5))); // 2.5
+print(doubleToBits(0.0)); // 0
+
+// --- `At` is a byte offset -------------------------------------------------
+let line = "xx-12.5yy";
+print(line.parseIntAtByte(2), line.parseDoubleAtByte(2)); // -12 -12.5
+print(" 7".parseIntAtByte(1)); // 7
+
+// --- the deprecated spellings are the same values --------------------------
+print(loadByte(cs, 1)); // 101 (deprecated spelling)
+storeByte(buf, 1, 67);
+print(byteLoad(buf, 1)); // 67
+print(bitsDouble(doubleBits(1.5))); // 1.5
+print(bitsFloat(floatBits(2.5))); // 2.5
+print(line.parseIntAt(2), line.parseDoubleAt(2)); // -12 -12.5

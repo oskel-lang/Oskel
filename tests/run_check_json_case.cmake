@@ -53,6 +53,17 @@ expect_in(warning "${CHECK_JSON_OUT}" "\"ok\":true")
 expect_in(warning "${CHECK_JSON_OUT}" "\"severity\":\"warning\"")
 expect_in(warning "${CHECK_JSON_OUT}" "\"code\":\"deprecated\"")
 
+# A renamed builtin (docs/design-decisions.md D7): the deprecated spelling still
+# compiles and names its replacement, so an editor can offer the quick fix.
+check_json(alias "fn main(): void {\n  print(loadByte(0, 0));\n}\n" 0)
+expect_in(alias "${CHECK_JSON_OUT}" "\"severity\":\"warning\"")
+expect_in(alias "${CHECK_JSON_OUT}" "\"code\":\"deprecated\"")
+expect_in(alias "${CHECK_JSON_OUT}" "use 'byteLoad'")
+
+# The canonical spelling is silent: an alias must not make every use noisy.
+check_json(alias_clean "fn main(): void {\n  print(byteLoad(0, 0));\n}\n" 0)
+expect_in(alias_clean "${CHECK_JSON_OUT}" "\"diagnostics\":[]")
+
 # A clean file: an empty list, not a missing one.
 check_json(clean "fn main(): void {\n  print(\"hi\");\n}\n" 0)
 expect_in(clean "${CHECK_JSON_OUT}" "\"ok\":true")

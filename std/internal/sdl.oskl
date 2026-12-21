@@ -81,6 +81,9 @@ extern "C" {
   fn SDL_SetTextInputArea(window: ptr, rect: ptr, cursor: int32): bool;
   fn SDL_ClearComposition(window: ptr): bool;
   fn SDL_GetModState(): int32;
+  fn SDL_CreateSystemCursor(id: int32): ptr;
+  fn SDL_SetCursor(cursor: ptr): bool;
+  fn SDL_DestroyCursor(cursor: ptr): void;
   fn SDL_GetClipboardText(): cstring;
   fn SDL_SetClipboardText(text: cstring): bool;
   fn SDL_GetTicks(): uint64;
@@ -105,6 +108,13 @@ const SDL_TEXTUREACCESS_STREAMING = 1;
 
 // `SDL_BUTTON_LEFT` (`SDL_MouseButtonFlags`).
 const SDL_BUTTON_LEFT = 1;
+
+// `SDL_SystemCursor`: the arrow, the I-beam, the slashed circle and the hand.
+// The ids are the enum's order in SDL3, which is ABI.
+const SDL_SYSTEM_CURSOR_DEFAULT = 0;
+const SDL_SYSTEM_CURSOR_TEXT = 1;
+const SDL_SYSTEM_CURSOR_NOT_ALLOWED = 10;
+const SDL_SYSTEM_CURSOR_POINTER = 11;
 
 // `SDL_WindowFlags` (Uint64).
 const SDL_WINDOW_FULLSCREEN = 0x00000001;
@@ -177,17 +187,17 @@ const SDL_EVENT_WHEEL_MOUSE_Y_OFFSET = 40;
 
 // Little-endian 32-bit accessors over the byte buffer the pointer builtins own.
 fn loadU32(buffer: ptr, offset: int): int {
-  return loadByte(buffer, offset)
-  | (loadByte(buffer, offset + 1) << 8)
-  | (loadByte(buffer, offset + 2) << 16)
-  | (loadByte(buffer, offset + 3) << 24);
+  return byteLoad(buffer, offset)
+  | (byteLoad(buffer, offset + 1) << 8)
+  | (byteLoad(buffer, offset + 2) << 16)
+  | (byteLoad(buffer, offset + 3) << 24);
 }
 
 fn storeU32(buffer: ptr, offset: int, value: int): void {
-  storeByte(buffer, offset, value & 255);
-  storeByte(buffer, offset + 1, (value >> 8) & 255);
-  storeByte(buffer, offset + 2, (value >> 16) & 255);
-  storeByte(buffer, offset + 3, (value >> 24) & 255);
+  byteStore(buffer, offset, value & 255);
+  byteStore(buffer, offset + 1, (value >> 8) & 255);
+  byteStore(buffer, offset + 2, (value >> 16) & 255);
+  byteStore(buffer, offset + 3, (value >> 24) & 255);
 }
 
 // SDL uses Sint32 for the text-editing selection and -1 for "not set".
@@ -300,11 +310,11 @@ fn mouseY(event: ptr): float {
 }
 
 fn mouseButton(event: ptr): int {
-  return loadByte(event, SDL_EVENT_BUTTON_OFFSET);
+  return byteLoad(event, SDL_EVENT_BUTTON_OFFSET);
 }
 
 fn mouseButtonDown(event: ptr): bool {
-  return loadByte(event, SDL_EVENT_BUTTON_DOWN_OFFSET) != 0;
+  return byteLoad(event, SDL_EVENT_BUTTON_DOWN_OFFSET) != 0;
 }
 
 // SDL3 reports wheel motion as floats: positive `y` is away from the user.

@@ -126,6 +126,22 @@ const
 
 const
 
+### `SDL_SYSTEM_CURSOR_DEFAULT`
+
+const
+
+### `SDL_SYSTEM_CURSOR_TEXT`
+
+const
+
+### `SDL_SYSTEM_CURSOR_NOT_ALLOWED`
+
+const
+
+### `SDL_SYSTEM_CURSOR_POINTER`
+
+const
+
 ### `SDL_WINDOW_FULLSCREEN`
 
 const
@@ -439,6 +455,12 @@ const
 ### `SDL_ClearComposition(window: ptr): bool`
 
 ### `SDL_GetModState(): int32`
+
+### `SDL_CreateSystemCursor(id: int32): ptr`
+
+### `SDL_SetCursor(cursor: ptr): bool`
+
+### `SDL_DestroyCursor(cursor: ptr): void`
 
 ### `SDL_GetClipboardText(): cstring`
 

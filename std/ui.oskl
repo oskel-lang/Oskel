@@ -1010,6 +1010,30 @@ fn hitTest(root: any, x: int, y: int): any {
   return root.hitTest(x, y);
 }
 
+// The pointer feedback the widget under `(x, y)` asks for: `"pointer"` over a
+// control that can be activated, `"text"` over a text field, `"not-allowed"`
+// over a disabled control and `"default"` everywhere else. The kind comes from
+// the widget's accessibility role unless `withCursor` set one, so a program
+// that overrides `withAccessibility` gets a consistent pointer. The native
+// window applies it on every mouse move; a program that owns the event loop
+// maps it to its own cursor.
+/** Returns the pointer cursor kind at `x, y`. */
+@MustUse
+fn cursorAt(root: any, x: int, y: int): string {
+  let hit = root.hitTest(x, y);
+  if (hit != nil) {
+    let kind = internal.cursorKindOf(hit);
+    if (kind != "") {
+      return kind;
+    }
+    return "default";
+  }
+  if (internal.disabledCursorTarget(root, x, y) != nil) {
+    return "not-allowed";
+  }
+  return "default";
+}
+
 // Widget queries. `findById` reads the identifier set with
 // `Component.withId(id)`, `find` runs a predicate over every node and
 // `findAll` selects one widget type; all three walk `children`, `child`,
@@ -1822,7 +1846,21 @@ fn click(root: any, x: int, y: int): bool {
 // changed, so a caller may force a repaint.
 /** Advances animations; true when another frame is needed. */
 @MustUse
+// Advances every timed animation in the tree: the hover and press fades of
+// every control, then the widget animations (a spinner, a toast, an `Animated`
+// tween). The window loop calls it once per iteration and repaints while it
+// answers true, so a fade keeps the frame alive and an idle tree costs one
+// comparison per widget.
+/** Advances every animation in the tree; true while one is in flight. */
 fn tickAnimations(node: any): bool {
+  var changed = internal.tickTransitions(node);
+  if (_tickWidgetAnimations(node)) {
+    changed = true;
+  }
+  return changed;
+}
+
+fn _tickWidgetAnimations(node: any): bool {
   let kind = type(node);
   if (kind == "Spinner" || kind == "Toast" || kind == "Tooltip" ||
   kind == "ProgressBar" || kind == "ToastStack") {
@@ -1830,26 +1868,26 @@ fn tickAnimations(node: any): bool {
   }
   if (kind == "Animated") {
     var changed = node.tick();
-    if (tickAnimations(node.child)) {
+    if (_tickWidgetAnimations(node.child)) {
       changed = true;
     }
     return changed;
   }
   if (kind == "Window") {
     var changed = false;
-    if (node.menuBar != nil && tickAnimations(node.menuBar)) {
+    if (node.menuBar != nil && _tickWidgetAnimations(node.menuBar)) {
       changed = true;
     }
-    if (tickAnimations(node.child)) {
+    if (_tickWidgetAnimations(node.child)) {
       changed = true;
     }
-    if (node.overlay != nil && tickAnimations(node.overlay)) {
+    if (node.overlay != nil && _tickWidgetAnimations(node.overlay)) {
       changed = true;
     }
     return changed;
   }
   if (kind == "Expander") {
-    if (node.expanded && tickAnimations(node.child)) {
+    if (node.expanded && _tickWidgetAnimations(node.child)) {
       return true;
     }
     return false;
@@ -1857,14 +1895,14 @@ fn tickAnimations(node: any): bool {
   if (internal.isSingleChild(kind)) {
     let child = internal.visibleChild(node);
     if (child != nil) {
-      return tickAnimations(child);
+      return _tickWidgetAnimations(child);
     }
     return false;
   }
   if (internal.isColumnLike(kind)) {
     var changed = false;
     for child in node.children {
-      if (tickAnimations(child)) {
+      if (_tickWidgetAnimations(child)) {
         changed = true;
       }
     }
