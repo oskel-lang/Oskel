@@ -463,9 +463,14 @@ let fill = internal.stateFill(self, self.background, self.hoverBackground,
   render) snaps too, so its display list stays deterministic. That is why an
   existing fixture that moves the pointer and inspects `commands` sees the
   final colour without waiting for a frame.
-- The fade is a per-widget progress, not a per-row one: a `List`, `Menu` or
-  `Table` highlights the row under the pointer through `hoverIndex` and keeps
-  its row colours instant.
+- A widget that paints rows fades them too, through `internal.rowHoverAlpha`
+  and `internal.fadeColor`: the row under the pointer fades in over the same
+  `transitionMs` while the row it left fades out, so sweeping across a `List`,
+  `Menu`, `Table`, `TreeView`, `Tabs` strip, `Select` list, `Breadcrumb`,
+  `Pagination`, `Stepper`, `Accordion`, `ColorPicker`, `FilePicker` or
+  `MenuBar` does not blink. The row is painted as a translucent hover rect, so
+  it blends over whatever the row already has; `Rating`, whose hover covers a
+  range of stars, keeps the instant highlight.
 
 ## Window and event loop
 
@@ -989,6 +994,13 @@ The kind comes from the widget's accessibility role, so overriding
 sets it explicitly (`move`, `grab`, `resize`...) and wins over the role. A
 program that owns its event loop reads `ui.cursorAt` and maps the kind to its
 own cursor.
+
+A widget that draws rows answers for the row under the point, through
+`Component.cursorAt(x, y)`, because a row is a target of its own: a `List`,
+`Menu`, `Table` or `TreeView` shows the hand over a row it can activate and the
+arrow over its padding and the empty space below the last row. A `List` with no
+`onSelect`, a `Table` nobody made selectable and a `Menu` separator keep the
+arrow, so the pointer never promises an action the widget cannot perform.
 
 ## Layout
 

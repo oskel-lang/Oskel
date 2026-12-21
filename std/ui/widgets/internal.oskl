@@ -365,8 +365,73 @@ fn findById(node: any, id: string): any {
 // Advances the hover and press fade of every widget in the tree, without
 // building a list: the window loop calls this once per frame, and an idle tree
 // answers false after one field comparison per node.
+// The row fade, driven from the walk rather than from the widget: only a row
+// widget has a `hoverIndex`, and the walk already visits every node. A missing
+// field reads as nil, so a node that paints no rows is skipped.
+fn tickRow(node: any): bool {
+  if (node.hoverIndex == nil) {
+    return false;
+  }
+  if (node.rowTracked != node.hoverIndex) {
+    node.rowPrev = node.rowTracked;
+    node.rowTracked = node.hoverIndex;
+    if (node.transitionMs <= 0) {
+      node.rowT = 1.0;
+      node.rowPrev = -1;
+      return true;
+    }
+    node.rowT = 0.0;
+    node.rowAt = clock();
+    return true;
+  }
+  if (node.rowT >= 1.0) {
+    return false;
+  }
+  let now = clock();
+  let elapsed = now - node.rowAt;
+  node.rowAt = now;
+  if (node.transitionMs <= 0) {
+    node.rowT = 1.0;
+    node.rowPrev = -1;
+    return true;
+  }
+  node.rowT = node.rowT + elapsed * 1000.0 / double(node.transitionMs);
+  if (node.rowT >= 1.0) {
+    node.rowT = 1.0;
+    node.rowPrev = -1;
+  }
+  return true;
+}
+
+// How much of a row's hover colour to paint: the row under the pointer fades
+// in, the row it left fades out, and every other row is untouched. A settled
+// tree answers 1 for the hovered row and 0 for the rest, which is exactly what
+// the painters did before the fade existed.
+fn rowHoverAlpha(node: any, index: int): double {
+  if (index == node.hoverIndex) {
+    return node.rowT;
+  }
+  if (node.rowT < 1.0 && index == node.rowPrev) {
+    return 1.0 - node.rowT;
+  }
+  return 0.0;
+}
+
+// `color` with its alpha scaled by `alpha`, so a fading row is a translucent
+// rect over whatever the row already has instead of a second opaque colour.
+fn fadeColor(color: int, alpha: double): int {
+  if (alpha >= 1.0) {
+    return color;
+  }
+  let a = int(double((color >> 24) & 0xFF) * clampUnit(alpha));
+  return (a << 24) | (color & 0x00FFFFFF);
+}
+
 fn tickTransitions(node: any): bool {
   var changed = node.tickTransition();
+  if (tickRow(node)) {
+    changed = true;
+  }
   if (node.children != nil) {
     for child in node.children {
       if (tickTransitions(child)) {
@@ -1518,6 +1583,17 @@ fn cursorKindOf(node: any): string {
     return node.cursorKind;
   }
   return roleCursor(roleOf(node));
+}
+
+// The pointer kind for a point on `node`: the widget's own answer first (a
+// row widget knows which of its rows can be activated), then its explicit
+// `cursorKind`, then the one its accessibility role implies.
+fn cursorKindAt(node: any, x: int, y: int): string {
+  let own = node.cursorAt(x, y);
+  if (own != "") {
+    return own;
+  }
+  return cursorKindOf(node);
 }
 
 // The deepest disabled widget under `(x, y)` that would ask for a cursor if it

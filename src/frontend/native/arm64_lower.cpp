@@ -13617,9 +13617,15 @@ std::size_t emitDoubleBuiltin(Encoder& e, const Runtime& rt) {
 void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, const Runtime& rt) {
   e.stpPre(29, 30, 31, -2);
   e.addImm(29, 31, 0);
-  // x22 is callee-saved: a C caller (the libSystem entry point) owns it, so
-  // `main` restores it before it returns.
-  e.stpPre(22, 23, 31, -2);
+  // The libSystem entry point owns every callee-saved register, and the
+  // generated body is free to use x19..x28 as scratch. Save the whole bank,
+  // not only the globals base, or a complex program returns to libc with a
+  // clobbered register and faults while the process exits.
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.stpPre(23, 24, 31, -2);
+  e.stpPre(25, 26, 31, -2);
+  e.stpPre(27, 28, 31, -2);
   std::uint32_t globalsFrame = 0;
   if (globals.count > 0) {
     const std::uint32_t globalsBytes = static_cast<std::uint32_t>(kSlotSize * globals.count);
@@ -13740,7 +13746,11 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
   e.bl(program);
   e.movz(0, 0);
   if (globalsFrame != 0) adjustStack(e, globalsFrame, true);
-  e.ldpPost(22, 23, 31, 2);
+  e.ldpPost(27, 28, 31, 2);
+  e.ldpPost(25, 26, 31, 2);
+  e.ldpPost(23, 24, 31, 2);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
   e.ldpPost(29, 30, 31, 2);
   e.ret();
 }

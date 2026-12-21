@@ -19,6 +19,18 @@ may change between minor versions.
   native window creates one SDL system cursor per kind, applies it on every
   mouse move and resets it when the pointer leaves. The kinds are portable
   strings, so a program that owns its event loop maps them to its own cursor.
+  A widget that draws rows answers per row through `Component.cursorAt`, so a
+  `List`, `Menu`, `Table`, `TreeView` or `Tabs` shows the hand over a row it
+  can activate and the arrow over its padding, an unselectable row or a
+  separator.
+- **`std.ui`: row hover fades.** A widget that paints rows fades them the way
+  a control fades its own background: the row under the pointer fades in over
+  `Component.transitionMs` while the row it left fades out, so sweeping across
+  a `List`, `Menu`, `Table`, `TreeView`, `Tabs`, `Select`, `Breadcrumb`,
+  `Pagination`, `Stepper`, `Accordion`, `ColorPicker`, `FilePicker` or
+  `MenuBar` does not blink. The row is a translucent hover rect, so it blends
+  over whatever the row already has, and a tree nobody ticks keeps the settled
+  colour, so a headless render is unchanged.
 - **`std.ui`: hover and press transitions.** A control fades between its
   resting, hover and pressed colours over `Component.transitionMs` (120 ms by
   default) instead of jumping: `Button`, `IconButton`, `Chip`,

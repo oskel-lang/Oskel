@@ -1022,7 +1022,7 @@ fn hitTest(root: any, x: int, y: int): any {
 fn cursorAt(root: any, x: int, y: int): string {
   let hit = root.hitTest(x, y);
   if (hit != nil) {
-    let kind = internal.cursorKindOf(hit);
+    let kind = internal.cursorKindAt(hit, x, y);
     if (kind != "") {
       return kind;
     }

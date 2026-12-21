@@ -663,7 +663,7 @@ static const char* const kExternSource =
     "print(byteLen(cstring(\"\")), byteLen(cstring(\"abc\")));\n"
     "let buf = buffer(3);\n"
     "print(type(buf), byteLen(buf), buf);\n"
-    "print(storeByte(buf, 0, 65), storeByte(buf, 2, 66), storeByte(buf, 1, 67));\n"
+    "print(storeByte(buf, 0, 65), storeByte(buf, 1, 66), storeByte(buf, 2, 67));\n"
     "print(loadByte(buf, 0), loadByte(buf, 2), cstr(buf));\n"
     "let borrowed = bufferPtrAt(buf, 1);\n"
     "print(type(borrowed), byteLen(borrowed));\n"
@@ -1041,6 +1041,15 @@ static void testProgram() {
     const std::vector<std::string> expected = {"exit",   "fmod",   "malloc", "snprintf",
                                                "strtod", "strtof", "write"};
     check(imported == expected, "the hello program imports only the libSystem symbols it needs");
+  }
+  {
+    const Bytecode power = compileSource("print(2 ** 3);\n");
+    const arm64::Arm64Image powerImage = arm64::lowerArm64Program(power);
+    bool importsPow = false;
+    for (const ExternalRef& ref : powerImage.externals) {
+      if (ref.symbol == "pow") importsPow = true;
+    }
+    check(importsPow, "a program using ** imports pow");
   }
   bool hasWrite = false;
   bool hasExit = false;
