@@ -989,7 +989,13 @@ StmtPtr Parser::parseStatement() {
   if (match(Tok::Extern)) return parseExternDecl();
   if (match(Tok::Asm)) return parseAsmDecl();
   if (match(Tok::Struct)) return parseStructDecl();
-  if (match(Tok::Interface) || match(Tok::Trait)) return parseInterfaceDecl();
+  if (match(Tok::Interface)) return parseInterfaceDecl();
+  if (match(Tok::Trait)) {
+    const Token& keyword = previous();
+    warn("'trait' is deprecated; write 'interface'", keyword.line, keyword.col,
+         diag::kDeprecated);
+    return parseInterfaceDecl();
+  }
   if (match(Tok::Class)) return parseClassDecl();
   if (match(Tok::Enum)) return parseEnumDecl();
   if (match(Tok::If)) return parseIf();
@@ -1718,7 +1724,12 @@ AttributeSet Parser::parseAttributes() {
         if (!check(Tok::RParen)) {
           for (;;) {
             const Token& argument = consume(Tok::Ident, "expected an annotation field name");
-            consume(Tok::Eq, "expected '=' after the annotation field name");
+            // `@Route(path: "/x")` and `@Route(path = "/x")` are the same
+            // argument: the colon is the map-literal spelling a reader
+            // expects, the `=` the historical one.
+            if (!match(Tok::Eq)) {
+              consume(Tok::Colon, "expected '=' or ':' after the annotation field name");
+            }
             AnnotationArgument entry;
             entry.name = argument.lexeme;
             entry.line = argument.line;
@@ -1960,9 +1971,11 @@ StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync, bool isExport
       const Token& arrow = advance();
       const bool isBlock = check(Tok::LBrace);
       body = parseFunctionBody(arrow);
-      // An expression body is a statement of its own and needs a terminator; a
-      // block body ends at its `}`.
-      if (!isBlock) consume(Tok::Semicolon, "expected ';' after the function body");
+      // A block body ends at its `}` and needs no terminator; an expression
+      // body's `;` is optional for the same reason (D17). A program that
+      // continues the expression on the next line with `(`, `[` or an operator
+      // must keep the `;`, because nothing else ends the expression.
+      if (!isBlock) match(Tok::Semicolon);
     } else {
       body = parseBlock();
     }
@@ -2238,7 +2251,12 @@ StmtPtr Parser::parseExternDecl() {
 
   // `extern "C" fn foo();`: the explicit ABI with a single declaration, sugar
   // for a one-entry block, exactly like the implicit-ABI `extern fn ...;` form.
+  // Deprecated: the ABI string belongs to the block form, and the single-entry
+  // form already implies `"C"`, so the two spellings that stay are
+  // `extern "C" { }` and `extern fn`.
   if (match(Tok::Fn)) {
+    warn("'extern \"C\" fn' is deprecated; write 'extern fn' or an 'extern \"C\" { }' block",
+         abiToken.line, abiToken.col, diag::kDeprecated);
     std::vector<FnDeclStmt> decls;
     decls.push_back(parseExternFnDecl(blockDoc));
     ExternBlockStmt block{abi, std::move(decls), DocComment{}};
@@ -3347,7 +3365,7 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
           const Token& arrow = advance();
           const bool isBlock = check(Tok::LBrace);
           method.body = parseFunctionBody(arrow);
-          if (!isBlock) consume(Tok::Semicolon, "expected ';' after the method body");
+          if (!isBlock) match(Tok::Semicolon);
         } else {
           method.body = parseBlock();
         }
@@ -3950,7 +3968,7 @@ StmtPtr Parser::parseSwitch() {
       if (seenDefault) error(previous(), "duplicate 'default' clause");
       seenDefault = true;
       consume(Tok::Colon, "expected ':' after 'default'");
-      stmt.defaultBody = parseBlock();
+      stmt.defaultBody = parseBody();
       continue;
     }
 
@@ -3986,7 +4004,10 @@ StmtPtr Parser::parseSwitch() {
       if (!check(Tok::Case)) break;
       advance();  // another label for the same body
     }
-    entry.body = parseBlock();
+    // A clause body is a block or a single statement, like the body of an
+    // `if`, a `while` or a `for`; a bare statement is wrapped in a block, so
+    // the AST and the bytecode are the same as the brace form.
+    entry.body = parseBody();
     stmt.cases.push_back(std::move(entry));
   }
 
@@ -4061,18 +4082,14 @@ StmtPtr Parser::parseMatch() {
       if (seenDefault) error(previous(), "duplicate 'default' clause");
       seenDefault = true;
       consume(Tok::Colon, "expected ':' after 'default'");
-      stmt.defaultBody = parseBlock();
+      stmt.defaultBody = parseBody();
       continue;
     }
 
     MatchArm arm;
     parseMatchArmHead(arm);
-    if (!check(Tok::LBrace)) {
-      error(peek(),
-            "a match statement takes a '{ ... }' block per arm; a match used as a value "
-            "(e.g. 'return match (...)') takes an expression");
-    }
-    arm.body = parseBlock();
+    // Like a `switch` clause, an arm body is a block or a single statement.
+    arm.body = parseBody();
     stmt.arms.push_back(std::move(arm));
   }
   consume(Tok::RBrace, "expected '}' to close the match body");

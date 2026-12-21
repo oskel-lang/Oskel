@@ -53,17 +53,17 @@ VM and the AOT/WASM/arm64 backends. Every entry names the phase that lands it.
 | D6 | `type()` table is incomplete | Correct the docs | 1 | Landed |
 | D7 | Builtin naming convention | Correct: `byte*` prefix, `XtoY` conversions; old names deprecated | 1 | In progress |
 | D8 | `parseIntAt`/`parseDoubleAt` | `At` means byte offset; add `*AtByte`, deprecate the old names | 1 | Landed |
-| D9 | `unshift` takes one value | Correct: variadic like `push` | 1 | Planned |
-| D10 | No in-place `reverse()` | Add `reverse()` beside `reversed()` | 1 | Planned |
+| D9 | `unshift` takes one value | Correct: variadic like `push` | 1 | Done |
+| D10 | No in-place `reverse()` | Add `reverse()` beside `reversed()` | 1 | Done |
 | D11 | `allFutures` duplicates `joinAll` | Keep `joinAll`, deprecate `allFutures` | 1 | Landed |
-| D12 | `for ... in` with or without parentheses | Keep both; the unparenthesized form is canonical | 2 | Planned |
-| D13 | Three `extern` spellings | Keep `extern "C" { }` and `extern fn`; deprecate `extern "C" fn` | 2 | Planned |
+| D12 | `for ... in` with or without parentheses | Keep both; the unparenthesized form is canonical | 2 | Accepted |
+| D13 | Three `extern` spellings | Keep `extern "C" { }` and `extern fn`; deprecate `extern "C" fn` | 2 | Landed |
 | D14 | The ABI string | Keep it, reserved for future ABIs; only `"C"` is accepted | 2 | Accepted |
-| D15 | `trait` aliases `interface` | Deprecate `trait`, remove it in the next major | 2 | Planned |
+| D15 | `trait` aliases `interface` | Deprecate `trait`, remove it in the next major | 2 | Landed |
 | D16 | Four `import` forms | Keep all four; `m.*` is documented as "every public name" | 2 | Accepted |
-| D17 | `;` after `fn f() => expr` | Correct: optional, like a block body | 2 | Planned |
-| D18 | `case` requires a block | Correct: a single statement is allowed | 2 | Planned |
-| D19 | Annotation arguments use `=` | Accept both `=` and `:`; `=` stays canonical | 2 | Planned |
+| D17 | `;` after `fn f() => expr` | Correct: optional, like a block body | 2 | Landed |
+| D18 | `case` requires a block | Correct: a single statement is allowed | 2 | Landed |
+| D19 | Annotation arguments use `=` | Accept both `=` and `:`; `=` stays canonical | 2 | Landed |
 | D20 | An enum value compares equal to an `int` | Correct: warn now, error in the next major | 3 | Planned |
 | D21 | `nil` is assignable to a non-nullable `ptr` | Accept: it is C's `NULL` | 3 | Accepted |
 | D22 | FFI integer widths are mutually assignable | Accept: the width is erased at run time | 3 | Accepted |
@@ -360,12 +360,25 @@ implicit ABI) stay. `extern "C" fn ...;` is a third spelling of the second and
 gets a deprecation warning; the next major removes it. The ABI string stays
 (D14), so `extern "C" { }` is unchanged.
 
+Implemented in the parser: the warning points at the ABI string and reads
+`'extern "C" fn' is deprecated; write 'extern fn' or an 'extern "C" { }' block`.
+`tests/filecheck/extern_c_fn_deprecated.oskl` pins the text and the position,
+and the corpus moved to the two spellings that stay.
+
 ### D15 — `trait` is deprecated in favour of `interface`
 
 `interface` and `trait` parse to the same declaration. `interface` is the
 canonical spelling; `trait` warns and is removed in the next major, which frees
 the word. A program that keeps `trait` keeps working for the deprecation
 window.
+
+Implemented as a parser branch: `trait` reports `'trait' is deprecated; write
+'interface'` and then parses exactly like `interface`, so the contract, the
+`implements` check and the bytecode are the same. `std/mem.oskl` and the
+fixtures that used the alias moved to `interface`;
+`tests/filecheck/trait_deprecated.oskl` pins the warning and
+`tests/69_interfaces.oskl` keeps one live use so the alias cannot rot before it
+is removed.
 
 ### D17 — `;` after an arrow body is optional
 
@@ -376,6 +389,12 @@ punctuation. The `;` becomes optional for the arrow form too, so both are
 accepted and the formatter keeps writing one (a formatter may be stricter than
 the parser, never looser).
 
+The rule covers a class method's arrow body as well, which is the same
+production. It has one trap worth stating in the reference: nothing but the `;`
+ends an expression, so a program whose next line starts with `(`, `[` or a
+binary operator must keep it, or the expression continues onto that line --
+`fn f() => x` followed by `(1)` is the call `x(1)`.
+
 ### D18 — A `case` may be a single statement
 
 `if`, `while`, `for` and `defer` accept a block or a single statement. A `case`
@@ -383,12 +402,23 @@ required a block. It now accepts a single statement too, so
 `case RED: return "red";` is valid. A block stays valid and is what the
 formatter writes when the arm has more than one statement.
 
+`match` follows the same rule, because its statement form is the other
+`case`-driven construct: an arm body is a block or one statement, and the bare
+form is wrapped in a block, so the AST and the bytecode are identical. The old
+"a match statement takes a '{ ... }' block per arm" error is gone with it; the
+expression form of `match` is a separate grammar and is untouched.
+
 ### D19 — Annotation arguments accept `:` as well as `=`
 
 `@Route(path: "/x")` now parses like `@Route(path = "/x")`, matching the map
 literal syntax a reader already knows. `=` remains canonical (the docs and the
 examples use it), and the two are equivalent. The parser normalises `:` to the
 same named argument, so the annotation model is unchanged.
+
+The separator is consumed as `=` when it is there and as `:` otherwise, so a
+missing one still reports `expected '=' or ':' after the annotation field name`
+instead of failing on the value. `tests/filecheck/annotation_colon.oskl` pins
+both spellings against `--annotations-json`, which is the model they build.
 
 ### D20 — An enum value is not an `int` in a comparison
 
@@ -433,7 +463,7 @@ together:
 | --- | --- | --- |
 | 0 | This document | Landed |
 | 1 | Docs corrections, builtin aliases, `unshift`, `reverse`, `allFutures` | Landed (see the entries above) |
-| 2 | Deprecations: `for` parentheses, `extern "C" fn`, `trait`; relaxations: `;`, `case`, `@Ann(k: v)` | Planned |
+| 2 | Deprecations: `extern "C" fn`, `trait`; relaxations: `;`, `case`, `@Ann(k: v)` | Landed |
 | 3 | Type semantics: enum vs `int`, overflow in the folder, `Future` docs | Planned |
 | 4 | Declarations and export: struct/enum metadata, class identity, generics | Accepted as documented |
 | 5 | Errors: `Future.onError` | Planned |

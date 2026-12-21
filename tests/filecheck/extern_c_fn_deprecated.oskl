@@ -1,0 +1,15 @@
+// `extern "C" fn name(...)` is deprecated (design decision D13): the ABI string
+// belongs to the block form, and the single-entry form already implies "C", so
+// the two spellings that stay are `extern "C" { }` and `extern fn`.
+//
+// RUN: %oskel -c %s
+// EXIT: 0
+// CHECK: {{.*}}:13:8: warning: 'extern "C" fn' is deprecated; write 'extern fn' or an 'extern "C" { }' block
+// CHECK-NEXT:   |
+// CHECK-NEXT: 13 | extern "C" fn labs(x: int64): int64;
+// CHECK-NEXT:   |        ^
+extern fn strlen(s: cstring): int64;
+
+extern "C" fn labs(x: int64): int64;
+
+print(labs(-3));

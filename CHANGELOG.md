@@ -292,7 +292,34 @@ may change between minor versions.
   was missing when `parseIntAt`/`parseDoubleAt` shipped in one engine's string
   binder and not the other's.
 
+### Changed
+- **A `switch` clause and a `match` arm accept a single statement.** The block
+  was mandatory; `if`, `while`, `for` and `defer` already accepted either, so
+  `case 0: return "zero";` now compiles. The bare form is wrapped in a block,
+  so its scope and its bytecode are the same as the brace form, and the
+  formatter still writes the block when the body has more than one statement.
+  The `match` statement form's "a match statement takes a '{ ... }' block per
+  arm" error goes with it; the `match` *expression* form is untouched.
+- **The `;` after an expression-bodied `fn` is optional.** `fn f(n: int): int
+  => n * 2` and the same declaration with a trailing `;` are both accepted, for
+  a function and for a class method. Nothing but the `;` ends an expression, so
+  a program whose next line starts with `(`, `[` or an operator keeps it; the
+  formatter always writes it.
+- **An annotation argument accepts `:` as well as `=`.** `@Route(path: "/x")`
+  parses like `@Route(path = "/x")`, matching map literals; `=` stays
+  canonical, and both build the same annotation model.
+
 ### Deprecated
+- **`trait` in favour of `interface`, and `extern "C" fn` in favour of
+  `extern fn`.** Both spellings still compile to the declaration they always
+  did, and both now report a warning that names the replacement:
+  `'trait' is deprecated; write 'interface'` and `'extern "C" fn' is
+  deprecated; write 'extern fn' or an 'extern "C" { }' block`. The keywords are
+  expected to go in the next major version, which frees `trait`. `std/mem.oskl`
+  and the fixtures moved to `interface`; `tests/69_interfaces.oskl` keeps one
+  live `trait` so the alias is still exercised, and
+  `tests/filecheck/{trait,extern_c_fn}_deprecated.oskl` pin the two warnings.
+
 - **The builtin spellings `loadByte`, `storeByte`, `doubleBits`, `bitsDouble`,
   `floatBits` and `bitsFloat`, and the string methods `parseIntAt` and
   `parseDoubleAt`.** The naming convention (`docs/design-decisions.md` D7, D8)

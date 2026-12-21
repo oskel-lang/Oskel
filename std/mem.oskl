@@ -50,7 +50,7 @@ let _arenaRelease = arenaRelease;
 // `length`, `at`, `setAt` and `_checkRange`; the typed accessors, `bytes`,
 // `toString`, `copy` and `fill` are inherited from here.
 /** A view over a byte buffer: typed reads and writes plus the bulk helpers. */
-trait ByteView {
+interface ByteView {
   fn length(): int;
   fn at(index: int): int;
   fn setAt(index: int, value: int);
