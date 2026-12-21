@@ -81,6 +81,9 @@ extern "C" {
   fn SDL_SetTextInputArea(window: ptr, rect: ptr, cursor: int32): bool;
   fn SDL_ClearComposition(window: ptr): bool;
   fn SDL_GetModState(): int32;
+  fn SDL_CreateSystemCursor(id: int32): ptr;
+  fn SDL_SetCursor(cursor: ptr): bool;
+  fn SDL_DestroyCursor(cursor: ptr): void;
   fn SDL_GetClipboardText(): cstring;
   fn SDL_SetClipboardText(text: cstring): bool;
   fn SDL_GetTicks(): uint64;
@@ -105,6 +108,13 @@ const SDL_TEXTUREACCESS_STREAMING = 1;
 
 // `SDL_BUTTON_LEFT` (`SDL_MouseButtonFlags`).
 const SDL_BUTTON_LEFT = 1;
+
+// `SDL_SystemCursor`: the arrow, the I-beam, the slashed circle and the hand.
+// The ids are the enum's order in SDL3, which is ABI.
+const SDL_SYSTEM_CURSOR_DEFAULT = 0;
+const SDL_SYSTEM_CURSOR_TEXT = 1;
+const SDL_SYSTEM_CURSOR_NOT_ALLOWED = 10;
+const SDL_SYSTEM_CURSOR_POINTER = 11;
 
 // `SDL_WindowFlags` (Uint64).
 const SDL_WINDOW_FULLSCREEN = 0x00000001;

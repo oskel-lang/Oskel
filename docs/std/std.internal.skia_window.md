@@ -67,6 +67,12 @@ Returns the current frame buffer.
 
 ## Functions
 
+### `systemCursorId(kind: string): int`
+
+### `applyCursor(kind: string): bool`
+
+Applies the pointer cursor `kind`; true when the window changed.
+
 ### `frameDelayMs(elapsed: int): int`
 
 Returns the sleep for a frame that took `elapsed` ms.
@@ -98,4 +104,12 @@ The 60 Hz frame budget; the loop sleeps only its remainder after the work.
 var · `int`
 
 Frames examined since `run` started; a probe for the headless test.
+
+### `cursorHandles`
+
+var · `map`
+
+### `cursorKindNow`
+
+var · `string`
 

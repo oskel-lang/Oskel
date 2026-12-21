@@ -209,14 +209,8 @@ class Alert extends Component {
       baseline = baseline + self.lineHeight;
     }
     if (self.onClose != nil) {
-      var closeBackground = self.background;
-      if (self.disabled) {
-        closeBackground = self.background;
-      } else if (self.pressed) {
-        closeBackground = self.pressedColor;
-      } else if (self.hover) {
-        closeBackground = self.hoverColor;
-      }
+      let closeBackground = internal.stateFill(self, self.background,
+      self.hoverColor, self.pressedColor, self.background);
       internal.push(out, "rect", self._closeX(), self._closeY(),
       self.closeSize, self.closeSize, closeBackground, "", 0);
       let closeIcon = internal.min(10, self.closeSize - 4);

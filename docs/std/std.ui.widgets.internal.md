@@ -41,7 +41,15 @@ the facade never re-exports it.
 
 ### `contains(node: any, x: int, y: int): bool`
 
+### `clampUnit(value: double): double`
+
+### `lerpColor(from: int, to: int, progress: double): int`
+
+### `stateFill(node: any, base: int, hover: int, pressed: int, disabled: int): int`
+
 ### `findById(node: any, id: string): any`
+
+### `tickTransitions(node: any): bool`
 
 ### `collectWhere(node: any, predicate: function, out: array): void`
 
@@ -120,6 +128,14 @@ the facade never re-exports it.
 ### `clearFocus(root: any): bool`
 
 ### `defaultA11yRole(kind: string): string`
+
+### `roleOf(node: any): string`
+
+### `roleCursor(role: string): string`
+
+### `cursorKindOf(node: any): string`
+
+### `disabledCursorTarget(node: any, x: int, y: int): any`
 
 ### `defaultA11yLabel(node: any, kind: string): string`
 

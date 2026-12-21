@@ -373,22 +373,27 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     and `oskel_fail` (and the arity guard, through the same
     `emitFailPrefix`) prints `oskel: FILE:LINE:COL: ` before the message, the
     x86-64 prefix; the blobs exist only when the image carries a path, so
-    `--no-source-positions` keeps it byte for byte. The snippet and the bounded
-    `stack trace:` are still missing, and a helper body that reuses `x22` as
-    scratch passes no base, so its failure names no position at all (the
-    array-helper bodies can, because their prologue parks the base at
-    `[x29-24]`). `pcall` is not lowered: the design is a handler record in a
-    hidden slot (`previous`, `sp`, `x29`, resume address, message bytes and
-    length, the three result slots) that `oskel_fail` jumps back through, and
-    one call works -- `pcall(() => 1/0)` answers `{ok, value, error}` exactly --
-    but a *second* `pcall` after a caught one calls a pointer into the
-    abandoned record instead of the closure, so the caller's register window is
-    still being damaged somewhere on the resume path; unblocks on a write watch
-    of the caller's slot 0 under the Unicorn harness, which now takes
-    `A64_WRITE_WATCH=<addr>:<size>`. The index message does not quote its
-    value yet: the VM says `array index 9 out of range (length 1)` and the image
-    `arm64: an array index is out of range`, so a fixture compares the position
-    and the sentence, not the tail. The `macos-latest` job is red on three
+    `--no-source-positions` keeps it byte for byte. A failure raised *inside a
+    method body* names its position too: the sites that reused `x22` as scratch
+    used to pass no base, and now read the copy the prologue saved
+    (`emitFrameBase`, `[x29-24]`). The snippet and the bounded `stack trace:`
+    are still missing. `pcall` is lowered: the body installs a 48-byte record in
+    a hidden global reserved only when the program reads `pcall`, the error sink
+    hands the message to the innermost record and branches back into the body's
+    resume label with the handler's `sp`/`x29` restored, and the body answers
+    the VM's `{ok, value, error}` with an `error` that owns a copy of the
+    message. The record is popped on the normal return, the arity sink catches
+    too, and a nested `pcall` hands the failure to the innermost one. What it
+    cannot catch is a failure raised by a *leaf* operator helper
+    (`oskel_div`, `oskel_add`, ...) from inside a helper body: `x22` is scratch
+    there and no frame exists to read the base from, so the sink exits 70 --
+    program code and every builtin or method body catch correctly. The index
+    message does not quote its value yet: the VM says `array index 9 out of
+    range (length 1)` and the image `arm64: an array index is out of range`, so
+    a fixture compares the position and the sentence, not the tail; the same
+    holds for the string index, `type 'X' has no member 'Y'` and
+    `removeAt() index out of range (length N)`, and the VM's
+    `runtime error:` label, source excerpt and caret are not reproduced. The `macos-latest` job is red on three
     arm64 execution tests -- `arm64_runtime_test`, `oskel.build_arm64` and
     `oskel.build_arm64_own` -- and was red before this item too (the same three
     fail on `2abb2f1b`): the cc-linked image prints a garbage tail on every

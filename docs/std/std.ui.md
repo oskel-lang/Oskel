@@ -129,6 +129,10 @@ Returns the display-list commands that changed between two frames.
 
 Returns the deepest interactive widget at `x, y`, or `nil`.
 
+### `cursorAt(root: any, x: int, y: int): string`
+
+Returns the pointer cursor kind at `x, y`.
+
 ### `findById(root: any, id: string): any`
 
 Returns the widget named `id`, or `nil`.

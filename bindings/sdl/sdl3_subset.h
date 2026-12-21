@@ -44,6 +44,7 @@ typedef struct SDL_Texture SDL_Texture;
 typedef union SDL_Event SDL_Event;
 typedef struct SDL_FRect SDL_FRect;
 typedef struct SDL_Rect SDL_Rect;
+typedef struct SDL_Cursor SDL_Cursor;
 
 bool SDL_Init(SDL_InitFlags flags);
 void SDL_Quit(void);
@@ -84,6 +85,9 @@ bool SDL_StopTextInput(SDL_Window* window);
 bool SDL_SetTextInputArea(SDL_Window *window, const SDL_Rect *rect, int cursor);
 bool SDL_ClearComposition(SDL_Window *window);
 int SDL_GetModState(void);
+SDL_Cursor* SDL_CreateSystemCursor(int id);
+bool SDL_SetCursor(SDL_Cursor* cursor);
+void SDL_DestroyCursor(SDL_Cursor* cursor);
 char *SDL_GetClipboardText(void);
 bool SDL_SetClipboardText(const char *text);
 

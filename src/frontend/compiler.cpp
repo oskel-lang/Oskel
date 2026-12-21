@@ -8194,8 +8194,9 @@ int Compiler::compileExpr(const Expr& expr) {
               memberName = std::string(engineName);
             } else if (std::string_view canonical = builtin_aliases::canonicalMethod(memberName);
                        !canonical.empty()) {
-              warn("method '" + memberName + "' is deprecated; use '" + std::string(canonical) + "'",
-                   expr.line, expr.col, diag::kDeprecated);
+              warn(
+                  "method '" + memberName + "' is deprecated; use '" + std::string(canonical) + "'",
+                  expr.line, expr.col, diag::kDeprecated);
             }
             // A union receiver narrows to one alternative at run time, so a
             // member only some alternatives answer would raise on the others.
