@@ -184,6 +184,92 @@ static void testFieldBuilderIsFilledInPlace() {
         "a class with a parent keeps the child builder's code");
 }
 
+// A constructor writes out an `init` whose body only stores its parameters or
+// constants into declared fields (PHASE 14.21). The stores land where the call
+// would have written them, so behaviour is identical by design: the shape is
+// what the analysis answers and `initInlines` is what proves the emitter ran.
+// The refused shapes are the guard -- a body with an expression, a member read,
+// an undeclared field or a call must keep the call.
+static void testConstructorWritesOutTrivialInit() {
+  auto analyse = [](const std::string& source) {
+    auto tokens = lex(source);
+    Parser parser(std::move(tokens), "<lower-test>");
+    const Bytecode chunk = compileLoose(parser.parseProgram());
+    ConstructorShape shape;
+    std::vector<const Bytecode*> pending{&chunk};
+    while (!pending.empty()) {
+      const Bytecode* proto = pending.back();
+      pending.pop_back();
+      if (proto->name == "P") {
+        analyzeConstructor(*proto, chunk, {}, shape);
+      }
+      for (const std::shared_ptr<Bytecode>& child : proto->children) {
+        if (child) pending.push_back(child.get());
+      }
+    }
+    return shape;
+  };
+  auto lowerSource = [](const std::string& source) {
+    auto tokens = lex(source);
+    Parser parser(std::move(tokens), "<lower-test>");
+    const Bytecode chunk = compileLoose(parser.parseProgram());
+    return lowerToX64(Target::linuxX64(), chunk, CodeGen{}, LinkMode::Freestanding, DebugSource{},
+                      false);
+  };
+
+  const ConstructorShape parameters = analyse(
+      "class P {\n"
+      "  x: int;\n"
+      "  y: int;\n"
+      "  fn init(x: int, y: int) { self.x = x; self.y = y; }\n"
+      "}\n"
+      "var p = P(1, 2);\n");
+  check(parameters.init.init != nullptr, "an init of two parameter stores is written out");
+  check(parameters.init.stores.size() == 2, "both stores are in the shape");
+  check(parameters.init.stores.size() == 2 && parameters.init.stores[0].field == 0 &&
+            parameters.init.stores[0].param == 0 && parameters.init.stores[1].field == 1 &&
+            parameters.init.stores[1].param == 1,
+        "each store names its field in declaration order and its parameter");
+
+  const ConstructorShape constants =
+      analyse("class P {\n  x: int = 0;\n  fn init() { self.x = 1; }\n}\nvar p = P();\n");
+  check(constants.init.init != nullptr && constants.init.stores.size() == 1 &&
+            constants.init.stores[0].constant >= 0,
+        "a constant store is written out");
+
+  check(analyse("class P {\n  x: int;\n  fn init(x: int) { self.x = x + 0; }\n}\n"
+                "var p = P(1);\n")
+                .init.init == nullptr,
+        "an expression value keeps the call");
+  check(analyse("class P {\n  x: int;\n  y: int = 0;\n  fn init(y: int) { self.x = self.y; }\n}\n"
+                "var p = P(1);\n")
+                .init.init == nullptr,
+        "a member read keeps the call");
+  check(analyse("class P {\n  x: int = 0;\n  fn init(x: int) { self.z = x; }\n}\nvar p = P(1);\n")
+                .init.init == nullptr,
+        "a store into an undeclared field keeps the call");
+  check(analyse("class P {\n  x: string;\n  fn init() { self.x = \"a\"; }\n}\nvar p = P();\n")
+                .init.init == nullptr,
+        "a string constant keeps the call");
+  check(analyse("class P {\n  x: int;\n  fn init(x: int) { print(x); self.x = x; }\n}\n"
+                "var p = P(1);\n")
+                .init.init == nullptr,
+        "a body with a call keeps the call");
+  check(analyse("class B {\n  x: int;\n  fn init(x: int) { self.x = x; }\n}\n"
+                "class P extends B {\n  fn init(x: int) { super(x); }\n}\nvar p = P(1);\n")
+                .init.init == nullptr,
+        "a constructor with a parent keeps the call");
+
+  check(lowerSource("class P {\n  x: int;\n  fn init(x: int) { self.x = x; }\n}\n"
+                    "var p = P(1);\n")
+                .initInlines == 1,
+        "the emitter writes the stores instead of calling init");
+  check(lowerSource("class P {\n  x: int;\n  fn init(x: int) { self.x = x + 0; }\n}\n"
+                    "var p = P(1);\n")
+                .initInlines == 0,
+        "a refused shape is still a call");
+}
+
 static void testImageIsSelfContained() {
   // The image carries the program, the runtime and `_start`, so it is larger
   // than the program alone and both entry points are inside it.
@@ -1426,6 +1512,7 @@ static void testExecCompiledCapture() {
 int main() {
   testSelfLessMethodKeepsTheTableShareable();
   testFieldBuilderIsFilledInPlace();
+  testConstructorWritesOutTrivialInit();
   testDiagnosticsAreOptIn();
   testImageIsSelfContained();
   testMemSizeSeededEverywhere();

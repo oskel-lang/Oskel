@@ -52,6 +52,34 @@ struct FieldBuilderShape {
 bool analyzeFieldBuilder(const Bytecode& proto, FieldBuilderShape& out);
 
 /**
+ * A constructor's `init` call that the backend writes out (PHASE 14.21).
+ *
+ * The parser emits `self.init(p0, ..., pn)` as the last statement before
+ * `return self`, and an `init` whose whole body is `self.<field> = <parameter
+ * or constant>` is a call that only stores. The constructor can store the same
+ * values where the call would have written them, and the instance never leaves
+ * the frame in between. A body with any other statement -- a call, a branch, an
+ * expression, or a field the builder did not create -- is not this shape and
+ * keeps the call.
+ */
+struct TrivialInitShape {
+  const Bytecode* init = nullptr;
+  struct Store {
+    /** Index of the field in the field builder, which is its entry order. */
+    int field = 0;
+    /** The `init` parameter, which is also the constructor's local, or -1. */
+    int param = -1;
+    /** A constant of the `init` proto, when `param` is -1. */
+    int constant = -1;
+  };
+  std::vector<Store> stores;
+  /** The receiver read that opens the call; the argument loads follow. */
+  std::size_t spanStart = 0;
+  /** The `CALL` that invokes `init`. */
+  std::size_t callIndex = 0;
+};
+
+/**
  * The shape of a class constructor's boilerplate (PHASE 14.17): the field
  * builder's call and the `$setClass` call are the two steps every instance
  * pays for and neither has a reason to be a call. The parser emits them as a
@@ -83,6 +111,11 @@ struct ConstructorShape {
   int selfRegister = 0;
   int nameRegister = 0;
   int methodsRegister = 0;
+  /**
+   * The `init` call the constructor can write out instead of making, when its
+   * body is only stores of its parameters or constants (PHASE 14.21).
+   */
+  TrivialInitShape init;
 };
 
 bool analyzeConstructor(const Bytecode& proto, const Bytecode& chunk,
