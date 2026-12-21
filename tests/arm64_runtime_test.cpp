@@ -1023,6 +1023,15 @@ static void testProgram() {
                                                "strtod", "strtof", "write"};
     check(imported == expected, "the hello program imports only the libSystem symbols it needs");
   }
+  {
+    const Bytecode power = compileSource("print(2 ** 3);\n");
+    const arm64::Arm64Image powerImage = arm64::lowerArm64Program(power);
+    bool importsPow = false;
+    for (const ExternalRef& ref : powerImage.externals) {
+      if (ref.symbol == "pow") importsPow = true;
+    }
+    check(importsPow, "a program using ** imports pow");
+  }
   bool hasWrite = false;
   bool hasExit = false;
   bool hasMalloc = false;
