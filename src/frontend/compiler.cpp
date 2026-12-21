@@ -609,7 +609,12 @@ fn __oskel_async_step(task) {
   let previous = __oskel_async_current;
   __oskel_async_current = task;
   let step = task["step"];
-  let status = step(task);
+  // A runtime error in the body -- `panic`, an out-of-range index, a failing
+  // builtin -- rejects the future exactly like a returned error value, so the
+  // awaiting task observes it instead of the process dying with the panic
+  // (design section 7). `pcall` takes the callee and its arguments, so the step
+  // needs no closure of its own.
+  let outcome = pcall(step, task);
   __oskel_async_current = previous;
   task["running"] = false;
   // A task may cancel itself (or be cancelled) while its step runs; the
@@ -617,6 +622,11 @@ fn __oskel_async_step(task) {
   if (__oskel_async_get(future, "state") != "pending") {
     return;
   }
+  if (outcome.ok != true) {
+    __oskel_async_reject(future, outcome.error);
+    return;
+  }
+  let status = outcome.value;
   let kind = status["kind"];
   if (kind == "done") {
     __oskel_async_settle(future, status["value"]);
@@ -7850,11 +7860,10 @@ int Compiler::compileAwait(const AwaitExpr& awaited, int line, int col) {
     emit(OpCode::GETTABLE, future, future, -addString("$value") - 1);
     int endJump = emitJump(OpCode::JMP);
     patchJump(toRejected, currentOffset());
-    int error = allocReg();
-    emit(OpCode::GETTABLE, error, future, -addString("$error") - 1);
-    emit(OpCode::LOADK, future, addConstant(Value()));
-    compileHelperCall("panic", {error}, line, col);
-    freeReg();
+    // A rejected future answers its error value, exactly like a fulfilled one
+    // answers its payload: errors are values here, so `isError`, `try` and
+    // `catch` observe a body that raised instead of the process dying.
+    emit(OpCode::GETTABLE, future, future, -addString("$error") - 1);
     const int end = currentOffset();
     patchJump(endJump, end);
     suspendPoints_[static_cast<size_t>(point)].resumeOffset = end;
@@ -7880,14 +7889,14 @@ int Compiler::compileAwait(const AwaitExpr& awaited, int line, int col) {
   int endJump = emitJump(OpCode::JMP);
   patchJump(checkRejected, currentOffset());
   int pending = emitJump(OpCode::JMP_IF_FALSE, isRejected);
-  int error = allocReg();
-  emit(OpCode::GETTABLE, error, future, -addString("$error") - 1);
-  emit(OpCode::LOADK, future, addConstant(Value()));
-  compileHelperCall("panic", {error}, line, col);
+  // A rejected future answers its error value (see the suspending path above).
+  emit(OpCode::GETTABLE, future, future, -addString("$error") - 1);
+  int endRejected = emitJump(OpCode::JMP);
   patchJump(pending, currentOffset());
   compileHelperCall(kAsyncAwait, {future}, line, col);
   int resume = emitJump(OpCode::JMP);
   patchJump(resume, stateStart);
+  patchJump(endRejected, currentOffset());
   patchJump(endJump, currentOffset());
   freeReg(nextReg_ - future - 1);
   return future;
@@ -8018,10 +8027,9 @@ void Compiler::emitAsyncDispatch(int line, int col) {
       emit(OpCode::GETTABLE, point.resultReg, tmpReg, -addString("$value") - 1);
       int done = emitJump(OpCode::JMP);
       patchJump(rejected, currentOffset());
-      int error = allocReg();
-      emit(OpCode::GETTABLE, error, tmpReg, -addString("$error") - 1);
-      compileHelperCall("panic", {error}, point.line, point.col);
-      freeReg(2);
+      // A rejected future resumes the waiter with its error value, exactly like
+      // the fulfilled path resumes it with the payload (see `compileAwait`).
+      emit(OpCode::GETTABLE, point.resultReg, tmpReg, -addString("$error") - 1);
       patchJump(done, currentOffset());
     }
 

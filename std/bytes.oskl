@@ -10,19 +10,30 @@
  * with it, and the module needs no new runtime type. `fromString`/`toString`
  * convert through UTF-8, `hexEncode`/`hexDecode` and the Base64 pair are the
  * text encodings, and `readU16LE`/`writeU32BE`/... are the fixed-width binary
- * codecs a file format or a network frame needs.
+ * codecs a file format or a network frame needs. The integer codecs cover
+ * 8, 16, 32 and 64 bits in both endiannesses, and the floating-point pair
+ * reads and writes IEEE-754 binary32/binary64 patterns through the bit-cast
+ * builtins, so the host's byte order never matters.
  *
  * The module is pure Oskel over the portable primitive surface (indexing,
  * slicing, `len`, `ord`/`chr`, `str`, `type`, `panic`, `for ... in`,
- * closures), so it behaves identically on the development VM, under
- * `oskel build` and on WebAssembly. Every public function validates its byte
- * array and raises a runtime error on a value outside `0..255`; `isValid`
- * checks without raising.
+ * closures and the four bit-cast builtins), so it behaves identically on the
+ * development VM, under `oskel build` and on WebAssembly. Every public
+ * function validates its byte array and raises a runtime error on a value
+ * outside `0..255`; `isValid` checks without raising.
  *
  * Base64 uses the RFC 4648 standard alphabet with `=` padding. The URL-safe
  * pair uses `-` and `_` and omits the padding, while the decoder accepts both
  * padded and unpadded input in either alphabet.
  */
+
+// Capture the bit-cast builtins when the module loads. A program-level global
+// named `floatToBits` would otherwise shadow the builtin inside the module,
+// because builtins and globals share one namespace.
+let _floatToBits = floatToBits;
+let _bitsToFloat = bitsToFloat;
+let _doubleToBits = doubleToBits;
+let _bitsToDouble = bitsToDouble;
 
 // --- validation -------------------------------------------------------------
 
@@ -606,6 +617,154 @@ fn writeI32BE(value: int): array {
     panic("std.bytes.writeI32BE: value must be in -2147483648..2147483647");
   }
   return writeU32BE(value < 0 ? value + 0x100000000 : value);
+}
+
+// --- 64-bit integers --------------------------------------------------------
+
+// Reads a little-endian 64-bit integer. A value above 2^63-1 is returned as the
+// corresponding negative `int`, the same bit pattern `std.mem` uses.
+/** Reads a 64-bit little-endian integer at `offset`; above 2^63-1 the value is the corresponding negative `int`. */
+@MustUse
+fn readU64LE(bytes: array, offset: int): int {
+  _checkBytes(bytes);
+  _checkRange(bytes, offset, 8);
+  return bytes[offset]
+  | (bytes[offset + 1] << 8)
+  | (bytes[offset + 2] << 16)
+  | (bytes[offset + 3] << 24)
+  | (bytes[offset + 4] << 32)
+  | (bytes[offset + 5] << 40)
+  | (bytes[offset + 6] << 48)
+  | (bytes[offset + 7] << 56);
+}
+
+// Reads a big-endian 64-bit integer.
+/** Reads a 64-bit big-endian integer at `offset`; above 2^63-1 the value is the corresponding negative `int`. */
+@MustUse
+fn readU64BE(bytes: array, offset: int): int {
+  _checkBytes(bytes);
+  _checkRange(bytes, offset, 8);
+  return (bytes[offset] << 56)
+  | (bytes[offset + 1] << 48)
+  | (bytes[offset + 2] << 40)
+  | (bytes[offset + 3] << 32)
+  | (bytes[offset + 4] << 24)
+  | (bytes[offset + 5] << 16)
+  | (bytes[offset + 6] << 8)
+  | bytes[offset + 7];
+}
+
+// The signed and unsigned 64-bit reads answer the same bit pattern; the name
+// says how the caller wants to interpret it.
+/** Reads a signed 64-bit little-endian integer at `offset`. */
+@MustUse
+fn readI64LE(bytes: array, offset: int): int {
+  return readU64LE(bytes, offset);
+}
+
+/** Reads a signed 64-bit big-endian integer at `offset`. */
+@MustUse
+fn readI64BE(bytes: array, offset: int): int {
+  return readU64BE(bytes, offset);
+}
+
+// Encodes a little-endian 64-bit integer. Every `int` is a valid 64-bit
+// pattern, so a negative value is written as its two's complement.
+/** Returns the bytes of a 64-bit little-endian `value`; a negative value is its two's complement. */
+@MustUse
+fn writeU64LE(value: int): array {
+  return [
+  value & 0xFF,
+  (value >> 8) & 0xFF,
+  (value >> 16) & 0xFF,
+  (value >> 24) & 0xFF,
+  (value >> 32) & 0xFF,
+  (value >> 40) & 0xFF,
+  (value >> 48) & 0xFF,
+  (value >> 56) & 0xFF
+  ];
+}
+
+// Encodes a big-endian 64-bit integer.
+/** Returns the bytes of a 64-bit big-endian `value`; a negative value is its two's complement. */
+@MustUse
+fn writeU64BE(value: int): array {
+  return [
+  (value >> 56) & 0xFF,
+  (value >> 48) & 0xFF,
+  (value >> 40) & 0xFF,
+  (value >> 32) & 0xFF,
+  (value >> 24) & 0xFF,
+  (value >> 16) & 0xFF,
+  (value >> 8) & 0xFF,
+  value & 0xFF
+  ];
+}
+
+// The signed and unsigned 64-bit writes emit the same bytes.
+/** Returns the bytes of a signed 64-bit little-endian `value`. */
+@MustUse
+fn writeI64LE(value: int): array {
+  return writeU64LE(value);
+}
+
+/** Returns the bytes of a signed 64-bit big-endian `value`. */
+@MustUse
+fn writeI64BE(value: int): array {
+  return writeU64BE(value);
+}
+
+// --- IEEE-754 floating point ------------------------------------------------
+
+// The bytes of a binary32 are its 32-bit pattern, and a binary32 widens to the
+// language's `float`, so the accessors are the integer codecs around the
+// bit-cast builtins.
+/** Reads an IEEE-754 binary32 little-endian value at `offset`. */
+@MustUse
+fn readF32LE(bytes: array, offset: int): float {
+  return _bitsToFloat(readU32LE(bytes, offset));
+}
+
+/** Reads an IEEE-754 binary32 big-endian value at `offset`. */
+@MustUse
+fn readF32BE(bytes: array, offset: int): float {
+  return _bitsToFloat(readU32BE(bytes, offset));
+}
+
+/** Reads an IEEE-754 binary64 little-endian value at `offset`. */
+@MustUse
+fn readF64LE(bytes: array, offset: int): double {
+  return _bitsToDouble(readU64LE(bytes, offset));
+}
+
+/** Reads an IEEE-754 binary64 big-endian value at `offset`. */
+@MustUse
+fn readF64BE(bytes: array, offset: int): double {
+  return _bitsToDouble(readU64BE(bytes, offset));
+}
+
+/** Returns the bytes of an IEEE-754 binary32 little-endian `value`. */
+@MustUse
+fn writeF32LE(value: double): array {
+  return writeU32LE(_floatToBits(value));
+}
+
+/** Returns the bytes of an IEEE-754 binary32 big-endian `value`. */
+@MustUse
+fn writeF32BE(value: double): array {
+  return writeU32BE(_floatToBits(value));
+}
+
+/** Returns the bytes of an IEEE-754 binary64 little-endian `value`. */
+@MustUse
+fn writeF64LE(value: double): array {
+  return writeU64LE(_doubleToBits(value));
+}
+
+/** Returns the bytes of an IEEE-754 binary64 big-endian `value`. */
+@MustUse
+fn writeF64BE(value: double): array {
+  return writeU64BE(_doubleToBits(value));
 }
 
 // --- array helpers ----------------------------------------------------------

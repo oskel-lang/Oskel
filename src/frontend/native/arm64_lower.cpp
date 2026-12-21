@@ -9540,7 +9540,8 @@ void emitPcallCatch(Encoder& e, const Runtime& rt, Encoder::Label noHandler) {
   e.ldrUoff(12, 24, kPcallResume);
   e.addImm(31, 10, 0);  // sp = the frame that installed the record
   e.addImm(29, 11, 0);  // and its x29
-  e.movReg(22, 23);     // the sink is the one place that knows the base
+  // x22 is the globals base the abandoned frame inherited, and the resume
+  // reloads the record from its own frame slot.
   e.br(12);
   e.bind(noHandler);
 }
@@ -9888,6 +9889,9 @@ PcallMallocs emitPcallBuiltin(Encoder& e, const Runtime& rt, Encoder::Label labe
 
   e.movReg(24, 0);
   e.movReg(25, 1);
+  // `oskel_call` does not preserve x23, so the record comes back from the
+  // frame slot the prologue parked it in.
+  e.ldrUoff(23, 31, kRecord);
   e.ldrUoff(9, 23, kPcallPrev);
   e.strUoff(9, 22, static_cast<std::uint32_t>(kSlotSize * rt.pcallSlot + kSlotPayload));
   e.movReg(0, 23);
