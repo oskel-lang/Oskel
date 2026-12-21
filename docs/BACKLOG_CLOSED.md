@@ -1110,6 +1110,20 @@ numbers are stable and never reused.
 
 ### 19. Tests
 
+12. **[P2] `repl_test.cpp` did not prove that a failed entry leaves an import
+    unbound and that the module body runs once.** `testFailedEntryDoesNotPoisonSession`
+    now loads a module whose top-level code increments `runs`, fails the entry
+    that imports it, then imports it again: the failed entry runs no body, the
+    second import runs it exactly once and a third import does not run it
+    again. (closed).
+
+13. **[P2] `elf_test.cpp` had no coverage for non-empty `rodata`, a non-zero
+    `entryOffset` or the emitter's error paths.** It now checks the second
+    read-only `PT_LOAD` (`0x600000`, page-aligned after `.text`, bytes
+    preserved), an `e_entry` of `0x401002` for `entryOffset = 2`, and the
+    `text section is empty` / `entry offset out of range` exceptions. The test
+    is registered as `elf_test` and green on every runner. (closed).
+
 - #1 — Widen the curated AOT parity list. A sweep of the 108 `tests/*.oskl` scripts no CMake target named found 96 that already agreed with the VM and three that did not (`44_range_length`: `len(range)` overflowed where `.length` saturated; `58_classes` and `61_class_field_typo`: the class-field error was a fixed "class instance has no such field"). All three are fixed, and all 96 are registered through `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which is what makes the sweep a gate instead of an exercise. The thirteen scripts that stay unregistered, and why: `29_extern_c`, `31_ffi_struct`, `32_ffi_callback`, `33_extern_single`, `53_ffi_variadic`, `54_extern_float_args` and `114_ffi_win32` are freestanding `extern "C"` programs (their hosted counterparts are `native_build_extern_*`, and `oskel.build_extern_error` pins the refusal); `134_net_async` and `133_http_client_roundtrip` import modules that need a hosted binary, and `87_std_thread` does too; `import_short_name_conflict` is a compile-error fixture with no program to run; `std_test_failure` exits 1 on purpose (it drives the framework's failure path); and `23_pcall` reads a never-assigned global, which the AOT backend rejects at compile time instead of raising at run time, so `pcall` cannot catch it -- a deliberate static check, documented in `DEVELOPMENT.md`. `73_async_event_loop` is registered now that Windows waits on real descriptors.
   `export_fn` is unregistered too: the AOT backend has no C entry point for it
   yet, and `oskel.build_rejects_export_fn` pins that refusal instead. (closed).
@@ -1122,6 +1136,8 @@ numbers are stable and never reused.
 - #9 — Add `vm_test.cpp` cases for `GETUPVAL`/`SETUPVAL` with a null cell, `runFrames` with `fail()` outside `call()`, and `RETURN` in the root chunk. (closed).
 - #10 — Add `compiler_test.cpp` cases for a `Point` alias plus a `struct Point`, `try` inside a block with a `defer`, and `catch` with a fallback block... (closed).
 - #11 — Add `module_test.cpp` cases for two `extern "C"` of the same name in different modules and for `import` with `from` as a user variable. (closed).
+- #12 — `repl_test` proves a failed entry leaves an import unbound and the module body runs once across two imports. (closed).
+- #13 — `elf_test` covers non-empty `rodata`, a non-zero `entryOffset` and the emitter error paths. (closed).
 - #15 — Add `codegen_test.cpp` coverage for `callRel`, `emitBytes`, `ucomisd`, all-register `push`/`pop` and the x87 ops. The byte-exact halves already existed (`test_callrel_bytes`, `test_emitbytes_bytes`, `test_ucomisd_bytes`, `test_push_pop_all_registers`, `test_x87`); what was missing is execution, and the three added cases run the emitted code: `ucomisd` + `setp` reports a NaN through PF and clears it for an ordered value and for negative zero, `push`/`pop` of `rbx`, `rdi`, `rsi` and `r12`-`r15` writes and restores every saved register (127, and an unbalanced stack would fault on the `ret`), and the `%` body for doubles -- `fld`/`fprem`/`fnstsw ax`/`test ah, 4`/`jne` -- is compared against `std::fmod` over one reduction, an exact multiple, a negative dividend, pairs that need several `fprem`s and a 1e300 dividend. The last one is what pins `finalize()`: emitting without it leaves the backward `jcc` unpatched, so the loop runs once and returns the partial remainder. (closed).
 - #16 — Remove the debug `printf`s from the C++ test binaries. `testRegisterCount` (`vm_test.cpp`) and `testLeftAssociativePrecedence` (`compiler_test.cpp`) had already lost theirs; the one left was `pe_test.cpp`'s `check()`, which printed `ok: <name>` for every passing assertion. It now prints only the failure, so a green run says nothing beyond the skip line and `all pe tests passed`, and a failure still names the check it broke. (closed).
 - #18 — Add `pe_test.cpp` error-path tests. (closed).
