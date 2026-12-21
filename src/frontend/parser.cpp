@@ -992,8 +992,7 @@ StmtPtr Parser::parseStatement() {
   if (match(Tok::Interface)) return parseInterfaceDecl();
   if (match(Tok::Trait)) {
     const Token& keyword = previous();
-    warn("'trait' is deprecated; write 'interface'", keyword.line, keyword.col,
-         diag::kDeprecated);
+    warn("'trait' is deprecated; write 'interface'", keyword.line, keyword.col, diag::kDeprecated);
     return parseInterfaceDecl();
   }
   if (match(Tok::Class)) return parseClassDecl();
