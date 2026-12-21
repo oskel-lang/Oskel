@@ -1,0 +1,91 @@
+# std.http.server
+
+The serving half of HTTP: read a request from a TCP connection, hand it to a
+handler and write the response back.
+
+  import std.http.*;
+  import std.http.server as server;
+
+  fn handle(req: Request): Response {
+    return Response(200, "hello");
+  }
+
+  let listener = server.listen("127.0.0.1", 8080, server.DEFAULT_BACKLOG);
+  server.serve(listener.fd, handle, server.DEFAULT_LIMIT);
+
+`std.http` stays the message half and never opens a socket, so a program that
+only builds or parses messages still runs on the VM, under `oskel build` and
+on WebAssembly. Importing *this* module is what makes a program a host
+program: it loads `std.internal.net`, and the compiler records that as a host
+requirement, so a freestanding or WebAssembly destination refuses the build
+by name instead of failing on an unresolved libc symbol.
+
+The server is IPv4 TCP over `std.internal.net` (POSIX on Linux and macOS,
+Winsock on Windows). It is deliberately small and blocking: one request per
+connection, framed by `Connection: close`, read sequentially. It is not a
+production server -- there is no keep-alive, no request timeout and no TLS
+(BACKLOG §6 item 40) -- and concurrency is composed from outside, by running
+`serveN` in a `std.thread` worker.
+
+A request body is framed by `Content-Length` or by
+`Transfer-Encoding: chunked`; an `Expect: 100-continue` is answered before
+the body is read. `HEAD` gets the headers of the corresponding `GET` with no
+body, and every response carries a `Content-Length`. The message model is
+text (`std.http`), so a body must be valid UTF-8; a binary body is not
+supported yet.
+
+The building blocks (`listen`, `accept`, `readRequest`, `sendResponse`,
+`handleConnection`) exist for a caller that wants to drive the loop itself;
+`serveOnce`/`serveN`/`serve` are the loop. A malformed request is answered
+with `400`, an oversized one with `413` or `431`, an unsupported transfer
+coding with `501`, and a handler that raises or does not return a `Response`
+with `500` -- none of them aborts the process.
+
+## Functions
+
+### `listen(host: string, port: int, backlog: int): map`
+
+Binds and listens on `host:port`.
+
+### `accept(listenerFd: int): map`
+
+Accepts one connection from `listenerFd`.
+
+### `close(fd: int): int`
+
+Closes a socket descriptor.
+
+### `readRequest(fd: int, limit: int): map`
+
+Reads one HTTP request from `fd`, capped at `limit` bytes.
+
+### `sendResponse(fd: int, response: Response): int`
+
+Writes `response` to `fd`.
+
+### `handleConnection(fd: int, handler: any, limit: int): map`
+
+Serves one request on `fd` and closes it.
+
+### `serveOnce(listenerFd: int, handler: any, limit: int): map`
+
+Accepts one connection and serves it.
+
+### `serveN(listenerFd: int, handler: any, count: int, limit: int): map`
+
+Serves `count` connections sequentially.
+
+### `serve(listenerFd: int, handler: any, limit: int): map`
+
+Serves connections until the listener is closed.
+
+## Constants and variables
+
+### `DEFAULT_LIMIT`
+
+const
+
+### `DEFAULT_BACKLOG`
+
+const
+

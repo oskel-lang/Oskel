@@ -1,0 +1,687 @@
+/**
+ * The serving half of HTTP: read a request from a TCP connection, hand it to a
+ * handler and write the response back.
+ *
+ *   import std.http.*;
+ *   import std.http.server as server;
+ *
+ *   fn handle(req: Request): Response {
+ *     return Response(200, "hello");
+ *   }
+ *
+ *   let listener = server.listen("127.0.0.1", 8080, server.DEFAULT_BACKLOG);
+ *   server.serve(listener.fd, handle, server.DEFAULT_LIMIT);
+ *
+ * `std.http` stays the message half and never opens a socket, so a program that
+ * only builds or parses messages still runs on the VM, under `oskel build` and
+ * on WebAssembly. Importing *this* module is what makes a program a host
+ * program: it loads `std.internal.net`, and the compiler records that as a host
+ * requirement, so a freestanding or WebAssembly destination refuses the build
+ * by name instead of failing on an unresolved libc symbol.
+ *
+ * The server is IPv4 TCP over `std.internal.net` (POSIX on Linux and macOS,
+ * Winsock on Windows). It is deliberately small and blocking: one request per
+ * connection, framed by `Connection: close`, read sequentially. It is not a
+ * production server -- there is no keep-alive, no request timeout and no TLS
+ * (BACKLOG §6 item 40) -- and concurrency is composed from outside, by running
+ * `serveN` in a `std.thread` worker.
+ *
+ * A request body is framed by `Content-Length` or by
+ * `Transfer-Encoding: chunked`; an `Expect: 100-continue` is answered before
+ * the body is read. `HEAD` gets the headers of the corresponding `GET` with no
+ * body, and every response carries a `Content-Length`. The message model is
+ * text (`std.http`), so a body must be valid UTF-8; a binary body is not
+ * supported yet.
+ *
+ * The building blocks (`listen`, `accept`, `readRequest`, `sendResponse`,
+ * `handleConnection`) exist for a caller that wants to drive the loop itself;
+ * `serveOnce`/`serveN`/`serve` are the loop. A malformed request is answered
+ * with `400`, an oversized one with `413` or `431`, an unsupported transfer
+ * coding with `501`, and a handler that raises or does not return a `Response`
+ * with `500` -- none of them aborts the process.
+ */
+
+import std.bytes as _bytes;
+import std.http.headers as _headers;
+import std.http.message as _message;
+import std.http.Request as Request;
+import std.http.Response as Response;
+import std.internal.net as _net;
+
+// The most a request may carry (head plus body) before it is refused. The
+// client uses the same cap for a reply.
+const DEFAULT_LIMIT = 8388608;
+
+// The listen backlog `listen` is normally given.
+const DEFAULT_BACKLOG = 64;
+
+// --- listening --------------------------------------------------------------
+
+// A listening socket on `host:port`, as `{ok, fd, port, error}`. Port 0 asks
+// the kernel for an ephemeral port, which `port` reports; a failure is a value,
+// not a panic, and the descriptor is already released.
+/** Binds and listens on `host:port`. */
+fn listen(host: string, port: int, backlog: int): map {
+  let listener = _net.listenIPv4(host, port, backlog);
+  if (listener.fd < 0) {
+    return {ok: false, fd: -1, port: -1,
+      error: "std.http.server.listen: cannot listen on " + host + ":" + str(port)};
+  }
+  return {ok: true, fd: listener.fd, port: listener.port, error: nil};
+}
+
+// Accept one pending connection, as `{ok, fd, error}`. The caller owns the
+// descriptor and closes it.
+/** Accepts one connection from `listenerFd`. */
+fn accept(listenerFd: int): map {
+  let peer = _net.accept(listenerFd, nil, nil);
+  if (peer < 0) {
+    return {ok: false, fd: -1, error: "std.http.server.accept: accept failed"};
+  }
+  return {ok: true, fd: peer, error: nil};
+}
+
+// Half-close and release a listener or a connection descriptor.
+/** Closes a socket descriptor. */
+fn close(fd: int): int {
+  return _net.closeSocket(fd);
+}
+
+// --- reading ----------------------------------------------------------------
+
+// The index just past the blank line that ends the header block, or -1. CRLF
+// and a bare LF both end a line, so a hand-written request parses too.
+fn _headEnd(values: array): int {
+  var i = 0;
+  while (i + 1 < len(values)) {
+    if (values[i] == 13 && values[i + 1] == 10
+    && i + 3 < len(values)
+    && values[i + 2] == 13 && values[i + 3] == 10) {
+      return i + 4;
+    }
+    if (values[i] == 10 && values[i + 1] == 10) {
+      return i + 2;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// Decode received bytes as UTF-8, as `{ok, value, error}`.
+fn _decode(values: array, who: string): map {
+  let attempt = pcall(() => _bytes.toString(values));
+  if (!attempt.ok) {
+    return {ok: false, value: "", error: who + ": the bytes are not valid UTF-8"};
+  }
+  return {ok: true, value: attempt.value, error: nil};
+}
+
+// Read the header block, leaving the bytes after it in `rest`. The head is
+// decoded as text, so a stream that is not valid UTF-8 is an error rather than
+// a half-parsed message.
+fn _readHead(fd: int, limit: int): map {
+  let pending = [];
+  var total = 0;
+  while (true) {
+    let end = _headEnd(pending);
+    if (end >= 0) {
+      if (end > limit) {
+        return {ok: false, head: "", rest: [], status: 431, error:
+          "std.http.server.readRequest: the request head exceeds " + str(limit) + " bytes"};
+      }
+      let decoded = _decode(pending[0: end], "std.http.server.readRequest");
+      if (!decoded.ok) {
+        return {ok: false, head: "", rest: [], status: 400, error: decoded.error};
+      }
+      return {ok: true, head: decoded.value, rest: pending[end: len(pending)], status: 200,
+        error: nil};
+    }
+    if (total >= limit) {
+      return {ok: false, head: "", rest: [], status: 431, error:
+        "std.http.server.readRequest: the request head exceeds " + str(limit) + " bytes"};
+    }
+    let part = _net.recvSomeBytes(fd, 4096);
+    if (len(part) == 0) {
+      return {ok: false, head: "", rest: [], status: 400, error:
+        "std.http.server.readRequest: the peer closed before the header block ended"};
+    }
+    for value in part {
+      pending.push(value);
+    }
+    total = total + len(part);
+  }
+}
+
+// The head split into lines, with a trailing CR removed from each.
+fn _headLines(head: string): array {
+  let lines = [];
+  var start = 0;
+  var i = 0;
+  while (i <= len(head)) {
+    if (i == len(head) || head[i] == "\n") {
+      var line = head[start: i];
+      if (len(line) > 0 && line[len(line) - 1] == "\r") {
+        line = line[0: len(line) - 1];
+      }
+      lines.push(line);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  return lines;
+}
+
+// The first value of `name` in the head, or nil. `name` is lower-case.
+fn _fieldValue(head: string, name: string): string ? {
+  for line in _headLines(head) {
+    let colon = line.indexOf(":");
+    if (colon > 0 && line[0 : colon].trim().lower() == name) {
+      return line[colon + 1: len(line)].trim();
+    }
+  }
+  return nil;
+}
+
+// Every value of `name` in the head, joined with a comma, or nil when the
+// field is absent. A repeated `Transfer-Encoding` is a list, not a last-one
+// wins.
+fn _fieldList(head: string, name: string): string ? {
+  var found = "";
+  var any = false;
+  for line in _headLines(head) {
+    let colon = line.indexOf(":");
+    if (colon > 0 && line[0 : colon].trim().lower() == name) {
+      if (any) {
+        found = found + ", ";
+      }
+      found = found + line[colon + 1: len(line)].trim();
+      any = true;
+    }
+  }
+  if (!any) {
+    return nil;
+  }
+  return found;
+}
+
+fn _allDigits(text: string): bool {
+  if (len(text) == 0) {
+    return false;
+  }
+  for c in text {
+    if (c < "0" || c > "9") {
+      return false;
+    }
+  }
+  return true;
+}
+
+// The declared body length, as `{ok, value, error}`; -1 means the request has
+// no `Content-Length`. Repeated fields must agree.
+fn _contentLength(head: string): map {
+  var found = -1;
+  for line in _headLines(head) {
+    let colon = line.indexOf(":");
+    if (colon <= 0 || line[0: colon].trim().lower() != "content-length") {
+      continue;
+    }
+    let text = line[colon + 1: len(line)].trim();
+    if (!_allDigits(text) || len(text) > 18) {
+      return {ok: false, value: -1,
+        error: "std.http.server.readRequest: invalid Content-Length '" + text + "'"};
+    }
+    let value = int(text);
+    if (found >= 0 && found != value) {
+      return {ok: false, value: -1,
+        error: "std.http.server.readRequest: conflicting Content-Length fields"};
+    }
+    found = value;
+  }
+  return {ok: true, value: found, error: nil};
+}
+
+// True when the final transfer coding is `chunked`.
+fn _isChunked(coding: string): bool {
+  let parts = coding.lower().split(",");
+  if (len(parts) == 0) {
+    return false;
+  }
+  return parts[len(parts) - 1].trim() == "chunked";
+}
+
+fn _expectsContinue(head: string): bool {
+  let value = _fieldValue(head, "expect");
+  if (value == nil) {
+    return false;
+  }
+  return str(value).lower().contains("100-continue");
+}
+
+// Write the interim response a client waits for before sending a body.
+fn _sendContinue(fd: int): bool {
+  return _net.sendAll(fd, "HTTP/1.1 100 Continue\r\n\r\n") > 0;
+}
+
+// Read exactly `count` body bytes, starting with the bytes already in `rest`.
+fn _readExact(fd: int, rest: array, count: int, limit: int): map {
+  if (count > limit) {
+    return {ok: false, body: [], error:
+      "std.http.server.readRequest: the request body exceeds " + str(limit) + " bytes"};
+  }
+  let values = [];
+  var i = 0;
+  while (i < len(rest) && len(values) < count) {
+    values.push(rest[i]);
+    i = i + 1;
+  }
+  while (len(values) < count) {
+    let part = _net.recvSomeBytes(fd, count - len(values));
+    if (len(part) == 0) {
+      return {ok: false, body: values, error:
+        "std.http.server.readRequest: the peer closed before the body ended"};
+    }
+    for value in part {
+      values.push(value);
+    }
+  }
+  return {ok: true, body: values, error: nil};
+}
+
+// The index of the next CRLF at or after `start`, or -1.
+fn _findCrlf(values: array, start: int): int {
+  var i = start;
+  while (i + 1 < len(values)) {
+    if (values[i] == 13 && values[i + 1] == 10) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+fn _hexValue(value: int): int {
+  if (value >= 48 && value <= 57) {
+    return value - 48;
+  }
+  if (value >= 65 && value <= 70) {
+    return value - 55;
+  }
+  if (value >= 97 && value <= 102) {
+    return value - 87;
+  }
+  return -1;
+}
+
+// The hexadecimal size in `values[start:end]`, with an `;extension` ignored,
+// or -1 when it is not a valid non-overflowing size.
+fn _chunkSize(values: array, start: int, end: int): int {
+  var size = 0;
+  var digits = 0;
+  var i = start;
+  while (i < end) {
+    let c = values[i];
+    if (c == 59 || c == 32 || c == 9) {
+      break;
+    }
+    let digit = _hexValue(c);
+    if (digit < 0) {
+      return -1;
+    }
+    if (size > (0x7FFFFFFFFFFFFFFF - digit) / 16) {
+      return -1;
+    }
+    size = size * 16 + digit;
+    digits = digits + 1;
+    i = i + 1;
+  }
+  if (digits == 0) {
+    return -1;
+  }
+  return size;
+}
+
+// Read a chunked body, returning the raw framing (chunks, sizes and trailers)
+// so `std.http.message` decodes it. The raw bytes are what the parser expects;
+// only the end of the body has to be found here.
+fn _readChunked(fd: int, rest: array, limit: int): map {
+  let values = [];
+  for value in rest {
+    values.push(value);
+  }
+  var total = len(values);
+  var pos = 0;
+  while (true) {
+    var lineEnd = _findCrlf(values, pos);
+    while (lineEnd < 0) {
+      if (total >= limit) {
+        return {ok: false, body: [], status: 413, error:
+          "std.http.server.readRequest: the request body exceeds " + str(limit) + " bytes"};
+      }
+      let part = _net.recvSomeBytes(fd, 4096);
+      if (len(part) == 0) {
+        return {ok: false, body: [], status: 400, error:
+          "std.http.server.readRequest: the peer closed before the body ended"};
+      }
+      for value in part {
+        values.push(value);
+      }
+      total = total + len(part);
+      lineEnd = _findCrlf(values, pos);
+    }
+    if (lineEnd > limit) {
+      return {ok: false, body: [], status: 413, error:
+        "std.http.server.readRequest: the request body exceeds " + str(limit) + " bytes"};
+    }
+    let size = _chunkSize(values, pos, lineEnd);
+    if (size < 0) {
+      return {ok: false, body: [], status: 400, error:
+        "std.http.server.readRequest: invalid chunk size"};
+    }
+    pos = lineEnd + 2;
+    if (pos > limit || size > limit - pos) {
+      return {ok: false, body: [], status: 413, error:
+        "std.http.server.readRequest: the request body exceeds " + str(limit) + " bytes"};
+    }
+    if (size == 0) {
+      // The trailers run up to the blank line that ends the body.
+      while (true) {
+        var trailerEnd = _findCrlf(values, pos);
+        while (trailerEnd < 0) {
+          if (total >= limit) {
+            return {ok: false, body: [], status: 413, error:
+              "std.http.server.readRequest: the request body exceeds " + str(limit) + " bytes"};
+          }
+          let part = _net.recvSomeBytes(fd, 4096);
+          if (len(part) == 0) {
+            return {ok: false, body: [], status: 400, error:
+              "std.http.server.readRequest: the peer closed before the body ended"};
+          }
+          for value in part {
+            values.push(value);
+          }
+          total = total + len(part);
+          trailerEnd = _findCrlf(values, pos);
+        }
+        if (trailerEnd > limit) {
+          return {ok: false, body: [], status: 413, error:
+            "std.http.server.readRequest: the request body exceeds " + str(limit) + " bytes"};
+        }
+        if (trailerEnd == pos) {
+          pos = trailerEnd + 2;
+          return {ok: true, body: values[0: pos], status: 200, error: nil};
+        }
+        pos = trailerEnd + 2;
+      }
+    }
+    while (len(values) < pos + size + 2) {
+      if (total >= limit) {
+        return {ok: false, body: [], status: 413, error:
+          "std.http.server.readRequest: the request body exceeds " + str(limit) + " bytes"};
+      }
+      let part = _net.recvSomeBytes(fd, 4096);
+      if (len(part) == 0) {
+        return {ok: false, body: [], status: 400, error:
+          "std.http.server.readRequest: the peer closed before the body ended"};
+      }
+      for value in part {
+        values.push(value);
+      }
+      total = total + len(part);
+    }
+    pos = pos + size + 2;
+  }
+}
+
+// Read one request, as `{ok, value, status, error}`. `value` is a `Request`;
+// when `ok` is false, `status` is the code the server answers with (400 for a
+// malformed message, 413 for an oversized body, 431 for an oversized head and
+// 501 for an unsupported transfer coding).
+/** Reads one HTTP request from `fd`, capped at `limit` bytes. */
+fn readRequest(fd: int, limit: int): map {
+  let head = _readHead(fd, limit);
+  if (!head.ok) {
+    return {ok: false, value: nil, status: head.status as int, error: head.error};
+  }
+  let headText = head.head as string;
+  let rest = head.rest as array;
+  let transfer = _fieldList(headText, "transfer-encoding");
+  var chunked = false;
+  if (transfer != nil) {
+    if (!_isChunked(str(transfer))) {
+      return {ok: false, value: nil, status: 501, error:
+        "std.http.server.readRequest: unsupported Transfer-Encoding '" + str(transfer) + "'"};
+    }
+    chunked = true;
+  }
+  let length = _contentLength(headText);
+  if (!length.ok) {
+    return {ok: false, value: nil, status: 400, error: length.error};
+  }
+  let size = length.value as int;
+  var bodyLimit = limit - _bytes.byteLength(headText);
+  if (bodyLimit < 0) {
+    bodyLimit = 0;
+  }
+  var body = "";
+  if (chunked) {
+    if (_expectsContinue(headText)) {
+      if (!_sendContinue(fd)) {
+        return {ok: false, value: nil, status: 400, error:
+          "std.http.server.readRequest: the peer closed before 100 Continue"};
+      }
+    }
+    let raw = _readChunked(fd, rest, bodyLimit);
+    if (!raw.ok) {
+      return {ok: false, value: nil, status: raw.status as int, error: raw.error};
+    }
+    let decoded = _decode(raw.body as array, "std.http.server.readRequest");
+    if (!decoded.ok) {
+      return {ok: false, value: nil, status: 400, error: decoded.error};
+    }
+    body = decoded.value as string;
+  } else if (size >= 0) {
+    if (size > bodyLimit) {
+      return {ok: false, value: nil, status: 413, error:
+        "std.http.server.readRequest: the request body exceeds " + str(bodyLimit) + " bytes"};
+    }
+    if (size > 0 && _expectsContinue(headText)) {
+      if (!_sendContinue(fd)) {
+        return {ok: false, value: nil, status: 400, error:
+          "std.http.server.readRequest: the peer closed before 100 Continue"};
+      }
+    }
+    let raw = _readExact(fd, rest, size, bodyLimit);
+    if (!raw.ok) {
+      return {ok: false, value: nil, status: 400, error: raw.error};
+    }
+    let decoded = _decode(raw.body as array, "std.http.server.readRequest");
+    if (!decoded.ok) {
+      return {ok: false, value: nil, status: 400, error: decoded.error};
+    }
+    body = decoded.value as string;
+  }
+  let parsed = _message.tryParseRequest(headText + body);
+  if (!parsed.ok) {
+    return {ok: false, value: nil, status: 400, error: parsed.error};
+  }
+  let request = parsed.value as Request;
+  if (request.version != "HTTP/1.0") {
+    let hosts = request.getAllHeaders("Host");
+    if (len(hosts) == 0) {
+      return {ok: false, value: nil, status: 400, error:
+        "std.http.server.readRequest: an HTTP/1.1 request needs a Host field"};
+    }
+    if (len(hosts) > 1) {
+      return {ok: false, value: nil, status: 400, error:
+        "std.http.server.readRequest: the request carries more than one Host field"};
+    }
+  }
+  return {ok: true, value: request, status: 200, error: nil};
+}
+
+// --- writing ----------------------------------------------------------------
+
+fn _validateResponse(response: Response): void {
+  for c in response.reason {
+    if (c == "\r" || c == "\n") {
+      panic("std.http.server.sendResponse: the reason phrase contains a line break");
+    }
+  }
+  for header in response.headers {
+    if (!_headers.isValidName(header.name)) {
+      panic("std.http.server.sendResponse: '" + str(header.name) +
+      "' is not a valid header name");
+    }
+    for c in str(header.value) {
+      if (c == "\r" || c == "\n") {
+        panic("std.http.server.sendResponse: the value of '" + str(header.name) +
+        "' contains a line break");
+      }
+    }
+  }
+}
+
+// The wire form of `response`, with `Connection: close` forced, a
+// `Content-Length` from the body's byte length and the body omitted when
+// `includeBody` is false (a `HEAD` reply).
+fn _sendResponseBody(fd: int, response: Response, includeBody: bool): int {
+  if (type(response) != "Response") {
+    panic("std.http.server.sendResponse: expected a Response");
+  }
+  if (response.hasHeader("Transfer-Encoding")) {
+    panic("std.http.server.sendResponse: a server response must not set Transfer-Encoding");
+  }
+  _validateResponse(response);
+  if (response.status == 204 || response.status == 304) {
+    response.body = "";
+  }
+  response.removeHeader("Connection");
+  response.setHeader("Connection", "close");
+  response.removeHeader("Content-Length");
+  response.setHeader("Content-Length", str(_bytes.byteLength(response.body)));
+  var wire = response.text();
+  if (!includeBody) {
+    let split = wire.indexOf("\r\n\r\n");
+    if (split >= 0) {
+      wire = wire[0: split + 4];
+    }
+  }
+  let sent = _net.sendAll(fd, wire);
+  if (sent < 0) {
+    panic("std.http.server.sendResponse: the peer closed before the response was sent");
+  }
+  return sent;
+}
+
+// Write `response` and return the byte count. `Connection: close` is forced
+// (one request per connection), a `Content-Length` is always written from the
+// body's byte length, and a header name or value carrying a line break is
+// rejected before anything is sent.
+/** Writes `response` to `fd`. */
+fn sendResponse(fd: int, response: Response): int {
+  return _sendResponseBody(fd, response, true);
+}
+
+// A short error reply. The peer may already be gone, so a failed write is
+// ignored rather than raised.
+fn _sendError(fd: int, status: int): void {
+  let response = Response(status, "");
+  response.setHeader("Content-Type", "text/plain");
+  pcall(() => sendResponse(fd, response));
+}
+
+// --- serving ----------------------------------------------------------------
+
+// Call `handler` with `request`, as `{ok, value, error}`. A handler that is not
+// a function, raises, or answers something that is not a `Response` is an
+// error value; the caller answers 500.
+fn _invoke(handler: any, request: Request): map {
+  if (type(handler) != "function") {
+    return {ok: false, value: nil, error:
+      "std.http.server.handleConnection: the handler is not a function"};
+  }
+  let attempt = pcall(() => handler(request));
+  if (!attempt.ok) {
+    var detail = "the handler raised";
+    if (isError(attempt.error)) {
+      detail = attempt.error.message;
+    }
+    return {ok: false, value: nil, error: detail};
+  }
+  if (type(attempt.value) != "Response") {
+    return {ok: false, value: nil, error:
+      "std.http.server.handleConnection: the handler did not return a Response"};
+  }
+  return {ok: true, value: attempt.value as Response, error: nil};
+}
+
+// Read one request, call `handler`, write the reply and close `fd`. The result
+// is `{ok, request, response, error}`; a malformed request, a handler failure
+// or a write failure is reported and answered with the matching error status.
+/** Serves one request on `fd` and closes it. */
+fn handleConnection(fd: int, handler: any, limit: int): map {
+  let request = readRequest(fd, limit);
+  if (!request.ok) {
+    let status = request.status == nil ? 400 : request.status as int;
+    _sendError(fd, status);
+    close(fd);
+    return {ok: false, request: nil, response: nil, error: request.error};
+  }
+  let response = _invoke(handler, request.value as Request);
+  if (!response.ok) {
+    _sendError(fd, 500);
+    close(fd);
+    return {ok: false, request: request.value, response: nil, error: response.error};
+  }
+  let sent = pcall(() => _sendResponseBody(
+  fd, response.value as Response, (request.value as Request).method != "HEAD"));
+  if (!sent.ok) {
+    var detail = "the response could not be sent";
+    if (isError(sent.error)) {
+      detail = sent.error.message;
+    }
+    _sendError(fd, 500);
+    close(fd);
+    return {ok: false, request: request.value, response: response.value, error: detail};
+  }
+  close(fd);
+  return {ok: true, request: request.value, response: response.value, error: nil};
+}
+
+// Accept one connection and serve it. The result is `handleConnection`'s.
+/** Accepts one connection and serves it. */
+fn serveOnce(listenerFd: int, handler: any, limit: int): map {
+  let accepted = accept(listenerFd);
+  if (!accepted.ok) {
+    return {ok: false, request: nil, response: nil, error: accepted.error};
+  }
+  return handleConnection(accepted.fd as int, handler, limit);
+}
+
+// Accept and serve `count` connections (0 means until the listener closes).
+// The result is `{ok, served, error, last}`, where `last` is the final
+// connection's `handleConnection` result; a failure to accept ends the loop.
+/** Serves `count` connections sequentially. */
+fn serveN(listenerFd: int, handler: any, count: int, limit: int): map {
+  if (count < 0) {
+    return {ok: false, served: 0, error:
+      "std.http.server.serveN: count must not be negative", last: nil};
+  }
+  var served = 0;
+  var last = {ok: true, request: nil, response: nil, error: nil};
+  while (count == 0 || served < count) {
+    let accepted = accept(listenerFd);
+    if (!accepted.ok) {
+      return {ok: served > 0, served: served, error: accepted.error, last: last};
+    }
+    last = handleConnection(accepted.fd as int, handler, limit);
+    served = served + 1;
+  }
+  return {ok: true, served: served, error: nil, last: last};
+}
+
+// Serve until the listener closes. The result is `serveN`'s.
+/** Serves connections until the listener is closed. */
+fn serve(listenerFd: int, handler: any, limit: int): map {
+  return serveN(listenerFd, handler, 0, limit);
+}

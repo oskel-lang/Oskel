@@ -85,6 +85,7 @@
 - [std.http.headers](std.http.headers.md) — Standard library: HTTP field lines (RFC 9110 §5).
 - [std.http.message](std.http.message.md) — Standard library: HTTP/1.1 message parsing.
 - [std.http.mime](std.http.mime.md) — Standard library: MIME media types.
+- [std.http.server](std.http.server.md) — The serving half of HTTP: read a request from a TCP connection, hand it to a handler and write the response back.
 - [std.http.status](std.http.status.md) — Standard library: HTTP status codes (RFC 9110 §15).
 - [std.http.target](std.http.target.md) — Standard library: the request-target forms of RFC 9112 §3.2.
 - [std.ini](std.ini.md) — Standard library: INI configuration files.

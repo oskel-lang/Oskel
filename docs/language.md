@@ -139,7 +139,7 @@ The language surface this reference documents is implemented on the development 
    - [12.28.2 Asynchronous socket reads](#12282-asynchronous-socket-reads)
    - [12.29 Testing](#1229-testing)
    - [12.30 HTTP messages](#1230-http-messages)
-   - [12.31 HTTP client](#1231-http-client)
+   - [12.31 HTTP client and server](#1231-http-client-and-server)
    - [12.32 Regular expressions](#1232-regular-expressions)
    - [12.33 TOML](#1233-toml)
    - [12.34 Statistics](#1234-statistics)
@@ -6127,12 +6127,13 @@ alone never adds a field of its own (the trailers a chunked peer sent are fields
 of the message and are kept). Multipart and cookies are not part of this module
 (BACKLOG §6 item 40).
 
-### 12.31 HTTP client
+### 12.31 HTTP client and server
 
 `std.http.client` is the **transport** half: it moves the messages above over a
 TCP connection. It is a separate module on purpose -- importing `std.http`
 never opens a socket, so building or parsing a message still works on the VM,
-under `oskel build` and on WebAssembly.
+under `oskel build` and on WebAssembly. Its counterpart, `std.http.server`, is
+the **serving** half described below.
 
 ```oskl
 import std.http.client as client;
@@ -6175,6 +6176,51 @@ uses `open`/`sendRequest`/`readResponse` directly and interleaves the server
 side, which is what `tests/132_http_client.oskl` does. The composed path is
 covered by `tests/133_http_client_roundtrip.oskl`, with the server in a
 `std.thread` worker.
+
+#### HTTP server
+
+`std.http.server` is the **serving** half: it accepts a TCP connection, reads a
+request, calls a handler and writes the response back. It is a separate module
+for the same reason as the client, and it is hosted-only (Linux, macOS and
+Windows).
+
+```oskl
+import std.http.*;
+import std.http.server as server;
+
+fn handle(req: Request): Response {
+  return Response(200, "hello " + req.target);
+}
+
+let listener = server.listen("127.0.0.1", 8080, server.DEFAULT_BACKLOG);
+server.serve(listener.fd, handle, server.DEFAULT_LIMIT);
+```
+
+| Function | Description |
+| --- | --- |
+| `listen(host, port, backlog)` | Bind and listen, as `{ok, fd, port, error}`; port 0 asks for an ephemeral one. |
+| `accept(listenerFd)` | One pending connection, as `{ok, fd, error}`. |
+| `readRequest(fd, limit)` | One request, as `{ok, value, status, error}`; `status` is the code to answer when `ok` is false. |
+| `sendResponse(fd, response)` | The wire form, with `Connection: close` and a `Content-Length`. |
+| `handleConnection(fd, handler, limit)` | Read, call `handler`, write and close; `{ok, request, response, error}`. |
+| `serveOnce` / `serveN` / `serve` | The accept loop; `serveN` takes a count (0 is forever) and `serve` is `serveN(..., 0, ...)`. |
+| `close(fd)` | Close a listener or a connection. |
+
+The handler is `fn(request: Request): Response`. A handler that raises or
+answers something else is a `500`, a malformed request a `400`, an oversized
+head `431`, an oversized body `413` and an unsupported transfer coding `501`;
+none of them aborts the process. A request body is framed by `Content-Length`
+or by `Transfer-Encoding: chunked`, an `Expect: 100-continue` is answered
+before the body is read, and `HEAD` gets the headers with no body.
+
+The server is deliberately small: one request per connection
+(`Connection: close`), read sequentially, with no keep-alive, request timeout
+or TLS. Concurrency is composed from outside, by running `serveN` in a
+`std.thread` worker. The message model is text, so a body must be valid UTF-8.
+`DEFAULT_LIMIT` is 8 MiB and `DEFAULT_BACKLOG` is 64. Importing the module
+loads `std.internal.net`, so a freestanding or WebAssembly destination refuses
+the build by module name. `tests/169_std_http_server.oskl` is the loopback
+fixture (VM and hosted AOT).
 
 ### 12.32 Regular expressions
 
