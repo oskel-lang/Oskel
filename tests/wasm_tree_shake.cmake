@@ -86,10 +86,12 @@ run_case(method "${method_script}")
 
 # The full runtime is ~60 KB; the tree-shaken minimum must stay well below it.
 # The upper helper plus the upper case table is ~8 KB, so the method program
-# must be larger than the minimum.
-if(min_size GREATER 45000)
+# must be larger than the minimum. The budget leaves room for the message pool,
+# which is emitted whole: a builtin that gains a sentence costs a few dozen
+# bytes, while a helper body that stopped being tree-shaken costs kilobytes.
+if(min_size GREATER 46000)
   message(FATAL_ERROR
-    "the no-method module is ${min_size} bytes, above the 45000-byte tree-shake budget")
+    "the no-method module is ${min_size} bytes, above the 46000-byte tree-shake budget")
 endif()
 if(NOT min_size LESS method_size)
   message(FATAL_ERROR

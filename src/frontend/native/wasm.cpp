@@ -947,19 +947,18 @@ struct Runtime {
   std::uint32_t sDivZero = 0, sBadShift = 0, sNonIntegral = 0, sLargeDouble = 0,
                 sNotIterable = 0, sNotComparable = 0, sUnsupportedOperands = 0,
                 sUnsupportedUnary = 0, sBadPower = 0, sNotCallable = 0;
-  std::uint32_t sFnOpen = 0, sNativeOpen = 0, sAngleClose = 0, sComma = 0,
-                sCloseParen = 0;
+  std::uint32_t sFnOpen = 0, sNativeOpen = 0, sAngleClose = 0, sComma = 0, sCloseParen = 0;
   std::uint32_t sKeyOk = 0, sFieldValue = 0, sKeyError = 0, sPcallFirst = 0, sLogNonPositive = 0;
   std::uint32_t sRangeBounds = 0, sChrRange = 0, sChrSurrogate = 0, sOrdSingle = 0,
-                sSqrtNegative = 0, sIntString = 0, sIntNonFinite = 0, sRandomHigh = 0,
-                sRandomBounds = 0, sRandomType = 0, sSeedType = 0, sIntRange = 0, sFloatString = 0,
-                sAssertFailed = 0, sPanic = 0, sNonNull = 0, sLenType = 0, sWaitFds = 0,
-                sWaitArray = 0, sWaitTimeout = 0, sMemSizeArgc = 0, sApostrophe = 0, sGotQuote = 0,
-                sArenaMarkArgc = 0, sArenaReleaseArgc = 0, sArenaReleaseType = 0, sCommaGot = 0,
-                sNumberArgFloor = 0, sNumberArgCeil = 0, sNumberArgRound = 0, sNumberArgSqrt = 0,
-                sNumberArgPow = 0, sNumberArgSin = 0, sNumberArgCos = 0, sNumberArgTan = 0,
-                sNumberArgLog = 0, sNumberArgExp = 0, sArrayIndexPrefix = 0, sArrayRangeMid = 0,
-                sClassPrefix = 0, sHasNoField = 0;
+                sOrdStringArg = 0, sSqrtNegative = 0, sIntString = 0, sIntNonFinite = 0,
+                sRandomHigh = 0, sRandomBounds = 0, sRandomType = 0, sSeedType = 0, sIntRange = 0,
+                sFloatString = 0, sAssertFailed = 0, sPanic = 0, sNonNull = 0, sLenType = 0,
+                sWaitFds = 0, sWaitArray = 0, sWaitTimeout = 0, sMemSizeArgc = 0, sApostrophe = 0,
+                sGotQuote = 0, sArenaMarkArgc = 0, sArenaReleaseArgc = 0, sArenaReleaseType = 0,
+                sCommaGot = 0, sNumberArgFloor = 0, sNumberArgCeil = 0, sNumberArgRound = 0,
+                sNumberArgSqrt = 0, sNumberArgPow = 0, sNumberArgSin = 0, sNumberArgCos = 0,
+                sNumberArgTan = 0, sNumberArgLog = 0, sNumberArgExp = 0, sArrayIndexPrefix = 0,
+                sArrayRangeMid = 0, sClassPrefix = 0, sHasNoField = 0;
   std::uint32_t sRangeTooLarge = 0, sRangeMembership = 0;
   std::uint32_t sCStringArgc = 0, sCStringType = 0, sBufferArgc = 0, sBufferType = 0,
                 sBufferNegative = 0, sBufferPtrAtArgc = 0, sBufferPtrAtType = 0,
@@ -1258,6 +1257,7 @@ struct Runtime {
     sChrRange = pool.addString(messages::kChrCodePointOutOfRange);
     sChrSurrogate = pool.addString(messages::kChrCodePointIsASurrogate);
     sOrdSingle = pool.addString(messages::kOrdExpectsASingleCharacter);
+    sOrdStringArg = pool.addString("ord() expects a string argument");
     sSqrtNegative = pool.addString(messages::kSqrtOfANegativeNumber);
     sIntString = pool.addString(messages::kCannotConvertThisStringToInt);
     sIntNonFinite = pool.addString(messages::kCannotConvertANonFiniteFloatToInt);
@@ -15114,7 +15114,9 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64Eq();
     f.i32Eqz();
     f.if_();
-    emitFailStatic(f, sOrdSingle);
+    // A non-string argument names its type, as the VM's `wantString` does; the
+    // single-character sentence below is only for a string of the wrong length.
+    emitFailArgTyped(f, sOrdStringArg, 0);
     f.end();
     argPayload(0);
     f.i32WrapI64();
