@@ -464,11 +464,27 @@ struct Runtime {
   Message sliceStepZero;
   Message sliceArity;
   Message indexFail;
-  Message memberFail;
-  Message boundsFail;
+  Message assignIndexFail;
+  Message setFieldFail;
+  Message iterateFail;
+  Message typeOpen;
+  Message hasNoMember;
+  Message quoteClose;
+  Message arrayIndexOpen;
+  Message stringIndexOpen;
+  Message outOfRangeMid;
+  // The `stack trace:` block, interned only when the image carries a path.
+  Message traceHeader;
+  Message traceAt;
+  Message traceOpen;
+  Message traceClose;
+  Message traceMoreOpen;
+  Message traceMoreClose;
+  int traceTopSlot = -1;
+  int traceRingSlot = -1;
+  int traceFramesSlot = -1;
   Message lenMember;
   Message indexTypeFail;
-  Message iterFail;
   Message keyValuePrefix;
   Message strBoundsFail;
   Message methodUnsupported;
@@ -665,6 +681,9 @@ struct GlobalPlan {
   // Reserved after every user global when the image carries a source path.
   int sourceLineSlot = -1;
   int sourceColSlot = -1;
+  int traceTopSlot = -1;
+  int traceRingSlot = -1;
+  int traceFramesSlot = -1;
 
   // The pointer builtins (`std.mem`'s handle surface).
   int cstringSlot = -1;
@@ -4175,7 +4194,9 @@ void emitFailWithString(Encoder& e, const Runtime& rt) {
   e.movReg(9, 1);
   e.ldrUoff(1, 9, static_cast<std::uint32_t>(offsetof(AotString, length)));
   e.addImm(0, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
-  e.movz(2, 0);  // no globals base: the caller may have used x22 as scratch
+  // Every caller is a builtin body, whose prologue parked the globals base at
+  // `[x29-24]`, so the failure names its source position like the VM's.
+  emitFrameBase(e, 2);
   e.b(rt.fail);
 }
 
@@ -6515,6 +6536,122 @@ std::size_t emitArrayGrow(Encoder& e, Encoder::Label label) {
   return mallocCall;
 }
 
+// The sentences the VM assembles at run time -- an index and a length, a type
+// name, a member name -- are built in a 64-byte scratch below `sp`: `+0` the
+// text so far, `+16` a boxed integer for `str()`, `+32` its result, `+40`/`+48`
+// the two operands parked while the pieces are appended. Every path that uses
+// one ends in `fail` and never returns, so the scratch is never unwound and no
+// callee-saved register has to survive it.
+constexpr std::uint32_t kFailScratch = 64;
+
+// The shadow call stack a fatal error walks: ten records for the outermost
+// frames, then a ring of the innermost ten, so a deep recursion overwrites the
+// middle instead of growing the block. A record is 32 bytes: the function's
+// name as an `AotString*`, the call site's line and its column.
+constexpr int kTraceOuterFrames = 10;
+constexpr int kTraceInnerFrames = 10;
+constexpr int kTraceFrameCount = kTraceOuterFrames + kTraceInnerFrames;
+
+void emitAppendText(Encoder& e, const Runtime& rt, Encoder::Label text) {
+  e.movz(0, static_cast<std::uint16_t>(kTagStr));
+  e.ldrUoff(1, 31, 0);
+  e.movz(2, static_cast<std::uint16_t>(kTagStr));
+  e.adr(3, text);
+  e.bl(rt.concat);
+  e.strUoff(1, 31, 0);
+}
+
+void emitAppendRendered(Encoder& e, const Runtime& rt) {
+  e.movz(0, static_cast<std::uint16_t>(kTagStr));
+  e.ldrUoff(1, 31, 0);
+  e.movz(2, static_cast<std::uint16_t>(kTagStr));
+  e.ldrUoff(3, 31, 32);
+  e.bl(rt.concat);
+  e.strUoff(1, 31, 0);
+}
+
+// Appends the integer in `value`, rendered by `str()`. The tag goes to x11, not
+// x9: a caller that passes x9 itself must still find its value there.
+void emitAppendInt(Encoder& e, const Runtime& rt, int value) {
+  e.movz(11, static_cast<std::uint16_t>(kTagInt));
+  e.strUoff(11, 31, 16);
+  e.strUoff(value, 31, 24);
+  e.addImm(0, 31, 16);
+  e.movz(1, 1);
+  e.bl(rt.toStr);
+  e.strUoff(1, 31, 32);
+  emitAppendRendered(e, rt);
+}
+
+// Appends the type name `type()` answers for the value in (tag, payload).
+void emitAppendTypeName(Encoder& e, const Runtime& rt, int tag, int payload) {
+  e.movReg(0, tag);
+  e.movReg(1, payload);
+  e.bl(rt.typeNameOf);
+  e.strUoff(0, 31, 32);
+  emitAppendRendered(e, rt);
+}
+
+// Hands the text built at `[sp]` to `fail`. `frameBase` reads the globals base
+// the enclosing helper parked at `[x29-24]`; otherwise `x22` still holds it.
+void emitFailScratch(Encoder& e, const Runtime& rt, bool frameBase) {
+  e.ldrUoff(9, 31, 0);
+  e.ldrUoff(1, 9, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.addImm(0, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
+  if (frameBase) {
+    emitFrameBase(e, 2);
+  } else {
+    e.movReg(2, kGlobalsBase);
+  }
+  e.b(rt.fail);
+}
+
+// `<open><index> out of range (length <length>)`, the VM's sentence for an index
+// outside an array or a string.
+void emitIndexOutOfRangeFail(Encoder& e, const Runtime& rt, Encoder::Label open, int index,
+                             int length, bool frameBase) {
+  e.subImm(31, 31, kFailScratch);
+  // Park both operands: `index` may be the register the appends use, and the
+  // two sentences are built one after the other.
+  e.strUoff(index, 31, 40);
+  e.strUoff(length, 31, 48);
+  e.adr(1, open);
+  e.strUoff(1, 31, 0);
+  e.ldrUoff(9, 31, 40);
+  emitAppendInt(e, rt, 9);
+  emitAppendText(e, rt, rt.outOfRangeMid.label);
+  e.ldrUoff(9, 31, 48);
+  emitAppendInt(e, rt, 9);
+  emitAppendText(e, rt, rt.closeParen.label);
+  emitFailScratch(e, rt, frameBase);
+}
+
+// `<prefix><type name>'`, for the messages that quote the receiver's type after
+// a fixed prefix: `cannot index a value of type 'int'` and its siblings.
+void emitTypeQuoteFail(Encoder& e, const Runtime& rt, Encoder::Label prefix, int tag, int payload,
+                       bool frameBase) {
+  e.subImm(31, 31, kFailScratch);
+  e.adr(1, prefix);
+  e.strUoff(1, 31, 0);
+  emitAppendTypeName(e, rt, tag, payload);
+  emitAppendText(e, rt, rt.quoteClose.label);
+  emitFailScratch(e, rt, frameBase);
+}
+
+// `type '<t>' has no member '<name>'`, the one sentence that quotes both the
+// receiver's type and the member name.
+void emitNoMemberFail(Encoder& e, const Runtime& rt, int tag, int payload, Encoder::Label name,
+                      bool frameBase) {
+  e.subImm(31, 31, kFailScratch);
+  e.adr(1, rt.typeOpen.label);
+  e.strUoff(1, 31, 0);
+  emitAppendTypeName(e, rt, tag, payload);
+  emitAppendText(e, rt, rt.hasNoMember.label);
+  emitAppendText(e, rt, name);
+  emitAppendText(e, rt, rt.quoteClose.label);
+  emitFailScratch(e, rt, frameBase);
+}
+
 // void oskel_array_set(AotArray* header, long index, long tag, long payload):
 // a negative index counts back, `index == length` appends (growing first when
 // full), anything else is a bounds failure.
@@ -6566,7 +6703,8 @@ void emitArraySet(Encoder& e, Encoder::Label label, const Runtime& rt) {
   e.ldpPost(29, 30, 31, 2);
   e.ret();
   e.bind(outOfRange);
-  emitFailCall(e, rt.fail, rt.boundsFail, false);
+  // x20 is the index, x23 the length; the prologue saved x22 at `[x29-24]`.
+  emitIndexOutOfRangeFail(e, rt, rt.arrayIndexOpen.label, 20, 23, true);
 }
 
 // (tag, payload) oskel_array_get(AotArray* header, long index): a negative
@@ -6598,7 +6736,9 @@ void emitArrayGet(Encoder& e, Encoder::Label label, const Runtime& rt) {
   e.ldpPost(29, 30, 31, 2);
   e.ret();
   e.bind(outOfRange);
-  emitFailCall(e, rt.fail, rt.boundsFail);
+  // x20 is the index (already adjusted), x9 the length. This helper saves no
+  // register over x22, so the caller's globals base is still there.
+  emitIndexOutOfRangeFail(e, rt, rt.arrayIndexOpen.label, 20, 9, false);
 }
 
 // long oskel_string_equal(AotString* a, AotString* b): 1 when the lengths and
@@ -7438,6 +7578,7 @@ void emitIndexRangeFail(Encoder& e, const Runtime& rt, const Message& prefix, in
   emitFrameBase(e, 2);
   e.b(rt.fail);
 }
+
 
 // `xs.insert(i, v)`: the item lands at `i`, counted from the end when negative
 // and clamped to the ends, which is the VM's rule for an insertion point.
@@ -9116,7 +9257,8 @@ std::size_t emitStringIndex(Encoder& e, Encoder::Label label, const Runtime& rt,
   e.ldpPost(29, 30, 31, 2);
   e.ret();
   e.bind(outOfRange);
-  emitFailCall(e, rt.fail, rt.strBoundsFail, false);
+  // x20 is the index (already adjusted), x21 the code-point count.
+  emitIndexOutOfRangeFail(e, rt, rt.stringIndexOpen.label, 20, 21, true);
   return mallocCall;
 }
 
@@ -9371,7 +9513,10 @@ constexpr int kPcallSavedFp = 16;
 constexpr int kPcallResume = 24;
 constexpr int kPcallMsgBytes = 32;
 constexpr int kPcallMsgLength = 40;
-constexpr int kPcallRecordSize = 48;
+// The shadow call stack's depth when the handler was installed: a caught error
+// unwinds to that frame, so the records of the frames it skipped are dropped.
+constexpr int kPcallSavedTrace = 48;
+constexpr int kPcallRecordSize = 56;
 
 // Hand a failure to the innermost `pcall` when one is installed: `x23` is the
 // globals base and `x19`/`x20` the message. A site that cannot name the base
@@ -9386,6 +9531,10 @@ void emitPcallCatch(Encoder& e, const Runtime& rt, Encoder::Label noHandler) {
   e.strUoff(20, 24, kPcallMsgLength);
   e.ldrUoff(9, 24, kPcallPrev);
   e.strUoff(9, 23, static_cast<std::uint32_t>(kSlotSize * rt.pcallSlot + kSlotPayload));
+  if (rt.traceTopSlot >= 0) {
+    e.ldrUoff(9, 24, kPcallSavedTrace);
+    e.strUoff(9, 23, static_cast<std::uint32_t>(kSlotSize * rt.traceTopSlot + kSlotPayload));
+  }
   e.ldrUoff(10, 24, kPcallSavedSp);
   e.ldrUoff(11, 24, kPcallSavedFp);
   e.ldrUoff(12, 24, kPcallResume);
@@ -9394,6 +9543,154 @@ void emitPcallCatch(Encoder& e, const Runtime& rt, Encoder::Label noHandler) {
   e.movReg(22, 23);     // the sink is the one place that knows the base
   e.br(12);
   e.bind(noHandler);
+}
+
+// Pushes this frame's record -- the function's name and the call site the
+// caller published -- into the first ten records or into the ring, the same
+// split the x86-64 backend keeps. Emitted only for an image with a source path.
+void emitTracePush(Encoder& e, const Runtime& rt, Encoder::Label name) {
+  if (rt.traceTopSlot < 0) return;
+  Encoder::Label ring = e.newLabel();
+  Encoder::Label haveIndex = e.newLabel();
+  Encoder::Label cursorStored = e.newLabel();
+  e.ldrUoff(9, kGlobalsBase,
+            static_cast<std::uint32_t>(kSlotSize * rt.traceTopSlot + kSlotPayload));
+  e.cmpImm(9, static_cast<std::uint32_t>(kTraceOuterFrames));
+  e.bCond(Encoder::Ge, ring);
+  e.movReg(11, 9);
+  e.b(haveIndex);
+  e.bind(ring);
+  e.ldrUoff(10, kGlobalsBase,
+            static_cast<std::uint32_t>(kSlotSize * rt.traceRingSlot + kSlotPayload));
+  e.addImm(11, 10, static_cast<std::uint32_t>(kTraceOuterFrames));
+  e.addImm(10, 10, 1);
+  e.cmpImm(10, static_cast<std::uint32_t>(kTraceInnerFrames));
+  e.bCond(Encoder::Ne, cursorStored);
+  e.movz(10, 0);
+  e.bind(cursorStored);
+  e.strUoff(10, kGlobalsBase,
+            static_cast<std::uint32_t>(kSlotSize * rt.traceRingSlot + kSlotPayload));
+  e.bind(haveIndex);
+  e.lslImm(12, 11, 5);
+  e.movImm64(13, static_cast<std::uint64_t>(kSlotSize * rt.traceFramesSlot));
+  e.addReg(12, 12, 13);
+  e.addReg(12, kGlobalsBase, 12);
+  e.adr(14, name);
+  e.strUoff(14, 12, 0);
+  e.ldrUoff(14, kGlobalsBase,
+            static_cast<std::uint32_t>(kSlotSize * rt.sourceLineSlot + kSlotPayload));
+  e.strUoff(14, 12, 8);
+  e.ldrUoff(14, kGlobalsBase,
+            static_cast<std::uint32_t>(kSlotSize * rt.sourceColSlot + kSlotPayload));
+  e.strUoff(14, 12, 16);
+  e.addImm(9, 9, 1);
+  e.strUoff(9, kGlobalsBase,
+            static_cast<std::uint32_t>(kSlotSize * rt.traceTopSlot + kSlotPayload));
+}
+
+// The `stack trace:` block, innermost frame first, with the elision line between
+// the inner and outer halves when the trace is deeper than the twenty records.
+// Runs after the message and its newline, and the sink never returns from here,
+// so every register it touches is free.
+void emitStackTrace(Encoder& e, const Runtime& rt) {
+  if (rt.traceTopSlot < 0) return;
+  const auto writeBlob = [&](const Message& message) {
+    e.movz(0, 2);
+    e.adr(1, message.label);
+    e.movImm64(2, message.text.size());
+    e.bl(rt.write);
+  };
+  // x24 is the record and x21 the number being rendered; `write` and the decimal
+  // writer clobber x9-x16, so neither is held across them.
+  const auto recordAt = [&](int index) {
+    e.lslImm(9, index, 5);
+    e.movImm64(10, static_cast<std::uint64_t>(kSlotSize * rt.traceFramesSlot));
+    e.addReg(9, 9, 10);
+    e.addReg(24, 23, 9);
+  };
+  const auto printRecord = [&]() {
+    writeBlob(rt.traceAt);
+    e.ldrUoff(9, 24, 0);
+    e.ldrUoff(2, 9, static_cast<std::uint32_t>(kAotStringLengthOffset));
+    e.addImm(1, 9, static_cast<std::uint32_t>(kAotStringHeaderSize));
+    e.movz(0, 2);
+    e.bl(rt.write);
+    writeBlob(rt.traceOpen);
+    e.ldrUoff(21, 24, 8);
+    emitWriteUnsignedDecimal(e, rt, 21);
+    writeBlob(rt.textColon);
+    e.ldrUoff(21, 24, 16);
+    emitWriteUnsignedDecimal(e, rt, 21);
+    writeBlob(rt.traceClose);
+  };
+
+  Encoder::Label done = e.newLabel();
+  Encoder::Label shortTrace = e.newLabel();
+  Encoder::Label shortLoop = e.newLabel();
+  Encoder::Label innerStart = e.newLabel();
+  Encoder::Label innerStartReady = e.newLabel();
+  Encoder::Label innerLoop = e.newLabel();
+  Encoder::Label innerDec = e.newLabel();
+  Encoder::Label innerDecDone = e.newLabel();
+  Encoder::Label outerLoop = e.newLabel();
+
+  // x23 is the base the sink was handed; a helper that used x22 as scratch
+  // passes none, and then there is no trace to read.
+  e.cbz(23, done);
+  e.ldrUoff(19, 23, static_cast<std::uint32_t>(kSlotSize * rt.traceTopSlot + kSlotPayload));
+  e.cbz(19, done);
+  writeBlob(rt.traceHeader);
+  e.cmpImm(19, static_cast<std::uint32_t>(kTraceFrameCount));
+  e.bCond(Encoder::Le, shortTrace);
+
+  // Deep trace: the ten innermost, the elision, then the ten outermost. The
+  // ring cursor points at the oldest of the inner ten, so the innermost record
+  // is the one below it.
+  e.ldrUoff(20, 23, static_cast<std::uint32_t>(kSlotSize * rt.traceRingSlot + kSlotPayload));
+  e.cbnz(20, innerStartReady);
+  e.movz(20, kTraceInnerFrames - 1);
+  e.b(innerStart);
+  e.bind(innerStartReady);
+  e.subImm(20, 20, 1);
+  e.bind(innerStart);
+  e.movz(25, kTraceInnerFrames);
+  e.bind(innerLoop);
+  e.addImm(9, 20, static_cast<std::uint32_t>(kTraceOuterFrames));
+  recordAt(9);
+  printRecord();
+  e.cbnz(20, innerDec);
+  e.movz(20, kTraceInnerFrames - 1);
+  e.b(innerDecDone);
+  e.bind(innerDec);
+  e.subImm(20, 20, 1);
+  e.bind(innerDecDone);
+  e.subImm(25, 25, 1);
+  e.cbnz(25, innerLoop);
+
+  writeBlob(rt.traceMoreOpen);
+  e.movReg(21, 19);
+  e.subImm(21, 21, static_cast<std::uint32_t>(kTraceFrameCount));
+  emitWriteUnsignedDecimal(e, rt, 21);
+  writeBlob(rt.traceMoreClose);
+
+  e.movz(20, kTraceOuterFrames);
+  e.bind(outerLoop);
+  e.subImm(20, 20, 1);
+  recordAt(20);
+  printRecord();
+  e.cbnz(20, outerLoop);
+  e.b(done);
+
+  // A short trace is stored in order; walk it backwards for the VM's
+  // innermost-first output.
+  e.bind(shortTrace);
+  e.movReg(20, 19);
+  e.bind(shortLoop);
+  e.subImm(20, 20, 1);
+  recordAt(20);
+  printRecord();
+  e.cbnz(20, shortLoop);
+  e.bind(done);
 }
 
 // `void oskel_fail(const char* msg, long len, long base)`: writes the message to
@@ -9444,6 +9741,7 @@ void emitFail(Encoder& e, const Runtime& rt) {
   e.adr(1, rt.textNewline.label);
   e.movImm64(2, rt.textNewline.text.size());
   e.bl(rt.write);
+  emitStackTrace(e, rt);
   e.addImm(31, 31, 32);
   e.ldpPost(23, 24, 31, 2);
   e.ldpPost(21, 22, 31, 2);
@@ -9573,6 +9871,10 @@ PcallMallocs emitPcallBuiltin(Encoder& e, const Runtime& rt, Encoder::Label labe
   e.movz(9, 0);
   e.strUoff(9, 23, kPcallMsgBytes);
   e.strUoff(9, 23, kPcallMsgLength);
+  if (rt.traceTopSlot >= 0) {
+    e.ldrUoff(9, 22, static_cast<std::uint32_t>(kSlotSize * rt.traceTopSlot + kSlotPayload));
+    e.strUoff(9, 23, kPcallSavedTrace);
+  }
   e.strUoff(23, 31, kRecord);
   e.strUoff(23, 22, static_cast<std::uint32_t>(kSlotSize * rt.pcallSlot + kSlotPayload));
 
@@ -9760,7 +10062,24 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
     }
   }
 
+  // A function's frame is on the shadow call stack from here to its return, so
+  // a fatal error names the whole chain. Pushed after the arity check: a call
+  // that never entered the body has no frame to report.
+  if (!frame.isRoot && plan.sourceLineSlot >= 0) {
+    emitTracePush(e, requireRuntime(), addString(e, *plan.blobs, proto.name));
+  }
+
   const auto emitEpilogue = [&]() {
+    if (!frame.isRoot) {
+      const Runtime& traceRuntime = requireRuntime();
+      if (traceRuntime.traceTopSlot >= 0) {
+        const auto top = static_cast<std::uint32_t>(kSlotSize * traceRuntime.traceTopSlot +
+                                                    kSlotPayload);
+        e.ldrUoff(9, kGlobalsBase, top);
+        e.subImm(9, 9, 1);
+        e.strUoff(9, kGlobalsBase, top);
+      }
+    }
     if (needsFrame) {
       adjustStack(e, frameBytes, true);  // add sp, sp, #frameBytes
       e.ldpPost(19, 20, 31, 2);          // ldp x19, x20, [sp], #16
@@ -9780,6 +10099,9 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
   // fused and keeps the normal member path.
   std::unordered_set<std::size_t> skipGet;
   std::unordered_map<std::size_t, std::pair<int, std::string>> callInfo;
+  // The member instruction's own line and column: a refusal names the member,
+  // not the call, which is the position the VM reports.
+  std::unordered_map<std::size_t, std::pair<int, int>> callMemberPos;
   {
     const std::vector<int> fused = fusedMemberCalls(proto, arm64Targets);
     for (std::size_t i = 0; i < proto.code.size(); ++i) {
@@ -9789,6 +10111,7 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         if (fused[j] == fused[i] && proto.code[j].op == OpCode::CALL) {
           skipGet.insert(i);
           callInfo[j] = {proto.code[i].b, name};
+          callMemberPos[j] = {proto.code[i].line, proto.code[i].col};
           break;
         }
       }
@@ -10123,7 +10446,9 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
                                     int payloadReg) {
             const Message prefix = addStringMessage(
                 e, *plan.blobs, std::string(method) + "() expects " + expected + ", got '");
-            emitTypeFail(e, rt, tagReg, payloadReg, prefix);
+            // The program body keeps the base in x22; `[x29-24]` is frame space
+            // there, not the saved copy a helper's prologue leaves.
+            emitTypeFail(e, rt, tagReg, payloadReg, prefix, kGlobalsBase);
           };
           Encoder::Label done = e.newLabel();
           if (name == "clone") {
@@ -10794,7 +11119,24 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             e.b(unsupported);
           }
           e.bind(unsupported);
-          emitFailCall(e, rt.fail, rt.methodUnsupported);
+          // The VM words this `type '<t>' has no member '<name>'` at the
+          // member's position, so publish the pair the fusion kept.
+          if (plan.sourceLineSlot >= 0) {
+            const auto pos = callMemberPos.at(i);
+            e.movImm64(9, static_cast<std::uint64_t>(pos.first));
+            e.strUoff(9, kGlobalsBase,
+                      static_cast<std::uint32_t>(kSlotSize * plan.sourceLineSlot + kSlotPayload));
+            e.movImm64(9, static_cast<std::uint64_t>(pos.second));
+            e.strUoff(9, kGlobalsBase,
+                      static_cast<std::uint32_t>(kSlotSize * plan.sourceColSlot + kSlotPayload));
+          }
+          {
+            const Encoder::Label label = addString(e, *plan.blobs, name);
+            e.ldrUoff(9, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * recvReg));
+            e.ldrUoff(10, kRegFileBase,
+                      static_cast<std::uint32_t>(kSlotSize * recvReg + kSlotPayload));
+            emitNoMemberFail(e, rt, 9, 10, label, false);
+          }
           e.bind(done);
           e.b(afterFused);
         }
@@ -10917,6 +11259,14 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         const Runtime& rt = requireRuntime();
         const std::uint32_t dest = static_cast<std::uint32_t>(kSlotSize * ins.a);
         const std::uint32_t recv = static_cast<std::uint32_t>(kSlotSize * ins.b);
+        // `type '<t>' has no member '<name>'`: the type comes from `typeNameOf`,
+        // the name from the constant the instruction carries.
+        const auto failNoMember = [&](const std::string& member) {
+          const Encoder::Label label = addString(e, *plan.blobs, member);
+          e.ldrUoff(9, kRegFileBase, recv);
+          e.ldrUoff(10, kRegFileBase, recv + kSlotPayload);
+          emitNoMemberFail(e, rt, 9, 10, label, false);
+        };
         Encoder::Label isArray = e.newLabel();
         Encoder::Label isMap = e.newLabel();
         Encoder::Label isStr = e.newLabel();
@@ -10925,7 +11275,6 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         Encoder::Label done = e.newLabel();
         Encoder::Label failIndex = e.newLabel();
         Encoder::Label failArrayType = e.newLabel();
-        Encoder::Label failMember = e.newLabel();
         Encoder::Label failStrIndexType = e.newLabel();
         e.ldrUoff(9, kRegFileBase, recv);
         e.cmpImm(9, static_cast<std::uint32_t>(kTagArray));
@@ -10944,7 +11293,7 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         if (ins.c < 0) {
           const std::string& name = proto.constants[static_cast<std::size_t>(-ins.c - 1)].asStr();
           if (name != "length") {
-            e.b(failMember);
+            failNoMember(name);
           } else {
             e.ldrUoff(13, kRegFileBase, recv + kSlotPayload);
             e.ldrUoff(13, 13, static_cast<std::uint32_t>(kAotArrayLengthOffset));
@@ -11052,7 +11401,7 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             e.strUoff(9, kRegFileBase, dest + kSlotPayload);
             e.b(done);
           } else {
-            e.b(failMember);
+            failNoMember(name);
           }
         } else {
           e.ldrUoff(10, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.c));
@@ -11086,7 +11435,7 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             e.strUoff(13, kRegFileBase, dest + kSlotPayload);
             e.b(done);
           } else {
-            e.b(failMember);
+            failNoMember(name);
           }
         } else {
           e.b(failIndex);
@@ -11097,7 +11446,7 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         if (ins.c < 0) {
           const std::string& name = proto.constants[static_cast<std::size_t>(-ins.c - 1)].asStr();
           if (name != "length") {
-            e.b(failMember);
+            failNoMember(name);
           } else {
             e.ldrUoff(13, kRegFileBase, recv + kSlotPayload);
             emitRangeLength(e, 13, 13);
@@ -11111,11 +11460,11 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         }
 
         e.bind(failIndex);
-        emitFailCall(e, rt.fail, rt.indexFail);
+        e.ldrUoff(9, kRegFileBase, recv);
+        e.ldrUoff(10, kRegFileBase, recv + kSlotPayload);
+        emitTypeQuoteFail(e, rt, rt.indexFail.label, 9, 10, false);
         e.bind(failArrayType);
         emitFailCall(e, rt.fail, rt.indexTypeFail);
-        e.bind(failMember);
-        emitFailCall(e, rt.fail, rt.memberFail);
         e.bind(failStrIndexType);
         emitFailCall(e, rt.fail, rt.strIndexTypeFail);
         e.bind(done);
@@ -11158,10 +11507,10 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
 
         e.bind(isMap);
         if (ins.c < 0) {
+          // `length` is an ordinary key on a map (`m.length = 2` stores it and a
+          // later `m.length` reads it back), so it takes the same path.
           const std::string& name = proto.constants[static_cast<std::size_t>(-ins.c - 1)].asStr();
-          if (name == "length") {
-            e.b(failMember);
-          } else {
+          {
             const Encoder::Label nameLabel = addString(e, *plan.blobs, name);
             if (planHasClasses(plan)) {
               // A class instance has a fixed field set: a name the entries and
@@ -11224,11 +11573,18 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         }
 
         e.bind(failIndex);
-        emitFailCall(e, rt.fail, rt.indexFail);
+        e.ldrUoff(9, kRegFileBase, recv);
+        e.ldrUoff(10, kRegFileBase, recv + kSlotPayload);
+        // A constant name is a field write, a dynamic one an index write, and
+        // the VM words the two differently.
+        emitTypeQuoteFail(e, rt, ins.c < 0 ? rt.setFieldFail.label : rt.assignIndexFail.label, 9,
+                          10, false);
         e.bind(failArrayType);
         emitFailCall(e, rt.fail, rt.indexTypeFail);
         e.bind(failMember);
-        emitFailCall(e, rt.fail, rt.memberFail);
+        e.ldrUoff(9, kRegFileBase, recv);
+        e.ldrUoff(10, kRegFileBase, recv + kSlotPayload);
+        emitTypeQuoteFail(e, rt, rt.setFieldFail.label, 9, 10, false);
         e.bind(done);
         break;
       }
@@ -11526,9 +11882,13 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
           emitTypeFail(e, rt, 9, 10, rt.keyValuePrefix);
         }
         e.bind(failIter);
-        emitFailCall(e, rt.fail, rt.iterFail);
+        e.ldrUoff(9, kRegFileBase, iterable);
+        e.ldrUoff(10, kRegFileBase, iterable + kSlotPayload);
+        emitTypeQuoteFail(e, rt, rt.iterateFail.label, 9, 10, false);
         e.bind(failCursor);
-        emitFailCall(e, rt.fail, rt.iterFail);
+        e.ldrUoff(9, kRegFileBase, iterable);
+        e.ldrUoff(10, kRegFileBase, iterable + kSlotPayload);
+        emitTypeQuoteFail(e, rt, rt.iterateFail.label, 9, 10, false);
         e.bind(iterFinal);
         break;
       }
@@ -13516,6 +13876,10 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   if (!debug.path.empty()) {
     globals.sourceLineSlot = globals.count++;
     globals.sourceColSlot = globals.count++;
+    globals.traceTopSlot = globals.count++;
+    globals.traceRingSlot = globals.count++;
+    globals.traceFramesSlot = globals.count;
+    globals.count += kTraceFrameCount * 2;  // 32 bytes per record, 16 per slot
   }
   // `pcall`'s handler record lives in a hidden global so the error sink can
   // find the innermost handler from a plain call. The slot exists only when the
@@ -13667,13 +14031,18 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   rt.reduceCallbackPrefix = addMessage(e, blobs, "reduce() must be a function, got '");
   rt.sumExpectsNumbers = addMessage(e, blobs, native::messages::kSumExpectsAnArrayOfNumbers);
   rt.sortComparatorBool = addMessage(e, blobs, native::messages::kSortComparatorMustReturnABool);
-  rt.indexFail = addMessage(e, blobs, "arm64: cannot index this value yet");
-  rt.memberFail = addMessage(e, blobs, "arm64: this member is not lowered yet");
-  rt.boundsFail = addMessage(e, blobs, "arm64: an array index is out of range");
+  rt.indexFail = addStringMessage(e, blobs, "cannot index a value of type '");
+  rt.assignIndexFail = addStringMessage(e, blobs, "cannot assign to an index of a value of type '");
+  rt.setFieldFail = addStringMessage(e, blobs, "cannot set a field on a value of type '");
+  rt.iterateFail = addStringMessage(e, blobs, "cannot iterate over a value of type '");
+  rt.typeOpen = addStringMessage(e, blobs, "type '");
+  rt.hasNoMember = addStringMessage(e, blobs, "' has no member '");
+  rt.quoteClose = addStringMessage(e, blobs, "'");
+  rt.arrayIndexOpen = addStringMessage(e, blobs, "array index ");
+  rt.stringIndexOpen = addStringMessage(e, blobs, "string index ");
+  rt.outOfRangeMid = addStringMessage(e, blobs, " out of range (length ");
   rt.lenMember = addMessage(e, blobs, "length");
   rt.indexTypeFail = addMessage(e, blobs, "array index must be an integer");
-  rt.iterFail = addMessage(e, blobs, "arm64: cannot iterate this value yet");
-  rt.strBoundsFail = addMessage(e, blobs, "arm64: a string index is out of range");
   rt.strIndexTypeFail = addMessage(e, blobs, "string index must be an integer");
   rt.upperArity = addMessage(e, blobs, "upper() expects 0 arguments");
   rt.lowerArity = addMessage(e, blobs, "lower() expects 0 arguments");
@@ -13995,6 +14364,15 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   if (!debug.path.empty()) {
     rt.sourceLineSlot = globals.sourceLineSlot;
     rt.sourceColSlot = globals.sourceColSlot;
+    rt.traceTopSlot = globals.traceTopSlot;
+    rt.traceRingSlot = globals.traceRingSlot;
+    rt.traceFramesSlot = globals.traceFramesSlot;
+    rt.traceHeader = addMessage(e, blobs, "stack trace:\n");
+    rt.traceAt = addMessage(e, blobs, "  at ");
+    rt.traceOpen = addMessage(e, blobs, " (");
+    rt.traceClose = addMessage(e, blobs, ")\n");
+    rt.traceMoreOpen = addMessage(e, blobs, "  ... ");
+    rt.traceMoreClose = addMessage(e, blobs, " more ...\n");
     rt.textOskelPrefix = addMessage(e, blobs, "oskel: ");
     rt.textColon = addMessage(e, blobs, ":");
     rt.textPositionTail = addMessage(e, blobs, ": ");
@@ -14137,7 +14515,6 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   const std::size_t stringIndexMalloc = emitStringIndex(e, rt.stringIndex, rt, rt.utf8Length);
   const std::size_t stringStepMalloc = emitStringStep(e, rt.stringStep);
   emitStringCompare(e, rt.stringCompare);
-  rt.methodUnsupported = addMessage(e, blobs, "arm64: this method is not lowered yet");
   rt.repeatNegative = addMessage(e, blobs, "repeat count cannot be negative");
   rt.repeatLarge = addMessage(e, blobs, "repeat result is too large");
   emitStrFindFrom(e, rt.strFindFrom);

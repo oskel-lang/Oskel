@@ -64,6 +64,11 @@ print(m["a"]);
 print(m.length);
 m["c"] = 3;
 print(m.length);
+// `length` is an ordinary key on a map: a write stores it and a read answers it
+// back, so it is not a member the container refuses.
+m.length = 2;
+print(m.length);
+print(len(m));
 var sum = 0;
 for k, v in m {
   sum = sum + v;

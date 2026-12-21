@@ -23,6 +23,13 @@ may change between minor versions.
   `List`, `Menu`, `Table`, `TreeView` or `Tabs` shows the hand over a row it
   can activate and the arrow over its padding, an unselectable row or a
   separator.
+- **`std.ui`: group opacity.** `Component.withOpacity(value)` paints a whole
+  subtree at an alpha, the way CSS `opacity` works on an element: fills, text,
+  gradients and shadows all fade, a nested group multiplies and a group at `0`
+  keeps its frame so the siblings do not move. The display list carries no
+  layer command — the colours are scaled as the subtree is collected — so the
+  VM, a compiled image, WebAssembly and every renderer agree by construction,
+  and `damage` repaints only the group's area.
 - **`std.ui`: row hover fades.** A widget that paints rows fades them the way
   a control fades its own background: the row under the pointer fades in over
   `Component.transitionMs` while the row it left fades out, so sweeping across
@@ -321,6 +328,12 @@ may change between minor versions.
   encoding needs no stack size, so a frame of any size is described exactly. The
   x86-64 object and image stay byte for byte.
 ### Fixed
+- **An empty class instance prints `Empty {}` on every engine.** The VM
+  produced `Empty {}}` (a doubled closing brace) and the x86-64 and
+  WebAssembly printers produced `Empty {  }` (the empty-map padding), while a
+  plain `{}` was already correct. The three printers now agree, and
+  `tests/native_build_ctor.oskl` (VM/AOT) and
+  `tests/native_build_wasm_classes.oskl` (VM/WASM) pin the empty instance.
 - **The arm64 runtime fixtures and the macOS arm64 build tests match the
   current runtime.** `assert(false, value)` renders a non-string message
   through `str()` on arm64, as the VM does, instead of always reporting
@@ -1726,6 +1739,16 @@ may change between minor versions.
   construction: a one-field instance 28.4 -> 26.6 ns, with an empty map, a
   map literal and the field and method inline caches unmoved. A class whose
   builder is not shareable keeps its old code.
+- **A constructor writes out an `init` that only stores.** The last call in a
+  constructor's prologue was `init`, and before it the method-table lookup that
+  found it. When the body is only `self.<field> = <parameter or constant>` over
+  the fields the builder created, the backend stores those values itself: a
+  one-field class whose `init` stores its parameter costs 48.0 -> 36.8 ns
+  (2 000 000 iterations, median of five), the same as the same construction with
+  no `init` at all (37.6 -> 37.1, unmoved), so the layer is free. Any other
+  body -- an expression, a member read,
+  an undeclared field, a call, a `string` constant, a class with a parent --
+  keeps the call. Fixture: `tests/native_build_ctor_init_inline.oskl`.
 - **One allocation per instance.** `oskel_table_new` allocated a map's header
   and its entries block in two arena calls, so a one-field instance cost 38 ns
   of which only 10 were the map itself. A literal already knows how many slots

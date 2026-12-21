@@ -213,9 +213,9 @@ static void writeValue(std::string& out, const Value& value, bool repr, int dept
         out += ": ";
         writeValue(out, entries[i].second, true, depth + 1);
       }
-      if (map.className.empty() || entries.empty()) {
+      if (map.className.empty()) {
         out += '}';
-      } else {
+      } else if (!entries.empty()) {
         out += " }";
       }
       break;

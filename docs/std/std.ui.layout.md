@@ -51,6 +51,7 @@ The module is pure Oskel over the portable primitive surface, so the VM,
 - `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -88,6 +89,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -187,6 +192,7 @@ Returns the widget with `padding` pixels of inner space.
 - `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -230,6 +236,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -357,6 +367,7 @@ top to bottom, so `columns` is the only structural parameter.
 - `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -396,6 +407,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -508,6 +523,7 @@ topmost widget wins.
 - `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -546,6 +562,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -658,6 +678,7 @@ viewport instead of shrink-wrapping its children.
 - `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -696,6 +717,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -799,6 +824,7 @@ Adds `child` at `x, y`.
 - `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -839,6 +865,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -947,6 +977,7 @@ container and takes no focus.
 - `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -989,6 +1020,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -1108,6 +1143,7 @@ Returns the widget with `color` divider colour.
 - `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -1151,6 +1187,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -1274,6 +1314,7 @@ Returns the border layout with `child` in the east slot.
 - `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -1313,6 +1354,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -1420,6 +1465,7 @@ Adds `child` at `x, y`.
 - `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -1461,6 +1507,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -1576,6 +1626,7 @@ Returns the widget aligned along the main axis.
 - `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -1617,6 +1668,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 

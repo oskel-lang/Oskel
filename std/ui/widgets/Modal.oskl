@@ -207,7 +207,7 @@ class Modal extends Component implements contracts.Interactive {
       internal.icon(out, "x", rect[0] + int((rect[2] - closeIcon) / 2),
       rect[1] + int((rect[3] - closeIcon) / 2), closeIcon, closeColor);
     }
-    self.child.collect(out);
+    internal.collectLayer(self.child, out);
   }
 
   /** Returns the deepest interactive widget at `x, y`, or `nil`. */

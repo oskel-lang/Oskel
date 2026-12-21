@@ -104,7 +104,7 @@ class Toolbar extends Row {
       self.w, self.borderWidth, self.borderColor, "", 0);
     }
     for child in self.children {
-      child.collect(out);
+      internal.collectLayer(child, out);
     }
   }
 }

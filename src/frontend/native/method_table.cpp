@@ -126,6 +126,106 @@ std::string stringConstantAt(const Bytecode& proto, const Instruction& in) {
   const Value& value = proto.constants[static_cast<std::size_t>(in.b)];
   return value.isStr() ? value.asStr() : std::string{};
 }
+
+/**
+ * The member name a `GETTABLE`/`SETTABLE` names, or empty for a dynamic index.
+ * A constant member name travels as `constants[-c - 1]`, which is what keeps a
+ * computed index (`m[k]`) and a name (`m.x`) distinguishable in one opcode.
+ */
+std::string memberNameAt(const Bytecode& proto, const Instruction& in) {
+  if (in.c >= 0) return std::string{};
+  const std::size_t index = static_cast<std::size_t>(-in.c - 1);
+  if (index >= proto.constants.size()) return std::string{};
+  const Value& value = proto.constants[index];
+  return value.isStr() ? value.asStr() : std::string{};
+}
+
+/**
+ * The proto a name refers to, searched through the whole tree: a method body is
+ * a child of the `$class$methods$` builder that closes over it, not of the
+ * class's constructor.
+ */
+const Bytecode* findProtoByName(const Bytecode& root, const std::string& name) {
+  for (const std::shared_ptr<Bytecode>& child : root.children) {
+    if (!child) continue;
+    if (child->name == name) return child.get();
+    if (const Bytecode* found = findProtoByName(*child, name)) return found;
+  }
+  return nullptr;
+}
+
+/**
+ * The body of an `init` the constructor can write out (PHASE 14.21): one
+ * `self.<field> = <parameter or constant>` per statement, over fields the
+ * field builder already created. The statement's discarded value leaves a
+ * `MOVE` behind, which is skipped; only the epilogue may follow the last store.
+ */
+bool analyzeTrivialInit(const Bytecode& init, const Bytecode& fieldsBuilder,
+                        const FieldBuilderShape& fields, TrivialInitShape& out) {
+  out = TrivialInitShape{};
+  if (init.variadic || init.upvalues.size() != 1) return false;
+  const std::vector<Instruction>& code = init.code;
+  std::size_t i = 0;
+  while (i < code.size() && code[i].op == OpCode::DECLLOCAL) ++i;
+  if (i != static_cast<std::size_t>(init.numParams)) return false;
+  std::vector<TrivialInitShape::Store> stores;
+  while (i < code.size()) {
+    // The value a statement produces is discarded, so the compiler leaves a
+    // `MOVE` between statements. It only shuffles registers and has no effect
+    // on the instance, so it is skipped rather than refused.
+    if (code[i].op == OpCode::MOVE) {
+      ++i;
+      continue;
+    }
+    if (i + 2 >= code.size()) break;
+    const Instruction& self = code[i];
+    const Instruction& value = code[i + 1];
+    const Instruction& store = code[i + 2];
+    if (self.op != OpCode::GETUPVAL || self.b != 0) break;
+    if (store.op != OpCode::SETTABLE || store.a != value.a || store.b != self.a) break;
+    const std::string name = memberNameAt(init, store);
+    if (name.empty()) break;
+    int field = -1;
+    for (std::size_t k = 0; k < fields.fields.size(); ++k) {
+      const int nameConstant = fields.fields[k].second;
+      if (nameConstant < 0 ||
+          static_cast<std::size_t>(nameConstant) >= fieldsBuilder.constants.size()) {
+        continue;
+      }
+      const Value& declared = fieldsBuilder.constants[static_cast<std::size_t>(nameConstant)];
+      if (declared.isStr() && declared.asStr() == name) {
+        field = static_cast<int>(k);
+        break;
+      }
+    }
+    if (field < 0) break;
+    TrivialInitShape::Store entry;
+    entry.field = field;
+    if (value.op == OpCode::GETLOCAL) {
+      if (value.b < 0 || value.b >= init.numParams) break;
+      entry.param = value.b;
+    } else if (value.op == OpCode::LOADK) {
+      if (value.b < 0 || static_cast<std::size_t>(value.b) >= init.constants.size()) break;
+      const Value& constant = init.constants[static_cast<std::size_t>(value.b)];
+      // A string or a float constant needs the emitter's own label or bit
+      // pattern; the call keeps those until it grows one.
+      if (!constant.isInt() && !constant.isBool() && !constant.isNil()) break;
+      entry.constant = value.b;
+    } else {
+      break;
+    }
+    stores.push_back(entry);
+    i += 3;
+  }
+  if (stores.empty()) return false;
+  for (std::size_t k = i; k < code.size(); ++k) {
+    const OpCode op = code[k].op;
+    if (op != OpCode::MOVE && op != OpCode::LOADK && op != OpCode::RETURN) return false;
+  }
+  out.init = &init;
+  out.stores = std::move(stores);
+  return true;
+}
 }  // namespace
 
 bool analyzeConstructor(const Bytecode& proto, const Bytecode& chunk,
@@ -192,6 +292,37 @@ bool analyzeConstructor(const Bytecode& proto, const Bytecode& chunk,
   out.selfRegister = code[base + 8].a;
   out.nameRegister = code[base + 9].a;
   out.methodsRegister = code[base + 10].a;
+
+  // PHASE 14.21: `$setClass` is followed by `self.init(p0, ..., pn)`. When the
+  // body only stores those parameters (or constants) into declared fields, the
+  // constructor writes the stores itself and the call disappears.
+  const std::size_t initSpan = base + 12;
+  const std::size_t initCall = initSpan + 2 + static_cast<std::size_t>(proto.numParams);
+  if (initCall < code.size() && code[initSpan].op == OpCode::GETLOCAL &&
+      code[initSpan + 1].op == OpCode::GETTABLE && code[initSpan + 1].b == code[initSpan].a &&
+      memberNameAt(proto, code[initSpan + 1]) == "init" && code[initCall].op == OpCode::CALL &&
+      code[initCall].a == code[initSpan + 1].a && code[initCall].b == proto.numParams) {
+    bool argumentsAreParameters = true;
+    for (int k = 0; k < proto.numParams; ++k) {
+      const Instruction& argument = code[initSpan + 2 + static_cast<std::size_t>(k)];
+      if (argument.op != OpCode::GETLOCAL || argument.a != code[initCall].a + 1 + k ||
+          argument.b != k) {
+        argumentsAreParameters = false;
+        break;
+      }
+    }
+    // Control must not enter the span: the whole range is replaced.
+    for (std::size_t k = initSpan; argumentsAreParameters && k <= initCall; ++k) {
+      if (jumpTargets.count(k) != 0) argumentsAreParameters = false;
+    }
+    if (argumentsAreParameters) {
+      const Bytecode* init = findProtoByName(chunk, proto.name + ".init");
+      if (init != nullptr && analyzeTrivialInit(*init, *out.fieldsBuilder, out.fields, out.init)) {
+        out.init.spanStart = initSpan;
+        out.init.callIndex = initCall;
+      }
+    }
+  }
   return true;
 }
 
