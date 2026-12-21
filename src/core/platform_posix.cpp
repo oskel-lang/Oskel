@@ -523,6 +523,11 @@ int PlatformPosix::waitReadable(const std::int64_t* fds, std::size_t count, int 
   std::size_t waiting = 0;
   int readyCount = 0;
   for (std::size_t i = 0; i < count; ++i) {
+    // `_get_osfhandle` cannot report a descriptor the CRT table does not hold:
+    // its invalid-parameter handler is a fast fail, so a forged value killed
+    // the process instead of answering -1. The bound is the table's own size,
+    // which `_setmaxstdio` may have raised.
+    if (fds[i] < 0 || fds[i] >= ::_getmaxstdio()) return -1;
     const intptr_t raw = ::_get_osfhandle(static_cast<int>(fds[i]));
     if (raw == -1) return -1;
     HANDLE handle = reinterpret_cast<HANDLE>(raw);

@@ -3251,8 +3251,15 @@ corpus are clean.
   mapped with `_get_osfhandle`; the freestanding runtime already holds the
   `CreateFileA` handle. A failed `_get_osfhandle` is the -1 the builtin turns
   into a runtime error, while `WAIT_FAILED` answers false, exactly as
-  `PlatformPosix::waitReadable` does. The helper keeps only `rbx`/`r12` and the
-  frame; it never touches the arena registers. Bare metal has no descriptor
+  `PlatformPosix::waitReadable` does. **A descriptor the CRT table does not hold
+  must be rejected before `_get_osfhandle`, in both engines**: the UCRT's
+  invalid-parameter handler is a fast fail, so `awaitReady(999999, 0)` killed
+  the process with `0xc0000409` instead of raising `wait() needs a file system`,
+  and `oskel.build_runtime_error_wait_invalid` could not even capture the VM's
+  reference message. The interpreter bounds the descriptor with `_getmaxstdio`;
+  the image emits the same two compares in `emitWindowsWaitHelper`, and
+  `_getmaxstdio` is in the own linker's UCRT import list. The helper keeps only
+  `rbx`/`r12` and the frame; it never touches the arena registers. Bare metal has no descriptor
   source and keeps the spin path.
 
 ## The editor extensions live in their own repositories

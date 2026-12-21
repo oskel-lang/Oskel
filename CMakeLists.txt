@@ -4925,7 +4925,7 @@ if(BUILD_TESTING)
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the
       # Windows wait maps a CRT descriptor and reports the VM's invalid-input
-      # error; that half is `oskel.build_runtime_error_wait_invalid`.
+      # error; that half is `native_build_wait_invalid_windows`.
       list(APPEND oskel_aot_parity_fixtures native_build_wait_invalid_posix)
     endif()
     foreach(oskel_parity_fixture IN LISTS oskel_aot_parity_fixtures)
@@ -5122,18 +5122,18 @@ if(BUILD_TESTING)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
 
     if(WIN32)
-      # A descriptor `_get_osfhandle` rejects is the VM's invalid-input error,
-      # not the bare-metal "target cannot wait" wording. The POSIX half of the
-      # same hook is `oskel.build_binary_native_build_wait_invalid_posix`.
-      add_test(NAME oskel.build_runtime_error_wait_invalid
+      # A descriptor `_get_osfhandle` cannot map is the VM's invalid-input
+      # error, not the bare-metal "target cannot wait" wording, and an async
+      # body reports it as the awaited error value. The image has to be hosted
+      # -- a freestanding one waits on kernel handles and answers "not ready" --
+      # so this is registered here rather than in the parity fixture loop.
+      add_test(NAME oskel.build_binary_native_build_wait_invalid_windows
         COMMAND ${CMAKE_COMMAND}
-          "-DOSKEL_TEST_NAME=oskel.build_runtime_error_wait_invalid"
+          "-DOSKEL_TEST_NAME=oskel.build_binary_native_build_wait_invalid_windows"
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/wait_invalid_windows.oskl"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wait_invalid_windows.oskl"
           "-DOSKEL_BUILD_MODE=hosted"
-          "-DOSKEL_EXPECTED_EXIT=70"
-          "-DOSKEL_EXPECTED_MESSAGE=wait\\(\\) needs a file system"
-          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_message.cmake")
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     endif()
 
     # A parameter's annotation is not a proof: a call through a value
@@ -7389,10 +7389,13 @@ endif()
     if(name STREQUAL "native_build_wasm_pcall_fatal")
       continue()
     endif()
-    # `native_build_wait_invalid_posix` pins the POSIX `poll` contract; on
-    # Windows the same descriptor is a runtime error, covered by
-    # `oskel.build_runtime_error_wait_invalid` instead.
+    # `native_build_wait_invalid_posix` pins the POSIX `poll` contract and
+    # `native_build_wait_invalid_windows` the Windows mapping error, so each
+    # only runs as a VM script on the platform it describes.
     if(name STREQUAL "native_build_wait_invalid_posix" AND WIN32)
+      continue()
+    endif()
+    if(name STREQUAL "native_build_wait_invalid_windows" AND NOT WIN32)
       continue()
     endif()
     # `native_build_oskc_ui` imports `std.ui.window` only to make the compiler
