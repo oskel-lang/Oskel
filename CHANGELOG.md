@@ -312,7 +312,8 @@ may change between minor versions.
 - **The arm64 runtime fixtures and the macOS arm64 build tests match the
   current runtime.** `assert(false, value)` renders a non-string message
   through `str()` on arm64, as the VM does, instead of always reporting
-  `assertion failed`. The hello image's import set now includes `pow`, the
+  `assertion failed`. The hello image's import set is the one it needs, so
+  `pow` is imported only by a program that uses `**`, the
   multi-character `ord()` failure uses the VM's wording, the UTF-8 index
   expectation is the real `é` (not its double-encoded spelling), and the
   pointer fixture writes every buffer byte before `cstr()`, so it no longer
