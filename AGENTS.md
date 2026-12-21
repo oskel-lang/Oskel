@@ -1467,7 +1467,7 @@ what is not true rather than reporting it as a caveat:
   `sharedMethodTables_`: the slot is written on the shared proto by the parent,
   so an empty child vector indexed by it reads out of bounds -- a worker that
   constructed a class after the main thread had constructed one crashed, which
-  `tests/170_std_thread_classes.oskl` pins.
+  `tests/171_std_thread_classes.oskl` pins.
 - The stored bodies stay unbound: they read `self` from upvalue 0. `memberGet`
   and the fused `boundMethodFor` bind the receiver with `ops::bindUserMethod`
   (a `Function` with `hasSelf` and `selfReceiver`), and `pushFrameImpl`
@@ -4152,7 +4152,7 @@ reference for behaviour, not the starting point. Concretely:
   raises or returns a non-`Response` with `500`, omits the body of a `HEAD`
   reply, and forces `Connection: close` plus a byte-accurate `Content-Length`.
   `sendResponse` rejects a CR/LF in a header name or value before writing.
-  `tests/169_std_http_server.oskl` is the loopback fixture (VM and hosted AOT)
+  `tests/170_std_http_server.oskl` is the loopback fixture (VM and hosted AOT)
   and the threaded `serveN`/`Expect` cases run in a `std.thread` worker.
 - The tests prove the parity: an AOT fixture (`tests/native_build_*.oskl`,
   built and run by `tests/build_binary.cmake`) compares the compiled output with

@@ -2013,7 +2013,7 @@ if(BUILD_TESTING)
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_hosted_http_server"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/169_std_http_server.oskl"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/170_std_http_server.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
     set_tests_properties(oskel.build_hosted_http_server PROPERTIES TIMEOUT 180)
   endif()
@@ -7667,11 +7667,11 @@ endif()
   endif()
   # The HTTP server fixture and the worker/class regression both block on a
   # peer by design; a lost wake-up must fail the suite, not stall it.
-  if(TEST oskel.169_std_http_server)
-    set_tests_properties(oskel.169_std_http_server PROPERTIES TIMEOUT 60)
+  if(TEST oskel.170_std_http_server)
+    set_tests_properties(oskel.170_std_http_server PROPERTIES TIMEOUT 60)
   endif()
-  if(TEST oskel.170_std_thread_classes)
-    set_tests_properties(oskel.170_std_thread_classes PROPERTIES TIMEOUT 60)
+  if(TEST oskel.171_std_thread_classes)
+    set_tests_properties(oskel.171_std_thread_classes PROPERTIES TIMEOUT 60)
   endif()
   if(NOT WIN32)
     set_tests_properties(oskel.131_net_sockets PROPERTIES TIMEOUT 60)

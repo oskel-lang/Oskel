@@ -6237,7 +6237,7 @@ or TLS. Concurrency is composed from outside, by running `serveN` in a
 `std.thread` worker. The message model is text, so a body must be valid UTF-8.
 `DEFAULT_LIMIT` is 8 MiB and `DEFAULT_BACKLOG` is 64. Importing the module
 loads `std.internal.net`, so a freestanding or WebAssembly destination refuses
-the build by module name. `tests/169_std_http_server.oskl` is the loopback
+the build by module name. `tests/170_std_http_server.oskl` is the loopback
 fixture (VM and hosted AOT).
 
 ### 12.32 Regular expressions

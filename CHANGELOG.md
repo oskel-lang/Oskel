@@ -22,7 +22,7 @@ may change between minor versions.
   `Connection: close` and a byte-accurate `Content-Length`. The module is
   hosted-only (it imports `std.internal.net`), one request per connection and
   single-threaded; `std.thread` composes concurrency.
-  `tests/169_std_http_server.oskl` covers the VM and the hosted image, and the
+  `tests/170_std_http_server.oskl` covers the VM and the hosted image, and the
   freestanding/WebAssembly refusal plus the `.oskc` requirement are pinned too.
 - **`std.bytes`: 64-bit and IEEE-754 codecs.** The fixed-width family now
   covers 64-bit integers (`readU64LE`/`readU64BE`, `readI64LE`/`readI64BE`,
@@ -364,7 +364,7 @@ may change between minor versions.
   the first class construction in a `std.thread` worker after the main thread
   had constructed one indexed out of bounds and crashed. The child now copies
   the vector, which keeps the slots aligned;
-  `tests/170_std_thread_classes.oskl` pins a class and a `std.http.Request`
+  `tests/171_std_thread_classes.oskl` pins a class and a `std.http.Request`
   built in both threads.
 - **The arm64 runtime fixtures and the macOS arm64 build tests match the
   current runtime.** `assert(false, value)` renders a non-string message
