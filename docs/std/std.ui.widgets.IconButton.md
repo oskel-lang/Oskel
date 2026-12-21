@@ -24,8 +24,13 @@ changes the glyph and `withPadding` the square's inset.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -84,6 +89,10 @@ Returns the component with an accessibility role and label.
 
 Returns the component with its `disabled` flag set from `enabled`.
 
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
+
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
 Returns the component with its flex grow, shrink and basis factors set.
@@ -131,6 +140,10 @@ Places the widget at `x, y` with size `w, h`.
 #### `collect(out: array)`
 
 Appends the widget's display-list commands to `out`.
+
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
 
 #### `hitTest(x: int, y: int)`
 

@@ -49,6 +49,16 @@ the facade never re-exports it.
 
 ### `findById(node: any, id: string): any`
 
+### `collectLayer(node: any, out: array): void`
+
+### `fadeRange(out: array, from: int, to: int, alpha: double): void`
+
+### `tickRow(node: any): bool`
+
+### `rowHoverAlpha(node: any, index: int): double`
+
+### `fadeColor(color: int, alpha: double): int`
+
 ### `tickTransitions(node: any): bool`
 
 ### `collectWhere(node: any, predicate: function, out: array): void`
@@ -134,6 +144,8 @@ the facade never re-exports it.
 ### `roleCursor(role: string): string`
 
 ### `cursorKindOf(node: any): string`
+
+### `cursorKindAt(node: any, x: int, y: int): string`
 
 ### `disabledCursorTarget(node: any, x: int, y: int): any`
 

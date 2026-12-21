@@ -17293,8 +17293,9 @@ void emitReprInto(CodeGen& cg, CodeGen::Label label, CodeGen::Label sbAppend,
                   const DataBlob& textOpenBracket, const DataBlob& textCloseBracket,
                   const DataBlob& textOpenBrace, const DataBlob& textCloseBrace,
                   const DataBlob& textClassOpen, const DataBlob& textClassClose,
-                  const DataBlob& textEllipsis, const DataBlob& textError,
-                  const DataBlob& textCloseParen, const DataBlob& textPtr) {
+                  const DataBlob& textClassEmpty, const DataBlob& textEllipsis,
+                  const DataBlob& textError, const DataBlob& textCloseParen,
+                  const DataBlob& textPtr) {
   CodeGen::Label asInt = cg.newLabel();
   CodeGen::Label asBool = cg.newLabel();
   CodeGen::Label boolFalse = cg.newLabel();
@@ -17325,6 +17326,7 @@ void emitReprInto(CodeGen& cg, CodeGen::Label label, CodeGen::Label sbAppend,
   CodeGen::Label mapBody = cg.newLabel();
   CodeGen::Label mapEnd = cg.newLabel();
   CodeGen::Label mapPlainOpen = cg.newLabel();
+  CodeGen::Label classEmptyOpen = cg.newLabel();
   CodeGen::Label mapOpenDone = cg.newLabel();
   CodeGen::Label mapPlainClose = cg.newLabel();
   CodeGen::Label mapCloseDone = cg.newLabel();
@@ -17542,6 +17544,9 @@ void emitReprInto(CodeGen& cg, CodeGen::Label label, CodeGen::Label sbAppend,
   cg.movFromMem(R8, R12, kTableClassNameOffset);
   cg.testReg(R8);
   cg.jcc(Jcc::Eq, mapPlainOpen);
+  cg.movFromMem(R9, R12, kTableLengthOffset);
+  cg.testReg(R9);
+  cg.jcc(Jcc::Eq, classEmptyOpen);
   // `Persona { "name": "Ana" }`: the class name replaces the bare `{`.
   cg.movReg(Rdi, Rbx);
   cg.movReg(Rsi, R8);
@@ -17553,6 +17558,18 @@ void emitReprInto(CodeGen& cg, CodeGen::Label label, CodeGen::Label sbAppend,
   cg.movImm(Rdx, static_cast<std::int64_t>(textClassOpen.text.size()));
   cg.callLabel(sbAppend);
   cg.jmp(mapOpenDone);
+  cg.bind(classEmptyOpen);
+  // An instance with no fields prints `Empty {}`: one brace pair, no padding.
+  cg.movReg(Rdi, Rbx);
+  cg.movReg(Rsi, R8);
+  cg.addImm32(Rsi, static_cast<std::int32_t>(kStringDataOffset));
+  cg.movFromMem(Rdx, R8, 0);
+  cg.callLabel(sbAppend);
+  cg.movReg(Rdi, Rbx);
+  cg.leaRipLabel(Rsi, textClassEmpty.label);
+  cg.movImm(Rdx, static_cast<std::int64_t>(textClassEmpty.text.size()));
+  cg.callLabel(sbAppend);
+  cg.jmp(done);
   cg.bind(mapPlainOpen);
   cg.movReg(Rdi, Rbx);
   cg.leaRipLabel(Rsi, textOpenBrace.label);
@@ -24146,6 +24163,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob textOpenBrace = addText("{");
   DataBlob textClassOpen = addText(" { ");
   DataBlob textClassClose = addText(" }");
+  DataBlob textClassEmpty = addText(" {}");
   DataBlob textCloseBrace = addText("}");
   DataBlob textEllipsis = addText("...");
   DataBlob msgRangeBounds = addText(messages::kRangeBoundsMustBeIntegers);
@@ -25392,8 +25410,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitReprInto(cg, reprInto, sbAppend, sbAppendEscaped, sbAppendEscapedBytes,
                dtoaHandles.formatDouble, handles.dtoaBlock, dtoaSlot, textTrue, textFalse, textNil,
                textFunc, textComma, textColon, textOpenBracket, textCloseBracket, textOpenBrace,
-               textCloseBrace, textClassOpen, textClassClose, textEllipsis, textError,
-               textCloseParen, textPtr);
+               textCloseBrace, textClassOpen, textClassClose, textClassEmpty, textEllipsis,
+               textError, textCloseParen, textPtr);
   emitReprToString(cg, reprToString, sbNew, reprInto, handles.alloc, fail, msgOom);
   emitPrintRepr(cg, printRepr, entry.write, sbInit, reprInto);
   emitPrintValue(cg, handles.printValue, entry.write, fail, writeInt, dtoaHandles.formatDouble,

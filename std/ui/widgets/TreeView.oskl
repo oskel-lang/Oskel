@@ -285,9 +285,12 @@ class TreeView extends Component implements contracts.Interactive {
         } else if (index == self.selected) {
           internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
           self.selectedBackground, "", 0);
-        } else if (index == self.hoverIndex) {
-          internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
-          self.hoverBackground, "", 0);
+        } else {
+          let hover = internal.rowHoverAlpha(self, index);
+          if (hover > 0.0) {
+            internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+            internal.fadeColor(self.hoverBackground, hover), "", 0);
+          }
         }
       }
       var textColor = self.color;
@@ -785,6 +788,16 @@ class TreeView extends Component implements contracts.Interactive {
     let textX = self.x + self.padding + entry.depth * self.indent + self.indent;
     return [textX, rowY, self.w - (textX - self.x) - self.padding,
     self.rowHeight, self.editCaret * int(self.size * 0.6)];
+  }
+
+  // Every visible row answers a click, so the hand covers the rows and not
+  // the empty space under the last one.
+  /** Returns the pointer kind for `x, y`. */
+  fn cursorAt(x: int, y: int): string {
+    if (self._rowAt(x, y) >= 0) {
+      return "pointer";
+    }
+    return "";
   }
 
   fn _rowAt(x: int, y: int): int {

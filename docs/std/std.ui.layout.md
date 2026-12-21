@@ -45,8 +45,13 @@ The module is pure Oskel over the portable primitive surface, so the VM,
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -84,6 +89,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -133,6 +142,10 @@ Places the component at `x, y` with size `w, h`.
 
 Appends the widget's display-list commands to `out`.
 
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
+
 #### `hitTest(x: int, y: int)`
 
 Returns the deepest interactive widget at `x, y`, or `nil`.
@@ -173,8 +186,13 @@ Returns the widget with `padding` pixels of inner space.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -219,6 +237,10 @@ Returns the component with an accessibility role and label.
 
 Returns the widget with its `disabled` flag set from `enabled`.
 
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
+
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
 Returns the component with its flex grow, shrink and basis factors set.
@@ -266,6 +288,10 @@ Places the component at `x, y` with size `w, h`.
 #### `collect(out: array)`
 
 Appends the widget's display-list commands to `out`.
+
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
 
 #### `hitTest(x: int, y: int)`
 
@@ -335,8 +361,13 @@ top to bottom, so `columns` is the only structural parameter.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -376,6 +407,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -424,6 +459,10 @@ Places the component at `x, y` with size `w, h`.
 #### `collect(out: array)`
 
 Appends the widget's display-list commands to `out`.
+
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
 
 #### `hitTest(x: int, y: int)`
 
@@ -478,8 +517,13 @@ topmost widget wins.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -518,6 +562,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -566,6 +614,10 @@ Places the component at `x, y` with size `w, h`.
 #### `collect(out: array)`
 
 Appends the widget's display-list commands to `out`.
+
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
 
 #### `hitTest(x: int, y: int)`
 
@@ -620,8 +672,13 @@ viewport instead of shrink-wrapping its children.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -660,6 +717,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -708,6 +769,10 @@ Places the component at `x, y` with size `w, h`.
 #### `collect(out: array)`
 
 Appends the widget's display-list commands to `out`.
+
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
 
 #### `hitTest(x: int, y: int)`
 
@@ -753,8 +818,13 @@ Adds `child` at `x, y`.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -795,6 +865,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -843,6 +917,10 @@ Places the component at `x, y` with size `w, h`.
 #### `collect(out: array)`
 
 Appends the widget's display-list commands to `out`.
+
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
 
 #### `hitTest(x: int, y: int)`
 
@@ -893,8 +971,13 @@ container and takes no focus.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -937,6 +1020,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -985,6 +1072,10 @@ Places the component at `x, y` with size `w, h`.
 #### `collect(out: array)`
 
 Appends the widget's display-list commands to `out`.
+
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
 
 #### `hitTest(x: int, y: int)`
 
@@ -1046,8 +1137,13 @@ Returns the widget with `color` divider colour.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -1091,6 +1187,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -1139,6 +1239,10 @@ Places the component at `x, y` with size `w, h`.
 #### `collect(out: array)`
 
 Appends the widget's display-list commands to `out`.
+
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
 
 #### `hitTest(x: int, y: int)`
 
@@ -1204,8 +1308,13 @@ Returns the border layout with `child` in the east slot.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -1245,6 +1354,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -1293,6 +1406,10 @@ Places the component at `x, y` with size `w, h`.
 #### `collect(out: array)`
 
 Appends the widget's display-list commands to `out`.
+
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
 
 #### `hitTest(x: int, y: int)`
 
@@ -1342,8 +1459,13 @@ Adds `child` at `x, y`.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -1385,6 +1507,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -1433,6 +1559,10 @@ Places the component at `x, y` with size `w, h`.
 #### `collect(out: array)`
 
 Appends the widget's display-list commands to `out`.
+
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
 
 #### `hitTest(x: int, y: int)`
 
@@ -1490,8 +1620,13 @@ Returns the widget aligned along the main axis.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -1533,6 +1668,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the widget with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 
@@ -1581,6 +1720,10 @@ Places the component at `x, y` with size `w, h`.
 #### `collect(out: array)`
 
 Appends the widget's display-list commands to `out`.
+
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
 
 #### `hitTest(x: int, y: int)`
 

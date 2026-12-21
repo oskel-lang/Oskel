@@ -86,6 +86,7 @@ class Empty {
 
 var e = Empty();
 print(len(e), type(e), e.hello());
+print(e);
 
 // A constructor with an `init` writes its parameters over the filled values.
 class Point {

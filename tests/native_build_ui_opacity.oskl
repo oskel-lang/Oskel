@@ -1,0 +1,121 @@
+// `withOpacity` is the group alpha of a subtree, the way CSS `opacity` works on
+// an element: every colour the subtree paints carries the scaled alpha, so the
+// VM, a compiled image, WebAssembly and every renderer agree without a layer
+// command. A nested group multiplies, and an invisible one keeps its frame so
+// the siblings do not move.
+import std.ui as ui;
+import std.ui.widgets.internal as internal;
+
+fn check(ok: bool, what: string): void {
+  if (!ok) {
+    panic("opacity: " + what);
+  }
+}
+
+fn alphaOf(color: int): int {
+  return (color >> 24) & 0xFF;
+}
+
+// The first command of `kind` whose frame is exactly `node`'s.
+fn commandOf(commands: array, kind: string, node: any): any {
+  for command in commands {
+    if (command.kind == kind && command.x == node.x && command.y == node.y &&
+    command.w == node.w && command.h == node.h) {
+      return command;
+    }
+  }
+  return nil;
+}
+
+// The text command that carries `text`: a text is drawn centred in its frame,
+// so its bounds are not the widget's.
+fn textOf(commands: array, text: string): any {
+  for command in commands {
+    if (command.kind == "text" && command.text == text) {
+      return command;
+    }
+  }
+  return nil;
+}
+
+fn countAt(commands: array, node: any): int {
+  var count = 0;
+  for command in commands {
+    if (command.x == node.x && command.y == node.y && command.w == node.w &&
+    command.h == node.h) {
+      count = count + 1;
+    }
+  }
+  return count;
+}
+
+// The setter clamps instead of trusting the caller.
+let clamped = ui.Text("Clamp", 14);
+check(clamped.withOpacity(2.0).opacity == 1.0, "above one clamps");
+check(clamped.withOpacity(-1.0).opacity == 0.0, "below zero clamps");
+check(clamped.withOpacity(0.25).opacity == 0.25, "a value in range is kept");
+
+// A group at half opacity halves every colour it paints, text included.
+let label = ui.Text("Body", 14);
+let card = ui.Card("Title", label).withOpacity(0.5);
+let outside = ui.Button("Outside", () => {});
+let column = ui.Column(8, [card, outside]);
+let root = ui.Window("Opacity", 240, 240, column);
+ui.layout(root, 240, 240);
+let commands = ui.commands(root);
+let cardRect = commandOf(commands, "rect", card);
+check(cardRect != nil, "the card paints a rect");
+check(alphaOf(cardRect.color) == 127, "half opacity is 127");
+let bodyText = textOf(commands, "Body");
+check(bodyText != nil, "the label paints text");
+check(alphaOf(bodyText.color) == 127, "the text is faded too");
+let outsideRect = commandOf(commands, "rect", outside);
+check(alphaOf(outsideRect.color) == 255, "a sibling outside the group is opaque");
+
+// A nested group multiplies, because the inner fade has already run.
+let deep = ui.Text("Deep", 14).withOpacity(0.5);
+let inner = ui.Column(0, [deep]).withOpacity(0.5);
+let outer = ui.Column(0, [inner]);
+let nestedRoot = ui.Window("Nested", 160, 120, outer);
+ui.layout(nestedRoot, 160, 120);
+check(alphaOf(textOf(ui.commands(nestedRoot), "Deep").color) == 63,
+"nested groups multiply");
+
+// A gradient and a shadow are colours too.
+let accent = ui.Button("Accent", () => {})
+.withGradient(0xFF00AA00)
+.withShadow(0x55000000, 8, 2);
+let plain = ui.Text("Plain", 14);
+let shaded = ui.Column(0, [accent, plain]).withOpacity(0.5);
+let shadedRoot = ui.Window("Shaded", 200, 160, shaded);
+ui.layout(shadedRoot, 200, 160);
+let accentRect = commandOf(ui.commands(shadedRoot), "rect", accent);
+check(accentRect != nil, "the button paints a rect");
+check(alphaOf(accentRect.style.gradientTo) == 127, "the gradient end fades");
+check(alphaOf(accentRect.style.shadowColor) == 42, "the shadow fades");
+
+// A group at zero paints nothing and keeps its frame, so the sibling below it
+// does not move.
+let hiddenCard = ui.Card("Hidden", ui.Text("Gone", 14)).withOpacity(0.0);
+let below = ui.Button("Below", () => {});
+let hiddenColumn = ui.Column(8, [hiddenCard, below]);
+let hiddenRoot = ui.Window("Hidden", 240, 240, hiddenColumn);
+ui.layout(hiddenRoot, 240, 240);
+let shownCard = ui.Card("Hidden", ui.Text("Gone", 14));
+let shownColumn = ui.Column(8, [shownCard, ui.Button("Below", () => {})]);
+let shownRoot = ui.Window("Hidden", 240, 240, shownColumn);
+ui.layout(shownRoot, 240, 240);
+check(countAt(ui.commands(hiddenRoot), hiddenCard) == 0,
+"an invisible group paints nothing");
+check(below.y == shownColumn.children[1].y, "an invisible group keeps its frame");
+
+// The fade is the display list's own business: `damage` sees it as a colour
+// change, so only the group's area is repainted.
+let before = ui.commands(root);
+card.withOpacity(0.75);
+let after = ui.commands(root);
+let dirty = ui.damage(before, after, 240, 240);
+check(dirty[2] > dirty[0] && dirty[3] > dirty[1], "the change has bounds");
+check(dirty[3] - dirty[1] < 240, "the repaint does not cover the whole frame");
+
+print("opacity ok");

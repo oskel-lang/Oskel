@@ -866,7 +866,7 @@ fn layoutWith(root: any, width: int, height: int, measure: function): void {
 fn commands(root: any): array {
   _applyRootFont(root);
   let out = internal.beginFreshCommands();
-  root.collect(out);
+  internal.collectLayer(root, out);
   return out;
 }
 
@@ -882,7 +882,7 @@ fn commands(root: any): array {
 fn commandsReused(root: any): array {
   _applyRootFont(root);
   let out = internal.beginReusedCommands();
-  root.collect(out);
+  internal.collectLayer(root, out);
   return internal.endReusedCommands(out);
 }
 
@@ -1022,7 +1022,7 @@ fn hitTest(root: any, x: int, y: int): any {
 fn cursorAt(root: any, x: int, y: int): string {
   let hit = root.hitTest(x, y);
   if (hit != nil) {
-    let kind = internal.cursorKindOf(hit);
+    let kind = internal.cursorKindAt(hit, x, y);
     if (kind != "") {
       return kind;
     }

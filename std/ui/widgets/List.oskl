@@ -43,7 +43,6 @@ class List extends Component implements contracts.Interactive {
     self.selected = selected;
     self.onSelect = onSelect;
     // A row is a target, so the hand follows the pointer over the strip.
-    self.cursorKind = "pointer";
     if (len(self.items) == 0) {
       self.selected = -1;
     } else if (self.selected >= len(self.items)) {
@@ -206,9 +205,12 @@ class List extends Component implements contracts.Interactive {
         if (index == self.selected) {
           internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
           self.selectedBackground, "", 0);
-        } else if (index == self.hoverIndex) {
-          internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
-          self.hoverBackground, "", 0);
+        } else {
+          let hover = internal.rowHoverAlpha(self, index);
+          if (hover > 0.0) {
+            internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+            internal.fadeColor(self.hoverBackground, hover), "", 0);
+          }
         }
       }
       var textColor = self.color;
@@ -397,6 +399,17 @@ class List extends Component implements contracts.Interactive {
   /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     return false;
+  }
+
+  // A row is the target, not the list: the hand appears over a selectable row
+  // and the arrow over the padding and the space below the last row, which is
+  // how a web list behaves.
+  /** Returns the pointer kind for `x, y`. */
+  fn cursorAt(x: int, y: int): string {
+    if (self.onSelect != nil && self._rowAt(x, y) >= 0) {
+      return "pointer";
+    }
+    return "";
   }
 
   fn _rowAt(x: int, y: int): int {

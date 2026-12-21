@@ -390,10 +390,13 @@ class MenuBar extends Component implements contracts.Interactive {
         internal.push(out, "rect", self.labelX[i] - int(self.gap / 2), self.y,
         self.labelWidths[i] + self.gap, self.h,
         self.activeBackground, "", 0);
-      } else if (i == self.hoverIndex && !self._menuDisabled(i)) {
-        internal.push(out, "rect", self.labelX[i] - int(self.gap / 2), self.y,
-        self.labelWidths[i] + self.gap, self.h,
-        self.hoverBackground, "", 0);
+      } else if (!self._menuDisabled(i)) {
+        let hover = internal.rowHoverAlpha(self, i);
+        if (hover > 0.0) {
+          internal.push(out, "rect", self.labelX[i] - int(self.gap / 2), self.y,
+          self.labelWidths[i] + self.gap, self.h,
+          internal.fadeColor(self.hoverBackground, hover), "", 0);
+        }
       }
       var textColor = self.color;
       if (self._menuDisabled(i)) {
@@ -410,7 +413,7 @@ class MenuBar extends Component implements contracts.Interactive {
     if (self.openIndex >= 0) {
       let child = self.menus[self.openIndex];
       if (child != nil) {
-        child.collect(out);
+        internal.collectLayer(child, out);
       }
     }
   }
