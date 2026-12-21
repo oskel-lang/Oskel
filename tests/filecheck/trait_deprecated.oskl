@@ -1,0 +1,27 @@
+// `trait` is a deprecated alias of `interface` (design decision D15): the two
+// spellings still declare the same contract, and the alias reports a warning
+// pointing at its keyword.
+//
+// RUN: %oskel -c %s
+// EXIT: 0
+// CHECK: {{.*}}:15:1: warning: 'trait' is deprecated; write 'interface'
+// CHECK-NEXT:   |
+// CHECK-NEXT: 15 | trait Drawable {
+// CHECK-NEXT:   | ^
+interface Shape {
+  fn area(): double;
+}
+
+trait Drawable {
+  fn draw(): string;
+}
+
+class Box implements Shape, Drawable {
+  w: double;
+  fn init(w: double): void { self.w = w; }
+  fn area(): double { return self.w * self.w; }
+  fn draw(): string { return "box"; }
+}
+
+let b = Box(2.0);
+print(b.area(), b.draw());

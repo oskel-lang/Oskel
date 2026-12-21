@@ -436,6 +436,7 @@ struct AotRuntimeHandles {
   CodeGen::Label arraySliceMethod;     // AotValue oskel_builtin_array_slice(...)
   CodeGen::Label arrayConcatMethod;    // AotValue oskel_builtin_array_concat(...)
   CodeGen::Label arrayReversedMethod;  // AotValue oskel_builtin_array_reversed(...)
+  CodeGen::Label arrayReverseMethod;   // AotValue oskel_builtin_array_reverse(...)
   CodeGen::Label arrayCloneMethod;     // AotValue oskel_builtin_array_clone(...)
   /**
    * The callback-taking array methods (PHASE 7c.3h). Unlike the bodies above,
