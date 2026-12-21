@@ -70,7 +70,7 @@ class Panel extends Component {
   fn collect(out: array) {
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
     self.background, "", 0, self.radius);
-    self.child.collect(out);
+    internal.collectLayer(self.child, out);
   }
 
   /** Returns the deepest interactive widget at `x, y`, or `nil`. */

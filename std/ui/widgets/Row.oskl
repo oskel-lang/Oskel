@@ -66,7 +66,7 @@ class Row extends Component {
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     for index in internal.paintOrder(self.children) {
-      self.children[index].collect(out);
+      internal.collectLayer(self.children[index], out);
     }
   }
 

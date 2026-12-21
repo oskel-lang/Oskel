@@ -3879,6 +3879,16 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_row_fade.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # `withOpacity` is the group alpha of a subtree: every colour it paints
+    # carries the scaled alpha, a nested group multiplies, a gradient and a
+    # shadow fade with it, and a group at zero keeps its frame.
+    add_test(NAME oskel.build_binary_ui_opacity
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_ui_opacity"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_opacity.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # `commandsReused` rebuilds the display list into the buffer from two
     # frames ago: the list must equal what `commands` answers, a dropped style
     # must not survive in a reused command, and the two buffers must stay

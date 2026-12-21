@@ -413,7 +413,7 @@ class MenuBar extends Component implements contracts.Interactive {
     if (self.openIndex >= 0) {
       let child = self.menus[self.openIndex];
       if (child != nil) {
-        child.collect(out);
+        internal.collectLayer(child, out);
       }
     }
   }

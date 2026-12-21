@@ -365,6 +365,46 @@ fn findById(node: any, id: string): any {
 // Advances the hover and press fade of every widget in the tree, without
 // building a list: the window loop calls this once per frame, and an idle tree
 // answers false after one field comparison per node.
+// Collects `node` into `out` with the node's own opacity applied to the whole
+// subtree. `collect` is depth first, so the commands the node appends are one
+// contiguous range: collecting first and fading the range after is exact for
+// every command, gradient and shadow included, and a nested layer multiplies
+// because the inner fade has already run.
+fn collectLayer(node: any, out: array): void {
+  let alpha = node.opacity;
+  if (alpha == nil || alpha >= 1.0) {
+    node.collect(out);
+    return;
+  }
+  if (alpha <= 0.0) {
+    return;
+  }
+  let from = len(out);
+  node.collect(out);
+  fadeRange(out, from, len(out), alpha);
+}
+
+// Scales the alpha of every colour in `out[from..to)`.
+fn fadeRange(out: array, from: int, to: int, alpha: double): void {
+  var i = from;
+  while (i < to) {
+    let command = out[i];
+    if (command.color != nil && command.color != 0) {
+      command.color = fadeColor(command.color, alpha);
+    }
+    if (command.style != nil) {
+      let style = command.style;
+      if (style.gradientTo != nil && style.gradientTo != 0) {
+        style.gradientTo = fadeColor(style.gradientTo, alpha);
+      }
+      if (style.shadowColor != nil && style.shadowColor != 0) {
+        style.shadowColor = fadeColor(style.shadowColor, alpha);
+      }
+    }
+    i = i + 1;
+  }
+}
+
 // The row fade, driven from the walk rather than from the widget: only a row
 // widget has a `hoverIndex`, and the walk already visits every node. A missing
 // field reads as nil, so a node that paints no rows is skipped.

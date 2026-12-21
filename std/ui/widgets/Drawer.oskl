@@ -183,7 +183,7 @@ class Drawer extends Component implements contracts.Interactive {
     self.panelY + 1, self.panelW - 2, self.panelH - 2, self.background,
     "", 0, self.radius > 1 ? self.radius - 1 : 0);
     _ = internal.withCorners(inner, corners);
-    self.child.collect(out);
+    internal.collectLayer(self.child, out);
   }
 
   /** Returns the deepest interactive widget at `x, y`, or `nil`. */

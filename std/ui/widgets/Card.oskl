@@ -129,6 +129,6 @@ class Card extends Panel {
         _ = internal.withTextStyle(title, self.titleWeight, 0, 0);
       }
     }
-    self.child.collect(out);
+    internal.collectLayer(self.child, out);
   }
 }

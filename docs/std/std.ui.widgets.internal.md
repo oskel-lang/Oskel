@@ -49,6 +49,10 @@ the facade never re-exports it.
 
 ### `findById(node: any, id: string): any`
 
+### `collectLayer(node: any, out: array): void`
+
+### `fadeRange(out: array, from: int, to: int, alpha: double): void`
+
 ### `tickRow(node: any): bool`
 
 ### `rowHoverAlpha(node: any, index: int): double`
