@@ -564,8 +564,7 @@ int linkHostedSharedObject(const std::string& objectPath, const std::string& out
     } else {
       importLib += ".lib";
     }
-    command +=
-        " /Fe:" + shellQuote(output) + " /link /DLL /IMPLIB:" + shellQuote(importLib);
+    command += " /Fe:" + shellQuote(output) + " /link /DLL /IMPLIB:" + shellQuote(importLib);
     for (const std::string& name : exports) {
       command += " /EXPORT:" + shellQuote(name);
     }
