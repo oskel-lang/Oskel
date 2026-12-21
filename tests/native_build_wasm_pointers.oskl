@@ -11,22 +11,22 @@
 var s = cstring("hello");
 print("len", byteLen(s));
 print("text", cstr(s));
-print("bytes", loadByte(s, 0), loadByte(s, 1), loadByte(s, 4));
+print("bytes", byteLoad(s, 0), byteLoad(s, 1), byteLoad(s, 4));
 print("type", type(s));
-print("nul", loadByte(s, 5) == 0);
+print("nul", byteLoad(s, 5) == 0);
 print("render", s);
 print("repr", repr(s));
 
 var b = buffer(4);
-print("zeroed", byteLen(b), loadByte(b, 0), loadByte(b, 3));
+print("zeroed", byteLen(b), byteLoad(b, 0), byteLoad(b, 3));
 // A buffer yields every byte to `cstr`, NULs included, so an untouched one is
 // four zero bytes rather than the empty string.
 print("raw", len(cstr(b)));
-storeByte(b, 0, 65);
-storeByte(b, 1, 66);
-storeByte(b, 3, 90);
+byteStore(b, 0, 65);
+byteStore(b, 1, 66);
+byteStore(b, 3, 90);
 print("filled", byteLen(b), cstr(b));
-print("round", loadByte(b, 0), loadByte(b, 1), loadByte(b, 3));
+print("round", byteLoad(b, 0), byteLoad(b, 1), byteLoad(b, 3));
 print("btype", type(b), b);
 print("brepr", repr(b));
 

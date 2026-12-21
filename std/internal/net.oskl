@@ -86,25 +86,25 @@ fn ipv4AddressValue(value: int, port: int): ptr {
   }
   let bytes = buffer(SOCKADDR_IN_BYTES);
   if (platform() == "macos") {
-    storeByte(bytes, 0, SOCKADDR_IN_BYTES);
-    storeByte(bytes, 1, AF_INET);
+    byteStore(bytes, 0, SOCKADDR_IN_BYTES);
+    byteStore(bytes, 1, AF_INET);
   } else {
-    storeByte(bytes, 0, AF_INET & 255);
-    storeByte(bytes, 1, (AF_INET >> 8) & 255);
+    byteStore(bytes, 0, AF_INET & 255);
+    byteStore(bytes, 1, (AF_INET >> 8) & 255);
   }
-  storeByte(bytes, 2, (port >> 8) & 255);
-  storeByte(bytes, 3, port & 255);
-  storeByte(bytes, 4, (value >> 24) & 255);
-  storeByte(bytes, 5, (value >> 16) & 255);
-  storeByte(bytes, 6, (value >> 8) & 255);
-  storeByte(bytes, 7, value & 255);
+  byteStore(bytes, 2, (port >> 8) & 255);
+  byteStore(bytes, 3, port & 255);
+  byteStore(bytes, 4, (value >> 24) & 255);
+  byteStore(bytes, 5, (value >> 16) & 255);
+  byteStore(bytes, 6, (value >> 8) & 255);
+  byteStore(bytes, 7, value & 255);
   return bytes;
 }
 
 // The port in a `sockaddr_in`, in host order.
 /** Returns the port of a packed `sockaddr_in`. */
 fn addressPort(addr: ptr): int {
-  return loadByte(addr, 2) * 256 + loadByte(addr, 3);
+  return byteLoad(addr, 2) * 256 + byteLoad(addr, 3);
 }
 
 // The port `fd` is bound to, or `SOCKET_ERROR` when the query fails.
@@ -112,7 +112,7 @@ fn addressPort(addr: ptr): int {
 fn localPort(fd: int): int {
   let addr = buffer(SOCKADDR_IN_BYTES);
   let length = buffer(SOCKLEN_BYTES);
-  storeByte(length, 0, SOCKADDR_IN_BYTES);
+  byteStore(length, 0, SOCKADDR_IN_BYTES);
   if (getsockname(fd, addr, length) != 0) {
     return SOCKET_ERROR;
   }
@@ -150,8 +150,8 @@ fn connectHost(fd: int, host: string, port: int): int {
 
 // One little-endian 32-bit field of a C struct, read byte by byte.
 fn _readInt32(p: ptr, at: int): int {
-  return loadByte(p, at) | (loadByte(p, at + 1) << 8) | (loadByte(p, at + 2) << 16) |
-  (loadByte(p, at + 3) << 24);
+  return byteLoad(p, at) | (byteLoad(p, at + 1) << 8) | (byteLoad(p, at + 2) << 16) |
+  (byteLoad(p, at + 3) << 24);
 }
 
 // One 64-bit pointer field of a C struct, read byte by byte. The Oskel `int`
@@ -161,7 +161,7 @@ fn _readPtr(p: ptr, at: int): int {
   var shift = 0;
   var i = 0;
   while (i < 8) {
-    value = value | (loadByte(p, at + i) << shift);
+    value = value | (byteLoad(p, at + i) << shift);
     shift = shift + 8;
     i = i + 1;
   }
@@ -178,7 +178,7 @@ fn _readPtr(p: ptr, at: int): int {
 fn resolveIPv4(host: string): int {
   let res = buffer(8);
   for i in 0..8 {
-    storeByte(res, i, 0);
+    byteStore(res, i, 0);
   }
   if (getaddrinfo(host, nil, nil, res) != 0) {
     return SOCKET_ERROR;
@@ -193,8 +193,8 @@ fn resolveIPv4(host: string): int {
     if (_readInt32(node, 4) == AF_INET) {
       let addrAt = platform() == "linux" ? 24 : 32;
       memcpy(sockaddr, intToPtr(_readPtr(node, addrAt)), SOCKADDR_IN_BYTES);
-      value = (loadByte(sockaddr, 4) << 24) | (loadByte(sockaddr, 5) << 16) |
-      (loadByte(sockaddr, 6) << 8) | loadByte(sockaddr, 7);
+      value = (byteLoad(sockaddr, 4) << 24) | (byteLoad(sockaddr, 5) << 16) |
+      (byteLoad(sockaddr, 6) << 8) | byteLoad(sockaddr, 7);
       break;
     }
     current = _readPtr(node, 40);
@@ -299,7 +299,7 @@ fn recvSomeBytes(fd: int, maxBytes: int): array {
   let values = [];
   var i = 0;
   while (i < n) {
-    values.push(loadByte(data, i));
+    values.push(byteLoad(data, i));
     i = i + 1;
   }
   return values;
@@ -350,7 +350,7 @@ fn recvUntilCloseBytes(fd: int, limit: int, who: string): array {
     }
     var i = 0;
     while (i < n) {
-      values.push(loadByte(data, i));
+      values.push(byteLoad(data, i));
       i = i + 1;
     }
     total = total + n;

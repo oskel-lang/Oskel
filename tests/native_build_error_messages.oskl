@@ -12,15 +12,15 @@ fn show(label: string, body: function): void {
   print(label + ": " + r.error.message);
 }
 
-// --- loadByte / storeByte: the index type is checked before the handle kind ---
-show("load type", () => loadByte("x", "y"));
+// --- byteLoad / byteStore: the index type is checked before the handle kind ---
+show("load type", () => byteLoad("x", "y"));
 let buf = cstring("abcdefgh");
-show("load range", () => loadByte(buf, 9));
-show("load negative", () => loadByte(buf, -1));
-show("store type", () => storeByte("x", "y", 0));
+show("load range", () => byteLoad(buf, 9));
+show("load negative", () => byteLoad(buf, -1));
+show("store type", () => byteStore("x", "y", 0));
 let mem = buffer(4);
-show("store range", () => storeByte(mem, 9, 0));
-show("store negative", () => storeByte(mem, -1, 0));
+show("store range", () => byteStore(mem, 9, 0));
+show("store negative", () => byteStore(mem, -1, 0));
 
 // --- array and string index: the original index, then the real length -------
 let arr = [1, 2, 3];
