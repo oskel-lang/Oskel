@@ -3114,6 +3114,15 @@ corpus are clean.
 - The end of a top-level chunk calls `__oskel_async_drain` before `HALT`, so
   `async fn main` runs without a top-level `await`. `compileModuleBody` does
   not drain, so a module's tasks wait for the root chunk.
+- A body that **raises** rejects its future (PHASE 11.2.7): `__oskel_async_step`
+  runs the step under `pcall`, and every `await` path -- the straight-line one
+  in `compileAwait` and the resume dispatch in `emitAsyncDispatch` -- answers
+  `$error` instead of re-raising, so `panic`, an out-of-range index and a
+  failing builtin reach the waiter as an error value. Do not put the `panic`
+  back on those paths: the scheduler would kill the process on a body that
+  raised, which the design's §7 forbids, and `tests/native_build_async_errors.oskl`
+  pins the behaviour on the VM, the hosted image and WebAssembly. A rejection
+  nobody observed is still reported at the end of the script.
 - `compileAwait` must leave its result in the **operand's own register**, like
   `a!!`, and free only the registers above it. Allocating a fresh result
   register makes a call argument list non-contiguous and fails with "internal

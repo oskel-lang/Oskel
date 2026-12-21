@@ -1,13 +1,19 @@
 // expect-exit: 70
-// A spawned task that settles with an error value and is never awaited is an
-// unhandled rejection; the end-of-script check reports it.
+// expect-message: async: unhandled rejection: boom
+// A spawned task that settles with an error value, or raises, and is never
+// awaited is an unhandled rejection; the end-of-script check reports it.
 
-async fn fail(): error {
+async fn failValue(): error {
   return error("boom");
 }
 
+async fn failRaised(): int {
+  panic("boom");
+}
+
 async fn main(): void {
-  spawn fail();
+  spawn failValue();
+  spawn failRaised();
 }
 
 main();
