@@ -264,6 +264,30 @@ void Encoder::sdiv(int rd, int rn, int rm) {
        (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
 }
 
+void Encoder::lslv(int rd, int rn, int rm) {
+  requireReg(rd);
+  requireReg(rn);
+  requireReg(rm);
+  emit(0x9AC02000u | (static_cast<std::uint32_t>(rm) << 16) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::lsrv(int rd, int rn, int rm) {
+  requireReg(rd);
+  requireReg(rn);
+  requireReg(rm);
+  emit(0x9AC02400u | (static_cast<std::uint32_t>(rm) << 16) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::asrv(int rd, int rn, int rm) {
+  requireReg(rd);
+  requireReg(rn);
+  requireReg(rm);
+  emit(0x9AC02800u | (static_cast<std::uint32_t>(rm) << 16) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
 void Encoder::lslImm(int rd, int rn, int shift) {
   requireReg(rd);
   requireReg(rn);
@@ -490,6 +514,8 @@ void Encoder::cbnz(int rt, Label label) {
 void Encoder::ret() { emit(0xD65F03C0u); }
 
 void Encoder::blr(int rn) { emit(0xD63F0000u | ((static_cast<std::uint32_t>(rn) & 31u) << 5)); }
+
+void Encoder::br(int rn) { emit(0xD61F0000u | ((static_cast<std::uint32_t>(rn) & 31u) << 5)); }
 
 void Encoder::align(std::size_t boundary) {
   while (code_.size() % boundary != 0) code_.push_back(0);

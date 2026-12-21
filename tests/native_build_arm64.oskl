@@ -418,3 +418,27 @@ print(nums.filter((v: any) => v % 2 == 0).map((v: any) => v * v));
 var total = 0;
 nums.each((v: any) => { total = total + v; });
 print(total);
+
+// `**` and the bitwise operators: the integer path, the float/double path the
+// VM promotes through, the exponent rules (`x ** 0` is 1, `0 ** 0` is 1, a
+// negative exponent leaves the integer domain) and the shift range.
+print(2 ** 3, 2 ** 0, 0 ** 0, 2 ** -1, 2.0 ** 3, 2 ** 3.0, 1.5 ** 2, (-2) ** 3);
+print(6 & 3, 6 | 3, 6 ^ 3, ~0, 1 << 4, 256 >> 4, -8 >> 1, 1 << 63);
+print(7 % 3, -7 % 3, 7.5 % 2, -7.5 % 2, 2 ** 62, 3 ** 40);
+print(1 < 2, 2 <= 2, 3 > 2, 3 >= 4, "a" < "b", "b" <= "a");
+print(1 == 1.0, 1 != 1.0, true == true, nil == nil);
+print([1] + [2], [1] + [], [] + [2], [1, 2] + [3, 4]);
+
+// `==` is structural for arrays and maps, and a different tag is false rather
+// than an error (the VM's `equals`): the numeric promotion still applies
+// inside a container, and an error compares by code and text.
+print([1] == [1], [1] == [2], [] == [], [1] == [1, 2], [1] == 1, 1 == [1]);
+print({a: 1} == {a: 1}, {a: 1} == {a: 2}, {} == {}, {a: 1} == {b: 1});
+print([1, [2, 3]] == [1, [2, 3]], [1, [2, 3]] == [1, [2, 4]]);
+print({"k": [1, {n: 2}]} == {"k": [1, {n: 2}]}, {"k": [1, {n: 2}]} == {"k": [1, {n: 3}]});
+print([1.0] == [1], [true, nil, "s"] == [true, nil, "s"]);
+let e1 = error("m", 1);
+let e2 = error("m", 1);
+print(e1 == e2, [e1] == [e2]);
+let selfref = [1];
+print(selfref == selfref, [selfref] == [selfref]);

@@ -112,6 +112,10 @@ static void testInstructions() {
              [](arm64::Encoder& e) { e.lsrImm(0, 1, 3); });
   expectWord("asr x0, x1, #3", 0x9343FC20u,
              [](arm64::Encoder& e) { e.asrImm(0, 1, 3); });
+  // The variable forms: `sf 00 11010110 Rm 001000|001001|001010 Rn Rd`.
+  expectWord("lslv x0, x1, x2", 0x9AC22020u, [](arm64::Encoder& e) { e.lslv(0, 1, 2); });
+  expectWord("lsrv x0, x1, x2", 0x9AC22420u, [](arm64::Encoder& e) { e.lsrv(0, 1, 2); });
+  expectWord("asrv x0, x1, x2", 0x9AC22820u, [](arm64::Encoder& e) { e.asrv(0, 1, 2); });
 
   expectWord("ldr x0, [x1, #8]", 0xF9400420u,
              [](arm64::Encoder& e) { e.ldrUoff(0, 1, 8); });
@@ -127,6 +131,8 @@ static void testInstructions() {
              [](arm64::Encoder& e) { e.ldpOff(0, 1, 2, 2); });
 
   expectWord("ret", 0xD65F03C0u, [](arm64::Encoder& e) { e.ret(); });
+  expectWord("blr x0", 0xD63F0000u, [](arm64::Encoder& e) { e.blr(0); });
+  expectWord("br x11", 0xD61F0160u, [](arm64::Encoder& e) { e.br(11); });
   expectWord("svc #0", 0xD4000001u, [](arm64::Encoder& e) { e.svc(0); });
 }
 

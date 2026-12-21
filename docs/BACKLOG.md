@@ -374,7 +374,18 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `emitFailPrefix`) prints `oskel: FILE:LINE:COL: ` before the message, the
     x86-64 prefix; the blobs exist only when the image carries a path, so
     `--no-source-positions` keeps it byte for byte. The snippet and the bounded
-    `stack trace:` are still missing. The index message does not quote its
+    `stack trace:` are still missing, and a helper body that reuses `x22` as
+    scratch passes no base, so its failure names no position at all (the
+    array-helper bodies can, because their prologue parks the base at
+    `[x29-24]`). `pcall` is not lowered: the design is a handler record in a
+    hidden slot (`previous`, `sp`, `x29`, resume address, message bytes and
+    length, the three result slots) that `oskel_fail` jumps back through, and
+    one call works -- `pcall(() => 1/0)` answers `{ok, value, error}` exactly --
+    but a *second* `pcall` after a caught one calls a pointer into the
+    abandoned record instead of the closure, so the caller's register window is
+    still being damaged somewhere on the resume path; unblocks on a write watch
+    of the caller's slot 0 under the Unicorn harness, which now takes
+    `A64_WRITE_WATCH=<addr>:<size>`. The index message does not quote its
     value yet: the VM says `array index 9 out of range (length 1)` and the image
     `arm64: an array index is out of range`, so a fixture compares the position
     and the sentence, not the tail. The `macos-latest` job is red on three
