@@ -10066,11 +10066,10 @@ void emitCallUnboundBody(CodeGen& cg, CodeGen::Label label) {
   cg.movReg(R10, Rsi);  // argc, declared arguments only
   cg.movToMem(Rbp, kBody, Rdx);
   cg.movReg(R11, R10);
-  cg.addImm32(R11, 1);
-  cg.shlImm8(R11, 4);  // bytes = (argc + 1) * 16
+  cg.shlImm8(R11, 4);  // bytes = argc * 16
   cg.movToMem(Rbp, kBytes, R11);
   cg.subReg(Rsp, R11);
-  cg.movReg(R8, Rsp);  // window base: the receiver's slot
+  cg.movReg(R8, Rsp);  // the fresh window's lowest slot
   cg.movReg(R10, R8);
   cg.movFromMem(R11, Rbp, kBytes);
   cg.addReg(R10, R11);
@@ -10092,17 +10091,14 @@ void emitCallUnboundBody(CodeGen& cg, CodeGen::Label label) {
   cg.addImm32(Rcx, 16);
   cg.jmp(copyLoop);
   cg.bind(copyDone);
-  // The receiver is the trailing argument, at the window's lowest slot.
-  cg.movReg(Rdx, Rsi);
-  cg.shlImm8(Rdx, 4);
-  cg.movReg(Rax, R10);
-  cg.subReg(Rax, Rdx);
-  cg.movToMem(Rax, 0, Rbx);
-  cg.movToMem(Rax, 8, R12);
+  // PHASE 14.22: the receiver rides in rdx:rcx, not as a trailing argument, so
+  // the window is exactly the declared arguments and a site that already holds
+  // the receiver in registers calls the body without this helper at all.
   cg.movReg(Rdi, R10);
-  cg.addImm32(Rsi, 1);  // argc + the receiver
-  cg.movFromMem(Rdx, Rbp, kBody);
-  cg.movFromMem(R11, Rdx, 0);  // the body's code pointer
+  cg.movReg(Rdx, Rbx);
+  cg.movReg(Rcx, R12);
+  cg.movFromMem(R11, Rbp, kBody);
+  cg.movFromMem(R11, R11, 0);  // the body's code pointer
   cg.callReg(R11);
   cg.movFromMem(R11, Rbp, kBytes);
   cg.addReg(Rsp, R11);           // drop the window
