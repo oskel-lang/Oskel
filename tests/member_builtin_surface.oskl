@@ -14,7 +14,7 @@ print(text.byteAt(0), text.byteSlice(0, 2), text.byteIndexOf(ord("l")));
 print(text.padStart(7, "."), text.padEnd(7, "."));
 print("   x ".trim(), "   x ".trimStart(), " x   ".trimEnd());
 print("a-b".replace("-", "+"), "a-b".replaceFirst("-", "+"));
-print("7".parseIntAt(0), "2.5".parseDoubleAt(0));
+print("7".parseIntAtByte(0), "2.5".parseDoubleAtByte(0));
 
 let xs: array = [3, 1, 2];
 print(xs.length, xs.join(","), xs.contains(1), xs.indexOf(2));

@@ -23,10 +23,13 @@
   import std.collections.HashMap;     // HashMap(...)
   import std.collections.TreeMap;     // TreeMap(...)
   import std.collections.TreeMultiSet; // TreeMultiSet(...)
+  import std.collections.SortedMultiSet; // SortedMultiSet(...)
   import std.collections.SkipListSet; // SkipListSet(...)
   import std.collections.SkipListMap; // SkipListMap(...)
   import std.collections.Bimap;       // Bimap(...)
+  import std.collections.Table;       // Table(...)
   import std.collections.TrieMap;     // TrieMap(...)
+  import std.collections.TrieSet;     // TrieSet(...)
   import std.collections.*;           // every class and free function
   ```
 
@@ -38,8 +41,9 @@
   `std.thread`, so a program that only needs the portable collections must not
   import that facade.
 
-  `ArrayDeque`, `LinkedQueue`, `LinkedStack`, `Multiset` and `TreeMultiSet`
-  are conventional spellings of `Deque`, `Queue`, `Stack`, `Bag` and `TreeBag`.
+  `ArrayDeque`, `LinkedQueue`, `LinkedStack`, `Multiset`, `TreeMultiSet`,
+  `SortedMultiSet` and `TrieSet` are conventional spellings of `Deque`, `Queue`,
+  `Stack`, `Bag`, `TreeBag` and `Trie`.
   They delegate to the same implementation, so the two names cannot drift
   apart; `ConcurrentHashMap` is the same spelling for `ConcurrentMap`.
 
@@ -62,7 +66,8 @@ freestanding or WebAssembly destination. `tests/native_build_collection_classes.
 paths. The skip lists add `tests/163_std_skip_list.oskl`, which is also on the
 AOT parity list. `tests/166_std_collection_extras.oskl` covers `Bimap`,
 `TrieMap`, `Multiset` and `TreeMultiSet` on the VM, native and WebAssembly
-engines. The concurrent classes have their own hosted fixtures,
+engines. `tests/167_std_table_trie_set.oskl` does the same for `Table`,
+`TrieSet` and `SortedMultiSet`. The concurrent classes have their own hosted fixtures,
 `tests/native_build_concurrent_collections.oskl` and
 `tests/native_build_blocking_collections.oskl`.
 
@@ -481,6 +486,21 @@ is `O(log n)`.
 | `size()`, `uniqueSize()`, `isEmpty()`, `clear()` | Total occurrences, distinct values and the usual shape. |
 | `toArray()`, `unique()`, `toMap()`, `each(f)` | Every occurrence, distinct values, type-tagged counts, or one call per occurrence. |
 
+## `SortedMultiSet`
+
+The conventional spelling of `TreeBag`; it delegates to one. It is a
+comparator-ordered multiset whose counts live in a `SortedMap`, so every update
+is `O(log n)`.
+
+| Method | Result |
+| --- | --- |
+| `add(value)` / `addN(value, n)` | Adds one or `n` occurrences and returns the multiset. A negative `n` raises. |
+| `count(value)`, `contains(value)` | Occurrences of one value and membership. |
+| `remove(value)` / `removeAll(value)` | Removes one or every occurrence; answers whether any was present. |
+| `first()` / `firstOr(fallback)`, `last()` / `lastOr(fallback)` | The extreme distinct values. |
+| `size()`, `uniqueSize()`, `isEmpty()`, `clear()` | Total occurrences, distinct values and the usual shape. |
+| `toArray()`, `unique()`, `toMap()`, `each(f)` | Every occurrence, distinct values, type-tagged counts, or one call per occurrence. |
+
 ## `Graph`
 
 An undirected graph with non-negative integer weights. Vertices are scalar
@@ -755,6 +775,29 @@ and `"1"` are distinct.
 `put` replaces the value a key already had; it raises when another key already
 owns the new value. Use `forcePut` for the replacing form.
 
+## `Table`
+
+A row/column table. Row and column keys use the private type-tagged index, so
+`1` and `"1"` are distinct; values may be any value, including `nil`.
+
+| Method | Result |
+| --- | --- |
+| `put(row, column, value)` | Stores one cell and returns the table. |
+| `get(row, column)` / `getOr(row, column, fallback)` | The cell value, or `nil`/`fallback`. |
+| `has(row, column)` / `contains(row, column)` | `true` when the cell exists. |
+| `remove(row, column)` | Removes one cell; answers whether it existed. |
+| `removeRow(row)` / `removeColumn(column)` | Removes every cell in a row or column. |
+| `row(row)` / `rowEntries(row)` | `[column, value]` pairs in column order. |
+| `column(column)` / `columnEntries(column)` | `[row, value]` pairs in row order. |
+| `rowKeys()`, `columnKeys()` | Keys that still have at least one cell. |
+| `cells()` / `cellSet()` | Every `[row, column, value]` cell in row/column order. |
+| `rowSize(row)`, `columnSize(column)`, `rowCount()`, `columnCount()` | Cell counts per row/column and live key counts. |
+| `size()`, `isEmpty()`, `clear()`, `each(f)` | The usual shape; `each` calls `f(row, column, value)`. |
+| `transpose()` | A new table with rows and columns exchanged. |
+
+A row or column exists only while it has a cell, so removing its last cell
+removes the key too.
+
 ## `Trie`
 
 A prefix tree over strings.
@@ -783,6 +826,19 @@ stored `nil` from an absent key; prefix queries walk only the matching branch.
 | `keysWithPrefix(prefix)` / `valuesWithPrefix(prefix)` / `entriesWithPrefix(prefix)` | The keys, values or entries under a prefix. |
 | `startsWith(prefix)` | `true` when any stored key has the prefix. |
 | `longestPrefixOf(text)` | The longest stored key that prefixes `text`, or `nil`. |
+| `size()`, `isEmpty()`, `clear()`, `each(f)` | The usual shape. |
+
+## `TrieSet`
+
+The conventional set spelling of `Trie`; it delegates to one. It stores
+strings in a prefix tree and answers exact and prefix membership.
+
+| Method | Result |
+| --- | --- |
+| `add(word)` / `insert(word)` | Inserts a word and returns the set. |
+| `contains(word)`, `startsWith(prefix)` | Exact and prefix membership. |
+| `remove(word)` | Removes a word and prunes the empty branch. |
+| `words()` / `keys()` / `toArray()` | Every word in depth-first insertion order. |
 | `size()`, `isEmpty()`, `clear()`, `each(f)` | The usual shape. |
 
 ## `UnionFind`

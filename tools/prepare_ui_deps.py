@@ -52,23 +52,66 @@ def run(
             time.sleep(delay)
 
 
-def platform_triplets() -> tuple[str, str, str]:
-    """Return (SDL3 triplet, Skia triplet, Skia feature list)."""
+def platform_triplets() -> tuple[str, str, str, str]:
+    """Return (shared SDL3 triplet, static SDL3 triplet, Skia triplet, features)."""
     # `core` suppresses the port's default features, so name every codec the
-    # bundled runtime decodes: `png` is what `ui.Image` loads.
+    # bundled runtime decodes: `png` is what `ui.Image` loads. The static SDL3
+    # triplet feeds `oskel build --static-ui`; the shared one is what the VM
+    # and the default hosted image load.
     system = platform.system()
     machine = platform.machine().lower()
     if system == "Linux" and machine in ("x86_64", "amd64"):
-        return "x64-linux-sdl3", "x64-linux-skia", "core,freetype,fontconfig,png"
+        return (
+            "x64-linux-sdl3",
+            "x64-linux-sdl3-static",
+            "x64-linux-skia",
+            "core,freetype,fontconfig,png",
+        )
     if system == "Darwin" and machine in ("arm64", "aarch64"):
-        return "arm64-osx-sdl3", "arm64-osx-skia", "core,png"
+        return (
+            "arm64-osx-sdl3",
+            "arm64-osx-sdl3-static",
+            "arm64-osx-skia",
+            "core,png",
+        )
     if system == "Darwin" and machine in ("x86_64", "amd64"):
-        return "x64-osx-sdl3", "x64-osx-skia", "core,png"
+        return (
+            "x64-osx-sdl3",
+            "x64-osx-sdl3-static",
+            "x64-osx-skia",
+            "core,png",
+        )
     if system == "Windows" and machine in ("amd64", "x86_64"):
-        return "x64-windows-sdl3", "x64-windows-skia", "core,png"
+        return (
+            "x64-windows-sdl3",
+            "x64-windows-sdl3-static",
+            "x64-windows-skia",
+            "core,png",
+        )
     raise SystemExit(
         f"prepare_ui_deps: no UI dependency triplet for {system} {machine}"
     )
+
+
+def static_sdl3_archive(prefix: Path) -> Path:
+    """Locate the static SDL3 archive vcpkg just installed."""
+    if os.name == "nt":
+        candidates = [
+            prefix / "lib" / "SDL3-static.lib",
+            prefix / "lib" / "SDL3.lib",
+            prefix / "lib" / "sdl3-static.lib",
+        ]
+    else:
+        candidates = [prefix / "lib" / "libSDL3.a"]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    found = sorted((prefix / "lib").glob("SDL3*.lib")) + sorted(
+        (prefix / "lib").glob("libSDL3*.a")
+    )
+    if found:
+        return found[0]
+    raise SystemExit(f"prepare_ui_deps: static SDL3 archive not found under {prefix}")
 
 
 def vcpkg_executable(root: Path) -> Path:
@@ -136,12 +179,16 @@ def install(vcpkg: Path, root: Path, package: str, triplet: str, cache: Path | N
     return installed
 
 
-def write_github_env(path: Path, prefixes: list[Path]) -> None:
+def write_github_env(
+    path: Path, prefixes: list[Path], extra: dict[str, str] | None = None
+) -> None:
     # CMake reads the environment variable with the host's path separator; the
     # cache variable (`-DCMAKE_PREFIX_PATH=...`) is always semicolon-separated.
     value = os.pathsep.join(str(prefix) for prefix in prefixes)
     with path.open("a", encoding="utf-8") as handle:
         handle.write(f"CMAKE_PREFIX_PATH={value}\n")
+        for key, item in (extra or {}).items():
+            handle.write(f"{key}={item}\n")
 
 
 def main() -> int:
@@ -166,19 +213,23 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    sdl_triplet, skia_triplet, skia_features = platform_triplets()
+    sdl_triplet, sdl_static_triplet, skia_triplet, skia_features = platform_triplets()
     root = args.vcpkg_root.resolve()
     cache = args.cache.resolve() if args.cache else None
     vcpkg = ensure_vcpkg(root, VCPKG_COMMIT)
 
     sdl_package = "sdl3[core,x11]" if platform.system() == "Linux" else "sdl3[core]"
     sdl_dir = install(vcpkg, root, sdl_package, sdl_triplet, cache)
+    sdl_static_dir = install(vcpkg, root, sdl_package, sdl_static_triplet, cache)
     skia_dir = install(vcpkg, root, f"skia[{skia_features}]", skia_triplet, cache)
+    static_sdl = static_sdl3_archive(sdl_static_dir)
 
-    prefixes = [sdl_dir, skia_dir]
+    prefixes = [sdl_dir, sdl_static_dir, skia_dir]
+    extra = {"OSKEL_SDL3_STATIC_LIB": str(static_sdl)}
     if args.github_env:
-        write_github_env(args.github_env, prefixes)
+        write_github_env(args.github_env, prefixes, extra)
     print("CMAKE_PREFIX_PATH=" + os.pathsep.join(str(prefix) for prefix in prefixes))
+    print("OSKEL_SDL3_STATIC_LIB=" + str(static_sdl))
     return 0
 
 

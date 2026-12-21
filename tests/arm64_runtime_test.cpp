@@ -558,6 +558,25 @@ static const char* const kExternSource =
     "print(table.merge({ d: 4, b: 20 }), table);\n"
     "print(table.clear(), table, {}.keys());\n";
 
+// The callback methods call the program's own closure through `oskel_call`, so
+// the window is built on the helper's frame; a callback that allocates (`str`)
+// or one nested inside another must survive the loop, and the helper may not
+// touch the globals base (x22) or the arena pair.
+[[maybe_unused]] static const char* const kCallbackMethodsSource =
+    "let xs = [1, 2, 3];\n"
+    "print(xs.map((v: any) => v * 10));\n"
+    "print(xs.map((v: any) => str(v) + \"!\"));\n"
+    "print(xs.filter((v: any) => v > 1), xs.find((v: any) => v > 1), "
+    "xs.find((v: any) => v > 9));\n"
+    "print(xs.any((v: any) => v > 2), xs.all((v: any) => v > 2), "
+    "xs.each((v: any) => v));\n"
+    "print(xs.reduce((a: any, b: any) => a + b), xs.reduce((a: any, b: any) => a + b, 10));\n"
+    "print(xs.reduce((a: any, b: any) => str(a) + \"-\" + str(b), \"s\"));\n"
+    "let k = 2;\n"
+    "print(xs.map((v: any) => v * k));\n"
+    "print([].map((v: any) => v), [].reduce((a: any, b: any) => a + b, 5), "
+    "[].any((v: any) => true));\n";
+
 [[maybe_unused]] static const char* const kMembershipSource =
     "let xs = [1, 2, 3];\n"
     "print(2 in xs, 5 in xs);\n"
@@ -625,7 +644,7 @@ static const char* const kExternSource =
     "print(byteLen(cstring(\"\")), byteLen(cstring(\"abc\")));\n"
     "let buf = buffer(3);\n"
     "print(type(buf), byteLen(buf), buf);\n"
-    "print(storeByte(buf, 0, 65), storeByte(buf, 2, 66));\n"
+    "print(storeByte(buf, 0, 65), storeByte(buf, 2, 66), storeByte(buf, 1, 67));\n"
     "print(loadByte(buf, 0), loadByte(buf, 2), cstr(buf));\n"
     "let borrowed = bufferPtrAt(buf, 1);\n"
     "print(type(borrowed), byteLen(borrowed));\n"
@@ -750,6 +769,19 @@ static void testExecution() {
            "{} {} []\n",
            "the collection-method image matches the VM");
 
+  const arm64::Arm64Image callbackImage =
+      arm64::lowerArm64Program(compileSource(kCallbackMethodsSource));
+  runImage(linkProgram(callbackImage),
+           "[10, 20, 30]\n"
+           "[\"1!\", \"2!\", \"3!\"]\n"
+           "[2, 3] 2 nil\n"
+           "true false [1, 2, 3]\n"
+           "6 16\n"
+           "s-1-2-3\n"
+           "[2, 4, 6]\n"
+           "[] 5 false\n",
+           "the callback-method image matches the VM");
+
   // A map's literal/index key: a non-string key is rendered through `str`, so
   // `{1: ...}` and `{"1": ...}` name one entry, and a string that begins with
   // the tag byte is escaped so a literal can never be read as a tagged key.
@@ -793,8 +825,8 @@ static void testExecution() {
            "cstring 2 hi\n"
            "0 3\n"
            "ptr 3 <ptr>\n"
-           "nil nil\n"
-           "65 66 AB\n"
+           "nil nil nil\n"
+           "65 66 ABC\n"
            "ptr 0\n"
            "ptr 9\n"
            "nil nil z\n",
@@ -987,8 +1019,8 @@ static void testProgram() {
     for (const ExternalRef& ref : helloImage.externals) imported.push_back(ref.symbol);
     std::sort(imported.begin(), imported.end());
     imported.erase(std::unique(imported.begin(), imported.end()), imported.end());
-    const std::vector<std::string> expected = {"exit",   "fmod",   "malloc", "snprintf",
-                                               "strtod", "strtof", "write"};
+    const std::vector<std::string> expected = {"exit",     "fmod",   "malloc", "pow",
+                                               "snprintf", "strtod", "strtof", "write"};
     check(imported == expected, "the hello program imports only the libSystem symbols it needs");
   }
   bool hasWrite = false;
@@ -1641,7 +1673,7 @@ static void testProgram() {
   runImage(mapsExecutable, "1\n2\nnil\n2\n10\n3\n15\n10\n4\n10\n90\n18\n",
            "map literals, keyed access, for key/value and growth match the VM");
   runImage(stringsExecutable,
-           "abcd\n5\n6\nb\nÃ©\nc\nh\nÃ©\nl\nl\no\ntrue\nfalse\ntrue\nfoobar\nabc\n",
+           "abcd\n5\n6\nb\n\xC3\xA9\nc\nh\n\xC3\xA9\nl\nl\no\ntrue\nfalse\ntrue\nfoobar\nabc\n",
            "string concat, length, indexing, iteration and comparison match the VM");
   runImage(toStringExecutable, "42\n-7\n1.5\n2\n0.1\ntrue\nnil\nhi\nx3\nn=3\n<fn f>\n",
            "str() over int, float, bool, nil, string, function and interpolation match the VM");
@@ -1748,7 +1780,7 @@ static void testProgram() {
                   "len() names the value's type");
   runImageFailure(chrTypeExecutable, 70, "chr() expects an integer argument, got 'string'",
                   "a wrong chr argument quotes the method and the type");
-  runImageFailure(ordSingleExecutable, 70, "ord() expects a single-character string",
+  runImageFailure(ordSingleExecutable, 70, "ord() expects a single character",
                   "ord() rejects a multi-character string");
   runImage(mathExecutable,
            "1.4142135623730951\n0\n1\n2\n-3\n3\n-2\n3\n-3\n2\n3\n-3\n7\n1024\n1."

@@ -23,26 +23,26 @@ fn ascending(a: ptr, b: ptr): int {
 let data = buffer(6);
 let values = [50, 10, 90, 30, 70, 20];
 for i in 0..6 {
-  storeByte(data, i, values[i]);
+  byteStore(data, i, values[i]);
 }
 
 // The comparator is a Oskel function; qsort calls it through the trampoline.
 qsort(data, 6, 1, ascending);
 
-assertEq(loadByte(data, 0), 10);
-assertEq(loadByte(data, 1), 20);
-assertEq(loadByte(data, 2), 30);
-assertEq(loadByte(data, 3), 50);
-assertEq(loadByte(data, 4), 70);
-assertEq(loadByte(data, 5), 90);
+assertEq(byteLoad(data, 0), 10);
+assertEq(byteLoad(data, 1), 20);
+assertEq(byteLoad(data, 2), 30);
+assertEq(byteLoad(data, 3), 50);
+assertEq(byteLoad(data, 4), 70);
+assertEq(byteLoad(data, 5), 90);
 
 // A closure that captures state works too: the trampoline re-enters the VM, so
 // the callback sees its captured variables.
 let sign = -1;
 let descending = (a: any, b: any) => sign * memcmp(a, b, 1);
 qsort(data, 6, 1, descending);
-assertEq(loadByte(data, 0), 90);
-assertEq(loadByte(data, 5), 10);
+assertEq(byteLoad(data, 0), 90);
+assertEq(byteLoad(data, 5), 10);
 
 // `nil` is the NULL function pointer. Binding it to a callback-typed value is
 // allowed; passing it to C would hand C a null pointer.

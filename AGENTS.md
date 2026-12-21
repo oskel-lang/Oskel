@@ -2163,11 +2163,22 @@ corpus are clean.
   `keys`/`values`/`entries`. `get` asks presence before it reads, because a
   present key may hold nil; `delete` moves the tail down a slot and drops the
   index; `merge` writes through the one key store, so an existing key is
-  updated rather than duplicated. The `in` opcode is lowered. What is still
-  missing is the callback methods (`map`, `filter`, `each`, `find`, `any`,
-  `all`, `reduce`, `sort`, `sorted`, `sum`); the bound-method surface beyond
-  the inlined string fast path (item 56), which is also what the type-tagged
-  map *method* keys need
+  updated rather than duplicated. The callback methods (`map`, `filter`,
+  `each`, `find`, `any`, `all`, `reduce`) call the program's own closure
+  through `oskel_call`, with the argument window built on the helper's frame:
+  the receiver's items are read one at a time and each answer is written back
+  through the one index store, so a callback that allocates (a `str`, a
+  concatenation, a nested `map`) keeps working. Three rules, each a real
+  mis-compile first. The helper may not touch **x22**, the globals base a
+  callback body reads its globals through, so its own state lives in x19-x21
+  and x23-x26. The window is *upward* from its base, so `reduce` puts the
+  accumulator at `+0` and the item at `+16` -- the reverse handed the callback
+  `(item, acc)`. And a helper that keeps a register across a call has to be one
+  the callee preserves: `emitToStr` copied through x23/x24 without saving them,
+  which truncated every `map`/`reduce` whose callback built a string (the loop
+  state was overwritten), so it now saves the pair. `sort`/`sorted`/`sum` are
+  still missing, as is the bound-method surface beyond the inlined string fast
+  path (item 56), which is also what the type-tagged map *method* keys need
   (item 50) and the struct/callback/variadic half of the extern thunk
   (item 28); the `-r` merge itself works -- `linkRelocatableMachO` re-emits
   each relocation with the type, the pcrel bit and the length the input
@@ -2921,10 +2932,28 @@ corpus are clean.
   their directory as an rpath; a user does not pass `--link-lib` or
   `LD_LIBRARY_PATH`. `std.internal.sdl` needs only SDL3, the Skia modules need
   only `skia_shim`, and the window module needs both. Windows has no rpath, so
-  a hosted UI image gets the DLLs copied beside it. The bundle installs under
-  `lib/oskel/ui` on all three platforms; the engine loads SDL3 lazily, only
-  when a program asks for one of its symbols, so a non-UI program never opens
-  the UI libraries.
+  the default hosted UI image gets the DLLs copied beside it; `--static-ui`
+  links the optional static bundle instead and ships one file. The bundle
+  installs under `lib/oskel/ui` on all three platforms; the engine loads SDL3
+  lazily, only when a program asks for one of its symbols, so a non-UI program
+  never opens the UI libraries.
+- `--static-ui` is the opt-in single-file image. It links
+  `lib/oskel/ui/static/libSDL3.a` and the merged `libskia_shim.a` (the shim
+  plus every Skia object, produced by `tools/merge_static_archives.cmake`) and
+  reads `ui_static_flags.txt` for the system libraries. `ui_runtime.cpp` owns
+  `staticLibraryDirectory()`/`staticLibraryPath()`/`staticLinkFlags()` and
+  honours `OSKEL_UI_STATIC_LIBDIR`; the shared path is unchanged. A build
+  without the static bundle reports the missing archive by name (exit 65)
+  rather than emitting a half-linked image. The Linux link wraps the archives
+  in `-Wl,--start-group`; Windows links the bundle with `/MD`, because the
+  static Skia archive vcpkg builds uses the DLL CRT. `OSKEL_UI_STATIC_FLAGS`
+  overrides the generated `ui_static_flags.txt` line by line (one argument per
+  line), which is how a Skia configured with extra codecs gets its libraries.
+  The SDL3 archive is installed as `libSDL3.a`/`SDL3.lib` from
+  `CMAKE_STATIC_LIBRARY_PREFIX`/`SUFFIX`, and a MinGW build gets `-l` system
+  flags rather than MSVC `.lib` names. The static half is built only when Skia
+  is a static archive (`OSKEL_SKIA_STATIC`): a shared `libskia.so` never
+  reaches the merge step, and `--static-ui` then reports the missing bundle.
 - `skia_shim` is built only when `OSKEL_SKIA_DIR` and `OSKEL_SKIA_LIB` are
   supplied. A static Skia is linked into the shim; the shim is stripped in
   Release because the archive otherwise carries its debug information. A

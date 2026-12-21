@@ -52,5 +52,5 @@ assertEq(call_double(twice, 2.5), 5.0);
 assertEq(call_float(half, 3.0f), 1.5f);
 let p = call_ptr(box_ptr);
 memset(p, 42, 1);
-assertEq(loadByte(box, 0), 42);
+assertEq(byteLoad(box, 0), 42);
 print("callback returns ok");

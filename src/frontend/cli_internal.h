@@ -145,8 +145,9 @@ int linkHostedSharedObject(const std::string& objectPath, const std::string& out
 // read, so the caller can write the list `--deps-file` asks for.
 int buildBinary(const std::string& source, const std::string& name, const std::string& output,
                 const std::string& argv0, const Target& target, LinkMode mode, Linker linker,
-                bool emitObject, bool emitShared, bool autoHostedForUi, bool sourcePositions,
-                bool sourceTable, bool sourceSnippet, const std::vector<std::string>& linkLibs,
+                bool emitObject, bool emitShared, bool autoHostedForUi, bool staticUi,
+                bool sourcePositions, bool sourceTable, bool sourceSnippet,
+                const std::vector<std::string>& linkLibs,
                 const std::vector<std::string>& libraryPaths,
                 const std::vector<std::string>& linkObjects, const std::string& headerPath,
                 const std::string& tool, TypeRule typeRule,
@@ -161,7 +162,7 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
 // unreadable or malformed file and 74 for a write failure.
 int buildBinaryFromBytecode(const std::string& path, const std::string& output,
                             const Target& target, LinkMode mode, Linker linker, bool emitObject,
-                            bool emitShared, bool sourcePositions, bool sourceTable,
+                            bool emitShared, bool staticUi, bool sourcePositions, bool sourceTable,
                             bool sourceSnippet, const std::vector<std::string>& linkLibs,
                             const std::vector<std::string>& libraryPaths,
                             const std::vector<std::string>& linkObjects,

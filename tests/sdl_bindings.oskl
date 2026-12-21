@@ -121,7 +121,7 @@ fn drain(event: ptr): void {
 fn clearEvent(event: ptr): void {
   var byte = 0;
   while (byte < std.internal.sdl.SDL_EVENT_BYTES) {
-    storeByte(event, byte, 0);
+    byteStore(event, byte, 0);
     byte = byte + 1;
   }
 }
@@ -197,9 +197,9 @@ assertEq(std.internal.sdl.textEditingLength(received), -2);
 // pointer half runs under `oskel build`; the zero-pointer path runs everywhere.
 assertEq(cstrAt(buffer(8), 0), "");
 let textBuffer = buffer(3);
-storeByte(textBuffer, 0, 72);
-storeByte(textBuffer, 1, 105);
-storeByte(textBuffer, 2, 0);
+byteStore(textBuffer, 0, 72);
+byteStore(textBuffer, 1, 105);
+byteStore(textBuffer, 2, 0);
 let textToken = ptrToInt(textBuffer);
 if (textToken != 0) {
   drain(event);
@@ -207,7 +207,7 @@ clearEvent(event);
   std.internal.sdl.storeU32(event, std.internal.sdl.SDL_EVENT_TYPE_OFFSET, std.internal.sdl.SDL_EVENT_TEXT_INPUT);
   var textByte = 0;
   while (textByte < 8) {
-    storeByte(event, std.internal.sdl.SDL_EVENT_TEXT_OFFSET + textByte,
+    byteStore(event, std.internal.sdl.SDL_EVENT_TEXT_OFFSET + textByte,
               (textToken >> (8 * textByte)) & 255);
     textByte = textByte + 1;
   }
@@ -221,7 +221,7 @@ clearEvent(event);
                             std.internal.sdl.SDL_EVENT_TEXT_EDITING);
   textByte = 0;
   while (textByte < 8) {
-    storeByte(event, std.internal.sdl.SDL_EVENT_TEXT_OFFSET + textByte,
+    byteStore(event, std.internal.sdl.SDL_EVENT_TEXT_OFFSET + textByte,
               (textToken >> (8 * textByte)) & 255);
     textByte = textByte + 1;
   }
@@ -246,10 +246,10 @@ let green = buffer(1);
 let blue = buffer(1);
 let alpha = buffer(1);
 assertEq(std.internal.sdl.SDL_ReadSurfacePixel(surface, 0, 0, red, green, blue, alpha), true);
-assertEq(loadByte(red, 0), 10);
-assertEq(loadByte(green, 0), 20);
-assertEq(loadByte(blue, 0), 30);
-assertEq(loadByte(alpha, 0), 255);
+assertEq(byteLoad(red, 0), 10);
+assertEq(byteLoad(green, 0), 20);
+assertEq(byteLoad(blue, 0), 30);
+assertEq(byteLoad(alpha, 0), 255);
 std.internal.sdl.SDL_DestroySurface(surface);
 
 // A streaming texture is the presentation path: update it from a tightly

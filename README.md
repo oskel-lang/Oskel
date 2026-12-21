@@ -125,7 +125,7 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
 - `@Deprecated` functions: every call or reference warns at its position, the flag follows the export across modules, and `@Deprecated(forRemoval = true)` says the function will be removed.
 - Modules with Java-style `import`, and C interop via `extern "C"` / `native fn`.
 - Built-in standard library: strings, arrays, maps, math, files, network address text, hosted POSIX TCP sockets (`std.internal.net`) and asynchronous socket reads (`std.internal.net_async`), the hosted C error surface (`std.clib`) and utilities.
-- Stateful collections: `std.collections.ArrayList`, `Stack`/`LinkedStack`, `Queue`/`LinkedQueue`, `Deque`/`ArrayDeque`, `Set`/`HashSet`/`LinkedHashSet`, `Bag`/`Multiset`, `PriorityQueue`, `LruCache`, `RingBuffer`, `LinkedList`, `HashMap`/`LinkedHashMap`, `SortedSet`/`TreeSet`, `SkipListSet`, `SortedMap`/`TreeMap`, `SkipListMap`, `SortedBag`/`TreeBag`/`TreeMultiSet`, `MultiMap`/`TreeMultiMap`, `Bimap`, `Trie`/`TrieMap`, `UnionFind`, `BitSet`, `Graph` and `Digraph` are class modules over arrays and typed-key maps; the ordered classes implement the compile-time `NavigableSet`/`NavigableMap` contracts in `std.collections.contracts` (`floor`, `ceiling`, `lower`, `higher`, `pollFirst`/`pollLast` and inclusive ranges), and the grouped `std.collections.*` facade re-exports the classes beside the free functions. `ConcurrentMap`/`ConcurrentHashMap`, `BlockingQueue`/`ArrayBlockingQueue`/`LinkedBlockingQueue`/`PriorityBlockingQueue`/`SynchronousQueue`/`DelayQueue`, `ConcurrentLinkedQueue`/`ConcurrentLinkedDeque`, `LinkedBlockingDeque`, `CopyOnWriteArrayList` and `CopyOnWriteArraySet` live in `std.collections.concurrent` because they use `std.thread`. See [Collections](docs/collections.md).
+- Stateful collections: `std.collections.ArrayList`, `Stack`/`LinkedStack`, `Queue`/`LinkedQueue`, `Deque`/`ArrayDeque`, `Set`/`HashSet`/`LinkedHashSet`, `Bag`/`Multiset`, `PriorityQueue`, `LruCache`, `RingBuffer`, `LinkedList`, `HashMap`/`LinkedHashMap`, `SortedSet`/`TreeSet`, `SkipListSet`, `SortedMap`/`TreeMap`, `SkipListMap`, `SortedBag`/`TreeBag`/`TreeMultiSet`/`SortedMultiSet`, `MultiMap`/`TreeMultiMap`, `Bimap`, `Table`, `Trie`/`TrieSet`/`TrieMap`, `UnionFind`, `BitSet`, `Graph` and `Digraph` are class modules over arrays and typed-key maps; the ordered classes implement the compile-time `NavigableSet`/`NavigableMap` contracts in `std.collections.contracts` (`floor`, `ceiling`, `lower`, `higher`, `pollFirst`/`pollLast` and inclusive ranges), and the grouped `std.collections.*` facade re-exports the classes beside the free functions. `ConcurrentMap`/`ConcurrentHashMap`, `BlockingQueue`/`ArrayBlockingQueue`/`LinkedBlockingQueue`/`PriorityBlockingQueue`/`SynchronousQueue`/`DelayQueue`, `ConcurrentLinkedQueue`/`ConcurrentLinkedDeque`, `LinkedBlockingDeque`, `CopyOnWriteArrayList` and `CopyOnWriteArraySet` live in `std.collections.concurrent` because they use `std.thread`. See [Collections](docs/collections.md).
 - **Descriptive statistics (`std.stats`)**: `mean`, `median`, `mode`/`modes`,
   population and sample `variance`/`stddev`, quantiles, percentiles and
   quartiles, `span`, `frequency`/`histogram`, and `covariance`/`correlation`.
@@ -234,9 +234,10 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
 Version **0.7.0**. The language is functional and covered by a test suite, but it is not yet considered stable or complete. See the [limitations](#limitations-and-roadmap) section and the [changelog](CHANGELOG.md) for what each release contains.
 
 If you are here to change the engine rather than use it, start with
-[docs/architecture.md](docs/architecture.md): the value model, the runtime
-contract, the module ABI and the portability strategy in one place, plus a map
-of which file owns which decision.
+[docs/start-here.md](docs/start-here.md) — one page from a fresh checkout to a
+change — and then [docs/architecture.md](docs/architecture.md): the value model,
+the runtime contract, the module ABI and the portability strategy in one place,
+plus a map of which file owns which decision.
 
 ## Requirements
 

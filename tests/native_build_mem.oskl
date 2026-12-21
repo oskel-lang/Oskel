@@ -2,7 +2,7 @@
 // (tests/wasm_case.cmake): `std.mem` on a compiled target.
 //
 // `std.mem` is pure Oskel over the portable pointer builtins (`buffer`,
-// `loadByte`, `storeByte`, `cstring`, `cstr`, `byteLen`, `free`), so the
+// `byteLoad`, `byteStore`, `cstring`, `cstr`, `byteLen`, `free`), so the
 // native binary and the WebAssembly module must agree with the development VM
 // byte for byte. Every line is deterministic and prints a value.
 
@@ -105,7 +105,7 @@ fn main(): void {
   floats.setF64LE(8, 3.5);
   floats.setF64BE(16, -0.5);
   print("floats =", floats.f32LE(0), floats.f32BE(4), floats.f64LE(8), floats.f64BE(16));
-  print("floatBits =", floats.u32LE(0), floats.u32BE(4));
+  print("floatToBits =", floats.u32LE(0), floats.u32BE(4));
 
   let reader = mem.Reader(floats);
   print("reader =", reader.readF32LE(), reader.readF32BE(), reader.readF64LE(),

@@ -374,7 +374,18 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `emitFailPrefix`) prints `oskel: FILE:LINE:COL: ` before the message, the
     x86-64 prefix; the blobs exist only when the image carries a path, so
     `--no-source-positions` keeps it byte for byte. The snippet and the bounded
-    `stack trace:` are still missing. The index message does not quote its
+    `stack trace:` are still missing, and a helper body that reuses `x22` as
+    scratch passes no base, so its failure names no position at all (the
+    array-helper bodies can, because their prologue parks the base at
+    `[x29-24]`). `pcall` is not lowered: the design is a handler record in a
+    hidden slot (`previous`, `sp`, `x29`, resume address, message bytes and
+    length, the three result slots) that `oskel_fail` jumps back through, and
+    one call works -- `pcall(() => 1/0)` answers `{ok, value, error}` exactly --
+    but a *second* `pcall` after a caught one calls a pointer into the
+    abandoned record instead of the closure, so the caller's register window is
+    still being damaged somewhere on the resume path; unblocks on a write watch
+    of the caller's slot 0 under the Unicorn harness, which now takes
+    `A64_WRITE_WATCH=<addr>:<size>`. The index message does not quote its
     value yet: the VM says `array index 9 out of range (length 1)` and the image
     `arm64: an array index is out of range`, so a fixture compares the position
     and the sentence, not the tail. The `macos-latest` job is red on three
@@ -516,9 +527,18 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `keys`/`entries` answer the canonical key, which is the text itself for a
     string key -- the canonicalisation item below is what a non-string key
     still diverges on.
-    Still open: the callback methods (`map`, `filter`, `each`, `find`, `any`,
-    `all`, `reduce`, `sort`, `sorted`, `sum`), and a map key that is not a
-    string
+    The callback methods `map`, `filter`, `each`, `find`, `any`, `all` and
+    `reduce` followed: the receiver's items are handed to the program's own
+    closure through `oskel_call`, with the window built on the helper's frame,
+    and the answer is written back through the one index store, so a callback
+    that allocates -- a `str`, a concatenation, a nested `map` -- keeps
+    working. Three rules, each a real mis-compile first: the helper may not
+    touch x22 (the globals base a callback body reads its globals through), the
+    window is upward from its base (so `reduce` puts the accumulator first),
+    and a helper that keeps a register across a call has to be one the callee
+    preserves -- `emitToStr` copied through x23/x24 unsaved, which truncated
+    every string-building callback loop, and now saves the pair.
+    Still open: `sort`/`sorted`/`sum`, and a map key that is not a string
     (`{1: "a"}` builds and `m[1]` answers, because the x86-64 backend stores a
     boxed key; arm64 canonicalises every key to text and reports
     `map keys must be strings`); the bound-method surface beyond the inlined

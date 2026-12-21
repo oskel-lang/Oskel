@@ -11,15 +11,15 @@ extern "C" {
 }
 
 fn loadInt(p: ptr, offset: int32): int32 {
-  return loadByte(p, offset) | (loadByte(p, offset + 1) << 8) |
-         (loadByte(p, offset + 2) << 16) | (loadByte(p, offset + 3) << 24);
+  return byteLoad(p, offset) | (byteLoad(p, offset + 1) << 8) |
+         (byteLoad(p, offset + 2) << 16) | (byteLoad(p, offset + 3) << 24);
 }
 
 fn storeInt(p: ptr, offset: int32, value: int32): void {
-  storeByte(p, offset, value & 255);
-  storeByte(p, offset + 1, (value >> 8) & 255);
-  storeByte(p, offset + 2, (value >> 16) & 255);
-  storeByte(p, offset + 3, (value >> 24) & 255);
+  byteStore(p, offset, value & 255);
+  byteStore(p, offset + 1, (value >> 8) & 255);
+  byteStore(p, offset + 2, (value >> 16) & 255);
+  byteStore(p, offset + 3, (value >> 24) & 255);
 }
 
 var calls = 0;

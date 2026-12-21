@@ -521,6 +521,18 @@ A source checkout that has not built the bundle can point at a directory with
 the same files through `OSKEL_UI_LIBDIR`; `--link-lib` remains available for a
 custom pair of libraries.
 
+`oskel build --static-ui` links the optional static bundle instead, so the
+executable carries SDL3 and the Skia shim and starts with no `libSDL3` or
+`libskia_shim` beside it. The bundle lives under `lib/oskel/ui/static` and
+`OSKEL_UI_STATIC_LIBDIR` names that `static` directory from a checkout that has
+not installed it.
+On Windows the default hosted link copies the two DLLs beside the image
+because a PE import cannot search a directory the executable does not know;
+`--static-ui` is the way to ship one file there. The static bundle is built
+only when the build has a static SDL3 archive: a source build without one still
+produces the shared runtime, and `--static-ui` reports that the bundle is
+missing instead of emitting a half-linked image.
+
 On Windows the image of a program that imports `std.ui.window` is a GUI binary:
 the PE subsystem is `WINDOWS`, so the loader creates no console window behind
 the frame. The process still inherits the standard handles of the terminal that

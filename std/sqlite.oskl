@@ -74,7 +74,7 @@ fn _loadPtr(slot: ptr): any {
   var value = 0;
   var i = 0;
   while (i < 8) {
-    value = value | (loadByte(slot, i) << (8 * i));
+    value = value | (byteLoad(slot, i) << (8 * i));
     i = i + 1;
   }
   if (value == 0) {
@@ -385,7 +385,7 @@ class Statement {
       let blob = buffer(len(value));
       var j = 0;
       while (j < len(value)) {
-        storeByte(blob, j, value[j]);
+        byteStore(blob, j, value[j]);
         j = j + 1;
       }
       code = sqlite3.sqlite3_bind_blob(self.handle, index, blob, len(value), _TRANSIENT);
@@ -476,7 +476,7 @@ class Statement {
     let out = [];
     var i = 0;
     while (i < byteLen(data)) {
-      out[len(out)] = loadByte(data, i);
+      out[len(out)] = byteLoad(data, i);
       i = i + 1;
     }
     return out;

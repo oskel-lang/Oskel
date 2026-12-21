@@ -216,15 +216,15 @@ for k in keys {
   print(k);
 }
 
-// The bit casts: `doubleBits`/`bitsDouble` move the binary64 pattern, and
-// `floatBits`/`bitsFloat` narrow to binary32 and widen back, which is the
+// The bit casts: `doubleToBits`/`bitsToDouble` move the binary64 pattern, and
+// `floatToBits`/`bitsToFloat` narrow to binary32 and widen back, which is the
 // representation `std.mem`'s float accessors read and write.
-print(doubleBits(1.5), bitsDouble(doubleBits(1.5)));
-print(floatBits(1.5), bitsFloat(floatBits(1.5)));
-print(doubleBits(0.0), doubleBits(-0.0), doubleBits(1.0));
-print(floatBits(0.1), bitsFloat(floatBits(0.1)));
-print(type(bitsFloat(1069547520)), bitsFloat(1069547520));
-print(floatBits(1.0e30), floatBits(-2.5f));
+print(doubleToBits(1.5), bitsToDouble(doubleToBits(1.5)));
+print(floatToBits(1.5), bitsToFloat(floatToBits(1.5)));
+print(doubleToBits(0.0), doubleToBits(-0.0), doubleToBits(1.0));
+print(floatToBits(0.1), bitsToFloat(floatToBits(0.1)));
+print(type(bitsToFloat(1069547520)), bitsToFloat(1069547520));
+print(floatToBits(1.0e30), floatToBits(-2.5f));
 
 // The pointer builtins (`std.mem`'s handle surface). A `Ptr` is a header plus
 // the bytes it owns in one allocation, `free` only retires the handle, and
@@ -234,8 +234,8 @@ print(type(cs), byteLen(cs), cstr(cs));
 print(cstr(cs), byteLen(cstring("")));
 let buf = buffer(4);
 print(type(buf), byteLen(buf), buf);
-print(storeByte(buf, 0, 65), storeByte(buf, 3, 66));
-print(loadByte(buf, 0), loadByte(buf, 3), byteLen(buf));
+print(byteStore(buf, 0, 65), byteStore(buf, 3, 66));
+print(byteLoad(buf, 0), byteLoad(buf, 3), byteLen(buf));
 print(cstr(buf));
 let borrowed = bufferPtrAt(buf, 1);
 print(type(borrowed), byteLen(borrowed));
@@ -256,10 +256,10 @@ print(len([1, 2, 3]));
 let wide = cstring("héllo");
 print(byteLen(wide), len(cstr(wide)));
 let nuls = buffer(3);
-storeByte(nuls, 0, 104);
-storeByte(nuls, 1, 0);
-storeByte(nuls, 2, 105);
-print(byteLen(nuls), cstr(nuls), loadByte(nuls, 1));
+byteStore(nuls, 0, 104);
+byteStore(nuls, 1, 0);
+byteStore(nuls, 2, 105);
+print(byteLen(nuls), cstr(nuls), byteLoad(nuls, 1));
 print(ptrToInt(intToPtr(0)), type(intToPtr(0)));
 
 // Classes: the builder's `$setClass` writes the class name and the method
@@ -389,3 +389,56 @@ print(table.clear(), table);
 print({}.keys(), {}.values(), {}.entries());
 let entries = table.entries();
 print(len(entries), table.has("d"));
+
+// The callback methods call the program's own closure through `oskel_call`, so
+// the window is built on the helper's frame and the closure sees the caller's
+// globals and arena. A callback that allocates (a `str` or a concatenation)
+// must survive the loop, and a nested callback must too.
+let nums = [1, 2, 3, 4];
+print(nums.map((v: any) => v * 10));
+print(nums.map((v: any) => str(v) + "!"));
+print(nums.filter((v: any) => v > 1), nums.filter((v: any) => v > 9));
+print(nums.each((v: any) => v), nums.find((v: any) => v > 2), nums.find((v: any) => v > 9));
+print(nums.any((v: any) => v > 3), nums.any((v: any) => v > 9));
+print(nums.all((v: any) => v > 0), nums.all((v: any) => v > 1));
+print(nums.reduce((a: any, b: any) => a + b), nums.reduce((a: any, b: any) => a + b, 100));
+print(nums.reduce((a: any, b: any) => str(a) + "-" + str(b), "s"));
+print(["a", "b", "c"].reduce((a: any, b: any) => a + b));
+let scale = 3;
+print(nums.map((v: any) => v * scale));
+print(nums.map((v: any) => nums.map((w: any) => v * w)));
+print([["a"], ["b", "c"]].map((row: any) => row.join("-")));
+print(nums.map((v: any) => v * 2).filter((v: any) => v > 4));
+print([].map((v: any) => v), [].filter((v: any) => v), [].any((v: any) => true));
+print([].all((v: any) => false), [].find((v: any) => true), [].each((v: any) => v));
+print([].reduce((a: any, b: any) => a + b, 7));
+print(["x", "yy", "zzz"].map((w: any) => w.length));
+print(["x", "yy", "zzz"].reduce((a: any, b: any) => a.length > b.length ? a : b));
+print(nums.filter((v: any) => v % 2 == 0).map((v: any) => v * v));
+var total = 0;
+nums.each((v: any) => { total = total + v; });
+print(total);
+
+// `**` and the bitwise operators: the integer path, the float/double path the
+// VM promotes through, the exponent rules (`x ** 0` is 1, `0 ** 0` is 1, a
+// negative exponent leaves the integer domain) and the shift range.
+print(2 ** 3, 2 ** 0, 0 ** 0, 2 ** -1, 2.0 ** 3, 2 ** 3.0, 1.5 ** 2, (-2) ** 3);
+print(6 & 3, 6 | 3, 6 ^ 3, ~0, 1 << 4, 256 >> 4, -8 >> 1, 1 << 63);
+print(7 % 3, -7 % 3, 7.5 % 2, -7.5 % 2, 2 ** 62, 3 ** 40);
+print(1 < 2, 2 <= 2, 3 > 2, 3 >= 4, "a" < "b", "b" <= "a");
+print(1 == 1.0, 1 != 1.0, true == true, nil == nil);
+print([1] + [2], [1] + [], [] + [2], [1, 2] + [3, 4]);
+
+// `==` is structural for arrays and maps, and a different tag is false rather
+// than an error (the VM's `equals`): the numeric promotion still applies
+// inside a container, and an error compares by code and text.
+print([1] == [1], [1] == [2], [] == [], [1] == [1, 2], [1] == 1, 1 == [1]);
+print({a: 1} == {a: 1}, {a: 1} == {a: 2}, {} == {}, {a: 1} == {b: 1});
+print([1, [2, 3]] == [1, [2, 3]], [1, [2, 3]] == [1, [2, 4]]);
+print({"k": [1, {n: 2}]} == {"k": [1, {n: 2}]}, {"k": [1, {n: 2}]} == {"k": [1, {n: 3}]});
+print([1.0] == [1], [true, nil, "s"] == [true, nil, "s"]);
+let e1 = error("m", 1);
+let e2 = error("m", 1);
+print(e1 == e2, [e1] == [e2]);
+let selfref = [1];
+print(selfref == selfref, [selfref] == [selfref]);

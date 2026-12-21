@@ -26,6 +26,7 @@
 
 | Page | What it covers |
 | --- | --- |
+| [Start here](start-here.md) | One page from a fresh checkout to a change: the model, the five files to open, the commands and the five traps. |
 | [Architecture](architecture.md) | Value model, runtime contract, module ABI and portability. |
 | [Testing](testing.md) | Which of the five test layers to extend for a change. |
 | [Benchmarks](benchmarks.md) | Median process times, startup costs and notes on failed runs. |

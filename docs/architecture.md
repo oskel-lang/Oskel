@@ -10,7 +10,8 @@ module ABI and the portability strategy. It is written for someone who has to
 | the rules, the phases and the conventions | [`../DEVELOPMENT.md`](../DEVELOPMENT.md) |
 | the traps that cost a debugging session each | [`../AGENTS.md`](../AGENTS.md) |
 | the open work | [`BACKLOG.md`](BACKLOG.md) |
-| where to start | §11 (reading paths by role) |
+| where to start from a fresh checkout | [`start-here.md`](start-here.md) |
+| where to start, by role | §11 (reading paths by role) |
 | how source becomes bytecode | §2 (the front end) |
 | how a change travels | §8 (where the code lives) and §10 (how to change the engine) |
 | one subsystem in depth | [`linker.md`](linker.md), [`bindgen.md`](bindgen.md), [`oskelp.md`](oskelp.md), [`ui.md`](ui.md), [`aot-diagnostics.md`](aot-diagnostics.md), … |

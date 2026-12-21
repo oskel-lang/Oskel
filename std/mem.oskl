@@ -29,20 +29,20 @@
 import std.bytes;
 
 // Capture the builtins when the module loads. A program-level global named
-// `buffer`, `free` or `loadByte` would otherwise shadow the builtin inside the
+// `buffer`, `free` or `byteLoad` would otherwise shadow the builtin inside the
 // module, because builtins and globals share one namespace.
 let _buffer = buffer;
 let _bufferPtrAt = bufferPtrAt;
 let _free = free;
-let _loadByte = loadByte;
-let _storeByte = storeByte;
+let _loadByte = byteLoad;
+let _storeByte = byteStore;
 let _cstring = cstring;
 let _cstr = cstr;
 let _byteLen = byteLen;
-let _doubleBits = doubleBits;
-let _bitsDouble = bitsDouble;
-let _floatBits = floatBits;
-let _bitsFloat = bitsFloat;
+let _doubleBits = doubleToBits;
+let _bitsDouble = bitsToDouble;
+let _floatBits = floatToBits;
+let _bitsFloat = bitsToFloat;
 let _arenaMark = arenaMark;
 let _arenaRelease = arenaRelease;
 

@@ -182,18 +182,18 @@ fn _rawNumberAt(text: string, start: int, n: int): any {
     return nil;
   }
   if (i - start > 18) {
-    return text.parseDoubleAt(start);
+    return text.parseDoubleAtByte(start);
   }
   if (i < n) {
     let next = text.byteAt(i);
     if (next == 46 || next == 101 || next == 69) {
-      return text.parseDoubleAt(start);
+      return text.parseDoubleAtByte(start);
     }
     if (_scanValueBytes(text, i, n) != i) {
       return nil;
     }
   }
-  return text.parseIntAt(start);
+  return text.parseIntAtByte(start);
 }
 
 // The byte offset where the value of the first top-level `quoted` key starts,

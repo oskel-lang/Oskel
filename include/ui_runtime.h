@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 // Locates and loads the native libraries the standard UI backend needs.
 //
@@ -36,6 +37,20 @@ std::string runtimeLibraryPath(const std::string& name);
 // Path a hosted link can pass to the C toolchain (`libSDL3.so`, `SDL3.lib`,
 // ...). Falls back to the runtime path when no import/development file exists.
 std::string linkLibraryPath(const std::string& name);
+
+// Directory holding the optional static UI bundle (`libSDL3.a`,
+// `libskia_shim.a`, `ui_static_flags.txt`). Empty when the installation does
+// not ship one.
+std::string staticLibraryDirectory();
+
+// Path to a static archive in that bundle, or an empty string when the bundle
+// does not provide it. A Windows installation uses `<name>.lib`; Unix uses
+// `lib<name>.a`.
+std::string staticLibraryPath(const std::string& name);
+
+// Extra linker arguments from `ui_static_flags.txt`, one per line (blank lines
+// and `#` comments ignored). Empty when the bundle has no recipe.
+std::vector<std::string> staticLinkFlags();
 
 // Loads every bundled UI library once. Safe to call repeatedly and from any
 // thread after the first call. Returns true when at least one library loaded.
