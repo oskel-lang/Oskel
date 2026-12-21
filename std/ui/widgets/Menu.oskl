@@ -764,7 +764,7 @@ class Menu extends List {
     if (self.popup && self.openIndex >= 0) {
       let child = self.submenuAt(self.openIndex);
       if (child != nil) {
-        child.collect(out);
+        internal.collectLayer(child, out);
       }
     }
   }

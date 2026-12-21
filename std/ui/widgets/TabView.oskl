@@ -109,8 +109,8 @@ class TabView extends Component {
 
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
-    self.tabs.collect(out);
-    self.body.collect(out);
+    internal.collectLayer(self.tabs, out);
+    internal.collectLayer(self.body, out);
   }
 
   /** Returns the deepest interactive widget at `x, y`, or `nil`. */

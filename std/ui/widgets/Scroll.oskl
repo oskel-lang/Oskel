@@ -429,7 +429,7 @@ class Scroll extends Component {
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     internal.push(out, "clip", self.x, self.y, self.w, self.h, 0, "", 0);
-    self.child.collect(out);
+    internal.collectLayer(self.child, out);
     if (self.hasScrollbar()) {
       internal.push(out, "rect", self._trackX(), self._trackY(), self.barWidth,
       self._trackHeight(), self.barColor, "", 0);

@@ -35,7 +35,7 @@ class Padding extends Component {
 
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
-    self.child.collect(out);
+    internal.collectLayer(self.child, out);
   }
 
   /** Returns the deepest interactive widget at `x, y`, or `nil`. */

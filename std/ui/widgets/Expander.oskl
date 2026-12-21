@@ -118,7 +118,7 @@ class Expander extends Component implements contracts.Interactive {
       self.focusColor, "", self.focusWidth);
     }
     if (self.expanded) {
-      self.child.collect(out);
+      internal.collectLayer(self.child, out);
     }
   }
 

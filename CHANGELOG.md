@@ -23,6 +23,13 @@ may change between minor versions.
   `List`, `Menu`, `Table`, `TreeView` or `Tabs` shows the hand over a row it
   can activate and the arrow over its padding, an unselectable row or a
   separator.
+- **`std.ui`: group opacity.** `Component.withOpacity(value)` paints a whole
+  subtree at an alpha, the way CSS `opacity` works on an element: fills, text,
+  gradients and shadows all fade, a nested group multiplies and a group at `0`
+  keeps its frame so the siblings do not move. The display list carries no
+  layer command — the colours are scaled as the subtree is collected — so the
+  VM, a compiled image, WebAssembly and every renderer agree by construction,
+  and `damage` repaints only the group's area.
 - **`std.ui`: row hover fades.** A widget that paints rows fades them the way
   a control fades its own background: the row under the pointer fades in over
   `Component.transitionMs` while the row it left fades out, so sweeping across
