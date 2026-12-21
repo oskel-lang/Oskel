@@ -3690,6 +3690,26 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_accessibility.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # The pointer feedback a widget asks for: the hand over a control, the
+    # I-beam over a text field, the slashed circle over a disabled one, and
+    # `withCursor` overriding the kind its role implies.
+    add_test(NAME oskel.build_binary_ui_cursor
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_ui_cursor"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_cursor.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
+    # A control fades between its resting, hover and pressed colours instead
+    # of jumping: the progress is per widget, `ui.tickAnimations` advances it,
+    # and a tree nobody ticks snaps so a headless render stays exact.
+    add_test(NAME oskel.build_binary_ui_transition
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_ui_transition"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_transition.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # `commandsReused` rebuilds the display list into the buffer from two
     # frames ago: the list must equal what `commands` answers, a dropped style
     # must not survive in a reused command, and the two buffers must stay

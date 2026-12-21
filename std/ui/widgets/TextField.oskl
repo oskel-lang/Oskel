@@ -206,16 +206,9 @@ class TextField extends Component {
 
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
-    var fill = self.background;
-    if (self.disabled) {
-      fill = self.disabledBackground;
-    } else if (self.pressed) {
-      fill = self.pressedBackground;
-    } else if (self.focus) {
-      fill = self.focusBackground;
-    } else if (self.hover) {
-      fill = self.hoverBackground;
-    }
+    let hover = self.focus ? self.focusBackground : self.hoverBackground;
+    let fill = internal.stateFill(self, self.background, hover,
+    self.pressedBackground, self.disabledBackground);
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0,
     self.radius);
     var innerWidth = self.w - self.padding * 2;

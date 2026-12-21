@@ -104,14 +104,8 @@ class Slider extends Component implements contracts.Interactive {
 
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
-    var thumb = self.thumbColor;
-    if (self.disabled) {
-      thumb = self.disabledBackground;
-    } else if (self.pressed) {
-      thumb = self.thumbPressedColor;
-    } else if (self.hover) {
-      thumb = self.thumbHoverColor;
-    }
+    let thumb = internal.stateFill(self, self.thumbColor,
+    self.thumbHoverColor, self.thumbPressedColor, self.disabledBackground);
     let trackColor = self.disabled ? self.disabledBackground : self.trackColor;
     let fillColor = self.disabled ? self.disabledColor : self.fillColor;
     let length = self._trackLength();

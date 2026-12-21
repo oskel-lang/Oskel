@@ -264,6 +264,18 @@ assertEq(std.internal.sdl.updateTexture(texture, pixels, 8), true);
 assertEq(std.internal.sdl.renderTexture(renderer, texture), true);
 std.internal.sdl.destroyTexture(texture);
 
+// A system cursor is the pointer feedback `std.ui.window` applies. The dummy
+// driver may refuse to create or set one, so the handle is allowed to be nil
+// and the calls only have to be safe: the assertions here are that the FFI
+// marshals a cursor handle at all, not that a headless driver has cursors.
+let pointer = std.internal.sdl.SDL_CreateSystemCursor(
+  std.internal.sdl.SDL_SYSTEM_CURSOR_POINTER);
+if (pointer != nil) {
+  _ = std.internal.sdl.SDL_SetCursor(pointer);
+  std.internal.sdl.SDL_DestroyCursor(pointer);
+}
+_ = std.internal.sdl.SDL_SetCursor(nil);
+
 std.internal.sdl.SDL_DestroyRenderer(renderer);
 std.internal.sdl.SDL_DestroyWindow(window);
 std.internal.sdl.quit();

@@ -101,14 +101,8 @@ class Expander extends Component implements contracts.Interactive {
 
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
-    var fill = self.background;
-    if (self.disabled) {
-      fill = self.disabledBackground;
-    } else if (self.pressed) {
-      fill = self.pressedBackground;
-    } else if (self.hover) {
-      fill = self.hoverBackground;
-    }
+    let fill = internal.stateFill(self, self.background, self.hoverBackground,
+    self.pressedBackground, self.disabledBackground);
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.headerHeight, fill,
     "", 0, self.radius);
     let baseline = self.y + int((self.headerHeight + self.size) / 2);
