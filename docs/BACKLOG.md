@@ -39,9 +39,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 16 | ELF and PE emitters (`src/frontend/native/elf.cpp`, `src/frontend/native/pe.cpp`) | 0 | 0 | 0 | 2 | 4 | 2 |
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
-| 19 | Tests | 0 | 0 | 2 | 0 | 14 | 2 |
+| 19 | Tests | 0 | 0 | 0 | 0 | 18 | 0 |
 | 20 | Tooling and project | 0 | 0 | 3 | 1 | 38 | 4 |
-| | **Total** | **0** | **9** | **36** | **17** | **232** | **62** |
+| | **Total** | **0** | **9** | **34** | **17** | **236** | **60** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1397,12 +1397,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 ---
 
 ## 19. Tests
-
-12. **[P2]** Add `repl_test.cpp` for "import X, fail, import X again runs the
-    body once".
-
-13. **[P2]** Add `elf_test.cpp` for non-empty `rodata`, `entryOffset != 0` and
-    the error paths.
 
 ---
 
