@@ -85,9 +85,9 @@ bool SDL_StopTextInput(SDL_Window* window);
 bool SDL_SetTextInputArea(SDL_Window *window, const SDL_Rect *rect, int cursor);
 bool SDL_ClearComposition(SDL_Window *window);
 int SDL_GetModState(void);
-SDL_Cursor *SDL_CreateSystemCursor(int id);
-bool SDL_SetCursor(SDL_Cursor *cursor);
-void SDL_DestroyCursor(SDL_Cursor *cursor);
+SDL_Cursor* SDL_CreateSystemCursor(int id);
+bool SDL_SetCursor(SDL_Cursor* cursor);
+void SDL_DestroyCursor(SDL_Cursor* cursor);
 char *SDL_GetClipboardText(void);
 bool SDL_SetClipboardText(const char *text);
 
