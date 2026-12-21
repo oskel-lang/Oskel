@@ -20,6 +20,16 @@ may change between minor versions.
   arm64 lowering), documented in `docs/language.md` §8.3 and pinned by
   `tests/169_array_reverse_unshift.oskl` on the VM, the native image and the
   module.
+- **`std.bytes`: 64-bit and IEEE-754 codecs.** The fixed-width family now
+  covers 64-bit integers (`readU64LE`/`readU64BE`, `readI64LE`/`readI64BE`,
+  `writeU64LE`/`writeU64BE`, `writeI64LE`/`writeI64BE`) and IEEE-754
+  `binary32`/`binary64` values (`readF32LE`/`readF32BE`, `readF64LE`/
+  `readF64BE`, `writeF32LE`/`writeF32BE`, `writeF64LE`/`writeF64BE`). A 64-bit
+  pattern above `2^63-1` is read as the corresponding negative `int`, the same
+  representation `std.mem` uses, and a negative value is written as its two's
+  complement; the floating-point pair goes through the bit-cast builtins, so
+  the host's byte order never reaches the value. `tests/67_std_bytes.oskl` and
+  `tests/native_build_bytes.oskl` pin the VM, native and WebAssembly output.
 - **`std.ui`: pointer feedback.** `ui.cursorAt(root, x, y)` answers the cursor
   kind for a point -- `pointer` over anything that can be activated, `text`
   over a text entry, `not-allowed` over a disabled control and `default`

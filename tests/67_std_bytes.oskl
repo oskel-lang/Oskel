@@ -127,6 +127,51 @@ let frame = [0xAA, 0x34, 0x12, 0xBB];
 assertEq(readU16LE(frame, 1), 0x1234);
 assertEq(readU16BE(frame, 1), 0x3412);
 
+// --- 64-bit integers --------------------------------------------------------
+
+assertEq(readU64LE([0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01], 0), 0x0102030405060708);
+assertEq(readU64BE([0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08], 0), 0x0102030405060708);
+assertEq(readI64LE([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], 0), -1);
+assertEq(readI64BE([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], 0), -1);
+assertEq(readU64LE([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], 0), -1);
+let int64Min = -0x7FFFFFFFFFFFFFFF - 1;
+assertEq(readI64LE([0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80], 0), int64Min);
+assertEq(readI64BE([0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], 0), int64Min);
+assertEq(writeU64LE(0x0102030405060708), [0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01]);
+assertEq(writeU64BE(0x0102030405060708), [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]);
+assertEq(writeI64LE(-1), [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
+assertEq(writeI64BE(-1), [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
+assertEq(writeI64LE(int64Min), [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80]);
+assertEq(writeI64BE(int64Min), [0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+assertEq(readU64LE(writeU64LE(-2), 0), -2);
+assertEq(readU64BE(writeU64BE(-2), 0), -2);
+assertEq(readI64LE(concat([0xAA], writeI64LE(-42)), 1), -42);
+assertEq(readI64BE(concat([0xAA], writeI64BE(-42)), 1), -42);
+
+// --- IEEE-754 floating point ------------------------------------------------
+
+assertEq(writeF64LE(1.5), [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF8, 0x3F]);
+assertEq(writeF64BE(1.5), [0x3F, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+assertEq(writeF32LE(1.5), [0x00, 0x00, 0xC0, 0x3F]);
+assertEq(writeF32BE(1.5), [0x3F, 0xC0, 0x00, 0x00]);
+assertEq(readF64LE([0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF8, 0x3F], 0), 1.5);
+assertEq(readF64BE([0x3F, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], 0), 1.5);
+assertEq(readF32LE([0x00, 0x00, 0xC0, 0x3F], 0), 1.5);
+assertEq(readF32BE([0x3F, 0xC0, 0x00, 0x00], 0), 1.5);
+assertEq(type(readF32LE([0x00, 0x00, 0xC0, 0x3F], 0)), "float");
+assertEq(type(readF64LE([0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF8, 0x3F], 0)), "double");
+assertEq(readF64LE(writeF64LE(-2.5), 0), -2.5);
+assertEq(readF64BE(writeF64BE(-2.5), 0), -2.5);
+assertEq(readF32LE(writeF32LE(-2.5), 0), -2.5);
+assertEq(readF32BE(writeF32BE(-2.5), 0), -2.5);
+// A binary32 round trip narrows to the language's `float`.
+assertEq(readF32LE(writeF32LE(0.1), 0), float(0.1));
+assertEq(writeF64LE(0.0), [0, 0, 0, 0, 0, 0, 0, 0]);
+assertEq(writeF64LE(-0.0), [0, 0, 0, 0, 0, 0, 0, 0x80]);
+// A NaN keeps its exact bit pattern through the pair.
+let nanBits = doubleToBits(double("nan"));
+assertEq(doubleToBits(readF64LE(writeF64LE(double("nan")), 0)), nanBits);
+
 // --- array helpers ----------------------------------------------------------
 
 assertEq(concat([], []), []);
@@ -191,6 +236,10 @@ assertEq(pcall(() => base64Decode("Z===")).ok, false);
 assertEq(pcall(() => base64Decode("Z!")).ok, false);
 assertEq(pcall(() => readU8([0], 1)).ok, false);
 assertEq(pcall(() => readU16LE([0], 0)).ok, false);
+assertEq(pcall(() => readU64LE([0], 0)).ok, false);
+assertEq(pcall(() => readI64BE([0, 0, 0, 0, 0, 0, 0], 0)).ok, false);
+assertEq(pcall(() => readF32LE([0], 0)).ok, false);
+assertEq(pcall(() => readF64BE([0, 0, 0], 0)).ok, false);
 assertEq(pcall(() => writeU8(256)).ok, false);
 assertEq(pcall(() => writeI16LE(32768)).ok, false);
 assertEq(pcall(() => writeU32LE(0x100000000)).ok, false);

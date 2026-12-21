@@ -89,7 +89,10 @@ run_case(method "${method_script}")
 # must be larger than the minimum. The budget carries a method's *name* and its
 # `memberGet` comparison even for a program that uses no method (only the
 # helper bodies are shaken), so it grows by a few hundred bytes each time the
-# bound-method vocabulary does -- `reverse` cost 184.
+# bound-method vocabulary does -- `reverse` cost 184. It also leaves room for
+# the message pool, which is emitted whole: a builtin that gains a sentence
+# costs a few dozen bytes, while a helper body that stopped being tree-shaken
+# costs kilobytes.
 if(min_size GREATER 46000)
   message(FATAL_ERROR
     "the no-method module is ${min_size} bytes, above the 46000-byte tree-shake budget")
