@@ -6914,8 +6914,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
         // is the two words a field-cache hit writes; the call, its frame and
         // its name scan are gone.
         materializeValue(cg, constructor.selfRegister);
-        cg.movFromMem(X64Reg::R11, kFileBase,
-                      slotOffset(constructor.selfRegister) + kSlotPayload);
+        cg.movFromMem(X64Reg::R11, kFileBase, slotOffset(constructor.selfRegister) + kSlotPayload);
         cg.movFromMem(X64Reg::R10, X64Reg::R11, static_cast<std::int64_t>(kAotMapEntriesOffset));
         for (const TrivialInitShape::Store& store : constructor.init.stores) {
           if (store.param >= 0) {
