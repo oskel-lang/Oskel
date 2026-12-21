@@ -139,7 +139,7 @@ that produces no rows; an `INSERT ... RETURNING` needs `query`.
 - `sqlite3` and `sqlite3_stmt` are opaque, so every handle is a `ptr`.
 - An out-parameter (`sqlite3 **`, `sqlite3_stmt **`, `char **`) is a pointer
   to a pointer, so it crosses as `ptr`. The wrapper passes an 8-byte `buffer`
-  and reads the pointer back with `loadByte`.
+  and reads the pointer back with `byteLoad`.
 - `sqlite3_column_text` is declared `const char *` (the real API returns
   `const unsigned char *`), so it crosses as `cstring`. The wrapper reads text
   through `sqlite3_column_blob` + `sqlite3_column_bytes` instead, which keeps

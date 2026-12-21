@@ -15,7 +15,7 @@
 // by the test suite without needing a tty.
 //
 // Exercised: `extern "C"` FFI (system, isatty, read), pointers and buffers
-// (`buffer`, `loadByte`, `byteLen`), file I/O with `try`/`catch` and the
+// (`buffer`, `byteLoad`, `byteLen`), file I/O with `try`/`catch` and the
 // `error` value, `struct` (Config, Cursor), closures for undo/redo, `defer` to
 // restore the terminal, `switch` for commands and for syntax highlighting,
 // optional types and unions, `@MustUse`, variadic parameters, ranges, slicing,
@@ -58,16 +58,16 @@ fn readKey(): string {
   if (n <= 0) {
     return "EOF";
   }
-  let code = loadByte(buf, 0);
+  let code = byteLoad(buf, 0);
   if (code == 27) {
     // An escape sequence: read the '[' and the final letter. A lone ESC is
     // reported as "ESC".
     let b2 = buffer(1);
     if (read(0, b2, 1) <= 0) { return "ESC"; }
-    if (loadByte(b2, 0) != 91) { return "ESC"; } // 91 is '['
+    if (byteLoad(b2, 0) != 91) { return "ESC"; } // 91 is '['
     let b3 = buffer(1);
     if (read(0, b3, 1) <= 0) { return "ESC"; }
-    switch (chr(loadByte(b3, 0))) {
+    switch (chr(byteLoad(b3, 0))) {
       case "A": { return "UP"; }
       case "B": { return "DOWN"; }
       case "C": { return "RIGHT"; }

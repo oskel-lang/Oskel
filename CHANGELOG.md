@@ -265,6 +265,23 @@ may change between minor versions.
   was missing when `parseIntAt`/`parseDoubleAt` shipped in one engine's string
   binder and not the other's.
 
+### Deprecated
+- **The builtin spellings `loadByte`, `storeByte`, `doubleBits`, `bitsDouble`,
+  `floatBits` and `bitsFloat`, and the string methods `parseIntAt` and
+  `parseDoubleAt`.** The naming convention (`docs/design-decisions.md` D7, D8)
+  is `byte*` for a byte offset and `XtoY` for a conversion, so the canonical
+  spellings are `byteLoad`, `byteStore`, `doubleToBits`, `bitsToDouble`,
+  `floatToBits`, `bitsToFloat`, `parseIntAtByte` and `parseDoubleAtByte`. Both
+  spellings compile and run identically on the VM, a native image and a
+  WebAssembly module; the deprecated one reports a `deprecated` warning naming
+  its replacement. `include/builtin_aliases.h` is the one table and the front
+  end resolves it, so the builtin catalogue keeps one entry per builtin and no
+  engine needs a second name. `byteLen` keeps its name on purpose: it counts the
+  bytes a *pointer handle* owns, while `byteLength` is the *string* property.
+  Fixture: `tests/168_builtin_aliases.oskl`.
+- **`allFutures`.** `joinAll` names the operation; `allFutures` is now a
+  front-end alias that warns and resolves to `joinAll`.
+
 ### Added
 - **arm64 unwind and function-start tables.** `Arm64Image` records every lowered
   function, and the Mach-O object turns each into a local `__text` symbol plus a

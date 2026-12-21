@@ -4889,6 +4889,7 @@ if(BUILD_TESTING)
       151_imported_struct 154_unicode_whitespace 158_std_collection_advanced 159_override
       160_std_collection_containers 161_std_collection_aliases member_builtin_surface statement_terminator native_build_memsize
       163_std_skip_list 164_std_navigable 165_std_tree_multimap 166_std_collection_extras 167_std_table_trie_set native_build_arm64
+      168_builtin_aliases
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the

@@ -216,15 +216,15 @@ for k in keys {
   print(k);
 }
 
-// The bit casts: `doubleBits`/`bitsDouble` move the binary64 pattern, and
-// `floatBits`/`bitsFloat` narrow to binary32 and widen back, which is the
+// The bit casts: `doubleToBits`/`bitsToDouble` move the binary64 pattern, and
+// `floatToBits`/`bitsToFloat` narrow to binary32 and widen back, which is the
 // representation `std.mem`'s float accessors read and write.
-print(doubleBits(1.5), bitsDouble(doubleBits(1.5)));
-print(floatBits(1.5), bitsFloat(floatBits(1.5)));
-print(doubleBits(0.0), doubleBits(-0.0), doubleBits(1.0));
-print(floatBits(0.1), bitsFloat(floatBits(0.1)));
-print(type(bitsFloat(1069547520)), bitsFloat(1069547520));
-print(floatBits(1.0e30), floatBits(-2.5f));
+print(doubleToBits(1.5), bitsToDouble(doubleToBits(1.5)));
+print(floatToBits(1.5), bitsToFloat(floatToBits(1.5)));
+print(doubleToBits(0.0), doubleToBits(-0.0), doubleToBits(1.0));
+print(floatToBits(0.1), bitsToFloat(floatToBits(0.1)));
+print(type(bitsToFloat(1069547520)), bitsToFloat(1069547520));
+print(floatToBits(1.0e30), floatToBits(-2.5f));
 
 // The pointer builtins (`std.mem`'s handle surface). A `Ptr` is a header plus
 // the bytes it owns in one allocation, `free` only retires the handle, and
@@ -234,8 +234,8 @@ print(type(cs), byteLen(cs), cstr(cs));
 print(cstr(cs), byteLen(cstring("")));
 let buf = buffer(4);
 print(type(buf), byteLen(buf), buf);
-print(storeByte(buf, 0, 65), storeByte(buf, 3, 66));
-print(loadByte(buf, 0), loadByte(buf, 3), byteLen(buf));
+print(byteStore(buf, 0, 65), byteStore(buf, 3, 66));
+print(byteLoad(buf, 0), byteLoad(buf, 3), byteLen(buf));
 print(cstr(buf));
 let borrowed = bufferPtrAt(buf, 1);
 print(type(borrowed), byteLen(borrowed));
@@ -256,10 +256,10 @@ print(len([1, 2, 3]));
 let wide = cstring("héllo");
 print(byteLen(wide), len(cstr(wide)));
 let nuls = buffer(3);
-storeByte(nuls, 0, 104);
-storeByte(nuls, 1, 0);
-storeByte(nuls, 2, 105);
-print(byteLen(nuls), cstr(nuls), loadByte(nuls, 1));
+byteStore(nuls, 0, 104);
+byteStore(nuls, 1, 0);
+byteStore(nuls, 2, 105);
+print(byteLen(nuls), cstr(nuls), byteLoad(nuls, 1));
 print(ptrToInt(intToPtr(0)), type(intToPtr(0)));
 
 // Classes: the builder's `$setClass` writes the class name and the method

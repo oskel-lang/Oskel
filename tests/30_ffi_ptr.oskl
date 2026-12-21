@@ -9,18 +9,18 @@ let s = cstring("hello");
 assertEq(type(s), "cstring");
 assertEq(cstr(s), "hello");
 assertEq(byteLen(s), 5);          // terminator not counted
-assertEq(loadByte(s, 0), 104);    // 'h'
-assertEq(loadByte(s, 4), 111);    // 'o'
+assertEq(byteLoad(s, 0), 104);    // 'h'
+assertEq(byteLoad(s, 4), 111);    // 'o'
 
 // A buffer is owned, zero-initialised storage that can be written.
 let b = buffer(4);
 assertEq(type(b), "ptr");
 assertEq(byteLen(b), 4);
-assertEq(loadByte(b, 0), 0);
-storeByte(b, 0, 65);              // 'A'
-storeByte(b, 3, 68);              // 'D'
-assertEq(loadByte(b, 0), 65);
-assertEq(loadByte(b, 3), 68);
+assertEq(byteLoad(b, 0), 0);
+byteStore(b, 0, 65);              // 'A'
+byteStore(b, 3, 68);              // 'D'
+assertEq(byteLoad(b, 0), 65);
+assertEq(byteLoad(b, 3), 68);
 assertEq(cstr(b), "A\x00\x00D");
 
 // A `cstring` is NUL-terminated, so reading it back stops at the first NUL:
@@ -30,9 +30,9 @@ let embedded = cstring("a\x00b");
 assertEq(byteLen(embedded), 3);   // the handle still owns all three bytes
 assertEq(cstr(embedded), "a");    // but the text stops at the NUL
 let withNul = buffer(3);
-storeByte(withNul, 0, 97);
-storeByte(withNul, 1, 0);
-storeByte(withNul, 2, 98);
+byteStore(withNul, 0, 97);
+byteStore(withNul, 1, 0);
+byteStore(withNul, 2, 98);
 assertEq(cstr(withNul), "a\x00b");
 
 // A `void *` handle is an opaque token: it round-trips through an integer but

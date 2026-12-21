@@ -212,10 +212,10 @@ assertEq(str(badValue.error), "std.sql.quoteValue: cannot quote a value of type 
 let badBytes = pcall(() => quoteValue([0, 256]));
 assertEq(str(badBytes.error),
   "std.sql.quoteValue: a BLOB literal needs an array of bytes (0..255)");
-let infinite = pcall(() => quoteValue(bitsDouble(9218868437227405312)));
+let infinite = pcall(() => quoteValue(bitsToDouble(9218868437227405312)));
 assertEq(str(infinite.error),
   "std.sql.quoteValue: a non-finite number has no SQL literal");
-let notANumber = pcall(() => quoteValue(bitsDouble(9221120237041090560)));
+let notANumber = pcall(() => quoteValue(bitsToDouble(9221120237041090560)));
 assertEq(str(notANumber.error),
   "std.sql.quoteValue: a non-finite number has no SQL literal");
 

@@ -177,17 +177,17 @@ const SDL_EVENT_WHEEL_MOUSE_Y_OFFSET = 40;
 
 // Little-endian 32-bit accessors over the byte buffer the pointer builtins own.
 fn loadU32(buffer: ptr, offset: int): int {
-  return loadByte(buffer, offset)
-  | (loadByte(buffer, offset + 1) << 8)
-  | (loadByte(buffer, offset + 2) << 16)
-  | (loadByte(buffer, offset + 3) << 24);
+  return byteLoad(buffer, offset)
+  | (byteLoad(buffer, offset + 1) << 8)
+  | (byteLoad(buffer, offset + 2) << 16)
+  | (byteLoad(buffer, offset + 3) << 24);
 }
 
 fn storeU32(buffer: ptr, offset: int, value: int): void {
-  storeByte(buffer, offset, value & 255);
-  storeByte(buffer, offset + 1, (value >> 8) & 255);
-  storeByte(buffer, offset + 2, (value >> 16) & 255);
-  storeByte(buffer, offset + 3, (value >> 24) & 255);
+  byteStore(buffer, offset, value & 255);
+  byteStore(buffer, offset + 1, (value >> 8) & 255);
+  byteStore(buffer, offset + 2, (value >> 16) & 255);
+  byteStore(buffer, offset + 3, (value >> 24) & 255);
 }
 
 // SDL uses Sint32 for the text-editing selection and -1 for "not set".
@@ -300,11 +300,11 @@ fn mouseY(event: ptr): float {
 }
 
 fn mouseButton(event: ptr): int {
-  return loadByte(event, SDL_EVENT_BUTTON_OFFSET);
+  return byteLoad(event, SDL_EVENT_BUTTON_OFFSET);
 }
 
 fn mouseButtonDown(event: ptr): bool {
-  return loadByte(event, SDL_EVENT_BUTTON_DOWN_OFFSET) != 0;
+  return byteLoad(event, SDL_EVENT_BUTTON_DOWN_OFFSET) != 0;
 }
 
 // SDL3 reports wheel motion as floats: positive `y` is away from the user.
