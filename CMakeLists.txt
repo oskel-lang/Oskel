@@ -2208,6 +2208,7 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arm64.oskl"
         "-DOSKEL_TARGET=aarch64-macos-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     add_test(NAME oskel.build_arm64_own
       COMMAND ${CMAKE_COMMAND}
@@ -2215,6 +2216,7 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arm64.oskl"
         "-DOSKEL_TARGET=aarch64-macos-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
         "-DOSKEL_LINKER=own"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
   endif()

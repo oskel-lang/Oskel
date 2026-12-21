@@ -275,6 +275,17 @@ may change between minor versions.
   encoding needs no stack size, so a frame of any size is described exactly. The
   x86-64 object and image stay byte for byte.
 ### Fixed
+- **The arm64 runtime fixtures and the macOS arm64 build tests match the
+  current runtime.** `assert(false, value)` renders a non-string message
+  through `str()` on arm64, as the VM does, instead of always reporting
+  `assertion failed`. The hello image's import set now includes `pow`, the
+  multi-character `ord()` failure uses the VM's wording, the UTF-8 index
+  expectation is the real `é` (not its double-encoded spelling), and the
+  pointer fixture writes every buffer byte before `cstr()`, so it no longer
+  compares against a truncated string. `oskel.build_arm64` and
+  `oskel.build_arm64_own` pass `--mode hosted` explicitly, and
+  `build_binary.cmake` skips its `ldd` assertion on macOS, which has neither a
+  freestanding image nor `ldd`.
 - **A Windows UI program no longer gets a console window behind the frame.** The
   image of a program that imports `std.ui.window` is written with the PE GUI
   subsystem (`/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` through `cl`,
