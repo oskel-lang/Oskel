@@ -712,6 +712,19 @@ bool hasKeyValueIteration(const Bytecode& proto) {
   return false;
 }
 
+// `**` is the one operator whose helper calls into libSystem (`pow`), so it is
+// emitted only for a program that uses it: an image without it keeps the
+// import set it had, exactly like a builtin a program never reads.
+bool usesPowerOperator(const Bytecode& proto) {
+  for (const Instruction& ins : proto.code) {
+    if (ins.op == OpCode::POW) return true;
+  }
+  for (const auto& child : proto.children) {
+    if (usesPowerOperator(*child)) return true;
+  }
+  return false;
+}
+
 Message addMessage(Encoder& e, std::vector<Blob>& blobs, std::string text) {
   Message message;
   message.label = e.newLabel();
@@ -13712,7 +13725,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   emitNumericBinary(e, rt.mul, rt, rt.symStar, mulOp, [](Encoder& e) { e.fmul(0, 0, 1); });
   emitDiv(e, rt, rt.symSlash);
   const std::size_t fmodCall = emitMod(e, rt, rt.symPercent);
-  rt.powOpCall = emitPow(e, rt);
+  if (usesPowerOperator(proto)) rt.powOpCall = emitPow(e, rt);
   emitIntBinary(e, rt.band, rt, rt.symAmp, [](Encoder& e) { e.andReg(1, 1, 3); });
   emitIntBinary(e, rt.bor, rt, rt.symPipe, [](Encoder& e) { e.orrReg(1, 1, 3); });
   emitIntBinary(e, rt.bxor, rt, rt.symCaret, [](Encoder& e) { e.eorReg(1, 1, 3); });
