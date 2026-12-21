@@ -49,6 +49,12 @@ the facade never re-exports it.
 
 ### `findById(node: any, id: string): any`
 
+### `tickRow(node: any): bool`
+
+### `rowHoverAlpha(node: any, index: int): double`
+
+### `fadeColor(color: int, alpha: double): int`
+
 ### `tickTransitions(node: any): bool`
 
 ### `collectWhere(node: any, predicate: function, out: array): void`

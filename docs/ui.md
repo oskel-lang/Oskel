@@ -463,9 +463,14 @@ let fill = internal.stateFill(self, self.background, self.hoverBackground,
   render) snaps too, so its display list stays deterministic. That is why an
   existing fixture that moves the pointer and inspects `commands` sees the
   final colour without waiting for a frame.
-- The fade is a per-widget progress, not a per-row one: a `List`, `Menu` or
-  `Table` highlights the row under the pointer through `hoverIndex` and keeps
-  its row colours instant.
+- A widget that paints rows fades them too, through `internal.rowHoverAlpha`
+  and `internal.fadeColor`: the row under the pointer fades in over the same
+  `transitionMs` while the row it left fades out, so sweeping across a `List`,
+  `Menu`, `Table`, `TreeView`, `Tabs` strip, `Select` list, `Breadcrumb`,
+  `Pagination`, `Stepper`, `Accordion`, `ColorPicker`, `FilePicker` or
+  `MenuBar` does not blink. The row is painted as a translucent hover rect, so
+  it blends over whatever the row already has; `Rating`, whose hover covers a
+  range of stars, keeps the instant highlight.
 
 ## Window and event loop
 
