@@ -656,10 +656,12 @@ class Menu extends List {
         if (!itemDisabled && row.kind == "item" && index == self.selected) {
           internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
           self.selectedBackground, "", 0);
-        } else if (!itemDisabled && row.kind == "item" &&
-        index == self.hoverIndex) {
-          internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
-          self.hoverBackground, "", 0);
+        } else if (!itemDisabled && row.kind == "item") {
+          let hover = internal.rowHoverAlpha(self, index);
+          if (hover > 0.0) {
+            internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+            internal.fadeColor(self.hoverBackground, hover), "", 0);
+          }
         }
         var textColor = self.color;
         if (itemDisabled) {

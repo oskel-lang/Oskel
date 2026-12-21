@@ -205,9 +205,12 @@ class List extends Component implements contracts.Interactive {
         if (index == self.selected) {
           internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
           self.selectedBackground, "", 0);
-        } else if (index == self.hoverIndex) {
-          internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
-          self.hoverBackground, "", 0);
+        } else {
+          let hover = internal.rowHoverAlpha(self, index);
+          if (hover > 0.0) {
+            internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
+            internal.fadeColor(self.hoverBackground, hover), "", 0);
+          }
         }
       }
       var textColor = self.color;
