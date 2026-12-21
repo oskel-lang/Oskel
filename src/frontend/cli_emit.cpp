@@ -547,10 +547,15 @@ int linkHostedSharedObject(const std::string& objectPath, const std::string& out
     for (const std::string& object : linkObjects) {
       command += " " + shellQuote(object);
     }
-    // `/NOENTRY`: a plain DLL has no `DllMain`, and the CRT libs are named
-    // explicitly because the object carries no `.drectve` asking for them.
-    // `/IMPLIB:` keeps the import library beside the DLL instead of wherever
-    // the linker's working directory happens to be.
+    // No `/NOENTRY`: the object has no `DllMain`, but the CRT does, and its
+    // `_DllMainCRTStartup` is what initializes the runtime the emitted code
+    // uses. A resource-only DLL can skip the entry; this one cannot --
+    // `oskel_init_arena` calls `_setmode(1/2, _O_BINARY)` and the arena calls
+    // `malloc`, and both read tables only `_CRT_INIT` fills, so `/NOENTRY`
+    // crashed the caller with an access violation before the module body ran.
+    // The CRT libs are still named explicitly because the object carries no
+    // `.drectve` asking for them, and `/IMPLIB:` keeps the import library
+    // beside the DLL instead of wherever the linker's directory happens to be.
     std::string importLib = output;
     const std::size_t dot = importLib.find_last_of('.');
     const std::size_t slash = importLib.find_last_of("/\\");
@@ -560,7 +565,7 @@ int linkHostedSharedObject(const std::string& objectPath, const std::string& out
       importLib += ".lib";
     }
     command +=
-        " /Fe:" + shellQuote(output) + " /link /DLL /NOENTRY /IMPLIB:" + shellQuote(importLib);
+        " /Fe:" + shellQuote(output) + " /link /DLL /IMPLIB:" + shellQuote(importLib);
     for (const std::string& name : exports) {
       command += " /EXPORT:" + shellQuote(name);
     }

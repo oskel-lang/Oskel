@@ -2314,7 +2314,12 @@ corpus are clean.
   so no `-fPIC` pass is involved. The ELF and Mach-O writers export every
   global symbol; a COFF object marks none, so the Windows link names each
   `export fn` and `oskel_module_init` (`/EXPORT:`, or `--export-all-symbols`
-  for mingw), and `/IMPLIB:` keeps the import library beside the DLL. The own
+  for mingw), and `/IMPLIB:` keeps the import library beside the DLL. **Never
+  pass `/NOENTRY`**: it is for a resource-only DLL, and without
+  `_DllMainCRTStartup` the CRT is never initialized — `oskel_init_arena` calls
+  `_setmode(1/2, _O_BINARY)` and the arena calls `malloc`, and both read tables
+  only `_CRT_INIT` fills, so the caller died with an access violation before
+  the module body ran (`oskel.build_library_shared_windows`). The own
   linker has no `ET_DYN` writer, so `--emit-shared --linker own` is rejected
   with exit 64; `--emit-object` and `--emit-shared` are mutually exclusive.
   Tests: `oskel.build_library_shared` (Linux, the execution gate),
