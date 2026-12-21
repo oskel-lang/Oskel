@@ -1,0 +1,51 @@
+// PHASE 11.2.7: a runtime error in an async body rejects its future.
+//
+// `panic`, an out-of-range index and a failing builtin all settle the future as
+// rejected, and `await` answers the error value -- so `isError`, `catch` and
+// `f.catch(cb)` observe it instead of the process dying with the panic. The
+// suspension path is covered too: a body that raises after an `await` resumes
+// its waiter with the error through the dispatch. The same source runs on the
+// VM, the hosted image and the WebAssembly module, and the harness compares
+// their output byte for byte.
+
+async fn explode(): int {
+  panic("boom");
+}
+
+async fn badIndex(): int {
+  let xs = [1, 2];
+  return xs[9];
+}
+
+async fn explodeAfterAwait(): int {
+  await sleep(0);
+  panic("late");
+}
+
+async fn badBuiltin(): int {
+  return ord(1);
+}
+
+async fn main(): void {
+  let raised = await explode();
+  print("panic=" + str(raised) + " isError=" + str(isError(raised)));
+
+  let indexed = await badIndex();
+  print("index=" + str(indexed) + " isError=" + str(isError(indexed)));
+
+  let late = await explodeAfterAwait();
+  print("late=" + str(late) + " isError=" + str(isError(late)));
+
+  let builtin = await badBuiltin();
+  print("builtin=" + str(builtin) + " isError=" + str(isError(builtin)));
+
+  print("operator=" + str((await explode()) catch "default"));
+  print("chained=" + str(await explode().catch((err) => "chained")));
+
+  let joined = await joinAll([explode(), badIndex()]);
+  print("joinAll=" + str(joined));
+
+  print("async errors ok");
+}
+
+main();

@@ -349,7 +349,9 @@ by construction.
 - A task that throws a runtime error rejects its future; the awaiting task
   receives the error value. A task with no waiter and a rejected future is
   reported at the end of `run()` as an unhandled rejection, not silently
-  dropped.
+  dropped. Implemented in 11.2.7: the step runs under `pcall`, and every
+  `await` path -- straight-line and dispatch -- answers `$error` instead of
+  re-raising, so the rejection is a value like any other.
 - A cycle of pending futures (A awaits B, B awaits A) is a deadlock; `run()`
   raises a runtime error naming the stuck task rather than spinning.
 - `async fn init` stays rejected; a constructor is called without `await`.
@@ -383,6 +385,7 @@ the first candidate is a retirement, not a 41st opcode.
 | 11.2.6b | ✅ (foundation) Hosted POSIX TCP sockets in `std.internal.net` | The synchronous binding works on a hosted POSIX host (`tests/131_net_sockets.oskl`); driving it from the loop is 11.2.6d's read |
 | 11.2.6c | ✅ Event loop: the drain loop parks in the host hook; `$wait(fds, timeoutMs)` covers the timer and descriptor readiness; `awaitReady(f, timeoutMs)` | A sleeping task costs no CPU (the step count proves it), a regular file reports readable, and VM/AOT agree (`tests/73_async_event_loop.oskl`, `tests/native_build_async_event_loop.oskl`); Windows waits on kernel handles and the WASM host parks the timer in `oskel.sleep` (`tests/native_build_async_event_loop_wasm.oskl`) |
 | 11.2.6d | ✅ Asynchronous I/O: a socket read awaits instead of blocking | `std.internal.net_async.recvSome`/`recvExact` await `awaitReady` on the raw descriptor; the timeout, a two-piece reply and EOF pass on the VM and the hosted binary (`tests/134_net_async.oskl`); the bare-metal/wasm descriptor bindings stay open by design (no descriptor source) |
+| 11.2.7 | ✅ A body that raises rejects its future (`pcall` around the step) | `panic`, an out-of-range index and a failing builtin all reach `await` as an error value, `catch` recovers, and an unobserved rejection is reported (`tests/124_async_errors.oskl`, `tests/native_build_async_errors.oskl`) |
 
 11.2.1 is deliberately separate: it fixes the opaque-value contract and gives
 the scheduler a real `pending` state without requiring the control-flow

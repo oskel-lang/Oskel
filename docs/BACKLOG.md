@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 11 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 11 | 1 | 52 | 18 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 11 | 1 | 54 | 18 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 2 | 0 | 14 | 2 |
 | 20 | Tooling and project | 0 | 0 | 3 | 1 | 38 | 4 |
-| | **Total** | **0** | **9** | **36** | **17** | **230** | **62** |
+| | **Total** | **0** | **9** | **36** | **17** | **232** | **62** |
 
 <!-- backlog-dashboard:end -->
 
@@ -619,8 +619,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     so the AOT backend does not have to allocate a result array in the middle
     of a park. PHASE 11.2.6d builds `std.internal.net_async` on top:
     `recvSome`/`recvExact` await readiness and then `recv`, so a socket read no
-    longer blocks the task (`tests/134_net_async.oskl`). Remaining gaps, all
-    recorded here rather than hidden: a freestanding or hosted **Linux** image
+    longer blocks the task (`tests/134_net_async.oskl`). A body that **raises**
+    rejects its future (PHASE 11.2.7): the step runs under `pcall` and every
+    `await` path answers the error value, so `panic`, an out-of-range index and
+    a failing builtin are observable instead of killing the process.
+    Remaining gaps, all recorded here rather than hidden: a freestanding or
+    hosted **Linux** image
     parks in `poll(2)`; a **Windows** image waits on kernel handles with
     `WaitForMultipleObjects` and parks the timer in `Sleep`, answering a disk
     handle through `GetFileType` and mapping a hosted CRT descriptor with
@@ -632,8 +636,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `waiting on file descriptors is not supported on this target`); and a
     **wasm** module parks its timer in the host's `oskel.sleep` import, so it
     no longer spins, but it still has no descriptor binding, so `$wait` with a
-    non-empty set fails cleanly. A real `epoll` binding and a Windows socket
-    binding are the next slice. PHASE 11.2.1 makes the type checker enforce opacity
+    non-empty set fails cleanly. The Windows half is `WSAPoll` for sockets plus
+    `WaitForMultipleObjects` for kernel handles, so no socket binding is missing
+    there; a real `epoll` binding on Linux is a performance slice, not a
+    functional gap. PHASE 11.2.1 makes the type checker enforce opacity
     (`tests/errors/async_future_*.oskl`). 11.2.4b adds the deadlock and
     unhandled-rejection diagnostics; 11.2.5 tags the future map as class
     `Future`, so `type(future)` is `"Future"`, indexing an `any`-erased future
@@ -1293,7 +1299,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     before its refusal; the x86-64 fusion would have to do the same in
     `lower.cpp`. Until then a fixture cannot compare that position between the
     two images.
-
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
 1. **[P2]** `Value::equals` for `Array`/`Map` uses a `visited` vector with a
