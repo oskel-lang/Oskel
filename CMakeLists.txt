@@ -1658,56 +1658,14 @@ if(BUILD_TESTING)
       "-DFRONTEND_SOURCES=${OSKEL_CORE_SOURCES};${OSKEL_FRONTEND_SOURCES}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_compiler_boundary.cmake")
 
-  # --- The VS Code extension matches the language ---
-  # The grammar keeps its own keyword/type/builtin lists, so it rots whenever the
-  # language grows a word. The check derives the vocabulary from the lexer, the
-  # type names in `ast.h` and the builtin registry, and also rejects syntax the
-  # lexer never produces. It reads the repository only, so it runs everywhere.
-  add_test(NAME vscode_grammar
-    COMMAND ${CMAKE_COMMAND}
-      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
-      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_vscode_grammar.cmake")
-
-  # --- The VS Code snippets compile ---
-  # The grammar check proves the extension does not highlight a word the
-  # language lacks; this one proves the snippets do not emit one. Each body is
-  # expanded the way VS Code expands it and fed to the compiler with `-c`, so a
-  # snippet that drifts (a `defer` without a block, a `case` label that is not a
-  # literal) fails the suite instead of shipping.
-  add_test(NAME vscode_snippets
-    COMMAND ${CMAKE_COMMAND}
-      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
-      -DOSKEL=$<TARGET_FILE:oskel>
-      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_vscode_snippets.cmake")
-
-  # --- The VS Code extension reports the compiler's own diagnostics ---
-  # `editors/vscode` is no longer declaration-only: on save it runs `oskel -c`
-  # and publishes the output as editor diagnostics. The parser that turns the
-  # compiler's stderr into a range is pure text in, plain objects out (it does
-  # not import `vscode`), so `node --test` drives it without an editor, and
-  # `node --check` covers the file that does import it. Node is not a build
-  # dependency of the engine, so the check skips where it is absent.
-  add_test(NAME vscode_diagnostics
-    COMMAND ${CMAKE_COMMAND}
-      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
-      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_vscode_diagnostics.cmake")
-
-  # --- The NetBeans module matches the language and the VS Code extension ---
-  # `editors/netbeans` is a second editor for the same grammar. Building it needs
-  # the NetBeans harness, so it is not part of this suite; what is checked here
-  # is everything that drifts silently: the grammar copy is byte for byte the VS
-  # Code one, the MIME type agrees across the Java sources, the resolver and the
-  # layer, every code template expands to code the compiler accepts, the template
-  # set covers every VS Code snippet, and the module's NetBeans-free classes are
-  # compiled and run against the real compiler (the diagnostics parser is fed the
-  # compiler's own caret, which pins the UTF-8 column to the character column).
-  # The last step needs a JDK; without one the check reports the skip and the
-  # remaining assertions still run.
-  add_test(NAME netbeans_module
-    COMMAND ${CMAKE_COMMAND}
-      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
-      -DOSKEL=$<TARGET_FILE:oskel>
-      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_netbeans_module.cmake")
+  # --- The editors check themselves -------------------------------------------
+  # The VS Code extension and the NetBeans module live in their own repositories
+  # (`oskel-lang/oskel-vscode` and `oskel-lang/oskel-netbeans`). Their checks --
+  # the grammar's vocabulary against this lexer, every snippet and template
+  # against this compiler, the diagnostic parser against this stderr -- run
+  # there, against a checkout of this tree, because that is where the extension
+  # is changed. Nothing here needs to clone them: the engine's suite stays about
+  # the engine.
 
   # --- The language reference's sections agree with themselves ---
   # `docs/language.md` numbers every section and nothing else reads those
@@ -4955,14 +4913,14 @@ if(BUILD_TESTING)
       73_async_event_loop 136_std_hash
       74_std_uuid 75_std_url 76_std_cli 77_std_log 78_std_semver 79_std_terminal
       81_incdec 82_deep_recursion 83_annotations 84_class_inheritance 137_class_inheritance_modules 138_std_net
-      85_std_http 139_std_mem 92_generics 93_std_regex 99_bound_method_cache 100_map_index_threshold 101_std_sql 104_std_sql_builder 102_shared_method_table native_build_ctor native_build_ctor_init_inline native_build_cli native_build_hash native_build_http native_build_http_cookie_mime native_build_log native_build_log_file
+      85_std_http 139_std_mem 92_generics 93_std_regex 99_bound_method_cache 100_map_index_threshold 101_std_sql 104_std_sql_builder 102_shared_method_table native_build_ctor native_build_ctor_init_inline native_build_method_window native_build_cli native_build_hash native_build_http native_build_http_cookie_mime native_build_log native_build_log_file
       native_build_net native_build_regex native_build_semver native_build_shared_methods native_build_string_iteration native_build_terminal native_build_url native_build_uuid native_build_dispatch_ic native_build_field_ic native_build_range_iter
       103_lambda_inference native_build_concat_chain 105_language_features 106_labeled_loops
       109_annotations_import 110_union_narrowing union_member_common 147_module_public 149_match 150_match_expr
       151_imported_struct 154_unicode_whitespace 158_std_collection_advanced 159_override
       160_std_collection_containers 161_std_collection_aliases member_builtin_surface statement_terminator native_build_memsize
       163_std_skip_list 164_std_navigable 165_std_tree_multimap 166_std_collection_extras 167_std_table_trie_set native_build_arm64
-      168_builtin_aliases
+      168_builtin_aliases 169_array_reverse_unshift
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the
@@ -5671,7 +5629,8 @@ endif()
   # The WASM target is platform-independent: the module runs on any host with a
   # WebAssembly engine, so these tests are not behind the x86-64 guard above.
   # They need Node (the host for the two imports the module declares); where
-  # Node is absent the tests are skipped, like `vscode_diagnostics`.
+  # Node is absent the tests are skipped, like `vscode_diagnostics` was before
+  # the extension moved to its own repository.
   find_program(OSKEL_NODE_EXE NAMES node nodejs)
 
   # `asm fn` is x86-64 machine code; WebAssembly has no inline assembly, so a

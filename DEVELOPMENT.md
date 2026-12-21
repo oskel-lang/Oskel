@@ -3424,7 +3424,7 @@ Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF an
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-8 done: integer and float/double leaf protos with constant folding, strength reduction, compare-branch fusion, web-based register allocation with copy coalescing, hot-call tiering, scalar module-global reads and integer `POW` with a constant exponent)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d done for x86-64 (`-r`, ad-hoc signature and `LC_FUNCTION_STARTS`). ARM64 has the encoder, the container, the runtime prelude/entry, the scalar lowering and the whole string-method surface -- functions and captures, variadics, arrays, maps, string concatenation/ordering/indexing/slicing/iteration and every bound method, `split`/`lines`/`replace`/`replaceFirst`/`padStart`/`padEnd`/`upper`/`lower` included -- plus the value and error builtins (`bool`, `isError`/`$isError`, `$nonNull`, the range literal and `range()`, `len()` over a range, `error`, `assert`, and an inline `for-in` cursor over a range in either direction) -- and `oskel build --target macos-arm64` reaches it through the CLI; what remains is the rest of the `Core` builtin catalogue (`repr`, `pcall`, the collection methods), a map key that is not a string, the source-position tracking the x86-64 image carries, the struct/callback/variadic half of the extern thunk and the `-r` merge, kept current in `docs/architecture.md` §6.7 and BACKLOG §6 item 30 (with the map-key and library-block gaps in items 50 and 28); 10.5 closes the library object into a shared library through the host C compiler (`--emit-shared`; the own linker has no `ET_DYN` yet) and writes its C header (`--emit-header`))
 Phase 13: ✅ completed (13.1: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v9 round trip; 13.2 adds the 32-bit sub-registers, 13.3 the 16-bit and low-byte sub-registers, 13.4 the high-byte registers, 13.5 the XMM registers and scalar double arithmetic, 13.6 explicit memory widths, 13.7 floating-point parameters/returns and 13.8 struct/callback parameters plus a C variadic; labels/branches and indexed memory operands landed)
-Phase 14: ✅ completed (14.1 `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; 14.2 `Reader`/`Writer` cursors and the `f32`/`f64` bit-cast accessors; 14.3 borrowed pointers for C writes; 14.4-14.21 are the x86-64 backend's performance slices -- direct calls, scalar entry, indexed `for-in`, inline array store, the result carry, one allocation per concat chain, liveness, the method and field inline caches, the in-place field builder, the inlined constructor and its `init`, and the range loop's inline and normalized steps -- and are recorded under PHASE 14 below)
+Phase 14: ✅ completed (14.1 `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; 14.2 `Reader`/`Writer` cursors and the `f32`/`f64` bit-cast accessors; 14.3 borrowed pointers for C writes; 14.4-14.21 are the x86-64 backend's performance slices -- direct calls, scalar entry, indexed `for-in`, inline array store, the result carry, one allocation per concat chain, liveness, the method and field inline caches, the in-place field builder, the inlined constructor and its `init`, the direct method call, and the range loop's inline and normalized steps -- and are recorded under PHASE 14 below)
 Phase 15: ✅ completed (15.1 real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b hosted AOT `Mutex`; 15.2c hosted AOT `Channel`; 15.3 `Atomic`/`Condition`/`RwLock`/`thread.scope`; freestanding/WASM reject the module cleanly)
 Post-1.0: 🔶 generics (type erasure), package manager (`oskelp`), local registry, UI backend, linter and dynamic FFI (`dlopen`/`dlsym`/`cfn`) landed; Cosmopolitan, hot reload, TLS, the network registry and the embedded VM pending
 
@@ -4120,6 +4120,43 @@ one line each and the detail lives in `CHANGELOG.md`; 14.6 was never used. From
   refusal and the `initInlines` counter, which is the only way to see the fast
   path -- the stores are what the call wrote, so behaviour is identical by
   design.
+
+- **14.22 (done) — a method call reaches the body itself.** 14.13's inline
+  cache made a fused `p.m(...)` site validate the class's method-table pointer
+  and the cached body, and then the site still called `oskel_call_unbound`,
+  which copied the caller's argument window into a fresh one, appended the
+  receiver as a trailing argument and called the body -- a second frame for a
+  call whose callee was already known. The receiver now rides in `rdx:rcx` and
+  the window is the declared arguments exactly, so the hit path is the check
+  plus `call [body]` with `rdi = &R[a + 1]`: no helper, no copy, and the callee
+  copies its arguments out of the caller's slots exactly as it does for any
+  other call.
+  Three things had to move with the convention. The body's prologue binds
+  `self` from `rdx:rcx` (through `cellNew` when a nested closure captures it)
+  instead of from `[rdi - 16 * numParams]`; the arity check now expects the
+  declared count, because the receiver is no longer an argument; and the
+  argument-copy loop's scratch pair is `r8:r9`, not `rax:rdx` -- `rdx` carries
+  the receiver tag across that loop, and using it as scratch made every method
+  with one or more arguments read `self` as `nil` while a 0-argument method
+  still worked (`type 'nil' has no member 'x'` inside the body). `packRest`
+  needs no change: the extras start at `[rdi - 16 * fixedParams]` either way.
+  `oskel_call_unbound` keeps its signature and its copy (it still has to build
+  a window the callee can read, and `bound_call`'s shared-table branch and the
+  per-instance path both reach it), so the slow path only lost the trailing
+  receiver store.
+  Measured (median of five, 2 000 000 iterations, one tree with only this
+  change swapped, the call inside a lambda so the lambda's own call is the
+  baseline): a 0-argument method 19.6 -> 16.8 ns and a one-argument method
+  20.5 -> 16.7 ns, against 12.5 ns for a plain `f(x)` call and 10.2 ns for a
+  field read in both trees -- the dispatch's own overhead over a plain call
+  fell from 7.1..8.0 ns to 4.2 ns, which is the helper hop, its window copy and
+  its frame.
+  Tests: `tests/native_build_method_window.oskl` is on the AOT parity list and
+  covers every arity up to five, a variadic body, a body whose `self` a nested
+  closure captures, a method calling a method, mutation, a second instance of
+  the same class (the same sites, a different receiver), a method read as a
+  value (the per-instance path through `oskel_call_unbound`), a looping body
+  and a body that allocates a string -- the VM answers every line.
 
 ### PHASE 15 — Real threads (`std.thread`) ✅
 

@@ -79,10 +79,11 @@ instead of on the platform that builds the artifact. Each format ships the mark:
   so a hand-built package refreshes both caches on install.
 - **macOS.** A CLI has no app bundle to carry an icon, so the `.icns` ships at
   `/usr/local/share/oskel/oskel.icns` in both the `.pkg` payload and the `.dmg`.
-- **VS Code.** `editors/vscode/icons/oskel.png` is the marketplace icon (it
-  refuses SVG), `oskel.svg` is the language icon and
-  `editors/vscode/fileicons/oskel-icon-theme.json` maps the `.oskl` extension to
-  `oskel-file.svg`, which is what puts the mark on a file in the explorer.
+- **The editors.** The VS Code extension and the NetBeans module keep their own
+  copies of the mark and check them against this generator with
+  `assets/make-icons.py --check --only vscode --vscode-dir <dir>` and
+  `--only netbeans --netbeans-dir <dir>`. They are not packaged here: each
+  publishes its own `.vsix`/`.nbm` from its own tag.
 
 ## 3. Cut the release
 
@@ -204,7 +205,8 @@ test tags or drafts.
 
 ## 7. After the release
 
-- Bump the version in `CMakeLists.txt` and `editors/vscode/package.json` for
-  the next development cycle if the release closes a line.
+- Bump the version in `CMakeLists.txt` for the next development cycle if the
+  release closes a line. The extensions version themselves in
+  `oskel-lang/oskel-vscode` and `oskel-lang/oskel-netbeans`.
 - If a `release/x.y.z` branch was used, make sure its changelog entry and
   version bump reached `main` before the tag, so nothing is lost.

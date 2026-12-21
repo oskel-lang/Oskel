@@ -89,7 +89,8 @@ what is not true rather than reporting it as a caveat:
   the branch, so a file another PR added after you branched is already in the
   tree CI builds. Run `git fetch && git merge origin/main` locally and run
   `ctest` before pushing, or a hard-coded path in someone else's new test will
-  fail all eight runners (that is exactly how `vscode_grammar` broke).
+  fail all eight runners (that is exactly how `vscode_grammar` broke, back
+  when the extension's check lived in this tree).
 - **When several PRs are open at once, open them in dependency order and
   re-check the earlier ones after the later ones land.** A later PR that touches
   the same lines makes an earlier one `dirty` without any push to it. Re-read
@@ -108,15 +109,12 @@ what is not true rather than reporting it as a caveat:
   artifacts. Both cover Linux, Windows and macOS — keep the three in step. A
   platform missing from the `cmake-multi-platform.yml` matrix passes CI while
   never being built, which is how a macOS-only break slips through.
-- `cmake-multi-platform.yml` carries a `netbeans` job beside the matrix: it
-  installs Apache NetBeans 32 (the `netbeans-32-bin.zip` from `dlcdn.apache.org`,
-  verified against Apache's `.sha512` and cached by version), points
-  `NETBEANS_HOME` at the unpacked platform and runs `netbeans_module`, which is
-  the only place `ant netbeans` compiles the module's NetBeans-facing classes
-  and the generated layer is read back. Without it the module build is skipped
-  on every runner and a Java source that stopped compiling ships green. One
-  Linux job covers it because the module's Java is portable; the job compiles
-  and validates the module, it does not start the IDE.
+- `cmake-multi-platform.yml` has no editor job any more: the VS Code extension
+  and the NetBeans module moved to `oskel-lang/oskel-vscode` and
+  `oskel-lang/oskel-netbeans`, and their workflows are the ones that install
+  Node, a JDK and Apache NetBeans and check the editors against this tree's
+  `main`. This file's matrix is the engine's, and a job here that runs `ant` or
+  `vsce` would be a job about a repository it does not contain.
 - `artifacts.yml` does **not** run on a pull request or a branch push: a `v*`
   tag publishes, and a nightly run at 02:00 UTC (plus a manual
   `workflow_dispatch`) keeps the packaging path honest without building
@@ -2752,8 +2750,10 @@ corpus are clean.
   `tests/native_build_thread_sync.oskl` and
   `tests/native_build_thread_pcall.oskl` (hosted AOT parity) and
   `tests/aot/thread_requires_vm.oskl` through
-  `tests/build_error.cmake` (freestanding rejection). The grammar check requires every new builtin in
-  `editors/vscode/syntaxes/oskel.tmLanguage.json`.
+  `tests/build_error.cmake` (freestanding rejection). A new builtin also needs
+  its grammar entry in `oskel-lang/oskel-vscode`, which checks the vocabulary
+  against this tree; nothing here fails when it is missing, so it is part of the
+  same session.
 
 ## The standard database layer (`std/database.oskl`)
 
@@ -3255,190 +3255,43 @@ corpus are clean.
   frame; it never touches the arena registers. Bare metal has no descriptor
   source and keeps the spin path.
 
-## The VS Code extension
+## The editor extensions live in their own repositories
 
-- `editors/vscode` holds a dependency-free extension (language id, TextMate
-  grammar, `language-configuration.json`, `snippets/oskel.json`, and
-  `extension.js` for diagnostics). It has no npm dependency and no build step;
-  `vsce package` in that folder is how CI produces the `.vsix`.
-- The grammar keeps its **own** keyword, type and builtin lists, because a
-  TextMate grammar cannot read the compiler. `tests/check_vscode_grammar.cmake`
-  (CTest `vscode_grammar`) derives the vocabulary from the single sources of
-  truth — `kKeywords` in `src/frontend/lexer.cpp`, the `name == "..."` type names in
-  `src/frontend/ast.h`, the `addNative` registry in `src/runtime/builtins.cpp` — and fails when
-  the grammar misses a word, when a `#include` names a missing entry, or when
-  the grammar highlights syntax the lexer never produces. Adding a keyword, a
-  type or a builtin means updating `syntaxes/oskel.tmLanguage.json` in the same
-  change; the test names the missing word, so run
-  `cmake -DROOT=. -P tests/check_vscode_grammar.cmake` before opening the PR.
-- The same test owns the **operators**, and in both directions. It rebuilds the
-  spelling of every operator from the `if (c1 == 'a' ...)` guard that returns it
-  in `src/frontend/lexer.cpp`, and it takes the assignment set from `isAssignOp` in
-  `src/frontend/parser.cpp`, so a new `x op= y` cannot reach the compiler while the
-  grammar stays silent. The grammar's own rules are reduced to literal spellings
-  (character class, `\|`, lookahead, one line per key) before the comparison,
-  and if that reduction finds fewer than 15 operators it fails rather than
-  passing on an empty set. This is how the compound bitwise forms were caught:
-  `&=`, `|=`, `^=`, `<<=` and `>>=` shipped in the compiler while the grammar
-  still called them invalid.
-- `tests/check_vscode_snippets.cmake` (CTest `vscode_snippets`) expands each
-  snippet the way VS Code does and compiles the result with `oskel -c`, wrapped
-  in the context the construct needs (a method in a class, `defer` in a
-  function). A snippet that emits invalid Oskel fails the suite; four did while
-  the check was written — `defer` with a bare statement instead of a block, a
-  `switch` whose `case` label was an identifier instead of a literal, and two
-  with an empty expression body.
-- `$`-prefixed builtins (`$str`, `$slice`, `$range`, `$isError`, `$nonNull`)
-  are compiler-private: Oskel source cannot spell them, so the grammar must not
-  offer them and the test skips them on purpose.
-- Every regex in the grammar runs on **Oniguruma** — VS Code's
-  vscode-oniguruma and NetBeans' TM4E alike — and Oniguruma has no
-  variable-length look-behind. `(?<=:\s*)[A-Z][A-Za-z0-9_]*` shipped that way:
-  VS Code dropped the rule without a word (an annotation was never
-  highlighted), and NetBeans threw while it rebuilt the token hierarchy, so the
-  file could not even be typed into. Match the delimiter and capture the token
-  instead; `vscode_grammar` fails on any look-behind whose body can match more
-  than one length, so a new rule cannot reintroduce one.
-- **Diagnostics** are the compiler's own, not a language server's. On save (and
-  on `Oskel: Check file`) `extension.js` runs `oskel -c <file>` and turns its
-  stderr into a `DiagnosticCollection`; `src/diagnostics.js` does the parsing and
-  imports no `vscode`, which is why `node --test` can cover it
-  (`tests/check_vscode_diagnostics.cmake`, CTest `vscode_diagnostics`, skipped
-  where Node is absent). Two traps: the binary must be `oskel`, because
-  `oskelc -c` means "write a `.oskc` image", not "check" — a stale path there
-  would look like "no problems", so a non-zero exit with nothing parsed becomes
-  a diagnostic of its own; and an error inside an imported module is reported
-  under the *root* file's name with the module's line and column, so the parser
-  clamps a position that falls past the end of the open document instead of
-  dropping it. The clamp only helps when the module's line is past the root's
-  last one: a *compile* error inside a module carries no marker, so when that
-  line also exists in the root the squiggle lands on an unrelated line and
-  nothing in the extension can tell (a *parse* error does say `in module 'x'`,
-  but in the message, not in the position). Fixing that needs the compiler to
-  emit the module's file name in the header, which is a compiler change, not an
-  extension one. A third trap is the **unit**: the compiler counts its column in
-  UTF-8 bytes and a VS Code `Range` counts UTF-16 code units, so the two agree
-  only on ASCII — an accent or an emoji earlier in the line moves the squiggle
-  off the token by two positions either way. `byteColumnToUtf16` converts
-  against the document text, which is why `parseDiagnostics` takes the source as
-  well as the output; do not "simplify" it back to a bare column.
-- A programmatic `document.save()` fires `onDidSaveTextDocument`, and whether
-  that event arrives before or after the promise resolves is **not documented**.
-  A flag cleared in `finally` therefore suppresses it in one ordering only; in
-  the other, "Save and check" starts two compiler processes and the second kills
-  the first. `src/save-guard.js` counts the expected events instead, so the
-  ordering stops mattering, and a save that throws cancels its own expectation.
-  Both orderings are unit-tested — a stub that fires the event synchronously
-  only ever exercises the one that happens to work.
-- `check` is async and its callers are event handlers VS Code does not await, so
-  every entry point goes through `checkSafely`; otherwise a rejection is visible
-  only as an unhandled promise in the extension host log.
-- The wiring is tested, not just the parser. `test/extension.test.js` loads
-  `extension.js` with `test/support/vscode-stub.js` in place of the `vscode`
-  module and drives it against the real compiler (`OSKEL_BINARY`, set by
-  `tests/check_vscode_diagnostics.cmake` from `build/oskel`; those cases skip
-  when it is absent). The stub implements only the surface the extension uses,
-  so a new `vscode` call fails the test instead of passing against an
-  over-general fake. `node --check` alone only ever proved the file parsed —
-  the save race and the swallowed rejection both lived past that point.
-- Keep `package.json` free of a `dependencies` block: the extension ships as
-  plain CommonJS.
+`editors/` is gone. The VS Code extension is
+[oskel-lang/oskel-vscode](https://github.com/oskel-lang/oskel-vscode) and the
+NetBeans module is
+[oskel-lang/oskel-netbeans](https://github.com/oskel-lang/oskel-netbeans); each
+carries its own `AGENTS.md`, its own checks and its own CI. The engine's suite
+is about the engine, and a change here that lands with the editors still in the
+tree is what put two editors' tests on all eight runners.
 
-## The NetBeans module
+What still couples the three trees, and what that costs:
 
-- `editors/netbeans` is a NetBeans module (`org.netbeans.modules.oskel`) that
-  gives the IDE the same language support the VS Code extension has: the
-  TextMate grammar, auto-closing pairs, Enter indentation, code templates,
-  toggle comment, folding and `oskel -c` diagnostics. It is built with the
-  NetBeans harness (`ant netbeans`, `ant nbm`), not by CMake, and it has no
-  third-party dependency: the only program it runs is the engine, and only for
-  diagnostics.
-- **There is one grammar, not two.** `src/org/netbeans/modules/oskel/oskel.tmLanguage.json`
-  is a byte-for-byte copy of `editors/vscode/syntaxes/oskel.tmLanguage.json`;
-  `tests/check_netbeans_module.cmake` (CTest `netbeans_module`) fails when they
-  differ. When the language grows a word, edit the VS Code grammar and copy it
-  over — never edit the copy. `@GrammarRegistration` reads the file's own
-  `scopeName` (`source.oskl`), so renaming the scope renames what both editors
-  bind.
-- The MIME mapping is `@MIMEResolver.ExtensionRegistration` on
-  `OskelDataObject`, not a resolver XML: a hand-written
-  `Services/MIMEResolver/*.xml` is ignored by the platform ("Ineffective
-  registration ... use @MIMEResolver.Registration", bug #191777) and only shows
-  up as a warning in `messages.log`, which is how it was found. `DataObject.Registration`
-  writes the loader, `Editors/text/x-oskel` and the node actions;
-  `GrammarRegistration` writes the grammar entry; the three annotations plus
-  `resources/layer.xml` (actions, options, kit) are the whole registration.
-- **The options category and its panel are two registrations.**
-  `@OptionsPanelController.ContainerRegistration` (on the package, in
-  `package-info.java`) creates the "Oskel" category and nothing else;
-  `@OptionsPanelController.SubRegistration(location = "Oskel")` on
-  `OskelOptionsPanelController` is what puts the panel inside it. The container
-  shipped without the sub-registration, so the category opened on an empty
-  panel while every check stayed green — the annotations are only processed by
-  the module build, and a `--nogui` run cannot see an empty panel. A GUI
-  session found it. `check_netbeans_module.cmake` now compares the container's
-  `id` with the controller's `location`, so the pair cannot drift apart again.
-- The classes that import nothing from NetBeans (`OskelCompiler`,
-  `OskelDiagnostics`, `OskelPairing`, `OskelIndentation`, `OskelComments`,
-  `OskelFolding`) carry the logic, so they can be compiled and driven without an
-  IDE. The NetBeans harness cannot
-  run a unit test here — a binary distribution does not ship `nbjunit` — so
-  `editors/netbeans/test/OskelSelfTest.java` is plain Java with a `main`, and
-  the CTest step compiles it with `javac` and runs it against the real engine.
-  Do not move that logic into the Swing/NetBeans classes: the test is what pins
-  it.
-- The diagnostic expectations are **not** hard-coded columns. The compiler
-  prints the offending line and a caret under the position, and the self test
-  reads the caret out of that snippet and compares it with what
-  `OskelDiagnostics.parse` produced. That is what pins the UTF-8 byte column
-  (the compiler's unit) to the UTF-16 column a Swing document needs; a
-  hard-coded number would drift silently the first time an error message moved.
-  `oskel -c` is the check — `oskelc -c` writes a `.oskc` image beside the
-  source, so a check on save would write into the user's tree.
-- Code templates are checked in **both** directions: every template, expanded
-  the way the editor expands it (`${NAME default="x"}` → `x`, `${NAME}` and
-  `${cursor}` → empty), is compiled with the real `oskel -c`, and every VS Code
-  snippet prefix must have a template, so neither editor silently loses a
-  construct. A template cannot spell Oskel's `${expr}` interpolation, because
-  that is NetBeans' own parameter syntax; the `print` template inserts a plain
-  string and says so.
-- `NETBEANS_HOME` turns on the last step of the check (the real `ant netbeans`,
-  which compiles every source and validates the layer). Without it — or without
-  `ant`/a JDK — the step reports the skip and the static checks still run. The
-  module build is where the NetBeans-facing classes (data object, kit, hooks,
-  actions, options panel) are compiled at all.
-- **`toggle-comment` is the kit's own action, not the platform's.** The base
-  kit builds its action around a line-comment prefix that a kit without a syntax
-  support never has, so the Source menu showed "Toggle Comment" greyed out and
-  `Ctrl-/` did nothing. `OskelEditorKit.getCustomActions()` answers
-  `OskelToggleCommentAction` under the name `ExtKit.toggleCommentAction`; the
-  actions a kit answers from `getCustomActions` are merged **last**, so one that
-  carries a platform action's name replaces it for this MIME type only, and the
-  key binding and the menu item find it unchanged. The action edits through
-  `AbstractDocument`, not `BaseDocument`: one `replace` is already an atomic,
-  undoable edit, and the plain Swing type keeps the module from depending on the
-  editor's document implementation (using `BaseDocument` here needs
-  `LineDocument` and `CustomUndoDocument` on the compile classpath).
-- **Folding is a `FoldManager` behind a MIME-registered factory**
-  (`@MimeRegistration(service = FoldManagerFactory.class)`), and it *diffs*
-  instead of rebuilding: a range that is still one of the ranges
-  `OskelFolding.regions` finds is left alone, so an expanded block stays
-  expanded while the text around it is edited. Braces inside a string or a
-  comment must not open a block — that is why the scan is a state machine and
-  why the fixture pins `var s = "{"` — and a marker pair that starts inside a
-  block and ends outside it is dropped rather than added, because the fold
-  hierarchy cannot hold ranges that cross. The module declares
-  `org.netbeans.modules.editor.fold` in `nbproject/project.xml`; the dependency
-  travels in the jar manifest (`OpenIDE-Module-Module-Dependencies`), which is
-  what the running IDE reads.
-- Headless smoke test, no display needed: build the cluster
-  (`ant netbeans`), copy `build/cluster` into an extra cluster and start
-  `netbeans --userdir ... --cachedir ... --nogui` with
-  `netbeans_extraclusters=<cluster>`. The module must appear enabled in
-  `<userdir>/var/log/messages.log` with no `WARNING` naming it and no
-  `Exception` anywhere. That is what caught the ineffective resolver
-  registration; a `--nogui` run does not exercise the editor UI, so a change to
-  the typing hooks still wants a GUI session.
+- **The grammar's vocabulary is the compiler's.** The keyword table in
+  `src/frontend/lexer.cpp`, the type names in `src/frontend/ast.h`, the
+  `addNative` registry in `src/runtime/builtins.cpp` and the assignment
+  operators in `src/frontend/parser.cpp` are what
+  `check_vscode_grammar.cmake` reads. A new word is a grammar entry in
+  oskel-vscode and a copy of the grammar in oskel-netbeans, in the same session
+  as the engine change -- otherwise the editors' nightly run against this
+  `main` turns red and nobody learns why. Their `ci.yml` checks out this
+  repository, so the two cannot drift silently, but nothing here fails.
+- **The snippet and template sets must compile.** `oskelc -c` is what both
+  checks drive; a construct that stops being valid Oskel is caught there.
+- **`assets/make-icons.py` owns the mark.** The editor copies are checked with
+  `--only vscode --vscode-dir <dir>` and `--only netbeans --netbeans-dir <dir>`,
+  so a colour or geometry change is made in the engine's generator and the
+  editor repositories re-render from it. Never edit a PNG or an SVG by hand in
+  either repository.
+- **The extension's tests are not this suite's.** `vscode_grammar`,
+  `vscode_snippets`, `vscode_diagnostics` and `netbeans_module` were removed
+  from `CMakeLists.txt`, and the `netbeans` job left `cmake-multi-platform.yml`:
+  they ran `ant`/`javac`/`node` against a tree that does not carry the editors
+  any more.
+- **The `netbeans` CI job is gone from here** and lives in oskel-netbeans,
+  which is the only place `ant netbeans` compiles the NetBeans-facing classes
+  and reads the generated layer back. The shared action moved with it
+  (`.github/actions/install-netbeans`).
 
 ## Documentation comments and `oskeldoc`
 
@@ -3505,23 +3358,28 @@ corpus are clean.
 - The maintainer checklist lives in `docs/RELEASING.md`; the release notes live
   in `CHANGELOG.md` (Keep a Changelog). Update the changelog before tagging.
 - `.github/workflows/artifacts.yml` builds the engine on Linux, Windows and
-  macOS, packages the VS Code extension plus a per-platform installable
+  macOS, packages a per-platform installable
   (`packaging/windows/oskel.iss`, `packaging/linux/package-linux.sh`,
   `packaging/macos/package-macos.sh`), uploads them as artifacts, and publishes
   a GitHub Release with a `SHA256SUMS` file when a `v*` tag is pushed. Only a
   tag releases; the nightly and a manual run stop at the artifacts, and a pull
-  request or a branch push does not trigger the workflow at all.
+  request or a branch push does not trigger the workflow at all. The `.vsix`
+  and the `.nbm` are **not** here: each editor publishes its own from its own
+  tag, so an engine release no longer waits on `vsce` or on a NetBeans
+  download.
 - **The icon is generated, never edited.** `assets/make-icons.py` (standard
   library only, no dependency) renders one piece of geometry into the PNG set,
-  `assets/oskel.ico`, `assets/oskel.icns`, `assets/oskel-icon.svg` and the
-  editor's `editors/vscode/icons/*`, and `python3 assets/make-icons.py --check`
-  re-renders and compares. CTest `icons`
-  (`tests/check_icons.cmake`) runs that check and also reads the installer, the
-  Linux/macOS scripts and the editor manifest, so an asset that drifted from the
-  generator *or* a package that stopped shipping it fails on every runner --
+  `assets/oskel.ico`, `assets/oskel.icns`, `assets/oskel-icon.svg` and, when
+  pointed at a checkout, the two editors' copies, and
+  `python3 assets/make-icons.py --check` re-renders and compares. CTest `icons`
+  (`tests/check_icons.cmake`) runs that check with `--only assets` and also
+  reads the installer and the Linux/macOS scripts, so an asset that drifted from
+  the generator *or* a package that stopped shipping it fails on every runner --
   otherwise the gap only appears on the one platform that builds the artifact.
   Change the colour or the geometry in the script and re-run it; never touch a
-  `.png`, `.ico` or `.icns` by hand.
+  `.png`, `.ico` or `.icns` by hand. `--only vscode --vscode-dir <dir>` and
+  `--only netbeans --netbeans-dir <dir>` are what the editor repositories run
+  against their own copies, so the geometry still has one owner.
   - Windows: `packaging/windows/oskel.rc.in` is configured by CMake into the
     build directory with an absolute icon path (`rc.exe`/`windres` resolve an
     `ICON` filename against the working directory, not the script's own), and
@@ -3546,11 +3404,12 @@ corpus are clean.
     spec -- a function call there would not exist.
   - macOS: a CLI has no app bundle to carry an icon, so `oskel.icns` ships at
     `/usr/local/share/oskel/oskel.icns` in the `.pkg` payload and in the `.dmg`.
-  - The editor: `icons/oskel.png` is the marketplace icon (it refuses SVG),
-    `icons/oskel.svg` is `languages[].icon`, and
-    `fileicons/oskel-icon-theme.json` maps the `.oskl` extension and the `oskel`
-    language id to `icons/oskel-file.svg` -- the theme is what puts the mark on
-    a file in the explorer, the language icon only marks the language.
+  - The editors: `oskel-vscode` keeps `icons/oskel.png` (the marketplace icon,
+    which refuses SVG), `icons/oskel.svg` (`languages[].icon`) and
+    `fileicons/oskel-icon-theme.json`, which maps the `.oskl` extension and the
+    `oskel` language id to `icons/oskel-file.svg`; `oskel-netbeans` keeps the
+    128 px PNG its `iconBase` names. Both are rendered by the generator above
+    and checked in their own CI.
 - The engine ships as `bin/oskel` + `share/oskel/std/*.oskl`; `standardLibraryDir`
   finds the standard library through `../share/oskel/std` relative to the
   executable, so `import std.math` resolves from any unpacked archive with no
@@ -3585,14 +3444,13 @@ corpus are clean.
   hard-coding the path. `dpkg-deb`/`pkgbuild`/`hdiutil` are on their images;
   `rpmbuild` is installed on demand and the `.rpm` is skipped, not failed, if it
   cannot be.
-- The NetBeans module ships as a `.nbm` beside the `.vsix`: `ant nbm` in
-  `editors/netbeans` produces `org-netbeans-modules-oskel.nbm`, and
-  `artifacts.yml` builds it on the Linux runner with the same
-  `install-netbeans` action the `netbeans` CI job uses, so the platform the
-  module is compiled against and the one it is packaged with cannot drift. The
-  file is unsigned on purpose (a release has no signing key); NetBeans asks for
-  confirmation on install, which is the documented path in
-  `docs/RELEASING.md` and `editors/netbeans/README.md`.
+- The NetBeans module ships as a `.nbm` from its own repository: `ant nbm` in
+  `oskel-lang/oskel-netbeans` produces `org-netbeans-modules-oskel.nbm` and that
+  repository's `release.yml` builds it with the same `install-netbeans` action
+  its `ci.yml` uses, so the platform the module is compiled against and the one
+  it is packaged with cannot drift. The file is unsigned on purpose (a release
+  has no signing key); NetBeans asks for confirmation on install, which is the
+  documented path in `docs/RELEASING.md` and the module's own README.
 - `oskelc` (the host compiler) is the second entry point over the same front
   end: `oskel` links the runtime on top of it (VM, JIT, builtins, FFI
   marshalling) and `oskelc` links the front end alone, so the shipped compiler

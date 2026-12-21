@@ -7,7 +7,7 @@ interface Shape {
   fn name(): string;
 }
 
-trait Named {
+interface Named {
   fn name(): string;
 }
 

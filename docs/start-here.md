@@ -138,7 +138,7 @@ the VM and on the backend and comparing the output byte for byte. Full detail:
 | --- | --- | --- |
 | an opcode | the compiler's emit, the VM dispatch, **every** JIT table, the AOT lowerer, the WASM emitter, `.oskc` if serialised | `compiler_test`, `jit_test`, a parity fixture |
 | a builtin | `addNative`, the AOT `builtins` map, the WASM binding, the VS Code grammar | `check_builtin_parity`, `tests/native_build_*` |
-| a keyword or type name | lexer, parser/AST, VS Code grammar and snippets, NetBeans templates | `vscode_grammar`, `vscode_snippets`, `netbeans_module` |
+| a keyword or type name | lexer, parser/AST, and the editors' grammars, snippets and templates in `oskel-lang/oskel-vscode` and `oskel-lang/oskel-netbeans` | their CI (checks the vocabulary against this tree) |
 | a standard-library module | the portable primitive surface, a `kOskcNeeds*` bit if it is hosted-only | a VM fixture and its AOT/WASM twin |
 | a target | `Target`/`LinkMode`, the prelude, the object writer, the linker | a structural unit test and an execution or refusal fixture |
 

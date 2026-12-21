@@ -1,0 +1,144 @@
+// PHASE 14.22: a fused method call passes the receiver in `rdx:rcx` and calls
+// the body with the caller's own argument window, instead of hopping through
+// `oskel_call_unbound`, which appended the receiver to a copied window. The
+// window shape therefore has to be the declared arguments exactly, at every
+// arity, for a variadic body (whose extras start right after them) and for a
+// body whose `self` a nested closure captures (the cell is built from the
+// registers). The VM answers every line, so a divergence fails the fixture.
+
+class Args {
+  base: int;
+
+  fn init(base: int) {
+    self.base = base;
+  }
+
+  fn zero(): int {
+    return self.base;
+  }
+
+  fn one(a: int): int {
+    return self.base + a;
+  }
+
+  fn three(a: int, b: int, c: int): int {
+    return self.base + a * 100 + b * 10 + c;
+  }
+
+  fn five(a: int, b: int, c: int, d: int, e: int): int {
+    return self.base + a + b + c + d + e;
+  }
+
+  fn rest(first: int, more: int...): int {
+    var total = self.base + first;
+    for v in more {
+      total = total + v;
+    }
+    return total;
+  }
+
+  fn capture(): fn(): int {
+    return () => self.base + 7;
+  }
+
+  fn withString(s: string): string {
+    return s + ":" + str(self.base);
+  }
+
+  fn twice(): int {
+    return self.one(self.base);
+  }
+
+  fn mutate(step: int): int {
+    self.base = self.base + step;
+    return self.base;
+  }
+}
+
+fn show(label: string, value: any): void {
+  print(label + "=" + str(value));
+}
+
+var a = Args(10);
+show("zero", a.zero());
+show("one", a.one(5));
+show("three", a.three(1, 2, 3));
+show("five", a.five(1, 2, 3, 4, 5));
+show("rest0", a.rest(1));
+show("rest3", a.rest(1, 2, 3, 4));
+show("capture", a.capture()());
+show("withString", a.withString("tag"));
+show("twice", a.twice());
+show("mutate", a.mutate(5));
+show("afterMutate", a.zero());
+show("mutateAgain", a.mutate(-2));
+
+// A second instance of the same class shares the cached table, so the same
+// call sites take the cache hit with a different receiver.
+var b = Args(100);
+show("b.zero", b.zero());
+show("b.three", b.three(9, 8, 7));
+show("b.capture", b.capture()());
+show("b.rest", b.rest(1, 1, 1));
+
+// A method read as a value keeps the per-instance table: those calls take the
+// `bound_call` path into `oskel_call_unbound`, which must build the same window.
+class Slow {
+  x: int;
+
+  fn init(x: int) {
+    self.x = x;
+  }
+
+  fn get(): int {
+    return self.x;
+  }
+}
+
+var s = Slow(4);
+let bound = s.get;
+show("bound", bound());
+show("slowGet", s.get());
+
+// A method that takes the receiver through a parameter of the same name as a
+// field, and a method whose body loops, so the frame's window copy and the
+// argument registers are exercised together.
+class Loop {
+  total: int;
+
+  fn init() {
+    self.total = 0;
+  }
+
+  fn addAll(n: int, step: int): int {
+    for i in 0..n {
+      self.total = self.total + i * step;
+    }
+    return self.total;
+  }
+}
+
+var l = Loop();
+show("loop", l.addAll(5, 2));
+show("loopAgain", l.addAll(3, 1));
+
+// The receiver survives a call that allocates inside the body.
+class Grow {
+  name: string;
+
+  fn init(name: string) {
+    self.name = name;
+  }
+
+  fn repeat(times: int): string {
+    var out = "";
+    for i in 0..times {
+      out = out + self.name;
+    }
+    return out;
+  }
+}
+
+var g = Grow("ab");
+show("repeat", g.repeat(4));
+show("repeatZero", g.repeat(0));

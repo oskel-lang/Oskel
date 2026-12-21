@@ -1026,12 +1026,17 @@ Next:
   mapping).
 - [ ] More tooling: a debugger.
 
-Editor support: a VS Code extension lives in [`editors/vscode`](editors/vscode)
-and a NetBeans module in [`editors/netbeans`](editors/netbeans). Both use the
-same TextMate grammar, so the two editors highlight the language identically,
-both run `oskel-lsp` for completion, live diagnostics and navigation, both
-format with the engine's own `oskel fmt` rather than with a formatter of their
-own, and both run the focused program in the editor and show what it prints.
+Editor support lives in two repositories beside this one: the VS Code extension
+in [oskel-lang/oskel-vscode](https://github.com/oskel-lang/oskel-vscode) and the
+NetBeans module in
+[oskel-lang/oskel-netbeans](https://github.com/oskel-lang/oskel-netbeans). Both
+use the same TextMate grammar, so the two editors highlight the language
+identically, both run `oskel-lsp` for completion, live diagnostics and
+navigation, both format with the engine's own `oskel fmt` rather than with a
+formatter of their own, and both run the focused program in the editor and show
+what it prints. Their CI checks the grammar, the snippets and the diagnostic
+parser against this tree's `main`, so a keyword added here that neither editor
+learned turns red there.
 
 ## Releases
 
@@ -1043,8 +1048,6 @@ own, and both run the focused program in the editor and show what it prints.
 | Linux | `oskel-linux-x64.tar.gz`, `.deb`, `.rpm` |
 | Windows | `oskel-windows-x64.zip`, `oskel-windows-x64-setup.exe` |
 | macOS | `oskel-macos-arm64.tar.gz`, `.pkg`, `.dmg` |
-| Editor | `oskel-vscode.vsix` |
-| Editor (NetBeans) | `org-netbeans-modules-oskel.nbm` |
 
 The Windows setup defaults to a machine-wide install under Program Files and
 offers a per-user install that needs no elevation. It can add Oskel to the

@@ -1,0 +1,51 @@
+// A `switch` clause body and a `match` arm are a block or a single statement,
+// like the body of an `if`, a `while` or a `for` (design decision D18). A bare
+// statement is wrapped in a block, so the two spellings compile to the same
+// bytecode. The `;` after an expression-bodied `fn` is optional (D17).
+//
+// RUN: %oskel %s
+// EXIT: 0
+// CHECK: one
+// CHECK-NEXT: three
+// CHECK-NEXT: high
+// CHECK-NEXT: m-int
+// CHECK-NEXT: 4 6
+switch (1) {
+  case 1: print("one");
+  case 2: {
+    print("two");
+  }
+  default: print("other");
+}
+
+// `case` labels still share one body, and a bare `default` body runs when
+// nothing matched.
+switch (3) {
+  case 1: case 2: print("low");
+  case 3: print("three");
+  default: print("high");
+}
+
+switch (99) {
+  case 1: print("low");
+  default: print("high");
+}
+
+// A `match` arm follows the same rule: the block is optional.
+let c: any = 2;
+match (c) {
+  case 1: print("m-one");
+  case int: print("m-int");
+  default: print("m-other");
+}
+
+// The `;` after an expression body is optional, for a function and for a
+// method.
+fn double(n: int): int => n * 2
+fn triple(n: int): int => n * 3;
+class Scaler {
+  k: int;
+  fn init(k: int): void { self.k = k; }
+  fn scale(n: int): int => n * self.k
+}
+print(double(2), triple(2));
