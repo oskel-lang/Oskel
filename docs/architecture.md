@@ -828,9 +828,10 @@ produces, so a real builtin must not reach it.
 - `check_builtin_parity` compares the VM's `addNative` registry with the
   backend's builtin map, so a builtin that exists in only one engine fails the
   suite instead of a user's build.
-- Editor vocabulary is derived from the same sources (`vscode_grammar`), so a
-  new keyword, type or builtin cannot reach the compiler while the grammar
-  stays silent.
+- Editor vocabulary is derived from the same sources by the editors' own
+  checks (`oskel-lang/oskel-vscode`, `oskel-lang/oskel-netbeans`), which run
+  against a checkout of this tree: a new keyword, type or builtin that neither
+  grammar learned turns red there, on their nightly run as well as on a push.
 
 ### 6.6 Determinism
 
@@ -1026,7 +1027,7 @@ detailed rules; this is the map.
 | --- | --- | --- |
 | an opcode | the compiler's emit, the VM dispatch, **every** JIT table (§4.6), the AOT lowerer and the WASM emitter; `.oskc` if it is serialised | `compiler_test`, `jit_test`, a VM/AOT/WASM parity fixture |
 | a builtin | `addNative` in `src/runtime/builtins.cpp`, the AOT `builtins` map, the WASM binding and the VS Code grammar; add it to `builtinKeepsNoArguments` only if it keeps no reference | `check_builtin_parity`, `tests/native_build_*`, the error-message fixture |
-| a keyword or a type name | the lexer, the parser/AST, the VS Code grammar and snippets, the NetBeans templates | `vscode_grammar`, `vscode_snippets`, `netbeans_module` |
+| a keyword or a type name | the lexer, the parser/AST, and the grammar, snippets and templates of `oskel-lang/oskel-vscode` and `oskel-lang/oskel-netbeans` | their CI, which reads this tree's sources |
 | a standard-library module | the portable primitive surface, the class-module shape if PascalCase, a `kOskcNeeds*` bit if it is hosted-only | a VM fixture and its AOT/WASM parity fixture |
 | a target | `Target`/`LinkMode`, `isSupportedTarget`, the prelude, the object writer, the linker and the target matrix (§6.1) | a structural unit test and an execution or refusal fixture |
 

@@ -18,11 +18,12 @@
 #                                 `/usr/share/oskel/std`.
 #   4. oskel-macos-packages      - a `.pkg` installer and a `.dmg` disk image
 #                                 that install into `/usr/local`.
-#   5. oskel-vscode-extension    - the packaged VS Code extension (`.vsix`),
-#                                 platform-independent, built once.
-#   6. oskel-netbeans-module     - the packaged NetBeans module (`.nbm`), the
-#                                 same mark as the `.vsix`: both editors ship
-#                                 from one release.
+#
+# The editor extensions are not built here: the VS Code extension and the
+# NetBeans module live in `oskel-lang/oskel-vscode` and
+# `oskel-lang/oskel-netbeans` and publish their own `.vsix` and `.nbm` from
+# their own tags, so an editor release does not wait for an engine release and
+# the engine release does not carry a file it no longer builds.
 #
 # This is separate from `cmake-multi-platform.yml`, which builds and tests on
 # three toolchains and is the gate for a pull request: this one's job is to
@@ -257,66 +258,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Set up Node.js
-        # `@vscode/vsce` needs a modern Node; pin it so the extension packaging
-        # does not depend on the runner's preinstalled version. The extension
-        # is platform-independent, so it is packaged on one runner only.
-        if: matrix.os == 'ubuntu-latest'
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: Package the VS Code extension
-        if: matrix.os == 'ubuntu-latest'
-        working-directory: editors/vscode
-        # `--out` pins the file name so the upload and the release assets do not
-        # depend on the extension version in package.json.
-        run: npx --yes @vscode/vsce@3 package --out oskel-vscode.vsix
-
-      - name: Upload the VS Code extension
-        if: matrix.os == 'ubuntu-latest'
-        uses: actions/upload-artifact@v4
-        with:
-          name: oskel-vscode-extension
-          path: editors/vscode/oskel-vscode.vsix
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Set up JDK for the NetBeans module
-        # The module targets Java 17 and is compiled here with the same JDK the
-        # `netbeans` CI job uses, so a source that compiles there packages here.
-        if: matrix.os == 'ubuntu-latest'
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Install NetBeans
-        # `ant nbm` needs the platform's harness, which is what this action
-        # unpacks and exports as NETBEANS_HOME.
-        if: matrix.os == 'ubuntu-latest'
-        uses: ./.github/actions/install-netbeans
-
-      - name: Install ant
-        if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y ant
-
-      - name: Package the NetBeans module
-        # `nbm` is the plugin-manager format: Tools -> Plugins -> Downloaded ->
-        # Add Plugins in the IDE. The file is unsigned, which NetBeans reports
-        # as a warning and not an error, so a release needs no signing key.
-        if: matrix.os == 'ubuntu-latest'
-        working-directory: editors/netbeans
-        run: ant nbm
-
-      - name: Upload the NetBeans module
-        if: matrix.os == 'ubuntu-latest'
-        uses: actions/upload-artifact@v4
-        with:
-          name: oskel-netbeans-module
-          path: editors/netbeans/build/org-netbeans-modules-oskel.nbm
-          if-no-files-found: error
-          retention-days: 30
 
   release:
     name: Publish release

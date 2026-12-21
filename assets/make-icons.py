@@ -11,6 +11,13 @@ Usage:
     python3 assets/make-icons.py            # regenerate every asset in place
     python3 assets/make-icons.py --check    # re-render and compare, no writes
 
+The editor icons live in their own repositories now, so `--only` and the three
+`--*-dir` options let one of them check its copy against this generator without
+carrying a second copy of the geometry:
+
+    python3 assets/make-icons.py --check --only vscode \
+            --vscode-dir /path/to/oskel-vscode/icons
+
 `--check` is what `tests/check_icons.cmake` runs: it decodes the committed PNGs
 back to RGBA and compares them with a fresh render, so a zlib version that
 compresses differently does not fail the check while a stale icon does.
@@ -391,25 +398,36 @@ def decode_icns(data: bytes) -> dict:
 FILE_PNG_SIZES = (16, 24, 32, 48, 64, 128, 256)
 
 
-def targets() -> dict:
-    frames = {size: render(size) for size in PNG_SIZES}
-    file_frames = {size: render_file(size) for size in FILE_PNG_SIZES}
+# Which tree each group belongs to. The defaults are this repository's layout;
+# `--only` with `--vscode-dir`/`--netbeans-dir` lets an editor repository check
+# its own copy against this one generator, so the mark keeps a single source.
+GROUPS = ("assets", "vscode", "netbeans")
+
+
+def targets(only: str = "all", assets_dir: str = ASSETS, vscode_dir: str = VSCODE,
+            netbeans_dir: str = NETBEANS) -> dict:
     out = {}
-    for size in PNG_SIZES:
-        out[os.path.join(ASSETS, "oskel-%d.png" % size)] = encode_png(size, frames[size])
-    for size in FILE_PNG_SIZES:
-        out[os.path.join(ASSETS, "oskel-file-%d.png" % size)] = encode_png(size, file_frames[size])
-    out[os.path.join(ASSETS, "oskel.ico")] = encode_ico({s: frames[s] for s in ICO_SIZES})
-    out[os.path.join(ASSETS, "oskel.icns")] = encode_icns(frames)
-    out[os.path.join(ASSETS, "oskel-icon.svg")] = encode_svg().encode()
-    # The editor takes a 128 px PNG for the marketplace (which refuses SVG) and
-    # the vectors for the language and file icons, which VS Code renders.
-    out[os.path.join(VSCODE, "oskel.png")] = encode_png(128, frames[128])
-    out[os.path.join(VSCODE, "oskel.svg")] = encode_svg(128).encode()
-    out[os.path.join(VSCODE, "oskel-file.svg")] = encode_file_svg().encode()
-    # The NetBeans module shows the same mark in the project tree and the plugin
-    # list; it has no file-icon theme to feed, so the 128 px PNG is the whole set.
-    out[os.path.join(NETBEANS, "oskel.png")] = encode_png(128, frames[128])
+    if only in ("all", "assets", "vscode", "netbeans"):
+        frames = {size: render(size) for size in PNG_SIZES}
+    if only in ("all", "assets"):
+        file_frames = {size: render_file(size) for size in FILE_PNG_SIZES}
+        for size in PNG_SIZES:
+            out[os.path.join(assets_dir, "oskel-%d.png" % size)] = encode_png(size, frames[size])
+        for size in FILE_PNG_SIZES:
+            out[os.path.join(assets_dir, "oskel-file-%d.png" % size)] = encode_png(size, file_frames[size])
+        out[os.path.join(assets_dir, "oskel.ico")] = encode_ico({s: frames[s] for s in ICO_SIZES})
+        out[os.path.join(assets_dir, "oskel.icns")] = encode_icns(frames)
+        out[os.path.join(assets_dir, "oskel-icon.svg")] = encode_svg().encode()
+    if only in ("all", "vscode"):
+        # The editor takes a 128 px PNG for the marketplace (which refuses SVG)
+        # and the vectors for the language and file icons, which VS Code renders.
+        out[os.path.join(vscode_dir, "oskel.png")] = encode_png(128, frames[128])
+        out[os.path.join(vscode_dir, "oskel.svg")] = encode_svg(128).encode()
+        out[os.path.join(vscode_dir, "oskel-file.svg")] = encode_file_svg().encode()
+    if only in ("all", "netbeans"):
+        # The module shows the same mark in the project tree and the plugin list;
+        # it has no file-icon theme to feed, so the 128 px PNG is the whole set.
+        out[os.path.join(netbeans_dir, "oskel.png")] = encode_png(128, frames[128])
     return out
 
 
@@ -433,7 +451,7 @@ def check(rendered: dict) -> int:
     """Compares the committed assets with a fresh render, by pixels where it matters."""
     failures = []
     for path, data in sorted(rendered.items()):
-        name = os.path.relpath(path, ROOT)
+        name = os.path.relpath(path)
         if not os.path.exists(path):
             failures.append("%s is missing" % name)
             continue
@@ -448,8 +466,45 @@ def check(rendered: dict) -> int:
 
 
 def main(argv: list) -> int:
-    rendered = targets()
-    if "--check" in argv:
+    only = "all"
+    assets_dir, vscode_dir, netbeans_dir = ASSETS, VSCODE, NETBEANS
+    check_only = False
+    args = []
+    for arg in argv:
+        if arg.startswith("--") and "=" in arg:
+            name, value = arg.split("=", 1)
+            args.extend([name, value])
+        else:
+            args.append(arg)
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--check":
+            check_only = True
+            index += 1
+        elif arg in ("--only", "--assets-dir", "--vscode-dir", "--netbeans-dir"):
+            if index + 1 >= len(args):
+                print("make-icons: %s needs a value" % arg, file=sys.stderr)
+                return 2
+            value = args[index + 1]
+            index += 2
+            if arg == "--only":
+                if value != "all" and value not in GROUPS:
+                    print("make-icons: unknown --only '%s' (expected all, %s)"
+                          % (value, ", ".join(GROUPS)), file=sys.stderr)
+                    return 2
+                only = value
+            elif arg == "--assets-dir":
+                assets_dir = value
+            elif arg == "--vscode-dir":
+                vscode_dir = value
+            else:
+                netbeans_dir = value
+        else:
+            print("make-icons: unknown argument '%s'" % arg, file=sys.stderr)
+            return 2
+    rendered = targets(only, assets_dir, vscode_dir, netbeans_dir)
+    if check_only:
         return check(rendered)
     for path, data in rendered.items():
         os.makedirs(os.path.dirname(path), exist_ok=True)

@@ -145,10 +145,11 @@ offers is a name the compiler sees. It answers four shapes:
   syntax tree.
 
 The list is a hint, not a type check: it is filtered by the identifier prefix
-before the cursor, and the editor is free to re-rank it. The extension's client
-(`editors/vscode/src/lsp-client.js`) registers a completion provider with `.`
-and `@` triggers, and translates the LSP kinds (numbered from 1) to VS Code's
-(numbered from 0).
+before the cursor, and the editor is free to re-rank it. The VS Code extension's client
+(`src/lsp-client.js` in
+[oskel-vscode](https://github.com/oskel-lang/oskel-vscode)) registers a
+completion provider with `.` and `@` triggers, and translates the LSP kinds
+(numbered from 1) to VS Code's (numbered from 0).
 
 ## Hover, definition and rename
 
@@ -270,9 +271,12 @@ vim.api.nvim_create_autocmd("FileType", {
 })
 ```
 
-VS Code: the extension in `editors/vscode` can start the server through the
-`Oskel: Start Language Server` command; the existing save-time check remains
-as the fallback when the server is not installed.
+VS Code: the extension in
+[oskel-vscode](https://github.com/oskel-lang/oskel-vscode) can start the server
+through the `Oskel: Start Language Server` command; the existing save-time check
+remains as the fallback when the server is not installed. NetBeans: the module
+in [oskel-netbeans](https://github.com/oskel-lang/oskel-netbeans) registers a
+language server provider for the same command.
 
 ## Testing
 
@@ -300,7 +304,7 @@ as the fallback when the server is not installed.
   `cmake --install` output with the library path variables unset, so a missing
   rpath or an unshipped library fails the suite. It is skipped where Python 3
   is absent, the same policy as the icon check.
-- `editors/vscode/test/lsp-client.test.js` (part of CTest
-  `vscode_diagnostics`) checks the client half: the LSP-to-VS-Code kind
-  mapping, the `.`/`@` triggers, a reply with no items, hover/definition/
-  rename translation and the registered providers.
+- `oskel-vscode`'s `test/lsp-client.test.js` checks the client half: the
+  LSP-to-VS-Code kind mapping, the `.`/`@` triggers, a reply with no items,
+  hover/definition/rename translation and the registered providers. It runs in
+  that repository's CI, not in this suite.

@@ -6,10 +6,13 @@
 #   * a committed PNG/ICO/ICNS/SVG that no longer matches the generator (the
 #     artwork was edited by hand, or a colour changed without re-running it), so
 #     the Windows installer and the Linux package would ship different marks;
-#   * a packaging script, the VS Code manifest or the NetBeans module naming an
-#     icon that is not in the tree (or no longer naming one that is), which the
-#     installer only notices at build time on its own platform (Inno Setup fails
-#     on Windows, `vsce` on the packaging runner).
+#   * a packaging script naming an icon that is not in the tree (or no longer
+#     naming one that is), which the installer only notices at build time on its
+#     own platform.
+#
+# The editor icons are checked by their own repositories, which run the same
+# generator with `--only vscode`/`--only netbeans`; this script owns the
+# `assets/` half.
 #
 # `--check` compares decoded pixels for the PNGs, so a zlib version that
 # compresses differently is not a failure while a stale icon is.
@@ -33,7 +36,7 @@ if(NOT EXISTS "${generator}")
 endif()
 
 execute_process(
-  COMMAND "${Python3_EXECUTABLE}" "${generator}" --check
+  COMMAND "${Python3_EXECUTABLE}" "${generator}" --check --only assets
   WORKING_DIRECTORY "${ROOT}"
   RESULT_VARIABLE render_status
   OUTPUT_VARIABLE render_output
@@ -94,29 +97,5 @@ require_text("packaging/linux/package-linux.sh" "update-mime-database")
 # A CLI has no app bundle, so the `.icns` ships beside the standard library in
 # both payloads.
 require_text("packaging/macos/package-macos.sh" "assets/oskel.icns")
-
-# --------------------------------------------------------------------- NetBeans
-# The module shows the same mark in the project tree, the editor tab and the
-# plugin list. `make-icons.py` renders the file and `--check` above compares it,
-# so this half guards the other direction: a module that stopped naming the icon
-# would leave the PNG in the tree unused, and nothing else would notice.
-require_file("editors/netbeans/src/org/netbeans/modules/oskel/oskel.png")
-require_text("editors/netbeans/src/org/netbeans/modules/oskel/package-info.java"
-             "iconBase = \"org/netbeans/modules/oskel/oskel.png\"")
-require_text("editors/netbeans/src/org/netbeans/modules/oskel/OskelDataObject.java"
-             "iconBase = \"org/netbeans/modules/oskel/oskel.png\"")
-
-# --------------------------------------------------------------------- VS Code
-require_file("editors/vscode/icons/oskel.png")
-require_file("editors/vscode/icons/oskel.svg")
-require_file("editors/vscode/icons/oskel-file.svg")
-require_file("editors/vscode/fileicons/oskel-icon-theme.json")
-# The marketplace refuses SVG, so the top-level icon stays a PNG.
-require_text("editors/vscode/package.json" "\"icon\": \"icons/oskel.png\"")
-require_text("editors/vscode/package.json" "\"path\": \"./fileicons/oskel-icon-theme.json\"")
-# The language icon is what the picker shows; the file icon theme is what the
-# explorer shows, and it must map the extension.
-require_text("editors/vscode/package.json" "\"./icons/oskel.svg\"")
-require_text("editors/vscode/fileicons/oskel-icon-theme.json" "\"oskl\"")
 
 message(STATUS "check_icons: the assets match the generator and every reference resolves")

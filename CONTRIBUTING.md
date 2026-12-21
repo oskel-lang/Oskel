@@ -158,8 +158,13 @@ and fails when one side has a name the other does not.
    runtime error that quotes a value is asserted through `pcall` in
    `tests/native_build_runtime_error_messages.oskl`.
 4. **Docs and editor support** — if the name is public, add it to the reference
-   docs. The VS Code grammar derives its vocabulary from the compiler, so a new
-   keyword or type also means updating `editors/vscode/syntaxes/oskel.tmLanguage.json`.
+   docs. The editors live in their own repositories
+   ([oskel-vscode](https://github.com/oskel-lang/oskel-vscode),
+   [oskel-netbeans](https://github.com/oskel-lang/oskel-netbeans)) and derive
+   their vocabulary from the compiler, so a new keyword or type also means a
+   grammar entry in oskel-vscode and a copy of it in oskel-netbeans. Their CI
+   checks that against this tree's `main` every night, so a forgotten word
+   turns red there instead of here.
 
 ## Adding a `.oskl` test
 

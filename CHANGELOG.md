@@ -2144,6 +2144,24 @@ may change between minor versions.
   `Toast` emit their elevation, and `Tabs`/`Accordion`/`Drawer` square the
   corners that meet their edge.
 
+### Changed
+- **The editor extensions moved to their own repositories.** The VS Code
+  extension now lives in
+  [oskel-lang/oskel-vscode](https://github.com/oskel-lang/oskel-vscode) and the
+  NetBeans module in
+  [oskel-lang/oskel-netbeans](https://github.com/oskel-lang/oskel-netbeans), so
+  `editors/` is gone from this tree and the `.vsix`/`.nbm` are no longer
+  published with an engine release. Their checks went with them --
+  `vscode_grammar`, `vscode_snippets`, `vscode_diagnostics` and
+  `netbeans_module` left CTest, and the `netbeans` job left
+  `cmake-multi-platform.yml` -- and now run in each repository against a
+  checkout of this one, on every push and once a night, so a keyword, a type or
+  a builtin that neither grammar learned turns red where the editor is changed
+  instead of on all eight engine runners. `assets/make-icons.py` keeps the one
+  source of the mark and grew `--only`/`--vscode-dir`/`--netbeans-dir` so each
+  editor repository checks its own copy against it; CTest `icons` now checks
+  `assets/` alone.
+
 ## [0.7.0] - 2026-12-09
 
 ### Fixed
