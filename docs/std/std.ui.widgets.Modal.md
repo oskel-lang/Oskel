@@ -26,6 +26,10 @@ the modal. `onClose` runs for the close button, a click on the scrim when
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
 - `accessibilityLabel: string`

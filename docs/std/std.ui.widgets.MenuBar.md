@@ -24,6 +24,10 @@ attached with `Window.withMenuBar` never loses its panel behind a sibling.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
 - `accessibilityLabel: string`

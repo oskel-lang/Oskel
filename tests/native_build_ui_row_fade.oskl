@@ -1,0 +1,103 @@
+// A row fades the way a button does: the row under the pointer fades in over
+// `transitionMs` while the row it left fades out, so sweeping across a menu
+// does not blink. The progress is `rowT`, advanced by `ui.tickAnimations`, and
+// a tree nobody ticks snaps, so a headless render stays exact.
+import std.ui as ui;
+import std.ui.widgets.internal as internal;
+
+fn check(ok: bool, what: string): void {
+  if (!ok) {
+    panic("row fade: " + what);
+  }
+}
+
+fn alphaOf(color: int): int {
+  return (color >> 24) & 0xFF;
+}
+
+// The hover rect of row `index`: it spans the row at the list's own edges, so
+// its bounds identify it among the window's and the column's own rects.
+fn rowFill(root: any, list: any, index: int): int {
+  let y = list.y + list.padding + index * list.rowHeight;
+  for command in ui.commands(root) {
+    if (command.kind == "rect" && command.x == list.x && command.y == y &&
+    command.w == list.w && command.h == list.rowHeight) {
+      return command.color;
+    }
+  }
+  return 0;
+}
+
+let list = ui.List(["Alpha", "Beta", "Gamma"], -1, (index: int) => {});
+let root = ui.Window("Rows", 240, 220, list);
+ui.layout(root, 240, 220);
+
+let first = list.y + list.padding + int(list.rowHeight / 2);
+let second = list.y + list.padding + list.rowHeight + int(list.rowHeight / 2);
+let below = list.y + list.padding + list.rowHeight * 3 + 4;
+
+// A tree nobody ticks is already final.
+_ = ui.pointerMove(root, list.x + 10, first);
+check(list.hoverIndex == 0, "the pointer reaches the first row");
+check(rowFill(root, list, 0) == list.hoverBackground,
+"an unticked list snaps to the hover colour");
+check(rowFill(root, list, 1) == 0, "the other rows stay clear");
+
+// `fadeColor` scales the alpha and is exact at both ends.
+check(internal.fadeColor(0xFF336699, 1.0) == 0xFF336699, "alpha 1 is the colour");
+check(internal.fadeColor(0xFF336699, 0.5) == 0x7F336699, "half alpha is 0x7F");
+check(internal.fadeColor(0xFF336699, 0.0) == 0x00336699, "alpha 0 is clear");
+
+// Once the loop ticks, the row it left fades out while the new one fades in.
+_ = ui.tickAnimations(root);
+list.rowAt = clock() - 1.0;
+_ = ui.tickAnimations(root);
+check(list.rowT == 1.0, "the first row settles");
+_ = ui.pointerMove(root, list.x + 10, second);
+check(list.hoverIndex == 1, "the pointer moved to the second row");
+check(ui.tickAnimations(root), "a row fade is in flight");
+check(list.rowT == 0.0, "the change starts the fade");
+list.rowAt = clock() - 0.06;
+_ = ui.tickAnimations(root);
+check(list.rowT > 0.4 && list.rowT < 0.6, "half the transition is half the fade");
+let leaving = alphaOf(rowFill(root, list, 0));
+let arriving = alphaOf(rowFill(root, list, 1));
+check(leaving > 0 && leaving < alphaOf(list.hoverBackground),
+"the row it left fades out");
+check(arriving > 0 && arriving < alphaOf(list.hoverBackground),
+"the row it reached fades in");
+let total = leaving + arriving - alphaOf(list.hoverBackground);
+check(total >= -2 && total <= 2, "the two alphas are complementary");
+
+// A stalled frame lands in one step, and the row it left is gone.
+list.rowAt = clock() - 1.0;
+_ = ui.tickAnimations(root);
+check(list.rowT == 1.0, "a long frame lands the fade");
+check(rowFill(root, list, 1) == list.hoverBackground,
+"the landed row is the hover colour");
+check(rowFill(root, list, 0) == 0, "the row it left is clear");
+check(ui.tickAnimations(root) == false, "the fade releases the frame");
+
+// Leaving the rows fades the last one out.
+_ = ui.pointerMove(root, list.x + 10, below);
+check(list.hoverIndex == -1, "the pointer left the rows");
+check(ui.tickAnimations(root), "the fade out is in flight");
+list.rowAt = clock() - 1.0;
+_ = ui.tickAnimations(root);
+check(rowFill(root, list, 1) == 0, "the row is clear once the pointer left");
+
+// A widget that asked for no transition snaps: turning the fade off is a
+// state change, not a fade.
+let instant = ui.List(["One", "Two"], -1, (index: int) => {});
+instant.transitionMs = 0;
+let instantRoot = ui.Window("Instant", 200, 160, instant);
+ui.layout(instantRoot, 200, 160);
+_ = ui.tickAnimations(instantRoot);
+_ = ui.pointerMove(instantRoot, instant.x + 10,
+instant.y + instant.padding + int(instant.rowHeight / 2));
+_ = ui.tickAnimations(instantRoot);
+check(instant.rowT == 1.0, "transitionMs 0 lands at once");
+check(rowFill(instantRoot, instant, 0) == instant.hoverBackground,
+"an instant list paints the hover colour");
+
+print("row fade ok");

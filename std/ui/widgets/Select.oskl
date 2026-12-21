@@ -426,8 +426,11 @@ class Select extends Component implements contracts.Interactive {
         var rowFill = self.background;
         if (self.isSelected(index)) {
           rowFill = self.activeBackground;
-        } else if (row == self.hoverIndex) {
-          rowFill = self.hoverBackground;
+        } else {
+          let hover = internal.rowHoverAlpha(self, row);
+          if (hover > 0.0) {
+            rowFill = internal.fadeColor(self.hoverBackground, hover);
+          }
         }
         internal.push(out, "rect", self.x, rowY, self.w, self.rowHeight,
         rowFill, "", 0);
