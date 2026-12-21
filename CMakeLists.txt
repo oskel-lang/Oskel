@@ -5775,16 +5775,23 @@ endif()
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
-    add_test(NAME oskel.build_wasm_fs_wasi
-      COMMAND ${CMAKE_COMMAND}
-        "-DOSKEL_TEST_NAME=oskel.build_wasm_fs_wasi"
-        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_fs.oskl"
-        "-DNODE_EXE=${OSKEL_NODE_EXE}"
-        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm_wasi.cjs"
-        "-DWASM_ARGS=wasi"
-        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+    # Node's WASI has no `fd_readdir` on Windows: uvwasi compiles it out
+    # (`UVWASI_FD_READDIR_SUPPORTED` is POSIX-only), so `std.fs.dir` cannot list
+    # a directory there and the fixture's `removeTree`/`listDir` half cannot run.
+    # `oskel.build_wasm_fs` covers the same module code through `node:fs`, which
+    # does list a directory on Windows; BACKLOG §6 item 67 records the gap.
+    if(NOT WIN32)
+      add_test(NAME oskel.build_wasm_fs_wasi
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_wasm_fs_wasi"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm_fs.oskl"
+          "-DNODE_EXE=${OSKEL_NODE_EXE}"
+          "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm_wasi.cjs"
+          "-DWASM_ARGS=wasi"
+          "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+    endif()
 
     # `memSize()` is a host import: the Node runner reports the machine's total
     # physical memory, while WASI has no such query and reports 0.

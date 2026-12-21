@@ -196,7 +196,13 @@ export function createWasiFs(wasi, getInstance) {
     const names = [];
     let cookie = 0n;
     for (;;) {
-      if (api.fd_readdir(directory, buffer, 4096, cookie, used) !== 0) break;
+      // uvwasi compiles `fd_readdir` out on Windows (`UVWASI_FD_READDIR_SUPPORTED`
+      // is POSIX-only), so a host that cannot answer must not look like an empty
+      // directory: `null` is the "cannot list" answer the module reports.
+      if (api.fd_readdir(directory, buffer, 4096, cookie, used) !== 0) {
+        api.fd_close(directory);
+        return null;
+      }
       const size = view().getUint32(used, true);
       if (size === 0) break;
       let at = 0;

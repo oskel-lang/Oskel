@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 11 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 11 | 1 | 54 | 18 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 12 | 1 | 54 | 19 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 18 | 0 |
 | 20 | Tooling and project | 0 | 0 | 3 | 1 | 38 | 4 |
-| | **Total** | **0** | **9** | **34** | **17** | **236** | **60** |
+| | **Total** | **0** | **9** | **35** | **17** | **236** | **61** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1319,6 +1319,19 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     before its refusal; the x86-64 fusion would have to do the same in
     `lower.cpp`. Until then a fixture cannot compare that position between the
     two images.
+
+67. **[P2] Node's WASI cannot list a directory on Windows.** uvwasi compiles
+    `fd_readdir` out when `_WIN32` is defined (`UVWASI_FD_READDIR_SUPPORTED` is
+    POSIX-only), so `std.fs.dir.listDir` and `removeTree` cannot run under
+    `tests/run_wasm_wasi.cjs` there and `oskel.build_wasm_fs_wasi` is
+    registered on POSIX only. `hosts/wasm/wasi.mjs` now answers `null` for a
+    listing the host refuses instead of an empty array, so the module raises
+    `cannot list directory '<path>'` instead of silently reporting an empty
+    directory and leaving a non-empty `removeTree` behind. The same module code
+    stays covered on Windows through `oskel.build_wasm_fs`, whose `node:fs`
+    adapter lists a directory on every platform. Unblocked by uvwasi
+    implementing `fd_readdir` for Windows (or by a WASI host that does); then
+    the test leaves the `NOT WIN32` guard in `CMakeLists.txt`.
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
 1. **[P2]** `Value::equals` for `Array`/`Map` uses a `visited` vector with a
