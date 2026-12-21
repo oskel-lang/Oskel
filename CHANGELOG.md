@@ -10,6 +10,20 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.http.server`: the serving half of HTTP.** `listen`, `accept`,
+  `readRequest`, `sendResponse` and `handleConnection` are the building blocks;
+  `serveOnce`, `serveN` and `serve` are the accept loop. A handler is
+  `fn(request: Request): Response`; a malformed request answers `400`, an
+  oversized head `431`, an oversized body `413`, an unsupported transfer coding
+  `501`, and a handler that raises or does not return a `Response` `500`,
+  without aborting the process. Bodies are framed by `Content-Length` or
+  `Transfer-Encoding: chunked`, `Expect: 100-continue` is answered before the
+  body is read, `HEAD` omits the body, and every response carries
+  `Connection: close` and a byte-accurate `Content-Length`. The module is
+  hosted-only (it imports `std.internal.net`), one request per connection and
+  single-threaded; `std.thread` composes concurrency.
+  `tests/170_std_http_server.oskl` covers the VM and the hosted image, and the
+  freestanding/WebAssembly refusal plus the `.oskc` requirement are pinned too.
 - **`array.reverse()` and a variadic `array.unshift(...)`.** `reverse()` is the
   in-place pair of `reversed()`: it reverses the receiver's own block and
   answers that same array, so it allocates nothing and can be chained like the
@@ -381,6 +395,14 @@ may change between minor versions.
   plain `{}` was already correct. The three printers now agree, and
   `tests/native_build_ctor.oskl` (VM/AOT) and
   `tests/native_build_wasm_classes.oskl` (VM/WASM) pin the empty instance.
+- **A worker VM starts with the parent's shared class method tables.**
+  `prepareSharedMethodTables` writes each builder's slot on the shared proto and
+  sizes the parent's cache, but `VM::fork()` left the child's vector empty, so
+  the first class construction in a `std.thread` worker after the main thread
+  had constructed one indexed out of bounds and crashed. The child now copies
+  the vector, which keeps the slots aligned;
+  `tests/171_std_thread_classes.oskl` pins a class and a `std.http.Request`
+  built in both threads.
 - **The arm64 runtime fixtures and the macOS arm64 build tests match the
   current runtime.** `assert(false, value)` renders a non-string message
   through `str()` on arm64, as the VM does, instead of always reporting

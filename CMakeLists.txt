@@ -1963,6 +1963,17 @@ if(BUILD_TESTING)
     # The ASan build compiles the fixture and runs both engines; measured at
     # about 50 s on a warm local cache, so 60 s is too close to the wall.
     set_tests_properties(oskel.build_hosted_http_client PROPERTIES TIMEOUT 180)
+
+    # The serving half over the same binding. The fixture plays both ends of a
+    # loopback connection; the threaded cases put `serveN` in a worker so
+    # `Expect: 100-continue` and a multi-request loop can interleave.
+    add_test(NAME oskel.build_hosted_http_server
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_http_server"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/170_std_http_server.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
+    set_tests_properties(oskel.build_hosted_http_server PROPERTIES TIMEOUT 180)
   endif()
 
   # --- SQLite3 bindings (`std/internal/sqlite_bindings.oskl`) ---
@@ -2517,6 +2528,17 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/132_http_client.oskl"
+        "-DOSKEL_BUILD_MODE=freestanding"
+        "-DEXPECTED_MESSAGE=std\\.internal\\.net requires a hosted binary"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskc_requirement.cmake")
+
+    # The serving module records the same requirement, so a `.oskc` it wrote
+    # cannot be built freestanding while the source path refuses it.
+    add_test(NAME oskelc.oskc_http_server_requirement
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/http_server_needs_host.oskl"
         "-DOSKEL_BUILD_MODE=freestanding"
         "-DEXPECTED_MESSAGE=std\\.internal\\.net requires a hosted binary"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskc_requirement.cmake")
@@ -5017,6 +5039,25 @@ if(BUILD_TESTING)
         "-DOSKEL_TEST_NAME=oskel.build_http_client_wasm_error"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/132_http_client.oskl"
+        "-DOSKEL_TARGET=wasm32-freestanding-wasm"
+        "-DEXPECTED_MESSAGE=std\\.internal\\.net is unavailable on WebAssembly"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    # `std.http.server` is the other public module over the binding, and it
+    # inherits the same refusal through the import.
+    add_test(NAME oskel.build_http_server_freestanding_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_http_server_freestanding_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/http_server_needs_host.oskl"
+        "-DOSKEL_BUILD_MODE=freestanding"
+        "-DEXPECTED_MESSAGE=std\\.internal\\.net requires a hosted binary"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    add_test(NAME oskel.build_http_server_wasm_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_http_server_wasm_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/http_server_needs_host.oskl"
         "-DOSKEL_TARGET=wasm32-freestanding-wasm"
         "-DEXPECTED_MESSAGE=std\\.internal\\.net is unavailable on WebAssembly"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
@@ -7582,6 +7623,14 @@ endif()
   # other; a lost wake-up must fail, not hang the suite.
   if(TEST oskel.native_build_concurrent_collections)
     set_tests_properties(oskel.native_build_concurrent_collections PROPERTIES TIMEOUT 60)
+  endif()
+  # The HTTP server fixture and the worker/class regression both block on a
+  # peer by design; a lost wake-up must fail the suite, not stall it.
+  if(TEST oskel.170_std_http_server)
+    set_tests_properties(oskel.170_std_http_server PROPERTIES TIMEOUT 60)
+  endif()
+  if(TEST oskel.171_std_thread_classes)
+    set_tests_properties(oskel.171_std_thread_classes PROPERTIES TIMEOUT 60)
   endif()
   if(NOT WIN32)
     set_tests_properties(oskel.131_net_sockets PROPERTIES TIMEOUT 60)

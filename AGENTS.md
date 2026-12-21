@@ -1461,7 +1461,11 @@ what is not true rather than reporting it as a caveat:
   (`Bytecode::sharedMethodSlot`, `mutable` and never serialized, so a `.oskc`
   image is analysed again when it is loaded), the builder's first call caches
   its table in `sharedMethodTables_` from `leaveFrame`, and a later `CALL` to
-  that builder answers from the cache **without a frame**.
+  that builder answers from the cache **without a frame**. `VM::fork()` copies
+  `sharedMethodTables_`: the slot is written on the shared proto by the parent,
+  so an empty child vector indexed by it reads out of bounds -- a worker that
+  constructed a class after the main thread had constructed one crashed, which
+  `tests/171_std_thread_classes.oskl` pins.
 - The stored bodies stay unbound: they read `self` from upvalue 0. `memberGet`
   and the fused `boundMethodFor` bind the receiver with `ops::bindUserMethod`
   (a `Function` with `hasSelf` and `selfReceiver`), and `pushFrameImpl`
@@ -3993,6 +3997,21 @@ reference for behaviour, not the starting point. Concretely:
   the server in a `std.thread` worker and covers the composed path (VM only,
   because `std.thread` is). `host` is resolved with `getaddrinfo`
   (`std.internal.net.resolveIPv4`), and there is no TLS: the scheme is `http`.
+- `std.http.server` is the *serving* half, in its own module
+  (`std/http/server.oskl`) for the same reason: importing it loads
+  `std.internal.net`, so it inherits the hosted refusal
+  (`oskel.build_http_server_{freestanding,wasm}_error`,
+  `oskelc.oskc_http_server_requirement`). It is deliberately small: one request
+  per connection, `Connection: close`, single-threaded and blocking, with no
+  keep-alive, request timeout or TLS. `readRequest` frames the body by
+  `Content-Length` or `Transfer-Encoding: chunked`, answers
+  `Expect: 100-continue`, and returns `{ok, value, status, error}` so the loop
+  can answer `400`/`413`/`431`/`501`; `handleConnection` answers a handler that
+  raises or returns a non-`Response` with `500`, omits the body of a `HEAD`
+  reply, and forces `Connection: close` plus a byte-accurate `Content-Length`.
+  `sendResponse` rejects a CR/LF in a header name or value before writing.
+  `tests/170_std_http_server.oskl` is the loopback fixture (VM and hosted AOT)
+  and the threaded `serveN`/`Expect` cases run in a `std.thread` worker.
 - The tests prove the parity: an AOT fixture (`tests/native_build_*.oskl`,
   built and run by `tests/build_binary.cmake`) compares the compiled output with
   the VM byte for byte, so a divergence cannot ship silently. The harness passes

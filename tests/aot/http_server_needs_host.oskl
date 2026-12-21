@@ -1,0 +1,12 @@
+// `std.http.server` is a hosted module: it loads `std.internal.net`, which is
+// recorded as a host requirement. A freestanding image and WebAssembly refuse
+// it by name before lowering, so this file is only ever built to check the
+// refusal.
+import std.http.server as server;
+
+fn main(): void {
+  let listener = server.listen("127.0.0.1", 0, 8);
+  print(listener.ok);
+}
+
+main();
