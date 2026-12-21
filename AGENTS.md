@@ -2129,7 +2129,24 @@ corpus are clean.
   guard prints it too, through the one shared `emitFailPrefix`. The blobs and
   the slots exist only when a path does, so `--no-source-positions` keeps the
   image byte for byte; the snippet and the bounded `stack trace:` are still
-  missing (they need the source text and the function range table). Classes are
+  missing (they need the source text and the function range table). A failure
+  raised *inside a method body* names its position too: the sites that reused
+  `x22` as scratch used to pass 0 for the base, and now read the copy the
+  prologue saved (`emitFrameBase`, `[x29-24]`, the second callee-saved pair).
+  `pcall` is lowered, and it is the only way an arm64 image turns a runtime
+  error into a value: the body installs a 48-byte record in a hidden global
+  reserved only when the program reads `pcall` (so every other image keeps its
+  bytes), the error sink hands the message to the innermost record and branches
+  back into the body's resume label with the handler's `sp`/`x29` restored, and
+  the body answers the VM's map `{ok, value, error}` -- the error value owns a
+  copy of the message, so it outlives the record. The record is popped on the
+  normal return, so a later failure reaches the process sink, and the arity sink
+  catches too (an argument-count failure is a runtime error). The sink finds the
+  record through the globals base, so a failure raised by a *leaf* operator
+  helper (`oskel_div`, `oskel_add`, ...) from inside a helper body -- where
+  `x22` is scratch and there is no frame to read -- still exits 70 instead of
+  being caught; program code and every builtin or method body catch correctly.
+  Classes are
   lowered: `$setClass` writes the class name and the method table into the
   instance header, a member call binds the receiver into the body's `self`
   cell, and a field is decided by *presence* (a field holding `nil` still

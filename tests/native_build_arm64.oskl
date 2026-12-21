@@ -442,3 +442,25 @@ let e2 = error("m", 1);
 print(e1 == e2, [e1] == [e2]);
 let selfref = [1];
 print(selfref == selfref, [selfref] == [selfref]);
+
+// `pcall` turns a runtime error into the map the VM builds, and it catches one
+// raised from a plain call -- the sink finds the record through the globals
+// base a method body parks in its frame.
+fn pcDiv(a: int): int {
+  return 10 / a;
+}
+let caught = pcall(() => pcDiv(0));
+print(caught.ok, type(caught.error), caught.error.message);
+let fine = pcall(() => pcDiv(2));
+print(fine.ok, fine.value, fine.error);
+print(pcall(() => "no error").ok, pcall(() => "no error").value);
+// A nested `pcall` hands the failure to the innermost record, and the outer
+// call still returns normally.
+let outer = pcall(() => pcall(1));
+print(outer.ok, outer.error.message);
+let nested = pcall(() => pcall(() => pcDiv(0)));
+print(nested.ok, type(nested.value), nested.value.ok, nested.value.error.message);
+// The record is popped on the normal path, so a later failure still reaches the
+// process sink instead of a stale handler.
+let again = pcall(() => [1, 2, 3].length);
+print(again.ok, again.value);
