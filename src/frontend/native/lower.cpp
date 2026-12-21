@@ -5545,6 +5545,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // How many field builders were filled in place; a structural marker for the
   // tests, which cannot see the difference in behaviour by design.
   std::size_t instanceBuilds = 0;
+  std::size_t initInlines = 0;
 
   // The bare-metal prelude is a multiboot kernel header followed by a 32-bit
   // long-mode trampoline, and multiboot requires the header in the first 8 KiB
@@ -6906,6 +6907,55 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
         carrySlot = -1;
         continue;
       }
+      if (fusedConstructor && constructor.init.init != nullptr && i == constructor.init.spanStart) {
+        // PHASE 14.21: `self.init(p0, ..., pn)` whose whole body stores its
+        // parameters or constants. The instance was built in this frame and its
+        // fields are the builder's entries in declaration order, so each store
+        // is the two words a field-cache hit writes; the call, its frame and
+        // its name scan are gone.
+        materializeValue(cg, constructor.selfRegister);
+        cg.movFromMem(X64Reg::R11, kFileBase, slotOffset(constructor.selfRegister) + kSlotPayload);
+        cg.movFromMem(X64Reg::R10, X64Reg::R11, static_cast<std::int64_t>(kAotMapEntriesOffset));
+        for (const TrivialInitShape::Store& store : constructor.init.stores) {
+          if (store.param >= 0) {
+            // The parameter is a local of this frame, exactly as `GETLOCAL`
+            // reads it: the `init` body's own register numbers do not exist
+            // here, and the argument loads are part of the skipped span.
+            const std::int64_t off = localSlotOffset(fnRegisters, store.param);
+            if (frame.capturedSlots.count(store.param) != 0) {
+              cg.movFromMem(X64Reg::Rcx, kFileBase, off);
+              cg.movFromMem(X64Reg::Rax, X64Reg::Rcx, 0);
+              cg.movFromMem(X64Reg::Rdx, X64Reg::Rcx, 8);
+            } else {
+              cg.movFromMem(X64Reg::Rax, kFileBase, off);
+              cg.movFromMem(X64Reg::Rdx, kFileBase, off + kSlotPayload);
+            }
+          } else {
+            const Value& value =
+                constructor.init.init->constants.at(static_cast<std::size_t>(store.constant));
+            if (value.isInt()) {
+              cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Int));
+              cg.movImm(X64Reg::Rdx, value.asInt());
+            } else if (value.isBool()) {
+              cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Bool));
+              cg.movImm(X64Reg::Rdx, value.asBool() ? 1 : 0);
+            } else {
+              cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
+              cg.movImm(X64Reg::Rdx, 0);
+            }
+          }
+          const std::int64_t entry = static_cast<std::int64_t>(kAotMapEntrySize) * store.field;
+          cg.movToMem(X64Reg::R10, entry + static_cast<std::int64_t>(kAotMapEntryValueOffset),
+                      X64Reg::Rax);
+          cg.movToMem(X64Reg::R10,
+                      entry + static_cast<std::int64_t>(kAotMapEntryValuePayloadOffset),
+                      X64Reg::Rdx);
+        }
+        ++initInlines;
+        i = constructor.init.callIndex;
+        carrySlot = -1;
+        continue;
+      }
       if (fusedConstructor && i == constructor.setClassIndex) {
         // `$setClass(self, "Name", $methods)` with its three arguments already
         // in registers: the builtin's whole body is these two stores.
@@ -7167,6 +7217,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   result.exports = cg.exportedSymbols();
   result.functions = std::move(unwind);
   result.instanceBuilds = instanceBuilds;
+  result.initInlines = initInlines;
   // A library keeps its program state between C calls in a static block the
   // object places in `.data`; every other build leaves the section out, so its
   // image stays byte for byte what it was.

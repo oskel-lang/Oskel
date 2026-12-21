@@ -1739,6 +1739,16 @@ may change between minor versions.
   construction: a one-field instance 28.4 -> 26.6 ns, with an empty map, a
   map literal and the field and method inline caches unmoved. A class whose
   builder is not shareable keeps its old code.
+- **A constructor writes out an `init` that only stores.** The last call in a
+  constructor's prologue was `init`, and before it the method-table lookup that
+  found it. When the body is only `self.<field> = <parameter or constant>` over
+  the fields the builder created, the backend stores those values itself: a
+  one-field class whose `init` stores its parameter costs 48.0 -> 36.8 ns
+  (2 000 000 iterations, median of five), the same as the same construction with
+  no `init` at all (37.6 -> 37.1, unmoved), so the layer is free. Any other
+  body -- an expression, a member read,
+  an undeclared field, a call, a `string` constant, a class with a parent --
+  keeps the call. Fixture: `tests/native_build_ctor_init_inline.oskl`.
 - **One allocation per instance.** `oskel_table_new` allocated a map's header
   and its entries block in two arena calls, so a one-field instance cost 38 ns
   of which only 10 were the map itself. A literal already knows how many slots

@@ -3424,7 +3424,7 @@ Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF an
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-8 done: integer and float/double leaf protos with constant folding, strength reduction, compare-branch fusion, web-based register allocation with copy coalescing, hot-call tiering, scalar module-global reads and integer `POW` with a constant exponent)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d done for x86-64 (`-r`, ad-hoc signature and `LC_FUNCTION_STARTS`). ARM64 has the encoder, the container, the runtime prelude/entry, the scalar lowering and the whole string-method surface -- functions and captures, variadics, arrays, maps, string concatenation/ordering/indexing/slicing/iteration and every bound method, `split`/`lines`/`replace`/`replaceFirst`/`padStart`/`padEnd`/`upper`/`lower` included -- plus the value and error builtins (`bool`, `isError`/`$isError`, `$nonNull`, the range literal and `range()`, `len()` over a range, `error`, `assert`, and an inline `for-in` cursor over a range in either direction) -- and `oskel build --target macos-arm64` reaches it through the CLI; what remains is the rest of the `Core` builtin catalogue (`repr`, `pcall`, the collection methods), a map key that is not a string, the source-position tracking the x86-64 image carries, the struct/callback/variadic half of the extern thunk and the `-r` merge, kept current in `docs/architecture.md` §6.7 and BACKLOG §6 item 30 (with the map-key and library-block gaps in items 50 and 28); 10.5 closes the library object into a shared library through the host C compiler (`--emit-shared`; the own linker has no `ET_DYN` yet) and writes its C header (`--emit-header`))
 Phase 13: ✅ completed (13.1: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v9 round trip; 13.2 adds the 32-bit sub-registers, 13.3 the 16-bit and low-byte sub-registers, 13.4 the high-byte registers, 13.5 the XMM registers and scalar double arithmetic, 13.6 explicit memory widths, 13.7 floating-point parameters/returns and 13.8 struct/callback parameters plus a C variadic; labels/branches and indexed memory operands landed)
-Phase 14: ✅ completed (14.1 `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; 14.2 `Reader`/`Writer` cursors and the `f32`/`f64` bit-cast accessors; 14.3 borrowed pointers for C writes; 14.4-14.18 are the x86-64 backend's performance slices -- direct calls, scalar entry, indexed `for-in`, inline array store, the result carry, one allocation per concat chain, liveness, the method and field inline caches, the in-place field builder and the inlined constructor -- and are recorded under PHASE 14 below)
+Phase 14: ✅ completed (14.1 `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; 14.2 `Reader`/`Writer` cursors and the `f32`/`f64` bit-cast accessors; 14.3 borrowed pointers for C writes; 14.4-14.21 are the x86-64 backend's performance slices -- direct calls, scalar entry, indexed `for-in`, inline array store, the result carry, one allocation per concat chain, liveness, the method and field inline caches, the in-place field builder, the inlined constructor and its `init`, and the range loop's inline and normalized steps -- and are recorded under PHASE 14 below)
 Phase 15: ✅ completed (15.1 real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b hosted AOT `Mutex`; 15.2c hosted AOT `Channel`; 15.3 `Atomic`/`Condition`/`RwLock`/`thread.scope`; freestanding/WASM reject the module cleanly)
 Post-1.0: 🔶 generics (type erasure), package manager (`oskelp`), local registry, UI backend, linter and dynamic FFI (`dlopen`/`dlsym`/`cfn`) landed; Cosmopolitan, hot reload, TLS, the network registry and the embedded VM pending
 
@@ -4074,6 +4074,52 @@ one line each and the detail lives in `CHANGELOG.md`; 14.6 was never used. From
   with different bounds (`twoRuns`) and the `int`-boundary bounds that make the
   `end - step` arithmetic observable; the *inclusive* boundary is absent because
   it never terminates in either engine today, which is BACKLOG §6 item 64.
+
+- **14.21 (done) — a constructor writes out an `init` that only stores.** 14.17
+  and 14.18 removed three of a constructor's four calls and left `init`, which
+  every instance that has one still paid: a call, a frame, a parameter window
+  and, before the call, the `GETTABLE` that looked `init` up in the method
+  table. The desugaring puts the call in a fixed place -- `self.init(p0, ...,
+  pn)` immediately after `$setClass`, then `return self` -- and the shape of the
+  body decides whether the call can be replaced: an `init` whose every statement
+  is `self.<field> = <parameter or constant>` over fields the field builder
+  created is a call that only stores. `analyzeConstructor` now matches the call
+  site and `analyzeTrivialInit` the body (three instructions per statement --
+  `GETUPVAL self`, the value, `SETTABLE` -- with the statement's discarded-value
+  `MOVE` skipped), and the lowering emits the stores where the span was: the
+  entries block is read once and each value is written at `40 * field + 8/+16`,
+  which is the two words a field-cache hit writes. The instance never leaves the
+  frame between the builder and the store, so the field is known to exist and
+  its position is known; nothing is looked up.
+  Everything else keeps the call, and each refusal is a real shape: an
+  expression (`self.x = x + 0`), a member read (`self.x = self.y`), a store into
+  a field the builder did not create (the VM raises "class has no field"), a
+  body with any other statement, a class with a parent (whose constructor the
+  analysis refuses anyway) and a `string`/`float`/`double` constant, whose image
+  form is a label or a bit pattern the call still carries.
+  Measured (median of five, 2 000 000 iterations, one tree with only this change
+  swapped): a one-field class whose `init` stores its parameter 48.0 -> 36.8
+  ns/instance (-23%), which is the whole call -- the same construction with no
+  `init` at all measures 37.6 -> 37.1 (unmoved), so the `init` layer is now
+  free, and a body the analysis refuses (`self.x = x + 0`, which keeps the call)
+  stays at 49.0 -> 49.6. The ladder's `init` row and its `no init` row are
+  therefore the same number, and the remaining ~37 ns are the map's allocation,
+  the boxed frame, the field fill and the loop.
+  Trap, and a mis-compile first: the value is a **local of the constructor's
+  frame**, not a virtual register of the `init` body -- the span that would have
+  loaded it into `R[a + 1 + k]` is exactly what is skipped, so reading a
+  register read whatever the previous instruction left there (`$setClass`, which
+  printed as `<native fn $setClass>`). A second one: `init` is a child of the
+  `$class$methods$Name` builder, not of the constructor, so the body is found by
+  name through the whole tree.
+  Tests: `tests/native_build_ctor_init_inline.oskl` (two parameters, constants,
+  a reversed store order, a field assigned twice, a string parameter, a
+  `super` call, and 200 constructions in a loop) is on the AOT parity list, so
+  the VM and the image print the same bytes;
+  `lower_test::testConstructorWritesOutTrivialInit` pins the shape, every
+  refusal and the `initInlines` counter, which is the only way to see the fast
+  path -- the stores are what the call wrote, so behaviour is identical by
+  design.
 
 ### PHASE 15 — Real threads (`std.thread`) ✅
 
