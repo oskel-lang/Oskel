@@ -25,6 +25,10 @@ focus; `withSize` and `withColor` adjust it.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
 - `accessibilityLabel: string`
@@ -113,6 +117,10 @@ Places the component at `x, y` with size `w, h`.
 #### `collect(out: array)`
 
 Appends the widget's display-list commands to `out`.
+
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
 
 #### `hitTest(x: int, y: int)`
 

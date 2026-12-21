@@ -45,6 +45,10 @@ The module is pure Oskel over the portable primitive surface, so the VM,
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
 - `accessibilityLabel: string`
@@ -133,6 +137,10 @@ Places the component at `x, y` with size `w, h`.
 
 Appends the widget's display-list commands to `out`.
 
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
+
 #### `hitTest(x: int, y: int)`
 
 Returns the deepest interactive widget at `x, y`, or `nil`.
@@ -173,6 +181,10 @@ Returns the widget with `padding` pixels of inner space.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
 - `accessibilityLabel: string`
@@ -267,6 +279,10 @@ Places the component at `x, y` with size `w, h`.
 
 Appends the widget's display-list commands to `out`.
 
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
+
 #### `hitTest(x: int, y: int)`
 
 Returns the deepest interactive widget at `x, y`, or `nil`.
@@ -335,6 +351,10 @@ top to bottom, so `columns` is the only structural parameter.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
 - `accessibilityLabel: string`
@@ -425,6 +445,10 @@ Places the component at `x, y` with size `w, h`.
 
 Appends the widget's display-list commands to `out`.
 
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
+
 #### `hitTest(x: int, y: int)`
 
 Returns the deepest interactive widget at `x, y`, or `nil`.
@@ -478,6 +502,10 @@ topmost widget wins.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
 - `accessibilityLabel: string`
@@ -567,6 +595,10 @@ Places the component at `x, y` with size `w, h`.
 
 Appends the widget's display-list commands to `out`.
 
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
+
 #### `hitTest(x: int, y: int)`
 
 Returns the deepest interactive widget at `x, y`, or `nil`.
@@ -620,6 +652,10 @@ viewport instead of shrink-wrapping its children.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
 - `accessibilityLabel: string`
@@ -709,6 +745,10 @@ Places the component at `x, y` with size `w, h`.
 
 Appends the widget's display-list commands to `out`.
 
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
+
 #### `hitTest(x: int, y: int)`
 
 Returns the deepest interactive widget at `x, y`, or `nil`.
@@ -753,6 +793,10 @@ Adds `child` at `x, y`.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
 - `accessibilityLabel: string`
@@ -844,6 +888,10 @@ Places the component at `x, y` with size `w, h`.
 
 Appends the widget's display-list commands to `out`.
 
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
+
 #### `hitTest(x: int, y: int)`
 
 Returns the deepest interactive widget at `x, y`, or `nil`.
@@ -893,6 +941,10 @@ container and takes no focus.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
 - `accessibilityLabel: string`
@@ -986,6 +1038,10 @@ Places the component at `x, y` with size `w, h`.
 
 Appends the widget's display-list commands to `out`.
 
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
+
 #### `hitTest(x: int, y: int)`
 
 Returns the deepest interactive widget at `x, y`, or `nil`.
@@ -1046,6 +1102,10 @@ Returns the widget with `color` divider colour.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
 - `accessibilityLabel: string`
@@ -1140,6 +1200,10 @@ Places the component at `x, y` with size `w, h`.
 
 Appends the widget's display-list commands to `out`.
 
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
+
 #### `hitTest(x: int, y: int)`
 
 Returns the deepest interactive widget at `x, y`, or `nil`.
@@ -1204,6 +1268,10 @@ Returns the border layout with `child` in the east slot.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
 - `accessibilityLabel: string`
@@ -1294,6 +1362,10 @@ Places the component at `x, y` with size `w, h`.
 
 Appends the widget's display-list commands to `out`.
 
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
+
 #### `hitTest(x: int, y: int)`
 
 Returns the deepest interactive widget at `x, y`, or `nil`.
@@ -1342,6 +1414,10 @@ Adds `child` at `x, y`.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
 - `accessibilityLabel: string`
@@ -1434,6 +1510,10 @@ Places the component at `x, y` with size `w, h`.
 
 Appends the widget's display-list commands to `out`.
 
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
+
 #### `hitTest(x: int, y: int)`
 
 Returns the deepest interactive widget at `x, y`, or `nil`.
@@ -1490,6 +1570,10 @@ Returns the widget aligned along the main axis.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
 - `accessibilityLabel: string`
@@ -1581,6 +1665,10 @@ Places the component at `x, y` with size `w, h`.
 #### `collect(out: array)`
 
 Appends the widget's display-list commands to `out`.
+
+#### `cursorAt(x: int, y: int): string`
+
+Returns the pointer kind for `x, y`, or an empty string to inherit one.
 
 #### `hitTest(x: int, y: int)`
 

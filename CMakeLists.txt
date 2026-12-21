@@ -3869,6 +3869,16 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_transition.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # A row fades the way a control does: the row under the pointer fades in
+    # while the one it left fades out, the alphas are complementary, a stalled
+    # frame lands in one step and a tree nobody ticks snaps.
+    add_test(NAME oskel.build_binary_ui_row_fade
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_ui_row_fade"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_row_fade.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # `commandsReused` rebuilds the display list into the buffer from two
     # frames ago: the list must equal what `commands` answers, a dropped style
     # must not survive in a reused command, and the two buffers must stay

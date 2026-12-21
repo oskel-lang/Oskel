@@ -164,6 +164,7 @@ struct Runtime {
   Encoder::Label exit;
   Encoder::Label fail;
   Encoder::Label arityFail;
+  Encoder::Label pcallBody;
   Encoder::Label call;
   Encoder::Label closure;  // AotClosure* oskel_closure(void* code, long arity, long upvalueCount)
   Encoder::Label cellNew;  // AotValue* oskel_cell_new(AotValue v)
@@ -537,6 +538,10 @@ struct Runtime {
   // carries a path, so `--no-source-positions` keeps the image byte for byte.
   int sourceLineSlot = -1;
   int sourceColSlot = -1;
+  // The hidden global holding the innermost `pcall` record, or -1. The error
+  // sink reads it to hand a message to the handler instead of the process.
+  int pcallSlot = -1;
+  Message pcallArity;        // "pcall() expects a function as its first argument"
   Message textOskelPrefix;   // "oskel: "
   Message textColon;         // ":"
   Message textPositionTail;  // ": "
@@ -645,6 +650,7 @@ struct GlobalPlan {
   int assertSlot = -1;
   int panicSlot = -1;
   int reprSlot = -1;
+  int pcallSlot = -1;
 
   int intSlot = -1;
   int floatSlot = -1;
@@ -773,13 +779,24 @@ void emitStore(Encoder& e, int reg, int tagReg, int payloadReg) {
 // `base` says whether the caller still holds the globals table in x22: a helper
 // that uses x22 as scratch passes `false`, and the message then travels with no
 // source position instead of dereferencing the clobbered register.
+// Where a failure site finds the globals base. Program code and a leaf helper
+// still hold it in `x22`; a helper body that reuses `x22` as scratch reads the
+// value its prologue saved, which is what lets the failure name its source
+// position -- and lets a `pcall` handler find its record -- from inside a
+// method. `stp x21, x22, [sp, #-16]!` is the second push after `x29` is set, so
+// the pair lands with `x21` at `[x29-32]` and `x22` at `[x29-24]`.
+constexpr int kBaseFrame = -2;
+void emitFrameBase(Encoder& e, int reg) {
+  e.subImm(reg, 29, 24);
+  e.ldrUoff(reg, reg, 0);
+}
 void emitFailCall(Encoder& e, Encoder::Label fail, const Message& message, bool base = true) {
   e.adr(0, message.label);
   e.movImm64(1, message.text.size());
   if (base) {
     e.movReg(2, kGlobalsBase);
   } else {
-    e.movz(2, 0);
+    emitFrameBase(e, 2);
   }
   e.b(fail);
 }
@@ -795,7 +812,7 @@ void emitArityFailCall(Encoder& e, Encoder::Label arityFail, const Message& mess
   if (base) {
     e.movReg(3, kGlobalsBase);
   } else {
-    e.movz(3, 0);
+    emitFrameBase(e, 3);
   }
   e.b(arityFail);
 }
@@ -810,7 +827,7 @@ void emitMethodArityFail(Encoder& e, const Runtime& rt, int argc, const Message&
   if (base) {
     e.movReg(3, kGlobalsBase);
   } else {
-    e.movz(3, 0);
+    emitFrameBase(e, 3);
   }
   e.b(rt.arityFail);
 }
@@ -908,7 +925,7 @@ void emitTypePairFail(Encoder& e, const Runtime& rt, const Message& prefix, cons
   // An AotString carries its bytes inline, so the message starts at `+8`.
   e.addImm(0, 20, static_cast<std::uint32_t>(kAotStringDataOffset));
   e.ldrUoff(1, 20, static_cast<std::uint32_t>(kAotStringLengthOffset));
-  e.movReg(2, 22);
+  emitFrameBase(e, 2);
   e.b(rt.fail);
 }
 
@@ -1319,7 +1336,7 @@ void emitEquality(Encoder& e, Encoder::Label label, const Runtime& rt, Encoder::
 }
 
 void emitTypeFail(Encoder& e, const Runtime& rt, int tagReg, int payloadReg, const Message& prefix,
-                  int baseReg = -1);
+                  int baseReg = kBaseFrame);
 
 void emitNeg(Encoder& e, const Runtime& rt) {
   Encoder::Label bad = e.newLabel();
@@ -2818,10 +2835,11 @@ void emitTypeFail(Encoder& e, const Runtime& rt, int tagReg, int payloadReg, con
   e.movReg(9, 1);
   e.ldrUoff(1, 9, static_cast<std::uint32_t>(offsetof(AotString, length)));
   e.addImm(0, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
-  // The caller names the globals base only when it still holds one: a method
-  // body that reused x22 as scratch passes -1 and the message loses the
-  // position.
-  if (baseReg >= 0) {
+  // `baseReg` is a register that still holds the base, `kBaseFrame` for a
+  // helper body's saved copy, or -1 for a body that has neither.
+  if (baseReg == kBaseFrame) {
+    emitFrameBase(e, 2);
+  } else if (baseReg >= 0) {
     e.movReg(2, baseReg);
   } else {
     e.movz(2, 0);
@@ -4045,7 +4063,7 @@ void emitAssertBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, cons
   e.ldrUoff(9, 19, 24);
   e.ldrUoff(1, 9, static_cast<std::uint32_t>(kAotStringLengthOffset));
   e.addImm(0, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
-  e.movReg(2, kGlobalsBase);
+  emitFrameBase(e, 2);
   e.b(rt.fail);
   e.bind(noMsg);
   // `assert(false, value)` renders a non-string value through `str`, exactly
@@ -7415,10 +7433,9 @@ void emitIndexRangeFail(Encoder& e, const Runtime& rt, const Message& prefix, in
   e.movReg(9, 1);
   e.ldrUoff(1, 9, static_cast<std::uint32_t>(kAotStringLengthOffset));
   e.addImm(0, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
-  // Both callers are array-helper bodies, whose prologue parked the globals
-  // base at [x29-24] so the failure names its source position, as the VM's.
-  e.subImm(9, 29, 24);
-  e.ldrUoff(2, 9, 0);
+  // Both callers are array-helper bodies, whose prologue saved the globals
+  // base, so the failure names its source position, as the VM's.
+  emitFrameBase(e, 2);
   e.b(rt.fail);
 }
 
@@ -9345,6 +9362,40 @@ void emitFailPrefix(Encoder& e, const Runtime& rt, int baseReg) {
   writeBlob(rt.textPositionTail);
 }
 
+// The `pcall` record `oskel_builtin_pcall` builds: `+0` the record it replaced,
+// `+8`/`+16` the sp and `x29` of the frame that installed it, `+24` the address
+// the sink resumes at, `+32`/`+40` the message bytes and length the sink fills.
+constexpr int kPcallPrev = 0;
+constexpr int kPcallSavedSp = 8;
+constexpr int kPcallSavedFp = 16;
+constexpr int kPcallResume = 24;
+constexpr int kPcallMsgBytes = 32;
+constexpr int kPcallMsgLength = 40;
+constexpr int kPcallRecordSize = 48;
+
+// Hand a failure to the innermost `pcall` when one is installed: `x23` is the
+// globals base and `x19`/`x20` the message. A site that cannot name the base
+// (`x23 == 0`, a leaf helper that used `x22` as scratch) and a program with no
+// handler both fall through to `noHandler`, which is the process sink.
+void emitPcallCatch(Encoder& e, const Runtime& rt, Encoder::Label noHandler) {
+  if (rt.pcallSlot < 0) return;
+  e.cbz(23, noHandler);
+  e.ldrUoff(24, 23, static_cast<std::uint32_t>(kSlotSize * rt.pcallSlot + kSlotPayload));
+  e.cbz(24, noHandler);
+  e.strUoff(19, 24, kPcallMsgBytes);
+  e.strUoff(20, 24, kPcallMsgLength);
+  e.ldrUoff(9, 24, kPcallPrev);
+  e.strUoff(9, 23, static_cast<std::uint32_t>(kSlotSize * rt.pcallSlot + kSlotPayload));
+  e.ldrUoff(10, 24, kPcallSavedSp);
+  e.ldrUoff(11, 24, kPcallSavedFp);
+  e.ldrUoff(12, 24, kPcallResume);
+  e.addImm(31, 10, 0);  // sp = the frame that installed the record
+  e.addImm(29, 11, 0);  // and its x29
+  e.movReg(22, 23);     // the sink is the one place that knows the base
+  e.br(12);
+  e.bind(noHandler);
+}
+
 // `void oskel_fail(const char* msg, long len, long base)`: writes the message to
 // stderr and exits 70, preceded by the position prefix when the image carries a
 // path and `base` names the globals table. `base == 0` means the caller is a
@@ -9372,6 +9423,10 @@ void emitFail(Encoder& e, const Runtime& rt) {
   e.movReg(23, 2);       // globals base, 0 when the caller has none
   Encoder::Label noPrefix = e.newLabel();
   Encoder::Label prefixDone = e.newLabel();
+  if (rt.pcallSlot >= 0) {
+    const Encoder::Label noHandler = e.newLabel();
+    emitPcallCatch(e, rt, noHandler);
+  }
   e.cbz(23, noPrefix);
   emitFailPrefix(e, rt, 23);
   e.b(prefixDone);
@@ -9414,6 +9469,11 @@ void emitArityFail(Encoder& e, const Runtime& rt, const Message& got) {
   e.movReg(20, 1);       // len
   e.strUoff(2, 31, 16);  // argc, above the digits the writer builds into
   e.movReg(23, 3);       // globals base, 0 when the caller has none
+  // An argument-count failure is a runtime error too, so `pcall` catches it.
+  if (rt.pcallSlot >= 0) {
+    const Encoder::Label noHandler = e.newLabel();
+    emitPcallCatch(e, rt, noHandler);
+  }
   // A chunk with no source path interns neither the prefix nor the position
   // blobs, so the branch that names them is emitted only when they exist.
   if (rt.textPath.label.id >= 0) {
@@ -9442,6 +9502,192 @@ void emitArityFail(Encoder& e, const Runtime& rt, const Message& got) {
   e.movz(0, 70);
   e.bl(rt.exit);
   e.ret();
+}
+
+// The `pcall` body. It answers the map the VM builds -- `{ok, value, error}` --
+// and it is the one place that installs a handler record, so the error sink can
+// hand a failure to it from a plain call: the record carries the frame to
+// return to, and the sink restores it and jumps to `resume` with the message.
+// A caught error is a value, so the program keeps running; `pcall` is the only
+// way an arm64 image turns a runtime error into one.
+struct PcallMallocs {
+  std::size_t record = 0;
+  std::size_t message = 0;
+  std::size_t error = 0;
+  std::size_t release = 0;
+  std::size_t releaseResume = 0;
+};
+
+PcallMallocs emitPcallBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label,
+                              const Message& arity, const Message& oom, Encoder::Label okKey,
+                              Encoder::Label valueKey, Encoder::Label errorKey) {
+  // Frame slots, all inside the 96 bytes the prologue reserves below the
+  // callee-saved pushes, addressed from sp (an offset from x29 is negative and
+  // `strUoff` takes an unsigned one). sp is x29-160 here.
+  constexpr int kRecord = 88;
+  constexpr int kStatus = 56;
+  constexpr int kValueTag = 48;
+  constexpr int kValuePayload = 40;
+  constexpr int kErrorTag = 32;
+  constexpr int kErrorPayload = 24;
+
+  Encoder::Label resume = e.newLabel();
+  Encoder::Label copyLoop = e.newLabel();
+  Encoder::Label copyDone = e.newLabel();
+  Encoder::Label notOk = e.newLabel();
+  Encoder::Label buildResult = e.newLabel();
+  Encoder::Label failArity = e.newLabel();
+  Encoder::Label failOom = e.newLabel();
+  PcallMallocs mallocs;
+
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);  // [x29-16], [x29-8]
+  e.stpPre(21, 22, 31, -2);  // [x29-32], [x29-24]
+  e.stpPre(23, 24, 31, -2);  // [x29-48], [x29-40]
+  e.stpPre(25, 26, 31, -2);  // [x29-64], [x29-56]
+  e.subImm(31, 31, 96);
+  e.movReg(19, 0);  // the argument window
+  e.movReg(20, 1);  // its count
+  // `pcall` needs a function as its first argument. No handler is installed
+  // yet, so this failure reaches an outer `pcall` or the process sink.
+  e.cmpImm(20, 1);
+  e.bCond(Encoder::Lt, failArity);
+  e.ldrUoff(9, 19, 0);
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagFunc));
+  e.bCond(Encoder::Ne, failArity);
+  e.ldrUoff(21, 19, 8);  // the closure
+
+  e.movImm64(0, static_cast<std::uint64_t>(kPcallRecordSize));
+  mallocs.record = e.blExternal();
+  e.cbz(0, failOom);
+  e.movReg(23, 0);
+  e.ldrUoff(9, 22, static_cast<std::uint32_t>(kSlotSize * rt.pcallSlot + kSlotPayload));
+  e.strUoff(9, 23, kPcallPrev);
+  e.addImm(9, 31, 0);
+  e.strUoff(9, 23, kPcallSavedSp);
+  e.strUoff(29, 23, kPcallSavedFp);
+  e.adr(9, resume);
+  e.strUoff(9, 23, kPcallResume);
+  e.movz(9, 0);
+  e.strUoff(9, 23, kPcallMsgBytes);
+  e.strUoff(9, 23, kPcallMsgLength);
+  e.strUoff(23, 31, kRecord);
+  e.strUoff(23, 22, static_cast<std::uint32_t>(kSlotSize * rt.pcallSlot + kSlotPayload));
+
+  // The window grows down, so `args[1]` sits 16 bytes below `args[0]`.
+  e.movz(0, static_cast<std::uint16_t>(kTagFunc));
+  e.movReg(1, 21);
+  e.movReg(2, 20);
+  e.subImm(2, 2, 1);
+  e.addImm(3, 19, 16);
+  e.bl(rt.call);
+
+  e.movReg(24, 0);
+  e.movReg(25, 1);
+  e.ldrUoff(9, 23, kPcallPrev);
+  e.strUoff(9, 22, static_cast<std::uint32_t>(kSlotSize * rt.pcallSlot + kSlotPayload));
+  e.movReg(0, 23);
+  mallocs.release = e.blExternal();
+  e.strUoff(24, 31, kValueTag);
+  e.strUoff(25, 31, kValuePayload);
+  e.movz(9, 0);
+  e.strUoff(9, 31, kStatus);
+  e.movz(9, static_cast<std::uint16_t>(kTagNil));
+  e.strUoff(9, 31, kErrorTag);
+  e.movz(9, 0);
+  e.strUoff(9, 31, kErrorPayload);
+  e.b(buildResult);
+
+  // The sink landed here with the message in the record: the abandoned frames
+  // restored their own registers, so only the handler slot and this frame's
+  // state need putting back.
+  e.bind(resume);
+  e.ldrUoff(23, 31, kRecord);
+  e.ldrUoff(25, 23, kPcallMsgBytes);
+  e.ldrUoff(26, 23, kPcallMsgLength);
+  e.movReg(0, 23);
+  mallocs.releaseResume = e.blExternal();
+  e.movz(9, 1);
+  e.strUoff(9, 31, kStatus);
+  e.movz(9, static_cast<std::uint16_t>(kTagNil));
+  e.strUoff(9, 31, kValueTag);
+  e.movz(9, 0);
+  e.strUoff(9, 31, kValuePayload);
+  // The message is a copy, so the error value outlives the record.
+  e.addImm(0, 26, static_cast<std::uint32_t>(kAotStringHeaderSize));
+  mallocs.message = e.blExternal();
+  e.cbz(0, failOom);
+  e.movReg(24, 0);
+  e.strUoff(26, 24, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.movz(9, 0);
+  e.addImm(10, 24, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.bind(copyLoop);
+  e.cmpReg(9, 26);
+  e.bCond(Encoder::Ge, copyDone);
+  e.addReg(11, 25, 9);
+  e.ldrb(12, 11, 0);
+  e.addReg(13, 10, 9);
+  e.strb(12, 13, 0);
+  e.addImm(9, 9, 1);
+  e.b(copyLoop);
+  e.bind(copyDone);
+  e.movImm64(0, static_cast<std::uint64_t>(kAotErrorHeaderSize));
+  mallocs.error = e.blExternal();
+  e.cbz(0, failOom);
+  e.strUoff(24, 0, static_cast<std::uint32_t>(kAotErrorMessageOffset));
+  e.movz(9, 0);
+  e.strUoff(9, 0, static_cast<std::uint32_t>(kAotErrorCodeOffset));
+  e.strUoff(0, 31, kErrorPayload);
+  e.movz(9, static_cast<std::uint16_t>(kTagError));
+  e.strUoff(9, 31, kErrorTag);
+
+  e.bind(buildResult);
+  e.movz(0, 0);
+  e.bl(rt.mapNew);
+  e.movReg(24, 0);
+  // ok = status == 0
+  e.ldrUoff(25, 31, kStatus);
+  e.movz(26, 0);
+  e.cbnz(25, notOk);
+  e.movz(26, 1);
+  e.bind(notOk);
+  e.movReg(0, 24);
+  e.adr(1, okKey);
+  e.movz(2, static_cast<std::uint16_t>(kTagBool));
+  e.movReg(3, 26);
+  e.movz(4, static_cast<std::uint16_t>(kTagStr));
+  e.adr(5, okKey);
+  e.bl(rt.mapSet);
+  e.movReg(0, 24);
+  e.adr(1, valueKey);
+  e.ldrUoff(2, 31, kValueTag);
+  e.ldrUoff(3, 31, kValuePayload);
+  e.movz(4, static_cast<std::uint16_t>(kTagStr));
+  e.adr(5, valueKey);
+  e.bl(rt.mapSet);
+  e.movReg(0, 24);
+  e.adr(1, errorKey);
+  e.ldrUoff(2, 31, kErrorTag);
+  e.ldrUoff(3, 31, kErrorPayload);
+  e.movz(4, static_cast<std::uint16_t>(kTagStr));
+  e.adr(5, errorKey);
+  e.bl(rt.mapSet);
+  e.movz(0, static_cast<std::uint16_t>(kTagMap));
+  e.movReg(1, 24);
+  e.addImm(31, 31, 96);
+  e.ldpPost(25, 26, 31, 2);
+  e.ldpPost(23, 24, 31, 2);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  e.bind(failArity);
+  emitFailCall(e, rt.fail, arity, true);
+  e.bind(failOom);
+  emitFailCall(e, rt.fail, oom, true);
+  return mallocs;
 }
 
 void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame& frame) {
@@ -11956,6 +12202,7 @@ std::size_t emitPow(Encoder& e, const Runtime& rt) {
   Encoder::Label setFloat = e.newLabel();
   e.bind(rt.powOp);
   e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
   e.stpPre(19, 20, 31, -2);
   e.stpPre(21, 22, 31, -2);
   e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
@@ -12537,6 +12784,8 @@ void collectGlobalsWalk(const Bytecode& proto, GlobalPlan& plan) {
       plan.assertSlot = slotFor("assert");
     else if (name == "panic")
       plan.panicSlot = slotFor("panic");
+    else if (name == "pcall")
+      plan.pcallSlot = slotFor("pcall");
     else if (name == "repr")
       plan.reprSlot = slotFor("repr");
     else if (name == "doubleBits")
@@ -12787,7 +13036,7 @@ void emitPanicBuiltin(Encoder& e, const Runtime& rt) {
   e.movReg(9, 1);
   e.ldrUoff(1, 9, static_cast<std::uint32_t>(offsetof(AotString, length)));
   e.addImm(0, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
-  e.movReg(2, kGlobalsBase);
+  emitFrameBase(e, 2);
   e.b(rt.fail);
 
   e.bind(noArg);
@@ -13008,9 +13257,15 @@ std::size_t emitDoubleBuiltin(Encoder& e, const Runtime& rt) {
 void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, const Runtime& rt) {
   e.stpPre(29, 30, 31, -2);
   e.addImm(29, 31, 0);
-  // x22 is callee-saved: a C caller (the libSystem entry point) owns it, so
-  // `main` restores it before it returns.
-  e.stpPre(22, 23, 31, -2);
+  // The libSystem entry point owns every callee-saved register, and the
+  // generated body is free to use x19..x28 as scratch. Save the whole bank,
+  // not only the globals base, or a complex program returns to libc with a
+  // clobbered register and faults while the process exits.
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.stpPre(23, 24, 31, -2);
+  e.stpPre(25, 26, 31, -2);
+  e.stpPre(27, 28, 31, -2);
   std::uint32_t globalsFrame = 0;
   if (globals.count > 0) {
     const std::uint32_t globalsBytes = static_cast<std::uint32_t>(kSlotSize * globals.count);
@@ -13114,6 +13369,7 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
     if (globals.dollarIsErrorSlot >= 0) seed(globals.dollarIsErrorSlot, rt.isErrorBody);
     if (globals.nonNullSlot >= 0) seed(globals.nonNullSlot, rt.nonNullBody);
     if (globals.assertSlot >= 0) seed(globals.assertSlot, rt.assertBody);
+    if (globals.pcallSlot >= 0) seed(globals.pcallSlot, rt.pcallBody);
     if (globals.panicSlot >= 0) seed(globals.panicSlot, rt.panicBody);
     if (globals.reprSlot >= 0) seed(globals.reprSlot, rt.reprBody);
 
@@ -13130,7 +13386,11 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
   e.bl(program);
   e.movz(0, 0);
   if (globalsFrame != 0) adjustStack(e, globalsFrame, true);
-  e.ldpPost(22, 23, 31, 2);
+  e.ldpPost(27, 28, 31, 2);
+  e.ldpPost(25, 26, 31, 2);
+  e.ldpPost(23, 24, 31, 2);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
   e.ldpPost(29, 30, 31, 2);
   e.ret();
 }
@@ -13257,6 +13517,11 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
     globals.sourceLineSlot = globals.count++;
     globals.sourceColSlot = globals.count++;
   }
+  // `pcall`'s handler record lives in a hidden global so the error sink can
+  // find the innermost handler from a plain call. The slot exists only when the
+  // program reads `pcall`, so every other image keeps its bytes.
+  int pcallRecordSlot = -1;
+  if (globals.pcallSlot >= 0) pcallRecordSlot = globals.count++;
 
   Encoder e;
   Runtime rt;
@@ -13301,6 +13566,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   rt.isErrorBody = e.newLabel();
   rt.nonNullBody = e.newLabel();
   rt.assertBody = e.newLabel();
+  rt.pcallBody = e.newLabel();
   rt.panicBody = e.newLabel();
   rt.reprBody = e.newLabel();
   rt.doubleBitsBody = e.newLabel();
@@ -13367,7 +13633,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   rt.symLte = addStringMessage(e, blobs, "<=");
   rt.symGt = addStringMessage(e, blobs, ">");
   rt.symGte = addStringMessage(e, blobs, ">=");
-  rt.divZero = addMessage(e, blobs, "arm64: division by zero");
+  rt.divZero = addMessage(e, blobs, native::messages::kDivisionByZero);
   rt.undefinedVar = addMessage(e, blobs, "arm64: undefined variable");
   rt.printBad = addMessage(e, blobs, "arm64: print cannot render this value yet");
   rt.toStrBad = addMessage(e, blobs, "arm64: str cannot convert this value yet");
@@ -13725,6 +13991,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
     }
   }
 
+  rt.pcallSlot = pcallRecordSlot;
   if (!debug.path.empty()) {
     rt.sourceLineSlot = globals.sourceLineSlot;
     rt.sourceColSlot = globals.sourceColSlot;
@@ -14068,6 +14335,21 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   if (globals.reprSlot >= 0) {
     emitReprBuiltin(e, rt, rt.reprBody, rt.reprArity);
   }
+  // `pcall` and its record: the body is emitted only for a program that reads
+  // the name, and its blobs and hidden slot exist only then, so every other
+  // image keeps its imports and its bytes.
+  PcallMallocs pcallMallocs;
+  bool hasPcall = false;
+  if (globals.pcallSlot >= 0) {
+    hasPcall = true;
+    rt.pcallArity =
+        addMessage(e, blobs, native::messages::kPcallExpectsAFunctionAsItsFirstArgument);
+    const Encoder::Label okKey = addString(e, blobs, "ok");
+    const Encoder::Label valueKey = addString(e, blobs, "value");
+    const Encoder::Label errorKey = addString(e, blobs, "error");
+    pcallMallocs =
+        emitPcallBuiltin(e, rt, rt.pcallBody, rt.pcallArity, rt.oomText, okKey, valueKey, errorKey);
+  }
 
   // The class surface: the `$setClass` the desugaring calls and the binder that
   // turns a stored method into one that knows its receiver.
@@ -14133,6 +14415,13 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
       ExternalRef{strFromBufMalloc, "malloc", true, RelocKind::Branch26},
       ExternalRef{quoteMalloc, "malloc", true, RelocKind::Branch26},
   };
+  if (hasPcall) {
+    externals.push_back(ExternalRef{pcallMallocs.record, "malloc", true, RelocKind::Branch26});
+    externals.push_back(ExternalRef{pcallMallocs.message, "malloc", true, RelocKind::Branch26});
+    externals.push_back(ExternalRef{pcallMallocs.error, "malloc", true, RelocKind::Branch26});
+    externals.push_back(ExternalRef{pcallMallocs.release, "free", true, RelocKind::Branch26});
+    externals.push_back(ExternalRef{pcallMallocs.releaseResume, "free", true, RelocKind::Branch26});
+  }
   if (usesUpper) externals.push_back(ExternalRef{upperMalloc, "malloc", true, RelocKind::Branch26});
   if (usesLower) externals.push_back(ExternalRef{lowerMalloc, "malloc", true, RelocKind::Branch26});
   if (usesCoreBuiltins)
