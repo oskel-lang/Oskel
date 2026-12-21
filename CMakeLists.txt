@@ -7778,9 +7778,16 @@ endif()
   endforeach()
 
   # `native_build_compress` builds a 100 000-byte stream one object at a time,
-  # so a collection at every safe point is quadratic there too.
+  # so a collection at every safe point is quadratic there too. `std.zstd` and
+  # the `ui_virtual_views` tree build their structures the same way: the `ui`
+  # fixture alone took over the 1500 s CTest timeout, and the WebAssembly half
+  # of it failed at the 60 s the harness gives the VM reference run. The AOT and
+  # module variants of `zstd` are cheap, so only the VM halves are listed.
   foreach(gc_stress_slow_test IN ITEMS oskel.native_build_compress
-      oskel.build_binary_compress oskel.build_wasm_compress)
+      oskel.build_binary_compress oskel.build_wasm_compress
+      oskel.142_std_compress oskel.144_std_zstd
+      oskel.native_build_ui_virtual_views oskel.build_binary_ui_virtual_views
+      oskel.build_wasm_ui_virtual_views)
     if(TEST "${gc_stress_slow_test}")
       set_tests_properties("${gc_stress_slow_test}" PROPERTIES LABELS "gc-stress-slow")
     endif()
