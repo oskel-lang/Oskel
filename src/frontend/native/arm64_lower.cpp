@@ -391,7 +391,7 @@ struct Runtime {
   Encoder::Label arrayPush;   // (array, argc, window) -> x0 the array
   Encoder::Label arrayPop;    // (array) -> x0 tag, x1 payload
   Encoder::Label arrayShift;  // (array) -> x0 tag, x1 payload
-  Encoder::Label arrayUnshift;   // (array, tag, payload) -> x0 the array
+  Encoder::Label arrayUnshift;   // (array, count, window) -> x0 the array
   Encoder::Label arrayInsert;    // (array, index, tag, payload) -> x0 the array
   Encoder::Label arrayRemoveAt;  // (array, index) -> x0 tag, x1 payload
   Encoder::Label arrayClear;     // (array) -> x0 the array
@@ -400,6 +400,7 @@ struct Runtime {
   Encoder::Label arraySlice;     // (array, hasStart, start, hasEnd, end) -> AotArray*
   Encoder::Label arrayClone;     // (array) -> a fresh array of the same items
   Encoder::Label arrayReversed;  // (array) -> a fresh array, opposite order
+  Encoder::Label arrayReverse;   // (array) -> the same array, reversed in place
   Encoder::Label arrayConcat;    // (array, other) -> a fresh joined array
   Encoder::Label deepEqual;      // (aTag, aPay, bTag, bPay, depth) -> x0 1/0
   Encoder::Label arrayEqual;     // (array, array, depth) -> x0 1/0
@@ -7365,42 +7366,106 @@ void emitArrayShift(Encoder& e, Encoder::Label label) {
   emitArrayHelperEpilogue(e);
 }
 
-// `xs.unshift(v)`: the item goes in front and every other one moves up a slot.
-// The append is what grows the storage, so the shift never allocates.
+// `xs.unshift(a, b, ...)`: variadic like `push`, and the arguments keep their
+// order in front of the receiver. Appending every item through the one index
+// store is what grows the storage, so the shift never allocates; then the
+// original items move up `count` slots from the last one down (a source is read
+// before it is overwritten) and the window is copied into the front.
 void emitArrayUnshift(Encoder& e, Encoder::Label label, const Runtime& rt) {
-  Encoder::Label loop = e.newLabel();
+  Encoder::Label growLoop = e.newLabel();
+  Encoder::Label grew = e.newLabel();
+  Encoder::Label shiftLoop = e.newLabel();
   Encoder::Label shifted = e.newLabel();
+  Encoder::Label copyLoop = e.newLabel();
+  Encoder::Label copied = e.newLabel();
   e.bind(label);
   emitArrayHelperPrologue(e);
   e.movReg(19, 0);  // array
-  e.movReg(20, 1);  // tag
-  e.movReg(21, 2);  // payload
-  e.ldrUoff(22, 19, static_cast<std::uint32_t>(kAotArrayLengthOffset));
+  e.movReg(20, 1);  // count
+  e.movReg(21, 2);  // window
+  e.ldrUoff(22, 19, static_cast<std::uint32_t>(kAotArrayLengthOffset));  // len
+  e.movz(23, 0);                                                         // index
+  e.bind(growLoop);
+  e.cmpReg(23, 20);
+  e.bCond(Encoder::Ge, grew);
+  e.lslImm(9, 23, 4);
+  e.addReg(9, 21, 9);  // &window[index]
+  e.ldrUoff(2, 9, 0);
+  e.ldrUoff(3, 9, 8);
   e.movReg(0, 19);
-  e.movReg(1, 22);
-  e.movReg(2, 20);
-  e.movReg(3, 21);
+  e.addReg(1, 22, 23);  // len + index
   e.bl(rt.arraySet);
-  e.ldrUoff(23, 19, static_cast<std::uint32_t>(kAotArrayItemsOffset));
-  // The appended item sits at `length - 1`; every real item moves up one slot,
-  // from the last one down, so a source is read before it is overwritten.
-  e.movReg(24, 22);
+  e.addImm(23, 23, 1);
+  e.b(growLoop);
+  e.bind(grew);
+  e.ldrUoff(23, 19, static_cast<std::uint32_t>(kAotArrayItemsOffset));  // block
+  e.movReg(24, 22);                                                     // j = len
+  e.bind(shiftLoop);
+  e.cbz(24, shifted);
   e.subImm(24, 24, 1);
-  e.bind(loop);
-  e.cmpImm(24, 0);
-  e.bCond(Encoder::Lt, shifted);
   e.lslImm(9, 24, 4);
-  e.addReg(9, 23, 9);
-  e.ldrUoff(10, 9, 0);
-  e.ldrUoff(11, 9, 8);
-  e.addImm(12, 9, 16);
-  e.strUoff(10, 12, 0);
-  e.strUoff(11, 12, 8);
-  e.subImm(24, 24, 1);
-  e.b(loop);
+  e.addReg(9, 23, 9);  // &block[j]
+  e.addReg(10, 24, 20);
+  e.lslImm(10, 10, 4);
+  e.addReg(10, 23, 10);  // &block[j + count]
+  e.ldrUoff(11, 9, 0);
+  e.ldrUoff(12, 9, 8);
+  e.strUoff(11, 10, 0);
+  e.strUoff(12, 10, 8);
+  e.b(shiftLoop);
   e.bind(shifted);
-  e.strUoff(20, 23, 0);
-  e.strUoff(21, 23, 8);
+  e.movz(24, 0);  // index
+  e.bind(copyLoop);
+  e.cmpReg(24, 20);
+  e.bCond(Encoder::Ge, copied);
+  e.lslImm(9, 24, 4);
+  e.addReg(9, 21, 9);  // &window[index]
+  e.lslImm(10, 24, 4);
+  e.addReg(10, 23, 10);  // &block[index]
+  e.ldrUoff(11, 9, 0);
+  e.ldrUoff(12, 9, 8);
+  e.strUoff(11, 10, 0);
+  e.strUoff(12, 10, 8);
+  e.addImm(24, 24, 1);
+  e.b(copyLoop);
+  e.bind(copied);
+  e.movReg(0, 19);
+  emitArrayHelperEpilogue(e);
+}
+
+// `xs.reverse()`: the receiver's own block is walked from both ends and each
+// pair is swapped, so the array comes back reversed and nothing is allocated --
+// the in-place pair of `reversed`.
+void emitArrayReverse(Encoder& e, Encoder::Label label) {
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(label);
+  emitArrayHelperPrologue(e);
+  e.movReg(19, 0);                                                      // array
+  e.ldrUoff(20, 19, static_cast<std::uint32_t>(kAotArrayItemsOffset));  // block
+  e.movz(21, 0);                                                        // low
+  e.ldrUoff(22, 19, static_cast<std::uint32_t>(kAotArrayLengthOffset));
+  e.cbz(22, done);
+  e.subImm(22, 22, 1);  // high
+  e.bind(loop);
+  e.cmpReg(21, 22);
+  e.bCond(Encoder::Ge, done);
+  e.lslImm(9, 21, 4);
+  e.addReg(9, 20, 9);  // &block[low]
+  e.lslImm(10, 22, 4);
+  e.addReg(10, 20, 10);  // &block[high]
+  e.ldrUoff(11, 9, 0);
+  e.ldrUoff(12, 9, 8);
+  e.ldrUoff(13, 10, 0);
+  e.ldrUoff(14, 10, 8);
+  e.strUoff(13, 9, 0);
+  e.strUoff(14, 9, 8);
+  e.strUoff(11, 10, 0);
+  e.strUoff(12, 10, 8);
+  e.addImm(21, 21, 1);
+  e.subImm(22, 22, 1);
+  e.b(loop);
+  e.bind(done);
   e.movReg(0, 19);
   emitArrayHelperEpilogue(e);
 }
@@ -10562,10 +10627,10 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             emitStore(e, ins.a, 0, 1);
             e.b(done);
           } else if (name == "unshift") {
-            if (ins.b != 1) failArity("unshift", "1 argument", ins.b);
             e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
-            e.ldrUoff(1, kRegFileBase, slot(ins.a + 1));
-            e.ldrUoff(2, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            e.movImm64(1, static_cast<std::uint64_t>(ins.b));
+            e.movImm64(2, static_cast<std::uint64_t>(slot(ins.a + 1)));
+            e.addReg(2, kRegFileBase, 2);
             e.bl(rt.arrayUnshift);
             e.movz(9, static_cast<std::uint16_t>(kTagArray));
             emitStore(e, ins.a, 9, 0);
@@ -10780,6 +10845,13 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             if (ins.b != 0) failArity("reversed", "0 arguments", ins.b);
             e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
             e.bl(rt.arrayReversed);
+            e.movz(9, static_cast<std::uint16_t>(kTagArray));
+            emitStore(e, ins.a, 9, 0);
+            e.b(done);
+          } else if (name == "reverse") {
+            if (ins.b != 0) failArity("reverse", "0 arguments", ins.b);
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.bl(rt.arrayReverse);
             e.movz(9, static_cast<std::uint16_t>(kTagArray));
             emitStore(e, ins.a, 9, 0);
             e.b(done);
@@ -13893,6 +13965,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   rt.arraySlice = e.newLabel();
   rt.arrayClone = e.newLabel();
   rt.arrayReversed = e.newLabel();
+  rt.arrayReverse = e.newLabel();
   rt.arrayConcat = e.newLabel();
   rt.deepEqual = e.newLabel();
   rt.arrayEqual = e.newLabel();
@@ -14102,6 +14175,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   emitArraySlice(e, rt.arraySlice, rt);
   emitArrayClone(e, rt.arrayClone, rt);
   emitArrayReversed(e, rt.arrayReversed, rt);
+  emitArrayReverse(e, rt.arrayReverse);
   emitArrayConcat(e, rt.arrayConcat, rt);
   emitDeepEqual(e, rt.deepEqual, rt);
   emitArrayEqual(e, rt.arrayEqual, rt);

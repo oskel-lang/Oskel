@@ -3610,7 +3610,7 @@ bounds, so `5["a":"b"]` reports the receiver, not the bound.
 | `push(value, ...)` | Appends one or more values at the end and returns the array. |
 | `pop()` | Removes and returns the last element; `nil` if empty. |
 | `shift()` | Removes and returns the first element; `nil` if empty. |
-| `unshift(value)` | Inserts a value at the start and returns the array. |
+| `unshift(value, ...)` | Inserts one or more values at the start, in order, and returns the array. |
 | `insert(index, value)` | Inserts at `index` (negatives allowed) and returns the array. |
 | `removeAt(index)` | Removes and returns the element at `index`. |
 | `slice(start?, end?)` | Returns a new array with the range `[start, end)`. |
@@ -3618,7 +3618,8 @@ bounds, so `5["a":"b"]` reports the receiver, not the bound.
 | `join(separator?)` | Joins the elements into a string. |
 | `sort(comparator?)` | Sorts the array in place and returns it. If the comparator throws, the array is left unchanged. |
 | `sorted(comparator?)` | Returns a sorted copy. |
-| `reversed()` | Returns a reversed copy. |
+| `reversed()` | Returns a reversed copy; the receiver is untouched. |
+| `reverse()` | Reverses the receiver in place and returns it. |
 | `contains(value)` | Checks structural equality. |
 | `indexOf(value)` | Returns the first index or `-1`. |
 | `map(f)` | Returns an array with the results of `f(element)`. |
@@ -3640,11 +3641,16 @@ Details:
 - `map`, `filter`, `reduce`, `each`, `find`, `any` and `all` call their callback through the VM, so the callback may itself call a builtin (a nested `map`), read a captured outer binding, or raise. An error raised inside a callback unwinds out of the builtin and can be caught with `pcall`, like any other runtime error.
 - `sum` requires all elements to be numbers; it returns `int` if all are integers and `double` otherwise.
 - `clone` is shallow: nested arrays and maps are shared.
-- The in-place mutators (`push`, `unshift`, `insert`, `sort`, `clear`, and the
-  map's `merge`) return the receiver, not `nil`, so they can be chained
-  (`a.push(1).push(2)`) or assigned back (`a = a.push(1)`). `pop`, `shift` and
-  `removeAt` instead return the removed element, since that is the value the
-  caller wants.
+- The in-place mutators (`push`, `unshift`, `insert`, `sort`, `reverse`,
+  `clear`, and the map's `merge`) return the receiver, not `nil`, so they can
+  be chained (`a.push(1).push(2)`) or assigned back (`a = a.push(1)`). `pop`,
+  `shift` and `removeAt` instead return the removed element, since that is the
+  value the caller wants.
+- `reverse` and `reversed` are the two halves of the same operation: `reversed`
+  builds a copy and `reverse` mutates the receiver. `unshift` is variadic like
+  `push` and keeps the arguments' order, so `xs.unshift(a, b)` answers
+  `[a, b, ...xs]`; `push()` and `unshift()` with no argument are no-ops that
+  return the receiver.
 
 ```oskel
 let nums = [3, 1, 2];

@@ -10,6 +10,16 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`array.reverse()` and a variadic `array.unshift(...)`.** `reverse()` is the
+  in-place pair of `reversed()`: it reverses the receiver's own block and
+  answers that same array, so it allocates nothing and can be chained like the
+  other mutators. `unshift` now accepts any number of values, like `push`, and
+  keeps their order -- `xs.unshift(a, b)` answers `[a, b, ...xs]` -- with an
+  empty call a no-op that returns the receiver, which is what `push()` already
+  did. Both are bound methods on every engine (VM, x86-64, WebAssembly and the
+  arm64 lowering), documented in `docs/language.md` §8.3 and pinned by
+  `tests/169_array_reverse_unshift.oskl` on the VM, the native image and the
+  module.
 - **`std.ui`: pointer feedback.** `ui.cursorAt(root, x, y)` answers the cursor
   kind for a point -- `pointer` over anything that can be activated, `text`
   over a text entry, `not-allowed` over a disabled control and `default`

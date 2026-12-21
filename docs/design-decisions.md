@@ -311,11 +311,16 @@ code-point index: a string's cursor is a byte offset in all three engines
 ### D9 — `unshift` is variadic
 
 `push` accepts any number of values; `unshift` accepted exactly one. It now
-accepts one or more and inserts them in order at the front, so
+accepts any number and inserts them in order at the front, so
 `xs.unshift(a, b)` puts `a` before `b` before the old contents. The arity
-message changes from "expects 1 argument" to "expects at least 1 argument",
-which is the one observable difference for a program that passes none. The
-change is backward compatible for every valid program.
+message is gone rather than reworded: `push()` already accepts zero arguments
+as a no-op that returns the receiver, and `unshift()` does the same, so the two
+ends of the array read the same way. The change is backward compatible for
+every valid program.
+
+The x86-64 body cannot simply ask `oskel_block_ensure` for the length it
+already has: an empty array's block is null, so a zero-length growth reports
+"out of memory". The empty call returns before the growth instead.
 
 ### D10 — `reverse()` is the in-place pair of `reversed()`
 
@@ -323,6 +328,13 @@ change is backward compatible for every valid program.
 it, like `sort` (which sorts in place and returns the receiver) beside `sorted`
 (which returns a copy). The pair makes the collection API self-consistent:
 every copying method has an in-place sibling where one makes sense.
+
+`reverse` swaps pairs from both ends of the receiver's own block, so it
+allocates nothing and cannot fail on memory, on any engine. It is a new bound
+method in `include/native/methods.h` (array selector 24), so the VM binder, the
+x86-64 binder table and its selector table, the WebAssembly selector list and
+the arm64 dispatch all carry it in the same change; a family that missed it
+would answer `nil` for the name instead of failing loudly.
 
 ### D11 — One name for "await every future"
 

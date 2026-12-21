@@ -339,6 +339,8 @@ print(xs.push(5, 6), xs);
 print(xs.pop(), xs);
 print(xs.shift(), xs);
 print(xs.unshift(0), xs);
+print(xs.unshift(-2, -1), xs);
+print([].unshift(1, 2, 3), [4].unshift());
 print(xs.insert(2, 9), xs);
 print(xs.insert(-1, 8), xs);
 print(xs.removeAt(0), xs);
@@ -363,6 +365,9 @@ print(parts.slice(1), parts.slice(0, 2), parts.slice(-2), parts.slice(1, 1));
 print(parts.slice(9), parts.slice(-9, -1), parts.slice(2, 1));
 print(parts.concat([7, 8]), parts.concat([]));
 print(parts.reversed(), parts.clone(), parts);
+// `reverse` is the in-place pair: the receiver comes back, mutated.
+print(parts.reverse(), parts);
+print([].reverse(), [1].reverse(), [1, 2].reverse(), [1, 2, 3, 4].reverse());
 let copy = parts.slice(0, 2);
 copy.push(9);
 print(parts, copy);

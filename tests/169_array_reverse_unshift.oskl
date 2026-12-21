@@ -1,0 +1,48 @@
+// `reverse()` is the in-place pair of `reversed()`: it reverses the receiver's
+// own storage, answers that same array, and allocates nothing. `unshift` is
+// variadic like `push`, and the arguments keep their order in front of the
+// receiver.
+
+var xs = [1, 2, 3];
+let same = xs.reverse();
+print(xs, same == xs, len(xs));
+print([].reverse(), [7].reverse(), [1, 2].reverse());
+
+var ys = [1, 2, 3];
+print(ys.unshift(0), ys);
+print(ys.unshift(-2, -1), ys);
+print([].unshift(1, 2, 3), [1, 2].unshift(), len([1, 2].unshift()));
+
+var zs = ["a", "b"];
+zs.reverse();
+print(zs.join(""), zs);
+
+// Reversing twice is the identity, and the container is the same one.
+let ws = [1, 2, 3, 4];
+ws.reverse();
+ws.reverse();
+print(ws, len(ws));
+
+// The callback methods see the reversed order, and `unshift` accepts values of
+// any type.
+print([1, 2, 3].reverse().map((v) => v * 2));
+let mixed = [1, "two"];
+mixed.unshift(nil, true);
+print(mixed, len(mixed));
+
+// A nested array reverses the outer order only.
+let nested = [[1], [2]];
+nested.unshift([0]);
+nested.reverse();
+print(nested);
+
+// An empty receiver is a no-op, not an error.
+let empty = [];
+empty.reverse();
+print(empty, len(empty), empty.unshift(), len(empty));
+
+// The pair: `reversed` copies, `reverse` mutates the receiver.
+let src = [1, 2, 3];
+let copy = src.reversed();
+src.reverse();
+print(copy, src);

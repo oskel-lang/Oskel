@@ -361,10 +361,11 @@ bool bindArray(Runtime&, const ArrayPtr& strongArray, const std::string& name, V
     return true;
   }
   if (name == "unshift") {
-    out = makeNative("array.unshift", [array](Runtime& in, Args args) -> Value {
+    // Variadic like `push`, and the arguments keep their order in front of the
+    // receiver: `unshift(x, y)` answers `[x, y, ...rest]`.
+    out = makeNative("array.unshift", [array](Runtime&, Args args) -> Value {
       ArrayPtr self = array;
-      need(in, "unshift", args, 1);
-      self->items.insert(self->items.begin(), args[0]);
+      self->items.insert(self->items.begin(), args.begin(), args.end());
       return Value(self);
     });
     trackNativeCapture(out, array);
@@ -630,6 +631,16 @@ bool bindArray(Runtime&, const ArrayPtr& strongArray, const std::string& name, V
       ArrayPtr self = array;
       need(in, "clear", args, 0);
       self->items.clear();
+      return Value(self);
+    });
+    trackNativeCapture(out, array);
+    return true;
+  }
+  if (name == "reverse") {
+    out = makeNative("array.reverse", [array](Runtime& in, Args args) -> Value {
+      ArrayPtr self = array;
+      need(in, "reverse", args, 0);
+      std::reverse(self->items.begin(), self->items.end());
       return Value(self);
     });
     trackNativeCapture(out, array);

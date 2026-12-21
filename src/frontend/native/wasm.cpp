@@ -153,43 +153,44 @@ constexpr std::uint64_t kMethodArrayAll = 20;
 constexpr std::uint64_t kMethodArrayReduce = 21;
 constexpr std::uint64_t kMethodArraySort = 22;
 constexpr std::uint64_t kMethodArraySorted = 23;
-constexpr std::uint64_t kMethodMapKeys = 24;
-constexpr std::uint64_t kMethodMapValues = 25;
-constexpr std::uint64_t kMethodMapEntries = 26;
-constexpr std::uint64_t kMethodMapHas = 27;
-constexpr std::uint64_t kMethodMapGet = 28;
-constexpr std::uint64_t kMethodMapSet = 29;
-constexpr std::uint64_t kMethodMapDelete = 30;
-constexpr std::uint64_t kMethodMapMerge = 31;
-constexpr std::uint64_t kMethodMapClone = 32;
-constexpr std::uint64_t kMethodMapClear = 33;
-constexpr std::uint64_t kMethodStrUpper = 34;
-constexpr std::uint64_t kMethodStrLower = 35;
-constexpr std::uint64_t kMethodStrTrim = 36;
-constexpr std::uint64_t kMethodStrTrimStart = 37;
-constexpr std::uint64_t kMethodStrTrimEnd = 38;
-constexpr std::uint64_t kMethodStrSplit = 39;
-constexpr std::uint64_t kMethodStrLines = 40;
-constexpr std::uint64_t kMethodStrReplace = 41;
-constexpr std::uint64_t kMethodStrReplaceFirst = 42;
-constexpr std::uint64_t kMethodStrStartsWith = 43;
-constexpr std::uint64_t kMethodStrEndsWith = 44;
-constexpr std::uint64_t kMethodStrContains = 45;
-constexpr std::uint64_t kMethodStrIndexOf = 46;
-constexpr std::uint64_t kMethodStrSubstr = 47;
-constexpr std::uint64_t kMethodStrChars = 48;
-constexpr std::uint64_t kMethodStrRepeat = 49;
-constexpr std::uint64_t kMethodStrReversed = 50;
-constexpr std::uint64_t kMethodStrPadStart = 51;
-constexpr std::uint64_t kMethodStrPadEnd = 52;
-constexpr std::uint64_t kMethodRangeToArray = 53;
-constexpr std::uint64_t kMethodRangeContains = 54;
-constexpr std::uint64_t kMethodStrByteAt = 55;
-constexpr std::uint64_t kMethodStrByteIndexOf = 56;
-constexpr std::uint64_t kMethodStrByteSlice = 57;
-constexpr std::uint64_t kMethodStrParseIntAt = 58;
-constexpr std::uint64_t kMethodStrParseDoubleAt = 59;
-constexpr std::size_t kMethodCount = 60;
+constexpr std::uint64_t kMethodArrayReverse = 24;
+constexpr std::uint64_t kMethodMapKeys = 25;
+constexpr std::uint64_t kMethodMapValues = 26;
+constexpr std::uint64_t kMethodMapEntries = 27;
+constexpr std::uint64_t kMethodMapHas = 28;
+constexpr std::uint64_t kMethodMapGet = 29;
+constexpr std::uint64_t kMethodMapSet = 30;
+constexpr std::uint64_t kMethodMapDelete = 31;
+constexpr std::uint64_t kMethodMapMerge = 32;
+constexpr std::uint64_t kMethodMapClone = 33;
+constexpr std::uint64_t kMethodMapClear = 34;
+constexpr std::uint64_t kMethodStrUpper = 35;
+constexpr std::uint64_t kMethodStrLower = 36;
+constexpr std::uint64_t kMethodStrTrim = 37;
+constexpr std::uint64_t kMethodStrTrimStart = 38;
+constexpr std::uint64_t kMethodStrTrimEnd = 39;
+constexpr std::uint64_t kMethodStrSplit = 40;
+constexpr std::uint64_t kMethodStrLines = 41;
+constexpr std::uint64_t kMethodStrReplace = 42;
+constexpr std::uint64_t kMethodStrReplaceFirst = 43;
+constexpr std::uint64_t kMethodStrStartsWith = 44;
+constexpr std::uint64_t kMethodStrEndsWith = 45;
+constexpr std::uint64_t kMethodStrContains = 46;
+constexpr std::uint64_t kMethodStrIndexOf = 47;
+constexpr std::uint64_t kMethodStrSubstr = 48;
+constexpr std::uint64_t kMethodStrChars = 49;
+constexpr std::uint64_t kMethodStrRepeat = 50;
+constexpr std::uint64_t kMethodStrReversed = 51;
+constexpr std::uint64_t kMethodStrPadStart = 52;
+constexpr std::uint64_t kMethodStrPadEnd = 53;
+constexpr std::uint64_t kMethodRangeToArray = 54;
+constexpr std::uint64_t kMethodRangeContains = 55;
+constexpr std::uint64_t kMethodStrByteAt = 56;
+constexpr std::uint64_t kMethodStrByteIndexOf = 57;
+constexpr std::uint64_t kMethodStrByteSlice = 58;
+constexpr std::uint64_t kMethodStrParseIntAt = 59;
+constexpr std::uint64_t kMethodStrParseDoubleAt = 60;
+constexpr std::size_t kMethodCount = 61;
 static_assert(kMethodStrParseDoubleAt + 1 == kMethodCount,
               "the last method selector must match the helper count");
 
@@ -227,6 +228,7 @@ constexpr MethodNameEntry kMethodEntries[] = {
     {"reduce", kMethodArrayReduce},
     {"sort", kMethodArraySort},
     {"sorted", kMethodArraySorted},
+    {"reverse", kMethodArrayReverse},
     {"keys", kMethodMapKeys},
     {"values", kMethodMapValues},
     {"entries", kMethodMapEntries},
@@ -272,7 +274,7 @@ static_assert(std::size(kMethodEntries) == kMethodCount, "every method helper ne
 // the vocabulary must be covered exactly. A method added on one side only
 // fails to compile here instead of silently returning nil at run time.
 constexpr native::methods::Owner ownerOfSelector(std::uint64_t selector) {
-  if (selector <= kMethodArraySorted) return native::methods::Owner::Array;
+  if (selector <= kMethodArrayReverse) return native::methods::Owner::Array;
   if (selector <= kMethodMapClear) return native::methods::Owner::Map;
   if (selector == kMethodRangeToArray || selector == kMethodRangeContains) {
     return native::methods::Owner::Range;
@@ -986,9 +988,10 @@ struct Runtime {
                 sUnshift = 0, sInsert = 0, sRemoveAt = 0, sContains = 0, sToArray = 0, sIndexOf = 0,
                 sClear = 0, sSlice = 0, sConcat = 0, sReversed = 0, sClone = 0, sSum = 0, sJoin = 0,
                 sMap = 0, sFilter = 0, sEach = 0, sFind = 0, sAny = 0, sAll = 0, sReduce = 0,
-                sSort = 0, sSorted = 0, sKeys = 0, sValues = 0, sEntries = 0, sHas = 0, sGet = 0,
-                sSet = 0, sDelete = 0, sMerge = 0, sCannotSetField = 0, sCannotSlice = 0,
-                sSliceStartInt = 0, sSliceEndInt = 0, sSliceStepInt = 0, sSliceStepZero = 0;
+                sSort = 0, sSorted = 0, sReverse = 0, sKeys = 0, sValues = 0, sEntries = 0,
+                sHas = 0, sGet = 0, sSet = 0, sDelete = 0, sMerge = 0, sCannotSetField = 0,
+                sCannotSlice = 0, sSliceStartInt = 0, sSliceEndInt = 0, sSliceStepInt = 0,
+                sSliceStepZero = 0;
   std::uint32_t sArrayIndexInt = 0, sMapKeyString = 0, sStringIndexInt = 0, sMapMembership = 0,
                 sStringMembership = 0, sCannotAssignIndex = 0, sClassIndex = 0;
   std::uint32_t sUpper = 0, sLower = 0, sTrim = 0, sTrimStart = 0,
@@ -1332,6 +1335,7 @@ struct Runtime {
     sReduce = pool.addString("reduce");
     sSort = pool.addString("sort");
     sSorted = pool.addString("sorted");
+    sReverse = pool.addString("reverse");
     sSumType = pool.addString(messages::kSumExpectsAnArrayOfNumbers);
     sReduceEmpty = pool.addString(messages::kReduceOfAnEmptyArrayNeedsAnInitialValue);
     sComparatorBool = pool.addString(messages::kSortComparatorMustReturnABool);
@@ -6105,6 +6109,13 @@ std::uint32_t Runtime::emitMemberGet() {
   f.if_();
   methodTail("array", "sorted", kMethodArraySorted);
   f.end();
+  f.lget(addr);
+  f.i32c(static_cast<std::int32_t>(sReverse));
+  f.call(strCmp);
+  f.i32Eqz();
+  f.if_();
+  methodTail("array", "reverse", kMethodArrayReverse);
+  f.end();
   emitFailStatic(f, sNoMember);
   f.end();
 
@@ -6693,6 +6704,7 @@ void Runtime::reserveArrayMethods() {
   methodHelpers.push_back(m.reserveFunction(tMethod));  // reduce
   methodHelpers.push_back(m.reserveFunction(tMethod));  // sort
   methodHelpers.push_back(m.reserveFunction(tMethod));  // sorted
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // reverse
   methodHelpers.push_back(m.reserveFunction(tMethod));  // keys
   methodHelpers.push_back(m.reserveFunction(tMethod));  // values
   methodHelpers.push_back(m.reserveFunction(tMethod));  // entries
@@ -6875,12 +6887,6 @@ void Runtime::emitArrayMethods() {
                   recvPayload = f.addLocal(kI64), i = f.addLocal(kI32), addr = f.addLocal(kI32);
     std::uint32_t len = f.addLocal(kI64), lastTag = f.addLocal(kI64),
                   lastPayload = f.addLocal(kI64);
-    f.lget(1);
-    f.i32c(1);
-    f.i32Ne();
-    f.if_();
-    emitMethodArity(f, kMethodArrayUnshift, 1);
-    f.end();
     emitReadReceiver(f, header, recvTag, recvPayload);
     f.lget(1);
     f.lset(i);
@@ -7554,6 +7560,99 @@ void Runtime::emitArrayMethods() {
     f.i64Store(kArrayLengthOffset);
     f.i64c(static_cast<std::int64_t>(kArray));
     f.lget(newHeader);
+    f.i64ExtendI32U();
+    f.ret();
+  }
+  {
+    // `xs.reverse()`: the receiver's own block is walked from both ends and
+    // each pair is swapped, so nothing is allocated and the receiver comes
+    // back reversed -- the in-place pair of `reversed`.
+    Func f(m, methodHelpers[kMethodArrayReverse], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), items = f.addLocal(kI32),
+                  addrLo = f.addLocal(kI32), addrHi = f.addLocal(kI32);
+    std::uint32_t lo = f.addLocal(kI64), hi = f.addLocal(kI64), tagTmp = f.addLocal(kI64),
+                  payloadTmp = f.addLocal(kI64);
+    f.lget(1);
+    f.i32c(0);
+    f.i32Ne();
+    f.if_();
+    emitMethodArity(f, kMethodArrayReverse, 0);
+    f.end();
+    emitReadReceiver(f, header, recvTag, recvPayload);
+    f.lget(header);
+    f.i64Load(kArrayLengthOffset);
+    f.i64Eqz();
+    f.if_();
+    f.i64c(static_cast<std::int64_t>(kArray));
+    f.lget(header);
+    f.i64ExtendI32U();
+    f.ret();
+    f.end();
+    f.lget(header);
+    f.i64Load(kArrayItemsOffset);
+    f.i32WrapI64();
+    f.lset(items);
+    f.i64c(0);
+    f.lset(lo);
+    f.lget(header);
+    f.i64Load(kArrayLengthOffset);
+    f.i64c(1);
+    f.i64Sub();
+    f.lset(hi);
+    f.block();
+    f.loop();
+    f.lget(lo);
+    f.lget(hi);
+    f.i64GeU();
+    f.brIf(1);
+    f.lget(items);
+    f.lget(lo);
+    f.i32WrapI64();
+    f.i32c(16);
+    f.i32Mul();
+    f.i32Add();
+    f.lset(addrLo);
+    f.lget(items);
+    f.lget(hi);
+    f.i32WrapI64();
+    f.i32c(16);
+    f.i32Mul();
+    f.i32Add();
+    f.lset(addrHi);
+    f.lget(addrLo);
+    f.i64Load(0);
+    f.lset(tagTmp);
+    f.lget(addrLo);
+    f.i64Load(8);
+    f.lset(payloadTmp);
+    f.lget(addrLo);
+    f.lget(addrHi);
+    f.i64Load(0);
+    f.i64Store(0);
+    f.lget(addrLo);
+    f.lget(addrHi);
+    f.i64Load(8);
+    f.i64Store(8);
+    f.lget(addrHi);
+    f.lget(tagTmp);
+    f.i64Store(0);
+    f.lget(addrHi);
+    f.lget(payloadTmp);
+    f.i64Store(8);
+    f.lget(lo);
+    f.i64c(1);
+    f.i64Add();
+    f.lset(lo);
+    f.lget(hi);
+    f.i64c(1);
+    f.i64Sub();
+    f.lset(hi);
+    f.br(0);
+    f.end();
+    f.end();
+    f.i64c(static_cast<std::int64_t>(kArray));
+    f.lget(header);
     f.i64ExtendI32U();
     f.ret();
   }
