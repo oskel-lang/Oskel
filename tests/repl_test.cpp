@@ -230,7 +230,13 @@ static void testFailedEntryDoesNotPoisonSession() {
   session.compiler.setImportLoader(
       [](const std::string& path, int line, int col) -> Compiler::ImportedSource {
         if (path == "sess.mod") {
-          return {Parser(lex("fn answer() { return 42; }\n"), "<mod>").parseProgram(), true};
+          return {Parser(lex("var runs = 0;\n"
+                             "runs = runs + 1;\n"
+                             "fn answer() { return 42; }\n"
+                             "fn runsCount() { return runs; }\n"),
+                         "<mod>")
+                      .parseProgram(),
+                  true};
         }
         throw CompileError{"module '" + path + "' not found", line, col};
       });
@@ -242,11 +248,17 @@ static void testFailedEntryDoesNotPoisonSession() {
   }
   check(threw, "the failing entry is reported");
   // The failed entry left nothing behind: importing again works and the module
-  // is reachable.
+  // is reachable. The module body did not run for the failed entry, so the
+  // second import is the one that executes it -- exactly once.
   session.entry("import sess.mod;");
   session.entry("let got = sess.mod.answer();");
+  session.entry("let runs = sess.mod.runsCount();");
   check(session.globalInt("got") == 42,
         "an import from a failed entry can be imported again cleanly");
+  check(session.globalInt("runs") == 1, "the module body runs once across the two imports");
+  session.entry("import sess.mod;");
+  session.entry("let runsAgain = sess.mod.runsCount();");
+  check(session.globalInt("runsAgain") == 1, "a repeated import does not run the body again");
 }
 
 static void testSessionIsPerCompiler() {
