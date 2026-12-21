@@ -33,12 +33,8 @@ struct Rename {
 // give one spelling two meanings in two namespaces, so the pair stays as it is
 // and the docs name the distinction.
 inline constexpr Rename kBuiltins[] = {
-    {"loadByte", "byteLoad"},
-    {"storeByte", "byteStore"},
-    {"doubleBits", "doubleToBits"},
-    {"bitsDouble", "bitsToDouble"},
-    {"floatBits", "floatToBits"},
-    {"bitsFloat", "bitsToFloat"},
+    {"loadByte", "byteLoad"},       {"storeByte", "byteStore"},   {"doubleBits", "doubleToBits"},
+    {"bitsDouble", "bitsToDouble"}, {"floatBits", "floatToBits"}, {"bitsFloat", "bitsToFloat"},
 };
 
 // A bound method on a string. The `At` suffix means a byte offset, which is what
