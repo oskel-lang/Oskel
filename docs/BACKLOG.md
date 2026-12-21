@@ -889,13 +889,17 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
     So a method call is three plain calls and an instance costs 646 more than a
     two-entry map. The 270 is two frames: `bound_call` is a call of its own that
-    then calls the body (two prologues, two epilogues) plus the name scan. None
-    of the constructor is wasteful in a way a local change removes: `$setClass`
-    is three loads and two stores into the map header, the method table is
-    cached, and the fields builder is the map the instance *is*. The next lever
-    is therefore the dispatch -- an inline cache keyed on the cached method
-    table, which is immutable -- or the typed instance layout, not a
-    rearrangement of the constructor. So the next step is one of two
+    then calls the body (two prologues, two epilogues) plus the name scan.
+    Three of the four constructor calls turned out to be removable and are gone:
+    the field builder fills the map in place (14.15), `$setClass` is two stores
+    (14.17) and the method table is read from the builder's hidden slot (14.18).
+    The fourth, `init`, was the one this paragraph used to call "not a
+    rearrangement": an `init` whose body only stores its parameters or constants
+    is now written out by the constructor (14.21), which took that row 48.0 ->
+    36.8 ns and made a construction with `init` cost what one without it costs
+    (36.8 against 37.1 ns, the difference inside the run-to-run noise).
+    What is left of the construction rows is the map's allocation, the boxed
+    frame, the field fill and the loop. So the next step is one of two
     multi-session pieces, not a fast path:
     (i) the whole-body register allocator (liveness + spill around every `CALL`)
     for the call/append rows, or (ii) a typed instance layout for `classes`,
