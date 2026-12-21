@@ -39,7 +39,9 @@ check(kindAt(root, link) == "pointer", "a link is a hand");
 check(kindAt(root, name) == "text", "a text field is an I-beam");
 check(kindAt(root, agree) == "pointer", "a checkbox is a hand");
 check(kindAt(root, volume) == "pointer", "a slider is a hand");
-check(kindAt(root, tabs) == "pointer", "a tab strip is a hand");
+let tabPoint = [tabs.x + 4, tabs.y + int(tabs.h / 2)];
+check(ui.cursorAt(root, tabPoint[0], tabPoint[1]) == "pointer",
+"a tab is a hand");
 check(kindAt(root, off) == "not-allowed", "a disabled control is slashed");
 check(kindAt(root, plain) == "default", "text keeps the arrow");
 check(kindAt(root, draggable) == "move", "withCursor overrides the role");
@@ -66,5 +68,40 @@ let card = ui.Card("Card", inside);
 let cardRoot = ui.Window("Card", 200, 120, card);
 ui.layout(cardRoot, 200, 120);
 check(kindAt(cardRoot, inside) == "pointer", "a card delegates to its child");
+
+// A row is the target, not the widget that draws it: the hand covers a
+// selectable row, and the padding and the empty space under the last row keep
+// the arrow, exactly as a web list behaves.
+let list = ui.List(["Alpha", "Beta"], 0, (index: int) => {});
+let listRoot = ui.Window("List", 200, 200, list);
+ui.layout(listRoot, 200, 200);
+let rowY = list.y + list.padding + int(list.rowHeight / 2);
+check(ui.cursorAt(listRoot, list.x + 10, rowY) == "pointer",
+"a selectable row is a hand");
+check(ui.cursorAt(listRoot, list.x + 10,
+list.y + list.padding + list.rowHeight * 2 + 4) == "default",
+"the space under the last row keeps the arrow");
+
+let readOnly = ui.List(["Alpha", "Beta"], 0, nil);
+let readOnlyRoot = ui.Window("Read only", 200, 200, readOnly);
+ui.layout(readOnlyRoot, 200, 200);
+check(ui.cursorAt(readOnlyRoot, readOnly.x + 10,
+readOnly.y + readOnly.padding + int(readOnly.rowHeight / 2)) == "default",
+"a list nobody can select keeps the arrow");
+
+let tree = ui.TreeView([{label: "Root", children: []}], (node: any) => {});
+let treeRoot = ui.Window("Tree", 200, 200, tree);
+ui.layout(treeRoot, 200, 200);
+check(ui.cursorAt(treeRoot, tree.x + 10,
+tree.y + tree.padding + int(tree.rowHeight / 2)) == "pointer",
+"a tree row is a hand");
+
+let table = ui.Table(["Name"], [["Ada"], ["Grace"]])
+.withSelectable((row: int) => {});
+let tableRoot = ui.Window("Table", 260, 200, table);
+ui.layout(tableRoot, 260, 200);
+check(ui.cursorAt(tableRoot, table.x + 10,
+table.y + table.padding + table._headerSize() + 4) == "pointer",
+"a selectable table row is a hand");
 
 print("cursor ok");
