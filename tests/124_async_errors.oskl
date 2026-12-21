@@ -7,6 +7,10 @@
 // rejection (see tests/errors/async_unhandled_rejection.oskl); a task that
 // waits on a future that can never settle is a deadlock (see
 // tests/errors/async_deadlock.oskl).
+//
+// PHASE 11.2.7: a body that *raises* -- `panic`, an out-of-range index, a
+// failing builtin -- rejects its future the same way, so the await answers the
+// error value instead of the process dying with the panic.
 
 async fn fail(): error {
   return error("boom");
@@ -14,6 +18,20 @@ async fn fail(): error {
 
 async fn recover(): error {
   return error("recovered", 7);
+}
+
+async fn explode(): int {
+  panic("boom");
+}
+
+async fn badIndex(): int {
+  let xs = [1, 2];
+  return xs[9];
+}
+
+async fn explodeAfterAwait(): int {
+  await sleep(0);
+  panic("late");
 }
 
 async fn main(): void {
@@ -35,6 +53,27 @@ async fn main(): void {
   let erased: any = first;
   assertEq(type(erased), "Future");
   assertEq(erased.state, nil);
+
+  // A raised body rejects the future; the awaiting task observes the error.
+  let raised = await explode();
+  assertEq(isError(raised), true);
+  assertEq(str(raised), "boom");
+
+  // Any runtime error takes the same path, not just `panic`.
+  let indexed = await badIndex();
+  assertEq(isError(indexed), true);
+  assertEq(str(indexed), "array index 9 out of range (length 2)");
+
+  // The rejection after a suspension resumes the waiter with the error, which
+  // is the dispatch path rather than the straight-line one.
+  let late = await explodeAfterAwait();
+  assertEq(isError(late), true);
+  assertEq(str(late), "late");
+
+  // Errors are values: `catch` recovers from a rejection like from a returned
+  // error, and `f.catch(cb)` does it without a waiter.
+  assertEq((await explode()) catch "recovered", "recovered");
+  assertEq(await explode().catch((err) => "chained"), "chained");
 
   print("async errors ok");
 }

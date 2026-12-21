@@ -1973,8 +1973,9 @@ not as a runtime global.
 > `await`. A top-level `await` is accepted and drains the same queue.
 > Deadlock and unhandled-rejection diagnostics are 11.2.4b, the runtime
 > `Future` tag is 11.2.5, cancellation plus the cooperative `sleep` are
-> 11.2.5b, and async lambdas, `then`/`catch` chaining and the
-> `joinAll`/`allFutures`/`race` combinators are 11.2.6a.
+> 11.2.5b, async lambdas, `then`/`catch` chaining and the
+> `joinAll`/`allFutures`/`race` combinators are 11.2.6a, and 11.2.7 makes a
+> body that raises reject its future.
 
 An `async fn` is a function whose call returns a `Future`; the declared return
 type is the payload type. `await` consumes a future and yields its payload, and
@@ -2024,6 +2025,12 @@ print(name);   // user-7
   `switch`, `defer`, `try` and a ternary branch. `break`, `continue` and
   `return` work across a suspension, and a closure created before the `await`
   keeps sharing its binding after it.
+- A body that **raises** -- `panic`, an out-of-range index, a failing builtin --
+  rejects its future (PHASE 11.2.7). `await` answers the error value, exactly
+  like a body that returned `error(...)`: `isError(await f())` is true,
+  `(await f()) catch d` recovers and `f().catch(cb)` chains without a waiter.
+  A fire-and-forget task whose rejection nobody observes is reported as
+  `async: unhandled rejection: ...` when the script ends.
 - `Future` is a built-in type. `let f: Future = fetchName(1);` is valid, and the
   same future may be awaited more than once.
 - A call to an async function returns `Future`, so `let n: int = await f();`
@@ -5309,9 +5316,15 @@ without raising.
 | `readU8` / `readI8` | One unsigned / signed byte at an offset. |
 | `readU16LE` / `readU16BE`, `readI16LE` / `readI16BE` | Fixed-width 16-bit integers. |
 | `readU32LE` / `readU32BE`, `readI32LE` / `readI32BE` | Fixed-width 32-bit integers. |
+| `readU64LE` / `readU64BE`, `readI64LE` / `readI64BE` | Fixed-width 64-bit integers; a value above `2^63-1` is the corresponding negative `int`. |
+| `readF32LE` / `readF32BE` | An IEEE-754 binary32, widened to the language's `float`. |
+| `readF64LE` / `readF64BE` | An IEEE-754 binary64, a `double`. |
 | `writeU8` / `writeI8` | Encodes one byte as an array. |
 | `writeU16LE` / `writeU16BE`, `writeI16LE` / `writeI16BE` | Encodes a 16-bit integer as two bytes. |
 | `writeU32LE` / `writeU32BE`, `writeI32LE` / `writeI32BE` | Encodes a 32-bit integer as four bytes. |
+| `writeU64LE` / `writeU64BE`, `writeI64LE` / `writeI64BE` | Encodes a 64-bit integer as eight bytes; a negative value is its two's complement. |
+| `writeF32LE` / `writeF32BE` | Narrows a `double` to binary32 and returns its four bytes. |
+| `writeF64LE` / `writeF64BE` | Returns the eight bytes of a binary64. |
 | `concat`, `slice`, `reversed`, `repeat` | New arrays; never mutate the input. |
 | `indexOf`, `contains`, `startsWith`, `endsWith` | Sub-array search with `-1` for a missing index. |
 | `equals`, `compare` | Structural equality and lexicographic order (`-1`, `0`, `1`). |
@@ -5330,15 +5343,20 @@ let frame = std.bytes.concat(std.bytes.writeU16LE(0x1234), std.bytes.writeU32BE(
 print(std.bytes.readU16LE(frame, 0), std.bytes.readU32BE(frame, 2));
 ```
 
-The fixed-width readers and writers use a **signed 64-bit `int`**. An unsigned
-32-bit value fits; a 64-bit unsigned value does not, so there is no `readU64`.
-A read outside the array, an odd hexadecimal length, a non-hexadecimal digit,
-an invalid Base64 character, a negative repeat count, a negative `zero` count
-and a value outside the declared width are runtime errors.
+The fixed-width readers and writers use a **signed 64-bit `int`**. A 64-bit
+pattern above `2^63-1` is read as the corresponding negative `int`, the same
+representation `std.mem` uses, and every `int` is a valid 64-bit write, so a
+value read from an unsigned field round-trips through `writeU64LE`/`writeU64BE`.
+The floating-point pair reads and writes IEEE-754 patterns through the bit-cast
+builtins, so the host's byte order never reaches the value. A read outside the
+array, an odd hexadecimal length, a non-hexadecimal digit, an invalid Base64
+character, a negative repeat count, a negative `zero` count and a value outside
+the declared width are runtime errors.
 
 The module is pure Oskel over indexing, slicing, `len`, `ord`/`chr`, `str`,
-`type`, `panic`, `for ... in` and closures, so it behaves identically on the
-development VM, under `oskel build` and on WebAssembly.
+`type`, `panic`, `for ... in`, closures and the four bit-cast builtins, so it
+behaves identically on the development VM, under `oskel build` and on
+WebAssembly.
 
 ### 12.18 Exact decimals
 
