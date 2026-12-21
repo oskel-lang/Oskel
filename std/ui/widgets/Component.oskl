@@ -216,6 +216,16 @@ class Component implements contracts.Widget {
   /** Appends the component's display-list commands to `out`; a plain component draws nothing. */
   fn collect(out: array) {}
 
+  // The pointer kind for a point inside the widget. Empty means "no opinion":
+  // `ui.cursorAt` then falls back to `cursorKind` and the accessibility role.
+  // A widget that draws rows overrides it, because a row is a target of its
+  // own -- a list shows the hand over a selectable row and the arrow over its
+  // padding, exactly as a web list does.
+  /** Returns the pointer kind for `x, y`, or an empty string to inherit one. */
+  fn cursorAt(x: int, y: int): string {
+    return "";
+  }
+
   /** Returns the deepest interactive component at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (self.disabled) {

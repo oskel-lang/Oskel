@@ -135,6 +135,8 @@ the facade never re-exports it.
 
 ### `cursorKindOf(node: any): string`
 
+### `cursorKindAt(node: any, x: int, y: int): string`
+
 ### `disabledCursorTarget(node: any, x: int, y: int): any`
 
 ### `defaultA11yLabel(node: any, kind: string): string`

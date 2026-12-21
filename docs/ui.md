@@ -990,6 +990,13 @@ sets it explicitly (`move`, `grab`, `resize`...) and wins over the role. A
 program that owns its event loop reads `ui.cursorAt` and maps the kind to its
 own cursor.
 
+A widget that draws rows answers for the row under the point, through
+`Component.cursorAt(x, y)`, because a row is a target of its own: a `List`,
+`Menu`, `Table` or `TreeView` shows the hand over a row it can activate and the
+arrow over its padding and the empty space below the last row. A `List` with no
+`onSelect`, a `Table` nobody made selectable and a `Menu` separator keep the
+arrow, so the pointer never promises an action the widget cannot perform.
+
 ## Layout
 
 - A column gives each child the full width and stacks it by its measured height.
