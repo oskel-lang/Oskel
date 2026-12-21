@@ -187,7 +187,7 @@ A Oskel program is a UTF-8 text file (extension `.oskl`). The pipeline is:
 
 The AST is never executed: the `oskel` executable compiles source to bytecode and runs it on the register-based VM. The compiler and the VM implement the whole language surface this reference documents — functions, closures and control flow, collections, the type system with nullability, `struct` and `class` (PHASE 6.5/6.8), FFI with C (PHASE 6.6) and error values with `pcall`, `try`/`catch`, unions and `@MustUse` (PHASE 6.7). The AOT backend (PHASE 7) compiles the same source to a native binary through `oskelc` (also reachable as `oskel build`); §16 lists the host- and target-specific limits.
 
-The program runs from top to bottom in the global scope. Simple statements end with `;`. A declaration or a statement with a block (`if`, `while`, `for`, `fn`, `struct`, `class`, `enum`, `interface`, `switch`, `match`) ends at its closing `}`: the brace already terminated it, so a `;` after it is an error.
+The program runs from top to bottom in the global scope. Simple statements end with `;`. A declaration or a statement with a block (`if`, `while`, `for`, `fn`, `struct`, `class`, `enum`, `interface`, `switch`, `match`) ends at its closing `}`: the brace already terminated it, so a `;` after it is an error. The `;` after an **expression body** (`fn double(n: int): int => n * 2`) is optional, exactly like the brace (design decision D17): nothing else ends the expression, so a program whose next line continues it with `(`, `[` or an operator keeps the `;`, and the formatter always writes it.
 
 ```oskel
 let a = 1;
@@ -803,16 +803,20 @@ either way. When the symbol lives in a third-party library, name it with
 `DT_NEEDED libSDL3.so.0` for the own one); libc and libm are already linked.
 
 **`extern "C"` blocks.** A C function is declared with `extern` (PHASE 6.6).
-Three spellings are accepted and compile to the same thing:
+Two spellings are accepted and compile to the same thing:
 
 ```oskel
 extern "C" { fn sqrt(x: float): float; }   // block: explicit ABI
 extern fn sqrt(x: float): float;           // single: implicit "C" ABI
-extern "C" fn sqrt(x: float): float;       // single: explicit ABI
 ```
 
-The single-line forms are sugar for a one-entry block. The block's ABI is a
-plain string literal and only `"C"` is supported.
+The single-entry form is sugar for a one-entry block. A third spelling,
+`extern "C" fn sqrt(x: float): float;`, still compiles but is **deprecated**
+(design decision D13): it reports `'extern "C" fn' is deprecated; write
+'extern fn' or an 'extern "C" { }' block`, and the ABI string belongs to the
+block form. The block's ABI is a plain string literal and only `"C"` is
+supported; the string stays in the grammar as the reserved place a future ABI
+would name (D14).
 Each entry is a bodyless `fn ...;`; the compiler validates the signature against
 the FFI type vocabulary (see §4.5) and records it as compile-time metadata on
 the proto, so a declaration emits no bytecode of its own. Declarations are
@@ -1777,10 +1781,13 @@ rule holds for the interfaces of an `implements` list.
 
 
 An `interface` declares a **compile-time contract**: a set of method names and
-their arities. `trait` is a spelling alias for the same declaration. A method may
-be abstract (`fn area(): double;`) or carry a default body that an implementing
-class inherits when it does not override it. Interfaces add no runtime value and
-no bytecode; they exist so a class can state what it provides and the parser can
+their arities. `trait` is a **deprecated** spelling alias for the same
+declaration: it still compiles to the identical contract and reports
+`'trait' is deprecated; write 'interface'`, and the keyword is expected to be
+released in a future major version. A method may be abstract
+(`fn area(): double;`) or carry a default body that an implementing class
+inherits when it does not override it. Interfaces add no runtime value and no
+bytecode; they exist so a class can state what it provides and the parser can
 reject a class that does not:
 
 ```oskel
@@ -1789,7 +1796,7 @@ interface Shape {
   fn name(): string;
 }
 
-trait Describable {
+interface Describable {
   fn describe(): string;
 }
 
@@ -2726,14 +2733,14 @@ A `switch` evaluates its subject **exactly once** and compares it against the ca
 
 The first matching case runs and then control leaves the switch. **There is no fallthrough**: unlike C or Java, the body of the next case does not run after a match, so a forgotten `break` cannot cause a bug. Several labels may share one body (`case 2: case 3:`), and a `default` clause (at most one) runs only when nothing matched; it is optional, so a switch with no match simply does nothing.
 
-The subject may be any expression. Each case body is a block with its own scope, so a `let` declared there stays local. `break` and `continue` inside a switch bind to the enclosing loop (the switch is not a loop), and `return` works as usual inside a case. Because the bytecode is built from the existing `EQ`, `IN` and `JMP` instructions, `switch` adds no opcode.
+The subject may be any expression. A clause body is a block or a **single statement**, like the body of an `if`, a `while` or a `for` (design decision D18); the bare form is wrapped in a block, so it is a scope of its own and compiles to the same bytecode. Each case body has its own scope, so a `let` declared there stays local. `break` and `continue` inside a switch bind to the enclosing loop (the switch is not a loop), and `return` works as usual inside a case. Because the bytecode is built from the existing `EQ`, `IN` and `JMP` instructions, `switch` adds no opcode.
 
 ```oskel
 fn classify(n) {
   switch (n) {
-    case 0: { return "zero"; }
+    case 0: return "zero";
     case 1..=9: { return "small"; }
-    default: { return "big"; }
+    default: return "big";
   }
 }
 ```
@@ -2763,10 +2770,11 @@ The subject is evaluated once and the arms are tested in order; the first patter
 that matches (and whose guard is true) runs, and control leaves the `match`.
 There is no fallthrough, exactly like `switch`.
 
-`match` has two forms. As a **statement** each arm runs a `{ ... }` block and the
-construct has no value. Where a value is expected -- `return`, a `let`, an
-assignment, a call argument -- each arm is an **expression** instead, and the
-expression of the first matching arm is the value of the whole `match`:
+`match` has two forms. As a **statement** each arm runs a `{ ... }` block or a
+single statement (the same rule a `switch` clause follows) and the construct has
+no value. Where a value is expected -- `return`, a `let`, an assignment, a call
+argument -- each arm is an **expression** instead, and the expression of the
+first matching arm is the value of the whole `match`:
 
 ```oskel
 fn describe(v: int | string | error): string {
@@ -3462,11 +3470,16 @@ module. It has named fields with an optional type and default value:
 ```
 
 A use supplies fields by name. Omitted fields take their default; a field with
-no default is required:
+no default is required. The separator is `=` or `:` -- `@Route(path: "/users")`
+is the map-literal spelling a reader expects and `=` the historical one, and the
+two build the same model (design decision D19):
 
 ```oskel
 @Route(path = "/users")
 fn handler() {}
+
+@Route(path: "/health", level: 3)   // the same arguments, written with ':'
+fn health() {}
 
 @Route(level = 2)       // path defaults to "/"
 struct User { name: string; }
@@ -3617,7 +3630,7 @@ bounds, so `5["a":"b"]` reports the receiver, not the bound.
 | `push(value, ...)` | Appends one or more values at the end and returns the array. |
 | `pop()` | Removes and returns the last element; `nil` if empty. |
 | `shift()` | Removes and returns the first element; `nil` if empty. |
-| `unshift(value)` | Inserts a value at the start and returns the array. |
+| `unshift(value, ...)` | Inserts one or more values at the start, in order, and returns the array. |
 | `insert(index, value)` | Inserts at `index` (negatives allowed) and returns the array. |
 | `removeAt(index)` | Removes and returns the element at `index`. |
 | `slice(start?, end?)` | Returns a new array with the range `[start, end)`. |
@@ -3625,7 +3638,8 @@ bounds, so `5["a":"b"]` reports the receiver, not the bound.
 | `join(separator?)` | Joins the elements into a string. |
 | `sort(comparator?)` | Sorts the array in place and returns it. If the comparator throws, the array is left unchanged. |
 | `sorted(comparator?)` | Returns a sorted copy. |
-| `reversed()` | Returns a reversed copy. |
+| `reversed()` | Returns a reversed copy; the receiver is untouched. |
+| `reverse()` | Reverses the receiver in place and returns it. |
 | `contains(value)` | Checks structural equality. |
 | `indexOf(value)` | Returns the first index or `-1`. |
 | `map(f)` | Returns an array with the results of `f(element)`. |
@@ -3647,11 +3661,16 @@ Details:
 - `map`, `filter`, `reduce`, `each`, `find`, `any` and `all` call their callback through the VM, so the callback may itself call a builtin (a nested `map`), read a captured outer binding, or raise. An error raised inside a callback unwinds out of the builtin and can be caught with `pcall`, like any other runtime error.
 - `sum` requires all elements to be numbers; it returns `int` if all are integers and `double` otherwise.
 - `clone` is shallow: nested arrays and maps are shared.
-- The in-place mutators (`push`, `unshift`, `insert`, `sort`, `clear`, and the
-  map's `merge`) return the receiver, not `nil`, so they can be chained
-  (`a.push(1).push(2)`) or assigned back (`a = a.push(1)`). `pop`, `shift` and
-  `removeAt` instead return the removed element, since that is the value the
-  caller wants.
+- The in-place mutators (`push`, `unshift`, `insert`, `sort`, `reverse`,
+  `clear`, and the map's `merge`) return the receiver, not `nil`, so they can
+  be chained (`a.push(1).push(2)`) or assigned back (`a = a.push(1)`). `pop`,
+  `shift` and `removeAt` instead return the removed element, since that is the
+  value the caller wants.
+- `reverse` and `reversed` are the two halves of the same operation: `reversed`
+  builds a copy and `reverse` mutates the receiver. `unshift` is variadic like
+  `push` and keeps the arguments' order, so `xs.unshift(a, b)` answers
+  `[a, b, ...xs]`; `push()` and `unshift()` with no argument are no-ops that
+  return the receiver.
 
 ```oskel
 let nums = [3, 1, 2];
@@ -7507,8 +7526,9 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
   resize. Animation remains post-1.0 work.
 - No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures) and PHASE 11.2.5b cancellation plus the cooperative `sleep`; promise chaining, async lambdas and the `joinAll`/`allFutures`/`race` combinators are implemented, while asynchronous I/O is not.
 - Map literal and index keys are canonicalized to strings, while map method keys (`has`, `get`, `set`, `delete`) keep their type. Literals accept identifier, string, scalar (`int`, `float`, `double`, `true`, `false`, `nil`) and computed `[expr]` keys; a literal `1` and a literal `"1"` are the same entry, but `m.set(1, ...)` and `m.set("1", ...)` are distinct.
-- A body of `if`, `while`, `for` or `for-in` may be a block or a single statement without braces; a brace-less body is wrapped in a block, so its bytecode and scoping match the brace form. `switch` arms always require braces.
-- `for ... in` accepts the loop variable and the iterable with or without parentheses (`for x in xs` and `for (x in xs)`).
+- A body of `if`, `while`, `for` or `for-in` may be a block or a single statement without braces; a brace-less body is wrapped in a block, so its bytecode and scoping match the brace form. A `switch` clause and a `match` arm follow the same rule (design decision D18).
+- `for ... in` accepts the loop variable and the iterable with or without parentheses: `for x in xs` is canonical and `for (x in xs)` is the same statement (design decision D12).
+- An expression-bodied `fn` (`fn f(n: int): int => n * 2`) needs no trailing `;`; keep it when the next line continues the expression with `(`, `[` or an operator (design decision D17).
 - Slicing syntax `s[start:end:step]` works for strings and arrays, with an optional step (`s[::-1]` reverses); the methods `substr`/`slice` remain available.
 - `upper` and `lower` apply the Unicode simple case mapping (see §9).
 - Maximum call depth: 100000.

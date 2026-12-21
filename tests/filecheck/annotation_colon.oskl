@@ -1,0 +1,19 @@
+// An annotation argument accepts `:` as well as `=` (design decision D19):
+// `@Route(path: "/x")` is the map-literal spelling a reader expects, and the
+// two forms build the same model, which `--annotations-json` reports.
+//
+// RUN: %oskel --annotations-json %s
+// EXIT: 0
+// CHECK: "name": "Route"
+// CHECK: "path"
+// CHECK: "/users"
+@interface Route {
+  path: string;
+  method: string = "GET";
+}
+
+@Route(path: "/users")
+fn listUsers(): void {}
+
+@Route(path = "/health", method = "POST")
+fn health(): void {}

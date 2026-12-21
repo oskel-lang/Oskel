@@ -8,7 +8,7 @@ interface Shape {
   fn name(): string;
 }
 
-trait Describable {
+interface Describable {
   fn describe(): string;
 }
 

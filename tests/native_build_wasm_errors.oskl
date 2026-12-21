@@ -136,8 +136,9 @@ expectError(pcall(() => seed("x")), "seed() expects an integer argument, got 'st
 // Array method arity.
 expectError(pcall(() => [1].pop(1)), "pop() expects 0 arguments, got 1");
 expectError(pcall(() => [1].shift(1)), "shift() expects 0 arguments, got 1");
-expectError(pcall(() => [1].unshift()), "unshift() expects 1 argument, got 0");
-expectError(pcall(() => [1].unshift(1, 2)), "unshift() expects 1 argument, got 2");
+// `unshift` is variadic like `push`: neither call is an error, so the two
+// shapes that used to pin its arity message now pin its answers.
+print([1].unshift(), [1].unshift(1, 2));
 expectError(pcall(() => [1].insert(0)), "insert() expects 2 arguments, got 1");
 expectError(pcall(() => [1].removeAt()), "removeAt() expects 1 argument, got 0");
 expectError(pcall(() => [1].contains()), "contains() expects 1 argument, got 0");

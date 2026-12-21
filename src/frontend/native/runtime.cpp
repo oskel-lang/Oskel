@@ -321,6 +321,7 @@ struct CollectionEnv {
   CodeGen::Label sliceMethod;
   CodeGen::Label concatMethod;
   CodeGen::Label reversedMethod;
+  CodeGen::Label reverseMethod;
   CodeGen::Label cloneMethod;
   CodeGen::Label mapMethod;
   CodeGen::Label filterMethod;
@@ -346,6 +347,7 @@ struct CollectionEnv {
   CodeGen::Label sliceConst;     // data: the string "slice"
   CodeGen::Label concatConst;    // data: the string "concat"
   CodeGen::Label reversedConst;  // data: the string "reversed"
+  CodeGen::Label reverseConst;   // data: the string "reverse"
   CodeGen::Label cloneConst;     // data: the string "clone"
   CodeGen::Label mapConst;       // data: the string "map"
   CodeGen::Label filterConst;    // data: the string "filter"
@@ -3824,15 +3826,17 @@ void emitArrayShiftMethod(CodeGen& cg, CodeGen::Label label, [[maybe_unused]] co
 }
 
 // `AotValue oskel_builtin_array_unshift(AotValue* args, long argc, AotClosure* self)`:
-// the bound `arr.unshift(x)`. It inserts `x` at the front and returns the
-// receiver -- the hosted `bindArray` `unshift`. The block grows through
-// `oskel_block_ensure`, then the items move up one slot with a backward loop
-// (the destination is above the source, so a forward copy would clobber).
-void emitArrayUnshiftMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
-                            const DataBlob& msgArgc) {
+// the bound `arr.unshift(a, b, ...)`, variadic like `push`. The arguments keep
+// their order in front of the receiver -- `unshift(x, y)` puts `x` before `y` --
+// so the block grows by `argc`, the existing items move up `argc` slots with a
+// backward loop (the destination is above the source, so a forward copy would
+// clobber), and the window is copied into the front. An empty call returns the
+// receiver unchanged, which is what `push()` does at the other end.
+void emitArrayUnshiftMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   CodeGen::Label shiftLoop = cg.newLabel();
   CodeGen::Label shiftDone = cg.newLabel();
-  CodeGen::Label badArgc = cg.newLabel();
+  CodeGen::Label copyLoop = cg.newLabel();
+  CodeGen::Label copyDone = cg.newLabel();
   CodeGen::Label oom = cg.newLabel();
 
   cg.bind(label);
@@ -3841,39 +3845,66 @@ void emitArrayUnshiftMethod(CodeGen& cg, CodeGen::Label label, const CollectionE
   cg.push(R12);
   cg.subRegImm32(Rsp, 16);
   cg.movToMem(Rbp, -24, Rdi);                   // args
-  cg.cmpImm32(Rsi, 1);
-  cg.jcc(Jcc::Ne, badArgc);
+  cg.movToMem(Rbp, -32, Rsi);                   // argc
   emitLoadArrayReceiver(cg, Rbx, Rdx);
   cg.movFromMem(R12, Rbx, kTableLengthOffset);
+  // `unshift()` with no arguments inserts nothing; asking `oskel_block_ensure`
+  // for the length it already has hands back an empty block as a null one, so
+  // the empty call returns before the growth.
+  cg.movFromMem(R9, Rbp, -32);
+  cg.testReg(R9);
+  cg.jcc(Jcc::Eq, copyDone);
   cg.movReg(Rdi, Rbx);
-  cg.movReg(Rsi, R12);
-  cg.addImm32(Rsi, 1);
+  cg.movFromMem(Rsi, Rbp, -32);
+  cg.addReg(Rsi, R12);  // len + argc
   cg.movImm(Rdx, kArrayItemSize);
   cg.callLabel(env.blockEnsure);
   cg.testReg(Rax);
   cg.jcc(Jcc::Eq, oom);
   cg.movReg(R10, Rax);                          // items block
-  // for (j = len; j > 0; --j) block[j] = block[j-1].
+  // for (j = len; j > 0; --j) block[j - 1 + argc] = block[j - 1].
   cg.movReg(R8, R12);
   cg.bind(shiftLoop);
   cg.testReg(R8);
   cg.jcc(Jcc::Eq, shiftDone);
+  cg.subRegImm32(R8, 1);
   cg.movReg(R9, R8);
   cg.shlImm8(R9, 4);
   cg.addReg(R9, R10);                           // &block[j]
-  cg.movFromMem(Rcx, R9, -16);
-  cg.movToMem(R9, 0, Rcx);
-  cg.movFromMem(Rcx, R9, -8);
-  cg.movToMem(R9, 8, Rcx);
-  cg.subRegImm32(R8, 1);
+  cg.movReg(R11, R8);
+  cg.movFromMem(Rcx, Rbp, -32);
+  cg.addReg(R11, Rcx);
+  cg.shlImm8(R11, 4);
+  cg.addReg(R11, R10);  // &block[j + argc]
+  cg.movFromMem(Rcx, R9, 0);
+  cg.movToMem(R11, 0, Rcx);
+  cg.movFromMem(Rcx, R9, 8);
+  cg.movToMem(R11, 8, Rcx);
   cg.jmp(shiftLoop);
   cg.bind(shiftDone);
-  cg.movFromMem(Rdi, Rbp, -24);                 // args
-  cg.movFromMem(Rcx, Rdi, 0);                   // args[0] tag
-  cg.movToMem(R10, 0, Rcx);
-  cg.movFromMem(Rcx, Rdi, 8);                   // args[0] payload
-  cg.movToMem(R10, 8, Rcx);
-  cg.addImm32(R12, 1);
+  // for (i = 0; i < argc; ++i) block[i] = args[i]; the window grows down, so
+  // `args[i]` is `args - 16 * i`.
+  cg.xorReg(R8, R8);
+  cg.bind(copyLoop);
+  cg.movFromMem(R9, Rbp, -32);
+  cg.cmpReg(R8, R9);
+  cg.jcc(Jcc::Ae, copyDone);
+  cg.movReg(R9, R8);
+  cg.shlImm8(R9, 4);
+  cg.addReg(R9, R10);  // &block[i]
+  cg.movReg(R11, R8);
+  cg.shlImm8(R11, 4);
+  cg.movFromMem(Rcx, Rbp, -24);
+  cg.subReg(Rcx, R11);  // &args[i]
+  cg.movFromMem(Rdx, Rcx, 0);
+  cg.movToMem(R9, 0, Rdx);
+  cg.movFromMem(Rdx, Rcx, 8);
+  cg.movToMem(R9, 8, Rdx);
+  cg.addImm32(R8, 1);
+  cg.jmp(copyLoop);
+  cg.bind(copyDone);
+  cg.movFromMem(R9, Rbp, -32);
+  cg.addReg(R12, R9);
   cg.movToMem(Rbx, kTableLengthOffset, R12);
   cg.movReg(Rdx, Rbx);
   cg.movImm(Rax, kTagArray);
@@ -3881,8 +3912,6 @@ void emitArrayUnshiftMethod(CodeGen& cg, CodeGen::Label label, const CollectionE
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
-  cg.bind(badArgc);
-  emitArityFailCall(cg, msgArgc);
   cg.bind(oom);
   emitFailCall(cg, env.fail, *env.msgOom);
 }
@@ -4493,6 +4522,59 @@ void emitArrayReversedMethod(CodeGen& cg, CodeGen::Label label, const Collection
   emitArityFailCall(cg, msgArgc);
   cg.bind(oom);
   emitFailCall(cg, env.fail, *env.msgOom);
+}
+
+// `AotValue oskel_builtin_array_reverse(AotValue* args, long argc, AotClosure* self)`:
+// the bound `arr.reverse()`. The receiver's own block is walked from both ends
+// and each pair is swapped, so the array is reversed in place and returned --
+// the hosted `bindArray` `reverse`. Nothing is allocated, so it cannot fail on
+// memory.
+void emitArrayReverseMethod(CodeGen& cg, CodeGen::Label label, const DataBlob& msgArgc) {
+  CodeGen::Label loop = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+  CodeGen::Label badArgc = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.testReg(Rsi);
+  cg.jcc(Jcc::Ne, badArgc);
+  emitLoadArrayReceiver(cg, Rbx, Rdx);
+  cg.movFromMem(R10, Rbx, kTableBlockOffset);  // items
+  cg.xorReg(R8, R8);                           // low index
+  cg.movFromMem(R9, Rbx, kTableLengthOffset);
+  cg.testReg(R9);
+  cg.jcc(Jcc::Eq, done);
+  cg.subRegImm32(R9, 1);  // high index
+  cg.bind(loop);
+  cg.cmpReg(R8, R9);
+  cg.jcc(Jcc::Ae, done);
+  cg.movReg(R11, R8);
+  cg.shlImm8(R11, 4);
+  cg.addReg(R11, R10);  // &block[low]
+  cg.movReg(R12, R9);
+  cg.shlImm8(R12, 4);
+  cg.addReg(R12, R10);  // &block[high]
+  cg.movFromMem(Rcx, R11, 0);
+  cg.movFromMem(Rdx, R12, 0);
+  cg.movToMem(R11, 0, Rdx);
+  cg.movToMem(R12, 0, Rcx);
+  cg.movFromMem(Rcx, R11, 8);
+  cg.movFromMem(Rdx, R12, 8);
+  cg.movToMem(R11, 8, Rdx);
+  cg.movToMem(R12, 8, Rcx);
+  cg.addImm32(R8, 1);
+  cg.subRegImm32(R9, 1);
+  cg.jmp(loop);
+  cg.bind(done);
+  cg.movReg(Rdx, Rbx);  // the receiver, reversed
+  cg.movImm(Rax, kTagArray);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+  cg.bind(badArgc);
+  emitArityFailCall(cg, msgArgc);
 }
 
 // Which callback method a body implements. The six share one skeleton -- walk
@@ -9527,6 +9609,7 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   CodeGen::Label bindSlice = cg.newLabel();
   CodeGen::Label bindConcat = cg.newLabel();
   CodeGen::Label bindReversed = cg.newLabel();
+  CodeGen::Label bindReverse = cg.newLabel();
   CodeGen::Label bindClone = cg.newLabel();
   CodeGen::Label bindMap = cg.newLabel();
   CodeGen::Label bindFilter = cg.newLabel();
@@ -9718,6 +9801,11 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   cg.testReg(Rax);
   cg.jcc(Jcc::Ne, bindReversed);
   cg.movFromMem(Rdi, Rbp, -24);
+  cg.leaRipLabel(Rsi, env.reverseConst);
+  cg.callLabel(env.strEq);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, bindReverse);
+  cg.movFromMem(Rdi, Rbp, -24);
   cg.leaRipLabel(Rsi, env.cloneConst);
   cg.callLabel(env.strEq);
   cg.testReg(Rax);
@@ -9786,7 +9874,7 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
     CodeGen::Label body;
     std::int64_t which;
   };
-  const std::array<ArrayTail, 24> arrayTails = {{
+  const std::array<ArrayTail, 25> arrayTails = {{
       {bindPush, env.pushMethod, 0},         {bindPop, env.popMethod, 1},
       {bindShift, env.shiftMethod, 2},       {bindUnshift, env.unshiftMethod, 3},
       {bindInsert, env.insertMethod, 4},     {bindRemoveAt, env.removeAtMethod, 5},
@@ -9799,6 +9887,7 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
       {bindAll, env.allMethod, 18},          {bindReduce, env.reduceMethod, 19},
       {bindSum, env.sumMethod, 20},          {bindJoin, env.joinMethod, 21},
       {bindSort, env.sortMethod, 22},        {bindSorted, env.sortedMethod, 23},
+      {bindReverse, env.reverseMethod, 24},
   }};
   for (const ArrayTail& tail : arrayTails) {
     cg.bind(tail.branch);
@@ -9977,11 +10066,10 @@ void emitCallUnboundBody(CodeGen& cg, CodeGen::Label label) {
   cg.movReg(R10, Rsi);  // argc, declared arguments only
   cg.movToMem(Rbp, kBody, Rdx);
   cg.movReg(R11, R10);
-  cg.addImm32(R11, 1);
-  cg.shlImm8(R11, 4);  // bytes = (argc + 1) * 16
+  cg.shlImm8(R11, 4);  // bytes = argc * 16
   cg.movToMem(Rbp, kBytes, R11);
   cg.subReg(Rsp, R11);
-  cg.movReg(R8, Rsp);  // window base: the receiver's slot
+  cg.movReg(R8, Rsp);  // the fresh window's lowest slot
   cg.movReg(R10, R8);
   cg.movFromMem(R11, Rbp, kBytes);
   cg.addReg(R10, R11);
@@ -10003,17 +10091,14 @@ void emitCallUnboundBody(CodeGen& cg, CodeGen::Label label) {
   cg.addImm32(Rcx, 16);
   cg.jmp(copyLoop);
   cg.bind(copyDone);
-  // The receiver is the trailing argument, at the window's lowest slot.
-  cg.movReg(Rdx, Rsi);
-  cg.shlImm8(Rdx, 4);
-  cg.movReg(Rax, R10);
-  cg.subReg(Rax, Rdx);
-  cg.movToMem(Rax, 0, Rbx);
-  cg.movToMem(Rax, 8, R12);
+  // PHASE 14.22: the receiver rides in rdx:rcx, not as a trailing argument, so
+  // the window is exactly the declared arguments and a site that already holds
+  // the receiver in registers calls the body without this helper at all.
   cg.movReg(Rdi, R10);
-  cg.addImm32(Rsi, 1);  // argc + the receiver
-  cg.movFromMem(Rdx, Rbp, kBody);
-  cg.movFromMem(R11, Rdx, 0);  // the body's code pointer
+  cg.movReg(Rdx, Rbx);
+  cg.movReg(Rcx, R12);
+  cg.movFromMem(R11, Rbp, kBody);
+  cg.movFromMem(R11, R11, 0);  // the body's code pointer
   cg.callReg(R11);
   cg.movFromMem(R11, Rbp, kBytes);
   cg.addReg(Rsp, R11);           // drop the window
@@ -23930,7 +24015,6 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgImmutable = addText(messages::kStringsAreImmutable);
   DataBlob msgPopArgc = addText("pop() expects 0 arguments");
   DataBlob msgShiftArgc = addText("shift() expects 0 arguments");
-  DataBlob msgUnshiftArgc = addText("unshift() expects 1 argument");
   DataBlob msgInsertArgc = addText("insert() expects 2 arguments");
   DataBlob msgRemoveAtArgc = addText("removeAt() expects 1 argument");
   DataBlob msgContainsArgc = addText("contains() expects 1 argument");
@@ -23942,6 +24026,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgConcatArgc = addText("concat() expects 1 argument");
   DataBlob msgConcatType = addText(messages::kConcatExpectsAnArray);
   DataBlob msgReversedArgc = addText("reversed() expects 0 arguments");
+  DataBlob msgReverseArgc = addText("reverse() expects 0 arguments");
   DataBlob msgCloneArgc = addText("clone() expects 0 arguments");
   DataBlob msgMapArgc = addText("map() expects 1 argument");
   DataBlob msgFilterArgc = addText("filter() expects 1 argument");
@@ -24583,6 +24668,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.sliceMethod = methodLabel("slice", handles.arraySliceMethod);
   env.concatMethod = methodLabel("concat", handles.arrayConcatMethod);
   env.reversedMethod = methodLabel("reversed", handles.arrayReversedMethod);
+  env.reverseMethod = methodLabel("reverse", handles.arrayReverseMethod);
   env.cloneMethod = methodLabel("clone", handles.arrayCloneMethod);
   env.pushConst = cg.newLabel();
   env.popConst = cg.newLabel();
@@ -24596,6 +24682,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   env.sliceConst = cg.newLabel();
   env.concatConst = cg.newLabel();
   env.reversedConst = cg.newLabel();
+  env.reverseConst = cg.newLabel();
   env.cloneConst = cg.newLabel();
   env.mapMethod = methodLabel("map", handles.arrayMapMethod);
   env.filterMethod = methodLabel("filter", handles.arrayFilterMethod);
@@ -24889,14 +24976,14 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
                          methodLabel("sum", handles.arraySumMethod),
                          methodLabel("join", handles.arrayJoinMethod),
                          methodLabel("sort", handles.arraySortMethod),
-                         methodLabel("sorted", handles.arraySortedMethod)},
+                         methodLabel("sorted", handles.arraySortedMethod),
+                         methodLabel("reverse", handles.arrayReverseMethod)},
                         env.arrayMethodDisplays);
   }
   if (usedMethod("push")) emitArrayPushMethod(cg, handles.arrayPushMethod, env);
   if (usedMethod("pop")) emitArrayPopMethod(cg, handles.arrayPopMethod, env, msgPopArgc);
   if (usedMethod("shift")) emitArrayShiftMethod(cg, handles.arrayShiftMethod, env, msgShiftArgc);
-  if (usedMethod("unshift"))
-    emitArrayUnshiftMethod(cg, handles.arrayUnshiftMethod, env, msgUnshiftArgc);
+  if (usedMethod("unshift")) emitArrayUnshiftMethod(cg, handles.arrayUnshiftMethod, env);
   if (usedMethod("insert"))
     emitArrayInsertMethod(cg, handles.arrayInsertMethod, env, msgInsertArgc, msgInsertIndexType,
                           msgInsertRangePrefix, textLengthClose);
@@ -24915,6 +25002,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     emitArrayConcatMethod(cg, handles.arrayConcatMethod, env, msgConcatArgc, msgConcatType);
   if (usedMethod("reversed"))
     emitArrayReversedMethod(cg, handles.arrayReversedMethod, env, msgReversedArgc);
+  if (usedMethod("reverse")) emitArrayReverseMethod(cg, handles.arrayReverseMethod, msgReverseArgc);
   if (usedMethod("clone")) emitArrayCloneMethod(cg, handles.arrayCloneMethod, env, msgCloneArgc);
   if (usedMethod("map"))
     emitArrayCallbackMethod(cg, handles.arrayMapMethod, env, msgMapArgc, msgMapNotFunction,
@@ -25114,6 +25202,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   skipMethod("slice", handles.arraySliceMethod);
   skipMethod("concat", handles.arrayConcatMethod);
   skipMethod("reversed", handles.arrayReversedMethod);
+  skipMethod("reverse", handles.arrayReverseMethod);
   skipMethod("clone", handles.arrayCloneMethod);
   skipMethod("map", handles.arrayMapMethod);
   skipMethod("filter", handles.arrayFilterMethod);
@@ -25796,6 +25885,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   cg.emitBytes(reinterpret_cast<const std::uint8_t*>("\x06\x00\x00\x00\x00\x00\x00\x00" "concat"), 14);
   cg.bind(env.reversedConst);
   cg.emitBytes(reinterpret_cast<const std::uint8_t*>("\x08\x00\x00\x00\x00\x00\x00\x00" "reversed"), 16);
+  cg.bind(env.reverseConst);
+  cg.emitBytes(reinterpret_cast<const std::uint8_t*>("\x07\x00\x00\x00\x00\x00\x00\x00reverse"),
+               15);
   cg.bind(env.cloneConst);
   cg.emitBytes(reinterpret_cast<const std::uint8_t*>("\x05\x00\x00\x00\x00\x00\x00\x00" "clone"), 13);
   cg.bind(env.mapConst);

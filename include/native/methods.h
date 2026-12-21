@@ -36,7 +36,7 @@ struct Entry {
  * up by (owner, name), never by name alone.
  */
 inline constexpr Entry kEntries[] = {
-    // Array (24)
+    // Array (25)
     {"push", Owner::Array, 0},
     {"pop", Owner::Array, 1},
     {"shift", Owner::Array, 2},
@@ -61,6 +61,7 @@ inline constexpr Entry kEntries[] = {
     {"join", Owner::Array, 21},
     {"sort", Owner::Array, 22},
     {"sorted", Owner::Array, 23},
+    {"reverse", Owner::Array, 24},
     // Map (10)
     {"keys", Owner::Map, 0},
     {"values", Owner::Map, 1},
