@@ -1019,8 +1019,8 @@ static void testProgram() {
     for (const ExternalRef& ref : helloImage.externals) imported.push_back(ref.symbol);
     std::sort(imported.begin(), imported.end());
     imported.erase(std::unique(imported.begin(), imported.end()), imported.end());
-    const std::vector<std::string> expected = {"exit",     "fmod",   "malloc", "pow",
-                                               "snprintf", "strtod", "strtof", "write"};
+    const std::vector<std::string> expected = {"exit",   "fmod",   "malloc", "snprintf",
+                                               "strtod", "strtof", "write"};
     check(imported == expected, "the hello program imports only the libSystem symbols it needs");
   }
   bool hasWrite = false;
