@@ -540,6 +540,17 @@ the ones that only ever had a one-line record.
     machine's total, WASI and the browser report 0). The arm64 backend is a
     separate item (§6 item 28).
 
+55. **[P2] An instance with no fields printed a different brace pair on every
+    engine.** The VM answered `Empty {}}` (a doubled closing brace) and the
+    x86-64 and WebAssembly printers answered `Empty {  }` (the empty-map
+    padding) for the same class, while a plain `{}` was correct everywhere. All
+    three now print `Empty {}`: the VM only appends its closing brace for a
+    plain map or a non-empty instance, the x86-64 repr has a dedicated empty
+    branch with its own ` {}` blob, and the WebAssembly repr selects the brace
+    pair from the entry count before `emitAssembleParts`. `tests/native_build_ctor.oskl`
+    (VM and AOT) and `tests/native_build_wasm_classes.oskl` (VM and WASM) print
+    the empty instance, so the three engines cannot drift again.
+
 ### 8. GC (`src/core/gc.cpp`)
 
 5. **[P2]** `gcCollectIfNeeded` under `OSKEL_GC_STRESS` collected at
@@ -898,6 +909,7 @@ numbers are stable and never reused.
 - #25 — The fourteen host-dependent builtins were seeded in AOT; no builtin is VM-only. (closed).
 - #57 — A callback stored by C for a later call worked in AOT but not in the VM. (closed).
 - #58 — A callback returning a struct by value was supported by the VM (the descriptor/closure stub) and rejected by the AOT backend. (closed).
+- #55 — An empty class instance prints `Empty {}` on the VM, the x86-64 image and WebAssembly; the VM doubled the closing brace and both native printers padded the empty map. `native_build_ctor` and `native_build_wasm_classes` pin it. (closed).
 - #29 — A callback stub occupied one `mmap` page per registration. Both engines now fill 512-byte slots in a shared page (eight per 4096-byte page), make the page writable only while a slot is copied, and keep it executable afterwards; the page still lives for the process lifetime because C may store the pointer. `tests/native_build_extern_callback_pool.oskl` checks that twelve registrations share at most two pages and that the first and last callbacks still run. (closed).
 - #31 — VM/AOT divergence in reading a global before it is assigned: the VM fails with `runtime error: undefined variable '<name>'` and exit 70, while the... (decision).
 - #33 — The emitted arena was one fixed 1 MiB region, mapped at entry and never grown, so a program that allocated more -- 10 000 `arr.push` calls, a 20... (closed).

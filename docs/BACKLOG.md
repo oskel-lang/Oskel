@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 11 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 11 | 1 | 50 | 18 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 10 | 1 | 52 | 17 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 2 | 0 | 14 | 2 |
 | 20 | Tooling and project | 0 | 0 | 3 | 1 | 38 | 4 |
-| | **Total** | **0** | **9** | **36** | **17** | **228** | **62** |
+| | **Total** | **0** | **9** | **35** | **17** | **230** | **61** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1218,22 +1218,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     and `FSE_readNCount` transcribed from `lib/common/entropy_common.c` gives
     `[0,1,30,1]` with log 5 for that section, matching the module -- so the
     description and the table were never the defect.
-
-55. **[P2] Printing an instance with no fields diverges between the engines.**
-    The VM answers `Empty {}}` (a doubled closing brace) and the AOT image
-    `Empty {  }` (the empty-map padding) for the same `class Empty { fn
-    hello(): int { return 1; } }` with `print(e)`; a plain `{}` prints `{}` on
-    both, so only the class-name form is wrong. Reproduce with
-    `printf 'class Empty {\n  fn hello(): int {\n    return 1;\n  }\n}\nvar
-    e = Empty();\nprint(e);\n' > /tmp/e.oskl && ./build/oskel /tmp/e.oskl &&
-    ./build/oskel build /tmp/e.oskl -o /tmp/e && /tmp/e`. The VM's doubled
-    brace is the defect and the AOT's padding is a second, cosmetic one; a fix
-    has to pick one spelling (the natural one is `Empty {}`), apply it in the
-    VM's `repr`, the x86-64 runtime and `wasm.cpp`, and add an empty-instance
-    line to a VM/AOT/WASM parity fixture so the three cannot drift again. Left
-    out of PHASE 14.15 because that change is a construction fast path and this
-    is a printer defect in a different code path; `tests/native_build_ctor.oskl`
-    deliberately prints only `len`/`type`/a method for its empty class.
 
 56. **[P2] The arm64 backend has no bound-method surface beyond the inlined
     string fast path.**

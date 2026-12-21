@@ -292,6 +292,12 @@ may change between minor versions.
   encoding needs no stack size, so a frame of any size is described exactly. The
   x86-64 object and image stay byte for byte.
 ### Fixed
+- **An empty class instance prints `Empty {}` on every engine.** The VM
+  produced `Empty {}}` (a doubled closing brace) and the x86-64 and
+  WebAssembly printers produced `Empty {  }` (the empty-map padding), while a
+  plain `{}` was already correct. The three printers now agree, and
+  `tests/native_build_ctor.oskl` (VM/AOT) and
+  `tests/native_build_wasm_classes.oskl` (VM/WASM) pin the empty instance.
 - **The arm64 runtime fixtures and the macOS arm64 build tests match the
   current runtime.** `assert(false, value)` renders a non-string message
   through `str()` on arm64, as the VM does, instead of always reporting
