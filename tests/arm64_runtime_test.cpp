@@ -644,7 +644,7 @@ static const char* const kExternSource =
     "print(byteLen(cstring(\"\")), byteLen(cstring(\"abc\")));\n"
     "let buf = buffer(3);\n"
     "print(type(buf), byteLen(buf), buf);\n"
-    "print(storeByte(buf, 0, 65), storeByte(buf, 2, 66), storeByte(buf, 1, 67));\n"
+    "print(storeByte(buf, 0, 65), storeByte(buf, 1, 66), storeByte(buf, 2, 67));\n"
     "print(loadByte(buf, 0), loadByte(buf, 2), cstr(buf));\n"
     "let borrowed = bufferPtrAt(buf, 1);\n"
     "print(type(borrowed), byteLen(borrowed));\n"
