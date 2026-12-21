@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 11 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 11 | 1 | 50 | 18 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 10 | 1 | 52 | 17 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 2 | 0 | 14 | 2 |
 | 20 | Tooling and project | 0 | 0 | 3 | 1 | 38 | 4 |
-| | **Total** | **0** | **9** | **36** | **17** | **228** | **62** |
+| | **Total** | **0** | **9** | **35** | **17** | **230** | **61** |
 
 <!-- backlog-dashboard:end -->
 
@@ -376,8 +376,16 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `--no-source-positions` keeps it byte for byte. A failure raised *inside a
     method body* names its position too: the sites that reused `x22` as scratch
     used to pass no base, and now read the copy the prologue saved
-    (`emitFrameBase`, `[x29-24]`). The snippet and the bounded `stack trace:`
-    are still missing. `pcall` is lowered: the body installs a 48-byte record in
+    (`emitFrameBase`, `[x29-24]`). A fatal error also prints the bounded
+    `stack trace:` block the x86-64 image prints, and the arm64 output is byte
+    for byte that image's: ten outer records, a ring of the innermost ten,
+    `  ... N more ...` between them, `  at NAME (LINE:COL)` per frame. The
+    records live in hidden globals reserved only when the image carries a path,
+    each proto pushes its name and call site after the arity check and pops on
+    return, and a `pcall` handler saves the depth it was installed at so a
+    caught error drops the frames it unwound. The snippet and the VM's
+    `runtime error:` label and caret are still missing -- the x86-64 image does
+    not reproduce them either. `pcall` is lowered: the body installs a 56-byte record in
     a hidden global reserved only when the program reads `pcall`, the error sink
     hands the message to the innermost record and branches back into the body's
     resume label with the handler's `sp`/`x29` restored, and the body answers
@@ -387,13 +395,18 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     cannot catch is a failure raised by a *leaf* operator helper
     (`oskel_div`, `oskel_add`, ...) from inside a helper body: `x22` is scratch
     there and no frame exists to read the base from, so the sink exits 70 --
-    program code and every builtin or method body catch correctly. The index
-    message does not quote its value yet: the VM says `array index 9 out of
-    range (length 1)` and the image `arm64: an array index is out of range`, so
-    a fixture compares the position and the sentence, not the tail; the same
-    holds for the string index, `type 'X' has no member 'Y'` and
-    `removeAt() index out of range (length N)`, and the VM's
-    `runtime error:` label, source excerpt and caret are not reproduced. The `macos-latest` job is red on three
+    program code and every builtin or method body catch correctly. The
+    sentences the VM assembles from a value are assembled here too: `array
+    index N out of range (length M)`, `string index N out of range (length M)`,
+    `type 'X' has no member 'Y'`, `cannot index a value of type 'X'`,
+    `cannot assign to an index of a value of type 'X'`, `cannot set a field on
+    a value of type 'X'` and `cannot iterate over a value of type 'X'` are
+    built from an interned prefix, `str()` of the integer or `typeNameOf`, and
+    a closing piece, so the text, the value and the position match the VM. Two
+    gaps remain outside the messages: a bound method **read as a value**
+    (`var f = xs.push`) is refused with `type 'array' has no member 'push'`
+    where the VM binds a closure, and `m.length = 2` used to be refused on a
+    map (it now stores the key, as the VM does). The `macos-latest` job is red on three
     arm64 execution tests -- `arm64_runtime_test`, `oskel.build_arm64` and
     `oskel.build_arm64_own` -- and was red before this item too (the same three
     fail on `2abb2f1b`): the cc-linked image prints a garbage tail on every
@@ -900,13 +913,17 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
     So a method call is three plain calls and an instance costs 646 more than a
     two-entry map. The 270 is two frames: `bound_call` is a call of its own that
-    then calls the body (two prologues, two epilogues) plus the name scan. None
-    of the constructor is wasteful in a way a local change removes: `$setClass`
-    is three loads and two stores into the map header, the method table is
-    cached, and the fields builder is the map the instance *is*. The next lever
-    is therefore the dispatch -- an inline cache keyed on the cached method
-    table, which is immutable -- or the typed instance layout, not a
-    rearrangement of the constructor. So the next step is one of two
+    then calls the body (two prologues, two epilogues) plus the name scan.
+    Three of the four constructor calls turned out to be removable and are gone:
+    the field builder fills the map in place (14.15), `$setClass` is two stores
+    (14.17) and the method table is read from the builder's hidden slot (14.18).
+    The fourth, `init`, was the one this paragraph used to call "not a
+    rearrangement": an `init` whose body only stores its parameters or constants
+    is now written out by the constructor (14.21), which took that row 48.0 ->
+    36.8 ns and made a construction with `init` cost what one without it costs
+    (36.8 against 37.1 ns, the difference inside the run-to-run noise).
+    What is left of the construction rows is the map's allocation, the boxed
+    frame, the field fill and the loop. So the next step is one of two
     multi-session pieces, not a fast path:
     (i) the whole-body register allocator (liveness + spill around every `CALL`)
     for the call/append rows, or (ii) a typed instance layout for `classes`,
@@ -1230,35 +1247,19 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `[0,1,30,1]` with log 5 for that section, matching the module -- so the
     description and the table were never the defect.
 
-55. **[P2] Printing an instance with no fields diverges between the engines.**
-    The VM answers `Empty {}}` (a doubled closing brace) and the AOT image
-    `Empty {  }` (the empty-map padding) for the same `class Empty { fn
-    hello(): int { return 1; } }` with `print(e)`; a plain `{}` prints `{}` on
-    both, so only the class-name form is wrong. Reproduce with
-    `printf 'class Empty {\n  fn hello(): int {\n    return 1;\n  }\n}\nvar
-    e = Empty();\nprint(e);\n' > /tmp/e.oskl && ./build/oskel /tmp/e.oskl &&
-    ./build/oskel build /tmp/e.oskl -o /tmp/e && /tmp/e`. The VM's doubled
-    brace is the defect and the AOT's padding is a second, cosmetic one; a fix
-    has to pick one spelling (the natural one is `Empty {}`), apply it in the
-    VM's `repr`, the x86-64 runtime and `wasm.cpp`, and add an empty-instance
-    line to a VM/AOT/WASM parity fixture so the three cannot drift again. Left
-    out of PHASE 14.15 because that change is a construction fast path and this
-    is a printer defect in a different code path; `tests/native_build_ctor.oskl`
-    deliberately prints only `len`/`type`/a method for its empty class.
-
 56. **[P2] The arm64 backend has no bound-method surface beyond the inlined
     string fast path.**
     `GETTABLE` in `arm64_lower.cpp` answers `length`, `byteLength`, the index
-    forms and (for a map) `clone`; every other member name reaches
-    `arm64: this member is not lowered yet`, so `let f = xs.push` fails on
+    forms and (for a map) `clone`; every other member name reaches the VM's
+    `type 'array' has no member 'push'`, so `let f = xs.push` fails on
     `arm64-macos-aapcs64`. A fused `xs.push(1)` is worse: `fusedMemberCalls`
     elides the pair's `GETTABLE` and the inlined `CALL` dispatches only a
     string receiver (the nineteen string methods), a class instance (its field
     and method tables) and a plain map's own entry, so an array method -- and
     the five string names the fast path does not inline
     (`byteAt`, `byteIndexOf`, `byteSlice`, `parseIntAt`, `parseDoubleAt`) --
-    reaches `arm64: this method is not lowered yet`. Both fail cleanly with a
-    dedicated message and exit 70, never a mis-compiled image. The target is on
+    reaches the same refusal. Both fail cleanly with the VM's sentence and
+    exit 70, never a mis-compiled image. The target is on
     the CLI (`--target macos-arm64`), so this is a shape a user can hit today.
     Unblocked by an arm64 `member_get`/`bound_call` pair over
     `native/methods.h` -- the two runtime helpers the x86-64 backend already
@@ -1287,7 +1288,18 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     taking that decision; then the VM helper, the AOT inline step, the WASM
     step and the three fixtures change together.
 
-65. **[P1] An arm64 image that reads `pcall` faults at the end of the
+65. **[P2] The x86-64 image reports a member refusal at the *call*'s position.**
+    `[1].nope()` prints `oskel: m.oskl:1:15: type 'array' has no member 'nope'`
+    while the VM names the member (`1:8`), and `[1].upper()` does the same one
+    column further along. The sentence is right; the position is the published
+    `(line, column)`, which the `CALL` stores just before the fused call, and
+    the refusal happens inside the shared `oskel_member_get` body, which cannot
+    know where the member was written. The arm64 backend keeps the member
+    instruction's own line and column in `callMemberPos` and publishes them
+    before its refusal; the x86-64 fusion would have to do the same in
+    `lower.cpp`. Until then a fixture cannot compare that position between the
+    two images.
+66. **[P1] An arm64 image that reads `pcall` faults at the end of the
     program.**
     `let a = pcall(() => 1);` prints its result and then the process dies with
     SIGSEGV in a `ret` to address 0, so `oskel.build_arm64_linux` fails on the

@@ -12674,11 +12674,22 @@ std::uint32_t Runtime::emitReprDepthBody(std::uint32_t index) {
   f.call(concat);
   f.i32c(static_cast<std::int32_t>(sOpenBrace));
   f.call(concat);
+  f.lset(open);
+  f.lget(len);
+  f.i64c(0);
+  f.i64Eq();
+  f.if_();
+  // An instance with no fields prints `Empty {}`: one brace pair, no padding.
+  f.i32c(static_cast<std::int32_t>(sCloseBrace));
+  f.lset(close);
+  f.else_();
+  f.lget(open);
   f.i32c(static_cast<std::int32_t>(sSpace));
   f.call(concat);
   f.lset(open);
   f.i32c(static_cast<std::int32_t>(sSpaceCloseBrace));
   f.lset(close);
+  f.end();
   f.else_();
   f.i32c(static_cast<std::int32_t>(sOpenBrace));
   f.lset(open);

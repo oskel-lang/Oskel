@@ -40,6 +40,12 @@ class Node {
   next: any;
 }
 
+class Empty {
+  fn hello(): int {
+    return 1;
+  }
+}
+
 print("same", Point(1, 2) == Point(1, 2));
 print("diff", Point(1, 2) == Point(1, 3));
 print("class-vs-map", Point(1, 2) == {"x": 1, "y": 2});
@@ -68,3 +74,4 @@ print("cycle", n1 == n2);
 let n3 = Node();
 n3.next = 5;
 print("cycle-diff", n1 == n3);
+print("empty", Empty());

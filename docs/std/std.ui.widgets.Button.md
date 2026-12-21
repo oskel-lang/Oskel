@@ -23,8 +23,13 @@ A blue button with white text and distinct hover/pressed shades.
 - `accessibilityRole: string`
 - `cursorKind: string`
 - `hoverT: double`
+- `rowPrev: int`
+- `rowTracked: int`
+- `rowT: double`
+- `rowAt: double`
 - `pressT: double`
 - `transitionMs: int`
+- `opacity: double`
 - `accessibilityLabel: string`
 - `flexGrow: int`
 - `flexShrink: int`
@@ -79,6 +84,10 @@ Returns the component with an accessibility role and label.
 #### `withDisabled(enabled: bool)`
 
 Returns the component with its `disabled` flag set from `enabled`.
+
+#### `withOpacity(value: double)`
+
+Returns the widget painting its subtree at `value` opacity (0..1).
 
 #### `withFlex(grow: int, shrink: int, basis: int)`
 

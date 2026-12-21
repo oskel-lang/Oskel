@@ -4,6 +4,7 @@
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.Slider as Slider;
+import std.ui.widgets.internal as internal;
 import std.ui.widgets.contracts as contracts;
 
 /**
@@ -112,7 +113,7 @@ class DoubleSlider extends Component implements contracts.Interactive {
     self.inner.focus = self.focus;
     self.inner.hover = self.hover;
     self.inner.pressed = self.pressed;
-    self.inner.collect(out);
+    internal.collectLayer(self.inner, out);
   }
 
   /** Updates the hover state for `x, y`; true when it changed. */

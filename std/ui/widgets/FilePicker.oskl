@@ -158,8 +158,11 @@ class FilePicker extends Component implements contracts.Interactive {
       var fill = 0;
       if (!self.disabled && i == self.selected) {
         fill = self.selectedBackground;
-      } else if (!self.disabled && i == self.hoverIndex) {
-        fill = self.hoverBackground;
+      } else if (!self.disabled) {
+        let hover = internal.rowHoverAlpha(self, i);
+        if (hover > 0.0) {
+          fill = internal.fadeColor(self.hoverBackground, hover);
+        }
       }
       if (fill != 0) {
         internal.pushRound(out, "rect", self.x + 4, top + 1, self.w - 8,

@@ -239,7 +239,7 @@ class Popover extends Component implements contracts.Interactive {
     internal.pushRound(out, "rect", self.panelX + 1, self.panelY + 1,
     self.panelW - 2, self.panelH - 2, self.background, "", 0,
     self.radius > 1 ? self.radius - 1 : 0);
-    self.content.collect(out);
+    internal.collectLayer(self.content, out);
   }
 
   fn _insidePanel(x: int, y: int): bool {

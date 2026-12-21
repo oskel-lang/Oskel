@@ -298,8 +298,11 @@ class Accordion extends Component implements contracts.Interactive {
         fill = self.disabledBackground;
       } else if (row.index == self.pressedIndex) {
         fill = self.headerActive;
-      } else if (row.index == self.hoverIndex) {
-        fill = self.headerHover;
+      } else {
+        let hover = internal.rowHoverAlpha(self, row.index);
+        if (hover > 0.0) {
+          fill = internal.fadeColor(self.headerHover, hover);
+        }
       }
       let header = internal.pushRound(out, "rect", self.x + 1,
       self.y + row.headerY, self.w - 2, self.headerHeight, fill,
@@ -328,7 +331,7 @@ class Accordion extends Component implements contracts.Interactive {
       if (self.isOpen(row.index)) {
         let child = self.items[row.index].child;
         if (child != nil) {
-          child.collect(out);
+          internal.collectLayer(child, out);
         }
       }
       i = i + 1;

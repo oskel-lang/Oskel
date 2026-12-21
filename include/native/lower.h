@@ -155,6 +155,12 @@ struct LoweredChunk {
    */
   std::size_t instanceBuilds = 0;
   /**
+   * Constructors whose `init` call was written out as stores (PHASE 14.21).
+   * Like `instanceBuilds`, the fast path is invisible in behaviour, so a test
+   * asks this counter instead of comparing output.
+   */
+  std::size_t initInlines = 0;
+  /**
    * The prologue of every lowered function, for the Windows `.pdata`/`.xdata`.
    */
   std::vector<FunctionUnwind> functions;

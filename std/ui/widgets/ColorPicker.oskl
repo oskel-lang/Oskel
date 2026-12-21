@@ -144,10 +144,15 @@ class ColorPicker extends Component implements contracts.Interactive {
       let row = int(i / self.columns);
       let x = self.x + self.padding + column * (self.swatch + self.gap);
       let y = self.y + self.padding + row * (self.swatch + self.gap);
-      if (i == self.selected || i == self.hoverIndex) {
-        let ring = i == self.selected ? self.markColor : self.hoverColor;
+      if (i == self.selected) {
         internal.pushRound(out, "rect", x - 2, y - 2, self.swatch + 4,
-        self.swatch + 4, ring, "", 0, 6);
+        self.swatch + 4, self.markColor, "", 0, 6);
+      } else {
+        let hover = internal.rowHoverAlpha(self, i);
+        if (hover > 0.0) {
+          internal.pushRound(out, "rect", x - 2, y - 2, self.swatch + 4,
+          self.swatch + 4, internal.fadeColor(self.hoverColor, hover), "", 0, 6);
+        }
       }
       internal.pushRound(out, "rect", x, y, self.swatch, self.swatch,
       self.colors[i], "", 0, 4);

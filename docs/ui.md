@@ -463,9 +463,42 @@ let fill = internal.stateFill(self, self.background, self.hoverBackground,
   render) snaps too, so its display list stays deterministic. That is why an
   existing fixture that moves the pointer and inspects `commands` sees the
   final colour without waiting for a frame.
-- The fade is a per-widget progress, not a per-row one: a `List`, `Menu` or
-  `Table` highlights the row under the pointer through `hoverIndex` and keeps
-  its row colours instant.
+- A widget that paints rows fades them too, through `internal.rowHoverAlpha`
+  and `internal.fadeColor`: the row under the pointer fades in over the same
+  `transitionMs` while the row it left fades out, so sweeping across a `List`,
+  `Menu`, `Table`, `TreeView`, `Tabs` strip, `Select` list, `Breadcrumb`,
+  `Pagination`, `Stepper`, `Accordion`, `ColorPicker`, `FilePicker` or
+  `MenuBar` does not blink. The row is painted as a translucent hover rect, so
+  it blends over whatever the row already has; `Rating`, whose hover covers a
+  range of stars, keeps the instant highlight.
+
+## Group opacity
+
+`Component.withOpacity(value)` is the alpha of a whole subtree, the way CSS
+`opacity` works on an element: every colour the subtree paints — fills, text,
+gradients and shadows — carries the scaled alpha, a nested group multiplies,
+and `value` is clamped to `0..1`.
+
+```oskel
+// Fade a dialog and its scrim together, and dim a disabled group.
+let dialog = ui.Modal(title, body).withOpacity(0.5);
+let panel = ui.Panel(ui.Text("Read only", 13)).withOpacity(0.6);
+```
+
+- The display list carries no layer command. `ui.commands` collects a node
+  through `internal.collectLayer`, which collects the subtree and then scales
+  the colours of the range it appended. `collect` is depth first, so that range
+  is exactly the subtree, and a nested layer multiplies because the inner fade
+  has already run. The VM, a compiled image, WebAssembly and every renderer
+  therefore agree without knowing the property exists.
+- `damage` sees the change as a colour change, so only the group's area is
+  repainted instead of the whole frame.
+- A group at `0` paints nothing but keeps its frame, so the siblings do not
+  move; it is still hit-tested, exactly as CSS treats `opacity: 0`.
+- One approximation: two *translucent* siblings inside one group composite
+  slightly darker than a true group alpha would. An opaque child over a shadow
+  or a scrim is unaffected, which is the shape a card, a dialog and a drawer
+  take.
 
 ## Window and event loop
 

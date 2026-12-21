@@ -1,0 +1,136 @@
+// PHASE 14.19: a constructor writes out an `init` whose body only stores its
+// parameters or constants into declared fields. The call, its frame and the
+// method lookup are gone, so the instance is exactly what the call would have
+// produced -- and every shape that is *not* that one keeps the call.
+class Point {
+  x: int;
+  y: int;
+
+  fn init(x: int, y: int) {
+    self.x = x;
+    self.y = y;
+  }
+
+  fn sum(): int {
+    return self.x + self.y;
+  }
+}
+
+class Constant {
+  x: int = 0;
+  flag: bool = false;
+  note: string?;
+
+  fn init() {
+    self.x = 1;
+    self.flag = true;
+    self.note = nil;
+  }
+}
+
+class Reversed {
+  a: int;
+  b: int;
+
+  fn init(a: int, b: int) {
+    self.b = b;
+    self.a = a;
+  }
+}
+
+class Twice {
+  x: int;
+
+  fn init(x: int) {
+    self.x = x;
+    self.x = x + 0;
+  }
+}
+
+class TwiceInline {
+  x: int;
+
+  fn init(a: int, b: int) {
+    self.x = a;
+    self.x = b;
+  }
+}
+
+class KeepsCall {
+  x: int;
+
+  fn init(x: int) {
+    self.x = double(x) + 1;
+  }
+}
+
+class Text {
+  name: string;
+  count: int;
+
+  fn init(name: string, count: int) {
+    self.name = name;
+    self.count = count;
+  }
+}
+
+class Base {
+  x: int;
+
+  fn init(x: int) {
+    self.x = x;
+  }
+}
+
+class Child extends Base {
+  y: int;
+
+  fn init(x: int, y: int) {
+    super(x);
+    self.y = y;
+  }
+}
+
+fn show(label: string, value: int): void {
+  print(label + ": " + str(value));
+}
+
+var p = Point(3, 4);
+show("point.x", p.x);
+show("point.y", p.y);
+show("point.sum", p.sum());
+
+var c = Constant();
+show("constant.x", c.x);
+print("constant.flag: " + str(c.flag));
+print("constant.note: " + str(c.note));
+
+var r = Reversed(10, 20);
+show("reversed.a", r.a);
+show("reversed.b", r.b);
+
+var t = Twice(7);
+show("twice.x", t.x);
+
+var ti = TwiceInline(1, 2);
+show("twiceInline.x", ti.x);
+
+var k = KeepsCall(2);
+show("keepsCall.x", k.x);
+
+var text = Text("abc", 5);
+print("text.name: " + text.name);
+show("text.count", text.count);
+
+var child = Child(1, 2);
+show("child.x", child.x);
+show("child.y", child.y);
+
+// The same instance shape built in a loop: the stores are the whole cost, so a
+// wrong entry offset shows up as a wrong field, not as a crash.
+var total = 0;
+for i in 0..200 {
+  let q = Point(i, i * 2);
+  total = total + q.x + q.y;
+}
+show("loop.total", total);

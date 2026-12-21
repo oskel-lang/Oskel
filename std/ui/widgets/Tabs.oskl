@@ -159,8 +159,11 @@ class Tabs extends Component implements contracts.Interactive {
         fill = self.disabledBackground;
       } else if (i == self.selected && !itemDisabled) {
         fill = self.activeBackground;
-      } else if (i == self.hoverIndex && !itemDisabled) {
-        fill = self.hoverBackground;
+      } else if (!itemDisabled) {
+        let hover = internal.rowHoverAlpha(self, i);
+        if (hover > 0.0) {
+          fill = internal.fadeColor(self.hoverBackground, hover);
+        }
       }
       internal.pushRound(out, "rect", x, self.y, width, self.h - self.underlineHeight,
       fill, "", 0, self.radius);

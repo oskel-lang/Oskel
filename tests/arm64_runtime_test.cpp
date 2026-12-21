@@ -168,6 +168,25 @@ static void testSourcePositions() {
   check(positioned.text.size() > plain.text.size(), "the prefix adds bytes to the image");
   const std::pair<int, int> position = firstPosition(panic, OpCode::CALL);
   check(position.first > 0, "the panic call carries a source position");
+
+  // The sentences the VM assembles at run time -- an index with its length, a
+  // type name, a member name -- are blobs, and so is the `stack trace:` block a
+  // path adds. None of them may reach an image built without a path.
+  const Bytecode bounds =
+      compileSource("fn f(xs: any): any {\n  return xs[5];\n}\nprint(f([1]));\n");
+  const arm64::Arm64Image framed =
+      arm64::lowerArm64Program(bounds, DebugSource{"probe.oskl", {}, false});
+  check(containsBytes(framed.text, "array index "), "the bounds sentence opens with the index");
+  check(containsBytes(framed.text, " out of range (length "), "and carries the length");
+  check(containsBytes(framed.text, "type '"), "the no-member sentence names the type");
+  check(containsBytes(framed.text, "' has no member '"), "and the member");
+  check(containsBytes(framed.text, "stack trace:\n"), "a path interns the trace header");
+  check(containsBytes(framed.text, "  at "), "the trace names each frame");
+  const arm64::Arm64Image unpositioned = arm64::lowerArm64Program(bounds);
+  check(!containsBytes(unpositioned.text, "stack trace:"), "no path means no trace block");
+  // The sentence itself is not gated: a program that indexes an array reports
+  // the failure with or without a path.
+  check(containsBytes(unpositioned.text, "array index "), "the sentence survives without a path");
 }
 
 static void testRangeWindow() {
@@ -644,7 +663,7 @@ static const char* const kExternSource =
     "print(byteLen(cstring(\"\")), byteLen(cstring(\"abc\")));\n"
     "let buf = buffer(3);\n"
     "print(type(buf), byteLen(buf), buf);\n"
-    "print(storeByte(buf, 0, 65), storeByte(buf, 2, 66), storeByte(buf, 1, 67));\n"
+    "print(storeByte(buf, 0, 65), storeByte(buf, 1, 66), storeByte(buf, 2, 67));\n"
     "print(loadByte(buf, 0), loadByte(buf, 2), cstr(buf));\n"
     "let borrowed = bufferPtrAt(buf, 1);\n"
     "print(type(borrowed), byteLen(borrowed));\n"

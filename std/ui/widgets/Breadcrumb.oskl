@@ -284,16 +284,19 @@ class Breadcrumb extends Component implements contracts.Interactive {
       let itemDisabled = !ellipsis && self.isItemDisabled(index);
       let selectedHere = ellipsis ? self._entryFor(self.selected) == i
       : index == self.selected;
-      let hoverHere = ellipsis ? self.hoverIndex == -2 : index == self.hoverIndex;
+      let hoverIndex = ellipsis ? -2 : index;
       var fill = 0;
       var hasFill = false;
       if (!self.disabled && !itemDisabled) {
         if (selectedHere) {
           fill = self.selectedBackground;
           hasFill = true;
-        } else if (hoverHere) {
-          fill = self.hoverBackground;
-          hasFill = true;
+        } else {
+          let hover = internal.rowHoverAlpha(self, hoverIndex);
+          if (hover > 0.0) {
+            fill = internal.fadeColor(self.hoverBackground, hover);
+            hasFill = true;
+          }
         }
       }
       if (hasFill) {
@@ -324,7 +327,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
       self.focusWidth);
     }
     if (self.overflowOpen && self.overflowMenu != nil) {
-      self.overflowMenu.collect(out);
+      internal.collectLayer(self.overflowMenu, out);
     }
   }
 

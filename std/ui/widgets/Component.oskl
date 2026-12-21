@@ -34,8 +34,20 @@ class Component implements contracts.Widget {
   // ticks (a headless test, a static render) snaps straight to the state, so
   // its display list stays deterministic.
   hoverT: double = 0.0;
+  // Row hover fade. A widget that paints rows reads it through
+  // `internal.rowHoverAlpha`, which blends the row under the pointer in and the
+  // one it left out; `internal.tickRow` is the only writer, so a tree nobody
+  // ticks keeps the settled value and a headless render is unchanged.
+  rowPrev: int = -1;
+  rowTracked: int = -1;
+  rowT: double = 1.0;
+  rowAt: double = -1.0;
   pressT: double = 0.0;
   transitionMs: int = 120;
+  // The opacity the whole subtree paints at, the way CSS `opacity` works on an
+  // element: 1 is opaque and 0 paints nothing while the node keeps its frame,
+  // so the layout of the siblings does not move.
+  opacity: double = 1.0;
   // When the current transition was last advanced, in `clock()` seconds; a
   // negative value means no animation loop has driven this tree yet.
   _tickAt: double = -1.0;
@@ -102,6 +114,23 @@ class Component implements contracts.Widget {
       self.focus = false;
       _ = self.clearPressed();
     }
+    return self;
+  }
+
+  // `opacity` is the group alpha of the subtree. The display list carries no
+  // layer command, so `internal.collectLayer` bakes it into every colour the
+  // subtree emits: the VM, a compiled image, WebAssembly and every renderer
+  // agree without knowing the property exists.
+  /** Returns the widget painting its subtree at `value` opacity (0..1). */
+  fn withOpacity(value: double) {
+    var v = value;
+    if (v < 0.0) {
+      v = 0.0;
+    }
+    if (v > 1.0) {
+      v = 1.0;
+    }
+    self.opacity = v;
     return self;
   }
 

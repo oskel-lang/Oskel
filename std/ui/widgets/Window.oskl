@@ -123,15 +123,15 @@ class Window extends Component {
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     internal.push(out, "rect", self.x, self.y, self.w, self.h, self.background, "", 0);
-    self.child.collect(out);
+    internal.collectLayer(self.child, out);
     if (self.overlay != nil) {
       internal.push(out, "clip", self.x, self.y, self.w, self.h, 0, "", 0);
-      self.overlay.collect(out);
+      internal.collectLayer(self.overlay, out);
       internal.push(out, "clipEnd", self.x, self.y, self.w, self.h, 0, "", 0);
     }
     if (self.menuBar != nil) {
       internal.push(out, "clip", self.x, self.y, self.w, self.h, 0, "", 0);
-      self.menuBar.collect(out);
+      internal.collectLayer(self.menuBar, out);
       internal.push(out, "clipEnd", self.x, self.y, self.w, self.h, 0, "", 0);
     }
   }

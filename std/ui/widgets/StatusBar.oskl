@@ -104,7 +104,7 @@ class StatusBar extends Row {
       self.borderColor, "", 0);
     }
     for child in self.children {
-      child.collect(out);
+      internal.collectLayer(child, out);
     }
   }
 }
