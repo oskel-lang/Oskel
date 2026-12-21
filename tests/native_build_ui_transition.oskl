@@ -1,0 +1,90 @@
+// A control fades between its resting, hover and pressed colours instead of
+// jumping, the way a web control transitions `background` on `:hover`. The
+// fade is a per-widget progress (`hoverT`, `pressT`) that `ui.tickAnimations`
+// advances, and a tree nobody ticks snaps, so a headless render is exact.
+import std.ui as ui;
+import std.ui.widgets.internal as internal;
+
+fn check(ok: bool, what: string): void {
+  if (!ok) {
+    panic("transition: " + what);
+  }
+}
+
+// The fill of the rect that covers `node`: the window and the column emit
+// their own rects, so the bounds are what identify the control.
+fn fillOf(commands: array, node: any): int {
+  var i = 0;
+  while (i < len(commands)) {
+    let command = commands[i];
+    if (command.kind == "rect" && command.x == node.x && command.y == node.y &&
+    command.w == node.w && command.h == node.h) {
+      return command.color;
+    }
+    i = i + 1;
+  }
+  return 0;
+}
+
+let button = ui.Button("Save", () => {});
+let column = ui.Column(0, [button]);
+let root = ui.Window("Transition", 200, 120, column);
+ui.layout(root, 200, 120);
+
+// A tree nobody ticks is deterministic: the state is already final.
+let resting = fillOf(ui.commands(root), button);
+_ = ui.pointerMove(root, 10, 10);
+check(button.hover, "the pointer reaches the button");
+check(button.hoverT == 0.0, "no tick means no progress");
+check(fillOf(ui.commands(root), button) == button.hoverBackground,
+"an unticked tree snaps to the hover colour");
+_ = ui.pointerCancel(root);
+check(fillOf(ui.commands(root), button) == resting,
+"an unticked tree snaps back to rest");
+
+// The blend is the midpoint at half progress and exact at both ends.
+let base = 0xFF000000;
+let hover = 0xFFFFFFFF;
+check(internal.lerpColor(base, hover, 0.0) == base, "progress 0 is the base");
+check(internal.lerpColor(base, hover, 1.0) == hover, "progress 1 is the target");
+check(internal.lerpColor(base, hover, 0.5) == 0xFF808080,
+"half progress is the midpoint");
+
+// Once the loop ticks, the fill follows the progress and the fade keeps the
+// frame alive until it lands.
+_ = ui.tickAnimations(root);
+check(button._tickAt >= 0.0, "the tick arms the tree");
+check(ui.tickAnimations(root) == false, "an idle tree costs no frame");
+
+_ = ui.pointerMove(root, 10, 10);
+check(ui.tickAnimations(root), "a hover fade is in flight");
+check(button.hoverT < 1.0, "the first tick does not land the fade");
+
+// A stalled frame still lands in one step instead of running past the target.
+button._tickAt = clock() - 1.0;
+_ = ui.tickAnimations(root);
+check(button.hoverT == 1.0, "a long frame lands exactly on the target");
+check(fillOf(ui.commands(root), button) == button.hoverBackground,
+"a landed fade paints the hover colour");
+check(ui.tickAnimations(root) == false, "the fade releases the frame");
+
+// Press blends from the hover colour, and a disabled control switches at once.
+button.pressed = true;
+check(ui.tickAnimations(root), "a press fade is in flight");
+button._tickAt = clock() - 1.0;
+_ = ui.tickAnimations(root);
+check(button.pressT == 1.0, "the press lands");
+check(fillOf(ui.commands(root), button) == button.pressedBackground,
+"a pressed control paints the pressed colour");
+button.pressed = false;
+button.hover = false;
+_ = ui.tickAnimations(root);
+
+button.hoverT = 1.0;
+button.pressT = 1.0;
+check(internal.stateFill(button, base, hover, 0xFFFF0000, 0xFF00FF00) ==
+0xFFFF0000, "a disabled control ignores the fade");
+button.hoverT = 0.0;
+button.pressT = 0.0;
+
+print("transition ok");

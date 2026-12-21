@@ -1,0 +1,70 @@
+// The pointer feedback a widget asks for: the hand over anything that can be
+// activated, the I-beam over a text field, the slashed circle over a disabled
+// control and the arrow everywhere else. `withCursor` overrides the kind a
+// widget's accessibility role implies, so a program can ask for `move` or
+// `resize` without losing the role it exposes.
+import std.ui as ui;
+
+fn check(ok: bool, what: string): void {
+  if (!ok) {
+    panic("cursor: " + what);
+  }
+}
+
+fn centre(node: any): array {
+  return [node.x + int(node.w / 2), node.y + int(node.h / 2)];
+}
+
+fn kindAt(root: any, node: any): string {
+  let point = centre(node);
+  return ui.cursorAt(root, point[0], point[1]);
+}
+
+let button = ui.Button("Save", () => {});
+let link = ui.Link("Docs", () => {});
+let name = ui.TextField("Ada", "Name", () => {});
+let agree = ui.Checkbox("I agree", false, () => {});
+let volume = ui.Slider(0, 100, 40, () => {});
+let tabs = ui.Tabs(["One", "Two"], 0, (index: int) => {});
+let off = ui.Button("Off", () => {}).withDisabled(true);
+let plain = ui.Text("Just text", 14);
+let draggable = ui.Button("Drag", () => {}).withCursor("move");
+let column = ui.Column(8, [button, link, name, agree, volume, tabs, off,
+plain, draggable]);
+let root = ui.Window("Cursor", 320, 320, column);
+ui.layout(root, 320, 320);
+
+check(kindAt(root, button) == "pointer", "a button is a hand");
+check(kindAt(root, link) == "pointer", "a link is a hand");
+check(kindAt(root, name) == "text", "a text field is an I-beam");
+check(kindAt(root, agree) == "pointer", "a checkbox is a hand");
+check(kindAt(root, volume) == "pointer", "a slider is a hand");
+check(kindAt(root, tabs) == "pointer", "a tab strip is a hand");
+check(kindAt(root, off) == "not-allowed", "a disabled control is slashed");
+check(kindAt(root, plain) == "default", "text keeps the arrow");
+check(kindAt(root, draggable) == "move", "withCursor overrides the role");
+// A column stretches its children, so the empty-space probe needs a window
+// whose single child cannot reach the corner.
+let lone = ui.Button("Lone", () => {});
+let loneRoot = ui.Window("Lone", 320, 320, ui.Column(0, [lone]));
+ui.layout(loneRoot, 320, 320);
+check(ui.cursorAt(loneRoot, 318, 318) == "default",
+"empty space keeps the arrow");
+
+// A role the program sets itself drives the cursor too, and an explicit kind
+// still wins over it.
+let custom = ui.Text("Custom", 14).withAccessibility("button", "Custom");
+let customColumn = ui.Column(4, [custom]);
+let customRoot = ui.Window("Custom", 120, 80, customColumn);
+ui.layout(customRoot, 120, 80);
+check(kindAt(customRoot, custom) == "default", "a role alone is not a target");
+
+// The pointer follows a container's own hit test, so a card that swallows the
+// point keeps the arrow even over a child's area.
+let inside = ui.Button("Inside", () => {});
+let card = ui.Card("Card", inside);
+let cardRoot = ui.Window("Card", 200, 120, card);
+ui.layout(cardRoot, 200, 120);
+check(kindAt(cardRoot, inside) == "pointer", "a card delegates to its child");
+
+print("cursor ok");

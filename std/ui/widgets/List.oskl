@@ -42,6 +42,8 @@ class List extends Component implements contracts.Interactive {
     self.items = items;
     self.selected = selected;
     self.onSelect = onSelect;
+    // A row is a target, so the hand follows the pointer over the strip.
+    self.cursorKind = "pointer";
     if (len(self.items) == 0) {
       self.selected = -1;
     } else if (self.selected >= len(self.items)) {

@@ -63,14 +63,9 @@ class Chip extends Component implements contracts.Interactive {
 
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
-    var fill = self.selected ? self.selectedBackground : self.background;
-    if (self.disabled) {
-      fill = self.disabledBackground;
-    } else if (self.pressed) {
-      fill = self.pressedBackground;
-    } else if (self.hover) {
-      fill = self.hoverBackground;
-    }
+    let base = self.selected ? self.selectedBackground : self.background;
+    let fill = internal.stateFill(self, base, self.hoverBackground,
+    self.pressedBackground, self.disabledBackground);
     let textColor = self.disabled
     ? self.disabledColor
     : (self.selected ? self.selectedColor : self.color);

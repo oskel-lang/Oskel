@@ -41,6 +41,8 @@ class Tabs extends Component implements contracts.Interactive {
     self.labels = labels;
     self.selected = selected;
     self.onChange = onChange;
+    // A row is a target, so the hand follows the pointer over the strip.
+    self.cursorKind = "pointer";
   }
 
   /** Returns the widget with its colours set. */

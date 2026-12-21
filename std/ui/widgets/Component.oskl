@@ -25,6 +25,20 @@ class Component implements contracts.Widget {
   // Semantic name for an accessibility backend; empty means the widget is
   // decorative and stays out of `ui.accessibility`.
   accessibilityRole: string = "";
+  // Pointer feedback this widget asks for: `"pointer"`, `"text"`, `"move"`, or
+  // empty to inherit the one its accessibility role implies. `ui.cursorAt`
+  // reads it and the native window applies it.
+  cursorKind: string = "";
+  // Hover and press fade, the way a web control changes its background on
+  // `:hover`. `ui.tickAnimations` advances the two progresses; a tree nobody
+  // ticks (a headless test, a static render) snaps straight to the state, so
+  // its display list stays deterministic.
+  hoverT: double = 0.0;
+  pressT: double = 0.0;
+  transitionMs: int = 120;
+  // When the current transition was last advanced, in `clock()` seconds; a
+  // negative value means no animation loop has driven this tree yet.
+  _tickAt: double = -1.0;
   accessibilityLabel: string = "";
   flexGrow: int = 0;
   flexShrink: int = 1;
@@ -63,7 +77,12 @@ class Component implements contracts.Widget {
     return self;
   }
 
-  /** Returns the component with its `disabled` flag set from `enabled`. */
+  /** Returns the component with an explicit pointer cursor kind. */
+  fn withCursor(kind: string) {
+    self.cursorKind = kind;
+    return self;
+  }
+
   // Roles follow the platform vocabulary (`button`, `checkbox`, `textbox`,
   // `slider`, `list`, `table`, `dialog`, ...); `label` is what a screen reader
   // announces. A widget with no role is skipped by `ui.accessibility`.
@@ -74,6 +93,7 @@ class Component implements contracts.Widget {
     return self;
   }
 
+  /** Returns the component with its `disabled` flag set from `enabled`. */
   fn withDisabled(enabled: bool) {
     self.disabled = enabled;
     if (enabled) {
@@ -212,6 +232,9 @@ class Component implements contracts.Widget {
     let next = self.hitTest(x, y) == self;
     if (self.hover != next) {
       self.hover = next;
+      if (self._tickAt >= 0.0) {
+        self._tickAt = clock();
+      }
       return true;
     }
     return false;
@@ -222,6 +245,9 @@ class Component implements contracts.Widget {
     let next = self.hitTest(x, y) == self;
     if (self.pressed != next) {
       self.pressed = next;
+      if (self._tickAt >= 0.0) {
+        self._tickAt = clock();
+      }
       return true;
     }
     return false;
@@ -231,8 +257,72 @@ class Component implements contracts.Widget {
   fn clearPressed(): bool {
     if (self.pressed) {
       self.pressed = false;
+      if (self._tickAt >= 0.0) {
+        self._tickAt = clock();
+      }
       return true;
     }
     return false;
+  }
+
+  // Advances the hover and press fades by the time since the last tick. A
+  // widget whose state already matches its target costs no clock read, which
+  // is what keeps a tree of two hundred idle widgets free per frame.
+  /** Advances the hover and press fades; true while one is in flight. */
+  fn tickTransition(): bool {
+    var wantHover = 0.0;
+    if (self.hover) {
+      wantHover = 1.0;
+    }
+    var wantPress = 0.0;
+    if (self.pressed) {
+      wantPress = 1.0;
+    }
+    if (self.hoverT == wantHover && self.pressT == wantPress) {
+      if (self._tickAt < 0.0) {
+        self._tickAt = clock();
+      }
+      return false;
+    }
+    if (self.transitionMs <= 0) {
+      self.hoverT = wantHover;
+      self.pressT = wantPress;
+      self._tickAt = clock();
+      return true;
+    }
+    let now = clock();
+    var step = 1.0;
+    if (self._tickAt >= 0.0) {
+      step = (now - self._tickAt) * 1000.0 / double(self.transitionMs);
+    }
+    self._tickAt = now;
+    if (step < 0.0) {
+      step = 0.0;
+    }
+    if (step > 1.0) {
+      step = 1.0;
+    }
+    self.hoverT = self._approach(self.hoverT, wantHover, step);
+    self.pressT = self._approach(self.pressT, wantPress, step);
+    return true;
+  }
+
+  // Moves `value` toward `target` by `step`, never past it.
+  fn _approach(value: double, target: double, step: double): double {
+    if (value < target) {
+      let next = value + step;
+      if (next > target) {
+        return target;
+      }
+      return next;
+    }
+    if (value > target) {
+      let next = value - step;
+      if (next < target) {
+        return target;
+      }
+      return next;
+    }
+    return value;
   }
 }

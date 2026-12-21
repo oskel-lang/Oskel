@@ -10,6 +10,23 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.ui`: pointer feedback.** `ui.cursorAt(root, x, y)` answers the cursor
+  kind for a point -- `pointer` over anything that can be activated, `text`
+  over a text entry, `not-allowed` over a disabled control and `default`
+  elsewhere -- from the widget's accessibility role, so a program that
+  overrides `withAccessibility` keeps the pointer consistent.
+  `Component.withCursor(kind)` sets it explicitly and wins over the role. The
+  native window creates one SDL system cursor per kind, applies it on every
+  mouse move and resets it when the pointer leaves. The kinds are portable
+  strings, so a program that owns its event loop maps them to its own cursor.
+- **`std.ui`: hover and press transitions.** A control fades between its
+  resting, hover and pressed colours over `Component.transitionMs` (120 ms by
+  default) instead of jumping: `Button`, `IconButton`, `Chip`,
+  `ToggleButton`, `Checkbox`, `Expander`, `Input`, `TextField`, `Slider` and
+  the `Alert` close button blend through `internal.stateFill`. The window's
+  `ui.tickAnimations` advances the fades and keeps the frame alive while one
+  is in flight; a disabled control still switches at once, and a tree nobody
+  ticks snaps, so a headless render stays deterministic.
 - **`std.collections` gains `Table`, `TrieSet` and `SortedMultiSet`.**
   `Table` indexes cells by a row and a column key, keeps both key orders and
   answers rows, columns, cell sets, counts and `transpose()`. `TrieSet` is the

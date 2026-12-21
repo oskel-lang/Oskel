@@ -27,6 +27,46 @@ const kFrameMs: int = 16;
 /** Frames examined since `run` started; a probe for the headless test. */
 var framesExamined: int = 0;
 
+// The SDL cursor handle per kind, created on first use: a handle per mouse move
+// would leak one per frame, and a system cursor costs an allocation.
+var cursorHandles: map = {};
+var cursorKindNow: string = "default";
+
+// `SDL_SystemCursor` id for a `ui.cursorAt` kind.
+fn systemCursorId(kind: string): int {
+  if (kind == "pointer") {
+    return sdl.SDL_SYSTEM_CURSOR_POINTER;
+  }
+  if (kind == "text") {
+    return sdl.SDL_SYSTEM_CURSOR_TEXT;
+  }
+  if (kind == "not-allowed") {
+    return sdl.SDL_SYSTEM_CURSOR_NOT_ALLOWED;
+  }
+  return sdl.SDL_SYSTEM_CURSOR_DEFAULT;
+}
+
+// Switches the window cursor to `kind`, creating its handle once. A video
+// driver that cannot make cursors answers nil, which leaves the window with
+// whatever it had; the kind is still recorded so a dead driver costs one
+// attempt per change instead of one per move.
+/** Applies the pointer cursor `kind`; true when the window changed. */
+fn applyCursor(kind: string): bool {
+  if (kind == cursorKindNow) {
+    return false;
+  }
+  cursorKindNow = kind;
+  var handle = cursorHandles[kind];
+  if (handle == nil) {
+    handle = sdl.SDL_CreateSystemCursor(systemCursorId(kind));
+    if (handle == nil) {
+      return false;
+    }
+    cursorHandles[kind] = handle;
+  }
+  return sdl.SDL_SetCursor(handle);
+}
+
 /** Returns the sleep for a frame that took `elapsed` ms. */
 fn frameDelayMs(elapsed: int): int {
   if (elapsed < 0) {
@@ -589,6 +629,7 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
       if (kind == sdl.SDL_EVENT_WINDOW_MOUSE_LEAVE ||
       kind == sdl.SDL_EVENT_WINDOW_FOCUS_LOST) {
         _ = ui.pointerCancel(root);
+        _ = applyCursor("default");
       }
       if (kind == sdl.SDL_EVENT_WINDOW_FOCUS_LOST &&
       ui.cancelCompositionFocused(root)) {
@@ -596,6 +637,8 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
       }
       if (kind == sdl.SDL_EVENT_MOUSE_MOTION) {
         _ = ui.pointerMove(root, int(sdl.mouseX(event)), int(sdl.mouseY(event)));
+        _ = applyCursor(ui.cursorAt(root, int(sdl.mouseX(event)),
+        int(sdl.mouseY(event))));
         if (ui.pointerDrag(root, int(sdl.mouseX(event)), int(sdl.mouseY(event)))) {
           ui.layoutWith(root, viewWidth, viewHeight, measure);
         }

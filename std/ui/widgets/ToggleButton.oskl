@@ -37,18 +37,17 @@ class ToggleButton extends Button {
 
   /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
-    var fill = self.checked ? self.checkedBackground : self.background;
+    let base = self.checked ? self.checkedBackground : self.background;
+    let hover = self.checked ? self.checkedHoverBackground
+    : self.hoverBackground;
+    let pressed = self.checked ? self.checkedPressedBackground
+    : self.pressedBackground;
     var textColor = self.checked ? self.checkedColor : self.color;
     if (self.disabled) {
-      fill = self.disabledBackground;
       textColor = self.disabledColor;
-    } else if (self.pressed) {
-      fill = self.checked ? self.checkedPressedBackground
-      : self.pressedBackground;
-    } else if (self.hover) {
-      fill = self.checked ? self.checkedHoverBackground
-      : self.hoverBackground;
     }
+    let fill = internal.stateFill(self, base, hover, pressed,
+    self.disabledBackground);
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0,
     self.radius);
     internal.push(out, "text", self.x + 12,
