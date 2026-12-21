@@ -395,9 +395,27 @@ with or without doc comments compiles to the same image. `oskel --docs-json
 | `map` | Collection of string keys. | Preserves insertion order. Mutable and by reference. |
 | `function` | Native or user-defined functions. | First-class citizens. |
 | `range` | Interval of integers. | Immutable. |
+| `ptr` | An opaque pointer handle (`void *`). | `nil` is C's `NULL` (§4.5). |
+| `cstring` | A NUL-terminated byte string (`const char *`). | `nil` is C's `NULL`; `str` renders its text. |
 | `void` | (no values) | Return type only: a function that produces no value (see §4.5). Maps to C's `void` in the FFI. |
 
-The `type(value)` function returns the name of the type as a string.
+The `type(value)` function returns the name of the type as a string. Three
+entries of the vocabulary are not in the table above because they are not
+primitive types:
+
+- **A class instance reports its class name.** `type(Point(1, 2))` is `"Point"`,
+  not `"map"`: an instance carries its class name and its method table (§4.7).
+- **A `struct` value reports `"map"`.** A struct literal *is* a map — it is
+  interchangeable with a map literal, it serializes as a map and `clone()`
+  accepts it — so a struct has no separate runtime identity (§4.6).
+- **`Future` is a static type only.** `async fn` and `await` give the checker a
+  `Future<T>`, but at run time a future is a map with a `$future` marker, so
+  `type(f)` is `"map"` and the checker rejects reading a future except through
+  `await` (§4.9).
+
+The FFI scalar spellings (`int8`..`int64`, `uint8`..`uint64`, `uint`, `size_t`)
+are **compile-time only**: the runtime holds an `int64`, so `type()` reports
+`"int"` for all of them (§4.5).
 
 ### 3.1 Truthiness
 
@@ -735,23 +753,25 @@ a union field such as an SDL event's `text` reaches Oskel without exposing a
 general dereference operator.
 
 The development engine owns the storage through the handle and exposes it with
-these builtins:
+these builtins. The naming convention (docs/design-decisions.md D7) is `byte*`
+for a byte offset and `XtoY` for a conversion; the spellings in the right-hand
+column are deprecated aliases that still compile and warn:
 
-| Builtin | Meaning |
-| --- | --- |
-| `cstring(s)` | Builds a `cstring` from a Oskel string (bytes plus a NUL). |
-| `cstr(p)` | Reads a `cstring`/buffer back as a Oskel string. A `cstring` is NUL-terminated, so the read stops at the first `\0` (an embedded NUL truncates, like C); a buffer is read whole. |
-| `cstrAt(p, offset)` | Reads the 64-bit C pointer stored at `offset` in a `cstring`/buffer and copies the NUL-terminated text it points at. This is the narrow escape for a C struct field such as `SDL_TextInputEvent.text`; the pointer must be one the program already owns. |
-| `buffer(n)` | Allocates `n` zero-initialised bytes and returns a `ptr`. |
-| `bufferPtrAt(p, offset)` | A borrowed `ptr` to byte `offset` of a buffer, for C that writes a subrange in place. The handle owns nothing; `free` on it only retires the handle. |
-| `byteLen(p)` | Bytes the handle owns (`cstring` excludes the NUL; `void *` is 0). |
-| `loadByte(p, i)` | Byte `0..255` at index `i` (bounds-checked). |
-| `storeByte(p, i, b)` | Writes a byte into a buffer (`cstring` is read-only). |
-| `intToPtr(n)` / `ptrToInt(p)` | Wraps and reads the opaque integer token a native returns. |
-| `doubleBits(x)` / `bitsDouble(n)` | Reads/writes the binary64 IEEE-754 bit pattern of a `float`/`double` as an `int`. |
-| `floatBits(x)` / `bitsFloat(n)` | Reads/writes the binary32 IEEE-754 bit pattern; the result is a `float`. |
-| `free(p)` | Releases the handle's storage; a later use is a runtime error. |
-| `cErrno()` / `cSetErrno(n)` | Reads and writes the C library's per-thread error slot (`errno`); hosted images only, since the slot belongs to the C library. `std.clib` wraps the pair. |
+| Builtin | Meaning | Deprecated alias |
+| --- | --- | --- |
+| `cstring(s)` | Builds a `cstring` from a Oskel string (bytes plus a NUL). | |
+| `cstr(p)` | Reads a `cstring`/buffer back as a Oskel string. A `cstring` is NUL-terminated, so the read stops at the first `\0` (an embedded NUL truncates, like C); a buffer is read whole. | |
+| `cstrAt(p, offset)` | Reads the 64-bit C pointer stored at `offset` in a `cstring`/buffer and copies the NUL-terminated text it points at. This is the narrow escape for a C struct field such as `SDL_TextInputEvent.text`; the pointer must be one the program already owns. | |
+| `buffer(n)` | Allocates `n` zero-initialised bytes and returns a `ptr`. | |
+| `bufferPtrAt(p, offset)` | A borrowed `ptr` to byte `offset` of a buffer, for C that writes a subrange in place. The handle owns nothing; `free` on it only retires the handle. | |
+| `byteLen(p)` | Bytes the handle owns (`cstring` excludes the NUL; `void *` is 0). This is the *pointer* count; `s.byteLength` (§9.1) is the string one. | |
+| `byteLoad(p, i)` | Byte `0..255` at index `i` (bounds-checked). | `loadByte` |
+| `byteStore(p, i, b)` | Writes a byte into a buffer (`cstring` is read-only). | `storeByte` |
+| `intToPtr(n)` / `ptrToInt(p)` | Wraps and reads the opaque integer token a native returns. | |
+| `doubleToBits(x)` / `bitsToDouble(n)` | Reads/writes the binary64 IEEE-754 bit pattern of a `float`/`double` as an `int`. | `doubleBits` / `bitsDouble` |
+| `floatToBits(x)` / `bitsToFloat(n)` | Reads/writes the binary32 IEEE-754 bit pattern; the result is a `float`. | `floatBits` / `bitsFloat` |
+| `free(p)` | Releases the handle's storage; a later use is a runtime error. | |
+| `cErrno()` / `cSetErrno(n)` | Reads and writes the C library's per-thread error slot (`errno`); hosted images only, since the slot belongs to the C library. `std.clib` wraps the pair. | |
 
 ```oskel
 let greeting = cstring("hi");
@@ -759,8 +779,8 @@ print(cstr(greeting));      // hi
 print(byteLen(greeting));   // 2
 
 let buf = buffer(4);
-storeByte(buf, 0, 65);      // 'A'
-print(loadByte(buf, 0));    // 65
+byteStore(buf, 0, 65);      // 'A'
+print(byteLoad(buf, 0));    // 65
 free(buf);
 ```
 
@@ -908,10 +928,10 @@ fn ascending(a: ptr, b: ptr): int {
 }
 
 let data = buffer(4);
-storeByte(data, 0, 50);
-storeByte(data, 1, 10);
-storeByte(data, 2, 90);
-storeByte(data, 3, 30);
+byteStore(data, 0, 50);
+byteStore(data, 1, 10);
+byteStore(data, 2, 90);
+byteStore(data, 3, 30);
 qsort(data, 4, 1, ascending);
 ```
 
@@ -3211,8 +3231,10 @@ let n = parse(text);  // ok: the result is used
 ```
 
 The annotation is compile-time metadata: it emits no bytecode, and the bytecode
-of a program is identical with and without it. It is accepted on `fn` and on
-`native fn` declarations, at the top level and inside a function body.
+of a program is identical with and without it. It is accepted on a `fn` (at the
+top level or inside a function body) and on a top-level `native fn`. A
+`native fn` is module-level metadata and may only be declared at the top level
+(§7.6), so a `native fn` inside a function body does not exist to annotate.
 
 Discarding the result is sometimes intentional. Assigning it to `_` is the
 explicit acknowledgement, and it never warns:
@@ -3256,8 +3278,9 @@ let c = connect;      // warning too: the reference is a use
 
 The annotation is compile-time metadata, exactly like `@MustUse` (§7.7): it
 emits no bytecode, the program still compiles and runs, and the exit code is
-unchanged. It is accepted on `fn` and `native fn` declarations, at the top level
-and inside a function body, and it composes with `@MustUse`.
+unchanged. It is accepted on a `fn` (at the top level or inside a function
+body) and on a top-level `native fn` (a `native fn` cannot be declared inside a
+function body, §7.6), and it composes with `@MustUse`.
 
 Every read warns, not only a call: passing the function as a callback, binding
 it to another name and mentioning it in any expression are uses the reader
@@ -3687,8 +3710,8 @@ assertEq(s[::-1], "olleh");
 | `byteAt(index)` | The UTF-8 byte at a **byte** offset, as an `int` in `0..255`; no allocation. |
 | `byteIndexOf(byte, start?)` | Byte offset of the first occurrence of a byte (`0..255`) at or after `start`, or `-1`. |
 | `byteSlice(start, end)` | A new string from the **byte** range `[start, end)`, clamped to the string. |
-| `parseIntAt(offset)` | Parses a decimal integer at a **byte** offset without a substring; stops at the first non-digit. |
-| `parseDoubleAt(offset)` | Parses a JSON-style number at a **byte** offset without a substring. |
+| `parseIntAtByte(offset)` | Parses a decimal integer at a **byte** offset without a substring; stops at the first non-digit. The deprecated alias `parseIntAt` still compiles and warns. |
+| `parseDoubleAtByte(offset)` | Parses a JSON-style number at a **byte** offset without a substring. The deprecated alias `parseDoubleAt` still compiles and warns. |
 
 Details:
 
@@ -3721,15 +3744,18 @@ Details:
   walks a large buffer in a loop should use `byteIndexOf` plus `byteSlice`
   instead of `indexOf` plus `s[a:b]`, which would scan the buffer from the
   start for every slice.
-- `parseIntAt` accepts an optional `+`/`-` and decimal digits and stops at the
-  first other byte: `"v=-12x".parseIntAt(2)` is `-12` and `"7.9".parseIntAt(0)`
-  is `7`. `parseDoubleAt` follows the JSON number grammar (sign, digits,
-  optional fraction and exponent), so it stops before a trailing dot or an
-  incomplete exponent (`"1e".parseDoubleAt(0)` is `1.0`). Both require an
-  in-range byte offset, reject text with no digits/number at that offset and
-  answer `int` and `double` respectively. The AOT and WebAssembly backends scan
-  the source in place, so a numeric field costs no `byteSlice` allocation; the
-  double path uses the same correctly rounded parser as `double(string)`.
+- `parseIntAtByte` accepts an optional `+`/`-` and decimal digits and stops at
+  the first other byte: `"v=-12x".parseIntAtByte(2)` is `-12` and
+  `"7.9".parseIntAtByte(0)` is `7`. `parseDoubleAtByte` follows the JSON number
+  grammar (sign, digits, optional fraction and exponent), so it stops before a
+  trailing dot or an incomplete exponent (`"1e".parseDoubleAtByte(0)` is `1.0`).
+  Both require an in-range byte offset, reject text with no digits/number at
+  that offset and answer `int` and `double` respectively. The AOT and
+  WebAssembly backends scan the source in place, so a numeric field costs no
+  `byteSlice` allocation; the double path uses the same correctly rounded
+  parser as `double(string)`. `At` names a **byte** offset, like `byteAt`; the
+  deprecated spellings `parseIntAt`/`parseDoubleAt` are the same methods and
+  warn (docs/design-decisions.md D8).
 
 ```oskel
 assertEq("  hello  ".trim(), "hello");
@@ -3740,8 +3766,8 @@ assertEq("aé".byteLength, 3);
 assertEq("aé".byteAt(0), 97);
 assertEq("aé".byteIndexOf(10), 3);
 assertEq("aé".byteSlice(0, 1), "a");
-assertEq("v=-12x".parseIntAt(2), -12);
-assertEq("v=12.5x".parseDoubleAt(2), 12.5);
+assertEq("v=-12x".parseIntAtByte(2), -12);
+assertEq("v=12.5x".parseDoubleAtByte(2), 12.5);
 ```
 
 ---
@@ -4070,12 +4096,12 @@ are never a machine address the program can dereference.
 | `buffer(n)` | Allocates `n` zero-initialised bytes and returns a `ptr`. |
 | `bufferPtrAt(p, offset)` | A borrowed `ptr` to byte `offset` of a buffer; the handle owns nothing. |
 | `byteLen(p)` | Bytes the handle owns. |
-| `loadByte(p, i)` | Byte `0..255` at index `i` (bounds-checked). |
-| `storeByte(p, i, b)` | Writes a byte into a buffer. |
+| `byteLoad(p, i)` | Byte `0..255` at index `i` (bounds-checked). |
+| `byteStore(p, i, b)` | Writes a byte into a buffer. |
 | `intToPtr(n)` | Wraps an opaque integer token in a `ptr`. |
 | `ptrToInt(p)` | Reads the opaque integer token back. |
-| `doubleBits(x)` / `bitsDouble(n)` | Moves a binary64 IEEE-754 pattern between a `float`/`double` and an `int`. |
-| `floatBits(x)` / `bitsFloat(n)` | Moves a binary32 IEEE-754 pattern; `bitsFloat` returns a `float`. |
+| `doubleToBits(x)` / `bitsToDouble(n)` | Moves a binary64 IEEE-754 pattern between a `float`/`double` and an `int`. |
+| `floatToBits(x)` / `bitsToFloat(n)` | Moves a binary32 IEEE-754 pattern; `bitsToFloat` returns a `float`. |
 | `free(p)` | Releases the handle's storage. |
 | `cErrno()` / `cSetErrno(n)` | Reads and writes the C library's per-thread error slot (`errno`). Hosted images only: the slot belongs to the C library, and each one names its accessor differently (`__errno_location`, `__error`, `_errno`), so the compiler binds it. `std.clib` is the ergonomic surface over the pair. |
 
@@ -4148,13 +4174,13 @@ fn main() {
 
 `u64LE`/`u64BE` return the signed 64-bit `int` with those bytes: a value above
 `2^63-1` appears negative, and `i64LE`/`i64BE` are the same read. The float
-accessors go through the `floatBits`/`bitsFloat`/`doubleBits`/`bitsDouble`
+accessors go through the `floatToBits`/`bitsToFloat`/`doubleToBits`/`bitsToDouble`
 builtins: `f32` is stored as a binary32 bit pattern and returned as a `float`,
 `f64` as a binary64 returned as a `double`. `Reader` and `Writer` are cursors
 over either a `Buffer` or a `Span`; they check the range before moving, so a
 failed read or write leaves `position` unchanged.
 
-The module is pure Oskel over `buffer`, `bufferPtrAt`, `loadByte`, `storeByte`,
+The module is pure Oskel over `buffer`, `bufferPtrAt`, `byteLoad`, `byteStore`,
 `cstring`, `cstr`, `byteLen`, `free` and the four bit-cast builtins, so it
 behaves identically on the VM, under `oskel build` and on WebAssembly.
 
