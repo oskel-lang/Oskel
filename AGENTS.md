@@ -2004,6 +2004,12 @@ corpus are clean.
   the integer arithmetic and comparison helpers, `oskel_call`, a `print` over
   `str`/`int`/`bool`/`nil`, the globals table (seeded with `print`), the
   locals area and a `main` that preserves the callee-saved `x22`.
+  `oskel_call` preserves only `x29`/`x30`, so a builtin that needs a value
+  across it parks it in a frame slot: `pcall`'s handler record was kept in
+  `x23` and read back stale after the call, so the handler slot was restored
+  from garbage and `free` released it -- the symptom was a SIGSEGV inside
+  libc's cleanup *after* the program printed its result, not a fault in the
+  body.
   `arm64_runtime_test` checks the words, the object and the image on every host
   and runs a hello, an arithmetic, a loop and a bool/nil/branch fixture on an
   arm64 macOS host. **The target is on the CLI**: `emitNativeImage` dispatches
