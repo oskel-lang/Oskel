@@ -41,9 +41,9 @@
 #   1. `oskel build` exits 0 and writes the requested output,
 #   2. the generated binary runs and prints exactly the VM's output,
 #   3. the binary is statically linked (no dynamic dependencies) -- a check the
-#      ELF target can make with `ldd` and the PE target cannot, so it is guarded
-#      by `UNIX`. The PE is static by construction (kernel32.dll is its only
-#      import), so nothing is lost there.
+#      freestanding ELF target makes with `ldd`. The PE is static by
+#      construction (kernel32.dll is its only import), and macOS has neither a
+#      freestanding image nor `ldd`, so the check is Linux-only.
 
 if(NOT DEFINED OSKEL_EXE OR NOT DEFINED OSKEL_SCRIPT OR NOT DEFINED OSKEL_TEST_NAME)
   message(FATAL_ERROR "build_binary.cmake requires OSKEL_EXE, OSKEL_SCRIPT and OSKEL_TEST_NAME")
@@ -172,8 +172,9 @@ endif()
 
 # A freestanding ELF binary must not depend on a shared runtime. The PE target
 # has no `ldd` and needs none: a PE that imports only kernel32.dll is static by
-# construction.
-if(UNIX AND NOT OSKEL_BUILD_MODE STREQUAL "hosted")
+# construction. macOS has no freestanding image at all (its hosted image links
+# libSystem) and no `ldd`, so the assertion is Linux-only.
+if(UNIX AND NOT APPLE AND NOT OSKEL_BUILD_MODE STREQUAL "hosted")
   execute_process(
     COMMAND ldd "${out}"
     RESULT_VARIABLE ldd_exit

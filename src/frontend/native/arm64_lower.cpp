@@ -4011,6 +4011,7 @@ void emitAssertBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, cons
   Encoder::Label pass = e.newLabel();
   Encoder::Label fail = e.newLabel();
   Encoder::Label noMsg = e.newLabel();
+  Encoder::Label fixed = e.newLabel();
   Encoder::Label failArityLow = e.newLabel();
   Encoder::Label failArityHigh = e.newLabel();
   e.bind(label);
@@ -4047,6 +4048,25 @@ void emitAssertBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, cons
   e.movReg(2, kGlobalsBase);
   e.b(rt.fail);
   e.bind(noMsg);
+  // `assert(false, value)` renders a non-string value through `str`, exactly
+  // like the VM; only the no-message form falls back to the fixed sentence.
+  e.cmpImm(20, 2);
+  e.bCond(Encoder::Lt, fixed);
+  e.subImm(31, 31, 16);
+  e.ldrUoff(9, 19, 16);
+  e.strUoff(9, 31, 0);
+  e.ldrUoff(9, 19, 24);
+  e.strUoff(9, 31, 8);
+  e.addImm(0, 31, 0);  // mov x0, sp (movReg would name xzr)
+  e.movz(1, 1);
+  e.bl(rt.toStr);
+  e.addImm(31, 31, 16);
+  e.movReg(9, 1);  // the rendered AotString*
+  e.ldrUoff(1, 9, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.addImm(0, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.movReg(2, kGlobalsBase);
+  e.b(rt.fail);
+  e.bind(fixed);
   emitFailCall(e, rt.fail, failed);
   e.bind(failArityLow);
   emitArityFailCall(e, rt.arityFail, arity);

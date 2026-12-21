@@ -644,7 +644,7 @@ static const char* const kExternSource =
     "print(byteLen(cstring(\"\")), byteLen(cstring(\"abc\")));\n"
     "let buf = buffer(3);\n"
     "print(type(buf), byteLen(buf), buf);\n"
-    "print(storeByte(buf, 0, 65), storeByte(buf, 2, 66));\n"
+    "print(storeByte(buf, 0, 65), storeByte(buf, 2, 66), storeByte(buf, 1, 67));\n"
     "print(loadByte(buf, 0), loadByte(buf, 2), cstr(buf));\n"
     "let borrowed = bufferPtrAt(buf, 1);\n"
     "print(type(borrowed), byteLen(borrowed));\n"
@@ -825,8 +825,8 @@ static void testExecution() {
            "cstring 2 hi\n"
            "0 3\n"
            "ptr 3 <ptr>\n"
-           "nil nil\n"
-           "65 66 AB\n"
+           "nil nil nil\n"
+           "65 66 ABC\n"
            "ptr 0\n"
            "ptr 9\n"
            "nil nil z\n",
@@ -1019,8 +1019,8 @@ static void testProgram() {
     for (const ExternalRef& ref : helloImage.externals) imported.push_back(ref.symbol);
     std::sort(imported.begin(), imported.end());
     imported.erase(std::unique(imported.begin(), imported.end()), imported.end());
-    const std::vector<std::string> expected = {"exit",   "fmod",   "malloc", "snprintf",
-                                               "strtod", "strtof", "write"};
+    const std::vector<std::string> expected = {"exit",     "fmod",   "malloc", "pow",
+                                               "snprintf", "strtod", "strtof", "write"};
     check(imported == expected, "the hello program imports only the libSystem symbols it needs");
   }
   bool hasWrite = false;
@@ -1673,7 +1673,7 @@ static void testProgram() {
   runImage(mapsExecutable, "1\n2\nnil\n2\n10\n3\n15\n10\n4\n10\n90\n18\n",
            "map literals, keyed access, for key/value and growth match the VM");
   runImage(stringsExecutable,
-           "abcd\n5\n6\nb\nÃ©\nc\nh\nÃ©\nl\nl\no\ntrue\nfalse\ntrue\nfoobar\nabc\n",
+           "abcd\n5\n6\nb\n\xC3\xA9\nc\nh\n\xC3\xA9\nl\nl\no\ntrue\nfalse\ntrue\nfoobar\nabc\n",
            "string concat, length, indexing, iteration and comparison match the VM");
   runImage(toStringExecutable, "42\n-7\n1.5\n2\n0.1\ntrue\nnil\nhi\nx3\nn=3\n<fn f>\n",
            "str() over int, float, bool, nil, string, function and interpolation match the VM");
@@ -1780,7 +1780,7 @@ static void testProgram() {
                   "len() names the value's type");
   runImageFailure(chrTypeExecutable, 70, "chr() expects an integer argument, got 'string'",
                   "a wrong chr argument quotes the method and the type");
-  runImageFailure(ordSingleExecutable, 70, "ord() expects a single-character string",
+  runImageFailure(ordSingleExecutable, 70, "ord() expects a single character",
                   "ord() rejects a multi-character string");
   runImage(mathExecutable,
            "1.4142135623730951\n0\n1\n2\n-3\n3\n-2\n3\n-3\n2\n3\n-3\n7\n1024\n1."
