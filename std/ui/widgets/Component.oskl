@@ -34,6 +34,14 @@ class Component implements contracts.Widget {
   // ticks (a headless test, a static render) snaps straight to the state, so
   // its display list stays deterministic.
   hoverT: double = 0.0;
+  // Row hover fade. A widget that paints rows reads it through
+  // `internal.rowHoverAlpha`, which blends the row under the pointer in and the
+  // one it left out; `internal.tickRow` is the only writer, so a tree nobody
+  // ticks keeps the settled value and a headless render is unchanged.
+  rowPrev: int = -1;
+  rowTracked: int = -1;
+  rowT: double = 1.0;
+  rowAt: double = -1.0;
   pressT: double = 0.0;
   transitionMs: int = 120;
   // When the current transition was last advanced, in `clock()` seconds; a
