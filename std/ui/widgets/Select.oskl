@@ -16,7 +16,8 @@ import std.ui.widgets.internal as internal;
  * and keeps the list open, and `onSelectionChange(indexes)` receives the
  * selected option indexes. `withSearchable` adds a filter row to the expanded
  * list; `insertText`/`search` feed it from the window loop, and Return selects
- * the highlighted match.
+ * the highlighted match. `withSearchMode("fuzzy")` matches the query's
+ * characters in order instead of requiring a contiguous substring.
  */
 class Select extends Component implements contracts.Interactive {
   options: array;
@@ -26,6 +27,7 @@ class Select extends Component implements contracts.Interactive {
   selectedItems: array = [];
   onSelectionChange: function = nil;
   searchable: bool = false;
+  searchMode: string = "substring";
   query: string = "";
   filtered: array = [];
   expanded: bool = false;
@@ -118,11 +120,31 @@ class Select extends Component implements contracts.Interactive {
     let needle = self.query.lower();
     var i = 0;
     while (i < len(self.options)) {
-      if (needle == "" || self.options[i].lower().contains(needle)) {
+      if (self._matches(self.options[i], needle)) {
         self.filtered[len(self.filtered)] = i;
       }
       i = i + 1;
     }
+  }
+
+  fn _matches(text: string, needle: string): bool {
+    if (needle == "") {
+      return true;
+    }
+    let haystack = text.lower();
+    if (self.searchMode != "fuzzy") {
+      return haystack.contains(needle);
+    }
+    var at = 0;
+    for ch in haystack {
+      if (at < len(needle) && ch == needle[at]) {
+        at = at + 1;
+      }
+      if (at == len(needle)) {
+        break;
+      }
+    }
+    return at == len(needle);
   }
 
   fn _rowCount(): int {
@@ -211,6 +233,14 @@ class Select extends Component implements contracts.Interactive {
     if (!enabled) {
       self.query = "";
     }
+    self._filter();
+    return self;
+  }
+
+  /** Returns the widget with `mode` search; `"fuzzy"` matches the query's
+   * characters in order, and any other value keeps the substring filter. */
+  fn withSearchMode(mode: string) {
+    self.searchMode = mode == "fuzzy" ? "fuzzy" : "substring";
     self._filter();
     return self;
   }

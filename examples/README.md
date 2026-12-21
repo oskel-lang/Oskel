@@ -290,6 +290,10 @@ Expand a group to preview each program. Follow its filename to read the source.
 
 ![Moving team members between two lists](ui/screenshots/transfer_list.png)
 
+#### [`ui/select_fuzzy.oskl`](ui/select_fuzzy.oskl)
+
+![Fuzzy search matching Apple, Grape and Pineapple for ape](ui/screenshots/select_fuzzy.gif)
+
 </details>
 
 <details>

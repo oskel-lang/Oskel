@@ -1409,9 +1409,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
    a descendant has focus); image fitting (`fill`, `contain`, `cover`) and the
    dirty-region redraw are done. See `docs/sdl.md` and `docs/ui.md`.
 
-   What is left, named rather than assumed: `Select`'s search is a
-   case-insensitive substring with no fuzzy or regular-expression form, and
-   `Slider` is integer-only (`DoubleSlider` is the floating-point widget).
+   What is left, named rather than assumed: `Select`'s search supports
+   case-insensitive substring and ordered fuzzy matching through
+   `withSearchMode("fuzzy")`, but no regular-expression form, and `Slider` is
+   integer-only (`DoubleSlider` is the floating-point widget).
    `TreeView` is no longer on this list: it counts the expanded rows and
    collects only the visible range, so it allocates the rows in the viewport
    rather than the whole tree. The rest of the `Limits` section in `docs/ui.md`

@@ -15,7 +15,8 @@ collapsed; while expanded they move the highlighted option.
 and keeps the list open, and `onSelectionChange(indexes)` receives the
 selected option indexes. `withSearchable` adds a filter row to the expanded
 list; `insertText`/`search` feed it from the window loop, and Return selects
-the highlighted match.
+the highlighted match. `withSearchMode("fuzzy")` matches the query's
+characters in order instead of requiring a contiguous substring.
 
 **Fields**
 
@@ -53,6 +54,7 @@ the highlighted match.
 - `selectedItems: array`
 - `onSelectionChange: function`
 - `searchable: bool`
+- `searchMode: string`
 - `query: string`
 - `filtered: array`
 - `expanded: bool`
@@ -198,6 +200,11 @@ Returns the widget accepting multiple selections.
 #### `withSearchable(enabled: bool)`
 
 Returns the widget with search on or off.
+
+#### `withSearchMode(mode: string)`
+
+Returns the widget with `mode` search; `"fuzzy"` matches the query's
+characters in order, and any other value keeps the substring filter.
 
 #### `withStyle(background: int, borderColor: int, hoverBackground: int, activeBackground: int, color: int, activeColor: int)`
 

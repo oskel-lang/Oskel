@@ -31,6 +31,13 @@ may change between minor versions.
   `ui.tickAnimations` advances the fades and keeps the frame alive while one
   is in flight; a disabled control still switches at once, and a tree nobody
   ticks snaps, so a headless render stays deterministic.
+- **`Select.withSearchMode("fuzzy")`.** A searchable `Select` can now match
+  the query's characters in order instead of requiring a contiguous substring,
+  so `ape` finds `Apple`, `Grape` and `Pineapple` while the default substring
+  mode finds only `Grape`. Matching stays case-insensitive, the option order is
+  preserved, and an unknown mode keeps the substring filter. The example is
+  `examples/ui/select_fuzzy.oskl`; the VM, native and WebAssembly fixture is
+  `tests/native_build_ui_application.oskl`.
 - **`std.collections` gains `Table`, `TrieSet` and `SortedMultiSet`.**
   `Table` indexes cells by a row and a column key, keeps both key orders and
   answers rows, columns, cell sets, counts and `transpose()`. `TrieSet` is the

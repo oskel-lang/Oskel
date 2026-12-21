@@ -108,6 +108,9 @@ EXAMPLES = [
     ("search_field", ROOT / "examples/ui/search_field.oskl",
      "Oskel search",
      ROOT / "examples/ui/screenshots/search_field.png"),
+    ("select_fuzzy", ROOT / "examples/ui/select_fuzzy.oskl",
+     "Oskel fuzzy select",
+     ROOT / "examples/ui/screenshots/select_fuzzy.png"),
     ("password_field", ROOT / "examples/ui/password_field.oskl",
      "Oskel password field",
      ROOT / "examples/ui/screenshots/password_field.png"),
@@ -193,6 +196,11 @@ GIFS = {
     "table_typed_sort": (
         ROOT / "examples/ui/table_typed_sort.oskl",
         ROOT / "examples/ui/screenshots/table_typed_sort.gif",
+        (0, 1, 2, 3, 2, 1, 0),
+    ),
+    "select_fuzzy": (
+        ROOT / "examples/ui/select_fuzzy.oskl",
+        ROOT / "examples/ui/screenshots/select_fuzzy.gif",
         (0, 1, 2, 3, 2, 1, 0),
     ),
     "menu_typeahead": (

@@ -1,0 +1,60 @@
+// A searchable Select in fuzzy mode: the query's characters may be separated,
+// so "ape" matches Apple, Grape and Pineapple while the substring mode only
+// matches Grape.
+//
+//   oskel examples/ui/select_fuzzy.oskl
+//   oskel examples/ui/select_fuzzy.oskl --dump 1
+//   python3 tools/capture_ui_screenshots.py --only select_fuzzy --gif
+//
+// `--dump <n>` selects the frame: 0 closed, 1 fuzzy "ape", 2 substring "ape",
+// 3 fuzzy with the query cleared.
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 380;
+const HEIGHT = 380;
+
+let options = ["Apple", "Banana", "Grape", "Orange", "Pineapple", "Cherry"];
+let select = ui.Select(options, 0, nil).withSearchable(true).withSearchMode("fuzzy");
+let root = ui.Window("Oskel fuzzy select", WIDTH, HEIGHT,
+ui.Padding(24, ui.Column(12, [
+ui.Text("Fuzzy: ape matches Apple, Grape and Pineapple.", 14),
+ui.Text("Substring: the same query matches only Grape.", 12),
+select,
+])));
+
+let argv = args();
+var dump = false;
+var action = 1;
+if (len(argv) > 0 && argv[0] == "--dump") {
+  dump = true;
+  if (len(argv) > 1) {
+    action = int(argv[1]);
+  }
+}
+if (dump) {
+  if (action == 1) {
+    _ = select.search("ape");
+  } else if (action == 2) {
+    _ = select.search("ape");
+    _ = select.withSearchMode("substring");
+  } else if (action == 3) {
+    _ = select.search("ape");
+    _ = select.clearSearch();
+  }
+}
+ui.layout(root, WIDTH, HEIGHT);
+
+if (dump) {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+    "select": ui.describe(root),
+  }));
+} else {
+  ui_window.run("Oskel fuzzy select", root, WIDTH, HEIGHT, 0);
+}
