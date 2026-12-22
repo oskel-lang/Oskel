@@ -264,7 +264,7 @@ struct FunctionBuilder {
           inst.op = Op::ConstInt;
           inst.imm = value.asInt();
         } else if (value.isFloat()) {
-          inst.op = Op::ConstDouble;
+          inst.op = Op::ConstFloat;
           inst.fimm = value.asFloat();
         } else if (value.isDouble()) {
           inst.op = Op::ConstDouble;
@@ -697,6 +697,7 @@ std::string renderInst(const Inst& inst, const std::vector<int>& preds,
     case Op::ConstInt:
       out += " " + std::to_string(inst.imm);
       break;
+    case Op::ConstFloat:
     case Op::ConstDouble: {
       char buffer[64];
       std::snprintf(buffer, sizeof(buffer), "%.17g", inst.fimm);
@@ -797,6 +798,8 @@ const char* opName(Op op) {
       return "const.int";
     case Op::ConstDouble:
       return "const.double";
+    case Op::ConstFloat:
+      return "const.float";
     case Op::ConstStr:
       return "const.str";
     case Op::ConstBool:
@@ -1860,6 +1863,7 @@ bool droppable(const Inst& inst) {
   switch (inst.op) {
     case Op::ConstInt:
     case Op::ConstDouble:
+    case Op::ConstFloat:
     case Op::ConstStr:
     case Op::ConstBool:
     case Op::ConstNil:

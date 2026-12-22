@@ -50,10 +50,17 @@ enum class Op : std::uint8_t {
    * (`demotePhis` does it for every phi), and the numbering is its own space.
    */
   SlotAddr,
-  Load,          // results[0] = *operands[0]
-  Store,         // *operands[1] = operands[0]
-  ConstInt,      // results[0] = imm
-  ConstDouble,   // results[0] = fimm
+  Load,         // results[0] = *operands[0]
+  Store,        // *operands[1] = operands[0]
+  ConstInt,     // results[0] = imm
+  ConstDouble,  // results[0] = fimm
+  /**
+   * results[0] = a `float`: the tag says so even though the payload is
+   * binary64, because every engine holds a `float` widened to a double and
+   * `type()` reports the declared width. Lifting it to `ConstDouble` would
+   * make the emitter tag it `double`.
+   */
+  ConstFloat,
   ConstStr,      // results[0] = text
   ConstBool,     // results[0] = imm != 0
   ConstNil,      // results[0] = nil
