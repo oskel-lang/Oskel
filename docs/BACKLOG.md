@@ -1436,13 +1436,24 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     The emitter's scalar slice has landed (`docs/aot-ir.md` §13.3):
     `$OSKEL_IR_EMIT=1` makes `emitBodies` build the root chunk and every proto
     body from the IR (`emitIrBody`/`emitIrFunctionBody`), sharing every other
-    step of the image with the bytecode path. Over the 419 fixtures this host
-    runs on the VM, 34 print identically, 385 are refused by name with exit 65
-    and none diverges; `member.get` (118), `new.table` (94), the unbound class
-    method body (60) and a capturing closure (26) are the next rows. Windows is
-    refused until the IR bodies publish their `.pdata` ranges. What is left is
-    the rest of the rows, then the gate the contract asks for: the 142 parity
-    fixtures and the 254 `native_build_*` files green with the flag on.
+    step of the image with the bytecode path, and the collection slice has
+    landed on top of it (§13.4): `new.table`, `index.get`/`set`,
+    `member.get`/`set` and `iter`, which is the whole container surface. Over
+    the 419 fixtures this host runs on the VM, 109 print identically, 310 are
+    refused by name with exit 65 and none diverges; a capturing closure (173,
+    which is what the callback methods need), the unbound class method body
+    (60), `args` (6) and a variadic proto (4) are the next rows. The corpus
+    sweep that measured this is what found two defects the slice's own fixture
+    could not see: the x86-64 string binder table was two names short of
+    `include/native/methods.h` (the selector fallthrough answered
+    `parseIntAt`/`parseDoubleAt` with `byteSlice`'s body, in *both* engines) and
+    `inferExprType` checked a member's raw name against the builtin vocabulary,
+    so a canonical spelling compiled as a call and was rejected as a value.
+    Both are fixed, and `check_method_parity` now reads the four x86-64 binder
+    tables as well. Windows is refused until the IR bodies publish their
+    `.pdata` ranges. What is left is the rest of the rows, then the gate the
+    contract asks for: the 142 parity fixtures and the 254 `native_build_*`
+    files green with the flag on.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 

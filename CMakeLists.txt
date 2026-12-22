@@ -2011,14 +2011,27 @@ if(BUILD_TESTING)
   # must print what the VM and the bytecode image print, and a row outside the
   # slice must be refused by name. The image it builds is x86-64 freestanding
   # (hosted on macOS), so the test runs where that image can execute.
+  #
+  # One fixture is not a gate: the first two collection rows cost a nested
+  # loop's cursor re-seeding and a bound-method table entry the vocabulary had
+  # and the table did not, and neither showed on the scalar fixture the slice
+  # shipped with. The set covers every shape the emitter lowers -- scalars,
+  # control flow, the four iterables, the collection and string method
+  # surfaces, structural equality, and the `At` pair the member-value path
+  # resolves.
   if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE) AND
      CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
-    add_test(NAME ir_emitter
-      COMMAND ${CMAKE_COMMAND}
-        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
-        "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}/ir-emitter"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/ir_emitter.cmake")
+    foreach(ir_fixture IN ITEMS
+        ir_emitter_scalar ir_emitter_collections 03_control native_build_for_in
+        native_build_string_methods native_build_parse_at 43_cyclic_equality)
+      add_test(NAME ir_emitter.${ir_fixture}
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+          "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}/ir-emitter"
+          "-DFIXTURE=${ir_fixture}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/ir_emitter.cmake")
+    endforeach()
   endif()
 
   # --- Version consistency: `oskel --version` matches the declared version ---

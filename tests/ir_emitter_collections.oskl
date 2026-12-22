@@ -1,0 +1,63 @@
+// The AOT IR emitter's collection surface (docs/aot-ir.md §13.3): an array and a
+// map literal, the index and member forms, `for-in` over an array, a map, a
+// range and a `k, v` pair, membership, and the bound methods that a call site
+// resolves. `tests/ir_emitter.cmake` builds this file with the emitter on and
+// compares it with the VM, so every line here is an assertion on the lowered
+// code -- the nested loops in particular, because a cursor the emitter does not
+// re-seed from its operand replays the previous loop's end position.
+
+var xs = [3, 1, 4, 1, 5];
+print(xs, len(xs));
+print(xs[0], xs[4], xs[-1]);
+
+xs.push(9);
+xs.unshift(0);
+print(xs, xs.pop(), xs.shift());
+
+print(xs.slice(1, 3), xs.reversed(), xs.contains(4), xs.indexOf(1));
+print(xs.join("-"), xs.sum());
+
+var m = {"a": 1, "b": 2};
+m["c"] = 3;
+m.d = 4;
+print(m, m["a"], m.d, len(m), m.has("c"), m.get("z"));
+
+for v in xs {
+  if (v > 4) {
+    print("big", v);
+  }
+}
+for k, v in m {
+  print(k, v);
+}
+for n in 1..=3 {
+  print("range", n);
+}
+
+// Nested loops over the same array: each cursor must start where its own
+// operand says, not where the last loop over the same code left off.
+var pairs = 0;
+for a in [1, 2] {
+  for b in [10, 20] {
+    pairs = pairs + a * b;
+  }
+}
+print("pairs", pairs);
+
+// A member read is a value: the bound method has to be the one the name names.
+let up = "ab".upper;
+print(up(), "Ab".lower(), " pad ".trim(), "a-b".split("-"));
+let at = "12 rest".parseIntAtByte;
+print(at(0), "x12".parseIntAtByte(1), "12.5".parseDoubleAtByte(0));
+
+// Membership and equality over the two containers.
+print(2 in [1, 2, 3], "b" in m, "zz" in m);
+print([1, 2] == [1, 2], {"a": 1} == {"a": 1}, xs == xs);
+
+var grid = [[1, 2], [3, 4]];
+for row in grid {
+  for cell in row {
+    print("cell", cell);
+  }
+}
+print(repr(grid), str(m));

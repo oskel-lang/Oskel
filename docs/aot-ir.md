@@ -561,6 +561,56 @@ proto, and the IR bodies do not publish their ranges yet, so
 handler would walk them wrongly. A freestanding Linux image and a hosted image
 on either Unix carry no such record and run the IR path as it is.
 
+### 13.4 The collection slice, as landed
+
+The second slice lowers the rows a container needs, and with them the whole
+collection surface: `new.table` (array and map literal, with the `$class$fields`
+builder's entries), `index.get`/`index.set` (`INDEX_GET`/`INDEX_SET`),
+`member.get`/`member.set` (`GETTABLE`/`SETTABLE` through `rank - 1`, in the
+bytecode's own order) and `iter` (`ITER_NEW`/`ITER_NEXT`, the four-word results
+of which are *copied* into their value slots outright). `iter` is where the
+first regression of the slice came from: an instruction that produces several
+results assigns every one of them, and a translator that stores only the loop
+variable leaves the cursor slots dead, so they were initialized from the operand
+alone -- and a `for-in` nested inside another loop over the same code inherited
+the outer loop's end position. The copy is what makes the cursor a value the IR
+carries, `pair 90` where the untranslated form printed `30`.
+
+`member.get` is the other half of the slice's cost: 118 fixtures reach it through
+the bound-method value path, and it exposes every table the binder keeps. Two
+defects fell out of running the corpus (see §15):
+
+* the x86-64 bound-method binder's **string table** listed 22 of the
+  vocabulary's 24 names -- `parseIntAt` and `parseDoubleAt` were missing, and the
+  binder's selector fallthrough answered them with the *last* entry's body, so
+  `"12".parseIntAt(0)` called `byteSlice` and every fixture that read one failed
+  with `method is not available in this image`. `check_method_parity` now reads
+  the four tables out of `runtime.cpp` and compares them with
+  `include/native/methods.h`, which is what would have caught it when `reverse`,
+  `clone` and the `At` pair were added;
+* the *canonical* spelling of a renamed member (`s.parseIntAtByte`) was accepted
+  as a call (`s.parseIntAtByte(0)`) and rejected as a value
+  (`let f = s.parseIntAtByte`), because `inferExprType` checked
+  `member->name` against the builtin vocabulary without resolving the alias the
+  compiler applies on the compile path. It resolves it now, so both forms agree.
+
+The gate is one CTest per fixture -- `ir_emitter.<name>` -- over
+`ir_emitter_scalar`, `ir_emitter_collections`, `03_control`,
+`native_build_for_in`, `native_build_string_methods`, `native_build_parse_at`
+and `43_cyclic_equality`. One fixture is not a gate: the nested-loop cursor and
+the binder entry both survived a corpus of exactly one scalar file. Each test
+compares the VM, the bytecode image and the IR image byte for byte, and asserts
+that a row outside the slice (a closure that captures an upvalue) is refused by
+name with exit 65 and no image.
+
+Measured over the corpus (the 419 fixtures this host can run on the VM):
+**109 print identically, 310 are refused by name and 0 diverge**. The refusals
+are now dominated by the rows §13.2 names as the next slice: a capturing closure
+(173 -- the callback methods `map`/`filter`/`each` need it), an unbound class
+method body (60), `args` (6) and a variadic proto (4); the hosted-only refusals
+(`std.thread`, `dlopen`, `std.internal.net`, `export fn`, `std.clib`) fire before
+the emitter.
+
 ## 14. Dumping the IR (`--emit-ir`)
 
 `oskelc --emit-ir <file.oskl> [-o <out>] [--promote] [--optimize] [--slots]`
@@ -618,7 +668,7 @@ compile does not build it and the shipped image is unchanged.
 |---|---|---|
 | 0 | `perf record` on the 35 s lowering (BACKLOG §6 item 68) and a runtime profile of `classes`/`arrays` | **done for the lowering**: `gprof` named two quadratic passes, both fixed, 35 847 ms -> 1 722 ms with a byte-identical object (§6 #68 is closed). The runtime half of the profile is still open. |
 | 1a | the lift + the verifier + `--emit-ir`, memory SSA, no emitter | **done**: every fixture in `tests/`, `examples/` and `std/` lifts and verifies (`ir_test`, `emit_ir`); 342 600 lines of IR for `native_build_ui.oskl` in 1.1 s |
-| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag (**the scalar slice is done**, §13.3) | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: 142 `oskel_aot_parity_fixtures` and the 254 `native_build_*` files green; `message_parity`, `builtin_catalogue`, `method_parity` green; image identical or an explicit re-baseline list |
+| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag (**the scalar slice is done**, §13.3, **and the collection slice**, §13.4) | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: `ir_emitter.<fixture>` over seven fixtures (scalars, collections, nested control flow, the four iterables, the string and collection method surfaces, structural equality, the `At` pair) with the VM, the bytecode image and the IR image byte for byte, plus a named refusal for a row outside the slice; `message_parity`, `builtin_catalogue`, `method_parity` green (the last one now also reads the x86-64 binder tables) |
 | 2 | port the passes of §12 one by one, delete the bytecode version | parity plus no benchmark regression |
 | 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target), `arrays` <= 4 ms, `arith` not worse, `classes` <= 30 ms |
 | 4 | arm64 and WASM consume the same IR | one place per optimization; arm64 stops starting from the slow baseline |

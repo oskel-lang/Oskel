@@ -14,7 +14,13 @@ if(NOT DEFINED BUILD_DIR)
   message(FATAL_ERROR "ir_emitter: BUILD_DIR is not set")
 endif()
 
-set(fixture "${ROOT}/tests/ir_emitter_scalar.oskl")
+if(NOT DEFINED FIXTURE)
+  set(FIXTURE "ir_emitter_scalar")
+endif()
+set(fixture "${ROOT}/tests/${FIXTURE}.oskl")
+if(NOT EXISTS "${fixture}")
+  message(FATAL_ERROR "ir_emitter: '${fixture}' does not exist")
+endif()
 file(MAKE_DIRECTORY "${BUILD_DIR}")
 
 function(run_reference out_var)
@@ -56,8 +62,8 @@ function(build_and_run image flag out_var)
 endfunction()
 
 run_reference(reference)
-build_and_run("${BUILD_DIR}/ir_emitter-bytecode" FALSE bytecode_out)
-build_and_run("${BUILD_DIR}/ir_emitter-ir" TRUE ir_out)
+build_and_run("${BUILD_DIR}/${FIXTURE}-bytecode" FALSE bytecode_out)
+build_and_run("${BUILD_DIR}/${FIXTURE}-ir" TRUE ir_out)
 
 if(NOT bytecode_out STREQUAL reference)
   message(FATAL_ERROR "ir_emitter: the bytecode image diverged from the VM\n"
@@ -69,13 +75,17 @@ if(NOT ir_out STREQUAL reference)
 endif()
 
 # A row outside the slice is refused with the exit code the CLI documents for a
-# lowering failure, and the reason names it. An array literal needs `NEWTABLE`,
-# which PHASE 1 does not lower.
-set(unsupported "${BUILD_DIR}/ir_emitter-unsupported.oskl")
-file(WRITE "${unsupported}" "let xs = [1, 2, 3];\nprint(xs);\n")
+# lowering failure, and the reason names it. A closure that captures an upvalue
+# is the row §13.2 records as unlowered (`CLOSURE` over a cell); an array
+# literal used to be, and slice 2 made it a supported row, so this check is what
+# keeps a refusal from becoming a mis-compiled image when the slice grows.
+set(unsupported "${BUILD_DIR}/${FIXTURE}-unsupported.oskl")
+file(WRITE "${unsupported}"
+  "fn make(): int {\n  let n = 2;\n  let g = () => n + 1;\n  return g();\n}\nprint(make());\n")
+file(REMOVE "${BUILD_DIR}/${FIXTURE}-unsupported")
 execute_process(
   COMMAND "${CMAKE_COMMAND}" -E env "OSKEL_IR_EMIT=1" "${OSKEL_EXE}" build -o
-          "${BUILD_DIR}/ir_emitter-unsupported" "${unsupported}"
+          "${BUILD_DIR}/${FIXTURE}-unsupported" "${unsupported}"
   OUTPUT_VARIABLE refused_out
   ERROR_VARIABLE refused_err
   RESULT_VARIABLE refused_rc)
@@ -86,6 +96,6 @@ endif()
 if(NOT refused_err MATCHES "AOT IR emitter: .* is not lowered yet")
   message(FATAL_ERROR "ir_emitter: the refusal does not name the row\n${refused_err}")
 endif()
-if(EXISTS "${BUILD_DIR}/ir_emitter-unsupported")
+if(EXISTS "${BUILD_DIR}/${FIXTURE}-unsupported")
   message(FATAL_ERROR "ir_emitter: a refused build wrote an image")
 endif()

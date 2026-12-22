@@ -7293,6 +7293,20 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
   blockLabels.reserve(fn.blocks.size());
   for (std::size_t b = 0; b < fn.blocks.size(); ++b) blockLabels.push_back(cg.newLabel());
 
+  // Which values something reads. `for v in xs` and `for k, v in xs` lift to
+  // the same instruction, and the runtime tells them apart by the value slot's
+  // address (null when the loop binds no value), so the emitter recovers the
+  // distinction the lift dropped: a paired value nothing reads is the `d < 0`
+  // case.
+  std::vector<char> read(fn.values.size(), 0);
+  for (const ir::Block& block : fn.blocks) {
+    for (const ir::Inst& inst : block.insts) {
+      for (const int operand : inst.operands) {
+        if (operand >= 0 && operand < static_cast<int>(read.size())) read[operand] = 1;
+      }
+    }
+  }
+
   const std::int64_t fileRegisters = static_cast<std::int64_t>(layout.slots());
   auto slotOf = [&](int value) {
     if (value < 0 || value >= static_cast<int>(fn.values.size())) {
@@ -7520,6 +7534,92 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           cg.leaMem(X64Reg::Rcx, kFileBase, slotOffset(base));
           cg.callLabel(rt.call);
           storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx);
+          break;
+        }
+        case ir::Op::ArenaMark:
+          // The mark is the bump cursor as an int; only the release needs a
+          // helper, because the clamp it does is longer than the inline tier.
+          cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Int));
+          storeValue(cg, slotOf(dst), kTmpTag, kAotArenaCursor);
+          break;
+        case ir::Op::ArenaRelease:
+          loadSlotRaw(cg, slotOf(inst.operands.at(0)), kTmpTag, X64Reg::Rdi);
+          cg.callLabel(rt.arenaRewind);
+          break;
+        case ir::Op::NewTable:
+          // A fresh array (`imm == 0`) or map (`imm == 1`); `imm2` is the
+          // literal's element or entry count, which the runtime only uses to
+          // pre-size the block.
+          cg.movImm(X64Reg::Rdi, inst.imm);
+          cg.movImm(X64Reg::Rsi, inst.imm2);
+          cg.callLabel(rt.tableNew);
+          storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx);
+          break;
+        case ir::Op::IndexGet:
+          loadSlotRaw(cg, slotOf(inst.operands.at(0)), X64Reg::Rdi, X64Reg::Rsi);
+          loadSlotRaw(cg, slotOf(inst.operands.at(1)), X64Reg::Rdx, X64Reg::Rcx);
+          cg.callLabel(rt.tableGet);
+          storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx);
+          break;
+        case ir::Op::IndexSet:
+          loadSlotRaw(cg, slotOf(inst.operands.at(0)), X64Reg::Rdi, X64Reg::Rsi);
+          loadSlotRaw(cg, slotOf(inst.operands.at(1)), X64Reg::Rdx, X64Reg::Rcx);
+          loadSlotRaw(cg, slotOf(inst.operands.at(2)), X64Reg::R8, X64Reg::R9);
+          cg.callLabel(rt.tableSet);
+          break;
+        case ir::Op::MemberGet:
+        case ir::Op::MemberSet: {
+          // The name is a string value in rdx:rcx, the same shape the dynamic
+          // index form uses, so one helper serves both.
+          StringConstant name{cg.newLabel(), inst.text};
+          loadSlotRaw(cg, slotOf(inst.operands.at(0)), X64Reg::Rdi, X64Reg::Rsi);
+          cg.movImm(X64Reg::Rdx, static_cast<std::int64_t>(AotTag::Str));
+          cg.leaRipLabel(X64Reg::Rcx, name.label);
+          stringConstants.push_back(std::move(name));
+          if (inst.op == ir::Op::MemberSet) {
+            loadSlotRaw(cg, slotOf(inst.operands.at(1)), X64Reg::R8, X64Reg::R9);
+            cg.callLabel(rt.memberSet);
+          } else {
+            cg.callLabel(rt.memberGet);
+            storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx);
+          }
+          break;
+        }
+        case ir::Op::In:
+          loadSlotRaw(cg, slotOf(inst.operands.at(0)), X64Reg::Rdi, X64Reg::Rsi);
+          loadSlotRaw(cg, slotOf(inst.operands.at(1)), X64Reg::Rdx, X64Reg::Rcx);
+          cg.callLabel(rt.contains);
+          storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx);
+          break;
+        case ir::Op::Iter: {
+          // `oskel_iter_next(cursor address, iterable, value slot or null)`
+          // answers the item in rax:rdx and the done flag in r8, and writes the
+          // advanced cursor and the paired value straight into their slots --
+          // the frame is where both live, so no copy back is needed.
+          const int item = inst.results.at(0);
+          const int paired = inst.results.at(1);
+          const int done = inst.results.at(2);
+          const int cursor = inst.results.at(3);
+          // The helper reads *and* advances the cursor through one address,
+          // because the bytecode keeps it in one register. Here the incoming
+          // cursor is an SSA name and the advanced one another, so the operand
+          // is copied into the result's slot first: handing over the result's
+          // slot alone leaves the helper reading whatever the last loop over
+          // the same code left there, which is a stale end position the second
+          // time an enclosing loop re-enters.
+          loadSlotRaw(cg, slotOf(inst.operands.at(1)), kTmpTag, kTmpPayload);
+          storeRaw(slotOf(cursor), kTmpTag, kTmpPayload);
+          loadSlotRaw(cg, slotOf(inst.operands.at(0)), X64Reg::Rsi, X64Reg::Rdx);
+          cg.leaMem(X64Reg::Rdi, kFileBase, slotOffset(slotOf(cursor)));
+          if (read.at(static_cast<std::size_t>(slotOf(paired)))) {
+            cg.leaMem(X64Reg::Rcx, kFileBase, slotOffset(slotOf(paired)));
+          } else {
+            cg.xorReg(X64Reg::Rcx, X64Reg::Rcx);
+          }
+          cg.callLabel(rt.iterNext);
+          storeValue(cg, slotOf(item), X64Reg::Rax, X64Reg::Rdx);
+          cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Bool));
+          storeValue(cg, slotOf(done), kTmpTag, X64Reg::R8);
           break;
         }
         case ir::Op::Closure: {
