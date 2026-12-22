@@ -573,12 +573,17 @@ if(OSKEL_ENABLE_TLS)
       # `find_package` reports the development symlink; install/copy the file it
       # points at, or a renamed symlink points at itself. A config-mode package
       # may expose only the imported target, so fall back to that.
-      if(OPENSSL_SSL_LIBRARY)
+      # `find_package` answers a *list* on a multi-config generator
+      # (`optimized;...;debug;...`), which `get_filename_component` turns into
+      # one unusable path: the Windows build failed here with "Error copying
+      # file ... Invalid argument". The imported target resolves per config and
+      # is always one file.
+      if(OPENSSL_SSL_LIBRARY AND NOT OPENSSL_SSL_LIBRARY MATCHES ";")
         get_filename_component(_openssl_ssl_file "${OPENSSL_SSL_LIBRARY}" REALPATH)
       else()
         set(_openssl_ssl_file "$<TARGET_FILE:OpenSSL::SSL>")
       endif()
-      if(OPENSSL_CRYPTO_LIBRARY)
+      if(OPENSSL_CRYPTO_LIBRARY AND NOT OPENSSL_CRYPTO_LIBRARY MATCHES ";")
         get_filename_component(_openssl_crypto_file "${OPENSSL_CRYPTO_LIBRARY}" REALPATH)
       else()
         set(_openssl_crypto_file "$<TARGET_FILE:OpenSSL::Crypto>")

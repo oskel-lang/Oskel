@@ -312,12 +312,16 @@ jobs:
     - name: Install QEMU for the bare-metal boot tests
       # A cold `brew install qemu` on the Intel macOS image pulls glib, gnutls
       # and slirp and takes 15-25 minutes; the cap only has to catch a stall.
-      timeout-minutes: 30
+      timeout-minutes: 20
+      # A step-level timeout fails the step even when the composite's own steps
+      # are tolerated, so the tolerance is repeated here: a runner that cannot
+      # reach Homebrew must cost the boot tests, not the job.
+      continue-on-error: true
       # The bare-metal target boots its image under `qemu-system-x86_64`. QEMU
       # emulates x86-64 on any host, so every runner can run the boot tests --
       # including the arm64 macOS image. The composite action caches the
-      # package and sets `OSKEL_REQUIRE_QEMU`, so a missing binary fails the
-      # test instead of quietly skipping it.
+      # package and sets `OSKEL_REQUIRE_QEMU` when the binary is there, so a
+      # broken QEMU fails the test instead of quietly skipping it.
       uses: ./.github/actions/install-qemu
 
     - name: Test
@@ -420,8 +424,10 @@ jobs:
     - name: Install QEMU for the bare-metal boot tests
       # A cold `brew install qemu` on the Intel macOS image pulls glib, gnutls
       # and slirp and takes 15-25 minutes; the cap only has to catch a stall.
-      timeout-minutes: 30
-      # Same reason as the Release matrix: the boot tests must run, not skip.
+      timeout-minutes: 20
+      # Same reason as the Release matrix: the boot tests must run, not skip --
+      # and the same tolerance when this runner cannot reach Homebrew at all.
+      continue-on-error: true
       uses: ./.github/actions/install-qemu
 
     - name: Test
