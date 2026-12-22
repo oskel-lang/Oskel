@@ -2354,6 +2354,8 @@ corpus are clean.
 - The module imports `oskel.write(fd, ptr, len) -> i32`, `oskel.exit(code)`,
   `oskel.fail(ptr, len)`, `oskel.time() -> i64`, `oskel.clock() -> f64`,
   `oskel.sleep(ms)` (the async timer's park; `$wait([], ms)` calls it),
+  `oskel.waitReady(handle) -> i32` (the descriptor half: 1 ready, 0 not, -1 no
+  file system),
   `oskel.input(promptPtr, promptLen) -> i32`, `oskel.argc() -> i32`,
   `oskel.arg(index) -> i32`, `oskel.pcall(...) -> i32`, the `oskel.fs*` family
   and `pow`/`sin`/`cos`/`tan`/`log`/`exp`. It exports `_start`, `memory`,

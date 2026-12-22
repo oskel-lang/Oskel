@@ -635,8 +635,13 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     spin and reports a descriptor set as unsupported (exit 70,
     `waiting on file descriptors is not supported on this target`); and a
     **wasm** module parks its timer in the host's `oskel.sleep` import, so it
-    no longer spins, but it still has no descriptor binding, so `$wait` with a
-    non-empty set fails cleanly. The Windows half is `WSAPoll` for sockets plus
+    no longer spins, and a descriptor set goes through `oskel.waitReady`: WASM
+    has no sockets, so a handle is a `std.fs` one and a regular file is always
+    ready (the answer the Windows backend gives a disk handle), a handle the
+    host does not know is "nothing ready" like POSIX's `POLLNVAL`, and a host
+    with no file system answers -1 so the module reports `wait() needs a file
+    system`. `tests/native_build_wait_wasm.oskl` and its `_invalid` twin run
+    the module and the VM over the same source. The Windows half is `WSAPoll` for sockets plus
     `WaitForMultipleObjects` for kernel handles, so no socket binding is missing
     there; a real `epoll` binding on Linux is a performance slice, not a
     functional gap. PHASE 11.2.1 makes the type checker enforce opacity

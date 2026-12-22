@@ -10,6 +10,15 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`$wait` with a descriptor set on WebAssembly.** The module now asks the
+  host about each handle through the new `oskel.waitReady` import instead of
+  failing with "waiting on file descriptors is not supported by the wasm
+  target". WASM has no sockets, so a handle is a `std.fs` one and a regular
+  file is always ready -- the answer the Windows backend gives a disk handle --
+  a handle the host does not know is "nothing ready" like POSIX's `POLLNVAL`,
+  and a host without a file system answers -1 so the module reports the VM's
+  `wait() needs a file system`. `tests/native_build_wait_wasm.oskl` and its
+  `_invalid` twin run the module and the VM over the same source.
 - **`std.http.server`: the serving half of HTTP.** `listen`, `accept`,
   `readRequest`, `sendResponse` and `handleConnection` are the building blocks;
   `serveOnce`, `serveN` and `serve` are the accept loop. A handler is

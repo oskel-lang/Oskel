@@ -113,6 +113,12 @@ export function createWasiFs(wasi, getInstance) {
     return view().getUint32(out, true);
   }
 
+  // `fd_fdstat_get` answers 0 exactly for a descriptor WASI still knows.
+  function ready(handle) {
+    const out = alloc(24);
+    return api.fd_fdstat_get(handle, out) === 0;
+  }
+
   function read(handle, count) {
     const parts = [];
     let total = 0;
@@ -234,6 +240,7 @@ export function createWasiFs(wasi, getInstance) {
   }
 
   return {
+    ready,
     open,
     read,
     write,

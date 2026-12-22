@@ -1,0 +1,15 @@
+// A handle the host does not know is "nothing ready", not a target gap.
+//
+// `poll` rejects an out-of-range descriptor and the VM turns that into zero
+// ready descriptors, so the module must answer `false` too: the host reports
+// the handle as not ready and `$wait` never raises. A host with **no** file
+// system is the platform gap, and it answers -1 so the module reports the VM's
+// "wait() needs a file system"; `oskel_host.mjs` is the only place that
+// distinction lives. The POSIX half of the same hook is
+// `native_build_wait_invalid_posix`.
+async fn main(): void {
+  let ready = await awaitReady(999999, 0);
+  print(str(ready));
+}
+
+main();
