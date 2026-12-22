@@ -67,6 +67,14 @@ Returns the current frame buffer.
 
 ## Functions
 
+### `examinedFrames(): int`
+
+Returns how many frames the loop has examined so far.
+
+A qualified read of a module `var` answers the value the module body left in
+the exported table, so the counter has to be read through a function once it
+changes; `backend.framesExamined` stays 0.
+
 ### `systemCursorId(kind: string): int`
 
 ### `applyCursor(kind: string): bool`

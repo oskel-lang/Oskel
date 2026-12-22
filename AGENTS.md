@@ -143,6 +143,22 @@ what is not true rather than reporting it as a caveat:
   split into four test-number shards (`ctest -I <shard>,,4`): a single serial
   run took over 30 minutes. Keep the cache keys distinct per job so a Debug
   sanitizer cache never displaces a Release one.
+- **Two labels keep the sanitizer and GC-stress jobs inside their timeouts, and
+  each names its reason.** `asan-slow` is on every `oskel.build_binary_ui*`
+  fixture, `oskel.check_ui_examples` and `oskelp.end_to_end`, which the job
+  skips with `-LE "gc-stress-slow|asan-slow"`: a sanitized Debug build emits the
+  multi-megabyte UI object in minutes per fixture (35 s of pure lowering in
+  Release, BACKLOG §6 item 68) and `oskelp` spawns dozens of compilations, so
+  four shards spent 1500 s per fixture and failed on 28 timeouts with nothing
+  else red. The Release matrix builds and runs all of them on three platforms
+  and the Skia shim they link is not instrumented, so the exclusion removes work
+  the sanitizer cannot see into -- do not extend it to a fixture that exercises
+  an engine path the sanitizer is there to check. `gc-stress-slow` is the
+  collection-per-safe-point label (`142_std_compress`, `144_std_zstd`, the
+  `ui_virtual_views` tree, `std_docs`, whose `oskeldoc` run is quadratic the
+  same way) and the GC job filters on it alone. A fixture may carry both: the
+  label block appends rather than replaces, so the two jobs keep the reasons
+  apart.
 - QEMU is installed by `.github/actions/install-qemu`, which caches the apt
   package, the Homebrew download and the Windows install, and sets
   `OSKEL_REQUIRE_QEMU`. Windows downloads weilnetz's pinned `2026.8.11`

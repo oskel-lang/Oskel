@@ -290,17 +290,27 @@ jobs:
       working-directory: build-asan
       env:
         UBSAN_OPTIONS: print_stacktrace=1
-      run: ctest --parallel 2 --output-on-failure -I ${{ matrix.shard }},,4
+      # `asan-slow` is the label of the fixtures a sanitized Debug build cannot
+      # finish in the 1500 s CTest timeout -- every `ui` AOT fixture (35 s of
+      # pure lowering in Release) and `oskelp.end_to_end`. They are built and
+      # run by the Release matrix on three platforms; the Skia shim they link is
+      # not instrumented, so this job cannot see into them anyway. A fixture
+      # labelled `gc-stress-slow` is quadratic per safe point and is skipped for
+      # the same reason.
+      run: >
+        ctest --parallel 2 --output-on-failure -I ${{ matrix.shard }},,4
+        -LE "gc-stress-slow|asan-slow"
 
   gc-stress:
     # `OSKEL_GC_STRESS` collects at every safe point instead of when enough
     # objects were allocated, so a missed root (an object the collector frees
     # while a value still points at it) shows up here instead of months later.
     # The fixtures labelled `gc-stress-slow` build their structures one object
-    # at a time -- `std.compress`, `std.zstd` and the `ui_virtual_views` tree --
-    # which is quadratic under this mode, so they are excluded; every other test
-    # runs unchanged. A new fixture of that shape belongs in the `CMakeLists.txt`
-    # label list, not in a skip here.
+    # at a time -- `std.compress`, `std.zstd`, the `ui_virtual_views` tree and
+    # `std_docs`, whose `oskeldoc` run is the same shape -- which is quadratic
+    # under this mode, so they are excluded; every other test runs unchanged. A
+    # new fixture of that shape belongs in the `CMakeLists.txt` label list, not
+    # in a skip here.
     name: GC stress (ubuntu-latest)
     if: github.event.action != 'closed'
     runs-on: ubuntu-latest

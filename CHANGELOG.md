@@ -389,6 +389,17 @@ may change between minor versions.
   encoding needs no stack size, so a frame of any size is described exactly. The
   x86-64 object and image stay byte for byte.
 ### Fixed
+- **The sanitizer job runs the suite in the time it has, and `std_docs` is out of
+  the GC-stress run.** A sanitized Debug build needs minutes for one `ui` AOT
+  fixture (35 s of pure lowering in Release) and `oskelp.end_to_end` spawns
+  dozens of compilations, so the four ASan/UBSan shards spent 1500 s per fixture
+  and failed on twenty-eight timeouts with nothing else red; those fixtures now
+  carry `asan-slow` and the job filters with `-LE "gc-stress-slow|asan-slow"`.
+  `std_docs` joins `gc-stress-slow`: `oskeldoc` over `std` is quadratic under a
+  collection per safe point, which is what the GC job reported. The Release
+  matrix still builds and runs every excluded fixture on three platforms, and
+  the reason each label exists is written down in `AGENTS.md` so the next
+  fixture is added to a list instead of to a skip.
 - **A Windows shared library initializes its C runtime.**
   `oskel build --mode hosted --emit-shared` linked the DLL with `cl /LD` and
   `/NOENTRY`, which is the resource-only shape: no `_DllMainCRTStartup`, so
