@@ -24,7 +24,9 @@
  * the connection stays open, so `open` + `sendRequest` + `readResponse` may be
  * repeated on one socket with `Connection: keep-alive`; `readResponse` is the
  * one-reply convenience and discards `rest`, so a caller that reads several
- * replies threads the previous `rest` into `readResponseFrom`. `host` is a name or a
+ * replies threads the previous `rest` into `readResponseFrom`. A request and a
+ * reply travel as bytes, so a body that is not valid UTF-8 round-trips through
+ * `bodyBytes`; a body that decodes also fills `body`. `host` is a name or a
  * dotted quad: `std.internal.net.resolveIPv4` asks the host resolver. TLS is
  * not here (BACKLOG §6 item 40).
  *
@@ -90,8 +92,8 @@ fn openTimeout(host: string, port: int, timeoutMs: int): map {
 // that closes early is a panic: the message is not recoverable half-sent.
 /** Writes `request` to the socket. */
 fn sendRequest(fd: int, request: Request): int {
-  let text = request.text();
-  let sent = _net.sendAll(fd, text);
+  let wire = request.bytes();
+  let sent = _net.sendAllBytes(fd, wire);
   if (sent < 0) {
     panic("std.http.client.sendRequest: the peer closed before the request was sent");
   }
@@ -589,14 +591,17 @@ fn readResponseFrom(fd: int, limit: int, pending: array, noBody: bool): map {
     }
     parsedHead = _rewriteHead(headText);
   }
-  let text = _bytes.toString(bodyForParser);
-  let result = _message.tryParseResponse(parsedHead + text);
+  let values = _bytes.fromString(parsedHead);
+  for value in bodyForParser {
+    values.push(value);
+  }
+  let result = _message.tryParseResponseBytes(values);
   if (!result.ok) {
     return {ok: false, value: nil, error: result.error, rest: leftover, keepAlive: keepAlive};
   }
   if (compressed) {
     result.value.setHeader("Content-Encoding", "identity");
-    result.value.setHeader("Content-Length", str(_bytes.byteLength(text)));
+    result.value.setHeader("Content-Length", str(result.value.bodyByteLength()));
   }
   return {ok: true, value: result.value, error: nil, rest: leftover, keepAlive: keepAlive};
 }

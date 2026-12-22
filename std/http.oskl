@@ -45,6 +45,18 @@ fn tryParseRequest(text: string): request ? {
   return message.tryParseRequest(text);
 }
 
+/** Parses an HTTP/1.1 request from bytes; malformed bytes raise. */
+@MustUse
+fn parseRequestBytes(values : array): request {
+  return message.parseRequestBytes(values);
+}
+
+/** Returns `{ok, value, error}` for request bytes instead of raising. */
+@MustUse
+fn tryParseRequestBytes(values: array): request ? {
+  return message.tryParseRequestBytes(values);
+}
+
 /** Parses an HTTP/1.1 response; malformed text raises. */
 @MustUse
 fn parseResponse(text : string): response {
@@ -55,6 +67,18 @@ fn parseResponse(text : string): response {
 @MustUse
 fn tryParseResponse(text: string): response ? {
   return message.tryParseResponse(text);
+}
+
+/** Parses an HTTP/1.1 response from bytes; malformed bytes raise. */
+@MustUse
+fn parseResponseBytes(values : array): response {
+  return message.parseResponseBytes(values);
+}
+
+/** Returns `{ok, value, error}` for response bytes instead of raising. */
+@MustUse
+fn tryParseResponseBytes(values: array): response ? {
+  return message.tryParseResponseBytes(values);
 }
 
 /** Returns the reason phrase of a status code. */

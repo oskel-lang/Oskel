@@ -6105,21 +6105,31 @@ is rejected.
 
 | Member | Description |
 | --- | --- |
-| `text()` | The wire form: request line, header block, blank line, body. `Host` is added from the URL when the block has none, and `Content-Length` from the body's byte length when the message declares neither it nor `Transfer-Encoding`. A field the caller set is never rewritten. |
+| `text()` | The wire form as text: request line, header block, blank line, body. `Host` is added from the URL when the block has none, and `Content-Length` from the body's byte length when the message declares neither it nor `Transfer-Encoding`. A field the caller set is never rewritten. A message whose body was set with `setBodyBytes` has no text form, so `text()` raises and the caller uses `bytes()`. |
+| `bytes()` | The wire form as an array of bytes, so a binary body reaches the socket unchanged. |
+| `head()` | The request line and the fields, ending at the blank line, without the body. |
+| `setBodyBytes(values)` | Replaces the body with raw bytes (each in `0..255`) and clears `body`. |
+| `bodyByteLength()` | The body's length in bytes, whether it is text or binary. |
 | `setHeader(name, value)` | Replaces the first entry named `name` in place (order kept, original spelling kept) or appends it. |
 | `addHeader(name, value)` | Always appends, for a repeatable field such as `Set-Cookie`. |
 | `getHeader` / `getAllHeaders` / `hasHeader` / `removeHeader` / `headerNames` | Case-insensitive reads and removal; names compare through ASCII lowercase. |
 | `authority()` | `host:port` with the port only when the URL carried one; an IPv6 address is always bracketed (`[::1]`), because a `Host` field has to be. `nil` when the target carries no authority. |
-| `setMethod(name)`, `body`, `version` | The method is a token (checked), the body is plain text and the version defaults to `HTTP/1.1`. |
+| `setMethod(name)`, `body`, `bodyBytes`, `hasBinaryBody`, `version` | The method is a token (checked); `body` holds text, `bodyBytes` the raw bytes of a binary body, and `hasBinaryBody` says which one is current. The version defaults to `HTTP/1.1`. |
 
 `Response(status, body)` takes a code in `100..599` and fills `reason` from the
 table; `setStatus(code)` refreshes both. It carries the same header members,
-`text()`, and `isSuccess`/`isRedirect`/`isClientError`/`isServerError`.
+`text()`/`bytes()`/`head()`/`setBodyBytes()`/`bodyByteLength()`, and
+`isSuccess`/`isRedirect`/`isClientError`/`isServerError`.
 
 `parseRequest`/`parseResponse` raise on a malformed message; `tryParseRequest`/
 `tryParseResponse` return `{ok, value, error}` so a server can answer 400
 instead of aborting. A message is split at the first blank line -- CRLF and a
-bare LF both end a line -- and the body is kept byte for byte. A parsed request
+bare LF both end a line -- and the body is kept byte for byte.
+`tryParseRequestBytes`/`tryParseResponseBytes` take the head and body as one
+byte array, which is what the server and the client use: a body that is valid
+UTF-8 fills `body` and clears `hasBinaryBody`, while any other fills
+`bodyBytes` and sets it. A header block that is not valid UTF-8 is an error,
+never a decoded guess. A parsed request
 takes `host`/`port` from the `Host` field when the target has no authority, and
 a `Host` field whose shape is not an authority (a space, or more than one colon
 without being IPv6) is an error.
@@ -6271,14 +6281,15 @@ A connection serves requests until the peer closes, the receive timeout
 expires, a request asks for `Connection: close`, or `DEFAULT_MAX_REQUESTS`
 (100) have been answered; a pipelined request that arrived with the previous
 one stays in the connection buffer and is read next. The server is
-deliberately small: blocking, one request at a time, with no TLS and no
-binary body. Concurrency is composed from outside, by running `serveN` in a
-`std.thread` worker. The message model is text, so a body must be valid
-UTF-8. `DEFAULT_LIMIT` is 8 MiB and `DEFAULT_BACKLOG` is 64. Importing the
-module loads `std.internal.net`, so a freestanding or WebAssembly destination
-refuses the build by module name. `tests/170_std_http_server.oskl` is the
-loopback fixture (VM and hosted AOT), including pipelined keep-alive requests
-and the request timeout.
+deliberately small: blocking, one request at a time, with no TLS. A body is
+read as bytes, so a binary payload round-trips through `bodyBytes`; a body that
+is valid UTF-8 also fills `body`. Concurrency is composed from outside, by
+running `serveN` in a `std.thread` worker. `DEFAULT_LIMIT` is 8 MiB and
+`DEFAULT_BACKLOG` is 64. Importing the module loads `std.internal.net`, so a
+freestanding or WebAssembly destination refuses the build by module name.
+`tests/170_std_http_server.oskl` is the loopback fixture (VM and hosted AOT),
+including pipelined keep-alive requests, the request timeout and a binary body
+echoed in both directions.
 
 ### 12.32 Regular expressions
 

@@ -4041,7 +4041,7 @@ reference for behaviour, not the starting point. Concretely:
   `std.internal.net`, so it inherits the hosted refusal
   (`oskel.build_http_server_{freestanding,wasm}_error`,
   `oskelc.oskc_http_server_requirement`). It is deliberately small:
-  single-threaded and blocking, with no TLS and no binary body. A connection
+  single-threaded and blocking, with no TLS. A connection
   serves requests until the peer closes, a request asks for
   `Connection: close`, or `DEFAULT_MAX_REQUESTS` (100) have been answered, and
   the bytes after a body stay in the connection's `pending` buffer so a
@@ -4050,7 +4050,9 @@ reference for behaviour, not the starting point. Concretely:
   leftover as `rest`. `readRequest`/`readRequestFrom` frame the body by
   `Content-Length` or `Transfer-Encoding: chunked`, answer
   `Expect: 100-continue`, and return `{ok, value, status, error}` so the loop
-  can answer `400`/`408`/`413`/`431`/`501`; `handleConnectionTimeout` (and
+  can answer `400`/`408`/`413`/`431`/`501`; a body is read and written as
+  bytes (`bodyBytes`), so a payload that is not valid UTF-8 round-trips while
+  a body that decodes also fills `body`; `handleConnectionTimeout` (and
   `handleConnection`, which passes 0) answers a handler that raises or returns
   a non-`Response` with `500`, omits the body of a `HEAD` reply, and writes a
   `Connection: keep-alive`/`close` plus a byte-accurate `Content-Length`.

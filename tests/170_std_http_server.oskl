@@ -25,6 +25,13 @@ fn echo(req: Request): Response {
   return res;
 }
 
+// Echoes the raw body bytes, so a payload that is not UTF-8 round-trips.
+fn binaryEcho(req: Request): Response {
+  let response = Response(200, "");
+  response.setBodyBytes(req.bodyBytes);
+  return response;
+}
+
 fn trailer(req: Request): Response {
   let value = req.getHeader("X-Trailer");
   return Response(200, value ?? "");
@@ -306,6 +313,53 @@ fn checkAcceptFailure(): void {
   assertEq(accepted.ok, false);
 }
 
+// A body that is not valid UTF-8 travels as bytes in both directions; a body
+// that is valid UTF-8 still fills `body` and clears `hasBinaryBody`.
+fn checkBinaryBody(): void {
+  let listener = server.listen("127.0.0.1", 0, 8);
+  let worker = thread.start(() => server.serveN(listener.fd, binaryEcho, 1, LIMIT));
+  let opened = client.open("127.0.0.1", listener.port);
+  assertEq(opened.fd >= 0, true);
+  let fd = opened.fd as int;
+  let payload = [0, 1, 2, 127, 128, 200, 255];
+  let request = Request("POST", "http://127.0.0.1:" + str(listener.port) + "/bin");
+  request.setHeader("Connection", "close");
+  request.setBodyBytes(payload);
+  assertEq(request.hasBinaryBody, true);
+  assertEq(request.bodyByteLength(), 7);
+  assertEq(pcall(() => request.text()).ok, false);
+  assertEq(pcall(() => request.setBodyBytes([256])).ok, false);
+  assertEq(client.sendRequest(fd, request), len(request.bytes()));
+  let reply = client.readResponse(fd, LIMIT);
+  assertEq(reply.ok, true);
+  assertEq(reply.value.status, 200);
+  assertEq(reply.value.hasBinaryBody, true);
+  assertEq(reply.value.body, "");
+  assertEq(reply.value.bodyBytes, payload);
+  assertEq(reply.value.getHeader("Content-Length"), "7");
+  assertEq(client.close(fd), 0);
+  let result = worker.join();
+  assertEq(result.served, 1);
+  assertEq(server.close(listener.fd), 0);
+
+  let listener2 = server.listen("127.0.0.1", 0, 8);
+  let worker2 = thread.start(() => server.serveN(listener2.fd, binaryEcho, 1, LIMIT));
+  let opened2 = client.open("127.0.0.1", listener2.port);
+  let fd2 = opened2.fd as int;
+  let textRequest = Request("POST", "http://127.0.0.1:" + str(listener2.port) + "/text");
+  textRequest.setHeader("Connection", "close");
+  textRequest.setBodyBytes(bytes.fromString("hé"));
+  assertEq(client.sendRequest(fd2, textRequest), len(textRequest.bytes()));
+  let textReply = client.readResponse(fd2, LIMIT);
+  assertEq(textReply.ok, true);
+  assertEq(textReply.value.hasBinaryBody, false);
+  assertEq(textReply.value.body, "hé");
+  assertEq(textReply.value.bodyBytes, bytes.fromString("hé"));
+  assertEq(client.close(fd2), 0);
+  worker2.join();
+  assertEq(server.close(listener2.fd), 0);
+}
+
 fn main(): void {
   checkExchange();
   checkChunked();
@@ -316,6 +370,7 @@ fn main(): void {
   checkKeepAlive();
   checkTimeout();
   checkClientTimeout();
+  checkBinaryBody();
   checkAcceptFailure();
   print("http server ok");
 }

@@ -31,6 +31,14 @@ Parses an HTTP/1.1 request; malformed text raises.
 
 Returns `{ok, value, error}` instead of raising on malformed text.
 
+### `parseRequestBytes(values: array): request`
+
+Parses an HTTP/1.1 request from bytes; malformed bytes raise.
+
+### `tryParseRequestBytes(values: array): request?`
+
+Returns `{ok, value, error}` for request bytes instead of raising.
+
 ### `parseResponse(text: string): response`
 
 Parses an HTTP/1.1 response; malformed text raises.
@@ -38,6 +46,14 @@ Parses an HTTP/1.1 response; malformed text raises.
 ### `tryParseResponse(text: string): response?`
 
 Returns `{ok, value, error}` instead of raising on malformed text.
+
+### `parseResponseBytes(values: array): response`
+
+Parses an HTTP/1.1 response from bytes; malformed bytes raise.
+
+### `tryParseResponseBytes(values: array): response?`
+
+Returns `{ok, value, error}` for response bytes instead of raising.
 
 ### `statusText(code: int): string`
 

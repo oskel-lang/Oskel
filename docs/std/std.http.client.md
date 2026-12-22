@@ -25,7 +25,9 @@ before the `Response` is returned, so a caller never sees the chunk framing.
 the connection stays open, so `open` + `sendRequest` + `readResponse` may be
 repeated on one socket with `Connection: keep-alive`; `readResponse` is the
 one-reply convenience and discards `rest`, so a caller that reads several
-replies threads the previous `rest` into `readResponseFrom`. `host` is a name or a
+replies threads the previous `rest` into `readResponseFrom`. A request and a
+reply travel as bytes, so a body that is not valid UTF-8 round-trips through
+`bodyBytes`; a body that decodes also fills `body`. `host` is a name or a
 dotted quad: `std.internal.net.resolveIPv4` asks the host resolver. TLS is
 not here (BACKLOG §6 item 40).
 

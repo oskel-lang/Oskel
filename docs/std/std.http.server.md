@@ -34,9 +34,9 @@ concurrency is composed from outside, by running `serveN` in a
 A request body is framed by `Content-Length` or by
 `Transfer-Encoding: chunked`; an `Expect: 100-continue` is answered before
 the body is read. `HEAD` gets the headers of the corresponding `GET` with no
-body, and every response carries a `Content-Length`. The message model is
-text (`std.http`), so a body must be valid UTF-8; a binary body is not
-supported yet.
+body, and every response carries a `Content-Length`. A body is read and
+written as bytes, so a payload that is not valid UTF-8 round-trips through
+`bodyBytes`; a body that decodes also fills `body`.
 
 The building blocks (`listen`, `accept`, `readRequest`, `readRequestFrom`,
 `sendResponse`, `handleConnection`, `handleConnectionTimeout`) exist for a

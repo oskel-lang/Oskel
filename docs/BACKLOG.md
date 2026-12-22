@@ -726,14 +726,15 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `é` in separate writes to pin it. The timeout path is
     `std.internal.net.setRecvTimeout` (`SO_RCVTIMEO`, a `timeval` on POSIX and
     a `DWORD` on Winsock) plus `recvSomeBytesResult`, which tells a timeout
-    from a close. Still open:
-    - **Binary message bodies.** The `std.http` model stores `body` as text, so
-      a body that is not valid UTF-8 is rejected. The next slice is a
-      `bodyBytes: array` field on `Request`/`Response` (with `body` kept as the
-      UTF-8 view when it decodes), a `bytes()` wire form that appends the raw
-      body, and a bytes parser in `std.http.message`; the server and client
-      would read the body as bytes and set both fields. It is pure Oskel over
-      `std.bytes`, so it keeps VM/AOT/WASM parity.
+    from a close. Binary message bodies landed: `Request`/`Response` carry
+    `bodyBytes` and `hasBinaryBody` next to the UTF-8 `body`, `setBodyBytes`
+    replaces the body with raw bytes, `bodyByteLength` counts either form,
+    `bytes()` is the wire form and `head()` the bodyless one, and
+    `tryParseRequestBytes`/`tryParseResponseBytes` parse a head and body that
+    are already bytes. The server reads a request body as bytes and writes a
+    response with `bytes()`; the client does the same, so a payload that is not
+    valid UTF-8 round-trips in both directions, while a body that decodes also
+    fills `body`. Still open:
     - **TLS.** It needs a crypto library the project does not vendor. The
       unblock is a decision to link **OpenSSL** (`--link-lib ssl --link-lib
       crypto`, hosted-only, the same shape SQLite/Postgres/SDL use) and add a
