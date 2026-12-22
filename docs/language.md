@@ -6190,21 +6190,31 @@ binary) instead of failing on an unresolved libc symbol.
 | Function | Description |
 | --- | --- |
 | `open(host, port)` | Connect, as `{fd, error}`. A refused connection is a value, not a panic, and the descriptor is already released on failure. |
+| `openTimeout(host, port, timeoutMs)` | `open` with a receive timeout on the new connection. |
+| `setTimeout(fd, timeoutMs)` | Set (or clear, with 0) the receive timeout of an open connection. |
 | `sendRequest(fd, request)` | Write the whole wire form; returns the byte count. A peer that closes early is a panic. |
 | `receive(fd, limit)` | Read the reply until the peer closes, at most `limit` bytes, decoded as UTF-8. More than `limit` is a panic, never a truncated body. |
-| `readResponse(fd, limit)` | `receive` plus `tryParseResponse`, as `{ok, value, error}`. |
+| `readResponse(fd, limit)` | Read one framed reply and parse it, as `{ok, value, error, rest, keepAlive}`. |
+| `readResponseFrom(fd, limit, pending, noBody)` | The same starting from `pending` and with the body skipped for a `HEAD` reply. |
+| `readResponseNoBody(fd, limit)` | `readResponseFrom(..., [], true)`. |
+| `requestOn(fd, request, limit)` | Send and read one reply on an open connection, leaving it open. |
 | `close(fd)` | Half-close and release the descriptor. |
 | `request(host, port, request)` | The whole exchange: connect, send, read, parse, close. `Host` is filled in from the destination when the request carries no authority, and `Connection: close` unless the caller chose a value. |
 | `requestLimited(host, port, request, limit)` | The same with an explicit cap; `DEFAULT_LIMIT` is 8 MiB. |
 | `get(host, port, path)` | `request` with `GET path`. |
 
-Framing is `Connection: close`: the reply is read until the peer closes, so a
-body needs no length the client has to guess. A `Transfer-Encoding: chunked`
-body is decoded by the message parser before the `Response` is returned (see
-§12.30), so `body` is the payload and the trailers are ordinary fields. `host`
-is a name or a dotted quad: `std.internal.net.resolveIPv4` asks the host
+A reply is framed by `Content-Length` or by `Transfer-Encoding: chunked`; only
+a reply with neither is read until the peer closes, which is also the only
+case that ends the connection. A chunked body is decoded by the message parser
+before the `Response` is returned (see §12.30), so `body` is the payload and
+the trailers are ordinary fields. `readResponseFrom` returns the bytes after
+the body in `rest` and whether the connection stays open, so `open` +
+`sendRequest` + `readResponse` can be repeated on one socket with
+`Connection: keep-alive`; a `HEAD` reply is read with `readResponseNoBody`.
+`host` is a name or a dotted quad: `std.internal.net.resolveIPv4` asks the host
 resolver, and a name that does not resolve is the value
-`{fd: -1, error: "std.http.client.open: cannot resolve ..."}`. TLS is not
+`{fd: -1, error: "std.http.client.open: cannot resolve ..."}`. A read that
+exceeds the timeout is `std.http.client.receive: timed out`. TLS is not
 implemented, so this speaks `http://`, not `https://`.
 
 The building blocks exist because `request` and `get` block until the peer
@@ -6237,27 +6247,35 @@ server.serve(listener.fd, handle, server.DEFAULT_LIMIT);
 | --- | --- |
 | `listen(host, port, backlog)` | Bind and listen, as `{ok, fd, port, error}`; port 0 asks for an ephemeral one. |
 | `accept(listenerFd)` | One pending connection, as `{ok, fd, error}`. |
-| `readRequest(fd, limit)` | One request, as `{ok, value, status, error}`; `status` is the code to answer when `ok` is false. |
-| `sendResponse(fd, response)` | The wire form, with `Connection: close` and a `Content-Length`. |
-| `handleConnection(fd, handler, limit)` | Read, call `handler`, write and close; `{ok, request, response, error}`. |
+| `readRequest(fd, limit)` | One request with no timeout, as `{ok, value, status, error, keepAlive, rest}`; `status` is the code to answer when `ok` is false, or nil when the peer closed. |
+| `readRequestFrom(conn)` | One request from a connection, keeping the bytes after the body buffered. |
+| `sendResponse(fd, response)` | The wire form, with `Connection: close` and a `Content-Length`, then the caller closes. |
+| `handleConnection(fd, handler, limit)` | Serve requests on `fd` until the peer closes; `{ok, served, request, response, error}`. |
+| `handleConnectionTimeout(fd, handler, limit, timeoutMs)` | The same with a receive timeout; a partial request gets a `408`. |
 | `serveOnce` / `serveN` / `serve` | The accept loop; `serveN` takes a count (0 is forever) and `serve` is `serveN(..., 0, ...)`. |
+| `serveNTimeout` / `serveTimeout` | The same with a per-connection receive timeout. |
 | `close(fd)` | Close a listener or a connection. |
 
 The handler is `fn(request: Request): Response`. A handler that raises or
-answers something else is a `500`, a malformed request a `400`, an oversized
-head `431`, an oversized body `413` and an unsupported transfer coding `501`;
-none of them aborts the process. A request body is framed by `Content-Length`
-or by `Transfer-Encoding: chunked`, an `Expect: 100-continue` is answered
-before the body is read, and `HEAD` gets the headers with no body.
+answers something else is a `500`, a malformed request a `400`, a timeout a
+`408`, an oversized head `431`, an oversized body `413` and an unsupported
+transfer coding `501`; none of them aborts the process. A request body is
+framed by `Content-Length` or by `Transfer-Encoding: chunked`, an
+`Expect: 100-continue` is answered before the body is read, and `HEAD` gets
+the headers with no body.
 
-The server is deliberately small: one request per connection
-(`Connection: close`), read sequentially, with no keep-alive, request timeout
-or TLS. Concurrency is composed from outside, by running `serveN` in a
-`std.thread` worker. The message model is text, so a body must be valid UTF-8.
-`DEFAULT_LIMIT` is 8 MiB and `DEFAULT_BACKLOG` is 64. Importing the module
-loads `std.internal.net`, so a freestanding or WebAssembly destination refuses
-the build by module name. `tests/170_std_http_server.oskl` is the loopback
-fixture (VM and hosted AOT).
+A connection serves requests until the peer closes, the receive timeout
+expires, a request asks for `Connection: close`, or `DEFAULT_MAX_REQUESTS`
+(100) have been answered; a pipelined request that arrived with the previous
+one stays in the connection buffer and is read next. The server is
+deliberately small: blocking, one request at a time, with no TLS and no
+binary body. Concurrency is composed from outside, by running `serveN` in a
+`std.thread` worker. The message model is text, so a body must be valid
+UTF-8. `DEFAULT_LIMIT` is 8 MiB and `DEFAULT_BACKLOG` is 64. Importing the
+module loads `std.internal.net`, so a freestanding or WebAssembly destination
+refuses the build by module name. `tests/170_std_http_server.oskl` is the
+loopback fixture (VM and hosted AOT), including pipelined keep-alive requests
+and the request timeout.
 
 ### 12.32 Regular expressions
 

@@ -22,7 +22,10 @@
  *     runtime error rather than a string of replacement code points. The
  *     `recvSomeBytes`/`sendAllBytes` pair works in raw bytes, so a caller that
  *     frames a message by a byte count -- or joins a sequence split across
- *     reads -- can decode once it has every byte.
+ *     reads -- can decode once it has every byte. `setRecvTimeout` sets
+ *     `SO_RCVTIMEO`, and `recvSomeBytesResult` reports whether a read stopped
+ *     at EOF, at a timeout or on a socket error, which `recvSomeBytes` folds
+ *     into an empty array.
  *
  * A `sockaddr_in` is built and read with the pointer builtins, so no struct
  * crosses the FFI boundary. Linux uses:
@@ -47,6 +50,7 @@ const SHUT_RDWR = 2;
 const SOCKADDR_IN_BYTES = 16;
 const SOCKLEN_BYTES = 4;
 const SOCKET_ERROR = -1;
+const SOL_SOCKET = 1;
 
 extern "C" {
   fn socket(domain: int32, kind: int32, protocol: int32): int32;
@@ -56,12 +60,43 @@ extern "C" {
   fn connect(fd: int32, addr: ptr, len: uint32): int32;
   fn send(fd: int32, data: ptr, len: uint64, flags: int32): int64;
   fn recv(fd: int32, data: ptr, len: uint64, flags: int32): int64;
+  fn setsockopt(fd: int32, level: int32, name: int32, value: ptr, len: uint32): int32;
   fn getsockname(fd: int32, addr: ptr, len: ptr): int32;
   fn shutdown(fd: int32, how: int32): int32;
   fn close(fd: int32): int32;
   fn getaddrinfo(node: cstring, service: cstring, hints: ptr, res: ptr): int32;
   fn freeaddrinfo(res: ptr): void;
   fn memcpy(dst: ptr, src: ptr, n: uint64): ptr;
+}
+
+// `SO_RCVTIMEO` differs between Linux and Darwin; `timeval` is two 64-bit
+// fields on every 64-bit target this engine emits for.
+fn _soRcvTimeo(): int {
+  if (platform() == "macos") {
+    return 0x1006;
+  }
+  return 20;
+}
+
+fn _storeI64LE(ptr: ptr, offset: int, value: int): void {
+  var i = 0;
+  while (i < 8) {
+    byteStore(ptr, offset + i, (value >> (8 * i)) & 255);
+    i = i + 1;
+  }
+}
+
+// Set the receive timeout of `fd` to `ms` milliseconds; 0 clears it. A later
+// `recv` returns -1 with `EAGAIN` once the timeout expires.
+/** Sets the receive timeout of a socket. */
+fn setRecvTimeout(fd: int, ms: int): int {
+  if (ms < 0) {
+    ms = 0;
+  }
+  let tv = buffer(16);
+  _storeI64LE(tv, 0, ms / 1000);
+  _storeI64LE(tv, 8, (ms % 1000) * 1000);
+  return setsockopt(fd, SOL_SOCKET, _soRcvTimeo(), tv, 16);
 }
 
 // A new IPv4 TCP socket, or `SOCKET_ERROR`.
@@ -303,6 +338,41 @@ fn recvSomeBytes(fd: int, maxBytes: int): array {
     i = i + 1;
   }
   return values;
+}
+
+// Read up to `maxBytes` once and say why it stopped, as `{ok, data, error}`.
+// `error` is `"timeout"` after a `setRecvTimeout` expiry, `"closed"` at EOF and
+// `"failed"` for any other socket error. A caller that must tell an idle
+// connection from a dead one uses this; `recvSomeBytes` folds both into `[]`.
+/** Reads whatever is available, reporting timeout or close. */
+fn recvSomeBytesResult(fd: int, maxBytes: int): map {
+  if (maxBytes <= 0) {
+    return {ok: true, data: [], error: nil};
+  }
+  let data = buffer(maxBytes);
+  while (true) {
+    let n = recv(fd, data, maxBytes, 0);
+    if (n > 0) {
+      let values = [];
+      var i = 0;
+      while (i < n) {
+        values.push(byteLoad(data, i));
+        i = i + 1;
+      }
+      return {ok: true, data: values, error: nil};
+    }
+    if (n == 0) {
+      return {ok: false, data: [], error: "closed"};
+    }
+    let code = cErrno();
+    if (code == 4) {
+      continue;
+    }
+    if (code == 11 || code == 35) {
+      return {ok: false, data: [], error: "timeout"};
+    }
+    return {ok: false, data: [], error: "failed"};
+  }
 }
 
 // Read up to `maxBytes` once and decode the bytes as UTF-8. An empty result

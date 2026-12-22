@@ -13,17 +13,30 @@ may change between minor versions.
 - **`std.http.server`: the serving half of HTTP.** `listen`, `accept`,
   `readRequest`, `sendResponse` and `handleConnection` are the building blocks;
   `serveOnce`, `serveN` and `serve` are the accept loop. A handler is
-  `fn(request: Request): Response`; a malformed request answers `400`, an
-  oversized head `431`, an oversized body `413`, an unsupported transfer coding
-  `501`, and a handler that raises or does not return a `Response` `500`,
-  without aborting the process. Bodies are framed by `Content-Length` or
-  `Transfer-Encoding: chunked`, `Expect: 100-continue` is answered before the
-  body is read, `HEAD` omits the body, and every response carries
-  `Connection: close` and a byte-accurate `Content-Length`. The module is
-  hosted-only (it imports `std.internal.net`), one request per connection and
-  single-threaded; `std.thread` composes concurrency.
-  `tests/170_std_http_server.oskl` covers the VM and the hosted image, and the
+  `fn(request: Request): Response`; a malformed request answers `400`, a
+  timeout `408`, an oversized head `431`, an oversized body `413`, an
+  unsupported transfer coding `501`, and a handler that raises or does not
+  return a `Response` `500`, without aborting the process. Bodies are framed by
+  `Content-Length` or `Transfer-Encoding: chunked`, `Expect: 100-continue` is
+  answered before the body is read, `HEAD` omits the body, and every response
+  carries a byte-accurate `Content-Length`. A connection serves requests until
+  the peer closes, a request asks for `Connection: close`, or 100 requests
+  have been answered, and a pipelined request stays buffered between them;
+  `serveNTimeout`/`serveTimeout` add a receive timeout and
+  `handleConnectionTimeout` is the per-connection form. The module is
+  hosted-only (it imports `std.internal.net`) and single-threaded; `std.thread`
+  composes concurrency. `tests/170_std_http_server.oskl` covers the VM and the
+  hosted image, including pipelined keep-alive and the timeout, and the
   freestanding/WebAssembly refusal plus the `.oskc` requirement are pinned too.
+- **`std.http.client`: framed replies and keep-alive.** `readResponse` now
+  frames a reply by `Content-Length` or `Transfer-Encoding: chunked` instead of
+  reading until the peer closes; `readResponseFrom` returns the bytes of the
+  next reply and whether the connection stays open, and `readResponseNoBody`
+  handles a `HEAD` reply. `openTimeout`/`setTimeout` apply a receive timeout,
+  `requestOn` sends and reads on an open connection, and
+  `open` + `sendRequest` + `readResponse` can be repeated on one socket with
+  `Connection: keep-alive`. A reply with neither framing is still read until
+  the peer closes, which is also the only case that ends the connection.
 - **`array.reverse()` and a variadic `array.unshift(...)`.** `reverse()` is the
   in-place pair of `reversed()`: it reverses the receiver's own block and
   answers that same array, so it allocates nothing and can be chained like the

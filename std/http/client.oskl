@@ -15,18 +15,23 @@
  * by name instead of failing on an unresolved libc symbol.
  *
  * The transport is IPv4 TCP over `std.internal.net` (POSIX on Linux and macOS,
- * Winsock on Windows). It is plain `Connection: close`: the reply is read until
- * the peer closes. The message parser decodes a `Transfer-Encoding: chunked`
- * body (the chunks, the extensions and the trailers) before the `Response` is
- * returned, so a caller never sees the chunk framing. `host` is a name or a
+ * Winsock on Windows). A reply is framed by `Content-Length` or by
+ * `Transfer-Encoding: chunked`; a reply with neither is read until the peer
+ * closes, which is also the only case that ends the connection. The message
+ * parser decodes a chunked body (the chunks, the extensions and the trailers)
+ * before the `Response` is returned, so a caller never sees the chunk framing.
+ * `readResponseFrom` returns the bytes of the next reply in `rest` and whether
+ * the connection stays open, so `open` + `sendRequest` + `readResponse` may be
+ * repeated on one socket with `Connection: keep-alive`. `host` is a name or a
  * dotted quad: `std.internal.net.resolveIPv4` asks the host resolver. TLS is
  * not here (BACKLOG §6 item 40).
  *
- * The building blocks (`open`, `sendRequest`, `receive`, `readResponse`,
+ * The building blocks (`open`, `openTimeout`, `setTimeout`, `sendRequest`,
+ * `readResponse`, `readResponseFrom`, `readResponseNoBody`, `requestOn`,
  * `close`) are what `request` composes. A caller that already has the two ends
  * of a loopback connection in one thread uses them directly; `request` and
  * `get` block until the peer answers, so they need a server in another thread
- * or process.
+ * or process. A `HEAD` reply has no body: read it with `readResponseNoBody`.
  */
 
 import std.bytes as _bytes;
@@ -60,6 +65,23 @@ fn open(host: string, port: int): map {
     return {fd: -1, error: "std.http.client.open: cannot connect to " + host + ":" + str(port)};
   }
   return {fd: fd, error: nil};
+}
+
+// Set the receive timeout of an open connection to `ms` milliseconds; 0
+// clears it. A read that expires answers `std.http.client.receive: timed out`.
+/** Sets the receive timeout of a connection. */
+fn setTimeout(fd: int, ms: int): int {
+  return _net.setRecvTimeout(fd, ms);
+}
+
+// `open` with a receive timeout applied to the new connection.
+/** Opens a connection with a receive timeout. */
+fn openTimeout(host: string, port: int, timeoutMs: int): map {
+  let connection = open(host, port);
+  if (connection.fd >= 0 && timeoutMs > 0) {
+    setTimeout(connection.fd as int, timeoutMs);
+  }
+  return connection;
 }
 
 // Write the whole wire form of `request` and return the byte count. A peer
@@ -208,43 +230,385 @@ fn _rewriteHead(head: string): string {
   return lines.join("\r\n") + "\r\n\r\n";
 }
 
-// Read and parse the reply. A `Content-Encoding: gzip` (or `x-gzip`/`deflate`)
-// body is decoded here, chunked or not, and the field becomes `identity`; a
-// plain body follows the text path of `std.http.message` (which keeps the
-// trailers of a chunked message).
-/** Reads and parses one reply, decoding a chunked body. */
-fn readResponse(fd: int, limit: int): map {
-  let raw = receiveBytes(fd, limit);
-  let split = _headerEnd(raw);
-  if (split < 0) {
-    return _message.tryParseResponse(_bytes.toString(raw));
+fn _allDigits(text: string): bool {
+  if (len(text) == 0) {
+    return false;
   }
-  let head = _bytes.toString(raw[0: split + 4]);
-  let coding = _fieldValue(head, "content-encoding");
+  for c in text {
+    if (c < "0" || c > "9") {
+      return false;
+    }
+  }
+  return true;
+}
+
+// The status code of the status line, or 0 when it is not one.
+fn _statusCode(head: string): int {
+  let line = head.split("\r\n")[0];
+  let first = line.indexOf(" ");
+  if (first < 0) {
+    return 0;
+  }
+  var rest = line[first + 1: len(line)].trim();
+  let second = rest.indexOf(" ");
+  if (second >= 0) {
+    rest = rest[0: second];
+  }
+  if (!_allDigits(rest)) {
+    return 0;
+  }
+  return int(rest);
+}
+
+// Read the head, leaving the bytes after it in `rest`.
+fn _readHead(fd: int, limit: int, pending: array): map {
+  let values = [];
+  for value in pending {
+    values.push(value);
+  }
+  var total = len(values);
+  while (true) {
+    let end = _headerEnd(values);
+    if (end >= 0) {
+      let head = _bytes.toString(values[0: end + 4]);
+      return {ok: true, head: head, rest: values[end + 4: len(values)], error: nil};
+    }
+    if (total >= limit) {
+      return {ok: false, head: "", rest: [], error:
+        "std.http.client.receive: the reply exceeds " + str(limit) + " bytes"};
+    }
+    let part = _net.recvSomeBytesResult(fd, 4096);
+    if (!part.ok) {
+      let why = str(part.error);
+      if (why == "timeout") {
+        return {ok: false, head: "", rest: [], error: "std.http.client.receive: timed out"};
+      }
+      return {ok: false, head: "", rest: [], error:
+        "std.http.client.receive: the peer closed before the header block ended"};
+    }
+    for value in part.data as array {
+      values.push(value);
+    }
+    total = total + len(part.data as array);
+  }
+}
+
+// Read exactly `count` bytes, starting with `rest`; the bytes after them are
+// returned as `rest` for the next response on a keep-alive connection.
+fn _readExact(fd: int, rest: array, count: int, limit: int): map {
+  if (count > limit) {
+    return {ok: false, body: [], rest: [], error:
+      "std.http.client.receive: the reply exceeds " + str(limit) + " bytes"};
+  }
+  let values = [];
+  for value in rest {
+    values.push(value);
+  }
+  while (len(values) < count) {
+    let part = _net.recvSomeBytesResult(fd, count - len(values));
+    if (!part.ok) {
+      let why = str(part.error);
+      if (why == "timeout") {
+        return {ok: false, body: values, rest: [], error:
+          "std.http.client.receive: timed out"};
+      }
+      return {ok: false, body: values, rest: [], error:
+        "std.http.client.receive: the peer closed before the body ended"};
+    }
+    for value in part.data as array {
+      values.push(value);
+    }
+  }
+  return {ok: true, body: values[0: count], rest: values[count: len(values)], error: nil};
+}
+
+// Read until the peer closes, starting with `rest`.
+fn _readUntilClose(fd: int, rest: array, limit: int): map {
+  let values = [];
+  for value in rest {
+    values.push(value);
+  }
+  var total = len(values);
+  while (true) {
+    let part = _net.recvSomeBytesResult(fd, 4096);
+    if (!part.ok) {
+      let why = str(part.error);
+      if (why == "closed") {
+        return {ok: true, body: values, rest: [], error: nil};
+      }
+      if (why == "timeout") {
+        return {ok: false, body: values, rest: [], error:
+          "std.http.client.receive: timed out"};
+      }
+      return {ok: false, body: values, rest: [], error:
+        "std.http.client.receive: the connection failed while reading"};
+    }
+    for value in part.data as array {
+      values.push(value);
+    }
+    total = total + len(part.data as array);
+    if (total > limit) {
+      return {ok: false, body: values, rest: [], error:
+        "std.http.client.receive: the reply exceeds " + str(limit) + " bytes"};
+    }
+  }
+}
+
+// The index of the next CRLF at or after `start`, or -1.
+fn _findCrlf(values: array, start: int): int {
+  var i = start;
+  while (i + 1 < len(values)) {
+    if (values[i] == 13 && values[i + 1] == 10) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+fn _byteHex(value: int): int {
+  if (value >= 48 && value <= 57) {
+    return value - 48;
+  }
+  if (value >= 65 && value <= 70) {
+    return value - 55;
+  }
+  if (value >= 97 && value <= 102) {
+    return value - 87;
+  }
+  return -1;
+}
+
+// The hexadecimal chunk size in `values[start:end]`, with an `;extension`
+// ignored, or -1 when it is not a valid non-overflowing size.
+fn _chunkSize(values: array, start: int, end: int): int {
+  var size = 0;
+  var digits = 0;
+  var i = start;
+  while (i < end) {
+    let c = values[i];
+    if (c == 59 || c == 32 || c == 9) {
+      break;
+    }
+    let digit = _byteHex(c);
+    if (digit < 0) {
+      return -1;
+    }
+    if (size > (0x7FFFFFFFFFFFFFFF - digit) / 16) {
+      return -1;
+    }
+    size = size * 16 + digit;
+    digits = digits + 1;
+    i = i + 1;
+  }
+  if (digits == 0) {
+    return -1;
+  }
+  return size;
+}
+
+// Read the raw chunked framing, including the terminating chunk and its
+// trailers. `std.http.message` decodes it; the bytes after the body stay in
+// `rest` for the next response on a keep-alive connection.
+fn _readChunkedFramed(fd: int, rest: array, limit: int): map {
+  let values = [];
+  for value in rest {
+    values.push(value);
+  }
+  var total = len(values);
+  var pos = 0;
+  while (true) {
+    var lineEnd = _findCrlf(values, pos);
+    while (lineEnd < 0) {
+      if (total >= limit) {
+        return {ok: false, body: [], rest: [], error:
+          "std.http.client.receive: the reply exceeds " + str(limit) + " bytes"};
+      }
+      let part = _net.recvSomeBytesResult(fd, 4096);
+      if (!part.ok) {
+        let why = str(part.error);
+        if (why == "timeout") {
+          return {ok: false, body: [], rest: [], error:
+            "std.http.client.receive: timed out"};
+        }
+        return {ok: false, body: [], rest: [], error:
+          "std.http.client.receive: the peer closed before the body ended"};
+      }
+      for value in part.data as array {
+        values.push(value);
+      }
+      total = total + len(part.data as array);
+      lineEnd = _findCrlf(values, pos);
+    }
+    let size = _chunkSize(values, pos, lineEnd);
+    if (size < 0) {
+      return {ok: false, body: [], rest: [], error:
+        "std.http.client.receive: invalid chunk size"};
+    }
+    pos = lineEnd + 2;
+    if (size == 0) {
+      while (true) {
+        var trailerEnd = _findCrlf(values, pos);
+        while (trailerEnd < 0) {
+          if (total >= limit) {
+            return {ok: false, body: [], rest: [], error:
+              "std.http.client.receive: the reply exceeds " + str(limit) + " bytes"};
+          }
+          let part = _net.recvSomeBytesResult(fd, 4096);
+          if (!part.ok) {
+            let why = str(part.error);
+            if (why == "timeout") {
+              return {ok: false, body: [], rest: [], error:
+                "std.http.client.receive: timed out"};
+            }
+            return {ok: false, body: [], rest: [], error:
+              "std.http.client.receive: the peer closed before the body ended"};
+          }
+          for value in part.data as array {
+            values.push(value);
+          }
+          total = total + len(part.data as array);
+          trailerEnd = _findCrlf(values, pos);
+        }
+        if (trailerEnd == pos) {
+          pos = trailerEnd + 2;
+          return {ok: true, body: values[0: pos], rest: values[pos: len(values)],
+            error: nil};
+        }
+        pos = trailerEnd + 2;
+      }
+    }
+    while (len(values) < pos + size + 2) {
+      if (total >= limit) {
+        return {ok: false, body: [], rest: [], error:
+          "std.http.client.receive: the reply exceeds " + str(limit) + " bytes"};
+      }
+      let part = _net.recvSomeBytesResult(fd, 4096);
+      if (!part.ok) {
+        let why = str(part.error);
+        if (why == "timeout") {
+          return {ok: false, body: [], rest: [], error:
+            "std.http.client.receive: timed out"};
+        }
+        return {ok: false, body: [], rest: [], error:
+          "std.http.client.receive: the peer closed before the body ended"};
+      }
+      for value in part.data as array {
+        values.push(value);
+      }
+      total = total + len(part.data as array);
+    }
+    pos = pos + size + 2;
+  }
+}
+
+// Read and parse one reply. The body is framed by `Content-Length` or
+// `Transfer-Encoding: chunked`; a reply with neither is read until the peer
+// closes. A `Content-Encoding: gzip` (or `x-gzip`/`deflate`) body is decoded
+// here, chunked or not, and the field becomes `identity`. The result carries
+// `rest` (the bytes of the next keep-alive response) and `keepAlive`.
+/** Reads and parses one reply, leaving the next one in `rest`. */
+fn readResponseFrom(fd: int, limit: int, pending: array, noBody: bool): map {
+  let head = _readHead(fd, limit, pending);
+  if (!head.ok) {
+    return {ok: false, value: nil, error: head.error, rest: [], keepAlive: false};
+  }
+  let headText = head.head as string;
+  let rest = head.rest as array;
+  let status = _statusCode(headText);
+  let transfer = _fieldValue(headText, "transfer-encoding");
+  let length = _fieldValue(headText, "content-length");
+  var chunked = false;
+  if (transfer != nil && str(transfer).trim().lower().contains("chunked")) {
+    chunked = true;
+  }
+  var bodyBytes = [];
+  var leftover = rest;
+  var keepAlive = true;
+  let firstLine = headText.split("\r\n")[0];
+  if (firstLine.startsWith("HTTP/1.0")) {
+    keepAlive = false;
+  }
+  let connection = _fieldValue(headText, "connection");
+  if (connection != nil) {
+    let value = str(connection).lower();
+    if (value.contains("close")) {
+      keepAlive = false;
+    }
+    if (value.contains("keep-alive")) {
+      keepAlive = true;
+    }
+  }
+  var hasBody = !(noBody || status == 204 || status == 304 ||
+  (status >= 100 && status < 200));
+  if (!hasBody) {
+    leftover = rest;
+  } else if (chunked) {
+    let raw = _readChunkedFramed(fd, rest, limit);
+    if (!raw.ok) {
+      return {ok: false, value: nil, error: raw.error, rest: [], keepAlive: false};
+    }
+    bodyBytes = raw.body as array;
+    leftover = raw.rest as array;
+  } else if (length != nil && _allDigits(str(length).trim())) {
+    let size = int(str(length).trim());
+    let raw = _readExact(fd, rest, size, limit);
+    if (!raw.ok) {
+      return {ok: false, value: nil, error: raw.error, rest: [], keepAlive: false};
+    }
+    bodyBytes = raw.body as array;
+    leftover = raw.rest as array;
+  } else {
+    let raw = _readUntilClose(fd, rest, limit);
+    if (!raw.ok) {
+      return {ok: false, value: nil, error: raw.error, rest: [], keepAlive: false};
+    }
+    bodyBytes = raw.body as array;
+    leftover = [];
+    keepAlive = false;
+  }
+  let coding = _fieldValue(headText, "content-encoding");
   var name = "";
   if (coding != nil) {
     name = str(coding).trim().lower();
   }
-  if (name != "gzip" && name != "x-gzip" && name != "deflate") {
-    return _message.tryParseResponse(head + _bytes.toString(raw[split + 4: len(raw)]));
+  var parsedHead = headText;
+  var bodyForParser = bodyBytes;
+  var compressed = false;
+  if (hasBody && (name == "gzip" || name == "x-gzip" || name == "deflate")) {
+    compressed = true;
+    if (chunked) {
+      bodyForParser = _dechunk(bodyBytes, "std.http.client.receive");
+    }
+    if (name == "deflate") {
+      bodyForParser = _compress.zlibDecode(bodyForParser);
+    } else {
+      bodyForParser = _compress.gzipDecode(bodyForParser);
+    }
+    parsedHead = _rewriteHead(headText);
   }
-  var body = raw[split + 4: len(raw)];
-  let transfer = _fieldValue(head, "transfer-encoding");
-  if (transfer != nil && str(transfer).trim().lower().contains("chunked")) {
-    body = _dechunk(body, "std.http.client.receive");
+  let text = _bytes.toString(bodyForParser);
+  let result = _message.tryParseResponse(parsedHead + text);
+  if (!result.ok) {
+    return {ok: false, value: nil, error: result.error, rest: leftover, keepAlive: keepAlive};
   }
-  if (name == "deflate") {
-    body = _compress.zlibDecode(body);
-  } else {
-    body = _compress.gzipDecode(body);
-  }
-  let text = _bytes.toString(body);
-  let result = _message.tryParseResponse(_rewriteHead(head) + text);
-  if (result.ok) {
+  if (compressed) {
     result.value.setHeader("Content-Encoding", "identity");
     result.value.setHeader("Content-Length", str(_bytes.byteLength(text)));
   }
-  return result;
+  return {ok: true, value: result.value, error: nil, rest: leftover, keepAlive: keepAlive};
+}
+
+// Read and parse one reply, starting from an empty buffer.
+/** Reads and parses one reply, decoding a chunked body. */
+fn readResponse(fd: int, limit: int): map {
+  return readResponseFrom(fd, limit, [], false);
+}
+
+// Read and parse one reply that carries no body (a `HEAD` reply).
+/** Reads and parses a reply with no body. */
+fn readResponseNoBody(fd: int, limit: int): map {
+  return readResponseFrom(fd, limit, [], true);
 }
 
 // The whole exchange: connect, send, read, parse, close. `Host` is added from
@@ -264,8 +628,22 @@ fn requestLimited(host: string, port: int, request: Request, limit: int): Respon
     panic(connection.error);
   }
   sendRequest(connection.fd, request);
-  let result = readResponse(connection.fd, limit);
+  let result = readResponseFrom(connection.fd, limit, [], request.method == "HEAD");
   close(connection.fd);
+  if (!result.ok) {
+    panic(result.error);
+  }
+  return result.value;
+}
+
+// Send `request` on an open connection and read one reply, leaving the
+// connection open for the next request. The caller sets `Host` and
+// `Connection: keep-alive`; the reply's framing (`Content-Length` or chunked)
+// is what lets the next request follow on the same socket.
+/** Sends a request on an open connection and reads one reply. */
+fn requestOn(fd: int, request: Request, limit: int): Response {
+  sendRequest(fd, request);
+  let result = readResponseFrom(fd, limit, [], request.method == "HEAD");
   if (!result.ok) {
     panic(result.error);
   }
