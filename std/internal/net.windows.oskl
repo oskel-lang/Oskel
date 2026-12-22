@@ -6,7 +6,8 @@
  * binding in `net.oskl` stays the one Linux and macOS load. The public surface
  * is the same: a caller owns the descriptor and closes it with `closeSocket`,
  * `setRecvTimeout` takes a `DWORD` of milliseconds and `recvSomeBytesResult`
- * reports a timeout through `WSAGetLastError`.
+ * reports a timeout through `WSAGetLastError`, whose code is `WSAETIMEDOUT`
+ * (`WSAEWOULDBLOCK` only names a non-blocking socket that has no data).
  *
  * Winsock differs from the POSIX surface in three ways the declarations below
  * encode:
@@ -37,6 +38,10 @@ const SOL_SOCKET = 0xFFFF;
 const SO_RCVTIMEO = 0x1006;
 const WSAEINTR = 10004;
 const WSAEWOULDBLOCK = 10035;
+// Winsock reports an `SO_RCVTIMEO` expiry as `WSAETIMEDOUT`, never as
+// `WSAEWOULDBLOCK`: the POSIX `EAGAIN` has no Windows counterpart here, so a
+// timeout that only matched the would-block code looked like a socket failure.
+const WSAETIMEDOUT = 10060;
 
 extern "C" {
   fn WSAStartup(version: int32, data: ptr): int32;
@@ -348,7 +353,7 @@ fn recvSomeBytesResult(fd: int, maxBytes: int): map {
     if (code == WSAEINTR) {
       continue;
     }
-    if (code == WSAEWOULDBLOCK) {
+    if (code == WSAEWOULDBLOCK || code == WSAETIMEDOUT) {
       return {ok: false, data: [], error: "timeout"};
     }
     return {ok: false, data: [], error: "failed"};
