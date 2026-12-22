@@ -6,6 +6,7 @@
 #include "native/bare_metal.h"
 #include "native/codegen.h"
 #include "native/entry.h"
+#include "native/ir.h"
 #include "native/method_table.h"
 #include "native/register_plan.h"
 #include "native/runtime.h"
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <optional>
@@ -5651,6 +5653,38 @@ std::unordered_map<std::string, CodeGen::Label> aotBuiltinSeeds(const AotRuntime
       {"arenaRelease", rt.arenaReleaseBuiltin},
   };
 }
+// The IR lives in its own namespace; this file is not in it (the emitters and
+// the value model are global), so name it once.
+namespace ir = oskel::native::ir;
+
+/** Refuses an IR row this slice does not lower yet, naming it. */
+[[noreturn]] void refuseIrRow(const std::string& what) {
+  throw LoweringError("AOT IR emitter: " + what + " is not lowered yet (docs/aot-ir.md §13.2)");
+}
+
+/**
+ * One function's frame in the IR emitter's layout (docs/aot-ir.md §13.2):
+ * one 16-byte slot per value, then one per *address* value -- the storage a
+ * `Load`/`Store` trafficks in, which the bytecode layout calls the register
+ * file and the local region -- then the widest `Call`'s argument window.
+ *
+ * The window is what a call needs: the callee's convention takes one
+ * contiguous `AotValue*`, so the emitter copies the callee's operands into
+ * those slots instead of relying on them being adjacent SSA values.
+ */
+struct IrFrame {
+  int values = 0;
+  int addresses = 0;
+  int window = 0;
+  /** Per value: the slot holding the target of an address value, or -1. */
+  std::vector<int> storage;
+
+  /** The slots the frame reserves, in order. */
+  int slots() const { return values + addresses + window; }
+  /** The first slot of the argument window. */
+  int windowBase() const { return values + addresses; }
+};
+
 /**
  * One program's image, built step by step (docs/aot-ir.md §13.2).
  *
@@ -5781,6 +5815,24 @@ struct ProgramImage {
   void emitEntryPoints();
   /** The entry prelude, the runtime bodies and the string data. */
   void emitPreludeAndRuntime();
+  /**
+   * Whether the bodies come from the IR instead of the bytecode
+   * (`$OSKEL_IR_EMIT`, docs/aot-ir.md §13): every other step is the same one,
+   * which is what the seam exists for. A row the emitter does not cover is a
+   * `LoweringError`, never a mis-compiled image.
+   */
+  bool irBodies = false;
+  /** The slot form of each proto, lifted on demand. */
+  std::unordered_map<const Bytecode*, ir::Function> irFunctions;
+  /** Lifts a proto and puts it in the slot form the emitter translates. */
+  const ir::Function& irFunctionOf(const Bytecode& fn);
+  /** The frame `emitIrBody` homes a function's values in. */
+  IrFrame irFrameOf(const ir::Function& fn) const;
+  /** The machine code of one IR function's blocks (PHASE 1: the scalar rows). */
+  void emitIrBody(const Bytecode& proto, const ir::Function& fn, const FrameInfo& frame,
+                  bool isRoot);
+  /** A child proto's whole body: prologue, arity, parameters, blocks, epilogue. */
+  void emitIrFunctionBody(const Bytecode& fn);
   /** The chunk the caller asked for. */
   LoweredChunk finish();
 
@@ -5824,6 +5876,7 @@ void ProgramImage::checkImage() {
 }
 
 void ProgramImage::openImage() {
+  irBodies = std::getenv("OSKEL_IR_EMIT") != nullptr;
   // The entry prelude and the runtime share the program's code buffer, so
   // every `call` resolves through the emitter's labels: no linker, no
   // relocations.
@@ -6470,6 +6523,17 @@ void ProgramImage::layoutGlobals() {
 }
 
 void ProgramImage::emitBodies() {
+  if (irBodies) {
+    // What the slice cannot express yet, refused before a byte is written and
+    // each one named: a program that needs it must fail the build, never come
+    // out mis-compiled.
+    if (argsSlot >= 0) refuseIrRow("args()");
+    if (!protoScalarEntry.empty() && protoScalarEntry.count(&proto) != 0) {
+      refuseIrRow("a scalar entry on the root chunk");
+    }
+    if (!unboundSelfSlots.empty()) refuseIrRow("an unbound class method body");
+    if (target.os == Os::Windows) refuseIrRow("the Windows unwind records");
+  }
   chunkOffset = cg.offset();
   useSourceTable = !debug.path.empty() && debug.table;
   sourceTable.base = static_cast<std::size_t>(chunkOffset);
@@ -6483,8 +6547,13 @@ void ProgramImage::emitRootChunk() {
   // (they carry the program's arena/global state down to every call) and the
   // only one that maps the arena.
   cg.bind(chunkEntry);
-  const int rootRegisters = proto.numRegisters > 0 ? proto.numRegisters : 1;
-  const int rootLocals = proto.numLocals > 0 ? proto.numLocals : 0;
+  // The IR homes one slot per value and one per address, plus the call window,
+  // so its frame is sized from the IR -- a register-file count from the
+  // bytecode would be short and the window would land below `rsp`.
+  const IrFrame irRootFrame = irBodies ? irFrameOf(irFunctionOf(proto)) : IrFrame{};
+  const int rootRegisters = irBodies ? (irRootFrame.slots() > 0 ? irRootFrame.slots() : 1)
+                                     : (proto.numRegisters > 0 ? proto.numRegisters : 1);
+  const int rootLocals = irBodies ? 0 : (proto.numLocals > 0 ? proto.numLocals : 0);
   // `args()` needs the `(argc, argv)` the chunk was entered with, but the
   // allocation of the global table clobbers rdi/rsi before the builder can run.
   // Two scratch slots at the end of the local region hold them across that call;
@@ -6636,86 +6705,92 @@ void ProgramImage::emitRootChunk() {
         concatChains(proto, jumpTargets, rootTypes, cg, rootSkipped);
     const FoldedConstants rootFolded =
         foldedConstants(proto, rootPlan, jumpTargets, chainedIndices(proto, rootChains));
-    int carrySlot = -1;
-    for (std::size_t i = 0; i < proto.code.size(); ++i) {
-      const PromotedLoop* entering = promotedLoopEntering(rootPromoted, i);
-      const PromotedLoop* leaving = promotedLoopLeaving(rootPromoted, i);
-      // The load sits *before* the head label so the back edge skips it; the
-      // publish sits *after* the exit label so every jump into it publishes.
-      if (entering != nullptr) {
-        emitPromotedLoad(cg, *entering, frame);
-        // The renaming emitter tracks one value per register; a global is a
-        // second kind of storage it does not model, so a loop that touches one
-        // takes the per-register emitter.
-        if (!entering->globals.empty() || !promotedStraightLine(proto, *entering) ||
-            !emitPromotedRenamed(cg, proto, *entering, labels)) {
-          emitPromotedLoop(cg, proto, *entering, labels, jumpTargets);
-        }
-        i = entering->end;
-        carrySlot = -1;
-        continue;
-      }
-      cg.bind(labels[i]);
-      if (leaving != nullptr) {
-        emitPromotedPublish(cg, *leaving, frame);
-        carrySlot = -1;
-      }
-      const auto rootChainIt = rootChains.find(i);
-      if (rootChainIt != rootChains.end()) {
-        const ConcatStep& step = rootChainIt->second;
-        ScopedSlots chainScope(&rootSlots, i);
-        emitConcatStep(cg, proto, step, rt, [&](std::size_t k) {
-          lowerInstruction(k, proto.code[k], proto, cg, labels, rt, globals, frame, protoEntry,
-                           displayOf, stringConstants, checked, lastPublishedLine, lastPublishedCol,
-                           jumpTargets.count(k) != 0, rootFusedMembers, rootCacheSlots,
-                           hasInlineCaches, rootDirect, protoScalarEntry, rootTypes, carrySlot,
-                           rootSlots);
-        });
-        if (step.index + 1 == step.chain.adds.size()) {
-          cg.bind(step.fallback);
-          cg.addImm32(X64Reg::Rsp, concatWindowBytes(step.chain));
-          for (std::size_t k = step.chain.replayFrom; k <= step.chain.adds.back(); ++k) {
-            const Instruction& in = proto.code[k];
-            if (std::find(step.chain.adds.begin(), step.chain.adds.end(), k) !=
-                step.chain.adds.end()) {
-              ScopedSlots addScope(&rootSlots, k);
-              emitIntArith(cg, rt.arithValues, in.b, in.c, in.a, IntArith::Add,
-                           static_cast<std::int64_t>(AotArithOp::Add), false);
-            } else {
-              lowerInstruction(k, in, proto, cg, labels, rt, globals, frame, protoEntry, displayOf,
-                               stringConstants, checked, lastPublishedLine, lastPublishedCol,
-                               jumpTargets.count(k) != 0, rootFusedMembers, rootCacheSlots,
-                               hasInlineCaches, rootDirect, protoScalarEntry, rootTypes, carrySlot,
-                               rootSlots);
-            }
+    if (irBodies) {
+      // The IR body terminates every block, so the bytecode path's fall-through
+      // (the compiler's dead epilogue) has no counterpart here.
+      emitIrBody(proto, irFunctionOf(proto), frame, /*isRoot=*/true);
+    } else {
+      int carrySlot = -1;
+      for (std::size_t i = 0; i < proto.code.size(); ++i) {
+        const PromotedLoop* entering = promotedLoopEntering(rootPromoted, i);
+        const PromotedLoop* leaving = promotedLoopLeaving(rootPromoted, i);
+        // The load sits *before* the head label so the back edge skips it; the
+        // publish sits *after* the exit label so every jump into it publishes.
+        if (entering != nullptr) {
+          emitPromotedLoad(cg, *entering, frame);
+          // The renaming emitter tracks one value per register; a global is a
+          // second kind of storage it does not model, so a loop that touches one
+          // takes the per-register emitter.
+          if (!entering->globals.empty() || !promotedStraightLine(proto, *entering) ||
+              !emitPromotedRenamed(cg, proto, *entering, labels)) {
+            emitPromotedLoop(cg, proto, *entering, labels, jumpTargets);
           }
-          cg.bind(step.done);
+          i = entering->end;
+          carrySlot = -1;
+          continue;
         }
-        carrySlot = -1;
-        continue;
+        cg.bind(labels[i]);
+        if (leaving != nullptr) {
+          emitPromotedPublish(cg, *leaving, frame);
+          carrySlot = -1;
+        }
+        const auto rootChainIt = rootChains.find(i);
+        if (rootChainIt != rootChains.end()) {
+          const ConcatStep& step = rootChainIt->second;
+          ScopedSlots chainScope(&rootSlots, i);
+          emitConcatStep(cg, proto, step, rt, [&](std::size_t k) {
+            lowerInstruction(k, proto.code[k], proto, cg, labels, rt, globals, frame, protoEntry,
+                             displayOf, stringConstants, checked, lastPublishedLine,
+                             lastPublishedCol, jumpTargets.count(k) != 0, rootFusedMembers,
+                             rootCacheSlots, hasInlineCaches, rootDirect, protoScalarEntry,
+                             rootTypes, carrySlot, rootSlots);
+          });
+          if (step.index + 1 == step.chain.adds.size()) {
+            cg.bind(step.fallback);
+            cg.addImm32(X64Reg::Rsp, concatWindowBytes(step.chain));
+            for (std::size_t k = step.chain.replayFrom; k <= step.chain.adds.back(); ++k) {
+              const Instruction& in = proto.code[k];
+              if (std::find(step.chain.adds.begin(), step.chain.adds.end(), k) !=
+                  step.chain.adds.end()) {
+                ScopedSlots addScope(&rootSlots, k);
+                emitIntArith(cg, rt.arithValues, in.b, in.c, in.a, IntArith::Add,
+                             static_cast<std::int64_t>(AotArithOp::Add), false);
+              } else {
+                lowerInstruction(k, in, proto, cg, labels, rt, globals, frame, protoEntry,
+                                 displayOf, stringConstants, checked, lastPublishedLine,
+                                 lastPublishedCol, jumpTargets.count(k) != 0, rootFusedMembers,
+                                 rootCacheSlots, hasInlineCaches, rootDirect, protoScalarEntry,
+                                 rootTypes, carrySlot, rootSlots);
+              }
+            }
+            cg.bind(step.done);
+          }
+          carrySlot = -1;
+          continue;
+        }
+        if (rootSkipped.count(i) != 0) {
+          carrySlot = -1;
+          continue;
+        }
+        if (rootFolded.skip[i] != 0) {
+          // The consumer takes the constant as an immediate; nothing reads the
+          // slot afterwards, so the stores that would have filled it go too. The
+          // carry survives: the skipped `LOADK` writes no register, so the pair a
+          // previous `ADD` left in `rdi:rsi` is still the one the consumer reads.
+          continue;
+        }
+        lowerInstruction(i, proto.code[i], proto, cg, labels, rt, globals, frame, protoEntry,
+                         displayOf, stringConstants, checked, lastPublishedLine, lastPublishedCol,
+                         jumpTargets.count(i) != 0, rootFusedMembers, rootCacheSlots,
+                         hasInlineCaches, rootDirect, protoScalarEntry, rootTypes, carrySlot,
+                         rootSlots, rootFolded.operand[i]);
       }
-      if (rootSkipped.count(i) != 0) {
-        carrySlot = -1;
-        continue;
-      }
-      if (rootFolded.skip[i] != 0) {
-        // The consumer takes the constant as an immediate; nothing reads the
-        // slot afterwards, so the stores that would have filled it go too. The
-        // carry survives: the skipped `LOADK` writes no register, so the pair a
-        // previous `ADD` left in `rdi:rsi` is still the one the consumer reads.
-        continue;
-      }
-      lowerInstruction(i, proto.code[i], proto, cg, labels, rt, globals, frame, protoEntry,
-                       displayOf, stringConstants, checked, lastPublishedLine, lastPublishedCol,
-                       jumpTargets.count(i) != 0, rootFusedMembers, rootCacheSlots, hasInlineCaches,
-                       rootDirect, protoScalarEntry, rootTypes, carrySlot, rootSlots,
-                       rootFolded.operand[i]);
+      // Falling off the end of the root chunk is an implicit nil result.
+      cg.bind(labels.back());
+      cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
+      cg.movImm(X64Reg::Rdx, 0);
+      emitRootEpilogue(cg, frame.callbackStateSlot, frame.libraryState);
     }
-    // Falling off the end of the root chunk is an implicit nil result.
-    cg.bind(labels.back());
-    cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
-    cg.movImm(X64Reg::Rdx, 0);
-    emitRootEpilogue(cg, frame.callbackStateSlot, frame.libraryState);
     unwind.push_back(
         {rootStart,
          cg.code().size(),
@@ -6746,6 +6821,10 @@ void ProgramImage::emitFunctionBodies() {
       continue;
     }
     const Bytecode& fn = *p;
+    if (irBodies) {
+      emitIrFunctionBody(fn);
+      continue;
+    }
     if (useSourceTable) sourceTable.record(cg.offset(), 0, 0);
     const CodeGen::Label scalarBody = cg.newLabel();
     const auto scalarIt = protoScalarEntry.find(p);
@@ -7160,6 +7239,428 @@ void ProgramImage::emitFunctionBodies() {
          {}});
     if (useSourceTable) traceRanges.push_back({fnStart, cg.code().size(), fn.name});
   }
+}
+
+const ir::Function& ProgramImage::irFunctionOf(const Bytecode& fn) {
+  const auto cached = irFunctions.find(&fn);
+  if (cached != irFunctions.end()) return cached->second;
+  ir::Module module;
+  try {
+    module = ir::buildModule(fn);
+    ir::promote(module);
+    ir::demotePhis(module);
+    ir::verify(module);
+  } catch (const ir::IrError& error) {
+    // The lift or a pass found something the IR cannot express. It is a
+    // lowering failure like any other: the message names the function and the
+    // bytecode offset, and the build stops.
+    throw LoweringError("AOT IR emitter: " + error.message + " (" + error.function +
+                        ", bc=" + std::to_string(error.bc) + ")");
+  }
+  auto& slot = irFunctions[&fn];
+  slot = std::move(module.functions.at(0));
+  return slot;
+}
+
+IrFrame ProgramImage::irFrameOf(const ir::Function& fn) const {
+  IrFrame frame;
+  frame.values = static_cast<int>(fn.values.size());
+  frame.storage.assign(fn.values.size(), -1);
+  for (std::size_t v = 0; v < fn.values.size(); ++v) {
+    if (fn.values[v].type != ir::Type::Addr) continue;
+    frame.storage[v] = frame.values + frame.addresses;
+    ++frame.addresses;
+  }
+  for (const ir::Block& block : fn.blocks) {
+    for (const ir::Inst& inst : block.insts) {
+      if (inst.op == ir::Op::Call && inst.imm > frame.window) {
+        frame.window = static_cast<int>(inst.imm);
+      }
+    }
+  }
+  return frame;
+}
+
+void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, const FrameInfo& frame,
+                              bool isRoot) {
+  const IrFrame layout = irFrameOf(fn);
+  // The IR homes every value in its own slot, so the bytecode path's register
+  // allocation must not be in force: `storeValue` would otherwise hand a payload
+  // to a callee-saved register a different plan owns.
+  if (gSlotState != nullptr) refuseIrRow("a frame with the bytecode register plan in force");
+
+  std::vector<CodeGen::Label> blockLabels;
+  blockLabels.reserve(fn.blocks.size());
+  for (std::size_t b = 0; b < fn.blocks.size(); ++b) blockLabels.push_back(cg.newLabel());
+
+  const std::int64_t fileRegisters = static_cast<std::int64_t>(layout.slots());
+  auto slotOf = [&](int value) {
+    if (value < 0 || value >= static_cast<int>(fn.values.size())) {
+      refuseIrRow("a value outside the frame");
+    }
+    return value;
+  };
+  // The storage an address value names. `RegAddr`/`LocalAddr`/`SlotAddr` are
+  // addresses, so the frame gave each of them a slot; nothing else can be
+  // loaded from or stored to.
+  auto storageOf = [&](int address) {
+    const int slot = layout.storage.at(static_cast<std::size_t>(slotOf(address)));
+    if (slot < 0) refuseIrRow("a load or a store through a value that is not an address");
+    return slot;
+  };
+  auto storeRaw = [&](int slot, X64Reg tag, X64Reg payload) {
+    cg.movToMem(kFileBase, slotOffset(slot), tag);
+    cg.movToMem(kFileBase, slotOffset(slot) + kSlotPayload, payload);
+  };
+
+  int lastLine = 0;
+  int lastCol = 0;
+  for (std::size_t b = 0; b < fn.blocks.size(); ++b) {
+    cg.bind(blockLabels[b]);
+    for (std::size_t i = 0; i < fn.blocks[b].insts.size(); ++i) {
+      const ir::Inst& inst = fn.blocks[b].insts[i];
+      // A row per line, plus one at every block entry and at every instruction
+      // that can raise: the side table is searched by offset, so a path that
+      // reaches an instruction from another edge needs a row of its own.
+      const bool force = i == 0 || inst.mayRaise;
+      emitSourcePosition(cg, frame.sourceLineSlot, frame.sourceColSlot, inst.line, inst.col,
+                         lastLine, lastCol, force, frame.sourceTable);
+      const int dst = inst.results.empty() ? -1 : inst.results.at(0);
+      switch (inst.op) {
+        case ir::Op::Param:
+        case ir::Op::RegAddr:
+        case ir::Op::LocalAddr:
+        case ir::Op::SlotAddr:
+          // Storage, not traffic: a parameter is bound at the entry, and the
+          // frame's layout already reserved the slot an address names.
+          break;
+        case ir::Op::ConstInt:
+          loadIntImmediate(cg, slotOf(dst), inst.imm);
+          break;
+        case ir::Op::ConstBool:
+          loadBoolImmediate(cg, slotOf(dst), inst.imm != 0);
+          break;
+        case ir::Op::ConstNil:
+          loadNilImmediate(cg, slotOf(dst));
+          break;
+        case ir::Op::ConstDouble:
+          loadFloatingImmediate(cg, slotOf(dst), inst.fimm, AotTag::Double);
+          break;
+        case ir::Op::ConstFloat:
+          loadFloatingImmediate(cg, slotOf(dst), inst.fimm, AotTag::Float);
+          break;
+        case ir::Op::ConstStr: {
+          StringConstant constant{cg.newLabel(), inst.text};
+          loadStringImmediate(cg, slotOf(dst), constant.label);
+          stringConstants.push_back(std::move(constant));
+          break;
+        }
+        case ir::Op::Move: {
+          loadSlotRaw(cg, slotOf(inst.operands.at(0)), kTmpTag, kTmpPayload);
+          storeValue(cg, slotOf(dst), kTmpTag, kTmpPayload);
+          break;
+        }
+        case ir::Op::Load: {
+          loadSlotRaw(cg, storageOf(inst.operands.at(0)), kTmpTag, kTmpPayload);
+          storeValue(cg, slotOf(dst), kTmpTag, kTmpPayload);
+          break;
+        }
+        case ir::Op::Store: {
+          loadSlotRaw(cg, slotOf(inst.operands.at(0)), kTmpTag, kTmpPayload);
+          storeRaw(storageOf(inst.operands.at(1)), kTmpTag, kTmpPayload);
+          break;
+        }
+        case ir::Op::Bin: {
+          const int lhs = slotOf(inst.operands.at(0));
+          const int rhs = slotOf(inst.operands.at(1));
+          switch (static_cast<ir::BinOp>(inst.imm)) {
+            case ir::BinOp::Add:
+              emitIntArith(cg, rt.arithValues, lhs, rhs, slotOf(dst), IntArith::Add,
+                           static_cast<std::int64_t>(AotArithOp::Add), false);
+              break;
+            case ir::BinOp::Sub:
+              emitIntArith(cg, rt.arithValues, lhs, rhs, slotOf(dst), IntArith::Sub,
+                           static_cast<std::int64_t>(AotArithOp::Sub), false);
+              break;
+            case ir::BinOp::Mul:
+              emitIntArith(cg, rt.arithValues, lhs, rhs, slotOf(dst), IntArith::Mul,
+                           static_cast<std::int64_t>(AotArithOp::Mul), false);
+              break;
+            case ir::BinOp::Div:
+              callBinaryWithSelector(cg, rt.arithValues, lhs, rhs, slotOf(dst),
+                                     static_cast<std::int64_t>(AotArithOp::Div), false);
+              break;
+            case ir::BinOp::Mod:
+              callBinaryWithSelector(cg, rt.arithValues, lhs, rhs, slotOf(dst),
+                                     static_cast<std::int64_t>(AotArithOp::Mod), false);
+              break;
+            case ir::BinOp::Pow:
+              callBinary(cg, rt.powValues, lhs, rhs, slotOf(dst), false);
+              break;
+            case ir::BinOp::Band:
+              emitIntBitwise(cg, rt.bitwiseValues, lhs, rhs, slotOf(dst), AotBitwiseOp::And, false);
+              break;
+            case ir::BinOp::Bor:
+              emitIntBitwise(cg, rt.bitwiseValues, lhs, rhs, slotOf(dst), AotBitwiseOp::Or, false);
+              break;
+            case ir::BinOp::Bxor:
+              emitIntBitwise(cg, rt.bitwiseValues, lhs, rhs, slotOf(dst), AotBitwiseOp::Xor, false);
+              break;
+            case ir::BinOp::Shl:
+              callBinaryWithSelector(cg, rt.shiftValues, lhs, rhs, slotOf(dst),
+                                     static_cast<std::int64_t>(AotShiftOp::Shl), false);
+              break;
+            case ir::BinOp::Shr:
+              callBinaryWithSelector(cg, rt.shiftValues, lhs, rhs, slotOf(dst),
+                                     static_cast<std::int64_t>(AotShiftOp::Shr), false);
+              break;
+          }
+          break;
+        }
+        case ir::Op::Un: {
+          const int src = slotOf(inst.operands.at(0));
+          switch (static_cast<UnaryOp>(inst.imm)) {
+            case UnaryOp::Negate:
+              callUnary(cg, rt.negateValue, src, slotOf(dst), false);
+              break;
+            case UnaryOp::Not:
+              callUnary(cg, rt.notValue, src, slotOf(dst), false);
+              break;
+            case UnaryOp::BitNot:
+              callUnary(cg, rt.bitNotValue, src, slotOf(dst), false);
+              break;
+            default:
+              refuseIrRow("this unary operator");
+          }
+          break;
+        }
+        case ir::Op::Cmp: {
+          AotCompareOp selector = AotCompareOp::Eq;
+          Jcc cond = Jcc::Eq;
+          switch (static_cast<ir::CmpOp>(inst.imm)) {
+            case ir::CmpOp::Eq:
+              selector = AotCompareOp::Eq;
+              cond = Jcc::Eq;
+              break;
+            case ir::CmpOp::Ne:
+              selector = AotCompareOp::Ne;
+              cond = Jcc::Ne;
+              break;
+            case ir::CmpOp::Lt:
+              selector = AotCompareOp::Lt;
+              cond = Jcc::Lt;
+              break;
+            case ir::CmpOp::Le:
+              selector = AotCompareOp::Le;
+              cond = Jcc::Le;
+              break;
+            case ir::CmpOp::Gt:
+              selector = AotCompareOp::Gt;
+              cond = Jcc::Gt;
+              break;
+            case ir::CmpOp::Ge:
+              selector = AotCompareOp::Ge;
+              cond = Jcc::Ge;
+              break;
+          }
+          emitIntCompare(cg, rt.compareValues, slotOf(inst.operands.at(0)),
+                         slotOf(inst.operands.at(1)), slotOf(dst),
+                         static_cast<std::int64_t>(selector), cond, false);
+          break;
+        }
+        case ir::Op::LoadGlobal: {
+          const auto slot = globals.slotOfName.find(inst.text);
+          if (slot == globals.slotOfName.end()) refuseIrRow("the global '" + inst.text + "'");
+          if (unsetCandidates.count(inst.text) != 0) {
+            // The read the hosted engine fails with `undefined variable`: the
+            // test is the whole-chunk candidate set, which can only ever *add*
+            // a check, never drop one.
+            needsGlobalGetChecked = true;
+            StringConstant message{cg.newLabel(), "undefined variable '" + inst.text + "'"};
+            cg.movImm(X64Reg::Rdi, slot->second);
+            cg.leaRipLabel(X64Reg::Rsi, message.label);
+            stringConstants.push_back(std::move(message));
+            cg.callLabel(rt.globalGetChecked);
+          } else {
+            // Two loads off the global base: a call per variable read is the
+            // single largest cost in a hot loop.
+            const std::int64_t off = static_cast<std::int64_t>(slot->second) * kSlotSize;
+            cg.movFromMem(X64Reg::Rax, kAotGlobalBase, off);
+            cg.movFromMem(X64Reg::Rdx, kAotGlobalBase, off + kSlotPayload);
+          }
+          storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx);
+          break;
+        }
+        case ir::Op::StoreGlobal: {
+          const auto slot = globals.slotOfName.find(inst.text);
+          if (slot == globals.slotOfName.end()) refuseIrRow("the global '" + inst.text + "'");
+          const std::int64_t off = static_cast<std::int64_t>(slot->second) * kSlotSize;
+          loadSlotRaw(cg, slotOf(inst.operands.at(0)), X64Reg::Rsi, X64Reg::Rdx);
+          cg.movToMem(kAotGlobalBase, off, X64Reg::Rsi);
+          cg.movToMem(kAotGlobalBase, off + kSlotPayload, X64Reg::Rdx);
+          break;
+        }
+        case ir::Op::Call: {
+          // The callee's convention takes one contiguous window, so the operands
+          // are staged into the frame's window slots: argument `i` into
+          // `windowBase + i`, which is where the callee reads `args[i]`
+          // (`args - 16 * i`).
+          const std::int64_t argc = inst.imm;
+          if (argc < 0 || static_cast<int>(argc) > layout.window) {
+            refuseIrRow("a call wider than the frame's window");
+          }
+          const int base = layout.windowBase();
+          for (std::int64_t i = 0; i < argc; ++i) {
+            const int arg = slotOf(inst.operands.at(static_cast<std::size_t>(i + 1)));
+            loadSlotRaw(cg, arg, X64Reg::R8, X64Reg::R9);
+            storeRaw(base + static_cast<int>(i), X64Reg::R8, X64Reg::R9);
+          }
+          loadSlotRaw(cg, slotOf(inst.operands.at(0)), X64Reg::Rdi, X64Reg::Rsi);
+          cg.movImm(X64Reg::Rdx, argc);
+          cg.leaMem(X64Reg::Rcx, kFileBase, slotOffset(base));
+          cg.callLabel(rt.call);
+          storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx);
+          break;
+        }
+        case ir::Op::Closure: {
+          if (inst.imm < 0 || static_cast<std::size_t>(inst.imm) >= proto.children.size()) {
+            refuseIrRow("a closure of an unknown child");
+          }
+          const Bytecode* child = proto.children.at(static_cast<std::size_t>(inst.imm)).get();
+          if (!child->upvalues.empty()) refuseIrRow("a closure that captures an upvalue");
+          // `oskel_closure(code, arity, upvalueCount, display)` answers a `Func`
+          // in rax:rdx; `display` is the text `repr`/`str` render, which is the
+          // `<fn name>` the hosted engine prints for the same proto.
+          cg.leaRipLabel(X64Reg::Rdi, protoEntry.at(child));
+          cg.movImm(X64Reg::Rsi, child->numParams);
+          cg.movImm(X64Reg::Rdx, 0);
+          cg.leaRipLabel(X64Reg::Rcx, displayOf.at(child));
+          cg.callLabel(rt.closure);
+          storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx);
+          break;
+        }
+        case ir::Op::Br:
+          cg.jmp(blockLabels.at(static_cast<std::size_t>(inst.imm)));
+          break;
+        case ir::Op::CondBr: {
+          // The truthiness rule, inline: `0` is truthy in Oskel, so only
+          // `false` and `nil` take the false edge.
+          CodeGen::Label isBool = cg.newLabel();
+          CodeGen::Label isNil = cg.newLabel();
+          CodeGen::Label done = cg.newLabel();
+          loadSlotRaw(cg, slotOf(inst.operands.at(0)), X64Reg::Rdi, X64Reg::Rsi);
+          cg.movImm(X64Reg::Rax, 1);
+          cg.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(AotTag::Bool));
+          cg.jcc(Jcc::Eq, isBool);
+          cg.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(AotTag::Nil));
+          cg.jcc(Jcc::Eq, isNil);
+          cg.jmp(done);
+          cg.bind(isBool);
+          cg.movReg(X64Reg::Rax, X64Reg::Rsi);
+          cg.jmp(done);
+          cg.bind(isNil);
+          cg.xorReg(X64Reg::Rax, X64Reg::Rax);
+          cg.bind(done);
+          cg.testReg(X64Reg::Rax);
+          cg.jcc(Jcc::Ne, blockLabels.at(static_cast<std::size_t>(inst.imm)));
+          cg.jmp(blockLabels.at(static_cast<std::size_t>(inst.imm2)));
+          break;
+        }
+        case ir::Op::Ret: {
+          loadSlotRaw(cg, slotOf(inst.operands.at(0)), X64Reg::Rax, X64Reg::Rdx);
+          if (isRoot) {
+            emitRootEpilogue(cg, frame.callbackStateSlot, frame.libraryState);
+          } else {
+            emitFunctionEpilogue(cg, 0, static_cast<int>(fileRegisters), 0, false, -1);
+          }
+          break;
+        }
+        case ir::Op::Halt:
+          if (!isRoot) refuseIrRow("HALT inside a function proto");
+          // The process entry discards the chunk's result and exits 0, which is
+          // the `HALT` contract; a top-level `return` arrives as `Ret`.
+          cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
+          cg.xorReg(X64Reg::Rdx, X64Reg::Rdx);
+          emitRootEpilogue(cg, frame.callbackStateSlot, frame.libraryState);
+          break;
+        default:
+          refuseIrRow(std::string(ir::opName(inst.op)));
+      }
+    }
+  }
+}
+
+void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
+  const ir::Function& body = irFunctionOf(fn);
+  if (body.variadic) refuseIrRow("a variadic function");
+  const IrFrame layout = irFrameOf(body);
+  const int fileRegisters = layout.slots() > 0 ? layout.slots() : 1;
+  const std::size_t fnStart = cg.code().size();
+  if (useSourceTable) sourceTable.record(fnStart, 0, 0);
+  FrameInfo frame;
+  frame.fileRegisters = fileRegisters;
+  frame.fileLocals = 0;
+  frame.hasSelf = true;
+  frame.sourceLineSlot = sourceLineSlot;
+  frame.sourceColSlot = sourceColSlot;
+  frame.sourceTable = useSourceTable ? &sourceTable : nullptr;
+  frame.traceTopSlot = traceTopSlot;
+  frame.traceRingSlot = traceRingSlot;
+  frame.traceFramesSlot = traceFramesSlot;
+  const auto traceName = traceNameOf.find(&fn);
+  if (!debug.path.empty() && traceName != traceNameOf.end()) frame.traceName = traceName->second;
+  // A proto whose whole signature is a plain `int` also has a scalar entry: the
+  // arguments arrive as bare payloads in rdi/rsi/..., so each one becomes an
+  // `int` in its own slot, and the body is shared from `bodyStart` on. The IR
+  // `Call` does not choose this entry (it goes through `rt.call`), but the label
+  // is bound all the same, exactly as the bytecode path binds it.
+  CodeGen::Label bodyStart = cg.newLabel();
+  const auto scalarIt = protoScalarEntry.find(&fn);
+  if (scalarIt != protoScalarEntry.end()) {
+    cg.bind(scalarIt->second);
+    emitFunctionPrologue(cg, fileRegisters, 0, 0, false);
+    for (int i = 0; i < body.numParams && i < static_cast<int>(body.params.size()); ++i) {
+      const int slot = body.params.at(static_cast<std::size_t>(i));
+      cg.movImmToMem(kFileBase, slotOffset(slot), static_cast<std::int64_t>(AotTag::Int));
+      cg.movToMem(kFileBase, slotOffset(slot) + kSlotPayload, kScalarArgRegs[i]);
+    }
+    cg.jmp(bodyStart);
+  }
+  // The ordinary entry. It is bound *after* the scalar block, because two
+  // labels bound at the same offset share an address: a `CLOSURE` that names
+  // `protoEntry` would land the caller's window in the scalar entry's
+  // registers.
+  cg.bind(protoEntry.at(&fn));
+  emitFunctionPrologue(cg, fileRegisters, 0, 0, false);
+  // The arity guard, worded exactly as the bytecode path and the hosted engine
+  // word it; the count is the only dynamic part.
+  {
+    CodeGen::Label arityOk = cg.newLabel();
+    cg.cmpImm32(X64Reg::Rsi, body.numParams);
+    cg.jcc(Jcc::Eq, arityOk);
+    const std::string expected =
+        std::to_string(body.numParams) + (body.numParams == 1 ? " argument" : " arguments");
+    StringConstant message{cg.newLabel(), body.name + "() expects " + expected};
+    cg.movReg(X64Reg::Rdx, X64Reg::Rsi);
+    cg.leaRipLabel(X64Reg::Rdi, message.label);
+    cg.addImm32(X64Reg::Rdi, static_cast<std::int32_t>(kAotStringHeaderSize));
+    cg.movImm(X64Reg::Rsi, static_cast<std::int64_t>(message.bytes.size()));
+    stringConstants.push_back(std::move(message));
+    cg.callLabel(rt.arityFail);
+    cg.bind(arityOk);
+  }
+  // `Param i` is argument `i` of the caller's window, which sits `16 * i` bytes
+  // *below* `args` because the file grows down. Copying rather than aliasing
+  // keeps the callee's writes out of the caller's registers.
+  for (int i = 0; i < body.numParams && i < static_cast<int>(body.params.size()); ++i) {
+    const std::int64_t off = -kSlotSize * i;
+    cg.movFromMem(X64Reg::R8, X64Reg::Rdi, off);
+    cg.movFromMem(X64Reg::R9, X64Reg::Rdi, off + kSlotPayload);
+    storeValue(cg, body.params.at(static_cast<std::size_t>(i)), X64Reg::R8, X64Reg::R9);
+  }
+  cg.bind(bodyStart);
+  emitIrBody(fn, body, frame, false);
+  if (useSourceTable) traceRanges.push_back({fnStart, cg.code().size(), fn.name});
 }
 
 void ProgramImage::emitEntryPoints() {

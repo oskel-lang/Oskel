@@ -508,6 +508,59 @@ A row the current slice does not implement is a **dedicated message and exit
 65**, never a mis-compiled image: that is the same rule the bytecode backend
 follows for a builtin it cannot seed.
 
+### 13.3 The scalar slice, as landed
+
+`$OSKEL_IR_EMIT=1` makes `emitBodies` build each body from the IR instead of
+walking the bytecode: `emitIrBody` for the root chunk and
+`emitIrFunctionBody` for a proto. Everything else -- the prelude, the runtime,
+the globals layout, the shared method tables, the entries and the containers --
+is the same code the bytecode path runs, which is why the image keeps its
+layout and the disk test sees one binary.
+
+The rows it lowers are constants (`int`, `bool`, `nil`, `float`, `double`,
+`str`), `load`/`store` against a slot, `bin`/`un`/`cmp`, `global.get`/`set`,
+`call`, `closure` with no capture, `br`, `condbr`, `ret` and `halt`. The
+arithmetic goes through the helpers the bytecode emitter calls
+(`arith`/`pow`/`bitwise`/`shift`/`compare`/`negate`), not through a second set
+of inline paths: the fast paths of §12 are an optimization of this form, and
+writing them a third time is how two engines drift. `condbr` is the exception --
+its truthiness rule is inline because a branch per iteration is the cost a
+helper call cannot pay for -- and it is the bytecode path's rule, `false` and
+`nil` false, everything else (zero included) true.
+
+The parameter binding stays in the prologue rather than becoming a `param` row:
+the callee reads `args[i]` at `args - 16 * i` and copies each argument into its
+own value slot, exactly as the bytecode path binds `R0..Rn`, so a value the IR
+never names cannot be read out of the caller's window. A proto whose signature
+is a plain `int` also keeps its scalar entry, and the entry is bound **after**
+the scalar block: two labels bound at one offset share an address, and a
+`Closure` names the ordinary entry, so binding it first made every call land in
+the scalar ABI's registers (the window pointer arrived as the first argument).
+
+The root's frame is sized from the IR (`values + window`), never from
+`proto.numRegisters`: the IR homes one slot per value, the window sits below
+them, and a frame sized from the bytecode's register count put the window
+*beyond* `rsp`, where the callee's own frame overwrote it (the first argument
+came back as a stack pointer).
+
+The gate is `ir_emitter` (`tests/ir_emitter.cmake`) plus
+`ir_emitter_scalar.oskl` on the parity list: the VM, the bytecode image and the
+IR image print the same bytes, and a row outside the slice (`NEWTABLE`) is a
+dedicated message and exit 65 with no image written. Measured over the corpus
+(the 419 fixtures this host can run on the VM): **34 print identically, 385 are
+refused by name and 0 diverge**, which is the property the slice exists to
+prove -- a row that is not lowered is refused, never mis-compiled.
+`member.get` (118 fixtures), `new.table` (94), the unbound class method body
+(60) and a capturing closure (26) are the next slice's rows; the hosted-only
+refusals (`std.thread`, `dlopen`, `std.internal.net`, `export fn`) fire before
+the emitter and are unchanged.
+
+Windows is refused in this slice: the image records `.pdata`/`.xdata` for every
+proto, and the IR bodies do not publish their ranges yet, so
+`emitWindowsUnwind` would describe frames it does not know and the exception
+handler would walk them wrongly. A freestanding Linux image and a hosted image
+on either Unix carry no such record and run the IR path as it is.
+
 ## 14. Dumping the IR (`--emit-ir`)
 
 `oskelc --emit-ir <file.oskl> [-o <out>] [--promote] [--optimize] [--slots]`
@@ -565,7 +618,7 @@ compile does not build it and the shipped image is unchanged.
 |---|---|---|
 | 0 | `perf record` on the 35 s lowering (BACKLOG §6 item 68) and a runtime profile of `classes`/`arrays` | **done for the lowering**: `gprof` named two quadratic passes, both fixed, 35 847 ms -> 1 722 ms with a byte-identical object (§6 #68 is closed). The runtime half of the profile is still open. |
 | 1a | the lift + the verifier + `--emit-ir`, memory SSA, no emitter | **done**: every fixture in `tests/`, `examples/` and `std/` lifts and verifies (`ir_test`, `emit_ir`); 342 600 lines of IR for `native_build_ui.oskl` in 1.1 s |
-| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: 142 `oskel_aot_parity_fixtures` and the 254 `native_build_*` files green; `message_parity`, `builtin_catalogue`, `method_parity` green; image identical or an explicit re-baseline list |
+| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag (**the scalar slice is done**, §13.3) | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: 142 `oskel_aot_parity_fixtures` and the 254 `native_build_*` files green; `message_parity`, `builtin_catalogue`, `method_parity` green; image identical or an explicit re-baseline list |
 | 2 | port the passes of §12 one by one, delete the bytecode version | parity plus no benchmark regression |
 | 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target), `arrays` <= 4 ms, `arith` not worse, `classes` <= 30 ms |
 | 4 | arm64 and WASM consume the same IR | one place per optimization; arm64 stops starting from the slow baseline |
