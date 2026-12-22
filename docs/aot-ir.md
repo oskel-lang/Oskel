@@ -476,14 +476,18 @@ and the image containers stay exactly as the bytecode backend wrote them, and
 the emitter replaces only *the body of a function*. A second runtime would be a
 second set of messages and a second set of ABI rules to keep in step.
 
-Mechanically that seam does not exist yet, and a slice has to cut it first:
-`lowerToX64` is one 1 700-line function that folds the prelude, the globals
-layout, the shared method tables and the per-proto bodies together. The first
-commit of the slice is therefore a pure refactor -- `emitProgramPrelude` (or
-whatever shape the extraction settles on) returning the handles and the global
-base, with the bytecode path's images byte-identical afterwards, which the
-existing `oskel.build_binary` fixtures already compare. The body emitter is the
-only part that gets written twice, and it is written against this table.
+Mechanically that seam had to be cut first: `lowerToX64` was one 1 700-line
+function that folded the prelude, the globals layout, the shared method tables
+and the per-proto bodies together, with sixty locals threading through all of
+it. It is now a `ProgramImage` whose members are what the steps hand each
+other and whose methods are the steps -- `checkImage`, `openImage`,
+`seedBuiltins`, `collectExternSurface`, `layoutGlobals`, `emitBodies` (the root
+chunk and every function body), `emitEntryPoints`, `emitPreludeAndRuntime`,
+`finish` -- so a second body emitter reuses every step but the bodies. The move
+was byte-level: 399 freestanding images from the corpus and 110 refusals were
+identical before and after, and that is the check a later change to the seam
+should repeat. The body emitter is the only part that gets written twice, and it
+is written against this table.
 
 **The gate.** The full contract is the one §15 already states: the 142
 `oskel_aot_parity_fixtures` and the 254 `native_build_*` files green, with the
