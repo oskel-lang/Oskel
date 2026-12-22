@@ -131,16 +131,23 @@ jobs:
       # the TLS fixture runs instead of being skipped; a release build uses the
       # static OpenSSL from `tools/prepare_ui_deps.py`. Plain
       # `std.http.client` does not import the binding and keeps working without
-      # OpenSSL.
+      # OpenSSL -- which is why a runner that cannot fetch the package costs
+      # that fixture and not the whole job (the Windows runner failed here with
+      # `choco install openssl` exiting 2, before Configure had even run).
+      continue-on-error: true
+      timeout-minutes: 15
       shell: bash
       run: |
         if [ "$RUNNER_OS" = "Linux" ]; then
           sudo apt-get update -qq
           sudo apt-get install -y -qq libssl-dev
         elif [ "$RUNNER_OS" = "macOS" ]; then
+          # Only the formula the image already has: `brew install` on the Intel
+          # runner cannot reach Homebrew's hosts at all (see the QEMU step).
           FORMULA=openssl@3
           if ! brew list --formula "$FORMULA" >/dev/null 2>&1; then
-            brew install "$FORMULA"
+            echo "openssl@3 is not installed on this runner; the TLS fixture skips here"
+            exit 0
           fi
           OPENSSL_PREFIX="$(brew --prefix "$FORMULA")"
           echo "OPENSSL_ROOT_DIR=$OPENSSL_PREFIX" >> "$GITHUB_ENV"
