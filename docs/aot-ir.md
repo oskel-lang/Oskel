@@ -501,8 +501,11 @@ not cover yet:
    fixtures that only use those rows, compared with the VM byte for byte.
 2. **collections slice** -- `new.table`, `index.get`/`set`, `member.get`/`set`,
    `iter`, `in`; gate: the array and string fixtures.
-3. **runtime slice** -- closures, cells, `print` and the rest of the builtin
-   seeds; gate: the corpus, which is where the contract above starts to apply.
+3. **closure slice** -- `closure` with captures, `upval.get`/`upval.set` and
+   the cell a captured local lives in (done, §13.5).
+4. **runtime slice** -- a variadic proto, an unbound class method body, `args`
+   and the rest of the builtin seeds; gate: the corpus, which is where the
+   contract above starts to apply.
 
 A row the current slice does not implement is a **dedicated message and exit
 65**, never a mis-compiled image: that is the same rule the bytecode backend
@@ -600,16 +603,61 @@ The gate is one CTest per fixture -- `ir_emitter.<name>` -- over
 and `43_cyclic_equality`. One fixture is not a gate: the nested-loop cursor and
 the binder entry both survived a corpus of exactly one scalar file. Each test
 compares the VM, the bytecode image and the IR image byte for byte, and asserts
-that a row outside the slice (a closure that captures an upvalue) is refused by
-name with exit 65 and no image.
+that a row outside the slice is refused by name with exit 65 and no image (the
+sample moved from an array literal to a capturing closure to a shared class
+method table as each became a supported row).
 
 Measured over the corpus (the 419 fixtures this host can run on the VM):
-**109 print identically, 310 are refused by name and 0 diverge**. The refusals
-are now dominated by the rows §13.2 names as the next slice: a capturing closure
-(173 -- the callback methods `map`/`filter`/`each` need it), an unbound class
-method body (60), `args` (6) and a variadic proto (4); the hosted-only refusals
-(`std.thread`, `dlopen`, `std.internal.net`, `export fn`, `std.clib`) fire before
-the emitter.
+**109 print identically, 310 are refused by name and 0 diverge**. Slice 3 (§13.5)
+moved that to 213 identical, and the refusals it left are the rows §13.2 names
+as the next slice.
+
+### 13.5 The closure slice, as landed
+
+The third slice lowers the rows a closure needs, and the callback surface with
+them: a `closure` whose child has upvalues, `upval.get`/`upval.set`, and the
+pair a captured local becomes -- a `local.decl` that binds a fresh cell and a
+`load`/`store` that goes *through* the address rather than into it.
+
+Three rules, each of which is a divergence first:
+
+* **A captured local's address slot holds a cell pointer, not a value.** Every
+  other address the IR names (`reg.addr`, `local.addr`, `slot.addr`) is its own
+  slot, which is what lets the emitter treat "address" and "storage" as the same
+  word. A captured local breaks that identity: the slot keeps the pointer, the
+  value lives in the 16-byte cell, and a `closure` copies the same pointer into
+  the upvalue word its child reads. `local.decl` is what makes the distinction
+  survive the lift -- `DECLLOCAL` and `SETLOCAL` are both `Store` in the
+  bytecode, and collapsing them would re-use the previous binding instead of
+  shadowing it, so a closure a loop body created earlier would start reading the
+  next iteration's value.
+* **A `closure` copy resolves the parent's cell, and a re-export resolves its
+  own.** A child upvalue that names a parent local reads the pointer out of that
+  local's address slot; one that names a parent *upvalue* (`inParentLocal`
+  false, a nested closure over a grandparent's variable) walks `self`'s own
+  upvalue words. The second form is why a frame with upvalues must reserve the
+  self word: the IR function body sizes its frame from `values + window`, so
+  without the reservation the store landed below `rsp` and the callee's frame
+  overwrote it.
+* **A cell is allocated by the declaration, never by the assignment.** The
+  bytecode path has the same rule, and both engines assume a well-formed chunk
+  declares before it reads.
+
+Measured over the corpus: **213 print identically, 209 are refused by name and 0
+diverge**. The remaining rows, and their weight: a variadic proto (75 -- the
+packed-extras parameter is a second entry ABI), an unbound class method body
+(63), `args()` (7). The hosted-only refusals (`std.thread`, `dlopen`,
+`std.internal.net`, `export fn`, `std.clib`, an unresolved `extern "C"` symbol,
+an asm diagnostic) fire before the emitter and are refused with or without
+`$OSKEL_IR_EMIT`.
+
+The gate is still one CTest per fixture, and slice 3 adds
+`ir_emitter_closures` to it: a captured parameter, a write through the cell, two
+closures over one binding, a re-declaration in a loop body, a nested re-export,
+`map`/`each`/`filter`/`sort` callbacks that read and write an outer binding, and
+a capture whose binding is reassigned after the closure was created. The
+harness's "row outside the slice" sample moved with it: the capturing closure it
+used was this slice's row, so it is now a class whose method table is shared.
 
 ## 14. Dumping the IR (`--emit-ir`)
 
@@ -668,7 +716,7 @@ compile does not build it and the shipped image is unchanged.
 |---|---|---|
 | 0 | `perf record` on the 35 s lowering (BACKLOG §6 item 68) and a runtime profile of `classes`/`arrays` | **done for the lowering**: `gprof` named two quadratic passes, both fixed, 35 847 ms -> 1 722 ms with a byte-identical object (§6 #68 is closed). The runtime half of the profile is still open. |
 | 1a | the lift + the verifier + `--emit-ir`, memory SSA, no emitter | **done**: every fixture in `tests/`, `examples/` and `std/` lifts and verifies (`ir_test`, `emit_ir`); 342 600 lines of IR for `native_build_ui.oskl` in 1.1 s |
-| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag (**the scalar slice is done**, §13.3, **and the collection slice**, §13.4) | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: `ir_emitter.<fixture>` over seven fixtures (scalars, collections, nested control flow, the four iterables, the string and collection method surfaces, structural equality, the `At` pair) with the VM, the bytecode image and the IR image byte for byte, plus a named refusal for a row outside the slice; `message_parity`, `builtin_catalogue`, `method_parity` green (the last one now also reads the x86-64 binder tables) |
+| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag (**the scalar slice is done**, §13.3, **the collection slice**, §13.4, **and the closure slice**, §13.5) | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: `ir_emitter.<fixture>` over eight fixtures (scalars, collections, closures and their cells, nested control flow, the four iterables, the string and collection method surfaces, structural equality, the `At` pair) with the VM, the bytecode image and the IR image byte for byte, plus a named refusal for a row outside the slice; `message_parity`, `builtin_catalogue`, `method_parity` green (the last one now also reads the x86-64 binder tables) |
 | 2 | port the passes of §12 one by one, delete the bytecode version | parity plus no benchmark regression |
 | 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target), `arrays` <= 4 ms, `arith` not worse, `classes` <= 30 ms |
 | 4 | arm64 and WASM consume the same IR | one place per optimization; arm64 stops starting from the slow baseline |

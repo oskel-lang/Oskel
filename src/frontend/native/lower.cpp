@@ -7307,6 +7307,22 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
     }
   }
 
+  // A captured local is the one address whose storage is not its own slot: the
+  // slot holds a cell pointer, a load or a store goes through it, and a child
+  // `Closure` copies the same pointer into its upvalue. `DeclLocal` writes the
+  // pointer; everything else only reads it.
+  std::vector<char> cellAddress(fn.values.size(), 0);
+  std::unordered_map<int, int> addressOfLocal;
+  for (const ir::Block& block : fn.blocks) {
+    for (const ir::Inst& inst : block.insts) {
+      if (inst.op != ir::Op::LocalAddr || inst.results.empty()) continue;
+      const int local = static_cast<int>(inst.imm);
+      addressOfLocal[local] = inst.results.at(0);
+      if (frame.capturedSlots.count(local) != 0) {
+        cellAddress[static_cast<std::size_t>(inst.results.at(0))] = 1;
+      }
+    }
+  }
   const std::int64_t fileRegisters = static_cast<std::int64_t>(layout.slots());
   auto slotOf = [&](int value) {
     if (value < 0 || value >= static_cast<int>(fn.values.size())) {
@@ -7326,6 +7342,12 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
     cg.movToMem(kFileBase, slotOffset(slot), tag);
     cg.movToMem(kFileBase, slotOffset(slot) + kSlotPayload, payload);
   };
+  auto isCell = [&](int address) {
+    return address >= 0 && address < static_cast<int>(cellAddress.size()) &&
+           cellAddress[static_cast<std::size_t>(address)] != 0;
+  };
+  // The frame offset of the word holding a cell address's pointer.
+  auto cellSlotOf = [&](int address) { return slotOffset(storageOf(address)); };
 
   int lastLine = 0;
   int lastCol = 0;
@@ -7375,13 +7397,59 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           break;
         }
         case ir::Op::Load: {
-          loadSlotRaw(cg, storageOf(inst.operands.at(0)), kTmpTag, kTmpPayload);
+          const int address = inst.operands.at(0);
+          if (isCell(address)) {
+            cg.movFromMem(X64Reg::Rcx, kFileBase, cellSlotOf(address));
+            cg.movFromMem(kTmpTag, X64Reg::Rcx, 0);
+            cg.movFromMem(kTmpPayload, X64Reg::Rcx, 8);
+          } else {
+            loadSlotRaw(cg, storageOf(address), kTmpTag, kTmpPayload);
+          }
           storeValue(cg, slotOf(dst), kTmpTag, kTmpPayload);
           break;
         }
         case ir::Op::Store: {
+          const int address = inst.operands.at(1);
           loadSlotRaw(cg, slotOf(inst.operands.at(0)), kTmpTag, kTmpPayload);
-          storeRaw(storageOf(inst.operands.at(1)), kTmpTag, kTmpPayload);
+          if (isCell(address)) {
+            cg.movFromMem(X64Reg::Rcx, kFileBase, cellSlotOf(address));
+            cg.movToMem(X64Reg::Rcx, 0, kTmpTag);
+            cg.movToMem(X64Reg::Rcx, 8, kTmpPayload);
+          } else {
+            storeRaw(storageOf(address), kTmpTag, kTmpPayload);
+          }
+          break;
+        }
+        case ir::Op::DeclLocal: {
+          // `oskel_cell_new(value)` answers the cell; the address slot keeps the
+          // pointer every read, write and capture of this local goes through.
+          const auto addr = addressOfLocal.find(static_cast<int>(inst.imm));
+          if (addr == addressOfLocal.end()) {
+            refuseIrRow("a declaration of a local the frame never addresses");
+          }
+          loadSlotRaw(cg, slotOf(inst.operands.at(0)), X64Reg::Rdi, X64Reg::Rsi);
+          cg.callLabel(rt.cellNew);
+          cg.movToMem(kFileBase, cellSlotOf(addr->second), X64Reg::Rax);
+          break;
+        }
+        case ir::Op::LoadUpval: {
+          if (!frame.writesSelf) refuseIrRow("an upvalue read in a frame with no self slot");
+          cg.movFromMem(X64Reg::Rcx, kFileBase, selfSlotOffset(fileRegisters, frame.fileLocals));
+          cg.movFromMem(X64Reg::Rcx, X64Reg::Rcx,
+                        static_cast<std::int64_t>(kAotClosureHeaderSize) + inst.imm * 8);
+          cg.movFromMem(kTmpTag, X64Reg::Rcx, 0);
+          cg.movFromMem(kTmpPayload, X64Reg::Rcx, 8);
+          storeValue(cg, slotOf(dst), kTmpTag, kTmpPayload);
+          break;
+        }
+        case ir::Op::StoreUpval: {
+          if (!frame.writesSelf) refuseIrRow("an upvalue write in a frame with no self slot");
+          loadSlotRaw(cg, slotOf(inst.operands.at(0)), X64Reg::Rax, X64Reg::Rdx);
+          cg.movFromMem(X64Reg::Rcx, kFileBase, selfSlotOffset(fileRegisters, frame.fileLocals));
+          cg.movFromMem(X64Reg::Rcx, X64Reg::Rcx,
+                        static_cast<std::int64_t>(kAotClosureHeaderSize) + inst.imm * 8);
+          cg.movToMem(X64Reg::Rcx, 0, X64Reg::Rax);
+          cg.movToMem(X64Reg::Rcx, 8, X64Reg::Rdx);
           break;
         }
         case ir::Op::Bin: {
@@ -7627,15 +7695,44 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
             refuseIrRow("a closure of an unknown child");
           }
           const Bytecode* child = proto.children.at(static_cast<std::size_t>(inst.imm)).get();
-          if (!child->upvalues.empty()) refuseIrRow("a closure that captures an upvalue");
+          if (frame.sharedCacheSlot >= 0) refuseIrRow("a shared method table builder");
           // `oskel_closure(code, arity, upvalueCount, display)` answers a `Func`
           // in rax:rdx; `display` is the text `repr`/`str` render, which is the
           // `<fn name>` the hosted engine prints for the same proto.
           cg.leaRipLabel(X64Reg::Rdi, protoEntry.at(child));
           cg.movImm(X64Reg::Rsi, child->numParams);
-          cg.movImm(X64Reg::Rdx, 0);
+          cg.movImm(X64Reg::Rdx, static_cast<std::int64_t>(child->upvalues.size()));
           cg.leaRipLabel(X64Reg::Rcx, displayOf.at(child));
           cg.callLabel(rt.closure);
+          // The capture slots are the words after the header. A child upvalue
+          // names either a *cell* of this frame (a captured local, whose address
+          // slot holds the pointer) or one of this frame's own upvalues, which
+          // is re-exported through `self`.
+          for (std::size_t u = 0; u < child->upvalues.size(); ++u) {
+            const UpvalDesc& desc = child->upvalues.at(u);
+            if (desc.inParentLocal) {
+              const auto addr = addressOfLocal.find(desc.index);
+              if (addr == addressOfLocal.end() || !isCell(addr->second)) {
+                refuseIrRow("a capture of a local the frame does not box");
+              }
+              cg.movFromMem(X64Reg::Rcx, kFileBase, cellSlotOf(addr->second));
+            } else {
+              if (!frame.writesSelf) {
+                refuseIrRow("an upvalue re-export in a frame with no self slot");
+              }
+              cg.movFromMem(X64Reg::Rcx, kFileBase,
+                            selfSlotOffset(fileRegisters, frame.fileLocals));
+              cg.movFromMem(X64Reg::Rcx, X64Reg::Rcx,
+                            static_cast<std::int64_t>(kAotClosureHeaderSize) +
+                                static_cast<std::int64_t>(desc.index) * 8);
+            }
+            // The closure object is in rdx (the payload); store the cell pointer
+            // into its slot `u`.
+            cg.movToMem(
+                X64Reg::Rdx,
+                static_cast<std::int64_t>(kAotClosureHeaderSize) + static_cast<std::int64_t>(u) * 8,
+                X64Reg::Rcx);
+          }
           storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx);
           break;
         }
@@ -7699,8 +7796,17 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
   if (useSourceTable) sourceTable.record(fnStart, 0, 0);
   FrameInfo frame;
   frame.fileRegisters = fileRegisters;
-  frame.fileLocals = 0;
+  // A proto with upvalues reads them through the closure it was entered with,
+  // so the frame reserves the self word below the values and the prologue keeps
+  // the payload there. A proto without one reserves nothing, exactly as the
+  // bytecode path's `writesSelf` does.
+  const int selfLocals = fn.upvalues.empty() ? 0 : 1;
+  frame.fileLocals = selfLocals;
   frame.hasSelf = true;
+  frame.writesSelf = selfLocals != 0;
+  // Which locals live in a cell: the ones a child proto captures. The body
+  // emitter reads them through the cell, and a `closure` copies the pointer.
+  frame.capturedSlots = capturedLocalSlots(fn);
   frame.sourceLineSlot = sourceLineSlot;
   frame.sourceColSlot = sourceColSlot;
   frame.sourceTable = useSourceTable ? &sourceTable : nullptr;
@@ -7718,7 +7824,9 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
   const auto scalarIt = protoScalarEntry.find(&fn);
   if (scalarIt != protoScalarEntry.end()) {
     cg.bind(scalarIt->second);
-    emitFunctionPrologue(cg, fileRegisters, 0, 0, false);
+    // Both entries share one body and one epilogue, so both prologues reserve
+    // the same frame -- the self word included.
+    emitFunctionPrologue(cg, fileRegisters, selfLocals, 0, false);
     for (int i = 0; i < body.numParams && i < static_cast<int>(body.params.size()); ++i) {
       const int slot = body.params.at(static_cast<std::size_t>(i));
       cg.movImmToMem(kFileBase, slotOffset(slot), static_cast<std::int64_t>(AotTag::Int));
@@ -7731,7 +7839,10 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
   // `protoEntry` would land the caller's window in the scalar entry's
   // registers.
   cg.bind(protoEntry.at(&fn));
-  emitFunctionPrologue(cg, fileRegisters, 0, 0, false);
+  emitFunctionPrologue(cg, fileRegisters, selfLocals, 0, false);
+  if (selfLocals != 0) {
+    cg.movToMem(kFileBase, selfSlotOffset(fileRegisters, selfLocals), X64Reg::Rdx);
+  }
   // The arity guard, worded exactly as the bytecode path and the hosted engine
   // word it; the count is the only dynamic part.
   {

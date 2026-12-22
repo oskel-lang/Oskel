@@ -46,6 +46,7 @@ bool raisesAtRuntime(Op op) {
     case Op::Iter:
     case Op::In:
     case Op::NewTable:
+    case Op::DeclLocal:
       return true;
     default:
       return false;
@@ -409,8 +410,21 @@ struct FunctionBuilder {
         break;
       }
       case OpCode::DECLLOCAL: {
-        inst.op = Op::Store;
-        inst.operands = {emitLoad(in.a, in), localAddrOf(in.b, in)};
+        // A captured local lives in a cell a child closure shares, and the
+        // declaration binds a *fresh* one: a loop body that re-declares the
+        // variable must not write the binding an earlier closure captured.
+        // `DeclLocal` keeps that apart from the assignment `Store`.
+        const int value = emitLoad(in.a, in);
+        const bool captured = std::find(fn.capturedLocals.begin(), fn.capturedLocals.end(), in.b) !=
+                              fn.capturedLocals.end();
+        if (captured) {
+          inst.op = Op::DeclLocal;
+          inst.imm = in.b;
+          inst.operands = {value};
+        } else {
+          inst.op = Op::Store;
+          inst.operands = {value, localAddrOf(in.b, in)};
+        }
         emit(inst);
         break;
       }
@@ -688,6 +702,7 @@ std::string renderInst(const Inst& inst, const std::vector<int>& preds,
     case Op::RegAddr:
     case Op::LocalAddr:
     case Op::SlotAddr:
+    case Op::DeclLocal:
     case Op::LoadUpval:
     case Op::StoreUpval:
     case Op::Closure:
@@ -794,6 +809,8 @@ const char* opName(Op op) {
       return "load";
     case Op::Store:
       return "store";
+    case Op::DeclLocal:
+      return "local.decl";
     case Op::ConstInt:
       return "const.int";
     case Op::ConstDouble:
