@@ -229,14 +229,14 @@ fn checkKeepAlive(): void {
   third.setHeader("Connection", "close");
   let pipelined = first.text() + second.text() + third.text();
   assertEq(net.sendAll(fd, pipelined), bytes.byteLength(pipelined));
-  let r1 = client.readResponse(fd, LIMIT);
+  let r1 = client.readResponseFrom(fd, LIMIT, [], false);
   assertEq(r1.ok, true);
   assertEq(r1.value.body, "GET /one ");
   assertEq(r1.value.getHeader("Connection"), "keep-alive");
-  let r2 = client.readResponse(fd, LIMIT);
+  let r2 = client.readResponseFrom(fd, LIMIT, r1.rest, false);
   assertEq(r2.ok, true);
   assertEq(r2.value.body, "POST /two abc");
-  let r3 = client.readResponse(fd, LIMIT);
+  let r3 = client.readResponseFrom(fd, LIMIT, r2.rest, false);
   assertEq(r3.ok, true);
   assertEq(r3.value.body, "GET /three ");
   assertEq(r3.value.getHeader("Connection"), "close");

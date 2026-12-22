@@ -23,7 +23,9 @@ parser decodes a chunked body (the chunks, the extensions and the trailers)
 before the `Response` is returned, so a caller never sees the chunk framing.
 `readResponseFrom` returns the bytes of the next reply in `rest` and whether
 the connection stays open, so `open` + `sendRequest` + `readResponse` may be
-repeated on one socket with `Connection: keep-alive`. `host` is a name or a
+repeated on one socket with `Connection: keep-alive`; `readResponse` is the
+one-reply convenience and discards `rest`, so a caller that reads several
+replies threads the previous `rest` into `readResponseFrom`. `host` is a name or a
 dotted quad: `std.internal.net.resolveIPv4` asks the host resolver. TLS is
 not here (BACKLOG §6 item 40).
 

@@ -4006,7 +4006,10 @@ reference for behaviour, not the starting point. Concretely:
   not raw bytes. `readResponseFrom(fd, limit, pending, noBody)` returns `rest`
   (the bytes of the next reply) and `keepAlive`, so `open` + `sendRequest` +
   `readResponse` can be repeated on one socket with `Connection: keep-alive`;
-  `readResponseNoBody` is the `HEAD` form, because a `HEAD` reply carries a
+  `readResponse` discards `rest`, so a test that reads several replies threads
+  the previous `rest` into `readResponseFrom` (the hosted image coalesces two
+  replies in one read where the VM does not, and discarding `rest` loses the
+  second); `readResponseNoBody` is the `HEAD` form, because a `HEAD` reply carries a
   `Content-Length` but no body and the framed reader would block on it.
   `openTimeout`/`setTimeout` apply `std.internal.net.setRecvTimeout`, and a
   read that expires is `std.http.client.receive: timed out`. The building

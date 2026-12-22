@@ -6210,7 +6210,10 @@ before the `Response` is returned (see §12.30), so `body` is the payload and
 the trailers are ordinary fields. `readResponseFrom` returns the bytes after
 the body in `rest` and whether the connection stays open, so `open` +
 `sendRequest` + `readResponse` can be repeated on one socket with
-`Connection: keep-alive`; a `HEAD` reply is read with `readResponseNoBody`.
+`Connection: keep-alive`; `readResponse` is the one-reply convenience and
+discards `rest`, so a caller reading several replies threads the previous
+`rest` into `readResponseFrom`. A `HEAD` reply is read with
+`readResponseNoBody`.
 `host` is a name or a dotted quad: `std.internal.net.resolveIPv4` asks the host
 resolver, and a name that does not resolve is the value
 `{fd: -1, error: "std.http.client.open: cannot resolve ..."}`. A read that
