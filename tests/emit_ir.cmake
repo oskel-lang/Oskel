@@ -46,6 +46,60 @@ if(EXISTS "${ROOT}/tests/native_build_concat_chain.oskc")
   message(FATAL_ERROR "emit_ir: the query wrote an image")
 endif()
 
+# `--promote` runs `mem2reg` over the same module and prints the result: the
+# header says which form it is, every slot the function writes is gone, and the
+# two dumps are not the same text.
+execute_process(
+  COMMAND "${OSKELC}" --emit-ir --promote "${source}"
+  OUTPUT_VARIABLE promoted
+  ERROR_VARIABLE promoted_err
+  RESULT_VARIABLE promoted_rc)
+if(NOT promoted_rc EQUAL 0)
+  message(FATAL_ERROR "emit_ir --promote: exit ${promoted_rc}\n${promoted_err}")
+endif()
+if(NOT out MATCHES "; form: memory ssa")
+  message(FATAL_ERROR "emit_ir: the lift is not marked as memory ssa in\n${out}")
+endif()
+if(NOT promoted MATCHES "; form: promoted ssa")
+  message(FATAL_ERROR "emit_ir --promote: no promoted header in\n${promoted}")
+endif()
+if(promoted MATCHES "reg\\.addr|local\\.addr")
+  message(FATAL_ERROR "emit_ir --promote: a slot survived the promotion in\n${promoted}")
+endif()
+if(promoted MATCHES "\n    (load|store) %")
+  message(FATAL_ERROR "emit_ir --promote: a load or store survived in\n${promoted}")
+endif()
+if(promoted MATCHES "phi")
+  # The fixture's loop is the shape a phi exists for.
+  message(STATUS "emit_ir: the promoted form carries phis")
+endif()
+if(promoted STREQUAL out)
+  message(FATAL_ERROR "emit_ir --promote: the promoted dump equals the memory one")
+endif()
+
+# A promoted dump is still a dump: the terminator and the call survive.
+if(NOT promoted MATCHES "call argc=")
+  message(FATAL_ERROR "emit_ir --promote: no call in\n${promoted}")
+endif()
+if(NOT promoted MATCHES "(br|condbr|ret|halt)   ; bc=")
+  message(FATAL_ERROR "emit_ir --promote: no terminator in\n${promoted}")
+endif()
+
+# `--promote` is an option of this query, so it is accepted before the file and
+# after it, and `-o` still writes the promoted text.
+execute_process(
+  COMMAND "${OSKELC}" --emit-ir "${source}" --promote -o "${CMAKE_CURRENT_BINARY_DIR}/emit_ir.promoted"
+  OUTPUT_VARIABLE promoted_stdout
+  ERROR_VARIABLE promoted_o_err
+  RESULT_VARIABLE promoted_o_rc)
+if(NOT promoted_o_rc EQUAL 0)
+  message(FATAL_ERROR "emit_ir --promote -o: exit ${promoted_o_rc}\n${promoted_o_err}")
+endif()
+file(READ "${CMAKE_CURRENT_BINARY_DIR}/emit_ir.promoted" promoted_written)
+if(NOT promoted_written STREQUAL promoted)
+  message(FATAL_ERROR "emit_ir --promote -o: the file and stdout disagree")
+endif()
+
 # `-o` writes the same text stdout printed.
 set(dump "${CMAKE_CURRENT_BINARY_DIR}/emit_ir.dump")
 execute_process(

@@ -137,10 +137,11 @@ disappear. Building the promotion into the lift would hide the reuse the
 analysis exists to prove, and a wrong promotion would be indistinguishable from
 a wrong lift.
 
-Once promoted, the frame's 16-byte register file stops being the model and
-becomes one possible allocation: a value the allocator cannot colour keeps a
-slot, exactly as `RegisterPlan` does today, and a value it can colour lives in
-a machine register or an XMM register.
+Once promoted (§12.1), the frame's 16-byte register file stops being the model
+and becomes one possible allocation: a value the allocator cannot colour keeps a
+slot, exactly as `RegisterPlan` does today, and a value it can colour lives in a
+machine register or an XMM register. `oskelc --emit-ir` prints the memory form
+and `--emit-ir --promote` the promoted one, so the two are diffable.
 
 ### Unreachable blocks
 
@@ -183,11 +184,13 @@ byte for byte what it was.
 
 ## 9. Captured locals, cells and closures
 
-A local a closure captures is shared by reference, so it stays a cell
-(`cell.new`/`cell.get`/`cell.set`) and the verifier checks that every `cell.*`
-names a cell that exists. Every other local is promoted to SSA. An async body
-boxes its locals in a one-element array, which the IR represents as a cell with
-the array shape; the suspension point is an effect barrier.
+A local a closure captures is shared by reference, so it stays a slot in
+memory: the lift gives it a `local.addr` value and the traffic through it stays
+an explicit `load`/`store`, which is what `promote` (§12.1) leaves alone because
+`Function::capturedLocals` names it. Every other local is promoted to SSA. An
+async body boxes its locals in a one-element array, which is one more reason the
+cell is not promoted: the closure holds the array, not the value. The suspension
+point is an effect barrier.
 
 ## 10. The arena
 
@@ -226,7 +229,7 @@ observable behaviour.
 
 | Pass | Replaces today | Notes |
 |---|---|---|
-| `mem2reg` | `slotTypes` for locals | promotes non-captured locals to SSA |
+| `mem2reg` | `slotTypes` for locals | **done** (§12.1): every slot nothing outside the function can observe becomes a value, with `phi` where the value depends on the path |
 | constant folding + copy propagation + DCE | `foldedConstants`, `keepsCarryPair` | the folded constant is an operand, not a skipped `LOADK` |
 | compare-branch fusion | reverted attempt | needs dominance, which the IR has |
 | whole-function register allocation | `RegisterPlan`, `PromotedLoop` | linear scan over SSA with phis, spill around `CALL`; pool is `rbx`/`r12`, plus `rbp` if the frame pointer goes |
@@ -243,6 +246,51 @@ cursor and end, `r15` the globals). Unboxed locals run out of registers quickly,
 so the design must choose between a frame-pointer-free layout and spilling to
 the 16-byte slot, and it must say which.
 
+### 12.1 `mem2reg` (`promote`)
+
+The promotion is the classic Cytron construction over the dominance frontier,
+and it is the pass that proves what the lift deliberately left open.
+
+**What is promoted.** A slot is promoted when it has at least one store, and
+-- for a local -- no child proto captures it (`Function::capturedLocals`, read
+from the children's upvalue tables at lift time). A captured local is a cell the
+closure holds: promoting it would leave the closure reading storage nothing
+writes. A register slot is never captured -- the VM hands a callee its
+arguments, not its register file -- so every register the function writes is
+promoted, which is where most of the traffic is. A parameter register counts as
+stored even when the body never writes it, because the caller did, and it
+becomes `Param(i)`.
+
+**Where a phi goes.** The iterated dominance frontier of the slot's defs. Phis
+are created in slot order and inserted at the top of their block, so a block's
+phi run is deterministic; `verify` enforces that no phi follows a non-phi, and
+that a phi carries one operand per predecessor, each one available at the *end*
+of the predecessor it came from (a weaker "dominates this block" test accepts a
+value from the wrong edge).
+
+**The value before the first store.** The VM zeroes a frame, so a slot nothing
+has stored yet holds `nil` -- `DECLLOCAL` stores nil too. A load no store
+reaches, and an edge a phi reads that no store reaches, therefore get a
+`ConstNil` at the top of the entry block rather than keeping the slot. That is a
+must-analysis ("definitely assigned at entry", "definitely assigned at exit"),
+not a guess: the constant exists only for a slot that needs it, which keeps the
+dump of a straight-line function down to its real instructions.
+
+**Unreachable blocks go first.** The compiler emits a dead epilogue after a
+`return`, and a load there would lose the slot the pass takes away. `promote`
+drops every block no edge from the entry reaches (`dropUnreachableBlocks`), which
+is also what makes the dump readable; nothing in such a block can execute.
+
+**What the pass leaves behind.** `compactValues` renumbers the value table so a
+removed instruction's value is gone rather than dangling, and `reindex` rebuilds
+every definition site. A function comes out verifiable, and the dump says
+`; form: promoted ssa` so a reader knows which half of the pipeline it is
+looking at.
+
+`fn add(a: int, b: int): int { return a + b; }` is the smallest witness: four
+slots, fifteen instructions, two blocks in memory SSA, and `param 0; param 1;
+bin add; ret` in one block after the promotion.
+
 ## 13. Lowering the IR to x86-64
 
 The contract is the one `DEVELOPMENT.md` §3.2 already states, restated per IR
@@ -257,10 +305,13 @@ A new IR instruction needs an emitter and a line in the mapping table; a new
 
 ## 14. Dumping the IR (`--emit-ir`)
 
-`oskelc --emit-ir <file.oskl> [-o <out>]` prints the IR the backend built, in
-the shape of §3: one `function` per proto, one `block` per basic block, one line
-per instruction, each value named by its id and type, each block ended by its
-terminator. It sits beside the two queries the backend already has
+`oskelc --emit-ir <file.oskl> [-o <out>] [--promote]` prints the IR the backend
+built, in the shape of §3: one `function` per proto, one `block` per basic
+block, one line per instruction, each value named by its id and type, each block
+ended by its terminator. `--promote` runs `mem2reg` first and prints the result,
+so the two forms are one flag apart; the header says which one it is
+(`; form: memory ssa` / `; form: promoted ssa`) and a phi names the predecessor
+each operand comes from (`%4 = phi b0=%3, b2=%11`). It sits beside the two queries the backend already has
 (`--dump-liveness`, `--dump-register-plan`) and answers the same kind of
 question: what did the front end of the backend actually see?
 
@@ -293,7 +344,7 @@ compile does not build it and the shipped image is unchanged.
 |---|---|---|
 | 0 | `perf record` on the 35 s lowering (BACKLOG §6 item 68) and a runtime profile of `classes`/`arrays` | **done for the lowering**: `gprof` named two quadratic passes, both fixed, 35 847 ms -> 1 722 ms with a byte-identical object (§6 #68 is closed). The runtime half of the profile is still open. |
 | 1a | the lift + the verifier + `--emit-ir`, memory SSA, no emitter | **done**: every fixture in `tests/`, `examples/` and `std/` lifts and verifies (`ir_test`, `emit_ir`); 342 600 lines of IR for `native_build_ui.oskl` in 1.1 s |
-| 1b | `mem2reg` and `phi` construction, then a 1:1 x86-64 emitter, behind an internal flag | 142 `oskel_aot_parity_fixtures` and the 254 `native_build_*` files green; `message_parity`, `builtin_catalogue`, `method_parity` green; image identical or an explicit re-baseline list |
+| 1b | `mem2reg` and `phi` construction (**done**, §12.1), then a 1:1 x86-64 emitter behind an internal flag | `mem2reg`: every fixture in `tests/`, `examples/` and `std/` promotes and re-verifies, with the captured-local, phi and nil-materialization shapes pinned in `ir_test`. The emitter: 142 `oskel_aot_parity_fixtures` and the 254 `native_build_*` files green; `message_parity`, `builtin_catalogue`, `method_parity` green; image identical or an explicit re-baseline list |
 | 2 | port the passes of §12 one by one, delete the bytecode version | parity plus no benchmark regression |
 | 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target), `arrays` <= 4 ms, `arith` not worse, `classes` <= 30 ms |
 | 4 | arm64 and WASM consume the same IR | one place per optimization; arm64 stops starting from the slow baseline |
