@@ -27,8 +27,9 @@ request asks for `Connection: close`, or `DEFAULT_MAX_REQUESTS` have been
 answered; a pipelined request that arrived with the previous one stays in
 the connection's buffer and is read next. `serveNTimeout`/`serveTimeout`
 take a receive timeout in milliseconds, and `handleConnectionTimeout` is
-the per-connection form. There is no TLS yet (BACKLOG §6 item 40), and
-concurrency is composed from outside, by running `serveN` in a
+the per-connection form. This listener is plaintext; the client side has
+HTTPS in `std.http.tls`, while a server-side TLS listener remains BACKLOG
+§6 item 40. Concurrency is composed from outside, by running `serveN` in a
 `std.thread` worker.
 
 A request body is framed by `Content-Length` or by

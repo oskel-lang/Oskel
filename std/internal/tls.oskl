@@ -1,0 +1,140 @@
+/**
+ * Internal standard library: TLS over OpenSSL.
+ *
+ * The module is the Oskel side of the bridge that ships under
+ * `lib/oskel/tls`. It is deliberately internal: user code imports
+ * `std.http.tls` and asks for a TLS connection there. The bridge
+ * (`bindings/tls/tls_shim.c`) is the only file that includes OpenSSL; it links
+ * the library statically into `oskel_tls`, so a program never passes
+ * `--link-lib ssl` or installs OpenSSL itself.
+ *
+ * A session is an opaque pointer owned by the caller's connection. The socket
+ * descriptor stays separate: `connect(fd, ...)` wraps a descriptor that
+ * `std.internal.net` already opened, and `close(session)` never closes the
+ * descriptor -- the caller does that, in that order.
+ *
+ * The module is hosted-only by construction. Using a function loads the
+ * bridge, and the compiler records the `oskel_tls_*` externs as a host
+ * requirement: a freestanding or WebAssembly destination refuses the build by
+ * name.
+ */
+
+// Capture the builtins a program-level global could shadow.
+let _buffer = buffer;
+let _byteLoad = byteLoad;
+let _byteStore = byteStore;
+let _cstr = cstr;
+let _free = free;
+
+extern "C" {
+  fn oskel_tls_connect(fd: int64, host: cstring, verify: int32,
+  caFile: cstring, error: ptr, errorSize: int32): ptr;
+  fn oskel_tls_accept(fd: int64, certificate: cstring, privateKey: cstring,
+  error: ptr, errorSize: int32): ptr;
+  fn oskel_tls_read(session: ptr, data: ptr, size: int32): int32;
+  fn oskel_tls_write(session: ptr, data: ptr, size: int32): int32;
+  fn oskel_tls_last_error(session: ptr): cstring;
+  fn oskel_tls_close(session: ptr): void;
+}
+
+// The text of the last failure on `session`, or the bridge's own fallback.
+fn lastError(session: ptr): string {
+  return _cstr(oskel_tls_last_error(session));
+}
+
+// Connects an already-open descriptor, verifying the certificate chain and
+// the host name unless `verify` is false. An empty `caFile` asks OpenSSL for
+// the system trust store; a path loads that PEM file instead.
+/** Wraps `fd` in a TLS client session, as `{ok, session, error}`. */
+fn connect(fd: int, host: string, verify: bool, caFile: string): map {
+  var flag = 0;
+  if (verify) {
+    flag = 1;
+  }
+  let failure = _buffer(1024);
+  let session = oskel_tls_connect(fd, cstring(host), flag, cstring(caFile), failure, 1024);
+  if (session == nil) {
+    let message = _cstr(failure);
+    _free(failure);
+    return {ok: false, session: nil, error: message};
+  }
+  _free(failure);
+  return {ok: true, session: session, error: nil};
+}
+
+// Accepts a TLS connection on an already-open descriptor with a PEM
+// certificate and key. It is the server-side twin of `connect`; a caller
+// that does not need it never loads the server code path.
+/** Wraps `fd` in a TLS server session, as `{ok, session, error}`. */
+fn accept(fd: int, certificate: string, privateKey: string): map {
+  let failure = _buffer(1024);
+  let session = oskel_tls_accept(fd, cstring(certificate), cstring(privateKey), failure, 1024);
+  if (session == nil) {
+    let message = _cstr(failure);
+    _free(failure);
+    return {ok: false, session: nil, error: message};
+  }
+  _free(failure);
+  return {ok: true, session: session, error: nil};
+}
+
+// Reads at most `maxBytes` bytes. `ok` with an empty array is the peer's
+// clean close; `error` is `"timeout"` or the bridge's message otherwise,
+// matching `std.internal.net.recvSomeBytesResult`.
+/** Reads up to `maxBytes` bytes, as `{ok, data, error}`. */
+fn readSome(session: ptr, maxBytes: int): map {
+  if (maxBytes <= 0) {
+    return {ok: true, data: [], error: nil};
+  }
+  let storage = _buffer(maxBytes);
+  let count = oskel_tls_read(session, storage, maxBytes);
+  if (count > 0) {
+    let data = [];
+    var i = 0;
+    while (i < count) {
+      data.push(_byteLoad(storage, i));
+      i = i + 1;
+    }
+    _free(storage);
+    return {ok: true, data: data, error: nil};
+  }
+  if (count == 0) {
+    _free(storage);
+    return {ok: false, data: [], error: "closed"};
+  }
+  if (count == -2) {
+    _free(storage);
+    return {ok: false, data: [], error: "timeout"};
+  }
+  let message = lastError(session);
+  _free(storage);
+  return {ok: false, data: [], error: message};
+}
+
+// Writes every byte, or answers a negative value on failure. The shim loops
+// over a short `SSL_write`, so a caller never sees a partial write.
+/** Writes every byte of `values`, returning the count or a negative error. */
+fn writeAll(session: ptr, values: array): int {
+  if (len(values) == 0) {
+    return 0;
+  }
+  let storage = _buffer(len(values));
+  var i = 0;
+  while (i < len(values)) {
+    let value = values[i] as int;
+    if (value < 0 || value > 255) {
+      _free(storage);
+      panic("std.internal.tls.writeAll: '" + str(value) + "' is not a byte");
+    }
+    _byteStore(storage, i, value);
+    i = i + 1;
+  }
+  let written = oskel_tls_write(session, storage, len(values));
+  _free(storage);
+  return written;
+}
+
+/** Releases a TLS session; the socket descriptor stays the caller's. */
+fn close(session: ptr): void {
+  oskel_tls_close(session);
+}

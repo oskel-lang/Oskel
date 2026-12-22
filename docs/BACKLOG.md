@@ -734,14 +734,27 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     are already bytes. The server reads a request body as bytes and writes a
     response with `bytes()`; the client does the same, so a payload that is not
     valid UTF-8 round-trips in both directions, while a body that decodes also
-    fills `body`. Still open:
-    - **TLS.** It needs a crypto library the project does not vendor. The
-      unblock is a decision to link **OpenSSL** (`--link-lib ssl --link-lib
-      crypto`, hosted-only, the same shape SQLite/Postgres/SDL use) and add a
-      `std.internal.tls` binding over `SSL_CTX_new`/`SSL_new`/`SSL_set_fd`/
-      `SSL_connect`/`SSL_read`/`SSL_write`, with CI installing OpenSSL on the
-      three runners; a freestanding or WebAssembly destination would refuse it
-      by module name. Implementing TLS 1.3 from scratch is not on the table.
+    fills `body`. Client TLS landed: `std.internal.tls` is the
+    `oskel_tls_*` bridge over OpenSSL, and the release distributes OpenSSL
+    inside `lib/oskel/tls` the same way SDL3/Skia travel in `lib/oskel/ui`.
+    `std.http.tls` gained
+    `open`/`openWithCa`/`openInsecure`/`openTimeout`/`openTimeoutWithCa`,
+    `request`/`requestWithCa` and `get`/`getWithCa`; the chain and
+    the host name are verified by default, SNI is set, and a connection is the
+    `{fd, tls, write, read, closeFn}` map the plain building blocks also
+    accept. The compiler records the requirement on the first `oskel_tls_*`
+    use (`kOskcNeedsTls`), so a program that only imports
+    `std.http.client` keeps no OpenSSL dependency, while a freestanding or
+    WebAssembly destination that uses TLS refuses it by name. A hosted image
+    links the bridge by absolute path with an rpath.
+    `tools/prepare_ui_deps.py` builds the static
+    OpenSSL the bridge absorbs. `tests/tls/http_tls.oskl` runs a real
+    `openssl s_server` on the VM and the hosted image; the refusal fixtures
+    are `oskel.build_tls_{requires_host,rejects_wasm}` and
+    `oskelc.oskc_tls_requirement`. Still open:
+    - **Server TLS.** `std.http.server` is plaintext. The shim already exposes
+      `oskel_tls_accept` with a certificate and key; the server needs a TLS
+      listener variant and a fixture that generates a certificate.
     arm64 macOS is a separate ABI case for the hosted image. A real-network test is still out of scope; the loopback fixture is
     the deterministic harness. `std.net` keeps the address half, so the text
     module never gains a host dependency.
@@ -1310,7 +1323,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     emits -- so the fast path stays a fast path and every other name falls back
     to the generic call instead of failing. Item 50's remaining half (the
     type-tagged map method keys) is one of the bodies those helpers dispatch
-    to, so it closes with this item.
+    to, so it closes with this item. The HTTPS fixture is therefore registered
+    only on x86-64: `std.http.client` also needs `args()` and the pointer and
+    socket builtins, which is the same arm64 surface gap.
 
 64. **[P2] A range whose last value is the end of the `int` range never
     terminates.**

@@ -166,6 +166,16 @@ constexpr std::uint32_t kOskcNeedsProcess = 1u << 4;
  * destination and every other program keeps the console subsystem.
  */
 constexpr std::uint32_t kOskcNeedsWindow = 1u << 5;
+/**
+ * A program that uses `std.internal.tls`. The binding is the bundled
+ * `oskel_tls_*` bridge, so the image can only be a hosted one; the module name
+ * cannot be recovered later, and a `.oskc` written by `oskelc -c` must refuse a
+ * freestanding or WebAssembly build with the same message the source path
+ * prints. `oskel build` also uses the bit to link the bridge by absolute path.
+ * The bit is set by a use, not by the import, so `std.http.client` (which does
+ * not import the binding) never records it.
+ */
+constexpr std::uint32_t kOskcNeedsTls = 1u << 6;
 
 /**
  * The ABI capability bits, so the file states what it needs without depending

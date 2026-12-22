@@ -38,8 +38,9 @@ cmake --build build -j"$(nproc)"
 
 `prepare_ui_deps.py` prints the `CMAKE_PREFIX_PATH` it installed; export that
 value before configuring if CMake does not see it. The release SDK must contain
-`lib/oskel/ui` with SDL3 and `libskia_shim`; the `install_stdlib` test fails when
-that directory is missing.
+`lib/oskel/ui` with SDL3 and `libskia_shim`, and `lib/oskel/tls` with the TLS
+bridge (and OpenSSL, when the release build uses the shared one); the
+`install_stdlib` test fails when either directory is missing.
 
 - The suite is green on Linux, Windows and macOS (arm64 and Intel); the CI runs
   all four jobs.
@@ -171,6 +172,7 @@ are correct.
   # the UI runtime is bundled, not installed by the user
   test -f /tmp/oskel-check/lib/oskel/ui/libskia_shim.so
   test -f /tmp/oskel-check/lib/oskel/ui/libSDL3.so
+  test -f /tmp/oskel-check/lib/oskel/tls/liboskel_tls.so
   /tmp/oskel-check/bin/oskel tests/cxxbind/skia_ui_test.oskl
   ```
 

@@ -6087,7 +6087,9 @@ styles in one file.
 `std.http` is the **message** half of HTTP/1.1: building, parsing and
 serializing the text a request or a response is made of. Like `std.net` it opens
 no socket and does no DNS lookup, so it runs on the VM, under `oskel build` and
-on WebAssembly alike; a transport and TLS remain BACKLOG §6 item 40.
+on WebAssembly alike. `std.http.client` is the hosted transport, and
+`std.http.tls` adds HTTPS over the bundled OpenSSL bridge; a server-side TLS
+listener remains BACKLOG §6 item 40.
 
 | Import | Binds |
 | --- | --- |
@@ -6227,8 +6229,61 @@ discards `rest`, so a caller reading several replies threads the previous
 `host` is a name or a dotted quad: `std.internal.net.resolveIPv4` asks the host
 resolver, and a name that does not resolve is the value
 `{fd: -1, error: "std.http.client.open: cannot resolve ..."}`. A read that
-exceeds the timeout is `std.http.client.receive: timed out`. TLS is not
-implemented, so this speaks `http://`, not `https://`.
+exceeds the timeout is `std.http.client.receive: timed out`.
+
+#### HTTPS and TLS
+
+`std.http.tls` is the HTTPS layer over `std.http.client`, through
+`std.internal.tls`, the bridge that ships as `lib/oskel/tls/liboskel_tls`
+(Windows: `oskel_tls.dll`). OpenSSL is part of the Oskel distribution, like
+SDL3 and the Skia shim: a user never installs OpenSSL, passes `--link-lib ssl`
+or sets a library path. The bridge links OpenSSL (statically in a release
+build), and the development engine loads the bundle lazily only when a program
+asks for one of its symbols. It is a separate module on purpose: importing
+`std.http.client` alone never loads OpenSSL, so plain HTTP keeps no TLS
+dependency.
+
+```oskl
+import std.http.tls as tls;
+
+let response = tls.get("example.com", 443, "/");
+let local = tls.getWithCa("localhost", 8443, "/", "/path/to/cert.pem");
+```
+
+| Function | Description |
+| --- | --- |
+| `open(host, port)` | Connect and verify the certificate chain and the host name against the system trust store, as `{fd, tls, error}`. |
+| `openWithCa(host, port, caFile)` | The same, trusting only the PEM file `caFile` (a private CA, a test certificate). |
+| `openInsecure(host, port)` | The same without chain or host-name verification. For a test server only. |
+| `openTimeout(host, port, timeoutMs)` | `open` with a receive timeout on the socket; a handshake or read that expires is a failure value or `std.http.client.receive: timed out`. |
+| `openTimeoutWithCa(host, port, timeoutMs, caFile)` | `openTimeout` trusting only one PEM file. |
+| `request(host, port, request)` / `requestLimited(...)` | The whole TLS exchange, with the same `Host` and `Connection: close` defaults as `client.request`. |
+| `requestWithCa(host, port, request, caFile)` | `request` trusting only one PEM file. |
+| `get(host, port, path)` / `getWithCa(...)` | `request` with `GET path`. |
+| `close(connection)` | Release the TLS session and the descriptor. |
+
+A TLS connection is the map `{fd, tls, write, read, closeFn}` that `open`
+answers. The plain building blocks accept either that map or a descriptor:
+`client.sendRequest`, `client.readResponse`, `client.readResponseFrom`,
+`client.receive`, `client.requestOn`, `client.setTimeout` and `tls.close` all
+dispatch on it, so a keep-alive TLS connection uses the same code as a plain
+one. `tls.close` releases the TLS session before the descriptor. A
+certificate failure is an `open` error value, not a panic, and it names the
+OpenSSL reason (`certificate verify failed`, `Hostname mismatch`); a program
+that wants to inspect it uses the returned `error` instead of `tls.request`,
+which panics on a connection failure like `client.request` does.
+
+The bridge records a host requirement in the compiler on the first use of an
+`oskel_tls_*` symbol: a freestanding or WebAssembly destination refuses
+`std.internal.tls` by name with exit 65, and a `.oskc` written by `oskelc -c`
+carries the same requirement. A hosted image
+links the bridge by absolute path and records `lib/oskel/tls` as an rpath, so
+`oskel build --mode hosted` produces a self-contained image with no
+`--link-lib`; on Windows the bridge and the OpenSSL DLLs are copied beside it.
+`tests/tls/http_tls.oskl` exercises the handshake, the chain, the host name and
+a full `GET` against a real `openssl s_server` on the VM and the hosted image.
+The serving half (`std.http.server`) remains plaintext: server-side TLS
+certificate selection is the next piece.
 
 The building blocks exist because `request` and `get` block until the peer
 answers: a single-threaded program that plays both ends of a loopback connection
@@ -6281,7 +6336,9 @@ A connection serves requests until the peer closes, the receive timeout
 expires, a request asks for `Connection: close`, or `DEFAULT_MAX_REQUESTS`
 (100) have been answered; a pipelined request that arrived with the previous
 one stays in the connection buffer and is read next. The server is
-deliberately small: blocking, one request at a time, with no TLS. A body is
+deliberately small: blocking, one request at a time, and plaintext. The client
+side has HTTPS in `std.http.tls`; a server-side TLS listener remains BACKLOG
+§6 item 40. A body is
 read as bytes, so a binary payload round-trips through `bodyBytes`; a body that
 is valid UTF-8 also fills `body`. Concurrency is composed from outside, by
 running `serveN` in a `std.thread` worker. `DEFAULT_LIMIT` is 8 MiB and

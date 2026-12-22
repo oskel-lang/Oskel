@@ -181,8 +181,10 @@ target_compile_options(oskel_frontend PRIVATE ${OSKEL_WARNINGS})
 # `ui_runtime.cpp` looks for the bundled UI libraries in the build tree while
 # running from a checkout, and beside the executable after `cmake --install`.
 set(OSKEL_UI_BUILD_DIR "${CMAKE_CURRENT_BINARY_DIR}/ui")
+set(OSKEL_TLS_BUILD_DIR "${CMAKE_CURRENT_BINARY_DIR}/tls")
 target_compile_definitions(oskel_frontend PRIVATE
-  OSKEL_UI_LIBDIR_BUILD="${OSKEL_UI_BUILD_DIR}")
+  OSKEL_UI_LIBDIR_BUILD="${OSKEL_UI_BUILD_DIR}"
+  OSKEL_TLS_LIBDIR_BUILD="${OSKEL_TLS_BUILD_DIR}")
 # `Platform::lookupSymbol` resolves `extern "C"` declarations with `dlsym`
 # (PHASE 6.6). Empty on platforms that fold libdl into libc (glibc 2.34+,
 # Windows), so linking it unconditionally is safe and portable.
@@ -488,6 +490,159 @@ if(OSKEL_ENABLE_SDL3)
     message(STATUS "SDL3 found: std.internal.sdl enabled in the development engine")
   else()
     message(STATUS "SDL3 not found: std.internal.sdl tests skipped (set OSKEL_ENABLE_SDL3=OFF to silence)")
+  endif()
+endif()
+
+# --------------------------------------------------------------------------- TLS (optional)
+# `std/internal/tls.oskl` binds the `oskel_tls_*` bridge, and the bridge links
+# OpenSSL. The module is always installed; a normal installation carries the
+# bridge and the OpenSSL shared objects under `lib/oskel/tls`, and the engine
+# loads them lazily when a program asks for a TLS symbol. A hosted image links
+# the bridge by absolute path and records its directory as an rpath, the same
+# shape the UI bundle uses, so a user never installs OpenSSL or passes
+# `--link-lib`.
+option(OSKEL_ENABLE_TLS "Bundle the OpenSSL TLS backend" ON)
+set(OSKEL_TLS_FOUND FALSE)
+if(OSKEL_ENABLE_TLS)
+  find_package(OpenSSL QUIET)
+  # `OPENSSL_FOUND` can survive in the cache after the development package is
+  # removed, while the imported targets are recreated only by a real find. Test
+  # both so a stale cache cannot reach `get_target_property` with no target.
+  if(OPENSSL_FOUND AND TARGET OpenSSL::SSL AND TARGET OpenSSL::Crypto)
+    set(OSKEL_TLS_FOUND TRUE)
+    # The bundled TLS bridge is C (it is the only file that includes OpenSSL).
+    enable_language(C)
+    add_library(tls_shim SHARED "${CMAKE_CURRENT_SOURCE_DIR}/bindings/tls/tls_shim.c")
+    target_include_directories(tls_shim PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/bindings/tls")
+    if(MSVC)
+      # The shim is C, so the C++-specific `/bigobj` in `OSKEL_WARNINGS` does
+      # not belong here.
+      target_compile_options(tls_shim PRIVATE /W4)
+      if(OSKEL_WERROR)
+        target_compile_options(tls_shim PRIVATE /WX)
+      endif()
+    else()
+      target_compile_options(tls_shim PRIVATE ${OSKEL_WARNINGS})
+    endif()
+    # A static OpenSSL needs the thread and loader libraries the imported
+    # target may not carry on every CMake version. On Windows it also reaches
+    # crypt32 for the system store.
+    target_link_libraries(tls_shim PRIVATE OpenSSL::SSL OpenSSL::Crypto
+      Threads::Threads ${CMAKE_DL_LIBS})
+    if(WIN32)
+      # `socket_timed_out` reads `WSAGetLastError`; the static OpenSSL reaches
+      # `crypt32` for the certificate store.
+      target_link_libraries(tls_shim PRIVATE ws2_32 crypt32)
+    endif()
+    set_target_properties(tls_shim PROPERTIES
+      OUTPUT_NAME oskel_tls
+      WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    if(APPLE)
+      target_link_options(tls_shim PRIVATE "-Wl,-rpath,@loader_path")
+    elseif(UNIX)
+      # `DT_RPATH` rather than `DT_RUNPATH`: the loader must apply this
+      # directory to the bridge's own OpenSSL dependencies too, and only the
+      # old tag is transitive.
+      target_link_options(tls_shim PRIVATE
+        "-Wl,--disable-new-dtags" "-Wl,-rpath,$ORIGIN")
+    endif()
+    # The engine loads the bridge from a fixed directory, not from the
+    # generator's output tree (Visual Studio adds a per-config subdirectory).
+    add_custom_command(TARGET tls_shim POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${OSKEL_TLS_BUILD_DIR}"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+              "$<TARGET_FILE:tls_shim>"
+              "${OSKEL_TLS_BUILD_DIR}/$<TARGET_FILE_NAME:tls_shim>"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+              "$<TARGET_LINKER_FILE:tls_shim>"
+              "${OSKEL_TLS_BUILD_DIR}/$<TARGET_LINKER_FILE_NAME:tls_shim>"
+      VERBATIM)
+    install(TARGETS tls_shim
+      RUNTIME DESTINATION lib/oskel/tls
+      LIBRARY DESTINATION lib/oskel/tls
+      ARCHIVE DESTINATION lib/oskel/tls)
+    get_target_property(_openssl_ssl_type OpenSSL::SSL TYPE)
+    if(NOT _openssl_ssl_type STREQUAL "STATIC_LIBRARY")
+      # A shared OpenSSL travels with the bridge. The bundle must use the
+      # library's SONAME (`libssl.so.3`), not the development symlink the
+      # imported target names: a hosted image records that SONAME in its
+      # DT_NEEDED and the loader looks for exactly that file beside it.
+      set(_openssl_ssl_bundle_name "")
+      set(_openssl_crypto_bundle_name "")
+      # `find_package` reports the development symlink; install/copy the file it
+      # points at, or a renamed symlink points at itself. A config-mode package
+      # may expose only the imported target, so fall back to that.
+      if(OPENSSL_SSL_LIBRARY)
+        get_filename_component(_openssl_ssl_file "${OPENSSL_SSL_LIBRARY}" REALPATH)
+      else()
+        set(_openssl_ssl_file "$<TARGET_FILE:OpenSSL::SSL>")
+      endif()
+      if(OPENSSL_CRYPTO_LIBRARY)
+        get_filename_component(_openssl_crypto_file "${OPENSSL_CRYPTO_LIBRARY}" REALPATH)
+      else()
+        set(_openssl_crypto_file "$<TARGET_FILE:OpenSSL::Crypto>")
+      endif()
+      if(UNIX AND NOT APPLE AND OPENSSL_SSL_LIBRARY AND OPENSSL_CRYPTO_LIBRARY)
+        execute_process(COMMAND readelf -d "${_openssl_ssl_file}"
+          OUTPUT_VARIABLE _openssl_ssl_dynamic ERROR_QUIET)
+        string(REGEX MATCH "SONAME[^]]*\\[([^]]+)\\]" _openssl_ssl_match
+          "${_openssl_ssl_dynamic}")
+        set(_openssl_ssl_bundle_name "${CMAKE_MATCH_1}")
+        execute_process(COMMAND readelf -d "${_openssl_crypto_file}"
+          OUTPUT_VARIABLE _openssl_crypto_dynamic ERROR_QUIET)
+        string(REGEX MATCH "SONAME[^]]*\\[([^]]+)\\]" _openssl_crypto_match
+          "${_openssl_crypto_dynamic}")
+        set(_openssl_crypto_bundle_name "${CMAKE_MATCH_1}")
+      elseif(APPLE AND OPENSSL_SSL_LIBRARY AND OPENSSL_CRYPTO_LIBRARY)
+        execute_process(COMMAND otool -D "${_openssl_ssl_file}"
+          OUTPUT_VARIABLE _openssl_ssl_dynamic ERROR_QUIET)
+        string(REGEX MATCH "[^\n/]+\\.dylib" _openssl_ssl_match
+          "${_openssl_ssl_dynamic}")
+        set(_openssl_ssl_bundle_name "${CMAKE_MATCH_0}")
+        execute_process(COMMAND otool -D "${_openssl_crypto_file}"
+          OUTPUT_VARIABLE _openssl_crypto_dynamic ERROR_QUIET)
+        string(REGEX MATCH "[^\n/]+\\.dylib" _openssl_crypto_match
+          "${_openssl_crypto_dynamic}")
+        set(_openssl_crypto_bundle_name "${CMAKE_MATCH_0}")
+      endif()
+      if(NOT _openssl_ssl_bundle_name)
+        set(_openssl_ssl_bundle_name "$<TARGET_FILE_NAME:OpenSSL::SSL>")
+      endif()
+      if(NOT _openssl_crypto_bundle_name)
+        set(_openssl_crypto_bundle_name "$<TARGET_FILE_NAME:OpenSSL::Crypto>")
+      endif()
+      add_custom_command(TARGET tls_shim POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${_openssl_ssl_file}"
+                "${OSKEL_TLS_BUILD_DIR}/${_openssl_ssl_bundle_name}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${_openssl_crypto_file}"
+                "${OSKEL_TLS_BUILD_DIR}/${_openssl_crypto_bundle_name}"
+        VERBATIM)
+      install(FILES "${_openssl_ssl_file}"
+        DESTINATION lib/oskel/tls RENAME "${_openssl_ssl_bundle_name}")
+      install(FILES "${_openssl_crypto_file}"
+        DESTINATION lib/oskel/tls RENAME "${_openssl_crypto_bundle_name}")
+      # A Windows machine has no rpath: the bridge reaches its OpenSSL through
+      # the loader search order, so the DLLs a shared build uses travel beside
+      # it. A release build links the static OpenSSL and has none to copy.
+      if(WIN32 AND OPENSSL_ROOT_DIR)
+        file(GLOB _openssl_dlls "${OPENSSL_ROOT_DIR}/bin/*.dll")
+        foreach(_openssl_dll IN LISTS _openssl_dlls)
+          get_filename_component(_openssl_dll_name "${_openssl_dll}" NAME)
+          add_custom_command(TARGET tls_shim POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${_openssl_dll}"
+                    "${OSKEL_TLS_BUILD_DIR}/${_openssl_dll_name}"
+            VERBATIM)
+          install(FILES "${_openssl_dll}" DESTINATION lib/oskel/tls)
+        endforeach()
+      endif()
+    endif()
+    message(STATUS "OpenSSL found: std.internal.tls enabled in the development engine")
+  else()
+    message(STATUS "OpenSSL not found: TLS tests skipped (set OSKEL_ENABLE_TLS=OFF to silence)")
   endif()
 endif()
 
@@ -1871,6 +2026,7 @@ if(BUILD_TESTING)
       "-DOSKEL_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}"
       "-DOSKEL_EXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
       "-DOSKEL_EXPECT_UI=${OSKEL_SKIA_FOUND}"
+      "-DOSKEL_EXPECT_TLS=${OSKEL_TLS_FOUND}"
       "-DOSKEL_UI_TEST=${CMAKE_CURRENT_SOURCE_DIR}/tests/cxxbind/skia_ui_test.oskl"
       "-DOSKEL_PIXEL=${CMAKE_CURRENT_SOURCE_DIR}/tests/cxxbind/pixel.png"
       "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/21_std_math.oskl"
@@ -1979,6 +2135,29 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/170_std_http_server.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
     set_tests_properties(oskel.build_hosted_http_server PROPERTIES TIMEOUT 180)
+  endif()
+
+  # TLS over the bundled bridge. The harness starts a real `openssl s_server`,
+  # so the fixture checks the handshake, the chain, the host name and a full
+  # HTTP exchange on the VM and the hosted image. It runs on the x86-64 runners;
+  # the arm64 lowering does not yet support the HTTP client's `args`, pointer
+  # and socket surface, so the Apple Silicon runner only builds the bundle.
+  if(OSKEL_TLS_FOUND AND
+     (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin"
+      OR CMAKE_SYSTEM_NAME STREQUAL "Windows")
+     AND NOT (APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64"))
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+      add_test(NAME oskel.build_hosted_http_tls
+        COMMAND "${Python3_EXECUTABLE}"
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tls_case.py"
+          --oskel "$<TARGET_FILE:oskel>"
+          --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/tls/http_tls.oskl"
+          --require)
+      set_tests_properties(oskel.build_hosted_http_tls PROPERTIES
+        TIMEOUT 300
+        ENVIRONMENT "OSKEL_TLS_LIBDIR=${OSKEL_TLS_BUILD_DIR}")
+    endif()
   endif()
 
   # --- SQLite3 bindings (`std/internal/sqlite_bindings.oskl`) ---
@@ -2266,6 +2445,28 @@ if(BUILD_TESTING)
       "-DEXPECTED_MESSAGE=std[.]os[.]process is unavailable on WebAssembly"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
+  # `std.internal.tls` loads the bundled OpenSSL bridge. A freestanding image
+  # has no host and WebAssembly has no socket or OpenSSL, so both refuse the
+  # module by name instead of reaching an unresolved `oskel_tls_*` symbol.
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_test(NAME oskel.build_tls_requires_host
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_tls_requires_host"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/tls_needs_host.oskl"
+        "-DEXPECTED_MESSAGE=std[.]internal[.]tls requires a hosted binary"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+  endif()
+  add_test(NAME oskel.build_tls_rejects_wasm
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskel.build_tls_rejects_wasm"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/tls_needs_host.oskl"
+      "-DOSKEL_TARGET=wasm32-freestanding-wasm"
+      "-DEXPECTED_MESSAGE=std[.]internal[.]tls is unavailable on WebAssembly"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
   # The hosted base surface: start/startWith/join/isAlive/currentId/pause/yield
   # must match the VM byte for byte, including a worker that starts a worker.
   if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR WIN32) AND
@@ -2546,6 +2747,18 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/http_server_needs_host.oskl"
         "-DOSKEL_BUILD_MODE=freestanding"
         "-DEXPECTED_MESSAGE=std\\.internal\\.net requires a hosted binary"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskc_requirement.cmake")
+
+    # The TLS requirement travels the same way: a `.oskc` compiled from a
+    # program that imports `std.internal.tls` must refuse a freestanding build
+    # with the module's own message, not fail on an unresolved `oskel_tls_*`.
+    add_test(NAME oskelc.oskc_tls_requirement
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/tls_needs_host.oskl"
+        "-DOSKEL_BUILD_MODE=freestanding"
+        "-DEXPECTED_MESSAGE=std\\.internal\\.tls requires a hosted binary"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskc_requirement.cmake")
     # `--strict-types` (BACKLOG item 43): the signature rule the language is
     # migrating to. Strict is the default and the fixture carries the

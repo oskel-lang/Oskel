@@ -26,6 +26,36 @@ CXXFLAGS=${CXXFLAGS:--O2}
 
 mkdir -p build
 
+# TLS is optional: `std/internal/tls.oskl` binds the `oskel_tls_*` bridge, and
+# the bridge is the only file that includes OpenSSL. Build it into the same
+# `build/tls` layout CMake uses, so the engine finds it without an environment
+# variable. A checkout without OpenSSL keeps the rest of the engine usable.
+TLS_CFLAGS=""
+TLS_LIBS=""
+TLS_BUILD_DEFINE=""
+if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists openssl; then
+    TLS_CFLAGS=$(pkg-config --cflags openssl)
+    TLS_LIBS=$(pkg-config --libs openssl)
+    CC=${CC:-cc}
+    mkdir -p build/tls
+    case "$(uname -s)" in
+        Darwin)
+            TLS_SHARED="-dynamiclib"
+            TLS_NAME="liboskel_tls.dylib"
+            TLS_RPATH="-Wl,-rpath,@loader_path"
+            ;;
+        *)
+            TLS_SHARED="-shared"
+            TLS_NAME="liboskel_tls.so"
+            TLS_RPATH="-Wl,--disable-new-dtags,-rpath,\$ORIGIN"
+            ;;
+    esac
+    # shellcheck disable=SC2086
+    "$CC" -std=c11 -fPIC $TLS_CFLAGS $TLS_SHARED $TLS_RPATH -o "build/tls/$TLS_NAME" \
+        bindings/tls/tls_shim.c $TLS_LIBS
+    TLS_BUILD_DEFINE="-DOSKEL_TLS_LIBDIR_BUILD=\"$PWD/build/tls\""
+fi
+
 # SDL3 is optional: `std/internal/sdl.oskl` binds it, and the development engine must
 # have the library loaded for `dlsym(RTLD_DEFAULT)` to resolve its symbols.
 # `--as-needed` would drop a shared library nothing references at link time, so
@@ -66,13 +96,13 @@ for source in src/runtime/*.cpp src/runtime/jit/*.cpp; do
 done
 
 # shellcheck disable=SC2086
-"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc $SDL3_CFLAGS -o build/oskel \
+"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc $SDL3_CFLAGS $TLS_BUILD_DEFINE -o build/oskel \
     src/main.cpp $FRONTEND_SOURCES $RUNTIME_SOURCES $SDL3_LIBS
 echo "Built build/oskel"
 
 # The host compiler: the same front end, no interpreter.
 # shellcheck disable=SC2086
-"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/oskelc \
+"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc $TLS_BUILD_DEFINE -o build/oskelc \
     src/oskelc.cpp $FRONTEND_SOURCES
 echo "Built build/oskelc"
 

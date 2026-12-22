@@ -16,7 +16,8 @@ This is the *message* half of HTTP: building, parsing and serializing the
 text a request or a response is made of. It opens no socket and does no DNS
 lookup, so it runs on WebAssembly and on a bare-metal image alike. The
 transport is a separate module, `std.http.client` (hosted only); importing it
-is what makes a program need a host. TLS remains BACKLOG §6 item 40.
+is what makes a program need a host. `std.http.tls` is the HTTPS layer over
+that transport, and a server-side TLS listener remains BACKLOG §6 item 40.
 
 Everything here is plain Oskel over strings, arrays, `std.url` and `std.net`,
 so it runs identically on the VM, under `oskel build` and on WebAssembly.

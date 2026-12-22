@@ -117,6 +117,7 @@ Source: "{#StageDir}\share\oskel\std\*"; DestDir: "{app}\share\oskel\std"; Flags
 Source: "{#StageDir}\share\oskelp\src\*"; DestDir: "{app}\share\oskelp\src"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\share\oskeldoc\src\*"; DestDir: "{app}\share\oskeldoc\src"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\lib\oskel\ui\*"; DestDir: "{app}\lib\oskel\ui"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "{#StageDir}\lib\oskel\tls\*"; DestDir: "{app}\lib\oskel\tls"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 

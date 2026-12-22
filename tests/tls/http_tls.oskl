@@ -1,0 +1,35 @@
+// std.http.tls over a loopback `openssl s_server`.
+//
+// The harness generates a self-signed certificate for `localhost`, starts the
+// server on a free port and passes both as arguments. The final line is the
+// only output, so the VM and the hosted image compare byte for byte.
+import std.http.*;
+import std.http.tls as tls;
+
+let port = int(args()[0]);
+let certificate = args()[1];
+
+let verified = tls.getWithCa("localhost", port, "/", certificate);
+assertEq(verified.status, 200);
+assertEq(len(verified.body) > 0, true);
+assertEq(verified.getHeader("Content-Type") != nil, true);
+
+let insecure = tls.openInsecure("localhost", port);
+assertEq(insecure.fd >= 0, true);
+assertEq(insecure.tls != nil, true);
+tls.close(insecure);
+tls.close(insecure);
+
+let timedSystem = tls.openTimeout("localhost", port, 5000);
+assertEq(timedSystem.fd < 0, true);
+let timed = tls.openTimeoutWithCa("localhost", port, 5000, certificate);
+assertEq(timed.fd >= 0, true);
+tls.close(timed);
+
+let system = tls.open("localhost", port);
+assertEq(system.fd < 0, true);
+
+let wrongHost = tls.openWithCa("127.0.0.1", port, certificate);
+assertEq(wrongHost.fd < 0, true);
+
+print("tls ok");

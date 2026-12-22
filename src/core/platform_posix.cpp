@@ -1,5 +1,6 @@
 #include "platform_posix.h"
 
+#include "tls_runtime.h"
 #include "ui_runtime.h"
 
 #include <cstdio>
@@ -372,10 +373,15 @@ void* PlatformPosix::lookupSymbol(const char* name) {
 
   if (void* address = lookupLoaded(name)) return address;
 
-  // The standard UI backend is an optional bundle, not a startup dependency:
-  // load it only when the program actually asks for one of its symbols.
-  if (!oskel::ui::isUiSymbol(name)) return nullptr;
-  if (!oskel::ui::preloadLibraries()) return nullptr;
+  // The UI and TLS backends are optional bundles, not startup dependencies:
+  // load one only when the program asks for one of its symbols.
+  if (oskel::ui::isUiSymbol(name)) {
+    if (!oskel::ui::preloadLibraries()) return nullptr;
+  } else if (oskel::tls::isTlsSymbol(name)) {
+    if (!oskel::tls::preloadLibraries()) return nullptr;
+  } else {
+    return nullptr;
+  }
   return lookupLoaded(name);
 }
 

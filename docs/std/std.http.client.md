@@ -29,11 +29,12 @@ replies threads the previous `rest` into `readResponseFrom`. A request and a
 reply travel as bytes, so a body that is not valid UTF-8 round-trips through
 `bodyBytes`; a body that decodes also fills `body`. `host` is a name or a
 dotted quad: `std.internal.net.resolveIPv4` asks the host resolver. TLS is
-not here (BACKLOG §6 item 40).
+the separate `std.http.tls` module, so importing this one keeps no OpenSSL
+dependency.
 
 The building blocks (`open`, `openTimeout`, `setTimeout`, `sendRequest`,
 `readResponse`, `readResponseFrom`, `readResponseNoBody`, `requestOn`,
-`close`) are what `request` composes. A caller that already has the two ends
+`requestOnHost`, `close`) are what `request` composes. A caller that already has the two ends
 of a loopback connection in one thread uses them directly; `request` and
 `get` block until the peer answers, so they need a server in another thread
 or process. A `HEAD` reply has no body: read it with `readResponseNoBody`.
@@ -44,7 +45,7 @@ or process. A `HEAD` reply has no body: read it with `readResponseNoBody`.
 
 Opens a TCP connection to `host:port`.
 
-### `setTimeout(fd: int, ms: int): int`
+### `setTimeout(fd: any, ms: int): int`
 
 Sets the receive timeout of a connection.
 
@@ -52,31 +53,31 @@ Sets the receive timeout of a connection.
 
 Opens a connection with a receive timeout.
 
-### `sendRequest(fd: int, request: Request): int`
+### `sendRequest(fd: any, request: Request): int`
 
 Writes `request` to the socket.
 
-### `receive(fd: int, limit: int): string`
+### `receive(fd: any, limit: int): string`
 
 Reads the reply until the peer closes, as UTF-8 text.
 
-### `receiveBytes(fd: int, limit: int): array`
+### `receiveBytes(fd: any, limit: int): array`
 
 Reads the reply until the peer closes, as bytes.
 
-### `close(fd: int): int`
+### `close(fd: any): int`
 
 Closes the socket.
 
-### `readResponseFrom(fd: int, limit: int, pending: array, noBody: bool): map`
+### `readResponseFrom(fd: any, limit: int, pending: array, noBody: bool): map`
 
 Reads and parses one reply, leaving the next one in `rest`.
 
-### `readResponse(fd: int, limit: int): map`
+### `readResponse(fd: any, limit: int): map`
 
 Reads and parses one reply, decoding a chunked body.
 
-### `readResponseNoBody(fd: int, limit: int): map`
+### `readResponseNoBody(fd: any, limit: int): map`
 
 Reads and parses a reply with no body.
 
@@ -84,9 +85,13 @@ Reads and parses a reply with no body.
 
 Sends `request` and reads the reply with a `limit`.
 
-### `requestOn(fd: int, request: Request, limit: int): Response`
+### `requestOn(fd: any, request: Request, limit: int): Response`
 
 Sends a request on an open connection and reads one reply.
+
+### `requestOnHost(fd: any, host: string, port: int, request: Request, limit: int): Response`
+
+Sends `request` on an open connection, filling `Host` from `host:port`.
 
 ### `request(host: string, port: int, request: Request): Response`
 

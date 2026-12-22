@@ -10,6 +10,21 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **HTTPS in `std.http.tls`.** `open`, `openWithCa`, `openInsecure`,
+  `openTimeout`, `openTimeoutWithCa`, `request`, `requestLimited`,
+  `requestWithCa`, `get`, `getWithCa` and `close` speak TLS through
+  `std.internal.tls`, the `oskel_tls_*` bridge over OpenSSL. The certificate
+  chain and the host name are verified by default, SNI is set, and a connection
+  is a `{fd, tls, write, read, closeFn}` map the existing building blocks
+  accept, so keep-alive TLS uses the same code as a plain connection. The
+  module is separate so importing `std.http.client` alone keeps no OpenSSL
+  dependency. OpenSSL is distributed with the engine under
+  `lib/oskel/tls`, built by `tools/prepare_ui_deps.py` as a static archive and
+  linked into the bridge, so a user never installs OpenSSL or passes
+  `--link-lib`. The requirement is recorded on the first `oskel_tls_*` use, so
+  a freestanding or WebAssembly destination that uses TLS refuses
+  `std.internal.tls` by name, and a `.oskc` carries the same bit. The
+  fixture runs a real `openssl s_server` against the VM and the hosted image.
 - **Binary HTTP message bodies.** `Request`/`Response` gained `bodyBytes`,
   `setBodyBytes`, `bodyByteLength` and `bytes()`, and
   `tryParseRequestBytes`/`tryParseResponseBytes` parse a head and body that are

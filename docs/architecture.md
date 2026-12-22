@@ -708,6 +708,7 @@ happens **by module name**, before the lowerer reaches a symbol:
 | `kOskcNeedsClib` | `std.clib` | freestanding / WASM |
 | `kOskcNeedsProcess` | `std.os.process` | freestanding / WASM |
 | `kOskcNeedsWindow` | `std.ui.window` | none: it selects the Windows PE GUI subsystem |
+| `kOskcNeedsTls` | `std.internal.tls` (recorded on first use) | freestanding / WASM |
 
 The refusal is exit 65 with a dedicated message and a fixture that pins it. It
 is never a silently different behaviour and never a mis-compiled image.
