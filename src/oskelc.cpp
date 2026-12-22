@@ -25,6 +25,7 @@ const char* kUsage =
     "  oskelc --annotations-json <file.oskl> [-o <out>]  write the annotations model\n"
     "  oskelc --dump-liveness <file.oskl> [-o <out>]  registers live at each instruction\n"
     "  oskelc --dump-register-plan <file.oskl> [-o <out>]  the allocation those live sets give\n"
+    "  oskelc --emit-ir <file.oskl> [-o <out>]  the AOT IR the backend builds (docs/aot-ir.md)\n"
     "  oskelc <file.oskc> [-o <out>]   build a native binary from a .oskc image\n"
     "\n"
     "options:\n"
@@ -103,6 +104,17 @@ int main(int argc, char **argv) {
           std::vector<std::string>(arguments.begin() + static_cast<std::ptrdiff_t>(i + 1),
                                    arguments.end()),
           argv[0], "oskelc", kUsage, true);
+    }
+  }
+
+  // `--emit-ir` lifts the chunk to the backend's IR, verifies it and prints it.
+  // It is the inspection half of PHASE 1: nothing consumes the IR yet.
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    if (arguments[i] == "--emit-ir") {
+      return runEmitIrCommand(
+          std::vector<std::string>(arguments.begin() + static_cast<std::ptrdiff_t>(i + 1),
+                                   arguments.end()),
+          argv[0], "oskelc", kUsage);
     }
   }
 

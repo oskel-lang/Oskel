@@ -38,6 +38,7 @@
 #include "frontend/ast.h"
 #include "frontend/diagnostic.h"
 #include "frontend/docs.h"
+#include "native/ir.h"
 #include "frontend/lexer.h"
 #include "frontend/module_resolver.h"
 #include "frontend/parser.h"
@@ -1210,6 +1211,42 @@ int emitBytecodeFile(const std::string& source, const std::string& name, const s
 // Parses `<file.oskl> [-o <out>]` and writes a `.oskc` image. The default output
 // replaces the source extension with `.oskc`, so `oskelc -c app.oskl` writes
 // `app.oskc` beside it.
+int runEmitIrCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                     const std::string& tool, const std::string& usage) {
+  std::string file;
+  std::string output;
+  int code = parseJsonQueryArguments(arguments, tool, usage, file, output);
+  if (code != 0) return code;
+
+  Bytecode bytecode;
+  if (const int status = compileQueryFile(file, argv0, tool, bytecode); status != 0) return status;
+
+  std::string listing;
+  try {
+    const oskel::native::ir::Module module = oskel::native::ir::buildModule(bytecode);
+    oskel::native::ir::verify(module);
+    listing = oskel::native::ir::dump(module);
+  } catch (const oskel::native::ir::IrError& error) {
+    std::cerr << tool << ": " << file << ": " << error.message;
+    if (!error.function.empty()) std::cerr << " (in " << error.function;
+    if (!error.block.empty()) std::cerr << " " << error.block;
+    if (!error.function.empty()) std::cerr << ")";
+    if (error.bc != 0 || !error.function.empty()) std::cerr << " at bytecode " << error.bc;
+    std::cerr << "\n";
+    return 65;
+  }
+  if (output.empty()) {
+    std::cout << listing;
+    return 0;
+  }
+  const std::vector<std::uint8_t> bytes(listing.begin(), listing.end());
+  if (!writeBinaryFile(output, bytes)) {
+    std::cerr << tool << ": cannot write '" << output << "'\n";
+    return 74;
+  }
+  return 0;
+}
+
 int runBytecodeCommand(const std::vector<std::string>& arguments, const std::string& argv0,
                        const std::string& tool, const std::string& usage) {
   std::string file;
