@@ -168,13 +168,18 @@ jobs:
             -c "CREATE DATABASE oskel OWNER oskel;"
           echo "OSKEL_TEST_POSTGRES_URL=postgres://oskel:oskel@127.0.0.1:5432/oskel" >> "$GITHUB_ENV"
         elif [ "$RUNNER_OS" = "macOS" ]; then
-          # Prefer the formula the image already has: a transient Homebrew
-          # download must not turn the job red before the tests run.
+          # Only the formula the image already has. `brew install postgresql@17`
+          # on this image is 25-30 minutes of dependencies, and a capped one
+          # leaves the image's `cmake` half-upgraded: Configure then exits 127
+          # and the whole job dies for a fixture. The two postgres tests are
+          # registered only when `OSKEL_POSTGRES_FOUND` is set, and the Linux
+          # and Windows runners install libpq in seconds, so this runner
+          # reports the skip and keeps its toolchain intact.
           PG_FORMULA="$(brew list --formula 2>/dev/null \
             | grep -E '^postgresql(@[0-9]+)?$' | tail -1 || true)"
           if [ -z "$PG_FORMULA" ]; then
-            brew install postgresql@17
-            PG_FORMULA=postgresql@17
+            echo "no postgresql formula on this runner; the postgres fixtures are not registered here"
+            exit 0
           fi
           brew services start "$PG_FORMULA"
           PG_PREFIX="$(brew --prefix "$PG_FORMULA")"
