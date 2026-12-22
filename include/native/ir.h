@@ -4,6 +4,8 @@
 #include <string>
 #include <vector>
 
+#include "native/value.h"
+
 #include "bytecode.h"
 
 namespace oskel::native::ir {
@@ -265,6 +267,42 @@ void optimize(Module& module);
  * `module` must already be promoted; the result verifies and carries no `Phi`.
  */
 void demotePhis(Module& module);
+
+/**
+ * Where the emitter homes a function's values (docs/aot-ir.md §13.2): one
+ * 16-byte slot each, addressed from `rbp`, plus the outgoing argument window a
+ * `Call` needs contiguous.
+ *
+ * The offsets are computed here and nowhere else, so no emitter writes `* 16`:
+ * the boxed layout has one owner (`native/value.h`, which this derives from) and
+ * the frame arithmetic has this one.
+ */
+struct FrameLayout {
+  /** Values homed in the frame, one slot each. */
+  std::size_t slots = 0;
+  /** Slots reserved below them for the widest `Call`'s arguments. */
+  std::size_t window = 0;
+  /** Slots plus window, in bytes: a multiple of 16. */
+  std::size_t bytes = 0;
+  /**
+   * The offset of a value's slot from `rbp`, which is negative: a value is at
+   * `[rbp + offset(value)]` for its tag and `+ 8` for its payload.
+   *
+   * @param value the value id, `0` for the first.
+   * @return the offset of the slot's first byte.
+   */
+  int offset(int value) const;
+};
+
+/**
+ * Lays out one function's frame: one slot per value, plus the widest `Call`'s
+ * argument window, rounded up to 16 bytes so a prologue that is
+ * `push rbp; mov rbp, rsp; sub rsp, N` keeps `rsp` aligned at every call.
+ *
+ * @param function the function in the slot form.
+ * @return the frame's slot count, window and byte size.
+ */
+FrameLayout layoutFrame(const Function& function);
 
 /**
  * The dominator tree of one function, by block index.

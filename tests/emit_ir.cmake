@@ -168,6 +168,12 @@ endif()
 if(NOT slots MATCHES "\n    (load|store) %")
   message(FATAL_ERROR "emit_ir --slots: no slot traffic in\n${slots}")
 endif()
+# The frame the emitter will build is part of the dump: one slot per value plus
+# the widest call's window, a multiple of 16.
+if(NOT slots MATCHES "; frame: [0-9]+ values \\+ [0-9]+ window = [0-9]+ bytes")
+  message(FATAL_ERROR "emit_ir --slots: no frame line in\n${slots}")
+endif()
+
 # `--slots` implies the promotion and the clean-up, so no bytecode slot comes
 # back: `ir_test` pins that every address is in the entry block, which is what
 # this text cannot check cheaply.

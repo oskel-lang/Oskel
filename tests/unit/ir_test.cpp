@@ -867,3 +867,43 @@ print(f());
   EXPECT_NE(text.find("; form: slot\n"), std::string::npos);
   EXPECT_EQ(text.find("phi"), std::string::npos);
 }
+
+TEST(Ir, FrameLayoutHomesEveryValueAndTheWindow) {
+  // One 16-byte slot per value, addressed down from `rbp`, plus the widest
+  // call's arguments below them. The frame is a multiple of 16 so a
+  // `push rbp; mov rbp, rsp; sub rsp, N` prologue stays aligned at every call.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = acc + i;
+    i = i + 1;
+  }
+  return acc;
+}
+print(total(5));
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  oskel::native::ir::demotePhis(module);
+
+  const IrFunction* total = functionNamed(module, "total");
+  ASSERT_NE(total, nullptr);
+  const ir::FrameLayout loop = oskel::native::ir::layoutFrame(*total);
+  EXPECT_EQ(loop.slots, total->values.size());
+  EXPECT_EQ(loop.window, 0u);  // `total` calls nothing
+  EXPECT_EQ(loop.bytes, 16 * (loop.slots + loop.window));
+  // The slots are distinct, 16 bytes apart, and below `rbp`.
+  EXPECT_EQ(loop.offset(0), -16);
+  EXPECT_EQ(loop.offset(1), -32);
+  EXPECT_EQ(loop.offset(0) - loop.offset(1), 16);
+  EXPECT_LT(loop.offset(static_cast<int>(loop.slots) - 1), 0);
+
+  const IrFunction* main = functionNamed(module, "<main>");
+  ASSERT_NE(main, nullptr);
+  const ir::FrameLayout root = oskel::native::ir::layoutFrame(*main);
+  EXPECT_EQ(root.window, 1u);  // `print(total(5))` and `total(5)` take one
+  EXPECT_EQ(root.bytes, 16 * (root.slots + 1));
+  EXPECT_EQ(root.bytes % 16, 0u);
+}
