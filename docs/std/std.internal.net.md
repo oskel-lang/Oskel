@@ -23,7 +23,10 @@ Scope and limits:
     runtime error rather than a string of replacement code points. The
     `recvSomeBytes`/`sendAllBytes` pair works in raw bytes, so a caller that
     frames a message by a byte count -- or joins a sequence split across
-    reads -- can decode once it has every byte.
+    reads -- can decode once it has every byte. `setRecvTimeout` sets
+    `SO_RCVTIMEO`, and `recvSomeBytesResult` reports whether a read stopped
+    at EOF, at a timeout or on a socket error, which `recvSomeBytes` folds
+    into an empty array.
 
 A `sockaddr_in` is built and read with the pointer builtins, so no struct
 crosses the FFI boundary. Linux uses:
@@ -37,6 +40,10 @@ BSD and macOS put `sin_len` at 0 and `sin_family` at 1; the port and address
 offsets are the same.
 
 ## Functions
+
+### `setRecvTimeout(fd: int, ms: int): int`
+
+Sets the receive timeout of a socket.
 
 ### `tcpSocket(): int`
 
@@ -98,6 +105,10 @@ Reads exactly `count` bytes.
 
 Reads whatever is available, as bytes.
 
+### `recvSomeBytesResult(fd: int, maxBytes: int): map`
+
+Reads whatever is available, reporting timeout or close.
+
 ### `recvSome(fd: int, maxBytes: int): string`
 
 Reads whatever is available, as text.
@@ -144,6 +155,10 @@ const
 
 const
 
+### `SOL_SOCKET`
+
+const
+
 ## C bindings
 
 ### `socket(domain: int32, kind: int32, protocol: int32): int32`
@@ -159,6 +174,8 @@ const
 ### `send(fd: int32, data: ptr, len: uint64, flags: int32): int64`
 
 ### `recv(fd: int32, data: ptr, len: uint64, flags: int32): int64`
+
+### `setsockopt(fd: int32, level: int32, name: int32, value: ptr, len: uint32): int32`
 
 ### `getsockname(fd: int32, addr: ptr, len: ptr): int32`
 

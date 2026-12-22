@@ -4,7 +4,9 @@
  * The resolver picks this file for `import std.internal.net` when the
  * destination is Windows (`ModuleResolver`'s platform variant), so the POSIX
  * binding in `net.oskl` stays the one Linux and macOS load. The public surface
- * is the same: a caller owns the descriptor and closes it with `closeSocket`.
+ * is the same: a caller owns the descriptor and closes it with `closeSocket`,
+ * `setRecvTimeout` takes a `DWORD` of milliseconds and `recvSomeBytesResult`
+ * reports a timeout through `WSAGetLastError`.
  *
  * Winsock differs from the POSIX surface in three ways the declarations below
  * encode:
@@ -31,9 +33,14 @@ const SHUT_RDWR = 2;
 const SOCKADDR_IN_BYTES = 16;
 const SOCKLEN_BYTES = 4;
 const SOCKET_ERROR = -1;
+const SOL_SOCKET = 0xFFFF;
+const SO_RCVTIMEO = 0x1006;
+const WSAEINTR = 10004;
+const WSAEWOULDBLOCK = 10035;
 
 extern "C" {
   fn WSAStartup(version: int32, data: ptr): int32;
+  fn WSAGetLastError(): int32;
   fn socket(af: int32, kind: int32, protocol: int32): int64;
   fn bind(s: int64, addr: ptr, len: int32): int32;
   fn listen(s: int64, backlog: int32): int32;
@@ -41,12 +48,27 @@ extern "C" {
   fn connect(s: int64, addr: ptr, len: int32): int32;
   fn send(s: int64, data: ptr, len: int32, flags: int32): int32;
   fn recv(s: int64, data: ptr, len: int32, flags: int32): int32;
+  fn setsockopt(s: int64, level: int32, name: int32, value: ptr, len: int32): int32;
   fn getsockname(s: int64, addr: ptr, len: ptr): int32;
   fn shutdown(s: int64, how: int32): int32;
   fn closesocket(s: int64): int32;
   fn getaddrinfo(node: cstring, service: cstring, hints: ptr, res: ptr): int32;
   fn freeaddrinfo(res: ptr): void;
   fn memcpy(dst: ptr, src: ptr, n: uint64): ptr;
+}
+
+// Winsock takes the timeout as a `DWORD` of milliseconds, not a `timeval`.
+/** Sets the receive timeout of a socket. */
+fn setRecvTimeout(fd: int, ms: int): int {
+  if (ms < 0) {
+    ms = 0;
+  }
+  let value = buffer(4);
+  byteStore(value, 0, ms & 255);
+  byteStore(value, 1, (ms >> 8) & 255);
+  byteStore(value, 2, (ms >> 16) & 255);
+  byteStore(value, 3, (ms >> 24) & 255);
+  return setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, value, 4);
 }
 
 // `WSAStartup(MAKEWORD(2, 2), &data)` runs once, when the module loads, before
@@ -290,6 +312,40 @@ fn recvSomeBytes(fd: int, maxBytes: int): array {
     i = i + 1;
   }
   return values;
+}
+
+// Read up to `maxBytes` once and say why it stopped, as `{ok, data, error}`.
+// `error` is `"timeout"` after a `setRecvTimeout` expiry, `"closed"` at EOF and
+// `"failed"` for any other socket error.
+/** Reads whatever is available, reporting timeout or close. */
+fn recvSomeBytesResult(fd: int, maxBytes: int): map {
+  if (maxBytes <= 0) {
+    return {ok: true, data: [], error: nil};
+  }
+  let data = buffer(maxBytes);
+  while (true) {
+    let n = recv(fd, data, maxBytes, 0);
+    if (n > 0) {
+      let values = [];
+      var i = 0;
+      while (i < n) {
+        values.push(byteLoad(data, i));
+        i = i + 1;
+      }
+      return {ok: true, data: values, error: nil};
+    }
+    if (n == 0) {
+      return {ok: false, data: [], error: "closed"};
+    }
+    let code = WSAGetLastError();
+    if (code == WSAEINTR) {
+      continue;
+    }
+    if (code == WSAEWOULDBLOCK) {
+      return {ok: false, data: [], error: "timeout"};
+    }
+    return {ok: false, data: [], error: "failed"};
+  }
 }
 
 // Read up to `maxBytes` once and decode the bytes as UTF-8. An empty result

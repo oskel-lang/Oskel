@@ -5,7 +5,9 @@ Internal standard library: TCP sockets, Windows/Winsock variant.
 The resolver picks this file for `import std.internal.net` when the
 destination is Windows (`ModuleResolver`'s platform variant), so the POSIX
 binding in `net.oskl` stays the one Linux and macOS load. The public surface
-is the same: a caller owns the descriptor and closes it with `closeSocket`.
+is the same: a caller owns the descriptor and closes it with `closeSocket`,
+`setRecvTimeout` takes a `DWORD` of milliseconds and `recvSomeBytesResult`
+reports a timeout through `WSAGetLastError`.
 
 Winsock differs from the POSIX surface in three ways the declarations below
 encode:
@@ -21,6 +23,10 @@ order), `sin_port` at 2 (network order), `sin_addr` at 4 and eight zero
 bytes. There is no `sin_len`.
 
 ## Functions
+
+### `setRecvTimeout(fd: int, ms: int): int`
+
+Sets the receive timeout of a socket.
 
 ### `tcpSocket(): int`
 
@@ -82,6 +88,10 @@ Reads exactly `count` bytes.
 
 Reads whatever is available, as bytes.
 
+### `recvSomeBytesResult(fd: int, maxBytes: int): map`
+
+Reads whatever is available, reporting timeout or close.
+
 ### `recvSome(fd: int, maxBytes: int): string`
 
 Reads whatever is available, as text.
@@ -128,9 +138,27 @@ const
 
 const
 
+### `SOL_SOCKET`
+
+const
+
+### `SO_RCVTIMEO`
+
+const
+
+### `WSAEINTR`
+
+const
+
+### `WSAEWOULDBLOCK`
+
+const
+
 ## C bindings
 
 ### `WSAStartup(version: int32, data: ptr): int32`
+
+### `WSAGetLastError(): int32`
 
 ### `socket(af: int32, kind: int32, protocol: int32): int64`
 
@@ -145,6 +173,8 @@ const
 ### `send(s: int64, data: ptr, len: int32, flags: int32): int32`
 
 ### `recv(s: int64, data: ptr, len: int32, flags: int32): int32`
+
+### `setsockopt(s: int64, level: int32, name: int32, value: ptr, len: int32): int32`
 
 ### `getsockname(s: int64, addr: ptr, len: ptr): int32`
 

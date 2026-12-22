@@ -689,16 +689,24 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     (`oskel.build_net_{freestanding,wasm}_error`,
     `oskelc.oskc_net_requirement`). The transport half landed as
     `std.http.client`: `open`/`sendRequest`/`receive`/`readResponse`/`close` over
-    the binding, plus the composed `request`/`get`, framed by `Connection:
-    close` and capped at `DEFAULT_LIMIT` (8 MiB). It is a separate module so
-    `std.http` still opens no socket, and importing it inherits the refusal
-    above (`oskel.build_http_client_{freestanding,wasm}_error`).
+    the binding, plus the composed `request`/`get`, capped at `DEFAULT_LIMIT`
+    (8 MiB). A reply is framed by `Content-Length` or chunked;
+    `readResponseFrom` keeps the bytes of the next reply and reports whether
+    the connection stays open, so `open` + `sendRequest` + `readResponse` can
+    be repeated with `Connection: keep-alive`, and `openTimeout`/`setTimeout`
+    apply a receive timeout. It is a separate module so `std.http` still opens
+    no socket, and importing it inherits the refusal above
+    (`oskel.build_http_client_{freestanding,wasm}_error`).
     The serving half landed as `std.http.server`: `listen`/`accept`/
-    `readRequest`/`sendResponse`/`handleConnection` plus `serveOnce`/`serveN`/
-    `serve`, with `Content-Length` and chunked request bodies, `Expect:
-    100-continue`, `HEAD`, and a handler failure answered as `500`. It is one
-    request per connection, single-threaded and blocking; concurrency composes
-    with `std.thread`. Importing it inherits the same socket refusal
+    `readRequest`/`readRequestFrom`/`sendResponse`/`handleConnection` plus
+    `serveOnce`/`serveN`/`serve`, with `Content-Length` and chunked request
+    bodies, `Expect: 100-continue`, `HEAD`, and a handler failure answered as
+    `500`. A connection serves requests until the peer closes, a request asks
+    for `Connection: close`, or 100 requests have been answered; a pipelined
+    request stays buffered, and `serveNTimeout`/`serveTimeout` add a receive
+    timeout (a partial request answers `408`). It is single-threaded and
+    blocking; concurrency composes with `std.thread`. Importing it inherits
+    the same socket refusal
     (`oskel.build_http_server_{freestanding,wasm}_error`,
     `oskelc.oskc_http_server_requirement`).
     Winsock landed: `net.windows.oskl` starts Winsock, uses the 64-bit `SOCKET`
@@ -715,9 +723,24 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     async `recvExact` accumulates raw bytes and decodes once at the end (and
     compares the byte length, not `len`), so a multibyte character split across
     two reads decodes whole; `tests/134_net_async.oskl` sends the two bytes of
-    `é` in separate writes to pin it. Still open: TLS (a crypto library the
-    project does not vendor), HTTP keep-alive and request timeouts, and binary
-    message bodies (the `std.http` model is text).
+    `é` in separate writes to pin it. The timeout path is
+    `std.internal.net.setRecvTimeout` (`SO_RCVTIMEO`, a `timeval` on POSIX and
+    a `DWORD` on Winsock) plus `recvSomeBytesResult`, which tells a timeout
+    from a close. Still open:
+    - **Binary message bodies.** The `std.http` model stores `body` as text, so
+      a body that is not valid UTF-8 is rejected. The next slice is a
+      `bodyBytes: array` field on `Request`/`Response` (with `body` kept as the
+      UTF-8 view when it decodes), a `bytes()` wire form that appends the raw
+      body, and a bytes parser in `std.http.message`; the server and client
+      would read the body as bytes and set both fields. It is pure Oskel over
+      `std.bytes`, so it keeps VM/AOT/WASM parity.
+    - **TLS.** It needs a crypto library the project does not vendor. The
+      unblock is a decision to link **OpenSSL** (`--link-lib ssl --link-lib
+      crypto`, hosted-only, the same shape SQLite/Postgres/SDL use) and add a
+      `std.internal.tls` binding over `SSL_CTX_new`/`SSL_new`/`SSL_set_fd`/
+      `SSL_connect`/`SSL_read`/`SSL_write`, with CI installing OpenSSL on the
+      three runners; a freestanding or WebAssembly destination would refuse it
+      by module name. Implementing TLS 1.3 from scratch is not on the table.
     arm64 macOS is a separate ABI case for the hosted image. A real-network test is still out of scope; the loopback fixture is
     the deterministic harness. `std.net` keeps the address half, so the text
     module never gains a host dependency.
