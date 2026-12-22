@@ -155,10 +155,6 @@ const
 
 const
 
-### `SOL_SOCKET`
-
-const
-
 ## C bindings
 
 ### `socket(domain: int32, kind: int32, protocol: int32): int32`

@@ -68,7 +68,14 @@ fn setRecvTimeout(fd: int, ms: int): int {
   byteStore(value, 1, (ms >> 8) & 255);
   byteStore(value, 2, (ms >> 16) & 255);
   byteStore(value, 3, (ms >> 24) & 255);
-  return setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, value, 4);
+  let status = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, value, 4);
+  // A timeout that could not be installed is a blocked read later, never a
+  // shorter wait, so it is reported here instead of hanging the caller.
+  if (status != 0) {
+    panic("std.internal.net.setRecvTimeout: the socket refused a timeout of " +
+    str(ms) + " ms");
+  }
+  return status;
 }
 
 // `WSAStartup(MAKEWORD(2, 2), &data)` runs once, when the module loads, before
