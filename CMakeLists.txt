@@ -401,7 +401,12 @@ set(OSKEL_SDL3_STATIC_TARGET "")
 set(OSKEL_SDL3_STATIC_LIB "" CACHE FILEPATH
     "Static SDL3 archive for the optional static UI bundle")
 if(NOT OSKEL_SDL3_STATIC_LIB AND DEFINED ENV{OSKEL_SDL3_STATIC_LIB})
-  set(OSKEL_SDL3_STATIC_LIB "$ENV{OSKEL_SDL3_STATIC_LIB}")
+  # `file(TO_CMAKE_PATH)` is what makes the value usable: the packaging step
+  # exports a native path, and `install(FILES ...)` writes it into
+  # `cmake_install.cmake` as a quoted string, where `D:\a\...` is an invalid
+  # escape (`\a`) and the whole install script fails to parse -- every Windows
+  # package build failed at `-- Installing: .../SDL3.dll`.
+  file(TO_CMAKE_PATH "$ENV{OSKEL_SDL3_STATIC_LIB}" OSKEL_SDL3_STATIC_LIB)
 endif()
 if(OSKEL_ENABLE_SDL3)
   find_package(SDL3 QUIET)
