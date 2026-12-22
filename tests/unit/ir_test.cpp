@@ -283,3 +283,221 @@ print(pair(1, 2));
   EXPECT_EQ(pair->values[static_cast<std::size_t>(pair->params[0])].type, ir::Type::Addr);
   EXPECT_EQ(pair->numParams, 2);
 }
+
+// --- mem2reg (docs/aot-ir.md §12) -----------------------------------------
+
+namespace {
+
+bool hasOpIn(const IrFunction& function, ir::Op op) {
+  for (const IrBlock& block : function.blocks) {
+    for (const IrInst& inst : block.insts) {
+      if (inst.op == op) return true;
+    }
+  }
+  return false;
+}
+
+int countOps(const IrFunction& function, ir::Op op) {
+  int total = 0;
+  for (const IrBlock& block : function.blocks) {
+    for (const IrInst& inst : block.insts) {
+      if (inst.op == op) ++total;
+    }
+  }
+  return total;
+}
+
+}  // namespace
+
+TEST(Ir, PromoteFoldsAStraightLineFunctionToSsa) {
+  // `a + b` through four slots -- two registers and two locals -- is one
+  // `bin add` over the two parameters once the slots are gone.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn add(a: int, b: int): int { return a + b; }
+print(add(1, 2));
+)"));
+  oskel::native::ir::promote(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* add = functionNamed(module, "add");
+  ASSERT_NE(add, nullptr);
+  EXPECT_FALSE(hasOpIn(*add, ir::Op::Load));
+  EXPECT_FALSE(hasOpIn(*add, ir::Op::Store));
+  EXPECT_FALSE(hasOpIn(*add, ir::Op::RegAddr));
+  EXPECT_FALSE(hasOpIn(*add, ir::Op::LocalAddr));
+  EXPECT_EQ(countOps(*add, ir::Op::Param), 2);
+  EXPECT_EQ(countOps(*add, ir::Op::Bin), 1);
+  ASSERT_EQ(add->params.size(), 2u);
+  EXPECT_EQ(add->values[static_cast<std::size_t>(add->params[0])].type, ir::Type::Dyn);
+}
+
+TEST(Ir, PromoteInsertsAPhiAtTheLoopHeader) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = acc + i;
+    i = i + 1;
+  }
+  return acc;
+}
+print(total(4));
+)"));
+  oskel::native::ir::promote(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* total = functionNamed(module, "total");
+  ASSERT_NE(total, nullptr);
+  EXPECT_FALSE(hasOpIn(*total, ir::Op::Load));
+  EXPECT_FALSE(hasOpIn(*total, ir::Op::Store));
+  EXPECT_GT(countOps(*total, ir::Op::Phi), 0);
+  // Every phi is at the top of its block, and the header it sits in has two
+  // predecessors, so its phis carry two operands each.
+  for (const IrBlock& block : total->blocks) {
+    for (std::size_t i = 0; i < block.insts.size(); ++i) {
+      if (block.insts[i].op != ir::Op::Phi) continue;
+      EXPECT_EQ(block.insts[i].operands.size(), 2u);
+      for (const IrInst& earlier : block.insts) {
+        if (&earlier == &block.insts[i]) break;
+        EXPECT_EQ(earlier.op, ir::Op::Phi) << "a phi follows a non-phi instruction";
+      }
+      (void)i;
+    }
+  }
+}
+
+TEST(Ir, PromoteKeepsACapturedLocalInMemory) {
+  // The closure holds the cell, so `count` must stay an address: promoting it
+  // would leave the closure reading storage nothing writes.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn counter(): fn(): int {
+  var count = 0;
+  return () => { count = count + 1; return count; };
+}
+let c = counter();
+print(c());
+)"));
+  const IrFunction* before = functionNamed(module, "counter");
+  ASSERT_NE(before, nullptr);
+  ASSERT_FALSE(before->capturedLocals.empty());
+  EXPECT_EQ(before->capturedLocals[0], 0);
+  oskel::native::ir::promote(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* after = functionNamed(module, "counter");
+  ASSERT_NE(after, nullptr);
+  EXPECT_TRUE(hasOpIn(*after, ir::Op::LocalAddr));
+  EXPECT_TRUE(hasOpIn(*after, ir::Op::Store));
+}
+
+TEST(Ir, PromoteMaterializesNilForASlotWithNoReachingStore) {
+  // A temporary the loop body stores and the entry block does not holds nil on
+  // the edge into the loop, and the VM's frame really does hold nil there.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) { acc = acc + i; i = i + 1; }
+  return acc;
+}
+print(total(4));
+)"));
+  oskel::native::ir::promote(module);
+  const IrFunction* total = functionNamed(module, "total");
+  ASSERT_NE(total, nullptr);
+  EXPECT_GT(countOps(*total, ir::Op::ConstNil), 0);
+  // The constant reaches a phi operand, which is the edge it exists for.
+  bool usedByAPhi = false;
+  for (const IrBlock& block : total->blocks) {
+    for (const IrInst& inst : block.insts) {
+      if (inst.op != ir::Op::Phi) continue;
+      for (int operand : inst.operands) {
+        for (const IrBlock& other : total->blocks) {
+          for (const IrInst& def : other.insts) {
+            if (!def.results.empty() && def.results[0] == operand && def.op == ir::Op::ConstNil)
+              usedByAPhi = true;
+          }
+        }
+      }
+    }
+  }
+  EXPECT_TRUE(usedByAPhi);
+}
+
+TEST(Ir, PromoteDropsTheUnreachableEpilogue) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn add(a: int, b: int): int { return a + b; }
+print(add(1, 2));
+)"));
+  const IrFunction* before = functionNamed(module, "add");
+  ASSERT_NE(before, nullptr);
+  ASSERT_EQ(before->blocks.size(), 2u);
+  oskel::native::ir::promote(module);
+  const IrFunction* after = functionNamed(module, "add");
+  ASSERT_NE(after, nullptr);
+  EXPECT_EQ(after->blocks.size(), 1u);
+  EXPECT_EQ(after->blocks[0].label, "b0");
+}
+
+TEST(Ir, PromoteMarksTheDumpAsPromoted) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn add(a: int, b: int): int { return a + b; }
+print(add(1, 2));
+)"));
+  EXPECT_NE(oskel::native::ir::dump(module).find("; form: memory ssa"), std::string::npos);
+  oskel::native::ir::promote(module);
+  EXPECT_NE(oskel::native::ir::dump(module).find("; form: promoted ssa"), std::string::npos);
+}
+
+TEST(Ir, VerifyRejectsAPhiWithTheWrongOperandCount) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn pick(n: int): int {
+  var out = 0;
+  if (n > 0) { out = 1; } else { out = 2; }
+  return out;
+}
+print(pick(-1));
+)"));
+  oskel::native::ir::promote(module);
+  const IrFunction* pick = functionNamed(module, "pick");
+  ASSERT_NE(pick, nullptr);
+  bool mutated = false;
+  for (IrFunction& function : module.functions) {
+    for (IrBlock& block : function.blocks) {
+      for (IrInst& inst : block.insts) {
+        if (inst.op != ir::Op::Phi || inst.operands.empty()) continue;
+        inst.operands.pop_back();
+        mutated = true;
+      }
+    }
+  }
+  ASSERT_TRUE(mutated);
+  EXPECT_THROW(oskel::native::ir::verify(module), oskel::native::ir::IrError);
+}
+
+TEST(Ir, VerifyRejectsAPhiAfterANonPhiInstruction) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) { acc = acc + i; i = i + 1; }
+  return acc;
+}
+print(total(4));
+)"));
+  oskel::native::ir::promote(module);
+  // Move the header's first phi to the end of the block: it is still dominated
+  // by its operands, but a phi may not follow a non-phi instruction.
+  bool mutated = false;
+  for (IrFunction& function : module.functions) {
+    for (IrBlock& block : function.blocks) {
+      if (block.insts.size() < 3 || block.insts[0].op != ir::Op::Phi) continue;
+      IrInst phi = block.insts.front();
+      block.insts.erase(block.insts.begin());
+      block.insts.insert(block.insts.end() - 1, phi);
+      mutated = true;
+      break;
+    }
+    if (mutated) break;
+  }
+  ASSERT_TRUE(mutated);
+  EXPECT_THROW(oskel::native::ir::verify(module), oskel::native::ir::IrError);
+}

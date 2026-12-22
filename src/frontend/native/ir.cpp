@@ -549,6 +549,19 @@ struct FunctionBuilder {
   Function build() {
     fn.numParams = proto.numParams;
     fn.variadic = proto.variadic;
+    // A child proto that captures a local holds the cell itself, so the
+    // promotion must leave that slot in memory.
+    for (const std::shared_ptr<Bytecode>& child : proto.children) {
+      if (!child) continue;
+      for (const UpvalDesc& upvalue : child->upvalues) {
+        if (!upvalue.inParentLocal) continue;
+        if (std::find(fn.capturedLocals.begin(), fn.capturedLocals.end(), upvalue.index) ==
+            fn.capturedLocals.end()) {
+          fn.capturedLocals.push_back(upvalue.index);
+        }
+      }
+    }
+    std::sort(fn.capturedLocals.begin(), fn.capturedLocals.end());
     const std::size_t size = proto.code.size();
     blockAt.assign(size, -1);
     if (size == 0) {
@@ -662,7 +675,8 @@ void appendProto(const Bytecode& proto, Module& module, int depth) {
 
 std::string renderValue(int id) { return "%" + std::to_string(id); }
 
-std::string renderInst(const Inst& inst) {
+std::string renderInst(const Inst& inst, const std::vector<int>& preds,
+                       const std::vector<Block>& blocks) {
   std::string out;
   for (std::size_t i = 0; i < inst.results.size(); ++i) {
     if (i != 0) out += ", ";
@@ -676,6 +690,7 @@ std::string renderInst(const Inst& inst) {
     case Op::LoadUpval:
     case Op::StoreUpval:
     case Op::Closure:
+    case Op::Param:
       out += " " + std::to_string(inst.imm);
       break;
     case Op::ConstInt:
@@ -722,6 +737,16 @@ std::string renderInst(const Inst& inst) {
       break;
     default:
       break;
+  }
+  if (inst.op == Op::Phi) {
+    // One operand per predecessor, in the order the block's edges are walked.
+    for (std::size_t i = 0; i < inst.operands.size(); ++i) {
+      out += i == 0 ? " " : ", ";
+      if (i < preds.size() && static_cast<std::size_t>(preds[i]) < blocks.size())
+        out += blocks[static_cast<std::size_t>(preds[i])].label + "=";
+      out += renderValue(inst.operands[i]);
+    }
+    return out;
   }
   for (std::size_t i = 0; i < inst.operands.size(); ++i) {
     out += (i == 0 && inst.op != Op::Br) ? " " : ", ";
@@ -817,6 +842,10 @@ const char* opName(Op op) {
       return "ret";
     case Op::Halt:
       return "halt";
+    case Op::Phi:
+      return "phi";
+    case Op::Param:
+      return "param";
     case Op::Br:
       return "br";
     case Op::CondBr:
@@ -898,6 +927,51 @@ bool Dominators::dominates(int a, int b) const {
   return false;
 }
 
+// A branch target travels in `imm`/`imm2`, which are `int64` because they also
+// carry integers; a block index is an `int`. Every read goes through this, so a
+// target the lift did not validate can never narrow silently (MSVC C4244 is an
+// error here) and -1 is the one "outside the function" answer.
+int checkedTarget(std::int64_t raw, int blockCount) {
+  if (raw < 0 || raw >= blockCount) return -1;
+  return static_cast<int>(raw);
+}
+
+namespace {
+
+/** The edges of one function, in the order the terminators spell them. */
+struct Cfg {
+  std::vector<std::vector<int>> preds;
+  std::vector<std::vector<int>> succs;
+};
+
+Cfg buildCfg(const Function& function) {
+  const int n = static_cast<int>(function.blocks.size());
+  Cfg cfg;
+  cfg.preds.assign(static_cast<std::size_t>(n), {});
+  cfg.succs.assign(static_cast<std::size_t>(n), {});
+  for (int b = 0; b < n; ++b) {
+    for (const Inst& inst : function.blocks[static_cast<std::size_t>(b)].insts) {
+      if (inst.op != Op::Br && inst.op != Op::CondBr) continue;
+      // A target outside the function is the verifier's diagnostic, not this
+      // function's: skip it rather than write past the vectors.
+      const int first = checkedTarget(inst.imm, n);
+      if (first >= 0) {
+        cfg.preds[static_cast<std::size_t>(first)].push_back(b);
+        cfg.succs[static_cast<std::size_t>(b)].push_back(first);
+      }
+      if (inst.op != Op::CondBr) continue;
+      const int second = checkedTarget(inst.imm2, n);
+      if (second >= 0) {
+        cfg.preds[static_cast<std::size_t>(second)].push_back(b);
+        cfg.succs[static_cast<std::size_t>(b)].push_back(second);
+      }
+    }
+  }
+  return cfg;
+}
+
+}  // namespace
+
 Dominators computeDominators(const Function& function) {
   const int n = static_cast<int>(function.blocks.size());
   Dominators dom;
@@ -905,33 +979,9 @@ Dominators computeDominators(const Function& function) {
   dom.children.assign(static_cast<std::size_t>(n), {});
   if (n == 0) return dom;
 
-  // A target outside the function is the verifier's diagnostic, not this
-  // function's: skip it rather than write past `preds`. The target travels in
-  // an `int64` field and a block index is an `int`, so the narrowing is
-  // explicit: MSVC's C4244 is an error here.
-  const auto inRange = [n](std::int64_t target) {
-    return target >= 0 && target < static_cast<std::int64_t>(n);
-  };
-  std::vector<std::vector<int>> preds(static_cast<std::size_t>(n));
-  std::vector<std::vector<int>> succs(static_cast<std::size_t>(n));
-  for (int b = 0; b < n; ++b) {
-    for (const Inst& inst : function.blocks[static_cast<std::size_t>(b)].insts) {
-      if (inst.op == Op::Br) {
-        if (!inRange(inst.imm)) continue;
-        preds[static_cast<std::size_t>(inst.imm)].push_back(b);
-        succs[static_cast<std::size_t>(b)].push_back(static_cast<int>(inst.imm));
-      } else if (inst.op == Op::CondBr) {
-        if (inRange(inst.imm)) {
-          preds[static_cast<std::size_t>(inst.imm)].push_back(b);
-          succs[static_cast<std::size_t>(b)].push_back(static_cast<int>(inst.imm));
-        }
-        if (inRange(inst.imm2)) {
-          preds[static_cast<std::size_t>(inst.imm2)].push_back(b);
-          succs[static_cast<std::size_t>(b)].push_back(static_cast<int>(inst.imm2));
-        }
-      }
-    }
-  }
+  const Cfg cfg = buildCfg(function);
+  const std::vector<std::vector<int>>& preds = cfg.preds;
+  const std::vector<std::vector<int>>& succs = cfg.succs;
 
   // Post-order by an explicit-stack DFS, so a deep function cannot overflow.
   std::vector<int> post;
@@ -1000,6 +1050,506 @@ Dominators computeDominators(const Function& function) {
   return dom;
 }
 
+/**
+ * Drops the blocks no edge from the entry reaches, renumbers what is left and
+ * rebuilds the value table, so nothing refers to a block or a value that is
+ * gone. Nothing in such a block can execute.
+ */
+void dropUnreachableBlocks(Function& function) {
+  const int n = static_cast<int>(function.blocks.size());
+  if (n <= 1) return;
+  const Cfg cfg = buildCfg(function);
+  std::vector<bool> reachable(static_cast<std::size_t>(n), false);
+  std::vector<int> work{0};
+  reachable[0] = true;
+  while (!work.empty()) {
+    const int b = work.back();
+    work.pop_back();
+    for (int successor : cfg.succs[static_cast<std::size_t>(b)]) {
+      if (reachable[static_cast<std::size_t>(successor)]) continue;
+      reachable[static_cast<std::size_t>(successor)] = true;
+      work.push_back(successor);
+    }
+  }
+  bool anyDropped = false;
+  for (int b = 0; b < n; ++b) {
+    if (!reachable[static_cast<std::size_t>(b)]) anyDropped = true;
+  }
+  if (!anyDropped) return;
+
+  std::vector<int> renumber(static_cast<std::size_t>(n), -1);
+  std::vector<Block> kept;
+  for (int b = 0; b < n; ++b) {
+    if (!reachable[static_cast<std::size_t>(b)]) continue;
+    renumber[static_cast<std::size_t>(b)] = static_cast<int>(kept.size());
+    kept.push_back(function.blocks[static_cast<std::size_t>(b)]);
+  }
+  // A target is rewritten before the labels are, because the rewrite reads the
+  // old numbering.
+  for (Block& block : kept) {
+    for (Inst& inst : block.insts) {
+      if (inst.op != Op::Br && inst.op != Op::CondBr) continue;
+      const int first = checkedTarget(inst.imm, n);
+      const int second = checkedTarget(inst.imm2, n);
+      if (first >= 0) inst.imm = renumber[static_cast<std::size_t>(first)];
+      if (inst.op == Op::CondBr && second >= 0)
+        inst.imm2 = renumber[static_cast<std::size_t>(second)];
+    }
+  }
+  for (std::size_t b = 0; b < kept.size(); ++b) kept[b].label = "b" + std::to_string(b);
+  function.blocks = std::move(kept);
+  compactValues(function);
+  reindex(function);
+}
+
+void compactValues(Function& function) {
+  std::vector<int> remap(function.values.size(), -1);
+  std::vector<Value> kept;
+  kept.reserve(function.values.size());
+  for (Block& block : function.blocks) {
+    for (Inst& inst : block.insts) {
+      for (int& result : inst.results) {
+        if (result < 0 || static_cast<std::size_t>(result) >= remap.size()) continue;
+        remap[static_cast<std::size_t>(result)] = static_cast<int>(kept.size());
+        kept.push_back(function.values[static_cast<std::size_t>(result)]);
+        result = remap[static_cast<std::size_t>(result)];
+      }
+    }
+  }
+  const auto map = [&remap](int value) {
+    if (value < 0 || static_cast<std::size_t>(value) >= remap.size()) return -1;
+    return remap[static_cast<std::size_t>(value)];
+  };
+  for (Block& block : function.blocks) {
+    for (Inst& inst : block.insts) {
+      for (int& operand : inst.operands) {
+        const int mapped = map(operand);
+        if (mapped < 0) {
+          IrError error;
+          error.message = "operand " + renderValue(operand) + " lost its definition";
+          error.function = function.name;
+          error.block = block.label;
+          error.bc = inst.bc;
+          throw error;
+        }
+        operand = mapped;
+      }
+    }
+  }
+  for (int& param : function.params) param = map(param);
+  function.values = std::move(kept);
+}
+
+void reindex(Function& function) {
+  for (Value& value : function.values) {
+    value.defBlock = -1;
+    value.defIndex = -1;
+  }
+  for (std::size_t b = 0; b < function.blocks.size(); ++b) {
+    std::vector<Inst>& insts = function.blocks[b].insts;
+    for (std::size_t i = 0; i < insts.size(); ++i) {
+      for (int result : insts[i].results) {
+        if (result < 0 || static_cast<std::size_t>(result) >= function.values.size()) continue;
+        function.values[static_cast<std::size_t>(result)].defBlock = static_cast<int>(b);
+        function.values[static_cast<std::size_t>(result)].defIndex = static_cast<int>(i);
+      }
+    }
+  }
+}
+
+namespace {
+
+/** One address slot of a function, and what the promotion decides about it. */
+struct Slot {
+  int addr = -1;
+  bool local = false;
+  int index = -1;
+  bool promoted = false;
+  int param = -1;    // the `Param` that replaced a parameter register, or -1
+  int initial = -1;  // the `ConstNil` a load with no reaching store reads, or -1
+};
+
+/** A phi value and the slot it stands for. */
+struct PhiRef {
+  int value = -1;
+  int slot = -1;
+};
+
+bool isAddressOp(Op op) { return op == Op::RegAddr || op == Op::LocalAddr; }
+
+/** The slot a load or store addresses, or -1 when it addresses none. */
+int addressedSlot(const Inst& inst, const std::vector<int>& slotOfAddr) {
+  if (inst.op != Op::Load && inst.op != Op::Store) return -1;
+  if (inst.operands.empty()) return -1;
+  const int addr = inst.operands.back();
+  if (addr < 0 || static_cast<std::size_t>(addr) >= slotOfAddr.size()) return -1;
+  return slotOfAddr[static_cast<std::size_t>(addr)];
+}
+
+int addValue(Function& function, Type type) {
+  Value value;
+  value.type = type;
+  function.values.push_back(value);
+  return static_cast<int>(function.values.size()) - 1;
+}
+
+/**
+ * The slots definitely assigned on every path to each block's entry, and on
+ * every path out of it. A slot outside `in` at a load, or outside `out` at an
+ * edge a phi reads, has no value yet, and what the frame holds there is `nil`.
+ */
+struct Assignment {
+  std::vector<std::vector<bool>> in;
+  std::vector<std::vector<bool>> out;
+};
+
+Assignment definitelyAssigned(const Function& function, const Cfg& cfg,
+                              const std::vector<Slot>& slots) {
+  const int n = static_cast<int>(function.blocks.size());
+  const std::size_t count = slots.size();
+  Assignment assigned;
+  assigned.in.assign(static_cast<std::size_t>(n), std::vector<bool>(count, false));
+  assigned.out.assign(static_cast<std::size_t>(n), std::vector<bool>(count, true));
+
+  // A store is the only writer and the intersection only shrinks, so the
+  // iteration reaches a fixed point.
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (int b = 0; b < n; ++b) {
+      std::vector<bool> entry(count, false);
+      const std::vector<int>& preds = cfg.preds[static_cast<std::size_t>(b)];
+      if (b != 0 && !preds.empty()) {
+        for (std::size_t s = 0; s < count; ++s) {
+          bool all = true;
+          for (int p : preds) {
+            if (!assigned.out[static_cast<std::size_t>(p)][s]) {
+              all = false;
+              break;
+            }
+          }
+          entry[s] = all;
+        }
+      }
+      if (b == 0) {
+        // The caller filled the parameter registers.
+        for (std::size_t s = 0; s < count; ++s) {
+          if (!slots[s].local && slots[s].index >= 0 && slots[s].index < function.numParams)
+            entry[s] = true;
+        }
+      }
+      std::vector<bool> exit = entry;
+      for (const Inst& inst : function.blocks[static_cast<std::size_t>(b)].insts) {
+        if (inst.op != Op::Store || inst.operands.size() != 2) continue;
+        for (std::size_t s = 0; s < count; ++s) {
+          if (slots[s].addr == inst.operands[1]) exit[s] = true;
+        }
+      }
+      if (entry != assigned.in[static_cast<std::size_t>(b)] ||
+          exit != assigned.out[static_cast<std::size_t>(b)]) {
+        assigned.in[static_cast<std::size_t>(b)] = entry;
+        assigned.out[static_cast<std::size_t>(b)] = exit;
+        changed = true;
+      }
+    }
+  }
+  return assigned;
+}
+
+void promoteFunction(Function& function) {
+  if (function.blocks.empty()) return;
+  // The dead epilogue the compiler emits after a `return` is unreachable, and a
+  // load there would lose the slot this pass takes away.
+  dropUnreachableBlocks(function);
+  const int n = static_cast<int>(function.blocks.size());
+  const Cfg cfg = buildCfg(function);
+
+  // The slots, in the order the entry block declares them.
+  std::vector<Slot> slots;
+  std::vector<int> slotOfAddr(function.values.size(), -1);
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      if (!isAddressOp(inst.op) || inst.results.empty()) continue;
+      Slot slot;
+      slot.addr = inst.results[0];
+      slot.local = inst.op == Op::LocalAddr;
+      slot.index = static_cast<int>(inst.imm);
+      slotOfAddr[static_cast<std::size_t>(slot.addr)] = static_cast<int>(slots.size());
+      slots.push_back(slot);
+    }
+  }
+  if (slots.empty()) return;
+
+  // A slot nothing stores carries nothing to promote; a local a child proto
+  // captures is a cell the closure holds, so its identity is observable.
+  std::vector<int> stores(slots.size(), 0);
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      const int s = addressedSlot(inst, slotOfAddr);
+      if (s >= 0 && inst.op == Op::Store) ++stores[static_cast<std::size_t>(s)];
+    }
+  }
+  const auto captured = [&function](int index) {
+    for (int capturedIndex : function.capturedLocals) {
+      if (capturedIndex == index) return true;
+    }
+    return false;
+  };
+  for (std::size_t s = 0; s < slots.size(); ++s) {
+    const bool parameter =
+        !slots[s].local && slots[s].index >= 0 && slots[s].index < function.numParams;
+    if (stores[s] == 0 && !parameter) continue;
+    if (slots[s].local && captured(slots[s].index)) continue;
+    slots[s].promoted = true;
+  }
+
+  // Every slot's defs feed the iterated dominance frontier, which is where the
+  // value depends on the path taken.
+  const Dominators dom = computeDominators(function);
+  std::vector<std::vector<int>> frontier(static_cast<std::size_t>(n));
+  for (int b = 0; b < n; ++b) {
+    const std::vector<int>& preds = cfg.preds[static_cast<std::size_t>(b)];
+    if (preds.size() < 2 || dom.idom[static_cast<std::size_t>(b)] < 0) continue;
+    const int stop = dom.idom[static_cast<std::size_t>(b)];
+    for (int p : preds) {
+      int runner = p;
+      while (runner >= 0 && runner != stop) {
+        std::vector<int>& here = frontier[static_cast<std::size_t>(runner)];
+        if (std::find(here.begin(), here.end(), b) == here.end()) here.push_back(b);
+        const int parent = dom.idom[static_cast<std::size_t>(runner)];
+        if (parent == runner) break;
+        runner = parent;
+      }
+    }
+  }
+
+  std::vector<int> leadingPhis(static_cast<std::size_t>(n), 0);
+  std::vector<std::vector<PhiRef>> phisIn(static_cast<std::size_t>(n));
+  for (std::size_t s = 0; s < slots.size(); ++s) {
+    if (!slots[s].promoted) continue;
+    std::vector<int> defs;
+    for (int b = 0; b < n; ++b) {
+      for (const Inst& inst : function.blocks[static_cast<std::size_t>(b)].insts) {
+        if (inst.op == Op::Store && addressedSlot(inst, slotOfAddr) == static_cast<int>(s)) {
+          defs.push_back(b);
+          break;
+        }
+      }
+    }
+    if (defs.empty()) continue;
+    std::vector<int> work = defs;
+    std::vector<bool> queued(static_cast<std::size_t>(n), false);
+    std::vector<bool> placed(static_cast<std::size_t>(n), false);
+    for (int b : defs) queued[static_cast<std::size_t>(b)] = true;
+    while (!work.empty()) {
+      const int x = work.back();
+      work.pop_back();
+      queued[static_cast<std::size_t>(x)] = false;
+      for (int y : frontier[static_cast<std::size_t>(x)]) {
+        if (placed[static_cast<std::size_t>(y)]) continue;
+        placed[static_cast<std::size_t>(y)] = true;
+        Inst phi;
+        phi.op = Op::Phi;
+        phi.operands.assign(cfg.preds[static_cast<std::size_t>(y)].size(), -1);
+        phi.results = {addValue(function, Type::Dyn)};
+        phisIn[static_cast<std::size_t>(y)].push_back(PhiRef{phi.results[0], static_cast<int>(s)});
+        std::vector<Inst>& insts = function.blocks[static_cast<std::size_t>(y)].insts;
+        insts.insert(insts.begin() + leadingPhis[static_cast<std::size_t>(y)], phi);
+        ++leadingPhis[static_cast<std::size_t>(y)];
+        if (!queued[static_cast<std::size_t>(y)]) {
+          queued[static_cast<std::size_t>(y)] = true;
+          work.push_back(y);
+        }
+      }
+    }
+  }
+
+  // The value a slot has before it is first stored: a load that no store
+  // reaches reads it, and so does an edge a phi reads that no store reaches.
+  const Assignment assigned = definitelyAssigned(function, cfg, slots);
+  const auto needsInitial = [&](std::size_t s) {
+    for (int b = 0; b < n; ++b) {
+      std::vector<bool> known = assigned.in[static_cast<std::size_t>(b)];
+      for (const Inst& inst : function.blocks[static_cast<std::size_t>(b)].insts) {
+        if (addressedSlot(inst, slotOfAddr) != static_cast<int>(s)) continue;
+        if (inst.op == Op::Store) {
+          known[s] = true;
+          continue;
+        }
+        if (!known[s]) return true;
+      }
+      for (const PhiRef& phi : phisIn[static_cast<std::size_t>(b)]) {
+        if (phi.slot != static_cast<int>(s)) continue;
+        for (int p : cfg.preds[static_cast<std::size_t>(b)]) {
+          if (!assigned.out[static_cast<std::size_t>(p)][s]) return true;
+        }
+      }
+    }
+    return false;
+  };
+  for (std::size_t s = 0; s < slots.size(); ++s) {
+    if (!slots[s].promoted || !needsInitial(s)) continue;
+    slots[s].initial = addValue(function, Type::Nil);
+  }
+
+  // A promoted parameter register becomes a `Param` value.
+  for (std::size_t s = 0; s < slots.size(); ++s) {
+    if (!slots[s].promoted || slots[s].local) continue;
+    if (slots[s].index < 0 || slots[s].index >= function.numParams) continue;
+    slots[s].param = addValue(function, Type::Dyn);
+  }
+
+  // What each block defines, in order, so leaving it pops exactly what it
+  // pushed.
+  std::vector<std::vector<int>> definedIn(static_cast<std::size_t>(n));
+  for (int b = 0; b < n; ++b) {
+    for (const PhiRef& phi : phisIn[static_cast<std::size_t>(b)])
+      definedIn[static_cast<std::size_t>(b)].push_back(phi.slot);
+    for (const Inst& inst : function.blocks[static_cast<std::size_t>(b)].insts) {
+      const int s = addressedSlot(inst, slotOfAddr);
+      if (s >= 0 && inst.op == Op::Store && slots[static_cast<std::size_t>(s)].promoted)
+        definedIn[static_cast<std::size_t>(b)].push_back(s);
+    }
+  }
+
+  // The rename, over the dominator tree, with one stack of values per slot.
+  std::vector<std::vector<int>> stack(slots.size());
+  for (std::size_t s = 0; s < slots.size(); ++s) {
+    if (!slots[s].promoted) continue;
+    if (slots[s].param >= 0) stack[s].push_back(slots[s].param);
+    if (slots[s].initial >= 0) stack[s].push_back(slots[s].initial);
+  }
+  const auto top = [&stack](int slot) {
+    const std::vector<int>& values = stack[static_cast<std::size_t>(slot)];
+    return values.empty() ? -1 : values.back();
+  };
+
+  std::vector<int> replaced(function.values.size(), -1);
+  struct Frame {
+    int block = 0;
+    std::size_t next = 0;
+    bool entered = false;
+  };
+  std::vector<Frame> work;
+  work.push_back(Frame{0, 0, false});
+  while (!work.empty()) {
+    Frame& frame = work.back();
+    const int b = frame.block;
+    if (!frame.entered) {
+      frame.entered = true;
+      for (const PhiRef& phi : phisIn[static_cast<std::size_t>(b)])
+        stack[static_cast<std::size_t>(phi.slot)].push_back(phi.value);
+      for (const Inst& inst : function.blocks[static_cast<std::size_t>(b)].insts) {
+        const int s = addressedSlot(inst, slotOfAddr);
+        if (s < 0 || !slots[static_cast<std::size_t>(s)].promoted) continue;
+        if (inst.op == Op::Store) {
+          stack[static_cast<std::size_t>(s)].push_back(inst.operands[0]);
+          continue;
+        }
+        const int value = top(s);
+        if (inst.results.empty() || value < 0) continue;
+        replaced[static_cast<std::size_t>(inst.results[0])] = value;
+      }
+      // A successor's phi takes this block's final value on the edge that
+      // leads there.
+      for (int successor : cfg.succs[static_cast<std::size_t>(b)]) {
+        const std::vector<int>& preds = cfg.preds[static_cast<std::size_t>(successor)];
+        std::vector<Inst>& insts = function.blocks[static_cast<std::size_t>(successor)].insts;
+        for (const PhiRef& phi : phisIn[static_cast<std::size_t>(successor)]) {
+          const int value = top(phi.slot);
+          if (value < 0) continue;
+          for (std::size_t p = 0; p < preds.size(); ++p) {
+            if (preds[p] != b) continue;
+            for (Inst& inst : insts) {
+              if (inst.op == Op::Phi && inst.results[0] == phi.value && p < inst.operands.size())
+                inst.operands[p] = value;
+            }
+          }
+        }
+      }
+    }
+    const std::vector<int>& children = dom.children[static_cast<std::size_t>(b)];
+    if (frame.next < children.size()) {
+      const int child = children[frame.next++];
+      work.push_back(Frame{child, 0, false});
+      continue;
+    }
+    for (std::size_t i = 0; i < definedIn[static_cast<std::size_t>(b)].size(); ++i) {
+      std::vector<int>& values =
+          stack[static_cast<std::size_t>(definedIn[static_cast<std::size_t>(b)][i])];
+      if (!values.empty()) values.pop_back();
+    }
+    work.pop_back();
+  }
+
+  // Rewrite every use of a replaced value, then drop what the promotion made
+  // dead: the load and the store, and the address itself.
+  const auto resolve = [&replaced](int value) {
+    while (value >= 0 && static_cast<std::size_t>(value) < replaced.size() &&
+           replaced[static_cast<std::size_t>(value)] >= 0) {
+      value = replaced[static_cast<std::size_t>(value)];
+    }
+    return value;
+  };
+  for (Block& block : function.blocks) {
+    std::vector<Inst> kept;
+    kept.reserve(block.insts.size());
+    for (Inst& inst : block.insts) {
+      for (int& operand : inst.operands) operand = resolve(operand);
+      const int s = addressedSlot(inst, slotOfAddr);
+      if (s >= 0 && slots[static_cast<std::size_t>(s)].promoted) continue;
+      if (isAddressOp(inst.op) && !inst.results.empty()) {
+        const int addr = inst.results[0];
+        if (addr >= 0 && static_cast<std::size_t>(addr) < slotOfAddr.size() &&
+            slotOfAddr[static_cast<std::size_t>(addr)] >= 0 &&
+            slots[static_cast<std::size_t>(slotOfAddr[static_cast<std::size_t>(addr)])].promoted) {
+          continue;
+        }
+      }
+      kept.push_back(inst);
+    }
+    block.insts = std::move(kept);
+  }
+
+  // The `Param`s and the `ConstNil`s go at the top of the entry block, after
+  // its phis.
+  std::vector<Inst> prelude;
+  for (const Slot& slot : slots) {
+    if (slot.param < 0) continue;
+    Inst inst;
+    inst.op = Op::Param;
+    inst.imm = slot.index;
+    inst.results = {slot.param};
+    prelude.push_back(inst);
+  }
+  for (const Slot& slot : slots) {
+    if (slot.initial < 0) continue;
+    Inst inst;
+    inst.op = Op::ConstNil;
+    inst.results = {slot.initial};
+    prelude.push_back(inst);
+  }
+  std::vector<Inst>& entry = function.blocks[0].insts;
+  entry.insert(entry.begin() + leadingPhis[0], prelude.begin(), prelude.end());
+
+  // `params` names the values the caller passes, which are the `Param`s now.
+  std::vector<int> params;
+  for (const Slot& slot : slots) {
+    if (slot.param >= 0) params.push_back(slot.param);
+  }
+  if (!params.empty()) function.params = params;
+
+  compactValues(function);
+  reindex(function);
+}
+
+}  // namespace
+
+void promote(Module& module) {
+  for (Function& function : module.functions) promoteFunction(function);
+  module.promoted = true;
+}
+
 void verify(const Module& module) {
   for (const Function& function : module.functions) {
     if (function.blocks.empty()) fail("function has no blocks", function.name);
@@ -1024,8 +1574,9 @@ void verify(const Module& module) {
         if (isTerminator(inst.op) && i + 1 != block.insts.size()) {
           fail("instruction after a terminator", function.name, block.label, inst.bc);
         }
-        const auto checkTarget = [&](std::int64_t target) {
-          if (target < 0 || static_cast<std::size_t>(target) >= function.blocks.size()) {
+        const int blockCount = static_cast<int>(function.blocks.size());
+        const auto checkTarget = [&](std::int64_t raw) {
+          if (checkedTarget(raw, blockCount) < 0) {
             fail("branch target is outside the function", function.name, block.label, inst.bc);
           }
         };
@@ -1049,14 +1600,43 @@ void verify(const Module& module) {
       }
     }
     for (std::size_t v = 0; v < defined.size(); ++v) {
-      if (!defined[v]) fail("value is never defined", function.name, std::string(), 0);
+      if (!defined[v]) {
+        fail("value " + renderValue(static_cast<int>(v)) + " is never defined", function.name,
+             std::string(), 0);
+      }
     }
 
     const Dominators dom = computeDominators(function);
+    const Cfg cfg = buildCfg(function);
     for (std::size_t b = 0; b < function.blocks.size(); ++b) {
       const Block& block = function.blocks[b];
+      std::size_t leadingPhis = 0;
+      while (leadingPhis < block.insts.size() && block.insts[leadingPhis].op == Op::Phi)
+        ++leadingPhis;
       for (std::size_t i = 0; i < block.insts.size(); ++i) {
         const Inst& inst = block.insts[i];
+        if (inst.op == Op::Phi) {
+          // One operand per predecessor, and each one is available at the end
+          // of the predecessor it came from -- not merely somewhere that
+          // dominates this block.
+          if (inst.operands.size() != cfg.preds[b].size()) {
+            fail("phi has " + std::to_string(inst.operands.size()) + " operands for " +
+                     std::to_string(cfg.preds[b].size()) + " predecessors",
+                 function.name, block.label, inst.bc);
+          }
+          for (std::size_t k = 0; k < inst.operands.size(); ++k) {
+            const int operand = inst.operands[k];
+            const Value& value = function.values[static_cast<std::size_t>(operand)];
+            if (!dom.dominates(value.defBlock, cfg.preds[b][k])) {
+              fail("phi operand " + renderValue(operand) + " does not dominate predecessor " +
+                       function.blocks[static_cast<std::size_t>(cfg.preds[b][k])].label,
+                   function.name, block.label, inst.bc);
+            }
+          }
+          if (i >= leadingPhis)
+            fail("phi after a non-phi instruction", function.name, block.label, inst.bc);
+          continue;
+        }
         for (int operand : inst.operands) {
           const Value& value = function.values[static_cast<std::size_t>(operand)];
           const bool sameBlock = value.defBlock == static_cast<int>(b);
@@ -1065,6 +1645,13 @@ void verify(const Module& module) {
           if (!ok) {
             fail("operand " + renderValue(operand) + " is not dominated by its definition",
                  function.name, block.label, inst.bc);
+          }
+        }
+        if (inst.op == Op::Param) {
+          if (b != 0) fail("param outside the entry block", function.name, block.label, inst.bc);
+          if (inst.imm < 0 || inst.imm >= function.numParams) {
+            fail("param names an argument the function does not take", function.name, block.label,
+                 inst.bc);
           }
         }
         if (inst.op == Op::Load || inst.op == Op::Store) {
@@ -1085,6 +1672,7 @@ void verify(const Module& module) {
 std::string dump(const Module& module) {
   std::string out;
   out += "; oskel IR (docs/aot-ir.md) -- module " + module.name + "\n";
+  out += "; form: " + std::string(module.promoted ? "promoted ssa" : "memory ssa") + "\n";
   out += "; functions: " + std::to_string(module.functions.size()) + "\n";
   for (const Function& function : module.functions) {
     out += "function " + function.name + " (params=" + std::to_string(function.numParams);
@@ -1092,10 +1680,12 @@ std::string dump(const Module& module) {
     out += ")\n";
     out += "  ; blocks=" + std::to_string(function.blocks.size()) +
            " values=" + std::to_string(function.values.size()) + "\n";
+    const Cfg cfg = buildCfg(function);
     for (const Block& block : function.blocks) {
       out += "  " + block.label + ":\n";
+      const std::size_t blockIndex = static_cast<std::size_t>(&block - function.blocks.data());
       for (const Inst& inst : block.insts) {
-        out += "    " + renderInst(inst);
+        out += "    " + renderInst(inst, cfg.preds[blockIndex], function.blocks);
         out += "   ; bc=" + std::to_string(inst.bc);
         if (inst.line > 0) {
           out += " " + std::to_string(inst.line) + ":" + std::to_string(inst.col);

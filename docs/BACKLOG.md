@@ -1384,9 +1384,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `load`/`store`), `verify` checks the structure, dominance and the source
     position of every instruction that may raise, and `oskelc --emit-ir` prints
     it (`ir_test`, `emit_ir`); every fixture in `tests/`, `examples/` and `std/`
-    lifts and verifies. What is left is 1b: `mem2reg` with `phi`
-    construction, then a 1:1 x86-64 emitter behind a flag, gated on the 142
-    parity fixtures and the 254 `native_build_*` files.
+    lifts and verifies. Phase 1b's first half has landed too: `promote` is
+    `mem2reg` over the dominance frontier (`docs/aot-ir.md` §12.1), with `Phi`
+    and `Param` in the vocabulary, captured locals left in memory, the
+    pre-store `nil` materialized from a must-analysis, the dead epilogue
+    dropped, and `oskelc --emit-ir --promote` printing the result. Every
+    fixture in `tests/`, `examples/` and `std/` promotes and re-verifies. What
+    is left is the 1:1 x86-64 emitter behind a flag, gated on the 142 parity
+    fixtures and the 254 `native_build_*` files.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 

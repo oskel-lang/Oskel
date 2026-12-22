@@ -1213,9 +1213,20 @@ int emitBytecodeFile(const std::string& source, const std::string& name, const s
 // `app.oskc` beside it.
 int runEmitIrCommand(const std::vector<std::string>& arguments, const std::string& argv0,
                      const std::string& tool, const std::string& usage) {
+  // `--promote` is this query's own option, so it is taken out before the
+  // shared `<file> [-o <out>]` split runs over the rest.
+  bool promoted = false;
+  std::vector<std::string> rest;
+  for (const std::string& argument : arguments) {
+    if (argument == "--promote") {
+      promoted = true;
+      continue;
+    }
+    rest.push_back(argument);
+  }
   std::string file;
   std::string output;
-  int code = parseJsonQueryArguments(arguments, tool, usage, file, output);
+  int code = parseJsonQueryArguments(rest, tool, usage, file, output);
   if (code != 0) return code;
 
   Bytecode bytecode;
@@ -1223,8 +1234,12 @@ int runEmitIrCommand(const std::vector<std::string>& arguments, const std::strin
 
   std::string listing;
   try {
-    const oskel::native::ir::Module module = oskel::native::ir::buildModule(bytecode);
+    oskel::native::ir::Module module = oskel::native::ir::buildModule(bytecode);
     oskel::native::ir::verify(module);
+    if (promoted) {
+      oskel::native::ir::promote(module);
+      oskel::native::ir::verify(module);
+    }
     listing = oskel::native::ir::dump(module);
   } catch (const oskel::native::ir::IrError& error) {
     std::cerr << tool << ": " << file << ": " << error.message;

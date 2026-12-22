@@ -18,9 +18,12 @@ namespace oskel::native::ir {
  *
  * The form the builder produces is *memory SSA*: every bytecode register and
  * every local cell is one address value, and the traffic through it is an
- * explicit `Load`/`Store`. That is the input `mem2reg` (docs/aot-ir.md §12)
- * promotes to value SSA with phis; building the promotion into the lift would
+ * explicit `Load`/`Store`. That is the input `promote` (docs/aot-ir.md §12)
+ * turns into value SSA with phis; building the promotion into the lift would
  * hide the slot reuse the analysis exists to prove.
+ *
+ * The pipeline is `buildModule` -> `verify` -> `promote` -> `verify`, and
+ * `--emit-ir [--promote]` prints either end of it.
  */
 
 /** A value's type. `Dyn` is the boxed `{tag, payload}` pair, `Addr` a slot. */
@@ -67,6 +70,18 @@ enum class Op : std::uint8_t {
   ArenaRelease,  // rewind the arena to operands[0]
   Ret,           // return operands[0]
   Halt,
+  /**
+   * results[0] = the value the slot held on the edge each predecessor takes,
+   * one operand per predecessor in `predecessors(block)` order. Only
+   * `promote` creates one, and only at the top of a block.
+   */
+  Phi,
+  /**
+   * results[0] = the argument `imm` of the frame's entry. `promote` replaces
+   * the parameter registers with it: before promotion a parameter is a slot
+   * the caller filled, and after it the slot is gone.
+   */
+  Param,
   Br,      // imm = target block
   CondBr,  // operands[0] ? imm : imm2
 };
@@ -125,11 +140,19 @@ struct Function {
   std::vector<Value> values;
   /** Value ids of the parameter registers, in declaration order. */
   std::vector<int> params;
+  /**
+   * Local cells a child proto captures, so their identity is observable: a
+   * closure holds the cell, and promoting the slot would leave the closure
+   * reading storage nothing writes. Sorted, unique.
+   */
+  std::vector<int> capturedLocals;
 };
 
 struct Module {
   std::string name;
   std::vector<Function> functions;
+  /** Set by `promote`, so a dump says which form it printed. */
+  bool promoted = false;
 };
 
 /** A lift or verification failure, with the place it happened. */
@@ -162,6 +185,41 @@ void verify(const Module& module);
 
 /** The textual dump `oskelc --emit-ir` writes. */
 std::string dump(const Module& module);
+
+/**
+ * Drops the blocks no edge from the entry reaches and renumbers what is left,
+ * so a dump does not carry the dead epilogue the compiler emits after a
+ * `return`. Nothing in such a block can execute.
+ */
+void dropUnreachableBlocks(Function& function);
+
+/**
+ * Drops the values whose defining instruction a pass removed and renumbers the
+ * rest, so the `verify` rule "every value is defined exactly once" still holds.
+ */
+void compactValues(Function& function);
+
+/**
+ * Recomputes every value's definition site from the block list. A pass that
+ * adds, removes or reorders instructions calls this before `verify`, which is
+ * what keeps `Value::defBlock`/`defIndex` from going stale.
+ */
+void reindex(Function& function);
+
+/**
+ * `mem2reg` (docs/aot-ir.md §12): turns every address slot nothing outside the
+ * function can observe into SSA values, inserting `Phi` where the value depends
+ * on which edge was taken, and replaces the parameter registers with `Param`.
+ *
+ * A slot is promoted when it has at least one store and -- for a local -- no
+ * child proto captures it. A load with no reaching store reads `nil`, which is
+ * what the VM's frame holds, so the promotion materializes it rather than
+ * keeping the slot.
+ *
+ * The function is left verifiable: `verify` accepts the result, and a slot that
+ * is still an address is one a closure or the caller can see.
+ */
+void promote(Module& module);
 
 /**
  * The dominator tree of one function, by block index.
