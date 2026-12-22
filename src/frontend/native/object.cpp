@@ -243,7 +243,7 @@ static std::vector<std::uint8_t> buildElfObject(const Target& target,
       }
       addend = ref.sectionRelative ? ref.addend : 0;
     }
-    write64(rela, ref.patchAt);                                  // r_offset
+    write64(rela, ref.patchAt);                                        // r_offset
     write64(rela, (static_cast<std::uint64_t>(symbol) << 32) | type);  // r_info
     write64(rela, static_cast<std::uint64_t>(addend));                 // r_addend
   }
@@ -369,19 +369,19 @@ static std::vector<std::uint8_t> buildElfObject(const Target& target,
   write8(ehdr, kEvCurrent);
   write8(ehdr, 0);  // ELFOSABI_SYSV
   for (int i = 0; i < 8; ++i) write8(ehdr, 0);
-  write16(ehdr, kEtRel);        // e_type
+  write16(ehdr, kEtRel);                          // e_type
   write16(ehdr, arm64 ? kEmAarch64 : kEmX86_64);  // e_machine
-  write32(ehdr, kEvCurrent);    // e_version
-  write64(ehdr, 0);             // e_entry: the linker picks the entry
-  write64(ehdr, 0);             // e_phoff: an object has no program headers
-  write64(ehdr, shoff);         // e_shoff
-  write32(ehdr, 0);             // e_flags
-  write16(ehdr, 64);            // e_ehsize
-  write16(ehdr, 0);             // e_phentsize
-  write16(ehdr, 0);             // e_phnum
-  write16(ehdr, 64);            // e_shentsize
-  write16(ehdr, kSectionCount); // e_shnum
-  write16(ehdr, kSecShstrtab);  // e_shstrndx
+  write32(ehdr, kEvCurrent);                      // e_version
+  write64(ehdr, 0);                               // e_entry: the linker picks the entry
+  write64(ehdr, 0);                               // e_phoff: an object has no program headers
+  write64(ehdr, shoff);                           // e_shoff
+  write32(ehdr, 0);                               // e_flags
+  write16(ehdr, 64);                              // e_ehsize
+  write16(ehdr, 0);                               // e_phentsize
+  write16(ehdr, 0);                               // e_phnum
+  write16(ehdr, 64);                              // e_shentsize
+  write16(ehdr, kSectionCount);                   // e_shnum
+  write16(ehdr, kSecShstrtab);                    // e_shstrndx
   if (ehdr.size() != 64) {
     throw std::logic_error("native/object: internal error, ELF header size mismatch");
   }
@@ -448,8 +448,7 @@ constexpr std::uint32_t kCompactUnwindArm64FrameX19X20 = 0x00000001;
 
 // A Mach-O name field is 16 bytes, NUL-padded and not necessarily NUL-
 // terminated when it fills the field.
-void appendFixedName(std::vector<std::uint8_t>& out, const std::string& name,
-                     std::size_t width) {
+void appendFixedName(std::vector<std::uint8_t>& out, const std::string& name, std::size_t width) {
   for (std::size_t i = 0; i < width; ++i) {
     out.push_back(i < name.size() ? static_cast<std::uint8_t>(name[i]) : 0);
   }
@@ -458,7 +457,7 @@ void appendFixedName(std::vector<std::uint8_t>& out, const std::string& name,
 struct MachSymbol {
   std::string name;  // raw name, without the leading underscore
   bool defined = false;
-  bool local = false;      // N_EXT clear: a file-local symbol (a function)
+  bool local = false;        // N_EXT clear: a file-local symbol (a function)
   std::uint8_t section = 0;  // n_sect; 1 is __text
   std::uint64_t value = 0;
 };
@@ -472,11 +471,11 @@ static std::vector<std::uint8_t> buildMachOObject(
     const std::vector<std::uint8_t>& data, const std::vector<Arm64Function>& arm64Functions) {
   const bool arm64 = target.arch == Arch::Aarch64;
   if (!arm64) requireSupportedTarget(target);
-  // arm64 addresses data through an ADRP/PAGEOFF12 pair, which this writer
-  // does not emit, so a block is rejected rather than described wrongly.
-  if (arm64 && !data.empty()) {
-    throw std::invalid_argument("native/object: writable data is not emitted for arm64 Mach-O yet");
-  }
+  // arm64 addresses data through an ADRP/PAGEOFF12 pair (PHASE 10.3f.2): the
+  // object describes the block with the same local `oskel_data` symbol and the
+  // reference's offset travels in the target the linker computes, not in the
+  // instruction field, so a non-zero addend is refused instead of written into
+  // an `imm12` that does not hold it.
   // The section ordinals below depend on which sections exist, so the
   // `__compact_unwind` entries are resolved before the symbol table is built.
   // `__LD,__compact_unwind` (PHASE 10.3e.1): the input form a linker reads to
@@ -597,13 +596,11 @@ static std::vector<std::uint8_t> buildMachOObject(
   StringTable strtab;
   std::vector<std::uint8_t> symtab;
   for (const MachSymbol& symbol : symbols) {
-    const std::uint32_t nameOffset =
-        symbol.name.empty() ? 0 : strtab.add("_" + symbol.name);
+    const std::uint32_t nameOffset = symbol.name.empty() ? 0 : strtab.add("_" + symbol.name);
     write32(symtab, nameOffset);
-    write8(symtab, static_cast<std::uint8_t>(
-                       symbol.defined
-                           ? (kMachNSect | (symbol.local ? 0 : kMachNExt))
-                           : (kMachNUndf | kMachNExt)));
+    write8(symtab,
+           static_cast<std::uint8_t>(symbol.defined ? (kMachNSect | (symbol.local ? 0 : kMachNExt))
+                                                    : (kMachNUndf | kMachNExt)));
     write8(symtab, static_cast<std::uint8_t>(symbol.defined ? symbol.section : 0));
     write16(symtab, 0);  // n_desc
     write64(symtab, symbol.defined ? symbol.value : 0);
@@ -619,10 +616,20 @@ static std::vector<std::uint8_t> buildMachOObject(
     std::uint32_t symbol = 0;
     if (ref.sectionRelative) {
       symbol = static_cast<std::uint32_t>(dataSymbol);
-      const std::int32_t addend = static_cast<std::int32_t>(ref.addend);
-      for (int i = 0; i < 4; ++i) {
-        body[ref.patchAt + static_cast<std::size_t>(i)] =
-            static_cast<std::uint8_t>((addend >> (8 * i)) & 0xFF);
+      if (arm64) {
+        // An arm64 data reference is `adrp` + `add`/`ldr` with `#0`: the offset
+        // inside the page comes from the section base the linker resolves, so
+        // the instruction keeps its own encoding.
+        if (ref.addend != 0) {
+          throw std::invalid_argument(
+              "native/object: an arm64 data reference carries no field addend");
+        }
+      } else {
+        const std::int32_t addend = static_cast<std::int32_t>(ref.addend);
+        for (int i = 0; i < 4; ++i) {
+          body[ref.patchAt + static_cast<std::size_t>(i)] =
+              static_cast<std::uint8_t>((addend >> (8 * i)) & 0xFF);
+        }
       }
     } else {
       symbol = symbolIndex.at(ref.symbol);
@@ -692,8 +699,7 @@ static std::vector<std::uint8_t> buildMachOObject(
   const std::uint64_t sectionEnd = cursor;
   const std::uint64_t relocOffset = (sectionEnd + 7u) / 8u * 8u;
   const std::uint64_t compactRelocOffset = (relocOffset + relocs.size() + 7u) / 8u * 8u;
-  const std::uint64_t symtabOffset =
-      (compactRelocOffset + compactRelocs.size() + 7u) / 8u * 8u;
+  const std::uint64_t symtabOffset = (compactRelocOffset + compactRelocs.size() + 7u) / 8u * 8u;
   const std::uint64_t strtabOffset = symtabOffset + symtab.size();
 
   const std::uint64_t sectionBytes = sectionEnd - textOffset;
@@ -790,9 +796,9 @@ static std::vector<std::uint8_t> buildMachOObject(
   write32(out, kLcBuildVersion);
   write32(out, 24);
   write32(out, kMachPlatformMacos);
-  write32(out, minOs);               // minos
-  write32(out, minOs);               // sdk
-  write32(out, 0);                   // ntools
+  write32(out, minOs);  // minos
+  write32(out, minOs);  // sdk
+  write32(out, 0);      // ntools
 
   write32(out, kLcSymtab);
   write32(out, 24);
@@ -840,7 +846,7 @@ constexpr std::uint16_t kCoffRelAmd64Rel32 = 4;
 constexpr std::uint16_t kCoffTypeFunction = 0x20;
 constexpr std::uint8_t kCoffStorageExternal = 2;
 constexpr std::uint8_t kCoffStorageStatic = 3;
-constexpr std::uint32_t kCoffTextCharacteristics = 0x60000020;  // code | execute | read
+constexpr std::uint32_t kCoffTextCharacteristics = 0x60000020;   // code | execute | read
 constexpr std::uint32_t kCoffRdataCharacteristics = 0x40000040;  // initialized data | read
 constexpr std::uint32_t kCoffDataCharacteristics = 0xC0000040;   // initialized data | read | write
 
