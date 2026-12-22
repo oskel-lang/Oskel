@@ -4,7 +4,8 @@
 //
 //   write(fd, ptr, len) -> i32   exit(code)   fail(ptr, len)
 //   time() -> i64                clock() -> f64   memSize() -> i64
-//   sleep(ms)                    input(promptPtr, promptLen) -> i32
+//   sleep(ms)                    waitReady(handle) -> i32
+//   input(promptPtr, promptLen) -> i32
 //   argc() -> i32                arg(index) -> i32
 //   pcall(args, argc, closure, result, message, cap) -> i32
 //   pow(f64, f64) -> f64         sin/cos/tan/log/exp(f64) -> f64
@@ -129,6 +130,16 @@ export function createOskelImports(options = {}) {
         const value = Number(ms);
         if (onSleep) onSleep(value);
         sleep(value);
+      },
+      // One handle at a time, answered by the host's file system: 1 when it is
+      // ready (a regular file always is), 0 when it is not, -1 when the host
+      // has no file system or does not know the handle. The module turns -1
+      // into the VM's "wait() needs a file system".
+      waitReady(handle) {
+        if (fsHost === null || typeof fsHost.ready !== 'function') return -1;
+        const answer = fsHost.ready(Number(handle));
+        if (answer === null || answer === undefined) return -1;
+        return answer ? 1 : 0;
       },
       fsOpen(ptr, len, mode) {
         const handle = needFs().open(decodeRange(ptr, len), mode >>> 0);

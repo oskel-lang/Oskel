@@ -916,7 +916,8 @@ struct Runtime {
                 tTruthy = 0, tAlloc = 0, tIter = 0, tFmtInt = 0, tNewArray = 0, tNewMap = 0,
                 tArrayPush = 0, tArrayGet = 0, tArraySet = 0, tMapFind = 0, tMapSet = 0,
                 tMapGet = 0, tMapDelete = 0, tEquals = 0, tToStrDepth = 0, tInvoke = 0,
-                tBindMethod = 0, tSleep = 0, tFsOpen = 0, tFsRead = 0, tFsWrite = 0, tFsSeek = 0,
+                tBindMethod = 0, tSleep = 0, tWaitReady = 0, tFsOpen = 0, tFsRead = 0,
+                tFsWrite = 0, tFsSeek = 0,
                 tFsClose = 0, tFsRemove = 0, tFsRename = 0, tFsMkdir = 0, tFsRmdir = 0, tFsList = 0,
                 tFsListName = 0, tFsStat = 0, tFsCwd = 0, tFsChdir = 0;
 
@@ -928,7 +929,7 @@ struct Runtime {
   std::uint32_t writeImport = 0, exitImport = 0, timeImport = 0, clockImport = 0, failImport = 0,
                 pcallImport = 0, powImport = 0, sinImport = 0, cosImport = 0, tanImport = 0,
                 logImport = 0, expImport = 0, inputImport = 0, argcImport = 0, argImport = 0,
-                memSizeImport = 0, sleepImport = 0;
+                memSizeImport = 0, sleepImport = 0, waitReadyImport = 0;
 
   // The file surface (`std.fs`/`std.fs.dir`). Every host adapter provides it;
   // one without a file system raises a runtime error from the import, so the
@@ -1057,6 +1058,7 @@ struct Runtime {
     tArg = m.typeFor({kI32}, {kI32});
     tMemSize = m.typeFor({}, {kI64});
     tSleep = m.typeFor({kI64}, {});
+    tWaitReady = m.typeFor({kI64}, {kI32});
     tFsOpen = m.typeFor({kI32, kI32, kI32}, {kI32});
     tFsRead = m.typeFor({kI32, kI64}, {kI32});
     tFsWrite = m.typeFor({kI32, kI32, kI32}, {kI32});
@@ -1124,6 +1126,7 @@ struct Runtime {
     argImport = m.addImport("oskel", "arg", tArg);
     memSizeImport = m.addImport("oskel", "memSize", tMemSize);
     sleepImport = m.addImport("oskel", "sleep", tSleep);
+    waitReadyImport = m.addImport("oskel", "waitReady", tWaitReady);
     fsOpenImport = m.addImport("oskel", "fsOpen", tFsOpen);
     fsReadImport = m.addImport("oskel", "fsRead", tFsRead);
     fsWriteImport = m.addImport("oskel", "fsWrite", tFsWrite);
@@ -1269,7 +1272,7 @@ struct Runtime {
     sAssertFailed = pool.addString(messages::kAssertionFailed);
     sPanic = pool.addString("panic");
     sNonNull = pool.addString(messages::kUnexpectedNilNonNullAssertionFailed);
-    sWaitFds = pool.addString("waiting on file descriptors is not supported by the wasm target");
+    sWaitFds = pool.addString("wait() needs a file system");
     sWaitArray = pool.addString("$wait() expects an array of file handles");
     sWaitTimeout = pool.addString(messages::kWaitExpectsAnIntegerTimeout);
     sMemSizeArgc = pool.addString(messages::kMemSizeExpects0Arguments);
@@ -15821,8 +15824,69 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64c(0);
     f.ret();
     f.end();
+    // A descriptor set: the module walks the handles and asks the host about
+    // each one. WASM has no sockets, so a handle is a `std.fs` one and a
+    // regular file is always ready -- the answer the Windows backend gives a
+    // disk handle. A handle the host does not know is the VM's "needs a file
+    // system", which is what a host without one reports for every handle.
+    std::uint32_t arr = f.addLocal(kI32), count = f.addLocal(kI32), cursor = f.addLocal(kI32),
+                  slot = f.addLocal(kI64), answer = f.addLocal(kI32);
+    argPayload(0);
+    f.i32WrapI64();
+    f.lset(arr);
+    f.lget(arr);
+    f.i32Load(0);
+    f.lset(count);
+    f.i32c(0);
+    f.lset(cursor);
+    f.block();
+    f.loop();
+    f.lget(cursor);
+    f.lget(count);
+    f.i32GeU();
+    f.brIf(1);
+    f.lget(arr);
+    f.lget(cursor);
+    f.i32c(static_cast<std::int32_t>(kAotValueSize));
+    f.i32Mul();
+    f.i32Add();
+    f.i64Load(static_cast<std::uint32_t>(kAotArrayHeaderSize + kAotValuePayloadOffset));
+    f.lset(slot);
+    f.lget(slot);
+    f.call(waitReadyImport);
+    f.lset(answer);
+    f.lget(answer);
+    f.i32c(0);
+    f.i32LtS();
+    f.if_();
     emitFailStatic(f, sWaitFds);
-    return index;
+    f.end();
+    f.lget(answer);
+    f.i32c(0);
+    f.i32GtS();
+    f.if_();
+    f.i64c(static_cast<std::int64_t>(kBool));
+    f.i64c(1);
+    f.ret();
+    f.end();
+    f.lget(cursor);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(cursor);
+    f.br(0);
+    f.end();
+    f.end();
+    // Nothing became ready within the window: park for what is left of it.
+    argPayload(1);
+    f.i64c(0);
+    f.i64GtS();
+    f.if_();
+    argPayload(1);
+    f.call(sleepImport);
+    f.end();
+    f.i64c(static_cast<std::int64_t>(kBool));
+    f.i64c(0);
+    f.ret();
   }
 
   if (name == "$slice") {
