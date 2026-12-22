@@ -37,16 +37,22 @@ runs:
         HOMEBREW_NO_INSTALL_CLEANUP: "1"
         HOMEBREW_NO_INSTALL_UPGRADE: "1"
       run: |
-        # A `brew` run that a step cap killed leaves its lock files behind, and
-        # every later `brew install` then refuses with "process has already
-        # locked ..." -- which is how this step failed once the PostgreSQL
-        # install was capped. Nothing else in the job holds a lock, so clearing
-        # them is safe.
-        rm -rf "$(brew --prefix)/var/homebrew/locks"/* 2>/dev/null || true
-        if ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
-          brew install qemu
-        fi
         echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+        if command -v qemu-system-x86_64 >/dev/null 2>&1; then
+          exit 0
+        fi
+        # Only install where Homebrew's hosts actually answer. Installing QEMU
+        # upgrades its outdated dependencies first, and on the Intel image --
+        # which cannot reach them at all -- that meant a source build of `cmake`
+        # 4.4.3 -> 4.5.1 that the step cap killed inside `make install`: the
+        # toolchain was left half-linked, `cmake` still answered, `ctest` did
+        # not, and Test died with `ctest: command not found` (exit 127) after a
+        # green build. The probe costs 20 seconds; the alternative costs a job.
+        if ! curl -sSf --max-time 20 -o /dev/null https://formulae.brew.sh/api/formula/qemu.json; then
+          echo "::warning::Homebrew's hosts are unreachable from this runner; the bare-metal boot tests skip here"
+          exit 0
+        fi
+        brew install qemu || echo "::warning::qemu could not be installed; the bare-metal boot tests skip here"
 
     - name: Restore QEMU (Windows)
       id: qemu-cache
