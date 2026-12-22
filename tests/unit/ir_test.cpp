@@ -501,3 +501,189 @@ print(total(4));
   ASSERT_TRUE(mutated);
   EXPECT_THROW(oskel::native::ir::verify(module), oskel::native::ir::IrError);
 }
+
+TEST(Ir, OptimizeFoldsAConstantChain) {
+  // `a * b + 1` over two locals is three folds: the multiply, the add, and the
+  // dead intermediates the two leave behind. The answer must be the one the VM
+  // computes, at the position the last fold happened.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn f(): int {
+  var a = 1;
+  var b = 2;
+  var c = a * b + 1;
+  return c;
+}
+print(f());
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* f = functionNamed(module, "f");
+  ASSERT_NE(f, nullptr);
+  EXPECT_EQ(countOps(*f, ir::Op::Bin), 0);
+  EXPECT_EQ(countOps(*f, ir::Op::ConstInt), 1);
+  ASSERT_EQ(f->blocks.size(), 1u);
+  const IrInst& ret = f->blocks[0].insts.back();
+  ASSERT_EQ(ret.op, ir::Op::Ret);
+  const IrValue& value = f->values[static_cast<std::size_t>(ret.operands[0])];
+  const IrInst& definition = f->blocks[static_cast<std::size_t>(value.defBlock)]
+                                 .insts[static_cast<std::size_t>(value.defIndex)];
+  EXPECT_EQ(definition.op, ir::Op::ConstInt);
+  EXPECT_EQ(definition.imm, 3);
+}
+
+TEST(Ir, OptimizeDoesNotFoldADivisionByZero) {
+  // The runtime raises on a zero divisor; folding would replace an error the
+  // program can catch with a constant.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn f(): int {
+  var a = 1;
+  var b = 0;
+  return a / b;
+}
+print(f());
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* f = functionNamed(module, "f");
+  ASSERT_NE(f, nullptr);
+  EXPECT_EQ(countOps(*f, ir::Op::Bin), 1);
+}
+
+TEST(Ir, OptimizePropagatesACopyIntoItsUses) {
+  // `p.name = "api"` leaves the compiler's result register holding the assigned
+  // value, which is one `Move`; the copy is the value it copies, so the move
+  // goes away and the `print` reads the constant directly.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+class P {
+  name: string = "";
+}
+let p = P();
+p.name = "api";
+print(p.name);
+)"));
+  oskel::native::ir::promote(module);
+  ASSERT_TRUE(hasOp(module, ir::Op::Move));
+  oskel::native::ir::optimize(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  EXPECT_FALSE(hasOp(module, ir::Op::Move));
+}
+
+TEST(Ir, OptimizeDropsADeadConstantAndKeepsTheCall) {
+  // A constant nothing reads disappears; a `Call` never does, because its side
+  // effects are the program.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn f(): int {
+  var unused = 7;
+  print("kept");
+  return 1;
+}
+f();
+)"));
+  oskel::native::ir::promote(module);
+  const IrFunction* before = functionNamed(module, "f");
+  ASSERT_NE(before, nullptr);
+  const int constantsBefore = countOps(*before, ir::Op::ConstInt);
+  oskel::native::ir::optimize(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* after = functionNamed(module, "f");
+  ASSERT_NE(after, nullptr);
+  EXPECT_EQ(countOps(*after, ir::Op::ConstInt), constantsBefore - 1);
+  EXPECT_EQ(countOps(*after, ir::Op::Call), 1);
+  EXPECT_EQ(countOps(*after, ir::Op::Ret), 1);
+}
+
+TEST(Ir, OptimizeKeepsEveryImpureInstruction) {
+  // The safety property of the dead-code pass: no instruction with an effect --
+  // a store, a call, a global write, a return -- may be dropped, whatever its
+  // result looks like.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+var seen = 0;
+fn bump(): int { seen = seen + 1; return seen; }
+fn f(): int {
+  var a = bump();
+  var b = a;
+  var unused = 9;
+  return b;
+}
+print(f());
+)"));
+  oskel::native::ir::promote(module);
+  const auto count = [](const IrModule& m, const std::string& name, ir::Op op) {
+    const IrFunction* function = functionNamed(m, name);
+    return function == nullptr ? -1 : countOps(*function, op);
+  };
+  const int storesBefore = count(module, "bump", ir::Op::StoreGlobal);
+  const int callsBefore = count(module, "bump", ir::Op::Call);
+  const int returnsBefore = count(module, "bump", ir::Op::Ret);
+  oskel::native::ir::optimize(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  EXPECT_EQ(count(module, "bump", ir::Op::StoreGlobal), storesBefore);
+  EXPECT_EQ(count(module, "bump", ir::Op::Call), callsBefore);
+  EXPECT_EQ(count(module, "bump", ir::Op::Ret), returnsBefore);
+}
+
+TEST(Ir, OptimizeMarksTheDumpAsOptimized) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn f(): int { return 1; }
+print(f());
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  const std::string text = oskel::native::ir::dump(module);
+  EXPECT_NE(text.find("; form: promoted ssa, optimized"), std::string::npos);
+}
+
+TEST(Ir, PromoteAndOptimizeKeepTheLoopVerifiable) {
+  // A phi survives the pass untouched: folding has nothing to say about a value
+  // two predecessors agree on.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = acc + i;
+    i = i + 1;
+  }
+  return acc;
+}
+print(total(5));
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* total = functionNamed(module, "total");
+  ASSERT_NE(total, nullptr);
+  EXPECT_EQ(countOps(*total, ir::Op::Phi), 2);
+}
+
+TEST(Ir, OptimizeKeepsTheRichProgramVerifiable) {
+  // The same families the lift test covers, through the whole pipeline: the
+  // clean-up passes may not leave a phi, a slot or a use the verifier rejects.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn twice(x: int): int { return x * 2; }
+class Point {
+  x: int;
+  y: int;
+  fn init(x: int, y: int) { self.x = x; self.y = y; }
+}
+let p = Point(1, 2);
+let items = [1, 2, 3];
+items.push(twice(p.x));
+var sum = 0;
+for item in items { sum = sum + item; }
+let found = p.y in items;
+let first = items[0];
+if (sum > 3) { sum = sum - first; }
+print(sum, found, items.length);
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  EXPECT_TRUE(hasOp(module, ir::Op::Iter));
+  EXPECT_TRUE(hasOp(module, ir::Op::MemberSet));
+  EXPECT_TRUE(hasOp(module, ir::Op::Call));
+  EXPECT_TRUE(hasOp(module, ir::Op::StoreGlobal));
+  EXPECT_FALSE(hasOp(module, ir::Op::Move));
+}

@@ -1389,9 +1389,16 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     and `Param` in the vocabulary, captured locals left in memory, the
     pre-store `nil` materialized from a must-analysis, the dead epilogue
     dropped, and `oskelc --emit-ir --promote` printing the result. Every
-    fixture in `tests/`, `examples/` and `std/` promotes and re-verifies. What
-    is left is the 1:1 x86-64 emitter behind a flag, gated on the 142 parity
-    fixtures and the 254 `native_build_*` files.
+    fixture in `tests/`, `examples/` and `std/` promotes and re-verifies. The
+    clean-up pass landed on top of it (`docs/aot-ir.md` §12.2): `optimize` folds
+    constants with the runtime's own rules (a zero divisor and `INT64_MIN / -1`
+    are left to the guards, `!` uses `Value::truthy`), propagates copies and
+    drops dead pure instructions, and
+    `oskelc --emit-ir --optimize` prints the result. Over 712 corpus files it
+    removes 1 492 701 of 8 071 192 promoted instructions (18.5%), 527 484 of
+    them propagated copies, and every file still verifies. What is left is the
+    1:1 x86-64 emitter behind a flag, gated on the 142 parity fixtures and the
+    254 `native_build_*` files.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 

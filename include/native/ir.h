@@ -153,6 +153,8 @@ struct Module {
   std::vector<Function> functions;
   /** Set by `promote`, so a dump says which form it printed. */
   bool promoted = false;
+  /** Set by `optimize`, which requires the promoted form. */
+  bool optimized = false;
 };
 
 /** A lift or verification failure, with the place it happened. */
@@ -220,6 +222,25 @@ void reindex(Function& function);
  * is still an address is one a closure or the caller can see.
  */
 void promote(Module& module);
+
+/**
+ * The first clean-up pass over the promoted form (docs/aot-ir.md §12):
+ * constant folding, copy propagation and dead-code elimination, to a fixed
+ * point, then `compactValues` and `reindex`.
+ *
+ * Nothing here is allowed to change observable behaviour, so every rule is the
+ * runtime's own: an `int` operation folds with the wrapping arithmetic the VM
+ * uses and a division by zero (or `INT64_MIN / -1`) is left alone rather than
+ * folded into the value the guard produces; `!x` folds on a constant because
+ * only `false` and `nil` are falsy; a `Move` becomes the value it copies; and
+ * an instruction is dropped only when its result is unused, it cannot raise and
+ * it is on the pure list (a constant, a `Move`, a `Cmp`, a `Un` or a `Phi`), so
+ * no allocation and no side effect disappears.
+ *
+ * `module` must already be promoted; a function with no phis and no slots is
+ * accepted as it is.
+ */
+void optimize(Module& module);
 
 /**
  * The dominator tree of one function, by block index.

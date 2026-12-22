@@ -100,6 +100,38 @@ if(NOT promoted_written STREQUAL promoted)
   message(FATAL_ERROR "emit_ir --promote -o: the file and stdout disagree")
 endif()
 
+# `--optimize` runs the clean-up passes over the promoted form: the header says
+# so, the copy a member write leaves behind is gone, and the dump still
+# verifies (a failure there exits 1 with the verifier's message).
+execute_process(
+  COMMAND "${OSKELC}" --emit-ir --optimize "${source}"
+  OUTPUT_VARIABLE optimized
+  ERROR_VARIABLE optimized_err
+  RESULT_VARIABLE optimized_rc)
+if(NOT optimized_rc EQUAL 0)
+  message(FATAL_ERROR "emit_ir --optimize: exit ${optimized_rc}\n${optimized_err}")
+endif()
+if(NOT optimized MATCHES "; form: promoted ssa, optimized")
+  message(FATAL_ERROR "emit_ir --optimize: no optimized header in\n${optimized}")
+endif()
+if(optimized MATCHES "= move")
+  message(FATAL_ERROR "emit_ir --optimize: a copy survived in\n${optimized}")
+endif()
+if(optimized MATCHES "reg\\.addr|local\\.addr|\n    (load|store) %")
+  message(FATAL_ERROR "emit_ir --optimize: a slot survived in\n${optimized}")
+endif()
+if(NOT optimized MATCHES "call argc=")
+  message(FATAL_ERROR "emit_ir --optimize: no call in\n${optimized}")
+endif()
+if(optimized STREQUAL promoted)
+  message(FATAL_ERROR "emit_ir --optimize: the optimized dump equals the promoted one")
+endif()
+# `--optimize` implies the promotion: it is not a second way of printing the
+# memory form.
+if(NOT optimized MATCHES "; form: promoted ssa")
+  message(FATAL_ERROR "emit_ir --optimize: the promotion was skipped")
+endif()
+
 # `-o` writes the same text stdout printed.
 set(dump "${CMAKE_CURRENT_BINARY_DIR}/emit_ir.dump")
 execute_process(
