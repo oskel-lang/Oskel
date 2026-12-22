@@ -128,11 +128,29 @@ other local becomes SSA values, which is the `mem2reg` step of §12.
 
 ## 6. Values, not registers
 
-A `Bytecode` register is a slot the compiler reuses; the IR has no slots. The
-consequence is that the frame's 16-byte register file stops being the model and
+A `Bytecode` register is a slot the compiler reuses; the IR ends with values.
+The lift itself is *memory SSA* -- one address value per register and per local
+cell, and the traffic through it is an explicit `load`/`store` -- because that
+is the form the promotion can be checked against: `mem2reg` (§12) proves which
+slots are single-definition and dominated, and only then does the slot
+disappear. Building the promotion into the lift would hide the reuse the
+analysis exists to prove, and a wrong promotion would be indistinguishable from
+a wrong lift.
+
+Once promoted, the frame's 16-byte register file stops being the model and
 becomes one possible allocation: a value the allocator cannot colour keeps a
 slot, exactly as `RegisterPlan` does today, and a value it can colour lives in
 a machine register or an XMM register.
+
+### Unreachable blocks
+
+The compiler emits a dead epilogue after a `return` (`const.nil; store; load;
+ret`) that no edge reaches, so a function's block list routinely holds a block
+the CFG cannot enter. The verifier does not reject it: an unreachable block has
+no `idom`, every definition dominates it vacuously, and the pass that allocates
+**drops** it before it does anything else. Tightening the dominance rule here
+was tried and rejects 433 of the corpus's 538 files -- the rule is not the
+place to catch a dead block.
 
 ## 7. Effects and ordering
 
@@ -274,7 +292,8 @@ compile does not build it and the shipped image is unchanged.
 | Phase | Deliverable | Gate |
 |---|---|---|
 | 0 | `perf record` on the 35 s lowering (BACKLOG §6 item 68) and a runtime profile of `classes`/`arrays` | **done for the lowering**: `gprof` named two quadratic passes, both fixed, 35 847 ms -> 1 722 ms with a byte-identical object (§6 #68 is closed). The runtime half of the profile is still open. |
-| 1 | IR + verifier + 1:1 x86-64 emitter + `--emit-ir`, no optimizations, behind an internal flag | 142 `oskel_aot_parity_fixtures` and the 254 `native_build_*` files green; `message_parity`, `builtin_catalogue`, `method_parity` green; image identical or an explicit re-baseline list; the verifier accepts every fixture's IR |
+| 1a | the lift + the verifier + `--emit-ir`, memory SSA, no emitter | **done**: every fixture in `tests/`, `examples/` and `std/` lifts and verifies (`ir_test`, `emit_ir`); 342 600 lines of IR for `native_build_ui.oskl` in 1.1 s |
+| 1b | `mem2reg` and `phi` construction, then a 1:1 x86-64 emitter, behind an internal flag | 142 `oskel_aot_parity_fixtures` and the 254 `native_build_*` files green; `message_parity`, `builtin_catalogue`, `method_parity` green; image identical or an explicit re-baseline list |
 | 2 | port the passes of §12 one by one, delete the bytecode version | parity plus no benchmark regression |
 | 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target), `arrays` <= 4 ms, `arith` not worse, `classes` <= 30 ms |
 | 4 | arm64 and WASM consume the same IR | one place per optimization; arm64 stops starting from the slow baseline |

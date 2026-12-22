@@ -1378,9 +1378,15 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     §5.1/§6, and no `clang`/`llc` step enters the build. Phase 0's lowering half
     is done: `gprof` named two quadratic passes, both fixed (35 847 ms ->
     1 648 ms, byte-identical object), and §6 #68 is closed; the runtime half --
-    a profile of the `classes` and `arrays` rows -- is still open. Phase 1 is
-    the IR plus its verifier plus a 1:1 x86-64 emitter and `--emit-ir` behind a
-    flag, gated on the 142 parity fixtures and the 254 `native_build_*` files.
+    a profile of the `classes` and `arrays` rows -- is still open. Phase 1a has
+    landed: `include/native/ir.h` + `src/frontend/native/ir.cpp` lift the chunk
+    to memory SSA (one address value per register and per local cell, explicit
+    `load`/`store`), `verify` checks the structure, dominance and the source
+    position of every instruction that may raise, and `oskelc --emit-ir` prints
+    it (`ir_test`, `emit_ir`); every fixture in `tests/`, `examples/` and `std/`
+    lifts and verifies. What is left is 1b: `mem2reg` with `phi`
+    construction, then a 1:1 x86-64 emitter behind a flag, gated on the 142
+    parity fixtures and the 254 `native_build_*` files.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
