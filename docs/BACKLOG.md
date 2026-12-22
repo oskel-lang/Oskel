@@ -1098,7 +1098,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       through the compiler's prologue and epilogue, so `ret`/`leave` is still
       rejected. Labels and branches themselves landed in PHASE 16.1, so a poll
       loop no longer needs them.
-    - RIP-relative operands and a symbol operand (`call printf`). Indexed
+    - RIP-relative operands. A symbol operand of `call` works (PHASE 16.2): a
+      bare name that is not a register is an external C symbol, the body emits
+      one `callExternal` relocation, and a freestanding destination refuses it
+      by name because it has no linker to fill the displacement. Indexed
       memory operands (`[rax+rbx*8+16]`) now work in `mov` and `lea`; the
       scale is 1/2/4/8 and `rsp`/`r12` cannot be an index.
     - The aggregate and floating-point ABI is in the body contract: a

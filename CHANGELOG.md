@@ -77,6 +77,14 @@ may change between minor versions.
   complement; the floating-point pair goes through the bit-cast builtins, so
   the host's byte order never reaches the value. `tests/67_std_bytes.oskl` and
   `tests/native_build_bytes.oskl` pin the VM, native and WebAssembly output.
+- **`asm fn` may call an external C symbol.** A bare name that is not a
+  register (`call abs`) is an undefined symbol, and the body carries the same
+  `callExternal` relocation the `extern "C"` thunk does, so the host linker
+  fills the displacement. It is a hosted-only shape: a freestanding image has
+  no linker, so `oskel build` refuses the body by name with exit 65 instead of
+  emitting a call to nothing. `tests/asm_call_symbol.oskl` runs the golden
+  output through `oskel build --mode hosted`, and
+  `tests/asm_call_symbol_freestanding.oskl` pins the refusal.
 - **`std.ui`: pointer feedback.** `ui.cursorAt(root, x, y)` answers the cursor
   kind for a point -- `pointer` over anything that can be activated, `text`
   over a text entry, `not-allowed` over a disabled control and `default`

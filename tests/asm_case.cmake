@@ -24,8 +24,16 @@ endif()
 set(out "${CMAKE_CURRENT_BINARY_DIR}/${OSKEL_TEST_NAME}${exe_suffix}")
 file(REMOVE "${out}")
 
+# `-DOSKEL_MODE=hosted` builds a hosted image, which is what an `asm fn` body
+# that calls an external C symbol needs; the static-image check below applies
+# to a freestanding one only.
+set(mode_args "")
+if(DEFINED OSKEL_MODE AND NOT OSKEL_MODE STREQUAL "")
+  set(mode_args --mode "${OSKEL_MODE}")
+endif()
+
 execute_process(
-  COMMAND "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" -o "${out}"
+  COMMAND "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" -o "${out}" ${mode_args}
   RESULT_VARIABLE build_exit
   OUTPUT_VARIABLE build_stdout
   ERROR_VARIABLE build_stderr
@@ -58,7 +66,7 @@ if(NOT run_stdout STREQUAL expected_stdout)
     "--- expected ---\n${expected_stdout}\n--- binary ---\n${run_stdout}")
 endif()
 
-if(UNIX)
+if(UNIX AND NOT OSKEL_MODE STREQUAL "hosted")
   execute_process(
     COMMAND ldd "${out}"
     RESULT_VARIABLE ldd_exit
