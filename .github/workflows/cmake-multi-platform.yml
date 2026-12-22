@@ -26,6 +26,8 @@ jobs:
   build:
     if: github.event.action != 'closed'
     runs-on: ${{ matrix.os }}
+    # Build 90 + Test 150 + the installs; a job that outlives this is wedged.
+    timeout-minutes: 330
 
     strategy:
       # Set fail-fast to false to ensure that feedback is delivered for all matrix combinations. Consider changing this to true when your workflow is stable.

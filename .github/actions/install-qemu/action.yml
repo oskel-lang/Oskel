@@ -22,6 +22,14 @@ runs:
 
     - name: Install QEMU (macOS)
       if: runner.os == 'macOS'
+      # A runner that cannot reach Homebrew's hosts cannot install it: `curl`
+      # times out on every resource for half an hour. The boot tests then skip
+      # instead of the job dying for an emulator -- the step stays red in the
+      # log, and the warning below names the gap.
+      # A composite action's steps take no `timeout-minutes` (GitHub rejects
+      # the whole workflow), so the bound comes from `brew`'s own curl retries
+      # and the job-level cap.
+      continue-on-error: true
       shell: bash
       env:
         HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -81,4 +89,11 @@ runs:
 
     - name: Require QEMU in the boot tests
       shell: bash
-      run: echo "OSKEL_REQUIRE_QEMU=1" >> "$GITHUB_ENV"
+      run: |
+        if command -v qemu-system-x86_64 >/dev/null 2>&1 \
+           || [ -n "$(find '/c/Program Files' -maxdepth 2 \
+                -iname 'qemu-system-x86_64.exe' 2>/dev/null | head -n 1)" ]; then
+          echo "OSKEL_REQUIRE_QEMU=1" >> "$GITHUB_ENV"
+        else
+          echo "::warning::qemu-system-x86_64 is not installed; the bare-metal boot tests skip on this runner"
+        fi
