@@ -77,14 +77,21 @@ def exercise(command: list[str], cert: str, key: str,
         env=env,
     )
     try:
-        deadline = time.time() + 10
+        # A sanitizer build starts the VM ten to twenty times slower than a
+        # release one; 10 s was enough on a developer machine and not on the
+        # ASan shard. The deadline only bounds a real hang.
+        deadline = time.time() + 60
         while True:
             try:
                 raw = socket.create_connection(("127.0.0.1", port), timeout=2)
                 break
             except OSError:
                 if process.poll() is not None or time.time() >= deadline:
-                    stdout, stderr = process.communicate(timeout=5)
+                    # Draining the pipes of a process that is still running
+                    # waits for its EOF and hides the reason: stop it first.
+                    if process.poll() is None:
+                        process.kill()
+                    stdout, stderr = process.communicate(timeout=10)
                     raise RuntimeError(
                         "the server did not start:\n" + stdout + stderr
                     ) from None
