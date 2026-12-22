@@ -439,6 +439,15 @@ may change between minor versions.
 - **An annotation argument accepts `:` as well as `=`.** `@Route(path: "/x")`
   parses like `@Route(path = "/x")`, matching map literals; `=` stays
   canonical, and both build the same annotation model.
+- **The AOT IR emitter lowers closures and the cells a captured local lives
+  in**, which is the callback surface: a lambda that reads (or mutates) an
+  enclosing binding, two closures over one binding, a re-declaration inside a
+  loop body, a nested re-export and the `map`/`each`/`filter`/`sort` callbacks.
+  `$OSKEL_IR_EMIT=1` now prints the same bytes as the VM and as the
+  bytecode-emitted image for 213 of the corpus's fixtures (109 before), with
+  none diverging and every unlowered row still refused by name with exit 65.
+  No user-visible change: the flag is internal and off by default, so every
+  image is byte-identical.
 
 ### Deprecated
 - **`trait` in favour of `interface`, and `extern "C" fn` in favour of
@@ -476,6 +485,7 @@ may change between minor versions.
   is `UNWIND_ARM64_MODE_FRAME`, and the unwinder's `sp = x29` rule means the
   encoding needs no stack size, so a frame of any size is described exactly. The
   x86-64 object and image stay byte for byte.
+
 ### Fixed
 - **A canonical member spelling compiled as a call and was rejected as a
   value.** `"12".parseIntAtByte(0)` resolved the alias, but

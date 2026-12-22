@@ -1463,11 +1463,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     body from the IR (`emitIrBody`/`emitIrFunctionBody`), sharing every other
     step of the image with the bytecode path, and the collection slice has
     landed on top of it (§13.4): `new.table`, `index.get`/`set`,
-    `member.get`/`set` and `iter`, which is the whole container surface. Over
-    the 419 fixtures this host runs on the VM, 109 print identically, 310 are
-    refused by name with exit 65 and none diverges; a capturing closure (173,
-    which is what the callback methods need), the unbound class method body
-    (60), `args` (6) and a variadic proto (4) are the next rows. The corpus
+    `member.get`/`set` and `iter`, which is the whole container surface, and the
+    closure slice on top of that (§13.5): a `closure` with captures,
+    `upval.get`/`upval.set` and the cell a captured local lives in (`local.decl`
+    binds a fresh cell; `load`/`store` go through it). Over the 419 fixtures
+    this host runs on the VM, 213 print identically, 209 are refused by name
+    with exit 65 and none diverges; a variadic proto (75, whose packed-extras
+    parameter is a second entry ABI), the unbound class method body (63) and
+    `args` (7) are the next rows. The corpus
     sweep that measured this is what found two defects the slice's own fixture
     could not see: the x86-64 string binder table was two names short of
     `include/native/methods.h` (the selector fallthrough answered

@@ -75,13 +75,14 @@ if(NOT ir_out STREQUAL reference)
 endif()
 
 # A row outside the slice is refused with the exit code the CLI documents for a
-# lowering failure, and the reason names it. A closure that captures an upvalue
-# is the row §13.2 records as unlowered (`CLOSURE` over a cell); an array
-# literal used to be, and slice 2 made it a supported row, so this check is what
-# keeps a refusal from becoming a mis-compiled image when the slice grows.
+# lowering failure, and the reason names it. A class whose method table is
+# shared (no `init`) stores unbound bodies, and that is the row §13.2 records as
+# unlowered. Two earlier samples graduated -- an array literal became a
+# supported row in slice 2 and a capturing closure in slice 3 -- so this check
+# is what keeps a refusal from becoming a mis-compiled image when a slice grows.
 set(unsupported "${BUILD_DIR}/${FIXTURE}-unsupported.oskl")
 file(WRITE "${unsupported}"
-  "fn make(): int {\n  let n = 2;\n  let g = () => n + 1;\n  return g();\n}\nprint(make());\n")
+  "class Counter {\n  value: int = 0;\n\n  fn bump(): int {\n    return self.value + 1;\n  }\n}\n\nlet c = Counter();\nprint(c.bump());\n")
 file(REMOVE "${BUILD_DIR}/${FIXTURE}-unsupported")
 execute_process(
   COMMAND "${CMAKE_COMMAND}" -E env "OSKEL_IR_EMIT=1" "${OSKEL_EXE}" build -o

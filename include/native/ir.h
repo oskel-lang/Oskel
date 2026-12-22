@@ -50,8 +50,17 @@ enum class Op : std::uint8_t {
    * (`demotePhis` does it for every phi), and the numbering is its own space.
    */
   SlotAddr,
-  Load,         // results[0] = *operands[0]
-  Store,        // *operands[1] = operands[0]
+  Load,   // results[0] = *operands[0]
+  Store,  // *operands[1] = operands[0]
+  /**
+   * operands[0] binds a *fresh* cell for local `imm`. The local is captured by
+   * a child closure, so it lives in a 16-byte arena cell the closure shares
+   * rather than in the frame; a later `Store` through the same address writes
+   * into that cell. Keeping declaration and assignment apart is what makes a
+   * loop body that re-declares the variable shadow the binding an earlier
+   * closure captured, which is exactly what the bytecode's `DECLLOCAL` does.
+   */
+  DeclLocal,
   ConstInt,     // results[0] = imm
   ConstDouble,  // results[0] = fimm
   /**

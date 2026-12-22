@@ -365,6 +365,29 @@ print(total(4));
   }
 }
 
+TEST(Ir, ADeclLocalOfACapturedSlotBindsACell) {
+  // `DECLLOCAL` and `SETLOCAL` are the same instruction, so the lift has to tell
+  // a fresh binding from a re-assignment: only the captured local's declaration
+  // creates a cell (`local.decl`), and the plain assignment beside it stays a
+  // store into the address.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn counter(): fn(): int {
+  var count = 0;
+  var plain = 1;
+  let read = () => count;
+  count = plain;
+  return read;
+}
+let c = counter();
+print(c());
+)"));
+  const IrFunction* counter = functionNamed(module, "counter");
+  ASSERT_NE(counter, nullptr);
+  EXPECT_EQ(countOps(*counter, ir::Op::DeclLocal), 1);
+  EXPECT_GT(countOps(*counter, ir::Op::Store), 0);
+  EXPECT_FALSE(counter->capturedLocals.empty());
+}
+
 TEST(Ir, PromoteKeepsACapturedLocalInMemory) {
   // The closure holds the cell, so `count` must stay an address: promoting it
   // would leave the closure reading storage nothing writes.
@@ -384,8 +407,10 @@ print(c());
   EXPECT_NO_THROW(oskel::native::ir::verify(module));
   const IrFunction* after = functionNamed(module, "counter");
   ASSERT_NE(after, nullptr);
+  // The declaration binds the cell, so it is a `local.decl` rather than the
+  // `store` an uncaptured declaration lowers to.
   EXPECT_TRUE(hasOpIn(*after, ir::Op::LocalAddr));
-  EXPECT_TRUE(hasOpIn(*after, ir::Op::Store));
+  EXPECT_TRUE(hasOpIn(*after, ir::Op::DeclLocal));
 }
 
 TEST(Ir, PromoteMaterializesNilForASlotWithNoReachingStore) {

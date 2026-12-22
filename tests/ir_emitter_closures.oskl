@@ -1,0 +1,108 @@
+// The AOT IR emitter's third slice: a closure that captures an upvalue.
+//
+// A captured local lives in an arena cell the closure shares, so the IR models
+// it as a `local.decl` (a fresh cell) plus loads and stores *through* the
+// address, and a `closure` copies the cell pointer into its upvalue. The shapes
+// below are the ones each half of that can break:
+//
+//   * a read of a captured local (`n + 1`),
+//   * a write through the cell (`count()` mutating its binding),
+//   * two closures over one cell, so a write in one is visible in the other,
+//   * a re-declaration in a loop body, which binds a *fresh* cell and must not
+//     write the binding an earlier closure kept,
+//   * a nested closure re-exporting its parent's upvalue,
+//   * a captured parameter,
+//   * a capture read and written by a callback the collection methods call, and
+//   * a capture stored past the frame that created it.
+
+fn adder(n: int): fn(int): int {
+  return (x) => x + n;
+}
+
+fn counter(start: int): map {
+  let n = start;
+  let bump = () => {
+    n = n + 1;
+    return n;
+  };
+  let read = () => n;
+  return { bump: bump, read: read };
+}
+
+fn reexported(n: int): fn(): int {
+  let outer = () => {
+    let inner = () => n * 2;
+    return inner();
+  };
+  return outer;
+}
+
+fn makePair(): array {
+  let out = [];
+  var i = 0;
+  while (i < 3) {
+    let held = i * 10;
+    out.push(() => held);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn main(): void {
+  let add5 = adder(5);
+  print(add5(37));
+
+  let c = counter(10);
+  print(c.read());
+  print(c.bump());
+  print(c.bump());
+  print(c.read());
+
+  let twice = reexported(21);
+  print(twice());
+
+  let pair = makePair();
+  print(pair[0]() + pair[1]() + pair[2]());
+
+  let factor = 3;
+  let scaled = [1, 2, 3, 4].map((x) => x * factor);
+  print(scaled);
+
+  var hits = 0;
+  [1, 2, 3, 4, 5].each((x) => {
+    if (x % 2 == 1) {
+      hits = hits + 1;
+    }
+  });
+  print(hits);
+
+  let limit = 3;
+  print([7, 1, 5, 2].filter((x) => x > limit));
+
+  let stored = [];
+  var tag = "kept";
+  stored.push(() => tag);
+  tag = "changed";
+  print(stored[0]());
+
+  let threshold = 2;
+  let sorted = [5, 1, 4, 2, 3].sort((a, b) => {
+    let left = a < threshold;
+    let right = b < threshold;
+    if (left != right) {
+      return left;
+    }
+    return a < b;
+  });
+  print(sorted);
+
+  var calls = 0;
+  let counted = (() => {
+    calls = calls + 1;
+    return calls;
+  })();
+  print(counted);
+  print(calls);
+}
+
+main();
