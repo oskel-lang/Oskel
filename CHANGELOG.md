@@ -477,6 +477,14 @@ may change between minor versions.
   encoding needs no stack size, so a frame of any size is described exactly. The
   x86-64 object and image stay byte for byte.
 ### Fixed
+- **The x86-64 bound-method table bound the wrong body for a string method.**
+  The binder's string list carried 22 of `include/native/methods.h`'s 24 names,
+  and the selector fallthrough answered `parseIntAt` and `parseDoubleAt` with
+  the last entry's body, so `"12".parseIntAt(0)` ran `byteSlice` and every
+  program that read one failed with `method is not available in this image` --
+  in the interpreter and in a compiled image alike. `method_parity` now reads
+  the four x86-64 tables as well as the VM's binders and compares them with the
+  vocabulary.
 - **The sanitizer job runs the suite in the time it has, and `std_docs` is out of
   the GC-stress run.** A sanitized Debug build needs minutes for one `ui` AOT
   fixture (35 s of pure lowering in Release) and `oskelp.end_to_end` spawns
