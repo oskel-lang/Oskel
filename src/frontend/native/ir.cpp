@@ -1550,6 +1550,381 @@ void promote(Module& module) {
   module.promoted = true;
 }
 
+namespace {
+
+/**
+ * The constant a value holds, when its definition is a constant of that kind.
+ * A pass may only fold what the lift proved, so this asks the defining
+ * instruction rather than a type table.
+ */
+bool constantOf(const Function& function, int value, Op kind, Inst& out) {
+  if (value < 0 || static_cast<std::size_t>(value) >= function.values.size()) return false;
+  const Value& definition = function.values[static_cast<std::size_t>(value)];
+  if (definition.defBlock < 0 || definition.defIndex < 0) return false;
+  if (static_cast<std::size_t>(definition.defBlock) >= function.blocks.size()) return false;
+  const Block& block = function.blocks[static_cast<std::size_t>(definition.defBlock)];
+  if (static_cast<std::size_t>(definition.defIndex) >= block.insts.size()) return false;
+  const Inst& inst = block.insts[static_cast<std::size_t>(definition.defIndex)];
+  if (inst.op != kind) return false;
+  out = inst;
+  return true;
+}
+
+bool intConstantOf(const Function& function, int value, std::int64_t& out) {
+  Inst inst;
+  if (!constantOf(function, value, Op::ConstInt, inst)) return false;
+  out = inst.imm;
+  return true;
+}
+
+bool boolConstantOf(const Function& function, int value, bool& out) {
+  Inst inst;
+  if (!constantOf(function, value, Op::ConstBool, inst)) return false;
+  out = inst.imm != 0;
+  return true;
+}
+
+bool nilConstantOf(const Function& function, int value) {
+  Inst inst;
+  return constantOf(function, value, Op::ConstNil, inst);
+}
+
+bool stringConstantOf(const Function& function, int value, std::string& out) {
+  Inst inst;
+  if (!constantOf(function, value, Op::ConstStr, inst)) return false;
+  out = inst.text;
+  return true;
+}
+
+bool doubleConstantOf(const Function& function, int value, double& out) {
+  Inst inst;
+  if (!constantOf(function, value, Op::ConstDouble, inst)) return false;
+  out = inst.fimm;
+  return true;
+}
+
+// The VM's `int` arithmetic wraps: `ops::binary` goes through `uint64_t` so the
+// signed overflow is defined, and the fold has to produce the same bits.
+std::int64_t wrapAdd(std::int64_t a, std::int64_t b) {
+  return static_cast<std::int64_t>(static_cast<std::uint64_t>(a) + static_cast<std::uint64_t>(b));
+}
+std::int64_t wrapSub(std::int64_t a, std::int64_t b) {
+  return static_cast<std::int64_t>(static_cast<std::uint64_t>(a) - static_cast<std::uint64_t>(b));
+}
+std::int64_t wrapMul(std::int64_t a, std::int64_t b) {
+  return static_cast<std::int64_t>(static_cast<std::uint64_t>(a) * static_cast<std::uint64_t>(b));
+}
+
+void makeConstantInt(Inst& inst, std::int64_t value) {
+  inst.op = Op::ConstInt;
+  inst.imm = value;
+  inst.operands.clear();
+  inst.mayRaise = false;
+}
+
+void makeConstantBool(Inst& inst, bool value) {
+  inst.op = Op::ConstBool;
+  inst.imm = value ? 1 : 0;
+  inst.operands.clear();
+  inst.mayRaise = false;
+}
+
+void makeConstantDouble(Inst& inst, double value) {
+  inst.op = Op::ConstDouble;
+  inst.fimm = value;
+  inst.operands.clear();
+  inst.mayRaise = false;
+}
+
+bool foldBin(const Function& function, Inst& inst) {
+  if (inst.operands.size() != 2) return false;
+  std::int64_t a = 0;
+  std::int64_t b = 0;
+  if (!intConstantOf(function, inst.operands[0], a)) return false;
+  if (!intConstantOf(function, inst.operands[1], b)) return false;
+  switch (static_cast<BinOp>(inst.imm)) {
+    case BinOp::Add:
+      makeConstantInt(inst, wrapAdd(a, b));
+      return true;
+    case BinOp::Sub:
+      makeConstantInt(inst, wrapSub(a, b));
+      return true;
+    case BinOp::Mul:
+      makeConstantInt(inst, wrapMul(a, b));
+      return true;
+    case BinOp::Div:
+      // The runtime raises on a zero divisor and guards `INT64_MIN / -1`; a
+      // fold would replace an error (or the guard's value) with a constant.
+      if (b == 0 || (a == INT64_MIN && b == -1)) return false;
+      makeConstantInt(inst, a / b);
+      return true;
+    case BinOp::Mod:
+      if (b == 0 || (a == INT64_MIN && b == -1)) return false;
+      makeConstantInt(inst, a % b);
+      return true;
+    case BinOp::Band:
+      makeConstantInt(inst, a & b);
+      return true;
+    case BinOp::Bor:
+      makeConstantInt(inst, a | b);
+      return true;
+    case BinOp::Bxor:
+      makeConstantInt(inst, a ^ b);
+      return true;
+    default:
+      // `Pow` is a floating operation, and a shift's count semantics (a negative
+      // or wide count) belong to the helper, not to this fold.
+      return false;
+  }
+}
+
+bool foldCmp(const Function& function, Inst& inst) {
+  if (inst.operands.size() != 2) return false;
+  const CmpOp op = static_cast<CmpOp>(inst.imm);
+  const int left = inst.operands[0];
+  const int right = inst.operands[1];
+  std::int64_t a = 0;
+  std::int64_t b = 0;
+  if (intConstantOf(function, left, a) && intConstantOf(function, right, b)) {
+    bool result = false;
+    switch (op) {
+      case CmpOp::Eq:
+        result = a == b;
+        break;
+      case CmpOp::Ne:
+        result = a != b;
+        break;
+      case CmpOp::Lt:
+        result = a < b;
+        break;
+      case CmpOp::Le:
+        result = a <= b;
+        break;
+      case CmpOp::Gt:
+        result = a > b;
+        break;
+      case CmpOp::Ge:
+        result = a >= b;
+        break;
+    }
+    makeConstantBool(inst, result);
+    return true;
+  }
+  // Equality is the only comparison two non-numbers share, and each kind
+  // answers it its own way: a bool by value, nil equals nil, a string by
+  // content, a double by its number. A mixed pair is not equal, which the lift
+  // cannot prove for a constant of each side, so it is left alone.
+  if (op != CmpOp::Eq && op != CmpOp::Ne) return false;
+  bool equal = false;
+  bool first = false;
+  bool second = false;
+  std::string firstText;
+  std::string secondText;
+  double x = 0.0;
+  double y = 0.0;
+  if (boolConstantOf(function, left, first) && boolConstantOf(function, right, second)) {
+    equal = first == second;
+  } else if (nilConstantOf(function, left) && nilConstantOf(function, right)) {
+    equal = true;
+  } else if (stringConstantOf(function, left, firstText) &&
+             stringConstantOf(function, right, secondText)) {
+    equal = firstText == secondText;
+  } else if (doubleConstantOf(function, left, x) && doubleConstantOf(function, right, y)) {
+    equal = x == y;
+  } else {
+    return false;
+  }
+  makeConstantBool(inst, op == CmpOp::Eq ? equal : !equal);
+  return true;
+}
+
+bool foldUn(const Function& function, Inst& inst) {
+  if (inst.operands.size() != 1) return false;
+  const int operand = inst.operands[0];
+  switch (static_cast<UnaryOp>(inst.imm)) {
+    case UnaryOp::Negate: {
+      std::int64_t value = 0;
+      if (intConstantOf(function, operand, value)) {
+        makeConstantInt(inst, wrapSub(0, value));
+        return true;
+      }
+      double number = 0.0;
+      if (doubleConstantOf(function, operand, number)) {
+        makeConstantDouble(inst, -number);
+        return true;
+      }
+      return false;
+    }
+    case UnaryOp::Not: {
+      // Only `false` and `nil` are falsy (`Value::truthy`), so a constant of
+      // any other kind answers `false` without asking the runtime.
+      bool value = false;
+      if (boolConstantOf(function, operand, value)) {
+        makeConstantBool(inst, !value);
+        return true;
+      }
+      std::int64_t integer = 0;
+      double number = 0.0;
+      std::string text;
+      const bool isNil = nilConstantOf(function, operand);
+      if (isNil || intConstantOf(function, operand, integer) ||
+          doubleConstantOf(function, operand, number) ||
+          stringConstantOf(function, operand, text)) {
+        makeConstantBool(inst, isNil);
+        return true;
+      }
+      return false;
+    }
+    case UnaryOp::BitNot: {
+      std::int64_t value = 0;
+      if (!intConstantOf(function, operand, value)) return false;
+      makeConstantInt(inst, ~value);
+      return true;
+    }
+  }
+  return false;
+}
+
+bool foldConstants(Function& function) {
+  bool changed = false;
+  for (Block& block : function.blocks) {
+    for (Inst& inst : block.insts) {
+      switch (inst.op) {
+        case Op::Bin:
+          changed = foldBin(function, inst) || changed;
+          break;
+        case Op::Cmp:
+          changed = foldCmp(function, inst) || changed;
+          break;
+        case Op::Un:
+          changed = foldUn(function, inst) || changed;
+          break;
+        default:
+          break;
+      }
+    }
+  }
+  return changed;
+}
+
+int resolveCopy(const std::vector<int>& replaced, int value) {
+  int current = value;
+  // A `Move` chain is acyclic in SSA (the source is defined before the move),
+  // but a malformed module could still loop; the bound makes the walk total.
+  for (std::size_t steps = 0; steps < replaced.size(); ++steps) {
+    if (current < 0 || static_cast<std::size_t>(current) >= replaced.size()) break;
+    const int next = replaced[static_cast<std::size_t>(current)];
+    if (next < 0) break;
+    current = next;
+  }
+  return current;
+}
+
+bool propagateCopies(Function& function) {
+  std::vector<int> replaced(function.values.size(), -1);
+  bool any = false;
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      if (inst.op != Op::Move || inst.results.size() != 1 || inst.operands.size() != 1) continue;
+      replaced[static_cast<std::size_t>(inst.results[0])] = inst.operands[0];
+      any = true;
+    }
+  }
+  if (!any) return false;
+  for (Block& block : function.blocks) {
+    for (Inst& inst : block.insts) {
+      for (int& operand : inst.operands) operand = resolveCopy(replaced, operand);
+    }
+    std::vector<Inst> kept;
+    kept.reserve(block.insts.size());
+    for (Inst& inst : block.insts) {
+      if (inst.op == Op::Move && inst.results.size() == 1 && inst.operands.size() == 1) continue;
+      kept.push_back(std::move(inst));
+    }
+    block.insts = std::move(kept);
+  }
+  return true;
+}
+
+/**
+ * Whether an instruction is safe to drop when nothing reads its result: no side
+ * effect, no allocation and no runtime error the program could observe. The
+ * list is deliberately short -- an operation that allocates (a string
+ * concatenation) or raises is never on it.
+ */
+bool droppable(const Inst& inst) {
+  if (inst.results.empty() || inst.mayRaise) return false;
+  switch (inst.op) {
+    case Op::ConstInt:
+    case Op::ConstDouble:
+    case Op::ConstStr:
+    case Op::ConstBool:
+    case Op::ConstNil:
+    case Op::Move:
+    case Op::Cmp:
+    case Op::Un:
+    case Op::Phi:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool eliminateDeadCode(Function& function) {
+  bool changed = false;
+  bool again = true;
+  while (again) {
+    again = false;
+    std::vector<bool> used(function.values.size(), false);
+    for (const Block& block : function.blocks) {
+      for (const Inst& inst : block.insts) {
+        for (int operand : inst.operands) {
+          if (operand >= 0 && static_cast<std::size_t>(operand) < used.size())
+            used[static_cast<std::size_t>(operand)] = true;
+        }
+      }
+    }
+    for (Block& block : function.blocks) {
+      std::vector<Inst> kept;
+      kept.reserve(block.insts.size());
+      for (Inst& inst : block.insts) {
+        bool dead = droppable(inst);
+        for (int result : inst.results) {
+          if (result < 0 || static_cast<std::size_t>(result) >= used.size()) continue;
+          if (used[static_cast<std::size_t>(result)]) dead = false;
+        }
+        if (!dead) {
+          kept.push_back(std::move(inst));
+          continue;
+        }
+        again = true;
+        changed = true;
+      }
+      block.insts = std::move(kept);
+    }
+  }
+  return changed;
+}
+
+void optimizeFunction(Function& function) {
+  if (function.blocks.empty()) return;
+  bool changed = true;
+  while (changed) {
+    changed = foldConstants(function);
+    changed = propagateCopies(function) || changed;
+  }
+  eliminateDeadCode(function);
+  compactValues(function);
+  reindex(function);
+}
+
+}  // namespace
+
+void optimize(Module& module) {
+  for (Function& function : module.functions) optimizeFunction(function);
+  module.optimized = true;
+}
+
 void verify(const Module& module) {
   for (const Function& function : module.functions) {
     if (function.blocks.empty()) fail("function has no blocks", function.name);
@@ -1672,7 +2047,9 @@ void verify(const Module& module) {
 std::string dump(const Module& module) {
   std::string out;
   out += "; oskel IR (docs/aot-ir.md) -- module " + module.name + "\n";
-  out += "; form: " + std::string(module.promoted ? "promoted ssa" : "memory ssa") + "\n";
+  std::string form = module.promoted ? "promoted ssa" : "memory ssa";
+  if (module.optimized) form += ", optimized";
+  out += "; form: " + form + "\n";
   out += "; functions: " + std::to_string(module.functions.size()) + "\n";
   for (const Function& function : module.functions) {
     out += "function " + function.name + " (params=" + std::to_string(function.numParams);

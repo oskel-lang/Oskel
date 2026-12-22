@@ -1216,10 +1216,16 @@ int runEmitIrCommand(const std::vector<std::string>& arguments, const std::strin
   // `--promote` is this query's own option, so it is taken out before the
   // shared `<file> [-o <out>]` split runs over the rest.
   bool promoted = false;
+  bool optimized = false;
   std::vector<std::string> rest;
   for (const std::string& argument : arguments) {
     if (argument == "--promote") {
       promoted = true;
+      continue;
+    }
+    if (argument == "--optimize") {
+      optimized = true;
+      promoted = true;  // the clean-up runs over the promoted form
       continue;
     }
     rest.push_back(argument);
@@ -1238,6 +1244,10 @@ int runEmitIrCommand(const std::vector<std::string>& arguments, const std::strin
     oskel::native::ir::verify(module);
     if (promoted) {
       oskel::native::ir::promote(module);
+      oskel::native::ir::verify(module);
+    }
+    if (optimized) {
+      oskel::native::ir::optimize(module);
       oskel::native::ir::verify(module);
     }
     listing = oskel::native::ir::dump(module);

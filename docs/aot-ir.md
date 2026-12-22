@@ -230,7 +230,7 @@ observable behaviour.
 | Pass | Replaces today | Notes |
 |---|---|---|
 | `mem2reg` | `slotTypes` for locals | **done** (§12.1): every slot nothing outside the function can observe becomes a value, with `phi` where the value depends on the path |
-| constant folding + copy propagation + DCE | `foldedConstants`, `keepsCarryPair` | the folded constant is an operand, not a skipped `LOADK` |
+| constant folding + copy propagation + DCE | `foldedConstants`, `keepsCarryPair` | **done** (§12.2): the folded constant is an operand, not a skipped `LOADK` |
 | compare-branch fusion | reverted attempt | needs dominance, which the IR has |
 | whole-function register allocation | `RegisterPlan`, `PromotedLoop` | linear scan over SSA with phis, spill around `CALL`; pool is `rbx`/`r12`, plus `rbp` if the frame pointer goes |
 | LICM | — | hoists invariant globals, member reads and tag checks |
@@ -291,6 +291,49 @@ looking at.
 slots, fifteen instructions, two blocks in memory SSA, and `param 0; param 1;
 bin add; ret` in one block after the promotion.
 
+### 12.2 Folding, copy propagation and dead code (`optimize`)
+
+The first clean-up pass, and the one whose rules are the runtime's own: nothing
+here may turn a runtime error into a value or a value into a different one.
+
+**What folds.** `Bin` over two `ConstInt` for `+`, `-`, `*`, `&`, `|`, `^` and
+the two divisions, with the *wrapping* arithmetic the VM uses (`ops::binary`
+goes through `uint64_t`, so the fold computes the same bits). `Div`/`Mod` fold
+only when the divisor is non-zero and the pair is not `INT64_MIN / -1`: those
+two cases are the runtime's guard and its error, and a fold would replace an
+error `pcall` can observe with a constant. `Pow` stays (a floating operation) and
+so do `Shl`/`Shr` (the count's semantics belong to the helper).
+
+`Cmp` folds on two `ConstInt` for all six operators, and `Eq`/`Ne` additionally
+on a bool pair, a nil pair, a string pair (compared by content, as the VM does)
+and a double pair. `Un` folds `-` on an int and a double (a sign flip is exact),
+`~` on an int, and `!` on every constant kind: only `false` and `nil` are falsy
+(`Value::truthy`), so `!` of any other constant is `false` without asking the
+runtime.
+
+**What a copy becomes.** A `Move` is replaced by the value it copies, through the
+operand lists (phi operands included) and removed. The chain is acyclic because
+SSA defines a value before the move that reads it, but the walk is bounded so a
+malformed module cannot loop. This is where most of the pass's effect is: a
+member or index write leaves the compiler's result register holding the assigned
+value, and every one of those is a `Move`.
+
+**What may disappear.** An instruction is dropped only when nothing reads its
+results, it carries `mayRaise == false`, and its op is on a short pure list: a
+constant, a `Move`, a `Cmp`, a `Un` or a `Phi`. The list is deliberately not
+"everything without a result": a string concatenation allocates in the arena, a
+`Call` runs the program, and dropping either would change what the program
+observes. Dead-code elimination repeats to a fixed point, because dropping one
+definition can strand another.
+
+The pass closes with `compactValues` and `reindex`, so a function comes out
+verifiable, and the dump says `; form: promoted ssa, optimized`.
+
+Over the corpus (`tests/*.oskl`, `examples/*.oskl`, `std/**/*.oskl`: 712 files,
+8 071 192 instructions after the promotion) the pass removes 1 492 701
+instructions -- 18.5% -- of which 527 484 are propagated copies. Every file still
+verifies.
+
 ## 13. Lowering the IR to x86-64
 
 The contract is the one `DEVELOPMENT.md` §3.2 already states, restated per IR
@@ -305,13 +348,15 @@ A new IR instruction needs an emitter and a line in the mapping table; a new
 
 ## 14. Dumping the IR (`--emit-ir`)
 
-`oskelc --emit-ir <file.oskl> [-o <out>] [--promote]` prints the IR the backend
-built, in the shape of §3: one `function` per proto, one `block` per basic
-block, one line per instruction, each value named by its id and type, each block
-ended by its terminator. `--promote` runs `mem2reg` first and prints the result,
-so the two forms are one flag apart; the header says which one it is
-(`; form: memory ssa` / `; form: promoted ssa`) and a phi names the predecessor
-each operand comes from (`%4 = phi b0=%3, b2=%11`). It sits beside the two queries the backend already has
+`oskelc --emit-ir <file.oskl> [-o <out>] [--promote] [--optimize]` prints the
+IR the backend built, in the shape of §3: one `function` per proto, one `block`
+per basic block, one line per instruction, each value named by its id and type,
+each block ended by its terminator. `--promote` runs `mem2reg` first and prints
+the result, and `--optimize` runs §12.2 over that (it implies `--promote`), so
+the three forms are one flag apart; the header says which one it is
+(`; form: memory ssa`, `; form: promoted ssa`, `; form: promoted ssa, optimized`)
+and a phi names the predecessor each operand comes from
+(`%4 = phi b0=%3, b2=%11`). It sits beside the two queries the backend already has
 (`--dump-liveness`, `--dump-register-plan`) and answers the same kind of
 question: what did the front end of the backend actually see?
 
@@ -335,6 +380,14 @@ What it is not:
   backend-private; a test that asserts on it is asserting on the version it was
   written against, exactly like the frozen-image fixtures.
 
+The corpus sweep is the pass pipeline's smoke test: every file under `tests/`,
+`examples/` and `std/` must lift, promote and optimize, and still verify.
+
+```sh
+for f in tests/*.oskl examples/*.oskl; do ./build/oskelc --emit-ir --optimize "$f" > /dev/null; done
+find std -name '*.oskl' -exec ./build/oskelc --emit-ir --optimize {} \; > /dev/null
+```
+
 The dump is behind the same internal flag as phase 1's emitter, so a normal
 compile does not build it and the shipped image is unchanged.
 
@@ -344,7 +397,7 @@ compile does not build it and the shipped image is unchanged.
 |---|---|---|
 | 0 | `perf record` on the 35 s lowering (BACKLOG §6 item 68) and a runtime profile of `classes`/`arrays` | **done for the lowering**: `gprof` named two quadratic passes, both fixed, 35 847 ms -> 1 722 ms with a byte-identical object (§6 #68 is closed). The runtime half of the profile is still open. |
 | 1a | the lift + the verifier + `--emit-ir`, memory SSA, no emitter | **done**: every fixture in `tests/`, `examples/` and `std/` lifts and verifies (`ir_test`, `emit_ir`); 342 600 lines of IR for `native_build_ui.oskl` in 1.1 s |
-| 1b | `mem2reg` and `phi` construction (**done**, §12.1), then a 1:1 x86-64 emitter behind an internal flag | `mem2reg`: every fixture in `tests/`, `examples/` and `std/` promotes and re-verifies, with the captured-local, phi and nil-materialization shapes pinned in `ir_test`. The emitter: 142 `oskel_aot_parity_fixtures` and the 254 `native_build_*` files green; `message_parity`, `builtin_catalogue`, `method_parity` green; image identical or an explicit re-baseline list |
+| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), then a 1:1 x86-64 emitter behind an internal flag | `mem2reg` and `optimize`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes and re-verifies, with the captured-local, phi, nil-materialization and impure-instruction shapes pinned in `ir_test`. The emitter: 142 `oskel_aot_parity_fixtures` and the 254 `native_build_*` files green; `message_parity`, `builtin_catalogue`, `method_parity` green; image identical or an explicit re-baseline list |
 | 2 | port the passes of §12 one by one, delete the bytecode version | parity plus no benchmark regression |
 | 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target), `arrays` <= 4 ms, `arith` not worse, `classes` <= 30 ms |
 | 4 | arm64 and WASM consume the same IR | one place per optimization; arm64 stops starting from the slow baseline |
