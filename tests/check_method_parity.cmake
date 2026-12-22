@@ -9,7 +9,13 @@
 #   * the VM's four binders are hand-written `if (name == "...")` chains, and
 #     nothing in C++ can see them. This check reads them and compares the sets,
 #     which is how a method added to the vocabulary without a VM binder (or the
-#     other way round) is caught.
+#     other way round) is caught;
+#   * the x86-64 bound-method binder lists are hand-written too -- the table
+#     `oskel_member_get` hands a selector to. A name missing there still binds a
+#     closure (the last entry is the fallthrough), so the value path answered
+#     another method's body: `repr("12".parseIntAt)` read
+#     `<native fn string.parseDoubleAt>` and the call trapped in the unused-method
+#     stub, in both engines.
 #
 # A name may belong to several owners (`contains`, `indexOf`, `clear`, `clone`,
 # `reversed`), so the comparison is per owner, not per name.
@@ -122,10 +128,81 @@ foreach(owner IN ITEMS array map string range)
   endif()
 endforeach()
 
+# --- the x86-64 binder lists -----------------------------------------------
+# Every bound method reaches its body through `emitBindArrayMethod`, whose
+# `methods` argument is a literal `{methodLabel("name", ...), ...}` list in
+# selector order. The list is hand-written per family, so it can lose a name the
+# vocabulary has -- and because the last entry is the selector fallthrough, a
+# missing name does not fail loudly: it answers the *last* method's body.
+set(aot_source "${ROOT}/src/frontend/native/runtime.cpp")
+if(NOT EXISTS "${aot_source}")
+  message(FATAL_ERROR "'${aot_source}' does not exist")
+endif()
+file(READ "${aot_source}" aot_text)
+foreach(owner IN ITEMS array map string range)
+  # The table is the second argument of `emitBindArrayMethod`, so the label
+  # followed by a comma names the call site and not the `env.bind*` gate.
+  set(found FALSE)
+  set(names "")
+  # `array` -> `Array`, so the label is the `handles.bindXMethod` the call names.
+  string(SUBSTRING "${owner}" 0 1 first)
+  string(TOUPPER "${first}" first)
+  string(LENGTH "${owner}" owner_len)
+  math(EXPR tail_len "${owner_len} - 1")
+  string(SUBSTRING "${owner}" 1 ${tail_len} tail)
+  string(FIND "${aot_text}" "handles.bind${first}${tail}Method," site)
+  if(NOT site EQUAL -1)
+    string(LENGTH "${aot_text}" total)
+    math(EXPR rest "${total} - ${site}")
+    string(SUBSTRING "${aot_text}" ${site} ${rest} chunk)
+    # The table is the braced list right after the label; no entry nests a brace.
+    string(FIND "${chunk}" "{" open)
+    if(NOT open EQUAL -1)
+      math(EXPR rest "${rest} - ${open}")
+      string(SUBSTRING "${chunk}" ${open} ${rest} braced)
+      string(FIND "${braced}" "}" close)
+      if(NOT close EQUAL -1)
+        string(SUBSTRING "${braced}" 0 ${close} call)
+        string(REGEX MATCHALL "methodLabel[(]\"[A-Za-z]+\"" matches "${call}")
+        if(matches)
+          set(found TRUE)
+          foreach(m IN LISTS matches)
+            string(REGEX REPLACE "methodLabel[(]\"([A-Za-z]+)\"" "\\1" name "${m}")
+            list(APPEND names "${name}")
+          endforeach()
+        endif()
+      endif()
+    endif()
+  endif()
+  if(NOT found)
+    message(FATAL_ERROR "no bound-method table for '${owner}' in '${aot_source}'")
+  endif()
+  list(REMOVE_DUPLICATES names)
+  list(SORT names)
+  if(NOT "${vocab_${owner}}" STREQUAL "${names}")
+    set(missing "")
+    foreach(name IN LISTS vocab_${owner})
+      if(NOT name IN_LIST names)
+        list(APPEND missing "${name}")
+      endif()
+    endforeach()
+    set(extra "")
+    foreach(name IN LISTS names)
+      if(NOT name IN_LIST vocab_${owner})
+        list(APPEND extra "${name}")
+      endif()
+    endforeach()
+    string(REPLACE ";" ", " missing "${missing}")
+    string(REPLACE ";" ", " extra "${extra}")
+    list(APPEND problems
+      "x86-64 ${owner} binder: in native/methods.h but not bound: [${missing}]; bound but not in native/methods.h: [${extra}]")
+  endif()
+endforeach()
+
 if(problems)
   string(REPLACE ";" "\n  " problems "${problems}")
   message(FATAL_ERROR
-    "the method vocabulary and the VM binders disagree:\n  ${problems}")
+    "the method vocabulary and the engine binders disagree:\n  ${problems}")
 endif()
 
-message(STATUS "method vocabulary and VM binders agree")
+message(STATUS "method vocabulary, VM binders and x86-64 binder tables agree")

@@ -2010,6 +2010,35 @@ if(BUILD_TESTING)
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/emit_ir.cmake")
 
+  # --- The AOT IR emitter's gate (docs/aot-ir.md §13.2) ---
+  #
+  # `$OSKEL_IR_EMIT=1` makes the bodies come from the IR. The image it writes
+  # must print what the VM and the bytecode image print, and a row outside the
+  # slice must be refused by name. The image it builds is x86-64 freestanding
+  # (hosted on macOS), so the test runs where that image can execute.
+  #
+  # One fixture is not a gate: the first two collection rows cost a nested
+  # loop's cursor re-seeding and a bound-method table entry the vocabulary had
+  # and the table did not, and neither showed on the scalar fixture the slice
+  # shipped with. The set covers every shape the emitter lowers -- scalars,
+  # control flow, the four iterables, the collection and string method
+  # surfaces, structural equality, and the `At` pair the member-value path
+  # resolves.
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE) AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    foreach(ir_fixture IN ITEMS
+        ir_emitter_scalar ir_emitter_collections 03_control native_build_for_in
+        native_build_string_methods native_build_parse_at 43_cyclic_equality)
+      add_test(NAME ir_emitter.${ir_fixture}
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+          "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}/ir-emitter"
+          "-DFIXTURE=${ir_fixture}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/ir_emitter.cmake")
+    endforeach()
+  endif()
+
   # --- Version consistency: `oskel --version` matches the declared version ---
   add_test(NAME version_consistency
     COMMAND ${CMAKE_COMMAND}
@@ -2329,12 +2358,19 @@ if(BUILD_TESTING)
   # portable test noticing. Compiling the two to an object on every host keeps
   # that class of failure in the suite; only an arm64 runner can link and run
   # them.
-  add_test(NAME oskel.arm64_tls_objects
-    COMMAND ${CMAKE_COMMAND}
-      "-DOSKEL_TEST_NAME=oskel.arm64_tls_objects"
-      "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
-      "-DOSKEL_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
-      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/arm64_tls_objects.cmake")
+  # A host without OpenSSL has no TLS runtime, and `oskelc` refuses to compile
+  # a module that imports `std.internal.tls` there ("installed without its TLS
+  # runtime"), so the compile-only fixture would be red for a dependency the
+  # build deliberately tolerates. Every CI runner has the development package,
+  # which is where the check belongs.
+  if(OSKEL_TLS_FOUND)
+    add_test(NAME oskel.arm64_tls_objects
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.arm64_tls_objects"
+        "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+        "-DOSKEL_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/arm64_tls_objects.cmake")
+  endif()
   add_test(NAME oskelc.parity_arm64
     COMMAND ${CMAKE_COMMAND}
       "-DOSKEL_TEST_NAME=oskelc.parity_arm64"
@@ -5211,7 +5247,7 @@ if(BUILD_TESTING)
       151_imported_struct 154_unicode_whitespace 158_std_collection_advanced 159_override
       160_std_collection_containers 161_std_collection_aliases member_builtin_surface statement_terminator native_build_memsize
       163_std_skip_list 164_std_navigable 165_std_tree_multimap 166_std_collection_extras 167_std_table_trie_set native_build_arm64
-      168_builtin_aliases 169_array_reverse_unshift
+      168_builtin_aliases 169_array_reverse_unshift ir_emitter_scalar
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the

@@ -1,0 +1,53 @@
+// The AOT IR emitter's scalar surface (docs/aot-ir.md §13.2): constants, the
+// integer, floating and bitwise operators, the comparisons, the branches, the
+// globals, a call with a window, recursion and a return. `tests/ir_emitter.cmake`
+// builds this file with the emitter on and compares it with the VM, so every
+// line here is an assertion on the lowered code.
+
+fn add(a: int, b: int): int {
+  return a + b;
+}
+
+fn fact(n: int): int {
+  if (n <= 1) {
+    return 1;
+  }
+  return n * fact(n - 1);
+}
+
+fn classify(n: int): string {
+  if (n < 0) {
+    return "negative";
+  }
+  if (n == 0) {
+    return "zero";
+  }
+  return "positive";
+}
+
+var total = 0;
+var i = 0;
+while (i < 5) {
+  total = add(total, i);
+  i = i + 1;
+}
+print(total);
+
+print(add(2, 3) * 4);
+print(classify(-3), classify(0), classify(7));
+print(-total, !true, ~5);
+print(7 / 2, 7 % 2, 2 ** 10);
+print(6 & 3, 6 | 3, 6 ^ 3, 1 << 4, 256 >> 3);
+print(1 < 2, 2 <= 2, 3 > 4, 4 >= 4, 5 == 5, 5 != 5);
+print(true, false, nil);
+print(1.5 + 2.25, 1.0 / 4.0, 3.0 * 1.5);
+print(fact(5), fact(10));
+print("a" == "a", "a" != "b");
+
+var acc = 0;
+var j = 0;
+while (j < 5) {
+  acc = acc + j;
+  j = j + 1;
+}
+print(acc);
