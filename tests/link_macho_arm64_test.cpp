@@ -161,11 +161,11 @@ static void testArm64Executable() {
   // Recompute the adrp page delta from the section addresses.
   const std::uint64_t stubVmaddr = stubs.addr;
   const std::uint64_t slotVmaddr = got.addr;
-  const std::int64_t delta = static_cast<std::int64_t>((slotVmaddr & ~0xFFFull) -
-                                                      (stubVmaddr & ~0xFFFull));
+  const std::int64_t delta =
+      static_cast<std::int64_t>((slotVmaddr & ~0xFFFull) - (stubVmaddr & ~0xFFFull));
   const std::uint32_t pages = static_cast<std::uint32_t>(delta >> 12);
-  const std::uint32_t expectedAdrp = 0x90000000u | ((pages & 3u) << 29) |
-                                     (((pages >> 2) & 0x7FFFFu) << 5) | 16u;
+  const std::uint32_t expectedAdrp =
+      0x90000000u | ((pages & 3u) << 29) | (((pages >> 2) & 0x7FFFFu) << 5) | 16u;
   check(adrp == expectedAdrp, "arm64 stub adrp names the GOT page");
 
   const std::uint32_t branch = read32(image, textSection.offset);
@@ -233,6 +233,118 @@ static void testArm64Relocatable() {
 // `__unwind_info` and `LC_FUNCTION_STARTS`: the linker turns the object's
 // `__compact_unwind` entries into the output-only table and rebuilds the start
 // table from the local `__text` symbols.
+// An arm64 data reference is `adrp` + `add`/`ldr` (PHASE 10.3f.2): the object
+// names its block with one local `oskel_data` symbol and the linker resolves
+// the page and the offset inside it. A wrong field is a wrong address that no
+// structural check would notice, so both halves are decoded from the image.
+static void testArm64DataReferences() {
+  std::vector<std::uint8_t> text;
+  put32(text, 0x90000000);  // adrp x0, oskel_data@PAGE
+  put32(text, 0x91000000);  // add  x0, x0, #0   (oskel_data@PAGEOFF)
+  put32(text, 0xF9400001);  // ldr  x1, [x0]     (oskel_data@PAGEOFF)
+  put32(text, 0xD65F03C0);  // ret
+  std::vector<ExternalRef> refs = {
+      {0, "", false, RelocKind::Page21, true, 0},
+      {4, "", false, RelocKind::PageOff12, true, 0},
+      {8, "", false, RelocKind::PageOff12, true, 0},
+  };
+  std::vector<ExportedSymbol> exports = {{"main", 0}};
+  const std::vector<std::uint8_t> data = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+  const std::vector<std::uint8_t> object =
+      buildRelocatableObject(Target::macArm64(), text, {}, refs, exports, {}, data);
+
+  LinkOptions options;
+  options.target = Target::macArm64();
+  std::vector<LinkInput> inputs = {{"object", object}};
+  const std::vector<std::uint8_t> image = linkMachOExecutable(inputs, options);
+
+  const Section dataSection = findSection(image, "__DATA", "__data");
+  const Section textSection = findSection(image, "__TEXT", "__text");
+  check(dataSection.found, "arm64 image has __DATA,__data");
+  check(textSection.found, "arm64 image has __text");
+  if (!dataSection.found || !textSection.found) return;
+  check(dataSection.size == 8, "arm64 __data carries the whole block");
+  check(read64(image, dataSection.offset) == 0x8877665544332211ull,
+        "arm64 __data carries the block bytes");
+
+  const std::uint32_t adrp = read32(image, textSection.offset);
+  const std::int64_t raw =
+      static_cast<std::int64_t>(((adrp >> 5) & 0x7FFFFu) << 2 | ((adrp >> 29) & 3u));
+  const std::int64_t pages = (raw & (1 << 20)) ? raw - (1 << 21) : raw;
+  const std::uint64_t fieldPage = textSection.addr & ~0xFFFull;
+  check(fieldPage + static_cast<std::uint64_t>(pages << 12) == (dataSection.addr & ~0xFFFull),
+        "adrp names the page of __data");
+
+  const std::uint32_t add = read32(image, textSection.offset + 4);
+  check(((add >> 10) & 0xFFFu) == (dataSection.addr & 0xFFFu),
+        "the add immediate carries the offset inside the page");
+
+  const std::uint32_t ldr = read32(image, textSection.offset + 8);
+  check(static_cast<std::uint64_t>((ldr >> 10) & 0xFFFu) * 8u == (dataSection.addr & 0xFFFu),
+        "the ldr immediate is scaled by its access size");
+}
+
+// Two objects, each with its own writable block: the merge renames each
+// object's local `oskel_data` (a duplicate otherwise) and every reference keeps
+// naming the block of the object that made it.
+static void testArm64RelocatableData() {
+  const auto makeObject = [](std::uint8_t first, const char* fn) {
+    std::vector<std::uint8_t> text;
+    put32(text, 0x90000000);  // adrp x0, oskel_data@PAGE
+    put32(text, 0x91000000);  // add  x0, x0, #0
+    put32(text, 0xD65F03C0);  // ret
+    std::vector<ExternalRef> refs = {
+        {0, "", false, RelocKind::Page21, true, 0},
+        {4, "", false, RelocKind::PageOff12, true, 0},
+    };
+    std::vector<ExportedSymbol> exports = {{fn, 0}};
+    const std::vector<std::uint8_t> data = {first, first, first, first, first, first, first, first};
+    return buildRelocatableObject(Target::macArm64(), text, {}, refs, exports, {}, data);
+  };
+  std::vector<LinkInput> inputs = {{"a", makeObject(0xAA, "first")},
+                                   {"b", makeObject(0xBB, "second")}};
+
+  LinkOptions options;
+  options.target = Target::macArm64();
+  const std::vector<std::uint8_t> merged = linkRelocatableMachO(inputs, options);
+  const std::vector<LinkInput> again = {{"merged", merged}};
+  const std::vector<std::uint8_t> image = linkMachOExecutable(again, options);
+
+  const Section dataSection = findSection(image, "__DATA", "__data");
+  const Section textSection = findSection(image, "__TEXT", "__text");
+  check(dataSection.found, "a merged arm64 image has __DATA,__data");
+  if (!dataSection.found || !textSection.found) return;
+  check(dataSection.size == 16, "the merged __data holds both blocks");
+  check(read64(image, dataSection.offset) == 0xAAAAAAAAAAAAAAAAull,
+        "the first block keeps its bytes");
+  check(read64(image, dataSection.offset + 8) == 0xBBBBBBBBBBBBBBBBull,
+        "the second block keeps its bytes");
+
+  // The first object's text starts at __text + 0, the second's at its aligned
+  // offset; each pair must name the page of its own block.
+  const auto pageOf = [&](std::size_t at) {
+    const std::uint32_t adrp = read32(image, at);
+    const std::int64_t raw =
+        static_cast<std::int64_t>(((adrp >> 5) & 0x7FFFFu) << 2 | ((adrp >> 29) & 3u));
+    const std::int64_t pages = (raw & (1 << 20)) ? raw - (1 << 21) : raw;
+    const std::uint64_t fieldAddr =
+        textSection.addr + static_cast<std::uint64_t>(at - textSection.offset);
+    return (fieldAddr & ~0xFFFull) + static_cast<std::uint64_t>(pages << 12);
+  };
+  const auto offsetOf = [&](std::size_t at) {
+    return static_cast<std::uint64_t>((read32(image, at) >> 10) & 0xFFFu);
+  };
+  const std::size_t secondText = textSection.offset + 16;  // 3 words aligned to 16
+  check(pageOf(textSection.offset) == (dataSection.addr & ~0xFFFull),
+        "the first object's adrp names the page of __data");
+  check(offsetOf(textSection.offset + 4) == (dataSection.addr & 0xFFFu),
+        "the first object's add names its own block");
+  check(pageOf(secondText) == (dataSection.addr & ~0xFFFull),
+        "the second object's adrp names the page of __data");
+  check(offsetOf(secondText + 4) == ((dataSection.addr + 8) & 0xFFFu),
+        "the second object's add names the second block");
+}
+
 static void testArm64UnwindExecutable() {
   std::vector<std::uint8_t> text;
   for (int i = 0; i < 4; ++i) put32(text, 0xD65F03C0);  // four rets
@@ -291,6 +403,8 @@ static void testArm64UnwindExecutable() {
 int main() {
   testArm64Executable();
   testArm64Relocatable();
+  testArm64DataReferences();
+  testArm64RelocatableData();
   testArm64UnwindExecutable();
   if (g_failures != 0) {
     std::printf("%d failure(s)\n", g_failures);

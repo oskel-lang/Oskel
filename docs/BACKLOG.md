@@ -1167,16 +1167,15 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     process. Closing this needs an ownership distinction on the handle
     (borrowed vs owned) or a `cstrFree` that carries the source address, in the
 
-28. **[P2] The arm64 library block and the Mach-O `-r` data merge are missing.**
+28. **[P2] The arm64 lowering still emits no writable block.**
     `--emit-object`/`--emit-shared`/`--emit-header` work on x86-64; the design
-    record is `docs/phase10-library-design.md`. Two container writers refuse the
-    writable state block rather than emit it wrongly: `object.cpp` answers
-    `native/object: writable data is not emitted for arm64 Mach-O yet`, and
-    `linkRelocatableMachO` answers `the Mach-O relocatable link does not merge
-    writable data yet: '<file>'`. Closed when (a) `oskel.build_library` passes on
-    an arm64 host, which needs the ADRP/PAGEOFF12 pair for `oskel_data`, and
-    (b) `oskelld -r` merges two Mach-O objects that both carry `.data`, by
-    renaming each object's `oskel_data` the way the COFF `-r` renames locals.
+    record is `docs/phase10-library-design.md`. The container half is done: the
+    arm64 writer emits `__data` with one local `oskel_data` symbol and
+    `ARM64_RELOC_PAGE21`/`PAGEOFF12` references, the linker resolves the pair,
+    and `linkRelocatableMachO` merges two objects that both carry a block by
+    renaming each `oskel_data` to `oskel_data$<i>` (`arm64_object_test`,
+    `link_macho_arm64_test`). Closed when (a) the arm64 lowering emits a block
+    and (b) `oskel.build_library` passes on an arm64 host with one.
 
 47. **[P3]** An undefined global is a **build** error under `oskel build` and a
     catchable **runtime** error in the VM. `tests/23_pcall.oskl` reads

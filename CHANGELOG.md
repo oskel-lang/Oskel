@@ -10,6 +10,16 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **arm64 Mach-O data references and the `-r` merge.** The arm64 object writer
+  emits the writable block (`__data` and one local `oskel_data`) and describes
+  a reference with `ARM64_RELOC_PAGE21`/`PAGEOFF12`, and the linker resolves
+  the pair: the page delta for `adrp`, the offset inside the page for
+  `add`/`ldr` (scaled by the access size of a load or store). `oskelld -r`
+  merges two Mach-O objects that both carry a block by renaming each
+  `oskel_data` to `oskel_data$<i>`, the way the COFF merge renames locals.
+  `arm64_object_test` and `link_macho_arm64_test` pin both halves, and a
+  non-zero field addend is refused rather than written into an `imm12` that
+  does not hold it.
 - **HTTPS servers in `std.http.server.tls`.** The serving twin of
   `std.http.tls`: `listen`, `accept`, `serveOnce`, `serveN`, `serveNTimeout`,
   `serve`, `serveTimeout`, `handleConnection` and `handleConnectionTimeout`
