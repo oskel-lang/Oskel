@@ -154,7 +154,6 @@ std::vector<const Bytecode*> directCalls(
 }
 
 namespace {
-
 // PHASE 7c.1 lowers the runtime-free opcodes over the boxed `AotValue`. A
 // bytecode register is now a 16-byte slot in a register file on the stack, not
 // a physical CPU register: a boxed value does not fit in one, and the file is
@@ -3364,12 +3363,11 @@ std::vector<std::vector<SlotTy>> slotTypes(const Bytecode& proto,
         // that only *read* `R[a]` are listed here and keep it; one of them
         // added to this list by mistake would let a non-int through the
         // scalar entry, so the list stays closed.
-        const bool readsOnly =
-            in.op == OpCode::JMP || in.op == OpCode::JMP_IF_FALSE ||
-            in.op == OpCode::JMP_IF_TRUE || in.op == OpCode::SETGLOBAL ||
-            in.op == OpCode::SETLOCAL || in.op == OpCode::DECLLOCAL ||
-            in.op == OpCode::RETURN || in.op == OpCode::SETTABLE ||
-            in.op == OpCode::ARENA_RELEASE || in.op == OpCode::HALT;
+        const bool readsOnly = in.op == OpCode::JMP || in.op == OpCode::JMP_IF_FALSE ||
+                               in.op == OpCode::JMP_IF_TRUE || in.op == OpCode::SETGLOBAL ||
+                               in.op == OpCode::SETLOCAL || in.op == OpCode::DECLLOCAL ||
+                               in.op == OpCode::RETURN || in.op == OpCode::SETTABLE ||
+                               in.op == OpCode::ARENA_RELEASE || in.op == OpCode::HALT;
         if (!readsOnly && in.a >= 0 && in.a < regs) at(out, in.a) = SlotTy::Other;
         break;
       }
@@ -3780,7 +3778,7 @@ ProtoSlots buildProtoSlots(const Bytecode& proto, const oskel::native::RegisterP
 }
 
 struct FoldedConstants {
-  std::vector<char> skip;           // the `LOADK`: emitted by nobody
+  std::vector<char> skip;              // the `LOADK`: emitted by nobody
   std::vector<FoldedOperand> operand;  // the consumer's immediate, when folded
 };
 
@@ -5541,111 +5539,20 @@ void detectSharedMethodTables(const std::vector<const Bytecode*>& protos,
 
 }  // namespace
 
-LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeGen& /*codegen*/,
-                        LinkMode mode, const DebugSource& debug, bool waitSockets) {
-  requireSupportedTarget(target);
-  requireSupportedLinkMode(target, mode);
+namespace {
 
-  // `export fn` (PHASE 10.5) makes the image a library: each export gets a C
-  // entry point and the object exports the module initializer instead of `main`.
-  // A freestanding image is a closed binary with no host and no linker, so it has
-  // nowhere to put a C caller -- the same reason an `extern "C"` use is refused
-  // there.
-  const bool library = !proto.exportedFns.empty();
-  if (library && mode != LinkMode::Hosted) {
-    throw LoweringError("lowering: export fn '" + proto.exportedFns.front().name +
-                        "' needs a hosted library build; a freestanding image has no C entry");
-  }
-
-  CodeGen cg(target);
-
-  // The entry prelude and the runtime share the program's code buffer, so
-  // every `call` resolves through the emitter's labels: no linker, no
-  // relocations.
-  RuntimeHandles entry = newRuntimeHandles(cg);
-  AotRuntimeHandles rt = newAotRuntimeHandles(cg);
-  bool needsThreadRuntime = false;
-  CodeGen::Label chunkEntry = cg.newLabel();
-  CodeGen::Label mainEntry = cg.newLabel();
-  // A library build binds the module initializer (which runs the chunk once) and
-  // one wrapper per export; `main` is neither emitted nor exported.
-  CodeGen::Label moduleInit = cg.newLabel();
-  std::vector<std::pair<std::string, CodeGen::Label>> libraryExports;
-  std::vector<StringConstant> stringConstants;
-  // How many field builders were filled in place; a structural marker for the
-  // tests, which cannot see the difference in behaviour by design.
-  std::size_t instanceBuilds = 0;
-  std::size_t initInlines = 0;
-
-  // The bare-metal prelude is a multiboot kernel header followed by a 32-bit
-  // long-mode trampoline, and multiboot requires the header in the first 8 KiB
-  // of the file, so it must be the very first thing in the code buffer. Emit it
-  // now, before the chunk; its `call`s to `mainEntry` and the exit thunk are
-  // forward references the emitter patches at `finalize()`. The other targets
-  // append their prelude at the end, after the program.
-  std::uint64_t bareMetalEntry = 0;
-  if (target.os == Os::Freestanding) {
-    bareMetalEntry = emitBareMetalPreamble(cg, entry, mainEntry);
-  }
-
-  // Every proto in the tree, root first. Each becomes its own machine function;
-  // `protoEntry` maps a proto to its entry label so a `CLOSURE` can address a
-  // child's code before that child's body is emitted.
-  std::vector<const Bytecode*> protos;
-  collectProtos(proto, protos);
-  const std::unordered_set<const Bytecode*> reachable = reachableProtos(proto, protos);
-
-  // The class method tables the AOT backend can share, and the hidden `self`
-  // slot of each unbound method body. Computed before the globals because each
-  // table needs a cache slot.
-  std::vector<SharedMethodTable> sharedTables;
-  std::unordered_map<const Bytecode*, std::size_t> sharedTableOf;
-  std::unordered_map<const Bytecode*, int> unboundSelfSlots;
-  detectSharedMethodTables(protos, sharedTables, sharedTableOf, unboundSelfSlots);
-  std::unordered_map<const Bytecode*, CodeGen::Label> protoEntry;
-  // A proto whose signature is all `int` also gets an entry that takes its
-  // arguments in registers (PHASE 14.5). The chunk root is never called.
-  std::unordered_map<const Bytecode*, CodeGen::Label> protoScalarEntry;
-  for (const Bytecode* p : protos) {
-    protoEntry[p] = (p == &proto) ? chunkEntry : cg.newLabel();
-    // A shared table builder and an unbound method body are never called
-    // directly: the table path supplies their arguments, and the scalar entry
-    // would skip the hidden receiver binding.
-    if (p != &proto && sharedTableOf.count(p) == 0 && unboundSelfSlots.count(p) == 0 &&
-        scalarSignature(*p)) {
-      protoScalarEntry[p] = cg.newLabel();
-    }
-  }
-
-  // Top-level functions the chunk assigns exactly once, so a `CALL` through
-  // their global can go straight to the entry instead of `oskel_call`.
-  std::unordered_map<std::string, int> functionWrites;
-  const std::unordered_map<std::string, const Bytecode*> knownFunctions =
-      singleAssignmentFunctions(proto, protos, functionWrites);
-
-  // The text `repr`/`str` render for each function value, one data island per
-  // proto: `<fn name>`, matching the hosted engine's `Value::writeValue`. A
-  // closure built from the proto points its `display` field here, so the render
-  // is a plain append and the closure keeps its fixed-size header.
-  std::unordered_map<const Bytecode*, CodeGen::Label> displayOf;
-  for (const Bytecode* p : protos) {
-    // The root chunk is never a value: only a `CLOSURE` names a proto.
-    if (p != &proto) displayOf[p] = cg.newLabel();
-  }
-
-  // A stack-trace record points at the function's plain name, not at the
-  // `<fn name>` display text, so the sink prints `at inner`, matching the VM.
-  std::unordered_map<const Bytecode*, CodeGen::Label> traceNameOf;
-  if (!debug.path.empty()) {
-    for (const Bytecode* p : protos) {
-      if (p != &proto) traceNameOf[p] = cg.newLabel();
-    }
-  }
-
-  // The builtins the AOT runtime provides, keyed by the global name the hosted
-  // engine installs. The chunk seeds each one into its global slot as an
-  // `AotClosure`, so a `CALL` reaches it through the ordinary `oskel_call` path.
-  std::unordered_map<std::string, CodeGen::Label> builtins = {
+/**
+ * The builtins every target provides, keyed by the global name the hosted
+ * engine installs: the chunk seeds each one into its global slot as an
+ * `AotClosure`, so a `CALL` reaches it through the ordinary `oskel_call`
+ * path. A target that cannot back one of these is the exception, and it is
+ * `seedBuiltins` that removes or refuses it.
+ *
+ * @param rt the runtime handles the body of each builtin is bound to.
+ * @return the name -> code label map the global layout is built from.
+ */
+std::unordered_map<std::string, CodeGen::Label> aotBuiltinSeeds(const AotRuntimeHandles& rt) {
+  return {
       {"print", rt.printBuiltin},
       {"write", rt.writeBuiltin},
       {"eprint", rt.eprintBuiltin},
@@ -5743,6 +5650,254 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       {"arenaMark", rt.arenaMarkBuiltin},
       {"arenaRelease", rt.arenaReleaseBuiltin},
   };
+}
+/**
+ * One program's image, built step by step (docs/aot-ir.md §13.2).
+ *
+ * The lowering used to be a single 1 700-line function that validated the
+ * target, seeded every builtin, collected the C surface, laid out the global
+ * table, emitted every body, emitted the runtime and assembled the chunk. The
+ * steps are now named methods and the members are what they hand to each other,
+ * because a second body emitter (the IR one) has to share every step **but** the
+ * bodies: `build()` is the sequence, and only the two body steps -- both over
+ * `lowerInstruction` -- know how a bytecode instruction becomes machine code.
+ *
+ * The members keep the names the old locals had, so a step reads exactly as the
+ * function did, and the order the steps run in is the order the image needs
+ * them: the labels a proto gets, the global slots a builtin takes and the order
+ * the code is emitted in are all observable in the image's bytes.
+ */
+struct ProgramImage {
+  ProgramImage(const Target& targetRef, const Bytecode& protoRef, LinkMode linkMode,
+               const DebugSource& debugRef, bool waitForFileDescriptors)
+      : target(targetRef),
+        proto(protoRef),
+        mode(linkMode),
+        debug(debugRef),
+        waitSockets(waitForFileDescriptors),
+        cg(targetRef) {}
+
+  /** Runs the steps in order and answers the chunk the caller asked for. */
+  LoweredChunk build();
+
+ private:
+  // The inputs, under the names the lowering always used for them.
+  const Target& target;
+  const Bytecode& proto;
+  const LinkMode mode;
+  const DebugSource& debug;
+  const bool waitSockets;
+
+  /** The assembler every step emits through. */
+  CodeGen cg;
+
+  // The image's pieces. Each is documented where it is first assigned.
+  bool library = false;
+  RuntimeHandles entry;
+  AotRuntimeHandles rt;
+  bool needsThreadRuntime = false;
+  CodeGen::Label chunkEntry;
+  CodeGen::Label mainEntry;
+  CodeGen::Label moduleInit;
+  std::vector<std::pair<std::string, CodeGen::Label>> libraryExports;
+  std::vector<StringConstant> stringConstants;
+  std::size_t instanceBuilds = 0;
+  std::size_t initInlines = 0;
+  std::uint64_t bareMetalEntry = 0;
+  std::vector<const Bytecode*> protos;
+  std::unordered_set<const Bytecode*> reachable;
+  std::vector<SharedMethodTable> sharedTables;
+  std::unordered_map<const Bytecode*, std::size_t> sharedTableOf;
+  std::unordered_map<const Bytecode*, int> unboundSelfSlots;
+  std::unordered_map<const Bytecode*, CodeGen::Label> protoEntry;
+  std::unordered_map<const Bytecode*, CodeGen::Label> protoScalarEntry;
+  std::unordered_map<std::string, int> functionWrites;
+  std::unordered_map<std::string, const Bytecode*> knownFunctions;
+  std::unordered_map<const Bytecode*, CodeGen::Label> displayOf;
+  std::unordered_map<const Bytecode*, CodeGen::Label> traceNameOf;
+  std::unordered_map<std::string, CodeGen::Label> builtins;
+  bool hasFiles = false;
+  bool hasArgv = false;
+  bool hasInput = false;
+  bool hasCfn = false;
+  std::vector<AotExternThunk> externThunks;
+  std::vector<AotCallbackSignature> callbackSignatures;
+  std::unordered_set<std::string> resolvedExterns;
+  std::unordered_map<std::string, std::string> rejectedExterns;
+  std::vector<AotCfnSignature> cfnSignatures;
+  std::vector<AsmFunction> asmFunctions;
+  std::vector<std::pair<CodeGen::Label, const AsmFunction*>> asmBodies;
+  /** Where the exports' callback signatures start, after a program's own callbacks. */
+  std::size_t librarySigBase = 0;
+  GlobalSlots globals;
+  std::unordered_set<std::string> globalsWrittenNonInt;
+  std::unordered_set<std::string> shareableMethodNames;
+  bool hasClasses = false;
+  std::unordered_map<const Bytecode*, std::vector<int>> inlineCaches;
+  bool hasInlineCaches = false;
+  const std::vector<int> kNoCacheSlots{};
+  int randomStateSlot = -1;
+  int mutexTableSlot = -1;
+  int channelTableSlot = -1;
+  int dtoaSlot = -1;
+  int pcallHandlerSlot = -1;
+  int pcallKeySlot = -1;
+  int gcStateSlot = -1;
+  int clockOriginSlot = -1;
+  int argsSlot = -1;
+  int sourceLineSlot = -1;
+  int sourceColSlot = -1;
+  int sourceStackTopSlot = -1;
+  int traceTopSlot = -1;
+  int traceRingSlot = -1;
+  int traceFramesSlot = -1;
+  int callbackStateSlot = -1;
+  std::unordered_set<std::string> unsetCandidates;
+  bool needsGlobalGetChecked = false;
+  std::uint64_t chunkOffset = 0;
+  bool useSourceTable = false;
+  SourcePositionTable sourceTable;
+  std::vector<TraceRange> traceRanges;
+  std::vector<FunctionUnwind> unwind;
+  std::uint64_t startOffset = 0;
+
+  /** The destination and the link mode, and whether the exports make a library. */
+  void checkImage();
+  /** The assembler, the prelude's handles and the proto tree with its labels. */
+  void openImage();
+  /** Which builtin names this target provides, and which it must refuse. */
+  void seedBuiltins();
+  /** The hosted C surface: `extern "C"` thunks, callbacks, `cfn`, the exports. */
+  void collectExternSurface();
+  /** The global table, its hidden slots and the names a read can find unset. */
+  void layoutGlobals();
+  /** The root chunk, then every function body. */
+  void emitBodies();
+  /** The chunk entry and the body of the module-level code. */
+  void emitRootChunk();
+  /** The code of every child proto, each as its own machine function. */
+  void emitFunctionBodies();
+  /** `main`, or the library's module initializer. */
+  void emitEntryPoints();
+  /** The entry prelude, the runtime bodies and the string data. */
+  void emitPreludeAndRuntime();
+  /** The chunk the caller asked for. */
+  LoweredChunk finish();
+
+  /**
+   * Whether `name` is read and never assigned anywhere in the program: the test
+   * a target gate uses, because a name the program assigns itself is its own
+   * variable shadowing the builtin.
+   *
+   * @param name the global name to look for.
+   * @return true when the program reads it and nothing assigns it.
+   */
+  bool unassignedRead(const char* name) const;
+};
+
+LoweredChunk ProgramImage::build() {
+  checkImage();
+  openImage();
+  seedBuiltins();
+  collectExternSurface();
+  layoutGlobals();
+  emitBodies();
+  emitEntryPoints();
+  emitPreludeAndRuntime();
+  return finish();
+}
+
+void ProgramImage::checkImage() {
+  requireSupportedTarget(target);
+  requireSupportedLinkMode(target, mode);
+
+  // `export fn` (PHASE 10.5) makes the image a library: each export gets a C
+  // entry point and the object exports the module initializer instead of `main`.
+  // A freestanding image is a closed binary with no host and no linker, so it has
+  // nowhere to put a C caller -- the same reason an `extern "C"` use is refused
+  // there.
+  library = !proto.exportedFns.empty();
+  if (library && mode != LinkMode::Hosted) {
+    throw LoweringError("lowering: export fn '" + proto.exportedFns.front().name +
+                        "' needs a hosted library build; a freestanding image has no C entry");
+  }
+}
+
+void ProgramImage::openImage() {
+  // The entry prelude and the runtime share the program's code buffer, so
+  // every `call` resolves through the emitter's labels: no linker, no
+  // relocations.
+  entry = newRuntimeHandles(cg);
+  rt = newAotRuntimeHandles(cg);
+  chunkEntry = cg.newLabel();
+  mainEntry = cg.newLabel();
+  // A library build binds the module initializer (which runs the chunk once) and
+  // one wrapper per export; `main` is neither emitted nor exported.
+  moduleInit = cg.newLabel();
+  // How many field builders were filled in place; a structural marker for the
+  // tests, which cannot see the difference in behaviour by design.
+
+  // The bare-metal prelude is a multiboot kernel header followed by a 32-bit
+  // long-mode trampoline, and multiboot requires the header in the first 8 KiB
+  // of the file, so it must be the very first thing in the code buffer. Emit it
+  // now, before the chunk; its `call`s to `mainEntry` and the exit thunk are
+  // forward references the emitter patches at `finalize()`. The other targets
+  // append their prelude at the end, after the program.
+  if (target.os == Os::Freestanding) {
+    bareMetalEntry = emitBareMetalPreamble(cg, entry, mainEntry);
+  }
+
+  // Every proto in the tree, root first. Each becomes its own machine function;
+  // `protoEntry` maps a proto to its entry label so a `CLOSURE` can address a
+  // child's code before that child's body is emitted.
+  collectProtos(proto, protos);
+  reachable = reachableProtos(proto, protos);
+
+  // The class method tables the AOT backend can share, and the hidden `self`
+  // slot of each unbound method body. Computed before the globals because each
+  // table needs a cache slot.
+  detectSharedMethodTables(protos, sharedTables, sharedTableOf, unboundSelfSlots);
+  // A proto whose signature is all `int` also gets an entry that takes its
+  // arguments in registers (PHASE 14.5). The chunk root is never called.
+  for (const Bytecode* p : protos) {
+    protoEntry[p] = (p == &proto) ? chunkEntry : cg.newLabel();
+    // A shared table builder and an unbound method body are never called
+    // directly: the table path supplies their arguments, and the scalar entry
+    // would skip the hidden receiver binding.
+    if (p != &proto && sharedTableOf.count(p) == 0 && unboundSelfSlots.count(p) == 0 &&
+        scalarSignature(*p)) {
+      protoScalarEntry[p] = cg.newLabel();
+    }
+  }
+
+  // Top-level functions the chunk assigns exactly once, so a `CALL` through
+  // their global can go straight to the entry instead of `oskel_call`.
+  knownFunctions = singleAssignmentFunctions(proto, protos, functionWrites);
+
+  // The text `repr`/`str` render for each function value, one data island per
+  // proto: `<fn name>`, matching the hosted engine's `Value::writeValue`. A
+  // closure built from the proto points its `display` field here, so the render
+  // is a plain append and the closure keeps its fixed-size header.
+  for (const Bytecode* p : protos) {
+    // The root chunk is never a value: only a `CLOSURE` names a proto.
+    if (p != &proto) displayOf[p] = cg.newLabel();
+  }
+
+  // A stack-trace record points at the function's plain name, not at the
+  // `<fn name>` display text, so the sink prints `at inner`, matching the VM.
+  if (!debug.path.empty()) {
+    for (const Bytecode* p : protos) {
+      if (p != &proto) traceNameOf[p] = cg.newLabel();
+    }
+  }
+
+  // The builtins the AOT runtime provides, keyed by the global name the hosted
+  // engine installs. The chunk seeds each one into its global slot as an
+  // `AotClosure`, so a `CALL` reaches it through the ordinary `oskel_call` path.
+}
+
+void ProgramImage::seedBuiltins() {
+  builtins = aotBuiltinSeeds(rt);
 
   // The file builtins and `args()` (BACKLOG §6 item 25) need something from the
   // prelude, so they are seeded only where it exists:
@@ -5757,10 +5912,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   //     `__getmainargs`, and a hosted image takes the C runtime's `main`
   //     arguments. Bare metal has no command line, so `args` stays unseeded
   //     there.
-  const bool hasFiles = target.os != Os::Freestanding || mode == LinkMode::Hosted;
-  const bool hasArgv =
-      mode == LinkMode::Hosted ||
-      (target.arch == Arch::X86_64 && (target.os == Os::Linux || target.os == Os::Windows));
+  hasFiles = target.os != Os::Freestanding || mode == LinkMode::Hosted;
+  hasArgv = mode == LinkMode::Hosted ||
+            (target.arch == Arch::X86_64 && (target.os == Os::Linux || target.os == Os::Windows));
   if (hasFiles) {
     builtins.emplace("readFile", rt.readFileBuiltin);
     builtins.emplace("writeFile", rt.writeFileBuiltin);
@@ -5802,29 +5956,12 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // user binding (`var memSize = 5`) shadows the builtin exactly as it shadows
   // `print`, so only a read with no assignment counts; a shadowed name is left
   // to the ordinary global path.
-  auto unassignedRead = [&](const char* builtin) {
-    bool assigned = false;
-    bool read = false;
-    for (const Bytecode* p : protos) {
-      for (const Instruction& instr : p->code) {
-        if (instr.op != OpCode::GETGLOBAL && instr.op != OpCode::SETGLOBAL) continue;
-        const Value& name = p->constants.at(static_cast<std::size_t>(instr.b));
-        if (!name.isStr() || name.asStr() != builtin) continue;
-        if (instr.op == OpCode::GETGLOBAL) {
-          read = true;
-        } else {
-          assigned = true;
-        }
-      }
-    }
-    return read && !assigned;
-  };
 
   // `input()` is a prelude handle (`entry.read`): bare metal binds the
   // keyboard, every other target a line reader over standard input. It is
   // seeded and emitted only when the program mentions it, so an image that
   // does not call it stays byte for byte.
-  const bool hasInput = unassignedRead("input");
+  hasInput = unassignedRead("input");
   if (hasInput) builtins.emplace("input", rt.inputBuiltin);
 
   // `cErrno()`/`cSetErrno()` (std.clib) reach the C library's per-thread error
@@ -5926,17 +6063,33 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
 
   // The scalar `extern "C"` surface, hosted only (PHASE 7f.5): each symbol gets
   // a marshalling thunk the chunk seeds as a `Func` into its global slot, so a
+}
+
+bool ProgramImage::unassignedRead(const char* name) const {
+  bool assigned = false;
+  bool read = false;
+  for (const Bytecode* p : protos) {
+    for (const Instruction& instr : p->code) {
+      if (instr.op != OpCode::GETGLOBAL && instr.op != OpCode::SETGLOBAL) continue;
+      const Value& value = p->constants.at(static_cast<std::size_t>(instr.b));
+      if (!value.isStr() || value.asStr() != name) continue;
+      if (instr.op == OpCode::GETGLOBAL) {
+        read = true;
+      } else {
+        assigned = true;
+      }
+    }
+  }
+  return read && !assigned;
+}
+
+void ProgramImage::collectExternSurface() {
   // `CALL` reaches the real C function through the ordinary `oskel_call` path.
   // The thunk's label is created here (before the body is emitted) and bound by
   // `emitAotRuntime` at the end, exactly like a builtin's code label. In the
   // freestanding mode the list stays empty: the image carries no external
   // reference and an `extern "C"` use keeps the build rejection.
-  std::vector<AotExternThunk> externThunks;
-  std::vector<AotCallbackSignature> callbackSignatures;
-  std::unordered_set<std::string> resolvedExterns;
-  std::unordered_map<std::string, std::string> rejectedExterns;
-  std::vector<AotCfnSignature> cfnSignatures;
-  const bool hasCfn = mode == LinkMode::Hosted && unassignedRead("cfn");
+  hasCfn = mode == LinkMode::Hosted && unassignedRead("cfn");
   if (mode == LinkMode::Hosted) {
     // `cfn()` binds an address to a C prototype. The ABI decides how the
     // arguments travel, so the prototype must be a literal the compiler saw;
@@ -5966,7 +6119,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     }
   }
 
-  const std::size_t librarySigBase = callbackSignatures.size();
+  librarySigBase = callbackSignatures.size();
   // A library export is a callback body with a static state block: the C side of
   // the signature is classified by the same ABI rules, so `emitCallbackBody`
   // serves both and the two cannot drift. The compiler has already rejected the
@@ -6043,11 +6196,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // rejected every shape the scalar thunk cannot marshal). The body labels are
   // bound after the runtime is emitted, and the thunk's `callLabel` is patched
   // by `finalize`.
-  std::vector<AsmFunction> asmFunctions;
   for (const Bytecode* proto : protos) {
     for (const AsmFunction& fn : proto->asmFns) asmFunctions.push_back(fn);
   }
-  std::vector<std::pair<CodeGen::Label, const AsmFunction*>> asmBodies;
   if (!asmFunctions.empty()) {
     Bytecode asmProto;
     asmProto.externs.reserve(asmFunctions.size());
@@ -6069,13 +6220,14 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       externThunks.push_back(std::move(thunk));
     }
   }
+}
 
-  GlobalSlots globals = collectGlobals(protos, builtins, resolvedExterns, rejectedExterns);
+void ProgramImage::layoutGlobals() {
+  globals = collectGlobals(protos, builtins, resolvedExterns, rejectedExterns);
   // A promoted loop keeps a global in a register, so the value at the head must
   // be an `int`, and `slotTypes` types registers and locals only: the proof is a
   // scan of every write in the chunk. One table serves every function, because a
   // write anywhere disqualifies the name everywhere.
-  std::unordered_set<std::string> globalsWrittenNonInt;
   {
     // Greatest fixed point: a global is proven while every write to it stores a
     // slot the analysis types `Int`, and an accumulator like `acc = acc + i`
@@ -6117,7 +6269,6 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // table pointer and no program can observe them. A call site whose name no
   // shareable class owns keeps its byte-for-byte code, which is what leaves the
   // array and string rows untouched.
-  std::unordered_set<std::string> shareableMethodNames;
   for (const SharedMethodTable& table : sharedTables)
     for (const std::string& name : table.methodNames) shareableMethodNames.insert(name);
   // PHASE 14.14: a member read or write with a constant name caches the entry
@@ -6126,15 +6277,12 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // inheritance or with a method read as a value keeps a per-instance table but
   // its fields are still built by one field builder, in declaration order, so
   // the index is stable across its instances.
-  bool hasClasses = false;
   for (const Bytecode* p : protos) {
     if (isMethodBuilder(*p)) {
       hasClasses = true;
       break;
     }
   }
-  std::unordered_map<const Bytecode*, std::vector<int>> inlineCaches;
-  bool hasInlineCaches = false;
   if (!shareableMethodNames.empty() || hasClasses) {
     for (const Bytecode* p : protos) {
       const std::vector<int> fused = fusedMemberCalls(*p, jumpTargetIndices(*p));
@@ -6164,7 +6312,6 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     }
   }
   // The empty slot table a proto with no cached site reads.
-  const std::vector<int> kNoCacheSlots;
   // An export's closure is read from the global the module body stored it in, so
   // the slot is resolved here, where the table exists. The signatures were
   // appended in declaration order after `librarySigBase`.
@@ -6199,7 +6346,6 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // builtin's slot only when the program reads it, so a name here means the
   // program actually draws. Reserving the slot only in that case keeps a program
   // that never calls `random`/`seed` byte for byte what it was.
-  int randomStateSlot = -1;
   if (globals.slotOfName.count("random") != 0 || globals.slotOfName.count("seed") != 0) {
     randomStateSlot = globals.count++;
     globals.slotOfName[kAotRandomStateGlobal] = randomStateSlot;
@@ -6209,7 +6355,6 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // same reason as the random state: no writable data segment. `collectGlobals`
   // pre-assigns `mutexCreate`'s slot only when the program reads it, so a
   // program with no mutex keeps its image byte for byte.
-  int mutexTableSlot = -1;
   if (globals.slotOfName.count("mutexCreate") != 0) {
     mutexTableSlot = globals.count++;
     globals.slotOfName[kAotMutexTableGlobal] = mutexTableSlot;
@@ -6218,7 +6363,6 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // `Channel` (PHASE 15.2c) keeps its own handle table the same way, and its own
   // slot: a program may use one surface and not the other, and each keeps its
   // image byte for byte.
-  int channelTableSlot = -1;
   if (globals.slotOfName.count("channelCreate") != 0 ||
       globals.slotOfName.count("channelSend") != 0 ||
       globals.slotOfName.count("channelReceive") != 0 ||
@@ -6232,7 +6376,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // references the slot. The block itself is allocated from the arena the first
   // time a Float/Double is formatted, so a program that never formats one pays
   // only the 16-byte slot.
-  const int dtoaSlot = globals.count++;
+  dtoaSlot = globals.count++;
   globals.slotOfName[kAotDtoaBlockGlobal] = dtoaSlot;
 
   // `pcall` needs the same treatment for a different reason: the error sink has
@@ -6242,8 +6386,6 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // program catches errors. Reserving the slot only then keeps a program that
   // never calls `pcall` byte for byte what it was -- the sink carries no
   // handler check and the builtin body is not emitted.
-  int pcallHandlerSlot = -1;
-  int pcallKeySlot = -1;
   if (globals.slotOfName.count("pcall") != 0) {
     if (mode == LinkMode::Hosted) {
       // `Mutex.with` calls `pcall`, so two workers would otherwise overwrite one
@@ -6257,13 +6399,12 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     }
   }
 
-  const int gcStateSlot = globals.count++;
+  gcStateSlot = globals.count++;
   globals.slotOfName[kAotGcStateGlobal] = gcStateSlot;
 
   // `clock()` subtracts the origin captured at entry (BACKLOG §6 item 25), so
   // the value is elapsed time. The slot exists only when the program reads
   // `clock`, so a program that does not keeps its image byte for byte.
-  int clockOriginSlot = -1;
   if (globals.slotOfName.count("clock") != 0) {
     clockOriginSlot = globals.count++;
     globals.slotOfName[kAotClockOriginGlobal] = clockOriginSlot;
@@ -6271,7 +6412,6 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
 
   // `args()` reads the array the chunk builds at entry from the process
   // arguments. Same rule: the slot is reserved only when the builtin is read.
-  int argsSlot = -1;
   if (globals.slotOfName.count("args") != 0) {
     argsSlot = globals.count++;
     globals.slotOfName[kAotArgsGlobal] = argsSlot;
@@ -6285,12 +6425,6 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // its counter and ring cursor in hidden globals too. A caller that passes no
   // source path gets none of this and no tracking, so its image stays byte for
   // byte what it was.
-  int sourceLineSlot = -1;
-  int sourceColSlot = -1;
-  int sourceStackTopSlot = -1;
-  int traceTopSlot = -1;
-  int traceRingSlot = -1;
-  int traceFramesSlot = -1;
   if (!debug.path.empty()) {
     sourceLineSlot = globals.count++;
     sourceColSlot = globals.count++;
@@ -6305,7 +6439,6 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // be preserved. Those are the Oskel arena cursor/end and global base, so the
   // callback body parks them in a shared state block. The slot exists only when
   // the program passes a callback, keeping every other image byte for byte.
-  int callbackStateSlot = -1;
   if (!callbackSignatures.empty()) {
     callbackStateSlot = globals.count++;
     globals.slotOfName[kAotCallbackStateGlobal] = callbackStateSlot;
@@ -6322,7 +6455,6 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // names a read can find unset. Computed across the whole program because a
   // name assigned only inside a never-called function is still unset at a
   // top-level read.
-  std::unordered_set<std::string> unsetCandidates;
   for (const Bytecode* p : protos) {
     for (const Instruction& instr : p->code) {
       if (instr.op != OpCode::SETGLOBAL) continue;
@@ -6335,14 +6467,17 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // Set while emitting: whether any proto needs `oskel_global_get_checked`. A
   // program with no such read keeps the smaller runtime and its image byte for
   // byte.
-  bool needsGlobalGetChecked = false;
+}
 
-  const std::uint64_t chunkOffset = cg.offset();
-  const bool useSourceTable = !debug.path.empty() && debug.table;
-  SourcePositionTable sourceTable;
-  std::vector<TraceRange> traceRanges;
+void ProgramImage::emitBodies() {
+  chunkOffset = cg.offset();
+  useSourceTable = !debug.path.empty() && debug.table;
   sourceTable.base = static_cast<std::size_t>(chunkOffset);
+  emitRootChunk();
+  emitFunctionBodies();
+}
 
+void ProgramImage::emitRootChunk() {
   // The root chunk: build the register file, map the arena and the global
   // table, then run the body. It is the only frame that saves rbx/r12-r15
   // (they carry the program's arena/global state down to every call) and the
@@ -6355,7 +6490,6 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // Two scratch slots at the end of the local region hold them across that call;
   // a program that does not call `args` reserves neither.
   const int argSlots = argsSlot >= 0 ? 2 : 0;
-  std::vector<FunctionUnwind> unwind;
   const std::size_t rootStart = cg.code().size();
   if (useSourceTable) sourceTable.record(rootStart, 0, 0);
   emitRootPrologue(cg, rootRegisters, rootLocals + argSlots);
@@ -6591,7 +6725,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
          {3, 12, 13, 14, 15},
          {2, 3, 4, 5, 6}});
   }
+}
 
+void ProgramImage::emitFunctionBodies() {
   // Every child proto: a function with the lowering's own convention
   // `AotValue entry(AotValue* args, long argc, AotClosure* self)`. It binds its
   // arguments from the caller's window into R0..R(n-1) and, past the last
@@ -7024,7 +7160,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
          {}});
     if (useSourceTable) traceRanges.push_back({fnStart, cg.code().size(), fn.name});
   }
+}
 
+void ProgramImage::emitEntryPoints() {
   // `main`: run the chunk and return 0, so the process exit code is a clean
   // "success" and does not leak whatever value R0 happens to hold. `_start`
   // (emitted by `emitFreestandingRuntime`) calls this and exits with its
@@ -7078,7 +7216,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     // The `main` wrapper has no `sub rsp`; its prologue is `push rbp; mov rbp, rsp`.
     unwind.push_back({mainStart, cg.code().size(), 0, 4, false, {}, {}});
   }
+}
 
+void ProgramImage::emitPreludeAndRuntime() {
   // The entry prelude reaches the system, and that is the one place the
   // targets and the link mode differ. Freestanding Linux goes through syscalls,
   // Windows through kernel32 with the Microsoft x64 ABI, and bare metal through
@@ -7088,7 +7228,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // else -- the lowering and the embedded runtime -- is the same machine code
   // for every combination. The prelude binds the `entry` handles the runtime
   // already references (write/exit/init_arena).
-  std::uint64_t startOffset = bareMetalEntry;
+  startOffset = bareMetalEntry;
   if (mode == LinkMode::Hosted && target.os == Os::Windows) {
     startOffset = emitWindowsHostedRuntime(cg, entry, mainEntry, !library, waitSockets);
   } else if (mode == LinkMode::Hosted) {
@@ -7232,7 +7372,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     }
   }
   emitStringConstants(cg, stringConstants);
+}
 
+LoweredChunk ProgramImage::finish() {
   cg.finalize();
 
   LoweredChunk result;
@@ -7252,4 +7394,12 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // image stays byte for byte what it was.
   if (library) result.data.assign(static_cast<std::size_t>(kLibraryStateSize), 0);
   return result;
+}
+
+}  // namespace
+
+LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeGen& /*codegen*/,
+                        LinkMode mode, const DebugSource& debug, bool waitSockets) {
+  ProgramImage image(target, proto, mode, debug, waitSockets);
+  return image.build();
 }

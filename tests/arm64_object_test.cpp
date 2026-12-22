@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <stdexcept>
 #include <vector>
 
 #include "native/codegen.h"
@@ -25,8 +26,7 @@ static void check(bool condition, const char* what) {
 }
 
 static std::uint32_t read32(const std::vector<std::uint8_t>& b, std::size_t off) {
-  return static_cast<std::uint32_t>(b[off]) |
-         (static_cast<std::uint32_t>(b[off + 1]) << 8) |
+  return static_cast<std::uint32_t>(b[off]) | (static_cast<std::uint32_t>(b[off + 1]) << 8) |
          (static_cast<std::uint32_t>(b[off + 2]) << 16) |
          (static_cast<std::uint32_t>(b[off + 3]) << 24);
 }
@@ -47,8 +47,7 @@ static void put32(std::vector<std::uint8_t>& b, std::uint32_t v) {
   b.push_back(static_cast<std::uint8_t>((v >> 24) & 0xFF));
 }
 
-static bool nameIs(const std::vector<std::uint8_t>& b, std::size_t off,
-                   const char* name) {
+static bool nameIs(const std::vector<std::uint8_t>& b, std::size_t off, const char* name) {
   for (std::size_t i = 0; i < 16; ++i) {
     const char expected = i < std::strlen(name) ? name[i] : '\0';
     if (static_cast<char>(b[off + i]) != expected) return false;
@@ -252,9 +251,27 @@ static void testArm64ElfTextAlignment() {
   check(found, "arm64 ELF object has a .text section");
 }
 
+// An arm64 data reference is `adrp` + `add`/`ldr` with `#0`: the offset comes
+// from the section base the linker resolves, so a non-zero field addend would
+// have to be written into an `imm12` that does not hold it. The writer refuses
+// it instead of emitting an address the program would read as a wrong one.
+static void testArm64DataAddendRejected() {
+  std::vector<std::uint8_t> text;
+  put32(text, 0x90000000);  // adrp x0, oskel_data@PAGE
+  std::vector<ExternalRef> refs = {{0, "", false, RelocKind::Page21, true, 8}};
+  bool refused = false;
+  try {
+    buildRelocatableObject(Target::macArm64(), text, {}, refs, {{"main", 0}}, {}, {1, 2, 3, 4});
+  } catch (const std::invalid_argument&) {
+    refused = true;
+  }
+  check(refused, "an arm64 data reference with a field addend is refused");
+}
+
 int main() {
   testArm64Object();
   testArm64Unwind();
+  testArm64DataAddendRejected();
   testX86ObjectUnchanged();
   testArm64ElfTextAlignment();
   if (g_failures != 0) {

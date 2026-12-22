@@ -1831,10 +1831,17 @@ corpus are clean.
   Mach-O) and the offset travels in the field, which both linkers read as the
   addend. That is why `tests/link_macho_test.cpp` spells the `lea` with its
   full four-byte displacement: a short field is read as a non-zero addend.
-  The arm64 Mach-O writer rejects a block (it would need an ADRP/PAGEOFF12
-  pair) and so does the Mach-O `-r` merge (it would have to rename each
-  object's `oskel_data`); neither is reachable today, since nothing lowers a
-  program with writable state yet (BACKLOG section 6 item 28).- `export fn` (PHASE 10.5) is the library entry point. It is an ordinary
+  arm64 addresses the block through an `adrp` + `add`/`ldr` pair: the object
+  names the same local `oskel_data` symbol with `ARM64_RELOC_PAGE21` and
+  `ARM64_RELOC_PAGEOFF12`, the instruction keeps its `#0` (a field addend is
+  refused, because an `imm12` is not a 32-bit displacement), and the linker
+  computes the page delta and the offset inside the page -- scaling the
+  `imm12` by the access size for a load or store. The Mach-O `-r` merge
+  renames each object's `oskel_data` to `oskel_data$<i>` and repoints that
+  object's references at it, the way the COFF merge renames locals. Nothing
+  lowers a program with writable state on arm64 yet, so the path is pinned by
+  `arm64_object_test` and `link_macho_arm64_test` rather than by an image
+  (BACKLOG section 6 item 28).- `export fn` (PHASE 10.5) is the library entry point. It is an ordinary
   function for Oskel code -- the modifier adds an external symbol, not a new
   kind of callable -- so it adds no opcode and the VM runs it unchanged. The
   compiler validates the signature (`int`, `double`, `bool`, `cstring`, `ptr`
@@ -2021,8 +2028,9 @@ corpus are clean.
   arm64 object carries no `__compact_unwind` yet. `linkMachOExecutable` accepts
   `aarch64-macos-aapcs64` too: `CPU_TYPE_ARM64`, a 12-byte `adrp`/`ldr`/`br`
   stub per import (`kStubSizeArm64`) and `BRANCH26`/`UNSIGNED` relocations;
-  `PAGE21`/`PAGEOFF12` and arm64 compact unwind are rejected until the emitter
-  needs them. `linkRelocatableMachO` (`-r`) takes arm64 too: the merge copies
+  `PAGE21`/`PAGEOFF12` are resolved (an `adrp` page delta and an `imm12` offset,
+  scaled by the access size of a load or store), and arm64 compact unwind is
+  still rejected until the emitter needs it. `linkRelocatableMachO` (`-r`) takes arm64 too: the merge copies
   each object's text and rodata and re-emits every relocation with the type,
   the pcrel bit and the length the input carried, so only the header's CPU
   fields name the arch, and `link_macho_test`'s arm64 case follows a merged
@@ -2376,8 +2384,9 @@ corpus are clean.
   `..._header_macos`, which compile the caller from the generated header
   (`tests/hosted/export_fn_header_caller.c`), so a wrongly mapped type fails to
   compile.
-- Not done yet: the arm64 Mach-O ADRP/PAGEOFF12 pair for the block and the
-  Mach-O `-r` rename of `oskel_data`. BACKLOG §6 item 28 tracks them.
+- The arm64 half of the block is in place (ADRP/PAGEOFF12 and the `-r` rename
+  of `oskel_data`), so what item 28 still waits on is the arm64 lowering that
+  emits a writable block and the arm64 host that executes the library test.
 
 ## The WebAssembly backend (PHASE 9)
 
