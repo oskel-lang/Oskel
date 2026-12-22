@@ -31,6 +31,15 @@ static std::uint32_t read32(const std::vector<std::uint8_t>& b, std::size_t off)
          (static_cast<std::uint32_t>(b[off + 3]) << 24);
 }
 
+static std::uint16_t read16(const std::vector<std::uint8_t>& b, std::size_t off) {
+  return static_cast<std::uint16_t>(b[off] | (static_cast<std::uint16_t>(b[off + 1]) << 8));
+}
+
+static std::uint64_t read64(const std::vector<std::uint8_t>& b, std::size_t off) {
+  return static_cast<std::uint64_t>(read32(b, off)) |
+         (static_cast<std::uint64_t>(read32(b, off + 4)) << 32);
+}
+
 static void put32(std::vector<std::uint8_t>& b, std::uint32_t v) {
   b.push_back(static_cast<std::uint8_t>(v & 0xFF));
   b.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFF));
@@ -211,10 +220,43 @@ static void testArm64Unwind() {
   }
 }
 
+// The arm64 ELF object's `.text` must be page-aligned: `adrLong` emits
+// `adrp`/`add` from section offsets, so a linker that places the section at a
+// non-page boundary makes every data reference land one page off. The hosted
+// Linux link is the only consumer and GNU ld honours the section alignment.
+static void testArm64ElfTextAlignment() {
+  std::vector<std::uint8_t> text;
+  put32(text, 0xD65F03C0);  // ret
+  const std::vector<std::uint8_t> obj =
+      buildRelocatableObject(Target::linuxArm64(), text, {}, {}, {});
+
+  check(read32(obj, 0) == 0x464C457Fu, "arm64 ELF object magic is ELF64");
+  const std::uint64_t shoff = read64(obj, 0x28);
+  const std::uint16_t shentsize = read16(obj, 0x3A);
+  const std::uint16_t shnum = read16(obj, 0x3C);
+  const std::uint16_t shstrndx = read16(obj, 0x3E);
+  check(shoff != 0 && shnum > 1, "arm64 ELF object has a section table");
+  if (shoff == 0 || shnum <= 1 || shstrndx >= shnum) return;
+
+  const std::uint64_t strtab = shoff + static_cast<std::uint64_t>(shstrndx) * shentsize;
+  const std::uint64_t strBase = read64(obj, static_cast<std::size_t>(strtab) + 24);
+  bool found = false;
+  for (std::uint16_t i = 1; i < shnum; ++i) {
+    const std::size_t sh = static_cast<std::size_t>(shoff) + i * shentsize;
+    const std::uint32_t nameOff = read32(obj, sh);
+    const char* name = reinterpret_cast<const char*>(obj.data() + strBase + nameOff);
+    if (std::strcmp(name, ".text") != 0) continue;
+    found = true;
+    check(read64(obj, sh + 48) == 4096u, "arm64 ELF .text is page-aligned");
+  }
+  check(found, "arm64 ELF object has a .text section");
+}
+
 int main() {
   testArm64Object();
   testArm64Unwind();
   testX86ObjectUnchanged();
+  testArm64ElfTextAlignment();
   if (g_failures != 0) {
     std::printf("%d failure(s)\n", g_failures);
     return 1;

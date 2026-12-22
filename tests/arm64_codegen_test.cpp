@@ -184,6 +184,15 @@ static void testPcRelative() {
   }
   {
     arm64::Encoder e;
+    auto l = e.newLabel();
+    e.adrLong(0, l);
+    e.bind(l);
+    e.finalize();
+    check(read32(e.code(), 0) == 0x90000000u, "adrLong: adrp x0, same page");
+    check(read32(e.code(), 4) == 0x91002000u, "adrLong: add x0, x0, #8");
+  }
+  {
+    arm64::Encoder e;
     const std::size_t at = e.blExternal();
     e.finalize();
     check(at == 0 && read32(e.code(), 0) == 0x94000000u, "blExternal emits an unpatched bl");

@@ -53,6 +53,13 @@ Encoder::Label Encoder::newLabel() {
 void Encoder::patchAt(std::size_t at, PatchKind kind, std::int64_t byteDelta) {
   require(byteDelta % 4 == 0, "branch target is not 4-byte aligned");
   std::uint32_t word = read32(code_, at);
+  if (kind == PatchKind::AddLow12) {
+    const std::int64_t target = static_cast<std::int64_t>(at) + byteDelta;
+    const std::uint32_t imm = static_cast<std::uint32_t>(target) & 0xFFFu;
+    word = (word & ~(0xFFFu << 10)) | (imm << 10);
+    write32(code_, at, word);
+    return;
+  }
   if (kind == PatchKind::Adr21 || kind == PatchKind::Adrp21) {
     std::int64_t imm = byteDelta;
     if (kind == PatchKind::Adrp21) {
@@ -535,6 +542,14 @@ std::size_t Encoder::blExternal() {
 void Encoder::adr(int rd, Label label) {
   requireReg(rd);
   branchTo(0x10000000u | static_cast<std::uint32_t>(rd), label, PatchKind::Adr21);
+}
+
+void Encoder::adrLong(int rd, Label label) {
+  requireReg(rd);
+  adrp(rd, label);
+  // `add rd, rd, #lo12`; the immediate is patched with the target's low bits.
+  branchTo(0x91000000u | (static_cast<std::uint32_t>(rd) << 5) | static_cast<std::uint32_t>(rd),
+           label, PatchKind::AddLow12);
 }
 
 void Encoder::adrp(int rd, Label label) {

@@ -300,7 +300,7 @@ static std::vector<std::uint8_t> buildElfObject(const Target& target,
   textHdr.flags = kShfAlloc | kShfExecInstr;
   textHdr.offset = textOffset;
   textHdr.size = text.size();
-  textHdr.addralign = 16;
+  textHdr.addralign = target.arch == Arch::Aarch64 ? 4096 : 16;
   writeSectionHeader(out, textHdr);
 
   SectionHeader relaHdr;
