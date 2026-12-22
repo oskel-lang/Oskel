@@ -27,10 +27,10 @@ request asks for `Connection: close`, or `DEFAULT_MAX_REQUESTS` have been
 answered; a pipelined request that arrived with the previous one stays in
 the connection's buffer and is read next. `serveNTimeout`/`serveTimeout`
 take a receive timeout in milliseconds, and `handleConnectionTimeout` is
-the per-connection form. This listener is plaintext; the client side has
-HTTPS in `std.http.tls`, while a server-side TLS listener remains BACKLOG
-§6 item 40. Concurrency is composed from outside, by running `serveN` in a
-`std.thread` worker.
+the per-connection form. This listener is plaintext; `std.http.server.tls`
+wraps an accepted connection in TLS, and the client side has HTTPS in
+`std.http.tls`. Concurrency is composed from outside, by running `serveN` in
+a `std.thread` worker.
 
 A request body is framed by `Content-Length` or by
 `Transfer-Encoding: chunked`; an `Expect: 100-continue` is answered before
@@ -42,7 +42,9 @@ written as bytes, so a payload that is not valid UTF-8 round-trips through
 The building blocks (`listen`, `accept`, `readRequest`, `readRequestFrom`,
 `sendResponse`, `handleConnection`, `handleConnectionTimeout`) exist for a
 caller that wants to drive the loop itself; `serveOnce`/`serveN`/`serveNTimeout`/
-`serve`/`serveTimeout` are the loop. A malformed request is answered with
+`serve`/`serveTimeout` are the loop. A connection is a descriptor or a map
+carrying its own `read`/`write`/`closeFn`, which is what lets
+`std.http.server.tls` reuse this whole path. A malformed request is answered with
 `400`, a timeout with `408`, an oversized one with `413` or `431`, an
 unsupported transfer coding with `501`, and a handler that raises or does
 not return a `Response` with `500` -- none of them aborts the process.
@@ -53,45 +55,45 @@ not return a `Response` with `500` -- none of them aborts the process.
 
 Binds and listens on `host:port`.
 
-### `accept(listenerFd: int): map`
+### `accept(listener: any): map`
 
-Accepts one connection from `listenerFd`.
+Accepts one connection from a listener or its descriptor.
 
-### `close(fd: int): int`
+### `close(value: any): int`
 
-Closes a socket descriptor.
+Closes a listener, a descriptor or a connection map.
 
 ### `readRequestFrom(conn: map): map`
 
-### `readRequest(fd: int, limit: int): map`
+### `readRequest(fd: any, limit: int): map`
 
 Reads one HTTP request from `fd`, capped at `limit` bytes.
 
-### `sendResponse(fd: int, response: Response): int`
+### `sendResponse(connection: any, response: Response): int`
 
 Writes `response` to `fd` and closes it.
 
-### `handleConnectionTimeout(fd: int, handler: any, limit: int, timeoutMs: int): map`
+### `handleConnectionTimeout(fd: any, handler: any, limit: int, timeoutMs: int): map`
 
-### `handleConnection(fd: int, handler: any, limit: int): map`
+### `handleConnection(fd: any, handler: any, limit: int): map`
 
 Serves requests on `fd` until the peer closes.
 
-### `serveOnce(listenerFd: int, handler: any, limit: int): map`
+### `serveOnce(listenerFd: any, handler: any, limit: int): map`
 
 Accepts one connection and serves it.
 
-### `serveNTimeout(listenerFd: int, handler: any, count: int, limit: int, timeoutMs: int): map`
+### `serveNTimeout(listenerFd: any, handler: any, count: int, limit: int, timeoutMs: int): map`
 
-### `serveN(listenerFd: int, handler: any, count: int, limit: int): map`
+### `serveN(listenerFd: any, handler: any, count: int, limit: int): map`
 
 Serves `count` connections sequentially.
 
-### `serveTimeout(listenerFd: int, handler: any, limit: int, timeoutMs: int): map`
+### `serveTimeout(listenerFd: any, handler: any, limit: int, timeoutMs: int): map`
 
 Serves connections until the listener is closed.
 
-### `serve(listenerFd: int, handler: any, limit: int): map`
+### `serve(listenerFd: any, handler: any, limit: int): map`
 
 Serves connections until the listener is closed.
 

@@ -10,6 +10,17 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **HTTPS servers in `std.http.server.tls`.** The serving twin of
+  `std.http.tls`: `listen`, `accept`, `serveOnce`, `serveN`, `serveNTimeout`,
+  `serve`, `serveTimeout`, `handleConnection` and `handleConnectionTimeout`
+  wrap each accepted descriptor in the bundled OpenSSL bridge. A listener
+  carries its PEM certificate and key; a connection is the same
+  `{fd, tls, read, write, closeFn}` map the plaintext server accepts, so
+  keep-alive, receive timeouts, chunked bodies and binary bodies share one
+  implementation. `std.http.server` stays free of OpenSSL, and a failed
+  handshake is an error value that closes the descriptor. The fixture
+  `tests/tls/http_tls_server.oskl` drives two requests over one TLS connection
+  on the VM and the hosted image.
 - **HTTPS in `std.http.tls`.** `open`, `openWithCa`, `openInsecure`,
   `openTimeout`, `openTimeoutWithCa`, `request`, `requestLimited`,
   `requestWithCa`, `get`, `getWithCa` and `close` speak TLS through

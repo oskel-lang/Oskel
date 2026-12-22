@@ -2164,6 +2164,19 @@ if(BUILD_TESTING)
       set_tests_properties(oskel.build_hosted_http_tls PROPERTIES
         TIMEOUT 300
         ENVIRONMENT "OSKEL_TLS_LIBDIR=${OSKEL_TLS_BUILD_DIR}")
+
+      # The serving half: a Python TLS client sends two requests over one
+      # connection, so the fixture covers the handshake, keep-alive and the
+      # pending buffer through the connection map.
+      add_test(NAME oskel.build_hosted_http_tls_server
+        COMMAND "${Python3_EXECUTABLE}"
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tls_server_case.py"
+          --oskel "$<TARGET_FILE:oskel>"
+          --source "${CMAKE_CURRENT_SOURCE_DIR}/tests/tls/http_tls_server.oskl"
+          --require)
+      set_tests_properties(oskel.build_hosted_http_tls_server PROPERTIES
+        TIMEOUT 300
+        ENVIRONMENT "OSKEL_TLS_LIBDIR=${OSKEL_TLS_BUILD_DIR}")
     endif()
   endif()
 
@@ -2470,6 +2483,26 @@ if(BUILD_TESTING)
       "-DOSKEL_TEST_NAME=oskel.build_tls_rejects_wasm"
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/tls_needs_host.oskl"
+      "-DOSKEL_TARGET=wasm32-freestanding-wasm"
+      "-DEXPECTED_MESSAGE=std[.]internal[.]tls is unavailable on WebAssembly"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+  # The serving module reaches the same bridge through `oskel_tls_accept`.
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_test(NAME oskel.build_tls_server_requires_host
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_tls_server_requires_host"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/tls_server_needs_host.oskl"
+        "-DEXPECTED_MESSAGE=std[.]internal[.]tls requires a hosted binary"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+  endif()
+  add_test(NAME oskel.build_tls_server_rejects_wasm
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskel.build_tls_server_rejects_wasm"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/tls_server_needs_host.oskl"
       "-DOSKEL_TARGET=wasm32-freestanding-wasm"
       "-DEXPECTED_MESSAGE=std[.]internal[.]tls is unavailable on WebAssembly"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")

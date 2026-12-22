@@ -751,13 +751,18 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     OpenSSL the bridge absorbs. `tests/tls/http_tls.oskl` runs a real
     `openssl s_server` on the VM and the hosted image; the refusal fixtures
     are `oskel.build_tls_{requires_host,rejects_wasm}` and
-    `oskelc.oskc_tls_requirement`. Still open:
-    - **Server TLS.** `std.http.server` is plaintext. The shim already exposes
-      `oskel_tls_accept` with a certificate and key; the server needs a TLS
-      listener variant and a fixture that generates a certificate.
-    arm64 macOS is a separate ABI case for the hosted image. A real-network test is still out of scope; the loopback fixture is
-    the deterministic harness. `std.net` keeps the address half, so the text
-    module never gains a host dependency.
+    `oskelc.oskc_tls_requirement`. Server TLS landed as
+    `std.http.server.tls`: `listen` carries a certificate and key, `accept`
+    performs the handshake, and the connection is the same
+    `{fd, tls, read, write, closeFn}` map the plaintext server accepts, so
+    keep-alive, timeouts and body framing are shared.
+    `tests/tls/http_tls_server.oskl` sends two requests over one TLS
+    connection against a Python client
+    (`oskel.build_hosted_http_tls_server`). The remaining gaps are arm64
+    macOS as a separate ABI case for the hosted image, and a real-network test,
+    which stays out of scope; the loopback fixture is the deterministic
+    harness. `std.net` keeps the address half, so the text module never gains a
+    host dependency.
 
 42. **[P1] The declared types travel with the proto; no backend consumes them
     yet (partial).** PHASE 7h added `TypeDesc` (`paramTypes`/`returnType`) to

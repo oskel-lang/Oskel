@@ -26,10 +26,10 @@
  * answered; a pipelined request that arrived with the previous one stays in
  * the connection's buffer and is read next. `serveNTimeout`/`serveTimeout`
  * take a receive timeout in milliseconds, and `handleConnectionTimeout` is
- * the per-connection form. This listener is plaintext; the client side has
- * HTTPS in `std.http.tls`, while a server-side TLS listener remains BACKLOG
- * §6 item 40. Concurrency is composed from outside, by running `serveN` in a
- * `std.thread` worker.
+ * the per-connection form. This listener is plaintext; `std.http.server.tls`
+ * wraps an accepted connection in TLS, and the client side has HTTPS in
+ * `std.http.tls`. Concurrency is composed from outside, by running `serveN` in
+ * a `std.thread` worker.
  *
  * A request body is framed by `Content-Length` or by
  * `Transfer-Encoding: chunked`; an `Expect: 100-continue` is answered before
@@ -41,7 +41,9 @@
  * The building blocks (`listen`, `accept`, `readRequest`, `readRequestFrom`,
  * `sendResponse`, `handleConnection`, `handleConnectionTimeout`) exist for a
  * caller that wants to drive the loop itself; `serveOnce`/`serveN`/`serveNTimeout`/
- * `serve`/`serveTimeout` are the loop. A malformed request is answered with
+ * `serve`/`serveTimeout` are the loop. A connection is a descriptor or a map
+ * carrying its own `read`/`write`/`closeFn`, which is what lets
+ * `std.http.server.tls` reuse this whole path. A malformed request is answered with
  * `400`, a timeout with `408`, an oversized one with `413` or `431`, an
  * unsupported transfer coding with `501`, and a handler that raises or does
  * not return a `Response` with `500` -- none of them aborts the process.
@@ -80,21 +82,38 @@ fn listen(host: string, port: int, backlog: int): map {
   return {ok: true, fd: listener.fd, port: listener.port, error: nil};
 }
 
+// The descriptor behind a listener, which may be the map `listen` answers.
+fn _listenerFd(listener: any): int {
+  if (type(listener) == "map") {
+    return (listener as map).fd as int;
+  }
+  return listener as int;
+}
+
 // Accept one pending connection, as `{ok, fd, error}`. The caller owns the
 // descriptor and closes it.
-/** Accepts one connection from `listenerFd`. */
-fn accept(listenerFd: int): map {
-  let peer = _net.accept(listenerFd, nil, nil);
+/** Accepts one connection from a listener or its descriptor. */
+fn accept(listener: any): map {
+  let peer = _net.accept(_listenerFd(listener), nil, nil);
   if (peer < 0) {
     return {ok: false, fd: -1, error: "std.http.server.accept: accept failed"};
   }
   return {ok: true, fd: peer, error: nil};
 }
 
-// Half-close and release a listener or a connection descriptor.
-/** Closes a socket descriptor. */
-fn close(fd: int): int {
-  return _net.closeSocket(fd);
+// Half-close and release a listener or a connection. A TLS connection carries
+// its own closer, so it releases the session before the descriptor.
+/** Closes a listener, a descriptor or a connection map. */
+fn close(value: any): int {
+  if (type(value) == "map") {
+    let conn = value as map;
+    let closer = conn.closeFn;
+    if (closer != nil) {
+      return closer() as int;
+    }
+    return _net.closeSocket(conn.fd as int);
+  }
+  return _net.closeSocket(value as int);
 }
 
 // --- reading ----------------------------------------------------------------
@@ -128,17 +147,44 @@ fn _decode(values: array, who: string): map {
 
 // A connection with its own read buffer, so a pipelined request that arrived
 // with the previous one is not lost between calls. `timeoutMs` is the socket's
-// receive timeout; 0 leaves it blocking forever.
-fn _newConnection(fd: int, limit: int, timeoutMs: int): map {
+// receive timeout; 0 leaves it blocking forever. A map is already a connection
+// (a TLS one carries `read`/`write`/`closeFn`), so it is completed in place.
+fn _newConnection(value: any, limit: int, timeoutMs: int): map {
+  if (type(value) == "map") {
+    let conn = value as map;
+    if (conn.pending == nil) {
+      conn.pending = [];
+    }
+    conn.limit = limit;
+    conn.timeoutMs = timeoutMs;
+    if (timeoutMs > 0) {
+      _net.setRecvTimeout(conn.fd as int, timeoutMs);
+    }
+    return conn;
+  }
+  let fd = value as int;
   if (timeoutMs > 0) {
     _net.setRecvTimeout(fd, timeoutMs);
   }
-  return {fd: fd, pending: [], limit: limit, timeoutMs: timeoutMs};
+  return {fd: fd, pending: [], limit: limit, timeoutMs: timeoutMs,
+    read: nil, write: nil, closeFn: nil};
+}
+
+// Read from the transport without consulting the pending buffer. The header
+// and chunk readers keep their own accumulator, so feeding them the buffer they
+// are about to append to would make no progress.
+fn _connReadTransport(conn: map, maxBytes: int): map {
+  let reader = conn.read;
+  if (reader != nil) {
+    return reader(maxBytes) as map;
+  }
+  return _net.recvSomeBytesResult(conn.fd as int, maxBytes);
 }
 
 // Take up to `maxBytes` from the buffer, or read them from the socket. The
 // result is `{ok, data, error}`, with `error` `"timeout"`, `"closed"` or
-// `"failed"` when no bytes arrived.
+// `"failed"` when no bytes arrived. A TLS connection answers through its own
+// reader, so the rest of the module never knows which transport it has.
 fn _connRead(conn: map, maxBytes: int): map {
   let pending = conn.pending as array;
   if (len(pending) > 0) {
@@ -150,7 +196,16 @@ fn _connRead(conn: map, maxBytes: int): map {
     conn.pending = pending[take: len(pending)];
     return {ok: true, data: data, error: nil};
   }
-  return _net.recvSomeBytesResult(conn.fd as int, maxBytes);
+  return _connReadTransport(conn, maxBytes);
+}
+
+// Write every byte through the connection's writer, or the plain descriptor.
+fn _connWrite(conn: map, values: array): int {
+  let writer = conn.write;
+  if (writer != nil) {
+    return writer(values) as int;
+  }
+  return _net.sendAllBytes(conn.fd as int, values);
 }
 
 // Read the header block, leaving the bytes after it in the connection's
@@ -179,7 +234,7 @@ fn _readHead(conn: map, limit: int): map {
       return {ok: false, head: "", status: 431, error:
         "std.http.server.readRequest: the request head exceeds " + str(limit) + " bytes"};
     }
-    let part = _net.recvSomeBytesResult(conn.fd as int, 4096);
+    let part = _connReadTransport(conn, 4096);
     if (!part.ok) {
       let why = str(part.error);
       if (why == "timeout") {
@@ -312,8 +367,8 @@ fn _expectsContinue(head: string): bool {
 }
 
 // Write the interim response a client waits for before sending a body.
-fn _sendContinue(fd: int): bool {
-  return _net.sendAll(fd, "HTTP/1.1 100 Continue\r\n\r\n") > 0;
+fn _sendContinue(conn: map): bool {
+  return _connWrite(conn, _bytes.fromString("HTTP/1.1 100 Continue\r\n\r\n")) > 0;
 }
 
 // Read exactly `count` body bytes, starting with the bytes already in the
@@ -414,7 +469,7 @@ fn _readChunked(conn: map, limit: int): map {
         return {ok: false, body: [], status: 413, error:
           "std.http.server.readRequest: the request body exceeds " + str(limit) + " bytes"};
       }
-      let part = _net.recvSomeBytesResult(conn.fd as int, 4096);
+      let part = _connReadTransport(conn, 4096);
       if (!part.ok) {
         let why = str(part.error);
         if (why == "timeout") {
@@ -453,7 +508,7 @@ fn _readChunked(conn: map, limit: int): map {
             return {ok: false, body: [], status: 413, error:
               "std.http.server.readRequest: the request body exceeds " + str(limit) + " bytes"};
           }
-          let part = _net.recvSomeBytesResult(conn.fd as int, 4096);
+          let part = _connReadTransport(conn, 4096);
           if (!part.ok) {
             let why = str(part.error);
             if (why == "timeout") {
@@ -487,7 +542,7 @@ fn _readChunked(conn: map, limit: int): map {
         return {ok: false, body: [], status: 413, error:
           "std.http.server.readRequest: the request body exceeds " + str(limit) + " bytes"};
       }
-      let part = _net.recvSomeBytesResult(conn.fd as int, 4096);
+      let part = _connReadTransport(conn, 4096);
       if (!part.ok) {
         let why = str(part.error);
         if (why == "timeout") {
@@ -540,7 +595,7 @@ fn readRequestFrom(conn: map): map {
   var body: array = [];
   if (chunked) {
     if (_expectsContinue(headText)) {
-      if (!_sendContinue(conn.fd as int)) {
+      if (!_sendContinue(conn)) {
         return {ok: false, value: nil, status: 400, keepAlive: false, error:
           "std.http.server.readRequest: the peer closed before 100 Continue"};
       }
@@ -556,7 +611,7 @@ fn readRequestFrom(conn: map): map {
         "std.http.server.readRequest: the request body exceeds " + str(bodyLimit) + " bytes"};
     }
     if (size > 0 && _expectsContinue(headText)) {
-      if (!_sendContinue(conn.fd as int)) {
+      if (!_sendContinue(conn)) {
         return {ok: false, value: nil, status: 400, keepAlive: false, error:
           "std.http.server.readRequest: the peer closed before 100 Continue"};
       }
@@ -606,7 +661,7 @@ fn readRequestFrom(conn: map): map {
 // pipelined request); a caller that loops should use `readRequestFrom` with a
 // connection so they are not lost.
 /** Reads one HTTP request from `fd`, capped at `limit` bytes. */
-fn readRequest(fd: int, limit: int): map {
+fn readRequest(fd: any, limit: int): map {
   let conn = _newConnection(fd, limit, 0);
   let result = readRequestFrom(conn);
   result.rest = conn.pending;
@@ -669,7 +724,7 @@ fn _sendResponseBody(conn: map, response: Response, includeBody: bool, keepAlive
   if (!includeBody) {
     wire = _bytes.fromString(response.head());
   }
-  let sent = _net.sendAllBytes(conn.fd as int, wire);
+  let sent = _connWrite(conn, wire);
   if (sent < 0) {
     panic("std.http.server.sendResponse: the peer closed before the response was sent");
   }
@@ -681,17 +736,17 @@ fn _sendResponseBody(conn: map, response: Response, includeBody: bool, keepAlive
 // header name or value carrying a line break is rejected before anything is
 // sent.
 /** Writes `response` to `fd` and closes it. */
-fn sendResponse(fd: int, response: Response): int {
-  let conn = _newConnection(fd, DEFAULT_LIMIT, 0);
+fn sendResponse(connection: any, response: Response): int {
+  let conn = _newConnection(connection, DEFAULT_LIMIT, 0);
   return _sendResponseBody(conn, response, true, false);
 }
 
 // A short error reply. The peer may already be gone, so a failed write is
 // ignored rather than raised.
-fn _sendError(fd: int, status: int): void {
+fn _sendError(connection: any, status: int): void {
   let response = Response(status, "");
   response.setHeader("Content-Type", "text/plain");
-  pcall(() => sendResponse(fd, response));
+  pcall(() => sendResponse(connection, response));
 }
 
 // --- serving ----------------------------------------------------------------
@@ -725,7 +780,7 @@ fn _invoke(handler: any, request: Request): map {
 // the number of requests answered on the connection, and a malformed request,
 // a handler failure or a write failure is reported and answered with the
 // matching status. `timeoutMs` is the socket receive timeout; 0 blocks forever.
-fn handleConnectionTimeout(fd: int, handler: any, limit: int, timeoutMs: int): map {
+fn handleConnectionTimeout(fd: any, handler: any, limit: int, timeoutMs: int): map {
   let conn = _newConnection(fd, limit, timeoutMs);
   var served = 0;
   while (served < DEFAULT_MAX_REQUESTS) {
@@ -777,13 +832,13 @@ fn handleConnectionTimeout(fd: int, handler: any, limit: int, timeoutMs: int): m
 
 // Serve requests on `fd` with no request timeout.
 /** Serves requests on `fd` until the peer closes. */
-fn handleConnection(fd: int, handler: any, limit: int): map {
+fn handleConnection(fd: any, handler: any, limit: int): map {
   return handleConnectionTimeout(fd, handler, limit, 0);
 }
 
 // Accept one connection and serve it. The result is `handleConnection`'s.
 /** Accepts one connection and serves it. */
-fn serveOnce(listenerFd: int, handler: any, limit: int): map {
+fn serveOnce(listenerFd: any, handler: any, limit: int): map {
   let accepted = accept(listenerFd);
   if (!accepted.ok) {
     return {ok: false, served: 0, request: nil, response: nil, error: accepted.error};
@@ -795,7 +850,7 @@ fn serveOnce(listenerFd: int, handler: any, limit: int): map {
 // each with a request timeout of `timeoutMs`. The result is
 // `{ok, served, error, last}`, where `last` is the final connection's
 // `handleConnectionTimeout` result; a failure to accept ends the loop.
-fn serveNTimeout(listenerFd: int, handler: any, count: int, limit: int,
+fn serveNTimeout(listenerFd: any, handler: any, count: int, limit: int,
 timeoutMs: int): map {
   if (count < 0) {
     return {ok: false, served: 0, error:
@@ -816,18 +871,18 @@ timeoutMs: int): map {
 
 // Accept and serve `count` connections with no request timeout.
 /** Serves `count` connections sequentially. */
-fn serveN(listenerFd: int, handler: any, count: int, limit: int): map {
+fn serveN(listenerFd: any, handler: any, count: int, limit: int): map {
   return serveNTimeout(listenerFd, handler, count, limit, 0);
 }
 
 // Serve until the listener closes, with a request timeout of `timeoutMs`.
 /** Serves connections until the listener is closed. */
-fn serveTimeout(listenerFd: int, handler: any, limit: int, timeoutMs: int): map {
+fn serveTimeout(listenerFd: any, handler: any, limit: int, timeoutMs: int): map {
   return serveNTimeout(listenerFd, handler, 0, limit, timeoutMs);
 }
 
 // Serve until the listener closes. The result is `serveN`'s.
 /** Serves connections until the listener is closed. */
-fn serve(listenerFd: int, handler: any, limit: int): map {
+fn serve(listenerFd: any, handler: any, limit: int): map {
   return serveN(listenerFd, handler, 0, limit);
 }

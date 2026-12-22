@@ -1,0 +1,32 @@
+// std.http.server.tls over a real TLS client.
+//
+// The harness generates a self-signed certificate, starts this program on a
+// free port and connects a Python TLS client. The client sends two requests on
+// one connection, so the fixture also proves that keep-alive and the pending
+// buffer survive the TLS transport.
+import std.http.*;
+import std.http.server as server;
+import std.http.server.tls as tls;
+
+let port = int(args()[0]);
+let certificate = args()[1];
+let key = args()[2];
+
+let listener = tls.listen("127.0.0.1", port, 8, certificate, key);
+assertEq(listener.ok, true);
+
+let result = tls.serveN(listener, (request) => {
+  let response = Response(200, "");
+  if (request.hasBinaryBody) {
+    response.setBodyBytes(request.bodyBytes);
+  } else {
+    response.body = "hello " + request.target;
+    response.setHeader("Content-Type", "text/plain");
+  }
+  return response;
+}, 1, server.DEFAULT_LIMIT);
+
+assertEq(result.ok, true);
+assertEq(result.served, 1);
+tls.close(listener);
+print("tls server ok");

@@ -1740,7 +1740,7 @@ Content-Type: text/plain
 Content-Length: 2
 
 hi</code></pre>
-<aside class="note warn"><div class="note-title">HTTP without a socket</div><p><code>std.http</code> is the message layer only: it builds, parses and serializes the text of a request or a response, and it never opens a connection. The transport lives in <code>std.http.client</code>, which imports <code>std.internal.net</code> and therefore needs a hosted image; it frames a reply with <code>Connection: close</code> and supports <code>http</code>. HTTPS is the separate <code>std.http.tls</code> layer over that transport, with OpenSSL shipped in the Oskel distribution; a server-side TLS listener remains BACKLOG §6 item 40.</p></aside>
+<aside class="note warn"><div class="note-title">HTTP without a socket</div><p><code>std.http</code> is the message layer only: it builds, parses and serializes the text of a request or a response, and it never opens a connection. The transport lives in <code>std.http.client</code>, which imports <code>std.internal.net</code> and therefore needs a hosted image; it frames a reply with <code>Connection: close</code> and supports <code>http</code>. HTTPS is the separate <code>std.http.tls</code> layer over that transport, and <code>std.http.server.tls</code> is the serving twin, with OpenSSL shipped in the Oskel distribution.</p></aside>
 <h3 id="s20-ui">Declarative UI</h3>
 
 <p><code>std.ui</code> is a widget tree over ordinary maps: <code>Window</code>, <code>Column</code>,

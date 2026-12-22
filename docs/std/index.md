@@ -86,6 +86,7 @@
 - [std.http.message](std.http.message.md) — Standard library: HTTP/1.1 message parsing.
 - [std.http.mime](std.http.mime.md) — Standard library: MIME media types.
 - [std.http.server](std.http.server.md) — The serving half of HTTP: read a request from a TCP connection, hand it to a handler and write the response back.
+- [std.http.server.tls](std.http.server.tls.md) — The TLS serving half of HTTP: the same listener and request loop as `std.http.server`, with every accepted connection wrapped in OpenSSL.
 - [std.http.status](std.http.status.md) — Standard library: HTTP status codes (RFC 9110 §15).
 - [std.http.target](std.http.target.md) — Standard library: the request-target forms of RFC 9112 §3.2.
 - [std.http.tls](std.http.tls.md) — HTTPS for `std.http.client`: the same messages and transport, wrapped in the TLS bridge the engine ships under `lib/oskel/tls`.
