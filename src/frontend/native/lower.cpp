@@ -3907,16 +3907,33 @@ std::unordered_set<std::size_t> checkedGlobalReads(
     return nameOf(proto.code[i + 1].b) == name && globals.hostBindings.count(name) != 0;
   };
 
-  std::vector<std::unordered_set<std::string>> mayUnset(size);
+  // The state at a program point is a bitset over the candidate names, not a
+  // set of strings: the fixpoint copies and unions it at every instruction, and
+  // a string set per point made this analysis the top of the lowering profile
+  // (BACKLOG §6 item 68). The candidate list is fixed for the whole call, so an
+  // index is enough.
+  const std::vector<std::string> names(candidates.begin(), candidates.end());
+  std::unordered_map<std::string, std::size_t> indexOf;
+  indexOf.reserve(names.size() * 2);
+  for (std::size_t k = 0; k < names.size(); ++k) indexOf.emplace(names[k], k);
+  const std::size_t words = (names.size() + 63) / 64;
+  using Bits = std::vector<std::uint64_t>;
+  auto setBit = [](Bits& bits, std::size_t k) { bits[k / 64] |= std::uint64_t{1} << (k % 64); };
+  auto testBit = [](const Bits& bits, std::size_t k) {
+    return ((bits[k / 64] >> (k % 64)) & 1u) != 0;
+  };
+
+  std::vector<Bits> mayUnset(size);
   std::vector<bool> reachable(size, false);
   std::vector<bool> queued(size, false);
   std::vector<std::size_t> work;
 
   reachable[0] = true;
-  mayUnset[0] = candidates;
+  mayUnset[0].assign(words, 0);
+  for (std::size_t k = 0; k < names.size(); ++k) setBit(mayUnset[0], k);
   work.push_back(0);
   queued[0] = true;
-  auto pushSuccessor = [&](std::size_t target, const std::unordered_set<std::string>& out) {
+  auto pushSuccessor = [&](std::size_t target, const Bits& out) {
     if (target >= size) return;
     if (!reachable[target]) {
       reachable[target] = true;
@@ -3929,8 +3946,12 @@ std::unordered_set<std::size_t> checkedGlobalReads(
     }
     // Union: a name stays "may be unset" when any incoming path leaves it so.
     bool grew = false;
-    for (const std::string& name : out) {
-      if (mayUnset[target].insert(name).second) grew = true;
+    for (std::size_t w = 0; w < words; ++w) {
+      const std::uint64_t merged = mayUnset[target][w] | out[w];
+      if (merged != mayUnset[target][w]) {
+        mayUnset[target][w] = merged;
+        grew = true;
+      }
     }
     if (grew && !queued[target]) {
       queued[target] = true;
@@ -3943,13 +3964,16 @@ std::unordered_set<std::size_t> checkedGlobalReads(
     work.pop_back();
     queued[i] = false;
     const Instruction& instr = proto.code[i];
-    std::unordered_set<std::string> out = mayUnset[i];
+    Bits out = mayUnset[i];
     // A `SETGLOBAL` assigns, except when it stores the value its own preceding
     // `GETGLOBAL` just read: that is the compiler's host-binding resolution,
     // which assigns nothing the program can rely on.
     const bool resolvesHostBinding = i > 0 && isHostBindingDeclaration(i - 1);
     if (instr.op == OpCode::SETGLOBAL && !resolvesHostBinding) {
-      out.erase(nameOf(instr.b));
+      const auto assigned = indexOf.find(nameOf(instr.b));
+      if (assigned != indexOf.end()) {
+        out[assigned->second / 64] &= ~(std::uint64_t{1} << (assigned->second % 64));
+      }
     }
     switch (instr.op) {
       case OpCode::JMP:
@@ -3973,7 +3997,8 @@ std::unordered_set<std::size_t> checkedGlobalReads(
     if (!reachable[i]) continue;
     if (proto.code[i].op != OpCode::GETGLOBAL) continue;
     if (isHostBindingDeclaration(i)) continue;
-    if (mayUnset[i].count(nameOf(proto.code[i].b)) != 0) checked.insert(i);
+    const auto name = indexOf.find(nameOf(proto.code[i].b));
+    if (name != indexOf.end() && testBit(mayUnset[i], name->second)) checked.insert(i);
   }
   return checked;
 }

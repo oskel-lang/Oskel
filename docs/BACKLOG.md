@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 11 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 12 | 1 | 54 | 19 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 12 | 1 | 55 | 20 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 18 | 0 |
-| 20 | Tooling and project | 0 | 0 | 3 | 1 | 38 | 4 |
-| | **Total** | **0** | **9** | **35** | **17** | **236** | **61** |
+| 20 | Tooling and project | 0 | 0 | 3 | 1 | 39 | 4 |
+| | **Total** | **0** | **10** | **35** | **17** | **238** | **62** |
 
 <!-- backlog-dashboard:end -->
 
@@ -694,16 +694,24 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     (`oskel.build_net_{freestanding,wasm}_error`,
     `oskelc.oskc_net_requirement`). The transport half landed as
     `std.http.client`: `open`/`sendRequest`/`receive`/`readResponse`/`close` over
-    the binding, plus the composed `request`/`get`, framed by `Connection:
-    close` and capped at `DEFAULT_LIMIT` (8 MiB). It is a separate module so
-    `std.http` still opens no socket, and importing it inherits the refusal
-    above (`oskel.build_http_client_{freestanding,wasm}_error`).
+    the binding, plus the composed `request`/`get`, capped at `DEFAULT_LIMIT`
+    (8 MiB). A reply is framed by `Content-Length` or chunked;
+    `readResponseFrom` keeps the bytes of the next reply and reports whether
+    the connection stays open, so `open` + `sendRequest` + `readResponse` can
+    be repeated with `Connection: keep-alive`, and `openTimeout`/`setTimeout`
+    apply a receive timeout. It is a separate module so `std.http` still opens
+    no socket, and importing it inherits the refusal above
+    (`oskel.build_http_client_{freestanding,wasm}_error`).
     The serving half landed as `std.http.server`: `listen`/`accept`/
-    `readRequest`/`sendResponse`/`handleConnection` plus `serveOnce`/`serveN`/
-    `serve`, with `Content-Length` and chunked request bodies, `Expect:
-    100-continue`, `HEAD`, and a handler failure answered as `500`. It is one
-    request per connection, single-threaded and blocking; concurrency composes
-    with `std.thread`. Importing it inherits the same socket refusal
+    `readRequest`/`readRequestFrom`/`sendResponse`/`handleConnection` plus
+    `serveOnce`/`serveN`/`serve`, with `Content-Length` and chunked request
+    bodies, `Expect: 100-continue`, `HEAD`, and a handler failure answered as
+    `500`. A connection serves requests until the peer closes, a request asks
+    for `Connection: close`, or 100 requests have been answered; a pipelined
+    request stays buffered, and `serveNTimeout`/`serveTimeout` add a receive
+    timeout (a partial request answers `408`). It is single-threaded and
+    blocking; concurrency composes with `std.thread`. Importing it inherits
+    the same socket refusal
     (`oskel.build_http_server_{freestanding,wasm}_error`,
     `oskelc.oskc_http_server_requirement`).
     Winsock landed: `net.windows.oskl` starts Winsock, uses the 64-bit `SOCKET`
@@ -720,9 +728,25 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     async `recvExact` accumulates raw bytes and decodes once at the end (and
     compares the byte length, not `len`), so a multibyte character split across
     two reads decodes whole; `tests/134_net_async.oskl` sends the two bytes of
-    `é` in separate writes to pin it. Still open: TLS (a crypto library the
-    project does not vendor), HTTP keep-alive and request timeouts, and binary
-    message bodies (the `std.http` model is text).
+    `é` in separate writes to pin it. The timeout path is
+    `std.internal.net.setRecvTimeout` (`SO_RCVTIMEO`, a `timeval` on POSIX and
+    a `DWORD` on Winsock) plus `recvSomeBytesResult`, which tells a timeout
+    from a close. Binary message bodies landed: `Request`/`Response` carry
+    `bodyBytes` and `hasBinaryBody` next to the UTF-8 `body`, `setBodyBytes`
+    replaces the body with raw bytes, `bodyByteLength` counts either form,
+    `bytes()` is the wire form and `head()` the bodyless one, and
+    `tryParseRequestBytes`/`tryParseResponseBytes` parse a head and body that
+    are already bytes. The server reads a request body as bytes and writes a
+    response with `bytes()`; the client does the same, so a payload that is not
+    valid UTF-8 round-trips in both directions, while a body that decodes also
+    fills `body`. Still open:
+    - **TLS.** It needs a crypto library the project does not vendor. The
+      unblock is a decision to link **OpenSSL** (`--link-lib ssl --link-lib
+      crypto`, hosted-only, the same shape SQLite/Postgres/SDL use) and add a
+      `std.internal.tls` binding over `SSL_CTX_new`/`SSL_new`/`SSL_set_fd`/
+      `SSL_connect`/`SSL_read`/`SSL_write`, with CI installing OpenSSL on the
+      three runners; a freestanding or WebAssembly destination would refuse it
+      by module name. Implementing TLS 1.3 from scratch is not on the table.
     arm64 macOS is a separate ABI case for the hosted image. A real-network test is still out of scope; the loopback fixture is
     the deterministic harness. `std.net` keeps the address half, so the text
     module never gains a host dependency.
@@ -1337,6 +1361,50 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     adapter lists a directory on every platform. Unblocked by uvwasi
     implementing `fd_readdir` for Windows (or by a WASI host that does); then
     the test leaves the `NOT WIN32` guard in `CMakeLists.txt`.
+69. **[P1] The AOT backend has no IR, so every optimization is an ad-hoc pass
+    over bytecode.** The design record is `docs/aot-ir.md`; this item tracks
+    the work it describes. The backend already carries a partial SSA written by
+    hand -- `RegisterPlan` (one interval per definition), `slotTypes` (a lattice
+    per program point), `PromotedLoop` (local renaming) -- plus a dozen
+    whole-proto scans with their own opcode whitelists, and the cost shows up
+    as three things the repo already recorded: compare-branch fusion was
+    reverted because it "needs the JIT's real liveness" and a merge point
+    "needs phis"; a single promoted value does not pay because "the register
+    file has to be assigned for the whole proto"; and a `slot -> type` map is
+    wrong because "a slot is reused by sibling scopes". The proposed stage is
+    the backend's own SSA IR between `Bytecode` and the emitters (module,
+    function, block, value, `phi`, explicit `box`/`unbox`), with the two
+    properties a runtime error needs: effect flags and source positions,
+    because the error is observable through `pcall`. The bytecode, the `.oskc`
+    format and the VM are untouched. It is internal and never serialized;
+    `oskelc --emit-ir` dumps it as text for debugging and for the tests, beside
+    `--dump-liveness` and `--dump-register-plan`. **No external compiler or
+    library takes part**: LLVM and AsmJit stay rejected by `DEVELOPMENT.md`
+    §5.1/§6, and no `clang`/`llc` step enters the build. Phase 0's lowering half
+    is done: `gprof` named two quadratic passes, both fixed (35 847 ms ->
+    1 648 ms, byte-identical object), and §6 #68 is closed; the runtime half --
+    a profile of the `classes` and `arrays` rows -- is still open. Phase 1a has
+    landed: `include/native/ir.h` + `src/frontend/native/ir.cpp` lift the chunk
+    to memory SSA (one address value per register and per local cell, explicit
+    `load`/`store`), `verify` checks the structure, dominance and the source
+    position of every instruction that may raise, and `oskelc --emit-ir` prints
+    it (`ir_test`, `emit_ir`); every fixture in `tests/`, `examples/` and `std/`
+    lifts and verifies. Phase 1b's first half has landed too: `promote` is
+    `mem2reg` over the dominance frontier (`docs/aot-ir.md` §12.1), with `Phi`
+    and `Param` in the vocabulary, captured locals left in memory, the
+    pre-store `nil` materialized from a must-analysis, the dead epilogue
+    dropped, and `oskelc --emit-ir --promote` printing the result. Every
+    fixture in `tests/`, `examples/` and `std/` promotes and re-verifies. The
+    clean-up pass landed on top of it (`docs/aot-ir.md` §12.2): `optimize` folds
+    constants with the runtime's own rules (a zero divisor and `INT64_MIN / -1`
+    are left to the guards, `!` uses `Value::truthy`), propagates copies and
+    drops dead pure instructions, and
+    `oskelc --emit-ir --optimize` prints the result. Over 712 corpus files it
+    removes 1 492 701 of 8 071 192 promoted instructions (18.5%), 527 484 of
+    them propagated copies, and every file still verifies. What is left is the
+    1:1 x86-64 emitter behind a flag, gated on the 142 parity fixtures and the
+    254 `native_build_*` files.
+
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
 1. **[P2]** `Value::equals` for `Array`/`Map` uses a `visited` vector with a

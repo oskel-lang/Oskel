@@ -203,6 +203,24 @@ int runBytecodeCommand(const std::vector<std::string>& arguments,
 int runDumpLivenessCommand(const std::vector<std::string>& arguments, const std::string& argv0,
                            const std::string& tool, const std::string& usage,
                            bool withPlan = false);
+// `oskelc --emit-ir <file.oskl> [-o <out>]`: lifts the chunk to the AOT IR
+// (docs/aot-ir.md), verifies it and writes the dump. It lives in `cli_emit.cpp`
+// with the rest of the AOT half, so `oskel` carries no IR; a program the
+// verifier rejects is exit 65 with the place.
+int runEmitIrCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                     const std::string& tool, const std::string& usage);
+
+// Splits `<file> [-o <out>]` for a JSON-shaped query, answering 64 on a bad
+// argument list and leaving `file`/`output` empty for the caller to check.
+int parseJsonQueryArguments(const std::vector<std::string>& arguments, const std::string& tool,
+                            const std::string& usage, std::string& file, std::string& output);
+
+// Reads, parses and compiles `file`, answering the exit code a front-end query
+// returns on failure (66 unreadable, 65 a diagnostic) and filling `bytecode`
+// on success. `--dump-liveness` and `--emit-ir` share it.
+int compileQueryFile(const std::string& file, const std::string& argv0, const std::string& tool,
+                     Bytecode& bytecode);
+
 int runListTestsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
                         const std::string& tool, const std::string& usage);
 

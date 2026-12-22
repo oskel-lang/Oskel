@@ -83,11 +83,35 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Set up compiler cache
+        # The action installs ccache through Homebrew, and on the Intel macOS
+        # image that becomes a source build of CMake (`Upgrading ccache
+        # dependency: cmake`) that never ends. macOS uses the preinstalled
+        # ccache instead; the other runners keep the cache.
+        if: runner.os != 'macOS'
+        timeout-minutes: 25
+        continue-on-error: true
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_ANALYTICS: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_INSTALL_UPGRADE: "1"
         uses: hendrikmuhs/ccache-action@v1.2.26
         with:
           key: artifacts-${{ runner.os }}-${{ matrix.artifact }}
           variant: ${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
           max-size: 1G
+
+      - name: Set up compiler cache (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          if command -v ccache >/dev/null 2>&1; then
+            ccache --version | head -1
+            echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
+          else
+            echo "no ccache on this runner; the build runs without a compiler cache"
+          fi
 
       - name: Install Linux UI build dependencies
         if: runner.os == 'Linux'
@@ -128,19 +152,25 @@ jobs:
           args=(
             -B build
             -DCMAKE_BUILD_TYPE=Release
-            -DCMAKE_C_COMPILER_LAUNCHER=${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
-            -DCMAKE_CXX_COMPILER_LAUNCHER=${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
             -S "$GITHUB_WORKSPACE"
           )
+          # The compiler cache is an optimisation: when the cache step gave up
+          # the build still runs, unlaunched.
+          launcher="${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}"
+          if command -v "$launcher" >/dev/null 2>&1; then
+            args+=(-DCMAKE_C_COMPILER_LAUNCHER="$launcher" -DCMAKE_CXX_COMPILER_LAUNCHER="$launcher")
+          fi
           if [ "$RUNNER_OS" != "Windows" ]; then
             args+=(-G Ninja)
           fi
           cmake "${args[@]}"
 
       - name: Build
+        timeout-minutes: 90
         run: cmake --build build --config Release --parallel
 
       - name: Test
+        timeout-minutes: 150
         # The FFI callback and struct-by-value tests are excluded by the build
         # when their capability is missing (see CMakeLists.txt). The UI and
         # SDL3 end-to-end tests run on every x86-64 job, including the Intel

@@ -401,7 +401,12 @@ set(OSKEL_SDL3_STATIC_TARGET "")
 set(OSKEL_SDL3_STATIC_LIB "" CACHE FILEPATH
     "Static SDL3 archive for the optional static UI bundle")
 if(NOT OSKEL_SDL3_STATIC_LIB AND DEFINED ENV{OSKEL_SDL3_STATIC_LIB})
-  set(OSKEL_SDL3_STATIC_LIB "$ENV{OSKEL_SDL3_STATIC_LIB}")
+  # `file(TO_CMAKE_PATH)` is what makes the value usable: the packaging step
+  # exports a native path, and `install(FILES ...)` writes it into
+  # `cmake_install.cmake` as a quoted string, where `D:\a\...` is an invalid
+  # escape (`\a`) and the whole install script fails to parse -- every Windows
+  # package build failed at `-- Installing: .../SDL3.dll`.
+  file(TO_CMAKE_PATH "$ENV{OSKEL_SDL3_STATIC_LIB}" OSKEL_SDL3_STATIC_LIB)
 endif()
 if(OSKEL_ENABLE_SDL3)
   find_package(SDL3 QUIET)
@@ -1837,6 +1842,13 @@ if(BUILD_TESTING)
       -DOSKELC=$<TARGET_FILE:oskelc>
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/dump_liveness.cmake")
+
+  # --- `oskelc --emit-ir` is the AOT IR query (docs/aot-ir.md) ---
+  add_test(NAME emit_ir
+    COMMAND ${CMAKE_COMMAND}
+      -DOSKELC=$<TARGET_FILE:oskelc>
+      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/emit_ir.cmake")
 
   # --- Version consistency: `oskel --version` matches the declared version ---
   add_test(NAME version_consistency
@@ -7389,11 +7401,14 @@ endif()
     if((name STREQUAL "80_std_sqlite" OR name STREQUAL "107_std_database") AND NOT OSKEL_SQLITE_FOUND)
       continue()
     endif()
-    # The PostgreSQL driver has the same shape: without libpq the VM cannot
-    # resolve the `PQ*` symbols, so the runtime fixture is skipped instead of
-    # failing at load. With libpq but no `OSKEL_TEST_POSTGRES_URL` the script
-    # prints its skip and passes.
-    if(name STREQUAL "108_std_postgres" AND NOT OSKEL_POSTGRES_FOUND)
+    # The PostgreSQL driver has the same shape: the binding module resolves the
+    # `PQ*` symbols when its body runs, so a host without a *loadable* libpq
+    # dies at load -- before the script can print its skip. The fixture is
+    # therefore registered only where a server is configured, which is also the
+    # only place it can assert anything: a Windows runner that has the SDK but
+    # not `libpq.dll` on `PATH` is `OSKEL_POSTGRES_FOUND` and still fails here.
+    if(name STREQUAL "108_std_postgres"
+       AND NOT (OSKEL_POSTGRES_FOUND AND OSKEL_TEST_POSTGRES_URL))
       continue()
     endif()
     # `native_build_sqlite_freestanding` is a `oskel build` rejection fixture,
@@ -7817,9 +7832,37 @@ endif()
       oskel.build_binary_compress oskel.build_wasm_compress
       oskel.142_std_compress oskel.144_std_zstd
       oskel.native_build_ui_virtual_views oskel.build_binary_ui_virtual_views
-      oskel.build_wasm_ui_virtual_views)
+      oskel.build_wasm_ui_virtual_views std_docs)
     if(TEST "${gc_stress_slow_test}")
       set_tests_properties("${gc_stress_slow_test}" PROPERTIES LABELS "gc-stress-slow")
+    endif()
+  endforeach()
+
+  # The sanitizer job runs the suite in Debug with ASan/UBSan, which is far
+  # slower than the Release matrix. Every `ui` AOT fixture emits a multi-megabyte
+  # object (35 s of pure lowering in Release), and `oskelp.end_to_end` spawns
+  # dozens of compilations, so the four shards spent their 1500 s CTest timeout
+  # on them -- twenty-eight timeouts and nothing else red. The Release matrix
+  # builds and runs every one of those fixtures on three platforms, and the Skia
+  # shim they link is not instrumented, so the label removes work the sanitizer
+  # cannot see into. The job filters with `-LE "gc-stress-slow|asan-slow"`; a
+  # fixture that already carries `gc-stress-slow` keeps it.
+  set(oskel_asan_slow_tests oskel.check_ui_examples oskelp.end_to_end)
+  get_property(oskel_all_tests DIRECTORY PROPERTY TESTS)
+  foreach(oskel_test IN LISTS oskel_all_tests)
+    if(oskel_test MATCHES "^oskel\\.build_binary_ui")
+      list(APPEND oskel_asan_slow_tests "${oskel_test}")
+    endif()
+  endforeach()
+  foreach(oskel_asan_slow_test IN LISTS oskel_asan_slow_tests)
+    if(TEST "${oskel_asan_slow_test}")
+      get_test_property("${oskel_asan_slow_test}" LABELS oskel_existing_labels)
+      if(oskel_existing_labels)
+        set_tests_properties("${oskel_asan_slow_test}"
+          PROPERTIES LABELS "${oskel_existing_labels};asan-slow")
+      else()
+        set_tests_properties("${oskel_asan_slow_test}" PROPERTIES LABELS "asan-slow")
+      endif()
     endif()
   endforeach()
 

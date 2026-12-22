@@ -143,6 +143,22 @@ what is not true rather than reporting it as a caveat:
   split into four test-number shards (`ctest -I <shard>,,4`): a single serial
   run took over 30 minutes. Keep the cache keys distinct per job so a Debug
   sanitizer cache never displaces a Release one.
+- **Two labels keep the sanitizer and GC-stress jobs inside their timeouts, and
+  each names its reason.** `asan-slow` is on every `oskel.build_binary_ui*`
+  fixture, `oskel.check_ui_examples` and `oskelp.end_to_end`, which the job
+  skips with `-LE "gc-stress-slow|asan-slow"`: a sanitized Debug build emits the
+  multi-megabyte UI object in minutes per fixture (35 s of pure lowering in
+  Release, BACKLOG §6 item 68) and `oskelp` spawns dozens of compilations, so
+  four shards spent 1500 s per fixture and failed on 28 timeouts with nothing
+  else red. The Release matrix builds and runs all of them on three platforms
+  and the Skia shim they link is not instrumented, so the exclusion removes work
+  the sanitizer cannot see into -- do not extend it to a fixture that exercises
+  an engine path the sanitizer is there to check. `gc-stress-slow` is the
+  collection-per-safe-point label (`142_std_compress`, `144_std_zstd`, the
+  `ui_virtual_views` tree, `std_docs`, whose `oskeldoc` run is quadratic the
+  same way) and the GC job filters on it alone. A fixture may carry both: the
+  label block appends rather than replaces, so the two jobs keep the reasons
+  apart.
 - QEMU is installed by `.github/actions/install-qemu`, which caches the apt
   package, the Homebrew download and the Windows install, and sets
   `OSKEL_REQUIRE_QEMU`. Windows downloads weilnetz's pinned `2026.8.11`
@@ -3996,36 +4012,66 @@ reference for behaviour, not the starting point. Concretely:
   host program, and the refusal above is inherited without a second gate
   (`oskel.build_http_client_{freestanding,wasm,windows}_error` and
   `oskelc.oskc_http_client_requirement` pin that the public module propagates
-  it, on the source and the `.oskc` path). Framing is `Connection: close` -- the reply is
-  read until the peer closes -- which is what makes `recvUntilClose(fd, limit,
+  it, on the source and the `.oskc` path). A reply is framed by
+  `Content-Length` or `Transfer-Encoding: chunked`; a reply with neither is
+  read until the peer closes, which is what makes `recvUntilClose(fd, limit,
   who)` in the binding take the caller's name: its diagnostics say
   `std.http.client.receive: the reply exceeds N bytes`, not the binding's. A
   failed `recv` is a panic there rather than a short read, because a caller that
   framed the message by EOF cannot tell a truncated body from a complete one. A
   chunked reply is decoded by `tryParseResponse`, so the `Response` body is the
   payload and the trailers are ordinary fields; `receive` returns UTF-8 text,
-  not raw bytes. The building blocks (`open`/`sendRequest`/`receive`/`readResponse`/`close`)
-  exist because `request`/`get` block until the peer answers: one thread cannot
-  play both ends, so `tests/132_http_client.oskl` interleaves the server side
-  (VM and hosted AOT parity) while `tests/133_http_client_roundtrip.oskl` puts
-  the server in a `std.thread` worker and covers the composed path (VM only,
+  not raw bytes. `readResponseFrom(fd, limit, pending, noBody)` returns `rest`
+  (the bytes of the next reply) and `keepAlive`, so `open` + `sendRequest` +
+  `readResponse` can be repeated on one socket with `Connection: keep-alive`;
+  `readResponse` discards `rest`, so a test that reads several replies threads
+  the previous `rest` into `readResponseFrom` (the hosted image coalesces two
+  replies in one read where the VM does not, and discarding `rest` loses the
+  second); `readResponseNoBody` is the `HEAD` form, because a `HEAD` reply carries a
+  `Content-Length` but no body and the framed reader would block on it.
+  `openTimeout`/`setTimeout` apply `std.internal.net.setRecvTimeout`, and a
+  read that expires is `std.http.client.receive: timed out`. The building
+  blocks (`open`/`sendRequest`/`receive`/`readResponse`/`close`) exist because
+  `request`/`get` block until the peer answers: one thread cannot play both
+  ends, so `tests/132_http_client.oskl` interleaves the server side (VM and
+  hosted AOT parity) while `tests/133_http_client_roundtrip.oskl` puts the
+  server in a `std.thread` worker and covers the composed path (VM only,
   because `std.thread` is). `host` is resolved with `getaddrinfo`
   (`std.internal.net.resolveIPv4`), and there is no TLS: the scheme is `http`.
 - `std.http.server` is the *serving* half, in its own module
   (`std/http/server.oskl`) for the same reason: importing it loads
   `std.internal.net`, so it inherits the hosted refusal
   (`oskel.build_http_server_{freestanding,wasm}_error`,
-  `oskelc.oskc_http_server_requirement`). It is deliberately small: one request
-  per connection, `Connection: close`, single-threaded and blocking, with no
-  keep-alive, request timeout or TLS. `readRequest` frames the body by
-  `Content-Length` or `Transfer-Encoding: chunked`, answers
-  `Expect: 100-continue`, and returns `{ok, value, status, error}` so the loop
-  can answer `400`/`413`/`431`/`501`; `handleConnection` answers a handler that
-  raises or returns a non-`Response` with `500`, omits the body of a `HEAD`
-  reply, and forces `Connection: close` plus a byte-accurate `Content-Length`.
+  `oskelc.oskc_http_server_requirement`). It is deliberately small:
+  single-threaded and blocking, with no TLS. A connection
+  serves requests until the peer closes, a request asks for
+  `Connection: close`, or `DEFAULT_MAX_REQUESTS` (100) have been answered, and
+  the bytes after a body stay in the connection's `pending` buffer so a
+  pipelined request is read next. `readRequestFrom(conn)` is the connection
+  form; `readRequest(fd, limit)` wraps it with no timeout and returns the
+  leftover as `rest`. `readRequest`/`readRequestFrom` frame the body by
+  `Content-Length` or `Transfer-Encoding: chunked`, answer
+  `Expect: 100-continue`, and return `{ok, value, status, error}` so the loop
+  can answer `400`/`408`/`413`/`431`/`501`; a body is read and written as
+  bytes (`bodyBytes`), so a payload that is not valid UTF-8 round-trips while
+  a body that decodes also fills `body`; `handleConnectionTimeout` (and
+  `handleConnection`, which passes 0) answers a handler that raises or returns
+  a non-`Response` with `500`, omits the body of a `HEAD` reply, and writes a
+  `Connection: keep-alive`/`close` plus a byte-accurate `Content-Length`.
   `sendResponse` rejects a CR/LF in a header name or value before writing.
-  `tests/170_std_http_server.oskl` is the loopback fixture (VM and hosted AOT)
-  and the threaded `serveN`/`Expect` cases run in a `std.thread` worker.
+  `serveNTimeout`/`serveTimeout` set `SO_RCVTIMEO` through
+  `std.internal.net.setRecvTimeout`; `recvSomeBytesResult` is what tells a
+  timeout from a close, and a timeout after a partial head is a `408` while an
+  idle connection is closed without a reply. Three traps: `_readHead` must read
+  from the socket directly, not through `_connRead`, or it re-consumes the
+  bytes it just appended and grows `total` until it reports a bogus `431`;
+  `SO_RCVTIMEO` is 20 on Linux but `0x1006` on macOS and Winsock (and Winsock
+  wants a `DWORD`, not a `timeval`); and a synchronous test must send
+  `Connection: close`, because `serveN` now waits for the next request on a
+  keep-alive connection and would deadlock the single-threaded client.
+  `tests/170_std_http_server.oskl` is the loopback fixture (VM and hosted AOT),
+  including pipelined keep-alive and both timeout shapes, and the threaded
+  `serveN`/`Expect` cases run in a `std.thread` worker.
 - The tests prove the parity: an AOT fixture (`tests/native_build_*.oskl`,
   built and run by `tests/build_binary.cmake`) compares the compiled output with
   the VM byte for byte, so a divergence cannot ship silently. The harness passes

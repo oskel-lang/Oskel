@@ -6105,21 +6105,31 @@ is rejected.
 
 | Member | Description |
 | --- | --- |
-| `text()` | The wire form: request line, header block, blank line, body. `Host` is added from the URL when the block has none, and `Content-Length` from the body's byte length when the message declares neither it nor `Transfer-Encoding`. A field the caller set is never rewritten. |
+| `text()` | The wire form as text: request line, header block, blank line, body. `Host` is added from the URL when the block has none, and `Content-Length` from the body's byte length when the message declares neither it nor `Transfer-Encoding`. A field the caller set is never rewritten. A message whose body was set with `setBodyBytes` has no text form, so `text()` raises and the caller uses `bytes()`. |
+| `bytes()` | The wire form as an array of bytes, so a binary body reaches the socket unchanged. |
+| `head()` | The request line and the fields, ending at the blank line, without the body. |
+| `setBodyBytes(values)` | Replaces the body with raw bytes (each in `0..255`) and clears `body`. |
+| `bodyByteLength()` | The body's length in bytes, whether it is text or binary. |
 | `setHeader(name, value)` | Replaces the first entry named `name` in place (order kept, original spelling kept) or appends it. |
 | `addHeader(name, value)` | Always appends, for a repeatable field such as `Set-Cookie`. |
 | `getHeader` / `getAllHeaders` / `hasHeader` / `removeHeader` / `headerNames` | Case-insensitive reads and removal; names compare through ASCII lowercase. |
 | `authority()` | `host:port` with the port only when the URL carried one; an IPv6 address is always bracketed (`[::1]`), because a `Host` field has to be. `nil` when the target carries no authority. |
-| `setMethod(name)`, `body`, `version` | The method is a token (checked), the body is plain text and the version defaults to `HTTP/1.1`. |
+| `setMethod(name)`, `body`, `bodyBytes`, `hasBinaryBody`, `version` | The method is a token (checked); `body` holds text, `bodyBytes` the raw bytes of a binary body, and `hasBinaryBody` says which one is current. The version defaults to `HTTP/1.1`. |
 
 `Response(status, body)` takes a code in `100..599` and fills `reason` from the
 table; `setStatus(code)` refreshes both. It carries the same header members,
-`text()`, and `isSuccess`/`isRedirect`/`isClientError`/`isServerError`.
+`text()`/`bytes()`/`head()`/`setBodyBytes()`/`bodyByteLength()`, and
+`isSuccess`/`isRedirect`/`isClientError`/`isServerError`.
 
 `parseRequest`/`parseResponse` raise on a malformed message; `tryParseRequest`/
 `tryParseResponse` return `{ok, value, error}` so a server can answer 400
 instead of aborting. A message is split at the first blank line -- CRLF and a
-bare LF both end a line -- and the body is kept byte for byte. A parsed request
+bare LF both end a line -- and the body is kept byte for byte.
+`tryParseRequestBytes`/`tryParseResponseBytes` take the head and body as one
+byte array, which is what the server and the client use: a body that is valid
+UTF-8 fills `body` and clears `hasBinaryBody`, while any other fills
+`bodyBytes` and sets it. A header block that is not valid UTF-8 is an error,
+never a decoded guess. A parsed request
 takes `host`/`port` from the `Host` field when the target has no authority, and
 a `Host` field whose shape is not an authority (a space, or more than one colon
 without being IPv6) is an error.
@@ -6190,21 +6200,34 @@ binary) instead of failing on an unresolved libc symbol.
 | Function | Description |
 | --- | --- |
 | `open(host, port)` | Connect, as `{fd, error}`. A refused connection is a value, not a panic, and the descriptor is already released on failure. |
+| `openTimeout(host, port, timeoutMs)` | `open` with a receive timeout on the new connection. |
+| `setTimeout(fd, timeoutMs)` | Set (or clear, with 0) the receive timeout of an open connection. |
 | `sendRequest(fd, request)` | Write the whole wire form; returns the byte count. A peer that closes early is a panic. |
 | `receive(fd, limit)` | Read the reply until the peer closes, at most `limit` bytes, decoded as UTF-8. More than `limit` is a panic, never a truncated body. |
-| `readResponse(fd, limit)` | `receive` plus `tryParseResponse`, as `{ok, value, error}`. |
+| `readResponse(fd, limit)` | Read one framed reply and parse it, as `{ok, value, error, rest, keepAlive}`. |
+| `readResponseFrom(fd, limit, pending, noBody)` | The same starting from `pending` and with the body skipped for a `HEAD` reply. |
+| `readResponseNoBody(fd, limit)` | `readResponseFrom(..., [], true)`. |
+| `requestOn(fd, request, limit)` | Send and read one reply on an open connection, leaving it open. |
 | `close(fd)` | Half-close and release the descriptor. |
 | `request(host, port, request)` | The whole exchange: connect, send, read, parse, close. `Host` is filled in from the destination when the request carries no authority, and `Connection: close` unless the caller chose a value. |
 | `requestLimited(host, port, request, limit)` | The same with an explicit cap; `DEFAULT_LIMIT` is 8 MiB. |
 | `get(host, port, path)` | `request` with `GET path`. |
 
-Framing is `Connection: close`: the reply is read until the peer closes, so a
-body needs no length the client has to guess. A `Transfer-Encoding: chunked`
-body is decoded by the message parser before the `Response` is returned (see
-§12.30), so `body` is the payload and the trailers are ordinary fields. `host`
-is a name or a dotted quad: `std.internal.net.resolveIPv4` asks the host
+A reply is framed by `Content-Length` or by `Transfer-Encoding: chunked`; only
+a reply with neither is read until the peer closes, which is also the only
+case that ends the connection. A chunked body is decoded by the message parser
+before the `Response` is returned (see §12.30), so `body` is the payload and
+the trailers are ordinary fields. `readResponseFrom` returns the bytes after
+the body in `rest` and whether the connection stays open, so `open` +
+`sendRequest` + `readResponse` can be repeated on one socket with
+`Connection: keep-alive`; `readResponse` is the one-reply convenience and
+discards `rest`, so a caller reading several replies threads the previous
+`rest` into `readResponseFrom`. A `HEAD` reply is read with
+`readResponseNoBody`.
+`host` is a name or a dotted quad: `std.internal.net.resolveIPv4` asks the host
 resolver, and a name that does not resolve is the value
-`{fd: -1, error: "std.http.client.open: cannot resolve ..."}`. TLS is not
+`{fd: -1, error: "std.http.client.open: cannot resolve ..."}`. A read that
+exceeds the timeout is `std.http.client.receive: timed out`. TLS is not
 implemented, so this speaks `http://`, not `https://`.
 
 The building blocks exist because `request` and `get` block until the peer
@@ -6237,27 +6260,36 @@ server.serve(listener.fd, handle, server.DEFAULT_LIMIT);
 | --- | --- |
 | `listen(host, port, backlog)` | Bind and listen, as `{ok, fd, port, error}`; port 0 asks for an ephemeral one. |
 | `accept(listenerFd)` | One pending connection, as `{ok, fd, error}`. |
-| `readRequest(fd, limit)` | One request, as `{ok, value, status, error}`; `status` is the code to answer when `ok` is false. |
-| `sendResponse(fd, response)` | The wire form, with `Connection: close` and a `Content-Length`. |
-| `handleConnection(fd, handler, limit)` | Read, call `handler`, write and close; `{ok, request, response, error}`. |
+| `readRequest(fd, limit)` | One request with no timeout, as `{ok, value, status, error, keepAlive, rest}`; `status` is the code to answer when `ok` is false, or nil when the peer closed. |
+| `readRequestFrom(conn)` | One request from a connection, keeping the bytes after the body buffered. |
+| `sendResponse(fd, response)` | The wire form, with `Connection: close` and a `Content-Length`, then the caller closes. |
+| `handleConnection(fd, handler, limit)` | Serve requests on `fd` until the peer closes; `{ok, served, request, response, error}`. |
+| `handleConnectionTimeout(fd, handler, limit, timeoutMs)` | The same with a receive timeout; a partial request gets a `408`. |
 | `serveOnce` / `serveN` / `serve` | The accept loop; `serveN` takes a count (0 is forever) and `serve` is `serveN(..., 0, ...)`. |
+| `serveNTimeout` / `serveTimeout` | The same with a per-connection receive timeout. |
 | `close(fd)` | Close a listener or a connection. |
 
 The handler is `fn(request: Request): Response`. A handler that raises or
-answers something else is a `500`, a malformed request a `400`, an oversized
-head `431`, an oversized body `413` and an unsupported transfer coding `501`;
-none of them aborts the process. A request body is framed by `Content-Length`
-or by `Transfer-Encoding: chunked`, an `Expect: 100-continue` is answered
-before the body is read, and `HEAD` gets the headers with no body.
+answers something else is a `500`, a malformed request a `400`, a timeout a
+`408`, an oversized head `431`, an oversized body `413` and an unsupported
+transfer coding `501`; none of them aborts the process. A request body is
+framed by `Content-Length` or by `Transfer-Encoding: chunked`, an
+`Expect: 100-continue` is answered before the body is read, and `HEAD` gets
+the headers with no body.
 
-The server is deliberately small: one request per connection
-(`Connection: close`), read sequentially, with no keep-alive, request timeout
-or TLS. Concurrency is composed from outside, by running `serveN` in a
-`std.thread` worker. The message model is text, so a body must be valid UTF-8.
-`DEFAULT_LIMIT` is 8 MiB and `DEFAULT_BACKLOG` is 64. Importing the module
-loads `std.internal.net`, so a freestanding or WebAssembly destination refuses
-the build by module name. `tests/170_std_http_server.oskl` is the loopback
-fixture (VM and hosted AOT).
+A connection serves requests until the peer closes, the receive timeout
+expires, a request asks for `Connection: close`, or `DEFAULT_MAX_REQUESTS`
+(100) have been answered; a pipelined request that arrived with the previous
+one stays in the connection buffer and is read next. The server is
+deliberately small: blocking, one request at a time, with no TLS. A body is
+read as bytes, so a binary payload round-trips through `bodyBytes`; a body that
+is valid UTF-8 also fills `body`. Concurrency is composed from outside, by
+running `serveN` in a `std.thread` worker. `DEFAULT_LIMIT` is 8 MiB and
+`DEFAULT_BACKLOG` is 64. Importing the module loads `std.internal.net`, so a
+freestanding or WebAssembly destination refuses the build by module name.
+`tests/170_std_http_server.oskl` is the loopback fixture (VM and hosted AOT),
+including pipelined keep-alive requests, the request timeout and a binary body
+echoed in both directions.
 
 ### 12.32 Regular expressions
 
@@ -7676,7 +7708,7 @@ A module's own top-level bindings are **local to the module frame**: importing a
 
 The same holds for a module's own imports: the namespaces, aliases and wildcard names a module creates with `import` are private to that module. A module that imports `a.b` makes `a.b` visible to its own functions, but the importing program does not see `a.b` unless it imports it too. Likewise, a wildcard import inside a module never collides with a wildcard import in the importing program.
 
-A module body runs **exactly once**, no matter how many times it is imported, and its exported table is shared by every import.
+A module body runs **exactly once**, no matter how many times it is imported, and its exported table is shared by every import. The table holds the values the body left in it, so a qualified read of an exported `var` answers the value from load time, not the current one: a counter a module keeps updating has to be read through a function (`backend.examinedFrames()`, not `backend.framesExamined`).
 
 ### 18.3 Conflict detection
 

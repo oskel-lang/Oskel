@@ -21,25 +21,30 @@ requirement, so a freestanding or WebAssembly destination refuses the build
 by name instead of failing on an unresolved libc symbol.
 
 The server is IPv4 TCP over `std.internal.net` (POSIX on Linux and macOS,
-Winsock on Windows). It is deliberately small and blocking: one request per
-connection, framed by `Connection: close`, read sequentially. It is not a
-production server -- there is no keep-alive, no request timeout and no TLS
-(BACKLOG §6 item 40) -- and concurrency is composed from outside, by running
-`serveN` in a `std.thread` worker.
+Winsock on Windows). It is deliberately small and blocking. A connection
+serves requests until the peer closes, the request timeout expires, a
+request asks for `Connection: close`, or `DEFAULT_MAX_REQUESTS` have been
+answered; a pipelined request that arrived with the previous one stays in
+the connection's buffer and is read next. `serveNTimeout`/`serveTimeout`
+take a receive timeout in milliseconds, and `handleConnectionTimeout` is
+the per-connection form. There is no TLS yet (BACKLOG §6 item 40), and
+concurrency is composed from outside, by running `serveN` in a
+`std.thread` worker.
 
 A request body is framed by `Content-Length` or by
 `Transfer-Encoding: chunked`; an `Expect: 100-continue` is answered before
 the body is read. `HEAD` gets the headers of the corresponding `GET` with no
-body, and every response carries a `Content-Length`. The message model is
-text (`std.http`), so a body must be valid UTF-8; a binary body is not
-supported yet.
+body, and every response carries a `Content-Length`. A body is read and
+written as bytes, so a payload that is not valid UTF-8 round-trips through
+`bodyBytes`; a body that decodes also fills `body`.
 
-The building blocks (`listen`, `accept`, `readRequest`, `sendResponse`,
-`handleConnection`) exist for a caller that wants to drive the loop itself;
-`serveOnce`/`serveN`/`serve` are the loop. A malformed request is answered
-with `400`, an oversized one with `413` or `431`, an unsupported transfer
-coding with `501`, and a handler that raises or does not return a `Response`
-with `500` -- none of them aborts the process.
+The building blocks (`listen`, `accept`, `readRequest`, `readRequestFrom`,
+`sendResponse`, `handleConnection`, `handleConnectionTimeout`) exist for a
+caller that wants to drive the loop itself; `serveOnce`/`serveN`/`serveNTimeout`/
+`serve`/`serveTimeout` are the loop. A malformed request is answered with
+`400`, a timeout with `408`, an oversized one with `413` or `431`, an
+unsupported transfer coding with `501`, and a handler that raises or does
+not return a `Response` with `500` -- none of them aborts the process.
 
 ## Functions
 
@@ -55,25 +60,35 @@ Accepts one connection from `listenerFd`.
 
 Closes a socket descriptor.
 
+### `readRequestFrom(conn: map): map`
+
 ### `readRequest(fd: int, limit: int): map`
 
 Reads one HTTP request from `fd`, capped at `limit` bytes.
 
 ### `sendResponse(fd: int, response: Response): int`
 
-Writes `response` to `fd`.
+Writes `response` to `fd` and closes it.
+
+### `handleConnectionTimeout(fd: int, handler: any, limit: int, timeoutMs: int): map`
 
 ### `handleConnection(fd: int, handler: any, limit: int): map`
 
-Serves one request on `fd` and closes it.
+Serves requests on `fd` until the peer closes.
 
 ### `serveOnce(listenerFd: int, handler: any, limit: int): map`
 
 Accepts one connection and serves it.
 
+### `serveNTimeout(listenerFd: int, handler: any, count: int, limit: int, timeoutMs: int): map`
+
 ### `serveN(listenerFd: int, handler: any, count: int, limit: int): map`
 
 Serves `count` connections sequentially.
+
+### `serveTimeout(listenerFd: int, handler: any, limit: int, timeoutMs: int): map`
+
+Serves connections until the listener is closed.
 
 ### `serve(listenerFd: int, handler: any, limit: int): map`
 
@@ -86,6 +101,10 @@ Serves connections until the listener is closed.
 const
 
 ### `DEFAULT_BACKLOG`
+
+const
+
+### `DEFAULT_MAX_REQUESTS`
 
 const
 

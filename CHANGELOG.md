@@ -19,20 +19,44 @@ may change between minor versions.
   and a host without a file system answers -1 so the module reports the VM's
   `wait() needs a file system`. `tests/native_build_wait_wasm.oskl` and its
   `_invalid` twin run the module and the VM over the same source.
+- **Binary HTTP message bodies.** `Request`/`Response` gained `bodyBytes`,
+  `setBodyBytes`, `bodyByteLength` and `bytes()`, and
+  `tryParseRequestBytes`/`tryParseResponseBytes` parse a head and body that are
+  already bytes. The server reads a request body as bytes and writes a response
+  with `bytes()`, and the client sends and parses the same way, so a payload
+  that is not valid UTF-8 round-trips in both directions. A parsed body that
+  decodes fills `body` and clears `hasBinaryBody`; any other fills `bodyBytes`
+  and sets it. `text()` refuses a binary body rather than corrupting it, and
+  `head()` renders the head without the body. `tests/170_std_http_server.oskl`
+  echoes a binary payload and a multibyte text payload through a loopback
+  server on the VM and the hosted image.
 - **`std.http.server`: the serving half of HTTP.** `listen`, `accept`,
   `readRequest`, `sendResponse` and `handleConnection` are the building blocks;
   `serveOnce`, `serveN` and `serve` are the accept loop. A handler is
-  `fn(request: Request): Response`; a malformed request answers `400`, an
-  oversized head `431`, an oversized body `413`, an unsupported transfer coding
-  `501`, and a handler that raises or does not return a `Response` `500`,
-  without aborting the process. Bodies are framed by `Content-Length` or
-  `Transfer-Encoding: chunked`, `Expect: 100-continue` is answered before the
-  body is read, `HEAD` omits the body, and every response carries
-  `Connection: close` and a byte-accurate `Content-Length`. The module is
-  hosted-only (it imports `std.internal.net`), one request per connection and
-  single-threaded; `std.thread` composes concurrency.
-  `tests/170_std_http_server.oskl` covers the VM and the hosted image, and the
+  `fn(request: Request): Response`; a malformed request answers `400`, a
+  timeout `408`, an oversized head `431`, an oversized body `413`, an
+  unsupported transfer coding `501`, and a handler that raises or does not
+  return a `Response` `500`, without aborting the process. Bodies are framed by
+  `Content-Length` or `Transfer-Encoding: chunked`, `Expect: 100-continue` is
+  answered before the body is read, `HEAD` omits the body, and every response
+  carries a byte-accurate `Content-Length`. A connection serves requests until
+  the peer closes, a request asks for `Connection: close`, or 100 requests
+  have been answered, and a pipelined request stays buffered between them;
+  `serveNTimeout`/`serveTimeout` add a receive timeout and
+  `handleConnectionTimeout` is the per-connection form. The module is
+  hosted-only (it imports `std.internal.net`) and single-threaded; `std.thread`
+  composes concurrency. `tests/170_std_http_server.oskl` covers the VM and the
+  hosted image, including pipelined keep-alive and the timeout, and the
   freestanding/WebAssembly refusal plus the `.oskc` requirement are pinned too.
+- **`std.http.client`: framed replies and keep-alive.** `readResponse` now
+  frames a reply by `Content-Length` or `Transfer-Encoding: chunked` instead of
+  reading until the peer closes; `readResponseFrom` returns the bytes of the
+  next reply and whether the connection stays open, and `readResponseNoBody`
+  handles a `HEAD` reply. `openTimeout`/`setTimeout` apply a receive timeout,
+  `requestOn` sends and reads on an open connection, and
+  `open` + `sendRequest` + `readResponse` can be repeated on one socket with
+  `Connection: keep-alive`. A reply with neither framing is still read until
+  the peer closes, which is also the only case that ends the connection.
 - **`array.reverse()` and a variadic `array.unshift(...)`.** `reverse()` is the
   in-place pair of `reversed()`: it reverses the receiver's own block and
   answers that same array, so it allocates nothing and can be chained like the
@@ -398,6 +422,17 @@ may change between minor versions.
   encoding needs no stack size, so a frame of any size is described exactly. The
   x86-64 object and image stay byte for byte.
 ### Fixed
+- **The sanitizer job runs the suite in the time it has, and `std_docs` is out of
+  the GC-stress run.** A sanitized Debug build needs minutes for one `ui` AOT
+  fixture (35 s of pure lowering in Release) and `oskelp.end_to_end` spawns
+  dozens of compilations, so the four ASan/UBSan shards spent 1500 s per fixture
+  and failed on twenty-eight timeouts with nothing else red; those fixtures now
+  carry `asan-slow` and the job filters with `-LE "gc-stress-slow|asan-slow"`.
+  `std_docs` joins `gc-stress-slow`: `oskeldoc` over `std` is quadratic under a
+  collection per safe point, which is what the GC job reported. The Release
+  matrix still builds and runs every excluded fixture on three platforms, and
+  the reason each label exists is written down in `AGENTS.md` so the next
+  fixture is added to a list instead of to a skip.
 - **A Windows shared library initializes its C runtime.**
   `oskel build --mode hosted --emit-shared` linked the DLL with `cl /LD` and
   `/NOENTRY`, which is the resource-only shape: no `_DllMainCRTStartup`, so

@@ -19,6 +19,10 @@ become ordinary fields, `Content-Length` and `Trailer` are dropped, and the
 `gzip, chunked` body is de-chunked and still gzip-encoded). `parseRequest`
 and `parseResponse` raise on a malformed message; the `try` forms return
 `{ok, value, error}` so a server can answer 400 instead of aborting.
+`tryParseRequestBytes`/`tryParseResponseBytes` take the head and body as one
+byte array, so a body that is not valid UTF-8 fills `bodyBytes` instead of
+being rejected; a body that decodes fills `body` and clears
+`hasBinaryBody`.
 
 This is plain Oskel over strings, arrays, `std.bytes` and `std.url`, so the
 VM, `oskel build` and WebAssembly agree.
@@ -29,6 +33,14 @@ VM, `oskel build` and WebAssembly agree.
 
 Parses a request into `{ok, value, error}`.
 
+### `tryParseRequestBytes(values: array): map`
+
+Parses request bytes into `{ok, value, error}`.
+
+### `parseRequestBytes(values: array): Request`
+
+Parses request bytes; malformed bytes raise.
+
 ### `parseRequest(text: any): Request`
 
 Parses a request, raising on an invalid message.
@@ -36,6 +48,14 @@ Parses a request, raising on an invalid message.
 ### `tryParseResponse(text: any): map`
 
 Parses a response into `{ok, value, error}`.
+
+### `tryParseResponseBytes(values: array): map`
+
+Parses response bytes into `{ok, value, error}`.
+
+### `parseResponseBytes(values: array): Response`
+
+Parses response bytes; malformed bytes raise.
 
 ### `parseResponse(text: any): Response`
 

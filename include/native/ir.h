@@ -1,0 +1,259 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "bytecode.h"
+
+namespace oskel::native::ir {
+
+/**
+ * The AOT backend's own intermediate representation (docs/aot-ir.md).
+ *
+ * It sits between `Bytecode` and the machine-code emitters and nothing else
+ * reads it: the VM, the `.oskc` format and the parity contract are untouched.
+ * `oskelc --emit-ir` prints it, which is how the lift is inspected and tested
+ * before an emitter consumes it.
+ *
+ * The form the builder produces is *memory SSA*: every bytecode register and
+ * every local cell is one address value, and the traffic through it is an
+ * explicit `Load`/`Store`. That is the input `promote` (docs/aot-ir.md §12)
+ * turns into value SSA with phis; building the promotion into the lift would
+ * hide the slot reuse the analysis exists to prove.
+ *
+ * The pipeline is `buildModule` -> `verify` -> `promote` -> `verify`, and
+ * `--emit-ir [--promote]` prints either end of it.
+ */
+
+/** A value's type. `Dyn` is the boxed `{tag, payload}` pair, `Addr` a slot. */
+enum class Type : std::uint8_t { Dyn, Addr, Int, Double, Bool, Nil, Str };
+
+const char* typeName(Type type);
+
+/**
+ * The instruction vocabulary.
+ *
+ * It is semantic, not a renaming of `OpCode`: `ADD` becomes `Bin(Add)` and a
+ * `GETTABLE` with a constant name becomes `MemberGet`, so the emitter reads
+ * *what* the program does. Every bytecode opcode has a home here -- the lift is
+ * total, which is what lets the verifier assert the whole corpus.
+ */
+enum class Op : std::uint8_t {
+  RegAddr,       // results[0] = address of register `imm`
+  LocalAddr,     // results[0] = address of local cell `imm`
+  Load,          // results[0] = *operands[0]
+  Store,         // *operands[1] = operands[0]
+  ConstInt,      // results[0] = imm
+  ConstDouble,   // results[0] = fimm
+  ConstStr,      // results[0] = text
+  ConstBool,     // results[0] = imm != 0
+  ConstNil,      // results[0] = nil
+  Move,          // results[0] = operands[0]
+  Bin,           // results[0] = operands[0] <imm: BinOp> operands[1]
+  Un,            // results[0] = <imm: UnaryOp>(operands[0])
+  Cmp,           // results[0] = operands[0] <imm: CmpOp> operands[1]
+  LoadGlobal,    // results[0] = global `text`
+  StoreGlobal,   // global `text` = operands[0]   (imm: GlobalWrite)
+  LoadUpval,     // results[0] = upvalue `imm`
+  StoreUpval,    // upvalue `imm` = operands[0]
+  NewTable,      // results[0] = new table (imm 0 array / 1 map, imm2 pre-sized)
+  IndexGet,      // results[0] = operands[0][operands[1]]
+  IndexSet,      // operands[0][operands[1]] = operands[2]
+  MemberGet,     // results[0] = operands[0].`text`
+  MemberSet,     // operands[0].`text` = operands[1]
+  Call,          // results[0] = operands[0](operands[1..])  (imm: argc)
+  Closure,       // results[0] = closure of child proto `imm`
+  Iter,          // results[0..3] = item, value, done, cursor of operands[0]
+  In,            // results[0] = operands[0] in operands[1]
+  ArenaMark,     // results[0] = the arena cursor
+  ArenaRelease,  // rewind the arena to operands[0]
+  Ret,           // return operands[0]
+  Halt,
+  /**
+   * results[0] = the value the slot held on the edge each predecessor takes,
+   * one operand per predecessor in `predecessors(block)` order. Only
+   * `promote` creates one, and only at the top of a block.
+   */
+  Phi,
+  /**
+   * results[0] = the argument `imm` of the frame's entry. `promote` replaces
+   * the parameter registers with it: before promotion a parameter is a slot
+   * the caller filled, and after it the slot is gone.
+   */
+  Param,
+  Br,      // imm = target block
+  CondBr,  // operands[0] ? imm : imm2
+};
+
+const char* opName(Op op);
+
+/** The arithmetic and bitwise operators `Bin` carries. */
+enum class BinOp : std::uint8_t { Add, Sub, Mul, Div, Mod, Pow, Band, Bor, Bxor, Shl, Shr };
+const char* binOpName(BinOp op);
+
+/** The comparisons `Cmp` carries. */
+enum class CmpOp : std::uint8_t { Eq, Ne, Lt, Le, Gt, Ge };
+const char* cmpOpName(CmpOp op);
+
+/** One SSA value. A value is defined exactly once, by one instruction. */
+struct Value {
+  Type type = Type::Dyn;
+  int defBlock = -1;
+  int defIndex = -1;  // index of the defining instruction inside `defBlock`
+};
+
+struct Inst {
+  Op op = Op::Halt;
+  std::vector<int> operands;  // value ids, in evaluation order
+  std::vector<int> results;   // value ids; `Iter` has four, most have one
+  std::int64_t imm = 0;
+  std::int64_t imm2 = 0;
+  double fimm = 0.0;
+  std::string text;
+  /**
+   * The bytecode instruction this came from, and its position. `--emit-ir`
+   * prints both, so a dump is comparable with `--dump-liveness` line by line
+   * and a verifier error names a place in the source.
+   */
+  std::uint32_t bc = 0;
+  int line = 0;
+  int col = 0;
+  /**
+   * True when the instruction can raise a runtime error the program observes
+   * through `pcall`. An optimization may not move one across another (§7), and
+   * the emitter publishes its position before it runs (§8).
+   */
+  bool mayRaise = false;
+};
+
+struct Block {
+  std::string label;
+  std::vector<Inst> insts;
+};
+
+struct Function {
+  std::string name;
+  int numParams = 0;
+  bool variadic = false;
+  std::vector<Block> blocks;
+  std::vector<Value> values;
+  /** Value ids of the parameter registers, in declaration order. */
+  std::vector<int> params;
+  /**
+   * Local cells a child proto captures, so their identity is observable: a
+   * closure holds the cell, and promoting the slot would leave the closure
+   * reading storage nothing writes. Sorted, unique.
+   */
+  std::vector<int> capturedLocals;
+};
+
+struct Module {
+  std::string name;
+  std::vector<Function> functions;
+  /** Set by `promote`, so a dump says which form it printed. */
+  bool promoted = false;
+  /** Set by `optimize`, which requires the promoted form. */
+  bool optimized = false;
+};
+
+/** A lift or verification failure, with the place it happened. */
+struct IrError {
+  std::string message;
+  std::string function;
+  std::string block;
+  std::uint32_t bc = 0;
+};
+
+/**
+ * Lifts the chunk to the IR, root proto first, then every child proto in
+ * declaration order. Throws `IrError` when the bytecode cannot be lifted (a
+ * branch outside the code, a constant of the wrong kind, a register outside the
+ * frame).
+ */
+Module buildModule(const Bytecode& root);
+
+/**
+ * Checks the structural invariants: one terminator per block and only at the
+ * end, branch targets inside the function, every operand defined, every value
+ * defined once, every definition dominating its uses, an address operand where
+ * a load/store expects one, and a source position on every instruction that may
+ * raise. Throws `IrError` on the first violation.
+ *
+ * A block no edge reaches is accepted: the compiler emits a dead epilogue after
+ * a `return`, and every definition dominates it vacuously. A pass drops it.
+ */
+void verify(const Module& module);
+
+/** The textual dump `oskelc --emit-ir` writes. */
+std::string dump(const Module& module);
+
+/**
+ * Drops the blocks no edge from the entry reaches and renumbers what is left,
+ * so a dump does not carry the dead epilogue the compiler emits after a
+ * `return`. Nothing in such a block can execute.
+ */
+void dropUnreachableBlocks(Function& function);
+
+/**
+ * Drops the values whose defining instruction a pass removed and renumbers the
+ * rest, so the `verify` rule "every value is defined exactly once" still holds.
+ */
+void compactValues(Function& function);
+
+/**
+ * Recomputes every value's definition site from the block list. A pass that
+ * adds, removes or reorders instructions calls this before `verify`, which is
+ * what keeps `Value::defBlock`/`defIndex` from going stale.
+ */
+void reindex(Function& function);
+
+/**
+ * `mem2reg` (docs/aot-ir.md §12): turns every address slot nothing outside the
+ * function can observe into SSA values, inserting `Phi` where the value depends
+ * on which edge was taken, and replaces the parameter registers with `Param`.
+ *
+ * A slot is promoted when it has at least one store and -- for a local -- no
+ * child proto captures it. A load with no reaching store reads `nil`, which is
+ * what the VM's frame holds, so the promotion materializes it rather than
+ * keeping the slot.
+ *
+ * The function is left verifiable: `verify` accepts the result, and a slot that
+ * is still an address is one a closure or the caller can see.
+ */
+void promote(Module& module);
+
+/**
+ * The first clean-up pass over the promoted form (docs/aot-ir.md §12):
+ * constant folding, copy propagation and dead-code elimination, to a fixed
+ * point, then `compactValues` and `reindex`.
+ *
+ * Nothing here is allowed to change observable behaviour, so every rule is the
+ * runtime's own: an `int` operation folds with the wrapping arithmetic the VM
+ * uses and a division by zero (or `INT64_MIN / -1`) is left alone rather than
+ * folded into the value the guard produces; `!x` folds on a constant because
+ * only `false` and `nil` are falsy; a `Move` becomes the value it copies; and
+ * an instruction is dropped only when its result is unused, it cannot raise and
+ * it is on the pure list (a constant, a `Move`, a `Cmp`, a `Un` or a `Phi`), so
+ * no allocation and no side effect disappears.
+ *
+ * `module` must already be promoted; a function with no phis and no slots is
+ * accepted as it is.
+ */
+void optimize(Module& module);
+
+/**
+ * The dominator tree of one function, by block index.
+ *
+ * Exposed because every pass of §12 needs it and because the verifier's
+ * dominance rule is the same computation; `idom[b]` is `b` for the entry block.
+ */
+struct Dominators {
+  std::vector<int> idom;
+  std::vector<std::vector<int>> children;  // dominator tree, children of each block
+  bool dominates(int a, int b) const;
+};
+
+Dominators computeDominators(const Function& function);
+
+}  // namespace oskel::native::ir

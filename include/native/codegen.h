@@ -606,9 +606,9 @@ class CodeGen {
   }
 
   /**
-   * Patches every pending rel32 fixup whose label is already bound. Call
-   * once after emitting the whole function; any reference to an unbound
-   * label throws (the backend must bind all labels before finishing).
+   * Verifies that every reference was resolved. Call once after emitting the
+   * whole function; a reference to a label that was never bound throws (the
+   * backend must bind all labels before finishing).
    */
   void finalize();
 
@@ -618,6 +618,12 @@ class CodeGen {
   struct PendingFixup {
     std::size_t patchAt = 0;  // offset of the 4-byte displacement slot
     int labelId = -1;
+    /**
+     * The next fixup for the same label, or -1. `fixups_` is append-only and
+     * each label owns a chain through it, so binding a label touches only its
+     * own references instead of rescanning every pending one.
+     */
+    int next = -1;
   };
 
   /**
@@ -650,6 +656,8 @@ class CodeGen {
   std::vector<std::size_t> labelOffset_;  // label id -> offset, kUnbound until bound
   std::vector<bool> labelBound_;          // label id -> bound (offset 0 is valid)
   std::vector<PendingFixup> fixups_;
+  std::vector<int> fixupHead_;             // label id -> head of its fixup chain, or -1
+  std::size_t pendingFixups_ = 0;          // fixups whose label is still unbound
   std::vector<ExternalRef> externalRefs_;  // undefined symbols (hosted mode)
   std::vector<ExportedSymbol> exportedSymbols_;
   Target target_;
@@ -682,5 +690,13 @@ class CodeGen {
   void sseMemOp(std::uint8_t prefix, std::uint8_t opcode, int xmm, X64Reg base, std::int64_t disp);
   void sseMemOpIndexed(std::uint8_t prefix, std::uint8_t opcode, int xmm, X64Reg base, X64Reg index,
                        int scale, std::int64_t disp);
-  void resolveFixups();
+  /**
+   * Patches every fixup chained to `labelId` and empties its chain.
+   *
+   * Binding used to rescan the whole pending vector, which is quadratic in a
+   * function with many labels: a `std.ui` program spent 78% of its compile
+   * time there (BACKLOG §6 item 68). A label only ever resolves its own
+   * references, so the cost is proportional to what it actually has.
+   */
+  void resolveLabelFixups(int labelId);
 };

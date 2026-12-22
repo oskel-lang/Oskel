@@ -14,7 +14,8 @@ and `target` are ready for the request line and the `Host` field:
 `text()` is the wire form: the request line, the header block with `Host` and
 `Content-Length` (from the body's byte length) added when the message has no
 explicit one, and the body. It never rewrites a field the caller set -- an
-explicit `Host` or `Content-Length` is left exactly as it is.
+explicit `Host` or `Content-Length` is left exactly as it is. A body set with
+`setBodyBytes` has no text form; `bytes()` is the wire form that carries it.
 
 ## Classes
 
@@ -31,7 +32,9 @@ An HTTP/1.1 request: method, target, authority and fields.
 - `target: string` — The request target.
 - `version: string` — The HTTP version (`HTTP/1.1`).
 - `headers: array` — The header fields, in order.
-- `body: string` — The message body.
+- `body: string` — The message body, as text when it is valid UTF-8.
+- `bodyBytes: array` — The message body, as raw bytes when it is not text.
+- `hasBinaryBody: bool` — True when the body was set with `setBodyBytes` and is not text.
 
 **Methods**
 
@@ -79,7 +82,23 @@ Removes every value of `name` and returns how many it removed.
 
 Returns the field names in order, without duplicates.
 
+#### `setBodyBytes(values: array): void`
+
+Sets a binary body from `values`.
+
+#### `bodyByteLength(): int`
+
+Returns the body's byte length, binary or text.
+
+#### `head(): string`
+
+Renders the request line and fields, without the body.
+
 #### `text(): string`
 
 Renders the request as HTTP/1.1 text.
+
+#### `bytes(): array`
+
+Renders the request as HTTP/1.1 bytes.
 

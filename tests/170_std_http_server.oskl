@@ -25,6 +25,13 @@ fn echo(req: Request): Response {
   return res;
 }
 
+// Echoes the raw body bytes, so a payload that is not UTF-8 round-trips.
+fn binaryEcho(req: Request): Response {
+  let response = Response(200, "");
+  response.setBodyBytes(req.bodyBytes);
+  return response;
+}
+
 fn trailer(req: Request): Response {
   let value = req.getHeader("X-Trailer");
   return Response(200, value ?? "");
@@ -58,6 +65,7 @@ fn checkExchange(): void {
   assertEq(opened.fd >= 0, true);
   let request = Request("POST", "http://127.0.0.1:" + str(listener.port) + "/echo");
   request.body = "hello";
+  request.setHeader("Connection", "close");
   let wire = request.text();
   assertEq(wire.contains("Host: 127.0.0.1:" + str(listener.port) + "\r\n"), true);
   assertEq(wire.contains("Content-Length: 5\r\n"), true);
@@ -83,7 +91,7 @@ fn checkExchange(): void {
 fn checkChunked(): void {
   let listener = server.listen("127.0.0.1", 0, 8);
   let opened = client.open("127.0.0.1", listener.port);
-  let wire = "POST /echo HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+  let wire = "POST /echo HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n" +
   "Transfer-Encoding: chunked\r\n\r\n" +
   "5\r\nhello\r\n6\r\n world\r\n0\r\nX-Trailer: yes\r\n\r\n";
   assertEq(net.sendAll(opened.fd, wire), bytes.byteLength(wire));
@@ -99,7 +107,7 @@ fn checkChunked(): void {
   // two chunks and the decoded request body is the text.
   let listener2 = server.listen("127.0.0.1", 0, 8);
   let opened2 = client.open("127.0.0.1", listener2.port);
-  let wire2 = "POST /echo HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+  let wire2 = "POST /echo HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n" +
   "Transfer-Encoding: chunked\r\n\r\n1\r\nh\r\n2\r\né\r\n0\r\n\r\n";
   assertEq(net.sendAll(opened2.fd, wire2), bytes.byteLength(wire2));
   assertEq(server.serveN(listener2.fd, echo, 1, LIMIT).served, 1);
@@ -117,36 +125,36 @@ fn checkErrors(): void {
   assertEq(malformed.reply.value.status, 400);
   assertEq(malformed.handled.last.ok, false);
 
-  let noHost = exchange(listener, "GET /x HTTP/1.1\r\n\r\n", echo, LIMIT);
+  let noHost = exchange(listener, "GET /x HTTP/1.1\r\nConnection: close\r\n\r\n", echo, LIMIT);
   assertEq(noHost.reply.value.status, 400);
 
   let twoHosts = exchange(
   listener,
-  "GET /x HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n",
+  "GET /x HTTP/1.1\r\nHost: a\r\nHost: b\r\nConnection: close\r\n\r\n",
   echo,
   LIMIT);
   assertEq(twoHosts.reply.value.status, 400);
 
   let coding = exchange(
   listener,
-  "POST /x HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: gzip\r\n\r\n",
+  "POST /x HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: gzip\r\nConnection: close\r\n\r\n",
   echo,
   LIMIT);
   assertEq(coding.reply.value.status, 501);
 
-  let hugeHead = "GET /" + "a".repeat(100) + " HTTP/1.1\r\nHost: a\r\n\r\n";
+  let hugeHead = "GET /" + "a".repeat(100) + " HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n";
   let tooLargeHead = exchange(listener, hugeHead, echo, 32);
   assertEq(tooLargeHead.reply.value.status, 431);
 
-  let head = "POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 100\r\n\r\n";
+  let head = "POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 100\r\nConnection: close\r\n\r\n";
   let tooLargeBody = exchange(listener, head, echo, bytes.byteLength(head) + 10);
   assertEq(tooLargeBody.reply.value.status, 413);
 
-  let panicked = exchange(listener, "GET /x HTTP/1.1\r\nHost: a\r\n\r\n", boom, LIMIT);
+  let panicked = exchange(listener, "GET /x HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", boom, LIMIT);
   assertEq(panicked.reply.value.status, 500);
   assertEq(panicked.handled.last.ok, false);
 
-  let wrong = exchange(listener, "GET /x HTTP/1.1\r\nHost: a\r\n\r\n", notAResponse, LIMIT);
+  let wrong = exchange(listener, "GET /x HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", notAResponse, LIMIT);
   assertEq(wrong.reply.value.status, 500);
   assertEq(wrong.handled.last.ok, false);
 
@@ -155,11 +163,18 @@ fn checkErrors(): void {
 
 fn checkHead(): void {
   let listener = server.listen("127.0.0.1", 0, 8);
-  let reply = exchange(listener, "HEAD /x HTTP/1.1\r\nHost: a\r\n\r\n", echo, LIMIT);
-  assertEq(reply.reply.ok, true);
-  assertEq(reply.reply.value.status, 200);
-  assertEq(reply.reply.value.body, "");
-  assertEq(reply.reply.value.getHeader("Content-Length"), "8");
+  let wire = "HEAD /x HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n";
+  let opened = client.open("127.0.0.1", listener.port);
+  assertEq(opened.fd >= 0, true);
+  assertEq(net.sendAll(opened.fd, wire), bytes.byteLength(wire));
+  let handled = server.serveN(listener.fd, echo, 1, LIMIT);
+  assertEq(handled.ok, true);
+  let reply = client.readResponseNoBody(opened.fd, LIMIT);
+  client.close(opened.fd);
+  assertEq(reply.ok, true);
+  assertEq(reply.value.status, 200);
+  assertEq(reply.value.body, "");
+  assertEq(reply.value.getHeader("Content-Length"), "8");
   assertEq(server.close(listener.fd), 0);
 }
 
@@ -203,11 +218,146 @@ fn checkServeLoop(): void {
   assertEq(server.close(listener.fd), 0);
 }
 
+// One connection, three requests: two pipelined keep-alive requests and a
+// final `Connection: close`. The server must keep the bytes after the first
+// body for the second request and close after the third.
+fn checkKeepAlive(): void {
+  let listener = server.listen("127.0.0.1", 0, 8);
+  let worker = thread.start(() => server.serveN(listener.fd, echo, 1, LIMIT));
+  let opened = client.open("127.0.0.1", listener.port);
+  assertEq(opened.fd >= 0, true);
+  let fd = opened.fd as int;
+  let first = Request("GET", "http://127.0.0.1:" + str(listener.port) + "/one");
+  first.setHeader("Connection", "keep-alive");
+  let second = Request("POST", "http://127.0.0.1:" + str(listener.port) + "/two");
+  second.body = "abc";
+  second.setHeader("Connection", "keep-alive");
+  let third = Request("GET", "http://127.0.0.1:" + str(listener.port) + "/three");
+  third.setHeader("Connection", "close");
+  let pipelined = first.text() + second.text() + third.text();
+  assertEq(net.sendAll(fd, pipelined), bytes.byteLength(pipelined));
+  let r1 = client.readResponseFrom(fd, LIMIT, [], false);
+  assertEq(r1.ok, true);
+  assertEq(r1.value.body, "GET /one ");
+  assertEq(r1.value.getHeader("Connection"), "keep-alive");
+  let r2 = client.readResponseFrom(fd, LIMIT, r1.rest, false);
+  assertEq(r2.ok, true);
+  assertEq(r2.value.body, "POST /two abc");
+  let r3 = client.readResponseFrom(fd, LIMIT, r2.rest, false);
+  assertEq(r3.ok, true);
+  assertEq(r3.value.body, "GET /three ");
+  assertEq(r3.value.getHeader("Connection"), "close");
+  assertEq(client.close(fd), 0);
+  let result = worker.join();
+  assertEq(result.served, 1);
+  assertEq(result.last.served, 3);
+  assertEq(server.close(listener.fd), 0);
+}
+
+// A partial head times out with a 408; an idle connection is closed without a
+// reply. Both run the server in a worker so the client can observe the wait.
+fn checkTimeout(): void {
+  let listener = server.listen("127.0.0.1", 0, 8);
+  let worker = thread.start(() => server.serveNTimeout(listener.fd, echo, 1, LIMIT, 200));
+  let opened = client.open("127.0.0.1", listener.port);
+  assertEq(opened.fd >= 0, true);
+  let fd = opened.fd as int;
+  let partial = "GET /x HTTP/1.1\r\n";
+  assertEq(net.sendAll(fd, partial), bytes.byteLength(partial));
+  let reply = client.readResponse(fd, LIMIT);
+  assertEq(reply.ok, true);
+  assertEq(reply.value.status, 408);
+  assertEq(client.close(fd), 0);
+  let result = worker.join();
+  assertEq(result.last.ok, false);
+  assertEq(server.close(listener.fd), 0);
+
+  let listener2 = server.listen("127.0.0.1", 0, 8);
+  let worker2 = thread.start(() => server.serveNTimeout(listener2.fd, echo, 1, LIMIT, 150));
+  let opened2 = client.open("127.0.0.1", listener2.port);
+  assertEq(opened2.fd >= 0, true);
+  let fd2 = opened2.fd as int;
+  let idle = client.readResponse(fd2, LIMIT);
+  assertEq(idle.ok, false);
+  assertEq(client.close(fd2), 0);
+  let result2 = worker2.join();
+  assertEq(result2.last.ok, false);
+  assertEq(server.close(listener2.fd), 0);
+}
+
+// A client receive timeout turns a silent server into an error value, not a
+// hang.
+fn checkClientTimeout(): void {
+  let listener = server.listen("127.0.0.1", 0, 8);
+  let worker = thread.start(() => {
+    let accepted = server.accept(listener.fd);
+    thread.pause(400);
+    server.close(accepted.fd as int);
+    return accepted;
+  });
+  let opened = client.openTimeout("127.0.0.1", listener.port, 100);
+  assertEq(opened.fd >= 0, true);
+  let reply = client.readResponse(opened.fd, LIMIT);
+  assertEq(reply.ok, false);
+  assertEq(str(reply.error).contains("timed out"), true);
+  client.close(opened.fd);
+  let joined = worker.join();
+  assertEq(joined.ok, true);
+  assertEq(server.close(listener.fd), 0);
+}
+
 fn checkAcceptFailure(): void {
   let listener = server.listen("127.0.0.1", 0, 8);
   assertEq(server.close(listener.fd), 0);
   let accepted = server.accept(listener.fd);
   assertEq(accepted.ok, false);
+}
+
+// A body that is not valid UTF-8 travels as bytes in both directions; a body
+// that is valid UTF-8 still fills `body` and clears `hasBinaryBody`.
+fn checkBinaryBody(): void {
+  let listener = server.listen("127.0.0.1", 0, 8);
+  let worker = thread.start(() => server.serveN(listener.fd, binaryEcho, 1, LIMIT));
+  let opened = client.open("127.0.0.1", listener.port);
+  assertEq(opened.fd >= 0, true);
+  let fd = opened.fd as int;
+  let payload = [0, 1, 2, 127, 128, 200, 255];
+  let request = Request("POST", "http://127.0.0.1:" + str(listener.port) + "/bin");
+  request.setHeader("Connection", "close");
+  request.setBodyBytes(payload);
+  assertEq(request.hasBinaryBody, true);
+  assertEq(request.bodyByteLength(), 7);
+  assertEq(pcall(() => request.text()).ok, false);
+  assertEq(pcall(() => request.setBodyBytes([256])).ok, false);
+  assertEq(client.sendRequest(fd, request), len(request.bytes()));
+  let reply = client.readResponse(fd, LIMIT);
+  assertEq(reply.ok, true);
+  assertEq(reply.value.status, 200);
+  assertEq(reply.value.hasBinaryBody, true);
+  assertEq(reply.value.body, "");
+  assertEq(reply.value.bodyBytes, payload);
+  assertEq(reply.value.getHeader("Content-Length"), "7");
+  assertEq(client.close(fd), 0);
+  let result = worker.join();
+  assertEq(result.served, 1);
+  assertEq(server.close(listener.fd), 0);
+
+  let listener2 = server.listen("127.0.0.1", 0, 8);
+  let worker2 = thread.start(() => server.serveN(listener2.fd, binaryEcho, 1, LIMIT));
+  let opened2 = client.open("127.0.0.1", listener2.port);
+  let fd2 = opened2.fd as int;
+  let textRequest = Request("POST", "http://127.0.0.1:" + str(listener2.port) + "/text");
+  textRequest.setHeader("Connection", "close");
+  textRequest.setBodyBytes(bytes.fromString("hé"));
+  assertEq(client.sendRequest(fd2, textRequest), len(textRequest.bytes()));
+  let textReply = client.readResponse(fd2, LIMIT);
+  assertEq(textReply.ok, true);
+  assertEq(textReply.value.hasBinaryBody, false);
+  assertEq(textReply.value.body, "hé");
+  assertEq(textReply.value.bodyBytes, bytes.fromString("hé"));
+  assertEq(client.close(fd2), 0);
+  worker2.join();
+  assertEq(server.close(listener2.fd), 0);
 }
 
 fn main(): void {
@@ -217,6 +367,10 @@ fn main(): void {
   checkHead();
   checkExpectContinue();
   checkServeLoop();
+  checkKeepAlive();
+  checkTimeout();
+  checkClientTimeout();
+  checkBinaryBody();
   checkAcceptFailure();
   print("http server ok");
 }
