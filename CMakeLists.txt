@@ -7371,11 +7371,14 @@ endif()
     if((name STREQUAL "80_std_sqlite" OR name STREQUAL "107_std_database") AND NOT OSKEL_SQLITE_FOUND)
       continue()
     endif()
-    # The PostgreSQL driver has the same shape: without libpq the VM cannot
-    # resolve the `PQ*` symbols, so the runtime fixture is skipped instead of
-    # failing at load. With libpq but no `OSKEL_TEST_POSTGRES_URL` the script
-    # prints its skip and passes.
-    if(name STREQUAL "108_std_postgres" AND NOT OSKEL_POSTGRES_FOUND)
+    # The PostgreSQL driver has the same shape: the binding module resolves the
+    # `PQ*` symbols when its body runs, so a host without a *loadable* libpq
+    # dies at load -- before the script can print its skip. The fixture is
+    # therefore registered only where a server is configured, which is also the
+    # only place it can assert anything: a Windows runner that has the SDK but
+    # not `libpq.dll` on `PATH` is `OSKEL_POSTGRES_FOUND` and still fails here.
+    if(name STREQUAL "108_std_postgres"
+       AND NOT (OSKEL_POSTGRES_FOUND AND OSKEL_TEST_POSTGRES_URL))
       continue()
     endif()
     # `native_build_sqlite_freestanding` is a `oskel build` rejection fixture,
