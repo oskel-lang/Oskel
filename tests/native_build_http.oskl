@@ -135,4 +135,18 @@ print("bad10 =", tryParseResponse("HTTP/2 200 OK\r\n\r\n").error);
 print("bad11 =", tryParseResponse("HTTP/1.1 20 OK\r\n\r\n").error);
 print("bad12 =", tryParseResponse("HTTP/1.1 600 Oops\r\n\r\n").error);
 
+let binaryRequest = Request("POST", "http://example.com/bin");
+binaryRequest.setBodyBytes([0, 1, 2, 127, 128, 200, 255]);
+print("binaryReq =", binaryRequest.hasBinaryBody, binaryRequest.bodyByteLength(), len(binaryRequest.bytes()), binaryRequest.head().contains("Content-Length: 7"));
+let binaryParsed = tryParseRequestBytes(binaryRequest.bytes());
+print("binaryParsed =", binaryParsed.ok, binaryParsed.value.hasBinaryBody, binaryParsed.value.bodyBytes, repr(binaryParsed.value.body), binaryParsed.value.getHeader("Content-Length"));
+let binaryResponse = Response(200, "");
+binaryResponse.setBodyBytes([255, 0, 128]);
+let binaryReply = tryParseResponseBytes(binaryResponse.bytes());
+print("binaryReply =", binaryReply.ok, binaryReply.value.hasBinaryBody, binaryReply.value.bodyBytes, binaryReply.value.getHeader("Content-Length"));
+let utf8Request = Request("POST", "http://example.com/text");
+utf8Request.setBodyBytes([104, 195, 169]);
+let utf8Parsed = tryParseRequestBytes(utf8Request.bytes());
+print("utf8 =", utf8Parsed.ok, utf8Parsed.value.hasBinaryBody, utf8Parsed.value.body, utf8Parsed.value.bodyBytes);
+
 print("http ok");

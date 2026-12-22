@@ -13,7 +13,8 @@
  * `text()` is the wire form: the request line, the header block with `Host` and
  * `Content-Length` (from the body's byte length) added when the message has no
  * explicit one, and the body. It never rewrites a field the caller set -- an
- * explicit `Host` or `Content-Length` is left exactly as it is.
+ * explicit `Host` or `Content-Length` is left exactly as it is. A body set with
+ * `setBodyBytes` has no text form; `bytes()` is the wire form that carries it.
  */
 import std.bytes as _bytes;
 import std.http.headers as _headers;
@@ -36,8 +37,12 @@ class Request {
   version: string;
   /** The header fields, in order. */
   headers: array;
-  /** The message body. */
+  /** The message body, as text when it is valid UTF-8. */
   body: string;
+  /** The message body, as raw bytes when it is not text. */
+  bodyBytes: array;
+  /** True when the body was set with `setBodyBytes` and is not text. */
+  hasBinaryBody: bool;
 
   // `url` is an absolute URL, an origin-form target (`/path?q`), `*` or an
   // authority (`host:port`, the form `CONNECT` sends). A malformed one is
@@ -59,6 +64,8 @@ class Request {
     self.version = "HTTP/1.1";
     self.headers = [];
     self.body = "";
+    self.bodyBytes = [];
+    self.hasBinaryBody = false;
   }
 
   /** Replaces the method. */
@@ -134,20 +141,70 @@ class Request {
     return _headers.names(self.headers);
   }
 
-  // The wire text of the message. `Host` is added from the URL when the header
-  // block has none, and `Content-Length` from the body's byte length when the
-  // message declares neither `Content-Length` nor `Transfer-Encoding`.
-  /** Renders the request as HTTP/1.1 text. */
-  fn text(): string {
+  // Replaces the body with raw bytes. Every value must be 0..255; the body is
+  // not validated as UTF-8, so a caller that has text sets `body` instead.
+  /** Sets a binary body from `values`. */
+  fn setBodyBytes(values: array): void {
+    for value in values {
+      if (type(value) != "int" || value < 0 || value > 255) {
+        panic("std.http.Request.setBodyBytes: '" + str(value) + "' is not a byte");
+      }
+    }
+    self.bodyBytes = values;
+    self.hasBinaryBody = true;
+    self.body = "";
+  }
+
+  /** Returns the body's byte length, binary or text. */
+  fn bodyByteLength(): int {
+    if (self.hasBinaryBody) {
+      return len(self.bodyBytes);
+    }
+    return _bytes.byteLength(self.body);
+  }
+
+  // The request line and the header block, ending at the blank line. `Host` is
+  // added from the URL when the header block has none, and `Content-Length`
+  // from the body's byte length when the message declares neither
+  // `Content-Length` nor `Transfer-Encoding`.
+  /** Renders the request line and fields, without the body. */
+  fn head(): string {
     var out = self.method + " " + self.target + " " + self.version + "\r\n";
     if (self.hasAuthority() && !_headers.has(self.headers, "Host")) {
       out = out + "Host: " + self.authority() + "\r\n";
     }
     out = out + _headers.text(self.headers);
-    if (self.body != "" && !_headers.has(self.headers, "Content-Length") &&
+    let length = self.bodyByteLength();
+    if (length > 0 && !_headers.has(self.headers, "Content-Length") &&
     !_headers.has(self.headers, "Transfer-Encoding")) {
-      out = out + "Content-Length: " + str(_bytes.byteLength(self.body)) + "\r\n";
+      out = out + "Content-Length: " + str(length) + "\r\n";
     }
-    return out + "\r\n" + self.body;
+    return out + "\r\n";
+  }
+
+  // The wire text of the message. A binary body has no text form, so `text()`
+  // refuses it; use `bytes()`.
+  /** Renders the request as HTTP/1.1 text. */
+  fn text(): string {
+    if (self.hasBinaryBody) {
+      panic("std.http.Request.text: the body is binary; use bytes()");
+    }
+    return self.head() + self.body;
+  }
+
+  // The wire form as bytes, so a binary body reaches the socket unchanged.
+  /** Renders the request as HTTP/1.1 bytes. */
+  fn bytes(): array {
+    let out = _bytes.fromString(self.head());
+    if (self.hasBinaryBody) {
+      for value in self.bodyBytes {
+        out.push(value);
+      }
+    } else {
+      for value in _bytes.fromString(self.body) {
+        out.push(value);
+      }
+    }
+    return out;
   }
 }

@@ -13,7 +13,9 @@ An HTTP/1.1 response message. The reason phrase comes from
 
 `text()` is the wire form: the status line, the header block with
 `Content-Length` added from the body's byte length when the message has no
-explicit one, and the body. A field the caller set is never rewritten.
+explicit one, and the body. A field the caller set is never rewritten. A
+body set with `setBodyBytes` has no text form; `bytes()` is the wire form
+that carries it.
 
 ## Classes
 
@@ -27,7 +29,9 @@ An HTTP/1.1 response: status, reason, fields and body.
 - `status: int` — The status code.
 - `reason: string` — The reason phrase.
 - `headers: array` — The header fields, in order.
-- `body: string` — The message body.
+- `body: string` — The message body, as text when it is valid UTF-8.
+- `bodyBytes: array` — The message body, as raw bytes when it is not text.
+- `hasBinaryBody: bool` — True when the body was set with `setBodyBytes` and is not text.
 
 **Methods**
 
@@ -83,7 +87,23 @@ Removes every value of `name` and returns how many it removed.
 
 Returns the field names in order, without duplicates.
 
+#### `setBodyBytes(values: array): void`
+
+Sets a binary body from `values`.
+
+#### `bodyByteLength(): int`
+
+Returns the body's byte length, binary or text.
+
+#### `head(): string`
+
+Renders the status line and fields, without the body.
+
 #### `text(): string`
 
 Renders the response as HTTP/1.1 text.
+
+#### `bytes(): array`
+
+Renders the response as HTTP/1.1 bytes.
 

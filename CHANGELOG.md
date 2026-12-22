@@ -10,6 +10,17 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Binary HTTP message bodies.** `Request`/`Response` gained `bodyBytes`,
+  `setBodyBytes`, `bodyByteLength` and `bytes()`, and
+  `tryParseRequestBytes`/`tryParseResponseBytes` parse a head and body that are
+  already bytes. The server reads a request body as bytes and writes a response
+  with `bytes()`, and the client sends and parses the same way, so a payload
+  that is not valid UTF-8 round-trips in both directions. A parsed body that
+  decodes fills `body` and clears `hasBinaryBody`; any other fills `bodyBytes`
+  and sets it. `text()` refuses a binary body rather than corrupting it, and
+  `head()` renders the head without the body. `tests/170_std_http_server.oskl`
+  echoes a binary payload and a multibyte text payload through a loopback
+  server on the VM and the hosted image.
 - **`std.http.server`: the serving half of HTTP.** `listen`, `accept`,
   `readRequest`, `sendResponse` and `handleConnection` are the building blocks;
   `serveOnce`, `serveN` and `serve` are the accept loop. A handler is

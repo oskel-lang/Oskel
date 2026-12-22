@@ -33,9 +33,9 @@
  * A request body is framed by `Content-Length` or by
  * `Transfer-Encoding: chunked`; an `Expect: 100-continue` is answered before
  * the body is read. `HEAD` gets the headers of the corresponding `GET` with no
- * body, and every response carries a `Content-Length`. The message model is
- * text (`std.http`), so a body must be valid UTF-8; a binary body is not
- * supported yet.
+ * body, and every response carries a `Content-Length`. A body is read and
+ * written as bytes, so a payload that is not valid UTF-8 round-trips through
+ * `bodyBytes`; a body that decodes also fills `body`.
  *
  * The building blocks (`listen`, `accept`, `readRequest`, `readRequestFrom`,
  * `sendResponse`, `handleConnection`, `handleConnectionTimeout`) exist for a
@@ -536,7 +536,7 @@ fn readRequestFrom(conn: map): map {
   if (bodyLimit < 0) {
     bodyLimit = 0;
   }
-  var body = "";
+  var body: array = [];
   if (chunked) {
     if (_expectsContinue(headText)) {
       if (!_sendContinue(conn.fd as int)) {
@@ -548,11 +548,7 @@ fn readRequestFrom(conn: map): map {
     if (!raw.ok) {
       return {ok: false, value: nil, status: raw.status, keepAlive: false, error: raw.error};
     }
-    let decoded = _decode(raw.body as array, "std.http.server.readRequest");
-    if (!decoded.ok) {
-      return {ok: false, value: nil, status: 400, keepAlive: false, error: decoded.error};
-    }
-    body = decoded.value as string;
+    body = raw.body as array;
   } else if (size >= 0) {
     if (size > bodyLimit) {
       return {ok: false, value: nil, status: 413, keepAlive: false, error:
@@ -568,13 +564,13 @@ fn readRequestFrom(conn: map): map {
     if (!raw.ok) {
       return {ok: false, value: nil, status: raw.status, keepAlive: false, error: raw.error};
     }
-    let decoded = _decode(raw.body as array, "std.http.server.readRequest");
-    if (!decoded.ok) {
-      return {ok: false, value: nil, status: 400, keepAlive: false, error: decoded.error};
-    }
-    body = decoded.value as string;
+    body = raw.body as array;
   }
-  let parsed = _message.tryParseRequest(headText + body);
+  let values = _bytes.fromString(headText);
+  for value in body {
+    values.push(value);
+  }
+  let parsed = _message.tryParseRequestBytes(values);
   if (!parsed.ok) {
     return {ok: false, value: nil, status: 400, keepAlive: false, error: parsed.error};
   }
@@ -652,6 +648,8 @@ fn _sendResponseBody(conn: map, response: Response, includeBody: bool, keepAlive
   _validateResponse(response);
   if (response.status == 204 || response.status == 304) {
     response.body = "";
+    response.bodyBytes = [];
+    response.hasBinaryBody = false;
   }
   response.removeHeader("Connection");
   response.removeHeader("Keep-Alive");
@@ -665,15 +663,12 @@ fn _sendResponseBody(conn: map, response: Response, includeBody: bool, keepAlive
     response.setHeader("Connection", "close");
   }
   response.removeHeader("Content-Length");
-  response.setHeader("Content-Length", str(_bytes.byteLength(response.body)));
-  var wire = response.text();
+  response.setHeader("Content-Length", str(response.bodyByteLength()));
+  var wire = response.bytes();
   if (!includeBody) {
-    let split = wire.indexOf("\r\n\r\n");
-    if (split >= 0) {
-      wire = wire[0: split + 4];
-    }
+    wire = _bytes.fromString(response.head());
   }
-  let sent = _net.sendAll(conn.fd as int, wire);
+  let sent = _net.sendAllBytes(conn.fd as int, wire);
   if (sent < 0) {
     panic("std.http.server.sendResponse: the peer closed before the response was sent");
   }
