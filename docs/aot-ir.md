@@ -403,6 +403,107 @@ and closing that gap is §12's register-allocation row, which colours the slots
 and reuses the ones whose live ranges do not overlap. The emitter's contract
 does not change when it lands, which is the point of separating the two.
 
+### 13.2 The emitter's contract (mapping, homes, frame)
+
+The slot form is what the emitter translates. This section is the checklist a
+slice is written against: every `Op` has one row, and a row that is not a row
+of instructions is a call to a named helper -- the same helpers the bytecode
+emitter already calls, because the runtime is not being rewritten.
+
+**Registers.** `rax:rdx` is the value pair (tag in `rax`, payload in `rdx`, the
+convention `storeValue`/`loadValue` already use), `rdi`/`rsi`/`rdx`/`rcx`/`r8`/
+`r9` are a helper's arguments, `r10`/`r11` are scratch, `r13`/`r14` are the
+arena cursor and end, `r15` is the global table, `rbp` is the frame pointer.
+`rbx` and `r12` are the pool the register allocator gets (§12). The baseline
+allocates **none** of them: every value lives in its slot and the emitter loads
+it when it needs it. That is slower than today's backend and it is the point --
+there is exactly one place a value can be, so the first emitter has no liveness,
+no allocation and no spill logic to be wrong about.
+
+**Homes.** One 16-byte slot per value, `[rbp - 16 * (value + 1)]`, tag at `-16`
+and payload at `-8`. `FrameLayout` (`ir::layoutFrame`) is the one place that
+computes the offsets and the frame size, so the emitter never writes `* 16`: the
+boxed layout has one owner (`include/native/value.h`) and the frame arithmetic
+has another (`layoutFrame`).
+
+**What the baseline costs.** Measured over the corpus (181 916 functions,
+`--emit-ir --slots` on `tests/`, `examples/` and `std/`): the median frame is
+256 bytes, p90 960, p99 3 920 -- small enough that homing every value is not a
+reason to delay the emitter. The tail is real, though: 1 447 functions are above
+4 KiB and the largest UI fixture needs 231 856 bytes for one frame. That tail is
+what slot reuse buys (one frame slot for values whose live ranges do not
+overlap), and it is §12's register-allocation row, not a change to this
+contract.
+
+**The outgoing window** is the one thing that is not a value's slot: a `Call`
+needs its arguments *contiguous*, so the frame reserves
+`16 * (the largest argc in the function)` below the slots and `Call` copies its
+arguments there before it dispatches. The frame is therefore
+`16 * (values + window)`, a multiple of 16 by construction, and the incoming
+arguments arrive through the callee's `(args, argc, self)` entry exactly as
+today (`args[i]` at `args - 16 * i`, the register file growing down).
+
+**The rows.**
+
+| IR | x86-64 |
+|---|---|
+| `slot.addr`, `reg.addr`, `local.addr` | nothing: the address is the frame offset, resolved at emit time |
+| `load` / `store` | 2 `mov`s each direction (tag, payload) |
+| `const.int`, `const.bool`, `const.nil` | 2 `mov`s (the tag is a constant) |
+| `const.double` | 2 `mov`s (the payload is the bit pattern) |
+| `const.str` | 2 `mov`s, the payload an `lea` of the interned block |
+| `move` | 2 `mov`s (gone after `optimize`, kept for a form that skipped it) |
+| `bin` | int/int: 2 tag compares + `add`/`sub`/`imul` + 2 stores; anything else: `oskel_add` and friends, one call |
+| `un` | int: 1 `neg`/`not` + 2 stores; `!` is 3 compares; else the helper |
+| `cmp` | int/int: 2 tag compares + `cmp` + `setcc`; else `oskel_equal`/`oskel_less` |
+| `param` | 2 loads from `args - 16 * (imm + 1)` + 2 stores |
+| `global.get` / `global.set` | 2 `mov`s against `r15 + 16 * slot` |
+| `upval.get` / `upval.set` | 2 `mov`s through the closure's cell |
+| `new.table` | one `oskel_table_new(table, count)` call |
+| `index.get` / `index.set` | one `oskel_index_get` / `oskel_index_set` call |
+| `member.get` / `member.set` | one `oskel_member_get` / `oskel_member_set` call |
+| `call` | copy the window, then `oskel_call(callee, argc, window)`; the answer is already in `rax:rdx` |
+| `closure` | one `oskel_closure_new(proto, count)` call |
+| `iter` | `oskel_iter_start` / `oskel_iter_next` |
+| `in` | `oskel_in` |
+| `arena.mark` / `arena.release` | 1 `mov` of `r13` / 1 call to `oskel_arena_rewind` |
+| `br` / `condbr` | `jmp rel32` / 3 compares + `jcc` |
+| `ret` / `halt` | 2 loads into `rax:rdx` + epilogue (`leave`, or the root's `oskel_exit`) |
+| `phi` | never: `demotePhis` removed them all |
+
+Nothing here is new machinery: the helpers, the calling convention, the entry
+and the image containers stay exactly as the bytecode backend wrote them, and
+the emitter replaces only *the body of a function*. A second runtime would be a
+second set of messages and a second set of ABI rules to keep in step.
+
+Mechanically that seam does not exist yet, and a slice has to cut it first:
+`lowerToX64` is one 1 700-line function that folds the prelude, the globals
+layout, the shared method tables and the per-proto bodies together. The first
+commit of the slice is therefore a pure refactor -- `emitProgramPrelude` (or
+whatever shape the extraction settles on) returning the handles and the global
+base, with the bytecode path's images byte-identical afterwards, which the
+existing `oskel.build_binary` fixtures already compare. The body emitter is the
+only part that gets written twice, and it is written against this table.
+
+**The gate.** The full contract is the one §15 already states: the 142
+`oskel_aot_parity_fixtures` and the 254 `native_build_*` files green, with the
+image identical or an explicit re-baseline list. A slice cannot clear that, so
+each slice carries its own smaller gate and an explicit refusal for what it does
+not cover yet:
+
+1. **scalar slice** -- constants, `param`, `bin`/`un`/`cmp` on `int`, `br`,
+   `condbr`, `ret`, `halt`, `load`/`store`, `global.get`/`global.set` and `call`
+   of a VM-free proto, behind `$OSKEL_IR_EMIT=1`; gate: a handful of named
+   fixtures that only use those rows, compared with the VM byte for byte.
+2. **collections slice** -- `new.table`, `index.get`/`set`, `member.get`/`set`,
+   `iter`, `in`; gate: the array and string fixtures.
+3. **runtime slice** -- closures, cells, `print` and the rest of the builtin
+   seeds; gate: the corpus, which is where the contract above starts to apply.
+
+A row the current slice does not implement is a **dedicated message and exit
+65**, never a mis-compiled image: that is the same rule the bytecode backend
+follows for a builtin it cannot seed.
+
 ## 14. Dumping the IR (`--emit-ir`)
 
 `oskelc --emit-ir <file.oskl> [-o <out>] [--promote] [--optimize] [--slots]`

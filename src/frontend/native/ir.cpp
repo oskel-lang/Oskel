@@ -2250,6 +2250,27 @@ void verify(const Module& module) {
   }
 }
 
+int FrameLayout::offset(int value) const { return -static_cast<int>(kAotValueSize) * (value + 1); }
+
+FrameLayout layoutFrame(const Function& function) {
+  FrameLayout layout;
+  layout.slots = function.values.size();
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      if (inst.op != Op::Call) continue;
+      // `Call` carries its argument count in `imm`; the window has to hold the
+      // widest one in the function.
+      const std::size_t argc = inst.imm > 0 ? static_cast<std::size_t>(inst.imm) : 0;
+      layout.window = std::max(layout.window, argc);
+    }
+  }
+  const std::size_t bytes = (layout.slots + layout.window) * kAotValueSize;
+  // A prologue of `push rbp; mov rbp, rsp; sub rsp, N` is 16-byte aligned at
+  // every call only when N is a multiple of 16.
+  layout.bytes = (bytes + 15) / 16 * 16;
+  return layout;
+}
+
 std::string dump(const Module& module) {
   std::string out;
   out += "; oskel IR (docs/aot-ir.md) -- module " + module.name + "\n";
@@ -2264,6 +2285,11 @@ std::string dump(const Module& module) {
     out += ")\n";
     out += "  ; blocks=" + std::to_string(function.blocks.size()) +
            " values=" + std::to_string(function.values.size()) + "\n";
+    // The frame the emitter will build: one slot per value plus the widest
+    // call's window, which is what the form costs before allocation.
+    const FrameLayout layout = layoutFrame(function);
+    out += "  ; frame: " + std::to_string(layout.slots) + " values + " +
+           std::to_string(layout.window) + " window = " + std::to_string(layout.bytes) + " bytes\n";
     const Cfg cfg = buildCfg(function);
     for (const Block& block : function.blocks) {
       out += "  " + block.label + ":\n";
