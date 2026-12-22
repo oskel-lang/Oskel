@@ -1,0 +1,18 @@
+// PHASE 11.2.6c on the WebAssembly host: the descriptor half of `$wait`.
+//
+// WASM has no sockets, so a handle is a `std.fs` one and a regular file is
+// always ready -- the answer the Windows backend gives a disk handle. The
+// module asks the host about each handle, so the fixture needs no device that
+// is not ready yet: it opens a file, awaits it and closes it.
+
+async fn main(): void {
+  // The name carries the fixture's own tag: CTest runs the VM and the parity
+  // fixture in parallel, and two processes must not share one scratch file.
+  let path = "wait_wasm_" + str(int(clock() * 1000000)) + ".tmp";
+  writeFile(path, "ready");
+  let f = fsOpen(path, "r");
+  print(await awaitReady(f, 0));
+  print(await awaitReady(f, 25));
+  fsClose(f);
+  fsRemove(path);
+}

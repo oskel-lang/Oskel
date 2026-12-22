@@ -687,6 +687,7 @@ std::string renderInst(const Inst& inst, const std::vector<int>& preds,
   switch (inst.op) {
     case Op::RegAddr:
     case Op::LocalAddr:
+    case Op::SlotAddr:
     case Op::LoadUpval:
     case Op::StoreUpval:
     case Op::Closure:
@@ -786,6 +787,8 @@ const char* opName(Op op) {
       return "reg.addr";
     case Op::LocalAddr:
       return "local.addr";
+    case Op::SlotAddr:
+      return "slot.addr";
     case Op::Load:
       return "load";
     case Op::Store:
@@ -1175,7 +1178,7 @@ struct PhiRef {
   int slot = -1;
 };
 
-bool isAddressOp(Op op) { return op == Op::RegAddr || op == Op::LocalAddr; }
+bool isAddressOp(Op op) { return op == Op::RegAddr || op == Op::LocalAddr || op == Op::SlotAddr; }
 
 /** The slot a load or store addresses, or -1 when it addresses none. */
 int addressedSlot(const Inst& inst, const std::vector<int>& slotOfAddr) {
@@ -1925,6 +1928,209 @@ void optimize(Module& module) {
   module.optimized = true;
 }
 
+namespace {
+
+std::size_t leadingPhiCount(const Block& block) {
+  std::size_t count = 0;
+  while (count < block.insts.size() && block.insts[count].op == Op::Phi) ++count;
+  return count;
+}
+
+/** One phi and what the demotion decided about it. */
+struct PhiDemotion {
+  int block = -1;
+  int value = -1;        // the phi's result
+  int slot = -1;         // the slot index, or -1 when the phi collapses
+  int address = -1;      // the `SlotAddr` value
+  int load = -1;         // the `Load` result
+  int collapseTo = -1;   // the value the phi becomes, when it collapses
+  std::uint32_t bc = 0;  // the phi's bytecode position, for the load
+  std::vector<int> operands;
+};
+
+void demoteFunction(Function& function) {
+  bool anyPhi = false;
+  for (const Block& block : function.blocks) {
+    if (leadingPhiCount(block) > 0) {
+      anyPhi = true;
+      break;
+    }
+  }
+  if (!anyPhi) return;
+
+  reindex(function);
+  const Cfg cfg = buildCfg(function);
+  const std::size_t originalBlocks = function.blocks.size();
+
+  // Decide per phi before touching the block list, so no decision is made
+  // against a half-rewritten function.
+  std::vector<PhiDemotion> demotions;
+  int nextSlot = 0;
+  for (std::size_t b = 0; b < originalBlocks; ++b) {
+    const Block& block = function.blocks[b];
+    const std::size_t phis = leadingPhiCount(block);
+    for (std::size_t i = 0; i < phis; ++i) {
+      const Inst& phi = block.insts[i];
+      PhiDemotion demotion;
+      demotion.block = static_cast<int>(b);
+      demotion.value = phi.results.empty() ? -1 : phi.results[0];
+      demotion.bc = phi.bc;
+      demotion.operands = phi.operands;
+      // A merge that agrees with itself is not a merge, and neither is one with
+      // a single predecessor.
+      const bool collapse =
+          !phi.operands.empty() &&
+          (phi.operands.size() == 1 ||
+           std::all_of(phi.operands.begin(), phi.operands.end(),
+                       [&phi](int operand) { return operand == phi.operands[0]; }));
+      if (collapse) {
+        demotion.collapseTo = phi.operands[0];
+      } else {
+        demotion.slot = nextSlot++;
+      }
+      demotions.push_back(std::move(demotion));
+    }
+  }
+
+  // One address per slot, in the entry block after its own phi run: the address
+  // dominates every use and no phi follows a non-phi.
+  const std::size_t entryPhis = leadingPhiCount(function.blocks[0]);
+  std::vector<int> slotAddress(static_cast<std::size_t>(nextSlot), -1);
+  {
+    std::vector<Inst> addresses;
+    for (int slot = 0; slot < nextSlot; ++slot) {
+      Inst addr;
+      addr.op = Op::SlotAddr;
+      addr.imm = slot;
+      const int value = addValue(function, Type::Addr);
+      addr.results.push_back(value);
+      slotAddress[static_cast<std::size_t>(slot)] = value;
+      addresses.push_back(std::move(addr));
+    }
+    Block& entry = function.blocks[0];
+    entry.insts.insert(entry.insts.begin() + static_cast<std::ptrdiff_t>(entryPhis),
+                       addresses.begin(), addresses.end());
+  }
+
+  // One load per slot phi, at the top of its block -- after the entry's
+  // addresses when the block is the entry.
+  std::vector<std::vector<Inst>> loadsByBlock(originalBlocks);
+  for (PhiDemotion& demotion : demotions) {
+    if (demotion.slot < 0) continue;
+    const std::size_t slot = static_cast<std::size_t>(demotion.slot);
+    demotion.address = slotAddress[slot];
+    Inst load;
+    load.op = Op::Load;
+    load.operands.push_back(demotion.address);
+    const int value =
+        addValue(function, function.values[static_cast<std::size_t>(demotion.value)].type);
+    load.results.push_back(value);
+    load.bc = demotion.bc;
+    demotion.load = value;
+    loadsByBlock[static_cast<std::size_t>(demotion.block)].push_back(std::move(load));
+  }
+  for (std::size_t b = 0; b < originalBlocks; ++b) {
+    if (loadsByBlock[b].empty()) continue;
+    Block& block = function.blocks[b];
+    const std::size_t at = b == 0 ? entryPhis + static_cast<std::size_t>(nextSlot) : 0;
+    block.insts.insert(block.insts.begin() + static_cast<std::ptrdiff_t>(at),
+                       loadsByBlock[b].begin(), loadsByBlock[b].end());
+  }
+
+  // Resolve every phi value: a collapsed phi to the value it agrees on, a slot
+  // phi to the load that reads its slot. The chain is followed because a
+  // collapsed phi may name another phi's value, and the two may be decided in
+  // either order.
+  std::vector<int> resolved(function.values.size(), -1);
+  const auto resolveOf = [&resolved](int value) {
+    int current = value;
+    std::size_t guard = 0;
+    while (current >= 0 && static_cast<std::size_t>(current) < resolved.size() &&
+           resolved[static_cast<std::size_t>(current)] >= 0 && guard++ < resolved.size()) {
+      current = resolved[static_cast<std::size_t>(current)];
+    }
+    return current;
+  };
+  for (const PhiDemotion& demotion : demotions) {
+    if (demotion.value < 0) continue;
+    const int target = demotion.slot >= 0 ? demotion.load : resolveOf(demotion.collapseTo);
+    if (target >= 0) resolved[static_cast<std::size_t>(demotion.value)] = target;
+  }
+  for (Block& block : function.blocks) {
+    for (Inst& inst : block.insts) {
+      for (int& operand : inst.operands) {
+        const int replacement = resolveOf(operand);
+        if (replacement >= 0) operand = replacement;
+      }
+    }
+  }
+
+  // The stores, one per operand, on the edge the operand came from. A
+  // conditional predecessor is a critical edge: the stores belong to that edge
+  // only, so it gets a block of its own.
+  for (std::size_t b = 0; b < originalBlocks; ++b) {
+    std::vector<const PhiDemotion*> slotPhis;
+    for (const PhiDemotion& demotion : demotions) {
+      if (demotion.slot >= 0 && static_cast<std::size_t>(demotion.block) == b)
+        slotPhis.push_back(&demotion);
+    }
+    if (slotPhis.empty()) continue;
+    const std::vector<int>& preds = cfg.preds[b];
+    for (std::size_t k = 0; k < preds.size(); ++k) {
+      std::vector<Inst> stores;
+      for (const PhiDemotion* demotion : slotPhis) {
+        if (k >= demotion->operands.size()) continue;
+        Inst store;
+        store.op = Op::Store;
+        store.operands.push_back(resolveOf(demotion->operands[k]));
+        store.operands.push_back(demotion->address);
+        stores.push_back(std::move(store));
+      }
+      if (stores.empty()) continue;
+      const int predecessor = preds[k];
+      const std::uint32_t bc =
+          function.blocks[static_cast<std::size_t>(predecessor)].insts.back().bc;
+      for (Inst& store : stores) store.bc = bc;
+      if (function.blocks[static_cast<std::size_t>(predecessor)].insts.back().op == Op::Br) {
+        Block& pred = function.blocks[static_cast<std::size_t>(predecessor)];
+        pred.insts.insert(pred.insts.end() - 1, stores.begin(), stores.end());
+        continue;
+      }
+      Block split;
+      split.label = "b" + std::to_string(function.blocks.size());
+      split.insts = std::move(stores);
+      Inst branch;
+      branch.op = Op::Br;
+      branch.imm = static_cast<std::int64_t>(b);
+      branch.bc = bc;
+      split.insts.push_back(std::move(branch));
+      const int splitIndex = static_cast<int>(function.blocks.size());
+      function.blocks.push_back(std::move(split));
+      Inst& patched = function.blocks[static_cast<std::size_t>(predecessor)].insts.back();
+      if (patched.imm == static_cast<std::int64_t>(b)) {
+        patched.imm = splitIndex;
+      } else {
+        patched.imm2 = splitIndex;
+      }
+    }
+  }
+
+  for (Block& block : function.blocks) {
+    block.insts.erase(std::remove_if(block.insts.begin(), block.insts.end(),
+                                     [](const Inst& inst) { return inst.op == Op::Phi; }),
+                      block.insts.end());
+  }
+  compactValues(function);
+  reindex(function);
+}
+
+}  // namespace
+
+void demotePhis(Module& module) {
+  for (Function& function : module.functions) demoteFunction(function);
+  module.slotForm = true;
+}
+
 void verify(const Module& module) {
   for (const Function& function : module.functions) {
     if (function.blocks.empty()) fail("function has no blocks", function.name);
@@ -2049,6 +2255,7 @@ std::string dump(const Module& module) {
   out += "; oskel IR (docs/aot-ir.md) -- module " + module.name + "\n";
   std::string form = module.promoted ? "promoted ssa" : "memory ssa";
   if (module.optimized) form += ", optimized";
+  if (module.slotForm) form = "slot";
   out += "; form: " + form + "\n";
   out += "; functions: " + std::to_string(module.functions.size()) + "\n";
   for (const Function& function : module.functions) {

@@ -40,8 +40,14 @@ const char* typeName(Type type);
  * total, which is what lets the verifier assert the whole corpus.
  */
 enum class Op : std::uint8_t {
-  RegAddr,       // results[0] = address of register `imm`
-  LocalAddr,     // results[0] = address of local cell `imm`
+  RegAddr,    // results[0] = address of register `imm`
+  LocalAddr,  // results[0] = address of local cell `imm`
+  /**
+   * results[0] = address of promotion slot `imm`. A slot is storage no bytecode
+   * instruction named: `promote` creates them for the values it keeps in a slot
+   * (`demotePhis` does it for every phi), and the numbering is its own space.
+   */
+  SlotAddr,
   Load,          // results[0] = *operands[0]
   Store,         // *operands[1] = operands[0]
   ConstInt,      // results[0] = imm
@@ -155,6 +161,8 @@ struct Module {
   bool promoted = false;
   /** Set by `optimize`, which requires the promoted form. */
   bool optimized = false;
+  /** Set by `demotePhis`, which requires the promoted form. */
+  bool slotForm = false;
 };
 
 /** A lift or verification failure, with the place it happened. */
@@ -241,6 +249,22 @@ void promote(Module& module);
  * accepted as it is.
  */
 void optimize(Module& module);
+
+/**
+ * Phi elimination (`docs/aot-ir.md` §13.1): every `Phi` becomes a promotion
+ * slot, a `Load` at the top of its block and a `Store` at the end of each
+ * predecessor, so what is left is a form an emitter can translate one
+ * instruction at a time. A critical edge (`CondBr` into a block with phis) is
+ * split, because the stores belong to one edge and not to the block.
+ *
+ * The stores read `Value`s and write distinct slots, so the parallel-assignment
+ * problem a machine lowering usually has -- copy order, and a temporary for a
+ * swap -- does not arise: an SSA value never changes. A phi with one operand,
+ * or with every operand the same value, is replaced by that operand instead.
+ *
+ * `module` must already be promoted; the result verifies and carries no `Phi`.
+ */
+void demotePhis(Module& module);
 
 /**
  * The dominator tree of one function, by block index.

@@ -132,6 +132,49 @@ if(NOT optimized MATCHES "; form: promoted ssa")
   message(FATAL_ERROR "emit_ir --optimize: the promotion was skipped")
 endif()
 
+# `--slots` is the form the emitter reads: `demotePhis` turns every phi into a
+# promotion slot, so no phi survives and the block layout is the machine's. The
+# fixture has a loop, so it has phis to eliminate.
+set(loop_source "${ROOT}/tests/native_build_loop_globals.oskl")
+execute_process(
+  COMMAND "${OSKELC}" --emit-ir --promote "${loop_source}"
+  OUTPUT_VARIABLE loop_promoted
+  ERROR_VARIABLE loop_promoted_err
+  RESULT_VARIABLE loop_promoted_rc)
+if(NOT loop_promoted_rc EQUAL 0)
+  message(FATAL_ERROR "emit_ir --promote (loop): exit ${loop_promoted_rc}\n${loop_promoted_err}")
+endif()
+if(NOT loop_promoted MATCHES "phi")
+  message(FATAL_ERROR "emit_ir: the loop fixture has no phi to eliminate")
+endif()
+
+execute_process(
+  COMMAND "${OSKELC}" --emit-ir --slots "${loop_source}"
+  OUTPUT_VARIABLE slots
+  ERROR_VARIABLE slots_err
+  RESULT_VARIABLE slots_rc)
+if(NOT slots_rc EQUAL 0)
+  message(FATAL_ERROR "emit_ir --slots: exit ${slots_rc}\n${slots_err}")
+endif()
+if(NOT slots MATCHES "; form: slot")
+  message(FATAL_ERROR "emit_ir --slots: no slot header in\n${slots}")
+endif()
+if(slots MATCHES "phi")
+  message(FATAL_ERROR "emit_ir --slots: a phi survived in\n${slots}")
+endif()
+if(NOT slots MATCHES "slot\\.addr")
+  message(FATAL_ERROR "emit_ir --slots: no slot address in\n${slots}")
+endif()
+if(NOT slots MATCHES "\n    (load|store) %")
+  message(FATAL_ERROR "emit_ir --slots: no slot traffic in\n${slots}")
+endif()
+# `--slots` implies the promotion and the clean-up, so no bytecode slot comes
+# back: `ir_test` pins that every address is in the entry block, which is what
+# this text cannot check cheaply.
+if(slots MATCHES "reg\\.addr|local\\.addr")
+  message(FATAL_ERROR "emit_ir --slots: a bytecode slot survived in\n${slots}")
+endif()
+
 # `-o` writes the same text stdout printed.
 set(dump "${CMAKE_CURRENT_BINARY_DIR}/emit_ir.dump")
 execute_process(

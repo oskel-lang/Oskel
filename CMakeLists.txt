@@ -5506,6 +5506,27 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_global_nil.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # An `asm fn` body that calls an external C symbol needs a hosted image:
+    # the call is one relocation the host linker fills. The freestanding
+    # destination refuses it by name, which the second fixture pins.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64")
+      add_test(NAME oskel.build_asm_call_symbol
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_asm_call_symbol"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_call_symbol.oskl"
+          "-DOSKEL_EXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_call_symbol_expected.txt"
+          "-DOSKEL_MODE=hosted"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_case.cmake")
+      add_test(NAME oskel.build_asm_call_symbol_freestanding
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_asm_call_symbol_freestanding"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_call_symbol_freestanding.oskl"
+          "-DEXPECTED_MESSAGE=calling the external symbol 'abs' needs a hosted build"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    endif()
+
     # `asm fn` (PHASE 11): the AOT backend is the only engine that executes the
     # body, so the fixture is built and run against a golden output instead of
     # the VM. The privileged instruction fixture is never called; building it
@@ -6416,6 +6437,29 @@ endif()
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         "-DWASM_REQUIRE_SLEEP_MS=40"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # The descriptor half of `$wait`: WASM has no sockets, so a handle is a
+    # `std.fs` one and the host answers "ready" for a regular file. The module
+    # and the VM must agree on the value, and on the error a host that does not
+    # know the handle reports.
+    add_test(NAME oskel.build_wasm_wait
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_wait"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wait_wasm.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+    add_test(NAME oskel.build_wasm_wait_invalid
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_wait_invalid"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wait_wasm_invalid.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
     # The WASM module reports a runtime error without the VM's position prefix,
@@ -7754,6 +7798,7 @@ endif()
        OR name STREQUAL "asm_mem_index32" OR name STREQUAL "asm_mem_index_rsp"
        OR name STREQUAL "asm_mem_index_scale"
        OR name STREQUAL "native_build_asm_branches"
+       OR name STREQUAL "asm_call_symbol" OR name STREQUAL "asm_call_symbol_freestanding"
        OR name STREQUAL "asm_label_unknown" OR name STREQUAL "asm_label_duplicate"
        OR name STREQUAL "asm_label_as_data")
       continue()

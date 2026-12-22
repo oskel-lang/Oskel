@@ -635,8 +635,13 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     spin and reports a descriptor set as unsupported (exit 70,
     `waiting on file descriptors is not supported on this target`); and a
     **wasm** module parks its timer in the host's `oskel.sleep` import, so it
-    no longer spins, but it still has no descriptor binding, so `$wait` with a
-    non-empty set fails cleanly. The Windows half is `WSAPoll` for sockets plus
+    no longer spins, and a descriptor set goes through `oskel.waitReady`: WASM
+    has no sockets, so a handle is a `std.fs` one and a regular file is always
+    ready (the answer the Windows backend gives a disk handle), a handle the
+    host does not know is "nothing ready" like POSIX's `POLLNVAL`, and a host
+    with no file system answers -1 so the module reports `wait() needs a file
+    system`. `tests/native_build_wait_wasm.oskl` and its `_invalid` twin run
+    the module and the VM over the same source. The Windows half is `WSAPoll` for sockets plus
     `WaitForMultipleObjects` for kernel handles, so no socket binding is missing
     there; a real `epoll` binding on Linux is a performance slice, not a
     functional gap. PHASE 11.2.1 makes the type checker enforce opacity
@@ -1111,7 +1116,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       through the compiler's prologue and epilogue, so `ret`/`leave` is still
       rejected. Labels and branches themselves landed in PHASE 16.1, so a poll
       loop no longer needs them.
-    - RIP-relative operands and a symbol operand (`call printf`). Indexed
+    - RIP-relative operands. A symbol operand of `call` works (PHASE 16.2): a
+      bare name that is not a register is an external C symbol, the body emits
+      one `callExternal` relocation, and a freestanding destination refuses it
+      by name because it has no linker to fill the displacement. Indexed
       memory operands (`[rax+rbx*8+16]`) now work in `mov` and `lea`; the
       scale is 1/2/4/8 and `rsp`/`r12` cannot be an index.
     - The aggregate and floating-point ABI is in the body contract: a
@@ -1416,9 +1424,18 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     drops dead pure instructions, and
     `oskelc --emit-ir --optimize` prints the result. Over 712 corpus files it
     removes 1 492 701 of 8 071 192 promoted instructions (18.5%), 527 484 of
-    them propagated copies, and every file still verifies. What is left is the
-    1:1 x86-64 emitter behind a flag, gated on the 142 parity fixtures and the
-    254 `native_build_*` files.
+    them propagated copies, and every file still verifies. The slot form
+    followed (`docs/aot-ir.md` §13.1): `demotePhis` turns every phi into a
+    promotion slot (`slot.addr`), a load at the top of its block and a store per
+    operand on each edge, splitting a critical `CondBr` edge so the stores
+    belong to that edge alone. Because a store reads an SSA *value* and writes a
+    distinct slot, the copy-ordering problem a machine lowering has at a merge
+    point does not arise -- no temporary, no swap. `oskelc --emit-ir --slots`
+    prints the result, which is what an emitter can translate one instruction at
+    a time; every compilable file in the corpus (`--slots` over `tests/`,
+    `examples/` and `std/`; the two negative import fixtures excepted) exits 0.
+    What is left is the 1:1 x86-64 emitter behind a flag, gated on the 142
+    parity fixtures and the 254 `native_build_*` files.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 

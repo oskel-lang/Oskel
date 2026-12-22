@@ -7205,7 +7205,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // forward references from the thunks and are patched by `finalize`.
   for (const auto& entry : asmBodies) {
     cg.bind(entry.first);
-    native_asm::emitAsmFunction(cg, *entry.second, target.abi);
+    native_asm::emitAsmFunction(cg, *entry.second, target.abi, mode == LinkMode::Hosted);
   }
   // A library's export symbols are bound by the bodies emitted above, so they
   // are exported once every label is known. The module initializer was exported

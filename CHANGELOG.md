@@ -36,6 +36,15 @@ may change between minor versions.
   a freestanding or WebAssembly destination that uses TLS refuses
   `std.internal.tls` by name, and a `.oskc` carries the same bit. The
   fixture runs a real `openssl s_server` against the VM and the hosted image.
+- **`$wait` with a descriptor set on WebAssembly.** The module now asks the
+  host about each handle through the new `oskel.waitReady` import instead of
+  failing with "waiting on file descriptors is not supported by the wasm
+  target". WASM has no sockets, so a handle is a `std.fs` one and a regular
+  file is always ready -- the answer the Windows backend gives a disk handle --
+  a handle the host does not know is "nothing ready" like POSIX's `POLLNVAL`,
+  and a host without a file system answers -1 so the module reports the VM's
+  `wait() needs a file system`. `tests/native_build_wait_wasm.oskl` and its
+  `_invalid` twin run the module and the VM over the same source.
 - **Binary HTTP message bodies.** `Request`/`Response` gained `bodyBytes`,
   `setBodyBytes`, `bodyByteLength` and `bytes()`, and
   `tryParseRequestBytes`/`tryParseResponseBytes` parse a head and body that are
@@ -94,6 +103,14 @@ may change between minor versions.
   complement; the floating-point pair goes through the bit-cast builtins, so
   the host's byte order never reaches the value. `tests/67_std_bytes.oskl` and
   `tests/native_build_bytes.oskl` pin the VM, native and WebAssembly output.
+- **`asm fn` may call an external C symbol.** A bare name that is not a
+  register (`call abs`) is an undefined symbol, and the body carries the same
+  `callExternal` relocation the `extern "C"` thunk does, so the host linker
+  fills the displacement. It is a hosted-only shape: a freestanding image has
+  no linker, so `oskel build` refuses the body by name with exit 65 instead of
+  emitting a call to nothing. `tests/asm_call_symbol.oskl` runs the golden
+  output through `oskel build --mode hosted`, and
+  `tests/asm_call_symbol_freestanding.oskl` pins the refusal.
 - **`std.ui`: pointer feedback.** `ui.cursorAt(root, x, y)` answers the cursor
   kind for a point -- `pointer` over anything that can be activated, `text`
   over a text entry, `not-allowed` over a disabled control and `default`

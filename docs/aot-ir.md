@@ -346,16 +346,74 @@ untouched.
 A new IR instruction needs an emitter and a line in the mapping table; a new
 *optimization* needs no emitter change at all, which is the point.
 
+### 13.1 The slot form (phi elimination)
+
+The emitter has no business with `phi`. A phi says "the value depends on which
+edge was taken", which is a statement about *storage*, and an emitter that had
+to resolve it would need one copy per predecessor, ordered so that no copy
+overwrites a source another still reads. That ordering problem is what makes a
+merge point expensive in a machine lowering, and it is why the bytecode backend
+reverted its compare-branch fusion: "a merge point needs phis".
+
+The IR resolves it before the emitter sees anything, with one pass that keeps
+the vocabulary it already has.
+
+**A phi becomes a slot.** For every phi the pass
+
+1. allocates a slot and emits `slot.addr N` for it in the entry block, after the
+   entry's own phi run (so the address dominates every use, and no phi follows a
+   non-phi);
+2. emits `%load = load %slot` at the top of the phi's block;
+3. replaces every use of the phi's value with that load;
+4. emits `store %operand, %slot` at the end of each predecessor, one per phi
+   operand, in `predecessors()` order;
+5. removes the phi.
+
+**Why demotion and not parallel copies.** The operands are *values*, and an SSA
+value never changes: each store reads an immutable name and writes a distinct
+slot. The classic parallel-assignment problem (`x, y = y, x`) cannot arise,
+because nothing reads a slot it is about to overwrite -- there is no temporary,
+no cycle and no ordering constraint among the stores of one edge. A value that
+is another block's phi result is already the load that replaced it by the time
+the stores are emitted, so the two passes compose without a fixpoint.
+
+**Critical edges are split.** A `CondBr` predecessor gets a block of its own per
+target, because the stores belong to one edge and not to the block. A `Br`
+predecessor takes them at its end. The split block ends in `br` and is appended,
+so no existing branch target has to be renumbered.
+
+**The trivial cases do not get a slot.** A phi with one operand, or with every
+operand the same value, is replaced by that operand: a merge that agrees with
+itself is not a merge.
+
+**What the form guarantees.** No `Phi` survives; every function still verifies
+(the address is in the entry block, the load is at the top of its block, the
+stores read values their predecessor defines); and `slot.addr` numbers its own
+space, never the `reg.addr` space `promote` emptied, so a dump cannot confuse
+the two. The header says `; form: slot`.
+
+**What the slot is for.** A slot is what the register allocator colours. This
+form is the "everything spilled" instance of the machine lowering, so the 1:1
+emitter can be written against it with no allocation at all: it homes every
+value in a 16-byte frame slot and reads its operands from there, which is the
+storage today's emitter already uses for its register file. That baseline is
+deliberately not the end state -- a frame that homes *every value* is larger
+than the bytecode's register file, because SSA has a name per intermediate --
+and closing that gap is §12's register-allocation row, which colours the slots
+and reuses the ones whose live ranges do not overlap. The emitter's contract
+does not change when it lands, which is the point of separating the two.
+
 ## 14. Dumping the IR (`--emit-ir`)
 
-`oskelc --emit-ir <file.oskl> [-o <out>] [--promote] [--optimize]` prints the
-IR the backend built, in the shape of §3: one `function` per proto, one `block`
-per basic block, one line per instruction, each value named by its id and type,
-each block ended by its terminator. `--promote` runs `mem2reg` first and prints
-the result, and `--optimize` runs §12.2 over that (it implies `--promote`), so
-the three forms are one flag apart; the header says which one it is
-(`; form: memory ssa`, `; form: promoted ssa`, `; form: promoted ssa, optimized`)
-and a phi names the predecessor each operand comes from
+`oskelc --emit-ir <file.oskl> [-o <out>] [--promote] [--optimize] [--slots]`
+prints the IR the backend built, in the shape of §3: one `function` per proto,
+one `block` per basic block, one line per instruction, each value named by its
+id and type, each block ended by its terminator. `--promote` runs `mem2reg` first
+and prints the result, `--optimize` runs §12.2 over that (it implies
+`--promote`), and `--slots` runs the phi elimination of §13.1 (it implies both),
+so the four forms are one flag apart; the header says which one it is
+(`; form: memory ssa`, `; form: promoted ssa`, `; form: promoted ssa, optimized`,
+`; form: slot`) and a phi names the predecessor each operand comes from
 (`%4 = phi b0=%3, b2=%11`). It sits beside the two queries the backend already has
 (`--dump-liveness`, `--dump-register-plan`) and answers the same kind of
 question: what did the front end of the backend actually see?
@@ -384,9 +442,14 @@ The corpus sweep is the pass pipeline's smoke test: every file under `tests/`,
 `examples/` and `std/` must lift, promote and optimize, and still verify.
 
 ```sh
-for f in tests/*.oskl examples/*.oskl; do ./build/oskelc --emit-ir --optimize "$f" > /dev/null; done
-find std -name '*.oskl' -exec ./build/oskelc --emit-ir --optimize {} \; > /dev/null
+for f in tests/*.oskl examples/*.oskl; do ./build/oskelc --emit-ir --slots "$f" > /dev/null; done
+find std -name '*.oskl' -exec ./build/oskelc --emit-ir --slots {} \; > /dev/null
 ```
+
+`--slots` runs the whole pipeline, so it is the sweep that covers all four
+passes at once; two fixtures in `tests/` are compile errors on purpose
+(`148_module_private_import.oskl` and `import_short_name_conflict.oskl`), and
+every other file must exit 0.
 
 The dump is behind the same internal flag as phase 1's emitter, so a normal
 compile does not build it and the shipped image is unchanged.
@@ -397,7 +460,7 @@ compile does not build it and the shipped image is unchanged.
 |---|---|---|
 | 0 | `perf record` on the 35 s lowering (BACKLOG §6 item 68) and a runtime profile of `classes`/`arrays` | **done for the lowering**: `gprof` named two quadratic passes, both fixed, 35 847 ms -> 1 722 ms with a byte-identical object (§6 #68 is closed). The runtime half of the profile is still open. |
 | 1a | the lift + the verifier + `--emit-ir`, memory SSA, no emitter | **done**: every fixture in `tests/`, `examples/` and `std/` lifts and verifies (`ir_test`, `emit_ir`); 342 600 lines of IR for `native_build_ui.oskl` in 1.1 s |
-| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), then a 1:1 x86-64 emitter behind an internal flag | `mem2reg` and `optimize`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes and re-verifies, with the captured-local, phi, nil-materialization and impure-instruction shapes pinned in `ir_test`. The emitter: 142 `oskel_aot_parity_fixtures` and the 254 `native_build_*` files green; `message_parity`, `builtin_catalogue`, `method_parity` green; image identical or an explicit re-baseline list |
+| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: 142 `oskel_aot_parity_fixtures` and the 254 `native_build_*` files green; `message_parity`, `builtin_catalogue`, `method_parity` green; image identical or an explicit re-baseline list |
 | 2 | port the passes of §12 one by one, delete the bytecode version | parity plus no benchmark regression |
 | 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target), `arrays` <= 4 ms, `arith` not worse, `classes` <= 30 ms |
 | 4 | arm64 and WASM consume the same IR | one place per optimization; arm64 stops starting from the slow baseline |

@@ -2390,6 +2390,8 @@ corpus are clean.
 - The module imports `oskel.write(fd, ptr, len) -> i32`, `oskel.exit(code)`,
   `oskel.fail(ptr, len)`, `oskel.time() -> i64`, `oskel.clock() -> f64`,
   `oskel.sleep(ms)` (the async timer's park; `$wait([], ms)` calls it),
+  `oskel.waitReady(handle) -> i32` (the descriptor half: 1 ready, 0 not, -1 no
+  file system),
   `oskel.input(promptPtr, promptLen) -> i32`, `oskel.argc() -> i32`,
   `oskel.arg(index) -> i32`, `oskel.pcall(...) -> i32`, the `oskel.fs*` family
   and `pow`/`sin`/`cos`/`tan`/`log`/`exp`. It exports `_start`, `memory`,
@@ -3085,6 +3087,13 @@ corpus are clean.
   two-register form is the separate `testRegReg`. A fixture with
   `test rdi, rsi` where both values are non-zero passes under either, so a
   body that pins it must AND to zero on one of its cases.
+- A body `call`s an external C symbol by naming it (`call abs`): a bare name
+  that is not a register spelling is an undefined symbol, and the emitter uses
+  the same `callExternal` relocation the `extern "C"` thunk uses, so the host
+  linker fills the displacement. The mode decides it -- `emitAsmFunction`
+  receives `allowExternal` from the lowering's `LinkMode` -- because a
+  freestanding image has no linker: there the body is refused by name
+  (`calling the external symbol 'abs' needs a hosted build`), never emitted.
 - The AOT backend emits each body through the ordinary scalar `extern "C"`
   thunk, with `AotExternThunk::target` bound to a local label instead of an
   external symbol. `native_asm::emitAsmFunction` writes the prologue

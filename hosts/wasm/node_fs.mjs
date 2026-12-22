@@ -29,6 +29,11 @@ export function createNodeFs(options = {}) {
   };
 
   return {
+    // A regular file is always ready, and a handle this host never handed out
+    // is not one: the answer `$wait` reports as "needs a file system".
+    ready(handle) {
+      return handles.has(Number(handle));
+    },
     open(target, mode) {
       const flag = mode === 1 ? 'w' : mode === 2 ? 'a' : 'r';
       try {

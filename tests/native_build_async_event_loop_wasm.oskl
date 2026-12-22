@@ -4,8 +4,8 @@
 // same steps. What differs is the host hook: the VM parks in `poll(2)`, and the
 // WASM host parks in its `oskel.sleep` import. The fixture prints booleans
 // rather than timings, and the step bound is generous, so a slow machine or an
-// overshooting sleep cannot fail it. The descriptor half of `$wait` is still
-// unsupported on WASM and is covered by the dedicated failure fixture.
+// overshooting sleep cannot fail it. The descriptor half of `$wait` has its
+// own fixtures: `native_build_wait_wasm` and its `_invalid` twin.
 
 var log: array = [];
 

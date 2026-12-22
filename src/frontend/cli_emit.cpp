@@ -1278,6 +1278,7 @@ int runEmitIrCommand(const std::vector<std::string>& arguments, const std::strin
   // shared `<file> [-o <out>]` split runs over the rest.
   bool promoted = false;
   bool optimized = false;
+  bool slots = false;
   std::vector<std::string> rest;
   for (const std::string& argument : arguments) {
     if (argument == "--promote") {
@@ -1287,6 +1288,12 @@ int runEmitIrCommand(const std::vector<std::string>& arguments, const std::strin
     if (argument == "--optimize") {
       optimized = true;
       promoted = true;  // the clean-up runs over the promoted form
+      continue;
+    }
+    if (argument == "--slots") {
+      slots = true;
+      optimized = true;
+      promoted = true;  // the slot form is the end of the pipeline
       continue;
     }
     rest.push_back(argument);
@@ -1309,6 +1316,10 @@ int runEmitIrCommand(const std::vector<std::string>& arguments, const std::strin
     }
     if (optimized) {
       oskel::native::ir::optimize(module);
+      oskel::native::ir::verify(module);
+    }
+    if (slots) {
+      oskel::native::ir::demotePhis(module);
       oskel::native::ir::verify(module);
     }
     listing = oskel::native::ir::dump(module);
