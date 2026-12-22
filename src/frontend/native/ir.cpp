@@ -907,7 +907,7 @@ Dominators computeDominators(const Function& function) {
 
   // A target outside the function is the verifier's diagnostic, not this
   // function's: skip it rather than write past `preds`.
-  const auto inRange = [n](int target) { return target >= 0 && target < n; };
+  const auto inRange = [n](std::int64_t target) { return target >= 0 && target < n; };
   std::vector<std::vector<int>> preds(static_cast<std::size_t>(n));
   std::vector<std::vector<int>> succs(static_cast<std::size_t>(n));
   for (int b = 0; b < n; ++b) {
@@ -1020,7 +1020,7 @@ void verify(const Module& module) {
         if (isTerminator(inst.op) && i + 1 != block.insts.size()) {
           fail("instruction after a terminator", function.name, block.label, inst.bc);
         }
-        const auto checkTarget = [&](int target) {
+        const auto checkTarget = [&](std::int64_t target) {
           if (target < 0 || static_cast<std::size_t>(target) >= function.blocks.size()) {
             fail("branch target is outside the function", function.name, block.label, inst.bc);
           }
