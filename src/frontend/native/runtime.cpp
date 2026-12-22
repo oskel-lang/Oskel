@@ -25097,7 +25097,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
                          methodLabel("padEnd", handles.stringPadEndMethod),
                          methodLabel("byteAt", handles.stringByteAtMethod),
                          methodLabel("byteIndexOf", handles.stringByteIndexOfMethod),
-                         methodLabel("byteSlice", handles.stringByteSliceMethod)},
+                         methodLabel("byteSlice", handles.stringByteSliceMethod),
+                         methodLabel("parseIntAt", handles.stringParseIntAtMethod),
+                         methodLabel("parseDoubleAt", handles.stringParseDoubleAtMethod)},
                         env.stringMethodDisplays);
   }
   if (usedMethod("upper")) emitStringUpperMethod(cg, handles.stringUpperMethod, env, msgUpperArgc);

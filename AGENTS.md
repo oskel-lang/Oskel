@@ -490,15 +490,18 @@ what is not true rather than reporting it as a caveat:
   lines, so a comment may still describe a message.
 - **The bound method vocabulary has one owner: `include/native/methods.h`.**
   It lists every `(name, owner, selector)` the four receivers answer -- array
-  24, map 10, string 24, range 2 -- and the *bodies* stay per engine, because a
+  25, map 10, string 24, range 2 -- and the *bodies* stay per engine, because a
   body is emitted code. The x86-64 backend generates its `has*Methods` gates and
   its `repr` display islands from it (so a bound method's name and its selector
   cannot disagree), and `wasm.cpp` pins its own selector-numbered table to the
   vocabulary with a `static_assert` on the (name, owner) set. The VM's four
   binders are hand-written `if (name == "...")` chains that no compiler can
-  inspect, so `tests/check_method_parity.cmake` (CTest `method_parity`) reads
-  them and compares the per-owner sets: a method added to the vocabulary without
-  a VM binder, or the other way round, fails the suite. Adding a method means an
+  inspect, and the x86-64 backend's four `emitBindArrayMethod` tables are
+  hand-written lists too -- the selector fallthrough means a missing name still
+  binds a closure, which then runs the last entry's body (`parseIntAt` twice
+  answered `byteSlice`), so `tests/check_method_parity.cmake` (CTest
+  `method_parity`) reads both sets and compares them per owner: a method added
+  to the vocabulary without a binder, or the other way round, fails the suite. Adding a method means an
   entry here, a body in each engine that must support it, and -- for x86-64 --
   a `methodLabel(...)` entry in the binder table (the table's order *is* the
   selector order).

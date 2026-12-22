@@ -40,3 +40,9 @@ show(() => "12".parseDoubleAtByte("x"));
 show(() => "9223372036854775808x".parseIntAtByte(0));
 show(() => "1e999x".parseDoubleAtByte(0));
 print(message(() => "12".parseIntAtByte("x")));
+// A member read hands back a bound method, and its selector is what identifies
+// it: a binder table short of a name still binds a closure, which then runs the
+// last entry's body and only fails when it is called (docs/aot-ir.md §13.4).
+let scanInt = line.parseIntAtByte;
+let scanDouble = line.parseDoubleAtByte;
+print(scanInt(2), scanDouble(2));

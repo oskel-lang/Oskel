@@ -2475,15 +2475,25 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
   // A field of a statically known instance has the field's declared type, so a
   // chained write (`d.inner.n = ...`) is checked like a direct one.
   if (const auto* member = std::get_if<MemberExpr>(&expr.node)) {
+    // The vocabulary a builtin owner answers is spelled with the engine's
+    // names, and a canonical spelling (`parseIntAtByte`) resolves to one at
+    // compile time; the check below therefore has to see the resolved name too,
+    // or `let f = s.parseIntAtByte` is rejected while `s.parseIntAtByte(0)`
+    // compiles.
+    const auto engineMemberName = [](const std::string& name) {
+      std::string_view engine = builtin_aliases::engineMethod(name);
+      return engine.empty() ? name : std::string(engine);
+    };
     if (member->safe) {
       // `x?.m` answers nil when x is nil, so the member has to exist on the type
       // x names; the result stays unknown because it is nullable.
       TypeRef objectType = inferExprType(*member->object);
       if (!objectType.isPresent()) return TypeRef{};
       if (objectType.isUnion()) {
-        checkUnionMember(objectType, member->name, expr.line, expr.col);
+        checkUnionMember(objectType, engineMemberName(member->name), expr.line, expr.col);
       } else if (lookupAggregateFields(objectType.name) == nullptr) {
-        checkBuiltinMember(TypeRef{objectType.name, false}, member->name, expr.line, expr.col);
+        checkBuiltinMember(TypeRef{objectType.name, false}, engineMemberName(member->name),
+                           expr.line, expr.col);
       }
       return TypeRef{};
     }
@@ -2498,7 +2508,7 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
     // when every alternative answers it (`checkUnionMember` rejects the one that
     // does not, which is what makes `r.upper()` on `int | string` an error).
     if (objectType.isUnion()) {
-      return checkUnionMember(objectType, member->name, expr.line, expr.col);
+      return checkUnionMember(objectType, engineMemberName(member->name), expr.line, expr.col);
     }
     if (const auto* fields = lookupAggregateFields(objectType.name)) {
       for (const StructField& field : *fields) {
@@ -2518,7 +2528,7 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
     } else {
       // A builtin owner answers a fixed set of names, so a name outside it is a
       // typo; a class or struct is a map at run time and stays open.
-      return checkBuiltinMember(objectType, member->name, expr.line, expr.col);
+      return checkBuiltinMember(objectType, engineMemberName(member->name), expr.line, expr.col);
     }
   }
   return TypeRef{};  // any other shape: unknown, so no check

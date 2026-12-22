@@ -34,3 +34,8 @@ print(byteLoad(buf, 1)); // 67
 print(bitsDouble(doubleBits(1.5))); // 1.5
 print(bitsFloat(floatBits(2.5))); // 2.5
 print(line.parseIntAt(2), line.parseDoubleAt(2)); // -12 -12.5
+// The canonical spelling is a member *value* too, not only a call: the type
+// check runs on the name the vocabulary uses, so it has to resolve the alias
+// or `let f = "12".parseIntAtByte` is reported as a missing member.
+let canon = "12".parseIntAtByte;
+print(canon(0), "1.5".parseDoubleAtByte(0)); // 12 1.5
