@@ -160,6 +160,16 @@ class Encoder {
    * target out of range throws instead of truncating.
    */
   void adr(int rd, Label label);
+  /**
+   * The whole-address form: `adrp` plus the low 12 bits of the target, so a
+   * label more than 1 MiB away still resolves. Two instructions.
+   *
+   * It patches from section offsets, so the container must place the section
+   * on a 4 KiB boundary: a link that starts `.text` mid-page shifts every
+   * target by the section's page offset. The arm64 ELF object declares
+   * `sh_addralign` 4096 for exactly this reason.
+   */
+  void adrLong(int rd, Label label);
   void adrp(int rd, Label label);
   void ldrLiteral(int rt, Label label);
 
@@ -182,7 +192,7 @@ class Encoder {
   void rawBytes(const std::string& bytes);
 
  private:
-  enum class PatchKind { Imm26, Imm19, Adr21, Adrp21 };
+  enum class PatchKind { Imm26, Imm19, Adr21, Adrp21, AddLow12 };
 
   struct Patch {
     std::size_t at;

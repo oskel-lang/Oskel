@@ -20,6 +20,17 @@ may change between minor versions.
   `arm64_object_test` and `link_macho_arm64_test` pin both halves, and a
   non-zero field addend is refused rather than written into an `imm12` that
   does not hold it.
+- **arm64 host builtins and page-aligned `.text`.** The arm64 lowering now
+  binds `time()`, `platform()`, `args()`, `cErrno()`/`cSetErrno()` and
+  `assertEq()`, and gives every `extern "C"` declaration its global slot, so
+  the HTTP stack's socket and TLS calls resolve instead of failing as an
+  undefined global. Every data reference is emitted through `adrLong`
+  (`adrp` + `add`), so a TLS image larger than 1 MiB still resolves; it patches
+  from section offsets and therefore requires the arm64 ELF `.text` to be
+  page-aligned. The writer declares `sh_addralign` 4096, because GNU ld
+  otherwise starts the section mid-page and every reference lands one page
+  off. `arm64_clib.oskl`, `native_build_arm64.oskl` under `qemu-aarch64`, and
+  both TLS fixtures compiled for arm64 pin the surface.
 - **HTTPS servers in `std.http.server.tls`.** The serving twin of
   `std.http.tls`: `listen`, `accept`, `serveOnce`, `serveN`, `serveNTimeout`,
   `serve`, `serveTimeout`, `handleConnection` and `handleConnectionTimeout`

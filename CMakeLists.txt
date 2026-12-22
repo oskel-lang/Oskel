@@ -2348,6 +2348,17 @@ if(BUILD_TESTING)
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arm64.oskl"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cross_targets_arm64.cmake")
+  # The TLS fixtures are not part of `native_build_arm64.oskl`, so a builtin the
+  # HTTP stack reads could go missing from the arm64 lowering without any
+  # portable test noticing. Compiling the two to an object on every host keeps
+  # that class of failure in the suite; only an arm64 runner can link and run
+  # them.
+  add_test(NAME oskel.arm64_tls_objects
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskel.arm64_tls_objects"
+      "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+      "-DOSKEL_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/arm64_tls_objects.cmake")
   add_test(NAME oskelc.parity_arm64
     COMMAND ${CMAKE_COMMAND}
       "-DOSKEL_TEST_NAME=oskelc.parity_arm64"
@@ -2390,6 +2401,15 @@ if(BUILD_TESTING)
         "-DOSKEL_BUILD_MODE=hosted"
         "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    add_test(NAME oskel.build_arm64_linux_clib
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_clib"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/arm64_clib.oskl"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
   endif()
   # The register discipline is checked on the object, not on the output: the
   # host libc decides whether a scratch register survives a call, so a fixture
@@ -2420,6 +2440,14 @@ if(BUILD_TESTING)
         "-DOSKEL_TARGET=aarch64-macos-aapcs64"
         "-DOSKEL_BUILD_MODE=hosted"
         "-DOSKEL_LINKER=own"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    add_test(NAME oskel.build_arm64_clib
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_clib"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/arm64_clib.oskl"
+        "-DOSKEL_TARGET=aarch64-macos-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
   endif()
 

@@ -570,6 +570,31 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     combines and relinks; the arm64 *library* block (item 28) still needs the
     `export fn` wrapper and the ADRP/PAGEOFF12 pair for the state block.
 
+    The host-information builtins the HTTP/TLS modules read are bound now:
+    `time()` (libc `time(NULL)`, epoch seconds as an `int`), `platform()` (the
+    destination's OS name, a compile-time string the CLI passes from
+    `platformNameForTarget`), and `cErrno()`/`cSetErrno(code)` through the
+    target's accessor (`__errno_location` on Linux, `__error` on macOS; the
+    write touches only the slot's four bytes). `args()` and `assertEq()` landed
+    beside them. An `extern "C"` declaration now reserves its global slot before
+    `collectExternThunks`, so an unqualified call inside the declaring module
+    (`socket` in `std.internal.net`) no longer fails as an undefined variable.
+    A label more than 1 MiB from its reference -- the TLS image crosses that
+    with the whole `std` tree -- resolves through the new `Encoder::adrLong`
+    (`adrp` + `add`, with the low 12 bits patched), and every data reference in
+    the lowering uses it. `adrLong` patches from section offsets, so the arm64
+    ELF object declares `sh_addralign` 4096 for `.text`: GNU ld otherwise starts
+    the section mid-page and every `adrp` lands one page off (a `hello` printed
+    a message suffix and exited 70 under `qemu-aarch64` until the alignment was
+    set). `tests/native_build_arm64.oskl` pins `time()` and `platform()`, both
+    TLS fixtures (`tests/tls/http_tls.oskl`,
+    `tests/tls/http_tls_server.oskl`) compile to an arm64 Mach-O and ELF
+    object, and `oskel.build_arm64_linux` runs the fixture under
+    `qemu-aarch64` against the VM byte for byte. `tests/arm64_clib.oskl` pins
+    `cErrno`/`cSetErrno` on the image too, so the accessor spelling is executed
+    on Linux (`__errno_location`) and on the macOS arm64 runner (`__error`),
+    not merely compiled.
+
     **The `macos-latest` gate was red for one reason, and it is fixed.** The
     image printed its first nine lines, then diverged from the VM in the four
     float/double lines and died with SIGSEGV on the next statement,

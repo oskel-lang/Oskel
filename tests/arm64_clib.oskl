@@ -1,0 +1,16 @@
+// The C error surface and the host-information builtins on an arm64 image.
+//
+// `std.clib` wraps `cErrno`/`cSetErrno`, and the accessor is not a symbol on
+// any C library: glibc names it `__errno_location`, macOS `__error`. The
+// lowering picks the destination's spelling, so this fixture runs on the VM and
+// on the arm64 image and compares the two. It stays off the x86-64 AOT parity
+// list because those builtins are hosted-only there.
+cSetErrno(42);
+print(cErrno());
+cSetErrno(0);
+print(cErrno());
+print(type(time()), time() > 0);
+print(platform());
+assertEq(1, 1);
+assertEq("text", "text");
+assertEq([1, 2], [1, 2]);

@@ -665,6 +665,8 @@ int linkHostedSharedObject(const std::string& objectPath, const std::string& out
   return 0;
 }
 
+std::string platformNameForTarget(const Target& target);
+
 // Compiles `source` (resolving imports) and writes a native binary to `output`.
 // The whole pipeline is the compiler's: lex, parse, compile to bytecode, then
 // lower the bytecode to machine code and wrap it in a static executable. The
@@ -846,7 +848,8 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
     const std::string& origin = bytecode.sourcePath.empty() ? sourceName : bytecode.sourcePath;
     if (isArm64Target(target)) {
       arm64::Arm64Image lowered = arm64::lowerArm64Program(
-          bytecode, DebugSource{sourcePositions ? origin : std::string(), {}, false});
+          bytecode, DebugSource{sourcePositions ? origin : std::string(), {}, false},
+          platformNameForTarget(target));
       exports = std::move(lowered.exports);
       object = buildRelocatableObject(target, lowered.text, {}, lowered.externals, exports, {}, {},
                                       lowered.functions);
