@@ -15,6 +15,7 @@
 #   /usr/local/share/oskel/std/*.oskl
 #   /usr/local/share/oskelp/src/oskelp/*.oskl   (the Oskel oskelp implementation)
 #   /usr/local/lib/oskel/ui/*    (bundled SDL3 and Skia shim)
+#   /usr/local/lib/oskel/tls/*   (bundled OpenSSL and the TLS bridge)
 #
 # `standardLibraryDir` looks for `../share/oskel/std` relative to the
 # executable, so `/usr/local/bin/oskel` resolves `/usr/local/share/oskel/std`
@@ -89,6 +90,10 @@ if [ ! -d "$stage/lib/oskel/ui" ]; then
   echo "package-macos: $stage/lib/oskel/ui not found; build with the bundled UI dependencies" >&2
   exit 1
 fi
+if [ ! -d "$stage/lib/oskel/tls" ]; then
+  echo "package-macos: $stage/lib/oskel/tls not found; build with the bundled TLS dependencies" >&2
+  exit 1
+fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -120,6 +125,7 @@ cp -a "$stage/share/oskel/std" "$payload/usr/local/share/oskel/std"
 cp -a "$stage/share/oskelp/src" "$payload/usr/local/share/oskelp/src"
 cp -a "$stage/share/oskeldoc/src" "$payload/usr/local/share/oskeldoc/src"
 cp -a "$stage/lib/oskel/ui" "$payload/usr/local/lib/oskel/ui"
+cp -a "$stage/lib/oskel/tls" "$payload/usr/local/lib/oskel/tls"
 install -m 0644 "$repo_root/assets/oskel.icns" \
   "$payload/usr/local/share/oskel/oskel.icns"
 

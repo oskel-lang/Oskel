@@ -123,6 +123,38 @@ jobs:
       run: |
         echo "build-output-dir=${{ github.workspace }}/build" >> "$GITHUB_OUTPUT"
 
+    - name: Install OpenSSL for std.http.tls
+      # `std.internal.tls` binds the bundled bridge, and the bridge needs
+      # OpenSSL to build. Install the development package on every runner so
+      # the TLS fixture runs instead of being skipped; a release build uses the
+      # static OpenSSL from `tools/prepare_ui_deps.py`. Plain
+      # `std.http.client` does not import the binding and keeps working without
+      # OpenSSL.
+      shell: bash
+      run: |
+        if [ "$RUNNER_OS" = "Linux" ]; then
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libssl-dev
+        elif [ "$RUNNER_OS" = "macOS" ]; then
+          FORMULA=openssl@3
+          if ! brew list --formula "$FORMULA" >/dev/null 2>&1; then
+            brew install "$FORMULA"
+          fi
+          OPENSSL_PREFIX="$(brew --prefix "$FORMULA")"
+          echo "OPENSSL_ROOT_DIR=$OPENSSL_PREFIX" >> "$GITHUB_ENV"
+          echo "$OPENSSL_PREFIX/bin" >> "$GITHUB_PATH"
+        else
+          choco install openssl --no-progress -y
+          ROOT="/c/Program Files/OpenSSL-Win64"
+          if [ ! -d "$ROOT" ]; then
+            ROOT="$(ls -d /c/Program\ Files/OpenSSL-* 2>/dev/null | tail -1)"
+          fi
+          if [ -n "$ROOT" ]; then
+            echo "OPENSSL_ROOT_DIR=$(cygpath -w "$ROOT")" >> "$GITHUB_ENV"
+            echo "$(cygpath -w "$ROOT/bin")" >> "$GITHUB_PATH"
+          fi
+        fi
+
     - name: Install PostgreSQL for std.database.postgres
       # A stalled `brew` install must not hold the runner for the six-hour
       # default, and it must not turn every later job red either: the two
@@ -248,6 +280,9 @@ jobs:
         fi
         if [ -n "$PostgreSQL_ROOT" ]; then
           args+=(-DPostgreSQL_ROOT="$PostgreSQL_ROOT")
+        fi
+        if [ -n "$OPENSSL_ROOT_DIR" ]; then
+          args+=(-DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR")
         fi
         if [ "$RUNNER_OS" != "Windows" ]; then
           args+=(-G Ninja)

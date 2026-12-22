@@ -1,0 +1,10 @@
+// A TLS server needs the same hosted bridge as a TLS client. The fixture calls
+// `accept`, which is the first use of `oskel_tls_accept`, so the compiler
+// records the TLS requirement and a freestanding or WebAssembly destination
+// refuses the build by name.
+import std.http.server.tls as tls;
+
+let listener = {ok: true, fd: 0, port: 0, certificate: "", privateKey: "",
+  error: nil};
+let accepted = tls.accept(listener);
+print(accepted.ok);

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Build the native libraries the standard UI backend ships with.
+"""Build the native libraries the standard UI and TLS backends ship with.
 
-The release artifacts must not ask the user to install SDL3 or Skia. This script
-uses vcpkg to build a shared SDL3 (the engine loads it lazily) and a static Skia
-(the shim links it into one self-contained shared object), then prints or writes
-the CMake prefixes that make `find_package` pick both up.
+The release artifacts must not ask the user to install SDL3, Skia or OpenSSL.
+This script uses vcpkg to build a shared SDL3 (the engine loads it lazily), a
+static Skia (the shim links it into one self-contained shared object) and a
+static OpenSSL (the TLS bridge links it into `liboskel_tls`), then prints or
+writes the CMake prefixes that make `find_package` pick them up.
 
 The vcpkg checkout is pinned so a release is reproducible. The installed trees
 live under the vcpkg root, and `VCPKG_BINARY_SOURCES` can point at a cache so CI
@@ -52,8 +53,8 @@ def run(
             time.sleep(delay)
 
 
-def platform_triplets() -> tuple[str, str, str, str]:
-    """Return (shared SDL3 triplet, static SDL3 triplet, Skia triplet, features)."""
+def platform_triplets() -> tuple[str, str, str, str, str]:
+    """Return (shared SDL3, static SDL3, Skia, features, static OpenSSL) triplets."""
     # `core` suppresses the port's default features, so name every codec the
     # bundled runtime decodes: `png` is what `ui.Image` loads. The static SDL3
     # triplet feeds `oskel build --static-ui`; the shared one is what the VM
@@ -66,6 +67,7 @@ def platform_triplets() -> tuple[str, str, str, str]:
             "x64-linux-sdl3-static",
             "x64-linux-skia",
             "core,freetype,fontconfig,png",
+            "x64-linux-openssl-static",
         )
     if system == "Darwin" and machine in ("arm64", "aarch64"):
         return (
@@ -73,6 +75,7 @@ def platform_triplets() -> tuple[str, str, str, str]:
             "arm64-osx-sdl3-static",
             "arm64-osx-skia",
             "core,png",
+            "arm64-osx-openssl-static",
         )
     if system == "Darwin" and machine in ("x86_64", "amd64"):
         return (
@@ -80,6 +83,7 @@ def platform_triplets() -> tuple[str, str, str, str]:
             "x64-osx-sdl3-static",
             "x64-osx-skia",
             "core,png",
+            "x64-osx-openssl-static",
         )
     if system == "Windows" and machine in ("amd64", "x86_64"):
         return (
@@ -87,9 +91,10 @@ def platform_triplets() -> tuple[str, str, str, str]:
             "x64-windows-sdl3-static",
             "x64-windows-skia",
             "core,png",
+            "x64-windows-openssl-static",
         )
     raise SystemExit(
-        f"prepare_ui_deps: no UI dependency triplet for {system} {machine}"
+        f"prepare_ui_deps: no dependency triplet for {system} {machine}"
     )
 
 
@@ -213,7 +218,13 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    sdl_triplet, sdl_static_triplet, skia_triplet, skia_features = platform_triplets()
+    (
+        sdl_triplet,
+        sdl_static_triplet,
+        skia_triplet,
+        skia_features,
+        openssl_triplet,
+    ) = platform_triplets()
     root = args.vcpkg_root.resolve()
     cache = args.cache.resolve() if args.cache else None
     vcpkg = ensure_vcpkg(root, VCPKG_COMMIT)
@@ -222,10 +233,16 @@ def main() -> int:
     sdl_dir = install(vcpkg, root, sdl_package, sdl_triplet, cache)
     sdl_static_dir = install(vcpkg, root, sdl_package, sdl_static_triplet, cache)
     skia_dir = install(vcpkg, root, f"skia[{skia_features}]", skia_triplet, cache)
+    openssl_dir = install(vcpkg, root, "openssl", openssl_triplet, cache)
     static_sdl = static_sdl3_archive(sdl_static_dir)
 
-    prefixes = [sdl_dir, sdl_static_dir, skia_dir]
-    extra = {"OSKEL_SDL3_STATIC_LIB": str(static_sdl)}
+    prefixes = [sdl_dir, sdl_static_dir, skia_dir, openssl_dir]
+    # `OPENSSL_ROOT_DIR` makes `find_package(OpenSSL)` choose this static tree
+    # even on a runner that also carries a system OpenSSL.
+    extra = {
+        "OSKEL_SDL3_STATIC_LIB": str(static_sdl),
+        "OPENSSL_ROOT_DIR": str(openssl_dir),
+    }
     if args.github_env:
         write_github_env(args.github_env, prefixes, extra)
     print("CMAKE_PREFIX_PATH=" + os.pathsep.join(str(prefix) for prefix in prefixes))

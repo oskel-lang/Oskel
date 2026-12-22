@@ -14,6 +14,7 @@
 #   /usr/share/oskel/std/*.oskl
 #   /usr/share/oskelp/src/oskelp/*.oskl   (the Oskel oskelp implementation)
 #   /usr/lib/oskel/ui/*          (bundled SDL3 and Skia shim)
+#   /usr/lib/oskel/tls/*         (bundled OpenSSL and the TLS bridge)
 #   /usr/share/icons/hicolor/*/apps/oskel.png
 #   /usr/share/icons/hicolor/*/mimetypes/text-x-oskel.png
 #   /usr/share/mime/packages/oskel.xml
@@ -75,6 +76,10 @@ if [ ! -f "$stage/share/oskeldoc/src/oskeldoc/main.oskl" ]; then
 fi
 if [ ! -d "$stage/lib/oskel/ui" ]; then
   echo "package-linux: $stage/lib/oskel/ui not found; build with the bundled UI dependencies" >&2
+  exit 1
+fi
+if [ ! -d "$stage/lib/oskel/tls" ]; then
+  echo "package-linux: $stage/lib/oskel/tls not found; build with the bundled TLS dependencies" >&2
   exit 1
 fi
 
@@ -147,6 +152,7 @@ cp -a "$stage/share/oskel/std" "$root/usr/share/oskel/std"
 cp -a "$stage/share/oskelp/src" "$root/usr/share/oskelp/src"
 cp -a "$stage/share/oskeldoc/src" "$root/usr/share/oskeldoc/src"
 cp -a "$stage/lib/oskel/ui" "$root/usr/lib/oskel/ui"
+cp -a "$stage/lib/oskel/tls" "$root/usr/lib/oskel/tls"
 install_icons "$root"
 
 # The icon and MIME databases are rebuilt by the system, not by this script:
@@ -238,6 +244,7 @@ cp -a "$stage/share/oskel/std" %{buildroot}/usr/share/oskel/std
 cp -a "$stage/share/oskelp/src" %{buildroot}/usr/share/oskelp/src
 cp -a "$stage/share/oskeldoc/src" %{buildroot}/usr/share/oskeldoc/src
 cp -a "$stage/lib/oskel/ui" %{buildroot}/usr/lib/oskel/ui
+cp -a "$stage/lib/oskel/tls" %{buildroot}/usr/lib/oskel/tls
 $(cat "$rpm_icon_lines")
 
 %files
@@ -255,6 +262,7 @@ $rpm_lsp_lib_line
 /usr/share/oskelp/src
 /usr/share/oskeldoc/src
 /usr/lib/oskel/ui
+/usr/lib/oskel/tls
 /usr/share/icons/hicolor/*/apps/oskel.png
 /usr/share/icons/hicolor/*/mimetypes/text-x-oskel.png
 /usr/share/mime/packages/oskel.xml

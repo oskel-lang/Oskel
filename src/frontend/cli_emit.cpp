@@ -53,6 +53,7 @@
 #include "native/target.h"
 #include "native/wasm.h"
 #include "platform.h"
+#include "tls_runtime.h"
 #include "ui_runtime.h"
 #include "version.h"
 
@@ -244,6 +245,7 @@ struct HostRequirements {
   bool sockets = false;
   bool clib = false;
   bool process = false;
+  bool tls = false;
   // The program opens its own window, so its Windows image is a GUI binary:
   // the loader then creates no console behind the frame.
   bool window = false;
@@ -260,6 +262,7 @@ struct HostRequirements {
     if (clib) value |= kOskcNeedsClib;
     if (process) value |= kOskcNeedsProcess;
     if (window) value |= kOskcNeedsWindow;
+    if (tls) value |= kOskcNeedsTls;
     return value;
   }
 
@@ -271,6 +274,7 @@ struct HostRequirements {
     needs.clib = (value & kOskcNeedsClib) != 0;
     needs.process = (value & kOskcNeedsProcess) != 0;
     needs.window = (value & kOskcNeedsWindow) != 0;
+    needs.tls = (value & kOskcNeedsTls) != 0;
     return needs;
   }
 };
@@ -320,6 +324,12 @@ HostRequirements hostRequirements(const std::vector<std::string>& modulePaths,
     for (const ExternSymbol& symbol : current->externs) {
       if (symbol.name.rfind("SDL_", 0) == 0) needs.sdl = true;
       if (symbol.name.rfind("skia_", 0) == 0) needs.skia = true;
+    }
+    // Only a *use* needs the TLS bridge. The module declares the whole
+    // `oskel_tls_*` surface, so testing the declarations would make every
+    // `std.http.client` program -- plain HTTP included -- depend on OpenSSL.
+    for (const std::string& used : current->nativeUses) {
+      if (used.rfind("oskel_tls_", 0) == 0) needs.tls = true;
     }
     for (const std::shared_ptr<Bytecode>& child : current->children) {
       if (child) pending.push_back(child.get());
@@ -375,6 +385,20 @@ std::string processSupportError(const Target& target, LinkMode mode) {
   return {};
 }
 
+// Empty when the destination can host `std.internal.tls`, otherwise the
+// diagnostic. The bridge is a C library behind a shared object, so a
+// freestanding image has nothing to load it and WebAssembly has no host
+// sockets or OpenSSL.
+std::string tlsSupportError(const Target& target, LinkMode mode) {
+  if (isWasmTarget(target)) {
+    return "std.internal.tls is unavailable on WebAssembly; TLS needs a host";
+  }
+  if (mode != LinkMode::Hosted) {
+    return "std.internal.tls requires a hosted binary; add '--mode hosted'";
+  }
+  return {};
+}
+
 void appendUnique(std::vector<std::string>& values, const std::string& value) {
   for (const std::string& existing : values) {
     if (existing == value) return;
@@ -400,6 +424,20 @@ void copyUiRuntimeBeside(const std::string& output) {
   for (const char* name : {"SDL3", "skia", "skia_shim"}) {
     const std::string source = oskel::ui::runtimeLibraryPath(name);
     if (source.empty()) continue;
+    std::string bytes;
+    if (!readSourceFile(source, bytes)) continue;
+    const std::string destination =
+        (directory.empty() ? std::string() : directory + "/") + fileNameOfPath(source);
+    std::vector<std::uint8_t> data(bytes.begin(), bytes.end());
+    writeBinaryFile(destination, data);
+  }
+}
+
+// A Windows image loads the TLS bridge and its OpenSSL DLLs from the
+// executable's directory, so the bundle is copied beside it.
+void copyTlsRuntimeBeside(const std::string& output) {
+  const std::string directory = directoryOfPath(output);
+  for (const std::string& source : oskel::tls::runtimeLibraries()) {
     std::string bytes;
     if (!readSourceFile(source, bytes)) continue;
     const std::string destination =
@@ -703,16 +741,36 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
     // 'close' cannot be resolved"), which reads like a typo. The mode is not
     // switched automatically: a socket program is a host program, and the
     // caller says so with `--mode hosted`.
-    if (host.sockets) {
-      const std::string reason = socketSupportError(target, mode);
-      if (!reason.empty()) throw LoweringError(reason);
-    }
     if (host.clib) {
       const std::string reason = clibSupportError(target, mode);
       if (!reason.empty()) throw LoweringError(reason);
     }
     if (host.process) {
       const std::string reason = processSupportError(target, mode);
+      if (!reason.empty()) throw LoweringError(reason);
+    }
+    if (host.tls) {
+      const std::string reason = tlsSupportError(target, mode);
+      if (!reason.empty()) throw LoweringError(reason);
+      if (linker == Linker::Own) {
+        throw LoweringError("std.internal.tls requires the host C linker; remove '--linker own'");
+      }
+      const std::string bridge = oskel::tls::linkLibraryPath();
+      if (bridge.empty()) {
+        throw LoweringError(
+            "std.internal.tls is installed without its TLS runtime; reinstall Oskel "
+            "with TLS support or set OSKEL_TLS_LIBDIR to the directory that contains "
+            "oskel_tls");
+      }
+      appendUnique(effectiveLinkLibs, bridge);
+      const std::string directory = oskel::tls::libraryDirectory();
+      if (!directory.empty()) {
+        appendUnique(effectiveLibraryPaths, directory);
+        appendUnique(runPaths, directory);
+      }
+    }
+    if (host.sockets) {
+      const std::string reason = socketSupportError(target, mode);
       if (!reason.empty()) throw LoweringError(reason);
     }
     if (usesUi) {
@@ -887,6 +945,9 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
         std::remove(objectPath.c_str());
         if (linkStatus == 0 && usesUi && !staticUi && target.os == Os::Windows) {
           copyUiRuntimeBeside(output);
+        }
+        if (linkStatus == 0 && host.tls && target.os == Os::Windows) {
+          copyTlsRuntimeBeside(output);
         }
         return linkStatus;
       }

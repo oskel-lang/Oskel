@@ -55,6 +55,17 @@ if(NOT EXISTS "${prefix}/bin/bindgen${OSKEL_EXE_SUFFIX}")
     "generator is not being installed")
 endif()
 
+# The TLS bridge is part of the standard library too: an installed engine must
+# find it under lib/oskel/tls, with no environment variable.
+if(OSKEL_EXPECT_TLS)
+  file(GLOB OSKEL_INSTALLED_TLS "${prefix}/lib/oskel/tls/*")
+  if(NOT OSKEL_INSTALLED_TLS)
+    message(FATAL_ERROR
+      "the installed tree is missing lib/oskel/tls; the TLS runtime was not "
+      "bundled into the SDK")
+  endif()
+endif()
+
 # The UI backend is part of the standard library: an installed engine must
 # find SDL3 and the Skia shim under lib/oskel/ui, with no environment variable.
 if(OSKEL_EXPECT_UI)

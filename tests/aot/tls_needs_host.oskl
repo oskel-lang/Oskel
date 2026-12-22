@@ -1,0 +1,7 @@
+// The TLS bridge is a hosted C library behind a shared object. A freestanding
+// image has no host to load it and WebAssembly has neither a socket nor
+// OpenSSL, so both destinations must refuse the module by name.
+import std.internal.tls as tls;
+
+let result = tls.connect(0, "localhost", false, "");
+print(result.ok);

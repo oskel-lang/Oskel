@@ -1,0 +1,141 @@
+/**
+ * HTTPS for `std.http.client`: the same messages and transport, wrapped in the
+ * TLS bridge the engine ships under `lib/oskel/tls`.
+ *
+ *   import std.http.tls as tls;
+ *
+ *   let response = tls.get("example.com", 443, "/");
+ *   print(response.status, response.body);
+ *
+ * A TLS connection is a map that carries its own writer, reader and closer, so
+ * `std.http.client` stays plain HTTP: importing the client never loads
+ * OpenSSL, and only a program that imports this module records the TLS host
+ * requirement. The chain and the host name are verified against the system
+ * trust store; `openWithCa` trusts one PEM file instead and `openInsecure`
+ * skips verification for a test server. The session is released by `close`,
+ * and a certificate failure is an `open` error value rather than a panic.
+ */
+import std.http.client as _client;
+import std.http.Request as Request;
+import std.http.Response as Response;
+import std.internal.net as _net;
+import std.internal.tls as _tls;
+
+fn _failed(message: any): map {
+  return {fd: -1, tls: nil, write: nil, read: nil, closeFn: nil,
+    error: "std.http.tls.open: " + str(message)};
+}
+
+fn _connection(base: map, handshake: map): map {
+  let fd = base.fd as int;
+  let session = handshake.session;
+  var released = false;
+  let writer = (values: array) => _tls.writeAll(session, values);
+  let reader = (maxBytes: int) => _tls.readSome(session, maxBytes);
+  let closer = () => {
+    if (released) {
+      return 0;
+    }
+    released = true;
+    _tls.close(session);
+    return _net.closeSocket(fd);
+  };
+  return {fd: fd, tls: session, write: writer, read: reader, closeFn: closer,
+    error: nil};
+}
+
+fn _handshake(base: map, host: string, verify: bool, caFile: string): map {
+  if (base.fd < 0) {
+    return _failed(base.error);
+  }
+  let handshake = _tls.connect(base.fd as int, host, verify, caFile);
+  if (!handshake.ok) {
+    _net.closeSocket(base.fd as int);
+    return _failed(handshake.error);
+  }
+  return _connection(base, handshake);
+}
+
+fn _open(host: string, port: int, verify: bool, caFile: string): map {
+  return _handshake(_client.open(host, port), host, verify, caFile);
+}
+
+// `open` verifies the chain and the host name against the system trust store.
+/** Opens a verified TLS connection to `host:port`. */
+fn open(host: string, port: int): map {
+  return _open(host, port, true, "");
+}
+
+// `open` trusting only the PEM file `caFile`.
+/** Opens a TLS connection that trusts only `caFile`. */
+fn openWithCa(host: string, port: int, caFile: string): map {
+  return _open(host, port, true, caFile);
+}
+
+// `open` without chain or host-name verification. A test server only.
+/** Opens a TLS connection without certificate verification. */
+fn openInsecure(host: string, port: int): map {
+  return _open(host, port, false, "");
+}
+
+// `open` with a receive timeout on the socket; 0 clears it.
+/** Opens a verified TLS connection with a receive timeout. */
+fn openTimeout(host: string, port: int, timeoutMs: int): map {
+  let base = _client.openTimeout(host, port, timeoutMs);
+  return _handshake(base, host, true, "");
+}
+
+// `openWithCa` with a receive timeout on the socket; 0 clears it.
+/** Opens a TLS connection that trusts only `caFile`, with a receive timeout. */
+fn openTimeoutWithCa(host: string, port: int, timeoutMs: int, caFile: string): map {
+  let base = _client.openTimeout(host, port, timeoutMs);
+  return _handshake(base, host, true, caFile);
+}
+
+fn _requestOn(connection: map, host: string, port: int, request: Request, limit: int): Response {
+  return _client.requestOnHost(connection, host, port, request, limit);
+}
+
+fn _exchange(connection: map, host: string, port: int, request: Request, limit: int): Response {
+  if (connection.fd < 0) {
+    panic(connection.error);
+  }
+  let response = _requestOn(connection, host, port, request, limit);
+  _client.close(connection);
+  return response;
+}
+
+// The whole exchange: connect with `open`, send, read, parse, close.
+/** Sends `request` over TLS and returns the reply. */
+fn request(host: string, port: int, request: Request): Response {
+  return _exchange(open(host, port), host, port, request, _client.DEFAULT_LIMIT);
+}
+
+/** Sends `request` over TLS and returns the reply, capped at `limit`. */
+fn requestLimited(host: string, port: int, request: Request, limit: int): Response {
+  return _exchange(open(host, port), host, port, request, limit);
+}
+
+/** Sends `request` over TLS trusting only `caFile`. */
+fn requestWithCa(host: string, port: int, request: Request, caFile: string): Response {
+  return _exchange(openWithCa(host, port, caFile), host, port, request,
+  _client.DEFAULT_LIMIT);
+}
+
+/** `request` with `GET path`. */
+fn get(host: string, port: int, path: string): Response {
+  return request(host, port, Request("GET", path));
+}
+
+/** `requestWithCa` with `GET path`. */
+fn getWithCa(host: string, port: int, path: string, caFile: string): Response {
+  return requestWithCa(host, port, Request("GET", path), caFile);
+}
+
+// Release a TLS session and its descriptor. The build-an-application API
+// (`open`/`sendRequest`/`readResponse`/`close`) takes the connection map, so
+// this is the close for a TLS connection.
+/** Closes a TLS connection and releases the session. */
+fn close(fd: any): int {
+  return _client.close(fd);
+}

@@ -86,8 +86,10 @@
 - [std.http.message](std.http.message.md) — Standard library: HTTP/1.1 message parsing.
 - [std.http.mime](std.http.mime.md) — Standard library: MIME media types.
 - [std.http.server](std.http.server.md) — The serving half of HTTP: read a request from a TCP connection, hand it to a handler and write the response back.
+- [std.http.server.tls](std.http.server.tls.md) — The TLS serving half of HTTP: the same listener and request loop as `std.http.server`, with every accepted connection wrapped in OpenSSL.
 - [std.http.status](std.http.status.md) — Standard library: HTTP status codes (RFC 9110 §15).
 - [std.http.target](std.http.target.md) — Standard library: the request-target forms of RFC 9112 §3.2.
+- [std.http.tls](std.http.tls.md) — HTTPS for `std.http.client`: the same messages and transport, wrapped in the TLS bridge the engine ships under `lib/oskel/tls`.
 - [std.ini](std.ini.md) — Standard library: INI configuration files.
 - [std.internal.net](std.internal.net.md) — Internal standard library: TCP sockets.
 - [std.internal.net.windows](std.internal.net.windows.md) — Internal standard library: TCP sockets, Windows/Winsock variant.
@@ -98,6 +100,7 @@
 - [std.internal.skia_ui](std.internal.skia_ui.md) — Internal Skia backend for the display list produced by `std.ui`.
 - [std.internal.skia_window](std.internal.skia_window.md) — Internal: present a `std.ui` tree through Skia and SDL3.
 - [std.internal.sqlite_bindings](std.internal.sqlite_bindings.md)
+- [std.internal.tls](std.internal.tls.md) — Internal standard library: TLS over OpenSSL.
 - [std.io](std.io.md) — In-memory text streams.
 - [std.io.StringReader](std.io.StringReader.md) — `std.io.StringReader` is a class module: one file, one public class.
 - [std.io.StringWriter](std.io.StringWriter.md) — `std.io.StringWriter` is a class module: one file, one public class.

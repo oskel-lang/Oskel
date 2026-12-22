@@ -10,6 +10,32 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **HTTPS servers in `std.http.server.tls`.** The serving twin of
+  `std.http.tls`: `listen`, `accept`, `serveOnce`, `serveN`, `serveNTimeout`,
+  `serve`, `serveTimeout`, `handleConnection` and `handleConnectionTimeout`
+  wrap each accepted descriptor in the bundled OpenSSL bridge. A listener
+  carries its PEM certificate and key; a connection is the same
+  `{fd, tls, read, write, closeFn}` map the plaintext server accepts, so
+  keep-alive, receive timeouts, chunked bodies and binary bodies share one
+  implementation. `std.http.server` stays free of OpenSSL, and a failed
+  handshake is an error value that closes the descriptor. The fixture
+  `tests/tls/http_tls_server.oskl` drives two requests over one TLS connection
+  on the VM and the hosted image.
+- **HTTPS in `std.http.tls`.** `open`, `openWithCa`, `openInsecure`,
+  `openTimeout`, `openTimeoutWithCa`, `request`, `requestLimited`,
+  `requestWithCa`, `get`, `getWithCa` and `close` speak TLS through
+  `std.internal.tls`, the `oskel_tls_*` bridge over OpenSSL. The certificate
+  chain and the host name are verified by default, SNI is set, and a connection
+  is a `{fd, tls, write, read, closeFn}` map the existing building blocks
+  accept, so keep-alive TLS uses the same code as a plain connection. The
+  module is separate so importing `std.http.client` alone keeps no OpenSSL
+  dependency. OpenSSL is distributed with the engine under
+  `lib/oskel/tls`, built by `tools/prepare_ui_deps.py` as a static archive and
+  linked into the bridge, so a user never installs OpenSSL or passes
+  `--link-lib`. The requirement is recorded on the first `oskel_tls_*` use, so
+  a freestanding or WebAssembly destination that uses TLS refuses
+  `std.internal.tls` by name, and a `.oskc` carries the same bit. The
+  fixture runs a real `openssl s_server` against the VM and the hosted image.
 - **`$wait` with a descriptor set on WebAssembly.** The module now asks the
   host about each handle through the new `oskel.waitReady` import instead of
   failing with "waiting on file descriptors is not supported by the wasm

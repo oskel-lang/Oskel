@@ -370,6 +370,26 @@ what is not true rather than reporting it as a caveat:
   SDL3 or Skia. `install_stdlib` runs the real shim from the installed tree, so
   a package that drops `lib/oskel/ui` fails the suite; do not make that test
   optional when `OSKEL_SKIA_FOUND` is true.
+- The release SDK bundles the TLS runtime too. `tools/prepare_ui_deps.py` builds
+  a static OpenSSL with the pinned vcpkg checkout; CMake links it into
+  `liboskel_tls` (`bindings/tls/`), and every package installs it under
+  `lib/oskel/tls`. A user never installs OpenSSL or passes `--link-lib ssl`.
+  `std.http.tls` and `std.http.server.tls` are separate modules so
+  `std.http.client`/`std.http.server` keep no OpenSSL dependency;
+  `kOskcNeedsTls` is recorded only when a TLS symbol is used, and a freestanding
+  or WebAssembly destination refuses the module by name. The server side reuses
+  the plaintext connection map (`read`/`write`/`closeFn`), so keep-alive,
+  timeouts and body framing are one implementation.
+  `tls_runtime.cpp` is the single place that finds the bundle (`$OSKEL_TLS_LIBDIR`,
+  the installed prefix, the build directory), and `cli_emit.cpp` links it by
+  absolute path with an rpath. `tests/run_tls_case.py` runs a real
+  `openssl s_server` on the VM and the hosted image, and
+  `tests/run_tls_server_case.py` runs the Oskel TLS server against a Python TLS
+  client, both on x86-64; the arm64 macOS runner only builds the bundle,
+  because the arm64 lowering still lacks the HTTP client's
+  `args`/pointer/socket surface (BACKLOG §6 item 56). A release build must keep
+  the static OpenSSL, because a shared one adds the `.so.3`/`.dylib` files the
+  bundle then has to carry by SONAME.
 - A host binding (`native fn`, `extern "C"`) and `var x = x;` both compile to
   `GETGLOBAL N; SETGLOBAL N` at the top level (or `GETGLOBAL N; SETLOCAL` inside
   a function). The AOT backend has no host. An *unused* declaration is harmless
