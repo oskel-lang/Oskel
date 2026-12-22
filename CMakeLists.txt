@@ -6485,15 +6485,23 @@ endif()
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
-    add_test(NAME oskel.build_wasm_wait_invalid
-      COMMAND ${CMAKE_COMMAND}
-        "-DOSKEL_TEST_NAME=oskel.build_wasm_wait_invalid"
-        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wait_wasm_invalid.oskl"
-        "-DNODE_EXE=${OSKEL_NODE_EXE}"
-        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
-        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+    # The module answers `false` for an unknown handle, which is what the POSIX
+    # `poll` contract says; the Windows VM maps a CRT descriptor to a kernel
+    # handle first and raises "wait() needs a file system" instead, so the two
+    # engines legitimately disagree there and that half is
+    # `native_build_wait_invalid_windows`. The comparison runs where both
+    # engines share the contract.
+    if(NOT WIN32)
+      add_test(NAME oskel.build_wasm_wait_invalid
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_wasm_wait_invalid"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wait_wasm_invalid.oskl"
+          "-DNODE_EXE=${OSKEL_NODE_EXE}"
+          "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+          "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+    endif()
 
     # The WASM module reports a runtime error without the VM's position prefix,
     # so the harness checks the exit code and the message text instead.
