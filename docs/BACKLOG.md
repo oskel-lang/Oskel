@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 11 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 12 | 1 | 54 | 19 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 13 | 1 | 54 | 20 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 18 | 0 |
 | 20 | Tooling and project | 0 | 0 | 3 | 1 | 38 | 4 |
-| | **Total** | **0** | **9** | **35** | **17** | **236** | **61** |
+| | **Total** | **0** | **9** | **36** | **17** | **236** | **62** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1332,6 +1332,20 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     adapter lists a directory on every platform. Unblocked by uvwasi
     implementing `fd_readdir` for Windows (or by a WASI host that does); then
     the test leaves the `NOT WIN32` guard in `CMakeLists.txt`.
+68. **[P2] Lowering a `std.ui` program takes 35 s and emits 6.9 MB.** `oskel
+    build --mode hosted --emit-object tests/native_build_ui.oskl` spends 35.3 s
+    of CPU in `oskelc` for a 6 933 104-byte object, while running the same file
+    on the VM takes 1.3 s. It is not the link (the host `cc` adds under a
+    second) and not one fixture: fifty `native_build_ui*` programs cost the same
+    order of magnitude each, which is why the sanitizer job cannot run them
+    inside the 1500 s CTest timeout at all (they carry the `asan-slow` label in
+    `CMakeLists.txt`) and why the Release matrix spends most of its wall clock
+    there. The suspicion is that something in the lowering is superlinear in the
+    program size -- the widget modules are large and closure-heavy -- but nobody
+    has profiled it: `perf record` on that one command is the first step, and
+    the deliverable is the same object, byte for byte, at a fraction of the
+    time.
+
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
 1. **[P2]** `Value::equals` for `Array`/`Map` uses a `visited` vector with a

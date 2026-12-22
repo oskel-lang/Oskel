@@ -7794,9 +7794,37 @@ endif()
       oskel.build_binary_compress oskel.build_wasm_compress
       oskel.142_std_compress oskel.144_std_zstd
       oskel.native_build_ui_virtual_views oskel.build_binary_ui_virtual_views
-      oskel.build_wasm_ui_virtual_views)
+      oskel.build_wasm_ui_virtual_views std_docs)
     if(TEST "${gc_stress_slow_test}")
       set_tests_properties("${gc_stress_slow_test}" PROPERTIES LABELS "gc-stress-slow")
+    endif()
+  endforeach()
+
+  # The sanitizer job runs the suite in Debug with ASan/UBSan, which is far
+  # slower than the Release matrix. Every `ui` AOT fixture emits a multi-megabyte
+  # object (35 s of pure lowering in Release), and `oskelp.end_to_end` spawns
+  # dozens of compilations, so the four shards spent their 1500 s CTest timeout
+  # on them -- twenty-eight timeouts and nothing else red. The Release matrix
+  # builds and runs every one of those fixtures on three platforms, and the Skia
+  # shim they link is not instrumented, so the label removes work the sanitizer
+  # cannot see into. The job filters with `-LE "gc-stress-slow|asan-slow"`; a
+  # fixture that already carries `gc-stress-slow` keeps it.
+  set(oskel_asan_slow_tests oskel.check_ui_examples oskelp.end_to_end)
+  get_property(oskel_all_tests DIRECTORY PROPERTY TESTS)
+  foreach(oskel_test IN LISTS oskel_all_tests)
+    if(oskel_test MATCHES "^oskel\\.build_binary_ui")
+      list(APPEND oskel_asan_slow_tests "${oskel_test}")
+    endif()
+  endforeach()
+  foreach(oskel_asan_slow_test IN LISTS oskel_asan_slow_tests)
+    if(TEST "${oskel_asan_slow_test}")
+      get_test_property("${oskel_asan_slow_test}" LABELS oskel_existing_labels)
+      if(oskel_existing_labels)
+        set_tests_properties("${oskel_asan_slow_test}"
+          PROPERTIES LABELS "${oskel_existing_labels};asan-slow")
+      else()
+        set_tests_properties("${oskel_asan_slow_test}" PROPERTIES LABELS "asan-slow")
+      endif()
     endif()
   endforeach()
 
