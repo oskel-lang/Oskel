@@ -87,6 +87,18 @@ fn _moduleOf(file: string, override: string): string {
   return model.moduleName(file);
 }
 
+// Removes a temp model. Windows can still hold the file the child just wrote
+// for a moment -- a scanner, or a handle outliving the process -- and a temp
+// file that will not delete is not a reason to fail a whole render, so the
+// delete is retried and then left to the OS.
+fn _discard(path: string): void {
+  for _attempt in 0..3 {
+    if (pcall(() => dir.remove(path)).ok) {
+      return;
+    }
+  }
+}
+
 // The first sentence of the module doc, for the index page. A doc comment is
 // wrapped at the source margin, so the first *line* is a fragment: the summary
 // is the first paragraph with its breaks collapsed, cut at the first sentence
@@ -165,7 +177,7 @@ fn main(): void {
     let module = _moduleOf(file, moduleOverride);
     let target = process.tmpDir() + "/oskeldoc-" + str(index) + "-" + str(int(clock())) + ".json";
     let document = model.load(file, target);
-    dir.remove(target);
+    _discard(target);
 
     let issues = markdown.warnings(document);
     for issue in issues {

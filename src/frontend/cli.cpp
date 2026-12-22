@@ -1028,6 +1028,51 @@ void dumpProto(const Bytecode& proto, std::string& out, bool withPlan) {
 
 }  // namespace
 
+// The parse and compile every front-end query shares: `<file> [-o <out>]` has
+// already been split, so this reads, parses and compiles the file and answers
+// the exit code the query returns on failure (66 unreadable, 65 a diagnostic).
+int compileQueryFile(const std::string& file, const std::string& argv0, const std::string& tool,
+                     Bytecode& bytecode) {
+  std::string source;
+  if (!readSourceFile(file, source)) {
+    std::cerr << tool << ": cannot read file '" << file << "'\n";
+    return 66;
+  }
+  std::vector<Token> tokens;
+  try {
+    tokens = lex(source);
+  } catch (const CompileError& error) {
+    printCompileError(file, source, error, platformPosix());
+    return 65;
+  }
+  StmtPtr program;
+  ModuleResolver resolver = resolverFor(file, argv0);
+  auto scanners = makeModuleScanners(resolver);
+  try {
+    Parser parser(std::move(tokens), file);
+    installModuleProbes(parser, scanners);
+    program = parser.parseProgram();
+  } catch (const CompileError& error) {
+    printCompileError(file, source, error, platformPosix());
+    return 65;
+  }
+
+  Compiler compiler;
+  compiler.setStrictTypes(strictForSource(source, TypeRule::Auto));
+  compiler.setEnumScanner(scanners.enums);
+  compiler.setStructScanner(scanners.structs);
+  compiler.setInterfaceScanner(scanners.interfaces);
+  compiler.setAnnotationScanner(scanners.annotations);
+  try {
+    compiler.setImportLoader(makeImportLoader(resolver));
+    bytecode = compiler.compile(program);
+  } catch (const CompileError& error) {
+    printCompileError(file, source, error, platformPosix());
+    return 65;
+  }
+  return 0;
+}
+
 int runDumpLivenessCommand(const std::vector<std::string>& arguments, const std::string& argv0,
                            const std::string& tool, const std::string& usage, bool withPlan) {
   std::string file;
@@ -1057,44 +1102,8 @@ int runDumpLivenessCommand(const std::vector<std::string>& arguments, const std:
     return 64;
   }
 
-  std::string source;
-  if (!readSourceFile(file, source)) {
-    std::cerr << tool << ": cannot read file '" << file << "'\n";
-    return 66;
-  }
-  std::vector<Token> tokens;
-  try {
-    tokens = lex(source);
-  } catch (const CompileError& error) {
-    printCompileError(file, source, error, platformPosix());
-    return 65;
-  }
-  StmtPtr program;
-  ModuleResolver resolver = resolverFor(file, argv0);
-  auto scanners = makeModuleScanners(resolver);
-  try {
-    Parser parser(std::move(tokens), file);
-    installModuleProbes(parser, scanners);
-    program = parser.parseProgram();
-  } catch (const CompileError& error) {
-    printCompileError(file, source, error, platformPosix());
-    return 65;
-  }
-
   Bytecode bytecode;
-  Compiler compiler;
-  compiler.setStrictTypes(strictForSource(source, TypeRule::Auto));
-  compiler.setEnumScanner(scanners.enums);
-  compiler.setStructScanner(scanners.structs);
-  compiler.setInterfaceScanner(scanners.interfaces);
-  compiler.setAnnotationScanner(scanners.annotations);
-  try {
-    compiler.setImportLoader(makeImportLoader(resolver));
-    bytecode = compiler.compile(program);
-  } catch (const CompileError& error) {
-    printCompileError(file, source, error, platformPosix());
-    return 65;
-  }
+  if (const int code = compileQueryFile(file, argv0, tool, bytecode); code != 0) return code;
 
   std::string listing;
   dumpProto(bytecode, listing, withPlan);
@@ -1110,10 +1119,9 @@ int runDumpLivenessCommand(const std::vector<std::string>& arguments, const std:
   return 0;
 }
 
-namespace {
-
-// The shared half of `--docs-json` and `--annotations-json`: the same options,
-// the same input read and the same parse, so the two queries cannot drift.
+// The shared half of `--docs-json`, `--annotations-json` and `--emit-ir`: the
+// same options, the same input read and the same parse, so the queries cannot
+// drift. It is not in an anonymous namespace because `cli_emit.cpp` calls it.
 int parseJsonQueryArguments(const std::vector<std::string>& arguments, const std::string& tool,
                             const std::string& usage, std::string& file, std::string& output) {
   for (size_t i = 0; i < arguments.size(); ++i) {
@@ -1142,6 +1150,8 @@ int parseJsonQueryArguments(const std::vector<std::string>& arguments, const std
   }
   return 0;
 }
+
+namespace {
 
 int parseJsonQueryProgram(const std::string& file, const std::string& argv0,
                           const std::string& tool, std::unique_ptr<Parser>& parser,

@@ -1998,6 +1998,13 @@ if(BUILD_TESTING)
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/dump_liveness.cmake")
 
+  # --- `oskelc --emit-ir` is the AOT IR query (docs/aot-ir.md) ---
+  add_test(NAME emit_ir
+    COMMAND ${CMAKE_COMMAND}
+      -DOSKELC=$<TARGET_FILE:oskelc>
+      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/emit_ir.cmake")
+
   # --- Version consistency: `oskel --version` matches the declared version ---
   add_test(NAME version_consistency
     COMMAND ${CMAKE_COMMAND}

@@ -25,6 +25,11 @@ const char* kUsage =
     "  oskelc --annotations-json <file.oskl> [-o <out>]  write the annotations model\n"
     "  oskelc --dump-liveness <file.oskl> [-o <out>]  registers live at each instruction\n"
     "  oskelc --dump-register-plan <file.oskl> [-o <out>]  the allocation those live sets give\n"
+    "  oskelc --emit-ir <file.oskl> [-o <out>] [--promote] [--optimize]\n"
+    "                                          the AOT IR (docs/aot-ir.md); --promote runs mem2reg "
+    "and\n"
+    "                                          --optimize folds, propagates copies and drops dead "
+    "code\n"
     "  oskelc <file.oskc> [-o <out>]   build a native binary from a .oskc image\n"
     "\n"
     "options:\n"
@@ -72,12 +77,12 @@ const char* kUsage =
     "`oskel <file.oskl>` is the development engine that runs the same sources\n"
     "on the VM.\n";
 
-} // namespace
+}  // namespace
 
-int main(int argc, char **argv) {
+int main(int argc, char** argv) {
   std::vector<std::string> arguments(argv + 1, argv + argc);
 
-  for (const std::string &arg : arguments) {
+  for (const std::string& arg : arguments) {
     if (arg == "-v" || arg == "--version") {
       std::cout << "Oskel " << kVersion << '\n';
       return 0;
@@ -103,6 +108,17 @@ int main(int argc, char **argv) {
           std::vector<std::string>(arguments.begin() + static_cast<std::ptrdiff_t>(i + 1),
                                    arguments.end()),
           argv[0], "oskelc", kUsage, true);
+    }
+  }
+
+  // `--emit-ir` lifts the chunk to the backend's IR, verifies it and prints it.
+  // It is the inspection half of PHASE 1: nothing consumes the IR yet.
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    if (arguments[i] == "--emit-ir") {
+      return runEmitIrCommand(
+          std::vector<std::string>(arguments.begin() + static_cast<std::ptrdiff_t>(i + 1),
+                                   arguments.end()),
+          argv[0], "oskelc", kUsage);
     }
   }
 
@@ -148,15 +164,14 @@ int main(int argc, char **argv) {
   // `-c` selects the bytecode image: the front end runs and the image is
   // written, with no lowering. It is the "compile once" half of the format;
   // `oskelc <file.oskc>` is the "use anywhere" half.
-  for (const std::string &arg : arguments) {
+  for (const std::string& arg : arguments) {
     if (arg == "-c" || arg == "--bytecode") {
       return runBytecodeCommand(arguments, argv[0], "oskelc", kUsage);
     }
     // `-pkg` (a package) still has no serializer, so it is refused by name
     // instead of being read as a typo.
     if (arg == "-pkg" || arg == "--package") {
-      std::cerr << "oskelc: '" << arg
-                << "' is not implemented yet\n";
+      std::cerr << "oskelc: '" << arg << "' is not implemented yet\n";
       return 64;
     }
   }

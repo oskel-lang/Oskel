@@ -66,6 +66,7 @@ CodeGen::Label CodeGen::newLabel() {
   label.id = static_cast<int>(labelOffset_.size());
   labelOffset_.push_back(kUnbound);
   labelBound_.push_back(false);
+  fixupHead_.push_back(-1);
   return label;
 }
 
@@ -81,28 +82,23 @@ void CodeGen::bind(Label label) {
   // valid and only forward references need to be retried here.
   labelOffset_[static_cast<std::size_t>(label.id)] = code_.size();
   labelBound_[static_cast<std::size_t>(label.id)] = true;
-  resolveFixups();
+  resolveLabelFixups(label.id);
 }
 
-// Resolves every reference whose label is already bound. Patching is
-// idempotent by construction: a fixup leaves `fixups_` the moment it is
-// patched (it is simply not re-added to `remaining`), so no reference can
-// ever be applied twice -- a double patch was the source of the earlier
-// backward-jump off-by-one. Forward references stay pending until their
-// label is bound; `finalize()` patches the last trailing jump because the
-// displacement slot is reserved eagerly by `recordFixup()`.
-void CodeGen::resolveFixups() {
-  std::vector<PendingFixup> remaining;
-  for (const PendingFixup& fixup : fixups_) {
-    if (!labelBound_[static_cast<std::size_t>(fixup.labelId)]) {
-      // Label not bound yet: keep it pending for the next bind (or for
-      // `finalize()`, which throws if any reference is still unresolved).
-      remaining.push_back(fixup);
-      continue;
-    }
+// Patches the references this label owns. Patching is idempotent by
+// construction: a fixup leaves its chain the moment it is patched, so no
+// reference can ever be applied twice -- a double patch was the source of the
+// earlier backward-jump off-by-one. Forward references stay pending until
+// their label is bound; `finalize()` throws if any is left.
+void CodeGen::resolveLabelFixups(int labelId) {
+  int index = fixupHead_[static_cast<std::size_t>(labelId)];
+  fixupHead_[static_cast<std::size_t>(labelId)] = -1;
+  while (index >= 0) {
+    const PendingFixup& fixup = fixups_[static_cast<std::size_t>(index)];
     patchRel32(fixup);
+    --pendingFixups_;
+    index = fixup.next;
   }
-  fixups_ = std::move(remaining);
 }
 
 // rel32 displacements are measured from the end of the instruction that
@@ -126,24 +122,31 @@ void CodeGen::patchRel32(const PendingFixup& fixup) {
 // Records a reference to `label` for a rel32 displacement. jmp/jcc call
 // this right after emitting the opcode byte(s); the four placeholder bytes
 // are appended here so the displacement slot exists in the buffer before
-// any subsequent instruction can grow it. Backward references (the label is
-// already bound) are patched immediately; forward ones stay pending until
-// `bind()` or `finalize()` resolves them.
+// any subsequent instruction can grow it. A backward reference (the label is
+// already bound) is patched immediately; a forward one joins its label's
+// chain and is patched when `bind()` binds it.
 void CodeGen::recordFixup(Label label) {
   PendingFixup fixup;
   fixup.patchAt = code_.size();
   fixup.labelId = label.id;
   for (int i = 0; i < 4; ++i) put8(code_, 0);
+  // A backward reference names a label that is already bound, so it is
+  // patched here and never enters a chain.
+  if (labelBound_[static_cast<std::size_t>(label.id)]) {
+    patchRel32(fixup);
+    return;
+  }
+  fixup.next = fixupHead_[static_cast<std::size_t>(label.id)];
+  fixupHead_[static_cast<std::size_t>(label.id)] = static_cast<int>(fixups_.size());
   fixups_.push_back(fixup);
+  ++pendingFixups_;
 }
 
 void CodeGen::finalize() {
-  // All displacement slots were reserved eagerly, so every fixup whose
-  // label got bound is patchable here regardless of where its instruction
-  // sits in the buffer (including a trailing `jmp`). References to labels
-  // that were never bound remain and throw below.
-  resolveFixups();
-  if (!fixups_.empty()) {
+  // Every reference was patched when its label was bound (or immediately, for
+  // a backward one), so a leftover means a label that was never bound. The
+  // displacement slots were reserved eagerly, so nothing else is pending.
+  if (pendingFixups_ != 0) {
     throw std::logic_error("codegen: finalize with unbound label references");
   }
 }

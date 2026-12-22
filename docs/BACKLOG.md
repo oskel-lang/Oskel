@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 11 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 13 | 1 | 54 | 20 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 12 | 1 | 55 | 20 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 18 | 0 |
-| 20 | Tooling and project | 0 | 0 | 3 | 1 | 38 | 4 |
-| | **Total** | **0** | **9** | **36** | **17** | **236** | **62** |
+| 20 | Tooling and project | 0 | 0 | 3 | 1 | 39 | 4 |
+| | **Total** | **0** | **10** | **35** | **17** | **238** | **62** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1371,19 +1371,49 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     adapter lists a directory on every platform. Unblocked by uvwasi
     implementing `fd_readdir` for Windows (or by a WASI host that does); then
     the test leaves the `NOT WIN32` guard in `CMakeLists.txt`.
-68. **[P2] Lowering a `std.ui` program takes 35 s and emits 6.9 MB.** `oskel
-    build --mode hosted --emit-object tests/native_build_ui.oskl` spends 35.3 s
-    of CPU in `oskelc` for a 6 933 104-byte object, while running the same file
-    on the VM takes 1.3 s. It is not the link (the host `cc` adds under a
-    second) and not one fixture: fifty `native_build_ui*` programs cost the same
-    order of magnitude each, which is why the sanitizer job cannot run them
-    inside the 1500 s CTest timeout at all (they carry the `asan-slow` label in
-    `CMakeLists.txt`) and why the Release matrix spends most of its wall clock
-    there. The suspicion is that something in the lowering is superlinear in the
-    program size -- the widget modules are large and closure-heavy -- but nobody
-    has profiled it: `perf record` on that one command is the first step, and
-    the deliverable is the same object, byte for byte, at a fraction of the
-    time.
+69. **[P1] The AOT backend has no IR, so every optimization is an ad-hoc pass
+    over bytecode.** The design record is `docs/aot-ir.md`; this item tracks
+    the work it describes. The backend already carries a partial SSA written by
+    hand -- `RegisterPlan` (one interval per definition), `slotTypes` (a lattice
+    per program point), `PromotedLoop` (local renaming) -- plus a dozen
+    whole-proto scans with their own opcode whitelists, and the cost shows up
+    as three things the repo already recorded: compare-branch fusion was
+    reverted because it "needs the JIT's real liveness" and a merge point
+    "needs phis"; a single promoted value does not pay because "the register
+    file has to be assigned for the whole proto"; and a `slot -> type` map is
+    wrong because "a slot is reused by sibling scopes". The proposed stage is
+    the backend's own SSA IR between `Bytecode` and the emitters (module,
+    function, block, value, `phi`, explicit `box`/`unbox`), with the two
+    properties a runtime error needs: effect flags and source positions,
+    because the error is observable through `pcall`. The bytecode, the `.oskc`
+    format and the VM are untouched. It is internal and never serialized;
+    `oskelc --emit-ir` dumps it as text for debugging and for the tests, beside
+    `--dump-liveness` and `--dump-register-plan`. **No external compiler or
+    library takes part**: LLVM and AsmJit stay rejected by `DEVELOPMENT.md`
+    §5.1/§6, and no `clang`/`llc` step enters the build. Phase 0's lowering half
+    is done: `gprof` named two quadratic passes, both fixed (35 847 ms ->
+    1 648 ms, byte-identical object), and §6 #68 is closed; the runtime half --
+    a profile of the `classes` and `arrays` rows -- is still open. Phase 1a has
+    landed: `include/native/ir.h` + `src/frontend/native/ir.cpp` lift the chunk
+    to memory SSA (one address value per register and per local cell, explicit
+    `load`/`store`), `verify` checks the structure, dominance and the source
+    position of every instruction that may raise, and `oskelc --emit-ir` prints
+    it (`ir_test`, `emit_ir`); every fixture in `tests/`, `examples/` and `std/`
+    lifts and verifies. Phase 1b's first half has landed too: `promote` is
+    `mem2reg` over the dominance frontier (`docs/aot-ir.md` §12.1), with `Phi`
+    and `Param` in the vocabulary, captured locals left in memory, the
+    pre-store `nil` materialized from a must-analysis, the dead epilogue
+    dropped, and `oskelc --emit-ir --promote` printing the result. Every
+    fixture in `tests/`, `examples/` and `std/` promotes and re-verifies. The
+    clean-up pass landed on top of it (`docs/aot-ir.md` §12.2): `optimize` folds
+    constants with the runtime's own rules (a zero divisor and `INT64_MIN / -1`
+    are left to the guards, `!` uses `Value::truthy`), propagates copies and
+    drops dead pure instructions, and
+    `oskelc --emit-ir --optimize` prints the result. Over 712 corpus files it
+    removes 1 492 701 of 8 071 192 promoted instructions (18.5%), 527 484 of
+    them propagated copies, and every file still verifies. What is left is the
+    1:1 x86-64 emitter behind a flag, gated on the 142 parity fixtures and the
+    254 `native_build_*` files.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 

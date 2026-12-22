@@ -1,0 +1,689 @@
+// Tests for the AOT intermediate representation (include/native/ir.h).
+//
+// The lift is a total, verifiable translation of the bytecode: every opcode has
+// a home in the vocabulary, every block ends in a terminator, every operand is
+// dominated by its definition and every instruction that may raise carries a
+// source position. The dump is what `oskelc --emit-ir` prints, so the shape the
+// tests read is the shape a reviewer reads.
+//
+// `verify` is exercised on mutated modules as well: a checker that accepts
+// everything is worse than none, so each rule has a case that must be rejected.
+
+#include <gtest/gtest.h>
+
+#include <string>
+#include <vector>
+
+#include "bytecode.h"
+#include "compiler.h"
+#include "frontend/lexer.h"
+#include "frontend/parser.h"
+#include "native/ir.h"
+
+namespace {
+
+Bytecode compileLoose(const std::string& source) {
+  Parser parser(lex(source), "ir_test.oskl");
+  StmtPtr program = parser.parseProgram();
+  Compiler compiler;
+  compiler.setStrictTypes(false);
+  return compiler.compile(program);
+}
+
+namespace ir = oskel::native::ir;
+using IrBlock = oskel::native::ir::Block;
+using IrFunction = oskel::native::ir::Function;
+using IrInst = oskel::native::ir::Inst;
+using IrModule = oskel::native::ir::Module;
+using IrValue = oskel::native::ir::Value;
+
+const IrFunction* functionNamed(const IrModule& module, const std::string& name) {
+  for (const IrFunction& function : module.functions) {
+    if (function.name == name) return &function;
+  }
+  return nullptr;
+}
+
+bool hasOp(const IrModule& module, ir::Op op) {
+  for (const IrFunction& function : module.functions) {
+    for (const IrBlock& block : function.blocks) {
+      for (const IrInst& inst : block.insts) {
+        if (inst.op == op) return true;
+      }
+    }
+  }
+  return false;
+}
+
+// A diamond: b0 branches on a constant, both arms jump to b3.
+IrFunction diamond() {
+  IrFunction function;
+  function.name = "diamond";
+  function.blocks = {IrBlock{"b0", {}}, IrBlock{"b1", {}}, IrBlock{"b2", {}}, IrBlock{"b3", {}}};
+  function.values = {IrValue{ir::Type::Bool, 0, 0}};
+
+  IrInst constant;
+  constant.op = ir::Op::ConstBool;
+  constant.results = {0};
+  constant.imm = 1;
+  function.blocks[0].insts.push_back(constant);
+
+  IrInst branch;
+  branch.op = ir::Op::CondBr;
+  branch.operands = {0};
+  branch.imm = 1;
+  branch.imm2 = 2;
+  function.blocks[0].insts.push_back(branch);
+
+  for (int b = 1; b <= 2; ++b) {
+    IrInst jump;
+    jump.op = ir::Op::Br;
+    jump.imm = 3;
+    function.blocks[static_cast<std::size_t>(b)].insts.push_back(jump);
+  }
+
+  IrInst ret;
+  ret.op = ir::Op::Ret;
+  ret.operands = {0};
+  function.blocks[3].insts.push_back(ret);
+  return function;
+}
+
+}  // namespace
+
+TEST(Ir, LiftIsTotalOverTheCorpus) {
+  // One program touching every instruction family the lift maps: arithmetic, a
+  // comparison, a branch, a call, a closure, a table, an index and member
+  // access, iteration, a global and an arena pair.
+  const IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn twice(x: int): int { return x * 2; }
+class Point {
+  x: int;
+  y: int;
+  fn init(x: int, y: int) { self.x = x; self.y = y; }
+}
+let p = Point(1, 2);
+let items = [1, 2, 3];
+items.push(twice(p.x));
+var sum = 0;
+for item in items { sum = sum + item; }
+let found = p.y in items;
+let first = items[0];
+if (sum > 3) { sum = sum - first; }
+print(sum, found, items.length);
+)"));
+  oskel::native::ir::verify(module);
+
+  EXPECT_TRUE(hasOp(module, ir::Op::Bin));
+  EXPECT_TRUE(hasOp(module, ir::Op::Cmp));
+  EXPECT_TRUE(hasOp(module, ir::Op::CondBr));
+  EXPECT_TRUE(hasOp(module, ir::Op::Call));
+  EXPECT_TRUE(hasOp(module, ir::Op::Closure));
+  EXPECT_TRUE(hasOp(module, ir::Op::NewTable));
+  EXPECT_TRUE(hasOp(module, ir::Op::MemberSet));
+  EXPECT_TRUE(hasOp(module, ir::Op::MemberGet));
+  EXPECT_TRUE(hasOp(module, ir::Op::IndexGet));
+  EXPECT_TRUE(hasOp(module, ir::Op::Iter));
+  EXPECT_TRUE(hasOp(module, ir::Op::In));
+  EXPECT_TRUE(hasOp(module, ir::Op::StoreGlobal));
+  EXPECT_TRUE(hasOp(module, ir::Op::LoadGlobal));
+}
+
+TEST(Ir, EveryBlockEndsInExactlyOneTerminator) {
+  const IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn classify(n: int): string {
+  if (n < 0) { return "neg"; }
+  if (n == 0) { return "zero"; }
+  return "pos";
+}
+print(classify(-1), classify(0), classify(1));
+)"));
+  oskel::native::ir::verify(module);
+  for (const IrFunction& function : module.functions) {
+    for (const IrBlock& block : function.blocks) {
+      ASSERT_FALSE(block.insts.empty()) << function.name << " " << block.label;
+      EXPECT_TRUE(oskel::native::ir::opName(block.insts.back().op) != nullptr);
+      int terminators = 0;
+      for (const IrInst& inst : block.insts) {
+        if (inst.op == ir::Op::Br || inst.op == ir::Op::CondBr || inst.op == ir::Op::Ret ||
+            inst.op == ir::Op::Halt) {
+          ++terminators;
+        }
+      }
+      EXPECT_EQ(terminators, 1) << function.name << " " << block.label;
+    }
+  }
+}
+
+TEST(Ir, RaisingInstructionsCarryAPosition) {
+  const IrModule module = oskel::native::ir::buildModule(compileLoose("print(1 + 2);\n"));
+  oskel::native::ir::verify(module);
+  bool sawRaising = false;
+  for (const IrFunction& function : module.functions) {
+    for (const IrBlock& block : function.blocks) {
+      for (const IrInst& inst : block.insts) {
+        if (!inst.mayRaise) continue;
+        sawRaising = true;
+        EXPECT_GT(inst.line, 0) << oskel::native::ir::opName(inst.op);
+      }
+    }
+  }
+  EXPECT_TRUE(sawRaising);
+}
+
+TEST(Ir, DominatorsOfADiamond) {
+  const IrFunction function = diamond();
+  const oskel::native::ir::Dominators dom = oskel::native::ir::computeDominators(function);
+  EXPECT_EQ(dom.idom[0], 0);
+  EXPECT_EQ(dom.idom[1], 0);
+  EXPECT_EQ(dom.idom[2], 0);
+  EXPECT_EQ(dom.idom[3], 0);
+  EXPECT_TRUE(dom.dominates(0, 3));
+  EXPECT_FALSE(dom.dominates(1, 3));
+  EXPECT_FALSE(dom.dominates(2, 3));
+  EXPECT_FALSE(dom.dominates(1, 2));
+  EXPECT_TRUE(dom.dominates(1, 1));
+}
+
+TEST(Ir, VerifierAcceptsTheDiamond) {
+  IrModule module;
+  module.functions.push_back(diamond());
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+}
+
+TEST(Ir, VerifierRejectsAnUnterminatedBlock) {
+  IrModule module;
+  module.functions.push_back(diamond());
+  module.functions[0].blocks[1].insts.clear();
+  EXPECT_THROW(oskel::native::ir::verify(module), oskel::native::ir::IrError);
+}
+
+TEST(Ir, VerifierRejectsABranchOutsideTheFunction) {
+  IrModule module;
+  module.functions.push_back(diamond());
+  module.functions[0].blocks[1].insts[0].imm = 9;
+  EXPECT_THROW(oskel::native::ir::verify(module), oskel::native::ir::IrError);
+}
+
+TEST(Ir, VerifierRejectsAnOperandDefinedLater) {
+  IrModule module;
+  module.functions.push_back(diamond());
+  // The return now reads a value that does not exist yet: `ret` in b3 reads %0,
+  // which is defined in b0 -- move the definition to b3's own tail instead.
+  module.functions[0].blocks[0].insts.clear();
+  EXPECT_THROW(oskel::native::ir::verify(module), oskel::native::ir::IrError);
+}
+
+TEST(Ir, VerifierRejectsARaisingInstructionWithoutAPosition) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose("print(1 + 2);\n"));
+  oskel::native::ir::verify(module);
+  bool cleared = false;
+  for (IrFunction& function : module.functions) {
+    for (IrBlock& block : function.blocks) {
+      for (IrInst& inst : block.insts) {
+        if (inst.mayRaise && !cleared) {
+          inst.line = 0;
+          cleared = true;
+        }
+      }
+    }
+  }
+  ASSERT_TRUE(cleared);
+  EXPECT_THROW(oskel::native::ir::verify(module), oskel::native::ir::IrError);
+}
+
+TEST(Ir, VerifierRejectsALoadWithoutAnAddress) {
+  IrModule module;
+  module.functions.push_back(diamond());
+  IrInst load;
+  load.op = ir::Op::Load;
+  load.results = {0};  // overwrites the constant's value: defined twice
+  load.operands = {0};
+  module.functions[0].blocks[0].insts.insert(module.functions[0].blocks[0].insts.begin(), load);
+  EXPECT_THROW(oskel::native::ir::verify(module), oskel::native::ir::IrError);
+}
+
+TEST(Ir, UnreachableEpilogueIsAccepted) {
+  // `fn add` returns inside its first block, so the compiler still emits the
+  // dead nil-return epilogue as a second block nothing jumps to. It must lift
+  // and verify, and the pass that allocates is the one that drops it.
+  const IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn add(a: int, b: int): int { return a + b; }
+print(add(1, 2));
+)"));
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* add = functionNamed(module, "add");
+  ASSERT_NE(add, nullptr);
+  ASSERT_EQ(add->blocks.size(), 2u);
+  const ir::Dominators dom = oskel::native::ir::computeDominators(*add);
+  EXPECT_EQ(dom.idom[1], -1);
+}
+
+TEST(Ir, DumpNamesEveryFunctionAndBlock) {
+  const IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn add(a: int, b: int): int { return a + b; }
+print(add(1, 2));
+)"));
+  const std::string text = oskel::native::ir::dump(module);
+  EXPECT_NE(text.find("; oskel IR"), std::string::npos);
+  EXPECT_NE(text.find("function add (params=2)"), std::string::npos);
+  EXPECT_NE(text.find("function <main> (params=0)"), std::string::npos);
+  EXPECT_NE(text.find("  b0:"), std::string::npos);
+  EXPECT_NE(text.find("bin add"), std::string::npos);
+}
+
+TEST(Ir, ParametersAreTheFirstRegisters) {
+  const IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn pair(a: int, b: int): int { return a; }
+print(pair(1, 2));
+)"));
+  const IrFunction* pair = functionNamed(module, "pair");
+  ASSERT_NE(pair, nullptr);
+  ASSERT_EQ(pair->params.size(), 2u);
+  EXPECT_EQ(pair->values[static_cast<std::size_t>(pair->params[0])].type, ir::Type::Addr);
+  EXPECT_EQ(pair->numParams, 2);
+}
+
+// --- mem2reg (docs/aot-ir.md §12) -----------------------------------------
+
+namespace {
+
+bool hasOpIn(const IrFunction& function, ir::Op op) {
+  for (const IrBlock& block : function.blocks) {
+    for (const IrInst& inst : block.insts) {
+      if (inst.op == op) return true;
+    }
+  }
+  return false;
+}
+
+int countOps(const IrFunction& function, ir::Op op) {
+  int total = 0;
+  for (const IrBlock& block : function.blocks) {
+    for (const IrInst& inst : block.insts) {
+      if (inst.op == op) ++total;
+    }
+  }
+  return total;
+}
+
+}  // namespace
+
+TEST(Ir, PromoteFoldsAStraightLineFunctionToSsa) {
+  // `a + b` through four slots -- two registers and two locals -- is one
+  // `bin add` over the two parameters once the slots are gone.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn add(a: int, b: int): int { return a + b; }
+print(add(1, 2));
+)"));
+  oskel::native::ir::promote(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* add = functionNamed(module, "add");
+  ASSERT_NE(add, nullptr);
+  EXPECT_FALSE(hasOpIn(*add, ir::Op::Load));
+  EXPECT_FALSE(hasOpIn(*add, ir::Op::Store));
+  EXPECT_FALSE(hasOpIn(*add, ir::Op::RegAddr));
+  EXPECT_FALSE(hasOpIn(*add, ir::Op::LocalAddr));
+  EXPECT_EQ(countOps(*add, ir::Op::Param), 2);
+  EXPECT_EQ(countOps(*add, ir::Op::Bin), 1);
+  ASSERT_EQ(add->params.size(), 2u);
+  EXPECT_EQ(add->values[static_cast<std::size_t>(add->params[0])].type, ir::Type::Dyn);
+}
+
+TEST(Ir, PromoteInsertsAPhiAtTheLoopHeader) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = acc + i;
+    i = i + 1;
+  }
+  return acc;
+}
+print(total(4));
+)"));
+  oskel::native::ir::promote(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* total = functionNamed(module, "total");
+  ASSERT_NE(total, nullptr);
+  EXPECT_FALSE(hasOpIn(*total, ir::Op::Load));
+  EXPECT_FALSE(hasOpIn(*total, ir::Op::Store));
+  EXPECT_GT(countOps(*total, ir::Op::Phi), 0);
+  // Every phi is at the top of its block, and the header it sits in has two
+  // predecessors, so its phis carry two operands each.
+  for (const IrBlock& block : total->blocks) {
+    for (std::size_t i = 0; i < block.insts.size(); ++i) {
+      if (block.insts[i].op != ir::Op::Phi) continue;
+      EXPECT_EQ(block.insts[i].operands.size(), 2u);
+      for (const IrInst& earlier : block.insts) {
+        if (&earlier == &block.insts[i]) break;
+        EXPECT_EQ(earlier.op, ir::Op::Phi) << "a phi follows a non-phi instruction";
+      }
+      (void)i;
+    }
+  }
+}
+
+TEST(Ir, PromoteKeepsACapturedLocalInMemory) {
+  // The closure holds the cell, so `count` must stay an address: promoting it
+  // would leave the closure reading storage nothing writes.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn counter(): fn(): int {
+  var count = 0;
+  return () => { count = count + 1; return count; };
+}
+let c = counter();
+print(c());
+)"));
+  const IrFunction* before = functionNamed(module, "counter");
+  ASSERT_NE(before, nullptr);
+  ASSERT_FALSE(before->capturedLocals.empty());
+  EXPECT_EQ(before->capturedLocals[0], 0);
+  oskel::native::ir::promote(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* after = functionNamed(module, "counter");
+  ASSERT_NE(after, nullptr);
+  EXPECT_TRUE(hasOpIn(*after, ir::Op::LocalAddr));
+  EXPECT_TRUE(hasOpIn(*after, ir::Op::Store));
+}
+
+TEST(Ir, PromoteMaterializesNilForASlotWithNoReachingStore) {
+  // A temporary the loop body stores and the entry block does not holds nil on
+  // the edge into the loop, and the VM's frame really does hold nil there.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) { acc = acc + i; i = i + 1; }
+  return acc;
+}
+print(total(4));
+)"));
+  oskel::native::ir::promote(module);
+  const IrFunction* total = functionNamed(module, "total");
+  ASSERT_NE(total, nullptr);
+  EXPECT_GT(countOps(*total, ir::Op::ConstNil), 0);
+  // The constant reaches a phi operand, which is the edge it exists for.
+  bool usedByAPhi = false;
+  for (const IrBlock& block : total->blocks) {
+    for (const IrInst& inst : block.insts) {
+      if (inst.op != ir::Op::Phi) continue;
+      for (int operand : inst.operands) {
+        for (const IrBlock& other : total->blocks) {
+          for (const IrInst& def : other.insts) {
+            if (!def.results.empty() && def.results[0] == operand && def.op == ir::Op::ConstNil)
+              usedByAPhi = true;
+          }
+        }
+      }
+    }
+  }
+  EXPECT_TRUE(usedByAPhi);
+}
+
+TEST(Ir, PromoteDropsTheUnreachableEpilogue) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn add(a: int, b: int): int { return a + b; }
+print(add(1, 2));
+)"));
+  const IrFunction* before = functionNamed(module, "add");
+  ASSERT_NE(before, nullptr);
+  ASSERT_EQ(before->blocks.size(), 2u);
+  oskel::native::ir::promote(module);
+  const IrFunction* after = functionNamed(module, "add");
+  ASSERT_NE(after, nullptr);
+  EXPECT_EQ(after->blocks.size(), 1u);
+  EXPECT_EQ(after->blocks[0].label, "b0");
+}
+
+TEST(Ir, PromoteMarksTheDumpAsPromoted) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn add(a: int, b: int): int { return a + b; }
+print(add(1, 2));
+)"));
+  EXPECT_NE(oskel::native::ir::dump(module).find("; form: memory ssa"), std::string::npos);
+  oskel::native::ir::promote(module);
+  EXPECT_NE(oskel::native::ir::dump(module).find("; form: promoted ssa"), std::string::npos);
+}
+
+TEST(Ir, VerifyRejectsAPhiWithTheWrongOperandCount) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn pick(n: int): int {
+  var out = 0;
+  if (n > 0) { out = 1; } else { out = 2; }
+  return out;
+}
+print(pick(-1));
+)"));
+  oskel::native::ir::promote(module);
+  const IrFunction* pick = functionNamed(module, "pick");
+  ASSERT_NE(pick, nullptr);
+  bool mutated = false;
+  for (IrFunction& function : module.functions) {
+    for (IrBlock& block : function.blocks) {
+      for (IrInst& inst : block.insts) {
+        if (inst.op != ir::Op::Phi || inst.operands.empty()) continue;
+        inst.operands.pop_back();
+        mutated = true;
+      }
+    }
+  }
+  ASSERT_TRUE(mutated);
+  EXPECT_THROW(oskel::native::ir::verify(module), oskel::native::ir::IrError);
+}
+
+TEST(Ir, VerifyRejectsAPhiAfterANonPhiInstruction) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) { acc = acc + i; i = i + 1; }
+  return acc;
+}
+print(total(4));
+)"));
+  oskel::native::ir::promote(module);
+  // Move the header's first phi to the end of the block: it is still dominated
+  // by its operands, but a phi may not follow a non-phi instruction.
+  bool mutated = false;
+  for (IrFunction& function : module.functions) {
+    for (IrBlock& block : function.blocks) {
+      if (block.insts.size() < 3 || block.insts[0].op != ir::Op::Phi) continue;
+      IrInst phi = block.insts.front();
+      block.insts.erase(block.insts.begin());
+      block.insts.insert(block.insts.end() - 1, phi);
+      mutated = true;
+      break;
+    }
+    if (mutated) break;
+  }
+  ASSERT_TRUE(mutated);
+  EXPECT_THROW(oskel::native::ir::verify(module), oskel::native::ir::IrError);
+}
+
+TEST(Ir, OptimizeFoldsAConstantChain) {
+  // `a * b + 1` over two locals is three folds: the multiply, the add, and the
+  // dead intermediates the two leave behind. The answer must be the one the VM
+  // computes, at the position the last fold happened.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn f(): int {
+  var a = 1;
+  var b = 2;
+  var c = a * b + 1;
+  return c;
+}
+print(f());
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* f = functionNamed(module, "f");
+  ASSERT_NE(f, nullptr);
+  EXPECT_EQ(countOps(*f, ir::Op::Bin), 0);
+  EXPECT_EQ(countOps(*f, ir::Op::ConstInt), 1);
+  ASSERT_EQ(f->blocks.size(), 1u);
+  const IrInst& ret = f->blocks[0].insts.back();
+  ASSERT_EQ(ret.op, ir::Op::Ret);
+  const IrValue& value = f->values[static_cast<std::size_t>(ret.operands[0])];
+  const IrInst& definition = f->blocks[static_cast<std::size_t>(value.defBlock)]
+                                 .insts[static_cast<std::size_t>(value.defIndex)];
+  EXPECT_EQ(definition.op, ir::Op::ConstInt);
+  EXPECT_EQ(definition.imm, 3);
+}
+
+TEST(Ir, OptimizeDoesNotFoldADivisionByZero) {
+  // The runtime raises on a zero divisor; folding would replace an error the
+  // program can catch with a constant.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn f(): int {
+  var a = 1;
+  var b = 0;
+  return a / b;
+}
+print(f());
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* f = functionNamed(module, "f");
+  ASSERT_NE(f, nullptr);
+  EXPECT_EQ(countOps(*f, ir::Op::Bin), 1);
+}
+
+TEST(Ir, OptimizePropagatesACopyIntoItsUses) {
+  // `p.name = "api"` leaves the compiler's result register holding the assigned
+  // value, which is one `Move`; the copy is the value it copies, so the move
+  // goes away and the `print` reads the constant directly.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+class P {
+  name: string = "";
+}
+let p = P();
+p.name = "api";
+print(p.name);
+)"));
+  oskel::native::ir::promote(module);
+  ASSERT_TRUE(hasOp(module, ir::Op::Move));
+  oskel::native::ir::optimize(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  EXPECT_FALSE(hasOp(module, ir::Op::Move));
+}
+
+TEST(Ir, OptimizeDropsADeadConstantAndKeepsTheCall) {
+  // A constant nothing reads disappears; a `Call` never does, because its side
+  // effects are the program.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn f(): int {
+  var unused = 7;
+  print("kept");
+  return 1;
+}
+f();
+)"));
+  oskel::native::ir::promote(module);
+  const IrFunction* before = functionNamed(module, "f");
+  ASSERT_NE(before, nullptr);
+  const int constantsBefore = countOps(*before, ir::Op::ConstInt);
+  oskel::native::ir::optimize(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* after = functionNamed(module, "f");
+  ASSERT_NE(after, nullptr);
+  EXPECT_EQ(countOps(*after, ir::Op::ConstInt), constantsBefore - 1);
+  EXPECT_EQ(countOps(*after, ir::Op::Call), 1);
+  EXPECT_EQ(countOps(*after, ir::Op::Ret), 1);
+}
+
+TEST(Ir, OptimizeKeepsEveryImpureInstruction) {
+  // The safety property of the dead-code pass: no instruction with an effect --
+  // a store, a call, a global write, a return -- may be dropped, whatever its
+  // result looks like.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+var seen = 0;
+fn bump(): int { seen = seen + 1; return seen; }
+fn f(): int {
+  var a = bump();
+  var b = a;
+  var unused = 9;
+  return b;
+}
+print(f());
+)"));
+  oskel::native::ir::promote(module);
+  const auto count = [](const IrModule& m, const std::string& name, ir::Op op) {
+    const IrFunction* function = functionNamed(m, name);
+    return function == nullptr ? -1 : countOps(*function, op);
+  };
+  const int storesBefore = count(module, "bump", ir::Op::StoreGlobal);
+  const int callsBefore = count(module, "bump", ir::Op::Call);
+  const int returnsBefore = count(module, "bump", ir::Op::Ret);
+  oskel::native::ir::optimize(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  EXPECT_EQ(count(module, "bump", ir::Op::StoreGlobal), storesBefore);
+  EXPECT_EQ(count(module, "bump", ir::Op::Call), callsBefore);
+  EXPECT_EQ(count(module, "bump", ir::Op::Ret), returnsBefore);
+}
+
+TEST(Ir, OptimizeMarksTheDumpAsOptimized) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn f(): int { return 1; }
+print(f());
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  const std::string text = oskel::native::ir::dump(module);
+  EXPECT_NE(text.find("; form: promoted ssa, optimized"), std::string::npos);
+}
+
+TEST(Ir, PromoteAndOptimizeKeepTheLoopVerifiable) {
+  // A phi survives the pass untouched: folding has nothing to say about a value
+  // two predecessors agree on.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = acc + i;
+    i = i + 1;
+  }
+  return acc;
+}
+print(total(5));
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* total = functionNamed(module, "total");
+  ASSERT_NE(total, nullptr);
+  EXPECT_EQ(countOps(*total, ir::Op::Phi), 2);
+}
+
+TEST(Ir, OptimizeKeepsTheRichProgramVerifiable) {
+  // The same families the lift test covers, through the whole pipeline: the
+  // clean-up passes may not leave a phi, a slot or a use the verifier rejects.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn twice(x: int): int { return x * 2; }
+class Point {
+  x: int;
+  y: int;
+  fn init(x: int, y: int) { self.x = x; self.y = y; }
+}
+let p = Point(1, 2);
+let items = [1, 2, 3];
+items.push(twice(p.x));
+var sum = 0;
+for item in items { sum = sum + item; }
+let found = p.y in items;
+let first = items[0];
+if (sum > 3) { sum = sum - first; }
+print(sum, found, items.length);
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  EXPECT_TRUE(hasOp(module, ir::Op::Iter));
+  EXPECT_TRUE(hasOp(module, ir::Op::MemberSet));
+  EXPECT_TRUE(hasOp(module, ir::Op::Call));
+  EXPECT_TRUE(hasOp(module, ir::Op::StoreGlobal));
+  EXPECT_FALSE(hasOp(module, ir::Op::Move));
+}

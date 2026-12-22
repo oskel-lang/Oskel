@@ -7,7 +7,8 @@ destination is Windows (`ModuleResolver`'s platform variant), so the POSIX
 binding in `net.oskl` stays the one Linux and macOS load. The public surface
 is the same: a caller owns the descriptor and closes it with `closeSocket`,
 `setRecvTimeout` takes a `DWORD` of milliseconds and `recvSomeBytesResult`
-reports a timeout through `WSAGetLastError`.
+reports a timeout through `WSAGetLastError`, whose code is `WSAETIMEDOUT`
+(`WSAEWOULDBLOCK` only names a non-blocking socket that has no data).
 
 Winsock differs from the POSIX surface in three ways the declarations below
 encode:
@@ -151,6 +152,10 @@ const
 const
 
 ### `WSAEWOULDBLOCK`
+
+const
+
+### `WSAETIMEDOUT`
 
 const
 

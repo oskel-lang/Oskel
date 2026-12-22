@@ -1,0 +1,449 @@
+# The AOT intermediate representation
+
+Status: design record, no code yet. This document is the artifact the
+`AGENTS.md` checklist asks for before a feature is written: it fixes what the
+IR is, what it is allowed to assume, and how it is inspected. It amends nothing
+until phase 1 starts.
+
+## 1. The decision in one page
+
+The backend gets **its own** SSA IR. It is internal, it is never serialized,
+and no external compiler or library takes part in it.
+
+| Option | What it means | What it buys | What it costs |
+|---|---|---|---|
+| **Today** | Eleven ad-hoc passes over bytecode, each with its own opcode whitelist and its own analysis | Nothing to port | Every new optimization re-derives liveness, types and effects; the invariants live in prose |
+| **Own IR** (chosen) | `Module -> Function -> BasicBlock -> Instruction`, SSA values, `phi`, explicit `box`/`unbox`, a verifier. The emitters stay ours. | The optimizations of §12; one pipeline for x86-64, arm64 and WASM; a mis-compile becomes a verifier error instead of a wrong image | Porting the eleven passes, one at a time, with the parity suite as the gate |
+
+**LLVM is not a dependency and never becomes one.** `DEVELOPMENT.md` §5.1/§6
+already evaluated and rejected LLVM and AsmJit as external code generators, and
+nothing here reopens that: a `clang`/`llc` step on the build path would break
+the zero-dependency rule, byte-for-byte determinism (the output would be pinned
+to a compiler version), the own linker of PHASE 10 and the freestanding image
+that needs no toolchain. The IR uses the conventional SSA vocabulary -- blocks,
+values, `phi` -- because that is what the passes of §12 are written against; it
+is a naming convention every SSA compiler shares, not a dependency on one.
+
+`oskelc --emit-ir` dumps **this** IR as text (§14). It is a debugging and
+testing aid, like `--dump-liveness` and `--dump-register-plan`: it is read by a
+human and by the suite, never fed to another compiler, and it has no stability
+contract beyond the version that printed it.
+
+## 2. Why an IR at all
+
+The backend already contains a partial SSA written by hand over bytecode:
+`RegisterPlan` (one interval per definition, because "a virtual register is not
+a value"), `slotTypes` (a dataflow lattice per program point), `PromotedLoop`
+(local renaming for one straight-line shape), and a dozen whole-proto scans
+that each carry their own opcode whitelist. Three consequences are recorded in
+`docs/BACKLOG.md` §6:
+
+* compare-branch fusion was implemented and **reverted** because it "needs the
+  JIT's real liveness", and a merge point "needs phis";
+* a single promoted value does not pay: "the register file has to be assigned
+  for the whole proto";
+* a `slot -> type` map is wrong because "a slot is reused by sibling scopes".
+
+Those are SSA problems expressed in bytecode terms. The same structure is also
+why every slice in `AGENTS.md` ends with "three traps, each a mis-compile
+first": the invariants live in prose instead of in a representation a verifier
+can check.
+
+The IR does not replace the bytecode. `Bytecode` remains the VM's contract, the
+`.oskc` format and the parity reference. The IR is a backend-private stage
+between `Bytecode` and the emitters, and the VM never sees it.
+
+## 3. Shape
+
+```
+Module      one program: the root proto and every reachable child proto
+  Function  one Bytecode proto (name, params, blocks, source path)
+    Block   a list of Instructions, ended by exactly one Terminator
+      Value an SSA result: id, type, defining instruction
+```
+
+The vocabulary is the conventional one for SSA -- `Function`, `BasicBlock`,
+`Value`, `phi` -- because it is the shape every compiler engineer already knows
+and because it is the one the passes of §12 are written against.
+
+Two properties are Oskel's own and a pass must never drop them:
+
+* **Every instruction carries effect flags** (`mayRaise`, `allocates`,
+  `writesMemory`, `readsGlobals`) and an ordering rule (§7). A runtime error is
+  observable through `pcall`, so the order of two effectful instructions is
+  part of the semantics, not an implementation detail.
+* **Every instruction carries a source position** when it may raise (§8). The
+  image prints `FILE:LINE:COL` from the program's own bytes; there is no debug
+  information to recover it from later.
+
+## 4. Types
+
+The type of a *value*, not of a slot. This is the item that closes BACKLOG §6
+item 42(a): a slot reused by sibling scopes no longer needs a per-point table
+because each definition is its own value.
+
+| IR type | Representation in the image | Notes |
+|---|---|---|
+| `nil`, `bool`, `int` | `i64` payload | `int` wraps, as the VM's `uint64_t` arithmetic does |
+| `float` | `f64` holding a binary32-rounded value | `float` is binary32 widened, as in all three engines |
+| `double` | `f64` | |
+| `str`, `array`, `map`, `fn`, `range`, `error` | `ptr` into the arena | immutable strings; insertion-ordered maps |
+| `ptr`, `cstring` | `ptr` | an `AotPtr` handle, not a raw address |
+| `dyn` | `AotValue` = `{i64 tag, i64 payload}` | the boxed baseline |
+| `void` | none | terminators and calls that answer nothing |
+
+`Unknown` is not a type: it is `dyn`. The rule the repo already states for
+annotations applies to the IR: **an absent annotation is unknown, never `any`**,
+and `dyn` is the explicit spelling. A pass may narrow `dyn` to a concrete type
+only by proving it from the IR (a `const`, a proven `arith`, a dominated
+`unbox`), never by trusting `TypeDesc`.
+
+## 5. Instructions
+
+One instruction per bytecode operation, on values instead of slots.
+
+| IR instruction | Comes from | Effect |
+|---|---|---|
+| `const` | `LOADK` | pure |
+| `arith(op, lhs, rhs)` | `ADD`–`POW` | pure when both operands are `int`/`double`; otherwise calls a helper and may raise |
+| `unop(op, v)` | `UNOP` | pure |
+| `cmp(op, lhs, rhs)` | `EQ`–`GTE` | pure; NaN rules explicit, as `ucomisd` + parity |
+| `bitop(op, lhs, rhs)` | `BAND`–`SHR` | pure, `int` only; a shift count outside `0..63` is the VM's error |
+| `br`, `condbr`, `ret` | `JMP`, `JMP_IF_*`, `RETURN` | terminator |
+| `phi` | a merge point | pure |
+| `global.get`, `global.set` | `GETGLOBAL`, `SETGLOBAL` | reads/writes globals; `set` is ordered against a call |
+| `cell.new`, `cell.get`, `cell.set` | `DECLLOCAL`, `GETLOCAL`, `SETLOCAL` | only for a local a closure captures (§9) |
+| `call`, `call.direct` | `CALL` | may raise; `call.direct` carries the callee and its signature |
+| `closure` | `CLOSURE` | allocates |
+| `upval.get`, `upval.set` | `GETUPVAL`, `SETUPVAL` | reads/writes a cell |
+| `table.new`, `index.get`, `index.set`, `member.get`, `member.set` | `NEWTABLE`, `GETTABLE`, `SETTABLE` | allocate/raise; a constant member name is folded into the instruction |
+| `in`, `iter` | `IN`, `ITER` | may raise |
+| `arena.mark`, `arena.release` | `ARENA_MARK`, `ARENA_RELEASE` | memory hint (§10) |
+| `box`, `unbox` | — | pure; `unbox` requires a proof (§11) |
+
+A `MOVE` does not survive: it becomes a copy the allocator coalesces, or nothing
+at all. `DECLLOCAL`/`GETLOCAL`/`SETLOCAL` survive as `cell.*` only when the
+local is captured (`capturedLocalSlots` already answers that question); every
+other local becomes SSA values, which is the `mem2reg` step of §12.
+
+## 6. Values, not registers
+
+A `Bytecode` register is a slot the compiler reuses; the IR ends with values.
+The lift itself is *memory SSA* -- one address value per register and per local
+cell, and the traffic through it is an explicit `load`/`store` -- because that
+is the form the promotion can be checked against: `mem2reg` (§12) proves which
+slots are single-definition and dominated, and only then does the slot
+disappear. Building the promotion into the lift would hide the reuse the
+analysis exists to prove, and a wrong promotion would be indistinguishable from
+a wrong lift.
+
+Once promoted (§12.1), the frame's 16-byte register file stops being the model
+and becomes one possible allocation: a value the allocator cannot colour keeps a
+slot, exactly as `RegisterPlan` does today, and a value it can colour lives in a
+machine register or an XMM register. `oskelc --emit-ir` prints the memory form
+and `--emit-ir --promote` the promoted one, so the two are diffable.
+
+### Unreachable blocks
+
+The compiler emits a dead epilogue after a `return` (`const.nil; store; load;
+ret`) that no edge reaches, so a function's block list routinely holds a block
+the CFG cannot enter. The verifier does not reject it: an unreachable block has
+no `idom`, every definition dominates it vacuously, and the pass that allocates
+**drops** it before it does anything else. Tightening the dominance rule here
+was tried and rejects 433 of the corpus's 538 files -- the rule is not the
+place to catch a dead block.
+
+## 7. Effects and ordering
+
+A runtime error is a value the program can observe through `pcall`, and its
+text and position are compared byte for byte by the fixtures. The IR therefore
+makes the order of effectful instructions part of its semantics:
+
+1. An instruction with `mayRaise` is never moved across another one with
+   `mayRaise`, across an `allocates`, or across an `arena.release`.
+2. `global.set` is never moved across a `call` that reads globals unless the
+   call is in the proven-pure set (`kPureBuiltins`, already the rule for the
+   frame rewind).
+3. `arena.release` is a barrier in both directions: a value allocated before it
+   cannot be read after it, and a value allocated after it cannot be released
+   by it.
+4. `iter` writes the done flag and the paired value; it is ordered like a call.
+
+The verifier enforces all four (§11). An optimization that would reorder two of
+these instructions is not an optimization; the constraint is what keeps
+`native_build_runtime_error_messages.oskl`, the arena fixtures and the `pcall`
+fixtures meaningful.
+
+## 8. Source positions
+
+Each instruction that may raise carries `(line, col)`. The emitter publishes
+them exactly as today: deduplicated per change, and **always republished at a
+jump target**, because a fall-through path can skip the store. `--no-source-positions`
+still drops the stores, the path, the text and the trace, and the image stays
+byte for byte what it was.
+
+## 9. Captured locals, cells and closures
+
+A local a closure captures is shared by reference, so it stays a slot in
+memory: the lift gives it a `local.addr` value and the traffic through it stays
+an explicit `load`/`store`, which is what `promote` (§12.1) leaves alone because
+`Function::capturedLocals` names it. Every other local is promoted to SSA. An
+async body boxes its locals in a one-element array, which is one more reason the
+cell is not promoted: the closure holds the array, not the value. The suspension
+point is an effect barrier.
+
+## 10. The arena
+
+`arena.mark` answers an opaque token, `arena.release` takes one. Allocation is
+a side effect; the chunk-growth rule (`oskel_arena_grow`, the footer at
+`kAotArenaEnd`, the "mark outside the current chunk restarts it from its base"
+fallback) is the emitter's, unchanged. The IR must not introduce a rewind the
+current backend would not emit: `arenaLoopIsEligible`'s three rules (plain
+scalar variable only, no allocation-free loop pair, release after the
+`continue` target) become the pass that inserts the pair.
+
+## 11. The verifier
+
+The verifier is the deliverable that turns "a mis-compiled binary is worse than
+a slow one" from discipline into a build error. It checks:
+
+1. Single definition per value; every use dominated by its definition, or a
+   `phi` operand that corresponds to its predecessor edge.
+2. Every block ends in exactly one terminator; every terminator's successors
+   exist; a `phi` has one operand per predecessor, all of the same type.
+3. Type consistency: `arith`/`bitop`/`cmp` operands agree with the instruction's
+   declared types; `unbox` requires the source's proven type; `member.get` with
+   a constant name requires a receiver type that can carry members, or `dyn`.
+4. The ordering rules of §7.
+5. A captured local is a cell; no `cell.*` names a missing cell.
+6. Every instruction that may raise carries a position.
+7. A function's `ret` type matches every `ret`.
+
+A failure is a `LoweringError` (exit 65) naming the value, the block and the
+instruction, never an image.
+
+## 12. Passes
+
+In order; each one lands with its own fixtures, and none is allowed to change
+observable behaviour.
+
+| Pass | Replaces today | Notes |
+|---|---|---|
+| `mem2reg` | `slotTypes` for locals | **done** (§12.1): every slot nothing outside the function can observe becomes a value, with `phi` where the value depends on the path |
+| constant folding + copy propagation + DCE | `foldedConstants`, `keepsCarryPair` | **done** (§12.2): the folded constant is an operand, not a skipped `LOADK` |
+| compare-branch fusion | reverted attempt | needs dominance, which the IR has |
+| whole-function register allocation | `RegisterPlan`, `PromotedLoop` | linear scan over SSA with phis, spill around `CALL`; pool is `rbx`/`r12`, plus `rbp` if the frame pointer goes |
+| LICM | — | hoists invariant globals, member reads and tag checks |
+| tag-check elimination | `provenInt` per operand pair | a proof is a property of the value |
+| concat chain formation | `concatChains` | one `oskel_concat_parts` allocation |
+| arena loop scopes | `arenaLoopIsEligible` | same three rules |
+| unboxed scalar locals, then params/returns | PHASE 14.5 scalar entry | `int`/`double` in a GPR/XMM |
+| typed instance layout | — | needs the type system (BACKLOG §6 item 42), separate |
+
+The allocator's pool is the constraint nobody should discover late: SysV leaves
+`rbx` and `r12` free today (`rbp` is the frame pointer, `r13`/`r14` the arena
+cursor and end, `r15` the globals). Unboxed locals run out of registers quickly,
+so the design must choose between a frame-pointer-free layout and spilling to
+the 16-byte slot, and it must say which.
+
+### 12.1 `mem2reg` (`promote`)
+
+The promotion is the classic Cytron construction over the dominance frontier,
+and it is the pass that proves what the lift deliberately left open.
+
+**What is promoted.** A slot is promoted when it has at least one store, and
+-- for a local -- no child proto captures it (`Function::capturedLocals`, read
+from the children's upvalue tables at lift time). A captured local is a cell the
+closure holds: promoting it would leave the closure reading storage nothing
+writes. A register slot is never captured -- the VM hands a callee its
+arguments, not its register file -- so every register the function writes is
+promoted, which is where most of the traffic is. A parameter register counts as
+stored even when the body never writes it, because the caller did, and it
+becomes `Param(i)`.
+
+**Where a phi goes.** The iterated dominance frontier of the slot's defs. Phis
+are created in slot order and inserted at the top of their block, so a block's
+phi run is deterministic; `verify` enforces that no phi follows a non-phi, and
+that a phi carries one operand per predecessor, each one available at the *end*
+of the predecessor it came from (a weaker "dominates this block" test accepts a
+value from the wrong edge).
+
+**The value before the first store.** The VM zeroes a frame, so a slot nothing
+has stored yet holds `nil` -- `DECLLOCAL` stores nil too. A load no store
+reaches, and an edge a phi reads that no store reaches, therefore get a
+`ConstNil` at the top of the entry block rather than keeping the slot. That is a
+must-analysis ("definitely assigned at entry", "definitely assigned at exit"),
+not a guess: the constant exists only for a slot that needs it, which keeps the
+dump of a straight-line function down to its real instructions.
+
+**Unreachable blocks go first.** The compiler emits a dead epilogue after a
+`return`, and a load there would lose the slot the pass takes away. `promote`
+drops every block no edge from the entry reaches (`dropUnreachableBlocks`), which
+is also what makes the dump readable; nothing in such a block can execute.
+
+**What the pass leaves behind.** `compactValues` renumbers the value table so a
+removed instruction's value is gone rather than dangling, and `reindex` rebuilds
+every definition site. A function comes out verifiable, and the dump says
+`; form: promoted ssa` so a reader knows which half of the pipeline it is
+looking at.
+
+`fn add(a: int, b: int): int { return a + b; }` is the smallest witness: four
+slots, fifteen instructions, two blocks in memory SSA, and `param 0; param 1;
+bin add; ret` in one block after the promotion.
+
+### 12.2 Folding, copy propagation and dead code (`optimize`)
+
+The first clean-up pass, and the one whose rules are the runtime's own: nothing
+here may turn a runtime error into a value or a value into a different one.
+
+**What folds.** `Bin` over two `ConstInt` for `+`, `-`, `*`, `&`, `|`, `^` and
+the two divisions, with the *wrapping* arithmetic the VM uses (`ops::binary`
+goes through `uint64_t`, so the fold computes the same bits). `Div`/`Mod` fold
+only when the divisor is non-zero and the pair is not `INT64_MIN / -1`: those
+two cases are the runtime's guard and its error, and a fold would replace an
+error `pcall` can observe with a constant. `Pow` stays (a floating operation) and
+so do `Shl`/`Shr` (the count's semantics belong to the helper).
+
+`Cmp` folds on two `ConstInt` for all six operators, and `Eq`/`Ne` additionally
+on a bool pair, a nil pair, a string pair (compared by content, as the VM does)
+and a double pair. `Un` folds `-` on an int and a double (a sign flip is exact),
+`~` on an int, and `!` on every constant kind: only `false` and `nil` are falsy
+(`Value::truthy`), so `!` of any other constant is `false` without asking the
+runtime.
+
+**What a copy becomes.** A `Move` is replaced by the value it copies, through the
+operand lists (phi operands included) and removed. The chain is acyclic because
+SSA defines a value before the move that reads it, but the walk is bounded so a
+malformed module cannot loop. This is where most of the pass's effect is: a
+member or index write leaves the compiler's result register holding the assigned
+value, and every one of those is a `Move`.
+
+**What may disappear.** An instruction is dropped only when nothing reads its
+results, it carries `mayRaise == false`, and its op is on a short pure list: a
+constant, a `Move`, a `Cmp`, a `Un` or a `Phi`. The list is deliberately not
+"everything without a result": a string concatenation allocates in the arena, a
+`Call` runs the program, and dropping either would change what the program
+observes. Dead-code elimination repeats to a fixed point, because dropping one
+definition can strand another.
+
+The pass closes with `compactValues` and `reindex`, so a function comes out
+verifiable, and the dump says `; form: promoted ssa, optimized`.
+
+Over the corpus (`tests/*.oskl`, `examples/*.oskl`, `std/**/*.oskl`: 712 files,
+8 071 192 instructions after the promotion) the pass removes 1 492 701
+instructions -- 18.5% -- of which 527 484 are propagated copies. Every file still
+verifies.
+
+## 13. Lowering the IR to x86-64
+
+The contract is the one `DEVELOPMENT.md` §3.2 already states, restated per IR
+instruction: **1 to 3 machine instructions, or one call to a named runtime
+helper**. The runtime is unchanged: `oskel_call`, `oskel_concat`,
+`oskel_table_get`, `oskel_fail`, the arena and the prelude stay exactly as they
+are, so the freestanding image, the own linker and the determinism contract are
+untouched.
+
+A new IR instruction needs an emitter and a line in the mapping table; a new
+*optimization* needs no emitter change at all, which is the point.
+
+## 14. Dumping the IR (`--emit-ir`)
+
+`oskelc --emit-ir <file.oskl> [-o <out>] [--promote] [--optimize]` prints the
+IR the backend built, in the shape of §3: one `function` per proto, one `block`
+per basic block, one line per instruction, each value named by its id and type,
+each block ended by its terminator. `--promote` runs `mem2reg` first and prints
+the result, and `--optimize` runs §12.2 over that (it implies `--promote`), so
+the three forms are one flag apart; the header says which one it is
+(`; form: memory ssa`, `; form: promoted ssa`, `; form: promoted ssa, optimized`)
+and a phi names the predecessor each operand comes from
+(`%4 = phi b0=%3, b2=%11`). It sits beside the two queries the backend already has
+(`--dump-liveness`, `--dump-register-plan`) and answers the same kind of
+question: what did the front end of the backend actually see?
+
+What it is for:
+
+* **Diagnosing a verifier error.** The verifier reports a value, a block and an
+  instruction; the dump is where the reader sees the surrounding block instead
+  of reconstructing it from bytecode offsets.
+* **Pinning a pass in a test.** A pass that must rewrite one shape and leave the
+  other alone is asserted on the dump, the way `lower_test` asserts on
+  `instanceBuilds` and the emitters' bytes today.
+* **Reviewing a new optimization.** The diff of two dumps is the optimization.
+
+What it is not:
+
+* **Not a serialization format.** Nothing reads it back. `Bytecode`/`.oskc`
+  stays the only persisted form, and the IR is rebuilt from it on every compile.
+* **Not an input to another compiler.** No external tool consumes it and none
+  is on the build path (§1).
+* **Not stable across versions.** The dump follows the IR, and the IR is
+  backend-private; a test that asserts on it is asserting on the version it was
+  written against, exactly like the frozen-image fixtures.
+
+The corpus sweep is the pass pipeline's smoke test: every file under `tests/`,
+`examples/` and `std/` must lift, promote and optimize, and still verify.
+
+```sh
+for f in tests/*.oskl examples/*.oskl; do ./build/oskelc --emit-ir --optimize "$f" > /dev/null; done
+find std -name '*.oskl' -exec ./build/oskelc --emit-ir --optimize {} \; > /dev/null
+```
+
+The dump is behind the same internal flag as phase 1's emitter, so a normal
+compile does not build it and the shipped image is unchanged.
+
+## 15. Phases and gates
+
+| Phase | Deliverable | Gate |
+|---|---|---|
+| 0 | `perf record` on the 35 s lowering (BACKLOG §6 item 68) and a runtime profile of `classes`/`arrays` | **done for the lowering**: `gprof` named two quadratic passes, both fixed, 35 847 ms -> 1 722 ms with a byte-identical object (§6 #68 is closed). The runtime half of the profile is still open. |
+| 1a | the lift + the verifier + `--emit-ir`, memory SSA, no emitter | **done**: every fixture in `tests/`, `examples/` and `std/` lifts and verifies (`ir_test`, `emit_ir`); 342 600 lines of IR for `native_build_ui.oskl` in 1.1 s |
+| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), then a 1:1 x86-64 emitter behind an internal flag | `mem2reg` and `optimize`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes and re-verifies, with the captured-local, phi, nil-materialization and impure-instruction shapes pinned in `ir_test`. The emitter: 142 `oskel_aot_parity_fixtures` and the 254 `native_build_*` files green; `message_parity`, `builtin_catalogue`, `method_parity` green; image identical or an explicit re-baseline list |
+| 2 | port the passes of §12 one by one, delete the bytecode version | parity plus no benchmark regression |
+| 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target), `arrays` <= 4 ms, `arith` not worse, `classes` <= 30 ms |
+| 4 | arm64 and WASM consume the same IR | one place per optimization; arm64 stops starting from the slow baseline |
+| 5 | the type system (item 42/43) as an IR consumer | separate: this is where `classes` closes |
+
+## 16. Acceptance criteria
+
+* `fib` <= 15 ms, `arrays` <= 4 ms, `arith` not worse than 12.4 ms, `classes`
+  <= 30 ms, on the checked-in benchmark harness.
+* Lowering time no worse than today's 1.6 s on `native_build_ui.oskl`; the two
+  quadratic passes of §6 #68 are the baseline, not a budget.
+* Every parity fixture green, plus the message, builtin and method parity
+  checks, and `--emit-ir` produces a dump the verifier accepts for every one of
+  them.
+* One emitter shared by at least two backends before the work is called done.
+* No VM change and no `.oskc` version bump.
+
+## 17. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Error text or position diverges | the message fixtures already exist; extend them per IR instruction that may raise |
+| Arena semantics regress | effects of §7 plus the arena fixtures |
+| ABI contracts (arena registers, callback save sets, Win64 shadow space, arm64 `x18`/`x9`-`x17`) get hidden by the IR | the IR declares per-helper clobbers; the emitters keep owning them |
+| Compile time grows | phase 0 first; SSA with dominators, not a per-consumer dataflow |
+| Byte-identity tests | phase 1 gate: reproduce or re-baseline explicitly, never "de paso" |
+| Scope | the IR is AOT-only (then the JIT); the VM is untouched, the same shape as PHASE 14.15-14.17 |
+
+## 18. Non-goals
+
+* No new bytecode opcode, no superinstruction, no `.oskc` change.
+* No speculative specialization and no deoptimization: the AOT has no profile
+  and no OSR, which is why this IR is far cheaper than a JIT's.
+* No external library in the default path.
+* No second parser and no AST round-trip.
+
+## 19. The mandatory checklist
+
+* New lexer token: **no**.
+* New AST node: **no**.
+* New parser rule: **no**.
+* New bytecode opcode: **no, and it must stay that way**.
+* 1:1 / 1:2 machine mapping: restated per IR instruction (1-3 instructions or
+  one call), as §13.
+* VM logic: **none**, deliberately.
+* Compiler logic: a new stage `Bytecode -> IR -> emitter`, with a verifier.
+* AOT support: this is the AOT; arm64 and WASM join in phase 4.
+* Platforms: Linux, Windows, macOS; x86-64 first, then arm64 and WASM. No
+  user-visible surface, so no editor or packaging change.
