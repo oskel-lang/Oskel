@@ -2353,12 +2353,19 @@ if(BUILD_TESTING)
   # portable test noticing. Compiling the two to an object on every host keeps
   # that class of failure in the suite; only an arm64 runner can link and run
   # them.
-  add_test(NAME oskel.arm64_tls_objects
-    COMMAND ${CMAKE_COMMAND}
-      "-DOSKEL_TEST_NAME=oskel.arm64_tls_objects"
-      "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
-      "-DOSKEL_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
-      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/arm64_tls_objects.cmake")
+  # A host without OpenSSL has no TLS runtime, and `oskelc` refuses to compile
+  # a module that imports `std.internal.tls` there ("installed without its TLS
+  # runtime"), so the compile-only fixture would be red for a dependency the
+  # build deliberately tolerates. Every CI runner has the development package,
+  # which is where the check belongs.
+  if(OSKEL_TLS_FOUND)
+    add_test(NAME oskel.arm64_tls_objects
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.arm64_tls_objects"
+        "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+        "-DOSKEL_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/arm64_tls_objects.cmake")
+  endif()
   add_test(NAME oskelc.parity_arm64
     COMMAND ${CMAKE_COMMAND}
       "-DOSKEL_TEST_NAME=oskelc.parity_arm64"
