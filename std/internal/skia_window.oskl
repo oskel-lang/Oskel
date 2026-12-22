@@ -27,6 +27,16 @@ const kFrameMs: int = 16;
 /** Frames examined since `run` started; a probe for the headless test. */
 var framesExamined: int = 0;
 
+/** Returns how many frames the loop has examined so far.
+ *
+ * A qualified read of a module `var` answers the value the module body left in
+ * the exported table, so the counter has to be read through a function once it
+ * changes; `backend.framesExamined` stays 0.
+ */
+fn examinedFrames(): int {
+  return framesExamined;
+}
+
 // The SDL cursor handle per kind, created on first use: a handle per mouse move
 // would leak one per frame, and a system cursor costs an allocation.
 var cursorHandles: map = {};

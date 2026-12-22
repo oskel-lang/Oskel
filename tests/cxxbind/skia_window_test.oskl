@@ -89,7 +89,7 @@ assertEq(scaled.logicalHeight, 60);
 assertEq(int(scaled.scale * 10.0), 20);
 assert(scaled.frame(root));
 assertEq(scaled.presented, 1);
-assertEq(backend.framesExamined, 6);
+assertEq(backend.examinedFrames(), 6);
 scaled.close();
 
 target.close();
@@ -101,5 +101,5 @@ sdl.quit();
 // texture upload, renderer present. The second has no queued work and no
 // damage, so `run` examines one frame and reports the one it presented.
 assertEq(ui_window.run("Skia window", root, 160, 100, 2), 1);
-assertEq(backend.framesExamined, 1);
+assertEq(backend.examinedFrames(), 1);
 print("skia window ok");

@@ -7676,7 +7676,7 @@ A module's own top-level bindings are **local to the module frame**: importing a
 
 The same holds for a module's own imports: the namespaces, aliases and wildcard names a module creates with `import` are private to that module. A module that imports `a.b` makes `a.b` visible to its own functions, but the importing program does not see `a.b` unless it imports it too. Likewise, a wildcard import inside a module never collides with a wildcard import in the importing program.
 
-A module body runs **exactly once**, no matter how many times it is imported, and its exported table is shared by every import.
+A module body runs **exactly once**, no matter how many times it is imported, and its exported table is shared by every import. The table holds the values the body left in it, so a qualified read of an exported `var` answers the value from load time, not the current one: a counter a module keeps updating has to be read through a function (`backend.examinedFrames()`, not `backend.framesExamined`).
 
 ### 18.3 Conflict detection
 
