@@ -21,6 +21,11 @@ fn sumAll(values: int...): int {
   return total;
 }
 
+// The process argument vector: the builtin is bound and answers an array.
+// The harness runs the fixture with no script arguments, so it is empty.
+print(type(args()));
+print(args().length);
+
 // Scalars, the arithmetic opcodes and the comparisons.
 print(1 + 2 * 3);
 print(7 / 2);
@@ -474,3 +479,7 @@ print(nested.ok, type(nested.value), nested.value.ok, nested.value.error.message
 // process sink instead of a stale handler.
 let again = pcall(() => [1, 2, 3].length);
 print(again.ok, again.value);
+
+// Host information builtins: the wall clock and the destination's OS name.
+print(type(time()), time() > 0);
+print(type(platform()), platform() == "macos" || platform() == "linux");

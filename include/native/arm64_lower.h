@@ -96,6 +96,7 @@ struct Arm64Image {
   std::vector<Arm64Function> functions;
 };
 
-Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug = DebugSource{});
+Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug = DebugSource{},
+                             const std::string& platform = "unknown");
 
 }  // namespace arm64
