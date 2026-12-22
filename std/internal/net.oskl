@@ -50,7 +50,6 @@ const SHUT_RDWR = 2;
 const SOCKADDR_IN_BYTES = 16;
 const SOCKLEN_BYTES = 4;
 const SOCKET_ERROR = -1;
-const SOL_SOCKET = 1;
 
 extern "C" {
   fn socket(domain: int32, kind: int32, protocol: int32): int32;
@@ -69,8 +68,20 @@ extern "C" {
   fn memcpy(dst: ptr, src: ptr, n: uint64): ptr;
 }
 
-// `SO_RCVTIMEO` differs between Linux and Darwin; `timeval` is two 64-bit
+// `setsockopt`'s socket level and `SO_RCVTIMEO`'s number both differ between
+// Linux and Darwin: the level is 1 against 0xffff and the option is 20 against
+// 0x1006. Passing Linux's level to Darwin is not an error the caller can see --
+// `setsockopt` answers ENOPROTOOPT, the timeout stays off and a `recv` that was
+// supposed to expire blocks forever -- which is how `170_std_http_server` hung
+// the arm64 macOS runner on its first `serveNTimeout`. `timeval` is two 64-bit
 // fields on every 64-bit target this engine emits for.
+fn _solSocket(): int {
+  if (platform() == "macos") {
+    return 0xFFFF;
+  }
+  return 1;
+}
+
 fn _soRcvTimeo(): int {
   if (platform() == "macos") {
     return 0x1006;
@@ -96,7 +107,14 @@ fn setRecvTimeout(fd: int, ms: int): int {
   let tv = buffer(16);
   _storeI64LE(tv, 0, ms / 1000);
   _storeI64LE(tv, 8, (ms % 1000) * 1000);
-  return setsockopt(fd, SOL_SOCKET, _soRcvTimeo(), tv, 16);
+  let status = setsockopt(fd, _solSocket(), _soRcvTimeo(), tv, 16);
+  // A timeout that could not be installed is a blocked read later, never a
+  // shorter wait, so it is reported here instead of hanging the caller.
+  if (status != 0) {
+    panic("std.internal.net.setRecvTimeout: the socket refused a timeout of " +
+    str(ms) + " ms");
+  }
+  return status;
 }
 
 // A new IPv4 TCP socket, or `SOCKET_ERROR`.
