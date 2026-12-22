@@ -28,6 +28,7 @@
 | --- | --- |
 | [Start here](start-here.md) | One page from a fresh checkout to a change: the model, the five files to open, the commands and the five traps. |
 | [Architecture](architecture.md) | Value model, runtime contract, module ABI and portability. |
+| [AOT IR](aot-ir.md) | Proposed SSA stage between bytecode and the emitters: shape, effects, verifier and phases. |
 | [Testing](testing.md) | Which of the five test layers to extend for a change. |
 | [Benchmarks](benchmarks.md) | Median process times, startup costs and notes on failed runs. |
 | [AOT diagnostics](aot-diagnostics.md) | Line numbers, stack traces and optional snippets in compiled binaries. |

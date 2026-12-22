@@ -844,6 +844,35 @@ the ones that only ever had a one-line record.
     here, when one section repeats a number, or when a reference names an item
     neither file has, so the sweep cannot silently regress.
 
+68. **[P2] Lowering a `std.ui` program took 35 s and emitted 6.9 MB.**
+    `oskel build --mode hosted --emit-object tests/native_build_ui.oskl` spent
+    35.3 s of CPU in `oskelc` for a 6 933 104-byte object, while running the same
+    file on the VM takes 1.3 s. It was not the link (the host `cc` adds under a
+    second) and not one fixture: fifty `native_build_ui*` programs cost the same
+    order of magnitude each, which is why the sanitizer job could not run them
+    inside the 1500 s CTest timeout at all (they carry the `asan-slow` label in
+    `CMakeLists.txt`) and why the Release matrix spent most of its wall clock
+    there. The suspicion was that something in the lowering is superlinear in
+    the program size, and it was -- twice.
+
+    `gprof` on a `-pg` build named both. First, `CodeGen::resolveFixups` was
+    57% of the CPU and the fixup vector's reallocation another 20%:
+    `CodeGen::bind` rescanned every pending rel32 reference on every label, so a
+    function with many labels was quadratic. `fixups_` is append-only now and
+    each label owns a chain through it (`fixupHead_`, `PendingFixup::next`), so
+    binding a label patches only its own references, and a backward reference is
+    patched when it is recorded. Second, `checkedGlobalReads` was 26% of what
+    was left plus 22% in `unordered_set<std::string>` assignment: the "may be
+    unset" dataflow kept one string set per instruction and copied it per step.
+    The state is a bitset over the candidate names now, so a copy and a union are
+    a word copy and an OR.
+
+    Measured on the same fixture and host, Release: **35 847 ms -> 1 722 ms**,
+    and the object is byte for byte the same (`sha256 dfa89ac4...` before and
+    after both changes). The remaining profile is flat. A regression here is
+    visible as the `native_build_ui*` fixtures exceeding their CTest timeout on
+    a slow runner, which is what the `asan-slow` label records.
+
 ## Closed item index
 
 The one-line record of every closed item, decided or out of scope. They keep
@@ -1007,6 +1036,7 @@ numbers are stable and never reused.
   FFI/loader, `errno` and sockets stay out by design. (closed).
 - #49 — The AOT arena reclaims: the frame rewind, the implicit loop mark, `arenaMark()`/`arenaRelease()` behind `std.mem.scoped` and a mark-and-sweep collector on every target (1.08 GB -> ~10 MB on a 1M-line scan); design record in `docs/phase14-arena-design.md`. (closed).
 - #66 — An arm64 image that read `pcall` faulted at the end of the program: the handler record lived in `x23` across `oskel_call`, which preserves only `x29`/`x30`, so `free` released a stale pointer; it is reloaded from its frame slot now. (closed).
+- #68 — Lowering `native_build_ui.oskl` took 35 s: `CodeGen::bind` rescanned every pending fixup (now a per-label chain) and `checkedGlobalReads` kept a string set per instruction (now a bitset); 35 847 ms -> 1 722 ms with a byte-identical object. (closed).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 
