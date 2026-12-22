@@ -1,0 +1,17 @@
+// An `asm fn` body may call an external C symbol.
+//
+// The call is one `call rel32` the object carries as an undefined-symbol
+// relocation, exactly like the `extern "C"` thunk's own call, so the host
+// linker fills the displacement and the body never has to know the address.
+// The body is entered through the compiler's prologue with the argument in
+// `rdi` and leaves its result in `rax`, which is the `int` return.
+asm fn absCall(x: int): int {
+  call abs;
+}
+
+fn main(): void {
+  print(absCall(-7));
+  print(absCall(12));
+}
+
+main();

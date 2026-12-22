@@ -1,0 +1,11 @@
+// A freestanding image has no host to resolve an external symbol, so a body
+// that calls one is refused by name instead of emitting a call to nothing.
+asm fn absCall(x: int): int {
+  call abs;
+}
+
+fn main(): void {
+  print(absCall(-7));
+}
+
+main();

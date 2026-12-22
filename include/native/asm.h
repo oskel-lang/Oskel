@@ -39,6 +39,6 @@ namespace native_asm {
  * a Microsoft x64 target remaps its positional GPR and XMM registers into that
  * contract before the body runs.
  */
-void emitAsmFunction(CodeGen& cg, const AsmFunction& fn, Abi abi);
+void emitAsmFunction(CodeGen& cg, const AsmFunction& fn, Abi abi, bool allowExternal = false);
 
 }  // namespace native_asm

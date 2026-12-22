@@ -48,8 +48,7 @@ struct AsmRegister {
   bool isXmm() const { return xmm >= 0; }
 };
 
-AsmRegister parseRegister(const AsmFunction& fn, const AsmInstruction& instruction,
-                          const std::string& name) {
+const std::unordered_map<std::string, AsmRegister>& registerTable() {
   static const std::unordered_map<std::string, AsmRegister> kRegisters = {
       {"rax", {X64Reg::Rax, RegWidth::Qword}},
       {"rcx", {X64Reg::Rcx, RegWidth::Qword}},
@@ -136,8 +135,17 @@ AsmRegister parseRegister(const AsmFunction& fn, const AsmInstruction& instructi
       {"xmm14", {X64Reg::Rax, RegWidth::Qword, 14}},
       {"xmm15", {X64Reg::Rax, RegWidth::Qword, 15}},
   };
-  auto found = kRegisters.find(name);
-  if (found == kRegisters.end()) {
+  return kRegisters;
+}
+
+bool isRegisterName(const std::string& name) {
+  return registerTable().find(name) != registerTable().end();
+}
+
+AsmRegister parseRegister(const AsmFunction& fn, const AsmInstruction& instruction,
+                          const std::string& name) {
+  const auto found = registerTable().find(name);
+  if (found == registerTable().end()) {
     reject(fn, instruction,
            "unknown register '" + name +
                "' (the assembler accepts rax..r15, eax..r15d, ax..r15w, al..r15b, "
@@ -772,7 +780,7 @@ void emitSse(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instructi
 }
 
 void emitInstruction(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& instruction,
-                     const LabelMap& labels) {
+                     const LabelMap& labels, bool allowExternal) {
   const std::string& op = instruction.mnemonic;
   if (op == "jmp") {
     cg.jmp(labelOperand(fn, instruction, labels));
@@ -833,6 +841,21 @@ void emitInstruction(CodeGen& cg, const AsmFunction& fn, const AsmInstruction& i
   }
   if (op == "call") {
     requireOperands(fn, instruction, 1);
+    const AsmOperand& callee = instruction.operands[0];
+    // A bare name that is not a register is an external C symbol: the object
+    // carries one relocation per call and the host linker fills the
+    // displacement, exactly like the `extern "C"` thunk's own call. A
+    // freestanding image has no host to resolve it, so the body is refused
+    // instead of emitting a call to nothing.
+    if (callee.kind == AsmOperand::Kind::Register && !isRegisterName(callee.name)) {
+      if (!allowExternal) {
+        reject(fn, instruction,
+               "calling the external symbol '" + callee.name +
+                   "' needs a hosted build; a freestanding image has no linker to resolve it");
+      }
+      cg.callExternal(callee.name);
+      return;
+    }
     const AsmRegister target = registerOperand(fn, instruction, 0);
     if (target.width != RegWidth::Qword) {
       reject(fn, instruction, "'call' takes a 64-bit register holding the target address");
@@ -970,7 +993,8 @@ void zeroFrameBytes(CodeGen& cg, std::int64_t disp, std::int64_t bytes) {
 // prologue stages those values, rebuilds each struct into a private frame copy,
 // loads the target-neutral body registers, and after the body converts a struct
 // result back into the target's return registers (or its hidden `sret` buffer).
-void emitAsmFunctionWithAggregates(CodeGen& cg, const AsmFunction& fn, Abi abi) {
+void emitAsmFunctionWithAggregates(CodeGen& cg, const AsmFunction& fn, Abi abi,
+                                   bool allowExternal) {
   const bool win64 = abi == Abi::Win64;
   static constexpr X64Reg kSysVArgGprs[6] = {X64Reg::Rdi, X64Reg::Rsi, X64Reg::Rdx,
                                              X64Reg::Rcx, X64Reg::R8,  X64Reg::R9};
@@ -1283,7 +1307,7 @@ void emitAsmFunctionWithAggregates(CodeGen& cg, const AsmFunction& fn, Abi abi) 
       cg.bind(labels.at(instruction.label));
       continue;
     }
-    emitInstruction(cg, fn, instruction, labels);
+    emitInstruction(cg, fn, instruction, labels, allowExternal);
   }
 
   if (returnStruct && !returnMemory) {
@@ -1331,13 +1355,13 @@ void emitAsmFunctionWithAggregates(CodeGen& cg, const AsmFunction& fn, Abi abi) 
 
 }  // namespace
 
-void emitAsmFunction(CodeGen& cg, const AsmFunction& fn, Abi abi) {
+void emitAsmFunction(CodeGen& cg, const AsmFunction& fn, Abi abi, bool allowExternal) {
   bool aggregates = fn.returnType.isStruct || fn.variadic;
   for (const ffi::TypeSpec& spec : fn.paramTypes) {
     if (spec.isStruct || spec.isCallback) aggregates = true;
   }
   if (aggregates) {
-    emitAsmFunctionWithAggregates(cg, fn, abi);
+    emitAsmFunctionWithAggregates(cg, fn, abi, allowExternal);
     return;
   }
   // The prologue saves every callee-saved register of both x86-64 ABIs and
@@ -1436,7 +1460,7 @@ void emitAsmFunction(CodeGen& cg, const AsmFunction& fn, Abi abi) {
       cg.bind(labels.at(instruction.label));
       continue;
     }
-    emitInstruction(cg, fn, instruction, labels);
+    emitInstruction(cg, fn, instruction, labels, allowExternal);
   }
 
   cg.pop(X64Reg::R15);
