@@ -2314,7 +2314,12 @@ corpus are clean.
   so no `-fPIC` pass is involved. The ELF and Mach-O writers export every
   global symbol; a COFF object marks none, so the Windows link names each
   `export fn` and `oskel_module_init` (`/EXPORT:`, or `--export-all-symbols`
-  for mingw), and `/IMPLIB:` keeps the import library beside the DLL. The own
+  for mingw), and `/IMPLIB:` keeps the import library beside the DLL. **Never
+  pass `/NOENTRY`**: it is for a resource-only DLL, and without
+  `_DllMainCRTStartup` the CRT is never initialized — `oskel_init_arena` calls
+  `_setmode(1/2, _O_BINARY)` and the arena calls `malloc`, and both read tables
+  only `_CRT_INIT` fills, so the caller died with an access violation before
+  the module body ran (`oskel.build_library_shared_windows`). The own
   linker has no `ET_DYN` writer, so `--emit-shared --linker own` is rejected
   with exit 64; `--emit-object` and `--emit-shared` are mutually exclusive.
   Tests: `oskel.build_library_shared` (Linux, the execution gate),
@@ -3251,8 +3256,15 @@ corpus are clean.
   mapped with `_get_osfhandle`; the freestanding runtime already holds the
   `CreateFileA` handle. A failed `_get_osfhandle` is the -1 the builtin turns
   into a runtime error, while `WAIT_FAILED` answers false, exactly as
-  `PlatformPosix::waitReadable` does. The helper keeps only `rbx`/`r12` and the
-  frame; it never touches the arena registers. Bare metal has no descriptor
+  `PlatformPosix::waitReadable` does. **A descriptor the CRT table does not hold
+  must be rejected before `_get_osfhandle`, in both engines**: the UCRT's
+  invalid-parameter handler is a fast fail, so `awaitReady(999999, 0)` killed
+  the process with `0xc0000409` instead of raising `wait() needs a file system`,
+  and `oskel.build_runtime_error_wait_invalid` could not even capture the VM's
+  reference message. The interpreter bounds the descriptor with `_getmaxstdio`;
+  the image emits the same two compares in `emitWindowsWaitHelper`, and
+  `_getmaxstdio` is in the own linker's UCRT import list. The helper keeps only
+  `rbx`/`r12` and the frame; it never touches the arena registers. Bare metal has no descriptor
   source and keeps the spin path.
 
 ## The editor extensions live in their own repositories

@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 11 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 11 | 1 | 54 | 18 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 6 | 12 | 1 | 54 | 19 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 18 | 0 |
 | 20 | Tooling and project | 0 | 0 | 3 | 1 | 38 | 4 |
-| | **Total** | **0** | **9** | **34** | **17** | **236** | **60** |
+| | **Total** | **0** | **9** | **35** | **17** | **236** | **61** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1181,17 +1181,20 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     also lets `tests/json_large.oskl` join the parity fixtures instead of
     staying VM-only.
 
-52. **[P1]** `oskel.build_library_shared_windows` dies with an access violation
-    on the Windows runner. The DLL and the C caller link and the process exits
-    before printing a line (`tests/build_library_shared.cmake:123`, "the
-    shared-library caller exited Access violation"; job 152101650067, and the
-    same test was already red at `6949f02e`), while the Linux and macOS halves
-    of `--emit-shared` pass. It is not a line-ending artefact: the caller is C
-    and the object is emitted, so the Windows half -- `cl /LD`, the `/EXPORT:`
-    names and the 48-byte state block the module publishes in `.data` -- is
-    where to look. Unblocked by a Windows host, or by a root-capable image with
-    `mingw-w64` and `wine64` so the cross build the AGENTS notes describe can
-    run the image locally (this sandbox has neither and cannot install them).
+52. **[P1]** `oskel.build_library_shared_windows` awaits a Windows CI run. The
+    test failed with "the shared-library caller exited Access violation" and no
+    output at all (`tests/build_library_shared.cmake:123`, job 152101650067, and
+    the same test was already red at `6949f02e`). The cause was the MSVC link:
+    `linkHostedSharedObject` passed `/NOENTRY`, the resource-only shape, so no
+    `_DllMainCRTStartup` and no `_CRT_INIT` -- and the first thing the module
+    body runs is `oskel_init_arena`, whose `_setmode(1/2, _O_BINARY)` and
+    `malloc` read tables only the CRT initializer fills. The link keeps the CRT
+    entry point now. The POSIX/mingw half of the same object was checked here
+    instead of on a Windows host: `--emit-object` under Wine, `gcc -shared` with
+    mingw-w64 and the C caller printed `export_fn library ok`, so the object,
+    the exports and the 48-byte `.data` block were never the problem -- only the
+    MSVC dialect was. Closing this needs the `windows-latest` job to run
+    `oskel.build_library_shared_windows` green.
 
 53. **[P2] The `std.zstd` encoder stops at Huffman literals.**
     `encode` writes raw, RLE and compressed blocks whose only content is a
@@ -1316,6 +1319,19 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     before its refusal; the x86-64 fusion would have to do the same in
     `lower.cpp`. Until then a fixture cannot compare that position between the
     two images.
+
+67. **[P2] Node's WASI cannot list a directory on Windows.** uvwasi compiles
+    `fd_readdir` out when `_WIN32` is defined (`UVWASI_FD_READDIR_SUPPORTED` is
+    POSIX-only), so `std.fs.dir.listDir` and `removeTree` cannot run under
+    `tests/run_wasm_wasi.cjs` there and `oskel.build_wasm_fs_wasi` is
+    registered on POSIX only. `hosts/wasm/wasi.mjs` now answers `null` for a
+    listing the host refuses instead of an empty array, so the module raises
+    `cannot list directory '<path>'` instead of silently reporting an empty
+    directory and leaving a non-empty `removeTree` behind. The same module code
+    stays covered on Windows through `oskel.build_wasm_fs`, whose `node:fs`
+    adapter lists a directory on every platform. Unblocked by uvwasi
+    implementing `fd_readdir` for Windows (or by a WASI host that does); then
+    the test leaves the `NOT WIN32` guard in `CMakeLists.txt`.
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
 1. **[P2]** `Value::equals` for `Array`/`Map` uses a `visited` vector with a

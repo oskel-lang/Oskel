@@ -238,6 +238,17 @@ void emitWindowsWaitHelper(CodeGen& code, CodeGen::Label label, bool hosted, boo
   code.bind(loop);
   code.movFromMem(X64Reg::R10, X64Reg::Rbx, 0);
   if (hosted) {
+    // `_get_osfhandle` fast-fails on a descriptor the CRT table does not hold,
+    // so the range is checked first: the wait hook answers -1, which `$wait`
+    // reports as a runtime error instead of killing the process.
+    code.cmpImm32(X64Reg::R10, 0);
+    code.jcc(Jcc::Lt, failReturn);
+    code.movToMem(X64Reg::Rbp, kHandle, X64Reg::R10);
+    code.callExternal("_getmaxstdio");
+    code.movReg32(X64Reg::Rax, X64Reg::Rax);
+    code.movFromMem(X64Reg::R10, X64Reg::Rbp, kHandle);
+    code.cmpReg(X64Reg::R10, X64Reg::Rax);
+    code.jcc(Jcc::Ge, failReturn);
     code.movReg(X64Reg::Rcx, X64Reg::R10);
     code.callExternal("_get_osfhandle");
     code.cmpImm32(X64Reg::Rax, -1);

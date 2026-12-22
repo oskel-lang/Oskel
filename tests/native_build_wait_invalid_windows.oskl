@@ -1,0 +1,19 @@
+// A descriptor Windows cannot map is the VM's invalid-descriptor error.
+//
+// Windows maps a CRT descriptor to its kernel handle before waiting, and an
+// out-of-range descriptor used to reach `_get_osfhandle`, whose
+// invalid-parameter handler fast-fails the process (`0xc0000409`) instead of
+// answering -1. Both engines now reject it before the call, so `$wait` raises
+// `wait() needs a file system`. An async body reports a raise as the awaited
+// error value (PHASE 11.2.7), which is what the fixture prints; the image used
+// to report the bare-metal "not supported on this target" wording instead. The
+// POSIX half of the same hook is `native_build_wait_invalid_posix`.
+async fn main(): void {
+  let raised: any = await awaitReady(999999, 0);
+  print("isError=" + str(isError(raised)));
+  if (isError(raised)) {
+    print("message=" + raised.message);
+  }
+}
+
+main();

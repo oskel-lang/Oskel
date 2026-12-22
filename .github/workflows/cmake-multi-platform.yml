@@ -296,9 +296,11 @@ jobs:
     # `OSKEL_GC_STRESS` collects at every safe point instead of when enough
     # objects were allocated, so a missed root (an object the collector frees
     # while a value still points at it) shows up here instead of months later.
-    # The two fixtures labelled `gc-stress-slow` build ~200k objects one at a
-    # time, which is quadratic under this mode, so they are excluded; every
-    # other test runs unchanged.
+    # The fixtures labelled `gc-stress-slow` build their structures one object
+    # at a time -- `std.compress`, `std.zstd` and the `ui_virtual_views` tree --
+    # which is quadratic under this mode, so they are excluded; every other test
+    # runs unchanged. A new fixture of that shape belongs in the `CMakeLists.txt`
+    # label list, not in a skip here.
     name: GC stress (ubuntu-latest)
     if: github.event.action != 'closed'
     runs-on: ubuntu-latest

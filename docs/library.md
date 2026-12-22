@@ -69,8 +69,15 @@ relocation — so the host C compiler closes it:
 |------|---------|
 | Linux | `$CC -shared -o libx.so obj.o -Wl,-soname,libx.so -pthread -lm` |
 | macOS | `$CC -dynamiclib -arch x86_64 -o libx.dylib obj.o -pthread -lm` |
-| Windows (MSVC) | `cl /MT /LD obj.o /Fe:x.dll /link /DLL /NOENTRY /IMPLIB:x.lib /EXPORT:<name> ...` |
+| Windows (MSVC) | `cl /MT /LD obj.o /Fe:x.dll /link /DLL /IMPLIB:x.lib /EXPORT:<name> ...` |
 | Windows (mingw) | `$CC -shared -o x.dll obj.o -Wl,--export-all-symbols -lws2_32` |
+
+The MSVC link deliberately keeps the CRT entry point (`_DllMainCRTStartup`):
+`/NOENTRY` is for a resource-only DLL, and without the entry the runtime the
+emitted code uses is never initialized — `oskel_init_arena`'s
+`_setmode(1, _O_BINARY)` and the arena's `malloc` both read tables `_CRT_INIT`
+fills, so a `/NOENTRY` DLL crashed its caller with an access violation before
+the module body ran.
 
 The ELF and Mach-O writers export every global symbol, so the exported names
 are the object's own. A **COFF object does not mark its exports**, so the

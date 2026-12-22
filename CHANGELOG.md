@@ -389,6 +389,44 @@ may change between minor versions.
   encoding needs no stack size, so a frame of any size is described exactly. The
   x86-64 object and image stay byte for byte.
 ### Fixed
+- **A Windows shared library initializes its C runtime.**
+  `oskel build --mode hosted --emit-shared` linked the DLL with `cl /LD` and
+  `/NOENTRY`, which is the resource-only shape: no `_DllMainCRTStartup`, so
+  `_CRT_INIT` never ran and the tables `_setmode` and `malloc` read were
+  uninitialized. The caller died with an access violation before the module body
+  ran, which is what `oskel.build_library_shared_windows` reported. The link now
+  keeps the CRT entry point; the POSIX and macOS halves were already correct.
+- **An invalid descriptor is a runtime error on Windows, not a process kill.**
+  `Platform::waitReadable` maps each CRT descriptor with `_get_osfhandle`, and
+  the UCRT's invalid-parameter handler is a fast fail, so `awaitReady(999999, 0)`
+  ended the VM with `0xc0000409` instead of raising `wait() needs a file system`
+  -- `oskel.build_runtime_error_wait_invalid` failed on every Windows runner
+  because the harness could not even capture the VM's reference message. Both
+  halves now reject a descriptor outside the CRT table before the call: the
+  interpreter bounds it with `_getmaxstdio` (`src/core/platform_posix.cpp`),
+  and the x86-64 image emits the same two compares in `emitWindowsWaitHelper`,
+  whose `-1` reaches `$wait` as the runtime error. `_getmaxstdio` joins the own
+  linker's UCRT imports. The fixture became
+  `tests/native_build_wait_invalid_windows.oskl`, a VM/image parity run
+  (`oskel.build_binary_native_build_wait_invalid_windows`) that prints the
+  awaited error value instead of exiting 70: an async body reports a raise as
+  the error it settles its future with, which is the only way both engines can
+  be compared on that path.
+- **The GC stress job runs the fixtures that are quadratic under a collection
+  per safe point.** `142_std_compress`, `144_std_zstd` and the three
+  `ui_virtual_views` variants build their structures one object at a time, so
+  the stress run spent its 1500 s CTest timeout on them (and the WebAssembly
+  variant failed at the 60 s the harness gives the VM reference run). They carry
+  the `gc-stress-slow` label the job already filters on, so the rest of the
+  suite still runs under `OSKEL_GC_STRESS`.
+- **A WASI host that cannot list a directory no longer looks like an empty
+  one.** uvwasi compiles `fd_readdir` out on Windows, and
+  `hosts/wasm/wasi.mjs` answered `[]`, which made `std.fs.dir.removeTree` leave
+  a non-empty directory behind and `listDir` report nothing. The adapter answers
+  `null` -- the "cannot list" answer -- so the module raises
+  `cannot list directory '<path>'`. `oskel.build_wasm_fs_wasi` is registered on
+  POSIX only for that reason; `oskel.build_wasm_fs` covers the same module code
+  through `node:fs` on every platform (BACKLOG §6 item 67).
 - **An empty class instance prints `Empty {}` on every engine.** The VM
   produced `Empty {}}` (a doubled closing brace) and the x86-64 and
   WebAssembly printers produced `Empty {  }` (the empty-map padding), while a
