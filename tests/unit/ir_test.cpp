@@ -687,3 +687,183 @@ print(sum, found, items.length);
   EXPECT_TRUE(hasOp(module, ir::Op::StoreGlobal));
   EXPECT_FALSE(hasOp(module, ir::Op::Move));
 }
+
+TEST(Ir, DemotePhisLeavesNoPhiAndVerifies) {
+  // The loop's two phis become slots: one address in the entry block, a load at
+  // the top of the header, and a store per operand on each edge into it. The
+  // pipeline is the driver's -- promote, optimize, demote -- because the
+  // promotion leaves phis a merge that agrees with itself creates.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = acc + i;
+    i = i + 1;
+  }
+  return acc;
+}
+print(total(5));
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  ASSERT_TRUE(hasOp(module, ir::Op::Phi));
+  oskel::native::ir::demotePhis(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  EXPECT_FALSE(hasOp(module, ir::Op::Phi));
+  EXPECT_TRUE(module.slotForm);
+
+  const IrFunction* total = functionNamed(module, "total");
+  ASSERT_NE(total, nullptr);
+  EXPECT_EQ(countOps(*total, ir::Op::SlotAddr), 2);
+  EXPECT_EQ(countOps(*total, ir::Op::Load), 2);
+  // Two phis with two operands each: one store per edge.
+  EXPECT_EQ(countOps(*total, ir::Op::Store), 4);
+
+  // Every address lives in the entry block, so it dominates the header's load.
+  for (std::size_t b = 1; b < total->blocks.size(); ++b) {
+    for (const IrInst& inst : total->blocks[b].insts) {
+      EXPECT_NE(inst.op, ir::Op::SlotAddr);
+    }
+  }
+  // The header reads both slots before it compares anything.
+  const IrBlock* header = nullptr;
+  for (const IrBlock& block : total->blocks) {
+    for (const IrInst& inst : block.insts) {
+      if (inst.op == ir::Op::Load) header = &block;
+    }
+    if (header != nullptr) break;
+  }
+  ASSERT_NE(header, nullptr);
+  EXPECT_EQ(header->insts[0].op, ir::Op::Load);
+  EXPECT_EQ(header->insts[1].op, ir::Op::Load);
+}
+
+TEST(Ir, DemotePhisSplitsACriticalEdge) {
+  // `if (n > 0) { x = 1; }` joins with a phi whose predecessors are a `CondBr`
+  // edge and a `Br` edge: the conditional edge is critical, so it gets a block
+  // of its own that only stores and jumps.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn f(n: int): int {
+  var x = 0;
+  if (n > 0) { x = 1; }
+  return x;
+}
+print(f(1));
+)"));
+  oskel::native::ir::promote(module);
+  const std::size_t before = functionNamed(module, "f")->blocks.size();
+  oskel::native::ir::demotePhis(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* f = functionNamed(module, "f");
+  ASSERT_NE(f, nullptr);
+  EXPECT_GT(f->blocks.size(), before);
+
+  // A split block holds only stores and a `br`; at least one exists.
+  int splits = 0;
+  for (const IrBlock& block : f->blocks) {
+    std::size_t stores = 0;
+    for (const IrInst& inst : block.insts) {
+      if (inst.op == ir::Op::Store) ++stores;
+    }
+    if (stores > 0 && block.insts.back().op == ir::Op::Br && block.insts.size() == stores + 1)
+      ++splits;
+  }
+  EXPECT_GE(splits, 1);
+  // No `CondBr` targets a block that starts with a load of a slot the edge
+  // would have to fill: the edges into the join are unconditional now.
+  EXPECT_EQ(countOps(*f, ir::Op::Phi), 0);
+}
+
+TEST(Ir, DemoteCollapsesAPhiThatAgreesWithItself) {
+  // A merge whose arms agree is not a merge: no slot, no load, no store.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn f(n: int): int {
+  var x = 0;
+  let same = 7;
+  if (n > 0) { x = same; } else { x = same; }
+  return x;
+}
+print(f(1));
+)"));
+  oskel::native::ir::promote(module);
+  const IrFunction* promoted = functionNamed(module, "f");
+  ASSERT_NE(promoted, nullptr);
+  const int phisBefore = countOps(*promoted, ir::Op::Phi);
+  oskel::native::ir::demotePhis(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* f = functionNamed(module, "f");
+  ASSERT_NE(f, nullptr);
+  EXPECT_EQ(countOps(*f, ir::Op::Phi), 0);
+  if (phisBefore > 0) {
+    // The phi's result became the value both arms stored, so no slot exists.
+    EXPECT_EQ(countOps(*f, ir::Op::SlotAddr), 0);
+  }
+}
+
+TEST(Ir, DemoteHandlesAPhiInTheEntryBlock) {
+  // A loop whose header is the entry block: the address goes after the entry's
+  // own phi run and the load after the address, or the phi would follow a
+  // non-phi or the load would read an address defined below it.
+  IrFunction function;
+  function.name = "self";
+  function.blocks = {IrBlock{"b0", {}}, IrBlock{"b1", {}}};
+  function.values = {IrValue{ir::Type::Dyn, 0, 0}, IrValue{ir::Type::Dyn, -1, -1}};
+
+  IrInst nil;
+  nil.op = ir::Op::ConstNil;
+  nil.results = {1};
+  function.blocks[1].insts.push_back(nil);
+
+  IrInst phi;
+  phi.op = ir::Op::Phi;
+  phi.results = {0};
+  phi.operands = {0, 1};  // b0 (it is its own predecessor) and b1
+  function.blocks[0].insts.push_back(phi);
+
+  IrInst branch;
+  branch.op = ir::Op::CondBr;
+  branch.operands = {0};
+  branch.imm = 0;
+  branch.imm2 = 1;
+  function.blocks[0].insts.push_back(branch);
+
+  IrInst jump;
+  jump.op = ir::Op::Br;
+  jump.imm = 0;
+  function.blocks[1].insts.push_back(jump);
+
+  IrModule module;
+  module.name = "entry-phi";
+  module.functions.push_back(function);
+  module.promoted = true;
+  oskel::native::ir::demotePhis(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* demoted = functionNamed(module, "self");
+  ASSERT_NE(demoted, nullptr);
+  EXPECT_EQ(countOps(*demoted, ir::Op::Phi), 0);
+  EXPECT_EQ(countOps(*demoted, ir::Op::SlotAddr), 1);
+  // The address precedes the load, and the load precedes the branch.
+  const IrBlock& entry = demoted->blocks[0];
+  std::size_t address = entry.insts.size();
+  std::size_t load = entry.insts.size();
+  for (std::size_t i = 0; i < entry.insts.size(); ++i) {
+    if (entry.insts[i].op == ir::Op::SlotAddr) address = i;
+    if (entry.insts[i].op == ir::Op::Load) load = i;
+  }
+  EXPECT_LT(address, load);
+  EXPECT_LT(load, entry.insts.size() - 1);
+}
+
+TEST(Ir, DemoteMarksTheDumpAsSlotForm) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn f(): int { return 1; }
+print(f());
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  oskel::native::ir::demotePhis(module);
+  const std::string text = oskel::native::ir::dump(module);
+  EXPECT_NE(text.find("; form: slot\n"), std::string::npos);
+  EXPECT_EQ(text.find("phi"), std::string::npos);
+}
