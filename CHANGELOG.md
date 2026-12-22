@@ -477,6 +477,11 @@ may change between minor versions.
   encoding needs no stack size, so a frame of any size is described exactly. The
   x86-64 object and image stay byte for byte.
 ### Fixed
+- **A canonical member spelling compiled as a call and was rejected as a
+  value.** `"12".parseIntAtByte(0)` resolved the alias, but
+  `let f = "12".parseIntAtByte` was reported as `type 'string' has no member
+  'parseIntAtByte'`, because type inference checked the raw name against the
+  builtin vocabulary. It resolves the alias first now.
 - **The x86-64 bound-method table bound the wrong body for a string method.**
   The binder's string list carried 22 of `include/native/methods.h`'s 24 names,
   and the selector fallthrough answered `parseIntAt` and `parseDoubleAt` with
