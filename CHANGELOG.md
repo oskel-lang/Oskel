@@ -10,6 +10,18 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`oskelp build` reports what it does and can drive the linker.** A build that
+  runs prints `compiling <name> (target ..., mode ...)` before the compiler
+  starts and `built <artifact> (<size>, <time>)` after it, instead of staying
+  silent until it exits; `--verbose` adds the resolution steps, the exact
+  compiler and linker command lines, each phase's time and the input count.
+  `--linker own` emits a relocatable object with `oskelc --emit-object` and
+  closes it with `oskelld`, reporting the link as its own phase, and
+  `--emit-object` stops at `target/<name>.o` (`.obj` on Windows) for a C caller
+  to link. Both imply `--mode hosted` when no mode is named; `run --native`
+  accepts the same `--linker`. The cache entry now records the linker and the
+  emitted artifact kind, so changing either rebuilds. `oskelp` finds `oskelld`
+  through `$OSKELLD`, beside `$OSKELC`/`$OSKEL`, then on `PATH`.
 - **The whole CTest suite runs on the AOT IR emitter.** `$OSKEL_IR_EMIT=1 ctest`
   passes every registered test (1625 today), the precondition for making the IR
   body the default. Six gaps
