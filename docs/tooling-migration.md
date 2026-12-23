@@ -141,8 +141,9 @@ cannot execute.
 
 `tools/oskelp` and `tools/oskeldoc` are already Oskel, and `tools/bindgen`
 joined them: its C parser and both generators (`bindgen.cpp`, `cxxbind.cpp`,
-`bindgen_main.cpp`) were replaced by `tools/bindgen/src/bindgen/*.oskl`, with the
-same launcher shape. `oskelint` still links the engine for `builtinNames()`.
+`bindgen_main.cpp`) were replaced by `tools/bindgen/src/bindgen/*.oskl`; the
+three tools ship one `tools/tool_main.cpp` bootstrap, compiled per tool.
+`oskelint` still links the engine for `builtinNames()`.
 
 ## Migration rules
 

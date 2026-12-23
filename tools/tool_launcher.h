@@ -1,9 +1,10 @@
 #pragma once
 
 // The bootstrap shared by the tools whose implementation is written in Oskel
-// (`oskelp`, `oskeldoc`). The executable only locates the engine and the tool's
-// source tree, then replaces itself with `oskel --no-jit <main.oskl> <args>`.
-// One copy of the path logic keeps the two tools from drifting apart.
+// (`oskelp`, `oskeldoc`, `bindgen`). The executable only locates the engine and
+// the tool's source tree, then replaces itself with
+// `oskel --no-jit <main.oskl> <args>`. One copy of the path logic keeps the
+// tools from drifting apart; `tools/tool_main.cpp` is compiled once per tool.
 
 #include <cerrno>
 #include <cstdlib>
@@ -28,7 +29,7 @@ namespace oskel_tool_launcher {
 namespace fs = std::filesystem;
 
 struct Config {
-  const char* name;            // "oskelp", "oskeldoc"
+  const char* name;            // "oskelp", "oskeldoc", "bindgen"
   const char* sourceEnv;       // "OSKELP_SOURCE_DIR", ...
   const char* buildSourceDir;  // the build tree, or null
   const char* mainModule;      // "oskelp/main.oskl", ...

@@ -10,9 +10,9 @@ for.
 | `oskel` | The development engine: VM, REPL, JIT, `oskel build` and `oskel fmt`. | yes |
 | `oskelc` | The host compiler: front end plus AOT backend, no interpreter. | no |
 | `oskelld` | The project's own linker, over the same ELF/PE/Mach-O writers. | no |
-| `bindgen` | C header to Oskel `extern "C"` module. Oskel program + launcher. | yes (launcher) |
-| `oskelp` | The project and package manager. Oskel program + launcher. | yes (launcher) |
-| `oskeldoc` | The documentation generator. Oskel program + launcher. | yes (launcher) |
+| `bindgen` | C header to Oskel `extern "C"` module. Oskel program + shared bootstrap. | yes (bootstrap) |
+| `oskelp` | The project and package manager. Oskel program + shared bootstrap. | yes (bootstrap) |
+| `oskeldoc` | The documentation generator. Oskel program + shared bootstrap. | yes (bootstrap) |
 | `oskelint` | The linter. | yes (reads the builtin table) |
 | `oskel-fmt` | The formatter, also reachable as `oskel fmt`. | no |
 | `oskel-lsp` | The language server over stdin/stdout. | no |
@@ -81,8 +81,9 @@ for the flags and [linker.md](linker.md) for the design.
 
 A full `build.sh` or CMake build also produces `bindgen` (`bindgen.exe` on
 Windows) next to the engine. The implementation is the Oskel program in
-`tools/bindgen/src`; the executable is a small launcher that runs it on the VM,
-the same way `oskelp` and `oskeldoc` do. It reads a C header and writes an
+`tools/bindgen/src`; the executable is the shared bootstrap
+(`tools/tool_main.cpp`) that runs it on the VM, the same way `oskelp` and
+`oskeldoc` do. It reads a C header and writes an
 Oskel `extern "C"` module, so a C library can be called from Oskel without
 writing the signatures by hand:
 
@@ -94,7 +95,7 @@ With CMake it is built as `build-cmake/bindgen`, and with the manual build it is
 a second command that needs `oskel` beside it (or on `PATH`):
 
 ```sh
-g++ -std=c++17 -O2 -Wall -Wextra -o build/bindgen tools/bindgen_launcher.cpp
+g++ -std=c++17 -O2 -Wall -Wextra -DOSKEL_TOOL_BINDGEN -o build/bindgen tools/tool_main.cpp
 ```
 
 The launcher finds the Oskel source tree beside `build/`; set
@@ -109,8 +110,9 @@ skipped, and [cxxbind.md](cxxbind.md) for the C++ bridge (`bindgen --cxx`).
 lockfile, dependency resolution (path and local-registry) and the
 `new`/`init`/`add`/`remove`/`publish`/`yank`/`update`/`outdated`/`build`/
 `run`/`check`/`test`/`bench`/`metadata` workflow. The implementation is the
-Oskel program in `tools/oskelp/src`; the `oskelp` executable is a small launcher
-that runs it on the VM, and the installed package ships the source under
+Oskel program in `tools/oskelp/src`; the `oskelp` executable is the shared
+bootstrap (`tools/tool_main.cpp`) that runs it on the VM, and the installed
+package ships the source under
 `share/oskelp/src`. It drives `oskel` and `oskelc` as child processes, so the
 engine carries no project or dependency policy:
 
@@ -153,7 +155,7 @@ is an ordinary program and `oskelp test` uses its exit code.
 
 `oskeldoc` renders the documentation comments of Oskel modules to Markdown, or
 to the JSON model the compiler produces. The implementation is the Oskel
-program in `tools/oskeldoc/src`; the executable is a small launcher that runs
+program in `tools/oskeldoc/src`; the executable is the shared bootstrap that runs
 it on the VM, and the installed package ships the source under
 `share/oskeldoc/src`. The compiler stays the only parser: the tool asks
 `oskel --docs-json` for each module and renders the model.

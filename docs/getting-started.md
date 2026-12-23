@@ -108,13 +108,13 @@ g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskelc \
 g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskelld \
     src/oskelld.cpp src/core/*.cpp src/frontend/*.cpp src/frontend/native/*.cpp
 
-# the project and package manager (a launcher for the Oskel implementation)
-g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskelp \
-    tools/oskelp_launcher.cpp
+# the project and package manager (the shared bootstrap for the Oskel tools)
+g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -DOSKEL_TOOL_OSKELP \
+    -o build/oskelp tools/tool_main.cpp
 
-# the documentation generator (a launcher for the Oskel implementation)
-g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskeldoc \
-    tools/oskeldoc_launcher.cpp
+# the documentation generator (the same bootstrap, its own tool selection)
+g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -DOSKEL_TOOL_OSKELDOC \
+    -o build/oskeldoc tools/tool_main.cpp
 
 # the formatter (front end only, no interpreter)
 g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskel-fmt \
