@@ -1,7 +1,8 @@
-// The AOT IR emitter's fourth slice: the runtime rows (docs/aot-ir.md §13.6).
+// The AOT IR emitter's fifth slice: the runtime rows (docs/aot-ir.md §13.7).
 //
-// Three shapes the earlier slices could not express, each one a place where the
-// IR has to reproduce an ABI contract the bytecode emitter already had:
+// Two shapes the earlier slices could not express, plus the variadic proto
+// §13.6 landed, each one a place where the IR has to reproduce an ABI contract
+// the bytecode emitter already had:
 //
 //   * `args()` -- the root chunk builds the argument array from the `(argc,
 //     argv)` the process entry handed `main`, across the global table's

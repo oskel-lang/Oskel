@@ -7930,6 +7930,11 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
 
 void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
   const ir::Function& body = irFunctionOf(fn);
+  // A variadic proto takes `numParams - 1` or more arguments and the last
+  // parameter slot holds the packed extras, so the prologue is the bytecode
+  // path's: `packRest` (shared with it) turns `argc - fixed` window words into
+  // an array and the body reads it as an ordinary parameter.
+  const int fixedParams = body.numParams - (body.variadic ? 1 : 0);
   const IrFrame layout = irFrameOf(body);
   const int fileRegisters = layout.slots() > 0 ? layout.slots() : 1;
   const std::size_t fnStart = cg.code().size();
@@ -7992,7 +7997,9 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
     // Both entries share one body and one epilogue, so both prologues reserve
     // the same frame -- the self word included.
     emitFunctionPrologue(cg, fileRegisters, frame.fileLocals, 0, false);
-    for (int i = 0; i < body.numParams && i < static_cast<int>(body.params.size()); ++i) {
+    // A variadic proto never takes this entry (`scalarSignature` refuses it), so
+    // `fixedParams` is its whole parameter list here.
+    for (int i = 0; i < fixedParams && i < static_cast<int>(body.params.size()); ++i) {
       const int slot = body.params.at(static_cast<std::size_t>(i));
       cg.movImmToMem(kFileBase, slotOffset(slot), static_cast<std::int64_t>(AotTag::Int));
       cg.movToMem(kFileBase, slotOffset(slot) + kSlotPayload, kScalarArgRegs[i]);
@@ -8005,17 +8012,21 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
   // registers.
   cg.bind(protoEntry.at(&fn));
   emitFunctionPrologue(cg, fileRegisters, frame.fileLocals, 0, false);
-  if (frame.writesSelf) {
-    cg.movToMem(kFileBase, selfSlotOffset(fileRegisters, frame.fileLocals), X64Reg::Rdx);
+  if (selfLocals != 0) {
+    cg.movToMem(kFileBase, selfSlotOffset(fileRegisters, selfLocals), X64Reg::Rdx);
   }
   // The arity guard, worded exactly as the bytecode path and the hosted engine
   // word it; the count is the only dynamic part. A variadic proto accepts its
   // fixed count or more, because the last parameter takes the packed extras.
-  const int fixedParams = body.numParams - (body.variadic ? 1 : 0);
   {
     CodeGen::Label arityOk = cg.newLabel();
-    cg.cmpImm32(X64Reg::Rsi, fixedParams);
-    cg.jcc(body.variadic ? Jcc::Ge : Jcc::Eq, arityOk);
+    if (body.variadic) {
+      cg.cmpImm32(X64Reg::Rsi, fixedParams);
+      cg.jcc(Jcc::Ge, arityOk);
+    } else {
+      cg.cmpImm32(X64Reg::Rsi, body.numParams);
+      cg.jcc(Jcc::Eq, arityOk);
+    }
     const std::string expected = std::to_string(fixedParams) +
                                  (fixedParams == 1 ? " argument" : " arguments") +
                                  (body.variadic ? " or more" : "");
@@ -8066,8 +8077,9 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
     }
   }
   // A variadic proto packs its extras into an array and binds it to the last
-  // parameter. `rdi`/`rsi` still hold `args`/`argc` (the copy loop only read
-  // them), so the first extra is `args - 16 * fixedParams`.
+  // parameter. The copy loop only read `rdi`/`rsi`, so they still hold the
+  // window and the count: the first extra is `args - 16 * fixed` and there are
+  // `argc - fixed` of them.
   if (body.variadic) {
     cg.subRegImm32(X64Reg::Rdi, static_cast<std::int32_t>(kSlotSize * fixedParams));
     cg.subRegImm32(X64Reg::Rsi, fixedParams);

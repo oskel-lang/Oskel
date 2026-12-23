@@ -1466,15 +1466,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `member.get`/`set` and `iter`, which is the whole container surface, and the
     closure slice on top of that (§13.5): a `closure` with captures,
     `upval.get`/`upval.set` and the cell a captured local lives in (`local.decl`
-    binds a fresh cell; `load`/`store` go through it). Over the 419 fixtures
-    this host runs on the VM, 213 print identically, 209 are refused by name
-    with exit 65 and none diverges; a variadic proto (75, whose packed-extras
-    parameter is a second entry ABI), the unbound class method body (63) and
-    `args` (7) are the next rows. The runtime slice landed on top of that
-    (§13.6): `args()`, a variadic proto and the unbound class method body, plus
-    the shared method-table builder and the `oskel_bound_call` a fused method
-    call now emits, so a shared table's unbound body is reachable from an IR
-    image. The corpus
+    binds a fresh cell; `load`/`store` go through it). The variadic slice
+    (§13.6) added no IR instruction at all: the packing stays in the shared
+    entry (`packRest`), the prologue writes the array into the last parameter
+    slot, and only the fixed parameters are copied out of the window. The
+    runtime slice landed on top of that (§13.7): `args()` and the unbound class
+    method body, plus the shared method-table builder and the `oskel_bound_call`
+    a fused method call now emits, so a shared table's unbound body is reachable
+    from an IR image. The corpus
     sweep that measured this is what found two defects the slice's own fixture
     could not see: the x86-64 string binder table was two names short of
     `include/native/methods.h` (the selector fallthrough answered

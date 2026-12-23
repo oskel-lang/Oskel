@@ -503,10 +503,12 @@ not cover yet:
    `iter`, `in`; gate: the array and string fixtures.
 3. **closure slice** -- `closure` with captures, `upval.get`/`upval.set` and
    the cell a captured local lives in (done, §13.5).
-4. **runtime slice** -- a variadic proto, an unbound class method body, `args`
-   and the rest of the builtin seeds; gate: the corpus, which is where the
-   contract above starts to apply. **Landed** (§13.6), including the shared
-   method table's builder and the `oskel_bound_call` a fused site emits.
+4. **variadic slice** -- a proto whose last parameter packs the extras, with the
+   arity guard the bytecode path words (done, §13.6).
+5. **runtime slice** -- an unbound class method body, `args` and the rest of the
+   builtin seeds; gate: the corpus, which is where the contract above starts to
+   apply. **Landed** (§13.7), including the shared method table's builder and
+   the `oskel_bound_call` a fused site emits.
 
 A row the current slice does not implement is a **dedicated message and exit
 65**, never a mis-compiled image: that is the same rule the bytecode backend
@@ -660,10 +662,54 @@ a capture whose binding is reassigned after the closure was created. The
 harness's "row outside the slice" sample moved with it: the capturing closure it
 used was this slice's row, so it is now a class whose method table is shared.
 
-### 13.6 The runtime slice, as landed
+### 13.6 The variadic slice, as landed
 
-The fourth slice lowers the three rows §13.5 left, and with them the class
-surface the corpus uses most:
+The fourth slice lowers a variadic proto, and it is the first one that adds
+**no IR instruction at all**. A `rest...` parameter is an ordinary array at run
+time, so the body the lift produces is the body any function with an array
+parameter produces; what the slice had to get right is the *prologue*, and the
+answer was to keep the bytecode path's.
+
+* **The packing stays in the shared entry.** `packRest` turns `argc - fixed`
+window words into an array and the prologue writes it into the register the
+last parameter slot names, exactly as the bytecode path does. Modelling the
+packed array as an IR instruction would have been the alternative, and it buys
+nothing: `packRest` is a loop, it allocates, and no optimization here can see
+through either.
+* **The arity guard accepts `fixed` or more and says so.** `cmp rsi, fixed`
+  with `jge` where a non-variadic proto gets `je`, and the message is
+  `<name>() expects <fixed> argument(s) or more` -- the same expression the
+  bytecode path builds, because `arityFail` appends only the dynamic
+  `, got N`.
+* **Only the fixed parameters are copied.** The window copy loop stops at
+  `fixed`, so the rest slot is written by the packing rather than by
+  `args[fixed]`, which is a window word the caller never filled when the call
+  passed exactly `fixed` arguments.
+
+A shape that does *not* exist, and is worth writing down because it looks like
+it should: a rest array cannot be forwarded into another variadic call. The
+checker refuses `total(parts)` with `cannot assign 'array' to 'int' in argument
+1 of 'total'`, there is no spread operator, so a variadic function that
+delegates has to index its array or pass explicit extras. The compiler's rule
+is the reason the IR needs no "expand this array into the window" instruction.
+
+Measured over the corpus: **288 print identically, 134 are refused by name and 0
+diverge**. Slice 3 left 209 refusals and 75 of them were this row; the 134 that
+remain are an unbound class method body (63), `args()` (7) and the 64 backend
+refusals that fire without `$OSKEL_IR_EMIT` at all (`std.thread`, `dlopen`,
+`std.internal.net`, `export fn`, `std.clib`, an unresolved `extern "C"` symbol,
+an asm diagnostic). The next slice (§13.7) lowers the first two.
+
+The gate gains `ir_emitter_variadic`: zero, one and many extras, no fixed
+parameter at all, the rest array indexed, measured, iterated, summed and
+printed, a variadic method on a class instance, a variadic proto whose closure
+captures both a fixed parameter and its rest array, and a variadic function
+called from inside a `map` callback.
+
+### 13.7 The runtime slice, as landed
+
+The fifth slice lowers the two rows §13.5 left once §13.6 took the variadic
+proto, and with them the class surface the corpus uses most:
 
 * **`args()`** -- the root chunk reads the `(argc, argv)` the process entry
   handed `main` into two scratch local slots, because the global table's
@@ -671,10 +717,6 @@ surface the corpus uses most:
   slot)` once. The IR root homes every bytecode local in its own value slot, so
   nothing else uses the frame's local region and the two scratch slots cost
   nothing a value owns.
-* **A variadic proto** -- the arity guard accepts `>= fixedParams` and words the
-  message ` or more`; the fixed arguments are copied as usual and the tail goes
-  through `oskel_pack_rest(args - 16 * fixed, argc - fixed)` into the last
-  parameter's slot.
 * **An unbound class method body, and the shared table that stores it** -- the
   builder checks the hidden cache slot and answers the cached table on every
   construction after the first; its `Closure`s carry `numParams + 1` and no
@@ -705,12 +747,19 @@ Three rules the slice had to follow, each of which is a divergence first:
   already passes 0 for a bytecode site with no entry); the helper's publish path
   is a no-op then. Giving the IR its own inline caches is a later slice.
 
-Measured over the corpus with the flag on (see §15 for the sweep command): the
-numbers are in §15's phase row; the parity gate below is what pins it. Each
-fixture's CTest compares the VM, the bytecode image and the IR image, and the
-harness's refusal sample moved to the one row §13.2 still records as unlowered:
-a **Windows** destination, refused by name because the IR bodies do not publish
-the `.pdata`/`.xdata` ranges yet. Building the same fixture as a Windows object
+Measured over the corpus -- every `tests/*.oskl`, run on the VM, as a bytecode
+image and as an IR image, comparing stdout and the exit code -- **376 print
+identically, none diverges, and no file is refused by the IR emitter**. The 105
+the sweep cannot compare are refused by the *destination* before a body is
+emitted (`std.thread`, `dlopen`, SQLite, `std.internal.net`, SDL, `export fn`
+and the fixtures that are compile errors on purpose), and the three
+`native_build_asm*` files are the documented exception the VM cannot run at all
+(`asm function ... requires a native build`, exit 70).
+
+Each fixture's CTest compares the three runs, and the harness's refusal sample
+moved to the one row §13.2 still records as unlowered: a **Windows**
+destination, refused by name because the IR bodies do not publish the
+`.pdata`/`.xdata` ranges yet. Building the same fixture as a Windows object
 reaches that refusal on every host, so it does not need a Windows runner.
 
 ## 14. Dumping the IR (`--emit-ir`)
@@ -770,7 +819,7 @@ compile does not build it and the shipped image is unchanged.
 |---|---|---|
 | 0 | `perf record` on the 35 s lowering (BACKLOG §6 item 68) and a runtime profile of `classes`/`arrays` | **done for the lowering**: `gprof` named two quadratic passes, both fixed, 35 847 ms -> 1 722 ms with a byte-identical object (§6 #68 is closed). The runtime half of the profile is still open. |
 | 1a | the lift + the verifier + `--emit-ir`, memory SSA, no emitter | **done**: every fixture in `tests/`, `examples/` and `std/` lifts and verifies (`ir_test`, `emit_ir`); 342 600 lines of IR for `native_build_ui.oskl` in 1.1 s |
-| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag (**the scalar slice is done**, §13.3, **the collection slice**, §13.4, **the closure slice**, §13.5, **and the runtime slice**, §13.6) | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: `ir_emitter.<fixture>` over nine fixtures (scalars, collections, closures and their cells, `args()`/variadics/unbound class methods, nested control flow, the four iterables, the string and collection method surfaces, structural equality, the `At` pair) with the VM, the bytecode image and the IR image byte for byte, plus a named refusal (a Windows destination) for a row outside the slice; `message_parity`, `builtin_catalogue`, `method_parity` green (the last one now also reads the x86-64 binder tables) |
+| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag (**the scalar slice is done**, §13.3, **the collection slice**, §13.4, **the closure slice**, §13.5, **the variadic slice**, §13.6, **and the runtime slice**, §13.7) | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: `ir_emitter.<fixture>` over ten fixtures (scalars, collections, closures and their cells, variadic protos, `args()`/unbound class methods, nested control flow, the four iterables, the string and collection method surfaces, structural equality, the `At` pair) with the VM, the bytecode image and the IR image byte for byte, plus a named refusal (a Windows destination) for a row outside the slice; `message_parity`, `builtin_catalogue`, `method_parity` green (the last one now also reads the x86-64 binder tables) |
 | 2 | port the passes of §12 one by one, delete the bytecode version | parity plus no benchmark regression |
 | 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target), `arrays` <= 4 ms, `arith` not worse, `classes` <= 30 ms |
 | 4 | arm64 and WASM consume the same IR | one place per optimization; arm64 stops starting from the slow baseline |
