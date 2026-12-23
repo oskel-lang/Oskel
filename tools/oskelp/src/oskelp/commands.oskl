@@ -453,11 +453,13 @@ fn commandRemove(name: string, manifestPath: string, packageName: string): int {
 }
 
 // One build request. `linker` is "" (the compiler's default, the host C
-// compiler), `host` or `own`; `emit` is "" for the executable or `object` to
-// stop at a relocatable object; `verbose` echoes the commands and the phases.
+// compiler), `host` or `own`; `emit` is "" for the executable, `object` to stop
+// at a relocatable object or `shared` to close a shared library; `header` is
+// the C header written beside a library build ("" for none); `verbose` echoes
+// the commands and the phases.
 /** Builds the request a command passes to `_buildMember`. */
-fn buildRequest(linker: string, emit: string, verbose: bool): map {
-  return {linker: linker, emit: emit, verbose: verbose};
+fn buildRequest(linker: string, emit: string, header: string, verbose: bool): map {
+  return {linker: linker, emit: emit, header: header, verbose: verbose};
 }
 
 fn _targetLabel(target: string): string {
@@ -502,7 +504,7 @@ fn _inputCount(depsFile: string): int {
 
 // The compiler invocation: the backend prefix (`oskelc` has none, `oskel build`
 // is one), the entry, the output and the flags that describe this build.
-fn _compilerArguments(tool: map, package: map, output: string, target: string, mode: string, linker: string, emitObject: bool, depsFile: string): array {
+fn _compilerArguments(tool: map, package: map, output: string, target: string, mode: string, linker: string, emit: string, header: string, depsFile: string): array {
   let arguments = tool.prefix.slice();
   arguments.push(package.entry);
   arguments.push("-o");
@@ -519,8 +521,14 @@ fn _compilerArguments(tool: map, package: map, output: string, target: string, m
     arguments.push("--linker");
     arguments.push(linker);
   }
-  if (emitObject) {
+  if (emit == "object") {
     arguments.push("--emit-object");
+  } else if (emit == "shared") {
+    arguments.push("--emit-shared");
+  }
+  if (header != "") {
+    arguments.push("--emit-header");
+    arguments.push(header);
   }
   if (depsFile != "") {
     arguments.push("--deps-file");
@@ -542,9 +550,12 @@ fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: st
   // `--linker host` names the compiler's default, so it shares that cache entry
   // and that command line instead of producing a second identical artifact.
   let linker = request.linker == "host" ? "" : request.linker;
-  let emitObject = request.emit == "object";
-  let ownLink = linker == "own" && !emitObject;
-  let binary = emitObject ? project.targetObject(ws.rootDir, package.name, target) : project.targetBinary(ws.rootDir, package.name, target);
+  let emit = request.emit;
+  let ownLink = linker == "own" && emit == "";
+  let binary = emit == "object" ? project.targetObject(ws.rootDir, package.name, target) : emit == "shared" ? project.targetShared(ws.rootDir, package.name, target) : project.targetBinary(ws.rootDir, package.name, target);
+  // The header is part of the request: a different path is a different build,
+  // and a deleted header is a reason to run the compiler again.
+  let header = request.header == "" ? "" : (path.isAbsolute(request.header) ? path.normalize(request.header) : path.normalize(path.join(dirs.currentDir(), request.header)));
   let cacheDir = cache.directory(ws.rootDir, package.name);
   // The object a `--linker own` build closes. It lives in the cache directory,
   // so it is not mistaken for a product beside the binary.
@@ -580,38 +591,44 @@ fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: st
     target: target,
     mode: mode,
     linker: linker,
-    emit: request.emit,
+    emit: emit,
+    header: header,
     "linker-program": linkerProgram,
     "linker-size": linkerSize,
     "linker-modified": linkerModified,
     entry: path.normalize(path.join(dirs.currentDir(), package.entry)),
     output: binary
   };
-  if (cacheable && cache.upToDate(cacheDir, context, binary)) {
+  if (cacheable && cache.upToDate(cacheDir, context, binary) && (header == "" || fs.exists(header))) {
     print("up to date ${path.relative(ws.rootDir, binary)}");
     return 0;
   }
   files.makeDirs(path.dirname(binary));
+  if (header != "") {
+    files.makeDirs(path.dirname(header));
+  }
   files.makeDirs(cacheDir);
   let depsFile = path.join(cacheDir, "deps");
   var label = "compiling ${package.name} (target ${_targetLabel(target)}, mode ${_modeLabel(mode)}";
-  if (emitObject) {
+  if (emit == "object") {
     label = label + ", object";
+  } else if (emit == "shared") {
+    label = label + ", shared library";
   }
   print(label + ")");
   let start = clock();
   let environment = project.environment(package, depsDir);
   let output = ownLink ? object : binary;
-  let arguments = _compilerArguments(tool, package, output, target, mode, ownLink ? "" : linker, emitObject || ownLink, depsFile);
+  let arguments = _compilerArguments(tool, package, output, target, mode, ownLink ? "" : linker, ownLink ? "object" : emit, header, depsFile);
   if (request.verbose) {
     print("oskelp: ${project.describe(tool.program, arguments, environment)}");
   }
   var code = project.run(tool.program, arguments, environment, package.dir);
-  if (code == kUsage && cacheable && !emitObject && !ownLink) {
+  if (code == kUsage && cacheable && emit == "" && !ownLink) {
     // A compiler from before `--deps-file` answers a usage error for it. Build
     // once without the dependency list, and keep no entry: the cache is the
-    // list. Only a plain build retries: `--emit-object` belongs to a newer
-    // engine, and retrying would only repeat its own message.
+    // list. Only a plain build retries: `--emit-object` and `--emit-shared`
+    // belong to a newer engine, and retrying would only repeat their message.
     arguments.removeAt(len(arguments) - 1);
     arguments.removeAt(len(arguments) - 1);
     cacheable = false;
@@ -647,11 +664,18 @@ fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: st
     report("the build reported success but wrote no '${path.relative(ws.rootDir, binary)}'");
     return kFailure;
   }
+  if (header != "" && !fs.exists(header)) {
+    report("the build reported success but wrote no '${path.relative(ws.rootDir, header)}'");
+    return kFailure;
+  }
   if (cacheable) {
     cache.store(cacheDir, context, depsFile, binary);
   }
   let elapsed = clock() - start;
   print("built ${path.relative(ws.rootDir, binary)} (${_formatSize(published.value.size)}, ${_millis(elapsed)} s)");
+  if (header != "") {
+    print("header ${path.relative(ws.rootDir, header)}");
+  }
   return 0;
 }
 
