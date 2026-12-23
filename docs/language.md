@@ -291,6 +291,12 @@ A `\uXXXX` escape must name a Unicode scalar value, so the surrogate range
 `U+D800`..`U+DFFF` is a compile error. Surrogate pairs are not supported; write
 the four-digit escape of the code point itself (`\uXXXX` for `U+0000`..`U+FFFF`).
 
+`\xNN` is a **raw byte**, not a code point: `"\xC3\xA9"` spells `é`, and a byte
+that does not form a valid sequence (`"\xFF"`) is kept as that byte. The
+language validates the *source*, not the bytes an escape names, because a raw
+byte is how a program builds binary data. A string that is not valid UTF-8 is
+legal and renders as the bytes it holds.
+
 ### 2.5 Interpolation
 
 Inside a string, `${expression}` evaluates an expression and converts it to text:
@@ -4044,6 +4050,11 @@ Two runs agree only after the same `seed(n)` call: the VM seeds from the
 platform's entropy source and a native binary from the standard's default seed
 (5489), because an image has no entropy source and a fixture must be
 reproducible. A program that needs a fixed stream calls `seed(n)` first.
+
+The generator is one engine per **process**, not per program: a REPL, a test
+runner or any host that runs two programs in one process shares it, so a
+`seed(n)` in one changes the stream the next one reads. Separate streams need
+separate processes.
 
 The `std.rand` module (§12.35) builds the higher-level operations on top of this
 stream: `uniform`, `chance`, `pick`, `shuffle`, `sample` and the `normal` and
