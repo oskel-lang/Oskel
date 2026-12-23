@@ -630,6 +630,30 @@ void VM::installAsmTraps(const Bytecode& proto) {
   }
 }
 
+void VM::installNativeTraps(const Bytecode& proto) {
+  // Iterative like `installAsmTraps`: a deep module tree must not overflow the
+  // C++ stack. A name the host provides is left alone -- `std.math`'s `native fn
+  // sqrt` must keep the builtin, not a second binding -- and a missing one gets
+  // a trap, so the declaration binds and the call names the binding.
+  std::vector<const Bytecode*> pending{&proto};
+  while (!pending.empty()) {
+    const Bytecode* current = pending.back();
+    pending.pop_back();
+    for (const std::string& name : current->nativeFns) {
+      if (globals().count(name) != 0) continue;
+      defineGlobal(name, makeNative(name, [name](Runtime& rt, std::vector<Value>&) -> Value {
+                     rt.fail("native function '" + name + "' is not provided by this host", 0, 0);
+                   }));
+      const std::string warning = "oskel: warning: native function '" + name +
+                                  "' is not provided by this host; calling it fails at run time\n";
+      platform().writeErr(warning.data(), warning.size());
+    }
+    for (const std::shared_ptr<Bytecode>& child : current->children) {
+      if (child) pending.push_back(child.get());
+    }
+  }
+}
+
 void VM::installExterns(const Bytecode& proto) {
   // Iterative so a deep module tree cannot overflow the C++ stack. A proto's
   // externs are installed before its children's, matching the recursive order;
@@ -678,6 +702,7 @@ Value VM::run(const Bytecode& bytecode) {
   // must exist first.
   installExterns(bytecode);
   installAsmTraps(bytecode);
+  installNativeTraps(bytecode);
   prepareSharedMethodTables(bytecode);
   const int registerCount = bytecode.numRegisters > 0 ? bytecode.numRegisters : 0;
   const int localCount = bytecode.numLocals > 0 ? bytecode.numLocals : 0;
