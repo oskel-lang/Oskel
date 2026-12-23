@@ -460,6 +460,25 @@ may change between minor versions.
   binder and not the other's.
 
 ### Changed
+- **The AOT IR emitter is the default body emitter for `oskel build`.**
+  `emitBodies` builds every body from the IR unless `$OSKEL_BYTECODE_EMIT=1`
+  (or `$OSKEL_IR_EMIT=0`) selects the bytecode emitter, which stays shipped as
+  the escape hatch until phase 2 of `docs/aot-ir.md` §13.2 deletes it. The
+  output of a program is the same as before -- the VM's -- but the *bytes* of a
+  newly built image are the IR lowering's, so the frozen-image contract is now
+  `--no-source-positions` *plus* the escape. Nothing else about a build
+  changes: same CLI, same link modes, same targets.
+
+  The gates moved with the flip instead of losing coverage. Every entry of
+  `oskel_aot_parity_fixtures` keeps two runs: `oskel.build_binary_<f>` is the
+  default (the IR) and `oskel.build_binary_bytecode_<f>` is the same harness
+  with the escape, and `tests/build_binary.cmake` now asserts on stderr which
+  emitter ran, in both directions, so neither twin can quietly become a copy of
+  the other. `tests/ir_emitter.cmake` and `check_aot_unwind.cmake` name the
+  escape for their bytecode half, and `lower_test`/`freestanding_test` run once
+  per emitter (`lower_test.bytecode`, `freestanding_test.bytecode`) because the
+  counters they assert on are the bytecode emitter's own fast paths.
+  `docs/aot-ir.md` §13.10 records the change.
 - **The AOT IR emitter lowers the optimized form.** `ProgramImage::irFunctionOf`
   now builds, promotes, *optimizes* and demotes before a function reaches the
   emitter, so a value the bytecode produced with a `MOVE` is no longer a slot

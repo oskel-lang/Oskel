@@ -20,7 +20,9 @@ function(check_unwind tag ir)
   if(ir)
     set(env "OSKEL_IR_EMIT=1")
   else()
-    set(env "")
+    # The bytecode emitter is the escape hatch (docs/aot-ir.md §13.2); the IR
+    # one is the default, so this half names the escape to keep covering it.
+    set(env "OSKEL_BYTECODE_EMIT=1")
   endif()
   execute_process(
     COMMAND "${CMAKE_COMMAND}" -E env ${env} "${OSKEL_EXE}" build
