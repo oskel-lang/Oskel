@@ -1796,6 +1796,7 @@ if(BUILD_TESTING)
       "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
       "-DOSKEL_TEST_NAME=oskelp.end_to_end"
       "-DOSKEL_AOT_RUNNABLE=${OSKELP_AOT_RUNNABLE}"
+      "-DOSKELP_OWN_LINKER=${OSKELP_AOT_RUNNABLE}"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-e2e"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_case.cmake")
 
@@ -5450,12 +5451,12 @@ if(BUILD_TESTING)
       74_std_uuid 75_std_url 76_std_cli 77_std_log 78_std_semver 79_std_terminal
       81_incdec 82_deep_recursion 83_annotations 84_class_inheritance 137_class_inheritance_modules 138_std_net
       85_std_http 139_std_mem 92_generics 93_std_regex 99_bound_method_cache 100_map_index_threshold 101_std_sql 104_std_sql_builder 102_shared_method_table native_build_ctor native_build_ctor_init_inline native_build_method_window native_build_cli native_build_hash native_build_http native_build_http_cookie_mime native_build_log native_build_log_file
-      native_build_net native_build_regex native_build_semver native_build_shared_methods native_build_string_iteration native_build_terminal native_build_url native_build_uuid native_build_dispatch_ic native_build_field_ic native_build_range_iter
+      native_build_loop_local native_build_net native_build_regex native_build_semver native_build_shared_methods native_build_string_iteration native_build_terminal native_build_url native_build_uuid native_build_dispatch_ic native_build_field_ic native_build_range_iter
       103_lambda_inference native_build_concat_chain 105_language_features 106_labeled_loops
       109_annotations_import 110_union_narrowing union_member_common 147_module_public 149_match 150_match_expr
       151_imported_struct 154_unicode_whitespace 158_std_collection_advanced 159_override
       160_std_collection_containers 161_std_collection_aliases member_builtin_surface statement_terminator native_build_memsize
-      163_std_skip_list 164_std_navigable 165_std_tree_multimap 166_std_collection_extras 167_std_table_trie_set native_build_arm64
+      163_std_skip_list 164_std_navigable 165_std_tree_multimap 166_std_collection_extras 167_std_table_trie_set native_build_arm64 native_build_upvalue_capture
       168_builtin_aliases 169_array_reverse_unshift ir_emitter_scalar
       ir_emitter_collections ir_emitter_closures ir_emitter_variadic
       ir_emitter_runtime ir_emitter_registers
@@ -5488,6 +5489,12 @@ if(BUILD_TESTING)
           "-DOSKEL_BYTECODE_EMIT=1"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     endforeach()
+
+    # A loop whose promotion a mis-compile rejects can fail to terminate, and a
+    # hung image costs the runner its whole job: this fixture's shapes are loops.
+    set_tests_properties(oskel.build_binary_native_build_loop_local
+                         oskel.build_binary_bytecode_native_build_loop_local
+                         PROPERTIES TIMEOUT 300)
 
     # `input()` reads standard input on every AOT target now, so the harness
     # feeds the same file to the VM and the image. The freestanding case covers
@@ -6197,6 +6204,14 @@ endif()
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_asm.oskl"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_vm_trap.cmake")
+
+  # A `native fn` the host does not provide is a trap plus a load-time warning,
+  # not the `undefined variable` a typo produces (BACKLOG section 3 item 13).
+  add_test(NAME oskel.native_fn_warning
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fn_host_trap.oskl"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fn_warning.cmake")
 
   # --- WebAssembly backend (PHASE 9) ---
   # The WASM target is platform-independent: the module runs on any host with a

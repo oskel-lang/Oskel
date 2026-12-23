@@ -526,11 +526,36 @@ the plan):
 
 What it does not cover is the loop-carried pair: `arith`'s `%7`/`%8` are loaded
 in the header block and read in the body block, so they stay in their slots and
-each iteration still loads them twice. Extending the plan to a whole **call-free
-region** -- the same rule, with the block boundary replaced by "no call on any
-path from the definition to the use" -- is the next round, and it is also what
-unblocks §12.5's slot homes (a promotion slot in a call-free region needs no
-save either).
+each iteration still loads them twice.
+
+### 12.7 The call-free region rule, measured: it loses
+
+The obvious next round is the same plan with the block boundary replaced by "no
+call on any path from the definition to the use", so a value could cross an edge.
+It was implemented (`planRegionRegisters`, regions = connected components of the
+CFG with the call blocks removed, greedy assignment over block-set liveness) and
+it **measures worse than §12.6**:
+
+| `arith`, median of 11 | AOT |
+|---|---|
+| §12.6, block rule | **56.1 ms** |
+| call-free region rule | 73.7 ms |
+
+The reason is the size of the pool. With three registers, `arith`'s loop cannot
+hold both sets at once: the body chain (`%10`/`%11`/`%12`) and the loop-carried
+pair (`%7`/`%8`) are live in the same block, so whoever gets the registers wins
+and the other keeps its slots. The region rule spends all three on the pair and
+saves two loads per turn; the block rule spends them on the chain and saves six
+memory operations per turn. The chain is worth more.
+
+So the next round is **not** a bigger eligibility rule over the same three
+registers -- it is a **benefit-ordered allocator over a bigger pool**: rank the
+candidates (uses x loop depth), then give the ones that lose their slots to a
+register, using `rbx`/`r12` for the values that span a call-free region (a region
+has no call to clobber them, so they need a save only at the region boundary,
+which is what makes them affordable) and `r9`-`r11` for the rest. That is a real
+allocation problem, not a one-line change to `blockKeepsRegisters`, and it is
+where the remaining gap to the bytecode image lives.
 
 ## 13. Lowering the IR to x86-64
 
@@ -1347,3 +1372,16 @@ compile does not build it and the shipped image is unchanged.
 * AOT support: this is the AOT; arm64 and WASM join in phase 4.
 * Platforms: Linux, Windows, macOS; x86-64 first, then arm64 and WASM. No
   user-visible surface, so no editor or packaging change.
+
+**What the escape signed up for.** A lifted fixture is run through the escape
+too, so the bytecode emitter's own optimisations are on the hook for the whole
+corpus -- and one of them was wrong. `promotedLoops` plans a value per
+*register* (`docs/aot-ir.md` §12.6's predecessor), so a local the body declares
+(`let x = i * 2`) or assigns from a folded constant (`x = 7`, `let y = 7`) got no
+value at all: `DECLLOCAL` and `SETLOCAL` from a `LOADK` wrote nothing the next
+`GETLOCAL` read, and the loop then accumulated a stale value -- or, when the
+declaration was never read, never advanced its counter and did not terminate.
+Both shapes are now refused by `promotedLoops` (the loop keeps the unpromoted
+path, which is correct), and `tests/native_build_loop_local.oskl` pins them
+through the VM, the IR image and the escape; its two images carry a `TIMEOUT`
+because the defect's symptom is a hang, not a wrong number.

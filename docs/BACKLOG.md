@@ -21,16 +21,16 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 | # | Area | P0 | P1 | P2 | P3 | Done | Open |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 0 | 17 | 0 |
-| 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 0 | 16 | 0 |
-| 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
-| 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
-| 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 11 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 11 | 2 | 59 | 20 |
+| 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 0 | 14 | 0 |
+| 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 0 | 12 | 0 |
+| 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
+| 4 | AST (`src/frontend/ast.h`) | 0 | 1 | 5 | 1 | 2 | 7 |
+| 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 11 | 2 | 51 | 20 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
-| 10 | Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`) | 0 | 0 | 1 | 0 | 7 | 1 |
+| 10 | Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`) | 0 | 0 | 1 | 0 | 5 | 1 |
 | 11 | Lexer (`src/frontend/lexer.cpp`) | 0 | 0 | 1 | 3 | 4 | 4 |
 | 12 | Builtins (`src/runtime/builtins.cpp`) | 0 | 0 | 0 | 1 | 0 | 1 |
 | 13 | Ops (`src/runtime/ops.cpp`) | 0 | 0 | 0 | 0 | 8 | 0 |
@@ -39,9 +39,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 16 | ELF and PE emitters (`src/frontend/native/elf.cpp`, `src/frontend/native/pe.cpp`) | 0 | 0 | 0 | 2 | 4 | 2 |
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
-| 19 | Tests | 0 | 0 | 0 | 0 | 18 | 0 |
-| 20 | Tooling and project | 0 | 0 | 5 | 1 | 39 | 6 |
-| | **Total** | **0** | **10** | **36** | **18** | **242** | **64** |
+| 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
+| 20 | Tooling and project | 0 | 0 | 5 | 1 | 30 | 6 |
+| | **Total** | **0** | **9** | **35** | **18** | **215** | **62** |
 
 <!-- backlog-dashboard:end -->
 
@@ -64,19 +64,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 11. **[P2]** `checkAssignable` for unions is dense and hard to follow; a typed
     variant would make it safer.
 
-12. **[P2]** `resolveFromFrame` does not detect upvalue cycles between mutually
-    recursive functions; the recursion can be deep.
-
 13. **[P2]** `compileFnDecl` for a `native fn` emits a `GETGLOBAL`; a name the
     host never registered fails only at run time. Warn when the host lacks it.
 
 ---
 
 ## 4. AST (`src/frontend/ast.h`)
-
-2. **[P1]** `TypeRef` is a bag of mutually exclusive fields (`name`,
-   `alternatives`, `nullable`, `callbackParams`, `callbackReturn`). Model it as
-   a variant.
 
 3. **[P1]** `MapEntry` has mutually exclusive `literalKey`/`keyExpr` with no
    type-level invariant.
@@ -1696,12 +1689,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     today because the AOT backend has no optimization level to select; a
     `--release` that changes nothing would be a cosmetic lie.
 
-19. **[P2]** Decide whether `oskelp` has a public registry. The local registry
-    now records a SHA-256 content hash per package in `oskel.lock` and verifies
-    it on every resolution (and requires it under `--locked`), so a lockfile
-    cannot silently resolve to different bytes. What remains is the public
-    network registry and its trust model (transport, signatures, who may
-    publish); keep `OSKEL_REGISTRY` explicitly local until that is decided.
+19. **[P2]** A public registry is now Git-backed: `OSKEL_REGISTRY` may name a
+    repository, `oskelp` clones it under `.oskel/registry`, and `search`/`info`
+    discover it. A Git dependency still lets any Oskel repository act as a
+    library, and the registry records a SHA-256 content hash per package that
+    every resolution verifies (and `--locked` requires). What remains is an
+    HTTP registry server and its trust model (TLS transport, signatures, who
+    may publish); `publish`/`yank` deliberately write only a local directory
+    until that is decided.
 55. **[P2]** Move the two remaining `tools/*.py` development scripts to
     Oskel. `backlog_numbers`, `backlog_dashboard`, `gen_unicode_case` and
     `prepare_ui_deps` already are (`docs/tooling-migration.md`), and each of

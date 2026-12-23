@@ -3717,6 +3717,36 @@ std::vector<PromotedLoop> promotedLoops(
         if (frame.capturedSlots.count(in.b) != 0) ok = false;
       }
     }
+    // A declaration inside the body (`let x = ...`) and a local assignment whose
+    // value the emitter folds to a constant both leave the local without a
+    // register the value can take: the range's per-value plan only tracks
+    // registers, so `DECLLOCAL` from a computed value and `SETLOCAL` from a
+    // `LOADK` wrote nothing the following `GETLOCAL` could read -- `acc` stopped
+    // accumulating (`let y = x + 1` in a loop summed to 3 instead of 9) and one
+    // shape never advanced its counter. Refusing the loop keeps the unpromoted
+    // path, which is correct; `tests/native_build_loop_local.oskl` pins it.
+    {
+      std::vector<char> lastWriteIsConst(static_cast<std::size_t>(regs), 0);
+      for (std::size_t k = head; k <= end && ok; ++k) {
+        const Instruction& in = code[k];
+        if (in.op == OpCode::DECLLOCAL) {
+          ok = false;
+          break;
+        }
+        if (in.op == OpCode::SETLOCAL && in.a >= 0 && in.a < regs &&
+            lastWriteIsConst[static_cast<std::size_t>(in.a)] != 0) {
+          ok = false;
+          break;
+        }
+        if (in.op == OpCode::LOADK) {
+          if (in.a >= 0 && in.a < regs) lastWriteIsConst[static_cast<std::size_t>(in.a)] = 1;
+          continue;
+        }
+        if (in.a >= 0 && in.a < regs && writesRegister(in, in.a)) {
+          lastWriteIsConst[static_cast<std::size_t>(in.a)] = 0;
+        }
+      }
+    }
     if (!ok) continue;
 
     // Every comparison must feed the branch right after it: the body emits the

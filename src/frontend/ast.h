@@ -22,62 +22,164 @@ using PatternPtr = std::shared_ptr<Pattern>;
 // ------------------------------------------------------------- type annotations
 
 /**
- * An optional type annotation (`int`, `string`, ...). An empty `name` means
- * "no annotation", so the same struct models both "typed" and "untyped"
- * without a separate flag. `nullable` is the trailing `?` of `string?`
- * (PHASE 6.5 nullability).
+ * An optional type annotation (`int`, `string`, ...).
+ *
+ * The three spellings a type position accepts are mutually exclusive -- a plain
+ * name, a union and a C callback signature -- so the payload is one `variant`
+ * and never a bag of fields that a caller has to keep consistent. The plain
+ * name is the `Named` alternative; a union keeps its primary and its
+ * alternatives together; a callback keeps its parameter and return names
+ * together. `nullable` (the trailing `?` of `string?`, PHASE 6.5) and the
+ * generic arguments (`Box<int>`, PHASE 15) are modifiers a *named* type carries,
+ * so they live on the side and are documented as such. An absent annotation is
+ * the empty `variant`, which is why `TypeRef{}` is the spelling of "untyped".
  *
  * Types are a compile-time-only concept: they are validated and checked by the
  * parser and compiler, then erased. They never reach the bytecode, so the
  * register VM and the AOT backend see exactly the same instructions with or
  * without an annotation (DEVELOPMENT.md §3: the bytecode must stay low level).
  */
-struct TypeRef {
-  std::string name;
-  bool nullable = false;
+class TypeRef {
+ public:
+  /**
+   * Union members (PHASE 6.7.4): the primary name and the alternatives that
+   * follow it in `T | E | ...`. `nil` is not stored here; it folds into
+   * `nullable`, so `int | string | nil` is the union `int | string` with
+   * `nullable = true`.
+   */
+  struct Union {
+    std::string primary;
+    std::vector<std::string> alternatives;
+  };
 
   /**
-   * Union members (PHASE 6.7.4): the alternatives after the primary `name` in
-   * `T | E | ...`. An empty vector means "not a union". `nil` is not stored
-   * here; it folds into `nullable`, so `int | string | nil` is the union
-   * `int | string` with `nullable = true`. Like every type, unions are erased
-   * before the bytecode (DEVELOPMENT.md §3).
+   * Callback signature (PHASE 6.6): the parameter and return type names of a C
+   * function pointer. Only scalar FFI types are allowed (no nested callback, no
+   * struct by value), so the signature is plain names, not a recursive
+   * `TypeRef`.
    */
-  std::vector<std::string> alternatives = {};
+  struct Callback {
+    std::vector<std::string> params;
+    std::string returns;  // "void" for a callback that returns nothing
+  };
 
-  /**
-   * Callback signature (PHASE 6.6): when `name == "fn"`, the parameter and
-   * return type names of a C function pointer. Only scalar FFI types are
-   * allowed (no nested callback, no struct by value), so the signature is
-   * stored as plain names instead of a recursive `TypeRef`.
-   */
-  std::vector<std::string> callbackParams = {};
-  std::string callbackReturn = "";  // "void" for a callback that returns nothing
+  /// Which of the three spellings (or none) this annotation is.
+  enum class Kind { Absent, Named, Union, Callback };
 
-  /**
-   * Generic type arguments (`Box<int>`, post-1.0 generics): the actual types substituted
-   * for a generic struct's parameters. Empty for a non-generic type. Like the
-   * rest of a TypeRef, this is compile-time metadata and is erased before the
-   * bytecode.
-   */
-  std::vector<TypeRef> typeArgs = {};
+  TypeRef() = default;
+  /// A plain type name, optionally nullable and/or carrying generic arguments.
+  TypeRef(std::string name, bool nullable = false);
+  TypeRef(std::string name, std::vector<TypeRef> typeArgs, bool nullable = false);
 
-  bool isPresent() const { return !name.empty(); }
-  bool isCallback() const { return name == "fn"; }
-  bool isUnion() const { return !alternatives.empty(); }
+  /// `primary | alternatives...`, with `nil` already folded into `nullable`.
+  static TypeRef unionOf(std::string primary, std::vector<std::string> alternatives,
+                         bool nullable = false);
+  /// `fn(params): returns`.
+  static TypeRef callback(std::vector<std::string> params, std::string returns);
+
+  Kind kind() const;
+  bool isPresent() const { return kind() != Kind::Absent; }
+  bool isCallback() const { return kind() == Kind::Callback; }
+  bool isUnion() const { return kind() == Kind::Union; }
   bool isGeneric() const { return !typeArgs.empty(); }
 
+  /// The name: the `Named` spelling, a union's primary, `"fn"` for a callback,
+  /// and `""` for an absent annotation.
+  const std::string& name() const;
+
+  /// The union alternatives after the primary; empty for every other kind.
+  const std::vector<std::string>& alternatives() const;
+
+  /// A callback's parameter and return type names; empty for every other kind.
+  const std::vector<std::string>& callbackParams() const;
+  const std::string& callbackReturn() const;
+
   /**
-   * Every member of the union, primary first. A non-union yields just `name`.
+   * Every member of the union, primary first. A non-union yields just the name.
    */
   std::vector<std::string> members() const {
     std::vector<std::string> all;
-    all.reserve(1 + alternatives.size());
-    all.push_back(name);
-    all.insert(all.end(), alternatives.begin(), alternatives.end());
+    all.reserve(1 + alternatives().size());
+    all.push_back(name());
+    all.insert(all.end(), alternatives().begin(), alternatives().end());
     return all;
   }
+
+  /// The trailing `?`.
+  bool nullable = false;
+  /// The generic arguments of a named type (`Box<int>`); empty otherwise.
+  std::vector<TypeRef> typeArgs = {};
+
+ private:
+  std::variant<std::monostate, std::string, Union, Callback> shape_;
 };
+
+inline TypeRef::TypeRef(std::string name, bool nullable) : nullable(nullable) {
+  if (!name.empty()) shape_ = std::move(name);
+}
+
+inline TypeRef::TypeRef(std::string name, std::vector<TypeRef> typeArgs, bool nullable)
+    : nullable(nullable), typeArgs(std::move(typeArgs)) {
+  if (!name.empty()) shape_ = std::move(name);
+}
+
+inline TypeRef TypeRef::unionOf(std::string primary, std::vector<std::string> alternatives,
+                                bool nullable) {
+  // A union with no alternative is the plain type: the alternatives are what
+  // makes it one, and a caller that filtered every member out must not end up
+  // with a "union" of one.
+  if (alternatives.empty()) return TypeRef(std::move(primary), nullable);
+  TypeRef type;
+  type.nullable = nullable;
+  type.shape_ = Union{std::move(primary), std::move(alternatives)};
+  return type;
+}
+
+inline TypeRef TypeRef::callback(std::vector<std::string> params, std::string returns) {
+  TypeRef type;
+  type.shape_ = Callback{std::move(params), std::move(returns)};
+  return type;
+}
+
+inline TypeRef::Kind TypeRef::kind() const {
+  switch (shape_.index()) {
+    case 1:
+      return Kind::Named;
+    case 2:
+      return Kind::Union;
+    case 3:
+      return Kind::Callback;
+    default:
+      return Kind::Absent;
+  }
+}
+
+inline const std::string& TypeRef::name() const {
+  static const std::string kAbsent;
+  static const std::string kCallbackName = "fn";
+  if (const auto* named = std::get_if<std::string>(&shape_)) return *named;
+  if (const auto* uni = std::get_if<Union>(&shape_)) return uni->primary;
+  if (std::holds_alternative<Callback>(shape_)) return kCallbackName;
+  return kAbsent;
+}
+
+inline const std::vector<std::string>& TypeRef::alternatives() const {
+  static const std::vector<std::string> kNone;
+  if (const auto* uni = std::get_if<Union>(&shape_)) return uni->alternatives;
+  return kNone;
+}
+
+inline const std::vector<std::string>& TypeRef::callbackParams() const {
+  static const std::vector<std::string> kNone;
+  if (const auto* fn = std::get_if<Callback>(&shape_)) return fn->params;
+  return kNone;
+}
+
+inline const std::string& TypeRef::callbackReturn() const {
+  static const std::string kNone;
+  if (const auto* fn = std::get_if<Callback>(&shape_)) return fn->returns;
+  return kNone;
+}
 
 /**
  * One function parameter: a name plus an optional type annotation
@@ -162,15 +264,15 @@ inline std::string describeType(const TypeRef& type) {
   if (!type.isPresent()) return "any";
   if (type.isCallback()) {
     std::string out = "fn(";
-    for (std::size_t i = 0; i < type.callbackParams.size(); ++i) {
+    for (std::size_t i = 0; i < type.callbackParams().size(); ++i) {
       if (i != 0) out += ", ";
-      out += type.callbackParams[i];
+      out += type.callbackParams()[i];
     }
     out += "): ";
-    out += type.callbackReturn.empty() ? "void" : type.callbackReturn;
+    out += type.callbackReturn().empty() ? "void" : type.callbackReturn();
     return out;
   }
-  std::string base = type.name;
+  std::string base = type.name();
   if (type.isGeneric()) {
     base += "<";
     for (std::size_t i = 0; i < type.typeArgs.size(); ++i) {
@@ -180,7 +282,7 @@ inline std::string describeType(const TypeRef& type) {
     base += ">";
   }
   if (type.isUnion()) {
-    for (const std::string& alternative : type.alternatives) {
+    for (const std::string& alternative : type.alternatives()) {
       base += " | " + alternative;
     }
     // Parenthesize before the nullable `?` so `int | string | nil` is not read

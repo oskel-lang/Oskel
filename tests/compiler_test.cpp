@@ -1082,6 +1082,52 @@ void testNestedCaptureIsReexportedByTheMiddleFunction() {
   assert(lambda.upvalues[0].index == 0);
 }
 
+void testCaptureThreeLevelsUpReexportsAtEveryLevel() {
+  // The capture list of each frame in the chain is one entry, and only the
+  // frame that owns the local names it as a local: every level between it and
+  // the lambda re-exports its parent's upvalue at index 0.
+  Bytecode bc = compileSource(
+      "fn outer(n) {\n"
+      "  fn mid() { fn inner() { return () => n; } return inner; }\n"
+      "  return mid;\n"
+      "}\n");
+  const Bytecode& outer = *bc.children[0];
+  const Bytecode& mid = *outer.children[0];
+  const Bytecode& inner = *mid.children[0];
+  const Bytecode& lambda = *inner.children[0];
+  assert(outer.upvalues.empty());
+  assert(mid.upvalues.size() == 1);
+  assert(mid.upvalues[0].inParentLocal && mid.upvalues[0].index == 0);
+  assert(inner.upvalues.size() == 1);
+  assert(!inner.upvalues[0].inParentLocal && inner.upvalues[0].index == 0);
+  assert(lambda.upvalues.size() == 1);
+  assert(!lambda.upvalues[0].inParentLocal && lambda.upvalues[0].index == 0);
+}
+
+void testTwoCapturesKeepTheirIndicesThroughTheChain() {
+  // Two variables of the outermost function reach the lambda as two entries in
+  // every frame of the chain, and each level re-exports the index its parent
+  // answered with, so the two never swap places.
+  Bytecode bc = compileSource(
+      "fn outer(a) {\n"
+      "  var b = 2;\n"
+      "  fn mid() { fn inner() { return () => a + b; } return inner; }\n"
+      "  return mid;\n"
+      "}\n");
+  const Bytecode& mid = *bc.children[0]->children[0];
+  const Bytecode& inner = *mid.children[0];
+  const Bytecode& lambda = *inner.children[0];
+  assert(mid.upvalues.size() == 2);
+  assert(mid.upvalues[0].inParentLocal && mid.upvalues[0].index == 0);  // a
+  assert(mid.upvalues[1].inParentLocal && mid.upvalues[1].index == 1);  // b
+  assert(inner.upvalues.size() == 2);
+  assert(!inner.upvalues[0].inParentLocal && inner.upvalues[0].index == 0);
+  assert(!inner.upvalues[1].inParentLocal && inner.upvalues[1].index == 1);
+  assert(lambda.upvalues.size() == 2);
+  assert(!lambda.upvalues[0].inParentLocal && lambda.upvalues[0].index == 0);
+  assert(!lambda.upvalues[1].inParentLocal && lambda.upvalues[1].index == 1);
+}
+
 void testCapturesFollowOrderOfFirstUse() {
   // A parameter and a local of the enclosing function are captured separately,
   // each from its own slot, in the order the lambda first uses them.
@@ -2710,6 +2756,51 @@ void testDeepAstDestructionDoesNotRecurse() {
   assert(root == nullptr);
 }
 
+// A `TypeRef` is one of three spellings, not a bag of fields: a union's
+// alternatives are unreachable from a named type or a callback, and a callback's
+// signature is unreachable from the other two (BACKLOG §4 item 2).
+void testTypeRefIsAVariant() {
+  TypeRef absent;
+  assert(!absent.isPresent());
+  assert(absent.name().empty());
+  assert(!absent.isUnion() && !absent.isCallback() && !absent.isGeneric());
+
+  TypeRef named{"int", true};
+  assert(named.isPresent() && named.name() == "int" && named.nullable);
+  assert(!named.isUnion() && !named.isCallback());
+  assert(named.alternatives().empty() && named.callbackParams().empty());
+  assert(named.members() == std::vector<std::string>{"int"});
+
+  TypeRef generic{"Box", std::vector<TypeRef>{TypeRef{"int"}}, false};
+  assert(generic.isGeneric() && generic.typeArgs.size() == 1);
+  assert(describeType(generic) == "Box<int>");
+
+  TypeRef uni = TypeRef::unionOf("int", {"string"}, true);
+  assert(uni.isUnion() && uni.name() == "int" && uni.nullable);
+  assert(uni.alternatives() == std::vector<std::string>{"string"});
+  assert(uni.callbackParams().empty() && !uni.isCallback());
+  assert(uni.members() == (std::vector<std::string>{"int", "string"}));
+  assert(describeType(uni) == "(int | string)?");
+
+  TypeRef cb = TypeRef::callback({"int", "cstring"}, "double");
+  assert(cb.isCallback() && cb.name() == "fn" && !cb.isUnion());
+  assert(cb.callbackParams() == (std::vector<std::string>{"int", "cstring"}));
+  assert(cb.callbackReturn() == "double");
+  assert(cb.alternatives().empty());
+  assert(cb.members() == std::vector<std::string>{"fn"});
+  assert(describeType(cb) == "fn(int, cstring): double");
+
+  TypeRef voidCb = TypeRef::callback({}, "");
+  assert(voidCb.isCallback() && voidCb.callbackReturn().empty());
+  assert(describeType(voidCb) == "fn(): void");
+
+  // A union with no alternative is the plain type, so `isUnion()` never claims
+  // one member and `members()` never repeats it.
+  TypeRef single = TypeRef::unionOf("int", {}, true);
+  assert(!single.isUnion() && single.name() == "int" && single.nullable);
+  assert(single.members() == std::vector<std::string>{"int"});
+}
+
 void testFrameWindowsComeFromOneDerivation() {
   // The VM and the JIT size a frame from `frameRegisters`/`frameLocals`, so a
   // hand-built proto that under-reports its registers still gets one slot per
@@ -2814,9 +2905,12 @@ void testOverrideAnnotation() {
 }  // namespace
 
 int main() {
+  testTypeRefIsAVariant();
   testFrameWindowsComeFromOneDerivation();
   testCaptureLivesInTheFunctionThatUsesTheVariable();
   testNestedCaptureIsReexportedByTheMiddleFunction();
+  testCaptureThreeLevelsUpReexportsAtEveryLevel();
+  testTwoCapturesKeepTheirIndicesThroughTheChain();
   testCapturesFollowOrderOfFirstUse();
   testVariableUsedTwiceIsCapturedOnce();
   testFunctionCapturesLocalOfTheMainChunk();
