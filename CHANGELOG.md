@@ -431,8 +431,10 @@ may change between minor versions.
   the source under `share/bindgen/src`. The output is byte-identical to the C++
   implementation for every fixture (`bindgen.end_to_end`, `bindgen.target`,
   `cxxbind.generate`, `cxxbind.end_to_end`, `sdl.bindgen`, `sqlite.bindgen`,
-  `postgres.bindgen`), and `bindgen.unit` replaces the C++ unit test. The
-  engine gained `--binary-stdio`, which `bindgen` passes so its stdout is LF on
+  `postgres.bindgen`), and `bindgen.unit` replaces the C++ unit test. The C++
+  API headers `include/bindgen.h` and `include/cxxbind.h` are gone with the
+  implementation, so no second binding generator can be built. The engine
+  gained `--binary-stdio`, which `bindgen` passes so its stdout is LF on
   Windows; the VM's own console output keeps the CRT's text mode.
 - **A `switch` clause and a `match` arm accept a single statement.** The block
   was mandatory; `if`, `while`, `for` and `defer` already accepted either, so
