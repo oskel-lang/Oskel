@@ -1985,6 +1985,21 @@ corpus are clean.
   writer disagreed with the linker, because nothing hashed the blob the
   superblob named. `ld64.lld-19` from the `lld` package links the arm64 object
   on a Linux host, so the reference shape is checkable without a Mac.
+- **The arm64 `__text` section starts on a 4 KiB boundary in every container.**
+  `Encoder::adrLong` materialises a data address as `adrp` + `add` and patches
+  both immediates from *section* offsets, so a section that starts mid-page
+  hands the program an address one page residue off -- the first global read
+  after `print` faults. The ELF object declares `sh_addralign` 4096 for this
+  (GNU ld otherwise starts `.text` mid-page), and the Mach-O halves had been
+  left at 16: the object's `__text` offset/`align`, the executable's
+  `__FILEOFF` (`textFileOffset`), and `linkRelocatableMachO`'s per-input
+  `textOffset`. All three are 4096 on arm64 and unchanged on x86-64, so an
+  x86-64 image keeps its bytes. Only an Apple Silicon host executes the result,
+  which is why `oskel.build_arm64_linux` under qemu stayed green while
+  `arm64_runtime_test` died with signal 11 on macOS; `link_macho_arm64_test`
+  (`testArm64TextPageAlignment`) and `link_macho_test`'s arm64 case pin the
+  offsets and the `section_64.align` field on every host, because both tests
+  build the image on Linux too.
 - The macOS own linker (PHASE 10.3d) closes the `MH_OBJECT` into a non-PIE
   `MH_EXECUTE`: `__TEXT`/`__DATA`/`__LINKEDIT`, `LC_MAIN`/`LC_LOAD_DYLINKER`/
   `LC_LOAD_DYLIB` (libSystem)/`LC_SYMTAB`/`LC_DYSYMTAB`/`LC_DYLD_INFO_ONLY`/

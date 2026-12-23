@@ -438,7 +438,13 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
       (kSegmentCommandSize + kSectionSize * dataSections) + kSegmentCommandSize + 24 +
       dylinkerSize + dylibSize + 24 + 24 + 24 + 80 + 48 + 16 + kLinkeditDataCommandSize;
 
-  const std::uint64_t textFileOffset = alignUp(kHeaderSize + sizeofcmds, 16);
+  // arm64 `adrLong` patched every `adrp`/`add` pair from section offsets, so
+  // `__text` has to start on a 4 KiB boundary or each data reference lands one
+  // page residue off. The ELF object declares `sh_addralign` 4096 for the same
+  // reason; a Mach-O image linked from an object whose section is not page
+  // aligned faults on its first global read.
+  const std::uint64_t textAlignment = arm64 ? kPageSize : 16;
+  const std::uint64_t textFileOffset = alignUp(kHeaderSize + sizeofcmds, textAlignment);
   const std::uint64_t constFileOffset =
       hasConst ? alignUp(textFileOffset + object.text.size(), 8) : 0;
   const std::uint64_t stubsFileOffset =
@@ -789,7 +795,7 @@ std::vector<std::uint8_t> linkMachOExecutable(const std::vector<LinkInput>& inpu
     section += kSectionSize;
   };
   writeSection("__text", "__TEXT", kTextVmaddr + textFileOffset, object.text.size(),
-               static_cast<std::uint32_t>(textFileOffset), 4, kTextAttributes, 0, 0);
+               static_cast<std::uint32_t>(textFileOffset), arm64 ? 12 : 4, kTextAttributes, 0, 0);
   if (hasConst) {
     writeSection("__const", "__TEXT", kTextVmaddr + constFileOffset, object.rodata.size(),
                  static_cast<std::uint32_t>(constFileOffset), 3, 0, 0, 0);
@@ -966,8 +972,9 @@ std::vector<std::uint8_t> linkRelocatableMachO(const std::vector<LinkInput>& inp
   std::uint64_t textSize = 0;
   std::uint64_t constSize = 0;
   std::uint64_t dataSize = 0;
+  const std::uint64_t textAlignment = arm64 ? 4096u : 16u;
   for (MachObject& object : objects) {
-    object.textOffset = alignUp(textSize, 16);
+    object.textOffset = alignUp(textSize, textAlignment);
     textSize = object.textOffset + object.text.size();
     object.rodataOffset = alignUp(constSize, 8);
     constSize = object.rodataOffset + object.rodata.size();
@@ -1108,7 +1115,7 @@ std::vector<std::uint8_t> linkRelocatableMachO(const std::vector<LinkInput>& inp
   const std::uint32_t sectionCount = 1u + (hasConst ? 1u : 0u) + (hasData ? 1u : 0u);
   const std::uint32_t segmentCommandSize = 72u + 80u * sectionCount;
   const std::uint32_t sizeofcmds = segmentCommandSize + 24u + 24u;
-  const std::uint64_t textFileOffset = alignUp(32u + sizeofcmds, 16);
+  const std::uint64_t textFileOffset = alignUp(32u + sizeofcmds, textAlignment);
   const std::uint64_t constFileOffset = hasConst ? alignUp(textFileOffset + textSize, 8) : 0;
   const std::uint64_t dataFileOffset =
       hasData ? alignUp((hasConst ? constFileOffset + constSize : textFileOffset + textSize), 8)
@@ -1149,7 +1156,7 @@ std::vector<std::uint8_t> linkRelocatableMachO(const std::vector<LinkInput>& inp
   push64(out, 0);
   push64(out, textSize);
   push32(out, static_cast<std::uint32_t>(textFileOffset));
-  push32(out, 4);
+  push32(out, arm64 ? 12 : 4);
   push32(out, static_cast<std::uint32_t>(relocOffset));
   push32(out, static_cast<std::uint32_t>(relocs.size() / 8));
   push32(out, kTextAttributes);
@@ -1201,7 +1208,7 @@ std::vector<std::uint8_t> linkRelocatableMachO(const std::vector<LinkInput>& inp
   push32(out, static_cast<std::uint32_t>(strtabOffset));
   push32(out, static_cast<std::uint32_t>(strtab.size()));
 
-  padTo(out, 16);
+  padTo(out, textAlignment);
   if (out.size() != textFileOffset) {
     throw std::logic_error("native/macho: internal error, relocatable header size mismatch");
   }
