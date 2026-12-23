@@ -10,6 +10,13 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Shell completions for `oskel`, `oskelp` and `oskel-fmt`.** The Linux and
+  macOS packages install static bash, zsh and fish completions; `oskel build`
+  offers the compiler's options, `oskelp` its commands and workspace/registry
+  options, and `oskel-fmt` the formatter's flags and `.oskl` files. They are
+  static because `oskelp` is an Oskel program and a completion that ran it on
+  every Tab would pay a VM start. CTest `completions` parses the bash files,
+  registers them and reads the two package scripts.
 - **`oskelp build` reports what it does and can drive the linker.** A build that
   runs prints `compiling <name> (target ..., mode ...)` before the compiler
   starts and `built <artifact> (<size>, <time>)` after it, instead of staying
