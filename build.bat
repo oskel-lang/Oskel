@@ -66,9 +66,10 @@ if errorlevel 1 (
 
 echo Built build\oskelld.exe
 
-rem The binding generator: the implementation is the Oskel program in
-rem tools\bindgen\src. This shared bootstrap finds `oskel` and runs the VM on it.
-g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build\bindgen.exe -DOSKEL_TOOL_BINDGEN tools\tool_main.cpp
+rem The Oskel tools: the engine compiles each implementation to a hosted image
+rem with the project's own linker, so these executables do not start the VM.
+set "OSKEL_MODULE_ROOT=%CD%\tools\bindgen\src"
+build\oskel.exe build tools\bindgen\src\bindgen\main.oskl --mode hosted --linker own -o build\bindgen.exe
 
 if errorlevel 1 (
     echo.
@@ -78,9 +79,8 @@ if errorlevel 1 (
 
 echo Built build\bindgen.exe
 
-rem The project and package manager: the implementation is the Oskel program in
-rem tools\oskelp\src. This shared bootstrap finds `oskel` and runs the VM on it.
-g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build\oskelp.exe -DOSKEL_TOOL_OSKELP tools\tool_main.cpp
+set "OSKEL_MODULE_ROOT=%CD%\tools\oskelp\src"
+build\oskel.exe build tools\oskelp\src\oskelp\main.oskl --mode hosted --linker own -o build\oskelp.exe
 
 if errorlevel 1 (
     echo.
@@ -90,9 +90,8 @@ if errorlevel 1 (
 
 echo Built build\oskelp.exe
 
-rem The documentation generator: the implementation is the Oskel program in
-rem tools\oskeldoc\src, and this shared bootstrap links no engine code either.
-g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build\oskeldoc.exe -DOSKEL_TOOL_OSKELDOC tools\tool_main.cpp
+set "OSKEL_MODULE_ROOT=%CD%\tools\oskeldoc\src"
+build\oskel.exe build tools\oskeldoc\src\oskeldoc\main.oskl --mode hosted --linker own -o build\oskeldoc.exe
 
 if errorlevel 1 (
     echo.
@@ -102,7 +101,7 @@ if errorlevel 1 (
 
 echo Built build\oskeldoc.exe
 
-rem The linter. It links the engine (unlike bindgen and oskelp) because its rule
+rem The linter. It links the engine (unlike the Oskel tools above) because its rule
 rem asks registerBuiltins which names are builtins, so it compiles the engine
 rem source lists too. It never runs a program.
 g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build\oskelint.exe tools\oskelint.cpp tools\oskelint_main.cpp !FRONTEND_SOURCES! %RUNTIME_SOURCES%

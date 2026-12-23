@@ -186,12 +186,17 @@ These are current, deliberate and do not weaken the metadata contract:
   does not carry the metadata, including in a compiled binary and a `.oskc`
   image. Making it readable at run time would change the image and needs an
   explicit language decision, not a tooling change.
-- **One processing round.** A package declares its processors in
-  `[annotations]` and `oskelp` runs each one once, over the model of the sources
-  that exist when the command starts (see
-  [oskelp.md](oskelp.md#annotation-processing)). A processor cannot declare a
-  new annotation for a later round, and a generated module's own uses are
-  visible only on the next invocation.
+- **Sources are the first round.** A package declares its processors in
+  `[annotations]` and `oskelp` runs them in rounds: the model is re-collected
+  after each one, so a generated module is an ordinary module of the next round,
+  a processor may consume another processor's output, and a generated module may
+  even declare a new `@interface` that a later round's generated module imports
+  and uses (see [oskelp.md](oskelp.md#annotation-processing)). What does not
+  work is the other direction: a *source* module cannot use an annotation a
+  processor generates, because the first model collection validates the sources
+  before any processor has run. A chain settles after one more round than its
+  longest generated-module dependency chain, and a pass that keeps generating is
+  stopped after eight.
 
 ## Stability
 

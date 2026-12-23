@@ -1,0 +1,110 @@
+// A loop-carried `int` whose slot the type proof keeps (docs/aot-ir.md §12.4).
+//
+// `demotePhis` turns every phi into a promotion slot, and the type proof says
+// which slots hold an `int` on every path -- which is what lets the emitter drop
+// the tag compares on their consumers, and what the parked slot homes of §12.5
+// would decide on. Every shape below is one the proof has to get right, and the
+// harness compares the VM, the bytecode image and the IR image byte for byte:
+//
+//   * a plain loop in a function, whose body has a prologue that has to save the
+//     pair it is about to use,
+//   * the same loop with a call in the body (`str`, `len`), because a homed
+//     value has to survive a helper call and only a callee-saved register does,
+//   * a string slot next to an `int` one, which is not homed and must keep its
+//     frame slot,
+//   * nested loops, which are two decisions at once,
+//   * and the root chunk, which already pushes both registers at the entry.
+
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = acc + i * 2;
+    i = i + 1;
+  }
+  return acc;
+}
+
+fn withCalls(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = acc + len(str(i));
+    i = i + 1;
+  }
+  return acc;
+}
+
+fn mixed(n: int): string {
+  var s = "";
+  var i = 0;
+  while (i < n) {
+    s = s + ".";
+    i = i + 1;
+  }
+  return s;
+}
+
+fn nested(n: int): int {
+  var outer = 0;
+  var a = 0;
+  while (a < n) {
+    var b = 0;
+    while (b < n) {
+      outer = outer + b;
+      b = b + 1;
+    }
+    a = a + 1;
+  }
+  return outer;
+}
+
+print("total ${total(1000)}");
+print("withCalls ${withCalls(10)}");
+print("mixed ${mixed(5)}");
+print("nested ${nested(4)}");
+
+var acc = 0;
+var i = 0;
+while (i < 20) {
+  acc = acc + i * 3;
+  i = i + 1;
+}
+print("root ${acc}");
+
+// The block register plan (§12.6): a block that never emits a call keeps its
+// `int`/`bool` values in `r9`/`r10`/`r11`, so the shape below has one value in a
+// register (`b`) and one in a slot (`a`, whose final value is returned), and the
+// division keeps its zero-divisor guard exactly as the VM words it.
+fn guarded(a: int, b: int): int {
+  var q = 0;
+  if (b != 0) {
+    q = a / b;
+    q = q + a % b;
+  }
+  return q;
+}
+
+// A value read in another block is not homed: the register is never saved, so
+// `seed` stays in its slot and the loop's `acc` is a fresh value each turn.
+fn acrossBlocks(n: int): int {
+  var seed = n * 3;
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = acc + seed;
+    i = i + 1;
+  }
+  return acc + seed;
+}
+
+// The division by zero is a runtime error the `pcall` has to observe, whether
+// the operands came from a register or from a slot.
+fn divide(a: int, b: int): int {
+  return a / b;
+}
+
+print("guarded ${guarded(17, 5)} ${guarded(7, 0)}");
+print("across ${acrossBlocks(6)}");
+let tried = pcall(() => divide(9, 0));
+print("pcall ${tried.ok} ${tried.error}");

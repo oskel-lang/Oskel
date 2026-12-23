@@ -151,7 +151,9 @@ names.
 `parameterCount` follows SQLite's numbering: an anonymous `?` takes the next
 index, `?N` fixes N, and a named parameter reuses the index of the same name.
 The sigil is part of the name, so `:id` and `@id` are different parameters.
-`?N` must be between 1 and 250000, SQLite's own limit.
+`?N` must be between 1 and the library's `SQLITE_MAX_VARIABLE_NUMBER`:
+250000 is the compile-time maximum and 32766 the default, so a statement
+with a number above the default needs a SQLite built with the raised limit.
 
 ## Named parameters
 

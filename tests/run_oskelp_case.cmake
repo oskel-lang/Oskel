@@ -3,7 +3,7 @@
 # It drives the real binary through the workflow a user follows: create a
 # project, check it, build it, run the native binary and the VM, run the tests
 # and benchmarks, add a path dependency, exercise `--locked`, a dependency
-# cycle, a failing test, `clean` and `init`. Every step runs in a scratch
+# cycle, a failing test, `fmt`, `clean` and `init`. Every step runs in a scratch
 # directory, so the repository is never touched.
 #
 # Registered by CMakeLists.txt. Expects:
@@ -23,6 +23,12 @@ endif()
 if(NOT EXISTS "${OSKELP_EXE}")
   message(FATAL_ERROR "oskelp executable not found: ${OSKELP_EXE}")
 endif()
+
+# `oskelp` is a hosted image now; it finds the compiler and the linker through
+# the environment a launcher used to set. The installed tools share a directory
+# on PATH; a scratch test names them explicitly.
+set(ENV{OSKEL} "${OSKEL_EXE}")
+set(ENV{OSKELC} "${OSKELC_EXE}")
 
 file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
@@ -328,6 +334,14 @@ run_oskelp("${WORK_DIR}/demo" run --linker own)
 require_failure("--linker without --native" "64")
 require_contains("--linker without --native" "${run_err}"
                  "'--linker' requires '--native'")
+run_oskelp("${WORK_DIR}/demo" test --linker own)
+require_failure("test --linker without --native" "64")
+require_contains("test --linker without --native" "${run_err}"
+                 "'--linker' requires '--native'")
+run_oskelp("${WORK_DIR}/demo" bench --linker own)
+require_failure("bench --linker without --native" "64")
+require_contains("bench --linker without --native" "${run_err}"
+                 "'--linker' requires '--native'")
 
 # --- 5. `test` runs the tests on both engines ------------------------------
 run_oskelp("${WORK_DIR}/demo" test)
@@ -340,6 +354,22 @@ if(OSKEL_AOT_RUNNABLE)
   require_success("oskelp test --native")
   require_contains("oskelp test --native" "${run_out}" "test tests/smoke.oskl::greets ... ok")
   require_contains("oskelp test --native" "${run_out}" "test result: ok")
+
+  run_oskelp("${WORK_DIR}/demo" test --native --verbose)
+  require_success("oskelp test --native --verbose")
+  require_contains("oskelp test --native --verbose" "${run_out}"
+                   "compiling tests/smoke.oskl::greets (target host, mode default)")
+  require_contains("oskelp test --native --verbose" "${run_out}"
+                   "oskelp: compiled target/tests/smoke_oskl.greets")
+  require_contains("oskelp test --native --verbose" "${run_out}" "test result: ok")
+
+  run_oskelp("${WORK_DIR}/demo" test --native --linker own)
+  require_success("oskelp test --native --linker own")
+  require_contains("oskelp test --native --linker own" "${run_out}"
+                   "compiling tests/smoke.oskl::greets (target host, mode hosted, object)")
+  require_contains("oskelp test --native --linker own" "${run_out}"
+                   "linking target/tests/smoke_oskl.greets (own linker)")
+  require_contains("oskelp test --native --linker own" "${run_out}" "test result: ok")
 endif()
 
 # --- 5a. A whole-program file is one test selected by its path -------------
@@ -545,6 +575,22 @@ if(OSKEL_AOT_RUNNABLE)
   require_contains("oskelp bench --native" "${run_out}" "best of 2")
   require_contains("oskelp bench --native" "${run_out}"
                    "bench result: ok. 1 benchmark; 0 failed")
+
+  run_oskelp("${WORK_DIR}/demo" bench arrays --native --verbose --iterations 2)
+  require_success("oskelp bench --native --verbose")
+  require_contains("oskelp bench --native --verbose" "${run_out}"
+                   "compiling benches/arrays.oskl (target host, mode default)")
+  require_contains("oskelp bench --native --verbose" "${run_out}"
+                   "oskelp: compiled target/benches/arrays_oskl")
+  require_contains("oskelp bench --native --verbose" "${run_out}" "best of 2")
+
+  run_oskelp("${WORK_DIR}/demo" bench arrays --native --linker own --iterations 2)
+  require_success("oskelp bench --native --linker own")
+  require_contains("oskelp bench --native --linker own" "${run_out}"
+                   "compiling benches/arrays.oskl (target host, mode hosted, object)")
+  require_contains("oskelp bench --native --linker own" "${run_out}"
+                   "linking target/benches/arrays_oskl (own linker)")
+  require_contains("oskelp bench --native --linker own" "${run_out}" "best of 2")
 endif()
 
 # --- 6. `tree` shows the root package --------------------------------------
@@ -830,9 +876,26 @@ require_file_contains("${WORK_DIR}/registry_app/oskel.toml"
                       "utils = \"0.1.0\"")
 require_file_contains("${WORK_DIR}/registry_app/oskel.lock"
                       "source = \"registry+utils@0.1.0\"")
+require_file_contains("${WORK_DIR}/registry_app/oskel.lock"
+                      "checksum = \"sha256:")
 if(NOT EXISTS "${WORK_DIR}/registry_app/.oskel/deps/utils/text.oskl")
   message(FATAL_ERROR "the registry dependency was not materialised")
 endif()
+
+# A lockfile written before checksums existed is upgraded by an unlocked
+# build; --locked refuses it until then instead of silently skipping the check.
+file(READ "${WORK_DIR}/registry_app/oskel.lock" registry_lock)
+string(REGEX REPLACE "checksum = \"sha256:[0-9a-f]*\"\n" "" registry_lock
+       "${registry_lock}")
+file(WRITE "${WORK_DIR}/registry_app/oskel.lock" "${registry_lock}")
+run_oskelp("${WORK_DIR}/registry_app" build --locked)
+require_failure("oskelp build --locked without a checksum" "1")
+require_contains("oskelp build --locked without a checksum" "${run_err}"
+                 "has no checksum")
+run_oskelp("${WORK_DIR}/registry_app" build)
+require_success("oskelp build adds the missing checksum")
+require_file_contains("${WORK_DIR}/registry_app/oskel.lock"
+                      "checksum = \"sha256:")
 
 run_oskelp("${WORK_DIR}/registry_app" add utils --version "0.1.0")
 require_success("oskelp add a registry dependency is idempotent")
@@ -864,6 +927,20 @@ endif()
 # The lockfile pins 0.1.0: a later 0.2.0 does not upgrade a build.
 run_oskelp("${WORK_DIR}/registry_app" build --locked)
 require_success("oskelp build --locked with a registry pin")
+
+# The checksum is checked against the registry copy. Editing a published file
+# under the same version is a mismatch, not a silent rebuild; restoring the
+# bytes makes the same lock valid again.
+set(REGISTRY_SOURCE "${REGISTRY}/utils/0.1.0/src/utils/text.oskl")
+file(READ "${REGISTRY_SOURCE}" registry_source)
+file(APPEND "${REGISTRY_SOURCE}" "\n// changed after publication\n")
+run_oskelp("${WORK_DIR}/registry_app" build --locked)
+require_failure("oskelp build --locked after a registry edit" "1")
+require_contains("oskelp build --locked after a registry edit" "${run_err}"
+                 "does not match oskel.lock")
+file(WRITE "${REGISTRY_SOURCE}" "${registry_source}")
+run_oskelp("${WORK_DIR}/registry_app" build --locked)
+require_success("oskelp build --locked after restoring the registry copy")
 
 # A manifest change to 0.2.0 no longer satisfies the pin; --locked fails
 # instead of silently upgrading.
@@ -1807,5 +1884,24 @@ if(EXISTS "${WORK_DIR}/demo/target/annotations")
 endif()
 
 unset(ENV{OSKEL_REGISTRY})
+
+# `oskelp fmt` runs the formatter over src/, tests/ and benches/; --check
+# reports the files it would rewrite and exits 1 without writing.
+file(WRITE "${WORK_DIR}/demo/src/demo/ugly.oskl" "fn  ugly( ):int{return 1;}\n")
+file(MAKE_DIRECTORY "${WORK_DIR}/demo/processors")
+file(WRITE "${WORK_DIR}/demo/processors/nodes.oskl" "fn  node( ):int{return 2;}\n")
+run_oskelp("${WORK_DIR}/demo" fmt --check)
+require_failure("oskelp fmt --check on an unformatted file" "1")
+require_contains("oskelp fmt --check on an unformatted file" "${run_out}"
+                 "ugly.oskl")
+require_contains("oskelp fmt --check on an unformatted file" "${run_out}"
+                 "processors/nodes.oskl")
+run_oskelp("${WORK_DIR}/demo" fmt)
+require_success("oskelp fmt")
+require_contains("oskelp fmt" "${run_out}" "formatted demo")
+run_oskelp("${WORK_DIR}/demo" fmt --check)
+require_success("oskelp fmt --check after formatting")
+require_contains("oskelp fmt --check after formatting" "${run_out}"
+                 "already formatted")
 
 message(STATUS "oskelp end-to-end: all checks passed")

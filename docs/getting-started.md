@@ -81,6 +81,11 @@ cmake --build build-cmake
 ./build-cmake/oskel examples/hello.oskl
 ```
 
+`bindgen`, `oskelp` and `oskeldoc` are part of that build as hosted images
+compiled by the engine. `-DOSKEL_NATIVE_TOOLS=OFF` selects the old VM
+bootstrap instead; it exists for a host the hosted backend cannot emit for
+(arm64 macOS today), and the rest of the suite does not depend on it.
+
 The released SDK bundles SDL3 and Skia, so `std.ui` needs no separate install.
 A source build that wants the window backend can fetch the same pair with
 `cmake -P tools/prepare_ui_deps.cmake`; CMake then finds both through
@@ -108,13 +113,13 @@ g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskelc \
 g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskelld \
     src/oskelld.cpp src/core/*.cpp src/frontend/*.cpp src/frontend/native/*.cpp
 
-# the project and package manager (the shared bootstrap for the Oskel tools)
-g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -DOSKEL_TOOL_OSKELP \
-    -o build/oskelp tools/tool_main.cpp
-
-# the documentation generator (the same bootstrap, its own tool selection)
-g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -DOSKEL_TOOL_OSKELDOC \
-    -o build/oskeldoc tools/tool_main.cpp
+# the Oskel tools, compiled to hosted images by the engine and the own linker
+OSKEL_MODULE_ROOT="$PWD/tools/bindgen/src" ./build/oskel build \
+    tools/bindgen/src/bindgen/main.oskl --mode hosted --linker own -o build/bindgen
+OSKEL_MODULE_ROOT="$PWD/tools/oskelp/src" ./build/oskel build \
+    tools/oskelp/src/oskelp/main.oskl --mode hosted --linker own -o build/oskelp
+OSKEL_MODULE_ROOT="$PWD/tools/oskeldoc/src" ./build/oskel build \
+    tools/oskeldoc/src/oskeldoc/main.oskl --mode hosted --linker own -o build/oskeldoc
 
 # the formatter (front end only, no interpreter)
 g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskel-fmt \
@@ -128,7 +133,8 @@ g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskel-lsp \
 
 `./build.sh` and `build.bat` run these commands for you, and `CMakeLists.txt`
 builds the same nine targets (`oskel`, `oskelc`, `oskelld`, `bindgen`, `oskelp`,
-`oskeldoc`, `oskelint`, `oskel-fmt`, `oskel-lsp`).
+`oskeldoc`, `oskelint`, `oskel-fmt`, `oskel-lsp`). The three Oskel tools are
+images the engine compiles, not C++ bootstraps: they do not start the VM.
 
 ## Your first program
 
@@ -167,7 +173,7 @@ oskelc --list-tests <f>    lists the file's top-level @Test functions
 oskel --annotations-json <f>  user annotations (declarations + uses) as JSON
 oskel-fmt <file.oskl>      rewrites the file into the canonical layout
 oskel-fmt --check <file>   reports the files that would change (exit 1)
-oskel fmt <file.oskl>      the same formatter through the engine
+oskel fmt <file.oskl>      the same formatter, to stdout (add -w to rewrite)
 oskel-lsp --stdio          starts the language server on stdin/stdout
 oskelp new <dir>           creates a project (oskel.toml, src/<name>/...)
 oskelp add <name> --path <dir>  adds a path dependency to oskel.toml
@@ -185,6 +191,7 @@ oskelp run                 runs the project (--native for the AOT binary)
 oskelp check               compiles without running
 oskelp test [<filter>]     runs the tests under tests/
 oskelp metadata            prints the workspace, packages and targets as JSON
+oskelp fmt [--check]       formats the package's .oskl sources (or reports them)
 oskelp clean               removes target/ and .oskel/
 oskelp tree                prints the dependency tree
 ```
@@ -269,10 +276,12 @@ Available commands:
 
 `oskelp` is the Cargo-style project layer: a manifest (`oskel.toml`), a
 lockfile, dependency resolution and `build`/`run`/`test`/`bench`. The
-implementation is an Oskel program in `tools/oskelp/src`; the executable is a
-launcher for it.
+implementation is an Oskel program in `tools/oskelp/src`; the executable is
+that program compiled to a hosted image. From a build tree where `build/` is
+not on `PATH`, export the engine it drives first:
 
 ```sh
+export OSKEL="$PWD/build/oskel" OSKELC="$PWD/build/oskelc"
 ./build/oskelp new hello
 cd hello
 ../build/oskelp run            # the VM, for the fast development loop

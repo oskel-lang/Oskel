@@ -1,0 +1,90 @@
+#compdef oskelp
+# zsh completion for oskelp. Static for the same reason as the bash file.
+
+  local -a commands targets
+  commands=(
+    'new:create a package directory'
+    'init:add a manifest to an existing directory'
+    'add:add a dependency'
+    'remove:remove a dependency'
+    'publish:publish a package to the registry'
+    'yank:hide a published version from new selections'
+    'update:re-resolve dependencies and rewrite oskel.lock'
+    'outdated:print registry updates'
+    'build:compile the entry point'
+    'run:run the program on the VM or natively'
+    'check:check the project'
+    'test:run the test programs'
+    'bench:time the benchmark programs'
+    'annotations:print the annotation model'
+    'metadata:print the project graph as JSON'
+    'fmt:format the package's .oskl sources'
+    'clean:remove target/'
+    'tree:print the dependency tree'
+  )
+  targets=(
+    x86_64-linux-sysv linux-x64 x86_64-windows-win64 windows-x64
+    x86_64-macos-sysv macos-x64 aarch64-macos-aapcs64 macos-arm64
+    x86_64-freestanding-sysv baremetal-x64 wasm32-freestanding-wasm wasm32
+  )
+
+  _arguments -C \
+    '(-h --help)'{-h,--help}'[show help]' \
+    '(-v --version)'{-v,--version}'[show version]' \
+    '1:command:->command' \
+    '*::argument:->args'
+
+  case $state in
+    command)
+      _describe 'command' commands
+      ;;
+    args)
+      case $words[1] in
+        new|init)
+          _arguments '--name=[package name]:name:' '--vcs=[version control]:vcs:(none git)' '*:directory:_files -/'
+          ;;
+        add)
+          _arguments '--version=[version requirement]:requirement:' '--path=[path dependency]:directory:_files -/' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files' '*:dependency:'
+          ;;
+        remove)
+          _arguments '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files' '*:dependency:'
+          ;;
+        publish)
+          _arguments '--registry=[registry directory]:directory:_files -/' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files'
+          ;;
+        yank)
+          _arguments '--version=[published version]:version:' '--undo[make the version selectable again]' '--registry=[registry directory]:directory:_files -/' '*:package:'
+          ;;
+        update)
+          _arguments '--precise=[pin one registry version]:version:' '--manifest-path=[manifest]:file:_files' '*:package:'
+          ;;
+        outdated)
+          _arguments '--manifest-path=[manifest]:file:_files'
+          ;;
+        build)
+          _arguments "--target=[build target]:target:($targets)" '--mode=[link mode]:mode:(freestanding hosted)' '--linker=[linker]:linker:(host own)' '--emit-object[write a relocatable object]' '--emit-shared[write a shared library]' '--emit-header=[write the C header]:file:_files' '--verbose[echo the command lines and phases]' '--locked[require an unchanged oskel.lock]' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files'
+          ;;
+        run)
+          _arguments '--native[build and run the image]' "--target=[build target]:target:($targets)" '--mode=[link mode]:mode:(freestanding hosted)' '--linker=[linker]:linker:(host own)' '--verbose[echo the command lines and phases]' '--locked[require an unchanged oskel.lock]' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files' '*:argument:'
+          ;;
+        check)
+          _arguments '--locked[require an unchanged oskel.lock]' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files'
+          ;;
+        test|bench)
+          _arguments '--native[build and run the image]' "--target=[build target]:target:($targets)" '--mode=[link mode]:mode:(freestanding hosted)' '--linker=[linker]:linker:(host own)' '--verbose[echo the command lines and phases]' '--iterations=[runs per benchmark]:count:' '--locked[require an unchanged oskel.lock]' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files' '*:filter:'
+          ;;
+        annotations)
+          _arguments '--package=[workspace member]:member:_files -/' '--output=[write the document]:file:_files' '--manifest-path=[manifest]:file:_files'
+          ;;
+        metadata)
+          _arguments '--no-deps[read only the manifests]' '--format-version=[schema version]:version:(1)' '--locked[require an unchanged oskel.lock]' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files'
+          ;;
+        fmt)
+          _arguments '--check[report files that would change]' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files'
+          ;;
+        clean|tree)
+          _arguments '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files'
+          ;;
+      esac
+      ;;
+  esac

@@ -122,11 +122,18 @@ static const std::string& privateDir() {
 }
 
 static std::string privatePath(const std::string& path) {
+  // A caller may hand over a path this helper already mapped (`tmpPath(...)`
+  // passed on to `writeFile`), so the mapping must be idempotent.
+  if (path.rfind(privateDir(), 0) == 0) return path;
   const std::string prefix = "/tmp/";
   if (path.compare(0, prefix.size(), prefix) == 0)
     return privateDir() + "/" + path.substr(prefix.size());
   return path;
 }
+
+// main's call sites name `tmpPath`; the private directory is the one mechanism,
+// so the alias keeps them there instead of beside the other twin's files.
+static std::string tmpPath(const std::string& name) { return privatePath(name); }
 
 static volatile sig_atomic_t gAlarmSeen = 0;
 
@@ -134,17 +141,16 @@ static void onAlarm(int /*sig*/) { gAlarmSeen = 1; }
 
 static void test_platform_roundtrip() {
   PlatformFreestanding platform;
-  const std::string pathStorage = privatePath("/tmp/oskel_freestanding_roundtrip.txt");
-  const char* path = pathStorage.c_str();
+  const std::string path = tmpPath("/tmp/oskel_freestanding_roundtrip.txt");
   const char* payload = "hello freestanding\n";
 
-  int fd = platform.open(path, Platform::OpenMode::Write);
+  int fd = platform.open(path.c_str(), Platform::OpenMode::Write);
   check(fd != Platform::kInvalidFd, "open(Write) returns a descriptor");
   platform.write(fd, payload, std::strlen(payload));
   platform.flush(fd);
   platform.close(fd);
 
-  fd = platform.open(path, Platform::OpenMode::Read);
+  fd = platform.open(path.c_str(), Platform::OpenMode::Read);
   check(fd != Platform::kInvalidFd, "open(Read) returns a descriptor");
   char buffer[64] = {0};
   std::size_t n = platform.read(fd, buffer, sizeof buffer);
@@ -153,7 +159,7 @@ static void test_platform_roundtrip() {
   check(std::strcmp(buffer, payload) == 0, "read returns the written bytes");
 
   // seek back to the start and re-read.
-  fd = platform.open(path, Platform::OpenMode::Read);
+  fd = platform.open(path.c_str(), Platform::OpenMode::Read);
   check(platform.seek(fd, 0, Platform::SeekOrigin::Start), "seek(Start) succeeds");
   char first = 0;
   check(platform.read(fd, &first, 1) == 1 && first == 'h', "seek repositions the cursor");
@@ -161,17 +167,17 @@ static void test_platform_roundtrip() {
 
   // Append creates when needed and writes at the end; tell reports the
   // resulting position.
-  fd = platform.open(path, Platform::OpenMode::Append);
+  fd = platform.open(path.c_str(), Platform::OpenMode::Append);
   check(fd != Platform::kInvalidFd, "open(Append) returns a descriptor");
   platform.write(fd, "more\n", 5);
   platform.close(fd);
-  fd = platform.open(path, Platform::OpenMode::Read);
+  fd = platform.open(path.c_str(), Platform::OpenMode::Read);
   check(platform.tell(fd) == 0, "tell starts at the beginning");
   check(platform.seek(fd, 0, Platform::SeekOrigin::End), "seek(End) succeeds");
   check(platform.tell(fd) == static_cast<std::int64_t>(std::strlen(payload) + 5),
         "append wrote at the end and tell reports it");
   platform.close(fd);
-  check(platform.remove(path), "remove deletes the file");
+  check(platform.remove(path.c_str()), "remove deletes the file");
 
   // Missing file: Read does not create.
   check(platform.open(privatePath("/tmp/oskel_does_not_exist_12345").c_str(),
@@ -201,32 +207,28 @@ static void collectDirectoryEntry(void* user, const char* name, bool /*isDirecto
 
 static void test_platform_directories() {
   PlatformFreestanding platform;
-  const std::string dirStorage = privatePath("/tmp/oskel_freestanding_dir");
-  const std::string fileStorage = privatePath("/tmp/oskel_freestanding_dir/a.txt");
-  const std::string renamedStorage = privatePath("/tmp/oskel_freestanding_dir/b.txt");
-  const char* dir = dirStorage.c_str();
-  const char* file = fileStorage.c_str();
-  const char* renamed = renamedStorage.c_str();
+  const std::string dir = tmpPath("/tmp/oskel_freestanding_dir");
+  const std::string file = tmpPath("/tmp/oskel_freestanding_dir/a.txt");
+  const std::string renamed = tmpPath("/tmp/oskel_freestanding_dir/b.txt");
 
-  platform.remove(renamed);
-  platform.remove(file);
-  platform.removeDirectory(dir);
+  platform.remove(renamed.c_str());
+  platform.remove(file.c_str());
+  platform.removeDirectory(dir.c_str());
 
-  check(platform.makeDirectory(dir), "makeDirectory creates a directory");
-  int fd = platform.open(file, Platform::OpenMode::Write);
+  check(platform.makeDirectory(dir.c_str()), "makeDirectory creates a directory");
+  int fd = platform.open(file.c_str(), Platform::OpenMode::Write);
   check(fd != Platform::kInvalidFd, "open creates a file in the new directory");
   platform.write(fd, "hello", 5);
   platform.close(fd);
 
   Platform::FileInfo info;
-  check(platform.fileStat(file, info) && info.isFile && !info.isDirectory &&
-            info.size == 5,
+  check(platform.fileStat(file.c_str(), info) && info.isFile && !info.isDirectory && info.size == 5,
         "fileStat reports a five-byte regular file");
-  check(platform.fileStat(dir, info) && info.isDirectory && !info.isFile,
+  check(platform.fileStat(dir.c_str(), info) && info.isDirectory && !info.isFile,
         "fileStat reports a directory");
 
   DirectoryEntries entries;
-  check(platform.listDirectory(dir, collectDirectoryEntry, &entries),
+  check(platform.listDirectory(dir.c_str(), collectDirectoryEntry, &entries),
         "listDirectory walks the directory");
   bool found = false;
   for (const std::string& name : entries.names) {
@@ -237,16 +239,16 @@ static void test_platform_directories() {
   char original[4096];
   check(platform.currentDirectory(original, sizeof original),
         "currentDirectory reports the working directory");
-  check(platform.changeDirectory(dir), "changeDirectory enters the new directory");
+  check(platform.changeDirectory(dir.c_str()), "changeDirectory enters the new directory");
   char inside[4096];
   check(platform.currentDirectory(inside, sizeof inside) &&
             std::string(inside) == std::string(dir),
         "currentDirectory reflects changeDirectory");
   check(platform.changeDirectory(original), "changeDirectory restores the original directory");
 
-  check(platform.rename(file, renamed), "rename moves the file");
-  check(platform.remove(renamed), "remove deletes the renamed file");
-  check(platform.removeDirectory(dir), "removeDirectory removes the empty directory");
+  check(platform.rename(file.c_str(), renamed.c_str()), "rename moves the file");
+  check(platform.remove(renamed.c_str()), "remove deletes the renamed file");
+  check(platform.removeDirectory(dir.c_str()), "removeDirectory removes the empty directory");
 }
 
 // A signal delivered while `read` blocks on a pipe returns EINTR. The platform
@@ -377,7 +379,7 @@ static void test_end_to_end() {
 
   std::vector<std::uint8_t> elf =
       buildStaticElf(Target::linuxX64(), built.text, built.rodata, built.entry);
-  const std::string path = "/tmp/oskel_freestanding_hello";
+  const std::string path = tmpPath("/tmp/oskel_freestanding_hello");
   writeFile(path, elf);
 
   RunResult result = runProgram(path);
@@ -389,8 +391,8 @@ static void test_end_to_end() {
   failing.rodata = rodata;
   std::vector<std::uint8_t> elfFail =
       buildStaticElf(Target::linuxX64(), failing.text, failing.rodata, failing.entry);
-  writeFile("/tmp/oskel_freestanding_exit7", elfFail);
-  RunResult failed = runProgram("/tmp/oskel_freestanding_exit7");
+  writeFile(tmpPath("/tmp/oskel_freestanding_exit7"), elfFail);
+  RunResult failed = runProgram(tmpPath("/tmp/oskel_freestanding_exit7"));
   check(failed.exitCode == 7, "the program's return value becomes the exit code");
 
   // No dynamic dependencies: this is a static, freestanding binary.
@@ -458,7 +460,7 @@ static void test_builtin_print() {
       "print(\"hello\", 42, 3.5, true);"
       "write(\"no\", \"newline\");"
       "print();");
-  RunResult result = buildAndRun("/tmp/oskel_builtin_print", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_builtin_print"), proto);
   check(result.output == "hello 42 3.5 true\nno newline\n",
         "a compiled program prints through the print/write builtins");
   check(result.exitCode == 0, "a program using print exits 0 through _start");
@@ -501,7 +503,7 @@ static void test_collections() {
       "var chars = \"\";\n"
       "for c in \"abc\" { chars = chars + c; }\n"
       "print(chars);\n");
-  RunResult result = buildAndRun("/tmp/oskel_collections", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_collections"), proto);
   std::string expected =
       "[1, 20, 3, 4]\n"
       "4\n"
@@ -532,13 +534,13 @@ static void test_negative_string_index() {
       "print(\"abc\"[-3]);\n"
       "print(\"héllo\"[-1]);\n"
       "print(\"héllo\"[-5]);\n");
-  RunResult result = buildAndRun("/tmp/oskel_negative_string_index", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_negative_string_index"), proto);
   check(result.output == "c\na\no\nh\n",
         "a negative string index counts code points from the end");
   check(result.exitCode == 0, "a program with a negative string index exits 0");
 
   Bytecode tooLow = compileSource("print(\"abc\"[-5]);\n");
-  RunResult low = buildAndRun("/tmp/oskel_negative_string_index_low", tooLow);
+  RunResult low = buildAndRun(tmpPath("/tmp/oskel_negative_string_index_low"), tooLow);
   check(low.exitCode == 70, "a too-negative string index exits 70");
   check(low.output.find("string index -5 out of range (length 3)") != std::string::npos,
         "a too-negative string index reports the range error");
@@ -565,7 +567,7 @@ static void test_array_methods_inplace() {
       "print(a.indexOf(9), a.indexOf(99));\n"
       "print(a.clear());\n"
       "print(a);\n");
-  RunResult result = buildAndRun("/tmp/oskel_array_methods_inplace", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_array_methods_inplace"), proto);
   std::string expected =
       "1\n"
       "[2, 3]\n"
@@ -583,13 +585,13 @@ static void test_array_methods_inplace() {
   check(result.exitCode == 0, "a program using the in-place array methods exits 0");
 
   Bytecode badArity = compileSource("var a = [1];\nprint(a.shift(1));\n");
-  RunResult arity = buildAndRun("/tmp/oskel_array_methods_inplace_arity", badArity);
+  RunResult arity = buildAndRun(tmpPath("/tmp/oskel_array_methods_inplace_arity"), badArity);
   check(arity.exitCode == 70, "a wrong-arity in-place array method exits 70");
   check(arity.output.find("shift() expects 0 arguments") != std::string::npos,
         "a wrong-arity in-place array method reports the arity error");
 
   Bytecode badIndex = compileSource("var a = [1];\nprint(a.removeAt(5));\n");
-  RunResult range = buildAndRun("/tmp/oskel_array_methods_inplace_range", badIndex);
+  RunResult range = buildAndRun(tmpPath("/tmp/oskel_array_methods_inplace_range"), badIndex);
   check(range.exitCode == 70, "removeAt out of range exits 70");
   check(range.output.find("removeAt() index out of range") != std::string::npos,
         "removeAt out of range reports the range error");
@@ -611,7 +613,7 @@ static void test_array_methods_alloc() {
       "c.push(9);\n"
       "print(c);\n"
       "print(a);\n");
-  RunResult result = buildAndRun("/tmp/oskel_array_methods_alloc", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_array_methods_alloc"), proto);
   std::string expected =
       "[1, 2, 3, 4, 5]\n"
       "[2, 3]\n"
@@ -624,19 +626,19 @@ static void test_array_methods_alloc() {
   check(result.exitCode == 0, "a program using the allocating array methods exits 0");
 
   Bytecode badArity = compileSource("var a = [1];\nprint(a.concat());\n");
-  RunResult arity = buildAndRun("/tmp/oskel_array_methods_alloc_arity", badArity);
+  RunResult arity = buildAndRun(tmpPath("/tmp/oskel_array_methods_alloc_arity"), badArity);
   check(arity.exitCode == 70, "a wrong-arity allocating array method exits 70");
   check(arity.output.find("concat() expects 1 argument") != std::string::npos,
         "a wrong-arity allocating array method reports the arity error");
 
   Bytecode badType = compileSource("var a = [1];\nprint(a.concat(5));\n");
-  RunResult type = buildAndRun("/tmp/oskel_array_methods_alloc_type", badType);
+  RunResult type = buildAndRun(tmpPath("/tmp/oskel_array_methods_alloc_type"), badType);
   check(type.exitCode == 70, "concat of a non-array exits 70");
   check(type.output.find("concat() expects an array") != std::string::npos,
         "concat of a non-array reports the type error");
 
   Bytecode badStart = compileSource("var a = [1];\nprint(a.slice(\"x\"));\n");
-  RunResult start = buildAndRun("/tmp/oskel_array_methods_alloc_start", badStart);
+  RunResult start = buildAndRun(tmpPath("/tmp/oskel_array_methods_alloc_start"), badStart);
   check(start.exitCode == 70, "slice with a non-integer start exits 70");
   check(start.output.find("slice() expects an integer start") != std::string::npos,
         "slice with a non-integer start reports the type error");
@@ -668,7 +670,7 @@ static void test_map_methods() {
       "var keys = m.keys;\n"
       "m.set(\"g\", 7);\n"
       "print(keys());\n");
-  RunResult result = buildAndRun("/tmp/oskel_map_methods", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_map_methods"), proto);
   std::string expected =
       "[\"a\", \"b\", \"c\"]\n"
       "[1, 2, 3]\n"
@@ -687,18 +689,18 @@ static void test_map_methods() {
   check(result.exitCode == 0, "a program using the bound map methods exits 0");
 
   Bytecode badArity = compileSource("var m = {};\nprint(m.has());\n");
-  RunResult arity = buildAndRun("/tmp/oskel_map_methods_arity", badArity);
+  RunResult arity = buildAndRun(tmpPath("/tmp/oskel_map_methods_arity"), badArity);
   check(arity.exitCode == 70, "a wrong-arity map method exits 70");
   check(arity.output.find("has() expects 1 argument") != std::string::npos,
         "a wrong-arity map method reports the arity error");
 
   Bytecode typedKey = compileSource("var m = {};\nprint(m.get(5));\n");
-  RunResult typed = buildAndRun("/tmp/oskel_map_methods_typed_key", typedKey);
+  RunResult typed = buildAndRun(tmpPath("/tmp/oskel_map_methods_typed_key"), typedKey);
   check(typed.exitCode == 0, "a typed map key is accepted");
   check(typed.output == "nil\n", "a missing typed map key yields nil");
 
   Bytecode badMerge = compileSource("var m = {};\nprint(m.merge(5));\n");
-  RunResult merge = buildAndRun("/tmp/oskel_map_methods_merge", badMerge);
+  RunResult merge = buildAndRun(tmpPath("/tmp/oskel_map_methods_merge"), badMerge);
   check(merge.exitCode == 70, "merge of a non-map exits 70");
   check(merge.output.find("merge() expects a map") != std::string::npos,
         "merge of a non-map reports the type error");
@@ -717,7 +719,7 @@ static void test_hidden_helpers() {
       "print(c);\n"
       "fn f() { var x = 9; return try x; }\n"
       "print(f());\n");
-  RunResult result = buildAndRun("/tmp/oskel_hidden_helpers", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_hidden_helpers"), proto);
   check(result.output == "7\n7\n9\n",
         "a compiled program runs the non-null and catch helpers");
   check(result.exitCode == 0, "a program using the hidden helpers exits 0");
@@ -730,7 +732,7 @@ static void test_hidden_helpers_non_null_failure() {
       "var a = nil;\n"
       "var b = a!!;\n"
       "print(b);\n");
-  RunResult result = buildAndRun("/tmp/oskel_hidden_helpers_nil", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_hidden_helpers_nil"), proto);
   check(result.exitCode == 70, "a failed '!!' exits 70");
   check(result.output.find("non-null assertion") != std::string::npos,
         "the failed '!!' names the non-null assertion");
@@ -755,7 +757,7 @@ static void test_str_helper() {
       "print(\"z=${z}\");\n"
       "var neg = -42;\n"
       "print(\"neg=${neg}\");\n");
-  RunResult result = buildAndRun("/tmp/oskel_str_helper", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_str_helper"), proto);
   std::string expected =
       "n=3\n"
       "f=0.3333333333333333\n"
@@ -791,7 +793,7 @@ static void test_range_helper() {
       "print(1 in 5..0);\n"
       "print(5 in 5..0);\n"
       "print(\"${0..=3}\");\n");
-  RunResult result = buildAndRun("/tmp/oskel_range_helper", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_range_helper"), proto);
   std::string expected =
       "0..5\n"
       "0..=5\n"
@@ -826,7 +828,7 @@ static void test_range_helper_bad_bounds() {
       "var s = \"x\";\n"
       "var r = s..3;\n"
       "print(r);\n");
-  RunResult result = buildAndRun("/tmp/oskel_range_bad", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_range_bad"), proto);
   check(result.exitCode == 70, "a non-integer range bound exits 70");
   check(result.output.find("range bounds must be integers") != std::string::npos,
         "the failed range names the integer-bounds rule");
@@ -841,7 +843,7 @@ static void test_collection_repr() {
       "let m = {};\n"
       "m[\"self\"] = m;\n"
       "print(m);\n");
-  RunResult result = buildAndRun("/tmp/oskel_collection_repr", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_collection_repr"), proto);
   check(result.output.find("[[1, 2], {\"a\": [3]}]\n") == 0,
         "a nested array/map prints with the recursive repr");
   check(result.output.find("[\"a\", \"b\\\"c\", \"d\\ne\", \"tab\\tx\", \"\\x01\"]\n") !=
@@ -870,7 +872,7 @@ static void test_str_helper_collections() {
       "self[\"me\"] = self;\n"
       "print(\"${self}\");\n"
       "print(\"sum=${[1, 2, 3].length}\");\n");
-  RunResult result = buildAndRun("/tmp/oskel_str_collections", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_str_collections"), proto);
   check(result.output.find(
             "[1, 2, 3]\n"
             "[\"a\", \"b\"]\n"
@@ -920,7 +922,7 @@ static void test_slice_helper() {
       "print(u[1:3]);\n"
       "print(u[::-1]);\n"
       "print(u[::2]);\n");
-  RunResult result = buildAndRun("/tmp/oskel_slice_helper", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_slice_helper"), proto);
   std::string expected =
       "[1, 2, 3]\n"
       "[0, 1, 2]\n"
@@ -957,7 +959,7 @@ static void test_slice_helper_errors() {
   Bytecode badStart = compileSource(
       "let a = [1, 2, 3];\n"
       "print(a[1.5:]);\n");
-  RunResult start = buildAndRun("/tmp/oskel_slice_bad_start", badStart);
+  RunResult start = buildAndRun(tmpPath("/tmp/oskel_slice_bad_start"), badStart);
   check(start.exitCode == 70, "a non-integer slice start exits 70");
   check(start.output.find("slice start must be an integer") != std::string::npos,
         "the failed slice names the integer-start rule");
@@ -965,14 +967,14 @@ static void test_slice_helper_errors() {
   Bytecode zeroStep = compileSource(
       "let a = [1, 2, 3];\n"
       "print(a[::0]);\n");
-  RunResult step = buildAndRun("/tmp/oskel_slice_zero_step", zeroStep);
+  RunResult step = buildAndRun(tmpPath("/tmp/oskel_slice_zero_step"), zeroStep);
   check(step.exitCode == 70, "a zero slice step exits 70");
   check(step.output.find("slice step must not be zero") != std::string::npos,
         "the failed slice names the non-zero-step rule");
 
   Bytecode notSliceable = compileSource(
       "print(5[1:2]);\n");
-  RunResult value = buildAndRun("/tmp/oskel_slice_not_sliceable", notSliceable);
+  RunResult value = buildAndRun(tmpPath("/tmp/oskel_slice_not_sliceable"), notSliceable);
   check(value.exitCode == 70, "slicing a non-collection exits 70");
   check(value.output.find("cannot slice a value of type") != std::string::npos,
         "the failed slice names the non-sliceable operand");
@@ -1005,7 +1007,7 @@ static void test_public_builtins() {
       "assert(1 == 1, \"should pass\");\n"
       "print(\"after asserts\");\n"
       "print(isError(5), isError(\"x\"));\n");
-  RunResult result = buildAndRun("/tmp/oskel_public_builtins", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_public_builtins"), proto);
   std::string expected =
       "5\n"
       "3\n"
@@ -1035,25 +1037,25 @@ static void test_public_builtins() {
 // matching the hosted engine's runtime-error code.
 static void test_public_builtin_errors() {
   Bytecode badLen = compileSource("print(len(42));\n");
-  RunResult len = buildAndRun("/tmp/oskel_builtin_bad_len", badLen);
+  RunResult len = buildAndRun(tmpPath("/tmp/oskel_builtin_bad_len"), badLen);
   check(len.exitCode == 70, "len of a non-collection exits 70");
   check(len.output.find("len() is not defined") != std::string::npos,
         "the failed len names the unsupported type");
 
   Bytecode badOrd = compileSource("print(ord(5));\n");
-  RunResult ord = buildAndRun("/tmp/oskel_builtin_bad_ord", badOrd);
+  RunResult ord = buildAndRun(tmpPath("/tmp/oskel_builtin_bad_ord"), badOrd);
   check(ord.exitCode == 70, "ord of a non-string exits 70");
   check(ord.output.find("ord() expects a string") != std::string::npos,
         "the failed ord names the string argument");
 
   Bytecode longOrd = compileSource("print(ord(\"ab\"));\n");
-  RunResult multi = buildAndRun("/tmp/oskel_builtin_long_ord", longOrd);
+  RunResult multi = buildAndRun(tmpPath("/tmp/oskel_builtin_long_ord"), longOrd);
   check(multi.exitCode == 70, "ord of a multi-character string exits 70");
   check(multi.output.find("ord() expects a single character") != std::string::npos,
         "the failed ord names the single-character rule");
 
   Bytecode badChr = compileSource("print(chr(2000000));\n");
-  RunResult chr = buildAndRun("/tmp/oskel_builtin_bad_chr", badChr);
+  RunResult chr = buildAndRun(tmpPath("/tmp/oskel_builtin_bad_chr"), badChr);
   check(chr.exitCode == 70, "chr of an out-of-range code point exits 70");
   check(chr.output.find("chr() code point out of range") != std::string::npos,
         "the failed chr names the code-point range");
@@ -1061,35 +1063,35 @@ static void test_public_builtin_errors() {
   // A surrogate is a valid code point numerically but not a Unicode scalar
   // value; encoding it would produce CESU-8, which is not valid UTF-8.
   Bytecode surrogateChr = compileSource("print(chr(0xD800));\n");
-  RunResult surrogate = buildAndRun("/tmp/oskel_builtin_surrogate_chr", surrogateChr);
+  RunResult surrogate = buildAndRun(tmpPath("/tmp/oskel_builtin_surrogate_chr"), surrogateChr);
   check(surrogate.exitCode == 70, "chr of a surrogate exits 70");
   check(surrogate.output.find("chr() code point is a surrogate") != std::string::npos,
         "the failed chr names the surrogate rule");
 
   Bytecode boundaryChr = compileSource("print(chr(0xD7FF), chr(0xE000));\n");
-  RunResult boundary = buildAndRun("/tmp/oskel_builtin_boundary_chr", boundaryChr);
+  RunResult boundary = buildAndRun(tmpPath("/tmp/oskel_builtin_boundary_chr"), boundaryChr);
   check(boundary.exitCode == 0, "chr of the scalar values around the range succeeds");
 
   Bytecode failedAssert = compileSource("assert(false);\n");
-  RunResult assertion = buildAndRun("/tmp/oskel_builtin_assert", failedAssert);
+  RunResult assertion = buildAndRun(tmpPath("/tmp/oskel_builtin_assert"), failedAssert);
   check(assertion.exitCode == 70, "a failed assert exits 70");
   check(assertion.output.find("oskel: assertion failed") != std::string::npos,
         "a failed assert reports the default message");
 
   Bytecode customAssert = compileSource("assert(false, \"custom message\");\n");
-  RunResult custom = buildAndRun("/tmp/oskel_builtin_assert_msg", customAssert);
+  RunResult custom = buildAndRun(tmpPath("/tmp/oskel_builtin_assert_msg"), customAssert);
   check(custom.exitCode == 70, "a failed assert with a message exits 70");
   check(custom.output.find("oskel: custom message") != std::string::npos,
         "a failed assert reports the caller's message");
 
   Bytecode panicked = compileSource("panic(\"boom\");\n");
-  RunResult panic = buildAndRun("/tmp/oskel_builtin_panic", panicked);
+  RunResult panic = buildAndRun(tmpPath("/tmp/oskel_builtin_panic"), panicked);
   check(panic.exitCode == 70, "panic exits 70");
   check(panic.output.find("oskel: boom") != std::string::npos,
         "panic reports the caller's message");
 
   Bytecode barePanic = compileSource("panic();\n");
-  RunResult bare = buildAndRun("/tmp/oskel_builtin_panic_bare", barePanic);
+  RunResult bare = buildAndRun(tmpPath("/tmp/oskel_builtin_panic_bare"), barePanic);
   check(bare.exitCode == 70, "a bare panic exits 70");
   check(bare.output.find("oskel: panic") != std::string::npos,
         "a bare panic reports the default message");
@@ -1109,7 +1111,7 @@ static void test_numeric_conversions() {
       "print(double(1), double(1.5), double(true), double(false));\n"
       "print(float(1) + float(2));\n"
       "print(type(int(1.5)), type(float(1)), type(double(1)));\n");
-  RunResult result = buildAndRun("/tmp/oskel_numeric_conversions", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_numeric_conversions"), proto);
   std::string expected =
       "3 -3 7 1 0\n"
       "9007199254740992 -9007199254740992\n"
@@ -1128,25 +1130,25 @@ static void test_numeric_conversions() {
 // `int` parses since 7c.5b.2a; see `test_int_string_conversion`.)
 static void test_numeric_conversion_errors() {
   Bytecode fromNil = compileSource("print(int(nil));\n");
-  RunResult nilInt = buildAndRun("/tmp/oskel_convert_int_nil", fromNil);
+  RunResult nilInt = buildAndRun(tmpPath("/tmp/oskel_convert_int_nil"), fromNil);
   check(nilInt.exitCode == 70, "int of nil exits 70");
   check(nilInt.output.find("cannot convert 'nil' to int") != std::string::npos,
         "the failed int reports the conversion message");
 
   Bytecode fromFloatNil = compileSource("print(float(nil));\n");
-  RunResult nil = buildAndRun("/tmp/oskel_convert_nil", fromFloatNil);
+  RunResult nil = buildAndRun(tmpPath("/tmp/oskel_convert_nil"), fromFloatNil);
   check(nil.exitCode == 70, "float of nil exits 70");
   check(nil.output.find("cannot convert 'nil' to float") != std::string::npos,
         "the failed float reports the conversion message");
 
   Bytecode fromArray = compileSource("print(double([1]));\n");
-  RunResult array = buildAndRun("/tmp/oskel_convert_array", fromArray);
+  RunResult array = buildAndRun(tmpPath("/tmp/oskel_convert_array"), fromArray);
   check(array.exitCode == 70, "double of an array exits 70");
   check(array.output.find("cannot convert 'array' to double") != std::string::npos,
         "the failed double reports the conversion message");
 
   Bytecode noArgs = compileSource("print(int());\n");
-  RunResult arity = buildAndRun("/tmp/oskel_convert_arity", noArgs);
+  RunResult arity = buildAndRun(tmpPath("/tmp/oskel_convert_arity"), noArgs);
   check(arity.exitCode == 70, "int with no argument exits 70");
 }
 
@@ -1164,7 +1166,7 @@ static void test_int_string_conversion() {
       "print(int(\"0x0x10\"), int(\"0b0b101\"), int(\"0x0b1\"), int(\"  0x1f  \"));\n"
       "print(int(\"4\\u00002\"));\n"
       "print(int(\"42\") + int(\"8\"));\n");
-  RunResult result = buildAndRun("/tmp/oskel_int_string", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_int_string"), proto);
   std::string expected =
       "42 -7 7 16 31\n"
       "5 15 0 7 42 -16\n"
@@ -1182,25 +1184,25 @@ static void test_int_string_conversion() {
 // 70, the hosted runtime-error code.
 static void test_int_string_conversion_errors() {
   Bytecode empty = compileSource("print(int(\"\"));\n");
-  RunResult blank = buildAndRun("/tmp/oskel_int_string_empty", empty);
+  RunResult blank = buildAndRun(tmpPath("/tmp/oskel_int_string_empty"), empty);
   check(blank.exitCode == 70, "int of an empty string exits 70");
 
   Bytecode junk = compileSource("print(int(\"12ab\"));\n");
-  RunResult trailing = buildAndRun("/tmp/oskel_int_string_junk", junk);
+  RunResult trailing = buildAndRun(tmpPath("/tmp/oskel_int_string_junk"), junk);
   check(trailing.exitCode == 70, "int of a string with trailing text exits 70");
   check(trailing.output.find("cannot convert") != std::string::npos,
         "the failed int(string) reports the conversion message");
 
   Bytecode noDigits = compileSource("print(int(\"0x\"));\n");
-  RunResult barePrefix = buildAndRun("/tmp/oskel_int_string_prefix", noDigits);
+  RunResult barePrefix = buildAndRun(tmpPath("/tmp/oskel_int_string_prefix"), noDigits);
   check(barePrefix.exitCode == 70, "int of a bare base prefix exits 70");
 
   Bytecode overflow = compileSource("print(int(\"99999999999999999999999\"));\n");
-  RunResult big = buildAndRun("/tmp/oskel_int_string_overflow", overflow);
+  RunResult big = buildAndRun(tmpPath("/tmp/oskel_int_string_overflow"), overflow);
   check(big.exitCode == 70, "int of an out-of-range string exits 70");
 
   Bytecode fromFloatString = compileSource("print(float(\"abc\"));\n");
-  RunResult bad = buildAndRun("/tmp/oskel_float_string", fromFloatString);
+  RunResult bad = buildAndRun(tmpPath("/tmp/oskel_float_string"), fromFloatString);
   check(bad.exitCode == 70, "float of a malformed string exits 70");
   check(bad.output.find("cannot convert 'abc' to float") != std::string::npos,
         "the failed float(string) reports the conversion message");
@@ -1219,7 +1221,7 @@ static void test_float_string_conversion() {
       "print(double(\"inf\"), double(\"-inf\"), double(\"infinity\"), double(\"NaN\"));\n"
       "print(double(\"0x1.8p1\"), double(\"0x1p-1074\"), double(\"0x1.8\"));\n"
       "print(float(\"0.1\") + float(\"0.2\"));\n");
-  RunResult result = buildAndRun("/tmp/oskel_float_string_ok", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_float_string_ok"), proto);
   std::string expected =
       "3.14 3.14 1e+10 -2.5\n"
       "true false\n"
@@ -1236,7 +1238,7 @@ static void test_float_string_conversion() {
   // A silent overflow (`1e400`) is a clean error, not an infinity, exactly as
   // the hosted engine rejects it.
   Bytecode overflow = compileSource("print(double(\"1e400\"));\n");
-  RunResult big = buildAndRun("/tmp/oskel_float_string_overflow", overflow);
+  RunResult big = buildAndRun(tmpPath("/tmp/oskel_float_string_overflow"), overflow);
   check(big.exitCode == 70, "double of an overflowing string exits 70");
   check(big.output.find("cannot convert '1e400' to double (use inf, -inf or nan)") !=
             std::string::npos,
@@ -1258,7 +1260,7 @@ static void test_math_builtins() {
       "print(round(0.5), round(1.5), round(2.5), round(-0.5), round(-1.5));\n"
       "print(sqrt(2.0));\n"
       "print(floor(1e300), ceil(-1e300), round(1e300));\n");
-  RunResult result = buildAndRun("/tmp/oskel_math_builtins", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_math_builtins"), proto);
   std::string expected =
       "2 -3 3 -2 3 -3\n"
       "2 -3 7 3 0\n"
@@ -1275,7 +1277,7 @@ static void test_math_builtins() {
   Bytecode zeros = compileSource(
       "print(floor(-0.0), ceil(-0.3), round(-0.5), sqrt(-0.0));\n"
       "print(floor(0.0), ceil(0.0), round(0.0));\n");
-  RunResult zero = buildAndRun("/tmp/oskel_math_negative_zero", zeros);
+  RunResult zero = buildAndRun(tmpPath("/tmp/oskel_math_negative_zero"), zeros);
   check(zero.output == "-0 -0 -1 -0\n0 0 0\n",
         "the math builtins preserve the sign of a zero result");
 }
@@ -1284,19 +1286,19 @@ static void test_math_builtins() {
 // matching the hosted engine's runtime-error code.
 static void test_math_builtin_errors() {
   Bytecode boolArg = compileSource("print(floor(true));\n");
-  RunResult fromBool = buildAndRun("/tmp/oskel_math_bool", boolArg);
+  RunResult fromBool = buildAndRun(tmpPath("/tmp/oskel_math_bool"), boolArg);
   check(fromBool.exitCode == 70, "floor of a bool exits 70");
   check(fromBool.output.find("floor() expects a number argument") != std::string::npos,
         "the failed floor reports its type message");
 
   Bytecode negative = compileSource("print(sqrt(-1.0));\n");
-  RunResult neg = buildAndRun("/tmp/oskel_math_sqrt_negative", negative);
+  RunResult neg = buildAndRun(tmpPath("/tmp/oskel_math_sqrt_negative"), negative);
   check(neg.exitCode == 70, "sqrt of a negative number exits 70");
   check(neg.output.find("sqrt() of a negative number") != std::string::npos,
         "the failed sqrt reports the negative-operand message");
 
   Bytecode noArgs = compileSource("print(round());\n");
-  RunResult arity = buildAndRun("/tmp/oskel_math_arity", noArgs);
+  RunResult arity = buildAndRun(tmpPath("/tmp/oskel_math_arity"), noArgs);
   check(arity.exitCode == 70, "round with no argument exits 70");
 }
 
@@ -1311,7 +1313,7 @@ static void test_transcendental_builtins() {
       "print(pow(2, 10), pow(9, 0.5), pow(2, 0.5), pow(3, 3), pow(2, -1));\n"
       "print(type(exp(1)), type(log(2)), type(pow(2, 3)));\n"
       "print(exp(log(5)), log(exp(3)));\n");
-  RunResult result = buildAndRun("/tmp/oskel_transcendental_builtins", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_transcendental_builtins"), proto);
   std::string expected =
       "1 2.718281828459045 7.38905609893065 0.36787944117144233 1.6487212707001282\n"
       "0 0.6931471805599453 2.302585092994046 4.605170185988092\n"
@@ -1326,25 +1328,25 @@ static void test_transcendental_builtins() {
 // non-positive operand fails like the hosted `if (value <= 0)`.
 static void test_transcendental_builtin_errors() {
   Bytecode expBool = compileSource("print(exp(true));\n");
-  RunResult fromBool = buildAndRun("/tmp/oskel_exp_bool", expBool);
+  RunResult fromBool = buildAndRun(tmpPath("/tmp/oskel_exp_bool"), expBool);
   check(fromBool.exitCode == 70, "exp of a bool exits 70");
   check(fromBool.output.find("exp() expects a number argument") != std::string::npos,
         "the failed exp reports its type message");
 
   Bytecode powStr = compileSource("print(pow(2, \"x\"));\n");
-  RunResult fromStr = buildAndRun("/tmp/oskel_pow_str", powStr);
+  RunResult fromStr = buildAndRun(tmpPath("/tmp/oskel_pow_str"), powStr);
   check(fromStr.exitCode == 70, "pow of a string exits 70");
   check(fromStr.output.find("pow() expects a number argument") != std::string::npos,
         "the failed pow reports its type message");
 
   Bytecode logZero = compileSource("print(log(0.0));\n");
-  RunResult zero = buildAndRun("/tmp/oskel_log_zero", logZero);
+  RunResult zero = buildAndRun(tmpPath("/tmp/oskel_log_zero"), logZero);
   check(zero.exitCode == 70, "log of zero exits 70");
   check(zero.output.find("log() of a non-positive number") != std::string::npos,
         "the failed log reports the non-positive message");
 
   Bytecode powArity = compileSource("print(pow(2));\n");
-  RunResult arity = buildAndRun("/tmp/oskel_pow_arity", powArity);
+  RunResult arity = buildAndRun(tmpPath("/tmp/oskel_pow_arity"), powArity);
   check(arity.exitCode == 70, "pow with one argument exits 70");
 }
 
@@ -1362,7 +1364,7 @@ static void test_trigonometric_builtins() {
       "print(type(sin(1)), type(cos(1)), type(tan(1)));\n"
       "print(sin(-2.0203875408674627e+175), cos(-2.0203875408674627e+175));\n"
       "print(tan(-2.0203875408674627e+175), sin(1.2857398720274479e+182));\n");
-  RunResult result = buildAndRun("/tmp/oskel_trigonometric_builtins", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_trigonometric_builtins"), proto);
   std::string expected =
       "0 1 0\n"
       "0.479425538604203 0.8775825618903728 0.5463024898437905\n"
@@ -1378,17 +1380,17 @@ static void test_trigonometric_builtins() {
 // exit 70.
 static void test_trigonometric_builtin_errors() {
   Bytecode sinStr = compileSource("print(sin(\"x\"));\n");
-  RunResult fromStr = buildAndRun("/tmp/oskel_sin_str", sinStr);
+  RunResult fromStr = buildAndRun(tmpPath("/tmp/oskel_sin_str"), sinStr);
   check(fromStr.exitCode == 70, "sin of a string exits 70");
   check(fromStr.output.find("sin() expects a number argument") != std::string::npos,
         "the failed sin reports its type message");
 
   Bytecode cosArity = compileSource("print(cos());\n");
-  RunResult arity = buildAndRun("/tmp/oskel_cos_arity", cosArity);
+  RunResult arity = buildAndRun(tmpPath("/tmp/oskel_cos_arity"), cosArity);
   check(arity.exitCode == 70, "cos with no argument exits 70");
 
   Bytecode tanBool = compileSource("print(tan(true));\n");
-  RunResult fromBool = buildAndRun("/tmp/oskel_tan_bool", tanBool);
+  RunResult fromBool = buildAndRun(tmpPath("/tmp/oskel_tan_bool"), tanBool);
   check(fromBool.exitCode == 70, "tan of a bool exits 70");
   check(fromBool.output.find("tan() expects a number argument") != std::string::npos,
         "the failed tan reports its type message");
@@ -1405,7 +1407,7 @@ static void test_remaining_public_builtins() {
       "print(range(2, 2));\n"
       "print(range(-2, 2));\n"
       "print(range(0, 4).length);\n");
-  RunResult ranges = buildAndRun("/tmp/oskel_range_fn", range);
+  RunResult ranges = buildAndRun(tmpPath("/tmp/oskel_range_fn"), range);
   check(ranges.output == "0..3\n1..5\n2..2\n-2..2\n4\n",
         "range matches the hosted builtin");
   check(ranges.exitCode == 0, "range exits 0");
@@ -1416,38 +1418,38 @@ static void test_remaining_public_builtins() {
       "assertEq(\"a\", \"a\");\n"
       "assertEq(nil, nil);\n"
       "print(\"ok\");\n");
-  RunResult passed = buildAndRun("/tmp/oskel_assert_eq_ok", assertOk);
+  RunResult passed = buildAndRun(tmpPath("/tmp/oskel_assert_eq_ok"), assertOk);
   check(passed.output == "ok\n", "assertEq returns nil when the values match");
   check(passed.exitCode == 0, "a passing assertEq exits 0");
 
   Bytecode assertFail = compileSource("assertEq(1, 2);\n");
-  RunResult failed = buildAndRun("/tmp/oskel_assert_eq_fail", assertFail);
+  RunResult failed = buildAndRun(tmpPath("/tmp/oskel_assert_eq_fail"), assertFail);
   check(failed.exitCode == 70, "a failing assertEq exits 70");
   check(failed.output.find("oskel: assertion failed: expected 1, got 2") !=
             std::string::npos,
         "a failing assertEq reports the default message and both operands");
 
   Bytecode assertFailMsg = compileSource("assertEq(\"a\", \"b\", \"my check\");\n");
-  RunResult custom = buildAndRun("/tmp/oskel_assert_eq_msg", assertFailMsg);
+  RunResult custom = buildAndRun(tmpPath("/tmp/oskel_assert_eq_msg"), assertFailMsg);
   check(custom.exitCode == 70, "a failing assertEq with a message exits 70");
   check(custom.output.find("oskel: my check: expected \"a\", got \"b\"") !=
             std::string::npos,
         "a failing assertEq reports the caller's message and the reprs");
 
   Bytecode assertArity = compileSource("assertEq(1);\n");
-  RunResult arity = buildAndRun("/tmp/oskel_assert_eq_arity", assertArity);
+  RunResult arity = buildAndRun(tmpPath("/tmp/oskel_assert_eq_arity"), assertArity);
   check(arity.exitCode == 70, "assertEq with one argument exits 70");
   check(arity.output.find("assertEq() expects between 2 and 3 arguments") !=
             std::string::npos,
         "the failed assertEq reports its arity message");
 
   Bytecode exitCode = compileSource("print(\"before\");\nexit(3);\nprint(\"after\");\n");
-  RunResult stopped = buildAndRun("/tmp/oskel_exit_code", exitCode);
+  RunResult stopped = buildAndRun(tmpPath("/tmp/oskel_exit_code"), exitCode);
   check(stopped.output == "before\n", "exit stops before the next statement");
   check(stopped.exitCode == 3, "exit uses the given code");
 
   Bytecode exitZero = compileSource("exit();\n");
-  RunResult zero = buildAndRun("/tmp/oskel_exit_zero", exitZero);
+  RunResult zero = buildAndRun(tmpPath("/tmp/oskel_exit_zero"), exitZero);
   check(zero.exitCode == 0, "exit without an argument exits 0");
 }
 
@@ -1455,32 +1457,32 @@ static void test_remaining_public_builtins() {
 // and exit code 70, matching the hosted engine.
 static void test_remaining_public_builtin_errors() {
   Bytecode rangeArgc = compileSource("print(range());\n");
-  RunResult rangeArity = buildAndRun("/tmp/oskel_range_fn_arity", rangeArgc);
+  RunResult rangeArity = buildAndRun(tmpPath("/tmp/oskel_range_fn_arity"), rangeArgc);
   check(rangeArity.exitCode == 70, "range with no argument exits 70");
   check(rangeArity.output.find("range() expects between 1 and 2 arguments") !=
             std::string::npos,
         "the failed range reports its arity message");
 
   Bytecode rangeEnd = compileSource("print(range(\"x\"));\n");
-  RunResult end = buildAndRun("/tmp/oskel_range_fn_end", rangeEnd);
+  RunResult end = buildAndRun(tmpPath("/tmp/oskel_range_fn_end"), rangeEnd);
   check(end.exitCode == 70, "range of a non-integer end exits 70");
   check(end.output.find("range() expects an integer end") != std::string::npos,
         "the failed range names the end bound");
 
   Bytecode rangeStart = compileSource("print(range(\"x\", 3));\n");
-  RunResult start = buildAndRun("/tmp/oskel_range_fn_start", rangeStart);
+  RunResult start = buildAndRun(tmpPath("/tmp/oskel_range_fn_start"), rangeStart);
   check(start.exitCode == 70, "range of a non-integer start exits 70");
   check(start.output.find("range() expects an integer start") != std::string::npos,
         "the failed range names the start bound");
 
   Bytecode exitType = compileSource("exit(\"x\");\n");
-  RunResult type = buildAndRun("/tmp/oskel_exit_type", exitType);
+  RunResult type = buildAndRun(tmpPath("/tmp/oskel_exit_type"), exitType);
   check(type.exitCode == 70, "exit of a non-integer code exits 70");
   check(type.output.find("exit() expects an integer argument") != std::string::npos,
         "the failed exit reports its type message");
 
   Bytecode exitArity = compileSource("exit(1, 2);\n");
-  RunResult arity = buildAndRun("/tmp/oskel_exit_arity", exitArity);
+  RunResult arity = buildAndRun(tmpPath("/tmp/oskel_exit_arity"), exitArity);
   check(arity.exitCode == 70, "exit with two arguments exits 70");
   check(arity.output.find("exit() expects between 0 and 1 arguments") !=
             std::string::npos,
@@ -1537,7 +1539,7 @@ static void test_boxed_runtime_print() {
 
   std::vector<std::uint8_t> elf =
       buildStaticElf(Target::linuxX64(), cg.code(), {}, start);
-  const std::string path = "/tmp/oskel_boxed_print";
+  const std::string path = tmpPath("/tmp/oskel_boxed_print");
   writeFile(path, elf);
   RunResult result = runProgram(path);
   check(result.output == "42\n-7\ntrue\nfalse\nnil\n"
@@ -1618,7 +1620,7 @@ static void test_boxed_runtime_globals() {
 
   std::vector<std::uint8_t> elf =
       buildStaticElf(Target::linuxX64(), cg.code(), {}, start);
-  const std::string path = "/tmp/oskel_boxed_globals";
+  const std::string path = tmpPath("/tmp/oskel_boxed_globals");
   writeFile(path, elf);
   RunResult result = runProgram(path);
   // `runProgram` merges stderr into the captured output, so the two printed
@@ -1639,7 +1641,7 @@ static void test_boxed_runtime_error() {
   Bytecode proto = makeProto({instr(OpCode::LOADK, 0, 0), instr(OpCode::LOADK, 1, 1),
                               instr(OpCode::SUB, 0, 0, 1), instr(OpCode::HALT)},
                              {Value(true), Value(false)}, 2);
-  RunResult result = buildAndRun("/tmp/oskel_boxed_error", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_boxed_error"), proto);
   check(result.exitCode == 70, "a runtime type error exits 70");
   check(result.output.find("unsupported operand types") != std::string::npos,
         "the runtime error names the unsupported operand types");
@@ -1651,7 +1653,7 @@ static void test_boxed_runtime_div_zero() {
   Bytecode proto = makeProto({instr(OpCode::LOADK, 0, 0), instr(OpCode::LOADK, 1, 1),
                               instr(OpCode::DIV, 0, 0, 1), instr(OpCode::HALT)},
                              {Value(static_cast<int64_t>(1)), Value(static_cast<int64_t>(0))}, 2);
-  RunResult result = buildAndRun("/tmp/oskel_boxed_divzero", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_boxed_divzero"), proto);
   check(result.exitCode == 70, "a division by zero exits 70");
   check(result.output.find("division by zero") != std::string::npos,
         "the runtime error names the division by zero");
@@ -1700,7 +1702,7 @@ static void test_boxed_runtime_call() {
         "a lowered CALL returns the callee's result (20 + 22 == 42)");
 
   // The same chunk through `_start` must exit 0 (R0 is discarded by `main`).
-  RunResult result = buildAndRun("/tmp/oskel_boxed_call", root);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_boxed_call"), root);
   check(result.exitCode == 0, "a chunk with a call exits 0 through _start");
 }
 
@@ -1711,7 +1713,7 @@ static void test_boxed_runtime_call_non_function() {
   Bytecode proto = makeProto({instr(OpCode::LOADK, 0, 0), instr(OpCode::LOADK, 1, 1),
                               instr(OpCode::CALL, 0, 1), instr(OpCode::HALT)},
                              {Value(static_cast<int64_t>(5)), Value(static_cast<int64_t>(7))}, 2);
-  RunResult result = buildAndRun("/tmp/oskel_boxed_call_nonfunc", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_boxed_call_nonfunc"), proto);
   check(result.exitCode == 70, "calling a non-function exits 70");
   check(result.output.find("cannot call a value of type") != std::string::npos,
         "the runtime error names the non-function call");
@@ -1757,7 +1759,7 @@ static void test_boxed_runtime_closure_capture() {
             static_cast<std::int64_t>(value.payload) == 80,
         "a lowered closure reads a captured local (40 + 40 == 80)");
 
-  RunResult result = buildAndRun("/tmp/oskel_boxed_capture", root);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_boxed_capture"), root);
   check(result.exitCode == 0, "a chunk with a captured local exits 0 through _start");
 }
 
@@ -1772,7 +1774,7 @@ static void test_boxed_runtime_locals() {
                               instr(OpCode::GETLOCAL, 0, 0), instr(OpCode::HALT)},
                              {Value(static_cast<int64_t>(5)), Value(static_cast<int64_t>(7))},
                              2, 1);
-  RunResult result = buildAndRun("/tmp/oskel_boxed_locals", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_boxed_locals"), proto);
   check(result.output.empty(), "a locals-only chunk prints nothing");
   check(result.exitCode == 0, "a chunk with a local region exits 0 through _start");
 }
@@ -1827,7 +1829,7 @@ static void test_boxed_runtime_string() {
 
   std::vector<std::uint8_t> elf =
       buildStaticElf(Target::linuxX64(), cg.code(), {}, start);
-  const std::string path = "/tmp/oskel_boxed_string";
+  const std::string path = tmpPath("/tmp/oskel_boxed_string");
   writeFile(path, elf);
   RunResult result = runProgram(path);
   check(result.output == "hello, world!\n",
@@ -1881,7 +1883,7 @@ static void test_boxed_runtime_float_mod() {
 
   std::vector<std::uint8_t> elf =
       buildStaticElf(Target::linuxX64(), cg.code(), {}, start);
-  const std::string path = "/tmp/oskel_boxed_float_mod";
+  const std::string path = tmpPath("/tmp/oskel_boxed_float_mod");
   writeFile(path, elf);
   RunResult result = runProgram(path);
   check(result.output == "true\ntrue\ntrue\n",
@@ -1944,7 +1946,7 @@ static void test_sb_append_zero_capacity() {
   cg.finalize();
 
   std::vector<std::uint8_t> elf = buildStaticElf(Target::linuxX64(), cg.code(), {}, start);
-  const std::string path = "/tmp/oskel_sb_zero_capacity";
+  const std::string path = tmpPath("/tmp/oskel_sb_zero_capacity");
   writeFile(path, elf);
   RunResult result = runProgram(path);
   check(result.output == "abcdefgh",
@@ -1993,7 +1995,7 @@ static void test_sb_append_capacity_overflow() {
   cg.finalize();
 
   std::vector<std::uint8_t> elf = buildStaticElf(Target::linuxX64(), cg.code(), {}, start);
-  const std::string path = "/tmp/oskel_sb_capacity_overflow";
+  const std::string path = tmpPath("/tmp/oskel_sb_capacity_overflow");
   writeFile(path, elf);
   RunResult result = runProgram(path);
   check(result.output == "oskel: out of memory\n",
@@ -2025,7 +2027,7 @@ static void test_variadic() {
       "  return out;\n"
       "}\n"
       "print(join(\",\"), join(\",\", \"a\"), join(\",\", \"a\", \"b\", \"c\"));\n");
-  RunResult result = buildAndRun("/tmp/oskel_variadic", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_variadic"), proto);
   check(result.output == "1 3 15\n0 1 3\n a a,b,c\n",
         "a compiled program packs variadic extras into an array");
   check(result.exitCode == 0, "a program using variadic parameters exits 0");
@@ -2040,7 +2042,7 @@ static void test_variadic_arity_error() {
       "fn join(sep, parts...) { return len(parts); }\n"
       "let g = join;\n"
       "print(g());\n");
-  RunResult result = buildAndRun("/tmp/oskel_variadic_arity", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_variadic_arity"), proto);
   check(result.exitCode == 70, "a variadic call below the fixed arity exits 70");
   // The message names the function, its fixed arity and the actual count,
   // worded exactly as the hosted engine words it (PHASE 7c.5b.6).
@@ -2092,7 +2094,7 @@ static void test_structural_equality() {
       "while (n < 50) { deepA = [deepA]; deepB = [deepB]; n = n + 1; }\n"
       "print(deepA == deepB);\n"
       "print(deepA == deepA);\n");
-  RunResult result = buildAndRun("/tmp/oskel_structural_equality", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_structural_equality"), proto);
   std::string expected =
       "true\nfalse\nfalse\ntrue\nfalse\n"
       "true\nfalse\nfalse\ntrue\nfalse\n"
@@ -2133,7 +2135,7 @@ static void test_error_values() {
       "print(failWith(\"nope\") catch 0);\n"
       "print((error(\"bad\") catch 7));\n"
       "print(\"done\");\n");
-  RunResult result = buildAndRun("/tmp/oskel_error_values", proto);
+  RunResult result = buildAndRun(tmpPath("/tmp/oskel_error_values"), proto);
   std::string expected =
       "error\n"
       "true false false false\n"

@@ -37,10 +37,12 @@ PE or macOS Mach-O with `--target windows-x64` or `--target macos-x64`, and
 `tests/cross_targets.cmake` builds every container from one host. The arm64
 Mach-O writer closes an `aarch64-macos-aapcs64` object the same way
 (`--target macos-arm64`), and `oskel build --target macos-arm64 --linker own`
-uses it without a C toolchain; the relocatable (`-r`) arm64 merge is the one
-half still missing. The one cross-link that still needs target state is the
-hosted Linux image, whose symbols are checked against the target libc; a
-freestanding Linux image needs nothing.
+uses it without a C toolchain, and the relocatable (`-r`) merge takes arm64
+inputs too: it re-emits each relocation with the type, pcrel bit and length it
+read, so a merged `BRANCH26` still resolves (`testArm64Relocatable` links one
+into an executable and checks its `bl` and its import). The one cross-link that
+still needs target state is the hosted Linux image, whose symbols are checked
+against the target libc; a freestanding Linux image needs nothing.
 
 ## `oskelld`
 

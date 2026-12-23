@@ -230,11 +230,12 @@ observable behaviour.
 | Pass | Replaces today | Notes |
 |---|---|---|
 | `mem2reg` | `slotTypes` for locals | **done** (§12.1): every slot nothing outside the function can observe becomes a value, with `phi` where the value depends on the path |
-| constant folding + copy propagation + DCE | `foldedConstants`, `keepsCarryPair` | **done** (§12.2): the folded constant is an operand, not a skipped `LOADK` |
+| constant folding + copy propagation + DCE | `foldedConstants`, `keepsCarryPair` | **done** (§12.2), in the emitter's pipeline |
 | compare-branch fusion | reverted attempt | needs dominance, which the IR has |
-| whole-function register allocation | `RegisterPlan`, `PromotedLoop` | linear scan over SSA with phis, spill around `CALL`; pool is `rbx`/`r12`, plus `rbp` if the frame pointer goes |
-| LICM | — | hoists invariant globals, member reads and tag checks |
-| tag-check elimination | `provenInt` per operand pair | a proof is a property of the value |
+| whole-function register allocation | `RegisterPlan`, `PromotedLoop`, `planBlockRegisters` | **started** (§12.6): the block half -- a proven `int`/`bool` in one caller-saved register while its block emits no call, which is `arith` 95.9 -> 55.9 ms; a whole-function allocator still needs the `Home` seam and spilling, and §12.5's two-slot homes stay parked |
+| LICM | — | **started** (§12.3): the operand-free half -- a constant or a global read moves into the loop's preheader (`arith` 132.8 -> 98.0 ms). An invariant *computation*, a member read and a tag check need the operands hoisted first, so they are the next round |
+| tag-check elimination | `provenInt` per operand pair | **done** for `int` (§12.4): an operand pair the proof types reaches the inline body without its tag compares |
+| promotion-slot homes | `PromotedLoop`'s register file | `planSlotHomes` answers which two slots could live in `rbx`/`r12`; the emitter does not use it yet -- measured, it loses once §12.3 hoists (§12.5) |
 | concat chain formation | `concatChains` | one `oskel_concat_parts` allocation |
 | arena loop scopes | `arenaLoopIsEligible` | same three rules |
 | unboxed scalar locals, then params/returns | PHASE 14.5 scalar entry | `int`/`double` in a GPR/XMM |
@@ -370,6 +371,166 @@ that removed an unused `v` turned a `for k, v in 0..2`, which must raise, into
 the value-only form). Both are fixed in this change, each with its `ir_test`
 case; 155 twins are green with the pass in the pipeline.
 
+### 12.3 Loop-invariant hoisting (`hoistLoopInvariants`)
+
+The first pass that moves an instruction, and it moves only the ones that cannot
+be wrong: an instruction with **no operand**. A constant has no input, and a
+global read has none either -- it is hoisted only when nothing inside the loop
+can write a global, which is why the loop is scanned for a `Call` first (a callee
+may store one) and for `StoreGlobal`. Everything else that is invariant (a
+`bin add` of two hoisted constants, a member read of an invariant receiver, a
+tag check) needs the operands hoisted before it, so the pass repeats until a
+round hoists nothing and the next round can build on it.
+
+**Where it puts the instruction.** A natural loop is found by its back edge
+(`latch -> header` where the header dominates the latch), its members are the
+blocks that reach the latch without passing the header, and the instruction
+moves to the end of the loop's single preheader -- before its terminator, so it
+runs on every path into the loop. A loop with several entries, or none, is
+skipped: with no single preheader there is nowhere to put an instruction that
+dominates every iteration. The header's dominance over each member is checked
+before anything moves out of it, which is what keeps the hoist safe on a shape
+that is not reducible.
+
+**Why it pays more than it looks.** `while (i < n)` with `n` a constant
+re-materialized the constant on every iteration, and a constant is not one
+instruction: the emitter writes its tag and its payload into the value's slot.
+`arith` went from 132.8 ms to 98.0 ms (1.35x, the same harness and 7-run
+median) for three hoisted constants, and the rest of the suite does not move.
+
+
+The type proof (§12.4) runs on top of that pipeline and answers what a value
+*is*; §12.5 records the slot homes it enables, which are measured and parked.
+
+### 12.4 The type proof (`refineTypes`)
+
+`Type` says what a value *is*; the lift only proves a constant, a `cmp` and the
+form's addresses. Everything else -- a `param`, a helper's answer, a member read
+-- is `Dyn`, and `Dyn` means "not proven", never "any" (the language's own rule:
+an unannotated parameter is a parameter nobody wrote a type for).
+
+The pass narrows `Dyn` to a concrete type when the value's **definitions** prove
+it, and it never widens one:
+
+| Value | Proven type |
+|---|---|
+| `const.int`, `const.bool`, `const.nil`, `const.double`, `const.str` | the lift's own answer, kept |
+| `move v`, `phi` of one type | the operand's, when every operand agrees |
+| `bin` `+ - * / % & \| ^ << >>` of two `int` | `int` (`pow` answers a double, so it is not) |
+| `un` `-`/`~` of an `int` | `int`; `!` is always `bool` |
+| `cmp` | `bool` |
+| `load` through a promotion slot | the slot's type |
+
+The slot row is the one that needs care, because it closes a cycle: `x = x + 1`
+stores a value that reads the slot it writes, so the slot's type depends on the
+store and the store on the slot. It is a must-analysis, so the pass starts every
+slot at `int` -- the optimistic answer -- and narrows: a slot is `int` only when
+it has at least one store and *every* value stored through it is `int` under the
+current answers. Each round can only withdraw a proof, so the loop settles; a
+slot that holds a string, a `nil` from the entry's materialization, or anything
+else ends up `Dyn` and keeps its frame slot.
+
+**A proof, not a hint.** The table is a property of the value, so an emitter may
+specialize on it: `bin` and `cmp` take `emitIntArith`/`emitIntCompare`'s
+`provenInt` row, which drops the two tag compares and the helper behind them
+(the inline body is the helper's own wrapping arithmetic, §13.2). It is also
+what makes a slot *homeable*: a register cannot hold a boxed value whose tag
+nobody knows.
+
+### 12.5 The promotion-slot homes (`planSlotHomes`, parked)
+
+The slot form gives every phi a frame slot, and a loop-carried `int` is exactly
+that: `acc` and `i` in `arith` are read at the header and written at the back
+edge, so without a home each turn costs two loads for the read and two stores for
+the write. `planSlotHomes` answers, per address value, the index of a
+callee-saved register (0 for `rbx`, 1 for `r12`) or -1: the slot has at least one
+store, some `load` reads it, every store and every load is proven `int`
+(§12.4), and at most `kMaxHomedSlots` slots are chosen -- in slot order, so two
+builds of one source decide the same way.
+
+**The emitter does not consume the answer, because it was measured and it
+loses.** An emitter that homes a slot emits a homed `load` as `mov rax, Int; mov
+rdx, <reg>` and a homed `store` as `mov <reg>, rdx`, and a body that homes one
+saves and restores the pair in its own frame. Before §12.3's hoisting that was a
+win: `arith` 130.9 -> 107.8 ms, `classes` 66.0 -> 61.3, `arrays` 12.6 -> 12.1
+(median of 9, the two images differing only in the decision). With the hoisting
+in the pipeline the same emitter measures `arith` **107.7 against 95.7 ms without
+it**, while `classes` (63.5/63.0), `arrays` (12.1/12.3), `fib` (20.6/20.5) and
+`strings` (15.2/15.3) do not move -- so the homed image keeps paying the slot
+form's cost while the un-homed one collects `arith`'s hoisting win in full. The
+mechanism is not understood yet: the two images differ by 24 bytes and `arith`
+is placement-bound (BACKLOG §6 item 59), but a 12% gap on one fixture and nothing
+on the other four is not a placement story on its own. What unblocks it is the
+`bin` operand half of §12.3 -- once `bin` reads its operands from registers
+instead of slots, a home stops competing with the frame traffic it was meant to
+remove. BACKLOG §6 item 69 records it.
+
+**The placement hypothesis was tested and did not hold.** Aligning every IR loop
+header to 16 bytes (`nop` padding in front of a label a backward branch targets)
+measures `arith` **95.7 -> 95.9 ms** over 9 repetitions, i.e. nothing, and the
+image keeps its size. The bytes do differ by a one-byte shift the experiment
+could not account for, which is reason enough to revert it rather than keep an
+effect nobody can name. So the 24-byte difference is not the story either, and
+what makes the homed image slower is still open. The remaining candidate is the
+one this section already names -- `bin` staging its operands out of slots -- and
+testing it needs the homing emitter built behind a flag, so that both variants
+come from one tree and one placement.
+
+What is left of the gap to the bytecode image is the per-*value* frame traffic
+(`bin` still reads both operands from their slots), which is the
+"whole-function register allocation" row above: a scan that homes *values*
+rather than slots.
+### 12.6 The block register plan (`planBlockRegisters`)
+
+Every value in the slot form still has a 16-byte frame slot, and `bin`/`cmp` read
+their operands out of it: in `arith`'s loop body a value costs a store at its
+definition and two loads at every use, so an iteration is ~18 memory operations
+around three adds. The bytecode path has no such tax -- its `PromotedLoop` keeps
+the whole loop in registers -- and that is the 14x between the two images.
+
+`planBlockRegisters` closes the cheapest part of that gap without an allocator:
+a value lives in **one caller-saved register** when
+
+* the type proof (§12.4) says `Int` or `Bool`, so the register carries the
+  payload and the tag is the constant the proof implies,
+* every use of it is in its own defining block, and
+* the block emits **no call** into the runtime.
+
+The third rule is the whole design. A call clobbers every caller-saved register,
+so the block is the unit of allocation: there is no spilling, only eligibility,
+and a block that holds a call keeps every value in its slot exactly as before.
+The pool is `r9`/`r10`/`r11` -- `rax`/`rdx` are the result pair, `rdi`/`rsi`/`rcx`
+the operand pairs, `r8` a helper selector, and `rbp`/`r13`/`r14`/`r15` the frame,
+the arena and the globals. Because the pool is caller-saved, **nothing is saved
+in the prologue**: the frame, the unwind record and every image without an
+eligible block stay byte for byte what they were (the parked slot homes of §12.5
+paid two `push`es and a `pop` for the same idea, which is why they lost).
+
+An operand in a register is read where it stands: `emitIntArith`/
+`emitIntCompare` take the place instead of a slot, and a proven operand that is
+already in a register reaches the inline body with no load at all (`lhsInRegs`/
+`rhsInRegs`). `Div`/`Mod`, the shifts, `Pow` and the bitwise forms keep their
+selector call, so the zero-divisor and count guards are untouched.
+
+**Measured** (median of 11, `OSKEL_IR_EMIT` on, the two images differing only in
+the plan):
+
+| Fixture | before | after | |
+|---|---|---|---|
+| `arith` | 95.9 ms | **55.9 ms** | 1.72x, image 178 082 -> 177 986 bytes |
+| `classes` | 61.8 ms | 60.6 ms | byte-identical image (its hot blocks call) |
+| `arrays` | 12.2 ms | 12.1 ms | byte-identical |
+| `fib` | 20.5 ms | 20.5 ms | byte-identical |
+| `strings` | 15.3 ms | 15.3 ms | byte-identical |
+
+What it does not cover is the loop-carried pair: `arith`'s `%7`/`%8` are loaded
+in the header block and read in the body block, so they stay in their slots and
+each iteration still loads them twice. Extending the plan to a whole **call-free
+region** -- the same rule, with the block boundary replaced by "no call on any
+path from the definition to the use" -- is the next round, and it is also what
+unblocks §12.5's slot homes (a promotion slot in a call-free region needs no
+save either).
+
 ## 13. Lowering the IR to x86-64
 
 The contract is the one `DEVELOPMENT.md` §3.2 already states, restated per IR
@@ -450,11 +611,13 @@ emitter already calls, because the runtime is not being rewritten.
 convention `storeValue`/`loadValue` already use), `rdi`/`rsi`/`rdx`/`rcx`/`r8`/
 `r9` are a helper's arguments, `r10`/`r11` are scratch, `r13`/`r14` are the
 arena cursor and end, `r15` is the global table, `rbp` is the frame pointer.
-`rbx` and `r12` are the pool the register allocator gets (§12). The baseline
-allocates **none** of them: every value lives in its slot and the emitter loads
-it when it needs it. That is slower than today's backend and it is the point --
-there is exactly one place a value can be, so the first emitter has no liveness,
-no allocation and no spill logic to be wrong about.
+`rbx` and `r12` are the pool the register allocator gets (§12); today the only
+thing that uses it is a promotion slot whose type is proven `int` (§12.4), and a
+function that homes one saves and restores the pair in its own frame. Every
+other value lives in its slot and the emitter loads it when it needs it. There
+is exactly one place such a value can be, so the emitter has no liveness, no
+allocation and no spill logic to be wrong about -- that is what makes it
+auditable, and it is also what the allocation row is there to improve.
 
 **Homes.** One 16-byte slot per value, `[rbp - 16 * (value + 1)]`, tag at `-16`
 and payload at `-8`. `FrameLayout` (`ir::layoutFrame`) is the one place that
@@ -484,7 +647,7 @@ today (`args[i]` at `args - 16 * i`, the register file growing down).
 | IR | x86-64 |
 |---|---|
 | `slot.addr`, `reg.addr`, `local.addr` | nothing: the address is the frame offset, resolved at emit time |
-| `load` / `store` | 2 `mov`s each direction (tag, payload) |
+| `load` / `store` | 2 `mov`s each direction (tag, payload); through a homed slot (§12.5) one `mov` and a constant tag -- not used yet |
 | `const.int`, `const.bool`, `const.nil` | 2 `mov`s (the tag is a constant) |
 | `const.double` | 2 `mov`s (the payload is the bit pattern) |
 | `const.str` | 2 `mov`s, the payload an `lea` of the interned block |

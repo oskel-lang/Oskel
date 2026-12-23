@@ -10,6 +10,7 @@ import std.os.process as process;
 import std.path as path;
 import std.semver as semver;
 
+import oskelp.checksum as checksum;
 import oskelp.manifest as manifest;
 import oskelp.registry as registry;
 
@@ -61,7 +62,7 @@ fn _child(parentDir: string, name: string, record: map, state: map): map {
     return {
       ok: true,
       error: "",
-      value: {package: package, source: "path+" + path.relative(state.rootDir, directory)}
+      value: {package: package, source: "path+" + path.relative(state.rootDir, directory), checksum: ""}
     };
   }
   if (state.memberNames.contains(name)) {
@@ -83,14 +84,32 @@ fn _child(parentDir: string, name: string, record: map, state: map): map {
   if (!loaded.ok) {
     return loaded;
   }
+  let digest = checksum.packageHash(loaded.value.dir);
+  // A pin from the same version records the bytes the lock was written from.
+  // A different selected version is a legitimate resolution (the manifest or
+  // `update` asked for it), so only the same version is compared; a legacy pin
+  // without a checksum is accepted and gains one on the next unlocked build.
+  if (state.pins.has(name) && state.pins[name].version == picked.value) {
+    let expected = state.pins[name].checksum;
+    if (type(expected) == "string" && expected != "" && expected != digest) {
+      return {
+        ok: false,
+        error: "registry package '${name}' ${picked.value} does not match oskel.lock: expected ${expected}, got ${digest}"
+      };
+    }
+  }
   return {
     ok: true,
     error: "",
-    value: {package: loaded.value, source: "registry+${name}@${picked.value}"}
+    value: {
+      package: loaded.value,
+      source: "registry+${name}@${picked.value}",
+      checksum: digest
+    }
   };
 }
 
-fn _visit(package: map, source: string, state: map): map {
+fn _visit(package: map, source: string, checksum: string, state: map): map {
   let name = package.name;
   // The cycle check must come before the memo: the package is added to
   // `packages` on entry so a second reference can share it, and a back edge
@@ -112,6 +131,7 @@ fn _visit(package: map, source: string, state: map): map {
     dir: package.dir,
     path: package.path,
     source: source,
+    checksum: checksum,
     deps: package.deps,
     member: state.memberNames.contains(name)
   };
@@ -121,7 +141,7 @@ fn _visit(package: map, source: string, state: map): map {
     if (!child.ok) {
       return child;
     }
-    let visited = _visit(child.value.package, child.value.source, state);
+    let visited = _visit(child.value.package, child.value.source, child.value.checksum, state);
     if (!visited.ok) {
       return visited;
     }
@@ -152,7 +172,7 @@ fn resolveGraph(root: map, pins: map, forced: map, memberNames: array, overrides
     rootDir: root.dir,
     registry: registryRoot()
   };
-  let visited = _visit(root, "", state);
+  let visited = _visit(root, "", "", state);
   if (!visited.ok) {
     return visited;
   }

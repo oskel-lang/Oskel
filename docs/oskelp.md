@@ -20,6 +20,7 @@ oskelp run              run the entry point on the VM (--native: build and run)
 oskelp check            compile without running
 oskelp test [<filter>]  run the tests under tests/
 oskelp bench [<filter>] time the programs under benches/
+                        (`--native --linker own` compiles and links them)
 oskelp metadata         print the project graph as JSON
 oskelp clean            remove target/ and .oskel/
 oskelp tree             print the dependency tree
@@ -280,13 +281,24 @@ source = "path+../utils"
 [packages.text]
 version = "1.0.0"
 source = "registry+text@1.0.0"
+checksum = "sha256:6f1c..."
 ```
 
 Commit it. A `registry+<name>@<version>` source pins the registry version: a
 build reuses it while it still satisfies the manifest, and `oskelp update`
-moves it. `--locked` makes the commands refuse to change the lockfile: a
-missing entry, a version drift, a moved path, a changed registry source or an
-entry the manifest no longer needs fails with the exact reason. `--locked`
+moves it. The same entry records a SHA-256 of the published copy (its manifest,
+`src/` and annotation processors), so a registry directory edited after
+publication no longer passes for the version the lock names. A path dependency
+is not hashed: its content is a working tree, and an edit is the change the next
+build is meant to pick up.
+
+`--locked` makes the commands refuse to change the lockfile: a missing entry, a
+version drift, a moved path, a changed registry source, a changed registry
+checksum (or an entry without one) or an entry the manifest no longer needs
+fails with the exact reason. The check runs on every resolution, not only under
+`--locked`, so an edited registry copy is reported before the build reads it.
+A lockfile written before checksums existed is upgraded by the next build
+without `--locked`; `--locked` refuses it until that has happened. `--locked`
 never writes the lockfile.
 
 ## The build cache
@@ -619,7 +631,7 @@ Runs `oskel -c` on the entry point, so syntax, type and import errors are
 reported without executing anything. At a virtual workspace root it checks
 every member.
 
-### `oskelp test [<filter>] [--native] [--target <name>] [--mode <name>] [--locked] [--package <name>]`
+### `oskelp test [<filter>] [--native] [--target <name>] [--mode <name>] [--linker host|own] [--verbose] [--locked] [--package <name>]`
 
 Runs every `.oskl` file under `tests/`, recursively, in sorted order. A file
 that declares `@Test` functions is a **test module**: each function is one test,
@@ -696,8 +708,19 @@ path but cannot select its internal cases, which exist only at run time.
 and `run` in one file.
 
 `--native` compiles each generated runner with `oskelc` and runs the binary,
-which is the AOT parity check. At a virtual workspace root it tests every
-member; `--package` narrows it.
+which is the AOT parity check. Each compile reports its source and case before
+the test line, and `--verbose` adds the exact command line and phase time:
+
+```text
+compiling tests/smoke.oskl::greets (target host, mode default)
+test tests/smoke.oskl::greets ... ok
+```
+
+`--linker own` emits a relocatable object with `oskelc --emit-object` and
+closes it with `oskelld`, the same two phases a project build reports; it
+implies `--mode hosted` and needs `--native`. A test image that needs a
+bundled or extra library keeps the host linker. At a virtual workspace root it
+tests every member; `--package` narrows it.
 
 A test imports the package under test, not a sibling test file:
 `import { message } from hello.greeting;` works because the module root is
@@ -707,7 +730,7 @@ A test imports the package under test, not a sibling test file:
 uses it to discover tests without linking the engine. A file with no `@Test`
 functions prints nothing.
 
-### `oskelp bench [<filter>] [--native] [--iterations <n>] [--target <name>] [--mode <name>] [--locked] [--package <name>]`
+### `oskelp bench [<filter>] [--native] [--linker host|own] [--verbose] [--iterations <n>] [--target <name>] [--mode <name>] [--locked] [--package <name>]`
 
 Runs every `.oskl` file under `benches/`, recursively, in sorted order, and
 reports the best wall-clock time of `--iterations` runs (default `1`). A bench
@@ -819,6 +842,23 @@ be compiled is reported and the command exits with the compiler's status.
 See [Annotation processing](#annotation-processing) for the manifest table and
 the processor contract, and [annotations.md](annotations.md) for the schema.
 
+### `oskelp fmt [--check] [--package <name>]`
+
+Runs `oskel-fmt` over every `.oskl` file in the package -- `src/`, `tests/`,
+`benches/`, annotation processors and any other source directory. The default
+rewrites the files in place; `--check` reports the files that would change and
+exits `1` without writing. `target/`, `.oskel/` and `.git/` are never
+formatted.
+
+At a virtual workspace root it formats every member, or one with `--package`.
+`oskelp` looks for `oskel-fmt` beside the engine named by `$OSKEL`/`$OSKELC`,
+then on `PATH`; `$OSKEL_FMT` overrides the path.
+
+```text
+checking demo (4 files)
+src/demo/ugly.oskl
+```
+
 ### `oskelp clean`
 
 Removes `target/` and `.oskel/`. In a workspace it removes the root copies.
@@ -891,13 +931,13 @@ image and boots it under QEMU when `qemu-system-x86_64` is available. See
 ## The implementation (`tools/oskelp`)
 
 The project manager is an Oskel program: `tools/oskelp` is a package of its own
-(`src/oskelp/*.oskl`, `tests/*.oskl`). The `oskelp` executable is a small
-launcher that finds `oskel` and this source tree and runs it on the VM; the
-installed package ships the sources under `share/oskelp/src`. The program can
-also be built with the engine it drives:
+(`src/oskelp/*.oskl`, `tests/*.oskl`). The `oskelp` executable is that program
+compiled to a hosted image, so it does not start the VM; the installed package
+still ships the sources under `share/oskelp/src` for the project suite. Build
+the image with the engine and the project's own linker:
 
 ```sh
-OSKEL_MODULE_ROOT=tools/oskelp/src oskel build --mode hosted \
+OSKEL_MODULE_ROOT=tools/oskelp/src oskel build --mode hosted --linker own \
     tools/oskelp/src/oskelp/main.oskl -o oskelp-oskl
 ```
 
@@ -912,10 +952,10 @@ holding the contents of each dependency's `src/<name>/`. The resolution prefers
 a pinned version while it still satisfies the manifest, a path dependency is
 loaded where it lives, and a registry dependency comes from `$OSKEL_REGISTRY`.
 
-`oskelp.oskl_suite` runs the package's own suite through the launcher;
-`oskelp.oskl_native` builds the same program with `oskel build --mode hosted`
+`oskelp.oskl_suite` runs the package's own suite through the native image;
+`oskelp.oskl_native` rebuilds the same program with `oskel build --mode hosted`
 and runs the suite through that image where the AOT backend can run; and
-`oskelp.end_to_end` drives the launcher through the whole user workflow -- a
+`oskelp.end_to_end` drives the image through the whole user workflow -- a
 path dependency, a published registry dependency, `--locked`, `update`,
 `update --precise`, `yank`, `outdated`, `metadata`, `bench`, the build cache, a
 two-member workspace with its error paths, annotation processors (the model,
@@ -966,10 +1006,11 @@ the default entry and the dependency load errors.
 
 | Variable | Meaning |
 |----------|---------|
-| `OSKEL` | Path to the `oskel` binary (default: a sibling of `oskelp`, then `PATH`). |
-| `OSKELC` | Path to the `oskelc` binary (same rule). |
+| `OSKEL` | Path to the `oskel` binary (default: `PATH`). |
+| `OSKELC` | Path to the `oskelc` binary (default: `PATH`). |
 | `OSKELLD` | Path to the `oskelld` linker `--linker own` drives (default: beside `$OSKELC`/`$OSKEL`, then `PATH`). |
-| `OSKELP_SOURCE_DIR` | Overrides the directory holding the Oskel `oskelp` sources (default: `share/oskelp/src`, then the build tree). |
+| `OSKELP_SOURCE_DIR` | Fallback launcher only: overrides the directory holding the Oskel `oskelp` sources. The native image uses no source tree. |
+| `OSKEL_FMT` | Path to `oskel-fmt` (default: beside `$OSKELC`/`$OSKEL`, then `PATH`). |
 | `OSKEL_MODULE_ROOT` | Overrides the module root for `oskel`/`oskelc`; `oskelp` sets it to `<project>/src`. |
 | `OSKEL_PACKAGES` | The installed-packages root; `oskelp` sets it to `<project>/.oskel/deps`. |
 | `OSKEL_REGISTRY` | The local registry root: `<root>/<name>/<version>/`. Required by a registry dependency, by `add` without `--version`, by `outdated`, by `update --precise`, and by `publish` unless `--registry` is given. |
@@ -984,7 +1025,7 @@ identically.
 | Code | Meaning |
 |------|---------|
 | `0` | Success. |
-| `1` | A dependency, lockfile or build failure. |
+| `1` | A dependency, lockfile, build or format-check failure. |
 | `64` | Command-line usage error. |
 | `65` | Compile error (propagated from the compiler). |
 | `66` | A manifest or project file could not be read or parsed. |
@@ -993,8 +1034,8 @@ identically.
 
 ## Current limitations
 
-- A local registry directory only (`$OSKEL_REGISTRY`); no network registry,
-  checksums or signatures.
+- A local registry directory only (`$OSKEL_REGISTRY`); no network registry or
+  signatures. Registry entries carry a SHA-256 content hash in `oskel.lock`.
 - A flat package namespace: one version per package name. The resolver does
   not backtrack; two incompatible requirements for one name are an error.
 - A published package cannot keep a path dependency, including a dependency
@@ -1013,8 +1054,10 @@ identically.
   own-linker path reports the unresolved symbol instead.
 - No expected-failure tests or parallel test execution; a test is a `@Test`
   function or a whole file that exits `0`.
-- Annotation processing is one round per command: a processor cannot declare a
-  new annotation for a later round, and a generated module's own uses are read
-  on the next invocation.
+- Annotation processing runs in rounds (up to eight) and a generated module may
+  declare a new `@interface` for a later round to use. The direction that does
+  not work is a *source* module using an annotation a processor generates: the
+  first model collection validates every source before the first processor
+  runs.
 
 These are tracked in `docs/BACKLOG.md` §20.

@@ -269,6 +269,75 @@ void promote(Module& module);
 void optimize(Module& module);
 
 /**
+ * The type proof (`docs/aot-ir.md` §12.4): refines a `Dyn` value to `Int`,
+ * `Bool`, `Nil`, `Double` or `Str` when every definition that can reach it
+ * produces that type, so an emitter may specialize on the answer.
+ *
+ * Only `Dyn` is ever replaced, and `Addr` never is, so a load or a store through
+ * an address still names storage. `Dyn` therefore means "not proven", never
+ * "any": an unannotated parameter and a helper's answer stay `Dyn`, which is the
+ * rule the language's type system states and the reason a backend must have a
+ * proof before it specializes.
+ *
+ * In the slot form the proof has to reach through the slots `demotePhis`
+ * created: a promotion slot's type is the type of *every* value stored into it,
+ * and `x = x + 1` types the slot from a store whose value reads the same slot.
+ * The pass answers that cycle by starting each slot at `Int` -- the optimistic
+ * answer -- and narrowing until nothing changes, so a slot nothing proves ends
+ * up `Dyn`.
+ */
+void refineTypes(Module& module);
+
+/**
+ * How many promotion slots a function may keep in a callee-saved register. The
+ * x86-64 frame saves `rbx` and `r12` and nothing else -- `rbp` is the file base,
+ * `r13`/`r14` the arena cursor and end, `r15` the global table -- so a value that
+ * has to survive a helper call can only live in one of those two. The number
+ * belongs to the analysis, not to an emitter: the emitter maps index 0 to `rbx`
+ * and 1 to `r12`.
+ */
+inline constexpr std::size_t kMaxHomedSlots = 2;
+
+/**
+ * Plans the promotion slots an emitter could keep in a callee-saved register
+ * (`docs/aot-ir.md` §12.5): a `SlotAddr` value whose every store is `Int` and
+ * whose slot some `Load` reads, in slot order, at most `kMaxHomedSlots` of them.
+ *
+ * Answers, per value, the callee-saved index (0, 1) or -1, so a value that is
+ * not a homed address answers -1. The type proof must have run (`refineTypes`)
+ * and the phis must be gone (`demotePhis`): before the demotion a phi carries
+ * the value and no slot does.
+ *
+ * The emitter does **not** consume the answer yet: it was measured and it loses
+ * to the slot once §12.3's hoisting is in the pipeline (`docs/aot-ir.md` §12.5
+ * records the numbers), so what is left is the analysis and the dump line that
+ * reports it.
+ */
+std::vector<int> planSlotHomes(const Function& function);
+
+/**
+ * How many caller-saved registers a block may keep values in
+ * (`docs/aot-ir.md` §12.6). The pool is `r9`, `r10` and `r11`: the int arithmetic
+ * and comparison bodies use `rax`/`rdx` for their result and `rdi`/`rsi`/`rcx`
+ * for the operand pairs, `r8` carries a helper selector, `rcx` a closure cell,
+ * and `rbp`/`r13`/`r14`/`r15` belong to the frame, the arena and the globals.
+ */
+inline constexpr std::size_t kMaxBlockRegisters = 3;
+
+/**
+ * Plans the values that live in a caller-saved register instead of their frame
+ * slot (`docs/aot-ir.md` §12.6): a value the type proof types (`Int` or `Bool`),
+ * defined and used only inside one block, whose block never emits a call into
+ * the runtime -- a call clobbers every caller-saved register, so a block with
+ * one keeps every value in its slot.
+ *
+ * Answers, per value, the register index (0..kMaxBlockRegisters-1) or -1. The
+ * type proof must have run (`refineTypes`): an unproven value has no tag to
+ * imply, and the register form stores only the payload.
+ */
+std::vector<int> planBlockRegisters(const Function& function);
+
+/**
  * Phi elimination (`docs/aot-ir.md` §13.1): every `Phi` becomes a promotion
  * slot, a `Load` at the top of its block and a `Store` at the end of each
  * predecessor, so what is left is a form an emitter can translate one
