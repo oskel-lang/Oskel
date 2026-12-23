@@ -54,7 +54,7 @@ fn _project(name: string): map {
 fn entryLivesUnderTarget(): void {
   let expected = path.join(path.join(path.join("project", "target"), ".oskelp"), "app");
   expect(cache.directory("project", "app") == expected,
-         "expected the cache under target/.oskelp, got ${cache.directory("project", "app")}");
+  "expected the cache under target/.oskelp, got ${cache.directory("project", "app")}");
 }
 
 @Test
@@ -62,7 +62,7 @@ fn aMissingEntryIsNotUpToDate(): void {
   let project = _project("missing");
   let context = _context(project.entry, project.binary, "");
   expect(!cache.upToDate(cache.directory(project.root, "app"), context, project.binary),
-         "expected no entry to mean a rebuild");
+  "expected no entry to mean a rebuild");
 }
 
 @Test
@@ -72,10 +72,10 @@ fn aStoredBuildIsUpToDate(): void {
   let context = _context(project.entry, project.binary, "");
   cache.store(cacheDir, context, project.depsFile, project.binary);
   expect(cache.upToDate(cacheDir, context, project.binary),
-         "expected a stored build to be up to date");
+  "expected a stored build to be up to date");
   cache.store(cacheDir, context, project.depsFile, project.binary);
   expect(cache.upToDate(cacheDir, context, project.binary),
-         "expected a second store to keep the entry valid");
+  "expected a second store to keep the entry valid");
 }
 
 @Test
@@ -86,11 +86,11 @@ fn aSameSizeEditIsNoticed(): void {
   cache.store(cacheDir, context, project.depsFile, project.binary);
   fs.writeText(project.dependency, "fn message(n: string): string { return n; }\n");
   expect(cache.upToDate(cacheDir, context, project.binary),
-         "expected identical contents to stay up to date");
+  "expected identical contents to stay up to date");
   // Same length, one different character: a timestamp cache would miss it.
   fs.writeText(project.dependency, "fn message(n: string): string { return m; }\n");
   expect(!cache.upToDate(cacheDir, context, project.binary),
-         "expected a same-size edit to invalidate the entry");
+  "expected a same-size edit to invalidate the entry");
 }
 
 @Test
@@ -101,7 +101,7 @@ fn aMissingInputIsNotUpToDate(): void {
   cache.store(cacheDir, context, project.depsFile, project.binary);
   dirs.remove(project.dependency);
   expect(!cache.upToDate(cacheDir, context, project.binary),
-         "expected a deleted input to invalidate the entry");
+  "expected a deleted input to invalidate the entry");
 }
 
 @Test
@@ -112,7 +112,7 @@ fn aMissingBinaryIsNotUpToDate(): void {
   cache.store(cacheDir, context, project.depsFile, project.binary);
   dirs.remove(project.binary);
   expect(!cache.upToDate(cacheDir, context, project.binary),
-         "expected a deleted binary to invalidate the entry");
+  "expected a deleted binary to invalidate the entry");
 }
 
 @Test
@@ -120,12 +120,12 @@ fn aDifferentContextIsNotUpToDate(): void {
   let project = _project("context");
   let cacheDir = cache.directory(project.root, "app");
   cache.store(cacheDir, _context(project.entry, project.binary, ""), project.depsFile,
-              project.binary);
+  project.binary);
   expect(!cache.upToDate(cacheDir, _context(project.entry, project.binary, "x86_64-linux-sysv"),
-                         project.binary),
-         "expected another target to invalidate the entry");
+  project.binary),
+  "expected another target to invalidate the entry");
   expect(cache.upToDate(cacheDir, _context(project.entry, project.binary, ""), project.binary),
-         "expected the recorded target to stay valid");
+  "expected the recorded target to stay valid");
 }
 
 @Test
@@ -136,5 +136,5 @@ fn aMalformedEntryIsNotUpToDate(): void {
   cache.store(cacheDir, context, project.depsFile, project.binary);
   fs.writeText(path.join(cacheDir, "manifest"), "nonsense\n");
   expect(!cache.upToDate(cacheDir, context, project.binary),
-         "expected a malformed entry to mean a rebuild");
+  "expected a malformed entry to mean a rebuild");
 }

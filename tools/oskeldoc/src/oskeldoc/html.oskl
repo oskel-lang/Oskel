@@ -45,24 +45,24 @@ fn inline(text: string): string {
   while (len(rest) > 0) {
     let c = rest[0];
     if (c == "`") {
-      let close = rest[1:len(rest)].indexOf("`");
+      let close = rest[1: len(rest)].indexOf("`");
       if (close >= 0) {
-        out = out + "<code>" + escape(rest[1:close + 1]) + "</code>";
-        rest = rest[close + 2:len(rest)];
+        out = out + "<code>" + escape(rest[1: close + 1]) + "</code>";
+        rest = rest[close + 2: len(rest)];
         continue;
       }
     } else if (rest.startsWith("**")) {
-      let close = rest[2:len(rest)].indexOf("**");
+      let close = rest[2: len(rest)].indexOf("**");
       if (close >= 0) {
-        out = out + "<strong>" + inline(rest[2:close + 2]) + "</strong>";
-        rest = rest[close + 4:len(rest)];
+        out = out + "<strong>" + inline(rest[2: close + 2]) + "</strong>";
+        rest = rest[close + 4: len(rest)];
         continue;
       }
     } else if (c == "*") {
-      let close = rest[1:len(rest)].indexOf("*");
+      let close = rest[1: len(rest)].indexOf("*");
       if (close >= 0) {
-        out = out + "<em>" + inline(rest[1:close + 1]) + "</em>";
-        rest = rest[close + 2:len(rest)];
+        out = out + "<em>" + inline(rest[1: close + 1]) + "</em>";
+        rest = rest[close + 2: len(rest)];
         continue;
       }
     } else if (c == "[") {
@@ -70,25 +70,25 @@ fn inline(text: string): string {
       let openParen = rest.indexOf("(");
       let closeParen = rest.indexOf(")");
       if (closeBracket > 0 && openParen == closeBracket + 1 && closeParen > openParen) {
-        let label = rest[1:closeBracket];
-        let url = rest[(openParen + 1):closeParen];
+        let label = rest[1: closeBracket];
+        let url = rest[(openParen + 1): closeParen];
         out = out + "<a href=\"" + escape(url) + "\">" + inline(label) + "</a>";
-        rest = rest[(closeParen + 1):len(rest)];
+        rest = rest[(closeParen + 1): len(rest)];
         continue;
       }
     } else if (rest.startsWith("{@")) {
       let close = rest.indexOf("}");
       if (close > 2) {
-        let inner = rest[2:close];
+        let inner = rest[2: close];
         let space = inner.indexOf(" ");
-        let kind = space < 0 ? inner : inner[0:space];
-        let value = space < 0 ? "" : inner[(space + 1):len(inner)];
+        let kind = space < 0 ? inner : inner[0: space];
+        let value = space < 0 ? "" : inner[(space + 1): len(inner)];
         if (kind == "code") {
           out = out + "<code>" + escape(value) + "</code>";
         } else {
           out = out + escape(value);
         }
-        rest = rest[(close + 1):len(rest)];
+        rest = rest[(close + 1): len(rest)];
         continue;
       }
     }
@@ -103,7 +103,7 @@ fn inline(text: string): string {
     } else {
       out = out + c;
     }
-    rest = rest[1:len(rest)];
+    rest = rest[1: len(rest)];
   }
   return out;
 }
@@ -146,7 +146,7 @@ fn body(text: string): string {
     let paragraph = [line.trim()];
     i = i + 1;
     while (i < len(lines) && lines[i].trim() != "" && !_isListItem(lines[i]) &&
-           !lines[i].trimStart().startsWith("```") && !_isTableStart(lines, i)) {
+    !lines[i].trimStart().startsWith("```") && !_isTableStart(lines, i)) {
       paragraph.push(lines[i].trim());
       i = i + 1;
     }
@@ -172,10 +172,10 @@ fn _isListItem(line: string): bool {
 fn _cells(line: string): array {
   var text = line.trim();
   if (text.startsWith("|")) {
-    text = text[1:len(text)];
+    text = text[1: len(text)];
   }
   if (text.endsWith("|")) {
-    text = text[0:len(text) - 1];
+    text = text[0: len(text) - 1];
   }
   let out = [];
   for cell in text.split("|") {
@@ -197,10 +197,10 @@ fn _isTableStart(lines: array, i: int): bool {
   for cell in _cells(delimiter) {
     var dashes = cell;
     if (dashes.startsWith(":")) {
-      dashes = dashes[1:len(dashes)];
+      dashes = dashes[1: len(dashes)];
     }
     if (dashes.endsWith(":")) {
-      dashes = dashes[0:len(dashes) - 1];
+      dashes = dashes[0: len(dashes) - 1];
     }
     if (dashes == "") {
       return false;
@@ -266,7 +266,7 @@ fn _list(out: array, lines: array, start: int, indent: int): int {
       continue;
     }
     let item = line.trimStart();
-    let text = item[2:len(item)];
+    let text = item[2: len(item)];
     i = i + 1;
     if (i < len(lines) && _isListItem(lines[i]) && _indent(lines[i]) > indent) {
       out.push("<li>" + inline(text));
@@ -318,7 +318,7 @@ fn _tags(out: array, doc: map): void {
   }
   for entry in doc["unknown"] {
     out.push("<p><strong>@" + escape(entry["tag"]) + "</strong> " +
-      inline(entry["text"]) + "</p>");
+    inline(entry["text"]) + "</p>");
   }
 }
 
@@ -511,7 +511,7 @@ fn renderIndex(entries: array): string {
   out.push("<ul>");
   for entry in entries {
     var line = "<a href=\"" + escape(entry["module"]) + ".html\">" +
-      escape(entry["module"]) + "</a>";
+    escape(entry["module"]) + "</a>";
     if (entry["summary"] != "") {
       line = line + " — " + inline(entry["summary"]);
     }
