@@ -534,6 +534,11 @@ class Compiler {
    * of its upvalues, so nested closures share one cell per variable.
    * Returns -1 when no enclosing function declares the name, i.e. it is a
    * global.
+   *
+   * The walk is iterative: the chain is the lexical nesting of the function
+   * being compiled, so it is acyclic and ends at the outermost function, and
+   * recursion bought nothing over descending into a vector and appending one
+   * entry per level on the way back.
    */
   static bool resolveLocalIn(const std::vector<Scope>& scopes, const std::string& name,
                              LocalVar& out);

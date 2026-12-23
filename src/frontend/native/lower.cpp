@@ -1075,13 +1075,14 @@ void loadMemberName(CodeGen& cg, const Bytecode& proto, int c, X64Reg tag, X64Re
 // the map-set helper inserts -- canonical key, value, original key -- so the
 // map is indistinguishable from the one the helper builds, and the helper's
 // call, name scan and growth check leave the one path that runs per instance.
+template <typename StoreTable>
 void emitFieldBuilderBody(CodeGen& cg, const Bytecode& proto, const FieldBuilderShape& shape,
-                          const AotRuntimeHandles& rt,
-                          std::vector<StringConstant>& stringConstants) {
+                          const AotRuntimeHandles& rt, std::vector<StringConstant>& stringConstants,
+                          StoreTable&& storeTable) {
   cg.movImm(X64Reg::Rdi, 1);  // a map
   cg.movImm(X64Reg::Rsi, static_cast<std::int64_t>(shape.fields.size()));
   cg.callLabel(rt.tableNew);
-  storeValue(cg, shape.tableRegister, X64Reg::Rax, X64Reg::Rdx);
+  storeTable();
   // rdx still holds the map (`storeValue` copies the payload, never moves it)
   // and rcx walks the entries block; no helper is called below, so every
   // scratch register is free.
@@ -7099,7 +7100,9 @@ void ProgramImage::emitFunctionBodies() {
     FieldBuilderShape fieldBuilder;
     std::size_t firstInstruction = 0;
     if (analyzeFieldBuilder(fn, fieldBuilder)) {
-      emitFieldBuilderBody(cg, fn, fieldBuilder, rt, stringConstants);
+      emitFieldBuilderBody(cg, fn, fieldBuilder, rt, stringConstants, [&] {
+        storeValue(cg, fieldBuilder.tableRegister, X64Reg::Rax, X64Reg::Rdx);
+      });
       firstInstruction = fieldBuilder.end;
       ++instanceBuilds;
     }
@@ -7185,7 +7188,8 @@ void ProgramImage::emitFunctionBodies() {
         // `self`. The parameter bindings above it ran normally.
         FieldBuilderShape fill = constructor.fields;
         fill.tableRegister = fn.code[constructor.bodyStart + 1].a;
-        emitFieldBuilderBody(cg, *constructor.fieldsBuilder, fill, rt, stringConstants);
+        emitFieldBuilderBody(cg, *constructor.fieldsBuilder, fill, rt, stringConstants,
+                             [&] { storeValue(cg, fill.tableRegister, X64Reg::Rax, X64Reg::Rdx); });
         ++instanceBuilds;
         i = constructor.bodyStart + 1;  // the `++i` lands after the `CALL`
         carrySlot = -1;
@@ -7382,6 +7386,44 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
       }
     }
   }
+  // PHASE 14.17/14.21: a constructor's fixed prologue is three calls the parser
+  // emits for every instance -- the field builder, `$class$methods$Name` and
+  // `$setClass` -- followed by `self.init(...)`. The first, the third and the
+  // `init` call are pure stores, so the body writes them out; the analysis is
+  // the bytecode one, and the sites are found by the bytecode position they
+  // were lifted from.
+  ConstructorShape fusedCtor;
+  const bool ctorShape =
+      analyzeConstructor(proto, this->proto, jumpTargetIndices(proto), fusedCtor);
+  // PHASE 14.15: a `$class$fields$Name` builder whose map is a list of constant
+  // pairs is filled in place -- one allocation, then the entries written
+  // directly -- instead of one `member.set` call per field. The analysis reads
+  // the *bytecode* shape, which is emitter-independent, and the IR instructions
+  // it covers are skipped by the bytecode position they were lifted from.
+  FieldBuilderShape inPlaceFill;
+  const bool fillsInPlace = analyzeFieldBuilder(proto, inPlaceFill);
+  std::unordered_set<std::uint32_t> inPlaceStores;
+  if (fillsInPlace) {
+    for (std::size_t k = 1; k + 1 < proto.code.size(); k += 2) {
+      if (proto.code[k].op == OpCode::LOADK && proto.code[k + 1].op == OpCode::SETTABLE) {
+        inPlaceStores.insert(static_cast<std::uint32_t>(k + 1));
+      } else {
+        break;
+      }
+    }
+  }
+  // The inline caches are planned per *bytecode* site (`layoutGlobals`), and an
+  // IR instruction remembers the site it was lifted from, so the slots a body
+  // uses are the ones the plan reserved: two for a method call (PHASE 14.13)
+  // and three for a constant-name member read or write (PHASE 14.14).
+  const auto cacheIt = inlineCaches.find(&proto);
+  const std::vector<int>& cacheSlots =
+      cacheIt != inlineCaches.end() ? cacheIt->second : kNoCacheSlots;
+  auto cacheSlotOf = [&](const ir::Inst& in) -> int {
+    return in.bc >= 0 && static_cast<std::size_t>(in.bc) < cacheSlots.size()
+               ? cacheSlots.at(static_cast<std::size_t>(in.bc))
+               : -1;
+  };
   // A member read the bytecode marked as a call callee (`xs.push(i)`) is fused
   // here too: the read alone answers a bound closure, and a shared class table
   // stores its bodies *unbound*, so it is the call site that has to resolve the
@@ -7778,6 +7820,80 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
             loadSlotRaw(cg, arg, X64Reg::R8, X64Reg::R9);
             storeRaw(base + static_cast<int>(i), X64Reg::R8, X64Reg::R9);
           }
+          if (ctorShape) {
+            const std::uint32_t site = static_cast<std::uint32_t>(inst.bc);
+            if (fusedCtor.fieldsBuilder != nullptr && site == fusedCtor.bodyStart + 1) {
+              // The field map, built in place in the slot the call would have
+              // written. The builder's own body keeps its fill for every other
+              // caller.
+              emitFieldBuilderBody(cg, *fusedCtor.fieldsBuilder, fusedCtor.fields, rt,
+                                   stringConstants,
+                                   [&] { storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx); });
+              ++instanceBuilds;
+              break;
+            }
+            if (site == fusedCtor.setClassIndex && inst.operands.size() >= 4) {
+              // `$setClass(self, "Name", $methods)` is two stores into the map
+              // header: the class name and the method table.
+              loadSlotRaw(cg, slotOf(inst.operands.at(1)), X64Reg::R10, X64Reg::R11);
+              loadSlotRaw(cg, slotOf(inst.operands.at(2)), X64Reg::R8, X64Reg::R9);
+              loadSlotRaw(cg, slotOf(inst.operands.at(3)), X64Reg::R8, X64Reg::Rcx);
+              cg.movToMem(X64Reg::R11, static_cast<std::int64_t>(kAotMapClassNameOffset),
+                          X64Reg::R9);
+              cg.movToMem(X64Reg::R11, static_cast<std::int64_t>(kAotMapMethodsOffset),
+                          X64Reg::Rcx);
+              cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Nil));
+              cg.xorReg(kTmpPayload, kTmpPayload);
+              storeValue(cg, slotOf(dst), kTmpTag, kTmpPayload);
+              break;
+            }
+            if (fusedCtor.init.init != nullptr && site == fusedCtor.init.callIndex &&
+                inst.operands.size() > 1) {
+              // `self.init(p0, ..., pn)` whose body only stores its parameters
+              // or constants: the instance was built in this frame and its
+              // fields are the builder's entries in declaration order, so each
+              // store is the two words a field-cache hit writes.
+              const ir::Inst* member = definingInst(inst.operands.at(0));
+              if (member == nullptr || member->operands.empty()) {
+                refuseIrRow("a constructor's init call with no receiver");
+              }
+              loadSlotRaw(cg, slotOf(member->operands.at(0)), X64Reg::R10, X64Reg::R11);
+              cg.movFromMem(X64Reg::R10, X64Reg::R11,
+                            static_cast<std::int64_t>(kAotMapEntriesOffset));
+              for (const TrivialInitShape::Store& store : fusedCtor.init.stores) {
+                if (store.param >= 0) {
+                  loadSlotRaw(cg,
+                              slotOf(inst.operands.at(static_cast<std::size_t>(1 + store.param))),
+                              X64Reg::Rax, X64Reg::Rdx);
+                } else {
+                  const Value& value =
+                      fusedCtor.init.init->constants.at(static_cast<std::size_t>(store.constant));
+                  if (value.isInt()) {
+                    cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Int));
+                    cg.movImm(X64Reg::Rdx, value.asInt());
+                  } else if (value.isBool()) {
+                    cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Bool));
+                    cg.movImm(X64Reg::Rdx, value.asBool() ? 1 : 0);
+                  } else {
+                    cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
+                    cg.movImm(X64Reg::Rdx, 0);
+                  }
+                }
+                const std::int64_t entry =
+                    static_cast<std::int64_t>(kAotMapEntrySize) * store.field;
+                cg.movToMem(X64Reg::R10, entry + static_cast<std::int64_t>(kAotMapEntryValueOffset),
+                            X64Reg::Rax);
+                cg.movToMem(X64Reg::R10,
+                            entry + static_cast<std::int64_t>(kAotMapEntryValuePayloadOffset),
+                            X64Reg::Rdx);
+              }
+              cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Nil));
+              cg.xorReg(kTmpPayload, kTmpPayload);
+              storeValue(cg, slotOf(dst), kTmpTag, kTmpPayload);
+              ++initInlines;
+              break;
+            }
+          }
           const int callee = inst.operands.empty() ? -1 : inst.operands.at(0);
           if (callee >= 0 && callee < static_cast<int>(fusedMember.size()) &&
               fusedMember.at(static_cast<std::size_t>(callee)) != 0) {
@@ -7790,6 +7906,40 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
             if (member == nullptr || member->operands.empty()) {
               refuseIrRow("a fused call with no receiver");
             }
+            // PHASE 14.13: the site's dispatch entry, checked before the name
+            // dispatch and *before* the helper's registers are set up -- the
+            // check loads the receiver into rdx:rcx, which is where the name
+            // goes. The key is the class's method-table pointer, which every
+            // instance of a shareable class shares and a method write copies, so
+            // a match proves the cached body is what this name resolves to. The
+            // window is already staged in the caller's slots, so the hit calls
+            // the body directly; a site with no entry passes 0 to the helper, so
+            // it never publishes through a register it was not handed.
+            const int callCache = cacheSlotOf(inst);
+            CodeGen::Label cacheDone = cg.newLabel();
+            if (callCache >= 0) {
+              CodeGen::Label miss = cg.newLabel();
+              loadSlotRaw(cg, slotOf(member->operands.at(0)), X64Reg::Rdx, X64Reg::Rcx);
+              cg.cmpImm32(X64Reg::Rdx, static_cast<std::int32_t>(AotTag::Map));
+              cg.jcc(Jcc::Ne, miss);
+              cg.movFromMem(X64Reg::R10, X64Reg::Rcx, kAotMapMethodsOffset);
+              cg.testReg(X64Reg::R10);
+              cg.jcc(Jcc::Eq, miss);
+              cg.movFromMem(X64Reg::R11, kAotGlobalBase, kSlotSize * callCache + kSlotPayload);
+              cg.cmpReg(X64Reg::R10, X64Reg::R11);
+              cg.jcc(Jcc::Ne, miss);
+              cg.movFromMem(X64Reg::R11, kAotGlobalBase,
+                            kSlotSize * (callCache + 1) + kSlotPayload);
+              cg.testReg(X64Reg::R11);
+              cg.jcc(Jcc::Eq, miss);
+              cg.leaMem(X64Reg::Rdi, kFileBase, slotOffset(base));
+              cg.movImm(X64Reg::Rsi, argc);
+              cg.movFromMem(X64Reg::R11, X64Reg::R11, 0);  // the body's code pointer
+              cg.callReg(X64Reg::R11);
+              storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx);
+              cg.jmp(cacheDone);
+              cg.bind(miss);
+            }
             StringConstant name{cg.newLabel(), member->text};
             loadSlotRaw(cg, slotOf(member->operands.at(0)), X64Reg::Rdi, X64Reg::Rsi);
             cg.movImm(X64Reg::Rdx, static_cast<std::int64_t>(AotTag::Str));
@@ -7797,11 +7947,14 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
             stringConstants.push_back(std::move(name));
             cg.movImm(X64Reg::R8, argc);
             cg.leaMem(X64Reg::R9, kFileBase, slotOffset(base));
-            // No inline cache in an IR body: a site with no entry passes 0, so
-            // the helper never publishes through a register it was not handed.
-            if (hasInlineCaches) cg.xorReg(X64Reg::R10, X64Reg::R10);
+            if (callCache >= 0) {
+              cg.leaMem(X64Reg::R10, kAotGlobalBase, kSlotSize * callCache);
+            } else if (hasInlineCaches) {
+              cg.xorReg(X64Reg::R10, X64Reg::R10);
+            }
             cg.callLabel(rt.boundCall);
             storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx);
+            if (callCache >= 0) cg.bind(cacheDone);
             break;
           }
           loadSlotRaw(cg, slotOf(inst.operands.at(0)), X64Reg::Rdi, X64Reg::Rsi);
@@ -7822,6 +7975,12 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           cg.callLabel(rt.arenaRewind);
           break;
         case ir::Op::NewTable:
+          if (fillsInPlace && inst.bc == 0 && inst.imm == 1) {
+            emitFieldBuilderBody(cg, proto, inPlaceFill, rt, stringConstants,
+                                 [&] { storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx); });
+            ++instanceBuilds;
+            break;
+          }
           // A fresh array (`imm == 0`) or map (`imm == 1`); `imm2` is the
           // literal's element or entry count, which the runtime only uses to
           // pre-size the block.
@@ -7844,6 +8003,12 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           break;
         case ir::Op::MemberGet:
         case ir::Op::MemberSet: {
+          // The in-place fill wrote this entry: the constant, the store into
+          // the map's slot and the read of it have already been consumed.
+          if (inst.op == ir::Op::MemberSet &&
+              inPlaceStores.count(static_cast<std::uint32_t>(inst.bc)) != 0) {
+            break;
+          }
           // A fused read emits nothing: the `Call` that consumes it resolves
           // the method, receiver and name included.
           if (inst.op == ir::Op::MemberGet && !inst.results.empty() &&
@@ -7857,13 +8022,44 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           cg.movImm(X64Reg::Rdx, static_cast<std::int64_t>(AotTag::Str));
           cg.leaRipLabel(X64Reg::Rcx, name.label);
           stringConstants.push_back(std::move(name));
-          if (inst.op == ir::Op::MemberSet) {
-            loadSlotRaw(cg, slotOf(inst.operands.at(1)), X64Reg::R8, X64Reg::R9);
-            cg.callLabel(rt.memberSet);
+          const bool write = inst.op == ir::Op::MemberSet;
+          if (write) loadSlotRaw(cg, slotOf(inst.operands.at(1)), X64Reg::R8, X64Reg::R9);
+          // PHASE 14.14: a field of a class instance is a load or a store, not a
+          // call through the name table. The cache is validated before it is
+          // used, so a plain map, another class and a field the instance lost
+          // all take the helper and its diagnostics; only the shape the cache
+          // proved skips them.
+          const int fieldCache = cacheSlotOf(inst);
+          if (fieldCache < 0) {
+            if (write) {
+              cg.callLabel(rt.memberSet);
+            } else {
+              cg.callLabel(rt.memberGet);
+            }
           } else {
-            cg.callLabel(rt.memberGet);
-            storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx);
+            CodeGen::Label miss = cg.newLabel();
+            CodeGen::Label done = cg.newLabel();
+            emitFieldCacheCheck(cg, fieldCache, X64Reg::Rax, X64Reg::R10, X64Reg::R11, miss);
+            if (write) {
+              cg.movToMem(X64Reg::Rax, kAotMapEntryValueOffset, X64Reg::R8);
+              cg.movToMem(X64Reg::Rax, kAotMapEntryValuePayloadOffset, X64Reg::R9);
+            } else {
+              // rax:rdx is the tagged value, so the payload goes first: the tag
+              // load is what overwrites the entry address.
+              cg.movFromMem(X64Reg::Rdx, X64Reg::Rax, kAotMapEntryValuePayloadOffset);
+              cg.movFromMem(X64Reg::Rax, X64Reg::Rax, kAotMapEntryValueOffset);
+            }
+            cg.jmp(done);
+            cg.bind(miss);
+            emitFieldCachePublish(cg, fieldCache, rt);
+            if (write) {
+              cg.callLabel(rt.memberSet);
+            } else {
+              cg.callLabel(rt.memberGet);
+            }
+            cg.bind(done);
           }
+          if (!write) storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx);
           break;
         }
         case ir::Op::In:

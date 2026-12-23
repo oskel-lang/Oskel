@@ -1082,6 +1082,52 @@ void testNestedCaptureIsReexportedByTheMiddleFunction() {
   assert(lambda.upvalues[0].index == 0);
 }
 
+void testCaptureThreeLevelsUpReexportsAtEveryLevel() {
+  // The capture list of each frame in the chain is one entry, and only the
+  // frame that owns the local names it as a local: every level between it and
+  // the lambda re-exports its parent's upvalue at index 0.
+  Bytecode bc = compileSource(
+      "fn outer(n) {\n"
+      "  fn mid() { fn inner() { return () => n; } return inner; }\n"
+      "  return mid;\n"
+      "}\n");
+  const Bytecode& outer = *bc.children[0];
+  const Bytecode& mid = *outer.children[0];
+  const Bytecode& inner = *mid.children[0];
+  const Bytecode& lambda = *inner.children[0];
+  assert(outer.upvalues.empty());
+  assert(mid.upvalues.size() == 1);
+  assert(mid.upvalues[0].inParentLocal && mid.upvalues[0].index == 0);
+  assert(inner.upvalues.size() == 1);
+  assert(!inner.upvalues[0].inParentLocal && inner.upvalues[0].index == 0);
+  assert(lambda.upvalues.size() == 1);
+  assert(!lambda.upvalues[0].inParentLocal && lambda.upvalues[0].index == 0);
+}
+
+void testTwoCapturesKeepTheirIndicesThroughTheChain() {
+  // Two variables of the outermost function reach the lambda as two entries in
+  // every frame of the chain, and each level re-exports the index its parent
+  // answered with, so the two never swap places.
+  Bytecode bc = compileSource(
+      "fn outer(a) {\n"
+      "  var b = 2;\n"
+      "  fn mid() { fn inner() { return () => a + b; } return inner; }\n"
+      "  return mid;\n"
+      "}\n");
+  const Bytecode& mid = *bc.children[0]->children[0];
+  const Bytecode& inner = *mid.children[0];
+  const Bytecode& lambda = *inner.children[0];
+  assert(mid.upvalues.size() == 2);
+  assert(mid.upvalues[0].inParentLocal && mid.upvalues[0].index == 0);  // a
+  assert(mid.upvalues[1].inParentLocal && mid.upvalues[1].index == 1);  // b
+  assert(inner.upvalues.size() == 2);
+  assert(!inner.upvalues[0].inParentLocal && inner.upvalues[0].index == 0);
+  assert(!inner.upvalues[1].inParentLocal && inner.upvalues[1].index == 1);
+  assert(lambda.upvalues.size() == 2);
+  assert(!lambda.upvalues[0].inParentLocal && lambda.upvalues[0].index == 0);
+  assert(!lambda.upvalues[1].inParentLocal && lambda.upvalues[1].index == 1);
+}
+
 void testCapturesFollowOrderOfFirstUse() {
   // A parameter and a local of the enclosing function are captured separately,
   // each from its own slot, in the order the lambda first uses them.
@@ -2817,6 +2863,8 @@ int main() {
   testFrameWindowsComeFromOneDerivation();
   testCaptureLivesInTheFunctionThatUsesTheVariable();
   testNestedCaptureIsReexportedByTheMiddleFunction();
+  testCaptureThreeLevelsUpReexportsAtEveryLevel();
+  testTwoCapturesKeepTheirIndicesThroughTheChain();
   testCapturesFollowOrderOfFirstUse();
   testVariableUsedTwiceIsCapturedOnce();
   testFunctionCapturesLocalOfTheMainChunk();
