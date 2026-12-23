@@ -2452,8 +2452,8 @@ corpus are clean.
   closure, a shared class method table and a Windows destination were the
   earlier samples). A slice that has to refuse a row puts its sample back and
   removes it when the row lands.
-- **`$OSKEL_IR_EMIT=1 ctest` is green: 1475/1475**, and it is the gate to keep
-  green -- the flag is read through `irEmitterSelected()`, so a test that
+- **`$OSKEL_IR_EMIT=1 ctest` is green: every registered test** (1625 today, the
+  155 corpus twins included), and it is the gate to keep green -- the flag is read through `irEmitterSelected()`, so a test that
   measures a *bytecode-only* fast path asks which backend it ran on instead of
   reading a zero as a regression. The four shapes that first failed there and
   the reason each one existed are `docs/aot-ir.md` §13.9; two of them are

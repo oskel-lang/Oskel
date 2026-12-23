@@ -11,7 +11,8 @@ may change between minor versions.
 
 ### Added
 - **The whole CTest suite runs on the AOT IR emitter.** `$OSKEL_IR_EMIT=1 ctest`
-  is 1475/1475, the precondition for making the IR body the default. Six gaps
+  passes every registered test (1625 today), the precondition for making the IR
+  body the default. Six gaps
   closed with it: an IR body pushes and pops the inline-position shadow-stack
   record, so `--inline-source-positions` reports the same call chain the table
   encoding does; `Halt` publishes the chunk's result (R0) instead of `nil`,

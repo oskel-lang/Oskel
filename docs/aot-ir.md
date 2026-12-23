@@ -807,8 +807,9 @@ mis-compiled image, not a row waiting to be implemented.
 `$OSKEL_IR_EMIT=1 ctest` used to abort before it reached the fixtures: two unit
 tests lowered a hand-built `Bytecode` the lift would not take, and four
 end-to-end checks compared two images whose trace or chunk result differed. The
-suite is now **1475/1475 with the flag set**, which is the precondition for
-making the IR emitter the default (§13.2, phase 1 of the plan).
+suite now passes **with the flag set** -- every registered test, 1625 of them
+today, the 155 corpus twins included -- which is the precondition for making
+the IR emitter the default (§13.2, phase 1 of the plan).
 
 Six gaps were real, and each one is a shape the bytecode emitter already had:
 
