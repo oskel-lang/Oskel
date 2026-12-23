@@ -10,6 +10,18 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **The dual entry point: a top-level `fn main` runs automatically.** A file
+  that declares `fn main` calls it once at the end of its top level, after the
+  global initialisers; a file without one is a script and runs from top to
+  bottom as before, so both styles are valid. `main` takes no parameters or one
+  `array` parameter, which receives `args()`. The call is ordinary `main()`
+  bytecode, so the VM, the AOT backend and WebAssembly agree by construction.
+  It is skipped when a top-level expression already reads or calls `main` (an
+  explicit `main();` must not run twice), when a top-level binding shadows the
+  name, when the file declares `@Test` functions, and in a library build
+  (`--emit-object`/`--emit-shared`); an imported module's `fn main` is an
+  ordinary function. `native fn main`/`asm fn main` are a compile error when
+  the entry point would be emitted.
 - **The declared type of an annotated local travels with the proto.** Every
   `let`/`var` that spells its type out records a `LocalTypeRange` -- the slot,
   the instruction that writes the binding and one past the last instruction of

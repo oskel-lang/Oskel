@@ -2733,6 +2733,7 @@ std::vector<std::string> Compiler::loadedModulePaths() const {
 // loader, so the two entry points differ only in what session they present.
 Bytecode Compiler::compileTopLevelBody(const StmtPtr& program) {
   if (!program) fail("empty program", 1, 1);
+  topLevelMentionsMain_ = false;
 
   // The main chunk uses the global scope: its `let`s are globals, as in the
   // interpreter (and so the REPL keeps definitions between entries).
@@ -2792,6 +2793,13 @@ Bytecode Compiler::compileTopLevelBody(const StmtPtr& program) {
     compileStmt(*program);
   }
 
+  // The dual entry point (docs/language.md §1): a program with a top-level
+  // `fn main` calls it once, after the global initialisers and before the
+  // async drain; a program without one is a script and runs as written.
+  if (const auto* block = std::get_if<BlockStmt>(&program->node)) {
+    emitEntryPointCall(*block);
+  }
+
   // Every import has now been loaded, so resolve the queued qualified accesses
   // to module native exports and record the ones that name a `native fn` on the
   // chunk's proto (PHASE 7f.2).
@@ -2812,6 +2820,69 @@ Bytecode Compiler::compileTopLevelBody(const StmtPtr& program) {
   bc_.numRegisters = maxReg_;
   bc_.numLocals = maxLocal_;
   return std::move(bc_);
+}
+
+void Compiler::emitEntryPointCall(const BlockStmt& block) {
+  if (!entryPoint_) return;
+
+  const Stmt* entryStmt = nullptr;
+  const FnDeclStmt* entry = nullptr;
+  bool shadowed = false;
+  bool hasTest = false;
+  for (const StmtPtr& child : block.stmts) {
+    if (!child) continue;
+    if (const auto* let = std::get_if<LetStmt>(&child->node)) {
+      if (let->name == "main") shadowed = true;
+    } else if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
+      if (fn->isTest) hasTest = true;
+      if (fn->name == "main") {
+        entry = fn;
+        entryStmt = child.get();
+      }
+    }
+  }
+
+  // A test module, a shadowing global binding and a top level that already
+  // names `main` all keep `main` an ordinary function: the harness supplies the
+  // entry point, the binding is not the function, and an explicit `main();`
+  // must not run twice.
+  if (entry == nullptr || entryStmt == nullptr || shadowed || hasTest || topLevelMentionsMain_) {
+    return;
+  }
+  // A class named `main` desugars to a constructor function, not an entry point.
+  if (entry->isClassConstructor) return;
+  if (entry->isNative || entry->isAsm || !entry->body) {
+    fail(
+        "'main' is declared without a body; the program entry point must be an ordinary "
+        "'fn main'",
+        entryStmt->line, entryStmt->col);
+  }
+
+  const std::vector<Param>& params = entry->params;
+  if (params.size() > 1 || (!params.empty() && params.back().variadic)) {
+    fail("fn main takes no parameters or one array parameter (write 'fn main(args: array)')",
+         entryStmt->line, entryStmt->col);
+  }
+  if (!params.empty()) {
+    const TypeRef& type = params.front().type;
+    if (type.isPresent() && (type.isUnion() || (type.name != "array" && type.name != "any"))) {
+      fail("fn main's parameter must be an array (write 'fn main(args: array)')", entryStmt->line,
+           entryStmt->col);
+    }
+  }
+
+  // The call goes through the ordinary AST path, so the callee is checked like
+  // any user call and `args()` follows the language's shadowing rules.
+  CallExpr call;
+  call.callee = makeExpr(VariableExpr{"main"}, entryStmt->line, entryStmt->col);
+  if (!params.empty()) {
+    CallExpr args;
+    args.callee = makeExpr(VariableExpr{"args"}, entryStmt->line, entryStmt->col);
+    call.args.push_back(makeExpr(std::move(args), entryStmt->line, entryStmt->col));
+  }
+  StmtPtr statement = makeStmt(ExprStmt{makeExpr(std::move(call), entryStmt->line, entryStmt->col)},
+                               entryStmt->line, entryStmt->col);
+  compileStmt(*statement);
 }
 
 void Compiler::compileAsyncPrelude() {
@@ -2945,13 +3016,19 @@ Bytecode Compiler::compileLoaded(const StmtPtr& program, ImportLoader loader,
   SessionSnapshot saved = snapshotSession();
   ImportLoader savedLoader = std::move(importLoader_);
   importLoader_ = std::move(loader);
+  // Loading a file is not running a program: its `fn main` stays an ordinary
+  // function (docs/language.md §1).
+  const bool savedEntryPoint = entryPoint_;
+  entryPoint_ = false;
   try {
     resetChunk(name);
     Bytecode result = compileTopLevelBody(program);
     importLoader_ = std::move(savedLoader);
+    entryPoint_ = savedEntryPoint;
     return result;
   } catch (...) {
     importLoader_ = std::move(savedLoader);
+    entryPoint_ = savedEntryPoint;
     restoreSession(std::move(saved));
     throw;
   }
@@ -7073,6 +7150,11 @@ int Compiler::compileVariable(const std::string& name, int line, int col) {
       emit(OpCode::GETUPVAL, reg, upvalue);
     }
   } else {
+    // A top-level read or call of `main` is the program's own entry point: the
+    // automatic call must not run it a second time (`emitEntryPointCall`).
+    if (entryPoint_ && !inFunction_ && !moduleBody_ && name == "main") {
+      topLevelMentionsMain_ = true;
+    }
     // `allFutures` is a deprecated alias for `joinAll`
     // (docs/design-decisions.md D11). Both are globals the async prelude
     // declares, so the rename is a name substitution and the prelude keeps one

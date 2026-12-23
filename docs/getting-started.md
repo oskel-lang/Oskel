@@ -154,6 +154,25 @@ for language in ["C++", "Oskel"] {
 ./build/oskel build hello.oskl -o hello && ./hello
 ```
 
+The file above is a script: it runs from top to bottom. The same program as a
+`main` is called automatically, with no `main();` line:
+
+```oskel
+fn greet(name: string): string {
+  return "Hello, ${name}!";
+}
+
+fn main(): void {
+  for language in ["C++", "Oskel"] {
+    print(greet(language));
+  }
+}
+```
+
+Both styles are valid: a file with a top-level `fn main` runs its top-level
+statements first and then `main`; a file without one is a script
+([language.md](language.md) §1.1).
+
 `oskel build` emits a self-contained static executable: no libc, no runtime to
 install, and `ldd` reports *"not a dynamic executable"*. A separate host
 compiler, `oskelc`, ships beside it: it links the front end and the AOT backend

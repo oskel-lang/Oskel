@@ -320,6 +320,16 @@ class Compiler {
   void setStrictTypes(bool value) { strictTypes_ = value; }
 
   /**
+   * Whether a top-level `fn main` is called automatically at the end of the
+   * program's top level (`docs/language.md` §1). It is on for a program build
+   * and off for a library build: `--emit-object`/`--emit-shared` emit
+   * `oskel_module_init`, not an entry point, so a `fn main` there must not run
+   * when the library is loaded. `compileLoaded` clears it for its own call
+   * because loading a file is not running a program.
+   */
+  void setEntryPoint(bool value) { entryPoint_ = value; }
+
+  /**
    * Compiles a program that runs *in the current session* instead of starting
    * a clean one. `:load` uses this so a loaded file sees the session's structs,
    * types and imports, and merges its own definitions into the session, unlike
@@ -1624,6 +1634,17 @@ class Compiler {
    * `compileLoaded` (current session, file loader) both delegate here.
    */
   Bytecode compileTopLevelBody(const StmtPtr& program);
+  /**
+   * Appends the automatic call to a top-level `fn main` (`docs/language.md`
+   * §1). It runs after every top-level statement and before the async drain,
+   * so a global `let` is initialised and an `async fn main` is enqueued. It is
+   * skipped when the file has `@Test` functions (the test harness supplies the
+   * entry point), when a top-level `let`/`var`/`const` shadows `main`, when a
+   * top-level expression already reads or calls `main` (an explicit `main();`
+   * must not run twice), and when `setEntryPoint(false)` asked for a library
+   * build.
+   */
+  void emitEntryPointCall(const BlockStmt& block);
 
   /**
    * The body of `compileRepl`, split out so the public wrapper can restore the
@@ -1768,6 +1789,19 @@ class Compiler {
    * fixtures and the compiler-injected prelude turn it off.
    */
   bool strictTypes_ = true;
+  /**
+   * Whether a top-level `fn main` is called automatically; see
+   * `setEntryPoint`. On for a program build, off for a library build and for
+   * `compileLoaded`.
+   */
+  bool entryPoint_ = true;
+  /**
+   * Set while compiling the root chunk's top level when an expression reads or
+   * calls `main`: an explicit `main();` is the program's own entry point, so
+   * the automatic call would run it twice (docs/language.md §1.1). Reset by
+   * `compileTopLevelBody`.
+   */
+  bool topLevelMentionsMain_ = false;
   std::map<std::string, ImportedModule> loadedModules_;
   /**
    * Module paths currently being loaded, outermost first. A path that is

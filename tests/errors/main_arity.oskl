@@ -1,0 +1,6 @@
+// expect-exit: 65
+// A program's `fn main` takes no parameters or one array parameter
+// (docs/language.md §1).
+fn main(first: int, second: int): void {
+  print(first + second);
+}
