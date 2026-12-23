@@ -22,4 +22,4 @@ struct CompileCheck {
 };
 
 CompileCheck checkProgram(const std::string& source, const std::string& name,
-                          const std::string& argv0, TypeRule typeRule);
+                          const std::string& argv0);

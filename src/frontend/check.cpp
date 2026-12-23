@@ -7,7 +7,7 @@
 #include "frontend/parser.h"
 
 CompileCheck checkProgram(const std::string& source, const std::string& name,
-                          const std::string& argv0, TypeRule typeRule) {
+                          const std::string& argv0) {
   CompileCheck result;
 
   std::vector<Token> tokens;
@@ -32,7 +32,6 @@ CompileCheck checkProgram(const std::string& source, const std::string& name,
   }
 
   Compiler compiler;
-  compiler.setStrictTypes(strictForSource(source, typeRule));
   compiler.setEnumScanner(scanners.enums);
   compiler.setStructScanner(scanners.structs);
   compiler.setInterfaceScanner(scanners.interfaces);

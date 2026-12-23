@@ -114,10 +114,63 @@ else()
 endif()
 
 # Every tool whose implementation is Oskel (`oskelp`, `oskeldoc`, `bindgen`)
-# ships the same bootstrap (`tools/tool_main.cpp`), compiled with its own
-# `OSKEL_TOOL_<NAME>` selection. One source means the engine lookup, the
-# source-tree lookup and the argument forwarding cannot drift between tools,
-# and there is no per-tool C++ file to keep in step.
+# is built as a hosted AOT image from its own `main.oskl`, with the engine this
+# build just produced. The image carries its implementation; it does not start
+# the VM and does not need the source tree at run time.
+#
+# The AOT image is x86-64 on Linux, Windows and Intel macOS today. Where the
+# hosted backend cannot emit a runnable image (arm64 macOS), the tools fall
+# back to the old bootstrap so the rest of the suite still runs; the fallback
+# is recorded in `docs/BACKLOG.md` §20 item 56 and is not a second
+# implementation of any tool.
+option(OSKEL_NATIVE_TOOLS "Build oskelp, oskeldoc and bindgen as hosted AOT images" ON)
+set(OSKEL_NATIVE_TOOLS_SUPPORTED FALSE)
+if((WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE) AND
+   CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+  set(OSKEL_NATIVE_TOOLS_SUPPORTED TRUE)
+endif()
+if(OSKEL_NATIVE_TOOLS AND NOT OSKEL_NATIVE_TOOLS_SUPPORTED)
+  message(STATUS
+    "native tools: unavailable on ${CMAKE_SYSTEM_NAME}/${CMAKE_SYSTEM_PROCESSOR}; using the VM bootstrap")
+  set(OSKEL_NATIVE_TOOLS OFF)
+endif()
+
+# One function for the three tools keeps the compiler invocation, the output
+# name and the install rule from drifting; the implementation stays the Oskel
+# source under `tools/<name>/src`, which is what the tool's own suite tests.
+function(oskel_add_native_tool target source_dir main_module)
+  # The image keeps the build-root name (`build/oskelp`, `build/bindgen`), so
+  # `./build/oskeldoc` keeps working. The build rule is `${target}_native`:
+  # Ninja maps a custom target named exactly like its output to two rules for
+  # the same path.
+  set(output "${CMAKE_CURRENT_BINARY_DIR}/${target}${CMAKE_EXECUTABLE_SUFFIX}")
+  file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${source_dir}/*.oskl")
+  # The image compiles against the standard library, so a `std` edit has to
+  # rebuild it too; the tool's own directory alone would serve a stale image.
+  file(GLOB_RECURSE std_sources CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/std/*.oskl")
+  add_custom_command(
+    OUTPUT "${output}"
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKELC=$<TARGET_FILE:oskelc>"
+      "-DOSKEL_SOURCE=${source_dir}/${main_module}"
+      "-DOSKEL_MODULE_ROOT=${source_dir}"
+      "-DOSKEL_OUTPUT=${output}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_native_tool.cmake"
+    DEPENDS oskel oskelc ${sources} ${std_sources}
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_native_tool.cmake"
+    VERBATIM)
+  add_custom_target(${target}_native ALL DEPENDS "${output}")
+  # Consumers (the Skia generator, the tests and the e2e scripts) name the
+  # image by this variable; a custom target has no `$<TARGET_FILE:...>`.
+  set(${target}_EXE "${output}" PARENT_SCOPE)
+  install(PROGRAMS "${output}" DESTINATION bin)
+endfunction()
+
+# The fallback bootstrap, kept only for a host the hosted backend cannot emit
+# an image for. It finds the engine and the source tree and runs
+# `oskel --no-jit <main.oskl> <args>`.
 function(oskel_add_tool_launcher target kind source_dir)
   add_executable(${target} "${CMAKE_CURRENT_SOURCE_DIR}/tools/tool_main.cpp")
   target_compile_options(${target} PRIVATE ${OSKEL_WARNINGS})
@@ -130,7 +183,20 @@ function(oskel_add_tool_launcher target kind source_dir)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
     target_link_libraries(${target} PRIVATE stdc++fs)
   endif()
+  set(${target}_EXE "$<TARGET_FILE:${target}>" PARENT_SCOPE)
   install(TARGETS ${target} RUNTIME DESTINATION bin)
+endfunction()
+
+function(oskel_add_oskel_tool target source_dir main_module)
+  if(OSKEL_NATIVE_TOOLS)
+    oskel_add_native_tool(${target} "${source_dir}" "${main_module}")
+  else()
+    string(TOUPPER "${target}" _kind)
+    oskel_add_tool_launcher(${target} "${_kind}" "${source_dir}")
+  endif()
+  # The helper set the path in this function's scope; the directory scope is
+  # where the tests and the Skia generator read it.
+  set(${target}_EXE "${${target}_EXE}" PARENT_SCOPE)
 endfunction()
 
 # Turn compiler warnings into errors so they cannot accumulate. Off by default
@@ -861,11 +927,10 @@ install(TARGETS oskel oskelc oskelld RUNTIME DESTINATION bin)
 
 # --------------------------------------------------------------------------- bindgen
 # The binding generator: a C header in, an Oskel `extern "C"` module out. The
-# implementation is the Oskel program in `tools/bindgen/src/bindgen/`; this
-# executable is only the shared bootstrap that finds `oskel` and that source
-# tree and runs the VM on it. It links no engine code, and it works on every
-# host the engine runs on (the Oskel source is not an x86-64 AOT image).
-oskel_add_tool_launcher(bindgen BINDGEN "${CMAKE_CURRENT_SOURCE_DIR}/tools/bindgen/src")
+# implementation is the Oskel program in `tools/bindgen/src/bindgen/`; the
+# executable is that program compiled to a hosted AOT image.
+oskel_add_oskel_tool(bindgen "${CMAKE_CURRENT_SOURCE_DIR}/tools/bindgen/src"
+                     "bindgen/main.oskl")
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/bindgen/src/"
   DESTINATION share/bindgen/src
   FILES_MATCHING PATTERN "*.oskl")
@@ -916,14 +981,19 @@ if(OSKEL_SKIA_FOUND)
 
   set(OSKEL_SKIA_GENERATED_DIR "${OSKEL_UI_BUILD_DIR}/generated")
   set(OSKEL_SKIA_SHIM_CPP "${OSKEL_SKIA_GENERATED_DIR}/skia_shim.cpp")
+  if(OSKEL_NATIVE_TOOLS)
+    set(OSKEL_BINDGEN_BUILD_DEP bindgen_native)
+  else()
+    set(OSKEL_BINDGEN_BUILD_DEP bindgen)
+  endif()
   add_custom_command(
     OUTPUT "${OSKEL_SKIA_SHIM_CPP}" "${OSKEL_SKIA_GENERATED_DIR}/skia_shim.h"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${OSKEL_SKIA_GENERATED_DIR}"
-    COMMAND $<TARGET_FILE:bindgen>
+    COMMAND ${bindgen_EXE}
             --cxx "${CMAKE_CURRENT_SOURCE_DIR}/bindings/skia/skia.oskelbind"
             --shim "${OSKEL_SKIA_GENERATED_DIR}"
             -o "${OSKEL_SKIA_GENERATED_DIR}/skia.oskl"
-    DEPENDS bindgen
+    DEPENDS ${OSKEL_BINDGEN_BUILD_DEP}
             "${CMAKE_CURRENT_SOURCE_DIR}/bindings/skia/skia.oskelbind"
     VERBATIM)
 
@@ -1089,23 +1159,22 @@ endif()
 
 # --------------------------------------------------------------------------- oskelp
 # The project and package manager. The implementation is the Oskel program in
-# `tools/oskelp/src/oskelp/`; this executable is only the shared bootstrap that
-# finds `oskel` and that source tree and runs the VM on it. It links no engine
-# code, and it works on every host the engine runs on (the Oskel source is not
-# an x86-64 AOT image).
-oskel_add_tool_launcher(oskelp OSKELP "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp/src")
-# The launcher reads the Oskel implementation from `../share/oskelp/src`, the
-# same relative convention `oskel` uses for `share/oskel/std`.
+# `tools/oskelp/src/oskelp/`; the executable is that program compiled to a
+# hosted AOT image.
+oskel_add_oskel_tool(oskelp "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp/src"
+                     "oskelp/main.oskl")
+# The image carries the implementation; the sources ship for the project suite
+# and for a contributor editing it, the same relative convention `oskel` uses
+# for `share/oskel/std`.
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp/src/"
   DESTINATION share/oskelp/src
   FILES_MATCHING PATTERN "*.oskl")
 
 # --------------------------------------------------------------------------- oskeldoc
 # The documentation generator. Like `oskelp`, the implementation is Oskel and
-# this executable is only the shared bootstrap: it finds `oskel` and the source
-# tree and runs the VM on it, so the tool works on every host the engine runs on
-# (the Oskel source is not an x86-64 AOT image).
-oskel_add_tool_launcher(oskeldoc OSKELDOC "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskeldoc/src")
+# the executable is that program compiled to a hosted AOT image.
+oskel_add_oskel_tool(oskeldoc "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskeldoc/src"
+                     "oskeldoc/main.oskl")
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskeldoc/src/"
   DESTINATION share/oskeldoc/src
   FILES_MATCHING PATTERN "*.oskl")
@@ -1249,6 +1318,13 @@ if(WIN32)
                               OBJECT_DEPENDS "${OSKEL_ICON_PATH}")
   foreach(_oskel_icon_target oskel oskelc oskelld oskelp bindgen oskelint oskel-fmt oskel-lsp)
     if(TARGET ${_oskel_icon_target})
+      get_target_property(_oskel_icon_type ${_oskel_icon_target} TYPE)
+      # The Oskel tools are custom targets whose image the compiler writes; a
+      # custom target has no sources to carry the resource. The C++ binaries
+      # keep the icon.
+      if(_oskel_icon_type STREQUAL "UTILITY")
+        continue()
+      endif()
       target_sources(${_oskel_icon_target} PRIVATE
                      "${CMAKE_CURRENT_BINARY_DIR}/oskel.rc")
     endif()
@@ -1582,7 +1658,7 @@ if(BUILD_TESTING)
   # to `oskel -c`.
   add_test(NAME bindgen.unit
     COMMAND ${CMAKE_COMMAND}
-      "-DBINDGEN_EXE=$<TARGET_FILE:bindgen>"
+      "-DBINDGEN_EXE=${bindgen_EXE}"
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DBINDGEN_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/bindgen"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_bindgen_units.cmake")
@@ -1617,7 +1693,7 @@ if(BUILD_TESTING)
   # module back to `oskel -c`, so the tool and the compiler cannot drift apart.
   add_test(NAME bindgen.end_to_end
     COMMAND ${CMAKE_COMMAND}
-      "-DBINDGEN_EXE=$<TARGET_FILE:bindgen>"
+      "-DBINDGEN_EXE=${bindgen_EXE}"
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DBINDGEN_HEADER=${CMAKE_CURRENT_SOURCE_DIR}/tests/bindgen/sample.h"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_bindgen_case.cmake")
@@ -1626,7 +1702,7 @@ if(BUILD_TESTING)
   # produces must still compile.
   add_test(NAME bindgen.target
     COMMAND ${CMAKE_COMMAND}
-      "-DBINDGEN_EXE=$<TARGET_FILE:bindgen>"
+      "-DBINDGEN_EXE=${bindgen_EXE}"
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DBINDGEN_HEADER=${CMAKE_CURRENT_SOURCE_DIR}/tests/bindgen/target.h"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_bindgen_target.cmake")
@@ -1641,7 +1717,7 @@ if(BUILD_TESTING)
   # is Linux-only (LD_PRELOAD, hosted AOT).
   add_test(NAME cxxbind.generate
     COMMAND ${CMAKE_COMMAND}
-      "-DBINDGEN_EXE=$<TARGET_FILE:bindgen>"
+      "-DBINDGEN_EXE=${bindgen_EXE}"
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
       "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
@@ -1652,7 +1728,7 @@ if(BUILD_TESTING)
      CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
     add_test(NAME cxxbind.end_to_end
       COMMAND ${CMAKE_COMMAND}
-        "-DBINDGEN_EXE=$<TARGET_FILE:bindgen>"
+        "-DBINDGEN_EXE=${bindgen_EXE}"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
         "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
@@ -1688,7 +1764,7 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME cxxbind.skia
       COMMAND ${CMAKE_COMMAND}
-        "-DBINDGEN_EXE=$<TARGET_FILE:bindgen>"
+        "-DBINDGEN_EXE=${bindgen_EXE}"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
         "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
@@ -1714,7 +1790,7 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME oskelp.end_to_end
     COMMAND ${CMAKE_COMMAND}
-      "-DOSKELP_EXE=$<TARGET_FILE:oskelp>"
+      "-DOSKELP_EXE=${oskelp_EXE}"
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
       "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
@@ -1750,11 +1826,13 @@ if(BUILD_TESTING)
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/docs_erasure"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/docs_erasure.cmake")
 
-  # The tool itself: the launcher runs the Oskel implementation on the VM, so
-  # this is portable and runs on every platform the engine builds on.
+  # The tool itself. `oskeldoc` is a hosted image and asks `oskel` for the
+  # model, so the test names the engine explicitly; the installed tool finds it
+  # on `PATH`.
   add_test(NAME oskeldoc.end_to_end
     COMMAND ${CMAKE_COMMAND}
-      "-DOSKELDOC_EXE=$<TARGET_FILE:oskeldoc>"
+      "-DOSKELDOC_EXE=${oskeldoc_EXE}"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
       "-DOSKEL_EXPECTED_VERSION=${PROJECT_VERSION}"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskeldoc-e2e"
@@ -1768,7 +1846,8 @@ if(BUILD_TESTING)
   # Regenerate with `./build/oskeldoc --out docs/std std`.
   add_test(NAME std_docs
     COMMAND ${CMAKE_COMMAND}
-      "-DOSKELDOC_EXE=$<TARGET_FILE:oskeldoc>"
+      "-DOSKELDOC_EXE=${oskeldoc_EXE}"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/std-docs"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_std_docs.cmake"
@@ -1776,16 +1855,20 @@ if(BUILD_TESTING)
 
   add_test(NAME version_consistency_oskeldoc
     COMMAND ${CMAKE_COMMAND}
-      "-DOSKEL_EXE=$<TARGET_FILE:oskeldoc>"
+      "-DOSKEL_EXE=${oskeldoc_EXE}"
       "-DOSKEL_EXPECTED_VERSION=${PROJECT_VERSION}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_version.cmake")
 
-  # The Oskel implementation's own suite, run through the bootstrap launcher.
+  # The Oskel implementation's own suite, run through the native executable.
   # `run_oskelp_case` exercises the same binary end to end; this test keeps the
   # module-level suite (`manifest`, `arguments`, `lockfile`, `registry`,
   # `workspace`, `cache`) in the main run.
   add_test(NAME oskelp.oskl_suite
-    COMMAND "$<TARGET_FILE:oskelp>" test
+    COMMAND ${CMAKE_COMMAND} -E env
+      "OSKEL=$<TARGET_FILE:oskel>"
+      "OSKELC=$<TARGET_FILE:oskelc>"
+      "OSKELLD=$<TARGET_FILE:oskelld>"
+      "${oskelp_EXE}" test
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp")
   # `oskelp test` writes its per-test runner under `<package>/target/tests` and
   # removes it again, so two runs of the suite in one tree delete each other's
@@ -1811,7 +1894,11 @@ if(BUILD_TESTING)
   # the `src/` module root and `oskelp test` have to keep working from
   # `tools/bindgen`, where a contributor edits the generator.
   add_test(NAME bindgen.oskl_suite
-    COMMAND "$<TARGET_FILE:oskelp>" test
+    COMMAND ${CMAKE_COMMAND} -E env
+      "OSKEL=$<TARGET_FILE:oskel>"
+      "OSKELC=$<TARGET_FILE:oskelc>"
+      "OSKELLD=$<TARGET_FILE:oskelld>"
+      "${oskelp_EXE}" test
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/bindgen")
 
   # The decisions `tools/prepare_ui_deps` makes before it clones vcpkg: the
@@ -1828,7 +1915,7 @@ if(BUILD_TESTING)
   # native trial balance with the VM's when the AOT backend can run here.
   add_test(NAME oskelp.example_ledger
     COMMAND ${CMAKE_COMMAND}
-      "-DOSKELP_EXE=$<TARGET_FILE:oskelp>"
+      "-DOSKELP_EXE=${oskelp_EXE}"
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
       "-DOSKEL_AOT_RUNNABLE=${OSKELP_AOT_RUNNABLE}"
@@ -1840,7 +1927,7 @@ if(BUILD_TESTING)
   # unit tests, builds the CLI and compares the native queries with the VM's.
   add_test(NAME oskelp.example_osklog
     COMMAND ${CMAKE_COMMAND}
-      "-DOSKELP_EXE=$<TARGET_FILE:oskelp>"
+      "-DOSKELP_EXE=${oskelp_EXE}"
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
       "-DOSKEL_AOT_RUNNABLE=${OSKELP_AOT_RUNNABLE}"
@@ -1856,7 +1943,7 @@ if(BUILD_TESTING)
   # QEMU is available, boots it and checks the serial report.
   add_test(NAME oskelp.example_baremetal
     COMMAND ${CMAKE_COMMAND}
-      "-DOSKELP_EXE=$<TARGET_FILE:oskelp>"
+      "-DOSKELP_EXE=${oskelp_EXE}"
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
       "-DEXAMPLE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/examples/baremetal-hello"
@@ -2170,7 +2257,7 @@ if(BUILD_TESTING)
   # macOS arm64 runner has no x86-64 AOT image to execute.
   add_test(NAME sdl.bindgen
     COMMAND ${CMAKE_COMMAND}
-      "-DBINDGEN=$<TARGET_FILE:bindgen>"
+      "-DBINDGEN=${bindgen_EXE}"
       "-DHEADER=${CMAKE_CURRENT_SOURCE_DIR}/bindings/sdl/sdl3_subset.h"
       "-DMODULE=${CMAKE_CURRENT_SOURCE_DIR}/std/internal/sdl.oskl"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sdl_bindings.cmake")
@@ -2308,14 +2395,14 @@ if(BUILD_TESTING)
   # runtime tests need the development engine linked against SQLite3.
   add_test(NAME sqlite.bindgen
     COMMAND ${CMAKE_COMMAND}
-      "-DBINDGEN=$<TARGET_FILE:bindgen>"
+      "-DBINDGEN=${bindgen_EXE}"
       "-DHEADER=bindings/sqlite/sqlite3_subset.h"
       "-DMODULE=${CMAKE_CURRENT_SOURCE_DIR}/std/internal/sqlite_bindings.oskl"
       "-DWORKING_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sqlite_bindings.cmake")
   add_test(NAME postgres.bindgen
     COMMAND ${CMAKE_COMMAND}
-      "-DBINDGEN=$<TARGET_FILE:bindgen>"
+      "-DBINDGEN=${bindgen_EXE}"
       "-DHEADER=bindings/postgres/libpq_subset.h"
       "-DMODULE=${CMAKE_CURRENT_SOURCE_DIR}/std/internal/postgres_bindings.oskl"
       "-DWORKING_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
@@ -2979,25 +3066,6 @@ if(BUILD_TESTING)
         "-DOSKEL_BUILD_MODE=freestanding"
         "-DEXPECTED_MESSAGE=std\\.internal\\.tls requires a hosted binary"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskc_requirement.cmake")
-    # `--strict-types` (BACKLOG item 43): the signature rule the language is
-    # migrating to. Strict is the default and the fixture carries the
-    # `loose-types` marker, so the flag must ignore the marker and reject it
-    # while a plain run accepts it.
-    add_test(NAME oskelc.strict_types
-      COMMAND ${CMAKE_COMMAND}
-        "-DOSKEL_TEST_NAME=oskelc.strict_types"
-        "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/strict_types.oskl"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/strict_types.cmake")
-
-    # The same rule on the development engine, plus the two flags: the marker
-    # opts a file out, `--strict-types` ignores it and `--loose-types` accepts
-    # an unmarked file (BACKLOG item 43).
-    add_test(NAME oskel.type_rule
-      COMMAND ${CMAKE_COMMAND}
-        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_type_rule_case.cmake")
-
     # An unknown type name names the imports the pre-scan probed, and the error
     # of a probe that could not parse its module (BACKLOG item 17).
     add_test(NAME oskel.import_diagnostic
@@ -8271,8 +8339,8 @@ endif()
       continue()
     endif()
     set(expected 0)
-    # The whole leading comment block, like `oskel_add_script_test`: a
-    # `oskel: loose-types` marker may sit above the `expect-*` lines.
+    # The whole leading comment block, like `oskel_add_script_test`: the
+    # `expect-*` markers may sit anywhere in it.
     file(STRINGS "${script}" header_lines LIMIT_COUNT 4)
     foreach(line IN LISTS header_lines)
       if(line MATCHES "^[ \t]*//")

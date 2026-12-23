@@ -3,7 +3,7 @@
 # It drives the real binary through the workflow a user follows: create a
 # project, check it, build it, run the native binary and the VM, run the tests
 # and benchmarks, add a path dependency, exercise `--locked`, a dependency
-# cycle, a failing test, `clean` and `init`. Every step runs in a scratch
+# cycle, a failing test, `fmt`, `clean` and `init`. Every step runs in a scratch
 # directory, so the repository is never touched.
 #
 # Registered by CMakeLists.txt. Expects:
@@ -23,6 +23,12 @@ endif()
 if(NOT EXISTS "${OSKELP_EXE}")
   message(FATAL_ERROR "oskelp executable not found: ${OSKELP_EXE}")
 endif()
+
+# `oskelp` is a hosted image now; it finds the compiler and the linker through
+# the environment a launcher used to set. The installed tools share a directory
+# on PATH; a scratch test names them explicitly.
+set(ENV{OSKEL} "${OSKEL_EXE}")
+set(ENV{OSKELC} "${OSKELC_EXE}")
 
 file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
@@ -1878,5 +1884,24 @@ if(EXISTS "${WORK_DIR}/demo/target/annotations")
 endif()
 
 unset(ENV{OSKEL_REGISTRY})
+
+# `oskelp fmt` runs the formatter over src/, tests/ and benches/; --check
+# reports the files it would rewrite and exits 1 without writing.
+file(WRITE "${WORK_DIR}/demo/src/demo/ugly.oskl" "fn  ugly( ):int{return 1;}\n")
+file(MAKE_DIRECTORY "${WORK_DIR}/demo/processors")
+file(WRITE "${WORK_DIR}/demo/processors/nodes.oskl" "fn  node( ):int{return 2;}\n")
+run_oskelp("${WORK_DIR}/demo" fmt --check)
+require_failure("oskelp fmt --check on an unformatted file" "1")
+require_contains("oskelp fmt --check on an unformatted file" "${run_out}"
+                 "ugly.oskl")
+require_contains("oskelp fmt --check on an unformatted file" "${run_out}"
+                 "processors/nodes.oskl")
+run_oskelp("${WORK_DIR}/demo" fmt)
+require_success("oskelp fmt")
+require_contains("oskelp fmt" "${run_out}" "formatted demo")
+run_oskelp("${WORK_DIR}/demo" fmt --check)
+require_success("oskelp fmt --check after formatting")
+require_contains("oskelp fmt --check after formatting" "${run_out}"
+                 "already formatted")
 
 message(STATUS "oskelp end-to-end: all checks passed")

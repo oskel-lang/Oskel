@@ -595,6 +595,28 @@ int assignedOut(int reg) {
                    static_cast<std::size_t>(reg)];
 }
 
+// Where a value lives: its 16-byte frame slot, or one caller-saved register
+// holding the payload with the tag the type proof gives it (`docs/aot-ir.md`
+// §12.6). The int shape converts from a slot index, so a call site that has no
+// opinion keeps writing `loadValue(cg, slotOf(v), ...)`.
+struct ValuePlace {
+  int slot = -1;
+  X64Reg reg = X64Reg::Rax;
+  AotTag tag = AotTag::Int;
+
+  ValuePlace() = default;
+  // NOLINTNEXTLINE(google-explicit-constructor): the slot form is the default.
+  ValuePlace(int index) : slot(index) {}
+
+  bool inRegister() const { return slot < 0; }
+  static ValuePlace inReg(X64Reg reg, AotTag tag) {
+    ValuePlace place;
+    place.reg = reg;
+    place.tag = tag;
+    return place;
+  }
+};
+
 // Loads register `index` into `tag`:`payload`. The tag comes from the slot; the
 // payload comes from the callee-saved register when the allocation put it
 // there, and from the slot otherwise.
@@ -622,6 +644,26 @@ void storeValue(CodeGen& cg, int index, X64Reg tag, X64Reg payload) {
     return;
   }
   cg.movToMem(kFileBase, slotOffset(index) + kSlotPayload, payload);
+}
+
+// The same two, over a place the IR emitter chose: a register place materializes
+// the tag the proof implies and keeps only the payload in the register.
+void loadValue(CodeGen& cg, const ValuePlace& place, X64Reg tag, X64Reg payload) {
+  if (!place.inRegister()) {
+    loadValue(cg, place.slot, tag, payload);
+    return;
+  }
+  cg.movImm(tag, static_cast<std::int64_t>(place.tag));
+  if (payload != place.reg) cg.movReg(payload, place.reg);
+}
+
+void storeValue(CodeGen& cg, const ValuePlace& place, X64Reg tag, X64Reg payload) {
+  if (!place.inRegister()) {
+    storeValue(cg, place.slot, tag, payload);
+    return;
+  }
+  (void)tag;  // a register place implies the tag its type proved
+  if (payload != place.reg) cg.movReg(place.reg, payload);
 }
 
 // Copies an assigned payload back into its slot, so a contiguous argument
@@ -806,17 +848,18 @@ void emitIntBitwise(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int ds
 // target.
 enum class IntArith { Add, Sub, Mul };
 
-void emitIntArith(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst, IntArith op,
+void emitIntArith(CodeGen& cg, CodeGen::Label helper, ValuePlace lhs, ValuePlace rhs, ValuePlace dst,
+                  IntArith op,
                   std::int64_t selector, bool lhsInRegs, ValuePair lhsPair = kLeftPair,
                   ValuePair rhsPair = kRightPair, FoldedOperand lhsImm = {},
-                  FoldedOperand rhsImm = {}, bool provenInt = false) {
+                  FoldedOperand rhsImm = {}, bool provenInt = false, bool rhsInRegs = false) {
   // The inline body: both operands are ints in the caller's pair, so the
   // arithmetic wraps exactly as the helper's int path does. `provenInt` says
   // the type analysis proved both operand slots hold an int, so the tag checks
   // and the helper behind them cannot be reached.
   auto loadOperands = [&]() {
     if (!lhsInRegs && !lhsImm.folded) loadValue(cg, lhs, lhsPair.tag, lhsPair.payload);
-    if (!rhsImm.folded) loadValue(cg, rhs, rhsPair.tag, rhsPair.payload);
+    if (!rhsInRegs && !rhsImm.folded) loadValue(cg, rhs, rhsPair.tag, rhsPair.payload);
     if (lhsImm.folded) {
       // The tag is `Int` by construction and the result pair carries it out.
       cg.movImm(lhsPair.tag, static_cast<std::int64_t>(AotTag::Int));
@@ -893,17 +936,18 @@ void emitIntArith(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst,
 // `R[dst] = R[lhs] <cond> R[rhs]` for two ints, which the helper's ordering
 // path answers with a signed compare and a `{Bool, 0|1}` result. Every other
 // pair (numbers of mixed type, strings, bools, the error) stays in the helper.
-void emitIntCompare(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst,
+void emitIntCompare(CodeGen& cg, CodeGen::Label helper, ValuePlace lhs, ValuePlace rhs,
+                    ValuePlace dst,
                     std::int64_t selector, Jcc cond, bool lhsInRegs, ValuePair lhsPair = kLeftPair,
                     ValuePair rhsPair = kRightPair, FoldedOperand lhsImm = {},
-                    FoldedOperand rhsImm = {}, bool provenInt = false) {
+                    FoldedOperand rhsImm = {}, bool provenInt = false, bool rhsInRegs = false) {
   // The inline body: two ints compare signed and the result is `{Bool, 0|1}`
   // in rax:rdx. `provenInt` says the type analysis proved both operand slots
   // hold an int, so the tag checks and the helper behind them cannot be
   // reached.
   auto loadOperands = [&]() {
     if (!lhsInRegs && !lhsImm.folded) loadValue(cg, lhs, lhsPair.tag, lhsPair.payload);
-    if (!rhsImm.folded) loadValue(cg, rhs, rhsPair.tag, rhsPair.payload);
+    if (!rhsInRegs && !rhsImm.folded) loadValue(cg, rhs, rhsPair.tag, rhsPair.payload);
     if (lhsImm.folded) cg.movImm(lhsPair.payload, lhsImm.value);
   };
   auto emitOp = [&]() {
@@ -7420,6 +7464,30 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
     }
     return value;
   };
+  // The values this body keeps in a caller-saved register instead of their
+  // frame slot (`docs/aot-ir.md` §12.6). Every value in a body whose blocks all
+  // emit a call answers -1, which is the whole-form case.
+  const std::vector<int> blockRegs = ir::planBlockRegisters(fn);
+  auto homeRegOf = [](int home) {
+    switch (home) {
+      case 0:
+        return X64Reg::R9;
+      case 1:
+        return X64Reg::R10;
+      default:
+        return X64Reg::R11;
+    }
+  };
+  // Where a value lives. `slotOf` stays the fallback, so a value the plan leaves
+  // alone costs exactly what it cost before.
+  auto placeOf = [&](int value) {
+    const int slot = slotOf(value);
+    if (static_cast<std::size_t>(slot) >= blockRegs.size()) return ValuePlace{slot};
+    const int home = blockRegs[static_cast<std::size_t>(slot)];
+    if (home < 0) return ValuePlace{slot};
+    const ir::Type type = fn.values[static_cast<std::size_t>(slot)].type;
+    return ValuePlace::inReg(homeRegOf(home), type == ir::Type::Bool ? AotTag::Bool : AotTag::Int);
+  };
   // The storage an address value names. `RegAddr`/`LocalAddr`/`SlotAddr` are
   // addresses, so the frame gave each of them a slot; nothing else can be
   // loaded from or stored to.
@@ -7461,10 +7529,18 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           // frame's layout already reserved the slot an address names.
           break;
         case ir::Op::ConstInt:
-          loadIntImmediate(cg, slotOf(dst), inst.imm);
+          if (const ValuePlace place = placeOf(dst); place.inRegister()) {
+            cg.movImm(place.reg, inst.imm);
+          } else {
+            loadIntImmediate(cg, place.slot, inst.imm);
+          }
           break;
         case ir::Op::ConstBool:
-          loadBoolImmediate(cg, slotOf(dst), inst.imm != 0);
+          if (const ValuePlace place = placeOf(dst); place.inRegister()) {
+            cg.movImm(place.reg, inst.imm != 0 ? 1 : 0);
+          } else {
+            loadBoolImmediate(cg, place.slot, inst.imm != 0);
+          }
           break;
         case ir::Op::ConstNil:
           loadNilImmediate(cg, slotOf(dst));
@@ -7482,8 +7558,8 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           break;
         }
         case ir::Op::Move: {
-          loadSlotRaw(cg, slotOf(inst.operands.at(0)), kTmpTag, kTmpPayload);
-          storeValue(cg, slotOf(dst), kTmpTag, kTmpPayload);
+          loadValue(cg, placeOf(inst.operands.at(0)), kTmpTag, kTmpPayload);
+          storeValue(cg, placeOf(dst), kTmpTag, kTmpPayload);
           break;
         }
         case ir::Op::Load: {
@@ -7495,12 +7571,12 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           } else {
             loadSlotRaw(cg, storageOf(address), kTmpTag, kTmpPayload);
           }
-          storeValue(cg, slotOf(dst), kTmpTag, kTmpPayload);
+          storeValue(cg, placeOf(dst), kTmpTag, kTmpPayload);
           break;
         }
         case ir::Op::Store: {
           const int address = inst.operands.at(1);
-          loadSlotRaw(cg, slotOf(inst.operands.at(0)), kTmpTag, kTmpPayload);
+          loadValue(cg, placeOf(inst.operands.at(0)), kTmpTag, kTmpPayload);
           if (isCell(address)) {
             cg.movFromMem(X64Reg::Rcx, kFileBase, cellSlotOf(address));
             cg.movToMem(X64Reg::Rcx, 0, kTmpTag);
@@ -7573,8 +7649,6 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           break;
         }
         case ir::Op::Bin: {
-          const int lhs = slotOf(inst.operands.at(0));
-          const int rhs = slotOf(inst.operands.at(1));
           // The type proof says both operands are `int`, so the inline body
           // cannot reach the helper's tag checks (docs/aot-ir.md §12.4). `Div`/
           // `Mod` and the shifts keep their selector call: the zero divisor and
@@ -7582,48 +7656,57 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           const bool proven =
               fn.values[static_cast<std::size_t>(inst.operands.at(0))].type == ir::Type::Int &&
               fn.values[static_cast<std::size_t>(inst.operands.at(1))].type == ir::Type::Int;
+          // A proven operand that lives in a register is read where it stands
+          // (§12.6). Only the right one: the left operand's pair is where the
+          // body writes the result, so using the home register there would
+          // destroy a value a later use in the block still needs.
+          const ValuePlace lhsPlace = placeOf(inst.operands.at(0));
+          const ValuePlace rhsPlace = placeOf(inst.operands.at(1));
+          const ValuePlace dstPlace = placeOf(dst);
+          const bool rhsHomed = proven && rhsPlace.inRegister();
+          const ValuePair rhsPair = rhsHomed ? ValuePair{kRightPair.tag, rhsPlace.reg} : kRightPair;
           switch (static_cast<ir::BinOp>(inst.imm)) {
             case ir::BinOp::Add:
-              emitIntArith(cg, rt.arithValues, lhs, rhs, slotOf(dst), IntArith::Add,
-                           static_cast<std::int64_t>(AotArithOp::Add), false, kLeftPair, kRightPair,
-                           FoldedOperand{}, FoldedOperand{}, proven);
+              emitIntArith(cg, rt.arithValues, lhsPlace, rhsPlace, dstPlace, IntArith::Add,
+                           static_cast<std::int64_t>(AotArithOp::Add), false, kLeftPair, rhsPair,
+                           FoldedOperand{}, FoldedOperand{}, proven, rhsHomed);
               break;
             case ir::BinOp::Sub:
-              emitIntArith(cg, rt.arithValues, lhs, rhs, slotOf(dst), IntArith::Sub,
-                           static_cast<std::int64_t>(AotArithOp::Sub), false, kLeftPair, kRightPair,
-                           FoldedOperand{}, FoldedOperand{}, proven);
+              emitIntArith(cg, rt.arithValues, lhsPlace, rhsPlace, dstPlace, IntArith::Sub,
+                           static_cast<std::int64_t>(AotArithOp::Sub), false, kLeftPair, rhsPair,
+                           FoldedOperand{}, FoldedOperand{}, proven, rhsHomed);
               break;
             case ir::BinOp::Mul:
-              emitIntArith(cg, rt.arithValues, lhs, rhs, slotOf(dst), IntArith::Mul,
-                           static_cast<std::int64_t>(AotArithOp::Mul), false, kLeftPair, kRightPair,
-                           FoldedOperand{}, FoldedOperand{}, proven);
+              emitIntArith(cg, rt.arithValues, lhsPlace, rhsPlace, dstPlace, IntArith::Mul,
+                           static_cast<std::int64_t>(AotArithOp::Mul), false, kLeftPair, rhsPair,
+                           FoldedOperand{}, FoldedOperand{}, proven, rhsHomed);
               break;
             case ir::BinOp::Div:
-              callBinaryWithSelector(cg, rt.arithValues, lhs, rhs, slotOf(dst),
+              callBinaryWithSelector(cg, rt.arithValues, slotOf(inst.operands.at(0)), slotOf(inst.operands.at(1)), slotOf(dst),
                                      static_cast<std::int64_t>(AotArithOp::Div), false);
               break;
             case ir::BinOp::Mod:
-              callBinaryWithSelector(cg, rt.arithValues, lhs, rhs, slotOf(dst),
+              callBinaryWithSelector(cg, rt.arithValues, slotOf(inst.operands.at(0)), slotOf(inst.operands.at(1)), slotOf(dst),
                                      static_cast<std::int64_t>(AotArithOp::Mod), false);
               break;
             case ir::BinOp::Pow:
-              callBinary(cg, rt.powValues, lhs, rhs, slotOf(dst), false);
+              callBinary(cg, rt.powValues, slotOf(inst.operands.at(0)), slotOf(inst.operands.at(1)), slotOf(dst), false);
               break;
             case ir::BinOp::Band:
-              emitIntBitwise(cg, rt.bitwiseValues, lhs, rhs, slotOf(dst), AotBitwiseOp::And, false);
+              emitIntBitwise(cg, rt.bitwiseValues, slotOf(inst.operands.at(0)), slotOf(inst.operands.at(1)), slotOf(dst), AotBitwiseOp::And, false);
               break;
             case ir::BinOp::Bor:
-              emitIntBitwise(cg, rt.bitwiseValues, lhs, rhs, slotOf(dst), AotBitwiseOp::Or, false);
+              emitIntBitwise(cg, rt.bitwiseValues, slotOf(inst.operands.at(0)), slotOf(inst.operands.at(1)), slotOf(dst), AotBitwiseOp::Or, false);
               break;
             case ir::BinOp::Bxor:
-              emitIntBitwise(cg, rt.bitwiseValues, lhs, rhs, slotOf(dst), AotBitwiseOp::Xor, false);
+              emitIntBitwise(cg, rt.bitwiseValues, slotOf(inst.operands.at(0)), slotOf(inst.operands.at(1)), slotOf(dst), AotBitwiseOp::Xor, false);
               break;
             case ir::BinOp::Shl:
-              callBinaryWithSelector(cg, rt.shiftValues, lhs, rhs, slotOf(dst),
+              callBinaryWithSelector(cg, rt.shiftValues, slotOf(inst.operands.at(0)), slotOf(inst.operands.at(1)), slotOf(dst),
                                      static_cast<std::int64_t>(AotShiftOp::Shl), false);
               break;
             case ir::BinOp::Shr:
-              callBinaryWithSelector(cg, rt.shiftValues, lhs, rhs, slotOf(dst),
+              callBinaryWithSelector(cg, rt.shiftValues, slotOf(inst.operands.at(0)), slotOf(inst.operands.at(1)), slotOf(dst),
                                      static_cast<std::int64_t>(AotShiftOp::Shr), false);
               break;
           }
@@ -7681,10 +7764,13 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           const bool proven =
               fn.values[static_cast<std::size_t>(inst.operands.at(0))].type == ir::Type::Int &&
               fn.values[static_cast<std::size_t>(inst.operands.at(1))].type == ir::Type::Int;
-          emitIntCompare(cg, rt.compareValues, slotOf(inst.operands.at(0)),
-                         slotOf(inst.operands.at(1)), slotOf(dst),
-                         static_cast<std::int64_t>(selector), cond, false, kLeftPair, kRightPair,
-                         FoldedOperand{}, FoldedOperand{}, proven);
+          const ValuePlace lhsPlace = placeOf(inst.operands.at(0));
+          const ValuePlace rhsPlace = placeOf(inst.operands.at(1));
+          const bool rhsHomed = proven && rhsPlace.inRegister();
+          const ValuePair rhsPair = rhsHomed ? ValuePair{kRightPair.tag, rhsPlace.reg} : kRightPair;
+          emitIntCompare(cg, rt.compareValues, lhsPlace, rhsPlace, placeOf(dst),
+                         static_cast<std::int64_t>(selector), cond, false, kLeftPair, rhsPair,
+                         FoldedOperand{}, FoldedOperand{}, proven, rhsHomed);
           break;
         }
         case ir::Op::LoadGlobal: {
@@ -8104,7 +8190,7 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           CodeGen::Label isBool = cg.newLabel();
           CodeGen::Label isNil = cg.newLabel();
           CodeGen::Label done = cg.newLabel();
-          loadSlotRaw(cg, slotOf(inst.operands.at(0)), X64Reg::Rdi, X64Reg::Rsi);
+          loadValue(cg, placeOf(inst.operands.at(0)), X64Reg::Rdi, X64Reg::Rsi);
           cg.movImm(X64Reg::Rax, 1);
           cg.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(AotTag::Bool));
           cg.jcc(Jcc::Eq, isBool);
@@ -8123,7 +8209,7 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           break;
         }
         case ir::Op::Ret: {
-          loadSlotRaw(cg, slotOf(inst.operands.at(0)), X64Reg::Rax, X64Reg::Rdx);
+          loadValue(cg, placeOf(inst.operands.at(0)), X64Reg::Rax, X64Reg::Rdx);
           if (frame.sharedCacheSlot >= 0) {
             // The freshly built table is cached before it is returned, so every
             // later construction gets the same one. The compiler's fallback
@@ -8155,7 +8241,10 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           // `HALT` publishes the chunk's result and exits 0 through the root
           // epilogue; a top-level `return` arrives as `Ret`.
           if (!inst.operands.empty()) {
-            loadSlotRaw(cg, slotOf(inst.operands.at(0)), X64Reg::Rax, X64Reg::Rdx);
+            // The chunk's result travels the value's own place: `promote` turns
+            // `R0`'s register slot into SSA, so the value the operand names is
+            // one a block register may hold (§12.6).
+            loadValue(cg, placeOf(inst.operands.at(0)), X64Reg::Rax, X64Reg::Rdx);
           } else {
             cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
             cg.xorReg(X64Reg::Rdx, X64Reg::Rdx);

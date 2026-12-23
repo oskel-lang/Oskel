@@ -1,8 +1,7 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // A direct call to a user function is checked at compile time (arity and
 // argument types), so the wrong count never reaches the VM.
-fn sumar(a, b) {
+fn sumar(a: int, b: int): int {
   return a + b;
 }
 

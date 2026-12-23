@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
 # Builds the development engine into build/oskel, the host compiler into
-# build/oskelc, the binding generator into build/bindgen, the linter into
-# build/oskelint, the formatter into build/oskel-fmt and the language server
-# into build/oskel-lsp.
+# build/oskelc, the Oskel tools (bindgen, oskelp, oskeldoc) as native images,
+# the linter into build/oskelint, the formatter into build/oskel-fmt and the
+# language server into build/oskel-lsp.
 # Usage: ./build.sh
 #   CXX=clang++ ./build.sh
 #   CXXFLAGS="-O0 -g" ./build.sh
@@ -113,25 +113,43 @@ echo "Built build/oskelc"
     src/oskelld.cpp $FRONTEND_SOURCES
 echo "Built build/oskelld"
 
-# The binding generator: the implementation is the Oskel program in
-# tools/bindgen/src. This shared bootstrap finds `oskel` and runs the VM on it;
-# it links no engine code.
-# shellcheck disable=SC2086
-"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -DOSKEL_TOOL_BINDGEN -o build/bindgen tools/tool_main.cpp
-echo "Built build/bindgen"
+# The Oskel tools: their implementations are the programs under
+# tools/*/src. The engine compiles each one to a hosted image with the project's
+# own linker, so the executables do not start the VM and need no C++ bootstrap.
+# `build.sh` is the direct (non-CMake) build, so the image and the standard
+# library stay in this tree. arm64 macOS has no hosted image yet (BACKLOG §20
+# item 56), so it keeps the bootstrap there rather than failing the build.
+TOOLS_NATIVE=1
+if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
+    TOOLS_NATIVE=0
+fi
+if [ "$TOOLS_NATIVE" = "1" ]; then
+    OSKEL_MODULE_ROOT="$PWD/tools/bindgen/src" build/oskel build \
+        tools/bindgen/src/bindgen/main.oskl --mode hosted --linker own -o build/bindgen
+    echo "Built build/bindgen"
 
-# The project and package manager: the implementation is the Oskel program in
-# tools/oskelp/src. This shared bootstrap finds `oskel` and runs the VM on it;
-# it links no engine code.
-"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -DOSKEL_TOOL_OSKELP -o build/oskelp tools/tool_main.cpp
-echo "Built build/oskelp"
+    OSKEL_MODULE_ROOT="$PWD/tools/oskelp/src" build/oskel build \
+        tools/oskelp/src/oskelp/main.oskl --mode hosted --linker own -o build/oskelp
+    echo "Built build/oskelp"
 
-# The documentation generator: also an Oskel program in tools/oskeldoc/src, and
-# also the shared bootstrap, which links no engine code.
-"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -DOSKEL_TOOL_OSKELDOC -o build/oskeldoc tools/tool_main.cpp
-echo "Built build/oskeldoc"
+    OSKEL_MODULE_ROOT="$PWD/tools/oskeldoc/src" build/oskel build \
+        tools/oskeldoc/src/oskeldoc/main.oskl --mode hosted --linker own -o build/oskeldoc
+    echo "Built build/oskeldoc"
+else
+    echo "arm64 macOS: native tools unavailable; building the VM bootstrap" >&2
+    # shellcheck disable=SC2086
+    "$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -DOSKEL_TOOL_BINDGEN \
+        -o build/bindgen tools/tool_main.cpp
+    # shellcheck disable=SC2086
+    "$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -DOSKEL_TOOL_OSKELP \
+        -o build/oskelp tools/tool_main.cpp
+    # shellcheck disable=SC2086
+    "$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -DOSKEL_TOOL_OSKELDOC \
+        -o build/oskeldoc tools/tool_main.cpp
+    echo "Built build/bindgen, build/oskelp and build/oskeldoc (bootstrap)"
+fi
 
-# The linter. Unlike the two tools above it links the engine, because its rule
+# The linter. Unlike the Oskel tools above it links the engine, because its rule
 # asks `registerBuiltins` which names are builtins instead of keeping a second
 # list. It never runs a program, so `oskelc` stays interpreter-free.
 # shellcheck disable=SC2086

@@ -286,6 +286,22 @@ struct TypeDesc {
 };
 
 /**
+ * The declared type of one local binding, with the instruction range of the
+ * scope that owns it (PHASE 7h, BACKLOG item 42a).
+ *
+ * `start` is the instruction that writes the binding (its declaration) and
+ * `end` is one past the last instruction of the owning scope, so a consumer
+ * asks "what did the author declare for this slot at this instruction?" and a
+ * sibling scope that reuses the slot answers with its own type.
+ */
+struct LocalTypeRange {
+  int slot = 0;
+  int start = 0;
+  int end = 0;
+  TypeDesc type;
+};
+
+/**
  * One `export fn` declaration: a function a C caller can reach in a library
  * build.
  *
@@ -471,6 +487,24 @@ struct Bytecode {
    */
   std::vector<TypeDesc> paramTypes;
   TypeDesc returnType;
+
+  /**
+   * The declared type of every annotated *local*, with the instruction range
+   * of the scope that owns it (PHASE 7h, BACKLOG item 42a).
+   *
+   * A local slot is reused by sibling scopes with different types, so the slot
+   * alone does not name a binding -- the range does. `start` is the
+   * instruction that writes the binding (its declaration) and `end` is one
+   * past the last instruction of the owning scope. An unannotated local has no
+   * entry: its type is what the compiler inferred, not a contract the author
+   * wrote.
+   *
+   * Like `paramTypes` this is a *hint* the VM ignores, and a backend must
+   * still prove the value holds the type before it specializes. A local a
+   * suspending `async` body boxes is not recorded at all: its slot holds the
+   * one-element array, not the value.
+   */
+  std::vector<LocalTypeRange> localTypes;
 };
 
 /**

@@ -235,8 +235,7 @@ static void testFailedEntryDoesNotPoisonSession() {
                              "fn answer() { return 42; }\n"
                              "fn runsCount() { return runs; }\n"),
                          "<mod>")
-                      .parseProgram(),
-                  true};
+                      .parseProgram()};
         }
         throw CompileError{"module '" + path + "' not found", line, col};
       });
@@ -354,8 +353,8 @@ static void testLoadSharesModuleCache() {
   ReplSession session;
   auto loader = [](const std::string& path, int line, int col) -> Compiler::ImportedSource {
     if (path == "load.mod") {
-      return {Parser(lex("runs = runs + 1;\nfn bump() { return runs; }\n"), "<mod>").parseProgram(),
-              true};
+      return {
+          Parser(lex("runs = runs + 1;\nfn bump() { return runs; }\n"), "<mod>").parseProgram()};
     }
     throw CompileError{"module '" + path + "' not found", line, col};
   };

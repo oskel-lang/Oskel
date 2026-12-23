@@ -10,6 +10,24 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **The declared type of an annotated local travels with the proto.** Every
+  `let`/`var` that spells its type out records a `LocalTypeRange` -- the slot,
+  the instruction that writes the binding and one past the last instruction of
+  the owning scope -- in the new `Bytecode::localTypes` table, so a backend can
+  ask what the author declared for a slot at a given instruction. The range,
+  not the slot, names the binding: a slot is reused by sibling scopes with
+  different types. An unannotated local records nothing, because its type is
+  the compiler's inference rather than a contract. The table is a hint like
+  `paramTypes` (the VM ignores it, the code is byte-identical) and it is
+  written as `.oskc` v12; the reader validates every slot and span, so a
+  hand-edited table is a clean error. This is the prerequisite of BACKLOG item
+  42's consumer.
+- **`oskelp fmt`.** The project manager now formats every `.oskl` source in a
+  package -- `src/`, `tests/`, `benches/`, annotation processors and any other
+  source directory -- with `oskel-fmt`, in place or with `--check` to report the
+  files that would change and exit `1`. At a workspace root it covers every
+  member, `--package` selects one, and `$OSKEL_FMT` overrides the formatter
+  path; `target/`, `.oskel/` and `.git/` are never touched.
 - **Shell completions for `oskel`, `oskelp` and `oskel-fmt`.** The Linux and
   macOS packages install static bash, zsh and fish completions; `oskel build`
   offers the compiler's options, `oskelp` its commands and workspace/registry
@@ -503,6 +521,41 @@ may change between minor versions.
   emitters now instead of skipping under the IR, and a pinned twin clears the
   other emitter's variable, so `OSKEL_BYTECODE_EMIT=1 ctest` no longer fails
   the IR twins.
+- **The signature rule is unconditional: every `fn` must spell out its types.**
+  `--strict-types`, `--loose-types` and the per-file `// oskel: loose-types`
+  marker are removed from every driver (`oskel`, `oskelc`, `oskelld` and the
+  LSP), and `Compiler::setStrictTypes` no longer has a user-facing switch: the
+  rule runs on every compile, an imported module is compiled under the same
+  rule as the file that imports it (`ImportedSource` lost its `looseTypes`
+  field), and the error still names `any` as the escape. The standard library
+  and the test corpus already spelled their signatures out, so the only files
+  that changed were the 33 fixtures that carried the marker; the two tests that
+  existed to pin the escape (`oskelc.strict_types`, `oskel.type_rule`) are
+  gone with it. `--strict-types` on a command line is now an unknown option.
+  `tests/errors/fn_arrow_missing_semicolon.oskl` was removed with the escape:
+  it asserted an error design decision D17 does not define (the `;` after an
+  expression body is optional) and only passed because the unannotated parameter
+  was rejected first; `tests/filecheck/bare_bodies.oskl` is the D17 coverage.
+- **`bindgen`, `oskelp` and `oskeldoc` are native images, not VM launchers.**
+  CMake and the direct `build.sh`/`build.bat` build each tool with this build's
+  `oskel build <main.oskl> --mode hosted --linker own`, so the installed
+  executable carries the implementation, starts no interpreter and reads no
+  source tree. The image keeps the old build path (`build/<tool>`), and the
+  CTest commands plus the end-to-end scripts name `$OSKEL`/`$OSKELC` explicitly
+  instead of relying on `build/` being on `PATH`. `tools/tool_main.cpp` is now
+  only the fallback for arm64 macOS, where the hosted backend still has no
+  `std.fs`/`std.os.process` surface; BACKLOG §20 item 56 records that gap. The
+  tool sources and the project suites still ship under `share/*/src`.
+- **`oskeldoc --out` writes each page as it renders it** instead of holding
+  every page until the last module, which kept the whole tree live in the arena
+  while the next model was parsed.
+- **`std.json` parses and quotes in linear time on the AOT backend.**
+  The parser indexes a per-parse array of code points built with `for ... in`
+  instead of `text.chars()`, which the AOT string method implements by indexing
+  from the start per character, and `_quote` assembles its parts once and
+  joins them. A 48 KB model went from 2.3 s to 0.12 s, and `std_docs` through
+  the native `oskeldoc` from 347 s to 14 s. `native_build_json` and
+  `json_large` keep the two engines byte-identical.
 - **The AOT IR emitter is the default body emitter for `oskel build`.**
   `emitBodies` builds every body from the IR unless `$OSKEL_BYTECODE_EMIT=1`
   (or `$OSKEL_IR_EMIT=0`) selects the bytecode emitter, which stays shipped as
@@ -653,6 +706,12 @@ may change between minor versions.
   x86-64 object and image stay byte for byte.
 
 ### Fixed
+- **`freestanding_test` and its `.bytecode` twin no longer share `/tmp` names.**
+  Both CTest entries run the same binary and `ctest --parallel` can overlap
+  them, so an image one process wrote was the one the other ran: two
+  assertions failed at random while the binary passed alone. Every
+  `/tmp/oskel_*` artefact is now mapped into a directory `mkdtemp` creates for
+  the process.
 - **The AOT IR's copy propagation invalidated the definition sites it moved.**
   `propagateCopies` erased every `Move` and returned without reindexing, so a
   fold in the next round of `optimize`'s fixed-point loop read a value's

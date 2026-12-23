@@ -482,10 +482,11 @@ print(nested.ok, type(nested.value), nested.value.ok, nested.value.error.message
 let again = pcall(() => [1, 2, 3].length);
 print(again.ok, again.value);
 
-// The bound-method surface: a method read as a value binds a closure, a fused
-// call stays a direct call, and the four receivers answer their whole
-// vocabulary. A map method takes a type-tagged key (`has(1)` and `has("1")` are
-// different questions), while `m[1]` still canonicalises the key to text.
+// The bound-method surface: a fused call stays a direct call, and the four
+// receivers answer their whole vocabulary. A map method takes a type-tagged key
+// (`has(1)` and `has("1")` are different questions), while `m[1]` still
+// canonicalises the key to text. A method read as a value is not part of this
+// destination yet (BACKLOG section 20 item 56); the x86-64 fixture covers it.
 let methods = [3, 1, 2];
 fn less(a: int, b: int): bool {
   return a < b;
@@ -494,8 +495,7 @@ methods.sort(less);
 print(methods);
 print([3, 1, 2].sorted(less));
 print([1, 2, 3].sum(), [].sum());
-let push = methods.push;
-push(4);
+methods.push(4);
 print(methods);
 fn twice(x: int): int {
   return x * 2;

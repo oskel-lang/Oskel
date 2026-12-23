@@ -1374,7 +1374,43 @@ void Compiler::pushScope() {
   scopes_.push_back(std::move(scope));
 }
 
+// Defined next to `compileFunctionProto`, where the proto's own signature
+// table is written; `recordLocalType` records a local's declared type with it.
+static TypeDesc toTypeDesc(const TypeRef& type);
+
+void Compiler::recordLocalType(int slot, const TypeRef& type) {
+  // A suspending body boxes every local in a one-element array so the value can
+  // be spilled across an `await`, so the slot does not hold the declared type.
+  if (!type.isPresent() || scopes_.empty() || boxLocals_) return;
+  LocalTypeRange range;
+  range.slot = slot;
+  // The declaration's own store is the first instruction the binding's type
+  // describes; a consumer that inspects it sees the annotation.
+  range.start = static_cast<int>(bc_.code.size());
+  range.end = -1;  // closed when the owning scope ends
+  range.type = toTypeDesc(type);
+  bc_.localTypes.push_back(std::move(range));
+  scopes_.back().localTypes.push_back(bc_.localTypes.size() - 1);
+}
+
+void Compiler::closeOpenLocalTypes() {
+  const int end = static_cast<int>(bc_.code.size());
+  for (LocalTypeRange& range : bc_.localTypes) {
+    if (range.end < 0) range.end = end;
+  }
+}
+
 void Compiler::popScope() {
+  if (scopes_.empty()) return;
+  // The annotated locals this scope declared stop describing anything here:
+  // the slot goes back to the pool and a sibling scope may type it differently.
+  // This runs for the last scope too, because a module body's top-level scope
+  // is the module's root -- the root chunk itself never pops (its ranges are
+  // closed at finalize).
+  const int typeEnd = static_cast<int>(bc_.code.size());
+  for (size_t index : scopes_.back().localTypes) {
+    if (index < bc_.localTypes.size()) bc_.localTypes[index].end = typeEnd;
+  }
   if (scopes_.size() <= 1) return;
   const int baseSlot = scopes_.back().baseSlot;
   // A slot a scope hands back is reused by a later sibling scope. The narrowing
@@ -2772,6 +2808,7 @@ Bytecode Compiler::compileTopLevelBody(const StmtPtr& program) {
   }
   emit(OpCode::HALT);
 
+  closeOpenLocalTypes();
   bc_.numRegisters = maxReg_;
   bc_.numLocals = maxLocal_;
   return std::move(bc_);
@@ -2814,6 +2851,7 @@ Bytecode Compiler::compileExpression(const ExprPtr& expr) {
   scopes_.push_back(Scope{});
   int result = compileExpr(*expr);
   emit(OpCode::RETURN, result);
+  closeOpenLocalTypes();
   bc_.numRegisters = maxReg_;
   bc_.numLocals = maxLocal_;
   return std::move(bc_);
@@ -2958,6 +2996,7 @@ Bytecode Compiler::compileReplEntry(const StmtPtr& program) {
           int result = compileExpr(*expression->expr);
           emit(OpCode::RETURN, result);
           flushModuleNativeUses();
+          closeOpenLocalTypes();
           bc_.numRegisters = maxReg_;
           bc_.numLocals = maxLocal_;
           return std::move(bc_);
@@ -2969,6 +3008,7 @@ Bytecode Compiler::compileReplEntry(const StmtPtr& program) {
   }
 
   flushModuleNativeUses();
+  closeOpenLocalTypes();
   bc_.numRegisters = maxReg_;
   bc_.numLocals = maxLocal_;
   return std::move(bc_);
@@ -3269,6 +3309,7 @@ void Compiler::compileLet(const LetStmt& s) {
     // second one, so hoisted closures keep sharing it.
     if (s.predeclaredSlot >= 0) {
       int slot = s.predeclaredSlot;
+      recordLocalType(slot, s.type);
       if (boxLocals_) {
         emitBoxedLocalWrite(slot, reg, currentLine_, currentCol_);
       } else {
@@ -3291,6 +3332,7 @@ void Compiler::compileLet(const LetStmt& s) {
         existing->second.type = declared;
       } else {
         int slot = declareLocal(s.name, false, declared);
+        recordLocalType(slot, s.type);
         if (boxLocals_) {
           int box = emitBoxNew(reg, currentLine_, currentCol_);
           emit(OpCode::DECLLOCAL, box, slot);
@@ -3303,6 +3345,7 @@ void Compiler::compileLet(const LetStmt& s) {
       // Nested block: frame-local variable. The declaration happens after the
       // initializer is compiled.
       int slot = declareLocal(s.name, s.kind != Tok::Var, declared);
+      recordLocalType(slot, s.type);
       if (boxLocals_) {
         int box = emitBoxNew(reg, currentLine_, currentCol_);
         emit(OpCode::DECLLOCAL, box, slot);
@@ -3624,15 +3667,6 @@ const ImportedModule& Compiler::loadModule(const std::string& path, int line, in
       std::vector<std::string>& stack;
       ~PopGuard() { stack.pop_back(); }
     } guard{loadingStack_};
-    // The module's own strictness, restored on the way out: `std` is migrated
-    // file by file, so a strict program still imports a module that opted out,
-    // and a loose program still imports a module that is already strict.
-    struct StrictGuard {
-      bool& flag;
-      bool saved;
-      ~StrictGuard() { flag = saved; }
-    } strictGuard{strictTypes_, strictTypes_};
-    if (imported.looseTypes) strictTypes_ = false;
     module = importModule(imported.program, path);
   }
   // A PascalCase last segment marks a class module: one file, one public class,
@@ -4847,33 +4881,11 @@ void Compiler::compileExternBlock(const ExternBlockStmt& block, int line, int co
   }
 }
 
-bool Compiler::sourceRequestsLooseTypes(const std::string& source) {
-  // Only a comment line near the top counts, and the marker must *start* that
-  // comment: a header that merely mentions it (documentation, a backlog
-  // reference) must not opt the file out, and a trailing comment after code is
-  // not a header.
-  std::size_t offset = 0;
-  for (int line = 0; line < 10 && offset <= source.size(); ++line) {
-    const std::size_t end = source.find('\n', offset);
-    std::string text =
-        source.substr(offset, end == std::string::npos ? std::string::npos : end - offset);
-    offset = end == std::string::npos ? source.size() + 1 : end + 1;
-    const std::size_t first = text.find_first_not_of(" \t");
-    if (first == std::string::npos) continue;
-    text.erase(0, first);
-    if (text.rfind("//", 0) != 0) continue;
-    text.erase(0, 2);
-    const std::size_t body = text.find_first_not_of(" \t");
-    if (body != std::string::npos) text.erase(0, body);
-    if (text.rfind("oskel: loose-types", 0) == 0) return true;
-  }
-  return false;
-}
-
-// Strict mode: the signature rule the language is migrating to. `any` is the
-// one spelling that keeps a value dynamic, so a missing annotation is never a
-// synonym for it -- the error asks for the word, because the difference is what
-// a backend specializes on.
+// The signature rule. `any` is the one spelling that keeps a value dynamic, so
+// a missing annotation is never a synonym for it -- the error asks for the
+// word, because the difference is what a backend specializes on. The switch
+// exists only for the C++ fixtures' snippets and an injected prelude; every
+// driver leaves it on.
 void Compiler::requireAnnotations(const std::vector<Param>& params, const TypeRef& returnType,
                                   const std::string& what, int line, int col,
                                   bool requireReturnType) {
@@ -4881,14 +4893,14 @@ void Compiler::requireAnnotations(const std::vector<Param>& params, const TypeRe
   for (const Param& param : params) {
     if (param.type.isPresent()) continue;
     fail("parameter '" + param.name + "' of " + what +
-             " needs a type annotation in strict mode (write ': any' for a dynamic value)",
+             " needs a type annotation (write ': any' for a dynamic value)",
          line, col);
   }
   // A lambda has no `: ret` position in the grammar, so its return type is
   // inferred from the body; only a named signature can be asked for one.
   if (requireReturnType && !returnType.isPresent()) {
     fail(what +
-             " needs a return type annotation in strict mode (write ': void' when it "
+             " needs a return type annotation (write ': void' when it "
              "returns nothing, or ': any' for a dynamic value)",
          line, col);
   }
@@ -5203,6 +5215,9 @@ int Compiler::compileFunctionProto(const std::string& name, const std::vector<Pa
     emitAsyncDispatch(line, col);
   }
 
+  // The function body's scope is the proto itself and is never popped, so its
+  // annotated locals are closed here, before the proto leaves the compiler.
+  closeOpenLocalTypes();
   bc_.numRegisters = maxReg_;
   bc_.numLocals = maxLocal_;
 
