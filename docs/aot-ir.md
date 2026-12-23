@@ -508,7 +508,8 @@ not cover yet:
 5. **runtime slice** -- an unbound class method body, `args` and the rest of the
    builtin seeds; gate: the corpus, which is where the contract above starts to
    apply. **Landed** (§13.7), including the shared method table's builder and
-   the `oskel_bound_call` a fused site emits.
+   the `oskel_bound_call` a fused site emits. The Windows `.pdata`/`.xdata`
+   record that closed the slice is §13.8.
 
 A row the current slice does not implement is a **dedicated message and exit
 65**, never a mis-compiled image: that is the same rule the bytecode backend
@@ -756,11 +757,50 @@ and the fixtures that are compile errors on purpose), and the three
 `native_build_asm*` files are the documented exception the VM cannot run at all
 (`asm function ... requires a native build`, exit 70).
 
-Each fixture's CTest compares the three runs, and the harness's refusal sample
-moved to the one row §13.2 still records as unlowered: a **Windows**
-destination, refused by name because the IR bodies do not publish the
-`.pdata`/`.xdata` ranges yet. Building the same fixture as a Windows object
-reaches that refusal on every host, so it does not need a Windows runner.
+Each fixture's CTest compares the three runs. The **Windows** row that was the
+last one §13.2 recorded as unlowered has landed too (§13.8): an IR body
+publishes the same `.pdata`/`.xdata` record the bytecode body does, so a
+Windows destination is no longer refused -- and the harness now checks the
+opposite, that the IR image describes as many `RUNTIME_FUNCTION` entries as the
+bytecode one. Building a Windows image needs no Windows host, so both checks run
+on every runner.
+
+### 13.8 The Windows unwind record, as landed
+
+The `.pdata`/`.xdata` a Windows image carries is the one part of a function the
+*body* emitter has to publish: `LoweredChunk::functions` holds one
+`FunctionUnwind` per frame, and `buildStaticPe` writes the
+`RUNTIME_FUNCTION` array and its `UNWIND_INFO`s from it. The IR emitter emitted
+no record, so a Windows destination was refused by name.
+
+Two records are all it takes, and both describe a prologue the two emitters
+**share**, which is why nothing about the table changed:
+
+- the root chunk's, now recorded after the `if (irBodies)` branch instead of
+  inside the bytecode one, because `emitRootPrologue` is the same call either
+  way (`frameBytes(rootRegisters, rootLocals + argSlots) + 8`, the six saved
+  registers, prologue 16);
+- a function's, recorded in `emitIrFunctionBody` from the frame it just
+  reserved: `emitFunctionPrologue(cg, fileRegisters, file.frameLocals, 0,
+  false)` emits `push rbp; mov rbp, rsp; sub rsp, 16 * (values + locals + 1)`,
+  which is prologue 11 and `frameBytes(fileRegisters, file.fileLocals + 1)`.
+  The IR's own frame is `values + addresses + window` slots, so the number
+  differs from the bytecode body's -- that is the point of the row, not a
+  divergence: each image describes the frame it actually allocates.
+
+The gate is structural and runs on every host: `ir_emitter.cmake` builds the
+fixture for `x86_64-windows-win64` with each emitter and compares the exception
+directory (data directory index 3), and `check_aot_unwind.cmake` runs its whole
+`>= 1200`-byte check twice, once per emitter, so a body that stops recording
+fails both. On the reference fixture both images carry 133 entries.
+
+With this row, every opcode of §13.2 is lowered and every fixture the harness
+compares is byte-identical, so the harness no longer has a *source* that forces
+`refuseIrRow`. The guard stays: it fires when the lift produces a shape the
+emitter does not model (a value outside the frame, an upvalue other than
+`self`, a global with no slot), which a correct lift never does -- it is the
+net that turns a lifter/emitter disagreement into exit 65 instead of a
+mis-compiled image, not a row waiting to be implemented.
 
 ## 14. Dumping the IR (`--emit-ir`)
 
@@ -819,7 +859,7 @@ compile does not build it and the shipped image is unchanged.
 |---|---|---|
 | 0 | `perf record` on the 35 s lowering (BACKLOG §6 item 68) and a runtime profile of `classes`/`arrays` | **done for the lowering**: `gprof` named two quadratic passes, both fixed, 35 847 ms -> 1 722 ms with a byte-identical object (§6 #68 is closed). The runtime half of the profile is still open. |
 | 1a | the lift + the verifier + `--emit-ir`, memory SSA, no emitter | **done**: every fixture in `tests/`, `examples/` and `std/` lifts and verifies (`ir_test`, `emit_ir`); 342 600 lines of IR for `native_build_ui.oskl` in 1.1 s |
-| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag (**the scalar slice is done**, §13.3, **the collection slice**, §13.4, **the closure slice**, §13.5, **the variadic slice**, §13.6, **and the runtime slice**, §13.7) | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: `ir_emitter.<fixture>` over ten fixtures (scalars, collections, closures and their cells, variadic protos, `args()`/unbound class methods, nested control flow, the four iterables, the string and collection method surfaces, structural equality, the `At` pair) with the VM, the bytecode image and the IR image byte for byte, plus a named refusal (a Windows destination) for a row outside the slice; `message_parity`, `builtin_catalogue`, `method_parity` green (the last one now also reads the x86-64 binder tables) |
+| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag (**the scalar slice is done**, §13.3, **the collection slice**, §13.4, **the closure slice**, §13.5, **the variadic slice**, §13.6, **and the runtime slice**, §13.7) | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: `ir_emitter.<fixture>` over ten fixtures (scalars, collections, closures and their cells, variadic protos, `args()`/unbound class methods, nested control flow, the four iterables, the string and collection method surfaces, structural equality, the `At` pair) with the VM, the bytecode image and the IR image byte for byte, and a Windows image compared against the bytecode one entry by entry (§13.8); `message_parity`, `builtin_catalogue`, `method_parity` green (the last one now also reads the x86-64 binder tables) |
 | 2 | port the passes of §12 one by one, delete the bytecode version | parity plus no benchmark regression |
 | 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target), `arrays` <= 4 ms, `arith` not worse, `classes` <= 30 ms |
 | 4 | arm64 and WASM consume the same IR | one place per optimization; arm64 stops starting from the slow baseline |

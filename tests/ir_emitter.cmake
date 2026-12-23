@@ -82,31 +82,74 @@ if(NOT ir_out STREQUAL reference)
                       "--- vm\n${reference}--- ir\n${ir_out}")
 endif()
 
-# A row outside the slice is refused with the exit code the CLI documents for a
-# lowering failure, and the reason names it. The last row §13.2 records as
-# unlowered is the Windows unwind record set: the image describes every proto's
-# frame in `.pdata`/`.xdata`, and the IR bodies do not publish their ranges yet,
-# so a Windows destination is refused instead of described wrongly. Building the
-# same fixture as a Windows object reaches that row on every host, which is what
-# keeps a refusal from becoming a mis-compiled image as the slices grow. Three
-# earlier samples graduated -- an array literal, a capturing closure and a class
-# whose method table is shared -- so this check moves with the contract.
-set(unsupported "${BUILD_DIR}/${FIXTURE}-unsupported.obj")
-file(REMOVE "${unsupported}")
-execute_process(
-  COMMAND "${CMAKE_COMMAND}" -E env "OSKEL_IR_EMIT=1" "${OSKEL_EXE}" build
-          --target x86_64-windows-win64 --mode hosted --emit-object
-          -o "${unsupported}" "${fixture}"
-  OUTPUT_VARIABLE refused_out
-  ERROR_VARIABLE refused_err
-  RESULT_VARIABLE refused_rc)
-if(NOT refused_rc EQUAL 65)
-  message(FATAL_ERROR "ir_emitter: an unsupported row exited ${refused_rc}, not 65\n"
-                      "${refused_out}${refused_err}")
+# The last row §13.2 recorded as unlowered was the Windows unwind record set:
+# the image describes every proto's frame in `.pdata`/`.xdata`, and an IR body
+# that published no range there produced an image the system unwinder cannot
+# walk -- a fault that only shows while a Windows handler runs. Both emitters
+# publish the same records now, so the check is structural and runs on every
+# host: build the fixture for `x86_64-windows-win64` with each emitter and read
+# the optional header's exception directory (data directory index 3). It has to
+# exist, be a whole number of 12-byte `RUNTIME_FUNCTION` entries, and describe
+# the same functions the bytecode image does -- the runtime helpers and the
+# protos are the same set, so a count that differs means a body went
+# unrecorded. Three earlier samples graduated the same way, so this check moves
+# with the contract.
+function(read_le image offset bytes out)
+  file(READ "${image}" raw OFFSET ${offset} LIMIT ${bytes} HEX)
+  set(value 0)
+  set(shift 0)
+  math(EXPR last "${bytes} - 1")
+  foreach(index RANGE ${last})
+    math(EXPR position "2 * ${index}")
+    string(SUBSTRING "${raw}" ${position} 2 byte)
+    math(EXPR scaled "0x${byte} << ${shift}")
+    math(EXPR value "${value} + ${scaled}")
+    math(EXPR shift "${shift} + 8")
+  endforeach()
+  set(${out} ${value} PARENT_SCOPE)
+endfunction()
+
+# The `.pdata` bytes an image carries: data directory 3 of its optional header.
+function(read_unwind_bytes image out)
+  read_le("${image}" 60 4 lfanew)
+  math(EXPR entry "${lfanew} + 24 + 112 + 3 * 8")
+  math(EXPR directory "${entry} + 4")
+  read_le("${image}" ${directory} 4 size)
+  set(${out} ${size} PARENT_SCOPE)
+endfunction()
+
+function(build_windows_image ir name)
+  set(image "${BUILD_DIR}/${FIXTURE}-windows-${name}.exe")
+  file(REMOVE "${image}")
+  if(ir)
+    set(env "OSKEL_IR_EMIT=1")
+  else()
+    set(env "")
+  endif()
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env ${env} "${OSKEL_EXE}" build
+            --target x86_64-windows-win64
+            -o "${image}" "${fixture}"
+    OUTPUT_VARIABLE build_out
+    ERROR_VARIABLE build_err
+    RESULT_VARIABLE build_rc)
+  if(NOT build_rc EQUAL 0)
+    message(FATAL_ERROR "ir_emitter: the ${name} Windows build exited ${build_rc}\n"
+                        "${build_out}${build_err}")
+  endif()
+  read_unwind_bytes("${image}" bytes)
+  set(${name} ${bytes} PARENT_SCOPE)
+endfunction()
+
+build_windows_image(FALSE bytecode_unwind)
+build_windows_image(TRUE ir_unwind)
+math(EXPR unwind_entries "${ir_unwind} / 12")
+math(EXPR unwind_whole "${unwind_entries} * 12")
+if(ir_unwind EQUAL 0 OR ir_unwind LESS 12 OR NOT ir_unwind EQUAL unwind_whole)
+  message(FATAL_ERROR
+    "ir_emitter: the IR Windows image describes ${ir_unwind} unwind bytes, not whole entries")
 endif()
-if(NOT refused_err MATCHES "AOT IR emitter: .* is not lowered yet")
-  message(FATAL_ERROR "ir_emitter: the refusal does not name the row\n${refused_err}")
-endif()
-if(EXISTS "${unsupported}")
-  message(FATAL_ERROR "ir_emitter: a refused build wrote an image")
+if(NOT ir_unwind EQUAL bytecode_unwind)
+  message(FATAL_ERROR
+    "ir_emitter: the IR image describes ${ir_unwind} unwind bytes, the bytecode one ${bytecode_unwind}")
 endif()

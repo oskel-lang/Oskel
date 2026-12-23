@@ -10,6 +10,15 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **The AOT IR emitter covers a Windows destination.** An IR body publishes its
+  own `.pdata`/`.xdata` range now, so the row that had kept `$OSKEL_IR_EMIT=1`
+  from building for `x86_64-windows-win64` is gone: the root chunk's record is
+  emitted after the body branch (the two emitters call the same
+  `emitRootPrologue`), and a function records the frame its own
+  `emitFunctionPrologue` reserved. `ir_emitter.cmake` now asserts the opposite
+  of the old refusal -- the IR image describes as many `RUNTIME_FUNCTION`
+  entries as the bytecode one -- and `oskel.aot_unwind` runs its check once per
+  emitter. On the reference fixture both images carry 133 entries.
 - **arm64 Mach-O data references and the `-r` merge.** The arm64 object writer
   emits the writable block (`__data` and one local `oskel_data`) and describes
   a reference with `ARM64_RELOC_PAGE21`/`PAGEOFF12`, and the linker resolves
