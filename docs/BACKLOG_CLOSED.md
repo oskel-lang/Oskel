@@ -289,6 +289,26 @@ the ones that only ever had a one-line record.
 16. **[P3]** `compileReplEntry` handles a comment-only entry (empty
     block, emits `HALT`); `repl_test`'s `testCommentOnlyEntry` pins it.
 
+13. **[P2]** `compileFnDecl` for a `native fn` emits a `GETGLOBAL`; a name the
+    host never registered fails only at run time. Warn when the host lacks it.
+
+    The declaration compiles to `GETGLOBAL name; SETGLOBAL name`, so a name the
+    host does not provide failed *at the declaration* with `undefined variable
+    'name'` -- the message a typo produces, and one that says nothing about the
+    host. The VM now installs a trap for every `native fn` the globals table
+    lacks (`installNativeTraps`, beside the `installAsmTraps` the `asm fn` half
+    already used): the declaration binds a function value, the call raises
+    `native function 'name' is not provided by this host`, and the load warns on
+    stderr once so the gap is visible before the program runs. An unused
+    declaration stays harmless, which is what the AOT backend already did with
+    one. The warning is the VM's because only the runtime knows its registry --
+    a `native fn` binds a *global*, not a C symbol, so `lookupSymbol` is the
+    wrong oracle and `oskelc`, which has no host, stays silent and keeps its
+    bytes. Fixtures: `tests/native_fn_host_trap.oskl` (the `pcall`-observable
+    message, the function value and the unused declaration) and
+    `tests/native_fn_warning.cmake` (`oskel.native_fn_warning`, the load-time
+    warning and the absence of `undefined variable`).
+
 ### 4. AST (`src/frontend/ast.h`)
 
 1. **[P1]** The iterative teardown (`collectExprChildren` + `collectStmtChildren`
@@ -915,6 +935,7 @@ numbers are stable and never reused.
 - #14 — `@Public` exports a top-level `_`-prefixed name: the module table, the symbol list a selective import validates and the `@Deprecated` propagation all honour it (docs/language.md §7.7.2). (closed).
 - #15 — The `compileStructLiteral` comment now says the map follows the declaration order, not the literal's order. (closed).
 - #17 — The REPL entry split is structural (try an expression, fall back to a program) instead of the `isStatementStart` keyword heuristic; `repl.entries` covers declarations and expressions. (closed).
+- #13 — A `native fn` the host does not provide was reported as `undefined variable` at the declaration; the VM now binds a trap (`native function 'N' is not provided by this host`) and warns once at load, and an unused declaration stays harmless. (closed).
 
 ### 5. JIT (`src/runtime/jit/jit.cpp`)
 
