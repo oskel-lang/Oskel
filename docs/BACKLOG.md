@@ -23,7 +23,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 0 | 14 | 0 |
 | 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 0 | 12 | 0 |
-| 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
+| 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 1 | 5 | 1 | 2 | 7 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
 | 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 11 | 2 | 51 | 20 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
 | 20 | Tooling and project | 0 | 0 | 5 | 1 | 30 | 6 |
-| | **Total** | **0** | **9** | **36** | **18** | **214** | **63** |
+| | **Total** | **0** | **9** | **35** | **18** | **215** | **62** |
 
 <!-- backlog-dashboard:end -->
 
@@ -63,9 +63,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 11. **[P2]** `checkAssignable` for unions is dense and hard to follow; a typed
     variant would make it safer.
-
-12. **[P2]** `resolveFromFrame` does not detect upvalue cycles between mutually
-    recursive functions; the recursion can be deep.
 
 13. **[P2]** `compileFnDecl` for a `native fn` emits a `GETGLOBAL`; a name the
     host never registered fails only at run time. Warn when the host lacks it.
