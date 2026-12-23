@@ -502,7 +502,7 @@ extern "C" oskel_frontend_result* oskel_frontend_check(const char* source, const
   const std::string executable = argv0 != nullptr ? argv0 : "oskel";
   std::string json;
   try {
-    const CompileCheck checked = checkProgram(text, fileName, executable, TypeRule::Auto);
+    const CompileCheck checked = checkProgram(text, fileName, executable);
     json = checkJson(fileName, checked);
   } catch (const CompileError& error) {
     json = errorJson(fileName, error.line, error.col, error.message);

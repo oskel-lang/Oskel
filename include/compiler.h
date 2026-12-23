@@ -266,14 +266,12 @@ class Compiler {
    * and tests inject their own. Without a loader, `import` reports that the
    * module cannot be resolved.
    *
-   * The loader also reports whether the module's own source asked to be
-   * compiled loose (`oskel: loose-types`), because a module's strictness must
-   * not depend on the strictness of the file that imports it: `std` is migrated
-   * module by module, so a strict program still imports a loose `std` module.
+   * The signature rule is unconditional, so an imported module is compiled
+   * under the same rule as the file that imports it; there is nothing for the
+   * loader to report beyond the parsed program.
    */
   struct ImportedSource {
     StmtPtr program;
-    bool looseTypes = false;
   };
   using ImportLoader = std::function<ImportedSource(const std::string& path, int line, int col)>;
   void setImportLoader(ImportLoader loader) { importLoader_ = std::move(loader); }
@@ -310,22 +308,16 @@ class Compiler {
   void setAbiCapabilities(ffi::AbiCapabilities caps) { abiCapabilities_ = caps; }
 
   /**
-   * Strict mode (BACKLOG item 43): every parameter and every return type must
-   * be written out, and `any` is the only way to say "dynamic". The language is
-   * heading there (a strongly typed Oskel with `any` as its single dynamic
-   * type), and strict is the default; `false` is the escape the migration uses.
+   * The signature rule (BACKLOG item 43): every parameter and every return type
+   * must be written out, and `any` is the only way to say "dynamic". The rule
+   * is unconditional in every driver -- there is no flag and no file-level
+   * marker -- because the shipped `std` and the corpus spell their signatures
+   * out. This setter exists only for the C++ fixtures whose inline snippets
+   * predate the rule, and for the compiler-injected `async` prelude; a program
+   * compiled through `oskel`, `oskelc`, `oskel build` or the front-end C ABI
+   * never reaches it.
    */
   void setStrictTypes(bool value) { strictTypes_ = value; }
-
-  /**
-   * Whether a source asks to be compiled loose: it carries the marker
-   * `oskel: loose-types` in a leading comment. A file being migrated says so
-   * once, the debt is greppable and countable, and `--strict-types` ignores the
-   * marker so CI can measure the migration instead of trusting it. Only a
-   * leading comment counts -- a mention deeper in the file is documentation,
-   * not an opt-out.
-   */
-  static bool sourceRequestsLooseTypes(const std::string& source);
 
   /**
    * Compiles a program that runs *in the current session* instead of starting
@@ -1439,8 +1431,8 @@ class Compiler {
   void rejectUnionForFfi(const TypeRef& type, const std::string& position, int line, int col);
 
   /**
-   * Enforces the strict-mode signature rule on one user-written declaration.
-   * A no-op unless `setStrictTypes(true)`.
+   * Enforces the signature rule on one user-written declaration. A no-op only
+   * when `setStrictTypes(false)` asked for the fixture escape.
    * `requireReturnType` is false for a lambda: the grammar has no `: ret`
    * position, so its return type comes from the body.
    */
@@ -1753,8 +1745,8 @@ class Compiler {
   ffi::AbiCapabilities abiCapabilities_{};
   /**
    * Whether a user-written signature must spell out every type; see
-   * `setStrictTypes`. Strict is the default: the language is a strongly typed
-   * one, and the migration is expressed by the files that opt out.
+   * `setStrictTypes`. Strict is the rule for every driver; only the C++
+   * fixtures and the compiler-injected prelude turn it off.
    */
   bool strictTypes_ = true;
   std::map<std::string, ImportedModule> loadedModules_;

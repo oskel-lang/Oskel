@@ -457,6 +457,21 @@ may change between minor versions.
   binder and not the other's.
 
 ### Changed
+- **The signature rule is unconditional: every `fn` must spell out its types.**
+  `--strict-types`, `--loose-types` and the per-file `// oskel: loose-types`
+  marker are removed from every driver (`oskel`, `oskelc`, `oskelld` and the
+  LSP), and `Compiler::setStrictTypes` no longer has a user-facing switch: the
+  rule runs on every compile, an imported module is compiled under the same
+  rule as the file that imports it (`ImportedSource` lost its `looseTypes`
+  field), and the error still names `any` as the escape. The standard library
+  and the test corpus already spelled their signatures out, so the only files
+  that changed were the 33 fixtures that carried the marker; the two tests that
+  existed to pin the escape (`oskelc.strict_types`, `oskel.type_rule`) are
+  gone with it. `--strict-types` on a command line is now an unknown option.
+  `tests/errors/fn_arrow_missing_semicolon.oskl` was removed with the escape:
+  it asserted an error design decision D17 does not define (the `;` after an
+  expression body is optional) and only passed because the unannotated parameter
+  was rejected first; `tests/filecheck/bare_bodies.oskl` is the D17 coverage.
 - **The AOT IR emitter is the default body emitter for `oskel build`.**
   `emitBodies` builds every body from the IR unless `$OSKEL_BYTECODE_EMIT=1`
   (or `$OSKEL_IR_EMIT=0`) selects the bytecode emitter, which stays shipped as

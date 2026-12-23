@@ -1,8 +1,7 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // A `return` inside a `defer` block would re-enter the teardown that is
 // running it, so it is rejected.
-fn f() {
+fn f(): int {
   defer {
     return 1;
   }

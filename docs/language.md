@@ -612,11 +612,13 @@ is a *hint*: the VM ignores it, a missing annotation means "unknown" rather than
 `any`, and a backend must still prove the value holds the type before it
 specializes. Nothing about the program's behaviour changes.
 
-Oskel is migrating to a strongly typed model where `any` is the only dynamic
-type, and the first step is the signature rule: a named `fn` whose parameter or
-return type is not written out is an error, and the message names `any` as the
-escape for a value that must stay dynamic. The rule is on by default. A lambda
-is not covered -- it infers its parameter types (see below).
+Oskel is strongly typed, with `any` as the only dynamic type, and the signature
+rule makes that visible: a named `fn` whose parameter or return type is not
+written out is an error, and the message names `any` as the escape for a value
+that must stay dynamic. The rule is unconditional: there is no flag and no
+file-level marker, and an imported module is compiled under the same rule as the
+file that imports it. A lambda is not covered -- it infers its parameter types
+(see below).
 
 ```oskel
 fn add(a, b) { return a + b; }            // error: 'a' needs a type
@@ -637,19 +639,6 @@ let double = n => n * 2        // ok: bound to a variable, so dynamic
 let typed = (n: int) => n * 2  // ok: an explicit parameter is checked
 fn apply(f) { return f(1); }   // error: a named `fn` still needs types
 ```
-
-A file that predates the rule says so once, in its leading comment block:
-
-```oskel
-// oskel: loose-types -- migrated file by file (BACKLOG item 43)
-fn add(a, b) { return a + b; }
-```
-
-The marker travels with the file, so the debt is greppable and a module keeps
-its own answer: `std` is migrated file by file, and a strict program imports a
-loose module as happily as the reverse. `--loose-types` compiles one run without
-the rule, and `--strict-types` ignores the marker so CI can measure how much of
-the corpus is still loose.
 
 ```oskel
 let count: int = 5;

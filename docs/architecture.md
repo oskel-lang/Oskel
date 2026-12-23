@@ -973,9 +973,9 @@ the compiled artifact already carries the annotations:
   annotation where the checker does not look, so a backend that specializes on
   it must first prove the value holds the type. A mis-compiled binary is worse
   than a slow one.
-- The signature rule rejects an unannotated `fn`/lambda; `// oskel: loose-types`
-  in a file's leading comment (and `--loose-types` for one run) is the escape
-  hatch during the migration, and `--strict-types` ignores the marker.
+- The signature rule is unconditional: an unannotated `fn` is rejected on every
+  compile, with no flag and no file-level marker, and `any` is the only dynamic
+  spelling.
 
 ---
 

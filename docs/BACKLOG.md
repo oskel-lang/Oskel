@@ -1082,36 +1082,31 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     check (`0 <= count <= 63`) is four instructions, so an inline would be two
     bytes *longer* than `mov r8, selector; call`.
 
-43. **[P1] The signature rule is the default; the escape is the debt.**
-    The language is heading to strong typing with `any` as the only dynamic
-    type, so a signature must spell out every type. Every compile now rejects a
-    user-written named `fn` that leaves a parameter or return type out, and the
-    error names `any` as the escape. A lambda is not covered: it infers its
-    parameter types from context -- a call argument's callback, or the annotation
-    on the binding it is assigned to -- and is dynamic when there is none, so it
-    never needs an annotation (`xs.filter(n => ...)`, `let f = n => ...`).
-    The escape from the rule is a
-    `// oskel: loose-types` line in the file's leading comment block (per file,
-    honored by the import path, so `std` migrates one module at a time) and
-    `--loose-types` for one run; `--strict-types` ignores the marker so CI can
-    count what is left. Still open: (a) remove the last markers -- done: none
-    of the 60 `std` modules carries one (the UI stack, `std.ui`,
-    `std.internal.skia_ui` and `std.internal.skia_window`, was the last), and
-    no runnable example does either. The 35 `.oskl` files that still carry one
-    are loose on purpose: 31 `tests/errors` fixtures, the three `tests/check`
-    fixtures and `strict_types`. The legacy corpus outside `std` spells out its
-    signatures, including every `native_build_*` parity fixture, the
-    class/interface suites and the `tests/ns` and `tests/packages` trees; (b) the same
-    rule for *locals*, which needs the scope-aware slot table of item 42 first;
-    (c) a mode that also rejects an implicit `any` where the checker can prove
-    a narrower type (the "no silent dynamic" half); (d) decided: `any`
-    keeps its unchecked assignment -- no program breaks -- and the checked exit
-    is the `x as T` cast, which landed with its own tests
+43. **[P1] The signature rule is unconditional; the next step is locals.**
+    Oskel is strongly typed with `any` as the only dynamic type, so a signature
+    must spell out every type. Every compile rejects a user-written named `fn`
+    that leaves a parameter or return type out, and the error names `any` as
+    the escape. A lambda is not covered: it infers its parameter types from
+    context -- a call argument's callback, or the annotation on the binding it
+    is assigned to -- and is dynamic when there is none, so it never needs an
+    annotation (`xs.filter(n => ...)`, `let f = n => ...`).
+    (a) landed: the per-file `// oskel: loose-types` marker and the
+    `--strict-types`/`--loose-types` switches are gone. `std` and the whole
+    corpus spell out their signatures -- including the fixtures that used to
+    carry the marker -- and an imported module is compiled under the same rule
+    as the file that imports it, so `ImportedSource` no longer carries a
+    per-module answer. The only switch left is
+    `Compiler::setStrictTypes(false)`, which the C++ fixtures' snippets and a
+    compiler-injected prelude use; it is not a user surface.
+    Still open: (b) the same rule for *locals*, which needs the scope-aware
+    slot table of item 42 first; (c) a mode that also rejects an implicit `any`
+    where the checker can prove a narrower type (the "no silent dynamic" half);
+    (d) decided: `any` keeps its unchecked assignment -- no program breaks --
+    and the checked exit is the `x as T` cast, which landed with its own tests
     (`tests/native_build_any_cast.oskl`, `tests/errors/cast_*.oskl`). What stays
     open is whether (c)'s mode should also flag the *implicit* `any` -> narrow
     assignment, which is the same "silent dynamic" complaint the cast answers
-    only when the author asks for it; (e) drop the marker and the two flags once (a) is empty, which is
-    the release that makes the rule unconditional.
+    only when the author asks for it.
 
 54. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
     supported surface is straight-line, GPR plus scalar SSE double: `mov`

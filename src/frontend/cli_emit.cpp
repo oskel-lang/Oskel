@@ -1036,7 +1036,7 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
                 const std::vector<std::string>& linkLibs,
                 const std::vector<std::string>& libraryPaths,
                 const std::vector<std::string>& linkObjects, const std::string& headerPath,
-                const std::string& tool, TypeRule typeRule, std::optional<PeSubsystem> subsystem,
+                const std::string& tool, std::optional<PeSubsystem> subsystem,
                 std::vector<std::string>* deps) {
   std::vector<Token> tokens;
   try {
@@ -1070,7 +1070,6 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
   // capabilities would reject a class-MEMORY struct that the backend marshals
   // correctly, on any engine without a host FFI library.
   compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
-  compiler.setStrictTypes(strictForSource(source, typeRule));
   compiler.setEnumScanner(scanners.enums);
   compiler.setStructScanner(scanners.structs);
   compiler.setInterfaceScanner(scanners.interfaces);
@@ -1196,8 +1195,7 @@ int buildBinaryFromBytecode(const std::string& path, const std::string& output,
 //
 // Returns 0 on success, 65 for a compile error and 74 for a write failure.
 int emitBytecodeFile(const std::string& source, const std::string& name, const std::string& output,
-                     const std::string& argv0, const std::string& tool, TypeRule typeRule,
-                     bool emitDocs) {
+                     const std::string& argv0, const std::string& tool, bool emitDocs) {
   std::vector<Token> tokens;
   try {
     tokens = lex(source);
@@ -1233,7 +1231,6 @@ int emitBytecodeFile(const std::string& source, const std::string& name, const s
   Bytecode bytecode;
   Compiler compiler;
   compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
-  compiler.setStrictTypes(strictForSource(source, typeRule));
   compiler.setEnumScanner(scanners.enums);
   compiler.setStructScanner(scanners.structs);
   compiler.setInterfaceScanner(scanners.interfaces);
@@ -1351,18 +1348,9 @@ int runBytecodeCommand(const std::vector<std::string>& arguments, const std::str
                        const std::string& tool, const std::string& usage) {
   std::string file;
   std::string output;
-  TypeRule typeRule = TypeRule::Auto;
   bool emitDocs = false;
   for (size_t i = 0; i < arguments.size(); ++i) {
     const std::string& arg = arguments[i];
-    if (arg == "--strict-types") {
-      typeRule = TypeRule::Strict;
-      continue;
-    }
-    if (arg == "--loose-types") {
-      typeRule = TypeRule::Loose;
-      continue;
-    }
     if (arg == "--emit-docs") {
       emitDocs = true;
       continue;
@@ -1398,7 +1386,7 @@ int runBytecodeCommand(const std::vector<std::string>& arguments, const std::str
     std::cerr << tool << ": cannot read file '" << file << "'\n";
     return 66;
   }
-  return emitBytecodeFile(source, file, output, argv0, tool, typeRule, emitDocs);
+  return emitBytecodeFile(source, file, output, argv0, tool, emitDocs);
 }
 
 // Writes the list `--deps-file` asks for: one absolute path per line, the root
@@ -1447,7 +1435,6 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
   bool buildSourcePositions = true;
   bool buildSourceTable = true;
   bool buildSourceSnippet = false;
-  TypeRule buildTypeRule = TypeRule::Auto;
   Linker buildLinker = Linker::Host;
   std::optional<PeSubsystem> buildSubsystem;
   bool buildEmitObject = false;
@@ -1514,14 +1501,6 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
     }
     if (arg == "--inline-source-positions") {
       buildSourceTable = false;
-      continue;
-    }
-    if (arg == "--strict-types") {
-      buildTypeRule = TypeRule::Strict;
-      continue;
-    }
-    if (arg == "--loose-types") {
-      buildTypeRule = TypeRule::Loose;
       continue;
     }
     if (arg == "--mode") {
@@ -1807,11 +1786,11 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
     return 66;
   }
   buildDeps.push_back(buildFile);
-  const int code = buildBinary(
-      buildSource, buildFile, buildOutput, argv0, buildTarget, buildMode, buildLinker,
-      buildEmitObject, buildEmitShared, !buildModeExplicit, buildStaticUi, buildSourcePositions,
-      buildSourceTable, buildSourceSnippet, buildLinkLibs, buildLibraryPaths, buildLinkObjects,
-      buildHeader, tool, buildTypeRule, buildSubsystem, &buildDeps);
+  const int code = buildBinary(buildSource, buildFile, buildOutput, argv0, buildTarget, buildMode,
+                               buildLinker, buildEmitObject, buildEmitShared, !buildModeExplicit,
+                               buildStaticUi, buildSourcePositions, buildSourceTable,
+                               buildSourceSnippet, buildLinkLibs, buildLibraryPaths,
+                               buildLinkObjects, buildHeader, tool, buildSubsystem, &buildDeps);
   if (code == 0 && !buildDepsFile.empty() && !writeDepsFile(buildDepsFile, buildDeps)) {
     std::cerr << tool << ": warning: cannot write deps file '" << buildDepsFile << "'\n";
   }

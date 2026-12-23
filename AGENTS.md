@@ -1602,21 +1602,20 @@ name -- which is also why the grammar needs no new entry. An implicit `any` ->
 narrow assignment is still unchecked; that is the remaining half of BACKLOG item
 43(c), not a bug in the cast.
 
-**The signature rule is the default (BACKLOG item 43).** Every compile rejects
-a user-written `fn` or lambda whose parameter or return type is not spelled out,
-and the error names `any` as the escape. Two things keep a file that predates
-the rule compiling, and both are greppable: a `// oskel: loose-types` line in
-the leading comment block, which the file carries itself, and `--loose-types`
-on any driver for one run. `--strict-types` ignores the marker, so CI can
-measure the migration while the marker still exists. A module's own marker
-applies to its own file only: `std` is migrated file by file, so a strict
-program imports a loose module and vice versa.
+**The signature rule is unconditional (BACKLOG item 43).** Every compile
+rejects a user-written `fn` whose parameter or return type is not spelled out,
+and the error names `any` as the escape. There is no flag and no file-level
+marker: `--strict-types`/`--loose-types` and the `// oskel: loose-types` line
+were removed once `std` and the corpus were clean, and an imported module is
+compiled under the same rule as the file that imports it. Only
+`Compiler::setStrictTypes(false)` remains, for the C++ fixtures' snippets and a
+compiler-injected prelude; it is not a user surface. A lambda keeps inferring
+its parameters from context.
 
 Order of the remaining work (BACKLOG items 42 and 43): annotated *locals*
 (scope-aware slots — a slot is reused by sibling scopes, so a `slot -> type` map
 is wrong), then the first consumer (an unboxed prologue and a direct call for an
-all-scalar signature), then dropping the `loose-types` escape once `std` and the
-corpus are clean.
+all-scalar signature).
 
 ## Benchmarks
 

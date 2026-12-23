@@ -3624,15 +3624,6 @@ const ImportedModule& Compiler::loadModule(const std::string& path, int line, in
       std::vector<std::string>& stack;
       ~PopGuard() { stack.pop_back(); }
     } guard{loadingStack_};
-    // The module's own strictness, restored on the way out: `std` is migrated
-    // file by file, so a strict program still imports a module that opted out,
-    // and a loose program still imports a module that is already strict.
-    struct StrictGuard {
-      bool& flag;
-      bool saved;
-      ~StrictGuard() { flag = saved; }
-    } strictGuard{strictTypes_, strictTypes_};
-    if (imported.looseTypes) strictTypes_ = false;
     module = importModule(imported.program, path);
   }
   // A PascalCase last segment marks a class module: one file, one public class,
@@ -4847,33 +4838,11 @@ void Compiler::compileExternBlock(const ExternBlockStmt& block, int line, int co
   }
 }
 
-bool Compiler::sourceRequestsLooseTypes(const std::string& source) {
-  // Only a comment line near the top counts, and the marker must *start* that
-  // comment: a header that merely mentions it (documentation, a backlog
-  // reference) must not opt the file out, and a trailing comment after code is
-  // not a header.
-  std::size_t offset = 0;
-  for (int line = 0; line < 10 && offset <= source.size(); ++line) {
-    const std::size_t end = source.find('\n', offset);
-    std::string text =
-        source.substr(offset, end == std::string::npos ? std::string::npos : end - offset);
-    offset = end == std::string::npos ? source.size() + 1 : end + 1;
-    const std::size_t first = text.find_first_not_of(" \t");
-    if (first == std::string::npos) continue;
-    text.erase(0, first);
-    if (text.rfind("//", 0) != 0) continue;
-    text.erase(0, 2);
-    const std::size_t body = text.find_first_not_of(" \t");
-    if (body != std::string::npos) text.erase(0, body);
-    if (text.rfind("oskel: loose-types", 0) == 0) return true;
-  }
-  return false;
-}
-
-// Strict mode: the signature rule the language is migrating to. `any` is the
-// one spelling that keeps a value dynamic, so a missing annotation is never a
-// synonym for it -- the error asks for the word, because the difference is what
-// a backend specializes on.
+// The signature rule. `any` is the one spelling that keeps a value dynamic, so
+// a missing annotation is never a synonym for it -- the error asks for the
+// word, because the difference is what a backend specializes on. The switch
+// exists only for the C++ fixtures' snippets and an injected prelude; every
+// driver leaves it on.
 void Compiler::requireAnnotations(const std::vector<Param>& params, const TypeRef& returnType,
                                   const std::string& what, int line, int col,
                                   bool requireReturnType) {
@@ -4881,14 +4850,14 @@ void Compiler::requireAnnotations(const std::vector<Param>& params, const TypeRe
   for (const Param& param : params) {
     if (param.type.isPresent()) continue;
     fail("parameter '" + param.name + "' of " + what +
-             " needs a type annotation in strict mode (write ': any' for a dynamic value)",
+             " needs a type annotation (write ': any' for a dynamic value)",
          line, col);
   }
   // A lambda has no `: ret` position in the grammar, so its return type is
   // inferred from the body; only a named signature can be asked for one.
   if (requireReturnType && !returnType.isPresent()) {
     fail(what +
-             " needs a return type annotation in strict mode (write ': void' when it "
+             " needs a return type annotation (write ': void' when it "
              "returns nothing, or ': any' for a dynamic value)",
          line, col);
   }

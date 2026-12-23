@@ -1,4 +1,3 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // `-c` only: the public `std.ui.window` entry point type-checks without SDL3
 // or Skia loaded. The internal modules resolve their externs at run time or at
 // link time, so a compile-only check needs neither library.
@@ -6,7 +5,7 @@
 import std.ui as ui;
 import std.ui.window as ui_window;
 
-fn main() {
+fn main(): void {
   let root = ui.Window("Demo", 320, 200,
     ui.Column(8, [ui.Text("Hello", 24)]));
   ui.layout(root, 320, 200);

@@ -2945,25 +2945,6 @@ if(BUILD_TESTING)
         "-DOSKEL_BUILD_MODE=freestanding"
         "-DEXPECTED_MESSAGE=std\\.internal\\.tls requires a hosted binary"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskc_requirement.cmake")
-    # `--strict-types` (BACKLOG item 43): the signature rule the language is
-    # migrating to. Strict is the default and the fixture carries the
-    # `loose-types` marker, so the flag must ignore the marker and reject it
-    # while a plain run accepts it.
-    add_test(NAME oskelc.strict_types
-      COMMAND ${CMAKE_COMMAND}
-        "-DOSKEL_TEST_NAME=oskelc.strict_types"
-        "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/strict_types.oskl"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/strict_types.cmake")
-
-    # The same rule on the development engine, plus the two flags: the marker
-    # opts a file out, `--strict-types` ignores it and `--loose-types` accepts
-    # an unmarked file (BACKLOG item 43).
-    add_test(NAME oskel.type_rule
-      COMMAND ${CMAKE_COMMAND}
-        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_type_rule_case.cmake")
-
     # An unknown type name names the imports the pre-scan probed, and the error
     # of a probe that could not parse its module (BACKLOG item 17).
     add_test(NAME oskel.import_diagnostic
@@ -8237,8 +8218,8 @@ endif()
       continue()
     endif()
     set(expected 0)
-    # The whole leading comment block, like `oskel_add_script_test`: a
-    # `oskel: loose-types` marker may sit above the `expect-*` lines.
+    # The whole leading comment block, like `oskel_add_script_test`: the
+    # `expect-*` markers may sit anywhere in it.
     file(STRINGS "${script}" header_lines LIMIT_COUNT 4)
     foreach(line IN LISTS header_lines)
       if(line MATCHES "^[ \t]*//")
