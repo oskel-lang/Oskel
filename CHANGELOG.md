@@ -25,6 +25,14 @@ may change between minor versions.
   linker, the emitted artifact kind and the header path, so changing any of
   them rebuilds (and a deleted header forces the compile). `oskelp` finds
   `oskelld` through `$OSKELLD`, beside `$OSKELC`/`$OSKEL`, then on `PATH`.
+- **`oskelp test --native` and `oskelp bench --native` report every compile and
+  can drive the own linker.** Each compile prints `compiling <file> (target
+  ..., mode ...)` before it starts, and `--verbose` adds the exact command line
+  and phase time. `--linker own` emits a relocatable object with
+  `oskelc --emit-object` and closes it with `oskelld`, so a test or benchmark
+  image uses the same two phases as `oskelp build`; `--linker` requires
+  `--native`, and a freestanding mode is still refused. A test's compile line
+  comes before its `test <name> ...` line, so the report stays readable.
 - **The whole CTest suite runs on the AOT IR emitter.** `$OSKEL_IR_EMIT=1 ctest`
   passes every registered test (1625 today), the precondition for making the IR
   body the default. Six gaps
