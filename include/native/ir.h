@@ -84,7 +84,7 @@ enum class Op : std::uint8_t {
   NewTable,      // results[0] = new table (imm 0 array / 1 map, imm2 pre-sized)
   IndexGet,      // results[0] = operands[0][operands[1]]
   IndexSet,      // operands[0][operands[1]] = operands[2]
-  MemberGet,     // results[0] = operands[0].`text`
+  MemberGet,     // results[0] = operands[0].`text`; imm != 0 when a call consumes it
   MemberSet,     // operands[0].`text` = operands[1]
   Call,          // results[0] = operands[0](operands[1..])  (imm: argc)
   Closure,       // results[0] = closure of child proto `imm`

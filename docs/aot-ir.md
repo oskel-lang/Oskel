@@ -505,7 +505,8 @@ not cover yet:
    the cell a captured local lives in (done, §13.5).
 4. **runtime slice** -- a variadic proto, an unbound class method body, `args`
    and the rest of the builtin seeds; gate: the corpus, which is where the
-   contract above starts to apply.
+   contract above starts to apply. **Landed** (§13.6), including the shared
+   method table's builder and the `oskel_bound_call` a fused site emits.
 
 A row the current slice does not implement is a **dedicated message and exit
 65**, never a mis-compiled image: that is the same rule the bytecode backend
@@ -659,6 +660,59 @@ a capture whose binding is reassigned after the closure was created. The
 harness's "row outside the slice" sample moved with it: the capturing closure it
 used was this slice's row, so it is now a class whose method table is shared.
 
+### 13.6 The runtime slice, as landed
+
+The fourth slice lowers the three rows §13.5 left, and with them the class
+surface the corpus uses most:
+
+* **`args()`** -- the root chunk reads the `(argc, argv)` the process entry
+  handed `main` into two scratch local slots, because the global table's
+  allocation clobbers `rdi`/`rsi`, and buys `oskel_build_args(argc, argv,
+  slot)` once. The IR root homes every bytecode local in its own value slot, so
+  nothing else uses the frame's local region and the two scratch slots cost
+  nothing a value owns.
+* **A variadic proto** -- the arity guard accepts `>= fixedParams` and words the
+  message ` or more`; the fixed arguments are copied as usual and the tail goes
+  through `oskel_pack_rest(args - 16 * fixed, argc - fixed)` into the last
+  parameter's slot.
+* **An unbound class method body, and the shared table that stores it** -- the
+  builder checks the hidden cache slot and answers the cached table on every
+  construction after the first; its `Closure`s carry `numParams + 1` and no
+  captured cell, and are tagged `Unbound` rather than `Func`. The body receives
+  its receiver in `rdx:rcx`, keeps it in a hidden local (a cell when a nested
+  closure captures `self`), and reads `upval 0` through that local.
+
+Three rules the slice had to follow, each of which is a divergence first:
+
+* **The receiver of an unbound body is not an addressed local.** The IR's
+  values already own every bytecode local, so `localAddr[local]` storage is used
+  only for the locals the program names. The hidden receiver is local index 0 of
+  the frame's local region, which no IR value addresses; `frame.unboundSelfSlot`
+  names it, and `frame.unboundSelfCell` (a scan of the children for a capture of
+  `self`) says whether it holds a cell. Reusing `capturedSlots` for that would
+  mark a real bytecode local 0 as a cell.
+* **A method call must be resolved at the call site.** A shared table stores its
+  bodies unbound, so a `member.get` read would answer a value the ordinary
+  `oskel_call` refuses (`cannot call a value of type 'function'`) -- and the
+  sharing analysis only refuses a class whose method is read *as a value*, so
+  the shape exists. The lift keeps the compiler's call marker on the
+  `MemberGet` (`imm != 0`), the emitter skips that read, and the `Call` emits the
+  bytecode path's `oskel_bound_call(receiver, name, argc, window)`. This also
+  restores the closure-free call path for the built-in methods the earlier
+  slices called through a bound closure.
+* **The cache slot is read, never published, in an IR body.** The IR keeps no
+  inline cache, so a fused site passes 0 as the cache entry (the lowering
+  already passes 0 for a bytecode site with no entry); the helper's publish path
+  is a no-op then. Giving the IR its own inline caches is a later slice.
+
+Measured over the corpus with the flag on (see §15 for the sweep command): the
+numbers are in §15's phase row; the parity gate below is what pins it. Each
+fixture's CTest compares the VM, the bytecode image and the IR image, and the
+harness's refusal sample moved to the one row §13.2 still records as unlowered:
+a **Windows** destination, refused by name because the IR bodies do not publish
+the `.pdata`/`.xdata` ranges yet. Building the same fixture as a Windows object
+reaches that refusal on every host, so it does not need a Windows runner.
+
 ## 14. Dumping the IR (`--emit-ir`)
 
 `oskelc --emit-ir <file.oskl> [-o <out>] [--promote] [--optimize] [--slots]`
@@ -716,7 +770,7 @@ compile does not build it and the shipped image is unchanged.
 |---|---|---|
 | 0 | `perf record` on the 35 s lowering (BACKLOG §6 item 68) and a runtime profile of `classes`/`arrays` | **done for the lowering**: `gprof` named two quadratic passes, both fixed, 35 847 ms -> 1 722 ms with a byte-identical object (§6 #68 is closed). The runtime half of the profile is still open. |
 | 1a | the lift + the verifier + `--emit-ir`, memory SSA, no emitter | **done**: every fixture in `tests/`, `examples/` and `std/` lifts and verifies (`ir_test`, `emit_ir`); 342 600 lines of IR for `native_build_ui.oskl` in 1.1 s |
-| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag (**the scalar slice is done**, §13.3, **the collection slice**, §13.4, **and the closure slice**, §13.5) | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: `ir_emitter.<fixture>` over eight fixtures (scalars, collections, closures and their cells, nested control flow, the four iterables, the string and collection method surfaces, structural equality, the `At` pair) with the VM, the bytecode image and the IR image byte for byte, plus a named refusal for a row outside the slice; `message_parity`, `builtin_catalogue`, `method_parity` green (the last one now also reads the x86-64 binder tables) |
+| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag (**the scalar slice is done**, §13.3, **the collection slice**, §13.4, **the closure slice**, §13.5, **and the runtime slice**, §13.6) | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: `ir_emitter.<fixture>` over nine fixtures (scalars, collections, closures and their cells, `args()`/variadics/unbound class methods, nested control flow, the four iterables, the string and collection method surfaces, structural equality, the `At` pair) with the VM, the bytecode image and the IR image byte for byte, plus a named refusal (a Windows destination) for a row outside the slice; `message_parity`, `builtin_catalogue`, `method_parity` green (the last one now also reads the x86-64 binder tables) |
 | 2 | port the passes of §12 one by one, delete the bytecode version | parity plus no benchmark regression |
 | 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target), `arrays` <= 4 ms, `arith` not worse, `classes` <= 30 ms |
 | 4 | arm64 and WASM consume the same IR | one place per optimization; arm64 stops starting from the slow baseline |

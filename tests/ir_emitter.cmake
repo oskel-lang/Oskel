@@ -23,9 +23,17 @@ if(NOT EXISTS "${fixture}")
 endif()
 file(MAKE_DIRECTORY "${BUILD_DIR}")
 
+# The same argument vector goes to all three runs, so a fixture that reads
+# `args()` (the runtime slice) compares equal rather than empty against empty.
+# It is a CMake list, one element per argument, the way `build_binary.cmake`
+# spells it: a quoted element with a space survives as one argument.
+if(NOT DEFINED OSKEL_ARGS)
+  set(OSKEL_ARGS "one;two words")
+endif()
+
 function(run_reference out_var)
   execute_process(
-    COMMAND "${OSKEL_EXE}" "${fixture}"
+    COMMAND "${OSKEL_EXE}" "${fixture}" ${OSKEL_ARGS}
     OUTPUT_VARIABLE out
     ERROR_VARIABLE err
     RESULT_VARIABLE rc)
@@ -51,7 +59,7 @@ function(build_and_run image flag out_var)
     message(FATAL_ERROR "ir_emitter: the build failed (${build_rc})\n${build_out}${build_err}")
   endif()
   execute_process(
-    COMMAND "${image}"
+    COMMAND "${image}" ${OSKEL_ARGS}
     OUTPUT_VARIABLE out
     ERROR_VARIABLE err
     RESULT_VARIABLE rc)
@@ -75,18 +83,20 @@ if(NOT ir_out STREQUAL reference)
 endif()
 
 # A row outside the slice is refused with the exit code the CLI documents for a
-# lowering failure, and the reason names it. A class whose method table is
-# shared (no `init`) stores unbound bodies, and that is the row §13.2 records as
-# unlowered. Two earlier samples graduated -- an array literal became a
-# supported row in slice 2 and a capturing closure in slice 3 -- so this check
-# is what keeps a refusal from becoming a mis-compiled image when a slice grows.
-set(unsupported "${BUILD_DIR}/${FIXTURE}-unsupported.oskl")
-file(WRITE "${unsupported}"
-  "class Counter {\n  value: int = 0;\n\n  fn bump(): int {\n    return self.value + 1;\n  }\n}\n\nlet c = Counter();\nprint(c.bump());\n")
-file(REMOVE "${BUILD_DIR}/${FIXTURE}-unsupported")
+# lowering failure, and the reason names it. The last row §13.2 records as
+# unlowered is the Windows unwind record set: the image describes every proto's
+# frame in `.pdata`/`.xdata`, and the IR bodies do not publish their ranges yet,
+# so a Windows destination is refused instead of described wrongly. Building the
+# same fixture as a Windows object reaches that row on every host, which is what
+# keeps a refusal from becoming a mis-compiled image as the slices grow. Three
+# earlier samples graduated -- an array literal, a capturing closure and a class
+# whose method table is shared -- so this check moves with the contract.
+set(unsupported "${BUILD_DIR}/${FIXTURE}-unsupported.obj")
+file(REMOVE "${unsupported}")
 execute_process(
-  COMMAND "${CMAKE_COMMAND}" -E env "OSKEL_IR_EMIT=1" "${OSKEL_EXE}" build -o
-          "${BUILD_DIR}/${FIXTURE}-unsupported" "${unsupported}"
+  COMMAND "${CMAKE_COMMAND}" -E env "OSKEL_IR_EMIT=1" "${OSKEL_EXE}" build
+          --target x86_64-windows-win64 --mode hosted --emit-object
+          -o "${unsupported}" "${fixture}"
   OUTPUT_VARIABLE refused_out
   ERROR_VARIABLE refused_err
   RESULT_VARIABLE refused_rc)
@@ -97,6 +107,6 @@ endif()
 if(NOT refused_err MATCHES "AOT IR emitter: .* is not lowered yet")
   message(FATAL_ERROR "ir_emitter: the refusal does not name the row\n${refused_err}")
 endif()
-if(EXISTS "${BUILD_DIR}/${FIXTURE}-unsupported")
+if(EXISTS "${unsupported}")
   message(FATAL_ERROR "ir_emitter: a refused build wrote an image")
 endif()

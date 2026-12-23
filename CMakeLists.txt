@@ -2022,13 +2022,16 @@ if(BUILD_TESTING)
   # and the table did not, and neither showed on the scalar fixture the slice
   # shipped with. The set covers every shape the emitter lowers -- scalars,
   # control flow, the four iterables, the collection and string method
-  # surfaces, structural equality, and the `At` pair the member-value path
-  # resolves.
+  # surfaces, structural equality, the `At` pair the member-value path
+  # resolves, and the runtime slice's variadics, `args()`, unbound class method
+  # bodies and the messages the shared text helper builds.
   if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE) AND
      CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
     foreach(ir_fixture IN ITEMS
-        ir_emitter_scalar ir_emitter_collections ir_emitter_closures 03_control
+        ir_emitter_scalar ir_emitter_collections ir_emitter_closures ir_emitter_runtime
+        03_control
         native_build_for_in native_build_string_methods native_build_parse_at
+        native_build_runtime_error_messages
         43_cyclic_equality)
       add_test(NAME ir_emitter.${ir_fixture}
         COMMAND ${CMAKE_COMMAND}
@@ -5249,7 +5252,7 @@ if(BUILD_TESTING)
       160_std_collection_containers 161_std_collection_aliases member_builtin_surface statement_terminator native_build_memsize
       163_std_skip_list 164_std_navigable 165_std_tree_multimap 166_std_collection_extras 167_std_table_trie_set native_build_arm64
       168_builtin_aliases 169_array_reverse_unshift ir_emitter_scalar
-      ir_emitter_collections ir_emitter_closures
+      ir_emitter_collections ir_emitter_closures ir_emitter_runtime
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the

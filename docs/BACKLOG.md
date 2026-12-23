@@ -1470,7 +1470,11 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     this host runs on the VM, 213 print identically, 209 are refused by name
     with exit 65 and none diverges; a variadic proto (75, whose packed-extras
     parameter is a second entry ABI), the unbound class method body (63) and
-    `args` (7) are the next rows. The corpus
+    `args` (7) are the next rows. The runtime slice landed on top of that
+    (§13.6): `args()`, a variadic proto and the unbound class method body, plus
+    the shared method-table builder and the `oskel_bound_call` a fused method
+    call now emits, so a shared table's unbound body is reachable from an IR
+    image. The corpus
     sweep that measured this is what found two defects the slice's own fixture
     could not see: the x86-64 string binder table was two names short of
     `include/native/methods.h` (the selector fallthrough answered
@@ -1479,9 +1483,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     so a canonical spelling compiled as a call and was rejected as a value.
     Both are fixed, and `check_method_parity` now reads the four x86-64 binder
     tables as well. Windows is refused until the IR bodies publish their
-    `.pdata` ranges. What is left is the rest of the rows, then the gate the
-    contract asks for: the 142 parity fixtures and the 254 `native_build_*`
-    files green with the flag on.
+    `.pdata` ranges, which is the last named refusal the emitter carries. What
+    is left is the gate the contract asks for: the 142 parity fixtures and the
+    254 `native_build_*` files green with the flag on.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
