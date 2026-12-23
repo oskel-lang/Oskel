@@ -12,8 +12,7 @@ fn expect(condition: bool, message: string): void {
 }
 
 fn fixture(name: string, text: string): string {
-  dirs.makeDir("target");
-  dirs.makeDir("target/tests");
+  dirs.makePath("target/tests");
   let path = "target/tests/${name}.toml";
   fs.writeText(path, text);
   return path;
