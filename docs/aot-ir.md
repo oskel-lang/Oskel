@@ -1314,6 +1314,57 @@ So the gate (`arith` <= 12.4 ms, §15) needs the region rule and unboxing on top
 of §12.6's block rule: the slot traffic is the first ~40% of the gap, and what
 is left is the pair that crosses the back edge plus the tag work.
 
+### 13.13 The comparison feeding a branch, as landed
+
+§13.12's third cost is the one a branch pays twice. A lifted comparison is a
+*value*: the `Cmp` builds a tagged `Bool` (`xor`/`setcc`/`movzx`, then the tag
+and payload stores), and the `CondBr` that reads it runs the truthiness rule on
+the other side (`cmp $1,%rdi` / `cmp $0,%rdi`, two jumps). On the `arith` loop
+that is 19 of the body's 58 instructions -- §13.12 counted 98 before §12.5's
+homes and §13.11's fast paths landed, and the *shape* has not changed -- and the
+answer is thrown away by the next turn.
+
+The branch now answers with the comparison itself. `fusedCmp` (in
+`emitIrBody`, computed once per function beside `fusedMember`) pairs a `CondBr`
+with the `Cmp` that is its only producer, and the pair is emitted as `cmp; jcc`:
+`emitIntCompareBranch` stages the two operands exactly as `emitIntCompare` does
+-- the `proven` inline compare for two `int`s, the helper and its operand-type
+message otherwise -- and jumps on the same `Jcc` the value form would have
+materialized. The `Cmp`, the store that boxed it and the load that read it back
+are skipped by `fusedAway`.
+
+Four guards, and the last one is what makes it sound rather than merely
+plausible:
+
+* the comparison's result is used **once** (`useCount == 1`), by the branch, or
+  by the store the branch reloads -- a value read twice must survive;
+* the window is the branch's own block and adjacent: `cmp; condbr`, or the
+  lifted shape `cmp; store %c, %r; %t = load %r; condbr %t`. The lift boxes
+  every result, so the four-instruction form is the common one;
+* both operands are `ir::Type::Int` (the helper path stays as it is);
+* the store is **dead on both edges**: `definitionLiveOutOf` walks the
+  successors and refuses when some path reaches a `load` of that address before
+  a `store` to it. Without this the fusion would drop the value a later turn
+  reads -- `while (i < n)` re-reads its own registers -- and the image would
+  compute with a slot nothing wrote. A captured local is refused outright
+  (`isCell`), because a closure reads the cell without an IR `load`.
+
+Measured on `benchmarks/arith.oskl`: the loop body goes from **58 to 38**
+instructions and the row from **56.8 to 51.3 ms** (median of 21 runs,
+interleaved), the first row to move since the flip. `fib` (20.4 ms against the
+bytecode image's 16.3), `arrays` (12.8 against 8.8) and `classes` (16.9 against
+17.0) keep their shape, and `classes` is now at parity. The gate of §15 still
+wants `arith` under 12.4 ms, which is §13.12's items 2 and 3 -- unboxed `int`
+locals in registers -- not this one.
+
+`tests/native_build_compare_branch.oskl` pins both halves on the VM, the IR
+image and the bytecode image: a loop condition, all six operators, a value read
+twice, one that escapes its block through a `var`, a `bool` that is not a
+comparison, two `double`s (the helper), string equality, a nested branch, a
+`for` header and a ternary. The refusals print the same text as the fusions, so
+a mis-compile shows up as a diff instead of a silently wrong answer.
+
+
 ## 14. Dumping the IR (`--emit-ir`)
 
 `oskelc --emit-ir <file.oskl> [-o <out>] [--promote] [--optimize] [--slots]`

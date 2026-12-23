@@ -7615,6 +7615,51 @@ IrFrame ProgramImage::irFrameOf(const ir::Function& fn) const {
   return frame;
 }
 
+// The `Jcc` a comparison answers. `cmp`'s inline body compares `lhs` against
+// `rhs` in that order, so the condition is the operator's own -- the swap the
+// VM's `lessThan(b, a)` needs for `>` and `<=` does not appear here.
+Jcc jccForCompare(ir::CmpOp op) {
+  switch (op) {
+    case ir::CmpOp::Eq:
+      return Jcc::Eq;
+    case ir::CmpOp::Ne:
+      return Jcc::Ne;
+    case ir::CmpOp::Lt:
+      return Jcc::Lt;
+    case ir::CmpOp::Le:
+      return Jcc::Le;
+    case ir::CmpOp::Gt:
+      return Jcc::Gt;
+    case ir::CmpOp::Ge:
+      return Jcc::Ge;
+  }
+  return Jcc::Eq;
+}
+
+// `cmp; jcc` -- the whole of a comparison whose only consumer is its block's
+// branch (`docs/aot-ir.md` §13.13). The `Bool` never materializes: no `xor`,
+// no `setcc`, no `movzx`, no tag, and no truthiness test on the other side,
+// because the branch reads the flags the compare just wrote. Only the payloads
+// are loaded, since the proof that made the pair fusable already fixed the
+// tags. The two instructions are adjacent in the block, so nothing can clobber
+// the flags between them, and `useCount` proved no other reader exists.
+void emitIntCompareBranch(CodeGen& cg, ValuePlace lhs, ValuePlace rhs, Jcc cond,
+                          CodeGen::Label onTrue, CodeGen::Label onFalse) {
+  if (lhs.inRegister()) {
+    if (kLeftPair.payload != lhs.reg) cg.movReg(kLeftPair.payload, lhs.reg);
+  } else {
+    cg.movFromMem(kLeftPair.payload, kFileBase, slotOffset(lhs.slot) + kSlotPayload);
+  }
+  if (rhs.inRegister()) {
+    if (kRightPair.payload != rhs.reg) cg.movReg(kRightPair.payload, rhs.reg);
+  } else {
+    cg.movFromMem(kRightPair.payload, kFileBase, slotOffset(rhs.slot) + kSlotPayload);
+  }
+  cg.cmpReg(kLeftPair.payload, kRightPair.payload);
+  cg.jcc(cond, onTrue);
+  cg.jmp(onFalse);
+}
+
 void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, const FrameInfo& frame,
                               bool isRoot) {
   const IrFrame layout = irFrameOf(fn);
@@ -7774,12 +7819,108 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
   // The frame offset of the word holding a cell address's pointer.
   auto cellSlotOf = [&](int address) { return slotOffset(storageOf(address)); };
 
+  // Whether some path from `target` reaches a load of `address` before a store
+  // to it: the liveness question the comparison-to-branch fusion has to answer
+  // (§13.13). It walks the blocks in program order from the successor, so a
+  // store before the first load inside a block ends that path -- the load would
+  // read the new definition, not the one the fused window would have written.
+  auto definitionLiveOutOf = [&](int address, int target) {
+    std::vector<char> seen(fn.blocks.size(), 0);
+    std::vector<int> work{target};
+    while (!work.empty()) {
+      const int bi = work.back();
+      work.pop_back();
+      if (bi < 0 || bi >= static_cast<int>(fn.blocks.size()) ||
+          seen[static_cast<std::size_t>(bi)]) {
+        continue;
+      }
+      seen[static_cast<std::size_t>(bi)] = 1;
+      const std::vector<ir::Inst>& blockInsts = fn.blocks[static_cast<std::size_t>(bi)].insts;
+      bool replaced = false;
+      for (const ir::Inst& inst : blockInsts) {
+        if (inst.op == ir::Op::Store && inst.operands.size() == 2 &&
+            inst.operands.at(1) == address) {
+          replaced = true;
+          break;
+        }
+        if (inst.op == ir::Op::Load && !inst.operands.empty() && inst.operands.at(0) == address) {
+          return true;
+        }
+      }
+      if (replaced || blockInsts.empty()) continue;
+      const ir::Inst& term = blockInsts.back();
+      if (term.op == ir::Op::CondBr) {
+        work.push_back(static_cast<int>(term.imm));
+        work.push_back(static_cast<int>(term.imm2));
+      } else if (term.op == ir::Op::Br) {
+        work.push_back(static_cast<int>(term.imm));
+      }
+    }
+    return false;
+  };
+  // `docs/aot-ir.md` §13.13: a comparison whose only consumer is the branch of
+  // its own block. The lift stores the answer into its register and reloads it
+  // (`cmp; store %c, %r; %t = load %r; condbr %t`), so the window is four
+  // instructions -- or two when the value reaches the branch directly -- and the
+  // store must be dead on both edges, or a later load of that register would
+  // read a slot nothing writes once the window stops emitting.
+  // `fusedCmp[block][i]` is the index of the `Cmp` a `CondBr` at `i` answers,
+  // and `fusedAway[block][i]` marks an instruction the branch now emits.
+  std::vector<std::vector<char>> fusedAway(fn.blocks.size());
+  std::vector<std::vector<int>> fusedCmp(fn.blocks.size());
+  auto operandTypesAreInt = [&](const ir::Inst& cmp) {
+    return cmp.operands.size() == 2 &&
+           fn.values.at(static_cast<std::size_t>(cmp.operands.at(0))).type == ir::Type::Int &&
+           fn.values.at(static_cast<std::size_t>(cmp.operands.at(1))).type == ir::Type::Int;
+  };
+  for (std::size_t b = 0; b < fn.blocks.size(); ++b) {
+    const std::vector<ir::Inst>& insts = fn.blocks[b].insts;
+    fusedAway[b].assign(insts.size(), 0);
+    fusedCmp[b].assign(insts.size(), -1);
+    for (std::size_t i = 1; i < insts.size(); ++i) {
+      const ir::Inst& branch = insts[i];
+      if (branch.op != ir::Op::CondBr || branch.operands.empty()) continue;
+      const int cond = branch.operands.at(0);
+      if (cond < 0 || useCount.at(static_cast<std::size_t>(cond)) != 1) continue;
+      std::size_t cmpAt = i;
+      const ir::Inst& last = insts[i - 1];
+      if (last.op == ir::Op::Cmp && !last.results.empty() && last.results.at(0) == cond) {
+        cmpAt = i - 1;
+      } else if (last.op == ir::Op::Load && !last.operands.empty() && i >= 3) {
+        const ir::Inst& store = insts[i - 2];
+        const ir::Inst& cmp = insts[i - 3];
+        if (store.op != ir::Op::Store || store.operands.size() != 2 ||
+            store.operands.at(1) != last.operands.at(0) || cmp.op != ir::Op::Cmp ||
+            cmp.results.empty() || store.operands.at(0) != cmp.results.at(0)) {
+          continue;
+        }
+        const std::size_t value = static_cast<std::size_t>(cmp.results.at(0));
+        if (value >= useCount.size() || useCount.at(value) != 1) continue;
+        const int address = store.operands.at(1);
+        if (address < 0 || isCell(address)) continue;
+        if (definitionLiveOutOf(address, static_cast<int>(branch.imm)) ||
+            definitionLiveOutOf(address, static_cast<int>(branch.imm2))) {
+          continue;
+        }
+        cmpAt = i - 3;
+      } else {
+        continue;
+      }
+      if (!operandTypesAreInt(insts[cmpAt])) continue;
+      fusedCmp[b][i] = static_cast<int>(cmpAt);
+      for (std::size_t k = cmpAt; k < i; ++k) fusedAway[b][k] = 1;
+    }
+  }
+
   int lastLine = 0;
   int lastCol = 0;
   for (std::size_t b = 0; b < fn.blocks.size(); ++b) {
     cg.bind(blockLabels[b]);
     for (std::size_t i = 0; i < fn.blocks[b].insts.size(); ++i) {
       const ir::Inst& inst = fn.blocks[b].insts[i];
+      // The branch of a fused comparison emits the whole window (§13.13): the
+      // `Cmp`, the store that boxed it and the load that read it back.
+      if (fusedAway[b][i] != 0) continue;
       // A row per line, plus one at every block entry and at every instruction
       // that can raise: the side table is searched by offset, so a path that
       // reaches an instruction from another edge needs a row of its own.
@@ -8044,6 +8185,11 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
               cond = Jcc::Ge;
               break;
           }
+          // A comparison whose only reader is the branch right after it is not
+          // a value: the branch emits `cmp; jcc` itself, so the `Bool` this case
+          // would build is dead and is never emitted (§13.13). A fused
+          // instruction was already skipped above, so this case only sees one
+          // the analysis refused.
           const bool proven =
               fn.values[static_cast<std::size_t>(inst.operands.at(0))].type == ir::Type::Int &&
               fn.values[static_cast<std::size_t>(inst.operands.at(1))].type == ir::Type::Int;
@@ -8523,12 +8669,42 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           cg.jmp(blockLabels.at(static_cast<std::size_t>(inst.imm)));
           break;
         case ir::Op::CondBr: {
+          const CodeGen::Label onTrue = blockLabels.at(static_cast<std::size_t>(inst.imm));
+          const CodeGen::Label onFalse = blockLabels.at(static_cast<std::size_t>(inst.imm2));
+          const int condValue = inst.operands.at(0);
+          // A comparison feeding only this branch is the pair `cmp; jcc`
+          // (§13.13). The analysis in `fusedCmp` skipped the `Cmp`, the store
+          // that boxed it and the load that read it back -- and proved the store
+          // dead on both edges -- so this case answers the branch and nothing
+          // else.
+          if (fusedCmp[b][i] >= 0) {
+            const ir::Inst& cmp = fn.blocks[b].insts.at(static_cast<std::size_t>(fusedCmp[b][i]));
+            emitIntCompareBranch(cg, placeOf(cmp.operands.at(0)), placeOf(cmp.operands.at(1)),
+                                 jccForCompare(static_cast<ir::CmpOp>(cmp.imm)), onTrue, onFalse);
+            break;
+          }
+          // A proven `bool` needs only its payload: the truthiness rule's two
+          // extra cases (`nil` is falsy, anything else truthy) cannot happen
+          // once the proof says the value is a `bool`, and a `bool` payload is
+          // its 0/1 answer. The tag load and the two compares go away.
+          if (fn.values.at(static_cast<std::size_t>(condValue)).type == ir::Type::Bool) {
+            const ValuePlace place = placeOf(condValue);
+            if (place.inRegister()) {
+              cg.testReg(place.reg);
+            } else {
+              cg.movFromMem(X64Reg::Rsi, kFileBase, slotOffset(place.slot) + kSlotPayload);
+              cg.testReg(X64Reg::Rsi);
+            }
+            cg.jcc(Jcc::Ne, onTrue);
+            cg.jmp(onFalse);
+            break;
+          }
           // The truthiness rule, inline: `0` is truthy in Oskel, so only
           // `false` and `nil` take the false edge.
           CodeGen::Label isBool = cg.newLabel();
           CodeGen::Label isNil = cg.newLabel();
           CodeGen::Label done = cg.newLabel();
-          loadValue(cg, placeOf(inst.operands.at(0)), X64Reg::Rdi, X64Reg::Rsi);
+          loadValue(cg, placeOf(condValue), X64Reg::Rdi, X64Reg::Rsi);
           cg.movImm(X64Reg::Rax, 1);
           cg.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(AotTag::Bool));
           cg.jcc(Jcc::Eq, isBool);
@@ -8542,8 +8718,8 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           cg.xorReg(X64Reg::Rax, X64Reg::Rax);
           cg.bind(done);
           cg.testReg(X64Reg::Rax);
-          cg.jcc(Jcc::Ne, blockLabels.at(static_cast<std::size_t>(inst.imm)));
-          cg.jmp(blockLabels.at(static_cast<std::size_t>(inst.imm2)));
+          cg.jcc(Jcc::Ne, onTrue);
+          cg.jmp(onFalse);
           break;
         }
         case ir::Op::Ret: {

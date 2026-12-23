@@ -575,6 +575,21 @@ may change between minor versions.
   binder and not the other's.
 
 ### Changed
+- **The IR emitter answers a branch with its comparison instead of a `bool`.**
+  A lifted `Cmp` builds a tagged `Bool` (`setcc`/`movzx`, tag and payload
+  stores) and the `CondBr` reading it runs the truthiness rule on the other
+  side, so a loop condition paid for a value it threw away: 19 of the 58
+  instructions of `arith`'s loop body. `fusedCmp` now pairs a branch with the
+  comparison that is its only producer -- the adjacent `cmp; condbr`, or the
+  lifted `cmp; store %c, %r; %t = load %r; condbr %t` -- and emits `cmp; jcc`
+  with the same `proven` inline compare or the same helper. The store must be
+  dead on both edges (`definitionLiveOutOf`), because the registers a loop
+  condition re-reads on the next turn would otherwise name a slot nothing
+  writes; a captured local is refused outright. `arith`'s loop body drops to
+  38 instructions and the row from 56.8 to 51.3 ms, with `fib`, `arrays` and
+  `classes` unchanged (`classes` is at parity with the bytecode image).
+  `tests/native_build_compare_branch.oskl` pins the fusions and the refusals on
+  the VM and both images, and `docs/aot-ir.md` §13.13 records the measurements.
 - **The IR emitter lowers the class fast paths, closing the regression the flip
   introduced.** The flip made the IR the default while the IR still called
   `member.get`/`member.set` for every field and `bound_call` without a cache for
