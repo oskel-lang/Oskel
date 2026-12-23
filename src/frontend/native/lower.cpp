@@ -7789,7 +7789,11 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
 
 void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
   const ir::Function& body = irFunctionOf(fn);
-  if (body.variadic) refuseIrRow("a variadic function");
+  // A variadic proto takes `numParams - 1` or more arguments and the last
+  // parameter slot holds the packed extras, so the prologue is the bytecode
+  // path's: `packRest` (shared with it) turns `argc - fixed` window words into
+  // an array and the body reads it as an ordinary parameter.
+  const int fixedParams = body.numParams - (body.variadic ? 1 : 0);
   const IrFrame layout = irFrameOf(body);
   const int fileRegisters = layout.slots() > 0 ? layout.slots() : 1;
   const std::size_t fnStart = cg.code().size();
@@ -7827,7 +7831,9 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
     // Both entries share one body and one epilogue, so both prologues reserve
     // the same frame -- the self word included.
     emitFunctionPrologue(cg, fileRegisters, selfLocals, 0, false);
-    for (int i = 0; i < body.numParams && i < static_cast<int>(body.params.size()); ++i) {
+    // A variadic proto never takes this entry (`scalarSignature` refuses it), so
+    // `fixedParams` is its whole parameter list here.
+    for (int i = 0; i < fixedParams && i < static_cast<int>(body.params.size()); ++i) {
       const int slot = body.params.at(static_cast<std::size_t>(i));
       cg.movImmToMem(kFileBase, slotOffset(slot), static_cast<std::int64_t>(AotTag::Int));
       cg.movToMem(kFileBase, slotOffset(slot) + kSlotPayload, kScalarArgRegs[i]);
@@ -7847,10 +7853,16 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
   // word it; the count is the only dynamic part.
   {
     CodeGen::Label arityOk = cg.newLabel();
-    cg.cmpImm32(X64Reg::Rsi, body.numParams);
-    cg.jcc(Jcc::Eq, arityOk);
-    const std::string expected =
-        std::to_string(body.numParams) + (body.numParams == 1 ? " argument" : " arguments");
+    if (body.variadic) {
+      cg.cmpImm32(X64Reg::Rsi, fixedParams);
+      cg.jcc(Jcc::Ge, arityOk);
+    } else {
+      cg.cmpImm32(X64Reg::Rsi, body.numParams);
+      cg.jcc(Jcc::Eq, arityOk);
+    }
+    const std::string expected = std::to_string(fixedParams) +
+                                 (fixedParams == 1 ? " argument" : " arguments") +
+                                 (body.variadic ? " or more" : "");
     StringConstant message{cg.newLabel(), body.name + "() expects " + expected};
     cg.movReg(X64Reg::Rdx, X64Reg::Rsi);
     cg.leaRipLabel(X64Reg::Rdi, message.label);
@@ -7863,11 +7875,20 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
   // `Param i` is argument `i` of the caller's window, which sits `16 * i` bytes
   // *below* `args` because the file grows down. Copying rather than aliasing
   // keeps the callee's writes out of the caller's registers.
-  for (int i = 0; i < body.numParams && i < static_cast<int>(body.params.size()); ++i) {
+  for (int i = 0; i < fixedParams && i < static_cast<int>(body.params.size()); ++i) {
     const std::int64_t off = -kSlotSize * i;
     cg.movFromMem(X64Reg::R8, X64Reg::Rdi, off);
     cg.movFromMem(X64Reg::R9, X64Reg::Rdi, off + kSlotPayload);
     storeValue(cg, body.params.at(static_cast<std::size_t>(i)), X64Reg::R8, X64Reg::R9);
+  }
+  if (body.variadic) {
+    // The copy loop only read `rdi`/`rsi`, so they still hold the window and
+    // the count: the first extra is `args - 16 * fixed` and there are
+    // `argc - fixed` of them.
+    cg.subRegImm32(X64Reg::Rdi, static_cast<std::int32_t>(kSlotSize * fixedParams));
+    cg.subRegImm32(X64Reg::Rsi, fixedParams);
+    cg.callLabel(rt.packRest);
+    storeValue(cg, body.params.at(static_cast<std::size_t>(fixedParams)), X64Reg::Rax, X64Reg::Rdx);
   }
   cg.bind(bodyStart);
   emitIrBody(fn, body, frame, false);

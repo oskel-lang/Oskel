@@ -448,6 +448,15 @@ may change between minor versions.
   none diverging and every unlowered row still refused by name with exit 65.
   No user-visible change: the flag is internal and off by default, so every
   image is byte-identical.
+- **The AOT IR emitter lowers a variadic proto**, the last row a container
+  program needs, and it adds no IR instruction: a `rest...` parameter is an
+  ordinary array, so the packing stays in the shared entry (`packRest` writes
+  the array into the last parameter slot) and the emitter only has to word the
+  arity guard `fixed or more` and stop the window copy at the fixed
+  parameters. `$OSKEL_IR_EMIT=1` prints the same bytes as the VM and as the
+  bytecode-emitted image for 288 of the corpus's fixtures (213 before), with
+  none diverging and every unlowered row still refused by name with exit 65.
+  Still no user-visible change: the flag is internal and off by default.
 
 ### Deprecated
 - **`trait` in favour of `interface`, and `extern "C" fn` in favour of
