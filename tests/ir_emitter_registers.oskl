@@ -71,3 +71,40 @@ while (i < 20) {
   i = i + 1;
 }
 print("root ${acc}");
+
+// The block register plan (§12.6): a block that never emits a call keeps its
+// `int`/`bool` values in `r9`/`r10`/`r11`, so the shape below has one value in a
+// register (`b`) and one in a slot (`a`, whose final value is returned), and the
+// division keeps its zero-divisor guard exactly as the VM words it.
+fn guarded(a: int, b: int): int {
+  var q = 0;
+  if (b != 0) {
+    q = a / b;
+    q = q + a % b;
+  }
+  return q;
+}
+
+// A value read in another block is not homed: the register is never saved, so
+// `seed` stays in its slot and the loop's `acc` is a fresh value each turn.
+fn acrossBlocks(n: int): int {
+  var seed = n * 3;
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = acc + seed;
+    i = i + 1;
+  }
+  return acc + seed;
+}
+
+// The division by zero is a runtime error the `pcall` has to observe, whether
+// the operands came from a register or from a slot.
+fn divide(a: int, b: int): int {
+  return a / b;
+}
+
+print("guarded ${guarded(17, 5)} ${guarded(7, 0)}");
+print("across ${acrossBlocks(6)}");
+let tried = pcall(() => divide(9, 0));
+print("pcall ${tried.ok} ${tried.error}");

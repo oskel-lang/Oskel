@@ -1375,3 +1375,120 @@ TEST(Ir, OptimizeKeepsAMultiLatchLoopVerifiable) {
   oskel::native::ir::optimize(module);
   EXPECT_NO_THROW(oskel::native::ir::verify(module));
 }
+
+// --- the block register plan (docs/aot-ir.md §12.6) ------------------------—
+
+namespace {
+
+int countBlockRegisters(const std::vector<int>& homes) { return countHomes(homes); }
+
+}  // namespace
+
+TEST(Ir, BlockRegistersHomeAProvenIntInACallFreeBlock) {
+  // `i * 2` and `acc + ...` are proven `int` and used only in the loop body, so
+  // the body's block keeps them in registers: no call is emitted in it.
+  const IrModule module = slotFormWithTypes(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = acc + i * 2;
+    i = i + 1;
+  }
+  return acc;
+}
+print(total(5));
+)");
+  const IrFunction* total = functionNamed(module, "total");
+  ASSERT_NE(total, nullptr);
+  EXPECT_GT(countBlockRegisters(oskel::native::ir::planBlockRegisters(*total)), 0);
+}
+
+TEST(Ir, BlockRegistersLeaveACallBlockAlone) {
+  // A call clobbers every caller-saved register, so a block that emits one homes
+  // nothing -- the value has to survive in its slot.
+  const IrModule module = slotFormWithTypes(R"(
+fn shout(n: int): string {
+  return str(n);
+}
+print(shout(3));
+)");
+  const IrFunction* shout = functionNamed(module, "shout");
+  ASSERT_NE(shout, nullptr);
+  EXPECT_EQ(countBlockRegisters(oskel::native::ir::planBlockRegisters(*shout)), 0);
+}
+
+TEST(Ir, BlockRegistersOnlyHomeValuesUsedInTheirOwnBlock) {
+  // The property the plan exists to keep: a register is never saved, so a value
+  // another block reads must stay in its slot -- the loop's carried `acc` and
+  // `i` are exactly that shape.
+  const IrModule module = slotFormWithTypes(R"(
+fn across(n: int): int {
+  var seed = n * 3;
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = acc + seed;
+    i = i + 1;
+  }
+  return acc + seed;
+}
+print(across(4));
+)");
+  const IrFunction* across = functionNamed(module, "across");
+  ASSERT_NE(across, nullptr);
+  const std::vector<int> homes = oskel::native::ir::planBlockRegisters(*across);
+  for (std::size_t b = 0; b < across->blocks.size(); ++b) {
+    for (const auto& inst : across->blocks[b].insts) {
+      if (inst.results.empty()) continue;
+      const int value = inst.results.at(0);
+      if (value < 0 || static_cast<std::size_t>(value) >= homes.size()) continue;
+      if (homes[static_cast<std::size_t>(value)] < 0) continue;
+      for (std::size_t other = 0; other < across->blocks.size(); ++other) {
+        if (other == b) continue;
+        for (const auto& use : across->blocks[other].insts) {
+          for (int operand : use.operands) {
+            EXPECT_NE(operand, value) << "a value homed in block " << b
+                                      << " is used in block " << other;
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST(Ir, BlockRegistersRefuseADivisionBlock) {
+  // `Div` calls its selector helper, which is a call: the block keeps its values
+  // in their slots so the zero-divisor guard stays exactly where it was.
+  const IrModule module = slotFormWithTypes(R"(
+fn half(n: int): int {
+  var q = 0;
+  if (n != 0) {
+    q = n / 2;
+  }
+  return q;
+}
+print(half(9));
+)");
+  const IrFunction* half = functionNamed(module, "half");
+  ASSERT_NE(half, nullptr);
+  EXPECT_EQ(countBlockRegisters(oskel::native::ir::planBlockRegisters(*half)), 0);
+}
+
+TEST(Ir, BlockRegistersNameTheRegisterInTheDump) {
+  const IrModule module = slotFormWithTypes(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = acc + i;
+    i = i + 1;
+  }
+  return acc;
+}
+print(total(5));
+)");
+  const std::string text = oskel::native::ir::dump(module);
+  EXPECT_NE(text.find("; block regs: "), std::string::npos);
+  EXPECT_NE(text.find("-> r9"), std::string::npos);
+}

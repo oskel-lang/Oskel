@@ -2319,6 +2319,110 @@ std::vector<int> planSlotHomes(const Function& function) {
   return homes;
 }
 
+
+namespace {
+
+/** Both operands are proven `int`, so the inline body cannot reach a helper. */
+bool bothOperandsProvenInt(const Function& function, const Inst& inst) {
+  if (inst.operands.size() != 2) return false;
+  for (int operand : inst.operands) {
+    if (operand < 0 || static_cast<std::size_t>(operand) >= function.values.size()) return false;
+    if (function.values[static_cast<std::size_t>(operand)].type != Type::Int) return false;
+  }
+  return true;
+}
+
+/**
+ * The instructions a block may hold without a value in it losing its register:
+ * everything here builds a value out of the frame and never calls into the
+ * runtime. A call clobbers every caller-saved register, which is why the block
+ * is the unit -- there is no spilling, only eligibility.
+ */
+bool blockKeepsRegisters(const Function& function, const Inst& inst) {
+  switch (inst.op) {
+    case Op::Param:
+    case Op::RegAddr:
+    case Op::LocalAddr:
+    case Op::SlotAddr:
+    case Op::ConstInt:
+    case Op::ConstBool:
+    case Op::ConstNil:
+    case Op::ConstDouble:
+    case Op::ConstFloat:
+    case Op::ConstStr:
+    case Op::Move:
+    case Op::Load:
+    case Op::Store:
+    case Op::Br:
+    case Op::CondBr:
+    case Op::Ret:
+      return true;
+    case Op::Bin: {
+      const auto op = static_cast<BinOp>(inst.imm);
+      // `Div`/`Mod` call their selector helper, and `Pow`, the shifts and the
+      // bitwise forms are helpers too: the block that holds one keeps its
+      // values in their slots.
+      if (op != BinOp::Add && op != BinOp::Sub && op != BinOp::Mul) return false;
+      return bothOperandsProvenInt(function, inst);
+    }
+    case Op::Cmp:
+      return bothOperandsProvenInt(function, inst);
+    default:
+      return false;
+  }
+}
+
+}  // namespace
+
+std::vector<int> planBlockRegisters(const Function& function) {
+  const std::size_t count = function.values.size();
+  std::vector<int> homes(count, -1);
+  // A value's uses must all be in its own block: the register is not saved
+  // anywhere, so another block would read a register the path never wrote.
+  std::vector<int> useBlock(count, -1);
+  std::vector<bool> usedElsewhere(count, false);
+  for (std::size_t b = 0; b < function.blocks.size(); ++b) {
+    for (const Inst& inst : function.blocks[b].insts) {
+      for (int operand : inst.operands) {
+        if (operand < 0 || static_cast<std::size_t>(operand) >= count) continue;
+        const std::size_t v = static_cast<std::size_t>(operand);
+        if (useBlock[v] < 0) {
+          useBlock[v] = static_cast<int>(b);
+        } else if (useBlock[v] != static_cast<int>(b)) {
+          usedElsewhere[v] = true;
+        }
+      }
+    }
+  }
+  for (std::size_t b = 0; b < function.blocks.size(); ++b) {
+    const Block& block = function.blocks[b];
+    bool safe = true;
+    for (const Inst& inst : block.insts) {
+      if (!blockKeepsRegisters(function, inst)) {
+        safe = false;
+        break;
+      }
+    }
+    if (!safe) continue;
+    std::size_t assigned = 0;
+    for (const Inst& inst : block.insts) {
+      if (inst.results.empty()) continue;
+      const int value = inst.results.at(0);
+      if (value < 0 || static_cast<std::size_t>(value) >= count) continue;
+      const std::size_t v = static_cast<std::size_t>(value);
+      const Type type = function.values[v].type;
+      // A register place carries the payload and implies the tag, so only the
+      // two types whose payload is a word can live there.
+      if (type != Type::Int && type != Type::Bool) continue;
+      if (useBlock[v] != static_cast<int>(b)) continue;
+      if (usedElsewhere[v]) continue;
+      if (assigned >= kMaxBlockRegisters) break;
+      homes[v] = static_cast<int>(assigned++);
+    }
+  }
+  return homes;
+}
+
 namespace {
 
 std::size_t leadingPhiCount(const Block& block) {
@@ -2697,6 +2801,14 @@ std::string dump(const Module& module) {
       homed += "%" + std::to_string(v) + " -> saved" + std::to_string(homes[v]);
     }
     if (!homed.empty()) out += "  ; homed: " + homed + "\n";
+    const std::vector<int> blockRegs = planBlockRegisters(function);
+    std::string inRegs;
+    for (std::size_t v = 0; v < blockRegs.size(); ++v) {
+      if (blockRegs[v] < 0) continue;
+      inRegs += inRegs.empty() ? "" : ", ";
+      inRegs += "%" + std::to_string(v) + " -> r" + std::to_string(9 + blockRegs[v]);
+    }
+    if (!inRegs.empty()) out += "  ; block regs: " + inRegs + "\n";
     const Cfg cfg = buildCfg(function);
     for (const Block& block : function.blocks) {
       out += "  " + block.label + ":\n";
