@@ -1,0 +1,67 @@
+import std.test as test;
+import capture_ui_screenshots.plan as plan;
+
+test.run("capture_ui_screenshots.plan", () => {
+  test.test("the example table is well formed", () => {
+    let names = {};
+    for item in plan.examples() {
+      test.assertTrue(item.source.endsWith(".oskl"));
+      test.assertTrue(item.output.endsWith(".png"));
+      test.assertTrue(item.title != "");
+      test.assertTrue(names[item.name] == nil);
+      names[item.name] = true;
+    }
+    test.assertTrue(len(plan.examples()) >= 30);
+  });
+
+  test.test("the animated table names examples and outputs", () => {
+    for name in plan.gifs() {
+      let animation = plan.gifs()[name];
+      test.assertTrue(animation.output.endsWith(".gif"));
+      test.assertTrue(len(animation.offsets) > 1);
+      test.assertTrue(animation.source.endsWith(".oskl"));
+    }
+  });
+
+  test.test("the parser defaults to the display-list renderer", () => {
+    let options = plan.parseArgs([]);
+    test.assertEqual("display-list", options.renderer);
+    test.assertEqual(0, len(options.only));
+    test.assertFalse(options.gif);
+  });
+
+  test.test("the parser accepts the documented flags", () => {
+    let options = plan.parseArgs(["--only", "hello", "--only=todo", "--gif",
+    "--renderer", "native", "--build-dir=/tmp/ui"]);
+    test.assertEqual(2, len(options.only));
+    test.assertEqual("todo", options.only[1]);
+    test.assertTrue(options.gif);
+    test.assertEqual("native", options.renderer);
+    test.assertEqual("/tmp/ui", options.buildDir);
+  });
+
+  test.test("an unknown example or flag is a usage error", () => {
+    test.assertPanics(() => plan.parseArgs(["--only", "nope"]));
+    test.assertPanics(() => plan.parseArgs(["--bogus"]));
+    test.assertPanics(() => plan.parseArgs(["--renderer", "magic"]));
+    test.assertPanics(() => plan.parseArgs(["--only"]));
+  });
+
+  test.test("the stub scanner reads extern blocks only", () => {
+    let text = "extern \"C\" {\n"
+    + "  fn oskel_Rect_delete(self: ptr): void;\n"
+    + "  fn SDL_CreateWindow(a: cstring): ptr;\n"
+    + "  fn strlen(s: cstring): int;\n"
+    + "}\n"
+    + "fn oskel_not_extern(): void {}\n";
+    let names = plan.stubNames(text);
+    test.assertContains(names, "oskel_Rect_delete");
+    test.assertContains(names, "SDL_CreateWindow");
+    test.assertNotContains(names, "strlen");
+    test.assertNotContains(names, "oskel_not_extern");
+  });
+
+  test.test("a shell line quotes each argument", () => {
+    test.assertEqual("'a' 'b c'", plan.shellLine(["a", "b c"]));
+  });
+});

@@ -125,26 +125,30 @@ A pull request that changes what a widget draws, how it lays out, or how it
 responds must include at least one screenshot of the new state in its body. An
 interaction-only change needs motion: attach a short GIF, or two before/after
 frames when a GIF is not practical. Generate it from a real example with
-`tools/capture_ui_screenshots.py --only <name>` (add `--gif` for the animated
-examples) and commit it beside the example, so the PR shows the UI and the
-image stays reproducible.
+`cmake -DTOOL_ARGS="--only <name>" -P tools/capture_ui_screenshots.cmake` (add
+`--gif` for the animated examples) and commit it beside the example, so the PR
+shows the UI and the image stays reproducible.
 
-`tools/capture_ui_screenshots.py` regenerates the images above. The
-default `display-list` renderer runs the example with `--dump`, which prints
-the widget display list as JSON, and paints it with `skia-python`; the wheel is
-installed into `.tools/screenshot-venv`, and no SDL3 or Skia build is needed.
-`--gif` dumps `input_scroll` once per 8 px scroll offset, renders each frame at
-2x and assembles the frames with Pillow at 256 colours, so text stays sharp and
-the palette does not add coloured fringes.
-The `native` renderer builds the real vcpkg bundle with
-`tools/prepare_ui_deps.cmake`, runs the example under Xvfb and captures the actual
+`tools/capture_ui_screenshots` is an `oskelp` project; `tools/capture_ui_screenshots.cmake`
+builds the vcpkg bundle once with `tools/prepare_ui_deps.cmake`, configures
+`build-ui/`, builds the hosted renderer and runs the tool. The default
+`display-list` renderer runs the example with `--dump`, which prints the widget
+display list as JSON, and paints it with the engine's own Skia backend
+(`std.internal.skia_ui`), so the screenshot and the window agree by
+construction. The pixels are encoded by `std.image` (PNG and an animated GIF89a
+with a per-frame median-cut palette), with no Pillow or `skia-python`
+dependency.
+`--gif` dumps each animated example at its recorded offsets, renders every frame
+at 2x and assembles it with a 256-colour palette, so text stays sharp and the
+palette does not add coloured fringes.
+The `native` renderer runs the example under Xvfb and captures the actual
 window with ImageMagick.
 
 ```sh
-python3 tools/capture_ui_screenshots.py
-python3 tools/capture_ui_screenshots.py --only gallery
-python3 tools/capture_ui_screenshots.py --only input_scroll --gif
-python3 tools/capture_ui_screenshots.py --renderer native --only todo
+cmake -P tools/capture_ui_screenshots.cmake
+cmake -DTOOL_ARGS="--only gallery" -P tools/capture_ui_screenshots.cmake
+cmake -DTOOL_ARGS="--only input_scroll --gif" -P tools/capture_ui_screenshots.cmake
+cmake -DTOOL_ARGS="--renderer native --only todo" -P tools/capture_ui_screenshots.cmake
 ```
 
 All examples keep the headless `--dump` mode the fast renderer consumes,
