@@ -7300,20 +7300,6 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
   blockLabels.reserve(fn.blocks.size());
   for (std::size_t b = 0; b < fn.blocks.size(); ++b) blockLabels.push_back(cg.newLabel());
 
-  // Which values something reads. `for v in xs` and `for k, v in xs` lift to
-  // the same instruction, and the runtime tells them apart by the value slot's
-  // address (null when the loop binds no value), so the emitter recovers the
-  // distinction the lift dropped: a paired value nothing reads is the `d < 0`
-  // case.
-  std::vector<char> read(fn.values.size(), 0);
-  for (const ir::Block& block : fn.blocks) {
-    for (const ir::Inst& inst : block.insts) {
-      for (const int operand : inst.operands) {
-        if (operand >= 0 && operand < static_cast<int>(read.size())) read[operand] = 1;
-      }
-    }
-  }
-
   // A captured local is the one address whose storage is not its own slot: the
   // slot holds a cell pointer, a load or a store goes through it, and a child
   // `Closure` copies the same pointer into its upvalue. `DeclLocal` writes the
@@ -7781,7 +7767,13 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           storeRaw(slotOf(cursor), kTmpTag, kTmpPayload);
           loadSlotRaw(cg, slotOf(inst.operands.at(0)), X64Reg::Rsi, X64Reg::Rdx);
           cg.leaMem(X64Reg::Rdi, kFileBase, slotOffset(slotOf(cursor)));
-          if (read.at(static_cast<std::size_t>(slotOf(paired)))) {
+          // `inst.imm` is the lift's copy of the bytecode's `d`: non-zero is
+          // the key/value form, which the runtime knows by the value slot's
+          // address (null is the value-only form) and which *fails* on a
+          // non-map iterable. It is not "is the paired value read": that
+          // inference lost a `for k, v in xs` whose `v` is unused as soon as a
+          // pass removed the unused value.
+          if (inst.imm != 0) {
             cg.leaMem(X64Reg::Rcx, kFileBase, slotOffset(slotOf(paired)));
           } else {
             cg.xorReg(X64Reg::Rcx, X64Reg::Rcx);

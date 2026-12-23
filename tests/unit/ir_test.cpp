@@ -1014,3 +1014,30 @@ TEST(Ir, OptimizeReindexesAfterDroppingACopy) {
     }
   }
 }
+
+TEST(Ir, IterCarriesTheKeyValueForm) {
+  // `for k, v in xs` and `for v in xs` reach one instruction, and the emitter
+  // tells them apart by the paired value's slot: the key/value form *fails* on
+  // a non-map iterable, so the distinction cannot be inferred from whether the
+  // value is read -- an optimizer removes an unused one and the loop would
+  // silently become the value-only form.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+let xs = [1, 2];
+for v in xs { print(v); }
+let m = {"a": 1};
+for k, val in m { print(k, val); }
+for k2, unused in m { print(k2); }
+)"));
+  const IrFunction* main = functionNamed(module, "<main>");
+  ASSERT_NE(main, nullptr);
+  std::vector<std::int64_t> forms;
+  for (const IrBlock& block : main->blocks) {
+    for (const IrInst& inst : block.insts) {
+      if (inst.op == ir::Op::Iter) forms.push_back(inst.imm);
+    }
+  }
+  ASSERT_EQ(forms.size(), 3u);
+  EXPECT_EQ(forms[0], 0);  // value only
+  EXPECT_EQ(forms[1], 1);  // key and value
+  EXPECT_EQ(forms[2], 1);  // key and value, the value unread
+}
