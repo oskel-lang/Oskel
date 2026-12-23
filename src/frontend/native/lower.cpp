@@ -7358,7 +7358,7 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
       fusedMember[static_cast<std::size_t>(callee)] = 1;
     }
   }
-  const std::int64_t fileRegisters = static_cast<std::int64_t>(layout.slots());
+  const int fileRegisters = static_cast<int>(layout.slots());
   auto slotOf = [&](int value) {
     if (value < 0 || value >= static_cast<int>(fn.values.size())) {
       refuseIrRow("a value outside the frame");
@@ -7909,7 +7909,7 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           if (isRoot) {
             emitRootEpilogue(cg, frame.callbackStateSlot, frame.libraryState);
           } else {
-            emitFunctionEpilogue(cg, 0, static_cast<int>(fileRegisters), 0, false, -1);
+            emitFunctionEpilogue(cg, 0, fileRegisters, 0, false, -1);
           }
           break;
         }
