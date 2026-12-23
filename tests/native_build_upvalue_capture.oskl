@@ -1,0 +1,91 @@
+// Upvalue capture across a chain of functions: the encodings `resolveFromFrame`
+// produces, compared between the VM and a compiled image.
+//
+// A capture either names a local of the enclosing frame (the frame that owns
+// the variable) or re-exports one of *its* upvalues, so a variable three frames
+// out costs one entry per level. The chain is the lexical nesting of the
+// function being compiled, which is finite and acyclic, so the walk cannot
+// revisit a frame; the mutually recursive pair below is the shape that used to
+// be described as a "cycle" and it is simply a cell holding a closure that
+// captures the cell back, which the collector reclaims.
+
+fn makePair(): any {
+  var f: any = nil;
+  var g: any = nil;
+  f = (n: int) => {
+    if (n <= 0) { return 0; }
+    return g(n - 1) + 1;
+  };
+  g = (n: int) => {
+    if (n <= 0) { return 1; }
+    return f(n - 1) + 1;
+  };
+  return [f, g];
+}
+
+fn selfCapture(): int {
+  var f: any = nil;
+  f = (n: int) => {
+    if (n <= 0) { return 0; }
+    return f(n - 1) + 1;
+  };
+  return f(6);
+}
+
+fn reexport(): int {
+  var x: int = 1;
+  let mid = () => {
+    let inner = () => {
+      x = x + 1;
+      return x;
+    };
+    return inner() + inner();
+  };
+  return mid() + x;
+}
+
+fn deepChain(): int {
+  var v: int = 0;
+  let l1 = () => {
+    let l2 = () => {
+      let l3 = () => {
+        v = v + 100;
+        return v;
+      };
+      return l3() + l3();
+    };
+    return l2();
+  };
+  return l1() + v;
+}
+
+fn twoNames(): int {
+  var a: int = 1;
+  var b: int = 2;
+  let sum = () => {
+    let inner = () => a + b;
+    a = 10;
+    return inner();
+  };
+  return sum() + a + b;
+}
+
+// The dropped pairs are unreachable cycles (the closure captures the cell that
+// holds it); they must be collected, not accumulate.
+fn churn(n: int): int {
+  var i: int = 0;
+  var last: any = nil;
+  while (i < n) {
+    last = makePair();
+    i = i + 1;
+  }
+  return last[0](10);
+}
+
+print(reexport());
+print(deepChain());
+print(twoNames());
+print(selfCapture());
+print(churn(2000));
+let p = makePair();
+print(p[1](10));

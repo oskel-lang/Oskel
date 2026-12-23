@@ -64,9 +64,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 11. **[P2]** `checkAssignable` for unions is dense and hard to follow; a typed
     variant would make it safer.
 
-12. **[P2]** `resolveFromFrame` does not detect upvalue cycles between mutually
-    recursive functions; the recursion can be deep.
-
+13. **[P2]** `compileFnDecl` for a `native fn` emits a `GETGLOBAL`; a name the
+    host never registered fails only at run time. Warn when the host lacks it.
 
 ---
 
