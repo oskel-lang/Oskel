@@ -43,8 +43,11 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 
+      # `oskel build` runs `oskelc` in a child process, so the compiler target
+      # has to be built too: with `oskel` alone the build step of every demo
+      # dies with "cannot find 'oskelc' beside './build/oskel'".
       - name: Build the engine
-        run: cmake --build build --target oskel
+        run: cmake --build build --target oskel oskelc
 
       - name: Compile the WebAssembly demos
         run: |

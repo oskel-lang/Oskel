@@ -208,11 +208,19 @@ fn _scanReferences(root: string, known: map): map {
       continue;
     }
     let relative = pathlib.relative(root, path);
-    let outcome = pcall(() => fs.readLines(path));
+    let outcome = pcall(() => fs.readText(path));
     if (!outcome.ok) {
       continue;
     }
-    let lines = outcome.value;
+    let content = outcome.value;
+    // Every line of every file under the root used to be split and tested, and
+    // most files mention neither token: the whole-text test keeps the split and
+    // the per-line `contains` calls off them (about 20 s for this tree).
+    if (!content.contains("§") && !content.contains("BACKLOG")) {
+      continue;
+    }
+    let lines = content.split("
+");
     for index in range(0, len(lines)) {
       let line = lines[index];
       if (!line.contains("§") && !line.contains("BACKLOG")) {

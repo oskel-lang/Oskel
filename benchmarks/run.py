@@ -407,6 +407,18 @@ def markdown(args, impls, times, failures):
         "implementation is installed and its output was wrong or it crashed -- the footnote names",
         "the reason -- and `n/a` that its runtime is not installed here.",
         "",
+        'How a cell is timed: `benchmarks/run.py` starts the command with `posix_spawn`, reaps it',
+        'with `wait4` and measures `time.perf_counter()` around the pair, so the engine, the C and',
+        'C++ builds and every interpreter go through the same call, with stdout and stderr on',
+        'temporary files. It is the whole process, and the median of the runs is what a cell',
+        'reports. The `startup` row is an empty program that prints one line, so it is the cost of',
+        'starting a process and writing once -- a static image lands under a millisecond, a',
+        'dynamically linked C binary carries its loader, an interpreter its own initialisation.',
+        'That row is the baseline to subtract, not a score: a row whose total is close to it',
+        'measures start-up, not the workload. Where `wait4` does not exist (Windows) the runner',
+        'falls back to `subprocess.run`, and timings are only comparable within one host.',
+        "",
+
         f"- measured: {started} on {cpu_name()}, {platform.system()} {platform.release()}",
         f"- engine: `{args.oskel}`",
         "",
@@ -459,11 +471,17 @@ def markdown(args, impls, times, failures):
     if versions:
         lines += ["", "Runtimes:", ""] + versions
     if PEAK:
-        lines += ["", "## Peak RSS", "",
-                  "Highest resident set of the timed run, in MiB, from the `maxrss`",
-                  "launcher (a `vfork` + `wait4`, so the number is the program's own).",
-                  "It is what a streaming program pays that a timing table cannot show:",
-                  "a value representation costs memory per live element, not per second.", "",
+        lines += ["", "## Peak resident memory", "",
+                  "Highest resident set of the timed run, in MiB. The `maxrss`",
+                  "launcher `vfork`s and `exec`s the program and reads `ru_maxrss`",
+                  "from `wait4`, so the number is the program's own and not a copy",
+                  "of the runner's page tables; the launcher is built `-static`",
+                  "because its own peak is the floor of every cell. It includes the",
+                  "runtime's start-up, so subtract the `startup` row before",
+                  "comparing the *work* of two managed runtimes, exactly as the",
+                  "timing table says. It is also what a timing table cannot show:",
+                  "a value representation costs memory per live element, not per",
+                  "second.", "",
                   "| benchmark | " + " | ".join(names) + " |",
                   "|---|" + "---|" * len(names)]
         for bench in args.only:

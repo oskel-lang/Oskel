@@ -156,9 +156,10 @@ what is not true rather than reporting it as a caveat:
   an engine path the sanitizer is there to check. `gc-stress-slow` is the
   collection-per-safe-point label (`142_std_compress`, `144_std_zstd`, the
   `ui_virtual_views` tree, `std_docs`, whose `oskeldoc` run is quadratic the
-  same way) and the GC job filters on it alone. A fixture may carry both: the
-  label block appends rather than replaces, so the two jobs keep the reasons
-  apart.
+  same way, and `backlog_numbers`, which allocates a string per line of every
+  source file in the tree) and the GC job filters on it alone. A fixture may
+  carry both: the label block appends rather than replaces, so the two jobs
+  keep the reasons apart.
 - QEMU is installed by `.github/actions/install-qemu`, which caches the apt
   package, the Homebrew download and the Windows install, and sets
   `OSKEL_REQUIRE_QEMU`. Windows downloads weilnetz's pinned `2026.8.11`
