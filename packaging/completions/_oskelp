@@ -70,7 +70,7 @@
           _arguments '--locked[require an unchanged oskel.lock]' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files'
           ;;
         test|bench)
-          _arguments '--native[build and run the image]' "--target=[build target]:target:($targets)" '--mode=[link mode]:mode:(freestanding hosted)' '--iterations=[runs per benchmark]:count:' '--locked[require an unchanged oskel.lock]' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files' '*:filter:'
+          _arguments '--native[build and run the image]' "--target=[build target]:target:($targets)" '--mode=[link mode]:mode:(freestanding hosted)' '--linker=[linker]:linker:(host own)' '--verbose[echo the command lines and phases]' '--iterations=[runs per benchmark]:count:' '--locked[require an unchanged oskel.lock]' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files' '*:filter:'
           ;;
         annotations)
           _arguments '--package=[workspace member]:member:_files -/' '--output=[write the document]:file:_files' '--manifest-path=[manifest]:file:_files'

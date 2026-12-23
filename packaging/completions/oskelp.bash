@@ -82,7 +82,7 @@ _oskelp() {
       options="$options --locked --package -p --manifest-path"
       ;;
     test|bench)
-      options="$options --native --target --mode --iterations --locked --package -p --manifest-path"
+      options="$options --native --target --mode --linker --verbose --iterations --locked --package -p --manifest-path"
       ;;
     annotations)
       options="$options --package -p --output --manifest-path"
