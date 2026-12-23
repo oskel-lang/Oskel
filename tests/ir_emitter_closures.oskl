@@ -15,7 +15,7 @@
 //   * a capture read and written by a callback the collection methods call, and
 //   * a capture stored past the frame that created it.
 
-fn adder(n: int): fn(int): int {
+fn adder(n: int): fn (int): int {
   return (x) => x + n;
 }
 
@@ -29,7 +29,7 @@ fn counter(start: int): map {
   return { bump: bump, read: read };
 }
 
-fn reexported(n: int): fn(): int {
+fn reexported(n: int): fn (): int {
   let outer = () => {
     let inner = () => n * 2;
     return inner();

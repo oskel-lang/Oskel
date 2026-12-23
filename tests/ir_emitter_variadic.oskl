@@ -1,0 +1,98 @@
+// The AOT IR emitter's fourth slice: a variadic proto.
+//
+// A trailing `rest...` parameter binds an array holding every extra argument.
+// The IR body never sees the packing: the prologue is still the bytecode
+// path's, so `packRest` turns `argc - fixed` window words into an array and
+// writes it into the register the last parameter slot names. What the slice had
+// to get right is everything around it -- the arity guard accepts `fixed` or
+// more and says `or more`, the fixed parameters are the ones the caller really
+// passed, and the packed array is a value like any other in the body.
+//
+// The shapes below are the ones each half can break:
+//
+//   * a variadic call with zero, one and many extras (the packed array is
+//     fresh and empty on the first, so a prologue that reused the window would
+//     read the caller's registers),
+//   * no fixed parameter at all (`fixed == 0`, so the whole window is packed),
+//   * the rest array indexed, measured, iterated, summed and printed,
+//   * the rest array read as an element source (`parts[0]`) rather than a list,
+//   * a variadic method on a class instance (the body also reads `self`),
+//   * a variadic proto that captures a fixed parameter and its rest array, and
+//   * a variadic function called from inside a callback.
+
+fn label(tag: string, parts: int...): string {
+  return tag + ":" + str(parts) + "(" + str(len(parts)) + ")";
+}
+
+fn total(parts: int...): int {
+  var sum = 0;
+  for p in parts {
+    sum += p;
+  }
+  return sum;
+}
+
+fn head(first: int, rest: int...): int {
+  if (len(rest) == 0) {
+    return first;
+  }
+  return first + rest[0];
+}
+
+fn pair(a: int, b: int): int {
+  return a * 10 + b;
+}
+
+fn spreader(parts: int...): int {
+  if (len(parts) < 2) {
+    return 0 - len(parts);
+  }
+  return pair(parts[0], parts[1]);
+}
+
+class Box {
+  scale: int = 2;
+
+  fn weigh(base: int, extras: int...): int {
+    var sum = 0;
+    for e in extras {
+      sum += e;
+    }
+    return (base + sum) * self.scale;
+  }
+}
+
+fn counter(base: int, extras: int...): fn (): int {
+  return () => base + extras[0] + len(extras);
+}
+
+fn main(): void {
+  print(label("none"));
+  print(label("one", 7));
+  print(label("many", 1, 2, 3));
+
+  print(total());
+  print(total(5));
+  print(total(1, 2, 3, 4, 5));
+  print(str(total(1, 2)) + "/" + str(total(1, 2, 3)));
+
+  print(head(9));
+  print(head(9, 4));
+  print(head(9, 4, 100));
+
+  print(spreader());
+  print(spreader(3));
+  print(spreader(3, 4, 5));
+
+  let box = Box();
+  print(box.weigh(1));
+  print(box.weigh(1, 2, 3));
+
+  let c = counter(10, 1, 2);
+  print(c());
+
+  print([1, 2, 3].map((x) => total(x, 10)));
+  print([1, 2, 3].filter((x) => head(x, 5) > 5));
+}
+
+main();
