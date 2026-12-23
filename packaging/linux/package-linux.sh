@@ -74,6 +74,10 @@ if [ ! -f "$stage/share/oskeldoc/src/oskeldoc/main.oskl" ]; then
   echo "package-linux: $stage/share/oskeldoc/src/oskeldoc/main.oskl not found" >&2
   exit 1
 fi
+if [ ! -f "$stage/share/bindgen/src/bindgen/main.oskl" ]; then
+  echo "package-linux: $stage/share/bindgen/src/bindgen/main.oskl not found" >&2
+  exit 1
+fi
 if [ ! -d "$stage/lib/oskel/ui" ]; then
   echo "package-linux: $stage/lib/oskel/ui not found; build with the bundled UI dependencies" >&2
   exit 1
@@ -135,7 +139,8 @@ install_icons() {
 # ---------------------------------------------------------------------- .deb
 root="$work/deb"
 mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/oskel" \
-  "$root/usr/share/oskelp" "$root/usr/share/oskeldoc" "$root/usr/lib/oskel"
+  "$root/usr/share/oskelp" "$root/usr/share/oskeldoc" "$root/usr/share/bindgen" \
+  "$root/usr/lib/oskel"
 install -m 0755 "$stage/bin/oskel" "$root/usr/bin/oskel"
 install -m 0755 "$stage/bin/oskelc" "$root/usr/bin/oskelc"
 install -m 0755 "$stage/bin/oskelld" "$root/usr/bin/oskelld"
@@ -151,6 +156,7 @@ fi
 cp -a "$stage/share/oskel/std" "$root/usr/share/oskel/std"
 cp -a "$stage/share/oskelp/src" "$root/usr/share/oskelp/src"
 cp -a "$stage/share/oskeldoc/src" "$root/usr/share/oskeldoc/src"
+cp -a "$stage/share/bindgen/src" "$root/usr/share/bindgen/src"
 cp -a "$stage/lib/oskel/ui" "$root/usr/lib/oskel/ui"
 cp -a "$stage/lib/oskel/tls" "$root/usr/lib/oskel/tls"
 install_icons "$root"
@@ -227,7 +233,8 @@ general-purpose language with a Lua-style bytecode architecture.
 
 %install
 mkdir -p %{buildroot}/usr/bin %{buildroot}/usr/share/oskel \
-  %{buildroot}/usr/share/oskelp %{buildroot}/usr/share/oskeldoc %{buildroot}/usr/lib/oskel
+  %{buildroot}/usr/share/oskelp %{buildroot}/usr/share/oskeldoc \
+  %{buildroot}/usr/share/bindgen %{buildroot}/usr/lib/oskel
 install -m 0755 "$stage/bin/oskel" %{buildroot}/usr/bin/oskel
 install -m 0755 "$stage/bin/oskelc" %{buildroot}/usr/bin/oskelc
 install -m 0755 "$stage/bin/oskelld" %{buildroot}/usr/bin/oskelld
@@ -243,6 +250,7 @@ fi
 cp -a "$stage/share/oskel/std" %{buildroot}/usr/share/oskel/std
 cp -a "$stage/share/oskelp/src" %{buildroot}/usr/share/oskelp/src
 cp -a "$stage/share/oskeldoc/src" %{buildroot}/usr/share/oskeldoc/src
+cp -a "$stage/share/bindgen/src" %{buildroot}/usr/share/bindgen/src
 cp -a "$stage/lib/oskel/ui" %{buildroot}/usr/lib/oskel/ui
 cp -a "$stage/lib/oskel/tls" %{buildroot}/usr/lib/oskel/tls
 $(cat "$rpm_icon_lines")
@@ -261,6 +269,7 @@ $rpm_lsp_lib_line
 /usr/share/oskel/std
 /usr/share/oskelp/src
 /usr/share/oskeldoc/src
+/usr/share/bindgen/src
 /usr/lib/oskel/ui
 /usr/lib/oskel/tls
 /usr/share/icons/hicolor/*/apps/oskel.png

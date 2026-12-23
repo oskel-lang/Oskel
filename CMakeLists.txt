@@ -51,6 +51,18 @@ if(NOT OSKELDOC_OSKL_VERSION STREQUAL PROJECT_VERSION)
     "update both to the same value")
 endif()
 
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/tools/bindgen/src/bindgen/main.oskl"
+  _bindgen_version_line REGEX "const VERSION =")
+string(REGEX MATCH "\"([0-9]+\\.[0-9]+\\.[0-9]+)\"" _bindgen_version_match
+  "${_bindgen_version_line}")
+set(BINDGEN_OSKL_VERSION "${CMAKE_MATCH_1}")
+if(NOT BINDGEN_OSKL_VERSION STREQUAL PROJECT_VERSION)
+  message(FATAL_ERROR
+    "version drift: tools/bindgen/src/bindgen/main.oskl says "
+    "'${BINDGEN_OSKL_VERSION}' but CMakeLists.txt says '${PROJECT_VERSION}'; "
+    "update both to the same value")
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 
 # The hosted link is a C link, but this project enables only CXX. The Visual
@@ -828,20 +840,23 @@ target_compile_options(oskelld PRIVATE ${OSKEL_WARNINGS})
 install(TARGETS oskel oskelc oskelld RUNTIME DESTINATION bin)
 
 # --------------------------------------------------------------------------- bindgen
-# The binding generator: a C header in, an Oskel `extern "C"` module out. It is
-# a standalone executable that does not link the engine's runtime (it only
-# writes text), so it can be built and shipped on its own. Its sources live
-# under `tools/`, outside the three `src/` globs, so the generator never ends up
-# inside `oskel`.
-add_library(bindgen_lib STATIC "${CMAKE_CURRENT_SOURCE_DIR}/tools/bindgen.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/tools/cxxbind.cpp")
-target_include_directories(bindgen_lib PUBLIC include src)
-target_compile_options(bindgen_lib PRIVATE ${OSKEL_WARNINGS})
-
-add_executable(bindgen "${CMAKE_CURRENT_SOURCE_DIR}/tools/bindgen_main.cpp")
-target_link_libraries(bindgen PRIVATE bindgen_lib)
+# The binding generator: a C header in, an Oskel `extern "C"` module out. The
+# implementation is the Oskel program in `tools/bindgen/src/bindgen/`; this
+# executable is only the bootstrap that finds `oskel` and that source tree and
+# runs the VM on it. It links no engine code, and it works on every host the
+# engine runs on (the Oskel source is not an x86-64 AOT image).
+add_executable(bindgen "${CMAKE_CURRENT_SOURCE_DIR}/tools/bindgen_launcher.cpp")
 target_compile_options(bindgen PRIVATE ${OSKEL_WARNINGS})
-
+file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/tools/bindgen/src" _bindgen_source)
+target_compile_definitions(bindgen PRIVATE
+  "BINDGEN_BUILD_SOURCE_DIR=\"${_bindgen_source}\"")
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
+  target_link_libraries(bindgen PRIVATE stdc++fs)
+endif()
 install(TARGETS bindgen RUNTIME DESTINATION bin)
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/bindgen/src/"
+  DESTINATION share/bindgen/src
+  FILES_MATCHING PATTERN "*.oskl")
 
 # --------------------------------------------------------------------------- UI runtime
 # Build the Skia bridge when a Skia root is available. The generated module
@@ -1377,7 +1392,7 @@ if(BUILD_TESTING)
   # The corpus a contributor edits stays formatted. This is the gate, so a pull
   # request that leaves a file unformatted fails the suite instead of review.
   add_test(NAME oskel.fmt_corpus
-    COMMAND $<TARGET_FILE:oskel-fmt> --check std examples tools/oskelp/src
+    COMMAND $<TARGET_FILE:oskel-fmt> --check std examples tools/oskelp/src tools/bindgen/src
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME oskel.lsp_cli
     COMMAND ${CMAKE_COMMAND}
@@ -1534,13 +1549,16 @@ if(BUILD_TESTING)
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   endif()
 
-  # The binding generator is a standalone tool, not part of `oskel_lib`, so its
-  # unit test links `bindgen_lib` directly instead of the helper above.
-  add_executable(bindgen_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/bindgen_test.cpp")
-  target_link_libraries(bindgen_test PRIVATE bindgen_lib)
-  target_compile_options(bindgen_test PRIVATE ${OSKEL_WARNINGS})
-  add_test(NAME bindgen_test COMMAND bindgen_test
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  # The binding generator's vocabulary test. The tool is Oskel, so the test
+  # drives the real binary instead of linking a library: it generates from
+  # `tests/bindgen/units.h`, checks the exact lines and feeds the module back
+  # to `oskel -c`.
+  add_test(NAME bindgen.unit
+    COMMAND ${CMAKE_COMMAND}
+      "-DBINDGEN_EXE=$<TARGET_FILE:bindgen>"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DBINDGEN_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/bindgen"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_bindgen_units.cmake")
 
   # The linter's unit test links `oskelint_lib`, which pulls the engine for
   # `builtinNames()` (a `VM` is built and its globals read; no program runs).
@@ -1759,6 +1777,13 @@ if(BUILD_TESTING)
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-oskl-native"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_oskl.cmake")
   set_tests_properties(oskelp.oskl_native PROPERTIES RESOURCE_LOCK oskelp_target)
+
+  # The bindgen project's own suite, through the project manager: the manifest,
+  # the `src/` module root and `oskelp test` have to keep working from
+  # `tools/bindgen`, where a contributor edits the generator.
+  add_test(NAME bindgen.oskl_suite
+    COMMAND "$<TARGET_FILE:oskelp>" test
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/bindgen")
 
   # End-to-end: the complete `examples/ledger` project. It runs the demo and
   # the project's tests, exercises the file-backed commands, and compares the

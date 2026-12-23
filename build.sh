@@ -113,10 +113,11 @@ echo "Built build/oskelc"
     src/oskelld.cpp $FRONTEND_SOURCES
 echo "Built build/oskelld"
 
-# The binding generator is a standalone executable (it does not link the
-# engine): `tools/bindgen.cpp` plus its CLI in `tools/bindgen_main.cpp`.
+# The binding generator: the implementation is the Oskel program in
+# tools/bindgen/src. This small launcher finds `oskel` and runs the VM on it; it
+# links no engine code.
 # shellcheck disable=SC2086
-"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/bindgen tools/bindgen.cpp tools/cxxbind.cpp tools/bindgen_main.cpp
+"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/bindgen tools/bindgen_launcher.cpp
 echo "Built build/bindgen"
 
 # The project and package manager: the implementation is the Oskel program in

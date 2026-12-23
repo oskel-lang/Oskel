@@ -1,0 +1,67 @@
+// The header lexer's public surface: token kinds, the comment and
+// preprocessor elision the generator relies on, and the literal parsers.
+
+import bindgen.lexer;
+
+fn expect(condition: bool, message: string): void {
+  if (!condition) {
+    panic(message);
+  }
+}
+
+fn texts(tokens: array): array {
+  let result = [];
+  for token in tokens {
+    if (token.kind != "eof") {
+      result.push(token.text);
+    }
+  }
+  return result;
+}
+
+@Test
+fn dropsCommentsAndPreprocessorLines(): void {
+  let source = "#include <stddef.h>\nint x; // trailing\n/* block\n   comment */\nint y;\n";
+  let tokens = lexer.tokenize(source);
+  expect(texts(tokens) == ["int", "x", ";", "int", "y", ";"],
+  "unexpected tokens ${texts(tokens)}");
+  let last = tokens[len(tokens) - 2];
+  expect(last.line == 5, "a block comment must advance the line count, got ${last.line}");
+}
+
+@Test
+fn keepsAStringAndACharSpelling(): void {
+  let tokens = lexer.tokenize("const char *s = \"// not a comment\"; char c = '\\n';");
+  let found = [];
+  for token in tokens {
+    if (token.kind == "str" || token.kind == "char") {
+      found.push(token.text);
+    }
+  }
+  expect(found == ["\"// not a comment\"", "'\\n'"], "unexpected literals ${found}");
+}
+
+@Test
+fn readsIntegerLiteralsInTheirOwnBase(): void {
+  let hex = lexer.parseIntegerLiteral("0x1Fu");
+  expect(hex.ok && hex.text == "31", "0x1F must be 31, got ${hex}");
+  let octal = lexer.parseIntegerLiteral("010");
+  expect(octal.ok && octal.text == "8", "010 must be 8, got ${octal}");
+  let negative = lexer.parseIntegerLiteral("-42L");
+  expect(negative.ok && negative.text == "-42", "-42 must stay negative, got ${negative}");
+  expect(!lexer.parseIntegerLiteral("12z").ok, "a trailing letter is not a literal");
+  expect(!lexer.parseIntegerLiteral("0x").ok, "0x without digits is not a literal");
+}
+
+@Test
+fn readsOnlyObjectLikeMacroConstants(): void {
+  let source = "#define MAX 42\n#define NAME \"x\"\n#define PAREN (7)\n#define SUM (1 + 2)\n" +
+  "#define FN(x) (x)\n#define NEG -3\n";
+  let constants = lexer.collectMacroConstants(source);
+  let seen = [];
+  for constant in constants {
+    seen.push(constant.name + "=" + constant.value);
+  }
+  expect(seen == ["MAX=42", "NAME=\"x\"", "PAREN=7", "NEG=-3"],
+  "unexpected macro constants ${seen}");
+}

@@ -55,6 +55,30 @@ if(NOT EXISTS "${prefix}/bin/bindgen${OSKEL_EXE_SUFFIX}")
     "generator is not being installed")
 endif()
 
+# The generator is an Oskel program, so the executable alone cannot work: the
+# launcher resolves the implementation under `share/bindgen/src` and runs it on
+# the engine beside it. Ask the installed tool for its version, with the
+# checkout's source tree deliberately not named.
+if(NOT EXISTS "${prefix}/share/bindgen/src/bindgen/main.oskl")
+  message(FATAL_ERROR
+    "the installed tree is missing share/bindgen/src/bindgen/main.oskl; the "
+    "Oskel bindgen implementation is not being installed")
+endif()
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" -E env "OSKEL_BINDGEN_SOURCE_DIR=${prefix}/share/bindgen/src"
+          "${prefix}/bin/bindgen${OSKEL_EXE_SUFFIX}" --version
+  RESULT_VARIABLE bindgen_exit
+  OUTPUT_VARIABLE bindgen_stdout
+  ERROR_VARIABLE bindgen_stderr)
+if(NOT bindgen_exit EQUAL 0)
+  message(FATAL_ERROR
+    "the installed bindgen exited ${bindgen_exit}\n--- stdout ---\n${bindgen_stdout}\n"
+    "--- stderr ---\n${bindgen_stderr}")
+endif()
+if(NOT bindgen_stdout MATCHES "^bindgen [0-9]+\\.[0-9]+\\.[0-9]+")
+  message(FATAL_ERROR "the installed bindgen printed '${bindgen_stdout}'")
+endif()
+
 # The TLS bridge is part of the standard library too: an installed engine must
 # find it under lib/oskel/tls, with no environment variable.
 if(OSKEL_EXPECT_TLS)

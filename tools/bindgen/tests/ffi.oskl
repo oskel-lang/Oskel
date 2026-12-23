@@ -1,0 +1,42 @@
+// The FFI vocabulary: the destination capabilities and the parameter and
+// return classes the generator maps every C type through.
+
+import bindgen.ffi;
+
+fn expect(condition: bool, message: string): void {
+  if (!condition) {
+    panic(message);
+  }
+}
+
+@Test
+fn destinationCapabilitiesFollowTheAbi(): void {
+  let sysv = ffi.capabilitiesForAbi("system-v");
+  let win = ffi.capabilitiesForAbi("win64");
+  let arm = ffi.capabilitiesForAbi("aapcs64");
+  let wasm = ffi.capabilitiesForAbi("wasm");
+  expect(sysv.structByValue && sysv.variadic && sysv.callbacks, "System V is the full surface");
+  expect(win.memoryStructs && win.callbacks, "Win64 marshals a MEMORY struct and a callback");
+  expect(!arm.structByValue && !arm.variadic, "AAPCS64 has neither by-value struct nor variadic");
+  expect(!wasm.callbacks && !wasm.memoryStructs, "WebAssembly has neither");
+}
+
+@Test
+fn classifiesParametersAndReturns(): void {
+  expect(ffi.classifyParam("size_t") == "int", "an integer is an int class");
+  expect(ffi.classifyParam("string") == "pointer", "a string crosses as a pointer");
+  expect(ffi.classifyParam("cstring") == "pointer", "a cstring is a pointer class");
+  expect(ffi.classifyParam("float") == "float", "a float keeps its class");
+  expect(ffi.classifyReturn("void") == "void", "void is its own return class");
+  expect(ffi.classifyReturn("bool") == "bool", "bool is its own return class");
+  expect(ffi.classifyReturn("cstring") == "cstring", "a returned cstring is boxed");
+  expect(ffi.classifyReturn("struct") == "", "an unknown type has no return class");
+}
+
+@Test
+fn reportsAnUnsupportedTypeTheCompilerWay(): void {
+  expect(ffi.unsupportedTypeMessage("struct", false) ==
+  "parameter type 'struct' cannot cross the C boundary", "unexpected parameter message");
+  expect(ffi.unsupportedTypeMessage("", true) ==
+  "return type unannotated cannot cross the C boundary", "unexpected return message");
+}

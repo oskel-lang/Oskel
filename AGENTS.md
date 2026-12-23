@@ -3623,29 +3623,33 @@ What still couples the three trees, and what that costs:
   program per node kind rather than by reading it: both gaps survived a review
   and only showed up under execution.
 - `bindgen` (the C binding generator, `docs/bindgen.md`) is a second executable
-  shipped beside `oskel`. It is standalone — it links no engine code — and its
-  sources live under `tools/`, outside the three `src/` globs, so it is never
-  pulled into `oskel`; `nm build/oskel | grep bindgen` must stay empty. Every
-  packaging format must ship it (`/usr/bin/bindgen`, `/usr/local/bin/bindgen`,
-  `{app}\bin\bindgen.exe`) or the three platforms drift apart. It reuses
-  `isKnownTypeName`/`isIntegerTypeName` from `src/frontend/ast.h` so the vocabulary it
-  emits cannot drift from the compiler's; keep that the single source of truth.
+  shipped beside `oskel`. The implementation is Oskel
+  (`tools/bindgen/src/bindgen/`), like `oskelp` and `oskeldoc`; the executable
+  is a launcher that runs `oskel --no-jit <main.oskl>`. It links no engine
+  code, and `nm build/oskel | grep bindgen` stays empty. Every packaging format
+  must ship it (`/usr/bin/bindgen`, `/usr/local/bin/bindgen`,
+  `{app}\bin\bindgen.exe`) *and* `share/bindgen/src`, or the tool cannot run
+  from the installed prefix. `ffi.oskl` mirrors
+  `isKnownTypeName`/`isIntegerTypeName` from `src/frontend/ast.h` so the
+  vocabulary it emits cannot drift from the compiler's; keep that the single
+  source of truth.
   It must never emit a declaration the compiler rejects — an unsupported type
   becomes a `// skipped:` comment, and a shape the *destination* ABI cannot
   marshal is written commented out. `--target` selects the C data model and
   `--abi` the destination ABI (`build`, `system-v`, `win64`, `aapcs64`, `wasm`);
   `--target llp64` implies `win64`. The destination is asked through
-  `ffi::capabilitiesForAbi`, never through the host that runs the tool, so a
+  `ffi.capabilitiesForAbi`, never through the host that runs the tool, so a
   module generated on Linux for Windows does not emit a struct Windows rejects.
   A callback may take or return a struct by value now (PHASE 7f.13): the
   generated signature carries the struct name and its resolved fields, so the
   compiler validates the layout instead of the tool skipping the declaration.
   A nested struct field is emitted too: the compiler lays out the recursive
   shape, and every leaf must still be a scalar.
-  Its stdout is byte for byte the same module as its `-o` file, so it is set to
-  binary mode on Windows (`_setmode(_fileno(stdout), _O_BINARY)`); a text-mode
-  stdout would turn every `\n` into `\r\n` and the piped module would differ
-  from the written one. A CMake test cannot see that by capturing stdout with
+  Its stdout is byte for byte the same module as its `-o` file. The launcher
+  passes `oskel --binary-stdio`, which puts stdout/stderr in binary mode on
+  Windows (the same `_setmode(1/2, _O_BINARY)` an AOT image performs); without
+  it every `\n` becomes `\r\n` and the piped module differs from the written
+  one. The VM's own console output keeps the CRT's text mode. A CMake test cannot see that by capturing stdout with
   `OUTPUT_VARIABLE` — CMake normalizes CRLF to LF there — so a byte-exact
   comparison must go through `OUTPUT_FILE` and `cmake -E compare_files`.
 - `bindgen --cxx` (`docs/cxxbind.md`) generates the C++ bridge: a descriptor

@@ -1,0 +1,1382 @@
+/**
+ * The C++ bridge generator (`bindgen --cxx`), in Oskel.
+ *
+ * It reads a `.oskelbind` descriptor and writes three files: the Oskel module,
+ * the C++ shim header and the C++ shim source. The C++ ABI stays in the shim;
+ * the engine still calls C. The wording of every error and every generated line
+ * matches the C++ implementation, because `cxxbind.skia` compares the generated
+ * module with the checked-in `std/internal/skia.oskl` byte for byte.
+ */
+
+import bindgen.text as text;
+
+const KIND_UNKNOWN = "unknown";
+const KIND_VOID = "void";
+const KIND_BOOL = "bool";
+const KIND_INT = "int";
+const KIND_INT64 = "int64";
+const KIND_UINT32 = "uint32";
+const KIND_UINT64 = "uint64";
+const KIND_FLOAT = "float";
+const KIND_DOUBLE = "double";
+const KIND_STRING = "string";
+const KIND_PTR = "ptr";
+const KIND_CLASS = "class";
+
+/** True for a C identifier. */
+fn _isIdent(s: string): bool {
+  if (s == "") {
+    return false;
+  }
+  if (!text.isIdentStart(s[0])) {
+    return false;
+  }
+  for c in s {
+    if (!text.isIdentPart(c)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Removes a `#` or `//` comment from `line`, honoring quotes. */
+fn _stripComment(line: string): string {
+  var quoted = false;
+  var i = 0;
+  while (i < len(line)) {
+    let c = line[i];
+    if (c == "\"") {
+      quoted = !quoted;
+    }
+    if (!quoted) {
+      if (c == "#") {
+        return line[0: i];
+      }
+      if (c == "/" && i + 1 < len(line) && line[i + 1] == "/") {
+        return line[0: i];
+      }
+    }
+    i = i + 1;
+  }
+  return line;
+}
+
+/** Reads `key "value"` from `line`. */
+fn _quotedDirective(line: string, key: string): map {
+  if (!line.startsWith(key)) {
+    return {ok: false};
+  }
+  var i = len(key);
+  while (i < len(line) && text.isSpaceChar(line[i])) {
+    i = i + 1;
+  }
+  if (i >= len(line) || line[i] != "\"") {
+    return {ok: false};
+  }
+  i = i + 1;
+  var value = "";
+  while (i < len(line) && line[i] != "\"") {
+    if (line[i] == "\\" && i + 1 < len(line)) {
+      value = value + line[i + 1];
+      i = i + 2;
+      continue;
+    }
+    value = value + line[i];
+    i = i + 1;
+  }
+  if (i >= len(line) || line[i] != "\"") {
+    return {ok: false};
+  }
+  return {ok: true, value: value};
+}
+
+/** A fresh `Type`. */
+fn _newType(): map {
+  return {kind: KIND_UNKNOWN, name: "", cppName: "", isConst: false, isRef: false};
+}
+
+/** Parses a type spelling into `{ok, type, error}`. */
+fn _parseType(input: string): map {
+  var spelling = text.trim(input);
+  let out = _newType();
+  if (len(spelling) >= 6 && spelling[0: 6] == "const ") {
+    out["isConst"] = true;
+    spelling = text.trim(spelling[6: len(spelling)]);
+  }
+  if (len(spelling) > 0 && spelling[len(spelling) - 1] == "&") {
+    out["isRef"] = true;
+    spelling = text.trim(spelling[0: len(spelling) - 1]);
+  }
+  if (spelling == "void") { out["kind"] = KIND_VOID; return {ok: true, type: out}; }
+  if (spelling == "bool") { out["kind"] = KIND_BOOL; return {ok: true, type: out}; }
+  if (spelling == "int" || spelling == "int32") { out["kind"] = KIND_INT; return {ok: true, type: out}; }
+  if (spelling == "int64" || spelling == "long" || spelling == "long long") {
+    out["kind"] = KIND_INT64;
+    return {ok: true, type: out};
+  }
+  if (spelling == "uint32" || spelling == "unsigned") { out["kind"] = KIND_UINT32; return {ok: true, type: out}; }
+  if (spelling == "uint64" || spelling == "unsigned long" || spelling == "unsigned long long") {
+    out["kind"] = KIND_UINT64;
+    return {ok: true, type: out};
+  }
+  if (spelling == "float") { out["kind"] = KIND_FLOAT; return {ok: true, type: out}; }
+  if (spelling == "double") { out["kind"] = KIND_DOUBLE; return {ok: true, type: out}; }
+  if (spelling == "string" || spelling == "cstring") { out["kind"] = KIND_STRING; return {ok: true, type: out}; }
+  if (spelling == "ptr" || spelling == "void*" || spelling == "void *") {
+    out["kind"] = KIND_PTR;
+    return {ok: true, type: out};
+  }
+  if (_isIdent(spelling)) {
+    out["kind"] = KIND_UNKNOWN;
+    out["name"] = spelling;
+    return {ok: true, type: out};
+  }
+  return {ok: false, error: "unknown type '" + input + "'"};
+}
+
+/** Parses `name: type, ...` starting at `open`. */
+fn _parseParams(body: string, open: int): map {
+  if (open >= len(body) || body[open] != "(") {
+    return {ok: false, error: "expected '('"};
+  }
+  var depth = 0;
+  var end = -1;
+  var i = open;
+  while (i < len(body)) {
+    if (body[i] == "(") {
+      depth = depth + 1;
+    }
+    if (body[i] == ")") {
+      depth = depth - 1;
+      if (depth == 0) {
+        end = i;
+        break;
+      }
+    }
+    i = i + 1;
+  }
+  if (end < 0) {
+    return {ok: false, error: "unterminated parameter list"};
+  }
+  let inside = text.trim(body[open + 1: end]);
+  let params = [];
+  if (inside != "") {
+    var start = 0;
+    while (start <= len(inside)) {
+      let comma = text.indexFrom(inside, ",", start);
+      let part = text.trim(comma < 0 ? text.from(inside, start) : inside[start: comma]);
+      let colon = part.indexOf(":");
+      if (colon < 0) {
+        return {ok: false, error: "parameter '" + part + "' needs 'name: type'"};
+      }
+      let name = text.trim(part[0: colon]);
+      if (!_isIdent(name)) {
+        return {ok: false, error: "invalid parameter name '" + name + "'"};
+      }
+      let parsed = _parseType(part[colon + 1: len(part)]);
+      if (parsed["ok"] != true) {
+        return parsed;
+      }
+      params.push({name: name, type: parsed["type"]});
+      if (comma < 0) {
+        break;
+      }
+      start = comma + 1;
+    }
+  }
+  return {ok: true, close: end, params: params};
+}
+
+/** Removes `word` from the end of `tail` when it is a whole word. */
+fn _takeSuffixWord(tail: string, word: string): map {
+  if (tail == word) {
+    return {taken: true, tail: ""};
+  }
+  if (len(tail) > len(word) && tail[len(tail) - len(word): len(tail)] == word &&
+  text.isSpaceChar(tail[len(tail) - len(word) - 1])) {
+    return {taken: true, tail: text.trim(tail[0: len(tail) - len(word)])};
+  }
+  return {taken: false, tail: tail};
+}
+
+/** Extracts a `cpp "Name"` directive from the end of a return tail. */
+fn _extractCppDirective(input: string, cppName: string): map {
+  let marker = "cpp \"";
+  let pos = input.indexOf(marker);
+  if (pos < 0) {
+    return {ok: true, tail: input, cppName: cppName};
+  }
+  if (pos != 0 && !text.isSpaceChar(input[pos - 1])) {
+    return {ok: false, error: "cpp must be a separate word"};
+  }
+  let open = pos + len(marker);
+  let close = text.indexFrom(input, "\"", open);
+  if (close < 0) {
+    return {ok: false, error: "cpp directive is missing its closing quote"};
+  }
+  if (cppName != "") {
+    return {ok: false, error: "duplicate cpp directive"};
+  }
+  let name = input[open: close];
+  var tail = text.trim(input[0: pos] + text.from(input, close + 1));
+  if (tail.contains(marker)) {
+    return {ok: false, error: "duplicate cpp directive"};
+  }
+  return {ok: true, tail: tail, cppName: name};
+}
+
+/** Parses the return tail of a method or function. */
+fn _parseReturnTail(input: string, allowConst: bool, allowCpp: bool): map {
+  var tail = text.trim(input);
+  var cppName = "";
+  if (allowCpp) {
+    let extracted = _extractCppDirective(tail, cppName);
+    if (extracted["ok"] != true) {
+      return extracted;
+    }
+    tail = extracted["tail"];
+    cppName = extracted["cppName"];
+  }
+  var isConst = false;
+  var policy = "owned";
+  var policySet = false;
+  while (tail != "") {
+    let stripped = _takeSuffixWord(tail, "const");
+    if (stripped["taken"] == true) {
+      if (!allowConst) {
+        return {ok: false, error: "const is only valid on a method"};
+      }
+      if (isConst) {
+        return {ok: false, error: "duplicate const"};
+      }
+      isConst = true;
+      tail = stripped["tail"];
+      continue;
+    }
+    var parsed = "owned";
+    var matched = true;
+    let borrow = _takeSuffixWord(tail, "borrow");
+    if (borrow["taken"] == true) {
+      parsed = "borrowed";
+      tail = borrow["tail"];
+    } else {
+      let owned = _takeSuffixWord(tail, "owned");
+      if (owned["taken"] == true) {
+        parsed = "owned";
+        tail = owned["tail"];
+      } else {
+        let sp = _takeSuffixWord(tail, "sp");
+        if (sp["taken"] == true) {
+          parsed = "smart";
+          tail = sp["tail"];
+        } else {
+          let value = _takeSuffixWord(tail, "value");
+          if (value["taken"] == true) {
+            parsed = "value";
+            tail = value["tail"];
+          } else {
+            matched = false;
+          }
+        }
+      }
+    }
+    if (!matched) {
+      break;
+    }
+    if (policySet) {
+      return {ok: false, error: "duplicate return policy"};
+    }
+    policy = parsed;
+    policySet = true;
+  }
+  if (tail == "") {
+    return {ok: false, error: "missing return type"};
+  }
+  let typeResult = _parseType(tail);
+  if (typeResult["ok"] != true) {
+    return typeResult;
+  }
+  let ret = typeResult["type"];
+  if (ret["isRef"] == true) {
+    return {ok: false, error: "a return type cannot be a reference"};
+  }
+  if (policySet && ret["kind"] != KIND_UNKNOWN && ret["kind"] != KIND_CLASS) {
+    return {ok: false, error: "a return policy is only valid for a class return"};
+  }
+  return {ok: true, ret: ret, isConst: isConst, policy: policy, policySet: policySet, cppName: cppName};
+}
+
+/** Parses one method line into `{ok, method, error}`. */
+fn _parseMethod(line: string): map {
+  let method = {
+    name: "", params: [], ret: _newType(), retPolicy: "owned", retPolicySet: false,
+    isCtor: false, isDtor: false, isConst: false
+  };
+  var rest = "";
+  if (line.startsWith("ctor") &&
+  (len(line) == 4 || text.isSpaceChar(line[4]) || line[4] == "(")) {
+    method["isCtor"] = true;
+    rest = text.from(line, 4);
+  } else if (line == "dtor") {
+    method["isDtor"] = true;
+    return {ok: true, method: method};
+  } else if (line.startsWith("method") && len(line) > 6 && text.isSpaceChar(line[6])) {
+    rest = text.trim(text.from(line, 6));
+    let open = rest.indexOf("(");
+    if (open < 0) {
+      return {ok: false, error: "method needs a parameter list"};
+    }
+    method["name"] = text.trim(rest[0: open]);
+    if (!_isIdent(method["name"])) {
+      return {ok: false, error: "invalid method name '" + method["name"] + "'"};
+    }
+    let parsed = _parseParams(rest, open);
+    if (parsed["ok"] != true) {
+      return parsed;
+    }
+    method["params"] = parsed["params"];
+    let close = parsed["close"];
+    let tail = text.trim(text.from(rest, close + 1));
+    if (tail == "" || tail[0] != ":") {
+      return {ok: false, error: "method '" + method["name"] + "' needs ': returnType'"};
+    }
+    let returned = _parseReturnTail(text.from(tail, 1), true, false);
+    if (returned["ok"] != true) {
+      return returned;
+    }
+    method["ret"] = returned["ret"];
+    method["isConst"] = returned["isConst"];
+    method["retPolicy"] = returned["policy"];
+    method["retPolicySet"] = returned["policySet"];
+    return {ok: true, method: method};
+  } else {
+    return {ok: false, error: "expected ctor, dtor or method"};
+  }
+  let open = rest.indexOf("(");
+  if (open < 0) {
+    return {ok: false, error: "constructor needs a parameter list"};
+  }
+  let parsed = _parseParams(rest, open);
+  if (parsed["ok"] != true) {
+    return parsed;
+  }
+  method["params"] = parsed["params"];
+  let close = parsed["close"];
+  if (text.trim(text.from(rest, close + 1)) != "") {
+    return {ok: false, error: "constructor does not take a return type"};
+  }
+  return {ok: true, method: method};
+}
+
+/** Parses a `class Name { ... }` block. */
+fn _parseClass(lines: array, index: int): map {
+  let line = lines[index];
+  if (!line.startsWith("class ")) {
+    return {ok: false, error: "expected 'class Name {'"};
+  }
+  let rest = text.trim(text.from(line, 6));
+  let brace = rest.indexOf("{");
+  if (brace < 0 || text.trim(text.from(rest, brace + 1)) != "") {
+    return {ok: false, error: "expected 'class Name {' on one line"};
+  }
+  let cls = {
+    name: text.trim(rest[0: brace]), cppName: "", methods: [], hasCtor: false, hasDtor: false,
+    release: "delete", releaseSet: false
+  };
+  if (!_isIdent(cls["name"])) {
+    return {ok: false, error: "invalid class name '" + cls["name"] + "'"};
+  }
+  cls["cppName"] = cls["name"];
+  var closed = false;
+  var i = index + 1;
+  while (i < len(lines)) {
+    let body = text.trim(lines[i]);
+    if (body == "") {
+      i = i + 1;
+      continue;
+    }
+    if (body == "}") {
+      closed = true;
+      break;
+    }
+    let cpp = _quotedDirective(body, "cpp");
+    if (cpp["ok"] == true) {
+      if (cpp["value"] != "") {
+        cls["cppName"] = cpp["value"];
+      }
+      i = i + 1;
+      continue;
+    }
+    let release = _quotedDirective(body, "release");
+    if (release["ok"] == true) {
+      if (cls["releaseSet"] == true) {
+        return {ok: false, error: "class " + cls["name"] + " has more than one release policy"};
+      }
+      let value = release["value"];
+      if (value == "delete") {
+        cls["release"] = "delete";
+      } else if (value == "unref") {
+        cls["release"] = "unref";
+      } else if (value == "none") {
+        cls["release"] = "none";
+      } else {
+        return {ok: false, error: "class " + cls["name"] + " has unknown release policy '" + value + "'"};
+      }
+      cls["releaseSet"] = true;
+      i = i + 1;
+      continue;
+    }
+    let parsed = _parseMethod(body);
+    if (parsed["ok"] != true) {
+      return {ok: false, error: "class " + cls["name"] + ": " + parsed["error"]};
+    }
+    cls["methods"].push(parsed["method"]);
+    i = i + 1;
+  }
+  if (!closed) {
+    return {ok: false, error: "class " + cls["name"] + " is missing '}'"};
+  }
+  return {ok: true, klass: cls, index: i};
+}
+
+/** Parses a `function name(...): type` line. */
+fn _parseFunction(line: string): map {
+  if (!line.startsWith("function ")) {
+    return {ok: false, error: "expected 'function name(...): type'"};
+  }
+  let rest = text.trim(text.from(line, 9));
+  let open = rest.indexOf("(");
+  if (open < 0) {
+    return {ok: false, error: "function needs a parameter list"};
+  }
+  let name = text.trim(rest[0: open]);
+  if (!_isIdent(name)) {
+    return {ok: false, error: "invalid function name '" + name + "'"};
+  }
+  let parsed = _parseParams(rest, open);
+  if (parsed["ok"] != true) {
+    return parsed;
+  }
+  let tail = text.trim(text.from(rest, parsed["close"] + 1));
+  if (tail == "" || tail[0] != ":") {
+    return {ok: false, error: "function '" + name + "' needs ': returnType'"};
+  }
+  let returned = _parseReturnTail(text.from(tail, 1), false, true);
+  if (returned["ok"] != true) {
+    return returned;
+  }
+  let cppName = returned["cppName"] == "" ? name : returned["cppName"];
+  return {ok: true, function: {
+      name: name, cppName: cppName, params: parsed["params"], ret: returned["ret"],
+      retPolicy: returned["policy"], retPolicySet: returned["policySet"]
+    }};
+}
+
+/** Parses an `object Name { ... }` block. */
+fn _parseObject(lines: array, index: int): map {
+  let line = lines[index];
+  if (!line.startsWith("object ")) {
+    return {ok: false, error: "expected 'object Name {'"};
+  }
+  let rest = text.trim(text.from(line, 7));
+  let brace = rest.indexOf("{");
+  if (brace < 0 || text.trim(text.from(rest, brace + 1)) != "") {
+    return {ok: false, error: "expected 'object Name {' on one line"};
+  }
+  let object = {name: text.trim(rest[0: brace]), functions: []};
+  if (!_isIdent(object["name"])) {
+    return {ok: false, error: "invalid object name '" + object["name"] + "'"};
+  }
+  var closed = false;
+  var i = index + 1;
+  while (i < len(lines)) {
+    let body = text.trim(lines[i]);
+    if (body == "") {
+      i = i + 1;
+      continue;
+    }
+    if (body == "}") {
+      closed = true;
+      break;
+    }
+    if (!body.startsWith("function ")) {
+      return {ok: false, error: "object " + object["name"] + " only accepts function entries"};
+    }
+    let parsed = _parseFunction(body);
+    if (parsed["ok"] != true) {
+      return {ok: false, error: "object " + object["name"] + ": " + parsed["error"]};
+    }
+    object["functions"].push(parsed["function"]);
+    i = i + 1;
+  }
+  if (!closed) {
+    return {ok: false, error: "object " + object["name"] + " is missing '}'"};
+  }
+  return {ok: true, object: object, index: i};
+}
+
+/** Resolves an `unknown` type name against the declared classes. */
+fn _resolveType(type: map, cppNames: map): string {
+  if (type["kind"] != KIND_UNKNOWN) {
+    return "";
+  }
+  if (!cppNames.has(type["name"])) {
+    return "unknown type '" + type["name"] + "'";
+  }
+  type["kind"] = KIND_CLASS;
+  type["cppName"] = cppNames[type["name"]];
+  return "";
+}
+
+/** Checks a class return against the target class's release policy. */
+fn _validateClassReturn(ret: map, policy: string, policySet: bool, context: string, classMap: map): string {
+  if (ret["kind"] != KIND_CLASS) {
+    if (policySet) {
+      return context + " has a return policy but does not return a class";
+    }
+    return "";
+  }
+  if (!classMap.has(ret["name"])) {
+    return context + " returns unknown class '" + ret["name"] + "'";
+  }
+  let target = classMap[ret["name"]];
+  if (target["hasCtor"] == true) {
+    return context + " returns class '" + ret["name"] +
+    "', which has a ctor; a class return needs an adopt-only class";
+  }
+  if (policy == "value" && target["release"] != "delete") {
+    return context + " returns class '" + ret["name"] + "' by value, which needs release \"delete\"";
+  }
+  if (policy != "borrowed" && target["release"] == "none") {
+    return context + " owns a class '" + ret["name"] + "' whose release policy is \"none\"";
+  }
+  return "";
+}
+
+/** Validates a bridge: types, policies, names and generated symbols. */
+fn _validate(bridge: map): map {
+  if (bridge["header"] == "") {
+    return {ok: false, error: "missing 'header \"file.h\"' directive"};
+  }
+  if (!_isIdent(bridge["prefix"])) {
+    return {ok: false, error: "prefix '" + bridge["prefix"] + "' is not a C identifier prefix"};
+  }
+  let classNames = {};
+  let classMap = {};
+  for cls in bridge["classes"] {
+    if (classNames.has(cls["name"])) {
+      return {ok: false, error: "duplicate class '" + cls["name"] + "'"};
+    }
+    classNames[cls["name"]] = true;
+    if (cls["cppName"] == "") {
+      cls["cppName"] = cls["name"];
+    }
+    classMap[cls["name"]] = cls;
+  }
+  let cppNames = {};
+  for cls in bridge["classes"] {
+    cppNames[cls["name"]] = cls["cppName"];
+  }
+  for cls in bridge["classes"] {
+    let methodNames = {};
+    for m in cls["methods"] {
+      if (m["isCtor"] == true) {
+        if (cls["hasCtor"] == true) {
+          return {ok: false, error: "class " + cls["name"] + " has more than one ctor"};
+        }
+        cls["hasCtor"] = true;
+      } else if (m["isDtor"] == true) {
+        if (cls["hasDtor"] == true) {
+          return {ok: false, error: "class " + cls["name"] + " has more than one dtor"};
+        }
+        cls["hasDtor"] = true;
+      } else {
+        let name = m["name"];
+        if (name == "init" || name == "close" || name == "valid" || name == "handle" ||
+        name == "owned") {
+          return {ok: false, error: "class " + cls["name"] + " method '" + name +
+            "' collides with the generated Oskel class member"};
+        }
+        if (methodNames.has(name)) {
+          return {ok: false, error: "class " + cls["name"] + " has duplicate method '" + name + "'"};
+        }
+        methodNames[name] = true;
+        if (m["ret"]["kind"] != KIND_VOID) {
+          let problem = _resolveType(m["ret"], cppNames);
+          if (problem != "") {
+            return {ok: false, error: problem};
+          }
+          if (m["ret"]["kind"] == KIND_STRING) {
+            return {ok: false, error: "class " + cls["name"] + " method '" + name +
+              "' returns a string, which the bridge does not support"};
+          }
+        }
+      }
+      for p in m["params"] {
+        let problem = _resolveType(p["type"], cppNames);
+        if (problem != "") {
+          return {ok: false, error: problem};
+        }
+        if (p["type"]["kind"] == KIND_VOID) {
+          return {ok: false, error: "class " + cls["name"] + " parameter '" + p["name"] + "' has type void"};
+        }
+        if (p["type"]["isRef"] == true && p["type"]["kind"] != KIND_CLASS) {
+          return {ok: false, error: "class " + cls["name"] + " parameter '" + p["name"] +
+            "' is a reference to a non-class type"};
+        }
+      }
+    }
+    if (cls["hasDtor"] == true) {
+      if (cls["releaseSet"] == true) {
+        return {ok: false, error: "class " + cls["name"] + " has both dtor and release"};
+      }
+      cls["release"] = "delete";
+      cls["releaseSet"] = true;
+    } else if (cls["releaseSet"] != true) {
+      cls["release"] = "delete";
+      cls["releaseSet"] = true;
+    }
+    if (cls["hasCtor"] == true && cls["release"] == "none") {
+      return {ok: false, error: "class " + cls["name"] + " has a ctor but no release policy"};
+    }
+  }
+  for cls in bridge["classes"] {
+    for m in cls["methods"] {
+      if (m["isCtor"] == true || m["isDtor"] == true) {
+        continue;
+      }
+      let context = "class " + cls["name"] + " method '" + m["name"] + "'";
+      if (m["ret"]["kind"] == KIND_CLASS) {
+        let problem = _validateClassReturn(m["ret"], m["retPolicy"], m["retPolicySet"], context, classMap);
+        if (problem != "") {
+          return {ok: false, error: problem};
+        }
+      } else if (m["retPolicySet"] == true) {
+        return {ok: false, error: context + " has a return policy but does not return a class"};
+      }
+    }
+  }
+  let functionNames = {};
+  for f in bridge["functions"] {
+    if (functionNames.has(f["name"])) {
+      return {ok: false, error: "duplicate function '" + f["name"] + "'"};
+    }
+    functionNames[f["name"]] = true;
+    if (classNames.has(f["name"])) {
+      return {ok: false, error: "function '" + f["name"] + "' collides with a class"};
+    }
+    var problem = _resolveType(f["ret"], cppNames);
+    if (problem != "") {
+      return {ok: false, error: problem};
+    }
+    if (f["ret"]["kind"] == KIND_STRING) {
+      return {ok: false, error: "function '" + f["name"] + "' returns a string, which the bridge does not support"};
+    }
+    let context = "function '" + f["name"] + "'";
+    problem = _validateClassReturn(f["ret"], f["retPolicy"], f["retPolicySet"], context, classMap);
+    if (problem != "") {
+      return {ok: false, error: problem};
+    }
+    for p in f["params"] {
+      problem = _resolveType(p["type"], cppNames);
+      if (problem != "") {
+        return {ok: false, error: problem};
+      }
+      if (p["type"]["kind"] == KIND_VOID) {
+        return {ok: false, error: "function '" + f["name"] + "' parameter '" + p["name"] + "' has type void"};
+      }
+      if (p["type"]["isRef"] == true && p["type"]["kind"] != KIND_CLASS) {
+        return {ok: false, error: "function '" + f["name"] + "' parameter '" + p["name"] +
+          "' is a reference to a non-class type"};
+      }
+    }
+  }
+  let objectNames = {};
+  for object in bridge["objects"] {
+    if (objectNames.has(object["name"])) {
+      return {ok: false, error: "duplicate object '" + object["name"] + "'"};
+    }
+    objectNames[object["name"]] = true;
+    if (classNames.has(object["name"])) {
+      return {ok: false, error: "object '" + object["name"] + "' collides with a class"};
+    }
+    if (functionNames.has(object["name"])) {
+      return {ok: false, error: "object '" + object["name"] + "' collides with a function"};
+    }
+    let names = {};
+    for f in object["functions"] {
+      if (names.has(f["name"])) {
+        return {ok: false, error: "object " + object["name"] + " has duplicate function '" + f["name"] + "'"};
+      }
+      names[f["name"]] = true;
+      var problem = _resolveType(f["ret"], cppNames);
+      if (problem != "") {
+        return {ok: false, error: problem};
+      }
+      if (f["ret"]["kind"] == KIND_STRING) {
+        return {ok: false, error: "object " + object["name"] + " function '" + f["name"] +
+          "' returns a string, which the bridge does not support"};
+      }
+      let context = "object " + object["name"] + " function '" + f["name"] + "'";
+      problem = _validateClassReturn(f["ret"], f["retPolicy"], f["retPolicySet"], context, classMap);
+      if (problem != "") {
+        return {ok: false, error: problem};
+      }
+      for p in f["params"] {
+        problem = _resolveType(p["type"], cppNames);
+        if (problem != "") {
+          return {ok: false, error: problem};
+        }
+        if (p["type"]["kind"] == KIND_VOID) {
+          return {ok: false, error: context + " parameter '" + p["name"] + "' has type void"};
+        }
+        if (p["type"]["isRef"] == true && p["type"]["kind"] != KIND_CLASS) {
+          return {ok: false, error: context + " parameter '" + p["name"] +
+            "' is a reference to a non-class type"};
+        }
+      }
+    }
+  }
+  let symbols = {};
+  var duplicate = "";
+  for cls in bridge["classes"] {
+    if (cls["hasCtor"] == true) {
+      duplicate = _claim(symbols, bridge["prefix"] + cls["name"] + "_new");
+      if (duplicate != "") {
+        return {ok: false, error: duplicate};
+      }
+    }
+    if (cls["release"] == "delete") {
+      duplicate = _claim(symbols, bridge["prefix"] + cls["name"] + "_delete");
+      if (duplicate != "") {
+        return {ok: false, error: duplicate};
+      }
+    } else if (cls["release"] == "unref") {
+      duplicate = _claim(symbols, bridge["prefix"] + cls["name"] + "_unref");
+      if (duplicate != "") {
+        return {ok: false, error: duplicate};
+      }
+    }
+    for m in cls["methods"] {
+      if (m["isCtor"] == true || m["isDtor"] == true) {
+        continue;
+      }
+      duplicate = _claim(symbols, bridge["prefix"] + cls["name"] + "_" + m["name"]);
+      if (duplicate != "") {
+        return {ok: false, error: duplicate};
+      }
+    }
+  }
+  for f in bridge["functions"] {
+    duplicate = _claim(symbols, bridge["prefix"] + f["name"]);
+    if (duplicate != "") {
+      return {ok: false, error: duplicate};
+    }
+  }
+  for object in bridge["objects"] {
+    for f in object["functions"] {
+      duplicate = _claim(symbols, bridge["prefix"] + object["name"] + "_" + f["name"]);
+      if (duplicate != "") {
+        return {ok: false, error: duplicate};
+      }
+    }
+  }
+  return {ok: true};
+}
+
+/** Claims a generated C symbol, or returns the duplicate diagnostic. */
+fn _claim(symbols: map, symbol: string): string {
+  if (symbols.has(symbol)) {
+    return "duplicate generated C symbol '" + symbol + "'";
+  }
+  symbols[symbol] = true;
+  return "";
+}
+
+/** Splits a descriptor into comment-stripped, trimmed lines. */
+fn _splitLines(source: string): array {
+  let lines = [];
+  var start = 0;
+  while (start <= len(source)) {
+    let nl = text.indexFrom(source, "\n", start);
+    let raw = nl < 0 ? text.from(source, start) : source[start: nl];
+    lines.push(text.trim(_stripComment(raw)));
+    if (nl < 0) {
+      break;
+    }
+    start = nl + 1;
+  }
+  return lines;
+}
+
+/** Parses a descriptor into `{ok, bridge, error}`. */
+fn _parse(source: string): map {
+  let bridge = {header: "", prefix: "oskel_", classes: [], objects: [], functions: []};
+  let lines = _splitLines(source);
+  var i = 0;
+  while (i < len(lines)) {
+    let line = lines[i];
+    if (line == "") {
+      i = i + 1;
+      continue;
+    }
+    let header = _quotedDirective(line, "header");
+    if (header["ok"] == true) {
+      if (bridge["header"] == "") {
+        bridge["header"] = header["value"];
+      }
+      i = i + 1;
+      continue;
+    }
+    let prefix = _quotedDirective(line, "prefix");
+    if (prefix["ok"] == true) {
+      if (prefix["value"] != "") {
+        bridge["prefix"] = prefix["value"];
+      }
+      i = i + 1;
+      continue;
+    }
+    if (line.startsWith("class ")) {
+      let parsed = _parseClass(lines, i);
+      if (parsed["ok"] != true) {
+        return parsed;
+      }
+      bridge["classes"].push(parsed["klass"]);
+      i = parsed["index"] + 1;
+      continue;
+    }
+    if (line.startsWith("object ")) {
+      let parsed = _parseObject(lines, i);
+      if (parsed["ok"] != true) {
+        return parsed;
+      }
+      bridge["objects"].push(parsed["object"]);
+      i = parsed["index"] + 1;
+      continue;
+    }
+    if (line.startsWith("function ")) {
+      let parsed = _parseFunction(line);
+      if (parsed["ok"] != true) {
+        return parsed;
+      }
+      bridge["functions"].push(parsed["function"]);
+      i = i + 1;
+      continue;
+    }
+    return {ok: false, error: "unknown directive '" + line + "'"};
+  }
+  let checked = _validate(bridge);
+  if (checked["ok"] != true) {
+    return checked;
+  }
+  return {ok: true, bridge: bridge};
+}
+
+/** The file name stem of `sourceName`. */
+fn _stemOf(sourceName: string): string {
+  var s = sourceName;
+  let slash = _lastIndexOf(s, "/\\");
+  if (slash >= 0) {
+    s = s[slash + 1: len(s)];
+  }
+  let dot = _lastIndexOf(s, ".");
+  if (dot >= 0) {
+    s = s[0: dot];
+  }
+  return s == "" ? "bridge" : s;
+}
+
+/** The last index in `text` of any character of `chars`, or -1. */
+fn _lastIndexOf(text: string, chars: string): int {
+  var i = len(text) - 1;
+  while (i >= 0) {
+    if (chars.contains(text[i])) {
+      return i;
+    }
+    i = i - 1;
+  }
+  return -1;
+}
+
+/** The Oskel FFI type of `t`. */
+fn _ffiType(t: map): string {
+  let kind = t["kind"];
+  if (kind == KIND_VOID) { return "void"; }
+  if (kind == KIND_BOOL) { return "bool"; }
+  if (kind == KIND_INT) { return "int32"; }
+  if (kind == KIND_INT64) { return "int64"; }
+  if (kind == KIND_UINT32) { return "uint32"; }
+  if (kind == KIND_UINT64) { return "uint64"; }
+  if (kind == KIND_FLOAT) { return "float"; }
+  if (kind == KIND_DOUBLE) { return "double"; }
+  if (kind == KIND_STRING) { return "cstring"; }
+  return "ptr";
+}
+
+/** The C type of `t`. */
+fn _cType(t: map): string {
+  let kind = t["kind"];
+  if (kind == KIND_VOID) { return "void"; }
+  if (kind == KIND_BOOL) { return "bool"; }
+  if (kind == KIND_INT) { return "int32_t"; }
+  if (kind == KIND_INT64) { return "int64_t"; }
+  if (kind == KIND_UINT32) { return "uint32_t"; }
+  if (kind == KIND_UINT64) { return "uint64_t"; }
+  if (kind == KIND_FLOAT) { return "float"; }
+  if (kind == KIND_DOUBLE) { return "double"; }
+  if (kind == KIND_STRING) { return "const char *"; }
+  return "void *";
+}
+
+/** The Oskel type of `t`. */
+fn _oskelType(t: map): string {
+  let kind = t["kind"];
+  if (kind == KIND_VOID) { return "void"; }
+  if (kind == KIND_BOOL) { return "bool"; }
+  if (kind == KIND_INT || kind == KIND_INT64 || kind == KIND_UINT32 || kind == KIND_UINT64) {
+    return "int";
+  }
+  if (kind == KIND_FLOAT) { return "float"; }
+  if (kind == KIND_DOUBLE) { return "double"; }
+  if (kind == KIND_STRING) { return "string"; }
+  if (kind == KIND_PTR) { return "ptr"; }
+  if (kind == KIND_CLASS) { return t["name"]; }
+  return "ptr";
+}
+
+/** The zero value of `t` the shim returns when C++ throws. */
+fn _defaultValue(t: map): string {
+  let kind = t["kind"];
+  if (kind == KIND_BOOL) { return "false"; }
+  if (kind == KIND_INT || kind == KIND_INT64 || kind == KIND_UINT32 || kind == KIND_UINT64 ||
+  kind == KIND_FLOAT || kind == KIND_DOUBLE) {
+    return "0";
+  }
+  if (kind == KIND_PTR || kind == KIND_CLASS || kind == KIND_STRING) {
+    return "nullptr";
+  }
+  return "0";
+}
+
+/** One C++ argument expression for parameter `p`. */
+fn _cppArg(p: map): string {
+  if (p["type"]["kind"] != KIND_CLASS) {
+    return p["name"];
+  }
+  let cast = "static_cast<" + (p["type"]["isConst"] == true ? "const " : "") +
+  p["type"]["cppName"] + " *>(" + p["name"] + ")";
+  return p["type"]["isRef"] == true ? "*" + cast : cast;
+}
+
+/** One Oskel argument expression for parameter `p`. */
+fn _oskelArg(p: map): string {
+  if (p["type"]["kind"] == KIND_CLASS) {
+    return p["name"] + ".handle";
+  }
+  return p["name"];
+}
+
+/** `name: ffiType, ...`. */
+fn _ffiParams(params: array): string {
+  var out = "";
+  var i = 0;
+  while (i < len(params)) {
+    if (i != 0) {
+      out = out + ", ";
+    }
+    out = out + params[i]["name"] + ": " + _ffiType(params[i]["type"]);
+    i = i + 1;
+  }
+  return out;
+}
+
+/** `name: oskelType, ...`. */
+fn _oskelParams(params: array): string {
+  var out = "";
+  var i = 0;
+  while (i < len(params)) {
+    if (i != 0) {
+      out = out + ", ";
+    }
+    out = out + params[i]["name"] + ": " + _oskelType(params[i]["type"]);
+    i = i + 1;
+  }
+  return out;
+}
+
+/** `cType name, ...`. */
+fn _cParams(params: array): string {
+  var out = "";
+  var i = 0;
+  while (i < len(params)) {
+    if (i != 0) {
+      out = out + ", ";
+    }
+    out = out + _cType(params[i]["type"]) + " " + params[i]["name"];
+    i = i + 1;
+  }
+  return out;
+}
+
+/** `cppArg, ...`. */
+fn _cppArgs(params: array): string {
+  var out = "";
+  var i = 0;
+  while (i < len(params)) {
+    if (i != 0) {
+      out = out + ", ";
+    }
+    out = out + _cppArg(params[i]);
+    i = i + 1;
+  }
+  return out;
+}
+
+/** `oskelArg, ...`. */
+fn _oskelArgs(params: array): string {
+  var out = "";
+  var i = 0;
+  while (i < len(params)) {
+    if (i != 0) {
+      out = out + ", ";
+    }
+    out = out + _oskelArg(params[i]);
+    i = i + 1;
+  }
+  return out;
+}
+
+/** The generated C symbol of a class constructor. */
+fn _newSymbol(prefix: string, cls: map): string {
+  return prefix + cls["name"] + "_new";
+}
+
+/** The generated C symbol of a class release policy ("" for none). */
+fn _releaseSymbol(prefix: string, cls: map): string {
+  if (cls["release"] == "delete") { return prefix + cls["name"] + "_delete"; }
+  if (cls["release"] == "unref") { return prefix + cls["name"] + "_unref"; }
+  return "";
+}
+
+/** The generated C symbol of a class method. */
+fn _methodSymbol(prefix: string, cls: map, name: string): string {
+  return prefix + cls["name"] + "_" + name;
+}
+
+/** The generated C symbol of a free function. */
+fn _functionSymbol(prefix: string, f: map): string {
+  return prefix + f["name"];
+}
+
+/** The generated C symbol of an object function. */
+fn _objectSymbol(prefix: string, object: map, f: map): string {
+  return prefix + object["name"] + "_" + f["name"];
+}
+
+/** The Oskel wrapper that adopts a returned C++ object. */
+fn _classReturnExpr(ret: map, call: string, policy: string): string {
+  return ret["name"] + "(" + call + ", " + (policy == "borrowed" ? "false" : "true") + ")";
+}
+
+/** The Oskel module the bridge exposes. */
+fn _emitModule(bridge: map, sourceName: string): string {
+  let stem = _stemOf(sourceName);
+  let shown = sourceName == "" ? "input" : sourceName;
+  var out = "";
+  out = out + "// Generated by bindgen --cxx from " + shown + ". Do not edit by hand.\n";
+  out = out + "// The C++ side lives in " + stem + "_shim.cpp; compile it with the same C++\n";
+  out = out + "// compiler and ABI as the library it bridges.\n\n";
+  out = out + "extern \"C\" {\n";
+  for cls in bridge["classes"] {
+    if (cls["hasCtor"] == true) {
+      for m in cls["methods"] {
+        if (m["isCtor"] != true) {
+          continue;
+        }
+        out = out + "  fn " + _newSymbol(bridge["prefix"], cls) + "(" + _ffiParams(m["params"]) +
+        "): ptr;\n";
+      }
+    }
+    if (cls["release"] != "none") {
+      out = out + "  fn " + _releaseSymbol(bridge["prefix"], cls) + "(self: ptr): void;\n";
+    }
+    for m in cls["methods"] {
+      if (m["isCtor"] == true || m["isDtor"] == true) {
+        continue;
+      }
+      out = out + "  fn " + _methodSymbol(bridge["prefix"], cls, m["name"]) + "(self: ptr";
+      if (len(m["params"]) != 0) {
+        out = out + ", " + _ffiParams(m["params"]);
+      }
+      out = out + "): " + _ffiType(m["ret"]) + ";\n";
+    }
+  }
+  for f in bridge["functions"] {
+    out = out + "  fn " + _functionSymbol(bridge["prefix"], f) + "(" + _ffiParams(f["params"]) +
+    "): " + _ffiType(f["ret"]) + ";\n";
+  }
+  for object in bridge["objects"] {
+    for f in object["functions"] {
+      out = out + "  fn " + _objectSymbol(bridge["prefix"], object, f) + "(" +
+      _ffiParams(f["params"]) + "): " + _ffiType(f["ret"]) + ";\n";
+    }
+  }
+  out = out + "}\n\n";
+
+  for cls in bridge["classes"] {
+    out = out + "class " + cls["name"] + " {\n";
+    out = out + "  handle: ptr;\n";
+    if (cls["hasCtor"] == true) {
+      out = out + "  owned: bool = true;\n\n";
+      for m in cls["methods"] {
+        if (m["isCtor"] != true) {
+          continue;
+        }
+        out = out + "  fn init(" + _oskelParams(m["params"]) + "): void {\n";
+        out = out + "    self.handle = " + _newSymbol(bridge["prefix"], cls) + "(" +
+        _oskelArgs(m["params"]) + ");\n";
+        out = out + "  }\n\n";
+      }
+    } else {
+      out = out + "  owned: bool;\n\n";
+      out = out + "  fn init(handle: ptr, owned: bool): void {\n";
+      out = out + "    self.handle = handle;\n";
+      out = out + "    self.owned = owned;\n";
+      out = out + "  }\n\n";
+    }
+    out = out + "  fn valid(): bool {\n";
+    out = out + "    return self.handle != nil;\n";
+    out = out + "  }\n\n";
+    out = out + "  fn close(): void {\n";
+    out = out + "    if (self.handle != nil) {\n";
+    if (cls["release"] != "none") {
+      out = out + "      if (self.owned) {\n";
+      out = out + "        " + _releaseSymbol(bridge["prefix"], cls) + "(self.handle);\n";
+      out = out + "      }\n";
+    }
+    out = out + "      self.handle = nil;\n";
+    out = out + "    }\n";
+    out = out + "  }\n\n";
+    for m in cls["methods"] {
+      if (m["isCtor"] == true || m["isDtor"] == true) {
+        continue;
+      }
+      out = out + "  fn " + m["name"] + "(" + _oskelParams(m["params"]) + "): " +
+      _oskelType(m["ret"]) + " {\n";
+      out = out + "    ";
+      let call = _methodSymbol(bridge["prefix"], cls, m["name"]) + "(self.handle";
+      let args = len(m["params"]) == 0 ? "" : ", " + _oskelArgs(m["params"]);
+      if (m["ret"]["kind"] == KIND_CLASS) {
+        out = out + "return " + _classReturnExpr(m["ret"], call + args + ")", m["retPolicy"]) + ";\n";
+      } else if (m["ret"]["kind"] != KIND_VOID) {
+        out = out + "return " + call + args + ");\n";
+      } else {
+        out = out + call + args + ");\n";
+      }
+      out = out + "  }\n\n";
+    }
+    out = out + "}\n\n";
+  }
+
+  for object in bridge["objects"] {
+    out = out + "let " + object["name"] + " = {\n";
+    for f in object["functions"] {
+      out = out + "  " + f["name"] + ": (" + _oskelParams(f["params"]) + ") => ";
+      let call = _objectSymbol(bridge["prefix"], object, f) + "(" + _oskelArgs(f["params"]) + ")";
+      if (f["ret"]["kind"] == KIND_CLASS) {
+        out = out + _classReturnExpr(f["ret"], call, f["retPolicy"]) + ",\n";
+      } else if (f["ret"]["kind"] != KIND_VOID) {
+        out = out + call + ",\n";
+      } else {
+        out = out + "{ " + call + "; },\n";
+      }
+    }
+    out = out + "};\n\n";
+  }
+
+  for f in bridge["functions"] {
+    out = out + "fn " + f["name"] + "(" + _oskelParams(f["params"]) + "): " +
+    _oskelType(f["ret"]) + " {\n";
+    out = out + "  ";
+    let call = _functionSymbol(bridge["prefix"], f) + "(" + _oskelArgs(f["params"]) + ")";
+    if (f["ret"]["kind"] == KIND_CLASS) {
+      out = out + "return " + _classReturnExpr(f["ret"], call, f["retPolicy"]) + ";\n";
+    } else if (f["ret"]["kind"] != KIND_VOID) {
+      out = out + "return " + call + ";\n";
+    } else {
+      out = out + call + ";\n";
+    }
+    out = out + "}\n\n";
+  }
+  return out;
+}
+
+/** The `try` body that converts a C++ result to the C return value. */
+fn _emitCallBody(ret: map, policy: string, call: string): string {
+  if (ret["kind"] == KIND_VOID) {
+    return "    " + call + ";\n";
+  }
+  if (ret["kind"] == KIND_CLASS) {
+    if (policy == "smart") {
+      return "    auto result = " + call + ";\n    return static_cast<void *>(result.release());\n";
+    }
+    if (policy == "value") {
+      return "    auto result = " + call + ";\n    return static_cast<void *>(new " +
+      ret["cppName"] + "(result));\n";
+    }
+    return "    return static_cast<void *>(const_cast<" + ret["cppName"] + " *>(" + call + "));\n";
+  }
+  return "    return " + call + ";\n";
+}
+
+/** The `catch (...)` tail that returns the zero value. */
+fn _emitCatch(ret: map): string {
+  var out = "  } catch (...) {\n";
+  if (ret["kind"] == KIND_CLASS) {
+    out = out + "    return nullptr;\n";
+  } else if (ret["kind"] != KIND_VOID) {
+    out = out + "    return " + _defaultValue(ret) + ";\n";
+  }
+  out = out + "  }\n}\n\n";
+  return out;
+}
+
+/** The C header the shim implements. */
+fn _emitShimHeader(bridge: map, sourceName: string): string {
+  let shown = sourceName == "" ? "input" : sourceName;
+  var out = "";
+  out = out + "// Generated by bindgen --cxx from " + shown + ". Do not edit by hand.\n";
+  out = out + "#pragma once\n\n#include <stdbool.h>\n#include <stdint.h>\n\n";
+  out = out + "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n";
+  for cls in bridge["classes"] {
+    for m in cls["methods"] {
+      if (m["isCtor"] == true) {
+        out = out + "void *" + _newSymbol(bridge["prefix"], cls) + "(" + _cParams(m["params"]) + ");\n";
+      }
+    }
+    if (cls["release"] != "none") {
+      out = out + "void " + _releaseSymbol(bridge["prefix"], cls) + "(void *self);\n";
+    }
+    for m in cls["methods"] {
+      if (m["isCtor"] == true || m["isDtor"] == true) {
+        continue;
+      }
+      out = out + _cType(m["ret"]) + " " + _methodSymbol(bridge["prefix"], cls, m["name"]) + "(void *self";
+      if (len(m["params"]) != 0) {
+        out = out + ", " + _cParams(m["params"]);
+      }
+      out = out + ");\n";
+    }
+  }
+  for f in bridge["functions"] {
+    out = out + _cType(f["ret"]) + " " + _functionSymbol(bridge["prefix"], f) + "(" +
+    _cParams(f["params"]) + ");\n";
+  }
+  for object in bridge["objects"] {
+    for f in object["functions"] {
+      out = out + _cType(f["ret"]) + " " + _objectSymbol(bridge["prefix"], object, f) + "(" +
+      _cParams(f["params"]) + ");\n";
+    }
+  }
+  out = out + "\n#ifdef __cplusplus\n}\n#endif\n";
+  return out;
+}
+
+/** The C++ source that implements the shim. */
+fn _emitShimSource(bridge: map, sourceName: string): string {
+  let stem = _stemOf(sourceName);
+  let shown = sourceName == "" ? "input" : sourceName;
+  var out = "";
+  out = out + "// Generated by bindgen --cxx from " + shown + ". Do not edit by hand.\n";
+  out = out + "// Exceptions are caught at this boundary; a throwing call returns its zero\n";
+  out = out + "// value (a constructor returns nullptr). The C++ ABI never crosses into Oskel.\n";
+  out = out + "#include \"" + bridge["header"] + "\"\n";
+  out = out + "#include \"" + stem + "_shim.h\"\n\n";
+  out = out + "#include <cstdint>\n\n";
+  out = out + "extern \"C\" {\n\n";
+  for cls in bridge["classes"] {
+    for m in cls["methods"] {
+      if (m["isCtor"] == true) {
+        out = out + "void *" + _newSymbol(bridge["prefix"], cls) + "(" + _cParams(m["params"]) + ") {\n";
+        out = out + "  try {\n";
+        out = out + "    return static_cast<void *>(new " + cls["cppName"] + "(" +
+        _cppArgs(m["params"]) + "));\n";
+        out = out + "  } catch (...) {\n    return nullptr;\n  }\n}\n\n";
+      }
+    }
+    if (cls["release"] != "none") {
+      out = out + "void " + _releaseSymbol(bridge["prefix"], cls) + "(void *self) {\n";
+      out = out + "  try {\n";
+      if (cls["release"] == "unref") {
+        out = out + "    static_cast<" + cls["cppName"] + " *>(self)->unref();\n";
+      } else {
+        out = out + "    delete static_cast<" + cls["cppName"] + " *>(self);\n";
+      }
+      out = out + "  } catch (...) {\n  }\n}\n\n";
+    }
+    for m in cls["methods"] {
+      if (m["isCtor"] == true || m["isDtor"] == true) {
+        continue;
+      }
+      out = out + _cType(m["ret"]) + " " + _methodSymbol(bridge["prefix"], cls, m["name"]) + "(void *self";
+      if (len(m["params"]) != 0) {
+        out = out + ", " + _cParams(m["params"]);
+      }
+      out = out + ") {\n";
+      out = out + "  try {\n";
+      let call = "static_cast<" + (m["isConst"] == true ? "const " : "") + cls["cppName"] +
+      " *>(self)->" + m["name"] + "(" + _cppArgs(m["params"]) + ")";
+      out = out + _emitCallBody(m["ret"], m["retPolicy"], call);
+      out = out + _emitCatch(m["ret"]);
+    }
+  }
+  for f in bridge["functions"] {
+    out = out + _cType(f["ret"]) + " " + _functionSymbol(bridge["prefix"], f) + "(" +
+    _cParams(f["params"]) + ") {\n";
+    out = out + "  try {\n";
+    out = out + _emitCallBody(f["ret"], f["retPolicy"], f["cppName"] + "(" + _cppArgs(f["params"]) + ")");
+    out = out + _emitCatch(f["ret"]);
+  }
+  for object in bridge["objects"] {
+    for f in object["functions"] {
+      out = out + _cType(f["ret"]) + " " + _objectSymbol(bridge["prefix"], object, f) + "(" +
+      _cParams(f["params"]) + ") {\n";
+      out = out + "  try {\n";
+      out = out + _emitCallBody(f["ret"], f["retPolicy"], f["cppName"] + "(" + _cppArgs(f["params"]) + ")");
+      out = out + _emitCatch(f["ret"]);
+    }
+  }
+  out = out + "}  // extern \"C\"\n";
+  return out;
+}
+
+/** Generates the bridge from `descriptor`. */
+fn generate(descriptor: string, sourceName: string): map {
+  let parsed = _parse(descriptor);
+  if (parsed["ok"] != true) {
+    return {error: parsed["error"], text: "", shimHeader: "", shimSource: "",
+      classes: 0, methods: 0, functions: 0};
+  }
+  let bridge = parsed["bridge"];
+  var methods = 0;
+  for cls in bridge["classes"] {
+    methods = methods + len(cls["methods"]);
+  }
+  var functions = len(bridge["functions"]);
+  for object in bridge["objects"] {
+    functions = functions + len(object["functions"]);
+  }
+  var module = _emitModule(bridge, sourceName);
+  if (len(module) >= 2 && module[len(module) - 2] == "\n") {
+    module = module[0: len(module) - 1];
+  }
+  return {
+    error: "",
+    text: module,
+    shimHeader: _emitShimHeader(bridge, sourceName),
+    shimSource: _emitShimSource(bridge, sourceName),
+    classes: len(bridge["classes"]),
+    methods: methods,
+    functions: functions
+  };
+}

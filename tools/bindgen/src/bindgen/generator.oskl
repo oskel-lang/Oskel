@@ -1,0 +1,1482 @@
+/**
+ * The C-header binding generator.
+ *
+ * It reads a C header and writes Oskel `extern "C"` declarations. The output is
+ * an ordinary Oskel module the compiler already accepts, so nothing about the
+ * language or the bytecode changes. A declaration the vocabulary cannot
+ * express is written as a `// skipped:` comment instead of being
+ * mistranslated; a shape the selected destination cannot marshal is written
+ * commented out, with the compiler's own reason, so the module compiles
+ * everywhere and the signature stays there to uncomment.
+ *
+ * The port keeps the C++ implementation's wording line for line: the
+ * checked-in modules under `std/internal/` are compared byte for byte with the
+ * tool's output, so a message is part of the contract.
+ */
+
+import bindgen.lexer as lexer;
+import bindgen.text as text;
+import bindgen.ffi as ffi;
+
+const KIND_UNKNOWN = "unknown";
+const KIND_VOID = "void";
+const KIND_CHAR = "char";
+const KIND_INT = "int";
+const KIND_FLOAT = "float";
+const KIND_DOUBLE = "double";
+const KIND_BOOL = "bool";
+const KIND_STRUCT = "struct";
+
+/** A fresh `Base`: the type model of one C type. */
+fn _newBase(): map {
+  return {
+    kind: KIND_UNKNOWN, oskel: "", spelling: "", ok: true, reason: "",
+    plainChar: false, isCallback: false, callbackParams: [], callbackParamSpecs: [],
+    callbackReturn: "", callbackReturnsStruct: false, callbackReturnFields: [],
+    fields: [], anonymousStruct: false
+  };
+}
+
+/** A fresh `Spec`: the declaration specifier list. */
+fn _newSpec(): map {
+  return {
+    longCount: 0, shortCount: 0, isUnsigned: false, isSigned: false,
+    isStructTag: false, word: "", structFields: [], hasStructBody: false,
+    structProblem: "", isEnumTag: false
+  };
+}
+
+/** The compiler's view of a parsed type, as a `TypeSpec` map. */
+fn _specOf(base: map, fallback: string): map {
+  if (base["isCallback"] == true) {
+    return {
+      isCallback: true,
+      callbackParams: base["callbackParams"],
+      callbackParamSpecs: base["callbackParamSpecs"],
+      callbackReturn: base["callbackReturn"],
+      callbackReturnsStruct: base["callbackReturnsStruct"],
+      callbackReturnFields: base["callbackReturnFields"]
+    };
+  }
+  if (base["kind"] == KIND_STRUCT) {
+    return {isStruct: true, fields: base["fields"]};
+  }
+  return {scalarType: base["oskel"] == "" ? fallback : base["oskel"]};
+}
+
+/** The Oskel spelling of a callback type: `fn(P...): R`. */
+fn _callbackSpelling(cb: map): string {
+  var out = "fn(";
+  let params = cb["callbackParams"];
+  var i = 0;
+  while (i < len(params)) {
+    if (i != 0) {
+      out = out + ", ";
+    }
+    out = out + params[i];
+    i = i + 1;
+  }
+  out = out + "): ";
+  out = out + (cb["callbackReturn"] == "" ? "void" : cb["callbackReturn"]);
+  return out;
+}
+
+/** True for a calling-convention word. */
+fn _isCallingConvention(word: string): bool {
+  return word == "__stdcall" || word == "__cdecl" || word == "__fastcall" ||
+  word == "__thiscall" || word == "__vectorcall" || word == "_stdcall" ||
+  word == "_cdecl" || word == "WINAPI" || word == "APIENTRY" || word == "CALLBACK" ||
+  word == "PASCAL" || word == "NTAPI" || word == "STDMETHODCALLTYPE";
+}
+
+/** True for a qualifier or storage class the FFI vocabulary ignores. */
+fn _isIgnoredSpecifier(word: string): bool {
+  return word == "const" || word == "volatile" || word == "restrict" || word == "__restrict" ||
+  word == "__restrict__" || word == "extern" || word == "static" || word == "inline" ||
+  word == "__inline" || word == "__inline__" || word == "register" || word == "auto" ||
+  word == "_Noreturn" || word == "__forceinline" || word == "__const" ||
+  word == "__volatile__" || word == "_Atomic" || _isCallingConvention(word);
+}
+
+/** True for an FFI type name the vocabulary already knows. */
+fn _knownFfiName(name: string): bool {
+  return ffi.isKnownTypeName(name) && (ffi.isIntegerTypeName(name) || name == "size_t" ||
+  name == "float" || name == "double" || name == "bool" ||
+  name == "ptr" || name == "cstring");
+}
+
+/** Resolves a well-known `stdint.h`/`stddef.h` name without a typedef. */
+fn _resolveWellKnown(name: string): map {
+  var oskel = "";
+  if (name == "int8_t") { oskel = "int8"; }
+  else if (name == "int16_t") { oskel = "int16"; }
+  else if (name == "int32_t") { oskel = "int32"; }
+  else if (name == "int64_t") { oskel = "int64"; }
+  else if (name == "uint8_t") { oskel = "uint8"; }
+  else if (name == "uint16_t") { oskel = "uint16"; }
+  else if (name == "uint32_t") { oskel = "uint32"; }
+  else if (name == "uint64_t") { oskel = "uint64"; }
+  else if (name == "intptr_t") { oskel = "int64"; }
+  else if (name == "uintptr_t") { oskel = "uint64"; }
+  else if (name == "intmax_t") { oskel = "int64"; }
+  else if (name == "uintmax_t") { oskel = "uint64"; }
+  else if (name == "size_t") { oskel = "size_t"; }
+  else if (name == "ssize_t") { oskel = "int64"; }
+  else if (name == "ptrdiff_t") { oskel = "int64"; }
+  else if (name == "unsigned") { oskel = "uint32"; }
+  else if (name == "signed") { oskel = "int32"; }
+  else { return {ok: false}; }
+  var kind = KIND_INT;
+  if (oskel == "float") { kind = KIND_FLOAT; }
+  else if (oskel == "double") { kind = KIND_DOUBLE; }
+  else if (oskel == "bool") { kind = KIND_BOOL; }
+  return {ok: true, oskel: oskel, kind: kind, spelling: name};
+}
+
+// -------------------------------------------------------------------- parser
+
+/** The C-header parser and emitter. One instance parses one header. */
+class CHeaderParser {
+  tokens: array;
+  macroConstants: array;
+  sourceName: string;
+  target: string;
+  abi: string;
+  capsFull: map;
+  capsDest: map;
+  pos: int;
+  typedefs: map;
+  functions: array;
+  skipped: array;
+  emittedNames: map;
+  commentedDeclarations: int;
+  structTags: map;
+  structOrder: array;
+  enumConstants: array;
+  _enumEmitted: int = 0;
+  _macroEmitted: int = 0;
+
+  /** Creates a parser over already-tokenized `tokens`. */
+  fn init(tokens: array, macroConstants: array, sourceName: string, target: string, abi: string): void {
+    self.tokens = tokens;
+    self.macroConstants = macroConstants;
+    self.sourceName = sourceName == "" ? "input" : sourceName;
+    self.target = target;
+    self.abi = abi;
+    self.capsFull = ffi.fullCapabilities();
+    self.capsDest = ffi.capabilitiesForAbi(abi);
+    self.pos = 0;
+    self.typedefs = {};
+    self.functions = [];
+    self.skipped = [];
+    self.emittedNames = {};
+    self.commentedDeclarations = 0;
+    self.structTags = {};
+    self.structOrder = [];
+    self.enumConstants = [];
+  }
+
+  /** Parses the header and returns `{text, emitted, skipped, commented, structs, constants, macroConstants}`. */
+  fn run(): map {
+    while (!self.checkKind(lexer.KIND_EOF)) {
+      if (self.checkPunct("}")) {
+        self.advance();
+        continue;
+      }
+      if (self.checkIdent("extern") && self.peek(1)["kind"] == lexer.KIND_STR) {
+        self.advance();
+        self.advance();
+        self.matchPunct("{");
+        continue;
+      }
+      if (self.checkIdent("typedef")) {
+        self.parseTypedef();
+      } else {
+        self.parseFunctionOrVariable();
+      }
+    }
+    let text = self.emitHeader();
+    return {
+      text: text,
+      emitted: len(self.functions) - self.commentedDeclarations,
+      skipped: len(self.skipped),
+      commented: self.commentedDeclarations,
+      structs: len(self.structOrder),
+      constants: self._enumEmitted,
+      macroConstants: self._macroEmitted
+    };
+  }
+
+  // ---------------------------------------------------------------- helpers
+
+  /** The token `ahead` positions after the cursor. */
+  fn peek(ahead: int): map {
+    let index = self.pos + ahead;
+    if (index < len(self.tokens)) {
+      return self.tokens[index];
+    }
+    return self.tokens[len(self.tokens) - 1];
+  }
+
+  /** True when the cursor's token kind is `kind`. */
+  fn checkKind(kind: string): bool {
+    return self.peek(0)["kind"] == kind;
+  }
+
+  /** True when the cursor is the punctuation `value`. */
+  fn checkPunct(value: string): bool {
+    let token = self.peek(0);
+    return token["kind"] == lexer.KIND_PUNCT && token["text"] == value;
+  }
+
+  /** True when the cursor is the identifier `value`. */
+  fn checkIdent(value: string): bool {
+    let token = self.peek(0);
+    return token["kind"] == lexer.KIND_IDENT && token["text"] == value;
+  }
+
+  /** Consumes and returns the cursor's token. */
+  fn advance(): map {
+    if (self.pos + 1 < len(self.tokens)) {
+      self.pos = self.pos + 1;
+    }
+    return self.tokens[self.pos - 1];
+  }
+
+  /** Consumes `value` when it is the cursor, and reports whether it did. */
+  fn matchPunct(value: string): bool {
+    if (self.checkPunct(value)) {
+      self.advance();
+      return true;
+    }
+    return false;
+  }
+
+  /** Consumes `value` when it is the cursor, and reports whether it did. */
+  fn matchIdent(value: string): bool {
+    if (self.checkIdent(value)) {
+      self.advance();
+      return true;
+    }
+    return false;
+  }
+
+  /** Skips a balanced `{ ... }` (the cursor has not consumed the `{`). */
+  fn skipBraces(): void {
+    if (!self.matchPunct("{")) {
+      return;
+    }
+    var depth = 1;
+    while (!self.checkKind(lexer.KIND_EOF) && depth > 0) {
+      if (self.checkPunct("{")) {
+        depth = depth + 1;
+      }
+      if (self.checkPunct("}")) {
+        depth = depth - 1;
+      }
+      self.advance();
+    }
+  }
+
+  /** Skips a balanced `( ... )` (the cursor has not consumed the `(`). */
+  fn skipParens(): void {
+    if (!self.matchPunct("(")) {
+      return;
+    }
+    var depth = 1;
+    while (!self.checkKind(lexer.KIND_EOF) && depth > 0) {
+      if (self.checkPunct("(")) {
+        depth = depth + 1;
+      }
+      if (self.checkPunct(")")) {
+        depth = depth - 1;
+      }
+      self.advance();
+    }
+  }
+
+  /** Skips a balanced `[ ... ]` (the cursor has not consumed the `[`). */
+  fn skipBrackets(): void {
+    if (!self.matchPunct("[")) {
+      return;
+    }
+    var depth = 1;
+    while (!self.checkKind(lexer.KIND_EOF) && depth > 0) {
+      if (self.checkPunct("[")) {
+        depth = depth + 1;
+      }
+      if (self.checkPunct("]")) {
+        depth = depth - 1;
+      }
+      self.advance();
+    }
+  }
+
+  /** Consumes `__attribute__((...))` and `__declspec(...)` annotations. */
+  fn skipAnnotations(): void {
+    while (true) {
+      let token = self.peek(0);
+      if (token["kind"] != lexer.KIND_IDENT) {
+        return;
+      }
+      let word = token["text"];
+      if (word == "__attribute__" || word == "__attribute" || word == "__declspec" ||
+      word == "_Nullable" || word == "_Nonnull" || word == "__extension__" ||
+      word == "_CRTIMP") {
+        self.advance();
+        if (self.checkPunct("(")) {
+          self.skipParens();
+        }
+        continue;
+      }
+      return;
+    }
+  }
+
+  /** True for a type word the tool understands. */
+  fn isKnownTypeWord(word: string): bool {
+    if (word == "void" || word == "char" || word == "int" || word == "float" ||
+    word == "double" || word == "bool" || word == "_Bool") {
+      return true;
+    }
+    if (self.typedefs.has(word)) {
+      return true;
+    }
+    if (_resolveWellKnown(word)["ok"] == true) {
+      return true;
+    }
+    return _knownFfiName(word);
+  }
+
+  /** True when the next token means this word was a macro, not a type. */
+  fn looksLikeMacroPrefix(): bool {
+    let next = self.peek(1);
+    if (next["kind"] != lexer.KIND_IDENT) {
+      return false;
+    }
+    let word = next["text"];
+    return self.isKnownTypeWord(word) || word == "struct" || word == "union" ||
+    word == "enum" || word == "signed" || word == "unsigned" || word == "short" ||
+    word == "long";
+  }
+
+  /** True when `word` is a function-like macro used as a declaration prefix. */
+  fn looksLikeFunctionLikeMacro(word: string): bool {
+    if (self.isKnownTypeWord(word) || self.peek(1)["kind"] != lexer.KIND_PUNCT ||
+    self.peek(1)["text"] != "(") {
+      return false;
+    }
+    if (word == "__attribute__" || word == "__attribute" || word == "__declspec" ||
+    word == "__extension__" || word == "_CRTIMP") {
+      return false;
+    }
+    var depth = 0;
+    var a = 1;
+    while (true) {
+      let token = self.peek(a);
+      if (token["kind"] == lexer.KIND_EOF) {
+        return false;
+      }
+      if (token["kind"] == lexer.KIND_PUNCT && token["text"] == "(") {
+        depth = depth + 1;
+        a = a + 1;
+        continue;
+      }
+      if (token["kind"] == lexer.KIND_PUNCT && token["text"] == ")") {
+        depth = depth - 1;
+        if (depth == 0) {
+          return self.peek(a + 1)["kind"] == lexer.KIND_IDENT;
+        }
+        a = a + 1;
+        continue;
+      }
+      a = a + 1;
+    }
+  }
+
+  /** Reads a declaration specifier list. */
+  fn parseSpecifiers(): map {
+    let spec = _newSpec();
+    while (true) {
+      self.skipAnnotations();
+      let token = self.peek(0);
+      if (token["kind"] != lexer.KIND_IDENT) {
+        break;
+      }
+      let word = token["text"];
+      if (_isIgnoredSpecifier(word)) {
+        self.advance();
+        continue;
+      }
+      if (word == "signed") {
+        spec["isSigned"] = true;
+        self.advance();
+        continue;
+      }
+      if (word == "unsigned") {
+        spec["isUnsigned"] = true;
+        self.advance();
+        continue;
+      }
+      if (word == "short") {
+        spec["shortCount"] = spec["shortCount"] + 1;
+        self.advance();
+        continue;
+      }
+      if (word == "long") {
+        spec["longCount"] = spec["longCount"] + 1;
+        self.advance();
+        continue;
+      }
+      if (word == "struct" || word == "union" || word == "enum") {
+        let tagKeyword = word;
+        self.advance();
+        var tag = "";
+        if (self.checkKind(lexer.KIND_IDENT)) {
+          tag = self.advance()["text"];
+        }
+        if (tagKeyword == "enum") {
+          spec["isEnumTag"] = true;
+          spec["word"] = tag == "" ? "enum" : "enum " + tag;
+          if (self.checkPunct("{")) {
+            self.parseEnumBody();
+          }
+          continue;
+        }
+        spec["isStructTag"] = true;
+        spec["word"] = tagKeyword + (tag == "" ? "" : " " + tag);
+        if (self.checkPunct("{")) {
+          if (tagKeyword == "union") {
+            self.skipBraces();
+            spec["hasStructBody"] = true;
+            spec["structProblem"] = "a C union is a memory layout with overlapping members, which the Oskel `struct` (a map of whole scalars) cannot express";
+          } else {
+            let body = self.parseStructBody();
+            spec["structFields"] = body["fields"];
+            spec["structProblem"] = body["problem"];
+            spec["hasStructBody"] = true;
+          }
+          self.recordStruct(tag, spec["structFields"], spec["structProblem"]);
+        } else if (tag != "") {
+          if (self.structTags.has(tag)) {
+            spec["hasStructBody"] = true;
+            spec["structFields"] = self.structTags[tag]["fields"];
+            spec["structProblem"] = self.structTags[tag]["problem"];
+          }
+        }
+        continue;
+      }
+      if (spec["word"] == "") {
+        let haveModifiers = spec["isUnsigned"] == true || spec["isSigned"] == true ||
+        spec["longCount"] > 0 || spec["shortCount"] > 0;
+        if (!self.isKnownTypeWord(word)) {
+          if (!haveModifiers && self.looksLikeMacroPrefix()) {
+            self.advance();
+            continue;
+          }
+          if (haveModifiers && (self.peek(1)["kind"] == lexer.KIND_IDENT ||
+          (self.peek(1)["kind"] == lexer.KIND_PUNCT &&
+          self.peek(1)["text"] == "*"))) {
+            spec["word"] = word;
+            self.advance();
+            continue;
+          }
+          if (haveModifiers) {
+            break;
+          }
+        }
+        spec["word"] = word;
+        self.advance();
+        continue;
+      }
+      break;
+    }
+    return spec;
+  }
+
+  /** The C tag of a `struct` specifier, or "" for an anonymous body. */
+  fn structNameOf(spec: map): string {
+    let word = spec["word"];
+    if (len(word) >= 7 && word[0: 7] == "struct ") {
+      return word[7: len(word)];
+    }
+    return "";
+  }
+
+  /** Records a struct's layout once, so a bare reference reuses it. */
+  fn recordStruct(name: string, fields: array, problem: string): void {
+    if (name == "") {
+      return;
+    }
+    if (self.structTags.has(name)) {
+      return;
+    }
+    var finalProblem = problem;
+    if (finalProblem == "") {
+      let layout = ffi.buildStructLayout(fields, 0);
+      if (layout["ok"] != true) {
+        finalProblem = layout["reason"];
+      }
+    }
+    self.structTags[name] = {fields: fields, problem: finalProblem, defined: true};
+    if (finalProblem == "") {
+      self.structOrder.push(name);
+    }
+  }
+
+  /** Reads a `{ field; ... }` body into the FFI field list. */
+  fn parseStructBody(): map {
+    self.advance();
+    var problem = "";
+    let out = [];
+    while (!self.checkKind(lexer.KIND_EOF) && !self.checkPunct("}")) {
+      if (self.checkPunct(";")) {
+        self.advance();
+        continue;
+      }
+      let fieldType = self.parsePointers(self.baseFromSpec(self.parseSpecifiers()));
+      var name = "";
+      if (self.checkKind(lexer.KIND_IDENT)) {
+        name = self.advance()["text"];
+      }
+      if (self.checkPunct("[")) {
+        self.skipBrackets();
+        if (problem == "") {
+          problem = "an array field ('" + name +
+          "') is not expressible in the Oskel `struct`, whose fields are whole scalars";
+        }
+      }
+      if (self.checkPunct(":")) {
+        while (!self.checkKind(lexer.KIND_EOF) && !self.checkPunct(";") && !self.checkPunct(",")) {
+          self.advance();
+        }
+        if (problem == "") {
+          problem = "a bitfield ('" + name +
+          "') is not expressible in the Oskel `struct`, whose fields are whole scalars " +
+          "at natural alignment";
+        }
+      }
+      while (true) {
+        if (fieldType["ok"] != true && problem == "") {
+          problem = "field '" + name + "': " + self.quoteReason(fieldType);
+        } else if (fieldType["ok"] == true && fieldType["kind"] == KIND_STRUCT &&
+        fieldType["oskel"] == "" && problem == "") {
+          problem = "field '" + name +
+          "' is an anonymous struct, which has no name to spell in the Oskel declaration";
+        } else if (fieldType["ok"] == true && problem == "") {
+          var field = {name: name, type: fieldType["oskel"]};
+          if (fieldType["kind"] == KIND_STRUCT) {
+            field["fields"] = fieldType["fields"];
+          }
+          out.push(field);
+        }
+        if (self.matchPunct(",")) {
+          if (self.checkKind(lexer.KIND_IDENT)) {
+            name = self.advance()["text"];
+          }
+          continue;
+        }
+        break;
+      }
+      if (!self.matchPunct(";")) {
+        while (!self.checkKind(lexer.KIND_EOF) && !self.checkPunct(";") && !self.checkPunct("}")) {
+          self.advance();
+        }
+        self.matchPunct(";");
+      }
+    }
+    self.matchPunct("}");
+    return {fields: out, problem: problem};
+  }
+
+  /** Reads `{ NAME [= value], ... }` and records each member as a constant. */
+  fn parseEnumBody(): void {
+    self.advance();
+    var next = 0;
+    while (!self.checkKind(lexer.KIND_EOF) && !self.checkPunct("}")) {
+      if (!self.checkKind(lexer.KIND_IDENT)) {
+        self.advance();
+        continue;
+      }
+      let name = self.advance()["text"];
+      var value = next;
+      if (self.matchPunct("=")) {
+        let negate = self.matchPunct("-");
+        if (self.checkKind(lexer.KIND_NUMBER)) {
+          let spelling = self.advance()["text"];
+          let parsed = _parseCInteger(spelling);
+          if (parsed["ok"] == true) {
+            value = negate ? -parsed["value"] : parsed["value"];
+          }
+        } else {
+          while (!self.checkKind(lexer.KIND_EOF) && !self.checkPunct(",") && !self.checkPunct("}")) {
+            self.advance();
+          }
+        }
+      }
+      next = value + 1;
+      self.enumConstants.push({name: name, value: value});
+      if (!self.matchPunct(",")) {
+        break;
+      }
+    }
+    self.matchPunct("}");
+  }
+
+  /** The Oskel type and spelling of a `long`/`long long` integer. */
+  fn longOskel(isUnsigned: bool, longCount: int): map {
+    let isLongLong = longCount >= 2;
+    let wide = isLongLong || self.target == "lp64";
+    let spelling = (isUnsigned ? "unsigned " : "") + (isLongLong ? "long long" : "long");
+    let oskel = wide ? (isUnsigned ? "uint64" : "int64") : (isUnsigned ? "uint32" : "int32");
+    return {oskel: oskel, spelling: spelling};
+  }
+
+  /** Turns a specifier list into a `Base`. */
+  fn baseFromSpec(spec: map): map {
+    let base = _newBase();
+    base["spelling"] = spec["word"];
+    if (spec["isEnumTag"] == true) {
+      base["kind"] = KIND_INT;
+      base["oskel"] = "int32";
+      base["spelling"] = spec["word"];
+      return base;
+    }
+    if (spec["isStructTag"] == true) {
+      base["kind"] = KIND_STRUCT;
+      base["spelling"] = spec["word"];
+      if (spec["structProblem"] != "") {
+        base["ok"] = false;
+        base["reason"] = "'" + spec["word"] + "': " + spec["structProblem"];
+        return base;
+      }
+      if (spec["hasStructBody"] != true) {
+        base["ok"] = false;
+        base["reason"] = "'" + spec["word"] +
+        "' is used by value but its definition is not in this header, so its " +
+        "layout is unknown";
+        return base;
+      }
+      let name = self.structNameOf(spec);
+      if (name == "") {
+        base["ok"] = true;
+        base["anonymousStruct"] = true;
+        base["fields"] = spec["structFields"];
+        return base;
+      }
+      base["ok"] = true;
+      base["oskel"] = name;
+      base["fields"] = spec["structFields"];
+      self.recordStruct(name, spec["structFields"], spec["structProblem"]);
+      return base;
+    }
+    let word = spec["word"];
+    if (word == "") {
+      base["kind"] = KIND_INT;
+      if (spec["shortCount"] > 0) {
+        base["oskel"] = spec["isUnsigned"] == true ? "uint16" : "int16";
+        base["spelling"] = "short";
+      } else if (spec["longCount"] > 0) {
+        let info = self.longOskel(spec["isUnsigned"] == true, spec["longCount"]);
+        base["oskel"] = info["oskel"];
+        base["spelling"] = info["spelling"];
+      } else {
+        base["oskel"] = spec["isUnsigned"] == true ? "uint32" : "int32";
+        base["spelling"] = "int";
+      }
+      return base;
+    }
+    if (word == "void") {
+      base["kind"] = KIND_VOID;
+      base["oskel"] = "void";
+      return base;
+    }
+    if (word == "char") {
+      base["kind"] = KIND_CHAR;
+      base["plainChar"] = spec["isSigned"] != true && spec["isUnsigned"] != true;
+      base["oskel"] = spec["isUnsigned"] == true ? "uint8" : "int8";
+      base["spelling"] = spec["isUnsigned"] == true ? "unsigned char" : (spec["isSigned"] == true ? "signed char" : "char");
+      return base;
+    }
+    if (word == "int") {
+      base["kind"] = KIND_INT;
+      if (spec["shortCount"] > 0) {
+        base["oskel"] = spec["isUnsigned"] == true ? "uint16" : "int16";
+        base["spelling"] = (spec["isUnsigned"] == true ? "unsigned " : "") + "short";
+      } else if (spec["longCount"] > 0) {
+        let info = self.longOskel(spec["isUnsigned"] == true, spec["longCount"]);
+        base["oskel"] = info["oskel"];
+        base["spelling"] = info["spelling"];
+      } else {
+        base["oskel"] = spec["isUnsigned"] == true ? "uint32" : "int32";
+        base["spelling"] = (spec["isUnsigned"] == true ? "unsigned " : "") + "int";
+      }
+      return base;
+    }
+    if (word == "float") {
+      base["kind"] = KIND_FLOAT;
+      base["oskel"] = "float";
+      return base;
+    }
+    if (word == "double") {
+      if (spec["longCount"] > 0) {
+        base["ok"] = false;
+        base["reason"] = "'long double' is not in the FFI vocabulary";
+        return base;
+      }
+      base["kind"] = KIND_DOUBLE;
+      base["oskel"] = "double";
+      return base;
+    }
+    if (word == "bool" || word == "_Bool") {
+      base["kind"] = KIND_BOOL;
+      base["oskel"] = "bool";
+      return base;
+    }
+    if (self.typedefs.has(word)) {
+      return self.typedefs[word].clone();
+    }
+    if (word == "wchar_t") {
+      base["kind"] = KIND_INT;
+      base["oskel"] = self.target == "llp64" ? "uint16" : "int32";
+      base["spelling"] = "wchar_t";
+      return base;
+    }
+    let wellKnown = _resolveWellKnown(word);
+    if (wellKnown["ok"] == true) {
+      base["kind"] = wellKnown["kind"];
+      base["oskel"] = wellKnown["oskel"];
+      base["spelling"] = word;
+      return base;
+    }
+    if (_knownFfiName(word)) {
+      if (word == "float") {
+        base["kind"] = KIND_FLOAT;
+      } else if (word == "double") {
+        base["kind"] = KIND_DOUBLE;
+      } else if (word == "bool") {
+        base["kind"] = KIND_BOOL;
+      } else {
+        base["kind"] = KIND_INT;
+      }
+      base["oskel"] = word;
+      return base;
+    }
+    base["ok"] = false;
+    base["reason"] = "'" + word + "' is not a known type";
+    return base;
+  }
+
+  /** Reads `*` and the qualifiers around them and applies pointer-ness. */
+  fn parsePointers(base: map): map {
+    let result = base.clone();
+    var stars = 0;
+    while (true) {
+      self.skipAnnotations();
+      if (self.checkIdent("const") || self.checkIdent("volatile") || self.checkIdent("restrict") ||
+      self.checkIdent("__restrict")) {
+        self.advance();
+        continue;
+      }
+      if (self.matchPunct("*")) {
+        stars = stars + 1;
+        continue;
+      }
+      break;
+    }
+    if (stars == 0) {
+      return result;
+    }
+    if (result["isCallback"] == true) {
+      result["isCallback"] = false;
+      result["callbackParams"] = [];
+      result["callbackReturn"] = "";
+    }
+    if (result["kind"] == KIND_VOID) {
+      result["kind"] = KIND_UNKNOWN;
+      result["ok"] = true;
+      result["oskel"] = "ptr";
+      result["spelling"] = "void *";
+      return result;
+    }
+    if (result["kind"] == KIND_CHAR && result["plainChar"] == true && stars == 1) {
+      result["kind"] = KIND_UNKNOWN;
+      result["ok"] = true;
+      result["oskel"] = "cstring";
+      result["spelling"] = "char *";
+      return result;
+    }
+    result["kind"] = KIND_UNKNOWN;
+    result["ok"] = true;
+    result["oskel"] = "ptr";
+    result["spelling"] = result["spelling"] + " *";
+    return result;
+  }
+
+  /** True when the cursor's `(` opens a function-pointer declarator. */
+  fn looksLikeFunctionPointer(): bool {
+    if (!self.checkPunct("(")) {
+      return false;
+    }
+    var a = 1;
+    while (true) {
+      let token = self.peek(a);
+      if (token["kind"] == lexer.KIND_EOF) {
+        return false;
+      }
+      if (token["kind"] == lexer.KIND_PUNCT && token["text"] == ")") {
+        return false;
+      }
+      if (token["kind"] == lexer.KIND_PUNCT && token["text"] == "*") {
+        return true;
+      }
+      a = a + 1;
+    }
+  }
+
+  /** Starts a callback from its already-parsed return type. */
+  fn callbackFromReturn(returnBase: map): map {
+    let cb = _newBase();
+    cb["isCallback"] = true;
+    if (returnBase["ok"] != true) {
+      cb["ok"] = false;
+      cb["reason"] = returnBase["reason"];
+    } else if (returnBase["isCallback"] == true) {
+      cb["ok"] = false;
+      cb["reason"] = "a callback cannot return a callback";
+    } else if (returnBase["kind"] == KIND_VOID) {
+      cb["callbackReturn"] = "void";
+    } else if (returnBase["kind"] == KIND_STRUCT) {
+      if (returnBase["anonymousStruct"] == true) {
+        cb["ok"] = false;
+        cb["reason"] = "an anonymous 'struct' has no name to spell in a signature";
+      } else {
+        cb["callbackReturn"] = returnBase["oskel"];
+        cb["callbackReturnsStruct"] = true;
+        cb["callbackReturnFields"] = returnBase["fields"];
+      }
+    } else {
+      cb["callbackReturn"] = returnBase["oskel"] == "" ? "int32" : returnBase["oskel"];
+    }
+    return cb;
+  }
+
+  /** Parses a callback's parameter list `( P, P, ... )`. */
+  fn parseCallbackParams(input: map): map {
+    let cb = input;
+    if (!self.checkPunct("(")) {
+      return cb;
+    }
+    self.advance();
+    if (self.checkIdent("void") && self.peek(1)["kind"] == lexer.KIND_PUNCT &&
+    self.peek(1)["text"] == ")") {
+      self.advance();
+    } else if (!self.checkPunct(")")) {
+      while (true) {
+        if (self.checkKind(lexer.KIND_ELLIPSIS)) {
+          if (cb["ok"] == true) {
+            cb["ok"] = false;
+            cb["reason"] = "a C variadic callback is not expressible in the FFI vocabulary";
+          }
+          self.advance();
+          break;
+        }
+        var p = self.parsePointers(self.baseFromSpec(self.parseSpecifiers()));
+        if (self.checkPunct("(")) {
+          if (cb["ok"] == true) {
+            cb["ok"] = false;
+            cb["reason"] = "a callback that takes a callback is not expressible in the FFI vocabulary";
+          }
+          self.skipParens();
+        } else if (self.checkPunct("[")) {
+          while (self.checkPunct("[")) {
+            self.skipBrackets();
+          }
+          p["ok"] = true;
+          p["kind"] = KIND_UNKNOWN;
+          p["oskel"] = "ptr";
+        }
+        if (self.checkKind(lexer.KIND_IDENT)) {
+          self.advance();
+        }
+        if (p["anonymousStruct"] == true && cb["ok"] == true) {
+          cb["ok"] = false;
+          cb["reason"] = "an anonymous 'struct' has no name to spell in a signature";
+        }
+        if (p["ok"] != true && cb["ok"] == true) {
+          cb["ok"] = false;
+          cb["reason"] = p["reason"] == "" ? "a callback parameter type is not expressible in the FFI vocabulary" : p["reason"];
+        }
+        if (cb["ok"] == true) {
+          cb["callbackParams"].push(p["oskel"] == "" ? "int32" : p["oskel"]);
+          cb["callbackParamSpecs"].push(_specOf(p, "int32"));
+        }
+        if (!self.matchPunct(",")) {
+          break;
+        }
+      }
+    }
+    if (self.checkPunct(")")) {
+      self.advance();
+    }
+    if (cb["ok"] == true) {
+      cb["spelling"] = _callbackSpelling(cb);
+    }
+    return cb;
+  }
+
+  /** Parses a C function-pointer declarator into a callback `Base`. */
+  fn parseCallbackDeclarator(returnBase: map): map {
+    var stars = 0;
+    self.advance();
+    while (true) {
+      if (self.matchPunct("*")) {
+        stars = stars + 1;
+        continue;
+      }
+      if (self.checkIdent("const") || self.checkIdent("volatile") || self.checkIdent("restrict") ||
+      (self.checkKind(lexer.KIND_IDENT) && _isCallingConvention(self.peek(0)["text"]))) {
+        self.advance();
+        continue;
+      }
+      break;
+    }
+    var name = "";
+    if (self.checkKind(lexer.KIND_IDENT)) {
+      name = self.advance()["text"];
+    }
+    var isArray = false;
+    while (self.checkPunct("[")) {
+      self.skipBrackets();
+      isArray = true;
+    }
+    if (self.checkPunct(")")) {
+      self.advance();
+    }
+    if (stars != 1 || isArray) {
+      let pointer = _newBase();
+      pointer["kind"] = KIND_UNKNOWN;
+      pointer["ok"] = true;
+      pointer["oskel"] = "ptr";
+      pointer["spelling"] = "void *";
+      return {base: pointer, name: name};
+    }
+    var cb = self.callbackFromReturn(returnBase);
+    cb = self.parseCallbackParams(cb);
+    return {base: cb, name: name};
+  }
+
+  /** Parses one `typedef` declaration. */
+  fn parseTypedef(): void {
+    self.advance(); // `typedef`
+    let spec = self.parseSpecifiers();
+    let base = self.baseFromSpec(spec);
+    while (true) {
+      var declarator = base.clone();
+      var name = "";
+      if (self.checkPunct("(") && self.looksLikeFunctionPointer()) {
+        let parsed = self.parseCallbackDeclarator(base);
+        declarator = parsed["base"];
+        name = parsed["name"];
+      } else if (self.checkPunct("(")) {
+        self.advance(); // `(`
+        while (self.matchPunct("*")) {
+        }
+        if (self.checkKind(lexer.KIND_IDENT)) {
+          name = self.advance()["text"];
+        }
+        self.skipParens();
+        if (self.checkPunct("(")) {
+          self.skipParens(); // the parameter list
+        }
+        declarator["ok"] = false;
+        declarator["kind"] = KIND_UNKNOWN;
+        declarator["reason"] = (name == "" ? "a parenthesized typedef" : "'" + name + "'") +
+        " is not expressible in the FFI vocabulary";
+      } else {
+        declarator = self.parsePointers(base);
+        if (self.checkKind(lexer.KIND_IDENT)) {
+          name = self.advance()["text"];
+        }
+        if (declarator["anonymousStruct"] == true && name != "") {
+          declarator["anonymousStruct"] = false;
+          declarator["oskel"] = name;
+          declarator["spelling"] = "struct " + name;
+          self.recordStruct(name, declarator["fields"], "");
+        }
+        while (self.checkPunct("[")) {
+          self.skipBrackets();
+          declarator["ok"] = true;
+          declarator["kind"] = KIND_UNKNOWN;
+          declarator["oskel"] = "ptr";
+        }
+      }
+      if (name != "") {
+        self.typedefs[name] = declarator;
+      }
+      if (!self.matchPunct(",")) {
+        break;
+      }
+    }
+    self.skipToSemicolon();
+  }
+
+  /** The declared name, best-effort, for a skip message. */
+  fn declaratorName(): string {
+    let line = self.peek(0)["kind"] == lexer.KIND_EOF ? 0 : self.peek(0)["line"];
+    var name = "";
+    var sawStar = false;
+    var a = 0;
+    while (true) {
+      let token = self.peek(a);
+      if (token["kind"] == lexer.KIND_EOF) {
+        break;
+      }
+      if (token["line"] != line) {
+        break;
+      }
+      if (token["kind"] == lexer.KIND_PUNCT && token["text"] == ";") {
+        break;
+      }
+      if (token["kind"] == lexer.KIND_PUNCT && token["text"] == "*") {
+        sawStar = true;
+        a = a + 1;
+        continue;
+      }
+      if (token["kind"] != lexer.KIND_IDENT) {
+        a = a + 1;
+        continue;
+      }
+      if (_isIgnoredSpecifier(token["text"]) || token["text"] == "void" ||
+      self.isKnownTypeWord(token["text"])) {
+        a = a + 1;
+        continue;
+      }
+      name = token["text"];
+      if (sawStar) {
+        break;
+      }
+      a = a + 1;
+    }
+    return name == "" ? "(unnamed)" : name;
+  }
+
+  /** Skips to the next top-level `;`, honoring nested parens and braces. */
+  fn skipToSemicolon(): void {
+    var parenDepth = 0;
+    var braceDepth = 0;
+    while (!self.checkKind(lexer.KIND_EOF)) {
+      if (self.checkPunct("{")) {
+        braceDepth = braceDepth + 1;
+      }
+      if (self.checkPunct("}")) {
+        if (braceDepth == 0) {
+          return;
+        }
+        braceDepth = braceDepth - 1;
+      }
+      if (self.checkPunct("(")) {
+        parenDepth = parenDepth + 1;
+      }
+      if (self.checkPunct(")")) {
+        if (parenDepth > 0) {
+          parenDepth = parenDepth - 1;
+        }
+      }
+      if (self.checkPunct(";") && parenDepth == 0 && braceDepth == 0) {
+        self.advance();
+        return;
+      }
+      self.advance();
+    }
+  }
+
+  /** Parses a function or variable declaration. */
+  fn parseFunctionOrVariable(): void {
+    if (self.checkKind(lexer.KIND_IDENT) && self.looksLikeFunctionLikeMacro(self.peek(0)["text"])) {
+      let macro = self.peek(0)["text"];
+      self.skipToSemicolon();
+      self.skipped.push("(declaration prefixed by '" + macro +
+      "(...)', which the tool cannot expand; preprocess the header)");
+      return;
+    }
+    let spec = self.parseSpecifiers();
+    let base = self.baseFromSpec(spec);
+    var returnType = self.parsePointers(base);
+    if (returnType["anonymousStruct"] == true) {
+      returnType["ok"] = false;
+      returnType["reason"] = "an anonymous 'struct' has no name to spell in a signature";
+    }
+    if (!self.checkKind(lexer.KIND_IDENT)) {
+      if (returnType["ok"] != true && spec["isStructTag"] != true) {
+        let name = self.declaratorName();
+        self.skipToSemicolon();
+        self.skipped.push(name + ": return type " + self.quoteReason(returnType));
+        return;
+      }
+      if (self.checkPunct("(")) {
+        var ahead = 1;
+        while (self.peek(ahead)["kind"] == lexer.KIND_PUNCT && self.peek(ahead)["text"] == "*") {
+          ahead = ahead + 1;
+        }
+        if (self.peek(ahead)["kind"] == lexer.KIND_IDENT &&
+        self.peek(ahead + 1)["kind"] == lexer.KIND_PUNCT &&
+        self.peek(ahead + 1)["text"] == "(") {
+          let innerName = self.peek(ahead)["text"];
+          self.skipToSemicolon();
+          self.skipped.push(innerName +
+          ": returns a callback, which the FFI vocabulary does not accept as a return type");
+          return;
+        }
+      }
+      self.skipToSemicolon();
+      return;
+    }
+    let name = self.peek(0)["text"];
+    let nameLine = self.peek(0)["line"];
+    self.advance(); // the name
+    if (!self.checkPunct("(")) {
+      self.skipToSemicolon();
+      return;
+    }
+    let parsedParams = self.parseParamList();
+    let params = parsedParams["params"];
+    let variadic = parsedParams["variadic"];
+    let paramProblem = parsedParams["problem"];
+    self.skipAnnotations();
+    if (self.checkPunct("{")) {
+      self.skipBraces();
+      return;
+    }
+    self.skipToSemicolon();
+    if (self.isOskelKeyword(name)) {
+      self.skipped.push(name + ": '" + name +
+      "' is a reserved Oskel keyword, so it cannot be a binding name");
+      return;
+    }
+    if (returnType["ok"] != true) {
+      self.skipped.push(name + ": return type " + self.quoteReason(returnType));
+      return;
+    }
+    if (returnType["isCallback"] == true) {
+      self.skipped.push(name +
+      ": returns a callback, which the FFI vocabulary does not accept as a return type");
+      return;
+    }
+    if (paramProblem != "") {
+      self.skipped.push(name + ": " + paramProblem);
+      return;
+    }
+    let paramSpecs = [];
+    for param in params {
+      paramSpecs.push(param["spec"]);
+    }
+    let returnSpec = _specOf(returnType, "void");
+    let vocabularyProblem = ffi.validateSignature(paramSpecs, returnSpec, variadic, self.capsFull);
+    if (vocabularyProblem != "") {
+      self.skipped.push(name + ": " + vocabularyProblem);
+      return;
+    }
+    let note = ffi.validateSignature(paramSpecs, returnSpec, variadic, self.capsDest);
+    if (self.emittedNames.has(name)) {
+      self.skipped.push(name + ": already declared above");
+      return;
+    }
+    self.emittedNames[name] = true;
+    if (note != "") {
+      self.commentedDeclarations = self.commentedDeclarations + 1;
+    }
+    self.functions.push({
+      name: name,
+      params: params,
+      variadic: variadic,
+      returnType: returnType["oskel"] == "" ? "void" : returnType["oskel"],
+      line: nameLine,
+      commentedNote: note
+    });
+  }
+
+  /** Parses a parameter list into `{params, variadic, problem}`. */
+  fn parseParamList(): map {
+    self.advance(); // `(`
+    let out = [];
+    var variadic = false;
+    var problem = "";
+    if (self.checkPunct(")")) {
+      self.advance();
+      return {params: out, variadic: variadic, problem: problem};
+    }
+    if (self.checkIdent("void") && self.peek(1)["kind"] == lexer.KIND_PUNCT &&
+    self.peek(1)["text"] == ")") {
+      self.advance();
+      self.advance();
+      return {params: out, variadic: variadic, problem: problem};
+    }
+    var index = 0;
+    while (true) {
+      if (self.checkKind(lexer.KIND_ELLIPSIS)) {
+        self.advance();
+        variadic = true;
+        break;
+      }
+      var base = self.parsePointers(self.baseFromSpec(self.parseSpecifiers()));
+      var paramName = "";
+      var callbackDeclarator = false;
+      if (self.checkPunct("(") && self.looksLikeFunctionPointer()) {
+        let parsed = self.parseCallbackDeclarator(base);
+        base = parsed["base"];
+        callbackDeclarator = true;
+        if (parsed["name"] != "") {
+          paramName = parsed["name"];
+        }
+        if (base["ok"] != true && problem == "") {
+          problem = base["reason"] == "" ? "a callback parameter is not expressible in the FFI vocabulary" : base["reason"];
+        }
+      } else if (self.checkPunct("(")) {
+        var ahead = 1;
+        while (self.peek(ahead)["kind"] == lexer.KIND_IDENT &&
+        (self.peek(ahead)["text"] == "const" || self.peek(ahead)["text"] == "volatile" ||
+        self.peek(ahead)["text"] == "restrict")) {
+          ahead = ahead + 1;
+        }
+        let namedFunctionType =
+        self.peek(ahead)["kind"] == lexer.KIND_IDENT &&
+        self.peek(ahead + 1)["kind"] == lexer.KIND_PUNCT &&
+        self.peek(ahead + 1)["text"] == ")" &&
+        self.peek(ahead + 2)["kind"] == lexer.KIND_PUNCT &&
+        self.peek(ahead + 2)["text"] == "(";
+        if (namedFunctionType) {
+          self.advance(); // `(`
+          paramName = self.advance()["text"];
+          self.advance(); // `)`
+          var cb = self.callbackFromReturn(base);
+          cb = self.parseCallbackParams(cb);
+          base = cb;
+          callbackDeclarator = true;
+          if (base["ok"] != true && problem == "") {
+            problem = base["reason"];
+          }
+        } else {
+          if (problem == "") {
+            problem = "a parenthesized declarator is not generated yet";
+          }
+          self.skipParens();
+        }
+      }
+      if (!callbackDeclarator) {
+        if (self.checkKind(lexer.KIND_IDENT)) {
+          paramName = self.advance()["text"];
+        }
+        if (self.checkPunct("(") && base["isCallback"] != true) {
+          var cb = self.callbackFromReturn(base);
+          cb = self.parseCallbackParams(cb);
+          base = cb;
+          callbackDeclarator = true;
+          if (base["ok"] != true && problem == "") {
+            problem = base["reason"];
+          }
+        }
+        if (self.checkPunct("[")) {
+          while (self.checkPunct("[")) {
+            self.skipBrackets();
+          }
+          base["ok"] = true;
+          base["kind"] = KIND_UNKNOWN;
+          base["oskel"] = "ptr";
+          base["isCallback"] = false;
+          base["callbackParams"] = [];
+          base["callbackReturn"] = "";
+        }
+      }
+      if (base["anonymousStruct"] == true) {
+        base["ok"] = false;
+        base["reason"] = "an anonymous 'struct' has no name to spell in a signature";
+      }
+      if (base["ok"] != true && problem == "") {
+        problem = "parameter type " + self.quoteReason(base);
+      }
+      if (paramName == "") {
+        paramName = "a" + str(index);
+      }
+      let paramType = base["isCallback"] == true ? _callbackSpelling(base) : (base["oskel"] == "" ? "int32" : base["oskel"]);
+      out.push({name: paramName, type: paramType, spec: _specOf(base, "int32")});
+      index = index + 1;
+      if (!self.matchPunct(",")) {
+        break;
+      }
+    }
+    if (self.checkPunct(")")) {
+      self.advance();
+    }
+    return {params: out, variadic: variadic, problem: problem};
+  }
+
+  /** Renders the module text and records the emission tallies. */
+  fn emitHeader(): string {
+    let lines = [];
+    lines.push("// Generated by bindgen from " + self.sourceName + ". Do not edit by hand.");
+    lines.push("//");
+    lines.push("// C declarations translated to the Oskel FFI vocabulary (PHASE 6.6).");
+    lines.push("// A declaration the vocabulary cannot express is listed as a");
+    lines.push("// '// skipped:' comment instead of being mistranslated.");
+    lines.push("//");
+    lines.push("// The AOT backend resolves these symbols in hosted mode");
+    lines.push("// (`oskel build --mode hosted`); the development engine resolves them");
+    lines.push("// through `Platform::lookupSymbol`.");
+    lines.push("");
+    for name in self.structOrder {
+      let fields = self.structTags[name]["fields"];
+      lines.push("struct " + name + " {");
+      for field in fields {
+        lines.push("  " + field["name"] + ": " + field["type"] + ";");
+      }
+      lines.push("}");
+      lines.push("");
+    }
+    var macroConstants = 0;
+    for constant in self.macroConstants {
+      if (self.isOskelKeyword(constant["name"])) {
+        continue;
+      }
+      if (self.emittedNames.has(constant["name"])) {
+        continue;
+      }
+      self.emittedNames[constant["name"]] = true;
+      lines.push("let " + constant["name"] + " = " + constant["value"] + ";");
+      macroConstants = macroConstants + 1;
+    }
+    if (macroConstants > 0) {
+      lines.push("");
+    }
+    var enumConstants = 0;
+    for constant in self.enumConstants {
+      if (self.isOskelKeyword(constant["name"])) {
+        continue;
+      }
+      if (self.emittedNames.has(constant["name"])) {
+        continue;
+      }
+      self.emittedNames[constant["name"]] = true;
+      lines.push("let " + constant["name"] + " = " + str(constant["value"]) + ";");
+      enumConstants = enumConstants + 1;
+    }
+    if (enumConstants > 0) {
+      lines.push("");
+    }
+    lines.push("extern \"C\" {");
+    for entry in self.functions {
+      let isCommented = entry["commentedNote"] != "";
+      var line = (isCommented ? "  // " : "  ") + "fn " + entry["name"] + "(";
+      let params = entry["params"];
+      var i = 0;
+      while (i < len(params)) {
+        if (i != 0) {
+          line = line + ", ";
+        }
+        line = line + params[i]["name"] + ": " + params[i]["type"];
+        i = i + 1;
+      }
+      if (entry["variadic"] == true) {
+        if (len(params) > 0) {
+          line = line + ", ";
+        }
+        line = line + "...";
+      }
+      line = line + "): " + entry["returnType"] + ";";
+      if (isCommented) {
+        line = line + "  // " + entry["commentedNote"];
+      }
+      lines.push(line);
+    }
+    for note in self.skipped {
+      lines.push("  // skipped: " + note);
+    }
+    lines.push("}");
+    self._macroEmitted = macroConstants;
+    self._enumEmitted = enumConstants;
+    return lines.join("\n") + "\n";
+  }
+
+  /** The reason a type cannot be expressed, for a diagnostic. */
+  fn quoteReason(base: map): string {
+    return base["reason"] == "" ? "is not expressible in the FFI vocabulary" : base["reason"];
+  }
+
+  /** True when `name` is a reserved Oskel keyword. */
+  fn isOskelKeyword(name: string): bool {
+    return name == "let" || name == "var" || name == "const" || name == "fn" ||
+    name == "if" || name == "else" || name == "while" || name == "do" ||
+    name == "for" || name == "in" || name == "break" || name == "continue" ||
+    name == "return" || name == "import" || name == "switch" || name == "case" ||
+    name == "default" || name == "defer" || name == "struct" || name == "native" ||
+    name == "extern" || name == "try" || name == "catch" || name == "true" ||
+    name == "false" || name == "nil";
+  }
+}
+
+/** Parses the C integer token `spelling` the way `strtoll(text, 0)` would. */
+fn _parseCInteger(spelling: string): map {
+  var i = 0;
+  var negative = false;
+  if (i < len(spelling) && (spelling[i] == "+" || spelling[i] == "-")) {
+    negative = spelling[i] == "-";
+    i = i + 1;
+  }
+  if (i >= len(spelling)) {
+    return {ok: false};
+  }
+  var base = 10;
+  if (spelling[i] == "0" && i + 1 < len(spelling) &&
+  (spelling[i + 1] == "x" || spelling[i + 1] == "X")) {
+    base = 16;
+    i = i + 2;
+    let digits = i;
+    while (i < len(spelling) && text.isHexChar(spelling[i])) {
+      i = i + 1;
+    }
+    if (i == digits) {
+      return {ok: false};
+    }
+  } else if (spelling[i] == "0") {
+    base = 8;
+    i = i + 1;
+    while (i < len(spelling) && spelling[i] >= "0" && spelling[i] <= "7") {
+      i = i + 1;
+    }
+  } else if (spelling[i] >= "1" && spelling[i] <= "9") {
+    base = 10;
+    i = i + 1;
+    while (i < len(spelling) && text.isDigitChar(spelling[i])) {
+      i = i + 1;
+    }
+  } else {
+    return {ok: false};
+  }
+  if (i != len(spelling)) {
+    return {ok: false};
+  }
+  var value = 0;
+  var k = 0;
+  var start = 0;
+  if (len(spelling) > 0 && (spelling[0] == "+" || spelling[0] == "-")) {
+    start = 1;
+  }
+  if (base == 16) {
+    start = start + 2;
+  } else if (base == 8) {
+    start = start + 1;
+  }
+  k = start;
+  while (k < len(spelling)) {
+    let digit = text.ordDigit(spelling[k]);
+    value = value * base + digit;
+    k = k + 1;
+  }
+  return {ok: true, value: negative ? -value : value};
+}
+
+/** Generates the Oskel module for `headerSource`. */
+fn generate(headerSource: string, sourceName: string, target: string, abi: string): map {
+  let parser = CHeaderParser(lexer.tokenize(headerSource), lexer.collectMacroConstants(headerSource), sourceName, target, abi);
+  return parser.run();
+}

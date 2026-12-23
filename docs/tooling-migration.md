@@ -139,8 +139,10 @@ cannot execute.
 - `tools/lsp_json.cpp` once `std.json` covers the protocol
 - `tools/oskel_fmt_main.cpp` (the wrapper; the core may stay)
 
-`tools/oskelp` is already Oskel. `tools/bindgen` needs a C parser and stays C++
-for now.
+`tools/oskelp` and `tools/oskeldoc` are already Oskel, and `tools/bindgen`
+joined them: its C parser and both generators (`bindgen.cpp`, `cxxbind.cpp`,
+`bindgen_main.cpp`) were replaced by `tools/bindgen/src/bindgen/*.oskl`, with the
+same launcher shape. `oskelint` still links the engine for `builtinNames()`.
 
 ## Migration rules
 

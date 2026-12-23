@@ -86,6 +86,10 @@ if [ ! -f "$stage/share/oskeldoc/src/oskeldoc/main.oskl" ]; then
   echo "package-macos: $stage/share/oskeldoc/src/oskeldoc/main.oskl not found" >&2
   exit 1
 fi
+if [ ! -f "$stage/share/bindgen/src/bindgen/main.oskl" ]; then
+  echo "package-macos: $stage/share/bindgen/src/bindgen/main.oskl not found" >&2
+  exit 1
+fi
 if [ ! -d "$stage/lib/oskel/ui" ]; then
   echo "package-macos: $stage/lib/oskel/ui not found; build with the bundled UI dependencies" >&2
   exit 1
@@ -108,7 +112,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 payload="$work/payload"
 mkdir -p "$payload/usr/local/bin" "$payload/usr/local/share/oskel" \
   "$payload/usr/local/share/oskelp" "$payload/usr/local/share/oskeldoc" \
-  "$payload/usr/local/lib/oskel"
+  "$payload/usr/local/share/bindgen" "$payload/usr/local/lib/oskel"
 install -m 0755 "$stage/bin/oskel" "$payload/usr/local/bin/oskel"
 install -m 0755 "$stage/bin/oskelc" "$payload/usr/local/bin/oskelc"
 install -m 0755 "$stage/bin/oskelld" "$payload/usr/local/bin/oskelld"
@@ -124,6 +128,7 @@ fi
 cp -a "$stage/share/oskel/std" "$payload/usr/local/share/oskel/std"
 cp -a "$stage/share/oskelp/src" "$payload/usr/local/share/oskelp/src"
 cp -a "$stage/share/oskeldoc/src" "$payload/usr/local/share/oskeldoc/src"
+cp -a "$stage/share/bindgen/src" "$payload/usr/local/share/bindgen/src"
 cp -a "$stage/lib/oskel/ui" "$payload/usr/local/lib/oskel/ui"
 cp -a "$stage/lib/oskel/tls" "$payload/usr/local/lib/oskel/tls"
 install -m 0644 "$repo_root/assets/oskel.icns" \

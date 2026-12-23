@@ -15,6 +15,8 @@
 
 #ifdef _WIN32
 #define NOMINMAX
+#include <fcntl.h>
+#include <io.h>
 #include <windows.h>
 #endif
 
@@ -591,6 +593,15 @@ int main(int argc, char **argv) {
     }
     if (arg == "--no-jit") {
       useJit = false;
+      continue;
+    }
+    if (arg == "--binary-stdio") {
+      // A tool whose stdout is compared byte for byte asks for this: the UCRT
+      // would otherwise turn every `\n` into `\r\n`. It is a no-op elsewhere.
+#ifdef _WIN32
+      _setmode(_fileno(stdout), _O_BINARY);
+      _setmode(_fileno(stderr), _O_BINARY);
+#endif
       continue;
     }
     if (arg == "--strict-types") {

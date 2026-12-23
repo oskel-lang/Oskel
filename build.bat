@@ -66,9 +66,9 @@ if errorlevel 1 (
 
 echo Built build\oskelld.exe
 
-rem The binding generator: a standalone executable, so it is built on its own
-rem from tools\ (it is not part of the engine source list above).
-g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build\bindgen.exe tools\bindgen.cpp tools\cxxbind.cpp tools\bindgen_main.cpp
+rem The binding generator: the implementation is the Oskel program in
+rem tools\bindgen\src. This launcher finds `oskel` and runs the VM on it.
+g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build\bindgen.exe tools\bindgen_launcher.cpp
 
 if errorlevel 1 (
     echo.

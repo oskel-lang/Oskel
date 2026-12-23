@@ -1,0 +1,362 @@
+/**
+ * The C FFI vocabulary and layout rules, in Oskel.
+ *
+ * `bindgen` must accept exactly the shapes the compiler's `ffi::validateSignature`
+ * accepts, and word a rejection exactly as the compiler does. The messages here
+ * are copied from `include/ffi_types.h` (the single source of truth for the
+ * vocabulary), so a module the tool emits and the compiler's own check cannot
+ * drift: the tool asks the same questions, with the same answers.
+ *
+ * A `TypeSpec` is a map:
+ *   scalar:    `{scalarType: "int32"}`
+ *   struct:    `{isStruct: true, fields: [{name, type, fields?}, ...]}`
+ *   callback:  `{isCallback: true, callbackParams: [...],
+ *                callbackParamSpecs: [TypeSpec, ...], callbackReturn: "R",
+ *                callbackReturnsStruct: bool, callbackReturnFields: [...]}`
+ */
+
+// The eightbyte budget of the development engine's typed dispatch.
+const MAX_EXTERN_ARGS = 8;
+
+/** True when `map[key]` is exactly `true`. */
+fn flag(map: map, key: string): bool {
+  return map.has(key) && map[key] == true;
+}
+
+/** Every optional ABI capability on: the full x86-64 surface. */
+fn fullCapabilities(): map {
+  return {structByValue: true, memoryStructs: true, variadic: true, callbacks: true};
+}
+
+// The capability macros follow the host architecture exactly as
+// `OSKEL_FFI_STRUCT_BY_VALUE` and friends do in `include/ffi_types.h`.
+/** The capabilities of the host running this tool. */
+fn buildCapabilities(): map {
+  let x64 = arch() == "x86_64";
+  return {structByValue: x64, memoryStructs: x64, variadic: x64, callbacks: x64};
+}
+
+/** The capabilities of the destination ABI named `abi`. */
+fn capabilitiesForAbi(abi: string): map {
+  if (abi == "system-v" || abi == "win64") {
+    return fullCapabilities();
+  }
+  if (abi == "aapcs64" || abi == "wasm") {
+    return {structByValue: false, memoryStructs: false, variadic: false, callbacks: false};
+  }
+  return buildCapabilities();
+}
+
+// ------------------------------------------------------------------- scalars
+
+/** True for the integer type names of the FFI vocabulary. */
+fn isIntegerTypeName(name: string): bool {
+  return name == "int" || name == "int8" || name == "int16" || name == "int32" ||
+  name == "int64" || name == "uint8" || name == "uint16" || name == "uint32" ||
+  name == "uint64" || name == "uint" || name == "size_t";
+}
+
+/** True for the type names `isKnownTypeName` accepts in the compiler. */
+fn isKnownTypeName(name: string): bool {
+  return name == "nil" || name == "bool" || name == "int" || name == "float" ||
+  name == "double" || name == "string" || name == "error" || name == "array" ||
+  name == "map" || name == "function" || name == "range" || name == "void" ||
+  name == "any" || name == "Future" || name == "ptr" || name == "cstring" ||
+  isIntegerTypeName(name);
+}
+
+/** True for `cstring` and `string`, which both cross as `const char *`. */
+fn isFfiCStringTypeName(name: string): bool {
+  return name == "cstring" || name == "string";
+}
+
+// The class a scalar parameter maps to: "int", "pointer", "float" or "double".
+// An empty string means the type cannot cross the C boundary.
+/** The FFI parameter class of `name`, or "" when it cannot cross. */
+fn classifyParam(name: string): string {
+  if (name == "" || name == "any" || name == "bool" || isIntegerTypeName(name)) {
+    return "int";
+  }
+  if (name == "ptr" || isFfiCStringTypeName(name)) {
+    return "pointer";
+  }
+  if (name == "float") {
+    return "float";
+  }
+  if (name == "double") {
+    return "double";
+  }
+  return "";
+}
+
+// The class a return type maps to. An empty string means it cannot be produced.
+/** The FFI return class of `name`, or "" when it cannot cross. */
+fn classifyReturn(name: string): string {
+  if (name == "" || name == "any" || isIntegerTypeName(name)) {
+    return "int";
+  }
+  if (name == "void") {
+    return "void";
+  }
+  if (name == "bool") {
+    return "bool";
+  }
+  if (name == "float") {
+    return "float";
+  }
+  if (name == "double") {
+    return "double";
+  }
+  if (name == "ptr") {
+    return "ptr";
+  }
+  if (name == "cstring") {
+    return "cstring";
+  }
+  return "";
+}
+
+/** The diagnostic the compiler uses for an unmarshallable scalar. */
+fn unsupportedTypeMessage(name: string, isReturn: bool): string {
+  let shown = name == "" ? "unannotated" : "'" + name + "'";
+  let prefix = isReturn ? "return type " : "parameter type ";
+  return prefix + shown + " cannot cross the C boundary";
+}
+
+// Byte size, alignment and register class of a scalar field type. Returns
+// `{ok: true, size, alignment, cls}` or `{ok: false}`.
+/** The C layout of one scalar field type. */
+fn scalarFieldLayout(name: string): map {
+  if (name == "" || name == "any" || name == "int" || name == "int32" || name == "uint" ||
+  name == "uint32") {
+    return {ok: true, size: 4, alignment: 4, cls: "int"};
+  }
+  if (name == "int8" || name == "uint8" || name == "bool") {
+    return {ok: true, size: 1, alignment: 1, cls: "int"};
+  }
+  if (name == "int16" || name == "uint16") {
+    return {ok: true, size: 2, alignment: 2, cls: "int"};
+  }
+  if (name == "int64" || name == "uint64" || name == "size_t") {
+    return {ok: true, size: 8, alignment: 8, cls: "int"};
+  }
+  if (name == "ptr" || isFfiCStringTypeName(name)) {
+    return {ok: true, size: 8, alignment: 8, cls: "pointer"};
+  }
+  if (name == "float") {
+    return {ok: true, size: 4, alignment: 4, cls: "float"};
+  }
+  if (name == "double") {
+    return {ok: true, size: 8, alignment: 8, cls: "double"};
+  }
+  return {ok: false};
+}
+
+// The layout a struct needs to be validated: its size, whether it is class
+// MEMORY, and how many eightbytes it spans. The eightbyte classes are not
+// needed here (`bindgen` only asks whether the shape can cross), so this is
+// the size half of `ffi::buildStructLayout`.
+/** The C layout of `fields`, or `{ok: false, reason: ...}`. */
+fn buildStructLayout(fields: array, depth: int): map {
+  if (depth > 32) {
+    return {ok: false, reason: "a struct nested more than 32 levels deep cannot cross the C boundary"};
+  }
+  var offset = 0;
+  var maxAlignment = 1;
+  for field in fields {
+    var size = 0;
+    var alignment = 1;
+    if (field.has("fields") && type(field["fields"]) == "array" && len(field["fields"]) > 0) {
+      let child = buildStructLayout(field["fields"], depth + 1);
+      if (child["ok"] != true) {
+        return child;
+      }
+      size = child["size"];
+      alignment = child["alignment"];
+    } else {
+      let scalar = scalarFieldLayout(field["type"]);
+      if (scalar["ok"] != true) {
+        let shown = field["type"] == nil || field["type"] == "" ? "unannotated" : field["type"];
+        return {ok: false, reason: "field '" + field["name"] + "' has type '" + shown +
+          "', which cannot cross the C boundary"};
+      }
+      size = scalar["size"];
+      alignment = scalar["alignment"];
+    }
+    offset = (offset + alignment - 1) / alignment * alignment;
+    offset = offset + size;
+    if (alignment > maxAlignment) {
+      maxAlignment = alignment;
+    }
+  }
+  if (offset == 0) {
+    return {ok: false, reason: "an empty struct cannot cross the C boundary"};
+  }
+  let total = (offset + maxAlignment - 1) / maxAlignment * maxAlignment;
+  if (total > 16) {
+    return {ok: true, size: total, alignment: maxAlignment, isMemory: true, eightbyteCount: 0};
+  }
+  return {ok: true, size: total, alignment: maxAlignment, isMemory: false,
+    eightbyteCount: (total + 7) / 8};
+}
+
+// ------------------------------------------------------------- TypeSpec checks
+
+/** Checks one resolved parameter/return spec against `caps`. */
+fn validateTypeSpec(spec: map, isReturn: bool, caps: map): string {
+  if (flag(spec, "isCallback")) {
+    if (isReturn) {
+      return "a callback cannot be a return type";
+    }
+    if (!flag(caps, "callbacks")) {
+      return "a callback cannot cross the C boundary on this target: it needs the x86-64 FFI " +
+      "trampoline, which this build does not have";
+    }
+    let params = spec.has("callbackParams") ? spec["callbackParams"] : [];
+    let paramSpecs = spec.has("callbackParamSpecs") ? spec["callbackParamSpecs"] : [];
+    let count = len(params) > len(paramSpecs) ? len(params) : len(paramSpecs);
+    var i = 0;
+    while (i < count) {
+      let name = i < len(params) ? params[i] : "";
+      var param = {};
+      if (i < len(paramSpecs)) {
+        param = paramSpecs[i];
+      } else {
+        param = {scalarType: name};
+      }
+      let problem = _checkCallbackParam(param, name, caps);
+      if (problem != "") {
+        return problem;
+      }
+      i = i + 1;
+    }
+    if (flag(spec, "callbackReturnsStruct")) {
+      let layout = buildStructLayout(spec["callbackReturnFields"], 0);
+      if (layout["ok"] != true) {
+        return layout["reason"];
+      }
+      if (flag(layout, "isMemory")) {
+        if (!flag(caps, "memoryStructs")) {
+          return "a callback returning a struct of " + str(layout["size"]) + " bytes is class MEMORY (> 16 bytes: passed on the stack, returned through a " +
+          "hidden pointer), which this build does not support: it needs the x86-64 FFI " +
+          "trampoline, which this build does not have";
+        }
+      } else if (!flag(caps, "structByValue")) {
+        return "a callback cannot return a struct by value on this target: the marshalling " +
+        "does not implement the host x86-64 ABI";
+      }
+      return "";
+    }
+    let cbReturn = spec.has("callbackReturn") ? spec["callbackReturn"] : "";
+    if (cbReturn != "" && cbReturn != "void") {
+      if (classifyReturn(cbReturn) == "") {
+        return "callback return type '" + cbReturn + "' cannot cross the C boundary";
+      }
+    }
+    return "";
+  }
+  if (!flag(spec, "isStruct")) {
+    let scalar = spec.has("scalarType") ? spec["scalarType"] : "";
+    if (isReturn) {
+      if (classifyReturn(scalar) == "") {
+        return unsupportedTypeMessage(scalar, true);
+      }
+    } else {
+      if (classifyParam(scalar) == "") {
+        return unsupportedTypeMessage(scalar, false);
+      }
+    }
+    return "";
+  }
+  let layout = buildStructLayout(spec["fields"], 0);
+  if (layout["ok"] != true) {
+    return layout["reason"];
+  }
+  if (flag(layout, "isMemory")) {
+    if (!flag(caps, "memoryStructs")) {
+      return "a struct of " + str(layout["size"]) + " bytes is class MEMORY (> 16 bytes: passed on the stack, returned through a hidden " +
+      "pointer), which this build does not support: it needs the System V AMD64 x86-64 FFI " +
+      "trampoline, which this build does not have";
+    }
+    return "";
+  }
+  if (!flag(caps, "structByValue")) {
+    return "a struct cannot cross the C boundary by value on this target: the register " +
+    "marshalling implements the System V AMD64 ABI only (the Microsoft x64 ABI passes " +
+    "a struct larger than 8 bytes through a hidden pointer)";
+  }
+  return "";
+}
+
+/** One callback parameter's check (the compiler's `checkCallbackParam`). */
+fn _checkCallbackParam(param: map, name: string, caps: map): string {
+  if (flag(param, "isCallback")) {
+    return "callback parameter type '" + (name == "" ? "unannotated" : name) +
+    "' cannot be a callback";
+  }
+  if (flag(param, "isStruct")) {
+    let layout = buildStructLayout(param["fields"], 0);
+    if (layout["ok"] != true) {
+      return layout["reason"];
+    }
+    if (flag(layout, "isMemory")) {
+      if (!flag(caps, "memoryStructs")) {
+        return "a callback parameter struct of " + str(layout["size"]) + " bytes is class MEMORY (> 16 bytes: passed on the stack), which this build " +
+        "does not support: it needs the x86-64 FFI trampoline, which this build does " +
+        "not have";
+      }
+    } else if (!flag(caps, "structByValue")) {
+      return "a callback cannot take a struct by value on this target: the marshalling " +
+      "does not implement the host x86-64 ABI";
+    }
+    return "";
+  }
+  let scalar = param.has("scalarType") ? param["scalarType"] : "";
+  if (classifyParam(scalar) == "") {
+    return "callback parameter type '" + (name == "" ? "unannotated" : name) +
+    "' cannot cross the C boundary";
+  }
+  return "";
+}
+
+/** Checks one `extern "C"` signature against `caps`. */
+fn validateSignature(params: array, returnSpec: map, variadic: bool, caps: map): string {
+  var eightbytes = 0;
+  for spec in params {
+    if (flag(spec, "isStruct")) {
+      let layout = buildStructLayout(spec["fields"], 0);
+      if (layout["ok"] != true) {
+        return layout["reason"];
+      }
+      if (!flag(layout, "isMemory")) {
+        eightbytes = eightbytes + layout["eightbyteCount"];
+      }
+    } else {
+      eightbytes = eightbytes + 1;
+    }
+    let problem = validateTypeSpec(spec, false, caps);
+    if (problem != "") {
+      return problem;
+    }
+  }
+  if (variadic) {
+    if (!flag(caps, "variadic")) {
+      return "a variadic 'extern \"C\"' declaration needs a marshalling that builds the variable " +
+      "argument list per call, on the x86-64 ABI, which this destination does not have";
+    }
+    for spec in params {
+      if (flag(spec, "isCallback")) {
+        return "a variadic 'extern \"C\"' function takes only scalar parameters before the '...'";
+      }
+    }
+    if (flag(returnSpec, "isStruct")) {
+      return "a variadic 'extern \"C\"' function must return a scalar";
+    }
+    return validateTypeSpec(returnSpec, true, caps);
+  }
+  if (eightbytes > MAX_EXTERN_ARGS) {
+    return "an 'extern' function may pass at most " + str(MAX_EXTERN_ARGS) +
+    " register-sized values (a struct counts one per 8 bytes)";
+  }
+  return validateTypeSpec(returnSpec, true, caps);
+}
