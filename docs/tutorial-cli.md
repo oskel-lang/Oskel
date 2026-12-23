@@ -118,7 +118,8 @@ library. Every language construct the VM implements lowers to native code:
   `break`, `continue`, ternary, `switch`, `defer`;
 - functions, recursion, mutual recursion, closures and lambdas that capture
   their environment, variadic `rest...`, `struct`, `class`, interfaces and the
-  eager `async fn`/`await` surface (no scheduler);
+  `async fn`/`await` surface, including `spawn`/`yield`, the scheduler and a
+  top-level `await` (`tests/native_build_async_scheduler.oskl`);
 - arrays and maps as **data**: `[...]`, `{...}`, indexing (`xs[i]`, `xs[-1]`),
   members (`m.name`), `in` for arrays, maps and strings, and all bound
   array/map/string/range methods;

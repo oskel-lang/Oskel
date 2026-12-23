@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 11 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 12 | 1 | 55 | 20 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 11 | 2 | 59 | 20 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
@@ -41,10 +41,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 18 | 0 |
 | 20 | Tooling and project | 0 | 0 | 4 | 1 | 39 | 5 |
-| | **Total** | **0** | **10** | **36** | **17** | **238** | **63** |
+| | **Total** | **0** | **10** | **35** | **18** | **242** | **63** |
 
 <!-- backlog-dashboard:end -->
-
 
 ## 1. VM (`src/runtime/vm.cpp`)
 
@@ -212,9 +211,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     import descriptor array is NULL-terminated.
     The ad-hoc code signature is PHASE 10.3d.3 and is **done**
     (`native/codesign.h`): the image closes with an `LC_CODE_SIGNATURE` over a
-    `CS_SuperBlob` holding a SHA-256 CodeDirectory (version `0x20400`) plus an
-    empty requirements blob, exactly the pair `ld64.lld` writes when it signs on
-    a non-macOS host. The signature's offset is its own `codeLimit`, so the
+    `CS_SuperBlob` holding a SHA-256 CodeDirectory (version `0x20400`) and
+    nothing else -- `CS_ADHOC | CS_LINKER_SIGNED`, `nSpecialSlots = 0` -- which
+    is what `ld64.lld -adhoc_codesign` writes. (An empty requirements blob sat
+    beside it at first; nothing hashed it, and it is gone.) The signature's offset is its own `codeLimit`, so the
     layout is a fixed point that settles in one pass: every table it describes
     is already placed when the page count is known, and nothing below the
     signature depends on its size. The `LC_CODE_SIGNATURE` fields are written
@@ -246,9 +246,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     host, and `build_hosted_own_macos` checks the image with `otool -l` and,
     when present, `unwinddump`. A fixed-width Mach-O name field need not be
     NUL-terminated (`__compact_unwind` is exactly 16 bytes), so the linker
-    reads section names with a bounded `fixedString`. Still open here: ARM64,
-    which needs its own slice before any of this can be exercised on an Apple
-    Silicon host; the plan is in `docs/phase10-arm64-design.md`. The encoder,
+    reads section names with a bounded `fixedString`. The arm64 half is
+    implemented and exercised on an Apple Silicon host; the design record is
+    `docs/phase10-arm64-design.md`, and the library block it still waits on is
+    §6 item 28. The encoder,
     the container, the runtime prelude/entry and the scalar lowering are in the
     tree (`arm64::lowerArm64Program` emits the helpers, `oskel_call`, `print`,
     the globals table and `main`; `arm64_runtime_test` runs a hello, an
@@ -321,7 +322,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `arm64::lowerArm64Program`, writes the Mach-O object and closes it with the
     host C compiler (`-arch arm64`) or `--linker own`; the mode is hosted-only,
     an `export fn` is refused with the freestanding wording, and `oskelld -r`
-    still rejects the arm64 object. `oskelc.parity_arm64` and
+    merges an arm64 object (`testArm64Relocatable`). `oskelc.parity_arm64` and
     `oskel.build_rejects_arm64_freestanding` run on every host;
     `oskel.build_arm64` and `oskel.build_arm64_own` execute the image on an
     arm64 macOS runner, over `tests/native_build_arm64.oskl`. Ranges landed: the
@@ -467,15 +468,13 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `cs_invalid_page` naming the image. The arm64 header now carries
     `MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE` (`0x200085`) and the
     x86-64 half keeps its historical flags byte for byte. The images execute on
-    `macos-latest` now, and what is left is the runtime itself:
-    `arm64_runtime_test` reports twelve mismatches -- float/double printing,
-    `str()` over the scalar types, `int`/`float`/`bool`/`isError`, string
-    concat/length/indexing/iteration/comparison, `trim`/`trimStart`/`trimEnd`,
-    `ord()` on a multi-character string, `assert()` with a non-string message,
-    and the container, map-key, bit-cast, pointer and math images (the math one
-    dies with signal 11). Several of those images print nothing at all, so the
-    first thing to establish on an arm64 host is where they die, not which
-    byte of text differs. The pointer builtins
+    `macos-latest` now, and `arm64_runtime_test` runs every fixture there and
+    compares its stdout with the VM's. The twelve-image mismatch list that
+    stood here (float/double printing, `str` over the scalars,
+    `int`/`float`/`bool`/`isError`, the string surface, `ord`, `assert`, the
+    container, map-key, bit-cast, pointer and math images) was worked through
+    fixture by fixture, so the test is the record of what runs now rather than
+    a list of what does not. The pointer builtins
     landed too (`cstring`, `buffer`, `bufferPtrAt`, `cstr`, `byteLen`,
     `loadByte`, `storeByte`, `intToPtr`, `ptrToInt`, `free`) with the arena pair
     (`arenaMark` answers 0 and `arenaRelease` is a no-op, because an image
@@ -487,9 +486,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     method of the same name), an unknown field write raises the VM's
     `class 'X' has no field 'y'`, and a not-callable callee reports the VM's
     `cannot call a value of type '<t>'`. Inheritance works because
-    `map.clone()` -- the one collection method the backend lowers, because the
-    class desugaring needs it for `$super$` -- copies the entries and nothing
-    else. The runtime-error prefix and two conversion paths were repaired
+    `map.clone()` -- which the class desugaring needs for `$super$` -- copies
+    the entries and nothing else. The runtime-error prefix and two conversion paths were repaired
     against the VM under an emulated harness: `oskel_fail` and the arity guard
     now take the globals base as a parameter (x2/x3), so a body emitted for a
     frame with no global table does not read one; `int()` keeps the sign in
@@ -556,16 +554,15 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     and a helper that keeps a register across a call has to be one the callee
     preserves -- `emitToStr` copied through x23/x24 unsaved, which truncated
     every string-building callback loop, and now saves the pair.
-    Still open: `sort`/`sorted`/`sum`, and a map key that is not a string
-    (`{1: "a"}` builds and `m[1]` answers, because the x86-64 backend stores a
-    boxed key; arm64 canonicalises every key to text and reports
-    `map keys must be strings`); the bound-method surface beyond the inlined
-    string fast path (item 56), which is also what
-    the type-tagged map *method* keys need (item 50), the
-    struct/callback/variadic half of the extern thunk (HFA, a small non-HFA
-    struct in x0/x1, a larger one through memory or a hidden x8 `sret`, and
-    `mmap(MAP_JIT)` plus `pthread_jit_write_protect_np` for a callback's
-    executable page). The `-r` relocatable merge landed (the merge is
+    The bound-method surface landed on the `member_get`/`bound_call` pair
+    (§6 item 56, closed): every array, map, string and range method binds, as a
+    value and fused, so `sort`/`sorted`/`sum` and the five string accessors the
+    fast path does not inline answer the VM's values, and a map *method* takes
+    the type-tagged key while `m[1]` still canonicalises the literal one (§6
+    item 50, closed). Still open is the struct/callback/variadic half of the
+    extern thunk (HFA, a small non-HFA struct in x0/x1, a larger one through
+    memory or a hidden x8 `sret`, and `mmap(MAP_JIT)` plus
+    `pthread_jit_write_protect_np` for a callback's executable page). The `-r` relocatable merge landed (the merge is
     arch-agnostic; only the header's CPU fields differ), so an arm64 object
     combines and relinks; the arm64 *library* block (item 28) still needs the
     `export fn` wrapper and the ADRP/PAGEOFF12 pair for the state block.
@@ -1161,9 +1158,11 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       interpreter for the same instruction list; that interpreter, with a
       virtual port space for `in`/`out`, is PHASE 16.5, and until it lands the
       "one file, three modes" story holds for two.
-    - The `.oskc` format is version 9 (version 7 added the asm label
-      definitions and the label operand kind; version 8 added the scaled index
-      register and scale; version 9 added the optional explicit memory width);
+    - The `.oskc` format is version 11 (version 7 added the asm label
+      definitions and the label operand kind; version 8 the scaled index
+      register and scale; version 9 the optional explicit memory width; version
+      10 the two arena-scope opcodes; version 11 the optional documentation
+      model after the chunk);
       an older image is rejected rather than decoded with a missing section.
       There is no compatibility reader for older images (the format is still
       pre-1.0).
@@ -1223,24 +1222,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     program using `asm fn` is native-only. The remaining decision is whether it
     stays a language-level escape hatch or moves to a standard-library/native
     build surface; this item tracks that decision, not a missing port.
-
-
----
-
-50. **[P2] Non-string map *method* keys are not lowered by the arm64 backend.**
-    The literal/index half has landed: `INDEX`/`SETTABLE` on a map call the
-    arm64 `oskel_map_key` helper, which renders a non-string key through `str`
-    (so `{1: ...}` and `{"1": ...}` name one entry) and escapes a string that
-    begins with the tag byte as `\x01s`, exactly as the x86-64
-    `oskel_map_key_literal` does. What is left is the method form: `has`,
-    `get`, `set` and `delete` take a **type-tagged** key on x86-64 and
-    WebAssembly and compare the value in the VM (`hasTyped`), so `m.has(1)` is
-    false for a map whose key is the string `"1"` on every engine. The arm64
-    backend binds no map method at all today, which is item 56's gap: a map
-    method is only reachable once `member_get`/`bound_call` exist, and the
-    tagged key is one of the bodies those helpers dispatch to. Closed when the
-    method half runs on `arm64-macos-aapcs64` with the VM's answers.
-
 51. **[P2] A string's code-point index is cached by the VM only.**
     `len(s)` and `s[i]` rescan the text on every access in the x86-64 runtime
     (`oskel_utf8_len`, `oskel_utf8_char_at`) and in the WebAssembly string
@@ -1340,30 +1321,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     and `FSE_readNCount` transcribed from `lib/common/entropy_common.c` gives
     `[0,1,30,1]` with log 5 for that section, matching the module -- so the
     description and the table were never the defect.
-
-56. **[P2] The arm64 backend has no bound-method surface beyond the inlined
-    string fast path.**
-    `GETTABLE` in `arm64_lower.cpp` answers `length`, `byteLength`, the index
-    forms and (for a map) `clone`; every other member name reaches the VM's
-    `type 'array' has no member 'push'`, so `let f = xs.push` fails on
-    `arm64-macos-aapcs64`. A fused `xs.push(1)` is worse: `fusedMemberCalls`
-    elides the pair's `GETTABLE` and the inlined `CALL` dispatches only a
-    string receiver (the nineteen string methods), a class instance (its field
-    and method tables) and a plain map's own entry, so an array method -- and
-    the five string names the fast path does not inline
-    (`byteAt`, `byteIndexOf`, `byteSlice`, `parseIntAt`, `parseDoubleAt`) --
-    reaches the same refusal. Both fail cleanly with the VM's sentence and
-    exit 70, never a mis-compiled image. The target is on
-    the CLI (`--target macos-arm64`), so this is a shape a user can hit today.
-    Unblocked by an arm64 `member_get`/`bound_call` pair over
-    `native/methods.h` -- the two runtime helpers the x86-64 backend already
-    emits -- so the fast path stays a fast path and every other name falls back
-    to the generic call instead of failing. Item 50's remaining half (the
-    type-tagged map method keys) is one of the bodies those helpers dispatch
-    to, so it closes with this item. The HTTPS fixture is therefore registered
-    only on x86-64: `std.http.client` also needs `args()` and the pointer and
-    socket builtins, which is the same arm64 surface gap.
-
 64. **[P2] A range whose last value is the end of the `int` range never
     terminates.**
     `for i in 9223372036854775807..=9223372036854775807` and a descending range
@@ -1508,6 +1465,36 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     What is left of the gap to the bytecode image (6.6 ms on `arith`) is that
     per-*value* frame traffic -- the "whole-function register allocation" row of
     §12, a scan that homes values rather than slots.
+
+70. **[P2] An arm64 image renders a large join, `str` or `repr` quadratically.**
+    The x86-64 backend appends every part to an `AotStringBuilder` (whose block
+    doubles on growth) and the WebAssembly backend totals the parts once and
+    copies into one string, but `arm64_lower.cpp` joins the pieces with
+    `oskel_concat`: `xs.join(sep)` concatenates each item onto the accumulator,
+    and `oskel_repr` does the same for the parts of an array or a map. Both
+    reallocate and copy the whole accumulator per part, so a 20 000-part join
+    is quadratic in time and in arena growth. It is a real divergence from the
+    two other engines, not a slow path: `tests/native_build_join_large.oskl`
+    pins 20 000 parts for the VM, the binary and the module, and nothing pins
+    the arm64 image. Unblocked by an arm64 string builder (the x86-64
+    `AotStringBuilder` is the reference, with the parts staged in the frame),
+    after which the join-shaped and large-container fixtures can be added to
+    `tests/native_build_arm64.oskl` and run under `oskel.build_arm64_linux`.
+
+71. **[P3] The arm64 hosted network fixtures are compiled but never executed.**
+    `oskel.arm64_tls_objects` builds `tests/tls/http_tls.oskl` and
+    `http_tls_server.oskl` for both arm64 destinations on every host, so a
+    builtin the arm64 lowering lacks is caught portably -- but no test *runs*
+    them. `oskel.build_hosted_http_client`/`_server` are registered inside a
+    `CMAKE_SYSTEM_PROCESSOR MATCHES x86_64` gate, so the loopback fixtures that
+    exercise `std.http.client`, `std.http.server`, `std.internal.net` and TLS
+    end to end never execute on an arm64 destination, even though the arm64
+    lowering binds the pointer, socket and `args()` surface they need (a
+    `std.http.client` import compiles to an `aarch64-linux-aapcs64` object
+    today). Unblocked by registering the loopback fixtures for
+    `aarch64-linux-aapcs64` under `OSKEL_EMULATOR` on the Linux runners, where
+    `gcc-aarch64-linux-gnu`, `libc6-arm64-cross` and `qemu-user` are already
+    installed for `oskel.build_arm64_linux`.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
