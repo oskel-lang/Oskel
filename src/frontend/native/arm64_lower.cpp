@@ -14,6 +14,7 @@
 #include "native/lower.h"
 #include "native/messages.h"
 #include "native/value.h"
+#include "platform.h"
 #include "unicode_case.h"
 
 namespace arm64 {
@@ -14268,6 +14269,13 @@ RuntimePrelude emitRuntimePrelude(const std::string& message) {
 
 Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
                              const std::string& platform) {
+  // A caller that names no target (a unit test building an image for the
+  // machine it runs on) gets the host's C library, not the fallback: `int(text)`
+  // reads errno after `strtoll`, and macOS spells that accessor `__error` where
+  // glibc says `__errno_location`. Naming the wrong one leaves the image with
+  // an undefined libSystem symbol, and dyld refuses to start it.
+  const std::string& targetPlatform =
+      platform.empty() || platform == "unknown" ? std::string(hostPlatformName()) : platform;
   // A library build wraps each `export fn` in a C entry point, which the arm64
   // emitter does not write yet. Rejecting it here is what keeps `--emit-object`
   // from handing C an object whose only entry point is `main`.
@@ -14304,7 +14312,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
 
   Encoder e;
   Runtime rt;
-  rt.errnoAccessor = platform == "macos" ? "__error" : "__errno_location";
+  rt.errnoAccessor = targetPlatform == "macos" ? "__error" : "__errno_location";
   rt.write = e.newLabel();
   rt.exit = e.newLabel();
   rt.fail = e.newLabel();
