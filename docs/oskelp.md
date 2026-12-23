@@ -579,7 +579,7 @@ directory the command runs in, and the build prints the header it wrote:
 
 ```text
 compiling hello (target host, mode hosted, shared library)
-built target/libhello.so (193.2 kB, 0.02 s)
+built target/hello.so (193.2 kB, 0.02 s)
 header target/hello.h
 ```
 
