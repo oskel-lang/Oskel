@@ -10,6 +10,21 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Shell completions for `oskel`, `oskelp` and `oskel-fmt`.** The Linux and
+  macOS packages install static bash, zsh and fish completions; `oskel build`
+  offers the compiler's options, `oskelp` its commands and workspace/registry
+  options, and `oskel-fmt` the formatter's flags and `.oskl` files. They are
+  static because `oskelp` is an Oskel program and a completion that ran it on
+  every Tab would pay a VM start. CTest `completions` parses the bash files,
+  registers them and reads the two package scripts.
+- **`oskelp` locks the bytes of a registry dependency.** A `registry+` entry in
+  `oskel.lock` now records `checksum = "sha256:..."` over the published
+  manifest, `src/` and annotation processors. Every resolution compares the
+  registry copy with the pin, so a directory edited after publication fails
+  with the expected and actual hashes instead of silently changing the build;
+  `--locked` also refuses an entry that has no checksum yet. An unlocked build
+  upgrades an older lockfile and writes the field, and path dependencies stay
+  unhashed because editing one is the change the next build must pick up.
 - **`oskelp build` reports what it does and can drive the linker.** A build that
   runs prints `compiling <name> (target ..., mode ...)` before the compiler
   starts and `built <artifact> (<size>, <time>)` after it, instead of staying
@@ -25,6 +40,14 @@ may change between minor versions.
   linker, the emitted artifact kind and the header path, so changing any of
   them rebuilds (and a deleted header forces the compile). `oskelp` finds
   `oskelld` through `$OSKELLD`, beside `$OSKELC`/`$OSKEL`, then on `PATH`.
+- **`oskelp test --native` and `oskelp bench --native` report every compile and
+  can drive the own linker.** Each compile prints `compiling <file> (target
+  ..., mode ...)` before it starts, and `--verbose` adds the exact command line
+  and phase time. `--linker own` emits a relocatable object with
+  `oskelc --emit-object` and closes it with `oskelld`, so a test or benchmark
+  image uses the same two phases as `oskelp build`; `--linker` requires
+  `--native`, and a freestanding mode is still refused. A test's compile line
+  comes before its `test <name> ...` line, so the report stays readable.
 - **The whole CTest suite runs on the AOT IR emitter.** `$OSKEL_IR_EMIT=1 ctest`
   passes every registered test (1625 today), the precondition for making the IR
   body the default. Six gaps
@@ -494,6 +517,14 @@ may change between minor versions.
   per emitter (`lower_test.bytecode`, `freestanding_test.bytecode`) because the
   counters they assert on are the bytecode emitter's own fast paths.
   `docs/aot-ir.md` §13.10 records the change.
+- **Loop-invariant hoisting in the IR.** `optimize` now moves the operand-free
+  pure instructions of a natural loop -- its constants, and a global read when
+  nothing in the loop can write a global -- into the loop's preheader
+  (`docs/aot-ir.md` §12.3). `arith` goes from 132.8 ms to 97.1 ms (1.37x) for
+  three hoisted constants; the rest of the benchmark suite stays inside the
+  noise. An invariant *computation* needs its operands hoisted first, which is
+  the next round, and `ir_test` pins both halves: the constants leave the loop
+  and a global read stays when the body calls.
 - **The AOT IR emitter lowers the optimized form.** `ProgramImage::irFunctionOf`
   now builds, promotes, *optimizes* and demotes before a function reaches the
   emitter, so a value the bytecode produced with a `MOVE` is no longer a slot

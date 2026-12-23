@@ -162,8 +162,8 @@ library in [../std](../std), and the portability of each facility in
 - **WebAssembly target (experimental)**: `oskel build --target
   wasm32-freestanding-wasm` emits a `.wasm` module that runs in a browser, an
   edge runtime or Node. The module imports the `oskel` host namespace
-  (`write`, `exit`, `fail`, `time`, `clock`, `input`, `argc`, `arg`, `pcall`
-  and the transcendentals); see
+  (`write`, `exit`, `fail`, `time`, `clock`, `sleep`, `waitReady`, `input`,
+  `argc`, `arg`, `pcall`, the `fs*` family and the transcendentals); see
   [WebAssembly](portability.md#webassembly-experimental).
 
 ## UI

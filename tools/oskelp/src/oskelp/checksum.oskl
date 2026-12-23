@@ -1,0 +1,52 @@
+/**
+ * Content hashes of a published package.
+ *
+ * `oskel.lock` pins a registry dependency by name and version; the version
+ * alone does not prove the bytes, because a registry directory can be edited
+ * or replaced after publication. `packageHash` covers every file the publisher
+ * copied -- the manifest, `src/` and any annotation processor -- so a lockfile
+ * can record the content it was resolved from and a later build can reject a
+ * copy that changed under the same version.
+ *
+ * The hash is over a canonical text: each file's `/`-separated relative path,
+ * its length and its bytes, in sorted order. `.yanked` is a registry marker,
+ * not package content, so it is excluded. Only registry copies are hashed:
+ * a path dependency is a working tree, where an edit is the normal change the
+ * next build must pick up.
+ */
+
+import std.fs;
+import std.fs.dir as dirs;
+import std.hash as hash;
+import std.path as path;
+
+const _prefix = "sha256:";
+
+// Every regular file under `directory`, sorted by its `/`-separated relative
+// path. The registry marker is metadata, not content.
+fn _files(directory: string): array {
+  let entries = [];
+  for entry in dirs.walk(directory) {
+    if (dirs.isDir(entry)) {
+      continue;
+    }
+    let relative = path.relative(directory, entry);
+    if (relative == ".yanked") {
+      continue;
+    }
+    entries.push(relative);
+  }
+  entries.sort();
+  return entries;
+}
+
+/** Returns the `sha256:<hex>` content hash of the package at `directory`. */
+@MustUse
+fn packageHash(directory: string): string {
+  var canonical = "";
+  for relative in _files(directory) {
+    let content = fs.readText(path.join(directory, relative));
+    canonical = canonical + relative + "\n" + str(len(content)) + "\n" + content + "\n";
+  }
+  return _prefix + hash.sha256Hex(canonical);
+}

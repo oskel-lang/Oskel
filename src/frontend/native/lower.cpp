@@ -7277,6 +7277,7 @@ const ir::Function& ProgramImage::irFunctionOf(const Bytecode& fn) {
     ir::promote(module);
     ir::optimize(module);
     ir::demotePhis(module);
+    ir::refineTypes(module);
     ir::verify(module);
   } catch (const ir::IrError& error) {
     // The lift or a pass found something the IR cannot express. It is a
@@ -7532,18 +7533,28 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
         case ir::Op::Bin: {
           const int lhs = slotOf(inst.operands.at(0));
           const int rhs = slotOf(inst.operands.at(1));
+          // The type proof says both operands are `int`, so the inline body
+          // cannot reach the helper's tag checks (docs/aot-ir.md §12.4). `Div`/
+          // `Mod` and the shifts keep their selector call: the zero divisor and
+          // the count range are guards, not type checks.
+          const bool proven =
+              fn.values[static_cast<std::size_t>(inst.operands.at(0))].type == ir::Type::Int &&
+              fn.values[static_cast<std::size_t>(inst.operands.at(1))].type == ir::Type::Int;
           switch (static_cast<ir::BinOp>(inst.imm)) {
             case ir::BinOp::Add:
               emitIntArith(cg, rt.arithValues, lhs, rhs, slotOf(dst), IntArith::Add,
-                           static_cast<std::int64_t>(AotArithOp::Add), false);
+                           static_cast<std::int64_t>(AotArithOp::Add), false, kLeftPair, kRightPair,
+                           FoldedOperand{}, FoldedOperand{}, proven);
               break;
             case ir::BinOp::Sub:
               emitIntArith(cg, rt.arithValues, lhs, rhs, slotOf(dst), IntArith::Sub,
-                           static_cast<std::int64_t>(AotArithOp::Sub), false);
+                           static_cast<std::int64_t>(AotArithOp::Sub), false, kLeftPair, kRightPair,
+                           FoldedOperand{}, FoldedOperand{}, proven);
               break;
             case ir::BinOp::Mul:
               emitIntArith(cg, rt.arithValues, lhs, rhs, slotOf(dst), IntArith::Mul,
-                           static_cast<std::int64_t>(AotArithOp::Mul), false);
+                           static_cast<std::int64_t>(AotArithOp::Mul), false, kLeftPair, kRightPair,
+                           FoldedOperand{}, FoldedOperand{}, proven);
               break;
             case ir::BinOp::Div:
               callBinaryWithSelector(cg, rt.arithValues, lhs, rhs, slotOf(dst),
@@ -7625,9 +7636,13 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
               cond = Jcc::Ge;
               break;
           }
+          const bool proven =
+              fn.values[static_cast<std::size_t>(inst.operands.at(0))].type == ir::Type::Int &&
+              fn.values[static_cast<std::size_t>(inst.operands.at(1))].type == ir::Type::Int;
           emitIntCompare(cg, rt.compareValues, slotOf(inst.operands.at(0)),
                          slotOf(inst.operands.at(1)), slotOf(dst),
-                         static_cast<std::int64_t>(selector), cond, false);
+                         static_cast<std::int64_t>(selector), cond, false, kLeftPair, kRightPair,
+                         FoldedOperand{}, FoldedOperand{}, proven);
           break;
         }
         case ir::Op::LoadGlobal: {

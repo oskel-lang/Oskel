@@ -1320,6 +1320,9 @@ int runEmitIrCommand(const std::vector<std::string>& arguments, const std::strin
     }
     if (slots) {
       oskel::native::ir::demotePhis(module);
+      // The form the emitter actually translates: the demotion, then the type
+      // proof the specialization reads (docs/aot-ir.md §12.3, §12.4).
+      oskel::native::ir::refineTypes(module);
       oskel::native::ir::verify(module);
     }
     listing = oskel::native::ir::dump(module);
