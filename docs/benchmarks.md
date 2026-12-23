@@ -16,45 +16,48 @@ That row is the baseline to subtract, not a score: a row whose total is close to
 measures start-up, not the workload. Where `wait4` does not exist (Windows) the runner
 falls back to `subprocess.run`, and timings are only comparable within one host.
 
-- measured: 2026-12-07 on AMD EPYC 9B14, Linux 6.8.0-1055-gke
+- measured: 2026-12-23 on AMD EPYC 9B14, Linux 6.8.0-1055-gke
 - engine: `/workspace/project/Oskel/build/oskel`
 
-| benchmark | oskel-vm | oskel-nojit | oskel-aot | oskel-wasm | c | cpp | rust | go | java | python | node | lua |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| startup | 1.6 | 1.6 | 0.3 | 34.2 | 0.7 | 0.7 | 1.0 | 1.6 | 34.4 | 12.0 | 30.1 | 1.1 |
-| fib | 838.7 | 824.5 | 37.6 | 82.2 | 2.0 | 2.0 | 2.9 | 6.1 | 49.9 | 106.5 | 39.0 | 46.3 |
-| arith | 14.4 | 4583.9 | 12.4 | 415.9 | 0.7 | 0.7 | 0.9 | 9.3 | 53.1 | 2278.2 | 52.3 | 120.5 |
-| arrays | 143.2 | 144.5 | 8.8 | 51.3 | 1.6 | 3.7 | 1.9 | 9.6 | 56.4 | 33.2 | 43.3 | 11.9 |
-| strings | 26.6 | 26.4 | 4.6 | 45.1 | 2.6 | 2.6 | 3.0 | 5.2 | 68.3 | 18.6 | 39.1 | 11.8 |
-| classes | 1239.3 | 1246.3 | 70.8 | 313.4 | 0.7 | 0.7 | 0.9 | 1.8 | 76.6 | 101.9 | 35.8 | 56.3 |
-| classes-shared | 1101.6 | 1091.4 | 60.8 | 244.7 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| benchmark | oskel-vm | oskel-nojit | oskel-aot | oskel-wasm | c | cpp | rust | go | java | python | node | lua | luajit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| startup | 1.7 | 1.7 | 0.3 | 32.5 | 0.7 | 0.7 | 0.9 | 1.5 | 33.3 | 12.4 | 27.7 | 1.1 | 1.0 |
+| fib | 531.6 | 524.2 | 16.4 | 87.3 | 2.0 | 2.0 | 2.9 | 7.1 | 47.6 | 106.6 | 35.3 | 47.4 | 10.3 |
+| arith | 14.5 | 2502.8 | 6.3 | 421.9 | 0.8 | 0.7 | 1.0 | 9.6 | 51.7 | 2356.7 | 46.9 | 122.5 | 20.2 |
+| arrays | 79.3 | 78.9 | 9.4 | 55.2 | 1.8 | 3.4 | 1.9 | 9.9 | 54.2 | 32.2 | 40.6 | 11.9 | 3.1 |
+| strings | 18.4 | 18.4 | 14.9 | 45.6 | 2.7 | 3.1 | 3.4 | 5.7 | 88.2 | 25.2 | 45.9 | 13.7 | 8.0 |
+| classes | 969.4 | 926.8 | 17.2 | 358.0 | 0.7 | 0.7 | 0.9 | 2.0 | 75.2 | 105.5 | 34.9 | 56.0 | 1.4 |
+| classes-shared | 818.5 | 812.6 | 16.9 | 294.9 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| memory | 170.8 | 169.6 | 40.5 | 83.0 | 17.0 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 
 Same numbers relative to `oskel-aot` (lower is better):
 
-| benchmark | oskel-vm | oskel-nojit | oskel-wasm | c | cpp | rust | go | java | python | node | lua |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| startup | x5.97 | x5.95 | x129.03 | x2.55 | x2.49 | x3.68 | x5.89 | x129.53 | x45.05 | x113.47 | x4.22 |
-| fib | x22.29 | x21.91 | x2.19 | x0.05 | x0.05 | x0.08 | x0.16 | x1.33 | x2.83 | x1.04 | x1.23 |
-| arith | x1.17 | x371.09 | x33.67 | x0.05 | x0.06 | x0.07 | x0.75 | x4.30 | x184.43 | x4.23 | x9.76 |
-| arrays | x16.29 | x16.43 | x5.83 | x0.19 | x0.42 | x0.22 | x1.09 | x6.42 | x3.77 | x4.92 | x1.35 |
-| strings | x5.75 | x5.70 | x9.75 | x0.56 | x0.56 | x0.66 | x1.12 | x14.76 | x4.01 | x8.44 | x2.54 |
-| classes | x17.50 | x17.60 | x4.42 | x0.01 | x0.01 | x0.01 | x0.03 | x1.08 | x1.44 | x0.51 | x0.80 |
-| classes-shared | x18.12 | x17.95 | x4.03 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| benchmark | oskel-vm | oskel-nojit | oskel-wasm | c | cpp | rust | go | java | python | node | lua | luajit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| startup | x5.32 | x5.26 | x102.33 | x2.15 | x2.12 | x2.84 | x4.85 | x104.74 | x39.01 | x87.12 | x3.61 | x3.25 |
+| fib | x32.50 | x32.04 | x5.34 | x0.12 | x0.12 | x0.18 | x0.43 | x2.91 | x6.52 | x2.16 | x2.89 | x0.63 |
+| arith | x2.28 | x394.59 | x66.52 | x0.12 | x0.11 | x0.15 | x1.52 | x8.15 | x371.56 | x7.39 | x19.31 | x3.18 |
+| arrays | x8.45 | x8.41 | x5.89 | x0.19 | x0.36 | x0.20 | x1.05 | x5.77 | x3.43 | x4.32 | x1.27 | x0.33 |
+| strings | x1.23 | x1.23 | x3.06 | x0.18 | x0.21 | x0.23 | x0.38 | x5.91 | x1.69 | x3.07 | x0.92 | x0.54 |
+| classes | x56.24 | x53.76 | x20.77 | x0.04 | x0.04 | x0.05 | x0.11 | x4.36 | x6.12 | x2.02 | x3.25 | x0.08 |
+| classes-shared | x48.43 | x48.08 | x17.45 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| memory | x4.22 | x4.19 | x2.05 | x0.42 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 
 Commands:
 
-- `oskel-vm`: `/workspace/project/Oskel/build/oskel /tmp/perfwt/benchmarks/startup.oskl`
-- `oskel-nojit`: `/workspace/project/Oskel/build/oskel --no-jit /tmp/perfwt/benchmarks/startup.oskl`
+- `oskel-vm`: `/workspace/project/Oskel/build/oskel /workspace/project/Oskel/benchmarks/startup.oskl`
+- `oskel-nojit`: `/workspace/project/Oskel/build/oskel --no-jit /workspace/project/Oskel/benchmarks/startup.oskl`
 - `oskel-aot`: `<build>/startup`
-- `oskel-wasm`: `/usr/local/bin/node /tmp/perfwt/tests/run_wasm.cjs <build>/startup.wasm`
+- `oskel-wasm`: `/usr/local/bin/node /workspace/project/Oskel/tests/run_wasm.cjs <build>/startup.wasm`
 - `c`: `<build>/startup_c`
 - `cpp`: `<build>/startup_cpp`
 - `rust`: `<build>/startup_rs`
 - `go`: `<build>/startup_go`
 - `java`: `/usr/bin/java -cp <build>/startup_java startup`
-- `python`: `/usr/local/bin/python3 /tmp/perfwt/benchmarks/startup.py`
-- `node`: `/usr/local/bin/node /tmp/perfwt/benchmarks/startup.js`
-- `lua`: `/usr/bin/lua5.4 /tmp/perfwt/benchmarks/startup.lua`
+- `python`: `/usr/local/bin/python3 /workspace/project/Oskel/benchmarks/startup.py`
+- `node`: `/usr/local/bin/node /workspace/project/Oskel/benchmarks/startup.js`
+- `lua`: `/usr/bin/lua5.4 /workspace/project/Oskel/benchmarks/startup.lua`
+- `luajit`: `/usr/bin/luajit /workspace/project/Oskel/benchmarks/startup.lua`
 
 Not measured:
 
@@ -63,13 +66,22 @@ Not measured:
 - `classes-shared/go`: no classes-shared.go
 - `classes-shared/java`: no classes-shared.java
 - `classes-shared/lua`: no classes-shared.lua
+- `classes-shared/luajit`: no classes-shared.lua
 - `classes-shared/node`: no classes-shared.js
 - `classes-shared/python`: no classes-shared.py
 - `classes-shared/rust`: no classes-shared.rs
+- `memory/cpp`: no memory.cpp
+- `memory/go`: no memory.go
+- `memory/java`: no memory.java
+- `memory/lua`: no memory.lua
+- `memory/luajit`: no memory.lua
+- `memory/node`: no memory.js
+- `memory/python`: no memory.py
+- `memory/rust`: no memory.rs
 
 Runtimes:
 
-- `oskel-vm`: Oskel 0.6.0
+- `oskel-vm`: Oskel 0.7.0
 - `c`: cc (Debian 14.2.0-19) 14.2.0
 - `cpp`: c++ (Debian 14.2.0-19) 14.2.0
 - `rust`: rustc 1.85.1 (4eb161250 2025-03-15) (built from a source tarball)
@@ -78,3 +90,22 @@ Runtimes:
 - `python`: Python 3.13.15
 - `node`: v24.22.3
 - `lua`: Lua 5.4.7  Copyright (C) 1994-2024 Lua.org, PUC-Rio
+- `luajit`: LuaJIT 2.1.1737090214 -- Copyright (C) 2005-2025 Mike Pall. https://luajit.org/
+
+## Peak RSS
+
+Highest resident set of the timed run, in MiB, from the `maxrss`
+launcher (a `vfork` + `wait4`, so the number is the program's own).
+It is what a streaming program pays that a timing table cannot show:
+a value representation costs memory per live element, not per second.
+
+| benchmark | oskel-vm | oskel-nojit | oskel-aot | oskel-wasm | c | cpp | rust | go | java | python | node | lua | luajit |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| startup | 5.6 | 5.5 | 0.5 | 49.1 | 1.1 | 1.2 | 2.0 | 1.8 | 39.6 | 7.9 | 43.2 | 2.4 | 2.5 |
+| fib | 5.6 | 5.8 | 0.5 | 94.4 | 1.6 | 1.4 | 2.1 | 1.8 | 40.4 | 8.1 | 50.9 | 2.5 | 2.5 |
+| arith | 5.8 | 5.6 | 0.5 | 53.3 | 1.6 | 1.4 | 2.1 | 1.8 | 40.6 | 8.1 | 52.6 | 2.6 | 2.4 |
+| arrays | 9.7 | 9.7 | 7.6 | 64.3 | 3.1 | 5.1 | 3.6 | 7.2 | 45.2 | 15.6 | 65.2 | 6.5 | 4.4 |
+| strings | 9.7 | 9.7 | 3.8 | 59.5 | 2.4 | 4.2 | 3.8 | 3.0 | 45.1 | 10.8 | 56.6 | 5.0 | 4.5 |
+| classes | 5.6 | 5.6 | 1.6 | 211.9 | 1.5 | 1.5 | 1.9 | 1.8 | 48.0 | 8.1 | 54.3 | 2.5 | 2.5 |
+| classes-shared | 5.6 | 5.6 | 1.6 | 191.3 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| memory | 33.0 | 33.0 | 15.4 | 84.8 | 9.0 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
