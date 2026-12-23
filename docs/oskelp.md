@@ -842,6 +842,23 @@ be compiled is reported and the command exits with the compiler's status.
 See [Annotation processing](#annotation-processing) for the manifest table and
 the processor contract, and [annotations.md](annotations.md) for the schema.
 
+### `oskelp fmt [--check] [--package <name>]`
+
+Runs `oskel-fmt` over every `.oskl` file in the package -- `src/`, `tests/`,
+`benches/`, annotation processors and any other source directory. The default
+rewrites the files in place; `--check` reports the files that would change and
+exits `1` without writing. `target/`, `.oskel/` and `.git/` are never
+formatted.
+
+At a virtual workspace root it formats every member, or one with `--package`.
+`oskelp` looks for `oskel-fmt` beside the engine named by `$OSKEL`/`$OSKELC`,
+then on `PATH`; `$OSKEL_FMT` overrides the path.
+
+```text
+checking demo (4 files)
+src/demo/ugly.oskl
+```
+
 ### `oskelp clean`
 
 Removes `target/` and `.oskel/`. In a workspace it removes the root copies.
@@ -993,6 +1010,7 @@ the default entry and the dependency load errors.
 | `OSKELC` | Path to the `oskelc` binary (default: `PATH`). |
 | `OSKELLD` | Path to the `oskelld` linker `--linker own` drives (default: beside `$OSKELC`/`$OSKEL`, then `PATH`). |
 | `OSKELP_SOURCE_DIR` | Fallback launcher only: overrides the directory holding the Oskel `oskelp` sources. The native image uses no source tree. |
+| `OSKEL_FMT` | Path to `oskel-fmt` (default: beside `$OSKELC`/`$OSKEL`, then `PATH`). |
 | `OSKEL_MODULE_ROOT` | Overrides the module root for `oskel`/`oskelc`; `oskelp` sets it to `<project>/src`. |
 | `OSKEL_PACKAGES` | The installed-packages root; `oskelp` sets it to `<project>/.oskel/deps`. |
 | `OSKEL_REGISTRY` | The local registry root: `<root>/<name>/<version>/`. Required by a registry dependency, by `add` without `--version`, by `outdated`, by `update --precise`, and by `publish` unless `--registry` is given. |
@@ -1007,7 +1025,7 @@ identically.
 | Code | Meaning |
 |------|---------|
 | `0` | Success. |
-| `1` | A dependency, lockfile or build failure. |
+| `1` | A dependency, lockfile, build or format-check failure. |
 | `64` | Command-line usage error. |
 | `65` | Compile error (propagated from the compiler). |
 | `66` | A manifest or project file could not be read or parsed. |

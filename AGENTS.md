@@ -3874,8 +3874,10 @@ What still couples the three trees, and what that costs:
   `--native` is given, `oskelp test [<filter>]` runs
   `tests/**/*.oskl` (all of them, or those whose path or `@Test` name matches)
   and exits 101 when one fails, `oskelp bench [<filter>]` times
-  `benches/**/*.oskl` the same way, and `oskelp metadata` emits the JSON graph
-  for tooling without materialising `.oskel/deps`.
+  `benches/**/*.oskl` the same way, `oskelp fmt [--check]` runs `oskel-fmt` over
+  every `.oskl` source in the package except `target/`, `.oskel/` and `.git/`
+  (every member at a workspace root, or `--package`), and `oskelp metadata`
+  emits the JSON graph for tooling without materialising `.oskel/deps`.
   `oskelp build` (and `run --native`) is **cached** in
   `target/.oskelp/<name>/`: the compiler writes the files it read with
   `oskelc --deps-file <file>` (one absolute path per line, the root source

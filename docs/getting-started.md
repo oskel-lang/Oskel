@@ -191,6 +191,7 @@ oskelp run                 runs the project (--native for the AOT binary)
 oskelp check               compiles without running
 oskelp test [<filter>]     runs the tests under tests/
 oskelp metadata            prints the workspace, packages and targets as JSON
+oskelp fmt [--check]       formats the package's .oskl sources (or reports them)
 oskelp clean               removes target/ and .oskel/
 oskelp tree                prints the dependency tree
 ```

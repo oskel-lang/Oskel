@@ -10,6 +10,12 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`oskelp fmt`.** The project manager now formats every `.oskl` source in a
+  package -- `src/`, `tests/`, `benches/`, annotation processors and any other
+  source directory -- with `oskel-fmt`, in place or with `--check` to report the
+  files that would change and exit `1`. At a workspace root it covers every
+  member, `--package` selects one, and `$OSKEL_FMT` overrides the formatter
+  path; `target/`, `.oskel/` and `.git/` are never touched.
 - **Shell completions for `oskel`, `oskelp` and `oskel-fmt`.** The Linux and
   macOS packages install static bash, zsh and fish completions; `oskel build`
   offers the compiler's options, `oskelp` its commands and workspace/registry

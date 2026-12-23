@@ -141,6 +141,7 @@ cd hello
 ../build/oskelp bench        # time the programs under benches/
 ../build/oskelp bench arrays --iterations 5  # best of five runs
 ../build/oskelp metadata     # the project graph as JSON, for tooling
+../build/oskelp fmt --check  # report .oskl files that are not formatted
 ../build/oskelp outdated     # registry updates available to the lockfile
 ../build/oskelp update       # move registry pins to newer versions
 ../build/oskelp update text --precise 1.0.2  # pin one registry version
