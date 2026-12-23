@@ -32,7 +32,7 @@
 
 // The snippets in this suite predate the strict signature rule (BACKLOG item
 // 43), so they compile loose; the rule itself is covered by `compiler_test`
-// (`testStrictIsTheDefault`) and by `oskelc.strict_types`.
+// (`testStrictIsTheDefault`) in `compiler_test`.
 Bytecode compileLoose(const StmtPtr& program) {
   Compiler compiler;
   compiler.setStrictTypes(false);
@@ -105,13 +105,35 @@ static void test_arena() {
 
 #ifdef FREESTANDING_EXEC_TESTS
 
-// The two emitter twins (`freestanding_test` and `freestanding_test.bytecode`,
-// CMakeLists.txt) run concurrently under `ctest --parallel`, so every temporary
-// path carries the process id. A fixed name let one twin run the image the other
-// was still writing, which failed the collections check with a half-written ELF.
-static std::string tmpPath(const std::string& name) {
-  return name + "." + std::to_string(::getpid());
+// Both CTest entries (`freestanding_test` and `freestanding_test.bytecode`)
+// run this binary, and `ctest --parallel` may overlap them. Every artefact
+// therefore lives in a directory private to this process: the helpers map a
+// path under /tmp into it, so one process can never read an image the other
+// just wrote.
+static const std::string& privateDir() {
+  static const std::string dir = [] {
+    std::string pattern = "/tmp/oskel_freestanding_XXXXXX";
+    std::vector<char> buffer(pattern.begin(), pattern.end());
+    buffer.push_back('\0');
+    if (char* made = mkdtemp(buffer.data())) return std::string(made);
+    return std::string("/tmp/oskel_freestanding_") + std::to_string(::getpid());
+  }();
+  return dir;
 }
+
+static std::string privatePath(const std::string& path) {
+  // A caller may hand over a path this helper already mapped (`tmpPath(...)`
+  // passed on to `writeFile`), so the mapping must be idempotent.
+  if (path.rfind(privateDir(), 0) == 0) return path;
+  const std::string prefix = "/tmp/";
+  if (path.compare(0, prefix.size(), prefix) == 0)
+    return privateDir() + "/" + path.substr(prefix.size());
+  return path;
+}
+
+// main's call sites name `tmpPath`; the private directory is the one mechanism,
+// so the alias keeps them there instead of beside the other twin's files.
+static std::string tmpPath(const std::string& name) { return privatePath(name); }
 
 static volatile sig_atomic_t gAlarmSeen = 0;
 
@@ -158,8 +180,8 @@ static void test_platform_roundtrip() {
   check(platform.remove(path.c_str()), "remove deletes the file");
 
   // Missing file: Read does not create.
-  check(platform.open("/tmp/oskel_does_not_exist_12345", Platform::OpenMode::Read) ==
-            Platform::kInvalidFd,
+  check(platform.open(privatePath("/tmp/oskel_does_not_exist_12345").c_str(),
+                      Platform::OpenMode::Read) == Platform::kInvalidFd,
         "open(Read) on a missing file fails");
 
   // Allocator hands out aligned, distinct memory and frees are no-ops.
@@ -186,8 +208,8 @@ static void collectDirectoryEntry(void* user, const char* name, bool /*isDirecto
 static void test_platform_directories() {
   PlatformFreestanding platform;
   const std::string dir = tmpPath("/tmp/oskel_freestanding_dir");
-  const std::string file = dir + "/a.txt";
-  const std::string renamed = dir + "/b.txt";
+  const std::string file = tmpPath("/tmp/oskel_freestanding_dir/a.txt");
+  const std::string renamed = tmpPath("/tmp/oskel_freestanding_dir/b.txt");
 
   platform.remove(renamed.c_str());
   platform.remove(file.c_str());
@@ -318,8 +340,9 @@ struct RunResult {
 };
 
 static RunResult runProgram(const std::string& path) {
-  const std::string out = path + ".out";
-  std::string command = path + " > " + out + " 2>&1";
+  const std::string program = privatePath(path);
+  const std::string out = privatePath("/tmp/oskel_freestanding_out.txt");
+  std::string command = program + " > " + out + " 2>&1";
   int status = std::system(command.c_str());
   RunResult result;
   result.exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
@@ -336,11 +359,12 @@ static RunResult runProgram(const std::string& path) {
 }
 
 static void writeFile(const std::string& path, const std::vector<std::uint8_t>& bytes) {
-  std::FILE* file = std::fopen(path.c_str(), "wb");
+  const std::string target = privatePath(path);
+  std::FILE* file = std::fopen(target.c_str(), "wb");
   if (!file) return;
   std::fwrite(bytes.data(), 1, bytes.size(), file);
   std::fclose(file);
-  chmod(path.c_str(), 0755);
+  chmod(target.c_str(), 0755);
 }
 
 static void test_end_to_end() {
@@ -372,7 +396,7 @@ static void test_end_to_end() {
   check(failed.exitCode == 7, "the program's return value becomes the exit code");
 
   // No dynamic dependencies: this is a static, freestanding binary.
-  std::string ldd = "ldd " + path + " 2>&1";
+  std::string ldd = "ldd " + privatePath(path) + " 2>&1";
   std::FILE* pipe = popen(ldd.c_str(), "r");
   std::string lddOut;
   if (pipe) {

@@ -352,7 +352,7 @@ void publishDiagnostics(const Document& document) {
   std::vector<lsp::Json> diagnostics;
   CompileCheck checked;
   try {
-    checked = checkProgram(document.text, uriToPath(document.uri), "oskel-lsp", TypeRule::Auto);
+    checked = checkProgram(document.text, uriToPath(document.uri), "oskel-lsp");
   } catch (const CompileError& error) {
     diagnostics.push_back(
         diagnostic(document.text, error.line, error.col, 1, error.code, error.message));

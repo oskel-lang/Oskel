@@ -10,17 +10,27 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
-- **`oskelp` reports its build phases and drives the own linker by default.**
-  A build without an explicit `--target` is hosted, and on x86-64 `oskelp`
-  emits a relocatable object with `oskelc --emit-object` and closes it with
-  `oskelld`, falling back to the host linker when the own linker cannot resolve
-  a bundled library. `oskelp build`, `run --native`, `test --native` and
-  `bench --native` print `resolving dependencies`, `compiling ...`,
-  `linking ...` and `built ...` instead of staying silent until they exit;
-  `run` keeps its stdout for the program and sends the progress to stderr.
-  `--linker host` and `--linker own` force one path, and `--verbose` adds the
-  command lines, timings and input count. `--mode freestanding` and an explicit
-  `--target` keep the engine's own default.
+- **The declared type of an annotated local travels with the proto.** Every
+  `let`/`var` that spells its type out records a `LocalTypeRange` -- the slot,
+  the instruction that writes the binding and one past the last instruction of
+  the owning scope -- in the new `Bytecode::localTypes` table, so a backend can
+  ask what the author declared for a slot at a given instruction. The range,
+  not the slot, names the binding: a slot is reused by sibling scopes with
+  different types. An unannotated local records nothing, because its type is
+  the compiler's inference rather than a contract. The table is a hint like
+  `paramTypes` (the VM ignores it, the code is byte-identical) and it is
+  written as `.oskc` v12; the reader validates every slot and span, so a
+  hand-edited table is a clean error. This is the prerequisite of BACKLOG item
+  42's consumer.
+- **`oskelp` builds hosted programs with the own linker by default.** A build
+  without an explicit `--target` is `--mode hosted`, and on x86-64 the default
+  linker is `auto`: `oskelc --emit-object` writes a relocatable object and
+  `oskelld` closes it, falling back to the host linker when the own linker
+  cannot finish (the UI/TLS bundles need that fallback). `--linker host` skips
+  the own attempt and `--linker own` reports its failure instead of falling
+  back. `run` sends the build progress to stderr, so its stdout stays the
+  program's. `--mode freestanding` and an explicit target keep the engine's own
+  default.
 - **`oskelp` consumes any Oskel Git repository as a library.** A dependency
   may be `{ git = "<url>", tag = "..." }` (or `branch`/`rev`), or a repository
   URL string, and `oskelp add <name> --git <url> [--tag|--branch|--rev]`
@@ -511,6 +521,21 @@ may change between minor versions.
   binder and not the other's.
 
 ### Changed
+- **The signature rule is unconditional: every `fn` must spell out its types.**
+  `--strict-types`, `--loose-types` and the per-file `// oskel: loose-types`
+  marker are removed from every driver (`oskel`, `oskelc`, `oskelld` and the
+  LSP), and `Compiler::setStrictTypes` no longer has a user-facing switch: the
+  rule runs on every compile, an imported module is compiled under the same
+  rule as the file that imports it (`ImportedSource` lost its `looseTypes`
+  field), and the error still names `any` as the escape. The standard library
+  and the test corpus already spelled their signatures out, so the only files
+  that changed were the 33 fixtures that carried the marker; the two tests that
+  existed to pin the escape (`oskelc.strict_types`, `oskel.type_rule`) are
+  gone with it. `--strict-types` on a command line is now an unknown option.
+  `tests/errors/fn_arrow_missing_semicolon.oskl` was removed with the escape:
+  it asserted an error design decision D17 does not define (the `;` after an
+  expression body is optional) and only passed because the unannotated parameter
+  was rejected first; `tests/filecheck/bare_bodies.oskl` is the D17 coverage.
 - **`bindgen`, `oskelp` and `oskeldoc` are native images, not VM launchers.**
   CMake and the direct `build.sh`/`build.bat` build each tool with this build's
   `oskel build <main.oskl> --mode hosted --linker own`, so the installed
@@ -681,6 +706,12 @@ may change between minor versions.
   x86-64 object and image stay byte for byte.
 
 ### Fixed
+- **`freestanding_test` and its `.bytecode` twin no longer share `/tmp` names.**
+  Both CTest entries run the same binary and `ctest --parallel` can overlap
+  them, so an image one process wrote was the one the other ran: two
+  assertions failed at random while the binary passed alone. Every
+  `/tmp/oskel_*` artefact is now mapped into a directory `mkdtemp` creates for
+  the process.
 - **The AOT IR's copy propagation invalidated the definition sites it moved.**
   `propagateCopies` erased every `Move` and returned without reindexing, so a
   fold in the next round of `optimize`'s fixed-point loop read a value's

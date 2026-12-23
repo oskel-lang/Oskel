@@ -1633,21 +1633,33 @@ name -- which is also why the grammar needs no new entry. An implicit `any` ->
 narrow assignment is still unchecked; that is the remaining half of BACKLOG item
 43(c), not a bug in the cast.
 
-**The signature rule is the default (BACKLOG item 43).** Every compile rejects
-a user-written `fn` or lambda whose parameter or return type is not spelled out,
-and the error names `any` as the escape. Two things keep a file that predates
-the rule compiling, and both are greppable: a `// oskel: loose-types` line in
-the leading comment block, which the file carries itself, and `--loose-types`
-on any driver for one run. `--strict-types` ignores the marker, so CI can
-measure the migration while the marker still exists. A module's own marker
-applies to its own file only: `std` is migrated file by file, so a strict
-program imports a loose module and vice versa.
+**An annotated local travels with the proto, keyed by its scope's instruction
+range (PHASE 7h, BACKLOG item 42a).** `Bytecode::localTypes` holds one
+`LocalTypeRange` per annotated `let`/`var`: the slot, the instruction that
+writes the binding and one past the last instruction of the owning scope. A slot
+is reused by sibling scopes with different types, so the slot alone never names
+a binding -- the range does, and a consumer asks "what did the author declare
+for this slot at this instruction?". An *unannotated* local records nothing: its
+type is the compiler's inference, not a contract. The table is a hint like
+`paramTypes` (the VM ignores it and the code is byte-identical), it is written
+as `.oskc` v12, and its reader validates every slot and span, so a hand-edited
+table is a clean error. What remains of item 42 is the first consumer and the
+proof it needs.
 
-Order of the remaining work (BACKLOG items 42 and 43): annotated *locals*
-(scope-aware slots — a slot is reused by sibling scopes, so a `slot -> type` map
-is wrong), then the first consumer (an unboxed prologue and a direct call for an
-all-scalar signature), then dropping the `loose-types` escape once `std` and the
-corpus are clean.
+**The signature rule is unconditional (BACKLOG item 43).** Every compile
+rejects a user-written `fn` whose parameter or return type is not spelled out,
+and the error names `any` as the escape. There is no flag and no file-level
+marker: `--strict-types`/`--loose-types` and the `// oskel: loose-types` line
+were removed once `std` and the corpus were clean, and an imported module is
+compiled under the same rule as the file that imports it. Only
+`Compiler::setStrictTypes(false)` remains, for the C++ fixtures' snippets and a
+compiler-injected prelude; it is not a user surface. A lambda keeps inferring
+its parameters from context.
+
+Order of the remaining work (BACKLOG items 42 and 43): the first consumer of the
+local table (an unboxed prologue and a direct call for an all-scalar signature),
+then the rule for locals itself (item 43b) and the "no silent dynamic" mode
+(item 43c).
 
 ## Benchmarks
 
@@ -3251,8 +3263,10 @@ corpus are clean.
   unused declaration is harmless. The WebAssembly backend rejects a *used* one
   with `asm function '<name>' is only available for x86-64 native targets` and
   exit 65; an unused one binds `nil` and builds.
-- `.oskc` is version 11: version 11 adds the optional documentation model after
-  the chunk, version 10 the two arena-scope opcodes, version 9 the asm explicit
+- `.oskc` is version 12: version 12 adds the declared type of every annotated
+  local with the instruction range of the scope that owns it (PHASE 7h,
+  BACKLOG item 42a), version 11 the optional documentation model after the
+  chunk, version 10 the two arena-scope opcodes, version 9 the asm explicit
   memory width, version 8 the asm scaled index register and scale, version 7
   the asm label definitions and the label operand kind, version 6 the
   channel/thread runtime tables, version 5 the resolved callback parameter
