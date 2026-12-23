@@ -10,6 +10,21 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **A parameter's declared type is used where the chunk proves it.** A function
+  whose signature is all `int` now has its parameters typed `int` inside the
+  body when a whole-chunk analysis can prove every call site passes one: the
+  function's global is written exactly once, every read of it is a `CALL`
+  callee and each argument is `int` there (a greatest fixed point, so a
+  recursive function proves itself and `fib(n - 1)` is an `int` once `n` is).
+  The annotation alone proves nothing -- a call through a value is checked by
+  no engine -- so a function read as a value, called with an `any` or declaring
+  a `double` parameter keeps the generic path. The AOT IR emitter, the default
+  backend, now takes the direct call and the scalar entry off that proof:
+  `fib(30)` goes from 20.4 to 14.2 ms in the same build, ahead of the bytecode
+  emitter's 15.9 ms for the first time. The program's behaviour is identical by
+  construction, which is what `lower_test`'s counters and the new
+  `native_build_proven_params` fixture (VM, bytecode image and IR image
+  compared) pin.
 - **The declared type of an annotated local travels with the proto.** Every
   `let`/`var` that spells its type out records a `LocalTypeRange` -- the slot,
   the instruction that writes the binding and one past the last instruction of

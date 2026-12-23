@@ -2528,6 +2528,11 @@ std::vector<int> planBlockRegisters(const Function& function) {
       const int value = inst.results.at(0);
       if (value < 0 || static_cast<std::size_t>(value) >= count) continue;
       const std::size_t v = static_cast<std::size_t>(value);
+      // A parameter is bound by the prologue, which writes its *slot*: a
+      // register home would be a place nothing ever writes, so a proven `int`
+      // parameter would read whatever the register held. `Param` therefore
+      // never takes one, whatever its type proves.
+      if (inst.op == Op::Param) continue;
       const Type type = function.values[v].type;
       // A register place carries the payload and implies the tag, so only the
       // two types whose payload is a word can live there.

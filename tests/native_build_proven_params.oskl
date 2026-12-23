@@ -1,0 +1,85 @@
+// BACKLOG item 42c: a parameter is `int` in the body only when the chunk proves
+// every call site passes one. The annotation is a hint, so the proof needs the
+// whole chunk -- the global written once, every read of it a `CALL` callee, and
+// an argument the analysis types `int` -- and a recursive function proves
+// itself through the fixed point. What the proof buys is the scalar entry and
+// the `int` analyses in the body; what it must never do is accept a caller the
+// chunk cannot see, so the contrast cases at the bottom are the interesting
+// half of this fixture.
+
+fn fib(n: int): int {
+  if (n < 2) {
+    return n;
+  }
+  return fib(n - 1) + fib(n - 2);
+}
+
+fn add(a: int, b: int): int {
+  return a + b;
+}
+
+// The proven parameter feeds a loop the backend keeps in registers.
+fn sumTo(n: int): int {
+  var acc: int = 0;
+  var i: int = 0;
+  while (i < n) {
+    acc = acc + i * 2 + 1;
+    i = i + 1;
+  }
+  return acc;
+}
+
+// One site, both arguments literals: proven, so the body's parameter slots are
+// typed `int` and its entry block becomes register-eligible -- the shape that
+// found `Param` taking a register home nothing writes (the prologue binds the
+// slot), which printed a stale register instead of the sum.
+fn sum2(a: int, b: int): int {
+  return a + b;
+}
+
+fn twice2(n: int): int {
+  return n * 2;
+}
+
+// Two positions, one proven at every site and one not: the mask is per
+// parameter, and the call keeps the window because one argument is unproven.
+fn two(a: int, b: int): int {
+  return a * 10 + b;
+}
+
+// A signature that is not all `int` has no scalar entry, so nothing is proven.
+fn scaled(x: double, n: int): double {
+  return x * double(n);
+}
+
+// Read as a value below, so its parameter is never proven.
+fn inc(n: int): int {
+  return n + 1;
+}
+
+// Called through a local, so the call table cannot see this entry.
+fn twice(f: fn (int): int, n: int): int {
+  return f(f(n));
+}
+
+print("fib ${fib(15)}");
+print("sum2 ${sum2(2, 3)} ${twice2(21)}");
+print("add ${add(2, 3)} ${add(add(1, 2), add(3, 4))}");
+print("sum ${sumTo(10)} ${sumTo(0)}");
+
+var loose: any = 7;
+print("two ${two(1, loose)}");
+
+print("scaled ${scaled(1.5, 4)}");
+
+// `inc` escapes through a local, `twice` calls it through a value: both keep
+// the generic path and must answer exactly what the VM answers.
+let held = inc;
+print("held ${held(41)} ${twice(inc, 5)}");
+
+// A proven function called with a value the analysis cannot type keeps the
+// window at that site and still answers correctly.
+print("loose fib ${fib(int(loose))}");
+
+// A nested call whose argument is another proven call's result.
+print("nested ${add(fib(6), sumTo(4))}");

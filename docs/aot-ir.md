@@ -635,7 +635,8 @@ overlap), and it is §12's register-allocation row, not a change to this
 contract.
 
 **The outgoing window** is the one thing that is not a value's slot: a `Call`
-needs its arguments *contiguous*, so the frame reserves
+needs its arguments *contiguous* (a call the proof sends to a known entry or to
+a scalar entry does not use it), so the frame reserves
 `16 * (the largest argc in the function)` below the slots and `Call` copies its
 arguments there before it dispatches. The frame is therefore
 `16 * (values + window)`, a multiple of 16 by construction, and the incoming
@@ -661,7 +662,7 @@ today (`args[i]` at `args - 16 * i`, the register file growing down).
 | `new.table` | one `oskel_table_new(table, count)` call |
 | `index.get` / `index.set` | one `oskel_index_get` / `oskel_index_set` call |
 | `member.get` / `member.set` | one `oskel_member_get` / `oskel_member_set` call |
-| `call` | copy the window, then `oskel_call(callee, argc, window)`; the answer is already in `rax:rdx` |
+| `call` | copy the window, then `oskel_call(callee, argc, window)`; the answer is already in `rax:rdx`. A callee the chunk assigns once reaches its own entry (the same `directCalls` table the bytecode emitter reads), and an all-`int` signature with every argument proven `int` reaches its scalar entry with the payloads in `rdi`..`r9` and no window at all (BACKLOG item 42c) |
 | `closure` | one `oskel_closure_new(proto, count)` call |
 | `iter` | `oskel_iter_start` / `oskel_iter_next` |
 | `in` | `oskel_in` |

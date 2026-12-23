@@ -97,6 +97,58 @@ static bool loweringThrows(const Bytecode& proto, const char* needle) {
 // the compiler happened to record. So: lower one proto with real lines and one
 // with every line zeroed, no `DebugSource`, and require identical bytes. With a
 // source path, the same pair must differ (the stores are emitted).
+// A parameter is `Int` in the body only when the chunk proves every call site
+// passes one (BACKLOG item 42c). The annotation is a hint, so the proof needs
+// the whole chunk: the global written once, every read of it a `CALL` callee,
+// and an argument the analysis types `Int`. The counters are the observable --
+// the same program answers the same thing either way -- and the refused shapes
+// are the guard.
+static void testProvenIntParameters() {
+  auto lowerSource = [](const std::string& source) {
+    auto tokens = lex(source);
+    Parser parser(std::move(tokens), "<lower-test>");
+    const Bytecode chunk = compileLoose(parser.parseProgram());
+    return lowerToX64(Target::linuxX64(), chunk, CodeGen{}, LinkMode::Freestanding, DebugSource{},
+                      false);
+  };
+  const LoweredChunk fib = lowerSource(
+      "fn fib(n: int): int {\n"
+      "  if (n < 2) {\n"
+      "    return n;\n"
+      "  }\n"
+      "  return fib(n - 1) + fib(n - 2);\n"
+      "}\n"
+      "print(fib(10));\n");
+  check(fib.provenParamProtos == 1, "a recursive all-int function proves its parameter");
+  check(fib.scalarEntryCalls > 0, "a proven parameter reaches the scalar entry");
+
+  // The closure escapes through a local, so a call through it could pass
+  // anything and the body's annotation is no longer a proof.
+  const LoweredChunk escaping =
+      lowerSource("fn inc(n: int): int {\n  return n + 1;\n}\nlet g = inc;\nprint(g(1));\n");
+  check(escaping.provenParamProtos == 0, "a function read as a value is not proven");
+  check(escaping.scalarEntryCalls == 0, "an unproven parameter keeps the window");
+
+  // An `any` argument compiles (the implicit narrowing is unchecked) and is not
+  // something the analysis can prove an `int`.
+  const LoweredChunk untyped =
+      lowerSource("fn id(n: int): int {\n  return n;\n}\nvar x: any = 9;\nprint(id(x));\n");
+  check(untyped.provenParamProtos == 0, "an `any` argument withdraws the proof");
+
+  // The mask is per parameter: the first position is proven and the second is
+  // not, so the function keeps the window at every site.
+  const LoweredChunk partial = lowerSource(
+      "fn two(a: int, b: int): int {\n  return a + b;\n}\n"
+      "var y: any = 3;\nprint(two(1, y));\n");
+  check(partial.provenParamProtos == 1, "a position no site proves leaves the rest proven");
+  check(partial.scalarEntryCalls == 0, "one unproven argument keeps the window");
+
+  // A `double` signature has no scalar entry, so nothing is proven for it.
+  const LoweredChunk floating =
+      lowerSource("fn d(x: double): double {\n  return x * 2.0;\n}\nprint(d(1.5));\n");
+  check(floating.provenParamProtos == 0, "a `double` signature is not a scalar candidate");
+}
+
 static void testDiagnosticsAreOptIn() {
   Instruction load = instr(OpCode::LOADK, 0, 0);
   Instruction jump = instr(OpCode::JMP, 0, 0, 0, 2);
@@ -1523,6 +1575,7 @@ static void testExecCompiledCapture() {
 int main() {
   testSelfLessMethodKeepsTheTableShareable();
   testFieldBuilderIsFilledInPlace();
+  testProvenIntParameters();
   testConstructorWritesOutTrivialInit();
   testDiagnosticsAreOptIn();
   testImageIsSelfContained();

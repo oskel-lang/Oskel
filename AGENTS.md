@@ -1645,9 +1645,31 @@ compiler-injected prelude; it is not a user surface. A lambda keeps inferring
 its parameters from context.
 
 Order of the remaining work (BACKLOG items 42 and 43): the first consumer of the
-local table (an unboxed prologue and a direct call for an all-scalar signature),
-then the rule for locals itself (item 43b) and the "no silent dynamic" mode
-(item 43c).
+declared types landed, and it is the all-`int` shape. `provenIntParams` in
+`src/frontend/native/lower.cpp` is a **greatest fixed point over the whole
+chunk** -- the function's global is written once, every read of it is a `CALL`
+callee (`directCalls`), and at each site the argument is a slot `slotTypes`
+proves `int` -- so `fib(n - 1)` is an `int` once `n` is, and a recursive function
+proves itself. Its result is the only thing that may seed a parameter as `Int`
+(`slotTypes(proto, globals, provenParams)`); the annotation alone never does,
+because a call through a value is checked by no engine, and trusting the
+annotation there is a mis-compile. The mask is per parameter, and a function
+read as a value (`let g = f`), called with an `any` or declaring a `double`
+position proves nothing. `lower_test.testProvenIntParameters` asks the
+`provenParamProtos`/`scalarEntryCalls` counters, because the fast path is
+invisible in behaviour. A proven parameter is `Type::Int` for every analysis
+downstream, so each one has to be checked against the way the value is
+*written*: the prologue binds a parameter into its **slot**, which is why
+`planBlockRegisters` never gives a `Param` a register home -- homing one read a
+stale register and printed `4 372 288` for `2 + 3`, and the fixture's
+single-site literal call is what catches it. Measured on `fib(30)` in one
+Release build: 20.4 -> 14.2
+ms with the proof (the bytecode emitter emits 15.9 ms for the same source), and
+the window staging that only a dispatch needs is gone from the direct and scalar
+paths. Remaining: an unboxed prologue for the signatures the
+all-`int` scalar entry does not cover, a body that keeps its `int` locals in
+registers, then the rule for locals itself (item 43b) and the "no silent
+dynamic" mode (item 43c).
 
 ## Benchmarks
 
@@ -2475,6 +2497,19 @@ then the rule for locals itself (item 43b) and the "no silent dynamic" mode
   phase plan are `docs/aot-ir.md` / BACKLOG §6 item 68. A row the emitter does
   not lower is `AOT IR emitter: <row> is not lowered yet (docs/aot-ir.md §13.2)`
   and exit 65, never a mis-compiled image.
+- **The `Call` row consumes the declared contract.** A call whose callee is the
+  `LoadGlobal` of a function the chunk assigns exactly once reaches the callee's
+  own entry instead of `oskel_call` (PHASE 14.4), and an all-`int` signature has
+  a scalar entry that takes the payloads in registers (14.5) -- both through the
+  same `directCalls` table and `protoScalarEntry` the bytecode emitter uses, so
+  the default emitter never leaves a win on the table. The `int` proof is the
+  IR's own: `refineTypes` marks a value `Int` only when its definition proves
+  it, and `provenIntParams` adds the parameter the chunk proves (BACKLOG item
+  42c). The scalar branch stages no window at all; the ordinary one stages the
+  same window `oskel_call` would have built and hands the closure in `rdx` for
+  the upvalues. Both read their operands with `slotOf`, which is sound only
+  because a block holding an `Op::Call` fails `blockKeepsRegisters` -- a
+  register home is never assigned in such a block.
 - **The bytecode backend is the reference.** `tests/ir_emitter.cmake` builds the
   same fixture three ways -- the VM, the bytecode image and the IR image -- and
   compares the three outputs byte for byte; the argument vector

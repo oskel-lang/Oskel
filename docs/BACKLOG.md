@@ -791,8 +791,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     harness. `std.net` keeps the address half, so the text module never gains a
     host dependency.
 
-42. **[P1] The declared types travel with the proto; no backend consumes them
-    yet (partial).** PHASE 7h added `TypeDesc` (`paramTypes`/`returnType`) to
+42. **[P1] The declared types travel with the proto; the all-`int` shape is
+    consumed (partial).** PHASE 7h added `TypeDesc` (`paramTypes`/`returnType`) to
     `Bytecode` and `.oskc` v4 writes it, so the AOT backend and the JIT can see
     the contract the source declared instead of re-deriving it (the JIT's
     dataflow pass only reaches the leaf `nil`/`bool`/`int` subset, and the AOT
@@ -804,13 +804,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     type is the compiler's inference, not a contract), the table is written as
     `.oskc` v12 and its reader validates every slot and span.
     `compiler_test.testLocalTypesAreScopeAware` and
-    `bytecode_io_test.testLocalTypesRoundTrip` pin it. Still open: (b) the first
-    consumer -- an unboxed prologue for `int`/`double` parameters and a direct
-    call for a proto whose whole signature is scalar, now over the local table
-    too; (c) the verification the hint requires (the JIT's dataflow analysis is
-    the reference), so a hint that a reassignment or an `any` invalidates falls
-    back to the generic path instead of mis-compiling.
-    Measured target: `fib` below 15 ms from today's 27.8 ms.
+    `bytecode_io_test.testLocalTypesRoundTrip` pin it. (c) landed with (b)'s
+    first consumer: the verification the hint requires is a whole-chunk proof
+    (see the last paragraph of this item), so a hint a reassignment or an `any`
+    invalidates falls back to the generic path instead of mis-compiling. What is
+    still open is the other half of (b): an unboxed prologue for a signature the
+    all-`int` scalar entry does not cover (`double`, `bool`, `string`), and a
+    body that keeps its `int` locals in registers. Measured target: `fib` below
+    15 ms from today's 27.8 ms.
 
     PHASE 14.2 landed the consumer, the verification and the register
     allocation together, for one shape: a canonical integer loop. Every local
@@ -1085,6 +1086,29 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     136 over the corpus). A shift is deliberately left on the call: its range
     check (`0 <= count <= 63`) is four instructions, so an inline would be two
     bytes *longer* than `mov r8, selector; call`.
+
+    Item 42c landed the positive half of 14.12b's rule. A parameter *is* an
+    `int` when the chunk proves it, and the proof is a greatest fixed point over
+    the whole chunk -- the function's global is written once, every read of it
+    is a `CALL` callee (`directCalls`), and at each site the argument is a slot
+    `slotTypes` proves an `int` -- so a recursive function proves itself:
+    `fib(n - 1)` is an `int` once `n` is. A function read as a value (`let g =
+    f`), called with an `any`, declared with a `double` position, or reached
+    through a call the table does not explain proves nothing, and the mask is
+    per parameter. `provenIntParams` hands the mask to `slotTypes` (its third
+    argument) and to the IR's parameter values, and what consumes it is the
+    call path: the IR emitter -- the default since §13.10 -- now takes the
+    direct call (14.4) and the scalar entry (14.5), which it had been leaving
+    for the bytecode emitter, and stages no window when the callee reads its
+    arguments in registers. `fib(30)`, one Release build, best of nine: **20.4
+    -> 14.2 ms** in the IR image (the bytecode emitter's image is 15.9 ms for
+    the same source), which is the "below 15 ms" this item asked for, and the
+    first time the default emitter is ahead of the escape hatch on the call
+    path. `lower_test.testProvenIntParameters` asks the `provenParamProtos` and
+    `scalarEntryCalls` counters -- the fast path is invisible in behaviour --
+    and `native_build_proven_params` plus the two call-path fixtures joined the
+    `ir_emitter` list, so VM, bytecode image and IR image are compared on every
+    shape.
 
 43. **[P1] The signature rule is unconditional; the next step is locals.**
     Oskel is strongly typed with `any` as the only dynamic type, so a signature
