@@ -183,8 +183,11 @@ bool PlatformPosix::rename(const char* from, const char* to) {
 
 bool PlatformPosix::makeDirectory(const char* path) {
   std::error_code error;
-  fs::create_directory(fs::u8path(path), error);
-  return !error;
+  // `makeDir` is `mkdir`: a directory that is already there is EEXIST, not
+  // success, and `create_directory` answers `false` without an error for it.
+  // The idempotent form is `std.fs.dir.makePath`, which asks first.
+  const bool created = fs::create_directory(fs::u8path(path), error);
+  return created && !error;
 }
 
 bool PlatformPosix::removeDirectory(const char* path) {

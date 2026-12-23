@@ -1,0 +1,349 @@
+/**
+ * Git dependencies: clone a repository into `.oskel/git/<name>`, resolve one
+ * commit and check it out.
+ *
+ * The manifest names the repository and at most one of `rev`, `tag` or
+ * `branch`; `oskel.lock` records the commit the ref resolved to. A normal
+ * build reuses that commit, so a moving branch does not silently change a
+ * project; `oskelp update` drops the pin and resolves the ref again.
+ *
+ * `git` is the host command (or `$GIT`). The tool does not implement the Git
+ * protocol, and it never runs repository code: it only clones, fetches and
+ * checks out. A repository without `oskel.toml` at its root is rejected by the
+ * caller, not silently accepted.
+ */
+
+import std.fs;
+import std.fs.dir as dirs;
+import std.os.process as process;
+import std.path as path;
+
+import oskelp.files as files;
+
+/** Returns the Git executable to run. */
+fn command(): string {
+  let override = process.env("GIT");
+  return override == "" ? "git" : override;
+}
+
+/** True when `text` looks like a repository URL rather than a version. */
+fn looksLikeRepository(text: string): bool {
+  let value = text.startsWith("git+") ? text[4 : len(text)]: text;
+  let prefixes = ["https://", "http://", "ssh://", "git://", "file://"];
+  for prefix in prefixes {
+    if (value.startsWith(prefix)) {
+      return true;
+    }
+  }
+  return value.startsWith("git@") || value.endsWith(".git");
+}
+
+/** Strips the optional `git+` prefix a manifest may carry. */
+fn normalizeUrl(url: string): string {
+  if (url.startsWith("git+")) {
+    return url[4: len(url)];
+  }
+  return url;
+}
+
+fn _query(url: string, kind: string, value: string): string {
+  if (kind == "") {
+    return "";
+  }
+  let separator = url.contains("?") ? "&" : "?";
+  return separator + kind + "=" + value;
+}
+
+/** Returns the lockfile source before the `#<commit>` suffix. */
+fn sourcePrefix(url: string, kind: string, value: string): string {
+  return "git+" + normalizeUrl(url) + _query(normalizeUrl(url), kind, value) + "#";
+}
+
+/** Returns the lockfile source of `url` at `commit`. */
+fn source(url: string, kind: string, value: string, commit: string): string {
+  return sourcePrefix(url, kind, value) + commit;
+}
+
+/** Returns the pinned commit of `source`, or "" when it is not a Git source. */
+fn pinnedCommit(source: string, prefix: string): string {
+  if (prefix == "" || !source.startsWith(prefix)) {
+    return "";
+  }
+  let commit = source[len(prefix): len(source)];
+  if (len(commit) != 40) {
+    return "";
+  }
+  for character in commit {
+    if (!((character >= "0" && character <= "9") || (character >= "a" && character <= "f"))) {
+      return "";
+    }
+  }
+  return commit;
+}
+
+/** Returns the short form of a commit, for messages. */
+fn short(commit: string): string {
+  return len(commit) > 12 ? commit[0 : 12]: commit;
+}
+
+fn _runIn(program: string, arguments: array, cwd: string, logPath: string): int {
+  let previous = dirs.currentDir();
+  if (cwd != "" && cwd != previous) {
+    dirs.changeDir(cwd);
+  }
+  let parts = [];
+  parts.push(process.shellQuote(program));
+  for argument in arguments {
+    parts.push(process.shellQuote(str(argument)));
+  }
+  // The tool must not block on a credential prompt in a non-interactive build.
+  var prefix = "";
+  if (process.env("GIT_TERMINAL_PROMPT") == "") {
+    prefix = platform() == "windows" ? "set \"GIT_TERMINAL_PROMPT=0\" && " : "GIT_TERMINAL_PROMPT=0 ";
+  }
+  let line = prefix + parts.join(" ") + " > " + process.shellQuote(logPath) + " 2>&1";
+  let code = process.exec(line);
+  if (cwd != "" && cwd != previous) {
+    dirs.changeDir(previous);
+  }
+  return code;
+}
+
+fn _log(logPath: string): string {
+  if (!fs.exists(logPath)) {
+    return "";
+  }
+  return fs.readText(logPath).trim();
+}
+
+fn _firstLine(text: string): string {
+  let lines = text.split("\n");
+  for line in lines {
+    let trimmed = line.trim();
+    if (trimmed != "") {
+      return trimmed;
+    }
+  }
+  return text.trim();
+}
+
+fn _failure(logPath: string, fallback: string): string {
+  let text = _firstLine(_log(logPath));
+  return text == "" ? fallback : text;
+}
+
+// Runs Git and answers its standard output. The command is redirected to the
+// log file, so a failure can report Git's own message instead of a bare code.
+fn _capture(program: string, arguments: array, cwd: string, logPath: string): map {
+  let code = _runIn(program, arguments, cwd, logPath);
+  let output = _log(logPath);
+  return {ok: code == 0, code: code, output: output, error: _firstLine(output)};
+}
+
+fn _hasCommit(program: string, directory: string, commit: string, logPath: string): bool {
+  let captured = _capture(program, ["rev-parse", "--verify", commit + "^{commit}"], directory, logPath);
+  return captured.ok && captured.output.contains(commit);
+}
+
+fn _checkout(program: string, directory: string, commit: string, logPath: string): map {
+  let code = _runIn(program, ["checkout", "--quiet", "--detach", commit], directory, logPath);
+  if (code != 0) {
+    return {ok: false, error: "cannot check out '${commit}': ${_failure(logPath, "git checkout failed")}"};
+  }
+  let head = _capture(program, ["rev-parse", "HEAD"], directory, logPath);
+  if (!head.ok) {
+    return {ok: false, error: "cannot read the checked-out commit: ${head.error}"};
+  }
+  if (head.output.trim() != commit) {
+    return {
+      ok: false,
+      error: "checked out '${head.output.trim()}' instead of '${commit}'"
+    };
+  }
+  return {ok: true, error: ""};
+}
+
+fn _fetch(program: string, directory: string, logPath: string): map {
+  let code = _runIn(program, ["fetch", "--quiet", "--tags", "--prune", "origin"], directory, logPath);
+  if (code != 0) {
+    return {ok: false, error: "cannot fetch the repository: ${_failure(logPath, "git fetch failed")}"};
+  }
+  return {ok: true, error: ""};
+}
+
+fn _resolveRef(program: string, directory: string, kind: string, value: string, logPath: string): map {
+  if (kind == "rev") {
+    let direct = _capture(program, ["rev-parse", "--verify", value + "^{commit}"], directory, logPath);
+    if (direct.ok) {
+      return {ok: true, error: "", value: direct.output.trim()};
+    }
+    // A full commit that is not on a fetched branch can still be requested
+    // directly; servers that refuse it answer with the fetch error below.
+    let fetched = _runIn(program, ["fetch", "--quiet", "origin", value], directory, logPath);
+    if (fetched == 0) {
+      let retry = _capture(program, ["rev-parse", "--verify", value + "^{commit}"], directory, logPath);
+      if (retry.ok) {
+        return {ok: true, error: "", value: retry.output.trim()};
+      }
+    }
+    return {
+      ok: false,
+      error: "cannot resolve rev '${value}': ${_failure(logPath, "git rev-parse failed")}"
+    };
+  }
+  var ref = "";
+  if (kind == "tag") {
+    ref = "refs/tags/" + value;
+  } else if (kind == "branch") {
+    ref = "refs/remotes/origin/" + value;
+  } else {
+    // Follow the remote's default branch. `set-head -a` refreshes the
+    // symbolic ref a clone created, so a repository that renamed its default
+    // branch is not stuck on the old name.
+    _runIn(program, ["remote", "set-head", "origin", "-a"], directory, logPath);
+    ref = "refs/remotes/origin/HEAD";
+  }
+  let captured = _capture(program, ["rev-parse", "--verify", ref + "^{commit}"], directory, logPath);
+  if (!captured.ok) {
+    let label = kind == "" ? "the default branch" : "${kind} '${value}'";
+    return {ok: false, error: "cannot resolve ${label}: ${_failure(logPath, "git rev-parse failed")}"};
+  }
+  return {ok: true, error: "", value: captured.output.trim()};
+}
+
+/**
+ * Ensures `name` is cloned under `cacheRoot` and checked out at the requested
+ * ref, or at `pin` when the lockfile already fixed a commit.
+ *
+ * Answers `{ok, error, dir, commit}`. A missing Git executable is reported as
+ * a build error, never silently treated as a missing dependency.
+ */
+fn checkout(cacheRoot: string, name: string, url: string, kind: string, value: string, pin: string): map {
+  let program = command();
+  files.makeDirs(cacheRoot);
+  let directory = path.join(cacheRoot, name);
+  let logPath = path.join(cacheRoot, name + ".log");
+  let probe = _runIn(program, ["--version"], cacheRoot, logPath);
+  if (probe != 0) {
+    let message = _failure(logPath, "git is not available");
+    if (probe == 127 || probe == 9009 || message.contains("not found")
+    || message.contains("not recognized")) {
+      return {ok: false, error: "cannot run '${program}': install Git or set $GIT"};
+    }
+    return {ok: false, error: "cannot run '${program}': ${message}"};
+  }
+  if (dirs.isDir(directory) && !dirs.isDir(path.join(directory, ".git"))) {
+    files.removeTree(directory);
+  }
+  if (!dirs.isDir(directory)) {
+    let cloned = _runIn(program, ["clone", "--quiet", normalizeUrl(url), directory], cacheRoot, logPath);
+    if (cloned != 0) {
+      let message = _failure(logPath, "git clone failed");
+      if (cloned == 127 || cloned == 9009 || message.contains("not recognized")) {
+        return {ok: false, error: "cannot run '${program}': install Git or set $GIT"};
+      }
+      return {ok: false, error: "cannot clone '${normalizeUrl(url)}': ${message}"};
+    }
+  } else {
+    let retargeted = _runIn(program, ["remote", "set-url", "origin", normalizeUrl(url)], directory, logPath);
+    if (retargeted != 0) {
+      return {ok: false, error: "cannot set the origin of '${name}': ${_failure(logPath, "git remote failed")}"};
+    }
+  }
+
+  var commit = pin;
+  if (commit == "") {
+    let fetched = _fetch(program, directory, logPath);
+    if (!fetched.ok) {
+      return fetched;
+    }
+    let resolved = _resolveRef(program, directory, kind, value, logPath);
+    if (!resolved.ok) {
+      return resolved;
+    }
+    commit = resolved.value;
+  } else if (!_hasCommit(program, directory, commit, logPath)) {
+    let fetched = _fetch(program, directory, logPath);
+    if (!fetched.ok) {
+      return fetched;
+    }
+    if (!_hasCommit(program, directory, commit, logPath)) {
+      let direct = _runIn(program, ["fetch", "--quiet", "origin", commit], directory, logPath);
+      if (direct != 0 || !_hasCommit(program, directory, commit, logPath)) {
+        return {
+          ok: false,
+          error: "the pinned commit '${commit}' is not available in '${normalizeUrl(url)}'"
+        };
+      }
+    }
+  }
+  let checkedOut = _checkout(program, directory, commit, logPath);
+  if (!checkedOut.ok) {
+    return checkedOut;
+  }
+  return {ok: true, error: "", dir: directory, commit: commit};
+}
+
+/**
+ * Ensures `cacheDir` is a checkout of `url` and, when `refresh` is true,
+ * fetches the remote and checks out its current default branch.
+ *
+ * A registry is a Git repository too, so this is the one place that turns a
+ * repository URL into a directory the registry reader can list. A normal
+ * build reuses the cached checkout; `oskelp add`, `update`, `outdated`,
+ * `search` and `info` refresh it so a published version becomes visible.
+ */
+fn sync(cacheDir: string, url: string, refresh: bool): map {
+  let program = command();
+  let logPath = cacheDir + ".log";
+  files.makeDirs(path.dirname(cacheDir));
+  let probe = _runIn(program, ["--version"], path.dirname(cacheDir), logPath);
+  if (probe != 0) {
+    let message = _failure(logPath, "git is not available");
+    if (probe == 127 || probe == 9009 || message.contains("not found")
+    || message.contains("not recognized")) {
+      return {ok: false, error: "cannot run '${program}': install Git or set $GIT"};
+    }
+    return {ok: false, error: "cannot run '${program}': ${message}"};
+  }
+  if (dirs.isDir(cacheDir) && !dirs.isDir(path.join(cacheDir, ".git"))) {
+    files.removeTree(cacheDir);
+  }
+  var cloned = false;
+  if (!dirs.isDir(cacheDir)) {
+    let result = _runIn(program, ["clone", "--quiet", normalizeUrl(url), cacheDir], path.dirname(cacheDir), logPath);
+    if (result != 0) {
+      return {ok: false, error: "cannot clone '${normalizeUrl(url)}': ${_failure(logPath, "git clone failed")}"};
+    }
+    cloned = true;
+  } else {
+    let current = _capture(program, ["remote", "get-url", "origin"], cacheDir, logPath);
+    let changed = !current.ok || current.output.trim() != normalizeUrl(url);
+    if (changed) {
+      let retargeted = _runIn(program, ["remote", "set-url", "origin", normalizeUrl(url)], cacheDir, logPath);
+      if (retargeted != 0) {
+        return {ok: false, error: "cannot set the origin of the registry: ${_failure(logPath, "git remote failed")}"};
+      }
+    }
+    if (refresh || changed) {
+      let fetched = _fetch(program, cacheDir, logPath);
+      if (!fetched.ok) {
+        return fetched;
+      }
+      _runIn(program, ["remote", "set-head", "origin", "-a"], cacheDir, logPath);
+      let resolved = _capture(program, ["rev-parse", "--verify", "refs/remotes/origin/HEAD"], cacheDir, logPath);
+      if (!resolved.ok) {
+        return {ok: false, error: "cannot resolve the registry's default branch: ${resolved.error}"};
+      }
+      let checkedOut = _checkout(program, cacheDir, resolved.output.trim(), logPath);
+      if (!checkedOut.ok) {
+        return checkedOut;
+      }
+    }
+  }
+  let head = _capture(program, ["rev-parse", "HEAD"], cacheDir, logPath);
+  if (!head.ok) {
+    return {ok: false, error: "cannot read the registry commit: ${head.error}"};
+  }
+  return {ok: true, error: "", dir: cacheDir, commit: head.output.trim(), cloned: cloned};
+}

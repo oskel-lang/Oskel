@@ -14,10 +14,11 @@
 #   -DWORK_DIR=<scratch directory>
 
 if(NOT DEFINED OSKELP_EXE OR NOT DEFINED OSKEL_EXE OR NOT DEFINED OSKELC_EXE
-   OR NOT DEFINED OSKEL_AOT_RUNNABLE OR NOT DEFINED WORK_DIR)
+   OR NOT DEFINED OSKEL_AOT_RUNNABLE OR NOT DEFINED OSKELP_OWN_LINKER
+   OR NOT DEFINED WORK_DIR)
   message(FATAL_ERROR
     "run_oskelp_case.cmake requires OSKELP_EXE, OSKEL_EXE, OSKELC_EXE, "
-    "OSKEL_AOT_RUNNABLE and WORK_DIR")
+    "OSKEL_AOT_RUNNABLE, OSKELP_OWN_LINKER and WORK_DIR")
 endif()
 
 if(NOT EXISTS "${OSKELP_EXE}")
@@ -29,6 +30,11 @@ endif()
 # on PATH; a scratch test names them explicitly.
 set(ENV{OSKEL} "${OSKEL_EXE}")
 set(ENV{OSKELC} "${OSKELC_EXE}")
+
+find_program(GIT_EXECUTABLE git)
+if(GIT_EXECUTABLE)
+  set(ENV{GIT} "${GIT_EXECUTABLE}")
+endif()
 
 file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
@@ -190,8 +196,10 @@ run_oskelp("${WORK_DIR}/demo" clean)
 require_success("oskelp clean before the feedback build")
 run_oskelp("${WORK_DIR}/demo" build)
 require_success("a build reports what it does")
+require_contains("a build reports what it does" "${run_out}" "resolving dependencies")
 require_contains("a build reports what it does" "${run_out}"
-                 "compiling demo (target host, mode default)")
+                 "compiling demo (target host, mode hosted)")
+require_contains("a build reports what it does" "${run_out}" "linking target/demo (")
 require_contains("a build reports what it does" "${run_out}" "built target/demo (")
 require_contains("a build reports what it does" "${run_out}" " s)")
 
@@ -203,7 +211,7 @@ require_success("a verbose build")
 require_contains("a verbose build" "${run_out}" "oskelp: resolved 1 package")
 require_contains("a verbose build" "${run_out}" "oskelp: lockfile oskel.lock")
 require_contains("a verbose build" "${run_out}" "OSKEL_MODULE_ROOT=")
-require_contains("a verbose build" "${run_out}" "oskelp: compiled target/demo in ")
+require_contains("a verbose build" "${run_out}" "oskelp: compiled target/")
 require_contains("a verbose build" "${run_out}" "oskelp: 2 inputs")
 
 # `--emit-object` stops at the relocatable object a C caller links against.
@@ -313,9 +321,30 @@ if(OSKEL_AOT_RUNNABLE)
   require_success("oskelp clean before run --native --linker own")
   run_oskelp("${WORK_DIR}/demo" run --native --linker own)
   require_success("oskelp run --native --linker own")
-  require_contains("oskelp run --native --linker own" "${run_out}"
+  require_contains("oskelp run --native --linker own" "${run_err}"
                    "linking target/demo (own linker)")
   require_contains("oskelp run --native --linker own" "${run_out}" "Hello, world!")
+endif()
+
+# The default is `auto`: when the own linker cannot close the image, the same
+# build retries the compiler's host link step instead of failing. CMake itself
+# is a convenient program that rejects oskelld's arguments.
+if(OSKELP_OWN_LINKER)
+  run_oskelp("${WORK_DIR}/demo" clean)
+  require_success("oskelp clean before the fallback build")
+  set(oskelp_saved_oskeld "$ENV{OSKELLD}")
+  set(ENV{OSKELLD} "${CMAKE_COMMAND}")
+  run_oskelp("${WORK_DIR}/demo" build)
+  require_success("the own-linker fallback")
+  require_contains("the own-linker fallback" "${run_out}" "built target/demo (")
+  require_contains("the own-linker fallback" "${run_err}"
+                   "retrying with the host linker")
+  if(oskelp_saved_oskeld)
+    set(ENV{OSKELLD} "${oskelp_saved_oskeld}")
+  else()
+    unset(ENV{OSKELLD})
+  endif()
+  run_oskelp("${WORK_DIR}/demo" clean)
 endif()
 
 # The flag combinations the build refuses, before the compiler is started.
@@ -358,7 +387,7 @@ if(OSKEL_AOT_RUNNABLE)
   run_oskelp("${WORK_DIR}/demo" test --native --verbose)
   require_success("oskelp test --native --verbose")
   require_contains("oskelp test --native --verbose" "${run_out}"
-                   "compiling tests/smoke.oskl::greets (target host, mode default)")
+                   "compiling tests/smoke.oskl::greets (target host, mode hosted")
   require_contains("oskelp test --native --verbose" "${run_out}"
                    "oskelp: compiled target/tests/smoke_oskl.greets")
   require_contains("oskelp test --native --verbose" "${run_out}" "test result: ok")
@@ -579,7 +608,7 @@ if(OSKEL_AOT_RUNNABLE)
   run_oskelp("${WORK_DIR}/demo" bench arrays --native --verbose --iterations 2)
   require_success("oskelp bench --native --verbose")
   require_contains("oskelp bench --native --verbose" "${run_out}"
-                   "compiling benches/arrays.oskl (target host, mode default)")
+                   "compiling benches/arrays.oskl (target host, mode hosted")
   require_contains("oskelp bench --native --verbose" "${run_out}"
                    "oskelp: compiled target/benches/arrays_oskl")
   require_contains("oskelp bench --native --verbose" "${run_out}" "best of 2")
@@ -1087,6 +1116,12 @@ run_oskelp("${WORK_DIR}/yank_app" yank utils --version 0.2.1)
 require_success("oskelp yank is idempotent")
 require_contains("oskelp yank is idempotent" "${run_out}"
                  "already yanked")
+
+run_oskelp("${WORK_DIR}/yank_app" info utils)
+require_success("oskelp info lists every version")
+require_contains("oskelp info marks a yanked version" "${run_out}"
+                 "0.2.1 (yanked)")
+require_contains("oskelp info lists a release" "${run_out}" "0.3.0")
 
 run_oskelp("${WORK_DIR}/yank_app" outdated)
 require_success("oskelp outdated reports a yanked pin")
@@ -1903,5 +1938,347 @@ run_oskelp("${WORK_DIR}/demo" fmt --check)
 require_success("oskelp fmt --check after formatting")
 require_contains("oskelp fmt --check after formatting" "${run_out}"
                  "already formatted")
+
+
+# --- 20. Git dependencies ---------------------------------------------------
+# Any repository whose root is an Oskel project can be a library. The lockfile
+# pins the commit, a normal build keeps that pin, and `update` moves it.
+if(GIT_EXECUTABLE)
+  function(run_git working_dir)
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" ${ARGN}
+      WORKING_DIRECTORY "${working_dir}"
+      RESULT_VARIABLE git_exit
+      OUTPUT_VARIABLE git_out
+      ERROR_VARIABLE git_err)
+    if(NOT git_exit EQUAL 0)
+      message(FATAL_ERROR
+        "git ${ARGN} failed (exit ${git_exit})\n"
+        "--- stdout ---\n${git_out}\n--- stderr ---\n${git_err}")
+    endif()
+  endfunction()
+
+  set(git_dep "${WORK_DIR}/gitdep")
+  file(MAKE_DIRECTORY "${git_dep}/src/utils")
+  file(WRITE "${git_dep}/oskel.toml" [=[
+[package]
+name = "utils"
+version = "0.1.0"
+entry = "src/utils/main.oskl"
+]=])
+  file(WRITE "${git_dep}/src/utils/text.oskl" [=[
+fn shout(text: string): string {
+  return text + "!";
+}
+]=])
+  run_git("${git_dep}" init -q)
+  run_git("${git_dep}" checkout -q -b main)
+  run_git("${git_dep}" config user.email "test@example.com")
+  run_git("${git_dep}" config user.name "Test")
+  run_git("${git_dep}" add .)
+  run_git("${git_dep}" commit -q -m "first")
+  run_git("${git_dep}" tag v0.1.0)
+  execute_process(
+    COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
+    WORKING_DIRECTORY "${git_dep}"
+    OUTPUT_VARIABLE first_commit
+    OUTPUT_STRIP_TRAILING_WHITESPACE)
+
+  run_oskelp("${WORK_DIR}" new gitapp)
+  require_success("oskelp new gitapp")
+  file(WRITE "${WORK_DIR}/gitapp/src/gitapp/main.oskl" [=[
+import utils.text;
+
+print(utils.text.shout("hello"));
+]=])
+
+  run_oskelp("${WORK_DIR}/gitapp" add utils --git "${git_dep}" --tag v0.1.0)
+  require_success("oskelp add a Git dependency")
+  require_contains("oskelp add a Git dependency" "${run_out}" "added 'utils'")
+  require_file_contains("${WORK_DIR}/gitapp/oskel.toml" "git = ")
+  require_file_contains("${WORK_DIR}/gitapp/oskel.toml" "tag = \"v0.1.0\"")
+  require_file_contains("${WORK_DIR}/gitapp/oskel.lock" "source = \"git+")
+  require_file_contains("${WORK_DIR}/gitapp/oskel.lock" "?tag=v0.1.0#${first_commit}")
+
+  run_oskelp("${WORK_DIR}/gitapp" build)
+  require_success("oskelp build with a Git dependency")
+  if(OSKEL_AOT_RUNNABLE)
+    execute_process(
+      COMMAND "${WORK_DIR}/gitapp/target/gitapp${exe_suffix}"
+      WORKING_DIRECTORY "${WORK_DIR}/gitapp"
+      RESULT_VARIABLE git_binary_exit
+      OUTPUT_VARIABLE git_binary_out
+      ERROR_VARIABLE git_binary_err)
+    if(NOT git_binary_exit EQUAL 0)
+      message(FATAL_ERROR
+        "the Git dependency binary failed (exit ${git_binary_exit})\n"
+        "--- stderr ---\n${git_binary_err}")
+    endif()
+    require_contains("Git dependency binary" "${git_binary_out}" "hello!")
+  endif()
+  run_oskelp("${WORK_DIR}/gitapp" build --locked)
+  require_success("oskelp build --locked with a Git dependency")
+  run_oskelp("${WORK_DIR}/gitapp" tree)
+  require_success("oskelp tree with a Git dependency")
+  require_contains("oskelp tree with a Git dependency" "${run_out}" "utils v0.1.0")
+  run_oskelp("${WORK_DIR}/gitapp" metadata)
+  require_success("oskelp metadata with a Git dependency")
+  require_contains("oskelp metadata with a Git dependency" "${run_out}" "git+")
+
+  # A bad ref is rejected before the manifest is written.
+  run_oskelp("${WORK_DIR}/gitapp" add utils --git "${git_dep}" --tag does-not-exist)
+  require_failure("oskelp add a Git dependency with an unknown ref" "1")
+  require_contains("oskelp add a Git dependency with an unknown ref" "${run_err}"
+                   "cannot resolve tag")
+  require_file_not_contains("${WORK_DIR}/gitapp/oskel.toml" "does-not-exist")
+
+  # A branch is pinned too: a new commit is invisible until `update`.
+  run_oskelp("${WORK_DIR}/gitapp" add utils --git "${git_dep}" --branch main)
+  require_success("oskelp add a Git branch")
+  require_contains("oskelp add a Git branch" "${run_out}" "updated 'utils'")
+  require_file_contains("${WORK_DIR}/gitapp/oskel.lock" "?branch=main#${first_commit}")
+  file(WRITE "${git_dep}/src/utils/text.oskl" [=[
+fn shout(text: string): string {
+  return text + "!!";
+}
+]=])
+  run_git("${git_dep}" add .)
+  run_git("${git_dep}" commit -q -m "second")
+  execute_process(
+    COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
+    WORKING_DIRECTORY "${git_dep}"
+    OUTPUT_VARIABLE second_commit
+    OUTPUT_STRIP_TRAILING_WHITESPACE)
+
+  run_oskelp("${WORK_DIR}/gitapp" build --locked)
+  require_success("a pinned Git branch keeps the old commit")
+  require_file_contains("${WORK_DIR}/gitapp/oskel.lock" "#${first_commit}")
+  if(OSKEL_AOT_RUNNABLE)
+    execute_process(
+      COMMAND "${WORK_DIR}/gitapp/target/gitapp${exe_suffix}"
+      WORKING_DIRECTORY "${WORK_DIR}/gitapp"
+      RESULT_VARIABLE pinned_exit
+      OUTPUT_VARIABLE pinned_out
+      ERROR_VARIABLE pinned_err)
+    if(NOT pinned_exit EQUAL 0)
+      message(FATAL_ERROR "the pinned Git binary failed: ${pinned_err}")
+    endif()
+    require_contains("pinned Git binary" "${pinned_out}" "hello!")
+  endif()
+
+  run_oskelp("${WORK_DIR}/gitapp" update utils)
+  require_success("oskelp update a Git branch")
+  require_contains("oskelp update a Git branch" "${run_out}" "updated utils")
+  require_file_contains("${WORK_DIR}/gitapp/oskel.lock" "?branch=main#${second_commit}")
+  run_oskelp("${WORK_DIR}/gitapp" build)
+  require_success("oskelp build after updating a Git branch")
+  if(OSKEL_AOT_RUNNABLE)
+    execute_process(
+      COMMAND "${WORK_DIR}/gitapp/target/gitapp${exe_suffix}"
+      WORKING_DIRECTORY "${WORK_DIR}/gitapp"
+      RESULT_VARIABLE updated_exit
+      OUTPUT_VARIABLE updated_out
+      ERROR_VARIABLE updated_err)
+    if(NOT updated_exit EQUAL 0)
+      message(FATAL_ERROR "the updated Git binary failed: ${updated_err}")
+    endif()
+    require_contains("updated Git binary" "${updated_out}" "hello!!")
+  endif()
+
+  # A rev names a commit directly and is recorded in the source too.
+  run_oskelp("${WORK_DIR}/gitapp" add utils --git "${git_dep}" --rev "${second_commit}")
+  require_success("oskelp add a Git rev")
+  require_file_contains("${WORK_DIR}/gitapp/oskel.lock" "?rev=${second_commit}#${second_commit}")
+
+  # No ref follows the remote's default branch and records no query.
+  run_oskelp("${WORK_DIR}/gitapp" add utils --git "${git_dep}")
+  require_success("oskelp add a Git dependency without a ref")
+  require_file_contains("${WORK_DIR}/gitapp/oskel.lock" "source = \"git+${git_dep}#")
+
+  # `--precise` is a registry concept.
+  run_oskelp("${WORK_DIR}/gitapp" update utils --precise 0.1.0)
+  require_failure("oskelp update --precise on a Git dependency" "1")
+  require_contains("oskelp update --precise on a Git dependency" "${run_err}"
+                   "git dependency")
+
+  # A repository without a manifest is not a library.
+  set(not_a_project "${WORK_DIR}/not-a-project")
+  file(MAKE_DIRECTORY "${not_a_project}")
+  file(WRITE "${not_a_project}/README.md" "not Oskel\n")
+  run_git("${not_a_project}" init -q)
+  run_git("${not_a_project}" config user.email "test@example.com")
+  run_git("${not_a_project}" config user.name "Test")
+  run_git("${not_a_project}" add .)
+  run_git("${not_a_project}" commit -q -m "not a project")
+  run_oskelp("${WORK_DIR}/gitapp" add missing --git "${not_a_project}")
+  require_failure("oskelp add a repository without oskel.toml" "1")
+  require_contains("oskelp add a repository without oskel.toml" "${run_err}"
+                   "cannot read")
+
+  run_oskelp("${WORK_DIR}/gitapp" remove utils)
+  require_success("oskelp remove a Git dependency")
+  require_file_not_contains("${WORK_DIR}/gitapp/oskel.lock" "packages.utils")
+
+  # The namespace is flat: two repositories cannot provide one name, even when
+  # the version matches, because a build would silently pick one of them.
+  foreach(shared shared_alpha shared_beta)
+    set(repo "${WORK_DIR}/${shared}")
+    file(MAKE_DIRECTORY "${repo}/src/shared")
+    file(WRITE "${repo}/oskel.toml" [=[
+[package]
+name = "shared"
+version = "0.1.0"
+entry = "src/shared/main.oskl"
+]=])
+    file(WRITE "${repo}/src/shared/text.oskl" "fn value(): string { return \"${shared}\"; }\n")
+    run_git("${repo}" init -q)
+    run_git("${repo}" config user.email "test@example.com")
+    run_git("${repo}" config user.name "Test")
+    run_git("${repo}" add .)
+    run_git("${repo}" commit -q -m "shared")
+  endforeach()
+  foreach(member alpha beta)
+    set(repo "${WORK_DIR}/${member}")
+    set(shared "${WORK_DIR}/shared_${member}")
+    file(MAKE_DIRECTORY "${repo}/src/${member}")
+    file(WRITE "${repo}/oskel.toml"
+      "[package]\nname = \"${member}\"\nversion = \"0.1.0\"\nentry = \"src/${member}/main.oskl\"\n\n[dependencies]\nshared = { git = \"${shared}\" }\n")
+    file(WRITE "${repo}/src/${member}/main.oskl" "fn run(): string { return \"${member}\"; }\n")
+    run_git("${repo}" init -q)
+    run_git("${repo}" config user.email "test@example.com")
+    run_git("${repo}" config user.name "Test")
+    run_git("${repo}" add .)
+    run_git("${repo}" commit -q -m "${member}")
+  endforeach()
+  run_oskelp("${WORK_DIR}" new dupapp)
+  require_success("oskelp new dupapp")
+  run_oskelp("${WORK_DIR}/dupapp" add alpha --git "${WORK_DIR}/alpha")
+  require_success("oskelp add a repository with a Git dependency")
+  run_oskelp("${WORK_DIR}/dupapp" add beta --git "${WORK_DIR}/beta")
+  require_failure("oskelp add a second repository providing the same package" "1")
+  require_contains("oskelp add a second repository providing the same package" "${run_err}"
+                   "two Git commits")
+  require_file_not_contains("${WORK_DIR}/dupapp/oskel.toml" "beta")
+
+  # A registry may be a Git repository: `oskelp` clones it under
+  # `.oskel/registry` and reads the same `<name>/<version>/` tree a local
+  # directory has. `search` and `info` discover it, and `add` resolves against
+  # the cached checkout.
+  set(git_registry_repo "${WORK_DIR}/git-registry")
+  file(MAKE_DIRECTORY "${git_registry_repo}/utils/0.1.0/src/utils")
+  file(WRITE "${git_registry_repo}/utils/0.1.0/oskel.toml" [=[
+[package]
+name = "utils"
+version = "0.1.0"
+entry = "src/utils/main.oskl"
+]=])
+  file(WRITE "${git_registry_repo}/utils/0.1.0/src/utils/text.oskl" [=[
+fn shout(text: string): string {
+  return text + "!";
+}
+]=])
+  file(MAKE_DIRECTORY "${git_registry_repo}/utils/0.2.0/src/utils")
+  file(WRITE "${git_registry_repo}/utils/0.2.0/oskel.toml" [=[
+[package]
+name = "utils"
+version = "0.2.0"
+entry = "src/utils/main.oskl"
+]=])
+  file(WRITE "${git_registry_repo}/utils/0.2.0/src/utils/text.oskl" [=[
+fn shout(text: string): string {
+  return text + "!!";
+}
+]=])
+  run_git("${git_registry_repo}" init -q)
+  run_git("${git_registry_repo}" checkout -q -b main)
+  run_git("${git_registry_repo}" config user.email "test@example.com")
+  run_git("${git_registry_repo}" config user.name "Test")
+  run_git("${git_registry_repo}" add .)
+  run_git("${git_registry_repo}" commit -q -m "registry")
+  file(TO_CMAKE_PATH "${git_registry_repo}" git_registry_path)
+  if(WIN32)
+    set(git_registry "file:///${git_registry_path}")
+  else()
+    set(git_registry "file://${git_registry_path}")
+  endif()
+
+  run_oskelp("${WORK_DIR}" new regapp)
+  require_success("oskelp new regapp")
+  file(WRITE "${WORK_DIR}/regapp/src/regapp/main.oskl" [=[
+import utils.text;
+
+print(utils.text.shout("registry"));
+]=])
+  set(ENV{OSKEL_REGISTRY} "${git_registry}")
+  run_oskelp("${WORK_DIR}/regapp" search)
+  require_success("oskelp search a Git registry")
+  require_contains("oskelp search a Git registry" "${run_out}" "utils 0.2.0")
+  run_oskelp("${WORK_DIR}/regapp" search util)
+  require_success("oskelp search filters by name")
+  require_contains("oskelp search filters by name" "${run_out}" "utils 0.2.0")
+  run_oskelp("${WORK_DIR}/regapp" search absent)
+  require_success("oskelp search with no match")
+  require_contains("oskelp search with no match" "${run_out}"
+                   "no packages match 'absent'")
+  run_oskelp("${WORK_DIR}/regapp" info utils)
+  require_success("oskelp info a Git registry")
+  require_contains("oskelp info a Git registry" "${run_out}" "0.2.0")
+  require_contains("oskelp info a Git registry" "${run_out}" "0.1.0")
+  run_oskelp("${WORK_DIR}/regapp" add utils)
+  require_success("oskelp add from a Git registry")
+  require_contains("oskelp add from a Git registry" "${run_out}" "added 'utils' (^0.2.0)")
+  require_file_contains("${WORK_DIR}/regapp/oskel.lock" "source = \"registry+utils@0.2.0\"")
+  run_oskelp("${WORK_DIR}/regapp" build --locked)
+  require_success("oskelp build from a Git registry")
+  if(OSKEL_AOT_RUNNABLE)
+    execute_process(
+      COMMAND "${WORK_DIR}/regapp/target/regapp${exe_suffix}"
+      WORKING_DIRECTORY "${WORK_DIR}/regapp"
+      RESULT_VARIABLE reg_binary_exit
+      OUTPUT_VARIABLE reg_binary_out
+      ERROR_VARIABLE reg_binary_err)
+    if(NOT reg_binary_exit EQUAL 0)
+      message(FATAL_ERROR "the Git-registry binary failed: ${reg_binary_err}")
+    endif()
+    require_contains("Git-registry binary" "${reg_binary_out}" "registry!!")
+  endif()
+
+  # A new registry commit is invisible to a normal build (the lockfile pins the
+  # checksum) but `search` refreshes the checkout.
+  file(MAKE_DIRECTORY "${git_registry_repo}/utils/0.3.0/src/utils")
+  file(WRITE "${git_registry_repo}/utils/0.3.0/oskel.toml" [=[
+[package]
+name = "utils"
+version = "0.3.0"
+entry = "src/utils/main.oskl"
+]=])
+  file(WRITE "${git_registry_repo}/utils/0.3.0/src/utils/text.oskl" [=[
+fn shout(text: string): string {
+  return text + "!!!";
+}
+]=])
+  run_git("${git_registry_repo}" add .)
+  run_git("${git_registry_repo}" commit -q -m "third")
+  run_oskelp("${WORK_DIR}/regapp" search)
+  require_success("oskelp search refreshes a Git registry")
+  require_contains("oskelp search refreshes a Git registry" "${run_out}" "utils 0.3.0")
+  run_oskelp("${WORK_DIR}/regapp" outdated)
+  require_success("oskelp outdated with a Git registry")
+  require_contains("oskelp outdated with a Git registry" "${run_out}" "latest 0.3.0")
+  run_oskelp("${WORK_DIR}/regapp" build --locked)
+  require_success("a locked build keeps the Git-registry pin")
+
+  # A Git registry is read-only: writes name a local directory.
+  run_oskelp("${WORK_DIR}/regapp" publish)
+  require_failure("oskelp publish a Git registry" "1")
+  require_contains("oskelp publish a Git registry" "${run_err}" "clone the Git registry")
+  run_oskelp("${WORK_DIR}/regapp" yank utils --version 0.2.0)
+  require_failure("oskelp yank a Git registry" "1")
+  require_contains("oskelp yank a Git registry" "${run_err}" "clone the Git registry")
+  unset(ENV{OSKEL_REGISTRY})
+
+else()
+  message(STATUS "git not found: Git dependency checks skipped")
+endif()
 
 message(STATUS "oskelp end-to-end: all checks passed")

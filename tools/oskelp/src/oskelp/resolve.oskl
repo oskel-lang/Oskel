@@ -1,27 +1,20 @@
 /**
- * The dependency graph. A path dependency is loaded where it lives; a registry
+ * The dependency graph. A path dependency is loaded where it lives; a Git
+ * dependency is cloned under `.oskel/git/<name>` and checked out at the commit
+ * `oskel.lock` pinned, or at its ref when the lock has none; a registry
  * dependency is picked from `$OSKEL_REGISTRY/<name>/<version>/`, preferring the
  * version `oskel.lock` pinned while it still satisfies the manifest.
  */
 
 import std.fs;
 import std.fs.dir as dirs;
-import std.os.process as process;
 import std.path as path;
 import std.semver as semver;
 
 import oskelp.checksum as checksum;
+import oskelp.git as git;
 import oskelp.manifest as manifest;
 import oskelp.registry as registry;
-
-/** Returns the registry root directory. */
-fn registryRoot(): string {
-  let root = process.env("OSKEL_REGISTRY");
-  if (root == "") {
-    return "";
-  }
-  return manifest.absolute(root);
-}
 
 fn _child(parentDir: string, name: string, record: map, state: map): map {
   if (record.kind == "path") {
@@ -65,6 +58,62 @@ fn _child(parentDir: string, name: string, record: map, state: map): map {
       value: {package: package, source: "path+" + path.relative(state.rootDir, directory), checksum: ""}
     };
   }
+  if (record.kind == "git") {
+    if (state.memberNames.contains(name)) {
+      return {
+        ok: false,
+        error: "package '${name}' is a workspace member; depend on it with a path dependency, not a Git requirement"
+      };
+    }
+    let prefix = git.sourcePrefix(record.git, record.refKind, record.ref);
+    let pin = state.pins.has(name) ? state.pins[name].source : "";
+    let checked = git.checkout(
+    state.gitRoot,
+    name,
+    record.git,
+    record.refKind,
+    record.ref,
+    git.pinnedCommit(pin, prefix)
+    );
+    if (!checked.ok) {
+      return {ok: false, error: "dependency '${name}': ${checked.error}"};
+    }
+    let loaded = manifest.load(path.join(checked.dir, "oskel.toml"));
+    if (!loaded.ok) {
+      return {ok: false, error: "dependency '${name}': ${loaded.error}"};
+    }
+    if (loaded.value.name != name) {
+      return {
+        ok: false,
+        error: "dependency '${name}' points to a package named '${loaded.value.name}'"
+      };
+    }
+    if (record.version != "" && record.version != loaded.value.version) {
+      return {
+        ok: false,
+        error: "dependency '${name}' requires version '${record.version}' but the package is '${loaded.value.version}'"
+      };
+    }
+    let package = state.overrides.has(name) ? state.overrides[name] : loaded.value;
+    if (package.name != name) {
+      return {ok: false, error: "dependency '${name}' points to a package named '${package.name}'"};
+    }
+    if (record.version != "" && record.version != package.version) {
+      return {
+        ok: false,
+        error: "dependency '${name}' requires version '${record.version}' but the package is '${package.version}'"
+      };
+    }
+    return {
+      ok: true,
+      error: "",
+      value: {
+        package: package,
+        source: git.source(record.git, record.refKind, record.ref, checked.commit),
+        checksum: ""
+      }
+    };
+  }
   if (state.memberNames.contains(name)) {
     return {
       ok: false,
@@ -76,7 +125,7 @@ fn _child(parentDir: string, name: string, record: map, state: map): map {
   }
   let pin = state.pins.has(name) ? state.pins[name].version : "";
   let forced = state.forced.has(name) ? state.forced[name] : "";
-  let picked = registry.select(name, record.req, pin, forced);
+  let picked = registry.select(name, record.req, pin, forced, state.registry);
   if (!picked.ok) {
     return picked;
   }
@@ -122,6 +171,19 @@ fn _visit(package: map, source: string, checksum: string, state: map): map {
     if (known.version != package.version) {
       return {ok: false, error: "two versions of '${name}' are required: ${known.version} and ${package.version}"};
     }
+    if (known.dir != package.dir) {
+      return {
+        ok: false,
+        error: "package '${name}' is resolved from two locations: '${known.dir}' and '${package.dir}'"
+      };
+    }
+    if ((known.source.startsWith("git+") || source.startsWith("git+"))
+    && known.source != source) {
+      return {
+        ok: false,
+        error: "package '${name}' is required at two Git commits: '${known.source}' and '${source}'"
+      };
+    }
     return {ok: true, error: ""};
   }
   state.visiting.push(name);
@@ -161,6 +223,10 @@ fn _visit(package: map, source: string, checksum: string, state: map): map {
 // resolve an edit that is not on disk yet.
 /** Resolves the dependency graph of `root`. */
 fn resolveGraph(root: map, pins: map, forced: map, memberNames: array, overrides: map): map {
+  let located = registry.locate(root.dir, false);
+  if (!located.ok) {
+    return located;
+  }
   let state = {
     packages: {},
     order: [],
@@ -170,7 +236,8 @@ fn resolveGraph(root: map, pins: map, forced: map, memberNames: array, overrides
     memberNames: memberNames,
     overrides: overrides,
     rootDir: root.dir,
-    registry: registryRoot()
+    registry: located.dir,
+    gitRoot: path.join(root.dir, ".oskel/git")
   };
   let visited = _visit(root, "", "", state);
   if (!visited.ok) {

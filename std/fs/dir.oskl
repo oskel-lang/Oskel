@@ -35,8 +35,9 @@ fn rename(from: string, to: string): void {
   fsRename(from, to);
 }
 
-// Creates one directory. The parent must already exist.
-/** Creates the directory `path`; the parent must exist. */
+// Creates one directory. The parent must already exist, and an existing
+// directory is an error: `makePath` is the idempotent form.
+/** Creates the directory `path`; the parent must exist and it must not. */
 fn makeDir(path: string): void {
   fsMkdir(path);
 }
