@@ -233,7 +233,7 @@ observable behaviour.
 | constant folding + copy propagation + DCE | `foldedConstants`, `keepsCarryPair` | **done** (§12.2): the folded constant is an operand, not a skipped `LOADK` |
 | compare-branch fusion | reverted attempt | needs dominance, which the IR has |
 | whole-function register allocation | `RegisterPlan`, `PromotedLoop` | linear scan over SSA with phis, spill around `CALL`; pool is `rbx`/`r12`, plus `rbp` if the frame pointer goes |
-| LICM | — | hoists invariant globals, member reads and tag checks |
+| LICM | — | **started** (§12.3): the operand-free half -- a constant or a global read moves into the loop's preheader (`arith` 132.8 -> 98.0 ms). An invariant *computation*, a member read and a tag check need the operands hoisted first, so they are the next round |
 | tag-check elimination | `provenInt` per operand pair | a proof is a property of the value |
 | concat chain formation | `concatChains` | one `oskel_concat_parts` allocation |
 | arena loop scopes | `arenaLoopIsEligible` | same three rules |
@@ -369,6 +369,33 @@ recovered the key/value form from "is the paired value read" (so an optimizer
 that removed an unused `v` turned a `for k, v in 0..2`, which must raise, into
 the value-only form). Both are fixed in this change, each with its `ir_test`
 case; 155 twins are green with the pass in the pipeline.
+
+### 12.3 Loop-invariant hoisting (`hoistLoopInvariants`)
+
+The first pass that moves an instruction, and it moves only the ones that cannot
+be wrong: an instruction with **no operand**. A constant has no input, and a
+global read has none either -- it is hoisted only when nothing inside the loop
+can write a global, which is why the loop is scanned for a `Call` first (a callee
+may store one) and for `StoreGlobal`. Everything else that is invariant (a
+`bin add` of two hoisted constants, a member read of an invariant receiver, a
+tag check) needs the operands hoisted before it, so the pass repeats until a
+round hoists nothing and the next round can build on it.
+
+**Where it puts the instruction.** A natural loop is found by its back edge
+(`latch -> header` where the header dominates the latch), its members are the
+blocks that reach the latch without passing the header, and the instruction
+moves to the end of the loop's single preheader -- before its terminator, so it
+runs on every path into the loop. A loop with several entries, or none, is
+skipped: with no single preheader there is nowhere to put an instruction that
+dominates every iteration. The header's dominance over each member is checked
+before anything moves out of it, which is what keeps the hoist safe on a shape
+that is not reducible.
+
+**Why it pays more than it looks.** `while (i < n)` with `n` a constant
+re-materialized the constant on every iteration, and a constant is not one
+instruction: the emitter writes its tag and its payload into the value's slot.
+`arith` went from 132.8 ms to 98.0 ms (1.35x, the same harness and 7-run
+median) for three hoisted constants, and the rest of the suite does not move.
 
 ## 13. Lowering the IR to x86-64
 

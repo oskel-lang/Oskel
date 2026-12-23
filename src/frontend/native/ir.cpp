@@ -1972,12 +1972,152 @@ bool eliminateDeadCode(Function& function) {
   return changed;
 }
 
+/**
+ * An instruction whose value the loop cannot change: a constant has no input,
+ * and a global read has none either -- it is hoisted only when nothing inside
+ * the loop can write a global, which is why the loop is scanned for a `Call`
+ * (a callee may store one) and for `StoreGlobal`.
+ */
+bool isLoopInvariant(const Inst& inst, bool loopWritesGlobals) {
+  switch (inst.op) {
+    case Op::ConstInt:
+    case Op::ConstBool:
+    case Op::ConstNil:
+    case Op::ConstDouble:
+    case Op::ConstFloat:
+    case Op::ConstStr:
+      return true;
+    case Op::LoadGlobal:
+      return !loopWritesGlobals;
+    default:
+      return false;
+  }
+}
+
+/**
+ * A function with no constant and no global read has nothing this pass can
+ * hoist, and that is most of them: the CFG and the dominators are the expensive
+ * part of a round, so they are built only once a candidate exists.
+ */
+bool hasHoistable(const Function& function) {
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      // With no loop to ask about, a global read counts as a candidate too.
+      if (isLoopInvariant(inst, false)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The natural loop a header closes -- the header, every latch the header
+ * dominates, and everything that reaches a latch without passing the header --
+ * and the block outside it the header is entered from. Several entries (or
+ * none) answer `-1`: with no single preheader there is nowhere to put an
+ * instruction that dominates every iteration.
+ */
+struct NaturalLoop {
+  std::vector<char> members;
+  int preheader = -1;
+};
+
+NaturalLoop naturalLoop(const Cfg& cfg, const Dominators& dom, int header) {
+  NaturalLoop loop;
+  loop.members.assign(cfg.preds.size(), 0);
+  loop.members[static_cast<std::size_t>(header)] = 1;
+  // The latches are the header's predecessors it dominates; every other
+  // predecessor is the entry, which is what the preheader is. Seeding the walk
+  // with *every* latch is what makes a header with two back edges one loop
+  // rather than two, so the body a global write is looked for in is the whole
+  // body and the entry does not look like a member.
+  std::vector<int> work;
+  for (const int pred : cfg.preds[static_cast<std::size_t>(header)]) {
+    if (pred == header || !dom.dominates(header, pred)) continue;
+    work.push_back(pred);
+  }
+  if (work.empty()) {
+    loop.preheader = -1;
+    return loop;
+  }
+  while (!work.empty()) {
+    const int b = work.back();
+    work.pop_back();
+    if (loop.members[static_cast<std::size_t>(b)] != 0) continue;
+    loop.members[static_cast<std::size_t>(b)] = 1;
+    for (const int pred : cfg.preds[static_cast<std::size_t>(b)]) {
+      if (pred == header || loop.members[static_cast<std::size_t>(pred)] != 0) continue;
+      work.push_back(pred);
+    }
+  }
+  for (const int pred : cfg.preds[static_cast<std::size_t>(header)]) {
+    if (loop.members[static_cast<std::size_t>(pred)] != 0) continue;
+    if (loop.preheader >= 0) {
+      loop.preheader = -1;
+      return loop;
+    }
+    loop.preheader = pred;
+  }
+  return loop;
+}
+
+bool hoistRound(Function& function, const Cfg& cfg, const Dominators& dom) {
+  const int n = static_cast<int>(function.blocks.size());
+  bool changed = false;
+  for (int header = 0; header < n; ++header) {
+    const NaturalLoop loop = naturalLoop(cfg, dom, header);
+    // The one block outside the loop has to be the one every iteration comes
+    // through, or the hoisted instruction no longer dominates its uses.
+    if (loop.preheader < 0 || !dom.dominates(loop.preheader, header)) continue;
+    bool loopWritesGlobals = false;
+    for (int b = 0; b < n && !loopWritesGlobals; ++b) {
+      if (loop.members[static_cast<std::size_t>(b)] == 0) continue;
+      for (const Inst& inst : function.blocks[static_cast<std::size_t>(b)].insts) {
+        if (inst.op == Op::StoreGlobal || inst.op == Op::Call) {
+          loopWritesGlobals = true;
+          break;
+        }
+      }
+    }
+    for (int b = 0; b < n; ++b) {
+      // `header` dominates every member of a reducible loop; checking it is
+      // what makes the hoist safe on a shape that is not.
+      if (loop.members[static_cast<std::size_t>(b)] == 0) continue;
+      if (b != header && !dom.dominates(header, b)) continue;
+      std::vector<Inst>& insts = function.blocks[static_cast<std::size_t>(b)].insts;
+      std::size_t i = 0;
+      while (i < insts.size()) {
+        if (!isLoopInvariant(insts[i], loopWritesGlobals)) {
+          ++i;
+          continue;
+        }
+        Inst hoisted = std::move(insts[i]);
+        insts.erase(insts.begin() + static_cast<std::ptrdiff_t>(i));
+        std::vector<Inst>& target = function.blocks[static_cast<std::size_t>(loop.preheader)].insts;
+        const std::ptrdiff_t terminator = target.empty() ? 0 : 1;
+        target.insert(target.end() - terminator, std::move(hoisted));
+        changed = true;
+      }
+    }
+  }
+  if (changed) reindex(function);
+  return changed;
+}
+
 void optimizeFunction(Function& function) {
   if (function.blocks.empty()) return;
   bool changed = true;
   while (changed) {
     changed = foldConstants(function);
     changed = propagateCopies(function) || changed;
+  }
+  if (hasHoistable(function)) {
+    // Hoisting moves instructions between blocks and never adds, removes or
+    // retargets one, so the CFG and its dominators are the same for every
+    // round -- and `computeDominators` is the expensive part of a round.
+    const Cfg cfg = buildCfg(function);
+    const Dominators dom = computeDominators(function);
+    for (int round = 0; round < 32 && hoistRound(function, cfg, dom); ++round) {
+    }
   }
   eliminateDeadCode(function);
   compactValues(function);

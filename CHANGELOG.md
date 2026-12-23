@@ -479,6 +479,14 @@ may change between minor versions.
   per emitter (`lower_test.bytecode`, `freestanding_test.bytecode`) because the
   counters they assert on are the bytecode emitter's own fast paths.
   `docs/aot-ir.md` §13.10 records the change.
+- **Loop-invariant hoisting in the IR.** `optimize` now moves the operand-free
+  pure instructions of a natural loop -- its constants, and a global read when
+  nothing in the loop can write a global -- into the loop's preheader
+  (`docs/aot-ir.md` §12.3). `arith` goes from 132.8 ms to 97.1 ms (1.37x) for
+  three hoisted constants; the rest of the benchmark suite stays inside the
+  noise. An invariant *computation* needs its operands hoisted first, which is
+  the next round, and `ir_test` pins both halves: the constants leave the loop
+  and a global read stays when the body calls.
 - **The AOT IR emitter lowers the optimized form.** `ProgramImage::irFunctionOf`
   now builds, promotes, *optimizes* and demotes before a function reaches the
   emitter, so a value the bytecode produced with a `MOVE` is no longer a slot
