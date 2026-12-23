@@ -42,6 +42,7 @@ fn normalizesAndRecognizesUrls(): void {
   expect(git.normalizeUrl("git+https://example.com/util") == "https://example.com/util",
   "expected the prefix stripped");
   expect(git.looksLikeRepository("https://example.com/util"), "https is a repository");
+  expect(git.looksLikeRepository("git+file:///tmp/registry"), "a git+ URL is a repository");
   expect(git.looksLikeRepository("git@example.com:util.git"), "scp syntax is a repository");
   expect(git.looksLikeRepository("util.git"), "a .git suffix is a repository");
   expect(!git.looksLikeRepository("^1.0.0"), "a requirement is not a repository");

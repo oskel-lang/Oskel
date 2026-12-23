@@ -8,7 +8,6 @@
 
 import std.fs;
 import std.fs.dir as dirs;
-import std.os.process as process;
 import std.path as path;
 import std.semver as semver;
 
@@ -16,15 +15,6 @@ import oskelp.checksum as checksum;
 import oskelp.git as git;
 import oskelp.manifest as manifest;
 import oskelp.registry as registry;
-
-/** Returns the registry root directory. */
-fn registryRoot(): string {
-  let root = process.env("OSKEL_REGISTRY");
-  if (root == "") {
-    return "";
-  }
-  return manifest.absolute(root);
-}
 
 fn _child(parentDir: string, name: string, record: map, state: map): map {
   if (record.kind == "path") {
@@ -135,7 +125,7 @@ fn _child(parentDir: string, name: string, record: map, state: map): map {
   }
   let pin = state.pins.has(name) ? state.pins[name].version : "";
   let forced = state.forced.has(name) ? state.forced[name] : "";
-  let picked = registry.select(name, record.req, pin, forced);
+  let picked = registry.select(name, record.req, pin, forced, state.registry);
   if (!picked.ok) {
     return picked;
   }
@@ -233,6 +223,10 @@ fn _visit(package: map, source: string, checksum: string, state: map): map {
 // resolve an edit that is not on disk yet.
 /** Resolves the dependency graph of `root`. */
 fn resolveGraph(root: map, pins: map, forced: map, memberNames: array, overrides: map): map {
+  let located = registry.locate(root.dir, false);
+  if (!located.ok) {
+    return located;
+  }
   let state = {
     packages: {},
     order: [],
@@ -242,7 +236,7 @@ fn resolveGraph(root: map, pins: map, forced: map, memberNames: array, overrides
     memberNames: memberNames,
     overrides: overrides,
     rootDir: root.dir,
-    registry: registryRoot(),
+    registry: located.dir,
     gitRoot: path.join(root.dir, ".oskel/git")
   };
   let visited = _visit(root, "", "", state);

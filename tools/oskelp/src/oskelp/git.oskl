@@ -28,13 +28,14 @@ fn command(): string {
 
 /** True when `text` looks like a repository URL rather than a version. */
 fn looksLikeRepository(text: string): bool {
+  let value = text.startsWith("git+") ? text[4 : len(text)]: text;
   let prefixes = ["https://", "http://", "ssh://", "git://", "file://"];
   for prefix in prefixes {
-    if (text.startsWith(prefix)) {
+    if (value.startsWith(prefix)) {
       return true;
     }
   }
-  return text.startsWith("git@") || text.endsWith(".git");
+  return value.startsWith("git@") || value.endsWith(".git");
 }
 
 /** Strips the optional `git+` prefix a manifest may carry. */
@@ -281,4 +282,68 @@ fn checkout(cacheRoot: string, name: string, url: string, kind: string, value: s
     return checkedOut;
   }
   return {ok: true, error: "", dir: directory, commit: commit};
+}
+
+/**
+ * Ensures `cacheDir` is a checkout of `url` and, when `refresh` is true,
+ * fetches the remote and checks out its current default branch.
+ *
+ * A registry is a Git repository too, so this is the one place that turns a
+ * repository URL into a directory the registry reader can list. A normal
+ * build reuses the cached checkout; `oskelp add`, `update`, `outdated`,
+ * `search` and `info` refresh it so a published version becomes visible.
+ */
+fn sync(cacheDir: string, url: string, refresh: bool): map {
+  let program = command();
+  let logPath = cacheDir + ".log";
+  files.makeDirs(path.dirname(cacheDir));
+  let probe = _runIn(program, ["--version"], path.dirname(cacheDir), logPath);
+  if (probe != 0) {
+    let message = _failure(logPath, "git is not available");
+    if (probe == 127 || probe == 9009 || message.contains("not found")
+    || message.contains("not recognized")) {
+      return {ok: false, error: "cannot run '${program}': install Git or set $GIT"};
+    }
+    return {ok: false, error: "cannot run '${program}': ${message}"};
+  }
+  if (dirs.isDir(cacheDir) && !dirs.isDir(path.join(cacheDir, ".git"))) {
+    files.removeTree(cacheDir);
+  }
+  var cloned = false;
+  if (!dirs.isDir(cacheDir)) {
+    let result = _runIn(program, ["clone", "--quiet", normalizeUrl(url), cacheDir], path.dirname(cacheDir), logPath);
+    if (result != 0) {
+      return {ok: false, error: "cannot clone '${normalizeUrl(url)}': ${_failure(logPath, "git clone failed")}"};
+    }
+    cloned = true;
+  } else {
+    let current = _capture(program, ["remote", "get-url", "origin"], cacheDir, logPath);
+    let changed = !current.ok || current.output.trim() != normalizeUrl(url);
+    if (changed) {
+      let retargeted = _runIn(program, ["remote", "set-url", "origin", normalizeUrl(url)], cacheDir, logPath);
+      if (retargeted != 0) {
+        return {ok: false, error: "cannot set the origin of the registry: ${_failure(logPath, "git remote failed")}"};
+      }
+    }
+    if (refresh || changed) {
+      let fetched = _fetch(program, cacheDir, logPath);
+      if (!fetched.ok) {
+        return fetched;
+      }
+      _runIn(program, ["remote", "set-head", "origin", "-a"], cacheDir, logPath);
+      let resolved = _capture(program, ["rev-parse", "--verify", "refs/remotes/origin/HEAD"], cacheDir, logPath);
+      if (!resolved.ok) {
+        return {ok: false, error: "cannot resolve the registry's default branch: ${resolved.error}"};
+      }
+      let checkedOut = _checkout(program, cacheDir, resolved.output.trim(), logPath);
+      if (!checkedOut.ok) {
+        return checkedOut;
+      }
+    }
+  }
+  let head = _capture(program, ["rev-parse", "HEAD"], cacheDir, logPath);
+  if (!head.ok) {
+    return {ok: false, error: "cannot read the registry commit: ${head.error}"};
+  }
+  return {ok: true, error: "", dir: cacheDir, commit: head.output.trim(), cloned: cloned};
 }

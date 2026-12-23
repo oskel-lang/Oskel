@@ -186,6 +186,8 @@ oskelp yank <name>         hides a published version from new selections
 oskelp update [<name>]     moves registry pins to newer versions
 oskelp update <name> --precise <version>  pins one registry version
 oskelp outdated            shows registry updates available to the lockfile
+oskelp search [<text>]     lists registry packages (a Git URL is supported)
+oskelp info <name>         lists a package's published versions
 oskelp build               builds a hosted binary to target/<name>
 oskelp build -p <member>   builds one member of a [workspace]
 oskelp run                 runs the project (--native for the AOT binary)

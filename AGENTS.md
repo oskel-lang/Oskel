@@ -3856,15 +3856,20 @@ What still couples the three trees, and what that costs:
   are `OSKEL_MODULE_ROOT` and `OSKEL_PACKAGES`, honoured by `resolverFor`: the
   first makes a package's `src/` the module root, the second points at the
   materialised dependency tree, for both engines. `oskelp` generates `oskel.lock`,
-  `target/`, `.oskel/deps/` and `.oskel/git/`; the last three belong in
-  `.gitignore`, while `oskel.lock` is committed. Dependencies are `path`
-  tables, `git` tables (or a repository URL string), or a version requirement
-  string resolved from the **local registry** named by `OSKEL_REGISTRY`
-  (`<root>/<name>/<version>/`, holding `oskel.toml` and `src/`); a network
-  registry is still BACKLOG §20 work. A Git dependency is cloned under
-  `.oskel/git/<name>` with the host `git` (or `$GIT`) and must carry
-  `oskel.toml` at the repository root; `oskel.lock` pins the resolved commit
-  as `git+<url>[?tag=...|?branch=...|?rev=...]#<commit>`, so a normal build
+  `target/`, `.oskel/deps/`, `.oskel/git/` and `.oskel/registry/`; the last
+  four belong in `.gitignore`, while `oskel.lock` is committed. Dependencies
+  are `path` tables, `git` tables (or a repository URL string), or a version
+  requirement string resolved from the registry named by `OSKEL_REGISTRY`
+  (`<root>/<name>/<version>/`, holding `oskel.toml` and `src/`). The registry
+  may be a local directory or a Git repository: a repository is cloned under
+  `.oskel/registry/<sha256>`, a normal build reuses that checkout, and
+  `add`/`update`/`outdated`/`search`/`info` refresh it. `oskelp search` and
+  `oskelp info` discover packages and versions; `publish`/`yank` still require
+  a local directory, because publishing has no authentication model. An HTTP
+  registry server and signatures are BACKLOG §20 work. A Git dependency is
+  cloned under `.oskel/git/<name>` with the host `git` (or `$GIT`) and must
+  carry `oskel.toml` at the repository root; `oskel.lock` pins the resolved
+  commit as `git+<url>[?tag=...|?branch=...|?rev=...]#<commit>`, so a normal build
   reuses it while a branch moves and `oskelp update` fetches the ref again.
   The clone, ref resolution and checkout live in `git.oskl`; `resolve.oskl`
   reads the pin back through `git.pinnedCommit` and `project.verifyLock`

@@ -418,13 +418,18 @@ rev: string, tag: string, branch: string, manifestPath: string, packageName: str
       report("package '${name}' is a workspace member; add it with --path <dir>");
       return kFailure;
     }
-    if (registry.root() == "") {
+    let located = registry.locate(ws.rootDir, true);
+    if (!located.ok) {
+      report(located.error);
+      return kFailure;
+    }
+    if (located.dir == "") {
       report("a registry dependency needs OSKEL_REGISTRY to name the registry directory");
       return kFailure;
     }
     var requirement = version;
     if (requirement == "") {
-      let latest = registry.latest(name, false);
+      let latest = registry.latest(name, false, located.dir);
       if (!latest.ok) {
         report(latest.error);
         return kFailure;
@@ -1508,6 +1513,11 @@ fn commandUpdate(manifestPath: string, name: string, precise: string): int {
   } else {
     pins = {};
   }
+  let located = registry.locate(ws.rootDir, true);
+  if (!located.ok) {
+    report(located.error);
+    return kFailure;
+  }
   let resolution = resolve.resolveGraph(ws.root, pins, forced, ws.memberNames, {});
   if (!resolution.ok) {
     report(resolution.error);
@@ -1567,6 +1577,74 @@ fn _joinRequirements(requirements: array): string {
   return out;
 }
 
+// The registry is a project-level cache, so a command that has no manifest
+// still needs the directory it would put `.oskel/registry` in.
+fn _projectDirectory(manifestPath: string): string {
+  let absolute = manifest.absolute(manifestPath);
+  return dirs.isDir(absolute) ? absolute : path.dirname(absolute);
+}
+
+/** Lists the registry packages whose name contains `text`. */
+fn commandSearch(manifestPath: string, text: string): int {
+  let located = registry.locate(_projectDirectory(manifestPath), true);
+  if (!located.ok) {
+    report(located.error);
+    return kFailure;
+  }
+  if (located.dir == "") {
+    report("oskelp search needs a registry: set OSKEL_REGISTRY");
+    return kFailure;
+  }
+  let listed = registry.packages(located.dir);
+  if (!listed.ok) {
+    report(listed.error);
+    return kFailure;
+  }
+  let needle = text.lower();
+  var shown = 0;
+  for name in listed.value {
+    if (needle != "" && !name.lower().contains(needle)) {
+      continue;
+    }
+    let latest = registry.latest(name, true, located.dir);
+    let version = latest.ok ? latest.value : "?";
+    print("${name} ${version}");
+    shown = shown + 1;
+  }
+  if (shown == 0) {
+    print("no packages match '${text}'");
+  }
+  return 0;
+}
+
+/** Prints every published version of `name`, newest first. */
+fn commandInfo(manifestPath: string, name: string): int {
+  if (!registry.isIdentifier(name)) {
+    report("'${name}' is not a valid package name");
+    return kUsage;
+  }
+  let located = registry.locate(_projectDirectory(manifestPath), true);
+  if (!located.ok) {
+    report(located.error);
+    return kFailure;
+  }
+  if (located.dir == "") {
+    report("oskelp info needs a registry: set OSKEL_REGISTRY");
+    return kFailure;
+  }
+  let listed = registry.versions(name, located.dir);
+  if (!listed.ok) {
+    report(listed.error);
+    return kFailure;
+  }
+  print(name);
+  for version in listed.value.reversed() {
+    let yanked = registry.isYanked(name, version, located.dir);
+    print("  ${version}${yanked ? " (yanked)" : ""}");
+  }
+  return 0;
+}
+
 /** Prints the newer versions a requirement allows. */
 fn commandOutdated(manifestPath: string): int {
   let loaded = workspace.load(manifestPath);
@@ -1580,6 +1658,11 @@ fn commandOutdated(manifestPath: string): int {
   if (!previous.ok) {
     report(previous.error);
     return kIoError;
+  }
+  let located = registry.locate(ws.rootDir, true);
+  if (!located.ok) {
+    report(located.error);
+    return kFailure;
   }
   let resolution = resolve.resolveGraph(ws.root, previous.value, {}, ws.memberNames, {});
   if (!resolution.ok) {
@@ -1605,8 +1688,8 @@ fn commandOutdated(manifestPath: string): int {
     if (!resolved.source.startsWith("registry+")) {
       continue;
     }
-    let currentYanked = registry.isYanked(name, resolved.version, registry.root());
-    let latest = registry.latest(name, resolved.version.contains("-"));
+    let currentYanked = registry.isYanked(name, resolved.version, located.dir);
+    let latest = registry.latest(name, resolved.version.contains("-"), located.dir);
     if (!latest.ok && !currentYanked) {
       report(latest.error);
       return kFailure;
@@ -1631,7 +1714,7 @@ fn commandOutdated(manifestPath: string): int {
     var target = latest.value;
     var note = "";
     if (direct) {
-      let compatible = registry.select(name, requirement, "", "");
+      let compatible = registry.select(name, requirement, "", "", located.dir);
       if (!compatible.ok) {
         report(compatible.error);
         return kFailure;

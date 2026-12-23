@@ -1117,6 +1117,12 @@ require_success("oskelp yank is idempotent")
 require_contains("oskelp yank is idempotent" "${run_out}"
                  "already yanked")
 
+run_oskelp("${WORK_DIR}/yank_app" info utils)
+require_success("oskelp info lists every version")
+require_contains("oskelp info marks a yanked version" "${run_out}"
+                 "0.2.1 (yanked)")
+require_contains("oskelp info lists a release" "${run_out}" "0.3.0")
+
 run_oskelp("${WORK_DIR}/yank_app" outdated)
 require_success("oskelp outdated reports a yanked pin")
 require_contains("oskelp outdated reports a yanked pin" "${run_out}"
@@ -2153,6 +2159,124 @@ entry = "src/shared/main.oskl"
   require_contains("oskelp add a second repository providing the same package" "${run_err}"
                    "two Git commits")
   require_file_not_contains("${WORK_DIR}/dupapp/oskel.toml" "beta")
+
+  # A registry may be a Git repository: `oskelp` clones it under
+  # `.oskel/registry` and reads the same `<name>/<version>/` tree a local
+  # directory has. `search` and `info` discover it, and `add` resolves against
+  # the cached checkout.
+  set(git_registry_repo "${WORK_DIR}/git-registry")
+  file(MAKE_DIRECTORY "${git_registry_repo}/utils/0.1.0/src/utils")
+  file(WRITE "${git_registry_repo}/utils/0.1.0/oskel.toml" [=[
+[package]
+name = "utils"
+version = "0.1.0"
+entry = "src/utils/main.oskl"
+]=])
+  file(WRITE "${git_registry_repo}/utils/0.1.0/src/utils/text.oskl" [=[
+fn shout(text: string): string {
+  return text + "!";
+}
+]=])
+  file(MAKE_DIRECTORY "${git_registry_repo}/utils/0.2.0/src/utils")
+  file(WRITE "${git_registry_repo}/utils/0.2.0/oskel.toml" [=[
+[package]
+name = "utils"
+version = "0.2.0"
+entry = "src/utils/main.oskl"
+]=])
+  file(WRITE "${git_registry_repo}/utils/0.2.0/src/utils/text.oskl" [=[
+fn shout(text: string): string {
+  return text + "!!";
+}
+]=])
+  run_git("${git_registry_repo}" init -q)
+  run_git("${git_registry_repo}" checkout -q -b main)
+  run_git("${git_registry_repo}" config user.email "test@example.com")
+  run_git("${git_registry_repo}" config user.name "Test")
+  run_git("${git_registry_repo}" add .)
+  run_git("${git_registry_repo}" commit -q -m "registry")
+  file(TO_CMAKE_PATH "${git_registry_repo}" git_registry_path)
+  if(WIN32)
+    set(git_registry "file:///${git_registry_path}")
+  else()
+    set(git_registry "file://${git_registry_path}")
+  endif()
+
+  run_oskelp("${WORK_DIR}" new regapp)
+  require_success("oskelp new regapp")
+  file(WRITE "${WORK_DIR}/regapp/src/regapp/main.oskl" [=[
+import utils.text;
+
+print(utils.text.shout("registry"));
+]=])
+  set(ENV{OSKEL_REGISTRY} "${git_registry}")
+  run_oskelp("${WORK_DIR}/regapp" search)
+  require_success("oskelp search a Git registry")
+  require_contains("oskelp search a Git registry" "${run_out}" "utils 0.2.0")
+  run_oskelp("${WORK_DIR}/regapp" search util)
+  require_success("oskelp search filters by name")
+  require_contains("oskelp search filters by name" "${run_out}" "utils 0.2.0")
+  run_oskelp("${WORK_DIR}/regapp" search absent)
+  require_success("oskelp search with no match")
+  require_contains("oskelp search with no match" "${run_out}"
+                   "no packages match 'absent'")
+  run_oskelp("${WORK_DIR}/regapp" info utils)
+  require_success("oskelp info a Git registry")
+  require_contains("oskelp info a Git registry" "${run_out}" "0.2.0")
+  require_contains("oskelp info a Git registry" "${run_out}" "0.1.0")
+  run_oskelp("${WORK_DIR}/regapp" add utils)
+  require_success("oskelp add from a Git registry")
+  require_contains("oskelp add from a Git registry" "${run_out}" "added 'utils' (^0.2.0)")
+  require_file_contains("${WORK_DIR}/regapp/oskel.lock" "source = \"registry+utils@0.2.0\"")
+  run_oskelp("${WORK_DIR}/regapp" build --locked)
+  require_success("oskelp build from a Git registry")
+  if(OSKEL_AOT_RUNNABLE)
+    execute_process(
+      COMMAND "${WORK_DIR}/regapp/target/regapp${exe_suffix}"
+      WORKING_DIRECTORY "${WORK_DIR}/regapp"
+      RESULT_VARIABLE reg_binary_exit
+      OUTPUT_VARIABLE reg_binary_out
+      ERROR_VARIABLE reg_binary_err)
+    if(NOT reg_binary_exit EQUAL 0)
+      message(FATAL_ERROR "the Git-registry binary failed: ${reg_binary_err}")
+    endif()
+    require_contains("Git-registry binary" "${reg_binary_out}" "registry!!")
+  endif()
+
+  # A new registry commit is invisible to a normal build (the lockfile pins the
+  # checksum) but `search` refreshes the checkout.
+  file(MAKE_DIRECTORY "${git_registry_repo}/utils/0.3.0/src/utils")
+  file(WRITE "${git_registry_repo}/utils/0.3.0/oskel.toml" [=[
+[package]
+name = "utils"
+version = "0.3.0"
+entry = "src/utils/main.oskl"
+]=])
+  file(WRITE "${git_registry_repo}/utils/0.3.0/src/utils/text.oskl" [=[
+fn shout(text: string): string {
+  return text + "!!!";
+}
+]=])
+  run_git("${git_registry_repo}" add .)
+  run_git("${git_registry_repo}" commit -q -m "third")
+  run_oskelp("${WORK_DIR}/regapp" search)
+  require_success("oskelp search refreshes a Git registry")
+  require_contains("oskelp search refreshes a Git registry" "${run_out}" "utils 0.3.0")
+  run_oskelp("${WORK_DIR}/regapp" outdated)
+  require_success("oskelp outdated with a Git registry")
+  require_contains("oskelp outdated with a Git registry" "${run_out}" "latest 0.3.0")
+  run_oskelp("${WORK_DIR}/regapp" build --locked)
+  require_success("a locked build keeps the Git-registry pin")
+
+  # A Git registry is read-only: writes name a local directory.
+  run_oskelp("${WORK_DIR}/regapp" publish)
+  require_failure("oskelp publish a Git registry" "1")
+  require_contains("oskelp publish a Git registry" "${run_err}" "clone the Git registry")
+  run_oskelp("${WORK_DIR}/regapp" yank utils --version 0.2.0)
+  require_failure("oskelp yank a Git registry" "1")
+  require_contains("oskelp yank a Git registry" "${run_err}" "clone the Git registry")
+  unset(ENV{OSKEL_REGISTRY})
+
 else()
   message(STATUS "git not found: Git dependency checks skipped")
 endif()

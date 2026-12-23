@@ -15,6 +15,8 @@ oskelp publish          copy the package into the local registry
 oskelp yank <name>      hide a published version from new selections
 oskelp update [<name>]  move registry versions and Git refs in the lockfile
 oskelp outdated         show the registry updates that are available
+oskelp search [<text>]  list registry packages, optionally filtered by name
+oskelp info <name>      list every published version of a package
 oskelp build            compile a hosted binary to target/<name>
 oskelp run              run the entry point on the VM (--native: build and run)
 oskelp check            compile without running
@@ -205,8 +207,8 @@ tag has moved. `oskelp update [<name>]` drops the pin and resolves the ref
 again, and `--locked` refuses a lockfile that no longer matches the manifest.
 A repository is cloned in full; submodules are not fetched, and the package
 must live at the repository root (a monorepo subdirectory is not supported
-yet). Git is the only network operation `oskelp` performs; a registry is still
-a local directory.
+yet). Git is the only network transport `oskelp` uses; it serves both Git
+dependencies and a Git-backed registry.
 
 Without `--path` or `--git`, `--version` names a **registry requirement**:
 `oskelp add utils --version "^0.1.0"` writes `utils = "^0.1.0"`, resolves it
@@ -226,10 +228,13 @@ belong in `.gitignore`.
 
 ### Registry dependencies
 
-A network registry needs HTTP/TLS, which the project does not carry. Git
-dependencies use the host `git` command; a registry is still a **local
-directory** named by `$OSKEL_REGISTRY`, and a network one stays a separate
-decision.
+`$OSKEL_REGISTRY` names either a **local directory** or a **Git repository**.
+A repository is cloned under `<project>/.oskel/registry/<sha256>` and then read
+exactly like a local directory, so a public registry needs no separate server
+and no HTTP/TLS stack in the tool. A normal build reuses the cached checkout;
+`add`, `update`, `outdated`, `search` and `info` fetch and check out the
+repository's current default branch first. `publish` and `yank` write, so they
+require a local directory: clone the Git registry and pass `--registry`.
 
 The layout is the same tree `oskelp publish` writes:
 
@@ -544,14 +549,30 @@ delete an entry that spans multiple lines (edit that one by hand). A package
 still required transitively by another dependency stays in the lockfile.
 `--package` selects a workspace member exactly as it does for `add`.
 
+### `oskelp search [<text>]`
+
+Lists the packages in the active registry, one `name latest` per line. A
+Git registry is refreshed first. The optional text is a case-insensitive
+substring of the package name; no match prints `no packages match '<text>'`
+and exits `0`. It reads the registry only, so it works outside a project when
+`--manifest-path` is not needed.
+
+### `oskelp info <name>`
+
+Prints the package name and every published version, newest first, marking a
+yanked version. A Git registry is refreshed first. An unknown package is a
+registry error (exit `1`), and an invalid name is a usage error (exit `64`).
+
 ### `oskelp publish [--registry <dir>] [--package <name>]`
 
 Copies `oskel.toml` and `src/` to
-`<registry>/<name>/<version>/`, where `<registry>` is `--registry` or
-`$OSKEL_REGISTRY`. It refuses an existing version (versions are immutable), a
-package with a path dependency, a package that depends on itself, and a
-missing entry or `src/<name>/` directory. The registry directory is created
-on demand. In a workspace, `--package` selects the member to publish.
+`<registry>/<name>/<version>/`, where `<registry>` is `--registry` or a local
+`$OSKEL_REGISTRY`. It refuses a Git registry, because publishing has no
+authentication model yet; clone the repository and pass its directory. It
+refuses an existing version (versions are immutable), a package with a path
+dependency, a package that depends on itself, and a missing entry or
+`src/<name>/` directory. The registry directory is created on demand. In a
+workspace, `--package` selects the member to publish.
 
 A package with annotation processors is processed before it is copied, so the
 published `src/` carries the generated modules a consumer imports, and the
@@ -577,10 +598,10 @@ including a workspace member.
 
 ### `oskelp outdated [--manifest-path <file>]`
 
-Compares the lockfile with `$OSKEL_REGISTRY` and prints every registry
-dependency that can move. A direct dependency shows the highest version still
-allowed by its requirement, plus the newest version when that one needs a
-manifest change:
+Compares the lockfile with `$OSKEL_REGISTRY` (refreshing a Git registry first)
+and prints every registry dependency that can move. A direct dependency shows
+the highest version still allowed by its requirement, plus the newest version
+when that one needs a manifest change:
 
 ```text
 utils 0.2.0 -> 0.2.1 (^0.2.0); latest 0.3.0 needs a new requirement
@@ -999,11 +1020,11 @@ OSKEL_MODULE_ROOT=tools/oskelp/src oskel build --mode hosted --linker own \
 ```
 
 It covers `new`, `init`, `add`, `remove`, `build`, `run`, `check`, `test`,
-`bench`, `tree`, `clean`, `publish`, `yank`, `update`, `outdated`, `metadata`
-and `annotations`, including `--locked`, `--precise` and the `[workspace]`
-member selection. It reads and writes `oskel.toml` through `std.toml` (edited as
-text, so comments and ordering survive), `oskel.lock` (version 1,
-`[packages.<name>]` with `version` and `source`, where the source is
+`bench`, `tree`, `clean`, `publish`, `yank`, `update`, `outdated`, `search`,
+`info`, `metadata` and `annotations`, including `--locked`, `--precise` and
+the `[workspace]` member selection. It reads and writes `oskel.toml` through
+`std.toml` (edited as text, so comments and ordering survive), `oskel.lock`
+(version 1, `[packages.<name>]` with `version` and `source`, where the source is
 `path+<as written>`, `registry+<name>@<version>` or
 `git+<url>[?tag=...|?branch=...|?rev=...]#<commit>`), and `.oskel/deps/<name>`
 holding the contents of each dependency's `src/<name>/`. The resolution prefers
@@ -1074,7 +1095,7 @@ the default entry and the dependency load errors.
 | `OSKEL_FMT` | Path to `oskel-fmt` (default: beside `$OSKELC`/`$OSKEL`, then `PATH`). |
 | `OSKEL_MODULE_ROOT` | Overrides the module root for `oskel`/`oskelc`; `oskelp` sets it to `<project>/src`. |
 | `OSKEL_PACKAGES` | The installed-packages root; `oskelp` sets it to `<project>/.oskel/deps`. |
-| `OSKEL_REGISTRY` | The local registry root: `<root>/<name>/<version>/`. Required by a registry dependency, by `add` without `--version`, by `outdated`, by `update --precise`, and by `publish` unless `--registry` is given. |
+| `OSKEL_REGISTRY` | The registry root: a local directory or a Git repository URL with `<root>/<name>/<version>/`. A Git repository is cached under `.oskel/registry`. Required by a registry dependency, by `add` without `--version`, by `outdated`, by `update --precise`, by `search`/`info`, and by `publish`/`yank` unless `--registry` names a local directory. |
 | `GIT` | The Git executable used by a Git dependency (default: `git` on `PATH`). Git is not needed by a project without one. |
 
 `OSKEL_MODULE_ROOT` and `OSKEL_PACKAGES` are the two compiler-side hooks the
@@ -1096,8 +1117,10 @@ identically.
 
 ## Current limitations
 
-- A local registry directory only (`$OSKEL_REGISTRY`); no network registry or
-  signatures. Registry entries carry a SHA-256 content hash in `oskel.lock`.
+- The registry is a local directory or a Git repository; there is no HTTP
+  registry server and no package signature. Registry entries carry a SHA-256
+  content hash in `oskel.lock`, and a Git registry is read-only for `oskelp`
+  because publishing has no authentication model yet.
 - A Git dependency must be an Oskel project at the repository root; a
   subdirectory of a monorepo and Git submodules are not supported yet. Git
   dependencies need the host `git` executable and network access for the

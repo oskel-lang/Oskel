@@ -10,6 +10,14 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`oskelp` reads a public registry from a Git repository.** `OSKEL_REGISTRY`
+  may name a Git URL; `oskelp` clones it under `.oskel/registry/<sha256>` and
+  reads the same `<name>/<version>/` tree a local directory has. A normal
+  build reuses the checkout, while `add`, `update`, `outdated`, `search` and
+  `info` refresh it. `oskelp search [<text>]` lists packages and
+  `oskelp info <name>` lists every version, yanked ones included. A Git
+  registry is read-only: `publish` and `yank` name a local directory because
+  publishing has no authentication model yet.
 - **The declared type of an annotated local travels with the proto.** Every
   `let`/`var` that spells its type out records a `LocalTypeRange` -- the slot,
   the instruction that writes the binding and one past the last instruction of
