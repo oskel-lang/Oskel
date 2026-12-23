@@ -617,6 +617,12 @@ may change between minor versions.
   x86-64 object and image stay byte for byte.
 
 ### Fixed
+- **`freestanding_test` and its `.bytecode` twin no longer share `/tmp` names.**
+  Both CTest entries run the same binary and `ctest --parallel` can overlap
+  them, so an image one process wrote was the one the other ran: two
+  assertions failed at random while the binary passed alone. Every
+  `/tmp/oskel_*` artefact is now mapped into a directory `mkdtemp` creates for
+  the process.
 - **The AOT IR's copy propagation invalidated the definition sites it moved.**
   `propagateCopies` erased every `Move` and returned without reindexing, so a
   fold in the next round of `optimize`'s fixed-point loop read a value's

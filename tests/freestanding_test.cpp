@@ -105,13 +105,37 @@ static void test_arena() {
 
 #ifdef FREESTANDING_EXEC_TESTS
 
+// Both CTest entries (`freestanding_test` and `freestanding_test.bytecode`)
+// run this binary, and `ctest --parallel` may overlap them. Every artefact
+// therefore lives in a directory private to this process: the helpers map a
+// path under /tmp into it, so one process can never read an image the other
+// just wrote.
+static const std::string& privateDir() {
+  static const std::string dir = [] {
+    std::string pattern = "/tmp/oskel_freestanding_XXXXXX";
+    std::vector<char> buffer(pattern.begin(), pattern.end());
+    buffer.push_back('\0');
+    if (char* made = mkdtemp(buffer.data())) return std::string(made);
+    return std::string("/tmp/oskel_freestanding_") + std::to_string(::getpid());
+  }();
+  return dir;
+}
+
+static std::string privatePath(const std::string& path) {
+  const std::string prefix = "/tmp/";
+  if (path.compare(0, prefix.size(), prefix) == 0)
+    return privateDir() + "/" + path.substr(prefix.size());
+  return path;
+}
+
 static volatile sig_atomic_t gAlarmSeen = 0;
 
 static void onAlarm(int /*sig*/) { gAlarmSeen = 1; }
 
 static void test_platform_roundtrip() {
   PlatformFreestanding platform;
-  const char* path = "/tmp/oskel_freestanding_roundtrip.txt";
+  const std::string pathStorage = privatePath("/tmp/oskel_freestanding_roundtrip.txt");
+  const char* path = pathStorage.c_str();
   const char* payload = "hello freestanding\n";
 
   int fd = platform.open(path, Platform::OpenMode::Write);
@@ -150,8 +174,8 @@ static void test_platform_roundtrip() {
   check(platform.remove(path), "remove deletes the file");
 
   // Missing file: Read does not create.
-  check(platform.open("/tmp/oskel_does_not_exist_12345", Platform::OpenMode::Read) ==
-            Platform::kInvalidFd,
+  check(platform.open(privatePath("/tmp/oskel_does_not_exist_12345").c_str(),
+                      Platform::OpenMode::Read) == Platform::kInvalidFd,
         "open(Read) on a missing file fails");
 
   // Allocator hands out aligned, distinct memory and frees are no-ops.
@@ -177,9 +201,12 @@ static void collectDirectoryEntry(void* user, const char* name, bool /*isDirecto
 
 static void test_platform_directories() {
   PlatformFreestanding platform;
-  const char* dir = "/tmp/oskel_freestanding_dir";
-  const char* file = "/tmp/oskel_freestanding_dir/a.txt";
-  const char* renamed = "/tmp/oskel_freestanding_dir/b.txt";
+  const std::string dirStorage = privatePath("/tmp/oskel_freestanding_dir");
+  const std::string fileStorage = privatePath("/tmp/oskel_freestanding_dir/a.txt");
+  const std::string renamedStorage = privatePath("/tmp/oskel_freestanding_dir/b.txt");
+  const char* dir = dirStorage.c_str();
+  const char* file = fileStorage.c_str();
+  const char* renamed = renamedStorage.c_str();
 
   platform.remove(renamed);
   platform.remove(file);
@@ -311,11 +338,13 @@ struct RunResult {
 };
 
 static RunResult runProgram(const std::string& path) {
-  std::string command = path + " > /tmp/oskel_freestanding_out.txt 2>&1";
+  const std::string program = privatePath(path);
+  const std::string out = privatePath("/tmp/oskel_freestanding_out.txt");
+  std::string command = program + " > " + out + " 2>&1";
   int status = std::system(command.c_str());
   RunResult result;
   result.exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-  std::FILE* file = std::fopen("/tmp/oskel_freestanding_out.txt", "rb");
+  std::FILE* file = std::fopen(out.c_str(), "rb");
   if (file) {
     char buffer[256];
     std::size_t n;
@@ -328,11 +357,12 @@ static RunResult runProgram(const std::string& path) {
 }
 
 static void writeFile(const std::string& path, const std::vector<std::uint8_t>& bytes) {
-  std::FILE* file = std::fopen(path.c_str(), "wb");
+  const std::string target = privatePath(path);
+  std::FILE* file = std::fopen(target.c_str(), "wb");
   if (!file) return;
   std::fwrite(bytes.data(), 1, bytes.size(), file);
   std::fclose(file);
-  chmod(path.c_str(), 0755);
+  chmod(target.c_str(), 0755);
 }
 
 static void test_end_to_end() {
@@ -364,7 +394,7 @@ static void test_end_to_end() {
   check(failed.exitCode == 7, "the program's return value becomes the exit code");
 
   // No dynamic dependencies: this is a static, freestanding binary.
-  std::string ldd = "ldd " + path + " 2>&1";
+  std::string ldd = "ldd " + privatePath(path) + " 2>&1";
   std::FILE* pipe = popen(ldd.c_str(), "r");
   std::string lddOut;
   if (pipe) {
