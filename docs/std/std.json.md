@@ -21,13 +21,12 @@ outside the range). `stringify` refuses the values JSON cannot spell: a
 non-finite number (inf/nan) and a value that is not one of the six above (a
 function, a range, an error).
 
-The module is written in plain Oskel over the portable primitive surface
-(indexing, slicing, `len`, `ord`/`chr`, `int`/`double`/`str`/`type`, `panic`,
-`for ... in`, closures), so it behaves identically on the development VM and
-under `oskel build` (the AOT backend). It deliberately avoids the collection
-and string methods (`.split`, `.map`, `.join`, ...) and the `pcall`
-builtin, which the AOT backend does not implement yet (DEVELOPMENT.md PHASE
-7f and the backlog), so importing it never breaks a native build.
+The module is written in plain Oskel over the portable surface (indexing,
+slicing, `len`, `ord`/`chr`, `int`/`double`/`str`/`type`, `panic`,
+`for ... in`, closures and the bound methods every engine shares), so it
+behaves identically on the development VM and under `oskel build` (the AOT
+backend). It uses no host-only builtin, so importing it never breaks a
+native build.
 
 ## Classes
 

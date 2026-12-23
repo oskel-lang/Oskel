@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
-| 20 | Tooling and project | 0 | 0 | 4 | 1 | 30 | 5 |
-| | **Total** | **0** | **9** | **35** | **18** | **214** | **62** |
+| 20 | Tooling and project | 0 | 0 | 5 | 1 | 30 | 6 |
+| | **Total** | **0** | **9** | **36** | **18** | **214** | **63** |
 
 <!-- backlog-dashboard:end -->
 
@@ -792,13 +792,20 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `Bytecode` and `.oskc` v4 writes it, so the AOT backend and the JIT can see
     the contract the source declared instead of re-deriving it (the JIT's
     dataflow pass only reaches the leaf `nil`/`bool`/`int` subset, and the AOT
-    backend had no type at all). Still open: (a) annotated *locals* -- a slot is
-    reused by sibling scopes with different types, so the table needs
-    scope-aware slots, not a `slot -> type` map; (b) the first consumer -- an
-    unboxed prologue for `int`/`double` parameters and a direct call for a proto
-    whose whole signature is scalar; (c) the verification the hint requires (the
-    JIT's dataflow analysis is the reference), so a hint that a reassignment or
-    an `any` invalidates falls back to the generic path instead of mis-compiling.
+    backend had no type at all). (a) landed: `Bytecode::localTypes` carries one
+    `LocalTypeRange` per annotated `let`/`var` -- the slot, the instruction that
+    writes the binding and one past the last instruction of the owning scope --
+    because a slot is reused by sibling scopes with different types, so a
+    `slot -> type` map would be wrong. An unannotated local records nothing (its
+    type is the compiler's inference, not a contract), the table is written as
+    `.oskc` v12 and its reader validates every slot and span.
+    `compiler_test.testLocalTypesAreScopeAware` and
+    `bytecode_io_test.testLocalTypesRoundTrip` pin it. Still open: (b) the first
+    consumer -- an unboxed prologue for `int`/`double` parameters and a direct
+    call for a proto whose whole signature is scalar, now over the local table
+    too; (c) the verification the hint requires (the JIT's dataflow analysis is
+    the reference), so a hint that a reassignment or an `any` invalidates falls
+    back to the generic path instead of mis-compiling.
     Measured target: `fib` below 15 ms from today's 27.8 ms.
 
     PHASE 14.2 landed the consumer, the verification and the register
@@ -1075,36 +1082,31 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     check (`0 <= count <= 63`) is four instructions, so an inline would be two
     bytes *longer* than `mov r8, selector; call`.
 
-43. **[P1] The signature rule is the default; the escape is the debt.**
-    The language is heading to strong typing with `any` as the only dynamic
-    type, so a signature must spell out every type. Every compile now rejects a
-    user-written named `fn` that leaves a parameter or return type out, and the
-    error names `any` as the escape. A lambda is not covered: it infers its
-    parameter types from context -- a call argument's callback, or the annotation
-    on the binding it is assigned to -- and is dynamic when there is none, so it
-    never needs an annotation (`xs.filter(n => ...)`, `let f = n => ...`).
-    The escape from the rule is a
-    `// oskel: loose-types` line in the file's leading comment block (per file,
-    honored by the import path, so `std` migrates one module at a time) and
-    `--loose-types` for one run; `--strict-types` ignores the marker so CI can
-    count what is left. Still open: (a) remove the last markers -- done: none
-    of the 60 `std` modules carries one (the UI stack, `std.ui`,
-    `std.internal.skia_ui` and `std.internal.skia_window`, was the last), and
-    no runnable example does either. The 35 `.oskl` files that still carry one
-    are loose on purpose: 31 `tests/errors` fixtures, the three `tests/check`
-    fixtures and `strict_types`. The legacy corpus outside `std` spells out its
-    signatures, including every `native_build_*` parity fixture, the
-    class/interface suites and the `tests/ns` and `tests/packages` trees; (b) the same
-    rule for *locals*, which needs the scope-aware slot table of item 42 first;
-    (c) a mode that also rejects an implicit `any` where the checker can prove
-    a narrower type (the "no silent dynamic" half); (d) decided: `any`
-    keeps its unchecked assignment -- no program breaks -- and the checked exit
-    is the `x as T` cast, which landed with its own tests
+43. **[P1] The signature rule is unconditional; the next step is locals.**
+    Oskel is strongly typed with `any` as the only dynamic type, so a signature
+    must spell out every type. Every compile rejects a user-written named `fn`
+    that leaves a parameter or return type out, and the error names `any` as
+    the escape. A lambda is not covered: it infers its parameter types from
+    context -- a call argument's callback, or the annotation on the binding it
+    is assigned to -- and is dynamic when there is none, so it never needs an
+    annotation (`xs.filter(n => ...)`, `let f = n => ...`).
+    (a) landed: the per-file `// oskel: loose-types` marker and the
+    `--strict-types`/`--loose-types` switches are gone. `std` and the whole
+    corpus spell out their signatures -- including the fixtures that used to
+    carry the marker -- and an imported module is compiled under the same rule
+    as the file that imports it, so `ImportedSource` no longer carries a
+    per-module answer. The only switch left is
+    `Compiler::setStrictTypes(false)`, which the C++ fixtures' snippets and a
+    compiler-injected prelude use; it is not a user surface.
+    Still open: (b) the same rule for *locals*, whose slot table item 42(a) now
+    provides; (c) a mode that also rejects an implicit `any`
+    where the checker can prove a narrower type (the "no silent dynamic" half);
+    (d) decided: `any` keeps its unchecked assignment -- no program breaks --
+    and the checked exit is the `x as T` cast, which landed with its own tests
     (`tests/native_build_any_cast.oskl`, `tests/errors/cast_*.oskl`). What stays
     open is whether (c)'s mode should also flag the *implicit* `any` -> narrow
     assignment, which is the same "silent dynamic" complaint the cast answers
-    only when the author asks for it; (e) drop the marker and the two flags once (a) is empty, which is
-    the release that makes the rule unconditional.
+    only when the author asks for it.
 
 54. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
     supported surface is straight-line, GPR plus scalar SSE double: `mov`
@@ -1460,7 +1462,16 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     prologue; the fixture and the `ir_test` cases for the analysis are in place.
     What is left of the gap to the bytecode image (6.6 ms on `arith`) is that
     per-*value* frame traffic -- the "whole-function register allocation" row of
-    §12, a scan that homes values rather than slots.
+    §12, a scan that homes values rather than slots. The first half has landed
+    (`docs/aot-ir.md` §12.6): `planBlockRegisters` keeps a proven `Int`/`Bool`
+    whose uses all sit in one call-free block in `r9`/`r10`/`r11`, which is
+    `arith` 95.9 -> 55.9 ms with every other row byte-identical, and it costs no
+    prologue save because the pool is caller-saved. What it does not reach is the
+    loop-carried pair, whose definition and use are in different blocks: the next
+    round is the **call-free region** (the def-to-use paths hold no call), which
+    needs a linear scan with spilling across a call-free region rather than the
+    per-block eligibility -- and it is also the rule that would let §12.5's slot
+    homes land without a prologue save.
 
 70. **[P2] An arm64 image renders a large join, `str` or `repr` quadratically.**
     The x86-64 backend appends every part to an `AotStringBuilder` (whose block
@@ -1666,3 +1677,19 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     command buffer comes first; a layer is worth building only for a subtree
     whose *drawing* is expensive (a large `Image`, a long paragraph) and whose
     animation changes only its transform or opacity.
+
+56. **[P2] The Oskel tools are native images everywhere the hosted backend can
+    emit one, not on arm64 macOS.** CMake builds `bindgen`, `oskelp` and
+    `oskeldoc` with `oskel build <main.oskl> --mode hosted --linker own`, and
+    the installed executables carry the implementation; `tools/tool_main.cpp`
+    remains only as the fallback that launcher-runs the source on the VM. The
+    arm64 hosted backend lowers no `oskel build`-level file-system surface
+    (`std.fs`'s `fs*` names, `readFile`/`writeFile`/`fileExists`), no
+    `std.os.process` (`getenv`/`system`/`exit`) and no `clock()`, so an arm64
+    image of any of the three tools cannot be emitted. Unblocks when the arm64
+    lowering implements that host surface (item 54's `std.fs` and
+    `std.os.process` work plus `chrono`), at which point
+    `OSKEL_NATIVE_TOOLS` can stop defaulting to `OFF` on arm64 and the launcher
+    and `share/*/src` can be deleted. The `macos-latest` arm64 runner keeps
+    building and running the engine; it is not a reason to leave the fallback
+    in place on Linux or Windows.

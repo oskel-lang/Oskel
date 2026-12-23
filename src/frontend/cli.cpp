@@ -581,10 +581,9 @@ Compiler::ImportLoader makeImportLoader(ModuleResolver resolver, std::vector<std
           StmtPtr program = parser.parseProgram();
           for (const Warning& warning : parser.warnings())
             printCompileWarning(file, moduleSource, warning, platformPosix());
-          // The module decides its own strictness: a migrated file in `std` must
-          // not be dragged into the loose mode of the program that imports it.
-          return Compiler::ImportedSource{std::move(program),
-                                          Compiler::sourceRequestsLooseTypes(moduleSource)};
+          // The signature rule is unconditional, so a module compiles under the
+          // same rule as the file that imports it.
+          return Compiler::ImportedSource{std::move(program)};
         } catch (const CompileError& error) {
           throw CompileError{"in module '" + path + "': " + error.message, error.line, error.col};
         }
@@ -730,34 +729,6 @@ std::string findExecutableInPath(const std::string& name) {
 #endif
   }
   return {};
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-bool strictForSource(const std::string& source, TypeRule rule) {
-  switch (rule) {
-    case TypeRule::Strict:
-      return true;
-    case TypeRule::Loose:
-      return false;
-    case TypeRule::Auto:
-      break;
-  }
-  return !Compiler::sourceRequestsLooseTypes(source);
 }
 
 namespace {
@@ -1058,7 +1029,6 @@ int compileQueryFile(const std::string& file, const std::string& argv0, const st
   }
 
   Compiler compiler;
-  compiler.setStrictTypes(strictForSource(source, TypeRule::Auto));
   compiler.setEnumScanner(scanners.enums);
   compiler.setStructScanner(scanners.structs);
   compiler.setInterfaceScanner(scanners.interfaces);

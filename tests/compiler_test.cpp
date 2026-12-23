@@ -49,8 +49,18 @@ const Bytecode* findProto(const Bytecode& root, const std::string& name) {
   return nullptr;
 }
 
-// Strict mode is opt-in (`setStrictTypes`), so a helper of its own keeps the
-// default-mode tests untouched.
+// Every declared local range in the tree, so a test can assert that a shape
+// records none (a boxed `async` local, an unannotated binding).
+int countLocalTypes(const Bytecode& proto) {
+  int total = static_cast<int>(proto.localTypes.size());
+  for (const std::shared_ptr<Bytecode>& child : proto.children) {
+    if (child) total += countLocalTypes(*child);
+  }
+  return total;
+}
+
+// The rule is on by default; `compileSource` turns it off for the legacy
+// snippets, so this helper is what the rule's own tests use.
 Bytecode compileSourceStrict(const std::string& source) {
   auto tokens = lex(source);
   Parser parser(std::move(tokens), "<compiler-test>");
@@ -102,7 +112,7 @@ void expectCompilesStrict(const std::string& source) {
   try {
     compileSourceStrict(source);
   } catch (const CompileError& error) {
-    std::fprintf(stderr, "expected strict mode to accept %s, got: %s\n", source.c_str(),
+    std::fprintf(stderr, "expected the signature rule to accept %s, got: %s\n", source.c_str(),
                  error.message.c_str());
     std::exit(1);
   }
@@ -1758,8 +1768,7 @@ void testDeprecated() {
             parseModule("@Deprecated\nfn old(x: int): int { return x; }\n"
                         "@Deprecated(forRemoval = true)\n"
                         "fn retiring(x: int): int { return x + 100; }\n"
-                        "fn fresh(x: int): int { return x; }\n"),
-            true};
+                        "fn fresh(x: int): int { return x; }\n")};
       }
       throw CompileError{"module '" + path + "' not found", 1, 1};
     });
@@ -2540,14 +2549,14 @@ void testExternCallbackSignatureIsRecordedOnTheProto() {
 void testStrictTypesRequiresAnnotations() {
   // The language is heading to strong typing with `any` as the only dynamic
   // type (BACKLOG item 43), so a missing annotation must never be read as
-  // "dynamic by default": strict mode makes the author say `any`.
-  expectStrictErrorContaining("fn f(a) { return a; }", "needs a type annotation in strict mode",
+  // "dynamic by default": the rule makes the author say `any`.
+  expectStrictErrorContaining("fn f(a) { return a; }", "needs a type annotation",
                               "an untyped parameter");
-  expectStrictErrorContaining("fn f(a: int) { return a; }",
-                              "needs a return type annotation in strict mode", "an untyped return");
+  expectStrictErrorContaining("fn f(a: int) { return a; }", "needs a return type annotation",
+                              "an untyped return");
   // A lambda infers its parameter types (a callback's callee, a binding's
   // annotation) and is dynamic when there is none, so it never needs an
-  // annotation -- strict mode accepts it, unlike a named `fn`.
+  // annotation -- the rule accepts it, unlike a named `fn`.
   expectCompilesStrict("let f = (x) => x;");
   expectCompilesStrict("fn f(a: int): int { let g = (x) => x; return a; }");
 
@@ -2559,7 +2568,9 @@ void testStrictTypesRequiresAnnotations() {
   expectCompilesStrict("struct P { x: int }\nfn f(p: P): int { return p.x; }");
   expectCompilesStrict("fn f(a: int...): int { return 0; }");
 
-  // The escape a migrating file uses: a loose compile keeps it building.
+  // The only escape left is the C++ fixture switch (`setStrictTypes(false)`):
+  // the command line and the file-level marker are gone, so an unannotated
+  // signature is accepted here only because the helper asks for it.
   expectCompiles("fn f(a) { return a; }");
 
   // The rule is about the signature, not the body: an annotated signature with
@@ -2568,9 +2579,9 @@ void testStrictTypesRequiresAnnotations() {
 }
 
 void testStrictIsTheDefault() {
-  // The rule is the default, not a flag: a fresh Compiler rejects an
-  // unannotated signature. The escapes are `setStrictTypes(false)` (a whole
-  // run) and the file-level marker (one file), never an implicit default.
+  // The rule is unconditional in every driver: a fresh Compiler rejects an
+  // unannotated signature. Only the C++ fixtures' `setStrictTypes(false)` and
+  // the compiler-injected prelude turn it off; there is no user escape.
   auto tokens = lex("fn f(a) { return a; }");
   Parser parser(std::move(tokens), "<compiler-test>");
   auto program = parser.parseProgram();
@@ -2579,29 +2590,62 @@ void testStrictIsTheDefault() {
   try {
     compiler.compile(program);
   } catch (const CompileError& error) {
-    threw = error.message.find("needs a type annotation in strict mode") != std::string::npos;
+    threw = error.message.find("needs a type annotation") != std::string::npos;
   }
   assert(threw && "a fresh Compiler must enforce the strict signature rule");
 }
 
-void testLooseTypesMarker() {
-  // A leading comment opts the file out; nothing else does.
-  assert(Compiler::sourceRequestsLooseTypes("// oskel: loose-types\nfn f(a) { return a; }") &&
-         "a leading comment must opt out");
-  assert(Compiler::sourceRequestsLooseTypes("\n// header\n  // oskel: loose-types\nfn f() {}") &&
-         "the marker may sit in a header block");
-  assert(!Compiler::sourceRequestsLooseTypes("fn f(a) { return a; }") &&
-         "code without the marker stays strict");
-  assert(!Compiler::sourceRequestsLooseTypes("fn f(a) { return a; } // oskel: loose-types") &&
-         "a trailing comment is not a header");
-  assert(!Compiler::sourceRequestsLooseTypes("let s = \"oskel: loose-types\";") &&
-         "a string literal is not a comment");
-  assert(!Compiler::sourceRequestsLooseTypes("// Strict is the default; see oskel: loose-types for "
-                                             "the escape.\nfn f(a) { return a; }") &&
-         "a comment that mentions the marker must not opt out");
-  assert(!Compiler::sourceRequestsLooseTypes(
-             "\n\n\n\n\n\n\n\n\n\n\n// oskel: loose-types\nfn f(a) { return a; }") &&
-         "the marker must be near the top");
+void testLocalTypesAreScopeAware() {
+  // An annotated local's declared type travels with the proto, and a slot is
+  // reused by sibling scopes, so the table names a binding by the instruction
+  // range of its scope, never by the slot alone (PHASE 7h, BACKLOG item 42a).
+  Bytecode chunk = compileSource(
+      "fn f(): int {\n"
+      "  {\n"
+      "    let a: int = 1;\n"
+      "    print(a);\n"
+      "  }\n"
+      "  {\n"
+      "    let s: string = \"x\";\n"
+      "    print(s);\n"
+      "  }\n"
+      "  let untyped = 1;\n"
+      "  return untyped;\n"
+      "}\n");
+  const Bytecode* fn = findProto(chunk, "f");
+  assert(fn != nullptr && "the function's proto is in the tree");
+  assert(fn->localTypes.size() == 2 && "only the annotated locals are recorded");
+  const LocalTypeRange& first = fn->localTypes[0];
+  const LocalTypeRange& second = fn->localTypes[1];
+  assert(first.type.name == "int" && "the first block declared an int");
+  assert(second.type.name == "string" && "the second block declared a string");
+  assert(first.slot == second.slot && "the sibling scopes reuse one slot");
+  assert(first.start < first.end && "the first range covers its block");
+  assert(first.end <= second.start && "the ranges are disjoint");
+  assert(second.end <= static_cast<int>(fn->code.size()));
+
+  // The function body's own scope is the proto and is never popped, so its
+  // range is closed when the proto is finalized.
+  Bytecode body = compileSource("fn g(): int { let n: int = 1; return n; }");
+  const Bytecode* g = findProto(body, "g");
+  assert(g != nullptr);
+  assert(g->localTypes.size() == 1);
+  assert(g->localTypes[0].type.name == "int");
+  assert(g->localTypes[0].end == static_cast<int>(g->code.size()));
+
+  // A nullable annotation travels with its flag, and a top-level annotated
+  // binding is a global, so it stays out of the local table.
+  Bytecode nullable = compileSource("fn h(): int { let m: int? = nil; return 0; }");
+  const Bytecode* h = findProto(nullable, "h");
+  assert(h != nullptr && h->localTypes.size() == 1);
+  assert(h->localTypes[0].type.name == "int" && h->localTypes[0].type.nullable);
+
+  // A suspending body boxes its locals, so the slot holds a one-element array
+  // rather than the declared value: nothing is recorded for it.
+  Bytecode async = compileSource(
+      "async fn f(): int { return 1; }\n"
+      "async fn g(): int { let n: int = 1; let x = await f(); return n + x; }\n");
+  assert(countLocalTypes(async) == 0 && "a boxed local is not a declared slot");
 }
 
 void testCyclicImportIsRejected() {
@@ -2611,16 +2655,16 @@ void testCyclicImportIsRejected() {
   auto parseModule = [](const std::string& source) {
     return Parser(lex(source), "<module>").parseProgram();
   };
-  // The module fixtures are unannotated and the strict rule is the default, so
-  // this loader reports them as loose -- the same escape a migrating file uses.
-  auto loose = [&](const std::string& source) {
-    return Compiler::ImportedSource{parseModule(source), true};
+  // Each module spells its signature out, so the strict rule cannot mask the
+  // cycle the test is about; the loader only parses.
+  auto imported = [&](const std::string& source) {
+    return Compiler::ImportedSource{parseModule(source)};
   };
 
   Compiler compiler;
   compiler.setImportLoader([&](const std::string& path, int, int) -> Compiler::ImportedSource {
-    if (path == "cyclic.a") return loose("import cyclic.b;\nfn a() { return 1; }\n");
-    if (path == "cyclic.b") return loose("import cyclic.a;\nfn b() { return 2; }\n");
+    if (path == "cyclic.a") return imported("import cyclic.b;\nfn a(): int { return 1; }\n");
+    if (path == "cyclic.b") return imported("import cyclic.a;\nfn b(): int { return 2; }\n");
     throw CompileError{"module '" + path + "' not found", 1, 1};
   });
 
@@ -2637,7 +2681,7 @@ void testCyclicImportIsRejected() {
   // A self-import is the shortest cycle and must be caught too.
   Compiler selfCompiler;
   selfCompiler.setImportLoader([&](const std::string& path, int, int) -> Compiler::ImportedSource {
-    if (path == "cyclic.self") return loose("import cyclic.self;\n");
+    if (path == "cyclic.self") return imported("import cyclic.self;\n");
     throw CompileError{"module '" + path + "' not found", 1, 1};
   });
   bool selfThrew = false;
@@ -2913,7 +2957,7 @@ int main() {
   testDeepAstDestructionDoesNotRecurse();
   testStrictTypesRequiresAnnotations();
   testStrictIsTheDefault();
-  testLooseTypesMarker();
+  testLocalTypesAreScopeAware();
 
   std::puts("compiler tests passed");
   return 0;

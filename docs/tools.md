@@ -10,9 +10,9 @@ for.
 | `oskel` | The development engine: VM, REPL, JIT, `oskel build` and `oskel fmt`. | yes |
 | `oskelc` | The host compiler: front end plus AOT backend, no interpreter. | no |
 | `oskelld` | The project's own linker, over the same ELF/PE/Mach-O writers. | no |
-| `bindgen` | C header to Oskel `extern "C"` module. Oskel program + shared bootstrap. | yes (bootstrap) |
-| `oskelp` | The project and package manager. Oskel program + shared bootstrap. | yes (bootstrap) |
-| `oskeldoc` | The documentation generator. Oskel program + shared bootstrap. | yes (bootstrap) |
+| `bindgen` | C header to Oskel `extern "C"` module. Oskel program compiled to a hosted image. | no |
+| `oskelp` | The project and package manager. Oskel program compiled to a hosted image. | no |
+| `oskeldoc` | The documentation generator. Oskel program compiled to a hosted image. | no |
 | `oskelint` | The linter. | yes (reads the builtin table) |
 | `oskel-fmt` | The formatter, also reachable as `oskel fmt`. | no |
 | `oskel-lsp` | The language server over stdin/stdout. | no |
@@ -21,6 +21,15 @@ for.
 compiler when it is not the one beside the executable), so the two emit the
 same image byte for byte and the flags, the defaults and the exit codes are the
 compiler's.
+
+`bindgen`, `oskelp` and `oskeldoc` are built by this engine from their own
+Oskel source: `oskel build <main.oskl> --mode hosted --linker own`. The image
+carries the implementation, so the installed executables do not start the VM
+and do not read a source tree. The packages still ship the sources beside the
+images for the project suites and for a contributor editing the tool. On a host
+where the hosted backend cannot emit a runnable image (arm64 macOS today), the
+build keeps the old bootstrap launcher as a fallback; the gap is in
+[BACKLOG.md](BACKLOG.md) §20 item 56.
 
 ## oskelc (the host compiler)
 
@@ -81,25 +90,25 @@ for the flags and [linker.md](linker.md) for the design.
 
 A full `build.sh` or CMake build also produces `bindgen` (`bindgen.exe` on
 Windows) next to the engine. The implementation is the Oskel program in
-`tools/bindgen/src`; the executable is the shared bootstrap
-(`tools/tool_main.cpp`) that runs it on the VM, the same way `oskelp` and
-`oskeldoc` do. It reads a C header and writes an
-Oskel `extern "C"` module, so a C library can be called from Oskel without
-writing the signatures by hand:
+`tools/bindgen/src`; the engine compiles it to a hosted image, so it does not
+start the VM. It reads a C header and writes an Oskel `extern "C"` module, so a
+C library can be called from Oskel without writing the signatures by hand:
 
 ```sh
 ./build/bindgen mylib.h -o mylib.oskl
 ```
 
-With CMake it is built as `build-cmake/bindgen`, and with the manual build it is
-a second command that needs `oskel` beside it (or on `PATH`):
+With CMake it is built in the build directory (`build/bindgen` in the default
+layout), and the manual build runs the same command after `build/oskel`
+exists:
 
 ```sh
-g++ -std=c++17 -O2 -Wall -Wextra -DOSKEL_TOOL_BINDGEN -o build/bindgen tools/tool_main.cpp
+OSKEL_MODULE_ROOT="$PWD/tools/bindgen/src" ./build/oskel build \
+    tools/bindgen/src/bindgen/main.oskl --mode hosted --linker own -o build/bindgen
 ```
 
-The launcher finds the Oskel source tree beside `build/`; set
-`OSKEL_BINDGEN_SOURCE_DIR` when the tool runs from somewhere else.
+The image does not need the source tree at run time. `bindgen` only transforms
+text, so it asks no engine for anything.
 
 See [bindgen.md](bindgen.md) for the C → Oskel type mapping and what is
 skipped, and [cxxbind.md](cxxbind.md) for the C++ bridge (`bindgen --cxx`).
@@ -110,13 +119,16 @@ skipped, and [cxxbind.md](cxxbind.md) for the C++ bridge (`bindgen --cxx`).
 lockfile, dependency resolution (path and local-registry) and the
 `new`/`init`/`add`/`remove`/`publish`/`yank`/`update`/`outdated`/`build`/
 `run`/`check`/`test`/`bench`/`metadata` workflow. The implementation is the
-Oskel program in `tools/oskelp/src`; the `oskelp` executable is the shared
-bootstrap (`tools/tool_main.cpp`) that runs it on the VM, and the installed
-package ships the source under
-`share/oskelp/src`. It drives `oskel` and `oskelc` as child processes, so the
-engine carries no project or dependency policy:
+Oskel program in `tools/oskelp/src`; the engine compiles it to a hosted image,
+so the executable does not start the VM. The installed package still ships the
+source under `share/oskelp/src` for the project suite. It drives `oskel` and
+`oskelc` as child processes, so the engine carries no project or dependency
+policy; set `$OSKEL` and `$OSKELC` when the tools are not on `PATH` (the
+test/e2e scripts do, and an installed package puts them in the same `bin`).
+From a build tree where `build/` is not on `PATH`, export them first:
 
 ```sh
+export OSKEL="$PWD/build/oskel" OSKELC="$PWD/build/oskelc"
 ./build/oskelp new hello
 cd hello
 ../build/oskelp add utils --path ../utils  # ../utils is another package
@@ -129,6 +141,7 @@ cd hello
 ../build/oskelp bench        # time the programs under benches/
 ../build/oskelp bench arrays --iterations 5  # best of five runs
 ../build/oskelp metadata     # the project graph as JSON, for tooling
+../build/oskelp fmt --check  # report .oskl files that are not formatted
 ../build/oskelp outdated     # registry updates available to the lockfile
 ../build/oskelp update       # move registry pins to newer versions
 ../build/oskelp update text --precise 1.0.2  # pin one registry version
@@ -155,10 +168,15 @@ is an ordinary program and `oskelp test` uses its exit code.
 
 `oskeldoc` renders the documentation comments of Oskel modules to Markdown, or
 to the JSON model the compiler produces. The implementation is the Oskel
-program in `tools/oskeldoc/src`; the executable is the shared bootstrap that runs
-it on the VM, and the installed package ships the source under
-`share/oskeldoc/src`. The compiler stays the only parser: the tool asks
-`oskel --docs-json` for each module and renders the model.
+program in `tools/oskeldoc/src`; the engine compiles it to a hosted image, so
+the executable does not start the VM. The installed package still ships the
+source under `share/oskeldoc/src`. The compiler stays the only parser: the tool
+asks `oskel --docs-json` for each module and renders the model, so it needs
+`oskel` on `PATH` or in `$OSKEL` when it runs outside the build tree:
+
+```sh
+export OSKEL="$PWD/build/oskel"   # or put build/ on PATH
+```
 
 A `/** ... */` or `///` comment documents the declaration that follows it. The
 body is Markdown with JavaDoc tags (`@param`, `@return`, `@raises`, `@since`,
