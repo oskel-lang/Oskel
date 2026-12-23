@@ -1,6 +1,5 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // `await` needs a Future; an int is rejected at compile time.
-async fn f() {
+async fn f(): void {
   await 1;
 }

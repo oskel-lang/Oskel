@@ -42,10 +42,9 @@ A lambda is not covered by the rule: it infers its parameter types from context
 (a callback's callee, or the annotation on the binding it is assigned to) and is
 dynamic when there is none.
 
-A file that predates the rule can opt out with a leading `// oskel: loose-types`
-comment, and `--loose-types` does the same for one run; `--strict-types`
-ignores the marker so CI measures the migration. Local variables are still
-inferred (`let x = 5`) or annotated (`let x: int = 5`).
+The rule is unconditional: there is no flag and no file-level marker, so every
+`fn` is checked the same way. Local variables are still inferred (`let x = 5`)
+or annotated (`let x: int = 5`).
 
 ## Errors are values
 

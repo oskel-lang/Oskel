@@ -1,7 +1,6 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // expect-exit: 65
 // A variadic call still checks the fixed prefix: the extras are free, the
 // named parameter is not.
-fn variadic(first: int, rest...) { return first; }
+fn variadic(first: int, rest: any...): int { return first; }
 
 variadic("not an int", 2, 3);

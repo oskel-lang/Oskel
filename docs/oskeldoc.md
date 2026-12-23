@@ -228,8 +228,8 @@ oskeldoc math.oskc            # same page as oskeldoc std/math.oskl
 oskelc --docs-json math.oskc  # the model, without the source
 ```
 
-The model travels after the chunk (`.oskc` version 11) and only when
-`--emit-docs` asked for it. A plain image is refused by name, with exit 65, so
+The model travels after the chunk (added by `.oskc` version 11; the format is
+at 12) and only when `--emit-docs` asked for it. A plain image is refused by name, with exit 65, so
 a missing model is never mistaken for a module that documents nothing.
 
 A failed input -- a parse error, an image without the model -- exits with the

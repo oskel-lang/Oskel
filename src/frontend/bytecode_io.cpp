@@ -268,6 +268,24 @@ void writeChunk(std::vector<std::uint8_t>& out, const Bytecode& chunk) {
   appendU32(out, static_cast<std::uint32_t>(chunk.paramTypes.size()));
   for (const TypeDesc& type : chunk.paramTypes) writeTypeDesc(out, type);
   writeTypeDesc(out, chunk.returnType);
+
+  // Version 12: the declared type of every annotated local, with the
+  // instruction range of the scope that owns it (PHASE 7h, BACKLOG item 42a).
+  // A range the compiler never closed is a compiler bug, not a shape to write:
+  // it would be rejected on load, so it fails here where the proto is named.
+  appendU32(out, static_cast<std::uint32_t>(chunk.localTypes.size()));
+  for (const LocalTypeRange& range : chunk.localTypes) {
+    if (range.start < 0 || range.end < range.start ||
+        range.end > static_cast<int>(chunk.code.size())) {
+      throw BytecodeIoError("local type range " + std::to_string(range.start) + ".." +
+                            std::to_string(range.end) + " of '" + chunk.name +
+                            "' is outside the code");
+    }
+    appendI32(out, range.slot);
+    appendI32(out, range.start);
+    appendI32(out, range.end);
+    writeTypeDesc(out, range.type);
+  }
 }
 
 ffi::FfiField readFfiField(Reader& reader, int depth = 0) {
@@ -697,6 +715,30 @@ Bytecode readChunk(Reader& reader, int depth) {
     chunk.paramTypes.push_back(readTypeDesc(reader, "param type"));
   }
   chunk.returnType = readTypeDesc(reader, "return type");
+
+  // Version 12: the declared type of every annotated local (PHASE 7h, BACKLOG
+  // item 42a). Every index is validated, so a hand-edited table cannot point a
+  // backend at a slot or an instruction the proto does not have.
+  const std::uint32_t localTypeCount = reader.u32("local type count");
+  chunk.localTypes.reserve(localTypeCount);
+  for (std::uint32_t i = 0; i < localTypeCount; ++i) {
+    LocalTypeRange range;
+    range.slot = reader.i32("local type slot");
+    range.start = reader.i32("local type start");
+    range.end = reader.i32("local type end");
+    range.type = readTypeDesc(reader, "local type");
+    if (range.slot < 0 || range.slot >= chunk.numLocals) {
+      throw BytecodeIoError("local type of '" + chunk.name + "' names slot " +
+                            std::to_string(range.slot) + ", which the frame does not have");
+    }
+    const int codeSize = static_cast<int>(chunk.code.size());
+    if (range.start < 0 || range.end < range.start || range.end > codeSize) {
+      throw BytecodeIoError("local type range " + std::to_string(range.start) + ".." +
+                            std::to_string(range.end) + " of '" + chunk.name +
+                            "' is outside the code");
+    }
+    chunk.localTypes.push_back(std::move(range));
+  }
 
   for (const Instruction& instruction : chunk.code) {
     validateInstruction(instruction, chunk);

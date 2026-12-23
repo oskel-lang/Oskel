@@ -4,15 +4,14 @@ This is the implementation of the project and package manager. It is a package
 of its own: `src/oskelp/` holds the modules and `tests/` the suite that
 `oskelp test` runs. There is no C++ copy of the tool.
 
-The `oskelp` executable is a small bootstrap launcher: it finds `oskel` and this
-source tree, then runs `oskel --no-jit src/oskelp/main.oskl` with the arguments
-it received. The installed package ships these sources under
-`share/oskelp/src`, beside the `bin/oskelp` launcher.
+The `oskelp` executable is this program compiled to a hosted image: it does not
+start the VM. The installed package still ships these sources under
+`share/oskelp/src` for the project suite; the image itself does not read them.
 
 ## Building it
 
 ```sh
-OSKEL_MODULE_ROOT=tools/oskelp/src oskel build --mode hosted \
+OSKEL_MODULE_ROOT=tools/oskelp/src oskel build --mode hosted --linker own \
     tools/oskelp/src/oskelp/main.oskl -o oskelp-oskl
 ```
 
@@ -20,12 +19,15 @@ OSKEL_MODULE_ROOT=tools/oskelp/src oskel build --mode hosted \
 `std.os.process`, and a freestanding image has no host to start. `$OSKEL` and
 `$OSKELC` must name the engine it drives (or both must be on `PATH`).
 
-## Running it without building
+## Running it from the VM (development only)
 
 ```sh
 OSKEL_MODULE_ROOT=tools/oskelp/src OSKEL=build/oskel OSKELC=build/oskelc \
     build/oskel tools/oskelp/src/oskelp/main.oskl new proj --name demo
 ```
+
+The shipped tools are native images; this command is the fast edit/run loop for
+the implementation itself, not how `oskelp` starts.
 
 ## The modules
 
@@ -52,7 +54,7 @@ a positional argument the command does not take, a second name or filter and a
 surface covers the warnings, `authors`, the identifier and version validation,
 the default entry and the dependency load errors.
 
-`oskelp.oskl_suite` runs this package's suite through the launcher;
-`oskelp.oskl_native` builds the same program with `oskel build --mode hosted`
+`oskelp.oskl_suite` runs this package's suite through the native image;
+`oskelp.oskl_native` rebuilds the same program with `oskel build --mode hosted`
 and runs the suite through that image where the AOT backend can run; and
-`oskelp.end_to_end` drives the launcher through the whole user workflow.
+`oskelp.end_to_end` drives the image through the whole user workflow.
