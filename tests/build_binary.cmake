@@ -18,6 +18,11 @@
 #     for a destination whose architecture is not the host's: the arm64 Linux
 #     image is executed by `qemu-aarch64`, so its output is compared with the
 #     VM on an x86-64 runner>
+#   -DOSKEL_IR_EMIT=<set to 1 to build the image from the AOT IR emitter instead
+#     of the bytecode lowering (docs/aot-ir.md §15). Everything else is the same
+#     run, so the IR image is held to the same output and exit code as the VM --
+#     and the build must say on stderr that it took that path, or the test would
+#     quietly be a second copy of the bytecode one>
 #
 # `OSKEL_RUN_LIMIT_KB` runs the image under `ulimit -v`, which turns a memory
 # regression into a clean failure: the allocator's `mmap`/`malloc` returns
@@ -82,8 +87,12 @@ if(DEFINED OSKEL_STDIN)
   set(stdin_args INPUT_FILE "${OSKEL_STDIN}")
 endif()
 
+set(build_env)
+if(DEFINED OSKEL_IR_EMIT)
+  set(build_env "${CMAKE_COMMAND}" -E env "OSKEL_IR_EMIT=1")
+endif()
 execute_process(
-  COMMAND "${OSKEL_EXE}" build ${mode_args} ${target_args} ${linker_args}
+  COMMAND ${build_env} "${OSKEL_EXE}" build ${mode_args} ${target_args} ${linker_args}
     "${OSKEL_SCRIPT}" -o "${out}"
   RESULT_VARIABLE build_exit
   OUTPUT_VARIABLE build_stdout
@@ -93,6 +102,17 @@ if(NOT build_exit EQUAL 0)
   message(FATAL_ERROR
     "oskel build exited ${build_exit}\n--- stdout ---\n${build_stdout}\n"
     "--- stderr ---\n${build_stderr}")
+endif()
+# A gate that cannot tell the two lowerings apart is not a gate: if the env
+# plumbing broke, this run would be a second bytecode build and every fixture
+# would pass while the emitter went untested.
+if(DEFINED OSKEL_IR_EMIT)
+  string(FIND "${build_stderr}" "emitting from the IR" ir_bodies)
+  if(ir_bodies EQUAL -1)
+    message(FATAL_ERROR
+      "OSKEL_IR_EMIT is set but the lowering did not report the IR path\n"
+      "--- stderr ---\n${build_stderr}")
+  endif()
 endif()
 if(NOT EXISTS "${out}")
   message(FATAL_ERROR "oskel build did not create '${out}'")

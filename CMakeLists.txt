@@ -2644,6 +2644,19 @@ if(BUILD_TESTING)
         "-DOSKEL_BUILD_MODE=hosted"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # The IR emitter is the same lowering whatever the link mode, so the hosted
+    # image is under the parity gate too: `--mode` changes the entry and the
+    # prelude, which is where a path only the freestanding image takes would
+    # hide.
+    add_test(NAME oskel.build_binary_ir_hosted_memsize
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_binary_ir_hosted_memsize"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_memsize.oskl"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_IR_EMIT=1"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # A fatal error inside a function, in a hosted image. The trace walk reads
     # the frame chain from rbp, and the root chunk's prologue saves its
     # callee-saved registers before it establishes rbp: in a hosted image the
@@ -5043,6 +5056,17 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_args.oskl"
         "-DOSKEL_ARGS=alpha;beta;two words"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    # `args()` is the row the IR runtime slice (docs/aot-ir.md §13.7) added: the
+    # root chunk keeps the `(argc, argv)` it reads in scratch slots, because the
+    # global table's allocation clobbers the registers that carried it.
+    add_test(NAME oskel.build_binary_ir_args
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_binary_ir_args"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_args.oskl"
+        "-DOSKEL_ARGS=alpha;beta;two words"
+        "-DOSKEL_IR_EMIT=1"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     # A bare-metal boot has no command line, so the build must reject `args()`
     # by name instead of leaving it as the "read but never assigned" a typo
     # produces.
@@ -5308,6 +5332,18 @@ if(BUILD_TESTING)
           "-DOSKEL_TEST_NAME=oskel.build_binary_${oskel_parity_fixture}"
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
           "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/${oskel_parity_fixture}.oskl"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+      # The IR emitter's contract on the same corpus (docs/aot-ir.md §15): the
+      # image built from the IR prints what the VM prints and exits as it exits,
+      # for every fixture the backend accepts. It is the *same* harness with
+      # `OSKEL_IR_EMIT` set, so a fixture that joins the corpus joins the gate
+      # and the knobs (stdin, args, run limits) cannot drift between the two.
+      add_test(NAME oskel.build_binary_ir_${oskel_parity_fixture}
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_binary_ir_${oskel_parity_fixture}"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/${oskel_parity_fixture}.oskl"
+          "-DOSKEL_IR_EMIT=1"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     endforeach()
 
