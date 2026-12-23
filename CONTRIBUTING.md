@@ -118,7 +118,7 @@ failure instead of a skip, exactly as CI does.
 ### UI changes
 
 A plain checkout has neither SDL3 nor Skia. Build the UI bundle with
-`python3 tools/prepare_ui_deps.py`, export the `CMAKE_PREFIX_PATH` it prints
+`cmake -P tools/prepare_ui_deps.cmake`, export the `CMAKE_PREFIX_PATH` it prints
 in the same shell, then configure and build again. For a headless check:
 
 ```sh

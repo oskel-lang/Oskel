@@ -51,7 +51,7 @@ may change between minor versions.
   accept, so keep-alive TLS uses the same code as a plain connection. The
   module is separate so importing `std.http.client` alone keeps no OpenSSL
   dependency. OpenSSL is distributed with the engine under
-  `lib/oskel/tls`, built by `tools/prepare_ui_deps.py` as a static archive and
+  `lib/oskel/tls`, built by `cmake -P tools/prepare_ui_deps.cmake` as a static archive and
   linked into the bridge, so a user never installs OpenSSL or passes
   `--link-lib`. The requirement is recorded on the first `oskel_tls_*` use, so
   a freestanding or WebAssembly destination that uses TLS refuses
@@ -433,6 +433,14 @@ may change between minor versions.
   the Python versions; `unicode_case_tables` re-renders the tables and
   compares them, and the generator reads the vendored Unicode Character
   Database (`data/UnicodeData-15.1.0.txt` and `SpecialCasing-15.1.0.txt`).
+- **The bundled UI/TLS dependency installer is Oskel too.**
+  `tools/prepare_ui_deps.py` became `tools/prepare_ui_deps`, and
+  `tools/prepare_ui_deps.cmake` is the command the docs and the release
+  workflow use: it configures the tree, builds the `oskel` target without the
+  bundle and then runs the tool, which keeps the pinned vcpkg checkout, the
+  per-host triplets, the binary cache and the `CMAKE_PREFIX_PATH`/
+  `OPENSSL_ROOT_DIR` export unchanged. CTest `prepare_ui_deps.plan` pins
+  everything except the network clone and the vcpkg build.
 - **`bindgen` is written in Oskel.** The C parser, the C header generator and
   the C++ bridge generator moved from `tools/bindgen.cpp`/`tools/cxxbind.cpp`
   to `tools/bindgen/src/bindgen/*.oskl`; the `bindgen` executable is now the

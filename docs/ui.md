@@ -137,7 +137,7 @@ installed into `.tools/screenshot-venv`, and no SDL3 or Skia build is needed.
 2x and assembles the frames with Pillow at 256 colours, so text stays sharp and
 the palette does not add coloured fringes.
 The `native` renderer builds the real vcpkg bundle with
-`tools/prepare_ui_deps.py`, runs the example under Xvfb and captures the actual
+`tools/prepare_ui_deps.cmake`, runs the example under Xvfb and captures the actual
 window with ImageMagick.
 
 ```sh
@@ -1412,7 +1412,7 @@ ui_window.run("Demo", root, 320, 200, 0);
 ```
 
 The release SDK ships the bridge. A source build produces the same file with
-`python3 tools/prepare_ui_deps.py` and a normal CMake build; `bindings/skia/README.md`
+`cmake -P tools/prepare_ui_deps.cmake` and a normal CMake build; `bindings/skia/README.md`
 describes the manual Skia-root path. The internal backend creates and closes the
 `Paint`/`Font` objects it needs; the `Canvas` remains borrowed from the
 `Surface`. The bridge module is checked in at `std/internal/skia.oskl`, so

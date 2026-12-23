@@ -1,0 +1,6 @@
+[package]
+name = "prepare_ui_deps"
+version = "0.7.0"
+entry = "src/prepare_ui_deps/main.oskl"
+
+[dependencies]

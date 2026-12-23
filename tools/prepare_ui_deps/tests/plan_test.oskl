@@ -1,0 +1,91 @@
+/**
+ * Pins the decisions `main.oskl` makes without cloning vcpkg: the triplets per
+ * host, the package spelling, the shell line (quoting and the environment
+ * prefix) and the static-archive lookup.
+ */
+
+import std.fs;
+import std.fs.dir as dir;
+import std.path as pathlib;
+import std.os.process as proc;
+import prepare_ui_deps.plan as plan;
+
+fn _expect(condition: bool, message: string): void {
+  if (!condition) {
+    eprint("prepare_ui_deps plan: " + message);
+    exit(1);
+  }
+}
+
+fn _scratch(): string {
+  let path = pathlib.join(proc.tmpDir(), "oskel-prepare-ui-deps-plan-test");
+  if (dir.isDir(path)) {
+    dir.removeTree(path);
+  }
+  dir.makePath(pathlib.join(path, "lib"));
+  return path;
+}
+
+fn _checkTriplets(): void {
+  let triples = plan.triplets();
+  if (platform() == "linux") {
+    _expect(str(triples.sdl) == "x64-linux-sdl3", "linux shared SDL3 triplet");
+    _expect(str(triples.sdlStatic) == "x64-linux-sdl3-static", "linux static SDL3 triplet");
+    _expect(str(triples.skia) == "x64-linux-skia", "linux Skia triplet");
+    _expect(str(triples.skiaFeatures) == "core,freetype,fontconfig,png", "linux Skia features");
+    _expect(str(triples.openssl) == "x64-linux-openssl-static", "linux OpenSSL triplet");
+    _expect(plan.sdlPackage() == "sdl3[core,x11]", "linux SDL3 package");
+    return;
+  }
+  if (platform() == "macos") {
+    if (arch() == "arm64") {
+      _expect(str(triples.sdl) == "arm64-osx-sdl3", "arm64 macOS shared SDL3 triplet");
+      _expect(str(triples.skia) == "arm64-osx-skia", "arm64 macOS Skia triplet");
+    } else {
+      _expect(str(triples.sdl) == "x64-osx-sdl3", "x64 macOS shared SDL3 triplet");
+      _expect(str(triples.skia) == "x64-osx-skia", "x64 macOS Skia triplet");
+    }
+    _expect(str(triples.skiaFeatures) == "core,png", "macOS Skia features");
+    _expect(plan.sdlPackage() == "sdl3[core]", "macOS SDL3 package");
+    return;
+  }
+  _expect(str(triples.sdl) == "x64-windows-sdl3", "windows shared SDL3 triplet");
+  _expect(str(triples.sdlStatic) == "x64-windows-sdl3-static", "windows static SDL3 triplet");
+  _expect(str(triples.skia) == "x64-windows-skia", "windows Skia triplet");
+  _expect(str(triples.openssl) == "x64-windows-openssl-static", "windows OpenSSL triplet");
+  _expect(plan.sdlPackage() == "sdl3[core]", "windows SDL3 package");
+}
+
+fn _checkShellLine(): void {
+  let install = plan.installArguments("sdl3[core]", "x64-linux-sdl3", "/repo/cmake/triplets");
+  _expect(len(install) == 4, "install argument count");
+  _expect(install[0] == "install", "install verb");
+  _expect(install[1] == "sdl3[core]:x64-linux-sdl3", "package:triplet");
+  _expect(install[2] == "--overlay-triplets=/repo/cmake/triplets", "overlay triplet");
+  _expect(install[3] == "--clean-after-build", "clean after build");
+
+  let cache = plan.shellLine("vcpkg", ["install"], {VCPKG_BINARY_SOURCES: "clear;files,/a b,readwrite"});
+  if (platform() == "windows") {
+    _expect(cache == "set \"VCPKG_BINARY_SOURCES=clear;files,/a b,readwrite\" && vcpkg \"install\"",
+    "windows environment prefix and quoting");
+    _expect(plan.shellLine("C:\\Program Files\\vcpkg\\vcpkg.exe", ["install"], {}) ==
+    "\"C:\\Program Files\\vcpkg\\vcpkg.exe\" \"install\"", "windows quoted program");
+  } else {
+    _expect(cache == "VCPKG_BINARY_SOURCES='clear;files,/a b,readwrite' 'vcpkg' 'install'",
+    "posix environment prefix and quoting");
+  }
+  _expect(plan.prefixValue(["/a", "/b"]) == "/a${plan.pathSeparator()}/b", "prefix separator");
+}
+
+fn _checkArchive(): void {
+  let scratch = _scratch();
+  let archive = pathlib.join(scratch, "lib", plan.isWindows() ? "SDL3-static.lib" : "libSDL3.a");
+  fs.writeText(archive, "");
+  _expect(plan.staticSdl3Archive(scratch) == archive, "static SDL3 archive lookup");
+  dir.removeTree(scratch);
+}
+
+_checkTriplets();
+_checkShellLine();
+_checkArchive();
+print("prepare_ui_deps plan: ok");

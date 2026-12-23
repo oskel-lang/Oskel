@@ -126,21 +126,20 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .vcpkg-cache
-          key: vcpkg-ui-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/prepare_ui_deps.py', 'cmake/triplets/**') }}
+          key: vcpkg-ui-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/prepare_ui_deps.cmake', 'tools/prepare_ui_deps/**', 'cmake/triplets/**') }}
           restore-keys: |
             vcpkg-ui-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Prepare bundled UI dependencies
         # Builds shared SDL3 and static Skia into .vcpkg, then exports the two
         # install prefixes through CMAKE_PREFIX_PATH. The release archive must
-        # not ask the user to install either library.
+        # not ask the user to install either library. The installer runs on the
+        # engine, so the wrapper builds the `oskel` target first; the main
+        # configure below reuses that build directory.
         shell: bash
         run: |
-          PYTHON=${{ matrix.os == 'windows-latest' && 'python' || 'python3' }}
-          "$PYTHON" tools/prepare_ui_deps.py \
-            --vcpkg-root .vcpkg \
-            --cache .vcpkg-cache \
-            --github-env "$GITHUB_ENV"
+          cmake -DVCPKG_ROOT=.vcpkg -DVCPKG_CACHE=.vcpkg-cache \
+                -DGITHUB_ENV="$GITHUB_ENV" -P tools/prepare_ui_deps.cmake
 
       - name: Configure CMake
         # Ninja on Unix, Visual Studio on Windows (multi-config). The

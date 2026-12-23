@@ -129,7 +129,7 @@ jobs:
       # `std.internal.tls` binds the bundled bridge, and the bridge needs
       # OpenSSL to build. Install the development package on every runner so
       # the TLS fixture runs instead of being skipped; a release build uses the
-      # static OpenSSL from `tools/prepare_ui_deps.py`. Plain
+      # static OpenSSL from `tools/prepare_ui_deps`. Plain
       # `std.http.client` does not import the binding and keeps working without
       # OpenSSL -- which is why a runner that cannot fetch the package costs
       # that fixture and not the whole job (the Windows runner failed here with

@@ -49,7 +49,7 @@ A source build still needs an SDL3 development package (`libsdl3-dev` on
 Debian/Ubuntu, `brew install sdl3` on macOS), or the bundled dependency script:
 
 ```sh
-python3 tools/prepare_ui_deps.py
+cmake -P tools/prepare_ui_deps.cmake
 ```
 
 CMake finds SDL3 (`find_package(SDL3)`) and either links a static `SDL3::SDL3`

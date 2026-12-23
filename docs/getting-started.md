@@ -83,7 +83,7 @@ cmake --build build-cmake
 
 The released SDK bundles SDL3 and Skia, so `std.ui` needs no separate install.
 A source build that wants the window backend can fetch the same pair with
-`python3 tools/prepare_ui_deps.py`; CMake then finds both through
+`cmake -P tools/prepare_ui_deps.cmake`; CMake then finds both through
 `CMAKE_PREFIX_PATH`.
 
 ### Manual build

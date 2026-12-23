@@ -9,7 +9,7 @@ Two renderers are available:
   library are enough. The stub only satisfies the module loader, which resolves
   every `extern "C"` declaration when a module is imported; the dump path never
   calls one.
-* `native` builds the real UI bundle with `tools/prepare_ui_deps.py` (vcpkg
+* `native` builds the real UI bundle with `tools/prepare_ui_deps.cmake` (vcpkg
   SDL3 + Skia), builds the engine with that bundle, runs each example under
   Xvfb and captures the actual window with ImageMagick. It is slower and needs
   a few GB of disk, but the result is the pixels the real backend produces.
@@ -821,12 +821,15 @@ def capture_native(args: argparse.Namespace) -> None:
     ensure_apt(LINUX_NATIVE_PACKAGES,
                missing=not all(have(tool) for tool in needed))
     try:
-        prepared = run([sys.executable, str(ROOT / "tools/prepare_ui_deps.py"),
-                        "--vcpkg-root", str(VCPKG_DIR),
-                        "--cache", str(VCPKG_CACHE)], capture=True)
+        cmake = find_cmake(UI_BUILD_DIR)
+        prepared = run([cmake,
+                        f"-DVCPKG_ROOT={VCPKG_DIR}",
+                        f"-DVCPKG_CACHE={VCPKG_CACHE}",
+                        "-P", str(ROOT / "tools/prepare_ui_deps.cmake")],
+                       capture=True)
     except subprocess.CalledProcessError as error:
         raise SystemExit(
-            "[screenshots] prepare_ui_deps.py failed\n"
+            "[screenshots] tools/prepare_ui_deps.cmake failed\n"
             f"stdout:\n{error.stdout}\nstderr:\n{error.stderr}") from error
     prefixes = prepared.stdout or ""
     cmake_path = ""
@@ -835,12 +838,11 @@ def capture_native(args: argparse.Namespace) -> None:
             cmake_path = line.split("=", 1)[1].strip()
             break
     if not cmake_path:
-        raise SystemExit("[screenshots] prepare_ui_deps.py did not report CMAKE_PREFIX_PATH")
+        raise SystemExit("[screenshots] prepare_ui_deps did not report CMAKE_PREFIX_PATH")
     # The helper prints the environment form (os.pathsep); the CMake cache
     # variable is always a semicolon-separated list.
     cmake_path = cmake_path.replace(os.pathsep, ";")
 
-    cmake = find_cmake(UI_BUILD_DIR)
     configure = [cmake, "-S", str(ROOT), "-B", str(UI_BUILD_DIR),
                  "-DCMAKE_BUILD_TYPE=Release",
                  f"-DCMAKE_PREFIX_PATH={cmake_path}"]
