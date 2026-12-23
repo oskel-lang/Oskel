@@ -457,6 +457,18 @@ may change between minor versions.
   bytecode-emitted image for 288 of the corpus's fixtures (213 before), with
   none diverging and every unlowered row still refused by name with exit 65.
   Still no user-visible change: the flag is internal and off by default.
+- **The AOT IR emitter lowers an unbound class method body**, the body a shared
+  method table stores. The receiver arrives in registers and lives on the hidden
+  local the bytecode path uses -- through a cell when a nested closure captures
+  `self` -- and `upval.get`/`upval.set` read and write it. A `member.get` whose
+  result feeds exactly one call is fused onto `oskel_bound_call`, which is the
+  only way an `Unbound` entry can be called at all and what keeps a bound call
+  allocation-free on this path. `$OSKEL_IR_EMIT=1` prints the same bytes as the
+  VM and as the bytecode-emitted image for 352 of the corpus's fixtures (288
+  before), with none diverging and `args()` the only row still refused by name
+  with exit 65. Still no user-visible change: the flag is internal and off by
+  default.
+
 ### Fixed
 - **A native binary reported `map` where the VM reports the class name.** The
   AOT type tail behind `, got '<type>'`, `'<type>'` and
