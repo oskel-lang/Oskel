@@ -100,9 +100,9 @@ int utf16Length(const std::string& line) {
 }
 
 std::string typeSpelling(const TypeRef& type) {
-  if (type.name.empty()) return std::string();
-  std::string out = type.name;
-  for (const std::string& alternative : type.alternatives) out += " | " + alternative;
+  if (type.name().empty()) return std::string();
+  std::string out = type.name();
+  for (const std::string& alternative : type.alternatives()) out += " | " + alternative;
   if (type.nullable) out += '?';
   return out;
 }
@@ -517,7 +517,7 @@ void collectTopLevel(const Stmt& program, const std::vector<Token>& tokens, Cont
       const NamePosition name = findNameAfter(tokens, child->line, child->col, symbol.label);
       symbol.nameLine = name.line;
       symbol.nameCol = name.col;
-      if (context.cursorLine >= child->line && !binding->type.name.empty()) {
+      if (context.cursorLine >= child->line && !binding->type.name().empty()) {
         context.types[binding->name] = typeSpelling(binding->type);
       }
       symbols.push_back(std::move(symbol));

@@ -118,20 +118,20 @@ class LintWalker {
   }
 
   static ValueKind kindOfType(const TypeRef& type) {
-    if (type.name.empty() || type.nullable || !type.alternatives.empty()) {
+    if (type.name().empty() || type.nullable || !type.alternatives().empty()) {
       return ValueKind::Unknown;
     }
-    if (type.name == "bool") return ValueKind::Bool;
-    if (type.name == "nil") return ValueKind::Nil;
-    if (type.name == "int" || type.name == "double" || type.name == "float") {
+    if (type.name() == "bool") return ValueKind::Bool;
+    if (type.name() == "nil") return ValueKind::Nil;
+    if (type.name() == "int" || type.name() == "double" || type.name() == "float") {
       return ValueKind::Number;
     }
-    if (type.name == "string" || type.name == "cstring") return ValueKind::String;
-    if (type.name == "array") return ValueKind::Array;
-    if (type.name == "map") return ValueKind::Map;
-    if (type.name == "range") return ValueKind::Range;
-    if (type.name == "fn" || type.name == "function") return ValueKind::Function;
-    if (type.name == "error") return ValueKind::Error;
+    if (type.name() == "string" || type.name() == "cstring") return ValueKind::String;
+    if (type.name() == "array") return ValueKind::Array;
+    if (type.name() == "map") return ValueKind::Map;
+    if (type.name() == "range") return ValueKind::Range;
+    if (type.name() == "fn" || type.name() == "function") return ValueKind::Function;
+    if (type.name() == "error") return ValueKind::Error;
     return ValueKind::Unknown;
   }
 
@@ -426,7 +426,7 @@ class LintWalker {
             walkExpr(node.init);
             const bool local = scopes_.size() > 1;
             const ValueKind kind =
-                node.type.name.empty() ? kindOf(node.init) : kindOfType(node.type);
+                node.type.name().empty() ? kindOf(node.init) : kindOfType(node.type);
             declare(node.name, stmt->line, stmt->col, node.kind == Tok::Var, local,
                     !isReexport(node.name, node.init), isPureInitializer(node.init), kind);
           } else if constexpr (std::is_same_v<T, FnDeclStmt>) {
