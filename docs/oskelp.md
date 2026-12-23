@@ -281,13 +281,24 @@ source = "path+../utils"
 [packages.text]
 version = "1.0.0"
 source = "registry+text@1.0.0"
+checksum = "sha256:6f1c..."
 ```
 
 Commit it. A `registry+<name>@<version>` source pins the registry version: a
 build reuses it while it still satisfies the manifest, and `oskelp update`
-moves it. `--locked` makes the commands refuse to change the lockfile: a
-missing entry, a version drift, a moved path, a changed registry source or an
-entry the manifest no longer needs fails with the exact reason. `--locked`
+moves it. The same entry records a SHA-256 of the published copy (its manifest,
+`src/` and annotation processors), so a registry directory edited after
+publication no longer passes for the version the lock names. A path dependency
+is not hashed: its content is a working tree, and an edit is the change the next
+build is meant to pick up.
+
+`--locked` makes the commands refuse to change the lockfile: a missing entry, a
+version drift, a moved path, a changed registry source, a changed registry
+checksum (or an entry without one) or an entry the manifest no longer needs
+fails with the exact reason. The check runs on every resolution, not only under
+`--locked`, so an edited registry copy is reported before the build reads it.
+A lockfile written before checksums existed is upgraded by the next build
+without `--locked`; `--locked` refuses it until that has happened. `--locked`
 never writes the lockfile.
 
 ## The build cache
@@ -1005,8 +1016,8 @@ identically.
 
 ## Current limitations
 
-- A local registry directory only (`$OSKEL_REGISTRY`); no network registry,
-  checksums or signatures.
+- A local registry directory only (`$OSKEL_REGISTRY`); no network registry or
+  signatures. Registry entries carry a SHA-256 content hash in `oskel.lock`.
 - A flat package namespace: one version per package name. The resolver does
   not backtrack; two incompatible requirements for one name are an error.
 - A published package cannot keep a path dependency, including a dependency

@@ -870,9 +870,26 @@ require_file_contains("${WORK_DIR}/registry_app/oskel.toml"
                       "utils = \"0.1.0\"")
 require_file_contains("${WORK_DIR}/registry_app/oskel.lock"
                       "source = \"registry+utils@0.1.0\"")
+require_file_contains("${WORK_DIR}/registry_app/oskel.lock"
+                      "checksum = \"sha256:")
 if(NOT EXISTS "${WORK_DIR}/registry_app/.oskel/deps/utils/text.oskl")
   message(FATAL_ERROR "the registry dependency was not materialised")
 endif()
+
+# A lockfile written before checksums existed is upgraded by an unlocked
+# build; --locked refuses it until then instead of silently skipping the check.
+file(READ "${WORK_DIR}/registry_app/oskel.lock" registry_lock)
+string(REGEX REPLACE "checksum = \"sha256:[0-9a-f]*\"\n" "" registry_lock
+       "${registry_lock}")
+file(WRITE "${WORK_DIR}/registry_app/oskel.lock" "${registry_lock}")
+run_oskelp("${WORK_DIR}/registry_app" build --locked)
+require_failure("oskelp build --locked without a checksum" "1")
+require_contains("oskelp build --locked without a checksum" "${run_err}"
+                 "has no checksum")
+run_oskelp("${WORK_DIR}/registry_app" build)
+require_success("oskelp build adds the missing checksum")
+require_file_contains("${WORK_DIR}/registry_app/oskel.lock"
+                      "checksum = \"sha256:")
 
 run_oskelp("${WORK_DIR}/registry_app" add utils --version "0.1.0")
 require_success("oskelp add a registry dependency is idempotent")
@@ -904,6 +921,20 @@ endif()
 # The lockfile pins 0.1.0: a later 0.2.0 does not upgrade a build.
 run_oskelp("${WORK_DIR}/registry_app" build --locked)
 require_success("oskelp build --locked with a registry pin")
+
+# The checksum is checked against the registry copy. Editing a published file
+# under the same version is a mismatch, not a silent rebuild; restoring the
+# bytes makes the same lock valid again.
+set(REGISTRY_SOURCE "${REGISTRY}/utils/0.1.0/src/utils/text.oskl")
+file(READ "${REGISTRY_SOURCE}" registry_source)
+file(APPEND "${REGISTRY_SOURCE}" "\n// changed after publication\n")
+run_oskelp("${WORK_DIR}/registry_app" build --locked)
+require_failure("oskelp build --locked after a registry edit" "1")
+require_contains("oskelp build --locked after a registry edit" "${run_err}"
+                 "does not match oskel.lock")
+file(WRITE "${REGISTRY_SOURCE}" "${registry_source}")
+run_oskelp("${WORK_DIR}/registry_app" build --locked)
+require_success("oskelp build --locked after restoring the registry copy")
 
 # A manifest change to 0.2.0 no longer satisfies the pin; --locked fails
 # instead of silently upgrading.

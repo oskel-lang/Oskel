@@ -1,0 +1,38 @@
+// The content hash `oskel.lock` records for a published package.
+
+import std.fs;
+import std.path as path;
+import oskelp.checksum;
+import oskelp.files;
+
+fn expect(condition: bool, message: string): void {
+  if (!condition) {
+    panic(message);
+  }
+}
+
+@Test
+fn hashesThePublishedBytes(): void {
+  let root = "target/tests/checksum-package";
+  files.removeTree(root);
+  files.makeDirs(path.join(root, "src/demo"));
+  fs.writeText(path.join(root, "oskel.toml"),
+  "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\n");
+  let source = path.join(root, "src/demo/main.oskl");
+  fs.writeText(source, "fn value(): int { return 1; }\n");
+
+  let first = checksum.packageHash(root);
+  expect(first.startsWith("sha256:"), "expected a sha256 prefix: ${first}");
+  expect(checksum.packageHash(root) == first, "the same tree must hash the same");
+
+  // `.yanked` is registry metadata, not package content.
+  fs.writeText(path.join(root, ".yanked"), "");
+  expect(checksum.packageHash(root) == first, "the yank marker must not change the hash");
+
+  fs.writeText(source, "fn value(): int { return 2; }\n");
+  expect(checksum.packageHash(root) != first, "an edited source must change the hash");
+
+  let changed = checksum.packageHash(root);
+  fs.writeText(path.join(root, "src/demo/extra.oskl"), "fn extra(): int { return 3; }\n");
+  expect(checksum.packageHash(root) != changed, "a new file must change the hash");
+}

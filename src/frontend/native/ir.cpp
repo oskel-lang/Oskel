@@ -2133,6 +2133,194 @@ void optimize(Module& module) {
 
 namespace {
 
+/**
+ * Every value whose own definition proves it `Int` under the current slot
+ * answers. A slot answers through the `Load` that reads it, which is the only
+ * edge the proof can go round in a cycle (`x = x + 1` reads the slot the store
+ * writes), so the caller narrows the slots and asks again.
+ */
+std::vector<char> proveInts(const Function& function, const std::vector<char>& slotInt) {
+  const std::size_t count = function.values.size();
+  std::vector<char> isInt(count, 0);
+  auto operandIsInt = [&](int value) {
+    if (value < 0 || static_cast<std::size_t>(value) >= count) return false;
+    if (function.values[static_cast<std::size_t>(value)].type == Type::Int) return true;
+    return isInt[static_cast<std::size_t>(value)] != 0;
+  };
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      if (inst.results.empty()) continue;
+      const int result = inst.results.at(0);
+      if (result < 0 || static_cast<std::size_t>(result) >= count) continue;
+      bool proven = false;
+      switch (inst.op) {
+        case Op::ConstInt:
+          proven = true;
+          break;
+        case Op::Move:
+          proven = inst.operands.size() == 1 && operandIsInt(inst.operands.at(0));
+          break;
+        case Op::Un: {
+          const UnaryOp op = static_cast<UnaryOp>(inst.imm);
+          proven = inst.operands.size() == 1 && (op == UnaryOp::Negate || op == UnaryOp::BitNot) &&
+                   operandIsInt(inst.operands.at(0));
+          break;
+        }
+        case Op::Bin:
+          // `Pow` is the one arithmetic operator that answers a double; every
+          // other one on two ints answers an int, wrapping as the runtime does.
+          proven = inst.operands.size() == 2 && static_cast<BinOp>(inst.imm) != BinOp::Pow &&
+                   operandIsInt(inst.operands.at(0)) && operandIsInt(inst.operands.at(1));
+          break;
+        case Op::Phi: {
+          proven = !inst.operands.empty();
+          for (int operand : inst.operands) proven = proven && operandIsInt(operand);
+          break;
+        }
+        case Op::Load: {
+          const int address = inst.operands.empty() ? -1 : inst.operands.at(0);
+          proven = address >= 0 && static_cast<std::size_t>(address) < count &&
+                   slotInt[static_cast<std::size_t>(address)] != 0;
+          break;
+        }
+        default:
+          break;
+      }
+      if (proven) isInt[static_cast<std::size_t>(result)] = 1;
+    }
+  }
+  return isInt;
+}
+
+/**
+ * The promotion slots that hold an `Int` on every path: at least one store, and
+ * every value stored through the slot proved `Int`. A slot nothing stores reads
+ * a cell the frame never wrote, so it is never proved.
+ */
+std::vector<char> proveSlots(const Function& function, const std::vector<char>& slotAddress,
+                             const std::vector<char>& isInt) {
+  const std::size_t count = function.values.size();
+  std::vector<char> next = slotAddress;
+  std::vector<char> stored(count, 0);
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      if (inst.op != Op::Store || inst.operands.size() != 2) continue;
+      const int address = inst.operands.at(1);
+      if (address < 0 || static_cast<std::size_t>(address) >= count) continue;
+      if (slotAddress[static_cast<std::size_t>(address)] == 0) continue;
+      stored[static_cast<std::size_t>(address)] = 1;
+      const int value = inst.operands.at(0);
+      const bool valueIsInt = value >= 0 && static_cast<std::size_t>(value) < count &&
+                              (function.values[static_cast<std::size_t>(value)].type == Type::Int ||
+                               isInt[static_cast<std::size_t>(value)] != 0);
+      if (!valueIsInt) next[static_cast<std::size_t>(address)] = 0;
+    }
+  }
+  for (std::size_t v = 0; v < count; ++v) {
+    if (slotAddress[v] != 0 && stored[v] == 0) next[v] = 0;
+  }
+  return next;
+}
+
+void refineFunctionTypes(Function& function) {
+  const std::size_t count = function.values.size();
+  if (count == 0) return;
+  std::vector<char> slotAddress(count, 0);
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      if (inst.op != Op::SlotAddr || inst.results.empty()) continue;
+      const int result = inst.results.at(0);
+      if (result >= 0 && static_cast<std::size_t>(result) < count)
+        slotAddress[static_cast<std::size_t>(result)] = 1;
+    }
+  }
+  // The optimistic answer for a promotion slot. Each round can only withdraw a
+  // proof, never add one, so the loop settles; the bound is the number of slots,
+  // and `count + 1` covers a degenerate function with one value per slot.
+  std::vector<char> slotInt = slotAddress;
+  std::vector<char> isInt(count, 0);
+  for (std::size_t round = 0; round <= count + 1; ++round) {
+    isInt = proveInts(function, slotInt);
+    const std::vector<char> next = proveSlots(function, slotAddress, isInt);
+    bool changed = false;
+    for (std::size_t v = 0; v < count; ++v) {
+      if (next[v] != slotInt[v]) {
+        slotInt[v] = next[v];
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  for (std::size_t v = 0; v < count; ++v) {
+    Value& value = function.values[v];
+    if (value.type == Type::Addr) continue;
+    // Only `Dyn` is replaced: a type the lift already proved is never widened,
+    // and `Addr` names storage rather than a value.
+    if (isInt[v] != 0) value.type = Type::Int;
+  }
+}
+
+}  // namespace
+
+void refineTypes(Module& module) {
+  for (Function& function : module.functions) refineFunctionTypes(function);
+}
+
+std::vector<int> planSlotHomes(const Function& function) {
+  const std::size_t count = function.values.size();
+  std::vector<int> homes(count, -1);
+  struct Slot {
+    std::int64_t number = 0;
+    int address = -1;
+  };
+  std::vector<Slot> slots;
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      if (inst.op != Op::SlotAddr || inst.results.empty()) continue;
+      const int address = inst.results.at(0);
+      if (address < 0 || static_cast<std::size_t>(address) >= count) continue;
+      slots.push_back({inst.imm, address});
+    }
+  }
+  if (slots.empty()) return homes;
+  // Slot order, so the answer does not depend on the order the blocks happen to
+  // be listed in, and two builds of one source decide the same way.
+  std::sort(slots.begin(), slots.end(),
+            [](const Slot& a, const Slot& b) { return a.number < b.number; });
+  std::size_t homed = 0;
+  for (const Slot& slot : slots) {
+    bool stored = false;
+    bool read = false;
+    bool allInt = true;
+    for (const Block& block : function.blocks) {
+      for (const Inst& inst : block.insts) {
+        if (inst.op == Op::Store && inst.operands.size() == 2 &&
+            inst.operands.at(1) == slot.address) {
+          stored = true;
+          const int value = inst.operands.at(0);
+          if (value < 0 || static_cast<std::size_t>(value) >= count ||
+              function.values[static_cast<std::size_t>(value)].type != Type::Int) {
+            allInt = false;
+          }
+        } else if (inst.op == Op::Load && inst.operands.size() == 1 &&
+                   inst.operands.at(0) == slot.address) {
+          read = true;
+          if (inst.results.empty() ||
+              function.values[static_cast<std::size_t>(inst.results.at(0))].type != Type::Int) {
+            allInt = false;
+          }
+        }
+      }
+    }
+    if (!stored || !read || !allInt) continue;
+    if (homed >= kMaxHomedSlots) break;
+    homes[static_cast<std::size_t>(slot.address)] = static_cast<int>(homed++);
+  }
+  return homes;
+}
+
+namespace {
+
 std::size_t leadingPhiCount(const Block& block) {
   std::size_t count = 0;
   while (count < block.insts.size() && block.insts[count].op == Op::Phi) ++count;
@@ -2497,6 +2685,18 @@ std::string dump(const Module& module) {
     const FrameLayout layout = layoutFrame(function);
     out += "  ; frame: " + std::to_string(layout.slots) + " values + " +
            std::to_string(layout.window) + " window = " + std::to_string(layout.bytes) + " bytes\n";
+    // The slots the emitter keeps in a callee-saved register rather than in the
+    // frame, which is the one decision §12.5 makes that a reader cannot see in
+    // the instructions: the store and the load are still there, they just do not
+    // touch memory.
+    const std::vector<int> homes = planSlotHomes(function);
+    std::string homed;
+    for (std::size_t v = 0; v < homes.size(); ++v) {
+      if (homes[v] < 0) continue;
+      homed += homed.empty() ? "" : ", ";
+      homed += "%" + std::to_string(v) + " -> saved" + std::to_string(homes[v]);
+    }
+    if (!homed.empty()) out += "  ; homed: " + homed + "\n";
     const Cfg cfg = buildCfg(function);
     for (const Block& block : function.blocks) {
       out += "  " + block.label + ":\n";
