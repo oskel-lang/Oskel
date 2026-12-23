@@ -32,7 +32,7 @@ Renames `from` to `to`.
 
 ### `makeDir(path: string): void`
 
-Creates the directory `path`; the parent must exist.
+Creates the directory `path`; the parent must exist and it must not.
 
 ### `makePath(path: string): void`
 
