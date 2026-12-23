@@ -1062,6 +1062,211 @@ for k2, unused in m { print(k2); }
   EXPECT_EQ(forms[2], 1);  // key and value, the value unread
 }
 
+TEST(Ir, AllocateHomesPutsTheLoopCarriedValuesInRegisters) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < 1000) { acc = acc + i * 2; i = i + 1; }
+  return acc;
+}
+print(total(4));
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  oskel::native::ir::demotePhis(module);
+  const IrFunction* total = functionNamed(module, "total");
+  ASSERT_NE(total, nullptr);
+  const ir::HomeAssignment homes = ir::allocateHomes(*total, 2);
+  ASSERT_EQ(homes.reg.size(), total->values.size());
+  // The two slots the demotion created (`acc` and `i`) are loaded and stored
+  // once per iteration, so both are worth a register and both fit in the two a
+  // frame has to spare.
+  int homed = 0;
+  for (const int reg : homes.reg)
+    if (reg >= 0) ++homed;
+  // Two carried values, each with a load and a store (a value loaded in two
+  // blocks is one home and two loads).
+  EXPECT_GE(homed, 4);
+  // A load and the store it feeds share the register: no slot is half homed,
+  // which would leave the pair disagreeing about where the current value is.
+  int loads = 0;
+  int stores = 0;
+  for (const IrBlock& block : total->blocks) {
+    for (const IrInst& inst : block.insts) {
+      if (inst.op == ir::Op::Load && !inst.results.empty()) {
+        if (homes.reg[static_cast<std::size_t>(inst.results.at(0))] >= 0) ++loads;
+      }
+      if (inst.op == ir::Op::Store && !inst.operands.empty()) {
+        if (homes.reg[static_cast<std::size_t>(inst.operands.at(0))] >= 0) ++stores;
+      }
+    }
+  }
+  EXPECT_GT(loads, 0);
+  EXPECT_GT(stores, 0);
+}
+
+TEST(Ir, AllocateHomesRefusesASlotStoredWhileItsLoadIsStillLive) {
+  // Built by hand: a store to the slot sits between a load and its use, so the
+  // register would lose the value the load answered. `demotePhis`' canonical
+  // form never emits that (a slot's store is always on the edge, after its
+  // loads' uses), which is exactly why the guard needs a fixture of its own --
+  // a shape a later pass could produce, and a mis-compile if it were homed.
+  IrModule module = oskel::native::ir::buildModule(compileLoose("print(1);"));
+  IrFunction& fn = module.functions.at(0);
+  fn.blocks.clear();
+  fn.values.clear();
+  const auto value = [&](ir::Type type) {
+    fn.values.push_back(ir::Value{type});
+    return static_cast<int>(fn.values.size()) - 1;
+  };
+  const auto append = [&](std::size_t block, ir::Inst inst) {
+    inst.bc = 0;
+    for (const int result : inst.results) {
+      fn.values[static_cast<std::size_t>(result)].defBlock = static_cast<int>(block);
+      fn.values[static_cast<std::size_t>(result)].defIndex =
+          static_cast<int>(fn.blocks[block].insts.size());
+    }
+    fn.blocks[block].insts.push_back(std::move(inst));
+  };
+  for (const char* label : {"b0", "b1"}) {
+    ir::Block block;
+    block.label = label;
+    fn.blocks.push_back(std::move(block));
+  }
+  const int address = value(ir::Type::Addr);
+  ir::Inst slotAddress;
+  slotAddress.op = ir::Op::SlotAddr;
+  slotAddress.results = {address};
+  slotAddress.imm = 0;
+  append(0, slotAddress);
+
+  const int seven = value(ir::Type::Dyn);
+  ir::Inst first;
+  first.op = ir::Op::ConstInt;
+  first.results = {seven};
+  first.imm = 7;
+  append(0, first);
+  ir::Inst initial;
+  initial.op = ir::Op::Store;
+  initial.operands = {seven, address};
+  append(0, initial);
+  ir::Inst branch;
+  branch.op = ir::Op::Br;
+  branch.imm = 1;
+  append(0, branch);
+
+  const int loaded = value(ir::Type::Dyn);
+  ir::Inst load;
+  load.op = ir::Op::Load;
+  load.operands = {address};
+  load.results = {loaded};
+  append(1, load);
+  const int nine = value(ir::Type::Dyn);
+  ir::Inst second;
+  second.op = ir::Op::ConstInt;
+  second.results = {nine};
+  second.imm = 9;
+  append(1, second);
+  ir::Inst clobber;
+  clobber.op = ir::Op::Store;
+  clobber.operands = {nine, address};
+  append(1, clobber);
+  const int sum = value(ir::Type::Dyn);
+  ir::Inst add;
+  add.op = ir::Op::Bin;
+  add.imm = static_cast<std::int64_t>(ir::BinOp::Add);
+  add.operands = {loaded, nine};
+  add.results = {sum};
+  append(1, add);
+  ir::Inst ret;
+  ret.op = ir::Op::Ret;
+  ret.operands = {sum};
+  append(1, ret);
+
+  const ir::HomeAssignment homes = ir::allocateHomes(fn, 2);
+  EXPECT_EQ(homes.reg.at(static_cast<std::size_t>(loaded)), -1);
+}
+
+TEST(Ir, AllocateHomesHomesASlotWhoseStoreFollowsTheLastUse) {
+  // The same shape with the store moved after the use: one register can hold
+  // the slot's current value because nothing reads the old one afterwards.
+  IrModule module = oskel::native::ir::buildModule(compileLoose("print(1);"));
+  IrFunction& fn = module.functions.at(0);
+  fn.blocks.clear();
+  fn.values.clear();
+  const auto value = [&](ir::Type type) {
+    fn.values.push_back(ir::Value{type});
+    return static_cast<int>(fn.values.size()) - 1;
+  };
+  const auto append = [&](std::size_t block, ir::Inst inst) {
+    inst.bc = 0;
+    for (const int result : inst.results) {
+      fn.values[static_cast<std::size_t>(result)].defBlock = static_cast<int>(block);
+      fn.values[static_cast<std::size_t>(result)].defIndex =
+          static_cast<int>(fn.blocks[block].insts.size());
+    }
+    fn.blocks[block].insts.push_back(std::move(inst));
+  };
+  for (const char* label : {"b0", "b1"}) {
+    ir::Block block;
+    block.label = label;
+    fn.blocks.push_back(std::move(block));
+  }
+  const int address = value(ir::Type::Addr);
+  ir::Inst slotAddress;
+  slotAddress.op = ir::Op::SlotAddr;
+  slotAddress.results = {address};
+  slotAddress.imm = 0;
+  append(0, slotAddress);
+  const int seven = value(ir::Type::Dyn);
+  ir::Inst first;
+  first.op = ir::Op::ConstInt;
+  first.results = {seven};
+  first.imm = 7;
+  append(0, first);
+  ir::Inst initial;
+  initial.op = ir::Op::Store;
+  initial.operands = {seven, address};
+  append(0, initial);
+  ir::Inst branch;
+  branch.op = ir::Op::Br;
+  branch.imm = 1;
+  append(0, branch);
+
+  const int loaded = value(ir::Type::Dyn);
+  ir::Inst load;
+  load.op = ir::Op::Load;
+  load.operands = {address};
+  load.results = {loaded};
+  append(1, load);
+  const int nine = value(ir::Type::Dyn);
+  ir::Inst second;
+  second.op = ir::Op::ConstInt;
+  second.results = {nine};
+  second.imm = 9;
+  append(1, second);
+  const int sum = value(ir::Type::Dyn);
+  ir::Inst add;
+  add.op = ir::Op::Bin;
+  add.imm = static_cast<std::int64_t>(ir::BinOp::Add);
+  add.operands = {loaded, nine};
+  add.results = {sum};
+  append(1, add);
+  ir::Inst write;
+  write.op = ir::Op::Store;
+  write.operands = {nine, address};
+  append(1, write);
+  ir::Inst ret;
+  ret.op = ir::Op::Ret;
+  ret.operands = {sum};
+  append(1, ret);
+
+  const ir::HomeAssignment homes = ir::allocateHomes(fn, 2);
+  EXPECT_EQ(homes.reg.at(static_cast<std::size_t>(loaded)), 0);
+  EXPECT_EQ(homes.reg.at(static_cast<std::size_t>(nine)), 0);
+}
+
 TEST(Ir, OptimizeHoistsTheConstantsOfALoop) {
   IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
 fn total(n: int): int {

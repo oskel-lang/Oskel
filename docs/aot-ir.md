@@ -232,7 +232,7 @@ observable behaviour.
 | `mem2reg` | `slotTypes` for locals | **done** (§12.1): every slot nothing outside the function can observe becomes a value, with `phi` where the value depends on the path |
 | constant folding + copy propagation + DCE | `foldedConstants`, `keepsCarryPair` | **done** (§12.2): the folded constant is an operand, not a skipped `LOADK` |
 | compare-branch fusion | reverted attempt | needs dominance, which the IR has |
-| whole-function register allocation | `RegisterPlan`, `PromotedLoop` | **designed, not started** (§12.5): a `Home` per value (slot or register) behind the two funnels every access already goes through, then `rbx`/`r12` for the values that cross blocks. It is the only row left with a real payoff |
+| whole-function register allocation | `RegisterPlan`, `PromotedLoop` | **started** (§12.5): `ir::allocateHomes` decides which demoted slot's payload lives in `rbx`/`r12` -- with a liveness check that refuses a slot stored inside its own load's live range -- and `ir_test` pins both directions. The emitter does not read the plan yet: the seam it needs is the next commit. It is the only row left with a real payoff |
 | LICM | — | **started** (§12.3): the operand-free half -- a constant or a global read moves into the loop's preheader (`arith` 132.8 -> 98.0 ms). An invariant *computation*, a member read and a tag check need the operands hoisted first, so they are the next round |
 | tag-check elimination | `provenInt` per operand pair | **measured as worthless here** (§12.4): 96.5 -> 96.1 ms with the checks forced off, because the checks are predicted and the frame traffic is what costs. It waits for the allocator, which is what makes the proof pay |
 | concat chain formation | `concatChains` | one `oskel_concat_parts` allocation |
@@ -461,6 +461,17 @@ second step and not the first.
 * `demotePhis` is what creates the cross-block slots, so the analysis runs on
   the slot form and a slot's home is decided once for the whole function -- the
   two `Load`s of a loop-carried value are two values and one home.
+
+**Landed so far:** `ir::allocateHomes` (`ir.cpp`) answers, per value, which
+register holds its payload or `-1`. It candidates only the slots `demotePhis`
+created, refuses one whose address anything other than a `Load`/`Store` names
+(a register file address, a `DeclLocal` cell, an argument window), and refuses
+one where a store lands while a load's result is still live -- the rule that
+makes one register per slot sound. Three `ir_test` cases pin it: the loop's two
+carried values are homed, a hand-built store-inside-the-live-range stays in
+memory (and the test fails when the check is planted out), and the same shape
+with the store moved after the use is homed. The liveness it needs
+(`livenessOf`/`liveBefore`) is the pass every later allocator step reads.
 
 **What it is worth, honestly.** `arith` is 97.1 ms and C is 0.7 ms
 (`docs/benchmarks.md`'s own column), and the difference is not dispatch: it is

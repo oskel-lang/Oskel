@@ -2103,6 +2103,178 @@ bool hoistRound(Function& function, const Cfg& cfg, const Dominators& dom) {
   return changed;
 }
 
+/** `liveOut[b]`: the values live when block `b` finishes. */
+std::vector<std::vector<char>> livenessOf(const Function& function) {
+  const std::size_t n = function.values.size();
+  const std::size_t blocks = function.blocks.size();
+  std::vector<std::vector<char>> liveIn(blocks, std::vector<char>(n, 0));
+  std::vector<std::vector<char>> liveOut(blocks, std::vector<char>(n, 0));
+  const Cfg cfg = buildCfg(function);
+  const auto addOperands = [&](const Inst& inst, std::vector<char>& set) {
+    for (const int operand : inst.operands)
+      if (operand >= 0 && static_cast<std::size_t>(operand) < n)
+        set[static_cast<std::size_t>(operand)] = 1;
+  };
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (std::size_t r = blocks; r-- > 0;) {
+      std::vector<char> out(n, 0);
+      for (const int successor : cfg.succs[r]) {
+        for (std::size_t v = 0; v < n; ++v)
+          out[v] = out[v] || liveIn[static_cast<std::size_t>(successor)][v];
+      }
+      std::vector<char> in = out;
+      for (std::size_t i = function.blocks[r].insts.size(); i-- > 0;) {
+        const Inst& inst = function.blocks[r].insts[i];
+        for (const int result : inst.results)
+          if (result >= 0 && static_cast<std::size_t>(result) < n)
+            in[static_cast<std::size_t>(result)] = 0;
+        addOperands(inst, in);
+      }
+      if (in != liveIn[r] || out != liveOut[r]) {
+        liveIn[r] = std::move(in);
+        liveOut[r] = std::move(out);
+        changed = true;
+      }
+    }
+  }
+  return liveOut;
+}
+
+/**
+ * Is `value` live just before instruction `index` of `block`? The walk starts
+ * from the block's live-out set and undoes each instruction above the point,
+ * which is the same transfer the fixpoint used.
+ */
+bool liveBefore(const Function& function, const std::vector<std::vector<char>>& liveOut, int value,
+                int block, int index) {
+  if (value < 0 || static_cast<std::size_t>(value) >= function.values.size()) return false;
+  if (block < 0 || static_cast<std::size_t>(block) >= function.blocks.size()) return false;
+  const std::vector<Inst>& insts = function.blocks[static_cast<std::size_t>(block)].insts;
+  std::vector<char> live = liveOut[static_cast<std::size_t>(block)];
+  for (std::size_t i = insts.size(); i-- > static_cast<std::size_t>(index);) {
+    const Inst& inst = insts[i];
+    for (const int result : inst.results)
+      if (result >= 0 && static_cast<std::size_t>(result) < live.size())
+        live[static_cast<std::size_t>(result)] = 0;
+    for (const int operand : inst.operands)
+      if (operand >= 0 && static_cast<std::size_t>(operand) < live.size())
+        live[static_cast<std::size_t>(operand)] = 1;
+  }
+  return live[static_cast<std::size_t>(value)] != 0;
+}
+
+/**
+ * Picks the slots `demotePhis` created whose payload can live in a callee-saved
+ * register instead of the frame.
+ *
+ * A slot qualifies when nothing but a `Load` or a `Store` names its address --
+ * a register file address, a captured local's cell and a value handed to a call
+ * can all be reached without going through this pass, so they stay in memory --
+ * and when no store to it lands inside the live range of one of its loads. The
+ * second rule is the whole safety of putting a slot in one register: the
+ * register holds the slot's *current* value, so a store that runs while an
+ * earlier load's result is still live would overwrite it.
+ *
+ * The assignment is greedy: candidates are ranked by how many times they are
+ * loaded and stored and the busiest `registers` win, which is what puts a
+ * loop's carried values in the two registers a frame has to spare.
+ */
+HomeAssignment allocateHomesFor(const Function& function, int registers) {
+  HomeAssignment assignment;
+  assignment.reg.assign(function.values.size(), -1);
+  const std::size_t n = function.values.size();
+  if (registers <= 0 || n == 0) return assignment;
+
+  std::vector<char> candidate(n, 0);
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      if (inst.op == Op::SlotAddr && !inst.results.empty()) {
+        const int address = inst.results.at(0);
+        if (address >= 0 && static_cast<std::size_t>(address) < n)
+          candidate[static_cast<std::size_t>(address)] = 1;
+      }
+    }
+  }
+  const auto usableAsAddress = [](const Inst& inst, std::size_t position) {
+    if (inst.op == Op::Load && position == 0) return true;
+    if (inst.op == Op::Store && position == 1) return true;
+    return false;
+  };
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      for (std::size_t i = 0; i < inst.operands.size(); ++i) {
+        const int operand = inst.operands[i];
+        if (operand < 0 || static_cast<std::size_t>(operand) >= n) continue;
+        if (candidate[static_cast<std::size_t>(operand)] == 0) continue;
+        if (!usableAsAddress(inst, i)) candidate[static_cast<std::size_t>(operand)] = 0;
+      }
+    }
+  }
+
+  struct LoadSite {
+    int value;
+    int block;
+    int index;
+  };
+  struct Candidate {
+    int address;
+    int traffic;
+    std::vector<LoadSite> loads;
+    std::vector<LoadSite> stores;  // the stored value and where the store runs
+  };
+  std::vector<Candidate> candidates;
+  for (std::size_t a = 0; a < n; ++a) {
+    if (candidate[a] == 0) continue;
+    Candidate found;
+    found.address = static_cast<int>(a);
+    found.traffic = 0;
+    for (std::size_t b = 0; b < function.blocks.size(); ++b) {
+      const std::vector<Inst>& insts = function.blocks[b].insts;
+      for (std::size_t i = 0; i < insts.size(); ++i) {
+        const Inst& inst = insts[i];
+        if (inst.op == Op::Load && !inst.operands.empty() && inst.operands.at(0) == found.address &&
+            !inst.results.empty()) {
+          found.loads.push_back({inst.results.at(0), static_cast<int>(b), static_cast<int>(i)});
+          ++found.traffic;
+        }
+        if (inst.op == Op::Store && inst.operands.size() >= 2 &&
+            inst.operands.at(1) == found.address) {
+          found.stores.push_back({inst.operands.at(0), static_cast<int>(b), static_cast<int>(i)});
+          ++found.traffic;
+        }
+      }
+    }
+    if (!found.loads.empty() && !found.stores.empty()) candidates.push_back(std::move(found));
+  }
+  std::stable_sort(candidates.begin(), candidates.end(),
+                   [](const Candidate& l, const Candidate& r) { return l.traffic > r.traffic; });
+
+  const std::vector<std::vector<char>> liveOut = livenessOf(function);
+  int assigned = 0;
+  for (const Candidate& found : candidates) {
+    if (assigned >= registers) break;
+    bool clobbers = false;
+    for (const LoadSite& load : found.loads) {
+      for (const LoadSite& store : found.stores) {
+        if (liveBefore(function, liveOut, load.value, store.block, store.index)) {
+          clobbers = true;
+          break;
+        }
+      }
+      if (clobbers) break;
+    }
+    if (clobbers) continue;
+    const int reg = assigned++;
+    for (const LoadSite& load : found.loads)
+      assignment.reg[static_cast<std::size_t>(load.value)] = reg;
+    for (const LoadSite& store : found.stores)
+      assignment.reg[static_cast<std::size_t>(store.value)] = reg;
+  }
+  return assignment;
+}
+
 void optimizeFunction(Function& function) {
   if (function.blocks.empty()) return;
   bool changed = true;
@@ -2129,6 +2301,10 @@ void optimizeFunction(Function& function) {
 void optimize(Module& module) {
   for (Function& function : module.functions) optimizeFunction(function);
   module.optimized = true;
+}
+
+HomeAssignment allocateHomes(const Function& function, int registers) {
+  return allocateHomesFor(function, registers);
 }
 
 namespace {

@@ -269,6 +269,22 @@ void promote(Module& module);
 void optimize(Module& module);
 
 /**
+ * Which register holds a value's payload, indexed by value id: `0` is `rbx`,
+ * `1` is `r12`, and `-1` means the value lives in its slot. The tag always
+ * stays in the slot, so a reader that expects a boxed value -- a call's
+ * argument window, a `Closure` upvalue -- still finds a complete one.
+ *
+ * Only the slots `demotePhis` created are candidates, and only when no store to
+ * one lands inside the live range of one of its loads (see `allocateHomes` in
+ * `ir.cpp`). The assignment is a decision, not an emission: the emitter reads
+ * it to pick the register an access goes through.
+ */
+struct HomeAssignment {
+  std::vector<int> reg;
+};
+HomeAssignment allocateHomes(const Function& function, int registers = 2);
+
+/**
  * Phi elimination (`docs/aot-ir.md` §13.1): every `Phi` becomes a promotion
  * slot, a `Load` at the top of its block and a `Store` at the end of each
  * predecessor, so what is left is a form an emitter can translate one
