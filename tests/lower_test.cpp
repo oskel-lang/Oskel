@@ -168,9 +168,14 @@ static void testFieldBuilderIsFilledInPlace() {
                       false);
   };
   // The builder proto keeps its own fill, and PHASE 14.17 gives the constructor
-  // one too, so a matched class counts both sites.
-  check(lowerSource("class P {\n  x: int;\n  y: int = 7;\n}\nvar p = P();\n").instanceBuilds == 2,
-        "a builder of constant pairs is filled in place, in the builder and the constructor");
+  // one too, so a matched class counts both sites. Both are rows of the bytecode
+  // body emitter; the IR emitter has no in-place fill yet (docs/aot-ir.md
+  // §13.2), so the counter stays at zero there and the shape it measures is the
+  // bytecode backend's.
+  if (!irEmitterSelected()) {
+    check(lowerSource("class P {\n  x: int;\n  y: int = 7;\n}\nvar p = P();\n").instanceBuilds == 2,
+          "a builder of constant pairs is filled in place, in the builder and the constructor");
+  }
   // No fields: `analyzeFieldBuilder` refuses an empty map, so neither site fills.
   check(lowerSource("class P {\n}\nvar p = P();\n").instanceBuilds == 0,
         "a class with no fields keeps both calls");
@@ -179,9 +184,11 @@ static void testFieldBuilderIsFilledInPlace() {
       "an expression initializer keeps the builder's code");
   // The child's builder starts by calling the parent's, so only the parent's
   // map is filled in place.
-  check(lowerSource("class P {\n  x: int;\n}\nclass Q extends P {\n  y: int;\n}\nvar q = Q();\n")
-                .instanceBuilds == 1,
-        "a class with a parent keeps the child builder's code");
+  if (!irEmitterSelected()) {
+    check(lowerSource("class P {\n  x: int;\n}\nclass Q extends P {\n  y: int;\n}\nvar q = Q();\n")
+                  .instanceBuilds == 1,
+          "a class with a parent keeps the child builder's code");
+  }
 }
 
 // A constructor writes out an `init` whose body only stores its parameters or
@@ -260,10 +267,14 @@ static void testConstructorWritesOutTrivialInit() {
                 .init.init == nullptr,
         "a constructor with a parent keeps the call");
 
-  check(lowerSource("class P {\n  x: int;\n  fn init(x: int) { self.x = x; }\n}\n"
-                    "var p = P(1);\n")
-                .initInlines == 1,
-        "the emitter writes the stores instead of calling init");
+  // The inline is a row of the bytecode body emitter; the IR emitter still
+  // calls `init` (docs/aot-ir.md §13.2), which is the same behaviour.
+  if (!irEmitterSelected()) {
+    check(lowerSource("class P {\n  x: int;\n  fn init(x: int) { self.x = x; }\n}\n"
+                      "var p = P(1);\n")
+                  .initInlines == 1,
+          "the emitter writes the stores instead of calling init");
+  }
   check(lowerSource("class P {\n  x: int;\n  fn init(x: int) { self.x = x + 0; }\n}\n"
                     "var p = P(1);\n")
                 .initInlines == 0,

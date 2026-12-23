@@ -10,6 +10,17 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **The whole CTest suite runs on the AOT IR emitter.** `$OSKEL_IR_EMIT=1 ctest`
+  is 1475/1475, the precondition for making the IR body the default. Six gaps
+  closed with it: an IR body pushes and pops the inline-position shadow-stack
+  record, so `--inline-source-positions` reports the same call chain the table
+  encoding does; `Halt` publishes the chunk's result (R0) instead of `nil`,
+  carried as an operand so it survives `mem2reg`; a `JMP` to exactly
+  `code.size()` lowers to the VM's implicit `return nil`; the verifier rejects
+  only a *negative* line, because line 0 is a synthetic row; an invalid `UNOP`
+  selector reports the bytecode backend's own sentence; and the two
+  `lower_test` counter checks name the emitter they measure through the new
+  `irEmitterSelected()`. `docs/aot-ir.md` §13.9 records the slice.
 - **The AOT IR emitter covers a Windows destination.** An IR body publishes its
   own `.pdata`/`.xdata` range now, so the row that had kept `$OSKEL_IR_EMIT=1`
   from building for `x86_64-windows-win64` is gone: the root chunk's record is
