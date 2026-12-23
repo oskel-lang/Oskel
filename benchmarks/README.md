@@ -28,7 +28,7 @@ WebAssembly column.
 | `strings` | build 20 000 short strings, join with `,`, split, sum lengths | `strings 208889 20000 188890` |
 | `classes` | 200 000 iterations of construct, `add`, `dot` and `shift` on a `Point` with `init` | `classes 2666746669800000 200000` |
 | `classes-shared` | the same over a `Point` with no `init` (shared method table) | `classes 2666746669800000 200000` |
-| `memory` | hold 200 000 strings live in one array, then sum their lengths (Oskel and C only) | `4088890` |
+| `memory` | hold 200 000 strings live in one array, then sum their lengths | `4088890` |
 
 Oskel appears four times: `oskel-vm` (the development VM, JIT on),
 `oskel-nojit` (`--no-jit`), `oskel-aot` (`oskel build`, the freestanding image)
@@ -92,8 +92,8 @@ Two things in it are expected and worth knowing before they look like bugs:
   140.3 ms in the binary and 356.7 ms in the module against 6.7 ms in the VM, and
   20 000 needed ~2 GB. With the linear `join` of that item the suite runs
   20 000 parts everywhere: the recorded binary takes 4.6 ms for the whole row.
-  A re-run on a container host measured 14.8-15.2 ms for the same checksum
-  (three runs at `--reps 9`), and the difference is in `split`, not in `join`:
+  A re-run on a container host measured 14.8-17.2 ms for the same checksum
+  (four runs), and the difference is in `split`, not in `join`:
   the image jumps from 7.1 ms at 16 000 parts to 17.2 ms at 17 000 while the VM
   climbs smoothly (12.0 / 12.7 / 13.0 ms), so the figure is host-sensitive
   until it is reproduced on a machine with normal page-fault costs.
@@ -116,16 +116,16 @@ Two things in it are expected and worth knowing before they look like bugs:
   the row that measures it. Building the instance map as a literal with one
   entry per field and pre-sizing the entry block (a capacity hint `NEWTABLE`
   now carries) took it from 87.9 ms to 70.8 ms; the rest is the dispatch.
-- **`classes-shared` is the same work without `init`.** A class with no `init`
-  is the shape the AOT backend gives a shared method table, so an instance is
-  a map, a class name and a pointer instead of a map plus a table and three
-  closures. In the recorded run that is 60.8 ms against 70.8 ms -- about 14% of
-  the time, and much more of the memory, since the table and its closures are
-  built once per class instead of once per instance. The 2026-12-23 re-run
-  shows the pair level (17.2 against 16.9 ms): the construction fast paths that
-  landed in between apply to both shapes and now dominate the dispatch
-  difference. The checksum is identical, which is the point of running the
-  pair.
+- **`classes-shared` is the same work without `init`.** Both classes keep one
+  cached method table (`init` or not, PHASE 6.8), so the pair measures what the
+  `init` call costs and nothing else: 60.8 against 70.8 ms in the recorded run,
+  17.7 against 17.5 today, where the call is inside the noise. The earlier
+  "about 14% of the time" note here and in the previous page read that gap as
+  the value of the shared table, which neither row was ever measuring.
+  **Do not quote this pair as the cost of a per-instance table**: a class that
+  keeps one, which is what reading a method as a value (`var f = p.add;`)
+  forces, takes 51.5 ms for the same loop against 17.6 -- 2.9x, which is the
+  difference the representation makes.
 - **`arith` is the row where the JIT and the AOT meet.** Twenty million
   iterations of `s = s + i * 2` take 6.3-12.4 ms in the freestanding image
   (PHASE 14.2's register allocator keeps the canonical integer loop in physical
@@ -146,26 +146,61 @@ rows and twelve columns. The Oskel columns, which both pages measure:
 | benchmark | 2026-12-07 (aot / vm) | 2026-12-23 (aot / vm) |
 | --- | ---: | ---: |
 | `startup` | 0.3 / 1.6 | 0.3 / 1.7 |
-| `fib` | 37.6 / 838.7 | 16.4 / 531.6 |
-| `arith` | 12.4 / 14.4 | 6.3 / 14.5 |
-| `arrays` | 8.8 / 143.2 | 9.4 / 79.3 |
-| `strings` | 4.6 / 26.6 | 14.9 / 18.4 |
-| `classes` | 70.8 / 1239.3 | 17.2 / 969.4 |
-| `classes-shared` | 60.8 / 1101.6 | 16.9 / 818.5 |
-| `memory` | not measured | 40.5 / 170.8 |
+| `fib` | 37.6 / 838.7 | 16.5 / 539.8 |
+| `arith` | 12.4 / 14.4 | 6.8 / 14.4 |
+| `arrays` | 8.8 / 143.2 | 9.5 / 80.3 |
+| `strings` | 4.6 / 26.6 | 17.2 / 18.4 |
+| `classes` | 70.8 / 1239.3 | 17.5 / 945.8 |
+| `classes-shared` | 60.8 / 1101.6 | 17.7 / 807.1 |
+| `memory` | not measured | 41.5 / 170.8 |
 
-Both differences above are real and neither is noise: `classes` is four times
-faster because the construction fast paths landed in between, `strings` is
-slower for the reason its own row documents, and the row that barely moved
-(`arrays`, 8.8 -> 9.4) is the control that says the machine did not change.
+`classes` is four times faster because the construction fast paths landed;
+`strings` is slower for the reason its own row documents (it measures 14.8, 14.9
+and 17.2 ms across the three runs of this page, which is the sensitivity that
+note describes); `arrays` (8.8 -> 9.5) is the control that says the machine did
+not change.
 
 Installing the toolchains is also what found the one cell that was not a
 measurement: `arith` under LuaJIT reported `arith 3.9999998e+14` against
 `arith 399999980000000` from Lua 5.4, because LuaJIT's `tostring` formats a
 double with `%.14g` while 5.4 keeps an integer subtype. The runner refuses a
 cell whose output differs, which is the right behaviour and which turned a
-formatting difference into a `fail`; `arith.lua` now prints with
+formatting difference into a `fail`; `arith.lua` and `memory.lua` print with
 `string.format("%d", s)` and both interpreters agree.
+
+## What the memory row says
+
+`memory` is the row that measures the representation instead of the clock: it
+holds 200 000 strings live in one array, so a value's per-element cost shows up
+as megabytes. Both of its halves matter, and they tell different stories.
+
+Time, in ms: Oskel's image is 41.5 against C's 16.9 (2.5x). It trails the other
+compiled columns (Rust 18.4, Go 20.9, C++ 22.0) and beats every interpreter
+(LuaJIT 48.5, Node 72.8, CPython 78.0, Java 86.7, Lua 97.6).
+
+Peak RSS, in MiB, for the same 200 000 live strings:
+
+| runtime | MiB | against C |
+| --- | ---: | ---: |
+| C | 8.9 | -- |
+| Go | 10.2 | 1.1x |
+| **Oskel (aot image)** | **15.4** | **1.7x** |
+| Rust | 15.8 | 1.8x |
+| LuaJIT | 17.1 | 1.9x |
+| C++ | 18.5 | 2.1x |
+| CPython | 21.6 | 2.4x |
+| Lua | 25.9 | 2.9x |
+| **Oskel (VM)** | **33.2** | **3.7x** |
+| JVM | 66.1 | 7.4x |
+| **Oskel (wasm)** | **83.9** | **9.4x** |
+| Node | 87.0 | 9.8x |
+
+That is the container-relevant number and the one worth leading with beside
+`fib`: a live string in the image costs 1.7x what it costs in C and less than in
+Rust, while CPython needs 2.4x, the JVM 7.4x and Node 9.8x. The VM and the
+WebAssembly module are the two columns that pay their runtime up front and keep
+paying per value -- 33.2 and 83.9 MiB for the same list, and the module's
+number is the one that says the linear-memory representation still has room.
 
 ## Adding a benchmark
 

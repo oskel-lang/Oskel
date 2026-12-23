@@ -471,11 +471,17 @@ def markdown(args, impls, times, failures):
     if versions:
         lines += ["", "Runtimes:", ""] + versions
     if PEAK:
-        lines += ["", "## Peak RSS", "",
-                  "Highest resident set of the timed run, in MiB, from the `maxrss`",
-                  "launcher (a `vfork` + `wait4`, so the number is the program's own).",
-                  "It is what a streaming program pays that a timing table cannot show:",
-                  "a value representation costs memory per live element, not per second.", "",
+        lines += ["", "## Peak resident memory", "",
+                  "Highest resident set of the timed run, in MiB. The `maxrss`",
+                  "launcher `vfork`s and `exec`s the program and reads `ru_maxrss`",
+                  "from `wait4`, so the number is the program's own and not a copy",
+                  "of the runner's page tables; the launcher is built `-static`",
+                  "because its own peak is the floor of every cell. It includes the",
+                  "runtime's start-up, so subtract the `startup` row before",
+                  "comparing the *work* of two managed runtimes, exactly as the",
+                  "timing table says. It is also what a timing table cannot show:",
+                  "a value representation costs memory per live element, not per",
+                  "second.", "",
                   "| benchmark | " + " | ".join(names) + " |",
                   "|---|" + "---|" * len(names)]
         for bench in args.only:
