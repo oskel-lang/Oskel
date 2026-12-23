@@ -25,6 +25,17 @@ fn cleanDir(path: string): void {
   }
 }
 
+// A failed operation words its message after the hosted builtin's
+// (``cannot remove '<path>'``); `pcall` is the only way to observe it, so the
+// parity fixture prints the text of every one.
+fn messageOf(action: function): string {
+  let result = pcall(action);
+  if (result.ok) {
+    return "<ok>";
+  }
+  return result.error.message;
+}
+
 // The VM, freestanding and hosted runs of this fixture run concurrently under
 // `ctest`, so each process takes its own directory with an atomic `makeDir`.
 fn _uniqueDir(): string {
@@ -93,6 +104,20 @@ fn main(): void {
   std.fs.writeText("b.txt", "two\n");
   std.fs.dir.makeDir("sub");
   print(std.fs.dir.listDir("."));
+
+  // A failed operation names the path, word for word with the hosted builtin.
+  print(messageOf(() => std.fs.open("missing.txt", "r")));
+  print(messageOf(() => std.fs.open("missing/x.txt", "w")));
+  print(messageOf(() => std.fs.open("missing/x.txt", "a")));
+  print(messageOf(() => std.fs.dir.makeDir("sub/deep/x")));
+  print(messageOf(() => std.fs.dir.removeDir("missing")));
+  print(messageOf(() => std.fs.dir.remove("missing.txt")));
+  print(messageOf(() => std.fs.dir.rename("missing.txt", "other.txt")));
+  print(messageOf(() => std.fs.dir.listDir("missing")));
+  print(messageOf(() => std.fs.dir.stat("missing")));
+  print(messageOf(() => std.fs.dir.changeDir("missing")));
+  print(messageOf(() => std.fs.readText("missing.txt")));
+  print(messageOf(() => std.fs.writeText("missing/x.txt", "x")));
 
   let info = std.fs.dir.stat("a.txt");
   print(info.size);

@@ -117,3 +117,13 @@ fn error0(): any { return error(); }
 fn error3(): any { return error("a", 1, 2); }
 print(reported(error0));
 print(reported(error3));
+
+// `assert()` takes one or two arguments and `panic()` zero or one. The count is
+// the whole check: with none the window's first slot was never written, and a
+// second `panic` argument was silently ignored instead of reported.
+fn assert0(): any { return assert(); }
+fn assert3(): any { return assert(true, "a", "b"); }
+fn panic2(): any { return panic(1, 2); }
+print(reported(assert0));
+print(reported(assert3));
+print(reported(panic2));

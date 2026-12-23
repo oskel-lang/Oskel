@@ -1158,7 +1158,13 @@ what is not true rather than reporting it as a caveat:
   `emitTypeQuoteFail` writes ` '<type>'` for a prefix that already names the
   condition, and `emitNoMemberFail` builds `type '<t>' has no member '<name>'`;
   the type name comes from the same table `type()` reads, so a pointer handle
-  reports `cstring`/`ptr`. `emitFailGotType` is the shared body, and a prefix
+  reports `cstring`/`ptr` and **a class instance reports its class, not `map`**.
+  That last half was missing in `emitTypeNameAppend` and `emitTypeNameOfTag`
+  (both answered `map` for every `AotTag::Map` while `type()` and the hosted
+  `Value::typeName` answered the class name), so `sin(Counter())` reported
+  `got 'map'` in an image and `got 'Counter'` on the VM; the two helpers now
+  read the map's `className` and fall back to `map` only for a plain literal.
+  `emitFailGotType` is the shared body, and a prefix
   blob must not carry its own `, got '` — the helper writes it, and a blob that
   did shipped a truncated message with no type and no closing quote. Every
   argument-type tail is converted: the builtins (`ord`, `chr`, `error`, `exit`,
