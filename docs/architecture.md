@@ -65,7 +65,7 @@ listed here wins.
 | what an image may contain | `include/bytecode_io.h` (`kOskcVersion`) |
 | what a C signature may be | `include/ffi_types.h` (`AbiCapabilities`) |
 | what a proto carries about types | `include/bytecode.h` (`TypeDesc`) |
-| exit codes | `README.md` "Exit codes", implemented in `src/frontend/cli.cpp` |
+| exit codes | `docs/getting-started.md` "Exit codes", implemented in `src/frontend/cli.cpp` |
 | the builtin vocabulary | `src/runtime/builtins.cpp` (`addNative`) |
 
 ### The engine and the compiler

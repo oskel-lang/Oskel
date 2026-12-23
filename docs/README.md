@@ -4,7 +4,10 @@
 
 | Page | What it covers |
 | --- | --- |
+| [Getting started](getting-started.md) | Install, build, run, the REPL, a first project and the examples. |
 | [Language reference](language.md) | Syntax and semantics implemented by the compiler and register-based VM. |
+| [Coming from Python, Lua or JavaScript](porting-from-python-lua-js.md) | The three semantics that surprise a dynamic-language programmer, and the diagnostics that help. |
+| [Features](features.md) | The whole surface, area by area, with a link to the reference that owns each part. |
 | [Oskel by Feature](tutorial.html) | Hands-on examples organized by language feature. |
 | [Printable tutorial](tutorial.pdf) | PDF edition of Oskel by Feature. |
 | [Native CLI tutorial](tutorial-cli.md) | Build and ship a command-line tool as a self-contained native binary. |
@@ -21,6 +24,13 @@
 | [SQLite](sqlite.md) | The low-level SQLite3 wrapper and its generated C bindings. |
 | [SQL text](sql.md) | Split, quote and build SQL statements without opening a database. |
 | [SDL3](sdl.md) | Internal bindings for windows, rendering, textures and events. |
+
+## Targets and ports
+
+| Page | What it covers |
+| --- | --- |
+| [Portability](portability.md) | The VM, native, WebAssembly and bare metal; cross-compilation and what each target can back. |
+| [Tools](tools.md) | The nine shipped executables and what each one is for. |
 
 ## Working on the engine
 

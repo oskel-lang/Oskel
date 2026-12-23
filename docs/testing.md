@@ -25,7 +25,33 @@ cd build && env -u OSKEL_MODULE_ROOT ctest --parallel 4
 
 The suite globs `tests/*.oskl`, `tests/errors/*.oskl` and `tests/filecheck/*.oskl`
 at **configure** time, so a new file needs `cmake -S . -B build` again before
-`ctest` sees it.
+`ctest` sees it. With a multi-config generator (for example Visual Studio) add
+`-C Release` to the `ctest` invocation.
+
+The same suites are available without CMake, through the helper scripts:
+
+Windows:
+
+```bat
+powershell -ExecutionPolicy Bypass -File tests\run.ps1
+powershell -ExecutionPolicy Bypass -File tests\run_compiler.ps1
+powershell -ExecutionPolicy Bypass -File tests\run_vm.ps1
+powershell -ExecutionPolicy Bypass -File tests\run_gc.ps1
+```
+
+Linux, macOS or MSYS2:
+
+```sh
+./tests/run.sh
+./tests/run_compiler.sh
+./tests/run_vm.sh
+./tests/run_gc.sh
+```
+
+The positive tests use `assert` and `assertEq`; a script exits with a non-zero
+code if any assertion fails. The tests in `tests/errors/` check compile-time
+and runtime errors: they declare the expected exit code on their first line
+with `// expect-exit: N`.
 
 ## GoogleTest (`tests/unit`)
 
