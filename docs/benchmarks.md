@@ -5,6 +5,17 @@ process included; the `startup` row is the process baseline to subtract. `fail` 
 implementation is installed and its output was wrong or it crashed -- the footnote names
 the reason -- and `n/a` that its runtime is not installed here.
 
+How a cell is timed: `benchmarks/run.py` starts the command with `posix_spawn`, reaps it
+with `wait4` and measures `time.perf_counter()` around the pair, so the engine, the C and
+C++ builds and every interpreter go through the same call, with stdout and stderr on
+temporary files. It is the whole process, and the median of the runs is what a cell
+reports. The `startup` row is an empty program that prints one line, so it is the cost of
+starting a process and writing once -- a static image lands under a millisecond, a
+dynamically linked C binary carries its loader, an interpreter its own initialisation.
+That row is the baseline to subtract, not a score: a row whose total is close to it
+measures start-up, not the workload. Where `wait4` does not exist (Windows) the runner
+falls back to `subprocess.run`, and timings are only comparable within one host.
+
 - measured: 2026-12-07 on AMD EPYC 9B14, Linux 6.8.0-1055-gke
 - engine: `/workspace/project/Oskel/build/oskel`
 
