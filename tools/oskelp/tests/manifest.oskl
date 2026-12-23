@@ -215,3 +215,47 @@ fn warnsOnUnknownAnnotationKeys(): void {
   expect(loaded.value.warnings == ["[annotations] unknown key 'bogus'"],
   "unexpected warnings: ${loaded.value.warnings}");
 }
+
+@Test
+fn readsAGitDependency(): void {
+  let path = fixture("gitdep",
+  "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\n\n[dependencies]\nutil = { git = \"https://example.com/util\", tag = \"v1.0.0\" }\n");
+  let loaded = manifest.load(path);
+  expect(loaded.ok, "expected the manifest to load: ${loaded.error}");
+  let record = loaded.value.deps["util"];
+  expect(record.kind == "git", "util is a Git dependency");
+  expect(record.git == "https://example.com/util", "the URL is kept");
+  expect(record.refKind == "tag", "the tag is the ref kind");
+  expect(record.ref == "v1.0.0", "the tag is kept");
+  expect(len(loaded.value.warnings) == 0, "git/tag are known keys: ${loaded.value.warnings}");
+}
+
+@Test
+fn readsAGitUrlString(): void {
+  let path = fixture("giturl",
+  "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\n\n[dependencies]\nutil = \"https://example.com/util.git\"\n");
+  let loaded = manifest.load(path);
+  expect(loaded.ok, "expected the manifest to load: ${loaded.error}");
+  expect(loaded.value.deps["util"].kind == "git", "a URL string is a Git dependency");
+  expect(loaded.value.deps["util"].refKind == "", "a URL string has no ref");
+}
+
+@Test
+fn rejectsAGitDependencyWithTwoRefs(): void {
+  let path = fixture("gitrefs",
+  "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\n\n[dependencies]\nutil = { git = \"https://example.com/util\", tag = \"v1\", branch = \"main\" }\n");
+  let loaded = manifest.load(path);
+  expect(!loaded.ok, "two refs must not load");
+  expect(loaded.error.contains("only one of 'rev', 'tag' and 'branch'"),
+  "unexpected error: ${loaded.error}");
+}
+
+@Test
+fn rejectsPathAndGitTogether(): void {
+  let path = fixture("gitpath",
+  "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\n\n[dependencies]\nutil = { path = \"../util\", git = \"https://example.com/util\" }\n");
+  let loaded = manifest.load(path);
+  expect(!loaded.ok, "path and git must not share a dependency");
+  expect(loaded.error == "dependency 'util' cannot name both 'path' and 'git'",
+  "unexpected error: ${loaded.error}");
+}

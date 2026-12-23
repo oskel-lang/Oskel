@@ -13,9 +13,12 @@ import std.path as path;
 import std.semver as semver;
 import std.toml;
 
-// A dependency record: `kind` is "path" or "registry"; `path` is the path as
-// written in the manifest, `req` the version requirement as written, and `raw`
-// is whichever of the two the lockfile spells in its `source` field.
+import oskelp.git;
+
+// A dependency record: `kind` is "path", "registry" or "git"; `path` is the
+// path as written in the manifest, `req` the version requirement as written,
+// `git` the repository URL, `refKind` one of "rev"/"tag"/"branch" and `ref`
+// its value. `raw` is whichever spelling the lockfile starts from.
 
 // A package (and dependency) name is an Oskel identifier: a letter or `_`,
 // then letters, digits and `_`.
@@ -63,15 +66,72 @@ fn _field(table: map, key: string, where: string): map {
   return {ok: true, error: "", value: value};
 }
 
+fn _gitRecord(name: string, url: string, table: map, raw: string): map {
+  var kind = "";
+  var ref = "";
+  for candidate in ["rev", "tag", "branch"] {
+    if (!table.has(candidate)) {
+      continue;
+    }
+    let value = table[candidate];
+    if (type(value) != "string" || len(value) == 0) {
+      return {ok: false, error: "dependency '${name}' '${candidate}' must be a non-empty string"};
+    }
+    if (kind != "") {
+      return {ok: false, error: "dependency '${name}' may name only one of 'rev', 'tag' and 'branch'"};
+    }
+    kind = candidate;
+    ref = value;
+  }
+  var version = "";
+  if (table.has("version")) {
+    let declared = table["version"];
+    if (type(declared) != "string" || len(declared) == 0) {
+      return {ok: false, error: "dependency '${name}' 'version' must be a non-empty string"};
+    }
+    if (!semver.isValid(declared)) {
+      return {ok: false, error: "dependency '${name}' version '${declared}' is not 'major.minor.patch'"};
+    }
+    version = declared;
+  }
+  return {
+    ok: true,
+    error: "",
+    value: {
+      kind: "git",
+      req: "",
+      path: "",
+      raw: raw,
+      version: version,
+      git: url,
+      refKind: kind,
+      ref: ref
+    }
+  };
+}
+
 fn _dependency(name: string, value: any): map {
   if (type(value) == "string") {
     if (len(value) == 0) {
       return {ok: false, error: "dependency '${name}' has an empty version requirement"};
     }
+    if (value.startsWith("git+") || git.looksLikeRepository(value)) {
+      return _gitRecord(name, value, {}, value);
+    }
     return {ok: true, error: "", value: {kind: "registry", req: value, path: "", raw: value, version: ""}};
   }
   if (type(value) == "map") {
     let target = value["path"];
+    let repository = value["git"];
+    if (type(target) == "string" && len(target) > 0 && type(repository) == "string") {
+      return {ok: false, error: "dependency '${name}' cannot name both 'path' and 'git'"};
+    }
+    if (type(repository) == "string") {
+      if (len(repository) == 0) {
+        return {ok: false, error: "dependency '${name}' 'git' must be a non-empty string"};
+      }
+      return _gitRecord(name, repository, value, repository);
+    }
     if (type(target) == "string" && len(target) > 0) {
       let declaredVersion = value["version"];
       var version = "";
@@ -101,7 +161,7 @@ fn _dependency(name: string, value: any): map {
       };
     }
   }
-  return {ok: false, error: "dependency '${name}' needs a 'path' or a 'version' requirement"};
+  return {ok: false, error: "dependency '${name}' needs a 'path', 'git' or a 'version' requirement"};
 }
 
 // The `[annotations]` table: the programs that process the model, in order, and
@@ -246,7 +306,8 @@ fn fromDocument(document: map, file: string): map {
       let record = declared[dependency];
       if (type(record) == "map") {
         for key in record.keys().sorted() {
-          if (key != "path" && key != "version") {
+          if (key != "path" && key != "version" && key != "git" && key != "rev"
+          && key != "tag" && key != "branch") {
             warnings.push("dependency '${dependency}' unknown key '${key}'");
           }
         }

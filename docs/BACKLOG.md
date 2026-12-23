@@ -1635,12 +1635,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     today because the AOT backend has no optimization level to select; a
     `--release` that changes nothing would be a cosmetic lie.
 
-19. **[P2]** Decide whether `oskelp` has a public registry. The local registry
-    now records a SHA-256 content hash per package in `oskel.lock` and verifies
-    it on every resolution (and requires it under `--locked`), so a lockfile
-    cannot silently resolve to different bytes. What remains is the public
-    network registry and its trust model (transport, signatures, who may
-    publish); keep `OSKEL_REGISTRY` explicitly local until that is decided.
+19. **[P2]** A public registry is now Git-backed: `OSKEL_REGISTRY` may name a
+    repository, `oskelp` clones it under `.oskel/registry`, and `search`/`info`
+    discover it. A Git dependency still lets any Oskel repository act as a
+    library, and the registry records a SHA-256 content hash per package that
+    every resolution verifies (and `--locked` requires). What remains is an
+    HTTP registry server and its trust model (TLS transport, signatures, who
+    may publish); `publish`/`yank` deliberately write only a local directory
+    until that is decided.
 55. **[P2]** Move the two remaining `tools/*.py` development scripts to
     Oskel. `backlog_numbers`, `backlog_dashboard`, `gen_unicode_case` and
     `prepare_ui_deps` already are (`docs/tooling-migration.md`), and each of

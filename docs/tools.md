@@ -132,6 +132,7 @@ export OSKEL="$PWD/build/oskel" OSKELC="$PWD/build/oskelc"
 ./build/oskelp new hello
 cd hello
 ../build/oskelp add utils --path ../utils  # ../utils is another package
+../build/oskelp add utils --git https://example.com/utils --tag v0.1.0
 ../build/oskelp add text                    # the latest registry release
 ../build/oskelp add json --version "^1.0.0"  # an explicit requirement
 ../build/oskelp run          # the VM, for the fast development loop
