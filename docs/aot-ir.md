@@ -802,6 +802,61 @@ emitter does not model (a value outside the frame, an upvalue other than
 net that turns a lifter/emitter disagreement into exit 65 instead of a
 mis-compiled image, not a row waiting to be implemented.
 
+### 13.9 The whole suite on the IR emitter, as landed
+
+`$OSKEL_IR_EMIT=1 ctest` used to abort before it reached the fixtures: two unit
+tests lowered a hand-built `Bytecode` the lift would not take, and four
+end-to-end checks compared two images whose trace or chunk result differed. The
+suite now passes **with the flag set** -- every registered test, 1625 of them
+today, the 155 corpus twins included -- which is the precondition for making
+the IR emitter the default (§13.2, phase 1 of the plan).
+
+Six gaps were real, and each one is a shape the bytecode emitter already had:
+
+* **`--inline-source-positions` carried no call chain.** The shadow stack is a
+  ring of `(name, line, column)` records, and only the bytecode body pushed one
+  (`emitTracePush`) and popped it (the epilogue's `traceTopSlot`). An IR body
+  emitted neither, so a failure reported its position and no `stack trace:`
+  -- and once the push was added, a `return`ed function kept its record and
+  every later failure listed it. Both calls are now in the IR body, at the same
+  two places the bytecode body has them: after the shared `bodyStart` label and
+  in the `Ret` row. The pcall restore needed no change: it is part of the
+  runtime prelude, which both emitters share.
+* **`Halt` discarded the chunk's result.** The bytecode body publishes R0 in
+  rax:rdx (`loadValue(cg, 0, ...)`) because `LoweredChunk::programEntry` returns
+  it and the unit tests read it; the IR row answered `nil`. The lift now gives
+  `Halt` the value of R0 as an operand (`emitLoad(0, in)`, omitted only for a
+  chunk with no registers), which also makes the shape survive `mem2reg`: the
+  operand is a use, so a promoted body still knows which value the chunk
+  leaves. The dump reads `halt %N`, and `emit_ir.cmake` accepts the optional
+  operand.
+* **A `JMP` to exactly `code.size()`.** The VM accepts it -- the pc runs past
+  the last instruction and the next dispatch is an implicit `return nil` -- and
+  the bytecode emitter lowers it, but the lift demanded a leader at that index
+  and failed with "branch target 1 is outside the code". The leaders pass now
+  skips it and the `JMP` row lowers to `Ret(nil)`. The conditional forms still
+  refuse it (no fixture needs them yet).
+* **The verifier demanded a position on every raising row.** A negative line is
+  the only impossible one: line 0 is a chunk with no source at all -- a
+  synthesized proto, a `Bytecode` a test built by hand -- and the bytecode
+  backend reports such a failure without a position too. `verify` now rejects
+  `line < 0`, and `emitSourcePosition` already skipped `line <= 0`.
+* **The invalid-`UNOP` diagnostic differed.** A selector outside the enum is a
+  corrupt chunk, not an uncovered row, so the IR emitter now throws the bytecode
+  backend's own sentence (`lowering: invalid UNOP selector N`) instead of a
+  generic refusal. `lower_test` asserts it once and both backends answer.
+* **Two counters measure a fast path of one emitter.** `LoweredChunk::
+  instanceBuilds` (the in-place field-builder fill, PHASE 14.15/14.17) and
+  `initInlines` (the trivial constructor write-out, PHASE 14.21) are incremented
+  by the bytecode body emitter only, and neither row exists in the IR emitter
+  yet. The tests that assert them now ask `irEmitterSelected()` -- the same
+  accessor `openImage` reads -- so a zero under the IR emitter reads as "not this
+  backend", not as a regression. The rows themselves are still missing; behaviour
+  is identical either way, and `native_build_ctor` pins it.
+
+`$OSKEL_IR_EMIT` is read through `irEmitterSelected()`, so an empty value and
+`"0"` mean off, and a test can ask which backend it is measuring.
+
 ## 14. Dumping the IR (`--emit-ir`)
 
 `oskelc --emit-ir <file.oskl> [-o <out>] [--promote] [--optimize] [--slots]`

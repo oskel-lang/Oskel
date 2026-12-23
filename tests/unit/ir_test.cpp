@@ -214,9 +214,29 @@ TEST(Ir, VerifierRejectsAnOperandDefinedLater) {
   EXPECT_THROW(oskel::native::ir::verify(module), oskel::native::ir::IrError);
 }
 
-TEST(Ir, VerifierRejectsARaisingInstructionWithoutAPosition) {
+TEST(Ir, VerifierRejectsARaisingInstructionWithANegativePosition) {
   IrModule module = oskel::native::ir::buildModule(compileLoose("print(1 + 2);\n"));
   oskel::native::ir::verify(module);
+  bool cleared = false;
+  for (IrFunction& function : module.functions) {
+    for (IrBlock& block : function.blocks) {
+      for (IrInst& inst : block.insts) {
+        if (inst.mayRaise && !cleared) {
+          inst.line = -1;
+          cleared = true;
+        }
+      }
+    }
+  }
+  ASSERT_TRUE(cleared);
+  EXPECT_THROW(oskel::native::ir::verify(module), oskel::native::ir::IrError);
+}
+
+// Line 0 is not a missing position: it is a chunk with no source at all -- a
+// synthesized proto, or a `Bytecode` a test built by hand -- and the bytecode
+// backend reports such a failure without a position too.
+TEST(Ir, VerifierAcceptsASyntheticRowWithoutAPosition) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose("print(1 + 2);\n"));
   bool cleared = false;
   for (IrFunction& function : module.functions) {
     for (IrBlock& block : function.blocks) {
@@ -229,7 +249,7 @@ TEST(Ir, VerifierRejectsARaisingInstructionWithoutAPosition) {
     }
   }
   ASSERT_TRUE(cleared);
-  EXPECT_THROW(oskel::native::ir::verify(module), oskel::native::ir::IrError);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
 }
 
 TEST(Ir, VerifierRejectsALoadWithoutAnAddress) {

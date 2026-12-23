@@ -379,6 +379,21 @@ struct FunctionBuilder {
         break;
       }
       case OpCode::JMP: {
+        if (in.jump == static_cast<int>(proto.code.size())) {
+          // The VM accepts a target of exactly `code.size()`: the pc runs past
+          // the last instruction and the next dispatch is an implicit
+          // `return nil`. There is no block to branch to, so lower the shape
+          // itself as that return.
+          Inst nil;
+          nil.op = Op::ConstNil;
+          nil.bc = bc;
+          nil.line = in.line;
+          nil.col = in.col;
+          inst.op = Op::Ret;
+          inst.operands = {emitResult(nil, Type::Dyn)};
+          emit(inst);
+          break;
+        }
         inst.op = Op::Br;
         inst.imm = branchTarget(in.jump, in);
         emit(inst);
@@ -550,6 +565,11 @@ struct FunctionBuilder {
       }
       case OpCode::HALT: {
         inst.op = Op::Halt;
+        // `HALT` ends the chunk by publishing its result -- R0 -- in rax:rdx;
+        // the process entry discards it and exits 0. The operand says which
+        // value that is, so a pass that rewrites the register keeps it exact. A
+        // chunk with no registers publishes nil.
+        if (!regAddr.empty()) inst.operands = {emitLoad(0, in)};
         emit(inst);
         break;
       }
@@ -597,11 +617,15 @@ struct FunctionBuilder {
     for (std::size_t i = 0; i < size; ++i) {
       const Instruction& in = proto.code[i];
       if (in.op == OpCode::JMP || in.op == OpCode::JMP_IF_FALSE || in.op == OpCode::JMP_IF_TRUE) {
-        if (in.jump < 0 || static_cast<std::size_t>(in.jump) >= size) {
+        // A target of exactly `size` is the VM's implicit `return nil` past the
+        // last instruction: it needs no leader. The plain `JMP` lowers to that
+        // return; the conditional forms do not accept it yet.
+        const bool pastEnd = in.op == OpCode::JMP && in.jump == static_cast<int>(size);
+        if (!pastEnd && (in.jump < 0 || static_cast<std::size_t>(in.jump) >= size)) {
           fail("branch target " + std::to_string(in.jump) + " is outside the code", fn.name,
                std::string(), static_cast<std::uint32_t>(i));
         }
-        leaders.push_back(static_cast<std::size_t>(in.jump));
+        if (!pastEnd) leaders.push_back(static_cast<std::size_t>(in.jump));
       }
       if ((in.op == OpCode::JMP || in.op == OpCode::JMP_IF_FALSE || in.op == OpCode::JMP_IF_TRUE ||
            in.op == OpCode::RETURN || in.op == OpCode::HALT) &&
@@ -2197,9 +2221,13 @@ void verify(const Module& module) {
             fail("operand value is outside the function", function.name, block.label, inst.bc);
           }
         }
-        if (raisesAtRuntime(inst.op) && inst.line <= 0) {
-          fail(std::string(opName(inst.op)) + " may raise but carries no source position",
-               function.name, block.label, inst.bc);
+        // A raising row is located so the report names where it failed, but a
+        // negative line is the only impossible one: line 0 is a chunk with no
+        // source at all (a synthesized proto, a hand-built `Bytecode`), and the
+        // bytecode backend reports such a failure without a position too.
+        if (raisesAtRuntime(inst.op) && inst.line < 0) {
+          fail(std::string(opName(inst.op)) + " carries a negative source position", function.name,
+               block.label, inst.bc);
         }
       }
       if (!isTerminator(block.insts.back().op)) {
