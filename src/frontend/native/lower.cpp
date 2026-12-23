@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <iostream>
 #include <map>
 #include <optional>
 #include <string>
@@ -5881,6 +5882,9 @@ void ProgramImage::checkImage() {
 
 void ProgramImage::openImage() {
   irBodies = std::getenv("OSKEL_IR_EMIT") != nullptr;
+  // Reported so the IR image gate can tell the emitter ran: two identical
+  // images prove nothing when the flag silently stopped being read.
+  if (irBodies) std::cerr << "oskelc: emitting from the IR (OSKEL_IR_EMIT)\n";
   // The entry prelude and the runtime share the program's code buffer, so
   // every `call` resolves through the emitter's labels: no linker, no
   // relocations.
