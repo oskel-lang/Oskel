@@ -465,6 +465,17 @@ on the other four is not a placement story on its own. What unblocks it is the
 instead of slots, a home stops competing with the frame traffic it was meant to
 remove. BACKLOG §6 item 69 records it.
 
+**The placement hypothesis was tested and did not hold.** Aligning every IR loop
+header to 16 bytes (`nop` padding in front of a label a backward branch targets)
+measures `arith` **95.7 -> 95.9 ms** over 9 repetitions, i.e. nothing, and the
+image keeps its size. The bytes do differ by a one-byte shift the experiment
+could not account for, which is reason enough to revert it rather than keep an
+effect nobody can name. So the 24-byte difference is not the story either, and
+what makes the homed image slower is still open. The remaining candidate is the
+one this section already names -- `bin` staging its operands out of slots -- and
+testing it needs the homing emitter built behind a flag, so that both variants
+come from one tree and one placement.
+
 What is left of the gap to the bytecode image is the per-*value* frame traffic
 (`bin` still reads both operands from their slots), which is the
 "whole-function register allocation" row above: a scan that homes *values*
