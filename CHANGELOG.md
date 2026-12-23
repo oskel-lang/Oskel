@@ -522,6 +522,18 @@ may change between minor versions.
   x86-64 object and image stay byte for byte.
 
 ### Fixed
+- **An arm64 Mach-O image read every global one page off.** `adrLong`
+  (`adrp` + `add`) patches both immediates from section offsets, so the
+  section has to start on a 4 KiB boundary; the ELF object has declared
+  `sh_addralign` 4096 since the builtins landed, and the Mach-O halves had
+  stayed at 16 -- the object's `__text` offset and `section_64.align`, the
+  executable's `__text` file offset, and each input's offset in
+  `linkRelocatableMachO`. An arm64 macOS image therefore computed every
+  string/global address up to 4095 bytes away and died with signal 11 on the
+  first `print` (`arm64_runtime_test`), while the Linux arm64 image under
+  qemu stayed green. All three are page-aligned on arm64 now, x86-64 is
+  untouched, and `link_macho_arm64_test`/`link_macho_test` pin the offsets and
+  the alignment field on every host, since both build the image on Linux too.
 - **A canonical member spelling compiled as a call and was rejected as a
   value.** `"12".parseIntAtByte(0)` resolved the alias, but
   `let f = "12".parseIntAtByte` was reported as `type 'string' has no member

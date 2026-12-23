@@ -678,8 +678,13 @@ static std::vector<std::uint8_t> buildMachOObject(
   const std::uint32_t segmentCommandSize = 72u + 80u * sectionCount;
   const std::uint32_t sizeofcmds = segmentCommandSize + 24u + 24u;
 
+  // arm64 `adrLong` patches `adrp`/`add` from section offsets, so the section
+  // must start on a 4 KiB boundary in every container that reads it -- the
+  // ELF object declares `sh_addralign` 4096 for the same reason. Without it a
+  // linked arm64 image computes every data address one page residue off.
+  const std::uint64_t textAlignment = arm64 ? 4096u : 16u;
   std::uint64_t textOffset = 32u + sizeofcmds;
-  textOffset = (textOffset + 15u) / 16u * 16u;
+  textOffset = (textOffset + textAlignment - 1u) / textAlignment * textAlignment;
   std::uint64_t cursor = textOffset + text.size();
   std::uint64_t constOffset = 0;
   if (hasConst) {
@@ -736,7 +741,7 @@ static std::vector<std::uint8_t> buildMachOObject(
   write64(out, 0);  // addr
   write64(out, text.size());
   write32(out, static_cast<std::uint32_t>(textOffset));
-  write32(out, 4);  // align: 2^4
+  write32(out, arm64 ? 12 : 4);  // align: 2^12 (page) on arm64, 2^4 otherwise
   write32(out, static_cast<std::uint32_t>(relocOffset));
   write32(out, static_cast<std::uint32_t>(externals.size()));
   write32(out, kTextAttributes);
@@ -807,7 +812,7 @@ static std::vector<std::uint8_t> buildMachOObject(
   write32(out, static_cast<std::uint32_t>(strtabOffset));
   write32(out, static_cast<std::uint32_t>(strtab.data.size()));
 
-  padTo(out, 16);
+  padTo(out, textAlignment);
   if (out.size() != textOffset) {
     throw std::logic_error("native/object: internal error, Mach-O header size mismatch");
   }

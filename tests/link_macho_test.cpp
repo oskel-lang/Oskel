@@ -326,7 +326,10 @@ void testRelocatableArm64() {
       linkHostedExecutable(std::vector<LinkInput>{{"merged.o", merged}}, options);
   const MachSection text = findSection(image, "__text");
   const MachSection stubs = findSection(image, "__stubs");
-  check(text.found && text.size == 20, "the arm64 executable carries both text blocks");
+  // Each input's text is page-aligned in an arm64 merge, because `adrLong`
+  // patched its `adrp`/`add` pairs from section offsets: 8 bytes of main, then
+  // helper one page later.
+  check(text.found && text.size == 4096 + 4, "the arm64 executable carries both text blocks");
   check(stubs.found && stubs.size == 12, "write still reaches a 12-byte arm64 stub");
   if (!text.found || !stubs.found) return;
   const auto branchTarget = [&](std::size_t at) {
@@ -335,7 +338,7 @@ void testRelocatableArm64() {
     if ((imm & 0x02000000) != 0) imm -= 0x04000000;
     return text.addr + at + static_cast<std::uint64_t>(static_cast<std::int64_t>(imm) * 4);
   };
-  check(branchTarget(0) == text.addr + 16, "the cross-object branch lands on helper");
+  check(branchTarget(0) == text.addr + 4096, "the cross-object branch lands on helper");
   check(branchTarget(4) == stubs.addr, "the import branch still lands on __stubs");
 }
 

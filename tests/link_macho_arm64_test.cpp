@@ -68,6 +68,7 @@ struct Section {
   std::uint64_t addr = 0;
   std::uint64_t size = 0;
   std::uint32_t offset = 0;
+  std::uint32_t align = 0;
   std::uint32_t reserved2 = 0;
 };
 
@@ -88,6 +89,7 @@ static Section findSection(const std::vector<std::uint8_t>& b, const char* segNa
           out.addr = read64(b, sect + 32);
           out.size = read64(b, sect + 40);
           out.offset = read32(b, sect + 48);
+          out.align = read32(b, sect + 52);
           out.reserved2 = read32(b, sect + 72);
           return out;
         }
@@ -334,7 +336,9 @@ static void testArm64RelocatableData() {
   const auto offsetOf = [&](std::size_t at) {
     return static_cast<std::uint64_t>((read32(image, at) >> 10) & 0xFFFu);
   };
-  const std::size_t secondText = textSection.offset + 16;  // 3 words aligned to 16
+  check(textSection.offset % 4096u == 0, "an arm64 Mach-O merge page-aligns __text");
+  check(textSection.align == 12u, "the merged __text declares 4 KiB alignment");
+  const std::size_t secondText = textSection.offset + 4096;  // each input page-aligned
   check(pageOf(textSection.offset) == (dataSection.addr & ~0xFFFull),
         "the first object's adrp names the page of __data");
   check(offsetOf(textSection.offset + 4) == (dataSection.addr & 0xFFFu),
@@ -400,8 +404,42 @@ static void testArm64UnwindExecutable() {
   check(uleb() == 0u, "the table is terminated");
 }
 
+// `adrLong` computes `adrp`/`add` from section offsets, so an arm64 image whose
+// `__text` starts mid-page hands every global read an address one page residue
+// off -- a segfault on the first `print`. The ELF object declares
+// `sh_addralign` 4096 for this and `build_arm64_linux` runs it under qemu; the
+// Mach-O half needs the same rule, and it is pinned here because this test runs
+// on every host.
+static void testArm64TextPageAlignment() {
+  std::vector<std::uint8_t> text;
+  put32(text, 0xD65F03C0);  // ret
+  std::vector<ExternalRef> refs;
+  std::vector<LinkInput> inputs = {
+      {"only", buildRelocatableObject(Target::macArm64(), text, {}, refs, {{"main", 0}}, {},
+                                      {1, 2, 3, 4, 5, 6, 7, 8})}};
+
+  LinkOptions options;
+  options.target = Target::macArm64();
+  const std::vector<std::uint8_t> image = linkMachOExecutable(inputs, options);
+  const Section textSection = findSection(image, "__TEXT", "__text");
+  check(textSection.found, "an arm64 image has __TEXT,__text");
+  if (!textSection.found) return;
+  check(textSection.offset % 4096u == 0, "arm64 __text starts on a 4 KiB boundary");
+  check(textSection.addr % 4096u == 0, "arm64 __text is mapped page-aligned");
+  check(textSection.align == 12u, "arm64 __text declares 4 KiB alignment");
+
+  const std::vector<std::uint8_t> object =
+      buildRelocatableObject(Target::macArm64(), text, {}, {}, {{"main", 0}}, {}, {1, 2, 3, 4});
+  const Section objectText = findSection(object, "__TEXT", "__text");
+  check(objectText.found, "an arm64 object has __TEXT,__text");
+  if (!objectText.found) return;
+  check(objectText.offset % 4096u == 0, "the arm64 object page-aligns __text");
+  check(objectText.align == 12u, "the arm64 object declares 4 KiB alignment");
+}
+
 int main() {
   testArm64Executable();
+  testArm64TextPageAlignment();
   testArm64Relocatable();
   testArm64DataReferences();
   testArm64RelocatableData();
