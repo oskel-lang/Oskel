@@ -1142,3 +1142,16 @@ compile does not build it and the shipped image is unchanged.
 * AOT support: this is the AOT; arm64 and WASM join in phase 4.
 * Platforms: Linux, Windows, macOS; x86-64 first, then arm64 and WASM. No
   user-visible surface, so no editor or packaging change.
+
+**What the escape signed up for.** A lifted fixture is run through the escape
+too, so the bytecode emitter's own optimisations are on the hook for the whole
+corpus -- and one of them was wrong. `promotedLoops` plans a value per
+*register* (`docs/aot-ir.md` §12.6's predecessor), so a local the body declares
+(`let x = i * 2`) or assigns from a folded constant (`x = 7`, `let y = 7`) got no
+value at all: `DECLLOCAL` and `SETLOCAL` from a `LOADK` wrote nothing the next
+`GETLOCAL` read, and the loop then accumulated a stale value -- or, when the
+declaration was never read, never advanced its counter and did not terminate.
+Both shapes are now refused by `promotedLoops` (the loop keeps the unpromoted
+path, which is correct), and `tests/native_build_loop_local.oskl` pins them
+through the VM, the IR image and the escape; its two images carry a `TIMEOUT`
+because the defect's symptom is a hang, not a wrong number.
