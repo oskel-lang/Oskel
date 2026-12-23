@@ -75,14 +75,16 @@ if(NOT ir_out STREQUAL reference)
 endif()
 
 # A row outside the slice is refused with the exit code the CLI documents for a
-# lowering failure, and the reason names it. A class whose method table is
-# shared (no `init`) stores unbound bodies, and that is the row §13.2 records as
-# unlowered. Two earlier samples graduated -- an array literal became a
-# supported row in slice 2 and a capturing closure in slice 3 -- so this check
-# is what keeps a refusal from becoming a mis-compiled image when a slice grows.
+# lowering failure, and the reason names it. `args()` is the row §13.2 records as
+# unlowered: its slot is reserved by the runtime and filled from the process
+# command line, which the IR path has no binding for yet. Four earlier samples
+# graduated -- an array literal became a supported row in slice 2, a capturing
+# closure in slice 3, a variadic proto in slice 4 and a shared class's unbound
+# method body in slice 5 -- so this check is what keeps a refusal from becoming
+# a mis-compiled image when a slice grows.
 set(unsupported "${BUILD_DIR}/${FIXTURE}-unsupported.oskl")
 file(WRITE "${unsupported}"
-  "class Counter {\n  value: int = 0;\n\n  fn bump(): int {\n    return self.value + 1;\n  }\n}\n\nlet c = Counter();\nprint(c.bump());\n")
+  "let argv = args();\nprint(len(argv) > 0);\n")
 file(REMOVE "${BUILD_DIR}/${FIXTURE}-unsupported")
 execute_process(
   COMMAND "${CMAKE_COMMAND}" -E env "OSKEL_IR_EMIT=1" "${OSKEL_EXE}" build -o

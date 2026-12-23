@@ -13613,6 +13613,7 @@ void emitArityFail(CodeGen& cg, CodeGen::Label label, CodeGen::Label failDynamic
 void emitTypeNameAppend(CodeGen& cg, CodeGen::Label sbAppend, std::int32_t tagSlot,
                         std::int32_t payloadSlot, std::int32_t builderSlot) {
   CodeGen::Label asPtr = cg.newLabel();
+  CodeGen::Label asMap = cg.newLabel();
   CodeGen::Label asCString = cg.newLabel();
   CodeGen::Label emit = cg.newLabel();
 
@@ -13621,6 +13622,11 @@ void emitTypeNameAppend(CodeGen& cg, CodeGen::Label sbAppend, std::int32_t tagSl
     const DataBlob* blob;
   };
   const TypeNameBlobs& names = *gMsgText.names;
+  // A class instance reports its class name, so the map case cannot be one of
+  // the constant cases below: it reads the name out of the receiver's header,
+  // exactly as `type()` and `class 'X' has no field` do. Reporting "map" here
+  // was a divergence a program observes through `pcall`
+  // (`sin() expects a number argument, got 'Counter'`).
   const Case cases[] = {
       {kTagNil, names.nil},
       {kTagBool, names.boolValue},
@@ -13629,7 +13635,6 @@ void emitTypeNameAppend(CodeGen& cg, CodeGen::Label sbAppend, std::int32_t tagSl
       {kTagDouble, names.doubleValue},
       {kTagStr, names.str},
       {kTagArray, names.array},
-      {kTagMap, names.map},
       {kTagFunc, names.func},
       {kTagUnbound, names.func},
       {kTagRange, names.range},
@@ -13643,6 +13648,8 @@ void emitTypeNameAppend(CodeGen& cg, CodeGen::Label sbAppend, std::int32_t tagSl
   cg.movFromMem(Rax, Rbp, tagSlot);
   cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagPtr));
   cg.jcc(Jcc::Eq, asPtr);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kTagMap));
+  cg.jcc(Jcc::Eq, asMap);
   for (const Case& c : cases) {
     CodeGen::Label next = cg.newLabel();
     cg.cmpImm32(Rax, static_cast<std::int32_t>(c.tag));
@@ -13651,6 +13658,23 @@ void emitTypeNameAppend(CodeGen& cg, CodeGen::Label sbAppend, std::int32_t tagSl
     cg.bind(next);
   }
   OSKEL_TYPE_NAME(names.nil);
+
+  // A map's class name is stored in its header as an `AotString*`; a plain map
+  // has none and keeps the constant "map".
+  CodeGen::Label plainMap = cg.newLabel();
+  cg.bind(asMap);
+  cg.movFromMem(Rax, Rbp, payloadSlot);
+  cg.movFromMem(Rax, Rax, kTableClassNameOffset);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, plainMap);
+  cg.movFromMem(Rdx, Rax, 0);  // the class name's byte length
+  cg.movReg(Rsi, Rax);
+  cg.addImm32(Rsi, static_cast<std::int32_t>(kStringDataOffset));
+  cg.movFromMem(Rdi, Rbp, builderSlot);
+  cg.callLabel(sbAppend);
+  cg.jmp(emit);
+  cg.bind(plainMap);
+  OSKEL_TYPE_NAME(names.map);
 
   cg.bind(asPtr);
   cg.movFromMem(Rax, Rbp, payloadSlot);

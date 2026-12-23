@@ -1469,22 +1469,31 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     binds a fresh cell; `load`/`store` go through it). The variadic slice came
     last and added no IR instruction (§13.6): the packing stays in the shared
     entry (`packRest`), the prologue writes the array into the last parameter
-    slot, and only the fixed parameters are copied out of the window. Over the
-    419 fixtures this host runs on the VM, 288 print identically, 134 are
-    refused by name with exit 65 and none diverges; the unbound class method
-    body (63), `args` (7) and the 64 backend refusals that fire without
-    `$OSKEL_IR_EMIT` at all are what is left. The corpus
-    sweep that measured this is what found two defects the slice's own fixture
+    slot, and only the fixed parameters are copied out of the window. The
+    runtime slice's first row has landed (§13.7): the body of a method a shared
+    method table stores -- the receiver on the hidden local the bytecode path
+    uses (a cell when a nested closure captures it), `upval.get`/`set` over it,
+    and a `MemberGet` whose result feeds exactly one `Call` fused onto
+    `oskel_bound_call` (an `Unbound` entry is callable no other way, and the
+    fusion is what keeps a bound call allocation-free). Over the 419 fixtures
+    this host runs on the VM, 352 print identically, 7 are refused by name with
+    exit 65 (`args()`) and none diverges; the 64 backend refusals that fire
+    without `$OSKEL_IR_EMIT` at all are the other 64 of the 484 files the sweep
+    reads. The corpus
+    sweep that measured this is what found three defects the slice's own fixture
     could not see: the x86-64 string binder table was two names short of
     `include/native/methods.h` (the selector fallthrough answered
-    `parseIntAt`/`parseDoubleAt` with `byteSlice`'s body, in *both* engines) and
+    `parseIntAt`/`parseDoubleAt` with `byteSlice`'s body, in *both* engines),
     `inferExprType` checked a member's raw name against the builtin vocabulary,
-    so a canonical spelling compiled as a call and was rejected as a value.
-    Both are fixed, and `check_method_parity` now reads the four x86-64 binder
-    tables as well. Windows is refused until the IR bodies publish their
-    `.pdata` ranges. What is left is the rest of the rows, then the gate the
-    contract asks for: the 142 parity fixtures and the 254 `native_build_*`
-    files green with the flag on.
+    so a canonical spelling compiled as a call and was rejected as a value, and
+    the AOT type tail reported `map` where the VM reports the instance's class
+    name (both engines' images, observable through `pcall`). All three are
+    fixed, `check_method_parity` now reads the four x86-64 binder tables as well,
+    and `tests/native_build_runtime_error_messages.oskl` pins the class name.
+    Windows is refused until the IR bodies publish their `.pdata` ranges. What
+    is left is `args()`, the builtin seeds, then the gate the contract asks for:
+    the 142 parity fixtures and the 254 `native_build_*` files green with the
+    flag on.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 

@@ -505,9 +505,9 @@ not cover yet:
    the cell a captured local lives in (done, §13.5).
 4. **variadic slice** -- a proto whose last parameter packs the extras, with the
    arity guard the bytecode path words (done, §13.6).
-5. **runtime slice** -- an unbound class method body, `args` and the rest of the
-   builtin seeds; gate: the corpus, which is where the contract above starts to
-   apply.
+5. **runtime slice** -- an unbound class method body (landed, §13.7), `args`
+   and the rest of the builtin seeds; gate: the corpus, which is where the
+   contract above starts to apply.
 
 A row the current slice does not implement is a **dedicated message and exit
 65**, never a mis-compiled image: that is the same rule the bytecode backend
@@ -704,6 +704,73 @@ parameter at all, the rest array indexed, measured, iterated, summed and
 printed, a variadic method on a class instance, a variadic proto whose closure
 captures both a fixed parameter and its rest array, and a variadic function
 called from inside a `map` callback.
+
+### 13.7 The runtime slice: an unbound class method body, as landed
+
+The fifth slice lowers the body of a method a **shared** method table stores.
+Such a table keeps *unbound* bodies (`AotTag::Unbound`): entered without a
+closure, because the receiver is handed to them as an argument so that one body
+serves every instance of the class. The lift needed no new instruction for this
+either; the work was the frame and the call, and the second half is the one
+worth reading first.
+
+* **A member call is fused, because an unbound entry is only callable that
+  way.** The bytecode backend fuses `GETTABLE` + `CALL` (`fusedMemberCalls`) and
+  reaches `oskel_bound_call`, which calls a method body directly and hands every
+  other member to `oskel_call`. An IR `MemberGet` whose result feeds exactly one
+  `Call` -- no other operand, no store, no return -- is that same shape, and the
+  emitter replaces the pair with `bound_call`: receiver in `rdi:rsi`, name in
+  `rdx:rcx`, count in `r8`, the argument window's address in `r9` and `r10` = 0
+  whenever the program has an inline cache the helper would otherwise park into.
+  Lowering the pair as `member.get` + `call` is what the emitter did until this
+  slice, and it **cannot** work for a shared class: `member.get` answers a bound
+  closure (it has no receiver to hand a body), and `oskel_call` refuses an
+  `Unbound` value -- the program died with `cannot call a value of type
+  'function'` on its first method call. The fusion also restores the bytecode
+  path's allocation-free bound call, which the IR was paying a closure for on
+  every `xs.push(i)`.
+* **The receiver is a hidden local, not an upvalue.** The prologue keeps the
+  `rdx:rcx` the caller passed, in the local `numLocals` -- one past the declared
+  ones, the index the bytecode path uses -- and `localSlotOffset` addresses it.
+  `upval.get 0`/`upval.set 0` read and write that local, and any other upvalue
+  index is refused by name (a shared body has exactly one). The frame reserves
+  `numLocals + 1` local slots even though the IR homes every ordinary local in a
+  value, because the slot has to be *inside* the frame: with the region sized 0
+  the store landed below `rsp`, the first call the body made overwrote it, and
+  `self` read back as `nil` (`cannot set a field on a value of type 'nil'`).
+* **A captured receiver lives in a cell.** A nested closure whose upvalue 0 is
+  the parent's `self` (`!inParentLocal`) makes the hidden local a captured slot,
+  so the prologue allocates the cell with `cellNew` and a `closure` re-exports
+  that cell -- the same two paths a declared captured local takes.
+* **The builder still caches its table.** The frame carries the shared table's
+  cache slot, `ret` publishes the freshly built map into it (payload first, tag
+  last) and the prologue reads it back before the arity guard, answering the
+  cached table without running the body. A class whose method is read as a
+  value, or which has a parent, keeps the per-instance table and is untouched.
+
+Measured over the corpus after this slice: **352 print identically, 7 are refused
+by name and 0 diverge**. The 63 unbound-body refusals of slice 4 are gone; the
+seven left are `args()`. The 64 hosted-only refusals (`std.thread`, `dlopen`,
+`std.internal.net`, `export fn`, `std.clib`, an unresolved `extern "C"` symbol,
+an asm diagnostic) still fire without `$OSKEL_IR_EMIT`, so they are not rows
+this slice could graduate.
+
+The gate gains `ir_emitter_shared_class`: a method that reads `self` and one
+that mutates it, a method calling another method of the same instance, a nested
+closure that captures `self`, a class with `init` and one without, two instances
+(so the shared table cannot leak fields between them), a construction loop that
+answers the cache, a parent class and a method read as a value (both keep the
+per-instance table), and a method named `length`. The harness's "row outside the
+slice" sample moved to `args()`, which is the next row and still refused.
+
+**A defect this slice found.** The corpus sweep showed one divergence that was
+*not* the IR's: the AOT type tail (`emitTypeNameAppend`) reported `map` for a
+class instance where the VM reports the class name, so
+`sin() expects a number argument, got 'Counter'` came out as `... got 'map'` in
+a native binary -- bytecode-emitted or IR-emitted alike. The map case now reads
+the class name out of the receiver's header, exactly as `type()` and
+`class 'X' has no field` already did, and
+`tests/native_build_runtime_error_messages.oskl` pins it on both engines.
 
 ## 14. Dumping the IR (`--emit-ir`)
 

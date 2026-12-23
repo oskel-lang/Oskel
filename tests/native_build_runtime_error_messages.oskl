@@ -169,6 +169,22 @@ expectExact(() => panic(42), "42");
 expectExact(() => panic(nil), "nil");
 expectExact(() => panic(), "panic");
 
+// A class instance is a map whose header carries its class name, so the type
+// tail reports the class and not "map": `type()` does, and the message has to
+// agree with it. Reporting "map" was a divergence only a `pcall` observes.
+class Counter {
+  count: int;
+
+  fn init(): void {
+    self.count = 0;
+  }
+}
+
+expectExact(() => floor(Counter()), "floor() expects a number argument, got 'Counter'");
+expectExact(() => [1].map(Counter()), "map() must be a function, got 'Counter'");
+expectExact(() => Counter()["x"], "cannot index a class instance; use .field");
+expectPrefix(() => 1 < Counter(), "cannot compare 'int' with");
+
 // Cancelling something that is not a Future is a scheduler error (PHASE
 // 11.2.5b). The check lives in the generated prelude, so the wording comes from
 // `panic` on both engines and must agree byte for byte.

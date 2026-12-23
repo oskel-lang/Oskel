@@ -457,6 +457,16 @@ may change between minor versions.
   bytecode-emitted image for 288 of the corpus's fixtures (213 before), with
   none diverging and every unlowered row still refused by name with exit 65.
   Still no user-visible change: the flag is internal and off by default.
+### Fixed
+- **A native binary reported `map` where the VM reports the class name.** The
+  AOT type tail behind `, got '<type>'`, `'<type>'` and
+  `cannot compare 'int' with '<type>'` read the tag alone, so an instance of
+  `class Counter` came out as `sin() expects a number argument, got 'map'` in
+  every emitted image while the VM answered `'Counter'`. A map's class name now
+  comes from the receiver's header, exactly as `type()` and
+  `class 'X' has no field` already read it, and
+  `tests/native_build_runtime_error_messages.oskl` pins the wording on both
+  engines.
 
 ### Deprecated
 - **`trait` in favour of `interface`, and `extern "C" fn` in favour of
