@@ -283,6 +283,18 @@ fn verifyLock(rootDir: string, resolution: map, pins: map): map {
           error: "the lockfile source for '${name}' is '${pinned.source}', but the manifest resolves it to '${wanted.source}'"
         };
       }
+      if (pinned.checksum == "") {
+        return {
+          ok: false,
+          error: "the lockfile has no checksum for '${name}'; run `oskelp build` once without --locked to add it"
+        };
+      }
+      if (pinned.checksum != wanted.checksum) {
+        return {
+          ok: false,
+          error: "the registry content of '${name}' does not match oskel.lock: expected ${pinned.checksum}, got ${wanted.checksum}"
+        };
+      }
     } else {
       return {ok: false, error: "the lockfile source for '${name}' is neither a path nor a registry source"};
     }

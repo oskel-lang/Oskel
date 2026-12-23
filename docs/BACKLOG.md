@@ -1486,6 +1486,28 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `.pdata` ranges, which is the last named refusal the emitter carries. What
     is left is the gate the contract asks for: the 142 parity fixtures and the
     254 `native_build_*` files green with the flag on.
+    The first optimization slice of §12 has landed on top of it
+    (`docs/aot-ir.md` §12.4): `refineTypes` proves a value `int` from its
+    definitions, reaching through a promotion slot with an optimistic
+    must-analysis so that `acc = acc + i` types the slot it writes, and an
+    operand pair it proves reaches `emitIntArith`/`emitIntCompare`'s `provenInt`
+    row instead of the helper's tag compares. It is worth ~2% on `arith` (97 ->
+    95.6 ms, median of 11, on top of §12.3's hoisting) and nothing measurable on
+    the other rows, which is expected: the tag compares are two of the four
+    memory ops a value's slot still costs.
+    The promotion-slot homes were built and are **parked** (§12.5):
+    `planSlotHomes` answers which two proven-`int` slots could live in
+    `rbx`/`r12`, but an emitter that consumed the answer lost ground once §12.3
+    landed -- `arith` 107.7 ms against 95.7 with the slots left in memory, the
+    other four rows unchanged -- so the analysis ships and the emitter does not
+    use it. What unblocks it is the `bin` operand half of the register plan:
+    while `bin` still reads both operands from their slots, a home competes with
+    the traffic it was meant to remove. Reproduce by wiring
+    `irHomes`/`homedRegister` into `emitIrBody` and `restoresSaved` into the
+    prologue; the fixture and the `ir_test` cases for the analysis are in place.
+    What is left of the gap to the bytecode image (6.6 ms on `arith`) is that
+    per-*value* frame traffic -- the "whole-function register allocation" row of
+    §12, a scan that homes values rather than slots.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
@@ -1622,12 +1644,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     today because the AOT backend has no optimization level to select; a
     `--release` that changes nothing would be a cosmetic lie.
 
-19. **[P2]** Decide whether `oskelp` has a public registry. If it does, the
-    lockfile must record a content hash per package before `oskelp` is called
-    stable, or two builds of one lockfile can resolve to different bytes. If it
-    does not, say so in `docs/oskelp.md` and keep `OSKEL_REGISTRY` explicitly
-    local. The local registry already publishes and yanks; the missing decision
-    is the trust model, not the code.
+19. **[P2]** Decide whether `oskelp` has a public registry. The local registry
+    now records a SHA-256 content hash per package in `oskel.lock` and verifies
+    it on every resolution (and requires it under `--locked`), so a lockfile
+    cannot silently resolve to different bytes. What remains is the public
+    network registry and its trust model (transport, signatures, who may
+    publish); keep `OSKEL_REGISTRY` explicitly local until that is decided.
 55. **[P2]** Move the two remaining `tools/*.py` development scripts to
     Oskel. `backlog_numbers`, `backlog_dashboard`, `gen_unicode_case` and
     `prepare_ui_deps` already are (`docs/tooling-migration.md`), and each of
