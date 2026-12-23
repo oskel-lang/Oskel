@@ -1,0 +1,6 @@
+// The arm64 lowering refuses the number-at-a-byte-offset pair by name: the
+// destination has no scanner for a sign, digits, a fraction and an exponent
+// yet, and answering the VM's "has no member" for a method the vocabulary does
+// implement would be a divergence rather than a gap. `oskel build` must report
+// it and exit 65, never emit an image. BACKLOG §6 item 28 carries the gap.
+print(" 12".parseIntAtByte(1), "2.5".parseDoubleAtByte(0));

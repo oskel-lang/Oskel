@@ -456,6 +456,9 @@ struct Runtime {
   Encoder::Label strStartsWith;
   Encoder::Label strEndsWith;
   Encoder::Label strIndexOf;
+  Encoder::Label strByteAt;       // (s, index) -> (tag Int, byte)
+  Encoder::Label strByteIndexOf;  // (s, byte, start) -> (tag Int, offset|-1)
+  Encoder::Label strByteSlice;    // (s, start, end) -> (tag Str, AotString*)
   Encoder::Label strRepeat;
   Encoder::Label strReverse;
   Encoder::Label strTrim;
@@ -510,6 +513,8 @@ struct Runtime {
   Message strBoundsFail;
   Message methodUnsupported;
   Message repeatNegative;
+  Message byteAtIndexOutOfRange;
+  Message byteIndexOfByteInRange;
   Message repeatLarge;
   Message strIndexTypeFail;
   Message upperArity;
@@ -2410,6 +2415,150 @@ std::size_t emitStringIndexOf(Encoder& e, const Runtime& rt, Encoder::Label labe
   e.ldpPost(29, 30, 31, 2);
   e.ret();
   return 0;
+}
+
+// x0 = receiver, x1 = byte offset -> (x0 tag Int, x1 byte). The offset is a
+// *byte* offset, like every `byte*` accessor, and the VM's sentence is the one
+// `pcall` observes.
+void emitStringByteAt(Encoder& e, const Runtime& rt, Encoder::Label label) {
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.movReg(19, 0);  // receiver
+  e.movReg(20, 1);  // index
+  e.ldrUoff(21, 19, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  Encoder::Label outOfRange = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.movz(9, 0);
+  e.cmpReg(20, 9);
+  e.bCond(Encoder::Lt, outOfRange);
+  e.cmpReg(20, 21);
+  e.bCond(Encoder::Ge, outOfRange);
+  e.addImm(10, 19, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.addReg(10, 10, 20);
+  e.ldrb(11, 10, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.movReg(1, 11);
+  e.b(done);
+  e.bind(outOfRange);
+  emitFailCall(e, rt.fail, rt.byteAtIndexOutOfRange);
+  e.bind(done);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+}
+
+// x0 = receiver, x1 = byte, x2 = start -> (x0 tag Int, x1 offset or -1). A byte
+// outside 0..255 fails; a start below zero counts from zero and one at or past
+// the end answers -1, both as the VM answers them.
+void emitStringByteIndexOf(Encoder& e, const Runtime& rt, Encoder::Label label) {
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.movReg(19, 0);  // receiver
+  e.movReg(20, 1);  // byte
+  e.movReg(21, 2);  // start
+  Encoder::Label badByte = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  Encoder::Label notFound = e.newLabel();
+  e.movz(9, 0);
+  e.cmpReg(20, 9);
+  e.bCond(Encoder::Lt, badByte);
+  e.movz(9, 255);
+  e.cmpReg(20, 9);
+  e.bCond(Encoder::Gt, badByte);
+  e.movz(9, 0);
+  Encoder::Label startOk = e.newLabel();
+  e.cmpReg(21, 9);
+  e.bCond(Encoder::Ge, startOk);
+  e.movReg(21, 9);
+  e.bind(startOk);
+  e.ldrUoff(22, 19, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.cmpReg(21, 22);
+  e.bCond(Encoder::Ge, notFound);
+  e.addImm(9, 19, static_cast<std::uint32_t>(kAotStringDataOffset));
+  Encoder::Label scan = e.newLabel();
+  Encoder::Label found = e.newLabel();
+  e.bind(scan);
+  e.cmpReg(21, 22);
+  e.bCond(Encoder::Ge, notFound);
+  e.addReg(10, 9, 21);
+  e.ldrb(11, 10, 0);
+  e.cmpReg(11, 20);
+  e.bCond(Encoder::Eq, found);
+  e.addImm(21, 21, 1);
+  e.b(scan);
+  e.bind(found);
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.movReg(1, 21);
+  e.b(done);
+  e.bind(notFound);
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.movImm64(1, static_cast<std::uint64_t>(-1));
+  e.b(done);
+  e.bind(badByte);
+  emitFailCall(e, rt.fail, rt.byteIndexOfByteInRange);
+  e.bind(done);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+}
+
+// x0 = receiver, x1 = start, x2 = end -> (x0 tag Str, x1 AotString*). The bounds
+// clamp instead of failing, exactly as the VM's `byteSlice` does, and the copy
+// is the one `strSliceCopy` already performs.
+void emitStringByteSlice(Encoder& e, const Runtime& rt, Encoder::Label label) {
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.movReg(19, 0);  // receiver
+  e.movReg(20, 1);  // start
+  e.movReg(21, 2);  // end
+  e.ldrUoff(22, 19, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.movz(9, 0);
+  Encoder::Label startNotNegative = e.newLabel();
+  Encoder::Label startNotPastEnd = e.newLabel();
+  e.cmpReg(20, 9);
+  e.bCond(Encoder::Ge, startNotNegative);
+  e.movReg(20, 9);
+  e.bind(startNotNegative);
+  e.cmpReg(20, 22);
+  e.bCond(Encoder::Le, startNotPastEnd);
+  e.movReg(20, 22);
+  e.bind(startNotPastEnd);
+  Encoder::Label endNotNegative = e.newLabel();
+  Encoder::Label endNotPastEnd = e.newLabel();
+  e.cmpReg(21, 9);
+  e.bCond(Encoder::Ge, endNotNegative);
+  e.movReg(21, 9);
+  e.bind(endNotNegative);
+  e.cmpReg(21, 22);
+  e.bCond(Encoder::Le, endNotPastEnd);
+  e.movReg(21, 22);
+  e.bind(endNotPastEnd);
+  Encoder::Label endNotBeforeStart = e.newLabel();
+  e.cmpReg(21, 20);
+  e.bCond(Encoder::Ge, endNotBeforeStart);
+  e.movReg(21, 20);
+  e.bind(endNotBeforeStart);
+  e.movReg(0, 19);
+  e.movReg(1, 20);
+  e.movReg(2, 21);
+  e.bl(rt.strSliceCopy);
+  e.movReg(1, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagStr));
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
 }
 
 // x0 = receiver, x1 = count -> (x0 tag, x1 payload). Negative counts and a
@@ -10971,6 +11120,69 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             e.bl(rt.strChars);
             emitStore(e, ins.a, 0, 1);
             e.b(done);
+          } else if (name == "byteAt") {
+            if (ins.b != 1) failArity("byteAt", "1 argument", ins.b);
+            e.ldrUoff(10, kRegFileBase, slot(ins.a + 1));
+            e.cmpImm(10, static_cast<std::uint32_t>(kTagInt));
+            Encoder::Label argOk = e.newLabel();
+            e.bCond(Encoder::Eq, argOk);
+            e.ldrUoff(11, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            failType("byteAt", "an integer index", 10, 11);
+            e.bind(argOk);
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            e.bl(rt.strByteAt);
+            emitStore(e, ins.a, 0, 1);
+            e.b(done);
+          } else if (name == "byteIndexOf") {
+            if (ins.b < 1 || ins.b > 2)
+              failArity("byteIndexOf", "between 1 and 2 arguments", ins.b);
+            e.ldrUoff(10, kRegFileBase, slot(ins.a + 1));
+            e.cmpImm(10, static_cast<std::uint32_t>(kTagInt));
+            Encoder::Label byteOk = e.newLabel();
+            e.bCond(Encoder::Eq, byteOk);
+            e.ldrUoff(11, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            failType("byteIndexOf", "an integer byte", 10, 11);
+            e.bind(byteOk);
+            e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            if (ins.b == 2) {
+              e.ldrUoff(10, kRegFileBase, slot(ins.a + 2));
+              e.cmpImm(10, static_cast<std::uint32_t>(kTagInt));
+              Encoder::Label startOk = e.newLabel();
+              e.bCond(Encoder::Eq, startOk);
+              e.ldrUoff(11, kRegFileBase, slot(ins.a + 2) + kSlotPayload);
+              failType("byteIndexOf", "an integer start", 10, 11);
+              e.bind(startOk);
+              e.ldrUoff(2, kRegFileBase, slot(ins.a + 2) + kSlotPayload);
+            } else {
+              e.movz(2, 0);
+            }
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.bl(rt.strByteIndexOf);
+            emitStore(e, ins.a, 0, 1);
+            e.b(done);
+          } else if (name == "byteSlice") {
+            if (ins.b != 2) failArity("byteSlice", "2 arguments", ins.b);
+            e.ldrUoff(10, kRegFileBase, slot(ins.a + 1));
+            e.cmpImm(10, static_cast<std::uint32_t>(kTagInt));
+            Encoder::Label startTyped = e.newLabel();
+            e.bCond(Encoder::Eq, startTyped);
+            e.ldrUoff(11, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            failType("byteSlice", "an integer start", 10, 11);
+            e.bind(startTyped);
+            e.ldrUoff(10, kRegFileBase, slot(ins.a + 2));
+            e.cmpImm(10, static_cast<std::uint32_t>(kTagInt));
+            Encoder::Label endTyped = e.newLabel();
+            e.bCond(Encoder::Eq, endTyped);
+            e.ldrUoff(11, kRegFileBase, slot(ins.a + 2) + kSlotPayload);
+            failType("byteSlice", "an integer end", 10, 11);
+            e.bind(endTyped);
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            e.ldrUoff(2, kRegFileBase, slot(ins.a + 2) + kSlotPayload);
+            e.bl(rt.strByteSlice);
+            emitStore(e, ins.a, 0, 1);
+            e.b(done);
           } else if (name == "upper" || name == "lower") {
             if (ins.b != 0) {
               emitMethodArityFail(e, rt, ins.b, name == "upper" ? rt.upperArity : rt.lowerArity);
@@ -11325,6 +11537,12 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             e.movz(9, static_cast<std::uint16_t>(kTagArray));
             emitStore(e, ins.a, 9, 0);
             e.b(done);
+          } else if (name == "parseIntAt" || name == "parseDoubleAt") {
+            // A number read at a byte offset scans a sign, digits, a fraction
+            // and an exponent before it parses; the destination refuses the
+            // pair by name rather than answering the VM's "has no member" for a
+            // method the vocabulary does implement.
+            throw LoweringError("arm64: string method '" + name + "' is not lowered yet");
           } else {
             e.b(unsupported);
           }
@@ -14739,6 +14957,9 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   rt.strStartsWith = e.newLabel();
   rt.strEndsWith = e.newLabel();
   rt.strIndexOf = e.newLabel();
+  rt.strByteAt = e.newLabel();
+  rt.strByteIndexOf = e.newLabel();
+  rt.strByteSlice = e.newLabel();
   rt.strRepeat = e.newLabel();
   rt.strReverse = e.newLabel();
   rt.strTrim = e.newLabel();
@@ -14956,6 +15177,13 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   emitStringAffix(e, rt.strStartsWith, false);
   emitStringAffix(e, rt.strEndsWith, true);
   emitStringIndexOf(e, rt, rt.strIndexOf);
+  rt.byteAtIndexOutOfRange =
+      addMessage(e, blobs, std::string(native::messages::kByteAtIndexOutOfRange));
+  emitStringByteAt(e, rt, rt.strByteAt);
+  rt.byteIndexOfByteInRange =
+      addMessage(e, blobs, std::string(native::messages::kByteIndexOfByteMustBeIn0255));
+  emitStringByteIndexOf(e, rt, rt.strByteIndexOf);
+  emitStringByteSlice(e, rt, rt.strByteSlice);
   const auto repeatMallocs = emitStringRepeat(e, rt, rt.strRepeat);
   const std::size_t reverseMalloc = emitStringReverse(e, rt.strReverse);
   emitDecodeCodePoint(e, rt.decodeCodePoint);
