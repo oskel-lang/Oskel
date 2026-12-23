@@ -34,7 +34,7 @@
 
 // The snippets in this suite predate the strict signature rule (BACKLOG item
 // 43), so they compile loose; the rule itself is covered by `compiler_test`
-// (`testStrictIsTheDefault`) and by `oskelc.strict_types`.
+// (`testStrictIsTheDefault`) in `compiler_test`.
 Bytecode compileLoose(const StmtPtr& program) {
   Compiler compiler;
   compiler.setStrictTypes(false);

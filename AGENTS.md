@@ -212,6 +212,20 @@ what is not true rather than reporting it as a caveat:
   The suite globs `tests/*.oskl` and `examples/*.oskl` at **configure time**, so
   a new example or test needs `cmake -S . -B build` again before `ctest` picks
   it up (the build alone will not).
+- The three Oskel tools (`bindgen`, `oskelp`, `oskeldoc`) are **native images**,
+  not launchers: `oskel_add_native_tool` in `CMakeLists.txt` drives
+  `tools/build_native_tool.cmake`, which runs this build's `oskel build
+  <main.oskl> --mode hosted --linker own`. The image lives at `build/<tool>`,
+  so `./build/oskeldoc` keeps working; the build rule is `<tool>_native` and
+  the path is the CMake variable `<tool>_EXE`, because a custom target named
+  exactly like its output makes Ninja claim one file twice. The bootstrap
+  (`tools/tool_main.cpp`) is only the fallback for a host the hosted backend
+  cannot emit for (arm64 macOS today; BACKLOG §20 item 56). A tool that starts
+  the VM on a supported host is a regression.
+- `bindgen`, `oskelp` and `oskeldoc` find their engine through `$OSKEL` and
+  `$OSKELC` or `PATH`; an installed package puts them in the same `bin`, and
+  the CTest commands and `tests/run_oskelp_case.cmake` name the engine
+  explicitly. Do not make a test rely on `build/` being on `PATH`.
 - An example is a **program, not a snippet**: `examples.<name>` runs it on the VM
   and `oskel.build_examples` builds it for the native target, so an example that
   the AOT backend rejects (a closure reading a local declared later resolves to a
@@ -332,14 +346,17 @@ what is not true rather than reporting it as a caveat:
   opcodes) and exits 65 without writing a binary; it never emits a
   mis-compiled one.
 - `oskelp` (`tools/oskelp`) is implemented in Oskel. The `oskelp` executable is
-  a launcher (`tools/tool_main.cpp`, compiled as `oskelp` with
-  `OSKEL_TOOL_OSKELP`) that finds `oskel` and the source tree and runs
-  `oskel --no-jit tools/oskelp/src/oskelp/main.oskl`; there is no C++ copy of
-  the project manager. A command-line change lands in
+  that program compiled to a hosted AOT image by the engine
+  (`tools/build_native_tool.cmake`, `--mode hosted --linker own`); it does not
+  start the VM and does not read a source tree. There is no C++ copy of the
+  project manager. A command-line change lands in
   `tools/oskelp/src/oskelp/main.oskl`; `oskelp.oskl_suite` runs the package
-  suite through the launcher, `oskelp.oskl_native` builds the same program with
-  `oskel build --mode hosted` and runs the suite through that image where the
-  AOT backend can run, and `oskelp.end_to_end` drives the whole workflow. Its
+  suite through the native image, `oskelp.oskl_native` rebuilds the image with
+  `oskel build --mode hosted` and runs the suite through it, and
+  `oskelp.end_to_end` drives the whole workflow. On a host where the hosted
+  backend cannot emit a runnable image (arm64 macOS today) CMake keeps the old
+  launcher (`tools/tool_main.cpp`, `OSKEL_TOOL_OSKELP`) as the fallback named
+  in BACKLOG §20 item 56. Its
   `tools/oskelp/tests/*.oskl` are globbed at **configure** time like the rest.
   Probe `build/oskelp <command> ...` before changing a message: the suite pins
   the wording, and one failure is worded differently per command. An unknown
@@ -1425,7 +1442,18 @@ what is not true rather than reporting it as a caveat:
   and a builder with no fields keep their code. `LoweredChunk::instanceBuilds`
   counts the fast path because the difference is invisible in behaviour, which
   is why `lower_test` asks the counter and `tests/native_build_ctor.oskl` the
-  output.
+  output. **Both emitters fill in place** (docs/aot-ir.md §13.11): the analysis
+  reads the bytecode shape, so the IR body runs the same
+  `emitFieldBuilderBody` -- it takes the destination store as a callable --
+  found by the bytecode position the `NewTable` was lifted from, and both
+  increment the counter. The same holds for the constructor prologue
+  (`$setClass` as two header stores, a trivial `init` written out) and for the
+  two inline caches: the field cache (PHASE 14.14) and the dispatch cache
+  (PHASE 14.13) are emitted by the IR body too, from the per-site slot plan
+  `layoutGlobals` already made, so `classes` is at parity with the bytecode
+  image instead of 3.7x behind it. The dispatch check must be emitted *before*
+  the helper's registers are set up: it loads the receiver into `rdx:rcx`,
+  which is where `bound_call` reads the method name.
 - A `class` is parser sugar (DEVELOPMENT.md PHASE 6.8), and the AOT backend
   builds the method table **once** for a class it can prove is uniform: the
   constructor body is exactly the desugared shape (`NEWTABLE` entries,
@@ -1604,21 +1632,33 @@ name -- which is also why the grammar needs no new entry. An implicit `any` ->
 narrow assignment is still unchecked; that is the remaining half of BACKLOG item
 43(c), not a bug in the cast.
 
-**The signature rule is the default (BACKLOG item 43).** Every compile rejects
-a user-written `fn` or lambda whose parameter or return type is not spelled out,
-and the error names `any` as the escape. Two things keep a file that predates
-the rule compiling, and both are greppable: a `// oskel: loose-types` line in
-the leading comment block, which the file carries itself, and `--loose-types`
-on any driver for one run. `--strict-types` ignores the marker, so CI can
-measure the migration while the marker still exists. A module's own marker
-applies to its own file only: `std` is migrated file by file, so a strict
-program imports a loose module and vice versa.
+**An annotated local travels with the proto, keyed by its scope's instruction
+range (PHASE 7h, BACKLOG item 42a).** `Bytecode::localTypes` holds one
+`LocalTypeRange` per annotated `let`/`var`: the slot, the instruction that
+writes the binding and one past the last instruction of the owning scope. A slot
+is reused by sibling scopes with different types, so the slot alone never names
+a binding -- the range does, and a consumer asks "what did the author declare
+for this slot at this instruction?". An *unannotated* local records nothing: its
+type is the compiler's inference, not a contract. The table is a hint like
+`paramTypes` (the VM ignores it and the code is byte-identical), it is written
+as `.oskc` v12, and its reader validates every slot and span, so a hand-edited
+table is a clean error. What remains of item 42 is the first consumer and the
+proof it needs.
 
-Order of the remaining work (BACKLOG items 42 and 43): annotated *locals*
-(scope-aware slots — a slot is reused by sibling scopes, so a `slot -> type` map
-is wrong), then the first consumer (an unboxed prologue and a direct call for an
-all-scalar signature), then dropping the `loose-types` escape once `std` and the
-corpus are clean.
+**The signature rule is unconditional (BACKLOG item 43).** Every compile
+rejects a user-written `fn` whose parameter or return type is not spelled out,
+and the error names `any` as the escape. There is no flag and no file-level
+marker: `--strict-types`/`--loose-types` and the `// oskel: loose-types` line
+were removed once `std` and the corpus were clean, and an imported module is
+compiled under the same rule as the file that imports it. Only
+`Compiler::setStrictTypes(false)` remains, for the C++ fixtures' snippets and a
+compiler-injected prelude; it is not a user surface. A lambda keeps inferring
+its parameters from context.
+
+Order of the remaining work (BACKLOG items 42 and 43): the first consumer of the
+local table (an unboxed prologue and a direct call for an all-scalar signature),
+then the rule for locals itself (item 43b) and the "no silent dynamic" mode
+(item 43c).
 
 ## Benchmarks
 
@@ -2459,16 +2499,15 @@ corpus are clean.
   earlier samples). A slice that has to refuse a row puts its sample back and
   removes it when the row lands.
 - **The suite is green under both emitters: `ctest` and `OSKEL_IR_EMIT=1 ctest`
-  each pass every registered test** (1625 and 1625 today), and that is the gate
+  each pass every registered test** (1629 and 1629 today), and that is the gate
   to keep green. Which backend ran is read through `irEmitterSelected()` -- one
-  place, two variables -- so a test that measures a *bytecode-only* fast path
-  asks instead of reading a zero as a regression, and it runs in the
-  `lower_test.bytecode`/`freestanding_test.bytecode` entries, which set the
-  escape. The four shapes that first failed there and the reason each one
-  existed are `docs/aot-ir.md` §13.9; two of them are still missing as
-  *optimizations* in the IR emitter (the in-place field-builder fill and the
-  trivial-constructor write-out, both counters in `lower_test`), and behaviour
-  is identical without them.
+  place, two variables. `lower_test`'s `instanceBuilds`/`initInlines` are
+  asserted **once, in both emitters**, because the IR body fills the field
+  builder and writes the trivial `init` out too (§13.11); a fast path that
+  stops being emitted in one emitter fails there. `freestanding_test` still runs
+  twice (`freestanding_test.bytecode` sets the escape) because it compares the
+  image `programEntry` publishes. The four shapes that first failed under the
+  IR and the reason each one existed are `docs/aot-ir.md` §13.9.
 - **The corpus twin covers the escape, not the IR.** `oskel.build_binary_<f>`
   is the IR and `oskel.build_binary_bytecode_<f>` is the same harness with
   `$OSKEL_BYTECODE_EMIT=1`; `tests/build_binary.cmake` asserts on stderr which
@@ -3222,8 +3261,10 @@ corpus are clean.
   unused declaration is harmless. The WebAssembly backend rejects a *used* one
   with `asm function '<name>' is only available for x86-64 native targets` and
   exit 65; an unused one binds `nil` and builds.
-- `.oskc` is version 11: version 11 adds the optional documentation model after
-  the chunk, version 10 the two arena-scope opcodes, version 9 the asm explicit
+- `.oskc` is version 12: version 12 adds the declared type of every annotated
+  local with the instruction range of the scope that owns it (PHASE 7h,
+  BACKLOG item 42a), version 11 the optional documentation model after the
+  chunk, version 10 the two arena-scope opcodes, version 9 the asm explicit
   memory width, version 8 the asm scaled index register and scale, version 7
   the asm label definitions and the label operand kind, version 6 the
   channel/thread runtime tables, version 5 the resolved callback parameter
@@ -3479,11 +3520,11 @@ What still couples the three trees, and what that costs:
   writer so a normal compile keeps the erasure contract
   (`tests/docs_erasure.cmake`, `bytecode_io_test`).
 - `oskeldoc` is written in Oskel (`tools/oskeldoc/src/oskeldoc/*.oskl`) and the
-  executable is the same shared bootstrap `oskelp` uses (`tools/tool_main.cpp`
-  + `tools/tool_launcher.h`, compiled with `OSKEL_TOOL_OSKELDOC`): it finds
-  `oskel` and the source tree and runs `oskel --no-jit <main.oskl> <args>`. There is **no second
-  parser**: the tool asks `oskel --docs-json` for each module and renders the
-  model. Adding a declaration kind means, in one change: a `DocComment doc` on
+  executable is that program compiled to a hosted AOT image, like `oskelp`;
+  the old bootstrap (`OSKEL_TOOL_OSKELDOC`) is only the arm64 fallback. There is
+  **no second parser**: the tool asks `oskel --docs-json` for each module and
+  renders the model; it finds the engine on `PATH` or in `$OSKEL`. Adding a
+  declaration kind means, in one change: a `DocComment doc` on
   its AST node, the attach in the parser, the emit in `docs.cpp`, the section
   in `tools/oskeldoc/src/oskeldoc/markdown.oskl`, and a line in
   `tests/docs_test.cpp` and `tests/docs/docs_sample.oskl`.
@@ -3506,14 +3547,15 @@ What still couples the three trees, and what that costs:
   checked-in tree, and the `std_docs` test (`tests/check_std_docs.cmake`)
   re-renders it and compares every page, so an edited comment that was not
   regenerated fails, and so does a page no module produces any more. Regenerate
-  it with `./build/oskeldoc --out docs/std std`. Every packaging format ships
-  `oskeldoc` and `share/oskeldoc/src`, beside `oskelp`; the launcher resolves
-  the source tree the same way, and the CMake configure step refuses a version
-  drift between `tools/oskeldoc/src/oskeldoc/main.oskl` and
-  `include/version.h`.
+  it with `./build/oskeldoc --out docs/std std` (`OSKEL=build/oskel` when
+  `build/` is not on `PATH`). Every packaging format ships `oskeldoc` and
+  `share/oskeldoc/src`, beside `oskelp`; the image reads the engine from
+  `PATH`/`$OSKEL`, the source tree is for the suite, and the CMake configure
+  step refuses a version drift between `tools/oskeldoc/src/oskeldoc/main.oskl`
+  and `include/version.h`.
 - Tests: `docs_test` (lexer normalization, attachment, JSON), `oskel.docs_json`
   (the CLI shape and `-o`/stdout equivalence), `oskel.docs_erasure` (the text
-  is not in the image) and `oskeldoc.end_to_end` (the launcher, Markdown,
+  is not in the image) and `oskeldoc.end_to_end` (the image, Markdown,
   JSON, `--out`, `--strict` and usage errors). The last two are portable and
   run on every platform the engine builds on.
 
@@ -3720,11 +3762,12 @@ What still couples the three trees, and what that costs:
 - `bindgen` (the C binding generator, `docs/bindgen.md`) is a second executable
   shipped beside `oskel`. The implementation is Oskel
   (`tools/bindgen/src/bindgen/`), like `oskelp` and `oskeldoc`; the executable
-  is a launcher that runs `oskel --no-jit <main.oskl>`. It links no engine
-  code, and `nm build/oskel | grep bindgen` stays empty. Every packaging format
-  must ship it (`/usr/bin/bindgen`, `/usr/local/bin/bindgen`,
-  `{app}\bin\bindgen.exe`) *and* `share/bindgen/src`, or the tool cannot run
-  from the installed prefix. `ffi.oskl` mirrors
+  is that program compiled to a hosted AOT image (`--linker own`), not a
+  launcher. It links no engine code, and `nm build/oskel | grep bindgen` stays
+  empty. Every packaging format must ship it (`/usr/bin/bindgen`,
+  `/usr/local/bin/bindgen`, `{app}\bin\bindgen.exe`) *and*
+  `share/bindgen/src` for the project suite; the image needs no source tree.
+  `ffi.oskl` mirrors
   `isKnownTypeName`/`isIntegerTypeName` from `src/frontend/ast.h` so the
   vocabulary it emits cannot drift from the compiler's; keep that the single
   source of truth.
@@ -3855,8 +3898,10 @@ What still couples the three trees, and what that costs:
   `--native` is given, `oskelp test [<filter>]` runs
   `tests/**/*.oskl` (all of them, or those whose path or `@Test` name matches)
   and exits 101 when one fails, `oskelp bench [<filter>]` times
-  `benches/**/*.oskl` the same way, and `oskelp metadata` emits the JSON graph
-  for tooling without materialising `.oskel/deps`.
+  `benches/**/*.oskl` the same way, `oskelp fmt [--check]` runs `oskel-fmt` over
+  every `.oskl` source in the package except `target/`, `.oskel/` and `.git/`
+  (every member at a workspace root, or `--package`), and `oskelp metadata`
+  emits the JSON graph for tooling without materialising `.oskel/deps`.
   `oskelp build` (and `run --native`) is **cached** in
   `target/.oskelp/<name>/`: the compiler writes the files it read with
   `oskelc --deps-file <file>` (one absolute path per line, the root source

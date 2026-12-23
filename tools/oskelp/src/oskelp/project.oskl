@@ -95,13 +95,16 @@ fn _overrideVariable(name: string): string {
   if (name == "oskelld") {
     return "OSKELLD";
   }
+  if (name == "oskel-fmt") {
+    return "OSKEL_FMT";
+  }
   return "";
 }
 
-// `$OSKEL`/`$OSKELC`/`$OSKELLD` win, then the directory of the compiler the
-// launcher named (the installed tools sit together), then `PATH`. A program
-// built with the AOT backend cannot read its own argv[0], so there is no
-// "beside me" probe.
+// `$OSKEL`/`$OSKELC`/`$OSKELLD`/`$OSKEL_FMT` win, then the directory of the
+// compiler this image was pointed at (the installed tools sit together), then
+// `PATH`. A program built with the AOT backend cannot read its own argv[0], so
+// there is no "beside me" probe.
 /** Finds `name` beside the compiler or on `PATH`. */
 fn findTool(name: string): string {
   let variable = _overrideVariable(name);
@@ -109,17 +112,17 @@ fn findTool(name: string): string {
   if (override != "") {
     return override;
   }
-  if (name == "oskelld") {
-    for companion in ["OSKELC", "OSKEL"] {
-      let value = process.env(companion);
-      let directory = value == "" ? "" : path.dirname(value);
-      if (directory == "") {
-        continue;
-      }
-      let candidate = path.join(directory, name + executableSuffix());
-      if (fs.exists(candidate)) {
-        return candidate;
-      }
+  // The installed tools sit together, so a tool beside the engine is the one
+  // this `oskelp` was built with. The PATH search is the installed case.
+  for companion in ["OSKELC", "OSKEL"] {
+    let value = process.env(companion);
+    let directory = value == "" ? "" : path.dirname(value);
+    if (directory == "") {
+      continue;
+    }
+    let candidate = path.join(directory, name + executableSuffix());
+    if (fs.exists(candidate)) {
+      return candidate;
     }
   }
   for directory in _pathEntries() {

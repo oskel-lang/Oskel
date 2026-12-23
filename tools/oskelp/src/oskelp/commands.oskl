@@ -1165,6 +1165,71 @@ fn commandClean(manifestPath: string): int {
   return 0;
 }
 
+// Every `.oskl` file a package owns, relative to its directory. `target/` and
+// `.oskel/` are generated and `.git/` is not source, so none is handed to the
+// formatter; a processor outside `src/` is a source too.
+fn _packageSources(directory: string): array {
+  let selected = [];
+  for entry in dirs.walk(directory) {
+    if (dirs.isDir(entry) || path.extension(entry) != ".oskl") {
+      continue;
+    }
+    let relative = path.relative(directory, entry);
+    let parts = path.split(relative);
+    let top = len(parts) > 0 ? parts[0] : "";
+    if (top == "target" || top == ".oskel" || top == ".git") {
+      continue;
+    }
+    selected.push(relative);
+  }
+  selected.sort();
+  return selected;
+}
+
+/** Formats the selected members, or checks them with `check`. */
+fn commandFmt(manifestPath: string, check: bool, packageName: string): int {
+  let tool = project.findTool("oskel-fmt");
+  if (tool == "") {
+    report("cannot find 'oskel-fmt'; set $OSKEL_FMT or put it on PATH");
+    return kFailure;
+  }
+  let loaded = workspace.load(manifestPath);
+  if (!loaded.ok) {
+    report(loaded.error);
+    return kIoError;
+  }
+  workspace.reportWarnings(loaded.value);
+  let selected = workspace.selectMembers(loaded.value, packageName);
+  if (!selected.ok) {
+    report(selected.error);
+    return kFailure;
+  }
+  var status = 0;
+  for member in selected.value {
+    let sources = _packageSources(member.dir);
+    if (len(sources) == 0) {
+      print("${member.name}: no .oskl files");
+      continue;
+    }
+    let count = len(sources);
+    let noun = count == 1 ? "file" : "files";
+    print("${check ? "checking" : "formatting"} ${member.name} (${count} ${noun})");
+    let arguments = check ? ["--check"] : ["-w"];
+    for source in sources {
+      arguments.push(source);
+    }
+    let code = project.run(tool, arguments, {}, member.dir);
+    if (code != 0) {
+      status = code;
+      continue;
+    }
+    print(check
+    ? "${member.name}: ${count} ${noun} already formatted"
+    : "formatted ${member.name} (${count} ${noun})");
+  }
+  return status;
+}
+
 /** Copies the package into the registry. */
 fn commandPublish(manifestPath: string, packageName: string, registryPath: string): int {
   let loaded = workspace.load(manifestPath);

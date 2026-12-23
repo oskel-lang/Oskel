@@ -232,7 +232,7 @@ observable behaviour.
 | `mem2reg` | `slotTypes` for locals | **done** (§12.1): every slot nothing outside the function can observe becomes a value, with `phi` where the value depends on the path |
 | constant folding + copy propagation + DCE | `foldedConstants`, `keepsCarryPair` | **done** (§12.2), in the emitter's pipeline |
 | compare-branch fusion | reverted attempt | needs dominance, which the IR has |
-| whole-function register allocation | `RegisterPlan`, `PromotedLoop` | **not started** (§12.5): `planSlotHomes` is the two-slot analysis and it is parked, measured as a loss; a real allocator needs the `Home` seam and a pool wider than `rbx`/`r12` |
+| whole-function register allocation | `RegisterPlan`, `PromotedLoop`, `planBlockRegisters` | **started** (§12.6): the block half -- a proven `int`/`bool` in one caller-saved register while its block emits no call, which is `arith` 95.9 -> 55.9 ms; a whole-function allocator still needs the `Home` seam and spilling, and §12.5's two-slot homes stay parked |
 | LICM | — | **started** (§12.3): the operand-free half -- a constant or a global read moves into the loop's preheader (`arith` 132.8 -> 98.0 ms). An invariant *computation*, a member read and a tag check need the operands hoisted first, so they are the next round |
 | tag-check elimination | `provenInt` per operand pair | **done** for `int` (§12.4): an operand pair the proof types reaches the inline body without its tag compares |
 | promotion-slot homes | `PromotedLoop`'s register file | `planSlotHomes` answers which two slots could live in `rbx`/`r12`; the emitter does not use it yet -- measured, it loses once §12.3 hoists (§12.5) |
@@ -465,10 +465,72 @@ on the other four is not a placement story on its own. What unblocks it is the
 instead of slots, a home stops competing with the frame traffic it was meant to
 remove. BACKLOG §6 item 69 records it.
 
+**The placement hypothesis was tested and did not hold.** Aligning every IR loop
+header to 16 bytes (`nop` padding in front of a label a backward branch targets)
+measures `arith` **95.7 -> 95.9 ms** over 9 repetitions, i.e. nothing, and the
+image keeps its size. The bytes do differ by a one-byte shift the experiment
+could not account for, which is reason enough to revert it rather than keep an
+effect nobody can name. So the 24-byte difference is not the story either, and
+what makes the homed image slower is still open. The remaining candidate is the
+one this section already names -- `bin` staging its operands out of slots -- and
+testing it needs the homing emitter built behind a flag, so that both variants
+come from one tree and one placement.
+
 What is left of the gap to the bytecode image is the per-*value* frame traffic
 (`bin` still reads both operands from their slots), which is the
 "whole-function register allocation" row above: a scan that homes *values*
 rather than slots.
+### 12.6 The block register plan (`planBlockRegisters`)
+
+Every value in the slot form still has a 16-byte frame slot, and `bin`/`cmp` read
+their operands out of it: in `arith`'s loop body a value costs a store at its
+definition and two loads at every use, so an iteration is ~18 memory operations
+around three adds. The bytecode path has no such tax -- its `PromotedLoop` keeps
+the whole loop in registers -- and that is the 14x between the two images.
+
+`planBlockRegisters` closes the cheapest part of that gap without an allocator:
+a value lives in **one caller-saved register** when
+
+* the type proof (§12.4) says `Int` or `Bool`, so the register carries the
+  payload and the tag is the constant the proof implies,
+* every use of it is in its own defining block, and
+* the block emits **no call** into the runtime.
+
+The third rule is the whole design. A call clobbers every caller-saved register,
+so the block is the unit of allocation: there is no spilling, only eligibility,
+and a block that holds a call keeps every value in its slot exactly as before.
+The pool is `r9`/`r10`/`r11` -- `rax`/`rdx` are the result pair, `rdi`/`rsi`/`rcx`
+the operand pairs, `r8` a helper selector, and `rbp`/`r13`/`r14`/`r15` the frame,
+the arena and the globals. Because the pool is caller-saved, **nothing is saved
+in the prologue**: the frame, the unwind record and every image without an
+eligible block stay byte for byte what they were (the parked slot homes of §12.5
+paid two `push`es and a `pop` for the same idea, which is why they lost).
+
+An operand in a register is read where it stands: `emitIntArith`/
+`emitIntCompare` take the place instead of a slot, and a proven operand that is
+already in a register reaches the inline body with no load at all (`lhsInRegs`/
+`rhsInRegs`). `Div`/`Mod`, the shifts, `Pow` and the bitwise forms keep their
+selector call, so the zero-divisor and count guards are untouched.
+
+**Measured** (median of 11, `OSKEL_IR_EMIT` on, the two images differing only in
+the plan):
+
+| Fixture | before | after | |
+|---|---|---|---|
+| `arith` | 95.9 ms | **55.9 ms** | 1.72x, image 178 082 -> 177 986 bytes |
+| `classes` | 61.8 ms | 60.6 ms | byte-identical image (its hot blocks call) |
+| `arrays` | 12.2 ms | 12.1 ms | byte-identical |
+| `fib` | 20.5 ms | 20.5 ms | byte-identical |
+| `strings` | 15.3 ms | 15.3 ms | byte-identical |
+
+What it does not cover is the loop-carried pair: `arith`'s `%7`/`%8` are loaded
+in the header block and read in the body block, so they stay in their slots and
+each iteration still loads them twice. Extending the plan to a whole **call-free
+region** -- the same rule, with the block boundary replaced by "no call on any
+path from the definition to the use" -- is the next round, and it is also what
+unblocks §12.5's slot homes (a promotion slot in a call-free region needs no
+save either).
+
 ## 13. Lowering the IR to x86-64
 
 The contract is the one `DEVELOPMENT.md` §3.2 already states, restated per IR
@@ -1034,6 +1096,136 @@ escape is what reproduces the historical freestanding image byte for byte, and
 the default image of that program is the IR one, which carries no positions
 either but is not the historical bytes.
 
+A pin clears the other spelling (`tests/build_binary.cmake` passes
+`--unset=<the other>` to `cmake -E env`). Without it, a suite run as
+`OSKEL_BYTECODE_EMIT=1 ctest` reaches the IR twin with the escape still in the
+environment, the twin builds the bytecode image and fails on the emitter it was
+supposed to pin -- which is exactly what happened the first time the escape was
+swept, and why the twin asserts the emitter rather than trusting the flag.
+
+### 13.11 The class fast paths, as landed
+
+The flip made the IR the default while the IR still called `member.get` /
+`member.set` for every field and `bound_call` without a cache for every method,
+so the row that measures what a class costs fell off a cliff: `classes` went
+from 17.5 ms (the bytecode image, `docs/benchmarks.md`) to **64.7 ms**, a 3.7x
+regression that the suite could not see, because every parity fixture compares
+*output* and every fixture printed the right one.
+
+Four rows of the bytecode body emitter now have an IR counterpart, and each one
+is reached through the same analysis the bytecode emitter uses -- the analyses
+read the **bytecode** shape, which is emitter-independent, and the IR
+instructions they cover are found by the bytecode position they were lifted
+from (`ir::Inst::bc`):
+
+* **The field inline cache (PHASE 14.14).** `member.get`/`member.set` with a
+  constant name and a planned cache run the same three-slot validation the
+  bytecode path does (`emitFieldCacheCheck`/`emitFieldCachePublish`), so a
+  class instance's field is a compare, a bounds check and a key compare instead
+  of a name scan. A plain map, a second class and a field the instance lost all
+  take the helper and its diagnostics.
+* **The dispatch inline cache (PHASE 14.13).** A fused `obj.name(...)` passes
+  the site's entry to `bound_call` and checks it first: receiver is a map, its
+  method-table pointer matches the cached key, the cached body is non-null --
+  then it calls the body directly with the already-staged argument window. The
+  check is emitted *before* the helper's registers are set up, because it loads
+  the receiver into `rdx:rcx`, which is where the name goes; getting that order
+  wrong passes the receiver as the method name and every call reports
+  `cannot call a value of type 'nil'`.
+* **The in-place field builder (PHASE 14.15).** A `$class$fields$Name` builder
+  whose map is a list of constant pairs allocates once and writes the entries,
+  instead of one `member.set` per field. `emitFieldBuilderBody` now takes the
+  store as a callable so the bytecode and the IR path share the body, which is
+  what keeps the two images' maps byte-identical.
+* **The constructor prologue (PHASE 14.17/14.21).** A constructor's fixed
+  prologue is three calls the parser emits per instance plus `self.init(...)`.
+  The IR now writes the field map in place in the `CALL`'s result slot, writes
+  the class identity as two header stores instead of calling `$setClass`, and
+  turns a trivial `init` into the same two-word stores a field-cache hit
+  writes. `$class$methods$Name(self)` is still called: its cache slot lives in
+  the shared-table plan, which is the one piece of the prologue the IR does not
+  read yet.
+
+`instanceBuilds` and `initInlines` are incremented by both emitters, so
+`lower_test` asserts them once instead of skipping under the IR, and the
+counters now prove the IR path is the one that ran rather than the bytecode's.
+
+Measured with `benchmarks/` sources, best-of-7, same machine, same day:
+
+| fixture | bytecode image | IR before | IR after |
+|---|---:|---:|---:|
+| `classes` | 17.2 ms | 64.7 ms | **17.5 ms** |
+| `classes-shared` | 16.8 ms | 48.4 ms | **17.1 ms** |
+| construction-only loop | 7.8 ms | 13.9 ms | 8.0 ms |
+| dispatch-only loop | 4.4 ms | 13.4 ms | 4.5 ms |
+
+`docs/benchmarks.md` is not regenerated here: it is a developer tool run after
+a change to allocation, the call path, method dispatch or the arena, and the
+numbers above are the row-by-row comparison that the phase 2 gate ("parity plus
+no benchmark regression") asks for. That gate is **not** met yet for the other
+rows: with §12.3's hoisting and §12.4's proof merged, `arith` is 95.7 ms
+against the bytecode image's 6.8, `fib` 20.3 against 16.5, `arrays` 11.9
+against 9.5 and `memory` 58.9 against 41.5. The cause is not a fast path this
+section could port: it is the per-*value* frame traffic §12.5 measured -- `bin`
+reads both operands out of their slots, so a slot home competes with the traffic
+it was meant to remove, and the values stay boxed on top of it (§13.12 has the
+two disassemblies). That is the register-plan and unboxing work of BACKLOG §6
+#69. What phase 2 still has to
+port before the bytecode emitter can be deleted is the rest of its fast-path
+list -- concat chains, the integer fast path, promoted loops, direct calls, the
+`push` inline and the range-loop header -- each with its own row in this
+table.
+
+### 13.12 Where the remaining gap is, instruction by instruction
+
+A disassembly of the two `arith` images (`benchmarks/arith.oskl`, a
+20 000 000-iteration loop) is the whole answer to "why is the IR slower than the
+bytecode emitter", and it is worth writing down because none of §12's numbers
+had to be guessed:
+
+```
+; bytecode image, the loop body: 7 instructions
+cmp $0x1312d00,%rax ; jge exit
+mov %rax,%r8 ; imul $0x2,%r8,%r8 ; add %r8,%rcx
+add $0x1,%rax ; jmp
+
+; IR image, the loop body: 98 instructions
+mov -0xe0(%rbp),%rax ; mov -0xd8(%rbp),%rdx   ; %4 = load %0
+mov %rax,-0x80(%rbp) ; mov %rdx,-0x78(%rbp)   ;   ...into %4's own slot
+mov -0xf0(%rbp),%rax ; mov -0xe8(%rbp),%rdx   ; %5 = load %1
+mov %rax,-0x90(%rbp) ; mov %rdx,-0x88(%rbp)
+mov -0x90(%rbp),%rdi ; mov -0x88(%rbp),%rsi   ; %7 = cmp lt %5, %6
+mov -0x50(%rbp),%rdx ; mov -0x48(%rbp),%rcx
+cmp $0x2,%rdi ; jne slow                      ; the tag check, per operand
+... (the same shape for mul, add, add) ...
+mov %rax,-0xe0(%rbp) ; mov %rdx,-0xd8(%rbp)   ; store %10, %0
+```
+
+Three separable costs, and §12 went after them in this order:
+
+1. **A value is homed in a slot.** Every IR result gets its own slot, so
+   `%4 = load %0` copies the pair into `%4`'s slot and the consumer copies it
+   out again: ~70 of the 98 instructions are slot traffic. This is the
+   per-*value* traffic §12.5 ends on, and the reason a *slot* home (which the
+   pass there built and parked) competes with it instead of removing it.
+2. **`bin` reads its operands from their slots.** Even with a slot homed, the
+   consumer still materializes both operands by hand, which is what the
+   "operand half" of the register plan has to answer first: an operand pair
+   proven `int` (§12.4) that arrives in registers makes a home pay, and one
+   that arrives through the frame does not.
+3. **The values stay boxed.** Each `bin` op still checks two tags and writes a
+   tag, because an `int` is a `(tag, payload)` pair -- §12.4's proof removes the
+   compares, not the tag. The bytecode image runs the loop on **bare ints in
+   `%rax`/`%rcx`**: `promotedLoops` promotes `int` locals, proves every store
+   into them is an `int` and emits the unboxed arithmetic. Only two registers
+   survive a runtime helper call (`rbx`/`r12`), which is exactly why the
+   bytecode path promotes at most two values and why *unboxed* ints -- one
+   register each -- are what makes two values fit.
+
+So the gate (`arith` <= 12.4 ms, §15) needs 2 and 3, not 1 alone: §13.11's
+tables and §12.5's parked homes are the same conclusion measured twice.
+
+
 ## 14. Dumping the IR (`--emit-ir`)
 
 `oskelc --emit-ir <file.oskl> [-o <out>] [--promote] [--optimize] [--slots]`
@@ -1093,7 +1285,7 @@ compile does not build it and the shipped image is unchanged.
 | 1a | the lift + the verifier + `--emit-ir`, memory SSA, no emitter | **done**: every fixture in `tests/`, `examples/` and `std/` lifts and verifies (`ir_test`, `emit_ir`); 342 600 lines of IR for `native_build_ui.oskl` in 1.1 s |
 | 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag (**the scalar slice is done**, §13.3, **the collection slice**, §13.4, **the closure slice**, §13.5, **the variadic slice**, §13.6, **and the runtime slice**, §13.7) | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: `ir_emitter.<fixture>` over ten fixtures (scalars, collections, closures and their cells, variadic protos, `args()`/unbound class methods, nested control flow, the four iterables, the string and collection method surfaces, structural equality, the `At` pair) with the VM, the bytecode image and the IR image byte for byte, and a Windows image compared against the bytecode one entry by entry (§13.8); `message_parity`, `builtin_catalogue`, `method_parity` green (the last one now also reads the x86-64 binder tables) **The corpus is gated too**, and since §13.10 it is the *escape* that needs the twin: the default run of every entry of `oskel_aot_parity_fixtures` is the IR, and `oskel.build_binary_bytecode_<fixture>` is the same `tests/build_binary.cmake` run with `OSKEL_BYTECODE_EMIT=1` -- same stdin, arguments, run limits, link mode and expected exit code -- so a fixture that joins the corpus joins both gates and they cannot drift. The harness asserts on stderr that the run used the emitter it asked for, in both directions, because two identical runs prove nothing when the env plumbing breaks. 155 twins today (147 freestanding, the hosted `memSize()` case and `args()`, the row the runtime slice added), plus the IR's own twins for the two shapes outside the corpus. The images are *not* byte-identical and are not required to be: the IR path is a separate lowering, and on a seven-fixture sample it produces 10.1% fewer bytes overall (`160_std_collection_containers` -15.9%, `58_classes` -4.2%, `03_control` +7.8%, `01_basics` +4.6%), which is the optimization debt phase 3 has to close, not a contract. |
 | 1b+ | the emitter lowers the optimized form (§12.2: `arith` 201.7 -> 132.8 ms, 155 twins green) | **done**: the pass is in `irFunctionOf`, behind no flag |
-| 2 | port the passes of §12 one by one, delete the bytecode version | parity plus no benchmark regression |
+| 2 | port the passes of §12 one by one, delete the bytecode version | parity plus no benchmark regression. **In progress**: the class row is back at parity (§13.11: `classes` 64.7 -> 17.5 ms against the bytecode image's 17.2), so the regression the flip introduced is closed; what remains before the deletion is the rest of the bytecode emitter's fast-path list (concat chains, the integer fast path, promoted loops, direct calls, the `push` inline, the range-loop header) |
 | 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target), `arrays` <= 4 ms, `arith` not worse than 12.4 ms, `classes` <= 30 ms. The first item is the allocator: §12.2's 1.52x on `arith` leaves ~40 slot accesses per iteration, and no tree pass removes them |
 | 4 | arm64 and WASM consume the same IR | one place per optimization; arm64 stops starting from the slow baseline |
 | 5 | the type system (item 42/43) as an IR consumer | separate: this is where `classes` closes |
