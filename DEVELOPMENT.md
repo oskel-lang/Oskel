@@ -2862,18 +2862,13 @@ The tests need Node and are skipped where it is absent.
   `$step`/factory protos of `async`, the `$class$*` builders and the lambda
   behind a class method, and none has a signature the author wrote; a lambda
   also has no `: ret` position in the grammar, so only its parameters are
-  checked. Three things keep an old file compiling: the `// oskel: loose-types`
-  marker in its leading comment block, `--loose-types` for one run, and
-  `Compiler::setStrictTypes(false)` for a test. The marker is per file and the
-  import path restores the importing file's answer around each module
-  (the `StrictGuard` in `compileImport`), which is how `std` migrates one file
-  at a time. A module's marker is read by
-  `Compiler::sourceRequestsLooseTypes` from the first few lines only, and it
-  must start the comment, so a fixture that merely mentions the marker cannot
-  opt out by accident. `--strict-types` ignores the
-  marker so CI can count what is left. `compiler_test.testStrictTypes*`,
-  `oskel.errors.fn_missing_param_type`, `oskelc.strict_types` and
-  `oskel.type_rule` pin the rejection, the escape and the precedence.
+  checked. The rule is unconditional: there is no flag and no file-level
+  marker, `std` and the corpus are migrated, and an imported module is compiled
+  under the same rule as the file that imports it. Only
+  `Compiler::setStrictTypes(false)` remains, for the C++ fixtures' snippets and
+  a compiler-injected prelude; it is not a user surface.
+  `compiler_test.testStrictTypes*` and
+  `oskel.errors.fn_missing_param_type` pin the rejection.
   The checked downcast (`x as T`, BACKLOG item 43d) is the other half of the
   same story: `any` is the escape, and `as` is the way back that can fail
   loudly. It adds one AST node (`AsExpr`) and one parser rule -- `as` stays
@@ -4272,7 +4267,7 @@ is:
 | Offset | Size | Field |
 |--------|------|-------|
 | 0 | 4 | Magic `OSKC` |
-| 4 | 4 | Format version (`kOskcVersion`, currently 9) |
+| 4 | 4 | Format version (`kOskcVersion`, currently 12) |
 | 8 | 4 | Reserved flags, must be 0 |
 | 12 | 4 | FFI capability bits the chunk needs |
 | 16 | 4 | Requirement bits (SDL3 / Skia) |

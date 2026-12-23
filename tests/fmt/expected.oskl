@@ -1,6 +1,6 @@
 // A deliberately messy file: the formatter fixes indentation and spacing and
 // must leave the string literal byte for byte.
-fn main() {
+fn main(): void {
   let xs = [1, 2, 3];
   if (xs.length() > 0) {
     print("a\nb ${xs[0]}");

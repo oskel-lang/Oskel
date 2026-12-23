@@ -58,9 +58,6 @@ const char* kUsage =
     "  -c, --check               only check the script for errors\n"
     "  --json                    with --check: report as one JSON object\n"
     "  --no-jit                  disable the JIT (development engine only)\n"
-    "  --strict-types            reject a signature without a type annotation,\n"
-    "                            ignoring a '// oskel: loose-types' marker\n"
-    "  --loose-types             accept unannotated signatures for this run\n"
     "\n"
     "`oskel` is the development engine: it runs the VM and nothing else. `build`\n"
     "starts `oskelc`, the compiler, in a child process; set `$OSKELC` to name one\n"
@@ -86,8 +83,8 @@ int runChunk(const Bytecode &bytecode, const std::string &name,
 // Returns 0 on success, 65 for compile errors, 70 for runtime errors.
 int runSource(const std::string& source, const std::string& name,
               const std::vector<std::string>& scriptArgs, bool checkOnly, const std::string& argv0,
-              bool useJit, TypeRule typeRule, bool jsonOutput = false) {
-  CompileCheck checked = checkProgram(source, name, argv0, typeRule);
+              bool useJit, bool jsonOutput = false) {
+  CompileCheck checked = checkProgram(source, name, argv0);
   if (jsonOutput) {
     std::cout << checkResultJson(name, checked.warnings, checked.ok, checked.error) << '\n';
     return checked.ok ? 0 : 65;
@@ -188,8 +185,7 @@ bool handleCommand(VM& vm, Compiler& compiler, const std::string& command, const
                    const Parser::InterfaceScanner& replInterfaceScanner,
                    const Parser::AnnotationScanner& replAnnotationScanner,
                    const Parser::StructScanner& replStructScanner,
-                   std::unordered_map<std::string, Parser::InterfaceInfo>& replInterfaces,
-                   TypeRule typeRule) {
+                   std::unordered_map<std::string, Parser::InterfaceInfo>& replInterfaces) {
   if (command == ":quit" || command == ":q" || command == ":exit")
     return true;
 
@@ -274,7 +270,6 @@ bool handleCommand(VM& vm, Compiler& compiler, const std::string& command, const
         ~StructScannerGuard() { compiler.setStructScanner(std::move(saved)); }
       } structGuard{compiler, replStructScanner};
       compiler.setStructScanner(fileScanners.structs);
-      compiler.setStrictTypes(strictForSource(source, typeRule));
       Parser parser(lex(source), path);
       installModuleProbes(parser, fileScanners);
       parser.seedInterfaces(replInterfaces);
@@ -315,8 +310,7 @@ void publishReplValue(VM &vm, const Value &value) {
     std::cout << value.repr() << '\n';
 }
 
-void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, bool useJit,
-          TypeRule typeRule) {
+void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, bool useJit) {
   // Same process-lifetime reason as the script engine: a stored callback may
   // run from an `atexit` handler after the REPL exits.
   static VM *const processVm = new VM();
@@ -363,7 +357,7 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
     }
     if (buffer.empty() && !trimmed.empty() && trimmed[0] == ':') {
       if (handleCommand(vm, compiler, trimmed, argv0, scanners.enums, scanners.interfaces,
-                        scanners.annotations, scanners.structs, replInterfaces, typeRule))
+                        scanners.annotations, scanners.structs, replInterfaces))
         break;
       continue;
     }
@@ -560,7 +554,6 @@ int main(int argc, char **argv) {
   bool jsonOutput = false;
   bool useJit = true;
   std::vector<std::string> scriptArgs;
-  TypeRule typeRule = TypeRule::Auto;
 
   for (size_t i = 0; i < arguments.size(); ++i) {
     const std::string &arg = arguments[i];
@@ -604,14 +597,6 @@ int main(int argc, char **argv) {
 #endif
       continue;
     }
-    if (arg == "--strict-types") {
-      typeRule = TypeRule::Strict;
-      continue;
-    }
-    if (arg == "--loose-types") {
-      typeRule = TypeRule::Loose;
-      continue;
-    }
     if (arg == "--") {
       if (i + 1 < arguments.size()) {
         file = arguments[i + 1];
@@ -637,8 +622,7 @@ int main(int argc, char **argv) {
   }
 
   if (hasEval)
-    return runSource(evalCode, "<eval>", scriptArgs, checkOnly, argv[0], useJit, typeRule,
-                     jsonOutput);
+    return runSource(evalCode, "<eval>", scriptArgs, checkOnly, argv[0], useJit, jsonOutput);
 
   if (!file.empty()) {
     // A `.oskc` argument is the compiled form of a program: the VM runs the
@@ -653,7 +637,7 @@ int main(int argc, char **argv) {
       std::cerr << "oskel: cannot read file '" << file << "'\n";
       return 66;
     }
-    return runSource(source, file, scriptArgs, checkOnly, argv[0], useJit, typeRule, jsonOutput);
+    return runSource(source, file, scriptArgs, checkOnly, argv[0], useJit, jsonOutput);
   }
 
   if (checkOnly) {
@@ -661,6 +645,6 @@ int main(int argc, char **argv) {
     return 64;
   }
 
-  repl(scriptArgs, argv[0], useJit, typeRule);
+  repl(scriptArgs, argv[0], useJit);
   return 0;
 }
