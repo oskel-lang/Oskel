@@ -232,7 +232,7 @@ observable behaviour.
 | `mem2reg` | `slotTypes` for locals | **done** (§12.1): every slot nothing outside the function can observe becomes a value, with `phi` where the value depends on the path |
 | constant folding + copy propagation + DCE | `foldedConstants`, `keepsCarryPair` | **done** (§12.2), in the emitter's pipeline |
 | compare-branch fusion | reverted attempt | needs dominance, which the IR has |
-| whole-function register allocation | `RegisterPlan`, `PromotedLoop` | linear scan over SSA with phis, spill around `CALL`; pool is `rbx`/`r12`, plus `rbp` if the frame pointer goes |
+| whole-function register allocation | `RegisterPlan`, `PromotedLoop` | **not started** (§12.5): `planSlotHomes` is the two-slot analysis and it is parked, measured as a loss; a real allocator needs the `Home` seam and a pool wider than `rbx`/`r12` |
 | LICM | — | **started** (§12.3): the operand-free half -- a constant or a global read moves into the loop's preheader (`arith` 132.8 -> 98.0 ms). An invariant *computation*, a member read and a tag check need the operands hoisted first, so they are the next round |
 | tag-check elimination | `provenInt` per operand pair | **done** for `int` (§12.4): an operand pair the proof types reaches the inline body without its tag compares |
 | promotion-slot homes | `PromotedLoop`'s register file | `planSlotHomes` answers which two slots could live in `rbx`/`r12`; the emitter does not use it yet -- measured, it loses once §12.3 hoists (§12.5) |
