@@ -467,10 +467,16 @@ register holds its payload or `-1`. It candidates only the slots `demotePhis`
 created, refuses one whose address anything other than a `Load`/`Store` names
 (a register file address, a `DeclLocal` cell, an argument window), and refuses
 one where a store lands while a load's result is still live -- the rule that
-makes one register per slot sound. Three `ir_test` cases pin it: the loop's two
-carried values are homed, a hand-built store-inside-the-live-range stays in
-memory (and the test fails when the check is planted out), and the same shape
-with the store moved after the use is homed. The liveness it needs
+makes one register per slot sound. Four `ir_test` cases pin it: the loop's two
+carried values are homed; a hand-built store-inside-the-load's-live-range stays
+in memory (the test fails when the check is planted out); the same shape with
+the store moved after the last use is homed; and `var old = s; s = s + 1;
+use(old)` -- the shape the canonical demotion *does* produce -- is refused,
+because the register is written where the new value is **defined**, not where it
+is stored, and that definition lands inside `old`'s live range. That last rule is
+the one a store-only check misses, and it is a mis-compile, not a pessimisation:
+`arith` is refused nothing by it, because there the old value dies at the add
+that replaces it. The liveness it needs
 (`livenessOf`/`liveBefore`) is the pass every later allocator step reads.
 
 **What it is worth, honestly.** `arith` is 97.1 ms and C is 0.7 ms

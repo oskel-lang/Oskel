@@ -2147,8 +2147,8 @@ std::vector<std::vector<char>> livenessOf(const Function& function) {
  * from the block's live-out set and undoes each instruction above the point,
  * which is the same transfer the fixpoint used.
  */
-bool liveBefore(const Function& function, const std::vector<std::vector<char>>& liveOut, int value,
-                int block, int index) {
+bool liveAt(const Function& function, const std::vector<std::vector<char>>& liveOut, int value,
+            int block, int index) {
   if (value < 0 || static_cast<std::size_t>(value) >= function.values.size()) return false;
   if (block < 0 || static_cast<std::size_t>(block) >= function.blocks.size()) return false;
   const std::vector<Inst>& insts = function.blocks[static_cast<std::size_t>(block)].insts;
@@ -2163,6 +2163,13 @@ bool liveBefore(const Function& function, const std::vector<std::vector<char>>& 
         live[static_cast<std::size_t>(operand)] = 1;
   }
   return live[static_cast<std::size_t>(value)] != 0;
+}
+
+/** Is `value` live just after instruction `index` of `block`? */
+bool liveAfter(const Function& function, const std::vector<std::vector<char>>& liveOut, int value,
+               int block, int index) {
+  if (index + 1 < 0) return false;
+  return liveAt(function, liveOut, value, block, index + 1);
 }
 
 /**
@@ -2257,8 +2264,19 @@ HomeAssignment allocateHomesFor(const Function& function, int registers) {
     if (assigned >= registers) break;
     bool clobbers = false;
     for (const LoadSite& load : found.loads) {
+      // The register is written where the loaded value is, so a load's result
+      // must be dead before the *definition* of the value stored later -- not
+      // just before the store. `var old = s; s = s + 1; use(old)` is the shape:
+      // the store is at the edge, after every use, and the new value's
+      // definition still lands while the old one is live.
       for (const LoadSite& store : found.stores) {
-        if (liveBefore(function, liveOut, load.value, store.block, store.index)) {
+        const Value& stored = function.values[static_cast<std::size_t>(store.value)];
+        if (stored.defBlock >= 0 &&
+            liveAfter(function, liveOut, load.value, stored.defBlock, stored.defIndex)) {
+          clobbers = true;
+          break;
+        }
+        if (liveAt(function, liveOut, load.value, store.block, store.index)) {
           clobbers = true;
           break;
         }

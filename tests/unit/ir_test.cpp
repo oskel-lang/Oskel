@@ -1255,7 +1255,7 @@ TEST(Ir, AllocateHomesHomesASlotWhoseStoreFollowsTheLastUse) {
   append(1, add);
   ir::Inst write;
   write.op = ir::Op::Store;
-  write.operands = {nine, address};
+  write.operands = {sum, address};
   append(1, write);
   ir::Inst ret;
   ret.op = ir::Op::Ret;
@@ -1264,7 +1264,61 @@ TEST(Ir, AllocateHomesHomesASlotWhoseStoreFollowsTheLastUse) {
 
   const ir::HomeAssignment homes = ir::allocateHomes(fn, 2);
   EXPECT_EQ(homes.reg.at(static_cast<std::size_t>(loaded)), 0);
-  EXPECT_EQ(homes.reg.at(static_cast<std::size_t>(nine)), 0);
+  EXPECT_EQ(homes.reg.at(static_cast<std::size_t>(sum)), 0);
+}
+
+TEST(Ir, AllocateHomesRefusesASlotWhoseNextValueIsBuiltWhileTheOldIsLive) {
+  // `var old = s; s = s + 1; t = t + old;` -- the store to `s` is on the edge,
+  // after every use, so a check that only looks at the store would home `s`.
+  // The new value is *defined* inside `old`'s live range, though, and the
+  // register is written where the value is defined: homing it would destroy
+  // `old` before the second add reads it.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn keep(n: int): int {
+  var s = 0;
+  var i = 0;
+  var t = 0;
+  while (i < n) {
+    var old = s;
+    s = s + 1;
+    t = t + old;
+    i = i + 1;
+  }
+  return t + s;
+}
+print(keep(3));
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  oskel::native::ir::demotePhis(module);
+  const IrFunction* keep = functionNamed(module, "keep");
+  ASSERT_NE(keep, nullptr);
+  const ir::HomeAssignment homes = ir::allocateHomes(*keep, 2);
+  int sAddress = -1;
+  for (const IrBlock& block : keep->blocks) {
+    for (const IrInst& inst : block.insts) {
+      if (inst.op == ir::Op::SlotAddr && inst.imm == 0 && !inst.results.empty())
+        sAddress = inst.results.at(0);
+    }
+  }
+  ASSERT_GE(sAddress, 0);
+  int loadsOfS = 0;
+  int homedElsewhere = 0;
+  for (const IrBlock& block : keep->blocks) {
+    for (const IrInst& inst : block.insts) {
+      if (inst.op == ir::Op::Load && !inst.operands.empty() && !inst.results.empty()) {
+        const int loaded = inst.results.at(0);
+        if (inst.operands.at(0) == sAddress) {
+          ++loadsOfS;
+          EXPECT_EQ(homes.reg.at(static_cast<std::size_t>(loaded)), -1);
+        } else if (homes.reg.at(static_cast<std::size_t>(loaded)) >= 0) {
+          ++homedElsewhere;
+        }
+      }
+    }
+  }
+  EXPECT_GT(loadsOfS, 0);
+  EXPECT_GT(homedElsewhere, 0);  // the pass still homes what is safe
 }
 
 TEST(Ir, OptimizeHoistsTheConstantsOfALoop) {
