@@ -511,6 +511,14 @@ may change between minor versions.
   bytecode-emitted image for 288 of the corpus's fixtures (213 before), with
   none diverging and every unlowered row still refused by name with exit 65.
   Still no user-visible change: the flag is internal and off by default.
+- **The AOT IR emitter is gated on the whole parity corpus.** Every entry of
+  `oskel_aot_parity_fixtures` now registers a second test,
+  `oskel.build_binary_ir_<fixture>`, which is the same harness with
+  `OSKEL_IR_EMIT=1`: the image built from the IR has to print what the VM
+  prints and exit as it exits, with the same stdin, arguments, run limits and
+  link mode. `tests/build_binary.cmake` also fails when the build does not
+  report the IR path on stderr, so the gate cannot become a second bytecode
+  run if the env plumbing breaks. 155 twins, green.
 
 ### Deprecated
 - **`trait` in favour of `interface`, and `extern "C" fn` in favour of
