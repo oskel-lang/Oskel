@@ -289,6 +289,25 @@ the ones that only ever had a one-line record.
 16. **[P3]** `compileReplEntry` handles a comment-only entry (empty
     block, emits `HALT`); `repl_test`'s `testCommentOnlyEntry` pins it.
 
+12. **[P2]** `resolveFromFrame` does not detect upvalue cycles between mutually
+    recursive functions; the recursion can be deep.
+
+    There is no cycle to detect: the chain a capture walks is the lexical
+    nesting of the function being compiled, so it ends at the outermost
+    function and never revisits a frame, and both guards cap the depth long
+    before the walk matters (`kMaxParseDepth` = 128 levels of syntax, which is
+    ~61 nested function bodies, and `kMaxCompileDepth`). The walk is a loop now
+    regardless: it collects the levels, then appends one re-export per level on
+    the way back, so the function no longer recurses at all. The runtime shape
+    the wording hinted at -- a cell holding a closure that captures the cell
+    back -- is the collector's job and was already correct: 200 000 dropped
+    mutually recursive pairs stay at ~11 MiB. `tests/compiler_test.cpp` pins the
+    descriptor chain (`testCaptureThreeLevelsUpReexportsAtEveryLevel`,
+    `testTwoCapturesKeepTheirIndicesThroughTheChain`) and
+    `tests/native_build_upvalue_capture.oskl` compares the capture shapes, the
+    churn and the mutual recursion with the VM byte for byte. The `.oskc` images
+    of the corpus are unchanged by the rewrite.
+
 ### 4. AST (`src/frontend/ast.h`)
 
 1. **[P1]** The iterative teardown (`collectExprChildren` + `collectStmtChildren`
@@ -299,6 +318,32 @@ the ones that only ever had a one-line record.
    alternative without a branch hits a `static_assert`. `YieldExpr` became an
    explicit leaf in the process, and `testDeepAstDestructionDoesNotRecurse`
    drops a 100k-node chain.
+
+2. **[P1]** `TypeRef` is a bag of mutually exclusive fields (`name`,
+   `alternatives`, `nullable`, `callbackParams`, `callbackReturn`). Model it as
+   a variant.
+
+   It is a class now whose payload is one `std::variant<std::monostate,
+   std::string, Union, Callback>`: `TypeRef{}` is an absent annotation, a name
+   is the `Named` alternative, and a union keeps its primary with its
+   alternatives while a callback keeps its parameters with its return. The
+   modifiers a *named* type carries stay on the side -- `nullable` (the trailing
+   `?`) and `typeArgs` (`Box<int>`) -- and the readers (`name()`,
+   `alternatives()`, `callbackParams()`, `callbackReturn()`, `kind()`) answer
+   the empty value for a kind that does not hold them, so a caller can no longer
+   observe a union's alternatives on a callback or a callback's signature on a
+   name. Two invariants moved into the factories instead of every caller:
+   `TypeRef::unionOf` folds `nil` into `nullable` and normalises an empty
+   alternative list to the plain type (a "union" of one is not a union, which
+   `unionOf`/`complementFor` in the compiler used to spell out by hand), and
+   `TypeRef::callback` names the type `fn`. The mutable accessors the first
+   draft exposed were removed: a non-const `alternatives()` on a named type
+   answered a scratch vector, so a caller that pushed into it silently dropped
+   the value -- construction goes through a factory, never a mutation.
+   `substituteType` and the parser's union and callback building were rewritten
+   to build the shape and hand it to the factory. `compiler_test`'s
+   `testTypeRefIsAVariant` pins the three spellings, the empty-union
+   normalisation and `describeType`'s rendering of each.
 
 ### 5. JIT (`src/runtime/jit/jit.cpp`)
 
@@ -966,6 +1011,12 @@ numbers are stable and never reused.
 - #14 — `@Public` exports a top-level `_`-prefixed name: the module table, the symbol list a selective import validates and the `@Deprecated` propagation all honour it (docs/language.md §7.7.2). (closed).
 - #15 — The `compileStructLiteral` comment now says the map follows the declaration order, not the literal's order. (closed).
 - #17 — The REPL entry split is structural (try an expression, fall back to a program) instead of the `isStatementStart` keyword heuristic; `repl.entries` covers declarations and expressions. (closed).
+- #12 — `resolveFromFrame` does not detect "upvalue cycles": the enclosing chain is acyclic by lexical scoping and nesting is capped at 128 by the parser, so the walk is a loop now rather than a recursion, and the mutual-recursion shapes are compared with the VM in `native_build_upvalue_capture`. (closed).
+
+### 4. AST (`src/frontend/ast.h`)
+
+- #1 — The iterative teardown names every node's children in one place (`collectNodeChildren`), and a new variant alternative without a branch hits a `static_assert`. (closed).
+- #2 — `TypeRef` is a variant (absent | name | union | callback) with `nullable`/`typeArgs` as modifiers; `unionOf` folds `nil` and normalises an empty alternative list, and `testTypeRefIsAVariant` pins the three spellings. (closed).
 
 ### 5. JIT (`src/runtime/jit/jit.cpp`)
 

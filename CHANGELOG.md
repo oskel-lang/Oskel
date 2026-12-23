@@ -10,6 +10,14 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`oskelp` reads a public registry from a Git repository.** `OSKEL_REGISTRY`
+  may name a Git URL; `oskelp` clones it under `.oskel/registry/<sha256>` and
+  reads the same `<name>/<version>/` tree a local directory has. A normal
+  build reuses the checkout, while `add`, `update`, `outdated`, `search` and
+  `info` refresh it. `oskelp search [<text>]` lists packages and
+  `oskelp info <name>` lists every version, yanked ones included. A Git
+  registry is read-only: `publish` and `yank` name a local directory because
+  publishing has no authentication model yet.
 - **The declared type of an annotated local travels with the proto.** Every
   `let`/`var` that spells its type out records a `LocalTypeRange` -- the slot,
   the instruction that writes the binding and one past the last instruction of
@@ -22,6 +30,26 @@ may change between minor versions.
   written as `.oskc` v12; the reader validates every slot and span, so a
   hand-edited table is a clean error. This is the prerequisite of BACKLOG item
   42's consumer.
+- **`oskelp` builds hosted programs with the own linker by default.** A build
+  without an explicit `--target` is `--mode hosted`, and on x86-64 the default
+  linker is `auto`: `oskelc --emit-object` writes a relocatable object and
+  `oskelld` closes it, falling back to the host linker when the own linker
+  cannot finish (the UI/TLS bundles need that fallback). `--linker host` skips
+  the own attempt and `--linker own` reports its failure instead of falling
+  back. `run` sends the build progress to stderr, so its stdout stays the
+  program's. `--mode freestanding` and an explicit target keep the engine's own
+  default.
+- **`oskelp` consumes any Oskel Git repository as a library.** A dependency
+  may be `{ git = "<url>", tag = "..." }` (or `branch`/`rev`), or a repository
+  URL string, and `oskelp add <name> --git <url> [--tag|--branch|--rev]`
+  writes it. The repository is cloned under `.oskel/git/<name>`, its root must
+  carry `oskel.toml`, and `oskel.lock` pins the resolved commit as
+  `git+<url>[?tag=...|?branch=...|?rev=...]#<commit>`. A normal build keeps
+  that pin while a branch moves; `oskelp update` fetches the ref again and
+  moves it, and `--locked` rejects a changed source. A failed clone, an
+  unknown ref or a repository without a manifest leaves `oskel.toml`
+  untouched. Git is the only network operation the tool performs; the registry
+  remains local.
 - **`oskelp fmt`.** The project manager now formats every `.oskl` source in a
   package -- `src/`, `tests/`, `benches/`, annotation processors and any other
   source directory -- with `oskel-fmt`, in place or with `--check` to report the
@@ -501,6 +529,26 @@ may change between minor versions.
   binder and not the other's.
 
 ### Changed
+- **The IR emitter lowers the class fast paths, closing the regression the flip
+  introduced.** The flip made the IR the default while the IR still called
+  `member.get`/`member.set` for every field and `bound_call` without a cache for
+  every method, so `classes` fell from 17.5 ms to 64.7 ms (3.7x) with every
+  parity fixture still green, because they compare output and the output was
+  right. Four rows of the bytecode body emitter now have an IR counterpart, each
+  driven by the same emitter-independent analysis and found by the bytecode
+  position the IR instruction was lifted from: the field inline cache (PHASE
+  14.14), the dispatch inline cache (PHASE 14.13), the in-place field-builder
+  fill (14.15) and the constructor prologue (14.17/14.21 -- `$setClass` as two
+  header stores and a trivial `init` written out as its stores).
+  `emitFieldBuilderBody` takes the destination store as a callable so both
+  emitters share one body. `classes` is 17.5 ms and `classes-shared` 17.1 ms
+  against the bytecode image's 17.2/16.8, so phase 2's "no benchmark
+  regression" gate holds for the class row; `docs/aot-ir.md` §13.11 records the
+  measurements and the fast paths still to port before the bytecode emitter can
+  be deleted. `lower_test` asserts `instanceBuilds`/`initInlines` in both
+  emitters now instead of skipping under the IR, and a pinned twin clears the
+  other emitter's variable, so `OSKEL_BYTECODE_EMIT=1 ctest` no longer fails
+  the IR twins.
 - **The signature rule is unconditional: every `fn` must spell out its types.**
   `--strict-types`, `--loose-types` and the per-file `// oskel: loose-types`
   marker are removed from every driver (`oskel`, `oskelc`, `oskelld` and the
