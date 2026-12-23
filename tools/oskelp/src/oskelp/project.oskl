@@ -170,6 +170,25 @@ fn targetObject(root: string, name: string, target: string): string {
   return path.join(path.join(root, "target"), name + objectSuffix(target));
 }
 
+// A shared library follows the destination's container convention: a Windows
+// DLL, a Mach-O `.dylib`, an ELF `.so`.
+/** Returns the shared-library suffix of `target`. */
+fn sharedSuffix(target: string): string {
+  let name = target == "" ? platform() : target;
+  if (name.contains("windows")) {
+    return ".dll";
+  }
+  if (name.contains("macos") || name.contains("darwin")) {
+    return ".dylib";
+  }
+  return ".so";
+}
+
+/** Returns the shared-library path of `name` for `target`. */
+fn targetShared(root: string, name: string, target: string): string {
+  return path.join(path.join(root, "target"), name + sharedSuffix(target));
+}
+
 // The canonical target name of this machine, in the spelling the compiler and
 // `oskelld` accept. `oskelld` defaults to Linux x86-64, so a host build that
 // drives it has to name the target rather than rely on that default.

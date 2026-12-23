@@ -297,10 +297,12 @@ source, every module the program imports and every standard library module those
 pull in. `oskelp` keeps a copy of each of them beside the binary, in
 `target/.oskelp/<name>/`, together with the entry that describes the build:
 the compiler binary, its size and modification time, the target, the mode, the
-linker, the emitted artifact kind (`--emit-object` included), the entry path,
-the output path and the size of the artifact it wrote.
+linker, the emitted artifact kind (`--emit-object` and `--emit-shared`
+included), the header path, the entry path, the output path and the size of the
+artifact it wrote.
 
-A build is skipped when all of that still matches. It prints
+A build is skipped when all of that still matches -- and, for a library build,
+when the requested header is still on disk. It prints
 
 ```text
 up to date target/hello
@@ -308,9 +310,9 @@ up to date target/hello
 
 instead of `built target/hello`. Anything else rebuilds: an edited source, an
 edited dependency, an edited `std` module, a different `--target`, `--mode`,
-`--linker` or `--emit-object`, a newer compiler or linker, or a missing
-artifact. `oskelp clean` removes `target/`, and the cache with it, so it is the
-way to force a rebuild.
+`--linker`, `--emit-object`, `--emit-shared` or `--emit-header`, a newer
+compiler or linker, a missing artifact or a missing header. `oskelp clean`
+removes `target/`, and the cache with it, so it is the way to force a rebuild.
 
 The comparison is on **contents**, not on modification times. An Oskel source is
 small enough to compare byte for byte, and a timestamp has one-second
@@ -537,7 +539,7 @@ yanked version is skipped by `add`, `update` and `outdated`, while an existing
 lockfile pin keeps working; `update --precise` that names a yanked version
 fails instead of silently choosing another.
 
-### `oskelp build [--target <name>] [--mode <name>] [--linker host|own] [--emit-object] [--verbose] [--locked] [--package <name>]`
+### `oskelp build [--target <name>] [--mode <name>] [--linker host|own] [--emit-object | --emit-shared] [--emit-header <file>] [--verbose] [--locked] [--package <name>]`
 
 Resolves the graph, writes or checks the lockfile, materialises
 `.oskel/deps`, and runs `oskelc` on the entry point. The binary is
@@ -569,10 +571,26 @@ built target/hello (177.4 kB, 0.01 s)
 
 `--emit-object` stops at the relocatable object (`target/<name>.o`, or
 `target/<name>.obj` for a Windows target), which is the artifact a C program
-links against. Both `--linker own` and `--emit-object` need a hosted image, so
-an unspecified `--mode` becomes `hosted`; a named freestanding mode is a usage
-error. `--emit-object` and `--linker own` are mutually exclusive: the first
-stops at the object, the second closes an executable.
+links against. `--emit-shared` closes the same object into a shared library
+through the host C compiler: `target/<name>.so` on Linux, `.dylib` on macOS and
+`.dll` on Windows. `--emit-header <file>` writes the C header of the module's
+`export fn` list beside a library build; a relative path is resolved against the
+directory the command runs in, and the build prints the header it wrote:
+
+```text
+compiling hello (target host, mode hosted, shared library)
+built target/hello.so (193.2 kB, 0.02 s)
+header target/hello.h
+```
+
+`--emit-object` and `--emit-shared` are mutually exclusive, and both require a
+hosted image, so an unspecified `--mode` becomes `hosted`; a named freestanding
+mode is a usage error. `--emit-header` requires one of the two, because a header
+beside an executable would declare symbols the image does not export.
+`--emit-shared` needs the host linker, so it is rejected with `--linker own`
+(the own linker has no shared-library writer). `--linker own` and
+`--emit-object` are mutually exclusive for the same reason: the first stops at
+the object, the second closes an executable.
 
 There is one build profile -- no `--release` and no `--debug`; see
 [Build profiles](#build-profiles).
@@ -938,11 +956,11 @@ The command line covers the option sets: a valued option with no value, a
 positional argument a command does not take and a second name or filter are
 reported consistently, `--` is an unknown option to the hand-written commands,
 an unexpected argument to the project ones and forwarded by `run`, and
-`-h`/`--help` prints the help and stops. The build's `--verbose`, `--linker`
-and `--emit-object` combinations are covered too, including the ones it
-refuses before starting the compiler. The manifest surface covers the
-warnings, `authors`, the identifier and version validation, the default entry
-and the dependency load errors.
+`-h`/`--help` prints the help and stops. The build's `--verbose`, `--linker`,
+`--emit-object`, `--emit-shared` and `--emit-header` combinations are covered
+too, including the ones it refuses before starting the compiler. The manifest
+surface covers the warnings, `authors`, the identifier and version validation,
+the default entry and the dependency load errors.
 
 ## Environment variables
 
@@ -981,10 +999,11 @@ identically.
   not backtrack; two incompatible requirements for one name are an error.
 - A published package cannot keep a path dependency, including a dependency
   on another workspace member.
-- One build profile: `target/<name>` is the only output and `oskelp build`
-  always emits the same image, because the AOT backend has no optimization
-  level to select. Read this as "there is one profile", not "the release
-  profile is missing"; see [Build profiles](#build-profiles).
+- One build profile: the executable is `target/<name>`, and
+  `--emit-object`/`--emit-shared` choose a different artifact from the same
+  profile, because the AOT backend has no optimization level to select. Read
+  this as "there is one profile", not "the release profile is missing"; see
+  [Build profiles](#build-profiles).
 - `--linker own` compiles to a relocatable object and closes it with `oskelld`,
   which resolves libc and libm itself. It exists for Linux x86-64, Windows
   x86-64 and macOS (x86-64 and arm64); a Linux arm64 host is refused by the

@@ -18,10 +18,13 @@ may change between minor versions.
   `--linker own` emits a relocatable object with `oskelc --emit-object` and
   closes it with `oskelld`, reporting the link as its own phase, and
   `--emit-object` stops at `target/<name>.o` (`.obj` on Windows) for a C caller
-  to link. Both imply `--mode hosted` when no mode is named; `run --native`
-  accepts the same `--linker`. The cache entry now records the linker and the
-  emitted artifact kind, so changing either rebuilds. `oskelp` finds `oskelld`
-  through `$OSKELLD`, beside `$OSKELC`/`$OSKEL`, then on `PATH`.
+  to link. `--emit-shared` closes the same object into `target/<name>.so`,
+  `.dylib` or `.dll`, and `--emit-header <file>` writes the C header of the
+  `export fn` list beside it. Both imply `--mode hosted` when no mode is named;
+  `run --native` accepts the same `--linker`. The cache entry now records the
+  linker, the emitted artifact kind and the header path, so changing any of
+  them rebuilds (and a deleted header forces the compile). `oskelp` finds
+  `oskelld` through `$OSKELLD`, beside `$OSKELC`/`$OSKEL`, then on `PATH`.
 - **The whole CTest suite runs on the AOT IR emitter.** `$OSKEL_IR_EMIT=1 ctest`
   passes every registered test (1625 today), the precondition for making the IR
   body the default. Six gaps
