@@ -138,35 +138,34 @@ Two things in it are expected and worth knowing before they look like bugs:
 
 ## The last two runs
 
-`docs/benchmarks.md` is the recorded run (2026-12-07, AMD EPYC 9B14). A re-run
-on 2026-12-23 on the same host class, `--reps 5`, measured the Oskel columns
-again:
+`docs/benchmarks.md` is the current page: 2026-12-23, AMD EPYC 9B14, all
+thirteen columns (`rustc` 1.85.1, Go 1.24.4, `javac`/`java` 21.0.13.1, Lua
+5.4.7, LuaJIT 2.1). The previous page (2026-12-07, same host class) had seven
+rows and twelve columns. The Oskel columns, which both pages measure:
 
-| benchmark | recorded 2026-12-07 (aot / vm) | re-run 2026-12-23 (aot / vm) |
+| benchmark | 2026-12-07 (aot / vm) | 2026-12-23 (aot / vm) |
 | --- | ---: | ---: |
 | `startup` | 0.3 / 1.6 | 0.3 / 1.7 |
-| `fib` | 37.6 / 838.7 | 16.3 / 532.1 |
-| `arith` | 12.4 / 14.4 | 6.3 / 14.3 |
-| `arrays` | 8.8 / 143.2 | 9.3 / 80.0 |
-| `strings` | 4.6 / 26.6 | 14.8 / 18.6 |
-| `classes` | 70.8 / 1239.3 | 16.9 / 954.2 |
-| `classes-shared` | 60.8 / 1101.6 | 17.2 / 831.2 |
-| `memory` (ms) | not in the recorded page | 40.3 / 168.4 |
-| `memory` (peak RSS, MiB) | not in the recorded page | 15.4 / 33.0 |
-
-C, C++, CPython and Node also re-ran and agreed with the recorded table inside
-the noise (`python` `arith` 2278.2 -> 2347.8, `node` `startup` 30.1 -> 26.9,
-`c` `arith` 0.7 -> 0.7). Rust, Go, Java and Lua are absent from the re-run
-because those toolchains are not installed on the host that produced it, which
-is why `docs/benchmarks.md` keeps the recorded table as the reference for the
-cross-language columns -- and why that page still has seven rows: the `memory`
-row and the peak-RSS section were added to the runner after it was recorded, so
-regenerating it needs a host with all nine toolchains.
+| `fib` | 37.6 / 838.7 | 16.4 / 531.6 |
+| `arith` | 12.4 / 14.4 | 6.3 / 14.5 |
+| `arrays` | 8.8 / 143.2 | 9.4 / 79.3 |
+| `strings` | 4.6 / 26.6 | 14.9 / 18.4 |
+| `classes` | 70.8 / 1239.3 | 17.2 / 969.4 |
+| `classes-shared` | 60.8 / 1101.6 | 16.9 / 818.5 |
+| `memory` | not measured | 40.5 / 170.8 |
 
 Both differences above are real and neither is noise: `classes` is four times
 faster because the construction fast paths landed in between, `strings` is
 slower for the reason its own row documents, and the row that barely moved
-(`arrays`, 8.8 -> 9.3) is the control that says the machine did not change.
+(`arrays`, 8.8 -> 9.4) is the control that says the machine did not change.
+
+Installing the toolchains is also what found the one cell that was not a
+measurement: `arith` under LuaJIT reported `arith 3.9999998e+14` against
+`arith 399999980000000` from Lua 5.4, because LuaJIT's `tostring` formats a
+double with `%.14g` while 5.4 keeps an integer subtype. The runner refuses a
+cell whose output differs, which is the right behaviour and which turned a
+formatting difference into a `fail`; `arith.lua` now prints with
+`string.format("%d", s)` and both interpreters agree.
 
 ## Adding a benchmark
 
