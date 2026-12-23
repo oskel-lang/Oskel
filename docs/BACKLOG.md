@@ -1459,8 +1459,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     a time; every compilable file in the corpus (`--slots` over `tests/`,
     `examples/` and `std/`; the two negative import fixtures excepted) exits 0.
     The emitter's scalar slice has landed (`docs/aot-ir.md` §13.3):
-    `$OSKEL_IR_EMIT=1` makes `emitBodies` build the root chunk and every proto
-    body from the IR (`emitIrBody`/`emitIrFunctionBody`), sharing every other
+    `emitBodies` builds the root chunk and every proto
+    body from the IR (`emitIrBody`/`emitIrFunctionBody`) -- the default since
+    §13.10, with `$OSKEL_BYTECODE_EMIT=1` as the escape -- sharing every other
     step of the image with the bytecode path, and the collection slice has
     landed on top of it (§13.4): `new.table`, `index.get`/`set`,
     `member.get`/`set` and `iter`, which is the whole container surface, and the
