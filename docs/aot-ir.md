@@ -397,6 +397,31 @@ instruction: the emitter writes its tag and its payload into the value's slot.
 `arith` went from 132.8 ms to 98.0 ms (1.35x, the same harness and 7-run
 median) for three hoisted constants, and the rest of the suite does not move.
 
+### 12.4 Tag-check elimination: measured, and it is worth nothing here
+
+The emitter already has the tag-free path the bytecode backend uses for a
+proven-`int` operand (`emitIntArith`/`emitIntCompare`/`emitIntBitwise` with
+`provenInt`), so the obvious next step looked like proving `int` in the IR and
+passing it. Measured before building it: forcing `provenInt` on for every
+arithmetic and comparison in an int-only `arith` loop (no string work in the
+program) costs **96.5 ms with the checks and 96.1 ms without** -- inside the
+noise. The checks are two compares and two never-taken branches per operation
+and the branch predictor eats them; the loop is bound by the ~40 memory
+references per iteration, not by the dispatch.
+
+That is the difference between the two backends' situations, and it is worth
+writing down: the bytecode backend's `provenInt` also removed the *slot* traffic
+because the bytecode keeps the value in a register to begin with. In the IR the
+same proof removes the checks and leaves the loads and stores, so it buys
+nothing until the values live in registers. The proof machinery (a type
+inference over the SSA, with the phi-recurrence rule a loop needs) is real work
+whose only payoff is behind the allocator, so it is not built yet.
+
+**What this says about the order.** Every remaining row of §12's table that is
+not the allocator is now measured as small: LICM gave 1.37x (§12.3) and the tag
+checks give 0.5% at best. The frame traffic is the cost, and the allocator is
+what removes it.
+
 ## 13. Lowering the IR to x86-64
 
 The contract is the one `DEVELOPMENT.md` §3.2 already states, restated per IR
