@@ -6186,6 +6186,14 @@ endif()
       "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_asm.oskl"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/asm_vm_trap.cmake")
 
+  # A `native fn` the host does not provide is a trap plus a load-time warning,
+  # not the `undefined variable` a typo produces (BACKLOG section 3 item 13).
+  add_test(NAME oskel.native_fn_warning
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fn_host_trap.oskl"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_fn_warning.cmake")
+
   # --- WebAssembly backend (PHASE 9) ---
   # The WASM target is platform-independent: the module runs on any host with a
   # WebAssembly engine, so these tests are not behind the x86-64 guard above.

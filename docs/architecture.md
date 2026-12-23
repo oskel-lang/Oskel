@@ -761,7 +761,7 @@ Four declarations reach C, and they are not interchangeable:
 | Form | What it is | Where it works |
 | --- | --- | --- |
 | `extern "C" fn` | a C function the program calls | hosted only; validated against the **destination** ABI |
-| `native fn` | a host function the backend has a stub for | per target, with a dedicated message otherwise |
+| `native fn` | a host function the backend has a stub for | per target, with a dedicated message otherwise; the VM warns when the host lacks the name and the call raises |
 | `asm fn` | an inline-assembly body, assembled by `src/frontend/native/asm.cpp` | x86-64 native only; VM raises, WASM refuses |
 | `export fn` | an Oskel function a C caller can call | hosted, `--emit-object` / `--emit-shared` library build |
 
