@@ -1,0 +1,81 @@
+// A local declared or assigned inside a looping body (docs/aot-ir.md §12.6).
+// It used to mis-compile -- and one shape never terminated -- in the bytecode
+// emitter's loop promotion, which the IR emitter does not share.
+//
+// The bytecode emitter's loop promotion plans a value per *register*, so a
+// `DECLLOCAL` from a computed value and a `SETLOCAL` from a `LOADK` used to
+// write nothing the next `GETLOCAL` could read: `acc` stopped accumulating
+// (`3` for a sum of `9`) and one shape never advanced its counter. The loop is
+// now refused by that plan, so these shapes run on the unpromoted path -- and
+// the harness compares it with the VM, through both images.
+fn chain(): int {
+  var acc = 0;
+  var i = 0;
+  while (i < 3) {
+    let x = i * 2;
+    let y = x + 1;
+    acc = acc + y;
+    i = i + 1;
+  }
+  return acc;
+}
+
+// A declaration whose initializer is a constant: the emitter folds it, so the
+// declaration has no register to take either.
+fn constant(): int {
+  var acc = 0;
+  var i = 0;
+  while (i < 3) {
+    let y = 7;
+    acc = acc + y;
+    i = i + 1;
+  }
+  return acc;
+}
+
+// An assignment (not a declaration) from a constant, and one from a value, in
+// the same body.
+fn assigned(): int {
+  var acc = 0;
+  var step = 0;
+  var i = 0;
+  while (i < 4) {
+    step = 7;
+    acc = acc + step;
+    step = step + i;
+    acc = acc + step;
+    i = i + 1;
+  }
+  return acc;
+}
+
+// The declaration the loop never reads is the shape that never terminated.
+fn unused(): int {
+  var acc = 0;
+  var i = 0;
+  while (i < 3) {
+    let x = i * 2;
+    let y = 7;
+    acc = acc + y;
+    i = i + 1;
+  }
+  return acc + len(str(acc));
+}
+
+// And the loop that keeps its promotion: no local is declared or assigned to a
+// constant in it, so the register path stays in use.
+fn promoted(): int {
+  var acc = 0;
+  var i = 0;
+  while (i < 5) {
+    acc = acc + i * 3;
+    i = i + 1;
+  }
+  return acc;
+}
+
+print("chain " + str(chain()));
+print("constant " + str(constant()));
+print("assigned " + str(assigned()));
+print("unused " + str(unused()));
+print("promoted " + str(promoted()));

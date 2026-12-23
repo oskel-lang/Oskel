@@ -430,6 +430,11 @@ what is not true rather than reporting it as a caveat:
   dedicated message (exit 65); a genuine self-read (`var x = x;`) keeps the
   generic "global 'N' is read but never assigned". `sqrt`, `floor`, `ceil` and
   `round` are the curated stubs (`sqrtsd` and the SSE rounding are exact).
+  The VM's half is `installNativeTraps` (`src/runtime/vm.cpp`), beside
+  `installAsmTraps`: a `native fn` name the globals table lacks is bound to a
+  trap that raises `native function 'N' is not provided by this host`, and the
+  load warns on stderr once. Without it the declaration itself failed with the
+  generic `undefined variable 'N'`, which reads like a typo.
 - A runtime error message is observable through `pcall`, so the AOT wording
   must start with the VM's. The messages without a dynamic tail are identical
   (`array index must be an integer`, `string index must be an integer`,
@@ -1454,7 +1459,18 @@ what is not true rather than reporting it as a caveat:
   and a builder with no fields keep their code. `LoweredChunk::instanceBuilds`
   counts the fast path because the difference is invisible in behaviour, which
   is why `lower_test` asks the counter and `tests/native_build_ctor.oskl` the
-  output.
+  output. **Both emitters fill in place** (docs/aot-ir.md §13.11): the analysis
+  reads the bytecode shape, so the IR body runs the same
+  `emitFieldBuilderBody` -- it takes the destination store as a callable --
+  found by the bytecode position the `NewTable` was lifted from, and both
+  increment the counter. The same holds for the constructor prologue
+  (`$setClass` as two header stores, a trivial `init` written out) and for the
+  two inline caches: the field cache (PHASE 14.14) and the dispatch cache
+  (PHASE 14.13) are emitted by the IR body too, from the per-site slot plan
+  `layoutGlobals` already made, so `classes` is at parity with the bytecode
+  image instead of 3.7x behind it. The dispatch check must be emitted *before*
+  the helper's registers are set up: it loads the receiver into `rdx:rcx`,
+  which is where `bound_call` reads the method name.
 - A `class` is parser sugar (DEVELOPMENT.md PHASE 6.8), and the AOT backend
   builds the method table **once** for a class it can prove is uniform: the
   constructor body is exactly the desugared shape (`NEWTABLE` entries,
@@ -2500,16 +2516,15 @@ then the rule for locals itself (item 43b) and the "no silent dynamic" mode
   earlier samples). A slice that has to refuse a row puts its sample back and
   removes it when the row lands.
 - **The suite is green under both emitters: `ctest` and `OSKEL_IR_EMIT=1 ctest`
-  each pass every registered test** (1625 and 1625 today), and that is the gate
+  each pass every registered test** (1629 and 1629 today), and that is the gate
   to keep green. Which backend ran is read through `irEmitterSelected()` -- one
-  place, two variables -- so a test that measures a *bytecode-only* fast path
-  asks instead of reading a zero as a regression, and it runs in the
-  `lower_test.bytecode`/`freestanding_test.bytecode` entries, which set the
-  escape. The four shapes that first failed there and the reason each one
-  existed are `docs/aot-ir.md` §13.9; two of them are still missing as
-  *optimizations* in the IR emitter (the in-place field-builder fill and the
-  trivial-constructor write-out, both counters in `lower_test`), and behaviour
-  is identical without them.
+  place, two variables. `lower_test`'s `instanceBuilds`/`initInlines` are
+  asserted **once, in both emitters**, because the IR body fills the field
+  builder and writes the trivial `init` out too (§13.11); a fast path that
+  stops being emitted in one emitter fails there. `freestanding_test` still runs
+  twice (`freestanding_test.bytecode` sets the escape) because it compares the
+  image `programEntry` publishes. The four shapes that first failed under the
+  IR and the reason each one existed are `docs/aot-ir.md` §13.9.
 - **The corpus twin covers the escape, not the IR.** `oskel.build_binary_<f>`
   is the IR and `oskel.build_binary_bytecode_<f>` is the same harness with
   `$OSKEL_BYTECODE_EMIT=1`; `tests/build_binary.cmake` asserts on stderr which
