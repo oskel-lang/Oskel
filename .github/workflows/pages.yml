@@ -1,0 +1,85 @@
+name: Pages
+
+# Publishes the browser demo: the engine is built on Linux, the two WebAssembly
+# demos are compiled from this tree, and the static site (hosts/wasm/*.html,
+# the two hosts and the modules) is deployed to GitHub Pages. Nothing here runs
+# on a pull request -- a broken demo must not turn a PR red -- and a push to
+# `main` is what republishes it.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'hosts/wasm/**'
+      - 'examples/ui/browser/**'
+      - 'examples/hello.oskl'
+      - 'std/**'
+      - 'src/**'
+      - 'include/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time, and a queued run is not cancelled by the next
+# push: a half-published site is worse than a slightly older one.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install CMake and Ninja
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build the engine
+        run: cmake --build build --target oskel
+
+      - name: Compile the WebAssembly demos
+        run: |
+          mkdir -p _site
+          ./build/oskel build --target wasm32-freestanding-wasm \
+            examples/ui/browser/gallery.oskl -o _site/gallery.wasm
+          ./build/oskel build --target wasm32-freestanding-wasm \
+            examples/hello.oskl -o _site/hello.wasm
+          ls -l _site
+
+      - name: Assemble the site
+        run: |
+          cp hosts/wasm/index.html \
+             hosts/wasm/browser_ui.html \
+             hosts/wasm/browser.html \
+             hosts/wasm/oskel_ui.mjs \
+             hosts/wasm/oskel_host.mjs \
+             _site/
+          test -s _site/index.html
+          test -s _site/gallery.wasm
+          test -s _site/hello.wasm
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

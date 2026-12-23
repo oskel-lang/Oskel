@@ -1,0 +1,131 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oskel in your browser</title>
+<meta name="description" content="The Oskel widget gallery compiled to WebAssembly, running in the browser from the same source as the native app.">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b1220;
+    --panel: #111a2e;
+    --line: #1f2b45;
+    --text: #e5e7eb;
+    --muted: #93a4c3;
+    --accent: #60a5fa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(1200px 600px at 50% -10%, #16233d 0%, var(--bg) 60%);
+    color: var(--text);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 1000px; margin: 0 auto; padding: 40px 20px 56px; }
+  header { margin-bottom: 22px; }
+  h1 { font-size: 26px; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h1 .mark { color: var(--accent); }
+  p.lede { margin: 0; color: var(--muted); max-width: 66ch; }
+  .stack { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 22px; padding: 0; list-style: none; }
+  .stack li {
+    font-size: 12.5px;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    background: var(--panel);
+    border-radius: 999px;
+    padding: 3px 10px;
+  }
+  #frame {
+    width: 100%;
+    aspect-ratio: 760 / 600;
+    display: block;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: #0f1524;
+    box-shadow: 0 24px 60px rgb(0 0 0 / 0.45);
+    outline: none;
+    touch-action: none;
+  }
+  #frame.focused { border-color: var(--accent); box-shadow: 0 0 0 3px rgb(96 165 250 / 0.2), 0 24px 60px rgb(0 0 0 / 0.45); }
+  #status { min-height: 1.5em; margin: 10px 2px 0; color: var(--muted); font-size: 13px; }
+  #status.error { color: #fca5a5; white-space: pre-wrap; }
+  #ime {
+    position: fixed; left: 0; top: 0; width: 1px; height: 1px;
+    padding: 0; border: 0; opacity: 0; pointer-events: none;
+  }
+  footer {
+    margin-top: 26px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 13.5px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 20px;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.92em; }
+</style>
+
+<main>
+  <header>
+    <h1><span class="mark">Oskel</span> in your browser</h1>
+    <p class="lede">
+      This is <code>examples/ui/browser/gallery.oskl</code> compiled to
+      WebAssembly. The widget tree, the layout and the display list are Oskel;
+      the page only draws the commands on a canvas and forwards DOM events. The
+      desktop app in the project's screenshots is the same source through SDL3
+      and Skia.
+    </p>
+  </header>
+
+  <ul class="stack">
+    <li>one source</li>
+    <li>bytecode VM</li>
+    <li>static native binary</li>
+    <li>WebAssembly</li>
+    <li>bare metal</li>
+  </ul>
+
+  <canvas id="frame" tabindex="0" aria-label="The Oskel widget gallery running in WebAssembly"></canvas>
+  <input id="ime" autocomplete="off" autocorrect="off" autocapitalize="off"
+         spellcheck="false" aria-hidden="true">
+  <div id="status">Loading…</div>
+
+  <footer>
+    <a href="https://github.com/yasmramos/Oskel">Source on GitHub</a>
+    <a href="https://github.com/yasmramos/Oskel/blob/main/docs/language.md">Language reference</a>
+    <a href="browser.html?module=hello.wasm">A smaller demo: hello.wasm</a>
+    <span>Click the canvas, then use the controls.</span>
+  </footer>
+</main>
+
+<script type="module">
+  import { startOskelUi } from './oskel_ui.mjs';
+
+  const canvas = document.getElementById('frame');
+  const status = document.getElementById('status');
+  const fail = (message) => {
+    status.className = 'error';
+    status.textContent = String(message);
+  };
+
+  // On demand, not on a timer: every frame allocates in the module's bump
+  // arena, so an idle animation loop would grow memory without bound.
+  const fps = Math.max(0, Number(new URLSearchParams(location.search).get('fps') ?? 0) || 0);
+
+  try {
+    const response = await fetch('gallery.wasm');
+    if (!response.ok) throw new Error(`gallery.wasm: ${response.status} ${response.statusText}`);
+    const ui = await startOskelUi(await response.arrayBuffer(), {
+      canvas,
+      fps,
+      imeElement: document.getElementById('ime'),
+      onError: (message) => fail(message),
+    });
+    status.textContent = 'Ready. Click the canvas, then use the controls.';
+    window.oskelUi = ui;
+  } catch (error) {
+    fail(error && error.stack ? error.stack : error);
+  }
+</script>

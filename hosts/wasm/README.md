@@ -44,6 +44,16 @@ browser main thread, which refuses it, falls back to a clock loop.
   screenshot tool uses it), and `&fps=30` to animate a spinner or a timed
   toast. `std.ui.browser` defines the event codes and maps them to the widget
   calls.
+- `index.html` is the landing page for the published demo:
+  <https://yasmramos.github.io/Oskel/>. `.github/workflows/pages.yml` builds
+  the engine on Linux, compiles `examples/ui/browser/gallery.oskl` and
+  `examples/hello.oskl` into `_site`, copies this page and the two hosts beside
+  them, and deploys it with GitHub Pages on every push to `main` that touches
+  this directory, `std/` or the engine. The page keeps the on-demand renderer,
+  so an idle tab does not grow the module's arena.
+
+  ![The published demo](screenshots/index.png)
+
 - `wasi.mjs` is a Node adapter that implements the streams and clocks through
   `wasi_snapshot_preview1` (`fd_write`, `clock_time_get`) and `input` through
   `fd_read`; it lets WASI call `_start`.
