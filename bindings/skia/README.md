@@ -13,7 +13,7 @@ the public entry point.
 The release SDK ships the bridge; a source build gets it from vcpkg:
 
 ```sh
-python3 tools/prepare_ui_deps.py
+cmake -P tools/prepare_ui_deps.cmake
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```

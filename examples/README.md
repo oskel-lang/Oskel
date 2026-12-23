@@ -159,7 +159,7 @@ drives the terminal through POSIX C functions.
 
 These demos open a real window, so they need SDL3 and the Skia shim. The
 release SDK bundles both; a source build fetches the same pair with
-`python3 tools/prepare_ui_deps.py` (or points at its own copies through
+`cmake -P tools/prepare_ui_deps.cmake` (or points at its own copies through
 `OSKEL_UI_LIBDIR`). The widget layer itself is pure Oskel and stays testable
 without a display; only the presentation path needs the libraries.
 
@@ -179,7 +179,7 @@ Regenerate the screenshots with `python3 tools/capture_ui_screenshots.py`
 `--renderer native` to capture the real window).
 
 ```sh
-# after `python3 tools/prepare_ui_deps.py` and a CMake build
+# after `cmake -P tools/prepare_ui_deps.cmake` and a CMake build
 OSKEL_UI_LIBDIR=build-cmake/ui ./build-cmake/oskel examples/ui/todo.oskl
 ```
 
