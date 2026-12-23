@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -951,6 +952,199 @@ print(total(5));
   EXPECT_EQ(root.window, 1u);  // `print(total(5))` and `total(5)` take one
   EXPECT_EQ(root.bytes, 16 * (root.slots + 1));
   EXPECT_EQ(root.bytes % 16, 0u);
+}
+
+// --- the type proof and the slot homes (docs/aot-ir.md §12.4, §12.5) --------
+
+namespace {
+
+int countHomes(const std::vector<int>& homes) {
+  int total = 0;
+  for (int home : homes) total += home >= 0 ? 1 : 0;
+  return total;
+}
+
+/** Lifts, promotes, optimizes and demotes `source`, then proves the types. */
+IrModule slotFormWithTypes(const std::string& source) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose(source));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  oskel::native::ir::demotePhis(module);
+  oskel::native::ir::refineTypes(module);
+  oskel::native::ir::verify(module);
+  return module;
+}
+
+}  // namespace
+
+TEST(Ir, RefineTypesProvesALoopCarriedInt) {
+  // `acc = acc + i` reads the slot the store writes, which is the one cycle the
+  // proof has to go round: the optimistic answer starts the slot at `int` and
+  // the store keeps it there.
+  const IrModule module = slotFormWithTypes(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = acc + i;
+    i = i + 1;
+  }
+  return acc;
+}
+print(total(5));
+)");
+  const IrFunction* total = functionNamed(module, "total");
+  ASSERT_NE(total, nullptr);
+  const std::vector<int> homes = oskel::native::ir::planSlotHomes(*total);
+  EXPECT_EQ(countHomes(homes), 2);
+  // Every value the loop's arithmetic touches is proven `int`, which is what
+  // lets an emitter drop the tag checks.
+  int proven = 0;
+  for (const IrValue& value : total->values) proven += value.type == ir::Type::Int ? 1 : 0;
+  EXPECT_GE(proven, 4);
+}
+
+TEST(Ir, RefineTypesRefusesASlotThatHoldsAString) {
+  // The loop's other slot is `int` and is homed; the string one is not, so the
+  // decision is per slot rather than per function.
+  const IrModule module = slotFormWithTypes(R"(
+fn fill(n: int): string {
+  var s = "a";
+  var i = 0;
+  while (i < n) {
+    s = s + "b";
+    i = i + 1;
+  }
+  return s;
+}
+print(fill(2));
+)");
+  const IrFunction* fill = functionNamed(module, "fill");
+  ASSERT_NE(fill, nullptr);
+  EXPECT_EQ(countHomes(oskel::native::ir::planSlotHomes(*fill)), 1);
+}
+
+TEST(Ir, RefineTypesRefusesASlotInitialisedToNil) {
+  // The optimistic start must not survive the entry's `nil`: a slot whose store
+  // set includes anything that is not an `int` is not homed, and `i` still is.
+  const IrModule module = slotFormWithTypes(R"(
+fn total(n: int): int {
+  var acc = nil;
+  var i = 0;
+  while (i < n) {
+    acc = acc + 1;
+    i = i + 1;
+  }
+  return i;
+}
+print(total(5));
+)");
+  const IrFunction* total = functionNamed(module, "total");
+  ASSERT_NE(total, nullptr);
+  EXPECT_EQ(countHomes(oskel::native::ir::planSlotHomes(*total)), 1);
+}
+
+TEST(Ir, PlanSlotHomesTakesAtMostTheCalleeSavedPair) {
+  // Four loop-carried ints compete for two registers: the pass homes the first
+  // two in slot order and leaves the rest in their frame slot.
+  const IrModule module = slotFormWithTypes(R"(
+fn four(n: int): int {
+  var a = 0;
+  var b = 0;
+  var c = 0;
+  var d = 0;
+  var i = 0;
+  while (i < n) {
+    a = a + 1;
+    b = b + 1;
+    c = c + 1;
+    d = d + 1;
+    i = i + 1;
+  }
+  return a + b + c + d;
+}
+print(four(3));
+)");
+  const IrFunction* four = functionNamed(module, "four");
+  ASSERT_NE(four, nullptr);
+  const std::vector<int> homes = oskel::native::ir::planSlotHomes(*four);
+  ASSERT_EQ(countHomes(homes), static_cast<int>(ir::kMaxHomedSlots));
+  // The indices are dense and start at zero, in slot order.
+  std::vector<int> assigned;
+  for (int home : homes) {
+    if (home >= 0) assigned.push_back(home);
+  }
+  std::sort(assigned.begin(), assigned.end());
+  EXPECT_EQ(assigned, (std::vector<int>{0, 1}));
+}
+
+TEST(Ir, PlanSlotHomesAnswersNothingBeforeTheDemotion) {
+  // In the promoted form a phi carries the value and no slot does, so there is
+  // nothing to home; a pass that answered anyway would name storage that does
+  // not exist.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) { acc = acc + i; i = i + 1; }
+  return acc;
+}
+print(total(5));
+)"));
+  oskel::native::ir::promote(module);
+  const IrFunction* total = functionNamed(module, "total");
+  ASSERT_NE(total, nullptr);
+  EXPECT_EQ(countHomes(oskel::native::ir::planSlotHomes(*total)), 0);
+}
+
+TEST(Ir, RefineTypesLeavesAParameterDynamic) {
+  // An unannotated parameter is not `any`: nothing proves it, so it stays `Dyn`
+  // and a backend must take the generic path.
+  const IrModule module = slotFormWithTypes(R"(
+fn add(a, b) { return a + b; }
+print(add(1, 2));
+)");
+  const IrFunction* add = functionNamed(module, "add");
+  ASSERT_NE(add, nullptr);
+  ASSERT_GE(add->params.size(), 2u);
+  for (int param : add->params) {
+    EXPECT_EQ(add->values[static_cast<std::size_t>(param)].type, ir::Type::Dyn);
+  }
+}
+
+TEST(Ir, RefineTypesNeverWidensAProvenType) {
+  // The proof only replaces `Dyn`: the string constant keeps the type the lift
+  // gave it instead of being narrowed by anything the pass computes.
+  const IrModule module = slotFormWithTypes(R"(
+fn f(): string { return "x"; }
+print(f());
+)");
+  const IrFunction* f = functionNamed(module, "f");
+  ASSERT_NE(f, nullptr);
+  int strings = 0;
+  int nils = 0;
+  for (const IrValue& value : f->values) {
+    strings += value.type == ir::Type::Str ? 1 : 0;
+    nils += value.type == ir::Type::Nil ? 1 : 0;
+  }
+  EXPECT_EQ(strings, 1);
+  EXPECT_EQ(nils, 0);
+}
+
+TEST(Ir, DumpNamesAHomedSlot) {
+  IrModule module = slotFormWithTypes(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) { acc = acc + i; i = i + 1; }
+  return acc;
+}
+print(total(5));
+)");
+  const std::string text = oskel::native::ir::dump(module);
+  EXPECT_NE(text.find("; homed: "), std::string::npos);
+  EXPECT_NE(text.find("-> saved0"), std::string::npos);
+  EXPECT_NE(text.find("-> saved1"), std::string::npos);
 }
 
 TEST(Ir, OptimizeReindexesAfterDroppingACopy) {

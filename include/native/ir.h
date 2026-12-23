@@ -269,6 +269,53 @@ void promote(Module& module);
 void optimize(Module& module);
 
 /**
+ * The type proof (`docs/aot-ir.md` §12.4): refines a `Dyn` value to `Int`,
+ * `Bool`, `Nil`, `Double` or `Str` when every definition that can reach it
+ * produces that type, so an emitter may specialize on the answer.
+ *
+ * Only `Dyn` is ever replaced, and `Addr` never is, so a load or a store through
+ * an address still names storage. `Dyn` therefore means "not proven", never
+ * "any": an unannotated parameter and a helper's answer stay `Dyn`, which is the
+ * rule the language's type system states and the reason a backend must have a
+ * proof before it specializes.
+ *
+ * In the slot form the proof has to reach through the slots `demotePhis`
+ * created: a promotion slot's type is the type of *every* value stored into it,
+ * and `x = x + 1` types the slot from a store whose value reads the same slot.
+ * The pass answers that cycle by starting each slot at `Int` -- the optimistic
+ * answer -- and narrowing until nothing changes, so a slot nothing proves ends
+ * up `Dyn`.
+ */
+void refineTypes(Module& module);
+
+/**
+ * How many promotion slots a function may keep in a callee-saved register. The
+ * x86-64 frame saves `rbx` and `r12` and nothing else -- `rbp` is the file base,
+ * `r13`/`r14` the arena cursor and end, `r15` the global table -- so a value that
+ * has to survive a helper call can only live in one of those two. The number
+ * belongs to the analysis, not to an emitter: the emitter maps index 0 to `rbx`
+ * and 1 to `r12`.
+ */
+inline constexpr std::size_t kMaxHomedSlots = 2;
+
+/**
+ * Plans the promotion slots an emitter could keep in a callee-saved register
+ * (`docs/aot-ir.md` §12.5): a `SlotAddr` value whose every store is `Int` and
+ * whose slot some `Load` reads, in slot order, at most `kMaxHomedSlots` of them.
+ *
+ * Answers, per value, the callee-saved index (0, 1) or -1, so a value that is
+ * not a homed address answers -1. The type proof must have run (`refineTypes`)
+ * and the phis must be gone (`demotePhis`): before the demotion a phi carries
+ * the value and no slot does.
+ *
+ * The emitter does **not** consume the answer yet: it was measured and it loses
+ * to the slot once §12.3's hoisting is in the pipeline (`docs/aot-ir.md` §12.5
+ * records the numbers), so what is left is the analysis and the dump line that
+ * reports it.
+ */
+std::vector<int> planSlotHomes(const Function& function);
+
+/**
  * Phi elimination (`docs/aot-ir.md` §13.1): every `Phi` becomes a promotion
  * slot, a `Load` at the top of its block and a `Store` at the end of each
  * predecessor, so what is left is a form an emitter can translate one
