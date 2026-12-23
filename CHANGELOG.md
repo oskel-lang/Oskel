@@ -516,6 +516,26 @@ may change between minor versions.
   binder and not the other's.
 
 ### Changed
+- **The IR emitter lowers the class fast paths, closing the regression the flip
+  introduced.** The flip made the IR the default while the IR still called
+  `member.get`/`member.set` for every field and `bound_call` without a cache for
+  every method, so `classes` fell from 17.5 ms to 64.7 ms (3.7x) with every
+  parity fixture still green, because they compare output and the output was
+  right. Four rows of the bytecode body emitter now have an IR counterpart, each
+  driven by the same emitter-independent analysis and found by the bytecode
+  position the IR instruction was lifted from: the field inline cache (PHASE
+  14.14), the dispatch inline cache (PHASE 14.13), the in-place field-builder
+  fill (14.15) and the constructor prologue (14.17/14.21 -- `$setClass` as two
+  header stores and a trivial `init` written out as its stores).
+  `emitFieldBuilderBody` takes the destination store as a callable so both
+  emitters share one body. `classes` is 17.5 ms and `classes-shared` 17.1 ms
+  against the bytecode image's 17.2/16.8, so phase 2's "no benchmark
+  regression" gate holds for the class row; `docs/aot-ir.md` §13.11 records the
+  measurements and the fast paths still to port before the bytecode emitter can
+  be deleted. `lower_test` asserts `instanceBuilds`/`initInlines` in both
+  emitters now instead of skipping under the IR, and a pinned twin clears the
+  other emitter's variable, so `OSKEL_BYTECODE_EMIT=1 ctest` no longer fails
+  the IR twins.
 - **The signature rule is unconditional: every `fn` must spell out its types.**
   `--strict-types`, `--loose-types` and the per-file `// oskel: loose-types`
   marker are removed from every driver (`oskel`, `oskelc`, `oskelld` and the
