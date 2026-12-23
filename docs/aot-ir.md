@@ -232,9 +232,9 @@ observable behaviour.
 | `mem2reg` | `slotTypes` for locals | **done** (§12.1): every slot nothing outside the function can observe becomes a value, with `phi` where the value depends on the path |
 | constant folding + copy propagation + DCE | `foldedConstants`, `keepsCarryPair` | **done** (§12.2): the folded constant is an operand, not a skipped `LOADK` |
 | compare-branch fusion | reverted attempt | needs dominance, which the IR has |
-| whole-function register allocation | `RegisterPlan`, `PromotedLoop` | linear scan over SSA with phis, spill around `CALL`; pool is `rbx`/`r12`, plus `rbp` if the frame pointer goes |
+| whole-function register allocation | `RegisterPlan`, `PromotedLoop` | **designed, not started** (§12.5): a `Home` per value (slot or register) behind the two funnels every access already goes through, then `rbx`/`r12` for the values that cross blocks. It is the only row left with a real payoff |
 | LICM | — | **started** (§12.3): the operand-free half -- a constant or a global read moves into the loop's preheader (`arith` 132.8 -> 98.0 ms). An invariant *computation*, a member read and a tag check need the operands hoisted first, so they are the next round |
-| tag-check elimination | `provenInt` per operand pair | a proof is a property of the value |
+| tag-check elimination | `provenInt` per operand pair | **measured as worthless here** (§12.4): 96.5 -> 96.1 ms with the checks forced off, because the checks are predicted and the frame traffic is what costs. It waits for the allocator, which is what makes the proof pay |
 | concat chain formation | `concatChains` | one `oskel_concat_parts` allocation |
 | arena loop scopes | `arenaLoopIsEligible` | same three rules |
 | unboxed scalar locals, then params/returns | PHASE 14.5 scalar entry | `int`/`double` in a GPR/XMM |
@@ -421,6 +421,56 @@ whose only payoff is behind the allocator, so it is not built yet.
 not the allocator is now measured as small: LICM gave 1.37x (§12.3) and the tag
 checks give 0.5% at best. The frame traffic is the cost, and the allocator is
 what removes it.
+
+### 12.5 Register allocation: the design, and why it is the next thing
+
+Every value access in the emitter goes through two funnels -- `loadSlotRaw`
+(read tag and payload out of the slot) and `storeValue` (write them) -- plus the
+immediate loaders (`loadIntImmediate` and friends) and one place that takes a
+value's *address* (`Iter`'s `lea` of the cursor slot). That is the seam: a value
+gets a `Home` (`{int slot; X64Reg payloadReg;}`), the funnels dispatch on it,
+and nothing else in the emitter changes. The bytecode path already works this
+way (`loadValue`/`storeValue` with `assignedIn`/`assignedOut`), and the shape it
+uses is the one to copy: **the tag stays in the slot and the payload lives in a
+register**, so a boxed reader (a call's argument window, `print`, a `Closure`
+upvalue) still finds a complete value in memory and only the payload traffic
+disappears.
+
+**The pool** is `rbx` and `r12`: `r13`/`r14` are the arena cursor and end, `r15`
+the global base, and everything else is scratch. Both are callee-saved, so a
+value homed there survives a `Call`, a raising helper and a block boundary --
+which is what a loop-carried value needs. A wider pool needs the call-free
+argument registers (`rcx`, `r8`-`r11`) and therefore a *region* analysis (a
+value cannot live in `rcx` across the `Load`/`Store` that use it), which is the
+second step and not the first.
+
+**The hazards, all of which a frame-layout change has to answer together:**
+
+* `emitIrBody` emits the prologue **twice** (the scalar entry and the ordinary
+  one) and an epilogue **per `Return`**, so a save has to be written after both
+  prologues and a restore before every epilogue and on the fall-off-the-end
+  path. `emitFunctionPrologue` saves neither register today, unlike
+  `emitRootPrologue`, which pushes all six.
+* The frame size is one number in three places: `IrFrame`/`frameBytes`, the
+  `AotRuntime::unwind` record (the Windows `.pdata` frame size) and the
+  `--no-source-positions` frozen-image contract. A save that adds slots without
+  the unwind record breaks Windows unwinding *silently*.
+* A value whose address is taken cannot be homed: `Iter` reads the cursor slot
+  with `lea`, a captured local's cell is `DeclLocal`'s pointer, and an argument
+  window is contiguous by construction and is materialized from the slots.
+* `demotePhis` is what creates the cross-block slots, so the analysis runs on
+  the slot form and a slot's home is decided once for the whole function -- the
+  two `Load`s of a loop-carried value are two values and one home.
+
+**What it is worth, honestly.** `arith` is 97.1 ms and C is 0.7 ms
+(`docs/benchmarks.md`'s own column), and the difference is not dispatch: it is
+that every value is a boxed 16-byte pair in the frame. Two homed values remove
+the loop-carried traffic (4 of the ~8 slot accesses the loop pays per
+iteration) and the temporaries still fold to memory, so the expected result is
+**10-15%, not a multiple** (§12.4 measures the same ceiling from the other
+side: the checks were free because the accesses were not). The multiple lives in
+unboxed scalars -- an `int` in one GPR with no tag at all -- which is the type
+system's row, not this one.
 
 ## 13. Lowering the IR to x86-64
 
