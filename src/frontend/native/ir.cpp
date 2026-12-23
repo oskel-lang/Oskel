@@ -1871,6 +1871,13 @@ bool propagateCopies(Function& function) {
     }
     block.insts = std::move(kept);
   }
+  // Erasing the copies moved every instruction that followed one, so the
+  // cached definition sites no longer describe the function. `foldBin`,
+  // `foldCmp` and `foldUn` read a value's definition through `defIndex`, so
+  // without this a later fold in the same fixed-point loop reads whatever
+  // instruction slid into the slot -- a `"a" + "b"` folded into the `const.int`
+  // that happened to land there.
+  reindex(function);
   return true;
 }
 
