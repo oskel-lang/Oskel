@@ -1,11 +1,12 @@
-// BACKLOG item 42c: a parameter is `int` in the body only when the chunk proves
-// every call site passes one. The annotation is a hint, so the proof needs the
-// whole chunk -- the global written once, every read of it a `CALL` callee, and
-// an argument the analysis types `int` -- and a recursive function proves
-// itself through the fixed point. What the proof buys is the scalar entry and
-// the `int` analyses in the body; what it must never do is accept a caller the
-// chunk cannot see, so the contrast cases at the bottom are the interesting
-// half of this fixture.
+// BACKLOG item 42c: a parameter is `int` or `double` in the body only when the
+// chunk proves every call site passes that exact type. The annotation is a
+// hint, so the proof needs the whole chunk -- the global written once, every
+// read of it a `CALL` callee, and an argument the analysis types the same way
+// -- and a recursive function proves itself through the fixed point. What the
+// proof buys is the scalar entry (bare payloads, no window) and the `int`
+// analyses in the body; what it must never do is accept a caller the chunk
+// cannot see, or a value of the other type, so the contrast cases at the bottom
+// are the interesting half of this fixture.
 
 fn fib(n: int): int {
   if (n < 2) {
@@ -47,9 +48,49 @@ fn two(a: int, b: int): int {
   return a * 10 + b;
 }
 
-// A signature that is not all `int` has no scalar entry, so nothing is proven.
-fn scaled(x: double, n: int): double {
-  return x * double(n);
+// A `double` parameter is proven the same way, and its payload crosses the
+// scalar entry as a bit pattern.
+fn hyp(a: double, b: double): double {
+  return a * a + b * b;
+}
+
+// A recursive signature with one `double` and one `int`: the fixed point has to
+// type both positions through a site whose arguments are an argument and an
+// arithmetic result.
+fn pow2(x: double, n: int): double {
+  if (n == 0) {
+    return 1.0;
+  }
+  return x * pow2(x, n - 1);
+}
+
+// One position of each type.
+fn mix(n: int, x: double): double {
+  return double(n) + x;
+}
+
+// Called with the *other* type below: the scalar entry must refuse both
+// directions, because an `int` read as a bit pattern is garbage and a `double`
+// in an `int` slot is not what the annotation says.
+fn halve(x: double): double {
+  return x * 0.5;
+}
+
+fn plusOne(n: int): int {
+  return n + 1;
+}
+
+// A signature is a hint, not a conversion: a body that returns a value of
+// another type answers that value, so the scalar entry hands the caller the tag
+// the body produced and never the declared one.
+fn looseReturn(n: int): int {
+  var a: any = 1.5;
+  return a;
+}
+
+fn widenedReturn(x: double): double {
+  var b: any = 3;
+  return b;
 }
 
 // Read as a value below, so its parameter is never proven.
@@ -70,11 +111,31 @@ print("sum ${sumTo(10)} ${sumTo(0)}");
 var loose: any = 7;
 print("two ${two(1, loose)}");
 
-print("scaled ${scaled(1.5, 4)}");
+print("hyp ${hyp(3.0, 4.0)}");
+// Arguments the analysis types through an operator: a division of two doubles
+// and a negated double stay `double`, an integer subtraction stays `int`, so
+// the proof survives the second site and the entry still takes bare payloads.
+print("hyp2 ${hyp(6.0 / 2.0, -(4.0))}");
+print("pow2 ${pow2(2.0, 10)}");
+print("pow2b ${pow2(2.0, 10 - 4)}");
+print("mix ${mix(2, 1.5)}");
+print("halve ${halve(9.0)} ${halve(2.0 * 3.0)}");
+
+// The contrast cases: an `int` where a `double` is declared and a `double`
+// where an `int` is declared. Both keep the window and must answer exactly what
+// the VM answers -- the promotion happens in the body, not in the entry. The
+// second one needs an `any`, because the checker refuses a `double` literal for
+// an `int` parameter outright (the widening direction is accepted).
+var looseDouble: any = 1.5;
+print("widened ${halve(3)}");
+print("narrowed ${plusOne(looseDouble)}");
 
 // `inc` escapes through a local, `twice` calls it through a value: both keep
 // the generic path and must answer exactly what the VM answers.
 let held = inc;
+print("loose return ${looseReturn(1)} ${type(looseReturn(1))}");
+print("widened return ${widenedReturn(1.0)} ${type(widenedReturn(1.0))}");
+
 print("held ${held(41)} ${twice(inc, 5)}");
 
 // A proven function called with a value the analysis cannot type keeps the

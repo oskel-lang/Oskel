@@ -97,13 +97,13 @@ static bool loweringThrows(const Bytecode& proto, const char* needle) {
 // the compiler happened to record. So: lower one proto with real lines and one
 // with every line zeroed, no `DebugSource`, and require identical bytes. With a
 // source path, the same pair must differ (the stores are emitted).
-// A parameter is `Int` in the body only when the chunk proves every call site
-// passes one (BACKLOG item 42c). The annotation is a hint, so the proof needs
-// the whole chunk: the global written once, every read of it a `CALL` callee,
-// and an argument the analysis types `Int`. The counters are the observable --
-// the same program answers the same thing either way -- and the refused shapes
-// are the guard.
-static void testProvenIntParameters() {
+// A parameter is `Int` or `Double` in the body only when the chunk proves every
+// call site passes that exact type (BACKLOG item 42c). The annotation is a
+// hint, so the proof needs the whole chunk: the global written once, every read
+// of it a `CALL` callee, and an argument the analysis types the same way. The
+// counters are the observable -- the same program answers the same thing either
+// way -- and the refused shapes are the guard.
+static void testProvenScalarParameters() {
   auto lowerSource = [](const std::string& source) {
     auto tokens = lex(source);
     Parser parser(std::move(tokens), "<lower-test>");
@@ -143,10 +143,28 @@ static void testProvenIntParameters() {
   check(partial.provenParamProtos == 1, "a position no site proves leaves the rest proven");
   check(partial.scalarEntryCalls == 0, "one unproven argument keeps the window");
 
-  // A `double` signature has no scalar entry, so nothing is proven for it.
+  // A `double` parameter is proven the same way, and its scalar entry carries
+  // the bit pattern instead of an `int` payload.
   const LoweredChunk floating =
       lowerSource("fn d(x: double): double {\n  return x * 2.0;\n}\nprint(d(1.5));\n");
-  check(floating.provenParamProtos == 0, "a `double` signature is not a scalar candidate");
+  check(floating.provenParamProtos == 1, "a `double` parameter is proven by a `double` argument");
+  check(floating.scalarEntryCalls > 0, "a proven `double` reaches the scalar entry");
+
+  // An `int` in a `double` position is the shape the scalar entry must refuse:
+  // the callee would read the integer as a bit pattern. The call still answers
+  // what the VM answers, through the window.
+  const LoweredChunk widened =
+      lowerSource("fn d(x: double): double {\n  return x * 2.0;\n}\nprint(d(3));\n");
+  check(widened.provenParamProtos == 0, "an `int` argument to a `double` parameter withdraws");
+  check(widened.scalarEntryCalls == 0, "a widened argument keeps the window");
+
+  // The proof is per position, so a mixed signature proves the positions whose
+  // type matches and keeps the window for the whole call when one does not.
+  const LoweredChunk mixed = lowerSource(
+      "fn mix(n: int, x: double): double {\n  return double(n) + x;\n}\n"
+      "print(mix(2, 1.5));\n");
+  check(mixed.provenParamProtos == 1, "a mixed `int`/`double` signature is a scalar candidate");
+  check(mixed.scalarEntryCalls > 0, "a mixed signature with matching arguments takes the entry");
 }
 
 static void testDiagnosticsAreOptIn() {
@@ -1569,7 +1587,7 @@ static void testExecCompiledCapture() {
 int main() {
   testSelfLessMethodKeepsTheTableShareable();
   testFieldBuilderIsFilledInPlace();
-  testProvenIntParameters();
+  testProvenScalarParameters();
   testConstructorWritesOutTrivialInit();
   testDiagnosticsAreOptIn();
   testImageIsSelfContained();

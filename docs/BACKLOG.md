@@ -1104,11 +1104,41 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     -> 14.2 ms** in the IR image (the bytecode emitter's image is 15.9 ms for
     the same source), which is the "below 15 ms" this item asked for, and the
     first time the default emitter is ahead of the escape hatch on the call
-    path. `lower_test.testProvenIntParameters` asks the `provenParamProtos` and
-    `scalarEntryCalls` counters -- the fast path is invisible in behaviour --
-    and `native_build_proven_params` plus the two call-path fixtures joined the
-    `ir_emitter` list, so VM, bytecode image and IR image are compared on every
-    shape.
+    path. `lower_test.testProvenScalarParameters` asks the `provenParamProtos`
+    and `scalarEntryCalls` counters -- the fast path is invisible in behaviour
+    -- and `native_build_proven_params` plus the two call-path fixtures joined
+    the `ir_emitter` list, so VM, bytecode image and IR image are compared on
+    every shape.
+
+    The proof covers `double` next, and the shape it had to get right is the
+    one that makes a mixed signature unsafe: the scalar entry takes *bare*
+    payloads, so a position may only be entered with the exact declared type --
+    an `int` in a `double` slot is read as a bit pattern. The proof is
+    therefore per position and per type (`provenScalarParams` answers a
+    `SlotTy` each, not a bitmask), `slotTypes` tracks `double` through `LOADK`,
+    `MOVE`, the local and global copies and `ADD`/`SUB`/`MUL`/`DIV` when both
+    operands agree (`int / int` truncates to an `int`; a mixed pair is
+    unknown), and `UNOP`'s negation keeps it. A site takes the entry when its
+    argument holds the declared type, and the callee tags each parameter from
+    the **declaration**: a chunk whose third site passes an `any` withdraws the
+    proof, and the first site still enters soundly because its own argument
+    matches. Reading the tag off the proof instead was a real mis-compile --
+    `halve(9.0)` printed the bit pattern of 4.5 as an integer (the parameter
+    arrived tagged `int`, so `9.0 * 0.5` was an integer multiply) whenever
+    another site of the same function withdrew the proof, which is what
+    `native_build_proven_params` pins with `halve(3)` and an `any`-typed
+    `plusOne(looseDouble)`. The result has the same rule in the other
+    direction: the body's `RETURN` already publishes `rax:rdx` with its tag, so
+    the caller stores that pair instead of tagging it from the declaration. A
+    signature is a hint, not a conversion -- `fn widen(x: int): double { return
+    x; }` answers an `int` on both engines -- and tagging the scalar result
+    `double` made `widen(4)` the subnormal `2e-323` (`16_types`). The fixture
+    keeps both directions with `looseReturn`/`widenedReturn`. The IR's per-site check reads `refineTypes`, which
+    proves a `const.double` and a proven parameter but not yet an arithmetic
+    result, so `f(a * b)` takes the ordinary entry there until the IR grows a
+    `Double` proof (docs/aot-ir.md §12); the bytecode emitter's `slotTypes`
+    already reaches it. Behaviour is identical on both, which is what the
+    fixture asserts.
 
 43. **[P1] The signature rule is unconditional; the next step is locals.**
     Oskel is strongly typed with `any` as the only dynamic type, so a signature

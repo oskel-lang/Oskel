@@ -113,13 +113,23 @@ bool isPlainIntType(const TypeDesc& type) {
   return !type.nullable && type.alternatives.empty() && type.name == "int";
 }
 
+bool isPlainDoubleType(const TypeDesc& type) {
+  return !type.nullable && type.alternatives.empty() && type.name == "double";
+}
+
+// The tag a scalar entry's argument or result carries. A scalar signature is
+// all plain `int`/`double`, so every position is one of the two.
+AotTag scalarTag(const TypeDesc& type) {
+  return isPlainDoubleType(type) ? AotTag::Double : AotTag::Int;
+}
+
 bool scalarSignature(const Bytecode& fn) {
   if (fn.variadic) return false;
   if (fn.numParams > 6 || fn.numParams != static_cast<int>(fn.paramTypes.size())) return false;
   if (!fn.upvalues.empty()) return false;
-  if (!isPlainIntType(fn.returnType)) return false;
+  if (!isPlainIntType(fn.returnType) && !isPlainDoubleType(fn.returnType)) return false;
   for (const TypeDesc& param : fn.paramTypes) {
-    if (!isPlainIntType(param)) return false;
+    if (!isPlainIntType(param) && !isPlainDoubleType(param)) return false;
   }
   return true;
 }
@@ -3289,7 +3299,16 @@ void emitPromotedLoop(CodeGen& cg, const Bytecode& proto, const PromotedLoop& lo
 // reference for this rule: the source is typed, but the backend still proves
 // the value rather than trusting an annotation (`any`, a union and a `nil`
 // initialiser all reach the same slot).
-enum class SlotTy : std::uint8_t { Unknown, Int, Range, Other };
+// What a slot provably holds on entry to an instruction. `Int` and `Double` are
+// the two types a scalar entry can carry unboxed; `Range` is the `$range`
+// literal; everything else is `Other` (a value the analysis cannot name).
+enum class SlotTy : std::uint8_t { Unknown, Int, Double, Range, Other };
+
+// The analysis' name for a scalar parameter's declared type, used to compare a
+// call site's argument with the position it fills.
+SlotTy scalarSlotTy(const TypeDesc& type) {
+  return isPlainDoubleType(type) ? SlotTy::Double : SlotTy::Int;
+}
 
 SlotTy joinTy(SlotTy a, SlotTy b) {
   if (a == b) return a;
@@ -3313,7 +3332,7 @@ struct IntGlobals {
 // `numRegisters + l` is local `l`.
 std::vector<std::vector<SlotTy>> slotTypes(const Bytecode& proto,
                                            const IntGlobals& intGlobals = IntGlobals{},
-                                           unsigned provenParams = 0) {
+                                           const std::vector<SlotTy>* provenParams = nullptr) {
   const std::size_t size = proto.code.size();
   // The backend reserves at least one register slot per frame, so the analysis
   // indexes the file the same way the emitter does.
@@ -3325,13 +3344,18 @@ std::vector<std::vector<SlotTy>> slotTypes(const Bytecode& proto,
   // A parameter's annotation is not a proof. A call through a value
   // (`let g = f; g("s")`) is checked by neither engine against the declared
   // type -- the body fails on its first use of the value -- so the slot starts
-  // `Other` and only an operation this analysis models can make it `Int`.
-  // `provenParams` is the one exception, and it is a proof from outside the
-  // proto: the chunk's own analysis showed every call site passes an `int`
-  // (BACKLOG item 42c), so the parameter is `Int` on entry here.
+  // `Other` and only an operation this analysis models can make it `Int` or
+  // `Double`. `provenParams` is the one exception, and it is a proof from
+  // outside the proto: the chunk's own analysis showed every call site passes
+  // that exact type (BACKLOG item 42c), so the parameter is `Int` or `Double`
+  // on entry here.
   for (int i = 0; i < proto.numParams && i < regs; ++i) {
-    const bool proven = i < 32 && (provenParams & (1u << i)) != 0;
-    state[0][static_cast<std::size_t>(i)] = proven ? SlotTy::Int : SlotTy::Other;
+    const SlotTy proven =
+        provenParams != nullptr && static_cast<std::size_t>(i) < provenParams->size()
+            ? provenParams->at(static_cast<std::size_t>(i))
+            : SlotTy::Other;
+    state[0][static_cast<std::size_t>(i)] =
+        proven == SlotTy::Int || proven == SlotTy::Double ? proven : SlotTy::Other;
   }
 
   auto at = [&](std::vector<SlotTy>& s, int slot) -> SlotTy& {
@@ -3355,9 +3379,13 @@ std::vector<std::vector<SlotTy>> slotTypes(const Bytecode& proto,
     switch (in.op) {
       case OpCode::LOADK:
         if (in.a >= 0 && in.a < regs) {
-          const bool isInt = in.b >= 0 && in.b < static_cast<int>(proto.constants.size()) &&
-                             proto.constants[static_cast<std::size_t>(in.b)].isInt();
-          at(out, in.a) = isInt ? SlotTy::Int : SlotTy::Other;
+          const Value* constant = in.b >= 0 && in.b < static_cast<int>(proto.constants.size())
+                                      ? &proto.constants[static_cast<std::size_t>(in.b)]
+                                      : nullptr;
+          at(out, in.a) = constant == nullptr    ? SlotTy::Other
+                          : constant->isInt()    ? SlotTy::Int
+                          : constant->isDouble() ? SlotTy::Double
+                                                 : SlotTy::Other;
         }
         break;
       case OpCode::MOVE:
@@ -3366,10 +3394,24 @@ std::vector<std::vector<SlotTy>> slotTypes(const Bytecode& proto,
       case OpCode::ADD:
       case OpCode::SUB:
       case OpCode::MUL:
+      case OpCode::DIV:
         if (in.a >= 0 && in.a < regs) {
-          at(out, in.a) = read(state[i], in.b) == SlotTy::Int && read(state[i], in.c) == SlotTy::Int
-                              ? SlotTy::Int
-                              : SlotTy::Other;
+          // The same type on both sides keeps it: `int` wraps (and `int / int`
+          // truncates to an `int`), `double` promotes, so neither can answer
+          // the other's type. A mixed pair is `Other`.
+          const SlotTy lhs = read(state[i], in.b);
+          const SlotTy rhs = read(state[i], in.c);
+          at(out, in.a) = lhs == SlotTy::Int && rhs == SlotTy::Int         ? SlotTy::Int
+                          : lhs == SlotTy::Double && rhs == SlotTy::Double ? SlotTy::Double
+                                                                           : SlotTy::Other;
+        }
+        break;
+      case OpCode::UNOP:
+        // Negation keeps the type; `!` answers a `bool`, which the promotion
+        // does not model.
+        if (in.a >= 0 && in.a < regs) {
+          const SlotTy operand = read(state[i], in.b);
+          at(out, in.a) = static_cast<UnaryOp>(in.c) == UnaryOp::Negate ? operand : SlotTy::Other;
         }
         break;
       case OpCode::GETLOCAL:
@@ -3479,20 +3521,23 @@ std::vector<std::vector<SlotTy>> slotTypes(const Bytecode& proto,
   return state;
 }
 
-// The parameters a whole-chunk proof shows always hold an `int`, as a bitmask
-// per proto (BACKLOG item 42c). The annotation is a hint, so it becomes a proof
-// only when the chunk can see every entry: the function's global is written
-// exactly once, every read of it is a `CALL` callee (`directCalls`) -- a read
-// as a value (`let g = f`) would let an unchecked call in -- and at each of
-// those sites the argument in that position is a slot `slotTypes` proves an
-// `int`. Only the all-`int` signature the scalar entry exists for is
-// considered, so a proof is never wider than its consumer.
+// The parameters a whole-chunk proof shows always hold the type they declare,
+// one `SlotTy` per position (BACKLOG item 42c). The annotation is a hint, so it
+// becomes a proof only when the chunk can see every entry: the function's
+// global is written exactly once, every read of it is a `CALL` callee
+// (`directCalls`) -- a read as a value (`let g = f`) would let an unchecked
+// call in -- and at each of those sites the argument in that position is a slot
+// `slotTypes` proves holds *that* type. Only the scalar signature the scalar
+// entry exists for is considered, so a proof is never wider than its consumer.
 //
 // It is the greatest fixed point, not one pass: `fib(n - 1)` is only an `int`
 // once `n` is, and `n` is only proven by the call sites that read it, so the
-// analysis starts by assuming every candidate and withdraws. Each round can
-// only clear a bit, so it settles, and a recursive function proves itself.
-std::unordered_map<const Bytecode*, unsigned> provenIntParams(
+// analysis starts by assuming every candidate's declared type and withdraws.
+// A position can only lose its type, so it settles, and a recursive function
+// proves itself. The argument's type must equal the declared one exactly: an
+// `int` passed to a `double` parameter would hand the scalar entry a payload
+// the callee reads as a bit pattern.
+std::unordered_map<const Bytecode*, std::vector<SlotTy>> provenScalarParams(
     const std::vector<const Bytecode*>& protos,
     const std::unordered_map<std::string, const Bytecode*>& functions,
     const std::unordered_map<std::string, int>& writeCount) {
@@ -3523,7 +3568,7 @@ std::unordered_map<const Bytecode*, unsigned> provenIntParams(
   // A candidate's entry is a direct site and nothing else: a function nobody
   // calls proves nothing, and a read the call table does not explain could be a
   // call through a value, which no engine checks against the annotation.
-  std::unordered_map<const Bytecode*, unsigned> proven;
+  std::unordered_map<const Bytecode*, std::vector<SlotTy>> proven;
   std::unordered_set<const Bytecode*> candidate;
   for (const Bytecode* p : protos) {
     if (p->upvalues.size() != 0 || !scalarSignature(*p)) continue;
@@ -3531,7 +3576,8 @@ std::unordered_map<const Bytecode*, unsigned> provenIntParams(
     const int readCount = reads.count(p) != 0 ? reads.at(p) : 0;
     if (siteCount == 0 || siteCount != readCount) continue;
     candidate.insert(p);
-    proven[p] = p->numParams >= 32 ? 0xFFFFFFFFu : ((1u << p->numParams) - 1u);
+    std::vector<SlotTy>& types = proven[p];
+    for (const TypeDesc& param : p->paramTypes) types.push_back(scalarSlotTy(param));
   }
 
   for (bool changed = true; changed;) {
@@ -3540,34 +3586,43 @@ std::unordered_map<const Bytecode*, unsigned> provenIntParams(
       const std::vector<const Bytecode*>& direct = directOf.at(caller);
       bool haveTypes = false;
       std::vector<std::vector<SlotTy>> types;
-      const unsigned callerMask = proven.count(caller) != 0 ? proven.at(caller) : 0u;
+      // A copy: the loop below writes `proven`, and a pointer into the map
+      // would dangle the moment it rehashed.
+      const std::vector<SlotTy> callerProven =
+          proven.count(caller) != 0 ? proven.at(caller) : std::vector<SlotTy>{};
       for (std::size_t i = 0; i < direct.size(); ++i) {
         const Bytecode* target = direct[i];
         if (target == nullptr || candidate.count(target) == 0) continue;
         if (!haveTypes) {
-          types = slotTypes(*caller, IntGlobals{}, callerMask);
+          types = slotTypes(*caller, IntGlobals{}, &callerProven);
           haveTypes = true;
         }
-        const unsigned before = proven[target];
-        unsigned& mask = proven[target];
+        std::vector<SlotTy>& want = proven[target];
+        const std::vector<SlotTy> before = want;
         const Instruction& call = caller->code[i];
         if (call.b != target->numParams) {
-          mask = 0;
+          for (SlotTy& type : want) type = SlotTy::Other;
         } else {
           for (int k = 0; k < target->numParams; ++k) {
+            if (want[static_cast<std::size_t>(k)] == SlotTy::Other) continue;
             const int slot = call.a + 1 + k;
-            const bool isInt = i < types.size() && slot >= 0 &&
-                               static_cast<std::size_t>(slot) < types[i].size() &&
-                               types[i][static_cast<std::size_t>(slot)] == SlotTy::Int;
-            if (!isInt) mask &= ~(1u << k);
+            const SlotTy actual =
+                i < types.size() && slot >= 0 && static_cast<std::size_t>(slot) < types[i].size()
+                    ? types[i][static_cast<std::size_t>(slot)]
+                    : SlotTy::Other;
+            if (actual != want[static_cast<std::size_t>(k)]) {
+              want[static_cast<std::size_t>(k)] = SlotTy::Other;
+            }
           }
         }
-        if (mask != before) changed = true;
+        if (want != before) changed = true;
       }
     }
   }
   for (auto it = proven.begin(); it != proven.end();) {
-    it = it->second == 0 ? proven.erase(it) : std::next(it);
+    const bool any = std::any_of(it->second.begin(), it->second.end(),
+                                 [](SlotTy type) { return type != SlotTy::Other; });
+    it = any ? std::next(it) : proven.erase(it);
   }
   return proven;
 }
@@ -5028,16 +5083,18 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         // out of the register file, so both have to be current there.
         materializeWindow(instr.a, instr.a + instr.b);
         const auto scalar = scalarEntry.find(target);
-        // The scalar entry takes bare payloads, so every argument must be a
-        // proven `int` at this point: passing a value of another type would drop
-        // its tag. `slotTypes` is the proof, and it is the same analysis the
-        // promoted loop relies on.
+        // The scalar entry takes bare payloads, so every argument must hold the
+        // exact type its parameter declares at this point: passing a value of
+        // another type would drop its tag, and an `int` in a `double` position
+        // would be read as a bit pattern. `slotTypes` is the proof, and it is
+        // the same analysis the promoted loop relies on.
         bool scalarArgs =
             scalar != scalarEntry.end() && instr.b == target->numParams && index < types.size();
         for (int i = 0; scalarArgs && i < instr.b; ++i) {
           const int slot = instr.a + 1 + i;
+          const SlotTy want = scalarSlotTy(target->paramTypes[static_cast<std::size_t>(i)]);
           if (slot < 0 || static_cast<std::size_t>(slot) >= types[index].size() ||
-              types[index][static_cast<std::size_t>(slot)] != SlotTy::Int) {
+              types[index][static_cast<std::size_t>(slot)] != want) {
             scalarArgs = false;
           }
         }
@@ -5047,10 +5104,11 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
             cg.movFromMem(kScalarArgRegs[i], kFileBase, slotOffset(instr.a + 1 + i) + kSlotPayload);
           }
           cg.callLabel(scalar->second);
-          // The signature says the result is an `int`; the callee left its
-          // payload in rdx.
-          cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Int));
-          storeValue(cg, instr.a, kTmpTag, X64Reg::Rdx);
+          // The callee's `RETURN` published the value in rax:rdx, tag included,
+          // so the caller stores it as it stands. It must not tag it from the
+          // declaration: a body that returns an `int` through a `double`
+          // signature is what the VM answers, and `widen(4)` is `4`.
+          storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
           break;
         }
       }
@@ -5912,9 +5970,9 @@ struct ProgramImage {
   std::unordered_map<const Bytecode*, CodeGen::Label> protoScalarEntry;
   std::unordered_map<std::string, int> functionWrites;
   std::unordered_map<std::string, const Bytecode*> knownFunctions;
-  // The parameters a whole-chunk proof shows always hold an `int`, as a bitmask
-  // per proto (BACKLOG item 42c).
-  std::unordered_map<const Bytecode*, unsigned> provenParams;
+  // The type each parameter is proven to hold, one entry per position, per
+  // proto (BACKLOG item 42c).
+  std::unordered_map<const Bytecode*, std::vector<SlotTy>> provenParams;
   std::unordered_map<const Bytecode*, CodeGen::Label> displayOf;
   std::unordered_map<const Bytecode*, CodeGen::Label> traceNameOf;
   std::unordered_map<std::string, CodeGen::Label> builtins;
@@ -6102,7 +6160,7 @@ void ProgramImage::openImage() {
   knownFunctions = singleAssignmentFunctions(proto, protos, functionWrites);
   // The annotation becomes a proof where the chunk sees every entry, which is
   // what lets an `int` parameter be typed in the body (BACKLOG item 42c).
-  provenParams = provenIntParams(protos, knownFunctions, functionWrites);
+  provenParams = provenScalarParams(protos, knownFunctions, functionWrites);
 
   // The text `repr`/`str` render for each function value, one data island per
   // proto: `<fn name>`, matching the hosted engine's `Value::writeValue`. A
@@ -7071,7 +7129,8 @@ void ProgramImage::emitFunctionBodies() {
       emitFunctionPrologue(cg, fn.numRegisters > 0 ? fn.numRegisters : 1, scalarLocals, scalarMark,
                            frame.savesLoopRegs);
       for (int i = 0; i < fn.numParams; ++i) {
-        cg.movImmToMem(kFileBase, slotOffset(i), static_cast<std::int64_t>(AotTag::Int));
+        const AotTag tag = scalarTag(fn.paramTypes[static_cast<std::size_t>(i)]);
+        cg.movImmToMem(kFileBase, slotOffset(i), static_cast<std::int64_t>(tag));
         cg.movToMem(kFileBase, slotOffset(i) + kSlotPayload, kScalarArgRegs[i]);
       }
       cg.jmp(scalarBody);
@@ -7189,10 +7248,10 @@ void ProgramImage::emitFunctionBodies() {
     labels.push_back(cg.newLabel());
     int lastPublishedLine = 0;
     int lastPublishedCol = 0;
-    // The proven `int` parameters seed the analysis for both emitters: the
+    // The proven scalar parameters seed the analysis for both emitters: the
     // proof is the chunk's, not the emitter's (BACKLOG item 42c).
     const std::vector<std::vector<SlotTy>> fnTypes =
-        slotTypes(fn, IntGlobals{}, provenParams.count(&fn) != 0 ? provenParams.at(&fn) : 0u);
+        slotTypes(fn, IntGlobals{}, provenParams.count(&fn) != 0 ? &provenParams.at(&fn) : nullptr);
     std::unordered_set<std::size_t> fnSkipped;
     const std::unordered_map<std::size_t, ConcatStep> fnChains =
         concatChains(fn, jumpTargets, fnTypes, cg, fnSkipped);
@@ -7438,18 +7497,20 @@ const ir::Function& ProgramImage::irFunctionOf(const Bytecode& fn) {
     ir::demotePhis(module);
     ir::refineTypes(module);
     // The proof `refineTypes` cannot reach: a parameter is `Dyn` because its
-    // annotation is a hint, and it becomes `Int` only when every call site in
-    // the chunk passes a proven `int` (BACKLOG item 42c). Typing it here feeds
-    // every analysis downstream -- the block register plan, the promoted loops
-    // and the scalar entry.
+    // annotation is a hint, and it becomes `Int` or `Double` only when every
+    // call site in the chunk passes a proven value of that exact type (BACKLOG
+    // item 42c). Typing it here feeds every analysis downstream -- the block
+    // register plan, the promoted loops and the scalar entry.
     const auto proven = provenParams.find(&fn);
     if (proven != provenParams.end() && !module.functions.empty()) {
       ir::Function& lifted = module.functions.front();
-      for (std::size_t i = 0; i < lifted.params.size(); ++i) {
+      for (std::size_t i = 0; i < lifted.params.size() && i < proven->second.size(); ++i) {
         const int value = lifted.params[i];
-        if (i >= 32 || (proven->second & (1u << i)) == 0) continue;
+        const SlotTy type = proven->second[i];
+        if (type != SlotTy::Int && type != SlotTy::Double) continue;
         if (value >= 0 && static_cast<std::size_t>(value) < lifted.values.size()) {
-          lifted.values[static_cast<std::size_t>(value)].type = ir::Type::Int;
+          lifted.values[static_cast<std::size_t>(value)].type =
+              type == SlotTy::Int ? ir::Type::Int : ir::Type::Double;
         }
       }
     }
@@ -8031,8 +8092,12 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
                               inst.operands.size() == static_cast<std::size_t>(argc) + 1;
             for (std::int64_t i = 0; scalarArgs && i < argc; ++i) {
               const int arg = inst.operands.at(static_cast<std::size_t>(i + 1));
+              const ir::Type want =
+                  scalarSlotTy(target->paramTypes[static_cast<std::size_t>(i)]) == SlotTy::Double
+                      ? ir::Type::Double
+                      : ir::Type::Int;
               scalarArgs = arg >= 0 && static_cast<std::size_t>(arg) < fn.values.size() &&
-                           fn.values[static_cast<std::size_t>(arg)].type == ir::Type::Int;
+                           fn.values[static_cast<std::size_t>(arg)].type == want;
             }
             if (scalarArgs) {
               ++scalarEntryCalls;
@@ -8041,10 +8106,10 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
                 cg.movFromMem(kScalarArgRegs[i], kFileBase, slotOffset(arg) + kSlotPayload);
               }
               cg.callLabel(scalar->second);
-              // The signature says the result is an `int`; the callee left its
-              // payload in rdx, exactly as the bytecode path reads it.
-              cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Int));
-              storeValue(cg, slotOf(dst), kTmpTag, X64Reg::Rdx);
+              // The callee's `ret` published the value in rax:rdx, tag included,
+              // exactly as the ordinary entry does, so the caller stores it as
+              // it stands rather than tagging it from the declaration.
+              storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx);
               break;
             }
             // The ordinary entry: the same window the dispatch would have
@@ -8507,7 +8572,12 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
     // `fixedParams` is its whole parameter list here.
     for (int i = 0; i < fixedParams && i < static_cast<int>(body.params.size()); ++i) {
       const int slot = body.params.at(static_cast<std::size_t>(i));
-      cg.movImmToMem(kFileBase, slotOffset(slot), static_cast<std::int64_t>(AotTag::Int));
+      // The declared type, never the proof: a site takes this entry because its
+      // argument matches the declaration, so the tag comes from the declaration
+      // too. Reading it off the IR value would tag a parameter the proof
+      // withdrew as an `int` and turn `9.0 * 0.5` into an integer multiply.
+      const AotTag tag = scalarTag(fn.paramTypes.at(static_cast<std::size_t>(i)));
+      cg.movImmToMem(kFileBase, slotOffset(slot), static_cast<std::int64_t>(tag));
       cg.movToMem(kFileBase, slotOffset(slot) + kSlotPayload, kScalarArgRegs[i]);
     }
     cg.jmp(bodyStart);

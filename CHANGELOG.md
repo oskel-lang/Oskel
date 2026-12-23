@@ -11,19 +11,23 @@ may change between minor versions.
 
 ### Added
 - **A parameter's declared type is used where the chunk proves it.** A function
-  whose signature is all `int` now has its parameters typed `int` inside the
-  body when a whole-chunk analysis can prove every call site passes one: the
-  function's global is written exactly once, every read of it is a `CALL`
-  callee and each argument is `int` there (a greatest fixed point, so a
-  recursive function proves itself and `fib(n - 1)` is an `int` once `n` is).
-  The annotation alone proves nothing -- a call through a value is checked by
-  no engine -- so a function read as a value, called with an `any` or declaring
-  a `double` parameter keeps the generic path. The AOT IR emitter, the default
-  backend, now takes the direct call and the scalar entry off that proof:
-  `fib(30)` goes from 20.4 to 14.2 ms in the same build, ahead of the bytecode
-  emitter's 15.9 ms for the first time. The program's behaviour is identical by
-  construction, which is what `lower_test`'s counters and the new
-  `native_build_proven_params` fixture (VM, bytecode image and IR image
+  whose signature is all `int`/`double` now has its parameters typed inside the
+  body when a whole-chunk analysis can prove every call site passes that exact
+  type: the function's global is written exactly once, every read of it is a
+  `CALL` callee and each argument holds the declared type there (a greatest
+  fixed point, so a recursive function proves itself and `fib(n - 1)` is an
+  `int` once `n` is). The annotation alone proves nothing -- a call through a
+  value is checked by no engine -- so a function read as a value or called with
+  an `any` keeps the generic path, and the proof is per position: an `int`
+  argument to a `double` parameter withdraws that position, because the scalar
+  entry takes bare payloads and would read the integer as a bit pattern; the
+  result keeps the tag its body produced, because a signature is a hint and not
+  a conversion. The
+  AOT IR emitter, the default backend, takes the direct call and the scalar
+  entry off that proof: `fib(30)` goes from 20.4 to 14.2 ms in the same build,
+  ahead of the bytecode emitter's 15.9 ms for the first time. The program's
+  behaviour is identical by construction, which is what `lower_test`'s counters
+  and the `native_build_proven_params` fixture (VM, bytecode image and IR image
   compared) pin.
 - **The declared type of an annotated local travels with the proto.** Every
   `let`/`var` that spells its type out records a `LocalTypeRange` -- the slot,

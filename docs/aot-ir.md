@@ -235,6 +235,7 @@ observable behaviour.
 | whole-function register allocation | `RegisterPlan`, `PromotedLoop`, `planBlockRegisters` | **started** (§12.6): the block half -- a proven `int`/`bool` in one caller-saved register while its block emits no call, which is `arith` 95.9 -> 55.9 ms; a whole-function allocator still needs the `Home` seam and spilling, and §12.5's two-slot homes stay parked |
 | LICM | — | **started** (§12.3): the operand-free half -- a constant or a global read moves into the loop's preheader (`arith` 132.8 -> 98.0 ms). An invariant *computation*, a member read and a tag check need the operands hoisted first, so they are the next round |
 | tag-check elimination | `provenInt` per operand pair | **done** for `int` (§12.4): an operand pair the proof types reaches the inline body without its tag compares |
+| unboxed `double` parameters | `provenScalarParams` | the scalar entry carries a `double` as its bit pattern, so a proven `double` position is a fast-path call. The IR's own per-site check (`refineTypes`) proves a `const.double` and a proven parameter, not yet an arithmetic result, so `f(a * b)` takes the ordinary entry until the IR grows a `Double` proof -- behaviour is identical either way |
 | promotion-slot homes | `PromotedLoop`'s register file | `planSlotHomes` answers which two slots could live in `rbx`/`r12`; the emitter does not use it yet -- measured, it loses once §12.3 hoists (§12.5) |
 | concat chain formation | `concatChains` | one `oskel_concat_parts` allocation |
 | arena loop scopes | `arenaLoopIsEligible` | same three rules |
@@ -662,7 +663,7 @@ today (`args[i]` at `args - 16 * i`, the register file growing down).
 | `new.table` | one `oskel_table_new(table, count)` call |
 | `index.get` / `index.set` | one `oskel_index_get` / `oskel_index_set` call |
 | `member.get` / `member.set` | one `oskel_member_get` / `oskel_member_set` call |
-| `call` | copy the window, then `oskel_call(callee, argc, window)`; the answer is already in `rax:rdx`. A callee the chunk assigns once reaches its own entry (the same `directCalls` table the bytecode emitter reads), and an all-`int` signature with every argument proven `int` reaches its scalar entry with the payloads in `rdi`..`r9` and no window at all (BACKLOG item 42c) |
+| `call` | copy the window, then `oskel_call(callee, argc, window)`; the answer is already in `rax:rdx`. A callee the chunk assigns once reaches its own entry (the same `directCalls` table the bytecode emitter reads), and an all-scalar signature (`int`/`double`) whose arguments hold their declared type reaches its scalar entry with the payloads in `rdi`..`r9` and no window at all; the result is the body's own `rax:rdx`, tag included (BACKLOG item 42c) |
 | `closure` | one `oskel_closure_new(proto, count)` call |
 | `iter` | `oskel_iter_start` / `oskel_iter_next` |
 | `in` | `oskel_in` |
@@ -741,10 +742,21 @@ The parameter binding stays in the prologue rather than becoming a `param` row:
 the callee reads `args[i]` at `args - 16 * i` and copies each argument into its
 own value slot, exactly as the bytecode path binds `R0..Rn`, so a value the IR
 never names cannot be read out of the caller's window. A proto whose signature
-is a plain `int` also keeps its scalar entry, and the entry is bound **after**
-the scalar block: two labels bound at one offset share an address, and a
-`Closure` names the ordinary entry, so binding it first made every call land in
-the scalar ABI's registers (the window pointer arrived as the first argument).
+is all plain `int`/`double` also keeps its scalar entry, and the entry is bound
+**after** the scalar block: two labels bound at one offset share an address, and
+a `Closure` names the ordinary entry, so binding it first made every call land
+in the scalar ABI's registers (the window pointer arrived as the first
+argument). The scalar prologue tags each parameter from its **declaration**,
+never from the IR value's proven type: a site takes the entry because its
+argument matches the declaration, so a parameter the chunk-wide proof withdrew
+(one call site passing an `any`) is still tagged correctly. Reading the tag off
+the proof tagged a `double` position `int`, and `9.0 * 0.5` became an integer
+multiply of a bit pattern. The result travels the other way: the body's `ret`
+publishes `rax:rdx` tag included, exactly as the ordinary entry does, and the
+caller stores that pair -- it must not tag the result from the declaration
+either. A signature is a hint, not a conversion, so `fn widen(x: int): double {
+return x; }` answers an **`int`** on both engines, and tagging the scalar
+result `double` turned `widen(4)` into the subnormal `2e-323` (`16_types`).
 
 The root's frame is sized from the IR (`values + window`), never from
 `proto.numRegisters`: the IR homes one slot per value, the window sits below
