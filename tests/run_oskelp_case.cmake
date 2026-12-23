@@ -334,6 +334,14 @@ run_oskelp("${WORK_DIR}/demo" run --linker own)
 require_failure("--linker without --native" "64")
 require_contains("--linker without --native" "${run_err}"
                  "'--linker' requires '--native'")
+run_oskelp("${WORK_DIR}/demo" test --linker own)
+require_failure("test --linker without --native" "64")
+require_contains("test --linker without --native" "${run_err}"
+                 "'--linker' requires '--native'")
+run_oskelp("${WORK_DIR}/demo" bench --linker own)
+require_failure("bench --linker without --native" "64")
+require_contains("bench --linker without --native" "${run_err}"
+                 "'--linker' requires '--native'")
 
 # --- 5. `test` runs the tests on both engines ------------------------------
 run_oskelp("${WORK_DIR}/demo" test)
@@ -346,6 +354,22 @@ if(OSKEL_AOT_RUNNABLE)
   require_success("oskelp test --native")
   require_contains("oskelp test --native" "${run_out}" "test tests/smoke.oskl::greets ... ok")
   require_contains("oskelp test --native" "${run_out}" "test result: ok")
+
+  run_oskelp("${WORK_DIR}/demo" test --native --verbose)
+  require_success("oskelp test --native --verbose")
+  require_contains("oskelp test --native --verbose" "${run_out}"
+                   "compiling tests/smoke.oskl::greets (target host, mode default)")
+  require_contains("oskelp test --native --verbose" "${run_out}"
+                   "oskelp: compiled target/tests/smoke_oskl.greets")
+  require_contains("oskelp test --native --verbose" "${run_out}" "test result: ok")
+
+  run_oskelp("${WORK_DIR}/demo" test --native --linker own)
+  require_success("oskelp test --native --linker own")
+  require_contains("oskelp test --native --linker own" "${run_out}"
+                   "compiling tests/smoke.oskl::greets (target host, mode hosted, object)")
+  require_contains("oskelp test --native --linker own" "${run_out}"
+                   "linking target/tests/smoke_oskl.greets (own linker)")
+  require_contains("oskelp test --native --linker own" "${run_out}" "test result: ok")
 endif()
 
 # --- 5a. A whole-program file is one test selected by its path -------------
@@ -551,6 +575,22 @@ if(OSKEL_AOT_RUNNABLE)
   require_contains("oskelp bench --native" "${run_out}" "best of 2")
   require_contains("oskelp bench --native" "${run_out}"
                    "bench result: ok. 1 benchmark; 0 failed")
+
+  run_oskelp("${WORK_DIR}/demo" bench arrays --native --verbose --iterations 2)
+  require_success("oskelp bench --native --verbose")
+  require_contains("oskelp bench --native --verbose" "${run_out}"
+                   "compiling benches/arrays.oskl (target host, mode default)")
+  require_contains("oskelp bench --native --verbose" "${run_out}"
+                   "oskelp: compiled target/benches/arrays_oskl")
+  require_contains("oskelp bench --native --verbose" "${run_out}" "best of 2")
+
+  run_oskelp("${WORK_DIR}/demo" bench arrays --native --linker own --iterations 2)
+  require_success("oskelp bench --native --linker own")
+  require_contains("oskelp bench --native --linker own" "${run_out}"
+                   "compiling benches/arrays.oskl (target host, mode hosted, object)")
+  require_contains("oskelp bench --native --linker own" "${run_out}"
+                   "linking target/benches/arrays_oskl (own linker)")
+  require_contains("oskelp bench --native --linker own" "${run_out}" "best of 2")
 endif()
 
 # --- 6. `tree` shows the root package --------------------------------------

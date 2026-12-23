@@ -20,6 +20,7 @@ oskelp run              run the entry point on the VM (--native: build and run)
 oskelp check            compile without running
 oskelp test [<filter>]  run the tests under tests/
 oskelp bench [<filter>] time the programs under benches/
+                        (`--native --linker own` compiles and links them)
 oskelp metadata         print the project graph as JSON
 oskelp clean            remove target/ and .oskel/
 oskelp tree             print the dependency tree
@@ -630,7 +631,7 @@ Runs `oskel -c` on the entry point, so syntax, type and import errors are
 reported without executing anything. At a virtual workspace root it checks
 every member.
 
-### `oskelp test [<filter>] [--native] [--target <name>] [--mode <name>] [--locked] [--package <name>]`
+### `oskelp test [<filter>] [--native] [--target <name>] [--mode <name>] [--linker host|own] [--verbose] [--locked] [--package <name>]`
 
 Runs every `.oskl` file under `tests/`, recursively, in sorted order. A file
 that declares `@Test` functions is a **test module**: each function is one test,
@@ -707,8 +708,19 @@ path but cannot select its internal cases, which exist only at run time.
 and `run` in one file.
 
 `--native` compiles each generated runner with `oskelc` and runs the binary,
-which is the AOT parity check. At a virtual workspace root it tests every
-member; `--package` narrows it.
+which is the AOT parity check. Each compile reports its source and case before
+the test line, and `--verbose` adds the exact command line and phase time:
+
+```text
+compiling tests/smoke.oskl::greets (target host, mode default)
+test tests/smoke.oskl::greets ... ok
+```
+
+`--linker own` emits a relocatable object with `oskelc --emit-object` and
+closes it with `oskelld`, the same two phases a project build reports; it
+implies `--mode hosted` and needs `--native`. A test image that needs a
+bundled or extra library keeps the host linker. At a virtual workspace root it
+tests every member; `--package` narrows it.
 
 A test imports the package under test, not a sibling test file:
 `import { message } from hello.greeting;` works because the module root is
@@ -718,7 +730,7 @@ A test imports the package under test, not a sibling test file:
 uses it to discover tests without linking the engine. A file with no `@Test`
 functions prints nothing.
 
-### `oskelp bench [<filter>] [--native] [--iterations <n>] [--target <name>] [--mode <name>] [--locked] [--package <name>]`
+### `oskelp bench [<filter>] [--native] [--linker host|own] [--verbose] [--iterations <n>] [--target <name>] [--mode <name>] [--locked] [--package <name>]`
 
 Runs every `.oskl` file under `benches/`, recursively, in sorted order, and
 reports the best wall-clock time of `--iterations` runs (default `1`). A bench
@@ -1024,8 +1036,10 @@ identically.
   own-linker path reports the unresolved symbol instead.
 - No expected-failure tests or parallel test execution; a test is a `@Test`
   function or a whole file that exits `0`.
-- Annotation processing is one round per command: a processor cannot declare a
-  new annotation for a later round, and a generated module's own uses are read
-  on the next invocation.
+- Annotation processing runs in rounds (up to eight) and a generated module may
+  declare a new `@interface` for a later round to use. The direction that does
+  not work is a *source* module using an annotation a processor generates: the
+  first model collection validates every source before the first processor
+  runs.
 
 These are tracked in `docs/BACKLOG.md` §20.

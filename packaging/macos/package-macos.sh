@@ -16,6 +16,9 @@
 #   /usr/local/share/oskelp/src/oskelp/*.oskl   (the Oskel oskelp implementation)
 #   /usr/local/lib/oskel/ui/*    (bundled SDL3 and Skia shim)
 #   /usr/local/lib/oskel/tls/*   (bundled OpenSSL and the TLS bridge)
+#   /usr/local/share/bash-completion/completions/{oskel,oskelp,oskel-fmt}
+#   /usr/local/share/zsh/site-functions/_{oskel,oskelp,oskel-fmt}
+#   /usr/local/share/fish/vendor_completions.d/{oskel,oskelp,oskel-fmt}.fish
 #
 # `standardLibraryDir` looks for `../share/oskel/std` relative to the
 # executable, so `/usr/local/bin/oskel` resolves `/usr/local/share/oskel/std`
@@ -107,6 +110,24 @@ trap 'rm -rf "$work"' EXIT
 # a Dock alias or a Finder favourite. `assets/make-icons.py` renders it.
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
+# `base` is the share directory the payload installs into: the `.pkg` uses
+# `/usr/local/share`, and the drag-and-drop `.dmg` carries the same tree under
+# its own `share/`.
+completion_tools="oskel oskelp oskel-fmt"
+
+install_completions() {
+  local base="$1"
+  local tool
+  for tool in $completion_tools; do
+    install -D -m 0644 "$repo_root/packaging/completions/${tool}.bash" \
+      "$base/bash-completion/completions/${tool}"
+    install -D -m 0644 "$repo_root/packaging/completions/_${tool}" \
+      "$base/zsh/site-functions/_${tool}"
+    install -D -m 0644 "$repo_root/packaging/completions/${tool}.fish" \
+      "$base/fish/vendor_completions.d/${tool}.fish"
+  done
+}
+
 # A fresh payload root: `pkgbuild` refuses to build from a directory that
 # already holds package metadata from a previous run.
 payload="$work/payload"
@@ -133,6 +154,7 @@ cp -a "$stage/lib/oskel/ui" "$payload/usr/local/lib/oskel/ui"
 cp -a "$stage/lib/oskel/tls" "$payload/usr/local/lib/oskel/tls"
 install -m 0644 "$repo_root/assets/oskel.icns" \
   "$payload/usr/local/share/oskel/oskel.icns"
+install_completions "$payload/usr/local/share"
 
 # ---------------------------------------------------------------------- .pkg
 pkg_root="$work/pkg"
@@ -190,6 +212,7 @@ fi
 cp -a "$stage/share" "$dmg_src/share"
 cp -a "$stage/lib" "$dmg_src/lib"
 install -m 0644 "$repo_root/assets/oskel.icns" "$dmg_src/share/oskel/oskel.icns"
+install_completions "$dmg_src/share"
 ln -s /usr/local "$dmg_src/usr-local"
 
 hdiutil create \

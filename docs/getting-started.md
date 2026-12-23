@@ -173,7 +173,7 @@ oskelc --list-tests <f>    lists the file's top-level @Test functions
 oskel --annotations-json <f>  user annotations (declarations + uses) as JSON
 oskel-fmt <file.oskl>      rewrites the file into the canonical layout
 oskel-fmt --check <file>   reports the files that would change (exit 1)
-oskel fmt <file.oskl>      the same formatter through the engine
+oskel fmt <file.oskl>      the same formatter, to stdout (add -w to rewrite)
 oskel-lsp --stdio          starts the language server on stdin/stdout
 oskelp new <dir>           creates a project (oskel.toml, src/<name>/...)
 oskelp add <name> --path <dir>  adds a path dependency to oskel.toml

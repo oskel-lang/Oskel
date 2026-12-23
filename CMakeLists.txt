@@ -1280,6 +1280,28 @@ endif()
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/std" DESTINATION share/oskel
   FILES_MATCHING PATTERN "*.oskl")
 
+# The Unix shells read their completion from a share directory; the package
+# scripts install the same files beside the binaries. Windows has no shell
+# completion file, so the whole block is Unix-only.
+if(UNIX)
+  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/completions/oskel.bash"
+    DESTINATION share/bash-completion/completions RENAME oskel)
+  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/completions/oskelp.bash"
+    DESTINATION share/bash-completion/completions RENAME oskelp)
+  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/completions/oskel-fmt.bash"
+    DESTINATION share/bash-completion/completions RENAME oskel-fmt)
+  install(FILES
+      "${CMAKE_CURRENT_SOURCE_DIR}/packaging/completions/_oskel"
+      "${CMAKE_CURRENT_SOURCE_DIR}/packaging/completions/_oskelp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/packaging/completions/_oskel-fmt"
+    DESTINATION share/zsh/site-functions)
+  install(FILES
+      "${CMAKE_CURRENT_SOURCE_DIR}/packaging/completions/oskel.fish"
+      "${CMAKE_CURRENT_SOURCE_DIR}/packaging/completions/oskelp.fish"
+      "${CMAKE_CURRENT_SOURCE_DIR}/packaging/completions/oskel-fmt.fish"
+    DESTINATION share/fish/vendor_completions.d)
+endif()
+
 # --------------------------------------------------------------------------- icons
 # `assets/make-icons.py` is the single source of every icon (PNG, `.ico`,
 # `.icns`, SVG); `tests/check_icons.cmake` re-renders and fails on a stale file.
@@ -2037,6 +2059,16 @@ if(BUILD_TESTING)
     COMMAND ${CMAKE_COMMAND}
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_icons.cmake")
+
+  # --- The shell completions parse and the packages install them ---
+  # Bash is the one shell every Unix runner has, so it checks its own files and
+  # the package scripts; zsh and fish files are static and checked structurally.
+  if(UNIX)
+    add_test(NAME completions
+      COMMAND ${CMAKE_COMMAND}
+        -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_completions.cmake")
+  endif()
 
   # --- The backlog dashboard matches its generator ---
   # `docs/BACKLOG.md` opens with the count of active items per priority and per

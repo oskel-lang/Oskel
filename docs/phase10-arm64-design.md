@@ -1,22 +1,25 @@
 # PHASE 10.3f — the arm64 macOS slice (design)
 
-**Status: in progress.** The native backend emits x86-64 machine code. The
-arm64 slice has the encoder, the Mach-O container, the lowering
-(`arm64::lowerArm64Chunk`), the runtime prelude and `arm64::lowerArm64Program`,
-which composes a whole image; `arm64_runtime_test` runs the fixtures on an arm64
-macOS host and checks the words, the object and the image on every host. The
-lowered surface is the portable one the acceptance fixture needs: scalars and
+**Status: done but for the named gaps.** The arm64 slice has the encoder, the
+Mach-O container, the lowering (`arm64::lowerArm64Chunk`), the runtime prelude
+and `arm64::lowerArm64Program`, which composes a whole image; `arm64_runtime_test`
+runs the fixtures on an arm64 macOS host and checks the words, the object and
+the image on every host. The lowered surface is the portable one: scalars and
 their conversions, string constants, closures and variadics, arrays, maps
-(literal/index keys included), ranges (`..`, `..=`, `range(n)`, `range(a, b)`),
-the error surface (`error`, `isError`/`$isError`, `$nonNull`, `assert`, `panic`,
-`repr`), the four bit casts (`doubleBits`, `bitsDouble`, `floatBits`,
-`bitsFloat`), the pointer builtins (`cstring`, `buffer`, `bufferPtrAt`, `cstr`,
+(literal/index *and* method keys), ranges (`..`, `..=`, `range(n)`,
+`range(a, b)`), classes with inherited methods and shared tables, the whole
+bound-method surface over `member_get`/`bound_call`, `pcall`, the error surface
+(`error`, `isError`/`$isError`, `$nonNull`, `assert`, `panic`, `repr`), the four
+bit casts, the pointer builtins (`cstring`, `buffer`, `bufferPtrAt`, `cstr`,
 `byteLen`, `loadByte`, `storeByte`, `intToPtr`, `ptrToInt`, `free`) with the
-`arenaMark`/`arenaRelease` pair, the string methods `contains`, `startsWith`, `endsWith`, `indexOf`,
-`repeat`, `reversed`, `length` and the numeric half of `std.math`. The CLI routes
-the target: `oskel build --target macos-arm64`/`aarch64-macos-aapcs64` emits the
-Mach-O object and closes it with the host C compiler or `--linker own`; an
-opcode the lowering cannot express throws instead of emitting a wrong image.
+`arenaMark`/`arenaRelease` pair, every string method and `std.math`. The CLI
+routes the target: `oskel build --target macos-arm64`/`aarch64-macos-aapcs64`
+emits the Mach-O object and closes it with the host C compiler or `--linker
+own`; an opcode the lowering cannot express throws instead of emitting a wrong
+image. Still open: the struct/callback/C-variadic half of the extern thunk
+(§6 item 30), a bulk-string builder for `join`/`repr` (§6 item 70), the arm64
+library block (§6 item 28) and the source snippet/`stack trace:` half of the
+runtime error.
 
 ## Atomic follow-ups
 
@@ -25,17 +28,17 @@ Each closes with its own fixture; the order is the "Order of work" list below.
 - **String constants and boxed upvalues** (step 4, done): a non-scalar `LOADK`
   reaches the `__const` data section through ADRP/PAGEOFF12, and a boxed upvalue
   uses the x86-64 runtime's cell layout.
-- **Class instances** (`§6 #50`/`#56`): `$setClass` stores the class name and
-  the method map in the instance header (both words exist and are zeroed by
-  `oskel_map_new`), but `member_get` never consults `methods`, so a method read
-  answers `nil` and `type()` would not name the class either. This is what
-  keeps `std.mem` -- whose `Buffer`/`Span`/`Reader`/`Writer` are classes -- off
-  an arm64 image; the pointer builtins it calls are already lowered.
-- **Bound methods** (`§6 #56`): the inlined string fast path is the whole
-  surface; a map method (`§6 #50`) is one of the bodies the missing
-  `member_get`/`bound_call` pair would dispatch to. The literal/index map key
-  has landed (`oskel_map_key` renders it through `str`, escaping a leading tag
-  byte), so `m[1]` and `{1: ...}` work.
+- **Class instances** (done; `§6 #50`/`#56`, closed): `$setClass` stores the
+  class name and the method map in the instance header and `member_get`
+  consults it, so a method read binds the receiver and `type()` names the class.
+  This is what puts `std.mem` -- whose `Buffer`/`Span`/`Reader`/`Writer` are
+  classes -- on an arm64 image; the pointer builtins it calls are lowered too.
+- **Bound methods** (done; `§6 #56`, closed): `member_get`/`bound_call` over
+  `include/native/methods.h` bind every array, map, string and range method, as
+  a value and through the fused call, and a map *method* takes the type-tagged
+  key (`§6 #50`, closed) while `m[1]` still canonicalises. What is left in this
+  area is the bulk-string builder: `join` and `repr` concatenate per part, so a
+  large join or container render is quadratic (`§6 item 70`).
 - **FFI** (step 5, scalar surface done): the AAPCS64 extern thunk marshals
   every scalar and pointer class; callbacks, a struct by value and a C variadic
   are still refused by name.
@@ -175,14 +178,15 @@ model and standard library are unchanged.
    the locals area and `main`). `arm64_runtime_test` checks the words, the
    object and the image on every host and runs a hello, an arithmetic, a loop
    and a bool/nil/branch fixture on `macos-latest` (arm64).
-4. (in progress) The rest of the language: a string constant needs the `__const`
-   data section, a boxed upvalue needs the x86-64 cell layout, a map key that is
-   not a string needs `§6 #50`, and the remaining string methods, float/double
-   printing and the parity fixtures follow. The numeric builtins landed here:
+4. (done, apart from the bulk-string builder) The rest of the language: a
+   string constant reaches `__const`, a boxed upvalue uses the x86-64 cell
+   layout, a map key that is not a string canonicalises through `oskel_map_key`,
+   and the string methods, float/double printing and the parity fixtures are in
+   `tests/native_build_arm64.oskl`. `join`/`repr` still concatenate per part
+   (`§6 item 70`). The numeric builtins landed here:
    `sqrt`/`floor`/`ceil`/`round` (`fsqrt`, `frintm`/`frintp`/`frinta`), the
    six libSystem primitives, `double()` over every type it accepts and
    `panic()`, which is what makes `std.math` run in an arm64 image.
-   printing and the parity fixtures follow.
 5. (done) The AAPCS64 `extern "C"` thunk for the scalar surface:
    `collectExternThunks`/`emitExternThunk` in `arm64_lower.cpp` classify the
    parameters (x0-x7 integer and pointer, v0-v7 floating, stack from `sp + 0`
@@ -236,5 +240,5 @@ model and standard library are unchanged.
 
 - The x86-64 paths stay byte-identical; the arm64 work is additive and gated by
   `Arch::Aarch64`.
-- Never emit an arm64 container around x86-64 bytes. The current clean failure
-  (exit 65, no output) is the contract until the emitter exists.
+- Never emit an arm64 container around x86-64 bytes. An opcode the lowering
+  cannot express raises (exit 65, no output), never a mis-compiled image.
