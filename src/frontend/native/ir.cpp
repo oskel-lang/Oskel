@@ -2103,6 +2103,75 @@ bool hoistRound(Function& function, const Cfg& cfg, const Dominators& dom) {
   return changed;
 }
 
+/** `liveOut[b]`: the values live when block `b` finishes. */
+std::vector<std::vector<char>> livenessOf(const Function& function) {
+  const std::size_t n = function.values.size();
+  const std::size_t blocks = function.blocks.size();
+  std::vector<std::vector<char>> liveIn(blocks, std::vector<char>(n, 0));
+  std::vector<std::vector<char>> liveOut(blocks, std::vector<char>(n, 0));
+  const Cfg cfg = buildCfg(function);
+  const auto addOperands = [&](const Inst& inst, std::vector<char>& set) {
+    for (const int operand : inst.operands)
+      if (operand >= 0 && static_cast<std::size_t>(operand) < n)
+        set[static_cast<std::size_t>(operand)] = 1;
+  };
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (std::size_t r = blocks; r-- > 0;) {
+      std::vector<char> out(n, 0);
+      for (const int successor : cfg.succs[r]) {
+        for (std::size_t v = 0; v < n; ++v)
+          out[v] = out[v] || liveIn[static_cast<std::size_t>(successor)][v];
+      }
+      std::vector<char> in = out;
+      for (std::size_t i = function.blocks[r].insts.size(); i-- > 0;) {
+        const Inst& inst = function.blocks[r].insts[i];
+        for (const int result : inst.results)
+          if (result >= 0 && static_cast<std::size_t>(result) < n)
+            in[static_cast<std::size_t>(result)] = 0;
+        addOperands(inst, in);
+      }
+      if (in != liveIn[r] || out != liveOut[r]) {
+        liveIn[r] = std::move(in);
+        liveOut[r] = std::move(out);
+        changed = true;
+      }
+    }
+  }
+  return liveOut;
+}
+
+/**
+ * Is `value` live just before instruction `index` of `block`? The walk starts
+ * from the block's live-out set and undoes each instruction above the point,
+ * which is the same transfer the fixpoint used.
+ */
+bool liveAt(const Function& function, const std::vector<std::vector<char>>& liveOut, int value,
+            int block, int index) {
+  if (value < 0 || static_cast<std::size_t>(value) >= function.values.size()) return false;
+  if (block < 0 || static_cast<std::size_t>(block) >= function.blocks.size()) return false;
+  const std::vector<Inst>& insts = function.blocks[static_cast<std::size_t>(block)].insts;
+  std::vector<char> live = liveOut[static_cast<std::size_t>(block)];
+  for (std::size_t i = insts.size(); i-- > static_cast<std::size_t>(index);) {
+    const Inst& inst = insts[i];
+    for (const int result : inst.results)
+      if (result >= 0 && static_cast<std::size_t>(result) < live.size())
+        live[static_cast<std::size_t>(result)] = 0;
+    for (const int operand : inst.operands)
+      if (operand >= 0 && static_cast<std::size_t>(operand) < live.size())
+        live[static_cast<std::size_t>(operand)] = 1;
+  }
+  return live[static_cast<std::size_t>(value)] != 0;
+}
+
+/** Is `value` live just after instruction `index` of `block`? */
+bool liveAfter(const Function& function, const std::vector<std::vector<char>>& liveOut, int value,
+               int block, int index) {
+  if (index + 1 < 0) return false;
+  return liveAt(function, liveOut, value, block, index + 1);
+}
+
 void optimizeFunction(Function& function) {
   if (function.blocks.empty()) return;
   bool changed = true;
@@ -2266,6 +2335,17 @@ void refineTypes(Module& module) {
   for (Function& function : module.functions) refineFunctionTypes(function);
 }
 
+namespace {
+
+/** One `Load` result or one stored value, and where the instruction runs. */
+struct LoadSite {
+  int value;
+  int block;
+  int index;
+};
+
+}  // namespace
+
 std::vector<int> planSlotHomes(const Function& function) {
   const std::size_t count = function.values.size();
   std::vector<int> homes(count, -1);
@@ -2292,12 +2372,18 @@ std::vector<int> planSlotHomes(const Function& function) {
     bool stored = false;
     bool read = false;
     bool allInt = true;
-    for (const Block& block : function.blocks) {
-      for (const Inst& inst : block.insts) {
+    bool clobbers = false;
+    std::vector<LoadSite> loads;
+    std::vector<LoadSite> stores;
+    for (std::size_t b = 0; b < function.blocks.size(); ++b) {
+      const std::vector<Inst>& insts = function.blocks[b].insts;
+      for (std::size_t i = 0; i < insts.size(); ++i) {
+        const Inst& inst = insts[i];
         if (inst.op == Op::Store && inst.operands.size() == 2 &&
             inst.operands.at(1) == slot.address) {
           stored = true;
           const int value = inst.operands.at(0);
+          stores.push_back({value, static_cast<int>(b), static_cast<int>(i)});
           if (value < 0 || static_cast<std::size_t>(value) >= count ||
               function.values[static_cast<std::size_t>(value)].type != Type::Int) {
             allInt = false;
@@ -2305,14 +2391,46 @@ std::vector<int> planSlotHomes(const Function& function) {
         } else if (inst.op == Op::Load && inst.operands.size() == 1 &&
                    inst.operands.at(0) == slot.address) {
           read = true;
+          if (!inst.results.empty())
+            loads.push_back({inst.results.at(0), static_cast<int>(b), static_cast<int>(i)});
           if (inst.results.empty() ||
               function.values[static_cast<std::size_t>(inst.results.at(0))].type != Type::Int) {
+            allInt = false;
+          }
+        } else {
+          for (const int operand : inst.operands) {
+            if (operand != slot.address) continue;
+            // The address reaches something other than a load or a store: an
+            // iteration cursor, a captured cell, an argument window. One
+            // register cannot stand in for storage a helper addresses.
             allInt = false;
           }
         }
       }
     }
     if (!stored || !read || !allInt) continue;
+    // The register holds the slot's *current* value, so a load's result must be
+    // dead before the next value is written -- both where that value is defined
+    // and where it is stored. `var old = s; s = s + 1; use(old)` is the shape a
+    // store-only check misses: the store is on the edge, after every use, and
+    // the definition of the new value still lands inside `old`'s live range.
+    const std::vector<std::vector<char>> liveOut = livenessOf(function);
+    for (const LoadSite& load : loads) {
+      for (const LoadSite& store : stores) {
+        const Value& value = function.values[static_cast<std::size_t>(store.value)];
+        if (value.defBlock >= 0 &&
+            liveAfter(function, liveOut, load.value, value.defBlock, value.defIndex)) {
+          clobbers = true;
+          break;
+        }
+        if (liveAt(function, liveOut, load.value, store.block, store.index)) {
+          clobbers = true;
+          break;
+        }
+      }
+      if (clobbers) break;
+    }
+    if (clobbers) continue;
     if (homed >= kMaxHomedSlots) break;
     homes[static_cast<std::size_t>(slot.address)] = static_cast<int>(homed++);
   }

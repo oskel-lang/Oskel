@@ -1,0 +1,65 @@
+#compdef oskel
+# zsh completion for oskel. `oskel build` forwards to oskelc.
+
+  local -a commands targets
+  commands=(
+    'build:compile a source to a native image'
+    'fmt:rewrite a source into the canonical layout'
+  )
+  targets=(
+    x86_64-linux-sysv linux-x64 x86_64-windows-win64 windows-x64
+    x86_64-macos-sysv macos-x64 aarch64-macos-aapcs64 macos-arm64
+    x86_64-freestanding-sysv baremetal-x64 wasm32-freestanding-wasm wasm32
+  )
+
+  _arguments -C \
+    '(-h --help)'{-h,--help}'[show help]' \
+    '(-v --version)'{-v,--version}'[show version]' \
+    '(-e --eval)'{-e,--eval}'[evaluate code from the command line]:code:' \
+    '(-c --check)'{-c,--check}'[only check the script]' \
+    '--json[with --check, report one JSON object]' \
+    '--no-jit[disable the JIT]' \
+    '--strict-types[reject an unannotated signature]' \
+    '--loose-types[accept unannotated signatures]' \
+    '--list-tests[list top-level @Test names]:file:_files -g "*.oskl"' \
+    '--docs-json[write the documentation model]:file:_files -g "*.oskl"' \
+    '--annotations-json[write the annotations model]:file:_files -g "*.oskl"' \
+    '1:command:->command' \
+    '*::argument:->args'
+
+  case $state in
+    command)
+      _describe 'command' commands
+      ;;
+    args)
+      case $words[1] in
+        build)
+          _arguments \
+            '--target=[build target]:target:($targets)' \
+            '--mode=[link mode]:mode:(freestanding hosted)' \
+            '--linker=[linker]:linker:(host own)' \
+            '--subsystem=[Windows subsystem]:subsystem:(console windows)' \
+            '--no-source-positions[omit FILE:LINE from a runtime error]' \
+            '--source-table[keep FILE:LINE through a PC side table]' \
+            '--source-snippet[embed the failing source line]' \
+            '--inline-source-positions[store the position before each instruction]' \
+            '--link-lib=[hosted library]:library:' \
+            '(-L --library-path)'{-L,--library-path}'=[library directory]:directory:_files -/' \
+            '--link-object=[extra object or archive]:file:_files' \
+            '--emit-object[write a hosted relocatable object]' \
+            '--emit-shared[write a shared library]' \
+            '--emit-header=[write the C header]:file:_files' \
+            '--deps-file=[write the files the build read]:file:_files' \
+            '--static-ui[link the static UI bundle]' \
+            '(-o --output)'{-o,--output}'=[output path]:file:_files' \
+            '*:source:_files -g "*.oskl"'
+          ;;
+        fmt)
+          _arguments '--check[report instead of writing]' '*:source:_files -g "*.oskl"'
+          ;;
+        *)
+          _arguments '*:source:_files -g "*.oskl"'
+          ;;
+      esac
+      ;;
+  esac

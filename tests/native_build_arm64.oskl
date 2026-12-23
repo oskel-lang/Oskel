@@ -2,8 +2,8 @@
 // run on the VM (the reference), on the x86-64 AOT backend and on an arm64
 // macOS image (`oskel build --target macos-arm64`). Every line is a shape the
 // lowering claims, so a regression names itself in the diff. A shape it does
-// not bind yet (the rest of the `Core` builtin catalogue, non-string map keys)
-// is a clean exit-65 refusal, not a case here.
+// not bind yet (the struct/callback/C-variadic extern thunk) is a clean
+// exit-65 refusal, not a case here.
 
 fn add(a: int, b: int): int {
   return a + b;
@@ -195,7 +195,9 @@ print("n=${xs.length}");
 
 // Container rendering: `print` and `str` bracket an array or a map, quote the
 // strings inside one, and render `...` at depth 8. The depth-8 case is a
-// literal nest rather than a cycle, because `push` is not lowered yet.
+// literal nest rather than a cycle: the depth cap stops the render before
+// either could recurse, and the literal keeps the expected text independent of
+// how a cycle is represented.
 print([1, "a", nil, true, 1.5]);
 print({"a": [1, 2], "b": nil});
 print([]);
@@ -479,6 +481,39 @@ print(nested.ok, type(nested.value), nested.value.ok, nested.value.error.message
 // process sink instead of a stale handler.
 let again = pcall(() => [1, 2, 3].length);
 print(again.ok, again.value);
+
+// The bound-method surface: a method read as a value binds a closure, a fused
+// call stays a direct call, and the four receivers answer their whole
+// vocabulary. A map method takes a type-tagged key (`has(1)` and `has("1")` are
+// different questions), while `m[1]` still canonicalises the key to text.
+let methods = [3, 1, 2];
+fn less(a: int, b: int): bool {
+  return a < b;
+}
+methods.sort(less);
+print(methods);
+print([3, 1, 2].sorted(less));
+print([1, 2, 3].sum(), [].sum());
+let push = methods.push;
+push(4);
+print(methods);
+fn twice(x: int): int {
+  return x * 2;
+}
+print([1, 2, 3].map(twice));
+
+let keyed = {1: "a"};
+print(keyed.has(1), keyed.has("1"), keyed[1], keyed["1"]);
+keyed.set(2, "b");
+print(keyed.has(2), keyed.get(2));
+let typedKeys = {};
+typedKeys.set(1, "x");
+print(typedKeys.has(1), typedKeys.get(1));
+
+// The string accessors the fast path does not inline, plus the parse pair.
+print("aé".byteAt(0), "aé".byteAt(1), "aé".byteAt(2));
+print("aéb".byteIndexOf(0x62), "aé".byteSlice(0, 3));
+print(" 12".parseIntAtByte(1), "2.5".parseDoubleAtByte(0));
 
 // Host information builtins: the wall clock and the destination's OS name.
 print(type(time()), time() > 0);

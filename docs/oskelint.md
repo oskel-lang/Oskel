@@ -161,7 +161,7 @@ that disabled it:
 ```sh
 oskelint --disable var-never-reassigned src/*.oskl
 oskelint --enable var-never-reassigned src/*.oskl
-oskelint --enable truthy-condition src/*.oskl*.oskl
+oskelint --enable truthy-condition src/*.oskl
 ```
 
 ## `--fix`
