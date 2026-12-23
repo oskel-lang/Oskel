@@ -67,8 +67,8 @@ if errorlevel 1 (
 echo Built build\oskelld.exe
 
 rem The binding generator: the implementation is the Oskel program in
-rem tools\bindgen\src. This launcher finds `oskel` and runs the VM on it.
-g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build\bindgen.exe tools\bindgen_launcher.cpp
+rem tools\bindgen\src. This shared bootstrap finds `oskel` and runs the VM on it.
+g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build\bindgen.exe -DOSKEL_TOOL_BINDGEN tools\tool_main.cpp
 
 if errorlevel 1 (
     echo.
@@ -79,8 +79,8 @@ if errorlevel 1 (
 echo Built build\bindgen.exe
 
 rem The project and package manager: the implementation is the Oskel program in
-rem tools\oskelp\src. This launcher finds `oskel` and runs the VM on it.
-g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build\oskelp.exe tools\oskelp_launcher.cpp
+rem tools\oskelp\src. This shared bootstrap finds `oskel` and runs the VM on it.
+g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build\oskelp.exe -DOSKEL_TOOL_OSKELP tools\tool_main.cpp
 
 if errorlevel 1 (
     echo.
@@ -91,8 +91,8 @@ if errorlevel 1 (
 echo Built build\oskelp.exe
 
 rem The documentation generator: the implementation is the Oskel program in
-rem tools\oskeldoc\src, and this launcher links no engine code either.
-g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build\oskeldoc.exe tools\oskeldoc_launcher.cpp
+rem tools\oskeldoc\src, and this shared bootstrap links no engine code either.
+g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build\oskeldoc.exe -DOSKEL_TOOL_OSKELDOC tools\tool_main.cpp
 
 if errorlevel 1 (
     echo.

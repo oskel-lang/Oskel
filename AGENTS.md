@@ -331,9 +331,10 @@ what is not true rather than reporting it as a caveat:
   opcodes) and exits 65 without writing a binary; it never emits a
   mis-compiled one.
 - `oskelp` (`tools/oskelp`) is implemented in Oskel. The `oskelp` executable is
-  a launcher (`tools/oskelp_launcher.cpp`) that finds `oskel` and the source
-  tree and runs `oskel --no-jit tools/oskelp/src/oskelp/main.oskl`; there is no
-  C++ copy of the project manager. A command-line change lands in
+  a launcher (`tools/tool_main.cpp`, compiled as `oskelp` with
+  `OSKEL_TOOL_OSKELP`) that finds `oskel` and the source tree and runs
+  `oskel --no-jit tools/oskelp/src/oskelp/main.oskl`; there is no C++ copy of
+  the project manager. A command-line change lands in
   `tools/oskelp/src/oskelp/main.oskl`; `oskelp.oskl_suite` runs the package
   suite through the launcher, `oskelp.oskl_native` builds the same program with
   `oskel build --mode hosted` and runs the suite through that image where the
@@ -3424,9 +3425,9 @@ What still couples the three trees, and what that costs:
   writer so a normal compile keeps the erasure contract
   (`tests/docs_erasure.cmake`, `bytecode_io_test`).
 - `oskeldoc` is written in Oskel (`tools/oskeldoc/src/oskeldoc/*.oskl`) and the
-  executable is the same bootstrap `oskelp` uses (`tools/tool_launcher.h`,
-  configured by `tools/oskeldoc_launcher.cpp`): it finds `oskel` and the source
-  tree and runs `oskel --no-jit <main.oskl> <args>`. There is **no second
+  executable is the same shared bootstrap `oskelp` uses (`tools/tool_main.cpp`
+  + `tools/tool_launcher.h`, compiled with `OSKEL_TOOL_OSKELDOC`): it finds
+  `oskel` and the source tree and runs `oskel --no-jit <main.oskl> <args>`. There is **no second
   parser**: the tool asks `oskel --docs-json` for each module and renders the
   model. Adding a declaration kind means, in one change: a `DocComment doc` on
   its AST node, the attach in the parser, the emit in `docs.cpp`, the section

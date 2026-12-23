@@ -114,21 +114,21 @@ echo "Built build/oskelc"
 echo "Built build/oskelld"
 
 # The binding generator: the implementation is the Oskel program in
-# tools/bindgen/src. This small launcher finds `oskel` and runs the VM on it; it
-# links no engine code.
+# tools/bindgen/src. This shared bootstrap finds `oskel` and runs the VM on it;
+# it links no engine code.
 # shellcheck disable=SC2086
-"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/bindgen tools/bindgen_launcher.cpp
+"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -DOSKEL_TOOL_BINDGEN -o build/bindgen tools/tool_main.cpp
 echo "Built build/bindgen"
 
 # The project and package manager: the implementation is the Oskel program in
-# tools/oskelp/src. This small launcher finds `oskel` and runs the VM on it; it
-# links no engine code.
-"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/oskelp tools/oskelp_launcher.cpp
+# tools/oskelp/src. This shared bootstrap finds `oskel` and runs the VM on it;
+# it links no engine code.
+"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -DOSKEL_TOOL_OSKELP -o build/oskelp tools/tool_main.cpp
 echo "Built build/oskelp"
 
 # The documentation generator: also an Oskel program in tools/oskeldoc/src, and
-# also a launcher that links no engine code.
-"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/oskeldoc tools/oskeldoc_launcher.cpp
+# also the shared bootstrap, which links no engine code.
+"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -DOSKEL_TOOL_OSKELDOC -o build/oskeldoc tools/tool_main.cpp
 echo "Built build/oskeldoc"
 
 # The linter. Unlike the two tools above it links the engine, because its rule

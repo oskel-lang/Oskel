@@ -113,6 +113,26 @@ else()
   set(OSKEL_WARNINGS -Wall -Wextra)
 endif()
 
+# Every tool whose implementation is Oskel (`oskelp`, `oskeldoc`, `bindgen`)
+# ships the same bootstrap (`tools/tool_main.cpp`), compiled with its own
+# `OSKEL_TOOL_<NAME>` selection. One source means the engine lookup, the
+# source-tree lookup and the argument forwarding cannot drift between tools,
+# and there is no per-tool C++ file to keep in step.
+function(oskel_add_tool_launcher target kind source_dir)
+  add_executable(${target} "${CMAKE_CURRENT_SOURCE_DIR}/tools/tool_main.cpp")
+  target_compile_options(${target} PRIVATE ${OSKEL_WARNINGS})
+  file(TO_CMAKE_PATH "${source_dir}" _tool_source_dir)
+  target_compile_definitions(${target} PRIVATE
+    "OSKEL_TOOL_${kind}"
+    "OSKEL_TOOL_BUILD_SOURCE_DIR=\"${_tool_source_dir}\"")
+  # `std::filesystem` needs an extra library on GCC 8; modern toolchains fold
+  # it into libstdc++.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
+    target_link_libraries(${target} PRIVATE stdc++fs)
+  endif()
+  install(TARGETS ${target} RUNTIME DESTINATION bin)
+endfunction()
+
 # Turn compiler warnings into errors so they cannot accumulate. Off by default
 # (a newer compiler must not break a user's local build); CI turns it on for
 # every platform so a warning cannot land on one runner while the others stay
@@ -842,18 +862,10 @@ install(TARGETS oskel oskelc oskelld RUNTIME DESTINATION bin)
 # --------------------------------------------------------------------------- bindgen
 # The binding generator: a C header in, an Oskel `extern "C"` module out. The
 # implementation is the Oskel program in `tools/bindgen/src/bindgen/`; this
-# executable is only the bootstrap that finds `oskel` and that source tree and
-# runs the VM on it. It links no engine code, and it works on every host the
-# engine runs on (the Oskel source is not an x86-64 AOT image).
-add_executable(bindgen "${CMAKE_CURRENT_SOURCE_DIR}/tools/bindgen_launcher.cpp")
-target_compile_options(bindgen PRIVATE ${OSKEL_WARNINGS})
-file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/tools/bindgen/src" _bindgen_source)
-target_compile_definitions(bindgen PRIVATE
-  "BINDGEN_BUILD_SOURCE_DIR=\"${_bindgen_source}\"")
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
-  target_link_libraries(bindgen PRIVATE stdc++fs)
-endif()
-install(TARGETS bindgen RUNTIME DESTINATION bin)
+# executable is only the shared bootstrap that finds `oskel` and that source
+# tree and runs the VM on it. It links no engine code, and it works on every
+# host the engine runs on (the Oskel source is not an x86-64 AOT image).
+oskel_add_tool_launcher(bindgen BINDGEN "${CMAKE_CURRENT_SOURCE_DIR}/tools/bindgen/src")
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/bindgen/src/"
   DESTINATION share/bindgen/src
   FILES_MATCHING PATTERN "*.oskl")
@@ -1077,24 +1089,11 @@ endif()
 
 # --------------------------------------------------------------------------- oskelp
 # The project and package manager. The implementation is the Oskel program in
-# `tools/oskelp/src/oskelp/`; this executable is only the bootstrap that finds
-# `oskel` and that source tree and runs the VM on it. It links no engine code,
-# and it works on every host the engine runs on (the Oskel source is not an
-# x86-64 AOT image).
-add_executable(oskelp "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp_launcher.cpp")
-target_compile_options(oskelp PRIVATE ${OSKEL_WARNINGS})
-
-file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp/src" _oskelp_source)
-target_compile_definitions(oskelp PRIVATE
-  "OSKELP_BUILD_SOURCE_DIR=\"${_oskelp_source}\"")
-
-# `std::filesystem` needs an extra library on GCC 8; modern toolchains fold it
-# into libstdc++.
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
-  target_link_libraries(oskelp PRIVATE stdc++fs)
-endif()
-
-install(TARGETS oskelp RUNTIME DESTINATION bin)
+# `tools/oskelp/src/oskelp/`; this executable is only the shared bootstrap that
+# finds `oskel` and that source tree and runs the VM on it. It links no engine
+# code, and it works on every host the engine runs on (the Oskel source is not
+# an x86-64 AOT image).
+oskel_add_tool_launcher(oskelp OSKELP "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp/src")
 # The launcher reads the Oskel implementation from `../share/oskelp/src`, the
 # same relative convention `oskel` uses for `share/oskel/std`.
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp/src/"
@@ -1103,18 +1102,10 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp/src/"
 
 # --------------------------------------------------------------------------- oskeldoc
 # The documentation generator. Like `oskelp`, the implementation is Oskel and
-# this executable is only the bootstrap: it finds `oskel` and the source tree
-# and runs the VM on it, so the tool works on every host the engine runs on
+# this executable is only the shared bootstrap: it finds `oskel` and the source
+# tree and runs the VM on it, so the tool works on every host the engine runs on
 # (the Oskel source is not an x86-64 AOT image).
-add_executable(oskeldoc "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskeldoc_launcher.cpp")
-target_compile_options(oskeldoc PRIVATE ${OSKEL_WARNINGS})
-file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskeldoc/src" _oskeldoc_source)
-target_compile_definitions(oskeldoc PRIVATE
-  "OSKELDOC_BUILD_SOURCE_DIR=\"${_oskeldoc_source}\"")
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
-  target_link_libraries(oskeldoc PRIVATE stdc++fs)
-endif()
-install(TARGETS oskeldoc RUNTIME DESTINATION bin)
+oskel_add_tool_launcher(oskeldoc OSKELDOC "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskeldoc/src")
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskeldoc/src/"
   DESTINATION share/oskeldoc/src
   FILES_MATCHING PATTERN "*.oskl")

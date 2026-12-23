@@ -436,6 +436,11 @@ may change between minor versions.
   implementation, so no second binding generator can be built. The engine
   gained `--binary-stdio`, which `bindgen` passes so its stdout is LF on
   Windows; the VM's own console output keeps the CRT's text mode.
+- **One bootstrap for the Oskel tools.** `oskelp`, `oskeldoc` and `bindgen`
+  are now the same `tools/tool_main.cpp`, compiled once per tool with
+  `OSKEL_TOOL_<NAME>`; the three per-tool launchers are gone. Each tool's C++
+  surface is that one entry point and its implementation stays Oskel, so a
+  launcher fix reaches the three at once.
 - **A `switch` clause and a `match` arm accept a single statement.** The block
   was mandatory; `if`, `while`, `for` and `defer` already accepted either, so
   `case 0: return "zero";` now compiles. The bare form is wrapped in a block,
