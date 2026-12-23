@@ -25,7 +25,32 @@ fn load(path: string, target: string): any {
     // a caller reads the same code it would read from `oskel --docs-json`.
     exit(status);
   }
-  return json.parse(fs.readText(target));
+  return json.parse(_readModel(target));
+}
+
+// Reads the model the compiler just wrote. Windows can still hold the file for
+// a moment -- a scanner, or a handle outliving the child -- and reading it then
+// fails with "cannot open file" even though the compiler exited 0; that is the
+// same window `_discard` retries the delete in, and it made `std_docs` fail
+// once and pass the next run. Everything else succeeds on the first attempt.
+fn _readModel(target: string): string {
+  var attempt = 0;
+  while (attempt < 20) {
+    let read = pcall(() => fs.readText(target));
+    if (read.ok) {
+      return read.value;
+    }
+    _pause(10);
+    attempt = attempt + 1;
+  }
+  return fs.readText(target);
+}
+
+// Busy-waits, so a retry needs no dependency: this loop is the only thing
+// running, and every engine's `clock()` advances while it does.
+fn _pause(ms: int): void {
+  let start = clock();
+  while ((clock() - start) * 1000.0 < double(ms)) {}
 }
 
 // The declarations of a model, or an empty array when the shape is wrong. A
@@ -60,7 +85,7 @@ fn moduleName(file: string): string {
     name = pathlib.basename(name);
   }
   while (name.startsWith("./")) {
-    name = name[2:len(name)];
+    name = name[2: len(name)];
   }
   return name.replace("/", ".");
 }
