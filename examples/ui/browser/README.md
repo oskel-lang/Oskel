@@ -14,7 +14,7 @@ so the browser event path covers the overlay too.
 ![The gallery in the browser](screenshots/gallery.png)
 
 The image is generated, not captured by hand:
-`python3 tools/capture_browser_screenshot.py` builds the module, serves the
+`cmake -P tools/capture_browser_screenshot.cmake` builds the module, serves the
 repository and captures a real Chromium window on a private Xvfb display with
 openbox and ImageMagick. The tab and address bar are part of the image.
 `browser_ui.html?embed=1` hides the page header, so the canvas fills the
@@ -23,7 +23,7 @@ viewport below the browser chrome; `--headless` captures the canvas alone.
 ```sh
 oskel build --target wasm32-freestanding-wasm main.oskl -o browser.wasm
 oskel build --target wasm32-freestanding-wasm gallery.oskl -o gallery.wasm
-python3 -m http.server 8765   # from the repository root
+python3 -m http.server 8765   # from the repository root, for a manual look
 ```
 
 Open

@@ -943,6 +943,24 @@ the ones that only ever had a one-line record.
     visible as the `native_build_ui*` fixtures exceeding their CTest timeout on
     a slow runner, which is what the `asan-slow` label records.
 
+55. **[P3]** Move the last `tools/*.py` development script to Oskel.
+    `backlog_numbers`, `backlog_dashboard`, `gen_unicode_case`,
+    `prepare_ui_deps` and `capture_ui_screenshots` already were
+    (`docs/tooling-migration.md`). `capture_browser_screenshot.py` started
+    Xvfb, openbox and Chromium as long-lived child processes, found the window
+    and killed the process group; `std.os.process` had no spawn/kill primitive.
+    `std.http.server` covered the static-server half. It is now an `oskelp`
+    project under `tools/capture_browser_screenshot`: `std.os.process` gained
+    `spawnProcess`/`spawnArgs`, `isAlive`, `wait` and `terminate`, and
+    `std.fs.readBytes` serves the `.wasm` module through the standard library's
+    HTTP server. `tools/capture_browser_screenshot.py` is deleted, so no
+    `tools/*.py` development script remains. The POSIX child runs under
+    `setsid -w` when the host provides it, which is what lets `terminate`
+    signal the whole process group; Windows uses `Start-Process` and
+    `taskkill /T`. The hosted AOT image and the VM agree on the fixture
+    (`oskel.build_process_spawn_hosted`), and the browser tool's parser is
+    pinned by `capture_browser_screenshot.plan`.
+
 ## Closed item index
 
 The one-line record of every closed item, decided or out of scope. They keep
@@ -1280,6 +1298,10 @@ numbers are stable and never reused.
 
 ### 20. Tooling and project
 
+- #55 — Every `tools/*.py` development script is Oskel; `std.os.process`
+  gained `spawnProcess`/`spawnArgs`, `isAlive`, `wait` and `terminate`, and
+  `tools/capture_browser_screenshot` is an `oskelp` project over
+  `std.http.server` and `std.fs.readBytes`. (closed).
 - #21 — The §6 design diaries moved to `docs/phase14-arena-design.md` and `docs/phase10-library-design.md`; §6 keeps atomic items, and every essay opens with an **Atomic follow-ups** list. (closed).
 - #20 — `oskelp build` has no `--release`/`--debug`; the one profile is
   documented in `docs/oskelp.md` (**Build profiles**) and in `oskelp --help`,

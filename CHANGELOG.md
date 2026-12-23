@@ -10,6 +10,17 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.os.process` starts and stops background children.** `spawnProcess` and
+  `spawnArgs` start a program in its own process group (through `setsid -w`
+  when the host provides it), `isAlive` distinguishes a running child from a
+  zombie, `wait` waits with a timeout, and `terminate` signals the whole group.
+  `std.fs.readBytes` reads a file without decoding it as UTF-8, so a `.wasm`
+  module or a PNG can be served byte for byte. The last `tools/*.py`
+  development script, `capture_browser_screenshot.py`, is now the
+  `tools/capture_browser_screenshot` oskelp project: it builds the browser
+  module, serves the repository through `std.http.server` and drives Xvfb,
+  openbox, Chromium and ImageMagick through the new primitives. CTest
+  `capture_browser_screenshot.plan` pins its command line.
 - **The declared type of an annotated local travels with the proto.** Every
   `let`/`var` that spells its type out records a `LocalTypeRange` -- the slot,
   the instruction that writes the binding and one past the last instruction of

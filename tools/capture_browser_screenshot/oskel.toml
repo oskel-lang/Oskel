@@ -1,0 +1,6 @@
+[package]
+name = "capture_browser_screenshot"
+version = "0.7.0"
+entry = "src/capture_browser_screenshot/main.oskl"
+
+[dependencies]

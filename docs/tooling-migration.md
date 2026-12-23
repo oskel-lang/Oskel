@@ -174,20 +174,24 @@ engine rather than installed as tools:
   Pillow are gone. `tools/capture_ui_screenshots.cmake` builds the bundle, the
   hosted `render_main` image and runs the tool; the `native` renderer captures
   a real X11 window. `oskelp test` runs the plan tests.
+- `tools/capture_browser_screenshot` captures the browser gallery. It builds
+  the module with `oskel build --target wasm32-freestanding-wasm`, serves the
+  repository through `std.http.server` on an ephemeral loopback port, and
+  starts Xvfb, openbox and Chromium through `std.os.process`'s background-child
+  primitives (`spawnProcess`, `spawnArgs`, `isAlive`, `wait`, `terminate`).
+  The children run in their own process group under `setsid -w`, so
+  `terminate` reaches the whole tree. `--headless` uses Chromium's screenshot
+  mode and needs no display; `tools/capture_browser_screenshot.cmake` is the
+  entry point and `capture_browser_screenshot.plan` pins the parser.
 
 Each is an oskelp project (`oskel.toml` plus `src/<name>/main.oskl`), so
-`oskelp test` works from its directory; `prepare_ui_deps` and
-`capture_ui_screenshots` keep their checks under `tests/` and CTest runs the
-same files directly.
+`oskelp test` works from its directory; the tools keep their checks under
+`tests/` and CTest runs the same files directly.
 
-The one remaining Python script waits on a capability rather than on a
-rewrite:
-
-- `tools/capture_browser_screenshot.py` starts Xvfb, openbox and Chromium as
-  long-lived child processes, finds the window and kills the process group.
-  `std.os.process` has no spawn/kill primitive; `std.http.server` could serve
-  the page, but the child lifecycle has to exist first, on every engine the
-  module claims.
+No `tools/*.py` development script remains: the last one,
+`capture_browser_screenshot.py`, became the project above once
+`std.os.process` grew its child lifecycle and `std.fs.readBytes` could serve a
+binary module.
 
 ## Migration rules
 

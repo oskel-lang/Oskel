@@ -1,0 +1,92 @@
+/**
+ * The static file server the browser page is loaded from. `std.http.server`
+ * owns the HTTP/1.1 details; this module maps a request target onto the
+ * repository and returns the file as bytes, so a `.wasm` module reaches the
+ * browser unchanged.
+ */
+
+import std.fs as fs;
+import std.http.Request as Request;
+import std.http.Response as Response;
+import std.http.server as server;
+import std.path as path;
+import std.thread as thread;
+import std.url as url;
+
+fn _mime(extension: string): string {
+  if (extension == ".html") {
+    return "text/html; charset=utf-8";
+  }
+  if (extension == ".mjs" || extension == ".js") {
+    return "text/javascript; charset=utf-8";
+  }
+  if (extension == ".wasm") {
+    return "application/wasm";
+  }
+  if (extension == ".json") {
+    return "application/json";
+  }
+  if (extension == ".png") {
+    return "image/png";
+  }
+  if (extension == ".css") {
+    return "text/css; charset=utf-8";
+  }
+  return "application/octet-stream";
+}
+
+fn _file(root: string, target: string): string {
+  var clean = target;
+  let query = clean.indexOf("?");
+  if (query >= 0) {
+    clean = clean[0: query];
+  }
+  clean = url.decodeComponent(clean);
+  if (clean.contains("..")) {
+    return "";
+  }
+  while (clean.startsWith("/")) {
+    clean = clean[1: len(clean)];
+  }
+  if (clean == "") {
+    return "";
+  }
+  return path.join(root, clean);
+}
+
+fn _handler(req: Request, root: string): Response {
+  let file = _file(root, req.target);
+  if (file == "" || !fs.exists(file)) {
+    return Response(404, "not found");
+  }
+  let response = Response(200, "");
+  response.setHeader("Content-Type", _mime(path.extension(file)));
+  response.setBodyBytes(fs.readBytes(file));
+  return response;
+}
+
+// Starts the server on an ephemeral loopback port and returns
+// `{port, fd, thread}`. The thread serves until the process exits.
+/** Serves `root` on an ephemeral loopback port. */
+fn start(root: string): map {
+  let listener = server.listen("127.0.0.1", 0, server.DEFAULT_BACKLOG);
+  if (!listener.ok) {
+    panic("capture_browser_screenshot: cannot listen on 127.0.0.1");
+  }
+  let fd = listener.fd;
+  let worker = thread.start(() => server.serve(fd,
+  (req) => _handler(req, root), server.DEFAULT_LIMIT));
+  return {port: listener.port, fd: fd, thread: worker};
+}
+
+/** Stops a server returned by `start`. */
+fn stop(listener: map): int {
+  return server.close(listener.fd as int);
+}
+
+/** Builds the page URL for `moduleUrl` on `port`. */
+fn pageUrl(port: int, moduleUrl: string): string {
+  return "http://127.0.0.1:" + str(port)
+  + "/hosts/wasm/browser_ui.html?embed=1&module="
+  + url.encodePath(moduleUrl);
+}

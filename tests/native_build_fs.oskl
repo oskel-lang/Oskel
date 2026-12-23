@@ -77,6 +77,10 @@ fn main(): void {
   file.close();
   print(file.isClosed());
   print(std.fs.readText(path));
+  print(std.fs.readBytes(path));
+  std.fs.writeText("bytes.bin", "a" + chr(0) + "b");
+  print(std.fs.readBytes("bytes.bin"));
+  std.fs.dir.remove("bytes.bin");
   print(std.fs.exists(path));
   print(std.fs.exists("oskel_native_fs_missing.txt"));
 

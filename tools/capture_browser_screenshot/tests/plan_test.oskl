@@ -1,0 +1,34 @@
+import std.test as test;
+import capture_browser_screenshot.plan as plan;
+
+test.run("capture_browser_screenshot.plan", () => {
+  test.test("the parser defaults to the window capture", () => {
+    let options = plan.parseArgs([]);
+    test.assertFalse(options.headless);
+    test.assertEqual(0, options.width);
+    test.assertEqual("", options.output);
+  });
+
+  test.test("the parser accepts separate and inline values", () => {
+    let options = plan.parseArgs(["--headless", "--width", "800",
+    "--height=600", "--wait", "1.5", "--virtual-time-budget=4000",
+    "--chromium", "/usr/bin/chromium", "--output=/tmp/x.png"]);
+    test.assertTrue(options.headless);
+    test.assertEqual(800, options.width);
+    test.assertEqual(600, options.height);
+    test.assertEqual(1500, options.waitMs);
+    test.assertEqual(4000, options.virtualTimeBudget);
+    test.assertEqual("/usr/bin/chromium", options.chromium);
+    test.assertEqual("/tmp/x.png", options.output);
+  });
+
+  test.test("a missing value or an unknown flag is a usage error", () => {
+    test.assertPanics(() => plan.parseArgs(["--width"]));
+    test.assertPanics(() => plan.parseArgs(["--bogus"]));
+  });
+
+  test.test("help is recognised", () => {
+    test.assertTrue(plan.parseArgs(["--help"]).help);
+    test.assertTrue(plan.helpText().contains("--headless"));
+  });
+});
