@@ -58,6 +58,9 @@
 //            usedMethods   u32 count, then count * string
 //            sourcePath    string
 //            asmFns        u32 count, then count * <asmFunction>
+//            paramTypes    u32 count, then count * <typeDesc>
+//            returnType    <typeDesc>
+//            localTypes    u32 count, then count * <localType>
 //
 //   string        u32 length, then length bytes (no terminator)
 //   instruction   op u8, a/b/c/jump/d/e i32, line/col i32
@@ -84,6 +87,9 @@
 //                 callbackReturnFields <ffiField list>,
 //                 callbackParamSpecs u32 count then count * <typespec>
 //   ffiField      name string, type string
+//   typeDesc      name string, nullable u8, alternatives u32 count then
+//                 count * string
+//   localType     slot i32, start i32, end i32, type <typeDesc>
 //
 // The constant pool only ever holds nil/bool/int/float/double/string: those are
 // the values `LOADK` can load, and the serializer rejects anything else instead
@@ -107,11 +113,14 @@
 // numbering moved. Version 11 adds the optional documentation model after the
 // chunk, so `oskeldoc` can render an image whose source is gone; it is empty
 // unless the source was compiled with `--emit-docs`, which keeps the erasure
-// contract of a plain compile (`tests/docs_erasure.cmake`).
+// contract of a plain compile (`tests/docs_erasure.cmake`). Version 12 adds the
+// declared type of every annotated local, with the instruction range of the
+// scope that owns it (PHASE 7h, BACKLOG item 42a): a slot is reused by sibling
+// scopes, so the range -- not the slot -- names the binding.
 // A reader rejects any other version, so an older image does not silently
 // decode with a trailing section missing.
 /** The `.oskc` format version this build writes and accepts. */
-constexpr std::uint32_t kOskcVersion = 11;
+constexpr std::uint32_t kOskcVersion = 12;
 
 /**
  * The fixed-width header: magic, version, reserved flags, ABI bits and

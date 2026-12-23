@@ -49,6 +49,16 @@ const Bytecode* findProto(const Bytecode& root, const std::string& name) {
   return nullptr;
 }
 
+// Every declared local range in the tree, so a test can assert that a shape
+// records none (a boxed `async` local, an unannotated binding).
+int countLocalTypes(const Bytecode& proto) {
+  int total = static_cast<int>(proto.localTypes.size());
+  for (const std::shared_ptr<Bytecode>& child : proto.children) {
+    if (child) total += countLocalTypes(*child);
+  }
+  return total;
+}
+
 // The rule is on by default; `compileSource` turns it off for the legacy
 // snippets, so this helper is what the rule's own tests use.
 Bytecode compileSourceStrict(const std::string& source) {
@@ -2585,6 +2595,59 @@ void testStrictIsTheDefault() {
   assert(threw && "a fresh Compiler must enforce the strict signature rule");
 }
 
+void testLocalTypesAreScopeAware() {
+  // An annotated local's declared type travels with the proto, and a slot is
+  // reused by sibling scopes, so the table names a binding by the instruction
+  // range of its scope, never by the slot alone (PHASE 7h, BACKLOG item 42a).
+  Bytecode chunk = compileSource(
+      "fn f(): int {\n"
+      "  {\n"
+      "    let a: int = 1;\n"
+      "    print(a);\n"
+      "  }\n"
+      "  {\n"
+      "    let s: string = \"x\";\n"
+      "    print(s);\n"
+      "  }\n"
+      "  let untyped = 1;\n"
+      "  return untyped;\n"
+      "}\n");
+  const Bytecode* fn = findProto(chunk, "f");
+  assert(fn != nullptr && "the function's proto is in the tree");
+  assert(fn->localTypes.size() == 2 && "only the annotated locals are recorded");
+  const LocalTypeRange& first = fn->localTypes[0];
+  const LocalTypeRange& second = fn->localTypes[1];
+  assert(first.type.name == "int" && "the first block declared an int");
+  assert(second.type.name == "string" && "the second block declared a string");
+  assert(first.slot == second.slot && "the sibling scopes reuse one slot");
+  assert(first.start < first.end && "the first range covers its block");
+  assert(first.end <= second.start && "the ranges are disjoint");
+  assert(second.end <= static_cast<int>(fn->code.size()));
+
+  // The function body's own scope is the proto and is never popped, so its
+  // range is closed when the proto is finalized.
+  Bytecode body = compileSource("fn g(): int { let n: int = 1; return n; }");
+  const Bytecode* g = findProto(body, "g");
+  assert(g != nullptr);
+  assert(g->localTypes.size() == 1);
+  assert(g->localTypes[0].type.name == "int");
+  assert(g->localTypes[0].end == static_cast<int>(g->code.size()));
+
+  // A nullable annotation travels with its flag, and a top-level annotated
+  // binding is a global, so it stays out of the local table.
+  Bytecode nullable = compileSource("fn h(): int { let m: int? = nil; return 0; }");
+  const Bytecode* h = findProto(nullable, "h");
+  assert(h != nullptr && h->localTypes.size() == 1);
+  assert(h->localTypes[0].type.name == "int" && h->localTypes[0].type.nullable);
+
+  // A suspending body boxes its locals, so the slot holds a one-element array
+  // rather than the declared value: nothing is recorded for it.
+  Bytecode async = compileSource(
+      "async fn f(): int { return 1; }\n"
+      "async fn g(): int { let n: int = 1; let x = await f(); return n + x; }\n");
+  assert(countLocalTypes(async) == 0 && "a boxed local is not a declared slot");
+}
+
 void testCyclicImportIsRejected() {
   // A cycle (a -> b -> a) must be reported as a compile error instead of
   // recursing until the compiler overflows the stack. The loader maps dotted
@@ -2848,6 +2911,7 @@ int main() {
   testDeepAstDestructionDoesNotRecurse();
   testStrictTypesRequiresAnnotations();
   testStrictIsTheDefault();
+  testLocalTypesAreScopeAware();
 
   std::puts("compiler tests passed");
   return 0;

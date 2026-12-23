@@ -799,13 +799,20 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `Bytecode` and `.oskc` v4 writes it, so the AOT backend and the JIT can see
     the contract the source declared instead of re-deriving it (the JIT's
     dataflow pass only reaches the leaf `nil`/`bool`/`int` subset, and the AOT
-    backend had no type at all). Still open: (a) annotated *locals* -- a slot is
-    reused by sibling scopes with different types, so the table needs
-    scope-aware slots, not a `slot -> type` map; (b) the first consumer -- an
-    unboxed prologue for `int`/`double` parameters and a direct call for a proto
-    whose whole signature is scalar; (c) the verification the hint requires (the
-    JIT's dataflow analysis is the reference), so a hint that a reassignment or
-    an `any` invalidates falls back to the generic path instead of mis-compiling.
+    backend had no type at all). (a) landed: `Bytecode::localTypes` carries one
+    `LocalTypeRange` per annotated `let`/`var` -- the slot, the instruction that
+    writes the binding and one past the last instruction of the owning scope --
+    because a slot is reused by sibling scopes with different types, so a
+    `slot -> type` map would be wrong. An unannotated local records nothing (its
+    type is the compiler's inference, not a contract), the table is written as
+    `.oskc` v12 and its reader validates every slot and span.
+    `compiler_test.testLocalTypesAreScopeAware` and
+    `bytecode_io_test.testLocalTypesRoundTrip` pin it. Still open: (b) the first
+    consumer -- an unboxed prologue for `int`/`double` parameters and a direct
+    call for a proto whose whole signature is scalar, now over the local table
+    too; (c) the verification the hint requires (the JIT's dataflow analysis is
+    the reference), so a hint that a reassignment or an `any` invalidates falls
+    back to the generic path instead of mis-compiling.
     Measured target: `fib` below 15 ms from today's 27.8 ms.
 
     PHASE 14.2 landed the consumer, the verification and the register
@@ -1098,8 +1105,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     per-module answer. The only switch left is
     `Compiler::setStrictTypes(false)`, which the C++ fixtures' snippets and a
     compiler-injected prelude use; it is not a user surface.
-    Still open: (b) the same rule for *locals*, which needs the scope-aware
-    slot table of item 42 first; (c) a mode that also rejects an implicit `any`
+    Still open: (b) the same rule for *locals*, whose slot table item 42(a) now
+    provides; (c) a mode that also rejects an implicit `any`
     where the checker can prove a narrower type (the "no silent dynamic" half);
     (d) decided: `any` keeps its unchecked assignment -- no program breaks --
     and the checked exit is the `x as T` cast, which landed with its own tests

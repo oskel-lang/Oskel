@@ -10,6 +10,18 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **The declared type of an annotated local travels with the proto.** Every
+  `let`/`var` that spells its type out records a `LocalTypeRange` -- the slot,
+  the instruction that writes the binding and one past the last instruction of
+  the owning scope -- in the new `Bytecode::localTypes` table, so a backend can
+  ask what the author declared for a slot at a given instruction. The range,
+  not the slot, names the binding: a slot is reused by sibling scopes with
+  different types. An unannotated local records nothing, because its type is
+  the compiler's inference rather than a contract. The table is a hint like
+  `paramTypes` (the VM ignores it, the code is byte-identical) and it is
+  written as `.oskc` v12; the reader validates every slot and span, so a
+  hand-edited table is a clean error. This is the prerequisite of BACKLOG item
+  42's consumer.
 - **`oskelp build` reports what it does and can drive the linker.** A build that
   runs prints `compiling <name> (target ..., mode ...)` before the compiler
   starts and `built <artifact> (<size>, <time>)` after it, instead of staying

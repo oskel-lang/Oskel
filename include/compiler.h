@@ -343,8 +343,10 @@ class Compiler {
     std::string name;
     int slot = 0;
     bool isImmutable = false;
-    // Declared or inferred type (PHASE 6.5). Empty means "unknown"/any. It is
-    // compile-time metadata only: it never reaches the bytecode.
+    // Declared or inferred type (PHASE 6.5). Empty means "unknown"/any. The
+    // inferred type stays compile-time metadata; an *annotated* one also
+    // travels in the proto's `localTypes` table (PHASE 7h, BACKLOG item 42a),
+    // never in the code.
     TypeRef type;
     // True when this binding is a `native fn` declaration. A call to the name
     // is checked against the native's signature; a plain local that shadows
@@ -368,6 +370,10 @@ class Compiler {
   struct Scope {
     std::unordered_map<std::string, LocalVar> vars;
     int baseSlot = 0;
+    // Indices into `bc_.localTypes` for the annotated locals this scope
+    // declared. `popScope` closes their ranges, because the scope's last
+    // instruction is only known then (PHASE 7h, BACKLOG item 42a).
+    std::vector<size_t> localTypes;
     // Deferred blocks (`defer { ... }`) declared directly in this scope, in
     // source order. They are not emitted where they appear: the compiler runs
     // them (in reverse order) at every point where the scope exits -- normal
@@ -1069,6 +1075,19 @@ class Compiler {
   void popScope();
   int allocLocalSlot();
   int declareLocal(const std::string& name, bool isImmutable, const TypeRef& type = TypeRef{});
+  /**
+   * Records the declared type of the local in `slot` as a range that starts at
+   * the instruction about to be emitted and ends when the owning scope closes
+   * (PHASE 7h, BACKLOG item 42a). An empty `type` records nothing, so an
+   * unannotated binding leaves the table alone.
+   */
+  void recordLocalType(int slot, const TypeRef& type);
+  /**
+   * Closes every range still open with the proto's current instruction count.
+   * A function body's scope is never popped (its frame is the proto), so its
+   * ranges are closed here, right before the proto is finalized.
+   */
+  void closeOpenLocalTypes();
   bool resolveLocal(const std::string& name, LocalVar& out) const;
   void declareGlobal(const std::string& name, bool isImmutable);
   /**

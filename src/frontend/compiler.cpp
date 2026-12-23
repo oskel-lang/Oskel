@@ -1374,7 +1374,43 @@ void Compiler::pushScope() {
   scopes_.push_back(std::move(scope));
 }
 
+// Defined next to `compileFunctionProto`, where the proto's own signature
+// table is written; `recordLocalType` records a local's declared type with it.
+static TypeDesc toTypeDesc(const TypeRef& type);
+
+void Compiler::recordLocalType(int slot, const TypeRef& type) {
+  // A suspending body boxes every local in a one-element array so the value can
+  // be spilled across an `await`, so the slot does not hold the declared type.
+  if (!type.isPresent() || scopes_.empty() || boxLocals_) return;
+  LocalTypeRange range;
+  range.slot = slot;
+  // The declaration's own store is the first instruction the binding's type
+  // describes; a consumer that inspects it sees the annotation.
+  range.start = static_cast<int>(bc_.code.size());
+  range.end = -1;  // closed when the owning scope ends
+  range.type = toTypeDesc(type);
+  bc_.localTypes.push_back(std::move(range));
+  scopes_.back().localTypes.push_back(bc_.localTypes.size() - 1);
+}
+
+void Compiler::closeOpenLocalTypes() {
+  const int end = static_cast<int>(bc_.code.size());
+  for (LocalTypeRange& range : bc_.localTypes) {
+    if (range.end < 0) range.end = end;
+  }
+}
+
 void Compiler::popScope() {
+  if (scopes_.empty()) return;
+  // The annotated locals this scope declared stop describing anything here:
+  // the slot goes back to the pool and a sibling scope may type it differently.
+  // This runs for the last scope too, because a module body's top-level scope
+  // is the module's root -- the root chunk itself never pops (its ranges are
+  // closed at finalize).
+  const int typeEnd = static_cast<int>(bc_.code.size());
+  for (size_t index : scopes_.back().localTypes) {
+    if (index < bc_.localTypes.size()) bc_.localTypes[index].end = typeEnd;
+  }
   if (scopes_.size() <= 1) return;
   const int baseSlot = scopes_.back().baseSlot;
   // A slot a scope hands back is reused by a later sibling scope. The narrowing
@@ -2772,6 +2808,7 @@ Bytecode Compiler::compileTopLevelBody(const StmtPtr& program) {
   }
   emit(OpCode::HALT);
 
+  closeOpenLocalTypes();
   bc_.numRegisters = maxReg_;
   bc_.numLocals = maxLocal_;
   return std::move(bc_);
@@ -2814,6 +2851,7 @@ Bytecode Compiler::compileExpression(const ExprPtr& expr) {
   scopes_.push_back(Scope{});
   int result = compileExpr(*expr);
   emit(OpCode::RETURN, result);
+  closeOpenLocalTypes();
   bc_.numRegisters = maxReg_;
   bc_.numLocals = maxLocal_;
   return std::move(bc_);
@@ -2958,6 +2996,7 @@ Bytecode Compiler::compileReplEntry(const StmtPtr& program) {
           int result = compileExpr(*expression->expr);
           emit(OpCode::RETURN, result);
           flushModuleNativeUses();
+          closeOpenLocalTypes();
           bc_.numRegisters = maxReg_;
           bc_.numLocals = maxLocal_;
           return std::move(bc_);
@@ -2969,6 +3008,7 @@ Bytecode Compiler::compileReplEntry(const StmtPtr& program) {
   }
 
   flushModuleNativeUses();
+  closeOpenLocalTypes();
   bc_.numRegisters = maxReg_;
   bc_.numLocals = maxLocal_;
   return std::move(bc_);
@@ -3269,6 +3309,7 @@ void Compiler::compileLet(const LetStmt& s) {
     // second one, so hoisted closures keep sharing it.
     if (s.predeclaredSlot >= 0) {
       int slot = s.predeclaredSlot;
+      recordLocalType(slot, s.type);
       if (boxLocals_) {
         emitBoxedLocalWrite(slot, reg, currentLine_, currentCol_);
       } else {
@@ -3291,6 +3332,7 @@ void Compiler::compileLet(const LetStmt& s) {
         existing->second.type = declared;
       } else {
         int slot = declareLocal(s.name, false, declared);
+        recordLocalType(slot, s.type);
         if (boxLocals_) {
           int box = emitBoxNew(reg, currentLine_, currentCol_);
           emit(OpCode::DECLLOCAL, box, slot);
@@ -3303,6 +3345,7 @@ void Compiler::compileLet(const LetStmt& s) {
       // Nested block: frame-local variable. The declaration happens after the
       // initializer is compiled.
       int slot = declareLocal(s.name, s.kind != Tok::Var, declared);
+      recordLocalType(slot, s.type);
       if (boxLocals_) {
         int box = emitBoxNew(reg, currentLine_, currentCol_);
         emit(OpCode::DECLLOCAL, box, slot);
@@ -5172,6 +5215,9 @@ int Compiler::compileFunctionProto(const std::string& name, const std::vector<Pa
     emitAsyncDispatch(line, col);
   }
 
+  // The function body's scope is the proto itself and is never popped, so its
+  // annotated locals are closed here, before the proto leaves the compiler.
+  closeOpenLocalTypes();
   bc_.numRegisters = maxReg_;
   bc_.numLocals = maxLocal_;
 

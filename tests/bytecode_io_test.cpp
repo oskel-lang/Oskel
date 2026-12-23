@@ -16,6 +16,7 @@
 // (not the superset), and a destination refuses exactly the capability it
 // lacks.
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -164,6 +165,19 @@ void checkSameChunk(const Bytecode& left, const Bytecode& right,
           where + ": param type " + std::to_string(i));
   }
   check(sameTypeDesc(left.returnType, right.returnType), where + ": return type");
+
+  // The annotated locals (PHASE 7h, BACKLOG item 42a) are the second half of
+  // the declared contract; a round trip that dropped them would leave a
+  // backend with nothing to specialize on.
+  check(left.localTypes.size() == right.localTypes.size(), where + ": local type count");
+  for (std::size_t i = 0; i < left.localTypes.size(); ++i) {
+    const LocalTypeRange& a = left.localTypes[i];
+    const LocalTypeRange& b = right.localTypes[i];
+    check(a.slot == b.slot, where + ": local type slot");
+    check(a.start == b.start, where + ": local type start");
+    check(a.end == b.end, where + ": local type end");
+    check(sameTypeDesc(a.type, b.type), where + ": local type " + std::to_string(i));
+  }
 }
 
 Bytecode roundTrip(const Bytecode& chunk) {
@@ -348,6 +362,118 @@ void expectLoadFailure(const std::vector<std::uint8_t>& image,
     return;
   }
   fail("expected a BytecodeIoError for " + what);
+}
+
+void testLocalTypesRoundTrip() {
+  // An annotated local travels with its scope's instruction range, because a
+  // slot is reused by sibling scopes (PHASE 7h, BACKLOG item 42a).
+  const Bytecode chunk = compileToChunk(
+      "fn f(): int {\n"
+      "  {\n"
+      "    let a: int = 1;\n"
+      "    print(a);\n"
+      "  }\n"
+      "  {\n"
+      "    let s: string = \"x\";\n"
+      "    print(s);\n"
+      "  }\n"
+      "  let untyped = 1;\n"
+      "  return untyped;\n"
+      "}\n",
+      "locals.oskl");
+  const Bytecode* fn = findProto(chunk, "f");
+  check(fn != nullptr, "the `f` proto must exist");
+  check(fn->localTypes.size() == 2, "`f` must carry both annotated locals");
+  check(fn->localTypes[0].type.name == "int" && fn->localTypes[1].type.name == "string",
+        "the two siblings must keep their own types");
+
+  const Bytecode loaded = roundTrip(chunk);
+  const Bytecode* reloaded = findProto(loaded, "f");
+  check(reloaded != nullptr, "the round-tripped `f` must exist");
+  check(reloaded->localTypes.size() == 2, "the table must survive the round trip");
+  check(reloaded->localTypes[0].slot == fn->localTypes[0].slot &&
+            reloaded->localTypes[0].start == fn->localTypes[0].start &&
+            reloaded->localTypes[0].end == fn->localTypes[0].end,
+        "the slot and the range must survive the round trip");
+  checkSameChunk(chunk, loaded, "local types");
+}
+
+void testRejectsUnclosedLocalType() {
+  // A range the compiler never closed would be rejected on load, so the writer
+  // refuses it and names the proto instead of shipping a broken image.
+  Bytecode chunk;
+  chunk.name = "<main>";
+  chunk.numRegisters = 1;
+  chunk.numLocals = 1;
+  Instruction load;
+  load.op = OpCode::LOADK;
+  load.a = 0;
+  load.b = 0;
+  chunk.constants.push_back(Value());
+  chunk.code.push_back(load);
+  LocalTypeRange range;
+  range.slot = 0;
+  range.start = 0;
+  range.end = -1;  // the owning scope never closed it
+  range.type.name = "int";
+  chunk.localTypes.push_back(range);
+  bool threw = false;
+  try {
+    writeBytecodeImage(chunk);
+  } catch (const BytecodeIoError&) {
+    threw = true;
+  }
+  check(threw, "the writer must refuse a local type range nobody closed");
+}
+
+void testRejectsBadLocalTypeSlot() {
+  Bytecode chunk;
+  chunk.name = "<main>";
+  chunk.numRegisters = 1;
+  chunk.numLocals = 1;
+  Instruction load;
+  load.op = OpCode::LOADK;
+  load.a = 0;
+  load.b = 0;
+  chunk.constants.push_back(Value());
+  chunk.code.push_back(load);
+  LocalTypeRange range;
+  range.slot = 5;  // only slot 0 exists
+  range.start = 0;
+  range.end = 1;
+  range.type.name = "int";
+  chunk.localTypes.push_back(range);
+  expectLoadFailure(writeBytecodeImage(chunk), "a local type naming a missing slot");
+}
+
+void testRejectsBadLocalTypeRange() {
+  // The writer refuses an out-of-code range, so the reader's own check is
+  // exercised the way a hand-edited image reaches it: a valid file whose
+  // range is widened past the code afterwards.
+  Bytecode chunk;
+  chunk.name = "<main>";
+  chunk.numRegisters = 1;
+  chunk.numLocals = 1;
+  Instruction load;
+  load.op = OpCode::LOADK;
+  load.a = 0;
+  load.b = 0;
+  chunk.constants.push_back(Value());
+  chunk.code.push_back(load);
+  LocalTypeRange range;
+  range.slot = 0;
+  range.start = 0;
+  range.end = 1;  // the single instruction, so the writer accepts it
+  range.type.name = "int";
+  chunk.localTypes.push_back(range);
+  std::vector<std::uint8_t> image = writeBytecodeImage(chunk);
+  // The range's `end` sits right before the type descriptor's length prefix.
+  const std::vector<std::uint8_t> marker = {3, 0, 0, 0, 'i', 'n', 't', 0, 0, 0, 0, 0};
+  const auto found = std::search(image.begin(), image.end(), marker.begin(), marker.end());
+  check(found != image.end(), "the local type section must be locatable");
+  const std::size_t endField = static_cast<std::size_t>(found - image.begin()) - 4;
+  image[endField] = 9;  // past the single instruction
+  expectLoadFailure(image, "a local type range past the code");
 }
 
 void testRejectsBadMagic() {
@@ -580,6 +706,10 @@ void testDeclaredTypesRoundTrip() {
 int main() {
   testRoundTripPreservesEverything();
   testDeclaredTypesRoundTrip();
+  testLocalTypesRoundTrip();
+  testRejectsUnclosedLocalType();
+  testRejectsBadLocalTypeSlot();
+  testRejectsBadLocalTypeRange();
   testDocsAreOptionalAndRoundTrip();
   testRoundTripIsDeterministic();
   testHeaderIsLittleEndianAndFixed();
