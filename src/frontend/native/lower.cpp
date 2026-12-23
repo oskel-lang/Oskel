@@ -6538,7 +6538,6 @@ void ProgramImage::emitBodies() {
     if (!protoScalarEntry.empty() && protoScalarEntry.count(&proto) != 0) {
       refuseIrRow("a scalar entry on the root chunk");
     }
-    if (target.os == Os::Windows) refuseIrRow("the Windows unwind records");
   }
   chunkOffset = cg.offset();
   useSourceTable = !debug.path.empty() && debug.table;
@@ -6797,15 +6796,17 @@ void ProgramImage::emitRootChunk() {
       cg.movImm(X64Reg::Rdx, 0);
       emitRootEpilogue(cg, frame.callbackStateSlot, frame.libraryState);
     }
-    unwind.push_back(
-        {rootStart,
-         cg.code().size(),
-         static_cast<std::uint32_t>(frameBytes(rootRegisters, rootLocals + argSlots) + 8),
-         16,
-         true,
-         {3, 12, 13, 14, 15},
-         {2, 3, 4, 5, 6}});
   }
+  // The root's prologue is `emitRootPrologue`, and it is the same frame either
+  // way, so the unwind record describes both body emitters.
+  unwind.push_back(
+      {rootStart,
+       cg.code().size(),
+       static_cast<std::uint32_t>(frameBytes(rootRegisters, rootLocals + argSlots) + 8),
+       16,
+       true,
+       {3, 12, 13, 14, 15},
+       {2, 3, 4, 5, 6}});
 }
 
 void ProgramImage::emitFunctionBodies() {
@@ -8092,6 +8093,16 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
   }
   cg.bind(bodyStart);
   emitIrBody(fn, body, frame, false);
+  // `emitFunctionPrologue` reserved `frame.fileLocals + 1` slots (the second is
+  // the `self` word) and emitted `push rbp; mov rbp, rsp; sub rsp, imm32`, which
+  // is the prologue size the `.xdata` describes.
+  unwind.push_back({fnStart,
+                    cg.code().size(),
+                    static_cast<std::uint32_t>(frameBytes(fileRegisters, frame.fileLocals + 1)),
+                    11,
+                    false,
+                    {},
+                    {}});
   if (useSourceTable) traceRanges.push_back({fnStart, cg.code().size(), fn.name});
 }
 

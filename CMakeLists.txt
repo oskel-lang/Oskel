@@ -1382,8 +1382,12 @@ if(BUILD_TESTING)
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_fmt_case.cmake")
   # The corpus a contributor edits stays formatted. This is the gate, so a pull
   # request that leaves a file unformatted fails the suite instead of review.
+  # `tools` is whole: it named `oskelp/src` and `bindgen/src` only, and the
+  # tools that came later (`oskeldoc`, `backlog_numbers`, `lsp`) plus
+  # `tools/oskelp/tests` drifted out of reach -- `oskeldoc`'s `main.oskl`
+  # carried a hand-wrapped option list that the formatter rewrites.
   add_test(NAME oskel.fmt_corpus
-    COMMAND $<TARGET_FILE:oskel-fmt> --check std examples tools/oskelp/src tools/bindgen/src
+    COMMAND $<TARGET_FILE:oskel-fmt> --check std examples tools
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME oskel.lsp_cli
     COMMAND ${CMAKE_COMMAND}

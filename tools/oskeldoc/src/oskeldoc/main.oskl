@@ -42,16 +42,16 @@ fn _spec(): map {
     name: "oskeldoc",
     description: "Render the documentation comments of Oskel modules.",
     options: [
-      {name: "format", short: "f", kind: "string", def: "markdown",
-       help: "output format: markdown (default), html or json"},
-      {name: "out", short: "o", kind: "string",
-       help: "write one file per module into this directory"},
-      {name: "module", kind: "string",
-       help: "module name for a single input"},
-      {name: "strict", kind: "flag",
-       help: "fail when a doc tag does not match the declaration"},
-      {name: "help", short: "h", kind: "flag", help: "show this help"},
-      {name: "version", short: "v", kind: "flag", help: "show the version"}
+    {name: "format", short: "f", kind: "string", def: "markdown",
+      help: "output format: markdown (default), html or json"},
+    {name: "out", short: "o", kind: "string",
+      help: "write one file per module into this directory"},
+    {name: "module", kind: "string",
+      help: "module name for a single input"},
+    {name: "strict", kind: "flag",
+      help: "fail when a doc tag does not match the declaration"},
+    {name: "help", short: "h", kind: "flag", help: "show this help"},
+    {name: "version", short: "v", kind: "flag", help: "show the version"}
     ],
     positionals: [{name: "input", required: true, variadic: true}]
   };
@@ -121,7 +121,7 @@ fn _summary(document: any): string {
   }
   let end = paragraph.indexOf(". ");
   if (end >= 0) {
-    return paragraph[0:end + 1];
+    return paragraph[0: end + 1];
   }
   return paragraph;
 }
