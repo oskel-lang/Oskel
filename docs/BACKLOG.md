@@ -1466,16 +1466,13 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     prologue; the fixture and the `ir_test` cases for the analysis are in place.
     What is left of the gap to the bytecode image (6.6 ms on `arith`) is that
     per-*value* frame traffic -- the "whole-function register allocation" row of
-    §12, a scan that homes values rather than slots. The first half has landed
-    (`docs/aot-ir.md` §12.6): `planBlockRegisters` keeps a proven `Int`/`Bool`
-    whose uses all sit in one call-free block in `r9`/`r10`/`r11`, which is
-    `arith` 95.9 -> 55.9 ms with every other row byte-identical, and it costs no
-    prologue save because the pool is caller-saved. What it does not reach is the
-    loop-carried pair, whose definition and use are in different blocks: the next
-    round is the **call-free region** (the def-to-use paths hold no call), which
-    needs a linear scan with spilling across a call-free region rather than the
-    per-block eligibility -- and it is also the rule that would let §12.5's slot
-    homes land without a prologue save.
+    §12, a scan that homes values rather than slots. The value half has landed
+    (`docs/aot-ir.md` §12.6): `planValueRegisters` keeps a proven `Int`/`Bool` in
+    one of five registers while every block of its live range emits no call, which
+    is `arith` 95.9 -> 48.2 ms, and the loop-carried pair now crosses the back
+    edge in a caller-saved register. What it does not reach is a value live
+    *across* a call: that needs a spill, which the plan does not do -- and the
+    same live-range rule is what would let §12.5's slot homes land.
 
 70. **[P2] An arm64 image renders a large join, `str` or `repr` quadratically.**
     The x86-64 backend appends every part to an `AotStringBuilder` (whose block
