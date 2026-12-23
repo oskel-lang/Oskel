@@ -334,6 +334,42 @@ Over the corpus (`tests/*.oskl`, `examples/*.oskl`, `std/**/*.oskl`: 712 files,
 instructions -- 18.5% -- of which 527 484 are propagated copies. Every file still
 verifies.
 
+**The emitter lowers the optimized form.** `ProgramImage::irFunctionOf` builds,
+promotes, optimizes and demotes, and only then hands the function to
+`emitIrFunctionBody`: a value the bytecode produced with a `MOVE` is not a slot
+the emitter stores and reloads any more, and the pipeline every later
+optimization attaches to is in place. Measured on the benchmark harness
+(`fusion measurement` method: 7 runs, median of the image's wall clock, against
+the same image built from the unoptimized form):
+
+| Fixture | unoptimized | optimized | |
+|---|---|---|---|
+| `arith` | 201.7 ms | **132.8 ms** | 1.52x |
+| `arrays` | 13.8 ms | 11.7 ms | 1.18x |
+| `classes-shared` | 51.1 ms | 48.7 ms | 1.05x |
+| `fib` | 21.1 ms | 21.5 ms | -- |
+| `strings` | 15.1 ms | 15.0 ms | -- |
+| `classes` | 62.3 ms | 60.8 ms | -- |
+
+`arith` is the row that moves because the loop body is the shape this pass is
+about (`y = x * 2 + 1` leaves two result registers holding copies); the
+call-dominated rows do not, and image sizes barely change (1 KiB on `classes`).
+That 1.5x is the *enabler*, not the payoff: the remaining gap to the bytecode
+image is the 1:1 frame traffic of §13.2 -- ~40 slots per `arith` iteration, of
+which the two arithmetic operations are two -- and closing it needs the
+allocator of phase 3, not another tree pass. Say this out loud before reading
+the benchmark table: `arith` is 21x the bytecode image here and 1.5x better than
+it was.
+
+The corpus gate is what made the change shippable, and it found two defects that
+the pass-on-the-dump path had never exercised: `propagateCopies` erased the
+moves without reindexing (so a later fold read a value's definition out of the
+wrong instruction and a `"a" + "b"` became a `const.int`), and `Op::Iter`
+recovered the key/value form from "is the paired value read" (so an optimizer
+that removed an unused `v` turned a `for k, v in 0..2`, which must raise, into
+the value-only form). Both are fixed in this change, each with its `ir_test`
+case; 155 twins are green with the pass in the pipeline.
+
 ## 13. Lowering the IR to x86-64
 
 The contract is the one `DEVELOPMENT.md` §3.2 already states, restated per IR
@@ -802,6 +838,61 @@ emitter does not model (a value outside the frame, an upvalue other than
 net that turns a lifter/emitter disagreement into exit 65 instead of a
 mis-compiled image, not a row waiting to be implemented.
 
+### 13.9 The whole suite on the IR emitter, as landed
+
+`$OSKEL_IR_EMIT=1 ctest` used to abort before it reached the fixtures: two unit
+tests lowered a hand-built `Bytecode` the lift would not take, and four
+end-to-end checks compared two images whose trace or chunk result differed. The
+suite now passes **with the flag set** -- every registered test, 1625 of them
+today, the 155 corpus twins included -- which is the precondition for making
+the IR emitter the default (§13.2, phase 1 of the plan).
+
+Six gaps were real, and each one is a shape the bytecode emitter already had:
+
+* **`--inline-source-positions` carried no call chain.** The shadow stack is a
+  ring of `(name, line, column)` records, and only the bytecode body pushed one
+  (`emitTracePush`) and popped it (the epilogue's `traceTopSlot`). An IR body
+  emitted neither, so a failure reported its position and no `stack trace:`
+  -- and once the push was added, a `return`ed function kept its record and
+  every later failure listed it. Both calls are now in the IR body, at the same
+  two places the bytecode body has them: after the shared `bodyStart` label and
+  in the `Ret` row. The pcall restore needed no change: it is part of the
+  runtime prelude, which both emitters share.
+* **`Halt` discarded the chunk's result.** The bytecode body publishes R0 in
+  rax:rdx (`loadValue(cg, 0, ...)`) because `LoweredChunk::programEntry` returns
+  it and the unit tests read it; the IR row answered `nil`. The lift now gives
+  `Halt` the value of R0 as an operand (`emitLoad(0, in)`, omitted only for a
+  chunk with no registers), which also makes the shape survive `mem2reg`: the
+  operand is a use, so a promoted body still knows which value the chunk
+  leaves. The dump reads `halt %N`, and `emit_ir.cmake` accepts the optional
+  operand.
+* **A `JMP` to exactly `code.size()`.** The VM accepts it -- the pc runs past
+  the last instruction and the next dispatch is an implicit `return nil` -- and
+  the bytecode emitter lowers it, but the lift demanded a leader at that index
+  and failed with "branch target 1 is outside the code". The leaders pass now
+  skips it and the `JMP` row lowers to `Ret(nil)`. The conditional forms still
+  refuse it (no fixture needs them yet).
+* **The verifier demanded a position on every raising row.** A negative line is
+  the only impossible one: line 0 is a chunk with no source at all -- a
+  synthesized proto, a `Bytecode` a test built by hand -- and the bytecode
+  backend reports such a failure without a position too. `verify` now rejects
+  `line < 0`, and `emitSourcePosition` already skipped `line <= 0`.
+* **The invalid-`UNOP` diagnostic differed.** A selector outside the enum is a
+  corrupt chunk, not an uncovered row, so the IR emitter now throws the bytecode
+  backend's own sentence (`lowering: invalid UNOP selector N`) instead of a
+  generic refusal. `lower_test` asserts it once and both backends answer.
+* **Two counters measure a fast path of one emitter.** `LoweredChunk::
+  instanceBuilds` (the in-place field-builder fill, PHASE 14.15/14.17) and
+  `initInlines` (the trivial constructor write-out, PHASE 14.21) are incremented
+  by the bytecode body emitter only, and neither row exists in the IR emitter
+  yet. The tests that assert them now ask `irEmitterSelected()` -- the same
+  accessor `openImage` reads -- so a zero under the IR emitter reads as "not this
+  backend", not as a regression. The rows themselves are still missing; behaviour
+  is identical either way, and `native_build_ctor` pins it.
+
+`$OSKEL_IR_EMIT` is read through `irEmitterSelected()`, so an empty value and
+`"0"` mean off, and a test can ask which backend it is measuring.
+
 ## 14. Dumping the IR (`--emit-ir`)
 
 `oskelc --emit-ir <file.oskl> [-o <out>] [--promote] [--optimize] [--slots]`
@@ -860,8 +951,9 @@ compile does not build it and the shipped image is unchanged.
 | 0 | `perf record` on the 35 s lowering (BACKLOG §6 item 68) and a runtime profile of `classes`/`arrays` | **done for the lowering**: `gprof` named two quadratic passes, both fixed, 35 847 ms -> 1 722 ms with a byte-identical object (§6 #68 is closed). The runtime half of the profile is still open. |
 | 1a | the lift + the verifier + `--emit-ir`, memory SSA, no emitter | **done**: every fixture in `tests/`, `examples/` and `std/` lifts and verifies (`ir_test`, `emit_ir`); 342 600 lines of IR for `native_build_ui.oskl` in 1.1 s |
 | 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag (**the scalar slice is done**, §13.3, **the collection slice**, §13.4, **the closure slice**, §13.5, **the variadic slice**, §13.6, **and the runtime slice**, §13.7) | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: `ir_emitter.<fixture>` over ten fixtures (scalars, collections, closures and their cells, variadic protos, `args()`/unbound class methods, nested control flow, the four iterables, the string and collection method surfaces, structural equality, the `At` pair) with the VM, the bytecode image and the IR image byte for byte, and a Windows image compared against the bytecode one entry by entry (§13.8); `message_parity`, `builtin_catalogue`, `method_parity` green (the last one now also reads the x86-64 binder tables) **The corpus is gated too**: every entry of `oskel_aot_parity_fixtures` registers a second test, `oskel.build_binary_ir_<fixture>`, which is the same `tests/build_binary.cmake` run with `OSKEL_IR_EMIT=1` -- same stdin, arguments, run limits, link mode and expected exit code -- so a fixture that joins the corpus joins the gate and the two runs cannot drift. The harness also asserts the build said on stderr that it came from the IR, because two identical runs prove nothing when the env plumbing breaks. 155 twins today (147 freestanding, the hosted `memSize()` case and `args()`, the row the runtime slice added). The images are *not* byte-identical and are not required to be: the IR path is a separate lowering, and on a seven-fixture sample it produces 10.1% fewer bytes overall (`160_std_collection_containers` -15.9%, `58_classes` -4.2%, `03_control` +7.8%, `01_basics` +4.6%), which is the optimization debt phase 3 has to close, not a contract. |
+| 1b+ | the emitter lowers the optimized form (§12.2: `arith` 201.7 -> 132.8 ms, 155 twins green) | **done**: the pass is in `irFunctionOf`, behind no flag |
 | 2 | port the passes of §12 one by one, delete the bytecode version | parity plus no benchmark regression |
-| 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target), `arrays` <= 4 ms, `arith` not worse, `classes` <= 30 ms |
+| 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target), `arrays` <= 4 ms, `arith` not worse than 12.4 ms, `classes` <= 30 ms. The first item is the allocator: §12.2's 1.52x on `arith` leaves ~40 slot accesses per iteration, and no tree pass removes them |
 | 4 | arm64 and WASM consume the same IR | one place per optimization; arm64 stops starting from the slow baseline |
 | 5 | the type system (item 42/43) as an IR consumer | separate: this is where `classes` closes |
 

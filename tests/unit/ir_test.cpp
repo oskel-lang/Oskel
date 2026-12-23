@@ -214,9 +214,29 @@ TEST(Ir, VerifierRejectsAnOperandDefinedLater) {
   EXPECT_THROW(oskel::native::ir::verify(module), oskel::native::ir::IrError);
 }
 
-TEST(Ir, VerifierRejectsARaisingInstructionWithoutAPosition) {
+TEST(Ir, VerifierRejectsARaisingInstructionWithANegativePosition) {
   IrModule module = oskel::native::ir::buildModule(compileLoose("print(1 + 2);\n"));
   oskel::native::ir::verify(module);
+  bool cleared = false;
+  for (IrFunction& function : module.functions) {
+    for (IrBlock& block : function.blocks) {
+      for (IrInst& inst : block.insts) {
+        if (inst.mayRaise && !cleared) {
+          inst.line = -1;
+          cleared = true;
+        }
+      }
+    }
+  }
+  ASSERT_TRUE(cleared);
+  EXPECT_THROW(oskel::native::ir::verify(module), oskel::native::ir::IrError);
+}
+
+// Line 0 is not a missing position: it is a chunk with no source at all -- a
+// synthesized proto, or a `Bytecode` a test built by hand -- and the bytecode
+// backend reports such a failure without a position too.
+TEST(Ir, VerifierAcceptsASyntheticRowWithoutAPosition) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose("print(1 + 2);\n"));
   bool cleared = false;
   for (IrFunction& function : module.functions) {
     for (IrBlock& block : function.blocks) {
@@ -229,7 +249,7 @@ TEST(Ir, VerifierRejectsARaisingInstructionWithoutAPosition) {
     }
   }
   ASSERT_TRUE(cleared);
-  EXPECT_THROW(oskel::native::ir::verify(module), oskel::native::ir::IrError);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
 }
 
 TEST(Ir, VerifierRejectsALoadWithoutAnAddress) {
@@ -931,4 +951,113 @@ print(total(5));
   EXPECT_EQ(root.window, 1u);  // `print(total(5))` and `total(5)` take one
   EXPECT_EQ(root.bytes, 16 * (root.slots + 1));
   EXPECT_EQ(root.bytes % 16, 0u);
+}
+
+TEST(Ir, OptimizeReindexesAfterDroppingACopy) {
+  // `propagateCopies` erases the moves, which shifts every instruction that
+  // followed one. A fold in the next round of the same fixed-point loop reads a
+  // value's definition through `defIndex`, so without a reindex it reads
+  // whatever slid into the slot: the `"a" + "b"` below used to fold into a
+  // `const.int` assembled out of the two constants that followed each string.
+  IrModule module = oskel::native::ir::buildModule(compileLoose("print(1);"));
+  IrFunction& fn = module.functions.at(0);
+  fn.blocks.clear();
+  fn.values.clear();
+  const auto value = [&](ir::Type type) {
+    fn.values.push_back(ir::Value{type});
+    return static_cast<int>(fn.values.size()) - 1;
+  };
+  const auto define = [&](ir::Inst inst, int bc) {
+    inst.bc = bc;
+    fn.values[static_cast<std::size_t>(inst.results.at(0))].defBlock = 0;
+    fn.values[static_cast<std::size_t>(inst.results.at(0))].defIndex =
+        static_cast<int>(fn.blocks.at(0).insts.size());
+    fn.blocks.at(0).insts.push_back(std::move(inst));
+  };
+  ir::Block entry;
+  entry.label = "entry";
+  fn.blocks.push_back(std::move(entry));
+
+  const int zero = value(ir::Type::Int);
+  ir::Inst c0;
+  c0.op = ir::Op::ConstInt;
+  c0.results = {zero};
+  define(c0, 0);
+  const int copy = value(ir::Type::Int);
+  ir::Inst move;
+  move.op = ir::Op::Move;
+  move.operands = {zero};
+  move.results = {copy};
+  define(move, 1);
+  const int left = value(ir::Type::Str);
+  ir::Inst a;
+  a.op = ir::Op::ConstStr;
+  a.text = "a";
+  a.results = {left};
+  define(a, 2);
+  const int seven = value(ir::Type::Int);
+  ir::Inst c7;
+  c7.op = ir::Op::ConstInt;
+  c7.imm = 7;
+  c7.results = {seven};
+  define(c7, 3);
+  const int right = value(ir::Type::Str);
+  ir::Inst b;
+  b.op = ir::Op::ConstStr;
+  b.text = "b";
+  b.results = {right};
+  define(b, 4);
+  const int nine = value(ir::Type::Int);
+  ir::Inst c9;
+  c9.op = ir::Op::ConstInt;
+  c9.imm = 9;
+  c9.results = {nine};
+  define(c9, 5);
+  const int sum = value(ir::Type::Str);
+  ir::Inst concat;
+  concat.op = ir::Op::Bin;
+  concat.operands = {left, right};
+  concat.results = {sum};
+  concat.imm = static_cast<std::int64_t>(ir::BinOp::Add);
+  define(concat, 6);
+
+  oskel::native::ir::optimize(module);
+  const IrFunction& optimized = module.functions.at(0);
+  EXPECT_FALSE(hasOpIn(optimized, ir::Op::Move));
+  // The concatenation is still a `Bin` on two strings: a `const.int` here is
+  // the fold reading a stale definition.
+  EXPECT_TRUE(hasOpIn(optimized, ir::Op::Bin));
+  for (const IrBlock& block : optimized.blocks) {
+    for (const IrInst& inst : block.insts) {
+      if (inst.op != ir::Op::ConstInt) continue;
+      EXPECT_NE(inst.imm, 16);
+    }
+  }
+}
+
+TEST(Ir, IterCarriesTheKeyValueForm) {
+  // `for k, v in xs` and `for v in xs` reach one instruction, and the emitter
+  // tells them apart by the paired value's slot: the key/value form *fails* on
+  // a non-map iterable, so the distinction cannot be inferred from whether the
+  // value is read -- an optimizer removes an unused one and the loop would
+  // silently become the value-only form.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+let xs = [1, 2];
+for v in xs { print(v); }
+let m = {"a": 1};
+for k, val in m { print(k, val); }
+for k2, unused in m { print(k2); }
+)"));
+  const IrFunction* main = functionNamed(module, "<main>");
+  ASSERT_NE(main, nullptr);
+  std::vector<std::int64_t> forms;
+  for (const IrBlock& block : main->blocks) {
+    for (const IrInst& inst : block.insts) {
+      if (inst.op == ir::Op::Iter) forms.push_back(inst.imm);
+    }
+  }
+  ASSERT_EQ(forms.size(), 3u);
+  EXPECT_EQ(forms[0], 0);  // value only
+  EXPECT_EQ(forms[1], 1);  // key and value
+  EXPECT_EQ(forms[2], 1);  // key and value, the value unread
 }

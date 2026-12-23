@@ -22,6 +22,18 @@ may change between minor versions.
   accepts the same `--linker`. The cache entry now records the linker and the
   emitted artifact kind, so changing either rebuilds. `oskelp` finds `oskelld`
   through `$OSKELLD`, beside `$OSKELC`/`$OSKEL`, then on `PATH`.
+- **The whole CTest suite runs on the AOT IR emitter.** `$OSKEL_IR_EMIT=1 ctest`
+  passes every registered test (1625 today), the precondition for making the IR
+  body the default. Six gaps
+  closed with it: an IR body pushes and pops the inline-position shadow-stack
+  record, so `--inline-source-positions` reports the same call chain the table
+  encoding does; `Halt` publishes the chunk's result (R0) instead of `nil`,
+  carried as an operand so it survives `mem2reg`; a `JMP` to exactly
+  `code.size()` lowers to the VM's implicit `return nil`; the verifier rejects
+  only a *negative* line, because line 0 is a synthetic row; an invalid `UNOP`
+  selector reports the bytecode backend's own sentence; and the two
+  `lower_test` counter checks name the emitter they measure through the new
+  `irEmitterSelected()`. `docs/aot-ir.md` §13.9 records the slice.
 - **The AOT IR emitter covers a Windows destination.** An IR body publishes its
   own `.pdata`/`.xdata` range now, so the row that had kept `$OSKEL_IR_EMIT=1`
   from building for `x86_64-windows-win64` is gone: the root chunk's record is
@@ -445,6 +457,15 @@ may change between minor versions.
   binder and not the other's.
 
 ### Changed
+- **The AOT IR emitter lowers the optimized form.** `ProgramImage::irFunctionOf`
+  now builds, promotes, *optimizes* and demotes before a function reaches the
+  emitter, so a value the bytecode produced with a `MOVE` is no longer a slot
+  the image stores and reloads: `arith` goes from 201.7 ms to 132.8 ms (1.52x),
+  `arrays` 13.8 -> 11.7 and `classes-shared` 51.1 -> 48.7, with image sizes
+  within 1 KiB. The remaining gap to the bytecode image is the 1:1 frame
+  traffic, which is the allocator's job (`docs/aot-ir.md` §12.2, §15), so this
+  is the pipeline every later optimization attaches to rather than the payoff.
+  All 155 `oskel.build_binary_ir_<fixture>` twins are green with the pass in it.
 - **The backlog checks and the Unicode case-table generator are Oskel
   programs.** `tools/backlog_numbers.py`, `tools/backlog_dashboard.py` and
   `tools/gen_unicode_case.py` moved to oskelp projects under
@@ -559,6 +580,21 @@ may change between minor versions.
   x86-64 object and image stay byte for byte.
 
 ### Fixed
+- **The AOT IR's copy propagation invalidated the definition sites it moved.**
+  `propagateCopies` erased every `Move` and returned without reindexing, so a
+  fold in the next round of `optimize`'s fixed-point loop read a value's
+  definition out of whatever instruction had slid into its index: in
+  `native_build_field_ic` a `"inherit " + ""` folded into the `const.int`
+  assembled from the constants that followed each string, and the image printed
+  `7` where the VM printed the text. `OptimizeReindexesAfterDroppingACopy` pins
+  the shape.
+- **`for k, v in xs` lost its key/value form when an optimizer removed an unused
+  `v`.** `ITER` carries the paired value in its own register (`-1` is the
+  value-only form) and the runtime answers a non-map iterable with
+  `key/value iteration ('for k, v in ...') requires a map`; the IR lift dropped
+  the flag and the emitter inferred it from "is the paired value read", so a
+  `for k, v in 0..2`, which must raise, iterated instead. The lift records it in
+  the instruction's immediate now (`IterCarriesTheKeyValueForm`).
 - **An arm64 Mach-O image read every global one page off.** `adrLong`
   (`adrp` + `add`) patches both immediates from section offsets, so the
   section has to start on a 4 KiB boundary; the ELF object has declared

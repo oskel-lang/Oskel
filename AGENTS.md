@@ -2446,12 +2446,20 @@ corpus are clean.
   (`OSKEL_ARGS`) goes to all three runs, so a fixture that reads `args()` can
   compare its content. A new slice adds its fixture to the `ir_emitter` list in
   `CMakeLists.txt` (and, if it is a plain program, to the VM glob's exceptions
-  only when a fixture would change stdin/argv), and moves the refusal sample
-  when the row it named graduates. The sample today is a **Windows
-  destination** (`--target x86_64-windows-win64 --mode hosted --emit-object`),
-  because the IR bodies do not publish the `.pdata`/`.xdata` ranges yet; every
-  earlier sample graduated with its slice (an array literal, a capturing
-  closure, a shared class method table).
+  only when a fixture would change stdin/argv). There is **no refusal sample
+  today**: every opcode `docs/aot-ir.md` §13.2 lists is lowered, so the last
+  one graduated with the Windows unwind slice (an array literal, a capturing
+  closure, a shared class method table and a Windows destination were the
+  earlier samples). A slice that has to refuse a row puts its sample back and
+  removes it when the row lands.
+- **`$OSKEL_IR_EMIT=1 ctest` is green: every registered test** (1625 today, the
+  155 corpus twins included), and it is the gate to keep green -- the flag is read through `irEmitterSelected()`, so a test that
+  measures a *bytecode-only* fast path asks which backend it ran on instead of
+  reading a zero as a regression. The four shapes that first failed there and
+  the reason each one existed are `docs/aot-ir.md` §13.9; two of them are
+  still missing as *optimizations* in the IR emitter (the in-place field-builder
+  fill and the trivial-constructor write-out, both counters in `lower_test`),
+  and behaviour is identical without them.
 - Two shapes the IR has to keep that the lowering gets for free. A **fused
   method call** (`xs.push(i)`) is a `MemberGet` the compiler marked with `e`;
   the lift keeps that mark (`imm != 0`) and the `Call` emits the bytecode
