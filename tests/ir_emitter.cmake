@@ -1,8 +1,10 @@
-# The AOT IR emitter (docs/aot-ir.md §13.2) is opt-in through
-# `$OSKEL_IR_EMIT=1`, and this is its gate: the same source must print the same
-# bytes from the VM, from the bytecode-emitted image and from the IR-emitted
-# image, and a row the slice does not lower must be *refused by name* instead of
-# coming out mis-compiled.
+# The AOT IR emitter (docs/aot-ir.md §13.2) is the default, and this is its
+# gate: the same source must print the same bytes from the VM, from the
+# bytecode-emitted image and from the IR-emitted image, and a row the emitter
+# does not lower must be *refused by name* instead of coming out mis-compiled.
+# `$OSKEL_BYTECODE_EMIT=1` is the escape hatch the bytecode half builds with --
+# the escape the plan deletes in phase 2, so it is pinned here for as long as it
+# exists.
 #
 # Three runs per fixture, one process each: the VM is the reference the other
 # two are compared with.
@@ -48,7 +50,7 @@ function(build_and_run image flag out_var)
   if(flag)
     set(env "OSKEL_IR_EMIT=1")
   else()
-    set(env "")
+    set(env "OSKEL_BYTECODE_EMIT=1")
   endif()
   execute_process(
     COMMAND "${CMAKE_COMMAND}" -E env ${env} "${OSKEL_EXE}" build -o "${image}" "${fixture}"
@@ -124,7 +126,7 @@ function(build_windows_image ir name)
   if(ir)
     set(env "OSKEL_IR_EMIT=1")
   else()
-    set(env "")
+    set(env "OSKEL_BYTECODE_EMIT=1")
   endif()
   execute_process(
     COMMAND "${CMAKE_COMMAND}" -E env ${env} "${OSKEL_EXE}" build
