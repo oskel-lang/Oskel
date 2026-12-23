@@ -734,6 +734,11 @@ may change between minor versions.
   x86-64 object and image stay byte for byte.
 
 ### Fixed
+- **`....` is rejected by the lexer with a message that names the real
+  operators.** The lexer matched `...` and left a stray `.`, so the parser
+  reported a token the program never wrote. A run of four or more dots is now
+  `'....' is not an operator; use '...' for a variadic parameter and '..'/'..='
+  for a range`, pinned by `tests/errors/four_dots.oskl`.
 - **`freestanding_test` and its `.bytecode` twin no longer share `/tmp` names.**
   Both CTest entries run the same binary and `ctest --parallel` can overlap
   them, so an image one process wrote was the one the other ran: two
