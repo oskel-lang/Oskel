@@ -17,6 +17,14 @@ may change between minor versions.
   static because `oskelp` is an Oskel program and a completion that ran it on
   every Tab would pay a VM start. CTest `completions` parses the bash files,
   registers them and reads the two package scripts.
+- **`oskelp` locks the bytes of a registry dependency.** A `registry+` entry in
+  `oskel.lock` now records `checksum = "sha256:..."` over the published
+  manifest, `src/` and annotation processors. Every resolution compares the
+  registry copy with the pin, so a directory edited after publication fails
+  with the expected and actual hashes instead of silently changing the build;
+  `--locked` also refuses an entry that has no checksum yet. An unlocked build
+  upgrades an older lockfile and writes the field, and path dependencies stay
+  unhashed because editing one is the change the next build must pick up.
 - **`oskelp build` reports what it does and can drive the linker.** A build that
   runs prints `compiling <name> (target ..., mode ...)` before the compiler
   starts and `built <artifact> (<size>, <time>)` after it, instead of staying
