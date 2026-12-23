@@ -10,6 +10,13 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Shell completions for `oskel`, `oskelp` and `oskel-fmt`.** The Linux and
+  macOS packages install static bash, zsh and fish completions; `oskel build`
+  offers the compiler's options, `oskelp` its commands and workspace/registry
+  options, and `oskel-fmt` the formatter's flags and `.oskl` files. They are
+  static because `oskelp` is an Oskel program and a completion that ran it on
+  every Tab would pay a VM start. CTest `completions` parses the bash files,
+  registers them and reads the two package scripts.
 - **`oskelp` locks the bytes of a registry dependency.** A `registry+` entry in
   `oskel.lock` now records `checksum = "sha256:..."` over the published
   manifest, `src/` and annotation processors. Every resolution compares the

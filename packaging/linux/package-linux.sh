@@ -18,6 +18,9 @@
 #   /usr/share/icons/hicolor/*/apps/oskel.png
 #   /usr/share/icons/hicolor/*/mimetypes/text-x-oskel.png
 #   /usr/share/mime/packages/oskel.xml
+#   /usr/share/bash-completion/completions/{oskel,oskelp,oskel-fmt}
+#   /usr/share/zsh/site-functions/_{oskel,oskelp,oskel-fmt}
+#   /usr/share/fish/vendor_completions.d/{oskel,oskelp,oskel-fmt}.fish
 #
 # `standardLibraryDir` looks for `../share/oskel/std` relative to the
 # executable, so `/usr/bin/oskel` resolves `/usr/share/oskel/std` with no
@@ -136,6 +139,24 @@ install_icons() {
     "$root/usr/share/mime/packages/oskel.xml"
 }
 
+# The three shells read their own directory: bash-completion, zsh's fpath and
+# fish's vendor directory. `oskel`, `oskelp` and `oskel-fmt` are the commands a
+# user types, so each gets its own static file.
+completion_tools="oskel oskelp oskel-fmt"
+
+install_completions() {
+  local root="$1"
+  local tool
+  for tool in $completion_tools; do
+    install -D -m 0644 "$repo_root/packaging/completions/${tool}.bash" \
+      "$root/usr/share/bash-completion/completions/${tool}"
+    install -D -m 0644 "$repo_root/packaging/completions/_${tool}" \
+      "$root/usr/share/zsh/site-functions/_${tool}"
+    install -D -m 0644 "$repo_root/packaging/completions/${tool}.fish" \
+      "$root/usr/share/fish/vendor_completions.d/${tool}.fish"
+  done
+}
+
 # ---------------------------------------------------------------------- .deb
 root="$work/deb"
 mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/oskel" \
@@ -160,6 +181,7 @@ cp -a "$stage/share/bindgen/src" "$root/usr/share/bindgen/src"
 cp -a "$stage/lib/oskel/ui" "$root/usr/lib/oskel/ui"
 cp -a "$stage/lib/oskel/tls" "$root/usr/lib/oskel/tls"
 install_icons "$root"
+install_completions "$root"
 
 # The icon and MIME databases are rebuilt by the system, not by this script:
 # `dpkg-deb` only unpacks files, so the triggers below are what make a freshly
@@ -218,6 +240,17 @@ done
 printf 'install -D -m 0644 "%s/packaging/linux/oskel.xml" %%{buildroot}/usr/share/mime/packages/oskel.xml\n' \
   "$repo_root" >> "$rpm_icon_lines"
 
+rpm_completion_lines="$work/rpm-completions.spec"
+: > "$rpm_completion_lines"
+for tool in $completion_tools; do
+  printf 'install -D -m 0644 "%s/packaging/completions/%s.bash" %%{buildroot}/usr/share/bash-completion/completions/%s\n' \
+    "$repo_root" "$tool" "$tool" >> "$rpm_completion_lines"
+  printf 'install -D -m 0644 "%s/packaging/completions/_%s" %%{buildroot}/usr/share/zsh/site-functions/_%s\n' \
+    "$repo_root" "$tool" "$tool" >> "$rpm_completion_lines"
+  printf 'install -D -m 0644 "%s/packaging/completions/%s.fish" %%{buildroot}/usr/share/fish/vendor_completions.d/%s.fish\n' \
+    "$repo_root" "$tool" "$tool" >> "$rpm_completion_lines"
+done
+
 cat > "$rpm_top/SPECS/oskel.spec" <<EOF
 Name:           oskel
 Version:        $rpm_version
@@ -254,6 +287,7 @@ cp -a "$stage/share/bindgen/src" %{buildroot}/usr/share/bindgen/src
 cp -a "$stage/lib/oskel/ui" %{buildroot}/usr/lib/oskel/ui
 cp -a "$stage/lib/oskel/tls" %{buildroot}/usr/lib/oskel/tls
 $(cat "$rpm_icon_lines")
+$(cat "$rpm_completion_lines")
 
 %files
 /usr/bin/oskel
@@ -275,6 +309,15 @@ $rpm_lsp_lib_line
 /usr/share/icons/hicolor/*/apps/oskel.png
 /usr/share/icons/hicolor/*/mimetypes/text-x-oskel.png
 /usr/share/mime/packages/oskel.xml
+/usr/share/bash-completion/completions/oskel
+/usr/share/bash-completion/completions/oskelp
+/usr/share/bash-completion/completions/oskel-fmt
+/usr/share/zsh/site-functions/_oskel
+/usr/share/zsh/site-functions/_oskelp
+/usr/share/zsh/site-functions/_oskel-fmt
+/usr/share/fish/vendor_completions.d/oskel.fish
+/usr/share/fish/vendor_completions.d/oskelp.fish
+/usr/share/fish/vendor_completions.d/oskel-fmt.fish
 
 %changelog
 * Thu Jan 01 2026 Oskel contributors <noreply@example.com> - $rpm_version-$rpm_release

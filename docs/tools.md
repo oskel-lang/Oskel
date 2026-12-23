@@ -210,6 +210,30 @@ layout is idempotent; spacing around `<`/`>` and `?`/`:` is preserved because
 only a parser can tell a generic call from a comparison and a ternary from an
 optional type. See [oskel-fmt.md](oskel-fmt.md).
 
+## Shell completions
+
+The Linux and macOS packages install static completions for `oskel`, `oskelp`
+and `oskel-fmt` for bash, zsh and fish:
+
+```sh
+/usr/share/bash-completion/completions/{oskel,oskelp,oskel-fmt}
+/usr/share/zsh/site-functions/_{oskel,oskelp,oskel-fmt}
+/usr/share/fish/vendor_completions.d/{oskel,oskelp,oskel-fmt}.fish
+```
+
+The macOS payload uses the same tree under `/usr/local/share`. The files are
+static on purpose: `oskelp` is an Oskel program, so a completion that ran the
+tool on every Tab would pay a VM start. They follow `oskel --help`,
+`oskelc --help`, `oskelp --help` and `oskel-fmt --help`; a new command or option
+belongs in the matching file. From a checkout:
+
+```sh
+source packaging/completions/oskelp.bash
+```
+
+Windows has no shell completion file; PowerShell users can rely on `Get-Help`
+and the help output.
+
 ## oskel-lsp (the language server)
 
 `oskel-lsp` speaks the Language Server Protocol over stdin/stdout. It publishes
