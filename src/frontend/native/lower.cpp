@@ -7254,7 +7254,11 @@ const ir::Function& ProgramImage::irFunctionOf(const Bytecode& fn) {
   ir::Module module;
   try {
     module = ir::buildModule(fn);
+    // The emitter lowers the optimized form, not the lifted one: the pass is
+    // where a result register the compiler only copied disappears, and it is
+    // the pipeline every later optimization attaches to (docs/aot-ir.md §12.2).
     ir::promote(module);
+    ir::optimize(module);
     ir::demotePhis(module);
     ir::verify(module);
   } catch (const ir::IrError& error) {

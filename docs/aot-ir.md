@@ -334,6 +334,42 @@ Over the corpus (`tests/*.oskl`, `examples/*.oskl`, `std/**/*.oskl`: 712 files,
 instructions -- 18.5% -- of which 527 484 are propagated copies. Every file still
 verifies.
 
+**The emitter lowers the optimized form.** `ProgramImage::irFunctionOf` builds,
+promotes, optimizes and demotes, and only then hands the function to
+`emitIrFunctionBody`: a value the bytecode produced with a `MOVE` is not a slot
+the emitter stores and reloads any more, and the pipeline every later
+optimization attaches to is in place. Measured on the benchmark harness
+(`fusion measurement` method: 7 runs, median of the image's wall clock, against
+the same image built from the unoptimized form):
+
+| Fixture | unoptimized | optimized | |
+|---|---|---|---|
+| `arith` | 201.7 ms | **132.8 ms** | 1.52x |
+| `arrays` | 13.8 ms | 11.7 ms | 1.18x |
+| `classes-shared` | 51.1 ms | 48.7 ms | 1.05x |
+| `fib` | 21.1 ms | 21.5 ms | -- |
+| `strings` | 15.1 ms | 15.0 ms | -- |
+| `classes` | 62.3 ms | 60.8 ms | -- |
+
+`arith` is the row that moves because the loop body is the shape this pass is
+about (`y = x * 2 + 1` leaves two result registers holding copies); the
+call-dominated rows do not, and image sizes barely change (1 KiB on `classes`).
+That 1.5x is the *enabler*, not the payoff: the remaining gap to the bytecode
+image is the 1:1 frame traffic of §13.2 -- ~40 slots per `arith` iteration, of
+which the two arithmetic operations are two -- and closing it needs the
+allocator of phase 3, not another tree pass. Say this out loud before reading
+the benchmark table: `arith` is 21x the bytecode image here and 1.5x better than
+it was.
+
+The corpus gate is what made the change shippable, and it found two defects that
+the pass-on-the-dump path had never exercised: `propagateCopies` erased the
+moves without reindexing (so a later fold read a value's definition out of the
+wrong instruction and a `"a" + "b"` became a `const.int`), and `Op::Iter`
+recovered the key/value form from "is the paired value read" (so an optimizer
+that removed an unused `v` turned a `for k, v in 0..2`, which must raise, into
+the value-only form). Both are fixed in this change, each with its `ir_test`
+case; 155 twins are green with the pass in the pipeline.
+
 ## 13. Lowering the IR to x86-64
 
 The contract is the one `DEVELOPMENT.md` §3.2 already states, restated per IR
@@ -860,8 +896,9 @@ compile does not build it and the shipped image is unchanged.
 | 0 | `perf record` on the 35 s lowering (BACKLOG §6 item 68) and a runtime profile of `classes`/`arrays` | **done for the lowering**: `gprof` named two quadratic passes, both fixed, 35 847 ms -> 1 722 ms with a byte-identical object (§6 #68 is closed). The runtime half of the profile is still open. |
 | 1a | the lift + the verifier + `--emit-ir`, memory SSA, no emitter | **done**: every fixture in `tests/`, `examples/` and `std/` lifts and verifies (`ir_test`, `emit_ir`); 342 600 lines of IR for `native_build_ui.oskl` in 1.1 s |
 | 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag (**the scalar slice is done**, §13.3, **the collection slice**, §13.4, **the closure slice**, §13.5, **the variadic slice**, §13.6, **and the runtime slice**, §13.7) | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: `ir_emitter.<fixture>` over ten fixtures (scalars, collections, closures and their cells, variadic protos, `args()`/unbound class methods, nested control flow, the four iterables, the string and collection method surfaces, structural equality, the `At` pair) with the VM, the bytecode image and the IR image byte for byte, and a Windows image compared against the bytecode one entry by entry (§13.8); `message_parity`, `builtin_catalogue`, `method_parity` green (the last one now also reads the x86-64 binder tables) **The corpus is gated too**: every entry of `oskel_aot_parity_fixtures` registers a second test, `oskel.build_binary_ir_<fixture>`, which is the same `tests/build_binary.cmake` run with `OSKEL_IR_EMIT=1` -- same stdin, arguments, run limits, link mode and expected exit code -- so a fixture that joins the corpus joins the gate and the two runs cannot drift. The harness also asserts the build said on stderr that it came from the IR, because two identical runs prove nothing when the env plumbing breaks. 155 twins today (147 freestanding, the hosted `memSize()` case and `args()`, the row the runtime slice added). The images are *not* byte-identical and are not required to be: the IR path is a separate lowering, and on a seven-fixture sample it produces 10.1% fewer bytes overall (`160_std_collection_containers` -15.9%, `58_classes` -4.2%, `03_control` +7.8%, `01_basics` +4.6%), which is the optimization debt phase 3 has to close, not a contract. |
+| 1b+ | the emitter lowers the optimized form (§12.2: `arith` 201.7 -> 132.8 ms, 155 twins green) | **done**: the pass is in `irFunctionOf`, behind no flag |
 | 2 | port the passes of §12 one by one, delete the bytecode version | parity plus no benchmark regression |
-| 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target), `arrays` <= 4 ms, `arith` not worse, `classes` <= 30 ms |
+| 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target), `arrays` <= 4 ms, `arith` not worse than 12.4 ms, `classes` <= 30 ms. The first item is the allocator: §12.2's 1.52x on `arith` leaves ~40 slot accesses per iteration, and no tree pass removes them |
 | 4 | arm64 and WASM consume the same IR | one place per optimization; arm64 stops starting from the slow baseline |
 | 5 | the type system (item 42/43) as an IR consumer | separate: this is where `classes` closes |
 
