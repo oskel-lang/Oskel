@@ -530,6 +530,12 @@ struct FunctionBuilder {
       case OpCode::ITER: {
         inst.op = Op::Iter;
         inst.operands = {emitLoad(in.b, in), emitLoad(in.c, in)};
+        // `d >= 0` is the key/value form. The lift records it instead of
+        // leaving the emitter to infer it from whether the paired value is
+        // read: `for k, v in xs` with an unused `v` and `for v in xs` iterate
+        // differently -- the first reports a non-map iterable -- and `optimize`
+        // legitimately removes the unused value.
+        inst.imm = in.d >= 0 ? 1 : 0;
         // item, paired value, done flag, and the advanced cursor, which the
         // bytecode keeps in the cursor register.
         inst.results = {newValue(Type::Dyn), newValue(Type::Dyn), newValue(Type::Bool),
@@ -1895,6 +1901,13 @@ bool propagateCopies(Function& function) {
     }
     block.insts = std::move(kept);
   }
+  // Erasing the copies moved every instruction that followed one, so the
+  // cached definition sites no longer describe the function. `foldBin`,
+  // `foldCmp` and `foldUn` read a value's definition through `defIndex`, so
+  // without this a later fold in the same fixed-point loop reads whatever
+  // instruction slid into the slot -- a `"a" + "b"` folded into the `const.int`
+  // that happened to land there.
+  reindex(function);
   return true;
 }
 
