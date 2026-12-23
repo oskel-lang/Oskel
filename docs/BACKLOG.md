@@ -1622,12 +1622,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     today because the AOT backend has no optimization level to select; a
     `--release` that changes nothing would be a cosmetic lie.
 
-19. **[P2]** Decide whether `oskelp` has a public registry. If it does, the
-    lockfile must record a content hash per package before `oskelp` is called
-    stable, or two builds of one lockfile can resolve to different bytes. If it
-    does not, say so in `docs/oskelp.md` and keep `OSKEL_REGISTRY` explicitly
-    local. The local registry already publishes and yanks; the missing decision
-    is the trust model, not the code.
+19. **[P2]** Decide whether `oskelp` has a public registry. The local registry
+    now records a SHA-256 content hash per package in `oskel.lock` and verifies
+    it on every resolution (and requires it under `--locked`), so a lockfile
+    cannot silently resolve to different bytes. What remains is the public
+    network registry and its trust model (transport, signatures, who may
+    publish); keep `OSKEL_REGISTRY` explicitly local until that is decided.
 55. **[P2]** Move the two remaining `tools/*.py` development scripts to
     Oskel. `backlog_numbers`, `backlog_dashboard`, `gen_unicode_case` and
     `prepare_ui_deps` already are (`docs/tooling-migration.md`), and each of
