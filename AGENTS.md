@@ -399,6 +399,11 @@ what is not true rather than reporting it as a caveat:
   dedicated message (exit 65); a genuine self-read (`var x = x;`) keeps the
   generic "global 'N' is read but never assigned". `sqrt`, `floor`, `ceil` and
   `round` are the curated stubs (`sqrtsd` and the SSE rounding are exact).
+  The VM's half is `installNativeTraps` (`src/runtime/vm.cpp`), beside
+  `installAsmTraps`: a `native fn` name the globals table lacks is bound to a
+  trap that raises `native function 'N' is not provided by this host`, and the
+  load warns on stderr once. Without it the declaration itself failed with the
+  generic `undefined variable 'N'`, which reads like a typo.
 - A runtime error message is observable through `pcall`, so the AOT wording
   must start with the VM's. The messages without a dynamic tail are identical
   (`array index must be an integer`, `string index must be an integer`,
