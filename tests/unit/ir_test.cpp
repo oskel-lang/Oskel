@@ -1061,3 +1061,123 @@ for k2, unused in m { print(k2); }
   EXPECT_EQ(forms[1], 1);  // key and value
   EXPECT_EQ(forms[2], 1);  // key and value, the value unread
 }
+
+TEST(Ir, OptimizeHoistsTheConstantsOfALoop) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < 1000) { acc = acc + i * 2; i = i + 1; }
+  return acc;
+}
+print(total(4));
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  const IrFunction* total = functionNamed(module, "total");
+  ASSERT_NE(total, nullptr);
+  // The three constants the body materialized (`1000`, `2`, `1`) are in the
+  // preheader, which is the entry block: no loop block holds a constant.
+  int inEntry = 0;
+  for (std::size_t b = 0; b < total->blocks.size(); ++b) {
+    for (const IrInst& inst : total->blocks[b].insts) {
+      if (inst.op != ir::Op::ConstInt) continue;
+      if (b == 0) {
+        ++inEntry;
+      } else {
+        ADD_FAILURE() << "a constant survived in block " << b;
+      }
+    }
+  }
+  EXPECT_GE(inEntry, 3);
+}
+
+TEST(Ir, OptimizeKeepsAGlobalReadInALoopThatCalls) {
+  // A callee may store a global, so a read inside a loop with a call is not
+  // invariant: hoisting it would answer the value the first iteration saw.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+var seen = 0;
+fn tick(): int { seen = seen + 1; return seen; }
+fn run(): int {
+  var i = 0;
+  var sum = 0;
+  while (i < 3) { sum = sum + seen; tick(); i = i + 1; }
+  return sum;
+}
+print(run());
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  const IrFunction* run = functionNamed(module, "run");
+  ASSERT_NE(run, nullptr);
+  bool inLoop = false;
+  for (std::size_t b = 1; b < run->blocks.size(); ++b) {
+    for (const IrInst& inst : run->blocks[b].insts) {
+      if (inst.op == ir::Op::LoadGlobal) inLoop = true;
+    }
+  }
+  EXPECT_TRUE(inLoop);
+}
+
+TEST(Ir, OptimizeKeepsAMultiLatchLoopVerifiable) {
+  // A loop whose header is the entry block has no preheader, and with two
+  // latches the body must be seeded from *both* of them. Seeding from one
+  // leaves the other looking like an entry, so the hoist lands in a block that
+  // does not dominate its uses and the function stops verifying -- the shape
+  // `73_async_event_loop`'s drain loop has.
+  IrModule module = oskel::native::ir::buildModule(compileLoose("print(1);"));
+  IrFunction& fn = module.functions.at(0);
+  fn.blocks.clear();
+  fn.values.clear();
+  const auto value = [&](ir::Type type) {
+    fn.values.push_back(ir::Value{type});
+    return static_cast<int>(fn.values.size()) - 1;
+  };
+  const auto append = [&](std::size_t block, ir::Inst inst) {
+    inst.bc = 0;
+    for (const int result : inst.results) {
+      fn.values[static_cast<std::size_t>(result)].defBlock = static_cast<int>(block);
+      fn.values[static_cast<std::size_t>(result)].defIndex =
+          static_cast<int>(fn.blocks[block].insts.size());
+    }
+    fn.blocks[block].insts.push_back(std::move(inst));
+  };
+  for (const char* label : {"b0", "b1", "b2"}) {
+    ir::Block block;
+    block.label = label;
+    fn.blocks.push_back(std::move(block));
+  }
+  const int seven = value(ir::Type::Int);
+  ir::Inst constant;
+  constant.op = ir::Op::ConstInt;
+  constant.imm = 7;
+  constant.results = {seven};
+  append(0, constant);
+  const int truth = value(ir::Type::Bool);
+  ir::Inst flag;
+  flag.op = ir::Op::ConstBool;
+  flag.imm = 1;
+  flag.results = {truth};
+  append(0, flag);
+  ir::Inst choose;
+  choose.op = ir::Op::CondBr;
+  choose.operands = {truth};
+  choose.imm = 1;
+  choose.imm2 = 2;
+  append(0, choose);
+  for (std::size_t b = 1; b <= 2; ++b) {
+    const int sum = value(ir::Type::Int);
+    ir::Inst add;
+    add.op = ir::Op::Bin;
+    add.operands = {seven, seven};
+    add.results = {sum};
+    add.imm = static_cast<std::int64_t>(ir::BinOp::Add);
+    append(b, add);
+    ir::Inst back;
+    back.op = ir::Op::Br;
+    back.imm = 0;
+    append(b, back);
+  }
+  oskel::native::ir::optimize(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+}
