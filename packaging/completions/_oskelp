@@ -18,6 +18,7 @@
     'bench:time the benchmark programs'
     'annotations:print the annotation model'
     'metadata:print the project graph as JSON'
+    'fmt:format the package's .oskl sources'
     'clean:remove target/'
     'tree:print the dependency tree'
   )
@@ -77,6 +78,9 @@
           ;;
         metadata)
           _arguments '--no-deps[read only the manifests]' '--format-version=[schema version]:version:(1)' '--locked[require an unchanged oskel.lock]' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files'
+          ;;
+        fmt)
+          _arguments '--check[report files that would change]' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files'
           ;;
         clean|tree)
           _arguments '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files'
