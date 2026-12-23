@@ -24,8 +24,8 @@ the desktop, the DOM and Canvas 2D in the browser.*
 **Try it first, without installing anything** — the gallery above compiled to
 WebAssembly, in the browser: <https://yasmramos.github.io/Oskel/>.
 
-Linux: `.deb`/`.rpm` · Windows: the setup `.exe` · macOS: the `.pkg` — all on
-the [releases page](https://github.com/yasmramos/Oskel/releases).
+Linux: `.deb`/`.rpm` · Windows: `.zip`, or the setup `.exe` · macOS: the
+`.pkg` — all on the [releases page](https://github.com/yasmramos/Oskel/releases).
 
 ```sh
 oskel examples/hello.oskl                  # run a script on the VM
@@ -54,7 +54,7 @@ idea; the rest is what it buys you against the neighbours:
 | Against | What is different |
 | --- | --- |
 | **Lua** | The same register-bytecode philosophy, but signatures are typed and checked at compile time, and the type information survives into the compiled artifact instead of being a comment. `enum`, `struct`, `class` and `interface` are compile-time metadata over the same map-and-closures runtime, so they cost no new opcode. |
-| **Python** | `oskel build` emits a static binary: on the suite in [docs/benchmarks.md](docs/benchmarks.md), `fib` takes 37.6 ms compiled against 106.5 ms for CPython 3 and `arith` 12.4 ms against 2278 ms, and process startup is 0.3 ms against 12 ms. Nothing is installed on the target, and real OS threads have no GIL. |
+| **Python** | `oskel build` emits a static binary, and the spread in [docs/benchmarks.md](docs/benchmarks.md) says where that pays: on a 20 000 000-iteration integer loop (`arith`) the image takes 6-12 ms against ~2.3 s for CPython 3.13, while `fib`, whose every step is a dynamic call, takes 17-38 ms against ~107 ms — a factor of a few, not of hundreds. Process startup is 0.3 ms against ~12 ms. Nothing is installed on the target, and real OS threads have no GIL. |
 | **JavaScript** | No runtime to ship and no `node_modules` to resolve: the standard library is part of the language, and the same module runs on Node, in a browser, as a native binary and on bare metal. Errors are values, not thrown exceptions. |
 | **Zig** | Dynamic values with automatic memory — a bump arena plus a mark-and-sweep collector — while `oskel build` still emits a freestanding image, so there is no allocator to thread through your functions. `asm fn` is there for port I/O and bare-metal work. |
 | **C** | A C library is callable without writing the signatures by hand (`bindgen` reads the header), and the engine writes its own ELF, PE and Mach-O (`oskelld`), so a static binary needs no build system at all. The engine is C++17 with no external dependencies. |
@@ -134,10 +134,14 @@ for shape in shapes {
 }
 ```
 
-The full reference is in **[docs/language.md](docs/language.md)**; the two
-semantics that surprise a Python or Lua programmer (truthiness and typed
-signatures) are in
-[Coming from Python, Lua or JavaScript](docs/porting-from-python-lua-js.md).
+The full reference is in **[docs/language.md](docs/language.md)**.
+
+Two rules catch a Python or Lua programmer first, and both are compile-time
+errors rather than surprises: only `nil` and `false` are falsy (`0`, `""` and
+`[]` are truthy), and a `fn` must spell out its parameter and return types —
+`any` is how you ask for a dynamic one.
+[Coming from Python, Lua or JavaScript](docs/porting-from-python-lua-js.md)
+covers those and the rest of the translation table.
 
 ## One source, four destinations
 
