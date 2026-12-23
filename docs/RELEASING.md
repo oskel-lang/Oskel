@@ -30,13 +30,13 @@ From a clean checkout of `main`, build the bundled UI dependencies first so
 the local build matches the artifacts:
 
 ```sh
-python3 tools/prepare_ui_deps.py
+cmake -P tools/prepare_ui_deps.cmake
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j"$(nproc)"
 (cd build && ctest --output-on-failure)   # all tests must pass
 ```
 
-`prepare_ui_deps.py` prints the `CMAKE_PREFIX_PATH` it installed; export that
+The command prints the `CMAKE_PREFIX_PATH` it installed; export that
 value before configuring if CMake does not see it. The release SDK must contain
 `lib/oskel/ui` with SDL3 and `libskia_shim`, and `lib/oskel/tls` with the TLS
 bridge (and OpenSSL, when the release build uses the shared one); the

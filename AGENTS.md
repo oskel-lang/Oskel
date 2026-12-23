@@ -364,15 +364,15 @@ what is not true rather than reporting it as a caveat:
   suite was green on. The scripts that stay off it are named with their reason
   in `docs/BACKLOG.md` §19 #1 -- keep that list and the reasons current instead
   of dropping a fixture silently.
-- The release SDK bundles the UI runtime. `tools/prepare_ui_deps.py` builds a
-  shared SDL3 and a static Skia with the pinned vcpkg checkout and exports
+- The release SDK bundles the UI runtime. `cmake -P tools/prepare_ui_deps.cmake`
+  builds a shared SDL3 and a static Skia with the pinned vcpkg checkout and exports
   `CMAKE_PREFIX_PATH`; CMake links the static Skia into `libskia_shim`, and
   every package installs the pair under `lib/oskel/ui`. A user never installs
   SDL3 or Skia. `install_stdlib` runs the real shim from the installed tree, so
   a package that drops `lib/oskel/ui` fails the suite; do not make that test
   optional when `OSKEL_SKIA_FOUND` is true.
-- The release SDK bundles the TLS runtime too. `tools/prepare_ui_deps.py` builds
-  a static OpenSSL with the pinned vcpkg checkout; CMake links it into
+- The release SDK bundles the TLS runtime too. `cmake -P tools/prepare_ui_deps.cmake`
+  builds a static OpenSSL with the pinned vcpkg checkout; CMake links it into
   `liboskel_tls` (`bindings/tls/`), and every package installs it under
   `lib/oskel/tls`. A user never installs OpenSSL or passes `--link-lib ssl`.
   `std.http.tls` and `std.http.server.tls` are separate modules so

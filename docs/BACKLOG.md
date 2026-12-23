@@ -777,7 +777,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `std.http.client` keeps no OpenSSL dependency, while a freestanding or
     WebAssembly destination that uses TLS refuses it by name. A hosted image
     links the bridge by absolute path with an rpath.
-    `tools/prepare_ui_deps.py` builds the static
+    `cmake -P tools/prepare_ui_deps.cmake` builds the static
     OpenSSL the bridge absorbs. `tests/tls/http_tls.oskl` runs a real
     `openssl s_server` on the VM and the hosted image; the refusal fixtures
     are `oskel.build_tls_{requires_host,rejects_wasm}` and
@@ -1627,19 +1627,16 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     does not, say so in `docs/oskelp.md` and keep `OSKEL_REGISTRY` explicitly
     local. The local registry already publishes and yanks; the missing decision
     is the trust model, not the code.
-55. **[P2]** Move the three remaining `tools/*.py` development scripts to
-    Oskel. `backlog_numbers`, `backlog_dashboard` and `gen_unicode_case`
-    already are (`docs/tooling-migration.md`), so this is the leftovers, and
-    each waits on a capability rather than on the rewrite itself:
-    `prepare_ui_deps.py` runs before the engine is built and needs a bootstrap
-    stage in `artifacts.yml` (configure, build the `oskel` target, install the
-    bundle, reconfigure); `capture_ui_screenshots.py` renders with
-    `skia-python`/Pillow by design and needs the Skia shim plus a GIF encoder
-    (a `std.image` module) to stop doing that; and
-    `capture_browser_screenshot.py` needs `std.os.process` to spawn and kill a
-    child process group (Xvfb, openbox, Chromium) and a static file server,
-    neither of which exists on every engine today. Unblocks with the bootstrap
-    stage, `std.image`, and the spawn/static-server primitives, in that order.
+55. **[P2]** Move the two remaining `tools/*.py` development scripts to
+    Oskel. `backlog_numbers`, `backlog_dashboard`, `gen_unicode_case` and
+    `prepare_ui_deps` already are (`docs/tooling-migration.md`), and each of
+    the leftovers waits on a capability rather than on the rewrite itself:
+    `capture_ui_screenshots.py` renders with `skia-python`/Pillow by design and
+    needs the Skia shim plus a GIF encoder (a `std.image` module) to stop doing
+    that; and `capture_browser_screenshot.py` needs `std.os.process` to spawn
+    and kill a child process group (Xvfb, openbox, Chromium) and a static file
+    server, neither of which exists on every engine today. Unblocks with
+    `std.image` and the spawn/static-server primitives, in that order.
 
 54. **[P3]** The display list has no layer or cache hint, so a renderer
     repaints every command in the damaged rectangle even when only one

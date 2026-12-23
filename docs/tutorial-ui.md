@@ -141,7 +141,7 @@ oskel build examples/ui/hello.oskl -o hello
 ./hello
 ```
 
-From a source checkout that has not built the bundle, `tools/prepare_ui_deps.py`
+From a source checkout that has not built the bundle, `tools/prepare_ui_deps.cmake`
 builds SDL3 and Skia and exports `CMAKE_PREFIX_PATH`; `OSKEL_UI_LIBDIR` points
 a build at an existing pair, and `--link-lib` still works for a custom one.
 `oskel build --static-ui` links the optional static bundle instead, so the

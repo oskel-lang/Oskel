@@ -1,0 +1,168 @@
+/**
+ * Decisions `prepare_ui_deps` makes before it touches the network or a shell.
+ *
+ * Kept apart from `main.oskl` so a test can check the triplets, the package
+ * spelling, the shell line (including the environment prefix the host shell
+ * needs) and the static-archive lookup without cloning vcpkg.
+ */
+
+import std.fs;
+import std.fs.dir as dir;
+import std.path as pathlib;
+import std.os.process as proc;
+
+const VCPKG_REPOSITORY = "https://github.com/microsoft/vcpkg.git";
+// Pinned vcpkg commit. Bump it deliberately, together with a full CI run: the
+// Skia port's build flags are what make the shim self-contained.
+const VCPKG_COMMIT = "3cb3f66bb768e04b8af95737adaaec3b4a583842";
+
+@MustUse
+fn isWindows(): bool {
+  return platform() == "windows";
+}
+
+@MustUse
+fn pathSeparator(): string {
+  return isWindows() ? ";" : ":";
+}
+
+@MustUse
+fn displayPlatform(): string {
+  let name = platform();
+  if (name == "linux") {
+    return "Linux";
+  }
+  if (name == "macos") {
+    return "Darwin";
+  }
+  return "Windows";
+}
+
+/**
+ * The vcpkg triplets for this host:
+ * `{sdl, sdlStatic, skia, skiaFeatures, openssl}`.
+ *
+ * `core` suppresses the port's default features, so the feature list names
+ * every codec the bundled runtime decodes: `png` is what `ui.Image` loads.
+ * The static SDL3 triplet feeds `oskel build --static-ui`; the shared one is
+ * what the VM and the default hosted image load.
+ */
+@MustUse
+fn triplets(): map {
+  let machine = arch();
+  if (platform() == "linux" && machine == "x86_64") {
+    return {sdl: "x64-linux-sdl3", sdlStatic: "x64-linux-sdl3-static",
+      skia: "x64-linux-skia", skiaFeatures: "core,freetype,fontconfig,png",
+      openssl: "x64-linux-openssl-static"};
+  }
+  if (platform() == "macos" && machine == "arm64") {
+    return {sdl: "arm64-osx-sdl3", sdlStatic: "arm64-osx-sdl3-static",
+      skia: "arm64-osx-skia", skiaFeatures: "core,png",
+      openssl: "arm64-osx-openssl-static"};
+  }
+  if (platform() == "macos" && machine == "x86_64") {
+    return {sdl: "x64-osx-sdl3", sdlStatic: "x64-osx-sdl3-static",
+      skia: "x64-osx-skia", skiaFeatures: "core,png",
+      openssl: "x64-osx-openssl-static"};
+  }
+  if (platform() == "windows" && machine == "x86_64") {
+    return {sdl: "x64-windows-sdl3", sdlStatic: "x64-windows-sdl3-static",
+      skia: "x64-windows-skia", skiaFeatures: "core,png",
+      openssl: "x64-windows-openssl-static"};
+  }
+  panic("prepare_ui_deps: no dependency triplet for ${displayPlatform()} ${machine}");
+}
+
+/** The `sdl3` package with the features this platform needs. */
+@MustUse
+fn sdlPackage(): string {
+  return platform() == "linux" ? "sdl3[core,x11]" : "sdl3[core]";
+}
+
+/**
+ * The shell line for `program` with `arguments`, with `environment` set for
+ * that command only. `proc.exec` runs through the host shell, which is the one
+ * place an environment can be scoped to one child without leaking into the
+ * tool's own process.
+ */
+@MustUse
+fn shellLine(program: string, arguments: array, environment: map): string {
+  let words = [];
+  if (isWindows()) {
+    for name, value in environment {
+      words.push("set \"${name}=${value}\"");
+    }
+    if (len(words) > 0) {
+      words.push("&&");
+    }
+  } else {
+    for name, value in environment {
+      words.push("${name}=${proc.shellQuote(str(value))}");
+    }
+  }
+  words.push(programWord(program));
+  for argument in arguments {
+    words.push(proc.shellQuote(str(argument)));
+  }
+  return words.join(" ");
+}
+
+/** A program word: Windows leaves a bare name bare, every other host quotes it. */
+@MustUse
+fn programWord(program: string): string {
+  if (!isWindows()) {
+    return proc.shellQuote(program);
+  }
+  for c in program {
+    if (c == " " || c == "\t" || c == "\"" || c == "&" || c == "|" || c == "<"
+    || c == ">" || c == "^" || c == "(" || c == ")") {
+      return proc.shellQuote(program);
+    }
+  }
+  return program;
+}
+
+/** The vcpkg executable for this host. */
+@MustUse
+fn vcpkgExecutable(root: string): string {
+  return pathlib.join(root, isWindows() ? "vcpkg.exe" : "vcpkg");
+}
+
+/** `CMAKE_PREFIX_PATH`'s value: the host's path separator, not `;`. */
+@MustUse
+fn prefixValue(prefixes: array): string {
+  return prefixes.map((prefix: any) => str(prefix)).join(pathSeparator());
+}
+
+/** The `install` argument vector for one package. */
+@MustUse
+fn installArguments(package: string, triplet: string, overlay: string): array {
+  return ["install", "${package}:${triplet}", "--overlay-triplets=${overlay}", "--clean-after-build"];
+}
+
+/**
+ * Locate the static SDL3 archive vcpkg just installed: the expected names
+ * first, then whatever `SDL3*` archive the triplet produced.
+ */
+@MustUse
+fn staticSdl3Archive(prefix: string): string {
+  let lib = pathlib.join(prefix, "lib");
+  let candidates = isWindows()
+  ? [pathlib.join(lib, "SDL3-static.lib"), pathlib.join(lib, "SDL3.lib"),
+  pathlib.join(lib, "sdl3-static.lib")]
+  : [pathlib.join(lib, "libSDL3.a")];
+  for candidate in candidates {
+    if (fs.exists(candidate)) {
+      return candidate;
+    }
+  }
+  var found = dir.find(lib, "SDL3*.lib");
+  if (len(found) == 0) {
+    found = dir.find(lib, "libSDL3*.a");
+  }
+  found.sort();
+  if (len(found) > 0) {
+    return found[0];
+  }
+  panic("prepare_ui_deps: static SDL3 archive not found under ${prefix}");
+}

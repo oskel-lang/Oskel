@@ -1776,6 +1776,15 @@ if(BUILD_TESTING)
     COMMAND "$<TARGET_FILE:oskelp>" test
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/bindgen")
 
+  # The decisions `tools/prepare_ui_deps` makes before it clones vcpkg: the
+  # triplets, the package spelling, the shell line and the static-archive
+  # lookup. The installer itself needs the network and a vcpkg build.
+  add_test(NAME prepare_ui_deps.plan
+    COMMAND ${CMAKE_COMMAND} -E env
+      "OSKEL_MODULE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_ui_deps/src"
+      "$<TARGET_FILE:oskel>" --no-jit
+      "${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_ui_deps/tests/plan_test.oskl")
+
   # End-to-end: the complete `examples/ledger` project. It runs the demo and
   # the project's tests, exercises the file-backed commands, and compares the
   # native trial balance with the VM's when the AOT backend can run here.
