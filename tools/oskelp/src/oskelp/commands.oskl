@@ -12,6 +12,7 @@ import std.toml;
 import oskelp.annotations as annotations;
 import oskelp.cache as cache;
 import oskelp.files as files;
+import oskelp.git as git;
 import oskelp.lockfile as lockfile;
 import oskelp.manifest as manifest;
 import oskelp.metadata as metadata;
@@ -32,18 +33,21 @@ fn report(message: string): void {
 
 // `project.prepare` plus the package's annotation processors. Every command that
 // compiles goes through here; `metadata` and `annotations` report the model
-// instead of building it, so they pass `process = false`. `verbose` echoes what
-// resolution did, which is otherwise silent.
-fn _prepareProject(manifestPath: string, locked: bool, process: bool, verbose: bool): map {
+// instead of building it, so they pass `process = false`. A normal run prints
+// the resolution phase; `verbose` adds what it resolved.
+fn _prepareProject(manifestPath: string, locked: bool, process: bool, verbose: bool, quiet: bool): map {
+  if (!verbose && process) {
+    _progress(quiet, "resolving dependencies");
+  }
   let prepared = project.prepare(manifestPath, locked, true);
   if (!prepared.ok) {
     return prepared;
   }
   if (verbose) {
     let packages = len(prepared.resolution.order);
-    print("oskelp: resolved ${packages} package${packages == 1 ? "" : "s"}");
-    print("oskelp: dependencies under ${path.relative(prepared.workspace.rootDir, prepared.depsDir)}");
-    print("oskelp: lockfile oskel.lock${locked ? " (locked)" : ""}");
+    _progress(quiet, "oskelp: resolved ${packages} package${packages == 1 ? "" : "s"}");
+    _progress(quiet, "oskelp: dependencies under ${path.relative(prepared.workspace.rootDir, prepared.depsDir)}");
+    _progress(quiet, "oskelp: lockfile oskel.lock${locked ? " (locked)" : ""}");
   }
   if (!process) {
     return prepared;
@@ -271,8 +275,119 @@ fn _validRequirement(requirement: string): bool {
   return true;
 }
 
+fn _sameGit(left: map, right: map): bool {
+  return left.kind == "git" && left.git == right.git
+  && left.refKind == right.refKind && left.ref == right.ref && left.version == right.version;
+}
+
+// A Git dependency is cloned and validated before the manifest is touched, so
+// an unknown ref or a repository without `oskel.toml` leaves the project
+// unchanged. The cache lives beside the lockfile, at the workspace root.
+fn _addGitDependency(package: map, workspace: map, name: string, url: string,
+version: string, rev: string, tag: string, branch: string, manifestPath: string): int {
+  if (name == "") {
+    report("a Git dependency needs a name: oskelp add <name> --git <url>");
+    return kUsage;
+  }
+  if (!registry.isIdentifier(name)) {
+    report("'${name}' is not a valid dependency name");
+    return kUsage;
+  }
+  if (name == package.name) {
+    report("a package cannot depend on itself");
+    return kFailure;
+  }
+  if (workspace.memberNames.contains(name)) {
+    report("package '${name}' is a workspace member; add it with --path <dir>");
+    return kFailure;
+  }
+  var refKind = "";
+  var ref = "";
+  for candidate in ["rev", "tag", "branch"] {
+    let value = candidate == "rev" ? rev : (candidate == "tag" ? tag : branch);
+    if (value == "") {
+      continue;
+    }
+    if (refKind != "") {
+      report("only one of --rev, --tag and --branch may be given");
+      return kUsage;
+    }
+    refKind = candidate;
+    ref = value;
+  }
+  if (version != "" && !semver.isValid(version)) {
+    report("version '${version}' is not 'major.minor.patch'");
+    return kUsage;
+  }
+  let repository = git.normalizeUrl(url);
+  let record = {
+    kind: "git",
+    req: "",
+    path: "",
+    raw: repository,
+    version: version,
+    git: repository,
+    refKind: refKind,
+    ref: ref
+  };
+  var updating = false;
+  if (package.deps.has(name)) {
+    let existing = package.deps[name];
+    if (existing.kind != "git") {
+      report("dependency '${name}' is already declared as a ${existing.kind} dependency; remove it first");
+      return kFailure;
+    }
+    if (_sameGit(existing, record)) {
+      print("dependency '${name}' is already present");
+      return 0;
+    }
+    updating = true;
+  }
+  let checked = git.checkout(path.join(workspace.rootDir, ".oskel/git"), name, repository,
+  refKind, ref, "");
+  if (!checked.ok) {
+    report("dependency '${name}': ${checked.error}");
+    return kFailure;
+  }
+  let loaded = manifest.load(path.join(checked.dir, "oskel.toml"));
+  if (!loaded.ok) {
+    report("dependency: ${loaded.error}");
+    return kFailure;
+  }
+  if (loaded.value.name != name) {
+    report("the repository is named '${loaded.value.name}', not '${name}'");
+    return kFailure;
+  }
+  if (version != "" && loaded.value.version != version) {
+    report("dependency '${name}' is version '${loaded.value.version}', not '${version}'");
+    return kFailure;
+  }
+  if (!dirs.isDir(path.join(path.join(checked.dir, "src"), name))) {
+    report("package '${name}' has no 'src/${name}' directory");
+    return kFailure;
+  }
+  package.deps[name] = record;
+  let entry = {git: repository};
+  if (refKind != "") {
+    entry[refKind] = ref;
+  }
+  if (version != "") {
+    entry["version"] = version;
+  }
+  let edited = toml.setValue(fs.readText(package.path), ["dependencies", name], entry);
+  let committed = _commitEdit(manifestPath, package, edited);
+  if (!committed.ok) {
+    report(committed.error);
+    return committed.exit;
+  }
+  let target = refKind == "" ? repository : "${repository} (${refKind} ${ref})";
+  print("${updating ? "updated" : "added"} '${name}' (git ${target})");
+  return 0;
+}
+
 /** Adds a dependency to the manifest. */
-fn commandAdd(name: string, pathOption: string, version: string, manifestPath: string, packageName: string): int {
+fn commandAdd(name: string, pathOption: string, gitOption: string, version: string,
+rev: string, tag: string, branch: string, manifestPath: string, packageName: string): int {
   let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
     report(loaded.error);
@@ -287,6 +402,9 @@ fn commandAdd(name: string, pathOption: string, version: string, manifestPath: s
   }
   let package = selected.value;
 
+  if (gitOption != "") {
+    return _addGitDependency(package, ws, name, gitOption, version, rev, tag, branch, manifestPath);
+  }
   if (pathOption == "") {
     if (name == "") {
       report("a registry dependency needs a name: oskelp add <name> --version <requirement>");
@@ -324,7 +442,7 @@ fn commandAdd(name: string, pathOption: string, version: string, manifestPath: s
     var updating = false;
     if (package.deps.has(name)) {
       if (package.deps[name].kind != "registry") {
-        report("dependency '${name}' is already declared as a path dependency; remove it first");
+        report("dependency '${name}' is already declared as a ${package.deps[name].kind} dependency; remove it first");
         return kFailure;
       }
       if (package.deps[name].req == requirement) {
@@ -386,8 +504,8 @@ fn commandAdd(name: string, pathOption: string, version: string, manifestPath: s
   var updating = false;
   if (package.deps.has(dependencyName)) {
     let existing = package.deps[dependencyName];
-    if (existing.kind == "registry") {
-      report("dependency '${dependencyName}' is already declared as a registry dependency; remove it first");
+    if (existing.kind != "path") {
+      report("dependency '${dependencyName}' is already declared as a ${existing.kind} dependency; remove it first");
       return kFailure;
     }
     if (!workspace.samePath(path.join(package.dir, existing.path), dependencyDir)) {
@@ -458,8 +576,18 @@ fn commandRemove(name: string, manifestPath: string, packageName: string): int {
 // the C header written beside a library build ("" for none); `verbose` echoes
 // the commands and the phases.
 /** Builds the request a command passes to `_buildMember`. */
-fn buildRequest(linker: string, emit: string, header: string, verbose: bool): map {
-  return {linker: linker, emit: emit, header: header, verbose: verbose};
+fn buildRequest(linker: string, emit: string, header: string, verbose: bool, quiet: bool): map {
+  return {linker: linker, emit: emit, header: header, verbose: verbose, quiet: quiet};
+}
+
+// A build progress line belongs on stderr for `run`, whose stdout is the
+// program's own output, and on stdout for the commands that report a build.
+fn _progress(quiet: bool, text: string): void {
+  if (quiet) {
+    eprint(text);
+  } else {
+    print(text);
+  }
 }
 
 fn _targetLabel(target: string): string {
@@ -538,9 +666,10 @@ fn _compilerArguments(tool: map, source: string, output: string, target: string,
 }
 
 // Builds one member into the workspace's `target/`, or the package's own
-// `target/` when it stands alone. A `--linker own` build stops at a relocatable
-// object and closes it with the project's `oskelld`, so the object emission and
-// the linker are the two reported phases rather than one opaque compiler call.
+// `target/` when it stands alone. The default (`auto`) stops at a relocatable
+// object and closes it with the project's `oskelld` on x86-64, so the object
+// emission and the linker are reported phases; a host build falls back to the
+// compiler's own link step when the own linker cannot close the image.
 fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: string, request: map): int {
   let tool = project.compiler();
   if (!tool.ok) {
@@ -549,16 +678,19 @@ fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: st
   }
   // `--linker host` names the compiler's default, so it shares that cache entry
   // and that command line instead of producing a second identical artifact.
+  // `auto` is the default: the own linker when it can close the image, then the
+  // host linker as a fallback.
   let linker = request.linker == "host" ? "" : request.linker;
+  let auto = linker == "auto";
   let emit = request.emit;
-  let ownLink = linker == "own" && emit == "";
+  var ownLink = (linker == "own" || auto) && emit == "";
   let binary = emit == "object" ? project.targetObject(ws.rootDir, package.name, target) : emit == "shared" ? project.targetShared(ws.rootDir, package.name, target) : project.targetBinary(ws.rootDir, package.name, target);
   // The header is part of the request: a different path is a different build,
   // and a deleted header is a reason to run the compiler again.
   let header = request.header == "" ? "" : (path.isAbsolute(request.header) ? path.normalize(request.header) : path.normalize(path.join(dirs.currentDir(), request.header)));
   let cacheDir = cache.directory(ws.rootDir, package.name);
-  // The object a `--linker own` build closes. It lives in the cache directory,
-  // so it is not mistaken for a product beside the binary.
+  // The object an own-linker build closes. It lives in the cache directory, so
+  // it is not mistaken for a product beside the binary.
   let object = path.join(cacheDir, package.name + project.objectSuffix(target));
   // A compiler named on `$OSKELC` may be a bare command rather than a path, and
   // its identity is what makes an entry trustworthy: without it there is no
@@ -571,9 +703,15 @@ fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: st
   if (ownLink) {
     linkerProgram = project.findTool("oskelld");
     if (linkerProgram == "") {
-      report("cannot find 'oskelld'; set $OSKELLD or put it on PATH");
-      return kFailure;
+      if (!auto) {
+        report("cannot find 'oskelld'; set $OSKELLD or put it on PATH");
+        return kFailure;
+      }
+      warn("cannot find 'oskelld'; using the host linker");
+      ownLink = false;
     }
+  }
+  if (ownLink) {
     let linkerIdentity = pcall(() => fsStat(linkerProgram));
     if (linkerIdentity.ok) {
       linkerSize = str(linkerIdentity.value.size);
@@ -600,7 +738,7 @@ fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: st
     output: binary
   };
   if (cacheable && cache.upToDate(cacheDir, context, binary) && (header == "" || fs.exists(header))) {
-    print("up to date ${path.relative(ws.rootDir, binary)}");
+    _progress(request.quiet, "up to date ${path.relative(ws.rootDir, binary)}");
     return 0;
   }
   files.makeDirs(path.dirname(binary));
@@ -615,13 +753,13 @@ fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: st
   } else if (emit == "shared") {
     label = label + ", shared library";
   }
-  print(label + ")");
+  _progress(request.quiet, label + ")");
   let start = clock();
   let environment = project.environment(package, depsDir);
   let output = ownLink ? object : binary;
-  let arguments = _compilerArguments(tool, package.entry, output, target, mode, ownLink ? "" : linker, ownLink ? "object" : emit, header, depsFile);
+  let arguments = _compilerArguments(tool, package.entry, output, target, mode, ownLink || auto ? "" : linker, ownLink ? "object" : emit, header, depsFile);
   if (request.verbose) {
-    print("oskelp: ${project.describe(tool.program, arguments, environment)}");
+    _progress(request.quiet, "oskelp: ${project.describe(tool.program, arguments, environment)}");
   }
   var code = project.run(tool.program, arguments, environment, package.dir);
   if (code == kUsage && cacheable && emit == "" && !ownLink) {
@@ -639,25 +777,41 @@ fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: st
     return code;
   }
   if (request.verbose) {
-    print("oskelp: compiled ${path.relative(ws.rootDir, output)} in ${_millis(clock() - start)} s");
+    _progress(request.quiet, "oskelp: compiled ${path.relative(ws.rootDir, output)} in ${_millis(clock() - start)} s");
     let inputs = _inputCount(depsFile);
-    print("oskelp: ${inputs} input${inputs == 1 ? "" : "s"}");
+    _progress(request.quiet, "oskelp: ${inputs} input${inputs == 1 ? "" : "s"}");
   }
   if (ownLink) {
-    print("linking ${path.relative(ws.rootDir, binary)} (own linker)");
+    _progress(request.quiet, "linking ${path.relative(ws.rootDir, binary)} (own linker)");
     let linkStart = clock();
     let linkArguments = [object, "-o", binary, "--target", target == "" ? project.hostTarget() : target];
     if (request.verbose) {
-      print("oskelp: ${project.describe(linkerProgram, linkArguments, {})}");
+      _progress(request.quiet, "oskelp: ${project.describe(linkerProgram, linkArguments, {})}");
     }
     code = project.run(linkerProgram, linkArguments, {}, package.dir);
-    if (code != 0) {
+    if (request.verbose) {
+      _progress(request.quiet, "oskelp: linked ${path.relative(ws.rootDir, binary)} in ${_millis(clock() - linkStart)} s");
+    }
+  }
+  if (code != 0) {
+    if (!auto) {
       report("the own linker exited with status ${code}; a program that needs a bundled or extra library must build with '--linker host'");
       return code;
     }
+    warn("the own linker could not close the image; retrying with the host linker");
+    let hostArguments = _compilerArguments(tool, package.entry, binary, target, mode, "", emit, header, depsFile);
     if (request.verbose) {
-      print("oskelp: linked ${path.relative(ws.rootDir, binary)} in ${_millis(clock() - linkStart)} s");
+      _progress(request.quiet, "oskelp: ${project.describe(tool.program, hostArguments, environment)}");
     }
+    code = project.run(tool.program, hostArguments, environment, package.dir);
+    if (code != 0) {
+      report("the compiler exited with status ${code}");
+      return code;
+    }
+    ownLink = false;
+  }
+  if (!ownLink && mode == "hosted" && emit != "object") {
+    _progress(request.quiet, "linking ${path.relative(ws.rootDir, binary)} (host linker)");
   }
   let published = pcall(() => fsStat(binary));
   if (!published.ok) {
@@ -672,16 +826,16 @@ fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: st
     cache.store(cacheDir, context, depsFile, binary);
   }
   let elapsed = clock() - start;
-  print("built ${path.relative(ws.rootDir, binary)} (${_formatSize(published.value.size)}, ${_millis(elapsed)} s)");
+  _progress(request.quiet, "built ${path.relative(ws.rootDir, binary)} (${_formatSize(published.value.size)}, ${_millis(elapsed)} s)");
   if (header != "") {
-    print("header ${path.relative(ws.rootDir, header)}");
+    _progress(request.quiet, "header ${path.relative(ws.rootDir, header)}");
   }
   return 0;
 }
 
 /** Builds the package's entry with the compiler. */
 fn commandBuild(manifestPath: string, target: string, mode: string, locked: bool, packageName: string, request: map): int {
-  let prepared = _prepareProject(manifestPath, locked, true, request.verbose);
+  let prepared = _prepareProject(manifestPath, locked, true, request.verbose, request.quiet);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -702,7 +856,7 @@ fn commandBuild(manifestPath: string, target: string, mode: string, locked: bool
 
 /** Runs the package's entry on the VM or as a native image. */
 fn commandRun(manifestPath: string, nativeMode: bool, target: string, mode: string, locked: bool, extra: array, packageName: string, request: map): int {
-  let prepared = _prepareProject(manifestPath, locked, true, request.verbose);
+  let prepared = _prepareProject(manifestPath, locked, true, request.verbose, request.quiet);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -736,7 +890,7 @@ fn commandRun(manifestPath: string, nativeMode: bool, target: string, mode: stri
 
 /** Checks the package's sources. */
 fn commandCheck(manifestPath: string, locked: bool, packageName: string): int {
-  let prepared = _prepareProject(manifestPath, locked, true, false);
+  let prepared = _prepareProject(manifestPath, locked, true, false, false);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -806,7 +960,7 @@ fn _display(ws: map, package: map, file: string): string {
 
 /** Runs the test files, one process per case. */
 fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string, locked: bool, packageName: string, request: map): int {
-  let prepared = _prepareProject(manifestPath, locked, true, request.verbose);
+  let prepared = _prepareProject(manifestPath, locked, true, request.verbose, request.quiet);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -918,13 +1072,18 @@ fn _compile(source: string, binary: string, target: string, mode: string, enviro
     return kFailure;
   }
   let linker = request.linker == "host" ? "" : request.linker;
-  let ownLink = linker == "own";
+  let auto = linker == "auto";
+  var ownLink = linker == "own" || auto;
   var linkerProgram = "";
   if (ownLink) {
     linkerProgram = project.findTool("oskelld");
     if (linkerProgram == "") {
-      report("cannot find 'oskelld'; set $OSKELLD or put it on PATH");
-      return kFailure;
+      if (!auto) {
+        report("cannot find 'oskelld'; set $OSKELLD or put it on PATH");
+        return kFailure;
+      }
+      warn("cannot find 'oskelld'; using the host linker");
+      ownLink = false;
     }
   }
   let object = ownLink ? binary + project.objectSuffix(target) : "";
@@ -935,7 +1094,7 @@ fn _compile(source: string, binary: string, target: string, mode: string, enviro
   }
   print(line + ")");
   let start = clock();
-  let arguments = _compilerArguments(tool, source, output, target, mode, ownLink ? "" : linker, ownLink ? "object" : "", "", "");
+  let arguments = _compilerArguments(tool, source, output, target, mode, ownLink || auto ? "" : linker, ownLink ? "object" : "", "", "");
   if (request.verbose) {
     print("oskelp: ${project.describe(tool.program, arguments, environment)}");
   }
@@ -952,16 +1111,31 @@ fn _compile(source: string, binary: string, target: string, mode: string, enviro
     let linkStart = clock();
     let linkArguments = [object, "-o", binary, "--target", target == "" ? project.hostTarget() : target];
     if (request.verbose) {
-      print("oskelp: ${project.describe(linkerProgram, linkArguments, {})}");
+      _progress(request.quiet, "oskelp: ${project.describe(linkerProgram, linkArguments, {})}");
     }
     code = project.run(linkerProgram, linkArguments, {}, cwd);
     if (code != 0) {
-      report("the own linker exited with status ${code}; a program that needs a bundled or extra library must build with '--linker host'");
-      return code;
-    }
-    if (request.verbose) {
+      if (!auto) {
+        report("the own linker exited with status ${code}; a program that needs a bundled or extra library must build with '--linker host'");
+        return code;
+      }
+      warn("the own linker could not close the image; retrying with the host linker");
+      let hostArguments = _compilerArguments(tool, source, binary, target, mode, "", "", "", "");
+      if (request.verbose) {
+        print("oskelp: ${project.describe(tool.program, hostArguments, environment)}");
+      }
+      code = project.run(tool.program, hostArguments, environment, cwd);
+      if (code != 0) {
+        report("the compiler exited with status ${code}");
+        return code;
+      }
+      ownLink = false;
+    } else if (request.verbose) {
       print("oskelp: linked ${path.relative(cwd, binary)} in ${_millis(clock() - linkStart)} s");
     }
+  }
+  if (!ownLink && mode == "hosted") {
+    print("linking ${path.relative(cwd, binary)} (host linker)");
   }
   return 0;
 }
@@ -999,7 +1173,7 @@ fn _millis(value: double): string {
 // time includes interpreter or binary startup, exactly as in the reference.
 /** Times the benchmark files. */
 fn commandBench(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string, locked: bool, iterations: int, packageName: string, request: map): int {
-  let prepared = _prepareProject(manifestPath, locked, true, request.verbose);
+  let prepared = _prepareProject(manifestPath, locked, true, request.verbose, request.quiet);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -1301,14 +1475,14 @@ fn commandUpdate(manifestPath: string, name: string, precise: string): int {
   }
   var pins = previous.value.clone();
   var declared = false;
-  var pathDependency = false;
+  var nonRegistryKind = "";
   for member in ws.members {
     if (!member.deps.has(name)) {
       continue;
     }
     declared = true;
     if (member.deps[name].kind != "registry") {
-      pathDependency = true;
+      nonRegistryKind = member.deps[name].kind;
     }
   }
   let forced = {};
@@ -1318,12 +1492,13 @@ fn commandUpdate(manifestPath: string, name: string, precise: string): int {
       return kFailure;
     }
     if (precise != "") {
-      var registryDependency = declared ? !pathDependency : false;
+      var registryDependency = declared ? nonRegistryKind == "" : false;
       if (!declared) {
         registryDependency = pins.has(name) && pins[name].source.startsWith("registry+");
       }
       if (!registryDependency) {
-        report("package '${name}' is a path dependency; --precise only applies to a registry dependency");
+        let kind = declared ? nonRegistryKind : "locked";
+        report("package '${name}' is a ${kind} dependency; --precise only applies to a registry dependency");
         return kFailure;
       }
       forced[name] = precise;
@@ -1507,7 +1682,7 @@ fn _include(name: string, packages: map, included: map): void {
  * processor reads. Resolves the graph like a build but runs no processor.
  */
 fn commandAnnotations(manifestPath: string, packageName: string, output: string): int {
-  let prepared = _prepareProject(manifestPath, false, false, false);
+  let prepared = _prepareProject(manifestPath, false, false, false, false);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;

@@ -39,7 +39,7 @@ _oskelp() {
       COMPREPLY=($(compgen -d -- "$cur"))
       return
       ;;
-    --version|--precise|--iterations|--path|--name)
+    --version|--precise|--iterations|--path|--name|--git|--rev|--tag|--branch)
       return
       ;;
   esac
@@ -55,7 +55,7 @@ _oskelp() {
       options="$options --name --vcs"
       ;;
     add)
-      options="$options --version --path --package -p --manifest-path"
+      options="$options --version --path --git --rev --tag --branch --package -p --manifest-path"
       ;;
     remove)
       options="$options --package -p --manifest-path"

@@ -279,6 +279,13 @@ fn verifyLock(rootDir: string, resolution: map, pins: map): map {
           error: "the lockfile points '${name}' at '${sourcePath}', but the manifest resolves it to '${resolved.dir}'"
         };
       }
+    } else if (pinned.source.startsWith("git+")) {
+      if (pinned.source != wanted.source) {
+        return {
+          ok: false,
+          error: "the lockfile source for '${name}' is '${pinned.source}', but the manifest resolves it to '${wanted.source}'"
+        };
+      }
     } else if (pinned.source.startsWith("registry+")) {
       if (pinned.source != wanted.source) {
         return {
@@ -299,7 +306,7 @@ fn verifyLock(rootDir: string, resolution: map, pins: map): map {
         };
       }
     } else {
-      return {ok: false, error: "the lockfile source for '${name}' is neither a path nor a registry source"};
+      return {ok: false, error: "the lockfile source for '${name}' is neither a path, a registry nor a Git source"};
     }
   }
   for name in pins.keys().sorted() {

@@ -9,18 +9,18 @@ processes. The language, the bytecode, the VM and the AOT backend are untouched.
 ```text
 oskelp new <dir>        scaffold a project
 oskelp init [dir]       add a manifest to an existing directory
-oskelp add <name>       add a dependency (latest release without --version)
+oskelp add <name>       add a dependency (registry, --path or --git)
 oskelp remove <name>    remove a dependency from the manifest
 oskelp publish          copy the package into the local registry
 oskelp yank <name>      hide a published version from new selections
-oskelp update [<name>]  move the lockfile to newer registry versions
+oskelp update [<name>]  move registry versions and Git refs in the lockfile
 oskelp outdated         show the registry updates that are available
-oskelp build            compile the entry point to target/<name>
+oskelp build            compile a hosted binary to target/<name>
 oskelp run              run the entry point on the VM (--native: build and run)
 oskelp check            compile without running
 oskelp test [<filter>]  run the tests under tests/
 oskelp bench [<filter>] time the programs under benches/
-                        (`--native --linker own` compiles and links them)
+                        (`--native` compiles and links them)
 oskelp metadata         print the project graph as JSON
 oskelp clean            remove target/ and .oskel/
 oskelp tree             print the dependency tree
@@ -55,6 +55,7 @@ hello/
     deps/                    dependencies (generated)
       utils/
         text.oskl
+    git/                     Git checkouts (generated)
   .gitignore                 /target and /.oskel
 ```
 
@@ -140,16 +141,17 @@ text = "^1.0.0"
 | `package.version` | yes | `major.minor.patch`, with an optional `-suffix` or `+build`. |
 | `package.entry` | no | Defaults to `src/<name>/main.oskl`. |
 | `package.authors` | no | An array of strings. |
-| `dependencies.<name>` | — | `{ path = "..." }`, optionally `version = "..."`, or a version requirement string. |
+| `dependencies.<name>` | — | `{ path = "..." }`, `{ git = "...", rev/tag/branch = "..." }`, optionally `version = "..."`, or a version requirement string. |
 | `annotations.processors` | no | Programs run over the project's annotation model before every command that compiles. |
 | `annotations.output` | no | Where the processors write generated modules; defaults to `src/generated`. |
 
 The parser is a deliberately small TOML subset: comments, `[section]` and
 `[section.sub]` headers, basic strings with the usual escapes, integers,
-booleans, arrays and inline tables. A string dependency
-(`utils = "^1.2.3"`) is a registry dependency, resolved from
-`$OSKEL_REGISTRY`; see below. An unknown key or section is a warning, not
-an error, so a manifest written for a later version still loads.
+booleans, arrays and inline tables. A string dependency is a registry
+requirement (`utils = "^1.2.3"`) unless it names a repository
+(`utils = "https://example.com/utils.git"`), in which case it is a Git
+dependency with no ref. See below. An unknown key or section is a warning,
+not an error, so a manifest written for a later version still loads.
 
 ## Dependencies
 
@@ -176,9 +178,37 @@ comments and line endings, refuses a multi-line entry it cannot delete safely,
 and validates the dependency's manifest (its name, and `--version` when given)
 before writing anything: a failed `add` leaves `oskel.toml` untouched. Adding
 a dependency that is already present is a no-op; passing a different
-`--version` for the same path updates the entry.
+`--version` for the same path, or a different ref for the same Git URL,
+updates the entry.
 
-Without `--path`, `--version` names a **registry requirement**:
+A **Git dependency** names any repository whose root is an Oskel project:
+
+```toml
+[dependencies]
+utils = { git = "https://example.com/utils", tag = "v0.1.0" }
+text = { git = "https://example.com/text", branch = "main" }
+tools = { git = "https://example.com/tools", rev = "0123456" }
+```
+
+`oskelp add utils --git <url> [--tag <tag> | --branch <branch> | --rev <rev>]`
+writes that table, clones the repository into `.oskel/git/<name>/` and records
+the resolved commit in `oskel.lock` as
+`git+<url>[?tag=<tag>|?branch=<branch>|?rev=<rev>]#<commit>`. At most one ref
+may be given; without one, the remote's default branch is used. `--version`
+asserts the dependency's exact `[package] version`, like `--path`. A Git
+dependency needs a name and the `git` executable (`$GIT`, or `git` on `PATH`);
+a bad ref, a repository without `oskel.toml` and a missing `src/<name>/` fail
+before the manifest is written.
+
+A normal build **keeps the commit `oskel.lock` pins**, even when the branch or
+tag has moved. `oskelp update [<name>]` drops the pin and resolves the ref
+again, and `--locked` refuses a lockfile that no longer matches the manifest.
+A repository is cloned in full; submodules are not fetched, and the package
+must live at the repository root (a monorepo subdirectory is not supported
+yet). Git is the only network operation `oskelp` performs; a registry is still
+a local directory.
+
+Without `--path` or `--git`, `--version` names a **registry requirement**:
 `oskelp add utils --version "^0.1.0"` writes `utils = "^0.1.0"`, resolves it
 from `$OSKEL_REGISTRY` and refreshes the lockfile and `.oskel/deps`. A
 registry add needs a name (there is no path manifest to derive it from); an
@@ -190,14 +220,16 @@ prereleases is not picked implicitly: pass the exact prerelease version
 ambiguous.
 
 `.oskel/deps` is regenerated on every build, so a dependency that changes on
-disk is picked up. It is generated output and belongs in `.gitignore`.
+disk is picked up. A Git checkout is kept under `.oskel/git`; a normal build
+reuses it and the commit `oskel.lock` pins. Both are generated output and
+belong in `.gitignore`.
 
 ### Registry dependencies
 
-A network registry needs HTTP/TLS, which the project does not carry, and
-delegating to `curl`/`git` adds a platform and supply-chain dependency. The
-first step is a **local registry directory** named by `$OSKEL_REGISTRY`; a
-network one stays a separate decision.
+A network registry needs HTTP/TLS, which the project does not carry. Git
+dependencies use the host `git` command; a registry is still a **local
+directory** named by `$OSKEL_REGISTRY`, and a network one stays a separate
+decision.
 
 The layout is the same tree `oskelp publish` writes:
 
@@ -236,7 +268,9 @@ relax the requirements.
 `<registry>/<name>/<version>/`, refusing to overwrite an existing version. A
 package with a **path** dependency cannot be published: the consumer would
 resolve that path relative to the registry copy. Publish the dependency and
-depend on its version first. A package that depends on itself is refused too.
+depend on its version first. A **Git** dependency is kept in the published
+manifest, so the consumer resolves the same repository and commit; it needs
+`git` and network access. A package that depends on itself is refused too.
 
 `oskelp yank` writes `<registry>/<name>/<version>/.yanked`, which hides that
 version from every new selection: `add`, `update` and `outdated` ignore it. The
@@ -248,7 +282,9 @@ idempotent, so repeating the command is safe.
 
 `oskelp update` re-resolves without the pin for the named package, or for
 every package when no name is given, writes `oskel.lock` and refreshes
-`.oskel/deps`. It prints `updated utils 0.1.0 -> 0.2.0` (or
+`.oskel/deps`. For a Git dependency it fetches the configured ref again and
+moves the commit pin; a tag or rev that still names the same commit is
+unchanged. It prints `updated utils 0.1.0 -> 0.2.0` (or
 `everything is up to date`). A named package must be a direct dependency or
 already present in the lockfile. `--precise <version>` pins that package to
 exactly one published registry version (a downgrade inside the requirement is
@@ -263,7 +299,8 @@ utils 0.2.0 -> 0.2.1 (^0.2.0); latest 0.3.0 needs a new requirement
 ```
 
 It exits `0` whether or not updates exist; a script that wants to fail on an
-outdated lock should inspect the output.
+outdated lock should inspect the output. `outdated` reports registry packages
+only; a Git dependency is moved with `update`.
 
 ## The lockfile: `oskel.lock`
 
@@ -282,6 +319,10 @@ source = "path+../utils"
 version = "1.0.0"
 source = "registry+text@1.0.0"
 checksum = "sha256:6f1c..."
+
+[packages.gitutil]
+version = "0.2.0"
+source = "git+https://example.com/gitutil?tag=v0.2.0#0123456789abcdef0123456789abcdef01234567"
 ```
 
 Commit it. A `registry+<name>@<version>` source pins the registry version: a
@@ -290,12 +331,14 @@ moves it. The same entry records a SHA-256 of the published copy (its manifest,
 `src/` and annotation processors), so a registry directory edited after
 publication no longer passes for the version the lock names. A path dependency
 is not hashed: its content is a working tree, and an edit is the change the next
-build is meant to pick up.
+build is meant to pick up. A Git dependency pins its commit: a build checks that
+commit out and leaves a moved branch alone until `oskelp update` resolves it
+again.
 
 `--locked` makes the commands refuse to change the lockfile: a missing entry, a
-version drift, a moved path, a changed registry source, a changed registry
-checksum (or an entry without one) or an entry the manifest no longer needs
-fails with the exact reason. The check runs on every resolution, not only under
+version drift, a moved path, a changed registry or Git source, a changed
+registry checksum (or an entry without one) or an entry the manifest no longer
+needs fails with the exact reason. The check runs on every resolution, not only under
 `--locked`, so an edited registry copy is reported before the build reads it.
 A lockfile written before checksums existed is upgraded by the next build
 without `--locked`; `--locked` refuses it until that has happened. `--locked`
@@ -468,13 +511,19 @@ directory.
 
 ### `oskelp add <name> --path <path> [--version <v>] [--package <name>]`
 
+### `oskelp add <name> --git <url> [--rev <rev> | --tag <tag> | --branch <branch>] [--version <v>] [--package <name>]`
+
 ### `oskelp add <name> [--version <requirement>] [--package <name>]`
 
 Adds a dependency to `[dependencies]`, creating the section when the manifest
 has none. With `--path`, the name may be omitted
 (`oskelp add --path ../utils`) and is then read from the dependency's
-`oskel.toml`; `--version` asserts the dependency's exact version. Without
-`--path`, `--version` is a registry requirement (`^0.1.0`, `~1.2.3`,
+`oskel.toml`; `--version` asserts the dependency's exact version. `--git`
+takes a repository URL and an optional `--rev`, `--tag` or `--branch`, and
+`--version` asserts the package's exact version; a failed clone or an unknown
+ref leaves `oskel.toml` untouched. `--path` and `--git` are mutually
+exclusive. Without either, `--version` is a registry requirement
+(`^0.1.0`, `~1.2.3`,
 `>=1.0.0 <2.0.0`, `1.2.*`, …) and the package is resolved from
 `$OSKEL_REGISTRY`. Without `--version`, the latest published release becomes
 the requirement (`utils = "^0.2.0"`); a prerelease-only package needs an
@@ -513,14 +562,16 @@ processor files are copied beside them (see
 
 Re-resolves the graph without the lockfile pin for `<name>`, or without any
 pin when no name is given, then rewrites `oskel.lock` and refreshes
-`.oskel/deps`. It prints each change (`updated utils 0.1.0 -> 0.2.0`) or
+`.oskel/deps`. A registry package moves to the newest version its requirement
+allows; a Git dependency fetches its configured ref again and moves the commit
+pin. It prints each change (`updated utils 0.1.0 -> 0.2.0`) or
 `everything is up to date`. `<name>` must be a direct dependency or already
 present in the lockfile. `--precise <version>` requires `<name>` and pins it
 to exactly that published registry version; the version must exist and satisfy
-the manifest requirement, and a path dependency is rejected because it has no
-registry version. `--precise` never falls back to another version, so a typo
-or an out-of-range version fails instead of silently picking the newest one.
-In a workspace, `update` rewrites the one root `oskel.lock` and accepts a
+the manifest requirement, and a path or Git dependency is rejected because it
+has no registry version. `--precise` never falls back to another version, so a
+typo or an out-of-range version fails instead of silently picking the newest
+one. In a workspace, `update` rewrites the one root `oskel.lock` and accepts a
 name declared by any member; `--precise` still rejects a path dependency,
 including a workspace member.
 
@@ -554,32 +605,33 @@ fails instead of silently choosing another.
 ### `oskelp build [--target <name>] [--mode <name>] [--linker host|own] [--emit-object | --emit-shared] [--emit-header <file>] [--verbose] [--locked] [--package <name>]`
 
 Resolves the graph, writes or checks the lockfile, materialises
-`.oskel/deps`, and runs `oskelc` on the entry point. The binary is
-`target/<name>` (`target/<name>.exe` for a Windows target). `--target` and
-`--mode` are passed through to the compiler; see `oskelc`'s flags.
+`.oskel/deps`, and runs `oskelc` on the entry point. A build without an explicit
+`--target` is **hosted**: `--mode freestanding` and an explicit target keep the
+engine's own default. The binary is `target/<name>` (`target/<name>.exe` for a
+Windows target). `--target` and `--mode` are passed through to the compiler;
+see `oskelc`'s flags.
 
-A build that runs reports the phase and the artifact it wrote, so a compile is
-never a silent pause:
+Every phase is reported, so a compile is never a silent pause:
 
 ```text
-compiling hello (target host, mode default)
-built target/hello (174.0 kB, 0.03 s)
+resolving dependencies
+compiling hello (target host, mode hosted)
+linking target/hello (own linker)
+built target/hello (177.4 kB, 0.01 s)
 ```
 
 `--verbose` also prints the resolution steps, the exact compiler and linker
 command lines, each phase's time and the number of inputs the compiler read
 from `--deps-file`.
 
-`--linker <host|own>` chooses how a hosted image is closed. `host` is the
-default and drives the host C compiler. `own` emits a relocatable object with
-`oskelc --emit-object` and closes it with `oskelld`, the project's own linker,
-so both phases are reported:
-
-```text
-compiling hello (target host, mode hosted)
-linking target/hello (own linker)
-built target/hello (177.4 kB, 0.01 s)
-```
+On x86-64 the default linker is `auto`: `oskelc --emit-object` writes a
+relocatable object and `oskelld`, the project's own linker, closes it. If the
+own linker cannot close the image (the UI and TLS runtimes add bundled
+libraries it does not know), `oskelp` warns and retries the compiler's own host
+link step, so the same command still builds the program. `--linker host` skips
+the own linker; `--linker own` forces it and reports its failure instead of
+falling back. On another host the default is the host linker, and the same
+phases are reported as `linking target/hello (host linker)`.
 
 `--emit-object` stops at the relocatable object (`target/<name>.o`, or
 `target/<name>.obj` for a Windows target), which is the artifact a C program
@@ -619,11 +671,13 @@ A build whose inputs did not change is not run again: it prints
 ### `oskelp run [--native] [--target <name>] [--mode <name>] [--linker host|own] [--verbose] [--locked] [--package <name>] [-- <args>...]`
 
 Runs the entry point on the VM (`oskel`), which is the fast development loop.
-`--native` builds first and runs the native binary, with the same build output
-and the same `--linker`/`--verbose` choices as `oskelp build`; `--linker`
-requires `--native`, because the VM path runs no linker. Arguments after `--`
-are passed to the program. In a workspace it needs one member: `--package`, the
-member it runs in, or the only member.
+`--native` builds first and runs the native binary, with the same phases and
+the same `--linker`/`--verbose` choices as `oskelp build`; `--linker` requires
+`--native`, because the VM path runs no linker. The build progress goes to
+**stderr**, so the command's stdout is exactly the program's output; the same
+holds for the VM path. Arguments after `--` are passed to the program. In a
+workspace it needs one member: `--package`, the member it runs in, or the only
+member.
 
 ### `oskelp check [--locked] [--package <name>]`
 
@@ -712,14 +766,16 @@ which is the AOT parity check. Each compile reports its source and case before
 the test line, and `--verbose` adds the exact command line and phase time:
 
 ```text
-compiling tests/smoke.oskl::greets (target host, mode default)
+compiling tests/smoke.oskl::greets (target host, mode hosted, object)
+linking target/tests/smoke_oskl.greets (own linker)
 test tests/smoke.oskl::greets ... ok
 ```
 
-`--linker own` emits a relocatable object with `oskelc --emit-object` and
-closes it with `oskelld`, the same two phases a project build reports; it
-implies `--mode hosted` and needs `--native`. A test image that needs a
-bundled or extra library keeps the host linker. At a virtual workspace root it
+The same `auto` linker a project build uses applies here: the object is closed
+by `oskelld` on x86-64 and the host linker is the fallback. `--linker own`
+forces the own linker and `--linker host` forces the host linker; either
+requires `--native`. A test image that needs a bundled or extra library uses
+the host fallback automatically. At a virtual workspace root it
 tests every member; `--package` narrows it.
 
 A test imports the package under test, not a sibling test file:
@@ -813,7 +869,8 @@ The example is `oskelp metadata --package beta`; `packages` shows only
 Every path uses forward slashes, so the output is the same shape on Linux,
 Windows and macOS. `source` is `null` for a workspace member; with resolution
 enabled it is `path+<path relative to the workspace root>` for a path
-dependency and `registry+<name>@<version>` for a registry package.
+dependency, `registry+<name>@<version>` for a registry package and
+`git+<url>...#<commit>` for a Git repository.
 `--no-deps` leaves dependency sources `null` because it does not resolve. A
 `test` or `bench` target's `name` is its path under `tests/` or `benches/`
 without `.oskl`; `bin` uses the package name.
@@ -947,16 +1004,20 @@ and `annotations`, including `--locked`, `--precise` and the `[workspace]`
 member selection. It reads and writes `oskel.toml` through `std.toml` (edited as
 text, so comments and ordering survive), `oskel.lock` (version 1,
 `[packages.<name>]` with `version` and `source`, where the source is
-`path+<as written>` or `registry+<name>@<version>`), and `.oskel/deps/<name>`
+`path+<as written>`, `registry+<name>@<version>` or
+`git+<url>[?tag=...|?branch=...|?rev=...]#<commit>`), and `.oskel/deps/<name>`
 holding the contents of each dependency's `src/<name>/`. The resolution prefers
-a pinned version while it still satisfies the manifest, a path dependency is
-loaded where it lives, and a registry dependency comes from `$OSKEL_REGISTRY`.
+a pinned version or commit while it still satisfies the manifest, a path
+dependency is loaded where it lives, a registry dependency comes from
+`$OSKEL_REGISTRY`, and a Git dependency is cloned under `.oskel/git/<name>`
+with the host `git` command.
 
 `oskelp.oskl_suite` runs the package's own suite through the native image;
 `oskelp.oskl_native` rebuilds the same program with `oskel build --mode hosted`
 and runs the suite through that image where the AOT backend can run; and
 `oskelp.end_to_end` drives the image through the whole user workflow -- a
-path dependency, a published registry dependency, `--locked`, `update`,
+path dependency, a Git dependency (a tag, a moving branch, `--locked` and
+`update`), a published registry dependency, `--locked`, `update`,
 `update --precise`, `yank`, `outdated`, `metadata`, `bench`, the build cache, a
 two-member workspace with its error paths, annotation processors (the model,
 the generated modules, the stale-output refresh, the failure paths and
@@ -1008,12 +1069,13 @@ the default entry and the dependency load errors.
 |----------|---------|
 | `OSKEL` | Path to the `oskel` binary (default: `PATH`). |
 | `OSKELC` | Path to the `oskelc` binary (default: `PATH`). |
-| `OSKELLD` | Path to the `oskelld` linker `--linker own` drives (default: beside `$OSKELC`/`$OSKEL`, then `PATH`). |
+| `OSKELLD` | Path to the `oskelld` linker the default `auto` and `--linker own` drive (default: beside `$OSKELC`/`$OSKEL`, then `PATH`). |
 | `OSKELP_SOURCE_DIR` | Fallback launcher only: overrides the directory holding the Oskel `oskelp` sources. The native image uses no source tree. |
 | `OSKEL_FMT` | Path to `oskel-fmt` (default: beside `$OSKELC`/`$OSKEL`, then `PATH`). |
 | `OSKEL_MODULE_ROOT` | Overrides the module root for `oskel`/`oskelc`; `oskelp` sets it to `<project>/src`. |
 | `OSKEL_PACKAGES` | The installed-packages root; `oskelp` sets it to `<project>/.oskel/deps`. |
 | `OSKEL_REGISTRY` | The local registry root: `<root>/<name>/<version>/`. Required by a registry dependency, by `add` without `--version`, by `outdated`, by `update --precise`, and by `publish` unless `--registry` is given. |
+| `GIT` | The Git executable used by a Git dependency (default: `git` on `PATH`). Git is not needed by a project without one. |
 
 `OSKEL_MODULE_ROOT` and `OSKEL_PACKAGES` are the two compiler-side hooks the
 tool relies on. Both engines go through `resolverFor`, so the VM and the AOT
@@ -1036,8 +1098,15 @@ identically.
 
 - A local registry directory only (`$OSKEL_REGISTRY`); no network registry or
   signatures. Registry entries carry a SHA-256 content hash in `oskel.lock`.
-- A flat package namespace: one version per package name. The resolver does
-  not backtrack; two incompatible requirements for one name are an error.
+- A Git dependency must be an Oskel project at the repository root; a
+  subdirectory of a monorepo and Git submodules are not supported yet. Git
+  dependencies need the host `git` executable and network access for the
+  first clone; the pinned commit is reused offline. A Git URL that names a
+  local path is not portable when the package is published; use a URL a
+  consumer can reach.
+- A flat package namespace: one version per package name, from one location.
+  The resolver does not backtrack; two incompatible requirements for one name,
+  or two repositories providing it, are an error.
 - A published package cannot keep a path dependency, including a dependency
   on another workspace member.
 - One build profile: the executable is `target/<name>`, and
@@ -1045,13 +1114,14 @@ identically.
   profile, because the AOT backend has no optimization level to select. Read
   this as "there is one profile", not "the release profile is missing"; see
   [Build profiles](#build-profiles).
-- `--linker own` compiles to a relocatable object and closes it with `oskelld`,
+- The own linker compiles to a relocatable object and closes it with `oskelld`,
   which resolves libc and libm itself. It exists for Linux x86-64, Windows
   x86-64 and macOS (x86-64 and arm64); a Linux arm64 host is refused by the
-  linker. A program that needs a bundled or extra library (the UI and TLS
-  runtimes, a socket library on Windows) must build with `--linker host`,
-  because only the compiler's own link step adds those libraries; the
-  own-linker path reports the unresolved symbol instead.
+  linker. On x86-64 it is the default, with the host linker as the fallback; a
+  program that needs a bundled or extra library (the UI and TLS runtimes, a
+  socket library on Windows) builds through that fallback. `--linker host`
+  skips the own attempt, and `--linker own` reports the unresolved symbol
+  instead of falling back.
 - No expected-failure tests or parallel test execution; a test is a `@Test`
   function or a whole file that exits `0`.
 - Annotation processing runs in rounds (up to eight) and a generated module may

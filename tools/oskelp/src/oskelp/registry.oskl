@@ -180,7 +180,7 @@ fn publish(package: map, registry: string): map {
     if (name == package.name) {
       return {ok: false, error: "cannot publish a package that depends on itself", exit: 1};
     }
-    if (package.deps[name].kind != "registry") {
+    if (package.deps[name].kind == "path") {
       return {
         ok: false,
         error: "cannot publish '${package.name}' with path dependency '${name}'; publish it and depend on a version",

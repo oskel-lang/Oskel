@@ -10,6 +10,28 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`oskelp` reports its build phases and drives the own linker by default.**
+  A build without an explicit `--target` is hosted, and on x86-64 `oskelp`
+  emits a relocatable object with `oskelc --emit-object` and closes it with
+  `oskelld`, falling back to the host linker when the own linker cannot resolve
+  a bundled library. `oskelp build`, `run --native`, `test --native` and
+  `bench --native` print `resolving dependencies`, `compiling ...`,
+  `linking ...` and `built ...` instead of staying silent until they exit;
+  `run` keeps its stdout for the program and sends the progress to stderr.
+  `--linker host` and `--linker own` force one path, and `--verbose` adds the
+  command lines, timings and input count. `--mode freestanding` and an explicit
+  `--target` keep the engine's own default.
+- **`oskelp` consumes any Oskel Git repository as a library.** A dependency
+  may be `{ git = "<url>", tag = "..." }` (or `branch`/`rev`), or a repository
+  URL string, and `oskelp add <name> --git <url> [--tag|--branch|--rev]`
+  writes it. The repository is cloned under `.oskel/git/<name>`, its root must
+  carry `oskel.toml`, and `oskel.lock` pins the resolved commit as
+  `git+<url>[?tag=...|?branch=...|?rev=...]#<commit>`. A normal build keeps
+  that pin while a branch moves; `oskelp update` fetches the ref again and
+  moves it, and `--locked` rejects a changed source. A failed clone, an
+  unknown ref or a repository without a manifest leaves `oskel.toml`
+  untouched. Git is the only network operation the tool performs; the registry
+  remains local.
 - **`oskelp fmt`.** The project manager now formats every `.oskl` source in a
   package -- `src/`, `tests/`, `benches/`, annotation processors and any other
   source directory -- with `oskel-fmt`, in place or with `--check` to report the

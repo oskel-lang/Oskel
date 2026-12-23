@@ -44,7 +44,7 @@
           _arguments '--name=[package name]:name:' '--vcs=[version control]:vcs:(none git)' '*:directory:_files -/'
           ;;
         add)
-          _arguments '--version=[version requirement]:requirement:' '--path=[path dependency]:directory:_files -/' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files' '*:dependency:'
+          _arguments '--version=[version requirement]:requirement:' '--path=[path dependency]:directory:_files -/' '--git=[Git repository URL]:url:' '--rev=[Git commit or revision]:revision:' '--tag=[Git tag]:tag:' '--branch=[Git branch]:branch:' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files' '*:dependency:'
           ;;
         remove)
           _arguments '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files' '*:dependency:'
