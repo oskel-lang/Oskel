@@ -1,0 +1,9 @@
+#compdef oskel-fmt
+# zsh completion for oskel-fmt
+
+_arguments \
+  '(-h --help)'{-h,--help}'[print this help and stop]' \
+  '--version[print the version and stop]' \
+  '(-w --write)'{-w,--write}'[rewrite the files in place]' \
+  '--check[report the files that would change]' \
+  '*:file:_files -g "*.oskl"'

@@ -581,6 +581,57 @@ the ones that only ever had a one-line record.
     prologue parks it in, on both paths, and the sink no longer moves it into
     `x22` -- the globals base the abandoned frame hands the resume. (closed).
 
+50. **[P2] Non-string map *method* keys are not lowered by the arm64 backend.**
+    The literal/index half has landed: `INDEX`/`SETTABLE` on a map call the
+    arm64 `oskel_map_key` helper, which renders a non-string key through `str`
+    (so `{1: ...}` and `{"1": ...}` name one entry) and escapes a string that
+    begins with the tag byte as `\x01s`, exactly as the x86-64
+    `oskel_map_key_literal` does. What is left is the method form: `has`,
+    `get`, `set` and `delete` take a **type-tagged** key on x86-64 and
+    WebAssembly and compare the value in the VM (`hasTyped`), so `m.has(1)` is
+    false for a map whose key is the string `"1"` on every engine. The arm64
+    backend binds no map method at all today, which is item 56's gap: a map
+    method is only reachable once `member_get`/`bound_call` exist, and the
+    tagged key is one of the bodies those helpers dispatch to. Closed when the
+    method half runs on `arm64-macos-aapcs64` with the VM's answers.
+    (closed). The `member_get`/`bound_call` pair item 56 asked for landed and
+    the type-tagged key is one of the bodies it dispatches to: a map method now
+    takes the tagged key while `m[1]` still canonicalises, on every engine.
+    `tests/native_build_arm64.oskl` covers `has(1)`/`has("1")`, `get` after a
+    `set` and a `set` on an empty map, so the VM, the x86-64 image and an arm64
+    image are compared on the shape.
+
+56. **[P2] The arm64 backend has no bound-method surface beyond the inlined
+    string fast path.**
+    `GETTABLE` in `arm64_lower.cpp` answers `length`, `byteLength`, the index
+    forms and (for a map) `clone`; every other member name reaches the VM's
+    `type 'array' has no member 'push'`, so `let f = xs.push` fails on
+    `arm64-macos-aapcs64`. A fused `xs.push(1)` is worse: `fusedMemberCalls`
+    elides the pair's `GETTABLE` and the inlined `CALL` dispatches only a
+    string receiver (the nineteen string methods), a class instance (its field
+    and method tables) and a plain map's own entry, so an array method -- and
+    the five string names the fast path does not inline
+    (`byteAt`, `byteIndexOf`, `byteSlice`, `parseIntAt`, `parseDoubleAt`) --
+    reaches the same refusal. Both fail cleanly with the VM's sentence and
+    exit 70, never a mis-compiled image. The target is on
+    the CLI (`--target macos-arm64`), so this is a shape a user can hit today.
+    Unblocked by an arm64 `member_get`/`bound_call` pair over
+    `native/methods.h` -- the two runtime helpers the x86-64 backend already
+    emits -- so the fast path stays a fast path and every other name falls back
+    to the generic call instead of failing. Item 50's remaining half (the
+    type-tagged map method keys) is one of the bodies those helpers dispatch
+    to, so it closes with this item. The HTTPS fixture is therefore registered
+    only on x86-64: `std.http.client` also needs `args()` and the pointer and
+    socket builtins, which is the same arm64 surface gap.
+    (closed). The arm64 backend emits `member_get`/`bound_call` over
+    `include/native/methods.h`, so every array, map, string and range method
+    binds -- as a value (`let f = xs.push`) and through the fused call -- and
+    the fast paths stay fast. `tests/native_build_arm64.oskl` covers
+    `sort(less)`, `sorted`, `sum`, a method read as a value, `map` with a named
+    callback, the five string accessors the fast path does not inline and the
+    type-tagged map methods, on the VM, the x86-64 image and an arm64 one. The
+    remaining arm64 gap is the struct/callback/C-variadic extern thunk.
+
 ### 8. GC (`src/core/gc.cpp`)
 
 5. **[P2]** `gcCollectIfNeeded` under `OSKEL_GC_STRESS` collected at
@@ -1058,6 +1109,8 @@ numbers are stable and never reused.
 - #49 — The AOT arena reclaims: the frame rewind, the implicit loop mark, `arenaMark()`/`arenaRelease()` behind `std.mem.scoped` and a mark-and-sweep collector on every target (1.08 GB -> ~10 MB on a 1M-line scan); design record in `docs/phase14-arena-design.md`. (closed).
 - #66 — An arm64 image that read `pcall` faulted at the end of the program: the handler record lived in `x23` across `oskel_call`, which preserves only `x29`/`x30`, so `free` released a stale pointer; it is reloaded from its frame slot now. (closed).
 - #68 — Lowering `native_build_ui.oskl` took 35 s: `CodeGen::bind` rescanned every pending fixup (now a per-label chain) and `checkedGlobalReads` kept a string set per instruction (now a bitset); 35 847 ms -> 1 722 ms with a byte-identical object. (closed).
+- #50 — Non-string map *method* keys: the arm64 `member_get`/`bound_call` pair landed and a map method takes the x86-64/WebAssembly type-tagged key (`m.has(1)` is false for the key `"1"`, and `m[1]` still canonicalises), compared with the VM in `native_build_arm64`. (closed).
+- #56 — The arm64 backend's bound-method surface: `member_get`/`bound_call` over `native/methods.h` bind every array, map, string and range method, as a value and fused, so `sort`/`sorted`/`sum`, the string accessors the fast path skips and the tagged map keys all answer the VM's values; the struct/callback/variadic thunk is the remaining gap. (closed).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 

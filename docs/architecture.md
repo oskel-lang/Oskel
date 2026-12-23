@@ -937,12 +937,16 @@ exit-65 refusal rather than an incomplete image.
 - The four bit casts are bound: a Float/Double slot's payload is its binary64
   pattern, so `doubleBits`/`bitsDouble` are tag changes and
   `floatBits`/`bitsFloat` narrow to binary32 and widen back around `fmov`.
-- **Still missing:** the pointer builtins (`cstring`/`buffer`/`loadByte`/
-  `storeByte`/`intToPtr`/...), which `std.mem`, `std.clib` and `std.ffi` need;
-  the bound-method surface beyond the inlined string
-  fast path (which is also what the type-tagged map method keys need), the
-  source-position tracking the x86-64 image carries and the
-  struct/callback/variadic half of the AAPCS64 extern thunk. The `-r`
+- The pointer builtins (`cstring`/`buffer`/`bufferPtrAt`/`loadByte`/
+  `storeByte`/`intToPtr`/`ptrToInt`/`free`), `arenaMark`/`arenaRelease`,
+  classes with inherited methods and the whole bound-method surface over
+  `member_get`/`bound_call` are lowered, as is `pcall`; a map *method* takes
+  the type-tagged key the other engines use. A runtime error names its source
+  position (`oskel: FILE:LINE:COL:`).
+- **Still missing:** the struct/callback/C-variadic half of the AAPCS64 extern
+  thunk (§6 item 30), a bulk-string builder for `join` and a large container's
+  `repr` (§6 item 70), the source snippet and bounded `stack trace:` of a
+  runtime error, and the arm64 library block (§6 item 28). The `-r`
   relocatable merge is arch-agnostic -- it carries each relocation with the
   type, pcrel bit and length it read, and only the header's CPU fields name the
   arch -- so an arm64 object merges and relinks like an x86-64 one. A shape the
@@ -954,7 +958,8 @@ exit-65 refusal rather than an incomplete image.
 
 The plan is [`phase10-arm64-design.md`](phase10-arm64-design.md); the live gap
 list is the ARM64 paragraph of [`BACKLOG.md`](BACKLOG.md) §6 item 30, with the
-map-key and library-block gaps in items 50 and 28.
+thunk gap in item 30, the library block in item 28 and the bulk-string builder
+in item 70.
 
 ---
 

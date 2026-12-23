@@ -504,9 +504,9 @@ fn _inputCount(depsFile: string): int {
 
 // The compiler invocation: the backend prefix (`oskelc` has none, `oskel build`
 // is one), the entry, the output and the flags that describe this build.
-fn _compilerArguments(tool: map, package: map, output: string, target: string, mode: string, linker: string, emit: string, header: string, depsFile: string): array {
+fn _compilerArguments(tool: map, source: string, output: string, target: string, mode: string, linker: string, emit: string, header: string, depsFile: string): array {
   let arguments = tool.prefix.slice();
-  arguments.push(package.entry);
+  arguments.push(source);
   arguments.push("-o");
   arguments.push(output);
   if (target != "") {
@@ -619,7 +619,7 @@ fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: st
   let start = clock();
   let environment = project.environment(package, depsDir);
   let output = ownLink ? object : binary;
-  let arguments = _compilerArguments(tool, package, output, target, mode, ownLink ? "" : linker, ownLink ? "object" : emit, header, depsFile);
+  let arguments = _compilerArguments(tool, package.entry, output, target, mode, ownLink ? "" : linker, ownLink ? "object" : emit, header, depsFile);
   if (request.verbose) {
     print("oskelp: ${project.describe(tool.program, arguments, environment)}");
   }
@@ -805,8 +805,8 @@ fn _display(ws: map, package: map, file: string): string {
 }
 
 /** Runs the test files, one process per case. */
-fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string, locked: bool, packageName: string): int {
-  let prepared = _prepareProject(manifestPath, locked, true, false);
+fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string, locked: bool, packageName: string, request: map): int {
+  let prepared = _prepareProject(manifestPath, locked, true, request.verbose);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -862,8 +862,7 @@ fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: s
           filtered = filtered + 1;
           continue;
         }
-        write("test ${display} ... ");
-        let code = _runOne(file, path.join(binaryDir, base + project.executableSuffix()), nativeMode, target, mode, engine, environment, package.dir);
+        let code = _testOne(file, path.join(binaryDir, base + project.executableSuffix()), nativeMode, target, mode, engine, environment, package.dir, request, display);
         if (code == 0) {
           print("ok");
           passed = passed + 1;
@@ -878,14 +877,13 @@ fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: s
           filtered = filtered + 1;
           continue;
         }
-        write("test ${display}::${name} ... ");
         let runner = path.join(binaryDir, base + "." + name + ".oskl");
         var source = fs.readText(file);
         if (len(source) > 0 && source[len(source) - 1] != "\n") {
           source = source + "\n";
         }
         fs.writeText(runner, source + name + "();\n");
-        let code = _runOne(runner, path.join(binaryDir, base + "." + name + project.executableSuffix()), nativeMode, target, mode, engine, environment, package.dir);
+        let code = _testOne(runner, path.join(binaryDir, base + "." + name + project.executableSuffix()), nativeMode, target, mode, engine, environment, package.dir, request, display + "::" + name);
         dirs.remove(runner);
         if (code == 0) {
           print("ok");
@@ -910,39 +908,77 @@ fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: s
   return failed == 0 ? 0 : kTestsFailed;
 }
 
-// Compiles `source` to `binary` with the project's compiler and answers its
-// exit code. `bench` needs the two halves apart, because it runs one image
-// several times.
-fn _compile(source: string, binary: string, target: string, mode: string, environment: map, cwd: string): int {
+// Compiles one test or benchmark to `binary`, reporting the phase like a
+// project build. `--linker own` emits a relocatable object and closes it with
+// `oskelld`, so a test image uses the same two phases as `oskelp build`.
+fn _compile(source: string, binary: string, target: string, mode: string, environment: map, cwd: string, request: map, label: string): int {
   let tool = project.compiler();
   if (!tool.ok) {
     report(tool.error);
     return kFailure;
   }
-  let arguments = tool.prefix.slice();
-  arguments.push(source);
-  arguments.push("-o");
-  arguments.push(binary);
-  if (target != "") {
-    arguments.push("--target");
-    arguments.push(target);
+  let linker = request.linker == "host" ? "" : request.linker;
+  let ownLink = linker == "own";
+  var linkerProgram = "";
+  if (ownLink) {
+    linkerProgram = project.findTool("oskelld");
+    if (linkerProgram == "") {
+      report("cannot find 'oskelld'; set $OSKELLD or put it on PATH");
+      return kFailure;
+    }
   }
-  if (mode != "") {
-    arguments.push("--mode");
-    arguments.push(mode);
+  let object = ownLink ? binary + project.objectSuffix(target) : "";
+  let output = ownLink ? object : binary;
+  var line = "compiling ${label} (target ${_targetLabel(target)}, mode ${_modeLabel(mode)}";
+  if (ownLink) {
+    line = line + ", object";
   }
-  return project.run(tool.program, arguments, environment, cwd);
-}
-
-fn _runOne(source: string, binary: string, nativeMode: bool, target: string, mode: string, engine: string, environment: map, cwd: string): int {
-  if (!nativeMode) {
-    return project.run(engine, [source], environment, cwd);
+  print(line + ")");
+  let start = clock();
+  let arguments = _compilerArguments(tool, source, output, target, mode, ownLink ? "" : linker, ownLink ? "object" : "", "", "");
+  if (request.verbose) {
+    print("oskelp: ${project.describe(tool.program, arguments, environment)}");
   }
-  let code = _compile(source, binary, target, mode, environment, cwd);
+  var code = project.run(tool.program, arguments, environment, cwd);
   if (code != 0) {
+    report("the compiler exited with status ${code}");
     return code;
   }
-  return project.run(binary, [], environment, cwd);
+  if (request.verbose) {
+    print("oskelp: compiled ${path.relative(cwd, output)} in ${_millis(clock() - start)} s");
+  }
+  if (ownLink) {
+    print("linking ${path.relative(cwd, binary)} (own linker)");
+    let linkStart = clock();
+    let linkArguments = [object, "-o", binary, "--target", target == "" ? project.hostTarget() : target];
+    if (request.verbose) {
+      print("oskelp: ${project.describe(linkerProgram, linkArguments, {})}");
+    }
+    code = project.run(linkerProgram, linkArguments, {}, cwd);
+    if (code != 0) {
+      report("the own linker exited with status ${code}; a program that needs a bundled or extra library must build with '--linker host'");
+      return code;
+    }
+    if (request.verbose) {
+      print("oskelp: linked ${path.relative(cwd, binary)} in ${_millis(clock() - linkStart)} s");
+    }
+  }
+  return 0;
+}
+
+// The compile phase of a native test runs before its `test <name> ...` line,
+// so the progress line does not split that line from its result.
+fn _testOne(source: string, binary: string, nativeMode: bool, target: string, mode: string, engine: string, environment: map, cwd: string, request: map, label: string): int {
+  if (nativeMode) {
+    let code = _compile(source, binary, target, mode, environment, cwd, request, label);
+    write("test ${label} ... ");
+    if (code != 0) {
+      return code;
+    }
+    return project.run(binary, [], environment, cwd);
+  }
+  write("test ${label} ... ");
+  return project.run(engine, [source], environment, cwd);
 }
 
 // A millisecond count with two decimals, the shape the reference prints with
@@ -962,8 +998,8 @@ fn _millis(value: double): string {
 // wall-clock time of `iterations` runs. A benchmark is a whole program, so the
 // time includes interpreter or binary startup, exactly as in the reference.
 /** Times the benchmark files. */
-fn commandBench(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string, locked: bool, iterations: int, packageName: string): int {
-  let prepared = _prepareProject(manifestPath, locked, true, false);
+fn commandBench(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string, locked: bool, iterations: int, packageName: string, request: map): int {
+  let prepared = _prepareProject(manifestPath, locked, true, request.verbose);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -1007,7 +1043,7 @@ fn commandBench(manifestPath: string, filter: string, nativeMode: bool, target: 
       }
       let binary = path.join(binaryDir, _binaryName(benchDir, file) + project.executableSuffix());
       if (nativeMode) {
-        let compile = _compile(file, binary, target, mode, environment, package.dir);
+        let compile = _compile(file, binary, target, mode, environment, package.dir, request, display);
         if (compile != 0) {
           print("bench ${display} ... FAILED (compile exit ${compile})");
           failed = failed + 1;

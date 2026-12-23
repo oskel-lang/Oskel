@@ -45,8 +45,10 @@ needs the bundled SDL3 and Skia libraries.
   `node:fs` and WASI preopens); bare metal and a browser host reject a use by
   name.
 - `args()` is available where the entry point receives an argument vector:
-  Linux freestanding and hosted, and Windows hosted. The freestanding Windows
-  image has no command line. `memSize()` is bare-metal only.
+  every hosted image, the Linux freestanding `_start` (it reads the initial
+  stack) and the freestanding Windows image (its entry point parses the process
+  command line with `__getmainargs`). Only a bare-metal boot has no command
+  line. `memSize()` is bare-metal only.
 - `std.ui` is pure Oskel and portable. `std.ui.window` needs the bundled SDL3
   and Skia bridge and therefore a hosted build.
 - `std.database` is pure Oskel and portable; its drivers are host bindings.

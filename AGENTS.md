@@ -388,8 +388,10 @@ what is not true rather than reporting it as a caveat:
   `openssl s_server` on the VM and the hosted image, and
   `tests/run_tls_server_case.py` runs the Oskel TLS server against a Python TLS
   client, both on x86-64; the arm64 macOS runner only builds the bundle,
-  because the arm64 lowering still lacks the HTTP client's
-  `args`/pointer/socket surface (BACKLOG §6 item 56). A release build must keep
+  because `oskel.build_hosted_http_client`/`_server` are registered for x86-64
+  (the fixtures compile for both arm64 destinations now, in
+  `oskel.arm64_tls_objects`, but nothing executes them under
+  `qemu-aarch64` -- BACKLOG §6 item 71). A release build must keep
   the static OpenSSL, because a shared one adds the `.so.3`/`.dylib` files the
   bundle then has to carry by SONAME.
 - A host binding (`native fn`, `extern "C"`) and `var x = x;` both compile to
@@ -2266,7 +2268,7 @@ corpus are clean.
   `contains` (the membership helper with the receiver as the haystack),
   `indexOf` (value equality through `oskel_eq`) and `join` (each item through
   `str`, so a nested array renders and a string stays bare; the pieces go
-  through `oskel_concat`, which makes a large join quadratic -- item 56). An
+  through `oskel_concat`, which makes a large join quadratic -- §6 item 70). An
   `insert`/`removeAt` index outside the array raises the VM's own
   `insert() index out of range (length N)`, assembled from a prefix blob, the
   rendered length and `)`. The copying methods answer a fresh array and never
@@ -2295,10 +2297,10 @@ corpus are clean.
   the callee preserves: `emitToStr` copied through x23/x24 without saving them,
   which truncated every `map`/`reduce` whose callback built a string (the loop
   state was overwritten), so it now saves the pair. `sort`/`sorted`/`sum` are
-  still missing, as is the bound-method surface beyond the inlined string fast
-  path (item 56), which is also what the type-tagged map *method* keys need
-  (item 50) and the struct/callback/variadic half of the extern thunk
-  (item 28); the `-r` merge itself works -- `linkRelocatableMachO` re-emits
+  lowered like every other method (§6 items 50 and 56, closed), as are the
+  type-tagged map *method* keys; what remains is the struct/callback/variadic
+  half of the extern thunk (item 30) and the quadratic bulk-string rendering
+  (item 70); the `-r` merge itself works -- `linkRelocatableMachO` re-emits
   each relocation with the type, the pcrel bit and the length the input
   carried, so a `BRANCH26`, a `PAGE21`/`PAGEOFF12` pair or an `UNSIGNED` word
   survives unchanged, and `testArm64Relocatable` links a merged object into an
@@ -2313,9 +2315,8 @@ corpus are clean.
   inside a container (the VM's `repr` form) and bare at the top level
   (`print`'s display form), and a value past depth 8 renders `...`, which is
   what keeps a nest finite without a collector-aware cycle check. The pieces
-  are joined with `oskel_concat`, so a large container is quadratic --
-  acceptable while the backend has no string builder, and the reason a
-  `join`-shaped workload must not be pointed at an arm64 image yet. The map key
+  are joined with `oskel_concat`, so a large container is quadratic -- §6 item
+  70 tracks the string builder that both this and `join` need. The map key
   is the entry's *canonical* key: the arm64 map stores no second copy of the
   original, and a string key's canonical form is the text itself.
 - The multi-object e2e helper is an `OBJECT` library compiled with

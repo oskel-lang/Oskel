@@ -18,10 +18,10 @@ The language surface this reference documents is implemented on the development 
 | FFI with C (PHASE 6.6) | ✅ | 🔶 `--mode hosted` only, because a freestanding image has no host to resolve a symbol against (§16); scalars, `cstring`/`ptr`, structs by value, C variadics and callbacks on x86-64 (PHASE 7f, §4.5) |
 | `asm fn` (PHASE 13) | ✅ | 🔶 x86-64 AOT only; the VM traps and WebAssembly rejects a used declaration |
 | Safe memory (`std.mem`, PHASE 14.1–14.3) | ✅ `Buffer`/`Span`/`CString`, `Reader`/`Writer`, `f32`/`f64` accessors and the borrowed `ptrAt`/`Span.ptr` boundary | ✅ pure Oskel over the pointer and bit-cast builtins; WebAssembly too |
-| Dynamic FFI (`std.ffi`, BACKLOG §6 item 46) | ✅ `dlopen`/`dlsym`/`cfn` and the named layer over them (§12.8.4) | ⚠️ `dlopen`/`dlsym` in a **hosted** image (Linux, macOS x86-64, Windows); `cfn`, a freestanding image and WebAssembly get the dedicated refusal (exit 65) |
+| Dynamic FFI (`std.ffi`, BACKLOG §6 item 46) | ✅ `dlopen`/`dlsym`/`cfn` and the named layer over them (§12.8.4) | ✅ all three in a **hosted** image (Linux, macOS x86-64, Windows; a `cfn` signature must be a string constant); a freestanding image, WebAssembly and arm64 do not bind the loader (exit 65 / 70) |
 
 | Error values, `pcall`, `try`/`catch`, unions, `@MustUse`, `@Deprecated` (PHASE 6.7) | ✅ | ✅ `error` values, `try`/`catch` and `pcall` (PHASE 7c.5c/7c.5d); a raised error with no active `pcall` exits 70 |
-| JIT (PHASE 8) | 🔶 integer leaf protos (slices 1-4) | — (never) |
+| JIT (PHASE 8) | 🔶 scalar leaf protos and loops over `nil`/`bool`/`int`/`float`/`double` (slices 1-8) | — (never) |
 
 ## Table of contents
 
@@ -599,10 +599,12 @@ let x = 1;
 
 ### 4.5 Type annotations
 
-Oskel is dynamically typed, but a declaration, a parameter or a return value may
-carry an optional type annotation. Annotations are **compile-time metadata**:
-the compiler checks them and then erases them, so the bytecode is identical
-with or without them and the VM never sees a type.
+A value carries its type at run time, so the value model stays dynamic, but the
+signature rule makes types explicit: a named `fn` must spell its parameter and
+return types, and `any` is the one dynamic type. A declaration, a parameter or a
+return value carries that type annotation, and an annotation is
+**compile-time metadata**: the compiler checks it and then erases it, so the
+bytecode is identical with or without it and the VM never sees a type.
 
 The declared types do not disappear completely, though: the parameter and return
 types of every function travel in a side table of the compiled image
@@ -3554,10 +3556,13 @@ also names the module that declares it, so a processor reads that module's model
 for the fields. `docs/annotations.md` documents the schema. The query lowers nothing and writes no binary, so it cannot change
 what the program does.
 
-One limit is deliberate today: there is no `oskelp` step that runs a processor
-automatically, so a tool consumes the model itself. It does not change the
-metadata contract and can be lifted without the bytecode learning about
-annotations.
+The model is also what `oskelp` feeds the project's annotation processors: a
+package declares them in `[annotations]` and every compiling command builds the
+model, runs each processor in rounds (a module one processor generates is an
+ordinary module of the next round, up to eight rounds) and re-collects the model
+after each one. A standalone tool still consumes the query directly. The
+metadata contract does not change: the bytecode still carries no annotation
+data, and the processing runs before the compile.
 
 `@Test` is a built-in annotation, like `@MustUse` and `@Deprecated`, and the
 name `Test` is reserved. It marks a top-level function with no parameters and a
@@ -4420,12 +4425,16 @@ malformed signature, a null address — which `pcall` can recover from.
 Three limits are deliberate. A library is never unloaded: a bound function keeps
 the code mapped for the life of the process, and there is no `dlclose`. A native
 image resolves its C symbols at link time, so a **hosted** image asks the host
-for the loader: `dlopen` and `dlsym` are seeded there (Linux, macOS x86-64 and
-Windows), and `dlopen(nil)`/`dlsym` behave exactly as they do in the VM. A
-freestanding image and WebAssembly reject the two names with a message pointing
-at `extern "C"`. `cfn` is rejected everywhere, because the call thunk needs the
-prototype at compile time — declare the function in an `extern "C"` block
-instead (BACKLOG §6 item 46). And on Windows
+for the loader: `dlopen`, `dlsym` and `cfn` are all seeded there (Linux, macOS
+x86-64 and Windows), and `dlopen(nil)`/`dlsym` behave exactly as they do in the
+VM. `cfn` needs a prototype the compiler can turn into a thunk, so the
+signature must be one of the program's string constants (a literal, even when
+it is held in a variable -- which call site passes it is a run-time decision);
+a prototype *built* at run time has no thunk in an image and reports that,
+while the VM, which resolves the thunk at run time, still accepts it, and an
+`extern "C"` declaration is the way to bind such a prototype. A
+freestanding image and WebAssembly reject the three names with a message
+pointing at `extern "C"`. And on Windows
 only an *exported* symbol of a loaded module can be found: `dlopen(nil)` walks
 the process image, `kernel32.dll`, the CRT and every loaded module, so a
 function the host's CRT keeps internal — anything in a statically linked image,
@@ -4457,12 +4466,9 @@ error, which names the path, the symbol or the signature; `openOrNil`,
 `symbolOrNil` and `has` answer `nil`/`false` instead, so a version probe costs
 no `pcall`. `isNull`, `address` and `pointer` round-trip a handle through an
 integer, and `pointer(0)` is `nil` because `intToPtr(0)` is `nil` in this
-engine. The module inherits the limit above: `import std.ffi;` makes the
-program a development-engine program, and `oskel build` rejects it on every
-target, hosted included, as it rejects the three builtins. That limit is
-scheduled to shrink for a **hosted** image only: `dlopen`/`dlsym` first, then
-`cfn` for a signature written as a literal (BACKLOG §6 item 46). Freestanding
-and WebAssembly keep the refusal.
+engine. The module works wherever the three builtins do: the VM and a **hosted**
+image (Linux, macOS x86-64 and Windows), on x86-64. A freestanding image,
+WebAssembly and an arm64 image do not bind the loader (BACKLOG §6 item 46).
 
 ### 12.9 JSON
 
@@ -7418,6 +7424,17 @@ oskelc --list-tests <f>    lists the file's top-level @Test functions
 | `--link-object <file>` | Extra object or `ar` archive for the hosted link (repeatable). Requires `--mode hosted`; not with `--emit-object`. |
 | `--linker <name>` | How a hosted build is closed: `host` (default, `$CC`) or `own` (the project's linker, x86-64 Linux, Windows and macOS). |
 | `--emit-object` | Writes the hosted relocatable object instead of an executable (the input of `oskelld`). |
+| `--emit-shared` | Closes that object into a shared library instead (`$CC -shared`, `-dynamiclib` or `cl /LD`). |
+| `--emit-header <file>` | Writes the C header for the `export fn` entry points; needs `--emit-object` or `--emit-shared`. |
+| `--static-ui` | Links the static UI bundle (SDL3 and the merged Skia shim) into the image instead of the shared runtime. |
+| `--subsystem <name>` | The Windows image's subsystem, `windows` (no console) or `console` (hosted only). |
+| `--deps-file <file>` | Writes every file the build read, one absolute path per line (`oskelp` uses it for its cache). |
+| `--emit-docs` | With `-c`: embeds the documentation model in the image, so `--docs-json` reads it back without the source. |
+| `--docs-json <file>` | Front-end query: writes the documentation model as JSON (source or a `.oskc` that carries it). |
+| `--annotations-json <file>` | Front-end query: writes the annotations model as JSON (see §7.8). |
+| `--dump-liveness <file>` | Debug query: the registers live at each instruction. |
+| `--dump-register-plan <file>` | Debug query: the allocation those live sets give. |
+| `--emit-ir <file>` | Debug query: the AOT IR (`--promote`, `--optimize`, `--slots`); nothing is emitted. |
 | `--no-jit` | Disables the JIT (development engine only). |
 | `--binary-stdio` | Leaves stdout and stderr untranslated on Windows, so a tool whose output is compared byte for byte (`bindgen`) emits LF. A no-op elsewhere. |
 | `--` | End of options; the next argument is the file. |
@@ -7667,8 +7684,22 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 
 ## 16. Known limitations
 
-- Dynamic typing. The `oskel` executable compiles source to bytecode and runs it on the register-based VM; the AST is never executed. The compiler and the VM implement the whole language surface this reference documents (PHASE 6 and its 6.5/6.6/6.7 additions).
-- The JIT covers only a narrow integer subset, and only in the development engine. `oskel` (a script run, `-e` and the REPL) compiles a *leaf* function whose body only manipulates `nil`/`bool`/`int` to native x86-64 the first time it is called (PHASE 8, slices 1-4: constant folding, strength reduction, compare-branch fusion and web-based register allocation with copy coalescing). Everything else keeps running on the interpreter, so results never change, and `oskel build` and the generated binary never contain the JIT. `oskel --no-jit` disables it.
+- Typing. A value still carries its type at run time, and `any` is the only
+  dynamic type the signature rule allows; every named `fn` must spell its
+  parameter and return types, and the rule is on by default (`any` is the
+  escape, and `// oskel: loose-types` / `--loose-types` keep a file that
+  predates it compiling). The `oskel` executable compiles source to bytecode and
+  runs it on the register-based VM; the AST is never executed. The compiler and
+  the VM implement the whole language surface this reference documents (PHASE 6
+  and its 6.5/6.6/6.7 additions).
+- The JIT covers a scalar subset, and only in the development engine. `oskel` (a
+  script run, `-e` and the REPL) compiles a proto over `nil`/`bool`/`int`/
+  `float`/`double` to native x86-64: a loop body on its first call, a leaf after
+  four (PHASE 8, slices 1-8: constant folding, strength reduction,
+  compare-branch fusion, register allocation, float/double promotion and the
+  tiering). Everything else keeps running on the interpreter, so results never
+  change, and `oskel build` and the generated binary never contain the JIT.
+  `oskel --no-jit` disables it.
 - Classes are supported (see §4.7): a `class` declares a named shape with methods, desugared by the parser into a top-level constructor function (a map plus closures capturing an explicit `self`), so it needs no new opcode. A class may extend one parent with `extends` and use `super`/`super.method` (see §4.7.1); the hierarchy is compile-time metadata over the same map shape, so it also needs no new opcode. `interface`/`trait` declarations (see §4.7.2) are compile-time contracts checked by `implements`, with optional default method bodies but no runtime interface value. A `struct` (data only, no methods) is the method-less form (see §4.6). All are named map shapes checked at compile time.
 - No `try`/`catch` *statement* and no catchable exceptions. Error handling is value-based: `nil` (not found), `pcall(fn, ...)` to turn a raised runtime error into a `{ok, value, error}` map (see §13.1), and the error-value operators `try expr` (propagate, Rust's `?`) and `expr catch default` (recover locally, Zig's `catch`, see §13.3). `panic()` is for unrecoverable errors. A raised runtime error is not a value and is not caught by `catch`; use `pcall` for that.
 - Modules use Java-style `import` (see §18). `import` is only allowed at the top level of a module: nesting an import inside a function or block is a compile error. `require` (Lua-style) is dropped — `import` is the only module form. A module is loaded once, eagerly, when the program is compiled, and a cyclic import is a compile error rather than a crash.
@@ -8037,7 +8068,7 @@ there is no package reader and no native-library loader.
 | `myapp` | Native binary (Linux/macOS) | (GraalVM) `.exe` | ✅ |
 | `myapp.exe` | Native binary (Windows) | (GraalVM) `.exe` | ✅ |
 
-**`.oskpkg` format** (ZIP) — planned, not implemented in 0.6.0:
+**`.oskpkg` format** (ZIP) — planned, not implemented (the `-pkg` flag is refused by name with exit 64):
 
 ```text
 myapp.oskpkg
@@ -8072,14 +8103,19 @@ oskel build app.oskc -o app        # the same, through the alias
 | Offset | Size | Field |
 |--------|------|-------|
 | 0 | 4 | Magic `OSKC` |
-| 4 | 4 | Format version (`kOskcVersion`, currently 9) |
+| 4 | 4 | Format version (`kOskcVersion`, currently 11) |
 | 8 | 4 | Reserved flags, must be 0 |
 | 12 | 4 | FFI capability bits the chunk needs (see below) |
 | 16 | 4 | Requirement bits (see below) |
 
 The version is checked on load: an unknown version is refused with exit 65
 rather than misread. Adding an opcode, a constant kind or a field changes the
-layout and therefore the version.
+layout and therefore the version. Version 11 added the optional documentation
+model after the chunk, 10 the two arena-scope opcodes, 9 the assembly explicit
+memory width, 8 the scaled index register and scale, 7 the label definitions
+and operand kind, 6 the channel/thread runtime tables, 5 the resolved callback
+parameter shapes and 4 the proto parameter/return types; 3 added the bodies and
+2 the source path.
 
 **Body**: the root proto, recursively. Each proto writes its name (a `u32`
 length and its bytes), its frame counts, its variadic flag, its instruction
@@ -8120,15 +8156,19 @@ That is what makes an image portable in a meaningful sense: a chunk that passes 
 an arm64 or WebAssembly destination still refuses it instead of lowering code
 that would marshal the wrong registers.
 
-**Requirement bits**: bit 0 needs SDL3, bit 1 needs the Skia shim. They record
-what the chunk needs from the UI backend, which the chunk alone cannot say: the
-Skia bindings use the ambiguous `oskel_` prefix, so scanning `externs` would miss
-them. The writer derives the bits from the modules the compiler loaded, so a
-program that imports `std.ui.window` records both and a plain one records 0.
-The AOT path reads them back and links the same libraries the source path would,
-then runs the same code; a program whose runtime is missing fails with the same
-message and exit 65 on either path instead of producing a binary that cannot
-open a window.
+**Requirement bits**: bit 0 needs SDL3, bit 1 the Skia shim, bit 2 the socket
+binding (`std.internal.net`), bit 3 the C error surface (`std.clib`), bit 4 the
+host shell (`std.os.process`), bit 5 the UI window stack (`std.ui.window`) and
+bit 6 the TLS runtime (`std.internal.tls`). They record what the chunk needs
+from its destination, which the chunk alone cannot say: the Skia bindings use the
+ambiguous `oskel_` prefix, so scanning `externs` would miss them, and a socket
+binding's symbols are the plain libc names (`socket`, `send`, ...) a user
+binding may also declare. The writer derives the bits from the modules the
+compiler loaded, so a program that imports `std.ui.window` records both UI bits
+and a plain one records 0. The AOT path reads them back and links the same
+libraries the source path would, then runs the same code; a program whose
+runtime is missing fails with the same message and exit 65 on either path
+instead of producing a binary that cannot open a window.
 
 **Validation on load.** The loader is a verifier, not a `memcpy`: it rejects a
 bad magic, an unknown version, non-zero reserved flags, a truncated image, a
