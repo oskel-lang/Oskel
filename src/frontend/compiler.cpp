@@ -2888,7 +2888,7 @@ void Compiler::emitEntryPointCall(const BlockStmt& block) {
   }
   if (!params.empty()) {
     const TypeRef& type = params.front().type;
-    if (type.isPresent() && (type.isUnion() || (type.name != "array" && type.name != "any"))) {
+    if (type.isPresent() && (type.isUnion() || (type.name() != "array" && type.name() != "any"))) {
       fail("fn main's parameter must be an array (write 'fn main(args: array)')", entryStmt->line,
            entryStmt->col);
     }
