@@ -33,8 +33,9 @@ fn _usageLines(): array {
   lines.push("                [--manifest-path <file>]");
   lines.push("  oskelp outdated [--manifest-path <file>]");
   lines.push("  oskelp build [--target <name>] [--mode <name>] [--linker host|own]");
-  lines.push("               [--emit-object] [--verbose] [--locked]");
-  lines.push("               [--package <name>] [--manifest-path <file>]");
+  lines.push("               [--emit-object | --emit-shared] [--emit-header <file>]");
+  lines.push("               [--verbose] [--locked] [--package <name>]");
+  lines.push("               [--manifest-path <file>]");
   lines.push("  oskelp run [--native] [--target <name>] [--mode <name>]");
   lines.push("             [--linker host|own] [--verbose] [--locked]");
   lines.push("             [--package <name>] [--manifest-path <file>] [-- <args>...]");
@@ -70,11 +71,14 @@ fn _usageLines(): array {
   lines.push("dependencies in oskel.toml and materialise them under .oskel/deps.");
   lines.push("`--linker own` emits a relocatable object and closes it with oskelld, the");
   lines.push("project's own linker, for a hosted image; `--emit-object` stops at the");
-  lines.push("object, which a C program links against. `--verbose` echoes the compiler");
-  lines.push("and linker command lines and reports the phases and their inputs.");
+  lines.push("object, which a C program links against. `--emit-shared` closes that");
+  lines.push("object into a shared library and `--emit-header <file>` writes its C");
+  lines.push("header. `--verbose` echoes the compiler and linker command lines and");
+  lines.push("reports the phases and their inputs.");
   lines.push("There is one build profile: no --release and no --debug, because the AOT");
-  lines.push("backend has no optimization level to select and target/<name> is the same");
-  lines.push("image either way.");
+  lines.push("backend has no optimization level to select. The executable is");
+  lines.push("target/<name>; --emit-object and --emit-shared choose another artifact");
+  lines.push("from that same profile.");
   lines.push("`oskelp bench` runs the programs under benches/ and reports their best");
   lines.push("wall-clock time; --iterations repeats each one before the best is kept.");
   lines.push("`oskelp metadata` prints the workspace, packages, targets and resolved");
@@ -186,17 +190,45 @@ fn _linker(command: string, parsed: map): string {
   return linker;
 }
 
-// A relocatable object and the own linker need a hosted image: a freestanding
-// image is closed by the emitter and has no linker. An unspecified mode becomes
-// `hosted` for them, so `--linker own` and `--emit-object` work with no flags.
-fn _hostedMode(command: string, parsed: map, linker: string, emitObject: bool): string {
+// `--emit-object` and `--emit-shared` choose the artifact; `--emit-header`
+// annotates a library build, and the own linker only closes executables.
+fn _emit(command: string, parsed: map, linker: string): string {
+  let emitObject = parsed.flags.has("emit-object");
+  let emitShared = parsed.flags.has("emit-shared");
+  if (emitObject && emitShared) {
+    eprint("oskelp ${command}: '--emit-object' and '--emit-shared' are mutually exclusive");
+    exit(64);
+  }
+  let emit = emitObject ? "object" : (emitShared ? "shared" : "");
+  if (cli.value(parsed, "emit-header") != "" && emit == "") {
+    eprint("oskelp ${command}: '--emit-header' requires '--emit-object' or '--emit-shared'");
+    exit(64);
+  }
+  if (emit == "object" && linker == "own") {
+    eprint("oskelp ${command}: '--emit-object' stops at the object; "
+    + "it cannot be combined with '--linker own'");
+    exit(64);
+  }
+  if (emit == "shared" && linker == "own") {
+    eprint("oskelp ${command}: '--emit-shared' requires the host linker; "
+    + "remove '--linker own'");
+    exit(64);
+  }
+  return emit;
+}
+
+// A relocatable object, a shared library and the own linker need a hosted
+// image: a freestanding image is closed by the emitter and has no linker. An
+// unspecified mode becomes `hosted` for them, so `--linker own`,
+// `--emit-object` and `--emit-shared` work with no mode flag.
+fn _hostedMode(command: string, parsed: map, linker: string, emit: string): string {
   var mode = cli.value(parsed, "mode");
-  let needsHost = linker == "own" || emitObject;
+  let needsHost = linker == "own" || emit != "";
   if (needsHost && mode == "") {
     mode = "hosted";
   }
   if (needsHost && mode != "hosted") {
-    let option = emitObject ? "--emit-object" : "--linker own";
+    let option = emit == "object" ? "--emit-object" : (emit == "shared" ? "--emit-shared" : "--linker own");
     eprint("oskelp ${command}: '${option}' requires '--mode hosted'");
     exit(64);
   }
@@ -310,22 +342,18 @@ if (command == "new") {
   _noPositionals("outdated", parsed);
   code = commands.commandOutdated(_manifestPath(parsed));
 } else if (command == "build") {
-  let parsed = _parsed("build", arguments, ["target", "mode", "linker", "package", "manifest-path"],
+  let parsed = _parsed("build", arguments,
+  ["target", "mode", "linker", "package", "manifest-path", "emit-header"],
   ["help", "locked", "verbose", "target", "mode", "linker", "emit-object",
-  "package", "manifest-path"], "unexpected");
+  "emit-shared", "emit-header", "package", "manifest-path"], "unexpected");
   _noPositionals("build", parsed);
   let linker = _linker("build", parsed);
-  let emitObject = parsed.flags.has("emit-object");
-  if (emitObject && linker == "own") {
-    eprint("oskelp build: '--emit-object' stops at the object; "
-    + "it cannot be combined with '--linker own'");
-    exit(64);
-  }
-  let mode = _hostedMode("build", parsed, linker, emitObject);
+  let emit = _emit("build", parsed, linker);
+  let mode = _hostedMode("build", parsed, linker, emit);
   code = commands.commandBuild(_manifestPath(parsed), cli.value(parsed, "target"),
   mode, parsed.flags.has("locked"),
   cli.value(parsed, "package"),
-  commands.buildRequest(linker, emitObject ? "object" : "",
+  commands.buildRequest(linker, emit, cli.value(parsed, "emit-header"),
   parsed.flags.has("verbose")));
 } else if (command == "run") {
   let parsed = _parsed("run", arguments, ["target", "mode", "linker", "package", "manifest-path"],
@@ -337,7 +365,7 @@ if (command == "new") {
     eprint("oskelp run: '--linker' requires '--native'");
     exit(64);
   }
-  let mode = _hostedMode("run", parsed, linker, false);
+  let mode = _hostedMode("run", parsed, linker, "");
   // A positional before `--` is the program's too, and in the order it was
   // written: everything after `--` follows.
   let extra = [];
@@ -351,7 +379,7 @@ if (command == "new") {
   cli.value(parsed, "target"), mode,
   parsed.flags.has("locked"), extra,
   cli.value(parsed, "package"),
-  commands.buildRequest(linker, "", parsed.flags.has("verbose")));
+  commands.buildRequest(linker, "", "", parsed.flags.has("verbose")));
 } else if (command == "check") {
   let parsed = _parsed("check", arguments, ["target", "mode", "package", "manifest-path"],
   ["help", "locked", "target", "mode", "package", "manifest-path"],

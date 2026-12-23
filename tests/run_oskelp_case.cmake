@@ -35,6 +35,18 @@ set(obj_suffix ".o")
 if(WIN32)
   set(obj_suffix ".obj")
 endif()
+set(shared_suffix ".so")
+if(APPLE)
+  set(shared_suffix ".dylib")
+elseif(WIN32)
+  set(shared_suffix ".dll")
+endif()
+
+# `--emit-shared` closes the object through the host C compiler, which reads
+# `$CC`. On Windows the compiler needs the environment `vcvarsall.bat` sets, so
+# the helper wraps it; on Unix the compiler CMake found is enough.
+include("${CMAKE_CURRENT_LIST_DIR}/hosted_cc.cmake")
+oskel_prepare_hosted_cc()
 
 macro(run_oskelp working_dir)
   execute_process(
@@ -203,6 +215,62 @@ run_oskelp("${WORK_DIR}/demo" build --emit-object)
 require_success("a second object build")
 require_contains("a second object build" "${run_out}"
                  "up to date target/demo${obj_suffix}")
+
+# `--emit-shared` closes the object into a shared library and `--emit-header`
+# writes the C header of the export list beside it.
+run_oskelp("${WORK_DIR}/demo" clean)
+require_success("oskelp clean before the shared build")
+run_oskelp("${WORK_DIR}/demo" build --emit-shared --emit-header target/demo.h)
+require_success("oskelp build --emit-shared --emit-header")
+require_contains("oskelp build --emit-shared --emit-header" "${run_out}"
+                 "compiling demo (target host, mode hosted, shared library)")
+require_contains("oskelp build --emit-shared --emit-header" "${run_out}"
+                 "built target/demo${shared_suffix} (")
+require_contains("oskelp build --emit-shared --emit-header" "${run_out}"
+                 "header target/demo.h")
+if(NOT EXISTS "${WORK_DIR}/demo/target/demo${shared_suffix}")
+  message(FATAL_ERROR "oskelp build --emit-shared did not write the shared library")
+endif()
+if(NOT EXISTS "${WORK_DIR}/demo/target/demo.h")
+  message(FATAL_ERROR "oskelp build --emit-header did not write the header")
+endif()
+require_file_contains("${WORK_DIR}/demo/target/demo.h" "oskel_module_init")
+run_oskelp("${WORK_DIR}/demo" build --emit-shared --emit-header target/demo.h)
+require_success("a second shared build")
+require_contains("a second shared build" "${run_out}"
+                 "up to date target/demo${shared_suffix}")
+
+# The header is part of the build: deleting it forces the compiler to run again.
+file(REMOVE "${WORK_DIR}/demo/target/demo.h")
+run_oskelp("${WORK_DIR}/demo" build --emit-shared --emit-header target/demo.h)
+require_success("a shared build after deleting the header")
+require_contains("a shared build after deleting the header" "${run_out}"
+                 "built target/demo${shared_suffix} (")
+if(NOT EXISTS "${WORK_DIR}/demo/target/demo.h")
+  message(FATAL_ERROR "oskelp did not rewrite the deleted header")
+endif()
+
+# The combinations are refused before the compiler starts.
+run_oskelp("${WORK_DIR}/demo" build --emit-header target/demo.h)
+require_failure("--emit-header without a library artifact" 64)
+require_contains("--emit-header without a library artifact" "${run_err}"
+                 "'--emit-header' requires '--emit-object' or '--emit-shared'")
+run_oskelp("${WORK_DIR}/demo" build --emit-object --emit-shared)
+require_failure("two artifact kinds" 64)
+require_contains("two artifact kinds" "${run_err}"
+                 "'--emit-object' and '--emit-shared' are mutually exclusive")
+run_oskelp("${WORK_DIR}/demo" build --emit-shared --linker own)
+require_failure("the own linker with a shared library" 64)
+require_contains("the own linker with a shared library" "${run_err}"
+                 "'--emit-shared' requires the host linker")
+run_oskelp("${WORK_DIR}/demo" build --emit-shared --mode freestanding)
+require_failure("a freestanding shared library" 64)
+require_contains("a freestanding shared library" "${run_err}"
+                 "'--emit-shared' requires '--mode hosted'")
+run_oskelp("${WORK_DIR}/demo" build --emit-header)
+require_failure("--emit-header without a value" 64)
+require_contains("--emit-header without a value" "${run_err}"
+                 "option '--emit-header' needs an argument")
 
 # `--linker own` emits an object and closes it with `oskelld`, reporting both
 # phases; the resulting image runs like a host-linked one.
