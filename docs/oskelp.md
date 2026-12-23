@@ -948,8 +948,10 @@ identically.
   profile is missing"; see [Build profiles](#build-profiles).
 - No expected-failure tests or parallel test execution; a test is a `@Test`
   function or a whole file that exits `0`.
-- Annotation processing is one round per command: a processor cannot declare a
-  new annotation for a later round, and a generated module's own uses are read
-  on the next invocation.
+- Annotation processing runs in rounds (up to eight) and a generated module may
+  declare a new `@interface` for a later round to use. The direction that does
+  not work is a *source* module using an annotation a processor generates: the
+  first model collection validates every source before the first processor
+  runs.
 
 These are tracked in `docs/BACKLOG.md` §20.
