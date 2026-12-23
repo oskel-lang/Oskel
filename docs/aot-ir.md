@@ -232,7 +232,7 @@ observable behaviour.
 | `mem2reg` | `slotTypes` for locals | **done** (§12.1): every slot nothing outside the function can observe becomes a value, with `phi` where the value depends on the path |
 | constant folding + copy propagation + DCE | `foldedConstants`, `keepsCarryPair` | **done** (§12.2), in the emitter's pipeline |
 | compare-branch fusion | reverted attempt | needs dominance, which the IR has |
-| whole-function register allocation | `RegisterPlan`, `PromotedLoop` | **not started** (§12.5): `planSlotHomes` is the two-slot analysis and it is parked, measured as a loss; a real allocator needs the `Home` seam and a pool wider than `rbx`/`r12` |
+| whole-function register allocation | `RegisterPlan`, `PromotedLoop`, `planBlockRegisters` | **started** (§12.6): the block half -- a proven `int`/`bool` in one caller-saved register while its block emits no call, which is `arith` 95.9 -> 55.9 ms; a whole-function allocator still needs the `Home` seam and spilling, and §12.5's two-slot homes stay parked |
 | LICM | — | **started** (§12.3): the operand-free half -- a constant or a global read moves into the loop's preheader (`arith` 132.8 -> 98.0 ms). An invariant *computation*, a member read and a tag check need the operands hoisted first, so they are the next round |
 | tag-check elimination | `provenInt` per operand pair | **done** for `int` (§12.4): an operand pair the proof types reaches the inline body without its tag compares |
 | promotion-slot homes | `PromotedLoop`'s register file | `planSlotHomes` answers which two slots could live in `rbx`/`r12`; the emitter does not use it yet -- measured, it loses once §12.3 hoists (§12.5) |
@@ -469,6 +469,57 @@ What is left of the gap to the bytecode image is the per-*value* frame traffic
 (`bin` still reads both operands from their slots), which is the
 "whole-function register allocation" row above: a scan that homes *values*
 rather than slots.
+### 12.6 The block register plan (`planBlockRegisters`)
+
+Every value in the slot form still has a 16-byte frame slot, and `bin`/`cmp` read
+their operands out of it: in `arith`'s loop body a value costs a store at its
+definition and two loads at every use, so an iteration is ~18 memory operations
+around three adds. The bytecode path has no such tax -- its `PromotedLoop` keeps
+the whole loop in registers -- and that is the 14x between the two images.
+
+`planBlockRegisters` closes the cheapest part of that gap without an allocator:
+a value lives in **one caller-saved register** when
+
+* the type proof (§12.4) says `Int` or `Bool`, so the register carries the
+  payload and the tag is the constant the proof implies,
+* every use of it is in its own defining block, and
+* the block emits **no call** into the runtime.
+
+The third rule is the whole design. A call clobbers every caller-saved register,
+so the block is the unit of allocation: there is no spilling, only eligibility,
+and a block that holds a call keeps every value in its slot exactly as before.
+The pool is `r9`/`r10`/`r11` -- `rax`/`rdx` are the result pair, `rdi`/`rsi`/`rcx`
+the operand pairs, `r8` a helper selector, and `rbp`/`r13`/`r14`/`r15` the frame,
+the arena and the globals. Because the pool is caller-saved, **nothing is saved
+in the prologue**: the frame, the unwind record and every image without an
+eligible block stay byte for byte what they were (the parked slot homes of §12.5
+paid two `push`es and a `pop` for the same idea, which is why they lost).
+
+An operand in a register is read where it stands: `emitIntArith`/
+`emitIntCompare` take the place instead of a slot, and a proven operand that is
+already in a register reaches the inline body with no load at all (`lhsInRegs`/
+`rhsInRegs`). `Div`/`Mod`, the shifts, `Pow` and the bitwise forms keep their
+selector call, so the zero-divisor and count guards are untouched.
+
+**Measured** (median of 11, `OSKEL_IR_EMIT` on, the two images differing only in
+the plan):
+
+| Fixture | before | after | |
+|---|---|---|---|
+| `arith` | 95.9 ms | **55.9 ms** | 1.72x, image 178 082 -> 177 986 bytes |
+| `classes` | 61.8 ms | 60.6 ms | byte-identical image (its hot blocks call) |
+| `arrays` | 12.2 ms | 12.1 ms | byte-identical |
+| `fib` | 20.5 ms | 20.5 ms | byte-identical |
+| `strings` | 15.3 ms | 15.3 ms | byte-identical |
+
+What it does not cover is the loop-carried pair: `arith`'s `%7`/`%8` are loaded
+in the header block and read in the body block, so they stay in their slots and
+each iteration still loads them twice. Extending the plan to a whole **call-free
+region** -- the same rule, with the block boundary replaced by "no call on any
+path from the definition to the use" -- is the next round, and it is also what
+unblocks §12.5's slot homes (a promotion slot in a call-free region needs no
+save either).
+
 ## 13. Lowering the IR to x86-64
 
 The contract is the one `DEVELOPMENT.md` §3.2 already states, restated per IR
