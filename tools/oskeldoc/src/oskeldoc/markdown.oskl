@@ -319,7 +319,7 @@ fn _check(out: array, decl: any): void {
     }
     if (!found) {
       out.push("'@param " + tagged["name"] + "' names no parameter of '" +
-        model.text(decl["name"]) + "'");
+      model.text(decl["name"]) + "'");
     }
   }
   let returns = model.text(decl["returnType"]);
