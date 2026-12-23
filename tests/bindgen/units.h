@@ -12,7 +12,7 @@
 #define EXP 1e3
 #define STR "ok"
 #define CH 'A'
-#define FN(x) ((x)+1)
+#define FN(x) ((x) + 1)
 #define EXPR (1 << 2)
 #define EMPTY
 #define for 1
@@ -37,11 +37,11 @@ int use(struct Point p);
 enum Color { RED, GREEN = 5, BLUE, NEGV = -2, AFTER };
 enum Color pick(int seed);
 
-void text(char *out);
-void bytes(unsigned char *out);
+void text(char* out);
+void bytes(unsigned char* out);
 int sum(int values[], int n);
 int apply(int (*cb)(int), int n);
-int printf(const char *fmt, ...);
+int printf(const char* fmt, ...);
 
 long a(void);
 unsigned long b(void);
@@ -50,4 +50,4 @@ unsigned long long d(void);
 wchar_t e(void);
 
 typedef unsigned long count_t;
-count_t length(const char *s);
+count_t length(const char* s);
