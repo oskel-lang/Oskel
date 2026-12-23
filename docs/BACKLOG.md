@@ -1466,14 +1466,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `member.get`/`set` and `iter`, which is the whole container surface, and the
     closure slice on top of that (§13.5): a `closure` with captures,
     `upval.get`/`upval.set` and the cell a captured local lives in (`local.decl`
-    binds a fresh cell; `load`/`store` go through it). The variadic slice came
-    last and added no IR instruction (§13.6): the packing stays in the shared
+    binds a fresh cell; `load`/`store` go through it). The variadic slice
+    (§13.6) added no IR instruction at all: the packing stays in the shared
     entry (`packRest`), the prologue writes the array into the last parameter
-    slot, and only the fixed parameters are copied out of the window. Over the
-    419 fixtures this host runs on the VM, 288 print identically, 134 are
-    refused by name with exit 65 and none diverges; the unbound class method
-    body (63), `args` (7) and the 64 backend refusals that fire without
-    `$OSKEL_IR_EMIT` at all are what is left. The corpus
+    slot, and only the fixed parameters are copied out of the window. The
+    runtime slice landed on top of that (§13.7): `args()` and the unbound class
+    method body, plus the shared method-table builder and the `oskel_bound_call`
+    a fused method call now emits, so a shared table's unbound body is reachable
+    from an IR image. The corpus
     sweep that measured this is what found two defects the slice's own fixture
     could not see: the x86-64 string binder table was two names short of
     `include/native/methods.h` (the selector fallthrough answered
@@ -1482,9 +1482,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     so a canonical spelling compiled as a call and was rejected as a value.
     Both are fixed, and `check_method_parity` now reads the four x86-64 binder
     tables as well. Windows is refused until the IR bodies publish their
-    `.pdata` ranges. What is left is the rest of the rows, then the gate the
-    contract asks for: the 142 parity fixtures and the 254 `native_build_*`
-    files green with the flag on.
+    `.pdata` ranges, which is the last named refusal the emitter carries. What
+    is left is the gate the contract asks for: the 142 parity fixtures and the
+    254 `native_build_*` files green with the flag on.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 

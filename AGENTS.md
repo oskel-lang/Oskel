@@ -1158,7 +1158,13 @@ what is not true rather than reporting it as a caveat:
   `emitTypeQuoteFail` writes ` '<type>'` for a prefix that already names the
   condition, and `emitNoMemberFail` builds `type '<t>' has no member '<name>'`;
   the type name comes from the same table `type()` reads, so a pointer handle
-  reports `cstring`/`ptr`. `emitFailGotType` is the shared body, and a prefix
+  reports `cstring`/`ptr` and **a class instance reports its class, not `map`**.
+  That last half was missing in `emitTypeNameAppend` and `emitTypeNameOfTag`
+  (both answered `map` for every `AotTag::Map` while `type()` and the hosted
+  `Value::typeName` answered the class name), so `sin(Counter())` reported
+  `got 'map'` in an image and `got 'Counter'` on the VM; the two helpers now
+  read the map's `className` and fall back to `map` only for a plain literal.
+  `emitFailGotType` is the shared body, and a prefix
   blob must not carry its own `, got '` — the helper writes it, and a blob that
   did shipped a truncated message with no type and no closing quote. Every
   argument-type tail is converted: the builtins (`ord`, `chr`, `error`, `exit`,
@@ -2390,6 +2396,40 @@ corpus are clean.
 - The arm64 half of the block is in place (ADRP/PAGEOFF12 and the `-r` rename
   of `oskel_data`), so what item 28 still waits on is the arm64 lowering that
   emits a writable block and the arm64 host that executes the library test.
+
+## The IR emitter (`OSKEL_IR_EMIT`)
+
+- `include/native/ir.h` + `src/frontend/native/ir.cpp` lift the `Bytecode` into
+  a memory-SSA IR (`mem2reg`, phi construction, `optimize`, `demotePhis`), and
+  `src/frontend/native/lower.cpp` emits the body from the IR instead of walking
+  the instructions, through the same `CodeGen` (`irBodies`, one branch per
+  proto). It is a **second backend inside the lowering**, chosen by
+  `OSKEL_IR_EMIT=1` (`oskelc --emit-ir` dumps without emitting), and the
+  contract and the phase plan are `docs/aot-ir.md` / BACKLOG §6 item 68. A row
+  the current slice does not lower is
+  `AOT IR emitter: <row> is not lowered yet (docs/aot-ir.md §13.2)` and exit
+  65, never a mis-compiled image.
+- **The bytecode backend is the reference.** `tests/ir_emitter.cmake` builds the
+  same fixture three ways -- the VM, the bytecode image and the IR image -- and
+  compares the three outputs byte for byte; the argument vector
+  (`OSKEL_ARGS`) goes to all three runs, so a fixture that reads `args()` can
+  compare its content. A new slice adds its fixture to the `ir_emitter` list in
+  `CMakeLists.txt` (and, if it is a plain program, to the VM glob's exceptions
+  only when a fixture would change stdin/argv), and moves the refusal sample
+  when the row it named graduates. The sample today is a **Windows
+  destination** (`--target x86_64-windows-win64 --mode hosted --emit-object`),
+  because the IR bodies do not publish the `.pdata`/`.xdata` ranges yet; every
+  earlier sample graduated with its slice (an array literal, a capturing
+  closure, a shared class method table).
+- Two shapes the IR has to keep that the lowering gets for free. A **fused
+  method call** (`xs.push(i)`) is a `MemberGet` the compiler marked with `e`;
+  the lift keeps that mark (`imm != 0`) and the `Call` emits the bytecode
+  path's `oskel_bound_call`, because a shared class table stores its bodies
+  **unbound** and a plain call would answer `cannot call a value of type
+  'function'`. And an **unbound body's receiver** arrives in `rdx:rcx` and lives
+  in a hidden local the IR values never address
+  (`frame.unboundSelfSlot`/`unboundSelfCell`), not in the bytecode local
+  addressing the IR replaces with its own slots.
 
 ## The WebAssembly backend (PHASE 9)
 

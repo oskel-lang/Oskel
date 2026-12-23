@@ -489,6 +489,11 @@ struct FunctionBuilder {
           inst.op = Op::MemberGet;
           inst.text = constantName(-(in.c + 1), in);
           inst.operands = {base};
+          // `e` marks a member read the next instruction calls (`xs.push(i)`).
+          // The emitter keeps that distinction: a call site resolves the method
+          // through `oskel_bound_call` (no closure), which is also the only way
+          // a shared class table's unbound body can be reached.
+          inst.imm = in.e;
         }
         emitStore(in.a, emitResult(inst, Type::Dyn), in);
         break;

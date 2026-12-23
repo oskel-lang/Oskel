@@ -37,6 +37,28 @@ expectExact(() => [1].all(({})), "all() must be a function, got 'map'");
 expectExact(() => [1, 2].reduce(1), "reduce() must be a function, got 'int'");
 assertEq(str([].map(1)), "[]", "an empty receiver never calls the callback");
 
+// A class instance is named by its class, which is what `type()` answers and
+// what the hosted `Value::typeName` uses; a plain map stays "map" above.
+class Labeled {
+  tag: string;
+
+  fn init(): void {
+    self.tag = "x";
+  }
+
+  fn label(): string {
+    return self.tag;
+  }
+}
+
+assertEq(type(Labeled()), "Labeled");
+expectExact(() => [1].map(Labeled()), "map() must be a function, got 'Labeled'");
+expectExact(() => 1 / Labeled(), "unsupported operand types for '/': 'int' and 'Labeled'");
+// The conversion forms go through the other type-name helper and name the
+// instance the same way.
+expectExact(() => int(Labeled()), "cannot convert 'Labeled' to int");
+expectExact(() => int(({})), "cannot convert 'map' to int");
+
 // An operand pair the operator cannot take names the operator and both types,
 // so the selector the runtime already carries picks the prefix.
 expectExact(() => 1 + "a", "unsupported operand types for '+': 'int' and 'string'");

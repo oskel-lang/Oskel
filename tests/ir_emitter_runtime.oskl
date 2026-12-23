@@ -1,0 +1,116 @@
+// The AOT IR emitter's fifth slice: the runtime rows (docs/aot-ir.md §13.7).
+//
+// Two shapes the earlier slices could not express, plus the variadic proto
+// §13.6 landed, each one a place where the IR has to reproduce an ABI contract
+// the bytecode emitter already had:
+//
+//   * `args()` -- the root chunk builds the argument array from the `(argc,
+//     argv)` the process entry handed `main`, across the global table's
+//     allocation, in two scratch slots below the IR's own frame;
+//   * a variadic proto -- its last parameter takes the packed extras, so the
+//     prologue checks `>= fixed` and calls `oskel_pack_rest`;
+//   * an unbound class method body and the shared method table that stores it
+//     -- the builder caches one table in a hidden global, tags its bodies
+//     `Unbound`, and the call site resolves the method through
+//     `oskel_bound_call` instead of binding a closure.
+//
+// The class shapes are the ones the sharing analysis accepts and the ones that
+// make it refuse: a method that reads or mutates `self`, a method calling a
+// method, a nested closure over `self` (its hidden receiver becomes a cell), a
+// chained call on a returned instance, and a method read as a value (which
+// keeps its class on the per-instance table).
+
+fn total(rest: int...): int {
+  var sum = 0;
+  for n in rest {
+    sum = sum + n;
+  }
+  return sum;
+}
+
+fn describe(head: string, tail: any...): string {
+  return head + ":" + str(len(tail)) + ":" + str(tail);
+}
+
+class Point {
+  x: int;
+  y: int;
+
+  fn init(x: int, y: int) {
+    self.x = x;
+    self.y = y;
+  }
+
+  fn sum(): int {
+    return self.x + self.y;
+  }
+
+  fn scaled(k: int): int {
+    return self.sum() * k;
+  }
+
+  fn shift(dx: int): Point {
+    self.x = self.x + dx;
+    return self;
+  }
+
+  fn label(): string {
+    return "(" + str(self.x) + ", " + str(self.y) + ")";
+  }
+}
+
+// No `init`: the field default fills the instance, and the method table is
+// built once and cached.
+class Ticket {
+  n: int = 7;
+
+  fn bump(): int {
+    self.n = self.n + 1;
+    return self.n;
+  }
+
+  fn withClosure(extra: int): int {
+    let read = () => self.n + extra;
+    return read();
+  }
+}
+
+// `speak` is read as a value below, so this class keeps the per-instance table.
+class Named {
+  name: string = "x";
+
+  fn speak(): string {
+    return "hi " + self.name;
+  }
+}
+
+fn main(): void {
+  let argv = args();
+  print(len(argv));
+  print(argv);
+
+  print(total());
+  print(total(1));
+  print(total(1, 2, 3, 4));
+  print(describe("head"));
+  print(describe("head", "a", 2, true));
+
+  let p = Point(2, 3);
+  print(p.sum());
+  print(p.scaled(4));
+  print(p.shift(5).sum());
+  print(p.label());
+
+  let t = Ticket();
+  print(t.bump());
+  print(t.bump());
+  print(t.withClosure(100));
+
+  let n = Named();
+  print(n.speak());
+  let speak = n.speak;
+  print(speak());
+  print(n.speak());
+}
+
+main();

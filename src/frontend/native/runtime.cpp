@@ -13370,7 +13370,24 @@ void emitTypeNameOfTag(CodeGen& cg, const TypeNameBlobs& names) {
     CodeGen::Label next = cg.newLabel();
     cg.cmpImm32(Rax, static_cast<std::int32_t>(c.tag));
     cg.jcc(Jcc::Ne, next);
-    OSKEL_CONV_NAME(c.blob);
+    if (c.tag == kTagMap) {
+      // A class instance reports its class name, like `Value::typeName`.
+      CodeGen::Label plain = cg.newLabel();
+      cg.movFromMem(X64Reg::R10, Rbx, 8);
+      cg.movFromMem(X64Reg::R10, X64Reg::R10, kTableClassNameOffset);
+      cg.testReg(X64Reg::R10);
+      cg.jcc(Jcc::Eq, plain);
+      cg.movReg(X64Reg::Rax, X64Reg::R10);
+      cg.addImm32(X64Reg::Rax, static_cast<std::int32_t>(kStringDataOffset));
+      cg.movToMem(Rbp, kConvOperandPtr, X64Reg::Rax);
+      cg.movFromMem(X64Reg::Rax, X64Reg::R10, 0);
+      cg.movToMem(Rbp, kConvOperandLen, X64Reg::Rax);
+      cg.jmp(done);
+      cg.bind(plain);
+      OSKEL_CONV_NAME(names.map);
+    } else {
+      OSKEL_CONV_NAME(c.blob);
+    }
     cg.bind(next);
   }
   OSKEL_CONV_NAME(names.nil);
@@ -13647,7 +13664,25 @@ void emitTypeNameAppend(CodeGen& cg, CodeGen::Label sbAppend, std::int32_t tagSl
     CodeGen::Label next = cg.newLabel();
     cg.cmpImm32(Rax, static_cast<std::int32_t>(c.tag));
     cg.jcc(Jcc::Ne, next);
-    OSKEL_TYPE_NAME(c.blob);
+    if (c.tag == kTagMap) {
+      // A class instance reports its class name and a plain map reports "map",
+      // which is what `Value::typeName` answers and what `type()` already did.
+      CodeGen::Label plain = cg.newLabel();
+      cg.movFromMem(X64Reg::R10, Rbp, payloadSlot);
+      cg.movFromMem(X64Reg::R10, X64Reg::R10, kTableClassNameOffset);
+      cg.testReg(X64Reg::R10);
+      cg.jcc(Jcc::Eq, plain);
+      cg.movFromMem(X64Reg::Rdi, Rbp, builderSlot);
+      cg.movReg(X64Reg::Rsi, X64Reg::R10);
+      cg.addImm32(X64Reg::Rsi, static_cast<std::int32_t>(kStringDataOffset));
+      cg.movFromMem(X64Reg::Rdx, X64Reg::R10, 0);
+      cg.callLabel(sbAppend);
+      cg.jmp(emit);
+      cg.bind(plain);
+      OSKEL_TYPE_NAME(names.map);
+    } else {
+      OSKEL_TYPE_NAME(c.blob);
+    }
     cg.bind(next);
   }
   OSKEL_TYPE_NAME(names.nil);
@@ -15406,10 +15441,12 @@ void emitFailDynamic(CodeGen& cg, CodeGen::Label label, CodeGen::Label write, Co
 // public `assert`. `args[0]` must be truthy; a second string argument is the
 // failure message. On success it returns nil.
 void emitAssertBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label truthy,
-                       CodeGen::Label fail, CodeGen::Label failDynamic,
-                       const DataBlob& msgAssert) {
+                       CodeGen::Label fail, CodeGen::Label failDynamic, const DataBlob& msgAssert,
+                       const DataBlob& msgArgc) {
   CodeGen::Label pass = cg.newLabel();
   CodeGen::Label noMsg = cg.newLabel();
+  CodeGen::Label arityOk = cg.newLabel();
+  CodeGen::Label arityOk2 = cg.newLabel();
 
   cg.bind(label);
   prologue(cg);
@@ -15417,6 +15454,17 @@ void emitAssertBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label truthy,
   cg.push(R12);
   cg.movReg(Rbx, Rdi);          // args
   cg.movReg(R12, Rsi);          // argc
+  // `needBetween(in, "assert", args, 1, 2)`: with no argument the window's first
+  // slot was never written, so reading it is an out-of-bounds read of the
+  // caller's frame, not a failing assertion.
+  cg.cmpImm32(R12, 1);
+  cg.jcc(Jcc::Ge, arityOk);
+  emitArityFailCall(cg, msgArgc, R12);
+  cg.bind(arityOk);
+  cg.cmpImm32(R12, 2);
+  cg.jcc(Jcc::Le, arityOk2);
+  emitArityFailCall(cg, msgArgc, R12);
+  cg.bind(arityOk2);
   cg.movFromMem(Rsi, Rbx, 8);
   cg.movFromMem(Rdi, Rbx, 0);
   cg.callLabel(truthy);
@@ -15450,8 +15498,9 @@ void emitAssertBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label truthy,
 // message -- so the compiled wording starts with the interpreter's.
 void emitPanicBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
                       CodeGen::Label failDynamic, CodeGen::Label strBuiltin,
-                      const DataBlob& msgPanic) {
+                      const DataBlob& msgPanic, const DataBlob& msgArgc) {
   CodeGen::Label noMsg = cg.newLabel();
+  CodeGen::Label arityOk = cg.newLabel();
 
   cg.bind(label);
   prologue(cg);
@@ -15459,6 +15508,12 @@ void emitPanicBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label fail,
   cg.push(R12);
   cg.movReg(Rbx, Rdi);          // args
   cg.movReg(R12, Rsi);          // argc
+  // `needBetween(in, "panic", args, 0, 1)`: a second argument is the wrong count,
+  // not an argument to ignore.
+  cg.cmpImm32(R12, 1);
+  cg.jcc(Jcc::Le, arityOk);
+  emitArityFailCall(cg, msgArgc, R12);
+  cg.bind(arityOk);
   cg.testReg(R12);
   cg.jcc(Jcc::Eq, noMsg);
   // `self` still sits in rdx, which `str` takes as its third argument.
@@ -21091,19 +21146,65 @@ void emitPathCopy(CodeGen& cg, X64Reg src, CodeGen::Label allocLabel,
   cg.bind(copiedDone);
 }
 
-// `void oskel_fail_path(AotString* path)`: reports `prefix` + the path + `'`, the
-// text the hosted `readFile`/`writeFile` produce ("cannot read file 'x'"). The
-// bytes go through the one error sink, so a `pcall` catches them like any other
-// message. `prefix` selects which of the two messages is reported.
+// `void oskel_fail_path(const char* prefix, long prefixLength, AotString* path,
+//                       const char* suffix, long suffixLength)`: reports
+// `prefix` + the path + `suffix`, the text the hosted builtins produce
+// ("cannot read file 'x'", "cannot remove 'x'", "cannot open file 'x' for
+// reading"). The bytes go through the one error sink, so a `pcall` catches them
+// like any other message; the parts travel in registers so every naming message
+// shares this body. An empty suffix appends nothing.
 void emitFailPath(CodeGen& cg, CodeGen::Label label, CodeGen::Label failDynamic,
-                  CodeGen::Label sbNew, CodeGen::Label sbAppend,
-                  const DataBlob& prefix, const DataBlob& textQuote) {
+                  CodeGen::Label sbNew, CodeGen::Label sbAppend) {
+  CodeGen::Label suffixDone = cg.newLabel();
+
   cg.bind(label);
   prologue(cg);
   cg.push(Rbx);
   cg.push(R12);
-  cg.subRegImm32(Rsp, 16);
-  cg.movToMem(Rbp, -24, Rdi);  // the path
+  cg.subRegImm32(Rsp, 48);
+  cg.movToMem(Rbp, -24, Rdi);  // the prefix bytes
+  cg.movToMem(Rbp, -32, Rsi);  // the prefix length
+  cg.movToMem(Rbp, -40, Rdx);  // the path
+  cg.movToMem(Rbp, -48, Rcx);  // the suffix bytes
+  cg.movToMem(Rbp, -56, R8);   // the suffix length
+  cg.callLabel(sbNew);
+  cg.movReg(Rbx, Rax);
+  cg.movReg(Rdi, Rbx);
+  cg.movFromMem(Rsi, Rbp, -24);
+  cg.movFromMem(Rdx, Rbp, -32);
+  cg.callLabel(sbAppend);
+  cg.movFromMem(R12, Rbp, -40);
+  cg.movReg(Rdi, Rbx);
+  cg.movReg(Rsi, R12);
+  cg.addImm32(Rsi, static_cast<std::int32_t>(kStringDataOffset));
+  cg.movFromMem(Rdx, R12, 0);
+  cg.callLabel(sbAppend);
+  cg.movFromMem(R8, Rbp, -56);
+  cg.testReg(R8);
+  cg.jcc(Jcc::Eq, suffixDone);
+  cg.movReg(Rdi, Rbx);
+  cg.movFromMem(Rsi, Rbp, -48);
+  cg.movReg(Rdx, R8);
+  cg.callLabel(sbAppend);
+  cg.bind(suffixDone);
+  cg.movFromMem(Rdi, Rbx, kSbDataOffset);
+  cg.movFromMem(Rsi, Rbx, kSbLengthOffset);
+  cg.callLabel(failDynamic);
+  cg.ud2();
+}
+
+// `void oskel_fail_rename(AotString* from, AotString* to)`: the one message
+// that names two paths, `cannot rename '<from>' to '<to>'`.
+void emitFailRename(CodeGen& cg, CodeGen::Label label, CodeGen::Label failDynamic,
+                    CodeGen::Label sbNew, CodeGen::Label sbAppend, const DataBlob& prefix,
+                    const DataBlob& separator, const DataBlob& textQuote) {
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 32);
+  cg.movToMem(Rbp, -24, Rdi);  // from
+  cg.movToMem(Rbp, -32, Rsi);  // to
   cg.callLabel(sbNew);
   cg.movReg(Rbx, Rax);
   cg.movReg(Rdi, Rbx);
@@ -21111,6 +21212,16 @@ void emitFailPath(CodeGen& cg, CodeGen::Label label, CodeGen::Label failDynamic,
   cg.movImm(Rdx, static_cast<std::int64_t>(prefix.text.size()));
   cg.callLabel(sbAppend);
   cg.movFromMem(R12, Rbp, -24);
+  cg.movReg(Rdi, Rbx);
+  cg.movReg(Rsi, R12);
+  cg.addImm32(Rsi, static_cast<std::int32_t>(kStringDataOffset));
+  cg.movFromMem(Rdx, R12, 0);
+  cg.callLabel(sbAppend);
+  cg.movReg(Rdi, Rbx);
+  cg.leaRipLabel(Rsi, separator.label);
+  cg.movImm(Rdx, static_cast<std::int64_t>(separator.text.size()));
+  cg.callLabel(sbAppend);
+  cg.movFromMem(R12, Rbp, -32);
   cg.movReg(Rdi, Rbx);
   cg.movReg(Rsi, R12);
   cg.addImm32(Rsi, static_cast<std::int32_t>(kStringDataOffset));
@@ -21130,10 +21241,10 @@ void emitFailPath(CodeGen& cg, CodeGen::Label label, CodeGen::Label failDynamic,
 // a string builder, so a file of any size lands in one arena string and no size
 // has to be known up front.
 void emitReadFileBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
-                         const RuntimeHandles& entry, CodeGen::Label sbNew,
-                         CodeGen::Label sbAppend, CodeGen::Label failPath,
-                         const DataBlob& msgArgc, const DataBlob& msgPathType,
-                         const DataBlob& msgNul) {
+                         const RuntimeHandles& entry, CodeGen::Label sbNew, CodeGen::Label sbAppend,
+                         CodeGen::Label failPath, const DataBlob& failPrefix,
+                         const DataBlob& textQuote, const DataBlob& msgArgc,
+                         const DataBlob& msgPathType, const DataBlob& msgNul) {
   constexpr std::int64_t kChunk = 4096;
   constexpr std::int64_t kBuffer = -4144;  // 4096 bytes, below the two locals
   constexpr std::int64_t kFd = -24;
@@ -21175,7 +21286,11 @@ void emitReadFileBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv&
   cg.movToMem(Rbp, kFd, Rax);
   cg.testReg(Rax);
   cg.jcc(Jcc::Ge, opened);
-  cg.movFromMem(Rdi, Rbp, kPath);
+  cg.movFromMem(Rdx, Rbp, kPath);
+  cg.leaRipLabel(Rdi, failPrefix.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(failPrefix.text.size()));
+  cg.leaRipLabel(Rcx, textQuote.label);
+  cg.movImm(R8, static_cast<std::int64_t>(textQuote.text.size()));
   cg.callLabel(failPath);
   cg.ud2();
 
@@ -21229,6 +21344,7 @@ void emitReadFileBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv&
 // truncating it, and return nil.
 void emitWriteFileBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
                           const RuntimeHandles& entry, CodeGen::Label failPath,
+                          const DataBlob& failPrefix, const DataBlob& textQuote,
                           const DataBlob& msgArgc, const DataBlob& msgPathType,
                           const DataBlob& msgContentsType, const DataBlob& msgNul) {
   constexpr std::int64_t kFd = -24;
@@ -21272,7 +21388,11 @@ void emitWriteFileBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv
   cg.movToMem(Rbp, kFd, Rax);
   cg.testReg(Rax);
   cg.jcc(Jcc::Ge, opened);
-  cg.movFromMem(Rdi, Rbp, kPath);
+  cg.movFromMem(Rdx, Rbp, kPath);
+  cg.leaRipLabel(Rdi, failPrefix.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(failPrefix.text.size()));
+  cg.leaRipLabel(Rcx, textQuote.label);
+  cg.movImm(R8, static_cast<std::int64_t>(textQuote.text.size()));
   cg.callLabel(failPath);
   cg.ud2();
 
@@ -21362,9 +21482,11 @@ void emitFsHandleCheck(CodeGen& cg, X64Reg args, X64Reg dst, CodeGen::Label fail
 // 'w' -> 1, 'a' -> 2, matching the prelude's `oskel_open`.
 void emitFsOpenBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label ptrNew,
                        const CollectionEnv& env, const RuntimeHandles& entry,
-                       const DataBlob& msgArgc, const DataBlob& msgPathType,
-                       const DataBlob& msgModeType, const DataBlob& msgModeBad,
-                       const DataBlob& msgOpenFailed, const DataBlob& msgNul) {
+                       CodeGen::Label failPath, const DataBlob& failPrefix,
+                       const DataBlob& forReading, const DataBlob& forWriting,
+                       const DataBlob& forAppending, const DataBlob& msgArgc,
+                       const DataBlob& msgPathType, const DataBlob& msgModeType,
+                       const DataBlob& msgModeBad, const DataBlob& msgNul) {
   CodeGen::Label argcOk = cg.newLabel();
   CodeGen::Label isPath = cg.newLabel();
   CodeGen::Label isMode = cg.newLabel();
@@ -21375,6 +21497,10 @@ void emitFsOpenBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label ptrNew,
   CodeGen::Label modeChosen = cg.newLabel();
   CodeGen::Label opened = cg.newLabel();
   CodeGen::Label oom = cg.newLabel();
+  CodeGen::Label verbRead = cg.newLabel();
+  CodeGen::Label verbWrite = cg.newLabel();
+  CodeGen::Label verbAppend = cg.newLabel();
+  CodeGen::Label openFailed = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
 
   cg.bind(label);
@@ -21434,7 +21560,29 @@ void emitFsOpenBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label ptrNew,
   cg.callLabel(entry.open);
   cg.testReg(Rax);
   cg.jcc(Jcc::Ge, opened);
-  emitFailCall(cg, env.fail, msgOpenFailed);
+  // `cannot open file '<path>' for <verb>`, the hosted wording.
+  cg.leaRipLabel(Rdi, failPrefix.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(failPrefix.text.size()));
+  cg.movReg(Rdx, R12);
+  cg.cmpImm32(Rbx, 0);
+  cg.jcc(Jcc::Eq, verbRead);
+  cg.cmpImm32(Rbx, 1);
+  cg.jcc(Jcc::Eq, verbWrite);
+  cg.jmp(verbAppend);
+  cg.bind(verbRead);
+  cg.leaRipLabel(Rcx, forReading.label);
+  cg.movImm(R8, static_cast<std::int64_t>(forReading.text.size()));
+  cg.jmp(openFailed);
+  cg.bind(verbWrite);
+  cg.leaRipLabel(Rcx, forWriting.label);
+  cg.movImm(R8, static_cast<std::int64_t>(forWriting.text.size()));
+  cg.jmp(openFailed);
+  cg.bind(verbAppend);
+  cg.leaRipLabel(Rcx, forAppending.label);
+  cg.movImm(R8, static_cast<std::int64_t>(forAppending.text.size()));
+  cg.bind(openFailed);
+  cg.callLabel(failPath);
+  cg.ud2();
 
   cg.bind(opened);
   cg.movReg(R12, Rax);  // the host descriptor
@@ -21753,9 +21901,9 @@ void emitFsCloseBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& 
 // fixed prefix, the AOT convention for a tail that would need a per-message
 // builder.
 void emitFsPathOpBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
-                         CodeGen::Label handle, const DataBlob& msgArgc,
-                         const DataBlob& msgPathType, const DataBlob& msgNul,
-                         const DataBlob& msgFail) {
+                         CodeGen::Label handle, CodeGen::Label failPath, const DataBlob& failPrefix,
+                         const DataBlob& textQuote, const DataBlob& msgArgc,
+                         const DataBlob& msgPathType, const DataBlob& msgNul) {
   CodeGen::Label argcOk = cg.newLabel();
   CodeGen::Label isPath = cg.newLabel();
   CodeGen::Label ok = cg.newLabel();
@@ -21783,7 +21931,13 @@ void emitFsPathOpBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv&
   cg.callLabel(handle);
   cg.testReg(Rax);
   cg.jcc(Jcc::Ne, ok);
-  emitFailCall(cg, env.fail, msgFail);
+  cg.movReg(Rdx, R12);
+  cg.leaRipLabel(Rdi, failPrefix.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(failPrefix.text.size()));
+  cg.leaRipLabel(Rcx, textQuote.label);
+  cg.movImm(R8, static_cast<std::int64_t>(textQuote.text.size()));
+  cg.callLabel(failPath);
+  cg.ud2();
 
   cg.bind(ok);
   cg.xorReg(Rax, Rax);
@@ -21795,12 +21949,11 @@ void emitFsPathOpBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv&
 }
 
 // `fsRename(from, to)`: two string paths, copied into NUL-terminated buffers
-// before the prelude call. The failure text stays a fixed prefix.
+// before the prelude call. The failure names both, like the hosted builtin.
 void emitFsRenameBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
-                         CodeGen::Label handle, const DataBlob& msgArgc,
-                         const DataBlob& msgSourcePathType,
-                         const DataBlob& msgDestinationPathType, const DataBlob& msgNul,
-                         const DataBlob& msgFail) {
+                         CodeGen::Label handle, CodeGen::Label failRename, const DataBlob& msgArgc,
+                         const DataBlob& msgSourcePathType, const DataBlob& msgDestinationPathType,
+                         const DataBlob& msgNul) {
   CodeGen::Label argcOk = cg.newLabel();
   CodeGen::Label firstOk = cg.newLabel();
   CodeGen::Label secondOk = cg.newLabel();
@@ -21840,7 +21993,10 @@ void emitFsRenameBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv&
   cg.callLabel(handle);
   cg.testReg(Rax);
   cg.jcc(Jcc::Ne, ok);
-  emitFailCall(cg, env.fail, msgFail);
+  cg.movReg(Rdi, R12);  // from
+  cg.movReg(Rsi, Rbx);  // to
+  cg.callLabel(failRename);
+  cg.ud2();
 
   cg.bind(ok);
   cg.xorReg(Rax, Rax);
@@ -21855,9 +22011,10 @@ void emitFsRenameBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv&
 // index (`listEntry`), so the runtime owns no directory handle and the order
 // is the host's; `std.fs.dir.listDir` sorts the result.
 void emitFsListBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
-                       const RuntimeHandles& entry, const DataBlob& msgArgc,
-                       const DataBlob& msgPathType, const DataBlob& msgNul,
-                       const DataBlob& msgFail) {
+                       const RuntimeHandles& entry, CodeGen::Label failPath,
+                       const DataBlob& failPrefix, const DataBlob& textQuote,
+                       const DataBlob& msgArgc, const DataBlob& msgPathType,
+                       const DataBlob& msgNul) {
   constexpr std::int32_t kPath = -24;
   constexpr std::int32_t kArray = -32;
   constexpr std::int32_t kIndex = -40;
@@ -21926,7 +22083,13 @@ void emitFsListBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   cg.movFromMem(Rdx, Rbp, kArray);
   cg.jmp(listDone);
   cg.bind(end);
-  emitFailCall(cg, env.fail, msgFail);
+  cg.movReg(Rdx, R12);
+  cg.leaRipLabel(Rdi, failPrefix.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(failPrefix.text.size()));
+  cg.leaRipLabel(Rcx, textQuote.label);
+  cg.movImm(R8, static_cast<std::int64_t>(textQuote.text.size()));
+  cg.callLabel(failPath);
+  cg.ud2();
   cg.bind(listDone);
   cg.addImm32(Rsp, 4208);
   cg.pop(R12);
@@ -21938,9 +22101,10 @@ void emitFsListBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
 // prelude fills four 64-bit words; the runtime builds an ordinary map with the
 // shared table helpers.
 void emitFsStatBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
-                       const RuntimeHandles& entry, const DataBlob& msgArgc,
-                       const DataBlob& msgPathType, const DataBlob& msgNul,
-                       const DataBlob& msgFail) {
+                       const RuntimeHandles& entry, CodeGen::Label failPath,
+                       const DataBlob& failPrefix, const DataBlob& textQuote,
+                       const DataBlob& msgArgc, const DataBlob& msgPathType,
+                       const DataBlob& msgNul) {
   constexpr std::int32_t kPath = -24;
   constexpr std::int32_t kOut = -64;   // 32 bytes, -64..-33
   constexpr std::int32_t kMap = -72;
@@ -21973,7 +22137,13 @@ void emitFsStatBuiltin(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   cg.callLabel(entry.statPath);
   cg.testReg(Rax);
   cg.jcc(Jcc::Ne, done);
-  emitFailCall(cg, env.fail, msgFail);
+  cg.movReg(Rdx, R12);
+  cg.leaRipLabel(Rdi, failPrefix.label);
+  cg.movImm(Rsi, static_cast<std::int64_t>(failPrefix.text.size()));
+  cg.leaRipLabel(Rcx, textQuote.label);
+  cg.movImm(R8, static_cast<std::int64_t>(textQuote.text.size()));
+  cg.callLabel(failPath);
+  cg.ud2();
 
   cg.bind(done);
   cg.movImm(Rdi, 1);  // kind 1: map
@@ -24217,7 +24387,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgChrRange = addText(messages::kChrCodePointOutOfRange);
   DataBlob msgChrSurrogate = addText(messages::kChrCodePointIsASurrogate);
   DataBlob msgAssert = addText(messages::kAssertionFailed);
+  DataBlob msgAssertArgc = addText("assert() expects between 1 and 2 arguments");
   DataBlob msgPanic = addText("panic");
+  DataBlob msgPanicArgc = addText("panic() expects between 0 and 1 arguments");
   // The numeric conversions quote the operand, its type and the cause, so their
   // messages are assembled at run time from these fragments (PHASE 7c.5b.2c).
   ConvertMessages convMsg;
@@ -24381,7 +24553,10 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgFsOpenPathType = addText("fsOpen() expects a string path");
   DataBlob msgFsOpenModeType = addText("fsOpen() expects a string mode");
   DataBlob msgFsOpenModeBad = addText(messages::kFsOpenModeMustBeRWOrA);
-  DataBlob msgFsOpenFailed = addText("cannot open file");
+  DataBlob textOpenPrefix = addText("cannot open file '");
+  DataBlob textForReading = addText("' for reading");
+  DataBlob textForWriting = addText("' for writing");
+  DataBlob textForAppending = addText("' for appending");
   DataBlob msgFsReadHandleType = addText("fsRead() expects a file handle");
   DataBlob msgFsReadHandleFreed = addText("fsRead() used a closed file handle");
   DataBlob msgFsWriteHandleType = addText("fsWrite() expects a file handle");
@@ -24418,14 +24593,15 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgFsListPathType = addText("fsList() expects a string path");
   DataBlob msgFsStatPathType = addText("fsStat() expects a string path");
   DataBlob msgFsChdirPathType = addText("fsChdir() expects a string path");
-  DataBlob msgFsRemoveFailed = addText("cannot remove path");
-  DataBlob msgFsRenameFailed = addText("cannot rename path");
-  DataBlob msgFsMkdirFailed = addText("cannot create directory");
-  DataBlob msgFsRmdirFailed = addText("cannot remove directory");
-  DataBlob msgFsListFailed = addText("cannot list directory");
-  DataBlob msgFsStatFailed = addText("cannot stat path");
+  DataBlob textRemovePrefix = addText("cannot remove '");
+  DataBlob textRenamePrefix = addText("cannot rename '");
+  DataBlob textRenameSeparator = addText("' to '");
+  DataBlob textMkdirPrefix = addText("cannot create directory '");
+  DataBlob textRmdirPrefix = addText("cannot remove directory '");
+  DataBlob textListPrefix = addText("cannot list directory '");
+  DataBlob textStatPrefix = addText("cannot stat '");
   DataBlob msgFsCwdFailed = addText(messages::kCannotReadTheCurrentDirectory);
-  DataBlob msgFsChdirFailed = addText("cannot change directory");
+  DataBlob textChdirPrefix = addText("cannot change to directory '");
   DataBlob msgFsNul = addText("path must not contain a NUL byte");
   DataBlob msgClockArgc = addText("clock() expects 0 arguments");
   DataBlob msgArgsArgc = addText("args() expects 0 arguments");
@@ -24513,7 +24689,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   CodeGen::Label voidPtrBox = cg.newLabel();
   CodeGen::Label ptrTextLen = cg.newLabel();
   CodeGen::Label failPath = cg.newLabel();
-  CodeGen::Label failPathWrite = cg.newLabel();
+  CodeGen::Label failRename = cg.newLabel();
   // Bound at the public handles so a test can drive them directly.
   CodeGen::Label sbAppend = handles.sbAppend;
   CodeGen::Label sbAppendByte = cg.newLabel();
@@ -25582,20 +25758,20 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   // The file builtins are written against the prelude's file handles, so only a
   // target that binds them emits the bodies.
   if (extras.hasFiles) {
-    emitFailPath(cg, failPath, failDynamic, sbNew, sbAppend, textReadPrefix,
-                 textApostrophe);
-    emitFailPath(cg, failPathWrite, failDynamic, sbNew, sbAppend, textWritePrefix,
-                 textApostrophe);
-    emitReadFileBuiltin(cg, handles.readFileBuiltin, env, entry, sbNew, sbAppend,
-                        failPath, msgReadFileArgc, msgReadFileType, msgReadFileNul);
-    emitWriteFileBuiltin(cg, handles.writeFileBuiltin, env, entry, failPathWrite,
-                         msgWriteFileArgc, msgWriteFilePathType, msgWriteFileType,
+    emitFailPath(cg, failPath, failDynamic, sbNew, sbAppend);
+    emitFailRename(cg, failRename, failDynamic, sbNew, sbAppend, textRenamePrefix,
+                   textRenameSeparator, textApostrophe);
+    emitReadFileBuiltin(cg, handles.readFileBuiltin, env, entry, sbNew, sbAppend, failPath,
+                        textReadPrefix, textApostrophe, msgReadFileArgc, msgReadFileType,
+                        msgReadFileNul);
+    emitWriteFileBuiltin(cg, handles.writeFileBuiltin, env, entry, failPath, textWritePrefix,
+                         textApostrophe, msgWriteFileArgc, msgWriteFilePathType, msgWriteFileType,
                          msgWriteFileNul);
     emitFileExistsBuiltin(cg, handles.fileExistsBuiltin, env, entry, msgFileExistsArgc,
                           msgFileExistsType, msgFileExistsNul);
-    emitFsOpenBuiltin(cg, handles.fsOpenBuiltin, ptrNew, env, entry, msgFsOpenArgc,
-                      msgFsOpenPathType, msgFsOpenModeType, msgFsOpenModeBad,
-                      msgFsOpenFailed, msgFsNul);
+    emitFsOpenBuiltin(cg, handles.fsOpenBuiltin, ptrNew, env, entry, failPath, textOpenPrefix,
+                      textForReading, textForWriting, textForAppending, msgFsOpenArgc,
+                      msgFsOpenPathType, msgFsOpenModeType, msgFsOpenModeBad, msgFsNul);
     emitFsReadBuiltin(cg, handles.fsReadBuiltin, env, entry, sbNew, sbAppend,
                       msgFsReadArgc, msgFsReadHandleType, msgFsReadHandleFreed,
                       msgFsReadCountType);
@@ -25608,28 +25784,24 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
                       msgFsSeekFailed);
     emitFsCloseBuiltin(cg, handles.fsCloseBuiltin, env, entry, msgFsCloseArgc,
                        msgFsCloseHandleType, msgFsCloseHandleFreed);
-    emitFsPathOpBuiltin(cg, handles.fsRemoveBuiltin, env, entry.removePath,
-                        msgFsRemoveArgc, msgFsRemovePathType, msgFsNul,
-                        msgFsRemoveFailed);
-    emitFsRenameBuiltin(cg, handles.fsRenameBuiltin, env, entry.renamePath,
-                        msgFsRenameArgc, msgFsRenameSourcePathType,
-                        msgFsRenameDestinationPathType, msgFsNul,
-                        msgFsRenameFailed);
-    emitFsPathOpBuiltin(cg, handles.fsMkdirBuiltin, env, entry.mkdirPath,
-                        msgFsMkdirArgc, msgFsMkdirPathType, msgFsNul,
-                        msgFsMkdirFailed);
-    emitFsPathOpBuiltin(cg, handles.fsRmdirBuiltin, env, entry.rmdirPath,
-                        msgFsRmdirArgc, msgFsRmdirPathType, msgFsNul,
-                        msgFsRmdirFailed);
-    emitFsListBuiltin(cg, handles.fsListBuiltin, env, entry, msgFsListArgc,
-                      msgFsListPathType, msgFsNul, msgFsListFailed);
-    emitFsStatBuiltin(cg, handles.fsStatBuiltin, env, entry, msgFsStatArgc,
-                      msgFsStatPathType, msgFsNul, msgFsStatFailed);
+    emitFsPathOpBuiltin(cg, handles.fsRemoveBuiltin, env, entry.removePath, failPath,
+                        textRemovePrefix, textApostrophe, msgFsRemoveArgc, msgFsRemovePathType,
+                        msgFsNul);
+    emitFsRenameBuiltin(cg, handles.fsRenameBuiltin, env, entry.renamePath, failRename,
+                        msgFsRenameArgc, msgFsRenameSourcePathType, msgFsRenameDestinationPathType,
+                        msgFsNul);
+    emitFsPathOpBuiltin(cg, handles.fsMkdirBuiltin, env, entry.mkdirPath, failPath, textMkdirPrefix,
+                        textApostrophe, msgFsMkdirArgc, msgFsMkdirPathType, msgFsNul);
+    emitFsPathOpBuiltin(cg, handles.fsRmdirBuiltin, env, entry.rmdirPath, failPath, textRmdirPrefix,
+                        textApostrophe, msgFsRmdirArgc, msgFsRmdirPathType, msgFsNul);
+    emitFsListBuiltin(cg, handles.fsListBuiltin, env, entry, failPath, textListPrefix,
+                      textApostrophe, msgFsListArgc, msgFsListPathType, msgFsNul);
+    emitFsStatBuiltin(cg, handles.fsStatBuiltin, env, entry, failPath, textStatPrefix,
+                      textApostrophe, msgFsStatArgc, msgFsStatPathType, msgFsNul);
     emitFsCwdBuiltin(cg, handles.fsCwdBuiltin, env, entry, msgFsCwdArgc,
                      msgFsCwdFailed);
-    emitFsPathOpBuiltin(cg, handles.fsChdirBuiltin, env, entry.chdirPath,
-                        msgFsChdirArgc, msgFsChdirPathType, msgFsNul,
-                        msgFsChdirFailed);
+    emitFsPathOpBuiltin(cg, handles.fsChdirBuiltin, env, entry.chdirPath, failPath, textChdirPrefix,
+                        textApostrophe, msgFsChdirArgc, msgFsChdirPathType, msgFsNul);
   }
 
   // The public builtins (PHASE 7c.5a). `str` and `isError` reuse the `$str` and
@@ -25706,9 +25878,10 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
                  msgOrdArgc);
   emitChrBuiltin(cg, handles.chrBuiltin, handles.alloc, fail, msgChrInt, msgChrRange,
                  msgChrSurrogate, msgOom, msgChrArgc);
-  emitAssertBuiltin(cg, handles.assertBuiltin, handles.truthy, fail, failDynamic,
-                    msgAssert);
-  emitPanicBuiltin(cg, handles.panicBuiltin, fail, failDynamic, handles.strBuiltin, msgPanic);
+  emitAssertBuiltin(cg, handles.assertBuiltin, handles.truthy, fail, failDynamic, msgAssert,
+                    msgAssertArgc);
+  emitPanicBuiltin(cg, handles.panicBuiltin, fail, failDynamic, handles.strBuiltin, msgPanic,
+                   msgPanicArgc);
   emitRoundingBuiltin(cg, handles.floorBuiltin, msgFloorType, msgFloorArgc,
                       AotRoundMode::Floor);
   emitRoundingBuiltin(cg, handles.ceilBuiltin, msgCeilType, msgCeilArgc,
