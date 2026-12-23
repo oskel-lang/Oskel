@@ -35,11 +35,11 @@ the implementation itself, not how `oskelp` starts.
 |--------|----------|
 | `main.oskl` | The entry point: the dispatch and the usage text. |
 | `arguments.oskl` | The option parser (`--name value`, `--name=value`, flags, positionals, `--`). |
-| `commands.oskl` | `new`, `init`, `add`, `remove`, `build`, `run`, `check`, `test`, `bench`, `publish`, `yank`, `update`, `outdated`, `metadata`, `tree`, `clean`. |
+| `commands.oskl` | `new`, `init`, `add`, `remove`, `build`, `run`, `check`, `test`, `bench`, `publish`, `yank`, `update`, `outdated`, `search`, `info`, `metadata`, `tree`, `clean`. |
 | `manifest.oskl` | `oskel.toml` loading and validation, including the upward search. |
 | `workspace.oskl` | `[workspace]` loading: the synthetic root, the member table and `--package` selection. |
 | `lockfile.oskl` | `oskel.lock` rendering and the pins read back from it. |
-| `registry.oskl` | `$OSKEL_REGISTRY`: version listing, yanked markers, publishing and yanking. |
+| `registry.oskl` | `$OSKEL_REGISTRY`: local or Git-backed version listing, yanked markers, publishing and yanking. |
 | `resolve.oskl` | The dependency graph: path and registry dependencies, cycle and conflict detection. |
 | `project.oskl` | Resolving at the workspace root, writing or verifying the lockfile, materialising `.oskel/deps`, and running the compiler. |
 | `metadata.oskl` | The `metadata` JSON document. |

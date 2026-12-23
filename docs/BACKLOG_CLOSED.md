@@ -319,6 +319,32 @@ the ones that only ever had a one-line record.
    explicit leaf in the process, and `testDeepAstDestructionDoesNotRecurse`
    drops a 100k-node chain.
 
+2. **[P1]** `TypeRef` is a bag of mutually exclusive fields (`name`,
+   `alternatives`, `nullable`, `callbackParams`, `callbackReturn`). Model it as
+   a variant.
+
+   It is a class now whose payload is one `std::variant<std::monostate,
+   std::string, Union, Callback>`: `TypeRef{}` is an absent annotation, a name
+   is the `Named` alternative, and a union keeps its primary with its
+   alternatives while a callback keeps its parameters with its return. The
+   modifiers a *named* type carries stay on the side -- `nullable` (the trailing
+   `?`) and `typeArgs` (`Box<int>`) -- and the readers (`name()`,
+   `alternatives()`, `callbackParams()`, `callbackReturn()`, `kind()`) answer
+   the empty value for a kind that does not hold them, so a caller can no longer
+   observe a union's alternatives on a callback or a callback's signature on a
+   name. Two invariants moved into the factories instead of every caller:
+   `TypeRef::unionOf` folds `nil` into `nullable` and normalises an empty
+   alternative list to the plain type (a "union" of one is not a union, which
+   `unionOf`/`complementFor` in the compiler used to spell out by hand), and
+   `TypeRef::callback` names the type `fn`. The mutable accessors the first
+   draft exposed were removed: a non-const `alternatives()` on a named type
+   answered a scratch vector, so a caller that pushed into it silently dropped
+   the value -- construction goes through a factory, never a mutation.
+   `substituteType` and the parser's union and callback building were rewritten
+   to build the shape and hand it to the factory. `compiler_test`'s
+   `testTypeRefIsAVariant` pins the three spellings, the empty-union
+   normalisation and `describeType`'s rendering of each.
+
 3. **[P1]** `MapEntry` has mutually exclusive `literalKey`/`keyExpr` with no
    type-level invariant.
 
@@ -332,10 +358,11 @@ the ones that only ever had a one-line record.
    `literalKey()`/`keyExpr()` answer the empty value for the alternative that is
    not live. The readers were converted: the async and arena analyses
    (`exprContainsAsync`, `exprContainsSuspension`, `arenaExprIsClean`), the
-   lowering (`compileMap`) and `oskelint`'s purity and walk passes -- a literal
-   key is pure and has no sub-expression, so the walker must not visit it.
-   `compiler_test`'s `testMapEntryIsAVariant` pins both alternatives, the empty
-   text (still a literal key, not "no key") and the null expression.
+   lowering (`compileMap`), the async frame builder and `oskelint`'s purity and
+   walk passes -- a literal key is pure and has no sub-expression, so the walker
+   must not visit it. `compiler_test`'s `testMapEntryIsAVariant` pins both
+   alternatives, the empty text (still a literal key, not "no key") and the null
+   expression.
 
 ### 5. JIT (`src/runtime/jit/jit.cpp`)
 
@@ -1007,6 +1034,8 @@ numbers are stable and never reused.
 
 ### 4. AST (`src/frontend/ast.h`)
 
+- #1 — The iterative teardown names every node's children in one place (`collectNodeChildren`), and a new variant alternative without a branch hits a `static_assert`. (closed).
+- #2 — `TypeRef` is a variant (absent | name | union | callback) with `nullable`/`typeArgs` as modifiers; `unionOf` folds `nil` and normalises an empty alternative list, and `testTypeRefIsAVariant` pins the three spellings. (closed).
 - #3 — `MapEntry`'s key is a variant of literal text and computed expression, built through `MapEntry::literal`/`computed`; a literal key is pure and carries no sub-expression. (closed).
 
 ### 5. JIT (`src/runtime/jit/jit.cpp`)

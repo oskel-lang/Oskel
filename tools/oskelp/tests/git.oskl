@@ -1,0 +1,56 @@
+// `oskelp.git`: the lockfile source spelling and the URL vocabulary. The
+// clone/ref/checkout half needs a real repository and is covered by
+// `oskelp.end_to_end`.
+
+import oskelp.git;
+
+fn expect(condition: bool, message: string): void {
+  if (!condition) {
+    panic(message);
+  }
+}
+
+@Test
+fn buildsALockSource(): void {
+  expect(git.sourcePrefix("https://example.com/util", "tag", "v1.0.0")
+  == "git+https://example.com/util?tag=v1.0.0#",
+  "unexpected tag prefix: ${git.sourcePrefix("https://example.com/util", "tag", "v1.0.0")}");
+  expect(git.source("https://example.com/util", "branch", "main", "0123456789abcdef0123456789abcdef01234567")
+  == "git+https://example.com/util?branch=main#0123456789abcdef0123456789abcdef01234567",
+  "unexpected source");
+  expect(git.sourcePrefix("https://example.com/util", "", "")
+  == "git+https://example.com/util#", "no ref has no query");
+}
+
+@Test
+fn appendsTheQueryToAnExistingOne(): void {
+  expect(git.sourcePrefix("https://example.com/util?x=1", "rev", "abc")
+  == "git+https://example.com/util?x=1&rev=abc#", "expected an ampersand");
+}
+
+@Test
+fn extractsAPinnedCommit(): void {
+  let prefix = "git+https://example.com/util?tag=v1#";
+  expect(git.pinnedCommit(prefix + "0123456789abcdef0123456789abcdef01234567", prefix)
+  == "0123456789abcdef0123456789abcdef01234567", "expected the commit");
+  expect(git.pinnedCommit(prefix + "0123456", prefix) == "", "a short commit is not a pin");
+  expect(git.pinnedCommit("registry+util@1.0.0", prefix) == "", "another source is not a pin");
+}
+
+@Test
+fn normalizesAndRecognizesUrls(): void {
+  expect(git.normalizeUrl("git+https://example.com/util") == "https://example.com/util",
+  "expected the prefix stripped");
+  expect(git.looksLikeRepository("https://example.com/util"), "https is a repository");
+  expect(git.looksLikeRepository("git+file:///tmp/registry"), "a git+ URL is a repository");
+  expect(git.looksLikeRepository("git@example.com:util.git"), "scp syntax is a repository");
+  expect(git.looksLikeRepository("util.git"), "a .git suffix is a repository");
+  expect(!git.looksLikeRepository("^1.0.0"), "a requirement is not a repository");
+}
+
+@Test
+fn shortensACommit(): void {
+  expect(git.short("0123456789abcdef0123456789abcdef01234567") == "0123456789ab",
+  "expected twelve characters");
+  expect(git.short("abc") == "abc", "a short value is unchanged");
+}

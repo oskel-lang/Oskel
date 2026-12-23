@@ -1,0 +1,26 @@
+// A `native fn` the host does not provide.
+//
+// The declaration compiles to `GETGLOBAL name; SETGLOBAL name`, so a name the
+// host never registered used to fail at the declaration itself with
+// `undefined variable '<name>'` -- the message a typo produces. The VM now binds
+// a trap instead: the declaration succeeds, the call names the binding, and the
+// load reports the gap once on stderr (tests/native_fn_warning.cmake reads it).
+//
+// VM-only: the AOT backend has no host to bind and refuses the used name at
+// build time, which is its own contract.
+
+native fn notProvidedByAnyHost(): int;
+
+// The declaration binds an ordinary function, so the name is usable as a value.
+assertEq(type(notProvidedByAnyHost), "function");
+
+// Calling it is a runtime error `pcall` can observe, and the message names the
+// native and the host rather than reporting an undefined variable.
+let refused = pcall(() => notProvidedByAnyHost());
+assertEq(refused.ok, false);
+assertEq(refused.error.message, "native function 'notProvidedByAnyHost' is not provided by this host");
+
+// An unused declaration is harmless: the trap exists and nothing calls it.
+native fn alsoMissing(s: string): string;
+
+print("native fn trap ok");

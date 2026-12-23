@@ -1091,20 +1091,18 @@ TypeRef Parser::parseTypeAnnotation(bool allowVoid) {
   // later; a nested callback is rejected by the FFI signature validation, not
   // here.
   if (match(Tok::Fn)) {
-    TypeRef type;
-    type.name = "fn";
+    std::vector<std::string> params;
     consume(Tok::LParen, "expected '(' after 'fn' in a callback type");
     if (!check(Tok::RParen)) {
       while (true) {
         const Token& paramType = consume(Tok::Ident, "expected a parameter type in the callback");
-        type.callbackParams.push_back(paramType.lexeme);
+        params.push_back(paramType.lexeme);
         if (!match(Tok::Comma)) break;
       }
     }
     consume(Tok::RParen, "expected ')' to close the callback parameter list");
     TypeRef ret = parseTypeAnnotation(/*allowVoid=*/true);
-    type.callbackReturn = ret.name.empty() ? "void" : ret.name;
-    return type;
+    return TypeRef::callback(std::move(params), ret.name().empty() ? "void" : ret.name());
   }
 
   TypeRef type = parseTypeAlternative(allowVoid);
@@ -1112,6 +1110,7 @@ TypeRef Parser::parseTypeAnnotation(bool allowVoid) {
   // signature (which already consumed its own `: ret`) never reaches here.
   // `nil` is a keyword token, so it is recognized before an alternative is
   // parsed; it folds into the nullable flag instead of becoming a member.
+  std::vector<std::string> alternatives;
   while (match(Tok::Pipe)) {
     if (match(Tok::Nil)) {
       type.nullable = true;
@@ -1123,16 +1122,18 @@ TypeRef Parser::parseTypeAnnotation(bool allowVoid) {
       throw CompileError{"a generic type cannot be a union member yet", where.line, where.col,
                          diag::kUnsupported};
     }
-    if (member.name == type.name ||
-        std::find(type.alternatives.begin(), type.alternatives.end(), member.name) !=
-            type.alternatives.end()) {
+    if (member.name() == type.name() ||
+        std::find(alternatives.begin(), alternatives.end(), member.name()) != alternatives.end()) {
       continue;  // a repeated member is redundant, not an error
     }
-    type.alternatives.push_back(member.name);
+    alternatives.push_back(member.name());
   }
-  if (type.name == "void" && type.isUnion()) {
-    const Token& where = previous();
-    throw CompileError{"'void' cannot be a member of a union", where.line, where.col};
+  if (!alternatives.empty()) {
+    if (type.name() == "void") {
+      const Token& where = previous();
+      throw CompileError{"'void' cannot be a member of a union", where.line, where.col};
+    }
+    type = TypeRef::unionOf(type.name(), std::move(alternatives), type.nullable);
   }
   return type;
 }
@@ -1142,18 +1143,18 @@ TypeRef Parser::parseTypeAnnotation(bool allowVoid) {
 // a pseudo-name here and folded by the caller.
 TypeRef Parser::parseTypeAlternative(bool allowVoid) {
   const Token& typeName = consume(Tok::Ident, "expected a type name after ':'");
-  TypeRef type;
-  type.name = typeName.lexeme;
+  std::string name = typeName.lexeme;
   // A qualified type name (`geom.Color`, PHASE 6.9 across modules): the
   // segments name a module and an enum it exports. The compiler resolved the
   // import before this parse, so the dotted name is in `enumNames_` when it is
   // real; an unknown dotted name is still rejected here.
   while (check(Tok::Dot) && peek(1).is(Tok::Ident)) {
     advance();  // '.'
-    type.name += ".";
-    type.name += advance().lexeme;
+    name += ".";
+    name += advance().lexeme;
   }
-  if (type.name == "void" && !allowVoid) {
+  TypeRef type{name};
+  if (type.name() == "void" && !allowVoid) {
     // Thrown directly, not through `error`, so the message matches the other
     // "only allowed here" diagnostics without the trailing ", found ...".
     throw CompileError{"'void' is only allowed as a return type", typeName.line,
@@ -1162,20 +1163,20 @@ TypeRef Parser::parseTypeAlternative(bool allowVoid) {
   // A generic application (`Box<int>`, PHASE 15). The base must be a generic
   // struct visible here; the argument count is checked at the declaration.
   if (check(Tok::Lt)) {
-    auto generic = genericStructArities_.find(type.name);
+    auto generic = genericStructArities_.find(type.name());
     if (generic == genericStructArities_.end()) {
-      throw CompileError{"type '" + type.name + "' is not generic", typeName.line, typeName.col};
+      throw CompileError{"type '" + type.name() + "' is not generic", typeName.line, typeName.col};
     }
-    type.typeArgs = parseTypeArgumentList("type '" + type.name + "'");
+    type.typeArgs = parseTypeArgumentList("type '" + type.name() + "'");
     if (type.typeArgs.size() != generic->second) {
-      throw CompileError{"type '" + type.name + "' expects " + std::to_string(generic->second) +
+      throw CompileError{"type '" + type.name() + "' expects " + std::to_string(generic->second) +
                              " type argument" + (generic->second == 1 ? "" : "s") + ", got " +
                              std::to_string(type.typeArgs.size()),
                          typeName.line, typeName.col};
     }
-  } else if (genericStructArities_.count(type.name) != 0) {
-    throw CompileError{"generic struct '" + type.name + "' requires type arguments", typeName.line,
-                       typeName.col};
+  } else if (genericStructArities_.count(type.name()) != 0) {
+    throw CompileError{"generic struct '" + type.name() + "' requires type arguments",
+                       typeName.line, typeName.col};
   }
   // A struct name is a valid annotation too (PHASE 6.5): `let p: Point = ...`.
   // A class name is also a valid annotation (it denotes the map an instance is),
@@ -1183,16 +1184,16 @@ TypeRef Parser::parseTypeAlternative(bool allowVoid) {
   // (PHASE 6.9): the value is an `int` at run time, but the name keeps the
   // annotation readable and lets the compiler reject mixing two enums. A type
   // parameter of the declaration being parsed is a type too (PHASE 15).
-  if (!isKnownTypeName(type.name) && !isTypeParam(type.name) &&
-      structNames_.count(type.name) == 0 && classNames_.count(type.name) == 0 &&
-      enumNames_.count(type.name) == 0) {
+  if (!isKnownTypeName(type.name()) && !isTypeParam(type.name()) &&
+      structNames_.count(type.name()) == 0 && classNames_.count(type.name()) == 0 &&
+      enumNames_.count(type.name()) == 0) {
     // Spelled out rather than through `error`, which appends ", found ...": the
     // hint belongs after the name it explains.
-    throw CompileError{"unknown type name, found '" + type.name + "'" + unknownTypeHint(),
+    throw CompileError{"unknown type name, found '" + type.name() + "'" + unknownTypeHint(),
                        typeName.line, typeName.col, diag::kUnknownType};
   }
   if (match(Tok::Question)) type.nullable = true;
-  if (type.name == "void" && type.nullable) {
+  if (type.name() == "void" && type.nullable) {
     throw CompileError{"'void' cannot be nullable", typeName.line, typeName.col};
   }
   return type;
@@ -1906,19 +1907,19 @@ void Parser::validateAnnotationUse(const AnnotationUse& use) const {
 void Parser::checkAnnotationValue(const TypeRef& type, const Value& value,
                                   const std::string& annotation, const std::string& field, int line,
                                   int col) const {
-  if (!type.isPresent() || type.name == "any") return;
+  if (!type.isPresent() || type.name() == "any") return;
   if (value.isNil() && type.nullable) return;
   auto fits = [&](const TypeRef& candidate) {
-    if (!candidate.isPresent() || candidate.name == "any") return true;
+    if (!candidate.isPresent() || candidate.name() == "any") return true;
     if (value.isNil()) return candidate.nullable;
     const std::string actual = value.typeName();
-    if (candidate.name == actual) return true;
-    if (isIntegerTypeName(candidate.name) && value.isInt()) return true;
-    if (candidate.name == "float" && (value.isInt() || value.isFloat())) return true;
-    if (candidate.name == "double" && value.isNumber()) return true;
+    if (candidate.name() == actual) return true;
+    if (isIntegerTypeName(candidate.name()) && value.isInt()) return true;
+    if (candidate.name() == "float" && (value.isInt() || value.isFloat())) return true;
+    if (candidate.name() == "double" && value.isNumber()) return true;
     // An enum member folds to its integer value; the field's declared type
     // keeps the enum identity, so an int literal is accepted here.
-    return enumNames_.count(candidate.name) != 0 && value.isInt();
+    return enumNames_.count(candidate.name()) != 0 && value.isInt();
   };
   if (type.isUnion()) {
     for (const std::string& member : type.members()) {
@@ -1955,7 +1956,7 @@ StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync, bool isExport
     if (!params.empty()) {
       throw CompileError{"a '@Test' function takes no parameters", name.line, name.col};
     }
-    if (returnType.isPresent() && returnType.name != "void") {
+    if (returnType.isPresent() && returnType.name() != "void") {
       throw CompileError{"a '@Test' function must return 'void'", name.line, name.col};
     }
   }
@@ -3455,18 +3456,19 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
       if (!field.type.isPresent() || field.type.nullable || field.type.isUnion()) continue;
       if (field.initializer) continue;
       if (writes.initialized.count(field.name) != 0) continue;
-      const std::string tail = "'" + field.name + ": " + field.type.name +
+      const std::string tail = "'" + field.name + ": " + field.type.name() +
                                " = ...') or assign 'self." + field.name + "' in 'init'";
       if (writes.readFirst.count(field.name) != 0) {
         throw CompileError{"field '" + field.name + "' of class '" + name.lexeme +
-                               "' is declared '" + field.type.name +
+                               "' is declared '" + field.type.name() +
                                "' but 'init' only updates it in place, and a compound "
                                "assignment reads the field first, so it is still nil; give it a "
-                               "default (" + tail,
+                               "default (" +
+                               tail,
                            field.line, field.col};
       }
-      throw CompileError{"field '" + field.name + "' of class '" + name.lexeme +
-                             "' is declared '" + field.type.name +
+      throw CompileError{"field '" + field.name + "' of class '" + name.lexeme + "' is declared '" +
+                             field.type.name() +
                              "' but 'init' never assigns it; give it a default (" + tail,
                          field.line, field.col};
     }
@@ -4041,9 +4043,7 @@ TypeRef Parser::parseCastType() {
   if (check(Tok::Pipe)) {
     error(peek(), "a cast names one runtime type; use 'match' to handle a union");
   }
-  TypeRef type;
-  type.name = name.lexeme;
-  return type;
+  return TypeRef{name.lexeme};
 }
 
 ExprPtr Parser::parseMatchHead() {

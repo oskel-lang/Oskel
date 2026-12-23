@@ -2756,6 +2756,9 @@ void testDeepAstDestructionDoesNotRecurse() {
   assert(root == nullptr);
 }
 
+// A `TypeRef` is one of three spellings, not a bag of fields: a union's
+// alternatives are unreachable from a named type or a callback, and a callback's
+// signature is unreachable from the other two (BACKLOG §4 item 2).
 void testMapEntryIsAVariant() {
   ExprPtr value = makeExpr(LiteralExpr{Value(1.0)}, 1, 1);
 
@@ -2775,6 +2778,48 @@ void testMapEntryIsAVariant() {
   assert(computed.keyExpr() == key);
   assert(computed.keyExpr()->line == 2);
   assert(computed.literalKey().empty());
+}
+
+void testTypeRefIsAVariant() {
+  TypeRef absent;
+  assert(!absent.isPresent());
+  assert(absent.name().empty());
+  assert(!absent.isUnion() && !absent.isCallback() && !absent.isGeneric());
+
+  TypeRef named{"int", true};
+  assert(named.isPresent() && named.name() == "int" && named.nullable);
+  assert(!named.isUnion() && !named.isCallback());
+  assert(named.alternatives().empty() && named.callbackParams().empty());
+  assert(named.members() == std::vector<std::string>{"int"});
+
+  TypeRef generic{"Box", std::vector<TypeRef>{TypeRef{"int"}}, false};
+  assert(generic.isGeneric() && generic.typeArgs.size() == 1);
+  assert(describeType(generic) == "Box<int>");
+
+  TypeRef uni = TypeRef::unionOf("int", {"string"}, true);
+  assert(uni.isUnion() && uni.name() == "int" && uni.nullable);
+  assert(uni.alternatives() == std::vector<std::string>{"string"});
+  assert(uni.callbackParams().empty() && !uni.isCallback());
+  assert(uni.members() == (std::vector<std::string>{"int", "string"}));
+  assert(describeType(uni) == "(int | string)?");
+
+  TypeRef cb = TypeRef::callback({"int", "cstring"}, "double");
+  assert(cb.isCallback() && cb.name() == "fn" && !cb.isUnion());
+  assert(cb.callbackParams() == (std::vector<std::string>{"int", "cstring"}));
+  assert(cb.callbackReturn() == "double");
+  assert(cb.alternatives().empty());
+  assert(cb.members() == std::vector<std::string>{"fn"});
+  assert(describeType(cb) == "fn(int, cstring): double");
+
+  TypeRef voidCb = TypeRef::callback({}, "");
+  assert(voidCb.isCallback() && voidCb.callbackReturn().empty());
+  assert(describeType(voidCb) == "fn(): void");
+
+  // A union with no alternative is the plain type, so `isUnion()` never claims
+  // one member and `members()` never repeats it.
+  TypeRef single = TypeRef::unionOf("int", {}, true);
+  assert(!single.isUnion() && single.name() == "int" && single.nullable);
+  assert(single.members() == std::vector<std::string>{"int"});
 }
 
 void testFrameWindowsComeFromOneDerivation() {
@@ -2882,6 +2927,7 @@ void testOverrideAnnotation() {
 
 int main() {
   testMapEntryIsAVariant();
+  testTypeRefIsAVariant();
   testFrameWindowsComeFromOneDerivation();
   testCaptureLivesInTheFunctionThatUsesTheVariable();
   testNestedCaptureIsReexportedByTheMiddleFunction();

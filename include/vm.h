@@ -276,6 +276,16 @@ class VM : public Runtime {
    */
   void installAsmTraps(const Bytecode& proto);
   /**
+   * Binds a trap for every `native fn` the host does not provide.
+   *
+   * A `native fn` compiles to `GETGLOBAL name; SETGLOBAL name`, so without this
+   * a name the host never registered fails at the declaration itself and reports
+   * `undefined variable '<name>'`, which reads like a typo. The trap names the
+   * binding instead, at the call, and the load says so once on stderr; an unused
+   * declaration stays harmless, exactly as the AOT backend treats it.
+   */
+  void installNativeTraps(const Bytecode& proto);
+  /**
    * Marks every `$class$methods$Name` builder whose table can be shared and
    * sizes `sharedMethodTables_`.
    *

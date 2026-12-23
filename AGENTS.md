@@ -358,6 +358,18 @@ what is not true rather than reporting it as a caveat:
   launcher (`tools/tool_main.cpp`, `OSKEL_TOOL_OSKELP`) as the fallback named
   in BACKLOG §20 item 56. Its
   `tools/oskelp/tests/*.oskl` are globbed at **configure** time like the rest.
+- **`oskelp` builds host programs by default and reports every phase.** A build
+  without an explicit `--target` is `--mode hosted`; `--mode freestanding` and
+  an explicit target keep the engine's default. On x86-64 the default linker is
+  `auto`: `oskelc --emit-object` writes an object and `oskelld` closes it, and
+  a link the own linker cannot finish falls back to the compiler's host link
+  (the UI/TLS bundles need that fallback). `--linker host` skips the own
+  attempt; `--linker own` reports its failure instead of falling back. `build`,
+  `run --native`, `test --native` and `bench --native` print
+  `resolving dependencies`, `compiling ...`, `linking ... (own|host linker)`
+  and `built ...`; `run` sends the progress to stderr so stdout stays the
+  program's. `--verbose` adds the command lines, timings and input count. The
+  e2e test pins the phase lines and the own-linker fallback.
   Probe `build/oskelp <command> ...` before changing a message: the suite pins
   the wording, and one failure is worded differently per command. An unknown
   option is
@@ -418,6 +430,11 @@ what is not true rather than reporting it as a caveat:
   dedicated message (exit 65); a genuine self-read (`var x = x;`) keeps the
   generic "global 'N' is read but never assigned". `sqrt`, `floor`, `ceil` and
   `round` are the curated stubs (`sqrtsd` and the SSE rounding are exact).
+  The VM's half is `installNativeTraps` (`src/runtime/vm.cpp`), beside
+  `installAsmTraps`: a `native fn` name the globals table lacks is bound to a
+  trap that raises `native function 'N' is not provided by this host`, and the
+  load warns on stderr once. Without it the declaration itself failed with the
+  generic `undefined variable 'N'`, which reads like a typo.
 - A runtime error message is observable through `pcall`, so the AOT wording
   must start with the VM's. The messages without a dynamic tail are identical
   (`array index must be an integer`, `string index must be an integer`,
@@ -3854,11 +3871,26 @@ What still couples the three trees, and what that costs:
   are `OSKEL_MODULE_ROOT` and `OSKEL_PACKAGES`, honoured by `resolverFor`: the
   first makes a package's `src/` the module root, the second points at the
   materialised dependency tree, for both engines. `oskelp` generates `oskel.lock`,
-  `target/` and `.oskel/deps/`; the last two belong in `.gitignore`, while
-  `oskel.lock` is committed. Dependencies are either `path` tables or a
-  version requirement string resolved from the **local registry** named by
-  `OSKEL_REGISTRY` (`<root>/<name>/<version>/`, holding `oskel.toml` and
-  `src/`); a network registry is still BACKLOG §20 work. The semver parser
+  `target/`, `.oskel/deps/`, `.oskel/git/` and `.oskel/registry/`; the last
+  four belong in `.gitignore`, while `oskel.lock` is committed. Dependencies
+  are `path` tables, `git` tables (or a repository URL string), or a version
+  requirement string resolved from the registry named by `OSKEL_REGISTRY`
+  (`<root>/<name>/<version>/`, holding `oskel.toml` and `src/`). The registry
+  may be a local directory or a Git repository: a repository is cloned under
+  `.oskel/registry/<sha256>`, a normal build reuses that checkout, and
+  `add`/`update`/`outdated`/`search`/`info` refresh it. `oskelp search` and
+  `oskelp info` discover packages and versions; `publish`/`yank` still require
+  a local directory, because publishing has no authentication model. An HTTP
+  registry server and signatures are BACKLOG §20 work. A Git dependency is
+  cloned under `.oskel/git/<name>` with the host `git` (or `$GIT`) and must
+  carry `oskel.toml` at the repository root; `oskel.lock` pins the resolved
+  commit as `git+<url>[?tag=...|?branch=...|?rev=...]#<commit>`, so a normal build
+  reuses it while a branch moves and `oskelp update` fetches the ref again.
+  The clone, ref resolution and checkout live in `git.oskl`; `resolve.oskl`
+  reads the pin back through `git.pinnedCommit` and `project.verifyLock`
+  compares the whole source. Never run repository code: the tool only clones,
+  fetches and checks out, and a submodule or monorepo subdirectory is not
+  supported yet. The semver parser
   accepts an exact version, `^`, `~`, `>=`/`>`/`<=`/`<`/`=`, `*`/`x`
   wildcards and a comma/space-separated conjunction; a prerelease is selected
   only by an exact requirement for it. The lockfile records
@@ -3868,29 +3900,36 @@ What still couples the three trees, and what that costs:
   incompatible requirements for one name are an error, not a silent pick.
   `oskelp add` and `oskelp remove` edit `[dependencies]` as text, never by
   rewriting the manifest: comments, blank lines and CRLF survive, a duplicate
-  add is a no-op (a new `--version` for the same path updates the entry), and a
-  failed add leaves the file untouched because the graph is resolved before
-  the write. `add` without `--path` writes a registry requirement; without
-  `--version` it takes the highest **release** and writes a caret requirement,
-  and a prerelease-only package needs an explicit version. `oskelp outdated`
-  reads the lockfile and the registry without writing either and prints the
-  highest version still allowed by a direct requirement, plus a note when the
-  newest one needs a manifest change. `oskelp update <name> --precise
+  add is a no-op (a new `--version` for the same path, or a new ref for the
+  same Git URL, updates the entry), and a failed add leaves the file untouched
+  because the graph is resolved before the write. `add --git <url>` writes a
+  `{ git = ..., tag/branch/rev = ... }` table after cloning and validating the
+  repository, and `--path`/`--git` are mutually exclusive. `add` without either
+  writes a registry requirement; without `--version` it takes the highest
+  **release** and writes a caret requirement, and a prerelease-only package
+  needs an explicit version. `oskelp outdated` reads the lockfile and the
+  registry without writing either and prints the highest version still allowed
+  by a direct requirement, plus a note when the newest one needs a manifest
+  change. `oskelp update <name> --precise
   <version>` pins one registry version through the resolver's `forced` map:
   the forced branch checks that the version exists and then that it satisfies
   the requirement (so a missing version is not reported as an unsatisfied
-  one), and a path dependency is rejected before resolution.
+  one), and a path or Git dependency is rejected before resolution.
+  `oskelp outdated` reports registry packages only; a Git pin moves with
+  `oskelp update`.
   `remove` refuses an entry that spans multiple lines instead of deleting a
   partial one. `oskelp publish [--registry <dir>]` copies the manifest and
   `src/` into the registry and refuses to overwrite a version or publish a
-  package that keeps a path dependency. `oskelp yank <name> --version <v>
-  [--undo]` writes or removes `<registry>/<name>/<version>/.yanked`: a fresh
+  package that keeps a **path** dependency; a Git dependency travels in the
+  published manifest and the consumer resolves the same commit.
+  `oskelp yank <name> --version <v> [--undo]` writes or removes
+  `<registry>/<name>/<version>/.yanked`: a fresh
   selection (`add`, `update`, `outdated`) skips a yanked version, but a
   lockfile pin that already names it is still honoured, so withdrawing a
   release does not break an existing build; `--precise` on a yanked version
   fails instead of choosing another. Both directions are idempotent. A
-  registry dependency has no `path`,
-  so `oskelp tree` must load each child from the **resolution**
+  registry or Git dependency has no `path`, so `oskelp tree` must load each
+  child from the **resolution**
   (`ResolvedPackage::dir`), never from `manifest.dir / dependency.path`; the
   latter reads the root manifest again and prints a bogus `(cycle)`.
   `oskelp build` uses
@@ -3923,10 +3962,10 @@ What still couples the three trees, and what that costs:
   `built target/<name>` ran the compiler; `up to date target/<name>` did not,
   so the e2e asserts the message, not just the exit code.
   `tests/run_oskelp_case.cmake` drives the real binary through the whole
-  workflow, including publish/consume, `add` without
-  `--version`, `outdated`, `update --precise`, `yank`/`--undo`, `--locked`, the
-  build cache and a `[workspace]`, so a change to the manifest, the lockfile or
-  a command must keep that test green. A `[workspace]` root owns one `oskel.lock`,
+  workflow, including a Git tag/branch/rev (and its `--locked` pin), publish/
+  consume, `add` without `--version`, `outdated`, `update --precise`,
+  `yank`/`--undo`, `--locked`, the build cache and a `[workspace]`, so a change
+  to the manifest, the lockfile or a command must keep that test green. A `[workspace]` root owns one `oskel.lock`,
   `.oskel/deps` and `target/`; `Workspace::root` is a **synthetic** manifest
   (`__oskelp_workspace__`) whose dependencies are the member paths, so the
   existing resolver sees one graph and the members are flagged

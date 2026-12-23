@@ -59,8 +59,7 @@ fn leavesOutTheRootPackage(): void {
 
 @Test
 fn readsThePinsBack(): void {
-  dirs.makeDir("target");
-  dirs.makeDir("target/tests");
+  dirs.makePath("target/tests");
   let path = "target/tests/oskel.lock";
   fs.writeText(path, lockfile.render(resolution()));
   let pins = lockfile.read(path);
@@ -71,8 +70,7 @@ fn readsThePinsBack(): void {
 
 @Test
 fn readsARegistryChecksumBack(): void {
-  dirs.makeDir("target");
-  dirs.makeDir("target/tests");
+  dirs.makePath("target/tests");
   let path = "target/tests/oskel-registry.lock";
   fs.writeText(path, lockfile.render(registryResolution()));
   let pins = lockfile.read(path);
@@ -85,4 +83,58 @@ fn aMissingLockfileHasNoPins(): void {
   let pins = lockfile.read("target/tests/absent.lock");
   expect(pins.ok, "a missing lockfile is not an error");
   expect(len(pins.value.keys()) == 0, "expected no pins");
+}
+
+fn gitResolution(): map {
+  return {
+    order: ["util"],
+    packages: {
+      demo: {name: "demo", version: "0.1.0", source: ""},
+      util: {
+        name: "util",
+        version: "0.2.0",
+        source: "git+https://example.com/util?tag=v0.2.0#0123456789abcdef0123456789abcdef01234567",
+        checksum: ""
+      }
+    }
+  };
+}
+
+@Test
+fn rendersAGitCommit(): void {
+  let text = lockfile.render(gitResolution());
+  expect(text.contains("source = \"git+https://example.com/util?tag=v0.2.0#0123456789abcdef0123456789abcdef01234567\""),
+  "expected the Git source: ${text}");
+  expect(!text.contains("checksum"), "a Git source has no checksum");
+}
+
+@Test
+fn readsAGitCommitBack(): void {
+  dirs.makeDir("target");
+  dirs.makeDir("target/tests");
+  let path = "target/tests/oskel-git.lock";
+  fs.writeText(path, lockfile.render(gitResolution()));
+  let pins = lockfile.read(path);
+  expect(pins.ok, "expected the Git pins to load: ${pins.error}");
+  expect(pins.value["util"].source.contains("#0123456789abcdef0123456789abcdef01234567"),
+  "expected the pinned commit");
+}
+
+@Test
+fn escapesBackslashesInASource(): void {
+  let windows = {
+    order: ["util"],
+    packages: {
+      demo: {name: "demo", version: "0.1.0", source: ""},
+      util: {name: "util", version: "0.1.0", source: "git+C:\\repos\\util#0123456789abcdef0123456789abcdef01234567"}
+    }
+  };
+  dirs.makeDir("target");
+  dirs.makeDir("target/tests");
+  let path = "target/tests/oskel-windows.lock";
+  fs.writeText(path, lockfile.render(windows));
+  let pins = lockfile.read(path);
+  expect(pins.ok, "expected the escaped lockfile to load: ${pins.error}");
+  expect(pins.value["util"].source == "git+C:\\repos\\util#0123456789abcdef0123456789abcdef01234567",
+  "expected the source to round-trip: ${pins.value["util"].source}");
 }

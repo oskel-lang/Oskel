@@ -247,6 +247,13 @@ fn testErrors(): void {
   assert(!removeMissing.ok);
   assert(removeMissing.error.message.contains("cannot remove"));
 
+  // `makeDir` is `mkdir`: an existing directory is an error, and `makePath`
+  // is the idempotent form. Both engines answer it, so the two processes of one
+  // `build_binary` test take distinct directories out of `_uniqueDir`.
+  let existing = pcall(() => std.fs.dir.makeDir("."));
+  assert(!existing.ok);
+  assert(existing.error.message.contains("cannot create directory"));
+
   let listMissing = pcall(() => std.fs.dir.listDir("missing-dir"));
   assert(!listMissing.ok);
   assert(listMissing.error.message.contains("cannot list directory"));

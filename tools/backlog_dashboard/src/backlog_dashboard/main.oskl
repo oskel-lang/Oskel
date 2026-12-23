@@ -40,6 +40,8 @@ let _tagRe = re.compile("\\[(P[0-3])\\]");
 let _closedSectionRe = re.compile("^### (\\d+)\\. (.+)$");
 let _closedWriteupRe = re.compile("^\\d+\\.\\s+\\*\\*\\[P[0-3]\\]");
 let _closedIndexRe = re.compile("^- #\\d+ ");
+let _closedWriteupNumberRe = re.compile("^(\\d+)\\.");
+let _closedIndexNumberRe = re.compile("^- #(\\d+) ");
 let _firstSectionRe = re.compileWith("^## \\d+\\.", "m");
 
 fn _root(): string {
@@ -103,7 +105,7 @@ fn _parseClosed(text: string): map {
     if (heading != nil) {
       current = int(heading.groups[0].text);
       if (closed[current] == nil) {
-        closed[current] = {title: heading.groups[1].text, count: 0};
+        closed[current] = {title: heading.groups[1].text, count: 0, numbers: []};
       }
       continue;
     }
@@ -114,11 +116,23 @@ fn _parseClosed(text: string): map {
     if (current < 0) {
       continue;
     }
-    if (re.search(_closedWriteupRe, line) != nil || re.search(_closedIndexRe, line) != nil) {
-      let area = closed[current];
-      area.count = area.count + 1;
-      closed[current] = area;
+    let writeup = re.search(_closedWriteupRe, line);
+    let indexed = re.search(_closedIndexRe, line);
+    if (writeup == nil && indexed == nil) {
+      continue;
     }
+    // A recently closed item carries a write-up *and* a one-line index entry,
+    // so counting the lines would count the same item twice; the number is what
+    // makes it one item.
+    let number = writeup != nil
+    ? int(re.search(_closedWriteupNumberRe, line).groups[0].text)
+    : int(re.search(_closedIndexNumberRe, line).groups[0].text);
+    let area = closed[current];
+    if (!(number in area.numbers)) {
+      area.numbers.push(number);
+      area.count = area.count + 1;
+    }
+    closed[current] = area;
   }
   return closed;
 }
