@@ -224,18 +224,42 @@ struct ArrayExpr {
   std::vector<ExprPtr> elements;
 };
 
+/**
+ * One `key: value` of a map literal.
+ *
+ * A scalar key (an identifier, a string literal or a numeric/bool/nil literal)
+ * is stored as the text the runtime Map indexes by; any other key shape is an
+ * expression evaluated at run time and normalized to its canonical
+ * `toString()` form for the same reason. The alternative says which, so a
+ * computed key can no longer be read as text (or the other way round) -- the
+ * bug the two nullable fields invited.
+ */
 struct MapEntry {
-  /**
-   * Scalar map keys are stored directly in `literalKey` (the common case:
-   * identifiers, string literals and numeric literals). Any other key shape
-   * (variables, expressions) is stored in `keyExpr` and evaluated at runtime;
-   * its Value is then normalized to its canonical toString() form, because
-   * the runtime Map is a string-keyed container. Exactly one of the two is
-   * set: keyExpr == nullptr <=> literalKey holds the key.
-   */
-  std::string literalKey;
-  ExprPtr keyExpr;  // may be null
+  std::variant<std::string, ExprPtr> key;
   ExprPtr value;
+
+  static MapEntry literal(std::string key, ExprPtr value) {
+    return MapEntry{std::move(key), std::move(value)};
+  }
+  static MapEntry computed(ExprPtr key, ExprPtr value) {
+    return MapEntry{std::move(key), std::move(value)};
+  }
+
+  bool isComputed() const { return std::holds_alternative<ExprPtr>(key); }
+
+  /// The key text; empty for a computed key.
+  const std::string& literalKey() const {
+    static const std::string kNone;
+    const auto* text = std::get_if<std::string>(&key);
+    return text ? *text : kNone;
+  }
+
+  /// The key expression; null for a literal key.
+  const ExprPtr& keyExpr() const {
+    static const ExprPtr kNone;
+    const auto* expr = std::get_if<ExprPtr>(&key);
+    return expr ? *expr : kNone;
+  }
 };
 
 struct MapExpr {
@@ -1283,7 +1307,7 @@ inline void collectNodeChildren(Node& node, std::vector<ExprPtr>& exprs,
     for (ExprPtr& element : node.elements) pushChild(exprs, element);
   } else if constexpr (std::is_same_v<T, MapExpr>) {
     for (MapEntry& entry : node.entries) {
-      pushChild(exprs, entry.keyExpr);
+      if (auto* key = std::get_if<ExprPtr>(&entry.key)) pushChild(exprs, *key);
       pushChild(exprs, entry.value);
     }
   } else if constexpr (std::is_same_v<T, StructLitExpr>) {

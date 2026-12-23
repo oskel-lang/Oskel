@@ -3043,10 +3043,8 @@ static StmtPtr makeFieldBuilder(const ClassInfo& own, const std::string& parent,
     // ignores it and the length still starts at zero.
     MapExpr fields;
     for (const StructField& field : own.fields) {
-      MapEntry entry;
-      entry.literalKey = field.name;
-      entry.value = field.initializer ? field.initializer : classNil(field.line, field.col);
-      fields.entries.push_back(std::move(entry));
+      ExprPtr value = field.initializer ? field.initializer : classNil(field.line, field.col);
+      fields.entries.push_back(MapEntry::literal(field.name, std::move(value)));
     }
     body.push_back(makeClassLet("$fields", makeExpr(std::move(fields), line, col), line, col));
   } else {
@@ -4877,7 +4875,9 @@ ExprPtr Parser::parsePrimary() {
           error(peek(), "expected a string, identifier, scalar literal or [expr] map key");
         }
         consume(Tok::Colon, "expected ':' after the map key");
-        entries.push_back(MapEntry{std::move(key), std::move(keyExpr), parseExpression()});
+        ExprPtr value = parseExpression();
+        entries.push_back(keyExpr ? MapEntry::computed(std::move(keyExpr), std::move(value))
+                                  : MapEntry::literal(std::move(key), std::move(value)));
         if (!match(Tok::Comma)) break;
       }
     }

@@ -200,7 +200,7 @@ bool exprContainsAsync(const Expr& expr) {
           return false;
         } else if constexpr (std::is_same_v<T, MapExpr>) {
           for (const MapEntry& entry : node.entries) {
-            if (entry.keyExpr && exprContainsAsync(*entry.keyExpr)) return true;
+            if (entry.isComputed() && exprContainsAsync(*entry.keyExpr())) return true;
             if (entry.value && exprContainsAsync(*entry.value)) return true;
           }
           return false;
@@ -370,7 +370,7 @@ bool exprContainsSuspension(const Expr& expr) {
           return false;
         } else if constexpr (std::is_same_v<T, MapExpr>) {
           for (const MapEntry& entry : node.entries) {
-            if (entry.keyExpr && exprContainsSuspension(*entry.keyExpr)) return true;
+            if (entry.isComputed() && exprContainsSuspension(*entry.keyExpr())) return true;
             if (entry.value && exprContainsSuspension(*entry.value)) return true;
           }
           return false;
@@ -5284,7 +5284,7 @@ int Compiler::compileAsyncFunctionValue(const std::string& name, const std::vect
   auto literal = [&](Value value) { return makeExpr(LiteralExpr{std::move(value)}, line, col); };
   auto variable = [&](const std::string& var) { return makeExpr(VariableExpr{var}, line, col); };
   auto entry = [](const std::string& key, ExprPtr value) {
-    return MapEntry{key, nullptr, std::move(value)};
+    return MapEntry::literal(key, std::move(value));
   };
 
   // The step function takes the task frame as its only parameter and binds the
@@ -5808,7 +5808,7 @@ bool Compiler::arenaExprIsClean(const Expr& expr) const {
           return true;
         } else if constexpr (std::is_same_v<T, MapExpr>) {
           for (const MapEntry& entry : node.entries) {
-            if (entry.keyExpr != nullptr && !arenaExprIsClean(*entry.keyExpr)) return false;
+            if (entry.isComputed() && !arenaExprIsClean(*entry.keyExpr())) return false;
             if (entry.value == nullptr || !arenaExprIsClean(*entry.value)) return false;
           }
           return true;
@@ -7658,13 +7658,14 @@ int Compiler::compileMap(const MapExpr& map) {
   emit(OpCode::NEWTABLE, table, static_cast<int>(map.entries.size()), 1);
   for (const MapEntry& entry : map.entries) {
     int key;
-    if (entry.keyExpr) {
+    if (entry.isComputed()) {
       // Computed keys use the language's canonical string form, exactly like
       // the interpreter (`Value::toString`).
-      int rawKey = compileExpr(*entry.keyExpr);
-      key = compileToString(rawKey, entry.keyExpr->line, entry.keyExpr->col);
+      const ExprPtr& keyExpr = entry.keyExpr();
+      int rawKey = compileExpr(*keyExpr);
+      key = compileToString(rawKey, keyExpr->line, keyExpr->col);
     } else {
-      key = -addString(entry.literalKey) - 1;
+      key = -addString(entry.literalKey()) - 1;
     }
     int value = compileExpr(*entry.value);
     emit(OpCode::SETTABLE, value, table, key);

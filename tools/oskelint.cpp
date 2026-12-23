@@ -369,9 +369,8 @@ class LintWalker {
             return true;
           } else if constexpr (std::is_same_v<T, MapExpr>) {
             for (const MapEntry& entry : node.entries) {
-              if (!isPureInitializer(entry.keyExpr) || !isPureInitializer(entry.value)) {
-                return false;
-              }
+              if (entry.isComputed() && !isPureInitializer(entry.keyExpr())) return false;
+              if (!isPureInitializer(entry.value)) return false;
             }
             return true;
           } else if constexpr (std::is_same_v<T, StructLitExpr>) {
@@ -550,7 +549,7 @@ class LintWalker {
             for (const ExprPtr& element : node.elements) walkExpr(element);
           } else if constexpr (std::is_same_v<T, MapExpr>) {
             for (const MapEntry& entry : node.entries) {
-              walkExpr(entry.keyExpr);
+              if (entry.isComputed()) walkExpr(entry.keyExpr());
               walkExpr(entry.value);
             }
           } else if constexpr (std::is_same_v<T, StructLitExpr>) {

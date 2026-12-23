@@ -2756,6 +2756,27 @@ void testDeepAstDestructionDoesNotRecurse() {
   assert(root == nullptr);
 }
 
+void testMapEntryIsAVariant() {
+  ExprPtr value = makeExpr(LiteralExpr{Value(1.0)}, 1, 1);
+
+  MapEntry plain = MapEntry::literal("x", value);
+  assert(!plain.isComputed());
+  assert(plain.literalKey() == "x");
+  assert(plain.keyExpr() == nullptr);
+  assert(plain.value == value);
+
+  // An empty text is still a literal key, not "no key".
+  MapEntry empty = MapEntry::literal("", value);
+  assert(!empty.isComputed() && empty.literalKey().empty());
+
+  ExprPtr key = makeExpr(VariableExpr{"k"}, 2, 3);
+  MapEntry computed = MapEntry::computed(key, value);
+  assert(computed.isComputed());
+  assert(computed.keyExpr() == key);
+  assert(computed.keyExpr()->line == 2);
+  assert(computed.literalKey().empty());
+}
+
 void testFrameWindowsComeFromOneDerivation() {
   // The VM and the JIT size a frame from `frameRegisters`/`frameLocals`, so a
   // hand-built proto that under-reports its registers still gets one slot per
@@ -2860,6 +2881,7 @@ void testOverrideAnnotation() {
 }  // namespace
 
 int main() {
+  testMapEntryIsAVariant();
   testFrameWindowsComeFromOneDerivation();
   testCaptureLivesInTheFunctionThatUsesTheVariable();
   testNestedCaptureIsReexportedByTheMiddleFunction();

@@ -24,7 +24,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 0 | 17 | 0 |
 | 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 0 | 16 | 0 |
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 15 | 4 |
-| 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
+| 4 | AST (`src/frontend/ast.h`) | 0 | 1 | 5 | 1 | 3 | 7 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 11 | 3 |
 | 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 11 | 2 | 59 | 20 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 18 | 0 |
 | 20 | Tooling and project | 0 | 0 | 5 | 1 | 39 | 6 |
-| | **Total** | **0** | **10** | **35** | **18** | **244** | **63** |
+| | **Total** | **0** | **9** | **35** | **18** | **246** | **62** |
 
 <!-- backlog-dashboard:end -->
 
@@ -74,9 +74,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 2. **[P1]** `TypeRef` is a bag of mutually exclusive fields (`name`,
    `alternatives`, `nullable`, `callbackParams`, `callbackReturn`). Model it as
    a variant.
-
-3. **[P1]** `MapEntry` has mutually exclusive `literalKey`/`keyExpr` with no
-   type-level invariant.
 
 4. **[P2]** `InterpPart` stores `ExprPtr` that may be null even though the
    parser never emits null; use a non-null pointer type.

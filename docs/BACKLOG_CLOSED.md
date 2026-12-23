@@ -319,6 +319,24 @@ the ones that only ever had a one-line record.
    explicit leaf in the process, and `testDeepAstDestructionDoesNotRecurse`
    drops a 100k-node chain.
 
+3. **[P1]** `MapEntry` has mutually exclusive `literalKey`/`keyExpr` with no
+   type-level invariant.
+
+   `MapEntry` is a class whose key is one `std::variant<std::string, ExprPtr>`:
+   a scalar key (identifier, string literal, numeric/bool/nil literal) is the
+   text the runtime Map indexes by, any other key is an expression evaluated at
+   run time and normalized to its canonical `toString()` form, and
+   `isComputed()` says which. `MapEntry::literal`/`MapEntry::computed` are the
+   factories, so the parser no longer builds a `{"x", nullptr, value}` that a
+   later edit could turn into a computed key with a stray literal beside it;
+   `literalKey()`/`keyExpr()` answer the empty value for the alternative that is
+   not live. The readers were converted: the async and arena analyses
+   (`exprContainsAsync`, `exprContainsSuspension`, `arenaExprIsClean`), the
+   lowering (`compileMap`) and `oskelint`'s purity and walk passes -- a literal
+   key is pure and has no sub-expression, so the walker must not visit it.
+   `compiler_test`'s `testMapEntryIsAVariant` pins both alternatives, the empty
+   text (still a literal key, not "no key") and the null expression.
+
 ### 5. JIT (`src/runtime/jit/jit.cpp`)
 
 8. **[P2]** `emitProto` computes `frameSize = 16 * (numRegs + numLocals +
@@ -986,6 +1004,10 @@ numbers are stable and never reused.
 - #15 — The `compileStructLiteral` comment now says the map follows the declaration order, not the literal's order. (closed).
 - #17 — The REPL entry split is structural (try an expression, fall back to a program) instead of the `isStatementStart` keyword heuristic; `repl.entries` covers declarations and expressions. (closed).
 - #12 — `resolveFromFrame` does not detect "upvalue cycles": the enclosing chain is acyclic by lexical scoping and nesting is capped at 128 by the parser, so the walk is a loop now rather than a recursion, and the mutual-recursion shapes are compared with the VM in `native_build_upvalue_capture`. (closed).
+
+### 4. AST (`src/frontend/ast.h`)
+
+- #3 — `MapEntry`'s key is a variant of literal text and computed expression, built through `MapEntry::literal`/`computed`; a literal key is pure and carries no sub-expression. (closed).
 
 ### 5. JIT (`src/runtime/jit/jit.cpp`)
 
