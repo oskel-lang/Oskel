@@ -1,0 +1,49 @@
+name: Find ctest
+description: >
+  Resolves the `ctest` that belongs to the `cmake` on the PATH. The Intel macOS
+  image's Homebrew cmake is half-linked when a capped step has upgraded it:
+  `cmake` resolves and `ctest` does not (missing, or a symlink into a Cellar
+  directory the upgrade removed), and a bare `ctest` then exits 127 with
+  "command not found". Everywhere else this answers the plain name, so the step
+  that runs it stays shell-independent.
+
+outputs:
+  path:
+    description: The command a Test step should run.
+    value: ${{ steps.find.outputs.path }}
+
+runs:
+  using: composite
+  steps:
+    - id: find
+      shell: bash
+      run: |
+        # A plain `ctest` keeps the Windows step's `pwsh` working: an absolute
+        # path from `command -v` is a POSIX form there and would not run.
+        found="$(command -v ctest || true)"
+        if [ -n "$found" ] && [ -x "$found" ]; then
+          echo "path=ctest" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        cmake_bin="$(command -v cmake || true)"
+        if [ -z "$cmake_bin" ]; then
+          echo "::error::neither ctest nor cmake is on the PATH"
+          exit 1
+        fi
+        # `CMAKE_ROOT` is the installation's own share directory, so its
+        # prefix's bin is where the sibling binaries are: <prefix>/share/cmake-X.Y
+        # with <prefix>/bin, and the same two under CMake.app/Contents. That is
+        # what makes this independent of how the symlink into the Cellar looks.
+        cmake_root="$("$cmake_bin" --system-information 2>/dev/null \
+          | sed -n 's/^CMAKE_ROOT "\(.*\)"$/\1/p' | head -1)"
+        if [ -z "$cmake_root" ]; then
+          echo "::error::$cmake_bin did not report CMAKE_ROOT; install a complete CMake"
+          exit 1
+        fi
+        resolved="$(dirname "$(dirname "$cmake_root")")/bin/ctest"
+        if [ ! -x "$resolved" ]; then
+          echo "::error::ctest is not on the PATH and '$resolved' is not executable"
+          exit 1
+        fi
+        echo "no ctest on the PATH; using $resolved (the sibling of the cmake that configures)"
+        echo "path=$resolved" >> "$GITHUB_OUTPUT"
