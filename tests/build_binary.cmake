@@ -91,9 +91,16 @@ if(DEFINED OSKEL_STDIN)
   set(stdin_args INPUT_FILE "${OSKEL_STDIN}")
 endif()
 
-set(build_env)
+# A pin also clears the *other* spelling. CTest inherits the caller's
+# environment, so a suite run as `OSKEL_BYTECODE_EMIT=1 ctest` would otherwise
+# reach the IR twin with the escape in force and the twin would fail on the
+# emitter it did not get.
+set(build_env "${CMAKE_COMMAND}" -E env)
 if(DEFINED OSKEL_BYTECODE_EMIT)
-  set(build_env "${CMAKE_COMMAND}" -E env "OSKEL_BYTECODE_EMIT=1")
+  list(APPEND build_env "--unset=OSKEL_IR_EMIT" "OSKEL_BYTECODE_EMIT=1")
+endif()
+if(DEFINED OSKEL_IR_EMIT)
+  list(APPEND build_env "--unset=OSKEL_BYTECODE_EMIT" "OSKEL_IR_EMIT=1")
 endif()
 if(DEFINED OSKEL_BYTECODE_EMIT AND DEFINED OSKEL_IR_EMIT)
   message(FATAL_ERROR "OSKEL_IR_EMIT and OSKEL_BYTECODE_EMIT name one emitter each: pick one")
