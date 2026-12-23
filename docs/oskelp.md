@@ -297,18 +297,22 @@ source, every module the program imports and every standard library module those
 pull in. `oskelp` keeps a copy of each of them beside the binary, in
 `target/.oskelp/<name>/`, together with the entry that describes the build:
 the compiler binary, its size and modification time, the target, the mode, the
-entry path, the output path and the size of the binary it wrote.
+linker, the emitted artifact kind (`--emit-object` and `--emit-shared`
+included), the header path, the entry path, the output path and the size of the
+artifact it wrote.
 
-A build is skipped when all of that still matches. It prints
+A build is skipped when all of that still matches -- and, for a library build,
+when the requested header is still on disk. It prints
 
 ```text
 up to date target/hello
 ```
 
 instead of `built target/hello`. Anything else rebuilds: an edited source, an
-edited dependency, an edited `std` module, a different `--target` or `--mode`,
-a newer compiler, or a missing binary. `oskelp clean` removes `target/`, and the
-cache with it, so it is the way to force a rebuild.
+edited dependency, an edited `std` module, a different `--target`, `--mode`,
+`--linker`, `--emit-object`, `--emit-shared` or `--emit-header`, a newer
+compiler or linker, a missing artifact or a missing header. `oskelp clean`
+removes `target/`, and the cache with it, so it is the way to force a rebuild.
 
 The comparison is on **contents**, not on modification times. An Oskel source is
 small enough to compare byte for byte, and a timestamp has one-second
@@ -535,12 +539,58 @@ yanked version is skipped by `add`, `update` and `outdated`, while an existing
 lockfile pin keeps working; `update --precise` that names a yanked version
 fails instead of silently choosing another.
 
-### `oskelp build [--target <name>] [--mode <name>] [--locked] [--package <name>]`
+### `oskelp build [--target <name>] [--mode <name>] [--linker host|own] [--emit-object | --emit-shared] [--emit-header <file>] [--verbose] [--locked] [--package <name>]`
 
 Resolves the graph, writes or checks the lockfile, materialises
 `.oskel/deps`, and runs `oskelc` on the entry point. The binary is
 `target/<name>` (`target/<name>.exe` for a Windows target). `--target` and
 `--mode` are passed through to the compiler; see `oskelc`'s flags.
+
+A build that runs reports the phase and the artifact it wrote, so a compile is
+never a silent pause:
+
+```text
+compiling hello (target host, mode default)
+built target/hello (174.0 kB, 0.03 s)
+```
+
+`--verbose` also prints the resolution steps, the exact compiler and linker
+command lines, each phase's time and the number of inputs the compiler read
+from `--deps-file`.
+
+`--linker <host|own>` chooses how a hosted image is closed. `host` is the
+default and drives the host C compiler. `own` emits a relocatable object with
+`oskelc --emit-object` and closes it with `oskelld`, the project's own linker,
+so both phases are reported:
+
+```text
+compiling hello (target host, mode hosted)
+linking target/hello (own linker)
+built target/hello (177.4 kB, 0.01 s)
+```
+
+`--emit-object` stops at the relocatable object (`target/<name>.o`, or
+`target/<name>.obj` for a Windows target), which is the artifact a C program
+links against. `--emit-shared` closes the same object into a shared library
+through the host C compiler: `target/<name>.so` on Linux, `.dylib` on macOS and
+`.dll` on Windows. `--emit-header <file>` writes the C header of the module's
+`export fn` list beside a library build; a relative path is resolved against the
+directory the command runs in, and the build prints the header it wrote:
+
+```text
+compiling hello (target host, mode hosted, shared library)
+built target/hello.so (193.2 kB, 0.02 s)
+header target/hello.h
+```
+
+`--emit-object` and `--emit-shared` are mutually exclusive, and both require a
+hosted image, so an unspecified `--mode` becomes `hosted`; a named freestanding
+mode is a usage error. `--emit-header` requires one of the two, because a header
+beside an executable would declare symbols the image does not export.
+`--emit-shared` needs the host linker, so it is rejected with `--linker own`
+(the own linker has no shared-library writer). `--linker own` and
+`--emit-object` are mutually exclusive for the same reason: the first stops at
+the object, the second closes an executable.
 
 There is one build profile -- no `--release` and no `--debug`; see
 [Build profiles](#build-profiles).
@@ -554,11 +604,13 @@ A build whose inputs did not change is not run again: it prints
 `up to date target/<name>` instead of `built target/<name>`. See
 [the build cache](#the-build-cache).
 
-### `oskelp run [--native] [--target <name>] [--mode <name>] [--locked] [--package <name>] [-- <args>...]`
+### `oskelp run [--native] [--target <name>] [--mode <name>] [--linker host|own] [--verbose] [--locked] [--package <name>] [-- <args>...]`
 
 Runs the entry point on the VM (`oskel`), which is the fast development loop.
-`--native` builds first and runs the native binary. Arguments after `--` are
-passed to the program. In a workspace it needs one member: `--package`, the
+`--native` builds first and runs the native binary, with the same build output
+and the same `--linker`/`--verbose` choices as `oskelp build`; `--linker`
+requires `--native`, because the VM path runs no linker. Arguments after `--`
+are passed to the program. In a workspace it needs one member: `--package`, the
 member it runs in, or the only member.
 
 ### `oskelp check [--locked] [--package <name>]`
@@ -893,7 +945,9 @@ Two details are visible in the source and worth knowing:
   `setenv`; `$OSKEL_MODULE_ROOT` and `$OSKEL_PACKAGES` reach the child that
   way and nothing leaks into the parent.
 - A native binary cannot read its own `argv[0]`, so the tool does not probe
-  for a sibling `oskel`/`oskelc`: `$OSKEL`/`$OSKELC` win, then `PATH`.
+  for a sibling of itself: `$OSKEL`/`$OSKELC`/`$OSKELLD` win, `oskelld` is
+  then looked for beside `$OSKELC`/`$OSKEL` (the installed tools sit together),
+  and `PATH` is last.
 
 `[workspace]` is covered too: `workspace.oskl` loads the root, the synthetic
 root manifest and the member table, and every command resolves at the workspace
@@ -902,9 +956,11 @@ The command line covers the option sets: a valued option with no value, a
 positional argument a command does not take and a second name or filter are
 reported consistently, `--` is an unknown option to the hand-written commands,
 an unexpected argument to the project ones and forwarded by `run`, and
-`-h`/`--help` prints the help and stops. The manifest surface covers the
-warnings, `authors`, the identifier and version validation, the default entry
-and the dependency load errors.
+`-h`/`--help` prints the help and stops. The build's `--verbose`, `--linker`,
+`--emit-object`, `--emit-shared` and `--emit-header` combinations are covered
+too, including the ones it refuses before starting the compiler. The manifest
+surface covers the warnings, `authors`, the identifier and version validation,
+the default entry and the dependency load errors.
 
 ## Environment variables
 
@@ -912,6 +968,7 @@ and the dependency load errors.
 |----------|---------|
 | `OSKEL` | Path to the `oskel` binary (default: a sibling of `oskelp`, then `PATH`). |
 | `OSKELC` | Path to the `oskelc` binary (same rule). |
+| `OSKELLD` | Path to the `oskelld` linker `--linker own` drives (default: beside `$OSKELC`/`$OSKEL`, then `PATH`). |
 | `OSKELP_SOURCE_DIR` | Overrides the directory holding the Oskel `oskelp` sources (default: `share/oskelp/src`, then the build tree). |
 | `OSKEL_MODULE_ROOT` | Overrides the module root for `oskel`/`oskelc`; `oskelp` sets it to `<project>/src`. |
 | `OSKEL_PACKAGES` | The installed-packages root; `oskelp` sets it to `<project>/.oskel/deps`. |
@@ -942,10 +999,18 @@ identically.
   not backtrack; two incompatible requirements for one name are an error.
 - A published package cannot keep a path dependency, including a dependency
   on another workspace member.
-- One build profile: `target/<name>` is the only output and `oskelp build`
-  always emits the same image, because the AOT backend has no optimization
-  level to select. Read this as "there is one profile", not "the release
-  profile is missing"; see [Build profiles](#build-profiles).
+- One build profile: the executable is `target/<name>`, and
+  `--emit-object`/`--emit-shared` choose a different artifact from the same
+  profile, because the AOT backend has no optimization level to select. Read
+  this as "there is one profile", not "the release profile is missing"; see
+  [Build profiles](#build-profiles).
+- `--linker own` compiles to a relocatable object and closes it with `oskelld`,
+  which resolves libc and libm itself. It exists for Linux x86-64, Windows
+  x86-64 and macOS (x86-64 and arm64); a Linux arm64 host is refused by the
+  linker. A program that needs a bundled or extra library (the UI and TLS
+  runtimes, a socket library on Windows) must build with `--linker host`,
+  because only the compiler's own link step adds those libraries; the
+  own-linker path reports the unresolved symbol instead.
 - No expected-failure tests or parallel test execution; a test is a `@Test`
   function or a whole file that exits `0`.
 - Annotation processing is one round per command: a processor cannot declare a

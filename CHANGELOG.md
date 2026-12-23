@@ -10,6 +10,21 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`oskelp build` reports what it does and can drive the linker.** A build that
+  runs prints `compiling <name> (target ..., mode ...)` before the compiler
+  starts and `built <artifact> (<size>, <time>)` after it, instead of staying
+  silent until it exits; `--verbose` adds the resolution steps, the exact
+  compiler and linker command lines, each phase's time and the input count.
+  `--linker own` emits a relocatable object with `oskelc --emit-object` and
+  closes it with `oskelld`, reporting the link as its own phase, and
+  `--emit-object` stops at `target/<name>.o` (`.obj` on Windows) for a C caller
+  to link. `--emit-shared` closes the same object into `target/<name>.so`,
+  `.dylib` or `.dll`, and `--emit-header <file>` writes the C header of the
+  `export fn` list beside it. Both imply `--mode hosted` when no mode is named;
+  `run --native` accepts the same `--linker`. The cache entry now records the
+  linker, the emitted artifact kind and the header path, so changing any of
+  them rebuilds (and a deleted header forces the compile). `oskelp` finds
+  `oskelld` through `$OSKELLD`, beside `$OSKELC`/`$OSKEL`, then on `PATH`.
 - **The whole CTest suite runs on the AOT IR emitter.** `$OSKEL_IR_EMIT=1 ctest`
   passes every registered test (1625 today), the precondition for making the IR
   body the default. Six gaps
@@ -445,10 +460,29 @@ may change between minor versions.
   binder and not the other's.
 
 ### Changed
+- **The AOT IR emitter is the default body emitter for `oskel build`.**
+  `emitBodies` builds every body from the IR unless `$OSKEL_BYTECODE_EMIT=1`
+  (or `$OSKEL_IR_EMIT=0`) selects the bytecode emitter, which stays shipped as
+  the escape hatch until phase 2 of `docs/aot-ir.md` §13.2 deletes it. The
+  output of a program is the same as before -- the VM's -- but the *bytes* of a
+  newly built image are the IR lowering's, so the frozen-image contract is now
+  `--no-source-positions` *plus* the escape. Nothing else about a build
+  changes: same CLI, same link modes, same targets.
+
+  The gates moved with the flip instead of losing coverage. Every entry of
+  `oskel_aot_parity_fixtures` keeps two runs: `oskel.build_binary_<f>` is the
+  default (the IR) and `oskel.build_binary_bytecode_<f>` is the same harness
+  with the escape, and `tests/build_binary.cmake` now asserts on stderr which
+  emitter ran, in both directions, so neither twin can quietly become a copy of
+  the other. `tests/ir_emitter.cmake` and `check_aot_unwind.cmake` name the
+  escape for their bytecode half, and `lower_test`/`freestanding_test` run once
+  per emitter (`lower_test.bytecode`, `freestanding_test.bytecode`) because the
+  counters they assert on are the bytecode emitter's own fast paths.
+  `docs/aot-ir.md` §13.10 records the change.
 - **Loop-invariant hoisting in the IR.** `optimize` now moves the operand-free
   pure instructions of a natural loop -- its constants, and a global read when
   nothing in the loop can write a global -- into the loop's preheader
-  (`docs/aot-ir.md` §12.3). `arith` goes from 132.8 ms to 98.0 ms (1.35x) for
+  (`docs/aot-ir.md` §12.3). `arith` goes from 132.8 ms to 97.1 ms (1.37x) for
   three hoisted constants; the rest of the benchmark suite stays inside the
   noise. An invariant *computation* needs its operands hoisted first, which is
   the next round, and `ir_test` pins both halves: the constants leave the loop

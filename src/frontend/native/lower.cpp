@@ -157,8 +157,17 @@ std::vector<const Bytecode*> directCalls(
 }
 
 bool irEmitterSelected() {
-  const char* flag = std::getenv("OSKEL_IR_EMIT");
-  return flag != nullptr && flag[0] != '\0' && std::string(flag) != "0";
+  // The IR body emitter is the default (docs/aot-ir.md §13.2, phase 1). Two
+  // spellings turn it off, and both name the same statement: `$OSKEL_BYTECODE_EMIT`
+  // is the escape hatch, and `$OSKEL_IR_EMIT=0` says it in the flag's own
+  // vocabulary, so a harness that pins the bytecode image can say either.
+  const auto on = [](const char* name) {
+    const char* value = std::getenv(name);
+    return value != nullptr && value[0] != '\0' && std::string(value) != "0";
+  };
+  if (on("OSKEL_BYTECODE_EMIT")) return false;
+  const char* ir = std::getenv("OSKEL_IR_EMIT");
+  return ir == nullptr || on("OSKEL_IR_EMIT");
 }
 
 namespace {
@@ -5827,11 +5836,13 @@ struct ProgramImage {
   void emitPreludeAndRuntime();
   /**
    * Whether the bodies come from the IR instead of the bytecode
-   * (`$OSKEL_IR_EMIT`, docs/aot-ir.md §13): every other step is the same one,
-   * which is what the seam exists for. A row the emitter does not cover is a
-   * `LoweringError`, never a mis-compiled image.
+   * (docs/aot-ir.md §13). The IR is the default; `$OSKEL_BYTECODE_EMIT` (or
+   * `$OSKEL_IR_EMIT=0`) selects the bytecode emitter, which phase 2 of the plan
+   * deletes. Every other step is the same one, which is what the seam exists
+   * for: a row the emitter does not cover is a `LoweringError`, never a
+   * mis-compiled image.
    */
-  bool irBodies = false;
+  bool irBodies = true;
   /** The slot form of each proto, lifted on demand. */
   std::unordered_map<const Bytecode*, ir::Function> irFunctions;
   /** Lifts a proto and puts it in the slot form the emitter translates. */
@@ -5887,9 +5898,10 @@ void ProgramImage::checkImage() {
 
 void ProgramImage::openImage() {
   irBodies = irEmitterSelected();
-  // Reported so the IR image gate can tell the emitter ran: two identical
-  // images prove nothing when the flag silently stopped being read.
-  if (irBodies) std::cerr << "oskelc: emitting from the IR (OSKEL_IR_EMIT)\n";
+  // The bytecode emitter is the escape hatch now, so its use is what is
+  // reported: a harness that pins a bytecode image proves nothing when the
+  // escape silently stopped being read.
+  if (!irBodies) std::cerr << "oskelc: emitting from the bytecode (OSKEL_BYTECODE_EMIT)\n";
   // The entry prelude and the runtime share the program's code buffer, so
   // every `call` resolves through the emitter's labels: no linker, no
   // relocations.
