@@ -1,0 +1,6 @@
+[package]
+name = "backlog_dashboard"
+version = "0.7.0"
+entry = "src/backlog_dashboard/main.oskl"
+
+[dependencies]

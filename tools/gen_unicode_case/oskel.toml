@@ -1,0 +1,6 @@
+[package]
+name = "gen_unicode_case"
+version = "0.7.0"
+entry = "src/gen_unicode_case/main.oskl"
+
+[dependencies]

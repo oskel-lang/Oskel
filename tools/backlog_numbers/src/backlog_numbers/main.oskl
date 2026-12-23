@@ -1,0 +1,313 @@
+/**
+ * Guard the backlog's `§N #M` numbering.
+ *
+ * `docs/BACKLOG.md` is the active list and `docs/BACKLOG_CLOSED.md` the closed
+ * one, and a `§N #M` reference in the tree resolves in the active list first
+ * and in the closed index after it. That rule only holds while no number is
+ * answered twice, so this check fails on three things:
+ *
+ *   - a number that a section uses in both files -- the reference would
+ *     resolve in the active list and silently point at a different closed item
+ *     for whoever meant the closed one;
+ *   - a number repeated *inside* one section of one file, in the same item
+ *     shape (a closed item may legitimately have one full write-up and one
+ *     index bullet);
+ *   - a `§N #M` (or `§N item M`, `§N items A/B`) reference naming an item
+ *     neither file has, which a renumbering sweep leaves behind.
+ *
+ * `CHANGELOG.md` is history and is not scanned: its references are the record
+ * of what the numbers meant when the release was cut.
+ *
+ * Usage:
+ *   backlog_numbers [--check]   report and exit 1 on a problem
+ */
+
+import std.fs;
+import std.fs.dir as dir;
+import std.path as pathlib;
+import std.regex as re;
+
+const ACTIVE = "docs/BACKLOG.md";
+const CLOSED = "docs/BACKLOG_CLOSED.md";
+
+const SECTION_PATTERN = "^#{2,3} (\\d+)\\.";
+const FULL_PATTERN = "^(\\d+)\\. \\*\\*";
+const INDEX_PATTERN = "^- #(\\d+) \\u2014";
+
+const REFERENCE_PATTERN = "\\u00a7(\\d+)\\s+(?:items?\\s*|#)(\\d+(?:\\s*(?:/|and|,)\\s*\\d+)*)";
+const BARE_PATTERN = "BACKLOG\\s+(?:section\\s+(\\d+)\\s+)?item\\s+(\\d+)";
+
+let _sectionRe = re.compile(SECTION_PATTERN);
+let _fullRe = re.compile(FULL_PATTERN);
+let _indexRe = re.compile(INDEX_PATTERN);
+let _referenceRe = re.compile(REFERENCE_PATTERN);
+let _bareRe = re.compile(BARE_PATTERN);
+let _targetsRe = re.compile("\\s*(?:/|and|,)\\s*");
+
+fn _scanExtensions(): array {
+  return [".md", ".h", ".cpp", ".cmake", ".oskl", ".py", ".yml", ".yaml", ".txt"];
+}
+
+fn _skipDirectories(): array {
+  return ["build", ".git", ".openhands", "node_modules", "target", ".oskel"];
+}
+
+fn _skipFiles(): array {
+  return ["CHANGELOG.md"];
+}
+
+/** The repository root: the current directory or its nearest ancestor with the backlog. */
+fn _root(): string {
+  var candidate = dir.abspath(dir.currentDir());
+  while (candidate != "") {
+    if (fs.exists(pathlib.join(candidate, ACTIVE))) {
+      return candidate;
+    }
+    let parent = pathlib.dirname(candidate);
+    if (parent == candidate) {
+      break;
+    }
+    candidate = parent;
+  }
+  return "";
+}
+
+fn _contains(list: array, value: string): bool {
+  for item in list {
+    if (item == value) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** {section: {"full": {number: [line]}, "index": {number: [line]}}}. */
+fn _readItems(path: string): map {
+  let sections = {};
+  var section = "";
+  let lines = fs.readLines(path);
+  for index in range(0, len(lines)) {
+    let line = lines[index];
+    let heading = re.search(_sectionRe, line);
+    if (heading != nil) {
+      section = heading.groups[0].text;
+      if (sections[section] == nil) {
+        sections[section] = {full: {}, index: {}};
+      }
+      continue;
+    }
+    if (line.startsWith("## ")) {
+      section = "";
+      continue;
+    }
+    if (section == "") {
+      continue;
+    }
+    for shape in ["full", "index"] {
+      let found = re.search(shape == "full" ? _fullRe : _indexRe, line);
+      if (found != nil) {
+        let number = found.groups[0].text;
+        let bucket = sections[section][shape];
+        if (bucket[number] == nil) {
+          bucket[number] = [];
+        }
+        bucket[number].push(index + 1);
+      }
+    }
+  }
+  return sections;
+}
+
+/** Every (section, number) a file answers, in either item shape. */
+fn _numbersOf(sections: map): array {
+  let out = [];
+  let seen = {};
+  for section, shapes in sections {
+    for shape, bucket in shapes {
+      for number, ignored in bucket {
+        let key = "${section}:${number}";
+        if (seen[key] == nil) {
+          seen[key] = true;
+          out.push({section: section, number: number});
+        }
+      }
+    }
+  }
+  return out;
+}
+
+fn _hasItem(known: map, section: string, number: string): bool {
+  return known[section] != nil && known[section][number] != nil;
+}
+
+fn _knownOf(active: map, closed: map): map {
+  let known = {};
+  for item in _numbersOf(active) + _numbersOf(closed) {
+    if (known[item.section] == nil) {
+      known[item.section] = {};
+    }
+    known[item.section][item.number] = true;
+  }
+  return known;
+}
+
+fn _checkShapeDuplicates(path: string, sections: map): array {
+  let failures = [];
+  let sectionNames = [];
+  for section, ignored in sections {
+    sectionNames.push(section);
+  }
+  sectionNames.sort((a: any, b: any) => len(a) < len(b) || (len(a) == len(b) && a < b));
+  for section in sectionNames {
+    for shape in ["full", "index"] {
+      let bucket = sections[section][shape];
+      let numbers = [];
+      for number, ignored in bucket {
+        numbers.push(number);
+      }
+      numbers.sort((a: any, b: any) => int(a) < int(b));
+      for number in numbers {
+        let lines = bucket[number];
+        if (len(lines) > 1) {
+          let where = [];
+          for line in lines {
+            where.push("${path}:${line}");
+          }
+          let joined = where.join(", ");
+          failures.push("§${section} #${number} is used twice in the ${shape} entries (${joined})");
+        }
+      }
+    }
+  }
+  return failures;
+}
+
+fn _collectFiles(path: string, out: array): void {
+  for name in dir.listDir(path) {
+    if (_contains(_skipDirectories(), name)) {
+      continue;
+    }
+    let child = pathlib.join(path, name);
+    if (dir.isDir(child)) {
+      _collectFiles(child, out);
+    } else {
+      out.push(child);
+    }
+  }
+}
+
+fn _scanReferences(root: string, known: map): map {
+  let failures = [];
+  var checked = 0;
+  let files = [];
+  _collectFiles(root, files);
+  files.sort();
+  for path in files {
+    let name = pathlib.basename(path);
+    if (_contains(_skipFiles(), name) || !_contains(_scanExtensions(), pathlib.extension(name))) {
+      continue;
+    }
+    let relative = pathlib.relative(root, path);
+    let outcome = pcall(() => fs.readLines(path));
+    if (!outcome.ok) {
+      continue;
+    }
+    let lines = outcome.value;
+    for index in range(0, len(lines)) {
+      let line = lines[index];
+      if (!line.contains("§") && !line.contains("BACKLOG")) {
+        continue;
+      }
+      for found in re.findAll(_referenceRe, line) {
+        let section = found.groups[0].text;
+        let targets = found.groups[1].text;
+        for target in re.split(_targetsRe, targets) {
+          checked = checked + 1;
+          if (!_hasItem(known, section, target)) {
+            failures.push("${relative}:${index + 1}: §${section} #${target} names no item");
+          }
+        }
+      }
+      for found in re.findAll(_bareRe, line) {
+        let section = found.groups[0] == nil ? "6" : found.groups[0].text;
+        let target = found.groups[1].text;
+        checked = checked + 1;
+        if (known[section] == nil) {
+          failures.push("${relative}:${index + 1}: §${section} #${target} names no section");
+        } else if (!_hasItem(known, section, target)) {
+          failures.push("${relative}:${index + 1}: §${section} #${target} names no item");
+        }
+      }
+    }
+  }
+  return {failures: failures, checked: checked};
+}
+
+fn _collisions(active: map, closed: map): array {
+  let collisions = [];
+  for section, numbers in active {
+    if (closed[section] == nil) {
+      continue;
+    }
+    for number, ignored in numbers.full {
+      if (closed[section].full[number] != nil || closed[section].index[number] != nil) {
+        collisions.push({section: section, number: number});
+      }
+    }
+    for number, ignored in numbers.index {
+      if (closed[section].full[number] != nil || closed[section].index[number] != nil) {
+        collisions.push({section: section, number: number});
+      }
+    }
+  }
+  collisions.sort((a: any, b: any) => int(a.section) < int(b.section)
+  || (int(a.section) == int(b.section) && int(a.number) < int(b.number)));
+  return collisions;
+}
+
+fn _count(sections: map): int {
+  return len(_numbersOf(sections));
+}
+
+fn run(arguments: array): int {
+  if (len(arguments) > 0 && arguments[0] != "--check") {
+    eprint("backlog_numbers: unknown argument '${arguments[0]}'");
+    return 2;
+  }
+  let root = _root();
+  if (root == "") {
+    eprint("backlog_numbers: ${ACTIVE} is missing");
+    return 2;
+  }
+  for path in [ACTIVE, CLOSED] {
+    if (!fs.exists(pathlib.join(root, path))) {
+      eprint("backlog_numbers: ${path} is missing");
+      return 2;
+    }
+  }
+
+  let active = _readItems(pathlib.join(root, ACTIVE));
+  let closed = _readItems(pathlib.join(root, CLOSED));
+  var failures = _checkShapeDuplicates(ACTIVE, active);
+  failures = failures + _checkShapeDuplicates(CLOSED, closed);
+  for collision in _collisions(active, closed) {
+    failures.push("§${collision.section} #${collision.number} is answered by both ${ACTIVE} and ${CLOSED}");
+  }
+
+  let known = _knownOf(active, closed);
+  let scanned = _scanReferences(root, known);
+  failures = failures + scanned.failures;
+  let references = scanned.checked;
+
+  if (len(failures) > 0) {
+    for failure in failures {
+      print("backlog_numbers: " + failure);
+    }
+    eprint("backlog_numbers: ${len(failures)} problem(s)");
+    return 1;
+  }
+  print("backlog_numbers: ${_count(active)} active, ${_count(closed)} closed, ${references} references, no collision");
+  return 0;
+}
+
+exit(run(args()));

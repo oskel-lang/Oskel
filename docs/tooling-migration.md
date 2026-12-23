@@ -145,6 +145,46 @@ joined them: its C parser and both generators (`bindgen.cpp`, `cxxbind.cpp`,
 three tools ship one `tools/tool_main.cpp` bootstrap, compiled per tool.
 `oskelint` still links the engine for `builtinNames()`.
 
+## Development scripts
+
+Three of the scripts under `tools/` are Oskel programs as well, driven by the
+engine rather than installed as tools:
+
+- `tools/backlog_numbers` checks the `§N #M` numbering. CTest
+  `backlog_numbers` runs it with `oskel --no-jit`, and it prints the same
+  report and exit codes as the Python version did.
+- `tools/backlog_dashboard` renders the priority table in `docs/BACKLOG.md`.
+  CTest `backlog_dashboard` runs it with `--check`; `--write` rewrites the
+  block.
+- `tools/gen_unicode_case` regenerates `include/unicode_case.h` and
+  `src/core/unicode_case.cpp` from the vendored Unicode Character Database
+  (`data/UnicodeData-15.1.0.txt` and `SpecialCasing-15.1.0.txt`). CTest
+  `unicode_case_tables` re-renders and compares.
+
+Each is an oskelp project (`oskel.toml` plus `src/<name>/main.oskl`), so
+`oskelp test` works from its directory even though it carries no test today.
+
+The three remaining Python scripts are not ordinary tools yet, and each waits
+on something real rather than on a rewrite:
+
+- `tools/prepare_ui_deps.py` runs **before** the engine exists, because it
+  installs the SDL3/Skia/OpenSSL bundle the UI build needs. An Oskel version
+  needs a bootstrap stage in the release workflow: configure and build the
+  `oskel` target without the bundle, run the installer, then configure again.
+  Until that stage exists the script must stay runnable by the interpreter the
+  runner already has.
+- `tools/capture_ui_screenshots.py` renders a display list with `skia-python`
+  and assembles GIFs with Pillow *on purpose*: that lets a contributor paint
+  the committed screenshots without a Skia checkout. An Oskel version would
+  draw through `std.internal.skia` (so it would need the very bundle the tool
+  avoids) and would need a GIF encoder, which the standard library does not
+  have.
+- `tools/capture_browser_screenshot.py` starts Xvfb, openbox and Chromium as
+  long-lived child processes, finds the window and kills the process group.
+  `std.os.process` has no spawn/kill primitive and `std.http` has no static
+  file server; either has to be added first, on every engine the module
+  claims.
+
 ## Migration rules
 
 - **One active implementation at a time.** During a migration, a flag selects

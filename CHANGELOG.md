@@ -424,6 +424,15 @@ may change between minor versions.
   binder and not the other's.
 
 ### Changed
+- **The backlog checks and the Unicode case-table generator are Oskel
+  programs.** `tools/backlog_numbers.py`, `tools/backlog_dashboard.py` and
+  `tools/gen_unicode_case.py` moved to oskelp projects under
+  `tools/<name>/src/`, and CTest drives them through the engine
+  (`-DOSKEL_EXE`). The reports, exit codes and generated
+  `include/unicode_case.h`/`src/core/unicode_case.cpp` are byte-identical to
+  the Python versions; `unicode_case_tables` re-renders the tables and
+  compares them, and the generator reads the vendored Unicode Character
+  Database (`data/UnicodeData-15.1.0.txt` and `SpecialCasing-15.1.0.txt`).
 - **`bindgen` is written in Oskel.** The C parser, the C header generator and
   the C++ bridge generator moved from `tools/bindgen.cpp`/`tools/cxxbind.cpp`
   to `tools/bindgen/src/bindgen/*.oskl`; the `bindgen` executable is now the
