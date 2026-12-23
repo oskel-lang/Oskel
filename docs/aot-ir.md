@@ -1038,6 +1038,63 @@ list -- concat chains, the integer fast path, promoted loops, direct calls, the
 `push` inline and the range-loop header -- each with its own row in this
 table.
 
+### 13.12 Where the remaining gap is, instruction by instruction
+
+A disassembly of the two `arith` images (`benchmarks/arith.oskl`, a
+20 000 000-iteration loop) is the whole answer to "why is the IR slower than the
+bytecode emitter", and it is worth writing down because neither number is
+guesswork:
+
+```
+; bytecode image, the loop body: 7 instructions
+cmp $0x1312d00,%rax ; jge exit
+mov %rax,%r8 ; imul $0x2,%r8,%r8 ; add %r8,%rcx
+add $0x1,%rax ; jmp
+
+; IR image, the loop body: 98 instructions
+mov -0xe0(%rbp),%rax ; mov -0xd8(%rbp),%rdx   ; %4 = load %0
+mov %rax,-0x80(%rbp) ; mov %rdx,-0x78(%rbp)   ;   ...into %4's own slot
+mov -0xf0(%rbp),%rax ; mov -0xe8(%rbp),%rdx   ; %5 = load %1
+mov %rax,-0x90(%rbp) ; mov %rdx,-0x88(%rbp)
+mov -0x90(%rbp),%rdi ; mov -0x88(%rbp),%rsi   ; %7 = cmp lt %5, %6
+mov -0x50(%rbp),%rdx ; mov -0x48(%rbp),%rcx
+cmp $0x2,%rdi ; jne slow                      ; the tag check, per operand
+... (the same shape for mul, add, add) ...
+mov %rax,-0xe0(%rbp) ; mov %rdx,-0xd8(%rbp)   ; store %10, %0
+```
+
+Three distinct causes, in the order they should be fixed:
+
+1. **Every IR value is homed in a slot.** The emitter gives each result its own
+   slot, so `%4 = load %0` copies the pair into `%4`'s slot and the consumer
+   copies it out again: `arith`'s body is 98 instructions of which ~70 are slot
+   traffic and ~20 are the arithmetic. The bytecode emitter removed exactly this
+   for the shapes it recognises (`promotedLoops`, `carrySlot`). Fixing it
+   needs a **register allocator over the slot form**: liveness per block, a
+   linear scan that keeps a live value in a pair, and spills at the block end and
+   at every `call` (a helper preserves only `rbx`/`r12`, so a caller-saved pair
+   dies at the inline arithmetic's own slow path -- see 3).
+2. **The loop-carried values cross the back edge through memory.** `%0`/`%1` are
+   loaded in the header and stored in the body, so an allocator that stays
+   inside a block cannot remove them: a loop-scoped promotion has to keep the
+   pair in a register on both edges, which is the "phi in a register" half of
+   the same pass.
+3. **The values stay boxed.** Even with both of the above, each `bin` op would
+   still check two tags and write a tag, because an `int` is a `(tag, payload)`
+   pair. The bytecode image runs the loop on **bare ints in `%rax`/`%rcx`**:
+   `promotedLoops` promotes `int` locals, proves every store into them is an
+   `int` (the `slotTypes` lattice), and emits the unboxed arithmetic with no
+   tag check at all. Only two registers survive a runtime helper call
+   (`rbx`/`r12`), which is exactly why the bytecode path promotes at most two
+   values and why *unboxed* ints -- one register each -- are what makes two
+   values fit.
+
+So the gate (`arith` <= 12.4 ms) needs 1 + 3 at least: a tagged allocator alone
+leaves the tag checks, and unboxing alone leaves the slot traffic. That is why
+`docs/BACKLOG.md` §6 #69 calls the allocator the first item and lists scalar
+unboxing beside it, and why this section exists: the next session starts from
+these two listings, not from a profile it has to take again.
+
 ## 14. Dumping the IR (`--emit-ir`)
 
 `oskelc --emit-ir <file.oskl> [-o <out>] [--promote] [--optimize] [--slots]`
