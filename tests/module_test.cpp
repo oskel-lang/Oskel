@@ -44,8 +44,7 @@ Compiler::ImportLoader loaderFor(const ModuleResolver& resolver) {
     if (!readSourceFile(file, text)) {
       throw CompileError{"cannot read module '" + path + "'", line, col};
     }
-    return Compiler::ImportedSource{parseSource(text, file),
-                                    Compiler::sourceRequestsLooseTypes(text)};
+    return Compiler::ImportedSource{parseSource(text, file)};
   };
 }
 

@@ -316,6 +316,28 @@ inline constexpr std::size_t kMaxHomedSlots = 2;
 std::vector<int> planSlotHomes(const Function& function);
 
 /**
+ * How many caller-saved registers a block may keep values in
+ * (`docs/aot-ir.md` §12.6). The pool is `r9`, `r10` and `r11`: the int arithmetic
+ * and comparison bodies use `rax`/`rdx` for their result and `rdi`/`rsi`/`rcx`
+ * for the operand pairs, `r8` carries a helper selector, `rcx` a closure cell,
+ * and `rbp`/`r13`/`r14`/`r15` belong to the frame, the arena and the globals.
+ */
+inline constexpr std::size_t kMaxBlockRegisters = 3;
+
+/**
+ * Plans the values that live in a caller-saved register instead of their frame
+ * slot (`docs/aot-ir.md` §12.6): a value the type proof types (`Int` or `Bool`),
+ * defined and used only inside one block, whose block never emits a call into
+ * the runtime -- a call clobbers every caller-saved register, so a block with
+ * one keeps every value in its slot.
+ *
+ * Answers, per value, the register index (0..kMaxBlockRegisters-1) or -1. The
+ * type proof must have run (`refineTypes`): an unproven value has no tag to
+ * imply, and the register form stores only the payload.
+ */
+std::vector<int> planBlockRegisters(const Function& function);
+
+/**
  * Phi elimination (`docs/aot-ir.md` §13.1): every `Phi` becomes a promotion
  * slot, a `Load` at the top of its block and a `Store` at the end of each
  * predecessor, so what is left is a form an emitter can translate one

@@ -81,14 +81,6 @@ Target hostTarget();
 // The link mode `--mode` names.
 bool parseLinkModeName(const std::string& name, LinkMode& out);
 
-// How the strict signature rule is decided for one compile. `Auto` is the
-// default: strict, unless the file itself says `oskel: loose-types` (the
-// migration escape, so the debt is greppable). The two flags exist so CI can
-// measure the migration: `--strict-types` ignores the escape and fails on a
-// loose file, `--loose-types` compiles a whole run the old way.
-enum class TypeRule { Auto, Strict, Loose };
-bool strictForSource(const std::string& source, TypeRule rule);
-
 // How a hosted object is closed (PHASE 10.1): `Host` drives the host C
 // compiler, `Own` uses the project's own linker (`native/link.*`). The choice
 // is a command-line flag, never language syntax.
@@ -150,8 +142,7 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
                 const std::vector<std::string>& linkLibs,
                 const std::vector<std::string>& libraryPaths,
                 const std::vector<std::string>& linkObjects, const std::string& headerPath,
-                const std::string& tool, TypeRule typeRule,
-                std::optional<PeSubsystem> subsystem = std::nullopt,
+                const std::string& tool, std::optional<PeSubsystem> subsystem = std::nullopt,
                 std::vector<std::string>* deps = nullptr);
 
 // Compiles a `.oskc` file (the already-compiled form of a program) to a native

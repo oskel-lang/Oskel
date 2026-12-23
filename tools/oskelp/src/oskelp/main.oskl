@@ -1,8 +1,8 @@
 /**
  * `oskelp`, the Oskel project and package manager, written in Oskel.
  *
- * This is the implementation. The `oskelp` executable is a small launcher that
- * finds the engine and runs this file on the VM; it owns no project logic.
+ * This is the implementation. The `oskelp` executable is this program compiled
+ * to a hosted image; it owns the project logic and starts no VM.
  */
 
 import oskelp.arguments as cli;
@@ -50,6 +50,7 @@ fn _usageLines(): array {
   lines.push("                    [--manifest-path <file>]");
   lines.push("  oskelp metadata [--no-deps] [--format-version 1] [--locked]");
   lines.push("                  [--package <name>] [--manifest-path <file>]");
+  lines.push("  oskelp fmt [--check] [--package <name>] [--manifest-path <file>]");
   lines.push("  oskelp clean [--manifest-path <file>]");
   lines.push("  oskelp tree [--package <name>] [--manifest-path <file>]");
   lines.push("");
@@ -84,6 +85,9 @@ fn _usageLines(): array {
   lines.push("and accept `--linker own`, like a project build.");
   lines.push("`oskelp bench` runs the programs under benches/ and reports their best");
   lines.push("wall-clock time; --iterations repeats each one before the best is kept.");
+  lines.push("`oskelp fmt` rewrites every .oskl file in the package (src/, tests/,");
+  lines.push("benches/, processors/, ...) with oskel-fmt, except target/ and .oskel/;");
+  lines.push("--check reports the files it would change and exits 1.");
   lines.push("`oskelp metadata` prints the workspace, packages, targets and resolved");
   lines.push("dependencies as JSON; --no-deps skips dependency resolution.");
   lines.push("`oskelp annotations` prints the project's annotation model: every module's");
@@ -462,6 +466,12 @@ if (command == "new") {
   "unexpected");
   _noPositionals("tree", parsed);
   code = commands.commandTree(_manifestPath(parsed), cli.value(parsed, "package"));
+} else if (command == "fmt") {
+  let parsed = _parsed("fmt", arguments, ["package", "manifest-path"],
+  ["help", "check", "package", "manifest-path"], "unexpected");
+  _noPositionals("fmt", parsed);
+  code = commands.commandFmt(_manifestPath(parsed), parsed.flags.has("check"),
+  cli.value(parsed, "package"));
 } else if (command == "clean") {
   let parsed = _parsed("clean", arguments, ["target", "mode", "package", "manifest-path"],
   ["help", "locked", "target", "mode", "package", "manifest-path"],

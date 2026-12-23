@@ -20,13 +20,12 @@
  * non-finite number (inf/nan) and a value that is not one of the six above (a
  * function, a range, an error).
  *
- * The module is written in plain Oskel over the portable primitive surface
- * (indexing, slicing, `len`, `ord`/`chr`, `int`/`double`/`str`/`type`, `panic`,
- * `for ... in`, closures), so it behaves identically on the development VM and
- * under `oskel build` (the AOT backend). It deliberately avoids the collection
- * and string methods (`.split`, `.map`, `.join`, ...) and the `pcall`
- * builtin, which the AOT backend does not implement yet (DEVELOPMENT.md PHASE
- * 7f and the backlog), so importing it never breaks a native build.
+ * The module is written in plain Oskel over the portable surface (indexing,
+ * slicing, `len`, `ord`/`chr`, `int`/`double`/`str`/`type`, `panic`,
+ * `for ... in`, closures and the bound methods every engine shares), so it
+ * behaves identically on the development VM and under `oskel build` (the AOT
+ * backend). It uses no host-only builtin, so importing it never breaks a
+ * native build.
  */
 
 // --- scanning state ---------------------------------------------------------
@@ -38,11 +37,22 @@
 // caller checks `error` rather than the return value, because `nil` is also a
 // valid JSON value (null).
 
+fn _newState(text: any): map {
+  // `for ... in` walks a string by byte offset, so this copy is linear on every
+  // engine; `text.chars()` indexes from the start per character on the AOT
+  // backend and made a large model quadratic.
+  let chars = [];
+  for c in text {
+    chars.push(c);
+  }
+  return {text: text, chars: chars, pos: 0, error: nil};
+}
+
 fn _peek(state: map): any {
-  if (state.pos >= len(state.text)) {
+  if (state.pos >= len(state.chars)) {
     return nil;
   }
-  return state.text[state.pos];
+  return state.chars[state.pos];
 }
 
 fn _advance(state: map): any {
@@ -149,7 +159,7 @@ fn _readUnicode(state: map): string {
 
 fn _parseString(state: map): any {
   _advance(state); // opening quote
-  var out = "";
+  let parts = [];
   while (true) {
     let c = _peek(state);
     if (c == nil) {
@@ -158,29 +168,29 @@ fn _parseString(state: map): any {
     }
     if (c == "\"") {
       _advance(state);
-      return out;
+      return parts.join("");
     }
     if (c == "\\") {
       _advance(state);
       let e = _advance(state);
       if (e == "\"") {
-        out = out + "\"";
+        parts.push("\"");
       } else if (e == "\\") {
-        out = out + "\\";
+        parts.push("\\");
       } else if (e == "/") {
-        out = out + "/";
+        parts.push("/");
       } else if (e == "b") {
-        out = out + chr(8);
+        parts.push(chr(8));
       } else if (e == "f") {
-        out = out + chr(12);
+        parts.push(chr(12));
       } else if (e == "n") {
-        out = out + "\n";
+        parts.push("\n");
       } else if (e == "r") {
-        out = out + "\r";
+        parts.push("\r");
       } else if (e == "t") {
-        out = out + "\t";
+        parts.push("\t");
       } else if (e == "u") {
-        out = out + _readUnicode(state);
+        parts.push(_readUnicode(state));
       } else {
         _fail(state, "invalid escape sequence");
         return nil;
@@ -193,7 +203,7 @@ fn _parseString(state: map): any {
         _fail(state, "unescaped control character in string");
         return nil;
       }
-      out = out + c;
+      parts.push(c);
       _advance(state);
     }
   }
@@ -404,7 +414,7 @@ fn _parseObject(state: map, depth: int): any {
 /** Parses `text` as JSON and returns the value; an invalid document raises. */
 @MustUse
 fn parse(text: any): any {
-  let state = {text: text, pos: 0, error: nil};
+  let state = _newState(text);
   let value = _parseValue(state, 0);
   if (state.error != nil) {
     panic("json.parse: " + state.error + " (at position " + str(state.pos) + ")");
@@ -420,7 +430,7 @@ fn parse(text: any): any {
 /** True when `text` is a valid JSON document. */
 @MustUse
 fn isValid(text: any): bool {
-  let state = {text: text, pos: 0, error: nil};
+  let state = _newState(text);
   _parseValue(state, 0);
   if (state.error != nil) {
     return false;
@@ -435,7 +445,7 @@ fn isValid(text: any): bool {
 /** Returns `{ok, value, error}` instead of raising on invalid input. */
 @MustUse
 fn tryParse(text: any): map {
-  let state = {text: text, pos: 0, error: nil};
+  let state = _newState(text);
   let value = _parseValue(state, 0);
   if (state.error == nil) {
     _skipSpace(state);
@@ -817,33 +827,31 @@ fn _hex4(n: int): string {
 }
 
 fn _quote(text: string): string {
-  var out = "\"";
-  var i = 0;
-  while (i < len(text)) {
-    let c = text[i];
+  let parts = ["\""];
+  for c in text {
     let n = ord(c);
     if (c == "\"") {
-      out = out + "\\\"";
+      parts.push("\\\"");
     } else if (c == "\\") {
-      out = out + "\\\\";
+      parts.push("\\\\");
     } else if (n == 8) {
-      out = out + "\\b";
+      parts.push("\\b");
     } else if (n == 12) {
-      out = out + "\\f";
+      parts.push("\\f");
     } else if (n == 10) {
-      out = out + "\\n";
+      parts.push("\\n");
     } else if (n == 13) {
-      out = out + "\\r";
+      parts.push("\\r");
     } else if (n == 9) {
-      out = out + "\\t";
+      parts.push("\\t");
     } else if (n < 32) {
-      out = out + "\\u" + _hex4(n);
+      parts.push("\\u" + _hex4(n));
     } else {
-      out = out + c;
+      parts.push(c);
     }
-    i = i + 1;
   }
-  return out + "\"";
+  parts.push("\"");
+  return parts.join("");
 }
 
 fn _pad(width: int): string {
@@ -972,7 +980,7 @@ class JsonReader {
 
   /** Creates a reader over `text`, which may hold several JSON documents. */
   fn init(text: string): void {
-    self.state = {text: text, pos: 0, error: nil};
+    self.state = _newState(text);
   }
 
   // True when no non-whitespace text is left.

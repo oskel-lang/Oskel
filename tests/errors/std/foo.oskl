@@ -1,3 +1,2 @@
-// oskel: loose-types -- signatures here still lack types (BACKLOG item 43).
 // Fixture: a user module that collides with the reserved std. prefix.
-fn x() { return 1; }
+fn x(): int { return 1; }
