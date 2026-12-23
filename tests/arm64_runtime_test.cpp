@@ -27,6 +27,7 @@
 #include "native/macho.h"
 #include "native/object.h"
 #include "native/target.h"
+#include "platform.h"
 
 #if defined(__APPLE__) && defined(__aarch64__)
 #include <sys/stat.h>
@@ -2099,6 +2100,30 @@ static void testProgram() {
                   "a key/value loop over a range names the type");
 }
 
+// `int(text)` parses with `strtoll` and then reads errno, so the image names the
+// C library's accessor. macOS spells it `__error`; naming glibc's
+// `__errno_location` there leaves the image with an undefined libSystem symbol
+// and dyld refuses to start it. A caller that names no target builds for the
+// host it runs on, so the spelling follows the host.
+static std::string errnoAccessorOf(const arm64::Arm64Image& image) {
+  for (const ExternalRef& ref : image.externals) {
+    if (ref.symbol == "__error" || ref.symbol == "__errno_location") return ref.symbol;
+  }
+  return std::string();
+}
+
+static void testErrnoAccessor() {
+  const Bytecode source = compileSource("print(int(\"12\"));\n");
+  const std::string expected =
+      std::strcmp(hostPlatformName(), "macos") == 0 ? "__error" : "__errno_location";
+  check(errnoAccessorOf(arm64::lowerArm64Program(source)) == expected,
+        "int(text) names the host C library's errno accessor");
+  check(errnoAccessorOf(arm64::lowerArm64Program(source, {}, "macos")) == "__error",
+        "a macOS image names libSystem's __error");
+  check(errnoAccessorOf(arm64::lowerArm64Program(source, {}, "linux")) == "__errno_location",
+        "a Linux image names glibc's __errno_location");
+}
+
 int main() {
   // A fixture that stops compiling or lowering names itself instead of
   // aborting the binary, so one broken source cannot hide its siblings.
@@ -2109,6 +2134,7 @@ int main() {
     testProgram();
     testSourcePositions();
     testRangeWindow();
+    testErrnoAccessor();
     testExecution();
   } catch (const std::exception& error) {
     std::printf("  a fixture threw: %s\n", error.what());
