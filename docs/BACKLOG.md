@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 18 | 0 |
 | 20 | Tooling and project | 0 | 0 | 4 | 1 | 39 | 5 |
-| | **Total** | **0** | **10** | **36** | **17** | **238** | **63** |
+| | **Total** | **0** | **10** | **35** | **17** | **240** | **62** |
 
 <!-- backlog-dashboard:end -->
 
