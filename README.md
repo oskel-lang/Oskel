@@ -21,6 +21,9 @@ the desktop, the DOM and Canvas 2D in the browser.*
 
 ## Install and run
 
+**Try it first, without installing anything** — the gallery above compiled to
+WebAssembly, in the browser: <https://yasmramos.github.io/Oskel/>.
+
 Linux: `.deb`/`.rpm` · Windows: the setup `.exe` · macOS: the `.pkg` — all on
 the [releases page](https://github.com/yasmramos/Oskel/releases).
 
