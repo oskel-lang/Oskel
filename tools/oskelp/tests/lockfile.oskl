@@ -59,8 +59,7 @@ fn leavesOutTheRootPackage(): void {
 
 @Test
 fn readsThePinsBack(): void {
-  dirs.makeDir("target");
-  dirs.makeDir("target/tests");
+  dirs.makePath("target/tests");
   let path = "target/tests/oskel.lock";
   fs.writeText(path, lockfile.render(resolution()));
   let pins = lockfile.read(path);
@@ -71,8 +70,7 @@ fn readsThePinsBack(): void {
 
 @Test
 fn readsARegistryChecksumBack(): void {
-  dirs.makeDir("target");
-  dirs.makeDir("target/tests");
+  dirs.makePath("target/tests");
   let path = "target/tests/oskel-registry.lock";
   fs.writeText(path, lockfile.render(registryResolution()));
   let pins = lockfile.read(path);
