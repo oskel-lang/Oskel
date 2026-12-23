@@ -1163,25 +1163,25 @@ Measured with `benchmarks/` sources, best-of-7, same machine, same day:
 a change to allocation, the call path, method dispatch or the arena, and the
 numbers above are the row-by-row comparison that the phase 2 gate ("parity plus
 no benchmark regression") asks for. That gate is **not** met yet for the other
-rows: with §12.3's hoisting and §12.4's proof merged, `arith` is 95.7 ms
-against the bytecode image's 6.8, `fib` 20.3 against 16.5, `arrays` 11.9
-against 9.5 and `memory` 58.9 against 41.5. The cause is not a fast path this
-section could port: it is the per-*value* frame traffic §12.5 measured -- `bin`
-reads both operands out of their slots, so a slot home competes with the traffic
-it was meant to remove, and the values stay boxed on top of it (§13.12 has the
-two disassemblies). That is the register-plan and unboxing work of BACKLOG §6
-#69. What phase 2 still has to
-port before the bytecode emitter can be deleted is the rest of its fast-path
-list -- concat chains, the integer fast path, promoted loops, direct calls, the
-`push` inline and the range-loop header -- each with its own row in this
-table.
+rows: with §12.3's hoisting, §12.4's proof and §12.6's block register plan
+merged, `arith` is 55.9 ms against the bytecode image's 6.8, `fib` 20.5 against
+16.5, `arrays` 12.1 against 9.5 and `memory` 58.9 against 41.5. The cause is
+not a fast path this section could port: it is the two costs §12.6 leaves --
+the loop-carried pair, which the block rule cannot home, and the boxed tag a
+`bin` op still checks and writes (§13.12 has the two disassemblies). That is the
+call-free-region rule plus scalar unboxing of BACKLOG §6 #69. What phase 2 still
+has to port before the bytecode emitter can be deleted is the rest of its
+fast-path list -- concat chains, the integer fast path, promoted loops, direct
+calls, the `push` inline and the range-loop header -- each with its own row in
+this table.
 
 ### 13.12 Where the remaining gap is, instruction by instruction
 
-A disassembly of the two `arith` images (`benchmarks/arith.oskl`, a
-20 000 000-iteration loop) is the whole answer to "why is the IR slower than the
-bytecode emitter", and it is worth writing down because none of §12's numbers
-had to be guessed:
+§12.6 explains the gap and the plan that closed the cheapest part of it. What
+this section keeps is the **evidence**: the disassembly of the two `arith`
+images (`benchmarks/arith.oskl`, a 20 000 000-iteration loop) before §12.6
+landed, so the ~18 memory operations per iteration the plan talks about are not
+a number anybody has to take on trust.
 
 ```
 ; bytecode image, the loop body: 7 instructions
@@ -1201,30 +1201,25 @@ cmp $0x2,%rdi ; jne slow                      ; the tag check, per operand
 mov %rax,-0xe0(%rbp) ; mov %rdx,-0xd8(%rbp)   ; store %10, %0
 ```
 
-Three separable costs, and §12 went after them in this order:
+Two costs remain after §12.6, and they are the two rows §12.6 names:
 
-1. **A value is homed in a slot.** Every IR result gets its own slot, so
-   `%4 = load %0` copies the pair into `%4`'s slot and the consumer copies it
-   out again: ~70 of the 98 instructions are slot traffic. This is the
-   per-*value* traffic §12.5 ends on, and the reason a *slot* home (which the
-   pass there built and parked) competes with it instead of removing it.
-2. **`bin` reads its operands from their slots.** Even with a slot homed, the
-   consumer still materializes both operands by hand, which is what the
-   "operand half" of the register plan has to answer first: an operand pair
-   proven `int` (§12.4) that arrives in registers makes a home pay, and one
-   that arrives through the frame does not.
-3. **The values stay boxed.** Each `bin` op still checks two tags and writes a
-   tag, because an `int` is a `(tag, payload)` pair -- §12.4's proof removes the
-   compares, not the tag. The bytecode image runs the loop on **bare ints in
-   `%rax`/`%rcx`**: `promotedLoops` promotes `int` locals, proves every store
-   into them is an `int` and emits the unboxed arithmetic. Only two registers
-   survive a runtime helper call (`rbx`/`r12`), which is exactly why the
-   bytecode path promotes at most two values and why *unboxed* ints -- one
-   register each -- are what makes two values fit.
+* **The loop-carried pair.** `%7`/`%8` are loaded in the header block and read
+  in the body block, so the block rule cannot home them and each iteration
+  still loads them twice. The same rule over a **call-free region** -- "no call
+  on any path from the definition to the use" -- is what §12.6 leaves for the
+  next round, and what unblocks §12.5's parked slot homes (a slot in such a
+  region needs no save).
+* **The values stay boxed.** A `bin` op checks two tags and writes one, because
+  an `int` is a `(tag, payload)` pair: §12.4's proof removes the compares, not
+  the tag. The bytecode image runs the same loop on **bare ints in
+  `%rax`/`%rcx`** -- `promotedLoops` proves every store into an `int` local and
+  emits unboxed arithmetic. Only two registers survive a runtime helper call
+  (`rbx`/`r12`), which is why the bytecode path promotes at most two values and
+  why *unboxed* ints, one register each, are what makes two of them fit.
 
-So the gate (`arith` <= 12.4 ms, §15) needs 2 and 3, not 1 alone: §13.11's
-tables and §12.5's parked homes are the same conclusion measured twice.
-
+So the gate (`arith` <= 12.4 ms, §15) needs the region rule and unboxing on top
+of §12.6's block rule: the slot traffic is the first ~40% of the gap, and what
+is left is the pair that crosses the back edge plus the tag work.
 
 ## 14. Dumping the IR (`--emit-ir`)
 
