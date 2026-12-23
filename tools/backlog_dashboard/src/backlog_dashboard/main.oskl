@@ -1,0 +1,256 @@
+/**
+ * Render the priority dashboard at the top of `docs/BACKLOG.md`.
+ *
+ * The dashboard is generated, never edited by hand: it is the count of active
+ * items per priority and per area, so a contributor can see where the work is
+ * before reading 1,400 lines. `tests/check_backlog_dashboard.cmake` runs
+ * `--check` on every platform and fails when the block is stale.
+ *
+ * Usage:
+ *   backlog_dashboard            print the block
+ *   backlog_dashboard --write    rewrite docs/BACKLOG.md
+ *   backlog_dashboard --check    exit 1 when stale
+ *
+ * The priority columns count the active list in `docs/BACKLOG.md`; the `Done`
+ * column counts what `docs/BACKLOG_CLOSED.md` records for the same area, so the
+ * table still says how much of each area is finished. A numbered item without
+ * a `[P0]`..`[P3]` tag is an error: the backlog header promises every active
+ * item carries one.
+ */
+
+import std.fs;
+import std.fs.dir as dir;
+import std.path as pathlib;
+import std.regex as re;
+
+const ACTIVE = "docs/BACKLOG.md";
+const CLOSED = "docs/BACKLOG_CLOSED.md";
+const START = "<!-- backlog-dashboard:start -->";
+const END = "<!-- backlog-dashboard:end -->";
+fn _priorities(): array {
+  return ["P0", "P1", "P2", "P3"];
+}
+const CLOSED_HEADING = "## Closed items";
+
+const USAGE = "usage: backlog_dashboard [--print|--write|--check]";
+
+let _sectionRe = re.compile("^## (\\d+)\\. (.+)$");
+let _itemRe = re.compile("^(\\d+)\\.\\s");
+let _tagRe = re.compile("\\[(P[0-3])\\]");
+let _closedSectionRe = re.compile("^### (\\d+)\\. (.+)$");
+let _closedWriteupRe = re.compile("^\\d+\\.\\s+\\*\\*\\[P[0-3]\\]");
+let _closedIndexRe = re.compile("^- #\\d+ ");
+let _firstSectionRe = re.compileWith("^## \\d+\\.", "m");
+
+fn _root(): string {
+  var candidate = dir.abspath(dir.currentDir());
+  while (candidate != "") {
+    if (fs.exists(pathlib.join(candidate, ACTIVE))) {
+      return candidate;
+    }
+    let parent = pathlib.dirname(candidate);
+    if (parent == candidate) {
+      break;
+    }
+    candidate = parent;
+  }
+  return "";
+}
+
+/** The active sections and their priority counts. */
+fn _parse(text: string): map {
+  let active = text.split("\n" + CLOSED_HEADING)[0];
+  let sections = [];
+  var current = nil;
+  let untagged = [];
+  for line in active.split("\n") {
+    let heading = re.search(_sectionRe, line);
+    if (heading != nil) {
+      current = {number: int(heading.groups[0].text), title: heading.groups[1].text,
+        counts: {P0: 0, P1: 0, P2: 0, P3: 0}, done: 0};
+      sections.push(current);
+      continue;
+    }
+    if (current == nil) {
+      continue;
+    }
+    let item = re.search(_itemRe, line);
+    if (item == nil) {
+      continue;
+    }
+    let tag = re.search(_tagRe, line);
+    if (tag == nil) {
+      untagged.push("§${current.number} #${item.groups[0].text}: ${line.trim()}");
+      continue;
+    }
+    let priority = tag.groups[0].text;
+    let counts = current.counts;
+    counts[priority] = counts[priority] + 1;
+    current.counts = counts;
+  }
+  if (len(untagged) > 0) {
+    return {error: "active items without a [P0]..[P3] tag:\n  " + untagged.join("\n  ")};
+  }
+  return {sections: sections};
+}
+
+/** Closed items per area, from the write-ups and the one-line index. */
+fn _parseClosed(text: string): map {
+  let closed = {};
+  var current = -1;
+  for line in text.split("\n") {
+    let heading = re.search(_closedSectionRe, line);
+    if (heading != nil) {
+      current = int(heading.groups[0].text);
+      if (closed[current] == nil) {
+        closed[current] = {title: heading.groups[1].text, count: 0};
+      }
+      continue;
+    }
+    if (line.startsWith("## ")) {
+      current = -1;
+      continue;
+    }
+    if (current < 0) {
+      continue;
+    }
+    if (re.search(_closedWriteupRe, line) != nil || re.search(_closedIndexRe, line) != nil) {
+      let area = closed[current];
+      area.count = area.count + 1;
+      closed[current] = area;
+    }
+  }
+  return closed;
+}
+
+fn _render(sections: array, closed: map): string {
+  let rows = ["| # | Area | P0 | P1 | P2 | P3 | Done | Open |",
+  "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |"];
+  let totals = {P0: 0, P1: 0, P2: 0, P3: 0};
+  var totalDone = 0;
+  let table = {};
+  let order = [];
+  for section in sections {
+    var total = 0;
+    for priority in _priorities() {
+      total = total + section.counts[priority];
+    }
+    let done = closed[section.number] == nil ? 0 : closed[section.number].count;
+    if (total == 0 && done == 0) {
+      continue;
+    }
+    table[section.number] = {title: section.title, counts: section.counts, done: done, total: total};
+    order.push(section.number);
+    for priority in _priorities() {
+      totals[priority] = totals[priority] + section.counts[priority];
+    }
+    totalDone = totalDone + done;
+  }
+  for number, area in closed {
+    if (table[number] != nil) {
+      continue;
+    }
+    table[number] = {title: area.title, counts: {P0: 0, P1: 0, P2: 0, P3: 0}, done: area.count, total: 0};
+    order.push(int(number));
+    totalDone = totalDone + area.count;
+  }
+  order.sort((a: any, b: any) => a < b);
+  for number in order {
+    let entry = table[number];
+    let cells = [];
+    for priority in _priorities() {
+      cells.push(str(entry.counts[priority]));
+    }
+    let renderedCells = cells.join(" | ");
+    rows.push("| ${number} | ${entry.title} | ${renderedCells} | ${entry.done} | ${entry.total} |");
+  }
+  var totalOpen = 0;
+  for priority in _priorities() {
+    totalOpen = totalOpen + totals[priority];
+  }
+  let totalCells = [];
+  for priority in _priorities() {
+    totalCells.push("**${totals[priority]}**");
+  }
+  let renderedTotals = totalCells.join(" | ");
+  rows.push("| | **Total** | ${renderedTotals} | **${totalDone}** | **${totalOpen}** |");
+  return [START,
+  "<!-- Generated by tools/backlog_dashboard; tests/check_backlog_dashboard.cmake fails when stale. -->",
+  "",
+  rows.join("\n"),
+  "",
+  END].join("\n");
+}
+
+fn _locate(text: string): map {
+  let start = text.indexOf(START);
+  if (start < 0) {
+    return {missing: true};
+  }
+  let rest = text[start + len(START): len(text)];
+  let offset = rest.indexOf(END);
+  if (offset < 0) {
+    return {error: true};
+  }
+  return {start: start, end: start + len(START) + offset + len(END)};
+}
+
+fn run(arguments: array): int {
+  let mode = len(arguments) > 0 ? arguments[0] : "--print";
+  if (mode != "--print" && mode != "--write" && mode != "--check") {
+    eprint(USAGE);
+    return 2;
+  }
+  let root = _root();
+  if (root == "") {
+    eprint("backlog_dashboard: ${ACTIVE} is missing");
+    return 2;
+  }
+  let backlog = pathlib.join(root, ACTIVE);
+  let closedPath = pathlib.join(root, CLOSED);
+  var text = fs.readText(backlog);
+  let closedText = fs.exists(closedPath) ? fs.readText(closedPath) : "";
+  let parsed = _parse(text);
+  if (parsed.error != nil) {
+    eprint("backlog_dashboard: " + parsed.error);
+    return 1;
+  }
+  let block = _render(parsed.sections, _parseClosed(closedText));
+
+  if (mode == "--print") {
+    print(block);
+    return 0;
+  }
+
+  let span = _locate(text);
+  if (span.error != nil) {
+    eprint("backlog_dashboard: ${backlog} has ${START} without ${END}");
+    return 1;
+  }
+  if (mode == "--check") {
+    if (span.missing != nil) {
+      eprint("backlog_dashboard: ${backlog} has no dashboard block; run tools/backlog_dashboard --write");
+      return 1;
+    }
+    if (text[span.start: span.end] != block) {
+      eprint("backlog_dashboard: the dashboard is stale; run tools/backlog_dashboard --write");
+      return 1;
+    }
+    return 0;
+  }
+
+  if (span.missing != nil) {
+    let heading = re.search(_firstSectionRe, text);
+    if (heading == nil) {
+      eprint("backlog_dashboard: no numbered section heading to insert before");
+      return 1;
+    }
+    text = text[0: heading.start] + block + "\n\n" + text[heading.start: len(text)];
+  } else {
+    text = text[0: span.start] + block + text[span.end: len(text)];
+  }
+  fs.writeText(backlog, text);
+  return 0;
+}
+
+exit(run(args()));

@@ -9,25 +9,27 @@
 # closed item that reuses an active number would reintroduce the ambiguity
 # silently.
 #
-# Usage: cmake -DROOT=<repository root> -P tests/check_backlog_numbers.cmake
+# The checker is an Oskel program (`tools/backlog_numbers`), so the test needs
+# the engine: pass `-DOSKEL_EXE=<build>/oskel` when driving it by hand.
+#
+# Usage: cmake -DROOT=<repository root> -DOSKEL_EXE=<oskel> \
+#          -P tests/check_backlog_numbers.cmake
 
 if(NOT DEFINED ROOT)
   get_filename_component(ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 endif()
 
-find_package(Python3 COMPONENTS Interpreter)
-if(NOT Python3_Interpreter_FOUND)
-  message(STATUS "check_backlog_numbers: Python 3 is not available, skipping the numbering check")
-  return()
+if(NOT DEFINED OSKEL_EXE)
+  message(FATAL_ERROR "check_backlog_numbers: pass -DOSKEL_EXE=<path to oskel>")
 endif()
 
-set(checker "${ROOT}/tools/backlog_numbers.py")
+set(checker "${ROOT}/tools/backlog_numbers/src/backlog_numbers/main.oskl")
 if(NOT EXISTS "${checker}")
   message(FATAL_ERROR "check_backlog_numbers: ${checker} is missing")
 endif()
 
 execute_process(
-  COMMAND "${Python3_EXECUTABLE}" "${checker}" --check
+  COMMAND "${OSKEL_EXE}" --no-jit "${checker}" --check
   WORKING_DIRECTORY "${ROOT}"
   RESULT_VARIABLE status
   OUTPUT_VARIABLE output

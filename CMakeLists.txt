@@ -1928,24 +1928,35 @@ if(BUILD_TESTING)
 
   # --- The backlog dashboard matches its generator ---
   # `docs/BACKLOG.md` opens with the count of active items per priority and per
-  # area. It is rendered by `tools/backlog_dashboard.py`; a hand edit or a new
+  # area. It is rendered by `tools/backlog_dashboard`; a hand edit or a new
   # item that was not re-rendered makes the table lie about where the work is,
   # so the check regenerates it and compares. It also fails on an active item
   # without a `[P0]`..`[P3]` tag, which the backlog header promises.
   add_test(NAME backlog_dashboard
     COMMAND ${CMAKE_COMMAND}
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_backlog_dashboard.cmake")
 
   # --- The backlog's item numbers are unambiguous ---
   # A `§N #M` reference resolves in the active list first and in the closed
   # index after it, so a number answered by both files (or twice inside one
   # section) makes the reference ambiguous, and a renumbering sweep leaves the
-  # stale ones behind. `tools/backlog_numbers.py` checks all three.
+  # stale ones behind. `tools/backlog_numbers` checks all three.
   add_test(NAME backlog_numbers
     COMMAND ${CMAKE_COMMAND}
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_backlog_numbers.cmake")
+
+  # --- The Unicode case tables match their generator ---
+  # The tables in `src/core/unicode_case.cpp` are generated from the vendored
+  # Unicode Character Database by `tools/gen_unicode_case`; a hand edit, or a
+  # data file edited without regenerating, fails here.
+  add_test(NAME unicode_case_tables
+    COMMAND "$<TARGET_FILE:oskel>" --no-jit
+      "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_unicode_case/src/gen_unicode_case/main.oskl" --check
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
   # --- `oskelc` links no interpreter ---
   # The include graph is checked above; this one checks the *archive* `oskelc`

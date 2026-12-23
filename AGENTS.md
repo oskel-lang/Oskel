@@ -15,7 +15,7 @@ not in `docs/BACKLOG.md` resolves in `docs/BACKLOG_CLOSED.md`. The closed
 index therefore never reuses a number the active list still answers: a
 closed item that would collide moves to the next free number (a sweep, not a
 rename, with every reference that meant it repointed in the same change),
-and `tools/backlog_numbers.py` -- CTest `backlog_numbers` -- fails the suite on
+and `tools/backlog_numbers` -- CTest `backlog_numbers` -- fails the suite on
 a collision, on a number repeated inside one section, or on a reference that
 names an item neither file has.
 
