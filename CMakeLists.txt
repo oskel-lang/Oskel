@@ -1211,6 +1211,28 @@ endif()
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/std" DESTINATION share/oskel
   FILES_MATCHING PATTERN "*.oskl")
 
+# The Unix shells read their completion from a share directory; the package
+# scripts install the same files beside the binaries. Windows has no shell
+# completion file, so the whole block is Unix-only.
+if(UNIX)
+  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/completions/oskel.bash"
+    DESTINATION share/bash-completion/completions RENAME oskel)
+  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/completions/oskelp.bash"
+    DESTINATION share/bash-completion/completions RENAME oskelp)
+  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/completions/oskel-fmt.bash"
+    DESTINATION share/bash-completion/completions RENAME oskel-fmt)
+  install(FILES
+      "${CMAKE_CURRENT_SOURCE_DIR}/packaging/completions/_oskel"
+      "${CMAKE_CURRENT_SOURCE_DIR}/packaging/completions/_oskelp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/packaging/completions/_oskel-fmt"
+    DESTINATION share/zsh/site-functions)
+  install(FILES
+      "${CMAKE_CURRENT_SOURCE_DIR}/packaging/completions/oskel.fish"
+      "${CMAKE_CURRENT_SOURCE_DIR}/packaging/completions/oskelp.fish"
+      "${CMAKE_CURRENT_SOURCE_DIR}/packaging/completions/oskel-fmt.fish"
+    DESTINATION share/fish/vendor_completions.d)
+endif()
+
 # --------------------------------------------------------------------------- icons
 # `assets/make-icons.py` is the single source of every icon (PNG, `.ico`,
 # `.icns`, SVG); `tests/check_icons.cmake` re-renders and fails on a stale file.
@@ -1951,6 +1973,16 @@ if(BUILD_TESTING)
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_icons.cmake")
 
+  # --- The shell completions parse and the packages install them ---
+  # Bash is the one shell every Unix runner has, so it checks its own files and
+  # the package scripts; zsh and fish files are static and checked structurally.
+  if(UNIX)
+    add_test(NAME completions
+      COMMAND ${CMAKE_COMMAND}
+        -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_completions.cmake")
+  endif()
+
   # --- The backlog dashboard matches its generator ---
   # `docs/BACKLOG.md` opens with the count of active items per priority and per
   # area. It is rendered by `tools/backlog_dashboard`; a hand edit or a new
@@ -2082,7 +2114,7 @@ if(BUILD_TESTING)
      CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
     foreach(ir_fixture IN ITEMS
         ir_emitter_scalar ir_emitter_collections ir_emitter_closures
-        ir_emitter_variadic ir_emitter_runtime 03_control
+        ir_emitter_variadic ir_emitter_runtime ir_emitter_registers 03_control
         native_build_for_in native_build_string_methods native_build_parse_at
         native_build_runtime_error_messages
         43_cyclic_equality)
@@ -5346,7 +5378,7 @@ if(BUILD_TESTING)
       163_std_skip_list 164_std_navigable 165_std_tree_multimap 166_std_collection_extras 167_std_table_trie_set native_build_arm64
       168_builtin_aliases 169_array_reverse_unshift ir_emitter_scalar
       ir_emitter_collections ir_emitter_closures ir_emitter_variadic
-      ir_emitter_runtime
+      ir_emitter_runtime ir_emitter_registers
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the

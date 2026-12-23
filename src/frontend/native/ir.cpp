@@ -2103,6 +2103,75 @@ bool hoistRound(Function& function, const Cfg& cfg, const Dominators& dom) {
   return changed;
 }
 
+/** `liveOut[b]`: the values live when block `b` finishes. */
+std::vector<std::vector<char>> livenessOf(const Function& function) {
+  const std::size_t n = function.values.size();
+  const std::size_t blocks = function.blocks.size();
+  std::vector<std::vector<char>> liveIn(blocks, std::vector<char>(n, 0));
+  std::vector<std::vector<char>> liveOut(blocks, std::vector<char>(n, 0));
+  const Cfg cfg = buildCfg(function);
+  const auto addOperands = [&](const Inst& inst, std::vector<char>& set) {
+    for (const int operand : inst.operands)
+      if (operand >= 0 && static_cast<std::size_t>(operand) < n)
+        set[static_cast<std::size_t>(operand)] = 1;
+  };
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (std::size_t r = blocks; r-- > 0;) {
+      std::vector<char> out(n, 0);
+      for (const int successor : cfg.succs[r]) {
+        for (std::size_t v = 0; v < n; ++v)
+          out[v] = out[v] || liveIn[static_cast<std::size_t>(successor)][v];
+      }
+      std::vector<char> in = out;
+      for (std::size_t i = function.blocks[r].insts.size(); i-- > 0;) {
+        const Inst& inst = function.blocks[r].insts[i];
+        for (const int result : inst.results)
+          if (result >= 0 && static_cast<std::size_t>(result) < n)
+            in[static_cast<std::size_t>(result)] = 0;
+        addOperands(inst, in);
+      }
+      if (in != liveIn[r] || out != liveOut[r]) {
+        liveIn[r] = std::move(in);
+        liveOut[r] = std::move(out);
+        changed = true;
+      }
+    }
+  }
+  return liveOut;
+}
+
+/**
+ * Is `value` live just before instruction `index` of `block`? The walk starts
+ * from the block's live-out set and undoes each instruction above the point,
+ * which is the same transfer the fixpoint used.
+ */
+bool liveAt(const Function& function, const std::vector<std::vector<char>>& liveOut, int value,
+            int block, int index) {
+  if (value < 0 || static_cast<std::size_t>(value) >= function.values.size()) return false;
+  if (block < 0 || static_cast<std::size_t>(block) >= function.blocks.size()) return false;
+  const std::vector<Inst>& insts = function.blocks[static_cast<std::size_t>(block)].insts;
+  std::vector<char> live = liveOut[static_cast<std::size_t>(block)];
+  for (std::size_t i = insts.size(); i-- > static_cast<std::size_t>(index);) {
+    const Inst& inst = insts[i];
+    for (const int result : inst.results)
+      if (result >= 0 && static_cast<std::size_t>(result) < live.size())
+        live[static_cast<std::size_t>(result)] = 0;
+    for (const int operand : inst.operands)
+      if (operand >= 0 && static_cast<std::size_t>(operand) < live.size())
+        live[static_cast<std::size_t>(operand)] = 1;
+  }
+  return live[static_cast<std::size_t>(value)] != 0;
+}
+
+/** Is `value` live just after instruction `index` of `block`? */
+bool liveAfter(const Function& function, const std::vector<std::vector<char>>& liveOut, int value,
+               int block, int index) {
+  if (index + 1 < 0) return false;
+  return liveAt(function, liveOut, value, block, index + 1);
+}
+
 void optimizeFunction(Function& function) {
   if (function.blocks.empty()) return;
   bool changed = true;
@@ -2129,6 +2198,243 @@ void optimizeFunction(Function& function) {
 void optimize(Module& module) {
   for (Function& function : module.functions) optimizeFunction(function);
   module.optimized = true;
+}
+
+namespace {
+
+/**
+ * Every value whose own definition proves it `Int` under the current slot
+ * answers. A slot answers through the `Load` that reads it, which is the only
+ * edge the proof can go round in a cycle (`x = x + 1` reads the slot the store
+ * writes), so the caller narrows the slots and asks again.
+ */
+std::vector<char> proveInts(const Function& function, const std::vector<char>& slotInt) {
+  const std::size_t count = function.values.size();
+  std::vector<char> isInt(count, 0);
+  auto operandIsInt = [&](int value) {
+    if (value < 0 || static_cast<std::size_t>(value) >= count) return false;
+    if (function.values[static_cast<std::size_t>(value)].type == Type::Int) return true;
+    return isInt[static_cast<std::size_t>(value)] != 0;
+  };
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      if (inst.results.empty()) continue;
+      const int result = inst.results.at(0);
+      if (result < 0 || static_cast<std::size_t>(result) >= count) continue;
+      bool proven = false;
+      switch (inst.op) {
+        case Op::ConstInt:
+          proven = true;
+          break;
+        case Op::Move:
+          proven = inst.operands.size() == 1 && operandIsInt(inst.operands.at(0));
+          break;
+        case Op::Un: {
+          const UnaryOp op = static_cast<UnaryOp>(inst.imm);
+          proven = inst.operands.size() == 1 && (op == UnaryOp::Negate || op == UnaryOp::BitNot) &&
+                   operandIsInt(inst.operands.at(0));
+          break;
+        }
+        case Op::Bin:
+          // `Pow` is the one arithmetic operator that answers a double; every
+          // other one on two ints answers an int, wrapping as the runtime does.
+          proven = inst.operands.size() == 2 && static_cast<BinOp>(inst.imm) != BinOp::Pow &&
+                   operandIsInt(inst.operands.at(0)) && operandIsInt(inst.operands.at(1));
+          break;
+        case Op::Phi: {
+          proven = !inst.operands.empty();
+          for (int operand : inst.operands) proven = proven && operandIsInt(operand);
+          break;
+        }
+        case Op::Load: {
+          const int address = inst.operands.empty() ? -1 : inst.operands.at(0);
+          proven = address >= 0 && static_cast<std::size_t>(address) < count &&
+                   slotInt[static_cast<std::size_t>(address)] != 0;
+          break;
+        }
+        default:
+          break;
+      }
+      if (proven) isInt[static_cast<std::size_t>(result)] = 1;
+    }
+  }
+  return isInt;
+}
+
+/**
+ * The promotion slots that hold an `Int` on every path: at least one store, and
+ * every value stored through the slot proved `Int`. A slot nothing stores reads
+ * a cell the frame never wrote, so it is never proved.
+ */
+std::vector<char> proveSlots(const Function& function, const std::vector<char>& slotAddress,
+                             const std::vector<char>& isInt) {
+  const std::size_t count = function.values.size();
+  std::vector<char> next = slotAddress;
+  std::vector<char> stored(count, 0);
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      if (inst.op != Op::Store || inst.operands.size() != 2) continue;
+      const int address = inst.operands.at(1);
+      if (address < 0 || static_cast<std::size_t>(address) >= count) continue;
+      if (slotAddress[static_cast<std::size_t>(address)] == 0) continue;
+      stored[static_cast<std::size_t>(address)] = 1;
+      const int value = inst.operands.at(0);
+      const bool valueIsInt = value >= 0 && static_cast<std::size_t>(value) < count &&
+                              (function.values[static_cast<std::size_t>(value)].type == Type::Int ||
+                               isInt[static_cast<std::size_t>(value)] != 0);
+      if (!valueIsInt) next[static_cast<std::size_t>(address)] = 0;
+    }
+  }
+  for (std::size_t v = 0; v < count; ++v) {
+    if (slotAddress[v] != 0 && stored[v] == 0) next[v] = 0;
+  }
+  return next;
+}
+
+void refineFunctionTypes(Function& function) {
+  const std::size_t count = function.values.size();
+  if (count == 0) return;
+  std::vector<char> slotAddress(count, 0);
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      if (inst.op != Op::SlotAddr || inst.results.empty()) continue;
+      const int result = inst.results.at(0);
+      if (result >= 0 && static_cast<std::size_t>(result) < count)
+        slotAddress[static_cast<std::size_t>(result)] = 1;
+    }
+  }
+  // The optimistic answer for a promotion slot. Each round can only withdraw a
+  // proof, never add one, so the loop settles; the bound is the number of slots,
+  // and `count + 1` covers a degenerate function with one value per slot.
+  std::vector<char> slotInt = slotAddress;
+  std::vector<char> isInt(count, 0);
+  for (std::size_t round = 0; round <= count + 1; ++round) {
+    isInt = proveInts(function, slotInt);
+    const std::vector<char> next = proveSlots(function, slotAddress, isInt);
+    bool changed = false;
+    for (std::size_t v = 0; v < count; ++v) {
+      if (next[v] != slotInt[v]) {
+        slotInt[v] = next[v];
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  for (std::size_t v = 0; v < count; ++v) {
+    Value& value = function.values[v];
+    if (value.type == Type::Addr) continue;
+    // Only `Dyn` is replaced: a type the lift already proved is never widened,
+    // and `Addr` names storage rather than a value.
+    if (isInt[v] != 0) value.type = Type::Int;
+  }
+}
+
+}  // namespace
+
+void refineTypes(Module& module) {
+  for (Function& function : module.functions) refineFunctionTypes(function);
+}
+
+namespace {
+
+/** One `Load` result or one stored value, and where the instruction runs. */
+struct LoadSite {
+  int value;
+  int block;
+  int index;
+};
+
+}  // namespace
+
+std::vector<int> planSlotHomes(const Function& function) {
+  const std::size_t count = function.values.size();
+  std::vector<int> homes(count, -1);
+  struct Slot {
+    std::int64_t number = 0;
+    int address = -1;
+  };
+  std::vector<Slot> slots;
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      if (inst.op != Op::SlotAddr || inst.results.empty()) continue;
+      const int address = inst.results.at(0);
+      if (address < 0 || static_cast<std::size_t>(address) >= count) continue;
+      slots.push_back({inst.imm, address});
+    }
+  }
+  if (slots.empty()) return homes;
+  // Slot order, so the answer does not depend on the order the blocks happen to
+  // be listed in, and two builds of one source decide the same way.
+  std::sort(slots.begin(), slots.end(),
+            [](const Slot& a, const Slot& b) { return a.number < b.number; });
+  std::size_t homed = 0;
+  for (const Slot& slot : slots) {
+    bool stored = false;
+    bool read = false;
+    bool allInt = true;
+    bool clobbers = false;
+    std::vector<LoadSite> loads;
+    std::vector<LoadSite> stores;
+    for (std::size_t b = 0; b < function.blocks.size(); ++b) {
+      const std::vector<Inst>& insts = function.blocks[b].insts;
+      for (std::size_t i = 0; i < insts.size(); ++i) {
+        const Inst& inst = insts[i];
+        if (inst.op == Op::Store && inst.operands.size() == 2 &&
+            inst.operands.at(1) == slot.address) {
+          stored = true;
+          const int value = inst.operands.at(0);
+          stores.push_back({value, static_cast<int>(b), static_cast<int>(i)});
+          if (value < 0 || static_cast<std::size_t>(value) >= count ||
+              function.values[static_cast<std::size_t>(value)].type != Type::Int) {
+            allInt = false;
+          }
+        } else if (inst.op == Op::Load && inst.operands.size() == 1 &&
+                   inst.operands.at(0) == slot.address) {
+          read = true;
+          if (!inst.results.empty())
+            loads.push_back({inst.results.at(0), static_cast<int>(b), static_cast<int>(i)});
+          if (inst.results.empty() ||
+              function.values[static_cast<std::size_t>(inst.results.at(0))].type != Type::Int) {
+            allInt = false;
+          }
+        } else {
+          for (const int operand : inst.operands) {
+            if (operand != slot.address) continue;
+            // The address reaches something other than a load or a store: an
+            // iteration cursor, a captured cell, an argument window. One
+            // register cannot stand in for storage a helper addresses.
+            allInt = false;
+          }
+        }
+      }
+    }
+    if (!stored || !read || !allInt) continue;
+    // The register holds the slot's *current* value, so a load's result must be
+    // dead before the next value is written -- both where that value is defined
+    // and where it is stored. `var old = s; s = s + 1; use(old)` is the shape a
+    // store-only check misses: the store is on the edge, after every use, and
+    // the definition of the new value still lands inside `old`'s live range.
+    const std::vector<std::vector<char>> liveOut = livenessOf(function);
+    for (const LoadSite& load : loads) {
+      for (const LoadSite& store : stores) {
+        const Value& value = function.values[static_cast<std::size_t>(store.value)];
+        if (value.defBlock >= 0 &&
+            liveAfter(function, liveOut, load.value, value.defBlock, value.defIndex)) {
+          clobbers = true;
+          break;
+        }
+        if (liveAt(function, liveOut, load.value, store.block, store.index)) {
+          clobbers = true;
+          break;
+        }
+      }
+      if (clobbers) break;
+    }
+    if (clobbers) continue;
+    if (homed >= kMaxHomedSlots) break;
+    homes[static_cast<std::size_t>(slot.address)] = static_cast<int>(homed++);
+  }
+  return homes;
 }
 
 namespace {
@@ -2497,6 +2803,18 @@ std::string dump(const Module& module) {
     const FrameLayout layout = layoutFrame(function);
     out += "  ; frame: " + std::to_string(layout.slots) + " values + " +
            std::to_string(layout.window) + " window = " + std::to_string(layout.bytes) + " bytes\n";
+    // The slots the emitter keeps in a callee-saved register rather than in the
+    // frame, which is the one decision §12.5 makes that a reader cannot see in
+    // the instructions: the store and the load are still there, they just do not
+    // touch memory.
+    const std::vector<int> homes = planSlotHomes(function);
+    std::string homed;
+    for (std::size_t v = 0; v < homes.size(); ++v) {
+      if (homes[v] < 0) continue;
+      homed += homed.empty() ? "" : ", ";
+      homed += "%" + std::to_string(v) + " -> saved" + std::to_string(homes[v]);
+    }
+    if (!homed.empty()) out += "  ; homed: " + homed + "\n";
     const Cfg cfg = buildCfg(function);
     for (const Block& block : function.blocks) {
       out += "  " + block.label + ":\n";

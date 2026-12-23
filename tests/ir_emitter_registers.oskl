@@ -1,0 +1,73 @@
+// A loop-carried `int` whose slot the type proof keeps (docs/aot-ir.md §12.4).
+//
+// `demotePhis` turns every phi into a promotion slot, and the type proof says
+// which slots hold an `int` on every path -- which is what lets the emitter drop
+// the tag compares on their consumers, and what the parked slot homes of §12.5
+// would decide on. Every shape below is one the proof has to get right, and the
+// harness compares the VM, the bytecode image and the IR image byte for byte:
+//
+//   * a plain loop in a function, whose body has a prologue that has to save the
+//     pair it is about to use,
+//   * the same loop with a call in the body (`str`, `len`), because a homed
+//     value has to survive a helper call and only a callee-saved register does,
+//   * a string slot next to an `int` one, which is not homed and must keep its
+//     frame slot,
+//   * nested loops, which are two decisions at once,
+//   * and the root chunk, which already pushes both registers at the entry.
+
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = acc + i * 2;
+    i = i + 1;
+  }
+  return acc;
+}
+
+fn withCalls(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = acc + len(str(i));
+    i = i + 1;
+  }
+  return acc;
+}
+
+fn mixed(n: int): string {
+  var s = "";
+  var i = 0;
+  while (i < n) {
+    s = s + ".";
+    i = i + 1;
+  }
+  return s;
+}
+
+fn nested(n: int): int {
+  var outer = 0;
+  var a = 0;
+  while (a < n) {
+    var b = 0;
+    while (b < n) {
+      outer = outer + b;
+      b = b + 1;
+    }
+    a = a + 1;
+  }
+  return outer;
+}
+
+print("total ${total(1000)}");
+print("withCalls ${withCalls(10)}");
+print("mixed ${mixed(5)}");
+print("nested ${nested(4)}");
+
+var acc = 0;
+var i = 0;
+while (i < 20) {
+  acc = acc + i * 3;
+  i = i + 1;
+}
+print("root ${acc}");

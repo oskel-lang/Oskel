@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -953,6 +954,199 @@ print(total(5));
   EXPECT_EQ(root.bytes % 16, 0u);
 }
 
+// --- the type proof and the slot homes (docs/aot-ir.md §12.4, §12.5) --------
+
+namespace {
+
+int countHomes(const std::vector<int>& homes) {
+  int total = 0;
+  for (int home : homes) total += home >= 0 ? 1 : 0;
+  return total;
+}
+
+/** Lifts, promotes, optimizes and demotes `source`, then proves the types. */
+IrModule slotFormWithTypes(const std::string& source) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose(source));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  oskel::native::ir::demotePhis(module);
+  oskel::native::ir::refineTypes(module);
+  oskel::native::ir::verify(module);
+  return module;
+}
+
+}  // namespace
+
+TEST(Ir, RefineTypesProvesALoopCarriedInt) {
+  // `acc = acc + i` reads the slot the store writes, which is the one cycle the
+  // proof has to go round: the optimistic answer starts the slot at `int` and
+  // the store keeps it there.
+  const IrModule module = slotFormWithTypes(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = acc + i;
+    i = i + 1;
+  }
+  return acc;
+}
+print(total(5));
+)");
+  const IrFunction* total = functionNamed(module, "total");
+  ASSERT_NE(total, nullptr);
+  const std::vector<int> homes = oskel::native::ir::planSlotHomes(*total);
+  EXPECT_EQ(countHomes(homes), 2);
+  // Every value the loop's arithmetic touches is proven `int`, which is what
+  // lets an emitter drop the tag checks.
+  int proven = 0;
+  for (const IrValue& value : total->values) proven += value.type == ir::Type::Int ? 1 : 0;
+  EXPECT_GE(proven, 4);
+}
+
+TEST(Ir, RefineTypesRefusesASlotThatHoldsAString) {
+  // The loop's other slot is `int` and is homed; the string one is not, so the
+  // decision is per slot rather than per function.
+  const IrModule module = slotFormWithTypes(R"(
+fn fill(n: int): string {
+  var s = "a";
+  var i = 0;
+  while (i < n) {
+    s = s + "b";
+    i = i + 1;
+  }
+  return s;
+}
+print(fill(2));
+)");
+  const IrFunction* fill = functionNamed(module, "fill");
+  ASSERT_NE(fill, nullptr);
+  EXPECT_EQ(countHomes(oskel::native::ir::planSlotHomes(*fill)), 1);
+}
+
+TEST(Ir, RefineTypesRefusesASlotInitialisedToNil) {
+  // The optimistic start must not survive the entry's `nil`: a slot whose store
+  // set includes anything that is not an `int` is not homed, and `i` still is.
+  const IrModule module = slotFormWithTypes(R"(
+fn total(n: int): int {
+  var acc = nil;
+  var i = 0;
+  while (i < n) {
+    acc = acc + 1;
+    i = i + 1;
+  }
+  return i;
+}
+print(total(5));
+)");
+  const IrFunction* total = functionNamed(module, "total");
+  ASSERT_NE(total, nullptr);
+  EXPECT_EQ(countHomes(oskel::native::ir::planSlotHomes(*total)), 1);
+}
+
+TEST(Ir, PlanSlotHomesTakesAtMostTheCalleeSavedPair) {
+  // Four loop-carried ints compete for two registers: the pass homes the first
+  // two in slot order and leaves the rest in their frame slot.
+  const IrModule module = slotFormWithTypes(R"(
+fn four(n: int): int {
+  var a = 0;
+  var b = 0;
+  var c = 0;
+  var d = 0;
+  var i = 0;
+  while (i < n) {
+    a = a + 1;
+    b = b + 1;
+    c = c + 1;
+    d = d + 1;
+    i = i + 1;
+  }
+  return a + b + c + d;
+}
+print(four(3));
+)");
+  const IrFunction* four = functionNamed(module, "four");
+  ASSERT_NE(four, nullptr);
+  const std::vector<int> homes = oskel::native::ir::planSlotHomes(*four);
+  ASSERT_EQ(countHomes(homes), static_cast<int>(ir::kMaxHomedSlots));
+  // The indices are dense and start at zero, in slot order.
+  std::vector<int> assigned;
+  for (int home : homes) {
+    if (home >= 0) assigned.push_back(home);
+  }
+  std::sort(assigned.begin(), assigned.end());
+  EXPECT_EQ(assigned, (std::vector<int>{0, 1}));
+}
+
+TEST(Ir, PlanSlotHomesAnswersNothingBeforeTheDemotion) {
+  // In the promoted form a phi carries the value and no slot does, so there is
+  // nothing to home; a pass that answered anyway would name storage that does
+  // not exist.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) { acc = acc + i; i = i + 1; }
+  return acc;
+}
+print(total(5));
+)"));
+  oskel::native::ir::promote(module);
+  const IrFunction* total = functionNamed(module, "total");
+  ASSERT_NE(total, nullptr);
+  EXPECT_EQ(countHomes(oskel::native::ir::planSlotHomes(*total)), 0);
+}
+
+TEST(Ir, RefineTypesLeavesAParameterDynamic) {
+  // An unannotated parameter is not `any`: nothing proves it, so it stays `Dyn`
+  // and a backend must take the generic path.
+  const IrModule module = slotFormWithTypes(R"(
+fn add(a, b) { return a + b; }
+print(add(1, 2));
+)");
+  const IrFunction* add = functionNamed(module, "add");
+  ASSERT_NE(add, nullptr);
+  ASSERT_GE(add->params.size(), 2u);
+  for (int param : add->params) {
+    EXPECT_EQ(add->values[static_cast<std::size_t>(param)].type, ir::Type::Dyn);
+  }
+}
+
+TEST(Ir, RefineTypesNeverWidensAProvenType) {
+  // The proof only replaces `Dyn`: the string constant keeps the type the lift
+  // gave it instead of being narrowed by anything the pass computes.
+  const IrModule module = slotFormWithTypes(R"(
+fn f(): string { return "x"; }
+print(f());
+)");
+  const IrFunction* f = functionNamed(module, "f");
+  ASSERT_NE(f, nullptr);
+  int strings = 0;
+  int nils = 0;
+  for (const IrValue& value : f->values) {
+    strings += value.type == ir::Type::Str ? 1 : 0;
+    nils += value.type == ir::Type::Nil ? 1 : 0;
+  }
+  EXPECT_EQ(strings, 1);
+  EXPECT_EQ(nils, 0);
+}
+
+TEST(Ir, DumpNamesAHomedSlot) {
+  IrModule module = slotFormWithTypes(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) { acc = acc + i; i = i + 1; }
+  return acc;
+}
+print(total(5));
+)");
+  const std::string text = oskel::native::ir::dump(module);
+  EXPECT_NE(text.find("; homed: "), std::string::npos);
+  EXPECT_NE(text.find("-> saved0"), std::string::npos);
+  EXPECT_NE(text.find("-> saved1"), std::string::npos);
+}
+
 TEST(Ir, OptimizeReindexesAfterDroppingACopy) {
   // `propagateCopies` erases the moves, which shifts every instruction that
   // followed one. A fold in the next round of the same fixed-point loop reads a
@@ -1060,6 +1254,202 @@ for k2, unused in m { print(k2); }
   EXPECT_EQ(forms[0], 0);  // value only
   EXPECT_EQ(forms[1], 1);  // key and value
   EXPECT_EQ(forms[2], 1);  // key and value, the value unread
+}
+
+TEST(Ir, PlanSlotHomesRefusesASlotWhoseNextValueIsBuiltWhileTheOldIsLive) {
+  // `var old = s; s = s + 1; t = t + old;` -- the store to `s` is on the edge,
+  // after every use, so a check that only looks at the store would home `s`.
+  // The new value is *defined* inside `old`'s live range and the register is
+  // written where the value is defined, so homing would destroy `old` before
+  // the second add reads it: a mis-compile, not a missed optimization. With the
+  // two liveness checks disabled the slot is homed (verified by planting them
+  // out), and `t` and `i` are homed either way: the pass refuses a slot, not the
+  // function.
+  const IrModule module = slotFormWithTypes(R"(
+fn keep(n: int): int {
+  var s = 0;
+  var i = 0;
+  var t = 0;
+  while (i < n) {
+    var old = s;
+    s = s + 1;
+    t = t + old;
+    i = i + 1;
+  }
+  return t;
+}
+print(keep(3));
+)");
+  const IrFunction* keep = functionNamed(module, "keep");
+  ASSERT_NE(keep, nullptr);
+  const std::vector<int> homes = oskel::native::ir::planSlotHomes(*keep);
+  int sAddress = -1;
+  for (const IrBlock& block : keep->blocks) {
+    for (const IrInst& inst : block.insts) {
+      if (inst.op == ir::Op::SlotAddr && inst.imm == 0 && !inst.results.empty())
+        sAddress = inst.results.at(0);
+    }
+  }
+  ASSERT_GE(sAddress, 0);
+  EXPECT_EQ(homes.at(static_cast<std::size_t>(sAddress)), -1);
+  EXPECT_GT(countHomes(homes), 0);
+}
+
+TEST(Ir, PlanSlotHomesRefusesASlotStoredInsideItsOwnLoadsLiveRange) {
+  // Built by hand: a store to the slot sits between a load and its use. The
+  // canonical demotion never emits that (a slot's store is always on the edge),
+  // which is exactly why the guard needs a fixture of its own.
+  IrModule module = oskel::native::ir::buildModule(compileLoose("print(1);"));
+  IrFunction& fn = module.functions.at(0);
+  fn.blocks.clear();
+  fn.values.clear();
+  const auto value = [&](ir::Type type) {
+    fn.values.push_back(ir::Value{type});
+    return static_cast<int>(fn.values.size()) - 1;
+  };
+  const auto append = [&](std::size_t block, ir::Inst inst) {
+    inst.bc = 0;
+    for (const int result : inst.results) {
+      fn.values[static_cast<std::size_t>(result)].defBlock = static_cast<int>(block);
+      fn.values[static_cast<std::size_t>(result)].defIndex =
+          static_cast<int>(fn.blocks[block].insts.size());
+    }
+    fn.blocks[block].insts.push_back(std::move(inst));
+  };
+  for (const char* label : {"b0", "b1"}) {
+    ir::Block block;
+    block.label = label;
+    fn.blocks.push_back(std::move(block));
+  }
+  const int address = value(ir::Type::Addr);
+  ir::Inst slotAddress;
+  slotAddress.op = ir::Op::SlotAddr;
+  slotAddress.results = {address};
+  slotAddress.imm = 0;
+  append(0, slotAddress);
+  const int seven = value(ir::Type::Int);
+  ir::Inst first;
+  first.op = ir::Op::ConstInt;
+  first.results = {seven};
+  first.imm = 7;
+  append(0, first);
+  ir::Inst initial;
+  initial.op = ir::Op::Store;
+  initial.operands = {seven, address};
+  append(0, initial);
+  ir::Inst branch;
+  branch.op = ir::Op::Br;
+  branch.imm = 1;
+  append(0, branch);
+
+  const int loaded = value(ir::Type::Int);
+  ir::Inst load;
+  load.op = ir::Op::Load;
+  load.operands = {address};
+  load.results = {loaded};
+  append(1, load);
+  const int nine = value(ir::Type::Int);
+  ir::Inst second;
+  second.op = ir::Op::ConstInt;
+  second.results = {nine};
+  second.imm = 9;
+  append(1, second);
+  ir::Inst clobber;
+  clobber.op = ir::Op::Store;
+  clobber.operands = {nine, address};
+  append(1, clobber);
+  const int sum = value(ir::Type::Int);
+  ir::Inst add;
+  add.op = ir::Op::Bin;
+  add.imm = static_cast<std::int64_t>(ir::BinOp::Add);
+  add.operands = {loaded, nine};
+  add.results = {sum};
+  append(1, add);
+  ir::Inst ret;
+  ret.op = ir::Op::Ret;
+  ret.operands = {sum};
+  append(1, ret);
+
+  const std::vector<int> homes = oskel::native::ir::planSlotHomes(fn);
+  EXPECT_EQ(homes.at(static_cast<std::size_t>(address)), -1);
+}
+
+TEST(Ir, PlanSlotHomesHomesASlotWhoseStoreFollowsTheLastUse) {
+  // The same shape with the stored value defined after the only use: one
+  // register can hold the slot's current value.
+  IrModule module = oskel::native::ir::buildModule(compileLoose("print(1);"));
+  IrFunction& fn = module.functions.at(0);
+  fn.blocks.clear();
+  fn.values.clear();
+  const auto value = [&](ir::Type type) {
+    fn.values.push_back(ir::Value{type});
+    return static_cast<int>(fn.values.size()) - 1;
+  };
+  const auto append = [&](std::size_t block, ir::Inst inst) {
+    inst.bc = 0;
+    for (const int result : inst.results) {
+      fn.values[static_cast<std::size_t>(result)].defBlock = static_cast<int>(block);
+      fn.values[static_cast<std::size_t>(result)].defIndex =
+          static_cast<int>(fn.blocks[block].insts.size());
+    }
+    fn.blocks[block].insts.push_back(std::move(inst));
+  };
+  for (const char* label : {"b0", "b1"}) {
+    ir::Block block;
+    block.label = label;
+    fn.blocks.push_back(std::move(block));
+  }
+  const int address = value(ir::Type::Addr);
+  ir::Inst slotAddress;
+  slotAddress.op = ir::Op::SlotAddr;
+  slotAddress.results = {address};
+  slotAddress.imm = 0;
+  append(0, slotAddress);
+  const int seven = value(ir::Type::Int);
+  ir::Inst first;
+  first.op = ir::Op::ConstInt;
+  first.results = {seven};
+  first.imm = 7;
+  append(0, first);
+  ir::Inst initial;
+  initial.op = ir::Op::Store;
+  initial.operands = {seven, address};
+  append(0, initial);
+  ir::Inst branch;
+  branch.op = ir::Op::Br;
+  branch.imm = 1;
+  append(0, branch);
+
+  const int loaded = value(ir::Type::Int);
+  ir::Inst load;
+  load.op = ir::Op::Load;
+  load.operands = {address};
+  load.results = {loaded};
+  append(1, load);
+  const int nine = value(ir::Type::Int);
+  ir::Inst second;
+  second.op = ir::Op::ConstInt;
+  second.results = {nine};
+  second.imm = 9;
+  append(1, second);
+  const int sum = value(ir::Type::Int);
+  ir::Inst add;
+  add.op = ir::Op::Bin;
+  add.imm = static_cast<std::int64_t>(ir::BinOp::Add);
+  add.operands = {loaded, nine};
+  add.results = {sum};
+  append(1, add);
+  ir::Inst write;
+  write.op = ir::Op::Store;
+  write.operands = {sum, address};
+  append(1, write);
+  ir::Inst ret;
+  ret.op = ir::Op::Ret;
+  ret.operands = {sum};
+  append(1, ret);
+
+  const std::vector<int> homes = oskel::native::ir::planSlotHomes(fn);
+  EXPECT_EQ(homes.at(static_cast<std::size_t>(address)), 0);
 }
 
 TEST(Ir, OptimizeHoistsTheConstantsOfALoop) {

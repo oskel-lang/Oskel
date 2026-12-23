@@ -1,8 +1,10 @@
 # Bare-metal interrupt path — design
 
-Status: **design only, no code**. This document proposes the first slice of the
-bare-metal operating-system path: taking hardware interrupts, returning from
-them, and receiving a periodic timer tick.
+Status: **implemented**. The slices this page designed -- the returning timer
+tick (IRQ0) and the keyboard input path (IRQ1, §9) -- are in
+`src/frontend/native/bare_metal.cpp` and are executed by
+`bare_metal_test`'s `test_qemu_timer_tick` and the keyboard cases. The
+sections below keep the design record and the reasons behind each decision.
 
 Scope: the bare-metal x86-64 (multiboot) target only
 (`--target x86_64-freestanding-sysv`). It touches `include/native/codegen.h`,
