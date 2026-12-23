@@ -324,12 +324,15 @@ jobs:
       # broken QEMU fails the test instead of quietly skipping it.
       uses: ./.github/actions/install-qemu
 
+    - uses: ./.github/actions/find-ctest
+      id: ctest
+
     - name: Test
       timeout-minutes: 150
       working-directory: ${{ steps.strings.outputs.build-output-dir }}
       # Execute tests defined by the CMake configuration. Note that --build-config is needed because the default Windows generator is a multi-config generator (Visual Studio generator).
       # See https://cmake.org/cmake/help/latest/manual/ctest.1.html for more detail
-      run: ctest --build-config ${{ matrix.build_type }} --parallel --output-on-failure
+      run: ${{ steps.ctest.outputs.path }} --build-config ${{ matrix.build_type }} --parallel --output-on-failure
 
     - name: Collect the macOS loader verdict
       # The arm64 execution tests are red on this runner: the image is killed at
@@ -430,6 +433,9 @@ jobs:
       continue-on-error: true
       uses: ./.github/actions/install-qemu
 
+    - uses: ./.github/actions/find-ctest
+      id: ctest
+
     - name: Test
       timeout-minutes: 150
       working-directory: build-asan
@@ -443,7 +449,8 @@ jobs:
       # labelled `gc-stress-slow` is quadratic per safe point and is skipped for
       # the same reason.
       run: >
-        ctest --parallel 2 --output-on-failure -I ${{ matrix.shard }},,4
+        ${{ steps.ctest.outputs.path }} --parallel 2 --output-on-failure
+        -I ${{ matrix.shard }},,4
         -LE "gc-stress-slow|asan-slow"
 
   gc-stress:
@@ -518,7 +525,10 @@ jobs:
       timeout-minutes: 90
       run: cmake --build build-gc-stress --parallel
 
+    - uses: ./.github/actions/find-ctest
+      id: ctest
+
     - name: Test
       timeout-minutes: 150
       working-directory: build-gc-stress
-      run: ctest --parallel --output-on-failure -LE gc-stress-slow
+      run: ${{ steps.ctest.outputs.path }} --parallel --output-on-failure -LE gc-stress-slow

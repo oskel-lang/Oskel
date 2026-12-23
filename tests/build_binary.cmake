@@ -18,6 +18,15 @@
 #     for a destination whose architecture is not the host's: the arm64 Linux
 #     image is executed by `qemu-aarch64`, so its output is compared with the
 #     VM on an x86-64 runner>
+#   -DOSKEL_IR_EMIT=<set to 1 to pin the AOT IR emitter (docs/aot-ir.md §13.2).
+#     It is the default, so the run is the ordinary one; the flag is what a
+#     twin passes to say that this test exists for the IR, and the build must
+#     *not* report the bytecode escape, or the twin would quietly be a second
+#     copy of the default>
+#   -DOSKEL_BYTECODE_EMIT=<set to 1 to build the image from the bytecode emitter,
+#     the escape hatch of §13.2. Everything else is the same run, and the build
+#     must report the escape on stderr, or the test would quietly be a second
+#     copy of the default IR build>
 #
 # `OSKEL_RUN_LIMIT_KB` runs the image under `ulimit -v`, which turns a memory
 # regression into a clean failure: the allocator's `mmap`/`malloc` returns
@@ -82,8 +91,15 @@ if(DEFINED OSKEL_STDIN)
   set(stdin_args INPUT_FILE "${OSKEL_STDIN}")
 endif()
 
+set(build_env)
+if(DEFINED OSKEL_BYTECODE_EMIT)
+  set(build_env "${CMAKE_COMMAND}" -E env "OSKEL_BYTECODE_EMIT=1")
+endif()
+if(DEFINED OSKEL_BYTECODE_EMIT AND DEFINED OSKEL_IR_EMIT)
+  message(FATAL_ERROR "OSKEL_IR_EMIT and OSKEL_BYTECODE_EMIT name one emitter each: pick one")
+endif()
 execute_process(
-  COMMAND "${OSKEL_EXE}" build ${mode_args} ${target_args} ${linker_args}
+  COMMAND ${build_env} "${OSKEL_EXE}" build ${mode_args} ${target_args} ${linker_args}
     "${OSKEL_SCRIPT}" -o "${out}"
   RESULT_VARIABLE build_exit
   OUTPUT_VARIABLE build_stdout
@@ -93,6 +109,25 @@ if(NOT build_exit EQUAL 0)
   message(FATAL_ERROR
     "oskel build exited ${build_exit}\n--- stdout ---\n${build_stdout}\n"
     "--- stderr ---\n${build_stderr}")
+endif()
+# A gate that cannot tell the two lowerings apart is not a gate: the bytecode
+# emitter is the escape hatch, so a run that reports it is not the default and
+# a twin that expects the IR must fail on it.
+if(DEFINED OSKEL_IR_EMIT)
+  string(FIND "${build_stderr}" "emitting from the bytecode" bytecode_bodies)
+  if(NOT bytecode_bodies EQUAL -1)
+    message(FATAL_ERROR
+      "this run was expected to lower from the IR, but the bytecode escape was in force\n"
+      "--- stderr ---\n${build_stderr}")
+  endif()
+endif()
+if(DEFINED OSKEL_BYTECODE_EMIT)
+  string(FIND "${build_stderr}" "emitting from the bytecode" bytecode_bodies)
+  if(bytecode_bodies EQUAL -1)
+    message(FATAL_ERROR
+      "OSKEL_BYTECODE_EMIT is set but the lowering did not report the bytecode escape\n"
+      "--- stderr ---\n${build_stderr}")
+  endif()
 endif()
 if(NOT EXISTS "${out}")
   message(FATAL_ERROR "oskel build did not create '${out}'")

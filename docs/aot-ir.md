@@ -233,7 +233,7 @@ observable behaviour.
 | constant folding + copy propagation + DCE | `foldedConstants`, `keepsCarryPair` | **done** (§12.2): the folded constant is an operand, not a skipped `LOADK` |
 | compare-branch fusion | reverted attempt | needs dominance, which the IR has |
 | whole-function register allocation | `RegisterPlan`, `PromotedLoop` | linear scan over SSA with phis, spill around `CALL`; pool is `rbx`/`r12`, plus `rbp` if the frame pointer goes |
-| LICM | — | hoists invariant globals, member reads and tag checks |
+| LICM | — | **started** (§12.3): the operand-free half -- a constant or a global read moves into the loop's preheader (`arith` 132.8 -> 98.0 ms). An invariant *computation*, a member read and a tag check need the operands hoisted first, so they are the next round |
 | tag-check elimination | `provenInt` per operand pair | a proof is a property of the value |
 | concat chain formation | `concatChains` | one `oskel_concat_parts` allocation |
 | arena loop scopes | `arenaLoopIsEligible` | same three rules |
@@ -333,6 +333,69 @@ Over the corpus (`tests/*.oskl`, `examples/*.oskl`, `std/**/*.oskl`: 712 files,
 8 071 192 instructions after the promotion) the pass removes 1 492 701
 instructions -- 18.5% -- of which 527 484 are propagated copies. Every file still
 verifies.
+
+**The emitter lowers the optimized form.** `ProgramImage::irFunctionOf` builds,
+promotes, optimizes and demotes, and only then hands the function to
+`emitIrFunctionBody`: a value the bytecode produced with a `MOVE` is not a slot
+the emitter stores and reloads any more, and the pipeline every later
+optimization attaches to is in place. Measured on the benchmark harness
+(`fusion measurement` method: 7 runs, median of the image's wall clock, against
+the same image built from the unoptimized form):
+
+| Fixture | unoptimized | optimized | |
+|---|---|---|---|
+| `arith` | 201.7 ms | **132.8 ms** | 1.52x |
+| `arrays` | 13.8 ms | 11.7 ms | 1.18x |
+| `classes-shared` | 51.1 ms | 48.7 ms | 1.05x |
+| `fib` | 21.1 ms | 21.5 ms | -- |
+| `strings` | 15.1 ms | 15.0 ms | -- |
+| `classes` | 62.3 ms | 60.8 ms | -- |
+
+`arith` is the row that moves because the loop body is the shape this pass is
+about (`y = x * 2 + 1` leaves two result registers holding copies); the
+call-dominated rows do not, and image sizes barely change (1 KiB on `classes`).
+That 1.5x is the *enabler*, not the payoff: the remaining gap to the bytecode
+image is the 1:1 frame traffic of §13.2 -- ~40 slots per `arith` iteration, of
+which the two arithmetic operations are two -- and closing it needs the
+allocator of phase 3, not another tree pass. Say this out loud before reading
+the benchmark table: `arith` is 21x the bytecode image here and 1.5x better than
+it was.
+
+The corpus gate is what made the change shippable, and it found two defects that
+the pass-on-the-dump path had never exercised: `propagateCopies` erased the
+moves without reindexing (so a later fold read a value's definition out of the
+wrong instruction and a `"a" + "b"` became a `const.int`), and `Op::Iter`
+recovered the key/value form from "is the paired value read" (so an optimizer
+that removed an unused `v` turned a `for k, v in 0..2`, which must raise, into
+the value-only form). Both are fixed in this change, each with its `ir_test`
+case; 155 twins are green with the pass in the pipeline.
+
+### 12.3 Loop-invariant hoisting (`hoistLoopInvariants`)
+
+The first pass that moves an instruction, and it moves only the ones that cannot
+be wrong: an instruction with **no operand**. A constant has no input, and a
+global read has none either -- it is hoisted only when nothing inside the loop
+can write a global, which is why the loop is scanned for a `Call` first (a callee
+may store one) and for `StoreGlobal`. Everything else that is invariant (a
+`bin add` of two hoisted constants, a member read of an invariant receiver, a
+tag check) needs the operands hoisted before it, so the pass repeats until a
+round hoists nothing and the next round can build on it.
+
+**Where it puts the instruction.** A natural loop is found by its back edge
+(`latch -> header` where the header dominates the latch), its members are the
+blocks that reach the latch without passing the header, and the instruction
+moves to the end of the loop's single preheader -- before its terminator, so it
+runs on every path into the loop. A loop with several entries, or none, is
+skipped: with no single preheader there is nowhere to put an instruction that
+dominates every iteration. The header's dominance over each member is checked
+before anything moves out of it, which is what keeps the hoist safe on a shape
+that is not reducible.
+
+**Why it pays more than it looks.** `while (i < n)` with `n` a constant
+re-materialized the constant on every iteration, and a constant is not one
+instruction: the emitter writes its tag and its payload into the value's slot.
+`arith` went from 132.8 ms to 98.0 ms (1.35x, the same harness and 7-run
+median) for three hoisted constants, and the rest of the suite does not move.
 
 ## 13. Lowering the IR to x86-64
 
@@ -497,8 +560,9 @@ not cover yet:
 
 1. **scalar slice** -- constants, `param`, `bin`/`un`/`cmp` on `int`, `br`,
    `condbr`, `ret`, `halt`, `load`/`store`, `global.get`/`global.set` and `call`
-   of a VM-free proto, behind `$OSKEL_IR_EMIT=1`; gate: a handful of named
-   fixtures that only use those rows, compared with the VM byte for byte.
+   of a VM-free proto (it started behind `$OSKEL_IR_EMIT=1`, and that flag is
+   now the default; §13.10); gate: a handful of named fixtures that only use
+   those rows, compared with the VM byte for byte.
 2. **collections slice** -- `new.table`, `index.get`/`set`, `member.get`/`set`,
    `iter`, `in`; gate: the array and string fixtures.
 3. **closure slice** -- `closure` with captures, `upval.get`/`upval.set` and
@@ -508,7 +572,8 @@ not cover yet:
 5. **runtime slice** -- an unbound class method body, `args` and the rest of the
    builtin seeds; gate: the corpus, which is where the contract above starts to
    apply. **Landed** (§13.7), including the shared method table's builder and
-   the `oskel_bound_call` a fused site emits.
+   the `oskel_bound_call` a fused site emits. The Windows `.pdata`/`.xdata`
+   record that closed the slice is §13.8.
 
 A row the current slice does not implement is a **dedicated message and exit
 65**, never a mis-compiled image: that is the same rule the bytecode backend
@@ -516,8 +581,9 @@ follows for a builtin it cannot seed.
 
 ### 13.3 The scalar slice, as landed
 
-`$OSKEL_IR_EMIT=1` makes `emitBodies` build each body from the IR instead of
-walking the bytecode: `emitIrBody` for the root chunk and
+The IR emitter makes `emitBodies` build each body from the IR instead of
+walking the bytecode (it is the default since §13.10): `emitIrBody` for the root
+chunk and
 `emitIrFunctionBody` for a proto. Everything else -- the prelude, the runtime,
 the globals layout, the shared method tables, the entries and the containers --
 is the same code the bytecode path runs, which is why the image keeps its
@@ -696,7 +762,7 @@ is the reason the IR needs no "expand this array into the window" instruction.
 Measured over the corpus: **288 print identically, 134 are refused by name and 0
 diverge**. Slice 3 left 209 refusals and 75 of them were this row; the 134 that
 remain are an unbound class method body (63), `args()` (7) and the 64 backend
-refusals that fire without `$OSKEL_IR_EMIT` at all (`std.thread`, `dlopen`,
+refusals that fire in either emitter (`std.thread`, `dlopen`,
 `std.internal.net`, `export fn`, `std.clib`, an unresolved `extern "C"` symbol,
 an asm diagnostic). The next slice (§13.7) lowers the first two.
 
@@ -756,11 +822,143 @@ and the fixtures that are compile errors on purpose), and the three
 `native_build_asm*` files are the documented exception the VM cannot run at all
 (`asm function ... requires a native build`, exit 70).
 
-Each fixture's CTest compares the three runs, and the harness's refusal sample
-moved to the one row §13.2 still records as unlowered: a **Windows**
-destination, refused by name because the IR bodies do not publish the
-`.pdata`/`.xdata` ranges yet. Building the same fixture as a Windows object
-reaches that refusal on every host, so it does not need a Windows runner.
+Each fixture's CTest compares the three runs. The **Windows** row that was the
+last one §13.2 recorded as unlowered has landed too (§13.8): an IR body
+publishes the same `.pdata`/`.xdata` record the bytecode body does, so a
+Windows destination is no longer refused -- and the harness now checks the
+opposite, that the IR image describes as many `RUNTIME_FUNCTION` entries as the
+bytecode one. Building a Windows image needs no Windows host, so both checks run
+on every runner.
+
+### 13.8 The Windows unwind record, as landed
+
+The `.pdata`/`.xdata` a Windows image carries is the one part of a function the
+*body* emitter has to publish: `LoweredChunk::functions` holds one
+`FunctionUnwind` per frame, and `buildStaticPe` writes the
+`RUNTIME_FUNCTION` array and its `UNWIND_INFO`s from it. The IR emitter emitted
+no record, so a Windows destination was refused by name.
+
+Two records are all it takes, and both describe a prologue the two emitters
+**share**, which is why nothing about the table changed:
+
+- the root chunk's, now recorded after the `if (irBodies)` branch instead of
+  inside the bytecode one, because `emitRootPrologue` is the same call either
+  way (`frameBytes(rootRegisters, rootLocals + argSlots) + 8`, the six saved
+  registers, prologue 16);
+- a function's, recorded in `emitIrFunctionBody` from the frame it just
+  reserved: `emitFunctionPrologue(cg, fileRegisters, file.frameLocals, 0,
+  false)` emits `push rbp; mov rbp, rsp; sub rsp, 16 * (values + locals + 1)`,
+  which is prologue 11 and `frameBytes(fileRegisters, file.fileLocals + 1)`.
+  The IR's own frame is `values + addresses + window` slots, so the number
+  differs from the bytecode body's -- that is the point of the row, not a
+  divergence: each image describes the frame it actually allocates.
+
+The gate is structural and runs on every host: `ir_emitter.cmake` builds the
+fixture for `x86_64-windows-win64` with each emitter and compares the exception
+directory (data directory index 3), and `check_aot_unwind.cmake` runs its whole
+`>= 1200`-byte check twice, once per emitter, so a body that stops recording
+fails both. On the reference fixture both images carry 133 entries.
+
+With this row, every opcode of §13.2 is lowered and every fixture the harness
+compares is byte-identical, so the harness no longer has a *source* that forces
+`refuseIrRow`. The guard stays: it fires when the lift produces a shape the
+emitter does not model (a value outside the frame, an upvalue other than
+`self`, a global with no slot), which a correct lift never does -- it is the
+net that turns a lifter/emitter disagreement into exit 65 instead of a
+mis-compiled image, not a row waiting to be implemented.
+
+### 13.9 The whole suite on the IR emitter, as landed
+
+`$OSKEL_IR_EMIT=1 ctest` used to abort before it reached the fixtures: two unit
+tests lowered a hand-built `Bytecode` the lift would not take, and four
+end-to-end checks compared two images whose trace or chunk result differed. The
+suite now passes **with the flag set** -- every registered test, 1625 of them
+today, the 155 corpus twins included -- which is the precondition for making
+the IR emitter the default (§13.2, phase 1 of the plan).
+
+Six gaps were real, and each one is a shape the bytecode emitter already had:
+
+* **`--inline-source-positions` carried no call chain.** The shadow stack is a
+  ring of `(name, line, column)` records, and only the bytecode body pushed one
+  (`emitTracePush`) and popped it (the epilogue's `traceTopSlot`). An IR body
+  emitted neither, so a failure reported its position and no `stack trace:`
+  -- and once the push was added, a `return`ed function kept its record and
+  every later failure listed it. Both calls are now in the IR body, at the same
+  two places the bytecode body has them: after the shared `bodyStart` label and
+  in the `Ret` row. The pcall restore needed no change: it is part of the
+  runtime prelude, which both emitters share.
+* **`Halt` discarded the chunk's result.** The bytecode body publishes R0 in
+  rax:rdx (`loadValue(cg, 0, ...)`) because `LoweredChunk::programEntry` returns
+  it and the unit tests read it; the IR row answered `nil`. The lift now gives
+  `Halt` the value of R0 as an operand (`emitLoad(0, in)`, omitted only for a
+  chunk with no registers), which also makes the shape survive `mem2reg`: the
+  operand is a use, so a promoted body still knows which value the chunk
+  leaves. The dump reads `halt %N`, and `emit_ir.cmake` accepts the optional
+  operand.
+* **A `JMP` to exactly `code.size()`.** The VM accepts it -- the pc runs past
+  the last instruction and the next dispatch is an implicit `return nil` -- and
+  the bytecode emitter lowers it, but the lift demanded a leader at that index
+  and failed with "branch target 1 is outside the code". The leaders pass now
+  skips it and the `JMP` row lowers to `Ret(nil)`. The conditional forms still
+  refuse it (no fixture needs them yet).
+* **The verifier demanded a position on every raising row.** A negative line is
+  the only impossible one: line 0 is a chunk with no source at all -- a
+  synthesized proto, a `Bytecode` a test built by hand -- and the bytecode
+  backend reports such a failure without a position too. `verify` now rejects
+  `line < 0`, and `emitSourcePosition` already skipped `line <= 0`.
+* **The invalid-`UNOP` diagnostic differed.** A selector outside the enum is a
+  corrupt chunk, not an uncovered row, so the IR emitter now throws the bytecode
+  backend's own sentence (`lowering: invalid UNOP selector N`) instead of a
+  generic refusal. `lower_test` asserts it once and both backends answer.
+* **Two counters measure a fast path of one emitter.** `LoweredChunk::
+  instanceBuilds` (the in-place field-builder fill, PHASE 14.15/14.17) and
+  `initInlines` (the trivial constructor write-out, PHASE 14.21) are incremented
+  by the bytecode body emitter only, and neither row exists in the IR emitter
+  yet. The tests that assert them now ask `irEmitterSelected()` -- the same
+  accessor `openImage` reads -- so a zero under the IR emitter reads as "not this
+  backend", not as a regression. The rows themselves are still missing; behaviour
+  is identical either way, and `native_build_ctor` pins it.
+
+`$OSKEL_IR_EMIT` and `$OSKEL_BYTECODE_EMIT` are read through
+`irEmitterSelected()` (§13.10), and a test can ask which backend it is
+measuring.
+
+### 13.10 The IR emitter is the default, as landed
+
+`emitBodies` builds the bodies from the IR unless `$OSKEL_BYTECODE_EMIT` is set,
+and `$OSKEL_IR_EMIT=0` is the same statement in the old flag's vocabulary (so a
+harness can say either; `irEmitterSelected()` is the one place both are read).
+The escape hatch exists because the bytecode emitter is still shipped and
+deleting it is phase 2: while it is here it has to keep working, so the gates
+that covered the IR when it was opt-in now cover the **escape**:
+
+- `oskel.build_binary_<fixture>` is the default and therefore the IR, and
+  `oskel.build_binary_bytecode_<fixture>` is the same harness with
+  `OSKEL_BYTECODE_EMIT=1` -- same stdin, arguments, run limits, link mode and
+  expected exit code -- so the whole parity corpus is checked through both
+  emitters. `tests/build_binary.cmake` asserts the run reported the emitter it
+  was asked for on stderr, in both directions: a twin that silently came from
+  the other emitter fails instead of passing twice.
+- `tests/ir_emitter.cmake` builds the three runs (VM, bytecode image, IR image)
+  with the escape named explicitly for the bytecode half, and
+  `check_aot_unwind.cmake` does the same for the two `.pdata` checks.
+- `lower_test` and `freestanding_test` run once per emitter: their default run
+  is the IR, and `lower_test.bytecode` / `freestanding_test.bytecode` run the
+  same binary with the escape, because the counters (`instanceBuilds`,
+  `initInlines`) and the register file `programEntry` publishes are the
+  bytecode emitter's own shapes.
+- `$OSKEL_IR_EMIT=1 ctest` is still meaningful and still green: it pins the IR
+  on top of the default, so a change that made the escape the default by
+  accident would fail the corpus twins.
+
+What this changes for a user is only the bytes of a new image: the IR path is a
+separate lowering, not a re-parameterised one, so `oskel build` output differs
+from the previous release's (measured in §13.2's table: 10.1% fewer bytes on a
+seven-fixture sample, and both sides print what the VM prints). The **frozen
+image** contract moves with it: `--no-source-positions` plus the bytecode
+escape is what reproduces the historical freestanding image byte for byte, and
+the default image of that program is the IR one, which carries no positions
+either but is not the historical bytes.
 
 ## 14. Dumping the IR (`--emit-ir`)
 
@@ -819,9 +1017,10 @@ compile does not build it and the shipped image is unchanged.
 |---|---|---|
 | 0 | `perf record` on the 35 s lowering (BACKLOG §6 item 68) and a runtime profile of `classes`/`arrays` | **done for the lowering**: `gprof` named two quadratic passes, both fixed, 35 847 ms -> 1 722 ms with a byte-identical object (§6 #68 is closed). The runtime half of the profile is still open. |
 | 1a | the lift + the verifier + `--emit-ir`, memory SSA, no emitter | **done**: every fixture in `tests/`, `examples/` and `std/` lifts and verifies (`ir_test`, `emit_ir`); 342 600 lines of IR for `native_build_ui.oskl` in 1.1 s |
-| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag (**the scalar slice is done**, §13.3, **the collection slice**, §13.4, **the closure slice**, §13.5, **the variadic slice**, §13.6, **and the runtime slice**, §13.7) | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: `ir_emitter.<fixture>` over ten fixtures (scalars, collections, closures and their cells, variadic protos, `args()`/unbound class methods, nested control flow, the four iterables, the string and collection method surfaces, structural equality, the `At` pair) with the VM, the bytecode image and the IR image byte for byte, plus a named refusal (a Windows destination) for a row outside the slice; `message_parity`, `builtin_catalogue`, `method_parity` green (the last one now also reads the x86-64 binder tables) |
+| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag (**the scalar slice is done**, §13.3, **the collection slice**, §13.4, **the closure slice**, §13.5, **the variadic slice**, §13.6, **and the runtime slice**, §13.7) | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: `ir_emitter.<fixture>` over ten fixtures (scalars, collections, closures and their cells, variadic protos, `args()`/unbound class methods, nested control flow, the four iterables, the string and collection method surfaces, structural equality, the `At` pair) with the VM, the bytecode image and the IR image byte for byte, and a Windows image compared against the bytecode one entry by entry (§13.8); `message_parity`, `builtin_catalogue`, `method_parity` green (the last one now also reads the x86-64 binder tables) **The corpus is gated too**, and since §13.10 it is the *escape* that needs the twin: the default run of every entry of `oskel_aot_parity_fixtures` is the IR, and `oskel.build_binary_bytecode_<fixture>` is the same `tests/build_binary.cmake` run with `OSKEL_BYTECODE_EMIT=1` -- same stdin, arguments, run limits, link mode and expected exit code -- so a fixture that joins the corpus joins both gates and they cannot drift. The harness asserts on stderr that the run used the emitter it asked for, in both directions, because two identical runs prove nothing when the env plumbing breaks. 155 twins today (147 freestanding, the hosted `memSize()` case and `args()`, the row the runtime slice added), plus the IR's own twins for the two shapes outside the corpus. The images are *not* byte-identical and are not required to be: the IR path is a separate lowering, and on a seven-fixture sample it produces 10.1% fewer bytes overall (`160_std_collection_containers` -15.9%, `58_classes` -4.2%, `03_control` +7.8%, `01_basics` +4.6%), which is the optimization debt phase 3 has to close, not a contract. |
+| 1b+ | the emitter lowers the optimized form (§12.2: `arith` 201.7 -> 132.8 ms, 155 twins green) | **done**: the pass is in `irFunctionOf`, behind no flag |
 | 2 | port the passes of §12 one by one, delete the bytecode version | parity plus no benchmark regression |
-| 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target), `arrays` <= 4 ms, `arith` not worse, `classes` <= 30 ms |
+| 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target), `arrays` <= 4 ms, `arith` not worse than 12.4 ms, `classes` <= 30 ms. The first item is the allocator: §12.2's 1.52x on `arith` leaves ~40 slot accesses per iteration, and no tree pass removes them |
 | 4 | arm64 and WASM consume the same IR | one place per optimization; arm64 stops starting from the slow baseline |
 | 5 | the type system (item 42/43) as an IR consumer | separate: this is where `classes` closes |
 

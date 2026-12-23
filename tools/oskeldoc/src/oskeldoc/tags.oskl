@@ -23,12 +23,12 @@ fn _tagName(line: string): string {
     }
     end = end + 1;
   }
-  return line[1:end];
+  return line[1: end];
 }
 
 fn _tagText(line: string): string {
   let name = _tagName(line);
-  return line[(len(name) + 1):len(line)].trim();
+  return line[(len(name) + 1): len(line)].trim();
 }
 
 fn _append(text: string, line: string): string {
@@ -65,7 +65,7 @@ fn parse(text: string): map {
         if (space < 0) {
           params.push({name: rest, text: ""});
         } else {
-          params.push({name: rest[0:space], text: rest[(space + 1):len(rest)]});
+          params.push({name: rest[0: space], text: rest[(space + 1): len(rest)]});
         }
         current = "param";
       } else if (tag == "return" || tag == "returns") {
@@ -139,23 +139,23 @@ fn inline(text: string): string {
       out = out + rest;
       break;
     }
-    out = out + rest[0:open];
-    let tail = rest[open:len(rest)];
+    out = out + rest[0: open];
+    let tail = rest[open: len(rest)];
     let close = tail.indexOf("}");
     if (close < 0) {
       out = out + tail;
       break;
     }
-    let inner = tail[2:close];
+    let inner = tail[2: close];
     let space = inner.indexOf(" ");
-    let kind = space < 0 ? inner : inner[0:space];
-    let value = space < 0 ? "" : inner[(space + 1):len(inner)];
+    let kind = space < 0 ? inner : inner[0: space];
+    let value = space < 0 ? "" : inner[(space + 1): len(inner)];
     if (kind == "code") {
       out = out + "`" + value + "`";
     } else {
       out = out + value;
     }
-    rest = tail[(close + 1):len(tail)];
+    rest = tail[(close + 1): len(tail)];
   }
   return out;
 }

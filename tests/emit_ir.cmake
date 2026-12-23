@@ -37,7 +37,9 @@ if(NOT out MATCHES "call argc=")
   message(FATAL_ERROR "emit_ir: no call in\n${out}")
 endif()
 # Every block is terminated, and the dump says so on every function.
-if(NOT out MATCHES "(br|condbr|ret|halt)   ; bc=")
+# `halt` may carry the chunk's result as an operand, so the terminator line is
+# the mnemonic, an optional value and then the bytecode offset.
+if(NOT out MATCHES "(br|condbr|ret|halt)( %[0-9]+| b[0-9]+)?   ; bc=")
   message(FATAL_ERROR "emit_ir: no terminator in\n${out}")
 endif()
 
@@ -81,7 +83,7 @@ endif()
 if(NOT promoted MATCHES "call argc=")
   message(FATAL_ERROR "emit_ir --promote: no call in\n${promoted}")
 endif()
-if(NOT promoted MATCHES "(br|condbr|ret|halt)   ; bc=")
+if(NOT promoted MATCHES "(br|condbr|ret|halt)( %[0-9]+| b[0-9]+)?   ; bc=")
   message(FATAL_ERROR "emit_ir --promote: no terminator in\n${promoted}")
 endif()
 

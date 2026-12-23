@@ -66,7 +66,7 @@ fn aRootPackageIsAMember(): void {
   let root = "target/tests/ws-root-package";
   files.removeTree(root);
   _write(path.join(root, "oskel.toml"),
-         "[package]\nname = \"root\"\nversion = \"0.2.0\"\nentry = \"src/root/main.oskl\"\n\n[workspace]\nmembers = [\"leaf\"]\n");
+  "[package]\nname = \"root\"\nversion = \"0.2.0\"\nentry = \"src/root/main.oskl\"\n\n[workspace]\nmembers = [\"leaf\"]\n");
   _write(path.join(root, "leaf/oskel.toml"), _package("leaf"));
   let loaded = workspace.load(path.join(root, "oskel.toml"));
   expect(loaded.ok, "expected the workspace to load: ${loaded.error}");
@@ -134,19 +134,19 @@ fn reportsAMalformedWorkspace(): void {
 
   _write(path.join(root, "oskel.toml"), "[workspace]\nmembers = []\n");
   expect(workspace.load(path.join(root, "oskel.toml")).error == "[workspace] needs a non-empty 'members' array",
-         "expected the empty-members message");
+  "expected the empty-members message");
 
   _write(path.join(root, "oskel.toml"), "[workspace]\nmembers = [\"gone\"]\nextra = 1\n");
   expect(workspace.load(path.join(root, "oskel.toml")).error == "[workspace] unknown key 'extra'",
-         "expected the unknown-key message");
+  "expected the unknown-key message");
 
   _write(path.join(root, "oskel.toml"), "[workspace]\nmembers = [\"gone\"]\n");
   expect(workspace.load(path.join(root, "oskel.toml")).error == "workspace member 'gone' has no oskel.toml",
-         "expected the missing-member message");
+  "expected the missing-member message");
 
   _write(path.join(root, "gone/oskel.toml"), "[workspace]\nmembers = [\"gone\"]\n");
   expect(workspace.load(path.join(root, "oskel.toml")).error == "workspace member 'gone' cannot itself be a workspace",
-         "expected the nested-workspace message");
+  "expected the nested-workspace message");
 }
 
 @Test
@@ -157,11 +157,11 @@ fn reportsADuplicatedOrReservedMemberName(): void {
   _write(path.join(root, "one/oskel.toml"), _package("same"));
   _write(path.join(root, "two/oskel.toml"), _package("same"));
   expect(workspace.load(path.join(root, "oskel.toml")).error == "workspace member name 'same' is duplicated",
-         "expected the duplicate message");
+  "expected the duplicate message");
 
   files.removeTree(root);
   _write(path.join(root, "oskel.toml"), "[workspace]\nmembers = [\"one\"]\n");
   _write(path.join(root, "one/oskel.toml"), _package("__oskelp_workspace__"));
   expect(workspace.load(path.join(root, "oskel.toml")).error == "'__oskelp_workspace__' is reserved for the workspace root",
-         "expected the reserved-name message");
+  "expected the reserved-name message");
 }

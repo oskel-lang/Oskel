@@ -1382,8 +1382,12 @@ if(BUILD_TESTING)
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_fmt_case.cmake")
   # The corpus a contributor edits stays formatted. This is the gate, so a pull
   # request that leaves a file unformatted fails the suite instead of review.
+  # `tools` is whole: it named `oskelp/src` and `bindgen/src` only, and the
+  # tools that came later (`oskeldoc`, `backlog_numbers`, `lsp`) plus
+  # `tools/oskelp/tests` drifted out of reach -- `oskeldoc`'s `main.oskl`
+  # carried a hand-wrapped option list that the formatter rewrites.
   add_test(NAME oskel.fmt_corpus
-    COMMAND $<TARGET_FILE:oskel-fmt> --check std examples tools/oskelp/src tools/bindgen/src
+    COMMAND $<TARGET_FILE:oskel-fmt> --check std examples tools
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME oskel.lsp_cli
     COMMAND ${CMAKE_COMMAND}
@@ -1510,6 +1514,16 @@ if(BUILD_TESTING)
   oskel_add_cpp_test(lower_test)
   oskel_add_cpp_test(bytecode_io_test)
   oskel_add_cpp_test(freestanding_test)
+  # The body emitter is the IR one by default, and a few checks in these two
+  # measure a fast path only the bytecode emitter has (`instanceBuilds`,
+  # `initInlines`) or the register file it publishes (`programEntry`). The
+  # escape hatch is still shipped, so it gets its own run of the same binary
+  # with `$OSKEL_BYTECODE_EMIT` set (docs/aot-ir.md §13.9).
+  foreach(emitter_test lower_test freestanding_test)
+    add_test(NAME ${emitter_test}.bytecode
+      COMMAND ${CMAKE_COMMAND} -E env OSKEL_BYTECODE_EMIT=1 $<TARGET_FILE:${emitter_test}>
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  endforeach()
   oskel_add_cpp_test(bare_metal_test)
   # The boot cases finish in 6-11 s on every runner. A hung emulator used to
   # burn the 1500 s default and turn one QEMU regression into a 25-minute job,
@@ -1681,6 +1695,8 @@ if(BUILD_TESTING)
       "-DOSKELP_EXE=$<TARGET_FILE:oskelp>"
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+      "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
+      "-DOSKEL_TEST_NAME=oskelp.end_to_end"
       "-DOSKEL_AOT_RUNNABLE=${OSKELP_AOT_RUNNABLE}"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-e2e"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_case.cmake")
@@ -2048,10 +2064,10 @@ if(BUILD_TESTING)
 
   # --- The AOT IR emitter's gate (docs/aot-ir.md §13.2) ---
   #
-  # `$OSKEL_IR_EMIT=1` makes the bodies come from the IR. The image it writes
-  # must print what the VM and the bytecode image print, and a row outside the
-  # slice must be refused by name. The image it builds is x86-64 freestanding
-  # (hosted on macOS), so the test runs where that image can execute.
+  # The bodies come from the IR by default. The image it writes must print what
+  # the VM and the bytecode image print, and a row outside the slice must be
+  # refused by name. The image it builds is x86-64 freestanding (hosted on
+  # macOS), so the test runs where that image can execute.
   #
   # One fixture is not a gate: the first two collection rows cost a nested
   # loop's cursor re-seeding and a bound-method table entry the vocabulary had
@@ -2638,6 +2654,27 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_memsize.oskl"
         "-DOSKEL_BUILD_MODE=hosted"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
+    # The IR emitter is the same lowering whatever the link mode, so the hosted
+    # image is under the parity gate too: `--mode` changes the entry and the
+    # prelude, which is where a path only the freestanding image takes would
+    # hide.
+    add_test(NAME oskel.build_binary_ir_hosted_memsize
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_binary_ir_hosted_memsize"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_memsize.oskl"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_IR_EMIT=1"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    add_test(NAME oskel.build_binary_bytecode_hosted_memsize
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_binary_bytecode_hosted_memsize"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_memsize.oskl"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_BYTECODE_EMIT=1"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
     # A fatal error inside a function, in a hosted image. The trace walk reads
@@ -5039,6 +5076,25 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_args.oskl"
         "-DOSKEL_ARGS=alpha;beta;two words"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    # `args()` is the row the IR runtime slice (docs/aot-ir.md §13.7) added: the
+    # root chunk keeps the `(argc, argv)` it reads in scratch slots, because the
+    # global table's allocation clobbers the registers that carried it.
+    add_test(NAME oskel.build_binary_ir_args
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_binary_ir_args"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_args.oskl"
+        "-DOSKEL_ARGS=alpha;beta;two words"
+        "-DOSKEL_IR_EMIT=1"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    add_test(NAME oskel.build_binary_bytecode_args
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_binary_bytecode_args"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_args.oskl"
+        "-DOSKEL_ARGS=alpha;beta;two words"
+        "-DOSKEL_BYTECODE_EMIT=1"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     # A bare-metal boot has no command line, so the build must reject `args()`
     # by name instead of leaving it as the "read but never assigned" a typo
     # produces.
@@ -5304,6 +5360,20 @@ if(BUILD_TESTING)
           "-DOSKEL_TEST_NAME=oskel.build_binary_${oskel_parity_fixture}"
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
           "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/${oskel_parity_fixture}.oskl"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+      # The bytecode emitter is the escape hatch now (docs/aot-ir.md §13.2), and
+      # the default run above covers the IR, so the twin is what keeps the
+      # escape honest: the image built from it prints what the VM prints and
+      # exits as it exits, for every fixture the backend accepts. It is the
+      # *same* harness with `OSKEL_BYTECODE_EMIT` set, so a fixture that joins
+      # the corpus joins both gates and the knobs (stdin, args, run limits)
+      # cannot drift between them.
+      add_test(NAME oskel.build_binary_bytecode_${oskel_parity_fixture}
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_binary_bytecode_${oskel_parity_fixture}"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/${oskel_parity_fixture}.oskl"
+          "-DOSKEL_BYTECODE_EMIT=1"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     endforeach()
 

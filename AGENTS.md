@@ -555,9 +555,12 @@ what is not true rather than reporting it as a caveat:
   makes a build from the image emit the same bytes as a build from the source;
   `oskel build` also reads that `.oskl` so the snippet can quote it (a missing
   file loses only the snippet). `--no-source-positions` drops the stores, the
-  path, the embedded text and the trace and reproduces the historical
-  freestanding image byte for byte; that flag is the frozen-image escape hatch,
-  and removing it breaks the byte-for-byte contract below.
+  path, the embedded text and the trace, and **together with
+  `$OSKEL_BYTECODE_EMIT=1`** it reproduces the historical freestanding image
+  byte for byte: since the IR emitter became the default (`docs/aot-ir.md`
+  §13.10) the frozen-image pair is the flag plus the escape, because the IR
+  path is a separate lowering and its bytes are its own. Removing either breaks
+  the byte-for-byte contract below.
 - The AOT backend has two link modes (`LinkMode`, PHASE 7f.3/7f.4), chosen on
   the command line and never in the source: `freestanding` (the default on
   Linux and Windows) is the self-contained image (no libc, no linker, `ldd`
@@ -569,8 +572,9 @@ what is not true rather than reporting it as a caveat:
   so `runBuildCommand` defaults its mode to `hosted` there (and an explicit
   `--mode freestanding` is reported as unsupported). The freestanding program
   code itself is never restructured; position tracking only adds stores and
-  blobs on top of it, and `--no-source-positions` reproduces the pre-7g.3
-  image byte for byte, which is how the frozen-output contract is checked.
+  blobs on top of it, and `--no-source-positions` with `$OSKEL_BYTECODE_EMIT=1`
+  reproduces the pre-7g.3 image byte for byte, which is how the frozen-output
+  contract is checked (the default image comes from the IR now).
   `oskel build --mode freestanding` is the explicit form.
 - A standard-library module that must work on both engines stays on the
   **portable primitive surface**: indexing and slicing (`s[i]`, `s[a:b]`),
@@ -1369,6 +1373,20 @@ what is not true rather than reporting it as a caveat:
   CI still gates the merge, since Wine is not Windows: a green Wine run is a
   signal, not a substitute for the `windows-latest` job.
 
+- **The AOT IR emitter publishes the Windows unwind record itself.** The
+  `.pdata`/`.xdata` entry for a body is the one thing `buildStaticPe` cannot
+  derive from the code: `LoweredChunk::functions` carries one `FunctionUnwind`
+  per frame, and an IR body that emits none produces an image the Windows
+  unwinder cannot walk (a fault that only shows while a handler runs). The root
+  chunk's record now sits after the `if (irBodies)` branch because
+  `emitRootPrologue` is the same call either way, and `emitIrFunctionBody`
+  records `frameBytes(fileRegisters, frame.fileLocals + 1)` with prologue 11
+  from the prologue it just emitted. `ir_emitter.cmake` compares the exception
+  directory (data directory index 3) of the two images -- same entry count, a
+  whole number of 12-byte `RUNTIME_FUNCTION`s -- and `check_aot_unwind.cmake`
+  runs its whole check twice, once per emitter, so a body that stops recording
+  fails both on every host. A new row of `docs/aot-ir.md` §13.2 that emits a
+  frame needs the same pair.
 - A fixture that declares `extern "C"` must name symbols the Windows CRT
   actually exports. Windows resolves the symbol with `GetProcAddress` against
   `ucrtbase.dll` (then `msvcrt.dll`, kernel32, and every loaded module), and
@@ -2415,30 +2433,49 @@ corpus are clean.
   of `oskel_data`), so what item 28 still waits on is the arm64 lowering that
   emits a writable block and the arm64 host that executes the library test.
 
-## The IR emitter (`OSKEL_IR_EMIT`)
+## The IR emitter (the AOT default)
 
 - `include/native/ir.h` + `src/frontend/native/ir.cpp` lift the `Bytecode` into
   a memory-SSA IR (`mem2reg`, phi construction, `optimize`, `demotePhis`), and
   `src/frontend/native/lower.cpp` emits the body from the IR instead of walking
   the instructions, through the same `CodeGen` (`irBodies`, one branch per
-  proto). It is a **second backend inside the lowering**, chosen by
-  `OSKEL_IR_EMIT=1` (`oskelc --emit-ir` dumps without emitting), and the
-  contract and the phase plan are `docs/aot-ir.md` / BACKLOG §6 item 68. A row
-  the current slice does not lower is
-  `AOT IR emitter: <row> is not lowered yet (docs/aot-ir.md §13.2)` and exit
-  65, never a mis-compiled image.
+  proto). It is a **second backend inside the lowering** and it is the
+  **default** since `docs/aot-ir.md` §13.10; `$OSKEL_BYTECODE_EMIT=1` (or
+  `$OSKEL_IR_EMIT=0`) selects the bytecode emitter instead, which phase 2 of the
+  plan deletes. `oskelc --emit-ir` dumps without emitting. The contract and the
+  phase plan are `docs/aot-ir.md` / BACKLOG §6 item 68. A row the emitter does
+  not lower is `AOT IR emitter: <row> is not lowered yet (docs/aot-ir.md §13.2)`
+  and exit 65, never a mis-compiled image.
 - **The bytecode backend is the reference.** `tests/ir_emitter.cmake` builds the
   same fixture three ways -- the VM, the bytecode image and the IR image -- and
   compares the three outputs byte for byte; the argument vector
   (`OSKEL_ARGS`) goes to all three runs, so a fixture that reads `args()` can
   compare its content. A new slice adds its fixture to the `ir_emitter` list in
   `CMakeLists.txt` (and, if it is a plain program, to the VM glob's exceptions
-  only when a fixture would change stdin/argv), and moves the refusal sample
-  when the row it named graduates. The sample today is a **Windows
-  destination** (`--target x86_64-windows-win64 --mode hosted --emit-object`),
-  because the IR bodies do not publish the `.pdata`/`.xdata` ranges yet; every
-  earlier sample graduated with its slice (an array literal, a capturing
-  closure, a shared class method table).
+  only when a fixture would change stdin/argv). There is **no refusal sample
+  today**: every opcode `docs/aot-ir.md` §13.2 lists is lowered, so the last
+  one graduated with the Windows unwind slice (an array literal, a capturing
+  closure, a shared class method table and a Windows destination were the
+  earlier samples). A slice that has to refuse a row puts its sample back and
+  removes it when the row lands.
+- **The suite is green under both emitters: `ctest` and `OSKEL_IR_EMIT=1 ctest`
+  each pass every registered test** (1625 and 1625 today), and that is the gate
+  to keep green. Which backend ran is read through `irEmitterSelected()` -- one
+  place, two variables -- so a test that measures a *bytecode-only* fast path
+  asks instead of reading a zero as a regression, and it runs in the
+  `lower_test.bytecode`/`freestanding_test.bytecode` entries, which set the
+  escape. The four shapes that first failed there and the reason each one
+  existed are `docs/aot-ir.md` §13.9; two of them are still missing as
+  *optimizations* in the IR emitter (the in-place field-builder fill and the
+  trivial-constructor write-out, both counters in `lower_test`), and behaviour
+  is identical without them.
+- **The corpus twin covers the escape, not the IR.** `oskel.build_binary_<f>`
+  is the IR and `oskel.build_binary_bytecode_<f>` is the same harness with
+  `$OSKEL_BYTECODE_EMIT=1`; `tests/build_binary.cmake` asserts on stderr which
+  emitter the run used (`emitting from the bytecode (...)`) so a twin cannot
+  quietly become a second copy of the default. `tests/ir_emitter.cmake` and
+  `check_aot_unwind.cmake` name the escape for their bytecode half for the same
+  reason.
 - Two shapes the IR has to keep that the lowering gets for free. A **fused
   method call** (`xs.push(i)`) is a `MemberGet` the compiler marked with `e`;
   the lift keeps that mark (`imm != 0`) and the `Call` emits the bytecode

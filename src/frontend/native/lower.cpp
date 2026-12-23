@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <iostream>
 #include <map>
 #include <optional>
 #include <string>
@@ -153,6 +154,20 @@ std::vector<const Bytecode*> directCalls(
     }
   }
   return direct;
+}
+
+bool irEmitterSelected() {
+  // The IR body emitter is the default (docs/aot-ir.md §13.2, phase 1). Two
+  // spellings turn it off, and both name the same statement: `$OSKEL_BYTECODE_EMIT`
+  // is the escape hatch, and `$OSKEL_IR_EMIT=0` says it in the flag's own
+  // vocabulary, so a harness that pins the bytecode image can say either.
+  const auto on = [](const char* name) {
+    const char* value = std::getenv(name);
+    return value != nullptr && value[0] != '\0' && std::string(value) != "0";
+  };
+  if (on("OSKEL_BYTECODE_EMIT")) return false;
+  const char* ir = std::getenv("OSKEL_IR_EMIT");
+  return ir == nullptr || on("OSKEL_IR_EMIT");
 }
 
 namespace {
@@ -5821,11 +5836,13 @@ struct ProgramImage {
   void emitPreludeAndRuntime();
   /**
    * Whether the bodies come from the IR instead of the bytecode
-   * (`$OSKEL_IR_EMIT`, docs/aot-ir.md §13): every other step is the same one,
-   * which is what the seam exists for. A row the emitter does not cover is a
-   * `LoweringError`, never a mis-compiled image.
+   * (docs/aot-ir.md §13). The IR is the default; `$OSKEL_BYTECODE_EMIT` (or
+   * `$OSKEL_IR_EMIT=0`) selects the bytecode emitter, which phase 2 of the plan
+   * deletes. Every other step is the same one, which is what the seam exists
+   * for: a row the emitter does not cover is a `LoweringError`, never a
+   * mis-compiled image.
    */
-  bool irBodies = false;
+  bool irBodies = true;
   /** The slot form of each proto, lifted on demand. */
   std::unordered_map<const Bytecode*, ir::Function> irFunctions;
   /** Lifts a proto and puts it in the slot form the emitter translates. */
@@ -5880,7 +5897,11 @@ void ProgramImage::checkImage() {
 }
 
 void ProgramImage::openImage() {
-  irBodies = std::getenv("OSKEL_IR_EMIT") != nullptr;
+  irBodies = irEmitterSelected();
+  // The bytecode emitter is the escape hatch now, so its use is what is
+  // reported: a harness that pins a bytecode image proves nothing when the
+  // escape silently stopped being read.
+  if (!irBodies) std::cerr << "oskelc: emitting from the bytecode (OSKEL_BYTECODE_EMIT)\n";
   // The entry prelude and the runtime share the program's code buffer, so
   // every `call` resolves through the emitter's labels: no linker, no
   // relocations.
@@ -6534,7 +6555,6 @@ void ProgramImage::emitBodies() {
     if (!protoScalarEntry.empty() && protoScalarEntry.count(&proto) != 0) {
       refuseIrRow("a scalar entry on the root chunk");
     }
-    if (target.os == Os::Windows) refuseIrRow("the Windows unwind records");
   }
   chunkOffset = cg.offset();
   useSourceTable = !debug.path.empty() && debug.table;
@@ -6793,15 +6813,17 @@ void ProgramImage::emitRootChunk() {
       cg.movImm(X64Reg::Rdx, 0);
       emitRootEpilogue(cg, frame.callbackStateSlot, frame.libraryState);
     }
-    unwind.push_back(
-        {rootStart,
-         cg.code().size(),
-         static_cast<std::uint32_t>(frameBytes(rootRegisters, rootLocals + argSlots) + 8),
-         16,
-         true,
-         {3, 12, 13, 14, 15},
-         {2, 3, 4, 5, 6}});
   }
+  // The root's prologue is `emitRootPrologue`, and it is the same frame either
+  // way, so the unwind record describes both body emitters.
+  unwind.push_back(
+      {rootStart,
+       cg.code().size(),
+       static_cast<std::uint32_t>(frameBytes(rootRegisters, rootLocals + argSlots) + 8),
+       16,
+       true,
+       {3, 12, 13, 14, 15},
+       {2, 3, 4, 5, 6}});
 }
 
 void ProgramImage::emitFunctionBodies() {
@@ -7249,7 +7271,11 @@ const ir::Function& ProgramImage::irFunctionOf(const Bytecode& fn) {
   ir::Module module;
   try {
     module = ir::buildModule(fn);
+    // The emitter lowers the optimized form, not the lifted one: the pass is
+    // where a result register the compiler only copied disappears, and it is
+    // the pipeline every later optimization attaches to (docs/aot-ir.md §12.2).
     ir::promote(module);
+    ir::optimize(module);
     ir::demotePhis(module);
     ir::verify(module);
   } catch (const ir::IrError& error) {
@@ -7294,20 +7320,6 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
   std::vector<CodeGen::Label> blockLabels;
   blockLabels.reserve(fn.blocks.size());
   for (std::size_t b = 0; b < fn.blocks.size(); ++b) blockLabels.push_back(cg.newLabel());
-
-  // Which values something reads. `for v in xs` and `for k, v in xs` lift to
-  // the same instruction, and the runtime tells them apart by the value slot's
-  // address (null when the loop binds no value), so the emitter recovers the
-  // distinction the lift dropped: a paired value nothing reads is the `d < 0`
-  // case.
-  std::vector<char> read(fn.values.size(), 0);
-  for (const ir::Block& block : fn.blocks) {
-    for (const ir::Inst& inst : block.insts) {
-      for (const int operand : inst.operands) {
-        if (operand >= 0 && operand < static_cast<int>(read.size())) read[operand] = 1;
-      }
-    }
-  }
 
   // A captured local is the one address whose storage is not its own slot: the
   // slot holds a cell pointer, a load or a store goes through it, and a child
@@ -7577,7 +7589,10 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
               callUnary(cg, rt.bitNotValue, src, slotOf(dst), false);
               break;
             default:
-              refuseIrRow("this unary operator");
+              // A selector outside the enum is a corrupt chunk, not a row this
+              // emitter has not covered yet: it gets the bytecode backend's own
+              // diagnostic so the two emitters agree on what the shape is.
+              throw LoweringError("lowering: invalid UNOP selector " + std::to_string(inst.imm));
           }
           break;
         }
@@ -7776,7 +7791,13 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           storeRaw(slotOf(cursor), kTmpTag, kTmpPayload);
           loadSlotRaw(cg, slotOf(inst.operands.at(0)), X64Reg::Rsi, X64Reg::Rdx);
           cg.leaMem(X64Reg::Rdi, kFileBase, slotOffset(slotOf(cursor)));
-          if (read.at(static_cast<std::size_t>(slotOf(paired)))) {
+          // `inst.imm` is the lift's copy of the bytecode's `d`: non-zero is
+          // the key/value form, which the runtime knows by the value slot's
+          // address (null is the value-only form) and which *fails* on a
+          // non-map iterable. It is not "is the paired value read": that
+          // inference lost a `for k, v in xs` whose `v` is unused as soon as a
+          // pass removed the unused value.
+          if (inst.imm != 0) {
             cg.leaMem(X64Reg::Rcx, kFileBase, slotOffset(slotOf(paired)));
           } else {
             cg.xorReg(X64Reg::Rcx, X64Reg::Rcx);
@@ -7909,16 +7930,25 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           if (isRoot) {
             emitRootEpilogue(cg, frame.callbackStateSlot, frame.libraryState);
           } else {
-            emitFunctionEpilogue(cg, 0, fileRegisters, 0, false, -1);
+            // The pop pairs with the record `emitIrFunctionBody` pushes, so a
+            // returned function does not leave a stale frame in the shadow
+            // stack. Table mode reconstructs the trace from the machine stack
+            // and keeps no record, hence the -1.
+            emitFunctionEpilogue(cg, 0, fileRegisters, 0, false,
+                                 frame.sourceTable != nullptr ? -1 : frame.traceTopSlot);
           }
           break;
         }
         case ir::Op::Halt:
           if (!isRoot) refuseIrRow("HALT inside a function proto");
-          // The process entry discards the chunk's result and exits 0, which is
-          // the `HALT` contract; a top-level `return` arrives as `Ret`.
-          cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
-          cg.xorReg(X64Reg::Rdx, X64Reg::Rdx);
+          // `HALT` publishes the chunk's result and exits 0 through the root
+          // epilogue; a top-level `return` arrives as `Ret`.
+          if (!inst.operands.empty()) {
+            loadSlotRaw(cg, slotOf(inst.operands.at(0)), X64Reg::Rax, X64Reg::Rdx);
+          } else {
+            cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Nil));
+            cg.xorReg(X64Reg::Rdx, X64Reg::Rdx);
+          }
           emitRootEpilogue(cg, frame.callbackStateSlot, frame.libraryState);
           break;
         default:
@@ -8087,7 +8117,22 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
     storeValue(cg, body.params.at(static_cast<std::size_t>(fixedParams)), X64Reg::Rax, X64Reg::Rdx);
   }
   cg.bind(bodyStart);
+  // The shadow record the inline-position trace reads: the bytecode path emits
+  // it here too, and the epilogue pops it. Without it `--inline-source-positions`
+  // reports the failing position but no call chain, because the range table the
+  // other encoding uses is not there.
+  emitTracePush(cg, frame);
   emitIrBody(fn, body, frame, false);
+  // `emitFunctionPrologue` reserved `frame.fileLocals + 1` slots (the second is
+  // the `self` word) and emitted `push rbp; mov rbp, rsp; sub rsp, imm32`, which
+  // is the prologue size the `.xdata` describes.
+  unwind.push_back({fnStart,
+                    cg.code().size(),
+                    static_cast<std::uint32_t>(frameBytes(fileRegisters, frame.fileLocals + 1)),
+                    11,
+                    false,
+                    {},
+                    {}});
   if (useSourceTable) traceRanges.push_back({fnStart, cg.code().size(), fn.name});
 }
 

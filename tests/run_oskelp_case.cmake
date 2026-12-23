@@ -31,6 +31,22 @@ set(exe_suffix "")
 if(WIN32)
   set(exe_suffix ".exe")
 endif()
+set(obj_suffix ".o")
+if(WIN32)
+  set(obj_suffix ".obj")
+endif()
+set(shared_suffix ".so")
+if(APPLE)
+  set(shared_suffix ".dylib")
+elseif(WIN32)
+  set(shared_suffix ".dll")
+endif()
+
+# `--emit-shared` closes the object through the host C compiler, which reads
+# `$CC`. On Windows the compiler needs the environment `vcvarsall.bat` sets, so
+# the helper wraps it; on Unix the compiler CMake found is enough.
+include("${CMAKE_CURRENT_LIST_DIR}/hosted_cc.cmake")
+oskel_prepare_hosted_cc()
 
 macro(run_oskelp working_dir)
   execute_process(
@@ -160,6 +176,158 @@ endif()
 run_oskelp("${WORK_DIR}/demo" run)
 require_success("oskelp run")
 require_contains("oskelp run" "${run_out}" "Hello, world!")
+
+# --- 4a. A build reports its phases, emits objects and can use the own linker
+# A compile prints what it is doing and what it wrote, instead of staying
+# silent until it exits.
+run_oskelp("${WORK_DIR}/demo" clean)
+require_success("oskelp clean before the feedback build")
+run_oskelp("${WORK_DIR}/demo" build)
+require_success("a build reports what it does")
+require_contains("a build reports what it does" "${run_out}"
+                 "compiling demo (target host, mode default)")
+require_contains("a build reports what it does" "${run_out}" "built target/demo (")
+require_contains("a build reports what it does" "${run_out}" " s)")
+
+# `--verbose` echoes the resolution steps, the command line and the input list.
+run_oskelp("${WORK_DIR}/demo" clean)
+require_success("oskelp clean before the verbose build")
+run_oskelp("${WORK_DIR}/demo" build --verbose)
+require_success("a verbose build")
+require_contains("a verbose build" "${run_out}" "oskelp: resolved 1 package")
+require_contains("a verbose build" "${run_out}" "oskelp: lockfile oskel.lock")
+require_contains("a verbose build" "${run_out}" "OSKEL_MODULE_ROOT=")
+require_contains("a verbose build" "${run_out}" "oskelp: compiled target/demo in ")
+require_contains("a verbose build" "${run_out}" "oskelp: 2 inputs")
+
+# `--emit-object` stops at the relocatable object a C caller links against.
+run_oskelp("${WORK_DIR}/demo" clean)
+require_success("oskelp clean before the object build")
+run_oskelp("${WORK_DIR}/demo" build --emit-object)
+require_success("oskelp build --emit-object")
+require_contains("oskelp build --emit-object" "${run_out}"
+                 "compiling demo (target host, mode hosted, object)")
+require_contains("oskelp build --emit-object" "${run_out}" "built target/demo${obj_suffix} (")
+if(NOT EXISTS "${WORK_DIR}/demo/target/demo${obj_suffix}")
+  message(FATAL_ERROR "oskelp build --emit-object did not write the object")
+endif()
+run_oskelp("${WORK_DIR}/demo" build --emit-object)
+require_success("a second object build")
+require_contains("a second object build" "${run_out}"
+                 "up to date target/demo${obj_suffix}")
+
+# `--emit-shared` closes the object into a shared library and `--emit-header`
+# writes the C header of the export list beside it.
+run_oskelp("${WORK_DIR}/demo" clean)
+require_success("oskelp clean before the shared build")
+run_oskelp("${WORK_DIR}/demo" build --emit-shared --emit-header target/demo.h)
+require_success("oskelp build --emit-shared --emit-header")
+require_contains("oskelp build --emit-shared --emit-header" "${run_out}"
+                 "compiling demo (target host, mode hosted, shared library)")
+require_contains("oskelp build --emit-shared --emit-header" "${run_out}"
+                 "built target/demo${shared_suffix} (")
+require_contains("oskelp build --emit-shared --emit-header" "${run_out}"
+                 "header target/demo.h")
+if(NOT EXISTS "${WORK_DIR}/demo/target/demo${shared_suffix}")
+  message(FATAL_ERROR "oskelp build --emit-shared did not write the shared library")
+endif()
+if(NOT EXISTS "${WORK_DIR}/demo/target/demo.h")
+  message(FATAL_ERROR "oskelp build --emit-header did not write the header")
+endif()
+require_file_contains("${WORK_DIR}/demo/target/demo.h" "oskel_module_init")
+run_oskelp("${WORK_DIR}/demo" build --emit-shared --emit-header target/demo.h)
+require_success("a second shared build")
+require_contains("a second shared build" "${run_out}"
+                 "up to date target/demo${shared_suffix}")
+
+# The header is part of the build: deleting it forces the compiler to run again.
+file(REMOVE "${WORK_DIR}/demo/target/demo.h")
+run_oskelp("${WORK_DIR}/demo" build --emit-shared --emit-header target/demo.h)
+require_success("a shared build after deleting the header")
+require_contains("a shared build after deleting the header" "${run_out}"
+                 "built target/demo${shared_suffix} (")
+if(NOT EXISTS "${WORK_DIR}/demo/target/demo.h")
+  message(FATAL_ERROR "oskelp did not rewrite the deleted header")
+endif()
+
+# The combinations are refused before the compiler starts.
+run_oskelp("${WORK_DIR}/demo" build --emit-header target/demo.h)
+require_failure("--emit-header without a library artifact" 64)
+require_contains("--emit-header without a library artifact" "${run_err}"
+                 "'--emit-header' requires '--emit-object' or '--emit-shared'")
+run_oskelp("${WORK_DIR}/demo" build --emit-object --emit-shared)
+require_failure("two artifact kinds" 64)
+require_contains("two artifact kinds" "${run_err}"
+                 "'--emit-object' and '--emit-shared' are mutually exclusive")
+run_oskelp("${WORK_DIR}/demo" build --emit-shared --linker own)
+require_failure("the own linker with a shared library" 64)
+require_contains("the own linker with a shared library" "${run_err}"
+                 "'--emit-shared' requires the host linker")
+run_oskelp("${WORK_DIR}/demo" build --emit-shared --mode freestanding)
+require_failure("a freestanding shared library" 64)
+require_contains("a freestanding shared library" "${run_err}"
+                 "'--emit-shared' requires '--mode hosted'")
+run_oskelp("${WORK_DIR}/demo" build --emit-header)
+require_failure("--emit-header without a value" 64)
+require_contains("--emit-header without a value" "${run_err}"
+                 "option '--emit-header' needs an argument")
+
+# `--linker own` emits an object and closes it with `oskelld`, reporting both
+# phases; the resulting image runs like a host-linked one.
+if(OSKEL_AOT_RUNNABLE)
+  run_oskelp("${WORK_DIR}/demo" clean)
+  require_success("oskelp clean before the own-linker build")
+  run_oskelp("${WORK_DIR}/demo" build --linker own)
+  require_success("oskelp build --linker own")
+  require_contains("oskelp build --linker own" "${run_out}"
+                   "compiling demo (target host, mode hosted)")
+  require_contains("oskelp build --linker own" "${run_out}"
+                   "linking target/demo (own linker)")
+  require_contains("oskelp build --linker own" "${run_out}" "built target/demo (")
+  if(NOT EXISTS "${WORK_DIR}/demo/target/.oskelp/demo/demo${obj_suffix}")
+    message(FATAL_ERROR "oskelp build --linker own kept no relocatable object")
+  endif()
+  execute_process(
+    COMMAND "${WORK_DIR}/demo/target/demo${exe_suffix}"
+    WORKING_DIRECTORY "${WORK_DIR}/demo"
+    RESULT_VARIABLE own_exit
+    OUTPUT_VARIABLE own_out
+    ERROR_VARIABLE own_err)
+  if(NOT own_exit EQUAL 0)
+    message(FATAL_ERROR
+      "the own-linked binary failed (exit ${own_exit})\n--- stderr ---\n${own_err}")
+  endif()
+  require_contains("the own-linked binary" "${own_out}" "Hello, world!")
+  run_oskelp("${WORK_DIR}/demo" build --linker own)
+  require_success("a second own-linker build")
+  require_contains("a second own-linker build" "${run_out}"
+                   "up to date target/demo")
+
+  run_oskelp("${WORK_DIR}/demo" clean)
+  require_success("oskelp clean before run --native --linker own")
+  run_oskelp("${WORK_DIR}/demo" run --native --linker own)
+  require_success("oskelp run --native --linker own")
+  require_contains("oskelp run --native --linker own" "${run_out}"
+                   "linking target/demo (own linker)")
+  require_contains("oskelp run --native --linker own" "${run_out}" "Hello, world!")
+endif()
+
+# The flag combinations the build refuses, before the compiler is started.
+run_oskelp("${WORK_DIR}/demo" build --emit-object --linker own)
+require_failure("--emit-object with --linker own" "64")
+require_contains("--emit-object with --linker own" "${run_err}"
+                 "cannot be combined")
+run_oskelp("${WORK_DIR}/demo" build --linker own --mode freestanding)
+require_failure("--linker own with a freestanding mode" "64")
+require_contains("--linker own with a freestanding mode" "${run_err}"
+                 "requires '--mode hosted'")
+run_oskelp("${WORK_DIR}/demo" build --linker nope)
+require_failure("an unknown linker" "64")
+require_contains("an unknown linker" "${run_err}" "--linker expects 'host' or 'own'")
+run_oskelp("${WORK_DIR}/demo" run --linker own)
+require_failure("--linker without --native" "64")
+require_contains("--linker without --native" "${run_err}"
+                 "'--linker' requires '--native'")
 
 # --- 5. `test` runs the tests on both engines ------------------------------
 run_oskelp("${WORK_DIR}/demo" test)

@@ -379,6 +379,21 @@ struct FunctionBuilder {
         break;
       }
       case OpCode::JMP: {
+        if (in.jump == static_cast<int>(proto.code.size())) {
+          // The VM accepts a target of exactly `code.size()`: the pc runs past
+          // the last instruction and the next dispatch is an implicit
+          // `return nil`. There is no block to branch to, so lower the shape
+          // itself as that return.
+          Inst nil;
+          nil.op = Op::ConstNil;
+          nil.bc = bc;
+          nil.line = in.line;
+          nil.col = in.col;
+          inst.op = Op::Ret;
+          inst.operands = {emitResult(nil, Type::Dyn)};
+          emit(inst);
+          break;
+        }
         inst.op = Op::Br;
         inst.imm = branchTarget(in.jump, in);
         emit(inst);
@@ -515,6 +530,12 @@ struct FunctionBuilder {
       case OpCode::ITER: {
         inst.op = Op::Iter;
         inst.operands = {emitLoad(in.b, in), emitLoad(in.c, in)};
+        // `d >= 0` is the key/value form. The lift records it instead of
+        // leaving the emitter to infer it from whether the paired value is
+        // read: `for k, v in xs` with an unused `v` and `for v in xs` iterate
+        // differently -- the first reports a non-map iterable -- and `optimize`
+        // legitimately removes the unused value.
+        inst.imm = in.d >= 0 ? 1 : 0;
         // item, paired value, done flag, and the advanced cursor, which the
         // bytecode keeps in the cursor register.
         inst.results = {newValue(Type::Dyn), newValue(Type::Dyn), newValue(Type::Bool),
@@ -550,6 +571,11 @@ struct FunctionBuilder {
       }
       case OpCode::HALT: {
         inst.op = Op::Halt;
+        // `HALT` ends the chunk by publishing its result -- R0 -- in rax:rdx;
+        // the process entry discards it and exits 0. The operand says which
+        // value that is, so a pass that rewrites the register keeps it exact. A
+        // chunk with no registers publishes nil.
+        if (!regAddr.empty()) inst.operands = {emitLoad(0, in)};
         emit(inst);
         break;
       }
@@ -597,11 +623,15 @@ struct FunctionBuilder {
     for (std::size_t i = 0; i < size; ++i) {
       const Instruction& in = proto.code[i];
       if (in.op == OpCode::JMP || in.op == OpCode::JMP_IF_FALSE || in.op == OpCode::JMP_IF_TRUE) {
-        if (in.jump < 0 || static_cast<std::size_t>(in.jump) >= size) {
+        // A target of exactly `size` is the VM's implicit `return nil` past the
+        // last instruction: it needs no leader. The plain `JMP` lowers to that
+        // return; the conditional forms do not accept it yet.
+        const bool pastEnd = in.op == OpCode::JMP && in.jump == static_cast<int>(size);
+        if (!pastEnd && (in.jump < 0 || static_cast<std::size_t>(in.jump) >= size)) {
           fail("branch target " + std::to_string(in.jump) + " is outside the code", fn.name,
                std::string(), static_cast<std::uint32_t>(i));
         }
-        leaders.push_back(static_cast<std::size_t>(in.jump));
+        if (!pastEnd) leaders.push_back(static_cast<std::size_t>(in.jump));
       }
       if ((in.op == OpCode::JMP || in.op == OpCode::JMP_IF_FALSE || in.op == OpCode::JMP_IF_TRUE ||
            in.op == OpCode::RETURN || in.op == OpCode::HALT) &&
@@ -1871,6 +1901,13 @@ bool propagateCopies(Function& function) {
     }
     block.insts = std::move(kept);
   }
+  // Erasing the copies moved every instruction that followed one, so the
+  // cached definition sites no longer describe the function. `foldBin`,
+  // `foldCmp` and `foldUn` read a value's definition through `defIndex`, so
+  // without this a later fold in the same fixed-point loop reads whatever
+  // instruction slid into the slot -- a `"a" + "b"` folded into the `const.int`
+  // that happened to land there.
+  reindex(function);
   return true;
 }
 
@@ -1935,12 +1972,152 @@ bool eliminateDeadCode(Function& function) {
   return changed;
 }
 
+/**
+ * An instruction whose value the loop cannot change: a constant has no input,
+ * and a global read has none either -- it is hoisted only when nothing inside
+ * the loop can write a global, which is why the loop is scanned for a `Call`
+ * (a callee may store one) and for `StoreGlobal`.
+ */
+bool isLoopInvariant(const Inst& inst, bool loopWritesGlobals) {
+  switch (inst.op) {
+    case Op::ConstInt:
+    case Op::ConstBool:
+    case Op::ConstNil:
+    case Op::ConstDouble:
+    case Op::ConstFloat:
+    case Op::ConstStr:
+      return true;
+    case Op::LoadGlobal:
+      return !loopWritesGlobals;
+    default:
+      return false;
+  }
+}
+
+/**
+ * A function with no constant and no global read has nothing this pass can
+ * hoist, and that is most of them: the CFG and the dominators are the expensive
+ * part of a round, so they are built only once a candidate exists.
+ */
+bool hasHoistable(const Function& function) {
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      // With no loop to ask about, a global read counts as a candidate too.
+      if (isLoopInvariant(inst, false)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The natural loop a header closes -- the header, every latch the header
+ * dominates, and everything that reaches a latch without passing the header --
+ * and the block outside it the header is entered from. Several entries (or
+ * none) answer `-1`: with no single preheader there is nowhere to put an
+ * instruction that dominates every iteration.
+ */
+struct NaturalLoop {
+  std::vector<char> members;
+  int preheader = -1;
+};
+
+NaturalLoop naturalLoop(const Cfg& cfg, const Dominators& dom, int header) {
+  NaturalLoop loop;
+  loop.members.assign(cfg.preds.size(), 0);
+  loop.members[static_cast<std::size_t>(header)] = 1;
+  // The latches are the header's predecessors it dominates; every other
+  // predecessor is the entry, which is what the preheader is. Seeding the walk
+  // with *every* latch is what makes a header with two back edges one loop
+  // rather than two, so the body a global write is looked for in is the whole
+  // body and the entry does not look like a member.
+  std::vector<int> work;
+  for (const int pred : cfg.preds[static_cast<std::size_t>(header)]) {
+    if (pred == header || !dom.dominates(header, pred)) continue;
+    work.push_back(pred);
+  }
+  if (work.empty()) {
+    loop.preheader = -1;
+    return loop;
+  }
+  while (!work.empty()) {
+    const int b = work.back();
+    work.pop_back();
+    if (loop.members[static_cast<std::size_t>(b)] != 0) continue;
+    loop.members[static_cast<std::size_t>(b)] = 1;
+    for (const int pred : cfg.preds[static_cast<std::size_t>(b)]) {
+      if (pred == header || loop.members[static_cast<std::size_t>(pred)] != 0) continue;
+      work.push_back(pred);
+    }
+  }
+  for (const int pred : cfg.preds[static_cast<std::size_t>(header)]) {
+    if (loop.members[static_cast<std::size_t>(pred)] != 0) continue;
+    if (loop.preheader >= 0) {
+      loop.preheader = -1;
+      return loop;
+    }
+    loop.preheader = pred;
+  }
+  return loop;
+}
+
+bool hoistRound(Function& function, const Cfg& cfg, const Dominators& dom) {
+  const int n = static_cast<int>(function.blocks.size());
+  bool changed = false;
+  for (int header = 0; header < n; ++header) {
+    const NaturalLoop loop = naturalLoop(cfg, dom, header);
+    // The one block outside the loop has to be the one every iteration comes
+    // through, or the hoisted instruction no longer dominates its uses.
+    if (loop.preheader < 0 || !dom.dominates(loop.preheader, header)) continue;
+    bool loopWritesGlobals = false;
+    for (int b = 0; b < n && !loopWritesGlobals; ++b) {
+      if (loop.members[static_cast<std::size_t>(b)] == 0) continue;
+      for (const Inst& inst : function.blocks[static_cast<std::size_t>(b)].insts) {
+        if (inst.op == Op::StoreGlobal || inst.op == Op::Call) {
+          loopWritesGlobals = true;
+          break;
+        }
+      }
+    }
+    for (int b = 0; b < n; ++b) {
+      // `header` dominates every member of a reducible loop; checking it is
+      // what makes the hoist safe on a shape that is not.
+      if (loop.members[static_cast<std::size_t>(b)] == 0) continue;
+      if (b != header && !dom.dominates(header, b)) continue;
+      std::vector<Inst>& insts = function.blocks[static_cast<std::size_t>(b)].insts;
+      std::size_t i = 0;
+      while (i < insts.size()) {
+        if (!isLoopInvariant(insts[i], loopWritesGlobals)) {
+          ++i;
+          continue;
+        }
+        Inst hoisted = std::move(insts[i]);
+        insts.erase(insts.begin() + static_cast<std::ptrdiff_t>(i));
+        std::vector<Inst>& target = function.blocks[static_cast<std::size_t>(loop.preheader)].insts;
+        const std::ptrdiff_t terminator = target.empty() ? 0 : 1;
+        target.insert(target.end() - terminator, std::move(hoisted));
+        changed = true;
+      }
+    }
+  }
+  if (changed) reindex(function);
+  return changed;
+}
+
 void optimizeFunction(Function& function) {
   if (function.blocks.empty()) return;
   bool changed = true;
   while (changed) {
     changed = foldConstants(function);
     changed = propagateCopies(function) || changed;
+  }
+  if (hasHoistable(function)) {
+    // Hoisting moves instructions between blocks and never adds, removes or
+    // retargets one, so the CFG and its dominators are the same for every
+    // round -- and `computeDominators` is the expensive part of a round.
+    const Cfg cfg = buildCfg(function);
+    const Dominators dom = computeDominators(function);
+    for (int round = 0; round < 32 && hoistRound(function, cfg, dom); ++round) {
+    }
   }
   eliminateDeadCode(function);
   compactValues(function);
@@ -2197,9 +2374,13 @@ void verify(const Module& module) {
             fail("operand value is outside the function", function.name, block.label, inst.bc);
           }
         }
-        if (raisesAtRuntime(inst.op) && inst.line <= 0) {
-          fail(std::string(opName(inst.op)) + " may raise but carries no source position",
-               function.name, block.label, inst.bc);
+        // A raising row is located so the report names where it failed, but a
+        // negative line is the only impossible one: line 0 is a chunk with no
+        // source at all (a synthesized proto, a hand-built `Bytecode`), and the
+        // bytecode backend reports such a failure without a position too.
+        if (raisesAtRuntime(inst.op) && inst.line < 0) {
+          fail(std::string(opName(inst.op)) + " carries a negative source position", function.name,
+               block.label, inst.bc);
         }
       }
       if (!isTerminator(block.insts.back().op)) {

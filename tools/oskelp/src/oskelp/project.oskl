@@ -84,13 +84,43 @@ fn _pathEntries(): array {
   return process.envOr("PATH", "").split(separator);
 }
 
-// `$OSKEL`/`$OSKELC` win, then `PATH`. A program built with the AOT backend
-// cannot read its own argv[0], so there is no "beside me" probe.
-/** Finds `name` beside the executable or on `PATH`. */
+// The environment variable that overrides `name`, or "" for a tool without one.
+fn _overrideVariable(name: string): string {
+  if (name == "oskel") {
+    return "OSKEL";
+  }
+  if (name == "oskelc") {
+    return "OSKELC";
+  }
+  if (name == "oskelld") {
+    return "OSKELLD";
+  }
+  return "";
+}
+
+// `$OSKEL`/`$OSKELC`/`$OSKELLD` win, then the directory of the compiler the
+// launcher named (the installed tools sit together), then `PATH`. A program
+// built with the AOT backend cannot read its own argv[0], so there is no
+// "beside me" probe.
+/** Finds `name` beside the compiler or on `PATH`. */
 fn findTool(name: string): string {
-  let override = name == "oskelc" ? process.env("OSKELC") : process.env("OSKEL");
+  let variable = _overrideVariable(name);
+  let override = variable == "" ? "" : process.env(variable);
   if (override != "") {
     return override;
+  }
+  if (name == "oskelld") {
+    for companion in ["OSKELC", "OSKEL"] {
+      let value = process.env(companion);
+      let directory = value == "" ? "" : path.dirname(value);
+      if (directory == "") {
+        continue;
+      }
+      let candidate = path.join(directory, name + executableSuffix());
+      if (fs.exists(candidate)) {
+        return candidate;
+      }
+    }
   }
   for directory in _pathEntries() {
     if (directory == "") {
@@ -125,6 +155,60 @@ fn targetBinary(root: string, name: string, target: string): string {
   // this machine's convention.
   let suffix = target != "" ? (target.contains("windows") ? ".exe" : "") : executableSuffix();
   return path.join(path.join(root, "target"), name + suffix);
+}
+
+// A relocatable object keeps the destination's container convention: COFF
+// objects are `.obj`, ELF and Mach-O ones `.o`.
+/** Returns the object suffix of `target`. */
+fn objectSuffix(target: string): string {
+  let windows = target == "" ? isWindows() : target.contains("windows");
+  return windows ? ".obj" : ".o";
+}
+
+/** Returns the relocatable object path of `name` for `target`. */
+fn targetObject(root: string, name: string, target: string): string {
+  return path.join(path.join(root, "target"), name + objectSuffix(target));
+}
+
+// A shared library follows the destination's container convention: a Windows
+// DLL, a Mach-O `.dylib`, an ELF `.so`.
+/** Returns the shared-library suffix of `target`. */
+fn sharedSuffix(target: string): string {
+  let name = target == "" ? platform() : target;
+  if (name.contains("windows")) {
+    return ".dll";
+  }
+  if (name.contains("macos") || name.contains("darwin")) {
+    return ".dylib";
+  }
+  return ".so";
+}
+
+/** Returns the shared-library path of `name` for `target`. */
+fn targetShared(root: string, name: string, target: string): string {
+  return path.join(path.join(root, "target"), name + sharedSuffix(target));
+}
+
+// The canonical target name of this machine, in the spelling the compiler and
+// `oskelld` accept. `oskelld` defaults to Linux x86-64, so a host build that
+// drives it has to name the target rather than rely on that default.
+/** Returns the canonical target name of the host. */
+fn hostTarget(): string {
+  let osName = platform();
+  if (osName == "windows") {
+    return "windows-x64";
+  }
+  if (osName == "macos") {
+    return arch() == "aarch64" ? "macos-arm64" : "macos-x64";
+  }
+  return arch() == "aarch64" ? "linux-arm64" : "linux-x64";
+}
+
+// The command line `run` would start, with the environment prefix, so a
+// `--verbose` build can echo what it ran instead of describing it.
+/** Returns the shell command line of a run. */
+fn describe(program: string, arguments: array, environment: map): string {
+  return _commandLine(program, arguments, environment);
 }
 
 // A package's modules live in `src/<package>/`, and that directory is what the

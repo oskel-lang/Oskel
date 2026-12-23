@@ -35,7 +35,7 @@ fn keepsFlagsAndPositionals(): void {
 @Test
 fn stopsAtDoubleDash(): void {
   let parsed = parse(["--target", "wasm", "--", "--not-an-option", "x"],
-                     "run", ["target"], ["help", "target"], "rest");
+  "run", ["target"], ["help", "target"], "rest");
   expect(value(parsed, "target") == "wasm", "expected the target");
   expect(len(parsed.rest) == 2, "expected two forwarded arguments");
   expect(parsed.rest[0] == "--not-an-option", "the rest keeps its dashes");

@@ -10,6 +10,42 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`oskelp build` reports what it does and can drive the linker.** A build that
+  runs prints `compiling <name> (target ..., mode ...)` before the compiler
+  starts and `built <artifact> (<size>, <time>)` after it, instead of staying
+  silent until it exits; `--verbose` adds the resolution steps, the exact
+  compiler and linker command lines, each phase's time and the input count.
+  `--linker own` emits a relocatable object with `oskelc --emit-object` and
+  closes it with `oskelld`, reporting the link as its own phase, and
+  `--emit-object` stops at `target/<name>.o` (`.obj` on Windows) for a C caller
+  to link. `--emit-shared` closes the same object into `target/<name>.so`,
+  `.dylib` or `.dll`, and `--emit-header <file>` writes the C header of the
+  `export fn` list beside it. Both imply `--mode hosted` when no mode is named;
+  `run --native` accepts the same `--linker`. The cache entry now records the
+  linker, the emitted artifact kind and the header path, so changing any of
+  them rebuilds (and a deleted header forces the compile). `oskelp` finds
+  `oskelld` through `$OSKELLD`, beside `$OSKELC`/`$OSKEL`, then on `PATH`.
+- **The whole CTest suite runs on the AOT IR emitter.** `$OSKEL_IR_EMIT=1 ctest`
+  passes every registered test (1625 today), the precondition for making the IR
+  body the default. Six gaps
+  closed with it: an IR body pushes and pops the inline-position shadow-stack
+  record, so `--inline-source-positions` reports the same call chain the table
+  encoding does; `Halt` publishes the chunk's result (R0) instead of `nil`,
+  carried as an operand so it survives `mem2reg`; a `JMP` to exactly
+  `code.size()` lowers to the VM's implicit `return nil`; the verifier rejects
+  only a *negative* line, because line 0 is a synthetic row; an invalid `UNOP`
+  selector reports the bytecode backend's own sentence; and the two
+  `lower_test` counter checks name the emitter they measure through the new
+  `irEmitterSelected()`. `docs/aot-ir.md` §13.9 records the slice.
+- **The AOT IR emitter covers a Windows destination.** An IR body publishes its
+  own `.pdata`/`.xdata` range now, so the row that had kept `$OSKEL_IR_EMIT=1`
+  from building for `x86_64-windows-win64` is gone: the root chunk's record is
+  emitted after the body branch (the two emitters call the same
+  `emitRootPrologue`), and a function records the frame its own
+  `emitFunctionPrologue` reserved. `ir_emitter.cmake` now asserts the opposite
+  of the old refusal -- the IR image describes as many `RUNTIME_FUNCTION`
+  entries as the bytecode one -- and `oskel.aot_unwind` runs its check once per
+  emitter. On the reference fixture both images carry 133 entries.
 - **arm64 Mach-O data references and the `-r` merge.** The arm64 object writer
   emits the writable block (`__data` and one local `oskel_data`) and describes
   a reference with `ARM64_RELOC_PAGE21`/`PAGEOFF12`, and the linker resolves
@@ -424,6 +460,42 @@ may change between minor versions.
   binder and not the other's.
 
 ### Changed
+- **The AOT IR emitter is the default body emitter for `oskel build`.**
+  `emitBodies` builds every body from the IR unless `$OSKEL_BYTECODE_EMIT=1`
+  (or `$OSKEL_IR_EMIT=0`) selects the bytecode emitter, which stays shipped as
+  the escape hatch until phase 2 of `docs/aot-ir.md` §13.2 deletes it. The
+  output of a program is the same as before -- the VM's -- but the *bytes* of a
+  newly built image are the IR lowering's, so the frozen-image contract is now
+  `--no-source-positions` *plus* the escape. Nothing else about a build
+  changes: same CLI, same link modes, same targets.
+
+  The gates moved with the flip instead of losing coverage. Every entry of
+  `oskel_aot_parity_fixtures` keeps two runs: `oskel.build_binary_<f>` is the
+  default (the IR) and `oskel.build_binary_bytecode_<f>` is the same harness
+  with the escape, and `tests/build_binary.cmake` now asserts on stderr which
+  emitter ran, in both directions, so neither twin can quietly become a copy of
+  the other. `tests/ir_emitter.cmake` and `check_aot_unwind.cmake` name the
+  escape for their bytecode half, and `lower_test`/`freestanding_test` run once
+  per emitter (`lower_test.bytecode`, `freestanding_test.bytecode`) because the
+  counters they assert on are the bytecode emitter's own fast paths.
+  `docs/aot-ir.md` §13.10 records the change.
+- **Loop-invariant hoisting in the IR.** `optimize` now moves the operand-free
+  pure instructions of a natural loop -- its constants, and a global read when
+  nothing in the loop can write a global -- into the loop's preheader
+  (`docs/aot-ir.md` §12.3). `arith` goes from 132.8 ms to 97.1 ms (1.37x) for
+  three hoisted constants; the rest of the benchmark suite stays inside the
+  noise. An invariant *computation* needs its operands hoisted first, which is
+  the next round, and `ir_test` pins both halves: the constants leave the loop
+  and a global read stays when the body calls.
+- **The AOT IR emitter lowers the optimized form.** `ProgramImage::irFunctionOf`
+  now builds, promotes, *optimizes* and demotes before a function reaches the
+  emitter, so a value the bytecode produced with a `MOVE` is no longer a slot
+  the image stores and reloads: `arith` goes from 201.7 ms to 132.8 ms (1.52x),
+  `arrays` 13.8 -> 11.7 and `classes-shared` 51.1 -> 48.7, with image sizes
+  within 1 KiB. The remaining gap to the bytecode image is the 1:1 frame
+  traffic, which is the allocator's job (`docs/aot-ir.md` §12.2, §15), so this
+  is the pipeline every later optimization attaches to rather than the payoff.
+  All 155 `oskel.build_binary_ir_<fixture>` twins are green with the pass in it.
 - **The backlog checks and the Unicode case-table generator are Oskel
   programs.** `tools/backlog_numbers.py`, `tools/backlog_dashboard.py` and
   `tools/gen_unicode_case.py` moved to oskelp projects under
@@ -491,6 +563,14 @@ may change between minor versions.
   bytecode-emitted image for 288 of the corpus's fixtures (213 before), with
   none diverging and every unlowered row still refused by name with exit 65.
   Still no user-visible change: the flag is internal and off by default.
+- **The AOT IR emitter is gated on the whole parity corpus.** Every entry of
+  `oskel_aot_parity_fixtures` now registers a second test,
+  `oskel.build_binary_ir_<fixture>`, which is the same harness with
+  `OSKEL_IR_EMIT=1`: the image built from the IR has to print what the VM
+  prints and exit as it exits, with the same stdin, arguments, run limits and
+  link mode. `tests/build_binary.cmake` also fails when the build does not
+  report the IR path on stderr, so the gate cannot become a second bytecode
+  run if the env plumbing breaks. 155 twins, green.
 
 ### Deprecated
 - **`trait` in favour of `interface`, and `extern "C" fn` in favour of
@@ -530,6 +610,21 @@ may change between minor versions.
   x86-64 object and image stay byte for byte.
 
 ### Fixed
+- **The AOT IR's copy propagation invalidated the definition sites it moved.**
+  `propagateCopies` erased every `Move` and returned without reindexing, so a
+  fold in the next round of `optimize`'s fixed-point loop read a value's
+  definition out of whatever instruction had slid into its index: in
+  `native_build_field_ic` a `"inherit " + ""` folded into the `const.int`
+  assembled from the constants that followed each string, and the image printed
+  `7` where the VM printed the text. `OptimizeReindexesAfterDroppingACopy` pins
+  the shape.
+- **`for k, v in xs` lost its key/value form when an optimizer removed an unused
+  `v`.** `ITER` carries the paired value in its own register (`-1` is the
+  value-only form) and the runtime answers a non-map iterable with
+  `key/value iteration ('for k, v in ...') requires a map`; the IR lift dropped
+  the flag and the emitter inferred it from "is the paired value read", so a
+  `for k, v in 0..2`, which must raise, iterated instead. The lift records it in
+  the instruction's immediate now (`IterCarriesTheKeyValueForm`).
 - **An arm64 Mach-O image read every global one page off.** `adrLong`
   (`adrp` + `add`) patches both immediates from section offsets, so the
   section has to start on a 4 KiB boundary; the ELF object has declared

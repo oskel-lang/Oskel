@@ -168,6 +168,9 @@ jobs:
         timeout-minutes: 90
         run: cmake --build build --config Release --parallel
 
+      - uses: ./.github/actions/find-ctest
+        id: ctest
+
       - name: Test
         timeout-minutes: 150
         # The FFI callback and struct-by-value tests are excluded by the build
@@ -175,7 +178,7 @@ jobs:
         # SDL3 end-to-end tests run on every x86-64 job, including the Intel
         # macOS runner; arm64 macOS runs their VM half only.
         working-directory: build
-        run: ctest --build-config Release --parallel --output-on-failure
+        run: ${{ steps.ctest.outputs.path }} --build-config Release --parallel --output-on-failure
 
       - name: Install into a staging prefix
         # `cmake --install` produces the same layout as `make install`:

@@ -221,3 +221,12 @@ struct DebugSource {
 LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeGen& codegen,
                         LinkMode mode = LinkMode::Freestanding,
                         const DebugSource& debug = DebugSource{}, bool waitSockets = false);
+
+/**
+ * Whether the body emitter is the IR one (docs/aot-ir.md §13). It is the
+ * default; `$OSKEL_BYTECODE_EMIT=1` (or `$OSKEL_IR_EMIT=0`) selects the
+ * bytecode emitter instead. A counter in `LoweredChunk` measures a fast path of
+ * *one* body emitter, so a test that asserts on one asks which backend it
+ * measured instead of reading a zero as a regression.
+ */
+bool irEmitterSelected();
