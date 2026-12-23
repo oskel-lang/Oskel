@@ -1489,17 +1489,19 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     **The emitter is the default since §13.10, and the class row is back at
     parity since §13.11** (field and dispatch inline caches, in-place field
     builder, constructor prologue; `classes` 64.7 -> 17.5 ms against the
-    bytecode image's 17.2). What the flip still costs, measured the same day
-    with `benchmarks/run.py`: `arith` 6.8 -> 131.7 ms, `fib` 16.5 -> 23.4,
-    `arrays` 9.5 -> 12.4, `memory` 41.5 -> 60.1 (`strings` 17.2 -> 15.6 and the
-    two class rows are at or better than parity). The dominant cause is not a
-    missing helper but the **absence of register promotion in the IR**: `arith`
-    is a 20M-iteration loop whose `s` and `i` live in slots, so each iteration
-    is two loads, three arithmetic operations, two stores and a branch, while
-    the bytecode emitter's `promotedLoops` keeps both in registers. That is the
-    phase 3 allocator (`docs/aot-ir.md` §15, gate `arith` <= 12.4 ms), and until
-    it lands `$OSKEL_BYTECODE_EMIT=1` is the fast path for those four shapes --
-    which is also why the bytecode emitter cannot be deleted yet.
+    bytecode image's 17.2). What the flip still costs, measured with
+    `benchmarks/run.py` before §12.3's LICM landed (`arith` 131.7 ms) and again
+    on the merge that carries it: `arith` 95.7 ms against the bytecode image's
+    6.8, `fib` 20.3 against 16.5, `arrays` 11.9 against 9.5, `memory` 58.9
+    against 41.5 (`strings` and both class rows are at or better than parity).
+    The dominant cause is not a missing helper but the **absence of register
+    promotion in the IR**: `arith` is a 20M-iteration loop whose `s` and `i`
+    live in slots, so each iteration is two loads, three arithmetic operations,
+    two stores and a branch, while the bytecode emitter's `promotedLoops` keeps
+    both in registers. That is the phase 3 allocator (`docs/aot-ir.md` §15, gate
+    `arith` <= 12.4 ms), and until it lands `$OSKEL_BYTECODE_EMIT=1` is the fast
+    path for those four shapes -- which is also why the bytecode emitter cannot
+    be deleted yet.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 

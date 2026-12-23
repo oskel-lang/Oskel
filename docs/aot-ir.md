@@ -1026,10 +1026,17 @@ Measured with `benchmarks/` sources, best-of-7, same machine, same day:
 `docs/benchmarks.md` is not regenerated here: it is a developer tool run after
 a change to allocation, the call path, method dispatch or the arena, and the
 numbers above are the row-by-row comparison that the phase 2 gate ("parity plus
-no benchmark regression") asks for. What phase 2 still has to port before the
-bytecode emitter can be deleted is the rest of its fast-path list -- concat
-chains, the integer fast path, promoted loops, direct calls, the `push`
-inline and the range-loop header -- each with its own row in this table.
+no benchmark regression") asks for. That gate is **not** met yet for the other
+rows: with §12.3's LICM merged, `arith` is 95.7 ms against the bytecode image's
+6.8, `fib` 20.3 against 16.5, `arrays` 11.9 against 9.5 and `memory` 58.9
+against 41.5. The cause is not a fast path this section could port: the IR has
+no register promotion, so a loop variable costs a load and a store per
+iteration where the bytecode emitter's `promotedLoops` keeps it in a register,
+and that is the phase 3 allocator (BACKLOG §6 #69). What phase 2 still has to
+port before the bytecode emitter can be deleted is the rest of its fast-path
+list -- concat chains, the integer fast path, promoted loops, direct calls, the
+`push` inline and the range-loop header -- each with its own row in this
+table.
 
 ## 14. Dumping the IR (`--emit-ir`)
 
