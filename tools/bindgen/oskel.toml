@@ -1,0 +1,6 @@
+[package]
+name = "bindgen"
+version = "0.7.0"
+entry = "src/bindgen/main.oskl"
+
+[dependencies]

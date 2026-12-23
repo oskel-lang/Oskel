@@ -32,6 +32,7 @@ struct Config {
   const char* sourceEnv;       // "OSKELP_SOURCE_DIR", ...
   const char* buildSourceDir;  // the build tree, or null
   const char* mainModule;      // "oskelp/main.oskl", ...
+  bool binaryStdio;            // ask the engine for byte-exact stdout/stderr
 };
 
 inline std::string environmentValue(const char* name) {
@@ -223,6 +224,9 @@ inline int run(int argc, char** argv, const Config& config) {
   arguments.reserve(static_cast<size_t>(argc) + 2);
   arguments.push_back(engine);
   arguments.push_back("--no-jit");
+  if (config.binaryStdio) {
+    arguments.push_back("--binary-stdio");
+  }
   arguments.push_back((sourceRoot / config.mainModule).string());
   for (int index = 1; index < argc; ++index) {
     arguments.emplace_back(argv[index]);

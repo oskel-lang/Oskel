@@ -7413,6 +7413,7 @@ oskelc --list-tests <f>    lists the file's top-level @Test functions
 | `--linker <name>` | How a hosted build is closed: `host` (default, `$CC`) or `own` (the project's linker, x86-64 Linux, Windows and macOS). |
 | `--emit-object` | Writes the hosted relocatable object instead of an executable (the input of `oskelld`). |
 | `--no-jit` | Disables the JIT (development engine only). |
+| `--binary-stdio` | Leaves stdout and stderr untranslated on Windows, so a tool whose output is compared byte for byte (`bindgen`) emits LF. A no-op elsewhere. |
 | `--` | End of options; the next argument is the file. |
 
 `oskelld <object.o>... [-o <out>]` is the standalone linker: it consumes the

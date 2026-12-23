@@ -424,6 +424,16 @@ may change between minor versions.
   binder and not the other's.
 
 ### Changed
+- **`bindgen` is written in Oskel.** The C parser, the C header generator and
+  the C++ bridge generator moved from `tools/bindgen.cpp`/`tools/cxxbind.cpp`
+  to `tools/bindgen/src/bindgen/*.oskl`; the `bindgen` executable is now the
+  same bootstrap `oskelp` and `oskeldoc` use, and the installed package ships
+  the source under `share/bindgen/src`. The output is byte-identical to the C++
+  implementation for every fixture (`bindgen.end_to_end`, `bindgen.target`,
+  `cxxbind.generate`, `cxxbind.end_to_end`, `sdl.bindgen`, `sqlite.bindgen`,
+  `postgres.bindgen`), and `bindgen.unit` replaces the C++ unit test. The
+  engine gained `--binary-stdio`, which `bindgen` passes so its stdout is LF on
+  Windows; the VM's own console output keeps the CRT's text mode.
 - **A `switch` clause and a `match` arm accept a single statement.** The block
   was mandatory; `if`, `while`, `for` and `defer` already accepted either, so
   `case 0: return "zero";` now compiles. The bare form is wrapped in a block,

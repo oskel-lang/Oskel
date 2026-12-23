@@ -93,21 +93,22 @@ test (`tests/format_test.cpp`) asserts it on the fixtures, and
 `tests/run_fmt_case.cmake` asserts it through the executable.
 
 The whole tree is not reformatted yet. Running `oskel-fmt --check` over
-`std/`, `examples/`, `tests/*.oskl` and `tools/oskelp/src/` is the gate that
-item 20 #17 of `docs/BACKLOG.md` describes; the core landed first so that gate
-can be added without a second formatter.
+`std/`, `examples/`, `tests/*.oskl`, `tools/oskelp/src/` and
+`tools/bindgen/src/` is the gate that item 20 #17 of `docs/BACKLOG.md`
+describes; the core landed first so that gate can be added without a second
+formatter.
 
 ## The formatting gate
 
 The corpus a contributor edits stays formatted. CTest `oskel.fmt_corpus` runs
-`oskel-fmt --check std examples tools/oskelp/src` from the source root, so it
-runs in every job of `cmake-multi-platform.yml` -- Linux, Windows and macOS --
-instead of in one workflow step, and a pull request that leaves a file
-unformatted fails the suite.
+`oskel-fmt --check std examples tools/oskelp/src tools/bindgen/src` from the
+source root, so it runs in every job of `cmake-multi-platform.yml` -- Linux,
+Windows and macOS -- instead of in one workflow step, and a pull request that
+leaves a file unformatted fails the suite.
 
 When it fails, the output names the files; run `oskel fmt -w <file>` (or
-`oskel fmt -w std examples tools/oskelp/src`) and commit the result. Do not
-hand-edit whitespace to satisfy it.
+`oskel fmt -w std examples tools/oskelp/src tools/bindgen/src`) and commit the
+result. Do not hand-edit whitespace to satisfy it.
 
 `.gitattributes` pins `*.oskl` to `eol=lf`. `--check` compares bytes, and a
 checkout that materialises CRLF would report every file as unformatted -- a

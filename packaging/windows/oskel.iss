@@ -16,6 +16,7 @@
 ;   stage\share\oskel\std\*.oskl
 ;   stage\share\oskelp\src\oskelp\*.oskl   (the Oskel oskelp implementation)
 ;   stage\share\oskeldoc\src\oskeldoc\*.oskl (the Oskel oskeldoc implementation)
+;   stage\share\bindgen\src\bindgen\*.oskl (the Oskel bindgen implementation)
 ;   stage\lib\oskel\ui\*        (bundled SDL3 and Skia shim)
 ; The installer reproduces that layout under the install directory, so the
 ; engine resolves `import std.math` through `..\share\oskel\std` relative to the
@@ -116,6 +117,7 @@ Source: "{#StageDir}\bin\oskel.ico"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "{#StageDir}\share\oskel\std\*"; DestDir: "{app}\share\oskel\std"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\share\oskelp\src\*"; DestDir: "{app}\share\oskelp\src"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\share\oskeldoc\src\*"; DestDir: "{app}\share\oskeldoc\src"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\share\bindgen\src\*"; DestDir: "{app}\share\bindgen\src"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\lib\oskel\ui\*"; DestDir: "{app}\lib\oskel\ui"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "{#StageDir}\lib\oskel\tls\*"; DestDir: "{app}\lib\oskel\tls"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion

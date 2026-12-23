@@ -397,20 +397,25 @@ PHASE 10 for the design.
 ### bindgen (the C binding generator)
 
 A full `build.sh` or CMake build also produces `bindgen` (`bindgen.exe` on
-Windows) next to the engine. It reads a C header and writes an Oskel `extern "C"` module, so a C
-library can be called from Oskel without writing the signatures by hand:
+Windows) next to the engine. The implementation is the Oskel program in
+`tools/bindgen/src`; the executable is a small launcher that runs it on the VM,
+the same way `oskelp` and `oskeldoc` do. It reads a C header and writes an
+Oskel `extern "C"` module, so a C library can be called from Oskel without
+writing the signatures by hand:
 
 ```sh
 ./build/bindgen mylib.h -o mylib.oskl
 ```
 
 With CMake it is built as `build-cmake/bindgen`, and with the manual build it is
-a second command:
+a second command that needs `oskel` beside it (or on `PATH`):
 
 ```sh
-g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/bindgen \
-    tools/bindgen.cpp tools/cxxbind.cpp tools/bindgen_main.cpp
+g++ -std=c++17 -O2 -Wall -Wextra -o build/bindgen tools/bindgen_launcher.cpp
 ```
+
+The launcher finds the Oskel source tree beside `build/`; set
+`OSKEL_BINDGEN_SOURCE_DIR` when the tool runs from somewhere else.
 
 See [docs/bindgen.md](docs/bindgen.md) for the C → Oskel type mapping and what is
 skipped.

@@ -1,0 +1,572 @@
+/**
+ * The C-header lexer and the object-like macro reader.
+ *
+ * Comments, preprocessor directives and whitespace are dropped from the token
+ * stream; preprocessor conditionals are not evaluated, so every branch is
+ * tokenized (the right default for a header whose declarations sit inside
+ * `#ifdef`s). The macro reader works on the raw source separately, because a
+ * `#define NAME literal` line is a constant the tokenizer would otherwise
+ * discard whole.
+ */
+
+import bindgen.text as text;
+
+// A token kind is a short string: "ident", "number", "punct", "ellipsis",
+// "str", "char" or "eof". A token is `{kind, text, line}`.
+const KIND_IDENT = "ident";
+const KIND_NUMBER = "number";
+const KIND_PUNCT = "punct";
+const KIND_ELLIPSIS = "ellipsis";
+const KIND_STR = "str";
+const KIND_CHAR = "char";
+const KIND_EOF = "eof";
+
+/** Tokenizes `source`, keeping the raw spelling of strings and characters. */
+fn tokenize(source: string): array {
+  let tokens = [];
+  var i = 0;
+  var line = 1;
+  let n = len(source);
+  while (i < n) {
+    let c = source[i];
+    if (c == "\n") {
+      line = line + 1;
+      i = i + 1;
+      continue;
+    }
+    if (text.isSpaceChar(c)) {
+      i = i + 1;
+      continue;
+    }
+    if (c == "/" && i + 1 < n && source[i + 1] == "/") {
+      while (i < n && source[i] != "\n") {
+        i = i + 1;
+      }
+      continue;
+    }
+    if (c == "/" && i + 1 < n && source[i + 1] == "*") {
+      i = i + 2;
+      while (i + 1 < n && !(source[i] == "*" && source[i + 1] == "/")) {
+        if (source[i] == "\n") {
+          line = line + 1;
+        }
+        i = i + 1;
+      }
+      i = i + 1 < n ? i + 2 : n;
+      continue;
+    }
+    if (c == "#") {
+      while (i < n) {
+        if (source[i] == "\\" && i + 1 < n && source[i + 1] == "\n") {
+          line = line + 1;
+          i = i + 2;
+          continue;
+        }
+        if (source[i] == "\n") {
+          break;
+        }
+        i = i + 1;
+      }
+      continue;
+    }
+    if (c == "\"" || c == "'") {
+      let quote = c;
+      let startLine = line;
+      var spelling = c;
+      i = i + 1;
+      while (i < n && source[i] != quote) {
+        if (source[i] == "\\" && i + 1 < n) {
+          spelling = spelling + source[i] + source[i + 1];
+          if (source[i + 1] == "\n") {
+            line = line + 1;
+          }
+          i = i + 2;
+          continue;
+        }
+        if (source[i] == "\n") {
+          line = line + 1;
+        }
+        spelling = spelling + source[i];
+        i = i + 1;
+      }
+      if (i < n) {
+        spelling = spelling + source[i];
+        i = i + 1;
+      }
+      tokens.push({kind: quote == "\"" ? KIND_STR : KIND_CHAR, text: spelling, line: startLine});
+      continue;
+    }
+    if (text.isIdentStart(c)) {
+      let start = i;
+      while (i < n && text.isIdentPart(source[i])) {
+        i = i + 1;
+      }
+      tokens.push({kind: KIND_IDENT, text: source[start: i], line: line});
+      continue;
+    }
+    if (text.isDigitChar(c) || (c == "." && i + 1 < n && text.isDigitChar(source[i + 1]))) {
+      let start = i;
+      while (i < n && (text.isIdentPart(source[i]) || source[i] == ".")) {
+        i = i + 1;
+      }
+      tokens.push({kind: KIND_NUMBER, text: source[start: i], line: line});
+      continue;
+    }
+    if (c == "." && i + 2 < n && source[i + 1] == "." && source[i + 2] == ".") {
+      i = i + 3;
+      tokens.push({kind: KIND_ELLIPSIS, text: "...", line: line});
+      continue;
+    }
+    var op = c;
+    if (i + 1 < n) {
+      let pair = source[i: i + 2];
+      if (pair == "->" || pair == "::" || pair == "==" || pair == "!=" || pair == "<=" ||
+      pair == ">=" || pair == "&&" || pair == "||") {
+        op = pair;
+      }
+    }
+    i = i + len(op);
+    tokens.push({kind: KIND_PUNCT, text: op, line: line});
+  }
+  tokens.push({kind: KIND_EOF, text: "", line: line});
+  return tokens;
+}
+
+// ----------------------------------------------------------- macro constants
+
+/** Removes `//` and `/* ... */` comments from one logical line. */
+fn stripLineComments(line: string): string {
+  var out = "";
+  var inString = false;
+  var inChar = false;
+  var i = 0;
+  while (i < len(line)) {
+    let c = line[i];
+    if (inString || inChar) {
+      out = out + c;
+      if (c == "\\" && i + 1 < len(line)) {
+        i = i + 1;
+        out = out + line[i];
+      } else if ((inString && c == "\"") || (inChar && c == "'")) {
+        inString = false;
+        inChar = false;
+      }
+      i = i + 1;
+      continue;
+    }
+    if (c == "\"") {
+      inString = true;
+      out = out + c;
+      i = i + 1;
+      continue;
+    }
+    if (c == "'") {
+      inChar = true;
+      out = out + c;
+      i = i + 1;
+      continue;
+    }
+    if (c == "/" && i + 1 < len(line) && line[i + 1] == "/") {
+      break;
+    }
+    if (c == "/" && i + 1 < len(line) && line[i + 1] == "*") {
+      let rest = text.from(line, i + 2);
+      let end = rest.indexOf("*/");
+      if (end < 0) {
+        return "";
+      }
+      i = i + 2 + end + 1;
+      continue;
+    }
+    out = out + c;
+    i = i + 1;
+  }
+  return out;
+}
+
+/** Parses a single C integer literal into its decimal spelling. */
+fn parseIntegerLiteral(spelling: string): map {
+  if (spelling == "") {
+    return {ok: false};
+  }
+  var i = 0;
+  var negative = false;
+  if (spelling[0] == "+" || spelling[0] == "-") {
+    negative = spelling[0] == "-";
+    i = 1;
+  }
+  if (i >= len(spelling)) {
+    return {ok: false};
+  }
+  let bodyStart = i;
+  var base = 10;
+  if (spelling[i] == "0" && i + 1 < len(spelling) && (spelling[i + 1] == "x" || spelling[i + 1] == "X")) {
+    base = 16;
+    i = i + 2;
+    let digits = i;
+    while (i < len(spelling) && text.isHexChar(spelling[i])) {
+      i = i + 1;
+    }
+    if (i == digits) {
+      return {ok: false};
+    }
+  } else if (spelling[i] == "0") {
+    base = 8;
+    i = i + 1;
+    while (i < len(spelling) && spelling[i] >= "0" && spelling[i] <= "7") {
+      i = i + 1;
+    }
+  } else if (spelling[i] >= "1" && spelling[i] <= "9") {
+    base = 10;
+    i = i + 1;
+    while (i < len(spelling) && text.isDigitChar(spelling[i])) {
+      i = i + 1;
+    }
+  } else {
+    return {ok: false};
+  }
+  let suffixStart = i;
+  while (i < len(spelling) && (spelling[i] == "u" || spelling[i] == "U" || spelling[i] == "l" ||
+  spelling[i] == "L")) {
+    i = i + 1;
+  }
+  if (i != len(spelling)) {
+    return {ok: false};
+  }
+  var digitsStart = bodyStart;
+  if (base == 16) {
+    digitsStart = bodyStart + 2;
+  } else if (base == 8) {
+    digitsStart = bodyStart + 1;
+  }
+  let body = spelling[digitsStart: suffixStart];
+  var magnitude = 0;
+  for digit in body {
+    let value = _digitValue(digit);
+    if (value < 0 || value >= base) {
+      return {ok: false};
+    }
+    let limit = 9223372036854775807;
+    if (magnitude > (limit - value) / base) {
+      return {ok: false};
+    }
+    magnitude = magnitude * base + value;
+  }
+  if (magnitude == 0) {
+    return {ok: true, text: "0"};
+  }
+  return {ok: true, text: (negative ? "-" : "") + str(magnitude)};
+}
+
+/** The numeric value of a hexadecimal digit, or -1. */
+fn _digitValue(c: string): int {
+  let code = ord(c);
+  if (code >= 48 && code <= 57) {
+    return code - 48;
+  }
+  if (code >= 65 && code <= 70) {
+    return code - 65 + 10;
+  }
+  if (code >= 97 && code <= 102) {
+    return code - 97 + 10;
+  }
+  return -1;
+}
+
+/** Parses a single C floating literal into an Oskel spelling. */
+fn parseFloatLiteral(spelling: string): map {
+  if (spelling == "") {
+    return {ok: false};
+  }
+  var i = 0;
+  var negative = false;
+  if (spelling[0] == "+" || spelling[0] == "-") {
+    negative = spelling[0] == "-";
+    i = 1;
+  }
+  let bodyStart = i;
+  var digitsBefore = false;
+  while (i < len(spelling) && text.isDigitChar(spelling[i])) {
+    i = i + 1;
+    digitsBefore = true;
+  }
+  var dot = false;
+  var digitsAfter = false;
+  if (i < len(spelling) && spelling[i] == ".") {
+    dot = true;
+    i = i + 1;
+    while (i < len(spelling) && text.isDigitChar(spelling[i])) {
+      i = i + 1;
+      digitsAfter = true;
+    }
+  }
+  if (!digitsBefore && !digitsAfter) {
+    return {ok: false};
+  }
+  var exponent = false;
+  if (i < len(spelling) && (spelling[i] == "e" || spelling[i] == "E")) {
+    exponent = true;
+    i = i + 1;
+    if (i < len(spelling) && (spelling[i] == "+" || spelling[i] == "-")) {
+      i = i + 1;
+    }
+    let exponentDigits = i;
+    while (i < len(spelling) && text.isDigitChar(spelling[i])) {
+      i = i + 1;
+    }
+    if (i == exponentDigits) {
+      return {ok: false};
+    }
+  }
+  var floatSuffix = false;
+  if (i < len(spelling) && (spelling[i] == "f" || spelling[i] == "F")) {
+    floatSuffix = true;
+    i = i + 1;
+  } else if (i < len(spelling) && (spelling[i] == "l" || spelling[i] == "L")) {
+    return {ok: false};
+  }
+  if (i != len(spelling)) {
+    return {ok: false};
+  }
+  if (!dot && !exponent && !floatSuffix) {
+    return {ok: false};
+  }
+  var body = spelling[bodyStart: i];
+  if (floatSuffix) {
+    body = body[0: len(body) - 1];
+  }
+  if (body == "") {
+    return {ok: false};
+  }
+  if (!dot && !exponent) {
+    body = body + ".0";
+  }
+  if (body[0] == ".") {
+    body = "0" + body;
+  }
+  if (body[len(body) - 1] == ".") {
+    body = body + "0";
+  }
+  let exponentPos = _firstOf(body, "eE");
+  if (exponentPos >= 0 && !body.contains(".")) {
+    body = body[0: exponentPos] + ".0" + body[exponentPos: len(body)];
+  }
+  return {ok: true, text: (negative ? "-" : "") + body};
+}
+
+/** The first index in `text` of any character of `chars`, or -1. */
+fn _firstOf(text: string, chars: string): int {
+  var i = 0;
+  while (i < len(text)) {
+    if (chars.contains(text[i])) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+/** True for a double-quoted C string whose escapes Oskel also understands. */
+fn isCStringLiteral(spelling: string): bool {
+  if (len(spelling) < 2 || spelling[0] != "\"" || spelling[len(spelling) - 1] != "\"") {
+    return false;
+  }
+  var i = 0;
+  while (i < len(spelling)) {
+    if (spelling[i] == "\\") {
+      if (i + 1 >= len(spelling)) {
+        return false;
+      }
+      let escape = spelling[i + 1];
+      if (escape == "n" || escape == "t" || escape == "r" || escape == "\\" || escape == "\"" ||
+      escape == "'" || escape == "0") {
+        i = i + 2;
+        continue;
+      }
+      if (escape == "x") {
+        if (i + 3 >= len(spelling) || !text.isHexChar(spelling[i + 2]) ||
+        !text.isHexChar(spelling[i + 3])) {
+          return false;
+        }
+        if (i + 4 < len(spelling) && text.isHexChar(spelling[i + 4])) {
+          return false;
+        }
+        i = i + 4;
+        continue;
+      }
+      if (escape == "u") {
+        if (i + 5 >= len(spelling)) {
+          return false;
+        }
+        var k = 2;
+        while (k <= 5) {
+          if (!text.isHexChar(spelling[i + k])) {
+            return false;
+          }
+          k = k + 1;
+        }
+        if (i + 6 < len(spelling) && text.isHexChar(spelling[i + 6])) {
+          return false;
+        }
+        i = i + 6;
+        continue;
+      }
+      return false;
+    }
+    if (spelling[i] == "\"" && i != 0 && i != len(spelling) - 1) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+/** Parses a single C character literal into its integer code. */
+fn parseCharLiteral(spelling: string): map {
+  if (len(spelling) < 3 || spelling[0] != "'" || spelling[len(spelling) - 1] != "'") {
+    return {ok: false};
+  }
+  let inner = spelling[1: len(spelling) - 1];
+  var value = -1;
+  if (len(inner) == 1) {
+    value = ord(inner);
+  } else if (len(inner) == 2 && inner[0] == "\\") {
+    let escape = inner[1];
+    if (escape == "n") {
+      value = 10;
+    } else if (escape == "t") {
+      value = 9;
+    } else if (escape == "r") {
+      value = 13;
+    } else if (escape == "0") {
+      value = 0;
+    } else if (escape == "\\") {
+      value = 92;
+    } else if (escape == "'") {
+      value = 39;
+    } else if (escape == "\"") {
+      value = 34;
+    }
+  }
+  if (value < 0) {
+    return {ok: false};
+  }
+  return {ok: true, text: str(value)};
+}
+
+/** Collects the object-like macros whose replacement is a single literal. */
+fn collectMacroConstants(source: string): array {
+  let constants = [];
+  var i = 0;
+  let size = len(source);
+  while (i < size) {
+    var line = "";
+    while (i < size) {
+      let end = text.indexFrom(source, "\n", i);
+      var part = end < 0 ? text.from(source, i) : source[i: end];
+      i = end < 0 ? size : end + 1;
+      if (len(part) > 0 && part[len(part) - 1] == "\r") {
+        part = part[0: len(part) - 1];
+      }
+      if (len(part) > 0 && part[len(part) - 1] == "\\") {
+        part = part[0: len(part) - 1];
+        line = line + part;
+        continue;
+      }
+      line = line + part;
+      break;
+    }
+    line = text.trim(line);
+    if (line == "" || line[0] != "#") {
+      continue;
+    }
+    var p = 1;
+    while (p < len(line) && text.isSpaceChar(line[p])) {
+      p = p + 1;
+    }
+    if (p + 6 > len(line) || line[p: p + 6] != "define") {
+      continue;
+    }
+    p = p + 6;
+    if (p < len(line) && !text.isSpaceChar(line[p])) {
+      continue;
+    }
+    while (p < len(line) && text.isSpaceChar(line[p])) {
+      p = p + 1;
+    }
+    let nameStart = p;
+    if (p >= len(line) || !text.isIdentStart(line[p])) {
+      continue;
+    }
+    while (p < len(line) && text.isIdentPart(line[p])) {
+      p = p + 1;
+    }
+    let name = line[nameStart: p];
+    if (p < len(line) && line[p] == "(") {
+      continue; // function-like macro
+    }
+    var value = text.trim(stripLineComments(text.from(line, p)));
+    if (value == "") {
+      continue;
+    }
+    value = _stripWrappingParens(value);
+    if (value == "") {
+      continue;
+    }
+    let literal = _literalOf(value);
+    if (literal.ok == true) {
+      constants.push({name: name, value: literal.text});
+    }
+  }
+  return constants;
+}
+
+/** Strips balanced parentheses that wrap the whole replacement (`(1)`). */
+fn _stripWrappingParens(value: string): string {
+  var current = value;
+  while (true) {
+    if (len(current) < 2 || current[0] != "(" || current[len(current) - 1] != ")") {
+      return current;
+    }
+    var depth = 0;
+    var wraps = true;
+    var k = 0;
+    while (k < len(current)) {
+      if (current[k] == "(") {
+        depth = depth + 1;
+      } else if (current[k] == ")") {
+        depth = depth - 1;
+        if (depth == 0 && k + 1 != len(current)) {
+          wraps = false;
+          break;
+        }
+      }
+      k = k + 1;
+    }
+    if (!wraps || depth != 0) {
+      return current;
+    }
+    current = text.trim(current[1: len(current) - 1]);
+  }
+  return current;
+}
+
+/** The literal one macro replacement spells, or `{ok: false}`. */
+fn _literalOf(value: string): map {
+  let integer = parseIntegerLiteral(value);
+  if (integer.ok == true) {
+    return integer;
+  }
+  let floating = parseFloatLiteral(value);
+  if (floating.ok == true) {
+    return floating;
+  }
+  if (isCStringLiteral(value)) {
+    return {ok: true, text: value};
+  }
+  let char = parseCharLiteral(value);
+  if (char.ok == true) {
+    return char;
+  }
+  return {ok: false};
+}

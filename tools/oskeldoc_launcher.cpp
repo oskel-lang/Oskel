@@ -11,10 +11,10 @@
 int main(int argc, char** argv) {
 #ifdef OSKELDOC_BUILD_SOURCE_DIR
   const oskel_tool_launcher::Config config{"oskeldoc", "OSKELDOC_SOURCE_DIR",
-                                           OSKELDOC_BUILD_SOURCE_DIR, "oskeldoc/main.oskl"};
+                                           OSKELDOC_BUILD_SOURCE_DIR, "oskeldoc/main.oskl", false};
 #else
   const oskel_tool_launcher::Config config{"oskeldoc", "OSKELDOC_SOURCE_DIR", nullptr,
-                                           "oskeldoc/main.oskl"};
+                                           "oskeldoc/main.oskl", false};
 #endif
   return oskel_tool_launcher::run(argc, argv, config);
 }

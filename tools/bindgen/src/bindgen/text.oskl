@@ -1,0 +1,91 @@
+/**
+ * Small string helpers shared by the bindgen modules.
+ *
+ * Oskel strings index and slice by code point, which is what a C header's
+ * ASCII tokens need. These helpers keep the character classes in one place so
+ * the lexer and the macro reader agree on what an identifier is.
+ */
+
+/** True for the six characters `std::isspace` treats as whitespace. */
+fn isSpaceChar(c: string): bool {
+  return c == " " || c == "\t" || c == "\n" || c == "\r" || ord(c) == 11 || ord(c) == 12;
+}
+
+/** True for `A`-`Z` and `a`-`z`. */
+fn isAlphaChar(c: string): bool {
+  let code = ord(c);
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+/** True for `0`-`9`. */
+fn isDigitChar(c: string): bool {
+  let code = ord(c);
+  return code >= 48 && code <= 57;
+}
+
+/** True for a hexadecimal digit. */
+fn isHexChar(c: string): bool {
+  let code = ord(c);
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
+}
+
+/** True for the first character of a C identifier. */
+fn isIdentStart(c: string): bool {
+  return isAlphaChar(c) || c == "_";
+}
+
+/** True for a later character of a C identifier. */
+fn isIdentPart(c: string): bool {
+  return isAlphaChar(c) || isDigitChar(c) || c == "_";
+}
+
+/** Returns `text` without leading and trailing whitespace. */
+fn trim(text: string): string {
+  var begin = 0;
+  while (begin < len(text) && isSpaceChar(text[begin])) {
+    begin = begin + 1;
+  }
+  var end = len(text);
+  while (end > begin && isSpaceChar(text[end - 1])) {
+    end = end - 1;
+  }
+  return text[begin: end];
+}
+
+/** Returns `text` from `start` to the end (empty when `start` is past it). */
+fn from(text: string, start: int): string {
+  if (start >= len(text)) {
+    return "";
+  }
+  if (start < 0) {
+    return text;
+  }
+  return text[start: len(text)];
+}
+
+/** Returns the index of `needle` in `haystack` at or after `start`, or -1. */
+fn indexFrom(haystack: string, needle: string, start: int): int {
+  if (start < 0) {
+    start = 0;
+  }
+  if (start >= len(haystack)) {
+    return -1;
+  }
+  let found = haystack[start: len(haystack)].indexOf(needle);
+  return found < 0 ? -1 : found + start;
+}
+
+/** The numeric value of a digit character (decimal, upper or lower hex). */
+fn ordDigit(c: string): int {
+  let code = ord(c);
+  if (code >= 48 && code <= 57) {
+    return code - 48;
+  }
+  if (code >= 65 && code <= 70) {
+    return code - 55;
+  }
+  if (code >= 97 && code <= 102) {
+    return code - 87;
+  }
+  return 0;
+}
