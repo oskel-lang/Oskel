@@ -3,19 +3,23 @@
 `bindgen` reads a C header and writes an Oskel module of `extern "C"`
 declarations, so a C library can be called from Oskel without spelling every
 signature by hand. The implementation is an Oskel program
-(`tools/bindgen/src/bindgen/`); the `bindgen` executable is a small launcher
-that finds `oskel` and the source tree and runs the VM on it, so the tool works
-on every host the engine runs on. It only transforms text: it does not touch
-the bytecode, the AST or the VM. The output is an ordinary Oskel module that
-`oskel` and `oskelc` already accept.
+(`tools/bindgen/src/bindgen/`); the engine compiles it to a hosted image, so
+the `bindgen` executable does not start the VM and needs no source tree at run
+time. It only transforms text: it does not touch the bytecode, the AST or the
+VM. The output is an ordinary Oskel module that `oskel` and `oskelc` already
+accept.
 
 `bindgen --cxx` extends the same idea to C++ libraries through a small
 descriptor and a generated C++ shim; see [cxxbind.md](cxxbind.md).
 
 The installed package ships the implementation under `share/bindgen/src`
-(`{app}\share\bindgen\src` on Windows). The launcher resolves `oskel` beside
-itself or through `$OSKEL`, and `OSKEL_BINDGEN_SOURCE_DIR` overrides the source
-tree when the tool runs from somewhere unusual.
+(`{app}\share\bindgen\src` on Windows) for the project suite; the image
+itself does not read it. Build the image with the engine:
+
+```sh
+OSKEL_MODULE_ROOT="$PWD/tools/bindgen/src" ./build/oskel build \
+    tools/bindgen/src/bindgen/main.oskl --mode hosted --linker own -o build/bindgen
+```
 
 ```sh
 bindgen <header.h>                 # write the module to stdout

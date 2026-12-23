@@ -172,6 +172,7 @@ fn main(): void {
 
   let rendered = [];
   let entries = [];
+  let extension = format == "json" ? ".json" : (format == "html" ? ".html" : ".md");
   var index = 0;
   for file in files {
     let module = _moduleOf(file, moduleOverride);
@@ -187,12 +188,21 @@ fn main(): void {
       exit(1);
     }
 
+    var page = "";
     if (format == "json") {
-      rendered.push(jsonout.render(document));
+      page = jsonout.render(document);
     } else if (format == "html") {
-      rendered.push(html.renderModule(document, module));
+      page = html.renderModule(document, module);
     } else {
-      rendered.push(markdown.renderModule(document, module));
+      page = markdown.renderModule(document, module);
+    }
+    if (outDir == "") {
+      rendered.push(page);
+    } else {
+      // Write each page as it is rendered. Holding every page until the end
+      // keeps the whole tree live in the arena while the next model is parsed,
+      // which made `--out` superlinear on `std` (223 modules).
+      fs.writeText(outDir + "/" + module + extension, page);
     }
     entries.push({module: module, summary: _summary(document)});
     index = index + 1;
@@ -207,12 +217,6 @@ fn main(): void {
     return;
   }
 
-  let extension = format == "json" ? ".json" : (format == "html" ? ".html" : ".md");
-  index = 0;
-  for entry in entries {
-    fs.writeText(outDir + "/" + entry["module"] + extension, rendered[index]);
-    index = index + 1;
-  }
   if (format == "html" && len(entries) > 1) {
     fs.writeText(outDir + "/index.html", html.renderIndex(entries));
   } else if (format == "markdown" && len(entries) > 1) {

@@ -212,6 +212,20 @@ what is not true rather than reporting it as a caveat:
   The suite globs `tests/*.oskl` and `examples/*.oskl` at **configure time**, so
   a new example or test needs `cmake -S . -B build` again before `ctest` picks
   it up (the build alone will not).
+- The three Oskel tools (`bindgen`, `oskelp`, `oskeldoc`) are **native images**,
+  not launchers: `oskel_add_native_tool` in `CMakeLists.txt` drives
+  `tools/build_native_tool.cmake`, which runs this build's `oskel build
+  <main.oskl> --mode hosted --linker own`. The image lives at `build/<tool>`,
+  so `./build/oskeldoc` keeps working; the build rule is `<tool>_native` and
+  the path is the CMake variable `<tool>_EXE`, because a custom target named
+  exactly like its output makes Ninja claim one file twice. The bootstrap
+  (`tools/tool_main.cpp`) is only the fallback for a host the hosted backend
+  cannot emit for (arm64 macOS today; BACKLOG §20 item 56). A tool that starts
+  the VM on a supported host is a regression.
+- `bindgen`, `oskelp` and `oskeldoc` find their engine through `$OSKEL` and
+  `$OSKELC` or `PATH`; an installed package puts them in the same `bin`, and
+  the CTest commands and `tests/run_oskelp_case.cmake` name the engine
+  explicitly. Do not make a test rely on `build/` being on `PATH`.
 - An example is a **program, not a snippet**: `examples.<name>` runs it on the VM
   and `oskel.build_examples` builds it for the native target, so an example that
   the AOT backend rejects (a closure reading a local declared later resolves to a
@@ -332,14 +346,17 @@ what is not true rather than reporting it as a caveat:
   opcodes) and exits 65 without writing a binary; it never emits a
   mis-compiled one.
 - `oskelp` (`tools/oskelp`) is implemented in Oskel. The `oskelp` executable is
-  a launcher (`tools/tool_main.cpp`, compiled as `oskelp` with
-  `OSKEL_TOOL_OSKELP`) that finds `oskel` and the source tree and runs
-  `oskel --no-jit tools/oskelp/src/oskelp/main.oskl`; there is no C++ copy of
-  the project manager. A command-line change lands in
+  that program compiled to a hosted AOT image by the engine
+  (`tools/build_native_tool.cmake`, `--mode hosted --linker own`); it does not
+  start the VM and does not read a source tree. There is no C++ copy of the
+  project manager. A command-line change lands in
   `tools/oskelp/src/oskelp/main.oskl`; `oskelp.oskl_suite` runs the package
-  suite through the launcher, `oskelp.oskl_native` builds the same program with
-  `oskel build --mode hosted` and runs the suite through that image where the
-  AOT backend can run, and `oskelp.end_to_end` drives the whole workflow. Its
+  suite through the native image, `oskelp.oskl_native` rebuilds the image with
+  `oskel build --mode hosted` and runs the suite through it, and
+  `oskelp.end_to_end` drives the whole workflow. On a host where the hosted
+  backend cannot emit a runnable image (arm64 macOS today) CMake keeps the old
+  launcher (`tools/tool_main.cpp`, `OSKEL_TOOL_OSKELP`) as the fallback named
+  in BACKLOG §20 item 56. Its
   `tools/oskelp/tests/*.oskl` are globbed at **configure** time like the rest.
   Probe `build/oskelp <command> ...` before changing a message: the suite pins
   the wording, and one failure is worded differently per command. An unknown
@@ -3478,11 +3495,11 @@ What still couples the three trees, and what that costs:
   writer so a normal compile keeps the erasure contract
   (`tests/docs_erasure.cmake`, `bytecode_io_test`).
 - `oskeldoc` is written in Oskel (`tools/oskeldoc/src/oskeldoc/*.oskl`) and the
-  executable is the same shared bootstrap `oskelp` uses (`tools/tool_main.cpp`
-  + `tools/tool_launcher.h`, compiled with `OSKEL_TOOL_OSKELDOC`): it finds
-  `oskel` and the source tree and runs `oskel --no-jit <main.oskl> <args>`. There is **no second
-  parser**: the tool asks `oskel --docs-json` for each module and renders the
-  model. Adding a declaration kind means, in one change: a `DocComment doc` on
+  executable is that program compiled to a hosted AOT image, like `oskelp`;
+  the old bootstrap (`OSKEL_TOOL_OSKELDOC`) is only the arm64 fallback. There is
+  **no second parser**: the tool asks `oskel --docs-json` for each module and
+  renders the model; it finds the engine on `PATH` or in `$OSKEL`. Adding a
+  declaration kind means, in one change: a `DocComment doc` on
   its AST node, the attach in the parser, the emit in `docs.cpp`, the section
   in `tools/oskeldoc/src/oskeldoc/markdown.oskl`, and a line in
   `tests/docs_test.cpp` and `tests/docs/docs_sample.oskl`.
@@ -3505,14 +3522,15 @@ What still couples the three trees, and what that costs:
   checked-in tree, and the `std_docs` test (`tests/check_std_docs.cmake`)
   re-renders it and compares every page, so an edited comment that was not
   regenerated fails, and so does a page no module produces any more. Regenerate
-  it with `./build/oskeldoc --out docs/std std`. Every packaging format ships
-  `oskeldoc` and `share/oskeldoc/src`, beside `oskelp`; the launcher resolves
-  the source tree the same way, and the CMake configure step refuses a version
-  drift between `tools/oskeldoc/src/oskeldoc/main.oskl` and
-  `include/version.h`.
+  it with `./build/oskeldoc --out docs/std std` (`OSKEL=build/oskel` when
+  `build/` is not on `PATH`). Every packaging format ships `oskeldoc` and
+  `share/oskeldoc/src`, beside `oskelp`; the image reads the engine from
+  `PATH`/`$OSKEL`, the source tree is for the suite, and the CMake configure
+  step refuses a version drift between `tools/oskeldoc/src/oskeldoc/main.oskl`
+  and `include/version.h`.
 - Tests: `docs_test` (lexer normalization, attachment, JSON), `oskel.docs_json`
   (the CLI shape and `-o`/stdout equivalence), `oskel.docs_erasure` (the text
-  is not in the image) and `oskeldoc.end_to_end` (the launcher, Markdown,
+  is not in the image) and `oskeldoc.end_to_end` (the image, Markdown,
   JSON, `--out`, `--strict` and usage errors). The last two are portable and
   run on every platform the engine builds on.
 
@@ -3719,11 +3737,12 @@ What still couples the three trees, and what that costs:
 - `bindgen` (the C binding generator, `docs/bindgen.md`) is a second executable
   shipped beside `oskel`. The implementation is Oskel
   (`tools/bindgen/src/bindgen/`), like `oskelp` and `oskeldoc`; the executable
-  is a launcher that runs `oskel --no-jit <main.oskl>`. It links no engine
-  code, and `nm build/oskel | grep bindgen` stays empty. Every packaging format
-  must ship it (`/usr/bin/bindgen`, `/usr/local/bin/bindgen`,
-  `{app}\bin\bindgen.exe`) *and* `share/bindgen/src`, or the tool cannot run
-  from the installed prefix. `ffi.oskl` mirrors
+  is that program compiled to a hosted AOT image (`--linker own`), not a
+  launcher. It links no engine code, and `nm build/oskel | grep bindgen` stays
+  empty. Every packaging format must ship it (`/usr/bin/bindgen`,
+  `/usr/local/bin/bindgen`, `{app}\bin\bindgen.exe`) *and*
+  `share/bindgen/src` for the project suite; the image needs no source tree.
+  `ffi.oskl` mirrors
   `isKnownTypeName`/`isIntegerTypeName` from `src/frontend/ast.h` so the
   vocabulary it emits cannot drift from the compiler's; keep that the single
   source of truth.

@@ -1,10 +1,15 @@
-# `oskeldoc` end to end: the launcher runs the Oskel implementation on the VM,
-# the compiler supplies the model and the tool renders it. The fixture carries
-# every declaration kind, so a renderer that drops a section fails here.
+# `oskeldoc` end to end: the hosted image asks `oskel` for the model and the
+# compiler renders it. The fixture carries every declaration kind, so a
+# renderer that drops a section fails here.
 
-if(NOT DEFINED OSKELDOC_EXE OR NOT DEFINED WORK_DIR OR NOT DEFINED FIXTURE)
-  message(FATAL_ERROR "OSKELDOC_EXE, WORK_DIR and FIXTURE are required")
+if(NOT DEFINED OSKELDOC_EXE OR NOT DEFINED OSKEL_EXE OR NOT DEFINED WORK_DIR
+   OR NOT DEFINED FIXTURE)
+  message(FATAL_ERROR
+    "OSKELDOC_EXE, OSKEL_EXE, WORK_DIR and FIXTURE are required")
 endif()
+# A test process does not inherit the engine beside the build tree; name it so
+# the image finds the same compiler the build used.
+set(ENV{OSKEL} "${OSKEL_EXE}")
 if(NOT EXISTS "${FIXTURE}")
   message(FATAL_ERROR "missing fixture ${FIXTURE}")
 endif()

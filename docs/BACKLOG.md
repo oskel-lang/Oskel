@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 18 | 0 |
-| 20 | Tooling and project | 0 | 0 | 4 | 1 | 39 | 5 |
-| | **Total** | **0** | **10** | **36** | **17** | **238** | **63** |
+| 20 | Tooling and project | 0 | 0 | 5 | 1 | 39 | 6 |
+| | **Total** | **0** | **10** | **37** | **17** | **238** | **64** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1683,3 +1683,19 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     command buffer comes first; a layer is worth building only for a subtree
     whose *drawing* is expensive (a large `Image`, a long paragraph) and whose
     animation changes only its transform or opacity.
+
+56. **[P2] The Oskel tools are native images everywhere the hosted backend can
+    emit one, not on arm64 macOS.** CMake builds `bindgen`, `oskelp` and
+    `oskeldoc` with `oskel build <main.oskl> --mode hosted --linker own`, and
+    the installed executables carry the implementation; `tools/tool_main.cpp`
+    remains only as the fallback that launcher-runs the source on the VM. The
+    arm64 hosted backend lowers no `oskel build`-level file-system surface
+    (`std.fs`'s `fs*` names, `readFile`/`writeFile`/`fileExists`), no
+    `std.os.process` (`getenv`/`system`/`exit`) and no `clock()`, so an arm64
+    image of any of the three tools cannot be emitted. Unblocks when the arm64
+    lowering implements that host surface (item 54's `std.fs` and
+    `std.os.process` work plus `chrono`), at which point
+    `OSKEL_NATIVE_TOOLS` can stop defaulting to `OFF` on arm64 and the launcher
+    and `share/*/src` can be deleted. The `macos-latest` arm64 runner keeps
+    building and running the engine; it is not a reason to leave the fallback
+    in place on Linux or Windows.

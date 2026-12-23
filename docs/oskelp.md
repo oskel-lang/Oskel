@@ -902,13 +902,13 @@ image and boots it under QEMU when `qemu-system-x86_64` is available. See
 ## The implementation (`tools/oskelp`)
 
 The project manager is an Oskel program: `tools/oskelp` is a package of its own
-(`src/oskelp/*.oskl`, `tests/*.oskl`). The `oskelp` executable is a small
-launcher that finds `oskel` and this source tree and runs it on the VM; the
-installed package ships the sources under `share/oskelp/src`. The program can
-also be built with the engine it drives:
+(`src/oskelp/*.oskl`, `tests/*.oskl`). The `oskelp` executable is that program
+compiled to a hosted image, so it does not start the VM; the installed package
+still ships the sources under `share/oskelp/src` for the project suite. Build
+the image with the engine and the project's own linker:
 
 ```sh
-OSKEL_MODULE_ROOT=tools/oskelp/src oskel build --mode hosted \
+OSKEL_MODULE_ROOT=tools/oskelp/src oskel build --mode hosted --linker own \
     tools/oskelp/src/oskelp/main.oskl -o oskelp-oskl
 ```
 
@@ -923,10 +923,10 @@ holding the contents of each dependency's `src/<name>/`. The resolution prefers
 a pinned version while it still satisfies the manifest, a path dependency is
 loaded where it lives, and a registry dependency comes from `$OSKEL_REGISTRY`.
 
-`oskelp.oskl_suite` runs the package's own suite through the launcher;
-`oskelp.oskl_native` builds the same program with `oskel build --mode hosted`
+`oskelp.oskl_suite` runs the package's own suite through the native image;
+`oskelp.oskl_native` rebuilds the same program with `oskel build --mode hosted`
 and runs the suite through that image where the AOT backend can run; and
-`oskelp.end_to_end` drives the launcher through the whole user workflow -- a
+`oskelp.end_to_end` drives the image through the whole user workflow -- a
 path dependency, a published registry dependency, `--locked`, `update`,
 `update --precise`, `yank`, `outdated`, `metadata`, `bench`, the build cache, a
 two-member workspace with its error paths, annotation processors (the model,
@@ -977,10 +977,10 @@ the default entry and the dependency load errors.
 
 | Variable | Meaning |
 |----------|---------|
-| `OSKEL` | Path to the `oskel` binary (default: a sibling of `oskelp`, then `PATH`). |
-| `OSKELC` | Path to the `oskelc` binary (same rule). |
+| `OSKEL` | Path to the `oskel` binary (default: `PATH`). |
+| `OSKELC` | Path to the `oskelc` binary (default: `PATH`). |
 | `OSKELLD` | Path to the `oskelld` linker `--linker own` drives (default: beside `$OSKELC`/`$OSKEL`, then `PATH`). |
-| `OSKELP_SOURCE_DIR` | Overrides the directory holding the Oskel `oskelp` sources (default: `share/oskelp/src`, then the build tree). |
+| `OSKELP_SOURCE_DIR` | Fallback launcher only: overrides the directory holding the Oskel `oskelp` sources. The native image uses no source tree. |
 | `OSKEL_MODULE_ROOT` | Overrides the module root for `oskel`/`oskelc`; `oskelp` sets it to `<project>/src`. |
 | `OSKEL_PACKAGES` | The installed-packages root; `oskelp` sets it to `<project>/.oskel/deps`. |
 | `OSKEL_REGISTRY` | The local registry root: `<root>/<name>/<version>/`. Required by a registry dependency, by `add` without `--version`, by `outdated`, by `update --precise`, and by `publish` unless `--registry` is given. |

@@ -8,9 +8,13 @@
 # module from its path (`std/math.oskl` -> `std.math`), and an absolute path
 # keeps only the base name, which would rename every page.
 
-if(NOT DEFINED OSKELDOC_EXE OR NOT DEFINED ROOT OR NOT DEFINED WORK_DIR)
-  message(FATAL_ERROR "OSKELDOC_EXE, ROOT and WORK_DIR are required")
+if(NOT DEFINED OSKELDOC_EXE OR NOT DEFINED OSKEL_EXE OR NOT DEFINED ROOT
+   OR NOT DEFINED WORK_DIR)
+  message(FATAL_ERROR "OSKELDOC_EXE, OSKEL_EXE, ROOT and WORK_DIR are required")
 endif()
+# `oskeldoc` asks `oskel` for every module's model; the installed tool finds it
+# on PATH, a test process names the engine the build produced.
+set(ENV{OSKEL} "${OSKEL_EXE}")
 get_filename_component(ROOT_ABS "${ROOT}" ABSOLUTE)
 
 file(REMOVE_RECURSE "${WORK_DIR}")

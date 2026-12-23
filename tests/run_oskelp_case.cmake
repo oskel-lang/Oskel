@@ -24,6 +24,12 @@ if(NOT EXISTS "${OSKELP_EXE}")
   message(FATAL_ERROR "oskelp executable not found: ${OSKELP_EXE}")
 endif()
 
+# `oskelp` is a hosted image now; it finds the compiler and the linker through
+# the environment a launcher used to set. The installed tools share a directory
+# on PATH; a scratch test names them explicitly.
+set(ENV{OSKEL} "${OSKEL_EXE}")
+set(ENV{OSKELC} "${OSKELC_EXE}")
+
 file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
 

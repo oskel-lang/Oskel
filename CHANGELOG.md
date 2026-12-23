@@ -468,6 +468,26 @@ may change between minor versions.
   binder and not the other's.
 
 ### Changed
+- **`bindgen`, `oskelp` and `oskeldoc` are native images, not VM launchers.**
+  CMake and the direct `build.sh`/`build.bat` build each tool with this build's
+  `oskel build <main.oskl> --mode hosted --linker own`, so the installed
+  executable carries the implementation, starts no interpreter and reads no
+  source tree. The image keeps the old build path (`build/<tool>`), and the
+  CTest commands plus the end-to-end scripts name `$OSKEL`/`$OSKELC` explicitly
+  instead of relying on `build/` being on `PATH`. `tools/tool_main.cpp` is now
+  only the fallback for arm64 macOS, where the hosted backend still has no
+  `std.fs`/`std.os.process` surface; BACKLOG §20 item 56 records that gap. The
+  tool sources and the project suites still ship under `share/*/src`.
+- **`oskeldoc --out` writes each page as it renders it** instead of holding
+  every page until the last module, which kept the whole tree live in the arena
+  while the next model was parsed.
+- **`std.json` parses and quotes in linear time on the AOT backend.**
+  The parser indexes a per-parse array of code points built with `for ... in`
+  instead of `text.chars()`, which the AOT string method implements by indexing
+  from the start per character, and `_quote` assembles its parts once and
+  joins them. A 48 KB model went from 2.3 s to 0.12 s, and `std_docs` through
+  the native `oskeldoc` from 347 s to 14 s. `native_build_json` and
+  `json_large` keep the two engines byte-identical.
 - **The AOT IR emitter is the default body emitter for `oskel build`.**
   `emitBodies` builds every body from the IR unless `$OSKEL_BYTECODE_EMIT=1`
   (or `$OSKEL_IR_EMIT=0`) selects the bytecode emitter, which stays shipped as
