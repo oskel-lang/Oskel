@@ -154,7 +154,14 @@ every declaration (`ModuleScanners` in `src/frontend/cli_internal.h`).
 - A name the current function does not declare is an **upvalue**: the compiler
   records it on the proto's capture list and `CLOSURE` closes over the
   enclosing frame's cell. `FuncState` keeps the enclosing chain, so a nested
-  lambda can capture through several levels.
+  lambda can capture through several levels: the frame that owns the local
+  names it as a local capture, and every level below re-exports its parent's
+  upvalue, which is one entry per level in `Bytecode::upvalues`. The chain is
+  the lexical nesting of the function being compiled, so it is acyclic and
+  ends at the outermost function; `resolveFromFrame` walks it into a vector and
+  appends on the way back rather than recursing, and both the parser
+  (`kMaxParseDepth`) and the compiler (`kMaxCompileDepth`) cap the nesting long
+  before the walk could be deep.
 - Top-level functions and `extern "C"` blocks are **hoisted** before the rest
   of the block, so a call may precede its declaration. Everything else is
   compiled in source order.

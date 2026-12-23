@@ -1433,22 +1433,47 @@ int Compiler::resolveFromFrame(Bytecode& proto, std::unordered_map<std::string, 
   // The outermost function has nothing around it to capture from.
   if (!parent) return -1;
 
-  auto existing = names.find(name);
-  if (existing != names.end()) return existing->second;
-
-  UpvalDesc descriptor;
+  // The chain is the lexical nesting of the function being compiled, so it is
+  // acyclic and ends at the outermost function: collect the levels, then append
+  // one re-export per level on the way back. Both `kMaxParseDepth` and
+  // `kMaxCompileDepth` cap the nesting far below anything a stack could not
+  // hold, but the walk costs nothing to keep iterative.
+  struct Level {
+    Bytecode* proto;
+    std::unordered_map<std::string, int>* names;
+    FuncState* parent;
+  };
+  std::vector<Level> levels;
   LocalVar local;
-  if (resolveLocalIn(parent->scopes, name, local)) {
-    descriptor = UpvalDesc{true, local.slot, local.boxed};
-  } else {
-    int outer = resolveFromFrame(parent->bc, parent->upvalueNames, parent->enclosing, name);
-    if (outer < 0) return -1;
-    descriptor = UpvalDesc{false, outer, parent->bc.upvalues[static_cast<size_t>(outer)].boxed};
+  int index = -1;
+  bool captured = false;  // the capture already existed at the level reached
+  for (Level level{&proto, &names, parent};;) {
+    levels.push_back(level);
+    auto existing = level.names->find(name);
+    if (existing != level.names->end()) {
+      index = existing->second;
+      captured = true;
+      break;
+    }
+    if (!level.parent) return -1;
+    if (resolveLocalIn(level.parent->scopes, name, local)) break;
+    level = Level{&level.parent->bc, &level.parent->upvalueNames, level.parent->enclosing};
   }
 
-  proto.upvalues.push_back(descriptor);
-  const int index = static_cast<int>(proto.upvalues.size()) - 1;
-  names[name] = index;
+  const size_t owner = levels.size() - 1;
+  if (!captured) {
+    Bytecode& ownerProto = *levels[owner].proto;
+    ownerProto.upvalues.push_back(UpvalDesc{true, local.slot, local.boxed});
+    index = static_cast<int>(ownerProto.upvalues.size()) - 1;
+    (*levels[owner].names)[name] = index;
+  }
+  for (size_t i = owner; i-- > 0;) {
+    Bytecode& levelProto = *levels[i].proto;
+    const bool boxed = levels[i + 1].proto->upvalues[static_cast<size_t>(index)].boxed;
+    levelProto.upvalues.push_back(UpvalDesc{false, index, boxed});
+    index = static_cast<int>(levelProto.upvalues.size()) - 1;
+    (*levels[i].names)[name] = index;
+  }
   return index;
 }
 
