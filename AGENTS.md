@@ -1367,6 +1367,20 @@ what is not true rather than reporting it as a caveat:
   CI still gates the merge, since Wine is not Windows: a green Wine run is a
   signal, not a substitute for the `windows-latest` job.
 
+- **The AOT IR emitter publishes the Windows unwind record itself.** The
+  `.pdata`/`.xdata` entry for a body is the one thing `buildStaticPe` cannot
+  derive from the code: `LoweredChunk::functions` carries one `FunctionUnwind`
+  per frame, and an IR body that emits none produces an image the Windows
+  unwinder cannot walk (a fault that only shows while a handler runs). The root
+  chunk's record now sits after the `if (irBodies)` branch because
+  `emitRootPrologue` is the same call either way, and `emitIrFunctionBody`
+  records `frameBytes(fileRegisters, frame.fileLocals + 1)` with prologue 11
+  from the prologue it just emitted. `ir_emitter.cmake` compares the exception
+  directory (data directory index 3) of the two images -- same entry count, a
+  whole number of 12-byte `RUNTIME_FUNCTION`s -- and `check_aot_unwind.cmake`
+  runs its whole check twice, once per emitter, so a body that stops recording
+  fails both on every host. A new row of `docs/aot-ir.md` §13.2 that emits a
+  frame needs the same pair.
 - A fixture that declares `extern "C"` must name symbols the Windows CRT
   actually exports. Windows resolves the symbol with `GetProcAddress` against
   `ucrtbase.dll` (then `msvcrt.dll`, kernel32, and every loaded module), and
