@@ -1,3 +1,4 @@
+import std.os as os;
 import std.test as test;
 import capture_ui_screenshots.plan as plan;
 
@@ -62,6 +63,9 @@ test.run("capture_ui_screenshots.plan", () => {
   });
 
   test.test("a shell line quotes each argument", () => {
-    test.assertEqual("'a' 'b c'", plan.shellLine(["a", "b c"]));
+    // `shellQuote` follows the host: POSIX single quotes, `cmd.exe` double
+    // quotes, because that is what each shell parses back.
+    let expected = os.isWindows() ? "\"a\" \"b c\"" : "'a' 'b c'";
+    test.assertEqual(expected, plan.shellLine(["a", "b c"]));
   });
 });

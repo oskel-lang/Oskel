@@ -37,8 +37,12 @@ if(win_pos EQUAL -1)
     "page would jump the guard page and fault with 0xC0000005")
 endif()
 
+# The destination has to be named: a bare `oskel build` defaults to the *host*,
+# so on the Windows runner the "Linux image" was a second PE image and the probe
+# it is supposed to lack was there.
 execute_process(
-  COMMAND "${OSKEL_EXE}" build -o "stack_probe.elf" "${OSKEL_SCRIPT}"
+  COMMAND "${OSKEL_EXE}" build --target x86_64-linux-sysv -o "stack_probe.elf"
+          "${OSKEL_SCRIPT}"
   RESULT_VARIABLE elf_rc OUTPUT_VARIABLE elf_out ERROR_VARIABLE elf_err)
 if(NOT elf_rc EQUAL 0)
   message(FATAL_ERROR "the Linux image did not build (${elf_rc}):\n${elf_err}")
