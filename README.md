@@ -194,7 +194,8 @@ The full matrix — what each target can back, and why — is in
 - **Tooling in the box.** `oskelp` (manifest, lockfile, dependencies,
   workspaces, a content-checked build cache and `.oskpkg` packages),
   `oskeldoc` (renders `/** */` as Markdown, HTML or JSON), `oskelint`,
-  `oskel-fmt`, `oskel-lsp` and `bindgen`.
+  `oskelv` (verifies a compiled image and checks it against a capability
+  policy), `oskel-fmt`, `oskel-lsp` and `bindgen`.
 - **Locatable failures.** Diagnostics carry file, line, column, the source
   snippet and a bounded stack trace — in the interpreter *and* in a compiled
   image, where the position is published into hidden globals before the
@@ -240,7 +241,8 @@ Shipped:
 - [x] Real OS threads with `Mutex` and `Channel`, and `async`/`await`.
 - [x] The project's own linker (`--linker own`) for ELF, PE and Mach-O.
 - [x] Package manager (`oskelp`), documentation generator (`oskeldoc`),
-  linter (`oskelint`), formatter (`oskel fmt`) and language server.
+  linter (`oskelint`), image verifier (`oskelv`), formatter (`oskel fmt`) and
+  language server.
 
 Next:
 

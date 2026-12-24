@@ -61,6 +61,7 @@
 | [oskeldoc](oskeldoc.md) | Render module documentation comments as Markdown or JSON. |
 | [oskel-fmt](oskel-fmt.md) | Format source files with the standalone tool or `oskel fmt`. |
 | [oskelint](oskelint.md) | Detect suspicious code that the compiler accepts. |
+| [oskelv](oskelv.md) | Verify a compiled image and check it against a capability policy. |
 | [oskel-lsp](oskel-lsp.md) | Editor communication over standard input and output. |
 | [bindgen](bindgen.md) | Generate Oskel declarations from a C header. |
 | [C++ bridge](cxxbind.md) | Use `bindgen --cxx` to call C++ libraries from Oskel. |

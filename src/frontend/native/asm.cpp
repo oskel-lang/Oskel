@@ -1475,4 +1475,15 @@ void emitAsmFunction(CodeGen& cg, const AsmFunction& fn, Abi abi, bool allowExte
   cg.retInsn();
 }
 
+std::string validateAsmBody(const AsmFunction& fn) {
+  try {
+    CodeGen cg;
+    cg.bind(cg.newLabel());
+    emitAsmFunction(cg, fn, Abi::SysV, /*allowExternal=*/true);
+  } catch (const LoweringError& error) {
+    return error.message;
+  }
+  return {};
+}
+
 }  // namespace native_asm

@@ -1782,3 +1782,21 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     and `share/*/src` can be deleted. The `macos-latest` arm64 runner keeps
     building and running the engine; it is not a reason to leave the fallback
     in place on Linux or Windows.
+
+57. **[P2] `oskelc -c` writes images whose `asm fn` bodies the backend refuses.**
+    The assembler's rules (`ret`, `leave`, a write to `rbp`/`rsp`, an operand
+    shape the x86-64 encoder does not have, an unknown or duplicate label) are
+    checked in `emitAsmFunction`, which `oskel build` reaches and `oskelc -c`
+    does not. A sweep of all 510 `tests/*.oskl` fixtures through
+    `oskelc -c` + `oskelv` found 22 of them -- every deliberately-invalid
+    `asm_*` fixture -- writing an image that exits 0 and then fails
+    `oskel build <image>` with exit 65. The `.oskc` is therefore a landmine on
+    the one path that matters: a distributable artifact that cannot be built.
+    The fix is three lines in the `-c` writer (`native_asm::validateAsmBody`
+    already answers the question), but it moves where 22 tests expect the
+    message -- `tests/build_error.cmake` drives `oskel build`, and the layering
+    those tests encode is "the front end accepts, the backend rejects".
+    Unblocks when that layering is decided: either `-c` validates and the
+    `asm_*` expectations move to `oskelc`, or the split is kept and the refusal
+    is documented as a build-time-only check. Until then `oskelv` is the only
+    way to know, which is what it is for.

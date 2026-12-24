@@ -1,0 +1,9 @@
+// A body the assembler refuses: it ends in `ret`, and the compiler emits the
+// epilogue. `oskelc -c` never assembles a body, so the image carries it and
+// only `oskelv` can say so -- which is the reason the verifier exists.
+asm fn bad(): int64 {
+    mov rax, 1;
+    ret;
+}
+
+print("declared");

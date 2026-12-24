@@ -53,6 +53,10 @@ if [ ! -x "$stage/bin/oskelld" ]; then
   echo "package-macos: $stage/bin/oskelld not found; did the install step run?" >&2
   exit 1
 fi
+if [ ! -x "$stage/bin/oskelv" ]; then
+  echo "package-macos: $stage/bin/oskelv not found; did the install step run?" >&2
+  exit 1
+fi
 if [ ! -x "$stage/bin/bindgen" ]; then
   echo "package-macos: $stage/bin/bindgen not found; did the install step run?" >&2
   exit 1
@@ -137,6 +141,7 @@ mkdir -p "$payload/usr/local/bin" "$payload/usr/local/share/oskel" \
 install -m 0755 "$stage/bin/oskel" "$payload/usr/local/bin/oskel"
 install -m 0755 "$stage/bin/oskelc" "$payload/usr/local/bin/oskelc"
 install -m 0755 "$stage/bin/oskelld" "$payload/usr/local/bin/oskelld"
+install -m 0755 "$stage/bin/oskelv" "$payload/usr/local/bin/oskelv"
 install -m 0755 "$stage/bin/oskelp" "$payload/usr/local/bin/oskelp"
 install -m 0755 "$stage/bin/oskeldoc" "$payload/usr/local/bin/oskeldoc"
 install -m 0755 "$stage/bin/bindgen" "$payload/usr/local/bin/bindgen"
@@ -200,6 +205,7 @@ dmg_src="$work/dmg"
 mkdir -p "$dmg_src"
 install -m 0755 "$stage/bin/oskel" "$dmg_src/oskel"
 install -m 0755 "$stage/bin/oskelld" "$dmg_src/oskelld"
+install -m 0755 "$stage/bin/oskelv" "$dmg_src/oskelv"
 install -m 0755 "$stage/bin/oskelp" "$dmg_src/oskelp"
 install -m 0755 "$stage/bin/oskeldoc" "$dmg_src/oskeldoc"
 install -m 0755 "$stage/bin/bindgen" "$dmg_src/bindgen"
