@@ -7450,7 +7450,7 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
   const std::vector<int>& cacheSlots =
       cacheIt != inlineCaches.end() ? cacheIt->second : kNoCacheSlots;
   auto cacheSlotOf = [&](const ir::Inst& in) -> int {
-    return in.bc >= 0 && static_cast<std::size_t>(in.bc) < cacheSlots.size()
+    return static_cast<std::size_t>(in.bc) < cacheSlots.size()
                ? cacheSlots.at(static_cast<std::size_t>(in.bc))
                : -1;
   };

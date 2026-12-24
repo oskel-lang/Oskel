@@ -2532,7 +2532,7 @@ Liveness computeLiveness(const Function& function) {
     changed = false;
     for (std::size_t b = n; b-- > 0;) {
       std::vector<char>& out = live.liveOut[b];
-      std::fill(out.begin(), out.end(), 0);
+      std::fill(out.begin(), out.end(), '\0');
       for (int succ : cfg.succs[b]) {
         if (succ < 0 || static_cast<std::size_t>(succ) >= n) continue;
         const std::vector<char>& in = live.liveIn[static_cast<std::size_t>(succ)];
