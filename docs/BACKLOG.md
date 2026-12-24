@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
-| 20 | Tooling and project | 0 | 0 | 4 | 1 | 32 | 5 |
-| | **Total** | **0** | **9** | **28** | **15** | **227** | **52** |
+| 20 | Tooling and project | 0 | 0 | 5 | 1 | 32 | 6 |
+| | **Total** | **0** | **9** | **29** | **15** | **227** | **53** |
 
 <!-- backlog-dashboard:end -->
 
