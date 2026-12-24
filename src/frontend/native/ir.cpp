@@ -2451,12 +2451,13 @@ bool bothOperandsProvenInt(const Function& function, const Inst& inst) {
 }
 
 /**
- * The instructions a block may hold without a value in it losing its register:
- * everything here builds a value out of the frame and never calls into the
- * runtime. A call clobbers every caller-saved register, which is why the block
- * is the unit -- there is no spilling, only eligibility.
+ * An instruction the emitter lowers out of the frame, calling nothing and
+ * touching none of the value register pool (`rax`/`rdx` the result pair,
+ * `rdi`/`rsi`/`rcx` the operand pairs, `r8` a helper selector and a third
+ * argument). Everything else may call a runtime helper, and a call clobbers
+ * every caller-saved register.
  */
-bool blockKeepsRegisters(const Function& function, const Inst& inst) {
+bool blockQuiet(const Function& function, const Inst& inst) {
   switch (inst.op) {
     case Op::Param:
     case Op::RegAddr:
@@ -2478,8 +2479,7 @@ bool blockKeepsRegisters(const Function& function, const Inst& inst) {
     case Op::Bin: {
       const auto op = static_cast<BinOp>(inst.imm);
       // `Div`/`Mod` call their selector helper, and `Pow`, the shifts and the
-      // bitwise forms are helpers too: the block that holds one keeps its
-      // values in their slots.
+      // bitwise forms are helpers too.
       if (op != BinOp::Add && op != BinOp::Sub && op != BinOp::Mul) return false;
       return bothOperandsProvenInt(function, inst);
     }
@@ -2492,50 +2492,204 @@ bool blockKeepsRegisters(const Function& function, const Inst& inst) {
 
 }  // namespace
 
-std::vector<int> planBlockRegisters(const Function& function) {
+bool Liveness::liveInAt(std::size_t block, int value) const {
+  if (block >= liveIn.size() || value < 0) return false;
+  const std::vector<char>& row = liveIn[block];
+  return static_cast<std::size_t>(value) < row.size() && row[static_cast<std::size_t>(value)] != 0;
+}
+
+bool Liveness::liveOutAt(std::size_t block, int value) const {
+  if (block >= liveOut.size() || value < 0) return false;
+  const std::vector<char>& row = liveOut[block];
+  return static_cast<std::size_t>(value) < row.size() && row[static_cast<std::size_t>(value)] != 0;
+}
+
+Liveness computeLiveness(const Function& function) {
+  const std::size_t n = function.blocks.size();
   const std::size_t count = function.values.size();
-  std::vector<int> homes(count, -1);
-  // A value's uses must all be in its own block: the register is not saved
-  // anywhere, so another block would read a register the path never wrote.
-  std::vector<int> useBlock(count, -1);
-  std::vector<bool> usedElsewhere(count, false);
-  for (std::size_t b = 0; b < function.blocks.size(); ++b) {
+  const Cfg cfg = buildCfg(function);
+  Liveness live;
+  live.liveIn.assign(n, std::vector<char>(count, 0));
+  live.liveOut.assign(n, std::vector<char>(count, 0));
+  // `use[b]`: read before anything in the block defines it. `def[b]`: defined.
+  std::vector<std::vector<char>> use(n, std::vector<char>(count, 0));
+  std::vector<std::vector<char>> def(n, std::vector<char>(count, 0));
+  for (std::size_t b = 0; b < n; ++b) {
     for (const Inst& inst : function.blocks[b].insts) {
       for (int operand : inst.operands) {
         if (operand < 0 || static_cast<std::size_t>(operand) >= count) continue;
         const std::size_t v = static_cast<std::size_t>(operand);
-        if (useBlock[v] < 0) {
-          useBlock[v] = static_cast<int>(b);
-        } else if (useBlock[v] != static_cast<int>(b)) {
-          usedElsewhere[v] = true;
+        if (def[b][v] == 0) use[b][v] = 1;
+      }
+      for (int result : inst.results) {
+        if (result < 0 || static_cast<std::size_t>(result) >= count) continue;
+        def[b][static_cast<std::size_t>(result)] = 1;
+      }
+    }
+  }
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (std::size_t b = n; b-- > 0;) {
+      std::vector<char>& out = live.liveOut[b];
+      std::fill(out.begin(), out.end(), 0);
+      for (int succ : cfg.succs[b]) {
+        if (succ < 0 || static_cast<std::size_t>(succ) >= n) continue;
+        const std::vector<char>& in = live.liveIn[static_cast<std::size_t>(succ)];
+        for (std::size_t v = 0; v < count; ++v) out[v] = static_cast<char>(out[v] | in[v]);
+      }
+      std::vector<char>& in = live.liveIn[b];
+      for (std::size_t v = 0; v < count; ++v) {
+        const char next = static_cast<char>(use[b][v] | (def[b][v] ? 0 : out[v]));
+        if (in[v] != next) {
+          in[v] = next;
+          changed = true;
         }
       }
     }
   }
-  for (std::size_t b = 0; b < function.blocks.size(); ++b) {
-    const Block& block = function.blocks[b];
-    bool safe = true;
-    for (const Inst& inst : block.insts) {
-      if (!blockKeepsRegisters(function, inst)) {
-        safe = false;
+  return live;
+}
+
+std::vector<int> planValueRegisters(const Function& function) {
+  const std::size_t count = function.values.size();
+  std::vector<int> homes(count, -1);
+  if (function.blocks.empty()) return homes;
+  const Liveness live = computeLiveness(function);
+  const Cfg cfg = buildCfg(function);
+  const std::size_t blocks = function.blocks.size();
+  // A block is quiet when every instruction in it is (`blockQuiet`): a call, a
+  // member read, a `Div` or a unary all clobber the pool, and a value whose live
+  // range touches one of them must stay in its slot.
+  std::vector<char> quiet(blocks, 1);
+  for (std::size_t b = 0; b < blocks; ++b) {
+    for (const Inst& inst : function.blocks[b].insts) {
+      if (blockQuiet(function, inst)) continue;
+      quiet[b] = 0;
+      break;
+    }
+  }
+  // Live range: the blocks a value is live at the entry or exit of, plus the
+  // block that defines it.
+  std::vector<std::vector<int>> range(count);
+  for (std::size_t b = 0; b < blocks; ++b) {
+    for (std::size_t v = 0; v < count; ++v) {
+      if (live.liveInAt(b, static_cast<int>(v)) || live.liveOutAt(b, static_cast<int>(v))) {
+        range[v].push_back(static_cast<int>(b));
+      }
+    }
+  }
+  for (std::size_t b = 0; b < blocks; ++b) {
+    for (const Inst& inst : function.blocks[b].insts) {
+      for (int result : inst.results) {
+        if (result < 0 || static_cast<std::size_t>(result) >= count) continue;
+        std::vector<int>& blocksOf = range[static_cast<std::size_t>(result)];
+        if (std::find(blocksOf.begin(), blocksOf.end(), static_cast<int>(b)) == blocksOf.end()) {
+          blocksOf.push_back(static_cast<int>(b));
+        }
+      }
+    }
+  }
+  // Interference: two values are interchangeable only when no block has both
+  // live, so a per-block table of the values live in it is enough to answer it.
+  std::vector<std::vector<char>> liveInBlock(blocks, std::vector<char>(count, 0));
+  for (std::size_t b = 0; b < blocks; ++b) {
+    for (std::size_t v = 0; v < count; ++v) {
+      liveInBlock[b][v] = static_cast<char>(live.liveInAt(b, static_cast<int>(v)) ||
+                                            live.liveOutAt(b, static_cast<int>(v)));
+    }
+  }
+  for (std::size_t b = 0; b < blocks; ++b) {
+    for (const Inst& inst : function.blocks[b].insts) {
+      for (int result : inst.results) {
+        if (result < 0 || static_cast<std::size_t>(result) >= count) continue;
+        liveInBlock[b][static_cast<std::size_t>(result)] = 1;
+      }
+    }
+  }
+  const auto interferes = [&](std::size_t a, std::size_t c) {
+    for (std::size_t b = 0; b < blocks; ++b) {
+      if (liveInBlock[b][a] != 0 && liveInBlock[b][c] != 0) return true;
+    }
+    return false;
+  };
+  // Candidates, the ones that save the most frame traffic first. A value costs
+  // two stores at its definition (a `Load` or a `Const` one, because the place
+  // already holds the payload) and two loads at every use, so the weight is the
+  // traffic the register removes -- not the length of the live range, which
+  // would hand the three registers to a carried value that is cheap and leave a
+  // hot temporary in memory (`arith` measured exactly that).
+  // A block on a cycle is worth ten of one outside (§12.3 uses the same
+  // weighting): the traffic a loop body pays repeats, and a constant read once
+  // per iteration must not outrank the temporaries that block builds every
+  // turn. Without it the `arith` loop gave its five registers to the three
+  // constants that live across it and spilled the body.
+  const auto onCycle = [&](std::size_t start) {
+    for (int succ : cfg.succs[start]) {
+      std::vector<char> seen(blocks, 0);
+      std::vector<std::size_t> work;
+      work.push_back(static_cast<std::size_t>(succ));
+      while (!work.empty()) {
+        const std::size_t at = work.back();
+        work.pop_back();
+        if (at == start) return true;
+        if (seen[at] != 0) continue;
+        seen[at] = 1;
+        for (int next : cfg.succs[at]) work.push_back(static_cast<std::size_t>(next));
+      }
+    }
+    return false;
+  };
+  std::vector<int> depth(blocks, 1);
+  for (std::size_t b = 0; b < blocks; ++b) {
+    if (onCycle(b)) depth[b] = 10;
+  }
+  std::vector<int> weight(count, 0);
+  for (std::size_t b = 0; b < blocks; ++b) {
+    for (const Inst& inst : function.blocks[b].insts) {
+      for (int operand : inst.operands) {
+        if (operand < 0 || static_cast<std::size_t>(operand) >= count) continue;
+        weight[static_cast<std::size_t>(operand)] += 2 * depth[b];
+      }
+      for (int result : inst.results) {
+        if (result < 0 || static_cast<std::size_t>(result) >= count) continue;
+        weight[static_cast<std::size_t>(result)] += 2 * depth[b];
+      }
+    }
+  }
+  std::vector<std::size_t> candidates;
+  for (std::size_t v = 0; v < count; ++v) {
+    const Type type = function.values[v].type;
+    if (type != Type::Int && type != Type::Bool) continue;
+    if (range[v].empty()) continue;
+    bool allQuiet = true;
+    for (int b : range[v]) {
+      if (b < 0 || static_cast<std::size_t>(b) >= blocks || quiet[static_cast<std::size_t>(b)] == 0) {
+        allQuiet = false;
         break;
       }
     }
-    if (!safe) continue;
-    std::size_t assigned = 0;
-    for (const Inst& inst : block.insts) {
-      if (inst.results.empty()) continue;
-      const int value = inst.results.at(0);
-      if (value < 0 || static_cast<std::size_t>(value) >= count) continue;
-      const std::size_t v = static_cast<std::size_t>(value);
-      const Type type = function.values[v].type;
-      // A register place carries the payload and implies the tag, so only the
-      // two types whose payload is a word can live there.
-      if (type != Type::Int && type != Type::Bool) continue;
-      if (useBlock[v] != static_cast<int>(b)) continue;
-      if (usedElsewhere[v]) continue;
-      if (assigned >= kMaxBlockRegisters) break;
-      homes[v] = static_cast<int>(assigned++);
+    if (!allQuiet) continue;
+    candidates.push_back(v);
+  }
+  std::stable_sort(candidates.begin(), candidates.end(), [&](std::size_t a, std::size_t c) {
+    if (weight[a] != weight[c]) return weight[a] > weight[c];
+    if (range[a].size() != range[c].size()) return range[a].size() > range[c].size();
+    return a < c;
+  });
+  for (std::size_t v : candidates) {
+    bool used[kMaxValueRegisters] = {false, false, false};
+    for (std::size_t other = 0; other < count; ++other) {
+      if (other == v || homes[other] < 0) continue;
+      if (!interferes(v, other)) continue;
+      if (static_cast<std::size_t>(homes[other]) < kMaxValueRegisters) {
+        used[static_cast<std::size_t>(homes[other])] = true;
+      }
+    }
+    for (std::size_t reg = 0; reg < kMaxValueRegisters; ++reg) {
+      if (used[reg]) continue;
+      homes[v] = static_cast<int>(reg);
+      break;
     }
   }
   return homes;
@@ -2919,12 +3073,15 @@ std::string dump(const Module& module) {
       homed += "%" + std::to_string(v) + " -> saved" + std::to_string(homes[v]);
     }
     if (!homed.empty()) out += "  ; homed: " + homed + "\n";
-    const std::vector<int> blockRegs = planBlockRegisters(function);
+    const std::vector<int> blockRegs = planValueRegisters(function);
+    static const char* const kHomeNames[] = {"r9", "r10", "r11", "rbx", "r12"};
     std::string inRegs;
     for (std::size_t v = 0; v < blockRegs.size(); ++v) {
       if (blockRegs[v] < 0) continue;
       inRegs += inRegs.empty() ? "" : ", ";
-      inRegs += "%" + std::to_string(v) + " -> r" + std::to_string(9 + blockRegs[v]);
+      const std::size_t home = static_cast<std::size_t>(blockRegs[v]);
+      inRegs += "%" + std::to_string(v) + " -> " +
+                (home < sizeof(kHomeNames) / sizeof(kHomeNames[0]) ? kHomeNames[home] : "?");
     }
     if (!inRegs.empty()) out += "  ; block regs: " + inRegs + "\n";
     const Cfg cfg = buildCfg(function);
