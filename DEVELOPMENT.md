@@ -4306,13 +4306,16 @@ cannot be recovered from the chunk alone.
   `docs/oskelv.md`). It is a separate program on purpose: a semantic verdict
   produced by the code that wrote the artifact is a self-check, and the case it
   exists for is an image the compiler did not just produce. The checks are that
-  every `asm fn` body is one the assembler accepts (`oskelc -c` never assembles
-  one, so an image can carry a body `oskel build` would refuse), that the
-  declared parameter and local types agree with the frames, that the chunk lifts
-  to a verifiable SSA (`ir::buildModule` + `ir::verify` + `promote`), and -- with
-  a policy -- that the ABI and requirement bits, the `extern "C"` symbols and the
-  host bindings are ones the host allows. The loader does not run it: making
-  Level 2 mandatory on load would put the cost on every program to protect
-  against an artifact nobody can produce yet, and would make every consumer
-  inherit one host's policy.
+  every `asm fn` body is one the assembler accepts, that the declared parameter
+  and local types agree with the frames, that the chunk lifts to a verifiable
+  SSA (`ir::buildModule` + `ir::verify` + `promote`), and -- with a policy --
+  that the ABI and requirement bits, the `extern "C"` symbols and the host
+  bindings are ones the host allows. The loader does not run it: making Level 2
+  mandatory on load would put the cost on every program to protect against an
+  artifact nobody can produce yet, and would make every consumer inherit one
+  host's policy. The **writer** does run the body half: `oskelc -c` assembles
+  every `asm fn` body before it writes an image, because a `.oskc` is a
+  distributable artifact and one carrying a body the backend refuses is a file
+  that compiles today and fails `oskel build <image>` later (it used to; §20
+  item 57 is the sweep that found it, now closed).
 - **Digital signature**: post-1.0, if the threat model requires it.
