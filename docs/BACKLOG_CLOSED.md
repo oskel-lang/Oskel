@@ -1018,6 +1018,37 @@ the ones that only ever had a one-line record.
     visible as the `native_build_ui*` fixtures exceeding their CTest timeout on
     a slow runner, which is what the `asan-slow` label records.
 
+65. **[P2]** A fused member call named the *call*'s position when the member
+    did not resolve: `[1].nope()` reported `1:9` in an image while the VM
+    reported the member read's own `1:2`, and `print(xs.nope())` reported
+    `7:14` against the VM's `7:7`. The refusal happens inside the shared
+    `oskel_bound_call` body, which cannot know where the member was written, and
+    the sink's PC lookup named the `CALL`, which is the instruction that stored
+    the position last. The fix is a hidden `memberPositionSlot` global, reserved
+    only when a proto has a fused call (`hasFusedMemberCall`), plus the site
+    publishing the member read's line and column: the bytecode path finds the
+    partner `GETTABLE` by the receiver register (`passMemberPosition`) and the
+    IR path reads the pair off the defining `MemberGet` inst. The helper
+    publishes it at `failMember` and sets the flag, and `emitFailDynamic` skips
+    its PC lookup once, clearing the flag so the next error looks up normally; a
+    member that exists but is not callable keeps the call's position, which is
+    what the VM names there. `tests/aot_member_refusal.oskl` (top level) and
+    `tests/aot_member_refusal_fn.oskl` (inside a function body) pin it, and
+    `tests/aot_runtime_error.cmake` compares the image's `FILE:LINE:COL` with
+    the VM's, so a refusal that reports the call fails the suite.
+
+### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
+
+1. **[P2]** `Value::equalsImpl` kept the `(container, container)` pairs it had
+    already compared in a vector and linear-scanned it on every container, so
+    comparing heavily nested arrays or maps was O(n^2) in the number of
+    containers -- the scan ran even without a cycle. The pairs live in an
+    `EqualityVisited` (`std::unordered_set` over the two `RefCounted*`, with a
+    hash that mixes both), so each check is O(1) and the comparison is linear.
+    Semantics are unchanged: a cyclic structure still compares coinductively,
+    and `tests/vm_test.cpp` pins a self-referential array equal to itself and to
+    an isomorphic cycle. (commit `8305a837`).
+
 ## Closed item index
 
 The one-line record of every closed item, decided or out of scope. They keep
@@ -1080,6 +1111,7 @@ numbers are stable and never reused.
 
 ### 6. AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`)
 
+- #65 — A fused member call reported the call's position on a member refusal while the VM named the member read's; a hidden flag global plus the position the site publishes make the image match, pinned by `aot_member_refusal`/`aot_member_refusal_fn` through the harness's position comparison. (closed).
 - #1 — VM/AOT divergence in collection methods: the array methods bind in AOT (`push`/`pop` in PHASE 7c.3c, `shift`/`unshift`/`insert`/... (closed).
 - #2 — VM/AOT divergence in structural equality: `[1,2] == [1,2]` is true in the VM (content) and false in AOT (identity). (closed).
 - #3 — VM/AOT divergence in `try`/`catch`: `$isError` in AOT used to always return false, so `try`/`catch` never caught. (closed).
@@ -1238,6 +1270,10 @@ numbers are stable and never reused.
 - #2 — `gcCollect` is not reentrant; the `collecting` flag silently ignored a nested call. (closed).
 - #3 — `GcNode::track()` does not validate that the object is not already tracked (`link()` does). (not a bug).
 - #4 — `gcCollect` does not handle objects created during collection: a `clear` that creates an object moves `registryHead` and can invalidate the... (closed).
+
+### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
+
+- #1 — `Value::equals` scanned a vector of visited container pairs per container, so a nested comparison was O(n^2); the pairs live in an `EqualityVisited` set now and the comparison is linear, pinned by `vm_test`'s cyclic-equality cases. (closed).
 
 ### 10. Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`)
 

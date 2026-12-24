@@ -5783,6 +5783,17 @@ if(BUILD_TESTING)
         "-DOSKEL_EXPECTED_MESSAGE=type 'array' has no member 'nope'"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
 
+    # The same refusal from inside a function body: the member's position comes
+    # from the proto's own site, not the root chunk's.
+    add_test(NAME oskel.build_member_refusal_position_fn
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_member_refusal_position_fn"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_member_refusal_fn.oskl"
+        "-DOSKEL_EXPECTED_EXIT=70"
+        "-DOSKEL_EXPECTED_MESSAGE=type 'array' has no member 'nope'"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
+
     # The source snippet must put the caret at the VM's display column, not its
     # byte column: the fixture puts a two-byte `é` before the failing call.
     add_test(NAME oskel.build_source_snippet
