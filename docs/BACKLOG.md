@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 9 | 1 | 54 | 17 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 8 | 9 | 1 | 54 | 18 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 2 | 5 | 2 | 7 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
 | 20 | Tooling and project | 0 | 0 | 4 | 1 | 32 | 5 |
-| | **Total** | **0** | **8** | **28** | **15** | **227** | **51** |
+| | **Total** | **0** | **9** | **28** | **15** | **227** | **52** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1563,6 +1563,59 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `aarch64-linux-aapcs64` under `OSKEL_EMULATOR` on the Linux runners, where
     `gcc-aarch64-linux-gnu`, `libc6-arm64-cross` and `qemu-user` are already
     installed for `oskel.build_arm64_linux`.
+
+72. **[P1] An IR-emitted body reads a value slot it never wrote when source
+    positions are on.** The hosted image of `tests/170_std_http_server.oskl`
+    fails between runs of the same binary:
+
+    ```
+    ./build/oskel build --mode hosted tests/170_std_http_server.oskl -o /tmp/hs
+    for i in $(seq 1 10); do /tmp/hs; done   # 6 of 10 exit 139 or 70
+    ```
+
+    and the symptoms change with the garbage it reads -- `Segmentation fault`,
+    `cannot cast 'h' to 'int'` at `std/http/server.oskl:866` (`accepted.fd as
+    int`), `type 'bool' has no member 'limit'`, `assertion failed: expected "",
+    got "hé"` where the reply body came from an earlier request. The same source
+    built with `$OSKEL_BYTECODE_EMIT=1` runs 10/10 clean, and the IR image built
+    with `--no-source-positions` runs 10/10 clean, so the defect is in the IR
+    body's interaction with the position publishing, not in the program.
+    Forcing the *stored* position form (an experiment that pinned
+    `useSourceTable = false` in `emitBodies`) makes the failure deterministic,
+    12/12, which is what says the publishing path is the trigger rather than the
+    table lookup.
+    `valgrind --track-origins=yes` reports `Conditional jump or move depends on
+    uninitialised value(s)` and traces the origin to the arena `malloc` the
+    entry performs: a value slot in the main arena is read before the body
+    writes it. It needs the whole program -- rolling the fixture's sections up
+    one at a time first fails at ten of eleven (5/6) and no single section or
+    pair fails -- and it is invisible in the JIT and the WebAssembly backend,
+    which do not read an `IrFunction`. CI sees it as
+    `oskel.build_hosted_http_server`, which failed on `macos-15-intel` in run
+    51636212957 and passed the Linux jobs by luck.
+    Do not paper over it by registering the fixture with
+    `--no-source-positions`: the fixture is the only end-to-end cover of the
+    loopback server and would then never exercise the position path.
+    Unblocked by a **dominance** check in `ir::verify` -- "every value is
+    defined exactly once" is checked today, but not "every read is dominated by
+    its definition" -- which turns this into a build error naming the function
+    and the value, and then by fixing the lift or the `promote` pass it flags.
+    `tests/ir_emitter.cmake` and `lower_test` are where the correction is
+    pinned.
+    The macOS x86-64 job carries the same signature in three places, and the
+    Linux runner only differs by luck: `std_docs` dies with
+    `oskeldoc --out failed (Segmentation fault)` (`oskeldoc` is itself a hosted
+    image built by the IR emitter, and `oskeldoc.end_to_end`, which renders one
+    file, passes), `oskel.build_hosted_http_server` fails as above and
+    `oskel.build_hosted_http_tls` reports
+    `tests/170_std_http_server.oskl:866:48: cannot cast '.' to 'int'` inside
+    `serveNTimeout`. Naming them here is not a claim that one root cause
+    produces all three -- the two loopback ones run the same `serveN` shape over
+    a socket, which is where a stale slot would first be visible, but the
+    `oskeldoc` crash is a separate program and has not been traced. They are
+    listed together because one verifier, and then one fix, is what should make
+    all of them disappear; if the fix leaves one standing, that one gets its own
+    item with its own evidence.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
