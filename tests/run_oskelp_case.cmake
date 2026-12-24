@@ -95,6 +95,11 @@ endmacro()
 # `string(FIND)` as an escape sequence and aborts the script. A function passes
 # the value through a variable and leaves it intact.
 function(require_contains label haystack needle)
+  # `oskelp` names the artifact it writes and Windows adds `.exe`, so the
+  # assertions that quote a target path (`linking target/demo (own linker)`)
+  # must not pin the platform's executable suffix.
+  string(REPLACE ".exe" "" haystack "${haystack}")
+  string(REPLACE ".exe" "" needle "${needle}")
   string(FIND "${haystack}" "${needle}" position)
   if(position EQUAL -1)
     message(FATAL_ERROR
@@ -103,6 +108,8 @@ function(require_contains label haystack needle)
 endfunction()
 
 function(require_not_contains label haystack needle)
+  string(REPLACE ".exe" "" haystack "${haystack}")
+  string(REPLACE ".exe" "" needle "${needle}")
   string(FIND "${haystack}" "${needle}" position)
   if(NOT position EQUAL -1)
     message(FATAL_ERROR
@@ -188,6 +195,45 @@ endif()
 run_oskelp("${WORK_DIR}/demo" run)
 require_success("oskelp run")
 require_contains("oskelp run" "${run_out}" "Hello, world!")
+
+# --- 4. `package`/`pkg` writes the .oskpkg the VM runs ----------------------
+run_oskelp("${WORK_DIR}/demo" package)
+require_success("oskelp package")
+require_contains("oskelp package" "${run_out}" "packaging demo 0.1.0")
+require_contains("oskelp package" "${run_out}" "packaged target/demo-0.1.0.oskpkg")
+if(NOT EXISTS "${WORK_DIR}/demo/target/demo-0.1.0.oskpkg")
+  message(FATAL_ERROR "oskelp package did not write the archive")
+endif()
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" -E tar tf "${WORK_DIR}/demo/target/demo-0.1.0.oskpkg"
+  RESULT_VARIABLE package_list_exit
+  OUTPUT_VARIABLE package_list
+  ERROR_VARIABLE package_list_err)
+if(NOT package_list_exit EQUAL 0)
+  message(FATAL_ERROR "the package is not a readable archive: ${package_list_err}")
+endif()
+foreach(entry META-INF/MANIFEST.MF bin/main.oskc)
+  if(NOT package_list MATCHES "${entry}")
+    message(FATAL_ERROR "the package is missing '${entry}':\n${package_list}")
+  endif()
+endforeach()
+execute_process(
+  COMMAND "${OSKEL_EXE}" "${WORK_DIR}/demo/target/demo-0.1.0.oskpkg"
+  WORKING_DIRECTORY "${WORK_DIR}/demo"
+  RESULT_VARIABLE package_run_exit
+  OUTPUT_VARIABLE package_run_out
+  ERROR_VARIABLE package_run_err)
+if(NOT package_run_exit EQUAL 0)
+  message(FATAL_ERROR
+    "the package failed to run (exit ${package_run_exit})\n--- stderr ---\n${package_run_err}")
+endif()
+require_contains("the package runs" "${package_run_out}" "Hello, world!")
+
+run_oskelp("${WORK_DIR}/demo" pkg --output "${WORK_DIR}/demo/custom.oskpkg")
+require_success("oskelp pkg with --output")
+if(NOT EXISTS "${WORK_DIR}/demo/custom.oskpkg")
+  message(FATAL_ERROR "oskelp pkg did not write --output")
+endif()
 
 # --- 4a. A build reports its phases, emits objects and can use the own linker
 # A compile prints what it is doing and what it wrote, instead of staying

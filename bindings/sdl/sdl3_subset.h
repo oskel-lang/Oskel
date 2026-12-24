@@ -90,6 +90,7 @@ bool SDL_SetCursor(SDL_Cursor* cursor);
 void SDL_DestroyCursor(SDL_Cursor* cursor);
 char *SDL_GetClipboardText(void);
 bool SDL_SetClipboardText(const char *text);
+void SDL_free(void* mem);
 
 Uint64 SDL_GetTicks(void);
 void SDL_Delay(Uint32 ms);

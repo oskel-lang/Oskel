@@ -53,11 +53,12 @@
  */
 
 // Captured when the module loads: a program-level global named `dlopen`,
-// `dlsym` or `cfn` would otherwise shadow the builtin inside the module,
-// because builtins and globals share one namespace.
+// `dlsym`, `cfn` or `cstrSource` would otherwise shadow the builtin inside the
+// module, because builtins and globals share one namespace.
 let _dlopen = dlopen;
 let _dlsym = dlsym;
 let _cfn = cfn;
+let _cstrSource = cstrSource;
 let _ptrToInt = ptrToInt;
 let _intToPtr = intToPtr;
 
@@ -150,4 +151,15 @@ fn address(value: ptr): int {
 fn pointer(value: int): ptr ? {
   if (value == 0) { return nil; }
   return _intToPtr(value);
+}
+
+// A C function that returns `char *` hands the caller an allocation it must
+// release with the allocator the API documents (`SDL_free`, `free`, ...). The
+// engine copies the text into the `cstring` handle, so `cstrSource` returns the
+// original address as an opaque pointer; a `cstring` built from Oskel text owns
+// no C allocation and answers nil. The text stays readable after the source is
+// released, because the handle owns its copy.
+/** Returns the C allocation a returned `cstring` was copied from, or `nil`. */
+fn source(value : cstring): ptr ? {
+  return _cstrSource(value);
 }

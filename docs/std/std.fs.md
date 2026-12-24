@@ -28,6 +28,10 @@ Opens `path` in `mode` (`"r"`, `"w"`, `"a"`, with an optional `b`).
 
 Reads the whole file at `path` as text.
 
+### `readBytes(path: string): array`
+
+Reads the whole file at `path` as bytes.
+
 ### `writeText(path: string, text: string): void`
 
 Writes `text` to `path`, creating or truncating it.

@@ -89,6 +89,10 @@ inline constexpr const char* kCstrExpects1Argument = "cstr() expects 1 argument"
 inline constexpr const char* kCstrExpectsAPointerArgument = "cstr() expects a pointer argument";
 inline constexpr const char* kCstrUsedAPointerAfterItWasFreed =
     "cstr() used a pointer after it was freed";
+inline constexpr const char* kCstrSourceExpects1Argument = "cstrSource() expects 1 argument";
+inline constexpr const char* kCstrSourceExpectsACstring = "cstrSource() expects a cstring";
+inline constexpr const char* kCstrSourceUsedAPointerAfterItWasFreed =
+    "cstrSource() used a pointer after it was freed";
 inline constexpr const char* kCstringExpects1Argument = "cstring() expects 1 argument";
 inline constexpr const char* kCstringExpectsAStringArgument = "cstring() expects a string argument";
 

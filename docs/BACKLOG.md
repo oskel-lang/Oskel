@@ -24,12 +24,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 0 | 14 | 0 |
 | 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 0 | 12 | 0 |
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
-| 4 | AST (`src/frontend/ast.h`) | 0 | 1 | 5 | 1 | 2 | 7 |
+| 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 11 | 1 | 52 | 19 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 9 | 1 | 54 | 17 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
-| 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
+| 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 2 | 5 | 2 | 7 |
 | 10 | Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`) | 0 | 0 | 1 | 0 | 5 | 1 |
 | 11 | Lexer (`src/frontend/lexer.cpp`) | 0 | 0 | 0 | 2 | 6 | 2 |
 | 12 | Builtins (`src/runtime/builtins.cpp`) | 0 | 0 | 0 | 0 | 1 | 0 |
@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
-| 20 | Tooling and project | 0 | 0 | 5 | 1 | 30 | 6 |
-| | **Total** | **0** | **9** | **34** | **15** | **219** | **58** |
+| 20 | Tooling and project | 0 | 0 | 4 | 1 | 32 | 5 |
+| | **Total** | **0** | **8** | **28** | **15** | **227** | **51** |
 
 <!-- backlog-dashboard:end -->
 
@@ -71,16 +71,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 ## 4. AST (`src/frontend/ast.h`)
 
-3. **[P1]** `MapEntry` has mutually exclusive `literalKey`/`keyExpr` with no
-   type-level invariant.
-
 4. **[P2]** `InterpPart` stores `ExprPtr` that may be null even though the
    parser never emits null; use a non-null pointer type.
 
 5. **[P2]** `StructField` and `StructLitEntry` are near-identical; unify them.
-
-6. **[P2]** `LambdaExpr::body` is always a `BlockStmt` but the type does not
-   guarantee it.
 
 7. **[P2]** `FnDeclStmt::body` is null for a native; `LetStmt::init` is null
    only for `var`; `ForStmt::init/condition/step` are nullable. Use
@@ -396,10 +390,20 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `cannot assign to an index of a value of type 'X'`, `cannot set a field on
     a value of type 'X'` and `cannot iterate over a value of type 'X'` are
     built from an interned prefix, `str()` of the integer or `typeNameOf`, and
-    a closing piece, so the text, the value and the position match the VM. Two
-    gaps remain outside the messages: a bound method **read as a value**
-    (`var f = xs.push`) is refused with `type 'array' has no member 'push'`
-    where the VM binds a closure, and `m.length = 2` used to be refused on a
+    a closing piece, so the text, the value and the position match the VM. The
+    `byte*` string accessors are lowered too: `byteAt` answers the byte at a
+    *byte* offset and fails with the VM's `byteAt() index out of range`,
+    `byteIndexOf` scans from a clamped start and answers -1 or the offset (a
+    byte outside 0..255 fails with the VM's sentence), and `byteSlice` clamps
+    both bounds and reuses `strSliceCopy`. The number-at-a-byte-offset pair
+    (`parseIntAt`/`parseDoubleAt`, and their `...AtByte` spellings, which the
+    front end resolves to the canonical names) is lowered too: the numeric
+    prefix is scanned and copied into a NUL-terminated stack block that goes to
+    `strtoll`/`strtod`, with the VM's sentences and its `ERANGE` refusal
+    (see item 28 above). Two gaps remain outside the messages: a bound method
+    **read as a value** (`var f = xs.push`) is refused with
+    `type 'array' has no member 'push'` where the VM binds a closure, and
+    `m.length = 2` used to be refused on a
     map (it now stores the key, as the VM does). The `macos-latest` job is red on three
     arm64 execution tests -- `arm64_runtime_test`, `oskel.build_arm64` and
     `oskel.build_arm64_own` -- and was red before this item too (the same three
@@ -552,7 +556,25 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     value and fused, so `sort`/`sorted`/`sum` and the five string accessors the
     fast path does not inline answer the VM's values, and a map *method* takes
     the type-tagged key while `m[1]` still canonicalises the literal one (§6
-    item 50, closed). Still open is the struct/callback/variadic half of the
+    item 50, closed). All five accessors are lowered here: `byteAt`,
+    `byteIndexOf` and `byteSlice` over the string's byte body with the VM's
+    clamping, and `parseIntAt`/`parseDoubleAt` by walking the numeric prefix
+    (`[+-]?digits[.digits][e[+-]digits]`, a `.` and an `e` only with a digit
+    behind them) into a NUL-terminated stack block and handing the slice to
+    `strtoll`/`strtod`, with the VM's `ERANGE`/non-finite refusal and its
+    out-of-range and no-number sentences. The pair and its sentences are
+    emitted only for a program that names one of them -- and `errno` is cleared
+    before each parse, because `strtoll`/`strtod` leave it alone on success and
+    an `ERANGE` from an earlier failure otherwise reads as this call's own.
+    One gap of the same family is still open: an arity failure caught by
+    `pcall` answers only the message's prefix (`len() expects 1 argument`,
+    without `, got 0`), because the arity sink hands the handler record the
+    first `write` and longjmps there while the body composes the count after
+    it -- stderr keeps the full sentence, the caught value does not. Unblocking
+    it means making the message one blob (the count is a compile-time constant
+    at every call site) or giving the record an inline buffer the body fills
+    before it longjmps. Still open is the
+    struct/callback/variadic half of the
     extern thunk (HFA, a small non-HFA struct in x0/x1, a larger one through
     memory or a hidden x8 `sret`, and `mmap(MAP_JIT)` plus
     `pthread_jit_write_protect_np` for a callback's executable page). The `-r` relocatable merge landed (the merge is
@@ -1138,6 +1160,24 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     already reaches it. Behaviour is identical on both, which is what the
     fixture asserts.
 
+    (b) landed: the locals the *AOT backend* keeps in registers, which is the
+    other half of "consume the declared types". A loop-carried `int` is a
+    promotion slot, and `planSlotHomes` now hands the two of them to `rbx`/`r12`
+    (the value plan is told which registers are gone, so one register never
+    holds two things), while a comparison whose only reader is the branch right
+    after it emits `cmp; jcc` and no `bool` at all. `benchmarks/arith.oskl`:
+    **48.3 -> 35.8 ms**, best of eleven, against the bytecode emitter's 12.2;
+    `fib` 12.1 -> 11.7 and the other three fixtures do not move. The record is
+    `docs/aot-ir.md` §12.5 and §12.8, the counter is
+    `LoweredChunk::fusedCompareBranches`, and the three mis-compiles the slice
+    taught are there too: a `Call` reads its arguments from the *slot*, a load
+    must never be coalesced into the slot's register (twenty-three rows read a
+    slot directly, so `arguments[i]` died with `array index must be an
+    integer`), a slot an `Iter` writes must never be homed, and the fused
+    branch marker is per block. What is still open is `bin` staging both
+    operands out of their slots: teaching those rows `placeOf` is worth another
+    ~11 ms (the unsound coalescing measured 24.2) and is the next slice.
+
 43. **[P1] The signature rule is unconditional; the next step is locals.**
     Oskel is strongly typed with `any` as the only dynamic type, so a signature
     must spell out every type. Every compile rejects a user-written named `fn`
@@ -1236,14 +1276,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `tests/asm_label_unknown.oskl`, `tests/asm_label_duplicate.oskl`,
     `tests/asm_label_as_data.oskl`, `tests/asm_vm_trap.cmake`,
     `tests/asm_wasm_reject.cmake` and `tests/check/asm_*.oskl` pin the slice.
-
-27. **[P2]** A `cstring` returned by `extern "C"` is copied into an owned
-    handle, and the original pointer is lost. There is no way to release an
-    allocation the callee made, so `std.internal.sdl.clipboardText` cannot call
-    `SDL_free` on what `SDL_GetClipboardText` returns (it would free the owned
-    copy instead). The clipboard allocation is therefore released with the
-    process. Closing this needs an ownership distinction on the handle
-    (borrowed vs owned) or a `cstrFree` that carries the source address, in the
 
 28. **[P2] The arm64 lowering still emits no writable block.**
     `--emit-object`/`--emit-shared`/`--emit-header` work on x86-64; the design
@@ -1382,18 +1414,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     needs an answer too (a `break` on the first turn observes it). Unblocked by
     taking that decision; then the VM helper, the AOT inline step, the WASM
     step and the three fixtures change together.
-
-65. **[P2] The x86-64 image reports a member refusal at the *call*'s position.**
-    `[1].nope()` prints `oskel: m.oskl:1:15: type 'array' has no member 'nope'`
-    while the VM names the member (`1:8`), and `[1].upper()` does the same one
-    column further along. The sentence is right; the position is the published
-    `(line, column)`, which the `CALL` stores just before the fused call, and
-    the refusal happens inside the shared `oskel_member_get` body, which cannot
-    know where the member was written. The arm64 backend keeps the member
-    instruction's own line and column in `callMemberPos` and publishes them
-    before its refusal; the x86-64 fusion would have to do the same in
-    `lower.cpp`. Until then a fixture cannot compare that position between the
-    two images.
 
 67. **[P2] Node's WASI cannot list a directory on Windows.** uvwasi compiles
     `fd_readdir` out when `_WIN32` is defined (`UVWASI_FD_READDIR_SUPPORTED` is
@@ -1546,12 +1566,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
-1. **[P2]** `Value::equals` for `Array`/`Map` uses a `visited` vector with a
-   linear scan, O(n²) for large cycles. Use a set.
-
-2. **[P2]** `Map::erase` calls `rebuildIndex()` (O(n)), O(n²) for many
-   deletions. Maintain the index incrementally.
-
 3. **[P2]** `Range::length` saturates to `INT64_MAX`; `toArray` then fails for
    ranges larger than 10,000,000. Decide the materialization policy.
 
@@ -1676,15 +1690,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     HTTP registry server and its trust model (TLS transport, signatures, who
     may publish); `publish`/`yank` deliberately write only a local directory
     until that is decided.
-
-55. **[P2]** Move the last `tools/*.py` development script to Oskel.
-    `backlog_numbers`, `backlog_dashboard`, `gen_unicode_case`,
-    `prepare_ui_deps` and `capture_ui_screenshots` already are
-    (`docs/tooling-migration.md`). `capture_browser_screenshot.py` starts
-    Xvfb, openbox and Chromium as long-lived child processes, finds the window
-    and kills the process group; `std.os.process` has no spawn/kill primitive.
-    `std.http.server` now covers the static-server half, so it unblocks with a
-    spawn/kill primitive that every engine the module claims can provide.
 
 54. **[P3]** The display list has no layer or cache hint, so a renderer
     repaints every command in the damaged rectangle even when only one

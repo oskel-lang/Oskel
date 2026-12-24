@@ -102,3 +102,7 @@ Returns the numeric address behind a `ptr`.
 
 Wraps an address as a `ptr`, or `nil` for zero.
 
+### `source(value: cstring): ptr?`
+
+Returns the C allocation a returned `cstring` was copied from, or `nil`.
+

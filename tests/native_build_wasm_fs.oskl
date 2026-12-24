@@ -34,6 +34,10 @@ assert(!dir.exists(base + "/missing"));
 
 std.fs.writeText(base + "/a.txt", "hello");
 assertEq(std.fs.readText(base + "/a.txt"), "hello");
+assertEq(std.fs.readBytes(base + "/a.txt"), [104, 101, 108, 108, 111]);
+std.fs.writeText(base + "/bytes.bin", "a" + chr(0) + "b");
+assertEq(std.fs.readBytes(base + "/bytes.bin"), [97, 0, 98]);
+dir.remove(base + "/bytes.bin");
 std.fs.appendText(base + "/a.txt", " world");
 assertEq(std.fs.readText(base + "/a.txt"), "hello world");
 assert(fileExists(base + "/a.txt"));

@@ -46,6 +46,9 @@ print("embedded", byteLen(embedded), cstr(embedded));
 // Pointers compare by identity, not by their contents.
 print("identity", s == s, s == cstring("hello"));
 
+// A `cstring` built from Oskel text owns only its copy, so it has no C source.
+print("source", cstrSource(s) == nil);
+
 // `free` only marks the handle released; a live handle is still usable.
 var tmp = buffer(2);
 free(tmp);

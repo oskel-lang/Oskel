@@ -1,0 +1,26 @@
+// `cstrSource(handle)`: the C allocation a returned `cstring` was copied from.
+//
+// The engine copies a C `char *` into an owned `cstring`, so the text survives
+// even after the allocation is released. `cstrSource` exposes the original
+// address as an opaque `ptr`, which is what the allocator the C API documents
+// expects. The fixture links `tests/hosted/cstring_source_helper.c` on the VM
+// and the hosted image; `oskel.build_hosted_cstring_source` compares them.
+
+extern "C" {
+  fn oskel_dup_text(text: cstring): cstring;
+  fn oskel_free_text(text: ptr): void;
+}
+
+let raw = oskel_dup_text("owned text");
+assert(raw != nil, "a returned cstring is a handle");
+assertEq(cstr(raw), "owned text");
+
+let source = cstrSource(raw);
+assert(source != nil, "a returned cstring carries its C allocation");
+oskel_free_text(source!!);
+assertEq(cstr(raw), "owned text", "the handle keeps its own copy");
+
+let local = cstring("local text");
+assert(cstrSource(local) == nil, "a cstring built from Oskel text has no C source");
+
+print("cstring source ok");

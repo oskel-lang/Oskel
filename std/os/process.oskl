@@ -24,7 +24,23 @@
  * The environment is read-only: `env` answers `""` for a variable that is not
  * set, `hasEnv` tells that apart from a variable set to the empty string, and
  * `envOr` takes the fallback.
+ *
+ * `spawnProcess`/`spawnArgs` start a child in the background and answer a process
+ * record (`{pid, grouped}`), `isAlive` probes it, `wait` polls until it exits
+ * and `terminate` stops it. A POSIX child is started in its own session when
+ * the host has `setsid`, so `terminate` reaches the whole process group; the
+ * record's `grouped` flag says which shape was used. Windows uses
+ * `Start-Process` and `taskkill /T`, which walks the process tree.
+ *
+ * The child inherits the caller's environment and working directory. Its
+ * standard streams are discarded, so a tool that needs the output redirects it
+ * to a file itself -- the same shape `exec` uses.
  */
+
+import std.fs as _fs;
+import std.fs.dir as _dir;
+import std.path as _path;
+import std.thread as _thread;
 
 extern "C" {
   // The raw bindings, in C's own terms: `getenv` answers the value as a
@@ -197,10 +213,169 @@ fn _windowsWord(text: string): string {
 }
 
 fn execArgs(program: string, args: array): int {
+  return _execStatus(_shellLine(_argsLine(program, args)));
+}
+
+// --- background children ---------------------------------------------------
+
+// A process record from `spawnProcess`/`spawnArgs`: `pid` is the child's id and
+// `grouped` is true when the child leads its own process group, so
+// `terminate` can signal the group instead of the shell alone.
+var _setsidChecked = false;
+var _setsidAvailable = false;
+
+fn _hasSetsid(): bool {
+  if (!_setsidChecked) {
+    _setsidChecked = true;
+    _setsidAvailable = _execStatus("command -v setsid >/dev/null 2>&1") == 0;
+  }
+  return _setsidAvailable;
+}
+
+fn _pidFile(): string {
+  return _path.join(tmpDir(), "oskel-spawn-" + str(int(clock() * 1000000))
+  + "-" + str(random(0, 1000000)) + ".pid");
+}
+
+fn _readPid(file: string): int {
+  if (!_fs.exists(file)) {
+    panic("std.os.process: the child did not report a pid");
+  }
+  let text = _fs.readText(file).trim();
+  _dir.remove(file);
+  if (text == "") {
+    panic("std.os.process: the child did not report a pid");
+  }
+  return int(text);
+}
+
+fn _spawnPosix(line: string): map {
+  let pidFile = _pidFile();
+  let grouped = _hasSetsid();
+  let prefix = grouped ? "setsid -w " : "";
+  let command = prefix + "sh -c " + shellQuote(line) + " >/dev/null 2>&1 & echo $! > "
+  + shellQuote(pidFile);
+  let status = _execStatus(command);
+  if (status != 0) {
+    panic("std.os.process: cannot start the child process");
+  }
+  return {pid: _readPid(pidFile), grouped: grouped};
+}
+
+fn _powershellQuote(text: string): string {
+  var out = "'";
+  for c in text {
+    if (c == "'") {
+      out = out + "''";
+    } else {
+      out = out + c;
+    }
+  }
+  return out + "'";
+}
+
+fn _spawnWindows(line: string): map {
+  let pidFile = _pidFile();
+  let script = "$p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d','/c',"
+  + _powershellQuote(line) + " -PassThru; $p.Id";
+  let command = "powershell -NoProfile -NonInteractive -Command "
+  + shellQuote(script) + " > " + shellQuote(pidFile) + " 2> NUL";
+  let status = _execStatus(command);
+  if (status != 0) {
+    panic("std.os.process: cannot start the child process");
+  }
+  return {pid: _readPid(pidFile), grouped: true};
+}
+
+/** Starts a shell command in the background and returns its process record. */
+@MustUse
+fn spawnProcess(command: string): map {
+  if (_isWindows()) {
+    return _spawnWindows(command);
+  }
+  return _spawnPosix(command);
+}
+
+// The argument line `execArgs` runs and `spawnArgs` starts, without a shell
+// between the caller and the program's arguments.
+fn _argsLine(program: string, args: array): string {
   let parts = [];
   parts.push(_isWindows() ? _windowsWord(program) : shellQuote(program));
   for arg in args {
     parts.push(_isWindows() ? _windowsWord(str(arg)) : shellQuote(str(arg)));
   }
-  return _execStatus(_shellLine(parts.join(" ")));
+  return parts.join(" ");
+}
+
+/** Starts a program with an argument vector in the background. */
+@MustUse
+fn spawnArgs(program: string, args: array): map {
+  return spawnProcess(_argsLine(program, args));
+}
+
+/** True while the child (or its process group) is still running. */
+@MustUse
+fn isAlive(process: map): bool {
+  let pid = process.pid as int;
+  if (pid <= 0) {
+    return false;
+  }
+  if (_isWindows()) {
+    let probe = "powershell -NoProfile -NonInteractive -Command "
+    + shellQuote("if (Get-Process -Id " + str(pid)
+    + " -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }");
+    return _execStatus(probe) == 0;
+  }
+  // A killed child is a zombie until its parent reaps it, and `kill -0`
+  // still answers true for that pid. Ask `ps` for the state instead, so a
+  // background child started by the shell is reported gone once it exits.
+  let selector = (process.grouped as bool) ? "-g " : "-p ";
+  return _execStatus("ps -o stat= " + selector + str(pid)
+  + " 2>/dev/null | tr -d ' ' | grep -qv '^Z'") == 0;
+}
+
+fn _signal(process: map, signal: int): bool {
+  let pid = process.pid as int;
+  if (pid <= 0) {
+    return false;
+  }
+  if (_isWindows()) {
+    return _execStatus("taskkill /PID " + str(pid)
+    + " /T /F >NUL 2>NUL") == 0;
+  }
+  let target = (process.grouped as bool) ? "-" + str(pid) : str(pid);
+  return _execStatus("kill -" + str(signal) + " " + target
+  + " 2>/dev/null") == 0;
+}
+
+// Waits up to `timeoutMs` for the child to exit; 0 waits forever. Answers true
+// when it is gone, false on timeout.
+/** Waits for the child, with a timeout in milliseconds (`0` = forever). */
+@MustUse
+fn wait(process: map, timeoutMs: int): bool {
+  var waited = 0;
+  while (isAlive(process)) {
+    if (timeoutMs > 0 && waited >= timeoutMs) {
+      return false;
+    }
+    _thread.pause(50);
+    waited = waited + 50;
+  }
+  return true;
+}
+
+// Stops the child: TERM, then KILL after a short grace period. Answers true
+// when it is no longer alive.
+/** Terminates the child and its process tree. */
+@MustUse
+fn terminate(process: map): bool {
+  if (!isAlive(process)) {
+    return true;
+  }
+  _ = _signal(process, 15);
+  if (wait(process, 1000)) {
+    return true;
+  }
+  _ = _signal(process, 9);
+  return wait(process, 1000);
 }

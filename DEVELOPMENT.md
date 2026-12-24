@@ -116,8 +116,12 @@ The binaries:
   cannot drift. `oskelc` is the same AOT pipeline with a shorter command line.
 
 `oskelc -c` writes a portable `.oskc` image (`frontend/bytecode_io.cpp`), and
-`oskelc app.oskc -o app` lowers it. `-pkg` (`.oskpkg`) is still refused by name
-with exit 64 instead of being read as a typo; the package format is planned.
+`oskelc app.oskc -o app` lowers it. `-pkg` writes a `.oskpkg`: a stored ZIP with
+a manifest, the compiled entry chunk under `bin/main.oskc` and the optional
+README/resources beside the source or at the project root. `oskel app.oskpkg`
+reads the archive and runs its entry chunk, and `oskelp package` (alias `pkg`)
+builds one under `target/`. The native-library half (`.osklib`) is still
+planned.
 
 A fourth, standalone binary ships alongside them: `bindgen`, the C binding
 generator (`docs/bindgen.md`). It reads a C header and writes an Oskel
@@ -4237,16 +4241,20 @@ the heap and the global table, with no GIL.
 | `myapp` | Native binary (Linux/macOS) | (GraalVM) `.exe` |
 | `myapp.exe` | Native binary (Windows) | (GraalVM) `.exe` |
 
-**`.oskpkg` format** (ZIP) — **planned; not implemented** (the `-pkg` flag is refused by name with exit 64):
+**`.oskpkg` format** (ZIP) — **implemented** (`oskelc -pkg`):
 
 ```text
 myapp.oskpkg
 ├── META-INF/MANIFEST.MF
 ├── bin/main.oskc
-├── lib/mylib.osklib
-├── resources/icon.png
-└── README.md
+├── resources/icon.png       (copied from resources/ beside the source or the project root)
+└── README.md                (copied from the same place when present)
 ```
+
+Every entry is stored, so the archive needs no decompressor and two builds of
+the same source are byte-identical. `oskel app.oskpkg` runs `bin/main.oskc`, and
+`oskelp package`/`pkg` writes the archive under `target/`. A `.osklib` entry
+still waits on the native-library loader.
 
 **`.oskc` format** (binary) — **implemented** (PHASE 6i). The reader and writer
 live in `include/bytecode_io.h` and `src/frontend/bytecode_io.cpp`; that header

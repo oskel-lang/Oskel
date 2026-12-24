@@ -1073,7 +1073,7 @@ void emitAsmFunctionWithAggregates(CodeGen& cg, const AsmFunction& fn, Abi abi,
   // a body's `call` (a callback) requires.
   cg.push(X64Reg::R10);
   cg.subRegImm32(X64Reg::Rsp, 8);
-  cg.subRegImm32(X64Reg::Rsp, static_cast<std::int32_t>(frameBytes));
+  cg.subRsp(static_cast<std::int32_t>(frameBytes));
   if (fn.variadic) {
     cg.movToMem(X64Reg::Rbp, asmLocalOffset(kMetaR11), X64Reg::R11);
     cg.movToMem(X64Reg::Rbp, asmLocalOffset(kMetaR12), X64Reg::R12);

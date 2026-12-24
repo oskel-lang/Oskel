@@ -299,19 +299,21 @@ void refineTypes(Module& module);
 inline constexpr std::size_t kMaxHomedSlots = 2;
 
 /**
- * Plans the promotion slots an emitter could keep in a callee-saved register
- * (`docs/aot-ir.md` §12.5): a `SlotAddr` value whose every store is `Int` and
- * whose slot some `Load` reads, in slot order, at most `kMaxHomedSlots` of them.
+ * Plans the promotion slots the emitter keeps in a callee-saved register
+ * (`docs/aot-ir.md` §12.5): a `SlotAddr` value whose every store is `Int`, whose
+ * slot some `Load` reads and whose every load follows a store on every path, in
+ * slot order, at most `kMaxHomedSlots` of them.
  *
  * Answers, per value, the callee-saved index (0, 1) or -1, so a value that is
  * not a homed address answers -1. The type proof must have run (`refineTypes`)
  * and the phis must be gone (`demotePhis`): before the demotion a phi carries
  * the value and no slot does.
  *
- * The emitter does **not** consume the answer yet: it was measured and it loses
- * to the slot once §12.3's hoisting is in the pipeline (`docs/aot-ir.md` §12.5
- * records the numbers), so what is left is the analysis and the dump line that
- * reports it.
+ * A homed slot's register holds the payload and nothing else -- the tag is the
+ * proof -- so a load of it is one `mov` and a store is one `mov`, with no memory
+ * traffic at all. The registers are the same two the value plan's upper tier
+ * uses, so an emitter must ask `planValueRegisters(function, homes)` for the
+ * value plan and let this one take them first.
  */
 std::vector<int> planSlotHomes(const Function& function);
 
@@ -354,6 +356,14 @@ Liveness computeLiveness(const Function& function);
  * register form stores only the payload.
  */
 std::vector<int> planValueRegisters(const Function& function);
+
+/**
+ * The same plan, with the registers `planSlotHomes` already took removed from
+ * the pool: a homed slot answers index 3 (`rbx`) or 4 (`r12`) of this plan's
+ * numbering, so a value never lands on a register a slot's payload lives in.
+ */
+std::vector<int> planValueRegisters(const Function& function,
+                                    const std::vector<int>& slotHomes);
 
 /**
  * Phi elimination (`docs/aot-ir.md` §13.1): every `Phi` becomes a promotion
