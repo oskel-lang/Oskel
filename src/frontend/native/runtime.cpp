@@ -2476,9 +2476,17 @@ void emitGcRegisterChunk(CodeGen& cg, CodeGen::Label label) {
   cg.movToMem(kAotArenaEnd, kAotArenaFooterLimit, R11);
   cg.movToMem(kAotArenaEnd, kAotArenaFooterTop, kAotArenaCursor);
   cg.movImmToMem(kAotArenaEnd, kAotArenaFooterFreeTop, 0);
-  cg.movFromMem(R10, R12, kGcHead);
-  cg.movToMem(kAotArenaEnd, kAotArenaFooterPrev, R10);
-  cg.movToMem(R12, kGcHead, kAotArenaEnd);
+  // Push with an atomic exchange, never read-then-write: a worker registers its
+  // chunk while the main thread can be growing its arena, and two readers of the
+  // same head that both stored themselves left one chunk off the list. A chunk
+  // the collector cannot see is not marked either, so its live blocks' children
+  // in a chunk that *is* listed get freed under the value the program holds.
+  cg.movReg(Rdx, R12);
+  cg.addImm32(Rdx, static_cast<std::int32_t>(kGcHead));
+  cg.movReg(Rax, kAotArenaEnd);
+  // `xchg %rax,(%rdx)`: rax receives the previous head, [rdx] the new one.
+  cg.emitBytes(reinterpret_cast<const std::uint8_t*>("\x48\x87\x02"), 3);
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterPrev, Rax);
   cg.bind(noState);
   cg.pop(R12);
   cg.pop(Rbx);
@@ -22804,14 +22812,26 @@ void emitThreadEntry(CodeGen& cg, CodeGen::Label label, const RuntimeHandles& en
   cg.movToMem(Rbx, kThreadResultTagOffset, Rax);
   cg.movToMem(Rbx, kThreadResultPayloadOffset, Rdx);
   cg.movImmToMem(Rbx, kThreadDoneOffset, 1);
+  // Publish the worker's high-water before it becomes collectable. A chunk is
+  // prepared with `Top` at its base and only the bump cursor tracks what the
+  // worker allocated, so without this store the newest worker chunk is skipped
+  // by the page table: its live result is never scanned, and the blocks it
+  // points at in the worker's earlier chunks (a grow's predecessor keeps a
+  // valid `Top` and is swept) are freed under the value the main thread reads.
+  cg.movToMem(kAotArenaEnd, kAotArenaFooterTop, kAotArenaCursor);
   // The collector stays quiescent while any worker is alive (see
   // `oskel_gc_collect`), so the count has to come back down before this one
   // stops touching the runtime.
   if (gcStateSlot >= 0) {
+    // A load/sub/store loses an update against `thread_start`'s own
+    // load/add/store: a worker that has just published `done` can still be
+    // decrementing while the main thread starts the next one, and a lost
+    // increment lets the collector run with a worker alive, whose stack it
+    // never scans.
     cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
-    cg.movFromMem(R11, R10, kGcThreads);
-    cg.subRegImm32(R11, 1);
-    cg.movToMem(R10, kGcThreads, R11);
+    cg.movReg(Rdx, R10);
+    cg.addImm32(Rdx, static_cast<std::int32_t>(kGcThreads));
+    cg.emitBytes(reinterpret_cast<const std::uint8_t*>("\xf0\x48\xff\x0a"), 4);  // lock decq (%rdx)
   }
 
   cg.leaMem(Rsp, Rbp, -40);
@@ -22941,9 +22961,10 @@ void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Run
     // the count goes up before the thread exists, not inside it.
     if (gcStateSlot >= 0) {
       cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
-      cg.movFromMem(R11, R10, kGcThreads);
-      cg.addImm32(R11, 1);
-      cg.movToMem(R10, kGcThreads, R11);
+      cg.movReg(Rdx, R10);
+      cg.addImm32(Rdx, static_cast<std::int32_t>(kGcThreads));
+      cg.emitBytes(reinterpret_cast<const std::uint8_t*>("\xf0\x48\xff\x02"),
+                   4);  // lock incq (%rdx)
     }
     cg.leaRipLabel(Rdi, threadEntry);
     cg.movReg(Rsi, R12);
