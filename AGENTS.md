@@ -163,7 +163,13 @@ what is not true rather than reporting it as a caveat:
   keep the reasons apart.
 - QEMU is installed by `.github/actions/install-qemu`, which caches the apt
   package, the Homebrew download and the Windows install, and sets
-  `OSKEL_REQUIRE_QEMU`. Windows downloads weilnetz's pinned `2026.8.11`
+  `OSKEL_REQUIRE_QEMU` only when the binary answers `--version`. The Homebrew
+  branch installs with `--force-bottle` and never lets brew build from source:
+  `qemu` has no bottle on the Intel macOS image, so a plain install built QEMU
+  *and its `cmake` build dependency* from source, the step cap killed that
+  halfway, and the runner was left with no `cmake` and no `ctest` at all --
+  `Test` then died with "neither ctest nor cmake is on the PATH" after a green
+  build. A runner without a bottle costs the boot tests, never the compiler. Windows downloads weilnetz's pinned `2026.8.11`
   **date-stamped snapshot** directly and verifies its SHA512: the Chocolatey
   `qemu` package points at a `/w64/` URL that now returns 404, and the host
   certificate is expired, so the installer is fetched with `curl -k` and
