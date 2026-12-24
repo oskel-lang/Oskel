@@ -29,7 +29,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 10 | 1 | 53 | 18 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
-| 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 3 | 5 | 1 | 8 |
+| 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 2 | 5 | 2 | 7 |
 | 10 | Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`) | 0 | 0 | 1 | 0 | 5 | 1 |
 | 11 | Lexer (`src/frontend/lexer.cpp`) | 0 | 0 | 0 | 2 | 6 | 2 |
 | 12 | Builtins (`src/runtime/builtins.cpp`) | 0 | 0 | 0 | 0 | 1 | 0 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
 | 20 | Tooling and project | 0 | 0 | 5 | 1 | 31 | 6 |
-| | **Total** | **0** | **8** | **31** | **15** | **224** | **54** |
+| | **Total** | **0** | **8** | **30** | **15** | **225** | **53** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1573,9 +1573,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     installed for `oskel.build_arm64_linux`.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
-
-2. **[P2]** `Map::erase` calls `rebuildIndex()` (O(n)), O(n²) for many
-   deletions. Maintain the index incrementally.
 
 3. **[P2]** `Range::length` saturates to `INT64_MAX`; `toArray` then fails for
    ranges larger than 10,000,000. Decide the materialization policy.
