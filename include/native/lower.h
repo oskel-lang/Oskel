@@ -170,6 +170,18 @@ struct LoweredChunk {
   std::size_t scalarEntryCalls = 0;
   std::size_t provenParamProtos = 0;
   /**
+   * A proven `int` comparison whose only reader was the branch right after it,
+   * so the body emitted `cmp; jcc` and no `bool` at all. Invisible in
+   * behaviour, which is why a test asks this counter.
+   */
+  std::size_t fusedCompareBranches = 0;
+  /**
+   * A promotion slot the body kept in `rbx`/`r12` instead of its frame slot
+   * (`docs/aot-ir.md` §12.5). Invisible in behaviour, which is why a test asks
+   * this counter.
+   */
+  std::size_t homedSlots = 0;
+  /**
    * The prologue of every lowered function, for the Windows `.pdata`/`.xdata`.
    */
   std::vector<FunctionUnwind> functions;

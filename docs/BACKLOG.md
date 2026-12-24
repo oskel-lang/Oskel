@@ -1144,6 +1144,24 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     already reaches it. Behaviour is identical on both, which is what the
     fixture asserts.
 
+    (b) landed: the locals the *AOT backend* keeps in registers, which is the
+    other half of "consume the declared types". A loop-carried `int` is a
+    promotion slot, and `planSlotHomes` now hands the two of them to `rbx`/`r12`
+    (the value plan is told which registers are gone, so one register never
+    holds two things), while a comparison whose only reader is the branch right
+    after it emits `cmp; jcc` and no `bool` at all. `benchmarks/arith.oskl`:
+    **48.3 -> 35.8 ms**, best of eleven, against the bytecode emitter's 12.2;
+    `fib` 12.1 -> 11.7 and the other three fixtures do not move. The record is
+    `docs/aot-ir.md` §12.5 and §12.8, the counter is
+    `LoweredChunk::fusedCompareBranches`, and the three mis-compiles the slice
+    taught are there too: a `Call` reads its arguments from the *slot*, a load
+    must never be coalesced into the slot's register (twenty-three rows read a
+    slot directly, so `arguments[i]` died with `array index must be an
+    integer`), a slot an `Iter` writes must never be homed, and the fused
+    branch marker is per block. What is still open is `bin` staging both
+    operands out of their slots: teaching those rows `placeOf` is worth another
+    ~11 ms (the unsound coalescing measured 24.2) and is the next slice.
+
 43. **[P1] The signature rule is unconditional; the next step is locals.**
     Oskel is strongly typed with `any` as the only dynamic type, so a signature
     must spell out every type. Every compile rejects a user-written named `fn`

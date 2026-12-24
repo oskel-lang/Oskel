@@ -2542,6 +2542,25 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   phase plan are `docs/aot-ir.md` / BACKLOG §6 item 68. A row the emitter does
   not lower is `AOT IR emitter: <row> is not lowered yet (docs/aot-ir.md §13.2)`
   and exit 65, never a mis-compiled image.
+- **The register pool is shared by two plans, and a comparison that only feeds a
+  branch is the branch.** `planSlotHomes` puts up to two loop-carried `int`
+  promotion slots in `rbx`/`r12`, and `planValueRegisters(function, homes)` is
+  told so -- a body must never put a value on top of a slot's payload. A homed
+  `load` writes the value's slot (tag `Int`) and a homed `store` is one `mov`.
+  **Never coalesce a load into the slot's own register, and never home a slot an
+  `Iter` writes**: twenty-three rows read an operand out of the slot itself
+  (`loadSlotRaw(cg, slotOf(...))`), so a coalesced load leaves the slot stale
+  (`assertEq(true ? 1 : 2, 1)` answered `nil`; `arguments[i]` in a `while` --
+  `bindgen`, `oskeldoc` -- died with `array index must be an integer`), and
+  `Iter` writes its cursor past the register a home would use. A proven `int` comparison whose only reader is the next
+  `CondBr` of the same block emits `cmp; jcc` and no `bool`; the `CondBr` skips
+  itself through a marker that is **reset per block**, because an index left
+  over from another block skipped a branch that was never fused (a `for` loop
+  with `continue` produced an empty array). Counters:
+  `LoweredChunk::fusedCompareBranches`, and `lower_test`'s
+  `testFusedCompareBranch` asks `irEmitterSelected()` first. `arith` 48.3 ->
+  35.8 ms; the rest of the gap is `bin` staging both operands out of their slots
+  (`docs/aot-ir.md` §12.5, §12.8).
 - **The `Call` row consumes the declared contract.** A call whose callee is the
   `LoadGlobal` of a function the chunk assigns exactly once reaches the callee's
   own entry instead of `oskel_call` (PHASE 14.4), and an all-scalar signature

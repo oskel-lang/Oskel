@@ -9,6 +9,23 @@ may change between minor versions.
 
 ## [Unreleased]
 
+### Changed
+- **The AOT IR emitter keeps a loop's `int` locals in registers, and a
+  comparison that only feeds a branch is the branch.** The two plans that
+  decide a register now share one pool: the promotion slots `planSlotHomes`
+  picks own `rbx`/`r12` (the value plan is told which registers are gone, so a
+  body never puts a value on top of a slot's payload) and a load no `Call`
+  reads keeps its slot (a load is never coalesced into the slot's register, and
+  a slot an iteration writes is never homed). A proven `int` comparison
+  whose only reader is the `CondBr` right after it emits `cmp; jcc` and no
+  `bool` at all, where it used to materialize the value and let the branch
+  re-derive truthiness from it. `benchmarks/arith.oskl`, best of eleven:
+  **48.3 -> 35.8 ms** against the bytecode emitter's 12.2; `fib` 12.1 -> 11.7,
+  `classes`/`arrays`/`strings` unchanged. Behaviour is identical, which is what
+  the `fusedCompareBranches` counter, `lower_test`'s `testFusedCompareBranch`
+  and the whole `ir_emitter` parity list check. The record is
+  `docs/aot-ir.md` §12.5 and §12.8.
+
 ### Added
 - **`.oskpkg` packages.** `oskelc -pkg app.oskl -o app.oskpkg` writes a stored
   ZIP with `META-INF/MANIFEST.MF`, the compiled entry under `bin/main.oskc` and
