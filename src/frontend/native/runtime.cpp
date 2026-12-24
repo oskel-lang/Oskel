@@ -2397,7 +2397,14 @@ constexpr std::int64_t kGcMaxSmall = 2048;
 constexpr std::int64_t kGcHeadCount = kGcMaxSmall / 8;
 constexpr std::int64_t kGcOverflowRsp =
     kGcHeads + kGcHeadCount * 8;  // the worklist overflow's way out
-constexpr std::int64_t kGcStateSize = kGcOverflowRsp + 8;
+// Serializes the free-list pops between the main thread and a worker. The bump
+// path is per-chunk and needs no lock; a free list lives in the shared state
+// and two allocators popping the same head returned the same block twice. It
+// It is its own word, never the worklist-overflow slot: that slot is written at
+// a collection's entry and read by its overflow path, and sharing it with a
+// lock the allocator holds across the collection deadlocks.
+constexpr std::int64_t kGcAllocLock = kGcOverflowRsp + 8;
+constexpr std::int64_t kGcStateSize = kGcAllocLock + 8;
 // The worklist holds one slot per *live* block, so a program with a big live
 // set needs room for it: 64 K slots. A set larger than this skips the
 // collection (the arena grows instead of reclaiming), which is conservative
@@ -3046,7 +3053,7 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot) {
 // has run a collection reuses what it freed.
 void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel,
                CodeGen::Label collectLabel, CodeGen::Label prepareLabel,
-               CodeGen::Label registerLabel) {
+               CodeGen::Label registerLabel, bool threads) {
   CodeGen::Label retry = cg.newLabel();
   CodeGen::Label overflow = cg.newLabel();
   CodeGen::Label exhausted = cg.newLabel();
@@ -3065,8 +3072,47 @@ void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel,
   CodeGen::Label tryCollect = cg.newLabel();
   CodeGen::Label grow = cg.newLabel();
   CodeGen::Label growFailed = cg.newLabel();
+  CodeGen::Label inner = cg.newLabel();
+  CodeGen::Label lockRetry = cg.newLabel();
+  CodeGen::Label noThreads = cg.newLabel();
+  CodeGen::Label unlocked = cg.newLabel();
 
-  cg.bind(label);
+  if (!threads) {
+    cg.bind(label);
+  } else {
+    cg.bind(label);
+    // While a worker is alive the free lists are shared: two threads popping the
+    // same head both read the same next pointer and both hand out the same
+    // block. The bump path is per-chunk, so the lock only has to cover the pop;
+    // taking it around the whole body keeps every exit unlocked. A program that
+    // never starts a thread emits no wrapper at all, so its image is untouched.
+    cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterState);
+    cg.testReg(R10);
+    cg.jcc(Jcc::Eq, noThreads);
+    cg.movFromMem(R11, R10, kGcThreads);
+    cg.testReg(R11);
+    cg.jcc(Jcc::Eq, noThreads);
+    cg.movReg(R11, R10);
+    cg.addImm32(R11, static_cast<std::int32_t>(kGcAllocLock));
+    cg.bind(lockRetry);
+    cg.movImm(Rax, 1);
+    cg.emitBytes(reinterpret_cast<const std::uint8_t*>("\x41\x87\x03"), 3);  // xchg eax,(%r11)
+    cg.testReg(Rax);
+    cg.jcc(Jcc::Ne, lockRetry);
+    cg.subRegImm32(Rsp, 8);  // keep the callee's entry 8 mod 16
+    cg.callLabel(inner);
+    cg.addImm32(Rsp, 8);
+    cg.movFromMem(R11, kAotArenaEnd, kAotArenaFooterState);
+    cg.testReg(R11);
+    cg.jcc(Jcc::Eq, unlocked);
+    cg.addImm32(R11, static_cast<std::int32_t>(kGcAllocLock));
+    cg.movImmToMem(R11, 0, 0);
+    cg.bind(unlocked);
+    cg.retInsn();
+    cg.bind(noThreads);
+    cg.jmp(inner);
+    cg.bind(inner);
+  }
   // The free-list class is `size / 8 - 1`, so a zero-byte request would index
   // one head *before* the table and take whatever sits there as a pointer. The
   // bump path clamps the size; the lookup has to clamp it first, because it
@@ -25213,7 +25259,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitFailCall(cg, fail, msgUnusedMethod);
   emitWriteInt(cg, writeInt, entry.write);
   emitAlloc(cg, handles.alloc, entry.arenaGrow, handles.gcCollect, handles.gcPrepare,
-            handles.gcRegisterChunk);
+            handles.gcRegisterChunk, extras.threads);
   emitGcPrepareChunk(cg, handles.gcPrepare);
   if (extras.gcStateSlot >= 0) {
     emitGcRegisterChunk(cg, handles.gcRegisterChunk);
