@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 1 | 5 | 1 | 2 | 7 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 11 | 1 | 52 | 19 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 10 | 1 | 53 | 18 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
-| 20 | Tooling and project | 0 | 0 | 5 | 1 | 30 | 6 |
-| | **Total** | **0** | **9** | **34** | **15** | **219** | **58** |
+| 20 | Tooling and project | 0 | 0 | 5 | 1 | 31 | 6 |
+| | **Total** | **0** | **9** | **33** | **15** | **221** | **57** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1382,18 +1382,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     needs an answer too (a `break` on the first turn observes it). Unblocked by
     taking that decision; then the VM helper, the AOT inline step, the WASM
     step and the three fixtures change together.
-
-65. **[P2] The x86-64 image reports a member refusal at the *call*'s position.**
-    `[1].nope()` prints `oskel: m.oskl:1:15: type 'array' has no member 'nope'`
-    while the VM names the member (`1:8`), and `[1].upper()` does the same one
-    column further along. The sentence is right; the position is the published
-    `(line, column)`, which the `CALL` stores just before the fused call, and
-    the refusal happens inside the shared `oskel_member_get` body, which cannot
-    know where the member was written. The arm64 backend keeps the member
-    instruction's own line and column in `callMemberPos` and publishes them
-    before its refusal; the x86-64 fusion would have to do the same in
-    `lower.cpp`. Until then a fixture cannot compare that position between the
-    two images.
 
 67. **[P2] Node's WASI cannot list a directory on Windows.** uvwasi compiles
     `fd_readdir` out when `_WIN32` is defined (`UVWASI_FD_READDIR_SUPPORTED` is

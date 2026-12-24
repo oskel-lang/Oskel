@@ -1,0 +1,11 @@
+// expect-exit: 70
+// expect-message: type 'array' has no member 'nope'
+// The same refusal inside a function body: the fused call publishes the member
+// read's line and column from the proto's own site, and the sink must not
+// overwrite it with the call's. `tests/aot_runtime_error.cmake` compares the
+// position with the VM's, so naming the call fails here.
+fn touch(): void {
+  let xs = [1];
+  xs.nope();
+}
+touch();
