@@ -10,6 +10,13 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`.oskpkg` packages.** `oskelc -pkg app.oskl -o app.oskpkg` writes a stored
+  ZIP with `META-INF/MANIFEST.MF`, the compiled entry under `bin/main.oskc` and
+  the optional `README.md`/`resources/` beside the source or at the project root; `oskel app.oskpkg`
+  reads the archive and runs the entry chunk. The writer is deterministic and
+  the reader validates the central directory, local headers and every CRC.
+  `oskelp package` (alias `pkg`) builds the archive under `target/`, with
+  `--output` for another path and `--package` for a workspace member.
 - **A parameter's declared type is used where the chunk proves it.** A function
   whose signature is all `int`/`double` now has its parameters typed inside the
   body when a whole-chunk analysis can prove every call site passes that exact

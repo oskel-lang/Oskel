@@ -11,6 +11,7 @@ oskelp new <dir>        scaffold a project
 oskelp init [dir]       add a manifest to an existing directory
 oskelp add <name>       add a dependency (registry, --path or --git)
 oskelp remove <name>    remove a dependency from the manifest
+oskelp package|pkg      compile the entry into a .oskpkg archive
 oskelp publish          copy the package into the local registry
 oskelp yank <name>      hide a published version from new selections
 oskelp update [<name>]  move registry versions and Git refs in the lockfile
@@ -562,6 +563,16 @@ and exits `0`. It reads the registry only, so it works outside a project when
 Prints the package name and every published version, newest first, marking a
 yanked version. A Git registry is refreshed first. An unknown package is a
 registry error (exit `1`), and an invalid name is a usage error (exit `64`).
+
+### `oskelp package|pkg [--output <file>] [--package <name>]`
+
+Compiles the package's entry into a `.oskpkg` archive with `oskelc -pkg`. The
+default path is `target/<name>-<version>.oskpkg` (the workspace `target/` at a
+workspace root), and `--output` names another file. The archive is a stored
+ZIP: `META-INF/MANIFEST.MF`, `bin/main.oskc`, and the `README.md`/`resources/`
+beside the entry (or at the project root) when they exist. `oskel <file>.oskpkg` runs the entry chunk.
+Annotation processors run before the compile, so the archive carries their
+generated modules. In a workspace, `--package` selects the member to package.
 
 ### `oskelp publish [--registry <dir>] [--package <name>]`
 
@@ -1132,6 +1143,9 @@ identically.
   or two repositories providing it, are an error.
 - A published package cannot keep a path dependency, including a dependency
   on another workspace member.
+- `oskelp package` writes the runnable `.oskpkg` artifact; `publish` still
+  copies the source tree the registry resolves. The archive is not a registry
+  entry format and carries no `.osklib` yet.
 - One build profile: the executable is `target/<name>`, and
   `--emit-object`/`--emit-shared` choose a different artifact from the same
   profile, because the AOT backend has no optimization level to select. Read
