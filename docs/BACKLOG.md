@@ -1828,17 +1828,22 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     scribbled `className` or tag, not a value of the wrong type: this is
     corruption, not a bad argument. The VM is green (3/3) and the two obvious
     suspects each fail to reproduce alone -- a threads-only image
-    (`tests/native_build_thread.oskl`, hosted) is stable 12/12, and
-    `setarch -R` (ASLR off) changes nothing -- which leaves the fixture's mix of
-    sockets, `SO_RCVTIMEO` waits and worker threads: a path reached only when
-    the host is slow enough for a timeout to fire, which is why the CI runners
-    (faster, different glibc) report `oskel.build_hosted_http_server` green. It
-    is not a regression from the image verifier either: the same runs fail with
-    that work stashed and `oskelc`/`oskel` rebuilt from `main`. Unblocks with a
-    Debug build of the image under `gdb` (a watchpoint on the arena cursor
-    `r13`, or `valgrind --track-origins` on the fixture) to catch the first
-    corrupting write; neither tool exists in this environment, which is where
-    the isolation above stopped. Do not make the fixture skip its timeout cases
-    in the meantime -- they are the only coverage of the 408 and idle-close
-    paths.
+    (`tests/native_build_thread.oskl`, hosted) is stable 12/12, and `setarch -R`
+    (ASLR off) changes nothing. The value read is **never-written memory**, not
+    a write that lands in the wrong object: `MALLOC_PERTURB_` moves the outcome
+    (`=0` 0/4 green, `=42` 0/4, `=255` 3/4, each failing at a different line),
+    so it is whatever libc left in the heap. `buffer(n)` is not that memory --
+    `emitPtrNew` zeroes the payload with an explicit loop, in both emitters --
+    so what remains is a frame or arena slot a path reads before it stores.
+    That leaves the fixture's mix of sockets, `SO_RCVTIMEO` waits and worker
+    threads: a path reached only when the host is slow enough for a timeout to
+    fire, which is why the CI runners (faster, different glibc) report
+    `oskel.build_hosted_http_server` green. It is not a regression from the
+    image verifier either: the same runs fail with that work stashed and
+    `oskelc`/`oskel` rebuilt from `main`. Unblocks with a Debug build of the
+    image under `gdb` (a watchpoint on the arena cursor `r13`, or
+    `valgrind --track-origins` on the fixture) to catch the first corrupting
+    write; neither tool exists in this environment, which is where the
+    isolation above stopped. Do not make the fixture skip its timeout cases in
+    the meantime -- they are the only coverage of the 408 and idle-close paths.
 
