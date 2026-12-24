@@ -5469,6 +5469,7 @@ if(BUILD_TESTING)
       ir_emitter_collections ir_emitter_closures ir_emitter_variadic
       ir_emitter_runtime ir_emitter_registers native_build_compare_branch
       172_entry_point native_build_entry_point_script native_build_entry_point_explicit
+      native_build_ir_const_fold
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the

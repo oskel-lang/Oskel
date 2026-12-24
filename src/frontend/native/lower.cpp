@@ -7644,18 +7644,28 @@ Jcc jccForCompare(ir::CmpOp op) {
 // tags. The two instructions are adjacent in the block, so nothing can clobber
 // the flags between them, and `useCount` proved no other reader exists.
 void emitIntCompareBranch(CodeGen& cg, ValuePlace lhs, ValuePlace rhs, Jcc cond,
-                          CodeGen::Label onTrue, CodeGen::Label onFalse) {
-  if (lhs.inRegister()) {
+                          CodeGen::Label onTrue, CodeGen::Label onFalse, FoldedOperand lhsImm = {},
+                          FoldedOperand rhsImm = {}) {
+  if (lhsImm.folded) {
+    cg.movImm(kLeftPair.payload, lhsImm.value);
+  } else if (lhs.inRegister()) {
     if (kLeftPair.payload != lhs.reg) cg.movReg(kLeftPair.payload, lhs.reg);
   } else {
     cg.movFromMem(kLeftPair.payload, kFileBase, slotOffset(lhs.slot) + kSlotPayload);
   }
-  if (rhs.inRegister()) {
-    if (kRightPair.payload != rhs.reg) cg.movReg(kRightPair.payload, rhs.reg);
+  const bool rhsFits = rhsImm.value >= -2147483648LL && rhsImm.value <= 2147483647LL;
+  if (rhsImm.folded && rhsFits) {
+    cg.cmpImm32(kLeftPair.payload, static_cast<std::int32_t>(rhsImm.value));
   } else {
-    cg.movFromMem(kRightPair.payload, kFileBase, slotOffset(rhs.slot) + kSlotPayload);
+    if (rhsImm.folded) {
+      cg.movImm(kRightPair.payload, rhsImm.value);
+    } else if (rhs.inRegister()) {
+      if (kRightPair.payload != rhs.reg) cg.movReg(kRightPair.payload, rhs.reg);
+    } else {
+      cg.movFromMem(kRightPair.payload, kFileBase, slotOffset(rhs.slot) + kSlotPayload);
+    }
+    cg.cmpReg(kLeftPair.payload, kRightPair.payload);
   }
-  cg.cmpReg(kLeftPair.payload, kRightPair.payload);
   cg.jcc(cond, onTrue);
   cg.jmp(onFalse);
 }
@@ -7750,6 +7760,52 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
       }
     }
   }
+  // A constant its only reader can take as an immediate is not stored at all
+  // (docs/aot-ir.md §13.15): the `ConstInt` disappears and the reader names the
+  // value, the same trade the bytecode emitter makes for a `LOADK` whose only
+  // consumer is an arithmetic or comparison instruction. The rule is expressed
+  // over SSA -- exactly one use, and that use takes an immediate -- because the
+  // slot the constant would have filled must be read by nobody.
+  std::vector<char> folded(fn.values.size(), 0);
+  std::vector<std::int64_t> foldedValue(fn.values.size(), 0);
+  {
+    std::vector<char> immediateOnly(fn.values.size(), 1);
+    for (const ir::Block& block : fn.blocks) {
+      for (const ir::Inst& inst : block.insts) {
+        bool takesImmediate = inst.op == ir::Op::Cmp;
+        if (inst.op == ir::Op::Bin) {
+          const auto op = static_cast<ir::BinOp>(inst.imm);
+          takesImmediate = op == ir::BinOp::Add || op == ir::BinOp::Sub || op == ir::BinOp::Mul;
+        }
+        if (takesImmediate) continue;
+        for (const int operand : inst.operands) {
+          if (operand < 0 || static_cast<std::size_t>(operand) >= immediateOnly.size()) continue;
+          immediateOnly[static_cast<std::size_t>(operand)] = 0;
+        }
+      }
+    }
+    for (const ir::Block& block : fn.blocks) {
+      for (const ir::Inst& inst : block.insts) {
+        if (inst.op != ir::Op::ConstInt || inst.results.empty()) continue;
+        const int value = inst.results.at(0);
+        if (value < 0 || static_cast<std::size_t>(value) >= folded.size()) continue;
+        const std::size_t at = static_cast<std::size_t>(value);
+        if (useCount[at] != 1 || immediateOnly[at] == 0) continue;
+        folded[at] = 1;
+        foldedValue[at] = inst.imm;
+      }
+    }
+  }
+  const auto foldedOperandAt = [&](int value) {
+    FoldedOperand operand;
+    if (value < 0 || static_cast<std::size_t>(value) >= folded.size()) return operand;
+    if (folded[static_cast<std::size_t>(value)] == 0) return operand;
+    operand.folded = true;
+    operand.reg = value;
+    operand.tag = AotTag::Int;
+    operand.value = foldedValue[static_cast<std::size_t>(value)];
+    return operand;
+  };
   std::vector<char> fusedMember(fn.values.size(), 0);
   for (const ir::Block& block : fn.blocks) {
     for (const ir::Inst& inst : block.insts) {
@@ -7937,6 +7993,7 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           // frame's layout already reserved the slot an address names.
           break;
         case ir::Op::ConstInt:
+          if (folded[static_cast<std::size_t>(slotOf(dst))] != 0) break;
           if (const ValuePlace place = placeOf(dst); place.inRegister()) {
             cg.movImm(place.reg, inst.imm);
           } else {
@@ -8089,21 +8146,23 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           const ValuePlace dstPlace = placeOf(dst);
           const bool rhsHomed = proven && rhsPlace.inRegister();
           const ValuePair rhsPair = rhsHomed ? ValuePair{kRightPair.tag, rhsPlace.reg} : kRightPair;
+          const FoldedOperand lhsImm = foldedOperandAt(inst.operands.at(0));
+          const FoldedOperand rhsImm = foldedOperandAt(inst.operands.at(1));
           switch (static_cast<ir::BinOp>(inst.imm)) {
             case ir::BinOp::Add:
               emitIntArith(cg, rt.arithValues, lhsPlace, rhsPlace, dstPlace, IntArith::Add,
                            static_cast<std::int64_t>(AotArithOp::Add), false, kLeftPair, rhsPair,
-                           FoldedOperand{}, FoldedOperand{}, proven, rhsHomed);
+                           lhsImm, rhsImm, proven, rhsHomed);
               break;
             case ir::BinOp::Sub:
               emitIntArith(cg, rt.arithValues, lhsPlace, rhsPlace, dstPlace, IntArith::Sub,
                            static_cast<std::int64_t>(AotArithOp::Sub), false, kLeftPair, rhsPair,
-                           FoldedOperand{}, FoldedOperand{}, proven, rhsHomed);
+                           lhsImm, rhsImm, proven, rhsHomed);
               break;
             case ir::BinOp::Mul:
               emitIntArith(cg, rt.arithValues, lhsPlace, rhsPlace, dstPlace, IntArith::Mul,
                            static_cast<std::int64_t>(AotArithOp::Mul), false, kLeftPair, rhsPair,
-                           FoldedOperand{}, FoldedOperand{}, proven, rhsHomed);
+                           lhsImm, rhsImm, proven, rhsHomed);
               break;
             case ir::BinOp::Div:
               callBinaryWithSelector(cg, rt.arithValues, slotOf(inst.operands.at(0)), slotOf(inst.operands.at(1)), slotOf(dst),
@@ -8199,7 +8258,8 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           const ValuePair rhsPair = rhsHomed ? ValuePair{kRightPair.tag, rhsPlace.reg} : kRightPair;
           emitIntCompare(cg, rt.compareValues, lhsPlace, rhsPlace, placeOf(dst),
                          static_cast<std::int64_t>(selector), cond, false, kLeftPair, rhsPair,
-                         FoldedOperand{}, FoldedOperand{}, proven, rhsHomed);
+                         foldedOperandAt(inst.operands.at(0)), foldedOperandAt(inst.operands.at(1)),
+                         proven, rhsHomed);
           break;
         }
         case ir::Op::LoadGlobal: {
@@ -8680,7 +8740,9 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           if (fusedCmp[b][i] >= 0) {
             const ir::Inst& cmp = fn.blocks[b].insts.at(static_cast<std::size_t>(fusedCmp[b][i]));
             emitIntCompareBranch(cg, placeOf(cmp.operands.at(0)), placeOf(cmp.operands.at(1)),
-                                 jccForCompare(static_cast<ir::CmpOp>(cmp.imm)), onTrue, onFalse);
+                                 jccForCompare(static_cast<ir::CmpOp>(cmp.imm)), onTrue, onFalse,
+                                 foldedOperandAt(cmp.operands.at(0)),
+                                 foldedOperandAt(cmp.operands.at(1)));
             break;
           }
           // A proven `bool` needs only its payload: the truthiness rule's two

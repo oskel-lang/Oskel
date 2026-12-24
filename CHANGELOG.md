@@ -575,6 +575,22 @@ may change between minor versions.
   binder and not the other's.
 
 ### Changed
+- **The IR emitter folds a single-use `int` constant into its reader.** A value
+  with no register home keeps its `(tag, payload)` pair in a frame slot, so a
+  `ConstInt` cost two stores at its definition and two loads at its use: a
+  literal `i * 2` in a hot loop paid eight memory operations per turn for a
+  number the instruction encodes. `emitIrBody` now computes the same fold the
+  bytecode emitter applies to a `LOADK`, expressed over SSA -- the value is a
+  `ConstInt`, it has exactly one use, and that use is an `Add`/`Sub`/`Mul` or a
+  comparison -- skips the constant's emission, and hands the reader a
+  `FoldedOperand`, which `emitIntArith`/`emitIntCompare`/`emitIntCompareBranch`
+  already knew how to answer with `add $imm`/`sub $imm`/`imul $imm`/`cmp $imm`.
+  `arith`'s loop drops from 28 to 23 instructions and the row from 30.5 to
+  24.3 ms (median of 31, interleaved, IR against IR); `fib` goes from 11.8 to
+  10.4 ms. A constant read twice, returned as it stands,
+  passed as an argument, stored to a global or outside `imm32` keeps its slot,
+  and `tests/native_build_ir_const_fold.oskl` pins every one of those shapes on
+  the VM, the IR image and the bytecode image (docs/aot-ir.md §13.14).
 - **The IR emitter answers a branch with its comparison instead of a `bool`.**
   A lifted `Cmp` builds a tagged `Bool` (`setcc`/`movzx`, tag and payload
   stores) and the `CondBr` reading it runs the truthiness rule on the other

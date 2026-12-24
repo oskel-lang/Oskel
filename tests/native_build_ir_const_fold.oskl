@@ -1,0 +1,74 @@
+// An `int` constant whose only reader can take an immediate is not stored at
+// all (`docs/aot-ir.md` §13.15): the `ConstInt` disappears and the reader names
+// the value, so `x * 2` is `imul $2` instead of a tag and a payload loaded from
+// a slot. Every shape below is compared with the VM by
+// `oskel.build_binary_ir_const_fold`, and the twin image built by the bytecode
+// emitter (`OSKEL_BYTECODE_EMIT`) must print the same text.
+//
+// The refusals matter as much as the folds: a constant read twice, one read as
+// a value rather than by an arithmetic instruction, one returned as it stands
+// and one outside `imm32` must all keep the answer right, so a mis-compile
+// shows up as a diff rather than as a silently wrong number.
+
+var counter: int = 0;
+
+fn scaled(x: int): int {
+  // The right operand of each shape is the folded one.
+  return x * 2 + 1;
+}
+
+fn shiftedLeft(x: int): int {
+  // A constant on the left: the reader materializes it, then reads `x`.
+  return 1 + x * 3;
+}
+
+fn mixed(x: int): int {
+  // `k` is read twice, so it keeps its slot; the literals fold.
+  let k: int = 3;
+  return x + k + k - 2;
+}
+
+fn wide(x: int): int {
+  // Past `imm32`, so the reader loads the value into a register first.
+  return x + 4294967296;
+}
+
+fn negative(x: int): int {
+  return x + -3;
+}
+
+fn compared(x: int): int {
+  var hits: int = 0;
+  if (x > 5) { hits = hits + 1; }
+  if (x == 7) { hits = hits + 10; }
+  if (5 < x) { hits = hits + 100; }
+  if (x < 4294967296) { hits = hits + 1000; }
+  return hits;
+}
+
+fn counter7(): int {
+  return 7;
+}
+
+fn identity(value: int): int {
+  return value;
+}
+
+fn main(): void {
+  print(scaled(4), shiftedLeft(2), mixed(10), wide(1), negative(5));
+  print(compared(6), compared(7), compared(4), compared(1));
+  print(counter7(), identity(2));
+  // A constant read by a call argument, by a global store and by a `print`.
+  counter = 42;
+  print(counter, identity(9), print(1, 2));
+  // A constant inside an interpolation: the helper reads the value.
+  print("n=${5}");
+  var total: int = 0;
+  for i in 0..5 {
+    total = total + i * 4;
+  }
+  print(total);
+  print(true, !false);
+}
+
+main();

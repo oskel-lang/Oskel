@@ -1364,6 +1364,63 @@ comparison, two `double`s (the helper), string equality, a nested branch, a
 `for` header and a ternary. The refusals print the same text as the fusions, so
 a mis-compile shows up as a diff instead of a silently wrong answer.
 
+### 13.14 A constant its only reader takes, as landed
+
+§13.12's second cost is that every intermediate is *materialized*: a value with
+no home keeps its `(tag, payload)` pair in a frame slot, so a `ConstInt` costs
+two stores at its definition and two loads at its use, and a literal
+`i * 2` in a hot loop paid eight memory operations per turn for a number the
+instruction encodes. The bytecode emitter already refuses to store such a
+constant (`LOADK` whose only consumer is `ADD`/`SUB`/`MUL`/a comparison is not
+emitted, §13.7); the IR emitter now makes the same trade, expressed over SSA.
+
+`emitIrBody` computes, once per function and beside `fusedCmp`:
+
+* **`folded[v]`** -- the value is a `ConstInt`, it has exactly **one** use
+  (`useCount == 1`), and that use is a `Bin` of `Add`/`Sub`/`Mul` or a `Cmp`.
+  Anything else -- a second reader, a call argument, a `Ret`, a `SetGlobal`, a
+  `Store` through an address -- keeps the constant in its slot, because the
+  slot must still hold it;
+* **`foldedValue[v]`** -- its payload.
+
+Three places consume it, and they are the same three the bytecode fold feeds:
+
+* `case ir::Op::ConstInt` skips its emission entirely when the value is folded;
+* `Bin`/`Cmp` pass `FoldedOperand{lhs,rhs}` to `emitIntArith`/`emitIntCompare`,
+  which already knew how to answer with `add $imm` / `sub $imm` / `imul $imm` /
+  `cmp $imm` and to materialize the constant on the helper's path (so a
+  `"a" + 1` or a `double + 1` keeps its answer);
+* the fused branch of §13.13 passes them to `emitIntCompareBranch`, which folds
+  its right operand into `cmp $imm` directly -- the `while (i < 20000000)`
+  header is one `cmp` instead of two loads and a compare.
+
+Measured on `benchmarks/arith.oskl` against the commit this pass was written on
+(median of 31 runs, interleaved, `oskel build` on the IR path): the loop from
+its header to the back edge goes from **28 to 23** instructions, the row from
+**30.5 to 24.3 ms**, and `fib` from **11.8 to 10.4 ms**. The gain is smaller
+than the fold's first measurement (51.3 -> 24.9 ms) because that one was taken
+before #1472 narrowed the integer fast paths: the surrounding code had already
+absorbed part of the traffic this pass removes.
+
+The `oskel-aot` column of `docs/benchmarks.md` is not this one -- `run.py`
+pins `OSKEL_BYTECODE_EMIT=1` there so the column means one emitter (PHASE
+#1473), and this pass lives in the IR emitter. The numbers above are IR against
+IR, which is where the pass can be seen.
+
+What is left is the loop-carried pair: `acc` and `i` are still written to their
+slots at the back edge and reloaded at the header, and the value of every
+arithmetic result is copied from the answer pair into its home register. That is
+§13.12's item 2 -- the call-free region rule over a pool that keeps the body
+chain too -- and the boxed layout that makes each value a pair.
+
+`tests/native_build_ir_const_fold.oskl` pins both halves on the VM, the IR image
+and the bytecode image: `x * 2 + 1`, a constant on the left (`1 + x * 3`), one
+read twice (`x + k + k`, which keeps its slot), one past `imm32`
+(`x + 4294967296`, materialized in a register), a negative one, the four
+comparison shapes including `5 < x` and a `cmp $imm` whose constant does not
+fit, a constant returned as it stands, one passed as a call argument, one
+stored to a global and one interpolated into a string.
+
 
 ## 14. Dumping the IR (`--emit-ir`)
 
