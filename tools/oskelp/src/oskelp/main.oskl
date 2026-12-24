@@ -7,6 +7,7 @@
 
 import oskelp.arguments as cli;
 import oskelp.commands as commands;
+import oskelp.project as project;
 
 // The engine version this program reports. CMake fails configure when this
 // constant and `include/version.h` disagree.
@@ -23,6 +24,9 @@ fn _usageLines(): array {
   lines.push("             [--manifest-path <file>]");
   lines.push("  oskelp add <name> --path <path> [--version <v>] [--package <name>]");
   lines.push("             [--manifest-path <file>]");
+  lines.push("  oskelp add <name> --git <url> [--rev <rev> | --tag <tag> |");
+  lines.push("             --branch <branch>] [--version <v>] [--package <name>]");
+  lines.push("             [--manifest-path <file>]");
   lines.push("  oskelp add --path <path> [--version <v>] [--package <name>]");
   lines.push("             [--manifest-path <file>]");
   lines.push("  oskelp remove <name> [--package <name>] [--manifest-path <file>]");
@@ -32,6 +36,8 @@ fn _usageLines(): array {
   lines.push("  oskelp update [<name>] [--precise <version>]");
   lines.push("                [--manifest-path <file>]");
   lines.push("  oskelp outdated [--manifest-path <file>]");
+  lines.push("  oskelp search [<text>] [--manifest-path <file>]");
+  lines.push("  oskelp info <name> [--manifest-path <file>]");
   lines.push("  oskelp build [--target <name>] [--mode <name>] [--linker host|own]");
   lines.push("               [--emit-object | --emit-shared] [--emit-header <file>]");
   lines.push("               [--verbose] [--locked] [--package <name>]");
@@ -59,21 +65,31 @@ fn _usageLines(): array {
   lines.push("  -v, --version   show the version");
   lines.push("");
   lines.push("`oskelp add` and `oskelp remove` edit oskel.toml in place and refresh");
-  lines.push("oskel.lock and .oskel/deps. `add` takes `--path` for a path dependency or");
-  lines.push("`--version <requirement>` for one from the registry named by");
-  lines.push("OSKEL_REGISTRY; without `--version` it uses the latest published release");
+  lines.push("oskel.lock and .oskel/deps. `add` takes `--path` for a path dependency,");
+  lines.push("`--git <url>` for a Git repository (optionally `--rev`, `--tag` or");
+  lines.push("`--branch`), or `--version <requirement>` for one from the registry named");
+  lines.push("by OSKEL_REGISTRY; without `--version` it uses the latest published release");
   lines.push("and writes a caret requirement. `oskelp publish` copies the package to");
   lines.push("that registry; `oskelp yank` hides a published version from new");
   lines.push("selections without deleting it (an existing lockfile pin keeps working).");
   lines.push("`oskelp update` re-resolves every package, or only <name>,");
-  lines.push("and rewrites oskel.lock; `--precise <version>` pins that registry package");
-  lines.push("to one version. `oskelp outdated` prints the available registry updates.");
+  lines.push("and rewrites oskel.lock; a Git dependency is cloned under .oskel/git and");
+  lines.push("pinned by commit, and update moves that pin. `--precise <version>` pins");
+  lines.push("that registry package to one version. `oskelp outdated` prints the");
+  lines.push("available registry updates. OSKEL_REGISTRY may be a Git repository;");
+  lines.push("oskelp clones it under .oskel/registry and refreshes it for add, update,");
+  lines.push("outdated, search and info. `oskelp search [<text>]` lists packages and");
+  lines.push("`oskelp info <name>` lists every published version. A Git registry is");
+  lines.push("read-only: publish and yank need a local directory.");
   lines.push("`oskelp build` compiles the project's entry point to a native binary;");
   lines.push("`oskelp run` runs it on the VM unless --native is given. Both resolve the");
   lines.push("dependencies in oskel.toml and materialise them under .oskel/deps.");
-  lines.push("`--linker own` emits a relocatable object and closes it with oskelld, the");
-  lines.push("project's own linker, for a hosted image; `--emit-object` stops at the");
-  lines.push("object, which a C program links against. `--emit-shared` closes that");
+  lines.push("A build is hosted by default; --mode freestanding (or an explicit");
+  lines.push("--target) keeps the engine's own default. On x86-64 the default linker");
+  lines.push("emits an object and closes it with oskelld, falling back to the host");
+  lines.push("linker when the own linker cannot close the image. `--linker own` forces");
+  lines.push("the project's linker, `--linker host` forces the C compiler; --emit-object");
+  lines.push("stops at the object, which a C program links against. --emit-shared closes");
   lines.push("object into a shared library and `--emit-header <file>` writes its C");
   lines.push("header. `--verbose` echoes the compiler and linker command lines and");
   lines.push("reports the phases and their inputs.");
@@ -82,7 +98,7 @@ fn _usageLines(): array {
   lines.push("target/<name>; --emit-object and --emit-shared choose another artifact");
   lines.push("from that same profile.");
   lines.push("`oskelp test --native` and `oskelp bench --native` report each compile");
-  lines.push("and accept `--linker own`, like a project build.");
+  lines.push("and use the same linker choice as a project build.");
   lines.push("`oskelp bench` runs the programs under benches/ and reports their best");
   lines.push("wall-clock time; --iterations repeats each one before the best is kept.");
   lines.push("`oskelp fmt` rewrites every .oskl file in the package (src/, tests/,");
@@ -224,22 +240,47 @@ fn _emit(command: string, parsed: map, linker: string): string {
   return emit;
 }
 
-// A relocatable object, a shared library and the own linker need a hosted
-// image: a freestanding image is closed by the emitter and has no linker. An
-// unspecified mode becomes `hosted` for them, so `--linker own`,
-// `--emit-object` and `--emit-shared` work with no mode flag.
+// A host build is the default: `oskelp build` is a package manager for host
+// programs, while `--mode freestanding` and an explicit `--target` keep the
+// engine's own default. A relocatable object, a shared library and the own
+// linker also need a hosted image, because a freestanding image is closed by
+// the emitter and has no linker.
 fn _hostedMode(command: string, parsed: map, linker: string, emit: string): string {
   var mode = cli.value(parsed, "mode");
-  let needsHost = linker == "own" || emit != "";
+  let needsHost = linker == "own" || linker == "auto" || emit != "";
+  if (mode == "" && cli.value(parsed, "target") == "") {
+    mode = "hosted";
+  }
   if (needsHost && mode == "") {
     mode = "hosted";
   }
   if (needsHost && mode != "hosted") {
-    let option = emit == "object" ? "--emit-object" : (emit == "shared" ? "--emit-shared" : "--linker own");
+    let option = emit == "object" ? "--emit-object" : (emit == "shared" ? "--emit-shared" : "--linker ${linker}");
     eprint("oskelp ${command}: '${option}' requires '--mode hosted'");
     exit(64);
   }
   return mode;
+}
+
+// The own linker is the default when the host is x86-64 and the request did
+// not name a target, a freestanding mode or another linker. `auto` falls back
+// to the host linker, so a program that needs the UI/TLS bundle still builds.
+fn _autoLinker(parsed: map, linker: string, emit: string): string {
+  if (linker != "" || emit != "") {
+    return linker;
+  }
+  if (cli.value(parsed, "target") != "") {
+    return linker;
+  }
+  let mode = cli.value(parsed, "mode");
+  if (mode != "" && mode != "hosted") {
+    return linker;
+  }
+  let host = project.hostTarget();
+  if (host == "linux-x64" || host == "windows-x64" || host == "macos-x64") {
+    return "auto";
+  }
+  return linker;
 }
 
 // A command that takes no positional argument rejects the first one, and the
@@ -271,18 +312,32 @@ if (command == "new") {
   let vcs = cli.value(parsed, "vcs") == "" ? "git" : cli.value(parsed, "vcs");
   code = commands.commandInit(cli.positional(parsed, 0), cli.value(parsed, "name"), vcs);
 } else if (command == "add") {
-  let parsed = _parsed("add", arguments, ["path", "version", "package", "manifest-path"],
-  ["help", "path", "version", "package", "manifest-path"], "unknown");
+  let parsed = _parsed("add", arguments,
+  ["path", "git", "rev", "tag", "branch", "version", "package", "manifest-path"],
+  ["help", "path", "git", "rev", "tag", "branch", "version", "package", "manifest-path"],
+  "unknown");
   if (len(parsed.positionals) > 1) {
     eprint("oskelp add: a single dependency name is expected");
     exit(64);
   }
-  if (len(parsed.positionals) == 0 && cli.value(parsed, "path") == "") {
-    eprint("oskelp add: a dependency name or --path is required");
+  if (len(parsed.positionals) == 0 && cli.value(parsed, "path") == ""
+  && cli.value(parsed, "git") == "") {
+    eprint("oskelp add: a dependency name, --path or --git is required");
+    exit(64);
+  }
+  if (cli.value(parsed, "path") != "" && cli.value(parsed, "git") != "") {
+    eprint("oskelp add: --path and --git are mutually exclusive");
+    exit(64);
+  }
+  if (cli.value(parsed, "git") == ""
+  && (cli.value(parsed, "rev") != "" || cli.value(parsed, "tag") != ""
+  || cli.value(parsed, "branch") != "")) {
+    eprint("oskelp add: --rev, --tag and --branch need --git");
     exit(64);
   }
   code = commands.commandAdd(cli.positional(parsed, 0), cli.value(parsed, "path"),
-  cli.value(parsed, "version"), _manifestPath(parsed),
+  cli.value(parsed, "git"), cli.value(parsed, "version"), cli.value(parsed, "rev"),
+  cli.value(parsed, "tag"), cli.value(parsed, "branch"), _manifestPath(parsed),
   cli.value(parsed, "package"));
 } else if (command == "remove") {
   let parsed = _parsed("remove", arguments, ["package", "manifest-path"],
@@ -348,30 +403,48 @@ if (command == "new") {
   }
   _noPositionals("outdated", parsed);
   code = commands.commandOutdated(_manifestPath(parsed));
+} else if (command == "search") {
+  let parsed = _parsed("search", arguments, ["manifest-path"],
+  ["help", "manifest-path"], "unknown");
+  if (len(parsed.positionals) > 1) {
+    eprint("oskelp search: a single search text is expected");
+    exit(64);
+  }
+  code = commands.commandSearch(_manifestPath(parsed), cli.positional(parsed, 0));
+} else if (command == "info") {
+  let parsed = _parsed("info", arguments, ["manifest-path"],
+  ["help", "manifest-path"], "unknown");
+  if (len(parsed.positionals) != 1) {
+    eprint("oskelp info: a package name is required");
+    exit(64);
+  }
+  code = commands.commandInfo(_manifestPath(parsed), cli.positional(parsed, 0));
 } else if (command == "build") {
   let parsed = _parsed("build", arguments,
   ["target", "mode", "linker", "package", "manifest-path", "emit-header"],
   ["help", "locked", "verbose", "target", "mode", "linker", "emit-object",
   "emit-shared", "emit-header", "package", "manifest-path"], "unexpected");
   _noPositionals("build", parsed);
-  let linker = _linker("build", parsed);
-  let emit = _emit("build", parsed, linker);
+  let requested = _linker("build", parsed);
+  let emit = _emit("build", parsed, requested);
+  let linker = _autoLinker(parsed, requested, emit);
   let mode = _hostedMode("build", parsed, linker, emit);
   code = commands.commandBuild(_manifestPath(parsed), cli.value(parsed, "target"),
   mode, parsed.flags.has("locked"),
   cli.value(parsed, "package"),
   commands.buildRequest(linker, emit, cli.value(parsed, "emit-header"),
-  parsed.flags.has("verbose")));
+  parsed.flags.has("verbose"), false));
 } else if (command == "run") {
   let parsed = _parsed("run", arguments, ["target", "mode", "linker", "package", "manifest-path"],
   ["help", "locked", "native", "verbose", "target", "mode", "linker",
   "package", "manifest-path"],
   "rest");
-  let linker = _linker("run", parsed);
-  if (linker != "" && !parsed.flags.has("native")) {
+  let requested = _linker("run", parsed);
+  if (requested != "" && !parsed.flags.has("native")) {
     eprint("oskelp run: '--linker' requires '--native'");
     exit(64);
   }
+  let linker = _autoLinker(parsed, requested, "");
   let mode = _hostedMode("run", parsed, linker, "");
   // A positional before `--` is the program's too, and in the order it was
   // written: everything after `--` follows.
@@ -386,7 +459,7 @@ if (command == "new") {
   cli.value(parsed, "target"), mode,
   parsed.flags.has("locked"), extra,
   cli.value(parsed, "package"),
-  commands.buildRequest(linker, "", "", parsed.flags.has("verbose")));
+  commands.buildRequest(linker, "", "", parsed.flags.has("verbose"), true));
 } else if (command == "check") {
   let parsed = _parsed("check", arguments, ["target", "mode", "package", "manifest-path"],
   ["help", "locked", "target", "mode", "package", "manifest-path"],
@@ -399,11 +472,12 @@ if (command == "new") {
   ["target", "mode", "linker", "package", "manifest-path"],
   ["help", "locked", "native", "verbose", "target", "mode", "linker",
   "package", "manifest-path"], "unexpected");
-  let linker = _linker("test", parsed);
-  if (linker != "" && !parsed.flags.has("native")) {
+  let requested = _linker("test", parsed);
+  if (requested != "" && !parsed.flags.has("native")) {
     eprint("oskelp test: '--linker' requires '--native'");
     exit(64);
   }
+  let linker = _autoLinker(parsed, requested, "");
   let mode = _hostedMode("test", parsed, linker, "");
   if (len(parsed.positionals) > 1) {
     eprint("oskelp test: a single filter is expected");
@@ -412,17 +486,18 @@ if (command == "new") {
   code = commands.commandTest(_manifestPath(parsed), cli.positional(parsed, 0),
   parsed.flags.has("native"), cli.value(parsed, "target"), mode,
   parsed.flags.has("locked"), cli.value(parsed, "package"),
-  commands.buildRequest(linker, "", "", parsed.flags.has("verbose")));
+  commands.buildRequest(linker, "", "", parsed.flags.has("verbose"), false));
 } else if (command == "bench") {
   let parsed = _parsed("bench", arguments,
   ["target", "mode", "linker", "package", "manifest-path", "iterations"],
   ["help", "locked", "native", "verbose", "target", "mode", "linker",
   "package", "manifest-path", "iterations"], "unexpected");
-  let linker = _linker("bench", parsed);
-  if (linker != "" && !parsed.flags.has("native")) {
+  let requested = _linker("bench", parsed);
+  if (requested != "" && !parsed.flags.has("native")) {
     eprint("oskelp bench: '--linker' requires '--native'");
     exit(64);
   }
+  let linker = _autoLinker(parsed, requested, "");
   let mode = _hostedMode("bench", parsed, linker, "");
   if (len(parsed.positionals) > 1) {
     eprint("oskelp bench: a single filter is expected");
@@ -440,7 +515,7 @@ if (command == "new") {
   code = commands.commandBench(_manifestPath(parsed), cli.positional(parsed, 0),
   parsed.flags.has("native"), cli.value(parsed, "target"), mode,
   parsed.flags.has("locked"), iterations, cli.value(parsed, "package"),
-  commands.buildRequest(linker, "", "", parsed.flags.has("verbose")));
+  commands.buildRequest(linker, "", "", parsed.flags.has("verbose"), false));
 } else if (command == "annotations") {
   let parsed = _parsed("annotations", arguments, ["package", "manifest-path", "output"],
   ["help", "package", "manifest-path", "output"], "unexpected");

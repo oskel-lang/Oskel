@@ -39,9 +39,11 @@ oskelp test           # unit tests for the scanner, the query parser and the sta
 oskelp run -- --help  # the development VM
 ```
 
-`target/osklog` is a self-contained image on Linux: `ldd` reports *not a dynamic
-executable*, and the file is about 0.95 MB. To build it directly, or to
-cross-compile:
+`oskelp build` produces a hosted image: on x86-64 the own linker closes it
+without a C toolchain, and it links the platform C library. The direct
+`oskel build` below keeps the freestanding default, which is a self-contained
+image on Linux (`ldd` reports *not a dynamic executable*). To build it
+directly, or to cross-compile:
 
 ```sh
 # Linux, freestanding (the default on Linux)

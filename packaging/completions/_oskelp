@@ -11,6 +11,8 @@
     'yank:hide a published version from new selections'
     'update:re-resolve dependencies and rewrite oskel.lock'
     'outdated:print registry updates'
+    'search:list registry packages'
+    'info:list published versions of a package'
     'build:compile the entry point'
     'run:run the program on the VM or natively'
     'check:check the project'
@@ -44,7 +46,7 @@
           _arguments '--name=[package name]:name:' '--vcs=[version control]:vcs:(none git)' '*:directory:_files -/'
           ;;
         add)
-          _arguments '--version=[version requirement]:requirement:' '--path=[path dependency]:directory:_files -/' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files' '*:dependency:'
+          _arguments '--version=[version requirement]:requirement:' '--path=[path dependency]:directory:_files -/' '--git=[Git repository URL]:url:' '--rev=[Git commit or revision]:revision:' '--tag=[Git tag]:tag:' '--branch=[Git branch]:branch:' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files' '*:dependency:'
           ;;
         remove)
           _arguments '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files' '*:dependency:'
@@ -60,6 +62,12 @@
           ;;
         outdated)
           _arguments '--manifest-path=[manifest]:file:_files'
+          ;;
+        search)
+          _arguments '--manifest-path=[manifest]:file:_files' '*:text:'
+          ;;
+        info)
+          _arguments '--manifest-path=[manifest]:file:_files' '*:package:'
           ;;
         build)
           _arguments "--target=[build target]:target:($targets)" '--mode=[link mode]:mode:(freestanding hosted)' '--linker=[linker]:linker:(host own)' '--emit-object[write a relocatable object]' '--emit-shared[write a shared library]' '--emit-header=[write the C header]:file:_files' '--verbose[echo the command lines and phases]' '--locked[require an unchanged oskel.lock]' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files'

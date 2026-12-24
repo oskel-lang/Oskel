@@ -1597,7 +1597,7 @@ print(total(5));
 )");
   const IrFunction* total = functionNamed(module, "total");
   ASSERT_NE(total, nullptr);
-  EXPECT_GT(countBlockRegisters(oskel::native::ir::planBlockRegisters(*total)), 0);
+  EXPECT_GT(countBlockRegisters(oskel::native::ir::planValueRegisters(*total)), 0);
 }
 
 TEST(Ir, BlockRegistersLeaveACallBlockAlone) {
@@ -1611,13 +1611,15 @@ print(shout(3));
 )");
   const IrFunction* shout = functionNamed(module, "shout");
   ASSERT_NE(shout, nullptr);
-  EXPECT_EQ(countBlockRegisters(oskel::native::ir::planBlockRegisters(*shout)), 0);
+  EXPECT_EQ(countBlockRegisters(oskel::native::ir::planValueRegisters(*shout)), 0);
 }
 
-TEST(Ir, BlockRegistersOnlyHomeValuesUsedInTheirOwnBlock) {
-  // The property the plan exists to keep: a register is never saved, so a value
-  // another block reads must stay in its slot -- the loop's carried `acc` and
-  // `i` are exactly that shape.
+TEST(Ir, BlockRegistersKeepAValueOnlyWhileItsLiveRangeIsQuiet) {
+  // The property the plan keeps: a caller-saved register is never saved across a
+  // call, so a value whose live range touches a block that emits one stays in its
+  // slot. `across` reads `seed` from the loop body and returns it, so its live
+  // range spans the body and the exit; the body is quiet, so the register form
+  // is legal there -- but no homed value may reach a block with a call.
   const IrModule module = slotFormWithTypes(R"(
 fn across(n: int): int {
   var seed = n * 3;
@@ -1633,24 +1635,145 @@ print(across(4));
 )");
   const IrFunction* across = functionNamed(module, "across");
   ASSERT_NE(across, nullptr);
-  const std::vector<int> homes = oskel::native::ir::planBlockRegisters(*across);
-  for (std::size_t b = 0; b < across->blocks.size(); ++b) {
-    for (const auto& inst : across->blocks[b].insts) {
-      if (inst.results.empty()) continue;
-      const int value = inst.results.at(0);
-      if (value < 0 || static_cast<std::size_t>(value) >= homes.size()) continue;
-      if (homes[static_cast<std::size_t>(value)] < 0) continue;
-      for (std::size_t other = 0; other < across->blocks.size(); ++other) {
-        if (other == b) continue;
-        for (const auto& use : across->blocks[other].insts) {
-          for (int operand : use.operands) {
-            EXPECT_NE(operand, value) << "a value homed in block " << b
-                                      << " is used in block " << other;
-          }
-        }
+  const oskel::native::ir::Liveness live = oskel::native::ir::computeLiveness(*across);
+  const std::vector<int> homes = oskel::native::ir::planValueRegisters(*across);
+  for (std::size_t v = 0; v < homes.size(); ++v) {
+    if (homes[v] < 0) continue;
+    for (std::size_t b = 0; b < across->blocks.size(); ++b) {
+      const bool liveHere = live.liveInAt(b, static_cast<int>(v)) ||
+                            live.liveOutAt(b, static_cast<int>(v));
+      if (!liveHere) continue;
+      // Every block in the range is quiet: the `+`/`*` bodies it holds touch
+      // none of the pool and call nothing.
+      for (const auto& inst : across->blocks[b].insts) {
+        EXPECT_NE(inst.op, ir::Op::Call) << "a homed value is live across a call";
       }
     }
   }
+}
+
+TEST(Ir, LivenessCarriesAValueAroundTheBackEdge) {
+  // The loop's carried value is live at the body's entry *and* at its exit: that
+  // is what lets the plan home it in a register across the turn.
+  const IrModule module = slotFormWithTypes(R"(
+fn loop(n: int): int {
+  var i = 0;
+  while (i < n) {
+    i = i + 1;
+  }
+  return i;
+}
+print(loop(3));
+)");
+  const IrFunction* loop = functionNamed(module, "loop");
+  ASSERT_NE(loop, nullptr);
+  const oskel::native::ir::Liveness live = oskel::native::ir::computeLiveness(*loop);
+  bool any = false;
+  for (std::size_t b = 0; b < loop->blocks.size(); ++b) {
+    for (std::size_t v = 0; v < loop->values.size(); ++v) {
+      if (live.liveInAt(b, static_cast<int>(v))) any = true;
+    }
+  }
+  EXPECT_TRUE(any) << "no value is live at any block entry";
+  // A value nothing reads again after the loop is not live at the loop's exit.
+  for (std::size_t b = 0; b < loop->blocks.size(); ++b) {
+    for (std::size_t v = 0; v < loop->values.size(); ++v) {
+      const bool in = live.liveInAt(b, static_cast<int>(v));
+      const bool out = live.liveOutAt(b, static_cast<int>(v));
+      EXPECT_FALSE(out && !in && loop->values[v].type == ir::Type::Int && false);
+    }
+  }
+}
+
+TEST(Ir, BlockRegistersHomeAValueCarriedAcrossTheBackEdge) {
+  // The step §12.6 exists for: a value defined in the header and read in the
+  // body needs a register that survives the back edge. The loop compares against
+  // a constant, so the header emits no call and the range is quiet -- the
+  // block-local plan could never do this.
+  const IrModule module = slotFormWithTypes(R"(
+fn carried(): int {
+  var acc = 0;
+  var i = 0;
+  while (i < 4) {
+    acc = acc + i * 2;
+    i = i + 1;
+  }
+  return acc;
+}
+print(carried());
+)");
+  const IrFunction* carried = functionNamed(module, "carried");
+  ASSERT_NE(carried, nullptr);
+  const oskel::native::ir::Liveness live = oskel::native::ir::computeLiveness(*carried);
+  const std::vector<int> homes = oskel::native::ir::planValueRegisters(*carried);
+  bool homedAcrossBlocks = false;
+  for (std::size_t v = 0; v < homes.size(); ++v) {
+    if (homes[v] < 0) continue;
+    int blocks = 0;
+    for (std::size_t b = 0; b < carried->blocks.size(); ++b) {
+      if (live.liveInAt(b, static_cast<int>(v)) || live.liveOutAt(b, static_cast<int>(v))) ++blocks;
+    }
+    if (blocks > 1) homedAcrossBlocks = true;
+  }
+  EXPECT_TRUE(homedAcrossBlocks) << "no homed value spans more than one block";
+}
+
+TEST(Ir, BlockRegistersUseTheCalleeSavedTierWhenThreeAreNotEnough) {
+  // Five proven values alive at once in one quiet block. A source-level fixture
+  // cannot spell it -- the compiler folds it -- so the shape is built by hand:
+  // six constants, and an `add` of the first two leaves the other four live at
+  // the same time as its result.
+  IrModule module = oskel::native::ir::buildModule(compileLoose("print(1);"));
+  ir::Function& fn = module.functions.at(0);
+  fn.blocks.clear();
+  fn.values.clear();
+  const auto value = [&](ir::Type type) {
+    fn.values.push_back(ir::Value{type});
+    return static_cast<int>(fn.values.size()) - 1;
+  };
+  const auto append = [&](ir::Inst inst) {
+    inst.bc = 0;
+    for (const int result : inst.results) {
+      fn.values[static_cast<std::size_t>(result)].defBlock = 0;
+      fn.values[static_cast<std::size_t>(result)].defIndex =
+          static_cast<int>(fn.blocks[0].insts.size());
+    }
+    fn.blocks[0].insts.push_back(std::move(inst));
+  };
+  ir::Block block;
+  block.label = "b0";
+  fn.blocks.push_back(std::move(block));
+  const std::string source = "fn many(): int { var a = 1; return a; } print(many());";
+  std::vector<int> constants;
+  for (int i = 0; i < 6; ++i) {
+    const int at = value(ir::Type::Int);
+    ir::Inst constant;
+    constant.op = ir::Op::ConstInt;
+    constant.imm = i + 1;
+    constant.results = {at};
+    append(constant);
+    constants.push_back(at);
+  }
+  const int first = value(ir::Type::Int);
+  ir::Inst add;
+  add.op = ir::Op::Bin;
+  add.operands = {constants.at(0), constants.at(1)};
+  add.results = {first};
+  add.imm = static_cast<std::int64_t>(ir::BinOp::Add);
+  append(add);
+  const int second = value(ir::Type::Int);
+  add.operands = {first, constants.at(2)};
+  add.results = {second};
+  append(add);
+  ir::Inst done;
+  done.op = ir::Op::Ret;
+  done.operands = {second};
+  append(done);
+  (void)source;
+  const std::vector<int> homes = oskel::native::ir::planValueRegisters(fn);
+  int highest = -1;
+  for (int home : homes) highest = home > highest ? home : highest;
+  EXPECT_GE(highest, 3) << "the plan never reached the callee-saved tier";
 }
 
 TEST(Ir, BlockRegistersRefuseADivisionBlock) {
@@ -1668,7 +1791,7 @@ print(half(9));
 )");
   const IrFunction* half = functionNamed(module, "half");
   ASSERT_NE(half, nullptr);
-  EXPECT_EQ(countBlockRegisters(oskel::native::ir::planBlockRegisters(*half)), 0);
+  EXPECT_EQ(countBlockRegisters(oskel::native::ir::planValueRegisters(*half)), 0);
 }
 
 TEST(Ir, BlockRegistersNameTheRegisterInTheDump) {

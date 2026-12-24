@@ -80,8 +80,8 @@ bool stmtAlwaysExits(const Stmt& stmt) {
 // A union is rejected because the runtime value may be the future branch.
 bool isFutureType(const TypeRef& type) {
   if (!type.isPresent()) return false;
-  if (type.name == "Future") return true;
-  for (const std::string& alternative : type.alternatives) {
+  if (type.name() == "Future") return true;
+  for (const std::string& alternative : type.alternatives()) {
     if (alternative == "Future") return true;
   }
   return false;
@@ -99,7 +99,7 @@ bool isTypeParameter(const std::string& name, const std::vector<std::string>& pa
 
 bool sameInferredType(const TypeRef& a, const TypeRef& b) {
   if (!a.isPresent() || !b.isPresent()) return true;
-  if (a.name != b.name || a.nullable != b.nullable || a.typeArgs.size() != b.typeArgs.size()) {
+  if (a.name() != b.name() || a.nullable != b.nullable || a.typeArgs.size() != b.typeArgs.size()) {
     return false;
   }
   for (std::size_t i = 0; i < a.typeArgs.size(); ++i) {
@@ -110,31 +110,31 @@ bool sameInferredType(const TypeRef& a, const TypeRef& b) {
 
 TypeRef substituteType(const TypeRef& type, const TypeBindings& bindings) {
   if (!type.isPresent()) return type;
-  auto bound = bindings.find(type.name);
+  auto bound = bindings.find(type.name());
   if (bound != bindings.end()) {
     TypeRef result = bound->second;
     result.nullable = result.nullable || type.nullable;
     return result;
   }
+  auto renamed = [&bindings](const std::string& name) {
+    auto replacement = bindings.find(name);
+    if (replacement == bindings.end() || !replacement->second.isPresent()) return name;
+    return replacement->second.name();
+  };
   TypeRef result = type;
   for (TypeRef& arg : result.typeArgs) arg = substituteType(arg, bindings);
-  for (std::string& alternative : result.alternatives) {
-    auto replacement = bindings.find(alternative);
-    if (replacement != bindings.end() && replacement->second.isPresent()) {
-      alternative = replacement->second.name;
+  if (result.isUnion()) {
+    std::vector<std::string> alternatives;
+    for (const std::string& alternative : result.alternatives()) {
+      alternatives.push_back(renamed(alternative));
     }
+    return TypeRef::unionOf(result.name(), std::move(alternatives), result.nullable);
   }
-  for (std::string& callbackParam : result.callbackParams) {
-    auto replacement = bindings.find(callbackParam);
-    if (replacement != bindings.end() && replacement->second.isPresent()) {
-      callbackParam = replacement->second.name;
-    }
-  }
-  if (!result.callbackReturn.empty()) {
-    auto replacement = bindings.find(result.callbackReturn);
-    if (replacement != bindings.end() && replacement->second.isPresent()) {
-      result.callbackReturn = replacement->second.name;
-    }
+  if (result.isCallback()) {
+    std::vector<std::string> params;
+    for (const std::string& param : result.callbackParams()) params.push_back(renamed(param));
+    const std::string returns = result.callbackReturn();
+    return TypeRef::callback(std::move(params), returns.empty() ? returns : renamed(returns));
   }
   return result;
 }
@@ -145,17 +145,17 @@ TypeRef substituteType(const TypeRef& type, const TypeBindings& bindings) {
 // substitution. Returns false when an already-bound parameter is contradicted.
 bool unifyType(const TypeRef& pattern, const TypeRef& actual,
                const std::vector<std::string>& typeParams, TypeBindings& bindings) {
-  if (!pattern.isPresent() || pattern.name == "any") return true;
-  if (isTypeParameter(pattern.name, typeParams)) {
-    if (!actual.isPresent() || actual.name == "nil") return true;
-    auto found = bindings.find(pattern.name);
+  if (!pattern.isPresent() || pattern.name() == "any") return true;
+  if (isTypeParameter(pattern.name(), typeParams)) {
+    if (!actual.isPresent() || actual.name() == "nil") return true;
+    auto found = bindings.find(pattern.name());
     if (found == bindings.end()) {
-      bindings[pattern.name] = actual;
+      bindings[pattern.name()] = actual;
       return true;
     }
     return sameInferredType(found->second, actual);
   }
-  if (!actual.isPresent() || pattern.name != actual.name ||
+  if (!actual.isPresent() || pattern.name() != actual.name() ||
       pattern.typeArgs.size() != actual.typeArgs.size()) {
     return true;
   }
@@ -1273,25 +1273,24 @@ bool isUpdateOp(Tok op) { return op == Tok::PlusPlus || op == Tok::MinusMinus; }
 // side collapses to unknown, which keeps untyped code unchecked. `nil` folds
 // into the nullable flag instead of becoming a member.
 TypeRef unionOf(const TypeRef& a, const TypeRef& b) {
-  if (!a.isPresent() || !b.isPresent() || a.name == "any" || b.name == "any") {
+  if (!a.isPresent() || !b.isPresent() || a.name() == "any" || b.name() == "any") {
     return TypeRef{};
   }
   if (a.isCallback() || b.isCallback()) return TypeRef{};
 
-  TypeRef result;
-  result.name = a.name == "nil" ? b.name : a.name;
-  result.nullable = a.nullable || b.nullable || a.name == "nil" || b.name == "nil";
-  result.alternatives = a.name == "nil" ? b.alternatives : a.alternatives;
-  auto push = [&result](const std::string& name) {
-    if (name.empty() || name == "nil" || name == result.name) return;
-    if (std::find(result.alternatives.begin(), result.alternatives.end(), name) ==
-        result.alternatives.end()) {
-      result.alternatives.push_back(name);
+  const bool aIsNil = a.name() == "nil";
+  const std::string primary = aIsNil ? b.name() : a.name();
+  std::vector<std::string> alternatives = aIsNil ? b.alternatives() : a.alternatives();
+  auto push = [&](const std::string& name) {
+    if (name.empty() || name == "nil" || name == primary) return;
+    if (std::find(alternatives.begin(), alternatives.end(), name) == alternatives.end()) {
+      alternatives.push_back(name);
     }
   };
   for (const std::string& member : a.members()) push(member);
   for (const std::string& member : b.members()) push(member);
-  return result;
+  const bool nullable = a.nullable || b.nullable || aIsNil || b.name() == "nil";
+  return TypeRef::unionOf(primary, std::move(alternatives), nullable);
 }
 
 }  // namespace
@@ -1598,7 +1597,7 @@ void Compiler::checkAssignable(const TypeRef& from, const TypeRef& to, const std
 // cannot drift apart.
 static std::string nullableHint(const TypeRef& to) {
   if (to.isUnion()) return "a nullable value is not allowed here (add '| nil' or '?')";
-  return "a nullable value is not allowed here (use '" + to.name + "?')";
+  return "a nullable value is not allowed here (use '" + to.name() + "?')";
 }
 
 // The assignment rule as a message ("" means the assignment is allowed). It
@@ -1607,24 +1606,24 @@ static std::string nullableHint(const TypeRef& to) {
 std::string Compiler::assignError(const TypeRef& from, const TypeRef& to,
                                   const std::string& context) const {
   if (!to.isPresent() || !from.isPresent()) return "";  // any / unknown
-  if (to.name == "any" || from.name == "any") return "";
+  if (to.name() == "any" || from.name() == "any") return "";
 
   // `void` is a return-only type: it is never a value, so nothing can be
   // stored into it and a `void` expression cannot be used where a value is
   // expected (PHASE 6.6 maps it to C's `void`).
-  if (to.name == "void") {
+  if (to.name() == "void") {
     return "cannot store a value into '" + describeType(to) + "' in " + context +
            ": 'void' is only a return type";
   }
-  if (from.name == "void") {
+  if (from.name() == "void") {
     return "cannot use a 'void' expression as a value in " + context;
   }
 
   // `nil` fits any nullable target, whatever its type. It is also the NULL of
   // the FFI pointer types, so it is assignable to `ptr`/`cstring` even when the
   // annotation is not written nullable (`native fn free(p: ptr); free(nil);`).
-  if (from.name == "nil") {
-    if (to.nullable || isPointerTypeName(to.name) || to.isCallback()) return "";
+  if (from.name() == "nil") {
+    if (to.nullable || isPointerTypeName(to.name()) || to.isCallback()) return "";
     return "cannot assign 'nil' to '" + describeType(to) + "' in " + context + ": " +
            nullableHint(to);
   }
@@ -1664,16 +1663,16 @@ std::string Compiler::assignError(const TypeRef& from, const TypeRef& to,
   // function is accepted, because the trampoline marshals the arguments at run
   // time against the declared signature. The exact arity/types are checked when
   // the callback is invoked, not here.
-  if (to.isCallback() && from.name == "function") return "";
-  if (from.isCallback() && to.name == "function") return "";
+  if (to.isCallback() && from.name() == "function") return "";
+  if (from.isCallback() && to.name() == "function") return "";
 
   // An enum is its own compile-time type (PHASE 6.9), although its value is an
   // `int` at run time. Only the same enum is assignable, so mixing two enums
   // -- or an enum and a plain int -- is a mistake the compiler can catch. The
   // value can be turned into an int explicitly with `int(...)`.
-  if (isEnumTypeName(from.name) || isEnumTypeName(to.name)) {
-    if (from.name == to.name) return "";
-    if (isEnumTypeName(from.name) && isEnumTypeName(to.name)) {
+  if (isEnumTypeName(from.name()) || isEnumTypeName(to.name())) {
+    if (from.name() == to.name()) return "";
+    if (isEnumTypeName(from.name()) && isEnumTypeName(to.name())) {
       return "cannot assign '" + describeType(from) + "' to '" + describeType(to) + "' in " +
              context + ": different enum types";
     }
@@ -1681,7 +1680,7 @@ std::string Compiler::assignError(const TypeRef& from, const TypeRef& to,
            context + ": an enum value is not an int (convert it explicitly with 'int(...)')";
   }
 
-  if (from.name == to.name) {
+  if (from.name() == to.name()) {
     // A bare generic name is the unknown instantiation, like `any`; an explicit
     // one is checked argument by argument (`Box<int>` is not `Box<string>`).
     if (from.typeArgs.empty() || to.typeArgs.empty()) return "";
@@ -1701,15 +1700,15 @@ std::string Compiler::assignError(const TypeRef& from, const TypeRef& to,
   // A class instance is a plain map at run time, but its declared hierarchy is
   // still known: a child fits a base class and any interface its base (or the
   // child itself) implements. Method dispatch stays dynamic.
-  auto ancestors = classAncestors_.find(from.name);
+  auto ancestors = classAncestors_.find(from.name());
   if (ancestors != classAncestors_.end() &&
-      std::find(ancestors->second.begin(), ancestors->second.end(), to.name) !=
+      std::find(ancestors->second.begin(), ancestors->second.end(), to.name()) !=
           ancestors->second.end()) {
     return "";
   }
-  auto interfaces = classInterfaces_.find(from.name);
+  auto interfaces = classInterfaces_.find(from.name());
   if (interfaces != classInterfaces_.end() &&
-      std::find(interfaces->second.begin(), interfaces->second.end(), to.name) !=
+      std::find(interfaces->second.begin(), interfaces->second.end(), to.name()) !=
           interfaces->second.end()) {
     return "";
   }
@@ -1720,17 +1719,17 @@ std::string Compiler::assignError(const TypeRef& from, const TypeRef& to,
   // string to it would leave a dangling pointer once the string is collected.
   // Passing a string as a `cstring` *argument* is allowed instead, because the
   // string stays alive for the whole call (see `checkNativeCall`).
-  if (from.name == "cstring" && to.name == "ptr") return "";
+  if (from.name() == "cstring" && to.name() == "ptr") return "";
 
   // Every integer spelling is one numeric family at compile time (the runtime
   // holds an `int64`), so `int`, the fixed-width types, `uint` and `size_t`
   // are mutually assignable.
-  if (isIntegerTypeName(from.name) && isIntegerTypeName(to.name)) return "";
+  if (isIntegerTypeName(from.name()) && isIntegerTypeName(to.name())) return "";
 
   // Numeric widening follows Java: int -> float -> double. Narrowing
   // (double -> float, float -> int) is not implicit; use an explicit conversion.
-  if (isIntegerTypeName(from.name) && (to.name == "float" || to.name == "double")) return "";
-  if (from.name == "float" && to.name == "double") return "";
+  if (isIntegerTypeName(from.name()) && (to.name() == "float" || to.name() == "double")) return "";
+  if (from.name() == "float" && to.name() == "double") return "";
 
   return "cannot assign '" + describeType(from) + "' to '" + describeType(to) + "' in " +
          context;
@@ -1743,7 +1742,7 @@ std::string Compiler::assignError(const TypeRef& from, const TypeRef& to,
 // `cstring` binding (see `checkAssignable`).
 void Compiler::checkArgumentAssignable(const TypeRef& argument, const TypeRef& param,
                                        const std::string& context, int line, int col) {
-  if (param.name == "cstring" && argument.name == "string" && !argument.nullable) return;
+  if (param.name() == "cstring" && argument.name() == "string" && !argument.nullable) return;
   checkAssignable(argument, param, context, line, col);
 }
 
@@ -2191,13 +2190,13 @@ void Compiler::checkFieldAssign(const MemberExpr& member, const AssignExpr& assi
     checkUnionMember(objectType, member.name, assign.target->line, assign.target->col);
     return;
   }
-  auto found = classDefs_.find(objectType.name);
+  auto found = classDefs_.find(objectType.name());
   if (found == classDefs_.end()) return;
   for (const StructField& field : found->second) {
     if (field.name != member.name) continue;
     if (field.type.isPresent()) {
       checkAssignable(inferExprType(*assign.value), field.type,
-                      "field '" + member.name + "' of class '" + objectType.name + "'",
+                      "field '" + member.name + "' of class '" + objectType.name() + "'",
                       assign.value->line, assign.value->col);
     }
     return;
@@ -2206,11 +2205,11 @@ void Compiler::checkFieldAssign(const MemberExpr& member, const AssignExpr& assi
   // replace it with any value and the method would vanish in silence. The
   // replacement must be a function of the declared arity: a method's body reads
   // its parameters positionally, so a different count is a latent crash.
-  auto methods = classMethodDefs_.find(objectType.name);
+  auto methods = classMethodDefs_.find(objectType.name());
   if (methods == classMethodDefs_.end()) return;
   for (const ClassMethodSig& method : methods->second) {
     if (method.name != member.name) continue;
-    checkMethodReassign(objectType.name, method, assign);
+    checkMethodReassign(objectType.name(), method, assign);
     return;
   }
   // Not a declared field: a class instance is a map, so adding a new key is
@@ -2220,8 +2219,8 @@ void Compiler::checkFieldAssign(const MemberExpr& member, const AssignExpr& assi
   // real one keeps returning its old value, so it is reported as a warning.
   std::string closest = closestDeclaredName(member.name, found->second);
   if (!closest.empty()) {
-    warn("'" + member.name + "' is not a field of class '" + objectType.name + "' (did you mean '" +
-             closest + "'?); the assignment adds a new key",
+    warn("'" + member.name + "' is not a field of class '" + objectType.name() +
+             "' (did you mean '" + closest + "'?); the assignment adds a new key",
          assign.target->line, assign.target->col, diag::kNoSuchField);
   }
 }
@@ -2284,7 +2283,7 @@ void Compiler::checkMethodReassign(const std::string& className, const ClassMeth
   // rejected.
   TypeRef valueType = inferExprType(*assign.value);
   if (!valueType.isPresent() || valueType.nullable || valueType.isUnion()) return;
-  if (valueType.name == "function") return;
+  if (valueType.name() == "function") return;
   fail("cannot assign '" + describeType(valueType) + "' to " + context +
            ": a method is a function and would stop being callable",
        assign.value->line, assign.value->col, diag::kNotAssignable);
@@ -2307,7 +2306,7 @@ void Compiler::checkMethodArity(const ClassMethodSig& method, const std::vector<
 
 bool Compiler::memberTypeOf(const TypeRef& receiver, const std::string& name, TypeRef& type,
                             bool closedAggregate) const {
-  const std::string& owner = receiver.name;
+  const std::string& owner = receiver.name();
   // An open owner answers any name: a map stores keys under any spelling, `any`
   // is the dynamic type, and a name this module does not declare (an imported
   // class) is a type the compiler cannot see into, so it is not guessed at.
@@ -2376,7 +2375,7 @@ TypeRef Compiler::checkUnionMember(const TypeRef& receiver, const std::string& n
   // The result is typed only when every alternative agrees on it; otherwise the
   // caller keeps the unknown type it had before.
   for (const TypeRef& type : types) {
-    if (!type.isPresent() || type.name != types.front().name) return TypeRef{};
+    if (!type.isPresent() || type.name() != types.front().name()) return TypeRef{};
   }
   return types.front();
 }
@@ -2393,10 +2392,9 @@ TypeRef Compiler::checkBuiltinMember(const TypeRef& receiver, const std::string&
 TypeRef Compiler::inferExprType(const Expr& expr) const {
   DepthGuard guard(*this);
   if (const auto* literal = std::get_if<LiteralExpr>(&expr.node)) {
-    TypeRef type;
-    type.name = literal->value.typeName();  // "nil" for a nil literal
-    type.nullable = literal->value.isNil();
-    return type;
+    // `typeName()` answers "nil" for a nil literal, which is also the nullable
+    // spelling the checker narrows on.
+    return TypeRef{literal->value.typeName(), literal->value.isNil()};
   }
   // `x++`/`++x` yield the target's type: the update adds one to it, so a
   // numeric target keeps its numeric type.
@@ -2552,8 +2550,8 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
       if (!objectType.isPresent()) return TypeRef{};
       if (objectType.isUnion()) {
         checkUnionMember(objectType, engineMemberName(member->name), expr.line, expr.col);
-      } else if (lookupAggregateFields(objectType.name) == nullptr) {
-        checkBuiltinMember(TypeRef{objectType.name, false}, engineMemberName(member->name),
+      } else if (lookupAggregateFields(objectType.name()) == nullptr) {
+        checkBuiltinMember(TypeRef{objectType.name(), false}, engineMemberName(member->name),
                            expr.line, expr.col);
       }
       return TypeRef{};
@@ -2571,11 +2569,11 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
     if (objectType.isUnion()) {
       return checkUnionMember(objectType, engineMemberName(member->name), expr.line, expr.col);
     }
-    if (const auto* fields = lookupAggregateFields(objectType.name)) {
+    if (const auto* fields = lookupAggregateFields(objectType.name())) {
       for (const StructField& field : *fields) {
         if (field.name != member->name) continue;
         TypeRef fieldType = field.type;
-        auto typeParams = structTypeParams_.find(objectType.name);
+        auto typeParams = structTypeParams_.find(objectType.name());
         if (typeParams != structTypeParams_.end() &&
             typeParams->second.size() == objectType.typeArgs.size()) {
           TypeBindings bindings;
@@ -3116,7 +3114,7 @@ void Compiler::hoistBlockFunctions(const BlockStmt& block) {
           // A `void` initializer has no value, so the binding stays untyped
           // (mirrors `compileLet`); otherwise a hoisted closure reading it
           // would see a bogus `void` type.
-          if (type.name == "void") type = TypeRef{};
+          if (type.name() == "void") type = TypeRef{};
         }
         blockTypes[let->name] = type;
         blockImmutable[let->name] = let->kind != Tok::Var;
@@ -3299,7 +3297,7 @@ void Compiler::compileLet(const LetStmt& s) {
     TypeRef inferred = inferExprType(*s.init);
     if (declared.isPresent()) {
       checkAssignable(inferred, declared, "'" + s.name + "'", s.init->line, s.init->col);
-    } else if (inferred.isPresent() && inferred.name != "nil" && inferred.name != "void") {
+    } else if (inferred.isPresent() && inferred.name() != "nil" && inferred.name() != "void") {
       // `let x = nil` stays untyped, so a later `x = 5` is allowed. So does
       // `let x = voidNative();`: a void expression has no value to type.
       declared = inferred;
@@ -4276,16 +4274,16 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
     // among the module's exports. Both are compile-time facts, so they are
     // reported here rather than at link time.
     for (const Param& param : fn.params) {
-      if (!param.type.isPresent() || isExportTypeName(param.type.name)) continue;
+      if (!param.type.isPresent() || isExportTypeName(param.type.name())) continue;
       throw CompileError{"export fn '" + fn.name + "': parameter '" + param.name + "' has type '" +
-                             param.type.name +
+                             param.type.name() +
                              "', which a C caller cannot pass; an export takes int, double, "
                              "bool, cstring or ptr",
                          line, col, "export-fn-type"};
     }
-    if (fn.returnType.isPresent() && fn.returnType.name != "void" &&
-        !isExportReturnTypeName(fn.returnType.name)) {
-      throw CompileError{"export fn '" + fn.name + "': return type '" + fn.returnType.name +
+    if (fn.returnType.isPresent() && fn.returnType.name() != "void" &&
+        !isExportReturnTypeName(fn.returnType.name())) {
+      throw CompileError{"export fn '" + fn.name + "': return type '" + fn.returnType.name() +
                              "' cannot cross the C boundary; an export returns int, double, "
                              "bool, cstring or nothing",
                          line, col, "export-fn-type"};
@@ -4303,8 +4301,8 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
     }
     ExportedFunction entry;
     entry.name = fn.name;
-    entry.returnType = fn.returnType.isPresent() ? fn.returnType.name : std::string("void");
-    for (const Param& param : fn.params) entry.paramTypes.push_back(param.type.name);
+    entry.returnType = fn.returnType.isPresent() ? fn.returnType.name() : std::string("void");
+    for (const Param& param : fn.params) entry.paramTypes.push_back(param.type.name());
     bc_.exportedFns.push_back(std::move(entry));
   }
   int reg = allocReg();
@@ -4967,7 +4965,7 @@ ffi::TypeSpec Compiler::resolveTypeSpec(const TypeRef& type) {
     for (const StructField& field : definition->second) {
       ffi::FfiField resolved;
       resolved.name = field.name;
-      resolved.type = field.type.name;
+      resolved.type = field.type.name();
       if (structDefs_.find(resolved.type) != structDefs_.end()) {
         self(self, resolved.type, resolved.fields, stack);
       }
@@ -4977,11 +4975,11 @@ ffi::TypeSpec Compiler::resolveTypeSpec(const TypeRef& type) {
   };
   if (type.isCallback()) {
     spec.isCallback = true;
-    spec.callbackParams = type.callbackParams;
+    spec.callbackParams = type.callbackParams();
     // A callback parameter may name a struct by value (PHASE 7f.13). Resolve
     // it here so the runtime and the AOT backend see the same fields the
     // declaration named; a scalar keeps its spelling.
-    for (const std::string& paramName : type.callbackParams) {
+    for (const std::string& paramName : type.callbackParams()) {
       ffi::TypeSpec param;
       auto paramDef = structDefs_.find(paramName);
       if (!paramName.empty() && paramDef != structDefs_.end()) {
@@ -4996,7 +4994,7 @@ ffi::TypeSpec Compiler::resolveTypeSpec(const TypeRef& type) {
     // A callback return is usually a scalar, but it may name a struct
     // (PHASE 6.6): resolve the name to its field list so the runtime can build
     // the return `ffi_type`, exactly as a struct parameter does.
-    const std::string& returnName = type.callbackReturn;
+    const std::string& returnName = type.callbackReturn();
     auto returnDef = structDefs_.find(returnName);
     if (!returnName.empty() && returnName != "void" && returnDef != structDefs_.end()) {
       spec.callbackReturnsStruct = true;
@@ -5007,7 +5005,7 @@ ffi::TypeSpec Compiler::resolveTypeSpec(const TypeRef& type) {
     }
     return spec;
   }
-  const std::string& typeName = type.name;
+  const std::string& typeName = type.name();
   auto definition = structDefs_.find(typeName);
   if (typeName.empty() || definition == structDefs_.end()) {
     spec.scalarType = typeName;
@@ -5031,7 +5029,7 @@ void Compiler::compileReturn(const ReturnStmt& stmt) {
 
   int reg;
   if (stmt.value) {
-    if (currentReturnType_.isPresent() && currentReturnType_.name == "void") {
+    if (currentReturnType_.isPresent() && currentReturnType_.name() == "void") {
       fail("cannot return a value from a function declared to return 'void'; "
            "use a bare 'return;'",
            stmt.value->line, stmt.value->col);
@@ -5046,10 +5044,10 @@ void Compiler::compileReturn(const ReturnStmt& stmt) {
     }
     reg = compileExpr(*stmt.value);
   } else {
-    if (currentReturnType_.isPresent() && currentReturnType_.name != "any" &&
-        currentReturnType_.name != "void" && !currentReturnType_.nullable) {
+    if (currentReturnType_.isPresent() && currentReturnType_.name() != "any" &&
+        currentReturnType_.name() != "void" && !currentReturnType_.nullable) {
       fail("cannot return 'nil' from a function declared to return '" +
-               describeType(currentReturnType_) + "' (use '" + currentReturnType_.name + "?')",
+               describeType(currentReturnType_) + "' (use '" + currentReturnType_.name() + "?')",
            currentLine_, currentCol_);
     }
     reg = allocReg();
@@ -5081,9 +5079,9 @@ void Compiler::compileReturn(const ReturnStmt& stmt) {
 static TypeDesc toTypeDesc(const TypeRef& type) {
   TypeDesc desc;
   if (!type.isPresent()) return desc;
-  desc.name = type.name;
+  desc.name = type.name();
   desc.nullable = type.nullable;
-  desc.alternatives = type.alternatives;
+  desc.alternatives = type.alternatives();
   return desc;
 }
 
@@ -5499,24 +5497,23 @@ TypeRef Compiler::withoutNullability(const Expr& target, const NarrowingState& s
 TypeRef Compiler::complementFor(const Expr& target, const std::string& member,
                                 const NarrowingState& state) const {
   TypeRef current = narrowedTypeOf(target, state);
-  if (!current.isPresent() || current.name == "any") return TypeRef{};
+  if (!current.isPresent() || current.name() == "any") return TypeRef{};
   if (current.isUnion()) {
-    TypeRef result;
-    bool any = false;
+    std::string primary;
+    std::vector<std::string> alternatives;
     for (const std::string& alternative : current.members()) {
       if (alternative == member) continue;
-      if (!any) {
-        result.name = alternative;
-        any = true;
-      } else if (alternative != result.name) {
-        result.alternatives.push_back(alternative);
+      if (primary.empty()) {
+        primary = alternative;
+      } else if (alternative != primary) {
+        alternatives.push_back(alternative);
       }
     }
-    if (!any) return TypeRef{};
-    result.nullable = current.nullable && member != "nil";
-    return result;
+    if (primary.empty()) return TypeRef{};
+    const bool nullable = current.nullable && member != "nil";
+    return TypeRef::unionOf(primary, std::move(alternatives), nullable);
   }
-  if (current.name == member) {
+  if (current.name() == member) {
     // The only member is gone; all that can remain is `nil`.
     if (current.nullable && member != "nil") return TypeRef{"nil", false};
     return TypeRef{};
@@ -5718,7 +5715,7 @@ Compiler::ArenaShape Compiler::arenaShapeOf(const Expr& expr) const {
     LocalVar local;
     if (resolveLocal(variable->name, local)) {
       const TypeRef& type = local.type;
-      if (type.isPresent() && !type.isUnion() && isScalarTypeName(type.name)) {
+      if (type.isPresent() && !type.isUnion() && isScalarTypeName(type.name())) {
         return ArenaShape::Scalar;
       }
       return ArenaShape::Unknown;
@@ -5727,7 +5724,7 @@ Compiler::ArenaShape Compiler::arenaShapeOf(const Expr& expr) const {
     // the top level reads the same answer a loop in a function gets.
     TypeRef global;
     if (lookupGlobalType(variable->name, global) && global.isPresent() && !global.isUnion() &&
-        isScalarTypeName(global.name)) {
+        isScalarTypeName(global.name())) {
       return ArenaShape::Scalar;
     }
     return ArenaShape::Unknown;
@@ -6138,9 +6135,9 @@ void Compiler::compileForIn(const ForInStmt& s) {
   } else {
     const TypeRef iterableType = inferExprType(*s.iterable);
     if (iterableType.isPresent() && !iterableType.isUnion()) {
-      if (iterableType.name == "string" || iterableType.name == "map") {
+      if (iterableType.name() == "string" || iterableType.name() == "map") {
         itemType = TypeRef{"string"};
-      } else if (iterableType.name == "array" && !iterableType.typeArgs.empty()) {
+      } else if (iterableType.name() == "array" && !iterableType.typeArgs.empty()) {
         itemType = iterableType.typeArgs.front();
       }
     }
@@ -6205,9 +6202,9 @@ void Compiler::compileSwitch(const SwitchStmt& s) {
   // member appears (plus `nil` for a nullable enum). The check is static: an
   // enum value is an `int` at run time, so the engine cannot see the intent.
   const bool enumSubject = subjectType.isPresent() && !subjectType.isUnion() &&
-                           subjectType.name != "any" && isEnumTypeName(subjectType.name);
+                           subjectType.name() != "any" && isEnumTypeName(subjectType.name());
   const std::vector<EnumMember>* enumMembers =
-      enumSubject ? lookupEnumMembers(subjectType.name) : nullptr;
+      enumSubject ? lookupEnumMembers(subjectType.name()) : nullptr;
   std::unordered_set<std::string> coveredMembers;
   bool nilCovered = false;
   // A switch on a constant enum value (`switch (Color.RED)`) has only one
@@ -6250,19 +6247,17 @@ void Compiler::compileSwitch(const SwitchStmt& s) {
         if (const auto* name = std::get_if<VariableExpr>(&label->node)) {
           const EnumMember* member = checkCaseLabelName(name->name, line, col);
           if (member == nullptr) {
-            fail("a switch over enum '" + subjectType.name +
-                     "' must use its members (e.g. '" + subjectType.name + "." +
-                     name->name + "') as labels",
+            fail("a switch over enum '" + subjectType.name() + "' must use its members (e.g. '" +
+                     subjectType.name() + "." + name->name + "') as labels",
                  line, col);
           }
           auto owners = enumMemberOwners_.find(name->name);
-          const std::string owner =
-              (owners != enumMemberOwners_.end() && !owners->second.empty())
-                  ? owners->second.front()
-                  : subjectType.name;
-          if (owner != subjectType.name) {
+          const std::string owner = (owners != enumMemberOwners_.end() && !owners->second.empty())
+                                        ? owners->second.front()
+                                        : subjectType.name();
+          if (owner != subjectType.name()) {
             fail("case '" + owner + "." + name->name + "' is not a member of enum '" +
-                     subjectType.name + "'",
+                     subjectType.name() + "'",
                  line, col);
           }
           if (!coveredMembers.insert(name->name).second) {
@@ -6279,9 +6274,9 @@ void Compiler::compileSwitch(const SwitchStmt& s) {
             if (found == nullptr) {
               fail("enum '" + enumName + "' has no member '" + member->name + "'", line, col);
             }
-            if (enumName != subjectType.name) {
-              fail("case '" + enumName + "." + member->name +
-                       "' is not a member of enum '" + subjectType.name + "'",
+            if (enumName != subjectType.name()) {
+              fail("case '" + enumName + "." + member->name + "' is not a member of enum '" +
+                       subjectType.name() + "'",
                    line, col);
             }
             if (!coveredMembers.insert(member->name).second) {
@@ -6291,15 +6286,14 @@ void Compiler::compileSwitch(const SwitchStmt& s) {
             emitConstantMatch(found->value);
             continue;
           }
-          fail("a switch over enum '" + subjectType.name +
-                   "' must use its members (e.g. '" + subjectType.name + ".RED') as labels",
+          fail("a switch over enum '" + subjectType.name() + "' must use its members (e.g. '" +
+                   subjectType.name() + ".RED') as labels",
                line, col);
         }
         if (const auto* literal = std::get_if<LiteralExpr>(&label->node)) {
           if (literal->value.isNil()) {
             if (!subjectType.nullable) {
-              fail("case 'nil' is not possible: enum '" + subjectType.name +
-                       "' is not nullable",
+              fail("case 'nil' is not possible: enum '" + subjectType.name() + "' is not nullable",
                    line, col);
             }
             if (nilCovered) {
@@ -6314,12 +6308,11 @@ void Compiler::compileSwitch(const SwitchStmt& s) {
           }
         }
         if (std::holds_alternative<RangeExpr>(label->node)) {
-          fail("a switch over enum '" + subjectType.name +
-                   "' does not accept a range label",
+          fail("a switch over enum '" + subjectType.name() + "' does not accept a range label",
                line, col);
         }
-        fail("a switch over enum '" + subjectType.name +
-                 "' must use its members (e.g. '" + subjectType.name + ".RED') as labels",
+        fail("a switch over enum '" + subjectType.name() + "' must use its members (e.g. '" +
+                 subjectType.name() + ".RED') as labels",
              line, col);
       }
 
@@ -6369,14 +6362,13 @@ void Compiler::compileSwitch(const SwitchStmt& s) {
       }
     }
     if (needNil || !missing.empty()) {
-      std::string message =
-          "switch on enum '" + subjectType.name + "' is not exhaustive";
+      std::string message = "switch on enum '" + subjectType.name() + "' is not exhaustive";
       if (needNil) message += "; add 'case nil' for the nullable value";
       if (!missing.empty()) {
         message += needNil ? " and missing " : "; missing ";
         for (size_t i = 0; i < missing.size(); ++i) {
           if (i != 0) message += ", ";
-          message += "'" + subjectType.name + "." + missing[i] + "'";
+          message += "'" + subjectType.name() + "." + missing[i] + "'";
         }
       }
       fail(message, s.subject->line, s.subject->col);
@@ -6707,7 +6699,7 @@ void Compiler::checkMatchExhaustive(const Expr& subject, const std::vector<Match
 
   const int line = subject.line;
   const int col = subject.col;
-  const std::string subjectName = subjectType.isPresent() ? subjectType.name : std::string();
+  const std::string subjectName = subjectType.isPresent() ? subjectType.name() : std::string();
 
   auto missingMessage = [&](const std::vector<std::string>& missing) {
     std::string message = "match on ";
@@ -6722,19 +6714,19 @@ void Compiler::checkMatchExhaustive(const Expr& subject, const std::vector<Match
 
   // `bool` has two values, so the two literals cover it.
   if (subjectType.isPresent() && !subjectType.isUnion() && !subjectType.nullable &&
-      subjectType.name == "bool") {
+      subjectType.name() == "bool") {
     if (coveredTrue && coveredFalse) return;
     fail("match on 'bool' is not exhaustive; add 'case false' or a 'default' arm", line, col);
   }
 
   // An enum subject must cover every member, plus `nil` when it is nullable.
-  if (subjectType.isPresent() && !subjectType.isUnion() && subjectType.name != "any" &&
-      isEnumTypeName(subjectType.name)) {
+  if (subjectType.isPresent() && !subjectType.isUnion() && subjectType.name() != "any" &&
+      isEnumTypeName(subjectType.name())) {
     std::vector<std::string> missing;
-    if (const std::vector<EnumMember>* members = lookupEnumMembers(subjectType.name)) {
+    if (const std::vector<EnumMember>* members = lookupEnumMembers(subjectType.name())) {
       for (const EnumMember& member : *members) {
         if (coveredMembers.count(member.name) == 0) {
-          missing.push_back(subjectType.name + "." + member.name);
+          missing.push_back(subjectType.name() + "." + member.name);
         }
       }
     }
@@ -6746,7 +6738,7 @@ void Compiler::checkMatchExhaustive(const Expr& subject, const std::vector<Match
   // A union (or a nullable type) is exhaustive when every alternative has a
   // type pattern.
   std::vector<std::string> alternatives;
-  if (subjectType.isPresent() && subjectType.name != "any") {
+  if (subjectType.isPresent() && subjectType.name() != "any") {
     alternatives = subjectType.members();
   }
   const bool needsNil = subjectType.nullable;
@@ -7606,13 +7598,13 @@ int Compiler::compileAs(const AsExpr& cast, int line, int col) {
   const TypeRef source = inferExprType(*cast.operand);
   // A value the compiler already knows is the target needs no test: the check
   // could only succeed, and `any` is the one type that is never equal here.
-  if (source.isPresent() && !source.nullable && source.alternatives.empty() &&
-      source.name == cast.type.name) {
+  if (source.isPresent() && !source.nullable && source.alternatives().empty() &&
+      source.name() == cast.type.name()) {
     return value;
   }
   const int actual = compileHelperCall("type", {value}, line, col);
   const int expected = allocReg();
-  emit(OpCode::LOADK, expected, addString(cast.type.name));
+  emit(OpCode::LOADK, expected, addString(cast.type.name()));
   const int equal = allocReg();
   emit(OpCode::EQ, equal, actual, expected);
   const int passed = emitJump(OpCode::JMP_IF_TRUE, equal);
@@ -7621,7 +7613,7 @@ int Compiler::compileAs(const AsExpr& cast, int line, int col) {
   const int withActual = allocReg();
   emit(OpCode::ADD, withActual, prefix, actual);
   const int suffix = allocReg();
-  emit(OpCode::LOADK, suffix, addString("' to '" + cast.type.name + "'"));
+  emit(OpCode::LOADK, suffix, addString("' to '" + cast.type.name() + "'"));
   const int message = allocReg();
   emit(OpCode::ADD, message, withActual, suffix);
   compileHelperCall("panic", {message}, line, col);
@@ -7879,7 +7871,7 @@ int Compiler::compileMakeStatus(const std::string& kind, int value, int line, in
 // existing opcode or a helper call, so the three engines behave identically.
 int Compiler::compileAwait(const AwaitExpr& awaited, int line, int col) {
   TypeRef operandType = inferExprType(*awaited.operand);
-  if (operandType.isPresent() && operandType.name != "Future" && operandType.name != "any") {
+  if (operandType.isPresent() && operandType.name() != "Future" && operandType.name() != "any") {
     fail("'await' expects a Future, found '" + describeType(operandType) + "'", line, col);
   }
   currentLine_ = line;
@@ -8264,12 +8256,14 @@ int Compiler::compileExpr(const Expr& expr) {
               TypeRef receiver = inferExprType(*member.object);
               if (receiver.isUnion()) {
                 checkUnionMember(receiver, memberName, expr.line, expr.col);
-              } else if (receiver.isPresent() && lookupAggregateFields(receiver.name) == nullptr) {
+              } else if (receiver.isPresent() &&
+                         lookupAggregateFields(receiver.name()) == nullptr) {
                 // A builtin owner (`string`, `array`, `range`, `error`, a scalar)
                 // answers a fixed set of names; a class or struct is a map at run
                 // time, so only the builtin surface is closed here. A nullable
                 // receiver is checked on the type its name carries.
-                checkBuiltinMember(TypeRef{receiver.name, false}, memberName, expr.line, expr.col);
+                checkBuiltinMember(TypeRef{receiver.name(), false}, memberName, expr.line,
+                                   expr.col);
               }
             }
             // `Color.RED` and the imported `geom.Color.RED` (PHASE 6.9) are
@@ -8349,8 +8343,8 @@ int Compiler::compileExpr(const Expr& expr) {
           },
           [&](const SpawnExpr& spawned) -> int {
             TypeRef operandType = inferExprType(*spawned.operand);
-            if (operandType.isPresent() && operandType.name != "Future" &&
-                operandType.name != "any") {
+            if (operandType.isPresent() && operandType.name() != "Future" &&
+                operandType.name() != "any") {
               fail("'spawn' expects a Future, found '" + describeType(operandType) + "'", expr.line,
                    expr.col);
             }

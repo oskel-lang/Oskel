@@ -3564,6 +3564,36 @@ std::vector<PromotedLoop> promotedLoops(
         if (frame.capturedSlots.count(in.b) != 0) ok = false;
       }
     }
+    // A declaration inside the body (`let x = ...`) and a local assignment whose
+    // value the emitter folds to a constant both leave the local without a
+    // register the value can take: the range's per-value plan only tracks
+    // registers, so `DECLLOCAL` from a computed value and `SETLOCAL` from a
+    // `LOADK` wrote nothing the following `GETLOCAL` could read -- `acc` stopped
+    // accumulating (`let y = x + 1` in a loop summed to 3 instead of 9) and one
+    // shape never advanced its counter. Refusing the loop keeps the unpromoted
+    // path, which is correct; `tests/native_build_loop_local.oskl` pins it.
+    {
+      std::vector<char> lastWriteIsConst(static_cast<std::size_t>(regs), 0);
+      for (std::size_t k = head; k <= end && ok; ++k) {
+        const Instruction& in = code[k];
+        if (in.op == OpCode::DECLLOCAL) {
+          ok = false;
+          break;
+        }
+        if (in.op == OpCode::SETLOCAL && in.a >= 0 && in.a < regs &&
+            lastWriteIsConst[static_cast<std::size_t>(in.a)] != 0) {
+          ok = false;
+          break;
+        }
+        if (in.op == OpCode::LOADK) {
+          if (in.a >= 0 && in.a < regs) lastWriteIsConst[static_cast<std::size_t>(in.a)] = 1;
+          continue;
+        }
+        if (in.a >= 0 && in.a < regs && writesRegister(in, in.a)) {
+          lastWriteIsConst[static_cast<std::size_t>(in.a)] = 0;
+        }
+      }
+    }
     if (!ok) continue;
 
     // Every comparison must feed the branch right after it: the body emits the
@@ -7467,15 +7497,19 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
   // The values this body keeps in a caller-saved register instead of their
   // frame slot (`docs/aot-ir.md` §12.6). Every value in a body whose blocks all
   // emit a call answers -1, which is the whole-form case.
-  const std::vector<int> blockRegs = ir::planBlockRegisters(fn);
+  const std::vector<int> blockRegs = ir::planValueRegisters(fn);
   auto homeRegOf = [](int home) {
     switch (home) {
       case 0:
         return X64Reg::R9;
       case 1:
         return X64Reg::R10;
-      default:
+      case 2:
         return X64Reg::R11;
+      case 3:
+        return X64Reg::Rbx;
+      default:
+        return X64Reg::R12;
     }
   };
   // Where a value lives. `slotOf` stays the fallback, so a value the plan leaves
@@ -7564,6 +7598,13 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
         }
         case ir::Op::Load: {
           const int address = inst.operands.at(0);
+          if (const ValuePlace home = placeOf(dst);
+              home.inRegister() && !isCell(address)) {
+            // A homed value carries no tag in memory: the payload is the whole
+            // of it, so the slot is one load (§12.6).
+            cg.movFromMem(home.reg, kFileBase, slotOffset(storageOf(address)) + kSlotPayload);
+            break;
+          }
           if (isCell(address)) {
             cg.movFromMem(X64Reg::Rcx, kFileBase, cellSlotOf(address));
             cg.movFromMem(kTmpTag, X64Reg::Rcx, 0);
@@ -7576,6 +7617,15 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
         }
         case ir::Op::Store: {
           const int address = inst.operands.at(1);
+          const ValuePlace stored = placeOf(inst.operands.at(0));
+          if (stored.inRegister() && !isCell(address)) {
+            // The slot gets the constant tag and the payload straight from the
+            // register: no temporary pair in between (§12.6).
+            const int slot = storageOf(address);
+            cg.movImmToMem(kFileBase, slotOffset(slot), static_cast<std::int64_t>(stored.tag));
+            cg.movToMem(kFileBase, slotOffset(slot) + kSlotPayload, stored.reg);
+            break;
+          }
           loadValue(cg, placeOf(inst.operands.at(0)), kTmpTag, kTmpPayload);
           if (isCell(address)) {
             cg.movFromMem(X64Reg::Rcx, kFileBase, cellSlotOf(address));
@@ -8231,7 +8281,8 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
             // returned function does not leave a stale frame in the shadow
             // stack. Table mode reconstructs the trace from the machine stack
             // and keeps no record, hence the -1.
-            emitFunctionEpilogue(cg, 0, fileRegisters, 0, false,
+            emitFunctionEpilogue(cg, 0, fileRegisters, frame.fileLocals,
+                                 frame.savesLoopRegs,
                                  frame.sourceTable != nullptr ? -1 : frame.traceTopSlot);
           }
           break;
@@ -8304,6 +8355,17 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
   frame.fileLocals = unbound ? fn.numLocals + 1 : selfLocals;
   frame.hasSelf = true;
   frame.writesSelf = selfLocals != 0;
+  // The plan may home values in `rbx`/`r12` (§12.6). They are callee-saved, so
+  // a body that uses them reserves the two frame words `emitFunctionPrologue`
+  // fills; the root chunk pushes the pair at the process boundary and needs
+  // nothing here.
+  {
+    const std::vector<int> homes = ir::planValueRegisters(body);
+    frame.savesLoopRegs = false;
+    for (int home : homes) {
+      if (home >= 3) frame.savesLoopRegs = true;
+    }
+  }
   // Which locals live in a cell: the ones a child proto captures. The body
   // emitter reads them through the cell, and a `closure` copies the pointer.
   frame.capturedSlots = capturedLocalSlots(fn);
@@ -8326,7 +8388,7 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
     cg.bind(scalarIt->second);
     // Both entries share one body and one epilogue, so both prologues reserve
     // the same frame -- the self word included.
-    emitFunctionPrologue(cg, fileRegisters, frame.fileLocals, 0, false);
+    emitFunctionPrologue(cg, fileRegisters, frame.fileLocals, 0, frame.savesLoopRegs);
     // A variadic proto never takes this entry (`scalarSignature` refuses it), so
     // `fixedParams` is its whole parameter list here.
     for (int i = 0; i < fixedParams && i < static_cast<int>(body.params.size()); ++i) {
@@ -8341,7 +8403,7 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
   // `protoEntry` would land the caller's window in the scalar entry's
   // registers.
   cg.bind(protoEntry.at(&fn));
-  emitFunctionPrologue(cg, fileRegisters, frame.fileLocals, 0, false);
+  emitFunctionPrologue(cg, fileRegisters, frame.fileLocals, 0, frame.savesLoopRegs);
   if (selfLocals != 0) {
     cg.movToMem(kFileBase, selfSlotOffset(fileRegisters, selfLocals), X64Reg::Rdx);
   }
@@ -8378,7 +8440,7 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
     cg.jcc(Jcc::Eq, build);
     cg.movFromMem(X64Reg::Rdx, kAotGlobalBase, kSlotSize * frame.sharedCacheSlot + kSlotPayload);
     cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Map));
-    emitFunctionEpilogue(cg, 0, fileRegisters, frame.fileLocals, false,
+    emitFunctionEpilogue(cg, 0, fileRegisters, frame.fileLocals, frame.savesLoopRegs,
                          frame.sourceTable != nullptr ? -1 : frame.traceTopSlot);
     cg.bind(build);
   }
@@ -8426,13 +8488,10 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
   // `emitFunctionPrologue` reserved `frame.fileLocals + 1` slots (the second is
   // the `self` word) and emitted `push rbp; mov rbp, rsp; sub rsp, imm32`, which
   // is the prologue size the `.xdata` describes.
-  unwind.push_back({fnStart,
-                    cg.code().size(),
-                    static_cast<std::uint32_t>(frameBytes(fileRegisters, frame.fileLocals + 1)),
-                    11,
-                    false,
-                    {},
-                    {}});
+  unwind.push_back({fnStart, cg.code().size(),
+                    static_cast<std::uint32_t>(
+                        frameBytes(fileRegisters, frame.fileLocals + 1 + (frame.savesLoopRegs ? 2 : 0))),
+                    11, false, {}, {}});
   if (useSourceTable) traceRanges.push_back({fnStart, cg.code().size(), fn.name});
 }
 

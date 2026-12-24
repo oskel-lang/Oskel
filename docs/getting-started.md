@@ -177,6 +177,7 @@ oskel fmt <file.oskl>      the same formatter, to stdout (add -w to rewrite)
 oskel-lsp --stdio          starts the language server on stdin/stdout
 oskelp new <dir>           creates a project (oskel.toml, src/<name>/...)
 oskelp add <name> --path <dir>  adds a path dependency to oskel.toml
+oskelp add <name> --git <url>   adds a Git repository as a library
 oskelp add <name>          adds the latest registry release (OSKEL_REGISTRY)
 oskelp add <name> --version <req>  adds an explicit registry requirement
 oskelp remove <name>       removes a dependency from oskel.toml
@@ -185,7 +186,9 @@ oskelp yank <name>         hides a published version from new selections
 oskelp update [<name>]     moves registry pins to newer versions
 oskelp update <name> --precise <version>  pins one registry version
 oskelp outdated            shows registry updates available to the lockfile
-oskelp build               builds the project to target/<name>
+oskelp search [<text>]     lists registry packages (a Git URL is supported)
+oskelp info <name>         lists a package's published versions
+oskelp build               builds a hosted binary to target/<name>
 oskelp build -p <member>   builds one member of a [workspace]
 oskelp run                 runs the project (--native for the AOT binary)
 oskelp check               compiles without running
@@ -288,6 +291,7 @@ cd hello
 ../build/oskelp test           # the @Test functions under tests/
 ../build/oskelp build          # target/hello, the native binary
 ../build/oskelp add text       # the latest registry release
+../build/oskelp add utils --git https://example.com/utils --tag v0.1.0
 ```
 
 The whole workflow, the manifest, workspaces and the registry layout are in

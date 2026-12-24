@@ -1,24 +1,96 @@
 /**
- * The local registry: `$OSKEL_REGISTRY/<name>/<version>/` holds a published
+ * The package registry: `$OSKEL_REGISTRY/<name>/<version>/` holds a published
  * manifest and its `src/`, and an optional `.yanked` marker beside them.
+ *
+ * `OSKEL_REGISTRY` may name a local directory or a Git repository. A repository
+ * is cloned under `<project>/.oskel/registry/<hash>` and read from there, so a
+ * public registry needs no separate server and the same tree works on every
+ * host. A normal build reuses the cached checkout; the commands that choose a
+ * version (`add`, `update`, `outdated`, `search`, `info`) refresh it first.
  */
 
 import std.fs;
 import std.fs.dir as dirs;
+import std.hash as hash;
 import std.os.process as process;
 import std.path as path;
 import std.semver as semver;
 
 import oskelp.files as files;
+import oskelp.git as git;
 import oskelp.manifest as manifest;
 
-/** Returns the registry root directory. */
-fn root(): string {
+// A registry is a directory the caller passes around; this only turns the
+// environment into one. A remote registry is materialised once and then read
+// exactly like a local one.
+/** Returns the registry directory for `projectDir`. */
+fn locate(projectDir: string, refresh: bool): map {
   let value = process.env("OSKEL_REGISTRY");
   if (value == "") {
-    return "";
+    return {ok: true, error: "", dir: "", remote: false};
   }
-  return manifest.absolute(value);
+  if (!git.looksLikeRepository(value)) {
+    return {ok: true, error: "", dir: manifest.absolute(value), remote: false};
+  }
+  let cache = path.join(path.join(projectDir, ".oskel/registry"), hash.sha256Hex(git.normalizeUrl(value)));
+  let synced = git.sync(cache, value, refresh);
+  if (!synced.ok) {
+    return {ok: false, error: synced.error, dir: "", remote: true};
+  }
+  return {ok: true, error: "", dir: cache, remote: true};
+}
+
+// The names with at least one published version, sorted.
+/** Returns every package name in `registry`. */
+fn packages(registry: string): map {
+  if (registry == "") {
+    return {ok: false, error: "OSKEL_REGISTRY is not set; set it to the registry directory"};
+  }
+  if (!dirs.isDir(registry)) {
+    return {ok: false, error: "the registry at '${registry}' does not exist"};
+  }
+  let found = [];
+  for entry in dirs.listDir(registry) {
+    if (isIdentifier(entry) && dirs.isDir(path.join(registry, entry))) {
+      let listed = versions(entry, registry);
+      if (listed.ok && len(listed.value) > 0) {
+        found.push(entry);
+      }
+    }
+  }
+  found.sort();
+  return {ok: true, error: "", value: found};
+}
+
+// A write needs a real directory: a Git registry is read-only until publishing
+// has an authentication model.
+fn _writeBase(registry: string, command: string): map {
+  if (registry != "") {
+    if (git.looksLikeRepository(registry)) {
+      return {
+        ok: false,
+        error: "${command} writes a local registry; clone the Git registry and pass --registry <directory>",
+        exit: 1
+      };
+    }
+    return {ok: true, error: "", dir: manifest.absolute(registry)};
+  }
+  let value = process.env("OSKEL_REGISTRY");
+  if (value == "") {
+    return {
+      ok: false,
+      error: "${command} needs a registry: set OSKEL_REGISTRY or pass --registry <directory>",
+      exit: 1
+    };
+  }
+  if (git.looksLikeRepository(value)) {
+    return {
+      ok: false,
+      error: "${command} writes a local registry; clone the Git registry and pass --registry <directory>",
+      exit: 1
+    };
+  }
+  return {ok: true, error: "", dir: manifest.absolute(value)};
 }
 
 /** True when `name` is a valid package name. */
@@ -54,8 +126,7 @@ fn versions(name: string, registry: string): map {
 // The highest published version, skipping yanked releases. A prerelease is
 // only considered when the caller asked for one.
 /** Returns the newest version, skipping prereleases unless asked. */
-fn latest(name: string, includePrerelease: bool): map {
-  let base = root();
+fn latest(name: string, includePrerelease: bool, base: string): map {
   if (base == "") {
     return {ok: false, error: "OSKEL_REGISTRY is not set; set it to the registry directory"};
   }
@@ -89,8 +160,7 @@ fn latest(name: string, includePrerelease: bool): map {
 // A pin is honoured even when yanked, so withdrawing a release cannot break a
 // project that already locked it.
 /** Selects a version for `requirement`. */
-fn select(name: string, requirement: string, pin: string, forced: string): map {
-  let base = root();
+fn select(name: string, requirement: string, pin: string, forced: string, base: string): map {
   if (base == "") {
     return {
       ok: false,
@@ -147,14 +217,11 @@ fn select(name: string, requirement: string, pin: string, forced: string): map {
 // Copies the manifest and `src/` into `<registry>/<name>/<version>/`.
 /** Copies `package` into `registry`. */
 fn publish(package: map, registry: string): map {
-  let base = registry == "" ? root() : manifest.absolute(registry);
-  if (base == "") {
-    return {
-      ok: false,
-      error: "publish needs a registry: set OSKEL_REGISTRY or pass --registry <directory>",
-      exit: 1
-    };
+  let located = _writeBase(registry, "publish");
+  if (!located.ok) {
+    return located;
   }
+  let base = located.dir;
   // A processor is build-time code of this package, so the copy keeps it and
   // the published package still builds on its own. One that lives outside the
   // package directory cannot travel, and the refusal must come before the copy
@@ -180,7 +247,7 @@ fn publish(package: map, registry: string): map {
     if (name == package.name) {
       return {ok: false, error: "cannot publish a package that depends on itself", exit: 1};
     }
-    if (package.deps[name].kind != "registry") {
+    if (package.deps[name].kind == "path") {
       return {
         ok: false,
         error: "cannot publish '${package.name}' with path dependency '${name}'; publish it and depend on a version",
@@ -224,14 +291,11 @@ fn yank(name: string, version: string, registry: string, undo: bool): map {
   if (!semver.isValid(version)) {
     return {ok: false, error: "version '${version}' is not a semantic version", exit: 64};
   }
-  let base = registry == "" ? root() : manifest.absolute(registry);
-  if (base == "") {
-    return {
-      ok: false,
-      error: "yank needs a registry: set OSKEL_REGISTRY or pass --registry <directory>",
-      exit: 1
-    };
+  let located = _writeBase(registry, "yank");
+  if (!located.ok) {
+    return located;
   }
+  let base = located.dir;
   let directory = path.join(path.join(base, name), version);
   if (!dirs.isDir(directory)) {
     return {

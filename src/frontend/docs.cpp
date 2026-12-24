@@ -90,14 +90,14 @@ std::string typeText(const TypeRef& type) {
   std::string text;
   if (type.isCallback()) {
     text = "fn(";
-    for (std::size_t i = 0; i < type.callbackParams.size(); ++i) {
+    for (std::size_t i = 0; i < type.callbackParams().size(); ++i) {
       if (i != 0) text += ", ";
-      text += type.callbackParams[i];
+      text += type.callbackParams()[i];
     }
     text += "): ";
-    text += type.callbackReturn.empty() ? "void" : type.callbackReturn;
+    text += type.callbackReturn().empty() ? "void" : type.callbackReturn();
   } else {
-    text = type.name;
+    text = type.name();
     if (type.isGeneric()) {
       text += '<';
       for (std::size_t i = 0; i < type.typeArgs.size(); ++i) {
@@ -106,7 +106,7 @@ std::string typeText(const TypeRef& type) {
       }
       text += '>';
     }
-    for (const std::string& alternative : type.alternatives) {
+    for (const std::string& alternative : type.alternatives()) {
       text += " | ";
       text += alternative;
     }
