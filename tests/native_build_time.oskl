@@ -1,0 +1,48 @@
+// std.time on the VM, a native binary and WebAssembly: every line is
+// deterministic, so the three engines must print it identically. The clock
+// assertions are deliberately inequalities -- a wall-clock value is not
+// reproducible, but its shape is.
+
+import std.time.*;
+import { Duration, Stopwatch } from std.time;
+
+print(seconds(90).inMilliseconds());
+print(seconds(90).inMinutes());
+print(seconds(90).toString());
+print(hours(36).iso());
+print(parse("1d 2h 3m 4s 5ms").toString());
+print(parse("P1DT2H3M4.5S").iso());
+print(parse("-1h").toString());
+print(tryParse("nope").ok);
+print(tryParse("P1Y").error);
+print(isValid("P2W"));
+print(fromSeconds(1.5).inMilliseconds());
+print(seconds(2).plus(milliseconds(500)).inMilliseconds());
+print(seconds(2).times(1.5).inMilliseconds());
+print(seconds(3).dividedBy(2.0).inMilliseconds());
+print(seconds(2).compare(seconds(3)));
+print(seconds(2).equals(milliseconds(2000)));
+
+let watch = Stopwatch();
+print(watch.isRunning());
+print(watch.elapsedMilliseconds());
+print(watch.start().isRunning());
+print(watch.elapsedMilliseconds() >= 0);
+print(watch.lap().isNegative());
+print(watch.stop().isRunning());
+print(watch.elapsedMilliseconds() >= 0);
+print(watch.reset().elapsedMilliseconds());
+print(watch.restart().isRunning());
+print(watch.stop().isRunning());
+
+print(epochSeconds() > 0);
+print(epochMillis() >= epochSeconds() * 1000);
+print(monotonicSeconds() >= 0.0);
+print(since(monotonicSeconds()).isNegative());
+let measured = measure(() => {
+  var i = 0;
+  while (i < 1000) {
+    i = i + 1;
+  }
+});
+print(measured.isNegative());

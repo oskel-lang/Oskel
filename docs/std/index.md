@@ -133,6 +133,7 @@
 - [std.terminal](std.terminal.md) — Standard library: ANSI terminal styling.
 - [std.test](std.test.md) — Standard library: a small test framework.
 - [std.thread](std.thread.md) — Standard library: OS threads, mutexes and channels (PHASE 15.1).
+- [std.time](std.time.md) — Standard library: durations and clocks.
 - [std.toml](std.toml.md) — Standard library: TOML, the format `oskel.toml` and `oskel.lock` are written in.
 - [std.ui](std.ui.md) — Standard library: declarative widgets and a headless layout.
 - [std.ui.animation](std.ui.animation.md) — Animation primitives for `std.ui`.

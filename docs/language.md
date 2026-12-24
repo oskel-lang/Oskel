@@ -7953,8 +7953,9 @@ The standard library ships `std.math` (§12.3), `std.mem` (§12.8.1),
 `std.fs` (§12.15), `std.stats` (§12.34) and `std.test` (§12.29). The text and
 utility surface also ships `std.fmt` (template formatting), `std.yaml` (YAML
 1.2 core-schema parse and render), `std.iter` (lazy iterators), `std.event`
-(a publish/subscribe emitter) and `std.template` (text templates with sections
-and filters); each has a page under `docs/std`. `std.ffi`
+(a publish/subscribe emitter), `std.template` (text templates with sections
+and filters) and `std.time` (durations, ISO 8601 parsing and monotonic clocks);
+each has a page under `docs/std`. `std.ffi`
 (§12.8.4) is the
 dynamic-FFI layer and is a development-engine module: a binary declares its C
 symbols in an `extern "C"` block instead. `std.io` is split into class modules

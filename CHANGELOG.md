@@ -10,6 +10,15 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`std.time`: durations and clocks.** `Duration` stores a signed span as
+  whole milliseconds with `plus`/`minus`/`times`/`dividedBy`/`negated`/`abs`,
+  `compare`/`equals`, conversions (`inSeconds`, `inMinutes`, `inHours`,
+  `inDays`, `wholeSeconds`, ...), the compact human form (`1d 2h 3m 4s 5ms`)
+  and the ISO 8601 form (`P1DT2H3M4.5S`). `parse`/`tryParse` accept both forms
+  (`1h30m`, `2.5s`, `500ms`, `P2W`), `Stopwatch` measures monotonic elapsed
+  time with laps, and `epochSeconds`/`epochMillis`/`monotonicSeconds`/`since`/
+  `measure` cover the clock. It complements `std.datetime`, which keeps the
+  calendar; sleeping stays in the hosted `std.thread.pause`.
 - **Five standard-library modules: `std.fmt`, `std.yaml`, `std.iter`,
   `std.event` and `std.template`.** They are plain Oskel over the portable
   primitive surface, so the development VM, `oskel build` and WebAssembly agree
