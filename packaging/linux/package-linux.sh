@@ -57,6 +57,10 @@ if [ ! -x "$stage/bin/oskelld" ]; then
   echo "package-linux: $stage/bin/oskelld not found; did the install step run?" >&2
   exit 1
 fi
+if [ ! -x "$stage/bin/oskelv" ]; then
+  echo "package-linux: $stage/bin/oskelv not found; did the install step run?" >&2
+  exit 1
+fi
 if [ ! -x "$stage/bin/oskelp" ]; then
   echo "package-linux: $stage/bin/oskelp not found; did the install step run?" >&2
   exit 1
@@ -165,6 +169,7 @@ mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/oskel" \
 install -m 0755 "$stage/bin/oskel" "$root/usr/bin/oskel"
 install -m 0755 "$stage/bin/oskelc" "$root/usr/bin/oskelc"
 install -m 0755 "$stage/bin/oskelld" "$root/usr/bin/oskelld"
+install -m 0755 "$stage/bin/oskelv" "$root/usr/bin/oskelv"
 install -m 0755 "$stage/bin/oskelp" "$root/usr/bin/oskelp"
 install -m 0755 "$stage/bin/oskeldoc" "$root/usr/bin/oskeldoc"
 install -m 0755 "$stage/bin/bindgen" "$root/usr/bin/bindgen"
@@ -271,6 +276,7 @@ mkdir -p %{buildroot}/usr/bin %{buildroot}/usr/share/oskel \
 install -m 0755 "$stage/bin/oskel" %{buildroot}/usr/bin/oskel
 install -m 0755 "$stage/bin/oskelc" %{buildroot}/usr/bin/oskelc
 install -m 0755 "$stage/bin/oskelld" %{buildroot}/usr/bin/oskelld
+install -m 0755 "$stage/bin/oskelv" %{buildroot}/usr/bin/oskelv
 install -m 0755 "$stage/bin/oskelp" %{buildroot}/usr/bin/oskelp
 install -m 0755 "$stage/bin/oskeldoc" %{buildroot}/usr/bin/oskeldoc
 install -m 0755 "$stage/bin/bindgen" %{buildroot}/usr/bin/bindgen
@@ -293,6 +299,7 @@ $(cat "$rpm_completion_lines")
 /usr/bin/oskel
 /usr/bin/oskelc
 /usr/bin/oskelld
+/usr/bin/oskelv
 /usr/bin/oskelp
 /usr/bin/oskeldoc
 /usr/bin/bindgen

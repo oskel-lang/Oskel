@@ -1,0 +1,7 @@
+// One `extern "C"` declaration: a link-time dependency the manifest must show
+// and a policy can refuse.
+extern "C" {
+    fn strlen(text: cstring): int;
+}
+
+print(strlen("hello"));

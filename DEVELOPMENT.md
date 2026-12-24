@@ -4295,14 +4295,24 @@ target lacks, naming it. The requirement bits record what the chunk needs from
 the UI backend (bit 0 SDL3, bit 1 Skia), because the modules that pull it in
 cannot be recovered from the chunk alone.
 
-**Bytecode verification** (on `.oskc` load) — **implemented** in
-`src/frontend/bytecode_io.cpp`:
+**Bytecode verification** — Level 1 on every `.oskc` load, Level 2 through
+`oskelv`:
 
-- **Level 1 (structural)**: mandatory. Magic, version, non-zero flags, every
-  index (opcode, constant, child, upvalue, jump target), frame ranges, nesting
-  depth and trailing bytes. A malformed image is a `BytecodeIoError`, never a
-  crash.
-- **Level 2 (semantic)**: not yet implemented; the compiler is the only writer
-  and the loader trusts the structural checks plus the ABI and requirement
-  bits.
+- **Level 1 (structural)**: mandatory, in `src/frontend/bytecode_io.cpp`. Magic,
+  version, non-zero flags, every index (opcode, constant, child, upvalue, jump
+  target), frame ranges, nesting depth and trailing bytes. A malformed image is a
+  `BytecodeIoError`, never a crash.
+- **Level 2 (semantic)**: `oskelv` (`src/frontend/verify.cpp`, reference in
+  `docs/oskelv.md`). It is a separate program on purpose: a semantic verdict
+  produced by the code that wrote the artifact is a self-check, and the case it
+  exists for is an image the compiler did not just produce. The checks are that
+  every `asm fn` body is one the assembler accepts (`oskelc -c` never assembles
+  one, so an image can carry a body `oskel build` would refuse), that the
+  declared parameter and local types agree with the frames, that the chunk lifts
+  to a verifiable SSA (`ir::buildModule` + `ir::verify` + `promote`), and -- with
+  a policy -- that the ABI and requirement bits, the `extern "C"` symbols and the
+  host bindings are ones the host allows. The loader does not run it: making
+  Level 2 mandatory on load would put the cost on every program to protect
+  against an artifact nobody can produce yet, and would make every consumer
+  inherit one host's policy.
 - **Digital signature**: post-1.0, if the threat model requires it.

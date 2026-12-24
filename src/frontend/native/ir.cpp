@@ -31,6 +31,11 @@ bool isTerminator(Op op) {
  * allocating constructors -- can.
  */
 bool raisesAtRuntime(Op op) {
+  // Every `Op` is named: there is no `default`, so a new opcode that is not
+  // classified here is a `-Wswitch` error on GCC/Clang and a C4062 error on
+  // MSVC, both fatal under this build's `-Werror`/`/WX`. A `default` would
+  // silently answer `false` and let an optimization drop an instruction whose
+  // failure the program observes through `pcall`.
   switch (op) {
     case Op::Bin:
     case Op::Un:
@@ -48,9 +53,31 @@ bool raisesAtRuntime(Op op) {
     case Op::NewTable:
     case Op::DeclLocal:
       return true;
-    default:
+    case Op::RegAddr:
+    case Op::LocalAddr:
+    case Op::SlotAddr:
+    case Op::Load:
+    case Op::Store:
+    case Op::ConstInt:
+    case Op::ConstDouble:
+    case Op::ConstFloat:
+    case Op::ConstStr:
+    case Op::ConstBool:
+    case Op::ConstNil:
+    case Op::Move:
+    case Op::LoadUpval:
+    case Op::StoreUpval:
+    case Op::ArenaMark:
+    case Op::ArenaRelease:
+    case Op::Ret:
+    case Op::Halt:
+    case Op::Phi:
+    case Op::Param:
+    case Op::Br:
+    case Op::CondBr:
       return false;
   }
+  return false;
 }
 
 /** The registers an instruction reads, in the order the operands are pushed. */
@@ -157,11 +184,30 @@ void writtenRegisters(const Instruction& in, std::vector<int>& out) {
 }
 
 Type constantType(const ::Value& value) {
-  if (value.isNil()) return Type::Nil;
-  if (value.isBool()) return Type::Bool;
-  if (value.isInt()) return Type::Int;
-  if (value.isFloat() || value.isDouble()) return Type::Double;
-  if (value.isStr()) return Type::Str;
+  // Every `VType` is named so a new value kind is a compile-time error here
+  // rather than a silent `Dyn`. Only the six kinds below can reach this
+  // function -- `LOADK` rejects anything else before it -- but naming the rest
+  // keeps that true if the lift ever admits another constant kind.
+  switch (value.type()) {
+    case VType::Nil:
+      return Type::Nil;
+    case VType::Bool:
+      return Type::Bool;
+    case VType::Int:
+      return Type::Int;
+    case VType::Float:
+    case VType::Double:
+      return Type::Double;
+    case VType::Str:
+      return Type::Str;
+    case VType::Error:
+    case VType::Array:
+    case VType::Map:
+    case VType::Func:
+    case VType::Range:
+    case VType::Ptr:
+      return Type::Dyn;
+  }
   return Type::Dyn;
 }
 
@@ -175,15 +221,21 @@ struct FunctionBuilder {
 
   explicit FunctionBuilder(const Bytecode& p) : proto(p) { fn.name = p.name; }
 
+  /** The bytecode offset of `in`, the position every lift error reports. */
+  std::uint32_t offsetOf(const Instruction& in) const {
+    return static_cast<std::uint32_t>(&in - proto.code.data());
+  }
+
+  [[noreturn]] void failAt(const Instruction& in, const std::string& message) const {
+    fail(message, fn.name, std::string(), offsetOf(in));
+  }
+
   const std::string& constantName(int index, const Instruction& in) {
     if (index < 0 || static_cast<std::size_t>(index) >= proto.constants.size()) {
-      fail("constant index " + std::to_string(index) + " is outside the pool", fn.name,
-           std::string(), static_cast<std::uint32_t>(&in - proto.code.data()));
+      failAt(in, "constant index " + std::to_string(index) + " is outside the pool");
     }
     const ::Value& value = proto.constants[static_cast<std::size_t>(index)];
-    if (!value.isStr())
-      fail("operand names a constant that is not a string", fn.name, std::string(),
-           static_cast<std::uint32_t>(&in - proto.code.data()));
+    if (!value.isStr()) failAt(in, "operand names a constant that is not a string");
     return value.asStr();
   }
 
@@ -208,13 +260,12 @@ struct FunctionBuilder {
 
   int emitLoad(int reg, const Instruction& in) {
     if (reg < 0 || static_cast<std::size_t>(reg) >= regAddr.size()) {
-      fail("register " + std::to_string(reg) + " is outside the frame", fn.name, std::string(),
-           static_cast<std::uint32_t>(&in - proto.code.data()));
+      failAt(in, "register " + std::to_string(reg) + " is outside the frame");
     }
     Inst load;
     load.op = Op::Load;
     load.operands = {regAddr[static_cast<std::size_t>(reg)]};
-    load.bc = static_cast<std::uint32_t>(&in - proto.code.data());
+    load.bc = offsetOf(in);
     load.line = in.line;
     load.col = in.col;
     return emitResult(load, Type::Dyn);
@@ -222,13 +273,12 @@ struct FunctionBuilder {
 
   void emitStore(int reg, int value, const Instruction& in) {
     if (reg < 0 || static_cast<std::size_t>(reg) >= regAddr.size()) {
-      fail("register " + std::to_string(reg) + " is outside the frame", fn.name, std::string(),
-           static_cast<std::uint32_t>(&in - proto.code.data()));
+      failAt(in, "register " + std::to_string(reg) + " is outside the frame");
     }
     Inst store;
     store.op = Op::Store;
     store.operands = {value, regAddr[static_cast<std::size_t>(reg)]};
-    store.bc = static_cast<std::uint32_t>(&in - proto.code.data());
+    store.bc = offsetOf(in);
     store.line = in.line;
     store.col = in.col;
     emit(store);
@@ -236,8 +286,7 @@ struct FunctionBuilder {
 
   int localAddrOf(int local, const Instruction& in) {
     if (local < 0 || static_cast<std::size_t>(local) >= localAddr.size()) {
-      fail("local " + std::to_string(local) + " is outside the frame", fn.name, std::string(),
-           static_cast<std::uint32_t>(&in - proto.code.data()));
+      failAt(in, "local " + std::to_string(local) + " is outside the frame");
     }
     return localAddr[static_cast<std::size_t>(local)];
   }
@@ -585,8 +634,7 @@ struct FunctionBuilder {
   int branchTarget(int bytecodeIndex, const Instruction& in) {
     if (bytecodeIndex < 0 || static_cast<std::size_t>(bytecodeIndex) >= blockAt.size() ||
         blockAt[static_cast<std::size_t>(bytecodeIndex)] < 0) {
-      fail("branch target " + std::to_string(bytecodeIndex) + " is not a block", fn.name,
-           std::string(), static_cast<std::uint32_t>(&in - proto.code.data()));
+      failAt(in, "branch target " + std::to_string(bytecodeIndex) + " is not a block");
     }
     return blockAt[static_cast<std::size_t>(bytecodeIndex)];
   }
@@ -714,7 +762,10 @@ struct FunctionBuilder {
 };
 
 void appendProto(const Bytecode& proto, Module& module, int depth) {
-  if (depth > 64) fail("proto nesting is deeper than 64", proto.name);
+  if (depth > 64)
+    fail("proto nesting is deeper than 64 (at '" + proto.name + "', depth " +
+             std::to_string(depth) + ")",
+         proto.name);
   FunctionBuilder builder(proto);
   module.functions.push_back(builder.build());
   for (const std::shared_ptr<Bytecode>& child : proto.children) {
@@ -1599,6 +1650,12 @@ void promoteFunction(Function& function) {
 
   compactValues(function);
   reindex(function);
+#ifndef NDEBUG
+  // `compactValues`/`reindex` are the pass's obligation, not an optional extra:
+  // a later fold reads a value's definition through its cached site, so a stale
+  // one is a mis-compile. This checks the invariant every debug build.
+  verifyDefinitionSites(function);
+#endif
 }
 
 }  // namespace
@@ -2191,6 +2248,9 @@ void optimizeFunction(Function& function) {
   eliminateDeadCode(function);
   compactValues(function);
   reindex(function);
+#ifndef NDEBUG
+  verifyDefinitionSites(function);
+#endif
 }
 
 }  // namespace
@@ -3103,6 +3163,9 @@ void demoteFunction(Function& function) {
   }
   compactValues(function);
   reindex(function);
+#ifndef NDEBUG
+  verifyDefinitionSites(function);
+#endif
 }
 
 }  // namespace
@@ -3112,8 +3175,40 @@ void demotePhis(Module& module) {
   module.slotForm = true;
 }
 
+void verifyDefinitionSites(const Function& function) {
+  const std::size_t blockCount = function.blocks.size();
+  for (std::size_t v = 0; v < function.values.size(); ++v) {
+    const Value& value = function.values[v];
+    const bool located = value.defBlock >= 0 &&
+                         static_cast<std::size_t>(value.defBlock) < blockCount &&
+                         value.defIndex >= 0 &&
+                         static_cast<std::size_t>(value.defIndex) <
+                             function.blocks[static_cast<std::size_t>(value.defBlock)].insts.size();
+    if (!located) {
+      fail("value " + renderValue(static_cast<int>(v)) +
+               " has no definition site (reindex was not run after the last pass)",
+           function.name);
+    }
+    const Inst& inst = function.blocks[static_cast<std::size_t>(value.defBlock)]
+                           .insts[static_cast<std::size_t>(value.defIndex)];
+    bool defines = false;
+    for (int result : inst.results) {
+      if (result == static_cast<int>(v)) {
+        defines = true;
+        break;
+      }
+    }
+    if (!defines) {
+      fail("value " + renderValue(static_cast<int>(v)) +
+               " has a stale definition site (reindex was not run after the last pass)",
+           function.name, function.blocks[static_cast<std::size_t>(value.defBlock)].label, inst.bc);
+    }
+  }
+}
+
 void verify(const Module& module) {
   for (const Function& function : module.functions) {
+    verifyDefinitionSites(function);
     if (function.blocks.empty()) fail("function has no blocks", function.name);
     if (function.values.empty() && !function.blocks.empty() && function.blocks[0].insts.empty()) {
       fail("entry block is empty", function.name, function.blocks[0].label);

@@ -7,6 +7,7 @@
 ;   stage\bin\oskel.exe     the development engine (VM, REPL)
 ;   stage\bin\oskelc.exe    the host compiler (AOT, no interpreter)
 ;   stage\bin\oskelld.exe   the project's own linker
+;   stage\bin\oskelv.exe    the image verifier
 ;   stage\bin\oskelp.exe    the project and package manager
 ;   stage\bin\oskeldoc.exe  the documentation generator
 ;   stage\bin\oskel-fmt.exe the formatter
