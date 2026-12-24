@@ -129,6 +129,10 @@ fn _child(parentDir: string, name: string, record: map, state: map): map {
   if (!picked.ok) {
     return picked;
   }
+  let ready = registry.materialize(state.registry, name, picked.value);
+  if (!ready.ok) {
+    return ready;
+  }
   let loaded = manifest.load(path.join(path.join(state.registry, name), picked.value));
   if (!loaded.ok) {
     return loaded;

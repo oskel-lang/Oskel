@@ -1824,6 +1824,20 @@ if(BUILD_TESTING)
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-e2e"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_case.cmake")
 
+  # A registry grows with every package published, so the clone is shallow,
+  # blob-filtered and sparse and the index it reads is the Git tree itself. The
+  # fixture generates its own fifty-package registry and pins the properties
+  # that design rests on: listing materialises nothing, `add` fetches only the
+  # version it picked, `update` refreshes without recloning, a pinned old commit
+  # resolves on a shallow clone, and a write refuses a sparse clone.
+  add_test(NAME oskelp.sparse_registry
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKELP_EXE=${oskelp_EXE}"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-sparse"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_sparse_case.cmake")
+
   # Documentation comments are a front-end feature and both entry points are
   # portable, so these run on every platform the engine builds on. The first
   # pins the JSON model `oskeldoc` consumes; the second proves the comment is
@@ -8103,6 +8117,24 @@ endif()
     endif()
   endif()
 
+  # --- Registry scale check (opt-in) ---
+  # The sparse clone's cost, not its behaviour: a registry of 300 packages x 3
+  # versions, and a budget on the bytes the clone downloads and writes. It
+  # belongs to the weekly job (`.github/workflows/scale.yml`) because it writes
+  # tens of megabytes, and a pull request is gated on `oskelp.sparse_registry`,
+  # which pins the same behaviour at fifty packages.
+  option(OSKEL_SCALE_TESTS "Register the slow registry scale fixture" OFF)
+  if(OSKEL_SCALE_TESTS)
+    add_test(NAME oskelp.scale
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKELP_EXE=${oskelp_EXE}"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-scale"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_scale_case.cmake")
+    set_tests_properties(oskelp.scale PROPERTIES LABELS "scale-slow" TIMEOUT 1800)
+  endif()
+
   # --- Benchmark regression check (opt-in) ---
   # Times are machine-specific, so the baseline is generated on the machine that
   # runs the check (`tests/bench_regression.py --write-baseline`) and the test
@@ -8630,6 +8662,7 @@ endif()
   set(oskel_asan_slow_tests
     oskel.check_ui_examples
     oskelp.end_to_end
+    oskelp.sparse_registry
     oskelp.oskl_suite
     oskelp.oskl_native
     oskelp.example_ledger
