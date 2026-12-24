@@ -36,7 +36,15 @@ change that crosses one needs its own design:
   needs one belongs on a hosted target.
 - **`async fn` is cooperative, not threaded.** `std.thread` (PHASE 15) is the
   real-thread layer and shares nothing with the scheduler; there is no plan to
-  merge them.
+  merge them. The two do not mix: the scheduler's ready queue and task table are
+  ordinary module globals owned by one thread, and a `thread.start` worker shares
+  the global table but has no scheduler of its own. A worker must not call an
+  `async fn`, `spawn`, `await`, `yield` or `sleep`; doing so mutates the shared
+  scheduler state while the main thread may be draining it, an unsynchronised
+  data race with no defined result. The runtime's global-table lock guards a
+  global *slot*, never the array or map behind it, and never the scheduler.
+  Synchronise real threads with `std.thread`'s `Mutex`/`Channel`, not with the
+  async runtime (`docs/language.md` §4.9 and §12.8.2).
 
 ---
 

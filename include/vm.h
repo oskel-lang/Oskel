@@ -29,6 +29,15 @@
  * The standard library is not registered automatically: the CLI calls
  * `registerBuiltins(vm)` explicitly, which keeps the VM linkable without the
  * AST interpreter (the bytecode test suites need only the compiler and VM).
+ *
+ * Lifetime: a `VM` is an ordinary object whose destructor runs normally, and a
+ * test or a tool that wants an isolated execution creates one on the stack and
+ * lets it go out of scope. The development engine's CLI is the exception: it
+ * keeps a single process-lifetime instance (a `static VM *const` in `main.cpp`)
+ * because a C callback a program stored may be invoked from an `atexit` handler
+ * *after* the chunk returns, and that handler needs the VM still alive. That is
+ * a property of how `oskel` is wired, not of this class; nothing in `VM` assumes
+ * it is never destroyed.
  */
 struct VMShared;
 class ThreadManager;

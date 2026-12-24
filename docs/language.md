@@ -2264,6 +2264,20 @@ at the end of the script; a task left waiting on a future that cannot run
 reports a deadlock instead of hanging. Asynchronous I/O (a real event loop) is
 still open; `sleep` remains the cooperative timer.
 
+**Contract with `std.thread`.** `async fn` and `std.thread` are two different
+concurrency models and do not mix. The scheduler is single-threaded: it keeps
+its ready queue and task table in ordinary module globals and assumes one thread
+owns them. A worker started by `thread.start` shares the global table with the
+main thread but has no scheduler of its own, so a worker must not call an
+`async fn`, `spawn`, `await`, `yield` or `sleep`. Doing so mutates the shared
+scheduler state while the main thread may be draining it, which is an
+unsynchronised data race with no defined result. `thread.Mutex` and
+`thread.Channel` synchronise the values *you* choose to protect; the runtime's
+global-table lock protects a global *slot*, never the array or map behind it,
+and never the scheduler. Use `async` for cooperative work on the main thread and
+`std.thread` with `Mutex`/`Channel` for real parallelism, not both in one
+worker. See §12.8.2 for the thread side.
+
 ---
 
 ## 5. Operators
@@ -4365,6 +4379,12 @@ The runtime makes the **value graph** safe to move between threads:
 reference counts are atomic, and the cycle collector stays quiescent while a
 worker is alive, so workers can allocate freely. Cycles created by workers are
 reclaimed after the last join.
+
+`std.thread` and `async fn` (§4.9) are separate concurrency models and a worker
+must not use the async runtime: do not call an `async fn`, `spawn`, `await`,
+`yield` or `sleep` from a worker. The scheduler is single-threaded and its state
+is ordinary module globals, so a worker would mutate it while the main thread
+drains it. Use `Mutex` and `Channel` to coordinate real threads.
 
 A worker must not join itself, and a `Mutex` is not recursive; both block
 forever, as they do in Java. `Channel.receive` after `close` drains the queued
