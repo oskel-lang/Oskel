@@ -316,26 +316,44 @@ inline constexpr std::size_t kMaxHomedSlots = 2;
 std::vector<int> planSlotHomes(const Function& function);
 
 /**
- * How many caller-saved registers a block may keep values in
- * (`docs/aot-ir.md` §12.6). The pool is `r9`, `r10` and `r11`: the int arithmetic
- * and comparison bodies use `rax`/`rdx` for their result and `rdi`/`rsi`/`rcx`
- * for the operand pairs, `r8` carries a helper selector, `rcx` a closure cell,
- * and `rbp`/`r13`/`r14`/`r15` belong to the frame, the arena and the globals.
+ * How many registers the value register plan may use (`docs/aot-ir.md` §12.6).
+ * The pool is `r9`, `r10`, `r11`, `rbx` and `r12`: the int arithmetic and
+ * comparison bodies own `rax`/`rdx` (result) and `rdi`/`rsi`/`rcx` (operand
+ * pairs), `r8` carries a helper selector and a third argument, and
+ * `rbp`/`r13`/`r14`/`r15` belong to the frame, the arena and the globals. The
+ * last two are callee-saved, so a body that uses them asks the prologue to save
+ * the pair (`FrameInfo::savesLoopRegs`); the root chunk pushes them anyway.
  */
-inline constexpr std::size_t kMaxBlockRegisters = 3;
+inline constexpr std::size_t kMaxValueRegisters = 5;
+
+/**
+ * SSA liveness over the function's CFG: for every block, which values are live
+ * at its entry (`liveIn`) or its exit (`liveOut`). One row per block, one column
+ * per value, `1` when live.
+ */
+struct Liveness {
+  std::vector<std::vector<char>> liveIn;
+  std::vector<std::vector<char>> liveOut;
+
+  bool liveInAt(std::size_t block, int value) const;
+  bool liveOutAt(std::size_t block, int value) const;
+};
+
+Liveness computeLiveness(const Function& function);
 
 /**
  * Plans the values that live in a caller-saved register instead of their frame
- * slot (`docs/aot-ir.md` §12.6): a value the type proof types (`Int` or `Bool`),
- * defined and used only inside one block, whose block never emits a call into
- * the runtime -- a call clobbers every caller-saved register, so a block with
- * one keeps every value in its slot.
+ * slot (`docs/aot-ir.md` §12.6): a value the type proof types (`Int` or `Bool`)
+ * whose whole **live range** lies in blocks that emit no call and touch none of
+ * the pool -- an instruction outside that allow-list clobbers a caller-saved
+ * register, so the value has to stay in its slot.
  *
- * Answers, per value, the register index (0..kMaxBlockRegisters-1) or -1. The
- * type proof must have run (`refineTypes`): an unproven value has no tag to
- * imply, and the register form stores only the payload.
+ * Answers, per value, the register index (0..kMaxValueRegisters-1) or -1. Two
+ * values that are live in one block never share a register. The type proof must
+ * have run (`refineTypes`): an unproven value has no tag to imply, and the
+ * register form stores only the payload.
  */
-std::vector<int> planBlockRegisters(const Function& function);
+std::vector<int> planValueRegisters(const Function& function);
 
 /**
  * Phi elimination (`docs/aot-ir.md` §13.1): every `Phi` becomes a promotion

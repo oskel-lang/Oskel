@@ -21,16 +21,16 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 | # | Area | P0 | P1 | P2 | P3 | Done | Open |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 0 | 17 | 0 |
-| 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 0 | 16 | 0 |
-| 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 15 | 4 |
-| 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
-| 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 11 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 11 | 2 | 59 | 20 |
+| 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 0 | 14 | 0 |
+| 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 0 | 12 | 0 |
+| 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
+| 4 | AST (`src/frontend/ast.h`) | 0 | 1 | 5 | 1 | 2 | 7 |
+| 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 11 | 2 | 51 | 20 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
-| 10 | Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`) | 0 | 0 | 1 | 0 | 7 | 1 |
+| 10 | Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`) | 0 | 0 | 1 | 0 | 5 | 1 |
 | 11 | Lexer (`src/frontend/lexer.cpp`) | 0 | 0 | 1 | 3 | 4 | 4 |
 | 12 | Builtins (`src/runtime/builtins.cpp`) | 0 | 0 | 0 | 1 | 0 | 1 |
 | 13 | Ops (`src/runtime/ops.cpp`) | 0 | 0 | 0 | 0 | 8 | 0 |
@@ -39,9 +39,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 16 | ELF and PE emitters (`src/frontend/native/elf.cpp`, `src/frontend/native/pe.cpp`) | 0 | 0 | 0 | 2 | 4 | 2 |
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
-| 19 | Tests | 0 | 0 | 0 | 0 | 18 | 0 |
-| 20 | Tooling and project | 0 | 0 | 4 | 1 | 41 | 5 |
-| | **Total** | **0** | **10** | **34** | **18** | **246** | **62** |
+| 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
+| 20 | Tooling and project | 0 | 0 | 4 | 1 | 31 | 5 |
+| | **Total** | **0** | **9** | **34** | **18** | **216** | **61** |
 
 <!-- backlog-dashboard:end -->
 
@@ -70,10 +70,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 ---
 
 ## 4. AST (`src/frontend/ast.h`)
-
-2. **[P1]** `TypeRef` is a bag of mutually exclusive fields (`name`,
-   `alternatives`, `nullable`, `callbackParams`, `callbackReturn`). Model it as
-   a variant.
 
 3. **[P1]** `MapEntry` has mutually exclusive `literalKey`/`keyExpr` with no
    type-level invariant.
@@ -1463,16 +1459,13 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     prologue; the fixture and the `ir_test` cases for the analysis are in place.
     What is left of the gap to the bytecode image (6.6 ms on `arith`) is that
     per-*value* frame traffic -- the "whole-function register allocation" row of
-    §12, a scan that homes values rather than slots. The first half has landed
-    (`docs/aot-ir.md` §12.6): `planBlockRegisters` keeps a proven `Int`/`Bool`
-    whose uses all sit in one call-free block in `r9`/`r10`/`r11`, which is
-    `arith` 95.9 -> 55.9 ms with every other row byte-identical, and it costs no
-    prologue save because the pool is caller-saved. What it does not reach is the
-    loop-carried pair, whose definition and use are in different blocks: the next
-    round is the **call-free region** (the def-to-use paths hold no call), which
-    needs a linear scan with spilling across a call-free region rather than the
-    per-block eligibility -- and it is also the rule that would let §12.5's slot
-    homes land without a prologue save.
+    §12, a scan that homes values rather than slots. The value half has landed
+    (`docs/aot-ir.md` §12.6): `planValueRegisters` keeps a proven `Int`/`Bool` in
+    one of five registers while every block of its live range emits no call, which
+    is `arith` 95.9 -> 48.2 ms, and the loop-carried pair now crosses the back
+    edge in a caller-saved register. What it does not reach is a value live
+    *across* a call: that needs a spill, which the plan does not do -- and the
+    same live-range rule is what would let §12.5's slot homes land.
 
 70. **[P2] An arm64 image renders a large join, `str` or `repr` quadratically.**
     The x86-64 backend appends every part to an `AotStringBuilder` (whose block
@@ -1639,12 +1632,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     today because the AOT backend has no optimization level to select; a
     `--release` that changes nothing would be a cosmetic lie.
 
-19. **[P2]** Decide whether `oskelp` has a public registry. The local registry
-    now records a SHA-256 content hash per package in `oskel.lock` and verifies
-    it on every resolution (and requires it under `--locked`), so a lockfile
-    cannot silently resolve to different bytes. What remains is the public
-    network registry and its trust model (transport, signatures, who may
-    publish); keep `OSKEL_REGISTRY` explicitly local until that is decided.
+19. **[P2]** A public registry is now Git-backed: `OSKEL_REGISTRY` may name a
+    repository, `oskelp` clones it under `.oskel/registry`, and `search`/`info`
+    discover it. A Git dependency still lets any Oskel repository act as a
+    library, and the registry records a SHA-256 content hash per package that
+    every resolution verifies (and `--locked` requires). What remains is an
+    HTTP registry server and its trust model (TLS transport, signatures, who
+    may publish); `publish`/`yank` deliberately write only a local directory
+    until that is decided.
 
 54. **[P3]** The display list has no layer or cache hint, so a renderer
     repaints every command in the damaged rectangle even when only one

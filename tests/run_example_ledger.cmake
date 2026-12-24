@@ -180,10 +180,9 @@ require_failure("unknown command" 2)
 require_contains("unknown command" "${run_err}" "unknown command 'nope'")
 
 # --- 5. the native binary agrees with the VM -------------------------------
-# The freestanding Windows image has no process argument vector, so a program
-# that reads `args()` cannot be built there; the VM is the Windows path for
-# this project, and a hosted build needs a C toolchain the CTest does not set
-# up. Linux and macOS run the freestanding/hosted native half.
+# `oskelp build` is hosted by default and the own linker closes it on x86-64,
+# so the native half needs no C toolchain. The Windows runner keeps the VM path
+# for this fixture.
 if(OSKEL_AOT_RUNNABLE AND NOT WIN32)
   run_oskelp(build)
   require_success("oskelp build")

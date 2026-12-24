@@ -2250,9 +2250,12 @@ test tests/smoke.oskl::greets ... ok
 
 test result: ok. 1 passed; 0 failed
 $ oskelp build
-compiling demo (target host, mode default)
-built target/demo (174.0 kB, 0.03 s)
+resolving dependencies
+compiling demo (target host, mode hosted)
+linking target/demo (own linker)
+built target/demo (177.4 kB, 0.01 s)
 $ oskelp build
+resolving dependencies
 up to date target/demo</code></pre></div>
 
 <p>A module inside a package is imported as <code>&lt;package&gt;.&lt;module&gt;</code>, so

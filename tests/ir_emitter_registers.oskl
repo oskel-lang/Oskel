@@ -108,3 +108,18 @@ print("guarded ${guarded(17, 5)} ${guarded(7, 0)}");
 print("across ${acrossBlocks(6)}");
 let tried = pcall(() => divide(9, 0));
 print("pcall ${tried.ok} ${tried.error}");
+
+// A value the loop header defines and the body reads has to survive the back
+// edge, so it needs a register the turn does not clobber (§12.6). The loop
+// compares against a constant, which is what keeps the header call-free.
+fn carried(): int {
+  var acc = 0;
+  var i = 0;
+  while (i < 5) {
+    acc = acc + i * 2;
+    i = i + 1;
+  }
+  return acc;
+}
+
+print("carried " + str(carried()));

@@ -3081,9 +3081,15 @@ type names the compiler knows (or `any`). A `void` return type is allowed and
 maps directly to C's `void` in the FFI (PHASE 6.6).
 
 A `native fn` binds the name at run time to whatever the host registered under
-that name. If the host provides nothing, using the name reports
-`undefined variable '<name>'`, so a typo or a missing host function is a clear
-runtime error rather than a silent failure. Builtins such as `print`, `len` and
+that name. A name the host provides nothing for is reported as such: the engine
+warns once while the program is loaded
+(`warning: native function '<name>' is not provided by this host; calling it
+fails at run time`) and the call raises
+`native function '<name>' is not provided by this host`, so a missing host
+function never reads like a typo (`undefined variable '<name>'` is what an
+undeclared name reports). The declaration itself still binds a value, so an
+unused `native fn` is harmless and `type(name)` is `"function"`, exactly as the
+AOT backend treats an unused declaration. Builtins such as `print`, `len` and
 `str` are host functions, so a `native fn` declaration is the typed way to
 expose one to the checker.
 

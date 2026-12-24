@@ -48,10 +48,10 @@ oskelp build --manifest-path examples/ledger/oskel.toml
 
 Inside the project directory the `--manifest-path` argument is unnecessary.
 
-On Windows the freestanding image has no process argument vector, so
-`oskelp build` reports that `args()` needs one. The VM (`oskelp run`) is the
-Windows path for this project; `oskelp build --mode hosted` with a C toolchain
-also works.
+`oskelp build` is hosted by default, so `args()` works on every platform; on
+x86-64 the own linker closes the image without a C toolchain. `--linker host`
+uses the C compiler instead, and `--mode freestanding` is available when a
+program does not read the argument vector.
 
 ## Desktop UI
 

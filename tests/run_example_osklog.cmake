@@ -121,14 +121,9 @@ require_success("oskelp test")
 require_contains("oskelp test" "${run_out}" "0 failed")
 
 # --- 2. the native binary builds -------------------------------------------
-# `args()` reads the process argument vector. The freestanding Windows image
-# has no command line (PHASE 10.3b), so the CLI needs the hosted link there;
-# Linux keeps the freestanding image and macOS already defaults to hosted.
-set(native_mode_args "")
-if(WIN32)
-  set(native_mode_args --mode hosted)
-endif()
-run_oskelp(build ${native_mode_args})
+# `oskelp build` is hosted by default, so `args()` works on every platform
+# without a mode flag; the default own linker closes it on x86-64.
+run_oskelp(build)
 require_success("oskelp build")
 require_contains("oskelp build" "${run_out}" "built target/")
 

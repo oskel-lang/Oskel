@@ -114,6 +114,7 @@ fn main(): void {
   print(messageOf(() => std.fs.open("missing/x.txt", "w")));
   print(messageOf(() => std.fs.open("missing/x.txt", "a")));
   print(messageOf(() => std.fs.dir.makeDir("sub/deep/x")));
+  print(messageOf(() => std.fs.dir.makeDir("sub")));
   print(messageOf(() => std.fs.dir.removeDir("missing")));
   print(messageOf(() => std.fs.dir.remove("missing.txt")));
   print(messageOf(() => std.fs.dir.rename("missing.txt", "other.txt")));
