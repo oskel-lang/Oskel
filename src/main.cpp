@@ -210,13 +210,44 @@ void printReplHelp() {
                "  :vars            list global variables\n";
 }
 
+// The compile-time state a REPL entry inherits from the entries before it: the
+// interfaces the session has discovered plus the compiler's struct, class and
+// enum tables. It owns neither -- it is a view over the session's `Compiler`
+// and interface map -- but every parse goes through `makeParser`, which seats
+// all seven metadata tables in one place. A new scanner is wired here once, so
+// an entry cannot seed six of seven and quietly behave differently from a
+// script.
+struct CompilerSession {
+  Compiler& compiler;
+  std::unordered_map<std::string, Parser::InterfaceInfo>& interfaces;
+
+  Parser makeParser(std::vector<Token> tokens, const std::string& name,
+                    const ModuleScanners& scanners) const {
+    Parser parser(std::move(tokens), name);
+    installModuleProbes(parser, scanners);
+    parser.seedInterfaces(interfaces);
+    parser.seedStructNames(compiler.structNames());
+    parser.seedGenericStructArities(compiler.genericStructArities());
+    parser.seedClassNames(compiler.classNames());
+    parser.seedClassInfos(compiler.classInfos());
+    parser.seedEnumNames(compiler.enumNames());
+    parser.seedEnumValues(compiler.enumValues(), compiler.enumMemberOwners());
+    return parser;
+  }
+
+  // Keeps the interfaces a just-parsed entry made visible for later entries.
+  void absorb(const Parser& parsed) {
+    for (const auto& entry : parsed.visibleInterfaces()) interfaces[entry.first] = entry.second;
+  }
+};
+
 // Returns true when the REPL should exit.
-bool handleCommand(VM& vm, Compiler& compiler, const std::string& command, const std::string& argv0,
-                   const Parser::EnumScanner& replScanner,
+bool handleCommand(VM& vm, CompilerSession& session, const std::string& command,
+                   const std::string& argv0, const Parser::EnumScanner& replScanner,
                    const Parser::InterfaceScanner& replInterfaceScanner,
                    const Parser::AnnotationScanner& replAnnotationScanner,
-                   const Parser::StructScanner& replStructScanner,
-                   std::unordered_map<std::string, Parser::InterfaceInfo>& replInterfaces) {
+                   const Parser::StructScanner& replStructScanner) {
+  Compiler& compiler = session.compiler;
   if (command == ":quit" || command == ":q" || command == ":exit")
     return true;
 
@@ -232,7 +263,7 @@ bool handleCommand(VM& vm, Compiler& compiler, const std::string& command, const
     // just forgotten, so it is dropped with them; otherwise a later entry
     // would still see a type or a module the user no longer has.
     compiler.clearSession();
-    replInterfaces.clear();
+    session.interfaces.clear();
     std::cout << "all definitions cleared\n";
     return false;
   }
@@ -301,19 +332,9 @@ bool handleCommand(VM& vm, Compiler& compiler, const std::string& command, const
         ~StructScannerGuard() { compiler.setStructScanner(std::move(saved)); }
       } structGuard{compiler, replStructScanner};
       compiler.setStructScanner(fileScanners.structs);
-      Parser parser(lex(source), path);
-      installModuleProbes(parser, fileScanners);
-      parser.seedInterfaces(replInterfaces);
-      parser.seedStructNames(compiler.structNames());
-      parser.seedGenericStructArities(compiler.genericStructArities());
-      parser.seedClassNames(compiler.classNames());
-      parser.seedClassInfos(compiler.classInfos());
-      parser.seedEnumNames(compiler.enumNames());
-      parser.seedEnumValues(compiler.enumValues(), compiler.enumMemberOwners());
+      Parser parser = session.makeParser(lex(source), path, fileScanners);
       StmtPtr program = parser.parseProgram();
-      for (const auto &entry : parser.visibleInterfaces()) {
-        replInterfaces[entry.first] = entry.second;
-      }
+      session.absorb(parser);
       Bytecode bytecode = compiler.compileLoaded(
           std::move(program), makeImportLoader(fileResolver), path);
       for (const Warning &warning : parser.warnings())
@@ -361,6 +382,7 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
   ModuleResolver replResolver = resolverFor("<repl>", argv0);
   auto scanners = makeModuleScanners(replResolver);
   std::unordered_map<std::string, Parser::InterfaceInfo> replInterfaces;
+  CompilerSession session{compiler, replInterfaces};
   compiler.setImportLoader(makeImportLoader(replResolver));
   compiler.setEnumScanner(scanners.enums);
   compiler.setInterfaceScanner(scanners.interfaces);
@@ -387,8 +409,8 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
       continue;
     }
     if (buffer.empty() && !trimmed.empty() && trimmed[0] == ':') {
-      if (handleCommand(vm, compiler, trimmed, argv0, scanners.enums, scanners.interfaces,
-                        scanners.annotations, scanners.structs, replInterfaces))
+      if (handleCommand(vm, session, trimmed, argv0, scanners.enums, scanners.interfaces,
+                        scanners.annotations, scanners.structs))
         break;
       continue;
     }
@@ -415,15 +437,7 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
     // does not depend on a keyword list that would have to track the grammar.
     {
       try {
-        Parser expressionParser(tokens, "<repl>");
-        installModuleProbes(expressionParser, scanners);
-        expressionParser.seedInterfaces(replInterfaces);
-        expressionParser.seedStructNames(compiler.structNames());
-        expressionParser.seedGenericStructArities(compiler.genericStructArities());
-        expressionParser.seedClassNames(compiler.classNames());
-        expressionParser.seedClassInfos(compiler.classInfos());
-        expressionParser.seedEnumNames(compiler.enumNames());
-        expressionParser.seedEnumValues(compiler.enumValues(), compiler.enumMemberOwners());
+        Parser expressionParser = session.makeParser(tokens, "<repl>", scanners);
         // An entry typed with its terminator (`x + 1;`) is still an expression
         // here: a statement would run without printing the value.
         auto expr = expressionParser.parseFullExpression(true);
@@ -444,38 +458,18 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
     StmtPtr program;
     std::vector<Warning> parseWarnings;
     try {
-      Parser parser(tokens, "<repl>");
-      installModuleProbes(parser, scanners);
-      parser.seedInterfaces(replInterfaces);
-      parser.seedStructNames(compiler.structNames());
-      parser.seedGenericStructArities(compiler.genericStructArities());
-      parser.seedClassNames(compiler.classNames());
-      parser.seedClassInfos(compiler.classInfos());
-      parser.seedEnumNames(compiler.enumNames());
-      parser.seedEnumValues(compiler.enumValues(), compiler.enumMemberOwners());
+      Parser parser = session.makeParser(tokens, "<repl>", scanners);
       program = parser.parseProgram();
       parseWarnings = parser.warnings();
-      for (const auto &entry : parser.visibleInterfaces()) {
-        replInterfaces[entry.first] = entry.second;
-      }
+      session.absorb(parser);
     } catch (const CompileError &error) {
       if (error.message.find("end of input") != std::string::npos) {
         // Convenience: accept a missing ';' at the end of a REPL entry.
         try {
-          Parser parser(lex(buffer + ";"), "<repl>");
-          installModuleProbes(parser, scanners);
-          parser.seedInterfaces(replInterfaces);
-          parser.seedStructNames(compiler.structNames());
-          parser.seedGenericStructArities(compiler.genericStructArities());
-          parser.seedClassNames(compiler.classNames());
-          parser.seedClassInfos(compiler.classInfos());
-          parser.seedEnumNames(compiler.enumNames());
-          parser.seedEnumValues(compiler.enumValues(), compiler.enumMemberOwners());
+          Parser parser = session.makeParser(lex(buffer + ";"), "<repl>", scanners);
           program = parser.parseProgram();
           parseWarnings = parser.warnings();
-          for (const auto &entry : parser.visibleInterfaces()) {
-            replInterfaces[entry.first] = entry.second;
-          }
+          session.absorb(parser);
         } catch (const CompileError &retry) {
           // The appended `;` can land right after a `}`, which the language
           // rejects; that says the entry is still open, not that it is wrong.
