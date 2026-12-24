@@ -2288,10 +2288,10 @@ if(BUILD_TESTING)
   # A separate binary so the verdict does not come from the code that produced
   # the artifact. The four cases are the CLI contract a host depends on: a sound
   # image verifies and its manifest is stable, a file that is not an image is
-  # refused, a body the assembler would reject is caught, and a policy is
-  # enforced with its own exit code (77) rather than folded into "corrupt" (65).
-  # The byte-level and grammar halves are `tests/unit/verify_test.cpp`.
-  foreach(_oskelv_case verifies not_an_image asm_body policy corpus)
+  # refused, a policy is enforced with its own exit code (77) rather than folded
+  # into "corrupt" (65), and the opcode-heavy corpus verifies without a false
+  # positive. The byte-level and grammar halves are `tests/unit/verify_test.cpp`.
+  foreach(_oskelv_case verifies not_an_image policy corpus)
     add_test(NAME oskelv.${_oskelv_case}
       COMMAND ${CMAKE_COMMAND}
         "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
@@ -2301,6 +2301,19 @@ if(BUILD_TESTING)
         "-DCASE=${_oskelv_case}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_image.cmake")
   endforeach()
+
+  # The writer's half of the same rule: `oskelc -c` assembles every body before
+  # it writes an image, so the artifact that made the body check necessary cannot
+  # be produced. Here rather than in `build_error.cmake`, which drives
+  # `oskel build` and not the compiler.
+  add_test(NAME oskelc.refuses_asm_body
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+      "-DOSKELV_EXE=$<TARGET_FILE:oskelv>"
+      "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelv-refuses_asm_body"
+      "-DCASE=refuses_asm_body"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_image.cmake")
 
   # --- Installed layout: `std/` ships with the binary and resolves ---
   add_test(NAME install_stdlib

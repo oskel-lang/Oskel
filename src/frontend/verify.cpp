@@ -45,13 +45,6 @@ bool contains(const std::vector<std::string>& names, const std::string& name) {
   return std::find(names.begin(), names.end(), name) != names.end();
 }
 
-/** Drops the lowering's own prefix, so a verifier message does not claim to be one. */
-std::string withoutLoweringPrefix(std::string message) {
-  static const std::string prefix = "lowering: ";
-  if (message.rfind(prefix, 0) == 0) message.erase(0, prefix.size());
-  return message;
-}
-
 std::string jsonString(const std::string& text) {
   std::string out = "\"";
   for (const char c : text) {
@@ -115,9 +108,7 @@ void collect(const Bytecode& proto, Manifest& manifest) {
 void checkProtos(const Bytecode& proto, const std::string& where, std::vector<Violation>& out) {
   for (const AsmFunction& fn : proto.asmFns) {
     const std::string problem = native_asm::validateAsmBody(fn);
-    if (!problem.empty()) {
-      out.push_back({where, withoutLoweringPrefix(problem)});
-    }
+    if (!problem.empty()) out.push_back({where, problem});
   }
   if (!proto.paramTypes.empty() && static_cast<int>(proto.paramTypes.size()) != proto.numParams) {
     out.push_back({where, "paramTypes names " + std::to_string(proto.paramTypes.size()) +

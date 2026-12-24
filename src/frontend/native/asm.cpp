@@ -1481,7 +1481,11 @@ std::string validateAsmBody(const AsmFunction& fn) {
     cg.bind(cg.newLabel());
     emitAsmFunction(cg, fn, Abi::SysV, /*allowExternal=*/true);
   } catch (const LoweringError& error) {
-    return error.message;
+    // `reject` marks the sentence with its own origin; a validation caller is
+    // not the lowering and reports it in its own diagnostic, so the marker goes.
+    static const std::string prefix = "lowering: ";
+    const std::string& message = error.message;
+    return message.rfind(prefix, 0) == 0 ? message.substr(prefix.size()) : message;
   }
   return {};
 }

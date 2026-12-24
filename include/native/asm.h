@@ -48,9 +48,9 @@ void emitAsmFunction(CodeGen& cg, const AsmFunction& fn, Abi abi, bool allowExte
  * The rules a body must keep (`no ret`, `no leave`, `no rbp`/`rsp` write, a
  * mnemonic and operand shape this backend knows) live in `emitInstruction`, and
  * this is how a consumer that is not the lowering asks about them without
- * copying the vocabulary. A `.oskc` can be hand-built, so the loader's operand
- * shape check is not enough: it validates the encoding of an operand, not
- * whether the body is one the compiler could ever have produced.
+ * copying the vocabulary. The `-c` writer calls it before it writes an image
+ * (an image whose body cannot be assembled is a distributable artifact that
+ * fails its own build), and `oskelv` calls it on an image it did not write.
  *
  * `allowExternal` is true, because a `call` to a C symbol is a link-mode
  * question rather than a defect of the body.

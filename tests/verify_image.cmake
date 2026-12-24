@@ -1,5 +1,6 @@
 # End-to-end checks for `oskelv` (Level 2, semantic): the real binary over real
-# images.
+# images -- and, in `refuses_asm_body`, the writer that must not produce the one
+# image no verifier should have to catch.
 #
 # The unit half (`tests/unit/verify_test.cpp`) covers byte-level corruption and
 # the policy grammar in memory. This half proves the CLI contract a host depends
@@ -80,15 +81,23 @@ elseif(CASE STREQUAL "not_an_image")
   expect_exit(no_input 64 "${OSKELV_EXE}")
   expect_exit(unknown_option 64 "${OSKELV_EXE}" "--nope")
 
-elseif(CASE STREQUAL "asm_body")
-  # `oskelc -c` compiles to bytecode and never assembles a body, so it accepts
-  # `ret` -- and the image carries a body the assembler refuses. That is the
-  # whole reason `oskelv` exists, and this case fails the day the compiler
-  # starts validating bodies (which would be a fine outcome: then the fixture
-  # belongs to the compiler, not here).
-  compile_fixture(asm_ret)
-  expect_exit(asm_rejected 65 "${OSKELV_EXE}" "${asm_ret_IMAGE}")
-  expect_contains(asm_rejected "epilogue" "${asm_rejected_ERR}")
+elseif(CASE STREQUAL "refuses_asm_body")
+  # The other half of the body rule, on the writer's side. `oskelc -c` compiles
+  # to bytecode and never assembles a body, so it used to accept `ret` and write
+  # an image carrying a body the assembler refuses: a file that exits 0 here and
+  # fails `oskel build <image>` later. The writer now assembles every body before
+  # it writes one, so that artifact cannot exist -- and, like every rejected
+  # compile, it leaves no output behind. `oskelv` keeps the check for an image
+  # from anywhere else; `tests/unit/verify_test.cpp` covers it over an in-process
+  # image, which the writer's refusal no longer lets this file build.
+  set(image "${WORK_DIR}/asm_ret.oskc")
+  file(REMOVE "${image}")
+  expect_exit(asm_refused 65 "${OSKELC_EXE}" -c "${SOURCE_DIR}/tests/verify/asm_ret.oskl"
+              -o "${image}")
+  expect_contains(asm_refused "the compiler emits the epilogue; omit 'ret'" "${asm_refused_ERR}")
+  if(EXISTS "${image}")
+    message(FATAL_ERROR "oskelc -c wrote '${image}' despite the rejected body")
+  endif()
 
 elseif(CASE STREQUAL "policy")
   compile_fixture(clean)

@@ -53,37 +53,41 @@ document says so. What it adds is the three checks the decoder does not make.
 
 Plus, with `--policy`, the capability check below.
 
-### The body check is not hypothetical
+### Where the body check came from
 
-`oskelc -c` compiles to bytecode and never assembles a body, so this program
-produces an image:
+It is not hypothetical, but the artifact it was written for no longer exists.
+`oskelc -c` compiles to bytecode and never assembles a body, so it used to
+accept this program with exit 0:
 
 ```oskl
 asm fn bad(): int64 {
     mov rax, 1;
-    ret;
+    ret;                      # the prologue and epilogue own the frame
 }
 ```
 
-```sh
-oskelc -c bad.oskl -o bad.oskc     # exit 0: nothing assembles a body here
-oskelv bad.oskc                    # exit 65: asm function 'bad': the compiler
-                                   #   emits the epilogue; omit 'ret'
-```
+and write an image carrying a body `oskel build` refuses. Compiling every
+`tests/*.oskl` fixture that way found 22 of them -- every deliberately-invalid
+`asm_*` fixture -- so the front end was writing 22 kinds of unassemblable image,
+each of which would fail its own build later. No check reported a false
+positive on the same sweep.
 
-The image carries a body `oskel build` will refuse. That is the gap a verifier
-exists to close: the artifact's own soundness is not something the compiler can
-assert about a file it did not just produce. `tests/verify/asm_ret.oskl` and
-`oskelv.asm_body` pin it.
+Two things followed, and both are in place now:
 
-It is not a corner case. Every `tests/*.oskl` fixture compiled with
-`oskelc -c` and then verified -- 510 files, of which the ones `oskelc` refuses
-are skipped -- produced **no false positive**, and the only images `oskelv`
-rejected were 22 `asm_*` fixtures whose bodies are invalid on purpose: every
-one of them had `oskelc -c` answer 0. So the front end writes 22 kinds of
-unassemblable image today. `docs/BACKLOG.md` §20 item 57 records the gap and
-what decides it; `oskelv.corpus` re-runs a representative slice of that sweep in
-CI, so a check that starts refusing a legitimate program fails a test.
+- **The writer refuses.** `oskelc -c` assembles every `asm fn` body before it
+  writes an image (`native_asm::validateAsmBody`, the assembler's own rules), so
+  the artifact cannot be produced. It exits 65 with
+  `<file>: asm function 'bad' at 6:5: the compiler emits the epilogue; omit 'ret'`
+  and writes nothing. `oskelc.refuses_asm_body` pins it, and
+  `tests/verify/asm_ret.oskl` is the fixture.
+- **The verifier still checks.** An image can arrive from anywhere -- an older
+  compiler, another host, a corrupted file -- and the rule has one owner, so
+  `oskelv` asks it too. `tests/unit/verify_test.cpp` covers it over an image
+  built in process, which is the only way to reach it now.
+
+The corpus sweep is the false-positive guard: `oskelv.corpus` re-runs a
+representative slice in CI, so a check that starts refusing a legitimate program
+fails a test rather than a user's build.
 
 ## Exit codes
 

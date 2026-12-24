@@ -45,6 +45,7 @@
 #include "frontend/module_resolver.h"
 #include "frontend/parser.h"
 #include "native/arm64_lower.h"
+#include "native/asm.h"
 #include "native/bare_metal.h"
 #include "native/codegen.h"
 #include "native/elf.h"
@@ -1251,6 +1252,25 @@ std::vector<oskel::package::Entry> packageEntries(const std::vector<std::uint8_t
   return entries;
 }
 
+// Answers the first `asm fn` body in the chunk the assembler refuses, or "".
+//
+// The rule is `native_asm::validateAsmBody`; this only walks the proto tree.
+// The walk has to happen here because `oskelc -c` compiles a body and never
+// assembles one, so without it the writer produces an image that exits 0 today
+// and fails `oskel build <image>` later -- a distributable artifact that cannot
+// be built. `oskel build` itself still refuses at the lowering, which is where
+// the position and the message come from either way.
+bool asmBodiesAssemble(const Bytecode& proto, std::string& problem) {
+  for (const AsmFunction& fn : proto.asmFns) {
+    problem = native_asm::validateAsmBody(fn);
+    if (!problem.empty()) return false;
+  }
+  for (const std::shared_ptr<Bytecode>& child : proto.children) {
+    if (child && !asmBodiesAssemble(*child, problem)) return false;
+  }
+  return true;
+}
+
 // Compiles `source` to a `.oskc` image and writes it to `output`.
 //
 // The FFI surface is validated against `kAotAbiCapabilities`, not against the
@@ -1319,6 +1339,15 @@ int emitBytecodeFile(const std::string& source, const std::string& name, const s
   }
   for (const Warning& warning : compiler.warnings()) {
     printCompileWarning(name, source, warning, platformPosix());
+  }
+
+  // A body the assembler refuses must not travel in an image: `-c` never
+  // assembles one, and the file would exit 0 here and fail its own build later.
+  std::string bodyProblem;
+  if (!asmBodiesAssemble(bytecode, bodyProblem)) {
+    std::string message = name + ": " + bodyProblem + "\n";
+    platformPosix().writeErr(message.data(), message.size());
+    return 65;
   }
 
   std::vector<std::uint8_t> image;
