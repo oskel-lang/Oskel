@@ -110,8 +110,8 @@ fn rendersAGitCommit(): void {
 
 @Test
 fn readsAGitCommitBack(): void {
-  dirs.makeDir("target");
-  dirs.makeDir("target/tests");
+  dirs.makePath("target");
+  dirs.makePath("target/tests");
   let path = "target/tests/oskel-git.lock";
   fs.writeText(path, lockfile.render(gitResolution()));
   let pins = lockfile.read(path);
@@ -129,8 +129,8 @@ fn escapesBackslashesInASource(): void {
       util: {name: "util", version: "0.1.0", source: "git+C:\\repos\\util#0123456789abcdef0123456789abcdef01234567"}
     }
   };
-  dirs.makeDir("target");
-  dirs.makeDir("target/tests");
+  dirs.makePath("target");
+  dirs.makePath("target/tests");
   let path = "target/tests/oskel-windows.lock";
   fs.writeText(path, lockfile.render(windows));
   let pins = lockfile.read(path);
