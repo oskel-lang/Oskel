@@ -1564,43 +1564,39 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `gcc-aarch64-linux-gnu`, `libc6-arm64-cross` and `qemu-user` are already
     installed for `oskel.build_arm64_linux`.
 
-72. **[P1] An IR-emitted body reads a value slot it never wrote when source
-    positions are on.** *Update (2026-12-24): the defect is **not** IR-specific
-    and the position machinery is not the cause -- it only changes the layout
-    that decides whether the garbage is fatal. valgrind reports uninitialised
-    reads in every build of this program: 22 894 on the bytecode image and
-    8 364 on the IR image built with `--no-source-positions`, both of which
-    merely survive, while the IR image with positions turns the same garbage
-    into a crash 34-36 times out of 40. Simple fixtures (`01_basics`,
-    `native_build_string_methods`) are clean, and `oskeldoc` reads an
-    uninitialised value at startup, so the read is in a shared layer (the
-    front end's register allocation or a `std` module these programs use), not
-    in either emitter. Flipping the default to the bytecode emitter was tried
-    and does **not** help: it turns `oskelp.end_to_end` red, because the
-    bytecode image of `oskelp` segfaults on `add --git --branch` and valgrind
-    traces it to the same class of read (arena and stack origins), so the two
-    emitters only differ in which garbage value lands where. The unblocker is a
-    definite-assignment check over the bytecode -- every register read preceded
-    by a write on every path -- or a VM debug mode that poisons registers and
-    reports the first read of an unwritten slot with its source position;
-    either one names the construct in `170_std_http_server.oskl` / `oskelp` and
-    the fix follows from there.* The hosted image of
-    `tests/170_std_http_server.oskl` fails between runs of the same binary:
+72. **[P1] A value is read before it is written, in a layer both emitters
+    share.** The hosted image of `tests/170_std_http_server.oskl` fails between
+    runs of the same binary:
 
     ```
     ./build/oskel build --mode hosted tests/170_std_http_server.oskl -o /tmp/hs
-    for i in $(seq 1 10); do /tmp/hs; done   # 6 of 10 exit 139 or 70
+    for i in $(seq 1 10); do /tmp/hs; done   # 8 of 10 exit 139 or 70
     ```
 
     and the symptoms change with the garbage it reads -- `Segmentation fault`,
     `cannot cast 'h' to 'int'` at `std/http/server.oskl:866` (`accepted.fd as
     int`), `type 'bool' has no member 'limit'`, `assertion failed: expected "",
     got "hé"` where the reply body is the text of an *earlier request*. That
-    last shape is the fingerprint: the content is not uninitialised, it is
-    another allocation's bytes, which is what a block the sweep freed and the
-    free list then handed out looks like.
+    last shape is the fingerprint: the content is not random, it is another
+    allocation's bytes.
 
-    **The collector is the actor.** Twelve runs of each image, same fixture:
+    **It is not the source-position machinery, and not an IR-only bug.**
+    `valgrind` reports uninitialised reads in *every* build of this program:
+    22 894 on the bytecode image and 8 364 on the IR image built with
+    `--no-source-positions`, both of which merely survive, while the IR image
+    with positions turns the same garbage into a crash 34-36 times out of 40.
+    Simple fixtures (`01_basics`, `native_build_string_methods`) are clean, and
+    `oskeldoc` reads an uninitialised value at startup, so the read is in a
+    layer these programs share. Flipping the default to the bytecode emitter
+    does not help either: the bytecode image of `oskelp` segfaults on
+    `add --git --branch` with the same class of read.
+
+    What the emitters do change is whether the garbage is *fatal*. Source
+    positions change the size of the globals table (`sourceLine`, `sourceCol`,
+    `memberPosition`, `sourceStackTop` and the 40 trace-frame slots are
+    reserved after the user globals), the table is the first thing the entry
+    allocates, so every later address in the chunk shifts and the failure lands
+    somewhere else -- or not at all. Twelve runs of each image, same fixture:
 
     | image | runs clean |
     | --- | --- |
@@ -1608,77 +1604,51 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     | IR, `--no-source-positions` | 30/30 |
     | `$OSKEL_BYTECODE_EMIT=1` | 12/12 |
     | IR, collection removed from `emitAlloc` (experiment) | 12/12 |
-    | IR, source table kept but no hidden slot reserved (experiment) | 12/12 |
+    | IR, source table kept, no hidden slot reserved (experiment) | 12/12 |
 
-    The last two rows are the ones that matter. With the collection out of the
-    allocator the defect disappears, so the sweep frees a block a value still
-    points at and the free list hands its bytes to a later allocation -- which
-    is exactly what makes the body text of a reply come from an earlier
-    request. And the mode that "fixes" it only moves addresses: source
-    positions change the size of the globals table (`sourceLine`, `sourceCol`,
-    `memberPosition`, `sourceStackTop` and the 40 trace-frame slots are
-    reserved after the user globals), the table is the first thing the entry
-    allocates, so every later address in the chunk shifts and the first
-    exhaustion lands at a different point in the program. Keeping the source
-    *table* while reserving no hidden slot is clean 30/30 as well, which is what
-    rules the position code out and the arena layout in. The failure rate moves
-    with the layout and with ASLR, so a mode that looks clean in a twelve-run
-    sample is not necessarily out of reach of the defect.
+    The arena's recycling path is therefore implicated: with the collection out
+    of the allocator the defect disappears, which is what a block the sweep
+    freed being handed to a later allocation and read as the old value looks
+    like -- the recycled bytes are written only in part, so the reader sees a
+    value the program never stored *and* valgrind sees an uninitialised read.
+    "Implicated" is the right word: every experiment that removes the failure
+    also moves every address in the chunk, so none of them proves the collector
+    is the only actor.
 
-    So the defect is not specific to an IR body -- the bytecode image of this
-    fixture simply never exhausts its chunk and so never collects -- and it is
-    not the `IrFunction` slot read the first report assumed: `ir::verify`
-    already checks that every operand is dominated by its definition, phi
-    operands included, so the IR cannot hand an unset value to the emitter.
+    What is ruled out, so the next reader does not repeat it: `ir::verify`
+    checks dominance (every operand, phi operands per edge), so no IR body hands
+    the emitter an unset value; the position publishing itself is not at fault
+    (the table-kept/no-slot row above); and the rewind already clamps the mark
+    up to the current chunk's `kAotArenaFooterFreeTop` on both its paths, so
+    "the bump path walks over a freed block" is out. The collector also keeps a
+    per-chunk high-water so a block out of a free list stays visible to the mark
+    phase.
 
-    It needs the whole program (rolling the fixture's sections up one at a time
-    first fails at ten of eleven) and shows on `macos-15-intel` as
-    `oskel.build_hosted_http_server`, and, with the same fingerprint,
-    `oskel.build_hosted_http_tls` (`cannot cast '.' to 'int'` at
-    `170_std_http_server.oskl:866:48`) and `std_docs` (`oskeldoc --out` dies of
-    a segmentation fault, and `oskeldoc` is a hosted image too). Whether those
-    two share this item has not been traced; they are named here because one fix
-    should clear all three, and whichever survives gets its own item with its
-    own evidence.
+    It needs the whole program -- rolling the fixture's sections up one at a
+    time first fails at ten of eleven and no single section or pair fails -- and
+    it is invisible in the JIT and the WebAssembly backend, which do not run an
+    `IrFunction`. CI sees it as `oskel.build_hosted_http_server`, and with the
+    same fingerprint `oskel.build_hosted_http_tls` (`cannot cast '.' to 'int'`
+    at `170_std_http_server.oskl:866:48`) and `std_docs` (`oskeldoc --out` dies
+    of a segmentation fault) on `macos-15-intel`. Whether those two share this
+    item has not been traced; they are named here because one fix should clear
+    all three, and whichever survives gets its own item with its own evidence.
 
-    Do not paper over it by registering the fixture with `--no-source-positions`
-    or by disabling the collector: the fixture is the only end-to-end cover of
-    the loopback server, and the collector is what keeps a long-lived program's
-    memory bounded.
+    Do not paper over it with `--no-source-positions`, by disabling the
+    collector, or by registering the fixture differently: it is the only
+    end-to-end cover of the loopback server, and the collector is what keeps a
+    long-lived program's memory bounded.
 
-    What is already ruled out, so the next reader does not repeat it:
-    `ir::verify` checks dominance (every operand, phi operands per edge), so no
-    IR body hands the emitter an unset value; the position publishing is not at
-    fault (the table-kept/no-slot experiment above); and the rewind -- the first
-    thing to suspect, because a bump path that walks over a freed block hands
-    the same bytes out twice -- already guards itself against exactly this,
-    clamping the mark up to the current chunk's `kAotArenaFooterFreeTop` on both
-    the normal and the restart path (`emitArenaRewindBody`), and the collector
-    keeps a per-chunk high-water so a block out of a free list stays visible.
-
-    What is left, in the order a fix should look: (a) a root the mark phase
-    cannot see because a register was clobbered before it was dumped --
-    `emitAlloc` uses **r10/r11** on its way to the slow path and the dump
-    happens *inside* the allocator, and it excludes **rax**, so any emitted code
-    that keeps a live pointer in rax across an allocation would lose it exactly
-    here (the IR's register homes are `int`/`bool` only, so they are not it, but
-    a helper is worth auditing); (b) `kAotArenaFooterFreeTop` is **per chunk**
-    while the free lists are global to the collector, so a block freed in one
-    chunk and handed out again while another chunk is current is a shape the
-    clamp never sees; (c) the sweep's size classification against a header the
-    page-table rebuild has just rewritten, when the layout puts a block or the
-    state block on a page boundary.
-
-    Unblocked by a fixture that forces the sequence deliberately -- a small
-    first chunk, or an `OSKEL_GC_*` knob the suite can set, is what makes the
-    difference testable instead of a run of the whole server: build the arena
-    pressure that collects, hold a block the free list handed out across a loop
-    back edge (an implicit loop mark rewinds there), and assert the value is
-    still its own. `tests/native_build_arena_reuse.oskl`,
-    `tests/native_build_arena_release.oskl`, the `gc-stress-slow` fixtures and
-    `docs/phase14-arena-design.md` are the shapes to extend. A knob is worth as
-    much as the fixture: without one, every experiment here is a whole server run
-    and a probability, which is what made this item take a day to narrow.
+    Unblocked by either of two checkers, whichever lands first: a
+    definite-assignment check over the bytecode -- every register read preceded
+    by a write on every path -- or a VM debug mode that poisons registers and
+    reports the first read of an unwritten slot with its source position; either
+    one names the construct in `170_std_http_server.oskl` / `oskelp`, and the
+    fix follows from there. For the arena half, a small first chunk or an
+    `OSKEL_GC_*` knob the suite can set is what lets a fixture force the
+    collection instead of running the whole server:
+    `tests/native_build_arena_reuse.oskl`, the `gc-stress-slow` fixtures and
+    `docs/phase14-arena-design.md` are the shapes to extend.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
