@@ -552,17 +552,25 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     value and fused, so `sort`/`sorted`/`sum` and the five string accessors the
     fast path does not inline answer the VM's values, and a map *method* takes
     the type-tagged key while `m[1]` still canonicalises the literal one (§6
-    item 50, closed). Three of the five accessors are lowered here --
-    `byteAt`/`byteIndexOf`/`byteSlice` over the string's byte body, with the VM's
-    clamping, its two failure sentences and the shared slice helper -- while
-    `parseIntAt`/`parseDoubleAt` stay unlowered: they scan a numeric prefix
-    (sign, digits, a fraction and an exponent) and hand it to the numeric
-    parsers, which is the one shape an emitter cannot express as a
-    fixed-length copy. `tests/native_build_parse_at.oskl` covers them on the
-    x86-64 and WebAssembly destinations, and `tests/native_build_arm64.oskl`
-    names the gap instead of asserting the pair; unblocking it means an arm64
-    helper that walks the prefix into a stack buffer and calls the `strtoll`
-    path `int`/`double` already use. Still open is the struct/callback/variadic half of the
+    item 50, closed). All five accessors are lowered here: `byteAt`,
+    `byteIndexOf` and `byteSlice` over the string's byte body with the VM's
+    clamping, and `parseIntAt`/`parseDoubleAt` by walking the numeric prefix
+    (`[+-]?digits[.digits][e[+-]digits]`, a `.` and an `e` only with a digit
+    behind them) into a NUL-terminated stack block and handing the slice to
+    `strtoll`/`strtod`, with the VM's `ERANGE`/non-finite refusal and its
+    out-of-range and no-number sentences. The pair and its sentences are
+    emitted only for a program that names one of them -- and `errno` is cleared
+    before each parse, because `strtoll`/`strtod` leave it alone on success and
+    an `ERANGE` from an earlier failure otherwise reads as this call's own.
+    One gap of the same family is still open: an arity failure caught by
+    `pcall` answers only the message's prefix (`len() expects 1 argument`,
+    without `, got 0`), because the arity sink hands the handler record the
+    first `write` and longjmps there while the body composes the count after
+    it -- stderr keeps the full sentence, the caught value does not. Unblocking
+    it means making the message one blob (the count is a compile-time constant
+    at every call site) or giving the record an inline buffer the body fills
+    before it longjmps. Still open is the
+    struct/callback/variadic half of the
     extern thunk (HFA, a small non-HFA struct in x0/x1, a larger one through
     memory or a hidden x8 `sret`, and `mmap(MAP_JIT)` plus
     `pthread_jit_write_protect_np` for a callback's executable page). The `-r` relocatable merge landed (the merge is
