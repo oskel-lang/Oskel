@@ -1,0 +1,31 @@
+/**
+ * Binary file output for the screenshot tool.
+ *
+ * `std.fs` is a text API, and a PNG or a GIF is binary: a byte above 0x7F
+ * cannot be represented in a UTF-8 string without being re-encoded. The tool
+ * is hosted anyway (it loads Skia), so it writes through the C library and
+ * keeps the byte path exact.
+ */
+
+import std.mem as mem;
+
+extern "C" {
+  fn fopen(path: cstring, mode: cstring): ptr;
+  fn fwrite(data: ptr, size: int32, count: int32, stream: ptr): int32;
+  fn fclose(stream: ptr): int32;
+}
+
+/** Writes `bytes` to `path`, replacing it. */
+fn writeBytes(path: string, bytes: array): void {
+  let buffer = mem.fromBytes(bytes);
+  defer { buffer.close(); }
+  let file = fopen(path, "wb");
+  if (file == nil) {
+    panic("capture_ui_screenshots: cannot open " + path);
+  }
+  let wrote = fwrite(buffer.ptr(), 1, len(bytes), file);
+  _ = fclose(file);
+  if (wrote != len(bytes)) {
+    panic("capture_ui_screenshots: short write to " + path);
+  }
+}

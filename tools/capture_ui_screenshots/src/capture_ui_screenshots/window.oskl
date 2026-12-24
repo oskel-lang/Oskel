@@ -1,0 +1,245 @@
+/**
+ * The native renderer: run each example in a real X11 window under Xvfb and
+ * capture the window with ImageMagick.
+ *
+ * It is Linux-only for the same reason the Python version was: it drives
+ * `Xvfb`, `xdotool` and `import`. The display-list renderer is the portable
+ * one and the default.
+ */
+
+import std.fs as fs;
+import std.fs.dir as dir;
+import std.os.process as proc;
+import std.path as path;
+import std.thread as thread;
+import capture_ui_screenshots.plan as plan;
+
+fn _toolDir(root: string): string {
+  return path.join(root, ".tools/screenshot-native");
+}
+
+fn _runLogged(command: string, root: string): int {
+  let directory = _toolDir(root);
+  dir.makePath(directory);
+  return proc.exec(plan.redirect(command,
+  path.join(directory, "command.out"), path.join(directory, "command.err")));
+}
+
+fn _prefixPath(root: string): string {
+  let directory = _toolDir(root);
+  dir.makePath(directory);
+  let log = path.join(directory, "prepare.log");
+  let cmake = proc.envOr("CMAKE", "cmake");
+  let command = plan.shellLine([cmake,
+  "-DVCPKG_ROOT=" + path.join(root, ".vcpkg"),
+  "-DVCPKG_CACHE=" + path.join(root, ".vcpkg-cache"),
+  "-P", path.join(root, "tools/prepare_ui_deps.cmake")]);
+  let status = proc.exec(plan.redirect(command, log, path.join(directory,
+  "prepare.err")));
+  if (status != 0) {
+    panic("capture_ui_screenshots: prepare_ui_deps failed; see " + log);
+  }
+  var prefix = "";
+  for line in fs.readText(log).lines() {
+    if (line.startsWith("CMAKE_PREFIX_PATH=")) {
+      prefix = line[len("CMAKE_PREFIX_PATH="): len(line)];
+    }
+  }
+  if (prefix == "") {
+    panic("capture_ui_screenshots: prepare_ui_deps printed no CMAKE_PREFIX_PATH");
+  }
+  // The helper prints the environment form; the CMake cache variable is
+  // semicolon-separated. The native path is Linux-only, so ":" is the only
+  // separator this can see.
+  return prefix.replace(":", ";");
+}
+
+fn _buildEngine(root: string, buildDir: string, options: map): void {
+  let cmake = proc.envOr("CMAKE", "cmake");
+  let oskel = path.join(buildDir, "oskel");
+  if (!fs.exists(path.join(buildDir, "CMakeCache.txt"))) {
+    if (options.noBuild) {
+      panic("capture_ui_screenshots: " + buildDir
+      + " is not configured and --no-build was given");
+    }
+    let prefix = _prefixPath(root);
+    let configure = plan.shellLine([cmake, "-S", root, "-B", buildDir,
+    "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+    "-DCMAKE_PREFIX_PATH=" + prefix]);
+    if (_runLogged(configure, root) != 0) {
+      panic("capture_ui_screenshots: the UI configure failed");
+    }
+  }
+  if (!options.noBuild) {
+    let jobs = proc.envOr("OSKEL_JOBS", "4");
+    let build = plan.shellLine([cmake, "--build", buildDir, "--target", "oskel",
+    "skia_shim", "--parallel", jobs]);
+    if (_runLogged(build, root) != 0) {
+      panic("capture_ui_screenshots: building the UI engine failed");
+    }
+  }
+  if (!fs.exists(oskel)) {
+    panic("capture_ui_screenshots: " + oskel + " was not built");
+  }
+}
+
+fn _pidFile(root: string, name: string): string {
+  let directory = _toolDir(root);
+  dir.makePath(directory);
+  return path.join(directory, name + ".pid");
+}
+
+fn _start(root: string, name: string, command: string): void {
+  let pid = _pidFile(root, name);
+  let status = proc.exec("setsid " + command + " & echo $! > "
+  + proc.shellQuote(pid));
+  if (status != 0) {
+    panic("capture_ui_screenshots: cannot start " + name);
+  }
+}
+
+fn _kill(root: string, name: string): void {
+  let pid = _pidFile(root, name);
+  if (!fs.exists(pid)) {
+    return;
+  }
+  let value = fs.readText(pid).trim();
+  if (value != "") {
+    // The child was started in its own session, so the negative pid reaches
+    // the whole group the example or Xvfb may have created.
+    _ = proc.exec("kill -TERM -" + value + " 2> /dev/null");
+    thread.pause(100);
+    _ = proc.exec("kill -KILL -" + value + " 2> /dev/null");
+  }
+  _ = fs.remove(pid);
+}
+
+fn _waitWindow(title: string, root: string, timeoutMs: int): string {
+  let directory = _toolDir(root);
+  dir.makePath(directory);
+  let outPath = path.join(directory, "search.txt");
+  var waited = 0;
+  while (waited < timeoutMs) {
+    let command = plan.shellLine(["xdotool", "search", "--name",
+    "^" + title + "$"]);
+    _ = proc.exec(plan.redirect(command, outPath, path.join(directory,
+    "search.err")));
+    if (fs.exists(outPath)) {
+      var id = "";
+      for line in fs.readText(outPath).lines() {
+        if (line.trim() != "") {
+          id = line.trim();
+        }
+      }
+      if (id != "") {
+        return id;
+      }
+    }
+    thread.pause(200);
+    waited = waited + 200;
+  }
+  panic("capture_ui_screenshots: the window '" + title + "' did not appear");
+  return "";
+}
+
+fn _freeDisplay(): string {
+  var number = 97;
+  while (number < 111) {
+    let socket = "/tmp/.X11-unix/X" + str(number);
+    if (!fs.exists(socket)) {
+      return ":" + str(number);
+    }
+    number = number + 1;
+  }
+  panic("capture_ui_screenshots: no free X display");
+  return "";
+}
+
+const _nativePackages = "xvfb x11-utils xdotool imagemagick fonts-dejavu-core "
++ "autoconf automake bison build-essential cmake curl flex git "
++ "libfontconfig1-dev libfreetype-dev libgl1-mesa-dev libpng-dev libtool "
++ "libx11-dev libxcb1-dev libxcursor-dev libxext-dev libxfixes-dev libxi-dev "
++ "libxinerama-dev libxkbcommon-dev libxrandr-dev libxrender-dev ninja-build "
++ "nasm pkg-config python3 tar unzip wayland-protocols libwayland-dev zip";
+
+fn _ensureTools(options: map): void {
+  let probe = "command -v Xvfb xdotool import xdpyinfo cmake ninja cc git curl "
+  + "pkg-config > /dev/null 2>&1 && ldconfig -p | grep -q libEGL.so.1 "
+  + "&& ldconfig -p | grep -q libGL.so.1";
+  if (proc.exec(probe) == 0) {
+    return;
+  }
+  if (options.noInstall) {
+    panic("capture_ui_screenshots: the native renderer needs the UI bundle "
+    + "toolchain and X11 helpers; install them or use --renderer display-list");
+  }
+  let status = proc.exec("sudo -n apt-get update -qq && sudo -n apt-get install "
+  + "-y -qq " + _nativePackages);
+  if (status != 0) {
+    panic("capture_ui_screenshots: cannot install the native dependencies; "
+    + "install them or use --renderer display-list");
+  }
+}
+
+/** Captures every selected example from a real window. */
+fn capture(root: string, buildDir: string, options: map): void {
+  if (platform() != "linux") {
+    panic("capture_ui_screenshots: the native renderer captures an X11 window; "
+    + "use --renderer display-list on this platform");
+  }
+  if (options.gif) {
+    panic("capture_ui_screenshots: --gif needs the display-list renderer");
+  }
+  _ensureTools(options);
+  _buildEngine(root, buildDir, options);
+  let oskel = path.join(buildDir, "oskel");
+  let display = _freeDisplay();
+  _start(root, "xvfb", plan.shellLine(["Xvfb", display, "-screen", "0",
+  "1600x1200x24", "-nolisten", "tcp"]) + " > /dev/null 2>&1");
+  var ready = false;
+  var waited = 0;
+  while (waited < 10000) {
+    if (proc.exec("xdpyinfo -display " + proc.shellQuote(display)
+    + " > /dev/null 2>&1") == 0) {
+      ready = true;
+      break;
+    }
+    thread.pause(100);
+    waited = waited + 100;
+  }
+  if (!ready) {
+    _kill(root, "xvfb");
+    panic("capture_ui_screenshots: Xvfb did not start on " + display);
+  }
+  defer { _kill(root, "xvfb"); }
+  for item in plan.selected(options) {
+    let output = path.join(root, item.output);
+    let directory = path.dirname(output);
+    if (directory != "") {
+      dir.makePath(directory);
+    }
+    let errPath = path.join(_toolDir(root), "window.err");
+    let command = "DISPLAY=" + proc.shellQuote(display)
+    + " SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=x11 "
+    + plan.shellLine([oskel, path.join(root, item.source)])
+    + " > /dev/null 2> " + proc.shellQuote(errPath);
+    _start(root, "window", command);
+    let outcome = pcall(() => _waitWindow(item.title, root, 30000));
+    var shot = 1;
+    if (outcome.ok) {
+      thread.pause(1000);
+      shot = proc.exec("DISPLAY=" + proc.shellQuote(display) + " "
+      + plan.shellLine(["import", "-window", outcome.value, output]));
+    }
+    _kill(root, "window");
+    if (!outcome.ok || shot != 0) {
+      let message = fs.exists(errPath) ? fs.readText(errPath) : "";
+      panic("capture_ui_screenshots: " + item.name + " failed\n" + message);
+    }
+    say("wrote " + item.output);
+  }
+}
+
+fn say(message: string): void {
+  print("[screenshots] " + message);
+}

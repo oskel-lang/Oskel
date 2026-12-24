@@ -129,8 +129,8 @@ repaint the moved layer needs).
 
 1. Do **A** and measure again; it is the only change that moves the dominant
    term, and the display-list screenshot renderer makes it verifiable
-   (`python3 tools/capture_ui_screenshots.py` must reproduce the committed PNGs
-   byte for byte).
+   (`cmake -P tools/capture_ui_screenshots.cmake` must reproduce the committed
+   PNGs pixel for pixel).
 2. Treat **C** as a targeted optimisation for image-heavy subtrees, gated by a
    measurement of that subtree, not as the general animation answer.
 3. Never do **B** in a flat display list.

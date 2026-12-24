@@ -1,0 +1,50 @@
+/**
+ * Rasterizes a `std.ui` display list with the Skia backend that ships with the
+ * engine. `std.internal.skia_ui` is the same renderer the real window uses, so
+ * the screenshot and the application agree by construction.
+ */
+
+import std.image as image;
+import std.internal.skia as skia;
+import std.internal.skia_ui as skia_ui;
+import std.mem as mem;
+
+/** Renders `document` at `scale` and answers a `std.image` bitmap. */
+fn render(document: map, scale: int): map {
+  let width = int(document.width) * scale;
+  let height = int(document.height) * scale;
+  if (width <= 0 || height <= 0) {
+    panic("capture_ui_screenshots: invalid canvas " + str(width) + "x"
+    + str(height));
+  }
+  let surface = skia.Surfaces.raster(width, height);
+  if (!surface.valid()) {
+    panic("capture_ui_screenshots: cannot create a " + str(width) + "x"
+    + str(height) + " raster surface");
+  }
+  defer { surface.close(); }
+  let canvas = surface.getCanvas();
+  if (scale != 1) {
+    canvas.scale(float(scale), float(scale));
+  }
+  canvas.clear(int(document.background));
+  skia_ui.render(document.commands, canvas);
+  let snapshot = surface.makeImageSnapshot();
+  if (!snapshot.valid()) {
+    panic("capture_ui_screenshots: the surface produced no image");
+  }
+  defer { snapshot.close(); }
+  let rowBytes = width * 4;
+  let pixels = mem.Buffer(rowBytes * height);
+  defer { pixels.close(); }
+  if (!skia.readPixels(snapshot, pixels.ptr(), rowBytes)) {
+    panic("capture_ui_screenshots: the image readback failed");
+  }
+  let bytes = [];
+  var at = 0;
+  while (at < rowBytes * height) {
+    bytes.push(pixels.at(at));
+    at = at + 1;
+  }
+  return image.fromBgra(width, height, bytes);
+}

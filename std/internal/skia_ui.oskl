@@ -133,23 +133,23 @@ fn _drawCommand(cmd: map, canvas: skia.Canvas): void {
     if (cmd.fontFile != nil) {
       file = cmd.fontFile;
     }
-    var x = cmd.x;
+    var x = float(cmd.x);
     if (align != 0) {
-      let advance = int(skia.measureTextStyled(cmd.text, float(cmd.size),
-      weight, family, file) + 0.5);
+      let advance = skia.measureTextStyled(cmd.text, float(cmd.size), weight,
+      family, file);
       if (align == 1) {
-        x = cmd.x + int((cmd.w - advance) / 2);
+        x = float(cmd.x) + (float(cmd.w) - advance) / 2.0;
       } else {
-        x = cmd.x + cmd.w - advance;
+        x = float(cmd.x) + float(cmd.w) - advance;
       }
-      if (x < cmd.x) {
-        x = cmd.x;
+      if (x < float(cmd.x)) {
+        x = float(cmd.x);
       }
     }
     let font = skia.Font();
     _ = font.setStyle(family, file, weight);
     font.setSize(float(cmd.size));
-    skia.drawTextStyled(canvas, cmd.text, float(x), float(cmd.y), font,
+    skia.drawTextStyled(canvas, cmd.text, x, float(cmd.y), font,
     float(spacing), paint);
     font.close();
     paint.close();

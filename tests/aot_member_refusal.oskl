@@ -1,0 +1,7 @@
+// expect-exit: 70
+// expect-message: type 'array' has no member 'nope'
+// The fused `xs.nope()` call must report the *member* position, which is what
+// the VM names, not the position of the call that consumed the member read.
+let xs = [1];
+print("before");
+print(xs.nope());

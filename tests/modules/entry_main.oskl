@@ -1,0 +1,7 @@
+// Test fixture: a module's `fn main` is an ordinary function, so importing
+// the module must not call it (docs/language.md §1).
+let loaded = 1;
+
+fn main(): void {
+  panic("a module's main must not run at load");
+}

@@ -9410,7 +9410,11 @@ enum class MemberUse {
  * site passes it in r10, which the body parks here before r10 becomes scratch.
  */
 constexpr std::int64_t kMemberPublishSlot = -120;
-constexpr std::int32_t kMemberPublishFrameSize = 112;
+// The member's own line and column, handed by a fused call site so a member
+// refusal can name the member (what the VM reports) instead of the call.
+constexpr std::int64_t kMemberLineSlot = -128;
+constexpr std::int64_t kMemberColSlot = -136;
+constexpr std::int32_t kMemberPublishFrameSize = 144;
 
 void emitMapMemberGet(CodeGen& cg, const CollectionEnv& env, CodeGen::Label memberDone,
                       CodeGen::Label returnLabel, MemberUse use, std::int64_t argcSlot,
@@ -9565,7 +9569,8 @@ void emitMapMemberGet(CodeGen& cg, const CollectionEnv& env, CodeGen::Label memb
 // `xs.push(i)` in a loop used to allocate a cell and a closure per iteration,
 // ~44 ns of overhead per call against 37 ns for the push itself.
 void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env, MemberUse use,
-                       bool publish) {
+                       bool publish, int sourceLineSlot, int sourceColSlot,
+                       int memberPositionSlot) {
   // Slots: the member name, the call's argument count and window (`Call` only),
   // and the cell plus `self` a `Call` tail hands to a method body. `self` is an
   // `AotClosure` whose single upvalue slot points at the cell, which is the
@@ -9576,7 +9581,8 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   constexpr std::int64_t kCellTag = -72;
   constexpr std::int64_t kCellPayload = -64;
   constexpr std::int64_t kSelf = -112;  // 32-byte header, upvalue[0] at -80
-  const std::int32_t kFrameSize = publish ? kMemberPublishFrameSize : 96;
+  const bool carriesMemberPosition = use == MemberUse::Call && sourceLineSlot >= 0;
+  const std::int32_t kFrameSize = publish || carriesMemberPosition ? kMemberPublishFrameSize : 96;
 
   CodeGen::Label map = cg.newLabel();
   CodeGen::Label arr = cg.newLabel();
@@ -9671,6 +9677,10 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   // used as scratch. A site with no cache leaves r10 zero (the lowerer emits
   // the `xor`), so `publish` never writes through a stale register.
   if (publish) cg.movToMem(Rbp, kMemberPublishSlot, R10);
+  if (carriesMemberPosition) {
+    cg.movToMem(Rbp, kMemberLineSlot, Rax);
+    cg.movToMem(Rbp, kMemberColSlot, R11);
+  }
   cg.movReg(Rbx, Rdi);           // obj tag
   cg.movReg(R12, Rsi);           // obj payload
   cg.movToMem(Rbp, kName, Rcx);  // name payload (AotString*)
@@ -10026,6 +10036,16 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   cg.pop(Rbx);
   epilogue(cg);
   cg.bind(failMember);
+  if (carriesMemberPosition) {
+    cg.movFromMem(Rax, Rbp, kMemberLineSlot);
+    cg.movToMem(kAotGlobalBase, kAotValueSize * sourceLineSlot + kAotValuePayloadOffset, Rax);
+    cg.movFromMem(Rax, Rbp, kMemberColSlot);
+    cg.movToMem(kAotGlobalBase, kAotValueSize * sourceColSlot + kAotValuePayloadOffset, Rax);
+    if (memberPositionSlot >= 0) {
+      cg.movImmToMem(kAotGlobalBase, kAotValueSize * memberPositionSlot + kAotValuePayloadOffset,
+                     1);
+    }
+  }
   cg.movFromMem(R8, Rbp, -24);  // the member name AotString*
   emitNoMemberFail(cg, Rbx, R12, R8);
   cg.bind(failIndex);
@@ -10037,9 +10057,12 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
 // share the name comparisons; only the tails differ. Only the call form can
 // publish into an inline-cache entry, so only it reserves the extra frame slot.
 void emitMemberGet(CodeGen& cg, CodeGen::Label valueLabel, CodeGen::Label callLabel,
-                   const CollectionEnv& env, bool publish) {
-  emitMemberGetBody(cg, valueLabel, env, MemberUse::Value, false);
-  emitMemberGetBody(cg, callLabel, env, MemberUse::Call, publish);
+                   const CollectionEnv& env, bool publish, int sourceLineSlot, int sourceColSlot,
+                   int memberPositionSlot) {
+  emitMemberGetBody(cg, valueLabel, env, MemberUse::Value, false, sourceLineSlot, sourceColSlot,
+                    memberPositionSlot);
+  emitMemberGetBody(cg, callLabel, env, MemberUse::Call, publish, sourceLineSlot, sourceColSlot,
+                    memberPositionSlot);
 }
 
 // `AotValue oskel_call_unbound(AotValue* args, long argc, AotClosure* body,
@@ -14634,6 +14657,9 @@ void emitChrBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel
 struct DebugSink {
   int lineSlot = -1;   // hidden global holding the current source line
   int colSlot = -1;    // hidden global holding the current source column
+  // Nonzero when a fused call published a member's own position, which the PC
+  // lookup must not overwrite; the sink consumes and clears it.
+  int memberPositionSlot = -1;
   DataBlob path;       // the source path as the command line spelled it
   DataBlob separator;  // `:` between the parts of the position
   DataBlob tail;       // `: ` after the column
@@ -15367,7 +15393,24 @@ void emitFailDynamic(CodeGen& cg, CodeGen::Label label, CodeGen::Label write, Co
     // which moves them to rax itself, so no register has to hold a value across
     // a call (r13 is the arena cursor and must not be reused here).
     cg.subRegImm32(Rsp, 32);
-    if (debug->lookup.id >= 0) emitFindCurrentPosition(cg, *debug);
+    if (debug->lookup.id >= 0) {
+      if (debug->memberPositionSlot >= 0) {
+        // A fused member call published the member's own line and column; the
+        // PC lookup would name the call instead, so it is skipped for that one
+        // failure. The flag is cleared so the next error looks up normally.
+        CodeGen::Label haveMember = cg.newLabel();
+        cg.movFromMem(Rax, kAotGlobalBase, 16LL * debug->memberPositionSlot + 8);
+        cg.testReg(Rax);
+        cg.jcc(Jcc::Ne, haveMember);
+        emitFindCurrentPosition(cg, *debug);
+        cg.bind(haveMember);
+      } else {
+        emitFindCurrentPosition(cg, *debug);
+      }
+    }
+    if (debug->memberPositionSlot >= 0) {
+      cg.movImmToMem(kAotGlobalBase, 16LL * debug->memberPositionSlot + 8, 0);
+    }
     cg.movFromMem(Rax, kAotGlobalBase, 16LL * debug->lineSlot + 8);
     emitWriteUnsignedDecimal(cg, write, Rax);
     if (debug->colSlot >= 0) {
@@ -15409,6 +15452,9 @@ void emitFailDynamic(CodeGen& cg, CodeGen::Label label, CodeGen::Label write, Co
   //   +0 previous handler, +8 saved rsp, +16 saved rbp, +24 resume address,
   //   +32 message bytes, +40 message length.
   cg.bind(toHandler);
+  if (debug != nullptr && debug->memberPositionSlot >= 0) {
+    cg.movImmToMem(kAotGlobalBase, 16LL * debug->memberPositionSlot + 8, 0);
+  }
   cg.movFromMem(Rcx, Rax, 0);   // previous handler
   cg.movFromMem(Rdx, Rax, 8);   // saved rsp
   cg.movFromMem(R8, Rax, 16);   // saved rbp
@@ -25629,7 +25675,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitMapKeyHelper(cg, env.mapKey, env);
   emitMapKeyLiteralHelper(cg, env.mapKeyLiteral, env);
   emitTableGet(cg, handles.tableGet, env);
-  emitMemberGet(cg, handles.memberGet, handles.boundCall, env, extras.inlineCaches);
+  emitMemberGet(cg, handles.memberGet, handles.boundCall, env, extras.inlineCaches,
+                extras.sourceLineSlot, extras.sourceColSlot, extras.memberPositionSlot);
   emitCallUnboundBody(cg, handles.callUnbound);
   // Only a program with a cached member site can call it, so an image with no
   // class and no shareable method keeps the bytes it had.
@@ -25812,6 +25859,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   if (wantsDebug) {
     debugSink.lineSlot = extras.sourceLineSlot;
     debugSink.colSlot = extras.sourceColSlot;
+    debugSink.memberPositionSlot = extras.memberPositionSlot;
     debugSink.path = addText(extras.sourcePath);
     debugSink.separator = addText(":");
     debugSink.tail = addText(": ");

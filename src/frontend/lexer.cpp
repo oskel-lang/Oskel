@@ -815,6 +815,12 @@ class Lexer {
       case '~':
         return make(Tok::Tilde, 1);
       case '.':
+        if (c1 == '.' && c2 == '.' && peek(3) == '.') {
+          error(
+              "'....' is not an operator; use '...' for a variadic parameter and '..'/'..=' "
+              "for a range",
+              startLine, startCol);
+        }
         if (c1 == '.' && c2 == '.') return make(Tok::Ellipsis, 3);
         if (c1 == '.' && c2 == '=') return make(Tok::DotDotEq, 3);
         if (c1 == '.') return make(Tok::DotDot, 2);

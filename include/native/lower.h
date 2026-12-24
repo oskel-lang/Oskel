@@ -161,6 +161,15 @@ struct LoweredChunk {
    */
   std::size_t initInlines = 0;
   /**
+   * Call sites that went through the scalar entry, and the protos with at least
+   * one parameter the chunk proved always holds its declared `int`/`double`
+   * (BACKLOG item 42c). Both are invisible in behaviour by design -- the same
+   * program answers the same thing either way -- so a test asks the counters
+   * instead of comparing output.
+   */
+  std::size_t scalarEntryCalls = 0;
+  std::size_t provenParamProtos = 0;
+  /**
    * The prologue of every lowered function, for the Windows `.pdata`/`.xdata`.
    */
   std::vector<FunctionUnwind> functions;
