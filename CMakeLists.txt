@@ -3639,6 +3639,19 @@ if(BUILD_TESTING)
             "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/memory_struct_helper.c"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
       endif()
+      # A C function that returns `char *` hands back an allocation the caller
+      # owns. `cstrSource` exposes it so the program can release it with the
+      # API's allocator; the VM and the hosted image must agree on the copy
+      # outliving the release.
+      add_test(NAME oskel.build_hosted_cstring_source
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_cstring_source"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_cstring_source.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/cstring_source_helper.c"
+          "-DOSKEL_EXPECTED_OUTPUT=cstring source ok"
+          "-DOSKEL_VM_PRELOAD=ON"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
       # A struct field may itself be a struct (PHASE 7f.18). The helper covers
       # the register class (`Line`) and class MEMORY (`Record`), both directions.
       if(OSKEL_FFI_STRUCT_BY_VALUE)
@@ -3847,6 +3860,17 @@ if(BUILD_TESTING)
           "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
           "-DOSKEL_SKIP_RUN=${OSKEL_MACOS_SKIP_RUN}")
       endif()
+      add_test(NAME oskel.build_hosted_cstring_source_macos
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_cstring_source_macos"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
+          "-DOSKEL_SKIP_RUN=${OSKEL_MACOS_SKIP_RUN}"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_cstring_source.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/cstring_source_helper.c"
+          "-DOSKEL_EXPECTED_OUTPUT=cstring source ok"
+          "-DOSKEL_VM_PRELOAD=ON"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
     endif()
 
     # Windows x86-64 has the same hosted link, but the Microsoft x64 ABI:
@@ -3887,6 +3911,17 @@ if(BUILD_TESTING)
           "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_extern_variadic_mixed.oskl"
           "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/variadic_mixed_helper.c"
           "-DOSKEL_EXPECTED_OUTPUT=ffi variadic mixed ok"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
+      # A returned `char *` is copied into an owned handle on Win64 too, and
+      # `cstrSource` exposes the allocation the program releases with `free`.
+      add_test(NAME oskel.build_hosted_cstring_source_windows
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_cstring_source_windows"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_cstring_source.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/cstring_source_helper.c"
+          "-DOSKEL_EXPECTED_OUTPUT=cstring source ok"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
       if(OSKEL_FFI_CALLBACKS)
         oskel_add_hosted_callback_tests()
@@ -8126,6 +8161,11 @@ endif()
     # VM cannot resolve (its host registry knows libc, not the test helper). It
     # is covered end-to-end by `oskel.build_hosted_extern_memory_struct`.
     if(name STREQUAL "native_build_extern_memory_struct")
+      continue()
+    endif()
+    # The cstring-source fixture binds a private helper too; the hosted tests
+    # preload it for the VM and compare the two engines.
+    if(name STREQUAL "native_build_cstring_source")
       continue()
     endif()
     # The nested-struct fixture binds the same kind of private helper.

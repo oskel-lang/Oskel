@@ -65,6 +65,7 @@ constexpr std::int64_t kPtrKindOffset = static_cast<std::int64_t>(kAotPtrKindOff
 constexpr std::int64_t kPtrDataOffset = static_cast<std::int64_t>(kAotPtrDataOffset);
 constexpr std::int64_t kPtrLengthOffset = static_cast<std::int64_t>(kAotPtrLengthOffset);
 constexpr std::int64_t kPtrReleasedOffset = static_cast<std::int64_t>(kAotPtrReleasedOffset);
+constexpr std::int64_t kPtrSourceOffset = static_cast<std::int64_t>(kAotPtrSourceOffset);
 constexpr std::int64_t kPtrKindVoid = static_cast<std::int64_t>(AotPtrKind::Void);
 constexpr std::int64_t kPtrKindCString = static_cast<std::int64_t>(AotPtrKind::CString);
 constexpr std::int64_t kPtrKindBuffer = static_cast<std::int64_t>(AotPtrKind::Buffer);
@@ -18317,6 +18318,7 @@ void emitCStringBox(CodeGen& cg, X64Reg addrReg, CodeGen::Label oom,
   cg.movImmToMem(Rax, kPtrKindOffset, kPtrKindCString);
   cg.movToMem(Rax, kPtrLengthOffset, Rsi);
   cg.movImmToMem(Rax, kPtrReleasedOffset, 0);
+  cg.movToMem(Rax, kPtrSourceOffset, Rbx);  // the allocation C returned
   cg.movReg(Rdi, Rax);
   cg.addImm32(Rdi, static_cast<std::int32_t>(kAotPtrHeaderSize));
   cg.movToMem(Rax, kPtrDataOffset, Rdi);  // data points past the header
@@ -20334,6 +20336,7 @@ void emitPtrNew(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel) {
   cg.movToMem(Rax, kPtrKindOffset, Rbx);
   cg.movToMem(Rax, kPtrLengthOffset, R12);
   cg.movImmToMem(Rax, kPtrReleasedOffset, 0);
+  cg.movImmToMem(Rax, kPtrSourceOffset, 0);
   cg.movReg(R8, Rax);
   cg.addImm32(R8, static_cast<std::int32_t>(kAotPtrHeaderSize));
   cg.movToMem(Rax, kPtrDataOffset, R8);
@@ -20709,6 +20712,63 @@ void emitCstrAtBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label strNew,
   cg.movImm(Rdi, 0);
   cg.movImm(Rsi, 0);
   cg.callLabel(strNew);
+
+  cg.bind(done);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+}
+
+// `cstrSource(handle)`: the C allocation a returned `cstring` was copied from,
+// as an opaque `ptr` (nil when the handle owns only its copy). The engine never
+// dereferences it; the program passes it to the allocator the C API documents.
+void emitCstrSourceBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label ptrNew,
+                           CodeGen::Label fail, const DataBlob& msgArgc, const DataBlob& msgType,
+                           const DataBlob& msgFreed, const DataBlob& msgOom) {
+  CodeGen::Label argcOk = cg.newLabel();
+  CodeGen::Label isCString = cg.newLabel();
+  CodeGen::Label hasSource = cg.newLabel();
+  CodeGen::Label oom = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.cmpImm32(Rsi, 1);
+  cg.jcc(Jcc::Eq, argcOk);
+  emitArityFailCall(cg, msgArgc);
+
+  cg.bind(argcOk);
+  emitPtrArgCheck(cg, Rdi, 0, Rbx, fail, msgType, msgFreed);
+  cg.movFromMem(Rax, Rbx, kPtrKindOffset);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kPtrKindCString));
+  cg.jcc(Jcc::Eq, isCString);
+  cg.movFromMem(Rax, Rdi, 0);
+  cg.movFromMem(Rdx, Rdi, 8);
+  emitTypeTailFail(cg, msgType, Rax, Rdx);
+
+  cg.bind(isCString);
+  cg.movFromMem(R12, Rbx, kPtrSourceOffset);
+  cg.testReg(R12);
+  cg.jcc(Jcc::Ne, hasSource);
+  cg.xorReg(Rax, Rax);  // nil: the handle owns only its copy
+  cg.xorReg(Rdx, Rdx);
+  cg.jmp(done);
+
+  cg.bind(hasSource);
+  cg.movImm(Rdi, kPtrKindVoid);
+  cg.xorReg(Rsi, Rsi);
+  cg.callLabel(ptrNew);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movToMem(Rax, kPtrDataOffset, R12);
+  cg.movReg(Rdx, Rax);
+  cg.movImm(Rax, kTagPtr);
+  cg.jmp(done);
+
+  cg.bind(oom);
+  emitFailCall(cg, fail, msgOom);
 
   cg.bind(done);
   cg.pop(R12);
@@ -24533,6 +24593,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgCstrArgc = addText(messages::kCstrExpects1Argument);
   DataBlob msgCstrType = addText(messages::kCstrExpectsAPointerArgument);
   DataBlob msgCstrFreed = addText(messages::kCstrUsedAPointerAfterItWasFreed);
+  DataBlob msgCstrSourceArgc = addText(messages::kCstrSourceExpects1Argument);
+  DataBlob msgCstrSourceType = addText(messages::kCstrSourceExpectsACstring);
+  DataBlob msgCstrSourceFreed = addText(messages::kCstrSourceUsedAPointerAfterItWasFreed);
   DataBlob msgCstrAtArgc = addText("cstrAt() expects 2 arguments");
   DataBlob msgCstrAtType = addText("cstrAt() expects a pointer buffer");
   DataBlob msgCstrAtFreed = addText("cstrAt() used a pointer after it was freed");
@@ -25714,6 +25777,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
                          msgBufferPtrAtOffsetType, msgBufferPtrAtRange, msgOom);
   emitCstrBuiltin(cg, handles.cstrBuiltin, strNew, ptrTextLen, fail, msgCstrArgc,
                   msgCstrType, msgCstrFreed);
+  emitCstrSourceBuiltin(cg, handles.cstrSourceBuiltin, ptrNew, fail, msgCstrSourceArgc,
+                        msgCstrSourceType, msgCstrSourceFreed, msgOom);
   emitCstrAtBuiltin(cg, handles.cstrAtBuiltin, strNew, fail, msgCstrAtArgc, msgCstrAtType,
                     msgCstrAtFreed, msgCstrAtNeeds, msgCstrAtOffsetType, msgCstrAtRange);
   emitByteLenBuiltin(cg, handles.byteLenBuiltin, fail, msgByteLenArgc, msgByteLenType,

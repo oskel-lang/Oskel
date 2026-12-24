@@ -491,8 +491,8 @@ RangePtr makeRange(int64_t start, int64_t end, bool inclusive) {
   return range;
 }
 
-Value makePtr(PtrKind kind, std::vector<char> bytes, int64_t address) {
-  auto pointer = makeRef<PtrObj>(kind, std::move(bytes));
+Value makePtr(PtrKind kind, std::vector<char> bytes, int64_t address, int64_t source) {
+  auto pointer = makeRef<PtrObj>(kind, std::move(bytes), source);
   pointer->address = address;
   return Value(std::move(pointer));
 }

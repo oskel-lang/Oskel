@@ -34,6 +34,20 @@ may change between minor versions.
   the reader validates the central directory, local headers and every CRC.
   `oskelp package` (alias `pkg`) builds the archive under `target/`, with
   `--output` for another path and `--package` for a workspace member.
+- **`cstrSource` gives back the C allocation a returned `cstring` was copied
+  from.** A C function that returns `char *` hands the caller storage it must
+  release with the API's own allocator (`SDL_free`, `free`, ...), but the engine
+  copies the text into the handle so the original address was lost. The pointer
+  handle now records that address and `cstrSource(handle)` answers it as an
+  opaque `ptr` (`nil` when the handle owns only its copy, such as a `cstring`
+  built from Oskel text). The text stays readable after the source is released,
+  because the handle owns its copy. `std.ffi.source` wraps it, and
+  `std.internal.sdl.clipboardText` uses it to release SDL's allocation with
+  `SDL_free`. Implemented in the VM, the x86-64 and arm64 AOT backends and
+  WebAssembly; the new `oskel.build_hosted_cstring_source{,_windows,_macos}`
+  tests compare the VM and the hosted image through a C helper, and
+  `native_build_runtime_error_messages` pins the argument and use-after-free
+  wording.
 - **A parameter's declared type is used where the chunk proves it.** A function
   whose signature is all `int`/`double` now has its parameters typed inside the
   body when a whole-chunk analysis can prove every call site passes that exact

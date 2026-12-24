@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 10 | 1 | 53 | 18 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 9 | 1 | 54 | 17 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 2 | 5 | 2 | 7 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
 | 20 | Tooling and project | 0 | 0 | 5 | 1 | 31 | 6 |
-| | **Total** | **0** | **8** | **30** | **15** | **225** | **53** |
+| | **Total** | **0** | **8** | **29** | **15** | **226** | **52** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1276,14 +1276,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `tests/asm_label_unknown.oskl`, `tests/asm_label_duplicate.oskl`,
     `tests/asm_label_as_data.oskl`, `tests/asm_vm_trap.cmake`,
     `tests/asm_wasm_reject.cmake` and `tests/check/asm_*.oskl` pin the slice.
-
-27. **[P2]** A `cstring` returned by `extern "C"` is copied into an owned
-    handle, and the original pointer is lost. There is no way to release an
-    allocation the callee made, so `std.internal.sdl.clipboardText` cannot call
-    `SDL_free` on what `SDL_GetClipboardText` returns (it would free the owned
-    copy instead). The clipboard allocation is therefore released with the
-    process. Closing this needs an ownership distinction on the handle
-    (borrowed vs owned) or a `cstrFree` that carries the source address, in the
 
 28. **[P2] The arm64 lowering still emits no writable block.**
     `--emit-object`/`--emit-shared`/`--emit-header` work on x86-64; the design

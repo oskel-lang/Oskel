@@ -693,6 +693,22 @@ the ones that only ever had a one-line record.
     type-tagged map methods, on the VM, the x86-64 image and an arm64 one. The
     remaining arm64 gap is the struct/callback/C-variadic extern thunk.
 
+27. **[P2]** A `cstring` returned by `extern "C"` is copied into an owned
+    handle, and the original pointer is lost. There is no way to release an
+    allocation the callee made, so `std.internal.sdl.clipboardText` cannot call
+    `SDL_free` on what `SDL_GetClipboardText` returns (it would free the owned
+    copy instead). The clipboard allocation is therefore released with the
+    process. Closing this needs an ownership distinction on the handle
+    (borrowed vs owned) or a `cstrFree` that carries the source address, in the
+    VM, the AOT backends and WebAssembly.
+    (closed). The handle now records the source address and `cstrSource`
+    returns it as an opaque `ptr`; a `cstring` built from Oskel text answers
+    nil. `std.ffi.source` wraps it, `std.internal.sdl.clipboardText` releases
+    SDL's allocation with `SDL_free` while the handle keeps its copy, and
+    `oskel.build_hosted_cstring_source{,_windows,_macos}` compare the VM with
+    the hosted image through a C helper. The VM, x86-64, arm64 and WebAssembly
+    all implement it.
+
 ### 8. GC (`src/core/gc.cpp`)
 
 5. **[P2]** `gcCollectIfNeeded` under `OSKEL_GC_STRESS` collected at
@@ -1154,6 +1170,7 @@ numbers are stable and never reused.
 - #23 — VM/AOT divergence in the value of a returned `cstring` (PHASE 7f.6). (closed).
 - #24 — Silent memory corruption when a rendered collection crossed the string builder's 64-byte initial capacity. (closed).
 - #25 — The fourteen host-dependent builtins were seeded in AOT; no builtin is VM-only. (closed).
+- #27 — A returned `cstring` lost the C allocation it was copied from, so an API's own `free` had nothing to release. `cstrSource` exposes the address as an opaque `ptr` (nil when the handle owns only its copy), on the VM, x86-64, arm64 and WebAssembly; `std.ffi.source` wraps it and `std.internal.sdl.clipboardText` releases SDL's allocation with `SDL_free`. (closed).
 - #57 — A callback stored by C for a later call worked in AOT but not in the VM. (closed).
 - #58 — A callback returning a struct by value was supported by the VM (the descriptor/closure stub) and rejected by the AOT backend. (closed).
 - #55 — An empty class instance prints `Empty {}` on the VM, the x86-64 image and WebAssembly; the VM doubled the closing brace and both native printers padded the empty map. `native_build_ctor` and `native_build_wasm_classes` pin it. (closed).

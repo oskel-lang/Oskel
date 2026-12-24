@@ -466,6 +466,8 @@ const
 
 ### `SDL_SetClipboardText(text: cstring): bool`
 
+### `SDL_free(mem: ptr): void`
+
 ### `SDL_GetTicks(): uint64`
 
 ### `SDL_Delay(ms: uint32): void`

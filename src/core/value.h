@@ -316,7 +316,8 @@ enum class PtrKind : std::uint8_t {
  * handle frees the bytes.
  */
 struct PtrObj : RefCounted {
-  PtrObj(PtrKind k, std::vector<char> storage) : kind(k), bytes(std::move(storage)) {}
+  PtrObj(PtrKind k, std::vector<char> storage, int64_t src = 0)
+      : kind(k), bytes(std::move(storage)), source(src) {}
 
   PtrKind kind;
   /**
@@ -331,6 +332,13 @@ struct PtrObj : RefCounted {
    * it at 0. It is never an address the program may dereference.
    */
   int64_t address = 0;
+  /**
+   * The C allocation a returned `cstring` was copied from, or 0 when the handle
+   * owns only its copy. It is the address `cstrSource` exposes so the program
+   * can hand it back to the allocator the C API documents; it is never
+   * dereferenced by the engine.
+   */
+  int64_t source = 0;
   bool released = false;
 };
 
@@ -923,8 +931,9 @@ RangePtr makeRange(int64_t start, int64_t end, bool inclusive);
  * @param kind the storage class of the handle
  * @param bytes the owned bytes, for `CString` and `Buffer`
  * @param address the opaque host token, for `Void`
+ * @param source the C allocation a returned `cstring` was copied from, or 0
  */
-Value makePtr(PtrKind kind, std::vector<char> bytes = {}, int64_t address = 0);
+Value makePtr(PtrKind kind, std::vector<char> bytes = {}, int64_t address = 0, int64_t source = 0);
 /**
  * Builds an error value.
  *
