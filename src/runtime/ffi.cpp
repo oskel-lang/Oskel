@@ -188,7 +188,7 @@ Value wrapPointerValue(Runtime& rt, const std::string& typeName, std::int64_t ra
   }
   std::vector<char> bytes(text, text + length);
   bytes.push_back('\0');
-  return makePtr(PtrKind::CString, std::move(bytes));
+  return makePtr(PtrKind::CString, std::move(bytes), 0, raw);
 }
 
 // -------------------------------------------------------------------- structs

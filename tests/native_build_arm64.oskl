@@ -514,6 +514,10 @@ print(typedKeys.has(1), typedKeys.get(1));
 print("aé".byteAt(0), "aé".byteAt(1), "aé".byteAt(2));
 print("aéb".byteIndexOf(0x62), "aé".byteSlice(0, 3));
 print(" 12".parseIntAtByte(1), "2.5".parseDoubleAtByte(0));
+// The prefix scan stops at the first character that cannot continue the
+// number, and a `.`/`e` counts only when a digit follows it.
+print("-42x".parseIntAtByte(0), "3.5e2 and".parseDoubleAtByte(0), "1e".parseDoubleAtByte(0));
+print("12 34".parseIntAtByte(3), "+7".parseIntAtByte(0), "0.5".parseDoubleAtByte(0));
 
 // Host information builtins: the wall clock and the destination's OS name.
 print(type(time()), time() > 0);

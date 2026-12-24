@@ -397,7 +397,15 @@ bool Map::eraseCanonical(const std::string& key) {
   keys.erase(keys.begin() + static_cast<std::ptrdiff_t>(at));
   if (!index.empty()) {
     if (entries.size() > kIndexThreshold) {
-      rebuildIndex();
+      // Every entry above the hole moved down one slot, so the index can be
+      // repaired in place: drop the erased key and decrement the positions
+      // above it. Rebuilding it instead rehashed every key and allocated a
+      // fresh bucket array on every deletion, which made a loop that drains a
+      // large map quadratic.
+      index.erase(key);
+      for (auto& slot : index) {
+        if (slot.second > at) --slot.second;
+      }
     } else {
       index.clear();
     }
@@ -483,8 +491,8 @@ RangePtr makeRange(int64_t start, int64_t end, bool inclusive) {
   return range;
 }
 
-Value makePtr(PtrKind kind, std::vector<char> bytes, int64_t address) {
-  auto pointer = makeRef<PtrObj>(kind, std::move(bytes));
+Value makePtr(PtrKind kind, std::vector<char> bytes, int64_t address, int64_t source) {
+  auto pointer = makeRef<PtrObj>(kind, std::move(bytes), source);
   pointer->address = address;
   return Value(std::move(pointer));
 }

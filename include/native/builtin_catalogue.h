@@ -36,7 +36,7 @@ struct Entry {
 };
 
 inline constexpr Entry kEntries[] = {
-    // Core (56)
+    // Core (57)
     {"arch", Family::Core},
     {"arenaMark", Family::Core},
     {"arenaRelease", Family::Core},
@@ -54,6 +54,7 @@ inline constexpr Entry kEntries[] = {
     {"clock", Family::Core},
     {"cos", Family::Core},
     {"cstr", Family::Core},
+    {"cstrSource", Family::Core},
     {"cstring", Family::Core},
     {"double", Family::Core},
     {"doubleBits", Family::Core},

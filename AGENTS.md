@@ -165,7 +165,13 @@ what is not true rather than reporting it as a caveat:
   keep the reasons apart.
 - QEMU is installed by `.github/actions/install-qemu`, which caches the apt
   package, the Homebrew download and the Windows install, and sets
-  `OSKEL_REQUIRE_QEMU`. Windows downloads weilnetz's pinned `2026.8.11`
+  `OSKEL_REQUIRE_QEMU` only when the binary answers `--version`. The Homebrew
+  branch installs with `--force-bottle` and never lets brew build from source:
+  `qemu` has no bottle on the Intel macOS image, so a plain install built QEMU
+  *and its `cmake` build dependency* from source, the step cap killed that
+  halfway, and the runner was left with no `cmake` and no `ctest` at all --
+  `Test` then died with "neither ctest nor cmake is on the PATH" after a green
+  build. A runner without a bottle costs the boot tests, never the compiler. Windows downloads weilnetz's pinned `2026.8.11`
   **date-stamped snapshot** directly and verifies its SHA512: the Chocolatey
   `qemu` package points at a `/w64/` URL that now returns 404, and the host
   certificate is expired, so the installer is fetched with `curl -k` and
@@ -1359,6 +1365,21 @@ what is not true rather than reporting it as a caveat:
   payload is the real address rather than a synthetic token — a box that stored
   an invented id would pass every `type`/`== nil` assertion and fail only when C
   dereferences it.
+- **A returned `cstring` remembers the allocation it was copied from**, and
+  `cstrSource(handle)` answers that address as an opaque `ptr` (`nil` when the
+  handle owns only its copy, as a `cstring` built from Oskel text does). The
+  copy is what keeps the text readable after C's allocation is released, so a
+  caller that hands the handle to `free`/`SDL_free`/... must use
+  `cstrSource`, never the handle itself. The VM and both native backends record
+  the source (`kAotPtrSourceOffset`); WebAssembly answers `nil` because linear
+  memory has no C allocator. `std.ffi.source` wraps it and
+  `std.internal.sdl.clipboardText` releases SDL's allocation with `SDL_free`;
+  `tests/native_build_cstring_source.oskl` compares the VM with the hosted
+  image, `native_build_wasm_pointers` covers the nil answer, and
+  `native_build_runtime_error_messages` the argument and use-after-free
+  wording. A new builtin body on arm64 needs its label created beside the
+  others (`rt.cstrSourceBody = e.newLabel()`), or the first call fails with
+  `arm64: unknown label`.
 - Windows code paths can be exercised locally without a Windows host, through a
   mingw cross build run under Wine. Do not hand-compile the engine: `src/*.cpp`
   holds several `main` functions (`oskel`, `oskelc`, `oskelld`, ...) and a flat
@@ -2538,6 +2559,25 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   phase plan are `docs/aot-ir.md` / BACKLOG §6 item 68. A row the emitter does
   not lower is `AOT IR emitter: <row> is not lowered yet (docs/aot-ir.md §13.2)`
   and exit 65, never a mis-compiled image.
+- **The register pool is shared by two plans, and a comparison that only feeds a
+  branch is the branch.** `planSlotHomes` puts up to two loop-carried `int`
+  promotion slots in `rbx`/`r12`, and `planValueRegisters(function, homes)` is
+  told so -- a body must never put a value on top of a slot's payload. A homed
+  `load` writes the value's slot (tag `Int`) and a homed `store` is one `mov`.
+  **Never coalesce a load into the slot's own register, and never home a slot an
+  `Iter` writes**: twenty-three rows read an operand out of the slot itself
+  (`loadSlotRaw(cg, slotOf(...))`), so a coalesced load leaves the slot stale
+  (`assertEq(true ? 1 : 2, 1)` answered `nil`; `arguments[i]` in a `while` --
+  `bindgen`, `oskeldoc` -- died with `array index must be an integer`), and
+  `Iter` writes its cursor past the register a home would use. A proven `int` comparison whose only reader is the next
+  `CondBr` of the same block emits `cmp; jcc` and no `bool`; the `CondBr` skips
+  itself through a marker that is **reset per block**, because an index left
+  over from another block skipped a branch that was never fused (a `for` loop
+  with `continue` produced an empty array). Counters:
+  `LoweredChunk::fusedCompareBranches`, and `lower_test`'s
+  `testFusedCompareBranch` asks `irEmitterSelected()` first. `arith` 48.3 ->
+  35.8 ms; the rest of the gap is `bin` staging both operands out of their slots
+  (`docs/aot-ir.md` §12.5, §12.8).
 - **The `Call` row consumes the declared contract.** A call whose callee is the
   `LoadGlobal` of a function the chunk assigns exactly once reaches the callee's
   own entry instead of `oskel_call` (PHASE 14.4), and an all-scalar signature
@@ -3967,7 +4007,13 @@ What still couples the three trees, and what that costs:
   `oskelp outdated` reports registry packages only; a Git pin moves with
   `oskelp update`.
   `remove` refuses an entry that spans multiple lines instead of deleting a
-  partial one. `oskelp publish [--registry <dir>]` copies the manifest and
+  partial one. `oskelp package` (alias `pkg`) compiles the entry with
+  `oskelc -pkg` into `target/<name>-<version>.oskpkg` (or `--output`): a
+  stored ZIP with `META-INF/MANIFEST.MF`, `bin/main.oskc` and the optional
+  `README.md`/`resources/` beside the source or at the project root. `oskel app.oskpkg` reads that
+  archive and runs its entry chunk; the writer is deterministic and the reader
+  validates the central directory, the local headers and every CRC.
+  `oskelp publish [--registry <dir>]` copies the manifest and
   `src/` into the registry and refuses to overwrite a version or publish a
   package that keeps a **path** dependency; a Git dependency travels in the
   published manifest and the consumer resolves the same commit.

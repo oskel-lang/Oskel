@@ -31,6 +31,7 @@
 #include "frontend/lexer.h"
 #include "frontend/parser.h"
 #include "jit/jit.h"
+#include "package.h"
 #include "runtime/builtins.h"
 #include "version.h"
 #include "vm.h"
@@ -41,6 +42,7 @@ const char* kUsage =
     "usage:\n"
     "  oskel                      start the interactive REPL\n"
     "  oskel <file.oskl> [args]   run a script\n"
+    "  oskel <file.oskpkg> [args] run the entry chunk of a package\n"
     "  oskel -e \"<code>\" [args]   run inline code\n"
     "  oskel -c <file.oskl>       parse a script without running it\n"
     "  oskel --list-tests <file.oskl>  list the top-level @Test names\n"
@@ -143,31 +145,60 @@ int runChunk(const Bytecode &bytecode, const std::string &name,
 // runs, so a file written by a newer engine or a corrupt one is a clean error.
 // Returns 0 on success, 65 for an unreadable or incompatible file and 70 for a
 // runtime error.
-int runBytecodeFile(const std::string &path,
-                    const std::vector<std::string> &scriptArgs,
-                    const std::string &argv0, bool useJit) {
+int runBytecodeImage(const std::vector<std::uint8_t>& image, const std::string& name,
+                     const std::vector<std::string>& scriptArgs, bool useJit) {
+  Bytecode bytecode;
+  try {
+    const ffi::AbiCapabilities required =
+        decodeAbiCapabilities(readBytecodeImageAbi(image));
+    if (!abiSatisfies(ffi::kAotAbiCapabilities, required)) {
+      std::cerr << "oskel: " << name << ": the bytecode needs FFI support this engine cannot run\n";
+      return 65;
+    }
+    bytecode = readBytecodeImage(image);
+  } catch (const BytecodeIoError &error) {
+    std::cerr << "oskel: " << name << ": " << error.what() << '\n';
+    return 65;
+  }
+  return runChunk(bytecode, name, std::string(), scriptArgs, useJit);
+}
+
+int runBytecodeFile(const std::string& path, const std::vector<std::string>& scriptArgs,
+                    const std::string& argv0, bool useJit) {
   (void)argv0;
   std::string bytes;
   if (!readSourceFile(path, bytes)) {
     std::cerr << "oskel: cannot read file '" << path << "'\n";
     return 66;
   }
-  const std::vector<std::uint8_t> image(bytes.begin(), bytes.end());
-  Bytecode bytecode;
+  return runBytecodeImage(std::vector<std::uint8_t>(bytes.begin(), bytes.end()), path, scriptArgs,
+                          useJit);
+}
+
+// Runs a `.oskpkg`: the archive names its entry chunk in `bin/main.oskc`, and
+// the chunk runs exactly as a bare `.oskc` does.
+int runPackageFile(const std::string& path, const std::vector<std::string>& scriptArgs,
+                   bool useJit) {
+  std::string bytes;
+  if (!readSourceFile(path, bytes)) {
+    std::cerr << "oskel: cannot read file '" << path << "'\n";
+    return 66;
+  }
+  std::vector<oskel::package::Entry> entries;
   try {
-    const ffi::AbiCapabilities required =
-        decodeAbiCapabilities(readBytecodeImageAbi(image));
-    if (!abiSatisfies(ffi::kAotAbiCapabilities, required)) {
-      std::cerr << "oskel: " << path
-                << ": the bytecode needs FFI support this engine cannot run\n";
-      return 65;
-    }
-    bytecode = readBytecodeImage(image);
-  } catch (const BytecodeIoError &error) {
+    entries = oskel::package::readArchive(bytes);
+  } catch (const std::runtime_error& error) {
     std::cerr << "oskel: " << path << ": " << error.what() << '\n';
     return 65;
   }
-  return runChunk(bytecode, path, std::string(), scriptArgs, useJit);
+  for (const auto& entry : entries) {
+    if (entry.name == "bin/main.oskc") {
+      return runBytecodeImage(std::vector<std::uint8_t>(entry.data.begin(), entry.data.end()), path,
+                              scriptArgs, useJit);
+    }
+  }
+  std::cerr << "oskel: " << path << ": the package has no 'bin/main.oskc' entry\n";
+  return 65;
 }
 
 void printReplHelp() {
@@ -626,11 +657,16 @@ int main(int argc, char **argv) {
 
   if (!file.empty()) {
     // A `.oskc` argument is the compiled form of a program: the VM runs the
-    // chunk directly, without lexing or parsing. `--check` has nothing to check
-    // in a file that already compiled, so it is accepted and does nothing.
+    // chunk directly, without lexing or parsing. A `.oskpkg` wraps the same
+    // chunk with a manifest. `--check` has nothing to check in a file that
+    // already compiled, so it is accepted and does nothing.
     if (isBytecodeImagePath(file)) {
       if (checkOnly) return 0;
       return runBytecodeFile(file, scriptArgs, argv[0], useJit);
+    }
+    if (oskel::package::isPackagePath(file)) {
+      if (checkOnly) return 0;
+      return runPackageFile(file, scriptArgs, useJit);
     }
     std::string source;
     if (!readSourceFile(file, source)) {

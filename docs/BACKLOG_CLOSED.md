@@ -345,6 +345,42 @@ the ones that only ever had a one-line record.
    `testTypeRefIsAVariant` pins the three spellings, the empty-union
    normalisation and `describeType`'s rendering of each.
 
+3. **[P1]** `MapEntry` has mutually exclusive `literalKey`/`keyExpr` with no
+   type-level invariant.
+
+   `MapEntry` is a class whose key is one `std::variant<std::string, ExprPtr>`:
+   a scalar key (identifier, string literal, numeric/bool/nil literal) is the
+   text the runtime Map indexes by, any other key is an expression evaluated at
+   run time and normalized to its canonical `toString()` form, and
+   `isComputed()` says which. `MapEntry::literal`/`MapEntry::computed` are the
+   factories, so the parser no longer builds a `{"x", nullptr, value}` that a
+   later edit could turn into a computed key with a stray literal beside it;
+   `literalKey()`/`keyExpr()` answer the empty value for the alternative that is
+   not live. The readers were converted: the async and arena analyses
+   (`exprContainsAsync`, `exprContainsSuspension`, `arenaExprIsClean`), the
+   lowering (`compileMap`), the async frame builder and `oskelint`'s purity and
+   walk passes -- a literal key is pure and has no sub-expression, so the walker
+   must not visit it. `compiler_test`'s `testMapEntryIsAVariant` pins both
+   alternatives, the empty text (still a literal key, not "no key") and the null
+   expression.
+
+6. **[P2]** `LambdaExpr::body` is always a `BlockStmt` but the type does not
+   guarantee it.
+
+   `LambdaExpr::body` is a `std::shared_ptr<BlockStmt>` now: the parser's
+   expression-body desugaring already built a block, so the compiler no longer
+   asks `std::get_if<BlockStmt>` and no `compileStmt` fallback exists for a
+   shape that could not occur -- `compileFunctionProto` and
+   `compileAsyncFunctionValue` take the block and call `compileBlockBody`
+   outright. `asBlock(stmt)` is the one conversion (an aliasing `shared_ptr`, so
+   the block a `FnDeclStmt` owns is shared with the lambda a `class` desugaring
+   builds for the same method, never copied); the iterative teardown moves a
+   lambda body's statements out through it, so a deep body still frees without
+   recursion, and `blockContainsAsync`/`blockContainsSuspension` answer the two
+   analyses that used to go through a `Stmt`. `compiler_test`'s
+   `testLambdaBodyIsAlwaysABlock` pins an expression body (one `return`), a
+   block body (its statements as written) and a class method's shared block.
+
 ### 5. JIT (`src/runtime/jit/jit.cpp`)
 
 8. **[P2]** `emitProto` computes `frameSize = 16 * (numRegs + numLocals +
@@ -657,6 +693,22 @@ the ones that only ever had a one-line record.
     type-tagged map methods, on the VM, the x86-64 image and an arm64 one. The
     remaining arm64 gap is the struct/callback/C-variadic extern thunk.
 
+27. **[P2]** A `cstring` returned by `extern "C"` is copied into an owned
+    handle, and the original pointer is lost. There is no way to release an
+    allocation the callee made, so `std.internal.sdl.clipboardText` cannot call
+    `SDL_free` on what `SDL_GetClipboardText` returns (it would free the owned
+    copy instead). The clipboard allocation is therefore released with the
+    process. Closing this needs an ownership distinction on the handle
+    (borrowed vs owned) or a `cstrFree` that carries the source address, in the
+    VM, the AOT backends and WebAssembly.
+    (closed). The handle now records the source address and `cstrSource`
+    returns it as an opaque `ptr`; a `cstring` built from Oskel text answers
+    nil. `std.ffi.source` wraps it, `std.internal.sdl.clipboardText` releases
+    SDL's allocation with `SDL_free` while the handle keeps its copy, and
+    `oskel.build_hosted_cstring_source{,_windows,_macos}` compare the VM with
+    the hosted image through a C helper. The VM, x86-64, arm64 and WebAssembly
+    all implement it.
+
 ### 8. GC (`src/core/gc.cpp`)
 
 5. **[P2]** `gcCollectIfNeeded` under `OSKEL_GC_STRESS` collected at
@@ -684,6 +736,29 @@ the ones that only ever had a one-line record.
    `-DOSKEL_GC_STRESS=ON`, where a wrong quiescence check would collect while a
    worker runs. `oskel.build_hosted_thread_gc` runs it as a hosted image, whose
    arena has no collector, so the totals are the contract both engines share.
+
+### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
+
+2. **[P2]** `Map::erase` calls `rebuildIndex()` (O(n)), O(n²) for many
+   deletions. Maintain the index incrementally.
+
+   `eraseCanonical` repairs the index in place: the erased key is dropped from
+   the map and every position above the hole is decremented, because the entry
+   vector shifts down and nothing is swapped. That is the same O(n) as the
+   shift it follows, but it is one pass over a small hash table instead of
+   `rebuildIndex`'s clear, `reserve` and one rehash per surviving key -- the
+   allocation, not the comparison, is what made a loop draining a large map
+   quadratic. The map still drops back to a scan (`index.clear()`) the moment it
+   shrinks to `kIndexThreshold`, and the insertion order is untouched, so a
+   deletion never reorders what `for k, v in m` yields. `value_test`'s
+   `testMapEraseKeepsTheIndexConsistent` erases from the front, the middle and
+   the back, checks every surviving position against `entries`, keeps a key
+   inserted after the deletions, and drains the map under the threshold to pin
+   the scan fallback.
+
+### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
+
+- #2 — `Map::erase` repairs the key -> position index in place instead of rebuilding it, so draining a large map is one shift plus one decrement pass per deletion. (closed).
 
 ### 10. Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`)
 
@@ -999,6 +1074,36 @@ the ones that only ever had a one-line record.
     `taskkill /T`. The hosted AOT image and the VM agree on the fixture
     (`oskel.build_process_spawn_hosted`), and the browser tool's parser is
     pinned by `capture_browser_screenshot.plan`.
+65. **[P2]** A fused member call named the *call*'s position when the member
+    did not resolve: `[1].nope()` reported `1:9` in an image while the VM
+    reported the member read's own `1:2`, and `print(xs.nope())` reported
+    `7:14` against the VM's `7:7`. The refusal happens inside the shared
+    `oskel_bound_call` body, which cannot know where the member was written, and
+    the sink's PC lookup named the `CALL`, which is the instruction that stored
+    the position last. The fix is a hidden `memberPositionSlot` global, reserved
+    only when a proto has a fused call (`hasFusedMemberCall`), plus the site
+    publishing the member read's line and column: the bytecode path finds the
+    partner `GETTABLE` by the receiver register (`passMemberPosition`) and the
+    IR path reads the pair off the defining `MemberGet` inst. The helper
+    publishes it at `failMember` and sets the flag, and `emitFailDynamic` skips
+    its PC lookup once, clearing the flag so the next error looks up normally; a
+    member that exists but is not callable keeps the call's position, which is
+    what the VM names there. `tests/aot_member_refusal.oskl` (top level) and
+    `tests/aot_member_refusal_fn.oskl` (inside a function body) pin it, and
+    `tests/aot_runtime_error.cmake` compares the image's `FILE:LINE:COL` with
+    the VM's, so a refusal that reports the call fails the suite.
+
+### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
+
+1. **[P2]** `Value::equalsImpl` kept the `(container, container)` pairs it had
+    already compared in a vector and linear-scanned it on every container, so
+    comparing heavily nested arrays or maps was O(n^2) in the number of
+    containers -- the scan ran even without a cycle. The pairs live in an
+    `EqualityVisited` (`std::unordered_set` over the two `RefCounted*`, with a
+    hash that mixes both), so each check is O(1) and the comparison is linear.
+    Semantics are unchanged: a cyclic structure still compares coinductively,
+    and `tests/vm_test.cpp` pins a self-referential array equal to itself and to
+    an isomorphic cycle. (commit `8305a837`).
 
 ## Closed item index
 
@@ -1048,6 +1153,8 @@ numbers are stable and never reused.
 
 - #1 — The iterative teardown names every node's children in one place (`collectNodeChildren`), and a new variant alternative without a branch hits a `static_assert`. (closed).
 - #2 — `TypeRef` is a variant (absent | name | union | callback) with `nullable`/`typeArgs` as modifiers; `unionOf` folds `nil` and normalises an empty alternative list, and `testTypeRefIsAVariant` pins the three spellings. (closed).
+- #3 — `MapEntry`'s key is a variant of literal text and computed expression, built through `MapEntry::literal`/`computed`; a literal key is pure and carries no sub-expression. (closed).
+- #6 — `LambdaExpr::body` is a `BlockStmt` by type; `asBlock` is the one conversion and the compiler has no "is it a block?" branch left. (closed).
 
 ### 5. JIT (`src/runtime/jit/jit.cpp`)
 
@@ -1060,6 +1167,7 @@ numbers are stable and never reused.
 
 ### 6. AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`)
 
+- #65 — A fused member call reported the call's position on a member refusal while the VM named the member read's; a hidden flag global plus the position the site publishes make the image match, pinned by `aot_member_refusal`/`aot_member_refusal_fn` through the harness's position comparison. (closed).
 - #1 — VM/AOT divergence in collection methods: the array methods bind in AOT (`push`/`pop` in PHASE 7c.3c, `shift`/`unshift`/`insert`/... (closed).
 - #2 — VM/AOT divergence in structural equality: `[1,2] == [1,2]` is true in the VM (content) and false in AOT (identity). (closed).
 - #3 — VM/AOT divergence in `try`/`catch`: `$isError` in AOT used to always return false, so `try`/`catch` never caught. (closed).
@@ -1079,6 +1187,7 @@ numbers are stable and never reused.
 - #23 — VM/AOT divergence in the value of a returned `cstring` (PHASE 7f.6). (closed).
 - #24 — Silent memory corruption when a rendered collection crossed the string builder's 64-byte initial capacity. (closed).
 - #25 — The fourteen host-dependent builtins were seeded in AOT; no builtin is VM-only. (closed).
+- #27 — A returned `cstring` lost the C allocation it was copied from, so an API's own `free` had nothing to release. `cstrSource` exposes the address as an opaque `ptr` (nil when the handle owns only its copy), on the VM, x86-64, arm64 and WebAssembly; `std.ffi.source` wraps it and `std.internal.sdl.clipboardText` releases SDL's allocation with `SDL_free`. (closed).
 - #57 — A callback stored by C for a later call worked in AOT but not in the VM. (closed).
 - #58 — A callback returning a struct by value was supported by the VM (the descriptor/closure stub) and rejected by the AOT backend. (closed).
 - #55 — An empty class instance prints `Empty {}` on the VM, the x86-64 image and WebAssembly; the VM doubled the closing brace and both native printers padded the empty map. `native_build_ctor` and `native_build_wasm_classes` pin it. (closed).
@@ -1218,6 +1327,10 @@ numbers are stable and never reused.
 - #2 — `gcCollect` is not reentrant; the `collecting` flag silently ignored a nested call. (closed).
 - #3 — `GcNode::track()` does not validate that the object is not already tracked (`link()` does). (not a bug).
 - #4 — `gcCollect` does not handle objects created during collection: a `clear` that creates an object moves `registryHead` and can invalidate the... (closed).
+
+### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
+
+- #1 — `Value::equals` scanned a vector of visited container pairs per container, so a nested comparison was O(n^2); the pairs live in an `EqualityVisited` set now and the comparison is linear, pinned by `vm_test`'s cyclic-equality cases. (closed).
 
 ### 10. Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`)
 

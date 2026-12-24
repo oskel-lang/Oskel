@@ -2240,6 +2240,27 @@ void registerBuiltins(Runtime& in) {
     return Value(std::string(bytes.begin(), bytes.end()));
   });
 
+  // The C allocation a returned `cstring` was copied from. The handle owns its
+  // own copy, so the text stays readable; this exposes the original address so
+  // the program can hand it to the allocator the C API documents (`SDL_free`,
+  // `free`, ...). A `cstring` built from Oskel text owns no C allocation and
+  // answers nil, which is also what a NULL return boxes as.
+  in.addNative("cstrSource", [](Runtime& in, Args args) -> Value {
+    need(in, "cstrSource", args, 1);
+    if (!args[0].isPtr()) {
+      in.fail(std::string(messages::kCstrSourceExpectsACstring) + ", got '" + args[0].typeName() +
+              "'");
+    }
+    PtrObj& pointer = args[0].ptr();
+    if (pointer.kind != PtrKind::CString) {
+      in.fail(std::string(messages::kCstrSourceExpectsACstring) + ", got '" + args[0].typeName() +
+              "'");
+    }
+    if (pointer.released) in.fail(messages::kCstrSourceUsedAPointerAfterItWasFreed);
+    if (pointer.source == 0) return Value();
+    return makePtr(PtrKind::Void, {}, pointer.source);
+  });
+
   // The C library's per-thread error slot: the out-of-band channel every C
   // function reports failure through. `errno` is a macro over a function that
   // returns the slot's address, not a symbol, so no `extern "C"` declaration

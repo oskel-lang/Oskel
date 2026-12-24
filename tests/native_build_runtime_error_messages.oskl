@@ -163,6 +163,11 @@ expectExact(() => byteLoad(1, 0), "loadByte() expects a pointer value, got 'int'
 expectExact(() => byteStore(1, 0, 0), "storeByte() expects a pointer value, got 'int'");
 expectExact(() => intToPtr("x"), "intToPtr() expects an integer token, got 'string'");
 expectExact(() => ptrToInt(1), "ptrToInt() expects a pointer argument, got 'int'");
+expectExact(() => cstrSource(1), "cstrSource() expects a cstring, got 'int'");
+expectExact(() => cstrSource(buffer(1)), "cstrSource() expects a cstring, got 'ptr'");
+let released = cstring("x");
+free(released);
+expectExact(() => cstrSource(released), "cstrSource() used a pointer after it was freed");
 expectExact(() => chr("a"), "chr() expects an integer argument, got 'string'");
 expectExact(() => ord(1), "ord() expects a string argument, got 'int'");
 expectExact(() => sqrt("a"), "sqrt() expects a number argument, got 'string'");

@@ -1536,6 +1536,17 @@ if(BUILD_TESTING)
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_aot_unwind.cmake"
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+  # The Windows stack probe (docs/aot-ir.md §13.2): the IR slot form gives a
+  # fixture's frame tens of kilobytes, and a Windows thread stack grows only on
+  # the guard page, so the emitted image must touch each page. Both halves --
+  # the probe on Windows, no probe anywhere else -- come from the image bytes,
+  # on every host.
+  add_test(NAME oskel.windows_stack_probe
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/67_std_bytes.oskl"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_windows_stack_probe.cmake"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
   oskel_add_cpp_test(link_macho_test)
   oskel_add_cpp_test(link_macho_arm64_test)
   oskel_add_cpp_test(archive_test)
@@ -1611,6 +1622,7 @@ if(BUILD_TESTING)
   oskel_add_cpp_test(pe_test)
   oskel_add_cpp_test(lower_test)
   oskel_add_cpp_test(bytecode_io_test)
+  oskel_add_cpp_test(package_test)
   oskel_add_cpp_test(freestanding_test)
   # The body emitter is the IR one by default, and a few checks in these two
   # measure a fast path only the bytecode emitter has (`instanceBuilds`,
@@ -3645,6 +3657,19 @@ if(BUILD_TESTING)
             "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/memory_struct_helper.c"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
       endif()
+      # A C function that returns `char *` hands back an allocation the caller
+      # owns. `cstrSource` exposes it so the program can release it with the
+      # API's allocator; the VM and the hosted image must agree on the copy
+      # outliving the release.
+      add_test(NAME oskel.build_hosted_cstring_source
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_cstring_source"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_cstring_source.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/cstring_source_helper.c"
+          "-DOSKEL_EXPECTED_OUTPUT=cstring source ok"
+          "-DOSKEL_VM_PRELOAD=ON"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
       # A struct field may itself be a struct (PHASE 7f.18). The helper covers
       # the register class (`Line`) and class MEMORY (`Record`), both directions.
       if(OSKEL_FFI_STRUCT_BY_VALUE)
@@ -3853,6 +3878,17 @@ if(BUILD_TESTING)
           "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
           "-DOSKEL_SKIP_RUN=${OSKEL_MACOS_SKIP_RUN}")
       endif()
+      add_test(NAME oskel.build_hosted_cstring_source_macos
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_cstring_source_macos"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
+          "-DOSKEL_SKIP_RUN=${OSKEL_MACOS_SKIP_RUN}"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_cstring_source.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/cstring_source_helper.c"
+          "-DOSKEL_EXPECTED_OUTPUT=cstring source ok"
+          "-DOSKEL_VM_PRELOAD=ON"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
     endif()
 
     # Windows x86-64 has the same hosted link, but the Microsoft x64 ABI:
@@ -3893,6 +3929,17 @@ if(BUILD_TESTING)
           "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_extern_variadic_mixed.oskl"
           "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/variadic_mixed_helper.c"
           "-DOSKEL_EXPECTED_OUTPUT=ffi variadic mixed ok"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
+      # A returned `char *` is copied into an owned handle on Win64 too, and
+      # `cstrSource` exposes the allocation the program releases with `free`.
+      add_test(NAME oskel.build_hosted_cstring_source_windows
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_cstring_source_windows"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_cstring_source.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/cstring_source_helper.c"
+          "-DOSKEL_EXPECTED_OUTPUT=cstring source ok"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_helper.cmake")
       if(OSKEL_FFI_CALLBACKS)
         oskel_add_hosted_callback_tests()
@@ -5486,7 +5533,7 @@ if(BUILD_TESTING)
       168_builtin_aliases 169_array_reverse_unshift ir_emitter_scalar
       ir_emitter_collections ir_emitter_closures ir_emitter_variadic
       ir_emitter_runtime ir_emitter_registers
-      174_entry_point native_build_entry_point_script native_build_entry_point_explicit
+      173_entry_point native_build_entry_point_script native_build_entry_point_explicit
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the
@@ -5785,6 +5832,17 @@ if(BUILD_TESTING)
         "-DOSKEL_TEST_NAME=oskel.build_member_refusal_position"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_member_refusal.oskl"
+        "-DOSKEL_EXPECTED_EXIT=70"
+        "-DOSKEL_EXPECTED_MESSAGE=type 'array' has no member 'nope'"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
+
+    # The same refusal from inside a function body: the member's position comes
+    # from the proto's own site, not the root chunk's.
+    add_test(NAME oskel.build_member_refusal_position_fn
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_member_refusal_position_fn"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_member_refusal_fn.oskl"
         "-DOSKEL_EXPECTED_EXIT=70"
         "-DOSKEL_EXPECTED_MESSAGE=type 'array' has no member 'nope'"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
@@ -6301,7 +6359,7 @@ endif()
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_wasm_entry_point"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/174_entry_point.oskl"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/173_entry_point.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
@@ -8123,6 +8181,11 @@ endif()
     if(name STREQUAL "native_build_extern_memory_struct")
       continue()
     endif()
+    # The cstring-source fixture binds a private helper too; the hosted tests
+    # preload it for the VM and compare the two engines.
+    if(name STREQUAL "native_build_cstring_source")
+      continue()
+    endif()
     # The nested-struct fixture binds the same kind of private helper.
     if(name STREQUAL "native_build_extern_nested_struct")
       continue()
@@ -8450,13 +8513,18 @@ endif()
   # The AOT parity run of the same two fixtures is quadratic for the same
   # reason: `build_binary.cmake` executes the script in the VM first, to capture
   # the output the native image must reproduce. Only the VM variants carried the
-  # label, so the stress job timed out on the `47` build at 1500 s. They exist
-  # only where the AOT backend does, hence the guard.
+  # label, so the stress job timed out on the `47` build at 1500 s. The
+  # `bytecode_` variants run the same script through a `.oskc` image first and
+  # time out the same way (the `47` one did, at 1500 s, after the source variant
+  # had been labelled), so both shapes are listed. They exist only where the AOT
+  # backend does, hence the guard.
   foreach(gc_stress_slow_fixture IN ITEMS 11_cycles 47_deep_container_teardown)
-    if(TEST "oskel.build_binary_${gc_stress_slow_fixture}")
-      set_tests_properties("oskel.build_binary_${gc_stress_slow_fixture}"
-        PROPERTIES LABELS "gc-stress-slow")
-    endif()
+    foreach(gc_stress_slow_prefix IN ITEMS "" "bytecode_")
+      if(TEST "oskel.build_binary_${gc_stress_slow_prefix}${gc_stress_slow_fixture}")
+        set_tests_properties("oskel.build_binary_${gc_stress_slow_prefix}${gc_stress_slow_fixture}"
+          PROPERTIES LABELS "gc-stress-slow")
+      endif()
+    endforeach()
   endforeach()
 
   # `native_build_compress` builds a 100 000-byte stream one object at a time,

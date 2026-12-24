@@ -169,10 +169,9 @@ The constants mirror SDL3: `SDL_INIT_VIDEO`, the `SDL_WINDOW_*` flags, the
 Add the ones a program needs to the module; the generated block does not carry
 C enum values.
 
-`clipboardText()` copies SDL's C string into an Oskel `string`. SDL owns the
-original allocation, and a returned `cstring` does not expose its source
-address, so the module cannot call `SDL_free`; that allocation lives until the
-process exits (BACKLOG §6 item 57).
+`clipboardText()` copies SDL's C string into an Oskel `string`, then releases
+SDL's allocation with `SDL_free` through the `cstrSource` of the returned
+handle. The copy outlives the release, so the text stays valid.
 
 ## Events
 

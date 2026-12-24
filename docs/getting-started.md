@@ -200,6 +200,7 @@ oskelp add <name> --git <url>   adds a Git repository as a library
 oskelp add <name>          adds the latest registry release (OSKEL_REGISTRY)
 oskelp add <name> --version <req>  adds an explicit registry requirement
 oskelp remove <name>       removes a dependency from oskel.toml
+oskelp package             builds target/<name>-<version>.oskpkg (alias pkg)
 oskelp publish             publishes the package into a local registry
 oskelp yank <name>         hides a published version from new selections
 oskelp update [<name>]     moves registry pins to newer versions

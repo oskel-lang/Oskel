@@ -968,10 +968,11 @@ struct Runtime {
                 sBufferNegative = 0, sBufferPtrAtArgc = 0, sBufferPtrAtType = 0,
                 sBufferPtrAtFreed = 0, sBufferPtrAtNeeds = 0, sBufferPtrAtOffsetType = 0,
                 sBufferPtrAtRange = 0, sCstrArgc = 0, sCstrType = 0, sCstrFreed = 0,
-                sByteLenArgc = 0, sByteLenType = 0, sByteLenFreed = 0, sLoadArgc = 0, sLoadType = 0,
-                sLoadFreed = 0, sLoadNeeds = 0, sLoadIndexType = 0, sLoadRangePrefix = 0,
-                sLoadRangeSuffix = 0, sStoreArgc = 0, sStoreType = 0, sStoreFreed = 0,
-                sStoreNeeds = 0, sStoreIndexType = 0, sStoreByteType = 0, sStoreRangePrefix = 0,
+                sCstrSourceArgc = 0, sCstrSourceType = 0, sCstrSourceFreed = 0, sByteLenArgc = 0,
+                sByteLenType = 0, sByteLenFreed = 0, sLoadArgc = 0, sLoadType = 0, sLoadFreed = 0,
+                sLoadNeeds = 0, sLoadIndexType = 0, sLoadRangePrefix = 0, sLoadRangeSuffix = 0,
+                sStoreArgc = 0, sStoreType = 0, sStoreFreed = 0, sStoreNeeds = 0,
+                sStoreIndexType = 0, sStoreByteType = 0, sStoreRangePrefix = 0,
                 sStoreRangeSuffix = 0, sStoreByteRange = 0, sIntToPtrArgc = 0, sIntToPtrType = 0,
                 sPtrToIntArgc = 0, sPtrToIntType = 0, sPtrToIntFreed = 0, sFreeArgc = 0,
                 sFreeType = 0, sFreeFreed = 0, sBufferTooLarge = 0, sDoubleBitsArgc = 0,
@@ -1224,6 +1225,9 @@ struct Runtime {
     sCstrArgc = pool.addString(messages::kCstrExpects1Argument);
     sCstrType = pool.addString(messages::kCstrExpectsAPointerArgument);
     sCstrFreed = pool.addString(messages::kCstrUsedAPointerAfterItWasFreed);
+    sCstrSourceArgc = pool.addString(messages::kCstrSourceExpects1Argument);
+    sCstrSourceType = pool.addString(messages::kCstrSourceExpectsACstring);
+    sCstrSourceFreed = pool.addString(messages::kCstrSourceUsedAPointerAfterItWasFreed);
     sByteLenArgc = pool.addString(messages::kByteLenExpects1Argument);
     sByteLenType = pool.addString(messages::kByteLenExpectsAPointerArgument);
     sByteLenFreed = pool.addString(messages::kByteLenUsedAPointerAfterItWasFreed);
@@ -16574,6 +16578,40 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     return index;
   }
 
+  if (name == "cstrSource") {
+    arityMsg(1, sCstrSourceArgc);
+    argTag(0);
+    f.i64c(static_cast<std::int64_t>(kPtr));
+    f.i64Eq();
+    f.if_();
+    f.else_();
+    emitFailArgTyped(f, sCstrSourceType, 0);
+    f.end();
+    std::uint32_t header = f.addLocal(kI32);
+    argPayload(0);
+    f.i32WrapI64();
+    f.lset(header);
+    f.lget(header);
+    f.i64Load(kPtrReleasedOffset);
+    f.i64c(0);
+    f.i64Ne();
+    f.if_();
+    emitFailStatic(f, sCstrSourceFreed);
+    f.end();
+    f.lget(header);
+    f.i64Load(kPtrKindOffset);
+    f.i64c(static_cast<std::int64_t>(kPtrKindCString));
+    f.i64Eq();
+    f.if_();
+    f.else_();
+    emitFailArgTyped(f, sCstrSourceType, 0);
+    f.end();
+    // Linear memory has no C allocator, so a module's cstring never carries a
+    // source address; the builtin answers nil exactly like an owned copy.
+    retNil();
+    return index;
+  }
+
   if (name == "byteLen") {
     arityMsg(1, sByteLenArgc);
     argTag(0);
@@ -17580,20 +17618,18 @@ constexpr std::uint32_t kNoLocal = 0xFFFFFFFFu;
 
 const std::unordered_set<std::string>& supportedBuiltins() {
   static const std::unordered_set<std::string> names = {
-      "print",     "write",       "eprint",       "len",        "type",       "str",
-      "$str",      "repr",        "int",          "float",      "double",     "bool",
-      "chr",       "ord",         "floor",        "ceil",       "round",      "sqrt",
-      "pow",       "sin",         "cos",          "tan",        "log",        "exp",
-      "pcall",     "assert",      "assertEq",     "panic",      "input",      "args",
-      "error",     "isError",     "$isError",     "$nonNull",   "$range",     "range",
-      "exit",      "$slice",      "$setClass",    "$wait",      "time",       "clock",
-      "platform",  "arch",        "memSize",      "random",     "seed",       "cstring",
-      "buffer",    "bufferPtrAt", "cstr",         "byteLen",    "loadByte",   "storeByte",
-      "intToPtr",  "ptrToInt",    "free",         "doubleBits", "bitsDouble", "floatBits",
-      "bitsFloat", "arenaMark",   "arenaRelease", "readFile",   "writeFile",  "fileExists",
-      "fsOpen",    "fsRead",      "fsWrite",      "fsSeek",     "fsClose",    "fsRemove",
-      "fsRename",  "fsMkdir",     "fsRmdir",      "fsList",     "fsStat",     "fsCwd",
-      "fsChdir",
+      "print",        "write",    "eprint",     "len",        "type",      "str",       "$str",
+      "repr",         "int",      "float",      "double",     "bool",      "chr",       "ord",
+      "floor",        "ceil",     "round",      "sqrt",       "pow",       "sin",       "cos",
+      "tan",          "log",      "exp",        "pcall",      "assert",    "assertEq",  "panic",
+      "input",        "args",     "error",      "isError",    "$isError",  "$nonNull",  "$range",
+      "range",        "exit",     "$slice",     "$setClass",  "$wait",     "time",      "clock",
+      "platform",     "arch",     "memSize",    "random",     "seed",      "cstring",   "buffer",
+      "bufferPtrAt",  "cstr",     "cstrSource", "byteLen",    "loadByte",  "storeByte", "intToPtr",
+      "ptrToInt",     "free",     "doubleBits", "bitsDouble", "floatBits", "bitsFloat", "arenaMark",
+      "arenaRelease", "readFile", "writeFile",  "fileExists", "fsOpen",    "fsRead",    "fsWrite",
+      "fsSeek",       "fsClose",  "fsRemove",   "fsRename",   "fsMkdir",   "fsRmdir",   "fsList",
+      "fsStat",       "fsCwd",    "fsChdir",
   };
   return names;
 }
@@ -17604,20 +17640,20 @@ const std::unordered_set<std::string>& supportedBuiltins() {
 // `import std.math` declares `sin`) still builds.
 const std::unordered_set<std::string>& vmBuiltinNames() {
   static const std::unordered_set<std::string> names = {
-      "print",        "write",      "eprint",     "input",     "len",       "type",
-      "str",          "$str",       "repr",       "int",       "float",     "double",
-      "bool",         "chr",        "ord",        "floor",     "ceil",      "round",
-      "sqrt",         "pow",        "sin",        "cos",       "tan",       "log",
-      "exp",          "random",     "seed",       "clock",     "time",      "platform",
-      "arch",         "memSize",    "assert",     "assertEq",  "panic",     "pcall",
-      "error",        "isError",    "$isError",   "exit",      "args",      "readFile",
-      "writeFile",    "fileExists", "fsOpen",     "fsRead",    "fsWrite",   "fsSeek",
-      "fsClose",      "fsRemove",   "fsRename",   "fsMkdir",   "fsRmdir",   "fsList",
-      "fsStat",       "fsCwd",      "fsChdir",    "range",     "$range",    "$nonNull",
-      "$slice",       "$setClass",  "$wait",      "cstring",   "buffer",    "bufferPtrAt",
-      "cstr",         "byteLen",    "loadByte",   "storeByte", "intToPtr",  "ptrToInt",
-      "free",         "doubleBits", "bitsDouble", "floatBits", "bitsFloat", "arenaMark",
-      "arenaRelease",
+      "print",     "write",        "eprint",     "input",      "len",       "type",
+      "str",       "$str",         "repr",       "int",        "float",     "double",
+      "bool",      "chr",          "ord",        "floor",      "ceil",      "round",
+      "sqrt",      "pow",          "sin",        "cos",        "tan",       "log",
+      "exp",       "random",       "seed",       "clock",      "time",      "platform",
+      "arch",      "memSize",      "assert",     "assertEq",   "panic",     "pcall",
+      "error",     "isError",      "$isError",   "exit",       "args",      "readFile",
+      "writeFile", "fileExists",   "fsOpen",     "fsRead",     "fsWrite",   "fsSeek",
+      "fsClose",   "fsRemove",     "fsRename",   "fsMkdir",    "fsRmdir",   "fsList",
+      "fsStat",    "fsCwd",        "fsChdir",    "range",      "$range",    "$nonNull",
+      "$slice",    "$setClass",    "$wait",      "cstring",    "buffer",    "bufferPtrAt",
+      "cstr",      "cstrSource",   "byteLen",    "loadByte",   "storeByte", "intToPtr",
+      "ptrToInt",  "free",         "doubleBits", "bitsDouble", "floatBits", "bitsFloat",
+      "arenaMark", "arenaRelease",
   };
   return names;
 }
