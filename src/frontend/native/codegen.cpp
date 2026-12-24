@@ -583,6 +583,24 @@ void CodeGen::subRegImm32(X64Reg dst, std::int32_t value) {
   emitByte(static_cast<std::uint8_t>(0xC0 | (5 << 3) | (d & 0x07)));
   emit32(value);
 }
+void CodeGen::subRsp(std::int32_t bytes) {
+  if (bytes <= 0) return;
+  // The guard page sits directly below the committed region, so a jump of up to
+  // one page still lands in it and the kernel grows the stack. Past that the
+  // probe touches each page before moving past it, the shape `__chkstk` emits.
+  if (target_.os != Os::Windows || bytes <= kStackProbePage) {
+    subRegImm32(X64Reg::Rsp, bytes);
+    return;
+  }
+  std::int32_t remaining = bytes;
+  while (remaining > kStackProbePage) {
+    subRegImm32(X64Reg::Rsp, kStackProbePage);
+    movImmToMemSized(X64Reg::Rsp, 0, 0, OperandSize::Byte);
+    remaining -= kStackProbePage;
+  }
+  subRegImm32(X64Reg::Rsp, remaining);
+  movImmToMemSized(X64Reg::Rsp, 0, 0, OperandSize::Byte);
+}
 void CodeGen::andReg(X64Reg dst, X64Reg src) { aluRegOp(0x21, dst, src); }
 
 // and r/m64, imm32: opcode 0x81 with /4 in the ModRM reg field.

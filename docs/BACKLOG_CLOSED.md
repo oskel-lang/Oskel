@@ -345,6 +345,42 @@ the ones that only ever had a one-line record.
    `testTypeRefIsAVariant` pins the three spellings, the empty-union
    normalisation and `describeType`'s rendering of each.
 
+3. **[P1]** `MapEntry` has mutually exclusive `literalKey`/`keyExpr` with no
+   type-level invariant.
+
+   `MapEntry` is a class whose key is one `std::variant<std::string, ExprPtr>`:
+   a scalar key (identifier, string literal, numeric/bool/nil literal) is the
+   text the runtime Map indexes by, any other key is an expression evaluated at
+   run time and normalized to its canonical `toString()` form, and
+   `isComputed()` says which. `MapEntry::literal`/`MapEntry::computed` are the
+   factories, so the parser no longer builds a `{"x", nullptr, value}` that a
+   later edit could turn into a computed key with a stray literal beside it;
+   `literalKey()`/`keyExpr()` answer the empty value for the alternative that is
+   not live. The readers were converted: the async and arena analyses
+   (`exprContainsAsync`, `exprContainsSuspension`, `arenaExprIsClean`), the
+   lowering (`compileMap`), the async frame builder and `oskelint`'s purity and
+   walk passes -- a literal key is pure and has no sub-expression, so the walker
+   must not visit it. `compiler_test`'s `testMapEntryIsAVariant` pins both
+   alternatives, the empty text (still a literal key, not "no key") and the null
+   expression.
+
+6. **[P2]** `LambdaExpr::body` is always a `BlockStmt` but the type does not
+   guarantee it.
+
+   `LambdaExpr::body` is a `std::shared_ptr<BlockStmt>` now: the parser's
+   expression-body desugaring already built a block, so the compiler no longer
+   asks `std::get_if<BlockStmt>` and no `compileStmt` fallback exists for a
+   shape that could not occur -- `compileFunctionProto` and
+   `compileAsyncFunctionValue` take the block and call `compileBlockBody`
+   outright. `asBlock(stmt)` is the one conversion (an aliasing `shared_ptr`, so
+   the block a `FnDeclStmt` owns is shared with the lambda a `class` desugaring
+   builds for the same method, never copied); the iterative teardown moves a
+   lambda body's statements out through it, so a deep body still frees without
+   recursion, and `blockContainsAsync`/`blockContainsSuspension` answer the two
+   analyses that used to go through a `Stmt`. `compiler_test`'s
+   `testLambdaBodyIsAlwaysABlock` pins an expression body (one `return`), a
+   block body (its statements as written) and a class method's shared block.
+
 ### 5. JIT (`src/runtime/jit/jit.cpp`)
 
 8. **[P2]** `emitProto` computes `frameSize = 16 * (numRegs + numLocals +
@@ -1061,6 +1097,8 @@ numbers are stable and never reused.
 
 - #1 — The iterative teardown names every node's children in one place (`collectNodeChildren`), and a new variant alternative without a branch hits a `static_assert`. (closed).
 - #2 — `TypeRef` is a variant (absent | name | union | callback) with `nullable`/`typeArgs` as modifiers; `unionOf` folds `nil` and normalises an empty alternative list, and `testTypeRefIsAVariant` pins the three spellings. (closed).
+- #3 — `MapEntry`'s key is a variant of literal text and computed expression, built through `MapEntry::literal`/`computed`; a literal key is pure and carries no sub-expression. (closed).
+- #6 — `LambdaExpr::body` is a `BlockStmt` by type; `asBlock` is the one conversion and the compiler has no "is it a block?" branch left. (closed).
 
 ### 5. JIT (`src/runtime/jit/jit.cpp`)
 

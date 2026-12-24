@@ -268,6 +268,17 @@ class CodeGen {
   void addImm32(X64Reg dst, std::int32_t value);  // add r/m64, imm32
   void subReg(X64Reg dst, X64Reg src);
   void subRegImm32(X64Reg dst, std::int32_t value);  // sub r/m64, imm32
+  /**
+   * Allocates `bytes` of stack frame. A Windows thread stack grows only when
+   * the guard page is touched, so a frame larger than one page must touch each
+   * page on the way down; a `sub rsp, N` that jumps over the guard page makes
+   * the body's first store land in an uncommitted page and fault with
+   * `0xC0000005`. Every other target grows the stack on any access inside the
+   * mapping, so only a Windows destination probes and every other image keeps
+   * its bytes.
+   */
+  void subRsp(std::int32_t bytes);
+  static constexpr std::int32_t kStackProbePage = 4096;
   void imulReg(X64Reg dst, X64Reg src);
   /**
    * `imul dst, src, imm32` (69 /r id): dst = src * imm, without needing src in

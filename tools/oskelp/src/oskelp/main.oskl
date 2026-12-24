@@ -32,6 +32,8 @@ fn _usageLines(): array {
   lines.push("  oskelp remove <name> [--package <name>] [--manifest-path <file>]");
   lines.push("  oskelp publish [--registry <dir>] [--package <name>]");
   lines.push("                 [--manifest-path <file>]");
+  lines.push("  oskelp package|pkg [--output <file>] [--package <name>]");
+  lines.push("                      [--manifest-path <file>]");
   lines.push("  oskelp yank <name> --version <version> [--undo] [--registry <dir>]");
   lines.push("  oskelp update [<name>] [--precise <version>]");
   lines.push("                [--manifest-path <file>]");
@@ -69,8 +71,10 @@ fn _usageLines(): array {
   lines.push("`--git <url>` for a Git repository (optionally `--rev`, `--tag` or");
   lines.push("`--branch`), or `--version <requirement>` for one from the registry named");
   lines.push("by OSKEL_REGISTRY; without `--version` it uses the latest published release");
-  lines.push("and writes a caret requirement. `oskelp publish` copies the package to");
-  lines.push("that registry; `oskelp yank` hides a published version from new");
+  lines.push("and writes a caret requirement. `oskelp package` (or `pkg`) compiles the");
+  lines.push("entry into a .oskpkg archive under target/; `--output` names another path.");
+  lines.push("`oskelp publish` copies the package to that registry; `oskelp yank` hides a");
+  lines.push("published version from new");
   lines.push("selections without deleting it (an existing lockfile pin keeps working).");
   lines.push("`oskelp update` re-resolves every package, or only <name>,");
   lines.push("and rewrites oskel.lock; a Git dependency is cloned under .oskel/git and");
@@ -358,6 +362,12 @@ if (command == "new") {
   _noPositionals("publish", parsed);
   code = commands.commandPublish(_manifestPath(parsed), cli.value(parsed, "package"),
   cli.value(parsed, "registry"));
+} else if (command == "package" || command == "pkg") {
+  let parsed = _parsed("package", arguments, ["output", "package", "manifest-path"],
+  ["help", "output", "package", "manifest-path"], "unknown");
+  _noPositionals("package", parsed);
+  code = commands.commandPackage(_manifestPath(parsed), cli.value(parsed, "output"),
+  cli.value(parsed, "package"));
 } else if (command == "yank") {
   let parsed = _parsed("yank", arguments, ["version", "registry"],
   ["help", "version", "registry", "undo"], "unknown");

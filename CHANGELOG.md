@@ -9,7 +9,31 @@ may change between minor versions.
 
 ## [Unreleased]
 
+### Changed
+- **The AOT IR emitter keeps a loop's `int` locals in registers, and a
+  comparison that only feeds a branch is the branch.** The two plans that
+  decide a register now share one pool: the promotion slots `planSlotHomes`
+  picks own `rbx`/`r12` (the value plan is told which registers are gone, so a
+  body never puts a value on top of a slot's payload) and a load no `Call`
+  reads keeps its slot (a load is never coalesced into the slot's register, and
+  a slot an iteration writes is never homed). A proven `int` comparison
+  whose only reader is the `CondBr` right after it emits `cmp; jcc` and no
+  `bool` at all, where it used to materialize the value and let the branch
+  re-derive truthiness from it. `benchmarks/arith.oskl`, best of eleven:
+  **48.3 -> 35.8 ms** against the bytecode emitter's 12.2; `fib` 12.1 -> 11.7,
+  `classes`/`arrays`/`strings` unchanged. Behaviour is identical, which is what
+  the `fusedCompareBranches` counter, `lower_test`'s `testFusedCompareBranch`
+  and the whole `ir_emitter` parity list check. The record is
+  `docs/aot-ir.md` §12.5 and §12.8.
+
 ### Added
+- **`.oskpkg` packages.** `oskelc -pkg app.oskl -o app.oskpkg` writes a stored
+  ZIP with `META-INF/MANIFEST.MF`, the compiled entry under `bin/main.oskc` and
+  the optional `README.md`/`resources/` beside the source or at the project root; `oskel app.oskpkg`
+  reads the archive and runs the entry chunk. The writer is deterministic and
+  the reader validates the central directory, local headers and every CRC.
+  `oskelp package` (alias `pkg`) builds the archive under `target/`, with
+  `--output` for another path and `--package` for a workspace member.
 - **A parameter's declared type is used where the chunk proves it.** A function
   whose signature is all `int`/`double` now has its parameters typed inside the
   body when a whole-chunk analysis can prove every call site passes that exact
@@ -159,7 +183,7 @@ may change between minor versions.
   builds the UI bundle, the renderer and runs the tool. The Python script,
   `skia-python` and Pillow are gone. The committed images stay pixel-identical;
   the bytes differ because the PNG and GIF encoders are the standard library's,
-  not Pillow's. `tests/172_std_image.oskl` pins the encoders (it decodes the
+  not Pillow's. `tests/173_std_image.oskl` pins the encoders (it decodes the
   GIF back) and `tests/native_build_image.oskl` pins the VM/AOT/WASM parity.
 - **arm64 Mach-O data references and the `-r` merge.** The arm64 object writer
   emits the writable block (`__data` and one local `oskel_data`) and describes

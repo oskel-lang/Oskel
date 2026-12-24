@@ -11,7 +11,9 @@
 #include "frontend/cli_internal.h"
 
 #include "frontend/export_header.h"
+#include "package.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -1185,6 +1187,70 @@ int buildBinaryFromBytecode(const std::string& path, const std::string& output,
   return status;
 }
 
+// Where a package's support files may live: the source directory first, then
+// the project root when the source sits under `src/<name>/`. A missing
+// README/resources directory is not an error; the package simply has no such
+// entry.
+std::vector<std::filesystem::path> packageRoots(const std::filesystem::path& directory) {
+  namespace fs = std::filesystem;
+  std::vector<fs::path> roots{directory};
+  if (directory.filename() == "src") {
+    roots.push_back(directory.parent_path());
+  } else if (directory.parent_path().filename() == "src") {
+    roots.push_back(directory.parent_path().parent_path());
+  }
+  return roots;
+}
+
+std::string readPackageFile(const std::filesystem::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  if (!input) return {};
+  return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+}
+
+std::vector<oskel::package::Entry> packageEntries(const std::vector<std::uint8_t>& image,
+                                                  const std::string& sourceName) {
+  namespace fs = std::filesystem;
+  std::vector<oskel::package::Entry> entries;
+  const std::string stem = fs::path(sourceName).stem().string();
+  std::string manifest = "Manifest-Version: 1.0\n";
+  manifest += "Main-Class: " + stem + "\n";
+  manifest += "Entry: bin/main.oskc\n";
+  manifest += "Created-By: Oskel " + std::string(kVersion) + "\n";
+  entries.push_back({"META-INF/MANIFEST.MF", manifest});
+  entries.push_back({"bin/main.oskc", std::string(image.begin(), image.end())});
+
+  fs::path directory = fs::path(sourceName).parent_path();
+  if (directory.empty()) directory = ".";
+  const std::vector<fs::path> roots = packageRoots(directory);
+  std::error_code error;
+  for (const fs::path& root : roots) {
+    const fs::path readme = root / "README.md";
+    if (!fs::is_regular_file(readme, error)) continue;
+    entries.push_back({"README.md", readPackageFile(readme)});
+    break;
+  }
+  for (const fs::path& root : roots) {
+    const fs::path resources = root / "resources";
+    error.clear();
+    if (!fs::is_directory(resources, error)) continue;
+    std::vector<fs::path> files;
+    for (fs::recursive_directory_iterator it(resources, error), end; !error && it != end;
+         it.increment(error)) {
+      if (it->is_regular_file(error)) files.push_back(it->path());
+    }
+    std::sort(files.begin(), files.end());
+    for (const fs::path& file : files) {
+      std::string bytes = readPackageFile(file);
+      std::error_code relativeError;
+      const std::string relative = fs::relative(file, resources, relativeError).generic_string();
+      if (!relativeError) entries.push_back({"resources/" + relative, std::move(bytes)});
+    }
+    break;
+  }
+  return entries;
+}
+
 // Compiles `source` to a `.oskc` image and writes it to `output`.
 //
 // The FFI surface is validated against `kAotAbiCapabilities`, not against the
@@ -1198,7 +1264,8 @@ int buildBinaryFromBytecode(const std::string& path, const std::string& output,
 //
 // Returns 0 on success, 65 for a compile error and 74 for a write failure.
 int emitBytecodeFile(const std::string& source, const std::string& name, const std::string& output,
-                     const std::string& argv0, const std::string& tool, bool emitDocs) {
+                     const std::string& argv0, const std::string& tool, bool emitDocs,
+                     bool package) {
   std::vector<Token> tokens;
   try {
     tokens = lex(source);
@@ -1264,7 +1331,18 @@ int emitBytecodeFile(const std::string& source, const std::string& name, const s
     return 65;
   }
 
-  if (!writeBinaryFile(output, image)) {
+  std::vector<std::uint8_t> artifact = image;
+  if (package) {
+    try {
+      const std::string archive = oskel::package::buildArchive(packageEntries(image, name));
+      artifact.assign(archive.begin(), archive.end());
+    } catch (const std::runtime_error& error) {
+      std::string message = tool + ": " + error.what() + "\n";
+      platformPosix().writeErr(message.data(), message.size());
+      return 65;
+    }
+  }
+  if (!writeBinaryFile(output, artifact)) {
     std::string message = tool + ": cannot write '" + output + "'\n";
     platformPosix().writeErr(message.data(), message.size());
     return 74;
@@ -1355,10 +1433,16 @@ int runBytecodeCommand(const std::vector<std::string>& arguments, const std::str
   std::string file;
   std::string output;
   bool emitDocs = false;
+  bool bytecode = false;
+  bool package = false;
   for (size_t i = 0; i < arguments.size(); ++i) {
     const std::string& arg = arguments[i];
     if (arg == "--emit-docs") {
       emitDocs = true;
+      continue;
+    }
+    if (arg == "-pkg" || arg == "--package") {
+      package = true;
       continue;
     }
     if (arg == "-o" || arg == "--output") {
@@ -1369,7 +1453,11 @@ int runBytecodeCommand(const std::vector<std::string>& arguments, const std::str
       output = arguments[++i];
       continue;
     }
-    if (arg == "-c" || arg == "--check" || arg == "--bytecode") continue;
+    if (arg == "-c" || arg == "--bytecode") {
+      bytecode = true;
+      continue;
+    }
+    if (arg == "--check") continue;
     if (!arg.empty() && arg[0] == '-') {
       std::cerr << tool << ": unknown option '" << arg << "'\n" << usage;
       return 64;
@@ -1380,19 +1468,23 @@ int runBytecodeCommand(const std::vector<std::string>& arguments, const std::str
     }
     file = arg;
   }
+  if (bytecode && package) {
+    std::cerr << tool << ": '-c' and '-pkg' are mutually exclusive\n" << usage;
+    return 64;
+  }
   if (file.empty()) {
     std::cerr << tool << ": no input file\n" << usage;
     return 64;
   }
   if (output.empty()) {
-    output = stripExtension(file) + ".oskc";
+    output = stripExtension(file) + (package ? ".oskpkg" : ".oskc");
   }
   std::string source;
   if (!readSourceFile(file, source)) {
     std::cerr << tool << ": cannot read file '" << file << "'\n";
     return 66;
   }
-  return emitBytecodeFile(source, file, output, argv0, tool, emitDocs);
+  return emitBytecodeFile(source, file, output, argv0, tool, emitDocs, package);
 }
 
 // Writes the list `--deps-file` asks for: one absolute path per line, the root
