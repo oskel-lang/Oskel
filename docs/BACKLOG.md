@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
-| 20 | Tooling and project | 0 | 0 | 5 | 1 | 31 | 6 |
-| | **Total** | **0** | **8** | **29** | **15** | **226** | **52** |
+| 20 | Tooling and project | 0 | 0 | 4 | 1 | 32 | 5 |
+| | **Total** | **0** | **8** | **28** | **15** | **227** | **51** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1690,15 +1690,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     HTTP registry server and its trust model (TLS transport, signatures, who
     may publish); `publish`/`yank` deliberately write only a local directory
     until that is decided.
-
-55. **[P2]** Move the last `tools/*.py` development script to Oskel.
-    `backlog_numbers`, `backlog_dashboard`, `gen_unicode_case`,
-    `prepare_ui_deps` and `capture_ui_screenshots` already are
-    (`docs/tooling-migration.md`). `capture_browser_screenshot.py` starts
-    Xvfb, openbox and Chromium as long-lived child processes, finds the window
-    and kills the process group; `std.os.process` has no spawn/kill primitive.
-    `std.http.server` now covers the static-server half, so it unblocks with a
-    spawn/kill primitive that every engine the module claims can provide.
 
 54. **[P3]** The display list has no layer or cache hint, so a renderer
     repaints every command in the damaged rectangle even when only one

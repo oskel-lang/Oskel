@@ -26,6 +26,17 @@ The environment is read-only: `env` answers `""` for a variable that is not
 set, `hasEnv` tells that apart from a variable set to the empty string, and
 `envOr` takes the fallback.
 
+`spawnProcess`/`spawnArgs` start a child in the background and answer a process
+record (`{pid, grouped}`), `isAlive` probes it, `wait` polls until it exits
+and `terminate` stops it. A POSIX child is started in its own session when
+the host has `setsid`, so `terminate` reaches the whole process group; the
+record's `grouped` flag says which shape was used. Windows uses
+`Start-Process` and `taskkill /T`, which walks the process tree.
+
+The child inherits the caller's environment and working directory. Its
+standard streams are discarded, so a tool that needs the output redirects it
+to a file itself -- the same shape `exec` uses.
+
 ## Functions
 
 ### `hasEnv(name: string): bool`
@@ -61,6 +72,26 @@ Quotes `text` for the host shell (`sh` or `cmd.exe`).
 Runs `command` through the shell and returns its exit code.
 
 ### `execArgs(program: string, args: array): int`
+
+### `spawnProcess(command: string): map`
+
+Starts a shell command in the background and returns its process record.
+
+### `spawnArgs(program: string, args: array): map`
+
+Starts a program with an argument vector in the background.
+
+### `isAlive(process: map): bool`
+
+True while the child (or its process group) is still running.
+
+### `wait(process: map, timeoutMs: int): bool`
+
+Waits for the child, with a timeout in milliseconds (`0` = forever).
+
+### `terminate(process: map): bool`
+
+Terminates the child and its process tree.
 
 ## C bindings
 

@@ -1,0 +1,306 @@
+/**
+ * `capture_browser_screenshot` captures the browser gallery in a real
+ * Chromium window (or in Chromium's own headless mode).
+ *
+ * The page is served by `std.http.server` over an ephemeral loopback port;
+ * the module is built with `oskel build --target wasm32-freestanding-wasm`.
+ * Window mode starts Xvfb, openbox and Chromium through the background-child
+ * primitives in `std.os.process`, asks `xdotool` for the window id and lets
+ * ImageMagick's `import` write the PNG. Every child runs in its own process
+ * group, so `terminate` reaches the whole tree.
+ *
+ * It is deliberately not part of CTest: the image depends on the host's font
+ * rasterizer, so the checked-in PNG is a documentation asset, not a
+ * pixel-exact test.
+ */
+
+import std.fs as fs;
+import std.fs.dir as dir;
+import std.os as os;
+import std.os.process as proc;
+import std.path as path;
+import std.thread as thread;
+import capture_browser_screenshot.plan as plan;
+import capture_browser_screenshot.server as server;
+
+fn _stamp(): string {
+  return str(int(clock() * 1000000)) + "-" + str(random(0, 1000000));
+}
+
+fn _findRoot(start: string): string {
+  var current = dir.abspath(start);
+  while (true) {
+    if (fs.exists(path.join(current, "CMakeLists.txt"))
+    && fs.exists(path.join(current, "hosts/wasm/browser_ui.html"))) {
+      return current;
+    }
+    let parent = path.dirname(current);
+    if (parent == current) {
+      return dir.abspath(start);
+    }
+    current = parent;
+  }
+}
+
+fn _root(): string {
+  let configured = proc.envOr("OSKEL_REPO_ROOT", "");
+  if (configured != "") {
+    return dir.abspath(configured);
+  }
+  return _findRoot(dir.currentDir());
+}
+
+fn _firstLine(text: string): string {
+  for line in text.split("\n") {
+    let value = line.trim();
+    if (value != "") {
+      return value;
+    }
+  }
+  return "";
+}
+
+fn _which(name: string): string {
+  let out = path.join(proc.tmpDir(), "oskel-which-" + _stamp() + ".txt");
+  let command = os.isWindows() ? "where " + proc.shellQuote(name)
+  : "command -v " + proc.shellQuote(name);
+  let sink = os.isWindows() ? "NUL" : "/dev/null";
+  _ = proc.exec(command + " > " + proc.shellQuote(out) + " 2> " + sink);
+  if (!fs.exists(out)) {
+    return "";
+  }
+  let found = _firstLine(fs.readText(out));
+  dir.remove(out);
+  return found;
+}
+
+fn _findBinary(explicit: string, names: array, what: string): string {
+  if (explicit != "") {
+    return explicit;
+  }
+  for name in names {
+    let found = _which(name);
+    if (found != "") {
+      return found;
+    }
+  }
+  panic("capture_browser_screenshot: " + what + " was not found");
+}
+
+fn _displayPath(display: string): string {
+  return "/tmp/.X11-unix/X" + display[1: len(display)];
+}
+
+fn _freeDisplay(): string {
+  if (os.isWindows()) {
+    panic("capture_browser_screenshot: window mode needs X11 on Linux; "
+    + "use --headless");
+  }
+  var number = 99;
+  while (number < 130) {
+    let display = ":" + str(number);
+    if (!fs.exists(_displayPath(display))) {
+      return display;
+    }
+    number = number + 1;
+  }
+  panic("capture_browser_screenshot: no free X display");
+}
+
+fn _waitForFile(file: string, timeoutMs: int, message: string): void {
+  var waited = 0;
+  while (!fs.exists(file)) {
+    if (waited >= timeoutMs) {
+      panic(message);
+    }
+    thread.pause(100);
+    waited = waited + 100;
+  }
+}
+
+fn _shell(display: string, program: string, values: array): string {
+  let parts = [];
+  if (display != "") {
+    parts.push("DISPLAY=" + display);
+  }
+  parts.push(proc.shellQuote(program));
+  for value in values {
+    parts.push(proc.shellQuote(str(value)));
+  }
+  return parts.join(" ");
+}
+
+fn _run(display: string, program: string, values: array): int {
+  return proc.exec(_shell(display, program, values));
+}
+
+fn _buildModule(root: string, oskel: string, source: string,
+module: string): void {
+  if (!fs.exists(source)) {
+    panic("capture_browser_screenshot: " + source + " is not a file");
+  }
+  dir.makePath(path.dirname(module));
+  let parts = [proc.shellQuote(oskel), "build", "--target",
+  "wasm32-freestanding-wasm", proc.shellQuote(source), "-o",
+  proc.shellQuote(module)];
+  let command = parts.join(" ");
+  let prefix = os.isWindows() ? "set OSKEL_MODULE_ROOT= && " : "env -u OSKEL_MODULE_ROOT ";
+  if (proc.exec(prefix + command) != 0) {
+    panic("capture_browser_screenshot: building " + source + " failed");
+  }
+}
+
+fn _moduleUrl(root: string, module: string): string {
+  let relative = path.relative(path.join(root, "hosts/wasm"), module);
+  return relative.replace("\\", "/");
+}
+
+fn _windowId(display: string): string {
+  let out = path.join(proc.tmpDir(), "oskel-window-" + _stamp() + ".txt");
+  let sink = os.isWindows() ? "NUL" : "/dev/null";
+  let command = _shell(display, "xdotool",
+  ["search", "--onlyvisible", "--name", "Oskel"])
+  + " > " + proc.shellQuote(out) + " 2> " + sink;
+  _ = proc.exec(command);
+  if (!fs.exists(out)) {
+    return "";
+  }
+  let id = _firstLine(fs.readText(out));
+  dir.remove(out);
+  return id;
+}
+
+fn _waitForWindow(display: string, timeoutMs: int): string {
+  var waited = 0;
+  while (true) {
+    let id = _windowId(display);
+    if (id != "") {
+      return id;
+    }
+    if (waited >= timeoutMs) {
+      panic("capture_browser_screenshot: Chromium did not open a window");
+    }
+    thread.pause(100);
+    waited = waited + 100;
+  }
+}
+
+fn _captureHeadless(root: string, oskel: string, chromium: string,
+source: string, output: string, options: map): void {
+  let module = path.join(root, "build/ui-gallery-" + _stamp() + ".wasm");
+  _buildModule(root, oskel, source, module);
+  let listener = server.start(root);
+  defer { _ = server.stop(listener); }
+  defer { if (fs.exists(module)) { dir.remove(module); } }
+  let url = server.pageUrl(listener.port, _moduleUrl(root, module));
+  let status = proc.execArgs(chromium, ["--headless=new", "--no-sandbox",
+  "--disable-gpu", "--disable-dev-shm-usage", "--hide-scrollbars",
+  "--force-device-scale-factor=1",
+  "--window-size=" + str(options.width) + "," + str(options.height),
+  "--virtual-time-budget=" + str(options.virtualTimeBudget),
+  "--screenshot=" + output, url]);
+  if (status != 0) {
+    panic("capture_browser_screenshot: Chromium failed with exit " + str(status));
+  }
+}
+
+fn _captureWindow(root: string, oskel: string, chromium: string,
+source: string, output: string, options: map): void {
+  let module = path.join(root, "hosts/wasm/gallery-capture.wasm");
+  _buildModule(root, oskel, source, module);
+  defer { if (fs.exists(module)) { dir.remove(module); } }
+  let listener = server.start(root);
+  defer { _ = server.stop(listener); }
+  let url = server.pageUrl(listener.port, _moduleUrl(root, module));
+  let display = _freeDisplay();
+  let profile = path.join(proc.tmpDir(), "oskel-chrome-" + _stamp());
+  dir.makePath(profile);
+  defer { dir.removeTree(profile); }
+
+  let xvfb = proc.spawnArgs("Xvfb", [display, "-screen", "0",
+  str(options.width + 120) + "x" + str(options.height + 160) + "x24",
+  "-nolisten", "tcp"]);
+  defer { _ = proc.terminate(xvfb); }
+  _waitForFile(_displayPath(display), 10000,
+  "capture_browser_screenshot: Xvfb did not start");
+
+  let openbox = proc.spawnProcess(_shell(display, "openbox", []));
+  defer { _ = proc.terminate(openbox); }
+  thread.pause(500);
+
+  let browser = proc.spawnProcess(_shell(display, chromium, ["--no-sandbox",
+  "--test-type", "--disable-gpu", "--disable-sync",
+  "--disable-features=SigninPromo", "--no-first-run",
+  "--no-default-browser-check", "--disable-infobars",
+  "--disable-session-crashed-bubble", "--hide-scrollbars",
+  "--force-device-scale-factor=1",
+  "--window-size=" + str(options.width) + "," + str(options.height),
+  "--window-position=0,0", "--user-data-dir=" + profile, url]));
+  defer { _ = proc.terminate(browser); }
+
+  let window = _waitForWindow(display, 20000);
+  thread.pause(options.waitMs);
+  if (_run(display, "import", ["-window", window, output]) != 0) {
+    panic("capture_browser_screenshot: import failed");
+  }
+}
+
+fn run(options: map): void {
+  let root = _root();
+  let oskel = options.oskel != "" ? options.oskel
+  : proc.envOr("OSKEL", path.join(root, "build/oskel"));
+  if (!fs.exists(oskel)) {
+    panic("capture_browser_screenshot: " + oskel + " is not a file");
+  }
+  let source = options.source != "" ? options.source
+  : path.join(root, "examples/ui/browser/gallery.oskl");
+  let output = options.output != "" ? options.output
+  : path.join(root, "examples/ui/browser/screenshots/gallery.png");
+  let width = options.width > 0 ? options.width : 1200;
+  let height = options.height > 0 ? options.height : 700;
+  let waitMs = options.waitMs > 0 ? options.waitMs : 5000;
+  let budget = options.virtualTimeBudget > 0 ? options.virtualTimeBudget : 10000;
+  let chromium = _findBinary(options.chromium != "" ? options.chromium
+  : proc.envOr("CHROMIUM", ""),
+  ["chromium", "chromium-browser", "google-chrome", "chrome"], "Chromium");
+  if (!options.headless) {
+    for item in [["Xvfb", "Xvfb"], ["openbox", "openbox"],
+    ["xdotool", "xdotool"], ["import", "ImageMagick's import"]] {
+      _ = _findBinary("", [item[0]], item[1]);
+    }
+  }
+  dir.makePath(path.dirname(output));
+  let effective = {width: width, height: height, waitMs: waitMs,
+    virtualTimeBudget: budget};
+  if (options.headless) {
+    _captureHeadless(root, oskel, chromium, source, output, effective);
+  } else {
+    _captureWindow(root, oskel, chromium, source, output, effective);
+  }
+  let absoluteRoot = dir.abspath(root);
+  let absoluteOutput = dir.abspath(output);
+  let shown = absoluteOutput.startsWith(absoluteRoot + os.pathSeparator())
+  ? path.relative(absoluteRoot, absoluteOutput) : output;
+  print("capture_browser_screenshot: wrote " + shown + " ("
+  + str(width) + "x" + str(height) + ")");
+}
+
+fn main(): void {
+  let parsed = pcall(() => plan.parseArgs(args()));
+  if (!parsed.ok) {
+    eprint(parsed.error.message + "\n");
+    exit(2);
+  }
+  let options = parsed.value;
+  if (options.help) {
+    print(plan.helpText());
+    exit(0);
+  }
+  let result = pcall(() => run(options));
+  if (!result.ok) {
+    eprint(result.error.message + "\n");
+    exit(1);
+  }
+}
+
+main();

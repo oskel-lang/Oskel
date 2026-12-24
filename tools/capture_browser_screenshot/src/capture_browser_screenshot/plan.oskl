@@ -1,0 +1,83 @@
+/**
+ * The command line of `capture_browser_screenshot`. The module is pure, so
+ * the tests drive it without Chromium or a display.
+ */
+
+/** The parsed command line. Empty strings and zero mean "use the default". */
+fn options(): map {
+  return {oskel: "", chromium: "", source: "", output: "", width: 0,
+    height: 0, waitMs: 0, virtualTimeBudget: 0, headless: false, help: false};
+}
+
+fn _value(argv: array, index: int, name: string): string {
+  if (index + 1 >= len(argv)) {
+    panic("capture_browser_screenshot: option '" + name + "' needs an argument");
+  }
+  return argv[index + 1];
+}
+
+/** Parses the tool's arguments into an options map. */
+fn parseArgs(argv: array): map {
+  let out = options();
+  var i = 0;
+  while (i < len(argv)) {
+    let arg = argv[i];
+    var name = arg;
+    var inline = "";
+    let eq = arg.indexOf("=");
+    if (eq > 0) {
+      name = arg[0: eq];
+      inline = arg[eq + 1: len(arg)];
+    }
+    if (name == "-h" || name == "--help") {
+      out.help = true;
+    } else if (name == "--headless") {
+      out.headless = true;
+    } else if (name == "--oskel") {
+      out.oskel = inline != "" ? inline : _value(argv, i, name);
+      if (inline == "") { i = i + 1; }
+    } else if (name == "--chromium") {
+      out.chromium = inline != "" ? inline : _value(argv, i, name);
+      if (inline == "") { i = i + 1; }
+    } else if (name == "--source") {
+      out.source = inline != "" ? inline : _value(argv, i, name);
+      if (inline == "") { i = i + 1; }
+    } else if (name == "--output") {
+      out.output = inline != "" ? inline : _value(argv, i, name);
+      if (inline == "") { i = i + 1; }
+    } else if (name == "--width") {
+      out.width = int(inline != "" ? inline : _value(argv, i, name));
+      if (inline == "") { i = i + 1; }
+    } else if (name == "--height") {
+      out.height = int(inline != "" ? inline : _value(argv, i, name));
+      if (inline == "") { i = i + 1; }
+    } else if (name == "--wait") {
+      let text = inline != "" ? inline : _value(argv, i, name);
+      out.waitMs = int(double(text) * 1000.0);
+      if (inline == "") { i = i + 1; }
+    } else if (name == "--virtual-time-budget") {
+      out.virtualTimeBudget = int(inline != "" ? inline : _value(argv, i, name));
+      if (inline == "") { i = i + 1; }
+    } else {
+      panic("capture_browser_screenshot: unknown option '" + arg + "'");
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+/** The usage text. */
+fn helpText(): string {
+  return "usage: capture_browser_screenshot [options]\n"
+  + "\n"
+  + "  --oskel <file>       the engine (default: $OSKEL or build/oskel)\n"
+  + "  --chromium <file>    Chromium (default: $CHROMIUM or PATH)\n"
+  + "  --source <file>      the example to build\n"
+  + "  --output <file>      the PNG to write\n"
+  + "  --width <n>          window width (default 1200)\n"
+  + "  --height <n>         window height (default 700)\n"
+  + "  --wait <seconds>     settle time after the window opens (default 5)\n"
+  + "  --virtual-time-budget <ms>  headless time budget (default 10000)\n"
+  + "  --headless           use Chromium's screenshot mode\n"
+  + "  -h, --help           show this help\n";
+}

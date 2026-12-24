@@ -1931,6 +1931,14 @@ if(BUILD_TESTING)
       "$<TARGET_FILE:oskel>" --no-jit
       "${CMAKE_CURRENT_SOURCE_DIR}/tools/capture_ui_screenshots/tests/plan_test.oskl")
 
+  # The browser tool's argument parser. Chromium and the display are not part
+  # of the suite; the headless capture is a documentation step.
+  add_test(NAME capture_browser_screenshot.plan
+    COMMAND ${CMAKE_COMMAND} -E env
+      "OSKEL_MODULE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tools/capture_browser_screenshot/src"
+      "$<TARGET_FILE:oskel>" --no-jit
+      "${CMAKE_CURRENT_SOURCE_DIR}/tools/capture_browser_screenshot/tests/plan_test.oskl")
+
   # End-to-end: the complete `examples/ledger` project. It runs the demo and
   # the project's tests, exercises the file-backed commands, and compares the
   # native trial balance with the VM's when the AOT backend can run here.
@@ -3450,6 +3458,16 @@ if(BUILD_TESTING)
           "-DOSKEL_TEST_NAME=oskel.build_process_hosted"
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
           "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_process.oskl"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
+
+      # `spawnProcess`/`spawnArgs` start a child through the host shell; the
+      # hosted image must agree with the VM on the record, the probe and the
+      # cleanup.
+      add_test(NAME oskel.build_process_spawn_hosted
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_process_spawn_hosted"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_process_spawn.oskl"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
 
       # `Buffer.ptrAt`/`Span.ptr` are the explicit unsafe boundary: C writes

@@ -40,6 +40,30 @@ fn readText(path: string): string {
   return file.readAll();
 }
 
+// The byte builtins are captured at load for the same reason `std.mem` does:
+// a program-level global of the same name would shadow them inside the module.
+let _cstring = cstring;
+let _byteLen = byteLen;
+let _byteLoad = byteLoad;
+
+// Reads the whole file as bytes, without decoding it as UTF-8. The text form
+// keeps the original byte sequence, so this is what serves a `.wasm` module or
+// a PNG from disk.
+/** Reads the whole file at `path` as bytes. */
+@MustUse
+fn readBytes(path: string): array {
+  let text = readText(path);
+  let raw = _cstring(text);
+  let count = _byteLen(raw);
+  let out = [];
+  var i = 0;
+  while (i < count) {
+    out.push(_byteLoad(raw, i));
+    i = i + 1;
+  }
+  return out;
+}
+
 // Creates or truncates `path` and writes `text`.
 /** Writes `text` to `path`, creating or truncating it. */
 fn writeText(path: string, text: string): void {

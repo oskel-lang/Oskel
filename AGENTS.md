@@ -42,7 +42,9 @@ names an item neither file has.
   a still image cannot show motion. Generate it from a real example with
   `cmake -DTOOL_ARGS="--only <name>" -P tools/capture_ui_screenshots.cmake`
   (add `--gif` for the animated examples) or the headless `--dump` renderer,
-  and commit the image beside the example. A text-only description is not
+  and commit the image beside the example. The browser gallery uses
+  `cmake -P tools/capture_browser_screenshot.cmake` (add
+  `-DTOOL_ARGS=--headless` for the canvas alone). A text-only description is not
   enough for a widget, layout, theme or window change; a backend-only change
   that leaves the display list identical may cite the existing screenshot
   instead.
