@@ -2550,6 +2550,22 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   the upvalues. Both read their operands with `slotOf`, which is sound only
   because a block holding an `Op::Call` fails `blockKeepsRegisters` -- a
   register home is never assigned in such a block.
+- **A condition is one row, and a constant is an immediate.** `fuseCompareBranches`
+  (end of `optimize`) turns `cmp` + `condbr` into one `condbr <cmpop> a, b, t, f`
+  (`Inst::cmp`) when the branch is the comparison's *only* reader and the *row
+  right after* it -- two instructions of one block need no dominance proof,
+  which is what the bytecode emitter's own attempt lacked. The branch inherits
+  the comparison's position and `mayRaise`, because comparing an `int` with a
+  `string` is a `pcall`-observable error; `blockQuiet` counts a fused branch only
+  when both operands are proven `int`, and the emitter's `emitCompareBranch`
+  shares `compareSelector` with `Op::Cmp` so the two directions cannot disagree.
+  A `ConstInt` operand reaches `emitIntArith`/`emitIntCompare`/`emitCompareBranch`
+  as a `FoldedOperand` (`constantOperand`), and a *proven* body whose destination
+  is a register computes in that register with `loadPayload` -- no tag load, no
+  copy out. Measured: `arith` 48.2 -> 25.0 ms (fusion) -> 24.5 (the tag/copy
+  half, inside the placement noise; the metric there is the instruction count,
+  22 -> 16 per iteration) and `fib` 12.7 -> 11.1. Fixtures
+  `ir_emitter.ir_emitter_cmpbr` (VM, bytecode and IR images) and `ir_test`.
 - **The bytecode backend is the reference.** `tests/ir_emitter.cmake` builds the
   same fixture three ways -- the VM, the bytecode image and the IR image -- and
   compares the three outputs byte for byte; the argument vector

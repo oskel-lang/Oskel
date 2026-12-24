@@ -786,6 +786,7 @@ std::string renderInst(const Inst& inst, const std::vector<int>& preds,
       out += " b" + std::to_string(inst.imm);
       break;
     case Op::CondBr:
+      if (inst.cmp >= 0) out += std::string(" ") + cmpOpName(static_cast<CmpOp>(inst.cmp));
       break;
     default:
       break;
@@ -2172,6 +2173,59 @@ bool liveAfter(const Function& function, const std::vector<std::vector<char>>& l
   return liveAt(function, liveOut, value, block, index + 1);
 }
 
+/**
+ * Compare-branch fusion (docs/aot-ir.md §12.8): a `Cmp` whose only reader is
+ * the `CondBr` right after it becomes one fused branch. The emitter takes the
+ * branch on the comparison's own flags -- one `cmp` and one `jcc` when both
+ * operands are proven `int` -- instead of a tagged boolean, its store and the
+ * truthiness test, which is the per-iteration cost `arith` still paid.
+ *
+ * The branch inherits the comparison's position and `mayRaise`, because
+ * comparing an `int` with a `string` is a runtime error the program can catch
+ * through `pcall`. The `Cmp` row is removed so `compactValues` drops its value.
+ *
+ * The fusion needs no dominance proof: the `Cmp` and the branch are in the same
+ * block, one after the other, so every operand available to the first is
+ * available to the second and nothing runs between them.
+ */
+bool fuseCompareBranches(Function& function) {
+  std::vector<int> uses(function.values.size(), 0);
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      for (int operand : inst.operands) {
+        if (operand >= 0 && static_cast<std::size_t>(operand) < uses.size()) ++uses[operand];
+      }
+    }
+  }
+  bool changed = false;
+  for (Block& block : function.blocks) {
+    for (std::size_t i = 0; i + 1 < block.insts.size();) {
+      const Inst& cmp = block.insts[i];
+      Inst& br = block.insts[i + 1];
+      const bool fuse = cmp.op == Op::Cmp && cmp.results.size() == 1 && cmp.operands.size() == 2 &&
+                        cmp.imm >= 0 && cmp.imm <= static_cast<std::int64_t>(CmpOp::Ge) &&
+                        br.op == Op::CondBr && br.cmp < 0 && br.operands.size() == 1 &&
+                        br.operands[0] == cmp.results[0] &&
+                        static_cast<std::size_t>(cmp.results[0]) < uses.size() &&
+                        uses[static_cast<std::size_t>(cmp.results[0])] == 1;
+      if (!fuse) {
+        ++i;
+        continue;
+      }
+      br.operands = {cmp.operands[0], cmp.operands[1]};
+      br.cmp = static_cast<std::int8_t>(cmp.imm);
+      br.mayRaise = cmp.mayRaise;
+      br.bc = cmp.bc;
+      br.line = cmp.line;
+      br.col = cmp.col;
+      block.insts.erase(block.insts.begin() + static_cast<std::ptrdiff_t>(i));
+      changed = true;
+      // Do not advance: the row that followed the `Cmp` is the branch now.
+    }
+  }
+  return changed;
+}
+
 void optimizeFunction(Function& function) {
   if (function.blocks.empty()) return;
   bool changed = true;
@@ -2189,6 +2243,7 @@ void optimizeFunction(Function& function) {
     }
   }
   eliminateDeadCode(function);
+  fuseCompareBranches(function);
   compactValues(function);
   reindex(function);
 }
@@ -2599,9 +2654,12 @@ bool blockQuiet(const Function& function, const Inst& inst) {
     case Op::Load:
     case Op::Store:
     case Op::Br:
-    case Op::CondBr:
     case Op::Ret:
       return true;
+    case Op::CondBr:
+      // A fused branch compares its operands: the inline path when both are
+      // proven `int`, the compare helper otherwise, and a helper is a call.
+      return inst.cmp < 0 || bothOperandsProvenInt(function, inst);
     case Op::Bin: {
       const auto op = static_cast<BinOp>(inst.imm);
       // `Div`/`Mod` call their selector helper, and `Pow`, the shifts and the
@@ -3069,6 +3127,21 @@ void verify(const Module& module) {
         if (inst.op == Op::CondBr) {
           checkTarget(inst.imm);
           checkTarget(inst.imm2);
+          // A fused branch compares two operands instead of testing one
+          // (docs/aot-ir.md §12.8), so the operand count follows the marker.
+          const std::size_t expected = inst.cmp >= 0 ? 2 : 1;
+          if (inst.operands.size() != expected) {
+            fail(inst.cmp >= 0 ? "a fused branch compares two operands"
+                               : "a conditional branch tests one operand",
+                 function.name, block.label, inst.bc);
+          }
+          if (inst.cmp > static_cast<std::int8_t>(CmpOp::Ge)) {
+            fail("a fused branch carries an unknown comparison", function.name, block.label,
+                 inst.bc);
+          }
+        } else if (inst.cmp >= 0) {
+          fail("only a conditional branch carries a comparison", function.name, block.label,
+               inst.bc);
         }
         for (int operand : inst.operands) {
           if (operand < 0 || static_cast<std::size_t>(operand) >= function.values.size()) {

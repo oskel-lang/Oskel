@@ -681,6 +681,127 @@ print(f());
   EXPECT_NE(text.find("; form: promoted ssa, optimized"), std::string::npos);
 }
 
+TEST(Ir, FuseCompareBranchesFusesTheLoopCondition) {
+  // `i < n` has one reader, the branch, so the two rows become one: the `Cmp`
+  // disappears and the branch carries the comparison and its two operands.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn total(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = acc + i;
+    i = i + 1;
+  }
+  return acc;
+}
+print(total(5));
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* total = functionNamed(module, "total");
+  ASSERT_NE(total, nullptr);
+  EXPECT_EQ(countOps(*total, ir::Op::Cmp), 0);
+  int fused = 0;
+  for (const IrBlock& block : total->blocks) {
+    for (const IrInst& inst : block.insts) {
+      if (inst.op != ir::Op::CondBr) continue;
+      if (inst.cmp < 0) continue;
+      ++fused;
+      EXPECT_EQ(inst.operands.size(), 2u);
+      EXPECT_EQ(inst.cmp, static_cast<std::int8_t>(ir::CmpOp::Lt));
+    }
+  }
+  EXPECT_EQ(fused, 1);
+}
+
+TEST(Ir, FuseCompareBranchesKeepsAComparisonWithASecondReader) {
+  // `t` is read twice, so the branch cannot take the comparison away from the
+  // `print`: the `Cmp` row stays and the branch keeps testing the value.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn f(a: int, b: int): string {
+  var t = a < b;
+  print(t);
+  if (t) { return "yes"; }
+  return "no";
+}
+print(f(1, 2));
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* f = functionNamed(module, "f");
+  ASSERT_NE(f, nullptr);
+  EXPECT_EQ(countOps(*f, ir::Op::Cmp), 1);
+  for (const IrBlock& block : f->blocks) {
+    for (const IrInst& inst : block.insts) {
+      if (inst.op != ir::Op::CondBr) continue;
+      EXPECT_EQ(inst.cmp, -1);
+      EXPECT_EQ(inst.operands.size(), 1u);
+    }
+  }
+}
+
+TEST(Ir, FuseCompareBranchesNeedsTheBranchRightAfterTheComparison) {
+  // The comparison's only reader is a branch, but another branch runs between
+  // them, so fusing would move the comparison across a control-flow edge.
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn f(a: int, b: int, flag: bool): string {
+  var t = a < b;
+  if (flag) { return "on"; }
+  if (t) { return "yes"; }
+  return "off";
+}
+print(f(1, 2, true));
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  EXPECT_NO_THROW(oskel::native::ir::verify(module));
+  const IrFunction* f = functionNamed(module, "f");
+  ASSERT_NE(f, nullptr);
+  EXPECT_EQ(countOps(*f, ir::Op::Cmp), 1);
+}
+
+TEST(Ir, VerifierRejectsAFusedBranchWithOneOperand) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn total(n: int): int {
+  var i = 0;
+  while (i < n) { i = i + 1; }
+  return i;
+}
+print(total(5));
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  bool mutated = false;
+  for (IrFunction& function : module.functions) {
+    for (IrBlock& block : function.blocks) {
+      for (IrInst& inst : block.insts) {
+        if (inst.op != ir::Op::CondBr || inst.cmp < 0) continue;
+        inst.operands.resize(1);
+        mutated = true;
+      }
+    }
+  }
+  ASSERT_TRUE(mutated);
+  EXPECT_THROW(oskel::native::ir::verify(module), oskel::native::ir::IrError);
+}
+
+TEST(Ir, DumpPrintsTheFusedComparison) {
+  IrModule module = oskel::native::ir::buildModule(compileLoose(R"(
+fn total(n: int): int {
+  var i = 0;
+  while (i < n) { i = i + 1; }
+  return i;
+}
+print(total(5));
+)"));
+  oskel::native::ir::promote(module);
+  oskel::native::ir::optimize(module);
+  const std::string text = oskel::native::ir::dump(module);
+  EXPECT_NE(text.find("condbr lt %"), std::string::npos);
+}
+
 TEST(Ir, PromoteAndOptimizeKeepTheLoopVerifiable) {
   // A phi survives the pass untouched: folding has nothing to say about a value
   // two predecessors agree on.

@@ -2210,7 +2210,8 @@ if(BUILD_TESTING)
      CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
     foreach(ir_fixture IN ITEMS
         ir_emitter_scalar ir_emitter_collections ir_emitter_closures
-        ir_emitter_variadic ir_emitter_runtime ir_emitter_registers 03_control
+        ir_emitter_variadic ir_emitter_runtime ir_emitter_registers ir_emitter_cmpbr
+        03_control
         native_build_for_in native_build_string_methods native_build_parse_at
         native_build_runtime_error_messages
         native_build_direct_call native_build_scalar_entry native_build_proven_params
@@ -5467,7 +5468,7 @@ if(BUILD_TESTING)
       163_std_skip_list 164_std_navigable 165_std_tree_multimap 166_std_collection_extras 167_std_table_trie_set native_build_arm64 native_build_upvalue_capture
       168_builtin_aliases 169_array_reverse_unshift ir_emitter_scalar
       ir_emitter_collections ir_emitter_closures ir_emitter_variadic
-      ir_emitter_runtime ir_emitter_registers
+      ir_emitter_runtime ir_emitter_registers ir_emitter_cmpbr
       172_entry_point native_build_entry_point_script native_build_entry_point_explicit
     )
     if(NOT WIN32)

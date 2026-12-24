@@ -1,0 +1,134 @@
+// The compare-branch fusion (docs/aot-ir.md §12.8): a `Cmp` whose only reader
+// is the branch right after it becomes one row, and the emitter takes the
+// branch on the comparison's own flags instead of building a tagged boolean,
+// storing it and testing it.
+//
+// The fixture covers both halves the emitter can take. A comparison the type
+// proof covers becomes one `cmp` and one `jcc`; one it does not still compares
+// inline behind the tag checks, falls back to the helper for the pairs the VM
+// refuses, and raises the VM's sentence -- which is why the `pcall` block is
+// here and not in a VM-only fixture. The comparison whose result is read as a
+// value must keep its `Cmp` row, so both shapes are printed and compared.
+
+fn lt(a: int, b: int): bool {
+  if (a < b) { return true; }
+  return false;
+}
+
+fn le(a: int, b: int): bool {
+  if (a <= b) { return true; }
+  return false;
+}
+
+fn gt(a: int, b: int): bool {
+  if (a > b) { return true; }
+  return false;
+}
+
+fn ge(a: int, b: int): bool {
+  if (a >= b) { return true; }
+  return false;
+}
+
+fn eq(a: int, b: int): bool {
+  if (a == b) { return true; }
+  return false;
+}
+
+fn ne(a: int, b: int): bool {
+  if (a != b) { return true; }
+  return false;
+}
+
+// An `any` operand is not proven, so the tag checks and the helper's fallback
+// are what run.
+fn dynLt(a: any, b: any): bool {
+  if (a < b) { return true; }
+  return false;
+}
+
+fn report(name: string, value: bool): void {
+  print("${name}=${value}");
+}
+
+report("lt", lt(1, 2));
+report("lt", lt(2, 1));
+report("lt", lt(2, 2));
+report("le", le(2, 2));
+report("le", le(3, 2));
+report("gt", gt(3, 2));
+report("gt", gt(2, 3));
+report("ge", ge(2, 2));
+report("ge", ge(1, 2));
+report("eq", eq(4, 4));
+report("eq", eq(4, 5));
+report("ne", ne(4, 5));
+report("ne", ne(4, 4));
+
+report("dyn", dynLt(1, 2));
+report("dyn", dynLt(2, 1));
+report("dyn", dynLt("a", "b"));
+report("dyn", dynLt("b", "a"));
+report("dyn", dynLt(1.5, 2.5));
+report("dyn", dynLt(2.5, 1.5));
+
+// The conditions a loop carries, one per comparison.
+var i = 0;
+var sum = 0;
+while (i < 5) {
+  sum = sum + i;
+  i = i + 1;
+}
+print("while=${sum}");
+
+var down = 5;
+while (down > 0) { down = down - 1; }
+print("down=${down}");
+
+var up = 0;
+do { up = up + 1; } while (up <= 3);
+print("do=${up}");
+
+var j = 0;
+var evens = 0;
+while (j != 10) {
+  if (j % 2 == 0) { evens = evens + 1; }
+  j = j + 1;
+}
+print("evens=${evens}");
+
+// A comparison read as a value keeps its own row; the branch that consumes it
+// tests the boolean.
+fn kept(a: int, b: int): string {
+  var t = a < b;
+  print("t=${t}");
+  if (t) { return "yes"; }
+  return "no";
+}
+print("kept=${kept(1, 2)}");
+print("kept=${kept(2, 1)}");
+
+// The fused branch raises exactly what the comparison raises, so a program can
+// still catch it and read the same sentence.
+fn failure(a: any, b: any): string {
+  var result = pcall(() => {
+    if (a < b) { return "lt"; }
+    return "ge";
+  });
+  if (result.ok) { return result.value; }
+  return result.error.message;
+}
+print(failure(1, 2));
+print(failure("a", "b"));
+print(failure(1, "x"));
+print(failure(nil, 1));
+
+// A comparison of computed operands, so the fusion sees values that are
+// neither parameters nor constants.
+var total = 0;
+var k = 0;
+while (k < 1000) {
+  if (k * 3 < k + 7) { total = total + 1; }
+  k = k + 1;
+}
+print("total=${total}");

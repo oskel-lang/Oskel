@@ -109,7 +109,7 @@ One instruction per bytecode operation, on values instead of slots.
 | `unop(op, v)` | `UNOP` | pure |
 | `cmp(op, lhs, rhs)` | `EQ`–`GTE` | pure; NaN rules explicit, as `ucomisd` + parity |
 | `bitop(op, lhs, rhs)` | `BAND`–`SHR` | pure, `int` only; a shift count outside `0..63` is the VM's error |
-| `br`, `condbr`, `ret` | `JMP`, `JMP_IF_*`, `RETURN` | terminator |
+| `br`, `condbr`, `ret` | `JMP`, `JMP_IF_*`, `RETURN` | terminator; a `condbr` may carry a fused comparison (§12.8), and then its two operands are the comparison's |
 | `phi` | a merge point | pure |
 | `global.get`, `global.set` | `GETGLOBAL`, `SETGLOBAL` | reads/writes globals; `set` is ordered against a call |
 | `cell.new`, `cell.get`, `cell.set` | `DECLLOCAL`, `GETLOCAL`, `SETLOCAL` | only for a local a closure captures (§9) |
@@ -231,7 +231,8 @@ observable behaviour.
 |---|---|---|
 | `mem2reg` | `slotTypes` for locals | **done** (§12.1): every slot nothing outside the function can observe becomes a value, with `phi` where the value depends on the path |
 | constant folding + copy propagation + DCE | `foldedConstants`, `keepsCarryPair` | **done** (§12.2), in the emitter's pipeline |
-| compare-branch fusion | reverted attempt | needs dominance, which the IR has |
+| compare-branch fusion | reverted attempt | **done** (§12.8): a `Cmp` whose only reader is the branch right after it becomes one `condbr <op> a, b`, and the emitter takes the branch on the comparison's own flags -- `arith` 48.2 -> 25.0 ms |
+| constant operands | `foldedConstants` | **done** (§12.9): a `ConstInt` operand is an immediate, and the emitter takes the tag out of a proven body whose destination is a register (§12.10) |
 | whole-function register allocation | `RegisterPlan`, `PromotedLoop`, `planValueRegisters` | **started** (§12.6): the block half -- a proven `int`/`bool` in one caller-saved register while its block emits no call, which is `arith` 95.9 -> 55.9 ms; a whole-function allocator still needs the `Home` seam and spilling, and §12.5's two-slot homes stay parked |
 | LICM | — | **started** (§12.3): the operand-free half -- a constant or a global read moves into the loop's preheader (`arith` 132.8 -> 98.0 ms). An invariant *computation*, a member read and a tag check need the operands hoisted first, so they are the next round |
 | tag-check elimination | `provenInt` per operand pair | **done** for `int` (§12.4): an operand pair the proof types reaches the inline body without its tag compares |
@@ -370,7 +371,7 @@ wrong instruction and a `"a" + "b"` became a `const.int`), and `Op::Iter`
 recovered the key/value form from "is the paired value read" (so an optimizer
 that removed an unused `v` turned a `for k, v in 0..2`, which must raise, into
 the value-only form). Both are fixed in this change, each with its `ir_test`
-case; 155 twins are green with the pass in the pipeline.
+case; 156 twins are green with the pass in the pipeline.
 
 ### 12.3 Loop-invariant hoisting (`hoistLoopInvariants`)
 
@@ -507,9 +508,11 @@ it. A block is quiet when every instruction in it is:
 
 | op | why it is quiet |
 |---|---|
-| `const`, `move`, `load`, `store`, `param`, `*addr`, `br`, `condbr`, `ret` | they touch `rax`/`rdx`/`rdi`/`rsi`/`rcx` at most |
+| `const`, `move`, `load`, `store`, `param`, `*addr`, `br`, `ret` | they touch `rax`/`rdx`/`rdi`/`rsi`/`rcx` at most |
 | `bin add`/`sub`/`mul` on two proven `int` | the inline body, which emits no call |
 | `cmp` on two proven `int` | the same |
+| `condbr` that tests a value | the truthiness rule, no call |
+| `condbr` with a fused comparison (§12.8) | only when both operands are proven `int`; otherwise it calls the compare helper |
 
 Everything else may call a runtime helper, and a call clobbers every
 caller-saved register; `div`/`mod` are their selector helper even when both
@@ -611,6 +614,122 @@ range instead of its block, and the carried pair is homed whenever no block of
 its range is load-bearing. Widening *eligibility* alone -- this region rule --
 was measured and lost, which is why the range came with a bigger pool rather
 than on its own.
+
+### 12.8 Compare-branch fusion (`fuseCompareBranches`)
+
+A condition is a *value* in this IR: `cmp lt %7, %8` produces a tagged boolean
+and `condbr %9, b1, b2` tests it, which is the truthiness rule -- only `false`
+and `nil` are falsy, so `0` is true. The bytecode emitter does the same thing,
+but it folds the two rows into one `LESS` + `JUMP_IF_FALSE` pair, and a
+comparison in a loop is where the difference shows: the IR built the boolean in
+`rax:rdx` (`cmp`, `setcc`, `movzx`, a move, the tag), stored it to the value's
+slot, and then ran six instructions of tag dispatch to decide whether it was
+false. Twenty instructions for what a `cmp` and a `jcc` answer.
+
+`fuseCompareBranches` runs at the end of `optimize`, after dead-code
+elimination, and rewrites
+
+```
+%9 = cmp lt %7, %8          condbr lt %7, %8, b1, b2
+condbr %9, b1, b2      ->   (one row, Inst::cmp names the comparison)
+```
+
+The `Cmp` row is removed, so `compactValues` drops its value. The rules:
+
+* **The branch is the comparison's only reader.** A second use -- `let t = a < b;
+  print(t); if (t) ...` -- keeps the `Cmp`, because the boolean is a value
+  somebody can observe.
+* **The branch is the row right after it.** Two instructions in one block have
+  no control flow between them, so the operands the comparison could read are
+  exactly the operands the branch can read: the fusion needs **no dominance
+  proof**, which is what sank the attempt the bytecode emitter's notes record.
+  A comparison in one block and its branch in another keeps both rows.
+* **The branch inherits the comparison's position and `mayRaise`.** Comparing an
+  `int` with a `string` is a runtime error a program can catch through `pcall`,
+  and the emitter must publish the position before the comparison runs.
+
+The emitter's row (`emitCompareBranch`) is `emitIntCompare`'s body with the
+branch in place of the boolean:
+
+| operands | what is emitted |
+|---|---|
+| both proven `int` | one `cmp` and one `jcc` -- a homed operand is compared where it stands, a slot operand is loaded into `rsi`/`rcx`, a constant becomes `cmp $imm` |
+| anything else | the same two tag checks `emitIntCompare` does, then the same `cmp`/`jcc`; the helper behind them answers the pairs the inline path cannot and raises the VM's sentence, and its tagged boolean is tested through its payload |
+
+`blockQuiet` follows: a fused branch is quiet only when both operands are proven
+`int`, because the other half calls the compare helper and a call clobbers the
+value pool.
+
+Measured on x86-64 Linux Release, median of 9 whole-process runs, IR image
+against the bytecode image of the same tree:
+
+| fixture | before | after | bytecode image |
+|---|---|---|---|
+| `arith` | 48.2 ms | **25.0 ms** | 12.3 ms |
+| `fib` | 12.7 ms | **11.1 ms** | 15.9 ms |
+| `arrays` | 12.8 ms | **11.8 ms** | 8.5 ms |
+| `strings` | 15.4 ms | 15.4 ms | 14.6 ms |
+| `classes` | 16.5 ms | 16.6 ms | 17.0 ms |
+
+The loop of `benchmarks/arith.oskl` is 22 instructions per iteration now (it was
+98 before §12.6, whose disassembly §13.12 keeps), and the comparison was about
+twenty of them. `fib` -- whose hot path is `if (n < 2)` -- gains too. The image
+is 104 bytes smaller: the win is instructions, not bytes.
+
+Fixtures: `tests/ir_emitter_cmpbr.oskl` runs on the VM, the bytecode image and
+the IR image (`ir_emitter.ir_emitter_cmpbr`) and joins
+`oskel_aot_parity_fixtures`, so `oskel.build_binary_ir_emitter_cmpbr` covers it
+in both emitters. It pins the six comparisons, a loop condition per comparison,
+an `any` operand (the tag-check half and the helper's fallback), a comparison
+kept as a value, and the sentence a fused branch still raises through `pcall`.
+`ir_test` pins the pass itself: the fused shape, the two-reader refusal, the
+"not the next row" refusal, the verifier's operand-count rule and the dump.
+
+### 12.9 Constant operands
+
+The lift keeps every constant in a value of its own -- `%3 = const int 1` -- and
+the slot form gives it a frame slot, so `i + 1` loaded the tag and the payload of
+`1` on every iteration. In SSA the value is immutable, so a consumer can take it
+as an immediate at every use without removing the row that defines it; the
+bytecode path's `foldedConstants` does the same for a `LOADK`, and
+`emitIntArith`/`emitIntCompare`/`emitCompareBranch` already take a
+`FoldedOperand`.
+
+The emitter asks `constantOperand(value)` -- the defining row is `ConstInt` -- and
+passes the immediate. Three details:
+
+* a constant that does not fit `imm32` goes through the payload register, as the
+  bytecode path's fold does, so a 64-bit constant still works;
+* a folded operand is never also a *homed* one: the home register is not read,
+  and `rhsHomed` is cleared so the body cannot write through it;
+* the row that defines the constant still runs, so a second use of the same
+  constant is unaffected -- there is no "remove the `LOADK`" half, and none is
+  needed.
+
+### 12.10 The tag of a proven body (`loadPayload`)
+
+`refineTypes` proves an operand `int`, and §12.4 uses that proof to skip the tag
+*checks*; the body still wrote a tag, because the result of `bin add` is a boxed
+value in `rax:rdx` that `storeValue` copies to the destination. When the
+destination is a **register** -- §12.6's home -- nothing reads that tag: the
+register place implies it. So the proven body of `emitIntArith` now:
+
+* loads the two payloads only (`loadPayload`, the sibling of `loadValue` that
+  skips the tag word);
+* computes **into the destination register**, so the copy `storeValue` would
+  make disappears too.
+
+`i * 2` becomes `mov %r9, %r11; imul $2, %r11, %r11` instead of
+`mov $2, %rdi; mov %r9, %rsi; imul $2, %rsi, %rsi; mov %rsi, %r11`. The
+`arith` body drops from 22 to 16 instructions per iteration; the timing
+(25.0 -> 24.5 ms) is inside §6 item 59's placement noise, so the **instruction
+count is the metric of record** here, as it is for the bytecode path's own folds.
+
+The remaining per-iteration cost is the loop-carried pair: `demotePhis` turns the
+phi into a slot, so the body stores two tags and two payloads and reloads them at
+the header -- six memory operations and the jump back. §12.5's slot homes are the
+pass that removes them, and they are still parked because they need the
+allocator §12.7 describes.
 
 ## 13. Lowering the IR to x86-64
 
@@ -1310,9 +1429,20 @@ Two costs remain after §12.6, and they are the two rows §12.6 names:
   (`rbx`/`r12`), which is why the bytecode path promotes at most two values and
   why *unboxed* ints, one register each, are what makes two of them fit.
 
-So the gate (`arith` <= 12.4 ms, §15) needs the region rule and unboxing on top
-of §12.6's block rule: the slot traffic is the first ~40% of the gap, and what
-is left is the pair that crosses the back edge plus the tag work.
+**Two of those rows are gone.** §12.8 fuses the comparison into the branch, so
+the tagged boolean, its slot traffic and the truthiness dispatch disappear: the
+loop body is 22 instructions per iteration now, the comparison being about
+twenty of them, and `arith` went 48.2 -> 25.0 ms. §12.9 takes a constant operand
+as an immediate and §12.10 drops the tag and the copy out of a proven body whose
+destination is a register, which is another six instructions of the same body --
+16 per iteration. What the disassembly above still names is the carried pair,
+and it is the whole of the remaining gap: six memory operations and the jump
+back, which is what `arith` 24.5 against 12.3 ms is made of.
+
+So the gate (`arith` <= 12.4 ms, §15) needs the carried pair's home on top of
+§12.6's block rule, and it is a home for a *demoted phi*, not another
+eligibility rule: the value is live in two blocks and nothing but a register
+that spans the back edge removes its slot traffic.
 
 ## 14. Dumping the IR (`--emit-ir`)
 
@@ -1325,7 +1455,10 @@ and prints the result, `--optimize` runs §12.2 over that (it implies
 so the four forms are one flag apart; the header says which one it is
 (`; form: memory ssa`, `; form: promoted ssa`, `; form: promoted ssa, optimized`,
 `; form: slot`) and a phi names the predecessor each operand comes from
-(`%4 = phi b0=%3, b2=%11`). It sits beside the two queries the backend already has
+(`%4 = phi b0=%3, b2=%11`). A branch that carries a fused comparison (§12.8)
+prints the comparison between the mnemonic and the operands --
+`condbr lt %7, %8, b1, b2` -- so a reader can tell the two rows from one. It
+sits beside the two queries the backend already has
 (`--dump-liveness`, `--dump-register-plan`) and answers the same kind of
 question: what did the front end of the backend actually see?
 
@@ -1371,10 +1504,10 @@ compile does not build it and the shipped image is unchanged.
 |---|---|---|
 | 0 | `perf record` on the 35 s lowering (BACKLOG §6 item 68) and a runtime profile of `classes`/`arrays` | **done for the lowering**: `gprof` named two quadratic passes, both fixed, 35 847 ms -> 1 722 ms with a byte-identical object (§6 #68 is closed). The runtime half of the profile is still open. |
 | 1a | the lift + the verifier + `--emit-ir`, memory SSA, no emitter | **done**: every fixture in `tests/`, `examples/` and `std/` lifts and verifies (`ir_test`, `emit_ir`); 342 600 lines of IR for `native_build_ui.oskl` in 1.1 s |
-| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag (**the scalar slice is done**, §13.3, **the collection slice**, §13.4, **the closure slice**, §13.5, **the variadic slice**, §13.6, **and the runtime slice**, §13.7) | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: `ir_emitter.<fixture>` over ten fixtures (scalars, collections, closures and their cells, variadic protos, `args()`/unbound class methods, nested control flow, the four iterables, the string and collection method surfaces, structural equality, the `At` pair) with the VM, the bytecode image and the IR image byte for byte, and a Windows image compared against the bytecode one entry by entry (§13.8); `message_parity`, `builtin_catalogue`, `method_parity` green (the last one now also reads the x86-64 binder tables) **The corpus is gated too**, and since §13.10 it is the *escape* that needs the twin: the default run of every entry of `oskel_aot_parity_fixtures` is the IR, and `oskel.build_binary_bytecode_<fixture>` is the same `tests/build_binary.cmake` run with `OSKEL_BYTECODE_EMIT=1` -- same stdin, arguments, run limits, link mode and expected exit code -- so a fixture that joins the corpus joins both gates and they cannot drift. The harness asserts on stderr that the run used the emitter it asked for, in both directions, because two identical runs prove nothing when the env plumbing breaks. 155 twins today (147 freestanding, the hosted `memSize()` case and `args()`, the row the runtime slice added), plus the IR's own twins for the two shapes outside the corpus. The images are *not* byte-identical and are not required to be: the IR path is a separate lowering, and on a seven-fixture sample it produces 10.1% fewer bytes overall (`160_std_collection_containers` -15.9%, `58_classes` -4.2%, `03_control` +7.8%, `01_basics` +4.6%), which is the optimization debt phase 3 has to close, not a contract. |
+| 1b | `mem2reg` and `phi` construction (**done**, §12.1), the clean-up pass of §12.2 (**done**: 18.5% of the corpus's promoted instructions, 527 484 copies), the slot form of §13.1 (**done**: no phi reaches an emitter, so no merge point needs copy-order logic), then a 1:1 x86-64 emitter behind an internal flag (**the scalar slice is done**, §13.3, **the collection slice**, §13.4, **the closure slice**, §13.5, **the variadic slice**, §13.6, **and the runtime slice**, §13.7) | `mem2reg`, `optimize` and `demotePhis`: every fixture in `tests/`, `examples/` and `std/` promotes, optimizes, demotes and re-verifies (`--slots` on the whole corpus), with the captured-local, phi, nil-materialization, impure-instruction, critical-edge and entry-phi shapes pinned in `ir_test`. The emitter: `ir_emitter.<fixture>` over eleven fixtures (scalars, collections, closures and their cells, variadic protos, `args()`/unbound class methods, nested control flow, the four iterables, the string and collection method surfaces, structural equality, the `At` pair) with the VM, the bytecode image and the IR image byte for byte, and a Windows image compared against the bytecode one entry by entry (§13.8); `message_parity`, `builtin_catalogue`, `method_parity` green (the last one now also reads the x86-64 binder tables) **The corpus is gated too**, and since §13.10 it is the *escape* that needs the twin: the default run of every entry of `oskel_aot_parity_fixtures` is the IR, and `oskel.build_binary_bytecode_<fixture>` is the same `tests/build_binary.cmake` run with `OSKEL_BYTECODE_EMIT=1` -- same stdin, arguments, run limits, link mode and expected exit code -- so a fixture that joins the corpus joins both gates and they cannot drift. The harness asserts on stderr that the run used the emitter it asked for, in both directions, because two identical runs prove nothing when the env plumbing breaks. 156 twins today (147 freestanding, the hosted `memSize()` case and `args()`, the row the runtime slice added), plus the IR's own twins for the two shapes outside the corpus. The images are *not* byte-identical and are not required to be: the IR path is a separate lowering, and on a seven-fixture sample it produces 10.1% fewer bytes overall (`160_std_collection_containers` -15.9%, `58_classes` -4.2%, `03_control` +7.8%, `01_basics` +4.6%), which is the optimization debt phase 3 has to close, not a contract. |
 | 1b+ | the emitter lowers the optimized form (§12.2: `arith` 201.7 -> 132.8 ms, 155 twins green) | **done**: the pass is in `irFunctionOf`, behind no flag |
-| 2 | port the passes of §12 one by one, delete the bytecode version | parity plus no benchmark regression. **In progress**: the class row is back at parity (§13.11: `classes` 64.7 -> 17.5 ms against the bytecode image's 17.2), so the regression the flip introduced is closed; what remains before the deletion is the rest of the bytecode emitter's fast-path list (concat chains, the integer fast path, promoted loops, direct calls, the `push` inline, the range-loop header) |
-| 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target), `arrays` <= 4 ms, `arith` not worse than 12.4 ms, `classes` <= 30 ms. The first item is the allocator: §12.2's 1.52x on `arith` leaves ~40 slot accesses per iteration, and no tree pass removes them |
+| 2 | port the passes of §12 one by one, delete the bytecode version | parity plus no benchmark regression. **In progress**: the class row is back at parity (§13.11: `classes` 64.7 -> 17.5 ms against the bytecode image's 17.2) and the comparison row is closed (§12.8: `arith` 48.2 -> 25.0 ms, `fib` 12.7 -> 11.1), so two of the flip's regressions are gone; what remains before the deletion is the rest of the bytecode emitter's fast-path list (concat chains, the integer fast path, promoted loops, direct calls, the `push` inline, the range-loop header) |
+| 3 | allocator, LICM, DCE, fusion, scalar unboxing | `fib` <= 15 ms (the item 42 target, **met**: 11.1), `arrays` <= 4 ms, `arith` not worse than 12.4 ms, `classes` <= 30 ms (**met**: 16.6). The first item is the allocator: after §12.8-§12.10 `arith`'s body is 16 instructions per iteration and six of them are the carried pair's slot traffic, which only a home for a demoted phi removes |
 | 4 | arm64 and WASM consume the same IR | one place per optimization; arm64 stops starting from the slow baseline |
 | 5 | the type system (item 42/43) as an IR consumer | separate: this is where `classes` closes |
 

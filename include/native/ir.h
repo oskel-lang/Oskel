@@ -106,8 +106,15 @@ enum class Op : std::uint8_t {
    * the caller filled, and after it the slot is gone.
    */
   Param,
-  Br,      // imm = target block
-  CondBr,  // operands[0] ? imm : imm2
+  Br,  // imm = target block
+  /**
+   * operands[0] ? imm : imm2. When `Inst::cmp` is set the condition is not a
+   * value: the branch compares operands[0] with operands[1] itself, which
+   * `fuseCompareBranches` produces from a `Cmp` whose only reader was this
+   * branch. The emitter then takes the branch on the comparison's own flags
+   * instead of materializing a tagged boolean and testing it.
+   */
+  CondBr,
 };
 
 const char* opName(Op op);
@@ -134,6 +141,12 @@ struct Inst {
   std::int64_t imm = 0;
   std::int64_t imm2 = 0;
   double fimm = 0.0;
+  /**
+   * The comparison a fused `CondBr` carries (a `CmpOp`), or -1 for every other
+   * instruction and for a `CondBr` that tests a value. Only
+   * `fuseCompareBranches` sets it, and only `CondBr` may.
+   */
+  std::int8_t cmp = -1;
   std::string text;
   /**
    * The bytecode instruction this came from, and its position. `--emit-ir`

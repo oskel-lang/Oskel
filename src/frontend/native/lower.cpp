@@ -25,6 +25,11 @@
 #include <unordered_set>
 #include <vector>
 
+// The IR lives in its own namespace; this file is not in it (the emitters and
+// the value model are global), so name it once, before the first helper that
+// mentions an IR type.
+namespace ir = oskel::native::ir;
+
 // Whether `ins` overwrites R[reg]. A conservative answer only costs a fusion, so
 // an opcode that reads `a` without storing it is still reported as a write.
 
@@ -676,6 +681,17 @@ void storeValue(CodeGen& cg, const ValuePlace& place, X64Reg tag, X64Reg payload
   if (payload != place.reg) cg.movReg(place.reg, payload);
 }
 
+// The payload alone: a register place implies its tag, so nothing reads it, and
+// a slot's tag is not read either. Every consumer that already knows the type
+// from the proof uses this instead of `loadValue`.
+void loadPayload(CodeGen& cg, const ValuePlace& place, X64Reg payload) {
+  if (place.inRegister()) {
+    if (payload != place.reg) cg.movReg(payload, place.reg);
+    return;
+  }
+  cg.movFromMem(payload, kFileBase, slotOffset(place.slot) + kSlotPayload);
+}
+
 // Copies an assigned payload back into its slot, so a contiguous argument
 // window or a helper that takes the slot's address sees the current value. The
 // tag is already there: every definition stores it. The plan keeps a value in
@@ -900,6 +916,21 @@ void emitIntArith(CodeGen& cg, CodeGen::Label helper, ValuePlace lhs, ValuePlace
         break;
     }
   };
+  if (provenInt && dst.inRegister()) {
+    // The destination is a register and the proof carries the tag, so the body
+    // computes in that register: no tag load for either operand and no copy
+    // out (docs/aot-ir.md §12.10). A homed operand that already sits there
+    // costs nothing.
+    lhsPair.payload = dst.reg;
+    if (lhsImm.folded) {
+      cg.movImm(lhsPair.payload, lhsImm.value);
+    } else if (!lhsInRegs) {
+      loadPayload(cg, lhs, lhsPair.payload);
+    }
+    if (!rhsInRegs && !rhsImm.folded) loadPayload(cg, rhs, rhsPair.payload);
+    emitOp();
+    return;
+  }
   if (provenInt) {
     loadOperands();
     emitOp();
@@ -941,6 +972,104 @@ void emitIntArith(CodeGen& cg, CodeGen::Label helper, ValuePlace lhs, ValuePlace
   if (lhsPair.payload != X64Reg::Rdx) cg.movReg(lhsPair.payload, X64Reg::Rdx);
   cg.bind(done);
   storeValue(cg, dst, lhsPair.tag, lhsPair.payload);
+}
+
+// The runtime selector and the `jcc` condition of a comparison. `Op::Cmp` and
+// the fused `Op::CondBr` (docs/aot-ir.md §12.8) both read it, so the two cannot
+// disagree about which direction a `lt` goes.
+void compareSelector(ir::CmpOp op, AotCompareOp& selector, Jcc& cond) {
+  switch (op) {
+    case ir::CmpOp::Eq:
+      selector = AotCompareOp::Eq;
+      cond = Jcc::Eq;
+      return;
+    case ir::CmpOp::Ne:
+      selector = AotCompareOp::Ne;
+      cond = Jcc::Ne;
+      return;
+    case ir::CmpOp::Lt:
+      selector = AotCompareOp::Lt;
+      cond = Jcc::Lt;
+      return;
+    case ir::CmpOp::Le:
+      selector = AotCompareOp::Le;
+      cond = Jcc::Le;
+      return;
+    case ir::CmpOp::Gt:
+      selector = AotCompareOp::Gt;
+      cond = Jcc::Gt;
+      return;
+    case ir::CmpOp::Ge:
+      selector = AotCompareOp::Ge;
+      cond = Jcc::Ge;
+      return;
+  }
+}
+
+// The fused form of `emitIntCompare` plus the `CondBr` truthiness rule: the
+// comparison's own flags take the branch, so no tagged boolean is built and
+// nothing is stored. The fast path, the tag checks and the helper are
+// `emitIntCompare`'s own; only the consumer differs, and the two must stay in
+// step. A fused branch the proof does not cover still raises the helper's
+// `cannot compare 'int' with 'string'`, which is why its `mayRaise` is the
+// comparison's.
+void emitCompareBranch(CodeGen& cg, CodeGen::Label helper, ValuePlace lhs, ValuePlace rhs,
+                       std::int64_t selector, Jcc cond, FoldedOperand rhsImm, bool provenInt,
+                       CodeGen::Label thenLabel, CodeGen::Label elseLabel) {
+  const bool rhsFits = rhsImm.value >= -2147483648LL && rhsImm.value <= 2147483647LL;
+  if (provenInt) {
+    // A homed operand is compared where it stands; only the other side needs a
+    // register, and rsi/rcx are scratch -- the value pool is r9-r12.
+    const X64Reg lhsReg = lhs.inRegister() ? lhs.reg : X64Reg::Rsi;
+    const X64Reg rhsReg = rhs.inRegister() ? rhs.reg : X64Reg::Rcx;
+    if (!lhs.inRegister()) loadPayload(cg, lhs, lhsReg);
+    if (rhsImm.folded) {
+      if (rhsFits) {
+        cg.cmpImm32(lhsReg, static_cast<std::int32_t>(rhsImm.value));
+      } else {
+        cg.movImm(X64Reg::Rcx, rhsImm.value);
+        cg.cmpReg(lhsReg, X64Reg::Rcx);
+      }
+    } else {
+      if (!rhs.inRegister()) loadPayload(cg, rhs, rhsReg);
+      cg.cmpReg(lhsReg, rhsReg);
+    }
+    cg.jcc(cond, thenLabel);
+    cg.jmp(elseLabel);
+    return;
+  }
+  CodeGen::Label slow = cg.newLabel();
+  loadValue(cg, lhs, X64Reg::Rdi, X64Reg::Rsi);
+  if (!rhsImm.folded) loadValue(cg, rhs, X64Reg::Rdx, X64Reg::Rcx);
+  cg.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(AotTag::Int));
+  cg.jcc(Jcc::Ne, slow);
+  if (!rhsImm.folded) {
+    cg.cmpImm32(X64Reg::Rdx, static_cast<std::int32_t>(AotTag::Int));
+    cg.jcc(Jcc::Ne, slow);
+  }
+  if (rhsImm.folded) {
+    if (rhsFits) {
+      cg.cmpImm32(X64Reg::Rsi, static_cast<std::int32_t>(rhsImm.value));
+    } else {
+      cg.movImm(X64Reg::Rcx, rhsImm.value);
+      cg.cmpReg(X64Reg::Rsi, X64Reg::Rcx);
+    }
+  } else {
+    cg.cmpReg(X64Reg::Rsi, X64Reg::Rcx);
+  }
+  cg.jcc(cond, thenLabel);
+  cg.jmp(elseLabel);
+  cg.bind(slow);
+  if (rhsImm.folded) {
+    cg.movImm(X64Reg::Rdx, static_cast<std::int64_t>(AotTag::Int));
+    cg.movImm(X64Reg::Rcx, rhsImm.value);
+  }
+  cg.movImm(X64Reg::R8, selector);
+  cg.callLabel(helper);
+  // A comparison answers a tagged boolean, so its payload is the condition.
+  cg.testReg(X64Reg::Rdx);
+  cg.jcc(Jcc::Ne, thenLabel);
+  cg.jmp(elseLabel);
 }
 
 // `R[dst] = R[lhs] <cond> R[rhs]` for two ints, which the helper's ordering
@@ -5930,10 +6059,6 @@ std::unordered_map<std::string, CodeGen::Label> aotBuiltinSeeds(const AotRuntime
       {"arenaRelease", rt.arenaReleaseBuiltin},
   };
 }
-// The IR lives in its own namespace; this file is not in it (the emitters and
-// the value model are global), so name it once.
-namespace ir = oskel::native::ir;
-
 /** Refuses an IR row this slice does not lower yet, naming it. */
 [[noreturn]] void refuseIrRow(const std::string& what) {
   throw LoweringError("AOT IR emitter: " + what + " is not lowered yet (docs/aot-ir.md §13.2)");
@@ -7755,6 +7880,19 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
     const ir::Type type = fn.values[static_cast<std::size_t>(slot)].type;
     return ValuePlace::inReg(homeRegOf(home), type == ir::Type::Bool ? AotTag::Bool : AotTag::Int);
   };
+  // A `ConstInt` operand is the SSA spelling of the bytecode's folded `LOADK`:
+  // the value is known at emit time, so the consumer takes it as an immediate
+  // instead of reading the slot (docs/aot-ir.md §12.9). The constant's own row
+  // still runs, so a second use of it is unaffected.
+  auto constantOperand = [&](int value) -> FoldedOperand {
+    const ir::Inst* def = definingInst(value);
+    if (def == nullptr || def->op != ir::Op::ConstInt) return FoldedOperand{};
+    FoldedOperand folded;
+    folded.folded = true;
+    folded.tag = AotTag::Int;
+    folded.value = def->imm;
+    return folded;
+  };
   // The storage an address value names. `RegAddr`/`LocalAddr`/`SlotAddr` are
   // addresses, so the frame gave each of them a slot; nothing else can be
   // loaded from or stored to.
@@ -7946,23 +8084,24 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           const ValuePlace lhsPlace = placeOf(inst.operands.at(0));
           const ValuePlace rhsPlace = placeOf(inst.operands.at(1));
           const ValuePlace dstPlace = placeOf(dst);
-          const bool rhsHomed = proven && rhsPlace.inRegister();
+          const FoldedOperand rhsImm = constantOperand(inst.operands.at(1));
+          const bool rhsHomed = proven && !rhsImm.folded && rhsPlace.inRegister();
           const ValuePair rhsPair = rhsHomed ? ValuePair{kRightPair.tag, rhsPlace.reg} : kRightPair;
           switch (static_cast<ir::BinOp>(inst.imm)) {
             case ir::BinOp::Add:
               emitIntArith(cg, rt.arithValues, lhsPlace, rhsPlace, dstPlace, IntArith::Add,
                            static_cast<std::int64_t>(AotArithOp::Add), false, kLeftPair, rhsPair,
-                           FoldedOperand{}, FoldedOperand{}, proven, rhsHomed);
+                           FoldedOperand{}, rhsImm, proven, rhsHomed);
               break;
             case ir::BinOp::Sub:
               emitIntArith(cg, rt.arithValues, lhsPlace, rhsPlace, dstPlace, IntArith::Sub,
                            static_cast<std::int64_t>(AotArithOp::Sub), false, kLeftPair, rhsPair,
-                           FoldedOperand{}, FoldedOperand{}, proven, rhsHomed);
+                           FoldedOperand{}, rhsImm, proven, rhsHomed);
               break;
             case ir::BinOp::Mul:
               emitIntArith(cg, rt.arithValues, lhsPlace, rhsPlace, dstPlace, IntArith::Mul,
                            static_cast<std::int64_t>(AotArithOp::Mul), false, kLeftPair, rhsPair,
-                           FoldedOperand{}, FoldedOperand{}, proven, rhsHomed);
+                           FoldedOperand{}, rhsImm, proven, rhsHomed);
               break;
             case ir::BinOp::Div:
               callBinaryWithSelector(cg, rt.arithValues, slotOf(inst.operands.at(0)), slotOf(inst.operands.at(1)), slotOf(dst),
@@ -8018,42 +8157,18 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
         case ir::Op::Cmp: {
           AotCompareOp selector = AotCompareOp::Eq;
           Jcc cond = Jcc::Eq;
-          switch (static_cast<ir::CmpOp>(inst.imm)) {
-            case ir::CmpOp::Eq:
-              selector = AotCompareOp::Eq;
-              cond = Jcc::Eq;
-              break;
-            case ir::CmpOp::Ne:
-              selector = AotCompareOp::Ne;
-              cond = Jcc::Ne;
-              break;
-            case ir::CmpOp::Lt:
-              selector = AotCompareOp::Lt;
-              cond = Jcc::Lt;
-              break;
-            case ir::CmpOp::Le:
-              selector = AotCompareOp::Le;
-              cond = Jcc::Le;
-              break;
-            case ir::CmpOp::Gt:
-              selector = AotCompareOp::Gt;
-              cond = Jcc::Gt;
-              break;
-            case ir::CmpOp::Ge:
-              selector = AotCompareOp::Ge;
-              cond = Jcc::Ge;
-              break;
-          }
+          compareSelector(static_cast<ir::CmpOp>(inst.imm), selector, cond);
           const bool proven =
               fn.values[static_cast<std::size_t>(inst.operands.at(0))].type == ir::Type::Int &&
               fn.values[static_cast<std::size_t>(inst.operands.at(1))].type == ir::Type::Int;
           const ValuePlace lhsPlace = placeOf(inst.operands.at(0));
           const ValuePlace rhsPlace = placeOf(inst.operands.at(1));
-          const bool rhsHomed = proven && rhsPlace.inRegister();
+          const FoldedOperand rhsImm = constantOperand(inst.operands.at(1));
+          const bool rhsHomed = proven && !rhsImm.folded && rhsPlace.inRegister();
           const ValuePair rhsPair = rhsHomed ? ValuePair{kRightPair.tag, rhsPlace.reg} : kRightPair;
           emitIntCompare(cg, rt.compareValues, lhsPlace, rhsPlace, placeOf(dst),
                          static_cast<std::int64_t>(selector), cond, false, kLeftPair, rhsPair,
-                         FoldedOperand{}, FoldedOperand{}, proven, rhsHomed);
+                         FoldedOperand{}, rhsImm, proven, rhsHomed);
           break;
         }
         case ir::Op::LoadGlobal: {
@@ -8523,6 +8638,22 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           cg.jmp(blockLabels.at(static_cast<std::size_t>(inst.imm)));
           break;
         case ir::Op::CondBr: {
+          if (inst.cmp >= 0) {
+            // A fused comparison (docs/aot-ir.md §12.8): the comparison's own
+            // flags take the branch, so no boolean is built, stored or tested.
+            AotCompareOp selector = AotCompareOp::Eq;
+            Jcc cond = Jcc::Eq;
+            compareSelector(static_cast<ir::CmpOp>(inst.cmp), selector, cond);
+            const int lhs = inst.operands.at(0);
+            const int rhs = inst.operands.at(1);
+            const bool proven = fn.values[static_cast<std::size_t>(lhs)].type == ir::Type::Int &&
+                                fn.values[static_cast<std::size_t>(rhs)].type == ir::Type::Int;
+            emitCompareBranch(cg, rt.compareValues, placeOf(lhs), placeOf(rhs),
+                              static_cast<std::int64_t>(selector), cond, constantOperand(rhs),
+                              proven, blockLabels.at(static_cast<std::size_t>(inst.imm)),
+                              blockLabels.at(static_cast<std::size_t>(inst.imm2)));
+            break;
+          }
           // The truthiness rule, inline: `0` is truthy in Oskel, so only
           // `false` and `nil` take the false edge.
           CodeGen::Label isBool = cg.newLabel();
