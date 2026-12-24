@@ -1,0 +1,11 @@
+// The top of an import diamond: it imports the leaf directly and through the
+// middle, so both readers need the leaf's table and the middle's.
+import modules.import_diamond_leaf.*;
+import modules.import_diamond_middle.*;
+
+print("top loaded");
+
+@MustUse
+fn topValue(): int {
+  return leafValue() + middleValue();
+}

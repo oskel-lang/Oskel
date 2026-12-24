@@ -1,0 +1,15 @@
+// A module reached by two paths (a diamond) must have its hidden `$module$`
+// table declared before every reader runs. The declaration used to be emitted
+// into the chunk that first loaded the module, and `predeclareModuleImports`
+// compiles a wildcard import's body out of source order, so the leaf's table
+// landed in the middle's chunk while the top read it first: the program failed
+// with `undefined variable '$module$import_diamond_leaf'`.
+//
+// Each module body prints one line, so the output also pins that a body still
+// runs exactly once and that dependencies run before their importer.
+import modules.import_diamond_top as top;
+
+fn main(): void {
+  assertEq(top.topValue(), 3);
+  print("diamond ok");
+}
