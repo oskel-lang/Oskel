@@ -1564,9 +1564,28 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `gcc-aarch64-linux-gnu`, `libc6-arm64-cross` and `qemu-user` are already
     installed for `oskel.build_arm64_linux`.
 
-72. **[P1] The arena collector frees a block the program is still holding.** The
-    hosted image of `tests/170_std_http_server.oskl` fails between runs of the
-    same binary:
+72. **[P1] An IR-emitted body reads a value slot it never wrote when source
+    positions are on.** *Update (2026-12-24): the defect is **not** IR-specific
+    and the position machinery is not the cause -- it only changes the layout
+    that decides whether the garbage is fatal. valgrind reports uninitialised
+    reads in every build of this program: 22 894 on the bytecode image and
+    8 364 on the IR image built with `--no-source-positions`, both of which
+    merely survive, while the IR image with positions turns the same garbage
+    into a crash 34-36 times out of 40. Simple fixtures (`01_basics`,
+    `native_build_string_methods`) are clean, and `oskeldoc` reads an
+    uninitialised value at startup, so the read is in a shared layer (the
+    front end's register allocation or a `std` module these programs use), not
+    in either emitter. Flipping the default to the bytecode emitter was tried
+    and does **not** help: it turns `oskelp.end_to_end` red, because the
+    bytecode image of `oskelp` segfaults on `add --git --branch` and valgrind
+    traces it to the same class of read (arena and stack origins), so the two
+    emitters only differ in which garbage value lands where. The unblocker is a
+    definite-assignment check over the bytecode -- every register read preceded
+    by a write on every path -- or a VM debug mode that poisons registers and
+    reports the first read of an unwritten slot with its source position;
+    either one names the construct in `170_std_http_server.oskl` / `oskelp` and
+    the fix follows from there.* The hosted image of
+    `tests/170_std_http_server.oskl` fails between runs of the same binary:
 
     ```
     ./build/oskel build --mode hosted tests/170_std_http_server.oskl -o /tmp/hs
