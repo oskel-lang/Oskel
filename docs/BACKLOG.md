@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
-| 20 | Tooling and project | 0 | 0 | 5 | 1 | 32 | 6 |
-| | **Total** | **0** | **9** | **29** | **15** | **227** | **53** |
+| 20 | Tooling and project | 0 | 1 | 4 | 1 | 33 | 6 |
+| | **Total** | **0** | **10** | **28** | **15** | **228** | **53** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1816,20 +1816,29 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     building and running the engine; it is not a reason to leave the fallback
     in place on Linux or Windows.
 
-57. **[P2] `oskelc -c` writes images whose `asm fn` bodies the backend refuses.**
-    The assembler's rules (`ret`, `leave`, a write to `rbp`/`rsp`, an operand
-    shape the x86-64 encoder does not have, an unknown or duplicate label) are
-    checked in `emitAsmFunction`, which `oskel build` reaches and `oskelc -c`
-    does not. A sweep of all 510 `tests/*.oskl` fixtures through
-    `oskelc -c` + `oskelv` found 22 of them -- every deliberately-invalid
-    `asm_*` fixture -- writing an image that exits 0 and then fails
-    `oskel build <image>` with exit 65. The `.oskc` is therefore a landmine on
-    the one path that matters: a distributable artifact that cannot be built.
-    The fix is three lines in the `-c` writer (`native_asm::validateAsmBody`
-    already answers the question), but it moves where 22 tests expect the
-    message -- `tests/build_error.cmake` drives `oskel build`, and the layering
-    those tests encode is "the front end accepts, the backend rejects".
-    Unblocks when that layering is decided: either `-c` validates and the
-    `asm_*` expectations move to `oskelc`, or the split is kept and the refusal
-    is documented as a build-time-only check. Until then `oskelv` is the only
-    way to know, which is what it is for.
+73. **[P1] A hosted image of `tests/170_std_http_server.oskl` corrupts memory
+    on a loaded host, while the VM runs the same file clean.** `oskel build
+    tests/170_std_http_server.oskl --mode hosted`, then twenty-one runs of the
+    image in this 4-core sandbox: five printed `http server ok`, sixteen failed
+    -- twelve `SIGSEGV` (`139`), one runtime error (`70`), and three that
+    printed a runtime error and *then* faulted. The error is different each
+    time: `170_std_http_server.oskl:165:18: cannot cast 'h' to 'int'`,
+    `257:28: cannot cast '.' to 'array'`, `571:30: type 'bool' has no member
+    'limit'`. The type names are single characters, so `type()` is reading a
+    scribbled `className` or tag, not a value of the wrong type: this is
+    corruption, not a bad argument. The VM is green (3/3) and the two obvious
+    suspects each fail to reproduce alone -- a threads-only image
+    (`tests/native_build_thread.oskl`, hosted) is stable 12/12, and
+    `setarch -R` (ASLR off) changes nothing -- which leaves the fixture's mix of
+    sockets, `SO_RCVTIMEO` waits and worker threads: a path reached only when
+    the host is slow enough for a timeout to fire, which is why the CI runners
+    (faster, different glibc) report `oskel.build_hosted_http_server` green. It
+    is not a regression from the image verifier either: the same runs fail with
+    that work stashed and `oskelc`/`oskel` rebuilt from `main`. Unblocks with a
+    Debug build of the image under `gdb` (a watchpoint on the arena cursor
+    `r13`, or `valgrind --track-origins` on the fixture) to catch the first
+    corrupting write; neither tool exists in this environment, which is where
+    the isolation above stopped. Do not make the fixture skip its timeout cases
+    in the meantime -- they are the only coverage of the 408 and idle-close
+    paths.
+

@@ -1092,6 +1092,26 @@ the ones that only ever had a one-line record.
     `tests/aot_member_refusal_fn.oskl` (inside a function body) pin it, and
     `tests/aot_runtime_error.cmake` compares the image's `FILE:LINE:COL` with
     the VM's, so a refusal that reports the call fails the suite.
+57. **[P2]** `oskelc -c` wrote images whose `asm fn` bodies the backend
+    refuses. The assembler's rules (`ret`, `leave`, a write to `rbp`/`rsp`, an
+    operand shape the x86-64 encoder does not have, an unknown or duplicate
+    label) are checked in `emitAsmFunction`, which `oskel build` reaches and
+    `oskelc -c` did not: a sweep of all 510 `tests/*.oskl` fixtures through
+    `oskelc -c` found 22 -- every deliberately-invalid `asm_*` fixture --
+    writing an image that exited 0 and then failed `oskel build <image>` with
+    exit 65, a distributable artifact that cannot be built. The writer now
+    assembles every body before it writes one, through
+    `native_asm::validateAsmBody` (the same function `oskelv` uses, so the rule
+    and the mnemonic vocabulary keep one owner), and refuses with exit 65 and
+    `<file>: asm function 'bad' at 6:5: the compiler emits the epilogue; omit
+    'ret'`. `oskelc.refuses_asm_body` pins the refusal, the message and the
+    absence of an output file, over `tests/verify/asm_ret.oskl`. The 22
+    fixtures needed no change: they drive `oskel build`, which refuses at the
+    lowering as it always did, so the layering they encode ("the front end
+    accepts, the backend rejects") still holds for the source path while the
+    artifact path stopped producing the landmine. `oskelv` keeps its half of
+    the check for an image from anywhere else, over an in-process image in
+    `tests/unit/verify_test.cpp`. (closed).
 
 ### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
@@ -1596,6 +1616,10 @@ numbers are stable and never reused.
   launcher that runs it on the VM, the installed package ships the source under
   `share/oskelp/src`, and `oskelp.oskl_suite`, `oskelp.oskl_native` and
   `oskelp.end_to_end` replace `oskelp.oskl_parity` and `tests/oskelp_test.cpp`.
+- #57 — `oskelc -c` refused every `asm fn` body the assembler would reject
+  before writing an image, and `oskelv` keeps the check for an image from
+  elsewhere; 22 deliberately-invalid fixtures had been writing images that
+  failed their own build. (closed).
 
 ### Documentation
 
