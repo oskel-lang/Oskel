@@ -95,6 +95,11 @@ endmacro()
 # `string(FIND)` as an escape sequence and aborts the script. A function passes
 # the value through a variable and leaves it intact.
 function(require_contains label haystack needle)
+  # `oskelp` names the artifact it writes and Windows adds `.exe`, so the
+  # assertions that quote a target path (`linking target/demo (own linker)`)
+  # must not pin the platform's executable suffix.
+  string(REPLACE ".exe" "" haystack "${haystack}")
+  string(REPLACE ".exe" "" needle "${needle}")
   string(FIND "${haystack}" "${needle}" position)
   if(position EQUAL -1)
     message(FATAL_ERROR
@@ -103,6 +108,8 @@ function(require_contains label haystack needle)
 endfunction()
 
 function(require_not_contains label haystack needle)
+  string(REPLACE ".exe" "" haystack "${haystack}")
+  string(REPLACE ".exe" "" needle "${needle}")
   string(FIND "${haystack}" "${needle}" position)
   if(NOT position EQUAL -1)
     message(FATAL_ERROR

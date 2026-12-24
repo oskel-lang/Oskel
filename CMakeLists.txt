@@ -1536,6 +1536,17 @@ if(BUILD_TESTING)
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_aot_unwind.cmake"
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+  # The Windows stack probe (docs/aot-ir.md §13.2): the IR slot form gives a
+  # fixture's frame tens of kilobytes, and a Windows thread stack grows only on
+  # the guard page, so the emitted image must touch each page. Both halves --
+  # the probe on Windows, no probe anywhere else -- come from the image bytes,
+  # on every host.
+  add_test(NAME oskel.windows_stack_probe
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/67_std_bytes.oskl"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_windows_stack_probe.cmake"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
   oskel_add_cpp_test(link_macho_test)
   oskel_add_cpp_test(link_macho_arm64_test)
   oskel_add_cpp_test(archive_test)

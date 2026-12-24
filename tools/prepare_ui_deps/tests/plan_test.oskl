@@ -27,33 +27,43 @@ fn _scratch(): string {
 }
 
 fn _checkTriplets(): void {
-  let triples = plan.triplets();
+  // Every host this project ships on, from every host: the table is keyed by
+  // `arch()`'s own spelling (`aarch64`, not `arm64`), and a test that only asked
+  // the running host passed on Linux while `triplets()` panicked on the macOS
+  // runner.
+  let linux = plan.tripletsFor("linux", "x86_64");
+  _expect(str(linux.sdl) == "x64-linux-sdl3", "linux shared SDL3 triplet");
+  _expect(str(linux.sdlStatic) == "x64-linux-sdl3-static", "linux static SDL3 triplet");
+  _expect(str(linux.skia) == "x64-linux-skia", "linux Skia triplet");
+  _expect(str(linux.skiaFeatures) == "core,freetype,fontconfig,png", "linux Skia features");
+  _expect(str(linux.openssl) == "x64-linux-openssl-static", "linux OpenSSL triplet");
+
+  let macArm = plan.tripletsFor("macos", "aarch64");
+  _expect(str(macArm.sdl) == "arm64-osx-sdl3", "arm64 macOS shared SDL3 triplet");
+  _expect(str(macArm.sdlStatic) == "arm64-osx-sdl3-static", "arm64 macOS static SDL3 triplet");
+  _expect(str(macArm.skia) == "arm64-osx-skia", "arm64 macOS Skia triplet");
+  _expect(str(macArm.skiaFeatures) == "core,png", "arm64 macOS Skia features");
+  _expect(str(macArm.openssl) == "arm64-osx-openssl-static", "arm64 macOS OpenSSL triplet");
+
+  let macX64 = plan.tripletsFor("macos", "x86_64");
+  _expect(str(macX64.sdl) == "x64-osx-sdl3", "x64 macOS shared SDL3 triplet");
+  _expect(str(macX64.skia) == "x64-osx-skia", "x64 macOS Skia triplet");
+
+  let windows = plan.tripletsFor("windows", "x86_64");
+  _expect(str(windows.sdl) == "x64-windows-sdl3", "windows shared SDL3 triplet");
+  _expect(str(windows.sdlStatic) == "x64-windows-sdl3-static", "windows static SDL3 triplet");
+  _expect(str(windows.skia) == "x64-windows-skia", "windows Skia triplet");
+  _expect(str(windows.openssl) == "x64-windows-openssl-static", "windows OpenSSL triplet");
+
+  // The running host is one of them, and `triplets()` answers it.
+  let host = plan.triplets();
+  _expect(str(host.sdl) == str(plan.tripletsFor(platform(), arch()).sdl),
+          "the running host's triplets");
   if (platform() == "linux") {
-    _expect(str(triples.sdl) == "x64-linux-sdl3", "linux shared SDL3 triplet");
-    _expect(str(triples.sdlStatic) == "x64-linux-sdl3-static", "linux static SDL3 triplet");
-    _expect(str(triples.skia) == "x64-linux-skia", "linux Skia triplet");
-    _expect(str(triples.skiaFeatures) == "core,freetype,fontconfig,png", "linux Skia features");
-    _expect(str(triples.openssl) == "x64-linux-openssl-static", "linux OpenSSL triplet");
     _expect(plan.sdlPackage() == "sdl3[core,x11]", "linux SDL3 package");
     return;
   }
-  if (platform() == "macos") {
-    if (arch() == "arm64") {
-      _expect(str(triples.sdl) == "arm64-osx-sdl3", "arm64 macOS shared SDL3 triplet");
-      _expect(str(triples.skia) == "arm64-osx-skia", "arm64 macOS Skia triplet");
-    } else {
-      _expect(str(triples.sdl) == "x64-osx-sdl3", "x64 macOS shared SDL3 triplet");
-      _expect(str(triples.skia) == "x64-osx-skia", "x64 macOS Skia triplet");
-    }
-    _expect(str(triples.skiaFeatures) == "core,png", "macOS Skia features");
-    _expect(plan.sdlPackage() == "sdl3[core]", "macOS SDL3 package");
-    return;
-  }
-  _expect(str(triples.sdl) == "x64-windows-sdl3", "windows shared SDL3 triplet");
-  _expect(str(triples.sdlStatic) == "x64-windows-sdl3-static", "windows static SDL3 triplet");
-  _expect(str(triples.skia) == "x64-windows-skia", "windows Skia triplet");
-  _expect(str(triples.openssl) == "x64-windows-openssl-static", "windows OpenSSL triplet");
-  _expect(plan.sdlPackage() == "sdl3[core]", "windows SDL3 package");
+  _expect(plan.sdlPackage() == "sdl3[core]", "SDL3 package off Linux");
 }
 
 fn _checkShellLine(): void {
