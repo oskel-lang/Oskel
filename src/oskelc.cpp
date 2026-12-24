@@ -20,6 +20,7 @@ const char* kUsage =
     "usage:\n"
     "  oskelc <file.oskl> [-o <out>]   compile to a native binary (AOT)\n"
     "  oskelc -c <file.oskl> [-o <out>]  compile to a portable .oskc image\n"
+    "  oskelc -pkg <file.oskl> [-o <out>]  compile into a .oskpkg package archive\n"
     "  oskelc --list-tests <file.oskl> [-o <out>]  list top-level @Test names\n"
     "  oskelc --docs-json <file.oskl|.oskc> [-o <out>]  write the documentation model\n"
     "  oskelc --annotations-json <file.oskl> [-o <out>]  write the annotations model\n"
@@ -38,10 +39,12 @@ const char* kUsage =
     "  -h, --help                show this help\n"
     "  -v, --version             show the version\n"
     "  -c, --bytecode            write a .oskc bytecode image instead of a binary\n"
+    "  -pkg, --package           write a .oskpkg archive instead of a binary\n"
     "  --emit-docs               embed the documentation model in that image\n"
     "                            (--docs-json then reads it back without the source)\n"
     "  -o, --output <file>       output path (default: the script's base name,\n"
-    "                            or its base name plus .oskc under -c)\n"
+    "                            or its base name plus .oskc under -c,\n"
+    "                            plus .oskpkg under -pkg)\n"
     "  --target <name>           build target (default: the host);\n"
     "                            x86_64-linux-sysv (linux-x64),\n"
     "                            x86_64-windows-win64 (windows-x64),\n"
@@ -167,14 +170,8 @@ int main(int argc, char** argv) {
   // written, with no lowering. It is the "compile once" half of the format;
   // `oskelc <file.oskc>` is the "use anywhere" half.
   for (const std::string& arg : arguments) {
-    if (arg == "-c" || arg == "--bytecode") {
+    if (arg == "-c" || arg == "--bytecode" || arg == "-pkg" || arg == "--package") {
       return runBytecodeCommand(arguments, argv[0], "oskelc", kUsage);
-    }
-    // `-pkg` (a package) still has no serializer, so it is refused by name
-    // instead of being read as a typo.
-    if (arg == "-pkg" || arg == "--package") {
-      std::cerr << "oskelc: '" << arg << "' is not implemented yet\n";
-      return 64;
     }
   }
 

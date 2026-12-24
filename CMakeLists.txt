@@ -1611,6 +1611,7 @@ if(BUILD_TESTING)
   oskel_add_cpp_test(pe_test)
   oskel_add_cpp_test(lower_test)
   oskel_add_cpp_test(bytecode_io_test)
+  oskel_add_cpp_test(package_test)
   oskel_add_cpp_test(freestanding_test)
   # The body emitter is the IR one by default, and a few checks in these two
   # measure a fast path only the bytecode emitter has (`instanceBuilds`,

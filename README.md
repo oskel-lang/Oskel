@@ -192,9 +192,9 @@ The full matrix — what each target can back, and why — is in
   compile time, exported as JSON, and a processor declared in `oskel.toml`
   generates the modules the compiler then imports.
 - **Tooling in the box.** `oskelp` (manifest, lockfile, dependencies,
-  workspaces and a content-checked build cache), `oskeldoc` (renders `/** */`
-  as Markdown, HTML or JSON), `oskelint`, `oskel-fmt`, `oskel-lsp` and
-  `bindgen`.
+  workspaces, a content-checked build cache and `.oskpkg` packages),
+  `oskeldoc` (renders `/** */` as Markdown, HTML or JSON), `oskelint`,
+  `oskel-fmt`, `oskel-lsp` and `bindgen`.
 - **Locatable failures.** Diagnostics carry file, line, column, the source
   snippet and a bounded stack trace — in the interpreter *and* in a compiled
   image, where the position is published into hidden globals before the

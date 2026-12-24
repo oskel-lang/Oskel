@@ -3918,7 +3918,13 @@ What still couples the three trees, and what that costs:
   `oskelp outdated` reports registry packages only; a Git pin moves with
   `oskelp update`.
   `remove` refuses an entry that spans multiple lines instead of deleting a
-  partial one. `oskelp publish [--registry <dir>]` copies the manifest and
+  partial one. `oskelp package` (alias `pkg`) compiles the entry with
+  `oskelc -pkg` into `target/<name>-<version>.oskpkg` (or `--output`): a
+  stored ZIP with `META-INF/MANIFEST.MF`, `bin/main.oskc` and the optional
+  `README.md`/`resources/` beside the source or at the project root. `oskel app.oskpkg` reads that
+  archive and runs its entry chunk; the writer is deterministic and the reader
+  validates the central directory, the local headers and every CRC.
+  `oskelp publish [--registry <dir>]` copies the manifest and
   `src/` into the registry and refuses to overwrite a version or publish a
   package that keeps a **path** dependency; a Git dependency travels in the
   published manifest and the consumer resolves the same commit.

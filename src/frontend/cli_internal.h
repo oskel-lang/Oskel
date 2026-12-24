@@ -169,16 +169,17 @@ bool loadBytecodeImage(const std::string& path,
                        const ffi::AbiCapabilities& destination, Bytecode& chunk,
                        std::uint32_t& needs, const std::string& tool);
 
-// Compiles `source` to a `.oskc` image at `output` (`oskelc -c`). Validates the
-// FFI surface against `kAotAbiCapabilities`, the fixed surface the format
+// Compiles `source` to a `.oskc` image at `output` (`oskelc -c`), or wraps that
+// image in a `.oskpkg` archive when `package` is set (`oskelc -pkg`). Validates
+// the FFI surface against `kAotAbiCapabilities`, the fixed surface the format
 // records, so the file does not depend on how the writing engine was built.
 // Returns 0 on success, 65 for a compile error and 74 for a write failure.
-int emitBytecodeFile(const std::string& source, const std::string& name,
-                     const std::string& output, const std::string& argv0,
-                     const std::string& tool);
+int emitBytecodeFile(const std::string& source, const std::string& name, const std::string& output,
+                     const std::string& argv0, const std::string& tool, bool emitDocs,
+                     bool package);
 
-// Parses the `.oskc` command line (`<file.oskl> [-o <out>]`) and writes the
-// image. Drives `oskelc -c`.
+// Parses the `.oskc`/`.oskpkg` command line (`<file.oskl> [-o <out>]`) and
+// writes the image. Drives `oskelc -c` and `oskelc -pkg`.
 int runBytecodeCommand(const std::vector<std::string>& arguments,
                        const std::string& argv0, const std::string& tool,
                        const std::string& usage);

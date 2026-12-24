@@ -10,6 +10,13 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`.oskpkg` packages.** `oskelc -pkg app.oskl -o app.oskpkg` writes a stored
+  ZIP with `META-INF/MANIFEST.MF`, the compiled entry under `bin/main.oskc` and
+  the optional `README.md`/`resources/` beside the source or at the project root; `oskel app.oskpkg`
+  reads the archive and runs the entry chunk. The writer is deterministic and
+  the reader validates the central directory, local headers and every CRC.
+  `oskelp package` (alias `pkg`) builds the archive under `target/`, with
+  `--output` for another path and `--package` for a workspace member.
 - **`oskelp` reads a public registry from a Git repository.** `OSKEL_REGISTRY`
   may name a Git URL; `oskelp` clones it under `.oskel/registry/<sha256>` and
   reads the same `<name>/<version>/` tree a local directory has. A normal
