@@ -552,7 +552,17 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     value and fused, so `sort`/`sorted`/`sum` and the five string accessors the
     fast path does not inline answer the VM's values, and a map *method* takes
     the type-tagged key while `m[1]` still canonicalises the literal one (§6
-    item 50, closed). Still open is the struct/callback/variadic half of the
+    item 50, closed). Three of the five accessors are lowered here --
+    `byteAt`/`byteIndexOf`/`byteSlice` over the string's byte body, with the VM's
+    clamping, its two failure sentences and the shared slice helper -- while
+    `parseIntAt`/`parseDoubleAt` stay unlowered: they scan a numeric prefix
+    (sign, digits, a fraction and an exponent) and hand it to the numeric
+    parsers, which is the one shape an emitter cannot express as a
+    fixed-length copy. `tests/native_build_parse_at.oskl` covers them on the
+    x86-64 and WebAssembly destinations, and `tests/native_build_arm64.oskl`
+    names the gap instead of asserting the pair; unblocking it means an arm64
+    helper that walks the prefix into a stack buffer and calls the `strtoll`
+    path `int`/`double` already use. Still open is the struct/callback/variadic half of the
     extern thunk (HFA, a small non-HFA struct in x0/x1, a larger one through
     memory or a hidden x8 `sret`, and `mmap(MAP_JIT)` plus
     `pthread_jit_write_protect_np` for a callback's executable page). The `-r` relocatable merge landed (the merge is

@@ -510,10 +510,13 @@ let typedKeys = {};
 typedKeys.set(1, "x");
 print(typedKeys.has(1), typedKeys.get(1));
 
-// The string accessors the fast path does not inline, plus the parse pair.
+// The byte accessors the fast path does not inline. The parse pair
+// (`parseIntAt`/`parseDoubleAt`) is not lowered here yet -- it scans a numeric
+// prefix and hands it to the numeric parsers -- so it stays in
+// `native_build_parse_at.oskl`, which the x86-64 and WebAssembly destinations
+// run; BACKLOG §6 records the gap.
 print("aé".byteAt(0), "aé".byteAt(1), "aé".byteAt(2));
 print("aéb".byteIndexOf(0x62), "aé".byteSlice(0, 3));
-print(" 12".parseIntAtByte(1), "2.5".parseDoubleAtByte(0));
 
 // Host information builtins: the wall clock and the destination's OS name.
 print(type(time()), time() > 0);
