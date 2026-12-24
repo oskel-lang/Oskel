@@ -1,0 +1,44 @@
+// Fixture for `oskel build` (tests/build_binary.cmake) and WebAssembly
+// (tests/wasm_case.cmake): `std.fmt` on a compiled target.
+//
+// The module is plain Oskel over the portable primitive surface, so every line
+// below must agree with the development VM byte for byte.
+import std.fmt;
+import std.fmt.*;
+import std.fmt as f;
+import { format, fmt, formatNamed, tryFormat } from std.fmt;
+
+print(format("{} + {} = {}", [2, 3, 5]));
+print(fmt("{} + {} = {}", 2, 3, 5));
+print(formatNamed("{greeting}, {name}!", {greeting: "Hello", name: "Ada"}));
+print(format("{1}-{0}-{1}", ["a", "b"]));
+print(format("{{}}", []));
+print(format("a {{ b }} c", []));
+
+print(format("{:>6}|{:<6}|{:^6}", ["ab", "ab", "ab"]));
+print(format("{:*>5}|{:*<5}|{:*^5}", ["ab", "ab", "ab"]));
+print(format("{:08.3f}", [3.14159]));
+print(format("{:08d}", [-42]));
+print(format("{:>6.2}", ["abcdef"]));
+print(format("{:>3}", ["é"]));
+
+print(format("{:d} {:x} {:X} {:b} {:o}", [42, 255, 255, 10, 8]));
+print(format("{:x}", [-255]));
+print(format("{:f} {:.2f} {:.0f}", [3.5, 3.14159, 3.5]));
+print(format("{:.2f}", [-2.005]));
+print(format("{:.1e} {:E}", [12345.0, 0.00012]));
+print(format("{:.0e}", [9.99]));
+print(format("{:%} {:.1%}", [0.256, 0.256]));
+print(format("{:s} {:s} {:s}", [42, true, nil]));
+print(format("{} {} {}", [1.5, true, nil]));
+print(format("{}", [[1, 2]]));
+
+print(tryFormat("{}", [1]).ok, tryFormat("{}", [1]).value);
+print(tryFormat("{}", []).ok, tryFormat("{}", []).error);
+print(tryFormat("{:d}", ["x"]).error);
+print(tryFormatNamed("{missing}", {}).error);
+print(tryFormatNamed("{a}", {a: 1}).value);
+
+print(f.format("{}", [1]), std.fmt.format("{}", [2]), std.fmt.fmt("{}{}", 3, 4));
+
+print("std.fmt native ok");

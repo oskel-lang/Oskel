@@ -70,7 +70,9 @@
 - [std.decimal](std.decimal.md) — Arbitrary-precision decimal arithmetic.
 - [std.decimal.BigDecimal](std.decimal.BigDecimal.md) — Standard library: arbitrary-precision decimal arithmetic.
 - [std.encoding](std.encoding.md) — Standard library: text encodings.
+- [std.event](std.event.md) — Standard library: events (a publish/subscribe emitter).
 - [std.ffi](std.ffi.md) — Standard library: the dynamic FFI surface.
+- [std.fmt](std.fmt.md) — Standard library: text formatting.
 - [std.fs](std.fs.md) — Standard library: streaming files.
 - [std.fs.File](std.fs.File.md) — `std.fs.File` is a class module: one file, one public class.
 - [std.fs.dir](std.fs.dir.md) — Standard library: directories and file metadata.
@@ -108,6 +110,7 @@
 - [std.io.reader](std.io.reader.md) — Namespace module for the reader half of `std.io`.
 - [std.io.text](std.io.text.md) — Shared text primitives for `std.io`.
 - [std.io.writer](std.io.writer.md) — Namespace module for the writer half of `std.io`.
+- [std.iter](std.iter.md) — Standard library: lazy iterators.
 - [std.json](std.json.md) — Standard library: JSON.
 - [std.log](std.log.md) — Standard library: leveled logging.
 - [std.log.file](std.log.file.md) — Standard library: file appenders for `std.log`.
@@ -126,6 +129,7 @@
 - [std.strings](std.strings.md) — Standard library: text helpers.
 - [std.sys](std.sys.md) — Standard library: portable system primitives.
 - [std.tar](std.tar.md) — Standard library: tar archives (POSIX ustar, with PAX and GNU extensions read).
+- [std.template](std.template.md) — Standard library: text templates.
 - [std.terminal](std.terminal.md) — Standard library: ANSI terminal styling.
 - [std.test](std.test.md) — Standard library: a small test framework.
 - [std.thread](std.thread.md) — Standard library: OS threads, mutexes and channels (PHASE 15.1).
@@ -222,5 +226,6 @@
 - [std.url](std.url.md) — Standard library: URLs (RFC 3986).
 - [std.uuid](std.uuid.md) — Standard library: UUIDs.
 - [std.xml](std.xml.md) — Standard library: XML.
+- [std.yaml](std.yaml.md) — Standard library: YAML (YAML 1.2 core schema subset).
 - [std.zip](std.zip.md) — Standard library: ZIP archives (PKWARE APPNOTE 6.3).
 - [std.zstd](std.zstd.md)

@@ -1,0 +1,118 @@
+// std.template: interpolation, dotted paths, filters, sections, nesting,
+// metadata and the error paths.
+//
+// The module is pure Oskel over maps, arrays, strings and closures, so every
+// expected value here must hold on the development VM, under `oskel build` and
+// on WebAssembly (see `tests/native_build_template.oskl`).
+
+import std.template;
+import std.template.*;
+import std.template as t;
+import { render, tryRender, escapeHtml } from std.template;
+
+// --- interpolation ----------------------------------------------------------
+
+assertEq(render("Hello, {{name}}!", {name: "Ada"}), "Hello, Ada!");
+assertEq(render("{{user.name}} / {{user.age}}", {user: {name: "Ada", age: 36}}), "Ada / 36");
+assertEq(render("{{a.b.c}}", {a: {b: {c: 7}}}), "7");
+assertEq(render("{{list.1}}", {list: ["a", "b"]}), "b");
+assertEq(render("{{list.9}}", {list: ["a"]}), "");
+assertEq(render("{{missing}}!", {}), "!");
+assertEq(render("{{value}}", {value: nil}), "");
+assertEq(render("{{value}}", {value: false}), "false");
+assertEq(render("{{value}}", {value: 0}), "0");
+assertEq(render("{{value}}", {value: ""}), "");
+assertEq(render("{{value}}", {value: [1, 2]}), "[1, 2]");
+assertEq(render("plain text", {}), "plain text");
+assertEq(render("", {}), "");
+assertEq(render("plain { brace } text", {}), "plain { brace } text");
+
+// --- filters ----------------------------------------------------------------
+
+assertEq(render("{{name | upper}}", {name: "ada"}), "ADA");
+assertEq(render("{{name | lower}}", {name: "ADA"}), "ada");
+assertEq(render("{{name | trim}}", {name: "  ada  "}), "ada");
+assertEq(render("{{text | html}}", {text: "<b> & 'x' \"y\""}), "&lt;b&gt; &amp; &#39;x&#39; &quot;y&quot;");
+assertEq(render("{{items | len}}", {items: [1, 2, 3]}), "3");
+assertEq(render("{{text | len}}", {text: "abcd"}), "4");
+assertEq(render("{{n | len}}", {n: 42}), "2");
+assertEq(render("{{name | trim | upper}}", {name: "  ada  "}), "ADA");
+assertEq(render("{{text | html | upper}}", {text: "<b>"}), "&LT;B&GT;");
+assertEq(escapeHtml("<a href=\"x\">'&'</a>"), "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;");
+assertEq(escapeHtml("plain"), "plain");
+
+// --- conditionals -----------------------------------------------------------
+
+assertEq(render("{{#if on}}yes{{else}}no{{/if}}", {on: true}), "yes");
+assertEq(render("{{#if on}}yes{{else}}no{{/if}}", {on: false}), "no");
+assertEq(render("{{#if on}}yes{{else}}no{{/if}}", {on: nil}), "no");
+assertEq(render("{{#if on}}yes{{else}}no{{/if}}", {on: 0}), "yes");
+assertEq(render("{{#if on}}yes{{else}}no{{/if}}", {on: ""}), "no");
+assertEq(render("{{#if on}}yes{{else}}no{{/if}}", {on: []}), "no");
+assertEq(render("{{#if on}}yes{{else}}no{{/if}}", {on: {}}), "no");
+assertEq(render("{{#if on}}yes{{/if}}", {on: true}), "yes");
+assertEq(render("{{#unless off}}yes{{else}}no{{/unless}}", {off: false}), "yes");
+assertEq(render("{{#unless off}}yes{{else}}no{{/unless}}", {off: true}), "no");
+assertEq(render("{{^off}}yes{{/off}}", {off: false}), "yes");
+assertEq(render("{{^off}}yes{{/off}}", {off: true}), "");
+assertEq(render("{{#if a}}{{#if b}}both{{/if}}{{/if}}", {a: true, b: true}), "both");
+assertEq(render("{{#if a}}{{#if b}}both{{/if}}{{/if}}", {a: true, b: false}), "");
+
+// --- iteration --------------------------------------------------------------
+
+assertEq(render("{{#each xs}}[{{@index}}:{{this}}]{{/each}}", {xs: ["a", "b"]}), "[0:a][1:b]");
+assertEq(render("{{#each xs}}{{name}},{{/each}}", {xs: [{name: "a"}, {name: "b"}]}), "a,b,");
+assertEq(render("{{#each m}}{{@key}}={{this}};{{/each}}", {m: {a: 1, b: 2}}), "a=1;b=2;");
+assertEq(render("{{#each xs}}{{@first}}/{{@last}};{{/each}}", {xs: [1, 2]}), "true/false;false/true;");
+assertEq(render("{{#each xs}}x{{else}}empty{{/each}}", {xs: []}), "empty");
+assertEq(render("{{#each xs}}x{{else}}empty{{/each}}", {xs: [1]}), "x");
+assertEq(render("{{#each m}}x{{else}}empty{{/each}}", {m: {}}), "empty");
+assertEq(render("{{#each xs}}{{outer}}-{{this}};{{/each}}", {outer: "O", xs: [1, 2]}), "O-1;O-2;");
+assertEq(render("{{#each xs}}{{#each ys}}{{this}}{{/each}}{{/each}}", {xs: [{ys: [1, 2]}, {ys: [3]}]}), "123");
+assertEq(render("{{#each xs}}{{this}}{{/each}}", {xs: "ab"}), "ab");
+assertEq(render("{{#each xs}}{{this}}{{/each}}", {xs: 5}), "5");
+
+// --- with -------------------------------------------------------------------
+
+assertEq(render("{{#with user}}{{name}}{{/with}}", {user: {name: "Ada"}}), "Ada");
+assertEq(render("{{#with user}}{{name}}{{else}}none{{/with}}", {user: nil}), "none");
+assertEq(render("{{#with user}}{{name}}{{else}}none{{/with}}", {user: {}}), "none");
+assertEq(render("{{#with user}}{{outer}}/{{name}}{{/with}}", {outer: "O", user: {name: "Ada"}}), "O/Ada");
+
+// --- raw forms and comments -------------------------------------------------
+
+assertEq(render("{{{raw}}} {{&raw}}", {raw: "<b>"}), "<b> <b>");
+assertEq(render("a{{! a comment }}b", {}), "ab");
+assertEq(render("a{{! multi\nline }}b", {}), "ab");
+
+// --- errors -----------------------------------------------------------------
+
+assertEq(tryRender("{{", {}).ok, false);
+assertEq(tryRender("{{", {}).error, "line 1, column 1: unmatched '{{'");
+assertEq(tryRender("{{#if x}}", {}).error, "line 1, column 1: unclosed section 'if'");
+assertEq(tryRender("{{/if}}", {}).error, "line 1, column 1: unexpected '{{/if}}'");
+assertEq(tryRender("{{#if x}}a{{/each}}", {}).error.contains("mismatched"), true);
+assertEq(tryRender("{{#nope x}}{{/nope}}", {}).error, "line 1, column 1: unknown section 'nope'");
+assertEq(tryRender("{{#if}}{{/if}}", {}).error, "line 1, column 1: section 'if' needs a path");
+assertEq(tryRender("{{x | nope}}", {}).error, "line 1, column 1: unknown filter 'nope'");
+assertEq(tryRender("{{x | }}", {}).error, "line 1, column 1: empty filter");
+assertEq(tryRender("{{else}}", {}).error, "line 1, column 1: unexpected '{{else}}'");
+assertEq(tryRender("{{x}}", {x: 1}).ok, true);
+assertEq(tryRender("x", {x: 1}).ok, true);
+assertEq(tryRender(1, {}).error, "expected a template string, got 'int'");
+assertEq(tryRender("x", 1).error, "expected a map, got 'int'");
+
+// A tag on a later line reports its line and column.
+let multiline = tryRender("a\nb {{#if x}}", {});
+assertEq(multiline.error.startsWith("line 2, column 3: "), true);
+
+let failed = pcall(() => render("{{", {}));
+assertEq(failed.ok, false);
+assertEq(failed.error.message, "std.template: line 1, column 1: unmatched '{{'");
+
+// --- aliases ----------------------------------------------------------------
+
+assertEq(t.render("{{x}}", {x: 1}), "1");
+assertEq(std.template.render("{{x}}", {x: 2}), "2");
+
+print("std.template ok");

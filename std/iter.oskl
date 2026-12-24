@@ -1,0 +1,577 @@
+/**
+ * Standard library: lazy iterators.
+ *
+ * Imported as `import std.iter;` (qualified: `std.iter.iter`),
+ * `import std.iter.*;` (unqualified: `iter`), `import std.iter as it;` or
+ * `import { iter, Iterator } from std.iter;`.
+ *
+ * An `Iterator` produces values one at a time. A stage (`map`, `filter`,
+ * `take`, ...) builds a new iterator that pulls from its upstream on demand,
+ * so a chain reads its source once and never materialises the intermediate
+ * arrays:
+ *
+ *   iter([1, 2, 3, 4]).map(x => x * x).filter(x => x % 2 == 0).toArray()
+ *   // [4, 16]
+ *
+ * `iter(source)` accepts an array, a string (its code points), a map (its
+ * keys), an `int` (`n` is `0..n`) or a range. A range is materialised through
+ * `toArray()` because the range value exposes no bounds, and a string is
+ * materialised into code points once; every other source is walked in place.
+ *
+ * `fromFn(nextFn)` wraps a function that answers `{done, value}` and is how an
+ * infinite or generated sequence is written:
+ *
+ *   let naturals = countFrom(0, 1);
+ *   let squares = naturals.map(x => x * x).take(5).toArray();  // [0, 1, 4, 9, 16]
+ *
+ * An iterator is **single-use**: the terminal methods (`toArray`, `fold`,
+ * `count`, `sum`, `any`, `all`, `none`, `find`, `first`, `last`, `forEach`,
+ * `join`, `reduce`, `min`, `max`, `toMap`) consume it, and a second pass over
+ * the same object answers whatever the source has left. Build a fresh chain
+ * for a second pass.
+ *
+ * The module is plain Oskel over arrays, maps, strings, closures and the
+ * portable primitive surface, so it behaves identically on the development
+ * VM, under `oskel build` and on WebAssembly.
+ */
+
+/** A lazy sequence of values. */
+class Iterator {
+  _next: function;
+
+  /** Wraps a function that answers `{done, value}`. */
+  fn init(nextFn: function): void {
+    self._next = nextFn;
+  }
+
+  /** Returns the next `{done, value}` step. */
+  fn next(): map {
+    return self._next();
+  }
+
+  // --- stages ---------------------------------------------------------------
+
+  /** Returns an iterator that applies `f` to every value. */
+  fn map(f: function): Iterator {
+    let upstream = self;
+    return Iterator(() => {
+      let step = upstream.next();
+      if (step.done) {
+        return {done: true, value: nil};
+      }
+      return {done: false, value: f(step.value)};
+    });
+  }
+
+  /** Returns an iterator over the values for which `f` is true. */
+  fn filter(f: function): Iterator {
+    let upstream = self;
+    return Iterator(() => {
+      while (true) {
+        let step = upstream.next();
+        if (step.done) {
+          return {done: true, value: nil};
+        }
+        if (f(step.value)) {
+          return step;
+        }
+      }
+    });
+  }
+
+  /** Returns an iterator over the values for which `f` is false. */
+  fn reject(f: function): Iterator {
+    return self.filter((value: any) => !f(value));
+  }
+
+  /** Returns an iterator over at most the first `n` values. */
+  fn take(n: int): Iterator {
+    let upstream = self;
+    var remaining = n;
+    return Iterator(() => {
+      if (remaining <= 0) {
+        return {done: true, value: nil};
+      }
+      remaining = remaining - 1;
+      return upstream.next();
+    });
+  }
+
+  /** Returns an iterator that skips the first `n` values. */
+  fn drop(n: int): Iterator {
+    let upstream = self;
+    var dropped = false;
+    return Iterator(() => {
+      if (!dropped) {
+        dropped = true;
+        var i = 0;
+        while (i < n) {
+          let step = upstream.next();
+          if (step.done) {
+            return {done: true, value: nil};
+          }
+          i = i + 1;
+        }
+      }
+      return upstream.next();
+    });
+  }
+
+  /** Returns an iterator over the leading values for which `f` is true. */
+  fn takeWhile(f: function): Iterator {
+    let upstream = self;
+    var finished = false;
+    return Iterator(() => {
+      if (finished) {
+        return {done: true, value: nil};
+      }
+      let step = upstream.next();
+      if (step.done || !f(step.value)) {
+        finished = true;
+        return {done: true, value: nil};
+      }
+      return step;
+    });
+  }
+
+  /** Returns an iterator that skips values while `f` is true. */
+  fn dropWhile(f: function): Iterator {
+    let upstream = self;
+    var dropping = true;
+    return Iterator(() => {
+      while (dropping) {
+        let step = upstream.next();
+        if (step.done) {
+          dropping = false;
+          return {done: true, value: nil};
+        }
+        if (!f(step.value)) {
+          dropping = false;
+          return step;
+        }
+      }
+      return upstream.next();
+    });
+  }
+
+  /** Returns an iterator of `{index, value}` maps. */
+  fn enumerate(): Iterator {
+    let upstream = self;
+    var index = 0;
+    return Iterator(() => {
+      let step = upstream.next();
+      if (step.done) {
+        return {done: true, value: nil};
+      }
+      let entry = {index: index, value: step.value};
+      index = index + 1;
+      return {done: false, value: entry};
+    });
+  }
+
+  /** Returns an iterator of `[left, right]` pairs, ending with the shorter. */
+  fn zip(other: Iterator): Iterator {
+    let upstream = self;
+    return Iterator(() => {
+      let left = upstream.next();
+      let right = other.next();
+      if (left.done || right.done) {
+        return {done: true, value: nil};
+      }
+      return {done: false, value: [left.value, right.value]};
+    });
+  }
+
+  /** Returns an iterator over this sequence and then `other`. */
+  fn chain(other: Iterator): Iterator {
+    let upstream = self;
+    var first = true;
+    return Iterator(() => {
+      if (first) {
+        let step = upstream.next();
+        if (!step.done) {
+          return step;
+        }
+        first = false;
+      }
+      return other.next();
+    });
+  }
+
+  /** Returns an iterator over the arrays `f` answers for every value. */
+  fn flatMap(f: function): Iterator {
+    let upstream = self;
+    var items = [];
+    var index = 0;
+    return Iterator(() => {
+      while (true) {
+        if (index < len(items)) {
+          let value = items[index];
+          index = index + 1;
+          return {done: false, value: value};
+        }
+        let step = upstream.next();
+        if (step.done) {
+          return {done: true, value: nil};
+        }
+        let produced = f(step.value);
+        if (type(produced) != "array") {
+          panic("std.iter: flatMap() expects an array, got '" + type(produced) + "'");
+        }
+        items = produced;
+        index = 0;
+      }
+    });
+  }
+
+  /** Returns an iterator of arrays of at most `size` values. */
+  fn chunk(size: int): Iterator {
+    let upstream = self;
+    return Iterator(() => {
+      if (size <= 0) {
+        return {done: true, value: nil};
+      }
+      let out = [];
+      while (len(out) < size) {
+        let step = upstream.next();
+        if (step.done) {
+          break;
+        }
+        out.push(step.value);
+      }
+      if (len(out) == 0) {
+        return {done: true, value: nil};
+      }
+      return {done: false, value: out};
+    });
+  }
+
+  // --- terminal operations --------------------------------------------------
+
+  /** Consumes the iterator into an array. */
+  fn toArray(): array {
+    let out = [];
+    while (true) {
+      let step = self.next();
+      if (step.done) {
+        return out;
+      }
+      out.push(step.value);
+    }
+  }
+
+  /** Folds every value with `f(accumulator, value)`, starting at `init`. */
+  fn fold(init: any, f: function): any {
+    var acc = init;
+    while (true) {
+      let step = self.next();
+      if (step.done) {
+        return acc;
+      }
+      acc = f(acc, step.value);
+    }
+  }
+
+  /** Folds with the first value as the initial accumulator; nil when empty. */
+  fn reduce(f: function): any {
+    let first = self.next();
+    if (first.done) {
+      return nil;
+    }
+    var acc = first.value;
+    while (true) {
+      let step = self.next();
+      if (step.done) {
+        return acc;
+      }
+      acc = f(acc, step.value);
+    }
+  }
+
+  /** Returns the number of remaining values. */
+  fn count(): int {
+    var n = 0;
+    while (true) {
+      let step = self.next();
+      if (step.done) {
+        return n;
+      }
+      n = n + 1;
+    }
+  }
+
+  /** Returns the sum of the remaining values (`0` when empty). */
+  fn sum(): any {
+    return self.fold(0, (acc: any, value: any) => acc + value);
+  }
+
+  /** True when `f` is true for at least one remaining value. */
+  fn any(f: function): bool {
+    while (true) {
+      let step = self.next();
+      if (step.done) {
+        return false;
+      }
+      if (f(step.value)) {
+        return true;
+      }
+    }
+  }
+
+  /** True when `f` is true for every remaining value. */
+  fn all(f: function): bool {
+    while (true) {
+      let step = self.next();
+      if (step.done) {
+        return true;
+      }
+      if (!f(step.value)) {
+        return false;
+      }
+    }
+  }
+
+  /** True when `f` is false for every remaining value. */
+  fn none(f: function): bool {
+    return !self.any(f);
+  }
+
+  /** Returns the first value for which `f` is true, or nil. */
+  fn find(f: function): any {
+    while (true) {
+      let step = self.next();
+      if (step.done) {
+        return nil;
+      }
+      if (f(step.value)) {
+        return step.value;
+      }
+    }
+  }
+
+  /** Returns the first remaining value, or nil. */
+  fn first(): any {
+    let step = self.next();
+    if (step.done) {
+      return nil;
+    }
+    return step.value;
+  }
+
+  /** Returns the first remaining value, or `fallback` when empty. */
+  fn firstOr(fallback: any): any {
+    let step = self.next();
+    if (step.done) {
+      return fallback;
+    }
+    return step.value;
+  }
+
+  /** Returns the last remaining value, or nil. */
+  fn last(): any {
+    var value = nil;
+    while (true) {
+      let step = self.next();
+      if (step.done) {
+        return value;
+      }
+      value = step.value;
+    }
+  }
+
+  /** Calls `f` on every remaining value and returns nothing. */
+  fn forEach(f: function): void {
+    while (true) {
+      let step = self.next();
+      if (step.done) {
+        return;
+      }
+      f(step.value);
+    }
+  }
+
+  /** Joins every remaining value with `separator`, rendering it with `str`. */
+  fn join(separator: string): string {
+    let parts = [];
+    while (true) {
+      let step = self.next();
+      if (step.done) {
+        return parts.join(separator);
+      }
+      parts.push(str(step.value));
+    }
+  }
+
+  /** Returns the smallest remaining value, or nil when empty. */
+  fn min(): any {
+    let first = self.next();
+    if (first.done) {
+      return nil;
+    }
+    var best = first.value;
+    while (true) {
+      let step = self.next();
+      if (step.done) {
+        return best;
+      }
+      if (step.value < best) {
+        best = step.value;
+      }
+    }
+  }
+
+  /** Returns the largest remaining value, or nil when empty. */
+  fn max(): any {
+    let first = self.next();
+    if (first.done) {
+      return nil;
+    }
+    var best = first.value;
+    while (true) {
+      let step = self.next();
+      if (step.done) {
+        return best;
+      }
+      if (step.value > best) {
+        best = step.value;
+      }
+    }
+  }
+
+  /** Consumes `[key, value]` pairs into a map. */
+  fn toMap(): map {
+    let out = {};
+    while (true) {
+      let step = self.next();
+      if (step.done) {
+        return out;
+      }
+      if (type(step.value) != "array" || len(step.value) != 2) {
+        panic("std.iter: toMap() expects [key, value] pairs");
+      }
+      out[str(step.value[0])] = step.value[1];
+    }
+  }
+}
+
+// --- sources ----------------------------------------------------------------
+
+fn _arrayIter(xs: array): Iterator {
+  var index = 0;
+  return Iterator(() => {
+    if (index >= len(xs)) {
+      return {done: true, value: nil};
+    }
+    let value = xs[index];
+    index = index + 1;
+    return {done: false, value: value};
+  });
+}
+
+// --- public -----------------------------------------------------------------
+
+// Wraps an array, a string (its code points), a map (its keys), an `int`
+// (`0..n`) or a range (materialised) as an iterator.
+/** Returns a lazy iterator over `source`. */
+@MustUse
+fn iter(source: any): Iterator {
+  let t = type(source);
+  if (t == "array") {
+    return _arrayIter(source);
+  }
+  if (t == "string") {
+    let chars = [];
+    for c in source {
+      chars.push(c);
+    }
+    return _arrayIter(chars);
+  }
+  if (t == "map") {
+    return _arrayIter(source.keys());
+  }
+  if (t == "int") {
+    return between(0, source, 1);
+  }
+  if (t == "range") {
+    return _arrayIter(source.toArray());
+  }
+  panic("std.iter: iter() does not accept a value of type '" + t + "'");
+  return Iterator(() => {
+    return {done: true, value: nil};
+  });
+}
+
+// Wraps a function that answers `{done, value}`.
+/** Returns an iterator driven by `nextFn`. */
+@MustUse
+fn fromFn(nextFn: function): Iterator {
+  return Iterator(nextFn);
+}
+
+// An iterator with no values.
+/** Returns an empty iterator. */
+@MustUse
+fn empty(): Iterator {
+  return Iterator(() => {
+    return {done: true, value: nil};
+  });
+}
+
+// An infinite iterator that answers `value` forever.
+/** Returns an iterator that repeats `value`. */
+@MustUse
+fn repeat(value: any): Iterator {
+  return Iterator(() => {
+    return {done: false, value: value};
+  });
+}
+
+// An infinite arithmetic sequence starting at `start` and advancing by `step`.
+/** Returns `start`, `start + step`, ... forever. */
+@MustUse
+fn countFrom(start: int, step: int): Iterator {
+  var current = start;
+  return Iterator(() => {
+    let value = current;
+    current = current + step;
+    return {done: false, value: value};
+  });
+}
+
+// An infinite iterator that cycles over `xs`; empty when `xs` is empty.
+/** Returns the values of `xs` over and over. */
+@MustUse
+fn cycle(xs: array): Iterator {
+  var index = 0;
+  return Iterator(() => {
+    if (len(xs) == 0) {
+      return {done: true, value: nil};
+    }
+    let value = xs[index % len(xs)];
+    index = index + 1;
+    return {done: false, value: value};
+  });
+}
+
+// The integers from `start` up to `end` (exclusive), advancing by `step`.
+/** Returns a lazy integer range. */
+@MustUse
+fn between(start: int, end: int, step: int): Iterator {
+  var current = start;
+  return Iterator(() => {
+    if (step > 0) {
+      if (current >= end) {
+        return {done: true, value: nil};
+      }
+    } else if (step < 0) {
+      if (current <= end) {
+        return {done: true, value: nil};
+      }
+    } else {
+      return {done: true, value: nil};
+    }
+    let value = current;
+    current = current + step;
+    return {done: false, value: value};
+  });
+}

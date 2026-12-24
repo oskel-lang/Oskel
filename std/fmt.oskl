@@ -1,0 +1,544 @@
+/**
+ * Standard library: text formatting.
+ *
+ * Imported as `import std.fmt;` (qualified: `std.fmt.format`),
+ * `import std.fmt.*;` (unqualified: `format`), `import std.fmt as f;` or
+ * `import { format, fmt } from std.fmt;`.
+ *
+ * A template is ordinary text with placeholders. A placeholder is `{}` (the
+ * next positional argument), `{0}` (an explicit index) or `{name}` (a key of
+ * the map `formatNamed` receives). Doubling a brace writes it literally:
+ * `{{` is `{` and `}}` is `}`.
+ *
+ *   format("{} + {} = {}", [2, 3, 5])      // "2 + 3 = 5"
+ *   fmt("{} + {} = {}", 2, 3, 5)           // the same, variadic
+ *   formatNamed("Hello, {name}!", {name: "Ada"})
+ *
+ * A placeholder may carry a format specification after a colon:
+ *
+ *   {[fill]align[width][.precision][type]}
+ *
+ * `align` is `<` (left), `>` (right) or `^` (centre); `fill` is the character
+ * written around the value (default a space) and `width` the minimum number of
+ * code points. A leading `0` before the width pads numbers with zeros. The
+ * `type` is one of:
+ *
+ *   s   the value as text (the default for any value)
+ *   d   a decimal integer
+ *   b   a binary integer        o   an octal integer
+ *   x   a lower-case hexadecimal integer   X   upper-case
+ *   f   a fixed-point number (default 6 fraction digits)
+ *   e   scientific notation (default 6 fraction digits)   E   upper-case
+ *   %   a percentage: the value times 100, then `f` and a `%`
+ *
+ * Without a type the value is rendered with `str`, and a string honours
+ * `.precision` as a truncation. The default alignment is right for a number
+ * and left for everything else.
+ *
+ *   format("{:>6}|{:<6}|{:^6}", ["ab", "ab", "ab"])   // "    ab|ab    |  ab  "
+ *   format("{:08.3f}", [3.14159])                     // "0003.142"
+ *   format("{:x}", [255])                             // "ff"
+ *   format("{:.2}", ["abcdef"])                       // "ab"
+ *
+ * A malformed template, a missing argument or a value that does not fit its
+ * type is a runtime error whose message starts with `std.fmt:`. `tryFormat`
+ * and `tryFormatNamed` answer `{ok, value, error}` instead of raising, the
+ * same shape `std.json.tryParse` uses.
+ *
+ * The module is plain Oskel over the portable primitive surface (arrays, maps,
+ * strings, `len`, `ord`/`chr`, `str`/`int`/`double`/`type`, `floor`, `panic`,
+ * `for ... in` and the bound methods every engine shares), so it behaves
+ * identically on the development VM, under `oskel build` and on WebAssembly.
+ */
+
+// The characters a placeholder type may name.
+const _KINDS = "sdfxXboeE%";
+
+fn _isDigit(c: string): bool {
+  return c >= "0" && c <= "9";
+}
+
+fn _isAlign(c: string): bool {
+  return c == "<" || c == ">" || c == "^";
+}
+
+fn _allDigits(text: string): bool {
+  if (len(text) == 0) {
+    return false;
+  }
+  for c in text {
+    if (!_isDigit(c)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+fn _isNumeric(value: any): bool {
+  let t = type(value);
+  return t == "int" || t == "double" || t == "float";
+}
+
+fn _pow10(n: int): int {
+  var r = 1;
+  var i = 0;
+  while (i < n) {
+    r = r * 10;
+    i = i + 1;
+  }
+  return r;
+}
+
+// --- scanning state ---------------------------------------------------------
+
+fn _newState(template: string): map {
+  // A placeholder walk indexes the template; copying it to an array once keeps
+  // the scan linear on every engine (`s[i]` rescans from the start in AOT).
+  let chars = [];
+  for c in template {
+    chars.push(c);
+  }
+  return {chars: chars, pos: 0, error: nil};
+}
+
+fn _fail(state: map, message: string): void {
+  if (state.error == nil) {
+    state.error = message;
+  }
+}
+
+fn _atEnd(state: map): bool {
+  return state.pos >= len(state.chars);
+}
+
+fn _charAt(state: map, index: int): string {
+  if (index < 0 || index >= len(state.chars)) {
+    return "";
+  }
+  return state.chars[index];
+}
+
+// --- format specification ---------------------------------------------------
+
+// Parses `[fill]align[width][.precision][type]`. `precision` is -1 when the
+// specification does not name one, and `align` is "" for "the value's own
+// default".
+fn _parseSpec(text: string): map {
+  let spec = {fill: " ", align: "", width: 0, precision: -1, kind: ""};
+  var i = 0;
+  let n = len(text);
+  if (n >= 2 && _isAlign(text[1])) {
+    spec.fill = text[0];
+    spec.align = text[1];
+    i = 2;
+  } else if (n >= 1 && _isAlign(text[0])) {
+    spec.align = text[0];
+    i = 1;
+  }
+  // A leading zero pads with zeros, like the `0` flag of `printf`.
+  if (i + 1 < n && text[i] == "0" && _isDigit(text[i + 1])) {
+    if (spec.align == "") {
+      spec.fill = "0";
+      spec.align = ">";
+    }
+    i = i + 1;
+  }
+  var width = 0;
+  while (i < n && _isDigit(text[i])) {
+    width = width * 10 + (ord(text[i]) - 48);
+    i = i + 1;
+  }
+  spec.width = width;
+  if (i < n && text[i] == ".") {
+    i = i + 1;
+    var precision = 0;
+    var any = false;
+    while (i < n && _isDigit(text[i])) {
+      precision = precision * 10 + (ord(text[i]) - 48);
+      any = true;
+      i = i + 1;
+    }
+    if (!any) {
+      return {ok: false, error: "expected a precision after '.'"};
+    }
+    spec.precision = precision;
+  }
+  if (i < n) {
+    let kind = text[i];
+    if (!_KINDS.contains(kind)) {
+      return {ok: false, error: "unknown format type '" + kind + "'"};
+    }
+    spec.kind = kind;
+    i = i + 1;
+  }
+  if (i < n) {
+    return {ok: false, error: "unexpected '" + text[i] + "' in a format specification"};
+  }
+  return {ok: true, error: nil, spec: spec};
+}
+
+// --- rendering primitives ---------------------------------------------------
+
+// Renders an integer in `base`, with a leading `-` for a negative value.
+fn _intBase(value: int, base: int, upper: bool): string {
+  let alphabet = upper
+  ? "0123456789ABCDEF"
+  : "0123456789abcdef";
+  if (value == 0) {
+    return "0";
+  }
+  let minInt = -9223372036854775807 - 1;
+  if (value == minInt) {
+    if (base == 10) {
+      return "-9223372036854775808";
+    }
+    if (base == 16) {
+      return "-8000000000000000";
+    }
+    if (base == 8) {
+      return "-1000000000000000000000";
+    }
+    if (base == 2) {
+      return "-1" + "0".repeat(63);
+    }
+  }
+  let negative = value < 0;
+  var magnitude = negative ? -value : value;
+  var out = "";
+  while (magnitude > 0) {
+    out = alphabet[magnitude % base] + out;
+    magnitude = magnitude / base;
+  }
+  return negative ? "-" + out : out;
+}
+
+// The shortest fixed-point text for `x` with `precision` fraction digits.
+// Values too large for exact integer scaling fall back to `str`, which may
+// answer scientific notation; the 64-bit range is the documented limit.
+fn _fixed(x: double, precision: int): string {
+  if (x != x) {
+    return "nan";
+  }
+  if (x > 1.7976931348623157e308) {
+    return "inf";
+  }
+  if (x < -1.7976931348623157e308) {
+    return "-inf";
+  }
+  let negative = x < 0.0;
+  let magnitude = negative ? -x : x;
+  let p = precision < 0 ? 0 : (precision > 15 ? 15 : precision);
+  let scale = _pow10(p);
+  if (magnitude * double(scale) > 9.0e18) {
+    return str(x);
+  }
+  let rounded = int(floor(magnitude * double(scale) + 0.5));
+  let whole = rounded / scale;
+  let fraction = rounded % scale;
+  var text = str(whole);
+  if (p > 0) {
+    var digits = str(fraction);
+    while (len(digits) < p) {
+      digits = "0" + digits;
+    }
+    text = text + "." + digits;
+  }
+  return negative ? "-" + text : text;
+}
+
+// `x` as `d.dddde±NN` with `precision` fraction digits.
+fn _scientific(x: double, precision: int): string {
+  if (x != x) {
+    return "nan";
+  }
+  if (x > 1.7976931348623157e308) {
+    return "inf";
+  }
+  if (x < -1.7976931348623157e308) {
+    return "-inf";
+  }
+  let negative = x < 0.0;
+  var magnitude = negative ? -x : x;
+  let p = precision < 0 ? 0 : (precision > 15 ? 15 : precision);
+  if (magnitude == 0.0) {
+    var zero = "0";
+    if (p > 0) {
+      zero = "0." + "0".repeat(p);
+    }
+    return (negative ? "-" : "") + zero + "e+00";
+  }
+  var exponent = 0;
+  while (magnitude >= 10.0) {
+    magnitude = magnitude / 10.0;
+    exponent = exponent + 1;
+  }
+  while (magnitude < 1.0) {
+    magnitude = magnitude * 10.0;
+    exponent = exponent - 1;
+  }
+  let scale = _pow10(p);
+  var mantissa = int(floor(magnitude * double(scale) + 0.5));
+  if (mantissa >= scale * 10) {
+    mantissa = mantissa / 10;
+    exponent = exponent + 1;
+  }
+  var digits = str(mantissa);
+  while (len(digits) < p + 1) {
+    digits = "0" + digits;
+  }
+  var text = digits[0: 1];
+  if (p > 0) {
+    text = text + "." + digits[1:];
+  }
+  let sign = exponent < 0 ? "-" : "+";
+  let absolute = exponent < 0 ? -exponent : exponent;
+  var digitsExp = str(absolute);
+  if (len(digitsExp) < 2) {
+    digitsExp = "0" + digitsExp;
+  }
+  return (negative ? "-" : "") + text + "e" + sign + digitsExp;
+}
+
+fn _pad(text: string, width: int, fill: string, align: string): string {
+  let n = len(text);
+  if (width <= n) {
+    return text;
+  }
+  let need = width - n;
+  var f = fill;
+  if (len(f) == 0) {
+    f = " ";
+  }
+  if (len(f) > 1) {
+    f = f[0: 1];
+  }
+  if (align == "<") {
+    return text + f.repeat(need);
+  }
+  if (align == "^") {
+    let left = need / 2;
+    let right = need - left;
+    return f.repeat(left) + text + f.repeat(right);
+  }
+  // Zero padding goes after a sign, so `{:08d}` of -42 is `-0000042`.
+  if (f == "0" && len(text) > 0 && (text[0] == "-" || text[0] == "+")) {
+    return text[0: 1] + f.repeat(need) + text[1:];
+  }
+  return f.repeat(need) + text;
+}
+
+// --- one value --------------------------------------------------------------
+
+fn _formatValue(state: map, value: any, spec: map): string {
+  let kind = spec.kind;
+  let precision = spec.precision;
+  var text = "";
+  var numeric = false;
+  if (kind == "" || kind == "s") {
+    if (kind == "s" && type(value) != "string") {
+      text = str(value);
+    } else if (type(value) == "string") {
+      text = value;
+      if (precision >= 0 && len(text) > precision) {
+        text = text[0: precision];
+      }
+    } else {
+      text = str(value);
+    }
+    numeric = _isNumeric(value) && kind == "";
+  } else if (kind == "d") {
+    if (type(value) != "int") {
+      _fail(state, "format type 'd' requires an int, got '" + type(value) + "'");
+      return "";
+    }
+    text = str(value);
+    numeric = true;
+  } else if (kind == "f") {
+    if (!_isNumeric(value)) {
+      _fail(state, "format type 'f' requires a number, got '" + type(value) + "'");
+      return "";
+    }
+    text = _fixed(double(value), precision < 0 ? 6 : precision);
+    numeric = true;
+  } else if (kind == "e" || kind == "E") {
+    if (!_isNumeric(value)) {
+      _fail(state, "format type '" + kind + "' requires a number, got '" + type(value) + "'");
+      return "";
+    }
+    text = _scientific(double(value), precision < 0 ? 6 : precision);
+    if (kind == "E") {
+      text = text.upper();
+    }
+    numeric = true;
+  } else if (kind == "%") {
+    if (!_isNumeric(value)) {
+      _fail(state, "format type '%' requires a number, got '" + type(value) + "'");
+      return "";
+    }
+    text = _fixed(double(value) * 100.0, precision < 0 ? 0 : precision) + "%";
+    numeric = true;
+  } else {
+    if (type(value) != "int") {
+      _fail(state, "format type '" + kind + "' requires an int, got '" + type(value) + "'");
+      return "";
+    }
+    if (kind == "b") {
+      text = _intBase(value, 2, false);
+    } else if (kind == "o") {
+      text = _intBase(value, 8, false);
+    } else if (kind == "x") {
+      text = _intBase(value, 16, false);
+    } else {
+      text = _intBase(value, 16, true);
+    }
+    numeric = true;
+  }
+  var align = spec.align;
+  if (align == "") {
+    align = numeric ? ">" : "<";
+  }
+  return _pad(text, spec.width, spec.fill, align);
+}
+
+// --- the renderer -----------------------------------------------------------
+
+fn _lookup(state: map, reference: string, arguments: array, values: map, named: bool, auto: map): any {
+  if (named) {
+    if (reference == "") {
+      _fail(state, "positional placeholder '{}' in a named template");
+      return nil;
+    }
+    if (!values.has(reference)) {
+      _fail(state, "unknown key '" + reference + "'");
+      return nil;
+    }
+    return values[reference];
+  }
+  if (reference == "") {
+    let index = auto.value;
+    auto.value = index + 1;
+    if (index >= len(arguments)) {
+      _fail(state, "argument index " + str(index) + " is out of range");
+      return nil;
+    }
+    return arguments[index];
+  }
+  if (_allDigits(reference)) {
+    let index = int(reference);
+    if (index >= len(arguments)) {
+      _fail(state, "argument index " + str(index) + " is out of range");
+      return nil;
+    }
+    return arguments[index];
+  }
+  _fail(state, "named placeholder '{" + reference + "}' requires formatNamed");
+  return nil;
+}
+
+fn _render(template: string, arguments: array, values: map, named: bool): map {
+  let state = _newState(template);
+  let parts = [];
+  let auto = {value: 0};
+  while (!_atEnd(state) && state.error == nil) {
+    let c = _charAt(state, state.pos);
+    if (c == "{") {
+      if (_charAt(state, state.pos + 1) == "{") {
+        parts.push("{");
+        state.pos = state.pos + 2;
+      } else {
+        var end = state.pos + 1;
+        while (end < len(state.chars) && state.chars[end] != "}") {
+          end = end + 1;
+        }
+        if (end >= len(state.chars)) {
+          _fail(state, "unmatched '{'");
+          break;
+        }
+        let inside = state.chars[state.pos + 1: end].join("");
+        state.pos = end + 1;
+        let colon = inside.indexOf(":");
+        var reference = inside;
+        var specText = "";
+        if (colon >= 0) {
+          reference = inside[0: colon];
+          specText = inside[colon + 1:];
+        }
+        let parsed = _parseSpec(specText);
+        if (!parsed.ok) {
+          _fail(state, parsed.error);
+          break;
+        }
+        let value = _lookup(state, reference, arguments, values, named, auto);
+        if (state.error != nil) {
+          break;
+        }
+        let rendered = _formatValue(state, value, parsed.spec);
+        if (state.error != nil) {
+          break;
+        }
+        parts.push(rendered);
+      }
+    } else if (c == "}") {
+      if (_charAt(state, state.pos + 1) == "}") {
+        parts.push("}");
+        state.pos = state.pos + 2;
+      } else {
+        _fail(state, "unmatched '}'");
+      }
+    } else {
+      parts.push(c);
+      state.pos = state.pos + 1;
+    }
+  }
+  if (state.error != nil) {
+    return {ok: false, value: nil, error: state.error};
+  }
+  return {ok: true, value: parts.join(""), error: nil};
+}
+
+// --- public -----------------------------------------------------------------
+
+// Formats `template` with the positional `arguments` array. `{}` consumes the next
+// argument, `{0}` names one by index and `{{`/`}}` write a literal brace.
+/** Formats a template with positional arguments; an invalid template raises. */
+@MustUse
+fn format(template: string, arguments: array): string {
+  let result = _render(template, arguments, {}, false);
+  if (!result.ok) {
+    panic("std.fmt: " + result.error);
+  }
+  return result.value;
+}
+
+// The variadic form: `fmt("{} + {}", a, b)` is `format("{} + {}", [a, b])`.
+/** Formats a template with variadic positional arguments. */
+@MustUse
+fn fmt(template: string, rest: any...): string {
+  return format(template, rest);
+}
+
+// Formats `template` with the keys of `values` for `{name}` placeholders.
+/** Formats a template with named arguments; an invalid template raises. */
+@MustUse
+fn formatNamed(template: string, values: map): string {
+  let result = _render(template, [], values, true);
+  if (!result.ok) {
+    panic("std.fmt: " + result.error);
+  }
+  return result.value;
+}
+
+// Formats without raising: the result is `{ok, value, error}`, where `error`
+// is the reason text on failure (or nil).
+/** Returns `{ok, value, error}` instead of raising on a bad template. */
+@MustUse
+fn tryFormat(template: string, arguments: array): map {
+  return _render(template, arguments, {}, false);
+}
+
+// The named counterpart of `tryFormat`.
+/** Returns `{ok, value, error}` for a named template. */
+@MustUse
+fn tryFormatNamed(template: string, values: map): map {
+  return _render(template, [], values, true);
+}

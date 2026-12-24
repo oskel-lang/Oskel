@@ -10,6 +10,21 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Five standard-library modules: `std.fmt`, `std.yaml`, `std.iter`,
+  `std.event` and `std.template`.** They are plain Oskel over the portable
+  primitive surface, so the development VM, `oskel build` and WebAssembly agree
+  by construction; each ships a VM test, a shared AOT/WebAssembly fixture and a
+  generated `docs/std` page. `std.fmt` is `{}`/`{0}`/`{name}` formatting with
+  fill/alignment/width/precision and `s`/`d`/`b`/`o`/`x`/`X`/`f`/`e`/`E`/`%`
+  types plus `tryFormat`/`tryFormatNamed`. `std.yaml` parses and renders the
+  YAML 1.2 core schema -- block and flow collections, quoted and block scalars,
+  anchors/aliases, the core tags and multi-document streams -- with a
+  non-raising `tryParse`. `std.iter` is a lazy, single-use `Iterator` with the
+  usual stages, terminals and infinite sources (`countFrom`, `repeat`, `cycle`,
+  `between`). `std.event` is an `Emitter` with `on`/`once`/`off`/`emit`,
+  snapshot semantics and an unsubscribe function. `std.template` renders text
+  templates with dotted paths, `if`/`unless`/`each`/`with` sections, `@index`
+  metadata and `upper`/`lower`/`trim`/`html`/`len` filters.
 - **A parameter's declared type is used where the chunk proves it.** A function
   whose signature is all `int`/`double` now has its parameters typed inside the
   body when a whole-chunk analysis can prove every call site passes that exact
