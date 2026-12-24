@@ -5776,6 +5776,19 @@ if(BUILD_TESTING)
         "-DOSKEL_EXPECTED_TRACE=f"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
 
+    # A fused method call (`xs.nope()`) must name the member's position, the
+    # one the VM reports, not the position of the call that consumed it. The
+    # helper parks the pair the fused site hands it and publishes it only on
+    # the member-refusal path.
+    add_test(NAME oskel.build_member_refusal_position
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_member_refusal_position"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_member_refusal.oskl"
+        "-DOSKEL_EXPECTED_EXIT=70"
+        "-DOSKEL_EXPECTED_MESSAGE=type 'array' has no member 'nope'"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
+
     # The source snippet must put the caret at the VM's display column, not its
     # byte column: the fixture puts a two-byte `é` before the failing call.
     add_test(NAME oskel.build_source_snippet
