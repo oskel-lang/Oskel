@@ -136,6 +136,19 @@ may change between minor versions.
   of the old refusal -- the IR image describes as many `RUNTIME_FUNCTION`
   entries as the bytecode one -- and `oskel.aot_unwind` runs its check once per
   emitter. On the reference fixture both images carry 133 entries.
+- **`std.image` and the Oskel `capture_ui_screenshots`.** `std.image` encodes a
+  bitmap map as a PNG (8-bit RGBA, colour type 6, `zlib` from `std.compress`)
+  and a frame list as an animated GIF89a (per-frame median-cut palette over
+  15-bit buckets, local colour tables, `NETSCAPE` loop), so the standard
+  library can write the screenshots the repository commits. The display-list
+  renderer of `tools/capture_ui_screenshots` is now an `oskelp` project that
+  paints through `std.internal.skia_ui` and encodes through `std.image`, with a
+  hosted `render_main` image for the GIF frames; `tools/capture_ui_screenshots.cmake`
+  builds the UI bundle, the renderer and runs the tool. The Python script,
+  `skia-python` and Pillow are gone. The committed images stay pixel-identical;
+  the bytes differ because the PNG and GIF encoders are the standard library's,
+  not Pillow's. `tests/172_std_image.oskl` pins the encoders (it decodes the
+  GIF back) and `tests/native_build_image.oskl` pins the VM/AOT/WASM parity.
 - **arm64 Mach-O data references and the `-r` merge.** The arm64 object writer
   emits the writable block (`__data` and one local `oskel_data`) and describes
   a reference with `ARM64_RELOC_PAGE21`/`PAGEOFF12`, and the linker resolves

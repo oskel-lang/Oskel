@@ -1699,16 +1699,15 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     HTTP registry server and its trust model (TLS transport, signatures, who
     may publish); `publish`/`yank` deliberately write only a local directory
     until that is decided.
-55. **[P2]** Move the two remaining `tools/*.py` development scripts to
-    Oskel. `backlog_numbers`, `backlog_dashboard`, `gen_unicode_case` and
-    `prepare_ui_deps` already are (`docs/tooling-migration.md`), and each of
-    the leftovers waits on a capability rather than on the rewrite itself:
-    `capture_ui_screenshots.py` renders with `skia-python`/Pillow by design and
-    needs the Skia shim plus a GIF encoder (a `std.image` module) to stop doing
-    that; and `capture_browser_screenshot.py` needs `std.os.process` to spawn
-    and kill a child process group (Xvfb, openbox, Chromium) and a static file
-    server, neither of which exists on every engine today. Unblocks with
-    `std.image` and the spawn/static-server primitives, in that order.
+
+55. **[P2]** Move the last `tools/*.py` development script to Oskel.
+    `backlog_numbers`, `backlog_dashboard`, `gen_unicode_case`,
+    `prepare_ui_deps` and `capture_ui_screenshots` already are
+    (`docs/tooling-migration.md`). `capture_browser_screenshot.py` starts
+    Xvfb, openbox and Chromium as long-lived child processes, finds the window
+    and kills the process group; `std.os.process` has no spawn/kill primitive.
+    `std.http.server` now covers the static-server half, so it unblocks with a
+    spawn/kill primitive that every engine the module claims can provide.
 
 54. **[P3]** The display list has no layer or cache hint, so a renderer
     repaints every command in the damaged rectangle even when only one

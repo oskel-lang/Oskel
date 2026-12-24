@@ -1,0 +1,175 @@
+/**
+ * `capture_ui_screenshots` regenerates the `std.ui` example screenshots and
+ * the animated GIFs.
+ *
+ * The display-list renderer runs an example with `--dump`, paints the printed
+ * display list with the Skia backend the engine ships (`std.internal.skia_ui`)
+ * and encodes the pixels with `std.image`. The Skia half lives in
+ * `render_main.oskl`, which `tools/capture_ui_screenshots.cmake` builds as a
+ * hosted image; this program starts that image for every screenshot, so the
+ * argument parser, the stub builder and the native renderer keep working on
+ * an engine built without the UI bundle.
+ *
+ * `--renderer native` captures a real X11 window under Xvfb instead, exactly
+ * as the Python helper did.
+ */
+
+import std.fs as fs;
+import std.fs.dir as dir;
+import std.json as json;
+import std.os.process as proc;
+import std.path as path;
+import capture_ui_screenshots.dump as dump;
+import capture_ui_screenshots.plan as plan;
+import capture_ui_screenshots.window as window_capture;
+
+fn say(message: string): void {
+  print("[screenshots] " + message);
+}
+
+fn _root(): string {
+  let configured = proc.envOr("OSKEL_REPO_ROOT", "");
+  if (configured != "") {
+    return dir.abspath(configured);
+  }
+  return dir.currentDir();
+}
+
+fn _source(root: string, name: string): string {
+  return path.join(root, "tools/capture_ui_screenshots/src/"
+  + "capture_ui_screenshots/" + name);
+}
+
+fn _buildEngine(root: string, buildDir: string, options: map): void {
+  let oskel = path.join(buildDir, "oskel");
+  if (fs.exists(oskel) || options.noBuild) {
+    if (!fs.exists(oskel)) {
+      panic("capture_ui_screenshots: " + oskel
+      + " is missing and --no-build was given");
+    }
+    return;
+  }
+  let cmake = proc.envOr("CMAKE", "cmake");
+  if (!fs.exists(path.join(buildDir, "CMakeCache.txt"))) {
+    let configure = [cmake, "-S", root, "-B", buildDir,
+    "-DCMAKE_BUILD_TYPE=Release"];
+    if (proc.exec("ninja --version > /dev/null 2>&1") == 0) {
+      configure.push("-G");
+      configure.push("Ninja");
+    }
+    if (proc.exec(plan.shellLine(configure)) != 0) {
+      panic("capture_ui_screenshots: the engine configure failed");
+    }
+  }
+  let jobs = proc.envOr("OSKEL_JOBS", "4");
+  let build = [cmake, "--build", buildDir, "--target", "oskel",
+  "--parallel", jobs];
+  if (proc.exec(plan.shellLine(build)) != 0) {
+    panic("capture_ui_screenshots: building oskel failed");
+  }
+}
+
+fn _renderer(root: string): string {
+  let configured = proc.envOr("OSKEL_UI_RENDERER", "");
+  if (configured != "") {
+    return configured;
+  }
+  let candidate = path.join(root, "build-ui/render_main");
+  if (!fs.exists(candidate)) {
+    panic("capture_ui_screenshots: " + candidate + " is missing; run "
+    + "`cmake -P tools/capture_ui_screenshots.cmake` or set OSKEL_UI_RENDERER");
+  }
+  return candidate;
+}
+
+fn _render(renderer: string, parts: array): void {
+  let argv = [renderer];
+  for part in parts {
+    argv.push(part);
+  }
+  let status = proc.exec(plan.shellLine(argv));
+  if (status != 0) {
+    panic("capture_ui_screenshots: the renderer exited " + str(status));
+  }
+}
+
+fn _capturePngs(root: string, oskel: string, options: map): void {
+  let stubs = dump.ensureStub(root);
+  let renderer = _renderer(root);
+  let directory = path.join(root, ".tools/screenshot-stubs");
+  for item in plan.selected(options) {
+    let document = dump.dump(oskel, root, item.source, stubs, []);
+    let documentPath = path.join(directory, "document.json");
+    fs.writeText(documentPath, json.stringify(document));
+    let output = path.join(root, item.output);
+    dir.makePath(path.dirname(output));
+    _render(renderer, [output, "1", documentPath]);
+    say("wrote " + item.output + " (" + str(document.width) + "x"
+    + str(document.height) + ")");
+  }
+}
+
+fn _captureGifs(root: string, oskel: string, options: map): void {
+  let stubs = dump.ensureStub(root);
+  let renderer = _renderer(root);
+  let directory = path.join(root, ".tools/screenshot-stubs");
+  let animations = plan.gifs();
+  for name in animations {
+    if (len(options.only) > 0 && !options.only.contains(name)) {
+      continue;
+    }
+    let animation = animations[name];
+    let parts = ["--gif", path.join(root, animation.output), "80"];
+    var index = 0;
+    for offset in animation.offsets {
+      let document = dump.dump(oskel, root, animation.source, stubs,
+      [str(offset)]);
+      let documentPath = path.join(directory, "frame-" + str(index) + ".json");
+      fs.writeText(documentPath, json.stringify(document));
+      parts.push(documentPath);
+      index = index + 1;
+    }
+    dir.makePath(path.dirname(path.join(root, animation.output)));
+    _render(renderer, parts);
+    say("wrote " + animation.output + " (" + str(len(animation.offsets))
+    + " frames)");
+  }
+}
+
+fn run(options: map): void {
+  let root = _root();
+  if (options.renderer == "native") {
+    window_capture.capture(root, path.join(root, "build-ui"), options);
+    return;
+  }
+  var buildDir = options.buildDir;
+  if (buildDir == "") {
+    buildDir = path.join(root, "build");
+  }
+  _buildEngine(root, buildDir, options);
+  let oskel = path.join(buildDir, "oskel");
+  _capturePngs(root, oskel, options);
+  if (options.gif) {
+    _captureGifs(root, oskel, options);
+  }
+}
+
+fn main(): void {
+  let parsed = pcall(() => plan.parseArgs(args()));
+  if (!parsed.ok) {
+    eprint(parsed.error.message + "\n");
+    exit(2);
+  }
+  let options = parsed.value;
+  if (options.help) {
+    print(plan.helpText());
+    exit(0);
+  }
+  let result = pcall(() => run(options));
+  if (!result.ok) {
+    eprint(result.error.message + "\n");
+    exit(1);
+  }
+}
+
+main();

@@ -1,0 +1,326 @@
+// `std.image` writes a PNG and a GIF without a host library. The test decodes
+// both formats back with its own reader: the PNG half inflates the IDAT chunk
+// and checks the scanlines, the GIF half decodes the LZW stream and checks the
+// palette indices, so an encoder that emits a plausible header but wrong
+// pixels fails here.
+
+import std.compress as compress;
+import std.hash as hash;
+import std.image as image;
+
+fn u32be(bytes: array, at: int): int {
+  return (bytes[at] << 24) | (bytes[at + 1] << 16) | (bytes[at + 2] << 8) |
+  bytes[at + 3];
+}
+
+fn u16le(bytes: array, at: int): int {
+  return bytes[at] | (bytes[at + 1] << 8);
+}
+
+fn ascii(bytes: array, at: int, count: int): string {
+  var out = "";
+  var i = 0;
+  while (i < count) {
+    out = out + chr(bytes[at + i]);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn chunk(bytes: array, name: string): array {
+  var at = 8;
+  while (at + 12 <= len(bytes)) {
+    let length = u32be(bytes, at);
+    let kind = ascii(bytes, at + 4, 4);
+    let data = [];
+    var i = 0;
+    while (i < length) {
+      data[len(data)] = bytes[at + 8 + i];
+      i = i + 1;
+    }
+    let covered = [];
+    for b in asciiBytes(kind) {
+      covered[len(covered)] = b;
+    }
+    for b in data {
+      covered[len(covered)] = b;
+    }
+    if (hash.crc32(covered) != u32be(bytes, at + 8 + length)) {
+      panic("bad CRC in " + kind);
+    }
+    if (kind == name) {
+      return data;
+    }
+    at = at + 12 + length;
+  }
+  panic("missing chunk " + name);
+  return [];
+}
+
+fn asciiBytes(text: string): array {
+  let out = [];
+  for ch in text {
+    out[len(out)] = ord(ch);
+  }
+  return out;
+}
+
+fn pngCheck(): void {
+  let pixels = [0xFF102030, 0xFF405060, 0x80FFFFFF, 0xFF00FF00];
+  let png = image.pngBytes(image.bitmap(2, 2, pixels));
+  if (png[0] != 0x89 || ascii(png, 1, 3) != "PNG") {
+    panic("bad signature");
+  }
+  let header = chunk(png, "IHDR");
+  if (u32be(header, 0) != 2 || u32be(header, 4) != 2) {
+    panic("bad size");
+  }
+  if (header[8] != 8 || header[9] != 6) {
+    panic("bad pixel format");
+  }
+  let raw = compress.zlibDecode(chunk(png, "IDAT"));
+  if (len(raw) != 2 * (1 + 2 * 4)) {
+    panic("bad scanline length " + str(len(raw)));
+  }
+  if (raw[0] != 0 || raw[9] != 0) {
+    panic("bad filter byte");
+  }
+  // Pixel 0 is 0x102030 with alpha 0xFF, stored as RGBA.
+  let expected = [0x10, 0x20, 0x30, 0xFF, 0x40, 0x50, 0x60, 0xFF];
+  var i = 0;
+  while (i < 8) {
+    if (raw[1 + i] != expected[i]) {
+      panic("bad pixel byte " + str(i) + ": " + str(raw[1 + i]));
+    }
+    i = i + 1;
+  }
+  // The third pixel is translucent; its alpha survives the round trip.
+  if (raw[13] != 0x80) {
+    panic("bad alpha " + str(raw[13]));
+  }
+}
+
+// GIF: walk the blocks, decode the first frame's LZW stream and answer
+// (palette, indices).
+fn gifFirstFrame(bytes: array): map {
+  if (ascii(bytes, 0, 6) != "GIF89a") {
+    panic("bad GIF signature");
+  }
+  let width = u16le(bytes, 6);
+  let height = u16le(bytes, 8);
+  let packed = bytes[10];
+  var at = 13;
+  if ((packed & 0x80) != 0) {
+    at = at + 3 * (1 << ((packed & 7) + 1));
+  }
+  while (at < len(bytes)) {
+    let marker = bytes[at];
+    if (marker == 0x3B) {
+      break;
+    }
+    if (marker == 0x21) {
+      at = at + 2;
+      while (bytes[at] != 0) {
+        at = at + 1 + bytes[at];
+      }
+      at = at + 1;
+      continue;
+    }
+    if (marker != 0x2C) {
+      panic("unexpected GIF block " + str(marker));
+    }
+    at = at + 10;
+    let framePacked = bytes[at - 1];
+    let bits = (framePacked & 7) + 1;
+    let palette = [];
+    if ((framePacked & 0x80) != 0) {
+      var i = 0;
+      while (i < (1 << bits)) {
+        palette[len(palette)] = (bytes[at] << 16) | (bytes[at + 1] << 8) |
+        bytes[at + 2];
+        at = at + 3;
+        i = i + 1;
+      }
+    }
+    let minCodeSize = bytes[at];
+    at = at + 1;
+    let data = [];
+    while (bytes[at] != 0) {
+      let count = bytes[at];
+      var i = 0;
+      while (i < count) {
+        data[len(data)] = bytes[at + 1 + i];
+        i = i + 1;
+      }
+      at = at + 1 + count;
+    }
+    return {width: width, height: height, palette: palette,
+      minCodeSize: minCodeSize, data: data};
+  }
+  panic("no GIF frame");
+  return {};
+}
+
+fn lzwDecode(minCodeSize: int, data: array): array {
+  let clear = 1 << minCodeSize;
+  let stop = clear + 1;
+  var codeSize = minCodeSize + 1;
+  var next = stop + 1;
+  let table = [];
+  var i = 0;
+  while (i < clear) {
+    table[len(table)] = [i];
+    i = i + 1;
+  }
+  table[len(table)] = [];
+  table[len(table)] = [];
+  let out = [];
+  var bit = 0;
+  var previous = [];
+  var fresh = true;
+  while (true) {
+    var code = 0;
+    var b = 0;
+    while (b < codeSize) {
+      let byteAt = bit >> 3;
+      if (byteAt >= len(data)) {
+        return out;
+      }
+      let value = (data[byteAt] >> (bit & 7)) & 1;
+      code = code | (value << b);
+      bit = bit + 1;
+      b = b + 1;
+    }
+    if (code == clear) {
+      codeSize = minCodeSize + 1;
+      next = stop + 1;
+      while (len(table) > stop + 1) {
+        table.pop();
+      }
+      previous = [];
+      fresh = true;
+      continue;
+    }
+    if (code == stop) {
+      break;
+    }
+    var entry = [];
+    if (code < len(table)) {
+      entry = table[code];
+    } else if (code == len(table) && len(previous) > 0) {
+      entry = previous.concat([previous[0]]);
+    } else {
+      panic("bad LZW code " + str(code));
+    }
+    for value in entry {
+      out[len(out)] = value;
+    }
+    if (len(previous) > 0 && next < 4096) {
+      table[len(table)] = previous.concat([entry[0]]);
+      next = next + 1;
+      // The decoder builds one entry behind the encoder, so it widens as
+      // soon as the next code reaches the limit, not after passing it.
+      if (next >= (1 << codeSize) && codeSize < 12) {
+        codeSize = codeSize + 1;
+      }
+    }
+    previous = entry;
+    fresh = false;
+  }
+  return out;
+}
+
+fn gifCheck(): void {
+  let pixels = [0xFF000000, 0xFFFF0000, 0xFF00FF00, 0xFF0000FF];
+  let frame = image.bitmap(2, 2, pixels);
+  let gif = image.gifBytes([frame, frame], 80);
+  let decoded = gifFirstFrame(gif);
+  if (decoded.width != 2 || decoded.height != 2) {
+    panic("bad GIF size");
+  }
+  let indices = lzwDecode(decoded.minCodeSize, decoded.data);
+  if (len(indices) != 4) {
+    panic("bad GIF pixel count " + str(len(indices)));
+  }
+  var i = 0;
+  while (i < 4) {
+    let expected = pixels[i] & 0xFFFFFF;
+    if (decoded.palette[indices[i]] != expected) {
+      panic("bad GIF pixel " + str(i));
+    }
+    i = i + 1;
+  }
+  // The animation carries the NETSCAPE loop block and a trailer.
+  if (gif[len(gif) - 1] != 0x3B) {
+    panic("missing GIF trailer");
+  }
+  var found = false;
+  var at = 0;
+  while (at + 11 < len(gif)) {
+    if (ascii(gif, at, 11) == "NETSCAPE2.0") {
+      found = true;
+    }
+    at = at + 1;
+  }
+  if (!found) {
+    panic("missing loop block");
+  }
+}
+
+fn gifManyColors(): void {
+  let pixels = [];
+  var y = 0;
+  while (y < 32) {
+    var x = 0;
+    while (x < 32) {
+      pixels[len(pixels)] = 0xFF000000 | (x * 8 << 16) | (y * 8 << 8) |
+      ((x + y) * 4);
+      x = x + 1;
+    }
+    y = y + 1;
+  }
+  let gif = image.gifBytes([image.bitmap(32, 32, pixels)], 80);
+  let decoded = gifFirstFrame(gif);
+  if (len(decoded.palette) > 256) {
+    panic("palette is too large");
+  }
+  let indices = lzwDecode(decoded.minCodeSize, decoded.data);
+  if (len(indices) != 1024) {
+    panic("bad quantized pixel count " + str(len(indices)));
+  }
+  var worst = 0;
+  var i = 0;
+  while (i < 1024) {
+    let got = decoded.palette[indices[i]];
+    let want = pixels[i] & 0xFFFFFF;
+    let dr = ((got >> 16) & 0xFF) - ((want >> 16) & 0xFF);
+    let dg = ((got >> 8) & 0xFF) - ((want >> 8) & 0xFF);
+    let db = (got & 0xFF) - (want & 0xFF);
+    let d = dr * dr + dg * dg + db * db;
+    if (d > worst) {
+      worst = d;
+    }
+    i = i + 1;
+  }
+  // 256 colours over a smooth 1024-colour ramp must stay close.
+  if (worst > 48 * 48 * 3) {
+    panic("quantization is too coarse: " + str(worst));
+  }
+}
+
+fn rejectsEmpty(): void {
+  let result = pcall(() => image.pngBytes(image.bitmap(2, 2, [])));
+  if (result.ok) {
+    panic("a short bitmap was accepted");
+  }
+  let empty = pcall(() => image.gifBytes([], 80));
+  if (empty.ok) {
+    panic("an empty GIF was accepted");
+  }
+}
+
+pngCheck();
+gifCheck();
+gifManyColors();
+rejectsEmpty();
+print("ok");

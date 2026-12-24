@@ -1,0 +1,496 @@
+/**
+ * Standard library: raster images without a host library.
+ *
+ * Imported as `import std.image;` (qualified: `std.image.pngBytes`),
+ * `import std.image.*;` (unqualified: `pngBytes`), `import std.image as img;`
+ * or `import { pngBytes, gifBytes } from std.image;`.
+ *
+ * A bitmap is a plain map, so the module adds no runtime type:
+ *
+ * ```
+ * { width: int, height: int, pixels: array }   // 0xAARRGGBB per pixel
+ * ```
+ *
+ * `pngBytes` encodes an 8-bit RGBA PNG (colour type 6, no interlacing) and
+ * `gifBytes` an animated GIF89a with one local palette per frame, 256-colour
+ * adaptive quantization and a NETSCAPE loop block. Both encoders are pure
+ * Oskel over `std.compress` and `std.hash`, so the VM, `oskel build` and
+ * WebAssembly produce the same bytes. Writing the bytes to disk is the
+ * caller's job: a PNG or a GIF is binary and `std.fs` is a text API.
+ *
+ * The encoders are deliberately small: PNG uses the zlib encoder in
+ * `std.compress` and one filter byte per scanline (filter 0), and GIF uses the
+ * standard LZW with periodic clear codes. There is no decoder, no scaling and
+ * no alpha in GIF: a pixel is composited over black before it is quantized,
+ * which is what a screenshot needs and what keeps the encoder total.
+ */
+
+import std.compress as compress;
+import std.hash as hash;
+
+// --- byte helpers -----------------------------------------------------------
+
+fn _pushU16LE(out: array, value: int): void {
+  out[len(out)] = value & 0xFF;
+  out[len(out)] = (value >> 8) & 0xFF;
+}
+
+fn _pushU32BE(out: array, value: int): void {
+  out[len(out)] = (value >> 24) & 0xFF;
+  out[len(out)] = (value >> 16) & 0xFF;
+  out[len(out)] = (value >> 8) & 0xFF;
+  out[len(out)] = value & 0xFF;
+}
+
+fn _pushAscii(out: array, text: string): void {
+  for ch in text {
+    out[len(out)] = ord(ch) & 0xFF;
+  }
+}
+
+fn _alpha(pixel: int): int {
+  return (pixel >> 24) & 0xFF;
+}
+
+fn _red(pixel: int): int {
+  return (pixel >> 16) & 0xFF;
+}
+
+fn _green(pixel: int): int {
+  return (pixel >> 8) & 0xFF;
+}
+
+fn _blue(pixel: int): int {
+  return pixel & 0xFF;
+}
+
+fn _rgb(pixel: int): int {
+  return pixel & 0xFFFFFF;
+}
+
+/** Builds a bitmap map from its parts. */
+fn bitmap(width: int, height: int, pixels: array): map {
+  return {width: width, height: height, pixels: pixels};
+}
+
+// Skia hands back BGRA bytes in read order, one `int` per channel. Packing
+// them as 0xAARRGGBB keeps the rest of the module independent of the source
+// layout.
+/** Packs BGRA bytes (Skia's readback order) into a bitmap. */
+fn fromBgra(width: int, height: int, bytes: array): map {
+  let pixels = [];
+  var at = 0;
+  while (at + 3 < len(bytes)) {
+    let b = bytes[at];
+    let g = bytes[at + 1];
+    let r = bytes[at + 2];
+    let a = bytes[at + 3];
+    pixels[len(pixels)] = (a << 24) | (r << 16) | (g << 8) | b;
+    at = at + 4;
+  }
+  return bitmap(width, height, pixels);
+}
+
+// --- PNG --------------------------------------------------------------------
+
+fn _pngChunk(out: array, kind: string, data: array): void {
+  _pushU32BE(out, len(data));
+  let start = len(out);
+  _pushAscii(out, kind);
+  for byte in data {
+    out[len(out)] = byte;
+  }
+  // CRC over the type and the payload; the four-byte length is excluded.
+  let covered = [];
+  var index = start;
+  while (index < len(out)) {
+    covered[len(covered)] = out[index];
+    index = index + 1;
+  }
+  _pushU32BE(out, hash.crc32(covered));
+}
+
+/** Encodes a bitmap as the bytes of an RGBA PNG file. */
+fn pngBytes(image: map): array {
+  let width = int(image.width);
+  let height = int(image.height);
+  let pixels = image.pixels;
+  if (width <= 0 || height <= 0 || len(pixels) != width * height) {
+    panic("std.image: a bitmap needs width * height pixels");
+  }
+  let raw = [];
+  var y = 0;
+  while (y < height) {
+    raw[len(raw)] = 0;
+    var x = 0;
+    while (x < width) {
+      let pixel = pixels[y * width + x];
+      raw[len(raw)] = _red(pixel);
+      raw[len(raw)] = _green(pixel);
+      raw[len(raw)] = _blue(pixel);
+      raw[len(raw)] = _alpha(pixel);
+      x = x + 1;
+    }
+    y = y + 1;
+  }
+  let out = [];
+  out[len(out)] = 0x89;
+  _pushAscii(out, "PNG\r\n");
+  out[len(out)] = 0x1A;
+  out[len(out)] = 0x0A;
+  let header = [];
+  _pushU32BE(header, width);
+  _pushU32BE(header, height);
+  header[len(header)] = 8;
+  header[len(header)] = 6;
+  header[len(header)] = 0;
+  header[len(header)] = 0;
+  header[len(header)] = 0;
+  _pngChunk(out, "IHDR", header);
+  _pngChunk(out, "IDAT", compress.zlibEncode(raw));
+  _pngChunk(out, "IEND", []);
+  return out;
+}
+
+// --- GIF --------------------------------------------------------------------
+
+// A frame's palette: up to 256 0xRRGGBB entries, padded to a power of two,
+// and the index of every pixel. The padding is a repeat of the last entry so
+// the file stays valid when the table size is rounded up.
+fn _bucketKey(rgb: int): int {
+  return ((_red(rgb) >> 3) << 10) | ((_green(rgb) >> 3) << 5)
+  | (_blue(rgb) >> 3);
+}
+
+// The palette is built over 15-bit buckets, not raw colours: a frame has up
+// to a few hundred thousand pixels but at most 32768 buckets, which is what
+// keeps the median cut affordable. The bucket's average colour is the entry
+// the cut sorts, and its pixel count is the weight.
+fn _quantize(image: map, limit: int): map {
+  let pixels = image.pixels;
+  let buckets = {};
+  for pixel in pixels {
+    let key = _bucketKey(pixel);
+    let bucket = buckets[key];
+    if (bucket == nil) {
+      buckets[key] = {count: 1, r: _red(pixel), g: _green(pixel),
+        b: _blue(pixel)};
+    } else {
+      bucket.count = bucket.count + 1;
+      bucket.r = bucket.r + _red(pixel);
+      bucket.g = bucket.g + _green(pixel);
+      bucket.b = bucket.b + _blue(pixel);
+    }
+  }
+  let counts = {};
+  let order = [];
+  for key in buckets {
+    let bucket = buckets[key];
+    let color = ((bucket.r / bucket.count) << 16)
+    | ((bucket.g / bucket.count) << 8) | (bucket.b / bucket.count);
+    counts[color] = bucket.count;
+    order[len(order)] = color;
+  }
+  // A map's iteration order is not part of the language, and the palette (and
+  // therefore the encoded GIF) must not depend on it.
+  order.sort();
+  var palette = [];
+  if (len(order) <= limit) {
+    for key in order {
+      palette[len(palette)] = key;
+    }
+  } else {
+    palette = _medianCut(order, counts, limit);
+  }
+  if (len(palette) == 0) {
+    palette[len(palette)] = 0;
+  }
+  var bits = 1;
+  while (1 << bits < len(palette)) {
+    bits = bits + 1;
+  }
+  let size = 1 << bits;
+  while (len(palette) < size) {
+    palette[len(palette)] = palette[len(palette) - 1];
+  }
+  // A 5-5-5 cell caches the nearest palette entry, so the per-pixel loop is
+  // one table lookup rather than a 256-entry search.
+  let cells = {};
+  let indices = [];
+  for pixel in pixels {
+    let key = _rgb(pixel);
+    let cell = _bucketKey(key);
+    if (cells[cell] == nil) {
+      cells[cell] = _nearest(palette, key);
+    }
+    indices[len(indices)] = cells[cell];
+  }
+  return {palette: palette, bits: bits, indices: indices};
+}
+
+fn _channel(rgb: int, channel: int): int {
+  if (channel == 0) {
+    return _red(rgb);
+  }
+  if (channel == 1) {
+    return _green(rgb);
+  }
+  return _blue(rgb);
+}
+
+fn _range(box: array, channel: int): int {
+  var low = 255;
+  var high = 0;
+  for item in box {
+    let value = _channel(item.color, channel);
+    if (value < low) {
+      low = value;
+    }
+    if (value > high) {
+      high = value;
+    }
+  }
+  return high - low;
+}
+
+fn _population(box: array): int {
+  var total = 0;
+  for item in box {
+    total = total + item.count;
+  }
+  return total;
+}
+
+fn _medianCut(colors: array, counts: map, limit: int): array {
+  let items = [];
+  for color in colors {
+    items[len(items)] = {color: color, count: counts[color]};
+  }
+  let boxes = [items];
+  while (len(boxes) < limit) {
+    var target = -1;
+    var best = 0;
+    var channel = 0;
+    var index = 0;
+    for box in boxes {
+      if (len(box) > 1) {
+        var widest = 0;
+        var which = 0;
+        var c = 0;
+        while (c < 3) {
+          let span = _range(box, c);
+          if (span > widest) {
+            widest = span;
+            which = c;
+          }
+          c = c + 1;
+        }
+        if (widest > 0) {
+          let score = widest * _population(box);
+          if (score > best) {
+            best = score;
+            target = index;
+            channel = which;
+          }
+        }
+      }
+      index = index + 1;
+    }
+    if (target < 0) {
+      break;
+    }
+    let box = boxes[target];
+    let ch = channel;
+    let sorted = box.sorted((a, b) => _channel(a.color, ch) < _channel(b.color, ch));
+    let half = _population(box) / 2;
+    var acc = 0;
+    var split = 1;
+    var at = 0;
+    while (at < len(sorted) - 1) {
+      acc = acc + sorted[at].count;
+      at = at + 1;
+      if (acc >= half) {
+        split = at;
+        break;
+      }
+    }
+    let left = [];
+    let right = [];
+    var i = 0;
+    while (i < len(sorted)) {
+      if (i < split) {
+        left[len(left)] = sorted[i];
+      } else {
+        right[len(right)] = sorted[i];
+      }
+      i = i + 1;
+    }
+    boxes[target] = left;
+    boxes[len(boxes)] = right;
+  }
+  let palette = [];
+  for box in boxes {
+    var r = 0;
+    var g = 0;
+    var b = 0;
+    var total = 0;
+    for item in box {
+      let count = item.count;
+      r = r + _red(item.color) * count;
+      g = g + _green(item.color) * count;
+      b = b + _blue(item.color) * count;
+      total = total + count;
+    }
+    if (total == 0) {
+      total = 1;
+    }
+    palette[len(palette)] = ((r / total) << 16) | ((g / total) << 8) | (b / total);
+  }
+  return palette;
+}
+
+fn _nearest(palette: array, color: int): int {
+  var best = 0;
+  var distance = 1 << 30;
+  var index = 0;
+  for entry in palette {
+    let dr = _red(entry) - _red(color);
+    let dg = _green(entry) - _green(color);
+    let db = _blue(entry) - _blue(color);
+    let value = dr * dr + dg * dg + db * db;
+    if (value < distance) {
+      distance = value;
+      best = index;
+    }
+    index = index + 1;
+  }
+  return best;
+}
+
+fn _emitCode(state: map, code: int): void {
+  state.buffer = state.buffer | (code << state.bits);
+  state.bits = state.bits + state.codeSize;
+  while (state.bits >= 8) {
+    state.out[len(state.out)] = state.buffer & 0xFF;
+    state.buffer = state.buffer >> 8;
+    state.bits = state.bits - 8;
+  }
+}
+
+fn _lzw(indices: array, minCodeSize: int): array {
+  let clear = 1 << minCodeSize;
+  let stop = clear + 1;
+  let state = {out: [], buffer: 0, bits: 0, codeSize: minCodeSize + 1};
+  let table = {};
+  var next = stop + 1;
+  _emitCode(state, clear);
+  if (len(indices) == 0) {
+    _emitCode(state, stop);
+  } else {
+    var prefix = indices[0];
+    var at = 1;
+    while (at < len(indices)) {
+      let value = indices[at];
+      let key = prefix * 256 + value;
+      if (table[key] != nil) {
+        prefix = table[key];
+      } else {
+        _emitCode(state, prefix);
+        if (next < 4096) {
+          table[key] = next;
+          next = next + 1;
+          if (next > (1 << state.codeSize) && state.codeSize < 12) {
+            state.codeSize = state.codeSize + 1;
+          }
+        } else {
+          _emitCode(state, clear);
+          table.clear();
+          state.codeSize = minCodeSize + 1;
+          next = stop + 1;
+        }
+        prefix = value;
+      }
+      at = at + 1;
+    }
+    _emitCode(state, prefix);
+    _emitCode(state, stop);
+  }
+  if (state.bits > 0) {
+    state.out[len(state.out)] = state.buffer & 0xFF;
+  }
+  return state.out;
+}
+
+fn _gifFrame(out: array, image: map, delayMs: int): void {
+  let quantized = _quantize(image, 256);
+  let palette = quantized.palette;
+  let bits = int(quantized.bits);
+  // Graphic control extension: disposal "restore to background", the delay in
+  // centiseconds and no transparent index.
+  out[len(out)] = 0x21;
+  out[len(out)] = 0xF9;
+  out[len(out)] = 0x04;
+  out[len(out)] = 0x08;
+  _pushU16LE(out, int((delayMs + 5) / 10));
+  out[len(out)] = 0x00;
+  out[len(out)] = 0x00;
+  // Image descriptor with a local colour table.
+  out[len(out)] = 0x2C;
+  _pushU16LE(out, 0);
+  _pushU16LE(out, 0);
+  _pushU16LE(out, int(image.width));
+  _pushU16LE(out, int(image.height));
+  out[len(out)] = 0x80 | (bits - 1);
+  var index = 0;
+  while (index < len(palette)) {
+    let color = palette[index];
+    out[len(out)] = _red(color);
+    out[len(out)] = _green(color);
+    out[len(out)] = _blue(color);
+    index = index + 1;
+  }
+  let minCodeSize = bits < 2 ? 2 : bits;
+  out[len(out)] = minCodeSize;
+  let data = _lzw(quantized.indices, minCodeSize);
+  var at = 0;
+  while (at < len(data)) {
+    let count = len(data) - at < 255 ? len(data) - at : 255;
+    out[len(out)] = count;
+    var i = 0;
+    while (i < count) {
+      out[len(out)] = data[at + i];
+      i = i + 1;
+    }
+    at = at + count;
+  }
+  out[len(out)] = 0;
+}
+
+/** Encodes frames as the bytes of an animated GIF89a file. */
+fn gifBytes(frames: array, delayMs: int): array {
+  if (len(frames) == 0) {
+    panic("std.image: a GIF needs at least one frame");
+  }
+  let first = frames[0];
+  let out = [];
+  _pushAscii(out, "GIF89a");
+  _pushU16LE(out, int(first.width));
+  _pushU16LE(out, int(first.height));
+  out[len(out)] = 0x00;
+  out[len(out)] = 0x00;
+  out[len(out)] = 0x00;
+  // NETSCAPE2.0 loop block: repeat forever.
+  out[len(out)] = 0x21;
+  out[len(out)] = 0xFF;
+  out[len(out)] = 0x0B;
+  _pushAscii(out, "NETSCAPE2.0");
+  out[len(out)] = 0x03;
+  out[len(out)] = 0x01;
+  _pushU16LE(out, 0);
+  out[len(out)] = 0x00;
+  for frame in frames {
+    _gifFrame(out, frame, delayMs);
+  }
+  out[len(out)] = 0x3B;
+  return out;
+}
