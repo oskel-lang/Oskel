@@ -1602,6 +1602,20 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     and the value, and then by fixing the lift or the `promote` pass it flags.
     `tests/ir_emitter.cmake` and `lower_test` are where the correction is
     pinned.
+    The macOS x86-64 job carries the same signature in three places, and the
+    Linux runner only differs by luck: `std_docs` dies with
+    `oskeldoc --out failed (Segmentation fault)` (`oskeldoc` is itself a hosted
+    image built by the IR emitter, and `oskeldoc.end_to_end`, which renders one
+    file, passes), `oskel.build_hosted_http_server` fails as above and
+    `oskel.build_hosted_http_tls` reports
+    `tests/170_std_http_server.oskl:866:48: cannot cast '.' to 'int'` inside
+    `serveNTimeout`. Naming them here is not a claim that one root cause
+    produces all three -- the two loopback ones run the same `serveN` shape over
+    a socket, which is where a stale slot would first be visible, but the
+    `oskeldoc` crash is a separate program and has not been traced. They are
+    listed together because one verifier, and then one fix, is what should make
+    all of them disappear; if the fix leaves one standing, that one gets its own
+    item with its own evidence.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
