@@ -166,6 +166,46 @@ static void test_mov_imm() {
   checkBytes("mov rax, -1", g4, "48C7C0FFFFFFFF");
 }
 
+static void test_stack_probe() {
+  // A frame of one page or less is one `sub rsp`, and every target keeps it:
+  // the guard page below the committed region still catches it.
+  CodeGen smallWin(Target::winX64());
+  smallWin.subRsp(4096);
+  checkBytes("win sub rsp 4096 (no probe)", smallWin, "4881EC00100000");
+  CodeGen smallLin(Target::linuxX64());
+  smallLin.subRsp(240);
+  checkBytes("linux sub rsp 240", smallLin, "4881ECF0000000");
+  // A larger frame touches each page on the way down: `sub rsp, 4096` plus
+  // `mov byte [rsp], 0`, once per page, then the remainder.
+  CodeGen win(Target::winX64());
+  win.subRsp(12288);
+  checkBytes("win sub rsp 12288 probes three pages", win,
+             "4881EC00100000C6042400"
+             "4881EC00100000C6042400"
+             "4881EC00100000C6042400");
+  // Linux grows the stack on any access inside the mapping, so the same frame
+  // is one subtraction and the image keeps its bytes.
+  CodeGen lin(Target::linuxX64());
+  lin.subRsp(12288);
+  checkBytes("linux sub rsp 12288 (no probe)", lin, "4881EC00300000");
+  // The tail is the partial page, and it is touched too: 41624 is ten pages
+  // and 664 bytes, and the last write lands on the frame's own bottom slot.
+  CodeGen tail(Target::winX64());
+  tail.subRsp(41624);
+  checkBytes("win sub rsp 41624 ends on the remainder", tail,
+             "4881EC00100000C6042400"
+             "4881EC00100000C6042400"
+             "4881EC00100000C6042400"
+             "4881EC00100000C6042400"
+             "4881EC00100000C6042400"
+             "4881EC00100000C6042400"
+             "4881EC00100000C6042400"
+             "4881EC00100000C6042400"
+             "4881EC00100000C6042400"
+             "4881EC00100000C6042400"
+             "4881EC98020000C6042400");
+}
+
 static void test_mov_reg_and_stack() {
   // mov rdi, rsi -> 48 89 F7
   CodeGen g;
@@ -1335,6 +1375,7 @@ int main() {
   test_bare_metal_instructions();
   test_mov_imm();
   test_mov_reg_and_stack();
+  test_stack_probe();
   test_memory_operands();
   test_alu();
   test_mov_reg32_and_mem32();
