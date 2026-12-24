@@ -397,12 +397,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     byte outside 0..255 fails with the VM's sentence), and `byteSlice` clamps
     both bounds and reuses `strSliceCopy`. The number-at-a-byte-offset pair
     (`parseIntAt`/`parseDoubleAt`, and their `...AtByte` spellings, which the
-    front end resolves to the canonical names) is **refused by name** --
-    `arm64: string method 'parseIntAt' is not lowered yet`, exit 65, pinned by
-    `oskel.build_rejects_arm64_parse_at` -- because the destination has no
-    scanner for a sign, digits, a fraction and an exponent yet; answering the
-    VM's `has no member` for a method the vocabulary implements would be a
-    divergence, not a gap. Two gaps remain outside the messages: a bound method
+    front end resolves to the canonical names) is lowered too: the numeric
+    prefix is scanned and copied into a NUL-terminated stack block that goes to
+    `strtoll`/`strtod`, with the VM's sentences and its `ERANGE` refusal
+    (see item 28 above). Two gaps remain outside the messages: a bound method
     **read as a value** (`var f = xs.push`) is refused with
     `type 'array' has no member 'push'` where the VM binds a closure, and
     `m.length = 2` used to be refused on a
@@ -558,7 +556,25 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     value and fused, so `sort`/`sorted`/`sum` and the five string accessors the
     fast path does not inline answer the VM's values, and a map *method* takes
     the type-tagged key while `m[1]` still canonicalises the literal one (§6
-    item 50, closed). Still open is the struct/callback/variadic half of the
+    item 50, closed). All five accessors are lowered here: `byteAt`,
+    `byteIndexOf` and `byteSlice` over the string's byte body with the VM's
+    clamping, and `parseIntAt`/`parseDoubleAt` by walking the numeric prefix
+    (`[+-]?digits[.digits][e[+-]digits]`, a `.` and an `e` only with a digit
+    behind them) into a NUL-terminated stack block and handing the slice to
+    `strtoll`/`strtod`, with the VM's `ERANGE`/non-finite refusal and its
+    out-of-range and no-number sentences. The pair and its sentences are
+    emitted only for a program that names one of them -- and `errno` is cleared
+    before each parse, because `strtoll`/`strtod` leave it alone on success and
+    an `ERANGE` from an earlier failure otherwise reads as this call's own.
+    One gap of the same family is still open: an arity failure caught by
+    `pcall` answers only the message's prefix (`len() expects 1 argument`,
+    without `, got 0`), because the arity sink hands the handler record the
+    first `write` and longjmps there while the body composes the count after
+    it -- stderr keeps the full sentence, the caught value does not. Unblocking
+    it means making the message one blob (the count is a compile-time constant
+    at every call site) or giving the record an inline buffer the body fills
+    before it longjmps. Still open is the
+    struct/callback/variadic half of the
     extern thunk (HFA, a small non-HFA struct in x0/x1, a larger one through
     memory or a hidden x8 `sret`, and `mmap(MAP_JIT)` plus
     `pthread_jit_write_protect_np` for a callback's executable page). The `-r` relocatable merge landed (the merge is

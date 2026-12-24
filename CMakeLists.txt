@@ -2588,19 +2588,6 @@ if(BUILD_TESTING)
       "-DOSKEL_BUILD_MODE=freestanding"
       "-DEXPECTED_MESSAGE=no freestanding backend for target aarch64-macos-aapcs64"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
-  # The number-at-a-byte-offset pair the string vocabulary carries has no arm64
-  # scanner yet, so the destination refuses it by name and exit 65 rather than
-  # answering the VM's "has no member" for a method that does exist. The message
-  # names the canonical spelling the front end resolved the call to.
-  add_test(NAME oskel.build_rejects_arm64_parse_at
-    COMMAND ${CMAKE_COMMAND}
-      "-DOSKEL_TEST_NAME=oskel.build_rejects_arm64_parse_at"
-      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/arm64_parse_at_gap.oskl"
-      "-DOSKEL_TARGET=aarch64-macos-aapcs64"
-      "-DOSKEL_BUILD_MODE=hosted"
-      "-DEXPECTED_MESSAGE=arm64: string method 'parseIntAt' is not lowered yet"
-      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
   # The execution gate is the arm64 macOS runner, the same way
   # `oskel.build_hosted_own_macos` is for the x86-64 image on an Intel one.
   # Both linkers are covered: the host C compiler (the default) and the
