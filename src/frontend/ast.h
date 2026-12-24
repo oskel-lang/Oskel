@@ -13,6 +13,7 @@
 
 struct Expr;
 struct Stmt;
+struct BlockStmt;
 struct Pattern;
 
 using ExprPtr = std::shared_ptr<Expr>;
@@ -622,14 +623,18 @@ struct CatchExpr {
 
 struct LambdaExpr {
   /**
-   * Always anonymous: `x => x * 2`, `(a, b) => a + b`, `() => { ... }`.
-   * Convention: `body` is always a BlockStmt. An expression-bodied lambda is
-   * desugared by the parser into a BlockStmt containing a single ReturnStmt,
-   * so evaluators only ever see statement bodies and an implicit "no return"
-   * yields nil. Named functions are declared with FnDeclStmt (`fn name() {}`).
+   * Always anonymous: `x => x * 2`, `(a, b) => a + b`, `() => { ... }`. An
+   * implicit "no return" yields nil. Named functions are declared with
+   * FnDeclStmt (`fn name() {}`).
    */
   std::vector<Param> params;
-  StmtPtr body;
+  /**
+   * Always a block: an expression body (`x => x * 2`) is desugared by the
+   * parser into a block holding a single `return`, so a compiler never has to
+   * ask which shape it got. Named functions are declared with FnDeclStmt
+   * (`fn name() {}`).
+   */
+  std::shared_ptr<BlockStmt> body;
   /**
    * Optional debug name, used only for diagnostics (a proto's name). The
    * parser sets it when it desugars a `class` method into a lambda, so a stack
@@ -1466,7 +1471,11 @@ inline void collectNodeChildren(Node& node, std::vector<ExprPtr>& exprs,
     pushChild(exprs, node.operand);
     pushChild(exprs, node.fallback);
   } else if constexpr (std::is_same_v<T, LambdaExpr>) {
-    pushChild(stmts, node.body);
+    // The body is a block, not a statement in a list of its own, so its
+    // statements move out here; the block itself owns nothing else.
+    if (node.body) {
+      for (StmtPtr& statement : node.body->stmts) pushChild(stmts, statement);
+    }
   } else if constexpr (std::is_same_v<T, ExprStmt>) {
     pushChild(exprs, node.expr);
   } else if constexpr (std::is_same_v<T, LetStmt>) {
@@ -1583,4 +1592,17 @@ StmtPtr makeStmt(T node, int line, int col) {
   stmt->line = line;
   stmt->col = col;
   return stmt;
+}
+
+/**
+ * The block a statement wraps, or null when the statement is not one. The
+ * aliasing constructor shares ownership with `stmt`, so the block lives exactly
+ * as long as the statement that holds it -- a class method's body can be handed
+ * to the lambda the parser synthesizes for it without a copy.
+ */
+inline std::shared_ptr<BlockStmt> asBlock(const StmtPtr& stmt) {
+  if (!stmt) return nullptr;
+  const auto* block = std::get_if<BlockStmt>(&stmt->node);
+  if (block == nullptr) return nullptr;
+  return std::shared_ptr<BlockStmt>(stmt, const_cast<BlockStmt*>(block));
 }

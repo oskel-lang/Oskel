@@ -610,7 +610,7 @@ class LintWalker {
               declare(param.name, expr->line, expr->col, false, false, true, false,
                       kindOfType(param.type));
             }
-            walkStmt(node.body);
+            for (const StmtPtr& statement : node.body->stmts) walkStmt(statement);
             popScope();
           }
           // LiteralExpr and YieldExpr are leaves.

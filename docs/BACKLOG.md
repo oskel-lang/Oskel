@@ -24,7 +24,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 0 | 14 | 0 |
 | 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 0 | 12 | 0 |
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
-| 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 5 | 1 | 3 | 6 |
+| 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
 | 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 11 | 2 | 51 | 20 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
 | 20 | Tooling and project | 0 | 0 | 5 | 1 | 30 | 6 |
-| | **Total** | **0** | **8** | **35** | **18** | **216** | **61** |
+| | **Total** | **0** | **8** | **34** | **18** | **217** | **60** |
 
 <!-- backlog-dashboard:end -->
 
@@ -75,9 +75,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
    parser never emits null; use a non-null pointer type.
 
 5. **[P2]** `StructField` and `StructLitEntry` are near-identical; unify them.
-
-6. **[P2]** `LambdaExpr::body` is always a `BlockStmt` but the type does not
-   guarantee it.
 
 7. **[P2]** `FnDeclStmt::body` is null for a native; `LetStmt::init` is null
    only for `var`; `ForStmt::init/condition/step` are nullable. Use

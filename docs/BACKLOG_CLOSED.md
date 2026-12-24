@@ -364,6 +364,23 @@ the ones that only ever had a one-line record.
    alternatives, the empty text (still a literal key, not "no key") and the null
    expression.
 
+6. **[P2]** `LambdaExpr::body` is always a `BlockStmt` but the type does not
+   guarantee it.
+
+   `LambdaExpr::body` is a `std::shared_ptr<BlockStmt>` now: the parser's
+   expression-body desugaring already built a block, so the compiler no longer
+   asks `std::get_if<BlockStmt>` and no `compileStmt` fallback exists for a
+   shape that could not occur -- `compileFunctionProto` and
+   `compileAsyncFunctionValue` take the block and call `compileBlockBody`
+   outright. `asBlock(stmt)` is the one conversion (an aliasing `shared_ptr`, so
+   the block a `FnDeclStmt` owns is shared with the lambda a `class` desugaring
+   builds for the same method, never copied); the iterative teardown moves a
+   lambda body's statements out through it, so a deep body still frees without
+   recursion, and `blockContainsAsync`/`blockContainsSuspension` answer the two
+   analyses that used to go through a `Stmt`. `compiler_test`'s
+   `testLambdaBodyIsAlwaysABlock` pins an expression body (one `return`), a
+   block body (its statements as written) and a class method's shared block.
+
 ### 5. JIT (`src/runtime/jit/jit.cpp`)
 
 8. **[P2]** `emitProto` computes `frameSize = 16 * (numRegs + numLocals +
@@ -1037,6 +1054,7 @@ numbers are stable and never reused.
 - #1 — The iterative teardown names every node's children in one place (`collectNodeChildren`), and a new variant alternative without a branch hits a `static_assert`. (closed).
 - #2 — `TypeRef` is a variant (absent | name | union | callback) with `nullable`/`typeArgs` as modifiers; `unionOf` folds `nil` and normalises an empty alternative list, and `testTypeRefIsAVariant` pins the three spellings. (closed).
 - #3 — `MapEntry`'s key is a variant of literal text and computed expression, built through `MapEntry::literal`/`computed`; a literal key is pure and carries no sub-expression. (closed).
+- #6 — `LambdaExpr::body` is a `BlockStmt` by type; `asBlock` is the one conversion and the compiler has no "is it a block?" branch left. (closed).
 
 ### 5. JIT (`src/runtime/jit/jit.cpp`)
 

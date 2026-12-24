@@ -178,6 +178,7 @@ bool isFutureMemberName(const std::string& name) {
 }
 
 bool stmtContainsAsync(const Stmt& stmt);
+bool blockContainsAsync(const BlockStmt& block);
 
 bool exprContainsAsync(const Expr& expr) {
   return std::visit(
@@ -254,7 +255,7 @@ bool exprContainsAsync(const Expr& expr) {
           return (node.operand && exprContainsAsync(*node.operand)) ||
                  (node.fallback && exprContainsAsync(*node.fallback));
         } else if constexpr (std::is_same_v<T, LambdaExpr>) {
-          return node.isAsync || (node.body && stmtContainsAsync(*node.body));
+          return node.isAsync || (node.body && blockContainsAsync(*node.body));
         } else if constexpr (std::is_same_v<T, MatchExpr>) {
           if (node.subject && exprContainsAsync(*node.subject)) return true;
           for (const MatchArm& arm : node.arms) {
@@ -270,6 +271,13 @@ bool exprContainsAsync(const Expr& expr) {
         }
       },
       expr.node);
+}
+
+bool blockContainsAsync(const BlockStmt& block) {
+  for (const StmtPtr& inner : block.stmts) {
+    if (inner && stmtContainsAsync(*inner)) return true;
+  }
+  return false;
 }
 
 bool stmtContainsAsync(const Stmt& stmt) {
@@ -432,6 +440,15 @@ bool exprContainsSuspension(const Expr& expr) {
         }
       },
       expr.node);
+}
+
+bool stmtContainsSuspension(const Stmt& stmt);
+
+bool blockContainsSuspension(const BlockStmt& block) {
+  for (const StmtPtr& inner : block.stmts) {
+    if (inner && stmtContainsSuspension(*inner)) return true;
+  }
+  return false;
 }
 
 bool stmtContainsSuspension(const Stmt& stmt) {
@@ -4329,12 +4346,12 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
     bc_.nativeFns.push_back(fn.name);
     emit(OpCode::GETGLOBAL, reg, addString(fn.name));
   } else if (fn.isAsync) {
-    int factory = compileAsyncFunctionValue(fn.name, fn.params, fn.body, line, col, fn.returnType,
-                                            std::string());
+    int factory = compileAsyncFunctionValue(fn.name, fn.params, asBlock(fn.body), line, col,
+                                            fn.returnType, std::string());
     emit(OpCode::MOVE, reg, factory);
     freeReg();
   } else {
-    int child = compileFunctionProto(fn.name, fn.params, fn.body, line, col, fn.returnType,
+    int child = compileFunctionProto(fn.name, fn.params, asBlock(fn.body), line, col, fn.returnType,
                                      std::string(), false);
     emit(OpCode::CLOSURE, reg, child);
   }
@@ -5086,7 +5103,7 @@ static TypeDesc toTypeDesc(const TypeRef& type) {
 }
 
 int Compiler::compileFunctionProto(const std::string& name, const std::vector<Param>& params,
-                                   const StmtPtr& body, int line, int col,
+                                   const std::shared_ptr<BlockStmt>& body, int line, int col,
                                    const TypeRef& returnType, const std::string& ownerClass,
                                    bool isAsync, bool asyncBody) {
   // Save the parent chunk and its compilation state. Functions are compiled
@@ -5168,7 +5185,7 @@ int Compiler::compileFunctionProto(const std::string& name, const std::vector<Pa
   // `yield` (PHASE 11.2.3). A body with no suspension keeps the plain lowering,
   // so a simple `async fn` is unchanged. The flag is set before the parameters
   // are declared, so their `LocalVar` records the box.
-  boxLocals_ = asyncBody && body && stmtContainsSuspension(*body);
+  boxLocals_ = asyncBody && body && blockContainsSuspension(*body);
 
   // The function body lives in the parameter scope; it is not a nested block.
   pushScope();
@@ -5216,11 +5233,7 @@ int Compiler::compileFunctionProto(const std::string& name, const std::vector<Pa
   if (!body) {
     fail("internal compiler error: function body is missing", line, col, diag::kInternal);
   }
-  if (const auto* block = std::get_if<BlockStmt>(&body->node)) {
-    compileBlockBody(*block);
-  } else {
-    compileStmt(*body);
-  }
+  compileBlockBody(*body);
 
   // Falling off the end exits the function body's scope, so its deferred
   // blocks run before the implicit nil return (an explicit `return` already
@@ -5277,7 +5290,7 @@ int Compiler::compileFunctionProto(const std::string& name, const std::vector<Pa
 }
 
 int Compiler::compileAsyncFunctionValue(const std::string& name, const std::vector<Param>& params,
-                                        const StmtPtr& body, int line, int col,
+                                        const std::shared_ptr<BlockStmt>& body, int line, int col,
                                         const TypeRef& returnType, const std::string& ownerClass) {
   auto literal = [&](Value value) { return makeExpr(LiteralExpr{std::move(value)}, line, col); };
   auto variable = [&](const std::string& var) { return makeExpr(VariableExpr{var}, line, col); };
@@ -5299,12 +5312,8 @@ int Compiler::compileAsyncFunctionValue(const std::string& name, const std::vect
     bodyStatements.push_back(makeStmt(
         LetStmt{param.name, type, std::move(value), Tok::Let, -1, DocComment{}}, line, col));
   }
-  if (const auto* block = std::get_if<BlockStmt>(&body->node)) {
-    for (const StmtPtr& statement : block->stmts) bodyStatements.push_back(statement);
-  } else {
-    bodyStatements.push_back(body);
-  }
-  StmtPtr stepBody = makeStmt(BlockStmt{std::move(bodyStatements)}, line, col);
+  for (const StmtPtr& statement : body->stmts) bodyStatements.push_back(statement);
+  auto stepBody = std::make_shared<BlockStmt>(BlockStmt{std::move(bodyStatements)});
   std::vector<Param> frameParam{Param{"$frame", TypeRef{}, false}};
   int stepChild = compileFunctionProto(name + "$step", frameParam, stepBody, line, col, returnType,
                                        ownerClass, false, true);
@@ -5413,7 +5422,7 @@ int Compiler::compileAsyncFunctionValue(const std::string& name, const std::vect
   ExprPtr spawnCall = makeExpr(CallExpr{variable(kAsyncSpawn), {variable("$future")}}, line, col);
   factoryStatements.push_back(makeStmt(ExprStmt{std::move(spawnCall)}, line, col));
   factoryStatements.push_back(makeStmt(ReturnStmt{variable("$future")}, line, col));
-  StmtPtr factoryBody = makeStmt(BlockStmt{std::move(factoryStatements)}, line, col);
+  auto factoryBody = std::make_shared<BlockStmt>(BlockStmt{std::move(factoryStatements)});
   int factoryChild = compileFunctionProto(name, params, factoryBody, line, col,
                                           TypeRef{"Future", false}, ownerClass, false, false);
 

@@ -3088,7 +3088,7 @@ static StmtPtr makeMethodBuilder(const ClassInfo& own, const std::string& parent
   for (const ClassMethodInfo& method : own.methods) {
     LambdaExpr lambda;
     lambda.params = method.params;
-    lambda.body = method.body;
+    lambda.body = asBlock(method.body);
     lambda.name = own.name + "." + method.name;
     lambda.returnType = method.returnType;
     lambda.ownerClass = method.ownerClass;
@@ -3587,14 +3587,14 @@ ExprPtr Parser::parseLambda(bool isAsync) {
     params = parseParams();
   }
   const Token& arrow = consume(Tok::Arrow, "expected '=>' after the lambda parameters");
-  StmtPtr body;
+  std::shared_ptr<BlockStmt> body;
   {
     // A lambda is a function boundary: `await` cannot cross it unless the
     // lambda itself is declared `async`, even when it is written inside an
     // async function body.
     FunctionScope function(functionDepth_);
     AsyncScope scope(asyncDepth_, isAsync ? asyncDepth_ + 1 : 0);
-    body = parseFunctionBody(arrow);
+    body = asBlock(parseFunctionBody(arrow));
   }
   LambdaExpr lambda;
   lambda.params = std::move(params);

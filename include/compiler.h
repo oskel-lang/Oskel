@@ -1646,9 +1646,9 @@ class Compiler {
    * inside it; empty for an ordinary function.
    */
   int compileFunctionProto(const std::string& name, const std::vector<Param>& params,
-                           const StmtPtr& body, int line, int col, const TypeRef& returnType,
-                           const std::string& ownerClass = std::string(), bool isAsync = false,
-                           bool asyncBody = false);
+                           const std::shared_ptr<BlockStmt>& body, int line, int col,
+                           const TypeRef& returnType, const std::string& ownerClass = std::string(),
+                           bool isAsync = false, bool asyncBody = false);
 
   /**
    * Compiles an `async fn` declaration into a factory closure (PHASE 11.2.2).
@@ -1657,8 +1657,8 @@ class Compiler {
    * task frame. Returns a register holding the factory closure.
    */
   int compileAsyncFunctionValue(const std::string& name, const std::vector<Param>& params,
-                                const StmtPtr& body, int line, int col, const TypeRef& returnType,
-                                const std::string& ownerClass);
+                                const std::shared_ptr<BlockStmt>& body, int line, int col,
+                                const TypeRef& returnType, const std::string& ownerClass);
 
   /**
    * Emits the hidden scheduler helpers once per chunk that contains async code
