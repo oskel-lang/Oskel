@@ -1702,8 +1702,8 @@ gives a `Param` a register home -- homing one read a stale register and printed
 catches it. The proof is applied **before** `ir::refineTypes`, so the IR's own
 `int`/`double` proof reaches the body: `fib(n - 1)` and `f(a * b)` take the
 scalar entry, where before them every argument the body computed staged a
-window. Measured on `fib(30)`, one Release build, best of 21: 20.4 -> 12.1 ms
-(the bytecode emitter emits 15.8 ms for the same source), and the window staging
+window. Measured on `fib(30)`, one Release build, best of 21: 20.4 -> 12.0 ms
+(the bytecode emitter emits 15.7 ms for the same source), and the window staging
 that only a dispatch needs is gone from the direct and scalar paths. Remaining:
 an unboxed prologue for the signatures the scalar entry does not cover, a body
 that keeps its `int` locals in registers, then the rule for locals itself (item
