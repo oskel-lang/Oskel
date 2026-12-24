@@ -396,10 +396,22 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `cannot assign to an index of a value of type 'X'`, `cannot set a field on
     a value of type 'X'` and `cannot iterate over a value of type 'X'` are
     built from an interned prefix, `str()` of the integer or `typeNameOf`, and
-    a closing piece, so the text, the value and the position match the VM. Two
-    gaps remain outside the messages: a bound method **read as a value**
-    (`var f = xs.push`) is refused with `type 'array' has no member 'push'`
-    where the VM binds a closure, and `m.length = 2` used to be refused on a
+    a closing piece, so the text, the value and the position match the VM. The
+    `byte*` string accessors are lowered too: `byteAt` answers the byte at a
+    *byte* offset and fails with the VM's `byteAt() index out of range`,
+    `byteIndexOf` scans from a clamped start and answers -1 or the offset (a
+    byte outside 0..255 fails with the VM's sentence), and `byteSlice` clamps
+    both bounds and reuses `strSliceCopy`. The number-at-a-byte-offset pair
+    (`parseIntAt`/`parseDoubleAt`, and their `...AtByte` spellings, which the
+    front end resolves to the canonical names) is **refused by name** --
+    `arm64: string method 'parseIntAt' is not lowered yet`, exit 65, pinned by
+    `oskel.build_rejects_arm64_parse_at` -- because the destination has no
+    scanner for a sign, digits, a fraction and an exponent yet; answering the
+    VM's `has no member` for a method the vocabulary implements would be a
+    divergence, not a gap. Two gaps remain outside the messages: a bound method
+    **read as a value** (`var f = xs.push`) is refused with
+    `type 'array' has no member 'push'` where the VM binds a closure, and
+    `m.length = 2` used to be refused on a
     map (it now stores the key, as the VM does). The `macos-latest` job is red on three
     arm64 execution tests -- `arm64_runtime_test`, `oskel.build_arm64` and
     `oskel.build_arm64_own` -- and was red before this item too (the same three

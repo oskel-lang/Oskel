@@ -74,6 +74,21 @@ endif()
 set(out "${CMAKE_CURRENT_BINARY_DIR}/${OSKEL_TEST_NAME}${exe_suffix}")
 file(REMOVE "${out}")
 
+# A fixture may write beside itself (`native_build_log_file` rotates
+# `log_rolling_test.log`), and the same source is registered as two tests -- the
+# IR twin and the bytecode twin -- which CTest runs in parallel. Each test gets
+# its own directory: sharing one made the bytecode twin's `cleanup()` delete the
+# rotated file the IR twin was about to read, which failed only under the
+# parallel GC-stress job. The VM run and the image run of *one* test share it on
+# purpose, and the fixture cleans up after itself between them.
+set(workdir "${CMAKE_CURRENT_BINARY_DIR}/run/${OSKEL_TEST_NAME}")
+if(workdir STREQUAL CMAKE_CURRENT_BINARY_DIR)
+  # The directory is cleared below, so it must never be the build tree itself.
+  message(FATAL_ERROR "build_binary: the work directory must be below the build tree")
+endif()
+file(REMOVE_RECURSE "${workdir}")
+file(MAKE_DIRECTORY "${workdir}")
+
 set(mode_args)
 if(DEFINED OSKEL_BUILD_MODE)
   set(mode_args --mode "${OSKEL_BUILD_MODE}")
@@ -143,6 +158,7 @@ endif()
 # The reference output is the development VM's: the AOT binary must agree.
 execute_process(
   COMMAND "${OSKEL_EXE}" "${OSKEL_SCRIPT}" ${OSKEL_ARGS} ${stdin_args}
+  WORKING_DIRECTORY "${workdir}"
   RESULT_VARIABLE vm_exit
   OUTPUT_VARIABLE vm_stdout
 )
@@ -178,6 +194,7 @@ if(DEFINED OSKEL_RUN_LIMIT_KB)
   execute_process(
     COMMAND sh -c "ulimit -v ${OSKEL_RUN_LIMIT_KB} || exit 99; exec \"$0\" \"$@\""
       "${out}" ${OSKEL_ARGS} ${stdin_args}
+    WORKING_DIRECTORY "${workdir}"
     RESULT_VARIABLE run_exit
     OUTPUT_VARIABLE run_stdout
     ERROR_VARIABLE run_stderr
@@ -185,6 +202,7 @@ if(DEFINED OSKEL_RUN_LIMIT_KB)
 else()
   execute_process(
     COMMAND ${run_prefix} "${out}" ${OSKEL_ARGS} ${stdin_args}
+    WORKING_DIRECTORY "${workdir}"
     RESULT_VARIABLE run_exit
     OUTPUT_VARIABLE run_stdout
     ERROR_VARIABLE run_stderr

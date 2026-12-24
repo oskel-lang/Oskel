@@ -715,6 +715,22 @@ what slot reuse buys (one frame slot for values whose live ranges do not
 overlap), and it is §12's register-allocation row, not a change to this
 contract.
 
+**The frame is probed past one page on Windows.** That tail is why: a
+`sub rsp, N` larger than the guard page jumps over it, and a Windows thread
+stack grows only when the guard page is touched, so the body's first store
+lands in an uncommitted page and the image dies with `0xC0000005` before it
+prints anything. The slot form made that reachable for a whole class of
+fixtures -- 231 856 bytes is 56 pages -- and it is invisible on Linux and
+macOS, where the kernel grows the stack on any access inside the mapping, so
+the bytecode emitter (whose frames stay near 4 KiB) passed on Windows while the
+IR one crashed. `CodeGen::subRsp` owns the decision: a Windows destination with
+a frame past `kStackProbePage` (4096) emits `sub rsp, 4096` plus
+`mov byte [rsp], 0` per page and the remainder last, the shape `__chkstk`
+emits, and every other destination -- and every frame of one page or less --
+keeps its single subtraction, so no other image changes a byte.
+`tests/codegen_test.cpp` pins both encodings, and the emitted Windows image of
+a large-frame fixture carries the loop.
+
 **The outgoing window** is the one thing that is not a value's slot: a `Call`
 needs its arguments *contiguous* (a call the proof sends to a known entry or to
 a scalar entry does not use it), so the frame reserves

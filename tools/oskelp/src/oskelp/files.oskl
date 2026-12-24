@@ -26,11 +26,15 @@ fn removeTree(target: string): void {
 // Creates `target` and every missing parent.
 /** Creates `target` and its parents. */
 fn makeDirs(target: string): void {
-  if (target == "" || dirs.exists(target)) {
+  if (target == "") {
     return;
   }
-  makeDirs(path.dirname(target));
-  dirs.makeDir(target);
+  // `std.fs.dir.makePath` owns the idempotent rules: a directory that exists is
+  // success, and a parent another process created between the check and the
+  // call is not an error either. `makeDir` is `mkdir` and raises on an existing
+  // path, which two `oskelp` runs sharing a working directory hit (CTest runs
+  // the package suite and its native image in the same one).
+  dirs.makePath(target);
 }
 
 // Copies `from` into `to`, creating `to` when needed.

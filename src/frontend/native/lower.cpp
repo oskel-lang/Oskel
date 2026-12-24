@@ -253,7 +253,7 @@ void emitRootPrologue(CodeGen& cg, int fileRegisters, int fileLocals) {
   cg.push(X64Reg::R14);
   cg.push(X64Reg::R15);
   cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  cg.subRegImm32(X64Reg::Rsp, static_cast<std::int32_t>(frameBytes(fileRegisters, fileLocals) + 8));
+  cg.subRsp(static_cast<std::int32_t>(frameBytes(fileRegisters, fileLocals) + 8));
 }
 
 // The state block a library build keeps in `.data` (PHASE 10.5). It has the
@@ -331,7 +331,7 @@ void emitFunctionPrologue(CodeGen& cg, int fileRegisters, int fileLocals,
   // `+1` is the `self` slot every function reserves; a frame that saves an arena
   // mark reserves a slot for it as well.
   const int slots = fileLocals + (markOffset != 0 ? 2 : 1) + (savesLoopRegs ? 2 : 0);
-  cg.subRegImm32(X64Reg::Rsp, static_cast<std::int32_t>(frameBytes(fileRegisters, slots)));
+  cg.subRsp(static_cast<std::int32_t>(frameBytes(fileRegisters, slots)));
   if (markOffset != 0) cg.movToMem(kFileBase, markOffset, X64Reg::R13);
   if (savesLoopRegs) {
     const bool hasMark = markOffset != 0;

@@ -26,18 +26,6 @@ fn pathSeparator(): string {
   return isWindows() ? ";" : ":";
 }
 
-@MustUse
-fn displayPlatform(): string {
-  let name = platform();
-  if (name == "linux") {
-    return "Linux";
-  }
-  if (name == "macos") {
-    return "Darwin";
-  }
-  return "Windows";
-}
-
 /**
  * The vcpkg triplets for this host:
  * `{sdl, sdlStatic, skia, skiaFeatures, openssl}`.
@@ -47,30 +35,42 @@ fn displayPlatform(): string {
  * The static SDL3 triplet feeds `oskel build --static-ui`; the shared one is
  * what the VM and the default hosted image load.
  */
+/**
+ * The triplets for an explicit host pair.
+ *
+ * `triplets()` asks it for the running host, and the test asks it for every host
+ * this project ships on: keying the table by `arch()`'s own spelling is what a
+ * host-only test cannot check, and `arch()` answers `aarch64`, not `arm64`.
+ */
 @MustUse
-fn triplets(): map {
-  let machine = arch();
-  if (platform() == "linux" && machine == "x86_64") {
+fn tripletsFor(hostPlatform: string, machine: string): map {
+  if (hostPlatform == "linux" && machine == "x86_64") {
     return {sdl: "x64-linux-sdl3", sdlStatic: "x64-linux-sdl3-static",
       skia: "x64-linux-skia", skiaFeatures: "core,freetype,fontconfig,png",
       openssl: "x64-linux-openssl-static"};
   }
-  if (platform() == "macos" && machine == "arm64") {
+  if (hostPlatform == "macos" && machine == "aarch64") {
     return {sdl: "arm64-osx-sdl3", sdlStatic: "arm64-osx-sdl3-static",
       skia: "arm64-osx-skia", skiaFeatures: "core,png",
       openssl: "arm64-osx-openssl-static"};
   }
-  if (platform() == "macos" && machine == "x86_64") {
+  if (hostPlatform == "macos" && machine == "x86_64") {
     return {sdl: "x64-osx-sdl3", sdlStatic: "x64-osx-sdl3-static",
       skia: "x64-osx-skia", skiaFeatures: "core,png",
       openssl: "x64-osx-openssl-static"};
   }
-  if (platform() == "windows" && machine == "x86_64") {
+  if (hostPlatform == "windows" && machine == "x86_64") {
     return {sdl: "x64-windows-sdl3", sdlStatic: "x64-windows-sdl3-static",
       skia: "x64-windows-skia", skiaFeatures: "core,png",
       openssl: "x64-windows-openssl-static"};
   }
-  panic("prepare_ui_deps: no dependency triplet for ${displayPlatform()} ${machine}");
+  panic("prepare_ui_deps: no dependency triplet for ${hostPlatform} ${machine}");
+}
+
+/** The vcpkg triplets for the running host: `{sdl, sdlStatic, skia, skiaFeatures, openssl}`. */
+@MustUse
+fn triplets(): map {
+  return tripletsFor(platform(), arch());
 }
 
 /** The `sdl3` package with the features this platform needs. */
