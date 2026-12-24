@@ -685,6 +685,29 @@ the ones that only ever had a one-line record.
    worker runs. `oskel.build_hosted_thread_gc` runs it as a hosted image, whose
    arena has no collector, so the totals are the contract both engines share.
 
+### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
+
+2. **[P2]** `Map::erase` calls `rebuildIndex()` (O(n)), O(n²) for many
+   deletions. Maintain the index incrementally.
+
+   `eraseCanonical` repairs the index in place: the erased key is dropped from
+   the map and every position above the hole is decremented, because the entry
+   vector shifts down and nothing is swapped. That is the same O(n) as the
+   shift it follows, but it is one pass over a small hash table instead of
+   `rebuildIndex`'s clear, `reserve` and one rehash per surviving key -- the
+   allocation, not the comparison, is what made a loop draining a large map
+   quadratic. The map still drops back to a scan (`index.clear()`) the moment it
+   shrinks to `kIndexThreshold`, and the insertion order is untouched, so a
+   deletion never reorders what `for k, v in m` yields. `value_test`'s
+   `testMapEraseKeepsTheIndexConsistent` erases from the front, the middle and
+   the back, checks every surviving position against `entries`, keeps a key
+   inserted after the deletions, and drains the map under the threshold to pin
+   the scan fallback.
+
+### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
+
+- #2 — `Map::erase` repairs the key -> position index in place instead of rebuilding it, so draining a large map is one shift plus one decrement pass per deletion. (closed).
+
 ### 10. Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`)
 
 3. **[P2]** `Warning` carried no code, so a tool could not suppress one warning

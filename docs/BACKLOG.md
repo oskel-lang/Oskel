@@ -29,7 +29,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 11 | 2 | 51 | 20 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
-| 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
+| 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 3 | 5 | 1 | 8 |
 | 10 | Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`) | 0 | 0 | 1 | 0 | 5 | 1 |
 | 11 | Lexer (`src/frontend/lexer.cpp`) | 0 | 0 | 1 | 3 | 4 | 4 |
 | 12 | Builtins (`src/runtime/builtins.cpp`) | 0 | 0 | 0 | 1 | 0 | 1 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
 | 20 | Tooling and project | 0 | 0 | 5 | 1 | 30 | 6 |
-| | **Total** | **0** | **9** | **35** | **18** | **215** | **62** |
+| | **Total** | **0** | **9** | **34** | **18** | **216** | **61** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1501,9 +1501,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 1. **[P2]** `Value::equals` for `Array`/`Map` uses a `visited` vector with a
    linear scan, O(n²) for large cycles. Use a set.
-
-2. **[P2]** `Map::erase` calls `rebuildIndex()` (O(n)), O(n²) for many
-   deletions. Maintain the index incrementally.
 
 3. **[P2]** `Range::length` saturates to `INT64_MAX`; `toArray` then fails for
    ranges larger than 10,000,000. Decide the materialization policy.
