@@ -463,7 +463,7 @@ struct Runtime {
   Encoder::Label strByteAt;       // (s, index) -> (tag Int, byte)
   Encoder::Label strByteIndexOf;  // (s, byte, start) -> (tag Int, offset|-1)
   Encoder::Label strByteSlice;    // (s, start, end) -> (tag Str, AotString*)
-  Encoder::Label strParseIntAt;    // (text, offset) -> x0 tag, x1 payload
+  Encoder::Label strParseIntAt;   // (text, offset) -> x0 tag, x1 payload
   Encoder::Label strParseDoubleAt;  // (text, offset) -> x0 tag, x1 payload
   Encoder::Label strRepeat;
   Encoder::Label strReverse;
