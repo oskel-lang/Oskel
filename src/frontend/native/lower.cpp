@@ -2386,6 +2386,9 @@ struct FrameInfo {
   // in, or -1 when the caller asked for no diagnostics.
   int sourceLineSlot = -1;
   int sourceColSlot = -1;
+  // The hidden global a fused member call sets when it publishes the member's
+  // own position, so the sink skips its PC lookup for that one failure.
+  int memberPositionSlot = -1;
   // When non-null, the position is recorded in a PC side table instead of
   // being stored before every instruction.
   SourcePositionTable* sourceTable = nullptr;
@@ -5016,6 +5019,26 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
             cg.xorReg(X64Reg::R10, X64Reg::R10);
           }
         };
+        // A refusal inside `bound_call` names the member, so it reports the
+        // partner `GETTABLE`'s position -- the one the VM names -- while the
+        // not-callable fallback keeps the CALL's own position. The helper parks
+        // the pair in its frame and publishes it only on the member-refusal
+        // path.
+        auto passMemberPosition = [&]() {
+          if (frame.sourceLineSlot < 0) return;
+          int line = instr.line;
+          int col = instr.col;
+          for (std::size_t k = index; k-- > 0;) {
+            if (fusedMembers[k] != fusedMembers[index] || proto.code[k].a != instr.a) continue;
+            if (proto.code[k].op == OpCode::GETTABLE) {
+              line = proto.code[k].line;
+              col = proto.code[k].col;
+              break;
+            }
+          }
+          cg.movImm(X64Reg::Rax, line);
+          cg.movImm(X64Reg::R11, col);
+        };
         CodeGen::Label cacheDone = cg.newLabel();
         if (cacheSlot >= 0) {
           // The key is the class's method-table pointer: every instance of a
@@ -5089,6 +5112,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
           cg.movImm(X64Reg::R8, instr.b);
           cg.leaMem(X64Reg::R9, kFileBase, slotOffset(instr.a + 1));
           passCacheSlot();
+          passMemberPosition();
           cg.callLabel(rt.boundCall);
           cg.bind(finish);
           storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
@@ -5102,6 +5126,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         cg.movImm(X64Reg::R8, instr.b);
         cg.leaMem(X64Reg::R9, kFileBase, slotOffset(instr.a + 1));
         passCacheSlot();
+        passMemberPosition();
         cg.callLabel(rt.boundCall);
         storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
         if (cacheSlot >= 0) cg.bind(cacheDone);
@@ -6037,6 +6062,7 @@ struct ProgramImage {
   int argsSlot = -1;
   int sourceLineSlot = -1;
   int sourceColSlot = -1;
+  int memberPositionSlot = -1;
   int sourceStackTopSlot = -1;
   int traceTopSlot = -1;
   int traceRingSlot = -1;
@@ -6743,9 +6769,18 @@ void ProgramImage::layoutGlobals() {
   // its counter and ring cursor in hidden globals too. A caller that passes no
   // source path gets none of this and no tracking, so its image stays byte for
   // byte what it was.
+  bool hasFusedMemberCall = false;
+  for (const Bytecode* p : protos) {
+    const std::vector<int> fused = fusedMemberCalls(*p, jumpTargetIndices(*p));
+    if (std::any_of(fused.begin(), fused.end(), [](int value) { return value != 0; })) {
+      hasFusedMemberCall = true;
+      break;
+    }
+  }
   if (!debug.path.empty()) {
     sourceLineSlot = globals.count++;
     sourceColSlot = globals.count++;
+    if (hasFusedMemberCall) memberPositionSlot = globals.count++;
     if (debug.table) sourceStackTopSlot = globals.count++;
     traceTopSlot = globals.count++;
     traceRingSlot = globals.count++;
@@ -6936,6 +6971,7 @@ void ProgramImage::emitRootChunk() {
     frame.libraryState = library;
     frame.sourceLineSlot = sourceLineSlot;
     frame.sourceColSlot = sourceColSlot;
+    frame.memberPositionSlot = memberPositionSlot;
     frame.sourceTable = useSourceTable ? &sourceTable : nullptr;
     frame.capturedSlots = capturedLocalSlots(proto);
     std::vector<CodeGen::Label> labels;
@@ -7111,6 +7147,7 @@ void ProgramImage::emitFunctionBodies() {
     frame.arenaMark = arenaMark;
     frame.sourceLineSlot = sourceLineSlot;
     frame.sourceColSlot = sourceColSlot;
+    frame.memberPositionSlot = memberPositionSlot;
     frame.sourceTable = useSourceTable ? &sourceTable : nullptr;
     frame.traceTopSlot = traceTopSlot;
     frame.traceRingSlot = traceRingSlot;
@@ -8247,6 +8284,12 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
             } else if (hasInlineCaches) {
               cg.xorReg(X64Reg::R10, X64Reg::R10);
             }
+            if (frame.sourceLineSlot >= 0) {
+              // The member read carries the member's own position; a refusal
+              // inside the helper names the member, which is what the VM does.
+              cg.movImm(X64Reg::Rax, member->line);
+              cg.movImm(X64Reg::R11, member->col);
+            }
             cg.callLabel(rt.boundCall);
             storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx);
             if (callCache >= 0) cg.bind(cacheDone);
@@ -8616,6 +8659,7 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
   frame.capturedSlots = capturedLocalSlots(fn);
   frame.sourceLineSlot = sourceLineSlot;
   frame.sourceColSlot = sourceColSlot;
+  frame.memberPositionSlot = memberPositionSlot;
   frame.sourceTable = useSourceTable ? &sourceTable : nullptr;
   frame.traceTopSlot = traceTopSlot;
   frame.traceRingSlot = traceRingSlot;
@@ -8859,6 +8903,7 @@ void ProgramImage::emitPreludeAndRuntime() {
   extras.sourceLength = debug.text.size();
   extras.sourceLineSlot = sourceLineSlot;
   extras.sourceColSlot = sourceColSlot;
+  extras.memberPositionSlot = memberPositionSlot;
   extras.traceTopSlot = traceTopSlot;
   extras.traceRingSlot = traceRingSlot;
   extras.traceFramesSlot = traceFramesSlot;

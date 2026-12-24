@@ -26,13 +26,13 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 1 | 5 | 1 | 2 | 7 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 11 | 2 | 51 | 20 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 11 | 1 | 52 | 19 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
 | 10 | Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`) | 0 | 0 | 1 | 0 | 5 | 1 |
-| 11 | Lexer (`src/frontend/lexer.cpp`) | 0 | 0 | 1 | 3 | 4 | 4 |
-| 12 | Builtins (`src/runtime/builtins.cpp`) | 0 | 0 | 0 | 1 | 0 | 1 |
+| 11 | Lexer (`src/frontend/lexer.cpp`) | 0 | 0 | 0 | 2 | 6 | 2 |
+| 12 | Builtins (`src/runtime/builtins.cpp`) | 0 | 0 | 0 | 0 | 1 | 0 |
 | 13 | Ops (`src/runtime/ops.cpp`) | 0 | 0 | 0 | 0 | 8 | 0 |
 | 14 | dtoa (`src/frontend/native/dtoa.cpp`) | 0 | 0 | 1 | 1 | 5 | 2 |
 | 15 | Codegen (`src/frontend/native/codegen.cpp`) | 0 | 0 | 1 | 2 | 0 | 3 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
 | 20 | Tooling and project | 0 | 0 | 5 | 1 | 30 | 6 |
-| | **Total** | **0** | **9** | **35** | **18** | **215** | **62** |
+| | **Total** | **0** | **9** | **34** | **15** | **219** | **58** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1255,18 +1255,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `link_macho_arm64_test`). Closed when (a) the arm64 lowering emits a block
     and (b) `oskel.build_library` passes on an arm64 host with one.
 
-47. **[P3]** An undefined global is a **build** error under `oskel build` and a
-    catchable **runtime** error in the VM. `tests/23_pcall.oskl` reads
-    `missingName` inside a `pcall` to assert the error value: the VM raises
-    `undefined variable 'missingName'` and `pcall` returns a failed map, while
-    the lowerer refuses the program with `global 'missingName' is read but
-    never assigned` (exit 65). The check is deliberate -- it is what makes a
-    misspelled builtin a build error instead of a run-time surprise (item 25)
-    -- so the difference stays. A fixture that wants a caught error on both
-    engines uses a failure that exists at run time: a division by zero, an
-    out-of-range index or `panic`, which is what the thirty
-    `native_build_*.oskl` fixtures that call `pcall` do.
-
 48. **[P2]** `asm fn` is x86-64-AOT-only, so a program that uses it is not
     portable across the three engines: the VM traps a call and WebAssembly
     refuses the declaration. The surface is large (GPR, SSE, 32/16/8-bit and
@@ -1599,26 +1587,15 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 ## 11. Lexer (`src/frontend/lexer.cpp`)
 
-4. **[P2]** `readEscape` for `\xHH` does not validate the byte in UTF-8.
-
 6. **[P3]** `Token::intNeedsNegation` exists on every token; an
    `std::optional<int64_t>` would be cleaner.
 
 7. **[P3]** `number` treats `1.` as `1` then `.` (member access); correct for
    the language but surprising. Document or reject with a clear message.
 
-8. **[P3]** `operatorToken` does not handle `....` (fails with "unexpected
-   character").
-
 ---
 
 ## 12. Builtins (`src/runtime/builtins.cpp`)
-
-1. **[P3]** `registerBuiltins` for `random`/`seed` share one global engine, so
-    two programs in the same process share state; correct in a REPL, document
-    it. The engine is `std::mt19937_64`, whose stream the standard specifies;
-    the *reduction* is a stated formula in `builtins.cpp` (not a library
-    distribution) so it matches the AOT backend bit for bit.
 
 ---
 

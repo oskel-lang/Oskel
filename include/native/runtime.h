@@ -1160,6 +1160,12 @@ struct AotRuntimeExtras {
   int sourceLineSlot = -1;
   int sourceColSlot = -1;
   /**
+   * The hidden global that marks the published position as a member's own:
+   * a fused call sets it when it raises the member refusal, and the sink then
+   * skips the PC lookup. -1 when the program has no fused call.
+   */
+  int memberPositionSlot = -1;
+  /**
    * The optional PC -> (line, column) side table. `sourceTableEncoding` is 5
    * (delta u16, line u16, column u8), 6 (delta u16, line u16, column u16) or 8
    * (absolute offset u32, packed line/column u32). The lowering picks the

@@ -1,0 +1,5 @@
+// expect-exit: 65
+// expect-message: is not an operator
+// Four dots used to reach the parser as `...` plus `.`, so the report named a
+// token the program never wrote. The lexer now rejects the run as a whole.
+let value = ....;
