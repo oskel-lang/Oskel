@@ -11559,6 +11559,21 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             e.bl(rt.strByteSlice);
             emitStore(e, ins.a, 0, 1);
             e.b(done);
+          } else if (name == "parseIntAt" || name == "parseDoubleAt") {
+            const bool isDouble = name == "parseDoubleAt";
+            if (ins.b != 1) failArity(name.c_str(), "1 argument", ins.b);
+            e.ldrUoff(9, kRegFileBase, slot(ins.a + 1));
+            e.cmpImm(9, static_cast<std::uint32_t>(kTagInt));
+            Encoder::Label offsetOk = e.newLabel();
+            e.bCond(Encoder::Eq, offsetOk);
+            e.ldrUoff(10, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            failType(name.c_str(), "an integer offset", 9, 10);
+            e.bind(offsetOk);
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            e.bl(isDouble ? rt.strParseDoubleAt : rt.strParseIntAt);
+            emitStore(e, ins.a, 0, 1);
+            e.b(done);
           } else if (name == "upper" || name == "lower") {
             if (ins.b != 0) {
               emitMethodArityFail(e, rt, ins.b, name == "upper" ? rt.upperArity : rt.lowerArity);
@@ -11912,21 +11927,6 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             e.bl(rt.arrayClone);
             e.movz(9, static_cast<std::uint16_t>(kTagArray));
             emitStore(e, ins.a, 9, 0);
-            e.b(done);
-          } else if (name == "parseIntAt" || name == "parseDoubleAt") {
-            const bool isDouble = name == "parseDoubleAt";
-            if (ins.b != 1) failArity(name.c_str(), "1 argument", ins.b);
-            e.ldrUoff(9, kRegFileBase, slot(ins.a + 1));
-            e.cmpImm(9, static_cast<std::uint32_t>(kTagInt));
-            Encoder::Label offsetOk = e.newLabel();
-            e.bCond(Encoder::Eq, offsetOk);
-            e.ldrUoff(10, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
-            failType(name.c_str(), "an integer offset", 9, 10);
-            e.bind(offsetOk);
-            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
-            e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
-            e.bl(isDouble ? rt.strParseDoubleAt : rt.strParseIntAt);
-            emitStore(e, ins.a, 0, 1);
             e.b(done);
           } else if (name == "split") {
             if (ins.b > 1) emitMethodArityFail(e, rt, ins.b, rt.splitArity);
