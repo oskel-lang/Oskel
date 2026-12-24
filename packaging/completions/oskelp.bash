@@ -4,7 +4,7 @@
 # tool on every Tab would pay a VM start. The lists below follow `oskelp --help`;
 # keep them in step when a command or an option is added.
 
-_oskelp_commands="new init add remove publish yank update outdated search info build run check test bench annotations metadata fmt clean tree"
+_oskelp_commands="new init add remove package pkg publish yank update outdated search info build run check test bench annotations metadata fmt clean tree"
 _oskelp_targets="x86_64-linux-sysv linux-x64 x86_64-windows-win64 windows-x64 x86_64-macos-sysv macos-x64 aarch64-macos-aapcs64 macos-arm64 x86_64-freestanding-sysv baremetal-x64 wasm32-freestanding-wasm wasm32"
 
 _oskelp() {
@@ -59,6 +59,9 @@ _oskelp() {
       ;;
     remove)
       options="$options --package -p --manifest-path"
+      ;;
+    package|pkg)
+      options="$options --output --package -p --manifest-path"
       ;;
     publish)
       options="$options --registry --package -p --manifest-path"

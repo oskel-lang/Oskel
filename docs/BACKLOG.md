@@ -24,7 +24,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 0 | 14 | 0 |
 | 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 0 | 12 | 0 |
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
-| 4 | AST (`src/frontend/ast.h`) | 0 | 1 | 5 | 1 | 2 | 7 |
+| 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
 | 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 11 | 1 | 52 | 19 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
 | 20 | Tooling and project | 0 | 0 | 5 | 1 | 30 | 6 |
-| | **Total** | **0** | **9** | **34** | **15** | **219** | **58** |
+| | **Total** | **0** | **8** | **33** | **15** | **221** | **56** |
 
 <!-- backlog-dashboard:end -->
 
@@ -71,16 +71,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 ## 4. AST (`src/frontend/ast.h`)
 
-3. **[P1]** `MapEntry` has mutually exclusive `literalKey`/`keyExpr` with no
-   type-level invariant.
-
 4. **[P2]** `InterpPart` stores `ExprPtr` that may be null even though the
    parser never emits null; use a non-null pointer type.
 
 5. **[P2]** `StructField` and `StructLitEntry` are near-identical; unify them.
-
-6. **[P2]** `LambdaExpr::body` is always a `BlockStmt` but the type does not
-   guarantee it.
 
 7. **[P2]** `FnDeclStmt::body` is null for a native; `LetStmt::init` is null
    only for `var`; `ForStmt::init/condition/step` are nullable. Use
@@ -396,10 +390,20 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `cannot assign to an index of a value of type 'X'`, `cannot set a field on
     a value of type 'X'` and `cannot iterate over a value of type 'X'` are
     built from an interned prefix, `str()` of the integer or `typeNameOf`, and
-    a closing piece, so the text, the value and the position match the VM. Two
-    gaps remain outside the messages: a bound method **read as a value**
-    (`var f = xs.push`) is refused with `type 'array' has no member 'push'`
-    where the VM binds a closure, and `m.length = 2` used to be refused on a
+    a closing piece, so the text, the value and the position match the VM. The
+    `byte*` string accessors are lowered too: `byteAt` answers the byte at a
+    *byte* offset and fails with the VM's `byteAt() index out of range`,
+    `byteIndexOf` scans from a clamped start and answers -1 or the offset (a
+    byte outside 0..255 fails with the VM's sentence), and `byteSlice` clamps
+    both bounds and reuses `strSliceCopy`. The number-at-a-byte-offset pair
+    (`parseIntAt`/`parseDoubleAt`, and their `...AtByte` spellings, which the
+    front end resolves to the canonical names) is lowered too: the numeric
+    prefix is scanned and copied into a NUL-terminated stack block that goes to
+    `strtoll`/`strtod`, with the VM's sentences and its `ERANGE` refusal
+    (see item 28 above). Two gaps remain outside the messages: a bound method
+    **read as a value** (`var f = xs.push`) is refused with
+    `type 'array' has no member 'push'` where the VM binds a closure, and
+    `m.length = 2` used to be refused on a
     map (it now stores the key, as the VM does). The `macos-latest` job is red on three
     arm64 execution tests -- `arm64_runtime_test`, `oskel.build_arm64` and
     `oskel.build_arm64_own` -- and was red before this item too (the same three
@@ -1155,6 +1159,24 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `Double` proof (docs/aot-ir.md §12); the bytecode emitter's `slotTypes`
     already reaches it. Behaviour is identical on both, which is what the
     fixture asserts.
+
+    (b) landed: the locals the *AOT backend* keeps in registers, which is the
+    other half of "consume the declared types". A loop-carried `int` is a
+    promotion slot, and `planSlotHomes` now hands the two of them to `rbx`/`r12`
+    (the value plan is told which registers are gone, so one register never
+    holds two things), while a comparison whose only reader is the branch right
+    after it emits `cmp; jcc` and no `bool` at all. `benchmarks/arith.oskl`:
+    **48.3 -> 35.8 ms**, best of eleven, against the bytecode emitter's 12.2;
+    `fib` 12.1 -> 11.7 and the other three fixtures do not move. The record is
+    `docs/aot-ir.md` §12.5 and §12.8, the counter is
+    `LoweredChunk::fusedCompareBranches`, and the three mis-compiles the slice
+    taught are there too: a `Call` reads its arguments from the *slot*, a load
+    must never be coalesced into the slot's register (twenty-three rows read a
+    slot directly, so `arguments[i]` died with `array index must be an
+    integer`), a slot an `Iter` writes must never be homed, and the fused
+    branch marker is per block. What is still open is `bin` staging both
+    operands out of their slots: teaching those rows `placeOf` is worth another
+    ~11 ms (the unsound coalescing measured 24.2) and is the next slice.
 
 43. **[P1] The signature rule is unconditional; the next step is locals.**
     Oskel is strongly typed with `any` as the only dynamic type, so a signature

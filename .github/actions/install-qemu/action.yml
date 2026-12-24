@@ -52,7 +52,20 @@ runs:
           echo "::warning::Homebrew's hosts are unreachable from this runner; the bare-metal boot tests skip here"
           exit 0
         fi
-        brew install qemu || echo "::warning::qemu could not be installed; the bare-metal boot tests skip here"
+        # Never let Homebrew build anything from source in this step. The Intel
+        # image has no `qemu` bottle, so a plain install built QEMU -- and its
+        # `cmake` build dependency -- from source, the job cap killed that
+        # halfway, and the runner was left with no `cmake` and no `ctest` at
+        # all: the Test step died with "neither ctest nor cmake is on the PATH"
+        # after a green build. `--force-bottle` refuses the source path, so the
+        # boot tests skip here instead of costing the job its compiler; the
+        # step is `continue-on-error` and the flag below only requires QEMU when
+        # the binary actually answers.
+        brew install --force-bottle qemu \
+          || echo "::warning::no QEMU bottle for this runner; the bare-metal boot tests skip here"
+        if ! qemu-system-x86_64 --version >/dev/null 2>&1; then
+          echo "::warning::the installed QEMU does not run; the bare-metal boot tests skip here"
+        fi
 
     - name: Restore QEMU (Windows)
       id: qemu-cache
@@ -96,7 +109,8 @@ runs:
     - name: Require QEMU in the boot tests
       shell: bash
       run: |
-        if command -v qemu-system-x86_64 >/dev/null 2>&1 \
+        if { command -v qemu-system-x86_64 >/dev/null 2>&1 \
+             && qemu-system-x86_64 --version >/dev/null 2>&1; } \
            || [ -n "$(find '/c/Program Files' -maxdepth 2 \
                 -iname 'qemu-system-x86_64.exe' 2>/dev/null | head -n 1)" ]; then
           echo "OSKEL_REQUIRE_QEMU=1" >> "$GITHUB_ENV"
