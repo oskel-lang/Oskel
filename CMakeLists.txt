@@ -8534,6 +8534,12 @@ endif()
   # of it failed at the 60 s the harness gives the VM reference run. The AOT and
   # module variants of `zstd` are cheap, so only the VM halves are listed.
   #
+  # `json_large` parses a ~17 KB document whose nodes are allocated one at a
+  # time, so a collection per safe point is quadratic there too: the stress job
+  # spent the fixture's own 30-second cap on it while a Release run finishes in
+  # milliseconds. The Release matrix (with the cap that turns a rescan into a
+  # failure) still runs it on every platform.
+  #
   # `backlog_numbers` is the same cost in the other direction: it reads every
   # source file under the root (about 4 000 of them) and allocates a string per
   # line, which `std_docs` already carries the label for. It became an Oskel
@@ -8544,7 +8550,8 @@ endif()
       oskel.build_binary_compress oskel.build_wasm_compress
       oskel.142_std_compress oskel.144_std_zstd
       oskel.native_build_ui_virtual_views oskel.build_binary_ui_virtual_views
-      oskel.build_wasm_ui_virtual_views std_docs backlog_numbers)
+      oskel.build_wasm_ui_virtual_views std_docs backlog_numbers
+      oskel.json_large)
     if(TEST "${gc_stress_slow_test}")
       set_tests_properties("${gc_stress_slow_test}" PROPERTIES LABELS "gc-stress-slow")
     endif()
