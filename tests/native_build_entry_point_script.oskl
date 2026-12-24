@@ -1,0 +1,7 @@
+// The dual entry point: the top-level statements run, then the declared
+// `fn main` runs after them (docs/language.md §1).
+print("script");
+
+fn main(): void {
+  print("main");
+}

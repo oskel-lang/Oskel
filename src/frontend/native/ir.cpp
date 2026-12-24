@@ -2291,6 +2291,110 @@ std::vector<char> proveSlots(const Function& function, const std::vector<char>& 
   return next;
 }
 
+/**
+ * Every value the `int` proof left `Dyn` whose own definition proves it
+ * `Double`, under the current slot answers. Same shape and same soundness as
+ * `proveInts`: assuming a slot holds a `double` is only kept while a store
+ * contradicts it, which is what lets a `double` accumulator (`x = x * 2.0`)
+ * prove itself. A mixed pair stays unknown -- the runtime promotes it, but
+ * trusting that would mean trusting the promotion of every operator -- and a
+ * value the `int` proof claimed is never re-typed here.
+ */
+std::vector<char> proveDoubles(const Function& function, const std::vector<char>& slotDouble,
+                               const std::vector<char>& isInt) {
+  const std::size_t count = function.values.size();
+  std::vector<char> isDouble(count, 0);
+  auto operandIsDouble = [&](int value) {
+    if (value < 0 || static_cast<std::size_t>(value) >= count) return false;
+    const Value& operand = function.values[static_cast<std::size_t>(value)];
+    if (operand.type == Type::Double) return true;
+    if (operand.type != Type::Dyn) return false;
+    if (isInt[static_cast<std::size_t>(value)] != 0) return false;
+    return isDouble[static_cast<std::size_t>(value)] != 0;
+  };
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      if (inst.results.empty()) continue;
+      const int result = inst.results.at(0);
+      if (result < 0 || static_cast<std::size_t>(result) >= count) continue;
+      bool proven = false;
+      switch (inst.op) {
+        case Op::ConstDouble:
+          proven = true;
+          break;
+        case Op::Move:
+          proven = inst.operands.size() == 1 && operandIsDouble(inst.operands.at(0));
+          break;
+        case Op::Un:
+          proven = inst.operands.size() == 1 && static_cast<UnaryOp>(inst.imm) == UnaryOp::Negate &&
+                   operandIsDouble(inst.operands.at(0));
+          break;
+        case Op::Bin: {
+          // The arithmetic five plus `Pow`; the bitwise operators and the
+          // shifts have no `double` form at all.
+          const BinOp op = static_cast<BinOp>(inst.imm);
+          const bool arithmetic = op == BinOp::Add || op == BinOp::Sub || op == BinOp::Mul ||
+                                  op == BinOp::Div || op == BinOp::Mod || op == BinOp::Pow;
+          proven = arithmetic && inst.operands.size() == 2 &&
+                   operandIsDouble(inst.operands.at(0)) && operandIsDouble(inst.operands.at(1));
+          break;
+        }
+        case Op::Phi: {
+          proven = !inst.operands.empty();
+          for (int operand : inst.operands) proven = proven && operandIsDouble(operand);
+          break;
+        }
+        case Op::Load: {
+          const int address = inst.operands.empty() ? -1 : inst.operands.at(0);
+          proven = address >= 0 && static_cast<std::size_t>(address) < count &&
+                   slotDouble[static_cast<std::size_t>(address)] != 0;
+          break;
+        }
+        default:
+          break;
+      }
+      if (proven) isDouble[static_cast<std::size_t>(result)] = 1;
+    }
+  }
+  return isDouble;
+}
+
+/**
+ * The promotion slots that hold a `double` on every path, for the slots the
+ * `int` proof did not take: at least one store, and every value stored through
+ * the slot proved `double`. A slot nothing stores reads a cell the frame never
+ * wrote, so it is never proved.
+ */
+std::vector<char> proveSlotDoubles(const Function& function, const std::vector<char>& slotAddress,
+                                   const std::vector<char>& slotInt,
+                                   const std::vector<char>& isDouble) {
+  const std::size_t count = function.values.size();
+  std::vector<char> next = slotAddress;
+  for (std::size_t v = 0; v < count; ++v) {
+    if (slotInt[v] != 0) next[v] = 0;
+  }
+  std::vector<char> stored(count, 0);
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      if (inst.op != Op::Store || inst.operands.size() != 2) continue;
+      const int address = inst.operands.at(1);
+      if (address < 0 || static_cast<std::size_t>(address) >= count) continue;
+      if (slotAddress[static_cast<std::size_t>(address)] == 0) continue;
+      stored[static_cast<std::size_t>(address)] = 1;
+      const int value = inst.operands.at(0);
+      const bool valueIsDouble =
+          value >= 0 && static_cast<std::size_t>(value) < count &&
+          (function.values[static_cast<std::size_t>(value)].type == Type::Double ||
+           isDouble[static_cast<std::size_t>(value)] != 0);
+      if (!valueIsDouble) next[static_cast<std::size_t>(address)] = 0;
+    }
+  }
+  for (std::size_t v = 0; v < count; ++v) {
+    if (slotAddress[v] != 0 && stored[v] == 0) next[v] = 0;
+  }
+  return next;
+}
+
 void refineFunctionTypes(Function& function) {
   const std::size_t count = function.values.size();
   if (count == 0) return;
@@ -2320,12 +2424,34 @@ void refineFunctionTypes(Function& function) {
     }
     if (!changed) break;
   }
+  // The `double` half runs after the `int` one and only for what it left
+  // `Dyn`, so the two proofs cannot disagree about a value and the `int`
+  // answer -- which the inline arithmetic and the promoted loops read -- is
+  // exactly the one it was before (BACKLOG item 42c).
+  std::vector<char> slotDouble = slotAddress;
+  std::vector<char> isDouble(count, 0);
+  for (std::size_t round = 0; round <= count + 1; ++round) {
+    isDouble = proveDoubles(function, slotDouble, isInt);
+    const std::vector<char> next = proveSlotDoubles(function, slotAddress, slotInt, isDouble);
+    bool changed = false;
+    for (std::size_t v = 0; v < count; ++v) {
+      if (next[v] != slotDouble[v]) {
+        slotDouble[v] = next[v];
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
   for (std::size_t v = 0; v < count; ++v) {
     Value& value = function.values[v];
     if (value.type == Type::Addr) continue;
     // Only `Dyn` is replaced: a type the lift already proved is never widened,
     // and `Addr` names storage rather than a value.
-    if (isInt[v] != 0) value.type = Type::Int;
+    if (isInt[v] != 0) {
+      value.type = Type::Int;
+    } else if (isDouble[v] != 0) {
+      value.type = Type::Double;
+    }
   }
 }
 
@@ -2657,6 +2783,12 @@ std::vector<int> planValueRegisters(const Function& function) {
       }
     }
   }
+  std::vector<char> isParamValue(count, 0);
+  for (int param : function.params) {
+    if (param >= 0 && static_cast<std::size_t>(param) < count) {
+      isParamValue[static_cast<std::size_t>(param)] = 1;
+    }
+  }
   std::vector<std::size_t> candidates;
   for (std::size_t v = 0; v < count; ++v) {
     const Type type = function.values[v].type;
@@ -2670,6 +2802,11 @@ std::vector<int> planValueRegisters(const Function& function) {
       }
     }
     if (!allQuiet) continue;
+    // A parameter is bound by the prologue, which writes its *slot*: a
+    // register home would be a place nothing ever writes, so a proven `int`
+    // parameter would read whatever the register held. `Param` therefore
+    // never takes one, whatever its type proves.
+    if (isParamValue[v] != 0) continue;
     candidates.push_back(v);
   }
   std::stable_sort(candidates.begin(), candidates.end(), [&](std::size_t a, std::size_t c) {

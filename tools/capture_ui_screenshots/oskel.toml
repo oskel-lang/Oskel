@@ -1,0 +1,6 @@
+[package]
+name = "capture_ui_screenshots"
+version = "0.7.0"
+entry = "src/capture_ui_screenshots/main.oskl"
+
+[dependencies]

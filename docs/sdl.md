@@ -10,7 +10,7 @@ list that Skia renders through the C++ bridge (`std/internal/skia_ui.oskl`,
 ```oskel
 import std.internal.sdl;
 
-fn main() {
+fn main(): void {
   if (!std.internal.sdl.initVideo()) {
     panic("SDL_Init: " + std.internal.sdl.lastError());
   }
@@ -31,7 +31,6 @@ fn main() {
   std.internal.sdl.SDL_DestroyWindow(window);
 }
 
-main();
 ```
 
 The complete example, with an event loop and an animation, is

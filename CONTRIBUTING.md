@@ -128,11 +128,12 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ctest --test-dir build-cmake -R '^sd
 ```
 
 A PR that changes rendered UI must show the new state. Run
-`python3 tools/capture_ui_screenshots.py --only gallery` (replace `gallery`
-with the example name), commit the image under `examples/ui/screenshots/`
-and attach it to the PR. For an interaction change, show a GIF with
-`python3 tools/capture_ui_screenshots.py --only input_scroll --gif` or
-include before and after frames. A backend-only change that leaves the
+`cmake -DTOOL_ARGS="--only gallery" -P tools/capture_ui_screenshots.cmake`
+(replace `gallery` with the example name), commit the image under
+`examples/ui/screenshots/` and attach it to the PR. For an interaction change,
+show a GIF with
+`cmake -DTOOL_ARGS="--only input_scroll --gif" -P tools/capture_ui_screenshots.cmake`
+or include before and after frames. A backend-only change that leaves the
 display list unchanged may cite the existing screenshot.
 
 See [the UI guide](docs/ui.md) and [the SDL bindings](docs/sdl.md).

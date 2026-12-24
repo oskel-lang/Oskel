@@ -113,13 +113,23 @@ bool isPlainIntType(const TypeDesc& type) {
   return !type.nullable && type.alternatives.empty() && type.name == "int";
 }
 
+bool isPlainDoubleType(const TypeDesc& type) {
+  return !type.nullable && type.alternatives.empty() && type.name == "double";
+}
+
+// The tag a scalar entry's argument or result carries. A scalar signature is
+// all plain `int`/`double`, so every position is one of the two.
+AotTag scalarTag(const TypeDesc& type) {
+  return isPlainDoubleType(type) ? AotTag::Double : AotTag::Int;
+}
+
 bool scalarSignature(const Bytecode& fn) {
   if (fn.variadic) return false;
   if (fn.numParams > 6 || fn.numParams != static_cast<int>(fn.paramTypes.size())) return false;
   if (!fn.upvalues.empty()) return false;
-  if (!isPlainIntType(fn.returnType)) return false;
+  if (!isPlainIntType(fn.returnType) && !isPlainDoubleType(fn.returnType)) return false;
   for (const TypeDesc& param : fn.paramTypes) {
-    if (!isPlainIntType(param)) return false;
+    if (!isPlainIntType(param) && !isPlainDoubleType(param)) return false;
   }
   return true;
 }
@@ -2376,6 +2386,9 @@ struct FrameInfo {
   // in, or -1 when the caller asked for no diagnostics.
   int sourceLineSlot = -1;
   int sourceColSlot = -1;
+  // The hidden global a fused member call sets when it publishes the member's
+  // own position, so the sink skips its PC lookup for that one failure.
+  int memberPositionSlot = -1;
   // When non-null, the position is recorded in a PC side table instead of
   // being stored before every instruction.
   SourcePositionTable* sourceTable = nullptr;
@@ -3289,7 +3302,16 @@ void emitPromotedLoop(CodeGen& cg, const Bytecode& proto, const PromotedLoop& lo
 // reference for this rule: the source is typed, but the backend still proves
 // the value rather than trusting an annotation (`any`, a union and a `nil`
 // initialiser all reach the same slot).
-enum class SlotTy : std::uint8_t { Unknown, Int, Range, Other };
+// What a slot provably holds on entry to an instruction. `Int` and `Double` are
+// the two types a scalar entry can carry unboxed; `Range` is the `$range`
+// literal; everything else is `Other` (a value the analysis cannot name).
+enum class SlotTy : std::uint8_t { Unknown, Int, Double, Range, Other };
+
+// The analysis' name for a scalar parameter's declared type, used to compare a
+// call site's argument with the position it fills.
+SlotTy scalarSlotTy(const TypeDesc& type) {
+  return isPlainDoubleType(type) ? SlotTy::Double : SlotTy::Int;
+}
 
 SlotTy joinTy(SlotTy a, SlotTy b) {
   if (a == b) return a;
@@ -3312,7 +3334,8 @@ struct IntGlobals {
 // Type of every register and local on entry to each instruction. Index
 // `numRegisters + l` is local `l`.
 std::vector<std::vector<SlotTy>> slotTypes(const Bytecode& proto,
-                                           const IntGlobals& intGlobals = IntGlobals{}) {
+                                           const IntGlobals& intGlobals = IntGlobals{},
+                                           const std::vector<SlotTy>* provenParams = nullptr) {
   const std::size_t size = proto.code.size();
   // The backend reserves at least one register slot per frame, so the analysis
   // indexes the file the same way the emitter does.
@@ -3324,9 +3347,18 @@ std::vector<std::vector<SlotTy>> slotTypes(const Bytecode& proto,
   // A parameter's annotation is not a proof. A call through a value
   // (`let g = f; g("s")`) is checked by neither engine against the declared
   // type -- the body fails on its first use of the value -- so the slot starts
-  // `Other` and only an operation this analysis models can make it `Int`.
+  // `Other` and only an operation this analysis models can make it `Int` or
+  // `Double`. `provenParams` is the one exception, and it is a proof from
+  // outside the proto: the chunk's own analysis showed every call site passes
+  // that exact type (BACKLOG item 42c), so the parameter is `Int` or `Double`
+  // on entry here.
   for (int i = 0; i < proto.numParams && i < regs; ++i) {
-    state[0][static_cast<std::size_t>(i)] = SlotTy::Other;
+    const SlotTy proven =
+        provenParams != nullptr && static_cast<std::size_t>(i) < provenParams->size()
+            ? provenParams->at(static_cast<std::size_t>(i))
+            : SlotTy::Other;
+    state[0][static_cast<std::size_t>(i)] =
+        proven == SlotTy::Int || proven == SlotTy::Double ? proven : SlotTy::Other;
   }
 
   auto at = [&](std::vector<SlotTy>& s, int slot) -> SlotTy& {
@@ -3350,9 +3382,13 @@ std::vector<std::vector<SlotTy>> slotTypes(const Bytecode& proto,
     switch (in.op) {
       case OpCode::LOADK:
         if (in.a >= 0 && in.a < regs) {
-          const bool isInt = in.b >= 0 && in.b < static_cast<int>(proto.constants.size()) &&
-                             proto.constants[static_cast<std::size_t>(in.b)].isInt();
-          at(out, in.a) = isInt ? SlotTy::Int : SlotTy::Other;
+          const Value* constant = in.b >= 0 && in.b < static_cast<int>(proto.constants.size())
+                                      ? &proto.constants[static_cast<std::size_t>(in.b)]
+                                      : nullptr;
+          at(out, in.a) = constant == nullptr    ? SlotTy::Other
+                          : constant->isInt()    ? SlotTy::Int
+                          : constant->isDouble() ? SlotTy::Double
+                                                 : SlotTy::Other;
         }
         break;
       case OpCode::MOVE:
@@ -3361,10 +3397,24 @@ std::vector<std::vector<SlotTy>> slotTypes(const Bytecode& proto,
       case OpCode::ADD:
       case OpCode::SUB:
       case OpCode::MUL:
+      case OpCode::DIV:
         if (in.a >= 0 && in.a < regs) {
-          at(out, in.a) = read(state[i], in.b) == SlotTy::Int && read(state[i], in.c) == SlotTy::Int
-                              ? SlotTy::Int
-                              : SlotTy::Other;
+          // The same type on both sides keeps it: `int` wraps (and `int / int`
+          // truncates to an `int`), `double` promotes, so neither can answer
+          // the other's type. A mixed pair is `Other`.
+          const SlotTy lhs = read(state[i], in.b);
+          const SlotTy rhs = read(state[i], in.c);
+          at(out, in.a) = lhs == SlotTy::Int && rhs == SlotTy::Int         ? SlotTy::Int
+                          : lhs == SlotTy::Double && rhs == SlotTy::Double ? SlotTy::Double
+                                                                           : SlotTy::Other;
+        }
+        break;
+      case OpCode::UNOP:
+        // Negation keeps the type; `!` answers a `bool`, which the promotion
+        // does not model.
+        if (in.a >= 0 && in.a < regs) {
+          const SlotTy operand = read(state[i], in.b);
+          at(out, in.a) = static_cast<UnaryOp>(in.c) == UnaryOp::Negate ? operand : SlotTy::Other;
         }
         break;
       case OpCode::GETLOCAL:
@@ -3472,6 +3522,112 @@ std::vector<std::vector<SlotTy>> slotTypes(const Bytecode& proto,
     }
   }
   return state;
+}
+
+// The parameters a whole-chunk proof shows always hold the type they declare,
+// one `SlotTy` per position (BACKLOG item 42c). The annotation is a hint, so it
+// becomes a proof only when the chunk can see every entry: the function's
+// global is written exactly once, every read of it is a `CALL` callee
+// (`directCalls`) -- a read as a value (`let g = f`) would let an unchecked
+// call in -- and at each of those sites the argument in that position is a slot
+// `slotTypes` proves holds *that* type. Only the scalar signature the scalar
+// entry exists for is considered, so a proof is never wider than its consumer.
+//
+// It is the greatest fixed point, not one pass: `fib(n - 1)` is only an `int`
+// once `n` is, and `n` is only proven by the call sites that read it, so the
+// analysis starts by assuming every candidate's declared type and withdraws.
+// A position can only lose its type, so it settles, and a recursive function
+// proves itself. The argument's type must equal the declared one exactly: an
+// `int` passed to a `double` parameter would hand the scalar entry a payload
+// the callee reads as a bit pattern.
+std::unordered_map<const Bytecode*, std::vector<SlotTy>> provenScalarParams(
+    const std::vector<const Bytecode*>& protos,
+    const std::unordered_map<std::string, const Bytecode*>& functions,
+    const std::unordered_map<std::string, int>& writeCount) {
+  // The direct call sites of every proto, and the reads of every function
+  // global, both counted over the whole chunk: a proof that missed a caller in
+  // another proto would be no proof at all.
+  std::unordered_map<const Bytecode*, int> sites;
+  std::unordered_map<const Bytecode*, int> reads;
+  std::unordered_map<const Bytecode*, std::vector<const Bytecode*>> directOf;
+  for (const Bytecode* p : protos) {
+    for (const Instruction& ins : p->code) {
+      if (ins.op != OpCode::GETGLOBAL || ins.b < 0 ||
+          static_cast<std::size_t>(ins.b) >= p->constants.size()) {
+        continue;
+      }
+      const Value& name = p->constants[static_cast<std::size_t>(ins.b)];
+      if (!name.isStr()) continue;
+      const auto it = functions.find(name.asStr());
+      if (it != functions.end()) ++reads[it->second];
+    }
+    std::vector<const Bytecode*> direct = directCalls(*p, functions, writeCount);
+    for (const Bytecode* target : direct) {
+      if (target != nullptr) ++sites[target];
+    }
+    directOf[p] = std::move(direct);
+  }
+
+  // A candidate's entry is a direct site and nothing else: a function nobody
+  // calls proves nothing, and a read the call table does not explain could be a
+  // call through a value, which no engine checks against the annotation.
+  std::unordered_map<const Bytecode*, std::vector<SlotTy>> proven;
+  std::unordered_set<const Bytecode*> candidate;
+  for (const Bytecode* p : protos) {
+    if (p->upvalues.size() != 0 || !scalarSignature(*p)) continue;
+    const int siteCount = sites.count(p) != 0 ? sites.at(p) : 0;
+    const int readCount = reads.count(p) != 0 ? reads.at(p) : 0;
+    if (siteCount == 0 || siteCount != readCount) continue;
+    candidate.insert(p);
+    std::vector<SlotTy>& types = proven[p];
+    for (const TypeDesc& param : p->paramTypes) types.push_back(scalarSlotTy(param));
+  }
+
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (const Bytecode* caller : protos) {
+      const std::vector<const Bytecode*>& direct = directOf.at(caller);
+      bool haveTypes = false;
+      std::vector<std::vector<SlotTy>> types;
+      // A copy: the loop below writes `proven`, and a pointer into the map
+      // would dangle the moment it rehashed.
+      const std::vector<SlotTy> callerProven =
+          proven.count(caller) != 0 ? proven.at(caller) : std::vector<SlotTy>{};
+      for (std::size_t i = 0; i < direct.size(); ++i) {
+        const Bytecode* target = direct[i];
+        if (target == nullptr || candidate.count(target) == 0) continue;
+        if (!haveTypes) {
+          types = slotTypes(*caller, IntGlobals{}, &callerProven);
+          haveTypes = true;
+        }
+        std::vector<SlotTy>& want = proven[target];
+        const std::vector<SlotTy> before = want;
+        const Instruction& call = caller->code[i];
+        if (call.b != target->numParams) {
+          for (SlotTy& type : want) type = SlotTy::Other;
+        } else {
+          for (int k = 0; k < target->numParams; ++k) {
+            if (want[static_cast<std::size_t>(k)] == SlotTy::Other) continue;
+            const int slot = call.a + 1 + k;
+            const SlotTy actual =
+                i < types.size() && slot >= 0 && static_cast<std::size_t>(slot) < types[i].size()
+                    ? types[i][static_cast<std::size_t>(slot)]
+                    : SlotTy::Other;
+            if (actual != want[static_cast<std::size_t>(k)]) {
+              want[static_cast<std::size_t>(k)] = SlotTy::Other;
+            }
+          }
+        }
+        if (want != before) changed = true;
+      }
+    }
+  }
+  for (auto it = proven.begin(); it != proven.end();) {
+    const bool any = std::any_of(it->second.begin(), it->second.end(),
+                                 [](SlotTy type) { return type != SlotTy::Other; });
+    it = any ? std::next(it) : proven.erase(it);
+  }
+  return proven;
 }
 
 // True when the body defines `v` only through `LOADK` and nothing outside the
@@ -4495,7 +4651,8 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
                       bool hasInlineCaches, const std::vector<const Bytecode*>& directCall,
                       const std::unordered_map<const Bytecode*, CodeGen::Label>& scalarEntry,
                       const std::vector<std::vector<SlotTy>>& types, int& carrySlot,
-                      const ProtoSlots& slots, const FoldedOperand& folded = FoldedOperand{}) {
+                      std::size_t& scalarEntryCalls, const ProtoSlots& slots,
+                      const FoldedOperand& folded = FoldedOperand{}) {
   const int fileRegisters = frame.fileRegisters;
   // Both operand slots hold an int, so the arithmetic and comparison emitters
   // can skip the tag checks that guard their inline bodies.
@@ -4862,6 +5019,26 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
             cg.xorReg(X64Reg::R10, X64Reg::R10);
           }
         };
+        // A refusal inside `bound_call` names the member, so it reports the
+        // partner `GETTABLE`'s position -- the one the VM names -- while the
+        // not-callable fallback keeps the CALL's own position. The helper parks
+        // the pair in its frame and publishes it only on the member-refusal
+        // path.
+        auto passMemberPosition = [&]() {
+          if (frame.sourceLineSlot < 0) return;
+          int line = instr.line;
+          int col = instr.col;
+          for (std::size_t k = index; k-- > 0;) {
+            if (fusedMembers[k] != fusedMembers[index] || proto.code[k].a != instr.a) continue;
+            if (proto.code[k].op == OpCode::GETTABLE) {
+              line = proto.code[k].line;
+              col = proto.code[k].col;
+              break;
+            }
+          }
+          cg.movImm(X64Reg::Rax, line);
+          cg.movImm(X64Reg::R11, col);
+        };
         CodeGen::Label cacheDone = cg.newLabel();
         if (cacheSlot >= 0) {
           // The key is the class's method-table pointer: every instance of a
@@ -4935,6 +5112,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
           cg.movImm(X64Reg::R8, instr.b);
           cg.leaMem(X64Reg::R9, kFileBase, slotOffset(instr.a + 1));
           passCacheSlot();
+          passMemberPosition();
           cg.callLabel(rt.boundCall);
           cg.bind(finish);
           storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
@@ -4948,6 +5126,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         cg.movImm(X64Reg::R8, instr.b);
         cg.leaMem(X64Reg::R9, kFileBase, slotOffset(instr.a + 1));
         passCacheSlot();
+        passMemberPosition();
         cg.callLabel(rt.boundCall);
         storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
         if (cacheSlot >= 0) cg.bind(cacheDone);
@@ -4959,28 +5138,32 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         // out of the register file, so both have to be current there.
         materializeWindow(instr.a, instr.a + instr.b);
         const auto scalar = scalarEntry.find(target);
-        // The scalar entry takes bare payloads, so every argument must be a
-        // proven `int` at this point: passing a value of another type would drop
-        // its tag. `slotTypes` is the proof, and it is the same analysis the
-        // promoted loop relies on.
+        // The scalar entry takes bare payloads, so every argument must hold the
+        // exact type its parameter declares at this point: passing a value of
+        // another type would drop its tag, and an `int` in a `double` position
+        // would be read as a bit pattern. `slotTypes` is the proof, and it is
+        // the same analysis the promoted loop relies on.
         bool scalarArgs =
             scalar != scalarEntry.end() && instr.b == target->numParams && index < types.size();
         for (int i = 0; scalarArgs && i < instr.b; ++i) {
           const int slot = instr.a + 1 + i;
+          const SlotTy want = scalarSlotTy(target->paramTypes[static_cast<std::size_t>(i)]);
           if (slot < 0 || static_cast<std::size_t>(slot) >= types[index].size() ||
-              types[index][static_cast<std::size_t>(slot)] != SlotTy::Int) {
+              types[index][static_cast<std::size_t>(slot)] != want) {
             scalarArgs = false;
           }
         }
         if (scalarArgs) {
+          ++scalarEntryCalls;
           for (int i = 0; i < instr.b; ++i) {
             cg.movFromMem(kScalarArgRegs[i], kFileBase, slotOffset(instr.a + 1 + i) + kSlotPayload);
           }
           cg.callLabel(scalar->second);
-          // The signature says the result is an `int`; the callee left its
-          // payload in rdx.
-          cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Int));
-          storeValue(cg, instr.a, kTmpTag, X64Reg::Rdx);
+          // The callee's `RETURN` published the value in rax:rdx, tag included,
+          // so the caller stores it as it stands. It must not tag it from the
+          // declaration: a body that returns an `int` through a `double`
+          // signature is what the VM answers, and `widen(4)` is `4`.
+          storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
           break;
         }
       }
@@ -5830,6 +6013,7 @@ struct ProgramImage {
   std::vector<std::pair<std::string, CodeGen::Label>> libraryExports;
   std::vector<StringConstant> stringConstants;
   std::size_t instanceBuilds = 0;
+  std::size_t scalarEntryCalls = 0;
   std::size_t initInlines = 0;
   std::uint64_t bareMetalEntry = 0;
   std::vector<const Bytecode*> protos;
@@ -5841,6 +6025,9 @@ struct ProgramImage {
   std::unordered_map<const Bytecode*, CodeGen::Label> protoScalarEntry;
   std::unordered_map<std::string, int> functionWrites;
   std::unordered_map<std::string, const Bytecode*> knownFunctions;
+  // The type each parameter is proven to hold, one entry per position, per
+  // proto (BACKLOG item 42c).
+  std::unordered_map<const Bytecode*, std::vector<SlotTy>> provenParams;
   std::unordered_map<const Bytecode*, CodeGen::Label> displayOf;
   std::unordered_map<const Bytecode*, CodeGen::Label> traceNameOf;
   std::unordered_map<std::string, CodeGen::Label> builtins;
@@ -5875,6 +6062,7 @@ struct ProgramImage {
   int argsSlot = -1;
   int sourceLineSlot = -1;
   int sourceColSlot = -1;
+  int memberPositionSlot = -1;
   int sourceStackTopSlot = -1;
   int traceTopSlot = -1;
   int traceRingSlot = -1;
@@ -6026,6 +6214,9 @@ void ProgramImage::openImage() {
   // Top-level functions the chunk assigns exactly once, so a `CALL` through
   // their global can go straight to the entry instead of `oskel_call`.
   knownFunctions = singleAssignmentFunctions(proto, protos, functionWrites);
+  // The annotation becomes a proof where the chunk sees every entry, which is
+  // what lets an `int` parameter be typed in the body (BACKLOG item 42c).
+  provenParams = provenScalarParams(protos, knownFunctions, functionWrites);
 
   // The text `repr`/`str` render for each function value, one data island per
   // proto: `<fn name>`, matching the hosted engine's `Value::writeValue`. A
@@ -6578,9 +6769,18 @@ void ProgramImage::layoutGlobals() {
   // its counter and ring cursor in hidden globals too. A caller that passes no
   // source path gets none of this and no tracking, so its image stays byte for
   // byte what it was.
+  bool hasFusedMemberCall = false;
+  for (const Bytecode* p : protos) {
+    const std::vector<int> fused = fusedMemberCalls(*p, jumpTargetIndices(*p));
+    if (std::any_of(fused.begin(), fused.end(), [](int value) { return value != 0; })) {
+      hasFusedMemberCall = true;
+      break;
+    }
+  }
   if (!debug.path.empty()) {
     sourceLineSlot = globals.count++;
     sourceColSlot = globals.count++;
+    if (hasFusedMemberCall) memberPositionSlot = globals.count++;
     if (debug.table) sourceStackTopSlot = globals.count++;
     traceTopSlot = globals.count++;
     traceRingSlot = globals.count++;
@@ -6771,6 +6971,7 @@ void ProgramImage::emitRootChunk() {
     frame.libraryState = library;
     frame.sourceLineSlot = sourceLineSlot;
     frame.sourceColSlot = sourceColSlot;
+    frame.memberPositionSlot = memberPositionSlot;
     frame.sourceTable = useSourceTable ? &sourceTable : nullptr;
     frame.capturedSlots = capturedLocalSlots(proto);
     std::vector<CodeGen::Label> labels;
@@ -6840,7 +7041,7 @@ void ProgramImage::emitRootChunk() {
                              displayOf, stringConstants, checked, lastPublishedLine,
                              lastPublishedCol, jumpTargets.count(k) != 0, rootFusedMembers,
                              rootCacheSlots, hasInlineCaches, rootDirect, protoScalarEntry,
-                             rootTypes, carrySlot, rootSlots);
+                             rootTypes, carrySlot, scalarEntryCalls, rootSlots);
           });
           if (step.index + 1 == step.chain.adds.size()) {
             cg.bind(step.fallback);
@@ -6857,7 +7058,7 @@ void ProgramImage::emitRootChunk() {
                                  displayOf, stringConstants, checked, lastPublishedLine,
                                  lastPublishedCol, jumpTargets.count(k) != 0, rootFusedMembers,
                                  rootCacheSlots, hasInlineCaches, rootDirect, protoScalarEntry,
-                                 rootTypes, carrySlot, rootSlots);
+                                 rootTypes, carrySlot, scalarEntryCalls, rootSlots);
               }
             }
             cg.bind(step.done);
@@ -6880,7 +7081,7 @@ void ProgramImage::emitRootChunk() {
                          displayOf, stringConstants, checked, lastPublishedLine, lastPublishedCol,
                          jumpTargets.count(i) != 0, rootFusedMembers, rootCacheSlots,
                          hasInlineCaches, rootDirect, protoScalarEntry, rootTypes, carrySlot,
-                         rootSlots, rootFolded.operand[i]);
+                         scalarEntryCalls, rootSlots, rootFolded.operand[i]);
       }
       // Falling off the end of the root chunk is an implicit nil result.
       cg.bind(labels.back());
@@ -6946,6 +7147,7 @@ void ProgramImage::emitFunctionBodies() {
     frame.arenaMark = arenaMark;
     frame.sourceLineSlot = sourceLineSlot;
     frame.sourceColSlot = sourceColSlot;
+    frame.memberPositionSlot = memberPositionSlot;
     frame.sourceTable = useSourceTable ? &sourceTable : nullptr;
     frame.traceTopSlot = traceTopSlot;
     frame.traceRingSlot = traceRingSlot;
@@ -6994,7 +7196,8 @@ void ProgramImage::emitFunctionBodies() {
       emitFunctionPrologue(cg, fn.numRegisters > 0 ? fn.numRegisters : 1, scalarLocals, scalarMark,
                            frame.savesLoopRegs);
       for (int i = 0; i < fn.numParams; ++i) {
-        cg.movImmToMem(kFileBase, slotOffset(i), static_cast<std::int64_t>(AotTag::Int));
+        const AotTag tag = scalarTag(fn.paramTypes[static_cast<std::size_t>(i)]);
+        cg.movImmToMem(kFileBase, slotOffset(i), static_cast<std::int64_t>(tag));
         cg.movToMem(kFileBase, slotOffset(i) + kSlotPayload, kScalarArgRegs[i]);
       }
       cg.jmp(scalarBody);
@@ -7112,7 +7315,10 @@ void ProgramImage::emitFunctionBodies() {
     labels.push_back(cg.newLabel());
     int lastPublishedLine = 0;
     int lastPublishedCol = 0;
-    const std::vector<std::vector<SlotTy>> fnTypes = slotTypes(fn);
+    // The proven scalar parameters seed the analysis for both emitters: the
+    // proof is the chunk's, not the emitter's (BACKLOG item 42c).
+    const std::vector<std::vector<SlotTy>> fnTypes =
+        slotTypes(fn, IntGlobals{}, provenParams.count(&fn) != 0 ? &provenParams.at(&fn) : nullptr);
     std::unordered_set<std::size_t> fnSkipped;
     const std::unordered_map<std::size_t, ConcatStep> fnChains =
         concatChains(fn, jumpTargets, fnTypes, cg, fnSkipped);
@@ -7177,7 +7383,8 @@ void ProgramImage::emitFunctionBodies() {
           lowerInstruction(k, fn.code[k], fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
                            stringConstants, fnChecked, lastPublishedLine, lastPublishedCol,
                            jumpTargets.count(k) != 0, fnFusedMembers, fnCacheSlots, hasInlineCaches,
-                           fnDirect, protoScalarEntry, fnTypes, carrySlot, fnSlots);
+                           fnDirect, protoScalarEntry, fnTypes, carrySlot, scalarEntryCalls,
+                           fnSlots);
         });
         if (step.index + 1 == step.chain.adds.size()) {
           // The fused path never wrote the accumulator, so re-running the range
@@ -7197,7 +7404,7 @@ void ProgramImage::emitFunctionBodies() {
                                stringConstants, fnChecked, lastPublishedLine, lastPublishedCol,
                                jumpTargets.count(k) != 0, fnFusedMembers, fnCacheSlots,
                                hasInlineCaches, fnDirect, protoScalarEntry, fnTypes, carrySlot,
-                               fnSlots);
+                               scalarEntryCalls, fnSlots);
             }
           }
           cg.bind(step.done);
@@ -7321,7 +7528,7 @@ void ProgramImage::emitFunctionBodies() {
       lowerInstruction(i, fn.code[i], fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
                        stringConstants, fnChecked, lastPublishedLine, lastPublishedCol,
                        jumpTargets.count(i) != 0, fnFusedMembers, fnCacheSlots, hasInlineCaches,
-                       fnDirect, protoScalarEntry, fnTypes, carrySlot, fnSlots,
+                       fnDirect, protoScalarEntry, fnTypes, carrySlot, scalarEntryCalls, fnSlots,
                        fnFolded.operand[i]);
     }
     // Falling off the end of a function body is an implicit `return nil`.
@@ -7355,6 +7562,26 @@ const ir::Function& ProgramImage::irFunctionOf(const Bytecode& fn) {
     ir::promote(module);
     ir::optimize(module);
     ir::demotePhis(module);
+    // The proof `refineTypes` cannot reach: a parameter is `Dyn` because its
+    // annotation is a hint, and it becomes `Int` or `Double` only when every
+    // call site in the chunk passes a proven value of that exact type (BACKLOG
+    // item 42c). It is applied **before** `refineTypes`, so the proof reaches
+    // the body -- `n - 1` on a proven `int` is an `int`, `x * 2.0` on a proven
+    // `double` is a `double` -- which is what lets a recursive call and a call
+    // with an arithmetic argument take the scalar entry.
+    const auto proven = provenParams.find(&fn);
+    if (proven != provenParams.end() && !module.functions.empty()) {
+      ir::Function& lifted = module.functions.front();
+      for (std::size_t i = 0; i < lifted.params.size() && i < proven->second.size(); ++i) {
+        const int value = lifted.params[i];
+        const SlotTy type = proven->second[i];
+        if (type != SlotTy::Int && type != SlotTy::Double) continue;
+        if (value >= 0 && static_cast<std::size_t>(value) < lifted.values.size()) {
+          lifted.values[static_cast<std::size_t>(value)].type =
+              type == SlotTy::Int ? ir::Type::Int : ir::Type::Double;
+        }
+      }
+    }
     ir::refineTypes(module);
     ir::verify(module);
   } catch (const ir::IrError& error) {
@@ -7450,6 +7677,8 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
   const std::vector<int>& cacheSlots =
       cacheIt != inlineCaches.end() ? cacheIt->second : kNoCacheSlots;
   auto cacheSlotOf = [&](const ir::Inst& in) -> int {
+    // `Inst::bc` is unsigned, so a site that has no slot is simply past the
+    // end of the plan -- the same test the direct-call table uses.
     return static_cast<std::size_t>(in.bc) < cacheSlots.size()
                ? cacheSlots.at(static_cast<std::size_t>(in.bc))
                : -1;
@@ -7487,6 +7716,10 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
       fusedMember[static_cast<std::size_t>(callee)] = 1;
     }
   }
+  // The call sites of this proto that reach a known entry (PHASE 14.4), and the
+  // scalar entry an all-`int` signature has (14.5). The bytecode emitter has
+  // both; the default emitter must not leave them on the table.
+  const std::vector<const Bytecode*> direct = directCalls(proto, knownFunctions, functionWrites);
   const int fileRegisters = static_cast<int>(layout.slots());
   auto slotOf = [&](int value) {
     if (value < 0 || value >= static_cast<int>(fn.values.size())) {
@@ -7856,20 +8089,14 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           break;
         }
         case ir::Op::Call: {
-          // The callee's convention takes one contiguous window, so the operands
-          // are staged into the frame's window slots: argument `i` into
-          // `windowBase + i`, which is where the callee reads `args[i]`
-          // (`args - 16 * i`).
           const std::int64_t argc = inst.imm;
           if (argc < 0 || static_cast<int>(argc) > layout.window) {
             refuseIrRow("a call wider than the frame's window");
           }
           const int base = layout.windowBase();
-          for (std::int64_t i = 0; i < argc; ++i) {
-            const int arg = slotOf(inst.operands.at(static_cast<std::size_t>(i + 1)));
-            loadSlotRaw(cg, arg, X64Reg::R8, X64Reg::R9);
-            storeRaw(base + static_cast<int>(i), X64Reg::R8, X64Reg::R9);
-          }
+          const int callee = inst.operands.empty() ? -1 : inst.operands.at(0);
+          const Bytecode* target =
+              inst.bc < direct.size() ? direct[static_cast<std::size_t>(inst.bc)] : nullptr;
           if (ctorShape) {
             const std::uint32_t site = static_cast<std::uint32_t>(inst.bc);
             if (fusedCtor.fieldsBuilder != nullptr && site == fusedCtor.bodyStart + 1) {
@@ -7944,7 +8171,62 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
               break;
             }
           }
-          const int callee = inst.operands.empty() ? -1 : inst.operands.at(0);
+          if (target != nullptr) {
+            // The callee's own entry: no `oskel_call` and no dispatch on the
+            // value's tag, and -- for the scalar entry -- no window at all,
+            // just the payloads in machine registers.
+            // The `int` proof is the IR's own: `refineTypes` marks a value
+            // `Int` only when its definition proves it, and a parameter only
+            // when every call site in the chunk passes a proven `int`.
+            const auto scalar = protoScalarEntry.find(target);
+            bool scalarArgs = scalar != protoScalarEntry.end() && argc == target->numParams &&
+                              inst.operands.size() == static_cast<std::size_t>(argc) + 1;
+            for (std::int64_t i = 0; scalarArgs && i < argc; ++i) {
+              const int arg = inst.operands.at(static_cast<std::size_t>(i + 1));
+              const ir::Type want =
+                  scalarSlotTy(target->paramTypes[static_cast<std::size_t>(i)]) == SlotTy::Double
+                      ? ir::Type::Double
+                      : ir::Type::Int;
+              scalarArgs = arg >= 0 && static_cast<std::size_t>(arg) < fn.values.size() &&
+                           fn.values[static_cast<std::size_t>(arg)].type == want;
+            }
+            if (scalarArgs) {
+              ++scalarEntryCalls;
+              for (std::int64_t i = 0; i < argc; ++i) {
+                const int arg = slotOf(inst.operands.at(static_cast<std::size_t>(i + 1)));
+                cg.movFromMem(kScalarArgRegs[i], kFileBase, slotOffset(arg) + kSlotPayload);
+              }
+              cg.callLabel(scalar->second);
+              // The callee's `ret` published the value in rax:rdx, tag included,
+              // exactly as the ordinary entry does, so the caller stores it as
+              // it stands rather than tagging it from the declaration.
+              storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx);
+              break;
+            }
+            // The ordinary entry: the same window the dispatch would have
+            // built, the closure the callee reads its upvalues from, and a
+            // direct `call`.
+            for (std::int64_t i = 0; i < argc; ++i) {
+              const int arg = slotOf(inst.operands.at(static_cast<std::size_t>(i + 1)));
+              loadSlotRaw(cg, arg, X64Reg::R8, X64Reg::R9);
+              storeRaw(base + static_cast<int>(i), X64Reg::R8, X64Reg::R9);
+            }
+            cg.movFromMem(X64Reg::Rdx, kFileBase, slotOffset(callee) + kSlotPayload);
+            cg.movImm(X64Reg::Rsi, argc);
+            cg.leaMem(X64Reg::Rdi, kFileBase, slotOffset(base));
+            cg.callLabel(protoEntry.at(target));
+            storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx);
+            break;
+          }
+          // The callee's convention takes one contiguous window, so the operands
+          // are staged into the frame's window slots: argument `i` into
+          // `windowBase + i`, which is where the callee reads `args[i]`
+          // (`args - 16 * i`).
+          for (std::int64_t i = 0; i < argc; ++i) {
+            const int arg = slotOf(inst.operands.at(static_cast<std::size_t>(i + 1)));
+            loadSlotRaw(cg, arg, X64Reg::R8, X64Reg::R9);
+            storeRaw(base + static_cast<int>(i), X64Reg::R8, X64Reg::R9);
+          }
           if (callee >= 0 && callee < static_cast<int>(fusedMember.size()) &&
               fusedMember.at(static_cast<std::size_t>(callee)) != 0) {
             // A fused method call: `oskel_bound_call(receiver, name, argc,
@@ -8001,6 +8283,12 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
               cg.leaMem(X64Reg::R10, kAotGlobalBase, kSlotSize * callCache);
             } else if (hasInlineCaches) {
               cg.xorReg(X64Reg::R10, X64Reg::R10);
+            }
+            if (frame.sourceLineSlot >= 0) {
+              // The member read carries the member's own position; a refusal
+              // inside the helper names the member, which is what the VM does.
+              cg.movImm(X64Reg::Rax, member->line);
+              cg.movImm(X64Reg::R11, member->col);
             }
             cg.callLabel(rt.boundCall);
             storeValue(cg, slotOf(dst), X64Reg::Rax, X64Reg::Rdx);
@@ -8371,6 +8659,7 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
   frame.capturedSlots = capturedLocalSlots(fn);
   frame.sourceLineSlot = sourceLineSlot;
   frame.sourceColSlot = sourceColSlot;
+  frame.memberPositionSlot = memberPositionSlot;
   frame.sourceTable = useSourceTable ? &sourceTable : nullptr;
   frame.traceTopSlot = traceTopSlot;
   frame.traceRingSlot = traceRingSlot;
@@ -8393,7 +8682,12 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
     // `fixedParams` is its whole parameter list here.
     for (int i = 0; i < fixedParams && i < static_cast<int>(body.params.size()); ++i) {
       const int slot = body.params.at(static_cast<std::size_t>(i));
-      cg.movImmToMem(kFileBase, slotOffset(slot), static_cast<std::int64_t>(AotTag::Int));
+      // The declared type, never the proof: a site takes this entry because its
+      // argument matches the declaration, so the tag comes from the declaration
+      // too. Reading it off the IR value would tag a parameter the proof
+      // withdrew as an `int` and turn `9.0 * 0.5` into an integer multiply.
+      const AotTag tag = scalarTag(fn.paramTypes.at(static_cast<std::size_t>(i)));
+      cg.movImmToMem(kFileBase, slotOffset(slot), static_cast<std::int64_t>(tag));
       cg.movToMem(kFileBase, slotOffset(slot) + kSlotPayload, kScalarArgRegs[i]);
     }
     cg.jmp(bodyStart);
@@ -8609,6 +8903,7 @@ void ProgramImage::emitPreludeAndRuntime() {
   extras.sourceLength = debug.text.size();
   extras.sourceLineSlot = sourceLineSlot;
   extras.sourceColSlot = sourceColSlot;
+  extras.memberPositionSlot = memberPositionSlot;
   extras.traceTopSlot = traceTopSlot;
   extras.traceRingSlot = traceRingSlot;
   extras.traceFramesSlot = traceFramesSlot;
@@ -8722,6 +9017,8 @@ LoweredChunk ProgramImage::finish() {
   result.functions = std::move(unwind);
   result.instanceBuilds = instanceBuilds;
   result.initInlines = initInlines;
+  result.scalarEntryCalls = scalarEntryCalls;
+  result.provenParamProtos = provenParams.size();
   // A library keeps its program state between C calls in a static block the
   // object places in `.data`; every other build leaves the section out, so its
   // image stays byte for byte what it was.

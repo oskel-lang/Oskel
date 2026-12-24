@@ -17,6 +17,14 @@ Oskel itself is measured four ways: the VM with its JIT, the VM with
 `--no-jit`, the native binary `oskel build` emits, and the WebAssembly module
 under Node. The other languages are the reference points.
 
+The `oskel-aot` column pins `OSKEL_BYTECODE_EMIT=1`, because the column has to
+mean one thing across the backend's two emitters: the machine code `oskel build`
+emitted before the IR emitter became the default (`docs/aot-ir.md` §13.10) and
+still the fast path today (§13.11/§13.12 measure the IR against it). Inheriting
+whatever the caller had exported made the column report one emitter or the
+other depending on the shell, which is how a table of 6.8 ms rows was
+regenerated next to a §13.11 that says the default image is 55.9 ms.
+
 Usage:
 
     python3 benchmarks/run.py                 # everything that is installed
@@ -108,9 +116,15 @@ def oskel_impls(oskel, have_node, want_wasm):
         pass
 
     def prepare_binary(stem, workdir):
+        # Pin the emitter: the column is the bytecode-emitter image whatever this
+        # shell exported, and `OSKEL_IR_EMIT=0` must not leave it on the IR path.
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("OSKEL_IR_EMIT", "OSKEL_BYTECODE_EMIT")}
+        env["OSKEL_BYTECODE_EMIT"] = "1"
         proc = subprocess.run([str(oskel), "build", str(HERE / f"{stem}.oskl"),
                                "-o", str(workdir / stem)],
-                              capture_output=True, text=True, timeout=TIMEOUT)
+                              capture_output=True, text=True, timeout=TIMEOUT,
+                              env=env)
         if proc.returncode != 0:
             detail = proc.stderr.strip().splitlines()
             raise Broken(detail[-1] if detail else "oskel build failed")

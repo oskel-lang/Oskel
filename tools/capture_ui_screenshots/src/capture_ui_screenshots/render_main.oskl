@@ -1,0 +1,53 @@
+/**
+ * The rendering half of `capture_ui_screenshots`.
+ *
+ * It imports Skia, so it runs only on an engine built with the UI bundle; the
+ * tool's `main.oskl` starts it as a child for each image. Keeping the Skia
+ * import out of `main` is what lets `--help`, the argument parser and the
+ * native renderer run on a plain engine.
+ *
+ * Usage:
+ *   render_main <out.png> <scale> <document.json>
+ *   render_main --gif <out.gif> <delayMs> <document.json>...
+ */
+
+import std.fs as fs;
+import std.image as image;
+import std.json as json;
+import capture_ui_screenshots.files as files;
+import capture_ui_screenshots.render as render;
+
+fn _document(path: string): map {
+  return json.parse(fs.readText(path));
+}
+
+fn main(): void {
+  let argv = args();
+  if (len(argv) == 0) {
+    eprint("render_main: missing arguments\n");
+    exit(2);
+  }
+  if (argv[0] == "--gif") {
+    if (len(argv) < 4) {
+      eprint("render_main: --gif needs an output, a delay and frames\n");
+      exit(2);
+    }
+    let delay = int(argv[2]);
+    let frames = [];
+    var at = 3;
+    while (at < len(argv)) {
+      frames.push(render.render(_document(argv[at]), 2));
+      at = at + 1;
+    }
+    files.writeBytes(argv[1], image.gifBytes(frames, delay));
+    return;
+  }
+  if (len(argv) != 3) {
+    eprint("render_main: expected <out.png> <scale> <document.json>\n");
+    exit(2);
+  }
+  let bitmap = render.render(_document(argv[2]), int(argv[1]));
+  files.writeBytes(argv[0], image.pngBytes(bitmap));
+}
+
+main();
