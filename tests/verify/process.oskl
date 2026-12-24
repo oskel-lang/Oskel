@@ -1,0 +1,5 @@
+// The image records `kOskcNeedsProcess`, because the module reaches the host
+// shell. That bit is what a policy is checked against.
+import std.os.process as proc;
+
+print(proc.hasEnv("OSKEL_VERIFY_PROBE"));

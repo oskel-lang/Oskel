@@ -248,6 +248,7 @@ list(REMOVE_ITEM OSKEL_FRONTEND_SOURCES
 set(OSKEL_MAIN "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
 set(OSKEL_COMPILER_MAIN "${CMAKE_CURRENT_SOURCE_DIR}/src/oskelc.cpp")
 set(OSKEL_LINKER_MAIN "${CMAKE_CURRENT_SOURCE_DIR}/src/oskelld.cpp")
+set(OSKEL_VERIFIER_MAIN "${CMAKE_CURRENT_SOURCE_DIR}/src/oskelv.cpp")
 
 # Configure-time guard, the inverse of the old one: a `.cpp` dropped straight
 # into `src/` belongs to no library and would be compiled by nothing, or — worse
@@ -256,7 +257,7 @@ set(OSKEL_LINKER_MAIN "${CMAKE_CURRENT_SOURCE_DIR}/src/oskelld.cpp")
 file(GLOB OSKEL_STRAY_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 list(REMOVE_ITEM OSKEL_STRAY_SOURCES "${OSKEL_MAIN}" "${OSKEL_COMPILER_MAIN}"
-  "${OSKEL_LINKER_MAIN}")
+  "${OSKEL_LINKER_MAIN}" "${OSKEL_VERIFIER_MAIN}")
 if(OSKEL_STRAY_SOURCES)
   foreach(stray IN LISTS OSKEL_STRAY_SOURCES)
     file(RELATIVE_PATH shown "${CMAKE_CURRENT_SOURCE_DIR}" "${stray}")
@@ -923,7 +924,18 @@ add_executable(oskelld "${OSKEL_LINKER_MAIN}")
 target_link_libraries(oskelld PRIVATE oskel_frontend)
 target_compile_options(oskelld PRIVATE ${OSKEL_WARNINGS})
 
-install(TARGETS oskel oskelc oskelld RUNTIME DESTINATION bin)
+# `oskelv`: the image verifier (Level 2, semantic). A fourth thin entry point
+# over the front end, and a separate program on purpose: the verdict must not
+# come from the same code that produced the artifact. It never runs and never
+# compiles -- it reads a `.oskc`, checks what a loader deliberately does not
+# (assemblable bodies, declared types against the frame, the SSA lift, a
+# capability policy) and reports. `src/frontend/verify.cpp` holds the checks;
+# `docs/oskelv.md` is the reference.
+add_executable(oskelv "${OSKEL_VERIFIER_MAIN}")
+target_link_libraries(oskelv PRIVATE oskel_frontend)
+target_compile_options(oskelv PRIVATE ${OSKEL_WARNINGS})
+
+install(TARGETS oskel oskelc oskelld oskelv RUNTIME DESTINATION bin)
 
 # --------------------------------------------------------------------------- bindgen
 # The binding generator: a C header in, an Oskel `extern "C"` module out. The
@@ -1316,7 +1328,7 @@ if(WIN32)
   # resource would keep the previous image after the generator re-rendered it.
   set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/oskel.rc" PROPERTIES
                               OBJECT_DEPENDS "${OSKEL_ICON_PATH}")
-  foreach(_oskel_icon_target oskel oskelc oskelld oskelp bindgen oskelint oskel-fmt oskel-lsp)
+  foreach(_oskel_icon_target oskel oskelc oskelld oskelv oskelp bindgen oskelint oskel-fmt oskel-lsp)
     if(TARGET ${_oskel_icon_target})
       get_target_property(_oskel_icon_type ${_oskel_icon_target} TYPE)
       # The Oskel tools are custom targets whose image the compiler writes; a
@@ -2265,6 +2277,30 @@ if(BUILD_TESTING)
       "-DOSKEL_EXE=$<TARGET_FILE:oskelld>"
       "-DOSKEL_EXPECTED_VERSION=${PROJECT_VERSION}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_version.cmake")
+
+  add_test(NAME version_consistency_oskelv
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskelv>"
+      "-DOSKEL_EXPECTED_VERSION=${PROJECT_VERSION}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_version.cmake")
+
+  # --- `oskelv`, the image verifier (Level 2, semantic) ---
+  # A separate binary so the verdict does not come from the code that produced
+  # the artifact. The four cases are the CLI contract a host depends on: a sound
+  # image verifies and its manifest is stable, a file that is not an image is
+  # refused, a body the assembler would reject is caught, and a policy is
+  # enforced with its own exit code (77) rather than folded into "corrupt" (65).
+  # The byte-level and grammar halves are `tests/unit/verify_test.cpp`.
+  foreach(_oskelv_case verifies not_an_image asm_body policy corpus)
+    add_test(NAME oskelv.${_oskelv_case}
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+        "-DOSKELV_EXE=$<TARGET_FILE:oskelv>"
+        "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelv-${_oskelv_case}"
+        "-DCASE=${_oskelv_case}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_image.cmake")
+  endforeach()
 
   # --- Installed layout: `std/` ships with the binary and resolves ---
   add_test(NAME install_stdlib

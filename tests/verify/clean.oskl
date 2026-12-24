@@ -1,0 +1,4 @@
+// A program with no host surface at all: the image declares no requirement bit
+// and no C symbol, so even a deny-all policy accepts it.
+let greeting = "hello";
+print(greeting);
