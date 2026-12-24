@@ -26,6 +26,7 @@ The language surface this reference documents is implemented on the development 
 ## Table of contents
 
 1. [Execution model](#1-execution-model)
+   - [1.1 Program entry point](#11-program-entry-point)
 2. [Lexical structure](#2-lexical-structure)
    - [2.1 Comments](#21-comments)
    - [2.2 Identifiers and reserved words](#22-identifiers-and-reserved-words)
@@ -187,7 +188,10 @@ A Oskel program is a UTF-8 text file (extension `.oskl`). The pipeline is:
 
 The AST is never executed: the `oskel` executable compiles source to bytecode and runs it on the register-based VM. The compiler and the VM implement the whole language surface this reference documents — functions, closures and control flow, collections, the type system with nullability, `struct` and `class` (PHASE 6.5/6.8), FFI with C (PHASE 6.6) and error values with `pcall`, `try`/`catch`, unions and `@MustUse` (PHASE 6.7). The AOT backend (PHASE 7) compiles the same source to a native binary through `oskelc` (also reachable as `oskel build`); §16 lists the host- and target-specific limits.
 
-The program runs from top to bottom in the global scope. Simple statements end with `;`. A declaration or a statement with a block (`if`, `while`, `for`, `fn`, `struct`, `class`, `enum`, `interface`, `switch`, `match`) ends at its closing `}`: the brace already terminated it, so a `;` after it is an error. The `;` after an **expression body** (`fn double(n: int): int => n * 2`) is optional, exactly like the brace (design decision D17): nothing else ends the expression, so a program whose next line continues it with `(`, `[` or an operator keeps the `;`, and the formatter always writes it.
+A program runs in one of two modes. A file with a top-level `fn main` is a
+**program**: its top-level statements run first and then `main` is called once
+(§1.1). A file without one is a **script** and runs from top to bottom in the
+global scope. Simple statements end with `;`. A declaration or a statement with a block (`if`, `while`, `for`, `fn`, `struct`, `class`, `enum`, `interface`, `switch`, `match`) ends at its closing `}`: the brace already terminated it, so a `;` after it is an error. The `;` after an **expression body** (`fn double(n: int): int => n * 2`) is optional, exactly like the brace (design decision D17): nothing else ends the expression, so a program whose next line continues it with `(`, `[` or an operator keeps the `;`, and the formatter always writes it.
 
 ```oskel
 let a = 1;
@@ -199,6 +203,51 @@ if (a == 1) {
 An expression that happens to end in `}` is an ordinary statement and keeps its `;`: `let p = Point { x: 1 };` and `let f = () => { 0 };` are correct.
 
 A file may start with a `#!...` line (shebang); the lexer ignores it.
+
+### 1.1 Program entry point
+
+A file may declare a top-level `fn main`. When it does, the compiler calls it
+automatically at the end of the top level, after every global initialiser and
+top-level statement, so the program does not write `main();` itself:
+
+```oskel
+fn main(): void {
+  print("hello");
+}
+```
+
+`main` takes no parameters or a single `array` parameter, which receives
+`args()`:
+
+```oskel
+fn main(args: array): void {
+  print(len(args));
+}
+```
+
+The model is dual. A file **without** a top-level `fn main` is a script and its
+statements run from top to bottom. A file **with** one runs its top-level
+statements first and then `main`, so both styles are valid and can be mixed:
+
+```oskel
+print("set up");
+
+fn main(): void {
+  print("run");
+}
+```
+
+The automatic call is skipped when a top-level expression already reads or
+calls `main` (an explicit `main();` is the program's own entry point and must
+not run twice), when a top-level `let`/`var`/`const` binds the name `main`, and
+when the file declares `@Test` functions (the test runner supplies the entry
+point). Only the program's own top level calls it: an imported module's
+`fn main` is an ordinary function, and a library build (`--emit-object` or
+`--emit-shared`) has no entry point, so its `fn main` is not called either.
+
+`main` must be an ordinary function with a body. A `native fn main` and an
+`asm fn main` are a compile error, because there is no body to call; a class
+named `main` is not an entry point (its constructor is not a function).
 
 ---
 
@@ -1997,7 +2046,6 @@ async fn main(): void {
   print(await b);   // hello, user-8
 }
 
-main();
 ```
 
 The top level of a script is not an `async fn`, but it may await directly
@@ -2087,7 +2135,6 @@ async fn main(): void {
   print(type(f));           // Future
 }
 
-main();
 ```
 
 | state of `f` | `cancel(f)` |
@@ -2150,7 +2197,6 @@ async fn main(): void {
   await t;
 }
 
-main();
 ```
 
 #### Async lambdas, chaining and combinators
@@ -4179,7 +4225,7 @@ This is the explicit unsafe boundary, not a general dereference operator.
 ```oskel
 import std.mem;
 
-fn main() {
+fn main(): void {
   let b = mem.Buffer(16);
   defer { b.close(); }
   b.setU32BE(0, 0x4F534B45);
@@ -5164,7 +5210,7 @@ The streaming half is deliberately small and works on both engines:
 ```oskl
 import std.fs;
 
-fn main() {
+fn main(): void {
   std.fs.writeText("notes.txt", "one\n");
   std.fs.appendText("notes.txt", "two\n");
 
@@ -5245,7 +5291,7 @@ the VM and in a compiled binary and need no host.
 import std.os;
 import std.sys;
 
-fn main() {
+fn main(): void {
   if (std.os.isLinux()) {
     print("linux");
   }
@@ -5298,7 +5344,7 @@ could not be started.
 ```oskl
 import std.os.process;
 
-fn main() {
+fn main(): void {
   let cc = std.os.process.envOr("CC", "cc");
   print("compiler:", cc);
   let code = std.os.process.execArgs(cc, ["--version"]);
@@ -6003,7 +6049,6 @@ async fn main(): void {
   net.closeSocket(server.fd);
 }
 
-main();
 ```
 
 `tests/134_net_async.oskl` waits on an idle socket until the timeout, then a

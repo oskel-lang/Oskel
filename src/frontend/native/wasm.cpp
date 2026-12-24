@@ -956,12 +956,13 @@ struct Runtime {
                 sOrdStringArg = 0, sSqrtNegative = 0, sIntString = 0, sIntNonFinite = 0,
                 sRandomHigh = 0, sRandomBounds = 0, sRandomType = 0, sSeedType = 0, sIntRange = 0,
                 sFloatString = 0, sAssertFailed = 0, sPanic = 0, sNonNull = 0, sLenType = 0,
-                sWaitFds = 0, sWaitArray = 0, sWaitTimeout = 0, sMemSizeArgc = 0, sApostrophe = 0,
-                sGotQuote = 0, sArenaMarkArgc = 0, sArenaReleaseArgc = 0, sArenaReleaseType = 0,
-                sCommaGot = 0, sNumberArgFloor = 0, sNumberArgCeil = 0, sNumberArgRound = 0,
-                sNumberArgSqrt = 0, sNumberArgPow = 0, sNumberArgSin = 0, sNumberArgCos = 0,
-                sNumberArgTan = 0, sNumberArgLog = 0, sNumberArgExp = 0, sArrayIndexPrefix = 0,
-                sArrayRangeMid = 0, sClassPrefix = 0, sHasNoField = 0;
+                sWaitFds = 0, sWaitArray = 0, sWaitTimeout = 0, sWaitHandle = 0, sWaitClosed = 0,
+                sMemSizeArgc = 0, sApostrophe = 0, sGotQuote = 0, sArenaMarkArgc = 0,
+                sArenaReleaseArgc = 0, sArenaReleaseType = 0, sCommaGot = 0, sNumberArgFloor = 0,
+                sNumberArgCeil = 0, sNumberArgRound = 0, sNumberArgSqrt = 0, sNumberArgPow = 0,
+                sNumberArgSin = 0, sNumberArgCos = 0, sNumberArgTan = 0, sNumberArgLog = 0,
+                sNumberArgExp = 0, sArrayIndexPrefix = 0, sArrayRangeMid = 0, sClassPrefix = 0,
+                sHasNoField = 0;
   std::uint32_t sRangeTooLarge = 0, sRangeMembership = 0;
   std::uint32_t sCStringArgc = 0, sCStringType = 0, sBufferArgc = 0, sBufferType = 0,
                 sBufferNegative = 0, sBufferPtrAtArgc = 0, sBufferPtrAtType = 0,
@@ -1275,6 +1276,8 @@ struct Runtime {
     sWaitFds = pool.addString("wait() needs a file system");
     sWaitArray = pool.addString("$wait() expects an array of file handles");
     sWaitTimeout = pool.addString(messages::kWaitExpectsAnIntegerTimeout);
+    sWaitHandle = pool.addString("$wait() expects a file handle");
+    sWaitClosed = pool.addString("$wait() used a closed file handle");
     sMemSizeArgc = pool.addString(messages::kMemSizeExpects0Arguments);
     sArenaMarkArgc = pool.addString(messages::kArenaMarkExpects0Arguments);
     sArenaReleaseArgc = pool.addString(messages::kArenaReleaseExpects1Argument);
@@ -15830,7 +15833,26 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     // disk handle. A handle the host does not know is the VM's "needs a file
     // system", which is what a host without one reports for every handle.
     std::uint32_t arr = f.addLocal(kI32), count = f.addLocal(kI32), cursor = f.addLocal(kI32),
+                  elem = f.addLocal(kI32), tag = f.addLocal(kI64), payload = f.addLocal(kI64),
                   slot = f.addLocal(kI64), answer = f.addLocal(kI32);
+    // An item is a raw `int` descriptor or a file handle, which is a `ptr` of
+    // kind `Void` whose `data` word is the descriptor -- the two shapes the
+    // VM's `$wait` accepts. Passing the pointer header instead of its `data`
+    // asks the host about an address it never handed out, so the handle must
+    // be unwrapped here, and any other value is the VM's own `wantFileHandle`
+    // failure.
+    auto failHandle = [&]() {
+      std::uint32_t message = f.addLocal(kI32);
+      f.i32c(static_cast<std::int32_t>(sWaitHandle));
+      f.i32c(static_cast<std::int32_t>(sGotQuote));
+      f.call(concat);
+      emitValueTypeName(f, tag, payload);
+      f.call(concat);
+      f.i32c(static_cast<std::int32_t>(sApostrophe));
+      f.call(concat);
+      f.lset(message);
+      emitFailValue(f, message);
+    };
     argPayload(0);
     f.i32WrapI64();
     f.lset(arr);
@@ -15850,8 +15872,49 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i32c(static_cast<std::int32_t>(kAotValueSize));
     f.i32Mul();
     f.i32Add();
-    f.i64Load(static_cast<std::uint32_t>(kAotArrayHeaderSize + kAotValuePayloadOffset));
+    f.i32c(static_cast<std::int32_t>(kAotArrayHeaderSize));
+    f.i32Add();
+    f.lset(elem);
+    f.lget(elem);
+    f.i64Load(static_cast<std::uint32_t>(kAotValueTagOffset));
+    f.lset(tag);
+    f.lget(elem);
+    f.i64Load(static_cast<std::uint32_t>(kAotValuePayloadOffset));
+    f.lset(payload);
+    f.lget(tag);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64Eq();
+    f.if_();
+    f.lget(payload);
     f.lset(slot);
+    f.else_();
+    f.lget(tag);
+    f.i64c(static_cast<std::int64_t>(kPtr));
+    f.i64Ne();
+    f.if_();
+    failHandle();
+    f.end();
+    f.lget(payload);
+    f.i32WrapI64();
+    f.i64Load(kPtrKindOffset);
+    f.i64c(static_cast<std::int64_t>(kPtrKindVoid));
+    f.i64Ne();
+    f.if_();
+    failHandle();
+    f.end();
+    f.lget(payload);
+    f.i32WrapI64();
+    f.i64Load(kPtrReleasedOffset);
+    f.i64c(0);
+    f.i64Ne();
+    f.if_();
+    emitFailStatic(f, sWaitClosed);
+    f.end();
+    f.lget(payload);
+    f.i32WrapI64();
+    f.i64Load(kPtrDataOffset);
+    f.lset(slot);
+    f.end();
     f.lget(slot);
     f.call(waitReadyImport);
     f.lset(answer);

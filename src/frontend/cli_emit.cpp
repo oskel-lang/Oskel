@@ -1074,6 +1074,9 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
   compiler.setStructScanner(scanners.structs);
   compiler.setInterfaceScanner(scanners.interfaces);
   compiler.setAnnotationScanner(scanners.annotations);
+  // A library has no entry point: `--emit-object`/`--emit-shared` must not run
+  // a top-level `fn main` from `oskel_module_init` (docs/language.md §1).
+  compiler.setEntryPoint(!emitObject && !emitShared);
   try {
     compiler.setImportLoader(makeImportLoader(resolver, deps));
     bytecode = compiler.compile(program);
