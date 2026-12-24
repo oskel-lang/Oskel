@@ -2205,6 +2205,7 @@ if(BUILD_TESTING)
         ir_emitter_variadic ir_emitter_runtime ir_emitter_registers 03_control
         native_build_for_in native_build_string_methods native_build_parse_at
         native_build_runtime_error_messages
+        native_build_direct_call native_build_scalar_entry native_build_proven_params
         43_cyclic_equality)
       add_test(NAME ir_emitter.${ir_fixture}
         COMMAND ${CMAKE_COMMAND}
@@ -4152,6 +4153,17 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_TEST_NAME=oskel.build_binary_scalar_entry"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_scalar_entry.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
+    # BACKLOG item 42c: the annotation becomes a proof when the chunk sees every
+    # entry, which is what lets the scalar entry take a parameter. The fixture
+    # pins the proven shapes and the ones that must stay generic (a function
+    # read as a value, an `any` argument, a `double` signature).
+    add_test(NAME oskel.build_binary_proven_params
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_proven_params"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_proven_params.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
     # PHASE 14.4: the direct call. A `CALL` through a global the chunk assigns
