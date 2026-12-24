@@ -8602,10 +8602,29 @@ endif()
   # shim they link is not instrumented, so the label removes work the sanitizer
   # cannot see into. The job filters with `-LE "gc-stress-slow|asan-slow"`; a
   # fixture that already carries `gc-stress-slow` keeps it.
-  set(oskel_asan_slow_tests oskel.check_ui_examples oskelp.end_to_end)
+  # The same budget argument covers the project end-to-end fixtures and the
+  # WebAssembly UI ones, measured on one sanitized run of the same matrix
+  # command: `oskelp.example_ledger` 581 s, `oskelp.oskl_suite` 393 s,
+  # `oskelp.oskl_native` 369 s, `oskelp.example_osklog` 219 s and each
+  # `oskel.build_wasm_ui_*` 60-86 s. A shard is 410 tests in a 15-minute
+  # window, so any one of those alone takes a tenth of it, and the four shards
+  # were killed mid-`ctest` with no failing test. They are all fixtures that
+  # *spawn* the sanitized compiler (the `oskelp` ones compile a whole project
+  # or rebuild the tool image; the wasm UI ones emit a multi-megabyte module),
+  # not fixtures that run an engine path the sanitizer can see into -- the
+  # scalar corpus, the VM and the AOT fixtures stay in the job.
+  set(oskel_asan_slow_tests
+    oskel.check_ui_examples
+    oskelp.end_to_end
+    oskelp.oskl_suite
+    oskelp.oskl_native
+    oskelp.example_ledger
+    oskelp.example_osklog
+  )
   get_property(oskel_all_tests DIRECTORY PROPERTY TESTS)
   foreach(oskel_test IN LISTS oskel_all_tests)
-    if(oskel_test MATCHES "^oskel\\.build_binary_ui")
+    if(oskel_test MATCHES "^oskel\\.build_binary_ui" OR
+       oskel_test MATCHES "^oskel\\.build_wasm_ui")
       list(APPEND oskel_asan_slow_tests "${oskel_test}")
     endif()
   endforeach()
