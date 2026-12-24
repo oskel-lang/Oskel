@@ -1564,58 +1564,91 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `gcc-aarch64-linux-gnu`, `libc6-arm64-cross` and `qemu-user` are already
     installed for `oskel.build_arm64_linux`.
 
-72. **[P1] An IR-emitted body reads a value slot it never wrote when source
-    positions are on.** The hosted image of `tests/170_std_http_server.oskl`
-    fails between runs of the same binary:
+72. **[P1] A value is read before it is written, in a layer both emitters
+    share.** The hosted image of `tests/170_std_http_server.oskl` fails between
+    runs of the same binary:
 
     ```
     ./build/oskel build --mode hosted tests/170_std_http_server.oskl -o /tmp/hs
-    for i in $(seq 1 10); do /tmp/hs; done   # 6 of 10 exit 139 or 70
+    for i in $(seq 1 10); do /tmp/hs; done   # 8 of 10 exit 139 or 70
     ```
 
     and the symptoms change with the garbage it reads -- `Segmentation fault`,
     `cannot cast 'h' to 'int'` at `std/http/server.oskl:866` (`accepted.fd as
     int`), `type 'bool' has no member 'limit'`, `assertion failed: expected "",
-    got "hé"` where the reply body came from an earlier request. The same source
-    built with `$OSKEL_BYTECODE_EMIT=1` runs 10/10 clean, and the IR image built
-    with `--no-source-positions` runs 10/10 clean, so the defect is in the IR
-    body's interaction with the position publishing, not in the program.
-    Forcing the *stored* position form (an experiment that pinned
-    `useSourceTable = false` in `emitBodies`) makes the failure deterministic,
-    12/12, which is what says the publishing path is the trigger rather than the
-    table lookup.
-    `valgrind --track-origins=yes` reports `Conditional jump or move depends on
-    uninitialised value(s)` and traces the origin to the arena `malloc` the
-    entry performs: a value slot in the main arena is read before the body
-    writes it. It needs the whole program -- rolling the fixture's sections up
-    one at a time first fails at ten of eleven (5/6) and no single section or
-    pair fails -- and it is invisible in the JIT and the WebAssembly backend,
-    which do not read an `IrFunction`. CI sees it as
-    `oskel.build_hosted_http_server`, which failed on `macos-15-intel` in run
-    51636212957 and passed the Linux jobs by luck.
-    Do not paper over it by registering the fixture with
-    `--no-source-positions`: the fixture is the only end-to-end cover of the
-    loopback server and would then never exercise the position path.
-    Unblocked by a **dominance** check in `ir::verify` -- "every value is
-    defined exactly once" is checked today, but not "every read is dominated by
-    its definition" -- which turns this into a build error naming the function
-    and the value, and then by fixing the lift or the `promote` pass it flags.
-    `tests/ir_emitter.cmake` and `lower_test` are where the correction is
-    pinned.
-    The macOS x86-64 job carries the same signature in three places, and the
-    Linux runner only differs by luck: `std_docs` dies with
-    `oskeldoc --out failed (Segmentation fault)` (`oskeldoc` is itself a hosted
-    image built by the IR emitter, and `oskeldoc.end_to_end`, which renders one
-    file, passes), `oskel.build_hosted_http_server` fails as above and
-    `oskel.build_hosted_http_tls` reports
-    `tests/170_std_http_server.oskl:866:48: cannot cast '.' to 'int'` inside
-    `serveNTimeout`. Naming them here is not a claim that one root cause
-    produces all three -- the two loopback ones run the same `serveN` shape over
-    a socket, which is where a stale slot would first be visible, but the
-    `oskeldoc` crash is a separate program and has not been traced. They are
-    listed together because one verifier, and then one fix, is what should make
-    all of them disappear; if the fix leaves one standing, that one gets its own
-    item with its own evidence.
+    got "hé"` where the reply body is the text of an *earlier request*. That
+    last shape is the fingerprint: the content is not random, it is another
+    allocation's bytes.
+
+    **It is not the source-position machinery, and not an IR-only bug.**
+    `valgrind` reports uninitialised reads in *every* build of this program:
+    22 894 on the bytecode image and 8 364 on the IR image built with
+    `--no-source-positions`, both of which merely survive, while the IR image
+    with positions turns the same garbage into a crash 34-36 times out of 40.
+    Simple fixtures (`01_basics`, `native_build_string_methods`) are clean, and
+    `oskeldoc` reads an uninitialised value at startup, so the read is in a
+    layer these programs share. Flipping the default to the bytecode emitter
+    does not help either: the bytecode image of `oskelp` segfaults on
+    `add --git --branch` with the same class of read.
+
+    What the emitters do change is whether the garbage is *fatal*. Source
+    positions change the size of the globals table (`sourceLine`, `sourceCol`,
+    `memberPosition`, `sourceStackTop` and the 40 trace-frame slots are
+    reserved after the user globals), the table is the first thing the entry
+    allocates, so every later address in the chunk shifts and the failure lands
+    somewhere else -- or not at all. Twelve runs of each image, same fixture:
+
+    | image | runs clean |
+    | --- | --- |
+    | IR, source positions on (the default) | 2/12 |
+    | IR, `--no-source-positions` | 30/30 |
+    | `$OSKEL_BYTECODE_EMIT=1` | 12/12 |
+    | IR, collection removed from `emitAlloc` (experiment) | 12/12 |
+    | IR, source table kept, no hidden slot reserved (experiment) | 12/12 |
+
+    The arena's recycling path is therefore implicated: with the collection out
+    of the allocator the defect disappears, which is what a block the sweep
+    freed being handed to a later allocation and read as the old value looks
+    like -- the recycled bytes are written only in part, so the reader sees a
+    value the program never stored *and* valgrind sees an uninitialised read.
+    "Implicated" is the right word: every experiment that removes the failure
+    also moves every address in the chunk, so none of them proves the collector
+    is the only actor.
+
+    What is ruled out, so the next reader does not repeat it: `ir::verify`
+    checks dominance (every operand, phi operands per edge), so no IR body hands
+    the emitter an unset value; the position publishing itself is not at fault
+    (the table-kept/no-slot row above); and the rewind already clamps the mark
+    up to the current chunk's `kAotArenaFooterFreeTop` on both its paths, so
+    "the bump path walks over a freed block" is out. The collector also keeps a
+    per-chunk high-water so a block out of a free list stays visible to the mark
+    phase.
+
+    It needs the whole program -- rolling the fixture's sections up one at a
+    time first fails at ten of eleven and no single section or pair fails -- and
+    it is invisible in the JIT and the WebAssembly backend, which do not run an
+    `IrFunction`. CI sees it as `oskel.build_hosted_http_server`, and with the
+    same fingerprint `oskel.build_hosted_http_tls` (`cannot cast '.' to 'int'`
+    at `170_std_http_server.oskl:866:48`) and `std_docs` (`oskeldoc --out` dies
+    of a segmentation fault) on `macos-15-intel`. Whether those two share this
+    item has not been traced; they are named here because one fix should clear
+    all three, and whichever survives gets its own item with its own evidence.
+
+    Do not paper over it with `--no-source-positions`, by disabling the
+    collector, or by registering the fixture differently: it is the only
+    end-to-end cover of the loopback server, and the collector is what keeps a
+    long-lived program's memory bounded.
+
+    Unblocked by either of two checkers, whichever lands first: a
+    definite-assignment check over the bytecode -- every register read preceded
+    by a write on every path -- or a VM debug mode that poisons registers and
+    reports the first read of an unwritten slot with its source position; either
+    one names the construct in `170_std_http_server.oskl` / `oskelp`, and the
+    fix follows from there. For the arena half, a small first chunk or an
+    `OSKEL_GC_*` knob the suite can set is what lets a fixture force the
+    collection instead of running the whole server:
+    `tests/native_build_arena_reuse.oskl`, the `gc-stress-slow` fixtures and
+    `docs/phase14-arena-design.md` are the shapes to extend.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
