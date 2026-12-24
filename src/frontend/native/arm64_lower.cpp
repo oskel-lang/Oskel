@@ -271,6 +271,7 @@ struct Runtime {
   Encoder::Label bufferBody;
   Encoder::Label bufferPtrAtBody;
   Encoder::Label cstrBody;
+  Encoder::Label cstrSourceBody;
   Encoder::Label byteLenBody;
   Encoder::Label loadByteBody;
   Encoder::Label storeByteBody;
@@ -291,6 +292,9 @@ struct Runtime {
   Message cstrArity;
   Message cstrTypePrefix;
   Message cstrFreed;
+  Message cstrSourceArity;
+  Message cstrSourceTypePrefix;
+  Message cstrSourceFreed;
   Message byteLenArity;
   Message byteLenTypePrefix;
   Message byteLenFreed;
@@ -720,6 +724,7 @@ struct GlobalPlan {
   int bufferSlot = -1;
   int bufferPtrAtSlot = -1;
   int cstrSlot = -1;
+  int cstrSourceSlot = -1;
   int byteLenSlot = -1;
   int loadByteSlot = -1;
   int storeByteSlot = -1;
@@ -3302,6 +3307,7 @@ void emitPtrHeader(Encoder& e, int hdr, std::uint16_t kind, int data, int length
   e.strUoff(data, hdr, static_cast<std::uint32_t>(kAotPtrDataOffset));
   e.strUoff(length, hdr, static_cast<std::uint32_t>(kAotPtrLengthOffset));
   e.strUoff(31, hdr, static_cast<std::uint32_t>(kAotPtrReleasedOffset));
+  e.strUoff(31, hdr, static_cast<std::uint32_t>(kAotPtrSourceOffset));
 }
 
 // `cstring(s)`: the text plus a terminating NUL, exactly what C expects.
@@ -3508,6 +3514,48 @@ void emitCstrBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, const 
   e.bind(failArity);
   emitArityFailCall(e, rt.arityFail, arity, false);
   e.bind(failType);
+  emitTypeFail(e, rt, 9, 20, typePrefix);
+  e.bind(failFreed);
+  emitFailCall(e, rt.fail, freed, false);
+}
+
+// `cstrSource(p)`: the C allocation a returned `cstring` was copied from, as an
+// opaque `Void` handle (nil when the handle owns only its copy).
+void emitCstrSourceBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label,
+                           const Message& arity, const Message& typePrefix, const Message& freed) {
+  Encoder::Label failArity = e.newLabel();
+  Encoder::Label failType = e.newLabel();
+  Encoder::Label failFreed = e.newLabel();
+  Encoder::Label failKind = e.newLabel();
+  Encoder::Label nil = e.newLabel();
+  Encoder::Label finish = e.newLabel();
+  e.bind(label);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);
+  e.cmpImm(1, 1);
+  e.bCond(Encoder::Ne, failArity);
+  e.ldrUoff(9, 19, 0);
+  e.ldrUoff(20, 19, 8);
+  emitRequirePtr(e, 9, 20, failType, failFreed);
+  e.ldrUoff(21, 20, static_cast<std::uint32_t>(kAotPtrKindOffset));
+  e.cmpImm(21, static_cast<std::uint32_t>(AotPtrKind::CString));
+  e.bCond(Encoder::Ne, failKind);
+  e.ldrUoff(0, 20, static_cast<std::uint32_t>(kAotPtrSourceOffset));
+  e.cbz(0, nil);
+  e.bl(rt.voidPtrBox);
+  e.b(finish);
+  e.bind(nil);
+  e.movz(0, static_cast<std::uint16_t>(kTagNil));
+  e.movz(1, 0);
+  e.bind(finish);
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, arity, false);
+  e.bind(failType);
+  emitTypeFail(e, rt, 9, 20, typePrefix);
+  e.bind(failKind);
+  e.ldrUoff(9, 19, 0);
+  e.ldrUoff(20, 19, 8);
   emitTypeFail(e, rt, 9, 20, typePrefix);
   e.bind(failFreed);
   emitFailCall(e, rt.fail, freed, false);
@@ -12349,6 +12397,7 @@ std::size_t emitCStringBox(Encoder& e, Encoder::Label label) {
   e.strUoff(9, 21, static_cast<std::uint32_t>(kAotPtrLengthOffset));
   e.movz(9, 0);
   e.strUoff(9, 21, static_cast<std::uint32_t>(kAotPtrReleasedOffset));
+  e.strUoff(19, 21, static_cast<std::uint32_t>(kAotPtrSourceOffset));
   e.movz(10, 0);
   e.bind(copy);
   e.cmpReg(10, 20);
@@ -12396,6 +12445,7 @@ std::size_t emitVoidPtrBox(Encoder& e, Encoder::Label label) {
   e.strUoff(19, 0, static_cast<std::uint32_t>(kAotPtrDataOffset));
   e.strUoff(9, 0, static_cast<std::uint32_t>(kAotPtrLengthOffset));
   e.strUoff(9, 0, static_cast<std::uint32_t>(kAotPtrReleasedOffset));
+  e.strUoff(9, 0, static_cast<std::uint32_t>(kAotPtrSourceOffset));
   e.movReg(1, 0);
   e.movz(0, static_cast<std::uint16_t>(kTagPtr));
   e.bind(done);
@@ -13389,6 +13439,8 @@ void collectGlobalsWalk(const Bytecode& proto, GlobalPlan& plan) {
       plan.bufferPtrAtSlot = slotFor("bufferPtrAt");
     else if (name == "cstr")
       plan.cstrSlot = slotFor("cstr");
+    else if (name == "cstrSource")
+      plan.cstrSourceSlot = slotFor("cstrSource");
     else if (name == "byteLen")
       plan.byteLenSlot = slotFor("byteLen");
     else if (name == "loadByte")
@@ -14032,6 +14084,7 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
     if (globals.bufferSlot >= 0) ++closures;
     if (globals.bufferPtrAtSlot >= 0) ++closures;
     if (globals.cstrSlot >= 0) ++closures;
+    if (globals.cstrSourceSlot >= 0) ++closures;
     if (globals.byteLenSlot >= 0) ++closures;
     if (globals.loadByteSlot >= 0) ++closures;
     if (globals.storeByteSlot >= 0) ++closures;
@@ -14105,6 +14158,7 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
     if (globals.bufferSlot >= 0) seed(globals.bufferSlot, rt.bufferBody);
     if (globals.bufferPtrAtSlot >= 0) seed(globals.bufferPtrAtSlot, rt.bufferPtrAtBody);
     if (globals.cstrSlot >= 0) seed(globals.cstrSlot, rt.cstrBody);
+    if (globals.cstrSourceSlot >= 0) seed(globals.cstrSourceSlot, rt.cstrSourceBody);
     if (globals.byteLenSlot >= 0) seed(globals.byteLenSlot, rt.byteLenBody);
     if (globals.loadByteSlot >= 0) seed(globals.loadByteSlot, rt.loadByteBody);
     if (globals.storeByteSlot >= 0) seed(globals.storeByteSlot, rt.storeByteBody);
@@ -14372,6 +14426,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   rt.bufferBody = e.newLabel();
   rt.bufferPtrAtBody = e.newLabel();
   rt.cstrBody = e.newLabel();
+  rt.cstrSourceBody = e.newLabel();
   rt.byteLenBody = e.newLabel();
   rt.loadByteBody = e.newLabel();
   rt.storeByteBody = e.newLabel();
@@ -14542,6 +14597,12 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
     rt.cstrArity = addMessage(e, blobs, native::messages::kCstrExpects1Argument);
     rt.cstrTypePrefix = typePrefix(native::messages::kCstrExpectsAPointerArgument);
     rt.cstrFreed = addMessage(e, blobs, native::messages::kCstrUsedAPointerAfterItWasFreed);
+  }
+  if (globals.cstrSourceSlot >= 0) {
+    rt.cstrSourceArity = addMessage(e, blobs, native::messages::kCstrSourceExpects1Argument);
+    rt.cstrSourceTypePrefix = typePrefix(native::messages::kCstrSourceExpectsACstring);
+    rt.cstrSourceFreed =
+        addMessage(e, blobs, native::messages::kCstrSourceUsedAPointerAfterItWasFreed);
   }
   if (globals.byteLenSlot >= 0) {
     rt.byteLenArity = addMessage(e, blobs, native::messages::kByteLenExpects1Argument);
@@ -14772,7 +14833,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   // with no binding keeps its image.
   std::vector<ExternalRef> externThunkRefs;
   collectExternThunks(e, blobs, proto, globals);
-  if (!globals.externs.empty()) {
+  if (!globals.externs.empty() || globals.cstrSourceSlot >= 0) {
     rt.cstringBox = e.newLabel();
     rt.voidPtrBox = e.newLabel();
     rt.msgExternType =
@@ -15100,6 +15161,9 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
         rt.bufferPtrAtFreed));
   if (globals.cstrSlot >= 0)
     emitCstrBuiltin(e, rt, rt.cstrBody, rt.cstrArity, rt.cstrTypePrefix, rt.cstrFreed);
+  if (globals.cstrSourceSlot >= 0)
+    emitCstrSourceBuiltin(e, rt, rt.cstrSourceBody, rt.cstrSourceArity, rt.cstrSourceTypePrefix,
+                          rt.cstrSourceFreed);
   if (globals.byteLenSlot >= 0)
     emitByteLenBuiltin(e, rt, rt.byteLenBody, rt.byteLenArity, rt.byteLenTypePrefix,
                        rt.byteLenFreed);

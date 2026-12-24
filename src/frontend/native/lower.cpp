@@ -5907,6 +5907,7 @@ std::unordered_map<std::string, CodeGen::Label> aotBuiltinSeeds(const AotRuntime
       {"cstring", rt.cstringBuiltin},
       {"cstr", rt.cstrBuiltin},
       {"cstrAt", rt.cstrAtBuiltin},
+      {"cstrSource", rt.cstrSourceBuiltin},
       {"buffer", rt.bufferBuiltin},
       {"bufferPtrAt", rt.bufferPtrAtBuiltin},
       {"byteLen", rt.byteLenBuiltin},

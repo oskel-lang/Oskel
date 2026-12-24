@@ -203,22 +203,26 @@ enum class AotPtrKind : std::uint64_t {
 
 /**
  * On-image layout of a pointer handle (PHASE 7g.2): the kind of handle, the
- * address of the bytes it owns, how many bytes those are, and a released flag.
- * A `Ptr` payload points at the header. The layout mirrors the hosted `PtrObj`
- * so the pointer builtins agree with the development engine: `cstring` owns the
- * text plus a terminating NUL, `buffer` owns `length` zero-initialised bytes,
- * and a `void *` owns nothing -- it is only the opaque token in `data`. `free`
- * sets `released`, so a use afterwards is a reported error rather than a read
- * of freed bytes; the arena never reclaims, exactly like the hosted handle.
+ * address of the bytes it owns, how many bytes those are, a released flag, and
+ * the C allocation a returned `cstring` was copied from. A `Ptr` payload points
+ * at the header. The layout mirrors the hosted `PtrObj` so the pointer builtins
+ * agree with the development engine: `cstring` owns the text plus a terminating
+ * NUL, `buffer` owns `length` zero-initialised bytes, and a `void *` owns
+ * nothing -- it is only the opaque token in `data`. `free` sets `released`, so a
+ * use afterwards is a reported error rather than a read of freed bytes; the
+ * arena never reclaims, exactly like the hosted handle. `source` is 0 for a
+ * handle the program built and the original C address for one an extern call
+ * returned, which is what `cstrSource` exposes to the allocator the C API names.
  */
 struct AotPtr {
   std::uint64_t kind;      // an `AotPtrKind`
   std::uint64_t data;      // the bytes (Void: the opaque integer token)
   std::uint64_t length;    // bytes owned (a cstring counts its NUL)
   std::uint64_t released;  // 1 once `free` ran
+  std::uint64_t source;    // the C allocation a returned cstring copied, or 0
 };
 
-constexpr std::size_t kAotPtrHeaderSize = 4 * sizeof(std::uint64_t);
+constexpr std::size_t kAotPtrHeaderSize = 5 * sizeof(std::uint64_t);
 
 /**
  * On-image layout of a string builder (PHASE 7c.4b.2): a growable byte buffer in
@@ -314,6 +318,7 @@ constexpr std::size_t kAotPtrKindOffset = offsetof(AotPtr, kind);
 constexpr std::size_t kAotPtrDataOffset = offsetof(AotPtr, data);
 constexpr std::size_t kAotPtrLengthOffset = offsetof(AotPtr, length);
 constexpr std::size_t kAotPtrReleasedOffset = offsetof(AotPtr, released);
+constexpr std::size_t kAotPtrSourceOffset = offsetof(AotPtr, source);
 
 constexpr std::size_t kAotSbLengthOffset = offsetof(AotStringBuilder, length);
 constexpr std::size_t kAotSbCapacityOffset = offsetof(AotStringBuilder, capacity);
@@ -351,9 +356,10 @@ static_assert(kAotRangeHeaderSize == 24 && kAotRangeStartOffset == 0 && kAotRang
               "a range is start, end and the inclusive flag");
 static_assert(kAotErrorHeaderSize == 16 && kAotErrorMessageOffset == 0 && kAotErrorCodeOffset == 8,
               "an error is the message address and the code");
-static_assert(kAotPtrHeaderSize == 32 && kAotPtrKindOffset == 0 && kAotPtrDataOffset == 8 &&
-                  kAotPtrLengthOffset == 16 && kAotPtrReleasedOffset == 24,
-              "a pointer handle is kind, data, length and the released flag");
+static_assert(kAotPtrHeaderSize == 40 && kAotPtrKindOffset == 0 && kAotPtrDataOffset == 8 &&
+                  kAotPtrLengthOffset == 16 && kAotPtrReleasedOffset == 24 &&
+                  kAotPtrSourceOffset == 32,
+              "a pointer handle is kind, data, length, the released flag and the C source");
 static_assert(kAotSbHeaderSize == 24 && kAotSbLengthOffset == 0 && kAotSbCapacityOffset == 8 &&
                   kAotSbDataOffset == 16,
               "a string builder is length, capacity and the bytes block");

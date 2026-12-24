@@ -1357,6 +1357,21 @@ what is not true rather than reporting it as a caveat:
   payload is the real address rather than a synthetic token — a box that stored
   an invented id would pass every `type`/`== nil` assertion and fail only when C
   dereferences it.
+- **A returned `cstring` remembers the allocation it was copied from**, and
+  `cstrSource(handle)` answers that address as an opaque `ptr` (`nil` when the
+  handle owns only its copy, as a `cstring` built from Oskel text does). The
+  copy is what keeps the text readable after C's allocation is released, so a
+  caller that hands the handle to `free`/`SDL_free`/... must use
+  `cstrSource`, never the handle itself. The VM and both native backends record
+  the source (`kAotPtrSourceOffset`); WebAssembly answers `nil` because linear
+  memory has no C allocator. `std.ffi.source` wraps it and
+  `std.internal.sdl.clipboardText` releases SDL's allocation with `SDL_free`;
+  `tests/native_build_cstring_source.oskl` compares the VM with the hosted
+  image, `native_build_wasm_pointers` covers the nil answer, and
+  `native_build_runtime_error_messages` the argument and use-after-free
+  wording. A new builtin body on arm64 needs its label created beside the
+  others (`rt.cstrSourceBody = e.newLabel()`), or the first call fails with
+  `arm64: unknown label`.
 - Windows code paths can be exercised locally without a Windows host, through a
   mingw cross build run under Wine. Do not hand-compile the engine: `src/*.cpp`
   holds several `main` functions (`oskel`, `oskelc`, `oskelld`, ...) and a flat

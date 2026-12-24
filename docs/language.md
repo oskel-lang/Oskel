@@ -798,6 +798,13 @@ already stored in a handle's bytes and copies the string it names, which is how
 a union field such as an SDL event's `text` reaches Oskel without exposing a
 general dereference operator.
 
+A C function that returns `char *` hands back an allocation the caller owns.
+The engine copies the text into the handle, so `cstrSource(handle)` returns the
+original address as an opaque `ptr` and the program can give it back to the
+allocator the C API documents (`SDL_free`, `free`, ...). The text stays readable
+because the handle owns its copy. A `cstring` built from Oskel text owns no C
+allocation, so its source is `nil`.
+
 The development engine owns the storage through the handle and exposes it with
 these builtins. The naming convention (docs/design-decisions.md D7) is `byte*`
 for a byte offset and `XtoY` for a conversion; the spellings in the right-hand
@@ -808,6 +815,7 @@ column are deprecated aliases that still compile and warn:
 | `cstring(s)` | Builds a `cstring` from a Oskel string (bytes plus a NUL). | |
 | `cstr(p)` | Reads a `cstring`/buffer back as a Oskel string. A `cstring` is NUL-terminated, so the read stops at the first `\0` (an embedded NUL truncates, like C); a buffer is read whole. | |
 | `cstrAt(p, offset)` | Reads the 64-bit C pointer stored at `offset` in a `cstring`/buffer and copies the NUL-terminated text it points at. This is the narrow escape for a C struct field such as `SDL_TextInputEvent.text`; the pointer must be one the program already owns. | |
+| `cstrSource(p)` | The C allocation a returned `cstring` was copied from, as an opaque `ptr`; `nil` when the handle owns only its copy. The program releases it with the allocator the C API documents. | |
 | `buffer(n)` | Allocates `n` zero-initialised bytes and returns a `ptr`. | |
 | `bufferPtrAt(p, offset)` | A borrowed `ptr` to byte `offset` of a buffer, for C that writes a subrange in place. The handle owns nothing; `free` on it only retires the handle. | |
 | `byteLen(p)` | Bytes the handle owns (`cstring` excludes the NUL; `void *` is 0). This is the *pointer* count; `s.byteLength` (§9.1) is the string one. | |
@@ -4176,6 +4184,7 @@ are never a machine address the program can dereference.
 | `cstring(s)` | Builds a `cstring` from a string (bytes plus a NUL). |
 | `cstr(p)` | Reads a `cstring`/buffer back as a string (a `cstring` stops at the first NUL). |
 | `cstrAt(p, offset)` | Reads the C string pointer stored at `offset` inside a handle. |
+| `cstrSource(p)` | The C allocation a returned `cstring` was copied from (`nil` when it owns only its copy). |
 | `buffer(n)` | Allocates `n` zero-initialised bytes and returns a `ptr`. |
 | `bufferPtrAt(p, offset)` | A borrowed `ptr` to byte `offset` of a buffer; the handle owns nothing. |
 | `byteLen(p)` | Bytes the handle owns. |
