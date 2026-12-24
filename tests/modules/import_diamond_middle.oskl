@@ -1,0 +1,10 @@
+// The middle of an import diamond: it reads the leaf's table from its own body,
+// which only works when the importing chunk declared that table first.
+import modules.import_diamond_leaf.*;
+
+print("middle loaded");
+
+@MustUse
+fn middleValue(): int {
+  return leafValue() + 1;
+}

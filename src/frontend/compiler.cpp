@@ -2749,6 +2749,7 @@ void Compiler::clearSession() {
   deprecatedGlobals_.clear();
   loadedModules_.clear();
   materializedModules_.clear();
+  currentModuleDeps_.clear();
   namespaces_.clear();
   importedNames_.clear();
   moduleByBindingPath_.clear();
@@ -3536,6 +3537,7 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   auto savedEnumMembers = std::move(enumMembers_);
   auto savedEnumMemberOwners = std::move(enumMemberOwners_);
   auto savedDeclaredGlobals = std::move(declaredGlobals_);
+  auto savedModuleDeps = std::move(currentModuleDeps_);
   std::string savedModulePath = std::move(modulePath_);
   auto savedModuleImportNames = std::move(moduleImportNames_);
 
@@ -3553,6 +3555,7 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   moduleBody_ = true;
   modulePath_ = path;
   moduleImportNames_.clear();
+  currentModuleDeps_.clear();
   globalConsts_.clear();
   userGlobals_.clear();
   globalTypes_.clear();
@@ -3615,6 +3618,7 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   module.path = path;
   module.code = std::make_shared<Bytecode>(std::move(bc_));
   module.symbols = std::move(symbols);
+  module.dependencies = std::move(currentModuleDeps_);
   // Propagate the signature of every public native export, so a qualified call
   // to one (`std.math.pow(2.0)`) is checked at compile time against the module's
   // declaration (PHASE 7f.2). `nativeFns`/`externs` are the module proto's own
@@ -3693,6 +3697,7 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   declaredGlobals_ = std::move(savedDeclaredGlobals);
   modulePath_ = std::move(savedModulePath);
   moduleImportNames_ = std::move(savedModuleImportNames);
+  currentModuleDeps_ = std::move(savedModuleDeps);
   narrowing_ = std::move(savedNarrowing);
   return module;
 }
@@ -3903,8 +3908,30 @@ void Compiler::compileImport(const ImportStmt& import, int line, int col) {
 void Compiler::materializeModule(const ImportedModule& module, int line, int col) {
   (void)line;
   (void)col;
+  // Inside a module body nothing is emitted here: the module's imports are
+  // recorded and the *importing* chunk materializes them, in dependency order,
+  // before it runs this module. A module body cannot declare its own imports
+  // because it may be compiled out of source order -- `predeclareModuleImports`
+  // loads a wildcard import to learn its names -- so `a`'s declaration could
+  // land in `b`'s chunk while a third module read `$module$a` first, and the
+  // diamond import failed at run time with `undefined variable '$module$a'`.
+  if (moduleBody_) {
+    if (std::find(currentModuleDeps_.begin(), currentModuleDeps_.end(), module.path) ==
+        currentModuleDeps_.end()) {
+      currentModuleDeps_.push_back(module.path);
+    }
+    return;
+  }
   if (materializedModules_.find(module.path) != materializedModules_.end()) return;
   materializedModules_.insert(module.path);
+
+  // A module body reads `$module$<dep>` for every module it imports, so the
+  // dependencies are declared before this one runs. They are already loaded:
+  // a module's imports are resolved while its own body is compiled.
+  for (const std::string& dependency : module.dependencies) {
+    auto found = loadedModules_.find(dependency);
+    if (found != loadedModules_.end()) materializeModule(found->second, line, col);
+  }
 
   // A hidden global name contains `$`, which the lexer never accepts in an
   // identifier, so user code cannot collide with it. The hidden global keeps

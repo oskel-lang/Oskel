@@ -7926,6 +7926,8 @@ The same holds for a module's own imports: the namespaces, aliases and wildcard 
 
 A module body runs **exactly once**, no matter how many times it is imported, and its exported table is shared by every import. The table holds the values the body left in it, so a qualified read of an exported `var` answers the value from load time, not the current one: a counter a module keeps updating has to be read through a function (`backend.examinedFrames()`, not `backend.framesExamined`).
 
+A module's own imports are initialized **before** its body runs, in dependency order, so a diamond (`c` imports `a` and `b`, and `b` imports `a`) loads `a` once and `b` sees it. The initialization belongs to the chunk that performs the import, never to the imported module's own body: the compiler may load a module early to learn its exported names, and a body that declared its own imports could then be compiled into a chunk that runs after a sibling already read the table.
+
 ### 18.3 Conflict detection
 
 Wildcard imports are safe because conflicts are caught at compile time. If two imports bind the same name, the compiler reports an error instead of silently letting one shadow the other:
