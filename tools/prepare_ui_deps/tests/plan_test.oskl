@@ -58,7 +58,7 @@ fn _checkTriplets(): void {
   // The running host is one of them, and `triplets()` answers it.
   let host = plan.triplets();
   _expect(str(host.sdl) == str(plan.tripletsFor(platform(), arch()).sdl),
-          "the running host's triplets");
+  "the running host's triplets");
   if (platform() == "linux") {
     _expect(plan.sdlPackage() == "sdl3[core,x11]", "linux SDL3 package");
     return;
