@@ -7,6 +7,8 @@
     'init:add a manifest to an existing directory'
     'add:add a dependency'
     'remove:remove a dependency'
+    'package:build a .oskpkg archive'
+    'pkg:build a .oskpkg archive'
     'publish:publish a package to the registry'
     'yank:hide a published version from new selections'
     'update:re-resolve dependencies and rewrite oskel.lock'
@@ -50,6 +52,9 @@
           ;;
         remove)
           _arguments '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files' '*:dependency:'
+          ;;
+        package|pkg)
+          _arguments '--output=[package file]:file:_files' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files'
           ;;
         publish)
           _arguments '--registry=[registry directory]:directory:_files -/' '--package=[workspace member]:member:_files -/' '--manifest-path=[manifest]:file:_files'

@@ -874,7 +874,7 @@ std::uint64_t emitFreestandingRuntime(CodeGen& code, const RuntimeHandles& handl
     code.movReg(X64Reg::Rbp, X64Reg::Rsp);
     code.push(X64Reg::Rbx);
     code.push(X64Reg::R12);
-    code.subRegImm32(X64Reg::Rsp, 4208);
+    code.subRsp(4208);
     code.movToMem(X64Reg::Rbp, kPath, X64Reg::Rdi);
     code.movToMem(X64Reg::Rbp, kIndex, X64Reg::Rsi);
     code.movToMem(X64Reg::Rbp, kBuf, X64Reg::Rdx);
@@ -1694,7 +1694,7 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
     code.movReg(X64Reg::Rbp, X64Reg::Rsp);
     code.push(X64Reg::Rbx);
     code.push(X64Reg::R12);
-    code.subRegImm32(X64Reg::Rsp, 4800);
+    code.subRsp(4800);
     code.movToMem(X64Reg::Rbp, kPath, X64Reg::Rdi);
     code.movToMem(X64Reg::Rbp, kIndex, X64Reg::Rsi);
     code.movToMem(X64Reg::Rbp, kBuf, X64Reg::Rdx);
@@ -3066,7 +3066,7 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
     code.movReg(X64Reg::Rbp, X64Reg::Rsp);
     code.push(X64Reg::Rbx);
     code.push(X64Reg::R12);
-    code.subRegImm32(X64Reg::Rsp, 4800);
+    code.subRsp(4800);
     code.movToMem(X64Reg::Rbp, kPath, X64Reg::Rdi);
     code.movToMem(X64Reg::Rbp, kIndex, X64Reg::Rsi);
     code.movToMem(X64Reg::Rbp, kBuf, X64Reg::Rdx);

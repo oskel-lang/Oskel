@@ -115,6 +115,53 @@ void testFloatFormattingRoundTrips() {
 // Structural equality must terminate on cyclic arrays and maps. Before the fix
 // `Value::equals` recursed forever on a self-referential container and the
 // process died with a stack overflow.
+/// A map above `kIndexThreshold` keeps a key -> position index. A deletion
+/// used to rebuild it from scratch; it is repaired in place now, so this pins
+/// that every surviving key still resolves to its shifted position and that the
+/// index drops back to a scan when the map shrinks under the threshold.
+void testMapEraseKeepsTheIndexConsistent() {
+  MapPtr map = makeMap();
+  constexpr int kCount = 24;
+  for (int i = 0; i < kCount; ++i) {
+    map->set(Value(std::string("k") + std::to_string(i)), Value(static_cast<int64_t>(i)));
+  }
+  assert(map->size() == static_cast<std::size_t>(kCount));
+  assert(!map->index.empty());
+
+  // Erase from the middle, the front and the back: the positions above each
+  // hole move down one slot.
+  assert(map->erase(Value("k0")));
+  assert(map->erase(Value("k10")));
+  assert(map->erase(Value("k23")));
+  assert(!map->erase(Value("k0")));
+  assert(map->size() == static_cast<std::size_t>(kCount - 3));
+  for (std::size_t i = 0; i < map->entries.size(); ++i) {
+    assert(map->index.at(map->entries[i].first) == i);
+  }
+  for (int i = 0; i < kCount; ++i) {
+    const bool removed = i == 0 || i == 10 || i == 23;
+    const Value* found = map->get(Value(std::string("k") + std::to_string(i)));
+    assert((found != nullptr) == !removed);
+    if (found != nullptr) assert(found->asInt() == i);
+  }
+  // Insertion order survives the deletions: `entries` shifts, it does not swap.
+  assert(map->entries.front().first == "k1");
+  assert(map->entries.back().first == "k22");
+
+  // A new key after the deletions still lands in the index.
+  map->set(Value("late"), Value(static_cast<int64_t>(99)));
+  assert(map->index.at("late") == map->entries.size() - 1);
+  assert(map->get(Value("late"))->asInt() == 99);
+
+  // Draining under the threshold drops the index back to a scan.
+  while (map->size() > Map::kIndexThreshold) {
+    assert(map->erase(Value(map->entries.back().first)));
+  }
+  assert(map->index.empty());
+  assert(map->size() == Map::kIndexThreshold);
+  for (const auto& entry : map->entries) assert(map->get(Value(entry.first)) != nullptr);
+}
+
 void testCyclicEqualityTerminates() {
   // Two self-referential arrays with the same contents.
   Value a = makeArray({Value(int64_t(1))});
@@ -249,6 +296,7 @@ int main() {
   testPointersAreNotTracked();
   testDoubleFormattingRoundTrips();
   testFloatFormattingRoundTrips();
+  testMapEraseKeepsTheIndexConsistent();
   testCyclicEqualityTerminates();
   testDeepContainerTeardownDoesNotRecurse();
   testDeepClosureChainTeardownDoesNotRecurse();

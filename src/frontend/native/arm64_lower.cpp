@@ -460,6 +460,11 @@ struct Runtime {
   Encoder::Label strStartsWith;
   Encoder::Label strEndsWith;
   Encoder::Label strIndexOf;
+  Encoder::Label strByteAt;       // (s, index) -> (tag Int, byte)
+  Encoder::Label strByteIndexOf;  // (s, byte, start) -> (tag Int, offset|-1)
+  Encoder::Label strByteSlice;    // (s, start, end) -> (tag Str, AotString*)
+  Encoder::Label strParseIntAt;    // (text, offset) -> x0 tag, x1 payload
+  Encoder::Label strParseDoubleAt;  // (text, offset) -> x0 tag, x1 payload
   Encoder::Label strRepeat;
   Encoder::Label strReverse;
   Encoder::Label strTrim;
@@ -514,7 +519,15 @@ struct Runtime {
   Message strBoundsFail;
   Message methodUnsupported;
   Message repeatNegative;
+  Message byteAtIndexOutOfRange;
+  Message byteIndexOfByteInRange;
   Message repeatLarge;
+  Message parseIntAtOutOfRange;
+  Message parseIntAtNoDigits;
+  Message parseIntAtCannotConvert;
+  Message parseDoubleAtOutOfRange;
+  Message parseDoubleAtNoNumber;
+  Message parseDoubleAtCannotConvert;
   Message strIndexTypeFail;
   Message upperArity;
   Message lowerArity;
@@ -2415,6 +2428,470 @@ std::size_t emitStringIndexOf(Encoder& e, const Runtime& rt, Encoder::Label labe
   e.ldpPost(29, 30, 31, 2);
   e.ret();
   return 0;
+}
+
+// x0 = receiver, x1 = byte offset -> (x0 tag Int, x1 byte). The offset is a
+// *byte* offset, like every `byte*` accessor, and the VM's sentence is the one
+// `pcall` observes.
+void emitStringByteAt(Encoder& e, const Runtime& rt, Encoder::Label label) {
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.movReg(19, 0);  // receiver
+  e.movReg(20, 1);  // index
+  e.ldrUoff(21, 19, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  Encoder::Label outOfRange = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.movz(9, 0);
+  e.cmpReg(20, 9);
+  e.bCond(Encoder::Lt, outOfRange);
+  e.cmpReg(20, 21);
+  e.bCond(Encoder::Ge, outOfRange);
+  e.addImm(10, 19, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.addReg(10, 10, 20);
+  e.ldrb(11, 10, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.movReg(1, 11);
+  e.b(done);
+  e.bind(outOfRange);
+  emitFailCall(e, rt.fail, rt.byteAtIndexOutOfRange);
+  e.bind(done);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+}
+
+// x0 = receiver, x1 = byte, x2 = start -> (x0 tag Int, x1 offset or -1). A byte
+// outside 0..255 fails; a start below zero counts from zero and one at or past
+// the end answers -1, both as the VM answers them.
+void emitStringByteIndexOf(Encoder& e, const Runtime& rt, Encoder::Label label) {
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.movReg(19, 0);  // receiver
+  e.movReg(20, 1);  // byte
+  e.movReg(21, 2);  // start
+  Encoder::Label badByte = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  Encoder::Label notFound = e.newLabel();
+  e.movz(9, 0);
+  e.cmpReg(20, 9);
+  e.bCond(Encoder::Lt, badByte);
+  e.movz(9, 255);
+  e.cmpReg(20, 9);
+  e.bCond(Encoder::Gt, badByte);
+  e.movz(9, 0);
+  Encoder::Label startOk = e.newLabel();
+  e.cmpReg(21, 9);
+  e.bCond(Encoder::Ge, startOk);
+  e.movReg(21, 9);
+  e.bind(startOk);
+  e.ldrUoff(22, 19, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.cmpReg(21, 22);
+  e.bCond(Encoder::Ge, notFound);
+  e.addImm(9, 19, static_cast<std::uint32_t>(kAotStringDataOffset));
+  Encoder::Label scan = e.newLabel();
+  Encoder::Label found = e.newLabel();
+  e.bind(scan);
+  e.cmpReg(21, 22);
+  e.bCond(Encoder::Ge, notFound);
+  e.addReg(10, 9, 21);
+  e.ldrb(11, 10, 0);
+  e.cmpReg(11, 20);
+  e.bCond(Encoder::Eq, found);
+  e.addImm(21, 21, 1);
+  e.b(scan);
+  e.bind(found);
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.movReg(1, 21);
+  e.b(done);
+  e.bind(notFound);
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.movImm64(1, static_cast<std::uint64_t>(-1));
+  e.b(done);
+  e.bind(badByte);
+  emitFailCall(e, rt.fail, rt.byteIndexOfByteInRange);
+  e.bind(done);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+}
+
+// x0 = receiver, x1 = start, x2 = end -> (x0 tag Str, x1 AotString*). The bounds
+// clamp instead of failing, exactly as the VM's `byteSlice` does, and the copy
+// is the one `strSliceCopy` already performs.
+void emitStringByteSlice(Encoder& e, const Runtime& rt, Encoder::Label label) {
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.movReg(19, 0);  // receiver
+  e.movReg(20, 1);  // start
+  e.movReg(21, 2);  // end
+  e.ldrUoff(22, 19, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.movz(9, 0);
+  Encoder::Label startNotNegative = e.newLabel();
+  Encoder::Label startNotPastEnd = e.newLabel();
+  e.cmpReg(20, 9);
+  e.bCond(Encoder::Ge, startNotNegative);
+  e.movReg(20, 9);
+  e.bind(startNotNegative);
+  e.cmpReg(20, 22);
+  e.bCond(Encoder::Le, startNotPastEnd);
+  e.movReg(20, 22);
+  e.bind(startNotPastEnd);
+  Encoder::Label endNotNegative = e.newLabel();
+  Encoder::Label endNotPastEnd = e.newLabel();
+  e.cmpReg(21, 9);
+  e.bCond(Encoder::Ge, endNotNegative);
+  e.movReg(21, 9);
+  e.bind(endNotNegative);
+  e.cmpReg(21, 22);
+  e.bCond(Encoder::Le, endNotPastEnd);
+  e.movReg(21, 22);
+  e.bind(endNotPastEnd);
+  Encoder::Label endNotBeforeStart = e.newLabel();
+  e.cmpReg(21, 20);
+  e.bCond(Encoder::Ge, endNotBeforeStart);
+  e.movReg(21, 20);
+  e.bind(endNotBeforeStart);
+  e.movReg(0, 19);
+  e.movReg(1, 20);
+  e.movReg(2, 21);
+  e.bl(rt.strSliceCopy);
+  e.movReg(1, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagStr));
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+}
+
+// Copies `[offset, end)` of the `AotString` in x19 into a NUL-terminated block
+// at the top of the stack, leaving the block in x24, its size in x26 and the
+// slice length in x27. `strtoll`/`strtod` need a terminator and an `AotString`
+// carries its length instead, so the parsers below run on a copy.
+void emitParseAtCopySlice(Encoder& e) {
+  Encoder::Label copyLoop = e.newLabel();
+  Encoder::Label copyDone = e.newLabel();
+  e.subReg(27, 21, 20);  // the slice length
+  e.addImm(9, 27, 1);
+  e.addImm(9, 9, 15);
+  e.lsrImm(9, 9, 4);
+  e.lslImm(9, 9, 4);
+  e.addImm(26, 9, 16);  // size: the block, rounded up, plus the end pointer
+  e.neg(9, 26);
+  e.addSpReg(9);
+  e.addImm(24, 31, 0);  // `mov x24, sp` is `add x24, sp, #0`
+  e.movz(25, 0);
+  e.bind(copyLoop);
+  e.cmpReg(25, 27);
+  e.bCond(Encoder::Ge, copyDone);
+  e.addReg(12, 10, 20);  // data + offset
+  e.addReg(12, 12, 25);
+  e.ldrb(11, 12, 0);
+  e.addReg(13, 24, 25);
+  e.strb(11, 13, 0);
+  e.addImm(25, 25, 1);
+  e.b(copyLoop);
+  e.bind(copyDone);
+  e.addReg(13, 24, 27);
+  e.movz(11, 0);
+  e.strb(11, 13, 0);
+}
+
+// x0 = string, x1 = offset -> (x0 tag, x1 payload). The VM's `parseIntAt` scans
+// `[+-]?[0-9]+` from the offset, reports "no digits at offset" when the first
+// character is not one, and parses the slice with `strtoll`; an out-of-range
+// value is the VM's "cannot convert this string to int".
+void emitStringParseIntAt(Encoder& e, const Runtime& rt, Encoder::Label label,
+                          std::vector<ExternalRef>& refs) {
+  Encoder::Label failRange = e.newLabel();
+  Encoder::Label failDigits = e.newLabel();
+  Encoder::Label failConvert = e.newLabel();
+  Encoder::Label failTrailing = e.newLabel();
+  Encoder::Label sign = e.newLabel();
+  Encoder::Label signDone = e.newLabel();
+  Encoder::Label scan = e.newLabel();
+  Encoder::Label stopScan = e.newLabel();
+
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.stpPre(23, 24, 31, -2);
+  e.stpPre(25, 26, 31, -2);
+  e.stpPre(27, 28, 31, -2);
+  e.movReg(19, 0);                                                       // text
+  e.movReg(20, 1);                                                       // offset
+  e.ldrUoff(9, 19, static_cast<std::uint32_t>(kAotStringLengthOffset));  // len
+  e.cmpImm(20, 0);
+  e.bCond(Encoder::Lt, failRange);
+  e.cmpReg(20, 9);
+  e.bCond(Encoder::Ge, failRange);
+  e.addImm(10, 19, static_cast<std::uint32_t>(kAotStringDataOffset));  // data
+  e.movReg(21, 20);                                                    // i
+  e.addReg(12, 10, 21);
+  e.ldrb(11, 12, 0);
+  e.cmpImm(11, '+');
+  e.bCond(Encoder::Eq, sign);
+  e.cmpImm(11, '-');
+  e.bCond(Encoder::Ne, signDone);
+  e.bind(sign);
+  e.addImm(21, 21, 1);
+  e.bind(signDone);
+  e.movReg(23, 21);  // the digits start
+  e.bind(scan);
+  e.cmpReg(21, 9);
+  e.bCond(Encoder::Ge, stopScan);
+  e.addReg(12, 10, 21);
+  e.ldrb(11, 12, 0);
+  e.cmpImm(11, '0');
+  e.bCond(Encoder::Lt, stopScan);
+  e.cmpImm(11, '9');
+  e.bCond(Encoder::Gt, stopScan);
+  e.addImm(21, 21, 1);
+  e.b(scan);
+  e.bind(stopScan);
+  e.cmpReg(21, 23);
+  e.bCond(Encoder::Eq, failDigits);
+
+  emitParseAtCopySlice(e);
+  // `strtoll` leaves `errno` alone on success, so it has to be cleared first:
+  // an `ERANGE` from an earlier failure would read as this call's own.
+  refs.push_back(ExternalRef{e.blExternal(), rt.errnoAccessor, true, RelocKind::Branch26});
+  e.movz(9, 0);
+  e.strb(9, 0, 0);
+  e.strb(9, 0, 1);
+  e.strb(9, 0, 2);
+  e.strb(9, 0, 3);
+  e.movReg(0, 24);
+  e.addReg(1, 24, 26);
+  e.subImm(1, 1, 16);
+  e.movz(2, 10);
+  refs.push_back(ExternalRef{e.blExternal(), "strtoll", true, RelocKind::Branch26});
+  e.movReg(28, 0);  // the parsed value
+  refs.push_back(ExternalRef{e.blExternal(), rt.errnoAccessor, true, RelocKind::Branch26});
+  e.ldrb(9, 0, 0);
+  e.cmpImm(9, 34);  // ERANGE
+  e.bCond(Encoder::Eq, failConvert);
+  e.addReg(9, 24, 26);
+  e.subImm(9, 9, 16);
+  e.ldrUoff(10, 9, 0);
+  e.addReg(11, 24, 27);
+  e.cmpReg(10, 11);
+  e.bCond(Encoder::Ne, failTrailing);
+  e.addSpReg(26);
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.movReg(1, 28);
+  e.ldpPost(27, 28, 31, 2);
+  e.ldpPost(25, 26, 31, 2);
+  e.ldpPost(23, 24, 31, 2);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+
+  e.bind(failRange);
+  emitFailCall(e, rt.fail, rt.parseIntAtOutOfRange);
+  e.bind(failDigits);
+  emitFailCall(e, rt.fail, rt.parseIntAtNoDigits);
+  e.bind(failConvert);
+  emitFailCall(e, rt.fail, rt.parseIntAtCannotConvert);
+  e.bind(failTrailing);
+  emitFailCall(e, rt.fail, rt.parseIntAtNoDigits);
+}
+
+// x0 = string, x1 = offset -> (x0 tag, x1 payload). The VM's `parseDoubleAt`
+// scans `[+-]?digits[.digits][e[+-]digits]` -- a `.` counts only when a digit
+// follows it and an `e` only when a digit closes its exponent -- and parses the
+// slice with `strtod`; `ERANGE` and a non-finite result are the VM's "cannot
+// convert this string to double".
+void emitStringParseDoubleAt(Encoder& e, const Runtime& rt, Encoder::Label label,
+                             std::vector<ExternalRef>& refs) {
+  Encoder::Label failRange = e.newLabel();
+  Encoder::Label failNumber = e.newLabel();
+  Encoder::Label failConvert = e.newLabel();
+  Encoder::Label sign = e.newLabel();
+  Encoder::Label signDone = e.newLabel();
+  Encoder::Label scan = e.newLabel();
+  Encoder::Label stopScan = e.newLabel();
+  Encoder::Label fractionDone = e.newLabel();
+  Encoder::Label fractionLoop = e.newLabel();
+  Encoder::Label exponent = e.newLabel();
+  Encoder::Label expSign = e.newLabel();
+  Encoder::Label expAfterSign = e.newLabel();
+  Encoder::Label expScan = e.newLabel();
+  Encoder::Label expScanned = e.newLabel();
+  Encoder::Label expDone = e.newLabel();
+
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.stpPre(23, 24, 31, -2);
+  e.stpPre(25, 26, 31, -2);
+  e.stpPre(27, 28, 31, -2);
+  e.movReg(19, 0);                                                       // text
+  e.movReg(20, 1);                                                       // offset
+  e.ldrUoff(9, 19, static_cast<std::uint32_t>(kAotStringLengthOffset));  // len
+  e.cmpImm(20, 0);
+  e.bCond(Encoder::Lt, failRange);
+  e.cmpReg(20, 9);
+  e.bCond(Encoder::Ge, failRange);
+  e.addImm(10, 19, static_cast<std::uint32_t>(kAotStringDataOffset));  // data
+  e.movReg(21, 20);                                                    // i
+  e.addReg(12, 10, 21);
+  e.ldrb(11, 12, 0);
+  e.cmpImm(11, '+');
+  e.bCond(Encoder::Eq, sign);
+  e.cmpImm(11, '-');
+  e.bCond(Encoder::Ne, signDone);
+  e.bind(sign);
+  e.addImm(21, 21, 1);
+  e.bind(signDone);
+  e.movReg(23, 21);  // the digits start
+  e.bind(scan);
+  e.cmpReg(21, 9);
+  e.bCond(Encoder::Ge, stopScan);
+  e.addReg(12, 10, 21);
+  e.ldrb(11, 12, 0);
+  e.cmpImm(11, '0');
+  e.bCond(Encoder::Lt, stopScan);
+  e.cmpImm(11, '9');
+  e.bCond(Encoder::Gt, stopScan);
+  e.addImm(21, 21, 1);
+  e.b(scan);
+  e.bind(stopScan);
+  e.cmpReg(21, 23);
+  e.bCond(Encoder::Eq, failNumber);
+
+  // A `.` is part of the number only when a digit stands right after it.
+  e.addImm(9, 21, 1);
+  e.ldrUoff(13, 19, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.cmpReg(9, 13);
+  e.bCond(Encoder::Ge, fractionDone);
+  e.addReg(12, 10, 21);
+  e.ldrb(11, 12, 0);
+  e.cmpImm(11, '.');
+  e.bCond(Encoder::Ne, fractionDone);
+  e.addReg(12, 10, 9);
+  e.ldrb(11, 12, 0);
+  e.cmpImm(11, '0');
+  e.bCond(Encoder::Lt, fractionDone);
+  e.cmpImm(11, '9');
+  e.bCond(Encoder::Gt, fractionDone);
+  e.addImm(21, 21, 2);
+  e.bind(fractionLoop);
+  e.ldrUoff(13, 19, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.cmpReg(21, 13);
+  e.bCond(Encoder::Ge, fractionDone);
+  e.addReg(12, 10, 21);
+  e.ldrb(11, 12, 0);
+  e.cmpImm(11, '0');
+  e.bCond(Encoder::Lt, fractionDone);
+  e.cmpImm(11, '9');
+  e.bCond(Encoder::Gt, fractionDone);
+  e.addImm(21, 21, 1);
+  e.b(fractionLoop);
+  e.bind(fractionDone);
+
+  // An exponent counts only when at least one digit follows its sign.
+  e.ldrUoff(13, 19, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.cmpReg(21, 13);
+  e.bCond(Encoder::Ge, expDone);
+  e.addReg(12, 10, 21);
+  e.ldrb(11, 12, 0);
+  e.cmpImm(11, 'e');
+  e.bCond(Encoder::Eq, exponent);
+  e.cmpImm(11, 'E');
+  e.bCond(Encoder::Ne, expDone);
+  e.bind(exponent);
+  e.addImm(9, 21, 1);
+  e.cmpReg(9, 13);
+  e.bCond(Encoder::Ge, expDone);
+  e.addReg(12, 10, 9);
+  e.ldrb(11, 12, 0);
+  e.cmpImm(11, '+');
+  e.bCond(Encoder::Eq, expSign);
+  e.cmpImm(11, '-');
+  e.bCond(Encoder::Ne, expAfterSign);
+  e.bind(expSign);
+  e.addImm(9, 9, 1);
+  e.bind(expAfterSign);
+  e.movReg(23, 9);  // the exponent digits start
+  e.bind(expScan);
+  e.ldrUoff(13, 19, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.cmpReg(9, 13);
+  e.bCond(Encoder::Ge, expScanned);
+  e.addReg(12, 10, 9);
+  e.ldrb(11, 12, 0);
+  e.cmpImm(11, '0');
+  e.bCond(Encoder::Lt, expScanned);
+  e.cmpImm(11, '9');
+  e.bCond(Encoder::Gt, expScanned);
+  e.addImm(9, 9, 1);
+  e.b(expScan);
+  e.bind(expScanned);
+  e.cmpReg(9, 23);
+  e.bCond(Encoder::Eq, expDone);  // no exponent digits: the `e` is not consumed
+  e.movReg(21, 9);
+  e.bind(expDone);
+
+  emitParseAtCopySlice(e);
+  refs.push_back(ExternalRef{e.blExternal(), rt.errnoAccessor, true, RelocKind::Branch26});
+  e.movz(9, 0);
+  e.strb(9, 0, 0);
+  e.strb(9, 0, 1);
+  e.strb(9, 0, 2);
+  e.strb(9, 0, 3);
+  e.movReg(0, 24);
+  e.addReg(1, 24, 26);
+  e.subImm(1, 1, 16);
+  refs.push_back(ExternalRef{e.blExternal(), "strtod", true, RelocKind::Branch26});
+  e.fmovFromFp(28, 0);  // `strtod` answers in d0
+  refs.push_back(ExternalRef{e.blExternal(), rt.errnoAccessor, true, RelocKind::Branch26});
+  e.ldrb(9, 0, 0);
+  e.cmpImm(9, 34);  // ERANGE
+  e.bCond(Encoder::Eq, failConvert);
+  e.movReg(9, 28);
+  e.movImm64(10, 0x7FFFFFFFFFFFFFFFull);
+  e.andReg(9, 9, 10);
+  e.movImm64(10, 0x7FF0000000000000ull);
+  e.cmpReg(9, 10);
+  e.bCond(Encoder::Cs, failConvert);  // an infinity or a NaN
+  e.addReg(9, 24, 26);
+  e.subImm(9, 9, 16);
+  e.ldrUoff(10, 9, 0);
+  e.addReg(11, 24, 27);
+  e.cmpReg(10, 11);
+  e.bCond(Encoder::Ne, failNumber);
+  e.addSpReg(26);
+  e.movz(0, static_cast<std::uint16_t>(kTagDouble));
+  e.movReg(1, 28);
+  e.ldpPost(27, 28, 31, 2);
+  e.ldpPost(25, 26, 31, 2);
+  e.ldpPost(23, 24, 31, 2);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+
+  e.bind(failRange);
+  emitFailCall(e, rt.fail, rt.parseDoubleAtOutOfRange);
+  e.bind(failNumber);
+  emitFailCall(e, rt.fail, rt.parseDoubleAtNoNumber);
+  e.bind(failConvert);
+  emitFailCall(e, rt.fail, rt.parseDoubleAtCannotConvert);
 }
 
 // x0 = receiver, x1 = count -> (x0 tag, x1 payload). Negative counts and a
@@ -11019,6 +11496,69 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             e.bl(rt.strChars);
             emitStore(e, ins.a, 0, 1);
             e.b(done);
+          } else if (name == "byteAt") {
+            if (ins.b != 1) failArity("byteAt", "1 argument", ins.b);
+            e.ldrUoff(10, kRegFileBase, slot(ins.a + 1));
+            e.cmpImm(10, static_cast<std::uint32_t>(kTagInt));
+            Encoder::Label argOk = e.newLabel();
+            e.bCond(Encoder::Eq, argOk);
+            e.ldrUoff(11, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            failType("byteAt", "an integer index", 10, 11);
+            e.bind(argOk);
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            e.bl(rt.strByteAt);
+            emitStore(e, ins.a, 0, 1);
+            e.b(done);
+          } else if (name == "byteIndexOf") {
+            if (ins.b < 1 || ins.b > 2)
+              failArity("byteIndexOf", "between 1 and 2 arguments", ins.b);
+            e.ldrUoff(10, kRegFileBase, slot(ins.a + 1));
+            e.cmpImm(10, static_cast<std::uint32_t>(kTagInt));
+            Encoder::Label byteOk = e.newLabel();
+            e.bCond(Encoder::Eq, byteOk);
+            e.ldrUoff(11, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            failType("byteIndexOf", "an integer byte", 10, 11);
+            e.bind(byteOk);
+            e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            if (ins.b == 2) {
+              e.ldrUoff(10, kRegFileBase, slot(ins.a + 2));
+              e.cmpImm(10, static_cast<std::uint32_t>(kTagInt));
+              Encoder::Label startOk = e.newLabel();
+              e.bCond(Encoder::Eq, startOk);
+              e.ldrUoff(11, kRegFileBase, slot(ins.a + 2) + kSlotPayload);
+              failType("byteIndexOf", "an integer start", 10, 11);
+              e.bind(startOk);
+              e.ldrUoff(2, kRegFileBase, slot(ins.a + 2) + kSlotPayload);
+            } else {
+              e.movz(2, 0);
+            }
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.bl(rt.strByteIndexOf);
+            emitStore(e, ins.a, 0, 1);
+            e.b(done);
+          } else if (name == "byteSlice") {
+            if (ins.b != 2) failArity("byteSlice", "2 arguments", ins.b);
+            e.ldrUoff(10, kRegFileBase, slot(ins.a + 1));
+            e.cmpImm(10, static_cast<std::uint32_t>(kTagInt));
+            Encoder::Label startTyped = e.newLabel();
+            e.bCond(Encoder::Eq, startTyped);
+            e.ldrUoff(11, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            failType("byteSlice", "an integer start", 10, 11);
+            e.bind(startTyped);
+            e.ldrUoff(10, kRegFileBase, slot(ins.a + 2));
+            e.cmpImm(10, static_cast<std::uint32_t>(kTagInt));
+            Encoder::Label endTyped = e.newLabel();
+            e.bCond(Encoder::Eq, endTyped);
+            e.ldrUoff(11, kRegFileBase, slot(ins.a + 2) + kSlotPayload);
+            failType("byteSlice", "an integer end", 10, 11);
+            e.bind(endTyped);
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            e.ldrUoff(2, kRegFileBase, slot(ins.a + 2) + kSlotPayload);
+            e.bl(rt.strByteSlice);
+            emitStore(e, ins.a, 0, 1);
+            e.b(done);
           } else if (name == "upper" || name == "lower") {
             if (ins.b != 0) {
               emitMethodArityFail(e, rt, ins.b, name == "upper" ? rt.upperArity : rt.lowerArity);
@@ -11372,6 +11912,51 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             e.bl(rt.arrayClone);
             e.movz(9, static_cast<std::uint16_t>(kTagArray));
             emitStore(e, ins.a, 9, 0);
+            e.b(done);
+          } else if (name == "parseIntAt" || name == "parseDoubleAt") {
+            const bool isDouble = name == "parseDoubleAt";
+            if (ins.b != 1) failArity(name.c_str(), "1 argument", ins.b);
+            e.ldrUoff(9, kRegFileBase, slot(ins.a + 1));
+            e.cmpImm(9, static_cast<std::uint32_t>(kTagInt));
+            Encoder::Label offsetOk = e.newLabel();
+            e.bCond(Encoder::Eq, offsetOk);
+            e.ldrUoff(10, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            failType(name.c_str(), "an integer offset", 9, 10);
+            e.bind(offsetOk);
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+            e.bl(isDouble ? rt.strParseDoubleAt : rt.strParseIntAt);
+            emitStore(e, ins.a, 0, 1);
+            e.b(done);
+          } else if (name == "split") {
+            if (ins.b > 1) emitMethodArityFail(e, rt, ins.b, rt.splitArity);
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            if (ins.b == 1) {
+              e.ldrUoff(9, kRegFileBase, slot(ins.a + 1));
+              e.cmpImm(9, static_cast<std::uint32_t>(kTagStr));
+              Encoder::Label sepOk = e.newLabel();
+              e.bCond(Encoder::Eq, sepOk);
+              e.ldrUoff(10, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+              failType("split", "a string separator", 9, 10);
+              e.bind(sepOk);
+              e.ldrUoff(1, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+              e.ldrUoff(9, 1, static_cast<std::uint32_t>(kAotStringLengthOffset));
+              Encoder::Label withSeparator = e.newLabel();
+              Encoder::Label splitDone = e.newLabel();
+              e.cbnz(9, withSeparator);
+              e.bl(rt.strChars);
+              e.b(splitDone);
+              e.bind(withSeparator);
+              e.movz(1, 1);
+              e.ldrUoff(2, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
+              e.bl(rt.strSplit);
+              e.bind(splitDone);
+            } else {
+              e.movz(1, 0);
+              e.movz(2, 0);
+              e.bl(rt.strSplit);
+            }
+            emitStore(e, ins.a, 0, 1);
             e.b(done);
           } else {
             e.b(unsupported);
@@ -14730,7 +15315,25 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   rt.emptyToFloat = addMessage(e, blobs, "cannot convert an empty string to float");
   rt.nonFiniteToInt = addMessage(e, blobs, native::messages::kCannotConvertANonFiniteFloatToInt);
   rt.intOutOfRange = addMessage(e, blobs, native::messages::kFloatIsOutOfTheIntegerRange);
+  // The parse pair scans a numeric prefix and hands it to `strtoll`/`strtod`,
+  // so its bodies and their sentences exist only for a program that names them.
+  const bool usesParseIntAt = chunkMentions(proto, "parseIntAt");
+  const bool usesParseDoubleAt = chunkMentions(proto, "parseDoubleAt");
   rt.padEndLarge = addMessage(e, blobs, "padEnd() result is too large");
+  if (usesParseIntAt) {
+    rt.parseIntAtOutOfRange = addMessage(e, blobs, native::messages::kParseIntAtOffsetOutOfRange);
+    rt.parseIntAtNoDigits = addMessage(e, blobs, native::messages::kParseIntAtNoDigitsAtOffset);
+    rt.parseIntAtCannotConvert =
+        addMessage(e, blobs, native::messages::kCannotConvertThisStringToInt);
+  }
+  if (usesParseDoubleAt) {
+    rt.parseDoubleAtOutOfRange =
+        addMessage(e, blobs, native::messages::kParseDoubleAtOffsetOutOfRange);
+    rt.parseDoubleAtNoNumber =
+        addMessage(e, blobs, native::messages::kParseDoubleAtNoNumberAtOffset);
+    rt.parseDoubleAtCannotConvert =
+        addMessage(e, blobs, native::messages::kCannotConvertThisStringToDouble);
+  }
   const bool usesUpper = chunkMentions(proto, "upper");
   const bool usesLower = chunkMentions(proto, "lower");
   Encoder::Label upperRuns;
@@ -14800,6 +15403,11 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   rt.strStartsWith = e.newLabel();
   rt.strEndsWith = e.newLabel();
   rt.strIndexOf = e.newLabel();
+  rt.strByteAt = e.newLabel();
+  rt.strByteIndexOf = e.newLabel();
+  rt.strByteSlice = e.newLabel();
+  rt.strParseIntAt = e.newLabel();
+  rt.strParseDoubleAt = e.newLabel();
   rt.strRepeat = e.newLabel();
   rt.strReverse = e.newLabel();
   rt.strTrim = e.newLabel();
@@ -15017,6 +15625,13 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   emitStringAffix(e, rt.strStartsWith, false);
   emitStringAffix(e, rt.strEndsWith, true);
   emitStringIndexOf(e, rt, rt.strIndexOf);
+  rt.byteAtIndexOutOfRange =
+      addMessage(e, blobs, std::string(native::messages::kByteAtIndexOutOfRange));
+  emitStringByteAt(e, rt, rt.strByteAt);
+  rt.byteIndexOfByteInRange =
+      addMessage(e, blobs, std::string(native::messages::kByteIndexOfByteMustBeIn0255));
+  emitStringByteIndexOf(e, rt, rt.strByteIndexOf);
+  emitStringByteSlice(e, rt, rt.strByteSlice);
   const auto repeatMallocs = emitStringRepeat(e, rt, rt.strRepeat);
   const std::size_t reverseMalloc = emitStringReverse(e, rt.strReverse);
   emitDecodeCodePoint(e, rt.decodeCodePoint);
@@ -15194,6 +15809,8 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   if (globals.intSlot >= 0) emitIntBuiltin(e, rt, rt.intBody, rt.intArity, convertExternals);
   if (globals.floatSlot >= 0)
     emitFloatBuiltin(e, rt, rt.floatBody, rt.floatArity, convertExternals);
+  if (usesParseIntAt) emitStringParseIntAt(e, rt, rt.strParseIntAt, convertExternals);
+  if (usesParseDoubleAt) emitStringParseDoubleAt(e, rt, rt.strParseDoubleAt, convertExternals);
   if (usesMath) {
     for (std::size_t i = 0; i < kMathNameCount; ++i) {
       if (globals.mathSlots[i] < 0) continue;
