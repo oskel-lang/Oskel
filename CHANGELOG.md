@@ -21,6 +21,27 @@ may change between minor versions.
   module, serves the repository through `std.http.server` and drives Xvfb,
   openbox, Chromium and ImageMagick through the new primitives. CTest
   `capture_browser_screenshot.plan` pins its command line.
+- **A parameter's declared type is used where the chunk proves it.** A function
+  whose signature is all `int`/`double` now has its parameters typed inside the
+  body when a whole-chunk analysis can prove every call site passes that exact
+  type: the function's global is written exactly once, every read of it is a
+  `CALL` callee and each argument holds the declared type there (a greatest
+  fixed point, so a recursive function proves itself and `fib(n - 1)` is an
+  `int` once `n` is). The annotation alone proves nothing -- a call through a
+  value is checked by no engine -- so a function read as a value or called with
+  an `any` keeps the generic path, and the proof is per position: an `int`
+  argument to a `double` parameter withdraws that position, because the scalar
+  entry takes bare payloads and would read the integer as a bit pattern; the
+  result keeps the tag its body produced, because a signature is a hint and not
+  a conversion. The parameter proof is applied before the IR's own type proof,
+  so an argument the body computes -- `fib(n - 1)`, `f(a * b)` -- reaches the
+  scalar entry too: `fib(30)` 14.2 -> 12.0 ms in the same build. The
+  AOT IR emitter, the default backend, takes the direct call and the scalar
+  entry off that proof: `fib(30)` goes from 20.4 to 14.2 ms in the same build,
+  ahead of the bytecode emitter's 15.9 ms for the first time. The program's
+  behaviour is identical by construction, which is what `lower_test`'s counters
+  and the `native_build_proven_params` fixture (VM, bytecode image and IR image
+  compared) pin.
 - **`oskelp` reads a public registry from a Git repository.** `OSKEL_REGISTRY`
   may name a Git URL; `oskelp` clones it under `.oskel/registry/<sha256>` and
   reads the same `<name>/<version>/` tree a local directory has. A normal
@@ -29,6 +50,18 @@ may change between minor versions.
   `oskelp info <name>` lists every version, yanked ones included. A Git
   registry is read-only: `publish` and `yank` name a local directory because
   publishing has no authentication model yet.
+- **The dual entry point: a top-level `fn main` runs automatically.** A file
+  that declares `fn main` calls it once at the end of its top level, after the
+  global initialisers; a file without one is a script and runs from top to
+  bottom as before, so both styles are valid. `main` takes no parameters or one
+  `array` parameter, which receives `args()`. The call is ordinary `main()`
+  bytecode, so the VM, the AOT backend and WebAssembly agree by construction.
+  It is skipped when a top-level expression already reads or calls `main` (an
+  explicit `main();` must not run twice), when a top-level binding shadows the
+  name, when the file declares `@Test` functions, and in a library build
+  (`--emit-object`/`--emit-shared`); an imported module's `fn main` is an
+  ordinary function. `native fn main`/`asm fn main` are a compile error when
+  the entry point would be emitted.
 - **The declared type of an annotated local travels with the proto.** Every
   `let`/`var` that spells its type out records a `LocalTypeRange` -- the slot,
   the instruction that writes the binding and one past the last instruction of

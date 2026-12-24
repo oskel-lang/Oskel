@@ -104,14 +104,15 @@ struct StringPlatform final : Platform {
   std::uint64_t physicalMemory() const override { return 0; }
 };
 
-std::string runAndCapture(const std::string& source) {
-  Bytecode bytecode = compileSource(source);
+std::string captureRun(const Bytecode& bytecode) {
   VM vm;
   registerBuiltins(vm);
   CoutCapture capture;
   vm.run(bytecode);
   return capture.stream.str();
 }
+
+std::string runAndCapture(const std::string& source) { return captureRun(compileSource(source)); }
 
 // Runs a program through the VM and aborts with the error message if the
 // runtime raises. Keeps the test harness from terminating on an uncaught
@@ -3025,6 +3026,103 @@ void testCyclicEquality() {
   b->items.clear();
 }
 
+// The dual entry point (docs/language.md §1): a program with a top-level
+// `fn main` calls it once, after the global initialisers; a program without one
+// is a script and runs as written.
+void testEntryPointCallsMain() {
+  TEST_SCOPE();
+  assert(runAndCapture("fn main(): void { print(\"main\"); }\n") == "main\n");
+}
+
+void testEntryPointRunsAfterGlobalsAndStatements() {
+  TEST_SCOPE();
+  const std::string source =
+      "let answer = 41;\n"
+      "print(\"script\");\n"
+      "fn main(): void { print(answer + 1); }\n";
+  assert(runAndCapture(source) == "script\n42\n");
+}
+
+void testEntryPointSkipsAnExplicitCall() {
+  TEST_SCOPE();
+  const std::string source =
+      "fn main(): void { print(\"main\"); }\n"
+      "main();\n";
+  assert(runAndCapture(source) == "main\n");
+}
+
+void testEntryPointSkipsATopLevelRead() {
+  TEST_SCOPE();
+  // Reading `main` as a value is the program taking the entry point into its
+  // own hands, so the automatic call must not also run it.
+  const std::string source =
+      "fn main(): void { print(\"called\"); }\n"
+      "let f = main;\n"
+      "print(type(f));\n";
+  assert(runAndCapture(source) == "function\n");
+}
+
+void testEntryPointSkipsTestFiles() {
+  TEST_SCOPE();
+  // The test harness appends `name();` to the source, so a file with `@Test`
+  // functions supplies its own entry point; `main` must stay an ordinary
+  // function.
+  const std::string source =
+      "@Test fn sample(): void { print(\"test\"); }\n"
+      "fn main(): void { print(\"main\"); }\n";
+  assert(runAndCapture(source).empty());
+}
+
+void testEntryPointPassesTheArguments() {
+  TEST_SCOPE();
+  assert(runAndCapture("fn main(args: array): void { print(type(args)); }\n") == "array\n");
+}
+
+void testEntryPointRejectsAWrongArity() {
+  TEST_SCOPE();
+  const std::string message = compileErrorMessage("fn main(a: int, b: int): void {}\n");
+  assert(message.find("fn main takes no parameters or one array parameter") != std::string::npos);
+}
+
+void testEntryPointRejectsANonArrayParameter() {
+  TEST_SCOPE();
+  const std::string message = compileErrorMessage("fn main(name: string): void {}\n");
+  assert(message.find("fn main's parameter must be an array") != std::string::npos);
+}
+
+void testEntryPointRejectsANativeMain() {
+  TEST_SCOPE();
+  const std::string message = compileErrorMessage("native fn main(): void;\n");
+  assert(message.find("'main' is declared without a body") != std::string::npos);
+}
+
+void testEntryPointSkipsAClassNamedMain() {
+  TEST_SCOPE();
+  assert(runAndCapture("class main { value: int = 1; }\n").empty());
+}
+
+void testEntryPointSkipsALoadedFileAndTheRepl() {
+  TEST_SCOPE();
+  const std::string source = "fn main(): void { print(\"main\"); }\n";
+  auto parse = [&source] { return Parser(lex(source), "<vm-test>").parseProgram(); };
+  Compiler loaded;
+  loaded.setStrictTypes(false);
+  assert(captureRun(loaded.compileLoaded(parse(), Compiler::ImportLoader{}, "<loaded>")).empty());
+  Compiler repl;
+  repl.setStrictTypes(false);
+  assert(captureRun(repl.compileRepl(parse())).empty());
+}
+
+void testEntryPointHonoursTheLibraryFlag() {
+  TEST_SCOPE();
+  Compiler compiler;
+  compiler.setStrictTypes(false);
+  compiler.setEntryPoint(false);
+  Bytecode bytecode = compiler.compile(
+      Parser(lex("fn main(): void { print(\"main\"); }\n"), "<vm-test>").parseProgram());
+  assert(captureRun(bytecode).empty());
+}
+
 int main() {
   testIntegerArithmetic();
   testFloatArithmetic();
@@ -3178,6 +3276,18 @@ int main() {
   testExternRejectsBareEllipsisNotLast();
   testExternVariadicAndFixedDeclarationsConflict();
   testExternVariadicRejectedWithoutSupport();
+  testEntryPointCallsMain();
+  testEntryPointRunsAfterGlobalsAndStatements();
+  testEntryPointSkipsAnExplicitCall();
+  testEntryPointSkipsATopLevelRead();
+  testEntryPointSkipsTestFiles();
+  testEntryPointPassesTheArguments();
+  testEntryPointRejectsAWrongArity();
+  testEntryPointRejectsANonArrayParameter();
+  testEntryPointRejectsANativeMain();
+  testEntryPointSkipsAClassNamedMain();
+  testEntryPointSkipsALoadedFileAndTheRepl();
+  testEntryPointHonoursTheLibraryFlag();
 
   std::puts("vm tests passed");
   return 0;

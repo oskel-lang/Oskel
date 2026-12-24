@@ -645,6 +645,15 @@ void testParentChildImportOrder() {
   }
 }
 
+// The dual entry point is a root-chunk rule: a module's `fn main` stays an
+// ordinary function, so importing the module must not call it.
+void testModuleMainIsNotAnEntryPoint() {
+  VM vm;
+  compileAndRun("import modules.entry_main;\nlet got = modules.entry_main.loaded;\n",
+                fixtureResolver(), vm);
+  check(globalInt(vm, "got") == 1, "a module's fn main is not called at load");
+}
+
 }  // namespace
 
 int main() {
@@ -673,6 +682,7 @@ int main() {
   testLocalBindingWinsOverWildcard();
   testModuleImportDoesNotLeakNamespace();
   testModuleImportDoesNotLeakWildcard();
+  testModuleMainIsNotAnEntryPoint();
   testModuleSeesItsOwnImports();
   testNestedWildcardDoesNotCreatePhantomAmbiguity();
   testImportConflictAcrossForms();

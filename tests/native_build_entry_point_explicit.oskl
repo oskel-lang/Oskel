@@ -1,0 +1,7 @@
+// An explicit `main();` is the program's own entry point: the compiler must not
+// call it a second time (docs/language.md §1).
+fn main(): void {
+  print("main");
+}
+
+main();

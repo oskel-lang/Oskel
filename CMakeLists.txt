@@ -2221,6 +2221,7 @@ if(BUILD_TESTING)
         ir_emitter_variadic ir_emitter_runtime ir_emitter_registers 03_control
         native_build_for_in native_build_string_methods native_build_parse_at
         native_build_runtime_error_messages
+        native_build_direct_call native_build_scalar_entry native_build_proven_params
         43_cyclic_equality)
       add_test(NAME ir_emitter.${ir_fixture}
         COMMAND ${CMAKE_COMMAND}
@@ -4180,6 +4181,17 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_scalar_entry.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # BACKLOG item 42c: the annotation becomes a proof when the chunk sees every
+    # entry, which is what lets the scalar entry take a parameter. The fixture
+    # pins the proven shapes and the ones that must stay generic (a function
+    # read as a value, an `any` argument, a `double` signature).
+    add_test(NAME oskel.build_binary_proven_params
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_proven_params"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_proven_params.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # PHASE 14.4: the direct call. A `CALL` through a global the chunk assigns
     # exactly once goes to the function's entry instead of `oskel_call`; the
     # fixture pins the cases that must keep the generic path (a reassigned
@@ -5474,6 +5486,7 @@ if(BUILD_TESTING)
       168_builtin_aliases 169_array_reverse_unshift ir_emitter_scalar
       ir_emitter_collections ir_emitter_closures ir_emitter_variadic
       ir_emitter_runtime ir_emitter_registers
+      172_entry_point native_build_entry_point_script native_build_entry_point_explicit
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the
@@ -6264,6 +6277,18 @@ endif()
         "-DOSKEL_TEST_NAME=oskel.build_wasm"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # The dual entry point is front-end lowering, so the module calls `main`
+    # exactly where the VM does (docs/language.md §1).
+    add_test(NAME oskel.build_wasm_entry_point
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_entry_point"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/172_entry_point.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
