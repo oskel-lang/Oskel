@@ -211,6 +211,19 @@ Module buildModule(const Bytecode& root);
  */
 void verify(const Module& module);
 
+/**
+ * Checks the cached definition site of every value: `values[i].defBlock` and
+ * `values[i].defIndex` must name the instruction whose `results` contains `i`.
+ * A pass that adds, removes or reorders instructions and does not call `reindex`
+ * leaves the site stale, and a later fold that reads a value's definition
+ * through it acts on whatever instruction slid into the slot. `verify` runs
+ * this as part of its own checks, and every pass also runs it under
+ * `#ifndef NDEBUG`, so a pass that forgets `reindex` fails a debug build
+ * instead of mis-compiling a release one. Throws `IrError` on the first
+ * violation.
+ */
+void verifyDefinitionSites(const Function& function);
+
 /** The textual dump `oskelc --emit-ir` writes. */
 std::string dump(const Module& module);
 
@@ -426,6 +439,17 @@ FrameLayout layoutFrame(const Function& function);
 struct Dominators {
   std::vector<int> idom;
   std::vector<std::vector<int>> children;  // dominator tree, children of each block
+  /**
+   * Whether `a` dominates `b`, for block indices.
+   *
+   * A block no edge reaches has no idom, and it is answered `true`: every block
+   * dominates an unreachable one vacuously. That is deliberate -- the lift can
+   * leave a block the compiler emitted after a `return`, and refusing its
+   * operands would reject a correct function -- and it is safe because the
+   * emitter drops such a block before it allocates. Do not read a `true` here
+   * as "this block executes after `a`"; for reachable blocks it is the ordinary
+   * dominator relation.
+   */
   bool dominates(int a, int b) const;
 };
 
