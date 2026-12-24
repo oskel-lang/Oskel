@@ -4,7 +4,6 @@ import std.os.process as proc;
 
 let path = proc.tmpDir() + os.pathSeparator() + "oskel-spawn-native-"
 + str(int(clock() * 1000000)) + ".txt";
-let shell = os.isWindows() ? "cmd" : "sh";
 let sleeper = os.isWindows() ? "ping -n 6 127.0.0.1 > NUL" : "sleep 5";
 let write = os.isWindows() ? "echo native-ok> " + proc.shellQuote(path)
 : "echo native-ok > " + proc.shellQuote(path);
@@ -14,7 +13,7 @@ print("spawn", child.pid > 0, proc.isAlive(child));
 print("terminated", proc.terminate(child));
 print("gone", proc.isAlive(child));
 
-let writer = proc.spawnArgs(shell, ["-c", write]);
+let writer = proc.spawnProcess(write);
 print("writer", proc.wait(writer, 5000));
 print("file", fs.readText(path).trim());
 _ = proc.exec(os.isWindows() ? "del " + proc.shellQuote(path)
