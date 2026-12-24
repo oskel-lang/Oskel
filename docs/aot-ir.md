@@ -1349,13 +1349,13 @@ plausible:
   compute with a slot nothing wrote. A captured local is refused outright
   (`isCell`), because a closure reads the cell without an IR `load`.
 
-Measured on `benchmarks/arith.oskl`: the loop body goes from **58 to 38**
-instructions and the row from **56.8 to 51.3 ms** (median of 21 runs,
-interleaved), the first row to move since the flip. `fib` (20.4 ms against the
-bytecode image's 16.3), `arrays` (12.8 against 8.8) and `classes` (16.9 against
-17.0) keep their shape, and `classes` is now at parity. The gate of §15 still
-wants `arith` under 12.4 ms, which is §13.12's items 2 and 3 -- unboxed `int`
-locals in registers -- not this one.
+Measured on `benchmarks/arith.oskl` against the `main` this pass was rebased
+onto (median of 31 runs, interleaved, IR against IR): the loop body goes from
+**43 to 28** instructions, the row from **48.3 to 30.3 ms**, and `fib` from
+**12.2 to 11.8 ms**. `classes` stays at parity with the bytecode image and
+`arrays` keeps its shape. The gate of §15 still wants `arith` under 12.4 ms,
+which is §13.12's items 2 and 3 -- unboxed `int` locals in registers -- not
+this one.
 
 `tests/native_build_compare_branch.oskl` pins both halves on the VM, the IR
 image and the bytecode image: a loop condition, all six operators, a value read
@@ -1394,13 +1394,12 @@ Three places consume it, and they are the same three the bytecode fold feeds:
   its right operand into `cmp $imm` directly -- the `while (i < 20000000)`
   header is one `cmp` instead of two loads and a compare.
 
-Measured on `benchmarks/arith.oskl` against the commit this pass was written on
-(median of 31 runs, interleaved, `oskel build` on the IR path): the loop from
-its header to the back edge goes from **28 to 23** instructions, the row from
-**30.5 to 24.3 ms**, and `fib` from **11.8 to 10.4 ms**. The gain is smaller
-than the fold's first measurement (51.3 -> 24.9 ms) because that one was taken
-before #1472 narrowed the integer fast paths: the surrounding code had already
-absorbed part of the traffic this pass removes.
+Measured on `benchmarks/arith.oskl` against §13.13's tree (median of 31 runs,
+interleaved, `oskel build` on the IR path): the loop from its header to the
+back edge goes from **28 to 23** instructions, the row from **30.3 to 24.4 ms**,
+and `fib` from **11.8 to 10.5 ms**. The gain is smaller than the fold's first
+measurement against the bytecode image (51.3 -> 24.9 ms) because §13.11-§13.13
+had already absorbed part of the traffic this pass removes.
 
 The `oskel-aot` column of `docs/benchmarks.md` is not this one -- `run.py`
 pins `OSKEL_BYTECODE_EMIT=1` there so the column means one emitter (PHASE

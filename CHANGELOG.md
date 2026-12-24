@@ -585,9 +585,9 @@ may change between minor versions.
   comparison -- skips the constant's emission, and hands the reader a
   `FoldedOperand`, which `emitIntArith`/`emitIntCompare`/`emitIntCompareBranch`
   already knew how to answer with `add $imm`/`sub $imm`/`imul $imm`/`cmp $imm`.
-  `arith`'s loop drops from 28 to 23 instructions and the row from 30.5 to
-  24.3 ms (median of 31, interleaved, IR against IR); `fib` goes from 11.8 to
-  10.4 ms. A constant read twice, returned as it stands,
+  `arith`'s loop drops from 28 to 23 instructions and the row from 30.3 to
+  24.4 ms (median of 31, interleaved, IR against IR); `fib` goes from 11.8 to
+  10.5 ms. A constant read twice, returned as it stands,
   passed as an argument, stored to a global or outside `imm32` keeps its slot,
   and `tests/native_build_ir_const_fold.oskl` pins every one of those shapes on
   the VM, the IR image and the bytecode image (docs/aot-ir.md §13.14).
@@ -601,9 +601,10 @@ may change between minor versions.
   with the same `proven` inline compare or the same helper. The store must be
   dead on both edges (`definitionLiveOutOf`), because the registers a loop
   condition re-reads on the next turn would otherwise name a slot nothing
-  writes; a captured local is refused outright. `arith`'s loop body drops to
-  38 instructions and the row from 56.8 to 51.3 ms, with `fib`, `arrays` and
-  `classes` unchanged (`classes` is at parity with the bytecode image).
+  writes; a captured local is refused outright. `arith`'s loop body drops from
+  43 to 28 instructions and the row from 48.3 to 30.3 ms -- the first row to
+  move since the flip -- with `fib`, `arrays` and `classes` keeping their shape
+  (`classes` is at parity with the bytecode image).
   `tests/native_build_compare_branch.oskl` pins the fusions and the refusals on
   the VM and both images, and `docs/aot-ir.md` §13.13 records the measurements.
 - **The IR emitter lowers the class fast paths, closing the regression the flip
