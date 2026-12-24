@@ -159,7 +159,7 @@ may change between minor versions.
   builds the UI bundle, the renderer and runs the tool. The Python script,
   `skia-python` and Pillow are gone. The committed images stay pixel-identical;
   the bytes differ because the PNG and GIF encoders are the standard library's,
-  not Pillow's. `tests/172_std_image.oskl` pins the encoders (it decodes the
+  not Pillow's. `tests/173_std_image.oskl` pins the encoders (it decodes the
   GIF back) and `tests/native_build_image.oskl` pins the VM/AOT/WASM parity.
 - **arm64 Mach-O data references and the `-r` merge.** The arm64 object writer
   emits the writable block (`__data` and one local `oskel_data`) and describes
