@@ -1001,6 +1001,18 @@ the ones that only ever had a one-line record.
     `tests/aot_runtime_error.cmake` compares the image's `FILE:LINE:COL` with
     the VM's, so a refusal that reports the call fails the suite.
 
+### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
+
+1. **[P2]** `Value::equalsImpl` kept the `(container, container)` pairs it had
+    already compared in a vector and linear-scanned it on every container, so
+    comparing heavily nested arrays or maps was O(n^2) in the number of
+    containers -- the scan ran even without a cycle. The pairs live in an
+    `EqualityVisited` (`std::unordered_set` over the two `RefCounted*`, with a
+    hash that mixes both), so each check is O(1) and the comparison is linear.
+    Semantics are unchanged: a cyclic structure still compares coinductively,
+    and `tests/vm_test.cpp` pins a self-referential array equal to itself and to
+    an isomorphic cycle. (commit `8305a837`).
+
 ## Closed item index
 
 The one-line record of every closed item, decided or out of scope. They keep
@@ -1220,6 +1232,10 @@ numbers are stable and never reused.
 - #2 — `gcCollect` is not reentrant; the `collecting` flag silently ignored a nested call. (closed).
 - #3 — `GcNode::track()` does not validate that the object is not already tracked (`link()` does). (not a bug).
 - #4 — `gcCollect` does not handle objects created during collection: a `clear` that creates an object moves `registryHead` and can invalidate the... (closed).
+
+### 9. Value (`src/core/value.cpp`, `src/core/value.h`)
+
+- #1 — `Value::equals` scanned a vector of visited container pairs per container, so a nested comparison was O(n^2); the pairs live in an `EqualityVisited` set now and the comparison is linear, pinned by `vm_test`'s cyclic-equality cases. (closed).
 
 ### 10. Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`)
 
