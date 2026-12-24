@@ -63,6 +63,14 @@ struct ImportedModule {
   std::shared_ptr<Bytecode> code;      // module body, run once per program
   std::vector<std::string> symbols;    // public names, in declaration order
   /**
+   * The modules this one imports, in load order. The importing chunk
+   * materializes them before this module, so `$module$<dep>` is declared before
+   * the body that reads it runs: a module body cannot declare its own imports,
+   * because it may be compiled out of source order (`predeclareModuleImports`)
+   * and land in a chunk that runs after a sibling read the table.
+   */
+  std::vector<std::string> dependencies;
+  /**
    * A class module is a module whose last path segment starts with an uppercase
    * letter. It must export exactly one public name, equal to that segment; a
    * qualified import binds the export itself (the class constructor), not the
@@ -1825,6 +1833,8 @@ class Compiler {
    * global, so the module body runs at most once per program.
    */
   std::set<std::string> materializedModules_;
+  /** Modules the body being compiled imports; stored on the module. */
+  std::vector<std::string> currentModuleDeps_;
   /**
    * Namespace prefixes already created as runtime maps ("std", "std.math"),
    * so repeated imports reuse the same table instead of replacing it.

@@ -1,0 +1,9 @@
+// The leaf of an import diamond: `import_diamond_top` imports it directly and
+// again through `import_diamond_middle`, so its hidden `$module$` table must be
+// declared before either reader runs.
+print("leaf loaded");
+
+@MustUse
+fn leafValue(): int {
+  return 1;
+}
