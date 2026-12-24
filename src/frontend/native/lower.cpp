@@ -6014,6 +6014,8 @@ struct ProgramImage {
   std::vector<StringConstant> stringConstants;
   std::size_t instanceBuilds = 0;
   std::size_t scalarEntryCalls = 0;
+  std::size_t fusedCompareBranches = 0;
+  std::size_t homedSlots = 0;
   std::size_t initInlines = 0;
   std::uint64_t bareMetalEntry = 0;
   std::vector<const Bytecode*> protos;
@@ -7730,7 +7732,21 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
   // The values this body keeps in a caller-saved register instead of their
   // frame slot (`docs/aot-ir.md` §12.6). Every value in a body whose blocks all
   // emit a call answers -1, which is the whole-form case.
-  const std::vector<int> blockRegs = ir::planValueRegisters(fn);
+  //
+  // The slots the body keeps in a callee-saved register come first (§12.5): a
+  // loop-carried `int` is a promotion slot, so without a home every turn pays
+  // two loads and two stores for it. They own `rbx`/`r12`, and the value plan is
+  // told so -- one register never holds two things.
+  const std::vector<int> slotHomes = ir::planSlotHomes(fn);
+  const std::vector<int> blockRegs = ir::planValueRegisters(fn, slotHomes);
+  for (const int home : slotHomes) {
+    if (home >= 0) ++homedSlots;
+  }
+  auto slotHomeOf = [&](int address) {
+    if (address < 0 || static_cast<std::size_t>(address) >= slotHomes.size()) return -1;
+    return slotHomes[static_cast<std::size_t>(address)];
+  };
+  auto slotHomeRegOf = [](int home) { return home == 0 ? X64Reg::Rbx : X64Reg::R12; };
   auto homeRegOf = [](int home) {
     switch (home) {
       case 0:
@@ -7748,6 +7764,12 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
   // Where a value lives. `slotOf` stays the fallback, so a value the plan leaves
   // alone costs exactly what it cost before.
   auto placeOf = [&](int value) {
+    // A value is never coalesced into the register of the slot it was loaded
+    // from, even when that slot is homed: `placeOf` is not the only reader. A
+    // row that takes a helper's argument out of the slot itself
+    // (`loadSlotRaw`, `index.get` and its neighbours) would then read a slot the
+    // load never wrote, which shipped as `array index must be an integer` on
+    // `arguments[i]`. The plan's own register is the only override.
     const int slot = slotOf(value);
     if (static_cast<std::size_t>(slot) >= blockRegs.size()) return ValuePlace{slot};
     const int home = blockRegs[static_cast<std::size_t>(slot)];
@@ -7773,11 +7795,26 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
   };
   // The frame offset of the word holding a cell address's pointer.
   auto cellSlotOf = [&](int address) { return slotOffset(storageOf(address)); };
+  // Only the payload of a value: the comparison the branch consumes proves both
+  // operands `int`, so the tag is not read at all.
+  auto loadPayloadInto = [&](const ValuePlace& place, X64Reg reg) {
+    if (place.inRegister()) {
+      if (place.reg != reg) cg.movReg(reg, place.reg);
+    } else {
+      cg.movFromMem(reg, kFileBase, slotOffset(place.slot) + kSlotPayload);
+    }
+  };
+  // The instruction a fused comparison's branch already emitted, so the
+  // `CondBr` case skips itself (`-1` when nothing was fused).
+  int fusedBranch = -1;
 
   int lastLine = 0;
   int lastCol = 0;
   for (std::size_t b = 0; b < fn.blocks.size(); ++b) {
     cg.bind(blockLabels[b]);
+    // Per block: an index from another block would skip a branch that was
+    // never fused.
+    fusedBranch = -1;
     for (std::size_t i = 0; i < fn.blocks[b].insts.size(); ++i) {
       const ir::Inst& inst = fn.blocks[b].insts[i];
       // A row per line, plus one at every block entry and at every instruction
@@ -7831,6 +7868,23 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
         }
         case ir::Op::Load: {
           const int address = inst.operands.at(0);
+          if (const int slotHome = slotHomeOf(address); slotHome >= 0 && !isCell(address)) {
+            // A homed slot keeps the payload and nothing else in a callee-saved
+            // register, so the load is the register itself (§12.5).
+            const X64Reg from = slotHomeRegOf(slotHome);
+            if (const ValuePlace place = placeOf(dst); place.inRegister()) {
+              // The plan's register is the copy the row reads, but the slot
+              // keeps its tag, which is what `storeValue` promises every value.
+              cg.movImmToMem(kFileBase, slotOffset(slotOf(dst)),
+                             static_cast<std::int64_t>(AotTag::Int));
+              if (place.reg != from) cg.movReg(place.reg, from);
+            } else {
+              cg.movImmToMem(kFileBase, slotOffset(place.slot),
+                             static_cast<std::int64_t>(AotTag::Int));
+              cg.movToMem(kFileBase, slotOffset(place.slot) + kSlotPayload, from);
+            }
+            break;
+          }
           if (const ValuePlace home = placeOf(dst);
               home.inRegister() && !isCell(address)) {
             // A homed value carries no tag in memory: the payload is the whole
@@ -7850,6 +7904,17 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
         }
         case ir::Op::Store: {
           const int address = inst.operands.at(1);
+          if (const int slotHome = slotHomeOf(address); slotHome >= 0 && !isCell(address)) {
+            // The register is the whole of the slot: the tag is the proof, so a
+            // store is one `mov` and no memory traffic (§12.5).
+            const X64Reg to = slotHomeRegOf(slotHome);
+            if (const ValuePlace stored = placeOf(inst.operands.at(0)); stored.inRegister()) {
+              if (to != stored.reg) cg.movReg(to, stored.reg);
+            } else {
+              cg.movFromMem(to, kFileBase, slotOffset(stored.slot) + kSlotPayload);
+            }
+            break;
+          }
           const ValuePlace stored = placeOf(inst.operands.at(0));
           if (stored.inRegister() && !isCell(address)) {
             // The slot gets the constant tag and the payload straight from the
@@ -8047,6 +8112,35 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           const bool proven =
               fn.values[static_cast<std::size_t>(inst.operands.at(0))].type == ir::Type::Int &&
               fn.values[static_cast<std::size_t>(inst.operands.at(1))].type == ir::Type::Int;
+          // A proven `int` comparison whose only reader is the branch right
+          // after it *is* the branch: `cmp; jcc` and nothing else. Without the
+          // fusion the body materializes the `bool` (tag, payload) and the
+          // `CondBr` then re-tests it -- the loop condition of `arith` cost ~20
+          // instructions a turn instead of three.
+          const std::vector<ir::Inst>& block = fn.blocks[b].insts;
+          if (proven && dst >= 0 && static_cast<std::size_t>(dst) < useCount.size() &&
+              useCount[static_cast<std::size_t>(dst)] == 1 && i + 1 < block.size() &&
+              block[i + 1].op == ir::Op::CondBr && !block[i + 1].operands.empty() &&
+              block[i + 1].operands.at(0) == dst) {
+            const ir::Inst& branch = block[i + 1];
+            loadPayloadInto(placeOf(inst.operands.at(0)), X64Reg::Rsi);
+            const ir::Inst* rhsDef = definingInst(inst.operands.at(1));
+            if (rhsDef != nullptr && rhsDef->op == ir::Op::ConstInt &&
+                rhsDef->imm >= -2147483648LL && rhsDef->imm <= 2147483647LL) {
+              cg.cmpImm32(X64Reg::Rsi, static_cast<std::int32_t>(rhsDef->imm));
+            } else if (const ValuePlace rhsPlace = placeOf(inst.operands.at(1));
+                       rhsPlace.inRegister()) {
+              cg.cmpReg(X64Reg::Rsi, rhsPlace.reg);
+            } else {
+              cg.movFromMem(X64Reg::Rdx, kFileBase, slotOffset(rhsPlace.slot) + kSlotPayload);
+              cg.cmpReg(X64Reg::Rsi, X64Reg::Rdx);
+            }
+            cg.jcc(cond, blockLabels.at(static_cast<std::size_t>(branch.imm)));
+            cg.jmp(blockLabels.at(static_cast<std::size_t>(branch.imm2)));
+            fusedBranch = static_cast<int>(i) + 1;
+            ++fusedCompareBranches;
+            break;
+          }
           const ValuePlace lhsPlace = placeOf(inst.operands.at(0));
           const ValuePlace rhsPlace = placeOf(inst.operands.at(1));
           const bool rhsHomed = proven && rhsPlace.inRegister();
@@ -8523,6 +8617,9 @@ void ProgramImage::emitIrBody(const Bytecode& proto, const ir::Function& fn, con
           cg.jmp(blockLabels.at(static_cast<std::size_t>(inst.imm)));
           break;
         case ir::Op::CondBr: {
+          // The comparison right before this branch already emitted it (`Cmp`'s
+          // fusion), so the `bool` it would test does not exist.
+          if (fusedBranch == static_cast<int>(i)) break;
           // The truthiness rule, inline: `0` is truthy in Oskel, so only
           // `false` and `nil` take the false edge.
           CodeGen::Label isBool = cg.newLabel();
@@ -8648,8 +8745,12 @@ void ProgramImage::emitIrFunctionBody(const Bytecode& fn) {
   // fills; the root chunk pushes the pair at the process boundary and needs
   // nothing here.
   {
-    const std::vector<int> homes = ir::planValueRegisters(body);
+    const std::vector<int> slotHomes = ir::planSlotHomes(body);
+    const std::vector<int> homes = ir::planValueRegisters(body, slotHomes);
     frame.savesLoopRegs = false;
+    for (int home : slotHomes) {
+      if (home >= 0) frame.savesLoopRegs = true;
+    }
     for (int home : homes) {
       if (home >= 3) frame.savesLoopRegs = true;
     }
@@ -9018,6 +9119,8 @@ LoweredChunk ProgramImage::finish() {
   result.instanceBuilds = instanceBuilds;
   result.initInlines = initInlines;
   result.scalarEntryCalls = scalarEntryCalls;
+  result.fusedCompareBranches = fusedCompareBranches;
+  result.homedSlots = homedSlots;
   result.provenParamProtos = provenParams.size();
   // A library keeps its program state between C calls in a static block the
   // object places in `.data`; every other build leaves the section out, so its

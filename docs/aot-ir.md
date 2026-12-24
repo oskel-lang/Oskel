@@ -232,11 +232,12 @@ observable behaviour.
 | `mem2reg` | `slotTypes` for locals | **done** (§12.1): every slot nothing outside the function can observe becomes a value, with `phi` where the value depends on the path |
 | constant folding + copy propagation + DCE | `foldedConstants`, `keepsCarryPair` | **done** (§12.2), in the emitter's pipeline |
 | compare-branch fusion | reverted attempt | needs dominance, which the IR has |
-| whole-function register allocation | `RegisterPlan`, `PromotedLoop`, `planValueRegisters` | **started** (§12.6): the block half -- a proven `int`/`bool` in one caller-saved register while its block emits no call, which is `arith` 95.9 -> 55.9 ms; a whole-function allocator still needs the `Home` seam and spilling, and §12.5's two-slot homes stay parked |
+| whole-function register allocation | `RegisterPlan`, `PromotedLoop`, `planValueRegisters` | **started** (§12.6): the block half -- a proven `int`/`bool` in one caller-saved register while its block emits no call, which is `arith` 95.9 -> 55.9 ms; a whole-function allocator still needs the `Home` seam and spilling. The slot homes of §12.5 share the same pool, so `planValueRegisters` takes the registers they already own |
 | LICM | — | **started** (§12.3): the operand-free half -- a constant or a global read moves into the loop's preheader (`arith` 132.8 -> 98.0 ms). An invariant *computation*, a member read and a tag check need the operands hoisted first, so they are the next round |
 | tag-check elimination | `provenInt` per operand pair | **done** for `int` (§12.4): an operand pair the proof types reaches the inline body without its tag compares |
 | unboxed `double` parameters | `provenScalarParams` | **done**: the scalar entry carries a `double` as its bit pattern, and `refineTypes` proves `Int` and `Double` -- the `int` fixed point first, then a `double` one for what it left `Dyn`, so the two cannot disagree. The parameter proof is applied *before* it, so a recursive call and a call with an arithmetic argument (`f(a * b)`, `fib(n - 1)`) reach the scalar entry |
-| promotion-slot homes | `PromotedLoop`'s register file | `planSlotHomes` answers which two slots could live in `rbx`/`r12`; the emitter does not use it yet -- measured, it loses once §12.3 hoists (§12.5) |
+| promotion-slot homes | `PromotedLoop`'s register file | **done** (§12.5): the two loop-carried slots live in `rbx`/`r12` and the value plan is told which registers are gone; a slot an iteration writes is never homed, and a load is never coalesced into the slot's register (the twenty-three raw-slot readers would read a stale slot) |
+| comparison-branch fusion | `Cmp` + `CondBr` | **done** (§12.8): a proven `int` comparison whose only reader is the next `CondBr` emits `cmp; jcc` and no `bool` -- `arith` 48.3 -> 35.8 ms with §12.5 |
 | concat chain formation | `concatChains` | one `oskel_concat_parts` allocation |
 | arena loop scopes | `arenaLoopIsEligible` | same three rules |
 | unboxed scalar locals, then params/returns | PHASE 14.5 scalar entry | `int`/`double` in a GPR/XMM |
@@ -447,7 +448,7 @@ specialize on it: `bin` and `cmp` take `emitIntArith`/`emitIntCompare`'s
 what makes a slot *homeable*: a register cannot hold a boxed value whose tag
 nobody knows.
 
-### 12.5 The promotion-slot homes (`planSlotHomes`, parked)
+### 12.5 The promotion-slot homes (`planSlotHomes`)
 
 The slot form gives every phi a frame slot, and a loop-carried `int` is exactly
 that: `acc` and `i` in `arith` are read at the header and written at the back
@@ -455,41 +456,42 @@ edge, so without a home each turn costs two loads for the read and two stores fo
 the write. `planSlotHomes` answers, per address value, the index of a
 callee-saved register (0 for `rbx`, 1 for `r12`) or -1: the slot has at least one
 store, some `load` reads it, every store and every load is proven `int`
-(§12.4), and at most `kMaxHomedSlots` slots are chosen -- in slot order, so two
-builds of one source decide the same way.
+(§12.4), every load is preceded by a store on every path (`definitelyAssigned`,
+because the register holds garbage until the first one), the address reaches
+nothing but a load or a store, and at most `kMaxHomedSlots` slots are chosen --
+in slot order, so two builds of one source decide the same way.
 
-**The emitter does not consume the answer, because it was measured and it
-loses.** An emitter that homes a slot emits a homed `load` as `mov rax, Int; mov
-rdx, <reg>` and a homed `store` as `mov <reg>, rdx`, and a body that homes one
-saves and restores the pair in its own frame. Before §12.3's hoisting that was a
-win: `arith` 130.9 -> 107.8 ms, `classes` 66.0 -> 61.3, `arrays` 12.6 -> 12.1
-(median of 9, the two images differing only in the decision). With the hoisting
-in the pipeline the same emitter measures `arith` **107.7 against 95.7 ms without
-it**, while `classes` (63.5/63.0), `arrays` (12.1/12.3), `fib` (20.6/20.5) and
-`strings` (15.2/15.3) do not move -- so the homed image keeps paying the slot
-form's cost while the un-homed one collects `arith`'s hoisting win in full. The
-mechanism is not understood yet: the two images differ by 24 bytes and `arith`
-is placement-bound (BACKLOG §6 item 59), but a 12% gap on one fixture and nothing
-on the other four is not a placement story on its own. What unblocks it is the
-`bin` operand half of §12.3 -- once `bin` reads its operands from registers
-instead of slots, a home stops competing with the frame traffic it was meant to
-remove. BACKLOG §6 item 69 records it.
+**A slot an iteration writes is never homed.** `Iter` writes its cursor and its
+paired value straight into their slots (`storeRaw`), past the register a home
+would use, so the register would keep the previous turn's cursor. The plan marks
+every slot a `Store` from an `Iter` result writes and refuses it.
 
-**The placement hypothesis was tested and did not hold.** Aligning every IR loop
-header to 16 bytes (`nop` padding in front of a label a backward branch targets)
-measures `arith` **95.7 -> 95.9 ms** over 9 repetitions, i.e. nothing, and the
-image keeps its size. The bytes do differ by a one-byte shift the experiment
-could not account for, which is reason enough to revert it rather than keep an
-effect nobody can name. So the 24-byte difference is not the story either, and
-what makes the homed image slower is still open. The remaining candidate is the
-one this section already names -- `bin` staging its operands out of slots -- and
-testing it needs the homing emitter built behind a flag, so that both variants
-come from one tree and one placement.
+The emitter consumes the answer: a homed `store` is one `mov` into the register,
+a homed `load` writes the value's slot (tag `Int`, payload from the register) and
+the plan's own register when the value has one. The registers come from the same
+pool §12.6 uses, so `planValueRegisters(function, homes)` is told which ones are
+gone and a body never puts a value on top of a slot's payload. A body that homes
+one asks the prologue to save the pair (`FrameInfo::savesLoopRegs`).
 
-What is left of the gap to the bytecode image is the per-*value* frame traffic
-(`bin` still reads both operands from their slots), which is the
-"whole-function register allocation" row above: a scan that homes *values*
-rather than slots.
+**Do not coalesce a load into its slot's register.** The first version answered
+`placeOf(load of a homed slot)` with the slot's register, so the pair was one
+thing instead of a copy. It is a mis-compile: `placeOf` is not the only reader.
+Twenty-three rows take an operand out of the slot itself
+(`loadSlotRaw(cg, slotOf(...))` -- `index.get`, `member.get`, the argument
+window, the iteration cursor), so they read a slot the load never wrote.
+`assertEq(true ? 1 : 2, 1)` answered `nil`, and `arguments[i]` in a `while` loop
+-- the shape `bindgen` and `oskeldoc` are written in -- died with `array index
+must be an integer`. The coalescing measured `arith` 48.3 -> 24.2 ms against
+35.8 without it, so it is worth about a third of the remaining gap; recovering it
+soundly means teaching those twenty-three rows `placeOf` (which then lets the
+plan give them registers), not hiding the slot.
+
+Measured on `benchmarks/arith.oskl` (20 000 000 iterations, best of eleven, the
+two images differing only in the decision): the homes alone move nothing
+(48.3 -> 48.2 ms), because the value plan had to give up `rbx`/`r12` and its
+results went back to memory. What they are worth shows up with §12.8's
+comparison fusion: the pair is 48.3 -> **35.8 ms**.
+
 ### 12.6 The value register plan (`planValueRegisters`)
 
 Every value in the slot form has a 16-byte frame slot, so `bin`/`cmp` read their
@@ -612,6 +614,35 @@ its range is load-bearing. Widening *eligibility* alone -- this region rule --
 was measured and lost, which is why the range came with a bigger pool rather
 than on its own.
 
+### 12.8 A comparison that only feeds a branch is the branch
+
+`arith`'s loop condition was a `Cmp` whose result the `CondBr` right after it
+tested: the body materialized the `bool` (tag, payload, `setcc`, `movzx`) and the
+branch then re-derived truthiness from it (two tag compares, a third `mov`, a
+`test`), about twenty instructions a turn for `i < 20 000 000`.
+
+The emitter fuses the pair: when a `Cmp`'s result has exactly one reader, that
+reader is the next instruction of the same block, and it is a `CondBr` on that
+result, the row emits `cmp` + `jcc <then>` + `jmp <else>` and no value at all.
+Both operands are proven `int` (the fusion is the proven path only), so the
+operand tags are never read: the left operand is loaded by payload alone and the
+right one is an `imm32` when its definition is a `ConstInt`, a register when it
+is homed, and one payload load otherwise. The `CondBr` case skips itself through
+the per-block `fusedBranch` marker -- **per block**, because an index left over
+from another block skipped a branch that was never fused (a `for` loop with
+`continue` produced an empty array).
+
+The counter `LoweredChunk::fusedCompareBranches` is the observable: the same
+program answers the same thing either way, so `lower_test`'s
+`testFusedCompareBranch` asserts the fusion happened on a `while` loop and did
+not happen on a comparison kept as a value.
+
+Measured (`arith`, best of eleven): 48.3 -> 35.8 ms with §12.5. What is left to
+the bytecode image (12.2 ms) is the traffic `bin` still pays: both operands out
+of their slots and the result back into one. The sound way to remove it is the
+one §12.5 records -- the twenty-three rows that read a slot directly learn
+`placeOf`, and the plan then gives those operands registers.
+
 ## 13. Lowering the IR to x86-64
 
 The contract is the one `DEVELOPMENT.md` §3.2 already states, restated per IR
@@ -729,7 +760,7 @@ today (`args[i]` at `args - 16 * i`, the register file growing down).
 | IR | x86-64 |
 |---|---|
 | `slot.addr`, `reg.addr`, `local.addr` | nothing: the address is the frame offset, resolved at emit time |
-| `load` / `store` | 2 `mov`s each direction (tag, payload); through a homed slot (§12.5) one `mov` and a constant tag -- not used yet |
+| `load` / `store` | 2 `mov`s each direction (tag, payload); through a homed slot (§12.5) one `mov` and a constant tag |
 | `const.int`, `const.bool`, `const.nil` | 2 `mov`s (the tag is a constant) |
 | `const.double` | 2 `mov`s (the payload is the bit pattern) |
 | `const.str` | 2 `mov`s, the payload an `lea` of the interned block |

@@ -2489,10 +2489,56 @@ std::vector<int> planSlotHomes(const Function& function) {
     }
   }
   if (slots.empty()) return homes;
+  // `Iter` writes its cursor and its paired value straight into their slots
+  // (`storeRaw`), past the register a home would use, so a slot an iteration
+  // writes is never homed: the register would keep the previous turn's value
+  // and the loop would read a stale cursor.
+  std::vector<char> iterWritten(count, 0);
+  {
+    std::vector<int> iterValues;
+    for (const Block& block : function.blocks) {
+      for (const Inst& inst : block.insts) {
+        if (inst.op != Op::Iter) continue;
+        for (const int result : inst.results) iterValues.push_back(result);
+      }
+    }
+    if (!iterValues.empty()) {
+      for (const Block& block : function.blocks) {
+        for (const Inst& inst : block.insts) {
+          if (inst.op != Op::Store || inst.operands.size() != 2) continue;
+          const int value = inst.operands.at(0);
+          const int address = inst.operands.at(1);
+          if (address < 0 || static_cast<std::size_t>(address) >= count) continue;
+          if (std::find(iterValues.begin(), iterValues.end(), value) == iterValues.end()) continue;
+          iterWritten[static_cast<std::size_t>(address)] = 1;
+        }
+      }
+    }
+  }
   // Slot order, so the answer does not depend on the order the blocks happen to
   // be listed in, and two builds of one source decide the same way.
   std::sort(slots.begin(), slots.end(),
             [](const Slot& a, const Slot& b) { return a.number < b.number; });
+  // The promotion form's slot table, in block order, and the assignment
+  // analysis over it: a homed slot's register holds garbage until its first
+  // store, so every load must follow a store on every path. The analysis indexes
+  // by position in this table, not by the slot's own number.
+  std::vector<ir::Slot> table;
+  std::vector<int> columnOf(count, -1);
+  for (const Block& block : function.blocks) {
+    for (const Inst& inst : block.insts) {
+      if (!isAddressOp(inst.op) || inst.results.empty()) continue;
+      ir::Slot entry;
+      entry.addr = inst.results.at(0);
+      entry.local = inst.op == Op::LocalAddr;
+      entry.index = static_cast<int>(inst.imm);
+      if (entry.addr >= 0 && static_cast<std::size_t>(entry.addr) < count) {
+        columnOf[static_cast<std::size_t>(entry.addr)] = static_cast<int>(table.size());
+      }
+      table.push_back(entry);
+    }
+  }
+  const Assignment assigned = table.empty() ? Assignment{} : definitelyAssigned(function, buildCfg(function), table);
   std::size_t homed = 0;
   for (const Slot& slot : slots) {
     bool stored = false;
@@ -2535,6 +2581,23 @@ std::vector<int> planSlotHomes(const Function& function) {
       }
     }
     if (!stored || !read || !allInt) continue;
+    if (iterWritten.at(static_cast<std::size_t>(slot.address)) != 0) continue;
+    // A load before the first store on any path would read the register's
+    // garbage: the slot is homed only when every load's block is entered with
+    // the slot definitely assigned.
+    {
+      const int column = columnOf.at(static_cast<std::size_t>(slot.address));
+      bool allAssigned = column >= 0 && !assigned.in.empty();
+      for (const LoadSite& load : loads) {
+        if (!allAssigned) break;
+        if (load.block < 0 || static_cast<std::size_t>(load.block) >= assigned.in.size() ||
+            assigned.in.at(static_cast<std::size_t>(load.block)).at(
+                static_cast<std::size_t>(column)) == false) {
+          allAssigned = false;
+        }
+      }
+      if (!allAssigned) continue;
+    }
     // The register holds the slot's *current* value, so a load's result must be
     // dead before the next value is written -- both where that value is defined
     // and where it is stored. `var old = s; s = s + 1; use(old)` is the shape a
@@ -2678,9 +2741,22 @@ Liveness computeLiveness(const Function& function) {
 }
 
 std::vector<int> planValueRegisters(const Function& function) {
+  return planValueRegisters(function, {});
+}
+
+std::vector<int> planValueRegisters(const Function& function,
+                                    const std::vector<int>& slotHomes) {
   const std::size_t count = function.values.size();
   std::vector<int> homes(count, -1);
   if (function.blocks.empty()) return homes;
+  // A homed slot answers 0 (`rbx`) or 1 (`r12`) of the slot plan's numbering,
+  // which are the last two registers of this pool.
+  bool reserved[kMaxValueRegisters] = {false, false, false, false, false};
+  for (int home : slotHomes) {
+    if (home < 0) continue;
+    const std::size_t index = kMaxValueRegisters - kMaxHomedSlots + static_cast<std::size_t>(home);
+    if (index < kMaxValueRegisters) reserved[index] = true;
+  }
   const Liveness live = computeLiveness(function);
   const Cfg cfg = buildCfg(function);
   const std::size_t blocks = function.blocks.size();
@@ -2815,7 +2891,8 @@ std::vector<int> planValueRegisters(const Function& function) {
     return a < c;
   });
   for (std::size_t v : candidates) {
-    bool used[kMaxValueRegisters] = {false, false, false};
+    bool used[kMaxValueRegisters];
+    for (std::size_t r = 0; r < kMaxValueRegisters; ++r) used[r] = reserved[r];
     for (std::size_t other = 0; other < count; ++other) {
       if (other == v || homes[other] < 0) continue;
       if (!interferes(v, other)) continue;
@@ -3210,7 +3287,7 @@ std::string dump(const Module& module) {
       homed += "%" + std::to_string(v) + " -> saved" + std::to_string(homes[v]);
     }
     if (!homed.empty()) out += "  ; homed: " + homed + "\n";
-    const std::vector<int> blockRegs = planValueRegisters(function);
+    const std::vector<int> blockRegs = planValueRegisters(function, homes);
     static const char* const kHomeNames[] = {"r9", "r10", "r11", "rbx", "r12"};
     std::string inRegs;
     for (std::size_t v = 0; v < blockRegs.size(); ++v) {
