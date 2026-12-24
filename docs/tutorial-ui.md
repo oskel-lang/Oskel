@@ -176,12 +176,14 @@ Window 0,0 420x240
       └─ Button 24,143 372x35
 ```
 
-`tools/capture_ui_screenshots.py --only hello` turns that JSON into the PNG at
-the top of this page with `skia-python`; that is the default renderer for the
+`cmake -DTOOL_ARGS="--only hello" -P tools/capture_ui_screenshots.cmake` turns
+that JSON into the PNG at the top of this page with the engine's own Skia
+backend (`std.internal.skia_ui`); that is the default renderer for the
 screenshots in `docs/ui.md`, and `--renderer native` captures a real window
 under Xvfb instead. One caveat: the dump path still *imports*
 `std.ui.window`, and importing a module resolves its `extern "C"` declarations,
-so a source checkout without the bundle needs the stub the script supplies.
+so the tool compiles a stub shared library from the names in `std/` for that
+run.
 
 That is also the cheap way to review a layout change: the display list is text,
 so a diff of `--dump` before and after says exactly which rectangles moved.

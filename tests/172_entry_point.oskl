@@ -1,0 +1,14 @@
+// The dual entry point (docs/language.md §1): a top-level `fn main` runs
+// automatically, after the global initialisers; a file without one is a script.
+let greeting = "hello";
+var runs = 0;
+
+fn bump(): void {
+  runs = runs + 1;
+}
+
+fn main(): void {
+  bump();
+  print(greeting);
+  print(runs);
+}

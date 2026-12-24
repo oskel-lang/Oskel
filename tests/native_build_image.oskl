@@ -1,0 +1,38 @@
+import std.image as image;
+
+fn pixelsOf(width: int, height: int): array {
+  let pixels = [];
+  var y = 0;
+  while (y < height) {
+    var x = 0;
+    while (x < width) {
+      let r = (x * 255) / width;
+      let g = (y * 255) / height;
+      let b = (x + y) * 17 % 256;
+      pixels.push(0xFF000000 | (r << 16) | (g << 8) | b);
+      x = x + 1;
+    }
+    y = y + 1;
+  }
+  return pixels;
+}
+
+fn checksum(bytes: array): int {
+  var total = 0;
+  for b in bytes {
+    total = (total * 31 + b) % 1000000007;
+  }
+  return total;
+}
+
+let bitmap = image.bitmap(4, 3, pixelsOf(4, 3));
+let png = image.pngBytes(bitmap);
+print("png " + str(len(png)) + " " + str(checksum(png)));
+
+let frames = [image.bitmap(4, 3, pixelsOf(4, 3)),
+image.bitmap(4, 3, pixelsOf(4, 3).reversed())];
+let gif = image.gifBytes(frames, 80);
+print("gif " + str(len(gif)) + " " + str(checksum(gif)));
+
+let bgra = image.fromBgra(2, 1, [0, 0, 255, 255, 255, 0, 0, 128]);
+print("bgra " + str(bgra.pixels[0]) + " " + str(bgra.pixels[1]));

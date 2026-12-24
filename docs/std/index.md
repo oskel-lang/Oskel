@@ -90,6 +90,7 @@
 - [std.http.status](std.http.status.md) — Standard library: HTTP status codes (RFC 9110 §15).
 - [std.http.target](std.http.target.md) — Standard library: the request-target forms of RFC 9112 §3.2.
 - [std.http.tls](std.http.tls.md) — HTTPS for `std.http.client`: the same messages and transport, wrapped in the TLS bridge the engine ships under `lib/oskel/tls`.
+- [std.image](std.image.md) — Standard library: raster images without a host library.
 - [std.ini](std.ini.md) — Standard library: INI configuration files.
 - [std.internal.net](std.internal.net.md) — Internal standard library: TCP sockets.
 - [std.internal.net.windows](std.internal.net.windows.md) — Internal standard library: TCP sockets, Windows/Winsock variant.

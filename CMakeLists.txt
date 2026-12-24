@@ -1922,6 +1922,14 @@ if(BUILD_TESTING)
       "$<TARGET_FILE:oskel>" --no-jit
       "${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_ui_deps/tests/plan_test.oskl")
 
+  # The screenshot tool's example table, argument parser and stub scanner. The
+  # rendering half needs the Skia bundle and is not part of the suite.
+  add_test(NAME capture_ui_screenshots.plan
+    COMMAND ${CMAKE_COMMAND} -E env
+      "OSKEL_MODULE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tools/capture_ui_screenshots/src"
+      "$<TARGET_FILE:oskel>" --no-jit
+      "${CMAKE_CURRENT_SOURCE_DIR}/tools/capture_ui_screenshots/tests/plan_test.oskl")
+
   # End-to-end: the complete `examples/ledger` project. It runs the demo and
   # the project's tests, exercises the file-backed commands, and compares the
   # native trial balance with the VM's when the AOT backend can run here.
@@ -2216,6 +2224,7 @@ if(BUILD_TESTING)
         ir_emitter_variadic ir_emitter_runtime ir_emitter_registers 03_control
         native_build_for_in native_build_string_methods native_build_parse_at
         native_build_runtime_error_messages
+        native_build_direct_call native_build_scalar_entry native_build_proven_params
         43_cyclic_equality)
       add_test(NAME ir_emitter.${ir_fixture}
         COMMAND ${CMAKE_COMMAND}
@@ -4178,6 +4187,17 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_scalar_entry.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # BACKLOG item 42c: the annotation becomes a proof when the chunk sees every
+    # entry, which is what lets the scalar entry take a parameter. The fixture
+    # pins the proven shapes and the ones that must stay generic (a function
+    # read as a value, an `any` argument, a `double` signature).
+    add_test(NAME oskel.build_binary_proven_params
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_proven_params"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_proven_params.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # PHASE 14.4: the direct call. A `CALL` through a global the chunk assigns
     # exactly once goes to the function's entry instead of `oskel_call`; the
     # fixture pins the cases that must keep the generic path (a reassigned
@@ -4194,7 +4214,7 @@ if(BUILD_TESTING)
     # terminal styling -- are plain Oskel over the portable primitive surface,
     # so each fixture must build to a native binary and agree with the VM byte
     # for byte.
-    foreach(std_module cli database glob hash http ini log net rand regex semver stats terminal typed_map_keys url uuid)
+    foreach(std_module cli database glob hash http image ini log net rand regex semver stats terminal typed_map_keys url uuid)
       add_test(NAME oskel.build_binary_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -5472,6 +5492,7 @@ if(BUILD_TESTING)
       168_builtin_aliases 169_array_reverse_unshift ir_emitter_scalar
       ir_emitter_collections ir_emitter_closures ir_emitter_variadic
       ir_emitter_runtime ir_emitter_registers
+      172_entry_point native_build_entry_point_script native_build_entry_point_explicit
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the
@@ -5759,6 +5780,19 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_stack_trace_deep.oskl"
         "-DOSKEL_EXPECTED_EXIT=70"
         "-DOSKEL_EXPECTED_TRACE=f"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
+
+    # A fused method call (`xs.nope()`) must name the member's position, the
+    # one the VM reports, not the position of the call that consumed it. The
+    # helper parks the pair the fused site hands it and publishes it only on
+    # the member-refusal path.
+    add_test(NAME oskel.build_member_refusal_position
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_member_refusal_position"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_member_refusal.oskl"
+        "-DOSKEL_EXPECTED_EXIT=70"
+        "-DOSKEL_EXPECTED_MESSAGE=type 'array' has no member 'nope'"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
 
     # The source snippet must put the caret at the VM's display column, not its
@@ -6262,6 +6296,18 @@ endif()
         "-DOSKEL_TEST_NAME=oskel.build_wasm"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_wasm.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # The dual entry point is front-end lowering, so the module calls `main`
+    # exactly where the VM does (docs/language.md §1).
+    add_test(NAME oskel.build_wasm_entry_point
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_entry_point"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/172_entry_point.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
@@ -7686,7 +7732,7 @@ endif()
 
     # The same application stdlib fixtures on the module: each must agree with
     # the VM, so the three engines share one set of expectations.
-    foreach(std_module cli database glob hash http ini log net rand regex semver stats terminal typed_map_keys url uuid)
+    foreach(std_module cli database glob hash http image ini log net rand regex semver stats terminal typed_map_keys url uuid)
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"
