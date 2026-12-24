@@ -1,0 +1,79 @@
+// Fixture for `oskel build` (tests/build_binary.cmake) and WebAssembly
+// (tests/wasm_case.cmake): `std.event` on a compiled target.
+//
+// The module is pure Oskel over maps, arrays and closures, so every line below
+// must agree with the development VM byte for byte.
+import std.event;
+import std.event.*;
+import std.event as ev;
+import { Emitter } from std.event;
+
+let bus = Emitter();
+let seen = [];
+let off = bus.on("x", args => { seen.push(args[0]); });
+print(bus.listenerCount("x"), bus.has("x"), bus.names());
+print(bus.emit("x", [1]), bus.emitWith("x", 2));
+print(seen);
+print(off(), bus.emit("x", [3]), bus.has("x"), bus.names());
+
+let handler = args => {};
+bus.on("y", handler);
+print(bus.off("y", handler), bus.off("y", handler), bus.off("nope", handler));
+
+let order = [];
+let b2 = Emitter();
+let first = args => { order.push("first"); };
+let second = args => { order.push("second"); };
+b2.on("e", first);
+b2.on("e", second);
+print(b2.emit("e", []), order, b2.listenerCount("e"), len(b2.listeners("e")));
+print(b2.off("e", first), b2.listenerCount("e"), b2.emit("e", []), order);
+
+let onceBus = Emitter();
+let onceSeen = [];
+onceBus.once("one", args => { onceSeen.push(args[0]); });
+print(onceBus.listenerCount("one"), onceBus.emit("one", [1]), onceBus.listenerCount("one"), onceBus.emit("one", [2]), onceSeen);
+
+let reentrant = Emitter();
+var reentrantCount = 0;
+reentrant.once("r", args => {
+  reentrantCount = reentrantCount + 1;
+  reentrant.emit("r", []);
+});
+print(reentrant.emit("r", []), reentrantCount);
+
+let snap = Emitter();
+let snapLog = [];
+snap.on("s", args => {
+  snapLog.push("first");
+  snap.on("s", args => { snapLog.push("late"); });
+});
+print(snap.emit("s", []), snapLog, snap.listenerCount("s"));
+print(snap.emit("s", []), snapLog);
+
+let nested = Emitter();
+let nestedLog = [];
+nested.on("n", args => {
+  nestedLog.push(args[0]);
+  if (args[0] == 0) {
+    nested.emit("n", [1]);
+  }
+});
+print(nested.emit("n", [0]), nestedLog);
+
+let clearBus = Emitter();
+clearBus.on("a", args => {});
+clearBus.on("b", args => {});
+print(clearBus.names());
+clearBus.clear("a");
+print(clearBus.names());
+clearBus.clearAll();
+print(clearBus.names(), clearBus.emit("b", []));
+
+let aliased = ev.Emitter();
+aliased.on("a", args => {});
+let qualified = std.event.Emitter();
+qualified.on("a", args => {});
+print(aliased.emit("a", []), qualified.emit("a", []));
+
+print("std.event native ok");

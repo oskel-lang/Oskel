@@ -1,0 +1,697 @@
+/**
+ * Standard library: durations and clocks.
+ *
+ * Imported as `import std.time;` (qualified: `std.time.seconds`),
+ * `import std.time.*;` (unqualified: `seconds`), `import std.time as clock;`
+ * or `import { Duration, Stopwatch } from std.time;`.
+ *
+ * `std.datetime` owns the calendar: civil dates, wall-clock `DateTime`,
+ * time zones as an offset and calendar arithmetic. `std.time` owns the
+ * *duration* and the *clock*: a `Duration` is a signed span stored as whole
+ * milliseconds, and `Stopwatch` measures elapsed monotonic time.
+ *
+ * A qualified `import std.time;` binds the module name `time`, which shadows
+ * the builtin `time()` in that module; use `epochSeconds()` for the epoch or
+ * alias the import (`import std.time as clock;`).
+ *
+ *   let timeout = seconds(30);
+ *   let budget = minutes(5).minus(seconds(10));
+ *   timeout.toString()            // "30s"
+ *   budget.toString()             // "4m 50s"
+ *   hours(36).iso()               // "P1DT12H"
+ *   parse("1h 30m").toString()    // "1h 30m"
+ *
+ * A `Duration` is immutable in practice: `plus`, `minus`, `times`,
+ * `dividedBy`, `negated` and `abs` answer a new value, and `compare`/`equals`
+ * compare two durations. `toString` writes the compact human form (`1d 2h 3m
+ * 4s 5ms`, omitting zero units) and `iso` writes the ISO 8601 form (`P1DT2H`,
+ * `PT0.5S`). `parse`/`tryParse` accept both forms: `"1h30m"`, `"2.5s"`,
+ * `"500ms"`, `"-1d 2h"`, `"P1DT2H3M4.5S"` and `"P2W"`.
+ *
+ * `epochSeconds()` is `time()`: whole seconds since the Unix epoch, UTC.
+ * `monotonicSeconds()` is `clock()`: a non-negative, non-decreasing clock for
+ * measuring elapsed time. `since(start)` and `measure(body)` turn a
+ * `monotonicSeconds()` reading into a `Duration`. The clock is monotonic, not
+ * an epoch: never print one, and never compare one across processes.
+ *
+ *   let start = monotonicSeconds();
+ *   work();
+ *   print(since(start).toString());
+ *
+ * Sleeping is deliberately not here: `std.thread.pause(ms)` is the hosted
+ * thread sleep, and a busy wait would burn a core on every target. The module
+ * stays on the portable primitive surface (integer and floating arithmetic,
+ * `str`/`double`, `time`, `clock`, `panic`, arrays and the bound methods every
+ * engine shares), so it behaves identically on the development VM, under
+ * `oskel build` and on WebAssembly.
+ */
+
+// Captured at load, like `std.mem` captures the pointer builtins: a program
+// global named `time` or `clock` would otherwise shadow the builtin here.
+let _time = time;
+let _clock = clock;
+
+/** Milliseconds in one second. */
+const MILLIS_PER_SECOND = 1000;
+/** Milliseconds in one minute. */
+const MILLIS_PER_MINUTE = 60000;
+/** Milliseconds in one hour. */
+const MILLIS_PER_HOUR = 3600000;
+/** Milliseconds in one day. */
+const MILLIS_PER_DAY = 86400000;
+/** Milliseconds in one week. */
+const MILLIS_PER_WEEK = 604800000;
+/** Seconds in one minute. */
+const SECONDS_PER_MINUTE = 60;
+/** Seconds in one hour. */
+const SECONDS_PER_HOUR = 3600;
+/** Seconds in one day. */
+const SECONDS_PER_DAY = 86400;
+
+fn _minInt(): int {
+  return -9223372036854775807 - 1;
+}
+
+fn _round(value: double): int {
+  if (value >= 0.0) {
+    return int(value + 0.5);
+  }
+  return int(value - 0.5);
+}
+
+fn _pad3(n: int): string {
+  if (n < 10) {
+    return "00" + str(n);
+  }
+  if (n < 100) {
+    return "0" + str(n);
+  }
+  return str(n);
+}
+
+fn _fraction3(millis: int): string {
+  var text = _pad3(millis);
+  while (text.endsWith("0") && len(text) > 1) {
+    text = text[0: len(text) - 1];
+  }
+  return text;
+}
+
+fn _isDigit(c: string): bool {
+  return c >= "0" && c <= "9";
+}
+
+fn _skipSpaces(text: string, at: int): int {
+  var i = at;
+  while (i < len(text) && (text[i] == " " || text[i] == "\t")) {
+    i = i + 1;
+  }
+  return i;
+}
+
+/** A signed span of time, stored as whole milliseconds. */
+class Duration {
+  _millis: int;
+
+  /** Builds a duration of `milliseconds`. */
+  fn init(milliseconds: int): void {
+    self._millis = milliseconds;
+  }
+
+  /** The duration in whole milliseconds. */
+  fn inMilliseconds(): int {
+    return self._millis;
+  }
+
+  /** The duration in seconds, possibly fractional. */
+  fn inSeconds(): double {
+    return double(self._millis) / 1000.0;
+  }
+
+  /** The duration in minutes, possibly fractional. */
+  fn inMinutes(): double {
+    return self.inSeconds() / 60.0;
+  }
+
+  /** The duration in hours, possibly fractional. */
+  fn inHours(): double {
+    return self.inSeconds() / 3600.0;
+  }
+
+  /** The duration in days, possibly fractional. */
+  fn inDays(): double {
+    return self.inSeconds() / 86400.0;
+  }
+
+  /** Whole seconds, truncated toward zero. */
+  fn wholeSeconds(): int {
+    return self._millis / MILLIS_PER_SECOND;
+  }
+
+  /** Whole minutes, truncated toward zero. */
+  fn wholeMinutes(): int {
+    return self._millis / MILLIS_PER_MINUTE;
+  }
+
+  /** Whole hours, truncated toward zero. */
+  fn wholeHours(): int {
+    return self._millis / MILLIS_PER_HOUR;
+  }
+
+  /** Whole days, truncated toward zero. */
+  fn wholeDays(): int {
+    return self._millis / MILLIS_PER_DAY;
+  }
+
+  /** Returns this duration plus `other`. */
+  fn plus(other: Duration): Duration {
+    return Duration(self._millis + other.inMilliseconds());
+  }
+
+  /** Returns this duration minus `other`. */
+  fn minus(other: Duration): Duration {
+    return Duration(self._millis - other.inMilliseconds());
+  }
+
+  /** Returns this duration scaled by `factor`. */
+  fn times(factor: double): Duration {
+    return Duration(_round(double(self._millis) * factor));
+  }
+
+  /** Returns this duration divided by `divisor`. */
+  fn dividedBy(divisor: double): Duration {
+    if (divisor == 0.0) {
+      panic("std.time: dividedBy() needs a non-zero divisor");
+    }
+    return Duration(_round(double(self._millis) / divisor));
+  }
+
+  /** Returns this duration with the opposite sign. */
+  fn negated(): Duration {
+    if (self._millis == _minInt()) {
+      return Duration(self._millis);
+    }
+    return Duration(-self._millis);
+  }
+
+  /** Returns this duration with a non-negative sign. */
+  fn abs(): Duration {
+    if (self._millis < 0) {
+      return self.negated();
+    }
+    return Duration(self._millis);
+  }
+
+  /** True when the duration is exactly zero. */
+  fn isZero(): bool {
+    return self._millis == 0;
+  }
+
+  /** True when the duration is negative. */
+  fn isNegative(): bool {
+    return self._millis < 0;
+  }
+
+  /** Compares two durations: -1, 0 or 1. */
+  fn compare(other: Duration): int {
+    let mine = self._millis;
+    let theirs = other.inMilliseconds();
+    if (mine < theirs) {
+      return -1;
+    }
+    if (mine > theirs) {
+      return 1;
+    }
+    return 0;
+  }
+
+  /** True when both durations name the same span. */
+  fn equals(other: Duration): bool {
+    return self._millis == other.inMilliseconds();
+  }
+
+  /** The compact human form: `1d 2h 3m 4s 5ms`, zero units omitted. */
+  fn toString(): string {
+    if (self._millis == _minInt()) {
+      return "-9223372036854775808ms";
+    }
+    if (self._millis == 0) {
+      return "0ms";
+    }
+    let negative = self._millis < 0;
+    var rest = negative ? -self._millis : self._millis;
+    let days = rest / MILLIS_PER_DAY;
+    rest = rest % MILLIS_PER_DAY;
+    let hours = rest / MILLIS_PER_HOUR;
+    rest = rest % MILLIS_PER_HOUR;
+    let minutes = rest / MILLIS_PER_MINUTE;
+    rest = rest % MILLIS_PER_MINUTE;
+    let seconds = rest / MILLIS_PER_SECOND;
+    let millis = rest % MILLIS_PER_SECOND;
+    let parts = [];
+    if (days > 0) {
+      parts.push(str(days) + "d");
+    }
+    if (hours > 0) {
+      parts.push(str(hours) + "h");
+    }
+    if (minutes > 0) {
+      parts.push(str(minutes) + "m");
+    }
+    if (seconds > 0) {
+      parts.push(str(seconds) + "s");
+    }
+    if (millis > 0 || len(parts) == 0) {
+      parts.push(str(millis) + "ms");
+    }
+    return (negative ? "-" : "") + parts.join(" ");
+  }
+
+  /** The ISO 8601 form: `P1DT2H3M4.5S`, `PT0.5S`; a week is written as days. */
+  fn iso(): string {
+    if (self._millis == _minInt()) {
+      return "-PT9223372036854775.808S";
+    }
+    if (self._millis == 0) {
+      return "PT0S";
+    }
+    let negative = self._millis < 0;
+    var rest = negative ? -self._millis : self._millis;
+    let days = rest / MILLIS_PER_DAY;
+    rest = rest % MILLIS_PER_DAY;
+    let hours = rest / MILLIS_PER_HOUR;
+    rest = rest % MILLIS_PER_HOUR;
+    let minutes = rest / MILLIS_PER_MINUTE;
+    rest = rest % MILLIS_PER_MINUTE;
+    let seconds = rest / MILLIS_PER_SECOND;
+    let millis = rest % MILLIS_PER_SECOND;
+    var datePart = "";
+    if (days > 0) {
+      datePart = str(days) + "D";
+    }
+    var timePart = "";
+    if (hours > 0) {
+      timePart = timePart + str(hours) + "H";
+    }
+    if (minutes > 0) {
+      timePart = timePart + str(minutes) + "M";
+    }
+    if (millis > 0) {
+      timePart = timePart + str(seconds) + "." + _fraction3(millis) + "S";
+    } else if (seconds > 0) {
+      timePart = timePart + str(seconds) + "S";
+    }
+    if (datePart == "" && timePart == "") {
+      return "PT0S";
+    }
+    return (negative ? "-" : "") + "P" + datePart + (timePart == "" ? "" : "T" + timePart);
+  }
+}
+
+// --- constructors -----------------------------------------------------------
+
+/** A duration of `n` milliseconds. */
+@MustUse
+fn milliseconds(n: int): Duration {
+  return Duration(n);
+}
+
+/** A duration of `n` seconds. */
+@MustUse
+fn seconds(n: int): Duration {
+  return Duration(n * MILLIS_PER_SECOND);
+}
+
+/** A duration of `n` minutes. */
+@MustUse
+fn minutes(n: int): Duration {
+  return Duration(n * MILLIS_PER_MINUTE);
+}
+
+/** A duration of `n` hours. */
+@MustUse
+fn hours(n: int): Duration {
+  return Duration(n * MILLIS_PER_HOUR);
+}
+
+/** A duration of `n` days. */
+@MustUse
+fn days(n: int): Duration {
+  return Duration(n * MILLIS_PER_DAY);
+}
+
+/** A duration of `n` weeks. */
+@MustUse
+fn weeks(n: int): Duration {
+  return Duration(n * MILLIS_PER_WEEK);
+}
+
+/** A duration of `value` seconds, rounded to the nearest millisecond. */
+@MustUse
+fn fromSeconds(value: double): Duration {
+  return Duration(_round(value * 1000.0));
+}
+
+/** A duration of `value` minutes, rounded to the nearest millisecond. */
+@MustUse
+fn fromMinutes(value: double): Duration {
+  return Duration(_round(value * 60000.0));
+}
+
+/** A duration of `value` hours, rounded to the nearest millisecond. */
+@MustUse
+fn fromHours(value: double): Duration {
+  return Duration(_round(value * 3600000.0));
+}
+
+/** A duration of `value` days, rounded to the nearest millisecond. */
+@MustUse
+fn fromDays(value: double): Duration {
+  return Duration(_round(value * 86400000.0));
+}
+
+/** A duration of `value` weeks, rounded to the nearest millisecond. */
+@MustUse
+fn fromWeeks(value: double): Duration {
+  return Duration(_round(value * 604800000.0));
+}
+
+/** The zero duration. */
+@MustUse
+fn zero(): Duration {
+  return Duration(0);
+}
+
+// --- parsing ----------------------------------------------------------------
+
+fn _parseNumber(text: string, at: int): map {
+  var i = at;
+  var digits = 0;
+  while (i < len(text) && _isDigit(text[i])) {
+    i = i + 1;
+    digits = digits + 1;
+  }
+  if (i < len(text) && text[i] == ".") {
+    i = i + 1;
+    while (i < len(text) && _isDigit(text[i])) {
+      i = i + 1;
+      digits = digits + 1;
+    }
+  }
+  if (digits == 0) {
+    return {ok: false, value: 0.0, end: at, error: "expected a number"};
+  }
+  let raw = text[at: i];
+  if (raw.endsWith(".")) {
+    return {ok: false, value: 0.0, end: i, error: "expected a digit after '.'"};
+  }
+  return {ok: true, value: double(raw), end: i, error: nil};
+}
+
+// The compact form: a sequence of `<number><unit>` pairs, where the unit is
+// `ms`, `d`, `h`, `m` or `s` and whitespace is allowed between the pairs.
+fn _parseUnits(text: string, negative: bool): map {
+  var i = 0;
+  var total = 0.0;
+  var any = false;
+  while (true) {
+    i = _skipSpaces(text, i);
+    if (i >= len(text)) {
+      break;
+    }
+    let number = _parseNumber(text, i);
+    if (!number.ok) {
+      return {ok: false, value: 0, error: number.error};
+    }
+    i = _skipSpaces(text, number.end);
+    if (i >= len(text)) {
+      return {ok: false, value: 0, error: "expected a unit after the number"};
+    }
+    let head = text[i:].lower();
+    var unitMillis = 0;
+    var unitLength = 0;
+    if (head.startsWith("ms")) {
+      unitMillis = 1;
+      unitLength = 2;
+    } else if (head.startsWith("d")) {
+      unitMillis = MILLIS_PER_DAY;
+      unitLength = 1;
+    } else if (head.startsWith("w")) {
+      unitMillis = MILLIS_PER_WEEK;
+      unitLength = 1;
+    } else if (head.startsWith("h")) {
+      unitMillis = MILLIS_PER_HOUR;
+      unitLength = 1;
+    } else if (head.startsWith("m")) {
+      unitMillis = MILLIS_PER_MINUTE;
+      unitLength = 1;
+    } else if (head.startsWith("s")) {
+      unitMillis = MILLIS_PER_SECOND;
+      unitLength = 1;
+    } else {
+      return {ok: false, value: 0, error: "unknown duration unit '" + text[i] + "'"};
+    }
+    total = total + number.value * double(unitMillis);
+    i = i + unitLength;
+    any = true;
+  }
+  if (!any) {
+    return {ok: false, value: 0, error: "expected a duration"};
+  }
+  return {ok: true, value: _round(negative ? -total : total), error: nil};
+}
+
+// The ISO 8601 form: `P[nW][nD][T[nH][nM][nS]]`. Years and months are not
+// durations -- their length is not fixed -- so they are rejected by name.
+fn _parseIso(text: string, negative: bool): map {
+  var i = 1;
+  var total = 0.0;
+  var any = false;
+  var inTime = false;
+  var timeAny = false;
+  while (true) {
+    i = _skipSpaces(text, i);
+    if (i >= len(text)) {
+      break;
+    }
+    if (text[i].lower() == "t") {
+      if (inTime) {
+        return {ok: false, value: 0, error: "a duration has one 'T' separator"};
+      }
+      inTime = true;
+      i = i + 1;
+      continue;
+    }
+    let number = _parseNumber(text, i);
+    if (!number.ok) {
+      return {ok: false, value: 0, error: number.error};
+    }
+    i = number.end;
+    if (i >= len(text)) {
+      return {ok: false, value: 0, error: "expected an ISO 8601 unit"};
+    }
+    let unit = text[i].lower();
+    i = i + 1;
+    var unitMillis = 0;
+    if (!inTime) {
+      if (unit == "w") {
+        unitMillis = MILLIS_PER_WEEK;
+      } else if (unit == "d") {
+        unitMillis = MILLIS_PER_DAY;
+      } else if (unit == "y" || unit == "m") {
+        return {ok: false, value: 0, error: "years and months are not durations; use days or weeks"};
+      } else {
+        return {ok: false, value: 0, error: "unknown ISO 8601 date unit '" + unit + "'"};
+      }
+    } else {
+      if (unit == "h") {
+        unitMillis = MILLIS_PER_HOUR;
+      } else if (unit == "m") {
+        unitMillis = MILLIS_PER_MINUTE;
+      } else if (unit == "s") {
+        unitMillis = MILLIS_PER_SECOND;
+      } else {
+        return {ok: false, value: 0, error: "unknown ISO 8601 time unit '" + unit + "'"};
+      }
+      timeAny = true;
+    }
+    total = total + number.value * double(unitMillis);
+    any = true;
+  }
+  if (!any) {
+    return {ok: false, value: 0, error: "expected a duration after 'P'"};
+  }
+  if (inTime && !timeAny) {
+    return {ok: false, value: 0, error: "expected a time component after 'T'"};
+  }
+  return {ok: true, value: _round(negative ? -total : total), error: nil};
+}
+
+/** Parses a duration, answering `{ok, value, error}` instead of raising. */
+@MustUse
+fn tryParse(text: string): map {
+  let raw = text.trim();
+  if (raw == "") {
+    return {ok: false, value: nil, error: "empty duration"};
+  }
+  var negative = false;
+  var body = raw;
+  if (body[0] == "-" || body[0] == "+") {
+    negative = body[0] == "-";
+    body = body[1:].trim();
+  }
+  if (body == "") {
+    return {ok: false, value: nil, error: "expected a duration after the sign"};
+  }
+  if (body == "0") {
+    return {ok: true, value: Duration(0), error: nil};
+  }
+  let parsed = body[0].lower() == "p"
+  ? _parseIso(body, negative)
+  : _parseUnits(body, negative);
+  if (!parsed.ok) {
+    return {ok: false, value: nil, error: parsed.error};
+  }
+  return {ok: true, value: Duration(parsed.value), error: nil};
+}
+
+/** Parses a duration or raises a `std.time:` runtime error. */
+@MustUse
+fn parse(text: string): Duration {
+  let result = tryParse(text);
+  if (!result.ok) {
+    panic("std.time: " + result.error);
+  }
+  return result.value;
+}
+
+/** True when `text` is a duration this module parses. */
+@MustUse
+fn isValid(text: string): bool {
+  return tryParse(text).ok;
+}
+
+// --- clocks -----------------------------------------------------------------
+
+/** Whole seconds since the Unix epoch, UTC (`time()`). */
+@MustUse
+fn epochSeconds(): int {
+  return _time();
+}
+
+/** Whole milliseconds since the Unix epoch, UTC (`time() * 1000`). */
+@MustUse
+fn epochMillis(): int {
+  return _time() * 1000;
+}
+
+/**
+ * A non-negative, non-decreasing clock in seconds (`clock()`). It is monotonic,
+ * not an epoch: use it only for elapsed time.
+ */
+@MustUse
+fn monotonicSeconds(): double {
+  return _clock();
+}
+
+/** The time elapsed since a `monotonicSeconds()` reading. */
+@MustUse
+fn since(startSeconds: double): Duration {
+  let elapsed = _round((_clock() - startSeconds) * 1000.0);
+  return Duration(elapsed < 0 ? 0 : elapsed);
+}
+
+/** Runs `body` and returns how long it took on the monotonic clock. */
+@MustUse
+fn measure(body: function): Duration {
+  let start = _clock();
+  body();
+  return since(start);
+}
+
+/** A stopwatch over the monotonic clock. */
+class Stopwatch {
+  _startedAt: double;
+  _elapsedMillis: int;
+  _running: bool;
+
+  /** Creates a stopped stopwatch at zero. */
+  fn init(): void {
+    self._startedAt = 0.0;
+    self._elapsedMillis = 0;
+    self._running = false;
+  }
+
+  fn _sinceStart(): int {
+    let elapsed = _round((_clock() - self._startedAt) * 1000.0);
+    return elapsed < 0 ? 0 : elapsed;
+  }
+
+  /** Starts the watch; starting a running watch does nothing. */
+  fn start(): Stopwatch {
+    if (!self._running) {
+      self._startedAt = _clock();
+      self._running = true;
+    }
+    return self;
+  }
+
+  /** Stops the watch, keeping the elapsed time. */
+  fn stop(): Stopwatch {
+    if (self._running) {
+      self._elapsedMillis = self._elapsedMillis + self._sinceStart();
+      self._running = false;
+    }
+    return self;
+  }
+
+  /** Returns the watch to zero, stopped. */
+  fn reset(): Stopwatch {
+    self._startedAt = 0.0;
+    self._elapsedMillis = 0;
+    self._running = false;
+    return self;
+  }
+
+  /** Resets the watch and starts it. */
+  fn restart(): Stopwatch {
+    self._startedAt = _clock();
+    self._elapsedMillis = 0;
+    self._running = true;
+    return self;
+  }
+
+  /** True while the watch is running. */
+  fn isRunning(): bool {
+    return self._running;
+  }
+
+  /** The elapsed milliseconds, including the current running segment. */
+  fn elapsedMilliseconds(): int {
+    if (self._running) {
+      return self._elapsedMillis + self._sinceStart();
+    }
+    return self._elapsedMillis;
+  }
+
+  /** The elapsed time as a `Duration`. */
+  fn elapsed(): Duration {
+    return Duration(self.elapsedMilliseconds());
+  }
+
+  /**
+   * The time since the previous lap (or since `start`), and starts a new lap.
+   * A stopped watch answers its total elapsed time and stays stopped.
+   */
+  fn lap(): Duration {
+    if (!self._running) {
+      return self.elapsed();
+    }
+    let now = _clock();
+    let elapsed = _round((now - self._startedAt) * 1000.0);
+    let delta = elapsed < 0 ? 0 : elapsed;
+    self._elapsedMillis = self._elapsedMillis + delta;
+    self._startedAt = now;
+    return Duration(delta);
+  }
+}

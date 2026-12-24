@@ -1,0 +1,62 @@
+// Fixture for `oskel build` (tests/build_binary.cmake) and WebAssembly
+// (tests/wasm_case.cmake): `std.iter` on a compiled target.
+//
+// The module is plain Oskel over the portable primitive surface, so every line
+// below must agree with the development VM byte for byte.
+import std.iter;
+import std.iter.*;
+import std.iter as it;
+import { Iterator, iter, fromFn, empty, repeat, countFrom, cycle, between } from std.iter;
+
+print(iter([1, 2, 3, 4]).map(x => x * x).filter(x => x % 2 == 0).toArray());
+print(iter("abc").toArray());
+print(iter("héllo").toArray());
+print(iter({a: 1, b: 2}).toArray());
+print(iter(4).toArray());
+print(iter(1..4).toArray());
+print(iter(3..0).toArray());
+
+print(iter([1, 2, 3, 4]).reject(x => x % 2 == 0).toArray());
+print(iter([1, 2, 3, 4]).take(2).toArray());
+print(iter([1, 2, 3, 4]).drop(2).toArray());
+print(iter([1, 2, 3, 4]).takeWhile(x => x < 3).toArray());
+print(iter([1, 2, 3, 4]).dropWhile(x => x < 3).toArray());
+print(iter(["a", "b"]).enumerate().toArray());
+print(iter([1, 2, 3]).zip(iter(["a", "b"])).toArray());
+print(iter([1, 2]).chain(iter([3, 4])).toArray());
+print(iter([[1, 2], [3], []]).flatMap(x => x).toArray());
+print(iter([1, 2, 3, 4, 5]).chunk(2).toArray());
+
+print(iter([1, 2, 3]).fold(10, (a, b) => a + b));
+print(iter([1, 2, 3]).reduce((a, b) => a * b));
+print(iter([1, 2, 3]).count(), iter([1, 2, 3]).sum());
+print(iter([1.5, 2.5]).sum());
+print(iter([1, 2, 3]).any(x => x > 2), iter([1, 2, 3]).all(x => x > 0), iter([1, 2, 3]).none(x => x > 9));
+print(iter([1, 2, 3]).find(x => x > 1), iter([1, 2, 3]).first(), iter([1, 2, 3]).last());
+print(iter([]).firstOr("none"), iter([1, 2, 3]).min(), iter([1, 2, 3]).max());
+print(iter([1, 2, 3]).join("-"));
+print(iter([["a", 1], ["b", 2]]).toMap());
+
+let seen = [];
+iter([1, 2]).forEach(x => { seen.push(x); });
+print(seen);
+
+let once = iter([1, 2, 3]);
+print(once.next(), once.next(), once.toArray(), once.next());
+
+print(countFrom(0, 1).map(x => x * x).take(5).toArray());
+print(countFrom(10, -2).take(3).toArray());
+print(repeat("x").take(3).toArray());
+print(cycle([1, 2]).take(5).toArray());
+print(between(0, 5, 2).toArray());
+print(between(5, 0, -2).toArray());
+print(empty().toArray());
+
+let custom = fromFn(() => {
+  return {done: false, value: 7};
+});
+print(custom.take(2).toArray());
+
+print(it.iter([1]).toArray(), std.iter.iter([2]).toArray());
+
+print("std.iter native ok");

@@ -1,0 +1,71 @@
+// Fixture for `oskel build` (tests/build_binary.cmake) and WebAssembly
+// (tests/wasm_case.cmake): `std.yaml` on a compiled target.
+//
+// The module is plain Oskel over the portable primitive surface, so every line
+// below must agree with the development VM byte for byte.
+import std.yaml;
+import std.yaml.*;
+import std.yaml as yaml;
+import { parse, parseAll, tryParse, isValid, render, renderAll } from std.yaml;
+
+let text = [
+  "# a config",
+  "name: app",
+  "version: 1.2",
+  "enabled: true",
+  "nothing: null",
+  "count: 42",
+  "hex: 0xff",
+  "list:",
+  "  - one",
+  "  - two",
+  "  - nested:",
+  "      k: v",
+  "flow: [1, 2, {a: b}]",
+  "block: |",
+  "  one",
+  "  two",
+  "folded: >",
+  "  hello",
+  "  world",
+  "anchored: &base",
+  "  x: 1",
+  "copy: *base",
+  "tag: !!str 123",
+].join("\n") + "\n";
+
+let doc = parse(text);
+print(doc.name, doc.version, doc.enabled, doc.nothing, doc.count, doc.hex);
+print(doc.list);
+print(doc.flow);
+print(repr(doc.block));
+print(repr(doc.folded));
+print(doc.anchored, doc.copy, doc.tag);
+doc.copy.x = 9;
+print(doc.anchored.x, doc.copy.x);
+
+print(parse("a:\n- 1\n- 2\n"));
+print(parse("- a\n- b: 1\n  c: 2\n"));
+print(parse("a: [1,\n  2,\n  3]\n"));
+print(parse("a: |-\n  one\n  two\n").a);
+print(parse("a: >-\n  one\n  two\n\n  three\n").a);
+
+print(parseAll("---\na: 1\n---\nb: 2\n"));
+print(parseAll("a: 1\n...\n---\nb: 2\n"));
+
+let rendered = render(doc);
+print(rendered);
+print(parse(rendered) == doc);
+print(render({}), render([]), render(nil), render(1.0));
+print(render("123"), render("a: b"), render("a\nb"));
+print(renderAll([{a: 1}, {b: 2}]));
+
+print(isValid(text), isValid("a: [1, 2"));
+print(tryParse("a: [1, 2").ok, tryParse("a: [1, 2").error);
+print(tryParse("? x\n").error);
+print(tryParse("a: b: c\n").error);
+print(tryParse("a: *nope\n").error);
+print(tryParse("a: !!nope x\n").error);
+print(yaml.parse("a: 1\n").a, std.yaml.parse("a: 1\n").a);
+
+print("std.yaml native ok");

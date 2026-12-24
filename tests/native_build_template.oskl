@@ -1,0 +1,55 @@
+// Fixture for `oskel build` (tests/build_binary.cmake) and WebAssembly
+// (tests/wasm_case.cmake): `std.template` on a compiled target.
+//
+// The module is pure Oskel over maps, arrays, strings and closures, so every
+// line below must agree with the development VM byte for byte.
+import std.template;
+import std.template.*;
+import std.template as t;
+import { render, tryRender, escapeHtml } from std.template;
+
+print(render("Hello, {{name}}!", {name: "Ada"}));
+print(render("{{user.name}} / {{user.age}}", {user: {name: "Ada", age: 36}}));
+print(render("{{a.b.c}} {{list.1}} {{list.9}}", {a: {b: {c: 7}}, list: ["a", "b"]}));
+print(render("{{missing}}! {{value}}", {value: nil}));
+print(render("{{value}} {{value}} {{value}}", {value: false}));
+print(render("plain { brace } text", {}));
+
+print(render("{{name | upper}} {{name | lower}} [{{name | trim}}]", {name: "  Ada  "}));
+print(render("{{text | html}}", {text: "<b> & 'x' \"y\""}));
+print(render("{{items | len}} {{text | len}} {{n | len}}", {items: [1, 2, 3], text: "abcd", n: 42}));
+print(render("{{name | trim | upper}}", {name: "  ada  "}));
+print(escapeHtml("<a href=\"x\">'&'</a>"));
+
+print(render("{{#if on}}yes{{else}}no{{/if}}", {on: true}));
+print(render("{{#if on}}yes{{else}}no{{/if}}", {on: false}));
+print(render("{{#if on}}yes{{else}}no{{/if}}", {on: 0}));
+print(render("{{#if on}}yes{{else}}no{{/if}}", {on: []}));
+print(render("{{#unless off}}yes{{else}}no{{/unless}}", {off: false}));
+print(render("{{^off}}yes{{/off}}", {off: false}));
+print(render("{{#if a}}{{#if b}}both{{/if}}{{/if}}", {a: true, b: true}));
+
+print(render("{{#each xs}}[{{@index}}:{{this}}]{{/each}}", {xs: ["a", "b"]}));
+print(render("{{#each xs}}{{name}},{{/each}}", {xs: [{name: "a"}, {name: "b"}]}));
+print(render("{{#each m}}{{@key}}={{this}};{{/each}}", {m: {a: 1, b: 2}}));
+print(render("{{#each xs}}{{@first}}/{{@last}};{{/each}}", {xs: [1, 2]}));
+print(render("{{#each xs}}x{{else}}empty{{/each}}", {xs: []}));
+print(render("{{#each xs}}{{outer}}-{{this}};{{/each}}", {outer: "O", xs: [1, 2]}));
+print(render("{{#each xs}}{{#each ys}}{{this}}{{/each}}{{/each}}", {xs: [{ys: [1, 2]}, {ys: [3]}]}));
+
+print(render("{{#with user}}{{name}}{{/with}}", {user: {name: "Ada"}}));
+print(render("{{#with user}}{{name}}{{else}}none{{/with}}", {user: nil}));
+print(render("{{{raw}}} {{&raw}}", {raw: "<b>"}));
+print(render("a{{! a comment }}b", {}));
+
+print(tryRender("{{", {}));
+print(tryRender("{{#if x}}", {}));
+print(tryRender("{{#if x}}a{{/each}}", {}).error.contains("mismatched"));
+print(tryRender("{{#nope x}}{{/nope}}", {}).error);
+print(tryRender("{{x | nope}}", {}).error);
+print(tryRender(1, {}).error);
+print(tryRender("x", 1).error);
+
+print(t.render("{{x}}", {x: 1}), std.template.render("{{x}}", {x: 2}));
+
+print("std.template native ok");

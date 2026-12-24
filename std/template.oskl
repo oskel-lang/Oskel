@@ -1,0 +1,537 @@
+/**
+ * Standard library: text templates.
+ *
+ * Imported as `import std.template;` (qualified: `std.template.render`),
+ * `import std.template.*;` (unqualified: `render`), `import std.template as t;`
+ * or `import { render, escapeHtml } from std.template;`.
+ *
+ * A template is ordinary text with tags. The data is a map, and a tag reads a
+ * dotted path from it:
+ *
+ *   render("Hello, {{name}}!", {name: "Ada"})          // "Hello, Ada!"
+ *   render("{{user.name}}", {user: {name: "Ada"}})     // "Ada"
+ *
+ * A missing path and `nil` render as the empty text. A section treats `false`
+ * and an empty string, array or map as absent. Every other value renders with
+ * `str`.
+ *
+ * Sections:
+ *
+ *   {{#if path}} ... {{else}} ... {{/if}}        render when the path is present
+ *   {{#unless path}} ... {{/unless}}             render when it is absent
+ *   {{^path}} ... {{/path}}                     the short form of `#unless`
+ *   {{#each path}} ... {{else}} ... {{/each}}    iterate an array or a map
+ *   {{#with path}} ... {{/with}}                 render with the path as context
+ *
+ * Inside `#each` the current value is `{{this}}`, its position is `{{@index}}`
+ * (0-based), and `{{@first}}`/`{{@last}}` are bools. Iterating a map also
+ * exposes `{{@key}}`. A dotted path is resolved against the current value first
+ * and then against the enclosing contexts, so `{{name}}` works both at the top
+ * level and inside an item that carries its own `name`.
+ *
+ * A tag may carry filters after a pipe:
+ *
+ *   render("{{name | upper}}", {name: "ada"})       // "ADA"
+ *   render("{{text | html}}", {text: "<b>"})        // "&lt;b&gt;"
+ *
+ * The filters are `upper`, `lower`, `trim`, `html` and `len` (the length of the
+ * underlying value for a string, array or map). They are applied left to right.
+ *
+ * `{{! comment }}` is removed, `{{{path}}}` and `{{&path}}` are the raw forms
+ * (the same as `{{path}}`), and `{{` / `}}` are only special when they form a
+ * tag.
+ *
+ * A malformed template is a runtime error whose message is
+ * `std.template: line N, column M: reason`; `tryRender` reports the same text
+ * without aborting. `escapeHtml` is exported for a caller that builds markup
+ * without the `html` filter.
+ *
+ * The module is plain Oskel over maps, arrays, strings and closures, so it
+ * behaves identically on the development VM, under `oskel build` and on
+ * WebAssembly.
+ */
+
+fn _tokenize(template: string): map {
+  let chars = [];
+  for c in template {
+    chars.push(c);
+  }
+  let tokens = [];
+  var i = 0;
+  var textStart = 0;
+  while (i < len(chars)) {
+    if (chars[i] == "{" && i + 1 < len(chars) && chars[i + 1] == "{") {
+      if (i > textStart) {
+        tokens.push({kind: "text", value: chars[textStart: i].join(""), offset: textStart});
+      }
+      let triple = i + 2 < len(chars) && chars[i + 2] == "{";
+      let open = triple ? 3 : 2;
+      let contentStart = i + open;
+      var end = -1;
+      var j = contentStart;
+      if (triple) {
+        while (j + 2 < len(chars)) {
+          if (chars[j] == "}" && chars[j + 1] == "}" && chars[j + 2] == "}") {
+            end = j;
+            break;
+          }
+          j = j + 1;
+        }
+      } else {
+        while (j + 1 < len(chars)) {
+          if (chars[j] == "}" && chars[j + 1] == "}") {
+            end = j;
+            break;
+          }
+          j = j + 1;
+        }
+      }
+      if (end < 0) {
+        return {ok: false, error: "unmatched '{{'", offset: i};
+      }
+      let content = chars[contentStart: end].join("").trim();
+      let offset = i;
+      i = end + open;
+      textStart = i;
+      if (content == "") {
+        tokens.push({kind: "var", expr: "", offset: offset});
+        continue;
+      }
+      let first = content[0];
+      if (first == "!") {
+        continue;
+      }
+      if (first == "&") {
+        tokens.push({kind: "var", expr: content[1:].trim(), offset: offset});
+        continue;
+      }
+      if (first == "^") {
+        let path = content[1:].trim();
+        tokens.push({kind: "section", name: path, expr: path, inverted: true, offset: offset});
+        continue;
+      }
+      if (first == "#") {
+        let rest = content[1:].trim();
+        let space = rest.indexOf(" ");
+        var name = rest;
+        var expr = "";
+        if (space >= 0) {
+          name = rest[0: space];
+          expr = rest[space + 1:].trim();
+        }
+        tokens.push({kind: "section", name: name, expr: expr, inverted: false, offset: offset});
+        continue;
+      }
+      if (first == "/") {
+        tokens.push({kind: "end", name: content[1:].trim(), offset: offset});
+        continue;
+      }
+      if (content == "else") {
+        tokens.push({kind: "else", offset: offset});
+        continue;
+      }
+      tokens.push({kind: "var", expr: content, offset: offset});
+    } else {
+      i = i + 1;
+    }
+  }
+  if (textStart < len(chars)) {
+    tokens.push({kind: "text", value: chars[textStart:].join(""), offset: textStart});
+  }
+  return {ok: true, error: nil, tokens: tokens};
+}
+
+fn _isSectionName(name: string): bool {
+  return name == "if" || name == "unless" || name == "each" || name == "with";
+}
+
+fn _build(tokens: array, start: int, stop: string, stopOffset: int): map {
+  let nodes = [];
+  var i = start;
+  while (i < len(tokens)) {
+    let token = tokens[i];
+    if (token.kind == "text" || token.kind == "var") {
+      nodes.push(token);
+      i = i + 1;
+      continue;
+    }
+    if (token.kind == "end") {
+      if (stop == "") {
+        return {ok: false, error: "unexpected '{{/" + token.name + "}}'", offset: token.offset};
+      }
+      if (token.name != stop) {
+        return {ok: false, error: "mismatched '{{/" + token.name + "}}', expected '{{/" + stop + "}}'", offset: token.offset};
+      }
+      return {ok: true, error: nil, nodes: nodes, index: i + 1, closed: "end"};
+    }
+    if (token.kind == "else") {
+      if (stop == "") {
+        return {ok: false, error: "unexpected '{{else}}'", offset: token.offset};
+      }
+      return {ok: true, error: nil, nodes: nodes, index: i + 1, closed: "else"};
+    }
+    // section
+    var sectionName = token.name;
+    var sectionExpr = token.expr;
+    if (token.inverted) {
+      sectionName = "unless";
+      sectionExpr = token.name;
+    } else {
+      if (!_isSectionName(token.name)) {
+        return {ok: false, error: "unknown section '" + token.name + "'", offset: token.offset};
+      }
+      if (token.expr == "") {
+        return {ok: false, error: "section '" + token.name + "' needs a path", offset: token.offset};
+      }
+    }
+    let inner = _build(tokens, i + 1, token.name, token.offset);
+    if (!inner.ok) {
+      return inner;
+    }
+    var otherwise = [];
+    var next = inner.index;
+    if (inner.closed == "else") {
+      let alternative = _build(tokens, next, token.name, token.offset);
+      if (!alternative.ok) {
+        return alternative;
+      }
+      if (alternative.closed != "end") {
+        return {ok: false, error: "unclosed section '" + token.name + "'", offset: token.offset};
+      }
+      otherwise = alternative.nodes;
+      next = alternative.index;
+    }
+    nodes.push({
+      kind: "section",
+      name: sectionName,
+      expr: sectionExpr,
+      inverted: token.inverted,
+      children: inner.nodes,
+      otherwise: otherwise,
+      offset: token.offset,
+    });
+    i = next;
+  }
+  if (stop != "") {
+    return {ok: false, error: "unclosed section '" + stop + "'", offset: stopOffset};
+  }
+  return {ok: true, error: nil, nodes: nodes, index: i, closed: "end"};
+}
+
+// --- values -----------------------------------------------------------------
+
+fn _top(scopes: array): any {
+  if (len(scopes) == 0) {
+    return nil;
+  }
+  return scopes[len(scopes) - 1];
+}
+
+fn _isDigits(text: string): bool {
+  if (text == "") {
+    return false;
+  }
+  for c in text {
+    if (c < "0" || c > "9") {
+      return false;
+    }
+  }
+  return true;
+}
+
+fn _resolve(expr: string, scopes: array, metas: array): any {
+  let path = expr.trim();
+  if (path == "" || path == "this" || path == ".") {
+    return _top(scopes);
+  }
+  if (path[0] == "@") {
+    let key = path[1:];
+    var i = len(metas) - 1;
+    while (i >= 0) {
+      if (metas[i].has(key)) {
+        return metas[i][key];
+      }
+      i = i - 1;
+    }
+    return nil;
+  }
+  let parts = path.split(".");
+  var value = nil;
+  var index = 0;
+  if (parts[0] == "this") {
+    value = _top(scopes);
+    index = 1;
+  } else {
+    var found = false;
+    var i = len(scopes) - 1;
+    while (i >= 0) {
+      let scope = scopes[i];
+      if (type(scope) == "map" && scope.has(parts[0])) {
+        value = scope[parts[0]];
+        found = true;
+        break;
+      }
+      i = i - 1;
+    }
+    if (!found) {
+      return nil;
+    }
+    index = 1;
+  }
+  while (index < len(parts)) {
+    let segment = parts[index];
+    if (type(value) == "map" && value.has(segment)) {
+      value = value[segment];
+    } else if (type(value) == "array" && _isDigits(segment)) {
+      let at = int(segment);
+      if (at >= len(value)) {
+        return nil;
+      }
+      value = value[at];
+    } else {
+      return nil;
+    }
+    index = index + 1;
+  }
+  return value;
+}
+
+fn _valueText(value: any): string {
+  if (value == nil) {
+    return "";
+  }
+  return str(value);
+}
+
+fn _isPresent(value: any): bool {
+  if (value == nil || value == false) {
+    return false;
+  }
+  let t = type(value);
+  if (t == "string" || t == "array" || t == "map") {
+    return len(value) > 0;
+  }
+  return true;
+}
+
+fn _escapeHtmlText(text: string): string {
+  var out = "";
+  for c in text {
+    if (c == "&") {
+      out = out + "&amp;";
+    } else if (c == "<") {
+      out = out + "&lt;";
+    } else if (c == ">") {
+      out = out + "&gt;";
+    } else if (c == "\"") {
+      out = out + "&quot;";
+    } else if (c == "'") {
+      out = out + "&#39;";
+    } else {
+      out = out + c;
+    }
+  }
+  return out;
+}
+
+fn _failAt(state: map, offset: int, message: string): void {
+  if (state.error != nil) {
+    return;
+  }
+  var line = 1;
+  var column = 1;
+  var i = 0;
+  while (i < offset && i < len(state.source)) {
+    if (state.source[i] == "\n") {
+      line = line + 1;
+      column = 1;
+    } else {
+      column = column + 1;
+    }
+    i = i + 1;
+  }
+  state.error = "line " + str(line) + ", column " + str(column) + ": " + message;
+}
+
+fn _applyFilter(text: string, value: any, filter: string, state: map, offset: int): string {
+  if (filter == "html") {
+    return _escapeHtmlText(text);
+  }
+  if (filter == "upper") {
+    return text.upper();
+  }
+  if (filter == "lower") {
+    return text.lower();
+  }
+  if (filter == "trim") {
+    return text.trim();
+  }
+  if (filter == "len" || filter == "length") {
+    let t = type(value);
+    if (t == "string" || t == "array" || t == "map") {
+      return str(len(value));
+    }
+    return str(len(text));
+  }
+  _failAt(state, offset, "unknown filter '" + filter + "'");
+  return "";
+}
+
+fn _eval(expr: string, scopes: array, metas: array, state: map, offset: int): string {
+  let pieces = expr.split("|");
+  let value = _resolve(pieces[0].trim(), scopes, metas);
+  var text = _valueText(value);
+  var i = 1;
+  while (i < len(pieces) && state.error == nil) {
+    let filter = pieces[i].trim();
+    if (filter == "") {
+      _failAt(state, offset, "empty filter");
+      return "";
+    }
+    text = _applyFilter(text, value, filter, state, offset);
+    i = i + 1;
+  }
+  return text;
+}
+
+// --- rendering --------------------------------------------------------------
+
+fn _renderNodes(nodes: array, scopes: array, metas: array, out: array, state: map): void {
+  for node in nodes {
+    if (state.error != nil) {
+      return;
+    }
+    if (node.kind == "text") {
+      out.push(node.value);
+    } else if (node.kind == "var") {
+      out.push(_eval(node.expr, scopes, metas, state, node.offset));
+    } else {
+      _renderSection(node, scopes, metas, out, state);
+    }
+  }
+}
+
+fn _renderSection(node: map, scopes: array, metas: array, out: array, state: map): void {
+  let value = _resolve(node.expr, scopes, metas);
+  if (node.name == "if" || node.name == "unless") {
+    var present = _isPresent(value);
+    if (node.inverted || node.name == "unless") {
+      present = !present;
+    }
+    if (present) {
+      _renderNodes(node.children, scopes, metas, out, state);
+    } else {
+      _renderNodes(node.otherwise, scopes, metas, out, state);
+    }
+    return;
+  }
+  if (node.name == "with") {
+    if (_isPresent(value)) {
+      scopes.push(value);
+      metas.push({});
+      _renderNodes(node.children, scopes, metas, out, state);
+      scopes.pop();
+      metas.pop();
+    } else {
+      _renderNodes(node.otherwise, scopes, metas, out, state);
+    }
+    return;
+  }
+  // each
+  let t = type(value);
+  if (t == "array") {
+    if (len(value) == 0) {
+      _renderNodes(node.otherwise, scopes, metas, out, state);
+      return;
+    }
+    var i = 0;
+    while (i < len(value) && state.error == nil) {
+      scopes.push(value[i]);
+      metas.push({index: i, first: i == 0, last: i == len(value) - 1});
+      _renderNodes(node.children, scopes, metas, out, state);
+      scopes.pop();
+      metas.pop();
+      i = i + 1;
+    }
+    return;
+  }
+  if (t == "map") {
+    let keys = value.keys();
+    if (len(keys) == 0) {
+      _renderNodes(node.otherwise, scopes, metas, out, state);
+      return;
+    }
+    var i = 0;
+    while (i < len(keys) && state.error == nil) {
+      let key = keys[i];
+      scopes.push(value[key]);
+      metas.push({index: i, first: i == 0, last: i == len(keys) - 1, key: key});
+      _renderNodes(node.children, scopes, metas, out, state);
+      scopes.pop();
+      metas.pop();
+      i = i + 1;
+    }
+    return;
+  }
+  if (_isPresent(value)) {
+    scopes.push(value);
+    metas.push({});
+    _renderNodes(node.children, scopes, metas, out, state);
+    scopes.pop();
+    metas.pop();
+  } else {
+    _renderNodes(node.otherwise, scopes, metas, out, state);
+  }
+}
+
+fn _render(template: any, data: any): map {
+  if (type(template) != "string") {
+    return {ok: false, value: nil, error: "expected a template string, got '" + type(template) + "'"};
+  }
+  if (type(data) != "map") {
+    return {ok: false, value: nil, error: "expected a map, got '" + type(data) + "'"};
+  }
+  let tokenized = _tokenize(template);
+  if (!tokenized.ok) {
+    let state = {source: template, error: nil};
+    _failAt(state, tokenized.offset, tokenized.error);
+    return {ok: false, value: nil, error: state.error};
+  }
+  let built = _build(tokenized.tokens, 0, "", 0);
+  if (!built.ok) {
+    let state = {source: template, error: nil};
+    _failAt(state, built.offset, built.error);
+    return {ok: false, value: nil, error: state.error};
+  }
+  let state = {source: template, error: nil};
+  let out = [];
+  _renderNodes(built.nodes, [data], [{}], out, state);
+  if (state.error != nil) {
+    return {ok: false, value: nil, error: state.error};
+  }
+  return {ok: true, value: out.join(""), error: nil};
+}
+
+// --- public -----------------------------------------------------------------
+
+/** Escapes `&`, `<`, `>`, `"` and `'` for HTML text. */
+@MustUse
+fn escapeHtml(text: string): string {
+  return _escapeHtmlText(text);
+}
+
+/** Renders `template` with `data`; a malformed template raises. */
+@MustUse
+fn render(template: any, data: any): string {
+  let result = _render(template, data);
+  if (!result.ok) {
+    panic("std.template: " + result.error);
+  }
+  return result.value;
+}
+
+/** Returns `{ok, value, error}` instead of raising on a bad template. */
+@MustUse
+fn tryRender(template: any, data: any): map {
+  return _render(template, data);
+}

@@ -1,0 +1,109 @@
+// std.fmt: positional, indexed and named placeholders, specifications,
+// escapes, the variadic form and the non-raising try forms.
+//
+// The module is pure Oskel over the portable primitive surface, so every
+// expected value here must hold on the development VM, under `oskel build` and
+// on WebAssembly (see `tests/native_build_fmt.oskl`).
+
+import std.fmt;
+import std.fmt.*;
+import std.fmt as f;
+import { format, fmt, formatNamed, tryFormat, tryFormatNamed } from std.fmt;
+
+// --- positional, indexed and named ------------------------------------------
+
+assertEq(format("{} + {} = {}", [2, 3, 5]), "2 + 3 = 5");
+assertEq(fmt("{} + {} = {}", 2, 3, 5), "2 + 3 = 5");
+assertEq(format("{1}-{0}-{1}", ["a", "b"]), "b-a-b");
+assertEq(format("{} {} {}", ["a", "b", "c"]), "a b c");
+assertEq(formatNamed("Hello, {name}!", {name: "Ada"}), "Hello, Ada!");
+assertEq(formatNamed("{a}{b}{a}", {a: 1, b: 2}), "121");
+assertEq(format("no placeholders", []), "no placeholders");
+assertEq(format("", []), "");
+
+// --- braces ----------------------------------------------------------------
+
+assertEq(format("{{}}", []), "{}");
+assertEq(format("{{{}}}", [7]), "{7}");
+assertEq(format("a {{ b }} c", []), "a { b } c");
+assertEq(format("{{{{}}}}", []), "{{}}");
+
+// --- width, alignment and fill ---------------------------------------------
+
+assertEq(format("{:>6}|{:<6}|{:^6}", ["ab", "ab", "ab"]), "    ab|ab    |  ab  ");
+assertEq(format("{:^5}", ["ab"]), " ab  ");
+assertEq(format("{:*>5}", ["ab"]), "***ab");
+assertEq(format("{:*<5}", ["ab"]), "ab***");
+assertEq(format("{:*^5}", ["ab"]), "*ab**");
+assertEq(format("{:3}", ["abcdef"]), "abcdef");
+assertEq(format("{:>3}", [7]), "  7");
+assertEq(format("{:<3}", [7]), "7  ");
+assertEq(format("{:08.3f}", [3.14159]), "0003.142");
+assertEq(format("{:08d}", [-42]), "-0000042");
+assertEq(format("{:>6.2}", ["abcdef"]), "    ab");
+assertEq(format("{:.0}", ["abcdef"]), "");
+
+// Width counts code points, not bytes.
+assertEq(format("{:>3}", ["é"]), "  é");
+
+// --- types -----------------------------------------------------------------
+
+assertEq(format("{:d}", [42]), "42");
+assertEq(format("{:d}", [-42]), "-42");
+assertEq(format("{:x}", [255]), "ff");
+assertEq(format("{:X}", [255]), "FF");
+assertEq(format("{:x}", [-255]), "-ff");
+assertEq(format("{:b}", [10]), "1010");
+assertEq(format("{:o}", [8]), "10");
+assertEq(format("{:f}", [3.5]), "3.500000");
+assertEq(format("{:.2f}", [3.14159]), "3.14");
+assertEq(format("{:.0f}", [3.5]), "4");
+assertEq(format("{:.2f}", [-2.005]), "-2.01");
+assertEq(format("{:.1e}", [12345.0]), "1.2e+04");
+assertEq(format("{:E}", [0.00012]), "1.200000E-04");
+assertEq(format("{:.0e}", [9.99]), "1e+01");
+assertEq(format("{:e}", [0.0]), "0.000000e+00");
+assertEq(format("{:%}", [0.256]), "26%");
+assertEq(format("{:.1%}", [0.256]), "25.6%");
+assertEq(format("{:s}", [42]), "42");
+assertEq(format("{:s}", [true]), "true");
+assertEq(format("{:s}", [nil]), "nil");
+
+// The default rendering is `str`, with the number defaulting to right-align.
+assertEq(format("{}", [1.5]), "1.5");
+assertEq(format("{}", [true]), "true");
+assertEq(format("{}", [nil]), "nil");
+assertEq(format("{}", [[1, 2]]), "[1, 2]");
+
+// --- the try forms ----------------------------------------------------------
+
+assertEq(tryFormat("{}", [1]).ok, true);
+assertEq(tryFormat("{}", [1]).value, "1");
+assertEq(tryFormat("{}", []).ok, false);
+assertEq(tryFormat("{}", []).error, "argument index 0 is out of range");
+assertEq(tryFormat("{2}", [1]).error, "argument index 2 is out of range");
+assertEq(tryFormat("{", []).error, "unmatched '{'");
+assertEq(tryFormat("}", []).error, "unmatched '}'");
+assertEq(tryFormat("{:q}", [1]).error, "unknown format type 'q'");
+assertEq(tryFormat("{:.}", [1]).error, "expected a precision after '.'");
+assertEq(tryFormat("{:>6dx}", [1]).error, "unexpected 'x' in a format specification");
+assertEq(tryFormat("{:d}", ["x"]).error, "format type 'd' requires an int, got 'string'");
+assertEq(tryFormat("{:f}", ["x"]).error, "format type 'f' requires a number, got 'string'");
+assertEq(tryFormat("{:x}", [1.5]).error, "format type 'x' requires an int, got 'double'");
+assertEq(tryFormat("{name}", [1]).error, "named placeholder '{name}' requires formatNamed");
+assertEq(tryFormatNamed("{}", {}).error, "positional placeholder '{}' in a named template");
+assertEq(tryFormatNamed("{missing}", {}).error, "unknown key 'missing'");
+assertEq(tryFormatNamed("{a}", {a: 1}).value, "1");
+
+// The raising form prefixes the module name.
+let failed = pcall(() => format("{:d}", ["x"]));
+assertEq(failed.ok, false);
+assertEq(failed.error.message, "std.fmt: format type 'd' requires an int, got 'string'");
+
+// --- the aliases ------------------------------------------------------------
+
+assertEq(f.format("{}", [1]), "1");
+assertEq(std.fmt.format("{}", [2]), "2");
+assertEq(std.fmt.fmt("{}{}", 3, 4), "34");
+
+print("std.fmt ok");

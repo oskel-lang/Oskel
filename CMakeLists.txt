@@ -4255,7 +4255,7 @@ if(BUILD_TESTING)
     # terminal styling -- are plain Oskel over the portable primitive surface,
     # so each fixture must build to a native binary and agree with the VM byte
     # for byte.
-    foreach(std_module cli database glob hash http image ini log net rand regex semver stats terminal typed_map_keys url uuid)
+    foreach(std_module cli database glob hash http image ini log net rand regex semver stats terminal typed_map_keys url uuid fmt yaml iter event template time)
       add_test(NAME oskel.build_binary_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -7784,7 +7784,7 @@ endif()
 
     # The same application stdlib fixtures on the module: each must agree with
     # the VM, so the three engines share one set of expectations.
-    foreach(std_module cli database glob hash http image ini log net rand regex semver stats terminal typed_map_keys url uuid)
+    foreach(std_module cli database glob hash http image ini log net rand regex semver stats terminal typed_map_keys url uuid fmt yaml iter event template time)
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"

@@ -1,0 +1,143 @@
+// std.event: subscriptions, one-shot handlers, removal, counts, snapshots,
+// re-entrant emits and error propagation.
+//
+// The module is pure Oskel over maps, arrays and closures, so every expected
+// value here must hold on the development VM, under `oskel build` and on
+// WebAssembly (see `tests/native_build_event.oskl`).
+
+import std.event;
+import std.event.*;
+import std.event as ev;
+import { Emitter } from std.event;
+
+// --- on, emit and emitWith --------------------------------------------------
+
+let bus = Emitter();
+let seen = [];
+let off = bus.on("x", args => { seen.push(args[0]); });
+assertEq(bus.listenerCount("x"), 1);
+assertEq(bus.has("x"), true);
+assertEq(bus.names(), ["x"]);
+assertEq(bus.emit("x", [1]), 1);
+assertEq(bus.emitWith("x", 2), 1);
+assertEq(seen, [1, 2]);
+assertEq(bus.emit("missing", []), 0);
+assertEq(off(), true);
+assertEq(bus.emit("x", [3]), 0);
+assertEq(seen, [1, 2]);
+assertEq(bus.has("x"), false);
+assertEq(bus.names(), []);
+
+// `off` answers whether it removed a registration.
+let handler = args => {};
+bus.on("y", handler);
+assertEq(bus.off("y", handler), true);
+assertEq(bus.off("y", handler), false);
+assertEq(bus.off("nope", handler), false);
+
+// --- order and multiple listeners -------------------------------------------
+
+let order = [];
+let b2 = Emitter();
+let first = args => { order.push("first"); };
+let second = args => { order.push("second"); };
+b2.on("e", first);
+b2.on("e", second);
+assertEq(b2.emit("e", []), 2);
+assertEq(order, ["first", "second"]);
+assertEq(b2.listenerCount("e"), 2);
+assertEq(len(b2.listeners("e")), 2);
+assertEq(b2.off("e", first), true);
+assertEq(b2.listenerCount("e"), 1);
+assertEq(b2.emit("e", []), 1);
+assertEq(order, ["first", "second", "second"]);
+
+// `listeners` answers a copy: mutating it does not change the emitter.
+let copy = b2.listeners("e");
+copy.push(args => {});
+assertEq(b2.listenerCount("e"), 1);
+
+// --- once -------------------------------------------------------------------
+
+let onceBus = Emitter();
+let onceSeen = [];
+onceBus.once("one", args => { onceSeen.push(args[0]); });
+assertEq(onceBus.listenerCount("one"), 1);
+assertEq(onceBus.emit("one", [1]), 1);
+assertEq(onceBus.listenerCount("one"), 0);
+assertEq(onceBus.emit("one", [2]), 0);
+assertEq(onceSeen, [1]);
+
+// A once handler is removed before it runs, so a re-entrant emit does not call
+// it again.
+let reentrant = Emitter();
+var reentrantCount = 0;
+reentrant.once("r", args => {
+  reentrantCount = reentrantCount + 1;
+  reentrant.emit("r", []);
+});
+assertEq(reentrant.emit("r", []), 1);
+assertEq(reentrantCount, 1);
+
+// --- snapshot semantics -----------------------------------------------------
+
+let snap = Emitter();
+let snapLog = [];
+snap.on("s", args => {
+  snapLog.push("first");
+  snap.on("s", args => { snapLog.push("late"); });
+});
+assertEq(snap.emit("s", []), 1);
+assertEq(snapLog, ["first"]);
+assertEq(snap.listenerCount("s"), 2);
+assertEq(snap.emit("s", []), 2);
+assertEq(snapLog, ["first", "first", "late"]);
+
+// --- re-entrant emits -------------------------------------------------------
+
+let nested = Emitter();
+let nestedLog = [];
+nested.on("n", args => {
+  nestedLog.push(args[0]);
+  if (args[0] == 0) {
+    nested.emit("n", [1]);
+  }
+});
+assertEq(nested.emit("n", [0]), 1);
+assertEq(nestedLog, [0, 1]);
+
+// --- clear and clearAll -----------------------------------------------------
+
+let clearBus = Emitter();
+clearBus.on("a", args => {});
+clearBus.on("b", args => {});
+assertEq(clearBus.names(), ["a", "b"]);
+clearBus.clear("a");
+assertEq(clearBus.names(), ["b"]);
+clearBus.clear("missing");
+assertEq(clearBus.names(), ["b"]);
+clearBus.clearAll();
+assertEq(clearBus.names(), []);
+assertEq(clearBus.emit("b", []), 0);
+
+// --- error propagation ------------------------------------------------------
+
+let failing = Emitter();
+let after = [];
+failing.on("e", args => { panic("boom"); });
+failing.on("e", args => { after.push("ran"); });
+let result = pcall(() => failing.emit("e", []));
+assertEq(result.ok, false);
+assertEq(result.error.message, "boom");
+assertEq(after, []);
+
+// --- the aliases ------------------------------------------------------------
+
+let aliased = ev.Emitter();
+aliased.on("a", args => {});
+assertEq(aliased.emit("a", []), 1);
+let qualified = std.event.Emitter();
+qualified.on("a", args => {});
+assertEq(qualified.emit("a", []), 1);
+
+print("std.event ok");

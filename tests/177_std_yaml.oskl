@@ -1,0 +1,201 @@
+// std.yaml: block and flow collections, scalar resolution, quoted and block
+// scalars, anchors, tags, document streams, rendering and the error paths.
+//
+// The module is pure Oskel over the portable primitive surface, so every
+// expected value here must hold on the development VM, under `oskel build` and
+// on WebAssembly (see `tests/native_build_yaml.oskl`).
+
+import std.yaml;
+import std.yaml.*;
+import std.yaml as yaml;
+import { parse, parseAll, tryParse, tryParseAll, isValid, render, renderAll } from std.yaml;
+
+// --- block mappings and sequences -------------------------------------------
+
+let doc = parse([
+  "# a config",
+  "name: app",
+  "version: 1.2",
+  "enabled: true",
+  "nothing: null",
+  "count: 42",
+  "hex: 0xff",
+  "oct: 0o10",
+  "bin: 0b101",
+  "list:",
+  "  - one",
+  "  - two",
+  "  - nested:",
+  "      k: v",
+  "flow: [1, 2, {a: b}]",
+  "deep:",
+  "  a:",
+  "    b:",
+  "      c: 3",
+].join("\n") + "\n");
+
+assertEq(doc.name, "app");
+assertEq(doc.version, 1.2);
+assertEq(doc.enabled, true);
+assertEq(doc.nothing, nil);
+assertEq(doc.count, 42);
+assertEq(doc.hex, 255);
+assertEq(doc.oct, 8);
+assertEq(doc.bin, 5);
+assertEq(doc.list, ["one", "two", {nested: {k: "v"}}]);
+assertEq(doc.flow, [1, 2, {a: "b"}]);
+assertEq(doc.deep.a.b.c, 3);
+
+// An indentless sequence under a key is the same value.
+assertEq(parse("a:\n- 1\n- 2\n"), {a: [1, 2]});
+// A sequence of mappings, with the mapping indented under the dash.
+assertEq(parse("- a\n- b: 1\n  c: 2\n"), ["a", {b: 1, c: 2}]);
+assertEq(parse("seq:\n  -\n    a: 1\n"), {seq: [{a: 1}]});
+// A nested sequence directly under a dash.
+assertEq(parse("- - 1\n  - 2\n- 3\n"), [[1, 2], 3]);
+
+// --- scalars ----------------------------------------------------------------
+
+assertEq(parse("a: ~\n").a, nil);
+assertEq(parse("a: Null\n").a, nil);
+assertEq(parse("a: TRUE\n").a, true);
+assertEq(parse("a: False\n").a, false);
+assertEq(parse("a: yes\n").a, "yes");
+assertEq(parse("a: no\n").a, "no");
+assertEq(parse("a: 010\n").a, 10);
+assertEq(parse("a: -7\n").a, -7);
+assertEq(parse("a: +7\n").a, 7);
+assertEq(parse("a: 1.5\n").a, 1.5);
+assertEq(parse("a: 1e3\n").a, 1000.0);
+assertEq(parse("a: .5\n").a, 0.5);
+assertEq(type(parse("a: 1.0\n").a), "double");
+assertEq(parse("a: .inf\n").a > 1.0e308, true);
+assertEq(parse("a: -.inf\n").a < -1.0e308, true);
+let notANumber = parse("a: .nan\n").a;
+assertEq(notANumber != notANumber, true);
+
+// Quoted scalars, their escapes and quoted keys.
+assertEq(parse("k: \"a\\tb\\u00e9\\n\"\n").k, "a\tbé\n");
+assertEq(parse("k: 'it''s'\n").k, "it's");
+assertEq(parse("'quoted key': 1\n")["quoted key"], 1);
+assertEq(parse("k: \"a: b\"\n").k, "a: b");
+assertEq(parse("k: 'a # b'\n").k, "a # b");
+
+// A comment starts after whitespace; a `#` inside a plain scalar stays.
+assertEq(parse("a: x#y\n").a, "x#y");
+assertEq(parse("a: x # y\n").a, "x");
+assertEq(parse("# only a comment\n"), nil);
+assertEq(parse(""), nil);
+
+// --- flow collections -------------------------------------------------------
+
+assertEq(parse("a: [a, [b, c], {d: [e]}]\n").a, ["a", ["b", "c"], {d: ["e"]}]);
+assertEq(parse("a: {x: 1, y: [2, 3]}\n").a, {x: 1, y: [2, 3]});
+assertEq(parse("a: []\n").a, []);
+assertEq(parse("a: {}\n").a, {});
+assertEq(parse("a: [1,\n  2,\n  3]\n").a, [1, 2, 3]);
+
+// --- block scalars ----------------------------------------------------------
+
+assertEq(parse("a: |\n  one\n  two\n").a, "one\ntwo\n");
+assertEq(parse("a: |-\n  one\n  two\n").a, "one\ntwo");
+assertEq(parse("a: |+\n  one\n\n").a, "one\n\n");
+assertEq(parse("a: >\n  one\n  two\n").a, "one two\n");
+assertEq(parse("a: >-\n  one\n  two\n\n  three\n").a, "one two\nthree");
+assertEq(parse("a: |2\n    x\n    y\n").a, "  x\n  y\n");
+
+// --- anchors, aliases and tags ----------------------------------------------
+
+let anchored = parse([
+  "base: &base",
+  "  x: 1",
+  "  y: 2",
+  "copy: *base",
+].join("\n") + "\n");
+assertEq(anchored.copy, {x: 1, y: 2});
+anchored.copy.x = 99;
+assertEq(anchored.base.x, 1);
+assertEq(anchored.copy.x, 99);
+
+assertEq(parse("a: &v [1, 2]\nb: *v\n").b, [1, 2]);
+assertEq(parse("a: !!str 123\n").a, "123");
+assertEq(parse("a: !!int '42'\n").a, 42);
+assertEq(parse("a: !!float '1.5'\n").a, 1.5);
+assertEq(parse("a: !!bool 'true'\n").a, true);
+assertEq(parse("a: !!null x\n").a, nil);
+assertEq(parse("a: !!seq [1]\n").a, [1]);
+assertEq(parse("a: !!map {x: 1}\n").a, {x: 1});
+
+// --- documents --------------------------------------------------------------
+
+let docs = parseAll("---\na: 1\n---\nb: 2\n");
+assertEq(docs, [{a: 1}, {b: 2}]);
+assertEq(parseAll(""), []);
+assertEq(parseAll("a: 1\n...\n---\nb: 2\n"), [{a: 1}, {b: 2}]);
+assertEq(parse("--- 7\n"), 7);
+assertEq(parse("%YAML 1.2\n---\na: 1\n").a, 1);
+
+// --- rendering and round trips ----------------------------------------------
+
+let complex = {
+  name: "app",
+  version: 1.0,
+  flags: [true, false, nil],
+  nested: {a: 1, b: [2, 3]},
+  text: "a: b # not a comment",
+  numberish: "123",
+  booleanish: "true",
+  nullish: "null",
+  multiline: "one\ntwo\n",
+  emptyList: [],
+  emptyMap: {},
+};
+let rendered = render(complex);
+let back = parse(rendered);
+assertEq(back, complex);
+assertEq(render({}), "{}\n");
+assertEq(render([]), "[]\n");
+assertEq(render(nil), "null\n");
+assertEq(render(1.0), "1.0\n");
+assertEq(type(parse(render(1.0))), "double");
+assertEq(render("plain"), "plain\n");
+assertEq(render("123"), "\"123\"\n");
+assertEq(render("a: b"), "\"a: b\"\n");
+assertEq(render("- x"), "\"- x\"\n");
+assertEq(render(""), "\"\"\n");
+assertEq(render("a\nb"), "\"a\\nb\"\n");
+assertEq(renderAll([{a: 1}, {b: 2}]), "---\na: 1\n---\nb: 2\n");
+
+// --- errors -----------------------------------------------------------------
+
+assertEq(tryParse("a: [1, 2").ok, false);
+assertEq(tryParse("a:\n\tb: 1\n").ok, false);
+assertEq(tryParse("a: b: c\n").ok, false);
+assertEq(tryParse("? x\n").ok, false);
+assertEq(tryParse("a: *nope\n").ok, false);
+assertEq(tryParse("a: !!nope x\n").ok, false);
+assertEq(tryParse("a: \"unterminated\n").ok, false);
+assertEq(tryParse("x\n y\n").ok, false);
+assertEq(tryParseAll("---\na: 1\n---\nb: [\n").ok, false);
+assertEq(tryParse("a: [1, 2").error.contains("unterminated flow collection"), true);
+assertEq(tryParse("? x\n").error.contains("complex keys are not supported"), true);
+assertEq(tryParse("a: b: c\n").error.contains("mapping values are not allowed"), true);
+assertEq(tryParse("a: *nope\n").error.contains("unknown alias"), true);
+assertEq(tryParse("a: !!nope x\n").error.contains("unsupported tag"), true);
+assertEq(tryParse("a:\n\tb: 1\n").error.contains("tab characters"), true);
+
+let failed = pcall(() => parse("a: [1, 2"));
+assertEq(failed.ok, false);
+assertEq(failed.error.message.startsWith("std.yaml: line "), true);
+
+assertEq(isValid("a: 1\n"), true);
+assertEq(isValid("a: [1, 2"), false);
+assertEq(isValid(""), true);
+assertEq(tryParseAll("a: 1\n---\nb: 2\n").values, [{a: 1}, {b: 2}]);
+
+// --- the aliases ------------------------------------------------------------
+
+assertEq(yaml.parse("a: 1\n").a, 1);
+assertEq(std.yaml.parse("a: 1\n").a, 1);
+
+print("std.yaml ok");

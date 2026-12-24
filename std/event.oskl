@@ -1,0 +1,168 @@
+/**
+ * Standard library: events (a publish/subscribe emitter).
+ *
+ * Imported as `import std.event;` (qualified: `std.event.Emitter`),
+ * `import std.event.*;` (unqualified: `Emitter`), `import std.event as ev;`
+ * or `import { Emitter } from std.event;`.
+ *
+ *   let bus = Emitter();
+ *   let off = bus.on("save", values => print("saved", values[0]));
+ *   bus.emit("save", ["notes.txt"]);   // saved notes.txt
+ *   off();
+ *   bus.emit("save", ["other.txt"]);   // nothing
+ *
+ * A handler is an ordinary function that receives **one** argument: the array
+ * `emit` was called with. That is the only shape a dynamically typed callback
+ * can be called with, and it keeps `on`/`emit` symmetrical. `emitWith(name, a,
+ * b)` is the variadic convenience: it packs its arguments into that array.
+ *
+ * `on` answers an unsubscribe function, `off` removes one registration and
+ * answers whether it found it, `once` registers a handler that runs at most
+ * once, and `emit` answers the number of handlers it called.
+ *
+ * An emit works over a snapshot: a handler added during an emit runs on the
+ * next one, and a handler removed during an emit may still run in the current
+ * snapshot. An emit that re-enters `emit` for the same event is allowed; it
+ * gets its own snapshot. A handler that raises propagates the error to the
+ * caller of `emit` and the remaining handlers of that snapshot do not run.
+ *
+ * The module is plain Oskel over maps, arrays, closures and the portable
+ * primitive surface, so it behaves identically on the development VM, under
+ * `oskel build` and on WebAssembly.
+ */
+
+/** A named-event emitter. */
+class Emitter {
+  _listeners: map;
+  _nextId: int;
+
+  /** Creates an emitter with no listeners. */
+  fn init(): void {
+    self._listeners = {};
+    self._nextId = 0;
+  }
+
+  /** Registers `handler` for `name`; returns a function that unsubscribes. */
+  fn on(name: string, handler: function): function {
+    if (!self._listeners.has(name)) {
+      self._listeners[name] = [];
+    }
+    let id = self._nextId;
+    self._nextId = self._nextId + 1;
+    self._listeners[name].push({id: id, handler: handler, once: false});
+    return () => self.off(name, handler);
+  }
+
+  /** Registers `handler` to run at most once; returns an unsubscribe function. */
+  fn once(name: string, handler: function): function {
+    if (!self._listeners.has(name)) {
+      self._listeners[name] = [];
+    }
+    let id = self._nextId;
+    self._nextId = self._nextId + 1;
+    self._listeners[name].push({id: id, handler: handler, once: true});
+    return () => self.off(name, handler);
+  }
+
+  /** Removes the first registration of `handler` for `name`. */
+  fn off(name: string, handler: function): bool {
+    if (!self._listeners.has(name)) {
+      return false;
+    }
+    let entries = self._listeners[name];
+    var i = 0;
+    while (i < len(entries)) {
+      if (entries[i].handler == handler) {
+        entries.removeAt(i);
+        if (len(entries) == 0) {
+          self._listeners.delete(name);
+        }
+        return true;
+      }
+      i = i + 1;
+    }
+    return false;
+  }
+
+  // Removes one registration by its internal id, for a `once` handler.
+  fn _removeId(name: string, id: int): void {
+    if (!self._listeners.has(name)) {
+      return;
+    }
+    let entries = self._listeners[name];
+    var i = 0;
+    while (i < len(entries)) {
+      if (entries[i].id == id) {
+        entries.removeAt(i);
+        if (len(entries) == 0) {
+          self._listeners.delete(name);
+        }
+        return;
+      }
+      i = i + 1;
+    }
+  }
+
+  /** Calls every handler registered for `name` with `values`; returns the count. */
+  fn emit(name: string, values: array): int {
+    if (!self._listeners.has(name)) {
+      return 0;
+    }
+    let entries = self._listeners[name];
+    let snapshot = entries[0: len(entries)];
+    var called = 0;
+    for entry in snapshot {
+      if (entry.once) {
+        self._removeId(name, entry.id);
+      }
+      entry.handler(values);
+      called = called + 1;
+    }
+    return called;
+  }
+
+  /** Packs `rest` into an array and calls `emit`. */
+  fn emitWith(name: string, rest: any...): int {
+    return self.emit(name, rest);
+  }
+
+  /** Returns how many handlers are registered for `name`. */
+  fn listenerCount(name: string): int {
+    if (!self._listeners.has(name)) {
+      return 0;
+    }
+    return len(self._listeners[name]);
+  }
+
+  /** True when `name` has at least one handler. */
+  fn has(name: string): bool {
+    return self.listenerCount(name) > 0;
+  }
+
+  /** Returns a copy of the handlers registered for `name`. */
+  fn listeners(name: string): array {
+    if (!self._listeners.has(name)) {
+      return [];
+    }
+    let out = [];
+    for entry in self._listeners[name] {
+      out.push(entry.handler);
+    }
+    return out;
+  }
+
+  /** Returns the event names that have at least one handler. */
+  fn names(): array {
+    return self._listeners.keys();
+  }
+
+  /** Removes every handler of `name`. */
+  fn clear(name: string): void {
+    self._listeners.delete(name);
+  }
+
+  /** Removes every handler of every event. */
+  fn clearAll(): void {
+    self._listeners = {};
+  }
+}

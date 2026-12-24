@@ -1,0 +1,1592 @@
+/**
+ * Standard library: YAML (YAML 1.2 core schema subset).
+ *
+ * Imported as `import std.yaml;` (qualified: `std.yaml.parse`),
+ * `import std.yaml.*;` (unqualified: `parse`), `import std.yaml as yaml;` or
+ * `import { parse, render } from std.yaml;`.
+ *
+ * A document maps onto the language's own values, exactly like `std.json`:
+ *
+ *   YAML null    -> nil          Oskel nil     -> null
+ *   YAML boolean -> bool         Oskel bool    -> true/false
+ *   YAML integer -> int          Oskel int     -> a decimal integer
+ *   YAML float   -> double       Oskel double  -> a float
+ *   YAML string  -> string       Oskel string  -> a string
+ *   YAML sequence-> array        Oskel array   -> a block sequence
+ *   YAML mapping -> map          Oskel map     -> a block mapping
+ *
+ * A map key is always a string: the language's maps take string keys, so a
+ * plain `1:` key becomes the string `"1"` and a quoted key keeps its text.
+ *
+ * Supported surface: block mappings and sequences indented by spaces, flow
+ * collections (`[a, b]`, `{k: v}`, nested), plain and quoted scalars
+ * (`'single'` with `''`, `"double"` with the YAML escapes), comments, block
+ * scalars (`|` and `>` with the `-`/`+` chomping indicators and an explicit
+ * indentation digit), anchors (`&name`) and aliases (`*name`), the core tags
+ * `!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!map` and `!!seq`, the
+ * `---`/`...` document markers, `%` directives (skipped) and multi-document
+ * streams through `parseAll`/`renderAll`.
+ *
+ * Scalar resolution follows the YAML 1.2 core schema: `~`, `null`, `Null` and
+ * `NULL` are nil; `true`/`True`/`TRUE` and `false`/`False`/`FALSE` are bools;
+ * a decimal, `0x`, `0o` or `0b` integer is an `int`; a number with a fraction
+ * or an exponent, `.inf`/`-.inf` and `.nan` are doubles. `yes`/`no`/`on`/`off`
+ * stay strings, because the 1.2 core schema does not give them a boolean type.
+ *
+ * An alias answers a **deep copy** of the anchored value, not a shared
+ * reference: the language's arrays and maps are mutable, and two names that
+ * aliased one object would surprise a program that edits one of them.
+ *
+ * Not supported: complex keys (`?`), merge keys (`<<`), tags other than the
+ * core set, directives beyond being skipped, and a plain scalar continued on
+ * a following line. A flow collection may span lines.
+ *
+ * A malformed document is a runtime error whose message is
+ * `std.yaml: line N, column M: reason`; `tryParse`/`tryParseAll` report the
+ * same text without aborting. `render` writes a document `parse` reads back to
+ * the same value; a string that would be read as another type is quoted.
+ *
+ * The module is plain Oskel over arrays, maps, strings and integer arithmetic,
+ * so it behaves identically on the development VM, under `oskel build` and on
+ * WebAssembly.
+ */
+
+// --- scanning state ---------------------------------------------------------
+
+fn _newState(text: string): map {
+  let raw = text.split("\n");
+  var lines = [];
+  for line in raw {
+    if (line.endsWith("\r")) {
+      line = line[0: len(line) - 1];
+    }
+    lines.push(line);
+  }
+  // A final newline ends the last line; it does not open an extra blank one.
+  if (text.endsWith("\n") && len(lines) > 0) {
+    lines = lines[0: len(lines) - 1];
+  }
+  return {lines: lines, index: 0, anchors: {}, error: nil};
+}
+
+fn _failAt(state: map, line: int, column: int, message: string): void {
+  if (state.error == nil) {
+    state.error = "line " + str(line + 1) + ", column " + str(column + 1) + ": " + message;
+  }
+}
+
+fn _fail(state: map, message: string): void {
+  _failAt(state, state.index, 0, message);
+}
+
+fn _atEnd(state: map): bool {
+  return state.index >= len(state.lines);
+}
+
+fn _lineIndent(state: map, index: int): int {
+  let raw = state.lines[index];
+  var n = 0;
+  while (n < len(raw) && raw[n] == " ") {
+    n = n + 1;
+  }
+  if (n < len(raw) && raw[n] == "\t") {
+    _failAt(state, index, n, "tab characters must not be used for indentation");
+  }
+  return n;
+}
+
+fn _contentAt(state: map, index: int): string {
+  let n = _lineIndent(state, index);
+  return state.lines[index][n:];
+}
+
+fn _isIgnorable(state: map, index: int): bool {
+  let content = _contentAt(state, index);
+  return content == "" || content[0] == "#";
+}
+
+fn _skipIgnorable(state: map): void {
+  while (!_atEnd(state) && _isIgnorable(state, state.index)) {
+    state.index = state.index + 1;
+  }
+}
+
+fn _isSeqEntry(content: string): bool {
+  if (content == "-") {
+    return true;
+  }
+  return len(content) >= 2 && content[0] == "-" && content[1] == " ";
+}
+
+fn _isMarkerLine(state: map, index: int): bool {
+  let n = _lineIndent(state, index);
+  if (n != 0) {
+    return false;
+  }
+  let content = state.lines[index];
+  return content == "---" || content == "..." || content.startsWith("--- ");
+}
+
+fn _isDocStart(state: map): bool {
+  if (_atEnd(state)) {
+    return false;
+  }
+  let n = _lineIndent(state, state.index);
+  if (n != 0) {
+    return false;
+  }
+  let content = state.lines[state.index];
+  return content == "---" || content.startsWith("--- ");
+}
+
+fn _isDocEnd(state: map): bool {
+  if (_atEnd(state)) {
+    return false;
+  }
+  let n = _lineIndent(state, state.index);
+  if (n != 0) {
+    return false;
+  }
+  return state.lines[state.index] == "...";
+}
+
+// Skips blank lines, comments, directives and a document start marker. An
+// inline `--- value` is rewritten as a root value at column zero.
+fn _skipDocPrefix(state: map): void {
+  while (!_atEnd(state) && state.error == nil) {
+    let n = _lineIndent(state, state.index);
+    let content = state.lines[state.index][n:];
+    if (content == "" || content[0] == "#") {
+      state.index = state.index + 1;
+      continue;
+    }
+    if (n == 0 && content[0] == "%") {
+      state.index = state.index + 1;
+      continue;
+    }
+    if (n == 0 && content == "---") {
+      state.index = state.index + 1;
+      continue;
+    }
+    if (n == 0 && content.startsWith("--- ")) {
+      let rest = content[4:].trim();
+      if (rest == "") {
+        state.index = state.index + 1;
+        continue;
+      }
+      state.lines[state.index] = rest;
+      return;
+    }
+    return;
+  }
+}
+
+// --- scalar helpers ---------------------------------------------------------
+
+fn _digitValue(c: string, base: int): int {
+  let n = ord(c);
+  if (n >= 48 && n <= 57) {
+    let d = n - 48;
+    return d < base ? d : -1;
+  }
+  if (n >= 97 && n <= 122) {
+    let d = n - 87;
+    return d < base ? d : -1;
+  }
+  if (n >= 65 && n <= 90) {
+    let d = n - 55;
+    return d < base ? d : -1;
+  }
+  return -1;
+}
+
+fn _tryInt(text: string): map {
+  var s = text;
+  var negative = false;
+  if (len(s) > 0 && (s[0] == "+" || s[0] == "-")) {
+    negative = s[0] == "-";
+    s = s[1:];
+  }
+  if (s == "") {
+    return {ok: false};
+  }
+  var base = 10;
+  if (s.startsWith("0x") || s.startsWith("0X")) {
+    base = 16;
+    s = s[2:];
+  } else if (s.startsWith("0o") || s.startsWith("0O")) {
+    base = 8;
+    s = s[2:];
+  } else if (s.startsWith("0b") || s.startsWith("0B")) {
+    base = 2;
+    s = s[2:];
+  }
+  if (s == "") {
+    return {ok: false};
+  }
+  let limit = 9223372036854775807;
+  var value = 0;
+  for c in s {
+    let d = _digitValue(c, base);
+    if (d < 0) {
+      return {ok: false};
+    }
+    if (value > (limit - d) / base) {
+      return {ok: false};
+    }
+    value = value * base + d;
+  }
+  if (negative) {
+    value = -value;
+  }
+  return {ok: true, value: value};
+}
+
+fn _looksFloat(text: string): bool {
+  var i = 0;
+  let n = len(text);
+  if (i < n && (text[i] == "+" || text[i] == "-")) {
+    i = i + 1;
+  }
+  var digits = false;
+  while (i < n && text[i] >= "0" && text[i] <= "9") {
+    digits = true;
+    i = i + 1;
+  }
+  var dot = false;
+  if (i < n && text[i] == ".") {
+    dot = true;
+    i = i + 1;
+    while (i < n && text[i] >= "0" && text[i] <= "9") {
+      digits = true;
+      i = i + 1;
+    }
+  }
+  var exponent = false;
+  if (i < n && (text[i] == "e" || text[i] == "E")) {
+    exponent = true;
+    i = i + 1;
+    if (i < n && (text[i] == "+" || text[i] == "-")) {
+      i = i + 1;
+    }
+    var expDigits = false;
+    while (i < n && text[i] >= "0" && text[i] <= "9") {
+      expDigits = true;
+      i = i + 1;
+    }
+    if (!expDigits) {
+      return false;
+    }
+  }
+  if (!digits) {
+    return false;
+  }
+  if (!dot && !exponent) {
+    return false;
+  }
+  return i >= n;
+}
+
+fn _resolvePlain(text: string): any {
+  let t = text.trim();
+  if (t == "" || t == "~") {
+    return nil;
+  }
+  let lower = t.lower();
+  if (lower == "null") {
+    return nil;
+  }
+  if (lower == "true") {
+    return true;
+  }
+  if (lower == "false") {
+    return false;
+  }
+  if (lower == ".inf" || lower == "+.inf") {
+    return double("inf");
+  }
+  if (lower == "-.inf") {
+    return double("-inf");
+  }
+  if (lower == ".nan") {
+    return double("nan");
+  }
+  let asInt = _tryInt(t);
+  if (asInt.ok) {
+    return asInt.value;
+  }
+  if (_looksFloat(t)) {
+    return double(t);
+  }
+  return t;
+}
+
+fn _scalarText(value: any): string {
+  let t = type(value);
+  if (value == nil) {
+    return "null";
+  }
+  if (t == "bool") {
+    return value ? "true" : "false";
+  }
+  if (t == "int") {
+    return str(value);
+  }
+  if (t == "double" || t == "float") {
+    return _renderDouble(value);
+  }
+  return str(value);
+}
+
+// The text of `text` before a `#` that starts a comment: at the start of the
+// scalar or after whitespace, outside quotes and flow brackets.
+fn _stripComment(text: string): string {
+  var i = 0;
+  var inSingle = false;
+  var inDouble = false;
+  var depth = 0;
+  while (i < len(text)) {
+    let c = text[i];
+    if (inDouble) {
+      if (c == "\\") {
+        i = i + 2;
+        continue;
+      }
+      if (c == "\"") {
+        inDouble = false;
+      }
+      i = i + 1;
+      continue;
+    }
+    if (inSingle) {
+      if (c == "'" && i + 1 < len(text) && text[i + 1] == "'") {
+        i = i + 2;
+        continue;
+      }
+      if (c == "'") {
+        inSingle = false;
+      }
+      i = i + 1;
+      continue;
+    }
+    if (c == "\"") {
+      inDouble = true;
+    } else if (c == "'") {
+      inSingle = true;
+    } else if (c == "[" || c == "{") {
+      depth = depth + 1;
+    } else if (c == "]" || c == "}") {
+      depth = depth - 1;
+    } else if (c == "#" && depth == 0 && (i == 0 || text[i - 1] == " " || text[i - 1] == "\t")) {
+      return text[0: i];
+    }
+    i = i + 1;
+  }
+  return text;
+}
+
+fn _parseQuoted(text: string, start: int): map {
+  let quote = text[start];
+  var i = start + 1;
+  var out = "";
+  if (quote == "'") {
+    while (i < len(text)) {
+      let c = text[i];
+      if (c == "'") {
+        if (i + 1 < len(text) && text[i + 1] == "'") {
+          out = out + "'";
+          i = i + 2;
+          continue;
+        }
+        return {ok: true, value: out, end: i + 1, error: nil};
+      }
+      out = out + c;
+      i = i + 1;
+    }
+    return {ok: false, value: nil, end: i, error: "unterminated single-quoted scalar"};
+  }
+  while (i < len(text)) {
+    let c = text[i];
+    if (c == "\"") {
+      return {ok: true, value: out, end: i + 1, error: nil};
+    }
+    if (c == "\\") {
+      i = i + 1;
+      if (i >= len(text)) {
+        return {ok: false, value: nil, end: i, error: "unterminated escape in a double-quoted scalar"};
+      }
+      let e = text[i];
+      if (e == "n") {
+        out = out + "\n";
+      } else if (e == "t") {
+        out = out + "\t";
+      } else if (e == "r") {
+        out = out + "\r";
+      } else if (e == "\"") {
+        out = out + "\"";
+      } else if (e == "\\") {
+        out = out + "\\";
+      } else if (e == "/") {
+        out = out + "/";
+      } else if (e == "b") {
+        out = out + chr(8);
+      } else if (e == "f") {
+        out = out + chr(12);
+      } else if (e == "0") {
+        out = out + chr(0);
+      } else if (e == "a") {
+        out = out + chr(7);
+      } else if (e == "v") {
+        out = out + chr(11);
+      } else if (e == "e") {
+        out = out + chr(27);
+      } else if (e == "N") {
+        out = out + chr(133);
+      } else if (e == "_") {
+        out = out + chr(160);
+      } else if (e == "L") {
+        out = out + chr(8232);
+      } else if (e == "P") {
+        out = out + chr(8233);
+      } else if (e == "x" || e == "u" || e == "U") {
+        let width = e == "x" ? 2 : (e == "u" ? 4 : 8);
+        if (i + width >= len(text)) {
+          return {ok: false, value: nil, end: i, error: "truncated escape in a double-quoted scalar"};
+        }
+        var code = 0;
+        var k = 1;
+        while (k <= width) {
+          let d = _digitValue(text[i + k], 16);
+          if (d < 0) {
+            return {ok: false, value: nil, end: i, error: "invalid hexadecimal escape"};
+          }
+          code = code * 16 + d;
+          k = k + 1;
+        }
+        out = out + chr(code);
+        i = i + width;
+      } else {
+        return {ok: false, value: nil, end: i, error: "unknown escape '\\" + e + "'"};
+      }
+      i = i + 1;
+      continue;
+    }
+    out = out + c;
+    i = i + 1;
+  }
+  return {ok: false, value: nil, end: i, error: "unterminated double-quoted scalar"};
+}
+
+// --- mapping key detection --------------------------------------------------
+
+fn _splitMapping(state: map, content: string): map {
+  var i = 0;
+  var depth = 0;
+  var inSingle = false;
+  var inDouble = false;
+  while (i < len(content)) {
+    let c = content[i];
+    if (inDouble) {
+      if (c == "\\") {
+        i = i + 2;
+        continue;
+      }
+      if (c == "\"") {
+        inDouble = false;
+      }
+      i = i + 1;
+      continue;
+    }
+    if (inSingle) {
+      if (c == "'" && i + 1 < len(content) && content[i + 1] == "'") {
+        i = i + 2;
+        continue;
+      }
+      if (c == "'") {
+        inSingle = false;
+      }
+      i = i + 1;
+      continue;
+    }
+    if (c == "\"") {
+      inDouble = true;
+    } else if (c == "'") {
+      inSingle = true;
+    } else if (c == "[" || c == "{") {
+      depth = depth + 1;
+    } else if (c == "]" || c == "}") {
+      depth = depth - 1;
+    } else if (c == ":" && depth == 0 && (i + 1 >= len(content) || content[i + 1] == " " || content[i + 1] == "\t")) {
+      return {ok: true, key: content[0: i].trim(), rest: content[i + 1:].trim(), column: i};
+    }
+    i = i + 1;
+  }
+  return {ok: false};
+}
+
+fn _parseKey(state: map, text: string): string {
+  if (text == "") {
+    _fail(state, "a mapping key must not be empty");
+    return "";
+  }
+  if (text[0] == "\"" || text[0] == "'") {
+    let quoted = _parseQuoted(text, 0);
+    if (!quoted.ok) {
+      _fail(state, quoted.error);
+      return "";
+    }
+    return quoted.value;
+  }
+  return text;
+}
+
+// --- block scalars ----------------------------------------------------------
+
+fn _stripTrailingNewlines(text: string): string {
+  var end = len(text);
+  while (end > 0 && text[end - 1] == "\n") {
+    end = end - 1;
+  }
+  return text[0: end];
+}
+
+fn _hasNonBlank(lines: array): bool {
+  for line in lines {
+    if (line != "") {
+      return true;
+    }
+  }
+  return false;
+}
+
+fn _fold(lines: array): string {
+  var out = "";
+  var pendingBlank = 0;
+  for line in lines {
+    if (line == "") {
+      pendingBlank = pendingBlank + 1;
+      continue;
+    }
+    if (out == "") {
+      out = line;
+    } else if (pendingBlank > 0) {
+      out = out + "\n".repeat(pendingBlank) + line;
+    } else if (line[0] == " " || line[0] == "\t") {
+      out = out + "\n" + line;
+    } else {
+      out = out + " " + line;
+    }
+    pendingBlank = 0;
+  }
+  if (pendingBlank > 0 && out != "") {
+    out = out + "\n".repeat(pendingBlank);
+  }
+  return out;
+}
+
+fn _parseBlockScalar(state: map, parentIndent: int, indicator: string): string {
+  let style = indicator[0];
+  var i = 1;
+  var chomp = "";
+  var explicit = 0;
+  while (i < len(indicator)) {
+    let c = indicator[i];
+    if (c == "-" || c == "+") {
+      chomp = c;
+      i = i + 1;
+    } else if (c >= "0" && c <= "9") {
+      explicit = ord(c) - 48;
+      i = i + 1;
+    } else {
+      break;
+    }
+  }
+  let tail = indicator[i:].trim();
+  if (tail != "" && tail[0] != "#") {
+    _fail(state, "unexpected text after a block scalar indicator");
+    return "";
+  }
+  var blockIndent = 0;
+  if (explicit > 0) {
+    blockIndent = parentIndent + explicit;
+  } else {
+    var j = state.index;
+    while (j < len(state.lines)) {
+      let n = _lineIndent(state, j);
+      if (state.error != nil) {
+        return "";
+      }
+      if (state.lines[j][n:] == "") {
+        j = j + 1;
+        continue;
+      }
+      blockIndent = n;
+      if (blockIndent <= parentIndent) {
+        _failAt(state, j, n, "a block scalar must be indented more than its parent");
+        return "";
+      }
+      break;
+    }
+    if (blockIndent == 0) {
+      blockIndent = parentIndent + 1;
+    }
+  }
+  let collected = [];
+  while (!_atEnd(state)) {
+    let n = _lineIndent(state, state.index);
+    if (state.error != nil) {
+      return "";
+    }
+    let content = state.lines[state.index][n:];
+    if (content == "") {
+      collected.push("");
+      state.index = state.index + 1;
+      continue;
+    }
+    if (n < blockIndent) {
+      break;
+    }
+    collected.push(state.lines[state.index][blockIndent:]);
+    state.index = state.index + 1;
+  }
+  var text = "";
+  if (style == "|") {
+    text = collected.join("\n");
+  } else {
+    text = _fold(collected);
+  }
+  var raw = text;
+  if (len(collected) > 0) {
+    raw = raw + "\n";
+  }
+  if (chomp == "+") {
+    return raw;
+  }
+  let clipped = _stripTrailingNewlines(raw);
+  if (chomp == "-") {
+    return clipped;
+  }
+  if (_hasNonBlank(collected)) {
+    return clipped + "\n";
+  }
+  return "";
+}
+
+// --- flow collections -------------------------------------------------------
+
+fn _flowDepth(text: string): int {
+  var i = 0;
+  var depth = 0;
+  var inSingle = false;
+  var inDouble = false;
+  while (i < len(text)) {
+    let c = text[i];
+    if (inDouble) {
+      if (c == "\\") {
+        i = i + 2;
+        continue;
+      }
+      if (c == "\"") {
+        inDouble = false;
+      }
+    } else if (inSingle) {
+      if (c == "'" && i + 1 < len(text) && text[i + 1] == "'") {
+        i = i + 2;
+        continue;
+      }
+      if (c == "'") {
+        inSingle = false;
+      }
+    } else if (c == "\"") {
+      inDouble = true;
+    } else if (c == "'") {
+      inSingle = true;
+    } else if (c == "[" || c == "{") {
+      depth = depth + 1;
+    } else if (c == "]" || c == "}") {
+      depth = depth - 1;
+    }
+    i = i + 1;
+  }
+  return depth;
+}
+
+fn _flowInQuote(text: string): bool {
+  var i = 0;
+  var inSingle = false;
+  var inDouble = false;
+  while (i < len(text)) {
+    let c = text[i];
+    if (inDouble) {
+      if (c == "\\") {
+        i = i + 2;
+        continue;
+      }
+      if (c == "\"") {
+        inDouble = false;
+      }
+    } else if (inSingle) {
+      if (c == "'" && i + 1 < len(text) && text[i + 1] == "'") {
+        i = i + 2;
+        continue;
+      }
+      if (c == "'") {
+        inSingle = false;
+      }
+    } else if (c == "\"") {
+      inDouble = true;
+    } else if (c == "'") {
+      inSingle = true;
+    }
+    i = i + 1;
+  }
+  return inSingle || inDouble;
+}
+
+fn _gatherFlow(state: map, first: string): string {
+  var text = first;
+  while (_flowDepth(text) > 0 || _flowInQuote(text)) {
+    if (_atEnd(state)) {
+      _fail(state, "unterminated flow collection");
+      return "";
+    }
+    let n = _lineIndent(state, state.index);
+    if (state.error != nil) {
+      return "";
+    }
+    let content = _stripComment(state.lines[state.index][n:]).trim();
+    if (content != "") {
+      text = text + " " + content;
+    }
+    state.index = state.index + 1;
+  }
+  return text;
+}
+
+// A plain scalar cannot contain `: ` (a mapping value is not allowed inside
+// another plain scalar), and a line that starts with `? ` is a complex key,
+// which this module does not implement.
+fn _plainHasMappingColon(text: string): bool {
+  var i = 0;
+  while (i < len(text)) {
+    if (text[i] == ":" && (i + 1 >= len(text) || text[i + 1] == " " || text[i + 1] == "\t")) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn _isComplexKey(content: string): bool {
+  return content == "?" || content.startsWith("? ");
+}
+
+fn _flowSkip(fs: map): void {
+  while (fs.pos < len(fs.chars)) {
+    let c = fs.chars[fs.pos];
+    if (c == " " || c == "\t" || c == "\n" || c == "\r") {
+      fs.pos = fs.pos + 1;
+    } else {
+      return;
+    }
+  }
+}
+
+fn _flowPeek(fs: map): string {
+  if (fs.pos >= len(fs.chars)) {
+    return "";
+  }
+  return fs.chars[fs.pos];
+}
+
+fn _flowToken(fs: map): string {
+  let start = fs.pos;
+  while (fs.pos < len(fs.chars)) {
+    let c = fs.chars[fs.pos];
+    if (c == " " || c == "\t" || c == "\n" || c == "," || c == "]" || c == "}") {
+      break;
+    }
+    fs.pos = fs.pos + 1;
+  }
+  return fs.chars[start: fs.pos].join("");
+}
+
+fn _flowValue(state: map, fs: map): any {
+  _flowSkip(fs);
+  if (fs.pos >= len(fs.chars)) {
+    _fail(state, "unexpected end of a flow collection");
+    return nil;
+  }
+  let c = _flowPeek(fs);
+  if (c == "[") {
+    return _flowSequence(state, fs);
+  }
+  if (c == "{") {
+    return _flowMapping(state, fs);
+  }
+  if (c == "\"" || c == "'") {
+    let rest = fs.chars[fs.pos:].join("");
+    let quoted = _parseQuoted(rest, 0);
+    if (!quoted.ok) {
+      _fail(state, quoted.error);
+      return nil;
+    }
+    fs.pos = fs.pos + quoted.end;
+    return quoted.value;
+  }
+  if (c == "*") {
+    fs.pos = fs.pos + 1;
+    let name = _flowToken(fs);
+    if (!state.anchors.has(name)) {
+      _fail(state, "unknown alias '*" + name + "'");
+      return nil;
+    }
+    return _deepCopy(state.anchors[name]);
+  }
+  if (c == "&") {
+    fs.pos = fs.pos + 1;
+    let name = _flowToken(fs);
+    let value = _flowValue(state, fs);
+    state.anchors[name] = _deepCopy(value);
+    return value;
+  }
+  if (c == "!") {
+    let tag = _flowToken(fs);
+    let value = _flowValue(state, fs);
+    return _applyTag(state, tag, value);
+  }
+  let start = fs.pos;
+  while (fs.pos < len(fs.chars)) {
+    let ch = fs.chars[fs.pos];
+    if (ch == "," || ch == "]" || ch == "}") {
+      break;
+    }
+    if (ch == ":" && (fs.pos + 1 >= len(fs.chars) || fs.chars[fs.pos + 1] == " " || fs.chars[fs.pos + 1] == "," || fs.chars[fs.pos + 1] == "]" || fs.chars[fs.pos + 1] == "}")) {
+      break;
+    }
+    fs.pos = fs.pos + 1;
+  }
+  let text = fs.chars[start: fs.pos].join("").trim();
+  return _resolvePlain(text);
+}
+
+fn _flowSequence(state: map, fs: map): any {
+  fs.pos = fs.pos + 1;
+  let out = [];
+  _flowSkip(fs);
+  if (_flowPeek(fs) == "]") {
+    fs.pos = fs.pos + 1;
+    return out;
+  }
+  while (true) {
+    let value = _flowValue(state, fs);
+    if (state.error != nil) {
+      return out;
+    }
+    out.push(value);
+    _flowSkip(fs);
+    let c = _flowPeek(fs);
+    if (c == ",") {
+      fs.pos = fs.pos + 1;
+      _flowSkip(fs);
+      if (_flowPeek(fs) == "]") {
+        fs.pos = fs.pos + 1;
+        return out;
+      }
+      continue;
+    }
+    if (c == "]") {
+      fs.pos = fs.pos + 1;
+      return out;
+    }
+    _fail(state, "expected ',' or ']' in a flow sequence");
+    return out;
+  }
+}
+
+fn _flowMapping(state: map, fs: map): any {
+  fs.pos = fs.pos + 1;
+  let out = {};
+  _flowSkip(fs);
+  if (_flowPeek(fs) == "}") {
+    fs.pos = fs.pos + 1;
+    return out;
+  }
+  while (true) {
+    let key = _flowValue(state, fs);
+    if (state.error != nil) {
+      return out;
+    }
+    _flowSkip(fs);
+    if (_flowPeek(fs) != ":") {
+      _fail(state, "expected ':' in a flow mapping");
+      return out;
+    }
+    fs.pos = fs.pos + 1;
+    let value = _flowValue(state, fs);
+    if (state.error != nil) {
+      return out;
+    }
+    out[_scalarText(key)] = value;
+    _flowSkip(fs);
+    let c = _flowPeek(fs);
+    if (c == ",") {
+      fs.pos = fs.pos + 1;
+      _flowSkip(fs);
+      if (_flowPeek(fs) == "}") {
+        fs.pos = fs.pos + 1;
+        return out;
+      }
+      continue;
+    }
+    if (c == "}") {
+      fs.pos = fs.pos + 1;
+      return out;
+    }
+    _fail(state, "expected ',' or '}' in a flow mapping");
+    return out;
+  }
+}
+
+fn _parseFlow(state: map, text: string): any {
+  let chars = [];
+  for c in text {
+    chars.push(c);
+  }
+  let fs = {chars: chars, pos: 0};
+  let value = _flowValue(state, fs);
+  if (state.error != nil) {
+    return nil;
+  }
+  _flowSkip(fs);
+  if (fs.pos < len(fs.chars)) {
+    let rest = fs.chars[fs.pos:].join("").trim();
+    if (rest != "" && rest[0] != "#") {
+      _fail(state, "unexpected text after a flow collection");
+    }
+  }
+  return value;
+}
+
+// --- tags and anchors -------------------------------------------------------
+
+fn _applyTag(state: map, tag: string, value: any): any {
+  if (tag == "!!str") {
+    return _scalarText(value);
+  }
+  if (tag == "!!null") {
+    return nil;
+  }
+  if (tag == "!!bool") {
+    if (type(value) == "bool") {
+      return value;
+    }
+    if (type(value) == "string") {
+      let resolved = _resolvePlain(value);
+      if (type(resolved) == "bool") {
+        return resolved;
+      }
+    }
+    _fail(state, "'!!bool' requires a boolean value");
+    return nil;
+  }
+  if (tag == "!!int") {
+    if (type(value) == "int") {
+      return value;
+    }
+    if (type(value) == "string") {
+      let parsed = _tryInt(value);
+      if (parsed.ok) {
+        return parsed.value;
+      }
+    }
+    _fail(state, "'!!int' requires an integer value");
+    return nil;
+  }
+  if (tag == "!!float") {
+    if (type(value) == "int" || type(value) == "double" || type(value) == "float") {
+      return double(value);
+    }
+    if (type(value) == "string") {
+      let resolved = _resolvePlain(value);
+      if (type(resolved) == "int" || type(resolved) == "double" || type(resolved) == "float") {
+        return double(resolved);
+      }
+    }
+    _fail(state, "'!!float' requires a numeric value");
+    return nil;
+  }
+  if (tag == "!!map") {
+    if (type(value) == "map") {
+      return value;
+    }
+    _fail(state, "'!!map' requires a mapping");
+    return nil;
+  }
+  if (tag == "!!seq") {
+    if (type(value) == "array") {
+      return value;
+    }
+    _fail(state, "'!!seq' requires a sequence");
+    return nil;
+  }
+  _fail(state, "unsupported tag '" + tag + "'");
+  return nil;
+}
+
+fn _deepCopy(value: any): any {
+  let t = type(value);
+  if (t == "array") {
+    let out = [];
+    for item in value {
+      out.push(_deepCopy(item));
+    }
+    return out;
+  }
+  if (t == "map") {
+    let out = {};
+    for key in value.keys() {
+      out[key] = _deepCopy(value[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+// --- block nodes ------------------------------------------------------------
+
+fn _parseNestedValue(state: map, parentIndent: int, allowSequence: bool): any {
+  _skipIgnorable(state);
+  if (state.error != nil || _atEnd(state)) {
+    return nil;
+  }
+  let n = _lineIndent(state, state.index);
+  if (state.error != nil) {
+    return nil;
+  }
+  let content = state.lines[state.index][n:];
+  if (_isMarkerLine(state, state.index)) {
+    return nil;
+  }
+  if (n > parentIndent) {
+    return _parseNode(state, n);
+  }
+  if (allowSequence && n == parentIndent && _isSeqEntry(content)) {
+    return _parseSequence(state, n);
+  }
+  return nil;
+}
+
+fn _parseInlineValue(state: map, parentIndent: int, text: string): any {
+  let t = text.trim();
+  if (t == "") {
+    return nil;
+  }
+  if (t[0] == "&") {
+    var end = 1;
+    while (end < len(t) && t[end] != " " && t[end] != "\t") {
+      end = end + 1;
+    }
+    let name = t[1: end];
+    if (name == "") {
+      _fail(state, "an anchor needs a name");
+      return nil;
+    }
+    let rest = t[end:].trim();
+    var value = nil;
+    if (rest == "" || rest[0] == "#") {
+      value = _parseNestedValue(state, parentIndent, false);
+    } else {
+      value = _parseInlineValue(state, parentIndent, rest);
+    }
+    state.anchors[name] = _deepCopy(value);
+    return value;
+  }
+  if (t[0] == "*") {
+    var end = 1;
+    while (end < len(t) && t[end] != " " && t[end] != "\t") {
+      end = end + 1;
+    }
+    let name = t[1: end];
+    if (!state.anchors.has(name)) {
+      _fail(state, "unknown alias '*" + name + "'");
+      return nil;
+    }
+    return _deepCopy(state.anchors[name]);
+  }
+  if (t[0] == "!") {
+    var end = 0;
+    while (end < len(t) && t[end] != " " && t[end] != "\t") {
+      end = end + 1;
+    }
+    let tag = t[0: end];
+    let rest = t[end:].trim();
+    var value = nil;
+    if (rest == "" || rest[0] == "#") {
+      value = _parseNestedValue(state, parentIndent, false);
+    } else {
+      value = _parseInlineValue(state, parentIndent, rest);
+    }
+    return _applyTag(state, tag, value);
+  }
+  if (t[0] == "|" || t[0] == ">") {
+    return _parseBlockScalar(state, parentIndent, t);
+  }
+  if (t[0] == "[" || t[0] == "{") {
+    let flow = _gatherFlow(state, t);
+    if (state.error != nil) {
+      return nil;
+    }
+    return _parseFlow(state, flow);
+  }
+  if (t[0] == "\"" || t[0] == "'") {
+    let quoted = _parseQuoted(t, 0);
+    if (!quoted.ok) {
+      _fail(state, quoted.error);
+      return nil;
+    }
+    let tail = t[quoted.end:].trim();
+    if (tail != "" && tail[0] != "#") {
+      _fail(state, "unexpected text after a quoted scalar");
+      return nil;
+    }
+    return quoted.value;
+  }
+  let plain = _stripComment(t).trim();
+  if (_plainHasMappingColon(plain)) {
+    _fail(state, "mapping values are not allowed here");
+    return nil;
+  }
+  return _resolvePlain(plain);
+}
+
+fn _parseMapping(state: map, indent: int): any {
+  let result = {};
+  while (state.error == nil) {
+    _skipIgnorable(state);
+    if (state.error != nil || _atEnd(state)) {
+      break;
+    }
+    let n = _lineIndent(state, state.index);
+    if (state.error != nil) {
+      break;
+    }
+    if (n < indent) {
+      break;
+    }
+    if (n > indent) {
+      _failAt(state, state.index, n, "unexpected indentation");
+      break;
+    }
+    let content = state.lines[state.index][n:];
+    if (_isMarkerLine(state, state.index)) {
+      break;
+    }
+    if (_isComplexKey(content)) {
+      _failAt(state, state.index, n, "complex keys are not supported");
+      break;
+    }
+    if (_isSeqEntry(content)) {
+      break;
+    }
+    let split = _splitMapping(state, content);
+    if (!split.ok) {
+      _failAt(state, state.index, n, "expected 'key: value'");
+      break;
+    }
+    let key = _parseKey(state, split.key);
+    if (state.error != nil) {
+      break;
+    }
+    let rest = split.rest;
+    state.index = state.index + 1;
+    var value = nil;
+    if (rest == "" || rest[0] == "#") {
+      value = _parseNestedValue(state, indent, true);
+    } else {
+      value = _parseInlineValue(state, indent, rest);
+    }
+    if (state.error != nil) {
+      break;
+    }
+    result[key] = value;
+  }
+  return result;
+}
+
+fn _parseSequence(state: map, indent: int): any {
+  let result = [];
+  while (state.error == nil) {
+    _skipIgnorable(state);
+    if (state.error != nil || _atEnd(state)) {
+      break;
+    }
+    let n = _lineIndent(state, state.index);
+    if (state.error != nil) {
+      break;
+    }
+    if (n != indent) {
+      if (n > indent) {
+        _failAt(state, state.index, n, "unexpected indentation");
+      }
+      break;
+    }
+    let content = state.lines[state.index][n:];
+    if (_isMarkerLine(state, state.index) || !_isSeqEntry(content)) {
+      break;
+    }
+    var offset = 1;
+    while (offset < len(content) && content[offset] == " ") {
+      offset = offset + 1;
+    }
+    let rest = content[offset:];
+    let itemIndent = indent + offset;
+    if (rest == "" || rest[0] == "#") {
+      state.index = state.index + 1;
+      result.push(_parseNestedValue(state, indent, false));
+      continue;
+    }
+    if (_isComplexKey(rest)) {
+      _failAt(state, state.index, n, "complex keys are not supported");
+      break;
+    }
+    if (_isSeqEntry(rest)) {
+      state.lines[state.index] = " ".repeat(itemIndent) + rest;
+      result.push(_parseSequence(state, itemIndent));
+      continue;
+    }
+    let split = _splitMapping(state, rest);
+    if (split.ok) {
+      state.lines[state.index] = " ".repeat(itemIndent) + rest;
+      result.push(_parseMapping(state, itemIndent));
+      continue;
+    }
+    state.index = state.index + 1;
+    result.push(_parseInlineValue(state, indent, rest));
+  }
+  return result;
+}
+
+fn _parseNode(state: map, indent: int): any {
+  _skipIgnorable(state);
+  if (state.error != nil || _atEnd(state)) {
+    return nil;
+  }
+  let n = _lineIndent(state, state.index);
+  if (state.error != nil) {
+    return nil;
+  }
+  if (n < indent) {
+    return nil;
+  }
+  if (n > indent) {
+    _failAt(state, state.index, n, "unexpected indentation");
+    return nil;
+  }
+  let content = state.lines[state.index][n:];
+  if (_isComplexKey(content)) {
+    _failAt(state, state.index, n, "complex keys are not supported");
+    return nil;
+  }
+  if (_isSeqEntry(content)) {
+    return _parseSequence(state, n);
+  }
+  let split = _splitMapping(state, content);
+  if (split.ok) {
+    return _parseMapping(state, n);
+  }
+  state.index = state.index + 1;
+  return _parseInlineValue(state, indent, content);
+}
+
+fn _parseAll(state: map): array {
+  let docs = [];
+  while (state.error == nil) {
+    _skipDocPrefix(state);
+    if (state.error != nil || _atEnd(state)) {
+      break;
+    }
+    let n = _lineIndent(state, state.index);
+    if (state.error != nil) {
+      break;
+    }
+    let value = _parseNode(state, n);
+    if (state.error != nil) {
+      break;
+    }
+    docs.push(value);
+    _skipIgnorable(state);
+    if (state.error != nil) {
+      break;
+    }
+    if (!_atEnd(state) && _isDocEnd(state)) {
+      state.index = state.index + 1;
+      continue;
+    }
+    if (!_atEnd(state) && _isDocStart(state)) {
+      continue;
+    }
+    if (!_atEnd(state)) {
+      _failAt(state, state.index, _lineIndent(state, state.index), "expected a document separator");
+      break;
+    }
+  }
+  return docs;
+}
+
+// --- rendering --------------------------------------------------------------
+
+fn _renderDouble(x: double): string {
+  if (x != x) {
+    return ".nan";
+  }
+  if (x > 1.7976931348623157e308) {
+    return ".inf";
+  }
+  if (x < -1.7976931348623157e308) {
+    return "-.inf";
+  }
+  let text = str(x);
+  if (text.contains(".") || text.contains("e") || text.contains("E")) {
+    return text;
+  }
+  return text + ".0";
+}
+
+fn _looksNumericText(text: string): bool {
+  let t = text.trim();
+  if (t == "") {
+    return false;
+  }
+  let asInt = _tryInt(t);
+  if (asInt.ok) {
+    return true;
+  }
+  return _looksFloat(t) || t.lower() == ".inf" || t.lower() == "+.inf" || t.lower() == "-.inf" || t.lower() == ".nan";
+}
+
+fn _isPlainSafe(text: string): bool {
+  if (text == "") {
+    return false;
+  }
+  if (text.trim() != text) {
+    return false;
+  }
+  let lower = text.lower();
+  if (lower == "null" || lower == "true" || lower == "false" || lower == ".inf" || lower == ".nan" || lower == "+.inf" || lower == "-.inf" || text == "~") {
+    return false;
+  }
+  if (_looksNumericText(text)) {
+    return false;
+  }
+  let first = text[0];
+  let forbiddenFirst = "-?:,[]{}#&*!|>'\"%@`";
+  if (forbiddenFirst.contains(first)) {
+    return false;
+  }
+  var i = 0;
+  while (i < len(text)) {
+    let c = text[i];
+    if (c == "\n" || c == "\r" || c == "\t" || ord(c) < 32) {
+      return false;
+    }
+    if (c == "[" || c == "]" || c == "{" || c == "}" || c == "," || c == "#" || c == "&" || c == "*" || c == "!" || c == "|" || c == ">" || c == "\"" || c == "'" || c == "%" || c == "@" || c == "`") {
+      return false;
+    }
+    if (c == ":" && (i + 1 >= len(text) || text[i + 1] == " ")) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn _quoteString(text: string): string {
+  var out = "";
+  for c in text {
+    if (c == "\\") {
+      out = out + "\\\\";
+    } else if (c == "\"") {
+      out = out + "\\\"";
+    } else if (c == "\n") {
+      out = out + "\\n";
+    } else if (c == "\r") {
+      out = out + "\\r";
+    } else if (c == "\t") {
+      out = out + "\\t";
+    } else if (ord(c) < 32) {
+      let code = ord(c);
+      let hex = "0123456789abcdef";
+      out = out + "\\x" + hex[code / 16] + hex[code % 16];
+    } else {
+      out = out + c;
+    }
+  }
+  return "\"" + out + "\"";
+}
+
+fn _renderScalar(value: any): string {
+  let t = type(value);
+  if (value == nil) {
+    return "null";
+  }
+  if (t == "bool") {
+    return value ? "true" : "false";
+  }
+  if (t == "int") {
+    return str(value);
+  }
+  if (t == "double" || t == "float") {
+    return _renderDouble(value);
+  }
+  if (t == "string") {
+    if (_isPlainSafe(value)) {
+      return value;
+    }
+    return _quoteString(value);
+  }
+  return _quoteString(str(value));
+}
+
+fn _isScalar(value: any): bool {
+  let t = type(value);
+  return value == nil || t == "bool" || t == "int" || t == "double" || t == "float" || t == "string";
+}
+
+fn _renderNode(value: any, indent: int, lines: array): void {
+  let prefix = " ".repeat(indent);
+  let t = type(value);
+  if (_isScalar(value)) {
+    lines.push(prefix + _renderScalar(value));
+    return;
+  }
+  if (t == "array") {
+    if (len(value) == 0) {
+      lines.push(prefix + "[]");
+      return;
+    }
+    for item in value {
+      if (_isScalar(item)) {
+        lines.push(prefix + "- " + _renderScalar(item));
+      } else if ((type(item) == "array" && len(item) == 0) || (type(item) == "map" && len(item) == 0)) {
+        lines.push(prefix + "- " + (type(item) == "array" ? "[]" : "{}"));
+      } else {
+        lines.push(prefix + "-");
+        _renderNode(item, indent + 2, lines);
+      }
+    }
+    return;
+  }
+  if (t == "map") {
+    if (len(value) == 0) {
+      lines.push(prefix + "{}");
+      return;
+    }
+    for key in value.keys() {
+      let child = value[key];
+      let renderedKey = _isPlainSafe(key) ? key : _quoteString(key);
+      if (_isScalar(child)) {
+        lines.push(prefix + renderedKey + ": " + _renderScalar(child));
+      } else if ((type(child) == "array" && len(child) == 0) || (type(child) == "map" && len(child) == 0)) {
+        lines.push(prefix + renderedKey + ": " + (type(child) == "array" ? "[]" : "{}"));
+      } else {
+        lines.push(prefix + renderedKey + ":");
+        _renderNode(child, indent + 2, lines);
+      }
+    }
+    return;
+  }
+  lines.push(prefix + _quoteString(str(value)));
+}
+
+// --- public -----------------------------------------------------------------
+
+// Parses the first document of `text`; an invalid stream raises.
+/** Parses the first YAML document; an invalid document raises. */
+@MustUse
+fn parse(text: any): any {
+  if (type(text) != "string") {
+    panic("std.yaml: expected a string, got '" + type(text) + "'");
+  }
+  let result = tryParse(text);
+  if (!result.ok) {
+    panic("std.yaml: " + result.error);
+  }
+  return result.value;
+}
+
+// Parses every document of a `---`-separated stream.
+/** Parses every document of a YAML stream; an invalid stream raises. */
+@MustUse
+fn parseAll(text: any): array {
+  if (type(text) != "string") {
+    panic("std.yaml: expected a string, got '" + type(text) + "'");
+  }
+  let result = tryParseAll(text);
+  if (!result.ok) {
+    panic("std.yaml: " + result.error);
+  }
+  return result.values;
+}
+
+// Parses without raising: `{ok, value, error}`; `value` is nil for an empty
+// stream and `error` is the reason text on failure (or nil).
+/** Returns `{ok, value, error}` instead of raising on a bad document. */
+@MustUse
+fn tryParse(text: any): map {
+  if (type(text) != "string") {
+    return {ok: false, value: nil, error: "expected a string, got '" + type(text) + "'"};
+  }
+  let state = _newState(text);
+  let docs = _parseAll(state);
+  if (state.error != nil) {
+    return {ok: false, value: nil, error: state.error};
+  }
+  if (len(docs) == 0) {
+    return {ok: true, value: nil, error: nil};
+  }
+  return {ok: true, value: docs[0], error: nil};
+}
+
+// Parses every document without raising: `{ok, values, error}`.
+/** Returns `{ok, values, error}` for a whole YAML stream. */
+@MustUse
+fn tryParseAll(text: any): map {
+  if (type(text) != "string") {
+    return {ok: false, values: nil, error: "expected a string, got '" + type(text) + "'"};
+  }
+  let state = _newState(text);
+  let docs = _parseAll(state);
+  if (state.error != nil) {
+    return {ok: false, values: nil, error: state.error};
+  }
+  return {ok: true, values: docs, error: nil};
+}
+
+// True when `text` is a complete, well-formed YAML stream.
+/** True when `text` is a valid YAML stream. */
+@MustUse
+fn isValid(text: any): bool {
+  let result = tryParseAll(text);
+  return result.ok;
+}
+
+// Renders `value` as one YAML document, newline-terminated.
+/** Renders a value as a YAML document. */
+@MustUse
+fn render(value: any): string {
+  let lines = [];
+  _renderNode(value, 0, lines);
+  return lines.join("\n") + "\n";
+}
+
+// Renders a stream, one `---` marker per document.
+/** Renders several values as a multi-document YAML stream. */
+@MustUse
+fn renderAll(values: array): string {
+  var out = "";
+  for value in values {
+    out = out + "---\n" + render(value);
+  }
+  return out;
+}

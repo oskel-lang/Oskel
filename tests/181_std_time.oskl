@@ -1,0 +1,168 @@
+// std.time: durations, constructors, arithmetic, human and ISO 8601 forms,
+// parsing, the monotonic clock and the stopwatch.
+//
+// The module is pure Oskel over the portable primitive surface, so every
+// expected value here must hold on the development VM, under `oskel build` and
+// on WebAssembly (see `tests/native_build_time.oskl`).
+
+import std.time;
+import std.time.*;
+import std.time as tm;
+import { Duration, Stopwatch, seconds, parse } from std.time;
+
+// --- constructors and conversions ------------------------------------------
+
+assertEq(milliseconds(1500).inMilliseconds(), 1500);
+assertEq(seconds(2).inMilliseconds(), 2000);
+assertEq(minutes(2).inMilliseconds(), 120000);
+assertEq(hours(2).inMilliseconds(), 7200000);
+assertEq(days(2).inMilliseconds(), 172800000);
+assertEq(weeks(2).inMilliseconds(), 1209600000);
+assertEq(fromSeconds(1.5).inMilliseconds(), 1500);
+assertEq(fromMinutes(1.5).inMilliseconds(), 90000);
+assertEq(fromHours(0.5).inMilliseconds(), 1800000);
+assertEq(fromDays(0.5).inMilliseconds(), 43200000);
+assertEq(fromWeeks(0.5).inMilliseconds(), 302400000);
+assertEq(zero().isZero(), true);
+assertEq(zero().isNegative(), false);
+
+let d = seconds(90);
+assertEq(d.inMilliseconds(), 90000);
+assertEq(d.inSeconds(), 90.0);
+assertEq(d.inMinutes(), 1.5);
+assertEq(d.wholeSeconds(), 90);
+assertEq(d.wholeMinutes(), 1);
+assertEq(d.wholeHours(), 0);
+assertEq(d.wholeDays(), 0);
+assertEq(minutes(90).inHours(), 1.5);
+assertEq(hours(36).inDays(), 1.5);
+
+// --- arithmetic -------------------------------------------------------------
+
+assertEq(seconds(2).plus(milliseconds(500)).inMilliseconds(), 2500);
+assertEq(seconds(2).minus(milliseconds(500)).inMilliseconds(), 1500);
+assertEq(seconds(2).times(1.5).inMilliseconds(), 3000);
+assertEq(seconds(3).dividedBy(2.0).inMilliseconds(), 1500);
+assertEq(seconds(2).negated().inMilliseconds(), -2000);
+assertEq(seconds(2).negated().abs().inMilliseconds(), 2000);
+assertEq(seconds(2).compare(seconds(3)), -1);
+assertEq(seconds(2).compare(seconds(2)), 0);
+assertEq(seconds(3).compare(seconds(2)), 1);
+assertEq(seconds(2).equals(milliseconds(2000)), true);
+assertEq(seconds(2).equals(milliseconds(2001)), false);
+assertEq(seconds(2).isZero(), false);
+assertEq(seconds(2).isNegative(), false);
+assertEq(seconds(2).negated().isNegative(), true);
+
+// A Duration is a value: an operation answers a new one.
+let original = seconds(1);
+let doubled = original.plus(seconds(1));
+assertEq(original.inMilliseconds(), 1000);
+assertEq(doubled.inMilliseconds(), 2000);
+
+// --- human and ISO 8601 forms ----------------------------------------------
+
+assertEq(zero().toString(), "0ms");
+assertEq(milliseconds(500).toString(), "500ms");
+assertEq(seconds(1).toString(), "1s");
+assertEq(seconds(90).toString(), "1m 30s");
+assertEq(milliseconds(90061001).toString(), "1d 1h 1m 1s 1ms");
+assertEq(seconds(2).negated().toString(), "-2s");
+assertEq(milliseconds(-1500).toString(), "-1s 500ms");
+
+assertEq(seconds(2).iso(), "PT2S");
+assertEq(milliseconds(500).iso(), "PT0.5S");
+assertEq(milliseconds(50).iso(), "PT0.05S");
+assertEq(milliseconds(5).iso(), "PT0.005S");
+assertEq(milliseconds(1).iso(), "PT0.001S");
+assertEq(hours(36).iso(), "P1DT12H");
+assertEq(days(1).iso(), "P1D");
+assertEq(seconds(2).negated().iso(), "-PT2S");
+assertEq(milliseconds(90061001).iso(), "P1DT1H1M1.001S");
+
+// --- parsing ----------------------------------------------------------------
+
+assertEq(parse("1h30m").inMilliseconds(), 5400000);
+assertEq(parse("2.5s").inMilliseconds(), 2500);
+assertEq(parse("500ms").inMilliseconds(), 500);
+assertEq(parse("1d 2h 3m 4s 5ms").inMilliseconds(), 93784005);
+assertEq(parse("-1h").inMilliseconds(), -3600000);
+assertEq(parse("+1h").inMilliseconds(), 3600000);
+assertEq(parse("0").inMilliseconds(), 0);
+assertEq(parse("P1DT2H3M4.5S").inMilliseconds(), 93784500);
+assertEq(parse("PT0.5S").inMilliseconds(), 500);
+assertEq(parse("P2W").inMilliseconds(), 1209600000);
+assertEq(parse("2w").inMilliseconds(), 1209600000);
+assertEq(parse("-P1D").inMilliseconds(), -86400000);
+assertEq(parse("p1d").inMilliseconds(), 86400000);
+assertEq(parse("P1D").inMilliseconds(), 86400000);
+
+assertEq(isValid("1h30m"), true);
+assertEq(isValid("P1DT2H"), true);
+assertEq(isValid(""), false);
+assertEq(isValid("abc"), false);
+assertEq(isValid("1"), false);
+assertEq(isValid("1x"), false);
+assertEq(isValid("P1Y"), false);
+assertEq(isValid("PT"), false);
+assertEq(isValid("P1D2H"), false);
+assertEq(isValid("1..5s"), false);
+
+let empty = tryParse("");
+assertEq(empty.ok, false);
+assertEq(empty.error, "empty duration");
+assertEq(tryParse("abc").error, "expected a number");
+assertEq(tryParse("1").error, "expected a unit after the number");
+assertEq(tryParse("1x").error, "unknown duration unit 'x'");
+assertEq(tryParse("P1Y").error, "years and months are not durations; use days or weeks");
+assertEq(tryParse("PT").error, "expected a duration after 'P'");
+assertEq(tryParse("P1D2H").error, "unknown ISO 8601 date unit 'h'");
+assertEq(tryParse("1..5s").error, "expected a digit after '.'");
+
+// `parse` raises with the module prefix; `tryParse` is the non-raising form.
+let failed = pcall(() => parse("nope"));
+assertEq(failed.ok, false);
+assertEq(failed.error.message, "std.time: expected a number");
+
+// --- clocks and stopwatch ---------------------------------------------------
+
+assertEq(epochSeconds() > 0, true);
+assertEq(epochMillis() >= epochSeconds() * 1000, true);
+assertEq(monotonicSeconds() >= 0.0, true);
+assertEq(since(monotonicSeconds()).isNegative(), false);
+
+let measured = measure(() => {
+  var i = 0;
+  while (i < 100000) {
+    i = i + 1;
+  }
+});
+assertEq(measured.isNegative(), false);
+
+let watch = Stopwatch();
+assertEq(watch.isRunning(), false);
+assertEq(watch.elapsedMilliseconds(), 0);
+assertEq(watch.elapsed().isZero(), true);
+assertEq(watch.start().isRunning(), true);
+assertEq(watch.start().isRunning(), true);
+assertEq(watch.elapsedMilliseconds() >= 0, true);
+assertEq(watch.lap().isNegative(), false);
+assertEq(watch.stop().isRunning(), false);
+let stopped = watch.elapsedMilliseconds();
+assertEq(stopped >= 0, true);
+assertEq(watch.stop().isRunning(), false);
+assertEq(watch.reset().isRunning(), false);
+assertEq(watch.elapsedMilliseconds(), 0);
+assertEq(watch.restart().isRunning(), true);
+assertEq(watch.stop().isRunning(), false);
+
+// A stopped watch's lap is its total elapsed time, and leaves it stopped.
+let stoppedLap = watch.lap();
+assertEq(stoppedLap.inMilliseconds(), watch.elapsedMilliseconds());
+assertEq(watch.isRunning(), false);
+
+// --- qualified and aliased imports -----------------------------------------
+
+assertEq(tm.seconds(3).inMilliseconds(), 3000);
+assertEq(std.time.seconds(4).inMilliseconds(), 4000);
+assertEq(seconds(5).inMilliseconds(), 5000);
