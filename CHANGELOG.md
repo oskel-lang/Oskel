@@ -22,7 +22,9 @@ may change between minor versions.
   argument to a `double` parameter withdraws that position, because the scalar
   entry takes bare payloads and would read the integer as a bit pattern; the
   result keeps the tag its body produced, because a signature is a hint and not
-  a conversion. The
+  a conversion. The parameter proof is applied before the IR's own type proof,
+  so an argument the body computes -- `fib(n - 1)`, `f(a * b)` -- reaches the
+  scalar entry too: `fib(30)` 14.2 -> 12.1 ms in the same build. The
   AOT IR emitter, the default backend, takes the direct call and the scalar
   entry off that proof: `fib(30)` goes from 20.4 to 14.2 ms in the same build,
   ahead of the bytecode emitter's 15.9 ms for the first time. The program's

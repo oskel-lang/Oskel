@@ -1673,31 +1673,41 @@ compiler-injected prelude; it is not a user surface. A lambda keeps inferring
 its parameters from context.
 
 Order of the remaining work (BACKLOG items 42 and 43): the first consumer of the
-declared types landed, and it is the all-`int` shape. `provenIntParams` in
-`src/frontend/native/lower.cpp` is a **greatest fixed point over the whole
-chunk** -- the function's global is written once, every read of it is a `CALL`
-callee (`directCalls`), and at each site the argument is a slot `slotTypes`
-proves `int` -- so `fib(n - 1)` is an `int` once `n` is, and a recursive function
-proves itself. Its result is the only thing that may seed a parameter as `Int`
-(`slotTypes(proto, globals, provenParams)`); the annotation alone never does,
-because a call through a value is checked by no engine, and trusting the
-annotation there is a mis-compile. The mask is per parameter, and a function
-read as a value (`let g = f`), called with an `any` or declaring a `double`
-position proves nothing. `lower_test.testProvenIntParameters` asks the
+declared types landed, and it is the scalar shape -- `int` and `double`.
+`provenScalarParams` in `src/frontend/native/lower.cpp` is a **greatest fixed
+point over the whole chunk** -- the function's global is written once, every
+read of it is a `CALL` callee (`directCalls`), and at each site the argument is a
+slot `slotTypes` proves holds that exact type -- so `fib(n - 1)` is an `int` once
+`n` is, and a recursive function proves itself. Its result is the only thing that
+may seed a parameter (`slotTypes(proto, globals, provenParams)`); the annotation
+alone never does, because a call through a value is checked by no engine, and
+trusting the annotation there is a mis-compile. The answer is one `SlotTy` per
+position, not a bitmask, because the scalar entry hands the callee a **bare
+payload**: an `int` in a `double` slot is read as a bit pattern. A function read
+as a value (`let g = f`) or called with an `any` proves nothing in that
+position. `lower_test.testProvenScalarParameters` asks the
 `provenParamProtos`/`scalarEntryCalls` counters, because the fast path is
-invisible in behaviour. A proven parameter is `Type::Int` for every analysis
-downstream, so each one has to be checked against the way the value is
-*written*: the prologue binds a parameter into its **slot**, which is why
-`planBlockRegisters` never gives a `Param` a register home -- homing one read a
-stale register and printed `4 372 288` for `2 + 3`, and the fixture's
-single-site literal call is what catches it. Measured on `fib(30)` in one
-Release build: 20.4 -> 14.2
-ms with the proof (the bytecode emitter emits 15.9 ms for the same source), and
-the window staging that only a dispatch needs is gone from the direct and scalar
-paths. Remaining: an unboxed prologue for the signatures the
-all-`int` scalar entry does not cover, a body that keeps its `int` locals in
-registers, then the rule for locals itself (item 43b) and the "no silent
-dynamic" mode (item 43c).
+invisible in behaviour. Two rules keep the tags right, and each was a
+mis-compile first: the scalar prologue tags a parameter from its
+**declaration** (a `double` position whose proof another site withdrew arrived
+tagged `int`, so `9.0 * 0.5` was an integer multiply), and the caller stores the
+callee's own `rax:rdx` rather than tagging the result from the declaration -- a
+signature is a hint, not a conversion, so `fn widen(x: int): double { return x;
+}` answers the `int` `4` and the declared tag made it the subnormal `2e-323`. A
+proven parameter is `Type::Int`/`Type::Double` for every analysis downstream, so
+each one has to be checked against the way the value is *written*: the prologue
+binds a parameter into its **slot**, which is why `planBlockRegisters` never
+gives a `Param` a register home -- homing one read a stale register and printed
+`4 372 288` for `2 + 3`, and the fixture's single-site literal call is what
+catches it. The proof is applied **before** `ir::refineTypes`, so the IR's own
+`int`/`double` proof reaches the body: `fib(n - 1)` and `f(a * b)` take the
+scalar entry, where before them every argument the body computed staged a
+window. Measured on `fib(30)`, one Release build, best of 21: 20.4 -> 12.1 ms
+(the bytecode emitter emits 15.8 ms for the same source), and the window staging
+that only a dispatch needs is gone from the direct and scalar paths. Remaining:
+an unboxed prologue for the signatures the scalar entry does not cover, a body
+that keeps its `int` locals in registers, then the rule for locals itself (item
+43b) and the "no silent dynamic" mode (item 43c).
 
 ## Benchmarks
 
@@ -2527,13 +2537,14 @@ dynamic" mode (item 43c).
   and exit 65, never a mis-compiled image.
 - **The `Call` row consumes the declared contract.** A call whose callee is the
   `LoadGlobal` of a function the chunk assigns exactly once reaches the callee's
-  own entry instead of `oskel_call` (PHASE 14.4), and an all-`int` signature has
-  a scalar entry that takes the payloads in registers (14.5) -- both through the
-  same `directCalls` table and `protoScalarEntry` the bytecode emitter uses, so
-  the default emitter never leaves a win on the table. The `int` proof is the
-  IR's own: `refineTypes` marks a value `Int` only when its definition proves
-  it, and `provenIntParams` adds the parameter the chunk proves (BACKLOG item
-  42c). The scalar branch stages no window at all; the ordinary one stages the
+  own entry instead of `oskel_call` (PHASE 14.4), and an all-scalar signature
+  has a scalar entry that takes the payloads in registers (14.5) -- both through
+  the same `directCalls` table and `protoScalarEntry` the bytecode emitter uses,
+  so the default emitter never leaves a win on the table. The `int`/`double`
+  proof is the IR's own: `refineTypes` marks a value `Int` or `Double` only when
+  its definition proves it, and `provenScalarParams` adds the parameter the
+  chunk proves -- applied **before** `refineTypes`, so the proof reaches the
+  body (BACKLOG item 42c). The scalar branch stages no window at all; the ordinary one stages the
   same window `oskel_call` would have built and hands the closure in `rdx` for
   the upvalues. Both read their operands with `slotOf`, which is sound only
   because a block holding an `Op::Call` fails `blockKeepsRegisters` -- a

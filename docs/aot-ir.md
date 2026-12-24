@@ -235,7 +235,7 @@ observable behaviour.
 | whole-function register allocation | `RegisterPlan`, `PromotedLoop`, `planBlockRegisters` | **started** (§12.6): the block half -- a proven `int`/`bool` in one caller-saved register while its block emits no call, which is `arith` 95.9 -> 55.9 ms; a whole-function allocator still needs the `Home` seam and spilling, and §12.5's two-slot homes stay parked |
 | LICM | — | **started** (§12.3): the operand-free half -- a constant or a global read moves into the loop's preheader (`arith` 132.8 -> 98.0 ms). An invariant *computation*, a member read and a tag check need the operands hoisted first, so they are the next round |
 | tag-check elimination | `provenInt` per operand pair | **done** for `int` (§12.4): an operand pair the proof types reaches the inline body without its tag compares |
-| unboxed `double` parameters | `provenScalarParams` | the scalar entry carries a `double` as its bit pattern, so a proven `double` position is a fast-path call. The IR's own per-site check (`refineTypes`) proves a `const.double` and a proven parameter, not yet an arithmetic result, so `f(a * b)` takes the ordinary entry until the IR grows a `Double` proof -- behaviour is identical either way |
+| unboxed `double` parameters | `provenScalarParams` | **done**: the scalar entry carries a `double` as its bit pattern, and `refineTypes` proves `Int` and `Double` -- the `int` fixed point first, then a `double` one for what it left `Dyn`, so the two cannot disagree. The parameter proof is applied *before* it, so a recursive call and a call with an arithmetic argument (`f(a * b)`, `fib(n - 1)`) reach the scalar entry |
 | promotion-slot homes | `PromotedLoop`'s register file | `planSlotHomes` answers which two slots could live in `rbx`/`r12`; the emitter does not use it yet -- measured, it loses once §12.3 hoists (§12.5) |
 | concat chain formation | `concatChains` | one `oskel_concat_parts` allocation |
 | arena loop scopes | `arenaLoopIsEligible` | same three rules |
@@ -418,7 +418,9 @@ it, and it never widens one:
 | `const.int`, `const.bool`, `const.nil`, `const.double`, `const.str` | the lift's own answer, kept |
 | `move v`, `phi` of one type | the operand's, when every operand agrees |
 | `bin` `+ - * / % & \| ^ << >>` of two `int` | `int` (`pow` answers a double, so it is not) |
+| `bin` `+ - * / %` (and `pow`) of two `double` | `double`; the bitwise operators and the shifts have no `double` form |
 | `un` `-`/`~` of an `int` | `int`; `!` is always `bool` |
+| `un` `-` of a `double` | `double` |
 | `cmp` | `bool` |
 | `load` through a promotion slot | the slot's type |
 
@@ -430,6 +432,13 @@ it has at least one store and *every* value stored through it is `int` under the
 current answers. Each round can only withdraw a proof, so the loop settles; a
 slot that holds a string, a `nil` from the entry's materialization, or anything
 else ends up `Dyn` and keeps its frame slot.
+
+`double` is the same analysis run a second time, on what the `int` pass left
+`Dyn` and over the slots the `int` pass did not take, so a `double` accumulator
+(`x = x * 2.0`) proves itself exactly as an `int` one does and the two answers
+can never disagree about a value. The order matters: the `int` answer is the one
+the inline arithmetic and the promoted loops read, so it is computed first and
+kept byte for byte.
 
 **A proof, not a hint.** The table is a property of the value, so an emitter may
 specialize on it: `bin` and `cmp` take `emitIntArith`/`emitIntCompare`'s

@@ -7525,12 +7525,13 @@ const ir::Function& ProgramImage::irFunctionOf(const Bytecode& fn) {
     ir::promote(module);
     ir::optimize(module);
     ir::demotePhis(module);
-    ir::refineTypes(module);
     // The proof `refineTypes` cannot reach: a parameter is `Dyn` because its
     // annotation is a hint, and it becomes `Int` or `Double` only when every
     // call site in the chunk passes a proven value of that exact type (BACKLOG
-    // item 42c). Typing it here feeds every analysis downstream -- the block
-    // register plan, the promoted loops and the scalar entry.
+    // item 42c). It is applied **before** `refineTypes`, so the proof reaches
+    // the body -- `n - 1` on a proven `int` is an `int`, `x * 2.0` on a proven
+    // `double` is a `double` -- which is what lets a recursive call and a call
+    // with an arithmetic argument take the scalar entry.
     const auto proven = provenParams.find(&fn);
     if (proven != provenParams.end() && !module.functions.empty()) {
       ir::Function& lifted = module.functions.front();
@@ -7544,6 +7545,7 @@ const ir::Function& ProgramImage::irFunctionOf(const Bytecode& fn) {
         }
       }
     }
+    ir::refineTypes(module);
     ir::verify(module);
   } catch (const ir::IrError& error) {
     // The lift or a pass found something the IR cannot express. It is a

@@ -1120,7 +1120,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     arrived tagged `int`, so `9.0 * 0.5` was an integer multiply) whenever
     another site of the same function withdrew the proof, which is what
     `native_build_proven_params` pins with `halve(3)` and an `any`-typed
-    `plusOne(looseDouble)`. The result has the same rule in the other
+    `plusOne(looseDouble)`. The IR's own proof (`refineTypes`) reaches the
+    scalar entry too now: the parameter proof is applied **before** it, so
+    `fib(n - 1)` and `f(a * b)` are typed in the body and take the entry, where
+    before them every argument the body computed staged a window -- `fib(30)`
+    14.2 -> 12.1 ms on the same build, best of 21, against the bytecode
+    emitter's 15.8. The result has the same rule in the other
     direction: the body's `RETURN` already publishes `rax:rdx` with its tag, so
     the caller stores that pair instead of tagging it from the declaration. A
     signature is a hint, not a conversion -- `fn widen(x: int): double { return

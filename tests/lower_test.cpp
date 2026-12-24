@@ -165,6 +165,22 @@ static void testProvenScalarParameters() {
       "print(mix(2, 1.5));\n");
   check(mixed.provenParamProtos == 1, "a mixed `int`/`double` signature is a scalar candidate");
   check(mixed.scalarEntryCalls > 0, "a mixed signature with matching arguments takes the entry");
+
+  // The emitter's own type proof reaches an argument computed in the body, not
+  // only a constant: a `double` arithmetic result and a recursive `int` both
+  // take the scalar entry. They used to stay `Dyn` in the IR, so the call
+  // staged a window for a value the proof already knew.
+  const LoweredChunk computed =
+      lowerSource("fn d(x: double): double {\n  return x * 2.0;\n}\nprint(d(1.5 * 2.0));\n");
+  check(computed.provenParamProtos == 1, "an arithmetic `double` argument proves the position");
+  check(computed.scalarEntryCalls == 1, "an arithmetic argument reaches the scalar entry");
+
+  const LoweredChunk recursive = lowerSource(
+      "fn fact(n: int): int {\n  if (n <= 1) {\n    return 1;\n  }\n"
+      "  return n * fact(n - 1);\n}\nprint(fact(5));\n");
+  check(recursive.provenParamProtos == 1, "a recursive function proves its parameter");
+  check(recursive.scalarEntryCalls >= 2,
+        "a recursive call with an arithmetic argument takes the entry");
 }
 
 static void testDiagnosticsAreOptIn() {
