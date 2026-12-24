@@ -782,6 +782,19 @@ the ones that only ever had a one-line record.
    line and column. `tests/lexer_test.cpp` pins every shape and the position;
    an escaped `\xFF` stays valid because it is not a source byte.
 
+4. **[P2]** `readEscape` for `\xHH` did not validate the byte in UTF-8. A
+   `\xHH` escape is a **raw byte**, not a code point, so a byte that does not
+   form a valid sequence (`"\xFF"`) is legal and kept as that byte: the source
+   is validated (item 5), the bytes an escape names are not, because that is
+   how a program builds binary data. `docs/language.md` §2.4 states the rule
+   with the `"\xC3\xA9"` and `"\xFF"` shapes.
+
+8. **[P3]** `operatorToken` did not handle `....`: the lexer matched `...` and
+   left a stray `.`, so the parser reported a token the program never wrote.
+   A run of four or more dots is now
+   `'....' is not an operator; use '...' for a variadic parameter and '..'/'..='
+   for a range`, pinned by `tests/errors/four_dots.oskl`.
+
 ### 16. ELF and PE emitters (`src/frontend/native/elf.cpp`, `src/frontend/native/pe.cpp`)
 
 4. **[P2]** `buildStaticPe` took an `rdata` block it never used (the
@@ -1176,6 +1189,10 @@ numbers are stable and never reused.
   FFI/loader, `errno` and sockets stay out by design. (closed).
 - #49 — The AOT arena reclaims: the frame rewind, the implicit loop mark, `arenaMark()`/`arenaRelease()` behind `std.mem.scoped` and a mark-and-sweep collector on every target (1.08 GB -> ~10 MB on a 1M-line scan); design record in `docs/phase14-arena-design.md`. (closed).
 - #66 — An arm64 image that read `pcall` faulted at the end of the program: the handler record lived in `x23` across `oskel_call`, which preserves only `x29`/`x30`, so `free` released a stale pointer; it is reloaded from its frame slot now. (closed).
+- #47 — An undefined global is a build error under `oskel build` and a
+  catchable runtime error in the VM; the difference is documented in
+  `docs/language.md` §16 and `docs/architecture.md` and is kept so a
+  misspelled builtin fails the build. (decision).
 - #68 — Lowering `native_build_ui.oskl` took 35 s: `CodeGen::bind` rescanned every pending fixup (now a per-label chain) and `checkedGlobalReads` kept a string set per instruction (now a bitset); 35 847 ms -> 1 722 ms with a byte-identical object. (closed).
 - #50 — Non-string map *method* keys: the arm64 `member_get`/`bound_call` pair landed and a map method takes the x86-64/WebAssembly type-tagged key (`m.has(1)` is false for the key `"1"`, and `m[1]` still canonicalises), compared with the VM in `native_build_arm64`. (closed).
 - #56 — The arm64 backend's bound-method surface: `member_get`/`bound_call` over `native/methods.h` bind every array, map, string and range method, as a value and fused, so `sort`/`sorted`/`sum`, the string accessors the fast path skips and the tagged map keys all answer the VM's values; the struct/callback/variadic thunk is the remaining gap. (closed).
@@ -1234,6 +1251,21 @@ numbers are stable and never reused.
 
 - #1 — `normalizeNewlines` rewrites the whole source before lexing, so `col` counts the normalized source, not the original (`\r\n` is 2 bytes but 1 column). (not a bug).
 - #3 — `readEscape` for `\uXXXX` does not handle surrogates (`\uD800` becomes invalid UTF-8). (closed).
+- #4 — `readEscape` for `\xHH` did not validate the byte in UTF-8; a `\xHH` is a raw byte by design, and `docs/language.md` §2.4 says so. (decision).
+- #8 — `operatorToken` did not handle `....`; the lexer now rejects the run with a message naming `...`, `..` and `..=`. (closed).
+
+### 12. Builtins (`src/runtime/builtins.cpp`)
+
+1. **[P3]** `random`/`seed` share one generator per process, so two programs in
+   one process share state. Documented rather than changed: `docs/language.md`
+   §12.5 says the generator is one engine per process and that separate streams
+   need separate processes. The engine is `std::mt19937_64`, whose stream the
+   standard specifies; the reduction is a stated formula in `builtins.cpp`, so
+   it matches the AOT backend bit for bit.
+
+### 12. Builtins (`src/runtime/builtins.cpp`)
+
+- #1 — `random`/`seed` share one generator per process; documented in `docs/language.md` §12.5 rather than changed. (decision).
 
 ### 13. Ops (`src/runtime/ops.cpp`)
 

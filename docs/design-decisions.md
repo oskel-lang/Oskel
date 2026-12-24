@@ -81,6 +81,7 @@ VM and the AOT/WASM/arm64 backends. Every entry names the phase that lands it.
 | D34 | `try`/`catch` have a double role | Accept: they are operators, not statements | 5 | Accepted |
 | D35 | `Future.catch(cb)` shares the `catch` keyword | Correct: add `onError`, deprecate `catch` | 5 | Planned |
 | D36 | `!!` is only a postfix operator | Accept; `!!x` is not double negation | 5 | Accepted |
+| D37 | A top-level `fn main` runs automatically | Accept: dual model, a script without one still runs | 6 | Landed |
 
 ## Accepted decisions
 
@@ -239,6 +240,27 @@ so `!!x` is not double negation; `!(!x)` is. A language that reads `!!` as two
 bangs in prefix position and one token in postfix position is a trap for both
 the reader and the lexer, and the double-negation spelling is rare enough that
 `!(!x)` costs nothing. Documented in §5.8.1.
+
+### D37 — The entry point is a dual model, not C's `main`
+
+A file with a top-level `fn main` calls it automatically after its top-level
+statements; a file without one is a script and runs as written. Neither style
+wins, because both are already in the corpus: a program that declares `main`
+and calls it explicitly must keep working, and a script that never declared one
+must not start requiring it. The call is emitted by the compiler as an ordinary
+`main()` (with `args()` when the declaration takes an array), so the VM, the
+AOT backend and WebAssembly agree by construction and no engine knows about an
+entry point.
+
+The automatic call is skipped in four cases, each with a reason: a top-level
+expression reads or calls `main` (an explicit call must not run twice), a
+top-level binding shadows the name (the call would target a non-callable
+value), the file has `@Test` functions (the runner supplies the entry point),
+and the build is a library (`--emit-object`/`--emit-shared` emit
+`oskel_module_init`, not an entry point). Only the root chunk does it: a
+module's `fn main` is an ordinary function. `native fn main`/`asm fn main` are
+a compile error when the entry point would be emitted, because there is no body
+to call. Documented in §1.1.
 
 ## Corrections
 

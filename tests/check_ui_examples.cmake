@@ -12,7 +12,7 @@ cmake_minimum_required(VERSION 3.20)
 # This check only runs the front end (`oskel -c`, which writes nothing), so it
 # needs no display and no graphics library, and it covers every host the engine
 # builds on. It is not a rendering test: the display list is pinned by
-# `tools/capture_ui_screenshots.py` and the widget parity fixtures.
+# `tools/capture_ui_screenshots` and the widget parity fixtures.
 #
 # Expects:
 #   -DOSKEL_EXE=<path to the oskel executable>

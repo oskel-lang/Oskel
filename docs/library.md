@@ -45,7 +45,9 @@ void oskel_module_init(void);
 It is idempotent and runs the module body (the top-level statements, including
 the arena and global-table setup). Every entry point calls it first, so a caller
 never has to; calling it explicitly is how a caller surfaces a module-level
-failure before the first real call.
+failure before the first real call. A library has no entry point: a top-level
+`fn main` is an ordinary function there and is not called by
+`oskel_module_init` ([language.md](language.md) §1.1).
 
 `--emit-object` requires `--mode hosted`: a freestanding image is a closed
 binary with no host and no linker, so a build that declares an `export fn` there

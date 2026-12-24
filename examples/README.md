@@ -174,9 +174,9 @@ cards, buttons and input carry rounded corners.
 
 ![Oskel Todo](ui/screenshots/todo.png)
 
-Regenerate the screenshots with `python3 tools/capture_ui_screenshots.py`
-(the default display-list renderer needs only `skia-python`; add
-`--renderer native` to capture the real window).
+Regenerate the screenshots with `cmake -P tools/capture_ui_screenshots.cmake`
+(the tool builds the UI bundle once and renders through the engine's own Skia
+backend; add `-DTOOL_ARGS="--renderer native"` to capture the real window).
 
 ```sh
 # after `cmake -P tools/prepare_ui_deps.cmake` and a CMake build
