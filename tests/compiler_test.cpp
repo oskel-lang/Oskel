@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -2759,6 +2760,79 @@ void testDeepAstDestructionDoesNotRecurse() {
 // A `TypeRef` is one of three spellings, not a bag of fields: a union's
 // alternatives are unreachable from a named type or a callback, and a callback's
 // signature is unreachable from the other two (BACKLOG §4 item 2).
+void testMapEntryIsAVariant() {
+  ExprPtr value = makeExpr(LiteralExpr{Value(1.0)}, 1, 1);
+
+  MapEntry plain = MapEntry::literal("x", value);
+  assert(!plain.isComputed());
+  assert(plain.literalKey() == "x");
+  assert(plain.keyExpr() == nullptr);
+  assert(plain.value == value);
+
+  // An empty text is still a literal key, not "no key".
+  MapEntry empty = MapEntry::literal("", value);
+  assert(!empty.isComputed() && empty.literalKey().empty());
+
+  ExprPtr key = makeExpr(VariableExpr{"k"}, 2, 3);
+  MapEntry computed = MapEntry::computed(key, value);
+  assert(computed.isComputed());
+  assert(computed.keyExpr() == key);
+  assert(computed.keyExpr()->line == 2);
+  assert(computed.literalKey().empty());
+}
+
+void testLambdaBodyIsAlwaysABlock() {
+  // An expression body is desugared into a block holding a single `return`, so
+  // the AST says "block" and no compiler path has to ask which shape it got.
+  auto program = Parser(lex("let f = x => x * 2;"), "<compiler-test>").parseProgram();
+  const auto* root = std::get_if<BlockStmt>(&program->node);
+  assert(root != nullptr && root->stmts.size() == 1);
+  const auto* let = std::get_if<LetStmt>(&root->stmts[0]->node);
+  assert(let != nullptr && let->init);
+  const auto* lambda = std::get_if<LambdaExpr>(&let->init->node);
+  assert(lambda != nullptr && lambda->body);
+  assert(lambda->body->stmts.size() == 1);
+  const auto* ret = std::get_if<ReturnStmt>(&lambda->body->stmts[0]->node);
+  assert(ret != nullptr && ret->value);
+
+  // A block body keeps its statements as written.
+  auto block =
+      Parser(lex("let g = a => { let b = a + 1; return b; };"), "<compiler-test>").parseProgram();
+  const auto* blockRoot = std::get_if<BlockStmt>(&block->node);
+  assert(blockRoot != nullptr && blockRoot->stmts.size() == 1);
+  const auto* g = std::get_if<LetStmt>(&blockRoot->stmts[0]->node);
+  assert(g != nullptr && g->init);
+  const auto* lambda2 = std::get_if<LambdaExpr>(&g->init->node);
+  assert(lambda2 != nullptr && lambda2->body && lambda2->body->stmts.size() == 2);
+  assert(std::get_if<LetStmt>(&lambda2->body->stmts[0]->node) != nullptr);
+  assert(std::get_if<ReturnStmt>(&lambda2->body->stmts[1]->node) != nullptr);
+
+  // A class method's synthesized lambda carries the method's own block, which
+  // the parser shares rather than copies.
+  auto cls = Parser(lex("class P { fn m(): int { return 1; } }"), "<compiler-test>").parseProgram();
+  bool found = false;
+  std::function<void(const std::vector<StmtPtr>&)> walk = [&](const std::vector<StmtPtr>& stmts) {
+    for (const StmtPtr& stmt : stmts) {
+      if (!stmt) continue;
+      if (const auto* inner = std::get_if<BlockStmt>(&stmt->node)) {
+        walk(inner->stmts);
+      } else if (const auto* fn = std::get_if<FnDeclStmt>(&stmt->node)) {
+        if (const auto body = asBlock(fn->body)) walk(body->stmts);
+      } else if (const auto* expr = std::get_if<ExprStmt>(&stmt->node)) {
+        const auto* assignment = expr->expr ? std::get_if<AssignExpr>(&expr->expr->node) : nullptr;
+        if (assignment == nullptr || !assignment->value) continue;
+        const auto* method = std::get_if<LambdaExpr>(&assignment->value->node);
+        if (method == nullptr || method->name != "P.m") continue;
+        found = true;
+        assert(method->body && method->body->stmts.size() == 1);
+        assert(std::get_if<ReturnStmt>(&method->body->stmts[0]->node) != nullptr);
+      }
+    }
+  };
+  walk(std::get<BlockStmt>(cls->node).stmts);
+  assert(found);
+}
+
 void testTypeRefIsAVariant() {
   TypeRef absent;
   assert(!absent.isPresent());
@@ -2905,6 +2979,8 @@ void testOverrideAnnotation() {
 }  // namespace
 
 int main() {
+  testMapEntryIsAVariant();
+  testLambdaBodyIsAlwaysABlock();
   testTypeRefIsAVariant();
   testFrameWindowsComeFromOneDerivation();
   testCaptureLivesInTheFunctionThatUsesTheVariable();

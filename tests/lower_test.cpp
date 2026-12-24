@@ -281,6 +281,50 @@ static void testFieldBuilderIsFilledInPlace() {
 // what the analysis answers and `initInlines` is what proves the emitter ran.
 // The refused shapes are the guard -- a body with an expression, a member read,
 // an undeclared field or a call must keep the call.
+// A proven `int` comparison whose only reader is the branch after it is the
+// branch itself: the IR emits `cmp; jcc` and no `bool` at all (docs/aot-ir.md
+// §12.8). Invisible in behaviour, so the counter is the observable; the bytecode
+// emitter has its own fusion, which is why the `lower_test.bytecode` entry asks
+// instead of reading a zero as a regression.
+static void testFusedCompareBranch() {
+  auto lowerSource = [](const std::string& source) {
+    auto tokens = lex(source);
+    Parser parser(std::move(tokens), "<lower-test>");
+    const Bytecode chunk = compileLoose(parser.parseProgram());
+    return lowerToX64(Target::linuxX64(), chunk, CodeGen{}, LinkMode::Freestanding, DebugSource{},
+                      false);
+  };
+  if (!irEmitterSelected()) return;
+  const LoweredChunk loop = lowerSource(
+      "fn count(n: int): int {\n"
+      "  var i = 0;\n"
+      "  while (i < n) {\n"
+      "    i = i + 1;\n"
+      "  }\n"
+      "  return i;\n"
+      "}\n"
+      "print(count(3));\n");
+  check(loop.fusedCompareBranches > 0, "a loop condition fuses into one compare and branch");
+  // The loop-carried `int` is the shape the slot homes exist for: two loads and
+  // two stores a turn without one.
+  check(loop.homedSlots > 0, "a loop-carried `int` lives in a callee-saved register");
+  const LoweredChunk doubles = lowerSource(
+      "fn count(n: double): double {\n"
+      "  var acc = 0.0;\n"
+      "  while (acc < n) {\n"
+      "    acc = acc + 1.0;\n"
+      "  }\n"
+      "  return acc;\n"
+      "}\n"
+      "print(count(3.0));\n");
+  check(doubles.homedSlots == 0, "a `double` slot stays in the frame");
+  // A comparison the body keeps as a value has a reader that is not a branch,
+  // so it still materializes the `bool`.
+  const LoweredChunk kept = lowerSource(
+      "fn f(n: int): bool {\n  let lt = n < 3;\n  return lt;\n}\nprint(f(1));\n");
+  check(kept.fusedCompareBranches == 0, "a comparison kept as a value stays a `bool`");
+}
+
 static void testConstructorWritesOutTrivialInit() {
   auto analyse = [](const std::string& source) {
     auto tokens = lex(source);
@@ -1603,6 +1647,7 @@ static void testExecCompiledCapture() {
 int main() {
   testSelfLessMethodKeepsTheTableShareable();
   testFieldBuilderIsFilledInPlace();
+  testFusedCompareBranch();
   testProvenScalarParameters();
   testConstructorWritesOutTrivialInit();
   testDiagnosticsAreOptIn();

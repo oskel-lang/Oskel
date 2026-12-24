@@ -43,8 +43,11 @@ carries no VM, no JIT and no builtins:
 
 `oskel build` is the same command through the engine: it starts `oskelc` with
 the arguments it was given and returns its exit status. `oskelc -c` writes a
-portable `.oskc` image; `oskelc app.oskc -o app` lowers it. `-pkg` (a `.oskpkg`)
-is still refused by name with exit 64.
+portable `.oskc` image; `oskelc app.oskc -o app` lowers it. `-pkg` writes a
+`.oskpkg` (a stored ZIP with a manifest, `bin/main.oskc` and the optional
+README/resources beside the source or at the project root), and
+`oskel app.oskpkg` runs its entry chunk. `oskelp package`/`pkg` builds one
+under `target/`.
 
 ## oskelld (the project's own linker)
 
@@ -117,11 +120,11 @@ skipped, and [cxxbind.md](cxxbind.md) for the C++ bridge (`bindgen --cxx`).
 
 `oskelp` is the Cargo-style project layer: a manifest (`oskel.toml`), a
 lockfile, dependency resolution (path and local-registry) and the
-`new`/`init`/`add`/`remove`/`publish`/`yank`/`update`/`outdated`/`build`/
-`run`/`check`/`test`/`bench`/`metadata` workflow. The implementation is the
-Oskel program in `tools/oskelp/src`; the engine compiles it to a hosted image,
-so the executable does not start the VM. The installed package still ships the
-source under `share/oskelp/src` for the project suite. It drives `oskel` and
+`new`/`init`/`add`/`remove`/`package`/`publish`/`yank`/`update`/`outdated`/
+`build`/`run`/`check`/`test`/`bench`/`metadata` workflow. The implementation
+is the Oskel program in `tools/oskelp/src`; the engine compiles it to a hosted
+image, so the executable does not start the VM. The installed package still
+ships the source under `share/oskelp/src` for the project suite. It drives `oskel` and
 `oskelc` as child processes, so the engine carries no project or dependency
 policy; set `$OSKEL` and `$OSKELC` when the tools are not on `PATH` (the
 test/e2e scripts do, and an installed package puts them in the same `bin`).
@@ -137,6 +140,7 @@ cd hello
 ../build/oskelp add json --version "^1.0.0"  # an explicit requirement
 ../build/oskelp run          # the VM, for the fast development loop
 ../build/oskelp build        # target/hello, the native binary
+../build/oskelp package      # target/hello-0.1.0.oskpkg, runnable by oskel
 ../build/oskelp test         # @Test functions or std.test suites under tests/
 ../build/oskelp test greets  # only tests whose file or @Test name matches
 ../build/oskelp bench        # time the programs under benches/

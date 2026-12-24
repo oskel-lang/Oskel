@@ -13,6 +13,7 @@
 
 struct Expr;
 struct Stmt;
+struct BlockStmt;
 struct Pattern;
 
 using ExprPtr = std::shared_ptr<Expr>;
@@ -326,18 +327,42 @@ struct ArrayExpr {
   std::vector<ExprPtr> elements;
 };
 
+/**
+ * One `key: value` of a map literal.
+ *
+ * A scalar key (an identifier, a string literal or a numeric/bool/nil literal)
+ * is stored as the text the runtime Map indexes by; any other key shape is an
+ * expression evaluated at run time and normalized to its canonical
+ * `toString()` form for the same reason. The alternative says which, so a
+ * computed key can no longer be read as text (or the other way round) -- the
+ * bug the two nullable fields invited.
+ */
 struct MapEntry {
-  /**
-   * Scalar map keys are stored directly in `literalKey` (the common case:
-   * identifiers, string literals and numeric literals). Any other key shape
-   * (variables, expressions) is stored in `keyExpr` and evaluated at runtime;
-   * its Value is then normalized to its canonical toString() form, because
-   * the runtime Map is a string-keyed container. Exactly one of the two is
-   * set: keyExpr == nullptr <=> literalKey holds the key.
-   */
-  std::string literalKey;
-  ExprPtr keyExpr;  // may be null
+  std::variant<std::string, ExprPtr> key;
   ExprPtr value;
+
+  static MapEntry literal(std::string key, ExprPtr value) {
+    return MapEntry{std::move(key), std::move(value)};
+  }
+  static MapEntry computed(ExprPtr key, ExprPtr value) {
+    return MapEntry{std::move(key), std::move(value)};
+  }
+
+  bool isComputed() const { return std::holds_alternative<ExprPtr>(key); }
+
+  /// The key text; empty for a computed key.
+  const std::string& literalKey() const {
+    static const std::string kNone;
+    const auto* text = std::get_if<std::string>(&key);
+    return text ? *text : kNone;
+  }
+
+  /// The key expression; null for a literal key.
+  const ExprPtr& keyExpr() const {
+    static const ExprPtr kNone;
+    const auto* expr = std::get_if<ExprPtr>(&key);
+    return expr ? *expr : kNone;
+  }
 };
 
 struct MapExpr {
@@ -598,14 +623,18 @@ struct CatchExpr {
 
 struct LambdaExpr {
   /**
-   * Always anonymous: `x => x * 2`, `(a, b) => a + b`, `() => { ... }`.
-   * Convention: `body` is always a BlockStmt. An expression-bodied lambda is
-   * desugared by the parser into a BlockStmt containing a single ReturnStmt,
-   * so evaluators only ever see statement bodies and an implicit "no return"
-   * yields nil. Named functions are declared with FnDeclStmt (`fn name() {}`).
+   * Always anonymous: `x => x * 2`, `(a, b) => a + b`, `() => { ... }`. An
+   * implicit "no return" yields nil. Named functions are declared with
+   * FnDeclStmt (`fn name() {}`).
    */
   std::vector<Param> params;
-  StmtPtr body;
+  /**
+   * Always a block: an expression body (`x => x * 2`) is desugared by the
+   * parser into a block holding a single `return`, so a compiler never has to
+   * ask which shape it got. Named functions are declared with FnDeclStmt
+   * (`fn name() {}`).
+   */
+  std::shared_ptr<BlockStmt> body;
   /**
    * Optional debug name, used only for diagnostics (a proto's name). The
    * parser sets it when it desugars a `class` method into a lambda, so a stack
@@ -1385,7 +1414,7 @@ inline void collectNodeChildren(Node& node, std::vector<ExprPtr>& exprs,
     for (ExprPtr& element : node.elements) pushChild(exprs, element);
   } else if constexpr (std::is_same_v<T, MapExpr>) {
     for (MapEntry& entry : node.entries) {
-      pushChild(exprs, entry.keyExpr);
+      if (auto* key = std::get_if<ExprPtr>(&entry.key)) pushChild(exprs, *key);
       pushChild(exprs, entry.value);
     }
   } else if constexpr (std::is_same_v<T, StructLitExpr>) {
@@ -1442,7 +1471,11 @@ inline void collectNodeChildren(Node& node, std::vector<ExprPtr>& exprs,
     pushChild(exprs, node.operand);
     pushChild(exprs, node.fallback);
   } else if constexpr (std::is_same_v<T, LambdaExpr>) {
-    pushChild(stmts, node.body);
+    // The body is a block, not a statement in a list of its own, so its
+    // statements move out here; the block itself owns nothing else.
+    if (node.body) {
+      for (StmtPtr& statement : node.body->stmts) pushChild(stmts, statement);
+    }
   } else if constexpr (std::is_same_v<T, ExprStmt>) {
     pushChild(exprs, node.expr);
   } else if constexpr (std::is_same_v<T, LetStmt>) {
@@ -1559,4 +1592,17 @@ StmtPtr makeStmt(T node, int line, int col) {
   stmt->line = line;
   stmt->col = col;
   return stmt;
+}
+
+/**
+ * The block a statement wraps, or null when the statement is not one. The
+ * aliasing constructor shares ownership with `stmt`, so the block lives exactly
+ * as long as the statement that holds it -- a class method's body can be handed
+ * to the lambda the parser synthesizes for it without a copy.
+ */
+inline std::shared_ptr<BlockStmt> asBlock(const StmtPtr& stmt) {
+  if (!stmt) return nullptr;
+  const auto* block = std::get_if<BlockStmt>(&stmt->node);
+  if (block == nullptr) return nullptr;
+  return std::shared_ptr<BlockStmt>(stmt, const_cast<BlockStmt*>(block));
 }

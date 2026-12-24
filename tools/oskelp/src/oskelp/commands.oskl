@@ -1439,6 +1439,54 @@ fn commandPublish(manifestPath: string, packageName: string, registryPath: strin
   return 0;
 }
 
+// The `.oskpkg` a package command writes when `--output` is not given: one
+// archive per package version under the workspace's (or the package's) target/.
+fn _packagePath(ws: map, package: map): string {
+  let base = ws.isWorkspace ? ws.rootDir : package.dir;
+  return path.join(path.join(base, "target"), package.name + "-" + package.version + ".oskpkg");
+}
+
+/** Builds the package's `.oskpkg` archive with the compiler. */
+fn commandPackage(manifestPath: string, output: string, packageName: string): int {
+  let prepared = _prepareProject(manifestPath, false, true, false, false);
+  if (!prepared.ok) {
+    report(prepared.error);
+    return prepared.exit;
+  }
+  let selected = workspace.selectOneMember(prepared.workspace, packageName);
+  if (!selected.ok) {
+    report(selected.error);
+    return kFailure;
+  }
+  let package = selected.value;
+  let tool = project.compiler();
+  if (!tool.ok) {
+    report(tool.error);
+    return kFailure;
+  }
+  let target = output == ""
+  ? _packagePath(prepared.workspace, package)
+  : (path.isAbsolute(output) ? path.normalize(output)
+  : path.normalize(path.join(dirs.currentDir(), output)));
+  files.makeDirs(path.dirname(target));
+  print("packaging ${package.name} ${package.version}");
+  let arguments = ["-pkg", package.entry, "-o", target];
+  let code = project.run(tool.program, arguments,
+  project.environment(package, prepared.depsDir), package.dir);
+  if (code != 0) {
+    report("the compiler exited with status ${code}");
+    return code;
+  }
+  let published = pcall(() => fsStat(target));
+  if (!published.ok) {
+    report("the compiler reported success but wrote no '${target}'");
+    return kFailure;
+  }
+  let shown = output == "" ? path.relative(prepared.workspace.rootDir, target) : output;
+  print("packaged ${shown} (${_formatSize(published.value.size)})");
+  return 0;
+}
+
 /** Marks a registry version as yanked or restores it. */
 fn commandYank(name: string, version: string, registryPath: string, undo: bool): int {
   let result = registry.yank(name, version, registryPath, undo);
