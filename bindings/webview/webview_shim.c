@@ -31,12 +31,14 @@
 // contract the window test pins, so it names the toolkit and why it is absent
 // instead of saying "unsupported".
 #if defined(_WIN32)
-#define OSKEL_WEBVIEW_UNAVAILABLE                                                              \
-  "the Windows page engine (WebView2) is not written yet (docs/BACKLOG.md \u00a720 item 74); " \
+#define OSKEL_WEBVIEW_UNAVAILABLE                                                      \
+  "the Windows page engine (WebView2) is not written yet (docs/BACKLOG.md section 20 " \
+  "item 74); "                                                                         \
   "the widget keeps its placeholder"
 #elif defined(__APPLE__)
-#define OSKEL_WEBVIEW_UNAVAILABLE                                                             \
-  "the macOS page engine (WKWebView) is not written yet (docs/BACKLOG.md \u00a720 item 74); " \
+#define OSKEL_WEBVIEW_UNAVAILABLE                                                     \
+  "the macOS page engine (WKWebView) is not written yet (docs/BACKLOG.md section 20 " \
+  "item 74); "                                                                        \
   "the widget keeps its placeholder"
 #endif
 
@@ -69,6 +71,13 @@ const char* oskel_webview_last_error(void) { return g_error; }
 #include <limits.h>
 #include <math.h>
 #include <unistd.h>
+
+// `<limits.h>` only publishes `PATH_MAX` with the POSIX extensions, so a strict
+// `-std=c11` build does not see it. The engine only needs a bound for the
+// absolute path a relative `file` source turns into.
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
 
 typedef struct GtkWidget GtkWidget;
 typedef struct GtkWindow GtkWindow;
