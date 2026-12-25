@@ -28,20 +28,30 @@ if(NOT rc EQUAL 0)
   # before it renders a page (BACKLOG item 72). The crash is not reproducible on
   # Linux, so the next run needs the macOS stack: `lldb` stops at the fault and
   # prints every frame, which is what names the emitted helper and the frame.
-  # The fault is intermittent (2/12 clean for the shape item 72 tabulates), so
-  # an `lldb` run that exits 0 means the bug did not reproduce this time, not
-  # that it is fixed: read the exit status before trusting the empty trace.
   find_program(LLDB_EXECUTABLE lldb)
   if(APPLE AND LLDB_EXECUTABLE)
     file(MAKE_DIRECTORY "${WORK_DIR}/lldb")
-    execute_process(
-      COMMAND "${LLDB_EXECUTABLE}" -b -o run -o "thread backtrace all" -o quit
-              -- "${OSKELDOC_EXE}" --out "${WORK_DIR}/lldb" std
-      WORKING_DIRECTORY "${ROOT_ABS}"
-      RESULT_VARIABLE lldb_rc OUTPUT_VARIABLE lldb_out ERROR_VARIABLE lldb_err)
+    # The fault is intermittent, so a single `lldb` run usually exits 0 and
+    # prints an empty trace, which reads like a fix. Retry until the process
+    # actually stops, and say plainly when it never does: the run then needs the
+    # runner's own report, which a crash leaves in DiagnosticReports.
+    foreach(attempt RANGE 1 5)
+      execute_process(
+        COMMAND "${LLDB_EXECUTABLE}" -b -o run -o "thread backtrace all" -o quit
+                -- "${OSKELDOC_EXE}" --out "${WORK_DIR}/lldb" std
+        WORKING_DIRECTORY "${ROOT_ABS}"
+        RESULT_VARIABLE lldb_rc OUTPUT_VARIABLE lldb_out ERROR_VARIABLE lldb_err)
+      if(lldb_out MATCHES "stop reason")
+        message(FATAL_ERROR
+          "oskeldoc --out failed (${rc}): ${err}\n"
+          "--- lldb, attempt ${attempt} of 5 ---\n${lldb_out}\n${lldb_err}")
+      endif()
+    endforeach()
     message(FATAL_ERROR
       "oskeldoc --out failed (${rc}): ${err}\n"
-      "--- lldb (${lldb_rc}) ---\n${lldb_out}\n${lldb_err}")
+      "the fault did not reproduce in 5 lldb runs (each exited 0), so it is "
+      "intermittent; the crash report is the reliable trace:\n"
+      "  tail -200 ~/Library/Logs/DiagnosticReports/oskeldoc-*.ips")
   endif()
   message(FATAL_ERROR "oskeldoc --out failed (${rc}): ${err}")
 endif()
