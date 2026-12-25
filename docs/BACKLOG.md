@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
-| 20 | Tooling and project | 0 | 0 | 4 | 1 | 34 | 5 |
-| | **Total** | **0** | **9** | **27** | **15** | **231** | **51** |
+| 20 | Tooling and project | 0 | 0 | 5 | 1 | 34 | 6 |
+| | **Total** | **0** | **9** | **28** | **15** | **231** | **52** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1871,3 +1871,31 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     and `share/*/src` can be deleted. The `macos-latest` arm64 runner keeps
     building and running the engine; it is not a reason to leave the fallback
     in place on Linux or Windows.
+
+75. **[P2] A page and the program still cannot talk to each other.** The window
+    embeds the page on Linux, Windows and macOS now, but the widget carries a
+    source and a policy and nothing else: there is no channel, so a program
+    cannot read a value out of the page or hand one in. The three pieces that
+    make the bridge Oskel's rather than a wrapper over three toolkits go
+    together. (a) An API marshalled as the **value model**, not as JSON text:
+    `nil`, `bool`, `int`, `double`, `string`, an array and a map (a class
+    instance keeping its class) crossing in both directions through one table,
+    so a program reads a page value with the code it uses on any other value and
+    `std.json` stays the module for documents rather than for IPC. (b) A
+    capability policy a checker can read: `withScripts(false)` and
+    `withSandbox(true)` are runtime fields of a command map, so `oskelv
+    --policy` refuses an image that *reaches* the engine -- its `needs` subject
+    names `Webview` -- but cannot say what a page may touch. Verifying that means
+    the policy becomes a declared surface the compiler records on the module,
+    next to the host requirements, and then a manifest subject and a policy rule
+    family beside `needs`/`extern`/`native`. (c) The page's own code in Oskel:
+    the WebAssembly backend already emits a `wasm32-freestanding-wasm` module, so
+    a `WebView` should be able to serve one through the same bridge, and a
+    program and the page it embeds stay one language. Unblocks when the
+    three-platform embedding has been stable for a release: the channel is worth
+    designing once `open`/`place`/`show`/`hide` no longer move, and (b) needs
+    (a), because what a checker verifies is the shape of the values that cross.
+    The z-order consequence of a native child view -- a page above the canvas,
+    `withVisible(false)` as the escape -- is documented in `docs/ui.md` and is
+    **not** this item: covering a page needs the compositing surface §20 item 54
+    describes, not a channel.
