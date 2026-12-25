@@ -1,0 +1,193 @@
+// Fixture for `oskel build` (tests/build_binary.cmake) and WebAssembly
+// (tests/wasm_case.cmake): the binary channel between a program and its
+// `WebView`, with no JSON in it.
+//
+// Two things are pinned here. The exact bytes of every tag, so the host side
+// has a contract to decode against and a change to the format cannot land
+// silently; and the round trip, so a value that leaves is the value that
+// arrives. `std.internal.webview_wire` is pure Oskel over `std.bytes` and
+// `std.mem`, so the VM, the native image and the module must agree byte for
+// byte.
+
+import std.bytes;
+import std.internal.webview_wire as wire;
+import std.mem;
+
+/** The message for `value`, as hexadecimal. */
+fn hex(value: any): string {
+  let buffer = wire.encode(value);
+  let text = std.bytes.hexEncode(buffer.bytes());
+  buffer.close();
+  return text;
+}
+
+/** Decodes what `wire.encode` wrote, then releases the buffer. */
+fn roundTrip(value: any): any {
+  let buffer = wire.encode(value);
+  let back = wire.decode(mem.Reader(buffer));
+  buffer.close();
+  return back;
+}
+
+/** A view over the bytes `text` spells in hexadecimal; the caller closes it. */
+fn viewOf(text: string): mem.Buffer {
+  let bytes = std.bytes.hexDecode(text);
+  let buffer = mem.Buffer(len(bytes));
+  var i = 0;
+  while (i < len(bytes)) {
+    buffer.setAt(i, bytes[i]);
+    i = i + 1;
+  }
+  return buffer;
+}
+
+/** The message `tryDecode` answers for `text`, with its buffer released. */
+fn errorOf(text: string): string {
+  let buffer = viewOf(text);
+  let result = wire.tryDecode(mem.Reader(buffer));
+  buffer.close();
+  if (result.ok) {
+    return "no error";
+  }
+  return result.error;
+}
+
+class Point {
+  x: int = 0;
+  y: int = 0;
+}
+
+fn main(): void {
+  // --- the tags, byte for byte ---------------------------------------------
+  assertEq(hex(nil), "0100");
+  assertEq(hex(false), "0101");
+  assertEq(hex(true), "0102");
+  assertEq(hex(0), "01030000000000000000");
+  assertEq(hex(42), "0103000000000000002a");
+  assertEq(hex(-1), "0103ffffffffffffffff");
+  assertEq(hex(1.5), "01043ff8000000000000");
+  assertEq(hex(-0.0), "01048000000000000000");
+  assertEq(hex(""), "010500000000");
+  assertEq(hex("hi"), "0105000000026869");
+  assertEq(hex("α"), "010500000002ceb1");
+  assertEq(hex([]), "010600000000");
+  assertEq(hex([1, nil]), "01060000000203000000000000000100");
+  assertEq(hex({}), "010700000000");
+  assertEq(hex({"a": true}), "01070000000105000000016102");
+  print("tags ok");
+
+  // --- the round trip keeps the value --------------------------------------
+  assertEq(roundTrip(nil), nil);
+  assertEq(roundTrip(true), true);
+  assertEq(roundTrip(false), false);
+  assertEq(roundTrip(0), 0);
+  assertEq(roundTrip(-1), -1);
+  assertEq(roundTrip(9223372036854775807), 9223372036854775807);
+  assertEq(roundTrip(-9223372036854775808), -9223372036854775808);
+  assertEq(roundTrip(0.5), 0.5);
+  assertEq(roundTrip(-1.25), -1.25);
+  // The value survives exactly even where `==` cannot tell it apart, which is
+  // why the encoding of the answer is compared and not only the number.
+  assertEq(hex(roundTrip(-0.0)), hex(-0.0));
+  assertEq(roundTrip(""), "");
+  assertEq(roundTrip("hi"), "hi");
+  assertEq(roundTrip("αβγ 😀"), "αβγ 😀");
+  assertEq(roundTrip([]), []);
+  assertEq(roundTrip([1, "two", 3.0, nil, true]), [1, "two", 3.0, nil, true]);
+  assertEq(roundTrip({"a": 1}), {"a": 1});
+  assertEq(roundTrip({"a": [1, {"b": "c"}], "d": nil}), {"a": [1, {"b": "c"}], "d": nil});
+  print("round trip ok");
+
+  // --- one value, one encoding --------------------------------------------
+  // A map's own order is an implementation detail; the wire sorts the keys, so
+  // two maps that differ only in insertion order are the same message.
+  assertEq(hex({"b": 1, "a": 2}), hex({"a": 2, "b": 1}));
+  assertEq(hex({"a": 2, "b": 1}), "010700000002050000000161030000000000000002050000000162030000000000000001");
+  // And encoding the decoded answer reproduces the message exactly.
+  let original = {"z": [1, 2], "a": "x", "m": {"k": false}};
+  assertEq(hex(roundTrip(original)), hex(original));
+  print("canonical ok");
+
+  // --- what a round trip does not keep, said out loud ----------------------
+  // A `float` is a widened binary64 in the engine, so the value is exact and
+  // the declared type is not.
+  assertEq(roundTrip(float(0.5)), 0.5);
+  assertEq(type(roundTrip(float(0.5))), "double");
+  // A class instance is a map at run time, and the class name is a header the
+  // wire does not carry.
+  let point = Point();
+  point.x = 3;
+  point.y = 4;
+  let back = roundTrip(point);
+  assertEq(type(back), "map");
+  assertEq(back.x, 3);
+  assertEq(back.y, 4);
+  print("degradations ok");
+
+  // --- a value the wire cannot carry is refused by name --------------------
+  let fnResult = pcall(() => wire.encode(() => 1));
+  assertEq(fnResult.ok, false);
+  assertEq(str(fnResult.error).contains("'function' is not transportable"), true);
+  let errorResult = pcall(() => wire.encode(error("boom")));
+  assertEq(errorResult.ok, false);
+  assertEq(str(errorResult.error).contains("'error' is not transportable"), true);
+  let rangeResult = pcall(() => wire.encode(1..3));
+  assertEq(rangeResult.ok, false);
+  assertEq(str(rangeResult.error).contains("'range' is not transportable"), true);
+  print("refusals ok");
+
+  // --- nesting ------------------------------------------------------------
+  var deep = nil;
+  var i = 0;
+  while (i < wire.kMaxDepth) {
+    deep = [deep];
+    i = i + 1;
+  }
+  let deepBack = roundTrip(deep);
+  assertEq(type(deepBack), "array");
+  let tooDeepResult = pcall(() => wire.encode([deep]));
+  assertEq(tooDeepResult.ok, false);
+  assertEq(str(tooDeepResult.error).contains("deeper than"), true);
+  print("nesting ok");
+
+  // --- a malformed message is an error, never a guess ---------------------
+  assertEq(errorOf(""), "webview.wire: the message is empty (at byte 0)");
+  assertEq(errorOf("02"), "webview.wire: version 2 is not 1 (at byte 0)");
+  assertEq(errorOf("0109"), "webview.wire: tag 9 is not one this version knows (at byte 1)");
+  assertEq(errorOf("0103"), "webview.wire: the message ends inside a value, 8 bytes short (at byte 2)");
+  assertEq(errorOf("01050000001061"), "webview.wire: the message ends inside a value, 15 bytes short (at byte 6)");
+  assertEq(errorOf("0107000000010100"), "webview.wire: a map key must be a string, not tag 1 (at byte 6)");
+  assertEq(errorOf("0100ff"), "webview.wire: 1 trailing bytes after the value (at byte 2)");
+  // `decode` raises what `tryDecode` answers.
+  let bad = viewOf("0109");
+  let raised = pcall(() => wire.decode(mem.Reader(bad)));
+  bad.close();
+  assertEq(raised.ok, false);
+  assertEq(str(raised.error).contains("webview.wire: tag 9"), true);
+  print("errors ok");
+
+  // --- a large message stays linear ---------------------------------------
+  let many = [];
+  var total = 0;
+  var j = 0;
+  while (j < 10000) {
+    many.push(j);
+    total = total + j;
+    j = j + 1;
+  }
+  let manyBuffer = wire.encode(many);
+  assertEq(manyBuffer.length(), 1 + 5 + 10000 * 9);
+  let manyBack = wire.decode(mem.Reader(manyBuffer));
+  manyBuffer.close();
+  assertEq(len(manyBack), 10000);
+  var sum = 0;
+  for item in manyBack {
+    sum = sum + item;
+  }
+  assertEq(sum, total);
+  print("large ok");
+
+  print("webview wire ok");
+}
+
+main();

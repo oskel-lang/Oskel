@@ -671,6 +671,64 @@ A backend with a gap says so once, on stderr
 first time a confined view is created. A program that would rather decide for
 itself asks `std.internal.webview.sandboxGaps()` before it builds the page.
 
+### The bridge channel
+
+The value model crosses the bridge as bytes, not as JSON text.
+`std.internal.webview_wire` is the contract, and it is ordinary portable Oskel
+over `std.bytes` and `std.mem`, so the VM, a compiled image and a WebAssembly
+module agree on it by construction. A message is a version byte and one value:
+
+| Tag | Value | Payload |
+| --- | --- | --- |
+| `0x00` | `nil` | none |
+| `0x01` / `0x02` | `false` / `true` | none |
+| `0x03` | `int` | eight bytes, two's complement |
+| `0x04` | `double` | an IEEE-754 binary64 |
+| `0x05` | `string` | a `u32` byte length, then that many UTF-8 bytes |
+| `0x06` | `array` | a `u32` count, then that many values |
+| `0x07` | `map` | a `u32` count, then that many key/value pairs, each key a string value |
+
+Every length and count is big-endian and a map's keys are written in sorted
+order, so one value has exactly one encoding: two messages are equal exactly when
+the values are.
+
+```text
+1 "hi"          01 05 00000002 6869
+[1, nil]        01 06 00000002 03 0000000000000001 00
+{"a": true}     01 07 00000001 05 00000001 61 02
+```
+
+The message travels in a `std.mem.Buffer`, not as a runtime `Value`: `Value` is
+the VM's in-process representation, it cannot cross an `extern "C"` boundary and
+the three engines do not share one, so the boundary is bytes. A toolkit may still
+move data between its own layers as JSON, a `GVariant` or an `NSDictionary` --
+that is how WebKit and WebView2 are built -- but it is not this contract, and no
+document is parsed on either side of it.
+
+A round trip keeps `nil`, `bool`, `int`, `double`, `string`, `array` and `map`
+identical, to the bit. It does not keep everything, and the module says so
+instead of pretending: a `float` arrives as a `double` (the engine holds one as
+a widened binary64 anyway, so the value is exact and the declared type is not), a
+class instance arrives as a plain map (the class name is a header the wire does
+not carry, and building an instance from a name is something the runtime cannot
+do yet), a `function`, `ptr`, `cstring`, `range` or `error` is refused by name,
+and an `int` past 2^53 loses precision on the JavaScript side -- the wire keeps
+all eight bytes, and a program that needs every bit sends it as a string.
+
+Decoding is total. `tryDecode` answers `{ok, value, error}` and never raises, and
+every length is checked against what the buffer still holds before it is used, so
+a malformed message cannot make the decoder allocate more than it carries. The
+errors name the byte: an empty message, a version this build does not read, an
+unknown tag, a value that ends inside the buffer, a map key that is not a string,
+trailing bytes, and nesting deeper than 64 levels.
+
+The wire is the contract the host side is written against; the functions that
+carry a message in and out of a page -- an `oskel.call`/`oskel.expose` pair over
+the three toolkits -- are the next slice, and `docs/BACKLOG.md` §20 item 75(a)
+tracks them. Until they land a program can encode and decode on its own, and the
+fixture `tests/native_build_webview_wire.oskl` pins every tag byte for byte on
+the VM, a native image and a WebAssembly module.
+
 On an installed SDK the engine loads the bundled libraries itself:
 
 ```sh
