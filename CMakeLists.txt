@@ -631,7 +631,13 @@ if(OSKEL_ENABLE_WEBVIEW)
     LIBRARY_OUTPUT_DIRECTORY "${OSKEL_UI_BUILD_DIR}"
     RUNTIME_OUTPUT_DIRECTORY "${OSKEL_UI_BUILD_DIR}"
     ARCHIVE_OUTPUT_DIRECTORY "${OSKEL_UI_BUILD_DIR}")
-  foreach(_config Debug Release RelWithDebInfo MinSizeRel)
+  # The per-config name is the upper-case spelling: a multi-config generator
+  # (Visual Studio) appends `/<CONFIG>` to an output directory whose variant
+  # property is not set, and `RUNTIME_OUTPUT_DIRECTORY_Release` is not one it
+  # reads. The Windows bundle then landed in `ui/Release`, which is not where
+  # `OSKEL_UI_LIBDIR_BUILD` points, and every page-engine build failed with
+  # "installed without its page engine".
+  foreach(_config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
     set_target_properties(webview_shim PROPERTIES
       LIBRARY_OUTPUT_DIRECTORY_${_config} "${OSKEL_UI_BUILD_DIR}"
       RUNTIME_OUTPUT_DIRECTORY_${_config} "${OSKEL_UI_BUILD_DIR}"
@@ -1125,7 +1131,13 @@ if(OSKEL_SKIA_FOUND)
     LIBRARY_OUTPUT_DIRECTORY "${OSKEL_UI_BUILD_DIR}"
     RUNTIME_OUTPUT_DIRECTORY "${OSKEL_UI_BUILD_DIR}"
     ARCHIVE_OUTPUT_DIRECTORY "${OSKEL_UI_BUILD_DIR}")
-  foreach(_config Debug Release RelWithDebInfo MinSizeRel)
+  # The per-config name is the upper-case spelling: a multi-config generator
+  # (Visual Studio) appends `/<CONFIG>` to an output directory whose variant
+  # property is not set, and `RUNTIME_OUTPUT_DIRECTORY_Release` is not one it
+  # reads. The Windows bundle then landed in `ui/Release`, which is not where
+  # `OSKEL_UI_LIBDIR_BUILD` points, and every page-engine build failed with
+  # "installed without its page engine".
+  foreach(_config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
     set_target_properties(skia_shim PROPERTIES
       LIBRARY_OUTPUT_DIRECTORY_${_config} "${OSKEL_UI_BUILD_DIR}"
       RUNTIME_OUTPUT_DIRECTORY_${_config} "${OSKEL_UI_BUILD_DIR}"
@@ -1694,6 +1706,16 @@ if(BUILD_TESTING)
     target_include_directories(webview_shim_test PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}/bindings/webview")
     target_link_libraries(webview_shim_test PRIVATE webview_shim)
+    if(WIN32)
+      # A Windows process resolves an imported DLL through its own directory, so
+      # the test needs the runtime file beside it: the bundle lives in
+      # `ui/` and a test executable that cannot load it never starts.
+      add_custom_command(TARGET webview_shim_test POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "$<TARGET_FILE:webview_shim>"
+                "$<TARGET_FILE_DIR:webview_shim_test>"
+        VERBATIM)
+    endif()
   endif()
   oskel_add_cpp_test(lower_test)
   oskel_add_cpp_test(bytecode_io_test)
