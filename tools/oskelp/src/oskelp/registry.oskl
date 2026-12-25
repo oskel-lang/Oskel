@@ -49,9 +49,23 @@ fn packages(registry: string): map {
   if (!dirs.isDir(registry)) {
     return {ok: false, error: "the registry at '${registry}' does not exist"};
   }
+  var candidates = [];
+  if (_isGit(registry)) {
+    let listed = git.listTree(registry, "");
+    if (!listed.ok) {
+      return listed;
+    }
+    candidates = listed.value;
+  } else {
+    for entry in dirs.listDir(registry) {
+      if (dirs.isDir(path.join(registry, entry))) {
+        candidates.push(entry);
+      }
+    }
+  }
   let found = [];
-  for entry in dirs.listDir(registry) {
-    if (isIdentifier(entry) && dirs.isDir(path.join(registry, entry))) {
+  for entry in candidates {
+    if (isIdentifier(entry)) {
       let listed = versions(entry, registry);
       if (listed.ok && len(listed.value) > 0) {
         found.push(entry);
@@ -73,6 +87,10 @@ fn _writeBase(registry: string, command: string): map {
         exit: 1
       };
     }
+    let rejected = _rejectSparse(manifest.absolute(registry), command);
+    if (!rejected.ok) {
+      return rejected;
+    }
     return {ok: true, error: "", dir: manifest.absolute(registry)};
   }
   let value = process.env("OSKEL_REGISTRY");
@@ -90,7 +108,44 @@ fn _writeBase(registry: string, command: string): map {
       exit: 1
     };
   }
+  let rejected = _rejectSparse(manifest.absolute(value), command);
+  if (!rejected.ok) {
+    return rejected;
+  }
   return {ok: true, error: "", dir: manifest.absolute(value)};
+}
+
+// A sparse clone carries the manifests and the yank markers, not the package
+// sources, so a write would land beside a tree that is not there. Publishers
+// clone fully; a reader's cache is the one that is sparse.
+fn _rejectSparse(directory: string, command: string): map {
+  if (git.isSparse(directory)) {
+    return {
+      ok: false,
+      error: "${command} needs a full registry clone: '${directory}' is sparse; clone it with 'git clone <url> <directory>'",
+      exit: 1
+    };
+  }
+  return {ok: true, error: ""};
+}
+
+/** True when `directory` is a Git checkout. */
+fn _isGit(directory: string): bool {
+  return dirs.isDir(path.join(directory, ".git"));
+}
+
+/**
+ * Makes `version` of `name` readable in the working tree.
+ *
+ * A sparse registry clone carries manifests only, so the sources of the version
+ * a resolution picked are fetched here and nowhere else. A local registry and a
+ * full clone are already complete and answer immediately.
+ */
+fn materialize(registry: string, name: string, version: string): map {
+  if (!_isGit(registry) || !git.isSparse(registry)) {
+    return {ok: true, error: ""};
+  }
+  return git.ensureSparse(registry, "/" + name + "/" + version + "/");
 }
 
 /** True when `name` is a valid package name. */
@@ -110,12 +165,29 @@ fn isYanked(name: string, version: string, registry: string): bool {
 /** Returns the published versions of `name`. */
 fn versions(name: string, registry: string): map {
   let directory = path.join(registry, name);
-  if (!dirs.isDir(directory)) {
+  if (!dirs.isDir(directory) && !_isGit(registry)) {
     return {ok: false, error: "the registry at '${registry}' has no package '${name}'"};
   }
+  var entries = [];
+  if (_isGit(registry)) {
+    let listed = git.listTree(registry, name);
+    if (!listed.ok) {
+      return listed;
+    }
+    if (len(listed.value) == 0) {
+      return {ok: false, error: "the registry at '${registry}' has no package '${name}'"};
+    }
+    entries = listed.value;
+  } else {
+    for entry in dirs.listDir(directory) {
+      if (dirs.isDir(path.join(directory, entry))) {
+        entries.push(entry);
+      }
+    }
+  }
   var found = [];
-  for entry in dirs.listDir(directory) {
-    if (semver.isValid(entry) && dirs.isDir(path.join(directory, entry))) {
+  for entry in entries {
+    if (semver.isValid(entry)) {
       found.push(entry);
     }
   }
@@ -171,12 +243,11 @@ fn select(name: string, requirement: string, pin: string, forced: string, base: 
   if (!listed.ok) {
     return listed;
   }
-  let directory = path.join(base, name);
   if (forced != "") {
     if (!semver.isValid(forced)) {
       return {ok: false, error: "version '${forced}' for '${name}' is not a semantic version"};
     }
-    if (!dirs.isDir(path.join(directory, forced))) {
+    if (!listed.value.contains(forced)) {
       return {ok: false, error: "the registry at '${base}' has no '${name}' version '${forced}'"};
     }
     if (isYanked(name, forced, base)) {
@@ -208,7 +279,7 @@ fn select(name: string, requirement: string, pin: string, forced: string, base: 
     return {ok: false, error: message};
   }
   if (pin != "" && semver.isValid(pin) && semver.satisfies(pin, requirement)
-  && dirs.isDir(path.join(directory, pin))) {
+  && listed.value.contains(pin)) {
     return {ok: true, error: "", value: pin};
   }
   return {ok: true, error: "", value: best};

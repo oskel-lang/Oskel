@@ -234,8 +234,28 @@ A repository is cloned under `<project>/.oskel/registry/<sha256>` and then read
 exactly like a local directory, so a public registry needs no separate server
 and no HTTP/TLS stack in the tool. A normal build reuses the cached checkout;
 `add`, `update`, `outdated`, `search` and `info` fetch and check out the
-repository's current default branch first. `publish` and `yank` write, so they
-require a local directory: clone the Git registry and pass `--registry`.
+repository's current default branch first.
+
+The clone is **shallow, blob-filtered and sparse** (`--depth 1 --filter=blob:none
+--sparse`), and the index it reads is the Git tree itself. Package and version
+names are tree objects, so listing them needs no package content: a registry of
+300 packages x 3 versions lists in milliseconds with a working tree holding 900
+manifests and not one `.oskl`. The sources of a version are fetched when a
+resolution picks it, and only then.
+
+That is why there is no `index.json`: an index file beside the packages is
+derived state a publisher has to regenerate, and a package published without
+regenerating it would be invisible. A tree cannot disagree with the content it
+describes.
+
+The rule that follows is **readers are sparse, publishers are full**.
+`publish` and `yank` write, so they refuse a sparse clone by name and ask for a
+full one; a reader never needs to write.
+
+A local directory is read in place and is never sparse. A `file://` repository
+is served by the local Git, which honours `--filter` only when
+`uploadpack.allowFilter` is set; a server without it answers a full clone, which
+is slower but correct.
 
 The layout is the same tree `oskelp publish` writes:
 

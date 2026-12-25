@@ -1,0 +1,43 @@
+# The registry clone stays small as the registry grows.
+#
+# A pull request is gated on `oskelp.sparse_registry`, which pins the behaviour
+# at fifty packages in a few seconds. The *cost* of that behaviour needs a
+# bigger registry and tens of megabytes of scratch space, so it runs here: the
+# weekly schedule and the manual dispatch keep the budget honest without making
+# every review wait.
+#
+# The assertion is an object count and a working-tree ratio, never a duration: a
+# timing test on a shared runner is a flaky test, and the two ways the clone can
+# regress (losing `--filter`, losing `--sparse`) are both visible in bytes.
+name: Registry scale
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * 1'
+
+concurrency:
+  group: scale-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scale:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # GoogleTest is fetched from the network and no C++ suite runs here, so it
+      # stays off; everything else keeps the default configuration.
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DOSKEL_GTEST=OFF
+          -DOSKEL_SCALE_TESTS=ON
+
+      - name: Build the tools
+        run: cmake --build build --target oskel oskelc oskelp_native -j4
+
+      - name: Run the scale fixture
+        working-directory: build
+        run: ctest -R "^oskelp[.]scale$" --output-on-failure
