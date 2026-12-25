@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 8 | 9 | 1 | 55 | 18 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 8 | 8 | 1 | 56 | 17 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 2 | 5 | 2 | 7 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
 | 20 | Tooling and project | 0 | 1 | 4 | 1 | 33 | 6 |
-| | **Total** | **0** | **10** | **28** | **15** | **229** | **53** |
+| | **Total** | **0** | **10** | **27** | **15** | **230** | **52** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1395,26 +1395,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     and `FSE_readNCount` transcribed from `lib/common/entropy_common.c` gives
     `[0,1,30,1]` with log 5 for that section, matching the module -- so the
     description and the table were never the defect.
-64. **[P2] A range whose last value is the end of the `int` range never
-    terminates.**
-    `for i in 9223372036854775807..=9223372036854775807` and a descending range
-    that ends at `-9223372036854775808` loop forever, in the VM and in an AOT
-    image alike (`tests/native_build_range_iter.oskl` keeps the exclusive
-    boundary cases and names this item for the inclusive ones it cannot hold).
-    The cursor holds the current value and steps by ±1, so the turn after the
-    last value computes `INT64_MAX + 1`, which wraps to `INT64_MIN` and is back
-    inside the range; the helper, the 14.19 inline step and the 14.20
-    normalized step all share that rule, so the three agree and the defect is
-    the language's, not a divergence. A fix has to terminate on the last value
-    instead of past it, and the shape makes that a decision: the flag is
-    tested *before* the body, so "this was the last value" needs either a state
-    bit in the cursor's slot, a do-while shape for `for-in`, or an unsigned
-    offset-plus-count loop -- and the count of a *full* range (`INT64_MIN..=
-    INT64_MAX`, 2^64 turns) does not fit in the count itself, so that case
-    needs an answer too (a `break` on the first turn observes it). Unblocked by
-    taking that decision; then the VM helper, the AOT inline step, the WASM
-    step and the three fixtures change together.
-
 67. **[P2] Node's WASI cannot list a directory on Windows.** uvwasi compiles
     `fd_readdir` out when `_WIN32` is defined (`UVWASI_FD_READDIR_SUPPORTED` is
     POSIX-only), so `std.fs.dir.listDir` and `removeTree` cannot run under

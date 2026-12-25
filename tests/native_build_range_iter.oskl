@@ -140,10 +140,6 @@ fn twoRuns(): string {
 
 // Bounds at the ends of the `int` range: the exclusive bound of the last value
 // is `end - step`, which must not wrap where the range has no room to spare.
-// The *inclusive* boundary (`MAX..=MAX`, or a descending one that ends at
-// `MIN`) is absent on purpose: it never terminates in either engine today,
-// because the cursor steps past the bound and wraps back into the range. That
-// is BACKLOG §6 item 64, a change to the iteration rule itself.
 fn boundaryBounds(): string {
   var out = "";
   for i in 9223372036854775806..9223372036854775807 {
@@ -159,6 +155,56 @@ fn boundaryBounds(): string {
     out = out + str(i) + " ";
   }
   return out;
+}
+
+// The *inclusive* boundary, which used to loop forever: a range whose last
+// value is the end of the `int` range has no room to step, so the turn that
+// visits it leaves the cursor exhausted instead of computing `MAX + 1` (which
+// wraps to `MIN` and is back inside an inclusive range). BACKLOG §6 item 64,
+// closed. Counting the turns is the assertion: a range that does not terminate
+// times the fixture out.
+fn inclusiveBoundaries(): string {
+  var out = "";
+  var n = 0;
+  for i in 9223372036854775807..=9223372036854775807 {
+    n = n + 1;
+  }
+  out = out + str(n) + " ";
+  n = 0;
+  for i in 9223372036854775806..=9223372036854775807 {
+    n = n + 1;
+  }
+  out = out + str(n) + " ";
+  n = 0;
+  for i in -9223372036854775808..=-9223372036854775808 {
+    n = n + 1;
+  }
+  out = out + str(n) + " ";
+  n = 0;
+  for i in -9223372036854775807..=-9223372036854775808 {
+    n = n + 1;
+  }
+  out = out + str(n);
+  return out;  // "1 2 1 2"
+}
+
+fn count(r: any): int {
+  var n = 0;
+  for i in r {
+    n = n + 1;
+  }
+  return n;
+}
+
+// The same inclusive boundaries at a site whose iterable is not a proven range,
+// so the loop keeps the generic cursor path instead of the normalized one.
+fn inclusiveBoundariesUnproven(): string {
+  var out = "";
+  out = out + str(count(9223372036854775807..=9223372036854775807)) + " ";
+  out = out + str(count(9223372036854775806..=9223372036854775807)) + " ";
+  out = out + str(count(-9223372036854775808..=-9223372036854775808)) + " ";
+  out = out + str(count(-9223372036854775807..=-9223372036854775808));
+  return out;  // "1 2 1 2"
 }
 
 // A range that comes out of a container, so the site's iterable is not a
@@ -224,6 +270,8 @@ fn main(): void {
   print("from function ${rangeFromFunction()}");
   print("two runs ${twoRuns()}");
   print("bounds ${boundaryBounds()}");
+  print("inclusive bounds ${inclusiveBoundaries()}");
+  print("inclusive bounds unproven ${inclusiveBoundariesUnproven()}");
   print("from array ${rangesFromAnArray()}");
   print("break/continue ${withBreakAndContinue()}");
   print("key/value ${keyValueOverRangeIsAnError()}");

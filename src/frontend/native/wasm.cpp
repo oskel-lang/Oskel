@@ -3481,14 +3481,12 @@ std::uint32_t Runtime::emitIterStep() {
   Func f(m, index, {kI64, kI64, kI64, kI64, kI32});
   std::uint32_t addr = f.addLocal(kI32), start = f.addLocal(kI64), end = f.addLocal(kI64),
                 incl = f.addLocal(kI32), asc = f.addLocal(kI32), cur = f.addLocal(kI64),
-                len = f.addLocal(kI64), done = f.addLocal(kI32),
-                itemTag = f.addLocal(kI64), itemPayload = f.addLocal(kI64),
-                nextTag = f.addLocal(kI64), nextPayload = f.addLocal(kI64),
-                byte = f.addLocal(kI32), clen = f.addLocal(kI32),
-                itemStr = f.addLocal(kI32), vTag = f.addLocal(kI64),
-                vPayload = f.addLocal(kI64), items = f.addLocal(kI32),
-                entries = f.addLocal(kI32), entry = f.addLocal(kI32),
-                idx = f.addLocal(kI32);
+                len = f.addLocal(kI64), done = f.addLocal(kI32), itemTag = f.addLocal(kI64),
+                itemPayload = f.addLocal(kI64), nextTag = f.addLocal(kI64),
+                nextPayload = f.addLocal(kI64), byte = f.addLocal(kI32), clen = f.addLocal(kI32),
+                itemStr = f.addLocal(kI32), vTag = f.addLocal(kI64), vPayload = f.addLocal(kI64),
+                items = f.addLocal(kI32), entries = f.addLocal(kI32), entry = f.addLocal(kI32),
+                idx = f.addLocal(kI32), last = f.addLocal(kI64);
   (void)idx;  // declared to reserve the local slot, never read
   f.i64c(static_cast<std::int64_t>(kNil));
   f.lset(itemTag);
@@ -3516,6 +3514,17 @@ std::uint32_t Runtime::emitIterStep() {
   emitFailStatic(f, sKeyValue);
   f.end();
   f.end();
+
+  // A range step marks the cursor `Bool` on the turn that visits the last
+  // value, so the turn after it stops: stepping past `INT64_MAX` computes
+  // `INT64_MIN`, which an inclusive range contains again.
+  f.lget(2);
+  f.i64c(static_cast<std::int64_t>(kBool));
+  f.i64Eq();
+  f.if_();
+  f.i32c(1);
+  f.lset(done);
+  f.else_();
 
   // Range: walk the cursor from `start` towards `end`, inclusive or exclusive.
   f.lget(0);
@@ -3576,6 +3585,33 @@ std::uint32_t Runtime::emitIterStep() {
   f.lset(itemTag);
   f.lget(cur);
   f.lset(itemPayload);
+  // The last value the loop visits: `end` for an inclusive range and
+  // `end - step` for an exclusive one. The turn that visits it yields its item
+  // and leaves a `Bool` cursor, so the next turn stops instead of computing
+  // `INT64_MAX + 1`, which wraps into the range again.
+  f.lget(incl);
+  f.ifResult(kI64);
+  f.lget(end);
+  f.else_();
+  f.lget(end);
+  f.i64c(1);
+  f.i64Sub();
+  f.lget(end);
+  f.i64c(1);
+  f.i64Add();
+  f.lget(asc);
+  f.select();
+  f.end();
+  f.lset(last);
+  f.lget(cur);
+  f.lget(last);
+  f.i64Eq();
+  f.if_();
+  f.i64c(static_cast<std::int64_t>(kBool));
+  f.lset(nextTag);
+  f.i64c(1);
+  f.lset(nextPayload);
+  f.else_();
   f.lget(cur);
   f.i64c(1);
   f.i64Add();
@@ -3587,6 +3623,7 @@ std::uint32_t Runtime::emitIterStep() {
   f.lset(nextPayload);
   f.i64c(static_cast<std::int64_t>(kInt));
   f.lset(nextTag);
+  f.end();
   f.else_();
   f.i32c(1);
   f.lset(done);
@@ -3789,6 +3826,11 @@ std::uint32_t Runtime::emitIterStep() {
   f.i64Load(kMapEntryPayloadOffset);
   f.lset(vPayload);
   f.end();
+  f.end();
+
+  // The exhausted-cursor branch opened above ends here: an iterable that is
+  // not one of the four still reports the type error, and a `Bool` cursor only
+  // ever reaches a range.
   f.end();
 
   // Anything else is a clean runtime error rather than a silent empty loop.
