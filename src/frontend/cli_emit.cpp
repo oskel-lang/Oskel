@@ -448,10 +448,15 @@ std::string fileNameOfPath(const std::string& path) {
 
 // Windows resolves a DLL through the executable's directory, so a hosted image
 // gets the bundled runtime copied beside it. POSIX images record an rpath
-// instead and keep the installation as the single copy.
-void copyUiRuntimeBeside(const std::string& output) {
+// instead and keep the installation as the single copy. The page engine is a
+// separate case: `std.internal.webview` links the bridge without the widget
+// layer, so `toolkit` can be false while `pageEngine` is true.
+void copyUiRuntimeBeside(const std::string& output, bool toolkit, bool pageEngine) {
   const std::string directory = directoryOfPath(output);
-  for (const char* name : {"SDL3", "skia", "skia_shim", "oskel_webview"}) {
+  std::vector<const char*> names;
+  if (toolkit) names.insert(names.end(), {"SDL3", "skia", "skia_shim"});
+  if (pageEngine) names.push_back("oskel_webview");
+  for (const char* name : names) {
     const std::string source = oskel::ui::runtimeLibraryPath(name);
     if (source.empty()) continue;
     std::string bytes;
@@ -1011,8 +1016,13 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
                                                 effectiveLibraryPaths, linkObjects, runPaths,
                                                 subsystem, staticUi && usesUi, staticFlags);
         std::remove(objectPath.c_str());
-        if (linkStatus == 0 && usesUi && !staticUi && target.os == Os::Windows) {
-          copyUiRuntimeBeside(output);
+        // The page engine stays a shared library even under `--static-ui`, so a
+        // program that embeds a page needs it copied whether or not the widget
+        // layer is folded in.
+        const bool toolkitBeside = usesUi && !staticUi;
+        if (linkStatus == 0 && target.os == Os::Windows &&
+            (toolkitBeside || host.webview)) {
+          copyUiRuntimeBeside(output, toolkitBeside, toolkitBeside || host.webview);
         }
         if (linkStatus == 0 && host.tls && target.os == Os::Windows) {
           copyTlsRuntimeBeside(output);
