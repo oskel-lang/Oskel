@@ -124,7 +124,11 @@ class EnumScannerImpl {
           // failure so the parser can name it instead of "unknown type name".
           recordFailure(file, error);
         }
+      } else {
+        recordMessage(path + ": the module file could not be read: " + file);
       }
+    } else {
+      recordMessage(path + ": " + message);
     }
     visiting_.erase(path);
     cache_[path] = result;
@@ -136,8 +140,14 @@ class EnumScannerImpl {
  private:
   // "<file>:<line>: <error>" for a module this probe could not parse.
   void recordFailure(const std::string& file, const CompileError& error) {
+    recordMessage(file + ":" + std::to_string(error.line) + ": " + error.message);
+  }
+  // A probe that could not resolve or read the module used to say nothing at
+  // all, so the importing file's "unknown type name" was the only symptom --
+  // and it reads like a typo rather than a module the resolver never found.
+  void recordMessage(const std::string& text) {
     if (failures_ == nullptr) return;
-    failures_->push_back(file + ":" + std::to_string(error.line) + ": " + error.message);
+    failures_->push_back(text);
   }
   std::shared_ptr<std::vector<std::string>> failures_;
   ModuleResolver resolver_;
@@ -196,7 +206,11 @@ class InterfaceScannerImpl {
           // failure so the parser can name it instead of "unknown type name".
           recordFailure(file, error);
         }
+      } else {
+        recordMessage(path + ": the module file could not be read: " + file);
       }
+    } else {
+      recordMessage(path + ": " + message);
     }
     visiting_.erase(path);
     cache_[path] = result;
@@ -208,8 +222,14 @@ class InterfaceScannerImpl {
  private:
   // "<file>:<line>: <error>" for a module this probe could not parse.
   void recordFailure(const std::string& file, const CompileError& error) {
+    recordMessage(file + ":" + std::to_string(error.line) + ": " + error.message);
+  }
+  // A probe that could not resolve or read the module used to say nothing at
+  // all, so the importing file's "unknown type name" was the only symptom --
+  // and it reads like a typo rather than a module the resolver never found.
+  void recordMessage(const std::string& text) {
     if (failures_ == nullptr) return;
-    failures_->push_back(file + ":" + std::to_string(error.line) + ": " + error.message);
+    failures_->push_back(text);
   }
   std::shared_ptr<std::vector<std::string>> failures_;
   ModuleResolver resolver_;
@@ -266,7 +286,11 @@ class ClassScannerImpl {
           // unknown-type diagnostic.
           recordFailure(file, error);
         }
+      } else {
+        recordMessage(path + ": the module file could not be read: " + file);
       }
+    } else {
+      recordMessage(path + ": " + message);
     }
     visiting_.erase(path);
     cache_[path] = result;
@@ -278,8 +302,14 @@ class ClassScannerImpl {
  private:
   // "<file>:<line>: <error>" for a module this probe could not parse.
   void recordFailure(const std::string& file, const CompileError& error) {
+    recordMessage(file + ":" + std::to_string(error.line) + ": " + error.message);
+  }
+  // A probe that could not resolve or read the module used to say nothing at
+  // all, so the importing file's "unknown type name" was the only symptom --
+  // and it reads like a typo rather than a module the resolver never found.
+  void recordMessage(const std::string& text) {
     if (failures_ == nullptr) return;
-    failures_->push_back(file + ":" + std::to_string(error.line) + ": " + error.message);
+    failures_->push_back(text);
   }
   std::shared_ptr<std::vector<std::string>> failures_;
   ModuleResolver resolver_;
@@ -343,7 +373,11 @@ class AnnotationScannerImpl {
           // attribute".
           recordFailure(file, error);
         }
+      } else {
+        recordMessage(path + ": the module file could not be read: " + file);
       }
+    } else {
+      recordMessage(path + ": " + message);
     }
     visiting_.erase(path);
     cache_[path] = result;
@@ -354,8 +388,14 @@ class AnnotationScannerImpl {
 
  private:
   void recordFailure(const std::string& file, const CompileError& error) {
+    recordMessage(file + ":" + std::to_string(error.line) + ": " + error.message);
+  }
+  // A probe that could not resolve or read the module used to say nothing at
+  // all, so the importing file's "unknown type name" was the only symptom --
+  // and it reads like a typo rather than a module the resolver never found.
+  void recordMessage(const std::string& text) {
     if (failures_ == nullptr) return;
-    failures_->push_back(file + ":" + std::to_string(error.line) + ": " + error.message);
+    failures_->push_back(text);
   }
   std::shared_ptr<std::vector<std::string>> failures_;
   ModuleResolver resolver_;
@@ -407,7 +447,11 @@ class StructScannerImpl {
           // unknown-type diagnostic.
           recordFailure(file, error);
         }
+      } else {
+        recordMessage(path + ": the module file could not be read: " + file);
       }
+    } else {
+      recordMessage(path + ": " + message);
     }
     visiting_.erase(path);
     cache_[path] = result;
@@ -419,8 +463,14 @@ class StructScannerImpl {
  private:
   // "<file>:<line>: <error>" for a module this probe could not parse.
   void recordFailure(const std::string& file, const CompileError& error) {
+    recordMessage(file + ":" + std::to_string(error.line) + ": " + error.message);
+  }
+  // A probe that could not resolve or read the module used to say nothing at
+  // all, so the importing file's "unknown type name" was the only symptom --
+  // and it reads like a typo rather than a module the resolver never found.
+  void recordMessage(const std::string& text) {
     if (failures_ == nullptr) return;
-    failures_->push_back(file + ":" + std::to_string(error.line) + ": " + error.message);
+    failures_->push_back(text);
   }
   std::shared_ptr<std::vector<std::string>> failures_;
   ModuleResolver resolver_;

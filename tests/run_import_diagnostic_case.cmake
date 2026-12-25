@@ -29,6 +29,12 @@ file(WRITE "${work}/broken.oskl"
 file(WRITE "${work}/broken_user.oskl"
      "import broken;\n\nfn pet(d: Dog): string {\n  return d.name;\n}\n")
 
+# A module the resolver cannot find used to leave the probe silent: the hint
+# named the import and stopped, so a missing file read exactly like a typo in
+# the type name. The probe's failure carries the resolver's own reason.
+file(WRITE "${work}/missing_user.oskl"
+     "import nowhere.Dog;\n\nfn pet(d: Dog): string {\n  return d.name;\n}\n")
+
 # The control: an import that does work binds the class, and its annotation is
 # accepted, so the hint never appears.
 file(WRITE "${work}/good.oskl"
@@ -66,6 +72,11 @@ expect_rejected(broken_user
   "unknown type name, found 'Dog'"
   "probing the import failed at"
   "expected ';' or '}' after the struct field")
+
+expect_rejected(missing_user
+  "unknown type name, found 'Dog'"
+  "this file imports: nowhere.Dog"
+  "probing the import failed at nowhere.Dog: module 'nowhere.Dog' not found")
 
 execute_process(
   COMMAND "${OSKEL_EXE}" "${work}/good_user.oskl"

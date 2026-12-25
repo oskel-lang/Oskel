@@ -2210,6 +2210,22 @@ if(BUILD_TESTING)
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_docs_sections.cmake")
 
+  # --- What the documentation claims exists in the tree ---
+  # The numbering check above says nothing about content, so four claims drifted
+  # at once: the IR document called itself "design record, no code yet" while
+  # the IR had been the default emitter, the reference taught `--loose-types`
+  # after the flag was removed, its out-of-scope list still denied generics that
+  # §4.6.1 documents and `tests/92_generics.oskl` runs, and the release
+  # checklist named 0.6.0 while the tree said 0.7.0. The check reads the tools
+  # from the install rules, the flags from the sources, the feature from its
+  # fixture and the version from this project, so a document cannot quietly
+  # disagree with the code.
+  add_test(NAME docs_claims
+    COMMAND ${CMAKE_COMMAND}
+      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -DPROJECT_VERSION=${PROJECT_VERSION}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_docs_claims.cmake")
+
   # Python's `zstandard` is the reference implementation: our frames must
   # decode there, and its frames must decode here.
   add_test(NAME oskel.zstd_interop_python
