@@ -1382,23 +1382,42 @@ Value VM::runFrames(std::size_t stopDepth) {
         } else if (iterable.isRange()) {
           if (wantValue) rejectKeyValue();
           const Range& range = iterable.range();
-          if (cursor.isNil()) cursor = Value(range.start);
-          if (!cursor.isInt()) fail("invalid range iteration state", line, col);
-
-          const bool ascending = range.start <= range.end;
-          const int64_t current = cursor.asInt();
-          const bool inBounds =
-              ascending ? (range.inclusive ? current <= range.end : current < range.end)
-                        : (range.inclusive ? current >= range.end : current > range.end);
-          if (!inBounds) {
+          // The step marks the cursor `Bool` on the turn that visits the last
+          // value, so the turn after it stops here: stepping past `INT64_MAX`
+          // computes `INT64_MIN`, which an inclusive range contains again, and
+          // the loop would never end.
+          if (cursor.isBool()) {
             done = true;
           } else {
-            item = Value(current);
-            // Unsigned arithmetic keeps INT64_MIN/MAX bounds well-defined.
-            const int64_t next =
-                ascending ? static_cast<int64_t>(static_cast<uint64_t>(current) + 1ULL)
-                          : static_cast<int64_t>(static_cast<uint64_t>(current) - 1ULL);
-            cursor = Value(next);
+            if (cursor.isNil()) cursor = Value(range.start);
+            if (!cursor.isInt()) fail("invalid range iteration state", line, col);
+
+            const bool ascending = range.start <= range.end;
+            const int64_t current = cursor.asInt();
+            const bool inBounds =
+                ascending ? (range.inclusive ? current <= range.end : current < range.end)
+                          : (range.inclusive ? current >= range.end : current > range.end);
+            if (!inBounds) {
+              done = true;
+            } else {
+              item = Value(current);
+              // The last value the loop visits: the bound itself when the range
+              // is inclusive, `end - step` when it is exclusive. Unsigned
+              // arithmetic keeps INT64_MIN/MAX bounds well-defined.
+              const int64_t last =
+                  range.inclusive
+                      ? range.end
+                      : (ascending ? static_cast<int64_t>(static_cast<uint64_t>(range.end) - 1ULL)
+                                   : static_cast<int64_t>(static_cast<uint64_t>(range.end) + 1ULL));
+              if (current == last) {
+                cursor = Value(true);
+              } else {
+                const int64_t next =
+                    ascending ? static_cast<int64_t>(static_cast<uint64_t>(current) + 1ULL)
+                              : static_cast<int64_t>(static_cast<uint64_t>(current) - 1ULL);
+                cursor = Value(next);
+              }
+            }
           }
         } else {
           fail(std::string("cannot iterate over a value of type '") + iterable.typeName() + "'",

@@ -709,6 +709,29 @@ the ones that only ever had a one-line record.
     the hosted image through a C helper. The VM, x86-64, arm64 and WebAssembly
     all implement it.
 
+64. **[P2]** A range whose last value is the end of the `int` range never
+    terminated.
+    `for i in 9223372036854775807..=9223372036854775807` and a descending range
+    that ends at `-9223372036854775808` looped forever, in the VM and in an AOT
+    image alike. The cursor held the current value and stepped by ±1, so the
+    turn after the last value computed `INT64_MAX + 1`, which wraps to
+    `INT64_MIN` and is back inside the range.
+    (closed). The cursor's slot carries the state: the turn that visits the last
+    value the loop sees -- the bound itself for an inclusive range, `end - step`
+    for an exclusive one -- still yields its item and leaves the cursor `Bool`,
+    and every reader turns that into "done" instead of stepping. The rule is one
+    place per engine (`VM::run`'s `ITER`, `emitIterNext` plus the 14.19 and
+    14.20 inline steps in `lower.cpp`, `Runtime::emitIterStep` and
+    `arm64::lowerArm64Chunk`), the flag still reaches the slot the same way, and a
+    `for-in` over any other iterable is untouched because only a range writes
+    the marker. The full range (`INT64_MIN..=INT64_MAX`) needs no special answer
+    any more: it runs its 2^64 turns and then ends, because the cursor is still
+    the value. `tests/native_build_range_iter.oskl` counts the turns of both
+    inclusive boundaries through the normalized step and through a site whose
+    iterable is `any`, `tests/native_build_wasm_range_iter.oskl` does the same on
+    the module, and both AOT runs carry `TIMEOUT 300` so a regression costs a
+    timeout instead of a hung runner.
+
 ### 8. GC (`src/core/gc.cpp`)
 
 5. **[P2]** `gcCollectIfNeeded` under `OSKEL_GC_STRESS` collected at
@@ -1289,6 +1312,7 @@ numbers are stable and never reused.
 - #46 — The dynamic-FFI builtins are no longer VM-only: a hosted image seeds `dlopen`/`dlsym`, and `cfn` binds an address to a literal prototype through a per-signature thunk, so `std.ffi`'s `bind`/`bindNamed`/`resolve` work; freestanding and WebAssembly keep the loader refusal. (closed).
 
 - #63 — A PostgreSQL driver for `std.database`: `std.database.postgres` over libpq, `bindgen`-generated bindings, `?`/`$n` rewrite, SQLSTATE, hosted parity and the two exit-65 refusals; CI installs PostgreSQL on every runner. (closed).
+- #64 — A range whose last value is the end of the `int` range (`MAX..=MAX`, or a descending one ending at `MIN`) looped forever: the cursor stepped past the bound and `INT64_MAX + 1` wrapped back into the range. The turn that visits the last value now leaves the cursor `Bool`, which every reader treats as done, in the VM, the x86-64 helper and both inline steps, WebAssembly and arm64. (closed).
 
 - #61 — `std.zstd` decodes compressed blocks: Huffman literals (direct and FSE-compressed weights, 1 and 4 streams) and FSE sequences (predefined/RLE/compressed/repeat tables, repeat offsets), with the frame layer and the interop test. (closed).
 

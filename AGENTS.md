@@ -791,7 +791,16 @@ what is not true rather than reporting it as a caveat:
   0 -- on every turn, so `for c in s` was O(n^2) (200 000 chars: 17s on the VM,
   24s in a binary). Never reintroduce an index that has to be resolved by
   walking from the start; the cursor is internal to the compiler, so no program
-  observes its representation. A thunk that reaches a Windows API with five or more arguments must
+  observes its representation. A range's `for-in` cursor is the **current
+  value**, and it is `Bool` once the loop has visited its last value -- the
+  bound itself for an inclusive range, `end - step` for an exclusive one -- so
+  the next turn stops instead of stepping. Stepping past the end wrapped
+  `INT64_MAX + 1` to `INT64_MIN`, which an inclusive range contains again, and
+  the loop never ended (BACKLOG §6 #64, closed). The marker is written in one
+  place per engine (the VM's `ITER`, `emitIterNext` and the two inline steps in
+  `lower.cpp`, `Runtime::emitIterStep`, the arm64 lowering) and only a range
+  writes it, so a `for-in` over any other iterable is unaffected. A thunk that
+  reaches a Windows API with five or more arguments must
   keep its saved state *above* the outgoing stack slots (`[rbp-16]` in a 72-byte
   frame), never at `[rbp-48]`, and must read a length out of `rdx` before reusing
   `rdx` for `lpBuffer` -- both were real bugs in the file thunks.
