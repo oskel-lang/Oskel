@@ -8688,3 +8688,25 @@ endif()
   endforeach()
 
 endif()
+
+# `MALLOC_PERTURB_=42` fills glibc's fresh allocations with a nonzero pattern, so
+# a read of never-written arena memory is deterministic instead of depending on
+# what the allocator last held. Before the AOT mutex and channel tables were
+# zeroed, the free-slot scan read those bytes and claimed every slot (BACKLOG
+# item 72: `too many mutexes: the image holds 64`). These are the fixtures and
+# tools that create one, `std_docs` included: its `oskeldoc` image creates the
+# global `std.thread` mutex at load. 0 turns the perturb off, so 42 is pinned.
+foreach(perturbed_test
+    std_docs
+    oskel.build_hosted_thread
+    oskel.build_hosted_thread_mutex
+    oskel.build_hosted_thread_channel
+    oskel.build_hosted_thread_sync
+    oskel.build_hosted_thread_pcall
+    oskel.build_hosted_thread_gc
+    oskel.build_hosted_http_server)
+  if(TEST "${perturbed_test}")
+    set_tests_properties("${perturbed_test}" PROPERTIES
+      ENVIRONMENT "MALLOC_PERTURB_=42")
+  endif()
+endforeach()

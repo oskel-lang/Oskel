@@ -23165,6 +23165,8 @@ void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Run
       CodeGen::Label full = cg.newLabel();
       CodeGen::Label oom = cg.newLabel();
       CodeGen::Label done = cg.newLabel();
+      CodeGen::Label zeroTable = cg.newLabel();
+      CodeGen::Label zeroDone = cg.newLabel();
 
       cg.bind(handles.mutexCreateBuiltin);
       prologue(cg);
@@ -23185,6 +23187,20 @@ void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Run
       cg.testReg(Rax);
       cg.jcc(Jcc::Eq, oom);
       cg.movReg(Rbx, Rax);
+      // A fresh table is uninitialised and the scan below treats a zero entry
+      // as free, so zero it before publishing: macOS reuses heap pages, so the
+      // arena's bytes are not reliably zero there (BACKLOG item 72).
+      cg.xorReg(R10, R10);
+      cg.xorReg(R11, R11);
+      cg.bind(zeroTable);
+      cg.cmpImm32(R10, static_cast<std::int32_t>(kMutexTableSlots * 8));
+      cg.jcc(Jcc::Ae, zeroDone);
+      cg.movReg(R12, R10);
+      cg.addReg(R12, Rbx);
+      cg.movToMem(R12, 0, R11);
+      cg.addImm32(R10, 8);
+      cg.jmp(zeroTable);
+      cg.bind(zeroDone);
       cg.movImm(R10, mutexTableSlot);
       cg.shlImm8(R10, 4);
       cg.addReg(R10, kAotGlobalBase);
@@ -23459,6 +23475,8 @@ void emitChannelBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Ru
     CodeGen::Label full = cg.newLabel();
     CodeGen::Label oom = cg.newLabel();
     CodeGen::Label done = cg.newLabel();
+    CodeGen::Label zeroTable = cg.newLabel();
+    CodeGen::Label zeroDone = cg.newLabel();
 
     cg.bind(handles.channelCreateBuiltin);
     prologue(cg);
@@ -23490,6 +23508,20 @@ void emitChannelBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Ru
     cg.testReg(Rax);
     cg.jcc(Jcc::Eq, oom);
     cg.movReg(Rbx, Rax);
+    // The table is uninitialised and the scan below treats a zero entry as
+    // free; zero it before publishing (BACKLOG item 72, the mutex table's
+    // twin).
+    cg.xorReg(R10, R10);
+    cg.xorReg(R11, R11);
+    cg.bind(zeroTable);
+    cg.cmpImm32(R10, static_cast<std::int32_t>(kChannelTableSlots * 8));
+    cg.jcc(Jcc::Ae, zeroDone);
+    cg.movReg(R12, R10);
+    cg.addReg(R12, Rbx);
+    cg.movToMem(R12, 0, R11);
+    cg.addImm32(R10, 8);
+    cg.jmp(zeroTable);
+    cg.bind(zeroDone);
     cg.movImm(R10, channelTableSlot);
     cg.shlImm8(R10, 4);
     cg.addReg(R10, kAotGlobalBase);
