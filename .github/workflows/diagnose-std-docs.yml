@@ -87,6 +87,78 @@ jobs:
             done
           done
 
+      - name: Build the alignment probe
+        shell: bash
+        run: |
+          # Interposes `malloc` so the image's own calls are checked. `dlsym`
+          # resolves the real one, and only `malloc` is defined: defining
+          # `calloc` too would make `dlsym`'s own allocation re-enter us.
+          cat > "$RUNNER_TEMP/wrap.c" <<'EOF'
+          #include <dlfcn.h>
+          #include <execinfo.h>
+          #include <stddef.h>
+          #include <stdint.h>
+          #include <unistd.h>
+
+          static __thread int busy;
+
+          static void check(void) {
+            uintptr_t sp;
+            __asm__ volatile("mov %%rsp, %0" : "=r"(sp));
+            /* A `call` pushed the return address: rsp+8 must be 16-aligned. */
+            if (((sp + 8) & 15) == 0) return;
+            if (busy) return;
+            busy = 1;
+            void *frames[10];
+            int n = backtrace(frames, 10);
+            write(2, "misaligned malloc\n", 18);
+            backtrace_symbols_fd(frames, n, 2);
+            busy = 0;
+          }
+
+          void *malloc(size_t n) {
+            static void *(*real)(size_t);
+            if (!real) real = (void *(*)(size_t))dlsym(RTLD_NEXT, "malloc");
+            check();
+            return real(n);
+          }
+          EOF
+          cc -dynamiclib -undefined dynamic_lookup -O1 \
+            -o "$RUNNER_TEMP/libprobe.dylib" "$RUNNER_TEMP/wrap.c"
+
+      - name: Render under the probe, which reports a misaligned malloc
+        shell: bash
+        run: |
+          set -u
+          export OSKEL="$PWD/build/oskel"
+          image="$PWD/build/oskeldoc"
+          iterations=${{ github.event.inputs.iterations || '20' }}
+          for i in $(seq 1 "$iterations"); do
+            rm -rf "$RUNNER_TEMP/probe-out"
+            DYLD_INSERT_LIBRARIES="$RUNNER_TEMP/libprobe.dylib" \
+              DYLD_FORCE_FLAT_NAMESPACE=1 \
+              "$image" --verbose --out "$RUNNER_TEMP/probe-out" std \
+              >/dev/null 2>"$RUNNER_TEMP/probe-$i"
+            rc=$?
+            echo "run $i rc=$rc misaligned=$(grep -c 'misaligned malloc' "$RUNNER_TEMP/probe-$i" || true)"
+            if grep -q 'misaligned malloc' "$RUNNER_TEMP/probe-$i"; then
+              head -40 "$RUNNER_TEMP/probe-$i"
+              cp "$RUNNER_TEMP/probe-$i" "$RUNNER_TEMP/probe-hit"
+              break
+            fi
+          done
+
+      - name: Name the image's functions
+        if: always()
+        shell: bash
+        run: |
+          # The crash report names `oskel_fnN`; the IR dump lists the functions
+          # in the order the image numbers them, so fnN is entry N+1.
+          OSKEL_MODULE_ROOT="$PWD/tools/oskeldoc/src" \
+            "$PWD/build/oskelc" --emit-ir tools/oskeldoc/src/oskeldoc/main.oskl \
+            2>/dev/null | grep '^function ' > "$RUNNER_TEMP/functions.txt" || true
+          wc -l < "$RUNNER_TEMP/functions.txt"
+
       - name: Try to stop the image under lldb
         if: always()
         shell: bash
@@ -125,4 +197,6 @@ jobs:
             ${{ runner.temp }}/failure-*
             ${{ runner.temp }}/one-*
             ${{ runner.temp }}/lldb-*
+            ${{ runner.temp }}/probe-*
+            ${{ runner.temp }}/functions.txt
           if-no-files-found: ignore
