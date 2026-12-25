@@ -10,6 +10,21 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Changed
+- **One hexadecimal table, not sixteen copies of it.** `std.bytes`,
+  `std.net`, `std.uuid`, `std.regex`, `std.url`, `std.xml`, `std.json`,
+  `std.http.client`, `std.http.server`, `std.http.message`,
+  `std.database.postgres`, `std.toml`, `bindgen`'s lexer and text helpers and
+  the LSP each spelled the same nibble decode out by hand — a string
+  comparison, an `ord` comparison or `0x30`-style codes depending on the file,
+  and two of them misnamed into the bargain (`_digitValue` in `std.toml` and in
+  the bindgen lexer decoded hex, not decimal). They now ask
+  `std.ctype.hexValue` for a character or `std.ctype.hexValueOf` for a code
+  point, the shape the byte-oriented chunked framing needs; `std.xml` keeps its
+  own panic message and `std.json` its `nil` guard, both over the shared table,
+  and `bindgen`'s `text.oskl` keeps only the C-identifier shape while its
+  character classes come from `std.ctype`. The one decimal `_digitValue`
+  (`std.datetime`) and the base-aware one (`std.yaml`) stay: neither is this
+  table.
 - **Thirteen standard-library modules and `oskelp`'s manifest reader stop
   re-implementing the same character predicates.**
   `_isDigit` was written eleven times, `_isAlpha` five and `_isHexDigit` three,
@@ -75,7 +90,9 @@ may change between minor versions.
   `isAsciiDigit`, `isAsciiUpper`, `isAsciiLower`, `isAsciiAlpha`,
   `isAsciiAlphaNum`, `isAsciiHexDigit`, `isAsciiSpace` (the C `isspace` set),
   `isAsciiBlank` (C `isblank`), `isTokenChar` (the RFC 9110 `tchar` set) and
-  `hexValue` over a one-code-point `string`. It is the ASCII half of C's
+  `hexValue` over a one-code-point `string`, plus `hexValueOf` over an `ord`
+  value — the same table for a caller that already holds byte codes instead of
+  boxing each byte into a string. It is the ASCII half of C's
   `<ctype.h>`, not a port: Oskel has no locale, and the `Ascii` in each name
   says so. A string of any other length answers `false` (`-1` from `hexValue`)
   instead of comparing as text — the hand-written `c >= "0" && c <= "9"`

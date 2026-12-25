@@ -17,6 +17,7 @@
 import bindgen.lexer as lexer;
 import bindgen.text as text;
 import bindgen.ffi as ffi;
+import std.ctype as _ctype;
 
 const KIND_UNKNOWN = "unknown";
 const KIND_VOID = "void";
@@ -1468,7 +1469,7 @@ fn _parseCInteger(spelling: string): map {
   }
   k = start;
   while (k < len(spelling)) {
-    let digit = text.ordDigit(spelling[k]);
+    let digit = _ctype.hexValue(spelling[k]);
     value = value * base + digit;
     k = k + 1;
   }

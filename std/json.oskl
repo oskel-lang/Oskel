@@ -91,17 +91,7 @@ fn _hexValue(c: any): int {
   if (c == nil) {
     return -1;
   }
-  let n = ord(c);
-  if (n >= 48 && n <= 57) {
-    return n - 48;
-  }
-  if (n >= 97 && n <= 102) {
-    return n - 97 + 10;
-  }
-  if (n >= 65 && n <= 70) {
-    return n - 65 + 10;
-  }
-  return -1;
+  return _ctype.hexValue(c);
 }
 
 // --- strings ----------------------------------------------------------------
