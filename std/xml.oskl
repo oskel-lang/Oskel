@@ -16,6 +16,8 @@
  * WebAssembly agree byte for byte.
  */
 
+import std.ctype as _ctype;
+
 let _NAMED = {
   amp: "&",
   lt: "<",
@@ -136,18 +138,14 @@ fn unescape(text: string): string {
   return out;
 }
 
+// A character reference digit; XML requires one, so a non-digit is a parse
+// error rather than a zero.
 fn _hexValue(digit: string): int {
-  let code = ord(digit);
-  if (code >= 0x30 && code <= 0x39) {
-    return code - 0x30;
+  let value = _ctype.hexValue(digit);
+  if (value < 0) {
+    panic("std.xml: '" + digit + "' is not a hexadecimal digit");
   }
-  if (code >= 0x61 && code <= 0x66) {
-    return code - 0x61 + 10;
-  }
-  if (code >= 0x41 && code <= 0x46) {
-    return code - 0x41 + 10;
-  }
-  panic("std.xml: '" + digit + "' is not a hexadecimal digit");
+  return value;
 }
 
 /** The text with `&`, `<`, `>`, `"` and `'` escaped. */

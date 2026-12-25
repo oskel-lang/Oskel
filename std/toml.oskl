@@ -55,20 +55,6 @@ fn _isValueEnd(c: string): bool {
   return _isHorizontal(c) || c == "\n" || c == "," || c == "]" || c == "}" || c == "#";
 }
 
-@MustUse
-fn _digitValue(c: string): int {
-  if (_ctype.isAsciiDigit(c)) {
-    return ord(c) - ord("0");
-  }
-  if (c >= "a" && c <= "f") {
-    return ord(c) - ord("a") + 10;
-  }
-  if (c >= "A" && c <= "F") {
-    return ord(c) - ord("A") + 10;
-  }
-  return -1;
-}
-
 // --- scanner ----------------------------------------------------------------
 
 @MustUse
@@ -172,7 +158,7 @@ fn _parseBasicString(s: map): map {
           _fail(s, "invalid unicode escape");
           return {ok: false, value: nil, error: s.error};
         }
-        code = code * 16 + _digitValue(_advance(s));
+        code = code * 16 + _ctype.hexValue(_advance(s));
         seen = seen + 1;
       }
       out = out + chr(code);
@@ -240,7 +226,7 @@ fn _tryInteger(text: string): map {
     if (c == "_") {
       continue;
     }
-    let digit = _digitValue(c);
+    let digit = _ctype.hexValue(c);
     if (digit < 0 || digit >= base) {
       return {ok: false, value: nil, error: ""};
     }

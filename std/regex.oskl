@@ -88,19 +88,6 @@ fn _isAllDigits(text: string): bool {
   return true;
 }
 
-fn _hexValue(c: string): int {
-  if (c >= "0" && c <= "9") {
-    return ord(c) - 48;
-  }
-  if (c >= "a" && c <= "f") {
-    return ord(c) - 87;
-  }
-  if (c >= "A" && c <= "F") {
-    return ord(c) - 55;
-  }
-  return -1;
-}
-
 // --- pattern parser ---------------------------------------------------------
 
 fn _fail(message: string): void {
@@ -130,7 +117,7 @@ fn _readHex(state: map, digits: int): int {
     if (state.pos >= len(state.pattern)) {
       _fail("std.regex: incomplete hexadecimal escape");
     }
-    let digit = _hexValue(state.pattern[state.pos]);
+    let digit = _ctype.hexValue(state.pattern[state.pos]);
     if (digit < 0) {
       _fail("std.regex: invalid hexadecimal escape");
     }

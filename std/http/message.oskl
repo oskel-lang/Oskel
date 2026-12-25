@@ -27,6 +27,7 @@
  * VM, `oskel build` and WebAssembly agree.
  */
 import std.bytes as _bytes;
+import std.ctype as _ctype;
 import std.http.Request as Request;
 import std.http.Response as Response;
 import std.http.headers as _headers;
@@ -558,15 +559,8 @@ fn _parseHex(text: string): int {
   }
   var value = 0;
   for c in text {
-    let code = ord(c);
-    var digit = -1;
-    if (code >= 48 && code <= 57) {
-      digit = code - 48;
-    } else if (code >= 65 && code <= 70) {
-      digit = code - 55;
-    } else if (code >= 97 && code <= 102) {
-      digit = code - 87;
-    } else {
+    let digit = _ctype.hexValue(c);
+    if (digit < 0) {
       return -1;
     }
     value = value * 16 + digit;

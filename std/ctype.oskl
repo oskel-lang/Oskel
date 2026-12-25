@@ -139,6 +139,29 @@ fn isTokenChar(c: string): bool {
   c == "^" || c == "_" || c == "`" || c == "|" || c == "~";
 }
 
+// The value of one hexadecimal digit, or -1 when `code` is not one.
+//
+//   hexValueOf(ord("f")) -> 15
+//   hexValueOf(ord("g")) -> -1
+//
+// The table lives here once; `hexValue` is the character door to it, and a
+// caller that already holds byte codes (`std.http`'s chunked framing reads an
+// array of them) uses this one instead of boxing each byte into a string.
+/** Returns the value of hexadecimal digit `code`, an `ord` value, or `-1`. */
+@MustUse
+fn hexValueOf(code: int): int {
+  if (code >= 0x30 && code <= 0x39) {
+    return code - 0x30;
+  }
+  if (code >= 0x41 && code <= 0x46) {
+    return code - 0x41 + 10;
+  }
+  if (code >= 0x61 && code <= 0x66) {
+    return code - 0x61 + 10;
+  }
+  return -1;
+}
+
 // The value of one hexadecimal digit, or -1 when `c` is not one.
 //
 //   hexValue("f") -> 15
@@ -150,15 +173,5 @@ fn hexValue(c: string): int {
   if (!_isAsciiChar(c)) {
     return -1;
   }
-  let n = ord(c);
-  if (n >= 0x30 && n <= 0x39) {
-    return n - 0x30;
-  }
-  if (n >= 0x41 && n <= 0x46) {
-    return n - 0x41 + 10;
-  }
-  if (n >= 0x61 && n <= 0x66) {
-    return n - 0x61 + 10;
-  }
-  return -1;
+  return hexValueOf(ord(c));
 }

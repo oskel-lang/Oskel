@@ -9,6 +9,7 @@
 #   -DEXPECTED_MESSAGE=<regex the stderr must match>
 #   -DOSKEL_TARGET=<optional --target value, e.g. wasm32-freestanding-wasm>
 #   -DOSKEL_BUILD_MODE=<optional `--mode` value; the default is freestanding>
+#   -DOSKEL_LINKER=<optional `--linker` value, e.g. `own`>
 #
 # It asserts:
 #   1. `oskel build` exits 65,
@@ -44,9 +45,14 @@ set(mode_args "")
 if(DEFINED OSKEL_BUILD_MODE AND NOT OSKEL_BUILD_MODE STREQUAL "")
   set(mode_args "--mode" "${OSKEL_BUILD_MODE}")
 endif()
+set(linker_args "")
+if(DEFINED OSKEL_LINKER AND NOT OSKEL_LINKER STREQUAL "")
+  set(linker_args "--linker" "${OSKEL_LINKER}")
+endif()
 
 execute_process(
-  COMMAND "${OSKEL_EXE}" build ${target_args} "${OSKEL_SCRIPT}" ${mode_args} -o "${out}"
+  COMMAND "${OSKEL_EXE}" build ${target_args} "${OSKEL_SCRIPT}" ${mode_args} ${linker_args}
+          -o "${out}"
   RESULT_VARIABLE build_exit
   OUTPUT_VARIABLE build_stdout
   ERROR_VARIABLE build_stderr

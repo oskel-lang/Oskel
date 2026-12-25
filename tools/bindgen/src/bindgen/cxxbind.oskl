@@ -9,6 +9,7 @@
  */
 
 import bindgen.text as text;
+import std.ctype as _ctype;
 
 const KIND_UNKNOWN = "unknown";
 const KIND_VOID = "void";
@@ -67,7 +68,7 @@ fn _quotedDirective(line: string, key: string): map {
     return {ok: false};
   }
   var i = len(key);
-  while (i < len(line) && text.isSpaceChar(line[i])) {
+  while (i < len(line) && _ctype.isAsciiSpace(line[i])) {
     i = i + 1;
   }
   if (i >= len(line) || line[i] != "\"") {
@@ -193,7 +194,7 @@ fn _takeSuffixWord(tail: string, word: string): map {
     return {taken: true, tail: ""};
   }
   if (len(tail) > len(word) && tail[len(tail) - len(word): len(tail)] == word &&
-  text.isSpaceChar(tail[len(tail) - len(word) - 1])) {
+  _ctype.isAsciiSpace(tail[len(tail) - len(word) - 1])) {
     return {taken: true, tail: text.trim(tail[0: len(tail) - len(word)])};
   }
   return {taken: false, tail: tail};
@@ -206,7 +207,7 @@ fn _extractCppDirective(input: string, cppName: string): map {
   if (pos < 0) {
     return {ok: true, tail: input, cppName: cppName};
   }
-  if (pos != 0 && !text.isSpaceChar(input[pos - 1])) {
+  if (pos != 0 && !_ctype.isAsciiSpace(input[pos - 1])) {
     return {ok: false, error: "cpp must be a separate word"};
   }
   let open = pos + len(marker);
@@ -314,13 +315,13 @@ fn _parseMethod(line: string): map {
   };
   var rest = "";
   if (line.startsWith("ctor") &&
-  (len(line) == 4 || text.isSpaceChar(line[4]) || line[4] == "(")) {
+  (len(line) == 4 || _ctype.isAsciiSpace(line[4]) || line[4] == "(")) {
     method["isCtor"] = true;
     rest = text.from(line, 4);
   } else if (line == "dtor") {
     method["isDtor"] = true;
     return {ok: true, method: method};
-  } else if (line.startsWith("method") && len(line) > 6 && text.isSpaceChar(line[6])) {
+  } else if (line.startsWith("method") && len(line) > 6 && _ctype.isAsciiSpace(line[6])) {
     rest = text.trim(text.from(line, 6));
     let open = rest.indexOf("(");
     if (open < 0) {

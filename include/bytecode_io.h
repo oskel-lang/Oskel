@@ -185,6 +185,17 @@ constexpr std::uint32_t kOskcNeedsWindow = 1u << 5;
  * not import the binding) never records it.
  */
 constexpr std::uint32_t kOskcNeedsTls = 1u << 6;
+/**
+ * A program that embeds a page (`std.internal.webview`, which
+ * `std.ui.window` imports). The engine is a native view the bundled
+ * `oskel_webview` bridge places over the window the frame is drawn into, so the
+ * image can only be a hosted one: a freestanding or bare-metal image has no
+ * window server and WebAssembly embeds the page through its host instead. The
+ * module name cannot be recovered later, so it travels with the image the same
+ * way the other requirements do, and `oskel build` uses the bit to link the
+ * bridge by absolute path.
+ */
+constexpr std::uint32_t kOskcNeedsWebview = 1u << 7;
 
 /**
  * The ABI capability bits, so the file states what it needs without depending

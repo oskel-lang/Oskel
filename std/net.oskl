@@ -39,16 +39,6 @@ import std.ctype as _ctype;
 
 // --- character helpers ------------------------------------------------------
 
-fn _hexValue(c: string): int {
-  if (c >= "0" && c <= "9") {
-    return ord(c) - 48;
-  }
-  if (c >= "a" && c <= "f") {
-    return ord(c) - 87;
-  }
-  return ord(c) - 55;
-}
-
 fn _lowerChar(c: string): string {
   if (c >= "A" && c <= "Z") {
     return chr(ord(c) + 32);
@@ -177,7 +167,7 @@ fn _parseGroup(text: string): int {
     if (!_ctype.isAsciiHexDigit(c)) {
       return -1;
     }
-    value = value * 16 + _hexValue(c);
+    value = value * 16 + _ctype.hexValue(c);
   }
   return value;
 }

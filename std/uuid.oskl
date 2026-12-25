@@ -22,6 +22,7 @@
  */
 
 import std.bytes as _bytes;
+import std.ctype as _ctype;
 import std.hash as _hash;
 
 /** The RFC 4122 DNS namespace. */
@@ -33,21 +34,6 @@ const NAMESPACE_OID = "6ba7b812-9dad-11d1-80b4-00c04fd430c8";
 /** The RFC 4122 X.500 namespace. */
 const NAMESPACE_X500 = "6ba7b814-9dad-11d1-80b4-00c04fd430c8";
 const _NIL = "00000000-0000-0000-0000-000000000000";
-
-// The value of one hexadecimal digit, or -1 when `c` is not one.
-@MustUse
-fn _hexValue(c: string): int {
-  if (c >= "0" && c <= "9") {
-    return ord(c) - 48;
-  }
-  if (c >= "a" && c <= "f") {
-    return ord(c) - 87;
-  }
-  if (c >= "A" && c <= "F") {
-    return ord(c) - 55;
-  }
-  return -1;
-}
 
 // Removes the optional `urn:uuid:` prefix and braces. The caller has already
 // checked that `text` is a string.
@@ -97,8 +83,8 @@ fn tryParse(text: any): map {
   let out = [];
   var i = 0;
   while (i < 32) {
-    let hi = _hexValue(s[i]);
-    let lo = _hexValue(s[i + 1]);
+    let hi = _ctype.hexValue(s[i]);
+    let lo = _ctype.hexValue(s[i + 1]);
     if (hi < 0 || lo < 0) {
       return {ok: false, value: nil,
         error: "std.uuid.parse: expected 32 hexadecimal digits"};

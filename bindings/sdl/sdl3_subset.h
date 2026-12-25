@@ -27,6 +27,10 @@
  *   - A streaming `SDL_Texture` is the presentation path for a rendered
  *     surface: `SDL_UpdateTexture` copies a tightly packed pixel buffer and
  *     `SDL_RenderTexture` draws it.
+ *   - `SDL_GetWindowProperties` is how a backend reaches the platform window
+ *     the frame is drawn into: the native page engine
+ *     (`std/internal/webview.oskl`) anchors its embedder to that handle, and
+ *     the property names are `SDL_PROP_WINDOW_*` strings.
  */
 
 #include <stdbool.h>
@@ -36,6 +40,8 @@ typedef unsigned long long Uint64;
 typedef unsigned char Uint8;
 typedef unsigned long long SDL_WindowFlags;
 typedef unsigned int SDL_InitFlags;
+typedef unsigned int SDL_PropertiesID;
+typedef long long Sint64;
 
 typedef struct SDL_Window SDL_Window;
 typedef struct SDL_Renderer SDL_Renderer;
@@ -56,6 +62,10 @@ bool SDL_SetWindowTitle(SDL_Window *window, const char *title);
 bool SDL_SetWindowPosition(SDL_Window *window, int x, int y);
 bool SDL_GetWindowSize(SDL_Window *window, int *w, int *h);
 bool SDL_GetWindowSizeInPixels(SDL_Window* window, int* w, int* h);
+bool SDL_GetWindowPosition(SDL_Window* window, int* x, int* y);
+SDL_PropertiesID SDL_GetWindowProperties(SDL_Window* window);
+void* SDL_GetPointerProperty(SDL_PropertiesID props, const char* name, void* default_value);
+Sint64 SDL_GetNumberProperty(SDL_PropertiesID props, const char* name, Sint64 default_value);
 
 SDL_Surface *SDL_CreateSurface(int width, int height, Uint32 format);
 void SDL_DestroySurface(SDL_Surface *surface);

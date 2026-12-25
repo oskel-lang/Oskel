@@ -14,11 +14,19 @@
  * frame that takes 6 ms still lands on the next tick instead of at 22 ms.
  * `maxFrames <= 0` runs until the user closes the window or presses Escape; a
  * positive value makes the loop finite for a headless test.
+ *
+ * Windows are native views too. A `WebView` widget paints a frame, a placeholder
+ * and one `webview` command; once per frame the loop hands `ui.webviews` to the
+ * page engine (`std.internal.webview`), which creates, loads, positions, crops
+ * and retires the real page in a native view above the canvas. A machine with
+ * no toolkit keeps the widget's own frame and placeholder: the engine answers
+ * `available() == false`, says why, and the loop never asks again.
  */
 
 import std.internal.sdl as sdl;
 import std.internal.skia as skia;
 import std.internal.skia_ui as skia_ui;
+import std.internal.webview as webview;
 import std.ui as ui;
 
 /** The 60 Hz frame budget; the loop sleeps only its remainder after the work. */
@@ -35,6 +43,37 @@ var framesExamined: int = 0;
  */
 fn examinedFrames(): int {
   return framesExamined;
+}
+
+/** The window's position on screen in pixels, as `[x, y]`, as of the last frame. */
+var windowOriginXY: array = [0, 0];
+
+/** Returns the window's screen position as of the last frame, as `[x, y]`.
+ *
+ * A native view is positioned from it: the display list works in window
+ * coordinates and a page on the desktop lives in screen coordinates, so a moved
+ * window moves its pages with it.
+ */
+fn windowOrigin(): array {
+  return windowOriginXY;
+}
+
+/** The page engine's state, as a probe for the window test.
+ *
+ * `available` is false when this machine has no toolkit (or no display), and
+ * `reason` then says which one is missing. `views` counts the native views the
+ * engine holds and `loads` how many pages it loaded, so a test can tell "the
+ * page is embedded" from "the widget painted a placeholder" without reading
+ * pixels.
+ */
+fn pageEngineState(): map {
+  return {
+    "available": webview.available(),
+    "reason": webview.reason(),
+    "views": webview.views(),
+    "loads": webview.loads(),
+    "loading": webview.loading(),
+  };
 }
 
 // The SDL cursor handle per kind, created on first use: a handle per mouse move
@@ -149,6 +188,9 @@ class Target {
   pixels: ptr;
   /** The previous frame, used for damage tracking. */
   previous;
+  /** The last display list this target built, which is what the page engine
+   * embeds; `previous` is nil only before the first frame. */
+  lastCommands: array = [];
   /** True once the frame was presented. */
   presented: int;
   /** Creates a window and its Skia surface. */
@@ -236,6 +278,7 @@ class Target {
   fn frame(root): bool {
     framesExamined = framesExamined + 1;
     let commands = ui.commandsReused(root);
+    self.lastCommands = commands;
     let damage = ui.damage(self.previous, commands, self.logicalWidth,
     self.logicalHeight);
     if (len(damage) == 0) {
@@ -304,6 +347,26 @@ fn _windowPixelSize(window: ptr): array {
   }
   return [sdl.loadU32(w, 0), sdl.loadU32(h, 0)];
 }
+// The native window behind the SDL window, as `[kind, handle]`: what the page
+// engine anchors its embedded views to. A driver that exposes none -- the dummy
+// driver, or Wayland without an X11 window -- answers `[]`, and the engine then
+// keeps the widget's placeholder.
+fn _nativeWindow(window: ptr): array {
+  let x11 = sdl.x11Window(window);
+  if (x11 != nil) {
+    return [webview.kWindowX11, intToPtr(int(x11))];
+  }
+  let win32 = sdl.win32Window(window);
+  if (win32 != nil) {
+    return [webview.kWindowWin32, win32];
+  }
+  let cocoa = sdl.cocoaWindow(window);
+  if (cocoa != nil) {
+    return [webview.kWindowCocoa, cocoa];
+  }
+  return [];
+}
+
 /** Runs the event loop, rendering `root` until the window closes. */
 
 fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
@@ -359,6 +422,18 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
   }
   defer {
     skia_ui.clearCache();
+  }
+
+  // The page engine: one native view per visible `webview` command. It is
+  // created unconditionally and attaches only when this machine can embed a
+  // page, so a program without a `WebView` pays one `available()` call.
+  let pages = webview.Engine(webview.NativeSink());
+  defer {
+    pages.close();
+  }
+  let anchor = _nativeWindow(window);
+  if (len(anchor) == 2) {
+    _ = pages.attach(anchor[0], anchor[1], target.scale);
   }
 
   let event = sdl.eventBuffer();
@@ -710,6 +785,16 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
         panic("Skia/SDL: could not present a frame");
       }
       dirty = false;
+    }
+    // The pages follow the last display list, not this iteration's damage: a
+    // load that finished, a scroll into view or a window that moved does not
+    // repaint the canvas, and the native view still has to move. A machine
+    // with no page engine never builds the answer at all.
+    if (pages.active()) {
+      let origin = sdl.windowPosition(window);
+      windowOriginXY = origin;
+      pages.frame(ui.webviews(target.lastCommands, viewWidth, viewHeight), origin[0],
+      origin[1], target.scale);
     }
     frames = frames + 1;
     sdl.delayMs(frameDelayMs(sdl.ticks() - frameStart));
