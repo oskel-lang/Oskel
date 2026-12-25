@@ -481,6 +481,26 @@ print(nested.ok, type(nested.value), nested.value.ok, nested.value.error.message
 // process sink instead of a stale handler.
 let again = pcall(() => [1, 2, 3].length);
 print(again.ok, again.value);
+// A failure a *site* raises rather than a helper: the base a `pcall` handler is
+// found through is the register `lowerArm64Chunk` keeps the globals in, not the
+// frame slot a helper body parks there. Reading the frame slot instead made the
+// process die with a garbage pointer on the first caught one.
+let kvRange = pcall(() => {
+  for k, v in 0..2 {
+    print(k, v);
+  }
+});
+print(kvRange.ok, kvRange.error.message);
+let kvArray = pcall(() => {
+  for k, v in [1, 2] {
+    print(k, v);
+  }
+});
+print(kvArray.ok, kvArray.error.message);
+let badMap = pcall(() => [1].map(1));
+print(badMap.ok, badMap.error.message);
+let badReduce = pcall(() => [1, 2].reduce(1));
+print(badReduce.ok, badReduce.error.message);
 
 // The bound-method surface: a fused call stays a direct call, and the four
 // receivers answer their whole vocabulary. A map method takes a type-tagged key

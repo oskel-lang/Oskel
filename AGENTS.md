@@ -2258,6 +2258,20 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   `tests/arm64_scratch_check.py`) disassembles an emitted object with
   `aarch64-linux-gnu-objdump` and fails on any scratch register read after a
   call, which is the only way an x86-64 runner can see this class of bug.
+  **A failure site hands `rt.fail` the globals base and an `AotString`
+  prefix.** `emitTypeFail` concatenates its prefix through `rt.concat`, so the
+  message has to come from `addStringMessage` (an `AotString` blob) and never
+  from `addMessage` (raw bytes for the write syscall): a raw blob is read as a
+  header, its first eight text bytes become a length, `malloc` answers NULL and
+  the image dies on the store that writes the length. The base argument names a
+  register that still *holds* the table -- `kBaseFrame` is a helper body's saved
+  copy at `[x29-24]`, and a program frame saves only `x19`/`x20`, so `kBaseFrame`
+  inside `lowerArm64Chunk` is a register-file slot. Every site there passes
+  `kGlobalsBase`. Both were shipped: the seven `*CallbackPrefix` messages were
+  raw blobs and the key/value, `map` and `reduce` sites read the frame, so
+  `for k, v in 0..2` and `[1].map(1)` inside a `pcall` segfaulted instead of
+  answering the VM's sentence (`native_build_arm64.oskl` pins the four through
+  `pcall`, which is the only shape that observes the record the sink finds).
 
   The whole string-method surface is lowered (`split` with its three shapes,
   `lines`, `replace`/`replaceFirst`, `padStart`/`padEnd`, and `upper`/`lower` over the

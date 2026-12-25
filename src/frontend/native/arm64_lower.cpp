@@ -3367,7 +3367,12 @@ void emitTypeFail(Encoder& e, const Runtime& rt, int tagReg, int payloadReg, con
   e.ldrUoff(1, 9, static_cast<std::uint32_t>(offsetof(AotString, length)));
   e.addImm(0, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
   // `baseReg` is a register that still holds the base, `kBaseFrame` for a
-  // helper body's saved copy, or -1 for a body that has neither.
+  // helper body's saved copy, or -1 for a body that has neither. Site code
+  // expands inside `lowerArm64Chunk`, whose frame saves only `x19`/`x20`, so
+  // `kBaseFrame` there names a register-file slot rather than the globals: a
+  // `pcall` handler then read garbage and the process died on the first caught
+  // key/value or callback failure. Every site in that function passes
+  // `kGlobalsBase`.
   if (baseReg == kBaseFrame) {
     emitFrameBase(e, 2);
   } else if (baseReg >= 0) {
@@ -11790,7 +11795,8 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
                          : name == "each"   ? rt.eachCallbackPrefix
                          : name == "find"   ? rt.findCallbackPrefix
                          : name == "any"    ? rt.anyCallbackPrefix
-                                            : rt.allCallbackPrefix);
+                                            : rt.allCallbackPrefix,
+                         kGlobalsBase);
             e.bind(fnOk);
             e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
             e.ldrUoff(1, kRegFileBase, slot(ins.a + 1));
@@ -11845,7 +11851,7 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             e.cmpImm(9, static_cast<std::uint32_t>(kTagFunc));
             e.bCond(Encoder::Eq, fnOk);
             e.ldrUoff(10, kRegFileBase, slot(ins.a + 1) + kSlotPayload);
-            emitTypeFail(e, rt, 9, 10, rt.reduceCallbackPrefix);
+            emitTypeFail(e, rt, 9, 10, rt.reduceCallbackPrefix, kGlobalsBase);
             e.bind(fnOk);
             e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
             e.ldrUoff(1, kRegFileBase, slot(ins.a + 1));
@@ -12722,7 +12728,7 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
           e.bind(failKeyValue);
           e.ldrUoff(9, kRegFileBase, iterable);
           e.ldrUoff(10, kRegFileBase, iterable + kSlotPayload);
-          emitTypeFail(e, rt, 9, 10, rt.keyValuePrefix);
+          emitTypeFail(e, rt, 9, 10, rt.keyValuePrefix, kGlobalsBase);
         }
         e.bind(failIter);
         e.ldrUoff(9, kRegFileBase, iterable);
@@ -15093,13 +15099,13 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   rt.concatExpectsArray = addMessage(e, blobs, "concat() expects an array");
   rt.mergeExpectsMap = addMessage(e, blobs, "merge() expects a map");
   rt.reduceEmpty = addMessage(e, blobs, "reduce() of an empty array needs an initial value");
-  rt.mapCallbackPrefix = addMessage(e, blobs, "map() must be a function, got '");
-  rt.filterCallbackPrefix = addMessage(e, blobs, "filter() must be a function, got '");
-  rt.eachCallbackPrefix = addMessage(e, blobs, "each() must be a function, got '");
-  rt.findCallbackPrefix = addMessage(e, blobs, "find() must be a function, got '");
-  rt.anyCallbackPrefix = addMessage(e, blobs, "any() must be a function, got '");
-  rt.allCallbackPrefix = addMessage(e, blobs, "all() must be a function, got '");
-  rt.reduceCallbackPrefix = addMessage(e, blobs, "reduce() must be a function, got '");
+  rt.mapCallbackPrefix = addStringMessage(e, blobs, "map() must be a function, got '");
+  rt.filterCallbackPrefix = addStringMessage(e, blobs, "filter() must be a function, got '");
+  rt.eachCallbackPrefix = addStringMessage(e, blobs, "each() must be a function, got '");
+  rt.findCallbackPrefix = addStringMessage(e, blobs, "find() must be a function, got '");
+  rt.anyCallbackPrefix = addStringMessage(e, blobs, "any() must be a function, got '");
+  rt.allCallbackPrefix = addStringMessage(e, blobs, "all() must be a function, got '");
+  rt.reduceCallbackPrefix = addStringMessage(e, blobs, "reduce() must be a function, got '");
   rt.sumExpectsNumbers = addMessage(e, blobs, native::messages::kSumExpectsAnArrayOfNumbers);
   rt.sortComparatorBool = addMessage(e, blobs, native::messages::kSortComparatorMustReturnABool);
   rt.indexFail = addStringMessage(e, blobs, "cannot index a value of type '");
@@ -15699,7 +15705,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   }
   if (globals.cSetErrnoSlot >= 0) {
     rt.cSetErrnoArity = addMessage(e, blobs, "cSetErrno() expects 1 argument");
-    rt.cSetErrnoType = addMessage(e, blobs, "cSetErrno() expects an integer argument, got '");
+    rt.cSetErrnoType = addStringMessage(e, blobs, "cSetErrno() expects an integer argument, got '");
     cSetErrnoCall = emitCSetErrnoBuiltin(e, rt);
   }
   emitIntStr(e, rt.intStr, rt.strFromBuf);
