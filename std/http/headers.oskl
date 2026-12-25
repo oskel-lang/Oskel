@@ -19,23 +19,6 @@
 
 import std.ctype as _ctype;
 
-// `c` lowercased when it is ASCII A-Z, unchanged otherwise.
-fn _lowerChar(c: string): string {
-  if (c >= "A" && c <= "Z") {
-    return chr(ord(c) + 32);
-  }
-  return c;
-}
-
-// `text` with every ASCII A-Z lowercased; field names compare through it.
-fn _lower(text: string): string {
-  var out = "";
-  for c in text {
-    out = out + _lowerChar(c);
-  }
-  return out;
-}
-
 // True when `name` is a non-empty field name.
 /** True when `name` is a valid field name (an RFC 9110 token). */
 fn isValidName(name: any): bool {
@@ -55,7 +38,7 @@ fn isValidName(name: any): bool {
 fn indexOf(headers: array, name: string): int {
   var i = 0;
   while (i < len(headers)) {
-    if (_lower(headers[i].name) == _lower(name)) {
+    if (headers[i].name.lower() == name.lower()) {
       return i;
     }
     i = i + 1;
@@ -78,7 +61,7 @@ fn get(headers: array, name: string): string ? {
 fn getAll(headers : array, name: string): array {
   let out = [];
   for h in headers {
-    if (_lower(h.name) == _lower(name)) {
+    if (h.name.lower() == name.lower()) {
       out.push(h.value);
     }
   }
@@ -129,7 +112,7 @@ fn remove(headers: array, name: string): int {
   var removed = 0;
   var i = len(headers) - 1;
   while (i >= 0) {
-    if (_lower(headers[i].name) == _lower(name)) {
+    if (headers[i].name.lower() == name.lower()) {
       headers.removeAt(i);
       removed = removed + 1;
     }

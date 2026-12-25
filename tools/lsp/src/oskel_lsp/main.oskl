@@ -82,19 +82,6 @@ fn _trim(text: string): string {
   return text[start: end];
 }
 
-fn _lowerAscii(text: string): string {
-  var out = "";
-  for c in text {
-    let n = ord(c);
-    if (n >= 65 && n <= 90) {
-      out = out + chr(n + 32);
-    } else {
-      out = out + c;
-    }
-  }
-  return out;
-}
-
 fn _parseDecimal(text: string): int {
   if (len(text) == 0) {
     return -1;
@@ -355,7 +342,7 @@ fn _readMessage(): any {
     if (colon < 0) {
       continue;
     }
-    let name = _lowerAscii(_trim(text[0: colon]));
+    let name = _trim(text[0: colon]).lower();
     if (name == "content-length") {
       let value = _parseDecimal(_trim(text[colon + 1: len(text)]));
       if (value < 0) {

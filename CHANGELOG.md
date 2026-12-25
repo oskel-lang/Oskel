@@ -37,6 +37,19 @@ may change between minor versions.
   the `fusedCompareBranches` counter, `lower_test`'s `testFusedCompareBranch`
   and the whole `ir_emitter` parity list check. The record is
   `docs/aot-ir.md` §12.5 and §12.8.
+- **Folding text to lowercase is `lower()`, and classifying a letter is
+  `std.ctype`.** `std.http.headers` and `std.net` each carried a private
+  `_lowerChar` plus a `for c in s` loop that rebuilt the string one
+  concatenation per character — quadratic in the length of a header name or a
+  host — and the Oskel LSP a third copy in `_lowerAscii`. All three are
+  `text.lower()` now, which is what `std.uuid`, `std.ui.MenuBar` and
+  `std.ui.Combobox` already used for the same job. The hand-written class tests
+  went with them: a drive letter in `std.path`, the word characters of
+  `std.ui.TextField`, a conninfo keyword in `std.database.postgres` and the
+  package name `oskelp add` derives from a directory are `isAsciiAlpha`,
+  `isAsciiAlphaNum` and `isAsciiDigit` from `std.ctype`. `std.encoding`'s base32
+  and punycode digit tables stay as they are: they map a character to a value
+  and panic on a non-digit, which is a different job from classifying it.
 
 ### Fixed
 - **The async splitter no longer spills registers no path wrote.** A suspension
