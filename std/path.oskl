@@ -38,6 +38,8 @@
  * `normalize` and `relative` match `posixpath.normpath`/`relpath` exactly.
  */
 
+import std.ctype as _ctype;
+
 const _SEP = "/";
 
 // Folds a Windows `\` separator to `/`, the separator every function here
@@ -96,7 +98,7 @@ fn _root(p: string): string {
     return "";
   }
   let drive = text[0];
-  if ((drive >= "a" && drive <= "z") || (drive >= "A" && drive <= "Z")) {
+  if (_ctype.isAsciiAlpha(drive)) {
     return text[0: 3];
   }
   return "";

@@ -12467,6 +12467,12 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         Encoder::Label rangeEmit = e.newLabel();
         Encoder::Label rangeStepDesc = e.newLabel();
         Encoder::Label rangeStoreCursor = e.newLabel();
+        Encoder::Label rangeAscLast = e.newLabel();
+        Encoder::Label rangeAscCmp = e.newLabel();
+        Encoder::Label rangeDescLast = e.newLabel();
+        Encoder::Label rangeDescCmp = e.newLabel();
+        Encoder::Label rangeExhausted = e.newLabel();
+        Encoder::Label rangeStored = e.newLabel();
         Encoder::Label iterDone = e.newLabel();
         Encoder::Label iterEnd = e.newLabel();
         Encoder::Label failIter = e.newLabel();
@@ -12648,6 +12654,11 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         e.ldrUoff(11, kRegFileBase, cursor);
         e.cmpImm(11, static_cast<std::uint32_t>(kTagNil));
         e.bCond(Encoder::Eq, rangeFirst);
+        // The turn after the last value carries a `Bool` cursor (see the step
+        // below) and ends the loop here: stepping past `INT64_MAX` wraps to
+        // `INT64_MIN`, which an inclusive range contains again.
+        e.cmpImm(11, static_cast<std::uint32_t>(kTagBool));
+        e.bCond(Encoder::Eq, iterDone);
         e.cmpImm(11, static_cast<std::uint32_t>(kTagInt));
         e.bCond(Encoder::Ne, failCursor);
         e.ldrUoff(12, kRegFileBase, cursor + kSlotPayload);
@@ -12681,16 +12692,47 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         e.movz(16, static_cast<std::uint16_t>(kTagInt));
         e.strUoff(16, kRegFileBase, item);
         e.strUoff(12, kRegFileBase, item + kSlotPayload);
+        // The last value the loop visits: `end` when the range is inclusive and
+        // `end - step` when it is exclusive. The turn that visits it yields its
+        // item and leaves a `Bool` cursor, so the turn after it stops instead
+        // of computing `INT64_MAX + 1` (which wraps to `INT64_MIN` and is back
+        // inside an inclusive range). Register 16 is the tag scratch and is
+        // rewritten below.
         e.cmpReg(13, 14);
         e.bCond(Encoder::Gt, rangeStepDesc);
+        e.ldrUoff(15, 10, static_cast<std::uint32_t>(kAotRangeInclusiveOffset));
+        e.cbnz(15, rangeAscLast);
+        e.subImm(16, 14, 1);
+        e.b(rangeAscCmp);
+        e.bind(rangeAscLast);
+        e.movReg(16, 14);
+        e.bind(rangeAscCmp);
+        e.cmpReg(12, 16);
+        e.bCond(Encoder::Eq, rangeExhausted);
         e.addImm(12, 12, 1);
         e.b(rangeStoreCursor);
         e.bind(rangeStepDesc);
+        e.ldrUoff(15, 10, static_cast<std::uint32_t>(kAotRangeInclusiveOffset));
+        e.cbnz(15, rangeDescLast);
+        e.addImm(16, 14, 1);
+        e.b(rangeDescCmp);
+        e.bind(rangeDescLast);
+        e.movReg(16, 14);
+        e.bind(rangeDescCmp);
+        e.cmpReg(12, 16);
+        e.bCond(Encoder::Eq, rangeExhausted);
         e.subImm(12, 12, 1);
         e.bind(rangeStoreCursor);
         e.strUoff(12, kRegFileBase, cursor + kSlotPayload);
         e.movz(16, static_cast<std::uint16_t>(kTagInt));
         e.strUoff(16, kRegFileBase, cursor);
+        e.b(rangeStored);
+        e.bind(rangeExhausted);
+        e.movz(16, static_cast<std::uint16_t>(kTagBool));
+        e.strUoff(16, kRegFileBase, cursor);
+        e.movz(16, 1);  // the payload is never read, keep it non-zero
+        e.strUoff(16, kRegFileBase, cursor + kSlotPayload);
+        e.bind(rangeStored);
         e.movz(16, static_cast<std::uint16_t>(kTagBool));
         e.strUoff(16, kRegFileBase, doneReg);
         e.movz(16, 0);

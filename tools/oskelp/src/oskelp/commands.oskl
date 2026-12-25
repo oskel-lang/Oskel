@@ -3,6 +3,7 @@
  * `oskelp.end_to_end` pins the workflow and the messages.
  */
 
+import std.ctype as _ctype;
 import std.fs;
 import std.fs.dir as dirs;
 import std.path as path;
@@ -106,9 +107,8 @@ fn _writeIfMissing(target: string, text: string): void {
 fn _derivePackageName(directory: string): string {
   var name = "";
   for character in path.basename(directory) {
-    let alpha = (character >= "a" && character <= "z")
-    || (character >= "A" && character <= "Z");
-    let digit = character >= "0" && character <= "9";
+    let alpha = _ctype.isAsciiAlpha(character);
+    let digit = _ctype.isAsciiDigit(character);
     if (alpha || digit || character == "_") {
       name = name + character;
     } else if (character == "-" || character == "." || character == " ") {

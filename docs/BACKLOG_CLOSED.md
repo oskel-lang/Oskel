@@ -775,6 +775,29 @@ the ones that only ever had a one-line record.
     This item was filed under §20 by mistake; it belongs to §6, which is where
     it now lives.
 
+64. **[P2]** A range whose last value is the end of the `int` range never
+    terminated.
+    `for i in 9223372036854775807..=9223372036854775807` and a descending range
+    that ends at `-9223372036854775808` looped forever, in the VM and in an AOT
+    image alike. The cursor held the current value and stepped by ±1, so the
+    turn after the last value computed `INT64_MAX + 1`, which wraps to
+    `INT64_MIN` and is back inside the range.
+    (closed). The cursor's slot carries the state: the turn that visits the last
+    value the loop sees -- the bound itself for an inclusive range, `end - step`
+    for an exclusive one -- still yields its item and leaves the cursor `Bool`,
+    and every reader turns that into "done" instead of stepping. The rule is one
+    place per engine (`VM::run`'s `ITER`, `emitIterNext` plus the 14.19 and
+    14.20 inline steps in `lower.cpp`, `Runtime::emitIterStep` and
+    `arm64::lowerArm64Chunk`), the flag still reaches the slot the same way, and a
+    `for-in` over any other iterable is untouched because only a range writes
+    the marker. The full range (`INT64_MIN..=INT64_MAX`) needs no special answer
+    any more: it runs its 2^64 turns and then ends, because the cursor is still
+    the value. `tests/native_build_range_iter.oskl` counts the turns of both
+    inclusive boundaries through the normalized step and through a site whose
+    iterable is `any`, `tests/native_build_wasm_range_iter.oskl` does the same on
+    the module, and both AOT runs carry `TIMEOUT 300` so a regression costs a
+    timeout instead of a hung runner.
+
 ### 8. GC (`src/core/gc.cpp`)
 
 5. **[P2]** `gcCollectIfNeeded` under `OSKEL_GC_STRESS` collected at
@@ -1373,6 +1396,7 @@ numbers are stable and never reused.
 - #56 — The arm64 backend's bound-method surface: `member_get`/`bound_call` over `native/methods.h` bind every array, map, string and range method, as a value and fused, so `sort`/`sorted`/`sum`, the string accessors the fast path skips and the tagged map keys all answer the VM's values; the struct/callback/variadic thunk is the remaining gap. (closed).
 - #73 — A hosted image of `tests/170_std_http_server.oskl` read never-written memory: the AOT `Mutex`/`Channel` 64-slot table came from the arena un-zeroed and the free-slot scan treated the garbage as used. `b1f5847` zeroes both tables before they are published, and 30 fixture runs (15 plain, 12 under `MALLOC_PERTURB_`, 3 through CTest) plus 12 runs of each of the three images are clean; the `valgrind` records that remain are the collector's conservative stack scan, reproduced by a twelve-line allocation loop. It was filed under §20 by mistake. (closed).
 
+- #64 — A range whose last value is the end of the `int` range (`MAX..=MAX`, or a descending one ending at `MIN`) looped forever: the cursor stepped past the bound and `INT64_MAX + 1` wrapped back into the range. The turn that visits the last value now leaves the cursor `Bool`, which every reader treats as done, in the VM, the x86-64 helper and both inline steps, WebAssembly and arm64. (closed).
 ### 7. FFI (`src/runtime/ffi.cpp`)
 
 - #1 — `extern "C"` does not support variadics; `printf` cannot be declared. (closed).

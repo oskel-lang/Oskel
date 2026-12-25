@@ -1,0 +1,33 @@
+// Fixture for the WebAssembly backend (tests/wasm_case.cmake).
+//
+// `for-in` over a range at the ends of the `int` range. A range whose last
+// value is `INT64_MAX` (inclusive, ascending) or `INT64_MIN` (inclusive,
+// descending) has no room to step, so the step leaves the cursor exhausted on
+// the turn that visits it instead of computing `MAX + 1` (which wraps to
+// `MIN` and is back inside the range). BACKLOG §6 item 64, closed. Counting the
+// turns is the assertion: a module that does not terminate times the test out.
+
+fn count(r: any): int {
+  var n = 0;
+  for i in r {
+    n = n + 1;
+  }
+  return n;
+}
+
+fn sum(r: any): int {
+  var s = 0;
+  for i in r {
+    s = s + i;
+  }
+  return s;
+}
+
+print("inclusive max =", count(9223372036854775807..=9223372036854775807));
+print("two at max =", count(9223372036854775806..=9223372036854775807));
+print("sum at max =", sum(9223372036854775806..=9223372036854775807));
+print("exclusive max =", count(9223372036854775806..9223372036854775807));
+print("inclusive min =", count(-9223372036854775808..=-9223372036854775808));
+print("two at min =", count(-9223372036854775807..=-9223372036854775808));
+print("exclusive min =", count(-9223372036854775807..-9223372036854775808));
+print("plain =", count(0..=3), count(3..0), count(3..3));

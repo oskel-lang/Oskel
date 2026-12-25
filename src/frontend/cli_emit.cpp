@@ -873,6 +873,16 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
             "oskel_webview");
       }
       appendUnique(effectiveLinkLibs, bridge);
+      // The rpath names the directory the linker was handed the bridge from.
+      // `libraryDirectory()` probes for SDL3 and the Skia shim, and a build tree
+      // without that bundle still ships the page engine: asking it there named a
+      // prefix that does not exist, so the image linked fine and then failed to
+      // load (`liboskel_webview.so: cannot open shared object file`).
+      const std::string bridgeDirectory = directoryOfPath(bridge);
+      if (!bridgeDirectory.empty()) {
+        appendUnique(effectiveLibraryPaths, bridgeDirectory);
+        appendUnique(runPaths, bridgeDirectory);
+      }
       const std::string directory = oskel::ui::libraryDirectory();
       if (!directory.empty()) {
         appendUnique(effectiveLibraryPaths, directory);
