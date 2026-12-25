@@ -553,3 +553,51 @@ fn ensureSparse(directory: string, wanted: string): map {
   patterns.push(wanted);
   return setSparse(directory, patterns);
 }
+
+/** True when `directory` is the root of a Git checkout the tool can write to. */
+fn isWorkTree(directory: string): bool {
+  return dirs.isDir(path.join(directory, ".git"));
+}
+
+/**
+ * Commits `paths`, relative to the checkout, with `message`.
+ *
+ * The commit names the paths, so it records the working tree state of those and
+ * nothing else: a publisher's unrelated edit stays uncommitted instead of
+ * riding along on a registry write. A new file needs the `add` first, because a
+ * commit pathspec may not name a path Git does not track.
+ */
+fn commitPaths(directory: string, paths: array, message: string): map {
+  if (len(paths) == 0) {
+    return {ok: true, error: ""};
+  }
+  let program = command();
+  let logPath = _helperLog(directory);
+  let staged = _runIn(program, ["add", "--"] + paths, directory, logPath);
+  if (staged != 0) {
+    return {ok: false, error: "cannot stage the registry files: ${_failure(logPath, "git add failed")}"};
+  }
+  let committed = _runIn(program, ["commit", "--quiet", "-m", message, "--"] + paths,
+  directory, logPath);
+  if (committed != 0) {
+    return {ok: false, error: "cannot commit the registry files: ${_failure(logPath, "git commit failed")}"};
+  }
+  return {ok: true, error: ""};
+}
+
+/**
+ * Pushes the current branch to its upstream.
+ *
+ * Credentials stay Git's: the tool never asks for a token and never stores one,
+ * so this succeeds exactly where `git push` in the same checkout would. A
+ * missing credential fails instead of prompting, because a publisher is not
+ * always attended (`_runIn` sets `GIT_TERMINAL_PROMPT=0` when it is unset).
+ */
+fn push(directory: string): map {
+  let logPath = _helperLog(directory);
+  let code = _runIn(command(), ["push", "--quiet"], directory, logPath);
+  if (code != 0) {
+    return {ok: false, error: "cannot push the registry: ${_failure(logPath, "git push failed")}"};
+  }
+  return {ok: true, error: ""};
+}
