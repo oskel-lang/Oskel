@@ -2,13 +2,18 @@ import std.fs as fs;
 import std.os as os;
 import std.os.process as proc;
 
-let path = proc.tmpDir() + os.pathSeparator() + "oskel-spawn-native-"
-+ str(int(clock() * 1000000)) + ".txt";
 let sleeper = os.isWindows() ? "ping -n 6 127.0.0.1 > NUL" : "sleep 5";
+
+let child = proc.spawnProcess(sleeper);
+// The child's own id names the file: this fixture is registered twice -- as an
+// ordinary `tests/*.oskl` script and as the hosted build's reference -- and
+// ctest runs the two together, so a name built from `clock()` made them share
+// one file and one `rm -f` deleted it under the other. A live pid cannot.
+let path = proc.tmpDir() + os.pathSeparator() + "oskel-spawn-native-"
++ str(child.pid as int) + ".txt";
 let write = os.isWindows() ? "echo native-ok> " + proc.shellQuote(path)
 : "echo native-ok > " + proc.shellQuote(path);
 
-let child = proc.spawnProcess(sleeper);
 print("spawn", child.pid > 0, proc.isAlive(child));
 print("terminated", proc.terminate(child));
 print("gone", proc.isAlive(child));

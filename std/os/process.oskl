@@ -232,25 +232,50 @@ fn _hasSetsid(): bool {
   return _setsidAvailable;
 }
 
-fn _pidFile(): string {
-  return _path.join(tmpDir(), "oskel-spawn-" + str(int(clock() * 1000000))
-  + "-" + str(random(0, 1000000)) + ".pid");
+// A fresh directory under the temporary root, taken atomically: `mkdir` fails
+// for the loser of a race, so the caller retries with the next candidate and no
+// two processes can ever share one.
+//
+// Neither `clock()` nor `random()` can name a temporary file on its own. In a
+// compiled image `clock()` is the time elapsed since the program started, so
+// two processes started together read the same few microseconds, and `random()`
+// is a fixed stream until `seed` is called -- three concurrent runs of the same
+// image print the same pair. A name built from them therefore collides exactly,
+// which is what made `oskel.build_process_spawn_hosted` read a file another run
+// had already deleted.
+fn _uniqueDir(prefix: string): string {
+  let base = _path.join(tmpDir(), prefix + str(int(time())) + "-"
+  + str(int(clock() * 1000000)));
+  var attempt = 0;
+  while (attempt < 10000) {
+    let candidate = base + "-" + str(attempt);
+    let made = pcall(() => { _dir.makeDir(candidate); });
+    if (made.ok as bool) {
+      return candidate;
+    }
+    attempt = attempt + 1;
+  }
+  panic("std.os.process: cannot create a temporary directory");
 }
 
-fn _readPid(file: string): int {
-  if (!_fs.exists(file)) {
-    panic("std.os.process: the child did not report a pid");
-  }
-  let text = _fs.readText(file).trim();
-  _dir.remove(file);
+fn _pidDir(): string {
+  return _uniqueDir("oskel-spawn-");
+}
+
+fn _readPid(dir: string): int {
+  let file = _path.join(dir, "pid");
+  let text = _fs.exists(file) ? _fs.readText(file).trim() : "";
   if (text == "") {
+    _dir.removeTree(dir);
     panic("std.os.process: the child did not report a pid");
   }
+  _dir.removeTree(dir);
   return int(text);
 }
 
 fn _spawnPosix(line: string): map {
-  let pidFile = _pidFile();
+  let dir = _pidDir();
+  let pidFile = _path.join(dir, "pid");
   let grouped = _hasSetsid();
   let prefix = grouped ? "setsid -w " : "";
   let command = prefix + "sh -c " + shellQuote(line) + " >/dev/null 2>&1 & echo $! > "
@@ -259,7 +284,7 @@ fn _spawnPosix(line: string): map {
   if (status != 0) {
     panic("std.os.process: cannot start the child process");
   }
-  return {pid: _readPid(pidFile), grouped: grouped};
+  return {pid: _readPid(dir), grouped: grouped};
 }
 
 fn _powershellQuote(text: string): string {
@@ -275,7 +300,8 @@ fn _powershellQuote(text: string): string {
 }
 
 fn _spawnWindows(line: string): map {
-  let pidFile = _pidFile();
+  let dir = _pidDir();
+  let pidFile = _path.join(dir, "pid");
   let script = "$p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d','/c',"
   + _powershellQuote(line) + " -PassThru; $p.Id";
   let command = "powershell -NoProfile -NonInteractive -Command "
@@ -284,7 +310,7 @@ fn _spawnWindows(line: string): map {
   if (status != 0) {
     panic("std.os.process: cannot start the child process");
   }
-  return {pid: _readPid(pidFile), grouped: true};
+  return {pid: _readPid(dir), grouped: true};
 }
 
 /** Starts a shell command in the background and returns its process record. */
