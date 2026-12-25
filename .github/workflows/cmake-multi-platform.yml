@@ -347,6 +347,14 @@ jobs:
         sudo log show --last 30m --style compact --info --debug \
           --predicate '(eventMessage CONTAINS[c] "amfi" OR eventMessage CONTAINS[c] "code signature" OR eventMessage CONTAINS[c] "cs_invalid" OR eventMessage CONTAINS[c] "taskgated" OR eventMessage CONTAINS[c] "oskel-arm64" OR eventMessage CONTAINS[c] "segmentation")' \
           | tail -300 || true
+        # A fault that is intermittent is usually gone by the time `lldb` reruns
+        # the command, and the crash report the kernel wrote is the trace that
+        # survives it (BACKLOG item 72's `oskeldoc` fault is exactly that shape).
+        for report in "$HOME"/Library/Logs/DiagnosticReports/oskel*.ips; do
+          [ -e "$report" ] || continue
+          echo "=== $report"
+          tail -200 "$report" || true
+        done
 
   sanitizers:
     # AddressSanitizer + UndefinedBehaviorSanitizer on the single platform the
