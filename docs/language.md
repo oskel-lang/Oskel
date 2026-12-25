@@ -5136,10 +5136,14 @@ fn isIdentifier(text: string): bool {
 | `isAsciiBlank(c)` | The C `isblank` set: space and `\t`. |
 | `isTokenChar(c)` | The RFC 9110 `tchar` set an HTTP field name or media type uses. |
 | `hexValue(c)` | The value of a hexadecimal digit, or `-1`. |
+| `hexValueOf(code)` | The same table over an `ord` value, for a caller that already holds byte codes. |
 
 A character is one code point (`s[i]`, a `for c in s` item); a string of any
 other length answers `false` (and `-1`), where the hand-written
 `c >= "0" && c <= "9"` accepted `"1x"` because it sorts between `"0"` and `"9"`.
+`hexValueOf` is the other door to the same table: a byte array holds code points,
+not one-character strings, so a decoder over bytes (`std.http`'s chunked framing)
+asks this one instead of boxing every byte.
 
 Whitespace is **not** one set, and the module does not pretend it is: JSON
 (RFC 8259) and XML accept exactly space, `\t`, `\n` and `\r`, so their readers

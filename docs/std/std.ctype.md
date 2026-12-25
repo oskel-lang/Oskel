@@ -80,6 +80,10 @@ True when `c` is an ASCII space or tab, the C `isblank` set.
 
 True when `c` may appear in an HTTP token (RFC 9110 `tchar`).
 
+### `hexValueOf(code: int): int`
+
+Returns the value of hexadecimal digit `code`, an `ord` value, or `-1`.
+
 ### `hexValue(c: string): int`
 
 Returns the value of hexadecimal digit `c`, or `-1` when it is not one.
