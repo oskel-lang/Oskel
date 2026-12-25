@@ -161,7 +161,10 @@ oskeldoc --out docs/std std
 `docs/std` is checked in and generated, never hand-written: the `std_docs` test
 re-renders the tree from the modules' own doc comments and compares it page by
 page, so a doc comment edited in `std/` cannot leave the reference behind and a
-page that no module produces any more cannot survive. Change the comment, then
+page that no module produces any more cannot survive. It renders through the
+interpreter (`oskel tools/oskeldoc/src/oskeldoc/main.oskl --out … std`), which
+produces the same bytes as the image and does not depend on an x86-64 hosted
+binary; the image has its own end-to-end in `oskeldoc.end_to_end`. Change the comment, then
 regenerate with `oskeldoc --out docs/std std` from the repository root (the
 input is relative there because the module name comes from the path).
 

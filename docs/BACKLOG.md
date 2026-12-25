@@ -1706,6 +1706,45 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `tests/native_build_arena_reuse.oskl`, the `gc-stress-slow` fixtures and
     `docs/phase14-arena-design.md` are the shapes to extend.
 
+**Both engines fault on the Intel macOS runner, and the crash names `malloc`
+    (2026-12-25).** The docs pipeline used to run only on the image, so the item
+    read as an AOT defect; rendering `docs/std` through the interpreter on that
+    runner dies the same way (`oskeldoc --out failed (Segmentation fault)`, 10 s
+    in, branch `fix/std-docs-render-with-vm`), which rules the lowering out and
+    puts the fault in the Oskel-level pipeline the two engines share
+    (`std.json` parsing a model, `oskeldoc`'s renderers). The crash report the
+    macOS step prints has the stack: `large_malloc` ←
+    `szone_malloc_should_clear` ← the image's `main` ← eight `oskel_fnN`
+    frames. Mapped against the IR dump's function order, those frames are
+    `std.json` internals (`_advance`, `pointer`, `_tagName`, `hasPointer`,
+    `_discard`), so the fault is reached while a model is parsed, and the
+    innermost frame is an allocation. It is **not** memory pressure: the whole
+    `--out` render of `std` peaks at 296 MiB of RSS on Linux, and it is not an
+    uninitialised read glibc can see (`MALLOC_PERTURB_=1/90/165`: 3/3 clean,
+    6/6 clean without it). macOS materialises the same program as a non-PIE
+    image at `0x100000000` with its own allocator for the arena, which is where
+    the difference has to be, but nothing in this tree reproduces it.
+    `oskeldoc --verbose` now names each module on stderr before rendering it and
+    `std_docs` passes it, so the next red run ends on the module that died
+    instead of on a bare signal; `oskel --docs-json` being killed by a signal is
+    named too (`oskeldoc: <path>: oskel --docs-json was killed by signal N`).
+    Reproduce with `OSKEL=$PWD/build/oskel ./build/oskeldoc --verbose --out
+    /tmp/x std` on the runner, and cut the module it names out of that tree.
+
+**The docs check stopped being a witness (2026-12-25).** `std_docs` rendered
+    `docs/std` with the hosted image, so every intermittent fault of this item
+    surfaced as "docs are stale" on a docs tree that was correct, and the item
+    cost the failure message its meaning. The check now renders through the
+    interpreter (`oskel tools/oskeldoc/src/oskeldoc/main.oskl --out … std`):
+    the two engines produce the same bytes, which is what the check compares and
+    what `oskeldoc.end_to_end` still pins for the image. The item's witnesses
+    are therefore `oskel.build_hosted_http_server` and
+    `oskel.build_hosted_http_tls`, and the `lldb` crash trace moved to
+    `tests/run_oskeldoc_case.cmake`, where the image is exercised. Nothing about
+    the defect changed: it is an arena/frame read of memory the program never
+    wrote, it needs a whole program, and it is still what the macOS half of this
+    item is about.
+
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
 3. **[P2]** `Range::length` saturates to `INT64_MAX`; `toArray` then fails for

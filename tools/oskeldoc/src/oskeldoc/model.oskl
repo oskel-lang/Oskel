@@ -23,6 +23,13 @@ fn load(path: string, target: string): any {
     // The compiler has already said why on stderr (a parse error, or an image
     // that was not compiled with `--emit-docs`), so its status is the tool's:
     // a caller reads the same code it would read from `oskel --docs-json`.
+    // A child the kernel killed said nothing, though, and its status is the
+    // only thing that names the module -- a bare `exit(139)` costs a session.
+    if (status >= 128) {
+      eprint("oskeldoc: ${path}: oskel --docs-json was killed by signal ${status - 128}");
+    } else {
+      eprint("oskeldoc: ${path}: oskel --docs-json exited with status ${status}");
+    }
     exit(status);
   }
   return json.parse(_readModel(target));

@@ -50,6 +50,8 @@ fn _spec(): map {
       help: "module name for a single input"},
     {name: "strict", kind: "flag",
       help: "fail when a doc tag does not match the declaration"},
+    {name: "verbose", kind: "flag",
+      help: "name each module on stderr before it is rendered"},
     {name: "help", short: "h", kind: "flag", help: "show this help"},
     {name: "version", short: "v", kind: "flag", help: "show the version"}
     ],
@@ -174,8 +176,16 @@ fn main(): void {
   let entries = [];
   let extension = format == "json" ? ".json" : (format == "html" ? ".html" : ".md");
   var index = 0;
+  let verbose = parsed.options["verbose"] == true;
   for file in files {
     let module = _moduleOf(file, moduleOverride);
+    // On stderr, so stdout stays the page. A render that dies names itself:
+    // the last line printed is the module the process did not come back from,
+    // which is the one a reader needs when the fault is intermittent and the
+    // engine gives no position (BACKLOG §6 item 72).
+    if (verbose) {
+      eprint("oskeldoc: rendering ${module}");
+    }
     let target = process.tmpDir() + "/oskeldoc-" + str(index) + "-" + str(int(clock())) + ".json";
     let document = model.load(file, target);
     _discard(target);

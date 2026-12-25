@@ -13,12 +13,62 @@ set(ENV{OSKEL} "${OSKEL_EXE}")
 if(NOT EXISTS "${FIXTURE}")
   message(FATAL_ERROR "missing fixture ${FIXTURE}")
 endif()
+
+# `oskeldoc` is a hosted AOT image, and on the Intel macOS runner it used to
+# fault intermittently (BACKLOG §6 item 72). The fault needs a big input, so a
+# crash here is unexpected -- but a bare `Segmentation fault` names nothing, and
+# `lldb` stops at the fault and prints every frame, which is what names the
+# emitted helper and the frame. Retry until the process actually stops and say
+# plainly when it never does; the docs tree's own check no longer runs the image
+# (it renders with the interpreter), so this is where a crash would show.
+function(oskeldoc_crash_trace)
+  if(NOT APPLE)
+    return()
+  endif()
+  find_program(LLDB_EXECUTABLE lldb)
+  if(NOT LLDB_EXECUTABLE)
+    return()
+  endif()
+  foreach(attempt RANGE 1 3)
+    execute_process(
+      COMMAND "${LLDB_EXECUTABLE}" -b -o run -o "thread backtrace all" -o quit
+              -- ${ARGN}
+      RESULT_VARIABLE lldb_rc OUTPUT_VARIABLE lldb_out ERROR_VARIABLE lldb_err)
+    if(lldb_out MATCHES "stop reason")
+      message(FATAL_ERROR
+        "--- lldb, attempt ${attempt} of 3 ---\n${lldb_out}\n${lldb_err}")
+    endif()
+  endforeach()
+  message(FATAL_ERROR
+    "the fault did not reproduce in 3 lldb runs; the crash report is the "
+    "reliable trace: tail -200 ~/Library/Logs/DiagnosticReports/oskeldoc-*.ips")
+endfunction()
+
 file(MAKE_DIRECTORY "${WORK_DIR}")
 
 execute_process(COMMAND "${OSKELDOC_EXE}" "${FIXTURE}"
   RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
 if(NOT rc EQUAL 0)
+  oskeldoc_crash_trace("${OSKELDOC_EXE}" "${FIXTURE}")
   message(FATAL_ERROR "oskeldoc failed (${rc}): ${err}")
+endif()
+
+# `--verbose` names each module on stderr before rendering it, which is how a
+# render that dies tells a reader where it died (BACKLOG §6 item 72). stdout
+# must stay the page: a progress line that leaked into it would corrupt every
+# comparison the rest of this script makes.
+execute_process(COMMAND "${OSKELDOC_EXE}" --verbose "${FIXTURE}"
+  RESULT_VARIABLE rc_verbose OUTPUT_VARIABLE out_verbose
+  ERROR_VARIABLE err_verbose)
+if(NOT rc_verbose EQUAL 0)
+  message(FATAL_ERROR "oskeldoc --verbose failed (${rc_verbose}): ${err_verbose}")
+endif()
+if(NOT err_verbose MATCHES "oskeldoc: rendering tests.docs.docs_sample")
+  message(FATAL_ERROR
+    "--verbose did not name the module on stderr: ${err_verbose}")
+endif()
+if(NOT out_verbose STREQUAL out)
+  message(FATAL_ERROR "--verbose changed stdout; the page must stay clean")
 endif()
 
 foreach(needle

@@ -1998,9 +1998,14 @@ if(BUILD_TESTING)
   # comments. The test re-renders it and compares every page, so a comment
   # edited without regenerating fails, and so does a page no module produces.
   # Regenerate with `./build/oskeldoc --out docs/std std`.
+  #
+  # It renders through the interpreter rather than the hosted image: the bytes
+  # are the same, and the image is an x86-64 hosted binary that faulted
+  # intermittently on the Intel macOS runner while rendering the whole tree
+  # (BACKLOG §6 item 72), which made this test report a docs problem the docs
+  # did not have. `oskeldoc.end_to_end` is the image's own test.
   add_test(NAME std_docs
     COMMAND ${CMAKE_COMMAND}
-      "-DOSKELDOC_EXE=${oskeldoc_EXE}"
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/std-docs"
