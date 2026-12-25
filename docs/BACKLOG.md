@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 8 | 9 | 1 | 54 | 18 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 8 | 8 | 1 | 56 | 17 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 2 | 5 | 2 | 7 |
@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
-| 20 | Tooling and project | 0 | 2 | 4 | 1 | 33 | 7 |
-| | **Total** | **0** | **11** | **28** | **15** | **228** | **54** |
+| 20 | Tooling and project | 0 | 1 | 4 | 1 | 33 | 6 |
+| | **Total** | **0** | **10** | **27** | **15** | **230** | **52** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1395,26 +1395,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     and `FSE_readNCount` transcribed from `lib/common/entropy_common.c` gives
     `[0,1,30,1]` with log 5 for that section, matching the module -- so the
     description and the table were never the defect.
-64. **[P2] A range whose last value is the end of the `int` range never
-    terminates.**
-    `for i in 9223372036854775807..=9223372036854775807` and a descending range
-    that ends at `-9223372036854775808` loop forever, in the VM and in an AOT
-    image alike (`tests/native_build_range_iter.oskl` keeps the exclusive
-    boundary cases and names this item for the inclusive ones it cannot hold).
-    The cursor holds the current value and steps by ±1, so the turn after the
-    last value computes `INT64_MAX + 1`, which wraps to `INT64_MIN` and is back
-    inside the range; the helper, the 14.19 inline step and the 14.20
-    normalized step all share that rule, so the three agree and the defect is
-    the language's, not a divergence. A fix has to terminate on the last value
-    instead of past it, and the shape makes that a decision: the flag is
-    tested *before* the body, so "this was the last value" needs either a state
-    bit in the cursor's slot, a do-while shape for `for-in`, or an unsigned
-    offset-plus-count loop -- and the count of a *full* range (`INT64_MIN..=
-    INT64_MAX`, 2^64 turns) does not fit in the count itself, so that case
-    needs an answer too (a `break` on the first turn observes it). Unblocked by
-    taking that decision; then the VM helper, the AOT inline step, the WASM
-    step and the three fixtures change together.
-
 67. **[P2] Node's WASI cannot list a directory on Windows.** uvwasi compiles
     `fd_readdir` out when `_WIN32` is defined (`UVWASI_FD_READDIR_SUPPORTED` is
     POSIX-only), so `std.fs.dir.listDir` and `removeTree` cannot run under
@@ -1573,11 +1553,48 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     for i in $(seq 1 10); do /tmp/hs; done   # 8 of 10 exit 139 or 70
     ```
 
-    and the symptoms change with the garbage it reads -- `Segmentation fault`,
-    `cannot cast 'h' to 'int'` at `std/http/server.oskl:866` (`accepted.fd as
-    int`), `type 'bool' has no member 'limit'`, `assertion failed: expected "",
-    got "hé"` where the reply body is the text of an *earlier request*. That
-    last shape is the fingerprint: the content is not random, it is another
+    **Status (2026-12-25): the reproducer above no longer fails, and the cause
+    was not the collector.** `b1f5847` found it: the AOT `Mutex`/`Channel`
+    64-slot table is a hidden global allocated from the arena with
+    `oskel_alloc`, which does not zero, and the free-slot scan reads a zero
+    entry as free -- so the scan read never-written memory and every entry
+    looked used or pointed at a plausible record. Rebuilding the commit before
+    the fix reproduces it on demand, which also explains the "between runs"
+    shape: that image fails 40 of 40 runs at `MALLOC_PERTURB_=42` (a `0xAA`
+    fill makes every slot read as used, and it stops with `too many mutexes:
+    the image holds 64`) and is 40 of 40 clean at `=255`, whose `0x00` fill is
+    the value the scan reads as free -- so the knob meant to tighten the
+    reproducer hid the defect and pointed this item at the collector. With the
+    two tables zeroed before they are published, the three images below run
+    **12/12 each** (the first was 2/12), `oskel.build_hosted_http_server` is
+    green 40/40 at `=42` and 30/30 overall (15 plain, 12 perturbed, 3 through
+    CTest), and `std_docs` is green 3/3 here. `valgrind` splits the residue
+    cleanly and that is the property to keep: the old build carries a record
+    whose origin is `created by a heap allocation` at `malloc` inside the
+    image, the current one carries none, and both still report the collector's
+    conservative stack scan reading stack words the program never wrote -- a
+    twelve-line program whose loop only allocates reproduces those, so they are
+    expected and recorded in `docs/phase14-arena-design.md`. Two defects of the
+    same family landed with it (`0534191`, three races in the AOT thread
+    handshake that could free a live block, and `3ec143c`, `definite::check`
+    plus the async splitter spilling a register no path wrote). **What is left
+    is the macOS half, and it is real**: `build (macos-15-intel, Release,
+    clang)` is red on `c72da4b` (run 51787210656, job 160100002744) and the
+    failing test is number 67, `std_docs` -- `oskeldoc --out ... std`
+    segfaults after 51 s. The `lldb` rerun the harness already attempts then
+    reported `Process exited with status = 0` and could not print a frame, so
+    the fault is intermittent there too. Start with the crash report instead of
+    `lldb` (`tail -200 ~/Library/Logs/DiagnosticReports/oskeldoc-*.ips`, which
+    the workflow's macOS step now prints on a failure, and the harness retries
+    the `lldb` run five times before reporting that it never stopped), and give
+    what survives its own item with its own evidence.
+
+    Before the fix, the symptoms changed with the garbage it read: a
+    `Segmentation fault`, `cannot cast 'h' to 'int'` at
+    `std/http/server.oskl:866` (`accepted.fd as int`), `type 'bool' has no
+    member 'limit'`, `assertion failed: expected "", got "hé"` where the reply
+    body was the text of an *earlier request*. That last shape was the
+    fingerprint: the content is not random, it is another
     allocation's bytes.
 
     **It is not the source-position machinery, and not an IR-only bug.**
@@ -1855,37 +1872,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     building and running the engine; it is not a reason to leave the fallback
     in place on Linux or Windows.
 
-73. **[P1] A hosted image of `tests/170_std_http_server.oskl` corrupts memory
-    on a loaded host, while the VM runs the same file clean.** `oskel build
-    tests/170_std_http_server.oskl --mode hosted`, then twenty-one runs of the
-    image in this 4-core sandbox: five printed `http server ok`, sixteen failed
-    -- twelve `SIGSEGV` (`139`), one runtime error (`70`), and three that
-    printed a runtime error and *then* faulted. The error is different each
-    time: `170_std_http_server.oskl:165:18: cannot cast 'h' to 'int'`,
-    `257:28: cannot cast '.' to 'array'`, `571:30: type 'bool' has no member
-    'limit'`. The type names are single characters, so `type()` is reading a
-    scribbled `className` or tag, not a value of the wrong type: this is
-    corruption, not a bad argument. The VM is green (3/3) and the two obvious
-    suspects each fail to reproduce alone -- a threads-only image
-    (`tests/native_build_thread.oskl`, hosted) is stable 12/12, and `setarch -R`
-    (ASLR off) changes nothing. The value read is **never-written memory**, not
-    a write that lands in the wrong object: `MALLOC_PERTURB_` moves the outcome
-    (`=0` 0/4 green, `=42` 0/4, `=255` 3/4, each failing at a different line),
-    so it is whatever libc left in the heap. `buffer(n)` is not that memory --
-    `emitPtrNew` zeroes the payload with an explicit loop, in both emitters --
-    so what remains is a frame or arena slot a path reads before it stores.
-    That leaves the fixture's mix of sockets, `SO_RCVTIMEO` waits and worker
-    threads: a path reached only when the host is slow enough for a timeout to
-    fire, which is why the CI runners (faster, different glibc) report
-    `oskel.build_hosted_http_server` green. It is not a regression from the
-    image verifier either: the same runs fail with that work stashed and
-    `oskelc`/`oskel` rebuilt from `main`. Unblocks with a Debug build of the
-    image under `gdb` (a watchpoint on the arena cursor `r13`, or
-    `valgrind --track-origins` on the fixture) to catch the first corrupting
-    write; neither tool exists in this environment, which is where the
-    isolation above stopped. Do not make the fixture skip its timeout cases in
-    the meantime -- they are the only coverage of the 408 and idle-close paths.
-
 74. **[P1] A `WebView` embeds a real page on macOS and Windows.** The Linux
     half landed: `std.internal.webview` is the window's page engine --
     `bindings/webview/webview_shim.c` (WebKitGTK 4.1 through `dlopen`, the
@@ -1923,3 +1909,4 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     hatch, not a solution), and a view the clip hides entirely has to be hidden
     on the host side too, which is why the rectangle list drops it instead of
     answering a zero-sized one.
+

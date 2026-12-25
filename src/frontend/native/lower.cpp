@@ -5512,9 +5512,15 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         const CodeGen::Label exit = labels[static_cast<std::size_t>(proto.code[flagBranch].jump)];
         CodeGen::Label hotDescending = cg.newLabel();
         CodeGen::Label hotStore = cg.newLabel();
+        CodeGen::Label hotLast = cg.newLabel();
         loadValue(cg, instr.c, X64Reg::R8, X64Reg::R9);
         cg.cmpImm32(X64Reg::R8, static_cast<std::int32_t>(AotTag::Nil));
         cg.jcc(Jcc::Eq, header);  // first turn, or a re-entry that reset the cursor
+        // The turn after the last value carries a `Bool` cursor (see below), so
+        // it exits without a call: stepping past `INT64_MAX` wraps to
+        // `INT64_MIN`, which an inclusive range contains again.
+        cg.cmpImm32(X64Reg::R8, static_cast<std::int32_t>(AotTag::Bool));
+        cg.jcc(Jcc::Eq, exit);
         cg.cmpImm32(X64Reg::R8, static_cast<std::int32_t>(AotTag::Int));
         cg.jcc(Jcc::Ne, header);
         cg.movFromMem(X64Reg::R10, kFileBase, slotOffset(instr.e));
@@ -5526,18 +5532,30 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         cg.jcc(Jcc::Lt, hotDescending);
         cg.cmpReg(X64Reg::R9, X64Reg::R11);
         cg.jcc(Jcc::Gt, exit);  // ascending: past the last value
+        cg.jcc(Jcc::Eq, hotLast);  // ascending: this turn visits the last value
         cg.movReg(X64Reg::R11, X64Reg::R9);
         cg.addImm32(X64Reg::R11, 1);
         cg.jmp(hotStore);
         cg.bind(hotDescending);
         cg.cmpReg(X64Reg::R9, X64Reg::R11);
         cg.jcc(Jcc::Lt, exit);  // descending: past the last value
+        cg.jcc(Jcc::Eq, hotLast);  // descending: this turn visits the last value
         cg.movReg(X64Reg::R11, X64Reg::R9);
         cg.subRegImm32(X64Reg::R11, 1);
         cg.bind(hotStore);
         cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Int));
         storeValue(cg, instr.a, kTmpTag, X64Reg::R9);
         cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Int));
+        storeValue(cg, instr.c, kTmpTag, X64Reg::R11);
+        cg.jmp(labels[index + 2]);
+        // The last value's turn still yields its item; the cursor carries
+        // `Bool` so the next turn exits through the guard above instead of
+        // stepping past the end of the `int` range.
+        cg.bind(hotLast);
+        cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Int));
+        storeValue(cg, instr.a, kTmpTag, X64Reg::R9);
+        cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Bool));
+        cg.movImm(X64Reg::R11, 1);  // the payload is never read, keep it non-zero
         storeValue(cg, instr.c, kTmpTag, X64Reg::R11);
         cg.jmp(labels[index + 2]);
         cg.bind(header);
@@ -5618,6 +5636,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
           CodeGen::Label coldDescending = cg.newLabel();
           CodeGen::Label coldStep = cg.newLabel();
           CodeGen::Label coldLimit = cg.newLabel();
+          CodeGen::Label coldLast = cg.newLabel();
           const CodeGen::Label exit = labels[static_cast<std::size_t>(proto.code[flagBranch].jump)];
           loadValue(cg, instr.c, X64Reg::R8, X64Reg::R9);
           cg.cmpImm32(X64Reg::R8, static_cast<std::int32_t>(AotTag::Nil));
@@ -5645,11 +5664,22 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
           cg.addReg(X64Reg::R8, X64Reg::R9);
           cg.movToMem(kFileBase, slotOffset(instr.e), X64Reg::R8);
           cg.movToMem(kFileBase, slotOffset(instr.e) + kSlotPayload, X64Reg::R11);
+          cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Int));
+          storeValue(cg, instr.a, kTmpTag, X64Reg::R10);
+          // The first turn can itself be the last value (`MAX..=MAX`, a
+          // descending one ending at `MIN`, or a one-element range): the step
+          // would wrap past the end, so the cursor starts exhausted and the
+          // next turn exits through the guard above.
+          cg.cmpReg(X64Reg::R10, X64Reg::R11);
+          cg.jcc(Jcc::Eq, coldLast);
           cg.movReg(X64Reg::R11, X64Reg::R10);
           cg.addReg(X64Reg::R11, X64Reg::R9);
           cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Int));
-          storeValue(cg, instr.a, kTmpTag, X64Reg::R10);
-          cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Int));
+          storeValue(cg, instr.c, kTmpTag, X64Reg::R11);
+          cg.jmp(labels[index + 2]);
+          cg.bind(coldLast);
+          cg.movImm(X64Reg::R11, 1);  // the payload is never read
+          cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Bool));
           storeValue(cg, instr.c, kTmpTag, X64Reg::R11);
           cg.jmp(labels[index + 2]);
         } else {
@@ -5659,9 +5689,15 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
           CodeGen::Label rangeAscIncl = cg.newLabel();
           CodeGen::Label rangeDescIncl = cg.newLabel();
           CodeGen::Label rangeEmit = cg.newLabel();
+          CodeGen::Label rangeHaveLast = cg.newLabel();
+          CodeGen::Label rangeStepLast = cg.newLabel();
+          CodeGen::Label rangeStepStored = cg.newLabel();
           loadValue(cg, instr.c, X64Reg::R8, X64Reg::R9);
           cg.cmpImm32(X64Reg::R8, static_cast<std::int32_t>(AotTag::Nil));
           cg.jcc(Jcc::Eq, rangeStart);
+          // An exhausted range step leaves a `Bool` cursor (see `rangeStep`).
+          cg.cmpImm32(X64Reg::R8, static_cast<std::int32_t>(AotTag::Bool));
+          cg.jcc(Jcc::Eq, exhausted);
           cg.cmpImm32(X64Reg::R8, static_cast<std::int32_t>(AotTag::Int));
           cg.jcc(Jcc::Ne, generic);
           cg.jmp(rangeHave);
@@ -5698,6 +5734,20 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
           cg.cmpReg(X64Reg::R9, X64Reg::R11);
           cg.jcc(Jcc::Lt, exhausted);  // inclusive: value >= end required
           cg.bind(rangeEmit);
+          // `r8` still holds the inclusive flag and `r11` the bound, so the
+          // last value the loop visits is `r11` when the range is inclusive and
+          // `r11 - step` when it is exclusive. The turn that visits it yields
+          // its item and leaves a `Bool` cursor, which the entry above turns
+          // into `exhausted`: stepping past the value would compute
+          // `INT64_MAX + 1`, which wraps to `INT64_MIN` and is back inside an
+          // inclusive range, so the loop would never end.
+          cg.movReg(X64Reg::Rax, X64Reg::R11);
+          cg.testReg(X64Reg::R8);
+          cg.jcc(Jcc::Ne, rangeHaveLast);
+          cg.subReg(X64Reg::Rax, X64Reg::R10);
+          cg.bind(rangeHaveLast);
+          cg.cmpReg(X64Reg::R9, X64Reg::Rax);
+          cg.jcc(Jcc::Eq, rangeStepLast);
           // The next cursor is computed before either store: a promoted slot
           // can move its payload register, so neither value may be re-derived
           // from a register the store may have overwritten.
@@ -5707,6 +5757,14 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
           storeValue(cg, instr.a, kTmpTag, X64Reg::R9);
           cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Int));
           storeValue(cg, instr.c, kTmpTag, X64Reg::R11);
+          cg.jmp(rangeStepStored);
+          cg.bind(rangeStepLast);
+          cg.movImm(X64Reg::R11, 1);  // the payload is never read
+          cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Int));
+          storeValue(cg, instr.a, kTmpTag, X64Reg::R9);
+          cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Bool));
+          storeValue(cg, instr.c, kTmpTag, X64Reg::R11);
+          cg.bind(rangeStepStored);
           cg.movImm(kTmpTag, static_cast<std::int64_t>(AotTag::Bool));
           cg.xorReg(X64Reg::Rdx, X64Reg::Rdx);
           storeValue(cg, instr.e, kTmpTag, X64Reg::Rdx);

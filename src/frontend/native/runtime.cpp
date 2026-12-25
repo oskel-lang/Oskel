@@ -11775,6 +11775,11 @@ void emitIterNext(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.movFromMem(R9, Rbx, 8);        // cursor payload
   cg.cmpImm32(R8, static_cast<std::int32_t>(kTagNil));
   cg.jcc(Jcc::Eq, zero);
+  // A range step marks the cursor `Bool` instead of stepping past the last
+  // value it visits: `INT64_MAX + 1` wraps to `INT64_MIN`, which an inclusive
+  // range contains again, so the step alone never ends the loop.
+  cg.cmpImm32(R8, static_cast<std::int32_t>(kTagBool));
+  cg.jcc(Jcc::Eq, doneTrue);
   cg.cmpImm32(R8, static_cast<std::int32_t>(kTagInt));
   cg.jcc(Jcc::Ne, failState);
   cg.jmp(dispatch);
@@ -11932,6 +11937,9 @@ void emitIterNextRange(CodeGen& cg, CodeGen::Label range, CodeGen::Label rangeAs
                        CodeGen::Label rangeEmit, CodeGen::Label rangeDescNext,
                        CodeGen::Label rangeStoreCursor, CodeGen::Label doneTrue,
                        CodeGen::Label done) {
+  CodeGen::Label rangeAscLast = cg.newLabel();
+  CodeGen::Label rangeDescLast = cg.newLabel();
+  CodeGen::Label rangeExhausted = cg.newLabel();
   cg.bind(range);
   cg.movFromMem(R9, Rbp, -32);          // current value
   cg.movFromMem(R10, R12, kRangeStartOffset);
@@ -11966,20 +11974,45 @@ void emitIterNextRange(CodeGen& cg, CodeGen::Label range, CodeGen::Label rangeAs
   cg.bind(rangeEmit);
   cg.movImm(Rax, kTagInt);
   cg.movReg(Rdx, R9);
-  // Decide the direction once more to step the cursor the right way.
+  // Decide the direction once more to step the cursor the right way, and
+  // derive the last value the loop visits: the bound itself when the range is
+  // inclusive, `end - step` when it is exclusive (which cannot wrap, because
+  // the exclusive direction always leaves room on the `end` side). The turn
+  // that visits it still yields its item and leaves the cursor `Bool`, so the
+  // turn after it stops instead of stepping past the end of the `int` range.
   cg.movFromMem(R10, R12, kRangeStartOffset);
   cg.movFromMem(R11, R12, kRangeEndOffset);
   cg.cmpReg(R10, R11);
   cg.jcc(Jcc::Gt, rangeDescNext);
+  cg.movFromMem(R10, R12, kRangeInclusiveOffset);
+  cg.testReg(R10);
+  cg.jcc(Jcc::Ne, rangeAscLast);
+  cg.subRegImm32(R11, 1);  // exclusive: the loop stops before `end`
+  cg.bind(rangeAscLast);
+  cg.cmpReg(R9, R11);
+  cg.jcc(Jcc::Eq, rangeExhausted);
   cg.addImm32(R9, 1);                   // ascending: next = current + 1
   cg.jmp(rangeStoreCursor);
   cg.bind(rangeDescNext);
+  cg.movFromMem(R10, R12, kRangeInclusiveOffset);
+  cg.testReg(R10);
+  cg.jcc(Jcc::Ne, rangeDescLast);
+  cg.addImm32(R11, 1);  // exclusive: the loop stops after `end`
+  cg.bind(rangeDescLast);
+  cg.cmpReg(R9, R11);
+  cg.jcc(Jcc::Eq, rangeExhausted);
   cg.subRegImm32(R9, 1);                // descending: next = current - 1
 
   cg.bind(rangeStoreCursor);
   cg.movImmToMem(Rbx, 0, kTagInt);
   cg.movToMem(Rbx, 8, R9);
   cg.xorReg(R8, R8);                    // done = false
+  cg.jmp(done);
+
+  cg.bind(rangeExhausted);
+  cg.movImmToMem(Rbx, 0, kTagBool);
+  cg.movImmToMem(Rbx, 8, 1);  // the payload is never read
+  cg.xorReg(R8, R8);          // done = false: this turn is the last item
   cg.jmp(done);
 }
 
