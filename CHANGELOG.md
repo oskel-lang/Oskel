@@ -37,6 +37,17 @@ may change between minor versions.
   when the write was on another branch, because dropping a value a resumed body
   still reads is the worse failure. `tests/129_async_suspend.oskl` and
   `tests/130_async_suspend_b.oskl` cover both halves.
+- **`std.os.process` and its fixtures name their temporary files without a
+  collision.** `_pidFile` built its name from `clock()` and `random()`, and
+  neither can be unique on its own: in a compiled image `clock()` is the time
+  elapsed since the program started, so two processes started together read the
+  same few microseconds, and `random()` is a fixed stream until `seed` is
+  called. `oskel.build_process_spawn_hosted` failed on the clang runner because
+  the same fixture is also an ordinary `tests/*.oskl` script, ctest ran the two
+  together, both wrote the same path and one `rm -f` deleted the file under the
+  other. The pid file now lives in a directory taken atomically (`mkdir` fails
+  for the loser of a race, so the caller retries the next candidate) and the
+  fixtures name their output after the child's own pid.
 - **`tools/capture_ui_screenshots.cmake` passes every UI prefix to the engine
   configure.** The helper prints `CMAKE_PREFIX_PATH` in the host's environment
   form, the script turned it into a semicolon list, and the list was then
