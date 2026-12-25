@@ -31,9 +31,7 @@ fn _isSpace(c: string): bool {
 }
 
 fn _isNameChar(c: string): bool {
-  let code = ord(c);
-  return (code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5A) ||
-  (code >= 0x61 && code <= 0x7A) || c == "_" || c == ":" || c == "-" || c == ".";
+  return _ctype.isAsciiAlphaNum(c) || c == "_" || c == ":" || c == "-" || c == ".";
 }
 
 fn _lineColumn(text: string, at: int): map {

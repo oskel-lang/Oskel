@@ -2,6 +2,7 @@
  * `std.ui.widgets.Table` is a class module: one file, one public class.
  */
 
+import std.ctype as _ctype;
 import std.ui.widgets.List as List;
 import std.ui.widgets.internal as internal;
 
@@ -444,13 +445,13 @@ class Table extends List {
       index = 1;
     }
     var digits = 0;
-    while (index < len(text) && text[index] >= "0" && text[index] <= "9") {
+    while (index < len(text) && _ctype.isAsciiDigit(text[index])) {
       digits = digits + 1;
       index = index + 1;
     }
     if (index < len(text) && text[index] == ".") {
       index = index + 1;
-      while (index < len(text) && text[index] >= "0" && text[index] <= "9") {
+      while (index < len(text) && _ctype.isAsciiDigit(text[index])) {
         digits = digits + 1;
         index = index + 1;
       }
@@ -464,7 +465,7 @@ class Table extends List {
         index = index + 1;
       }
       var exponent = 0;
-      while (index < len(text) && text[index] >= "0" && text[index] <= "9") {
+      while (index < len(text) && _ctype.isAsciiDigit(text[index])) {
         exponent = exponent + 1;
         index = index + 1;
       }

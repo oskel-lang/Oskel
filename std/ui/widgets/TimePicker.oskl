@@ -2,6 +2,7 @@
  * `std.ui.widgets.TimePicker` is a class module: one file, one public class.
  */
 
+import std.ctype as _ctype;
 import std.ui.widgets.TextField as TextField;
 
 /**
@@ -115,7 +116,7 @@ fn _timeDigits(text: string): bool {
     return false;
   }
   for c in text {
-    if (c < "0" || c > "9") {
+    if (!_ctype.isAsciiDigit(c)) {
       return false;
     }
   }

@@ -50,8 +50,7 @@ fn _isWordChar(c: string): bool {
 }
 
 fn _isSpace(c: string): bool {
-  return c == " " || c == "\t" || c == "\n" || c == "\r"
-  || c == "\u000B" || c == "\u000C";
+  return _ctype.isAsciiSpace(c);
 }
 
 fn _isNameStart(c: string): bool {
@@ -1084,7 +1083,7 @@ fn _expand(found: map, replacement: string): string {
       i = close + 1;
       continue;
     }
-    if (next >= "0" && next <= "9") {
+    if (_ctype.isAsciiDigit(next)) {
       out = out + _groupText(found, int(next));
       i = i + 2;
       continue;
