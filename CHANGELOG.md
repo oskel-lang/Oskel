@@ -80,20 +80,32 @@ may change between minor versions.
   the list no longer carries is hidden and destroyed. A clipped view is cropped,
   not resized: the view is positioned from `ui.webviews`' visible rectangle and
   the page keeps the widget's own box, so a `Scroll` translates the document
-  instead of reflowing it, and a high-density window scales both the geometry
-  and the page zoom. The engine is a backend, so `std.ui` stays headless and
-  portable and the display list does not change. The toolkit is optional at
-  build and run time: the bundled `liboskel_webview` resolves GTK3/WebKitGTK
-  through `dlopen`, answers "unavailable" with a reason when they are missing,
-  and the widget keeps its frame and placeholder. Linux is the platform with an
-  engine (WebKitGTK 4.1, `webkit2gtk-4.1`); macOS and Windows refuse with their
-  own message -- the remaining work is the rest of item 74 -- and the module is
-  hosted-only by name: a freestanding, bare-metal or WebAssembly destination is
-  refused with exit 65 (`kOskcNeedsWebview` carries the requirement through a
-  `.oskc`). `native_build_webview` is the VM/AOT parity fixture (a recording
-  sink stands in for the bridge, so no window server is involved),
-  `webview_shim_test` pins the bridge's unavailable path on every platform, and
-  the three refusals plus the `.oskc` round trip have their own fixtures.
+  instead of reflowing it. The engine is a backend, so `std.ui` stays headless
+  and portable and the display list does not change. **All three platforms have
+  an engine**: WebKitGTK 4.1 on Linux, WebView2 on Windows (`ICoreWebView2`
+  driven through COM, the SDK's interfaces declared in the bridge so building it
+  needs no WebView2 development package, and the Evergreen runtime's loader found
+  through the runtime's own client key) and `WKWebView` on macOS (the
+  Objective-C runtime, so the bridge stays C and links neither AppKit nor
+  WebKit). The page is laid out in the widget's own box on each of them and the
+  visible rectangle crops it: a `GtkScrolledWindow` adjustment on Linux, a
+  window region on the controller's child window on Windows, a clipping `NSView`
+  container on macOS. `oskel_webview_window` reports the window's origin, client
+  size and pixel ratio once per frame, because the placement call already
+  carries the eight register-sized values the FFI accepts, and each backend
+  applies the ratio where its toolkit needs it. The toolkit is optional at build
+  and run time: the bundled `liboskel_webview` opens what it finds, answers
+  "unavailable" with a reason when it finds nothing, and the widget keeps its
+  frame and placeholder. The module is hosted-only by name: a freestanding,
+  bare-metal or WebAssembly destination is refused with exit 65
+  (`kOskcNeedsWebview` carries the requirement through a `.oskc`).
+  `native_build_webview` is the VM/AOT parity fixture (a recording sink stands
+  in for the bridge, so no window server is involved),
+  `oskel.build_hosted_webview_window` is the toolkit half -- a real window, a
+  real embedding, the VM and the hosted image compared line by line on Linux,
+  Windows and Intel macOS, and the same "engine 0" everywhere when the machine
+  has no display or no toolkit -- and `webview_shim_test`, the three refusals
+  and the `.oskc` round trip have their own fixtures.
 - **`std.ui.webview.WebView` embeds a page in the tree.** The widget is a hole
   in the display list, not a painter: it carries the source (a URL, a file path
   or an inline document), the box and the policy in one `webview` command, and
