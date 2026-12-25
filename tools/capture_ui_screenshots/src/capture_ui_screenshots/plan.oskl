@@ -106,6 +106,9 @@ fn examples(): array {
   {name: "sparkline", source: "examples/ui/sparkline.oskl",
     title: "Oskel sparklines",
     output: "examples/ui/screenshots/sparkline.png"},
+  {name: "webview", source: "examples/ui/webview.oskl",
+    title: "Oskel web view",
+    output: "examples/ui/screenshots/webview.png"},
   ];
 }
 

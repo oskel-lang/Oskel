@@ -1,0 +1,75 @@
+// A web view rendered by `hosts/wasm/oskel_ui.mjs` in a browser canvas.
+//
+// The canvas cannot paint a page, so the host layers one `<iframe>` over it,
+// positioned from the `@@webviews` line `std.ui.browser.frame` prints. The
+// widget is the same `std.ui.webview.WebView` the desktop example uses; only
+// the presentation layer changes.
+//
+//   oskel build --target wasm32-freestanding-wasm examples/ui/browser/webview.oskl \
+//     -o examples/ui/browser/webview.wasm
+//
+// Then open `hosts/wasm/browser_ui.html?module=../../examples/ui/browser/webview.wasm`.
+// The two documents are inline, so the example needs no network.
+
+import std.ui as ui;
+import std.ui.browser as browser;
+import std.ui.webview.WebView;
+
+const LANDING = "<style>body{margin:0;padding:28px;"
++ "font-family:system-ui,-apple-system,sans-serif;background:#0f172a;"
++ "color:#e2e8f0}h1{font-size:28px;margin:0 0 8px}p{color:#94a3b8;"
++ "margin:0 0 20px}.card{background:#1e293b;border-radius:12px;"
++ "padding:16px;font-size:14px}</style><h1>Embedded page</h1>"
++ "<p>Drawn by the host, positioned by the display list.</p>"
++ "<div class=card>std.ui.webview.WebView</div>";
+
+const DOCS = "<style>body{margin:0;padding:28px;"
++ "font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#f8fafc;"
++ "color:#0f172a}h1{font-size:24px;margin:0 0 12px}p{color:#475569;"
++ "margin:0 0 12px;font-size:14px}code{background:#e2e8f0;padding:2px 6px;"
++ "border-radius:4px}</style><h1>Navigation</h1>"
++ "<p><code>navigate(source)</code> keeps the widget and moves the source,"
++ " so the next frame reloads the page in place.</p>";
+
+var viewWidth = 900;
+var viewHeight = 620;
+var page: any = nil;
+
+fn show(source: string): void {
+  if (page != nil) {
+    _ = page.navigate(source);
+  }
+}
+
+fn build(): any {
+  page = WebView(LANDING, 852, 380).withRadius(12);
+  return ui.Window("Oskel WebView", viewWidth, viewHeight,
+  ui.Padding(24, ui.Column(12, [
+  ui.Text("Web view", 24).withColor(0xFF0F172A),
+  ui.Text("The widget is a hole in the display list; the host embeds the page.",
+  13).withColor(0xFF64748B),
+  ui.Row(8, [
+  ui.Button("Landing", () => show(LANDING)),
+  ui.Button("Docs", () => show(DOCS)),
+  ]),
+  page,
+  ]))).withResponsive();
+}
+
+var root: any = build();
+
+export fn oskelFrame(width: int, height: int): int {
+  if (width > 0) {
+    viewWidth = width;
+  }
+  if (height > 0) {
+    viewHeight = height;
+  }
+  _ = browser.frame(root, viewWidth, viewHeight);
+  return 0;
+}
+
+export fn oskelEvent(kind: int, a: int, b: int, c: int): int {
+  _ = browser.dispatch(root, kind, a, b, c);
+  return 0;
+}

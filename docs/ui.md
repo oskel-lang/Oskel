@@ -113,6 +113,15 @@ pinned range for the latency series.
 
 ![Oskel sparklines](../examples/ui/screenshots/sparkline.png)
 
+`examples/ui/webview.oskl` embeds a page in the tree: a
+`std.ui.webview.WebView` with its source, its box and its placeholder, and
+buttons that navigate it to another URL or to an inline document. The SDL3
+window has no page engine, so it paints the widget's frame and label -- which is
+what a host without an engine shows; `examples/ui/browser/webview.oskl` is the
+same widget under the browser host, which layers one `<iframe>` over the canvas.
+
+![Oskel web view](../examples/ui/screenshots/webview.png)
+
 The gallery uses the dark palette and shows the application widgets together:
 `Select`, `Spinner`, `Badge`, `TabView`, `Breadcrumb` and a resizable `Table`
 in a rounded panel, with a progress bar, switch and checkbox footer and a
@@ -666,8 +675,11 @@ export fn oskelEvent(kind: int, a: int, b: int, c: int): int {
 }
 ```
 
-`browser.frame` lays the tree out and prints one `@@frame <json>` line, plus
-an `@@ime <json>` line with the focused field's caret area when one is focused.
+`browser.frame` lays the tree out and prints one `@@frame <json>` line, an
+`@@webviews <json>` line with the visible rectangle of every `WebView` (the
+host positions one `<iframe>` per entry, because a canvas cannot paint a page),
+plus an `@@ime <json>` line with the focused field's caret area when one is
+focused.
 `oskelEvent` receives one integer event from the host. `std.ui.browser` defines
 the stable event codes
 (`EVENT_POINTER_MOVE`, `EVENT_POINTER_DOWN`, `EVENT_POINTER_UP`,
@@ -695,7 +707,13 @@ helpers.
 keyboard and composition events to the codes above, follows `ResizeObserver`,
 and renders on demand, coalescing a burst of events into one animation frame. It
 also writes Ctrl+C/Ctrl+X text to `navigator.clipboard` and sends Ctrl+V
-through the text protocol. Pass `imeElement` with a focused hidden input when
+through the text protocol. A `webview` command is the one thing it cannot draw:
+the host keeps an absolutely positioned layer over the canvas, one `<iframe>`
+per entry of the `@@webviews` line, and applies the entry's box (scaled with the
+canvas), its `radius`, its zoom and its sandbox there. The page therefore floats
+above the canvas, so an overlay the display list paints cannot cover it -- a
+program that must cover one hides the widget. Pass `imeElement` with a focused
+hidden input when
 the page needs IME candidate windows; the host focuses it on pointer down and
 listens for composition there. A frame computes the same damage rectangle as
 `ui.damage` and clears/clips only that rectangle; an unchanged frame paints
@@ -711,6 +729,8 @@ oskel build --target wasm32-freestanding-wasm \
   examples/ui/browser/main.oskl -o examples/ui/browser/browser.wasm
 oskel build --target wasm32-freestanding-wasm \
   examples/ui/browser/gallery.oskl -o examples/ui/browser/gallery.wasm
+oskel build --target wasm32-freestanding-wasm \
+  examples/ui/browser/webview.oskl -o examples/ui/browser/webview.wasm
 python3 -m http.server 8765
 # open http://127.0.0.1:8765/hosts/wasm/browser_ui.html?module=../../examples/ui/browser/browser.wasm
 # or ...?module=../../examples/ui/browser/gallery.wasm for the gallery
@@ -731,6 +751,13 @@ viewport with the canvas. Add `&fps=30` to the page URL to animate the spinner;
 the host is on-demand by default because each frame allocates in the module's
 arena.
 
+`examples/ui/browser/webview.oskl` is the embedded-page example: a
+`WebView` with an inline document, a rounded hole and two buttons that
+`navigate` between two pages, so the frame reloads in place. Its checked-in
+screenshot is `examples/ui/browser/screenshots/webview.png`.
+
+![Oskel web view in the browser](../examples/ui/browser/screenshots/webview.png)
+
 The browser path has no SDL3 or Skia dependency and no native event loop. The
 host uses the `@@ime` caret area to move the hidden input, so the IME candidate
 window follows the caret; a frame without it falls back to the focus rectangle.
@@ -750,6 +777,7 @@ they are not part of the public API and are not documented for users.
 | `ui.findById(root, id)` | return the widget whose `withId(id)` set `id`, or `nil`; the walk covers `children`, `child`, `overlay` and `menuBar` |
 | `ui.find(root, predicate)` / `ui.findAll(root, kind)` | return every widget matching a predicate or a `type()` name |
 | `ui.scrollIntoView(root, target)` | move every ancestor `Scroll` so `target` is visible, inner first; true when an offset changed, so lay the tree out again |
+| `ui.webviews(commands, width, height)` | the visible rectangle of every `webview` command, in paint order, with its `text` (source), `size` (mode), `radius` and `style`: the command's box intersected with the clip stack active at that point and clamped to the viewport. A view the clip hid entirely is absent, which is what tells a host to remove the frame it embedded. This is the one implementation both hosts read |
 
 ## Widgets
 
@@ -846,6 +874,7 @@ they are not part of the public API and are not documented for users.
 | `Expander(title, expanded, child)` | collapsible section: a header toggles `expanded` on a click or Space and the child is laid out only while expanded. `withHeaderHeight(px)`, `withPadding(px)`, `withStyle(background, hoverBackground, pressedBackground, color)` and `withDisabled(true)` adjust it; disabling it also disables its child |
 | `Image(source, width, height)` | bitmap loaded from `source` and drawn into a `width` by `height` box; the renderer resolves the path. `withFit("contain")` preserves the source ratio and centers the image, `withFit("cover")` fills the box and clips the overflow, and `withFit("fill")` (the default) stretches it. `withPlaceholder(text, background, color)` paints a background and label before the image, so a source that fails to decode still shows a box; `withRadius(px)` clips the image to rounded corners |
 | `imageRect(x, y, w, h, naturalWidth, naturalHeight, fit)` | destination rectangle for one of those fit modes; backends use it after decoding the source |
+| `std.ui.webview.WebView(source, width, height)` | a page embedded in the tree: the widget carries the source, the box and the policy, and the display list names the hole the host fills. It lives in its own module, outside `std.ui` and `std.ui.widgets` (`import std.ui.webview.WebView;`, or `import std.ui.webview as webview;` and `webview.WebView(...)`), because it is not a control the tree activates. The mode follows the source -- a scheme is a URL, `file:` or a plain path a file, a source starting with `<` an inline document -- and `withMode("url" \| "file" \| "html")` pins it. `withScripts(false)` (the default), `withSandbox(true)` (the default), `withTransparent(true)`, `withZoom(1.5)`, `withBackground(color)`, `withBorder(color)` (the one-pixel frame the widget paints under the page, so a host with no engine still shows an edge) and `withPlaceholder(text, background, color)` configure it; `navigate(source)` moves the page without moving the widget, and `withVisible(false)` drops it from the list (which is how a program uncovers an overlay the host would leave under the page). `ui.webviews` answers the visible rectangle of each one |
 
 A widget is a class extending `Component`, which implements the `Widget`
 contract. The base lives in `std/ui/widgets/Component.oskl`; import it
@@ -1375,6 +1404,7 @@ share the same layout and interaction.
 | `text` | `text`, `x`, `y`, `size`, `color` |
 | `focus` | `x`, `y`, `w`, `h`, `color`, `size` (border thickness) |
 | `image` | `x`, `y`, `w`, `h`, `text` (source path) |
+| `webview` | `x`, `y`, `w`, `h`, `text` (source), `size` (mode: `0` URL, `1` file, `2` inline document), `radius`; `style.scripts`, `style.sandbox`, `style.transparent`, `style.zoom`; a hole the host fills, so a renderer paints nothing over it -- the background, the frame and the placeholder are ordinary `rect`/`text` commands before it |
 | `clip` | `x`, `y`, `w`, `h`; opens a rectangular clip |
 | `clipEnd` | no fields; restores the previous clip |
 
@@ -1426,6 +1456,16 @@ build.
 
 ## Limits
 
+- A `WebView` is a hole, not a painting: the display list names its box and the
+  host fills it. The browser host layers one `<iframe>` over the canvas, so the
+  page floats above everything the display list paints -- an overlay cannot
+  cover it, and a program that must cover one calls `withVisible(false)`, which
+  removes the entry from `ui.webviews`. The SDL3 window has no page engine yet,
+  so it paints the frame and the placeholder; the widget still lays out, hit
+  tests and reports its visible rectangle there. The widget never opens a page,
+  resolves a URL or runs script itself: the host decides, which is why
+  `withScripts(false)` and `withSandbox(true)` are the defaults -- a page the
+  program did not write is untrusted input.
 - A `TextField` is single-line. When the text is wider than the field it
   scrolls horizontally so the caret stays visible, the text, selection,
   composition underline and caret are clipped to the padding box, and a click

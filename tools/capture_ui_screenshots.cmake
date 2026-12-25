@@ -45,13 +45,18 @@ set(UI_PREFIX "${CMAKE_MATCH_1}")
 if(NOT WIN32)
   string(REPLACE ":" ";" UI_PREFIX "${UI_PREFIX}")
 endif()
+# The list travels as one command-line argument, so its separators are
+# escaped: an unquoted `${configure_args}` expansion splits on them and the
+# cache keeps only the first prefix, which is how a stale `build-ui` ended up
+# without Skia while SDL3 was found.
+string(REPLACE ";" "\\;" UI_PREFIX_ARG "${UI_PREFIX}")
 
 # 2. The UI engine, configured once.
 if(NOT EXISTS "${BUILD_DIR}/CMakeCache.txt")
   set(configure_args
     "-S" "${REPO_ROOT}" "-B" "${BUILD_DIR}"
     "-DCMAKE_BUILD_TYPE=Release"
-    "-DCMAKE_PREFIX_PATH=${UI_PREFIX}")
+    "-DCMAKE_PREFIX_PATH=${UI_PREFIX_ARG}")
   if(NINJA_EXE)
     list(APPEND configure_args "-G" "Ninja")
   endif()

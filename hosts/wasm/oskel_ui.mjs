@@ -14,6 +14,7 @@ import { instantiateOskel, ExitSignal } from './oskel_host.mjs';
 const decoder = new TextDecoder();
 const FRAME_PREFIX = '@@frame ';
 const IME_PREFIX = '@@ime ';
+const WEBVIEWS_PREFIX = '@@webviews ';
 
 export const EVENT = Object.freeze({
   POINTER_MOVE: 1,
@@ -152,6 +153,10 @@ export class OskelUiHost {
     this.composing = false;
     this.imeArea = null;
     this.ime = options.imeElement ?? null;
+    // One embedded frame per visible `webview` command, layered over the
+    // canvas: a canvas cannot paint a page, so the host positions real frames.
+    this.webviews = [];
+    this.webviewLayer = null;
     this.clipboard = options.clipboard ??
       (typeof navigator !== 'undefined' ? navigator.clipboard : undefined);
 
@@ -479,6 +484,7 @@ export class OskelUiHost {
     this.instance.exports.oskelFrame(this.width, this.height);
     const lines = this.capture.text.split('\n');
     let line = '';
+    let webviews = [];
     this.imeArea = null;
     for (const candidate of lines) {
       if (candidate.startsWith(IME_PREFIX)) {
@@ -487,6 +493,14 @@ export class OskelUiHost {
           if (Array.isArray(area) && area.length === 5) this.imeArea = area;
         } catch {
           // A malformed hint only loses the caret placement, never the frame.
+        }
+      }
+      if (candidate.startsWith(WEBVIEWS_PREFIX)) {
+        try {
+          const list = JSON.parse(candidate.slice(WEBVIEWS_PREFIX.length));
+          if (Array.isArray(list)) webviews = list;
+        } catch {
+          // A malformed list only loses the embedded views, never the frame.
         }
       }
       if (candidate.startsWith(FRAME_PREFIX)) {
@@ -510,9 +524,103 @@ export class OskelUiHost {
     if (damage.length > 0) {
       this.draw(commands, this.width, this.height, damage);
     }
+    this.syncWebviews(webviews);
     this.previous = commands;
     if (this.onFrame) this.onFrame(commands);
     return commands;
+  }
+
+  // One `<iframe>` per visible `webview` command, layered over the canvas.
+  //
+  // The module already applied the clip stack and the viewport (`ui.webviews`),
+  // so this maps frame coordinates to CSS pixels and diffs against the frames
+  // it holds: a frame whose source or mode changed reloads, a frame past the
+  // end of the list is removed, and the layer follows the canvas box. A page
+  // floats above the canvas by construction, so an overlay the display list
+  // paints cannot cover it; a program that must cover one hides the widget
+  // (`withVisible(false)`), which drops it from the list.
+  syncWebviews(list) {
+    if (!this.canvas.parentElement) return;
+    const layer = this.webviewLayer ?? this.createWebviewLayer();
+    const canvasRect = this.canvas.getBoundingClientRect();
+    const parentRect = layer.parentElement.getBoundingClientRect();
+    layer.style.left = `${canvasRect.left - parentRect.left}px`;
+    layer.style.top = `${canvasRect.top - parentRect.top}px`;
+    layer.style.width = `${canvasRect.width}px`;
+    layer.style.height = `${canvasRect.height}px`;
+    const scaleX = this.frameWidth > 0 ? canvasRect.width / this.frameWidth : 1;
+    const scaleY = this.frameHeight > 0 ? canvasRect.height / this.frameHeight : 1;
+    for (let i = 0; i < list.length; i += 1) {
+      const entry = list[i];
+      const view = this.webviews[i] ?? this.createWebviewFrame(layer);
+      this.webviews[i] = view;
+      view.style.left = `${(entry.x || 0) * scaleX}px`;
+      view.style.top = `${(entry.y || 0) * scaleY}px`;
+      view.style.width = `${(entry.w || 0) * scaleX}px`;
+      view.style.height = `${(entry.h || 0) * scaleY}px`;
+      this.applyWebview(view, entry);
+    }
+    while (this.webviews.length > list.length) {
+      const stale = this.webviews.pop();
+      stale.remove();
+    }
+  }
+
+  createWebviewLayer() {
+    const layer = document.createElement('div');
+    layer.className = 'oskel-webviews';
+    layer.style.position = 'absolute';
+    layer.style.overflow = 'hidden';
+    layer.style.pointerEvents = 'none';
+    const parent = this.canvas.parentElement;
+    if (getComputedStyle(parent).position === 'static') {
+      parent.style.position = 'relative';
+    }
+    parent.appendChild(layer);
+    this.webviewLayer = layer;
+    return layer;
+  }
+
+  createWebviewFrame(layer) {
+    const frame = document.createElement('iframe');
+    frame.style.position = 'absolute';
+    frame.style.pointerEvents = 'auto';
+    frame.style.border = '0';
+    frame.setAttribute('title', 'embedded view');
+    layer.appendChild(frame);
+    return frame;
+  }
+
+  applyWebview(frame, entry) {
+    const style = entry.style ?? {};
+    const mode = entry.size ?? 0;
+    const source = entry.text ?? '';
+    if (frame.dataset.source !== source || frame.dataset.mode !== String(mode)) {
+      if (mode === 2) {
+        frame.removeAttribute('src');
+        frame.srcdoc = source;
+      } else {
+        frame.removeAttribute('srcdoc');
+        frame.src = source;
+      }
+      frame.dataset.source = source;
+      frame.dataset.mode = String(mode);
+    }
+    if (style.sandbox === false) {
+      frame.removeAttribute('sandbox');
+    } else {
+      const sandbox = style.scripts === true ? 'allow-scripts' : '';
+      if (frame.getAttribute('sandbox') !== sandbox) {
+        frame.setAttribute('sandbox', sandbox);
+      }
+    }
+    const zoom = Number(style.zoom ?? 1);
+    frame.style.zoom = Number.isFinite(zoom) && zoom > 0 ? String(zoom) : '1';
+    const radius = Number(entry.radius ?? 0);
+    frame.style.borderRadius = Number.isFinite(radius) && radius > 0
+      ? `${radius}px`
+      : '';
+    frame.style.background = style.transparent === true ? 'transparent' : '';
   }
 
   draw(commands, width, height, damage) {
@@ -701,6 +809,11 @@ export class OskelUiHost {
     for (const remove of this.listeners) remove();
     this.listeners = [];
     this.resizeObserver?.disconnect();
+    if (this.webviewLayer) {
+      this.webviewLayer.remove();
+      this.webviewLayer = null;
+    }
+    this.webviews = [];
   }
 }
 

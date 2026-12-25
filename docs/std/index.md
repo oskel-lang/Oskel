@@ -141,6 +141,8 @@
 - [std.ui.layout](std.ui.layout.md) — Standard library: layout containers.
 - [std.ui.reactive](std.ui.reactive.md) — Reactive state for `std.ui`: signals, computed values and effects.
 - [std.ui.theme](std.ui.theme.md) — Design tokens for `std.ui`.
+- [std.ui.webview](std.ui.webview.md) — Namespace facade for the web view widget.
+- [std.ui.webview.WebView](std.ui.webview.WebView.md) — `std.ui.webview.WebView` is a class module: one file, one public class.
 - [std.ui.widgets.Accordion](std.ui.widgets.Accordion.md) — `std.ui.widgets.Accordion` is a class module: one file, one public class.
 - [std.ui.widgets.Alert](std.ui.widgets.Alert.md) — `std.ui.widgets.Alert` is a class module: one file, one public class.
 - [std.ui.widgets.Avatar](std.ui.widgets.Avatar.md) — `std.ui.widgets.Avatar` is a class module: one file, one public class.

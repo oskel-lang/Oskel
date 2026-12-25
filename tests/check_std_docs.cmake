@@ -28,6 +28,9 @@ if(NOT rc EQUAL 0)
   # before it renders a page (BACKLOG item 72). The crash is not reproducible on
   # Linux, so the next run needs the macOS stack: `lldb` stops at the fault and
   # prints every frame, which is what names the emitted helper and the frame.
+  # The fault is intermittent (2/12 clean for the shape item 72 tabulates), so
+  # an `lldb` run that exits 0 means the bug did not reproduce this time, not
+  # that it is fixed: read the exit status before trusting the empty trace.
   find_program(LLDB_EXECUTABLE lldb)
   if(APPLE AND LLDB_EXECUTABLE)
     file(MAKE_DIRECTORY "${WORK_DIR}/lldb")

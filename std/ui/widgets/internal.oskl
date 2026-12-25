@@ -1462,6 +1462,65 @@ fn commandBounds(cmd: map): array {
   return bounds;
 }
 
+// The visible part of every `webview` command: the command's rectangle
+// intersected with the clip stack active at that point and clamped to the
+// viewport. A host positions one embedded view per entry, so an empty
+// intersection is dropped rather than reported as a zero-sized view, and a
+// host that lost a view this frame removes it.
+fn webviewRects(commands: array, width: int, height: int): array {
+  let out = [];
+  let clips = [];
+  for cmd in commands {
+    if (cmd.kind == "clip") {
+      clips.push([cmd.x, cmd.y, cmd.w, cmd.h]);
+      continue;
+    }
+    if (cmd.kind == "clipEnd") {
+      if (len(clips) > 0) {
+        _ = clips.pop();
+      }
+      continue;
+    }
+    if (cmd.kind != "webview") {
+      continue;
+    }
+    var x = cmd.x;
+    var y = cmd.y;
+    var w = cmd.w;
+    var h = cmd.h;
+    for clip in clips {
+      let left = max(x, clip[0]);
+      let top = max(y, clip[1]);
+      let right = min(x + w, clip[0] + clip[2]);
+      let bottom = min(y + h, clip[1] + clip[3]);
+      x = left;
+      y = top;
+      w = right - left;
+      h = bottom - top;
+    }
+    if (x < 0) {
+      w = w + x;
+      x = 0;
+    }
+    if (y < 0) {
+      h = h + y;
+      y = 0;
+    }
+    if (x + w > width) {
+      w = width - x;
+    }
+    if (y + h > height) {
+      h = height - y;
+    }
+    if (w <= 0 || h <= 0) {
+      continue;
+    }
+    out.push({x: x, y: y, w: w, h: h, text: cmd.text, size: cmd.size,
+      radius: cmd.radius, style: cmd.style});
+  }
+  return out;
+}
+
 fn unionDamage(state: array, bounds: array): void {
   if (bounds[0] < state[0]) {
     state[0] = bounds[0];
@@ -1576,6 +1635,11 @@ fn defaultA11yRole(kind: string): string {
   }
   if (kind == "Link") {
     return "link";
+  }
+  // A page is a document, not an image: a screen reader announces its source
+  // and the program may still override the label.
+  if (kind == "WebView") {
+    return "document";
   }
   if (kind == "Image" || kind == "Avatar" || kind == "Sparkline") {
     return "img";
