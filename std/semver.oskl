@@ -32,17 +32,9 @@
  * the development VM, under `oskel build` and on WebAssembly.
  */
 
+import std.ctype as _ctype;
+
 // --- identifiers ------------------------------------------------------------
-
-@MustUse
-fn _isDigit(c: string): bool {
-  return c >= "0" && c <= "9";
-}
-
-@MustUse
-fn _isAlphaNum(c: string): bool {
-  return _isDigit(c) || (c >= "A" && c <= "Z") || (c >= "a" && c <= "z");
-}
 
 @MustUse
 fn _isDigits(text: string): bool {
@@ -50,7 +42,7 @@ fn _isDigits(text: string): bool {
     return false;
   }
   for c in text {
-    if (!_isDigit(c)) {
+    if (!_ctype.isAsciiDigit(c)) {
       return false;
     }
   }
@@ -69,7 +61,7 @@ fn _isIdentifier(text: string): bool {
     return false;
   }
   for c in text {
-    if (!(_isAlphaNum(c) || c == "-")) {
+    if (!(_ctype.isAsciiAlphaNum(c) || c == "-")) {
       return false;
     }
   }

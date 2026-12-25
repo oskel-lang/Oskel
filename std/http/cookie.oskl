@@ -26,20 +26,11 @@
  * `std.datetime`, so the VM, `oskel build` and WebAssembly agree.
  */
 
+import std.ctype as _ctype;
 import std.datetime as _datetime;
 
 let _MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
 "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-// True when `c` is an RFC 9110 token character.
-fn _isTokenChar(c: string): bool {
-  if (c >= "a" && c <= "z") { return true; }
-  if (c >= "A" && c <= "Z") { return true; }
-  if (c >= "0" && c <= "9") { return true; }
-  return c == "!" || c == "#" || c == "$" || c == "%" || c == "&" ||
-  c == "'" || c == "*" || c == "+" || c == "-" || c == "." ||
-  c == "^" || c == "_" || c == "`" || c == "|" || c == "~";
-}
 
 // True when `text` is a non-empty token.
 fn _isToken(text: string): bool {
@@ -47,7 +38,7 @@ fn _isToken(text: string): bool {
     return false;
   }
   for c in text {
-    if (!_isTokenChar(c)) {
+    if (!_ctype.isTokenChar(c)) {
       return false;
     }
   }

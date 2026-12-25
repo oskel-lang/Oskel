@@ -37,16 +37,13 @@
  * WebAssembly.
  */
 
+import std.ctype as _ctype;
+
 // The section that holds the keys written before the first header.
 /** The section name for keys that appear before any `[section]`. */
 const GLOBAL_SECTION = "";
 
 // --- character classes ------------------------------------------------------
-
-@MustUse
-fn _isDigit(c: string): bool {
-  return c >= "0" && c <= "9";
-}
 
 @MustUse
 fn _isHorizontal(c: string): bool {
@@ -375,7 +372,7 @@ fn _isIntText(text: string): bool {
     return false;
   }
   while (i < len(text)) {
-    if (!_isDigit(text[i])) {
+    if (!_ctype.isAsciiDigit(text[i])) {
       return false;
     }
     i = i + 1;
@@ -408,7 +405,7 @@ fn _isDoubleText(text: string): bool {
   var exponents = 0;
   while (i < len(text)) {
     let c = text[i];
-    if (_isDigit(c)) {
+    if (_ctype.isAsciiDigit(c)) {
       digits = digits + 1;
     } else if (c == ".") {
       dots = dots + 1;

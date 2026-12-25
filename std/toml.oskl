@@ -36,26 +36,13 @@
  * WebAssembly.
  */
 
+import std.ctype as _ctype;
+
 // --- character classes ------------------------------------------------------
 
 @MustUse
-fn _isDigit(c: string): bool {
-  return c >= "0" && c <= "9";
-}
-
-@MustUse
-fn _isHexDigit(c: string): bool {
-  return _isDigit(c) || (c >= "a" && c <= "f") || (c >= "A" && c <= "F");
-}
-
-@MustUse
-fn _isAlpha(c: string): bool {
-  return (c >= "A" && c <= "Z") || (c >= "a" && c <= "z");
-}
-
-@MustUse
 fn _isBareKeyChar(c: string): bool {
-  return _isAlpha(c) || _isDigit(c) || c == "_" || c == "-";
+  return _ctype.isAsciiAlpha(c) || _ctype.isAsciiDigit(c) || c == "_" || c == "-";
 }
 
 @MustUse
@@ -70,7 +57,7 @@ fn _isValueEnd(c: string): bool {
 
 @MustUse
 fn _digitValue(c: string): int {
-  if (_isDigit(c)) {
+  if (_ctype.isAsciiDigit(c)) {
     return ord(c) - ord("0");
   }
   if (c >= "a" && c <= "f") {
@@ -181,7 +168,7 @@ fn _parseBasicString(s: map): map {
       var code = 0;
       var seen = 0;
       while (seen < count) {
-        if (!_isHexDigit(_peek(s))) {
+        if (!_ctype.isAsciiHexDigit(_peek(s))) {
           _fail(s, "invalid unicode escape");
           return {ok: false, value: nil, error: s.error};
         }
@@ -283,7 +270,7 @@ fn _tryFloat(text: string): map {
   while (i < len(text)) {
     let c = text[i];
     i = i + 1;
-    if (_isDigit(c)) {
+    if (_ctype.isAsciiDigit(c)) {
       digits = digits + 1;
     } else if (c == "_") {
       continue;
@@ -312,7 +299,7 @@ fn _tryFloat(text: string): map {
 
 @MustUse
 fn _looksLikeDateTime(text: string): bool {
-  if (len(text) < 8 || !_isDigit(text[0])) {
+  if (len(text) < 8 || !_ctype.isAsciiDigit(text[0])) {
     return false;
   }
   return text.contains("-") || text.contains(":");

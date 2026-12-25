@@ -32,26 +32,15 @@
  */
 
 import std.bytes as _bytes;
+import std.ctype as _ctype;
 import std.net as _net;
 
 // --- character helpers ------------------------------------------------------
 
-// A-Z, a-z.
-@MustUse
-fn _isAlpha(c: string): bool {
-  return (c >= "A" && c <= "Z") || (c >= "a" && c <= "z");
-}
-
 // A-Z, a-z, 0-9, +, -, .
 @MustUse
 fn _isSchemeChar(c: string): bool {
-  return _isAlpha(c) || (c >= "0" && c <= "9") || c == "+" || c == "-" || c == ".";
-}
-
-// 0-9.
-@MustUse
-fn _isDigit(c: string): bool {
-  return c >= "0" && c <= "9";
+  return _ctype.isAsciiAlpha(c) || _ctype.isAsciiDigit(c) || c == "+" || c == "-" || c == ".";
 }
 
 // The value of one hexadecimal digit, or -1.
@@ -73,7 +62,7 @@ fn _hexValue(c: string): int {
 @MustUse
 fn _allDigits(text: string): bool {
   for c in text {
-    if (!_isDigit(c)) {
+    if (!_ctype.isAsciiDigit(c)) {
       return false;
     }
   }
@@ -201,7 +190,7 @@ fn tryParse(text: any): map {
   }
   var i = 0;
   var scheme = nil;
-  if (len(text) > 0 && _isAlpha(text[0])) {
+  if (len(text) > 0 && _ctype.isAsciiAlpha(text[0])) {
     var j = 0;
     while (j < len(text) && _isSchemeChar(text[j])) {
       j = j + 1;
@@ -329,7 +318,7 @@ fn format(url: any): string {
 // True when `c` is an unreserved character (A-Z a-z 0-9 - . _ ~).
 @MustUse
 fn _isUnreserved(c: string): bool {
-  return _isAlpha(c) || _isDigit(c) || c == "-" || c == "." || c == "_" || c == "~";
+  return _ctype.isAsciiAlpha(c) || _ctype.isAsciiDigit(c) || c == "-" || c == "." || c == "_" || c == "~";
 }
 
 // Percent-encodes `s`, keeping the unreserved characters and every character
