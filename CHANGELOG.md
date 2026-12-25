@@ -65,6 +65,18 @@ may change between minor versions.
   `isAsciiAlphaNum` and `isAsciiDigit` from `std.ctype`. `std.encoding`'s base32
   and punycode digit tables stay as they are: they map a character to a value
   and panic on a non-digit, which is a different job from classifying it.
+- **The last hand-written digit tests ask `std.ctype` too.** Fourteen
+  `c >= "0" && c <= "9"` / `c < "0" || c > "9"` comparisons survived the earlier
+  sweeps -- four of them inside a private `_allDigits` copied into
+  `std.http.message`, `std.http.client`, `std.http.server` and
+  `std.http.cookie` -- and so did `std.xml`'s `_isNameChar`, which spelled its
+  ASCII ranges as `code >= 0x30 && code <= 0x39`, and `std.regex`'s `_isSpace`,
+  which was the C `isspace` set written out. They are `isAsciiDigit`,
+  `isAsciiAlphaNum` and `isAsciiSpace` now. What stays is what is *not* this
+  table: `std.regex`'s `"1"`-`"9"` first-digit test, bindgen's octal `0`-`7` and
+  nonzero `1`-`9`, `oskelp`'s lowercase-hex check for a commit id,
+  `std.encoding`'s base32/punycode values, `std.tar`'s octal header and
+  `std.strings`' Unicode White_Space.
 
 ### Fixed
 - **The async splitter no longer spills registers no path wrote.** A suspension

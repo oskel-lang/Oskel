@@ -2,6 +2,7 @@
  * `std.ui.widgets.OtpInput` is a class module: one file, one public class.
  */
 
+import std.ctype as _ctype;
 import std.ui.widgets.TextField as TextField;
 import std.ui.widgets.internal as internal;
 
@@ -55,7 +56,7 @@ class OtpInput extends TextField {
     var i = 0;
     while (i < len(code) && len(next) < self.digits) {
       let c = code[i];
-      if (c >= "0" && c <= "9") {
+      if (_ctype.isAsciiDigit(c)) {
         next = next + c;
       }
       i = i + 1;
@@ -95,7 +96,7 @@ class OtpInput extends TextField {
     var i = 0;
     while (i < len(text)) {
       let c = text[i];
-      if (c >= "0" && c <= "9") {
+      if (_ctype.isAsciiDigit(c)) {
         next = next + c;
       }
       i = i + 1;

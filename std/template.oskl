@@ -51,6 +51,8 @@
  * WebAssembly.
  */
 
+import std.ctype as _ctype;
+
 fn _tokenize(template: string): map {
   let chars = [];
   for c in template {
@@ -232,7 +234,7 @@ fn _isDigits(text: string): bool {
     return false;
   }
   for c in text {
-    if (c < "0" || c > "9") {
+    if (!_ctype.isAsciiDigit(c)) {
       return false;
     }
   }

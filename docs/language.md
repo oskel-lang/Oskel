@@ -5153,6 +5153,12 @@ White_Space property (`\u00A0` and `\u3000` are whitespace there, not here), and
 case mapping stays with the `upper`/`lower` methods, which apply the Unicode
 simple mapping.
 
+The split is deliberate: **this module answers what a character is; `lower()` and
+`upper()` change it.** A scanner asks `isAsciiDigit(c)`; a program comparing a
+header name, a host or a scheme folds the whole string once with `name.lower()`,
+never character by character — `chr(ord(c) + 32)` in a loop rebuilds the string
+per character and is quadratic in its length.
+
 The module is plain Oskel over `len`, `ord`, integer arithmetic and `==`, so it
 behaves identically on the development VM, under `oskel build` and on
 WebAssembly.

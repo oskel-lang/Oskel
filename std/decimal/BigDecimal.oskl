@@ -18,6 +18,8 @@
  * and on WebAssembly. There is no `double` in the representation.
  */
 
+import std.ctype as _ctype;
+
 /** An arbitrary-precision decimal number. */
 class BigDecimal {
   // Sign is -1, 0 or 1. `digits` is the little-endian magnitude in base 10,
@@ -394,7 +396,7 @@ fn _fromText(text: string): map {
   let digits = [];
   while (i < len(text)) {
     let c = text[i];
-    if (c < "0" || c > "9") {
+    if (!_ctype.isAsciiDigit(c)) {
       panic("BigDecimal: invalid digit '" + c + "'");
     }
     digits[len(digits)] = ord(c) - 48;
@@ -693,7 +695,7 @@ fn _parseDecimal(text: string): map {
   var seen = false;
   while (i < len(text) && text[i] != "." && text[i] != "e" && text[i] != "E") {
     let c = text[i];
-    if (c < "0" || c > "9") {
+    if (!_ctype.isAsciiDigit(c)) {
       panic("BigDecimal: invalid digit '" + c + "'");
     }
     msd[len(msd)] = ord(c) - 48;
@@ -704,7 +706,7 @@ fn _parseDecimal(text: string): map {
     i = i + 1;
     while (i < len(text) && text[i] != "e" && text[i] != "E") {
       let c = text[i];
-      if (c < "0" || c > "9") {
+      if (!_ctype.isAsciiDigit(c)) {
         panic("BigDecimal: invalid digit '" + c + "'");
       }
       msd[len(msd)] = ord(c) - 48;
@@ -729,7 +731,7 @@ fn _parseDecimal(text: string): map {
     var exponentDigits = false;
     while (i < len(text)) {
       let c = text[i];
-      if (c < "0" || c > "9") {
+      if (!_ctype.isAsciiDigit(c)) {
         panic("BigDecimal: invalid exponent digit '" + c + "'");
       }
       exponent = exponent * 10 + (ord(c) - 48);

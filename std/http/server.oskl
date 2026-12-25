@@ -319,7 +319,7 @@ fn _allDigits(text: string): bool {
     return false;
   }
   for c in text {
-    if (c < "0" || c > "9") {
+    if (!_ctype.isAsciiDigit(c)) {
       return false;
     }
   }

@@ -489,7 +489,7 @@ fn _pointerIndex(token: string, length: int): int {
   }
   var i = 0;
   while (i < len(token)) {
-    if (token[i] < "0" || token[i] > "9") {
+    if (!_ctype.isAsciiDigit(token[i])) {
       panic("json.pointer: invalid array index '" + token + "'");
     }
     i = i + 1;
@@ -613,7 +613,7 @@ fn _addIndex(token: string, length: int): int {
   }
   var i = 0;
   while (i < len(token)) {
-    if (token[i] < "0" || token[i] > "9") {
+    if (!_ctype.isAsciiDigit(token[i])) {
       panic("json.patch: invalid array index '" + token + "'");
     }
     i = i + 1;

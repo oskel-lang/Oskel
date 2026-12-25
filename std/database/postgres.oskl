@@ -339,7 +339,7 @@ fn _hasDollarPlaceholder(sql: string): bool {
     }
     if (c == "$") {
       var j = i + 1;
-      while (j < len(sql) && sql[j] >= "0" && sql[j] <= "9") {
+      while (j < len(sql) && _ctype.isAsciiDigit(sql[j])) {
         j = j + 1;
       }
       if (j > i + 1) {
@@ -425,7 +425,7 @@ fn _rewrite(sql: string): map {
     }
     if (c == "$") {
       var j = i + 1;
-      while (j < len(sql) && sql[j] >= "0" && sql[j] <= "9") {
+      while (j < len(sql) && _ctype.isAsciiDigit(sql[j])) {
         j = j + 1;
       }
       if (j > i + 1) {
@@ -441,9 +441,9 @@ fn _rewrite(sql: string): map {
     if (!nativeStyle && c == "?") {
       var j = i + 1;
       var n = next;
-      if (j < len(sql) && sql[j] >= "0" && sql[j] <= "9") {
+      if (j < len(sql) && _ctype.isAsciiDigit(sql[j])) {
         var k = j;
-        while (k < len(sql) && sql[k] >= "0" && sql[k] <= "9") {
+        while (k < len(sql) && _ctype.isAsciiDigit(sql[k])) {
           k = k + 1;
         }
         n = _int(sql[j: k]);

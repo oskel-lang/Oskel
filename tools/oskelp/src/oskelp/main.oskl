@@ -8,6 +8,7 @@
 import oskelp.arguments as cli;
 import oskelp.commands as commands;
 import oskelp.project as project;
+import std.ctype as _ctype;
 
 // The engine version this program reports. CMake fails configure when this
 // constant and `include/version.h` disagree.
@@ -153,7 +154,7 @@ fn _positiveInt(text: string): bool {
   }
   var value = 0;
   for c in text {
-    if (c < "0" || c > "9") {
+    if (!_ctype.isAsciiDigit(c)) {
       return false;
     }
     value = value * 10 + (ord(c) - 48);
