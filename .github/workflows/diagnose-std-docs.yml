@@ -1,0 +1,156 @@
+# TEMPORARY, `workflow_dispatch` only: the bench that finds the fault behind
+# `std_docs` on the Intel macOS runner (BACKLOG §6 item 72).
+#
+# `oskeldoc --out … std` dies there with a bare `Segmentation fault` about one
+# run in six, in both engines, with no position and no module: a stack that ends
+# in `large_malloc`, eight `oskel_fnN` frames that map to `std.json`, and no
+# reproduction anywhere else. It runs the render in a loop until it dies, keeps
+# the module `--verbose` printed last, then renders that module alone to see
+# whether the fault is per-module or an accumulation, and repeats the whole
+# thing under ASan, where a read out of bounds names its line.
+#
+# Delete this file once the item is closed; it is not part of the gate.
+name: Diagnose std_docs
+
+on:
+  workflow_dispatch:
+    inputs:
+      iterations:
+        description: "renders of the whole tree per job"
+        required: false
+        default: "20"
+
+concurrency:
+  group: diagnose-std-docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: plain renders
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: >
+          cmake -B build
+          -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DOSKEL_NATIVE_TOOLS=OFF
+          -S "${{ github.workspace }}"
+
+      - name: Build
+        timeout-minutes: 60
+        run: cmake --build build --parallel
+
+      - name: Render the tree until it dies
+        shell: bash
+        run: |
+          set -u
+          export OSKEL="$PWD/build/oskel"
+          export OSKEL_MODULE_ROOT="$PWD/tools/oskeldoc/src"
+          tool=( "$OSKEL" tools/oskeldoc/src/oskeldoc/main.oskl --verbose )
+          iterations=${{ github.event.inputs.iterations }}
+          died=0
+          for i in $(seq 1 "$iterations"); do
+            out="$RUNNER_TEMP/out-$i"
+            rm -rf "$out"
+            "${tool[@]}" --out "$out" std >"$RUNNER_TEMP/stdout-$i" 2>"$RUNNER_TEMP/stderr-$i"
+            rc=$?
+            if [ $rc -ne 0 ]; then
+              echo "render $i died with $rc after:"
+              tail -3 "$RUNNER_TEMP/stderr-$i"
+              died=$((died + 1))
+              cp "$RUNNER_TEMP/stderr-$i" "$RUNNER_TEMP/failure-$i"
+            else
+              rm -f "$RUNNER_TEMP/stderr-$i" "$RUNNER_TEMP/stdout-$i"
+            fi
+          done
+          echo "died $died of $iterations"
+          # The module the process did not come back from, once per failure.
+          for f in "$RUNNER_TEMP"/failure-*; do
+            [ -e "$f" ] || continue
+            echo "$f: $(tail -1 "$f")"
+          done
+          # The per-module shape: does the module it named reproduce alone?
+          for f in "$RUNNER_TEMP"/failure-*; do
+            [ -e "$f" ] || continue
+            line=$(tail -1 "$f")
+            module=$(printf '%s' "$line" | sed -n 's/^oskeldoc: rendering //p')
+            [ -n "$module" ] || continue
+            path=$(printf '%s' "$module" | tr . /).oskl
+            echo "== $module alone ($path), 20 renders"
+            for i in $(seq 1 20); do
+              rm -rf "$RUNNER_TEMP/one"
+              "${tool[@]}" --out "$RUNNER_TEMP/one" "$path" 2>"$RUNNER_TEMP/one-$i" \
+                || { echo "  alone render $i died:"; tail -2 "$RUNNER_TEMP/one-$i"; }
+            done
+          done
+
+      - name: Print the crash reports
+        if: always()
+        run: for report in "$HOME"/Library/Logs/DiagnosticReports/oskel*.ips; do [ -e "$report" ] && { echo "=== $report"; tail -c 20000 "$report"; }; done || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-logs
+          path: |
+            ${{ runner.temp }}/failure-*
+            ${{ runner.temp }}/one-*
+          if-no-files-found: ignore
+
+  asan:
+    name: renders under ASan
+    runs-on: macos-15-intel
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: >
+          cmake -B build-asan
+          -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g"
+          -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g"
+          -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+          -DOSKEL_NATIVE_TOOLS=OFF
+          -S "${{ github.workspace }}"
+
+      - name: Build
+        timeout-minutes: 90
+        run: cmake --build build-asan --parallel
+
+      - name: Render the tree under ASan
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=0:symbolize=1:print_stacktrace=1
+          UBSAN_OPTIONS: print_stacktrace=1
+        run: |
+          set -u
+          export OSKEL="$PWD/build-asan/oskel"
+          export OSKEL_MODULE_ROOT="$PWD/tools/oskeldoc/src"
+          tool=( "$OSKEL" tools/oskeldoc/src/oskeldoc/main.oskl --verbose )
+          iterations=${{ github.event.inputs.iterations }}
+          for i in $(seq 1 "$iterations"); do
+            rm -rf "$RUNNER_TEMP/asan-out"
+            "${tool[@]}" --out "$RUNNER_TEMP/asan-out" std \
+              >"$RUNNER_TEMP/asan-stdout-$i" 2>"$RUNNER_TEMP/asan-stderr-$i"
+            rc=$?
+            if [ $rc -ne 0 ]; then
+              echo "== render $i died with $rc; last lines:"
+              tail -40 "$RUNNER_TEMP/asan-stderr-$i"
+              cp "$RUNNER_TEMP/asan-stderr-$i" "$RUNNER_TEMP/asan-failure-$i"
+              break
+            fi
+            tail -1 "$RUNNER_TEMP/asan-stderr-$i"
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: asan-logs
+          path: ${{ runner.temp }}/asan-*
+          if-no-files-found: ignore
