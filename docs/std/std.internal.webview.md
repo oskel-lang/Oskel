@@ -151,7 +151,10 @@ on screen, so a moved window moves its pages with it.
 
 #### `close(): void`
 
-Takes every page down and detaches the engine.
+Takes every page down and detaches the engine. The bridge's close destroys
+the views it holds, so the slots are dropped without a second `destroy`
+for each: a sink that ended a view twice would free a widget the toolkit
+already finalized.
 
 ## Functions
 
