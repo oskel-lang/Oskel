@@ -51,6 +51,7 @@ jobs:
       - name: Render the tree with the image until it dies
         shell: bash
         run: |
+          set +e  # a crash is the measurement, not a failure of the step
           set -u
           export OSKEL="$PWD/build/oskel"
           image="$PWD/build/oskeldoc"
@@ -88,8 +89,12 @@ jobs:
           done
 
       - name: Stop a misaligned malloc call under lldb
+        # The render loop above dies on purpose; this step reads the image, so
+        # it runs whatever that one reported.
+        if: always()
         shell: bash
         run: |
+          set +e
           set -u
           export OSKEL="$PWD/build/oskel"
           image="$PWD/build/oskeldoc"
