@@ -33,7 +33,7 @@ file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
 execute_process(
   COMMAND "${OSKEL_EXE}" tools/oskeldoc/src/oskeldoc/main.oskl
-          --out "${WORK_DIR}" std
+          --verbose --out "${WORK_DIR}" std
   WORKING_DIRECTORY "${ROOT_ABS}"
   RESULT_VARIABLE rc OUTPUT_QUIET ERROR_VARIABLE err)
 if(NOT rc EQUAL 0)

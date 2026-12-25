@@ -53,6 +53,24 @@ if(NOT rc EQUAL 0)
   message(FATAL_ERROR "oskeldoc failed (${rc}): ${err}")
 endif()
 
+# `--verbose` names each module on stderr before rendering it, which is how a
+# render that dies tells a reader where it died (BACKLOG §6 item 72). stdout
+# must stay the page: a progress line that leaked into it would corrupt every
+# comparison the rest of this script makes.
+execute_process(COMMAND "${OSKELDOC_EXE}" --verbose "${FIXTURE}"
+  RESULT_VARIABLE rc_verbose OUTPUT_VARIABLE out_verbose
+  ERROR_VARIABLE err_verbose)
+if(NOT rc_verbose EQUAL 0)
+  message(FATAL_ERROR "oskeldoc --verbose failed (${rc_verbose}): ${err_verbose}")
+endif()
+if(NOT err_verbose MATCHES "oskeldoc: rendering tests.docs.docs_sample")
+  message(FATAL_ERROR
+    "--verbose did not name the module on stderr: ${err_verbose}")
+endif()
+if(NOT out_verbose STREQUAL out)
+  message(FATAL_ERROR "--verbose changed stdout; the page must stay clean")
+endif()
+
 foreach(needle
     "# tests.docs.docs_sample"
     "## Classes"
