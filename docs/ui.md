@@ -682,11 +682,12 @@ module agree on it by construction. A message is a version byte and one value:
 | --- | --- | --- |
 | `0x00` | `nil` | none |
 | `0x01` / `0x02` | `false` / `true` | none |
-| `0x03` | `int` | eight bytes, two's complement |
+| `0x03` | `int` a JavaScript number holds exactly | eight bytes, two's complement |
 | `0x04` | `double` | an IEEE-754 binary64 |
 | `0x05` | `string` | a `u32` byte length, then that many UTF-8 bytes |
 | `0x06` | `array` | a `u32` count, then that many values |
 | `0x07` | `map` | a `u32` count, then that many key/value pairs, each key a string value |
+| `0x08` | `int` past 2^53 | eight bytes, two's complement |
 
 Every length and count is big-endian and a map's keys are written in sorted
 order, so one value has exactly one encoding: two messages are equal exactly when
@@ -712,8 +713,22 @@ a widened binary64 anyway, so the value is exact and the declared type is not), 
 class instance arrives as a plain map (the class name is a header the wire does
 not carry, and building an instance from a name is something the runtime cannot
 do yet), a `function`, `ptr`, `cstring`, `range` or `error` is refused by name,
-and an `int` past 2^53 loses precision on the JavaScript side -- the wire keeps
-all eight bytes, and a program that needs every bit sends it as a string.
+and an `int` past 2^53 is marked so the host hands it over as a `BigInt`
+instead of rounding it.
+
+### The two integer tags
+
+A JavaScript number is a binary64: it represents every integer up to 2^53
+exactly and no integer past it. The wire does not let the host round a value it
+cannot hold, so it says which case it is carrying. An `int` whose magnitude is
+at most 2^53 (`kMaxSafeInt`) travels as `0x03` and the host presents it as a
+`Number`; any other `int` travels as `0x08` and the host presents it as a
+`BigInt` -- or, on a host without one, as its decimal text -- never as a
+`Number`. The payload is the same eight bytes either way and a reader accepts
+both under either tag, so the tag is advice to the host, not a second encoding
+of the value. Oskel itself has no such limit: an `int` is 64 bits in all three
+engines, so a round trip inside Oskel keeps every one of them, and a program
+that hands a page `9223372036854775807` gets it back unchanged.
 
 Decoding is total. `tryDecode` answers `{ok, value, error}` and never raises, and
 every length is checked against what the buffer still holds before it is used, so

@@ -24,12 +24,12 @@ A message is a version byte followed by one value:
     <tag> [payload]         one value
 
 The tags are the constants below. `nil`, `false` and `true` are a tag alone;
-`int` is eight bytes, two's complement, big-endian; `double` is an IEEE-754
-binary64, big-endian; `string` is a `u32` byte length and that many UTF-8
-bytes; `array` is a `u32` count and that many values; `map` is a `u32` count
-and that many key/value pairs, each key a string value. Every length and
-count is big-endian, and a map's keys are written in sorted order, so one
-value has exactly one encoding.
+an `int` is eight bytes, two's complement, big-endian, under one of two tags
+(see below); `double` is an IEEE-754 binary64, big-endian; `string` is a
+`u32` byte length and that many UTF-8 bytes; `array` is a `u32` count and
+that many values; `map` is a `u32` count and that many key/value pairs, each
+key a string value. Every length and count is big-endian, and a map's keys
+are written in sorted order, so one value has exactly one encoding.
 
     1 "hi"         01 05 00000002 6869
     [1, nil]       01 06 00000002 03 0000000000000001 00
@@ -46,9 +46,24 @@ value has exactly one encoding.
     time, and the class name is a header the wire does not carry.
   - A `function`, `ptr`, `cstring`, `range` or `error` is not transportable.
     `encode` refuses it by name instead of inventing a shape for it.
-  - A JavaScript number is a binary64, so an `int` past 2^53 loses precision
-    *there*. The wire keeps the eight bytes; the loss belongs to the host,
-    and a program that needs every bit sends it as a string.
+
+## The two integer tags
+
+A JavaScript number is a binary64, so it represents every integer up to 2^53
+exactly and no integer past it. Rather than let the host round a value it
+cannot hold, the wire says which case it is carrying:
+
+  - `kTagInt` (3) is an `int` whose magnitude is at most `kMaxSafeInt`
+    (2^53). The host hands it over as a JavaScript `Number`, exactly.
+  - `kTagBigInt` (8) is any other `int`. The host hands it over as a
+    `BigInt` (or, on a host without one, as the decimal text), never as a
+    `Number` that would round it.
+
+The payload is the same eight bytes either way, and the decoder accepts both
+under either tag -- the distinction is advice to the host, not a second
+encoding of the value, so a reader never has to guess what a sender meant.
+Oskel itself has no such limit: an `int` is 64 bits in all three engines, so
+a round trip inside Oskel keeps every one of them.
 
 Decoding is total: `tryDecode` answers `{ok, value, error}` and never raises,
 and `decode` raises `webview.wire: ...` with the byte offset. A truncated
@@ -104,7 +119,7 @@ The tag of `true`.
 
 const
 
-The tag of an `int`: eight bytes, two's complement, big-endian.
+The tag of an `int` a JavaScript number represents exactly: eight bytes.
 
 ### `kTagDouble`
 
@@ -129,6 +144,20 @@ The tag of an `array`: a `u32` count, then that many values.
 const
 
 The tag of a `map`: a `u32` count, then that many key/value pairs.
+
+### `kTagBigInt`
+
+const
+
+The tag of an `int` past what a JavaScript number represents exactly: eight
+bytes, and the host must not narrow it to a `Number`.
+
+### `kMaxSafeInt`
+
+const
+
+The largest `int` a JavaScript number represents exactly (2^53). Above it the
+wire uses `kTagBigInt`.
 
 ### `kMaxDepth`
 

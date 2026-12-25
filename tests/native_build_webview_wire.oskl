@@ -65,6 +65,17 @@ fn main(): void {
   assertEq(hex(0), "01030000000000000000");
   assertEq(hex(42), "0103000000000000002a");
   assertEq(hex(-1), "0103ffffffffffffffff");
+  // An integer a JavaScript number holds exactly carries `kTagInt`; one past
+  // 2^53 carries `kTagBigInt`, so the host presents it as a `BigInt` instead of
+  // rounding it. The payload is the same eight bytes under either tag.
+  assertEq(wire.kMaxSafeInt, 9007199254740992);
+  assertEq(hex(9007199254740991), "0103001fffffffffffff");
+  assertEq(hex(9007199254740992), "01030020000000000000");
+  assertEq(hex(9007199254740993), "01080020000000000001");
+  assertEq(hex(-9007199254740992), "0103ffe0000000000000");
+  assertEq(hex(-9007199254740993), "0108ffdfffffffffffff");
+  assertEq(hex(9223372036854775807), "01087fffffffffffffff");
+  assertEq(hex(-9223372036854775808), "01088000000000000000");
   assertEq(hex(1.5), "01043ff8000000000000");
   assertEq(hex(-0.0), "01048000000000000000");
   assertEq(hex(""), "010500000000");
@@ -84,6 +95,11 @@ fn main(): void {
   assertEq(roundTrip(-1), -1);
   assertEq(roundTrip(9223372036854775807), 9223372036854775807);
   assertEq(roundTrip(-9223372036854775808), -9223372036854775808);
+  // Both integer tags decode to the same value, so a reader never has to guess
+  // what a sender meant and Oskel keeps every bit of a 64-bit `int`.
+  assertEq(roundTrip(9007199254740993), 9007199254740993);
+  assertEq(roundTrip(-9007199254740993), -9007199254740993);
+  assertEq(hex(roundTrip(9007199254740993)), "01080020000000000001");
   assertEq(roundTrip(0.5), 0.5);
   assertEq(roundTrip(-1.25), -1.25);
   // The value survives exactly even where `==` cannot tell it apart, which is
@@ -158,6 +174,13 @@ fn main(): void {
   assertEq(errorOf("01050000001061"), "webview.wire: the message ends inside a value, 15 bytes short (at byte 6)");
   assertEq(errorOf("0107000000010100"), "webview.wire: a map key must be a string, not tag 1 (at byte 6)");
   assertEq(errorOf("0100ff"), "webview.wire: 1 trailing bytes after the value (at byte 2)");
+  // A reader is not the tag's judge: a value past 2^53 under the small tag
+  // decodes to the same `int`, because the payload is the value and the tag is
+  // advice to the host.
+  let lenient = viewOf("01030020000000000001");
+  let lenientValue = wire.decode(mem.Reader(lenient));
+  lenient.close();
+  assertEq(lenientValue, 9007199254740993);
   // `decode` raises what `tryDecode` answers.
   let bad = viewOf("0109");
   let raised = pcall(() => wire.decode(mem.Reader(bad)));
