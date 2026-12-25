@@ -1706,30 +1706,23 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `tests/native_build_arena_reuse.oskl`, the `gc-stress-slow` fixtures and
     `docs/phase14-arena-design.md` are the shapes to extend.
 
-**Both engines fault on the Intel macOS runner, and the crash names `malloc`
-    (2026-12-25).** The docs pipeline used to run only on the image, so the item
-    read as an AOT defect; rendering `docs/std` through the interpreter on that
-    runner dies the same way (`oskeldoc --out failed (Segmentation fault)`, 10 s
-    in, branch `fix/std-docs-render-with-vm`), which rules the lowering out and
-    puts the fault in the Oskel-level pipeline the two engines share
-    (`std.json` parsing a model, `oskeldoc`'s renderers). The crash report the
-    macOS step prints has the stack: `large_malloc` ←
-    `szone_malloc_should_clear` ← the image's `main` ← eight `oskel_fnN`
-    frames. Mapped against the IR dump's function order, those frames are
-    `std.json` internals (`_advance`, `pointer`, `_tagName`, `hasPointer`,
-    `_discard`), so the fault is reached while a model is parsed, and the
-    innermost frame is an allocation. It is **not** memory pressure: the whole
-    `--out` render of `std` peaks at 296 MiB of RSS on Linux, and it is not an
-    uninitialised read glibc can see (`MALLOC_PERTURB_=1/90/165`: 3/3 clean,
-    6/6 clean without it). macOS materialises the same program as a non-PIE
-    image at `0x100000000` with its own allocator for the arena, which is where
-    the difference has to be, but nothing in this tree reproduces it.
-    `oskeldoc --verbose` now names each module on stderr before rendering it and
-    `std_docs` passes it, so the next red run ends on the module that died
-    instead of on a bare signal; `oskel --docs-json` being killed by a signal is
-    named too (`oskeldoc: <path>: oskel --docs-json was killed by signal N`).
-    Reproduce with `OSKEL=$PWD/build/oskel ./build/oskeldoc --verbose --out
-    /tmp/x std` on the runner, and cut the module it names out of that tree.
+**The interpreter is clean on that runner and the image is not (2026-12-25).**
+    A bench on `macos-15-intel` (`.github/workflows/diagnose-std-docs.yml`,
+    temporary) rendered the whole tree through the **interpreter** 20 times
+    without a single failure, while the hosted image dies there roughly twice in
+    twelve. So the defect is in the image's own runtime, not in the Oskel-level
+    pipeline both engines share, and `std_docs` rendering with the interpreter
+    does not depend on it. The crash report the macOS step prints has the stack
+    the image leaves: `large_malloc` ← `szone_malloc_should_clear` ← the image's
+    `main` ← eight `oskel_fnN` frames; it is not memory pressure (the whole
+    `--out` render peaks at 296 MiB of RSS) and not an uninitialised read glibc
+    can see (6/6 clean, `MALLOC_PERTURB_` 1/90/165 clean), and nothing in this
+    tree reproduces it on Linux. What the image does differently is the arena:
+    its own `oskel_alloc`/`oskel_arena_grow` over `malloc`, in emitted code the
+    sanitizer cannot see into, which is where the next session should look --
+    `oskeldoc --verbose --out /tmp/x std` on the runner names the module the
+    process did not come back from, and that module rendered alone is the input
+    to cut the fault down to.
 
 **The docs check stopped being a witness (2026-12-25).** `std_docs` rendered
     `docs/std` with the hosted image, so every intermittent fault of this item
