@@ -46,6 +46,8 @@
  * `oskel build` and on WebAssembly.
  */
 
+import std.ctype as _ctype;
+
 // Captured at load, like `std.mem` captures the pointer builtins: a program
 // global named `time` or `clock` would otherwise shadow the builtin here.
 let _time = time;
@@ -95,10 +97,6 @@ fn _fraction3(millis: int): string {
     text = text[0: len(text) - 1];
   }
   return text;
-}
-
-fn _isDigit(c: string): bool {
-  return c >= "0" && c <= "9";
 }
 
 fn _skipSpaces(text: string, at: int): int {
@@ -387,13 +385,13 @@ fn zero(): Duration {
 fn _parseNumber(text: string, at: int): map {
   var i = at;
   var digits = 0;
-  while (i < len(text) && _isDigit(text[i])) {
+  while (i < len(text) && _ctype.isAsciiDigit(text[i])) {
     i = i + 1;
     digits = digits + 1;
   }
   if (i < len(text) && text[i] == ".") {
     i = i + 1;
-    while (i < len(text) && _isDigit(text[i])) {
+    while (i < len(text) && _ctype.isAsciiDigit(text[i])) {
       i = i + 1;
       digits = digits + 1;
     }

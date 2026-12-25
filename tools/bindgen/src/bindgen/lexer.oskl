@@ -10,6 +10,7 @@
  */
 
 import bindgen.text as text;
+import std.ctype as _ctype;
 
 // A token kind is a short string: "ident", "number", "punct", "ellipsis",
 // "str", "char" or "eof". A token is `{kind, text, line}`.
@@ -34,7 +35,7 @@ fn tokenize(source: string): array {
       i = i + 1;
       continue;
     }
-    if (text.isSpaceChar(c)) {
+    if (_ctype.isAsciiSpace(c)) {
       i = i + 1;
       continue;
     }
@@ -104,7 +105,7 @@ fn tokenize(source: string): array {
       tokens.push({kind: KIND_IDENT, text: source[start: i], line: line});
       continue;
     }
-    if (text.isDigitChar(c) || (c == "." && i + 1 < n && text.isDigitChar(source[i + 1]))) {
+    if (_ctype.isAsciiDigit(c) || (c == "." && i + 1 < n && _ctype.isAsciiDigit(source[i + 1]))) {
       let start = i;
       while (i < n && (text.isIdentPart(source[i]) || source[i] == ".")) {
         i = i + 1;
@@ -204,7 +205,7 @@ fn parseIntegerLiteral(spelling: string): map {
     base = 16;
     i = i + 2;
     let digits = i;
-    while (i < len(spelling) && text.isHexChar(spelling[i])) {
+    while (i < len(spelling) && _ctype.isAsciiHexDigit(spelling[i])) {
       i = i + 1;
     }
     if (i == digits) {
@@ -219,7 +220,7 @@ fn parseIntegerLiteral(spelling: string): map {
   } else if (spelling[i] >= "1" && spelling[i] <= "9") {
     base = 10;
     i = i + 1;
-    while (i < len(spelling) && text.isDigitChar(spelling[i])) {
+    while (i < len(spelling) && _ctype.isAsciiDigit(spelling[i])) {
       i = i + 1;
     }
   } else {
@@ -242,7 +243,7 @@ fn parseIntegerLiteral(spelling: string): map {
   let body = spelling[digitsStart: suffixStart];
   var magnitude = 0;
   for digit in body {
-    let value = _digitValue(digit);
+    let value = _ctype.hexValue(digit);
     if (value < 0 || value >= base) {
       return {ok: false};
     }
@@ -258,21 +259,6 @@ fn parseIntegerLiteral(spelling: string): map {
   return {ok: true, text: (negative ? "-" : "") + str(magnitude)};
 }
 
-/** The numeric value of a hexadecimal digit, or -1. */
-fn _digitValue(c: string): int {
-  let code = ord(c);
-  if (code >= 48 && code <= 57) {
-    return code - 48;
-  }
-  if (code >= 65 && code <= 70) {
-    return code - 65 + 10;
-  }
-  if (code >= 97 && code <= 102) {
-    return code - 97 + 10;
-  }
-  return -1;
-}
-
 /** Parses a single C floating literal into an Oskel spelling. */
 fn parseFloatLiteral(spelling: string): map {
   if (spelling == "") {
@@ -286,7 +272,7 @@ fn parseFloatLiteral(spelling: string): map {
   }
   let bodyStart = i;
   var digitsBefore = false;
-  while (i < len(spelling) && text.isDigitChar(spelling[i])) {
+  while (i < len(spelling) && _ctype.isAsciiDigit(spelling[i])) {
     i = i + 1;
     digitsBefore = true;
   }
@@ -295,7 +281,7 @@ fn parseFloatLiteral(spelling: string): map {
   if (i < len(spelling) && spelling[i] == ".") {
     dot = true;
     i = i + 1;
-    while (i < len(spelling) && text.isDigitChar(spelling[i])) {
+    while (i < len(spelling) && _ctype.isAsciiDigit(spelling[i])) {
       i = i + 1;
       digitsAfter = true;
     }
@@ -311,7 +297,7 @@ fn parseFloatLiteral(spelling: string): map {
       i = i + 1;
     }
     let exponentDigits = i;
-    while (i < len(spelling) && text.isDigitChar(spelling[i])) {
+    while (i < len(spelling) && _ctype.isAsciiDigit(spelling[i])) {
       i = i + 1;
     }
     if (i == exponentDigits) {
@@ -384,11 +370,11 @@ fn isCStringLiteral(spelling: string): bool {
         continue;
       }
       if (escape == "x") {
-        if (i + 3 >= len(spelling) || !text.isHexChar(spelling[i + 2]) ||
-        !text.isHexChar(spelling[i + 3])) {
+        if (i + 3 >= len(spelling) || !_ctype.isAsciiHexDigit(spelling[i + 2]) ||
+        !_ctype.isAsciiHexDigit(spelling[i + 3])) {
           return false;
         }
-        if (i + 4 < len(spelling) && text.isHexChar(spelling[i + 4])) {
+        if (i + 4 < len(spelling) && _ctype.isAsciiHexDigit(spelling[i + 4])) {
           return false;
         }
         i = i + 4;
@@ -400,12 +386,12 @@ fn isCStringLiteral(spelling: string): bool {
         }
         var k = 2;
         while (k <= 5) {
-          if (!text.isHexChar(spelling[i + k])) {
+          if (!_ctype.isAsciiHexDigit(spelling[i + k])) {
             return false;
           }
           k = k + 1;
         }
-        if (i + 6 < len(spelling) && text.isHexChar(spelling[i + 6])) {
+        if (i + 6 < len(spelling) && _ctype.isAsciiHexDigit(spelling[i + 6])) {
           return false;
         }
         i = i + 6;
@@ -481,17 +467,17 @@ fn collectMacroConstants(source: string): array {
       continue;
     }
     var p = 1;
-    while (p < len(line) && text.isSpaceChar(line[p])) {
+    while (p < len(line) && _ctype.isAsciiSpace(line[p])) {
       p = p + 1;
     }
     if (p + 6 > len(line) || line[p: p + 6] != "define") {
       continue;
     }
     p = p + 6;
-    if (p < len(line) && !text.isSpaceChar(line[p])) {
+    if (p < len(line) && !_ctype.isAsciiSpace(line[p])) {
       continue;
     }
-    while (p < len(line) && text.isSpaceChar(line[p])) {
+    while (p < len(line) && _ctype.isAsciiSpace(line[p])) {
       p = p + 1;
     }
     let nameStart = p;

@@ -709,6 +709,72 @@ the ones that only ever had a one-line record.
     the hosted image through a C helper. The VM, x86-64, arm64 and WebAssembly
     all implement it.
 
+73. **[P1] A hosted image of `tests/170_std_http_server.oskl` corrupts memory
+    on a loaded host, while the VM runs the same file clean.** `oskel build
+    tests/170_std_http_server.oskl --mode hosted`, then twenty-one runs of the
+    image in this 4-core sandbox: five printed `http server ok`, sixteen failed
+    -- twelve `SIGSEGV` (`139`), one runtime error (`70`), and three that
+    printed a runtime error and *then* faulted. The error is different each
+    time: `170_std_http_server.oskl:165:18: cannot cast 'h' to 'int'`,
+    `257:28: cannot cast '.' to 'array'`, `571:30: type 'bool' has no member
+    'limit'`. The type names are single characters, so `type()` is reading a
+    scribbled `className` or tag, not a value of the wrong type: this is
+    corruption, not a bad argument. The VM is green (3/3) and the two obvious
+    suspects each fail to reproduce alone -- a threads-only image
+    (`tests/native_build_thread.oskl`, hosted) is stable 12/12, and `setarch -R`
+    (ASLR off) changes nothing. The value read is **never-written memory**, not
+    a write that lands in the wrong object: `MALLOC_PERTURB_` moves the outcome
+    (`=0` 0/4 green, `=42` 0/4, `=255` 3/4, each failing at a different line),
+    so it is whatever libc left in the heap. `buffer(n)` is not that memory --
+    `emitPtrNew` zeroes the payload with an explicit loop, in both emitters --
+    so what remains is a frame or arena slot a path reads before it stores.
+    That leaves the fixture's mix of sockets, `SO_RCVTIMEO` waits and worker
+    threads: a path reached only when the host is slow enough for a timeout to
+    fire, which is why the CI runners (faster, different glibc) report
+    `oskel.build_hosted_http_server` green. It is not a regression from the
+    image verifier either: the same runs fail with that work stashed and
+    `oskelc`/`oskel` rebuilt from `main`. Unblocks with a Debug build of the
+    image under `gdb` (a watchpoint on the arena cursor `r13`, or
+    `valgrind --track-origins` on the fixture) to catch the first corrupting
+    write; neither tool exists in this environment, which is where the
+    isolation above stopped. Do not make the fixture skip its timeout cases in
+    the meantime -- they are the only coverage of the 408 and idle-close paths.
+
+    (closed). `b1f5847` (PR #1515) found it, and the title of this item was
+    half wrong: the value was never written, but not because a shared layer
+    lost it -- a `Mutex`/`Channel` keeps a fixed 64-slot table of record
+    pointers in a hidden global, the table comes from `oskel_alloc` (which does
+    not zero), and the free-slot scan reads a zero entry as free. The scan
+    therefore read never-written memory, so every slot looked used or pointed
+    at a plausible record, which is exactly the value of the wrong type with a
+    scribbled `className`. Both tables are now zeroed before they are
+    published. The mechanism is reproducible on demand: the commit before the
+    fix, rebuilt in a worktree, fails **40 of 40** runs at
+    `MALLOC_PERTURB_=42` (`0xAA` fills the un-zeroed table, so every slot reads
+    as used and the fixture stops with `too many mutexes: the image holds 64`)
+    and is **40 of 40 clean** at `=255` (`0x00` is the value the scan reads as
+    free, which is why the knob that was supposed to tighten the reproducer
+    hid it), while the same binary is 10 of 10 clean unperturbed -- the "fails
+    between runs" shape this item opened with. On the current `main` the same
+    fixture is 40 of 40 clean at `=42`, 15/15 plain, 3/3 through CTest, and the
+    three images 12/12 each -- IR with source positions (was 2/12), IR without
+    them, and `$OSKEL_BYTECODE_EMIT=1`. The address-shift table above was
+    never evidence about the collector: moving the globals table moved which
+    recycled bytes the un-zeroed scan read. `valgrind` separates the two things
+    cleanly: the old build has a record whose origin is `created by a heap
+    allocation` at `malloc` inside the image, the current one has none, and
+    what both still have is the conservative stack scan -- a twelve-line
+    program whose loop only allocates reproduces those, so they are expected of
+    a conservative scan and documented in `docs/phase14-arena-design.md`
+    instead of being tracked here. Two defects of the same family landed beside
+    the fix --
+    `0534191` (three races in the AOT thread handshake, each able to free a
+    live block) and `3ec143c` (`definite::check` plus the async splitter
+    spilling a register no path had written) -- and `std_docs` is green 3/3
+    here, including the `oskeldoc` load path `b1f5847` names on macOS.
+    This item was filed under §20 by mistake; it belongs to §6, which is where
+    it now lives.
+
 ### 8. GC (`src/core/gc.cpp`)
 
 5. **[P2]** `gcCollectIfNeeded` under `OSKEL_GC_STRESS` collected at
@@ -1305,6 +1371,7 @@ numbers are stable and never reused.
 - #68 — Lowering `native_build_ui.oskl` took 35 s: `CodeGen::bind` rescanned every pending fixup (now a per-label chain) and `checkedGlobalReads` kept a string set per instruction (now a bitset); 35 847 ms -> 1 722 ms with a byte-identical object. (closed).
 - #50 — Non-string map *method* keys: the arm64 `member_get`/`bound_call` pair landed and a map method takes the x86-64/WebAssembly type-tagged key (`m.has(1)` is false for the key `"1"`, and `m[1]` still canonicalises), compared with the VM in `native_build_arm64`. (closed).
 - #56 — The arm64 backend's bound-method surface: `member_get`/`bound_call` over `native/methods.h` bind every array, map, string and range method, as a value and fused, so `sort`/`sorted`/`sum`, the string accessors the fast path skips and the tagged map keys all answer the VM's values; the struct/callback/variadic thunk is the remaining gap. (closed).
+- #73 — A hosted image of `tests/170_std_http_server.oskl` read never-written memory: the AOT `Mutex`/`Channel` 64-slot table came from the arena un-zeroed and the free-slot scan treated the garbage as used. `b1f5847` zeroes both tables before they are published, and 30 fixture runs (15 plain, 12 under `MALLOC_PERTURB_`, 3 through CTest) plus 12 runs of each of the three images are clean; the `valgrind` records that remain are the collector's conservative stack scan, reproduced by a twelve-line allocation loop. It was filed under §20 by mistake. (closed).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 

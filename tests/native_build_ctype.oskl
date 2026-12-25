@@ -1,0 +1,91 @@
+// Fixture for `oskel build` (tests/build_binary.cmake) and WebAssembly
+// (tests/wasm_case.cmake): `std.ctype` on a compiled target.
+//
+// The module is plain Oskel over the portable primitive surface (`len`, `ord`,
+// integer arithmetic and `==`), so it must build to a native binary and agree
+// with the development VM byte for byte. The fixture pins:
+//
+//   - the ASCII sets, including the code points just outside each one;
+//   - that a non-ASCII character is `false` from every predicate (this module is
+//     not a locale-aware `ctype`, and `\u00A0`/`\u3000` are whitespace to
+//     `std.strings` but not to `isAsciiSpace`);
+//   - that a string of two code points answers `false`/`-1`, which is the shape
+//     the hand-written `c >= "0" && c <= "9"` accepted;
+//   - `hexValue` across the three digit ranges and its `-1`.
+//
+// Every line is deterministic and prints a value (the harness compares stdout),
+// so the fixture never relies on an assertion alone.
+
+import std.ctype;
+import std.ctype.*;
+import std.ctype as ct;
+import { isAsciiDigit, hexValue } from std.ctype;
+
+print("digit =", isAsciiDigit("0"), isAsciiDigit("9"), isAsciiDigit("/"));
+print("digitLast =", isAsciiDigit(":"), isAsciiDigit(""));
+print("digitUni =", isAsciiDigit("é"), isAsciiDigit("٣"));
+print("digitPair =", isAsciiDigit("1x"), isAsciiDigit("99"));
+print("upper =", isAsciiUpper("A"), isAsciiUpper("Z"), isAsciiUpper("a"));
+print("upperNo =", isAsciiUpper("@"), isAsciiUpper("["));
+print("lower =", isAsciiLower("a"), isAsciiLower("z"), isAsciiLower("A"));
+print("lowerNo =", isAsciiLower("é"), isAsciiLower("`"));
+print("alpha =", isAsciiAlpha("q"), isAsciiAlpha("Q"), isAsciiAlpha("7"));
+print("alphaNo =", isAsciiAlpha("_"), isAsciiAlpha("é"));
+print("alphaNum =", isAsciiAlphaNum("q"), isAsciiAlphaNum("7"), isAsciiAlphaNum("-"));
+print("hexDigit =", isAsciiHexDigit("0"), isAsciiHexDigit("f"), isAsciiHexDigit("F"));
+print("hexDigitNo =", isAsciiHexDigit("g"), isAsciiHexDigit("0x"));
+print("space =", isAsciiSpace(" "), isAsciiSpace("\t"), isAsciiSpace("\u000B"));
+print("spaceB =", isAsciiSpace("\u000C"), isAsciiSpace("\n"), isAsciiSpace("\r"));
+print("spaceNo =", isAsciiSpace("a"), isAsciiSpace("\u00A0"));
+print("spaceNoB =", isAsciiSpace("\u3000"), isAsciiSpace("\u0085"));
+print("blank =", isAsciiBlank(" "), isAsciiBlank("\t"), isAsciiBlank("\n"));
+print("blankNo =", isAsciiBlank("\u000C"), isAsciiBlank("x"));
+print("token =", isTokenChar("E"), isTokenChar("7"), isTokenChar("!"));
+print("tokenB =", isTokenChar("~"), isTokenChar("^"), isTokenChar("`"));
+print("tokenNo =", isTokenChar("("), isTokenChar(","), isTokenChar("/"));
+print("tokenNoB =", isTokenChar(":"), isTokenChar(" "), isTokenChar("\""));
+print("tokenNoC =", isTokenChar("é"));
+print("hex =", hexValue("0"), hexValue("9"), hexValue("a"), hexValue("f"));
+print("hexB =", hexValue("A"), hexValue("F"), hexValue("g"), hexValue("ff"));
+
+// The two doors to one table: `hexValue` takes a character, `hexValueOf` a code
+// point (what a byte array yields). They must agree wherever both apply.
+print("hexOf =", hexValueOf(ord("0")), hexValueOf(ord("9")), hexValueOf(ord("a")));
+print("hexOfB =", hexValueOf(ord("F")), hexValueOf(ord("g")), hexValueOf(0x40));
+print("hexAgree =", hexValue("f") == hexValueOf(ord("f")), hexValue("é") == -1);
+
+// The classification a scanner actually needs: a token, an identifier-shaped
+// word and a decimal run, each decided over `for c in s`.
+fn allToken(text: string): bool {
+  for ch in text {
+    if (!ct.isTokenChar(ch)) {
+      return false;
+    }
+  }
+  return len(text) > 0;
+}
+
+fn allDigits(text: string): bool {
+  for ch in text {
+    if (!isAsciiDigit(ch)) {
+      return false;
+    }
+  }
+  return len(text) > 0;
+}
+
+fn hexHash(text: string): int {
+  var total = 0;
+  for ch in text {
+    let value = hexValue(ch);
+    total = total * 16 + (value < 0 ? 0 : value);
+  }
+  return total;
+}
+
+print("allToken =", allToken("ETag"), allToken("text/plain"));
+print("allTokenB =", allToken("text/plain;"), allToken(""));
+print("allDigits =", allDigits("2026"), allDigits("20x6"), allDigits(""));
+print("hexHash =", hexHash("ff"), hexHash("1f"), hexHash("zz"));
+print("selective =", isAsciiDigit("5"), ct.isAsciiAlpha("Z"));
+print("qualified =", std.ctype.isAsciiSpace(" "), std.ctype.isTokenChar("x"));

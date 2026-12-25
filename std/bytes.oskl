@@ -27,6 +27,8 @@
  * padded and unpadded input in either alphabet.
  */
 
+import std.ctype as _ctype;
+
 // Capture the bit-cast builtins when the module loads. A program-level global
 // named `floatToBits` would otherwise shadow the builtin inside the module,
 // because builtins and globals share one namespace.
@@ -216,21 +218,6 @@ fn _hexDigit(value: int): string {
   return value < 10 ? chr(48 + value) : chr(87 + value);
 }
 
-@MustUse
-fn _hexValue(c: string): int {
-  let code = ord(c);
-  if (code >= 48 && code <= 57) {
-    return code - 48;
-  }
-  if (code >= 65 && code <= 70) {
-    return code - 55;
-  }
-  if (code >= 97 && code <= 102) {
-    return code - 87;
-  }
-  return -1;
-}
-
 // Lowercase hexadecimal for a byte array.
 //
 //   hexEncode([0, 15, 255]) -> "000fff"
@@ -258,8 +245,8 @@ fn hexDecode(text: string): array {
   let out = [];
   var i = 0;
   while (i < len(text)) {
-    let high = _hexValue(text[i]);
-    let low = _hexValue(text[i + 1]);
+    let high = _ctype.hexValue(text[i]);
+    let low = _ctype.hexValue(text[i + 1]);
     if (high < 0 || low < 0) {
       panic("std.bytes.hexDecode: invalid hexadecimal digit at position " + str(i));
     }

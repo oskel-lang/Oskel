@@ -1908,6 +1908,19 @@ if(BUILD_TESTING)
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-sparse"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_sparse_case.cmake")
 
+  # A registry write is one command: `--commit` records the published files in
+  # the registry's checkout and `--push` sends that commit, so publishing is not
+  # copy + `git add` + `git commit` + `git push`. The credentials are Git's, so
+  # the tool never asks for a token; the fixture pushes to a bare repository it
+  # owns, and pins that an unrelated edit in the checkout never rides along.
+  add_test(NAME oskelp.publish_registry
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKELP_EXE=${oskelp_EXE}"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-publish"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_publish_case.cmake")
+
   # Documentation comments are a front-end feature and both entry points are
   # portable, so these run on every platform the engine builds on. The first
   # pins the JSON model `oskeldoc` consumes; the second proves the comment is
@@ -4417,7 +4430,7 @@ if(BUILD_TESTING)
     # terminal styling -- are plain Oskel over the portable primitive surface,
     # so each fixture must build to a native binary and agree with the VM byte
     # for byte.
-    foreach(std_module cli database glob hash http image ini log net rand regex semver stats terminal typed_map_keys url uuid fmt yaml iter event template time)
+    foreach(std_module cli ctype database glob hash http image ini log net rand regex semver stats terminal typed_map_keys url uuid fmt yaml iter event template time)
       add_test(NAME oskel.build_binary_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -5697,7 +5710,7 @@ if(BUILD_TESTING)
       73_async_event_loop 136_std_hash
       74_std_uuid 75_std_url 76_std_cli 77_std_log 78_std_semver 79_std_terminal
       81_incdec 82_deep_recursion 83_annotations 84_class_inheritance 137_class_inheritance_modules 138_std_net
-      85_std_http 139_std_mem 92_generics 93_std_regex 99_bound_method_cache 100_map_index_threshold 101_std_sql 104_std_sql_builder 102_shared_method_table native_build_ctor native_build_ctor_init_inline native_build_method_window native_build_cli native_build_hash native_build_http native_build_http_cookie_mime native_build_log native_build_log_file
+ 85_std_http 139_std_mem 92_generics 93_std_regex 99_bound_method_cache 100_map_index_threshold 101_std_sql 104_std_sql_builder 102_shared_method_table native_build_ctor native_build_ctor_init_inline native_build_method_window native_build_cli native_build_ctype native_build_hash native_build_http native_build_http_cookie_mime native_build_log native_build_log_file
       native_build_loop_local native_build_net native_build_regex native_build_semver native_build_shared_methods native_build_string_iteration native_build_terminal native_build_url native_build_uuid native_build_dispatch_ic native_build_field_ic native_build_range_iter
       103_lambda_inference native_build_concat_chain 105_language_features 106_labeled_loops
       109_annotations_import 110_union_narrowing union_member_common 147_module_public 149_match 150_match_expr
@@ -8026,7 +8039,7 @@ endif()
 
     # The same application stdlib fixtures on the module: each must agree with
     # the VM, so the three engines share one set of expectations.
-    foreach(std_module cli database glob hash http image ini log net rand regex semver stats terminal typed_map_keys url uuid fmt yaml iter event template time)
+    foreach(std_module cli ctype database glob hash http image ini log net rand regex semver stats terminal typed_map_keys url uuid fmt yaml iter event template time)
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"

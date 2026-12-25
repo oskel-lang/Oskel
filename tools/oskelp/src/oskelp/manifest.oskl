@@ -7,6 +7,7 @@
  * raising, so the caller owns the exit code and the `oskelp: error:` line.
  */
 
+import std.ctype as _ctype;
 import std.fs;
 import std.fs.dir as dirs;
 import std.path as path;
@@ -28,26 +29,18 @@ fn isIdentifier(name: string): bool {
     return false;
   }
   let first = name[0];
-  if (!_isAlpha(first) && first != "_") {
+  if (!_ctype.isAsciiAlpha(first) && first != "_") {
     return false;
   }
   var index = 0;
   while (index < len(name)) {
     let character = name[index];
-    if (!_isAlpha(character) && !_isDigit(character) && character != "_") {
+    if (!_ctype.isAsciiAlpha(character) && !_ctype.isAsciiDigit(character) && character != "_") {
       return false;
     }
     index = index + 1;
   }
   return true;
-}
-
-fn _isAlpha(character: string): bool {
-  return (character >= "a" && character <= "z") || (character >= "A" && character <= "Z");
-}
-
-fn _isDigit(character: string): bool {
-  return character >= "0" && character <= "9";
 }
 
 /** Returns `target` as an absolute path. */

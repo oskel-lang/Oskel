@@ -17,6 +17,8 @@
  * WebAssembly agree byte for byte.
  */
 
+import std.ctype as _ctype;
+
 let _TYPES = {
   "html": "text/html",
   "htm": "text/html",
@@ -108,23 +110,13 @@ let _EXTENSIONS = {
   "application/octet-stream": "bin"
 };
 
-// True when `c` is an RFC 9110 token character.
-fn _isTokenChar(c: string): bool {
-  if (c >= "a" && c <= "z") { return true; }
-  if (c >= "A" && c <= "Z") { return true; }
-  if (c >= "0" && c <= "9") { return true; }
-  return c == "!" || c == "#" || c == "$" || c == "%" || c == "&" ||
-  c == "'" || c == "*" || c == "+" || c == "-" || c == "." ||
-  c == "^" || c == "_" || c == "`" || c == "|" || c == "~";
-}
-
 // True when `text` is a non-empty token.
 fn _isToken(text: string): bool {
   if (len(text) == 0) {
     return false;
   }
   for c in text {
-    if (!_isTokenChar(c)) {
+    if (!_ctype.isTokenChar(c)) {
       return false;
     }
   }
@@ -217,7 +209,7 @@ fn _needsQuote(value: string): bool {
     return true;
   }
   for c in value {
-    if (!_isTokenChar(c)) {
+    if (!_ctype.isTokenChar(c)) {
       return true;
     }
   }

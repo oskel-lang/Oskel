@@ -35,25 +35,9 @@
  *     port, because the split would be ambiguous.
  */
 
+import std.ctype as _ctype;
+
 // --- character helpers ------------------------------------------------------
-
-fn _isDigit(c: string): bool {
-  return c >= "0" && c <= "9";
-}
-
-fn _isHexDigit(c: string): bool {
-  return (c >= "0" && c <= "9") || (c >= "a" && c <= "f") || (c >= "A" && c <= "F");
-}
-
-fn _hexValue(c: string): int {
-  if (c >= "0" && c <= "9") {
-    return ord(c) - 48;
-  }
-  if (c >= "a" && c <= "f") {
-    return ord(c) - 87;
-  }
-  return ord(c) - 55;
-}
 
 fn _lowerChar(c: string): string {
   if (c >= "A" && c <= "Z") {
@@ -104,7 +88,7 @@ fn _parseOctet(text: string): int {
   }
   var value = 0;
   for c in text {
-    if (!_isDigit(c)) {
+    if (!_ctype.isAsciiDigit(c)) {
       return -1;
     }
     value = value * 10 + (ord(c) - 48);
@@ -180,10 +164,10 @@ fn _parseGroup(text: string): int {
   }
   var value = 0;
   for c in text {
-    if (!_isHexDigit(c)) {
+    if (!_ctype.isAsciiHexDigit(c)) {
       return -1;
     }
-    value = value * 16 + _hexValue(c);
+    value = value * 16 + _ctype.hexValue(c);
   }
   return value;
 }
@@ -392,7 +376,7 @@ fn _parsePort(text: string): any {
   }
   var value = 0;
   for c in text {
-    if (!_isDigit(c)) {
+    if (!_ctype.isAsciiDigit(c)) {
       panic("std.net: expected a port in 0..65535, got '" + text + "'");
     }
     value = value * 10 + (ord(c) - 48);
@@ -516,7 +500,7 @@ fn _parsePrefix(text: string): any {
   }
   var value = 0;
   for c in text {
-    if (!_isDigit(c)) {
+    if (!_ctype.isAsciiDigit(c)) {
       panic("std.net: expected a prefix length in 0..32, got '" + text + "'");
     }
     value = value * 10 + (ord(c) - 48);
