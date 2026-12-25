@@ -153,9 +153,26 @@ Three rules of the language:
 - **A name this build does not know is an error**, not a silent no-op, so a typo
   in a requirement name is visible rather than making the rule inert.
 
-The subjects are `needs` (the seven requirement bits: `Sdl`, `Skia`, `Sockets`,
-`Clib`, `Process`, `Window`, `Tls`), `extern` (the C symbols the image declares)
-and `native` (the host bindings it uses).
+The subjects are `needs` (the eight requirement bits: `Sdl`, `Skia`, `Sockets`,
+`Clib`, `Process`, `Window`, `Tls`, `Webview`), `extern` (the C symbols the image
+declares) and `native` (the host bindings it uses).
+
+A name in an `extern` or a `native` rule may end in `*`, which matches every name
+with that prefix. One subsystem is dozens of C symbols -- the page engine alone
+declares seventeen -- so a `default deny` policy that permits it states that in
+one line:
+
+```
+default deny
+allow needs Webview
+allow extern oskel_webview_*
+```
+
+The precedence does not change with a pattern: an explicit `deny` still beats an
+`allow`, so `allow extern str*` beside `deny extern strlen` permits the family
+and refuses the one name. A `*` anywhere but at the end is a usage error (exit
+64) rather than a silent literal, because a rule then means one of exactly two
+things.
 
 Every `extern "C"` declaration is subject to the policy even when nothing calls
 it, because it is a link-time dependency either way. A `native fn` *declaration*

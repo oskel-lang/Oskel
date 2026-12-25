@@ -153,10 +153,29 @@ void checkSsa(const Bytecode& root, std::vector<Violation>& out) {
   }
 }
 
+// A rule is a name or a name ending in `*`, which matches every name with that
+// prefix: permitting the page engine's seventeen C symbols in a `default deny`
+// policy is one rule, not seventeen. A `*` anywhere else is refused by the
+// grammar below, so a rule means one of exactly two things.
+bool ruleMatches(const std::string& rule, const std::string& name) {
+  if (!rule.empty() && rule.back() == '*') {
+    const std::size_t prefix = rule.size() - 1;
+    return name.size() >= prefix && name.compare(0, prefix, rule, 0, prefix) == 0;
+  }
+  return rule == name;
+}
+
+bool matchesAny(const std::vector<std::string>& rules, const std::string& name) {
+  for (const std::string& rule : rules) {
+    if (ruleMatches(rule, name)) return true;
+  }
+  return false;
+}
+
 bool nameAllowed(const std::string& name, const std::vector<std::string>& allowed,
                  const std::vector<std::string>& denied, bool defaultAllow) {
-  if (contains(denied, name)) return false;
-  if (contains(allowed, name)) return true;
+  if (matchesAny(denied, name)) return false;
+  if (matchesAny(allowed, name)) return true;
   return defaultAllow;
 }
 
@@ -246,8 +265,15 @@ std::string parsePolicy(const std::string& text, Policy& policy) {
       if (kind == "needs") {
         const std::uint32_t bit = requirementBit(name);
         if (bit == 0) {
-          return where + "unknown requirement '" + name +
-                 "' (expected Sdl, Skia, Sockets, Clib, Process, Window or Tls)";
+          // The list comes from the table the manifest and the check read, so a
+          // requirement added there cannot leave a stale sentence behind: this
+          // message named seven bits while the table had eight.
+          std::string expected;
+          for (const auto& entry : needsTable()) {
+            if (!expected.empty()) expected += ", ";
+            expected += entry.second;
+          }
+          return where + "unknown requirement '" + name + "' (expected " + expected + ")";
         }
         if (allow) {
           policy.allowedNeeds |= bit;
@@ -255,6 +281,10 @@ std::string parsePolicy(const std::string& text, Policy& policy) {
           policy.deniedNeeds |= bit;
         }
         continue;
+      }
+      const std::size_t star = name.find('*');
+      if (star != std::string::npos && star + 1 != name.size()) {
+        return where + "'" + name + "' has a '*' in the middle (only a trailing '*' matches)";
       }
       std::vector<std::string>& target =
           kind == "extern" ? (allow ? policy.allowedExterns : policy.deniedExterns)
