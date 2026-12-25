@@ -85,6 +85,13 @@ fn main(): void {
     attached = pages.attach(anchor[0], anchor[1], 1.0);
   }
   print("attached ${attached}");
+  // A machine whose bridge reports an engine must embed: the widget's
+  // placeholder is the answer to "this host cannot", never to "the toolkit is
+  // there and the calls failed", which is the shape a port with a wrong vtable
+  // slot has.
+  if (webview.available()) {
+    assert(attached);
+  }
   let position = sdl.windowPosition(window);
   for i in 0..30 {
     pump(window);
