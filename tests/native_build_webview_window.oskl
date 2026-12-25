@@ -60,6 +60,7 @@ fn main(): void {
   print("engine ${webview.available()}");
   if (!sdl.initVideo()) {
     print("video 0");
+    print("views-closed ${webview.views()}");
     return;
   }
   defer {
@@ -69,6 +70,7 @@ fn main(): void {
   sdl.SDL_WINDOW_RESIZABLE | sdl.SDL_WINDOW_HIGH_PIXEL_DENSITY);
   if (window == nil) {
     print("window 0");
+    print("views-closed ${webview.views()}");
     return;
   }
   defer {

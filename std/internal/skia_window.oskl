@@ -433,7 +433,13 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
   }
   let anchor = _nativeWindow(window);
   if (len(anchor) == 2) {
-    _ = pages.attach(anchor[0], anchor[1], target.scale);
+    // A page that cannot be embedded leaves the widget's placeholder visible,
+    // and a box with no explanation is indistinguishable from a slow load: say
+    // why once, on stderr, so a program on a machine without the toolkit (or
+    // without a window server) reports it instead of showing nothing.
+    if (!pages.attach(anchor[0], anchor[1], target.scale)) {
+      eprint("oskel: webview unavailable: " + webview.reason());
+    }
   }
 
   let event = sdl.eventBuffer();
