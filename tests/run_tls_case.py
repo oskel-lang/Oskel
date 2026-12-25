@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""End-to-end TLS fixture: VM and hosted image against `openssl s_server`.
+"""End-to-end TLS fixture: VM and hosted image against a real TLS peer.
 
 The standard library ships its own OpenSSL bridge, but the peer still has to be
 a real TLS implementation. This harness generates a self-signed certificate for
-`localhost`, starts `openssl s_server -www`, runs the same Oskel source on the
-VM and as a hosted image, and compares their output byte for byte.
+`localhost` with `openssl req`, serves the fixture's one response from a small
+Python `ssl` peer, runs the same Oskel source on the VM and as a hosted image,
+and compares their output byte for byte.
 """
 
 from __future__ import annotations
@@ -13,9 +14,11 @@ import argparse
 import os
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -37,6 +40,68 @@ def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.bind(("127.0.0.1", 0))
         return int(probe.getsockname()[1])
+
+
+def start_tls_server(cert: Path, key: Path, port: int, log_path: Path):
+    """A small TLS peer for the fixture.
+
+    `openssl s_server -www` is not portable: macOS ships LibreSSL, whose server
+    answers the handshake and closes without writing the page, so the client
+    reads a premature end of stream. Python's `ssl` speaks the same protocol on
+    every runner and serves the one response the fixture asserts on.
+    """
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(str(cert), str(key))
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", port))
+    listener.listen(16)
+    listener.settimeout(0.5)
+    stop = threading.Event()
+    log = log_path.open("w", encoding="utf-8")
+
+    def serve() -> None:
+        while not stop.is_set():
+            try:
+                conn, _ = listener.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            try:
+                conn.settimeout(5)
+                tls = context.wrap_socket(conn, server_side=True)
+                request = b""
+                while b"\r\n\r\n" not in request and len(request) < 65536:
+                    chunk = tls.recv(4096)
+                    if not chunk:
+                        break
+                    request += chunk
+                body = b"<html><body>ok</body></html>"
+                response = (
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n"
+                    b"Content-Length: " + str(len(body)).encode() + b"\r\n"
+                    b"Connection: close\r\n\r\n" + body
+                )
+                try:
+                    tls.sendall(response)
+                except OSError:
+                    pass
+                try:
+                    tls.close()
+                except OSError:
+                    pass
+            except (ssl.SSLError, OSError) as exc:
+                log.write(f"connection: {exc}\n")
+                log.flush()
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    return listener, stop, thread, log
 
 
 def run(command: list[str], *, env: dict[str, str], timeout: int = 60):
@@ -100,30 +165,23 @@ def main() -> int:
 
     port = free_port()
     server_log = work / "server.log"
-    with server_log.open("w", encoding="utf-8") as log:
-        server = subprocess.Popen(
-            [
-                openssl,
-                "s_server",
-                "-quiet",
-                "-accept",
-                f"127.0.0.1:{port}",
-                "-cert",
-                str(cert),
-                "-key",
-                str(key),
-                "-www",
-            ],
-            stdout=log,
-            stderr=subprocess.STDOUT,
-        )
+    listener, stop, thread, server_log_file = start_tls_server(cert, key, port, server_log)
     env = os.environ.copy()
     bundle = Path(oskel).parent / "tls"
     if not bundle.is_dir():
         bundle = Path(oskel).parent.parent / "lib" / "oskel" / "tls"
     env.setdefault("OSKEL_TLS_LIBDIR", str(bundle))
+    def dump_server_log() -> None:
+        try:
+            text = server_log.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return
+        if text.strip():
+            print("tls server log:", file=sys.stderr)
+            print(text, file=sys.stderr)
+
     try:
-        time.sleep(0.4)
+        time.sleep(0.2)
         vm = run([oskel, source, str(port), str(cert)], env=env)
         # Retry once if the server had not finished binding yet; the fixture
         # itself then runs to completion and any real failure is reported.
@@ -134,6 +192,7 @@ def main() -> int:
             print("VM run failed:", file=sys.stderr)
             print(vm.stdout, file=sys.stderr)
             print(vm.stderr, file=sys.stderr)
+            dump_server_log()
             return 1
 
         binary = work / ("http_tls" + (".exe" if os.name == "nt" else ""))
@@ -144,12 +203,14 @@ def main() -> int:
             print("hosted build failed:", file=sys.stderr)
             print(build.stdout, file=sys.stderr)
             print(build.stderr, file=sys.stderr)
+            dump_server_log()
             return 1
         image = run([str(binary), str(port), str(cert)], env=env)
         if image.returncode != 0:
             print("hosted run failed:", file=sys.stderr)
             print(image.stdout, file=sys.stderr)
             print(image.stderr, file=sys.stderr)
+            dump_server_log()
             return 1
         if vm.stdout != image.stdout:
             print("VM and hosted output differ", file=sys.stderr)
@@ -159,12 +220,10 @@ def main() -> int:
         print(vm.stdout, end="")
         return 0
     finally:
-        server.terminate()
-        try:
-            server.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            server.kill()
-            server.wait()
+        stop.set()
+        listener.close()
+        thread.join(timeout=5)
+        server_log_file.close()
         shutil.rmtree(work, ignore_errors=True)
 
 
