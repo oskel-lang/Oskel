@@ -1707,22 +1707,30 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `docs/phase14-arena-design.md` are the shapes to extend.
 
 **The interpreter is clean on that runner and the image is not (2026-12-25).**
-    A bench on `macos-15-intel` (`.github/workflows/diagnose-std-docs.yml`,
-    temporary) rendered the whole tree through the **interpreter** 20 times
-    without a single failure, while the hosted image dies there roughly twice in
-    twelve. So the defect is in the image's own runtime, not in the Oskel-level
-    pipeline both engines share, and `std_docs` rendering with the interpreter
-    does not depend on it. The crash report the macOS step prints has the stack
-    the image leaves: `large_malloc` ← `szone_malloc_should_clear` ← the image's
-    `main` ← eight `oskel_fnN` frames; it is not memory pressure (the whole
-    `--out` render peaks at 296 MiB of RSS) and not an uninitialised read glibc
-    can see (6/6 clean, `MALLOC_PERTURB_` 1/90/165 clean), and nothing in this
-    tree reproduces it on Linux. What the image does differently is the arena:
-    its own `oskel_alloc`/`oskel_arena_grow` over `malloc`, in emitted code the
-    sanitizer cannot see into, which is where the next session should look --
-    `oskeldoc --verbose --out /tmp/x std` on the runner names the module the
-    process did not come back from, and that module rendered alone is the input
-    to cut the fault down to.
+    A bench on `macos-15-intel` rendered the whole tree through the
+    **interpreter** 20 times without a failure, while the hosted image dies there
+    about twice in twelve. So the defect is the image's runtime, not the
+    Oskel-level pipeline both engines share. `lldb` on that runner stops it on
+    the first attempt, and the stop is the whole diagnosis so far:
+    `libsystem_malloc.dylib`'s `large_malloc + 79` is
+    `movaps %xmm0, -0x60(%rbp)`, `rbp` is 8 mod 16 there, and the instruction
+    therefore faults with `EXC_BAD_ACCESS (EXC_I386_GPFLT)` -- the image called
+    `malloc` with `rsp` at 8 mod 16. A conditional breakpoint on `malloc`
+    (`breakpoint set --name malloc --condition "((unsigned long)$rsp & 15) != 8"`)
+    confirms it at the callee's first instruction (`$rsp & 15` is 0), and the
+    backtrace puts the call in the helper the image emits right after `main`
+    (`main + 240`, which is `oskel_init_arena`/`oskel_arena_grow`), reached from
+    the root chunk. Nothing in this tree reproduces it on Linux -- the same
+    `oskeldoc` run is clean there, because glibc's allocator never executes an
+    aligned move on its own frame -- so the next session should compare the root
+    frame's parity between the two destinations: `emitRootPrologue` compensates
+    the six pushes with `frameBytes + 8`, and on the Mach-O image the chunk is
+    8 bytes off the System V contract, which is what every libc call from it
+    inherits. `tests/hosted_cc.cmake`-style harnesses cannot see it (no crash on
+    Linux), so a fixture that pins the fix has to assert the emitted prologue's
+    arithmetic (`frameBytes(...) + 8` with an even push count) rather than run a
+    program. It is not memory pressure (the render peaks at 296 MiB of RSS) and
+    not an uninitialised read glibc can see (`MALLOC_PERTURB_` 1/90/165 clean).
 
 **The docs check stopped being a witness (2026-12-25).** `std_docs` rendered
     `docs/std` with the hosted image, so every intermittent fault of this item
