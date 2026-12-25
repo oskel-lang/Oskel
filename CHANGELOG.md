@@ -94,6 +94,16 @@ may change between minor versions.
   `std.strings`' Unicode White_Space.
 
 ### Fixed
+- **A module the resolver never found is named instead of blamed on the type
+  name.** The four declaration probes (enum, interface, class, annotation and
+  struct) only recorded a failure when the module *parsed* and threw, so a
+  `resolve` miss or a file that could not be read left the log empty and the
+  importing file's diagnostic stopped at `unknown type name` -- a sentence that
+  reads like a typo in the type rather than a module that is not there. The
+  probe now records the resolver's own reason and the unreadable path, so the
+  hint reads `probing the import failed at nowhere.Dog: module 'nowhere.Dog' not
+  found`. `tests/run_import_diagnostic_case.cmake` pins the missing-module case
+  beside the parse-failure one it already had.
 - **The async splitter no longer spills registers no path wrote.** A suspension
   point saved every *allocated* register (`point.regCount = nextReg_`), the
   `yield` expression's own result register included, so it copied the frame's

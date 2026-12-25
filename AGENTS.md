@@ -1422,7 +1422,48 @@ what is not true rather than reporting it as a caveat:
   binary imports only `KERNEL32.dll` and `msvcrt.dll`, so nothing else is needed.
   Wine also needs `XDG_RUNTIME_DIR` set, or it prints an `XDG_RUNTIME_DIR is
   invalid` line and exits 53 the same way — which looks identical to a missing
-  DLL and is worth ruling out first.
+  DLL and is worth ruling out first. The 64-bit prefix still wants the 32-bit
+  runtime: `dpkg --add-architecture i386 && apt install wine32:i386`, or every
+  invocation stops at "it looks like wine32 is missing" without running.
+
+  **`all` does not build in a cross tree, and the two targets that stop it are
+  the ones that run the engine while building it.** `bindgen_native`,
+  `oskelp_native`, `oskeldoc_native` and `oskel-lsp-oskl` generate their images
+  by executing `${OSKEL_EXE}`, which is a PE the build machine cannot exec, so
+  the shell reads it as a script and fails with `MZ@: not found`. Configure with
+  `-DOSKEL_NATIVE_TOOLS=OFF` (the tools fall back to their bootstrap launchers)
+  and name the targets you need instead of `all`:
+
+  ```sh
+  cmake --build /tmp/bwin -j8 --target oskel oskelc webview_shim_test
+  ```
+
+  **Run the `.exe` from the tree root, or set `OSKEL_STDLIB`.** `standardLibraryDir`
+  accepts a `std/` beside the executable, then walks up four levels from it, then
+  the installed prefix, and finally falls back to the relative `std` — which
+  resolves against the *working directory*. From `/tmp/bwin` every module import
+  therefore fails with `module 'std.mem' not found`, and because the type
+  annotation is checked before the import is loaded, the symptom is an
+  `unknown type name` in the fixture rather than anything about the library:
+
+  ```sh
+  cd /workspace/project/Oskel && wine /tmp/bwin/oskel.exe 'Z:\workspace\project\Oskel\tests\x.oskl'
+  ```
+
+  **A Windows image is what actually runs a fixture on this platform.** The
+  hosted backend needs no `cl` when the own linker closes the image, and the
+  result runs under wine, so the platform's behaviour is checked instead of
+  only compiled:
+
+  ```sh
+  wine /tmp/bwin/oskel.exe build 'Z:\...\tests\x.oskl' \
+       --target x86_64-windows-win64 --mode hosted --linker own -o 'Z:\tmp\x.exe'
+  wine /tmp/x.exe
+  ```
+
+  The JIT is Linux and x86-64 macOS only, so a Windows VM run prints `the JIT is
+  unavailable on this host ... running interpreted` on stderr; that line is
+  expected and is not a failure.
 
   Run a script with a Windows path (`wine /tmp/bwin/oskel.exe
   'Z:\workspace\...\tests\x.oskl'`). CTest drives the scripts through
