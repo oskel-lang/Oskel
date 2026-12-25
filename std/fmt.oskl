@@ -51,12 +51,10 @@
  * identically on the development VM, under `oskel build` and on WebAssembly.
  */
 
+import std.ctype as _ctype;
+
 // The characters a placeholder type may name.
 const _KINDS = "sdfxXboeE%";
-
-fn _isDigit(c: string): bool {
-  return c >= "0" && c <= "9";
-}
 
 fn _isAlign(c: string): bool {
   return c == "<" || c == ">" || c == "^";
@@ -67,7 +65,7 @@ fn _allDigits(text: string): bool {
     return false;
   }
   for c in text {
-    if (!_isDigit(c)) {
+    if (!_ctype.isAsciiDigit(c)) {
       return false;
     }
   }
@@ -136,7 +134,7 @@ fn _parseSpec(text: string): map {
     i = 1;
   }
   // A leading zero pads with zeros, like the `0` flag of `printf`.
-  if (i + 1 < n && text[i] == "0" && _isDigit(text[i + 1])) {
+  if (i + 1 < n && text[i] == "0" && _ctype.isAsciiDigit(text[i + 1])) {
     if (spec.align == "") {
       spec.fill = "0";
       spec.align = ">";
@@ -144,7 +142,7 @@ fn _parseSpec(text: string): map {
     i = i + 1;
   }
   var width = 0;
-  while (i < n && _isDigit(text[i])) {
+  while (i < n && _ctype.isAsciiDigit(text[i])) {
     width = width * 10 + (ord(text[i]) - 48);
     i = i + 1;
   }
@@ -153,7 +151,7 @@ fn _parseSpec(text: string): map {
     i = i + 1;
     var precision = 0;
     var any = false;
-    while (i < n && _isDigit(text[i])) {
+    while (i < n && _ctype.isAsciiDigit(text[i])) {
       precision = precision * 10 + (ord(text[i]) - 48);
       any = true;
       i = i + 1;

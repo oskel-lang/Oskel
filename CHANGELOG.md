@@ -10,6 +10,18 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Changed
+- **Thirteen standard-library modules and `oskelp`'s manifest reader stop
+  re-implementing the same character predicates.**
+  `_isDigit` was written eleven times, `_isAlpha` five and `_isHexDigit` three,
+  each as the same ASCII range comparison, and `_isTokenChar` three times as the
+  RFC 9110 set. `std.fmt`, `std.ini`, `std.json`, `std.net`, `std.regex`,
+  `std.semver`, `std.sql`, `std.time`, `std.toml`, `std.url`, `std.http.cookie`,
+  `std.http.headers`, `std.http.mime` and `oskelp`'s manifest reader now call
+  `std.ctype`, and `std.json` keeps only the `nil` guard a scanner needs with
+  `_peek` at the end of the input. The `_isSpace` helpers are deliberately left
+  alone: they hold four different sets on purpose (the Unicode White_Space
+  property, JSON/XML's four characters, regex's six and SQL's five), so one
+  shared `isSpace` would change what those grammars accept.
 - **The AOT IR emitter keeps a loop's `int` locals in registers, and a
   comparison that only feeds a branch is the branch.** The two plans that
   decide a register now share one pool: the promotion slots `planSlotHomes`
@@ -59,6 +71,19 @@ may change between minor versions.
   passing `-D`.
 
 ### Added
+- **`std.ctype` is the one home for ASCII character classification.**
+  `isAsciiDigit`, `isAsciiUpper`, `isAsciiLower`, `isAsciiAlpha`,
+  `isAsciiAlphaNum`, `isAsciiHexDigit`, `isAsciiSpace` (the C `isspace` set),
+  `isAsciiBlank` (C `isblank`), `isTokenChar` (the RFC 9110 `tchar` set) and
+  `hexValue` over a one-code-point `string`. It is the ASCII half of C's
+  `<ctype.h>`, not a port: Oskel has no locale, and the `Ascii` in each name
+  says so. A string of any other length answers `false` (`-1` from `hexValue`)
+  instead of comparing as text — the hand-written `c >= "0" && c <= "9"`
+  accepted `"1x"`, which sorts between `"0"` and `"9"`. Whitespace stays
+  plural on purpose: JSON and XML accept exactly space, `\t`, `\n` and `\r`,
+  so their readers keep their own four-character test rather than inheriting a
+  `\v`/`\f` their grammar forbids. Pinned by `tests/native_build_ctype.oskl`
+  (VM, AOT and WebAssembly) and documented in `docs/language.md` §12.13.1.
 - **The compiler proves that every register and local cell is written before
   it is read.** `include/definite.h` + `src/frontend/definite.cpp` run a
   must-analysis over each proto at every compile entry point (the root chunk,

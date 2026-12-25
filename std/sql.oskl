@@ -72,36 +72,22 @@
  */
 
 import std.bytes as _bytes;
+import std.ctype as _ctype;
 
 // Longest operators first, so `->>` is not read as `->` followed by `>`.
 let _OPERATORS = ["->>", "->", "||", "<<", ">>", "<=", ">=", "<>", "!=", "=="];
 
 // --- character classes ------------------------------------------------------
 
-@MustUse
-fn _isDigit(c: string): bool {
-  return c >= "0" && c <= "9";
-}
-
-@MustUse
-fn _isHexDigit(c: string): bool {
-  return _isDigit(c) || (c >= "a" && c <= "f") || (c >= "A" && c <= "F");
-}
-
-@MustUse
-fn _isAlpha(c: string): bool {
-  return (c >= "A" && c <= "Z") || (c >= "a" && c <= "z");
-}
-
 // SQLite treats every non-ASCII code point as an identifier character.
 @MustUse
 fn _isWordStart(c: string): bool {
-  return _isAlpha(c) || c == "_" || ord(c) >= 128;
+  return _ctype.isAsciiAlpha(c) || c == "_" || ord(c) >= 128;
 }
 
 @MustUse
 fn _isWordChar(c: string): bool {
-  return _isWordStart(c) || _isDigit(c) || c == "$";
+  return _isWordStart(c) || _ctype.isAsciiDigit(c) || c == "$";
 }
 
 @MustUse
@@ -258,7 +244,7 @@ fn _readNumber(s: map): string {
     _advance(s);
     _advance(s);
     var digits = 0;
-    while (!_atEnd(s) && _isHexDigit(_peek(s))) {
+    while (!_atEnd(s) && _ctype.isAsciiHexDigit(_peek(s))) {
       _advance(s);
       digits = digits + 1;
     }
@@ -268,12 +254,12 @@ fn _readNumber(s: map): string {
     }
     return s.src[start: s.pos];
   }
-  while (!_atEnd(s) && _isDigit(_peek(s))) {
+  while (!_atEnd(s) && _ctype.isAsciiDigit(_peek(s))) {
     _advance(s);
   }
   if (_peek(s) == ".") {
     _advance(s);
-    while (!_atEnd(s) && _isDigit(_peek(s))) {
+    while (!_atEnd(s) && _ctype.isAsciiDigit(_peek(s))) {
       _advance(s);
     }
   }
@@ -283,7 +269,7 @@ fn _readNumber(s: map): string {
       _advance(s);
     }
     var exponent = 0;
-    while (!_atEnd(s) && _isDigit(_peek(s))) {
+    while (!_atEnd(s) && _ctype.isAsciiDigit(_peek(s))) {
       _advance(s);
       exponent = exponent + 1;
     }
@@ -302,7 +288,7 @@ fn _readParameter(s: map): map {
   let sigil = _peek(s);
   _advance(s);
   if (sigil == "?") {
-    while (!_atEnd(s) && _isDigit(_peek(s))) {
+    while (!_atEnd(s) && _ctype.isAsciiDigit(_peek(s))) {
       _advance(s);
     }
     return {text: s.src[start: s.pos], value: s.src[start + 1: s.pos]};
@@ -420,7 +406,7 @@ fn _scan(text: string): map {
       }
       tokens[len(tokens)] = _token("parameter", parameter.text, parameter.value,
       start, s.pos, line, column);
-    } else if (_isDigit(c) || (c == "." && _isDigit(_peekAt(s, 1)))) {
+    } else if (_ctype.isAsciiDigit(c) || (c == "." && _ctype.isAsciiDigit(_peekAt(s, 1)))) {
       let value = _readNumber(s);
       if (len(s.error) > 0) {
         break;

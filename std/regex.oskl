@@ -41,22 +41,12 @@
  * arithmetic, so the development VM, `oskel build` and WebAssembly agree.
  */
 
+import std.ctype as _ctype;
+
 // --- character predicates ---------------------------------------------------
 
-fn _isDigit(c: string): bool {
-  return c >= "0" && c <= "9";
-}
-
-fn _isAlpha(c: string): bool {
-  return (c >= "A" && c <= "Z") || (c >= "a" && c <= "z");
-}
-
-fn _isAlphaNum(c: string): bool {
-  return _isAlpha(c) || _isDigit(c);
-}
-
 fn _isWordChar(c: string): bool {
-  return _isAlphaNum(c) || c == "_";
+  return _ctype.isAsciiAlphaNum(c) || c == "_";
 }
 
 fn _isSpace(c: string): bool {
@@ -65,11 +55,11 @@ fn _isSpace(c: string): bool {
 }
 
 fn _isNameStart(c: string): bool {
-  return _isAlpha(c) || c == "_";
+  return _ctype.isAsciiAlpha(c) || c == "_";
 }
 
 fn _isNameChar(c: string): bool {
-  return _isAlphaNum(c) || c == "_";
+  return _ctype.isAsciiAlphaNum(c) || c == "_";
 }
 
 fn _isName(text: string): bool {
@@ -91,7 +81,7 @@ fn _isAllDigits(text: string): bool {
     return false;
   }
   for c in text {
-    if (!_isDigit(c)) {
+    if (!_ctype.isAsciiDigit(c)) {
       return false;
     }
   }
@@ -248,7 +238,7 @@ fn _parseEscapeAtom(state: map): map {
   }
   if (c >= "1" && c <= "9") {
     var digits = c;
-    while (state.pos < len(state.pattern) && _isDigit(state.pattern[state.pos])) {
+    while (state.pos < len(state.pattern) && _ctype.isAsciiDigit(state.pattern[state.pos])) {
       digits = digits + state.pattern[state.pos];
       state.pos = state.pos + 1;
     }
@@ -256,7 +246,7 @@ fn _parseEscapeAtom(state: map): map {
     state.refs[len(state.refs)] = index;
     return {kind: "backref", index: index};
   }
-  if (_isAlphaNum(c)) {
+  if (_ctype.isAsciiAlphaNum(c)) {
     _fail("std.regex: unknown escape '\\" + c + "'");
   }
   return {kind: "char", ch: c};
@@ -309,7 +299,7 @@ fn _parseClassEscape(state: map): map {
   if (c == "u") {
     return {kind: "char", ch: chr(_readHex(state, 4))};
   }
-  if (_isAlphaNum(c)) {
+  if (_ctype.isAsciiAlphaNum(c)) {
     _fail("std.regex: unknown escape '\\" + c + "'");
   }
   return {kind: "char", ch: c};
@@ -425,7 +415,7 @@ fn _isQuantifierStart(state: map): bool {
     return true;
   }
   return c == "{" && state.pos + 1 < len(state.pattern)
-  && _isDigit(state.pattern[state.pos + 1]);
+  && _ctype.isAsciiDigit(state.pattern[state.pos + 1]);
 }
 
 fn _parseQuantifier(state: map, atom: map): map {
@@ -443,7 +433,7 @@ fn _parseQuantifier(state: map, atom: map): map {
   } else {
     state.pos = state.pos + 1; // skip '{'
     let start = state.pos;
-    while (state.pos < len(state.pattern) && _isDigit(state.pattern[state.pos])) {
+    while (state.pos < len(state.pattern) && _ctype.isAsciiDigit(state.pattern[state.pos])) {
       state.pos = state.pos + 1;
     }
     if (state.pos == start) {
@@ -453,7 +443,7 @@ fn _parseQuantifier(state: map, atom: map): map {
     if (state.pos < len(state.pattern) && state.pattern[state.pos] == ",") {
       state.pos = state.pos + 1;
       let maxStart = state.pos;
-      while (state.pos < len(state.pattern) && _isDigit(state.pattern[state.pos])) {
+      while (state.pos < len(state.pattern) && _ctype.isAsciiDigit(state.pattern[state.pos])) {
         state.pos = state.pos + 1;
       }
       if (state.pos > maxStart) {
@@ -506,7 +496,7 @@ fn _parseAtom(state: map): map {
     _fail("std.regex: nothing to repeat");
   }
   if (c == "{" && state.pos + 1 < len(state.pattern)
-  && _isDigit(state.pattern[state.pos + 1])) {
+  && _ctype.isAsciiDigit(state.pattern[state.pos + 1])) {
     _fail("std.regex: nothing to repeat");
   }
   state.pos = state.pos + 1;
@@ -686,7 +676,7 @@ fn _classItemMatches(item: map, c: string, options: map): bool {
     return _rangeMatches(c, item.lo, item.hi, options);
   }
   if (item.kind == "digit") {
-    return _isDigit(c) != item.negate;
+    return _ctype.isAsciiDigit(c) != item.negate;
   }
   if (item.kind == "word") {
     return _isWordChar(c) != item.negate;

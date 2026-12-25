@@ -36,7 +36,8 @@ fn fail(message: string): map {
 
 // ---------------------------------------------------------------- lexer
 
-// A character class test, kept explicit because the language has no `isDigit`.
+// A character class test, kept explicit so the example stays free of `std`
+// imports (the module itself is `std.ctype`).
 fn isDigit(c: string): bool {
   return "0" <= c && c <= "9";
 }

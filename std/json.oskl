@@ -28,6 +28,8 @@
  * native build.
  */
 
+import std.ctype as _ctype;
+
 // --- scanning state ---------------------------------------------------------
 //
 // A parse walks `text` with a mutable cursor. The state is a map (passed by
@@ -72,8 +74,7 @@ fn _isDigit(c: any): bool {
   if (c == nil) {
     return false;
   }
-  let n = ord(c);
-  return n >= 48 && n <= 57;
+  return _ctype.isAsciiDigit(c);
 }
 
 fn _isSpace(c: any): bool {

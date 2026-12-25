@@ -121,6 +121,7 @@ The language surface this reference documents is implemented on the development 
    - [12.11 Paths](#1211-paths)
    - [12.12 Collections](#1212-collections)
    - [12.13 Text](#1213-text)
+   - [12.13.1 ASCII character classification](#12131-ascii-character-classification)
    - [12.14 I/O](#1214-io)
    - [12.15 Filesystem](#1215-filesystem)
    - [12.16 Process and system](#1216-process-and-system)
@@ -5101,6 +5102,56 @@ Both use the `upper`/`lower` methods, so the Unicode simple mapping applies.
 The module is pure Oskel over the portable primitive surface (indexing,
 slicing, `len`, `for ... in`, `upper`/`lower`, closures, `panic`), so it behaves
 identically on the development VM, under `oskel build` and on WebAssembly.
+
+### 12.13.1 ASCII character classification
+
+`import std.ctype;` is the ASCII half of C's `<ctype.h>`. C classifies according
+to the current locale and Oskel has none, so every predicate answers for the
+ASCII range only — which the `Ascii` in each name states.
+
+```oskl
+import std.ctype.*;
+
+fn isIdentifier(text: string): bool {
+  if (len(text) == 0 || !(isAsciiAlpha(text[0]) || text[0] == "_")) {
+    return false;
+  }
+  for c in text {
+    if (!(isAsciiAlphaNum(c) || c == "_")) {
+      return false;
+    }
+  }
+  return true;
+}
+```
+
+| Function | Description |
+| --- | --- |
+| `isAsciiDigit(c)` | `0`-`9`. |
+| `isAsciiUpper(c)` / `isAsciiLower(c)` | `A`-`Z` / `a`-`z`. |
+| `isAsciiAlpha(c)` | An ASCII letter, in either case. |
+| `isAsciiAlphaNum(c)` | A letter or a decimal digit. |
+| `isAsciiHexDigit(c)` | A decimal digit, `a`-`f` or `A`-`F`. |
+| `isAsciiSpace(c)` | The C `isspace` set: space, `\t`, `\n`, `\v`, `\f`, `\r`. |
+| `isAsciiBlank(c)` | The C `isblank` set: space and `\t`. |
+| `isTokenChar(c)` | The RFC 9110 `tchar` set an HTTP field name or media type uses. |
+| `hexValue(c)` | The value of a hexadecimal digit, or `-1`. |
+
+A character is one code point (`s[i]`, a `for c in s` item); a string of any
+other length answers `false` (and `-1`), where the hand-written
+`c >= "0" && c <= "9"` accepted `"1x"` because it sorts between `"0"` and `"9"`.
+
+Whitespace is **not** one set, and the module does not pretend it is: JSON
+(RFC 8259) and XML accept exactly space, `\t`, `\n` and `\r`, so their readers
+compare those four inline rather than calling `isAsciiSpace`, which would accept
+a `\v` or `\f` the grammar forbids. `std.strings` stays on the Unicode
+White_Space property (`\u00A0` and `\u3000` are whitespace there, not here), and
+case mapping stays with the `upper`/`lower` methods, which apply the Unicode
+simple mapping.
+
+The module is plain Oskel over `len`, `ord`, integer arithmetic and `==`, so it
+behaves identically on the development VM, under `oskel build` and on
+WebAssembly.
 
 ### 12.14 I/O
 

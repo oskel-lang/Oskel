@@ -17,6 +17,8 @@
  * and WebAssembly agree.
  */
 
+import std.ctype as _ctype;
+
 // `c` lowercased when it is ASCII A-Z, unchanged otherwise.
 fn _lowerChar(c: string): string {
   if (c >= "A" && c <= "Z") {
@@ -34,16 +36,6 @@ fn _lower(text: string): string {
   return out;
 }
 
-// True when `c` may appear in a field name: the RFC 9110 `tchar` set.
-fn _isTokenChar(c: string): bool {
-  if (c >= "a" && c <= "z") { return true; }
-  if (c >= "A" && c <= "Z") { return true; }
-  if (c >= "0" && c <= "9") { return true; }
-  return c == "!" || c == "#" || c == "$" || c == "%" || c == "&" ||
-  c == "'" || c == "*" || c == "+" || c == "-" || c == "." ||
-  c == "^" || c == "_" || c == "`" || c == "|" || c == "~";
-}
-
 // True when `name` is a non-empty field name.
 /** True when `name` is a valid field name (an RFC 9110 token). */
 fn isValidName(name: any): bool {
@@ -51,7 +43,7 @@ fn isValidName(name: any): bool {
     return false;
   }
   for c in name {
-    if (!_isTokenChar(c)) {
+    if (!_ctype.isTokenChar(c)) {
       return false;
     }
   }
