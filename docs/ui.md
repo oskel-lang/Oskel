@@ -1556,6 +1556,19 @@ build.
   page, resolves a URL or runs script itself: the host decides, which is why
   `withScripts(false)` and `withSandbox(true)` are the defaults -- a page the
   program did not write is untrusted input.
+- The page and the program cannot talk to each other yet, and that is the third
+  of the three things this bridge is for. The widget carries a source and a
+  policy and nothing else: there is no channel, so a program cannot read a value
+  out of the page or hand one in. Three pieces are missing together, and
+  `docs/BACKLOG.md` §20 item 75 holds them: an API marshalled as the **value
+  model** rather than as JSON text, so a page value arrives as a `map` or an
+  array the program already knows how to use; a capability policy a checker can
+  read, because `withScripts`/`withSandbox` are runtime fields of a command map
+  today -- `oskelv --policy` can refuse an image that *reaches* the engine (its
+  `needs` subject names `Webview`) but cannot say what a page may touch, so a
+  host that wants that guarantee gets it from the module gate, not from the
+  page's own policy; and the page's code written in Oskel, which the WASM
+  backend can already emit.
 - A `TextField` is single-line. When the text is wider than the field it
   scrolls horizontally so the caret stays visible, the text, selection,
   composition underline and caret are clipped to the padding box, and a click
