@@ -1724,10 +1724,90 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     6/6 clean without it). macOS materialises the same program as a non-PIE
     image at `0x100000000` with its own allocator for the arena, which is where
     the difference has to be, but nothing in this tree reproduces it.
+
+    **The crash report says the faulting address is 0, and that is not the
+    defect this item was chasing (2026-12-25).** Read from run 047d7a45, job
+    160252000838, the only failing test of 1089 (`std_docs`, 7.74 s in):
+
+    ```
+    "exception": EXC_BAD_ACCESS, SIGSEGV, "subtype": "UNKNOWN_0xD at 0x0000000000000000"
+    "cr2": 0                      <- the faulting address is zero, not a stale byte
+    frames: large_malloc <- szone_malloc_should_clear <- main <- oskel_fn283
+            <- oskel_fn304 <- oskel_fn359 <- oskel_fn229 <- oskel_fn307
+            <- oskel_fn359 <- oskel_fn3 <- oskel_fn7 <- oskel_fn0
+    registers: rsi=512  rdi=0x1000F7000 (the __TEXT segment's end)
+               rbx=r10=r11=2097152 (2 MiB)  r12=0  r15=0
+    ```
+
+    Two things follow. `r15` is the AOT **global table base** and it is zero at
+    the fault, which no lowered body ever leaves it; the value handed to
+    `malloc` as its zone is the end of `__TEXT`, which is neither an arena
+    cursor nor a libsystem address. So the allocation is reached with a
+    clobbered entry state, and the fault is a null dereference inside
+    libmalloc, not a read of a byte the program never wrote -- a poison-the-
+    arena checker (`MALLOC_PERTURB_`, the paint-the-chunk debug mode below)
+    cannot see this class at all, and neither can `valgrind` on Linux. The
+    candidate is the hosted entry/init path on Intel macOS: `main` is 240 bytes
+    in when it allocates, which is the arena's first chunk, and a data import
+    bound to the wrong address (the own linker's non-lazy `__got`) or a `r15`
+    that the entry never published both produce this shape. Start there, with
+    `otool -l` on the failing image and a `--linker host` build of the same
+    program as the control, because the host link takes the own linker out of
+    the picture.
+
+    The same log also carries `AMFI: 'build/oskeldoc' has no CMS blob?` and
+    `Unrecoverable CT signature issue, bailing out`, which is worth ruling out
+    first: an ad-hoc signature the kernel refuses would explain a macOS-only
+    fault that nothing else reproduces, and `codesign --verify --strict` on the
+    failing artifact is one command.
+
+    **"macOS is red" is not one defect, and today it is not red at all
+    (2026-12-25).** At `ae0a96f8` both macOS jobs failed to *compile* --
+    `bindings/webview/webview_shim.c:1767: too few arguments to function call,
+    expected 3, have 2`, the WKWebView branch no Linux runner compiles -- and
+    #1541 fixed it. Five of the eight `macos-15-intel` jobs in the window were
+    that same compile error; read the failing job's log before assuming this
+    item is the cause.
+
+    The full-suite record of the Intel runner is: `047d7a45` (19:14) **red** on
+    `std_docs` alone, the SIGSEGV above; `f7775e24` (21:47) green, 1089/1089,
+    with `std_docs` at 90.9 s, `build_hosted_http_server`, `_http_tls` and
+    `170_std_http_server` all passing; `4b38a7eb` (22:52, PR #1542) green,
+    1092/1092, `std_docs` at 69.8 s, the same three witnesses passing. So the
+    fault has not reproduced in two consecutive full runs, and "fails on most
+    runs" does not describe it: the red run died 7.7 s into a render that takes
+    70-91 s when it completes, which is an early death, not a slow one.
+
+    **That green does not close this item, because the witness was moved, not
+    fixed.** #1537 rewrote `std_docs` to render `docs/std` with the
+    *interpreter*, so the check that used to crash no longer runs the image --
+    deliberately, since a crash turned a correct docs tree into "docs are
+    stale". What still runs a whole program through the image on that runner is
+    now only `oskelp.oskl_native` and the two `build_hosted_http_*` fixtures;
+    `oskeldoc.end_to_end` renders one small sample in 0.63 s. A release could
+    therefore ship with this fault present and CI green, which is the worse
+    failure mode.
+
+    **The witness is back as `oskeldoc.image_render` (2026-12-25).** It renders
+    the whole tree with the image and repeats it -- three passes by default,
+    `-DOSKEL_DOC_RENDER_REPEATS=<n>` or `$OSKEL_DOC_RENDER_REPEATS` for a
+    measurement run -- because the fault is intermittent and one pass separates
+    nothing. Every pass compares each page with `docs/std`, so it also pins the
+    byte-for-byte agreement between the image and the interpreter that the
+    `std_docs` swap assumes. A crash names the last module `--verbose` printed
+    and, on an Apple host, retries under `lldb` (`tests/oskeldoc_crash.cmake`,
+    shared with `oskeldoc.end_to_end`). It carries `asan-slow` and
+    `gc-stress-slow`, so the two stress jobs skip it and the Release matrix --
+    where the Intel macOS runner is -- is the one that gates. **This test going
+    red on Intel macOS is the expected signal until this item is fixed**, and it
+    is the point: a green job there now means three whole-tree renders
+    completed, not that nobody looked.
+
     `oskeldoc --verbose` now names each module on stderr before rendering it and
-    `std_docs` passes it, so the next red run ends on the module that died
-    instead of on a bare signal; `oskel --docs-json` being killed by a signal is
-    named too (`oskeldoc: <path>: oskel --docs-json was killed by signal N`).
+    `std_docs` passes it (through the interpreter since #1537), so the next red
+    run ends on the module that died instead of on a bare signal;
+    `oskel --docs-json` being killed by a signal is named too
+    (`oskeldoc: <path>: oskel --docs-json was killed by signal N`).
     Reproduce with `OSKEL=$PWD/build/oskel ./build/oskeldoc --verbose --out
     /tmp/x std` on the runner, and cut the module it names out of that tree.
 
@@ -1741,9 +1821,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     are therefore `oskel.build_hosted_http_server` and
     `oskel.build_hosted_http_tls`, and the `lldb` crash trace moved to
     `tests/run_oskeldoc_case.cmake`, where the image is exercised. Nothing about
-    the defect changed: it is an arena/frame read of memory the program never
-    wrote, it needs a whole program, and it is still what the macOS half of this
-    item is about.
+    the Linux half of the defect changed: it is an arena/frame read of memory
+    the program never wrote, it needs a whole program, and it is what the
+    `build_hosted_http_server`/`_tls` witnesses are about. The macOS witness is
+    a different shape: the crash report above puts its fault at address 0 with
+    the global base zeroed, so it is not the read this item describes and the
+    arena checker below will not find it.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
