@@ -133,6 +133,8 @@ the facade never re-exports it.
 
 ### `commandBounds(cmd: map): array`
 
+### `webviewRects(commands: array, width: int, height: int): array`
+
 ### `unionDamage(state: array, bounds: array): void`
 
 ### `clearFocus(root: any): bool`

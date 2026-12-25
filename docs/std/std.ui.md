@@ -27,13 +27,15 @@ the tree dirty; `flush` runs the queued effects once per frame, and the
 window loop calls it. The graph is plain Oskel too, so it behaves
 identically on the VM, under `oskel build` and on WebAssembly.
 
-The display list carries `rect`, `text`, `line`, `focus`, `image`, `clip`
-and `clipEnd` commands. Every command carries a `radius` (zero for a plain
-rectangle, with `style.corners` naming which corners it rounds) and an
+The display list carries `rect`, `text`, `line`, `focus`, `image`, `webview`,
+`clip` and `clipEnd` commands. Every command carries a `radius` (zero for a
+plain rectangle, with `style.corners` naming which corners it rounds) and an
 optional `style` map for what a flat rectangle cannot express: a text
 `weight`/`align`/`letterSpacing`, a `gradientTo`/`gradientDir` fill and a
 `shadowColor`/`shadowBlur`/`shadowDy` elevation. `docs/ui.md` lists the keys
-and the widgets that set them. `clip` opens a rectangular clip that stays
+and the widgets that set them. A `webview` command is a hole the host fills
+with an embedded page (`std.ui.webview.WebView`); `ui.webviews` answers the
+visible rectangle of each one. `clip` opens a rectangular clip that stays
 active until the matching `clipEnd`; a renderer must restore the previous
 clip there. `Window.withOverlay` adds one overlay layer that is painted after
 the content and hit-tested first, which is how a popup escapes the content
@@ -116,6 +118,10 @@ Returns the display list for the laid-out tree.
 ### `commandsReused(root: any): array`
 
 Returns the display list, reusing the buffer from two frames ago.
+
+### `webviews(commands: array, width: int, height: int): array`
+
+Returns the visible rectangle of every web view in `commands`.
 
 ### `describe(root: any): map`
 

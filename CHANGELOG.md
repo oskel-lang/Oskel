@@ -27,6 +27,25 @@ may change between minor versions.
   `docs/aot-ir.md` §12.5 and §12.8.
 
 ### Added
+- **`std.ui.webview.WebView` embeds a page in the tree.** The widget is a hole
+  in the display list, not a painter: it carries the source (a URL, a file path
+  or an inline document), the box and the policy in one `webview` command, and
+  the host fills it -- `hosts/wasm/oskel_ui.mjs` layers one sandboxed
+  `<iframe>` per entry, positioned from the `@@webviews` line
+  `std.ui.browser.frame` prints. `ui.webviews(commands, width, height)` answers
+  the visible rectangle of each view, clipped by every `Scroll` and clamped to
+  the viewport, and a view the clip hides entirely is absent from the answer,
+  which is how a host learns to remove the frame it embedded. The widget paints
+  its own background, a one-pixel frame and an optional placeholder underneath,
+  so a host with no page engine still shows a labelled box instead of an empty
+  area, and it swallows the pointer without being activatable or focusable. It
+  lives in its own module -- `import std.ui.webview.WebView;` -- outside
+  `std.ui` and `std.ui.widgets`, because it is not a control the tree
+  activates, and it is pure Oskel over the portable primitive surface, so the
+  VM, `oskel build` and WebAssembly agree by construction
+  (`native_build_ui_webview` runs on all three). The SDL3 window paints the
+  frame and the placeholder until a native embedding layer exists
+  (BACKLOG §6 item 74).
 - **`.oskpkg` packages.** `oskelc -pkg app.oskl -o app.oskpkg` writes a stored
   ZIP with `META-INF/MANIFEST.MF`, the compiled entry under `bin/main.oskc` and
   the optional `README.md`/`resources/` beside the source or at the project root; `oskel app.oskpkg`

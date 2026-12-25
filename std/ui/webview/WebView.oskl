@@ -1,0 +1,256 @@
+/**
+ * `std.ui.webview.WebView` is a class module: one file, one public class.
+ *
+ * A web view is a hole in the display list. The widget carries the source, the
+ * box and the policy, and the host embeds the engine -- an `<iframe>` in the
+ * browser host, a native view in a window backend. It paints its background,
+ * its frame and its optional placeholder as ordinary commands and then emits
+ * one `webview` command, so a host with no engine still shows a labelled box
+ * instead of an empty area.
+ *
+ * The widget stays on the portable primitive surface: it never opens a page,
+ * never resolves a URL and never calls a graphics API, so the VM, a compiled
+ * image and WebAssembly agree on it by construction.
+ *
+ *   import std.ui.webview.WebView;
+ *
+ *   let page = WebView("https://example.com", 800, 600).withScripts(false);
+ */
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+// The `webview` command's mode codes, the way `image` carries its fit in the
+// command's `size` slot.
+const _kUrl = 0;
+const _kFile = 1;
+const _kHtml = 2;
+
+class WebView extends Component {
+  source: string;
+  width: int;
+  height: int;
+  // Empty means "infer it from the source": a source starting with `<` is an
+  // inline document, one with a scheme is a URL and anything else is a path.
+  mode: string = "";
+  // Whether the page may run script. Off by default: a page the program did
+  // not write is untrusted input.
+  scripts: bool = false;
+  // Whether the host sandboxes the page away from the surrounding document.
+  // On by default, for the same reason.
+  sandbox: bool = true;
+  // Whether the page may show the widget's background through a transparent
+  // document background.
+  transparent: bool = false;
+  // Page zoom, 1.0 being the document's own scale.
+  zoom: double = 1.0;
+  // The colour painted under the page, which is what a load that fails or a
+  // host with no engine leaves visible.
+  background: int = 0xFFFFFFFF;
+  // The colour of the one-pixel frame painted around the box, which is what
+  // gives a host with no engine an edge; zero draws none. The widget paints it
+  // itself, under the page, so every renderer shows it and a host that embeds
+  // the page simply covers it.
+  border: int = 0xFFE5E7EB;
+  placeholder: string = "";
+  placeholderColor: int = 0;
+  placeholderTextColor: int = 0xFF6B7280;
+  // A hidden web view paints nothing and lets the pointer through, which is
+  // how a program uncovers an overlay the host would otherwise leave under an
+  // embedded view.
+  visible: bool = true;
+
+  /** Creates the widget for `source` in a `width` by `height` box. */
+  fn init(source: string, width: int, height: int) {
+    self.source = source;
+    self.width = width;
+    self.height = height;
+    self.accessibilityLabel = source;
+  }
+
+  // A mode is `"url"`, `"file"` or `"html"`; an unknown value falls back to the
+  // inference `init` describes.
+  /** Returns the widget with its source mode pinned. */
+  fn withMode(mode: string) {
+    self.mode = mode;
+    return self;
+  }
+
+  /** Returns the widget with script permission set from `enabled`. */
+  fn withScripts(enabled: bool) {
+    self.scripts = enabled;
+    return self;
+  }
+
+  /** Returns the widget with the page sandbox set from `enabled`. */
+  fn withSandbox(enabled: bool) {
+    self.sandbox = enabled;
+    return self;
+  }
+
+  /** Returns the widget with a transparent page background from `enabled`. */
+  fn withTransparent(enabled: bool) {
+    self.transparent = enabled;
+    return self;
+  }
+
+  /** Returns the widget with page zoom `value` (1.0 is the document's scale). */
+  fn withZoom(value: double) {
+    self.zoom = value;
+    return self;
+  }
+
+  /** Returns the widget with `color` painted under the page. */
+  fn withBackground(color: int) {
+    self.background = color;
+    return self;
+  }
+
+  /** Returns the widget with a `color` frame; zero draws none. */
+  fn withBorder(color: int) {
+    self.border = color;
+    return self;
+  }
+
+  // The placeholder paints under the page, so a host with no engine leaves a
+  // labelled box instead of nothing; a zero background disables the label.
+  /** Returns the widget with its placeholder text and colours. */
+  fn withPlaceholder(text: string, background: int, color: int) {
+    self.placeholder = text;
+    self.placeholderColor = background;
+    self.placeholderTextColor = color;
+    return self;
+  }
+
+  /** Returns the widget shown or hidden from `shown`. */
+  fn withVisible(shown: bool) {
+    self.visible = shown;
+    return self;
+  }
+
+  // Navigation keeps the widget: the frame stays where it is and the next
+  // display list names the new source, which is what a host diffs to reload.
+  /** Returns the widget pointing at `source`. */
+  fn navigate(source: string) {
+    self.source = source;
+    self.accessibilityLabel = source;
+    return self;
+  }
+
+  /** Measures the widget within `maxWidth`; its declared box is its size. */
+  fn measure(maxWidth: int, measure: function): array {
+    return [self.width, self.height];
+  }
+
+  // A container that assigns a box wins on each axis, so a `Column` gives the
+  // view its full width while the declared height stays; a zero assignment
+  // keeps the declared value.
+  /** Places the widget at `x, y` with size `w, h`. */
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    var width = w;
+    var height = h;
+    if (width <= 0) {
+      width = self.width;
+    }
+    if (height <= 0) {
+      height = self.height;
+    }
+    super.place(x, y, width, height, measure);
+    return self;
+  }
+
+  /** Appends the widget's display-list commands to `out`. */
+  fn collect(out: array) {
+    if (!self.visible) {
+      return;
+    }
+    let rounded = self.radius > 0;
+    if (rounded) {
+      internal.pushRound(out, "clip", self.x, self.y, self.w, self.h, 0,
+      "", 0, self.radius);
+    }
+    if (!self.transparent) {
+      internal.push(out, "rect", self.x, self.y, self.w, self.h,
+      self.background, "", 0);
+    }
+    if (self.placeholderColor != 0) {
+      internal.push(out, "rect", self.x, self.y, self.w, self.h,
+      self.placeholderColor, "", 0);
+    }
+    if (self.placeholder != "") {
+      let size = 14;
+      var textX = self.x + int((self.w - len(self.placeholder) * size * 0.6) / 2);
+      if (textX < self.x) {
+        textX = self.x;
+      }
+      internal.push(out, "text", textX, self.y + int((self.h + size) / 2),
+      self.w, size, self.placeholderTextColor, self.placeholder, size);
+    }
+    // The frame is four one-pixel rects the widget paints itself, under the
+    // page: a renderer needs no special case for it, and a host that embeds the
+    // page covers it.
+    if (self.border != 0 && self.w > 0 && self.h > 0) {
+      internal.push(out, "rect", self.x, self.y, self.w, 1, self.border, "", 0);
+      internal.push(out, "rect", self.x, self.y + self.h - 1, self.w, 1,
+      self.border, "", 0);
+      internal.push(out, "rect", self.x, self.y, 1, self.h, self.border, "", 0);
+      internal.push(out, "rect", self.x + self.w - 1, self.y, 1, self.h,
+      self.border, "", 0);
+    }
+    let command = internal.pushRound(out, "webview", self.x, self.y, self.w,
+    self.h, self.background, self.source, _modeCode(self),
+    rounded ? self.radius : 0);
+    let style = internal.styleOf(command);
+    style.scripts = self.scripts;
+    style.sandbox = self.sandbox;
+    style.transparent = self.transparent;
+    style.zoom = self.zoom;
+    if (rounded) {
+      internal.push(out, "clipEnd", 0, 0, 0, 0, 0, "", 0);
+    }
+  }
+
+  // The view is a hole, so it swallows the pointer over its box: a widget
+  // under an embedded page must not receive the click. It is not activatable,
+  // so `setPressed` stays false and the press never reaches `activate`.
+  /** Returns the widget under `x, y`, or `nil` while it is hidden. */
+  fn hitTest(x: int, y: int) {
+    if (!self.visible) {
+      return nil;
+    }
+    if (self.contains(x, y)) {
+      return self;
+    }
+    return nil;
+  }
+
+  /** Returns false: a web view takes no press of its own. */
+  fn setPressed(x: int, y: int): bool {
+    return false;
+  }
+}
+
+// The mode code the command carries: the pinned mode, else the source's shape.
+fn _modeCode(view: any): int {
+  let mode = view.mode;
+  if (mode == "html") {
+    return _kHtml;
+  }
+  if (mode == "file") {
+    return _kFile;
+  }
+  if (mode == "url") {
+    return _kUrl;
+  }
+  let source = view.source;
+  if (source.startsWith("<")) {
+    return _kHtml;
+  }
+  if (source.startsWith("file:")) {
+    return _kFile;
+  }
+  if (source.indexOf("://") > 0) {
+    return _kUrl;
+  }
+  return _kFile;
+}

@@ -4463,6 +4463,18 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_query.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # `std.ui.webview.WebView` is a hole in the display list: one `webview`
+    # command carries the source, the mode and the policy, the widget swallows
+    # the pointer without being activatable, and `ui.webviews` answers the
+    # visible rectangle a host embeds a view into. Pure Oskel, so the VM and
+    # `oskel build` must agree on every field.
+    add_test(NAME oskel.build_binary_ui_webview
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_ui_webview"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_webview.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # The classic widget layer (`Divider`, `Badge`, `ProgressBar`, `Switch`,
     # `Radio`, `RadioGroup`, `Tabs`, `Expander`, `Rating`, `Card` and
     # `FormField`) is plain Oskel over the same portable surface, so the VM and
@@ -7378,6 +7390,18 @@ endif()
         "-DOSKEL_TEST_NAME=oskel.build_wasm_ui_layout"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_layout.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # The web view is pure Oskel too: the same command, the same clip walk and
+    # the same visible rectangles must come out of the module.
+    add_test(NAME oskel.build_wasm_ui_webview
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_ui_webview"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_webview.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"

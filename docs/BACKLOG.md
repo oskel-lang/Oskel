@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
-| 20 | Tooling and project | 0 | 1 | 4 | 1 | 33 | 6 |
-| | **Total** | **0** | **10** | **28** | **15** | **228** | **53** |
+| 20 | Tooling and project | 0 | 1 | 5 | 1 | 33 | 7 |
+| | **Total** | **0** | **10** | **29** | **15** | **228** | **54** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1847,3 +1847,19 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     isolation above stopped. Do not make the fixture skip its timeout cases in
     the meantime -- they are the only coverage of the 408 and idle-close paths.
 
+74. **[P2] A `WebView` embeds a real page in the browser host and shows a
+    frame everywhere else.** `std.ui.webview.WebView` is a display-list hole
+    (the `webview` command, and `ui.webviews` for its visible rectangle) that
+    `hosts/wasm/oskel_ui.mjs` fills with one `<iframe>` per entry, so the
+    browser path renders the page. The SDL3 window
+    (`std/internal/skia_window.oskl`) has no page engine, so it paints the
+    widget's one-pixel frame and its placeholder -- honest, but not the
+    feature. Unblocks with a native embedding layer per platform: WebKitGTK
+    (`webkit2gtk-4.1`) on Linux, `WKWebView` on macOS and WebView2 on Windows,
+    bound through `extern "C"`/Objective-C the way SDL3 is, plus a window-loop
+    hook that positions the view from `ui.webviews` and keeps it in the
+    canvas' z-order. Two consequences carry over from the browser host: the
+    page floats above everything the display list paints, so an overlay cannot
+    cover it (`withVisible(false)` is the escape hatch, not a solution), and a
+    view the clip hides entirely has to be hidden on the host side too, which
+    is why the rectangle list drops it instead of answering a zero-sized one.

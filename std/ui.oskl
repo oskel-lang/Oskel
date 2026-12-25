@@ -26,13 +26,15 @@
  * window loop calls it. The graph is plain Oskel too, so it behaves
  * identically on the VM, under `oskel build` and on WebAssembly.
  *
- * The display list carries `rect`, `text`, `line`, `focus`, `image`, `clip`
- * and `clipEnd` commands. Every command carries a `radius` (zero for a plain
- * rectangle, with `style.corners` naming which corners it rounds) and an
+ * The display list carries `rect`, `text`, `line`, `focus`, `image`, `webview`,
+ * `clip` and `clipEnd` commands. Every command carries a `radius` (zero for a
+ * plain rectangle, with `style.corners` naming which corners it rounds) and an
  * optional `style` map for what a flat rectangle cannot express: a text
  * `weight`/`align`/`letterSpacing`, a `gradientTo`/`gradientDir` fill and a
  * `shadowColor`/`shadowBlur`/`shadowDy` elevation. `docs/ui.md` lists the keys
- * and the widgets that set them. `clip` opens a rectangular clip that stays
+ * and the widgets that set them. A `webview` command is a hole the host fills
+ * with an embedded page (`std.ui.webview.WebView`); `ui.webviews` answers the
+ * visible rectangle of each one. `clip` opens a rectangular clip that stays
  * active until the matching `clipEnd`; a renderer must restore the previous
  * clip there. `Window.withOverlay` adds one overlay layer that is painted after
  * the content and hit-tested first, which is how a popup escapes the content
@@ -884,6 +886,23 @@ fn commandsReused(root: any): array {
   let out = internal.beginReusedCommands();
   internal.collectLayer(root, out);
   return internal.endReusedCommands(out);
+}
+
+// The visible rectangle of every `webview` command in a display list, in paint
+// order, with the command's source (`text`), its mode (`size`) and its policy
+// (`style`).
+//
+// A web view is a hole the host fills: the display list says where the box is,
+// and the host embeds a view there. The clip stack and the viewport are applied
+// here, so the browser host and a window backend read one implementation
+// instead of each intersecting rectangles their own way. A view the clip hid
+// entirely is absent from the answer, which is what tells a host to remove it.
+//
+//   let pages = ui.webviews(ui.commands(root), width, height);
+/** Returns the visible rectangle of every web view in `commands`. */
+@MustUse
+fn webviews(commands: array, width: int, height: int): array {
+  return internal.webviewRects(commands, width, height);
 }
 
 // The widget tree as plain data: each node's kind, its laid-out frame and its

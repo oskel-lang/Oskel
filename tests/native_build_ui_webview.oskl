@@ -1,0 +1,284 @@
+// `std.ui.webview.WebView`: the widget is a hole in the display list. It
+// carries the source, the mode and the policy in one `webview` command, it
+// paints its own background, frame and placeholder underneath, it swallows the
+// pointer without being activatable, and `ui.webviews` answers the visible
+// rectangle a host embeds a view into -- clipped by every `Scroll` and clamped
+// to the viewport.
+import std.ui as ui;
+import std.ui.webview.WebView;
+import std.ui.webview as webview;
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn countKind(commands: array, kind: string): int {
+  var total = 0;
+  for cmd in commands {
+    if (cmd.kind == kind) {
+      total = total + 1;
+    }
+  }
+  return total;
+}
+
+fn indexOfKind(commands: array, kind: string): int {
+  var index = 0;
+  while (index < len(commands)) {
+    if (commands[index].kind == kind) {
+      return index;
+    }
+    index = index + 1;
+  }
+  return -1;
+}
+
+fn webviewCommand(commands: array): map {
+  let at = indexOfKind(commands, "webview");
+  if (at < 0) {
+    panic("no webview command");
+  }
+  return commands[at];
+}
+
+// The class module binds the class and the namespace facade binds it too.
+let viaNamespace = webview.WebView("https://example.com/ns", 40, 20);
+assert(type(viaNamespace) == "WebView");
+
+// The widget paints its background and a one-pixel frame, then names the hole:
+// the command is last, and it carries the source, the box and the mode.
+let page = WebView("https://example.com", 200, 100);
+let root = ui.Window("Web", 240, 140, page);
+ui.layout(root, 240, 140);
+let commands = ui.commands(root);
+assertEq(countKind(commands, "webview"), 1);
+assertEq(commands[0].kind, "rect");
+assertEq(commands[1].kind, "rect");
+assertEq(commands[1].color, 0xFFFFFFFF);
+assertEq(countKind(commands, "rect"), 6);
+let pageCommand = webviewCommand(commands);
+assertEq(pageCommand, commands[len(commands) - 1]);
+assertEq(pageCommand.text, "https://example.com");
+assertEq(pageCommand.w, 240);
+assertEq(pageCommand.h, 140);
+// A URL source is mode 0, and the policy defaults are script off, sandbox on.
+assertEq(pageCommand.size, 0);
+assertEq(pageCommand.style.scripts, false);
+assertEq(pageCommand.style.sandbox, true);
+assertEq(pageCommand.style.transparent, false);
+assert(pageCommand.style.zoom == 1.0);
+// The frame is four one-pixel bars, which every renderer draws and a host that
+// embeds the page covers.
+assertEq(commands[2].color, 0xFFE5E7EB);
+assertEq(commands[2].w, 240);
+assertEq(commands[2].h, 1);
+assertEq(commands[3].y, 139);
+assertEq(commands[4].w, 1);
+assertEq(commands[5].x, 239);
+
+// The mode is inferred from the source: a path is a file, an inline document
+// is HTML, and `withMode` pins any of the three.
+let filePage = WebView("assets/index.html", 100, 80);
+let fileRoot = ui.Window("File", 120, 100, filePage);
+ui.layout(fileRoot, 120, 100);
+assertEq(webviewCommand(ui.commands(fileRoot)).size, 1);
+
+let htmlPage = WebView("<p>inline</p>", 100, 80);
+let htmlRoot = ui.Window("Html", 120, 100, htmlPage);
+ui.layout(htmlRoot, 120, 100);
+assertEq(webviewCommand(ui.commands(htmlRoot)).size, 2);
+
+let pinned = WebView("https://example.com", 100, 80).withMode("html");
+let pinnedRoot = ui.Window("Pinned", 120, 100, pinned);
+ui.layout(pinnedRoot, 120, 100);
+assertEq(webviewCommand(ui.commands(pinnedRoot)).size, 2);
+
+// The policy travels in the command's style map, so a host needs one command
+// to place and configure the view.
+let policy = WebView("https://example.com", 100, 80)
+.withScripts(true)
+.withSandbox(false)
+.withZoom(1.5)
+.withBorder(0)
+.withBackground(0xFF102030);
+let policyRoot = ui.Window("Policy", 120, 100, policy);
+ui.layout(policyRoot, 120, 100);
+let policyCommand = webviewCommand(ui.commands(policyRoot));
+assertEq(policyCommand.style.scripts, true);
+assertEq(policyCommand.style.sandbox, false);
+assert(policyCommand.style.zoom == 1.5);
+assertEq(policyCommand.color, 0xFF102030);
+// A zero border leaves only the window background and the widget background.
+assertEq(countKind(ui.commands(policyRoot), "rect"), 2);
+
+// A transparent page keeps the widget's background out of the list, so the
+// document shows what the host paints behind it.
+let clear = WebView("https://example.com", 100, 80).withTransparent(true);
+let clearRoot = ui.Window("Clear", 120, 100, clear);
+ui.layout(clearRoot, 120, 100);
+let clearCommands = ui.commands(clearRoot);
+assertEq(countKind(clearCommands, "rect"), 5);
+assertEq(webviewCommand(clearCommands), clearCommands[len(clearCommands) - 1]);
+
+// A placeholder paints under the page, so a host with no engine shows a
+// labelled box instead of an empty area.
+let labelled = WebView("https://example.com", 160, 80)
+.withPlaceholder("loading example.com", 0xFFF3F4F6, 0xFF6B7280);
+let labelledRoot = ui.Window("Label", 180, 100, labelled);
+ui.layout(labelledRoot, 180, 100);
+let labelledCommands = ui.commands(labelledRoot);
+let textAt = indexOfKind(labelledCommands, "text");
+assertEq(labelledCommands[textAt].text, "loading example.com");
+assertEq(labelledCommands[textAt].color, 0xFF6B7280);
+assertEq(labelledCommands[textAt - 1].kind, "rect");
+assertEq(labelledCommands[textAt - 1].color, 0xFFF3F4F6);
+assert(textAt < indexOfKind(labelledCommands, "webview"));
+
+// `navigate` keeps the widget and moves the source, which is what a host
+// diffs to reload the page.
+assertEq(page.navigate("https://example.com/next"), page);
+ui.layout(root, 240, 140);
+assertEq(webviewCommand(ui.commands(root)).text, "https://example.com/next");
+assertEq(page.accessibilityLabel, "https://example.com/next");
+
+// The view is a hole: it swallows the pointer over its box, it takes no press
+// of its own and it is not in the Tab order.
+assert(ui.hitTest(root, 10, 10) == page);
+assert(ui.hitTest(root, 300, 10) == nil);
+// The press is recorded by the hover it causes, never by the widget: a web
+// view has nothing to activate, so the release reaches no `activate`.
+_ = ui.pointerDown(root, 10, 10);
+assert(!page.pressed);
+assert(!ui.pointerUp(root, 10, 10));
+assert(!ui.click(root, 10, 10));
+assert(ui.focusNext(root) == nil);
+assertEq(ui.cursorAt(root, 10, 10), "default");
+
+// A hidden view paints nothing and lets the pointer through, which is how a
+// program uncovers an overlay the host would otherwise leave under the page.
+_ = page.withVisible(false);
+ui.layout(root, 240, 140);
+assertEq(countKind(ui.commands(root), "webview"), 0);
+assertEq(countKind(ui.commands(root), "rect"), 1);
+assert(ui.hitTest(root, 10, 10) == nil);
+_ = page.withVisible(true);
+ui.layout(root, 240, 140);
+assertEq(countKind(ui.commands(root), "webview"), 1);
+
+// A container that assigns a box wins on the width: a `Column` gives the view
+// its full width while the declared height stays.
+let wide = WebView("https://example.com", 100, 60);
+let column = ui.Column(0, [wide]);
+let columnRoot = ui.Window("Column", 300, 120, column);
+ui.layout(columnRoot, 300, 120);
+let columnCommand = webviewCommand(ui.commands(columnRoot));
+assertEq(columnCommand.w, 300);
+assertEq(columnCommand.h, 60);
+
+// The visible rectangle of a view is the command's box when nothing clips it.
+let visible = ui.webviews(ui.commands(root), 240, 140);
+assertEq(len(visible), 1);
+assertEq(visible[0].x, 0);
+assertEq(visible[0].y, 0);
+assertEq(visible[0].w, 240);
+assertEq(visible[0].h, 140);
+assertEq(visible[0].text, "https://example.com/next");
+assertEq(visible[0].size, 0);
+assertEq(visible[0].radius, 0);
+assertEq(visible[0].style.sandbox, true);
+
+// A `Scroll` clips the view to its viewport, so the host embeds only the part
+// that is on screen.
+let tall = WebView("https://example.com/tall", 100, 400);
+let scroll = ui.Scroll(120, tall);
+let scrollRoot = ui.Window("Scroll", 200, 200, scroll);
+ui.layout(scrollRoot, 200, 200);
+let scrolled = ui.webviews(ui.commands(scrollRoot), 200, 200);
+assertEq(len(scrolled), 1);
+assertEq(scrolled[0].y, 0);
+assertEq(scrolled[0].h, 120);
+assertEq(scrolled[0].w, 200);
+
+// A view the clip hides entirely is absent from the answer, which is what tells
+// a host to remove the frame it embedded; scrolling it back brings it in.
+let above = ui.Text("top", 200);
+let below = ui.Text("bottom", 200);
+let middle = WebView("https://example.com/middle", 100, 80);
+let middleColumn = ui.Column(0, [above, middle, below]);
+let middleScroll = ui.Scroll(120, middleColumn);
+let middleRoot = ui.Window("Middle", 200, 200, middleScroll);
+ui.layout(middleRoot, 200, 200);
+assertEq(len(ui.webviews(ui.commands(middleRoot), 200, 200)), 0);
+assert(ui.scrollIntoView(middleRoot, middle));
+ui.layout(middleRoot, 200, 200);
+assertEq(len(ui.webviews(ui.commands(middleRoot), 200, 200)), 1);
+
+// A view the viewport cannot show whole is clamped to it, so a host never
+// embeds a frame outside the surface it draws on.
+let clamped = ui.webviews(ui.commands(root), 100, 60);
+assertEq(len(clamped), 1);
+assertEq(clamped[0].w, 100);
+assertEq(clamped[0].h, 60);
+
+// Two views answer in paint order.
+let first = WebView("https://example.com/one", 100, 40);
+let second = WebView("https://example.com/two", 100, 40);
+let stack = ui.Column(4, [first, second]);
+let stackRoot = ui.Window("Stack", 120, 120, stack);
+ui.layout(stackRoot, 120, 120);
+let stacked = ui.webviews(ui.commands(stackRoot), 120, 120);
+assertEq(len(stacked), 2);
+assertEq(stacked[0].text, "https://example.com/one");
+assertEq(stacked[1].text, "https://example.com/two");
+assertEq(stacked[1].y, 44);
+assert(stacked[1].style.zoom == 1.0);
+
+// A rounded widget wraps its own commands in one clip pair, so a renderer
+// rounds the hole and the host rounds the frame it embeds.
+let rounded = WebView("https://example.com/round", 100, 40).withRadius(8);
+let roundedRoot = ui.Window("Round", 120, 60, rounded);
+ui.layout(roundedRoot, 120, 60);
+let roundedCommands = ui.commands(roundedRoot);
+assertEq(countKind(roundedCommands, "clip"), 1);
+assertEq(countKind(roundedCommands, "clipEnd"), 1);
+assertEq(roundedCommands[1].kind, "clip");
+assertEq(roundedCommands[len(roundedCommands) - 2].kind, "webview");
+assertEq(roundedCommands[len(roundedCommands) - 1].kind, "clipEnd");
+assertEq(ui.webviews(roundedCommands, 120, 60)[0].radius, 8);
+
+// The widget is a document for a screen reader, announced by its source.
+let a11y = ui.accessibility(root);
+assertEq(len(a11y), 1);
+assertEq(a11y[0].role, "document");
+assertEq(a11y[0].label, "https://example.com/next");
+let renamed = WebView("https://example.com", 100, 80)
+.withAccessibility("document", "Checkout");
+let renamedRoot = ui.Window("Renamed", 120, 100, renamed);
+ui.layout(renamedRoot, 120, 100);
+assertEq(ui.accessibility(renamedRoot)[0].label, "Checkout");
+
+// The tree describes it by its own kind, and a changed source damages its box.
+assertEq(ui.describe(root).children[0].kind, "WebView");
+let before = ui.commands(root);
+let unchanged = ui.damage(before, ui.commands(root), 240, 140);
+assertEq(len(unchanged), 0);
+_ = page.navigate("https://example.com/other");
+ui.layout(root, 240, 140);
+let after = ui.commands(root);
+let damaged = ui.damage(before, after, 240, 140);
+assertEq(len(damaged), 4);
+assertEq(damaged[0], 0);
+assertEq(damaged[1], 0);
+assertEq(damaged[2], 240);
+assertEq(damaged[3], 140);
+
+print("webview " + str(len(stacked)) + " " + str(damaged[2]) + " "
++ str(a11y[0].role));

@@ -25,6 +25,11 @@ window loop uses. An application exports a frame and an event function:
 `hosts/wasm/oskel_ui.mjs` calls those two exports. The event codes and
 modifier bits are stable because both sides ship together.
 
+`frame` prints three kinds of line: `@@frame <json>` with the display list,
+`@@webviews <json>` with the visible rectangle of every `WebView` (the host
+positions one `<iframe>` per entry, because a canvas cannot paint a page),
+and `@@ime <json>` with the focused field's caret area.
+
 ## Functions
 
 ### `frame(root: any, width: int, height: int): array`
