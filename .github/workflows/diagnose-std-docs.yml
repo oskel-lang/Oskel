@@ -87,65 +87,34 @@ jobs:
             done
           done
 
-      - name: Build the alignment probe
-        shell: bash
-        run: |
-          # Interposes `malloc` so the image's own calls are checked. `dlsym`
-          # resolves the real one, and only `malloc` is defined: defining
-          # `calloc` too would make `dlsym`'s own allocation re-enter us.
-          cat > "$RUNNER_TEMP/wrap.c" <<'EOF'
-          #include <dlfcn.h>
-          #include <execinfo.h>
-          #include <stddef.h>
-          #include <stdint.h>
-          #include <unistd.h>
-
-          static __thread int busy;
-
-          static void check(void) {
-            uintptr_t sp;
-            __asm__ volatile("mov %%rsp, %0" : "=r"(sp));
-            /* A `call` pushed the return address: rsp+8 must be 16-aligned. */
-            if (((sp + 8) & 15) == 0) return;
-            if (busy) return;
-            busy = 1;
-            void *frames[10];
-            int n = backtrace(frames, 10);
-            write(2, "misaligned malloc\n", 18);
-            backtrace_symbols_fd(frames, n, 2);
-            busy = 0;
-          }
-
-          void *malloc(size_t n) {
-            static void *(*real)(size_t);
-            if (!real) real = (void *(*)(size_t))dlsym(RTLD_NEXT, "malloc");
-            check();
-            return real(n);
-          }
-          EOF
-          cc -dynamiclib -undefined dynamic_lookup -O1 \
-            -o "$RUNNER_TEMP/libprobe.dylib" "$RUNNER_TEMP/wrap.c"
-
-      - name: Render under the probe, which reports a misaligned malloc
+      - name: Stop a misaligned malloc call under lldb
         shell: bash
         run: |
           set -u
           export OSKEL="$PWD/build/oskel"
           image="$PWD/build/oskeldoc"
-          iterations=${{ github.event.inputs.iterations || '20' }}
-          for i in $(seq 1 "$iterations"); do
-            rm -rf "$RUNNER_TEMP/probe-out"
-            DYLD_INSERT_LIBRARIES="$RUNNER_TEMP/libprobe.dylib" \
-              DYLD_FORCE_FLAT_NAMESPACE=1 \
-              "$image" --verbose --out "$RUNNER_TEMP/probe-out" std \
-              >/dev/null 2>"$RUNNER_TEMP/probe-$i"
-            rc=$?
-            echo "run $i rc=$rc misaligned=$(grep -c 'misaligned malloc' "$RUNNER_TEMP/probe-$i" || true)"
-            if grep -q 'misaligned malloc' "$RUNNER_TEMP/probe-$i"; then
-              head -40 "$RUNNER_TEMP/probe-$i"
-              cp "$RUNNER_TEMP/probe-$i" "$RUNNER_TEMP/probe-hit"
+          # The fault is `movaps` inside `large_malloc` with `rbp` at 8 mod 16,
+          # i.e. the image called `malloc` with rsp at 8 mod 16. A conditional
+          # breakpoint stops on exactly that call, before the allocator decides
+          # how to serve it, and the backtrace names the emitted frame.
+          if ! command -v lldb >/dev/null 2>&1; then
+            echo "no lldb on this runner"
+            exit 0
+          fi
+          for i in $(seq 1 8); do
+            rm -rf "$RUNNER_TEMP/align-out"
+            lldb -b \
+              -o 'breakpoint set --name malloc --condition "((unsigned long)$rsp & 15) != 8"' \
+              -o run -o 'expression -- (unsigned long)$rsp & 15' \
+              -o 'thread backtrace' -o quit -- \
+              "$image" --verbose --out "$RUNNER_TEMP/align-out" std \
+              >"$RUNNER_TEMP/align-$i" 2>&1
+            if grep -q "stop reason = breakpoint" "$RUNNER_TEMP/align-$i"; then
+              echo "== misaligned malloc on attempt $i"
+              sed -n '/stop reason = breakpoint/,$p' "$RUNNER_TEMP/align-$i" | head -40
               break
             fi
+            echo "attempt $i: $(grep -m1 'stop reason' "$RUNNER_TEMP/align-$i" || echo clean)"
           done
 
       - name: Name the image's functions
@@ -197,6 +166,6 @@ jobs:
             ${{ runner.temp }}/failure-*
             ${{ runner.temp }}/one-*
             ${{ runner.temp }}/lldb-*
-            ${{ runner.temp }}/probe-*
+            ${{ runner.temp }}/align-*
             ${{ runner.temp }}/functions.txt
           if-no-files-found: ignore
