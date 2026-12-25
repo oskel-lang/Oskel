@@ -7823,9 +7823,12 @@ the `.oskpkg` layout in §19.
 
 - Typing. A value still carries its type at run time, and `any` is the only
   dynamic type the signature rule allows; every named `fn` must spell its
-  parameter and return types, and the rule is on by default (`any` is the
-  escape, and `// oskel: loose-types` / `--loose-types` keep a file that
-  predates it compiling). The `oskel` executable compiles source to bytecode and
+  parameter and return types, and the rule is unconditional (`any` is the
+  escape). There is no per-file marker and no switch to relax it: the
+  `--strict-types`/`--loose-types` pair and the `// oskel: loose-types` line
+  were removed once `std` and the corpus were clean (BACKLOG §6 item 43), so an
+  imported module is compiled under the same rule as the file that imports it.
+  The `oskel` executable compiles source to bytecode and
   runs it on the register-based VM; the AST is never executed. The compiler and
   the VM implement the whole language surface this reference documents (PHASE 6
   and its 6.5/6.6/6.7 additions).
@@ -7879,7 +7882,7 @@ the `.oskpkg` layout in §19.
   in an SDL3 window, runs the event loop, feeds SDL text input and the mouse
   wheel, redraws only the damaged rectangle, and recreates its frame target on
   resize. Animation remains post-1.0 work.
-- No generics, full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures) and PHASE 11.2.5b cancellation plus the cooperative `sleep`; promise chaining, async lambdas and the `joinAll`/`allFutures`/`race` combinators are implemented, while asynchronous I/O is not.
+- Full pattern matching, generators or transactions. These are out of scope (see `DEVELOPMENT.md`). Generics are **not** on this list: a `fn` or `struct` may declare type parameters, erased at compile time (§4.6.1, `tests/92_generics.oskl`). `async fn`/`await` has the PHASE 11.2.3 state-machine splitter (real suspension for every construct that can contain an `await`), PHASE 11.2.4a top-level `await`, PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag (`spawn`/`yield`, pending futures) and PHASE 11.2.5b cancellation plus the cooperative `sleep`; promise chaining, async lambdas and the `joinAll`/`allFutures`/`race` combinators are implemented, while asynchronous I/O is not.
 - Map literal and index keys are canonicalized to strings, while map method keys (`has`, `get`, `set`, `delete`) keep their type. Literals accept identifier, string, scalar (`int`, `float`, `double`, `true`, `false`, `nil`) and computed `[expr]` keys; a literal `1` and a literal `"1"` are the same entry, but `m.set(1, ...)` and `m.set("1", ...)` are distinct.
 - A body of `if`, `while`, `for` or `for-in` may be a block or a single statement without braces; a brace-less body is wrapped in a block, so its bytecode and scoping match the brace form. A `switch` clause and a `match` arm follow the same rule (design decision D18).
 - `for ... in` accepts the loop variable and the iterable with or without parentheses: `for x in xs` is canonical and `for (x in xs)` is the same statement (design decision D12).
