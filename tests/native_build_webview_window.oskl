@@ -58,6 +58,11 @@ fn pump(window: ptr): void {
 
 fn main(): void {
   print("engine ${webview.available()}");
+  // The sandbox guarantees this backend cannot enforce. The widget's own default
+  // is a confined page, so this is a fact about every page the program embeds,
+  // and printing it is what turns "the docs say WebView2 cannot confine files"
+  // into something the suite checks on the platform it runs on.
+  print("sandbox-gaps ${webview.sandboxGaps()}");
   if (!sdl.initVideo()) {
     print("video 0");
     print("views-closed ${webview.views()}");
@@ -110,6 +115,20 @@ fn main(): void {
   // handle it just retired.
   pages.frame([entry()], position[0], position[1], kWidth, kHeight, 1.0);
   print("views-reopened ${webview.views()}");
+
+  // A policy change is a new view, not a setting on the live one: the toolkit
+  // object a confined page needs is built at creation, so the engine retires the
+  // view and loads the page into the fresh one. The load counter is the
+  // observable half -- a backend that merely flipped a flag would not reload.
+  let openEntry = entry();
+  openEntry.style.sandbox = false;
+  let beforePolicy = webview.loads();
+  for i in 0..5 {
+    pump(window);
+    pages.frame([openEntry], position[0], position[1], kWidth, kHeight, 1.0);
+    sdl.SDL_Delay(10);
+  }
+  print("policy-reloaded ${webview.loads() > beforePolicy}");
   pages.close();
   print("views-closed ${webview.views()}");
 }

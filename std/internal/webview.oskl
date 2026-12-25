@@ -29,6 +29,17 @@
  * stay what they are -- `withVisible(false)` drops the entry, and a view the
  * clip hides is taken down on the host side too.
  *
+ * The sandbox is a policy of the *view*, not a setting applied to a live page,
+ * so a backend that confines a page builds the toolkit object it needs when the
+ * view is created (an ephemeral `WebKitWebContext`, a non-persistent
+ * `WKWebsiteDataStore`). Its guarantee set is fixed: `script` (script only when
+ * the program allowed it), `ui` (no developer tools, host objects or context
+ * menus), `dialogs`, `files` (a `file` source reads its own directory only) and
+ * `storage` (nothing the page writes reaches the disk). The first two are the
+ * core and every backend enforces them; `sandboxGaps()` names the rest a
+ * backend cannot express, and the native sink warns once on stderr rather than
+ * letting a program believe it got a confinement it did not.
+ *
  * The module is hosted-only. Using a function loads the bridge, and the
  * compiler records the `oskel_webview_*` externs as a host requirement: a
  * freestanding, bare-metal or WebAssembly destination refuses the build by
@@ -55,6 +66,10 @@ import std.internal.webview_engine as engine;
 let _cstring = cstring;
 let _cstr = cstr;
 
+// Whether the sandbox-gap warning has been printed. It is one line per process,
+// like the "webview unavailable" one the window loop prints.
+var _sandboxWarned = false;
+
 // The reconciliation is bridge-free and lives in its own module; these keep
 // `import std.internal.webview as webview` answering everything it always did.
 let Sink = engine.Sink;
@@ -71,7 +86,8 @@ extern "C" {
   fn oskel_webview_window(originX: int32, originY: int32, width: int32,
   height: int32, scale: double): void;
   fn oskel_webview_pump(): void;
-  fn oskel_webview_create(): ptr;
+  fn oskel_webview_create(sandbox: int32): ptr;
+  fn oskel_webview_sandbox_gaps(): cstring;
   fn oskel_webview_load(view: ptr, source: cstring, mode: int32, scripts: int32,
   transparent: int32, zoom: double): int32;
   fn oskel_webview_place(view: ptr, x: int32, y: int32, w: int32, h: int32,
@@ -109,6 +125,24 @@ fn lastError(): string {
   return _cstr(oskel_webview_last_error());
 }
 
+/**
+ * The sandbox guarantees this backend cannot enforce, comma-separated, and an
+ * empty string when it enforces all of them: `script`, `ui`, `dialogs`, `files`
+ * and `storage`.
+ *
+ * `script` and `ui` are the core and every backend has them, so a confined page
+ * never runs script a program did not allow and never reaches the host's
+ * developer tools. A backend that cannot express one of the other three says so
+ * here -- a WebView2 engine, for instance, has no file-access setting and its
+ * user data folder is fixed per process -- and the native sink warns once on
+ * stderr, because a program that asked for a sandbox must not learn about a gap
+ * only by reading the source of this module.
+ */
+@MustUse
+fn sandboxGaps(): string {
+  return _cstr(oskel_webview_sandbox_gaps());
+}
+
 /** Live native views, a probe for the window test. */
 fn views(): int {
   return oskel_webview_views();
@@ -126,8 +160,17 @@ fn loading(): int {
 
 /** The platform sink: every call is one `oskel_webview_*` bridge call. */
 class NativeSink extends engine.Sink {
-  fn create(): any {
-    return oskel_webview_create();
+  fn create(sandbox: bool): any {
+    if (sandbox && !_sandboxWarned) {
+      let gaps = sandboxGaps();
+      if (gaps != "") {
+        // Once, on stderr: a program that asked for a confined page must not
+        // learn about a guarantee this engine lacks by reading this module.
+        _sandboxWarned = true;
+        eprint("oskel: webview sandbox: this engine cannot enforce " + gaps);
+      }
+    }
+    return oskel_webview_create(_flag(sandbox));
   }
 
   fn load(handle: any, source: string, mode: int, scripts: bool,

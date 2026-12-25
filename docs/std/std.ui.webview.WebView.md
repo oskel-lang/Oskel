@@ -180,6 +180,15 @@ Returns the widget with script permission set from `enabled`.
 
 Returns the widget with the page sandbox set from `enabled`.
 
+A confined page runs script only when `withScripts(true)` also allows it,
+cannot reach the host's developer tools, cannot open a script dialog, cannot
+read a local file outside the directory of a `file` source, and writes
+nothing that outlives the engine. The policy belongs to the view rather than
+to the live page, so changing it replaces the native view instead of
+reconfiguring a running document; a backend that cannot enforce one of the
+guarantees reports it through `std.internal.webview.sandboxGaps()` instead
+of claiming it.
+
 #### `withTransparent(enabled: bool)`
 
 Returns the widget with a transparent page background from `enabled`.

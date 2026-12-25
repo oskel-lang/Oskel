@@ -121,6 +121,40 @@ jobs:
             libx11-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev \
             libxfixes-dev libxss-dev pkg-config autoconf automake libtool \
             autoconf-archive zip unzip
+          # The page engine's toolkit half. The bridge resolves it at run time
+          # (`dlopen`), so only the runtime package is needed; without it the
+          # embedding test reports `engine 0` and the nightly proved nothing.
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-0
+          echo "OSKEL_REQUIRE_WEBVIEW_ENGINE=1" >> "$GITHUB_ENV"
+
+      - name: Note the macOS page engine
+        # WKWebView ships with the system, so a macOS runner can always embed a
+        # page; requiring the engine is what proves the embedding works there.
+        if: runner.os == 'macOS'
+        run: echo "OSKEL_REQUIRE_WEBVIEW_ENGINE=1" >> "$GITHUB_ENV"
+
+      - name: Detect the WebView2 runtime
+        # The shim finds the Evergreen runtime under its own `pv` registry value,
+        # and so does this step: it exports `OSKEL_REQUIRE_WEBVIEW_ENGINE` only
+        # where a page can actually be embedded, which is what turns the test
+        # from "the bridge loads" into "the embedding works here".
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $keys = @(
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
+            'HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          )
+          $version = $null
+          foreach ($key in $keys) {
+            if (Test-Path $key) { $version = (Get-ItemProperty $key).pv }
+          }
+          if ($version) {
+            "OSKEL_REQUIRE_WEBVIEW_ENGINE=1" >> $env:GITHUB_ENV
+            Write-Host "WebView2 runtime $version"
+          } else {
+            Write-Host "no WebView2 runtime on this runner; the embedding half is not required"
+          }
 
       - name: Cache bundled UI dependencies
         uses: actions/cache@v4

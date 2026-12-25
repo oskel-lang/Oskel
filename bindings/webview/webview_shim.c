@@ -82,6 +82,9 @@ typedef struct GdkScreen GdkScreen;
 typedef struct GdkVisual GdkVisual;
 typedef struct WebKitWebView WebKitWebView;
 typedef struct WebKitSettings WebKitSettings;
+typedef struct WebKitWebContext WebKitWebContext;
+typedef struct WebKitWebsiteDataManager WebKitWebsiteDataManager;
+typedef struct WebKitScriptDialog WebKitScriptDialog;
 typedef struct CairoRegion CairoRegion;
 
 /** `GdkRGBA` (GTK3): four doubles. */
@@ -167,6 +170,17 @@ struct Toolkit {
   void (*webkit_web_view_set_zoom_level)(WebKitWebView*, double);
   void (*webkit_web_view_set_background_color)(WebKitWebView*, const GdkRGBACompat*);
   int (*webkit_web_view_is_loading)(WebKitWebView*);
+  // The sandbox half. Every one of these is optional: a WebKitGTK that lacks
+  // one keeps the widget usable and reports the guarantee as a gap instead of
+  // failing to load the toolkit.
+  GtkWidget* (*webkit_web_view_new_with_context)(WebKitWebContext*);
+  WebKitWebContext* (*webkit_web_context_new_with_website_data_manager)(WebKitWebsiteDataManager*);
+  WebKitWebsiteDataManager* (*webkit_website_data_manager_new_ephemeral)(void);
+  void (*webkit_settings_set_allow_file_access_from_file_urls)(WebKitSettings*, int);
+  void (*webkit_settings_set_allow_universal_access_from_file_urls)(WebKitSettings*, int);
+  void (*webkit_settings_set_enable_developer_extras)(WebKitSettings*, int);
+  void (*webkit_script_dialog_close)(WebKitScriptDialog*);
+  unsigned long (*g_signal_connect_data)(void*, const char*, void (*)(void), void*, void*, int);
   CairoRegion* (*cairo_region_create)(void);
   int (*cairo_region_union_rectangle)(CairoRegion*, const CairoRectCompat*);
   void (*cairo_region_destroy)(CairoRegion*);
@@ -177,12 +191,21 @@ static int g_toolkit_state = 0;  // 0 unknown, 1 ready, -1 unavailable
 static unsigned long g_parent = 0;
 static int g_open = 0;
 
+// The guarantees this backend cannot enforce, comma-separated (empty when it
+// enforces all of them), and the one ephemeral context every sandboxed view
+// shares. Both are process-lifetime: the context is the equivalent of the
+// default one, and a view that outlives a page would otherwise rebuild a
+// network process per view.
+static char g_sandbox_gaps[96] = "";
+
 struct OskelWebview {
   GtkWidget* window;
   GtkWidget* scrolled;
   GtkWidget* view;
   int source_mode;  // -1 until a page is loaded
   char* source;
+  int sandbox;
+  int dialog_refused;  // the script-dialog handler is a connection, made once
   int scripts;
   int transparent;
   double zoom;
@@ -195,6 +218,83 @@ struct OskelWebview {
 };
 
 static struct OskelWebview* g_list = NULL;
+
+/** Appends one guarantee name to the backend's gap list. */
+static void add_sandbox_gap(const char* name) {
+  size_t used = strlen(g_sandbox_gaps);
+  if (used >= sizeof(g_sandbox_gaps) - 1) return;
+  snprintf(g_sandbox_gaps + used, sizeof(g_sandbox_gaps) - used, "%s%s", used > 0 ? "," : "", name);
+}
+
+// The one ephemeral context every sandboxed view shares, created on the first
+// sandboxed view and kept for the life of the process (it is the equivalent of
+// WebKit's default context, which is process-lifetime too). A WebKitGTK without
+// the three symbols answers NULL and the view falls back to the default context,
+// with `storage` reported as a gap.
+static WebKitWebContext* g_sandbox_context = NULL;
+static int g_sandbox_context_state = 0;  // 0 unknown, 1 ready, -1 unavailable
+
+static WebKitWebContext* sandbox_context(void) {
+  if (g_sandbox_context_state != 0) return g_sandbox_context;
+  g_sandbox_context_state = -1;
+  if (tk.webkit_website_data_manager_new_ephemeral == NULL ||
+      tk.webkit_web_context_new_with_website_data_manager == NULL ||
+      tk.webkit_web_view_new_with_context == NULL) {
+    return NULL;
+  }
+  WebKitWebsiteDataManager* manager = tk.webkit_website_data_manager_new_ephemeral();
+  if (manager == NULL) return NULL;
+  g_sandbox_context = tk.webkit_web_context_new_with_website_data_manager(manager);
+  if (g_sandbox_context == NULL) return NULL;
+  g_sandbox_context_state = 1;
+  return g_sandbox_context;
+}
+
+// A sandboxed page cannot open a dialog: the handler answers "handled", and
+// closing the dialog is what unblocks the page's script, which WebKit holds
+// until the dialog goes away.
+static int on_script_dialog(void* web_view, void* dialog, void* user_data) {
+  (void)web_view;
+  (void)user_data;
+  if (dialog != NULL && tk.webkit_script_dialog_close != NULL) {
+    tk.webkit_script_dialog_close((WebKitScriptDialog*)dialog);
+  }
+  return 1;
+}
+
+static void apply_sandbox_settings(struct OskelWebview* view) {
+  WebKitSettings* settings = tk.webkit_web_view_get_settings((WebKitWebView*)view->view);
+  if (settings == NULL) return;
+  tk.webkit_settings_set_enable_javascript(settings, view->scripts ? 1 : 0);
+  if (!view->sandbox) return;
+  if (tk.webkit_settings_set_allow_file_access_from_file_urls != NULL) {
+    tk.webkit_settings_set_allow_file_access_from_file_urls(settings, 0);
+  }
+  if (tk.webkit_settings_set_allow_universal_access_from_file_urls != NULL) {
+    tk.webkit_settings_set_allow_universal_access_from_file_urls(settings, 0);
+  }
+  if (tk.webkit_settings_set_enable_developer_extras != NULL) {
+    tk.webkit_settings_set_enable_developer_extras(settings, 0);
+  }
+}
+
+// Refuses a script dialog once per view. A signal handler is a connection, not a
+// setting: connecting it on every `load` would stack one handler per call and
+// keep a page's dialogs from ever being closed once the first one returned.
+static void refuse_script_dialogs(struct OskelWebview* view) {
+  if (view->dialog_refused) return;
+  if (tk.g_signal_connect_data == NULL || tk.webkit_script_dialog_close == NULL) return;
+  // `GCallback` is `void (*)(void)` and a function-pointer cast between
+  // incompatible types is what `-Wcast-function-type` refuses, so the handler
+  // travels through a union rather than a cast.
+  union {
+    int (*handler)(void*, void*, void*);
+    void (*callback)(void);
+  } slot;
+  slot.handler = on_script_dialog;
+  tk.g_signal_connect_data(view->view, "script-dialog", slot.callback, NULL, NULL, 0);
+  view->dialog_refused = 1;
+}
 
 static int toolkit_init(void) {
   if (g_toolkit_state != 0) return g_toolkit_state == 1;
@@ -229,6 +329,9 @@ static int toolkit_init(void) {
       return 0;                                                                                   \
     }                                                                                             \
   } while (0)
+  // A sandbox symbol the toolkit does not have costs one guarantee, not the
+  // engine: the widget keeps working and `sandbox_gaps` names what is missing.
+#define RESOLVE_OPTIONAL(field, handle, name) *(void**)(&tk.field) = dlsym((handle), name)
   RESOLVE(gtk_init_check, tk.gtk);
   RESOLVE(gtk_events_pending, tk.gtk);
   RESOLVE(gtk_main_iteration_do, tk.gtk);
@@ -271,6 +374,36 @@ static int toolkit_init(void) {
   RESOLVE(cairo_region_union_rectangle, tk.cairo);
   RESOLVE(cairo_region_destroy, tk.cairo);
 #undef RESOLVE
+  // The sandbox symbols, and the gap each missing one leaves. `g_signal_connect_data`
+  // is GObject's, reached through the default search because GTK was opened with
+  // RTLD_GLOBAL and its dependency is therefore already loaded.
+  RESOLVE_OPTIONAL(webkit_web_view_new_with_context, tk.webkit, "webkit_web_view_new_with_context");
+  RESOLVE_OPTIONAL(webkit_web_context_new_with_website_data_manager, tk.webkit,
+                   "webkit_web_context_new_with_website_data_manager");
+  RESOLVE_OPTIONAL(webkit_website_data_manager_new_ephemeral, tk.webkit,
+                   "webkit_website_data_manager_new_ephemeral");
+  RESOLVE_OPTIONAL(webkit_settings_set_allow_file_access_from_file_urls, tk.webkit,
+                   "webkit_settings_set_allow_file_access_from_file_urls");
+  RESOLVE_OPTIONAL(webkit_settings_set_allow_universal_access_from_file_urls, tk.webkit,
+                   "webkit_settings_set_allow_universal_access_from_file_urls");
+  RESOLVE_OPTIONAL(webkit_settings_set_enable_developer_extras, tk.webkit,
+                   "webkit_settings_set_enable_developer_extras");
+  RESOLVE_OPTIONAL(webkit_script_dialog_close, tk.webkit, "webkit_script_dialog_close");
+  RESOLVE_OPTIONAL(g_signal_connect_data, RTLD_DEFAULT, "g_signal_connect_data");
+#undef RESOLVE_OPTIONAL
+  if (tk.webkit_settings_set_allow_file_access_from_file_urls == NULL ||
+      tk.webkit_settings_set_allow_universal_access_from_file_urls == NULL) {
+    add_sandbox_gap("files");
+  }
+  if (tk.g_signal_connect_data == NULL || tk.webkit_script_dialog_close == NULL) {
+    add_sandbox_gap("dialogs");
+  }
+  if (tk.webkit_website_data_manager_new_ephemeral == NULL ||
+      tk.webkit_web_context_new_with_website_data_manager == NULL ||
+      tk.webkit_web_view_new_with_context == NULL) {
+    add_sandbox_gap("storage");
+  }
+  if (tk.webkit_settings_set_enable_developer_extras == NULL) add_sandbox_gap("ui");
   int argc = 0;
   char** argv = NULL;
   if (!tk.gtk_init_check(&argc, &argv)) {
@@ -316,6 +449,11 @@ const char* oskel_webview_reason(void) {
   return g_reason;
 }
 
+const char* oskel_webview_sandbox_gaps(void) {
+  if (g_toolkit_state == 0) (void)toolkit_init();
+  return g_sandbox_gaps;
+}
+
 int oskel_webview_open(void* native_window, int kind) {
   if (g_open) return 1;
   if (kind != OSKEL_WEBVIEW_WINDOW_X11) {
@@ -333,10 +471,11 @@ int oskel_webview_open(void* native_window, int kind) {
   return 1;
 }
 
-OskelWebview* oskel_webview_create(void) {
+OskelWebview* oskel_webview_create(int sandbox) {
   if (!g_open && !toolkit_init()) return NULL;
   struct OskelWebview* view = (struct OskelWebview*)calloc(1, sizeof(*view));
   if (view == NULL) return NULL;
+  view->sandbox = sandbox ? 1 : 0;
   view->window = tk.gtk_window_new(GTK_WINDOW_TOPLEVEL);
   tk.gtk_window_set_decorated((GtkWindow*)view->window, 0);
   tk.gtk_window_set_keep_above((GtkWindow*)view->window, 1);
@@ -353,8 +492,15 @@ OskelWebview* oskel_webview_create(void) {
   tk.gtk_scrolled_window_set_propagate_natural_width((GtkScrolledWindow*)view->scrolled, 0);
   tk.gtk_scrolled_window_set_propagate_natural_height((GtkScrolledWindow*)view->scrolled, 0);
   tk.gtk_container_add((void*)view->window, view->scrolled);
-  view->view = tk.webkit_web_view_new();
+  // A confined page gets the engine's ephemeral context, so nothing it stores
+  // reaches the disk. The context has to be chosen when the view is built, which
+  // is why the policy is an argument of `create` rather than a later setting.
+  WebKitWebContext* context = view->sandbox ? sandbox_context() : NULL;
+  view->view = context != NULL ? (GtkWidget*)tk.webkit_web_view_new_with_context(context)
+                               : tk.webkit_web_view_new();
   tk.gtk_container_add((void*)view->scrolled, view->view);
+  apply_sandbox_settings(view);
+  if (view->sandbox) refuse_script_dialogs(view);
   view->source_mode = -1;
   view->zoom = 1.0;
   view->w = 1;
@@ -393,14 +539,16 @@ int oskel_webview_load(OskelWebview* view, const char* source, int mode, int scr
                strcmp(view->source, text) != 0 || view->transparent != transparent ||
                view->zoom != zoom || view->scale != g_window_scale;
   WebKitWebView* web = (WebKitWebView*)view->view;
-  WebKitSettings* settings = tk.webkit_web_view_get_settings(web);
-  if (settings != NULL) tk.webkit_settings_set_enable_javascript(settings, scripts ? 1 : 0);
+  // Script is a policy value that can change without a reload, so it is applied
+  // on every call; the sandbox's own settings are part of the view and are
+  // re-applied here only to keep one owner for them.
+  view->scripts = scripts;
+  apply_sandbox_settings(view);
   // WebKitGTK lays the page out in the window's own pixels and GTK here is not
   // told about the display scale, so the page zoom is what carries it.
   if (zoom > 0.0) tk.webkit_web_view_set_zoom_level(web, zoom * g_window_scale);
   GdkRGBACompat background = {1.0, 1.0, 1.0, transparent ? 0.0 : 1.0};
   tk.webkit_web_view_set_background_color(web, &background);
-  view->scripts = scripts;
   view->transparent = transparent;
   view->zoom = zoom;
   view->scale = g_window_scale;
@@ -853,6 +1001,10 @@ struct OskelWebview {
   EventRegistrationTokenCompat token;
   int source_mode;  // -1 until a page is loaded
   char* source;
+  // Recorded, not read: this backend's confinement is the settings above, which
+  // do not depend on the policy, and the guarantees it cannot give are the
+  // constant `kSandboxGaps`. The field keeps the three backends one shape.
+  int sandbox;
   int scripts;
   int transparent;
   double zoom;
@@ -863,6 +1015,16 @@ struct OskelWebview {
   volatile LONG pending;  // navigations still running
   struct OskelWebview* next;
 };
+
+// What this backend cannot confine. WebView2 has no file-access setting on the
+// settings interface this bridge drives, its user data folder is fixed when the
+// environment is created (one per process), and the vtable slot that turns
+// script dialogs off is not pinned by a header this file ships -- reading a slot
+// the published `WebView2.h` does not name there is a crash, not a compile
+// error. The three are reported rather than claimed.
+static const char kSandboxGaps[] = "dialogs,files,storage";
+
+const char* oskel_webview_sandbox_gaps(void) { return kSandboxGaps; }
 
 static struct OskelWebview* g_list = NULL;
 static HWND g_parent = NULL;
@@ -1059,10 +1221,11 @@ int oskel_webview_open(void* native_window, int kind) {
   return 1;
 }
 
-OskelWebview* oskel_webview_create(void) {
+OskelWebview* oskel_webview_create(int sandbox) {
   if (!g_open) return NULL;  // a controller is a child window: there is no view without one
   struct OskelWebview* view = (struct OskelWebview*)calloc(1, sizeof(*view));
   if (view == NULL) return NULL;
+  view->sandbox = sandbox ? 1 : 0;
   HWND before[kMaxChildren];
   int before_count = snapshot_children(g_parent, before, kMaxChildren);
   volatile LONG done = 0;
@@ -1090,7 +1253,9 @@ OskelWebview* oskel_webview_create(void) {
   }
   if (SUCCEEDED(view->webview->vtbl->get_Settings(view->webview, &view->settings)) &&
       view->settings != NULL) {
-    view->settings->vtbl->put_IsScriptEnabled(view->settings, TRUE);
+    // Script is off until a load says otherwise: the widget's own default is
+    // "no script", so a page must never start with it on.
+    view->settings->vtbl->put_IsScriptEnabled(view->settings, FALSE);
     view->settings->vtbl->put_IsStatusBarEnabled(view->settings, FALSE);
     view->settings->vtbl->put_AreDevToolsEnabled(view->settings, FALSE);
     view->settings->vtbl->put_AreDefaultContextMenusEnabled(view->settings, FALSE);
@@ -1354,6 +1519,7 @@ struct OskelWebview {
   ObjcId view;       // the WKWebView, laid out in the widget's own box
   int source_mode;   // -1 until a page is loaded
   char* source;
+  int sandbox;
   int scripts;
   int transparent;
   double zoom;
@@ -1363,6 +1529,20 @@ struct OskelWebview {
   int shown;
   struct OskelWebview* next;
 };
+
+// WKWebView gives every guarantee the contract names: `javaScriptEnabled` and a
+// non-persistent data store for script and storage, no `WKUIDelegate` for
+// dialogs, and a scoped `allowingReadAccessToURL:` for files. The one way it can
+// lose the storage half is a system whose WebKit has no `WKWebsiteDataStore`,
+// which is why the probe is not a constant.
+static const char* g_sandbox_gaps = "";
+
+static int runtime_init(void);
+
+const char* oskel_webview_sandbox_gaps(void) {
+  if (g_runtime_state == 0) (void)runtime_init();
+  return g_sandbox_gaps;
+}
 
 static struct OskelWebview* g_list = NULL;
 
@@ -1408,6 +1588,10 @@ static int runtime_init(void) {
              "the page engine needs WKWebView (this macOS is older than WebKit's embedding API)");
     return 0;
   }
+  // Every guarantee but this one comes from a property `WKWebView` has always
+  // had; a system without a data-store class can still embed a page, it just
+  // cannot promise that nothing the page writes reaches the disk.
+  if (rt.get_class("WKWebsiteDataStore") == NULL) g_sandbox_gaps = "storage";
   g_runtime_state = 1;
   g_reason[0] = '\0';
   return 1;
@@ -1469,10 +1653,11 @@ int oskel_webview_open(void* native_window, int kind) {
   return 1;
 }
 
-OskelWebview* oskel_webview_create(void) {
+OskelWebview* oskel_webview_create(int sandbox) {
   if (!g_open) return NULL;  // a view is a subview: there is nothing to hold it without a window
   struct OskelWebview* view = (struct OskelWebview*)calloc(1, sizeof(*view));
   if (view == NULL) return NULL;
+  view->sandbox = sandbox ? 1 : 0;
   ObjcId content = rt.id(g_window, rt.sel("contentView"));
   if (content == NULL) {
     free(view);
@@ -1484,11 +1669,20 @@ OskelWebview* oskel_webview_create(void) {
   if (config != NULL) {
     ObjcId preferences = rt.id(config, rt.sel("preferences"));
     if (preferences != NULL) {
-      // `javaScriptEnabled` is the preference every macOS with WKWebView has;
-      // the module replaces it when the policy turns script off.
-      ObjcId number = rt.id_bool(rt.get_class("NSNumber"), rt.sel("numberWithBool:"), 1);
+      // `javaScriptEnabled` is the preference every macOS with WKWebView has.
+      // The widget's own default is "no script", so a page never starts with it
+      // on; `load` sets it from the program's policy.
+      ObjcId number = rt.id_bool(rt.get_class("NSNumber"), rt.sel("numberWithBool:"), 0);
       rt.void_id_id(preferences, rt.sel("setValue:forKey:"), number,
                     create_string("javaScriptEnabled"));
+    }
+    if (view->sandbox) {
+      // A confined page gets a non-persistent store, so nothing it writes
+      // (cookies, local storage, cache) reaches the disk. The store has to be
+      // chosen before the web view exists, which is why the policy is an
+      // argument of `create` rather than a later setting.
+      ObjcId store = rt.id(rt.get_class("WKWebsiteDataStore"), rt.sel("nonPersistentDataStore"));
+      if (store != NULL) rt.void_id(config, rt.sel("setWebsiteDataStore:"), store);
     }
   }
   ObjcRect empty = {0.0, 0.0, 1.0, 1.0};
@@ -1562,11 +1756,18 @@ int oskel_webview_load(OskelWebview* view, const char* source, int mode, int scr
       rt.void_id_id(view->view, rt.sel("loadHTMLString:baseURL:"), string, NULL);
     } else if (mode == 1 && strstr(text, "://") == NULL) {
       // A plain path is what the widget's `file` mode means; WebKit reads it as
-      // a file URL and grants the page everything under its directory.
+      // a file URL. Read access is the source's own directory and not the whole
+      // disk: `allowingReadAccessToURL:@"/"` let a page read every file the user
+      // can, which is the `files` guarantee the sandbox makes.
       ObjcId url = rt.id_id(rt.get_class("NSURL"), rt.sel("fileURLWithPath:"), string);
       if (url != NULL) {
-        ObjcId directory =
-            rt.id_id(rt.get_class("NSURL"), rt.sel("fileURLWithPath:"), create_string("/"));
+        const char* slash = strrchr(text, '/');
+        ObjcId base = create_string(slash != NULL ? text : ".");
+        ObjcId parent =
+            base != NULL ? rt.id_id(base, rt.sel("stringByDeletingLastPathComponent")) : NULL;
+        ObjcId directory = parent != NULL
+                               ? rt.id_id(rt.get_class("NSURL"), rt.sel("fileURLWithPath:"), parent)
+                               : NULL;
         rt.void_id_id(view->view, rt.sel("loadFileURL:allowingReadAccessToURL:"), url,
                       directory != NULL ? directory : url);
       } else {

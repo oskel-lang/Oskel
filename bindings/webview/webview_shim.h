@@ -73,8 +73,45 @@ void oskel_webview_window(int origin_x, int origin_y, int width, int height, dou
 /** Pumps one toolkit iteration. The window loop calls it once per frame. */
 void oskel_webview_pump(void);
 
-/** Creates one empty view, hidden until `oskel_webview_show`. */
-OskelWebview* oskel_webview_create(void);
+/**
+ * Creates one empty view, hidden until `oskel_webview_show`, under the page's
+ * confinement policy.
+ *
+ * `sandbox` is part of what the view *is*, not a setting applied afterwards:
+ * a backend that needs a different toolkit object to confine a page (an
+ * ephemeral WebKit context, a non-persistent `WKWebsiteDataStore`) builds it
+ * here, once, instead of rebuilding a live page. A policy change is therefore a
+ * new view, which is what the reconciliation already does when a slot's policy
+ * changes.
+ *
+ * The guarantee set is fixed and small. Each name below is also what
+ * `oskel_webview_sandbox_gaps` reports when a backend cannot enforce it:
+ *
+ *   - `script`: the page runs script only when the program allowed it
+ *     (`oskel_webview_load`'s `scripts`).
+ *   - `ui`: no developer tools, no host objects, no default context menus.
+ *   - `dialogs`: the page cannot open a script dialog.
+ *   - `files`: a `file` source grants read access to its own directory only.
+ *   - `storage`: nothing the page stores reaches the disk.
+ *
+ * `script` and `ui` are the core: every backend enforces them, so a sandboxed
+ * view never runs script a program did not allow. The other three are reported
+ * by name, because a toolkit that cannot express one must say so instead of
+ * claiming it -- the engine warns once on stderr and a program reads the same
+ * list through `std.internal.webview.sandboxGaps()`.
+ */
+OskelWebview* oskel_webview_create(int sandbox);
+
+/**
+ * The sandbox guarantees this backend cannot enforce, comma-separated, and an
+ * empty string when it enforces all five. The answer describes the backend, not
+ * a view, and is stable for the life of the process.
+ *
+ * A `dialogs` or `storage` entry is a gap a program can live with; a `script` or
+ * `ui` entry would mean a backend that cannot sandbox at all, which is why they
+ * are not in this list today.
+ */
+const char* oskel_webview_sandbox_gaps(void);
 
 /**
  * Loads `source` in `view`. `mode` is the command's `size`: 0 a URL, 1 a file,

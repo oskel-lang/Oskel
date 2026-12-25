@@ -10,6 +10,21 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Changed
+- **A `WebView`'s sandbox is enforced instead of recorded.** `withSandbox(true)`
+  was a field of the `webview` command that no backend read: the toolkit was
+  created the same way with it on or off, so the default the widget advertises
+  was a claim nothing checked. `oskel_webview_create` now takes the policy,
+  because confinement is what the toolkit object is built for — WebKitGTK gets
+  an ephemeral `WebKitWebContext` (and its file-access settings off), `WKWebView`
+  a non-persistent `WKWebsiteDataStore` and a read access scoped to the source's
+  own directory. The guarantee set is fixed and small (`script`, `ui`,
+  `dialogs`, `files`, `storage`); `script` and `ui` are the core every backend
+  enforces, and a backend that cannot express one of the rest reports it by name
+  through the new `oskel_webview_sandbox_gaps` (Windows: `dialogs`, `files`,
+  `storage`) instead of claiming it. `std.internal.webview.sandboxGaps()` wraps
+  the probe and the native sink warns once on stderr, and a policy change on an
+  entry now retires the view and creates a new one rather than reconfiguring a
+  live page.
 - **One hexadecimal table, not sixteen copies of it.** `std.bytes`,
   `std.net`, `std.uuid`, `std.regex`, `std.url`, `std.xml`, `std.json`,
   `std.http.client`, `std.http.server`, `std.http.message`,
