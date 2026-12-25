@@ -2,17 +2,21 @@ import std.fs as fs;
 import std.os as os;
 import std.os.process as proc;
 
-let path = proc.tmpDir() + os.pathSeparator() + "oskel-spawn-test-"
-+ str(int(clock() * 1000000)) + ".txt";
 // `cmd.exe` takes `/c`, not `sh`'s `-c`; a bare `-c` made it start an
 // interactive shell and write nothing.
 let shell = os.isWindows() ? "cmd" : "sh";
 let shellFlag = os.isWindows() ? "/c" : "-c";
 let sleeper = os.isWindows() ? "ping -n 6 127.0.0.1 > NUL" : "sleep 5";
+
+let child = proc.spawnArgs(shell, [shellFlag, sleeper]);
+// The child's own id names the file: `clock()` is the elapsed time since a
+// compiled image started, so two runs of one program read the same few
+// microseconds and would share (and delete) one path.
+let path = proc.tmpDir() + os.pathSeparator() + "oskel-spawn-test-"
++ str(child.pid as int) + ".txt";
 let write = os.isWindows() ? "echo spawn-ok> " + proc.shellQuote(path)
 : "echo spawn-ok > " + proc.shellQuote(path);
 
-let child = proc.spawnArgs(shell, [shellFlag, sleeper]);
 print("spawn", child.pid > 0, proc.isAlive(child));
 print("timeout", proc.wait(child, 100));
 print("terminated", proc.terminate(child));

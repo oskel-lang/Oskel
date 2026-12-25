@@ -27,6 +27,27 @@ may change between minor versions.
   `docs/aot-ir.md` §12.5 and §12.8.
 
 ### Fixed
+- **The async splitter no longer spills registers no path wrote.** A suspension
+  point saved every *allocated* register (`point.regCount = nextReg_`), the
+  `yield` expression's own result register included, so it copied the frame's
+  stale stack words into the task frame's `regs` array as if they were values:
+  an `AotValue` the collector then scanned and a resume restored into a
+  register. A register no instruction has written now travels as `nil`
+  (`definite::everWritten`), and one that has been written keeps its slot even
+  when the write was on another branch, because dropping a value a resumed body
+  still reads is the worse failure. `tests/129_async_suspend.oskl` and
+  `tests/130_async_suspend_b.oskl` cover both halves.
+- **`std.os.process` and its fixtures name their temporary files without a
+  collision.** `_pidFile` built its name from `clock()` and `random()`, and
+  neither can be unique on its own: in a compiled image `clock()` is the time
+  elapsed since the program started, so two processes started together read the
+  same few microseconds, and `random()` is a fixed stream until `seed` is
+  called. `oskel.build_process_spawn_hosted` failed on the clang runner because
+  the same fixture is also an ordinary `tests/*.oskl` script, ctest ran the two
+  together, both wrote the same path and one `rm -f` deleted the file under the
+  other. The pid file now lives in a directory taken atomically (`mkdir` fails
+  for the loser of a race, so the caller retries the next candidate) and the
+  fixtures name their output after the child's own pid.
 - **`tools/capture_ui_screenshots.cmake` passes every UI prefix to the engine
   configure.** The helper prints `CMAKE_PREFIX_PATH` in the host's environment
   form, the script turned it into a semicolon list, and the list was then
@@ -38,6 +59,18 @@ may change between minor versions.
   passing `-D`.
 
 ### Added
+- **The compiler proves that every register and local cell is written before
+  it is read.** `include/definite.h` + `src/frontend/definite.cpp` run a
+  must-analysis over each proto at every compile entry point (the root chunk,
+  every function, an imported module and a loaded `.oskc` image); a read that
+  no path wrote is reported as
+  `internal compiler error: register N is read before it is written` with the
+  proto, the instruction and the source position, and an operand past the
+  proto's own frame (`numRegisters`) is reported the same way. It is the first
+  half of BACKLOG §6 item 72's unblocker: the answer for
+  `170_std_http_server.oskl`, `oskeldoc` and `oskelp` is clean, so the stale
+  value those programs read is created below the bytecode. Pinned by
+  `tests/compiler_test.cpp::testDefiniteAssignment`.
 - **`std.ui.webview.WebView` embeds a page in the tree.** The widget is a hole
   in the display list, not a painter: it carries the source (a URL, a file path
   or an inline document), the box and the policy in one `webview` command, and

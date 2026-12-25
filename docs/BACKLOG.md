@@ -1648,14 +1648,44 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     2/12 for this shape; re-run the step rather than reading one pass as a
     repair.
 
-    Unblocked by either of two checkers, whichever lands first: a
-    definite-assignment check over the bytecode -- every register read preceded
-    by a write on every path -- or a VM debug mode that poisons registers and
-    reports the first read of an unwritten slot with its source position; either
-    one names the construct in `170_std_http_server.oskl` / `oskelp`, and the
-    fix follows from there. For the arena half, a small first chunk or an
-    `OSKEL_GC_*` knob the suite can set is what lets a fixture force the
-    collection instead of running the whole server:
+    **The first of the two checkers landed (2026-12-25), and it clears the
+    bytecode.** `include/definite.h` + `src/frontend/definite.cpp` run a
+    must-analysis over every proto at every compile entry point (the root
+    chunk, every function, an imported module and a loaded `.oskc`), and a
+    register or local cell read before every path wrote it is now
+    `internal compiler error: register N is read before it is written`,
+    naming the proto, the instruction and the source position. The answer for
+    `170_std_http_server.oskl`, `oskeldoc` and `oskelp` is **clean**: their
+    bytecode reads nothing before it writes it. So the read this item is about
+    is created below the bytecode -- by the lowering's own slot addressing, or
+    by the collector's conservative stack scan.
+
+    The checker paid for itself on the way: it found a real defect of exactly
+    this class, in the async splitter. `emitSuspend` spilled every *allocated*
+    register (`point.regCount = nextReg_`), including the ones no path had
+    written yet -- the `yield` expression's result register, for one -- so a
+    suspension copied the frame's stale stack words into the task frame's
+    `regs` array as if they were values: an `AotValue` the collector then
+    scanned, and one a resume restored into a register. It now spills `nil`
+    for a register no instruction has written (`definite::everWritten`) and
+    keeps the slot for every register that has one, because dropping a value a
+    resumed body still reads is worse than spilling a stale one. Pinned by
+    `tests/compiler_test.cpp::testDefiniteAssignment` (the checker's own cases:
+    a clean proto, a read before any write, a parameter, a join that only one
+    arm wrote, a local cell, an operand past the frame) and by the async
+    fixtures that found the regression while it was being written
+    (`tests/129_async_suspend.oskl`, `tests/130_async_suspend_b.oskl`,
+    `tests/65_async.oskl`).
+
+    What that leaves is the second checker, and it has to sit **below** the
+    bytecode: a debug mode that paints the arena chunk and the frame slots with
+    a known pattern and reports the first read of an unpainted slot, or the
+    same for a register at run time. Poisoning the *machine* stack does not
+    reproduce it on Linux -- `/tmp/dirtystack` (5 MiB painted with `0xAA`, then
+    `execv` of the fixture's image) ran 5/5 clean, which is consistent with the
+    read being inside the arena rather than the stack. For the arena half, a
+    small first chunk or an `OSKEL_GC_*` knob the suite can set is what lets a
+    fixture force the collection instead of running the whole server:
     `tests/native_build_arena_reuse.oskl`, the `gc-stress-slow` fixtures and
     `docs/phase14-arena-design.md` are the shapes to extend.
 
