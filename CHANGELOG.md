@@ -26,6 +26,17 @@ may change between minor versions.
   and the whole `ir_emitter` parity list check. The record is
   `docs/aot-ir.md` §12.5 and §12.8.
 
+### Fixed
+- **`tools/capture_ui_screenshots.cmake` passes every UI prefix to the engine
+  configure.** The helper prints `CMAKE_PREFIX_PATH` in the host's environment
+  form, the script turned it into a semicolon list, and the list was then
+  expanded inside an unquoted `set(configure_args ...)` element, which splits
+  on the separators: CMake kept the first prefix only, so a tree configured
+  through the tool found SDL3 and never Skia and `ninja` then failed with
+  `unknown target 'skia_shim'`. The separators are escaped now, which is what
+  the release workflow never hit because it exports the variable instead of
+  passing `-D`.
+
 ### Added
 - **`std.ui.webview.WebView` embeds a page in the tree.** The widget is a hole
   in the display list, not a painter: it carries the source (a URL, a file path
