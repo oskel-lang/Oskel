@@ -1,117 +1,1457 @@
-// A gallery of the application widgets on one themed surface: `Select`,
-// `Spinner`, `TabView`, `Table`, `Breadcrumb`, a `ToastStack`, a `Tooltip` and a
-// `Modal` opened by the button. The window is dark on purpose, so the theme
-// coverage of the application widgets is visible in one screenshot.
+// The widget gallery: a sidebar of component names and, on the right, the
+// selected component in its different states. The tree is pure `std.ui`, so
+// the same program renders natively (SDL3 + Skia) and drives the browser
+// counterpart in `examples/ui/browser/gallery.oskl`.
 //
-//   python3 tools/capture_ui_screenshots.py --only gallery
-//   OSKEL_UI_LIBDIR=build-cmake/ui ./build-cmake/oskel examples/ui/gallery.oskl
+//   cmake -DTOOL_ARGS="--only gallery" -P tools/capture_ui_screenshots.cmake
+//   OSKEL_UI_LIBDIR=build/ui ./build/oskel examples/ui/gallery.oskl
+//   ./build/oskel examples/ui/gallery.oskl --dump
+//   ./build/oskel examples/ui/gallery.oskl --page Button
+//   ./build/oskel examples/ui/gallery.oskl --dump --page Button
 
+import std.datetime as dt;
 import std.json as json;
 import std.ui as ui;
+import std.ui.layout as layout;
 import std.ui.window as ui_window;
 
-const WIDTH = 640;
-const HEIGHT = 600;
+const WIDTH = 1180;
+const HEIGHT = 780;
+const SIDEBAR = 250;
 
-var theme = ui.darkTheme();
+let theme = ui.darkTheme();
+
+// The catalog: one entry per component, grouped the way a design system
+// documents them.
+let GROUPS = [
+{title: "Overview", items: ["Overview"]},
+{title: "Basic", items: [
+  "Text", "Button", "Link", "Icon", "IconButton", "Badge", "Avatar",
+  "Divider", "Card", "Chip", "Skeleton", "Spinner", "ProgressBar",
+  "EmptyState",
+  ]},
+{title: "Forms", items: [
+  "TextField", "SearchField", "PasswordField", "NumberField", "TagInput",
+  "OtpInput", "Checkbox", "Switch", "RadioGroup", "Slider", "DoubleSlider",
+  "Rating", "Select", "Combobox", "SegmentedControl", "ToggleButton",
+  "FormField",
+  ]},
+{title: "Navigation", items: [
+  "Tabs", "TabView", "Expander", "Accordion", "SplitButton", "Toolbar",
+  "StatusBar", "Breadcrumb", "Pagination", "Stepper", "MenuBar", "Menu",
+  ]},
+{title: "Data", items: [
+  "List", "Table", "TreeView", "TransferList", "Timeline", "Sparkline",
+  "Carousel", "Calendar", "DatePicker", "TimePicker", "ColorPicker",
+  "FilePicker", "CodeEditor", "Image",
+  ]},
+{title: "Feedback", items: [
+  "Alert", "Toast", "Tooltip", "Popover", "Modal", "Drawer",
+  "CommandPalette",
+  ]},
+];
+
+var NAV_LABELS = [];
+var NAV_PAGES = [];
+var NAV_HEADERS = [];
+
+var navList: any = nil;
+var content: any = nil;
+var contentScroll: any = nil;
+var navScroll: any = nil;
+var root: any = nil;
 var modal: any = nil;
-var dialogButton: any = nil;
+var popover: any = nil;
+var popoverAnchor: any = nil;
 
-fn openModal(): void {
+// Flattens the catalog into one list of rows. A group title is a disabled row,
+// which paints in the muted colour and reads as a section header, so the
+// sidebar stays one real `List` and a selection is a single index.
+for group in GROUPS {
+  NAV_HEADERS[len(NAV_HEADERS)] = len(NAV_LABELS);
+  NAV_LABELS[len(NAV_LABELS)] = group.title.upper();
+  NAV_PAGES[len(NAV_PAGES)] = "";
+  for item in group.items {
+    NAV_LABELS[len(NAV_LABELS)] = "  " + item;
+    NAV_PAGES[len(NAV_PAGES)] = item;
+  }
+}
+
+fn _navIndex(name: string): int {
+  var index = 0;
+  while (index < len(NAV_PAGES)) {
+    if (NAV_PAGES[index] == name) {
+      return index;
+    }
+    index = index + 1;
+  }
+  return -1;
+}
+
+// ---- Helpers shared by every page -----------------------------------------
+
+// The page title and its one-line description.
+fn _head(title: string, description: string): any {
+  return ui.Column(6, [
+  ui.Text(title, theme.fontHeading).withWeight(600),
+  ui.Text(description, theme.fontBody).withColor(theme.muted).withWrap(),
+  ]);
+}
+
+fn _caption(label: string): any {
+  return ui.Text(label, theme.fontSmall).withColor(theme.muted);
+}
+
+// One labelled state in a fixed-width card. The card is a flex item, so a row
+// of them wraps instead of squeezing the widgets.
+fn _stateWidth(label: string, node: any, width: int): any {
+  return ui.Panel(theme.surface, 14, ui.Column(10, [
+  _caption(label),
+  node,
+  ])).withRadius(theme.radiusLarge).withFlex(0, 0, width);
+}
+
+fn _state(label: string, node: any): any {
+  return _stateWidth(label, node, 226);
+}
+
+// A full-width card for a widget that needs the room (a table, an editor).
+fn _wide(label: string, node: any): any {
+  return ui.Panel(theme.surface, 16, ui.Column(12, [
+  _caption(label),
+  node,
+  ])).withRadius(theme.radiusLarge).withFlex(1, 1, 460);
+}
+
+fn _cards(cards: array): any {
+  return ui.FlexLayout(layout.Direction.ROW, cards).withGap(14)
+  .withWrap(true).withAlign(layout.Align.START);
+}
+
+// Keeps a compact widget at its natural width inside a card.
+fn _fit(node: any): any {
+  return ui.Row(0, [node]);
+}
+
+fn _stat(value: string, label: string): any {
+  return ui.Panel(theme.surface, 14, ui.Column(2, [
+  ui.Text(value, 22).withWeight(700),
+  _caption(label),
+  ])).withRadius(theme.radiusLarge).withFlex(0, 0, 150);
+}
+
+// ---- Overview --------------------------------------------------------------
+
+fn _overviewPage(): array {
+  let table = ui.Table(["Name", "Status", "Owner"], [
+  ["Design tokens", "Ready", "Ana"],
+  ["Screenshot pass", "Review", "Luis"],
+  ["Dark mode", "Ready", "Mia"],
+  ["Release notes", "Draft", "Luis"],
+  ]).withColumnWeights([3, 2, 2]).withSelectable(true);
+  table.preferredWidth = 520;
+  return [
+  _head("Application widgets",
+  "The application widgets of std.ui on one themed surface. Pick a widget"
+  + " in the sidebar to see it in its different states."),
+  _cards([
+  _stat(str(len(NAV_PAGES) - len(GROUPS)), "components"),
+  _stat("3", "engines"),
+  _stat("1", "theme"),
+  ]),
+  _wide("Sidebar and content",
+  ui.Column(14, [
+  ui.Row(10, [
+  ui.Button("Open dialog", () => _openModal()),
+  ui.Badge("LIVE").withStyle(theme.accentSoft, theme.accent),
+  ui.Spinner().withSize(18),
+  ui.Text("Syncing", theme.fontSmall).withColor(theme.muted),
+  ]),
+  ui.Text("The tree is plain Oskel values, so the same source renders with"
+  + " Skia natively and on a browser canvas.", theme.fontBody)
+  .withColor(theme.muted).withWrap(),
+  table,
+  ])),
+  ];
+}
+
+// ---- Basic -----------------------------------------------------------------
+
+fn _textPage(): array {
+  return [
+  _head("Text", "Sizes, colours, weights, tracking and wrapping."),
+  _cards([
+  _state("Heading", ui.Text("Build with Oskel", 26).withWeight(600)),
+  _state("Body", ui.Text("Every control is a plain value in the tree.", 14)),
+  _state("Muted", ui.Text("Secondary information", 14)
+  .withColor(theme.muted)),
+  _state("Semibold", ui.Text("Semibold label", 16).withWeight(600)),
+  _state("Tracking", ui.Text("OVERLINE", 12).withLetterSpacing(3)),
+  _state("Wrapped", ui.Text("A long line wraps inside the width of its card.",
+  13).withWrap()),
+  ]),
+  ];
+}
+
+fn _buttonPage(): array {
+  let hover = ui.Button("Hover", () => nil);
+  hover.hover = true;
+  let pressed = ui.Button("Pressed", () => nil);
+  pressed.pressed = true;
+  return [
+  _head("Button", "A primary action, with hover, pressed and disabled states."),
+  _cards([
+  _state("Primary", _fit(ui.Button("Save changes", () => nil))),
+  _state("Secondary", _fit(ui.Button("Cancel", () => nil)
+  .withStyle(theme.surfaceAlt, theme.text))),
+  _state("Hover", _fit(hover)),
+  _state("Pressed", _fit(pressed)),
+  _state("Disabled", _fit(ui.Button("Unavailable", () => nil)
+  .withDisabled(true))),
+  _state("With icon", _fit(ui.Button("New file", () => nil)
+  .withIcon("plus"))),
+  ]),
+  ];
+}
+
+fn _linkPage(): array {
+  return [
+  _head("Link", "An inline action that reads as part of the text."),
+  _cards([
+  _state("Default", _fit(ui.Link("Read the documentation", () => nil))),
+  _state("No underline", _fit(ui.Link("Subtle link", () => nil)
+  .withUnderline(false))),
+  _state("Disabled", _fit(ui.Link("Unavailable", () => nil)
+  .withDisabled(true))),
+  ]),
+  ];
+}
+
+fn _iconPage(): array {
+  let glyphs = ui.Row(16, [
+  ui.Icon("check").withSize(20).withColor(theme.success),
+  ui.Icon("plus").withSize(20).withColor(theme.accent),
+  ui.Icon("minus").withSize(20).withColor(theme.muted),
+  ui.Icon("x").withSize(20).withColor(theme.danger),
+  ui.Icon("chevron-down").withSize(20),
+  ui.Icon("arrow-right").withSize(20).withColor(theme.warning),
+  ]);
+  return [
+  _head("Icon", "Stroke glyphs for the small marks a control needs."),
+  _cards([
+  _state("Glyphs", glyphs),
+  _state("Sizes", ui.Row(12, [
+  ui.Icon("check").withSize(12),
+  ui.Icon("check").withSize(20),
+  ui.Icon("check").withSize(28),
+  ])),
+  ]),
+  ];
+}
+
+fn _iconButtonPage(): array {
+  let hover = ui.IconButton("plus", () => nil);
+  hover.hover = true;
+  return [
+  _head("IconButton", "A square button whose whole label is an icon."),
+  _cards([
+  _state("Default", _fit(ui.IconButton("plus", () => nil))),
+  _state("Hover", _fit(hover)),
+  _state("Disabled", _fit(ui.IconButton("x", () => nil)
+  .withDisabled(true))),
+  ]),
+  ];
+}
+
+fn _badgePage(): array {
+  return [
+  _head("Badge", "A small label for a count or a state."),
+  _cards([
+  _state("Neutral", _fit(ui.Badge("DEFAULT"))),
+  _state("Accent", _fit(ui.Badge("NEW").withStyle(theme.accent, theme.onAccent))),
+  _state("Success", _fit(ui.Badge("READY")
+  .withStyle(theme.successSoft, theme.success))),
+  _state("Warning", _fit(ui.Badge("REVIEW")
+  .withStyle(theme.warningSoft, theme.warning))),
+  _state("Danger", _fit(ui.Badge("FAILED")
+  .withStyle(theme.dangerSoft, theme.danger))),
+  ]),
+  ];
+}
+
+fn _avatarPage(): array {
+  return [
+  _head("Avatar", "Initials in a round surface."),
+  _cards([
+  _state("Sizes", ui.Row(12, [
+  ui.Avatar("AL").withSize(28),
+  ui.Avatar("MK").withSize(40),
+  ui.Avatar("YS").withSize(56),
+  ])),
+  _state("Colours", ui.Row(12, [
+  ui.Avatar("AL").withSize(40)
+  .withStyle(theme.accentSoft, theme.accent),
+  ui.Avatar("MK").withSize(40)
+  .withStyle(theme.successSoft, theme.success),
+  ui.Avatar("YS").withSize(40)
+  .withStyle(theme.warningSoft, theme.warning),
+  ])),
+  ]),
+  ];
+}
+
+fn _dividerPage(): array {
+  return [
+  _head("Divider", "A thin rule that separates two regions."),
+  _cards([
+  _state("Horizontal", ui.Column(8, [
+  ui.Text("Above", 12).withColor(theme.muted),
+  ui.Divider(),
+  ui.Text("Below", 12).withColor(theme.muted),
+  ])),
+  _state("Vertical", ui.Row(10, [
+  ui.Text("Left", 12).withColor(theme.muted),
+  ui.Divider().withVertical(true),
+  ui.Text("Right", 12).withColor(theme.muted),
+  ])),
+  ]),
+  ];
+}
+
+fn _cardPage(): array {
+  let card = ui.Card("Project settings",
+  ui.Column(8, [
+  ui.Text("Theme, language and updates.", 13).withColor(theme.muted),
+  ui.Button("Manage", () => nil).withStyle(theme.accent, theme.onAccent),
+  ])).withPadding(14).withShadow(0x66000000, 18, 6);
+  let flat = ui.Card("Without elevation",
+  ui.Text("A card is a titled surface around one child.", 13)
+  .withColor(theme.muted)).withPadding(14)
+  .withShadow(0, 0, 0);
+  return [
+  _head("Card", "A titled, bordered surface for a group of controls."),
+  _wide("Elevated and flat", ui.Column(14, [card, flat])),
+  ];
+}
+
+fn _chipPage(): array {
+  let hover = ui.Chip("Hover", false, (selected: bool) => nil);
+  hover.hover = true;
+  return [
+  _head("Chip", "A compact toggle label for filters and tags."),
+  _cards([
+  _state("Unselected", _fit(ui.Chip("Design", false,
+  (selected: bool) => nil))),
+  _state("Selected", _fit(ui.Chip("Design", true,
+  (selected: bool) => nil))),
+  _state("Hover", _fit(hover)),
+  _state("Disabled", _fit(ui.Chip("Locked", false,
+  (selected: bool) => nil).withDisabled(true))),
+  ]),
+  ];
+}
+
+fn _skeletonPage(): array {
+  return [
+  _head("Skeleton", "A placeholder block for content still loading."),
+  _cards([
+  _state("Text lines", ui.Column(8, [
+  ui.Skeleton(180, 12),
+  ui.Skeleton(150, 12),
+  ui.Skeleton(110, 12),
+  ])),
+  _state("Media row", ui.Row(10, [
+  ui.Skeleton(48, 48).withRadius(24),
+  ui.Column(8, [
+  ui.Skeleton(120, 12),
+  ui.Skeleton(80, 12),
+  ]),
+  ])),
+  ]),
+  ];
+}
+
+fn _spinnerPage(): array {
+  return [
+  _head("Spinner", "Three dots that advance while work is in flight."),
+  _cards([
+  _state("Small", _fit(ui.Spinner().withSize(18))),
+  _state("Medium", _fit(ui.Spinner().withSize(28))),
+  _state("Large", _fit(ui.Spinner().withSize(40)
+  .withStyle(theme.success, theme.border))),
+  ]),
+  ];
+}
+
+fn _progressPage(): array {
+  return [
+  _head("ProgressBar", "A determinate bar, its label, and the loading mode."),
+  _cards([
+  _state("Quarter", ui.ProgressBar(1, 4).withSize(180, 8)),
+  _state("Sixty percent", ui.ProgressBar(60, 100).withSize(180, 8)),
+  _state("With label", ui.ProgressBar(3, 4).withSize(180, 8)
+  .withLabel(true)),
+  _state("Indeterminate", ui.ProgressBar(0, 100).withSize(180, 8)
+  .withIndeterminate(true)),
+  ]),
+  ];
+}
+
+fn _emptyStatePage(): array {
+  return [
+  _head("EmptyState", "A heading, an explanation and an optional action."),
+  _wide("With an action", ui.EmptyState("No projects yet",
+  "Create a project to get started.",
+  _fit(ui.Button("Create project", () => nil)))),
+  _wide("Without an action", ui.EmptyState("No results",
+  "Try a different filter.", nil)),
+  ];
+}
+
+// ---- Forms -----------------------------------------------------------------
+
+fn _textFieldPage(): array {
+  return [
+  _head("TextField", "A single-line text entry with caret, selection and undo."),
+  _cards([
+  _state("Placeholder", ui.TextField("", "you@example.com",
+  (value: string) => nil)),
+  _state("With value", ui.TextField("Ada Lovelace", "Your name",
+  (value: string) => nil)),
+  _state("Disabled", ui.TextField("Locked", "",
+  (value: string) => nil).withDisabled(true)),
+  ]),
+  ];
+}
+
+fn _searchFieldPage(): array {
+  return [
+  _head("SearchField", "A text entry with a clear control and a search callback."),
+  _cards([
+  _state("Empty", ui.SearchField("", "Search components",
+  (value: string) => nil).withSearch((query: string) => nil)),
+  _state("With a query", ui.SearchField("table", "Search components",
+  (value: string) => nil).withSearch((query: string) => nil)),
+  ]),
+  ];
+}
+
+fn _passwordFieldPage(): array {
+  return [
+  _head("PasswordField", "A masked entry whose reveal control shows the text."),
+  _cards([
+  _state("Masked", ui.PasswordField("correct horse", "Password",
+  (value: string) => nil)),
+  _state("Revealed", ui.PasswordField("correct horse", "Password",
+  (value: string) => nil).withReveal(true)),
+  ]),
+  ];
+}
+
+fn _numberFieldPage(): array {
+  return [
+  _head("NumberField", "An integer entry with minus and plus controls."),
+  _cards([
+  _state("Value", ui.NumberField(8, 1, 12, 1, (value: int) => nil)),
+  _state("Disabled", ui.NumberField(4, 1, 12, 1,
+  (value: int) => nil).withDisabled(true)),
+  ]),
+  ];
+}
+
+fn _tagInputPage(): array {
+  return [
+  _head("TagInput", "A row of removable tags over a text entry."),
+  _wide("Tags", ui.TagInput(["design", "ui", "oskel"], "Add tag",
+  (tags: array) => nil)),
+  ];
+}
+
+fn _otpInputPage(): array {
+  let partial = ui.OtpInput(4, (code: string) => nil);
+  _ = partial.setCode("12");
+  let complete = ui.OtpInput(4, (code: string) => nil);
+  _ = complete.setCode("1234");
+  return [
+  _head("OtpInput", "A fixed-length code drawn as one box per digit."),
+  _cards([
+  _state("Partial", partial),
+  _state("Complete", complete),
+  ]),
+  ];
+}
+
+fn _checkboxPage(): array {
+  return [
+  _head("Checkbox", "A binary choice with a label."),
+  _cards([
+  _state("Unchecked", _fit(ui.Checkbox("Remember me", false,
+  (checked: bool) => nil))),
+  _state("Checked", _fit(ui.Checkbox("Remember me", true,
+  (checked: bool) => nil))),
+  _state("Disabled", _fit(ui.Checkbox("Remember me", true,
+  (checked: bool) => nil).withDisabled(true))),
+  ]),
+  ];
+}
+
+fn _switchPage(): array {
+  return [
+  _head("Switch", "A binary setting that applies immediately."),
+  _cards([
+  _state("Off", _fit(ui.Switch("Auto-save", false,
+  (checked: bool) => nil))),
+  _state("On", _fit(ui.Switch("Auto-save", true,
+  (checked: bool) => nil))),
+  _state("Disabled", _fit(ui.Switch("Auto-save", true,
+  (checked: bool) => nil).withDisabled(true))),
+  ]),
+  ];
+}
+
+fn _radioGroupPage(): array {
+  let styled = ui.RadioGroup(["Compact", "Comfortable", "Spacious"], 1,
+  (index: int) => nil).withDisabledItem(2, true);
+  return [
+  _head("RadioGroup", "A vertical group that keeps exactly one option selected."),
+  _cards([
+  _state("Selected", ui.RadioGroup(["Compact", "Comfortable", "Spacious"],
+  1, (index: int) => nil)),
+  _state("Disabled option", styled),
+  ]),
+  ];
+}
+
+fn _sliderPage(): array {
+  return [
+  _head("Slider", "An integer slider with hover, ticks and disabled states."),
+  _cards([
+  _state("Value", ui.Slider(0, 100, 64, (value: int) => nil)),
+  _state("Ticks", ui.Slider(0, 100, 25, (value: int) => nil)
+  .withTicks(5)),
+  _state("Disabled", ui.Slider(0, 100, 80, (value: int) => nil)
+  .withDisabled(true)),
+  ]),
+  ];
+}
+
+fn _doubleSliderPage(): array {
+  return [
+  _head("DoubleSlider", "A slider over continuous values."),
+  _cards([
+  _state("Value", ui.DoubleSlider(0.0, 1.0, 0.35,
+  (value: double) => nil).withStep(0.05)),
+  _state("Ticks", ui.DoubleSlider(0.0, 1.0, 0.75,
+  (value: double) => nil).withTicks(0.25)),
+  ]),
+  ];
+}
+
+fn _ratingPage(): array {
+  return [
+  _head("Rating", "A row of stars that reports the chosen score."),
+  _cards([
+  _state("Three of five", _fit(ui.Rating(3, 5, (value: int) => nil))),
+  _state("Five of five", _fit(ui.Rating(5, 5, (value: int) => nil)
+  .withSize(24))),
+  _state("Empty", _fit(ui.Rating(0, 5, (value: int) => nil))),
+  ]),
+  ];
+}
+
+fn _selectPage(): array {
+  let expanded = ui.Select(["Design system", "Marketing site", "Docs"], 0,
+  (index: int) => nil);
+  expanded.expanded = true;
+  let multiple = ui.Select(["Read", "Write", "Admin"], -1,
+  (index: int) => nil).withMultiple((indexes: array) => nil);
+  multiple.selectedItems = [0, 2];
+  multiple.expanded = true;
+  return [
+  _head("Select", "A compact selector, with single, open and multiple states."),
+  _cards([
+  _state("Collapsed", ui.Select(["All items", "Ready", "Review"], 1,
+  (index: int) => nil)),
+  _state("Expanded", expanded),
+  _state("Multiple", multiple),
+  ]),
+  ];
+}
+
+fn _comboboxPage(): array {
+  let closed = ui.Combobox("Ap", ["Apple", "Apricot", "Banana"],
+  "Search fruit", (value: string) => nil);
+  let open = ui.Combobox("Ap", ["Apple", "Apricot", "Banana"],
+  "Search fruit", (value: string) => nil);
+  _ = open.activate();
+  return [
+  _head("Combobox", "A text entry that filters a list of options as you type."),
+  _cards([
+  _state("Collapsed", closed),
+  _state("Expanded", open),
+  ]),
+  ];
+}
+
+fn _segmentedPage(): array {
+  return [
+  _head("SegmentedControl", "A compact exclusive choice between views."),
+  _cards([
+  _state("Selected", _fit(ui.SegmentedControl(["Day", "Week", "Month"], 1,
+  (index: int) => nil))),
+  _state("Disabled", _fit(ui.SegmentedControl(["Day", "Week"], 0,
+  (index: int) => nil).withDisabled(true))),
+  ]),
+  ];
+}
+
+fn _togglePage(): array {
+  return [
+  _head("ToggleButton", "A button that stays pressed until it is toggled off."),
+  _cards([
+  _state("Off", _fit(ui.ToggleButton("Bold", false,
+  (checked: bool) => nil))),
+  _state("On", _fit(ui.ToggleButton("Bold", true,
+  (checked: bool) => nil))),
+  _state("Disabled", _fit(ui.ToggleButton("Bold", true,
+  (checked: bool) => nil).withDisabled(true))),
+  ]),
+  ];
+}
+
+fn _formFieldPage(): array {
+  let required = ui.FormField("Workspace",
+  ui.TextField("", "Choose a workspace", (value: string) => nil))
+  .withLabelColor(theme.muted).withRequired(true)
+  .withHelp("The workspace owns this component.");
+  let invalid = ui.FormField("Balance",
+  ui.DoubleSlider(0.0, 1.0, 0.0, (value: double) => nil))
+  .withLabelColor(theme.muted).withError("Balance must be positive.");
+  return [
+  _head("FormField", "A label, a control, a hint and a validation message."),
+  _wide("Required with a hint", required),
+  _wide("Validation error", invalid),
+  ];
+}
+
+// ---- Navigation ------------------------------------------------------------
+
+fn _tabsPage(): array {
+  return [
+  _head("Tabs", "A horizontal header that selects one view."),
+  _cards([
+  _state("Selected", _fit(ui.Tabs(["Overview", "Activity", "Settings"], 0,
+  (index: int) => nil))),
+  _state("Disabled tab", _fit(ui.Tabs(["Overview", "Activity"], 1,
+  (index: int) => nil).withDisabledItem(1, true))),
+  ]),
+  ];
+}
+
+fn _tabViewPage(): array {
+  let view = ui.TabView(["Overview", "Activity"], [
+  ui.Text("Deploys, checks and the current branch.", 13)
+  .withColor(theme.muted),
+  ui.Text("Two reviews are waiting.", 13).withColor(theme.muted),
+  ], 0, (index: int) => nil);
+  return [
+  _head("TabView", "A tab header and the body of the selected tab."),
+  _wide("Two tabs", view),
+  ];
+}
+
+fn _expanderPage(): array {
+  return [
+  _head("Expander", "A single disclosure that shows or hides its child."),
+  _cards([
+  _state("Expanded", ui.Expander("Advanced options", true,
+  ui.Text("Cache size, diagnostics and logs.", 13)
+  .withColor(theme.muted))),
+  _state("Collapsed", ui.Expander("Advanced options", false,
+  ui.Text("Cache size, diagnostics and logs.", 13))),
+  _state("Disabled", ui.Expander("Advanced options", true,
+  ui.Text("Locked.", 13)).withDisabled(true)),
+  ]),
+  ];
+}
+
+fn _accordionPage(): array {
+  let accordion = ui.Accordion([
+  {title: "General", child: ui.Text("Theme, language and updates.", 13)
+    .withColor(theme.muted)},
+  {title: "Advanced", child: ui.Text("Cache, diagnostics and logs.", 13)
+    .withColor(theme.muted)},
+  {title: "About", child: ui.Text("Oskel widget gallery.", 13)
+    .withColor(theme.muted)},
+  ], [0], (open: array) => nil).withMultiple(true);
+  return [
+  _head("Accordion", "Collapsible sections that can open independently."),
+  _wide("Multiple sections", accordion),
+  ];
+}
+
+fn _splitButtonPage(): array {
+  return [
+  _head("SplitButton", "A primary action with a menu of alternatives."),
+  _cards([
+  _state("Default", _fit(ui.SplitButton("Deploy", () => nil,
+  ["Deploy to staging", "Deploy to production"],
+  (index: int) => nil))),
+  _state("Disabled", _fit(ui.SplitButton("Deploy", () => nil,
+  ["Deploy to staging"], (index: int) => nil).withDisabled(true))),
+  ]),
+  ];
+}
+
+fn _toolbarPage(): array {
+  let toolbar = ui.Toolbar([
+  ui.IconButton("plus", () => nil),
+  ui.IconButton("minus", () => nil),
+  ui.Divider().withVertical(true),
+  ui.Text("main.oskl", 13).withColor(theme.muted),
+  ui.Spacer(1),
+  ui.Button("Run", () => nil),
+  ]).withHeight(44).withPadding(10);
+  return [
+  _head("Toolbar", "A compact horizontal strip of related actions."),
+  _wide("File actions", toolbar),
+  ];
+}
+
+fn _statusBarPage(): array {
+  let bar = ui.StatusBar([
+  ui.Text("Ready", 12).withColor(theme.muted),
+  ui.Icon("*").withSize(9).withColor(theme.success),
+  ui.Text("3 files changed", 12).withColor(theme.muted),
+  ]).withHeight(28);
+  return [
+  _head("StatusBar", "A quiet strip of state at the edge of a region."),
+  _wide("Status", bar),
+  ];
+}
+
+fn _breadcrumbPage(): array {
+  return [
+  _head("Breadcrumb", "The path to the current view."),
+  _cards([
+  _state("Path", ui.Breadcrumb(["Workspace", "Components", "Gallery"], 2,
+  (index: int) => nil)),
+  _state("With a bridge", ui.Breadcrumb(["Root", "Design", "Tokens"], 1,
+  (index: int) => nil).withSeparator("/")),
+  ]),
+  ];
+}
+
+fn _paginationPage(): array {
+  return [
+  _head("Pagination", "Page numbers with previous and next controls."),
+  _cards([
+  _state("Middle page", _fit(ui.Pagination(3, 8, (page: int) => nil))),
+  _state("Disabled", _fit(ui.Pagination(1, 4, (page: int) => nil)
+  .withDisabled(true))),
+  ]),
+  ];
+}
+
+fn _stepperPage(): array {
+  return [
+  _head("Stepper", "A bounded number with decrement and increment controls."),
+  _cards([
+  _state("Value", _fit(ui.Stepper(3, 1, 12, 1, (value: int) => nil))),
+  _state("At the maximum", _fit(ui.Stepper(12, 1, 12, 1,
+  (value: int) => nil))),
+  ]),
+  ];
+}
+
+fn _menuBarPage(): array {
+  let bar = ui.MenuBar(["File", "Edit", "View"], [
+  ui.Menu(["New file", "Open...", "Save"], (index: int) => nil),
+  ui.Menu(["Undo", "Redo"], (index: int) => nil),
+  ui.Menu(["Zoom in", "Zoom out"], (index: int) => nil),
+  ]);
+  return [
+  _head("MenuBar", "Top-level menus that own their popups."),
+  _wide("Three menus", bar),
+  ];
+}
+
+fn _menuPage(): array {
+  let menu = ui.Menu(["New file", "Open...", "Save", "Close"],
+  (index: int) => nil);
+  let items = ui.Menu(["Rename", "Duplicate", "Delete"],
+  (index: int) => nil);
+  _ = items.withCheckedItem(1, true);
+  return [
+  _head("Menu", "A vertical list of actions with an optional checked entry."),
+  _cards([
+  _state("Actions", menu),
+  _state("Checked", items),
+  ]),
+  ];
+}
+
+// ---- Data ------------------------------------------------------------------
+
+fn _listPage(): array {
+  return [
+  _head("List", "A vertical list of strings with selection and disabled rows."),
+  _cards([
+  _state("Selected", ui.List(["Design tokens", "Screenshot pass", "Dark mode",
+  "Release notes"], 1, (index: int) => nil).withRowHeight(30)),
+  _state("Disabled row", ui.List(["Ready", "Review", "Blocked"], 0,
+  (index: int) => nil).withRowHeight(30).withDisabledItem(2, true)),
+  ]),
+  ];
+}
+
+fn _tablePage(): array {
+  let table = ui.Table(["Name", "Status", "Owner", "Updated"], [
+  ["Design tokens", "Ready", "Ana", "2026-12-01"],
+  ["Screenshot pass", "Review", "Luis", "2026-12-04"],
+  ["Dark mode", "Ready", "Mia", "2026-12-08"],
+  ["Theme audit", "Ready", "Ana", "2026-12-11"],
+  ["Release notes", "Draft", "Luis", "2026-12-18"],
+  ]).withColumnWeights([4, 2, 2, 3]).withSelectable(true)
+  .withStickyHeader(true);
+  table.preferredWidth = 700;
+  return [
+  _head("Table", "Columns and rows, with a selectable row and a sticky header."),
+  _wide("Five rows", table),
+  ];
+}
+
+fn _treePage(): array {
+  let tree = ui.TreeView([
+  {label: "src", expanded: true, children: [
+    {label: "main.oskl"},
+    {label: "ui.oskl"},
+    {label: "widgets", expanded: true, children: [
+      {label: "Button.oskl"},
+      {label: "TreeView.oskl"},
+      ]},
+    ]},
+  {label: "README.md"},
+  ], (node: any) => nil).withPreferredWidth(280).withRowHeight(26);
+  return [
+  _head("TreeView", "A hierarchical list whose branches expand in place."),
+  _wide("An expanded project", tree),
+  ];
+}
+
+fn _transferPage(): array {
+  let transfer = ui.TransferList(["Alpha", "Beta", "Gamma", "Delta"],
+  (items: array) => nil).withTitles("Available", "Selected")
+  .withListWidth(200);
+  return [
+  _head("TransferList", "Two lists and the buttons that move items between them."),
+  _wide("Available and selected", transfer),
+  ];
+}
+
+fn _timelinePage(): array {
+  let timeline = ui.Timeline([
+  {title: "Build", description: "Static image ready", time: "09:12",
+    status: "done"},
+  {title: "Test", description: "Running the full suite", time: "09:18",
+    status: "active"},
+  {title: "Publish", description: "Waiting for the tag", time: "09:24",
+    status: "pending"},
+  ]);
+  return [
+  _head("Timeline", "Ordered events with a status and a time."),
+  _wide("A release", timeline),
+  ];
+}
+
+fn _sparklinePage(): array {
+  return [
+  _head("Sparkline", "A small trend line for a value that moves."),
+  _cards([
+  _state("Line", _fit(ui.Sparkline([3, 5, 4, 8, 6, 9, 7], 200, 56))),
+  _state("Bars", _fit(ui.Sparkline([3, 5, 4, 8, 6, 9, 7], 200, 56)
+  .withBars(true))),
+  ]),
+  ];
+}
+
+fn _carouselPage(): array {
+  let carousel = ui.Carousel([
+  ui.Panel(theme.accentSoft, 18, ui.Text("Design tokens", 18)
+  .withColor(theme.text)),
+  ui.Panel(theme.successSoft, 18, ui.Text("Screenshots", 18)
+  .withColor(theme.text)),
+  ui.Panel(theme.warningSoft, 18, ui.Text("Release notes", 18)
+  .withColor(theme.text)),
+  ], (index: int) => nil);
+  return [
+  _head("Carousel", "One slide at a time with previous and next controls."),
+  _wide("Three slides", carousel),
+  ];
+}
+
+fn _calendarPage(): array {
+  return [
+  _head("Calendar", "A month grid with a selected day."),
+  _cards([
+  _stateWidth("December 2026", ui.Calendar(2026, 12, 7,
+  (date: any) => nil).withSize(34), 320),
+  ]),
+  ];
+}
+
+fn _datePickerPage(): array {
+  return [
+  _head("DatePicker", "A calendar that reports the chosen date."),
+  _cards([
+  _stateWidth("A chosen day", ui.DatePicker(dt.date(2026, 12, 24),
+  (date: any) => nil).withSize(30), 320),
+  ]),
+  ];
+}
+
+fn _timePickerPage(): array {
+  return [
+  _head("TimePicker", "An entry that edits an hour and a minute."),
+  _cards([
+  _state("A chosen time", ui.TimePicker("09:30", (value: string) => nil)),
+  _state("Another time", ui.TimePicker("18:45", (value: string) => nil)),
+  ]),
+  ];
+}
+
+fn _colorPickerPage(): array {
+  return [
+  _head("ColorPicker", "A grid of swatches with one selected."),
+  _wide("Palette", ui.ColorPicker(2, (color: int) => nil).withColumns(8)),
+  ];
+}
+
+fn _filePickerPage(): array {
+  let files = ui.FilePicker([
+  {name: "src", dir: true},
+  {name: "README.md", dir: false, size: "1.2 KB"},
+  {name: "main.oskl", dir: false, size: "3.4 KB"},
+  {name: "oskel.toml", dir: false, size: "312 B"},
+  ], 1, (index: int) => nil, (index: int) => nil).withPath("project/");
+  return [
+  _head("FilePicker", "A file browser with directories, sizes and a path."),
+  _wide("A project root", files),
+  ];
+}
+
+fn _codeEditorPage(): array {
+  let editor = ui.CodeEditor(
+  "import std.ui as ui;\n\nfn main() {\n  let root = ui.Window(\"Demo\", 320, 200,\n    ui.Text(\"Hello\", 18));\n  ui.layout(root, 320, 200);\n}",
+  "Write code", (text: string) => nil).withRows(8)
+  .withPreferredWidth(560).withLanguage("oskel");
+  return [
+  _head("CodeEditor", "A line-numbered text editor with a language label."),
+  _wide("An Oskel snippet", editor),
+  ];
+}
+
+fn _imagePage(): array {
+  let image = ui.Image("preview.png", 220, 160).withFit("cover")
+  .withPlaceholder("preview.png", theme.border, theme.muted);
+  return [
+  _head("Image", "A bitmap whose box is reserved before it loads."),
+  _cards([
+  _state("Placeholder", _fit(image)),
+  ]),
+  ];
+}
+
+// ---- Feedback --------------------------------------------------------------
+
+fn _alertPage(): array {
+  return [
+  _head("Alert", "A message banner in the four semantic colours."),
+  _cards([
+  _stateWidth("Info", ui.Alert("A new version is available.", nil)
+  .withTitle("Update"), 340),
+  _stateWidth("Success", ui.Alert("Your workspace is up to date.", nil)
+  .withTitle("All good").withKind("success"), 340),
+  _stateWidth("Warning", ui.Alert("Two checks are taking longer.", nil)
+  .withTitle("Slow build").withKind("warning"), 340),
+  _stateWidth("Error", ui.Alert("The deploy did not finish.", nil)
+  .withTitle("Failed").withKind("error"), 340),
+  ]),
+  ];
+}
+
+fn _toastPage(): array {
+  return [
+  _head("Toast", "A short-lived notification in the semantic colours."),
+  _cards([
+  _stateWidth("Success", ui.Toast("All changes saved", "success", nil),
+  340),
+  _stateWidth("Info", ui.Toast("3 files updated", "info", nil), 340),
+  _stateWidth("Error", ui.Toast("Upload failed", "error", nil), 340),
+  ]),
+  ];
+}
+
+fn _tooltipPage(): array {
+  let tooltip = ui.Tooltip("Opens a themed dialog").show();
+  return [
+  _head("Tooltip", "A hint that appears next to the control it explains."),
+  _cards([
+  _state("Shown", _fit(tooltip)),
+  _state("Longer text", _fit(ui.Tooltip(
+  "Deploys the current branch").show())),
+  ]),
+  ];
+}
+
+fn _popoverPage(): array {
+  popoverAnchor = ui.Button("Show popover", () => _showPopover());
+  return [
+  _head("Popover", "A floating surface anchored to a control or a rectangle."),
+  _wide("Anchored surface", ui.Column(12, [
+  ui.Text("The popover opens below its anchor and flips when it runs out of"
+  + " room.", theme.fontBody).withColor(theme.muted).withWrap(),
+  ui.Row(8, [popoverAnchor]),
+  ])),
+  ];
+}
+
+fn _modalPage(): array {
+  return [
+  _head("Modal", "A dialog over a scrim that traps focus until it closes."),
+  _wide("Open the dialog", ui.Column(12, [
+  ui.Text("The modal covers the window and closes from its X, its Cancel"
+  + " button, Escape or a click on the scrim.", theme.fontBody)
+  .withColor(theme.muted).withWrap(),
+  ui.Row(8, [ui.Button("Open dialog", () => _openModal())]),
+  ])),
+  ];
+}
+
+fn _drawerPage(): array {
+  let drawer = ui.Drawer(ui.Column(10, [
+  ui.Text("Navigation", 16).withWeight(600),
+  ui.Text("Overview", 13).withColor(theme.muted),
+  ui.Text("Reports", 13).withColor(theme.muted),
+  ui.Text("Settings", 13).withColor(theme.muted),
+  ]), "right", 190, () => nil).withPadding(14);
+  _ = drawer.show();
+  let behind = ui.Panel(theme.surfaceAlt, 18, ui.Column(8, [
+  ui.Text("Content behind the drawer", 14),
+  ui.Text("The sheet slides over this region.", 12)
+  .withColor(theme.muted),
+  ]));
+  let preview = ui.StackLayout([behind, drawer]);
+  return [
+  _head("Drawer", "A side sheet over the content it belongs to."),
+  _wide("Right drawer", ui.Panel(theme.surfaceAlt, 0, preview)
+  .withSize(560, 260)),
+  ];
+}
+
+fn _palettePage(): array {
+  let palette = ui.CommandPalette([
+  {label: "Open file", hint: "Ctrl+O"},
+  {label: "Toggle theme", hint: "Ctrl+T"},
+  {label: "Run tests", hint: "Ctrl+R"},
+  ], (command: any) => nil).withWidth(380).withMaxRows(3);
+  _ = palette.show();
+  let behind = ui.Panel(theme.surfaceAlt, 18, ui.Column(8, [
+  ui.Text("The editor underneath", 14),
+  ui.Text("The palette dims the view while it is open.", 12)
+  .withColor(theme.muted),
+  ]));
+  let preview = ui.StackLayout([behind, palette]);
+  return [
+  _head("CommandPalette", "A searchable command sheet over the viewport."),
+  _wide("Three commands", ui.Panel(theme.surfaceAlt, 0, preview)
+  .withSize(560, 300)),
+  ];
+}
+
+// ---- Routing ---------------------------------------------------------------
+
+fn _page(name: string): array {
+  if (name == "Text") {
+    return _textPage();
+  }
+  if (name == "Button") {
+    return _buttonPage();
+  }
+  if (name == "Link") {
+    return _linkPage();
+  }
+  if (name == "Icon") {
+    return _iconPage();
+  }
+  if (name == "IconButton") {
+    return _iconButtonPage();
+  }
+  if (name == "Badge") {
+    return _badgePage();
+  }
+  if (name == "Avatar") {
+    return _avatarPage();
+  }
+  if (name == "Divider") {
+    return _dividerPage();
+  }
+  if (name == "Card") {
+    return _cardPage();
+  }
+  if (name == "Chip") {
+    return _chipPage();
+  }
+  if (name == "Skeleton") {
+    return _skeletonPage();
+  }
+  if (name == "Spinner") {
+    return _spinnerPage();
+  }
+  if (name == "ProgressBar") {
+    return _progressPage();
+  }
+  if (name == "EmptyState") {
+    return _emptyStatePage();
+  }
+  if (name == "TextField") {
+    return _textFieldPage();
+  }
+  if (name == "SearchField") {
+    return _searchFieldPage();
+  }
+  if (name == "PasswordField") {
+    return _passwordFieldPage();
+  }
+  if (name == "NumberField") {
+    return _numberFieldPage();
+  }
+  if (name == "TagInput") {
+    return _tagInputPage();
+  }
+  if (name == "OtpInput") {
+    return _otpInputPage();
+  }
+  if (name == "Checkbox") {
+    return _checkboxPage();
+  }
+  if (name == "Switch") {
+    return _switchPage();
+  }
+  if (name == "RadioGroup") {
+    return _radioGroupPage();
+  }
+  if (name == "Slider") {
+    return _sliderPage();
+  }
+  if (name == "DoubleSlider") {
+    return _doubleSliderPage();
+  }
+  if (name == "Rating") {
+    return _ratingPage();
+  }
+  if (name == "Select") {
+    return _selectPage();
+  }
+  if (name == "Combobox") {
+    return _comboboxPage();
+  }
+  if (name == "SegmentedControl") {
+    return _segmentedPage();
+  }
+  if (name == "ToggleButton") {
+    return _togglePage();
+  }
+  if (name == "FormField") {
+    return _formFieldPage();
+  }
+  if (name == "Tabs") {
+    return _tabsPage();
+  }
+  if (name == "TabView") {
+    return _tabViewPage();
+  }
+  if (name == "Expander") {
+    return _expanderPage();
+  }
+  if (name == "Accordion") {
+    return _accordionPage();
+  }
+  if (name == "SplitButton") {
+    return _splitButtonPage();
+  }
+  if (name == "Toolbar") {
+    return _toolbarPage();
+  }
+  if (name == "StatusBar") {
+    return _statusBarPage();
+  }
+  if (name == "Breadcrumb") {
+    return _breadcrumbPage();
+  }
+  if (name == "Pagination") {
+    return _paginationPage();
+  }
+  if (name == "Stepper") {
+    return _stepperPage();
+  }
+  if (name == "MenuBar") {
+    return _menuBarPage();
+  }
+  if (name == "Menu") {
+    return _menuPage();
+  }
+  if (name == "List") {
+    return _listPage();
+  }
+  if (name == "Table") {
+    return _tablePage();
+  }
+  if (name == "TreeView") {
+    return _treePage();
+  }
+  if (name == "TransferList") {
+    return _transferPage();
+  }
+  if (name == "Timeline") {
+    return _timelinePage();
+  }
+  if (name == "Sparkline") {
+    return _sparklinePage();
+  }
+  if (name == "Carousel") {
+    return _carouselPage();
+  }
+  if (name == "Calendar") {
+    return _calendarPage();
+  }
+  if (name == "DatePicker") {
+    return _datePickerPage();
+  }
+  if (name == "TimePicker") {
+    return _timePickerPage();
+  }
+  if (name == "ColorPicker") {
+    return _colorPickerPage();
+  }
+  if (name == "FilePicker") {
+    return _filePickerPage();
+  }
+  if (name == "CodeEditor") {
+    return _codeEditorPage();
+  }
+  if (name == "Image") {
+    return _imagePage();
+  }
+  if (name == "Alert") {
+    return _alertPage();
+  }
+  if (name == "Toast") {
+    return _toastPage();
+  }
+  if (name == "Tooltip") {
+    return _tooltipPage();
+  }
+  if (name == "Popover") {
+    return _popoverPage();
+  }
+  if (name == "Modal") {
+    return _modalPage();
+  }
+  if (name == "Drawer") {
+    return _drawerPage();
+  }
+  if (name == "CommandPalette") {
+    return _palettePage();
+  }
+  return _overviewPage();
+}
+
+// ---- Navigation and window -------------------------------------------------
+
+fn _openModal(): void {
   if (modal != nil) {
     modal.show();
   }
 }
 
-fn closeModal(): void {
+fn _closeModal(): void {
   if (modal != nil) {
     modal.hide();
   }
 }
 
-fn content(): any {
-  let table = ui.Table(["Name", "Status", "Owner"], [
-  ["Design tokens", "Ready", "Ana"],
-  ["Screenshot pass", "Review", "Luis"],
-  ["Dark mode", "Ready", "Mia"],
-  ["Theme audit", "Ready", "Ana"],
-  ["Release notes", "Draft", "Luis"],
-  ]).withResizable(true);
-  let overview = ui.Column(theme.spacingSmall, [
-  ui.Breadcrumb(["Workspace", "Components", "Gallery"], 2,
-  (index: int) => nil),
-  table,
-  ]);
-  let activity = ui.Column(theme.spacingSmall, [
-  ui.Text("No pending reviews.", theme.fontBody).withColor(theme.muted),
-  ]);
-  let button = ui.Button("Open dialog", () => openModal());
-  dialogButton = button;
-  return ui.Column(theme.spacingMedium, [
-  ui.Text("Application widgets", theme.fontHeading),
-  ui.Text("Select, tabs, table, spinner, toast and tooltip on one themed surface.",
-  theme.fontBody).withColor(theme.muted),
-  ui.Row(theme.spacingSmall, [
-  ui.Select(["All items", "Ready", "Review"], 0, (index: int) => nil),
-  ui.Spinner().withSize(28),
-  ui.Text("Syncing", theme.fontSmall).withColor(theme.muted),
-  ui.Badge("LIVE"),
-  button,
-  ]),
-  ui.Panel(theme.surfaceAlt, 12,
-  ui.TabView(["Overview", "Activity"], [overview, activity], 0,
-  (index: int) => nil)).withRadius(theme.radiusMedium),
-  ui.Row(theme.spacingMedium, [
-  ui.ProgressBar(3, 4).withSize(120, 8),
-  ui.Text("3 of 4 ready", theme.fontSmall).withColor(theme.muted),
-  ui.Switch("Auto-save", true, (checked: bool) => nil),
-  ui.Checkbox("Notify me", true, (checked: bool) => nil),
-  ]),
-  ]);
+fn _showPopover(): void {
+  if (popover != nil && popoverAnchor != nil) {
+    popover.anchor = popoverAnchor;
+    popover.show();
+  }
 }
 
-fn main(): void {
-  modal = ui.Modal("Rename item",
-  ui.Column(theme.spacingSmall, [
+fn _choose(index: int): void {
+  if (index < 0 || index >= len(NAV_PAGES)) {
+    return;
+  }
+  let name = NAV_PAGES[index];
+  if (name == "") {
+    return;
+  }
+  _show(name);
+}
+
+fn _scrollNavTo(index: int): bool {
+  if (navScroll == nil || navList == nil || index < 0) {
+    return false;
+  }
+  if (navScroll.h <= 0) {
+    return false;
+  }
+  let top = navList.padding + index * navList.rowHeight;
+  let bottom = top + navList.rowHeight;
+  if (top < navScroll.offset) {
+    return navScroll.scrollTo(top - 8);
+  }
+  if (bottom > navScroll.offset + navScroll.h) {
+    return navScroll.scrollTo(bottom - navScroll.h + 8);
+  }
+  return false;
+}
+
+fn _reflow(): void {
+  if (root == nil) {
+    return;
+  }
+  var width = WIDTH;
+  var height = HEIGHT;
+  if (root.width > 0) {
+    width = root.width;
+  }
+  if (root.height > 0) {
+    height = root.height;
+  }
+  ui.layout(root, width, height);
+}
+
+// Swaps the content pane, keeps the sidebar selection in step and themes the
+// widgets the page just built (a widget created after `applyTheme` would keep
+// its light defaults on the dark surface).
+fn _show(name: string): void {
+  if (modal != nil) {
+    modal.hide();
+  }
+  if (popover != nil) {
+    popover.hide();
+  }
+  if (content != nil) {
+    content.children = _page(name);
+  }
+  if (contentScroll != nil) {
+    _ = contentScroll.scrollTo(0);
+  }
+  var index = -1;
+  if (navList != nil) {
+    index = _navIndex(name);
+    navList.selected = index;
+  }
+  if (root != nil) {
+    ui.applyTheme(root, theme);
+  }
+  _reflow();
+  if (_scrollNavTo(index)) {
+    _reflow();
+  }
+  if (name == "Popover") {
+    _showPopover();
+    _reflow();
+  }
+}
+
+fn _modalBody(): any {
+  return ui.Column(theme.spacingSmall, [
   ui.Text("Choose a workspace for this component.", theme.fontBody),
   ui.Select(["Design system", "Marketing site", "Docs"], 0,
   (index: int) => nil),
   ui.Row(theme.spacingSmall, [
-  ui.Button("Cancel", () => closeModal()),
-  ui.Button("Save", () => closeModal()),
+  ui.Button("Cancel", () => _closeModal())
+  .withStyle(theme.surfaceAlt, theme.text),
+  ui.Button("Save", () => _closeModal())
+  .withStyle(theme.accent, theme.onAccent),
   ]),
-  ]), 380, 230, () => closeModal());
-  modal.hide();
-
-  let toasts = ui.ToastStack(2).withPlacement("bottom-right")
-  .withWidth(280).withMargin(16);
-  _ = toasts.push("All changes saved", "success", 0);
-  _ = toasts.push("3 files updated", "info", 0);
-  let body = ui.Padding(24, content());
-  let tooltip = ui.Tooltip("Opens a themed dialog")
-  .withAnchor(dialogButton, 6).show();
-  let root = ui.Window("Oskel Gallery", WIDTH, HEIGHT, body);
-  root.background = theme.background;
-  let overlay = ui.Overlay([modal]);
-  _ = overlay.add(toasts, 0, 0);
-  _ = overlay.add(tooltip, 0, 0);
-  _ = root.withOverlay(overlay, 0, 0);
-  ui.applyTheme(root, theme);
-  modal.scrimColor = 0x66000000;
-
-  let argv = args();
-  if (len(argv) > 0 && argv[0] == "--dump") {
-    ui.layout(root, WIDTH, HEIGHT);
-    print(json.stringify({
-      "width": WIDTH,
-      "height": HEIGHT,
-      "background": root.background,
-      "commands": ui.commands(root),
-      "tree": ui.describe(root),
-    }));
-  } else {
-    ui_window.run("Oskel Gallery", root, WIDTH, HEIGHT, 0);
-  }
+  ]);
 }
 
-main();
+fn _popoverBody(): any {
+  return ui.Column(8, [
+  ui.Text("Workspace", theme.fontTitle),
+  ui.Text("Switch the surface this component belongs to.", theme.fontSmall)
+  .withColor(theme.muted).withWrap(),
+  ui.Select(["Design system", "Marketing site", "Docs"], 0,
+  (index: int) => nil),
+  ]);
+}
+
+fn _build(): any {
+  navList = ui.List(NAV_LABELS, 1, (index: int) => _choose(index))
+  .withRowHeight(30).withSize(13)
+  .withStyle(theme.surface, theme.surfaceAlt, theme.accentSoft, theme.text,
+  theme.text);
+  // The selected row is the sidebar's focus feedback; a ring around a list
+  // taller than its scroll viewport would draw a partial border on the pane.
+  navList.focusWidth = 0;
+  navList.focusColor = 0x00000000;
+  for header in NAV_HEADERS {
+    _ = navList.withDisabledItem(header, true);
+  }
+  navScroll = ui.Scroll(0, navList).withAutoViewport()
+  .withFlex(1, 1, -1);
+  let brand = ui.Panel(theme.surface, 20, ui.Column(6, [
+  ui.Text("Oskel UI", 22).withWeight(700),
+  ui.Text("Widget gallery", 12).withColor(theme.muted),
+  _fit(ui.Badge(str(len(NAV_PAGES) - len(GROUPS)) + " widgets")
+  .withStyle(theme.accentSoft, theme.accent)),
+  ]));
+  let sidebar = ui.Panel(theme.surface, 0,
+  ui.FlexLayout(layout.Direction.COLUMN, [brand, navScroll]))
+  .withFlex(0, 0, SIDEBAR);
+
+  content = ui.Column(18, []);
+  contentScroll = ui.Scroll(0, content).withAutoViewport();
+  let main = ui.Panel(theme.background, 28, contentScroll)
+  .withFlex(1, 1, -1);
+
+  modal = ui.Modal("Rename item", _modalBody(), 380, 210,
+  () => _closeModal());
+  modal.hide();
+  popover = ui.Popover(_popoverBody(), nil).withPlacement("bottom-start")
+  .withPadding(14);
+  let overlay = ui.Overlay([modal, popover]);
+
+  root = ui.Window("Oskel Widget Gallery", WIDTH, HEIGHT,
+  ui.FlexLayout(layout.Direction.ROW, [sidebar, main])
+  .withAlign(layout.Align.STRETCH)).withResponsive();
+  root.background = theme.background;
+  _ = root.withOverlay(overlay, 0, 0);
+  ui.applyTheme(root, theme);
+  modal.scrimColor = 0x99000000;
+  _show("Overview");
+  return root;
+}
+
+let gallery = _build();
+let argv = args();
+if (len(argv) >= 2 && argv[0] == "--page") {
+  _show(argv[1]);
+}
+if (len(argv) > 0 && argv[0] == "--dump") {
+  if (len(argv) >= 3 && argv[1] == "--page") {
+    _show(argv[2]);
+  }
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": gallery.background,
+    "commands": ui.commands(gallery),
+  }));
+} else {
+  _ = ui_window.run("Oskel Widget Gallery", gallery, WIDTH, HEIGHT, 0);
+}
