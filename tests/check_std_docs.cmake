@@ -24,6 +24,22 @@ execute_process(
   WORKING_DIRECTORY "${ROOT_ABS}"
   RESULT_VARIABLE rc OUTPUT_QUIET ERROR_VARIABLE err)
 if(NOT rc EQUAL 0)
+  # `oskeldoc` is a hosted AOT image, and on the macOS x86-64 runner it faults
+  # before it renders a page (BACKLOG item 72). The crash is not reproducible on
+  # Linux, so the next run needs the macOS stack: `lldb` stops at the fault and
+  # prints every frame, which is what names the emitted helper and the frame.
+  find_program(LLDB_EXECUTABLE lldb)
+  if(APPLE AND LLDB_EXECUTABLE)
+    file(MAKE_DIRECTORY "${WORK_DIR}/lldb")
+    execute_process(
+      COMMAND "${LLDB_EXECUTABLE}" -b -o run -o "thread backtrace all" -o quit
+              -- "${OSKELDOC_EXE}" --out "${WORK_DIR}/lldb" std
+      WORKING_DIRECTORY "${ROOT_ABS}"
+      RESULT_VARIABLE lldb_rc OUTPUT_VARIABLE lldb_out ERROR_VARIABLE lldb_err)
+    message(FATAL_ERROR
+      "oskeldoc --out failed (${rc}): ${err}\n"
+      "--- lldb (${lldb_rc}) ---\n${lldb_out}\n${lldb_err}")
+  endif()
   message(FATAL_ERROR "oskeldoc --out failed (${rc}): ${err}")
 endif()
 
