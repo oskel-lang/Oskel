@@ -64,6 +64,11 @@ bool isRegularFile(const std::string& path) {
   return fs::is_regular_file(path, error);
 }
 
+bool isDirectory(const std::string& path) {
+  std::error_code error;
+  return fs::is_directory(path, error);
+}
+
 std::vector<std::string> candidateDirectories() {
   std::vector<std::string> directories;
   auto add = [&directories](const std::string& directory) {
@@ -203,7 +208,11 @@ std::string libraryDirectory() {
       if (!findVersioned({directory}, name).empty()) return directory;
     }
   }
-  return directories.empty() ? std::string() : directories.front();
+  // Nothing to name. A build tree has no bundle beside its executable, and
+  // handing that non-existent prefix back as an rpath produces an image that
+  // cannot load what it was linked against -- the page engine lives in a
+  // directory this probe never looked at, so its caller asks for that one.
+  return {};
 }
 
 std::string runtimeLibraryPath(const std::string& name) {
