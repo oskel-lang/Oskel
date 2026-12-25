@@ -20,7 +20,7 @@ const std::vector<std::pair<std::uint32_t, const char*>>& needsTable() {
   static const std::vector<std::pair<std::uint32_t, const char*>> table = {
       {kOskcNeedsSdl, "Sdl"},   {kOskcNeedsSkia, "Skia"},       {kOskcNeedsSockets, "Sockets"},
       {kOskcNeedsClib, "Clib"}, {kOskcNeedsProcess, "Process"}, {kOskcNeedsWindow, "Window"},
-      {kOskcNeedsTls, "Tls"},
+      {kOskcNeedsTls, "Tls"},   {kOskcNeedsWebview, "Webview"},
   };
   return table;
 }

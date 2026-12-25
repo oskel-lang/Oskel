@@ -1,0 +1,12 @@
+// `std.internal.webview` embeds a native view into the window the frame is
+// drawn into, through a bridge that resolves the toolkit at run time. A
+// freestanding image has no window server and WebAssembly embeds the page
+// through its host instead, so both destinations refuse the module by name.
+//
+// This fixture is the input of those refusals: `CMakeLists.txt` keeps it out of
+// the script glob, because the import is enough for the compiler to decide and
+// the program itself never runs.
+import std.internal.webview as webview;
+
+let engine = webview.Engine(webview.NativeSink());
+print("engine ready =", engine.ready());

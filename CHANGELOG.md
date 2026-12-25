@@ -96,6 +96,29 @@ may change between minor versions.
   `170_std_http_server.oskl`, `oskeldoc` and `oskelp` is clean, so the stale
   value those programs read is created below the bytecode. Pinned by
   `tests/compiler_test.cpp::testDefiniteAssignment`.
+- **The SDL3 window embeds a real page behind `std.ui.webview.WebView`
+  (BACKLOG §20 item 74).** `std.internal.webview` is the window's page engine: it
+  keeps one native view per visible `webview` command, in paint order, and the
+  frame diff is the update -- a new entry creates a view and loads its source (a
+  URL, a file path or an inline document), a changed source or policy reloads
+  the page in the view it already has, a moved rectangle moves it, and an entry
+  the list no longer carries is hidden and destroyed. A clipped view is cropped,
+  not resized: the view is positioned from `ui.webviews`' visible rectangle and
+  the page keeps the widget's own box, so a `Scroll` translates the document
+  instead of reflowing it, and a high-density window scales both the geometry
+  and the page zoom. The engine is a backend, so `std.ui` stays headless and
+  portable and the display list does not change. The toolkit is optional at
+  build and run time: the bundled `liboskel_webview` resolves GTK3/WebKitGTK
+  through `dlopen`, answers "unavailable" with a reason when they are missing,
+  and the widget keeps its frame and placeholder. Linux is the platform with an
+  engine (WebKitGTK 4.1, `webkit2gtk-4.1`); macOS and Windows refuse with their
+  own message -- the remaining work is the rest of item 74 -- and the module is
+  hosted-only by name: a freestanding, bare-metal or WebAssembly destination is
+  refused with exit 65 (`kOskcNeedsWebview` carries the requirement through a
+  `.oskc`). `native_build_webview` is the VM/AOT parity fixture (a recording
+  sink stands in for the bridge, so no window server is involved),
+  `webview_shim_test` pins the bridge's unavailable path on every platform, and
+  the three refusals plus the `.oskc` round trip have their own fixtures.
 - **`std.ui.webview.WebView` embeds a page in the tree.** The widget is a hole
   in the display list, not a painter: it carries the source (a URL, a file path
   or an inline document), the box and the policy in one `webview` command, and
@@ -115,9 +138,9 @@ may change between minor versions.
   `std.ui` and `std.ui.widgets`, because it is not a control the tree
   activates, and it is pure Oskel over the portable primitive surface, so the
   VM, `oskel build` and WebAssembly agree by construction
-  (`native_build_ui_webview` runs on all three). The SDL3 window paints the
-  frame and the placeholder until a native embedding layer exists
-  (BACKLOG §6 item 74).
+  (`native_build_ui_webview` runs on all three). The SDL3 window embeds the
+  page in a native view on Linux and paints the frame and the placeholder
+  elsewhere (BACKLOG §20 item 74).
 - **`.oskpkg` packages.** `oskelc -pkg app.oskl -o app.oskpkg` writes a stored
   ZIP with `META-INF/MANIFEST.MF`, the compiled entry under `bin/main.oskc` and
   the optional `README.md`/`resources/` beside the source or at the project root; `oskel app.oskpkg`

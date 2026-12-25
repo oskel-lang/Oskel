@@ -16,6 +16,13 @@ frame that takes 6 ms still lands on the next tick instead of at 22 ms.
 `maxFrames <= 0` runs until the user closes the window or presses Escape; a
 positive value makes the loop finite for a headless test.
 
+Windows are native views too. A `WebView` widget paints a frame, a placeholder
+and one `webview` command; once per frame the loop hands `ui.webviews` to the
+page engine (`std.internal.webview`), which creates, loads, positions, crops
+and retires the real page in a native view above the canvas. A machine with
+no toolkit keeps the widget's own frame and placeholder: the engine answers
+`available() == false`, says why, and the loop never asks again.
+
 ## Classes
 
 ### `Target`
@@ -37,6 +44,7 @@ the old size into a texture of the new one.
 - `canvas` — The Skia canvas.
 - `pixels: ptr` — The frame pixels.
 - `previous` — The previous frame, used for damage tracking.
+- `lastCommands: array` — The last display list this target built, which is what the page engine embeds; `previous` is nil only before the first frame.
 - `presented: int` — True once the frame was presented.
 
 **Methods**
@@ -75,6 +83,24 @@ A qualified read of a module `var` answers the value the module body left in
 the exported table, so the counter has to be read through a function once it
 changes; `backend.framesExamined` stays 0.
 
+### `windowOrigin(): array`
+
+Returns the window's screen position as of the last frame, as `[x, y]`.
+
+A native view is positioned from it: the display list works in window
+coordinates and a page on the desktop lives in screen coordinates, so a moved
+window moves its pages with it.
+
+### `pageEngineState(): map`
+
+The page engine's state, as a probe for the window test.
+
+`available` is false when this machine has no toolkit (or no display), and
+`reason` then says which one is missing. `views` counts the native views the
+engine holds and `loads` how many pages it loaded, so a test can tell "the
+page is embedded" from "the widget painted a placeholder" without reading
+pixels.
+
 ### `systemCursorId(kind: string): int`
 
 ### `applyCursor(kind: string): bool`
@@ -112,6 +138,12 @@ The 60 Hz frame budget; the loop sleeps only its remainder after the work.
 var · `int`
 
 Frames examined since `run` started; a probe for the headless test.
+
+### `windowOriginXY`
+
+var · `array`
+
+The window's position on screen in pixels, as `[x, y]`, as of the last frame.
 
 ### `cursorHandles`
 

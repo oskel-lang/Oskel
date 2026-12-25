@@ -116,11 +116,28 @@ pinned range for the latency series.
 `examples/ui/webview.oskl` embeds a page in the tree: a
 `std.ui.webview.WebView` with its source, its box and its placeholder, and
 buttons that navigate it to another URL or to an inline document. The SDL3
-window has no page engine, so it paints the widget's frame and label -- which is
-what a host without an engine shows; `examples/ui/browser/webview.oskl` is the
-same widget under the browser host, which layers one `<iframe>` over the canvas.
+window embeds the page in a native view (`std.internal.webview`), so the page
+floats above the canvas exactly where the widget asked for it; a machine with no
+toolkit paints the widget's frame and label instead, which is what a host
+without an engine shows. `examples/ui/browser/webview.oskl` is the same widget
+under the browser host, which layers one `<iframe>` over the canvas.
 
-![Oskel web view](../examples/ui/screenshots/webview.png)
+`examples/ui/webview.oskl --demo --frames 400` is the run the native screenshot
+comes from: the window with WebKitGTK rendering a self-contained document inside
+the `WebView` box.
+
+![Oskel web view with a real page](../examples/ui/screenshots/webview-native.png)
+
+A click on "Inline HTML" changes the widget's source, and the engine reloads the
+document in the view it already has -- one native view before and after, which is
+the frame diff the loop relies on:
+
+![Oskel web view after navigating](../examples/ui/screenshots/webview-native.gif)
+
+Without a toolkit the same program keeps the widget's own paint, which is what
+the headless capture shows:
+
+![Oskel web view placeholder](../examples/ui/screenshots/webview.png)
 
 The gallery uses the dark palette and shows the application widgets together:
 `Select`, `Spinner`, `Badge`, `TabView`, `Breadcrumb` and a resizable `Table`
@@ -548,6 +565,50 @@ deepest `Scroll` by whole `step`s. A horizontal wheel delta moves a `Scroll`
 sideways when it has `withHorizontal(true)`. Tab moves focus, Left/Right
 expand or collapse a focused menu's submenu, and Escape closes an open popup
 before it closes the window.
+
+A window also carries native views. A `WebView` paints its frame, its
+placeholder and one `webview` command; once per frame the loop asks
+`ui.webviews` for the visible rectangle of every such command and hands the
+answer to the page engine, `std.internal.webview`:
+
+```oskel
+// inside std.internal.skia_window, once per iteration
+if (pages.active()) {
+  let origin = sdl.windowPosition(window);
+  pages.frame(ui.webviews(target.lastCommands, viewWidth, viewHeight), origin[0],
+  origin[1], target.scale);
+}
+```
+
+The guard is what keeps a program that never embeds a page from paying for the
+answer: without an engine attached, no list is built and no call is made.
+
+The engine keeps one slot per entry, in paint order, and the frame diff *is* the
+update: a new entry creates a view and loads its source (a URL, a file path or an
+inline document, chosen from `size`), a changed source or policy reloads the page
+in the view it already has, a changed rectangle moves it, and an entry the list
+no longer carries is hidden and destroyed. A view the clip hides entirely never
+reaches the list, so that is also how the host learns to take it down.
+
+A page is placed from two rectangles. The visible rectangle (`x`/`y`/`w`/`h`)
+positions and clips the native view, and the widget's own box (`cx`/`cy`/`cw`/`ch`)
+is what the page is laid out in, so a clipped view is *cropped, not resized*: a
+`Scroll` that moves a page up by 40 pixels translates it and keeps the document's
+layout. The page floats above the display list, because a native child view is
+above the canvas -- the same rule the browser host's `<iframe>` follows -- so an
+overlay cannot cover it; `withVisible(false)` drops the entry instead. On a
+high-density window every coordinate is scaled by the window's pixel ratio and
+the page zoom is multiplied by it, so the document's layout is unchanged.
+
+The engine is a backend, never part of `std.ui`: `std.ui` and the widget stay
+portable and headless, and the display list is the same on every host. The
+toolkit is optional at build and run time -- the bundled
+`liboskel_webview` resolves GTK3 and WebKitGTK through `dlopen` and, when they
+are missing, answers "unavailable" with a reason and the widget's placeholder
+stays visible, exactly as before. Linux is the platform with a page engine today
+(WebKitGTK 4.1); on macOS and Windows the bridge refuses with the platform's own
+message and the gap is `docs/BACKLOG.md` §20 item 74, so a program keeps its
+placeholder there instead of failing.
 
 On an installed SDK the engine loads the bundled libraries itself:
 
@@ -1469,10 +1530,13 @@ build.
   cannot cover it, and a program that must cover one calls `withVisible(false)`,
   which removes the entry from `ui.webviews`. A view a `Scroll` cuts is cropped
   and not resized: the page is laid out in the widget's box, so scrolling does
-  not reflow the document. The SDL3 window has no page engine yet,
-  so it paints the frame and the placeholder; the widget still lays out, hit
-  tests and reports its visible rectangle there. The widget never opens a page,
-  resolves a URL or runs script itself: the host decides, which is why
+  not reflow the document. The SDL3 window embeds a native view per visible
+  `webview` command (WebKitGTK on Linux); on macOS and Windows it has no page
+  engine yet, so it paints the frame and the placeholder and the gap is
+  `docs/BACKLOG.md` §20 item 74. Without the toolkit -- a machine with no
+  WebKitGTK, or a process with no display -- the window keeps the placeholder
+  too, and `std.internal.webview.available()` says why. The widget never opens a
+  page, resolves a URL or runs script itself: the host decides, which is why
   `withScripts(false)` and `withSandbox(true)` are the defaults -- a page the
   program did not write is untrusted input.
 - A `TextField` is single-line. When the text is wider than the field it
@@ -1643,6 +1707,9 @@ build.
 | `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, disabled widgets, text editing, horizontal text-field scrolling, keyboard/mouse selection and IME composition, slider dragging, list selection, table layout, cell clipping and row selection, menu highlighting and activation, a capped popup that scrolls to its highlighted row, vertical and horizontal Scroll offsets, auto-viewport scrolling, scrollbar dragging and paging, wheel and keyboard scrolling, responsive windows, image commands and the decode-failure placeholder, layout, display list, hit test and checkbox toggle run on the VM and under `oskel build`. |
 | `sdl.bindings` / `oskel.build_hosted_sdl` | The SDL3 bindings, including the clipboard round-trip, run headless in the VM and in the hosted AOT image. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
+| `native_build_ui_webview` / `oskel.build_binary_ui_webview` / `oskel.build_wasm_ui_webview` | The `WebView` widget: the `webview` command it emits (box, source, mode, `radius`, policy), the visible and content rectangles `ui.webviews` answers for it, the crop a `Scroll` produces, `withVisible(false)`, and the frame and placeholder it paints underneath. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
+| `native_build_webview` / `oskel.build_binary_webview` / `oskel.build_webview_*_error` / `oskelc.oskc_webview_requirement` | The page engine's reconciliation, through a recording sink: a view appears (create, load, place, show), a frame that changes nothing costs no call, a moved window moves it, a clip crops it without resizing the page, a changed source reloads in the view it already has, a second view keeps its own handle in paint order, a view the list drops is hidden and destroyed, and a pixel ratio scales the geometry and the zoom together. The VM and the hosted image must print the same operations, and the freestanding, WebAssembly and own-linker destinations refuse the module by name with exit 65 -- from the source and from a `.oskc`. |
+| `webview_shim_test` | The bridge on its own, where no toolkit exists: `available()` answers the flag, an unavailable engine says why, and every entry point takes a null view, because the loop calls it once per frame whether or not a page can be embedded. It is also the macOS and Windows evidence for their half of the feature. |
 | `native_build_ui_input_wrap` / `oskel.build_binary_ui_input_wrap` / `oskel.build_wasm_ui_input_wrap` | `Input` soft-wraps a long row at its last space or at a character boundary for one long word; `lineTexts` keeps every source index, Home/End and Up/Down follow the visual rows, and a selection crossing a wrap boundary paints one rectangle per row. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_input_wheel` / `oskel.build_binary_ui_input_wheel` / `oskel.build_wasm_ui_input_wheel` | A wheel over an overflowing `Input` moves its viewport without moving the caret, clamps at both ends, survives a relayout, and lets the next edit bring the caret back; a field with no overflow passes the wheel to its enclosing `Scroll`. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_layout` / `oskel.build_binary_ui_layout` / `oskel.build_wasm_ui_layout` | `FlexLayout`, `GridLayout` and `StackLayout` measure and place rows, columns, grids, overlays, grow, shrink, basis, every `justify`, `align` and `alignContent` mode, wrapping, padding, disabled propagation, focus, hit testing, stack hit order and scrolling on the VM, under `oskel build` and on the WebAssembly module. |

@@ -1,0 +1,376 @@
+/**
+ * Internal standard library: the native page engine behind
+ * `std.ui.webview.WebView`.
+ *
+ * The widget is a hole in the display list: it emits one `webview` command and
+ * `ui.webviews` answers the entries a host has to embed, each with the visible
+ * rectangle (`x`/`y`/`w`/`h`) and the widget's own box (`cx`/`cy`/`cw`/`ch`).
+ * This module turns that answer into native views, once per frame, from the
+ * window loop (`std.internal.skia_window`).
+ *
+ * The reconciliation is ordinary Oskel and lives here, not in the bridge: the
+ * bridge (`bindings/webview/webview_shim.c`) only knows how to create, load,
+ * place, show and destroy one view, and each platform answers those calls its
+ * own way. The policy is the same everywhere, so the browser host
+ * (`hosts/wasm/oskel_ui.mjs`), a native window and a test sink behave alike:
+ *
+ *   - an entry that is new to the list creates a view and loads its page;
+ *   - a changed source, mode or policy reloads that page in the view it
+ *     already has;
+ *   - a changed rectangle moves the view, and a clipped one is cropped, not
+ *     resized: the page keeps `cw` by `ch` and is offset by `cx - x`/`cy - y`
+ *     inside the visible rectangle;
+ *   - an entry the list no longer carries is hidden and destroyed. A view the
+ *     clip hides entirely never reaches the list, so that is also how a host
+ *     learns to take it down.
+ *
+ * A view floats above the display list: a native child view is above the
+ * canvas, exactly as the browser host's `<div>` is above the page. The escapes
+ * stay what they are -- `withVisible(false)` drops the entry, and a view the
+ * clip hides is taken down on the host side too.
+ *
+ * The module is hosted-only. Using a function loads the bridge, and the
+ * compiler records the `oskel_webview_*` externs as a host requirement: a
+ * freestanding, bare-metal or WebAssembly destination refuses the build by
+ * name (a page engine needs a window, a toolkit and a host). The toolkit
+ * itself is optional at run time: without WebKitGTK the engine answers
+ * `available() == false`, says why, and the widget's frame and placeholder
+ * stay visible.
+ *
+ *   import std.internal.webview as webview;
+ *
+ *   let engine = webview.Engine(webview.NativeSink());
+ *   engine.attach(webview.kWindowX11, nativeWindow, 1.0);
+ *   engine.frame(ui.webviews(commands, 800, 600), originX, originY, 1.0);
+ */
+
+// Capture the builtins a program-level global could shadow.
+let _cstring = cstring;
+let _cstr = cstr;
+
+extern "C" {
+  fn oskel_webview_available(): int32;
+  fn oskel_webview_reason(): cstring;
+  fn oskel_webview_open(nativeWindow: ptr, kind: int32): int32;
+  fn oskel_webview_pump(): void;
+  fn oskel_webview_create(): ptr;
+  fn oskel_webview_load(view: ptr, source: cstring, mode: int32, scripts: int32,
+  transparent: int32, zoom: double): int32;
+  fn oskel_webview_place(view: ptr, x: int32, y: int32, w: int32, h: int32,
+  contentW: int32, contentH: int32, radius: int32): void;
+  fn oskel_webview_content(view: ptr, contentX: int32, contentY: int32): void;
+  fn oskel_webview_show(view: ptr, shown: int32): void;
+  fn oskel_webview_destroy(view: ptr): void;
+  fn oskel_webview_close(): void;
+  fn oskel_webview_views(): int32;
+  fn oskel_webview_loads(): int32;
+  fn oskel_webview_loading(): int32;
+  fn oskel_webview_last_error(): cstring;
+}
+
+// The parent-window kinds the bridge understands, which is also what
+// `std.internal.sdl` reports for the window it created.
+const kWindowX11 = 1;
+const kWindowWin32 = 2;
+const kWindowCocoa = 3;
+
+// The `webview` command's mode codes, the same `size` slot a host reads.
+const kModeUrl = 0;
+const kModeFile = 1;
+const kModeHtml = 2;
+
+/** Whether this machine can embed a page; `false` keeps the placeholder. */
+fn available(): bool {
+  return oskel_webview_available() != 0;
+}
+
+/** Why `available()` answered `false`; an empty string when a page can embed. */
+@MustUse
+fn reason(): string {
+  return _cstr(oskel_webview_reason());
+}
+
+/** The bridge's last failure text; empty when nothing failed. */
+@MustUse
+fn lastError(): string {
+  return _cstr(oskel_webview_last_error());
+}
+
+/** Live native views, a probe for the window test. */
+fn views(): int {
+  return oskel_webview_views();
+}
+
+/** How many page loads the engine performed, a probe for the window test. */
+fn loads(): int {
+  return oskel_webview_loads();
+}
+
+/** How many views are still loading, a probe for the window test. */
+fn loading(): int {
+  return oskel_webview_loading();
+}
+
+/** What a reconciliation asks of the platform: the bridge, or a recorder. */
+class Sink {
+  /** Creates an empty, hidden view and answers its handle (`nil` on failure). */
+  fn create(): any {
+    return nil;
+  }
+
+  fn load(handle: any, source: string, mode: int, scripts: bool,
+  transparent: bool, zoom: double): void {
+    _ = handle;
+    _ = source;
+    _ = mode;
+    _ = scripts;
+    _ = transparent;
+    _ = zoom;
+  }
+
+  fn place(handle: any, x: int, y: int, w: int, h: int, contentX: int,
+  contentY: int, contentW: int, contentH: int, radius: int): void {
+    _ = handle;
+    _ = x;
+    _ = y;
+    _ = w;
+    _ = h;
+    _ = contentX;
+    _ = contentY;
+    _ = contentW;
+    _ = contentH;
+    _ = radius;
+  }
+
+  fn show(handle: any, shown: bool): void {
+    _ = handle;
+    _ = shown;
+  }
+
+  fn destroy(handle: any): void {
+    _ = handle;
+  }
+}
+
+/** What one position in the list currently holds, between two frames. */
+class Slot {
+  handle: any = nil;
+  source: string = "";
+  mode: int = -1;
+  scripts: bool = false;
+  transparent: bool = false;
+  zoom: double = 0.0;
+  x: int = 0;
+  y: int = 0;
+  w: int = 0;
+  h: int = 0;
+  contentX: int = 0;
+  contentY: int = 0;
+  contentW: int = 0;
+  contentH: int = 0;
+  radius: int = 0;
+  shown: bool = false;
+}
+
+/**
+ * Applies one frame of `ui.webviews` to `slots` through `sink` and answers the
+ * slots the next frame starts from. `originX`/`originY` are the window's
+ * position on screen and `scale` its pixel ratio, which is what turns the
+ * display list's window coordinates into the screen coordinates a native view
+ * is positioned in.
+ */
+@MustUse
+fn sync(sink: Sink, slots: array, entries: array, originX: int, originY: int,
+scale: double): array {
+  var wanted = 0;
+  for entry in entries {
+    while (len(slots) <= wanted) {
+      slots.push(Slot());
+    }
+    let slot = slots[wanted];
+    let x = originX + int(entry.x * scale);
+    let y = originY + int(entry.y * scale);
+    let w = int(entry.w * scale);
+    let h = int(entry.h * scale);
+    let contentX = originX + int(entry.cx * scale);
+    let contentY = originY + int(entry.cy * scale);
+    let contentW = int(entry.cw * scale);
+    let contentH = int(entry.ch * scale);
+    let radius = int(entry.radius * scale);
+    let scripts = entry.style.scripts == true;
+    let transparent = entry.style.transparent == true;
+    let zoom = _zoomOf(entry.style) * scale;
+    if (slot.handle == nil) {
+      slot.handle = sink.create();
+      slot.mode = -1;
+    }
+    if (slot.handle != nil) {
+      if (slot.mode != entry.size || slot.source != entry.text ||
+      slot.scripts != scripts || slot.transparent != transparent ||
+      slot.zoom != zoom) {
+        sink.load(slot.handle, entry.text, entry.size, scripts, transparent, zoom);
+        slot.source = entry.text;
+        slot.mode = entry.size;
+        slot.scripts = scripts;
+        slot.transparent = transparent;
+        slot.zoom = zoom;
+      }
+      if (slot.x != x || slot.y != y || slot.w != w || slot.h != h ||
+      slot.contentX != contentX || slot.contentY != contentY ||
+      slot.contentW != contentW || slot.contentH != contentH ||
+      slot.radius != radius) {
+        sink.place(slot.handle, x, y, w, h, contentX, contentY, contentW, contentH, radius);
+        slot.x = x;
+        slot.y = y;
+        slot.w = w;
+        slot.h = h;
+        slot.contentX = contentX;
+        slot.contentY = contentY;
+        slot.contentW = contentW;
+        slot.contentH = contentH;
+        slot.radius = radius;
+      }
+      if (!slot.shown) {
+        sink.show(slot.handle, true);
+        slot.shown = true;
+      }
+    }
+    wanted++;
+  }
+  while (len(slots) > wanted) {
+    let stale = slots.pop();
+    if (stale.handle != nil) {
+      sink.show(stale.handle, false);
+      sink.destroy(stale.handle);
+    }
+  }
+  return slots;
+}
+
+fn _zoomOf(style: any): double {
+  if (style == nil) {
+    return 1.0;
+  }
+  let zoom = style.zoom;
+  if (zoom == nil) {
+    return 1.0;
+  }
+  let value = double(zoom);
+  if (value <= 0.0) {
+    return 1.0;
+  }
+  return value;
+}
+
+/** The platform sink: every call is one `oskel_webview_*` bridge call. */
+class NativeSink extends Sink {
+  fn create(): any {
+    return oskel_webview_create();
+  }
+
+  fn load(handle: any, source: string, mode: int, scripts: bool,
+  transparent: bool, zoom: double): void {
+    _ = oskel_webview_load(handle, _cstring(source), mode, _flag(scripts),
+    _flag(transparent), zoom);
+  }
+
+  fn place(handle: any, x: int, y: int, w: int, h: int, contentX: int,
+  contentY: int, contentW: int, contentH: int, radius: int): void {
+    oskel_webview_place(handle, x, y, w, h, contentW, contentH, radius);
+    oskel_webview_content(handle, contentX, contentY);
+  }
+
+  fn show(handle: any, shown: bool): void {
+    oskel_webview_show(handle, _flag(shown));
+  }
+
+  fn destroy(handle: any): void {
+    oskel_webview_destroy(handle);
+  }
+}
+
+fn _flag(value: bool): int {
+  if (value) {
+    return 1;
+  }
+  return 0;
+}
+
+/**
+ * The page engine of one window: the slot list the reconciliation keeps and the
+ * sink it drives. `attach` binds it to the window the frame is drawn into;
+ * `frame` applies one `ui.webviews` answer; `close` takes every page down.
+ */
+class Engine {
+  sink: any;
+  slots: array = [];
+  opened: bool = false;
+  scale: double = 1.0;
+
+  fn init(sink: any) {
+    self.sink = sink;
+  }
+
+  /** Whether this machine can embed a page at all. */
+  fn ready(): bool {
+    return available();
+  }
+
+  /**
+   * Whether the engine is attached to a window and therefore has pages to keep
+   * in step. The window loop asks this before it builds the per-frame answer,
+   * so a program with no display pays nothing per frame.
+   */
+  fn active(): bool {
+    return self.opened;
+  }
+
+  /** Why `ready()` answered `false`; empty when a page can embed. */
+  fn why(): string {
+    return reason();
+  }
+
+  /**
+   * Anchors the engine to the window behind the frame: `kind` says which handle
+   * `nativeWindow` is (`kWindowX11`, `kWindowWin32`, `kWindowCocoa`) and
+   * `scale` the window's pixel ratio. Answers `false` when this machine has no
+   * engine, which is what keeps the widget's placeholder visible.
+   */
+  fn attach(kind: int, nativeWindow: ptr, scale: double): bool {
+    self.scale = scale;
+    if (!available()) {
+      return false;
+    }
+    self.opened = oskel_webview_open(nativeWindow, kind) != 0;
+    return self.opened;
+  }
+
+  /**
+   * Applies one frame: positions, loads and retires the views the list names,
+   * then pumps the toolkit once. `originX`/`originY` are the window's position
+   * on screen, so a moved window moves its pages with it.
+   */
+  fn frame(entries: array, originX: int, originY: int, scale: double): void {
+    if (!self.opened) {
+      return;
+    }
+    self.scale = scale;
+    self.slots = sync(self.sink, self.slots, entries, originX, originY, scale);
+    oskel_webview_pump();
+  }
+
+  /**
+   * Takes every page down and detaches the engine. The bridge's close destroys
+   * the views it holds, so the slots are dropped without a second `destroy`
+   * for each: a sink that ended a view twice would free a widget the toolkit
+   * already finalized.
+   */
+  fn close(): void {
+    if (!self.opened) {
+      return;
+    }
+    self.opened = false;
+    self.slots = [];
+    oskel_webview_close();
+  }
+}
