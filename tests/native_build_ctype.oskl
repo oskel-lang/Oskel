@@ -48,6 +48,12 @@ print("tokenNoC =", isTokenChar("é"));
 print("hex =", hexValue("0"), hexValue("9"), hexValue("a"), hexValue("f"));
 print("hexB =", hexValue("A"), hexValue("F"), hexValue("g"), hexValue("ff"));
 
+// The two doors to one table: `hexValue` takes a character, `hexValueOf` a code
+// point (what a byte array yields). They must agree wherever both apply.
+print("hexOf =", hexValueOf(ord("0")), hexValueOf(ord("9")), hexValueOf(ord("a")));
+print("hexOfB =", hexValueOf(ord("F")), hexValueOf(ord("g")), hexValueOf(0x40));
+print("hexAgree =", hexValue("f") == hexValueOf(ord("f")), hexValue("é") == -1);
+
 // The classification a scanner actually needs: a token, an identifier-shaped
 // word and a decimal run, each decided over `for c in s`.
 fn allToken(text: string): bool {

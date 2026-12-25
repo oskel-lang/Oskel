@@ -1409,8 +1409,48 @@ fn commandFmt(manifestPath: string, check: bool, packageName: string): int {
   return status;
 }
 
-/** Copies the package into the registry. */
-fn commandPublish(manifestPath: string, packageName: string, registryPath: string): int {
+// A registry write is two steps a publisher wants as one: the files, and the
+// commit that carries them. `--commit` records exactly the paths this command
+// wrote, so another edit in the checkout stays uncommitted instead of riding
+// along; `--push` sends that commit to the branch's upstream. Credentials stay
+// Git's: the tool never asks for or stores a token.
+fn _commitWrite(base: string, paths: array, subject: string, pushRequested: bool): map {
+  let committed = git.commitPaths(base, paths, subject);
+  if (!committed.ok) {
+    return {ok: false, error: committed.error, exit: kFailure};
+  }
+  print("committed '${subject}'");
+  if (!pushRequested) {
+    return {ok: true, error: "", exit: 0};
+  }
+  let sent = git.push(base);
+  if (!sent.ok) {
+    return {ok: false, error: sent.error, exit: kFailure};
+  }
+  print("pushed ${base}");
+  return {ok: true, error: "", exit: 0};
+}
+
+// The commit half is decided *before* the copy: a `--commit` that cannot happen
+// must not leave a version published and uncommitted.
+fn _checkCommitTarget(registryPath: string, command: string): map {
+  let located = registry.writeTarget(registryPath, command);
+  if (!located.ok) {
+    return located;
+  }
+  if (!git.isWorkTree(located.dir)) {
+    return {
+      ok: false,
+      error: "${command} --commit needs a Git checkout: '${located.dir}' is not a repository",
+      exit: kUsage
+    };
+  }
+  return {ok: true, error: "", exit: 0};
+}
+
+/** Copies the package into the registry, and commits the copy when asked. */
+fn commandPublish(manifestPath: string, packageName: string, registryPath: string,
+commit: bool, pushRequested: bool, message: string): int {
   let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
     report(loaded.error);
@@ -1423,6 +1463,13 @@ fn commandPublish(manifestPath: string, packageName: string, registryPath: strin
     return kFailure;
   }
   let package = selected.value;
+  if (commit) {
+    let ready = _checkCommitTarget(registryPath, "publish");
+    if (!ready.ok) {
+      report(ready.error);
+      return ready.exit;
+    }
+  }
   // The generated modules are ordinary sources of the published copy, so they
   // must be current: the processors run here exactly as a build would run them.
   let processed = annotations.prepareMember(package, path.join(package.dir, ".oskel/deps"));
@@ -1436,6 +1483,15 @@ fn commandPublish(manifestPath: string, packageName: string, registryPath: strin
     return published.exit;
   }
   print("published ${package.name} ${package.version} to ${published.target}");
+  if (!commit) {
+    return 0;
+  }
+  let subject = message == "" ? "publish ${package.name} ${package.version}" : message;
+  let done = _commitWrite(published.base, [package.name + "/" + package.version], subject, pushRequested);
+  if (!done.ok) {
+    report(done.error);
+    return done.exit;
+  }
   return 0;
 }
 
@@ -1488,13 +1544,32 @@ fn commandPackage(manifestPath: string, output: string, packageName: string): in
 }
 
 /** Marks a registry version as yanked or restores it. */
-fn commandYank(name: string, version: string, registryPath: string, undo: bool): int {
+fn commandYank(name: string, version: string, registryPath: string, undo: bool,
+commit: bool, pushRequested: bool, message: string): int {
+  if (commit) {
+    let ready = _checkCommitTarget(registryPath, "yank");
+    if (!ready.ok) {
+      report(ready.error);
+      return ready.exit;
+    }
+  }
   let result = registry.yank(name, version, registryPath, undo);
   if (!result.ok) {
     report(result.error);
     return result.exit;
   }
   print(result.message);
+  // A no-op yank (already yanked, or never yanked) writes nothing, and a commit
+  // of nothing would fail: the marker's own change is what gets recorded.
+  if (!commit || !result.changed) {
+    return 0;
+  }
+  let subject = message == "" ? (undo ? "un-yank ${name} ${version}" : "yank ${name} ${version}") : message;
+  let done = _commitWrite(result.base, [name + "/" + version], subject, pushRequested);
+  if (!done.ok) {
+    report(done.error);
+    return done.exit;
+  }
   return 0;
 }
 

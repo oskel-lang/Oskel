@@ -41,6 +41,7 @@
 import std.database as db;
 import std.mem as mem;
 import std.bytes as bytes;
+import std.ctype as _ctype;
 import std.url as _url;
 import std.internal.postgres_bindings.*;
 
@@ -182,19 +183,6 @@ fn _hexDigit(value: int): string {
   return "0123456789abcdef"[value];
 }
 
-fn _hexValue(c: string): int {
-  if (c >= "0" && c <= "9") {
-    return _int(c);
-  }
-  if (c >= "a" && c <= "f") {
-    return _ord(c) - 87;
-  }
-  if (c >= "A" && c <= "F") {
-    return _ord(c) - 55;
-  }
-  return -1;
-}
-
 // libpq renders a bytea in the hex text format (`\x...`). The driver keeps the
 // value an array of bytes, the same shape the SQLite driver uses for a blob.
 fn _bytea(value: array): string {
@@ -216,8 +204,8 @@ fn _decodeBytea(text: string): any {
   let out = [];
   var i = 2;
   while (i + 1 < len(text)) {
-    let hi = _hexValue(text[i]);
-    let lo = _hexValue(text[i + 1]);
+    let hi = _ctype.hexValue(text[i]);
+    let lo = _ctype.hexValue(text[i + 1]);
     if (hi < 0 || lo < 0) {
       return text;
     }

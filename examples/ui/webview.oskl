@@ -2,13 +2,31 @@
 //
 // The widget is `std.ui.webview.WebView`: it carries the source, the box and
 // the policy, and the display list names the hole the host fills with a page.
-// The SDL3 window this example opens has no page engine, so it paints the
-// widget's frame and its placeholder; the browser host
+// The SDL3 window this example opens embeds the page in a native view
+// (`std.internal.webview`, WebKitGTK on Linux), so the page floats above the
+// canvas exactly where the widget asked for it. A machine with no toolkit keeps
+// the widget's frame and its placeholder, and the browser host
 // (`hosts/wasm/oskel_ui.mjs`) embeds a real `<iframe>` for the same tree, which
 // is what `examples/ui/browser/webview.oskl` shows.
 //
 //   LD_PRELOAD=bindings/skia/build/libskia_shim.so \
 //     oskel examples/ui/webview.oskl
+//
+// `--demo` starts on a self-contained document, which is what the committed
+// screenshot shows (no network, no page that can change under it), and
+// `--frames N` bounds the loop so a scripted capture does not have to kill the
+// window:
+//
+//   xvfb-run -s "-screen 0 1024x768x24" ./build-ui/oskel \
+//     examples/ui/webview.oskl --demo --frames 3600
+//   DISPLAY=:99 import -window root example.png
+//
+// `screenshots/webview-native.png` is that window; `webview-native.gif` is the
+// same window before and after a click on "Inline HTML", which is the frame
+// diff in one step -- `navigate` changes the source, the engine reloads the
+// document in the view it already has, and no second view appears.
+// `screenshots/webview.png` is the headless display list the same example
+// prints with `--dump`: the widget's frame and placeholder under the hole.
 
 import std.json as json;
 import std.ui as ui;
@@ -18,6 +36,16 @@ import std.ui.webview.WebView;
 const WIDTH = 720;
 const HEIGHT = 480;
 const SOURCE = "https://example.com";
+
+const DEMO = "<html><body style='margin:0;padding:28px;font:16px system-ui;" +
+"sans-serif;background:#0f172a;color:#e2e8f0'>" +
+"<h1 style='margin:0 0 12px;font-size:28px'>A real page</h1>" +
+"<p style='margin:0 0 16px;color:#94a3b8'>WebKitGTK renders this document " +
+"inside the SDL3 window, in a native view positioned from the display list.</p>" +
+"<div style='display:flex;gap:10px'>" +
+"<span style='background:#1d4ed8;padding:8px 14px;border-radius:8px'>Above the canvas</span>" +
+"<span style='background:#134e4a;padding:8px 14px;border-radius:8px'>Cropped by its clip</span>" +
+"</div></body></html>";
 
 var root: any = nil;
 var page: any = nil;
@@ -52,6 +80,22 @@ fn content(): any {
 root = ui.Window("Oskel WebView", WIDTH, HEIGHT, ui.Padding(24, content()));
 
 let argv = args();
+var demo = false;
+var frames = 0;
+var index = 0;
+while (index < len(argv)) {
+  if (argv[index] == "--demo") {
+    demo = true;
+  } else if (argv[index] == "--frames" && index + 1 < len(argv)) {
+    frames = int(argv[index + 1]);
+    index = index + 1;
+  }
+  index = index + 1;
+}
+if (demo) {
+  _ = page.navigate(DEMO);
+  status.content = "inline document";
+}
 if (len(argv) > 0 && argv[0] == "--dump") {
   // `tools/capture_ui_screenshots` renders this display list without SDL3.
   ui.layout(root, WIDTH, HEIGHT);
@@ -63,5 +107,5 @@ if (len(argv) > 0 && argv[0] == "--dump") {
     "tree": ui.describe(root),
   }));
 } else {
-  ui_window.run("Oskel WebView", root, WIDTH, HEIGHT, 0);
+  ui_window.run("Oskel WebView", root, WIDTH, HEIGHT, frames);
 }

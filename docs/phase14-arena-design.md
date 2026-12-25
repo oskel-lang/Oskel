@@ -190,6 +190,39 @@ made the allocator a `CALL` the JIT refuses.
 chunk otherwise, so a request larger than every freed block cannot sweep
 forever. It runs only when an allocation no longer fits.
 
+### 5.2.1 What `valgrind` reports, and why it is not a bug
+
+The scan in step 1 is **conservative**: it reads every stack word a frame left
+below the high-water and asks whether the value points into a block. A frame
+does not write every slot it reserves, so the scan reads words the program never
+wrote, and memcheck reports each conditional jump that range-checks one of them
+as `Conditional jump or move depends on uninitialised value(s)`, with the origin
+`created by a stack allocation`. A twelve-line program whose loop only allocates
+reproduces it, so the record count says nothing about the program under test —
+`tests/170_std_http_server.oskl` reported 36 885 of them from 8 contexts on an
+image that exits 0 forty times out of forty.
+
+So the count is not a signal, but the **origin line is**. A record whose origin
+is `created by a heap allocation` at `malloc` inside the image is a real read of
+never-written arena memory, and that is exactly what the AOT `Mutex`/`Channel`
+64-slot table was before `b1f5847` zeroed it (BACKLOG §6 item 73, closed). The
+same fixture on the same machine, with the two builds and the two origins
+counted:
+
+| build | `MALLOC_PERTURB_=42` | valgrind heap origins | stack origins |
+| --- | --- | --- | --- |
+| before `b1f5847` | 0/40 clean, `too many mutexes: the image holds 64` | 1 | 8 |
+| after `b1f5847` | 40/40 clean | 0 | 8 |
+
+A `valgrind` run over an AOT image is therefore worth reading only when it is
+filtered to the origin line, `Invalid read`, `Invalid write` and
+`definitely lost`. And `MALLOC_PERTURB_` is a blunt instrument: `42` fills a
+fresh `malloc` block with `0xAA`, which is what made the un-zeroed table fail
+*every* time, while `255` fills it with `0x00` — the value the free-slot scan
+reads as "free" — so it made the same broken build look clean and sent an
+earlier session hunting the collector. Perturbing towards a non-zero fill is
+what makes a never-written-field defect reproducible.
+
 ### 5.3 The rules three rounds taught
 
 Every line below was a crash or a silent mis-compile first. They are the reason

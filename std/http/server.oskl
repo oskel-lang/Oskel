@@ -50,6 +50,7 @@
  */
 
 import std.bytes as _bytes;
+import std.ctype as _ctype;
 import std.http.headers as _headers;
 import std.http.message as _message;
 import std.http.Request as Request;
@@ -410,19 +411,6 @@ fn _findCrlf(values: array, start: int): int {
   return -1;
 }
 
-fn _hexValue(value: int): int {
-  if (value >= 48 && value <= 57) {
-    return value - 48;
-  }
-  if (value >= 65 && value <= 70) {
-    return value - 55;
-  }
-  if (value >= 97 && value <= 102) {
-    return value - 87;
-  }
-  return -1;
-}
-
 // The hexadecimal size in `values[start:end]`, with an `;extension` ignored,
 // or -1 when it is not a valid non-overflowing size.
 fn _chunkSize(values: array, start: int, end: int): int {
@@ -434,7 +422,7 @@ fn _chunkSize(values: array, start: int, end: int): int {
     if (c == 59 || c == 32 || c == 9) {
       break;
     }
-    let digit = _hexValue(c);
+    let digit = _ctype.hexValueOf(c);
     if (digit < 0) {
       return -1;
     }

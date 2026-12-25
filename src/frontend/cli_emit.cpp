@@ -249,6 +249,10 @@ struct HostRequirements {
   bool clib = false;
   bool process = false;
   bool tls = false;
+  // The program embeds a page: the native view engine behind
+  // `std.ui.webview.WebView` needs a window server and a toolkit, both reached
+  // through the bundled bridge.
+  bool webview = false;
   // The program opens its own window, so its Windows image is a GUI binary:
   // the loader then creates no console behind the frame.
   bool window = false;
@@ -266,6 +270,7 @@ struct HostRequirements {
     if (process) value |= kOskcNeedsProcess;
     if (window) value |= kOskcNeedsWindow;
     if (tls) value |= kOskcNeedsTls;
+    if (webview) value |= kOskcNeedsWebview;
     return value;
   }
 
@@ -278,6 +283,7 @@ struct HostRequirements {
     needs.process = (value & kOskcNeedsProcess) != 0;
     needs.window = (value & kOskcNeedsWindow) != 0;
     needs.tls = (value & kOskcNeedsTls) != 0;
+    needs.webview = (value & kOskcNeedsWebview) != 0;
     return needs;
   }
 };
@@ -301,6 +307,10 @@ HostRequirements hostRequirements(const std::vector<std::string>& modulePaths,
              generic.compare(generic.size() - suffix.size(), suffix.size(), suffix) == 0;
     };
     if (isModule("std.internal.net")) needs.sockets = true;
+    // The page engine behind `std.ui.webview.WebView`. It is reached through
+    // the window loop (`std.internal.skia_window`) or directly, and its bridge
+    // is the bundled `oskel_webview`, never a toolkit the user installed.
+    if (isModule("std.internal.webview")) needs.webview = true;
     if (isModule("std.clib")) needs.clib = true;
     if (isModule("std.os.process")) needs.process = true;
     if (isModule("std.internal.sdl")) needs.sdl = true;
@@ -402,6 +412,23 @@ std::string tlsSupportError(const Target& target, LinkMode mode) {
   return {};
 }
 
+// Empty when the destination can host `std.internal.webview`, otherwise the
+// diagnostic. The engine embeds a native view into the window the frame is
+// drawn into, through a bridge that resolves GTK3/WebKitGTK, WebView2 or
+// WKWebView at run time: a freestanding or bare-metal image has no window
+// server, and WebAssembly embeds a page through its host instead
+// (`hosts/wasm/oskel_ui.mjs`), so neither carries the module.
+std::string webviewSupportError(const Target& target, LinkMode mode) {
+  if (isWasmTarget(target)) {
+    return "std.internal.webview is unavailable on WebAssembly; the browser host "
+           "embeds the page";
+  }
+  if (mode != LinkMode::Hosted) {
+    return "std.internal.webview requires a hosted binary; add '--mode hosted'";
+  }
+  return {};
+}
+
 void appendUnique(std::vector<std::string>& values, const std::string& value) {
   for (const std::string& existing : values) {
     if (existing == value) return;
@@ -424,7 +451,7 @@ std::string fileNameOfPath(const std::string& path) {
 // instead and keep the installation as the single copy.
 void copyUiRuntimeBeside(const std::string& output) {
   const std::string directory = directoryOfPath(output);
-  for (const char* name : {"SDL3", "skia", "skia_shim"}) {
+  for (const char* name : {"SDL3", "skia", "skia_shim", "oskel_webview"}) {
     const std::string source = oskel::ui::runtimeLibraryPath(name);
     if (source.empty()) continue;
     std::string bytes;
@@ -825,6 +852,31 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
           appendUnique(effectiveLibraryPaths, directory);
           appendUnique(runPaths, directory);
         }
+      }
+    }
+    // The page engine runs after the UI block, because `std.ui.window` imports
+    // it and the automatic hosted mode is decided there. Its bridge is always
+    // the shared one: `--static-ui` folds SDL3 and Skia into one file, and the
+    // page engine is a separate library either way.
+    if (host.webview) {
+      const std::string reason = webviewSupportError(target, mode);
+      if (!reason.empty()) throw LoweringError(reason);
+      if (linker == Linker::Own) {
+        throw LoweringError(
+            "std.internal.webview requires the host C linker; remove '--linker own'");
+      }
+      const std::string bridge = oskel::ui::linkLibraryPath("oskel_webview");
+      if (bridge.empty()) {
+        throw LoweringError(
+            "std.ui is installed without its page engine; reinstall Oskel with UI "
+            "support or set OSKEL_UI_LIBDIR to the directory that contains "
+            "oskel_webview");
+      }
+      appendUnique(effectiveLinkLibs, bridge);
+      const std::string directory = oskel::ui::libraryDirectory();
+      if (!directory.empty()) {
+        appendUnique(effectiveLibraryPaths, directory);
+        appendUnique(runPaths, directory);
       }
     }
     requireSupportedLinkMode(target, mode);

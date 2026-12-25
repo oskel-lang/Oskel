@@ -174,6 +174,9 @@ bool& preloadSucceeded() {
 bool isUiSymbol(const std::string& name) {
   if (name.rfind("SDL_", 0) == 0) return true;
   if (name.rfind("skia_", 0) == 0) return true;
+  // The native page engine behind `std.ui.webview.WebView`. Its prefix is
+  // unambiguous, so a program that never embeds a page never opens it.
+  if (name.rfind("oskel_webview_", 0) == 0) return true;
   // A user binding may share an `oskel_*` prefix (`oskel_Rect_new` in the C++
   // factory test). That only costs a preload attempt: `lookupSymbol` searches
   // the already-loaded modules before it calls this, so the user's own symbol
@@ -284,7 +287,9 @@ bool preloadLibraries() {
 
   // `skia_shim` is self-contained when it links the static Skia archive, but
   // loading `skia` first also covers a bundle that ships it as a shared object.
-  for (const char* name : {"SDL3", "skia", "skia_shim"}) {
+  // `oskel_webview` is the page engine: GTK3 and WebKitGTK are resolved by that
+  // bridge at run time, never by the engine.
+  for (const char* name : {"SDL3", "skia", "skia_shim", "oskel_webview"}) {
     const std::string path = runtimeLibraryPath(name);
     if (path.empty()) continue;
 #ifdef _WIN32
