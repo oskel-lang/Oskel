@@ -592,6 +592,58 @@ if(OSKEL_ENABLE_SDL3)
   endif()
 endif()
 
+# --------------------------------------------------------------------------- WebView (optional)
+# `std/internal/webview.oskl` binds the native page engine behind
+# `std.ui.webview.WebView`, and the engine is `bindings/webview/webview_shim.c`.
+# The bridge resolves the toolkit at run time (`dlopen` on Linux, `LoadLibrary`
+# on Windows, the Objective-C runtime on macOS), so building it needs no
+# toolkit development package: a machine without WebKitGTK keeps the widget's
+# frame and placeholder. It ships in the UI bundle beside SDL3 and the Skia
+# shim, and a hosted image links it by absolute path the same way.
+option(OSKEL_ENABLE_WEBVIEW "Bundle the native page engine behind WebView" ON)
+if(OSKEL_ENABLE_WEBVIEW)
+  # The bridge is C: it has no C++ dependency and it must stay loadable by a
+  # plain C toolchain. The project enables CXX only, so the language is turned
+  # on here, the way the TLS bridge does it.
+  enable_language(C)
+  add_library(webview_shim SHARED
+    "${CMAKE_CURRENT_SOURCE_DIR}/bindings/webview/webview_shim.c")
+  target_include_directories(webview_shim PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/bindings/webview")
+  if(MSVC)
+    # The shim is C, so the C++-specific `/bigobj` in `OSKEL_WARNINGS` does not
+    # belong here.
+    target_compile_options(webview_shim PRIVATE /W4)
+    if(OSKEL_WERROR)
+      target_compile_options(webview_shim PRIVATE /WX)
+    endif()
+  else()
+    target_compile_options(webview_shim PRIVATE ${OSKEL_WARNINGS})
+  endif()
+  target_link_libraries(webview_shim PRIVATE ${CMAKE_DL_LIBS})
+  if(UNIX AND NOT APPLE)
+    # The rounded-corner region needs `sqrt`.
+    target_link_libraries(webview_shim PRIVATE m)
+  endif()
+  set_target_properties(webview_shim PROPERTIES
+    OUTPUT_NAME oskel_webview
+    WINDOWS_EXPORT_ALL_SYMBOLS ON
+    LIBRARY_OUTPUT_DIRECTORY "${OSKEL_UI_BUILD_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY "${OSKEL_UI_BUILD_DIR}"
+    ARCHIVE_OUTPUT_DIRECTORY "${OSKEL_UI_BUILD_DIR}")
+  foreach(_config Debug Release RelWithDebInfo MinSizeRel)
+    set_target_properties(webview_shim PROPERTIES
+      LIBRARY_OUTPUT_DIRECTORY_${_config} "${OSKEL_UI_BUILD_DIR}"
+      RUNTIME_OUTPUT_DIRECTORY_${_config} "${OSKEL_UI_BUILD_DIR}"
+      ARCHIVE_OUTPUT_DIRECTORY_${_config} "${OSKEL_UI_BUILD_DIR}")
+  endforeach()
+  install(TARGETS webview_shim
+    LIBRARY DESTINATION lib/oskel/ui
+    RUNTIME DESTINATION lib/oskel/ui
+    ARCHIVE DESTINATION lib/oskel/ui)
+  message(STATUS "webview: std.internal.webview enabled (lib/oskel/ui)")
+endif()
+
 # --------------------------------------------------------------------------- TLS (optional)
 # `std/internal/tls.oskl` binds the `oskel_tls_*` bridge, and the bridge links
 # OpenSSL. The module is always installed; a normal installation carries the
@@ -1632,6 +1684,17 @@ if(BUILD_TESTING)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_own_windows.cmake")
   endif()
   oskel_add_cpp_test(pe_test)
+
+  # The page engine's bridge on its own: no engine, no window, no program. It
+  # pins the state every platform starts in -- no toolkit, no display -- where
+  # the bridge must answer "unavailable" and every entry point must take a null
+  # view, because the window loop calls it once per frame regardless.
+  if(OSKEL_ENABLE_WEBVIEW)
+    oskel_add_cpp_test(webview_shim_test)
+    target_include_directories(webview_shim_test PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/bindings/webview")
+    target_link_libraries(webview_shim_test PRIVATE webview_shim)
+  endif()
   oskel_add_cpp_test(lower_test)
   oskel_add_cpp_test(bytecode_io_test)
   oskel_add_cpp_test(package_test)
@@ -1837,6 +1900,19 @@ if(BUILD_TESTING)
       "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-sparse"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_sparse_case.cmake")
+
+  # A registry write is one command: `--commit` records the published files in
+  # the registry's checkout and `--push` sends that commit, so publishing is not
+  # copy + `git add` + `git commit` + `git push`. The credentials are Git's, so
+  # the tool never asks for a token; the fixture pushes to a bare repository it
+  # owns, and pins that an unrelated edit in the checkout never rides along.
+  add_test(NAME oskelp.publish_registry
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKELP_EXE=${oskelp_EXE}"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-publish"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_publish_case.cmake")
 
   # Documentation comments are a front-end feature and both entry points are
   # portable, so these run on every platform the engine builds on. The first
@@ -2886,8 +2962,8 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_memsize.oskl"
         "-DOSKEL_BUILD_MODE=hosted"
-        "-DOSKEL_BYTECODE_EMIT=1"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+          "-DOSKEL_BYTECODE_EMIT=1"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
     # A fatal error inside a function, in a hosted image. The trace walk reads
     # the frame chain from rbp, and the root chunk's prologue saves its
@@ -3122,6 +3198,18 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_net_freestanding.oskl"
         "-DOSKEL_BUILD_MODE=freestanding"
         "-DEXPECTED_MESSAGE=std\\.internal\\.net requires a hosted binary"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskc_requirement.cmake")
+
+    # The page engine's requirement survives the `.oskc` round trip too, so an
+    # image whose source is gone still refuses a freestanding build with the
+    # same message the source path prints.
+    add_test(NAME oskelc.oskc_webview_requirement
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_webview_freestanding.oskl"
+        "-DOSKEL_BUILD_MODE=freestanding"
+        "-DEXPECTED_MESSAGE=std\\.internal\\.webview requires a hosted binary"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskc_requirement.cmake")
 
     # The same round trip through the public client module: the image must
@@ -5640,6 +5728,29 @@ if(BUILD_TESTING)
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     endforeach()
 
+    # The page engine is hosted-only, so its fixture is registered with
+    # `--mode hosted` instead of joining the loop above (which builds in the
+    # default mode). It drives the reconciliation through a recording sink, so
+    # no window server and no toolkit is involved: the VM and the image compare
+    # the operations the engine would perform.
+    if(OSKEL_ENABLE_WEBVIEW)
+      add_test(NAME oskel.build_binary_webview
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_binary_webview"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_webview.oskl"
+          "-DOSKEL_BUILD_MODE=hosted"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+      add_test(NAME oskel.build_binary_bytecode_webview
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_binary_bytecode_webview"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_webview.oskl"
+          "-DOSKEL_BUILD_MODE=hosted"
+          "-DOSKEL_BYTECODE_EMIT=1"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    endif()
+
     # A loop whose promotion a mis-compile rejects can fail to terminate, and a
     # hung image costs the runner its whole job: this fixture's shapes are loops.
     # `native_build_range_iter` carries the ends of the `int` range for the same
@@ -5705,6 +5816,38 @@ if(BUILD_TESTING)
         "-DOSKEL_BUILD_MODE=freestanding"
         "-DEXPECTED_MESSAGE=std\\.internal\\.net requires a hosted binary"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    # `std.internal.webview` embeds a native view into the window the frame is
+    # drawn into: a freestanding image has no window server, WebAssembly embeds
+    # the page through its host, and the bridge is a shared library the own
+    # linker cannot close. Each destination refuses by name, with exit 65 and no
+    # binary, instead of failing on whichever `oskel_webview_*` symbol the
+    # lowerer reaches first.
+    add_test(NAME oskel.build_webview_freestanding_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_webview_freestanding_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_webview_freestanding.oskl"
+        "-DOSKEL_BUILD_MODE=freestanding"
+        "-DEXPECTED_MESSAGE=std\\.internal\\.webview requires a hosted binary"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    add_test(NAME oskel.build_webview_wasm_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_webview_wasm_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_webview_freestanding.oskl"
+        "-DOSKEL_TARGET=wasm32-freestanding-wasm"
+        "-DEXPECTED_MESSAGE=std\\.internal\\.webview is unavailable on WebAssembly"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    add_test(NAME oskel.build_webview_own_linker_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_webview_own_linker_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_webview_freestanding.oskl"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_LINKER=own"
+        "-DEXPECTED_MESSAGE=std\\.internal\\.webview requires the host C linker"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
     add_test(NAME oskel.build_net_wasm_error
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_net_wasm_error"
@@ -8279,6 +8422,13 @@ endif()
     # (`native_build_clib`) is a hosted program, so it is not in this list: the
     # `oskel.build_clib_hosted` case runs it on the VM and as a hosted image.
     if(name STREQUAL "native_build_clib_freestanding")
+      continue()
+    endif()
+    # `native_build_webview_freestanding` is the input of the page engine's
+    # refusals: the module needs a window server, so the VM would try to open a
+    # display (and load GTK) for a program that never meant to run. Its parity
+    # half, `native_build_webview`, is a plain VM/AOT comparison and stays in.
+    if(name STREQUAL "native_build_webview_freestanding")
       continue()
     endif()
     # FFI callbacks need the x86-64 closure stub; skip the callback test when

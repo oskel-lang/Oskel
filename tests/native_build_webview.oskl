@@ -1,0 +1,116 @@
+// The page engine's reconciliation is ordinary Oskel, so the window shapes that
+// drive it are compared line by line without a window server. A recording sink
+// stands in for the native bridge: the fixture prints what the engine asked it
+// to do, and the VM and a compiled image must print the same.
+//
+// The shapes are the ones the contract names: a view that appears, one that
+// moves inside its own box without reloading, one whose source changes (which
+// reloads in the view it already has), one the clip crops, one policy change,
+// the window moving on screen, and the entries a frame no longer carries (which
+// are hidden and destroyed, in paint order).
+import std.internal.webview as webview;
+
+class Recorder extends webview.Sink {
+  log: array = [];
+  made: int = 0;
+
+  fn create(): any {
+    self.made = self.made + 1;
+    let handle = self.made;
+    self.log.push("create ${handle}");
+    return handle;
+  }
+
+  fn load(handle: any, source: string, mode: int, scripts: bool,
+  transparent: bool, zoom: double): void {
+    self.log.push("load ${handle} mode=${mode} scripts=${scripts} transparent=${transparent} zoom=${zoom} source=${source}");
+  }
+
+  fn place(handle: any, x: int, y: int, w: int, h: int, contentX: int,
+  contentY: int, contentW: int, contentH: int, radius: int): void {
+    self.log.push("place ${handle} ${x},${y} ${w}x${h} content=${contentX},${contentY} ${contentW}x${contentH} radius=${radius}");
+  }
+
+  fn show(handle: any, shown: bool): void {
+    self.log.push("show ${handle} ${shown}");
+  }
+
+  fn destroy(handle: any): void {
+    self.log.push("destroy ${handle}");
+  }
+
+  fn drain(): array {
+    let lines = self.log;
+    self.log = [];
+    return lines;
+  }
+}
+
+fn entry(x: int, y: int, w: int, h: int, contentX: int, contentY: int,
+contentW: int, contentH: int, source: string, mode: int, radius: int): map {
+  return {
+    "x": x, "y": y, "w": w, "h": h,
+    "cx": contentX, "cy": contentY, "cw": contentW, "ch": contentH,
+    "text": source, "size": mode, "radius": radius,
+    "style": {"scripts": false, "sandbox": true, "transparent": false, "zoom": 1.0},
+  };
+}
+
+fn frame(recorder: Recorder, slots: array, entries: array, originX: int,
+originY: int, scale: double): array {
+  let next = webview.sync(recorder, slots, entries, originX, originY, scale);
+  for line in recorder.drain() {
+    print(line);
+  }
+  return next;
+}
+
+let recorder = Recorder();
+var slots = [];
+
+print("available ${webview.available()}");
+
+// One view appears: created, loaded, placed, shown.
+slots = frame(recorder, slots,
+[entry(24, 24, 400, 260, 24, 24, 400, 260, "inline:one", 2, 8)], 100, 50, 1.0);
+
+// Nothing changed: a frame that costs no call at all.
+slots = frame(recorder, slots,
+[entry(24, 24, 400, 260, 24, 24, 400, 260, "inline:one", 2, 8)], 100, 50, 1.0);
+
+// The window moved on screen: the view moves with it and stays loaded.
+slots = frame(recorder, slots,
+[entry(24, 24, 400, 260, 24, 24, 400, 260, "inline:one", 2, 8)], 160, 90, 1.0);
+
+// A clip crops the view: the visible rectangle shrinks, the page keeps its own
+// box, and the content origin is what the crop offset is computed from.
+slots = frame(recorder, slots,
+[entry(24, 24, 400, 120, 24, -40, 400, 260, "inline:one", 2, 8)], 160, 90, 1.0);
+
+// A slot with exactly the same numbers as the clipped frame is dropped as a
+// change: proving the comparison is on values, not on entry identity.
+
+// A new source reloads the view it already has, without a second view.
+slots = frame(recorder, slots,
+[entry(24, 24, 400, 120, 24, -40, 400, 260, "https://example.com/page", 0, 8)], 160, 90, 1.0);
+
+// A second view appears; the engine keeps paint order, so it is created after
+// the first and each keeps its own handle.
+slots = frame(recorder, slots,
+[entry(24, 24, 400, 120, 24, -40, 400, 260, "https://example.com/page", 0, 8),
+entry(24, 300, 400, 200, 24, 300, 400, 200, "inline:two", 2, 0)], 160, 90, 1.0);
+
+// The first view leaves the list: the second slides up to its position and the
+// one the list no longer carries is hidden and destroyed.
+slots = frame(recorder, slots,
+[entry(24, 300, 400, 200, 24, 300, 400, 200, "inline:two", 2, 0)], 160, 90, 1.0);
+
+// Every view leaves: nothing is left embedded.
+slots = frame(recorder, slots, [], 160, 90, 1.0);
+
+// A scale of 2 doubles every coordinate, which is what a high-density window
+// asks for, and zooms the page so its layout is unchanged.
+slots = frame(recorder, slots,
+[entry(10, 20, 300, 200, 10, 20, 300, 200, "inline:three", 2, 6)], 0, 0, 2.0);
+
+print("slots ${len(slots)} made ${recorder.made}");

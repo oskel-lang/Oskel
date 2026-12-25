@@ -5,10 +5,11 @@
 
 // Locates and loads the native libraries the standard UI backend needs.
 //
-// A normal Oskel installation ships SDL3 and the Skia bridge beside the
-// executable, under `lib/oskel/ui`. Neither the VM nor `oskel build` should
-// require the user to set `LD_PRELOAD`, `LD_LIBRARY_PATH` or `--link-lib`;
-// this module is the single place that knows where those files live.
+// A normal Oskel installation ships SDL3, the Skia bridge and the native page
+// engine beside the executable, under `lib/oskel/ui`. Neither the VM nor
+// `oskel build` should require the user to set `LD_PRELOAD`, `LD_LIBRARY_PATH`
+// or `--link-lib`; this module is the single place that knows where those
+// files live.
 //
 // The directory is chosen in this order:
 //

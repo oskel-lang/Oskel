@@ -43,21 +43,6 @@ fn _isSchemeChar(c: string): bool {
   return _ctype.isAsciiAlpha(c) || _ctype.isAsciiDigit(c) || c == "+" || c == "-" || c == ".";
 }
 
-// The value of one hexadecimal digit, or -1.
-@MustUse
-fn _hexValue(c: string): int {
-  if (c >= "0" && c <= "9") {
-    return ord(c) - 48;
-  }
-  if (c >= "a" && c <= "f") {
-    return ord(c) - 87;
-  }
-  if (c >= "A" && c <= "F") {
-    return ord(c) - 55;
-  }
-  return -1;
-}
-
 // True when every character is a digit.
 @MustUse
 fn _allDigits(text: string): bool {
@@ -377,8 +362,8 @@ fn _decode(s: any, plusAsSpace: bool): string {
       if (i + 2 >= len(s)) {
         panic("std.url.decode: truncated percent sequence");
       }
-      let hi = _hexValue(s[i + 1]);
-      let lo = _hexValue(s[i + 2]);
+      let hi = _ctype.hexValue(s[i + 1]);
+      let lo = _ctype.hexValue(s[i + 2]);
       if (hi < 0 || lo < 0) {
         panic("std.url.decode: invalid percent sequence");
       }
