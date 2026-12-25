@@ -195,8 +195,12 @@ bool isUiSymbol(const std::string& name) {
 
 std::string libraryDirectory() {
   const std::vector<std::string> directories = candidateDirectories();
+  // The page engine is a bundle library of its own, so a build that has it and
+  // no SDL3 or Skia still has a directory to name: probing only the two older
+  // bundles answered the install-style path, and a hosted image of a WebView
+  // program carried a RUNPATH that named no existing directory.
   for (const std::string& directory : directories) {
-    for (const char* name : {"SDL3", "skia_shim"}) {
+    for (const char* name : {"SDL3", "skia_shim", "oskel_webview"}) {
       if (!findInDirectories({directory}, runtimeNames(name)).empty()) {
         return directory;
       }
