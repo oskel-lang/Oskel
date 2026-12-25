@@ -1639,6 +1639,15 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     end-to-end cover of the loopback server, and the collector is what keeps a
     long-lived program's memory bounded.
 
+    The `lldb` half of `tests/check_std_docs.cmake` inherits the
+    intermittency, so a clean run there is **not** evidence of a fix: on
+    2026-12-25 the same command that died with `Segmentation fault` in the test
+    step (`build (macos-15-intel)`, run 51773892470) exited 0 under `lldb`
+    seconds later, and `std_docs` was red on `main` (run 51772300000) and on the
+    branch alike, with the same message. The row above puts the clean rate at
+    2/12 for this shape; re-run the step rather than reading one pass as a
+    repair.
+
     Unblocked by either of two checkers, whichever lands first: a
     definite-assignment check over the bytecode -- every register read preceded
     by a write on every path -- or a VM debug mode that poisons registers and
