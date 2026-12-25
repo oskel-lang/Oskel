@@ -69,9 +69,46 @@ if(NOT EXISTS "${out}")
 endif()
 
 # No `SDL_VIDEODRIVER=dummy` here: the fixture's whole point is the native window
-# behind the driver, and a dummy driver has none.
+# behind the driver, and a dummy driver has none. A Linux runner has no display,
+# so the harness starts one when the environment has none -- otherwise the Linux
+# job would exercise the toolkit load and skip the window, which is the half this
+# test exists for. Both engines run on the same server so they see one machine,
+# and the server is started directly (`Xvfb`) rather than through `xvfb-run`,
+# which needs `xauth`; without one the run still passes, it just reports
+# `video 0` and proves only the toolkit load.
+set(display_prefix "")
+set(xvfb_pid "")
+set(xvfb_display "")
+if(NOT DEFINED ENVIRONMENT{DISPLAY} AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+  find_program(XVFB_EXE Xvfb)
+  if(XVFB_EXE)
+    foreach(number RANGE 97 107)
+      if(NOT EXISTS "/tmp/.X11-unix/X${number}")
+        set(xvfb_display ":${number}")
+        break()
+      endif()
+    endforeach()
+  endif()
+  if(xvfb_display)
+    execute_process(
+      COMMAND /bin/sh -c "${XVFB_EXE} ${xvfb_display} -screen 0 1024x768x24 >/dev/null 2>&1 & echo $!"
+      OUTPUT_VARIABLE xvfb_pid
+      OUTPUT_STRIP_TRAILING_WHITESPACE)
+    foreach(attempt RANGE 1 50)
+      if(EXISTS "/tmp/.X11-unix/X${xvfb_display}")
+        break()
+      endif()
+      execute_process(COMMAND ${CMAKE_COMMAND} -E sleep 0.1)
+    endforeach()
+    set(display_prefix "${CMAKE_COMMAND}" -E env "DISPLAY=${xvfb_display}")
+  else()
+    message(STATUS
+      "${OSKEL_TEST_NAME}: no $DISPLAY and no Xvfb, the window half is skipped")
+  endif()
+endif()
+
 execute_process(
-  COMMAND "${OSKEL_EXE}" "${OSKEL_SCRIPT}"
+  COMMAND ${display_prefix} "${OSKEL_EXE}" "${OSKEL_SCRIPT}"
   INPUT_FILE "${empty_input}"
   RESULT_VARIABLE vm_exit
   OUTPUT_VARIABLE vm_stdout
@@ -84,7 +121,7 @@ if(NOT vm_exit EQUAL 0)
 endif()
 
 execute_process(
-  COMMAND "${out}"
+  COMMAND ${display_prefix} "${out}"
   INPUT_FILE "${empty_input}"
   RESULT_VARIABLE run_exit
   OUTPUT_VARIABLE run_stdout
@@ -143,3 +180,7 @@ elseif(APPLE)
 endif()
 
 message(STATUS "${OSKEL_TEST_NAME}: ok\n${run_stdout}")
+
+if(xvfb_pid)
+  execute_process(COMMAND kill "${xvfb_pid}" OUTPUT_QUIET ERROR_QUIET)
+endif()
