@@ -306,6 +306,37 @@ building, so withdrawing a release does not break an existing project. A
 choosing another one. `--undo` removes the marker; both directions are
 idempotent, so repeating the command is safe.
 
+### Publishing in one command
+
+A registry is a Git repository, so a write is four steps: copy the files, stage
+them, commit them, push them. `--commit` and `--push` make it one command, and
+they do not invent an authentication model: **the credentials are Git's**, so
+`oskelp` never asks for a token and never stores one, and a `--push` succeeds
+exactly where `git push` in the same checkout would.
+
+```sh
+git clone https://github.com/oskel-lang/oskel-registry.git ../oskel-registry
+oskelp publish --registry ../oskel-registry --push
+oskelp yank pkgdemo --version 0.1.0 --registry ../oskel-registry --push
+```
+
+- `--commit` records **exactly the paths this command wrote** --
+  `<name>/<version>/` for `publish`, the `.yanked` marker for `yank` -- with a
+  pathspec commit. Another edit in the checkout stays uncommitted instead of
+  riding along on the publication, which is what makes a shared clone safe to
+  publish from.
+- The subject is `publish <name> <version>` (`yank`/`un-yank <name> <version>`);
+  `--message <text>` names another, and needs `--commit`.
+- `--push` implies `--commit`: a commit that was never made cannot be sent. It
+  pushes the current branch to its upstream, so the clone must have one.
+- Both flags refuse **before** the copy: `--commit` on a directory that is not a
+  Git checkout exits 64 and writes nothing, instead of leaving a version
+  published and uncommitted.
+- A write that changes nothing commits nothing: repeating a `yank` (or an
+  `--undo` that finds no marker) exits 0 and makes no commit.
+- `GIT_TERMINAL_PROMPT=0` is set when the caller left it unset, so a missing
+  credential fails with the reason instead of blocking an unattended publish.
+
 `oskelp update` re-resolves without the pin for the named package, or for
 every package when no name is given, writes `oskel.lock` and refreshes
 `.oskel/deps`. For a Git dependency it fetches the configured ref again and

@@ -1838,6 +1838,19 @@ if(BUILD_TESTING)
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-sparse"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_sparse_case.cmake")
 
+  # A registry write is one command: `--commit` records the published files in
+  # the registry's checkout and `--push` sends that commit, so publishing is not
+  # copy + `git add` + `git commit` + `git push`. The credentials are Git's, so
+  # the tool never asks for a token; the fixture pushes to a bare repository it
+  # owns, and pins that an unrelated edit in the checkout never rides along.
+  add_test(NAME oskelp.publish_registry
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKELP_EXE=${oskelp_EXE}"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-publish"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_publish_case.cmake")
+
   # Documentation comments are a front-end feature and both entry points are
   # portable, so these run on every platform the engine builds on. The first
   # pins the JSON model `oskeldoc` consumes; the second proves the comment is

@@ -31,10 +31,12 @@ fn _usageLines(): array {
   lines.push("             [--manifest-path <file>]");
   lines.push("  oskelp remove <name> [--package <name>] [--manifest-path <file>]");
   lines.push("  oskelp publish [--registry <dir>] [--package <name>]");
-  lines.push("                 [--manifest-path <file>]");
+  lines.push("                 [--manifest-path <file>] [--commit [--push]]");
+  lines.push("                 [--message <text>]");
   lines.push("  oskelp package|pkg [--output <file>] [--package <name>]");
   lines.push("                      [--manifest-path <file>]");
   lines.push("  oskelp yank <name> --version <version> [--undo] [--registry <dir>]");
+  lines.push("              [--commit [--push]] [--message <text>]");
   lines.push("  oskelp update [<name>] [--precise <version>]");
   lines.push("                [--manifest-path <file>]");
   lines.push("  oskelp outdated [--manifest-path <file>]");
@@ -76,6 +78,10 @@ fn _usageLines(): array {
   lines.push("`oskelp publish` copies the package to that registry; `oskelp yank` hides a");
   lines.push("published version from new");
   lines.push("selections without deleting it (an existing lockfile pin keeps working).");
+  lines.push("`--commit` records the write in the registry's checkout with a");
+  lines.push("`publish <name> <version>` message (`--message` names another), and");
+  lines.push("`--push` sends that commit to the branch's upstream; the credentials are");
+  lines.push("Git's, so `oskelp` never asks for a token.");
   lines.push("`oskelp update` re-resolves every package, or only <name>,");
   lines.push("and rewrites oskel.lock; a Git dependency is cloned under .oskel/git and");
   lines.push("pinned by commit, and update moves that pin. `--precise <version>` pins");
@@ -84,7 +90,8 @@ fn _usageLines(): array {
   lines.push("oskelp clones it under .oskel/registry and refreshes it for add, update,");
   lines.push("outdated, search and info. `oskelp search [<text>]` lists packages and");
   lines.push("`oskelp info <name>` lists every published version. A Git registry is");
-  lines.push("read-only: publish and yank need a local directory.");
+  lines.push("read-only: publish and yank need a full clone, which `--commit --push`");
+  lines.push("then updates in one command.");
   lines.push("`oskelp build` compiles the project's entry point to a native binary;");
   lines.push("`oskelp run` runs it on the VM unless --native is given. Both resolve the");
   lines.push("dependencies in oskel.toml and materialise them under .oskel/deps.");
@@ -357,11 +364,19 @@ if (command == "new") {
   code = commands.commandRemove(cli.positional(parsed, 0), _manifestPath(parsed),
   cli.value(parsed, "package"));
 } else if (command == "publish") {
-  let parsed = _parsed("publish", arguments, ["registry", "package", "manifest-path"],
-  ["help", "registry", "package", "manifest-path"], "unknown");
+  let parsed = _parsed("publish", arguments,
+  ["registry", "package", "manifest-path", "message"],
+  ["help", "registry", "package", "manifest-path", "commit", "push", "message"], "unknown");
   _noPositionals("publish", parsed);
+  // `--push` implies `--commit`: a commit that was never made cannot be sent.
+  let commit = parsed.flags.has("commit") || parsed.flags.has("push");
+  if (cli.value(parsed, "message") != "" && !commit) {
+    eprint("oskelp publish: --message needs --commit");
+    exit(64);
+  }
   code = commands.commandPublish(_manifestPath(parsed), cli.value(parsed, "package"),
-  cli.value(parsed, "registry"));
+  cli.value(parsed, "registry"), commit, parsed.flags.has("push"),
+  cli.value(parsed, "message"));
 } else if (command == "package" || command == "pkg") {
   let parsed = _parsed("package", arguments, ["output", "package", "manifest-path"],
   ["help", "output", "package", "manifest-path"], "unknown");
@@ -369,8 +384,8 @@ if (command == "new") {
   code = commands.commandPackage(_manifestPath(parsed), cli.value(parsed, "output"),
   cli.value(parsed, "package"));
 } else if (command == "yank") {
-  let parsed = _parsed("yank", arguments, ["version", "registry"],
-  ["help", "version", "registry", "undo"], "unknown");
+  let parsed = _parsed("yank", arguments, ["version", "registry", "message"],
+  ["help", "version", "registry", "undo", "commit", "push", "message"], "unknown");
   if (len(parsed.positionals) > 1) {
     eprint("oskelp yank: a single package name is expected");
     exit(64);
@@ -383,8 +398,14 @@ if (command == "new") {
     eprint("oskelp yank: --version <version> is required");
     exit(64);
   }
+  let yankCommit = parsed.flags.has("commit") || parsed.flags.has("push");
+  if (cli.value(parsed, "message") != "" && !yankCommit) {
+    eprint("oskelp yank: --message needs --commit");
+    exit(64);
+  }
   code = commands.commandYank(cli.positional(parsed, 0), cli.value(parsed, "version"),
-  cli.value(parsed, "registry"), parsed.flags.has("undo"));
+  cli.value(parsed, "registry"), parsed.flags.has("undo"), yankCommit,
+  parsed.flags.has("push"), cli.value(parsed, "message"));
 } else if (command == "update") {
   let parsed = _parsed("update", arguments, ["precise", "manifest-path"],
   ["help", "precise", "manifest-path"], "unknown");

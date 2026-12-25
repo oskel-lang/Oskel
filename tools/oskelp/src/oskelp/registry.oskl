@@ -115,6 +115,18 @@ fn _writeBase(registry: string, command: string): map {
   return {ok: true, error: "", dir: manifest.absolute(value)};
 }
 
+/**
+ * The directory a registry write lands in, resolved and validated without
+ * writing anything.
+ *
+ * A command with work to do before the copy asks first: a publisher that also
+ * commits must refuse a registry that is not a checkout *before* it writes a
+ * version into it, or the failure leaves a half-published tree behind.
+ */
+fn writeTarget(registry: string, command: string): map {
+  return _writeBase(registry, command);
+}
+
 // A sparse clone carries the manifests and the yank markers, not the package
 // sources, so a write would land beside a tree that is not there. Publishers
 // clone fully; a reader's cache is the one that is sparse.
@@ -350,7 +362,7 @@ fn publish(package: map, registry: string): map {
     files.makeDirs(path.dirname(path.join(target, processor.relative)));
     fs.copyFile(processor.source, path.join(target, processor.relative));
   }
-  return {ok: true, error: "", exit: 0, target: target};
+  return {ok: true, error: "", exit: 0, target: target, base: base};
 }
 
 // Writes or removes the `.yanked` marker of a published version.
@@ -390,14 +402,18 @@ fn yank(name: string, version: string, registry: string, undo: bool): map {
   let yanked = fs.exists(marker);
   if (undo) {
     if (!yanked) {
-      return {ok: true, error: "", exit: 0, message: "${name} ${version} is not yanked"};
+      return {ok: true, error: "", exit: 0, base: base, changed: false,
+        message: "${name} ${version} is not yanked"};
     }
     dirs.remove(marker);
-    return {ok: true, error: "", exit: 0, message: "unyanked ${name} ${version}"};
+    return {ok: true, error: "", exit: 0, base: base, changed: true,
+      message: "unyanked ${name} ${version}"};
   }
   if (yanked) {
-    return {ok: true, error: "", exit: 0, message: "${name} ${version} is already yanked"};
+    return {ok: true, error: "", exit: 0, base: base, changed: false,
+      message: "${name} ${version} is already yanked"};
   }
   fs.writeText(marker, "");
-  return {ok: true, error: "", exit: 0, message: "yanked ${name} ${version}"};
+  return {ok: true, error: "", exit: 0, base: base, changed: true,
+    message: "yanked ${name} ${version}"};
 }
