@@ -6,8 +6,9 @@ upload step.
 
 ## 1. Version
 
-`0.6.0` is the single source of truth for the version in `include/version.h`
-(`OSKEL_VERSION`) and `CMakeLists.txt` (`project(oskel VERSION 0.6.0 ...)`).
+The version has one source of truth, and it lives in two files that must
+agree: `include/version.h` (`OSKEL_VERSION`) and `CMakeLists.txt`
+(`project(oskel VERSION ...)`).
 `src/main.cpp` reads the header, so the binary's `--version`, the installers and
 the package names can never drift. The CMake configure step **fails** when the
 two disagree, and the `version_consistency` test checks the built binary prints
@@ -20,9 +21,14 @@ grep '^project(' CMakeLists.txt
 ./build/oskel --version        # must match
 ```
 
-The CI derives the version from the tag when releasing (`v0.1.0` → `0.1.0`) and
-from `CMakeLists.txt` on a branch push or pull request, so a branch build is
-packaged as `0.6.0` too.
+The CI derives the version from the tag when releasing (the `v` prefix is
+stripped) and from `CMakeLists.txt` on a branch push or pull request, so a
+branch build is packaged with that same version too. Every command below reads
+it from the header, which is why this checklist names no version of its own:
+
+```sh
+VERSION=$(sed -n 's/^#define OSKEL_VERSION "\(.*\)"$/\1/p' include/version.h)
+```
 
 ## 2. Pre-flight
 
@@ -97,8 +103,9 @@ git checkout main
 git pull --rebase origin main
 # a release/x.y.z PR lands here first if the line needed stabilising
 
-git tag -a v0.6.0 -m "Oskel 0.6.0"
-git push origin v0.6.0
+# $VERSION is the one §1 read out of include/version.h
+git tag -a "v$VERSION" -m "Oskel $VERSION"
+git push origin "v$VERSION"
 ```
 
 The tag push triggers `.github/workflows/artifacts.yml`, which:
@@ -120,9 +127,9 @@ source of truth for the same tag. Let the tag create it.
 
 When the release already exists, the workflow edits it before uploading: the
 title is set to the tag, and the pre-release/latest flags are derived from the
-tag itself, so a `-` in the name (`v0.2.0-rc1`) keeps it a pre-release and every
+tag itself, so a `-` in the name (`vX.Y.Z-rc1`) keeps it a pre-release and every
 other tag becomes a final release marked "Latest". This exists because a
-hand-made `v0.2.0` release was published as a pre-release, which hides it from
+hand-made release was published as a pre-release, which hides it from
 the "Latest" slot and from `gh release download` defaults even though its assets
 are correct.
 
@@ -133,7 +140,7 @@ are correct.
   survives an upload and silently hides a final release from the "Latest" slot:
 
   ```sh
-  gh release view v0.6.0 --json isPrerelease,isDraft,assets \
+  gh release view "v$VERSION" --json isPrerelease,isDraft,assets \
     -q '.isPrerelease, .isDraft, (.assets | length)'
   gh api repos/yasmramos/Oskel/releases/latest -q '.tag_name'
   ```
@@ -142,7 +149,7 @@ are correct.
 - Check the release assets:
 
   ```sh
-  gh release view v0.6.0
+  gh release view "v$VERSION"
   ```
 
 - Install the NetBeans module from the `.nbm` in the IDE: *Tools -> Plugins ->
@@ -153,7 +160,7 @@ are correct.
 - Download and verify the checksums:
 
   ```sh
-  gh release download v0.6.0
+  gh release download "v$VERSION"
   sha256sum -c SHA256SUMS
   ```
 
@@ -178,14 +185,14 @@ are correct.
 
 ## 5. Pre-release tags
 
-A pre-release tag (`v0.1.0-rc1`) works the same way. The packaging scripts
+A pre-release tag (`vX.Y.Z-rc1`) works the same way. The packaging scripts
 handle the per-format quirks:
 
 - **RPM** splits `Version` and `Release` at the first `-`, and `Version` may
-  not contain one, so `0.1.0-rc1` becomes `Version: 0.1.0` +
+  not contain one, so `X.Y.Z-rc1` becomes `Version: X.Y.Z` +
   `Release: 0.rc1`.
 - **deb** rewrites `-` as `~` in its control file so the pre-release sorts
-  before the final `0.1.0`. GitHub rewrites `~` to `.` in asset names, so the
+  before the final `X.Y.Z`. GitHub rewrites `~` to `.` in asset names, so the
   uploaded file name uses `.` while the control file keeps `~`.
 
 ## 6. Dry-run the pipeline
@@ -195,11 +202,11 @@ tag, confirm the assets and `sha256sum -c SHA256SUMS`, then delete the release
 **and** the tag:
 
 ```sh
-git tag v0.1.0-smoketest && git push origin v0.1.0-smoketest
+git tag "v$VERSION-smoketest" && git push origin "v$VERSION-smoketest"
 # ... verify ...
-gh release delete v0.1.0-smoketest --yes
-git push origin :refs/tags/v0.1.0-smoketest
-git tag -d v0.1.0-smoketest
+gh release delete "v$VERSION-smoketest" --yes
+git push origin ":refs/tags/v$VERSION-smoketest"
+git tag -d "v$VERSION-smoketest"
 ```
 
 A failed run can leave a draft release behind; delete that too. Do not leave

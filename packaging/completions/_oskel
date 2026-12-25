@@ -19,8 +19,6 @@
     '(-c --check)'{-c,--check}'[only check the script]' \
     '--json[with --check, report one JSON object]' \
     '--no-jit[disable the JIT]' \
-    '--strict-types[reject an unannotated signature]' \
-    '--loose-types[accept unannotated signatures]' \
     '--list-tests[list top-level @Test names]:file:_files -g "*.oskl"' \
     '--docs-json[write the documentation model]:file:_files -g "*.oskl"' \
     '--annotations-json[write the annotations model]:file:_files -g "*.oskl"' \

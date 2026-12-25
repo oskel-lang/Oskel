@@ -1,7 +1,8 @@
 # The shipped executables
 
-Oskel ships nine binaries. `oskel` is the engine; the rest are the host
-compiler, the project's own linker and six tools around them. Building them is
+Oskel ships ten binaries. `oskel` is the engine; the rest are the host
+compiler, the project's own linker, the image verifier and six tools around
+them. Building them is
 in [getting-started.md](getting-started.md); the table says which one to reach
 for.
 
@@ -10,6 +11,7 @@ for.
 | `oskel` | The development engine: VM, REPL, JIT, `oskel build` and `oskel fmt`. | yes |
 | `oskelc` | The host compiler: front end plus AOT backend, no interpreter. | no |
 | `oskelld` | The project's own linker, over the same ELF/PE/Mach-O writers. | no |
+| `oskelv` | The image verifier: checks a `.oskc` image and, with `--policy`, what it asks of the host. | no |
 | `bindgen` | C header to Oskel `extern "C"` module. Oskel program compiled to a hosted image. | no |
 | `oskelp` | The project and package manager. Oskel program compiled to a hosted image. | no |
 | `oskeldoc` | The documentation generator. Oskel program compiled to a hosted image. | no |
@@ -88,6 +90,30 @@ work too). The linker core is host-independent, so a Linux host can emit all
 three; a hosted Linux link still reads the target libc's symbols to verify
 them. `--linker host` keeps the `$CC` path. See [language.md](language.md) §15
 for the flags and [linker.md](linker.md) for the design.
+
+## oskelv (the image verifier)
+
+`oskelv` reads a `.oskc` image and says whether it is sound and, given a
+policy, whether the host permits what it asks for. It never runs the program and
+never compiles it, which is the point: an artifact is verified by a binary that
+did not produce it.
+
+```sh
+./build/oskelc -c examples/hello.oskl -o /tmp/hello.oskc
+./build/oskelv /tmp/hello.oskc                     # verify (exit 65 when it fails)
+./build/oskelv /tmp/hello.oskc --manifest          # ... and print what it declares
+./build/oskelv /tmp/hello.oskc --manifest --json   # the same, as JSON
+./build/oskelv plugin.oskc --policy plugin.policy  # verify, then enforce a policy
+./build/oskelv /tmp/hello.oskc --no-ir             # skip the SSA half
+```
+
+The checks are the format (the loader's own validation, reused), every `asm fn`
+body (asked of the assembler, so the vocabulary has one owner), the declared
+types against the frame, and the chunk lifting to a verifiable SSA. `--policy`
+adds the capability check: exit `65` means the image does not verify and `77`
+means it verifies but the policy refuses it, because a host that loads plugins
+has to tell a corrupt artifact from a forbidden one. The manifest, the policy
+format and the exit codes are in [oskelv.md](oskelv.md).
 
 ## bindgen (the C binding generator)
 

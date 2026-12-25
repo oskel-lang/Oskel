@@ -1,9 +1,14 @@
 # The AOT intermediate representation
 
-Status: design record, no code yet. This document is the artifact the
-`AGENTS.md` checklist asks for before a feature is written: it fixes what the
-IR is, what it is allowed to assume, and how it is inspected. It amends nothing
-until phase 1 starts.
+Status: **implemented and the default.** The document is still the artifact the
+`AGENTS.md` checklist asks for before a feature is written -- it fixes what the
+IR is, what it is allowed to assume, and how it is inspected -- and it stopped
+being a proposal when the emitter became the backend `oskelc` runs: every row of
+§13.2 is lowered, `$OSKEL_BYTECODE_EMIT=1` (or `$OSKEL_IR_EMIT=0`) selects the
+older bytecode emitter, and §13.10 records the switch along with the four shapes
+that had to be fixed before it could land. §15 keeps the phase plan and §16 the
+acceptance criteria the suite enforces (`tests/ir_emitter.cmake` builds one
+fixture three ways and compares the three outputs).
 
 ## 1. The decision in one page
 

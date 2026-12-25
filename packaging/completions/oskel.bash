@@ -47,7 +47,7 @@ _oskel() {
   esac
 
   if [ "$COMP_CWORD" -eq 1 ]; then
-    COMPREPLY=($(compgen -W "$_oskel_commands -h --help -v --version -e --eval -c --check --json --no-jit --strict-types --loose-types --list-tests --docs-json --annotations-json" -- "$cur"))
+    COMPREPLY=($(compgen -W "$_oskel_commands -h --help -v --version -e --eval -c --check --json --no-jit --list-tests --docs-json --annotations-json" -- "$cur"))
     return
   fi
 
@@ -57,7 +57,7 @@ _oskel() {
   elif [ "$command" = "fmt" ]; then
     options="$options --check"
   else
-    options="$options --json --no-jit --strict-types --loose-types -o --output"
+    options="$options --json --no-jit -o --output"
   fi
 
   if [[ "$cur" == -* ]]; then
