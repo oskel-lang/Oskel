@@ -196,7 +196,12 @@ bool isUiSymbol(const std::string& name) {
 std::string libraryDirectory() {
   const std::vector<std::string> directories = candidateDirectories();
   for (const std::string& directory : directories) {
-    for (const char* name : {"SDL3", "skia_shim"}) {
+    // The page engine is probed too: it is a bundle library of its own, and a
+    // build that carries it without SDL3 or Skia (a development tree that did
+    // not fetch the vcpkg bundle) must still name the directory it really
+    // lives in -- the fallback below is a guess, and an rpath built from a
+    // guess makes the image fail to load at run time.
+    for (const char* name : {"SDL3", "skia_shim", "oskel_webview"}) {
       if (!findInDirectories({directory}, runtimeNames(name)).empty()) {
         return directory;
       }

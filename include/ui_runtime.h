@@ -28,7 +28,8 @@ namespace oskel::ui {
 // `extern "C"` symbol must not turn a build into a UI build by accident.
 bool isUiSymbol(const std::string& name);
 
-// The first existing bundle directory, or an empty string when none exists.
+// The first existing bundle directory -- one that holds SDL3, the Skia shim or
+// the page engine -- or the first candidate when none does.
 std::string libraryDirectory();
 
 // Path to a loadable library (`libSDL3.so.0`, `SDL3.dll`, ...), or an empty

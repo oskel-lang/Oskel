@@ -54,6 +54,16 @@ may change between minor versions.
   `docs/aot-ir.md` §12.5 and §12.8.
 
 ### Fixed
+- **A hosted image that uses the page engine finds its bridge.**
+  `oskel::ui::libraryDirectory()` located the UI bundle by probing for SDL3 and
+  the Skia shim and, when neither was there, guessed at `<exe>/../lib/oskel/ui`.
+  A development tree that builds the webview bridge but not the vcpkg UI bundle
+  -- the common case, since the bridge needs no toolkit -- therefore linked the
+  image with an rpath that does not exist, and `oskel.build_binary_webview`
+  died with `liboskel_webview.so: cannot open shared object file` while every
+  other test passed. The page engine is a bundle library like the other two, so
+  it is probed with them and the rpath names the directory the bridge really
+  lives in.
 - **The async splitter no longer spills registers no path wrote.** A suspension
   point saved every *allocated* register (`point.regCount = nextReg_`), the
   `yield` expression's own result register included, so it copied the frame's
