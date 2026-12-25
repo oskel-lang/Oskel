@@ -39,13 +39,6 @@ import std.ctype as _ctype;
 
 // --- character helpers ------------------------------------------------------
 
-fn _lowerChar(c: string): string {
-  if (c >= "A" && c <= "Z") {
-    return chr(ord(c) + 32);
-  }
-  return c;
-}
-
 // The index of the first `ch` in `text`, or -1.
 fn _indexOfChar(text: string, ch: string): int {
   var i = 0;
@@ -482,10 +475,7 @@ fn normalizeHost(text: any): string {
   if (isIPv4(host)) {
     return formatIPv4(parseIPv4(host));
   }
-  var lowered = "";
-  for c in host {
-    lowered = lowered + _lowerChar(c);
-  }
+  var lowered = host.lower();
   if (len(lowered) > 1 && lowered[len(lowered) - 1] == ".") {
     lowered = lowered[0: len(lowered) - 1];
   }
@@ -682,10 +672,7 @@ fn defaultPort(scheme: any): any {
   if (scheme == nil || type(scheme) != "string") {
     return nil;
   }
-  var lowered = "";
-  for c in scheme {
-    lowered = lowered + _lowerChar(c);
-  }
+  let lowered = scheme.lower();
   if (lowered == "http" || lowered == "ws") {
     return 80;
   }

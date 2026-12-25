@@ -2,6 +2,7 @@
  * `std.ui.widgets.TextField` is a class module: one file, one public class.
  */
 
+import std.ctype as _ctype;
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
@@ -606,8 +607,7 @@ class TextField extends Component {
   }
 
   fn _isWordChar(c: string): bool {
-    return c == "_" || (c >= "0" && c <= "9") || (c >= "A" && c <= "Z") ||
-    (c >= "a" && c <= "z") || ord(c) >= 128;
+    return _ctype.isAsciiAlphaNum(c) || c == "_" || ord(c) >= 128;
   }
 
   fn _wordLeft(index: int): int {
