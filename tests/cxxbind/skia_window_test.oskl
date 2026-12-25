@@ -98,11 +98,15 @@ sdl.SDL_DestroyWindow(resizeWindow);
 sdl.quit();
 
 // Two loop iterations prove the full path: draw, snapshot, rectangle read,
-// texture upload, renderer present. `run` reports the one frame it presented;
-// it examines a frame for every iteration an event dirtied, and the dummy
-// driver queues the window's own creation events, so the count is one or two
-// -- what it may not be is one per iteration.
-assertEq(ui_window.run("Skia window", root, 160, 100, 2), 1);
+// texture upload, renderer present. `run` reports how many frames it
+// presented, and it presents on an iteration an event dirtied: the dummy
+// driver queues the window's own creation events, so a two-iteration run
+// presents one frame or two depending on how many of them SDL delivers before
+// the second iteration. What it may never be is zero (nothing reached the
+// screen) or more than the iterations it was given (the bound does not hold).
+let presented = ui_window.run("Skia window", root, 160, 100, 2);
+assert(presented >= 1);
+assert(presented <= 2);
 assert(backend.examinedFrames() >= 1);
 assert(backend.examinedFrames() <= 2);
 print("skia window ok");
