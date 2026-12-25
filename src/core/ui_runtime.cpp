@@ -64,11 +64,6 @@ bool isRegularFile(const std::string& path) {
   return fs::is_regular_file(path, error);
 }
 
-bool isDirectory(const std::string& path) {
-  std::error_code error;
-  return fs::is_directory(path, error);
-}
-
 std::vector<std::string> candidateDirectories() {
   std::vector<std::string> directories;
   auto add = [&directories](const std::string& directory) {
