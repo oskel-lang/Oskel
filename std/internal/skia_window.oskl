@@ -794,7 +794,7 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
       let origin = sdl.windowPosition(window);
       windowOriginXY = origin;
       pages.frame(ui.webviews(target.lastCommands, viewWidth, viewHeight), origin[0],
-      origin[1], target.scale);
+      origin[1], viewWidth, viewHeight, target.scale);
     }
     frames = frames + 1;
     sdl.delayMs(frameDelayMs(sdl.ticks() - frameStart));

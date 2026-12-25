@@ -1,12 +1,14 @@
-// The page engine's bridge, exercised on its own: no engine, no window, no
-// program. What it pins is the state every platform starts in -- a machine with
-// no toolkit (or no display) must answer "unavailable" and say why, and every
-// entry point must take a null view without crashing -- because the window loop
-// calls it once per frame whether or not a page can be embedded.
+// The page engine's bridge, exercised on its own: no window, no program. What it
+// pins is the state every platform starts in -- a machine with no toolkit (or no
+// display) must answer "unavailable" and say why, opening a window handle that
+// is not there must be a clean refusal, and every entry point must take a null
+// view without crashing -- because the window loop calls it once per frame
+// whether or not a page can be embedded.
 //
-// This is also the only automated evidence macOS and Windows get for their
-// half: their engines report the platform gap, and that refusal has to be a
-// clean answer rather than a crash in a loop that runs sixty times a second.
+// The three real engines are driven by `oskel.build_hosted_webview_window`,
+// which needs a window server and the toolkit; this test is the half that has to
+// hold on a machine with neither, and it is what keeps a refusal a clean answer
+// rather than a crash in a loop that runs sixty times a second.
 #include "webview_shim.h"
 
 #include <cstdio>
@@ -32,6 +34,14 @@ int main() {
   if (available == 0) {
     check(reason != nullptr && reason[0] != '\0', "an unavailable engine says why");
   }
+
+  // The frame's window has no handle yet, so an open is refused on every
+  // platform -- and reporting where the window is without one is a no-op.
+  oskel_webview_window(0, 0, 320, 200, 1.0);
+  check(oskel_webview_open(nullptr, OSKEL_WEBVIEW_WINDOW_X11) == 0, "open() refuses a null X11 id");
+  check(oskel_webview_open(nullptr, OSKEL_WEBVIEW_WINDOW_WIN32) == 0, "open() refuses a null HWND");
+  check(oskel_webview_open(nullptr, OSKEL_WEBVIEW_WINDOW_COCOA) == 0,
+        "open() refuses a null NSWindow");
 
   // A null view is a no-op: `create` fails before the window has a page engine,
   // and the loop keeps calling the rest with what it holds.

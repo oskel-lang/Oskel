@@ -19,33 +19,27 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(_WIN32)
-#define OSKEL_WEBVIEW_PLATFORM "win32"
-#elif defined(__APPLE__)
-#define OSKEL_WEBVIEW_PLATFORM "macos"
-#else
-#define OSKEL_WEBVIEW_PLATFORM "linux"
-#endif
-
-// The reason text a platform without an engine reports. It is part of the
-// contract the window test pins, so it names the toolkit and why it is absent
-// instead of saying "unsupported".
-#if defined(_WIN32)
-#define OSKEL_WEBVIEW_UNAVAILABLE                                                      \
-  "the Windows page engine (WebView2) is not written yet (docs/BACKLOG.md section 20 " \
-  "item 74); "                                                                         \
-  "the widget keeps its placeholder"
-#elif defined(__APPLE__)
-#define OSKEL_WEBVIEW_UNAVAILABLE                                                     \
-  "the macOS page engine (WKWebView) is not written yet (docs/BACKLOG.md section 20 " \
-  "item 74); "                                                                        \
-  "the widget keeps its placeholder"
-#endif
-
 static char g_reason[512];
 static char g_error[512];
 static int g_views = 0;
 static int g_loads = 0;
+
+// Where this frame's window is and how big it is, which every backend reads and
+// none of them owns: X11 needs the origin, Cocoa the height and the pixel ratio,
+// Win32 the origin. A backend that does not care ignores it.
+static int g_window_origin_x = 0;
+static int g_window_origin_y = 0;
+static int g_window_width = 1;
+static int g_window_height = 1;
+static double g_window_scale = 1.0;
+
+void oskel_webview_window(int origin_x, int origin_y, int width, int height, double scale) {
+  g_window_origin_x = origin_x;
+  g_window_origin_y = origin_y;
+  g_window_width = width > 0 ? width : 1;
+  g_window_height = height > 0 ? height : 1;
+  g_window_scale = scale > 0.0 ? scale : 1.0;
+}
 
 static void set_text(char* target, size_t size, const char* text) {
   if (size == 0) return;
@@ -192,6 +186,7 @@ struct OskelWebview {
   int scripts;
   int transparent;
   double zoom;
+  double scale;  // the pixel ratio the page zoom was applied at
   int x, y, w, h;
   int content_x, content_y, content_w, content_h;
   int radius;
@@ -395,16 +390,20 @@ int oskel_webview_load(OskelWebview* view, const char* source, int mode, int scr
   if (view == NULL) return 0;
   const char* text = source != NULL ? source : "";
   int reload = view->source_mode != mode || view->source == NULL ||
-               strcmp(view->source, text) != 0 || view->transparent != transparent;
+               strcmp(view->source, text) != 0 || view->transparent != transparent ||
+               view->zoom != zoom || view->scale != g_window_scale;
   WebKitWebView* web = (WebKitWebView*)view->view;
   WebKitSettings* settings = tk.webkit_web_view_get_settings(web);
   if (settings != NULL) tk.webkit_settings_set_enable_javascript(settings, scripts ? 1 : 0);
-  if (zoom > 0.0) tk.webkit_web_view_set_zoom_level(web, zoom);
+  // WebKitGTK lays the page out in the window's own pixels and GTK here is not
+  // told about the display scale, so the page zoom is what carries it.
+  if (zoom > 0.0) tk.webkit_web_view_set_zoom_level(web, zoom * g_window_scale);
   GdkRGBACompat background = {1.0, 1.0, 1.0, transparent ? 0.0 : 1.0};
   tk.webkit_web_view_set_background_color(web, &background);
   view->scripts = scripts;
   view->transparent = transparent;
   view->zoom = zoom;
+  view->scale = g_window_scale;
   if (!reload) return 0;
   free(view->source);
   view->source = (char*)malloc(strlen(text) + 1);
@@ -560,74 +559,1116 @@ int oskel_webview_loading(void) {
   return loading;
 }
 
-#else
+#elif defined(_WIN32)
 
-// --------------------------------------------------------------------------- Windows / macOS
+// --------------------------------------------------------------------------- Windows (WebView2)
 //
-// The engine is not written yet on these platforms. They answer "unavailable"
-// with their own message, which is what keeps the widget's frame and
-// placeholder visible instead of failing the program. `docs/BACKLOG.md` §20
-// item 74 records what unblocks each one.
+// The engine is WebView2: the Evergreen runtime's loader, then the handful of
+// COM interfaces the engine drives. The bridge is built without the WebView2
+// SDK, so those interfaces are declared here; their member order is the
+// declaration order of the published `WebView2.h`, and every index below is one
+// the engine may call:
+//
+//   ICoreWebView2Environment     3 CreateCoreWebView2Controller
+//   ICoreWebView2Controller      3 get_IsVisible    4 put_IsVisible
+//                                5 get_Bounds        6 put_Bounds
+//                                7 get_ZoomFactor    8 put_ZoomFactor
+//                               24 Close            25 get_CoreWebView2
+//   ICoreWebView2                3 get_Settings      5 Navigate
+//                                6 NavigateToString 11 add_NavigationCompleted
+//                               12 remove_NavigationCompleted
+//   ICoreWebView2Settings        3 get_IsScriptEnabled     4 put_IsScriptEnabled
+//                               10 put_IsStatusBarEnabled  12 put_AreDevToolsEnabled
+//                               14 put_AreDefaultContextMenusEnabled
+//
+// A COM interface is only safe to call through the index it was published with,
+// so that table is the contract: reading a slot the header does not name there
+// is a crash in the window loop, not a compile error. Extending the engine means
+// extending the table from the same header.
+//
+// The controller is a *child* of the frame's window, positioned in that window's
+// client pixels. The page is laid out in the widget's own box and the visible
+// rectangle clips it through the child window's region, which is what crops a
+// scrolled page instead of reflowing it -- the same shape X11 gets from its
+// scrolled window and Cocoa from its clipping container.
 
-int oskel_webview_available(void) {
-  set_text(g_reason, sizeof(g_reason), OSKEL_WEBVIEW_UNAVAILABLE);
-  return 0;
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include <objbase.h>
+
+typedef struct ICoreWebView2 ICoreWebView2;
+typedef struct ICoreWebView2Settings ICoreWebView2Settings;
+typedef struct ICoreWebView2Controller ICoreWebView2Controller;
+typedef struct ICoreWebView2Environment ICoreWebView2Environment;
+
+/** `EventRegistrationToken`: one 64-bit value, passed and returned by value. */
+typedef struct {
+  __int64 value;
+} EventRegistrationTokenCompat;
+
+typedef struct ICoreWebView2Vtbl {
+  HRESULT(STDMETHODCALLTYPE* QueryInterface)(ICoreWebView2*, const GUID*, void**);
+  ULONG(STDMETHODCALLTYPE* AddRef)(ICoreWebView2*);
+  ULONG(STDMETHODCALLTYPE* Release)(ICoreWebView2*);
+  HRESULT(STDMETHODCALLTYPE* get_Settings)(ICoreWebView2*, ICoreWebView2Settings**);
+  HRESULT(STDMETHODCALLTYPE* get_Source)(ICoreWebView2*, LPCWSTR*);
+  HRESULT(STDMETHODCALLTYPE* Navigate)(ICoreWebView2*, LPCWSTR);
+  HRESULT(STDMETHODCALLTYPE* NavigateToString)(ICoreWebView2*, LPCWSTR);
+  void* unused_navigation_starting[2];  // 7, 8
+  void* unused_content_loading[2];      // 9, 10
+  HRESULT(STDMETHODCALLTYPE* add_NavigationCompleted)(ICoreWebView2*, void*,
+                                                      EventRegistrationTokenCompat*);
+  HRESULT(STDMETHODCALLTYPE* remove_NavigationCompleted)(ICoreWebView2*,
+                                                         EventRegistrationTokenCompat);
+} ICoreWebView2Vtbl;
+
+struct ICoreWebView2 {
+  const ICoreWebView2Vtbl* vtbl;
+};
+
+typedef struct ICoreWebView2SettingsVtbl {
+  HRESULT(STDMETHODCALLTYPE* QueryInterface)(ICoreWebView2Settings*, const GUID*, void**);
+  ULONG(STDMETHODCALLTYPE* AddRef)(ICoreWebView2Settings*);
+  ULONG(STDMETHODCALLTYPE* Release)(ICoreWebView2Settings*);
+  HRESULT(STDMETHODCALLTYPE* get_IsScriptEnabled)(ICoreWebView2Settings*, BOOL*);
+  HRESULT(STDMETHODCALLTYPE* put_IsScriptEnabled)(ICoreWebView2Settings*, BOOL);
+  void* unused_web_message[2];     // 5, 6
+  void* unused_script_dialogs[3];  // 7, 8, 9
+  HRESULT(STDMETHODCALLTYPE* put_IsStatusBarEnabled)(ICoreWebView2Settings*, BOOL);
+  void* unused_11;  // 11
+  HRESULT(STDMETHODCALLTYPE* put_AreDevToolsEnabled)(ICoreWebView2Settings*, BOOL);
+  void* unused_13;  // 13
+  HRESULT(STDMETHODCALLTYPE* put_AreDefaultContextMenusEnabled)(ICoreWebView2Settings*, BOOL);
+} ICoreWebView2SettingsVtbl;
+
+struct ICoreWebView2Settings {
+  const ICoreWebView2SettingsVtbl* vtbl;
+};
+
+typedef struct ICoreWebView2ControllerVtbl {
+  HRESULT(STDMETHODCALLTYPE* QueryInterface)(ICoreWebView2Controller*, const GUID*, void**);
+  ULONG(STDMETHODCALLTYPE* AddRef)(ICoreWebView2Controller*);
+  ULONG(STDMETHODCALLTYPE* Release)(ICoreWebView2Controller*);
+  HRESULT(STDMETHODCALLTYPE* get_IsVisible)(ICoreWebView2Controller*, BOOL*);
+  HRESULT(STDMETHODCALLTYPE* put_IsVisible)(ICoreWebView2Controller*, BOOL);
+  HRESULT(STDMETHODCALLTYPE* get_Bounds)(ICoreWebView2Controller*, RECT*);
+  HRESULT(STDMETHODCALLTYPE* put_Bounds)(ICoreWebView2Controller*, RECT);
+  HRESULT(STDMETHODCALLTYPE* get_ZoomFactor)(ICoreWebView2Controller*, double*);
+  HRESULT(STDMETHODCALLTYPE* put_ZoomFactor)(ICoreWebView2Controller*, double);
+  void* unused_zoom_to_parent[15];  // 9 .. 23
+  HRESULT(STDMETHODCALLTYPE* Close)(ICoreWebView2Controller*);
+  HRESULT(STDMETHODCALLTYPE* get_CoreWebView2)(ICoreWebView2Controller*, ICoreWebView2**);
+} ICoreWebView2ControllerVtbl;
+
+struct ICoreWebView2Controller {
+  const ICoreWebView2ControllerVtbl* vtbl;
+};
+
+typedef struct ICoreWebView2EnvironmentVtbl {
+  HRESULT(STDMETHODCALLTYPE* QueryInterface)(ICoreWebView2Environment*, const GUID*, void**);
+  ULONG(STDMETHODCALLTYPE* AddRef)(ICoreWebView2Environment*);
+  ULONG(STDMETHODCALLTYPE* Release)(ICoreWebView2Environment*);
+  HRESULT(STDMETHODCALLTYPE* CreateCoreWebView2Controller)(ICoreWebView2Environment*, HWND, void*);
+} ICoreWebView2EnvironmentVtbl;
+
+struct ICoreWebView2Environment {
+  const ICoreWebView2EnvironmentVtbl* vtbl;
+};
+
+/** `IID_IUnknown`, spelled out because the engine does not link `uuid.lib`. */
+static const GUID kIidUnknown = {
+    0x00000000, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+
+/** The Evergreen runtime's client key, which names the installed version. */
+static const wchar_t kRuntimeClientKey[] =
+    L"SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\"
+    L"{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+
+typedef HRESULT(STDMETHODCALLTYPE* CreateEnvironmentFn)(LPCWSTR browser_executable_folder,
+                                                        LPCWSTR user_data_folder, void* options,
+                                                        void* environment_created_handler);
+
+// --- handler objects --------------------------------------------------------
+//
+// WebView2 reports both halves of starting up -- the environment and one
+// controller -- through a COM callback, which is how an asynchronous API reaches
+// a synchronous caller. Each handler is the four slots of its interface and
+// lives on the stack of the call that waits for it: the runtime invokes it from
+// the message pump that call runs itself, so it can never outlive the wait.
+
+typedef struct EnvHandlerVtbl EnvHandlerVtbl;
+typedef struct EnvHandler {
+  const EnvHandlerVtbl* vtbl;
+  LONG refs;
+  HRESULT result;
+  ICoreWebView2Environment* environment;
+  volatile LONG* done;
+} EnvHandler;
+
+struct EnvHandlerVtbl {
+  HRESULT(STDMETHODCALLTYPE* QueryInterface)(EnvHandler*, const GUID*, void**);
+  ULONG(STDMETHODCALLTYPE* AddRef)(EnvHandler*);
+  ULONG(STDMETHODCALLTYPE* Release)(EnvHandler*);
+  HRESULT(STDMETHODCALLTYPE* Invoke)(EnvHandler*, HRESULT, ICoreWebView2Environment*);
+};
+
+static HRESULT STDMETHODCALLTYPE env_handler_query(EnvHandler* self, const GUID* iid, void** out) {
+  if (out == NULL) return E_POINTER;
+  *out = NULL;
+  if (iid != NULL && IsEqualGUID(iid, &kIidUnknown)) {
+    *out = self;
+    InterlockedIncrement(&self->refs);
+    return S_OK;
+  }
+  return E_NOINTERFACE;
 }
 
+static ULONG STDMETHODCALLTYPE env_handler_add_ref(EnvHandler* self) {
+  return (ULONG)InterlockedIncrement(&self->refs);
+}
+
+static ULONG STDMETHODCALLTYPE env_handler_release(EnvHandler* self) {
+  return (ULONG)InterlockedDecrement(&self->refs);
+}
+
+static HRESULT STDMETHODCALLTYPE env_handler_invoke(EnvHandler* self, HRESULT result,
+                                                    ICoreWebView2Environment* environment) {
+  self->result = result;
+  self->environment = environment;
+  if (self->done != NULL) *self->done = 1;
+  return S_OK;
+}
+
+static const EnvHandlerVtbl kEnvHandlerVtbl = {env_handler_query, env_handler_add_ref,
+                                               env_handler_release, env_handler_invoke};
+
+typedef struct ControllerHandlerVtbl ControllerHandlerVtbl;
+typedef struct ControllerHandler {
+  const ControllerHandlerVtbl* vtbl;
+  LONG refs;
+  HRESULT result;
+  ICoreWebView2Controller* controller;
+  volatile LONG* done;
+} ControllerHandler;
+
+struct ControllerHandlerVtbl {
+  HRESULT(STDMETHODCALLTYPE* QueryInterface)(ControllerHandler*, const GUID*, void**);
+  ULONG(STDMETHODCALLTYPE* AddRef)(ControllerHandler*);
+  ULONG(STDMETHODCALLTYPE* Release)(ControllerHandler*);
+  HRESULT(STDMETHODCALLTYPE* Invoke)(ControllerHandler*, HRESULT, ICoreWebView2Controller*);
+};
+
+static HRESULT STDMETHODCALLTYPE controller_handler_query(ControllerHandler* self, const GUID* iid,
+                                                          void** out) {
+  if (out == NULL) return E_POINTER;
+  *out = NULL;
+  if (iid != NULL && IsEqualGUID(iid, &kIidUnknown)) {
+    *out = self;
+    InterlockedIncrement(&self->refs);
+    return S_OK;
+  }
+  return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE controller_handler_add_ref(ControllerHandler* self) {
+  return (ULONG)InterlockedIncrement(&self->refs);
+}
+
+static ULONG STDMETHODCALLTYPE controller_handler_release(ControllerHandler* self) {
+  return (ULONG)InterlockedDecrement(&self->refs);
+}
+
+static HRESULT STDMETHODCALLTYPE controller_handler_invoke(ControllerHandler* self, HRESULT result,
+                                                           ICoreWebView2Controller* controller) {
+  self->result = result;
+  self->controller = controller;
+  if (self->done != NULL) *self->done = 1;
+  return S_OK;
+}
+
+static const ControllerHandlerVtbl kControllerHandlerVtbl = {
+    controller_handler_query, controller_handler_add_ref, controller_handler_release,
+    controller_handler_invoke};
+
+typedef struct NavHandlerVtbl NavHandlerVtbl;
+typedef struct NavHandler {
+  const NavHandlerVtbl* vtbl;
+  LONG refs;
+  volatile LONG* pending;
+} NavHandler;
+
+struct NavHandlerVtbl {
+  HRESULT(STDMETHODCALLTYPE* QueryInterface)(NavHandler*, const GUID*, void**);
+  ULONG(STDMETHODCALLTYPE* AddRef)(NavHandler*);
+  ULONG(STDMETHODCALLTYPE* Release)(NavHandler*);
+  HRESULT(STDMETHODCALLTYPE* Invoke)(NavHandler*, ICoreWebView2*, void*);
+};
+
+static HRESULT STDMETHODCALLTYPE nav_handler_query(NavHandler* self, const GUID* iid, void** out) {
+  if (out == NULL) return E_POINTER;
+  *out = NULL;
+  if (iid != NULL && IsEqualGUID(iid, &kIidUnknown)) {
+    *out = self;
+    InterlockedIncrement(&self->refs);
+    return S_OK;
+  }
+  return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE nav_handler_add_ref(NavHandler* self) {
+  return (ULONG)InterlockedIncrement(&self->refs);
+}
+
+static ULONG STDMETHODCALLTYPE nav_handler_release(NavHandler* self) {
+  return (ULONG)InterlockedDecrement(&self->refs);
+}
+
+static HRESULT STDMETHODCALLTYPE nav_handler_invoke(NavHandler* self, ICoreWebView2* sender,
+                                                    void* args) {
+  (void)sender;
+  (void)args;  // the completion arguments are not needed: a page that failed still finished
+  if (self->pending != NULL && *self->pending > 0) *self->pending = *self->pending - 1;
+  return S_OK;
+}
+
+static const NavHandlerVtbl kNavHandlerVtbl = {nav_handler_query, nav_handler_add_ref,
+                                               nav_handler_release, nav_handler_invoke};
+
+// --- the engine -------------------------------------------------------------
+
+static HMODULE g_loader = NULL;
+static CreateEnvironmentFn g_create_environment = NULL;
+static ICoreWebView2Environment* g_environment = NULL;
+static int g_com = 0;
+
+struct OskelWebview {
+  ICoreWebView2Controller* controller;
+  ICoreWebView2* webview;
+  ICoreWebView2Settings* settings;
+  HWND child;  // the controller's own window, which the crop is a region of
+  NavHandler nav;
+  EventRegistrationTokenCompat token;
+  int source_mode;  // -1 until a page is loaded
+  char* source;
+  int scripts;
+  int transparent;
+  double zoom;
+  int x, y, w, h;  // client pixels
+  int content_x, content_y, content_w, content_h;
+  int radius;
+  int shown;
+  volatile LONG pending;  // navigations still running
+  struct OskelWebview* next;
+};
+
+static struct OskelWebview* g_list = NULL;
+static HWND g_parent = NULL;
+static int g_open = 0;
+
+static wchar_t* widen(const char* utf8) {
+  if (utf8 == NULL) return NULL;
+  int length = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, NULL, 0);
+  if (length <= 0) return NULL;
+  wchar_t* wide = (wchar_t*)malloc((size_t)length * sizeof(wchar_t));
+  if (wide == NULL) return NULL;
+  if (MultiByteToWideChar(CP_UTF8, 0, utf8, -1, wide, length) <= 0) {
+    free(wide);
+    return NULL;
+  }
+  return wide;
+}
+
+// Waits for a handler to fire, pumping the messages the runtime needs to get
+// there. Creation is asynchronous by design; the alternative is a view that is
+// not ready when the frame after it asks where to place it.
+static int pump_until(volatile LONG* done, DWORD timeout_ms) {
+  DWORD start = GetTickCount();
+  for (;;) {
+    MSG message;
+    int pumped = 0;
+    while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) {
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+      pumped = 1;
+    }
+    if (done != NULL && *done != 0) return 1;
+    if (GetTickCount() - start > timeout_ms) return 0;
+    if (!pumped) Sleep(1);
+  }
+}
+
+static void pump_messages(void) {
+  MSG message;
+  int guard = 0;
+  while (guard < 256 && PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) {
+    TranslateMessage(&message);
+    DispatchMessageW(&message);
+    guard++;
+  }
+}
+
+// The Evergreen runtime installs its loader under its own version directory and
+// no copy is on `PATH`, so a machine that has the runtime but not a copy of the
+// loader beside the program can still embed a page. Reading the version out of
+// the runtime's client key is how the loader is found without shipping it.
+static HMODULE load_loader_from_runtime(void) {
+  HKEY key = NULL;
+  if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kRuntimeClientKey, 0, KEY_READ, &key) != ERROR_SUCCESS) {
+    return NULL;
+  }
+  wchar_t version[64];
+  DWORD size = (DWORD)sizeof(version);
+  DWORD kind = 0;
+  LONG status = RegQueryValueExW(key, L"pv", NULL, &kind, (LPBYTE)version, &size);
+  RegCloseKey(key);
+  if (status != ERROR_SUCCESS || kind != REG_SZ || size < 2) return NULL;
+  version[(size / sizeof(wchar_t)) - 1] = L'\0';
+  wchar_t base[MAX_PATH];
+  DWORD length = GetEnvironmentVariableW(L"ProgramFiles(x86)", base, MAX_PATH);
+  if (length == 0 || length >= MAX_PATH) {
+    length = GetEnvironmentVariableW(L"ProgramFiles", base, MAX_PATH);
+  }
+  if (length == 0 || length >= MAX_PATH) return NULL;
+  wchar_t path[MAX_PATH * 2];
+  swprintf(path, MAX_PATH * 2,
+           L"%s\\Microsoft\\EdgeWebView\\Application\\%s\\EBWebView\\x64\\WebView2Loader.dll", base,
+           version);
+  return LoadLibraryW(path);
+}
+
+static int load_loader(void) {
+  if (g_create_environment != NULL) return 1;
+  HMODULE loader = LoadLibraryW(L"WebView2Loader.dll");
+  if (loader == NULL) loader = load_loader_from_runtime();
+  if (loader == NULL) {
+    set_text(g_reason, sizeof(g_reason),
+             "the page engine needs the WebView2 runtime (WebView2Loader.dll was not found)");
+    return 0;
+  }
+  g_create_environment = (CreateEnvironmentFn)(void*)GetProcAddress(
+      loader, "CreateCoreWebView2EnvironmentWithOptions");
+  if (g_create_environment == NULL) {
+    set_text(g_reason, sizeof(g_reason),
+             "the page engine needs the WebView2 runtime (its loader has no environment entry "
+             "point)");
+    return 0;
+  }
+  g_loader = loader;
+  g_reason[0] = '\0';
+  return 1;
+}
+
+// A controller's own window is what the crop is a region of, and COM exposes no
+// handle for it: it is the child of the frame's window that was not there before
+// the controller was created. Thirty-two is more siblings than a window with one
+// canvas and its pages has.
+#define kMaxChildren 32
+
+static int snapshot_children(HWND parent, HWND* children, int capacity) {
+  int count = 0;
+  HWND child = NULL;
+  while (count < capacity && (child = FindWindowExW(parent, child, NULL, NULL)) != NULL) {
+    children[count++] = child;
+  }
+  return count;
+}
+
+static HWND find_new_child(HWND parent, const HWND* before, int before_count) {
+  HWND child = NULL;
+  while ((child = FindWindowExW(parent, child, NULL, NULL)) != NULL) {
+    int known = 0;
+    for (int i = 0; i < before_count; i++) {
+      if (before[i] == child) {
+        known = 1;
+        break;
+      }
+    }
+    if (!known) return child;
+  }
+  return NULL;
+}
+
+static int ensure_environment(void) {
+  if (g_environment != NULL) return 1;
+  if (!load_loader()) return 0;
+  if (!g_com) {
+    // SDL may already have initialized COM on this thread; a call that says so
+    // is not a failure.
+    (void)CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    g_com = 1;
+  }
+  wchar_t folder[MAX_PATH];
+  DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", folder, MAX_PATH);
+  if (length == 0 || length >= MAX_PATH)
+    length = GetEnvironmentVariableW(L"TEMP", folder, MAX_PATH);
+  if (length == 0 || length >= MAX_PATH) {
+    set_text(g_reason, sizeof(g_reason), "the page engine needs a writable user-data folder");
+    return 0;
+  }
+  wchar_t root[MAX_PATH * 2];
+  swprintf(root, MAX_PATH * 2, L"%s\\oskel", folder);
+  CreateDirectoryW(root, NULL);
+  wchar_t data[MAX_PATH * 2];
+  swprintf(data, MAX_PATH * 2, L"%s\\webview", root);
+  CreateDirectoryW(data, NULL);
+  volatile LONG done = 0;
+  EnvHandler handler;
+  memset(&handler, 0, sizeof(handler));
+  handler.vtbl = &kEnvHandlerVtbl;
+  handler.refs = 1;
+  handler.done = &done;
+  HRESULT status = g_create_environment(NULL, data, NULL, &handler);
+  if (FAILED(status)) {
+    snprintf(g_reason, sizeof(g_reason), "the page engine could not start WebView2 (0x%08lx)",
+             (unsigned long)status);
+    return 0;
+  }
+  if (!pump_until(&done, 20000) || handler.environment == NULL) {
+    set_text(g_reason, sizeof(g_reason), "the page engine timed out starting WebView2");
+    return 0;
+  }
+  g_environment = handler.environment;
+  g_reason[0] = '\0';
+  return 1;
+}
+
+int oskel_webview_available(void) { return load_loader(); }
+
 const char* oskel_webview_reason(void) {
-  set_text(g_reason, sizeof(g_reason), OSKEL_WEBVIEW_UNAVAILABLE);
+  if (g_environment == NULL) (void)load_loader();
   return g_reason;
 }
 
 int oskel_webview_open(void* native_window, int kind) {
-  (void)native_window;
-  (void)kind;
-  set_text(g_reason, sizeof(g_reason), OSKEL_WEBVIEW_UNAVAILABLE);
-  return 0;
+  if (g_open) return 1;
+  if (kind != OSKEL_WEBVIEW_WINDOW_WIN32) {
+    set_text(g_reason, sizeof(g_reason),
+             "the page engine needs a Win32 window (this SDL driver does not provide one)");
+    return 0;
+  }
+  g_parent = (HWND)native_window;
+  if (g_parent == NULL) {
+    set_text(g_reason, sizeof(g_reason), "the window has no Win32 handle");
+    return 0;
+  }
+  if (!ensure_environment()) return 0;
+  g_open = 1;
+  return 1;
 }
 
-OskelWebview* oskel_webview_create(void) { return NULL; }
+OskelWebview* oskel_webview_create(void) {
+  if (!g_open) return NULL;  // a controller is a child window: there is no view without one
+  struct OskelWebview* view = (struct OskelWebview*)calloc(1, sizeof(*view));
+  if (view == NULL) return NULL;
+  HWND before[kMaxChildren];
+  int before_count = snapshot_children(g_parent, before, kMaxChildren);
+  volatile LONG done = 0;
+  ControllerHandler handler;
+  memset(&handler, 0, sizeof(handler));
+  handler.vtbl = &kControllerHandlerVtbl;
+  handler.refs = 1;
+  handler.done = &done;
+  HRESULT status =
+      g_environment->vtbl->CreateCoreWebView2Controller(g_environment, g_parent, &handler);
+  if (FAILED(status) || !pump_until(&done, 20000) || handler.controller == NULL) {
+    snprintf(g_error, sizeof(g_error),
+             "the page engine could not create a WebView2 controller (0x%08lx)",
+             (unsigned long)status);
+    free(view);
+    return NULL;
+  }
+  view->controller = handler.controller;
+  if (FAILED(view->controller->vtbl->get_CoreWebView2(view->controller, &view->webview)) ||
+      view->webview == NULL) {
+    view->controller->vtbl->Close(view->controller);
+    view->controller->vtbl->Release(view->controller);
+    free(view);
+    return NULL;
+  }
+  if (SUCCEEDED(view->webview->vtbl->get_Settings(view->webview, &view->settings)) &&
+      view->settings != NULL) {
+    view->settings->vtbl->put_IsScriptEnabled(view->settings, TRUE);
+    view->settings->vtbl->put_IsStatusBarEnabled(view->settings, FALSE);
+    view->settings->vtbl->put_AreDevToolsEnabled(view->settings, FALSE);
+    view->settings->vtbl->put_AreDefaultContextMenusEnabled(view->settings, FALSE);
+  }
+  view->nav.vtbl = &kNavHandlerVtbl;
+  view->nav.refs = 1;
+  view->nav.pending = &view->pending;
+  view->token.value = 0;
+  (void)view->webview->vtbl->add_NavigationCompleted(view->webview, &view->nav, &view->token);
+  (void)view->controller->vtbl->put_IsVisible(view->controller, FALSE);
+  view->child = find_new_child(g_parent, before, before_count);
+  view->source_mode = -1;
+  view->zoom = 1.0;
+  view->w = 1;
+  view->h = 1;
+  view->next = g_list;
+  g_list = view;
+  g_views++;
+  return view;
+}
 
 int oskel_webview_load(OskelWebview* view, const char* source, int mode, int scripts,
                        int transparent, double zoom) {
-  (void)view;
-  (void)source;
-  (void)mode;
-  (void)scripts;
-  (void)transparent;
-  (void)zoom;
-  return 0;
+  if (view == NULL || view->webview == NULL) return 0;
+  const char* text = source != NULL ? source : "";
+  int reload = view->source_mode != mode || view->source == NULL ||
+               strcmp(view->source, text) != 0 || view->transparent != transparent;
+  if (view->settings != NULL) {
+    (void)view->settings->vtbl->put_IsScriptEnabled(view->settings, scripts ? TRUE : FALSE);
+  }
+  if (zoom > 0.0) (void)view->controller->vtbl->put_ZoomFactor(view->controller, zoom);
+  view->scripts = scripts;
+  // WebView2 paints the page over an opaque surface and offers no way to make
+  // it transparent without the newer controller interface, so the policy is
+  // recorded and the frame behind the page is what shows through nowhere.
+  view->transparent = transparent;
+  view->zoom = zoom;
+  if (!reload) return 0;
+  char* copy = (char*)malloc(strlen(text) + 1);
+  if (copy == NULL) return 0;
+  strcpy(copy, text);
+  free(view->source);
+  view->source = copy;
+  view->source_mode = mode;
+  wchar_t* wide = NULL;
+  if (mode == 1 && strstr(text, "://") == NULL) {
+    // A plain path is what the widget's `file` mode means; WebView2 wants a URI
+    // with forward slashes.
+    size_t length = strlen(text);
+    const size_t prefix = sizeof("file:///") - 1;
+    char* uri = (char*)malloc(length + prefix + 1);
+    if (uri != NULL) {
+      memcpy(uri, "file:///", prefix);
+      for (size_t i = 0; i <= length; i++) uri[prefix + i] = text[i] == '\\' ? '/' : text[i];
+      wide = widen(uri);
+      free(uri);
+    }
+  } else {
+    wide = widen(text);
+  }
+  view->pending = view->pending + 1;
+  HRESULT status;
+  if (mode == 2) {
+    status = view->webview->vtbl->NavigateToString(view->webview, wide != NULL ? wide : L"");
+  } else {
+    status = view->webview->vtbl->Navigate(view->webview, wide != NULL ? wide : L"");
+  }
+  free(wide);
+  if (FAILED(status)) {
+    if (view->pending > 0) view->pending = view->pending - 1;
+    snprintf(g_error, sizeof(g_error), "the page engine could not load '%.200s'", text);
+    return 0;
+  }
+  g_loads++;
+  return 1;
+}
+
+// The controller is the widget's own box; the visible rectangle is a window
+// region over it, which crops a scrolled page instead of reflowing it.
+static void apply_bounds(struct OskelWebview* view) {
+  if (view->controller == NULL) return;
+  RECT bounds;
+  bounds.left = view->content_x;
+  bounds.top = view->content_y;
+  bounds.right = view->content_x + view->content_w;
+  bounds.bottom = view->content_y + view->content_h;
+  (void)view->controller->vtbl->put_Bounds(view->controller, bounds);
+  if (view->child == NULL) return;
+  int left = view->x - view->content_x;
+  int top = view->y - view->content_y;
+  HRGN region = CreateRoundRectRgn(left, top, left + view->w, top + view->h, view->radius * 2,
+                                   view->radius * 2);
+  if (region == NULL) return;
+  if (SetWindowRgn(view->child, region, TRUE) == 0) DeleteObject(region);
 }
 
 void oskel_webview_place(OskelWebview* view, int x, int y, int w, int h, int content_w,
                          int content_h, int radius) {
-  (void)view;
-  (void)x;
-  (void)y;
-  (void)w;
-  (void)h;
-  (void)content_w;
-  (void)content_h;
-  (void)radius;
+  if (view == NULL || view->controller == NULL) return;
+  if (w < 1) w = 1;
+  if (h < 1) h = 1;
+  if (content_w < 1) content_w = 1;
+  if (content_h < 1) content_h = 1;
+  // The caller works in screen pixels because X11 needs them; this view is a
+  // child of the frame's window, so everything is relative to that window.
+  view->x = x - g_window_origin_x;
+  view->y = y - g_window_origin_y;
+  view->w = w;
+  view->h = h;
+  view->content_w = content_w;
+  view->content_h = content_h;
+  view->radius = radius;
+  apply_bounds(view);
 }
 
 void oskel_webview_content(OskelWebview* view, int content_x, int content_y) {
-  (void)view;
-  (void)content_x;
-  (void)content_y;
+  if (view == NULL || view->controller == NULL) return;
+  int left = content_x - g_window_origin_x;
+  int top = content_y - g_window_origin_y;
+  if (view->content_x == left && view->content_y == top) return;
+  view->content_x = left;
+  view->content_y = top;
+  apply_bounds(view);
 }
 
 void oskel_webview_show(OskelWebview* view, int shown) {
-  (void)view;
-  (void)shown;
+  if (view == NULL || view->controller == NULL) return;
+  view->shown = shown;
+  (void)view->controller->vtbl->put_IsVisible(view->controller, shown ? TRUE : FALSE);
+  if (shown && view->child != NULL) ShowWindow(view->child, SW_SHOW);
 }
 
-void oskel_webview_destroy(OskelWebview* view) { (void)view; }
+void oskel_webview_destroy(OskelWebview* view) {
+  if (view == NULL) return;
+  if (view->webview != NULL) {
+    (void)view->webview->vtbl->remove_NavigationCompleted(view->webview, view->token);
+    (void)view->webview->vtbl->Release(view->webview);
+  }
+  if (view->settings != NULL) (void)view->settings->vtbl->Release(view->settings);
+  if (view->controller != NULL) {
+    (void)view->controller->vtbl->Close(view->controller);
+    (void)view->controller->vtbl->Release(view->controller);
+  }
+  struct OskelWebview** cursor = &g_list;
+  while (*cursor != NULL) {
+    if (*cursor == view) {
+      *cursor = view->next;
+      break;
+    }
+    cursor = &(*cursor)->next;
+  }
+  free(view->source);
+  free(view);
+  if (g_views > 0) g_views--;
+}
 
-void oskel_webview_pump(void) {}
+void oskel_webview_pump(void) {
+  if (!g_open) return;
+  pump_messages();
+}
 
-void oskel_webview_close(void) {}
+void oskel_webview_close(void) {
+  while (g_list != NULL) oskel_webview_destroy(g_list);
+  if (g_environment != NULL) {
+    (void)g_environment->vtbl->Release(g_environment);
+    g_environment = NULL;
+  }
+  g_open = 0;
+  g_parent = NULL;
+}
 
-int oskel_webview_loading(void) { return 0; }
+int oskel_webview_loading(void) {
+  int loading = 0;
+  for (struct OskelWebview* view = g_list; view != NULL; view = view->next) {
+    if (view->pending != 0) loading++;
+  }
+  return loading;
+}
+
+#else
+
+// --------------------------------------------------------------------------- macOS (WKWebView)
+//
+// The engine is WKWebView, driven through the Objective-C runtime: the bridge is
+// C, compiled without an Objective-C compiler and without the SDK's headers, so
+// every message it sends is `objc_msgSend` cast to the signature of the method it
+// names, and every class is looked up by name. A wrong cast is a crash in the
+// window loop rather than a compile error, which is why the selectors below are
+// the documented ones and why each is sent with the argument layout the method
+// declares.
+//
+// The view is a child of the window's content view, so the page floats above the
+// canvas exactly as the other backends' views do. `NSView` clips its subviews to
+// its own bounds, so a container view with the visible rectangle's frame holds a
+// web view with the widget's own box: a scrolled page is cropped, never
+// reflowed. Frames are in points with the origin at the bottom-left, so a
+// rectangle in the window's pixels is divided by the pixel ratio and its
+// vertical position is measured from the bottom.
+
+#include <dlfcn.h>
+
+typedef void* ObjcId;
+typedef void* ObjcSel;
+
+/** `NSRect`/`CGRect` on a 64-bit target: four doubles, origin first. */
+typedef struct {
+  double x;
+  double y;
+  double width;
+  double height;
+} ObjcRect;
+
+// `objc_msgSend` is one symbol with no prototype that C can express; each
+// message is sent through the cast of the signature it has.
+typedef ObjcId (*MsgSendId)(ObjcId, ObjcSel);
+typedef ObjcId (*MsgSendIdId)(ObjcId, ObjcSel, ObjcId);
+typedef ObjcId (*MsgSendIdRectId)(ObjcId, ObjcSel, ObjcRect, ObjcId);
+typedef ObjcId (*MsgSendIdRect)(ObjcId, ObjcSel, ObjcRect);
+typedef ObjcId (*MsgSendIdBool)(ObjcId, ObjcSel, signed char);
+typedef ObjcId (*MsgSendIdSel)(ObjcId, ObjcSel, ObjcSel);
+typedef void (*MsgSendVoid)(ObjcId, ObjcSel);
+typedef void (*MsgSendVoidId)(ObjcId, ObjcSel, ObjcId);
+typedef void (*MsgSendVoidIdId)(ObjcId, ObjcSel, ObjcId, ObjcId);
+typedef void (*MsgSendVoidRect)(ObjcId, ObjcSel, ObjcRect);
+typedef void (*MsgSendVoidBool)(ObjcId, ObjcSel, signed char);
+typedef void (*MsgSendVoidDouble)(ObjcId, ObjcSel, double);
+typedef void (*MsgSendVoidUlong)(ObjcId, ObjcSel, unsigned long);
+typedef signed char (*MsgSendBool)(ObjcId, ObjcSel);
+typedef signed char (*MsgSendBoolSel)(ObjcId, ObjcSel, ObjcSel);
+
+struct Runtime {
+  void* webkit;
+  ObjcId (*get_class)(const char* name);
+  ObjcSel (*sel)(const char* name);
+  MsgSendId id;
+  MsgSendIdId id_id;
+  MsgSendIdRectId id_rect_id;
+  MsgSendIdRect id_rect;
+  MsgSendIdBool id_bool;
+  MsgSendIdSel id_sel;
+  MsgSendVoid void_none;
+  MsgSendVoidId void_id;
+  MsgSendVoidIdId void_id_id;
+  MsgSendVoidRect void_rect;
+  MsgSendVoidBool void_bool;
+  MsgSendVoidDouble void_double;
+  MsgSendVoidUlong void_ulong;
+  MsgSendBool bool_none;
+  MsgSendBoolSel bool_sel;
+  void* (*pool_push)(void);
+  void (*pool_pop)(void* pool);
+};
+
+static struct Runtime rt;
+static int g_runtime_state = 0;  // 0 unknown, 1 ready, -1 unavailable
+static ObjcId g_window = NULL;
+static int g_open = 0;
+
+struct OskelWebview {
+  ObjcId container;  // the visible rectangle: it clips the page
+  ObjcId view;       // the WKWebView, laid out in the widget's own box
+  int source_mode;   // -1 until a page is loaded
+  char* source;
+  int scripts;
+  int transparent;
+  double zoom;
+  int x, y, w, h;  // client pixels
+  int content_x, content_y, content_w, content_h;
+  int radius;
+  int shown;
+  struct OskelWebview* next;
+};
+
+static struct OskelWebview* g_list = NULL;
+
+static int runtime_init(void) {
+  if (g_runtime_state != 0) return g_runtime_state == 1;
+  g_runtime_state = -1;
+  rt.webkit = dlopen("/System/Library/Frameworks/WebKit.framework/WebKit", RTLD_NOW | RTLD_GLOBAL);
+  if (rt.webkit == NULL) {
+    set_text(g_reason, sizeof(g_reason),
+             "the page engine needs WebKit (the WebKit framework did not load)");
+    return 0;
+  }
+#define RESOLVE(field, name)                                                                    \
+  do {                                                                                          \
+    *(void**)(&rt.field) = dlsym(RTLD_DEFAULT, name);                                           \
+    if (rt.field == NULL) {                                                                     \
+      snprintf(g_reason, sizeof(g_reason), "the page engine is missing the symbol '%s'", name); \
+      return 0;                                                                                 \
+    }                                                                                           \
+  } while (0)
+  RESOLVE(get_class, "objc_getClass");
+  RESOLVE(sel, "sel_registerName");
+  RESOLVE(id, "objc_msgSend");
+  RESOLVE(void_none, "objc_msgSend");
+  RESOLVE(void_id, "objc_msgSend");
+  RESOLVE(void_id_id, "objc_msgSend");
+  RESOLVE(void_rect, "objc_msgSend");
+  RESOLVE(void_bool, "objc_msgSend");
+  RESOLVE(void_double, "objc_msgSend");
+  RESOLVE(void_ulong, "objc_msgSend");
+  RESOLVE(bool_none, "objc_msgSend");
+  RESOLVE(bool_sel, "objc_msgSend");
+  RESOLVE(id_id, "objc_msgSend");
+  RESOLVE(id_rect_id, "objc_msgSend");
+  RESOLVE(id_rect, "objc_msgSend");
+  RESOLVE(id_bool, "objc_msgSend");
+  RESOLVE(id_sel, "objc_msgSend");
+  RESOLVE(pool_push, "objc_autoreleasePoolPush");
+  RESOLVE(pool_pop, "objc_autoreleasePoolPop");
+#undef RESOLVE
+  if (rt.get_class("WKWebView") == NULL) {
+    set_text(g_reason, sizeof(g_reason),
+             "the page engine needs WKWebView (this macOS is older than WebKit's embedding API)");
+    return 0;
+  }
+  g_runtime_state = 1;
+  g_reason[0] = '\0';
+  return 1;
+}
+
+// A fresh string for a UTF-8 source, autoreleased by the pool `create_string`
+// expects its caller to have pushed.
+static ObjcId create_string(const char* utf8) {
+  ObjcId cls = rt.get_class("NSString");
+  return rt.id_id(cls, rt.sel("stringWithUTF8String:"), (ObjcId)utf8);
+}
+
+// The layout is the contract, so it is one function: the container is the
+// visible rectangle, the page is the widget's own box inside it, and both are
+// converted from the window's pixels to points with the origin at the bottom.
+static void layout(struct OskelWebview* view) {
+  if (view->container == NULL || view->view == NULL) return;
+  double scale = g_window_scale > 0.0 ? g_window_scale : 1.0;
+  double height = (double)g_window_height;
+  ObjcRect container = {(double)view->x / scale,
+                        (height - (double)view->y - (double)view->h) / scale,
+                        (double)view->w / scale, (double)view->h / scale};
+  rt.void_rect(view->container, rt.sel("setFrame:"), container);
+  ObjcRect web = {
+      (double)(view->content_x - view->x) / scale,
+      ((double)view->h - (double)(view->content_y - view->y) - (double)view->content_h) / scale,
+      (double)view->content_w / scale, (double)view->content_h / scale};
+  rt.void_rect(view->view, rt.sel("setFrame:"), web);
+  if (view->radius > 0) {
+    ObjcId layer = rt.id(view->container, rt.sel("layer"));
+    if (layer != NULL) {
+      rt.void_double(layer, rt.sel("setCornerRadius:"), (double)view->radius / scale);
+      rt.void_bool(layer, rt.sel("setMasksToBounds:"), 1);
+    }
+  }
+}
+
+int oskel_webview_available(void) { return runtime_init(); }
+
+const char* oskel_webview_reason(void) {
+  if (g_runtime_state == 0) (void)runtime_init();
+  return g_reason;
+}
+
+int oskel_webview_open(void* native_window, int kind) {
+  if (g_open) return 1;
+  if (kind != OSKEL_WEBVIEW_WINDOW_COCOA) {
+    set_text(g_reason, sizeof(g_reason),
+             "the page engine needs a Cocoa window (this SDL driver does not provide one)");
+    return 0;
+  }
+  g_window = (ObjcId)native_window;
+  if (g_window == NULL) {
+    set_text(g_reason, sizeof(g_reason), "the window has no Cocoa handle");
+    return 0;
+  }
+  if (!runtime_init()) return 0;
+  g_open = 1;
+  return 1;
+}
+
+OskelWebview* oskel_webview_create(void) {
+  if (!g_open) return NULL;  // a view is a subview: there is nothing to hold it without a window
+  struct OskelWebview* view = (struct OskelWebview*)calloc(1, sizeof(*view));
+  if (view == NULL) return NULL;
+  ObjcId content = rt.id(g_window, rt.sel("contentView"));
+  if (content == NULL) {
+    free(view);
+    return NULL;
+  }
+  void* pool = rt.pool_push();
+  ObjcId config =
+      rt.id(rt.id(rt.get_class("WKWebViewConfiguration"), rt.sel("alloc")), rt.sel("init"));
+  if (config != NULL) {
+    ObjcId preferences = rt.id(config, rt.sel("preferences"));
+    if (preferences != NULL) {
+      // `javaScriptEnabled` is the preference every macOS with WKWebView has;
+      // the module replaces it when the policy turns script off.
+      ObjcId number = rt.id_bool(rt.get_class("NSNumber"), rt.sel("numberWithBool:"), 1);
+      rt.void_id_id(preferences, rt.sel("setValue:forKey:"), number,
+                    create_string("javaScriptEnabled"));
+    }
+  }
+  ObjcRect empty = {0.0, 0.0, 1.0, 1.0};
+  view->container =
+      rt.id_rect(rt.id(rt.get_class("NSView"), rt.sel("alloc")), rt.sel("initWithFrame:"), empty);
+  view->view = rt.id_rect_id(rt.id(rt.get_class("WKWebView"), rt.sel("alloc")),
+                             rt.sel("initWithFrame:configuration:"), empty, config);
+  if (config != NULL) rt.void_none(config, rt.sel("release"));
+  if (view->container == NULL || view->view == NULL) {
+    if (view->container != NULL) rt.void_none(view->container, rt.sel("release"));
+    if (view->view != NULL) rt.void_none(view->view, rt.sel("release"));
+    rt.pool_pop(pool);
+    free(view);
+    return NULL;
+  }
+  // AppKit must not resize the page behind the engine's back.
+  rt.void_ulong(view->container, rt.sel("setAutoresizingMask:"), 0);
+  rt.void_ulong(view->view, rt.sel("setAutoresizingMask:"), 0);
+  rt.void_bool(view->container, rt.sel("setHidden:"), 1);
+  rt.void_id(view->container, rt.sel("addSubview:"), view->view);
+  rt.void_id(content, rt.sel("addSubview:"), view->container);
+  rt.void_bool(view->container, rt.sel("setWantsLayer:"), 1);
+  rt.pool_pop(pool);
+  view->source_mode = -1;
+  view->zoom = 1.0;
+  view->w = 1;
+  view->h = 1;
+  view->next = g_list;
+  g_list = view;
+  g_views++;
+  return view;
+}
+
+int oskel_webview_load(OskelWebview* view, const char* source, int mode, int scripts,
+                       int transparent, double zoom) {
+  if (view == NULL || view->view == NULL) return 0;
+  const char* text = source != NULL ? source : "";
+  int reload = view->source_mode != mode || view->source == NULL ||
+               strcmp(view->source, text) != 0 || view->transparent != transparent;
+  if (reload) {
+    char* copy = (char*)malloc(strlen(text) + 1);
+    if (copy == NULL) return 0;
+    strcpy(copy, text);
+    free(view->source);
+    view->source = copy;
+    view->source_mode = mode;
+  }
+  view->scripts = scripts;
+  view->transparent = transparent;
+  view->zoom = zoom;
+  void* pool = rt.pool_push();
+  ObjcId preferences = rt.id(view->view, rt.sel("configuration"));
+  if (preferences != NULL) preferences = rt.id(preferences, rt.sel("preferences"));
+  if (preferences != NULL) {
+    ObjcId number =
+        rt.id_bool(rt.get_class("NSNumber"), rt.sel("numberWithBool:"), scripts ? 1 : 0);
+    rt.void_id_id(preferences, rt.sel("setValue:forKey:"), number,
+                  create_string("javaScriptEnabled"));
+  }
+  if (rt.bool_sel(view->view, rt.sel("respondsToSelector:"), rt.sel("setPageZoom:"))) {
+    rt.void_double(view->view, rt.sel("setPageZoom:"), zoom > 0.0 ? zoom : 1.0);
+  }
+  if (rt.bool_sel(view->view, rt.sel("respondsToSelector:"), rt.sel("setDrawsBackground:"))) {
+    ObjcId number =
+        rt.id_bool(rt.get_class("NSNumber"), rt.sel("numberWithBool:"), transparent ? 0 : 1);
+    rt.void_id_id(view->view, rt.sel("setValue:forKey:"), number, create_string("drawsBackground"));
+  }
+  if (reload) {
+    ObjcId string = create_string(text);
+    if (mode == 2) {
+      rt.void_id_id(view->view, rt.sel("loadHTMLString:baseURL:"), string, NULL);
+    } else if (mode == 1 && strstr(text, "://") == NULL) {
+      // A plain path is what the widget's `file` mode means; WebKit reads it as
+      // a file URL and grants the page everything under its directory.
+      ObjcId url = rt.id_id(rt.get_class("NSURL"), rt.sel("fileURLWithPath:"), string);
+      if (url != NULL) {
+        ObjcId directory =
+            rt.id_id(rt.get_class("NSURL"), rt.sel("fileURLWithPath:"), create_string("/"));
+        rt.void_id_id(view->view, rt.sel("loadFileURL:allowingReadAccessToURL:"), url,
+                      directory != NULL ? directory : url);
+      } else {
+        snprintf(g_error, sizeof(g_error), "the page engine could not read '%.200s'", text);
+      }
+    } else {
+      ObjcId url = rt.id_id(rt.get_class("NSURL"), rt.sel("URLWithString:"), string);
+      if (url != NULL) {
+        ObjcId allocated = rt.id(rt.get_class("NSURLRequest"), rt.sel("alloc"));
+        ObjcId request = rt.id_id(allocated, rt.sel("initWithURL:"), url);
+        if (request != NULL) {
+          rt.void_id(view->view, rt.sel("loadRequest:"), request);
+          rt.void_none(request, rt.sel("release"));
+        }
+      } else {
+        snprintf(g_error, sizeof(g_error), "the page engine could not read the URL '%.200s'", text);
+      }
+    }
+  }
+  rt.pool_pop(pool);
+  if (!reload) return 0;
+  g_loads++;
+  return 1;
+}
+
+void oskel_webview_place(OskelWebview* view, int x, int y, int w, int h, int content_w,
+                         int content_h, int radius) {
+  if (view == NULL) return;
+  if (w < 1) w = 1;
+  if (h < 1) h = 1;
+  if (content_w < 1) content_w = 1;
+  if (content_h < 1) content_h = 1;
+  // The caller works in screen pixels because X11 needs them; this view is a
+  // subview of the window's content view, in the window's own pixels.
+  view->x = x - g_window_origin_x;
+  view->y = y - g_window_origin_y;
+  view->w = w;
+  view->h = h;
+  view->content_w = content_w;
+  view->content_h = content_h;
+  view->radius = radius;
+  layout(view);
+}
+
+void oskel_webview_content(OskelWebview* view, int content_x, int content_y) {
+  if (view == NULL) return;
+  int left = content_x - g_window_origin_x;
+  int top = content_y - g_window_origin_y;
+  if (view->content_x == left && view->content_y == top) return;
+  view->content_x = left;
+  view->content_y = top;
+  layout(view);
+}
+
+void oskel_webview_show(OskelWebview* view, int shown) {
+  if (view == NULL || view->container == NULL) return;
+  view->shown = shown;
+  rt.void_bool(view->container, rt.sel("setHidden:"), shown ? 0 : 1);
+}
+
+void oskel_webview_destroy(OskelWebview* view) {
+  if (view == NULL) return;
+  if (view->view != NULL) rt.void_none(view->view, rt.sel("removeFromSuperview"));
+  if (view->container != NULL) rt.void_none(view->container, rt.sel("removeFromSuperview"));
+  if (view->view != NULL) rt.void_none(view->view, rt.sel("release"));
+  if (view->container != NULL) rt.void_none(view->container, rt.sel("release"));
+  struct OskelWebview** cursor = &g_list;
+  while (*cursor != NULL) {
+    if (*cursor == view) {
+      *cursor = view->next;
+      break;
+    }
+    cursor = &(*cursor)->next;
+  }
+  free(view->source);
+  free(view);
+  if (g_views > 0) g_views--;
+}
+
+void oskel_webview_pump(void) {
+  if (!g_open || g_runtime_state != 1) return;
+  // WebKit does its work on the main run loop, which SDL's event pump does not
+  // run for us: one turn with no deadline is what lets a load start and finish.
+  void* pool = rt.pool_push();
+  ObjcId loop = rt.id(rt.get_class("NSRunLoop"), rt.sel("currentRunLoop"));
+  ObjcId date = rt.id(rt.get_class("NSDate"), rt.sel("date"));
+  if (loop != NULL && date != NULL) rt.void_id(loop, rt.sel("runUntilDate:"), date);
+  rt.pool_pop(pool);
+}
+
+void oskel_webview_close(void) {
+  while (g_list != NULL) oskel_webview_destroy(g_list);
+  g_open = 0;
+  g_window = NULL;
+}
+
+int oskel_webview_loading(void) {
+  int loading = 0;
+  for (struct OskelWebview* view = g_list; view != NULL; view = view->next) {
+    if (view->view != NULL && rt.bool_none(view->view, rt.sel("isLoading"))) loading++;
+  }
+  return loading;
+}
 
 #endif

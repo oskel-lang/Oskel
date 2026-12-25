@@ -33,15 +33,20 @@
  * compiler records the `oskel_webview_*` externs as a host requirement: a
  * freestanding, bare-metal or WebAssembly destination refuses the build by
  * name (a page engine needs a window, a toolkit and a host). The toolkit
- * itself is optional at run time: without WebKitGTK the engine answers
+ * itself is optional at run time: without it the engine answers
  * `available() == false`, says why, and the widget's frame and placeholder
- * stay visible.
+ * stay visible. There is one backend per platform, chosen by the handle the
+ * window publishes: WebKitGTK 4.1 on Linux (a `GtkWindow` over the X11 id),
+ * WebView2 on Windows (`ICoreWebView2Controller` on the `HWND`) and
+ * `WKWebView` on macOS (an `NSView` container in the content view). The
+ * reconciliation above is the same on all three, so a program does not know
+ * which one it is running on.
  *
  *   import std.internal.webview as webview;
  *
  *   let engine = webview.Engine(webview.NativeSink());
  *   engine.attach(webview.kWindowX11, nativeWindow, 1.0);
- *   engine.frame(ui.webviews(commands, 800, 600), originX, originY, 1.0);
+ *   engine.frame(ui.webviews(commands, 800, 600), originX, originY, 800, 600, 1.0);
  */
 
 // Capture the builtins a program-level global could shadow.
@@ -52,6 +57,8 @@ extern "C" {
   fn oskel_webview_available(): int32;
   fn oskel_webview_reason(): cstring;
   fn oskel_webview_open(nativeWindow: ptr, kind: int32): int32;
+  fn oskel_webview_window(originX: int32, originY: int32, width: int32,
+  height: int32, scale: double): void;
   fn oskel_webview_pump(): void;
   fn oskel_webview_create(): ptr;
   fn oskel_webview_load(view: ptr, source: cstring, mode: int32, scripts: int32,
@@ -160,6 +167,7 @@ class Slot {
   scripts: bool = false;
   transparent: bool = false;
   zoom: double = 0.0;
+  scale: double = 0.0;
   x: int = 0;
   y: int = 0;
   w: int = 0;
@@ -178,6 +186,12 @@ class Slot {
  * position on screen and `scale` its pixel ratio, which is what turns the
  * display list's window coordinates into the screen coordinates a native view
  * is positioned in.
+ *
+ * The zoom handed to the sink is the one the program asked for: how much a
+ * layout pixel is worth on this display is the backend's business (X11 draws
+ * the page in the window's own pixels, Cocoa in points, Win32 in pixels the
+ * toolkit scales itself), so a pixel-ratio change is a `scale` the backend is
+ * told about, not a zoom the engine multiplies in.
  */
 @MustUse
 fn sync(sink: Sink, slots: array, entries: array, originX: int, originY: int,
@@ -199,7 +213,7 @@ scale: double): array {
     let radius = int(entry.radius * scale);
     let scripts = entry.style.scripts == true;
     let transparent = entry.style.transparent == true;
-    let zoom = _zoomOf(entry.style) * scale;
+    let zoom = _zoomOf(entry.style);
     if (slot.handle == nil) {
       slot.handle = sink.create();
       slot.mode = -1;
@@ -207,13 +221,14 @@ scale: double): array {
     if (slot.handle != nil) {
       if (slot.mode != entry.size || slot.source != entry.text ||
       slot.scripts != scripts || slot.transparent != transparent ||
-      slot.zoom != zoom) {
+      slot.zoom != zoom || slot.scale != scale) {
         sink.load(slot.handle, entry.text, entry.size, scripts, transparent, zoom);
         slot.source = entry.text;
         slot.mode = entry.size;
         slot.scripts = scripts;
         slot.transparent = transparent;
         slot.zoom = zoom;
+        slot.scale = scale;
       }
       if (slot.x != x || slot.y != y || slot.w != w || slot.h != h ||
       slot.contentX != contentX || slot.contentY != contentY ||
@@ -346,15 +361,19 @@ class Engine {
   }
 
   /**
-   * Applies one frame: positions, loads and retires the views the list names,
-   * then pumps the toolkit once. `originX`/`originY` are the window's position
-   * on screen, so a moved window moves its pages with it.
+   * Applies one frame: tells the backend where the window is, positions, loads
+   * and retires the views the list names, then pumps the toolkit once.
+   * `originX`/`originY` are the window's position on screen, so a moved window
+   * moves its pages with it, and `width`/`height` its client area in pixels,
+   * which is the frame a child view is placed inside.
    */
-  fn frame(entries: array, originX: int, originY: int, scale: double): void {
+  fn frame(entries: array, originX: int, originY: int, width: int, height: int,
+  scale: double): void {
     if (!self.opened) {
       return;
     }
     self.scale = scale;
+    oskel_webview_window(originX, originY, width, height, scale);
     self.slots = sync(self.sink, self.slots, entries, originX, originY, scale);
     oskel_webview_pump();
   }

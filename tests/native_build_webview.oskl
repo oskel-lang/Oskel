@@ -109,7 +109,8 @@ slots = frame(recorder, slots,
 slots = frame(recorder, slots, [], 160, 90, 1.0);
 
 // A scale of 2 doubles every coordinate, which is what a high-density window
-// asks for, and zooms the page so its layout is unchanged.
+// asks for. The zoom stays the program's own: a backend that is DPI-aware
+// applies the ratio itself, so the engine never multiplies it in.
 slots = frame(recorder, slots,
 [entry(10, 20, 300, 200, 10, 20, 300, 200, "inline:three", 2, 6)], 0, 0, 2.0);
 

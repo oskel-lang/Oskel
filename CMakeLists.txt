@@ -597,9 +597,11 @@ endif()
 # `std.ui.webview.WebView`, and the engine is `bindings/webview/webview_shim.c`.
 # The bridge resolves the toolkit at run time (`dlopen` on Linux, `LoadLibrary`
 # on Windows, the Objective-C runtime on macOS), so building it needs no
-# toolkit development package: a machine without WebKitGTK keeps the widget's
-# frame and placeholder. It ships in the UI bundle beside SDL3 and the Skia
-# shim, and a hosted image links it by absolute path the same way.
+# toolkit development package: a machine without WebKitGTK, the WebView2 runtime
+# or a macOS older than WKWebView keeps the widget's frame and placeholder. It
+# ships in the UI bundle beside SDL3 and the Skia shim, and a hosted image links
+# it by absolute path the same way. The three backends are WebKitGTK 4.1 on
+# Linux, WebView2 on Windows and WKWebView on macOS.
 option(OSKEL_ENABLE_WEBVIEW "Bundle the native page engine behind WebView" ON)
 if(OSKEL_ENABLE_WEBVIEW)
   # The bridge is C: it has no C++ dependency and it must stay loadable by a
@@ -621,6 +623,11 @@ if(OSKEL_ENABLE_WEBVIEW)
     target_compile_options(webview_shim PRIVATE ${OSKEL_WARNINGS})
   endif()
   target_link_libraries(webview_shim PRIVATE ${CMAKE_DL_LIBS})
+  if(WIN32)
+    # WebView2 is COM: `CoInitializeEx`, and `RegOpenKeyExW` to find the
+    # installed runtime's loader under its own version directory.
+    target_link_libraries(webview_shim PRIVATE ole32 advapi32 user32)
+  endif()
   if(UNIX AND NOT APPLE)
     # The rounded-corner region needs `sqrt`.
     target_link_libraries(webview_shim PRIVATE m)
@@ -2439,6 +2446,23 @@ if(BUILD_TESTING)
           "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
           "-DSDL3_LIBRARY_DIR=${OSKEL_TEST_SDL3_LIBRARY_DIR}"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_sdl.cmake")
+      # The page engine's toolkit half: a real window, a real embedding, on
+      # whichever of the three toolkits this machine has. It is the only test
+      # that calls into WebKitGTK, WebView2 or WKWebView, so the label keeps it
+      # out of the sanitizer shards -- it starts a browser engine as a child
+      # process the sanitizer cannot instrument, and its cost there is seconds
+      # of runtime rather than useful coverage. The Release matrix runs it on
+      # Linux, Windows and Intel macOS.
+      add_test(NAME oskel.build_hosted_webview_window
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_webview_window"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_webview_window.oskl"
+          "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+          "-DSDL3_LIBRARY_DIR=${OSKEL_TEST_SDL3_LIBRARY_DIR}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_webview.cmake")
+      set_tests_properties(oskel.build_hosted_webview_window PROPERTIES
+        LABELS "asan-slow" TIMEOUT 180)
     endif()
   endif()
 
@@ -8313,6 +8337,13 @@ endif()
     # registered above with its own runner, and skipped when the build has no
     # SDL3.
     if(name STREQUAL "sdl_bindings")
+      continue()
+    endif()
+    # `native_build_webview_window` opens a real window and embeds a page, so it
+    # is driven by `oskel.build_hosted_webview_window`, which runs both engines
+    # and compares them; the plain VM runner would open a window with nothing
+    # to compare it against.
+    if(name STREQUAL "native_build_webview_window")
       continue()
     endif()
     # `native_build_wasm_fs` drives the file surface on the VM and the module
