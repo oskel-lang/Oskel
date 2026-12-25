@@ -9,8 +9,12 @@ rectangle (`x`/`y`/`w`/`h`) and the widget's own box (`cx`/`cy`/`cw`/`ch`).
 This module turns that answer into the calls a *sink* makes, once per frame:
 
   - an entry that is new to the list creates a view and loads its page;
-  - a changed source, mode or policy reloads that page in the view it
-    already has;
+  - a changed source, mode, script permission, transparency or zoom reloads
+    that page in the view it already has;
+  - a changed sandbox policy retires the view and creates a new one, because
+    confinement is what the backend's toolkit object is built for (an
+    ephemeral WebKit context, a non-persistent `WKWebsiteDataStore`), and the
+    page is loaded again into the fresh view;
   - a changed rectangle moves the view, and a clipped one is cropped, not
     resized: the page keeps `cw` by `ch` and is offset by `cx - x`/`cy - y`
     inside the visible rectangle;
@@ -48,9 +52,13 @@ What a reconciliation asks of the platform: the bridge, or a recorder.
 
 **Methods**
 
-#### `create(): any`
+#### `create(sandbox: bool): any`
 
 Creates an empty, hidden view and answers its handle (`nil` on failure).
+`sandbox` is the page's confinement policy and is an argument here rather
+than a later call because a backend that confines a page builds a different
+toolkit object for it (an ephemeral WebKit context, a non-persistent
+`WKWebsiteDataStore`), so the policy is part of what the view is.
 
 #### `load(handle: any, source: string, mode: int, scripts: bool, transparent: bool, zoom: double): void`
 
@@ -69,6 +77,7 @@ What one position in the list currently holds, between two frames.
 - `handle: any`
 - `source: string`
 - `mode: int`
+- `sandbox: int`
 - `scripts: bool`
 - `transparent: bool`
 - `zoom: double`

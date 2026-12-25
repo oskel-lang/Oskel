@@ -17,10 +17,10 @@ class Recorder extends webview.Sink {
   log: array = [];
   made: int = 0;
 
-  fn create(): any {
+  fn create(sandbox: bool): any {
     self.made = self.made + 1;
     let handle = self.made;
-    self.log.push("create ${handle}");
+    self.log.push("create ${handle} sandbox=${sandbox}");
     return handle;
   }
 
@@ -57,6 +57,12 @@ contentW: int, contentH: int, source: string, mode: int, radius: int): map {
     "text": source, "size": mode, "radius": radius,
     "style": {"scripts": false, "sandbox": true, "transparent": false, "zoom": 1.0},
   };
+}
+
+/** The same entry under a different sandbox policy; `nil` leaves the key out. */
+fn policy(base: map, sandbox: any): map {
+  base.style.sandbox = sandbox;
+  return base;
 }
 
 fn frame(recorder: Recorder, slots: array, entries: array, originX: int,
@@ -118,3 +124,20 @@ slots = frame(recorder, slots,
 [entry(10, 20, 300, 200, 10, 20, 300, 200, "inline:three", 2, 6)], 0, 0, 2.0);
 
 print("slots ${len(slots)} made ${recorder.made}");
+
+// A sandbox policy belongs to the view, not to the page: flipping it retires the
+// view and starts a fresh one, because a backend builds the toolkit object the
+// policy needs when the view is created (an ephemeral WebKit context, a
+// non-persistent WKWebsiteDataStore). The page is loaded again into the new view
+// rather than left running under the old policy.
+//
+// The shapes are the ones that matter: confined -> open recreates, open ->
+// confined recreates, and an entry that omits the key is confined, because that
+// is the widget's own default and a host must not read "no policy" as "no
+// confinement".
+var policySlots = [];
+let confined = entry(10, 20, 300, 200, 10, 20, 300, 200, "inline:policy", 2, 0);
+policySlots = frame(recorder, policySlots, [confined], 0, 0, 1.0);
+policySlots = frame(recorder, policySlots, [policy(confined, false)], 0, 0, 1.0);
+policySlots = frame(recorder, policySlots, [policy(confined, nil)], 0, 0, 1.0);
+print("policy-slots ${len(policySlots)} made ${recorder.made}");

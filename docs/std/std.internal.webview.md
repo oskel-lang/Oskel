@@ -30,6 +30,17 @@ canvas, exactly as the browser host's `<div>` is above the page. The escapes
 stay what they are -- `withVisible(false)` drops the entry, and a view the
 clip hides is taken down on the host side too.
 
+The sandbox is a policy of the *view*, not a setting applied to a live page,
+so a backend that confines a page builds the toolkit object it needs when the
+view is created (an ephemeral `WebKitWebContext`, a non-persistent
+`WKWebsiteDataStore`). Its guarantee set is fixed: `script` (script only when
+the program allowed it), `ui` (no developer tools, host objects or context
+menus), `dialogs`, `files` (a `file` source reads its own directory only) and
+`storage` (nothing the page writes reaches the disk). The first two are the
+core and every backend enforces them; `sandboxGaps()` names the rest a
+backend cannot express, and the native sink warns once on stderr rather than
+letting a program believe it got a confinement it did not.
+
 The module is hosted-only. Using a function loads the bridge, and the
 compiler records the `oskel_webview_*` externs as a host requirement: a
 freestanding, bare-metal or WebAssembly destination refuses the build by
@@ -57,7 +68,7 @@ The platform sink: every call is one `oskel_webview_*` bridge call.
 
 **Methods**
 
-#### `create(): any`
+#### `create(sandbox: bool): any`
 
 #### `load(handle: any, source: string, mode: int, scripts: bool, transparent: bool, zoom: double): void`
 
@@ -134,6 +145,20 @@ Why `available()` answered `false`; an empty string when a page can embed.
 
 The bridge's last failure text; empty when nothing failed.
 
+### `sandboxGaps(): string`
+
+The sandbox guarantees this backend cannot enforce, comma-separated, and an
+empty string when it enforces all of them: `script`, `ui`, `dialogs`, `files`
+and `storage`.
+
+`script` and `ui` are the core and every backend has them, so a confined page
+never runs script a program did not allow and never reaches the host's
+developer tools. A backend that cannot express one of the other three says so
+here -- a WebView2 engine, for instance, has no file-access setting and its
+user data folder is fixed per process -- and the native sink warns once on
+stderr, because a program that asked for a sandbox must not learn about a gap
+only by reading the source of this module.
+
 ### `views(): int`
 
 Live native views, a probe for the window test.
@@ -196,7 +221,9 @@ const
 
 ### `oskel_webview_pump(): void`
 
-### `oskel_webview_create(): ptr`
+### `oskel_webview_create(sandbox: int32): ptr`
+
+### `oskel_webview_sandbox_gaps(): cstring`
 
 ### `oskel_webview_load(view: ptr, source: cstring, mode: int32, scripts: int32, transparent: int32, zoom: double): int32`
 

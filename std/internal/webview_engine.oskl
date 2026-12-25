@@ -8,8 +8,12 @@
  * This module turns that answer into the calls a *sink* makes, once per frame:
  *
  *   - an entry that is new to the list creates a view and loads its page;
- *   - a changed source, mode or policy reloads that page in the view it
- *     already has;
+ *   - a changed source, mode, script permission, transparency or zoom reloads
+ *     that page in the view it already has;
+ *   - a changed sandbox policy retires the view and creates a new one, because
+ *     confinement is what the backend's toolkit object is built for (an
+ *     ephemeral WebKit context, a non-persistent `WKWebsiteDataStore`), and the
+ *     page is loaded again into the fresh view;
  *   - a changed rectangle moves the view, and a clipped one is cropped, not
  *     resized: the page keeps `cw` by `ch` and is offset by `cx - x`/`cy - y`
  *     inside the visible rectangle;
@@ -47,8 +51,15 @@ const kModeHtml = 2;
 
 /** What a reconciliation asks of the platform: the bridge, or a recorder. */
 class Sink {
-  /** Creates an empty, hidden view and answers its handle (`nil` on failure). */
-  fn create(): any {
+  /**
+   * Creates an empty, hidden view and answers its handle (`nil` on failure).
+   * `sandbox` is the page's confinement policy and is an argument here rather
+   * than a later call because a backend that confines a page builds a different
+   * toolkit object for it (an ephemeral WebKit context, a non-persistent
+   * `WKWebsiteDataStore`), so the policy is part of what the view is.
+   */
+  fn create(sandbox: bool): any {
+    _ = sandbox;
     return nil;
   }
 
@@ -91,6 +102,7 @@ class Slot {
   handle: any = nil;
   source: string = "";
   mode: int = -1;
+  sandbox: int = -1; // the policy the view was built with; -1 before it exists
   scripts: bool = false;
   transparent: bool = false;
   zoom: double = 0.0;
@@ -139,11 +151,27 @@ scale: double): array {
     let contentH = int(entry.ch * scale);
     let radius = int(entry.radius * scale);
     let scripts = entry.style.scripts == true;
+    // The widget's own default is a confined page, so an absent flag means
+    // sandboxed: a host that reads "no policy" as "no confinement" would turn
+    // every entry that omits the field into the looser of the two.
+    let sandbox = entry.style.sandbox != false;
     let transparent = entry.style.transparent == true;
     let zoom = _zoomOf(entry.style);
+    if (slot.handle != nil && slot.sandbox != _flag(sandbox)) {
+      // A policy change is a different view, not a setting: the backend builds
+      // the toolkit object the policy needs when the view is created, so the
+      // slot retires this one and the block below starts a fresh one. The page
+      // is loaded again into it, which is what makes the new policy take effect
+      // on the document rather than on the next navigation.
+      sink.show(slot.handle, false);
+      sink.destroy(slot.handle);
+      slot.handle = nil;
+      slot.shown = false;
+    }
     if (slot.handle == nil) {
-      slot.handle = sink.create();
+      slot.handle = sink.create(sandbox);
       slot.mode = -1;
+      slot.sandbox = _flag(sandbox);
     }
     if (slot.handle != nil) {
       if (slot.mode != entry.size || slot.source != entry.text ||
@@ -187,6 +215,14 @@ scale: double): array {
     }
   }
   return slots;
+}
+
+/** A bool as the `int` a slot compares, so `-1` can mean "not built yet". */
+fn _flag(value: bool): int {
+  if (value) {
+    return 1;
+  }
+  return 0;
 }
 
 fn _zoomOf(style: any): double {

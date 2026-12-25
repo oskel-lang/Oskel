@@ -12,6 +12,7 @@
 #include "webview_shim.h"
 
 #include <cstdio>
+#include <cstring>
 
 namespace {
 
@@ -35,6 +36,34 @@ int main() {
     check(reason != nullptr && reason[0] != '\0', "an unavailable engine says why");
   }
 
+  // The sandbox probe answers a string on every platform, and a gap it names is
+  // one of the five guarantees the contract defines -- never a stray word, which
+  // is what a program reads to decide whether the confinement it asked for is
+  // the one it got.
+  const char* gaps = oskel_webview_sandbox_gaps();
+  check(gaps != nullptr, "sandboxGaps() answers a string");
+  if (gaps != nullptr) {
+    const char* known[] = {"script", "ui", "dialogs", "files", "storage"};
+    const char* cursor = gaps;
+    while (*cursor != '\0') {
+      const char* comma = cursor;
+      while (*comma != '\0' && *comma != ',') ++comma;
+      const size_t length = static_cast<size_t>(comma - cursor);
+      bool matched = false;
+      for (const char* name : known) {
+        if (std::strlen(name) == length && std::strncmp(name, cursor, length) == 0) matched = true;
+      }
+      check(matched, "every sandbox gap names a guarantee");
+      cursor = *comma == ',' ? comma + 1 : comma;
+    }
+  }
+
+  // The core guarantees are the two every backend must have: a gap there would
+  // mean an engine that cannot confine a page at all, and the contract says that
+  // is not a state a shipped backend is allowed to be in.
+  check(gaps == nullptr || std::strstr(gaps, "script") == nullptr, "every backend confines script");
+  check(gaps == nullptr || std::strstr(gaps, "ui") == nullptr, "every backend hides its ui");
+
   // The frame's window has no handle yet, so an open is refused on every
   // platform -- and reporting where the window is without one is a no-op.
   oskel_webview_window(0, 0, 320, 200, 1.0);
@@ -44,7 +73,10 @@ int main() {
         "open() refuses a null NSWindow");
 
   // A null view is a no-op: `create` fails before the window has a page engine,
-  // and the loop keeps calling the rest with what it holds.
+  // and the loop keeps calling the rest with what it holds. The policy argument
+  // does not change that -- a confined view is no more creatable than an open one.
+  check(oskel_webview_create(1) == nullptr, "create() refuses a sandboxed view without a window");
+  check(oskel_webview_create(0) == nullptr, "create() refuses an open view without a window");
   check(oskel_webview_load(nullptr, "<p>x</p>", 2, 0, 0, 1.0) == 0, "load() rejects a null view");
   oskel_webview_place(nullptr, 0, 0, 10, 10, 10, 10, 0);
   oskel_webview_content(nullptr, 0, 0);

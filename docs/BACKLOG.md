@@ -1927,7 +1927,15 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     names `Webview` -- but cannot say what a page may touch. Verifying that means
     the policy becomes a declared surface the compiler records on the module,
     next to the host requirements, and then a manifest subject and a policy rule
-    family beside `needs`/`extern`/`native`. (c) The page's own code in Oskel:
+    family beside `needs`/`extern`/`native`. **The runtime half of (b) has
+    landed**: `oskel_webview_create` takes the confinement policy, so all three
+    backends build the toolkit object the policy needs (an ephemeral WebKitGTK
+    context, a non-persistent `WKWebsiteDataStore`) instead of ignoring the
+    field, the guarantee set is fixed (`script`, `ui`, `dialogs`, `files`,
+    `storage`), and a backend that cannot enforce one reports it by name through
+    `oskel_webview_sandbox_gaps` rather than claiming it. What remains of (b) is
+    the *declared* surface the compiler records and `oskelv` checks.
+    (c) The page's own code in Oskel:
     the WebAssembly backend already emits a `wasm32-freestanding-wasm` module, so
     a `WebView` should be able to serve one through the same bridge, and a
     program and the page it embeds stay one language. Unblocks when the

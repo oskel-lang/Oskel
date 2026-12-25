@@ -585,10 +585,12 @@ answer: without an engine attached, no list is built and no call is made.
 
 The engine keeps one slot per entry, in paint order, and the frame diff *is* the
 update: a new entry creates a view and loads its source (a URL, a file path or an
-inline document, chosen from `size`), a changed source or policy reloads the page
-in the view it already has, a changed rectangle moves it, and an entry the list
-no longer carries is hidden and destroyed. A view the clip hides entirely never
-reaches the list, so that is also how the host learns to take it down.
+inline document, chosen from `size`), a changed source, script permission,
+transparency or zoom reloads the page in the view it already has, a changed
+sandbox policy retires the view and creates a new one (see below), a changed
+rectangle moves it, and an entry the list no longer carries is hidden and
+destroyed. A view the clip hides entirely never reaches the list, so that is also
+how the host learns to take it down.
 
 A page is placed from two rectangles. The visible rectangle (`x`/`y`/`w`/`h`)
 positions and clips the native view, and the widget's own box (`cx`/`cy`/`cw`/`ch`)
@@ -621,6 +623,53 @@ the same way everywhere: it is laid out in the widget's box and the visible
 rectangle crops it rather than reflowing it. None of them is a dependency of the
 build or of the release: the bridge opens the toolkit it finds and the widget
 keeps its placeholder when it finds none.
+
+### The page sandbox
+
+`withSandbox(true)` is the default and it is a claim, so the guarantees it names
+are fixed, small and checkable. Each name below is also what
+`std.internal.webview.sandboxGaps()` reports when a backend cannot enforce it:
+
+| Guarantee | What it means |
+| --- | --- |
+| `script` | the page runs script only when the program asked for it (`withScripts(true)`) |
+| `ui` | no developer tools, no host objects, no default context menus |
+| `dialogs` | the page cannot open a script dialog |
+| `files` | a `file` source grants read access to its own directory, never the whole disk |
+| `storage` | nothing the page writes (cookies, local storage, cache) reaches the disk |
+
+`script` and `ui` are the core: every backend enforces them, so a confined page
+never runs script the program did not allow and never reaches the host's
+developer tools. The other three are enforced where the toolkit can express them
+and reported by name where it cannot:
+
+| Platform | Enforced | Reported as a gap |
+| --- | --- | --- |
+| Linux (WebKitGTK 4.1) | all five | none |
+| macOS (`WKWebView`) | all five | none |
+| Windows (WebView2) | `script`, `ui` | `dialogs`, `files`, `storage` |
+
+The Windows gaps are the toolkit's, not the bridge's: the settings interface it
+drives has no file-access switch, its user data folder is fixed when the process's
+environment is created, and the vtable slot that turns script dialogs off is not
+pinned by a header the bridge ships -- reading a slot the published `WebView2.h`
+does not name there is a crash, not a compile error. A program that needs those
+three on Windows needs a different engine, and it can see that before a page
+loads.
+
+The policy belongs to the *view*, not to the live page: a backend that confines a
+page builds the toolkit object it needs when the view is created (WebKitGTK an
+ephemeral `WebKitWebContext`, `WKWebView` a non-persistent `WKWebsiteDataStore`),
+so `withSandbox` changing on an entry retires the view and creates a new one
+rather than flipping a flag on a running document. That is also why the widget's
+default reaches the bridge at creation: an entry that omits the field is
+confined, because reading "no policy" as "no confinement" would make the looser
+answer the default.
+
+A backend with a gap says so once, on stderr
+(`oskel: webview sandbox: this engine cannot enforce dialogs,files,storage`), the
+first time a confined view is created. A program that would rather decide for
+itself asks `std.internal.webview.sandboxGaps()` before it builds the page.
 
 On an installed SDK the engine loads the bundled libraries itself:
 
@@ -1550,9 +1599,10 @@ build.
   `std.internal.webview.available()` says why. Two things are platform specific
   and do not translate: a page with `withTransparent(true)` is transparent on
   Linux and macOS but opaque on Windows, because making a WebView2 page
-  transparent needs a newer controller interface the engine does not bind; and
-  the Windows engine keeps its WebView2 browser profile under the user's
-  `%LOCALAPPDATA%\oskel\webview`, which is created on first use. The widget never opens a
+  transparent needs a newer controller interface the engine does not bind; and a
+  WebView2 page's storage is not confined, because that engine's user data folder
+  is fixed when the process's environment is created (the sandbox table above
+  names it as a gap). The widget never opens a
   page, resolves a URL or runs script itself: the host decides, which is why
   `withScripts(false)` and `withSandbox(true)` are the defaults -- a page the
   program did not write is untrusted input.
@@ -1738,7 +1788,7 @@ build.
 | `sdl.bindings` / `oskel.build_hosted_sdl` | The SDL3 bindings, including the clipboard round-trip, run headless in the VM and in the hosted AOT image. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
 | `native_build_ui_webview` / `oskel.build_binary_ui_webview` / `oskel.build_wasm_ui_webview` | The `WebView` widget: the `webview` command it emits (box, source, mode, `radius`, policy), the visible and content rectangles `ui.webviews` answers for it, the crop a `Scroll` produces, `withVisible(false)`, and the frame and placeholder it paints underneath. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
-| `oskel.build_hosted_webview_window` | The page engine's toolkit half, on a real window: it opens one, anchors the engine to the native handle behind it, embeds an inline document, pumps frames and takes the view down, so a wrong WebView2 vtable slot or a wrong `objc_msgSend` signature is a crash here and not in a user's program. The VM and the hosted image print the same facts, and a machine with no display or no toolkit prints the same "engine 0"/"video 0" the VM does. |
+| `oskel.build_hosted_webview_window` | The page engine's toolkit half, on a real window: it opens one, anchors the engine to the native handle behind it, embeds an inline document, pumps frames, flips the sandbox policy (which must recreate the view) and takes the view down, so a wrong WebView2 vtable slot or a wrong `objc_msgSend` signature is a crash here and not in a user's program. The VM and the hosted image print the same facts, and it prints the sandbox guarantees the backend cannot enforce. A machine with no display or no toolkit prints the same "engine 0"/"video 0" the VM does -- unless `OSKEL_REQUIRE_WEBVIEW_ENGINE` is set, which is what the job that installs the toolkit sets: with it, "this machine cannot embed" is a failure instead of a skip, and the test finally proves an embedding happened. |
 | `native_build_webview` / `oskel.build_binary_webview` / `oskel.build_webview_*_error` / `oskelc.oskc_webview_requirement` | The page engine's reconciliation, through a recording sink: a view appears (create, load, place, show), a frame that changes nothing costs no call, a moved window moves it, a clip crops it without resizing the page, a changed source reloads in the view it already has, a second view keeps its own handle in paint order, a view the list drops is hidden and destroyed, and a pixel ratio scales the geometry and the zoom together. The VM and the hosted image must print the same operations, and the freestanding, WebAssembly and own-linker destinations refuse the module by name with exit 65 -- from the source and from a `.oskc`. |
 | `webview_shim_test` | The bridge on its own, where no toolkit exists: `available()` answers the flag, an unavailable engine says why, and every entry point takes a null view, because the loop calls it once per frame whether or not a page can be embedded. It is also the macOS and Windows evidence for their half of the feature. |
 | `native_build_ui_input_wrap` / `oskel.build_binary_ui_input_wrap` / `oskel.build_wasm_ui_input_wrap` | `Input` soft-wraps a long row at its last space or at a character boundary for one long word; `lineTexts` keeps every source index, Home/End and Up/Down follow the visual rows, and a selection crossing a wrap boundary paints one rectangle per row. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |

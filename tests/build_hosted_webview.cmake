@@ -179,6 +179,40 @@ elseif(APPLE)
   endif()
 endif()
 
+# A green run used to say nothing about whether a page was actually embedded:
+# a machine without the toolkit prints `engine 0` and the parity assertion still
+# holds, so the job that installs WebKitGTK, the WebView2 runtime or WKWebView
+# was proving only that the bridge loads. `OSKEL_REQUIRE_WEBVIEW_ENGINE` is that
+# job stating its contract, in the shape `OSKEL_REQUIRE_QEMU` already uses: with
+# it set, "this machine cannot embed" is a failure instead of a skip.
+set(expect_engine FALSE)
+if(DEFINED OSKEL_WEBVIEW_EXPECT_ENGINE AND OSKEL_WEBVIEW_EXPECT_ENGINE)
+  set(expect_engine TRUE)
+endif()
+if(DEFINED ENV{OSKEL_REQUIRE_WEBVIEW_ENGINE} AND
+   NOT "$ENV{OSKEL_REQUIRE_WEBVIEW_ENGINE}" STREQUAL "")
+  set(expect_engine TRUE)
+endif()
+if(expect_engine)
+  if(NOT vm_stdout MATCHES "engine 1")
+    message(FATAL_ERROR
+      "OSKEL_REQUIRE_WEBVIEW_ENGINE is set, but the VM found no page engine\n"
+      "--- stdout ---\n${vm_stdout}\n--- stderr ---\n${vm_stderr}")
+  endif()
+  if(NOT run_stdout MATCHES "engine 1")
+    message(FATAL_ERROR
+      "OSKEL_REQUIRE_WEBVIEW_ENGINE is set, but the hosted binary found no page engine\n"
+      "--- stdout ---\n${run_stdout}\n--- stderr ---\n${run_stderr}")
+  endif()
+  # The sandbox probe is part of the contract, not a debug line: a run that does
+  # not report it cannot say whether the confinement it asked for is the one the
+  # toolkit gave it.
+  if(NOT run_stdout MATCHES "sandbox-gaps ")
+    message(FATAL_ERROR
+      "the fixture did not report the sandbox guarantees\n--- stdout ---\n${run_stdout}")
+  endif()
+endif()
+
 message(STATUS "${OSKEL_TEST_NAME}: ok\n${run_stdout}")
 
 if(xvfb_pid)
