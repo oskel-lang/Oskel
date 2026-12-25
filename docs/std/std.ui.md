@@ -121,7 +121,7 @@ Returns the display list, reusing the buffer from two frames ago.
 
 ### `webviews(commands: array, width: int, height: int): array`
 
-Returns the visible rectangle of every web view in `commands`.
+Returns the visible rectangle and the content box of every web view.
 
 ### `describe(root: any): map`
 

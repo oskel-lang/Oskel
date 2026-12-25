@@ -1467,6 +1467,12 @@ fn commandBounds(cmd: map): array {
 // viewport. A host positions one embedded view per entry, so an empty
 // intersection is dropped rather than reported as a zero-sized view, and a
 // host that lost a view this frame removes it.
+//
+// Each entry also carries the command's own box (`cx`/`cy`/`cw`/`ch`), which
+// is what the embedded page is laid out in. A clipped view is **cropped**, not
+// resized: the page keeps its size and the host cuts it with the visible
+// rectangle, exactly as a renderer clips every other command. Sizing the page
+// to the intersection instead would reflow it on every scroll step.
 fn webviewRects(commands: array, width: int, height: int): array {
   let out = [];
   let clips = [];
@@ -1484,6 +1490,10 @@ fn webviewRects(commands: array, width: int, height: int): array {
     if (cmd.kind != "webview") {
       continue;
     }
+    let contentX = cmd.x;
+    let contentY = cmd.y;
+    let contentW = cmd.w;
+    let contentH = cmd.h;
     var x = cmd.x;
     var y = cmd.y;
     var w = cmd.w;
@@ -1515,8 +1525,9 @@ fn webviewRects(commands: array, width: int, height: int): array {
     if (w <= 0 || h <= 0) {
       continue;
     }
-    out.push({x: x, y: y, w: w, h: h, text: cmd.text, size: cmd.size,
-      radius: cmd.radius, style: cmd.style});
+    out.push({x: x, y: y, w: w, h: h,
+      cx: contentX, cy: contentY, cw: contentW, ch: contentH,
+      text: cmd.text, size: cmd.size, radius: cmd.radius, style: cmd.style});
   }
   return out;
 }

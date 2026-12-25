@@ -530,7 +530,8 @@ export class OskelUiHost {
     return commands;
   }
 
-  // One `<iframe>` per visible `webview` command, layered over the canvas.
+  // One clipped `<iframe>` per visible `webview` command, layered over the
+  // canvas.
   //
   // The module already applied the clip stack and the viewport (`ui.webviews`),
   // so this maps frame coordinates to CSS pixels and diffs against the frames
@@ -539,6 +540,12 @@ export class OskelUiHost {
   // floats above the canvas by construction, so an overlay the display list
   // paints cannot cover it; a program that must cover one hides the widget
   // (`withVisible(false)`), which drops it from the list.
+  //
+  // Each entry carries two rectangles: the visible one (`x`/`y`/`w`/`h`) and
+  // the widget's own box (`cx`/`cy`/`cw`/`ch`). The page is laid out in the
+  // second and cropped by the first -- a scroll must not resize the document,
+  // so the frame keeps its box and the clipping wrapper cuts it, exactly as
+  // the canvas clips every other command.
   syncWebviews(list) {
     if (!this.canvas.parentElement) return;
     const layer = this.webviewLayer ?? this.createWebviewLayer();
@@ -554,15 +561,22 @@ export class OskelUiHost {
       const entry = list[i];
       const view = this.webviews[i] ?? this.createWebviewFrame(layer);
       this.webviews[i] = view;
-      view.style.left = `${(entry.x || 0) * scaleX}px`;
-      view.style.top = `${(entry.y || 0) * scaleY}px`;
-      view.style.width = `${(entry.w || 0) * scaleX}px`;
-      view.style.height = `${(entry.h || 0) * scaleY}px`;
+      const visible = [entry.x, entry.y, entry.w, entry.h].map(n => Number(n) || 0);
+      const content = [entry.cx ?? entry.x, entry.cy ?? entry.y,
+        entry.cw ?? entry.w, entry.ch ?? entry.h].map(n => Number(n) || 0);
+      view.clip.style.left = `${visible[0] * scaleX}px`;
+      view.clip.style.top = `${visible[1] * scaleY}px`;
+      view.clip.style.width = `${visible[2] * scaleX}px`;
+      view.clip.style.height = `${visible[3] * scaleY}px`;
+      view.frame.style.left = `${(content[0] - visible[0]) * scaleX}px`;
+      view.frame.style.top = `${(content[1] - visible[1]) * scaleY}px`;
+      view.frame.style.width = `${content[2] * scaleX}px`;
+      view.frame.style.height = `${content[3] * scaleY}px`;
       this.applyWebview(view, entry);
     }
     while (this.webviews.length > list.length) {
       const stale = this.webviews.pop();
-      stale.remove();
+      stale.clip.remove();
     }
   }
 
@@ -582,16 +596,24 @@ export class OskelUiHost {
   }
 
   createWebviewFrame(layer) {
+    // The wrapper is the visible rectangle and owns the clipping, the rounding
+    // and the pointer: the page inside it may be larger than what is on
+    // screen, and a click anywhere in the hole belongs to the page.
+    const clip = document.createElement('div');
+    clip.style.position = 'absolute';
+    clip.style.overflow = 'hidden';
+    clip.style.pointerEvents = 'auto';
     const frame = document.createElement('iframe');
     frame.style.position = 'absolute';
-    frame.style.pointerEvents = 'auto';
     frame.style.border = '0';
     frame.setAttribute('title', 'embedded view');
-    layer.appendChild(frame);
-    return frame;
+    clip.appendChild(frame);
+    layer.appendChild(clip);
+    return { clip, frame };
   }
 
-  applyWebview(frame, entry) {
+  applyWebview(view, entry) {
+    const frame = view.frame;
     const style = entry.style ?? {};
     const mode = entry.size ?? 0;
     const source = entry.text ?? '';
@@ -617,10 +639,10 @@ export class OskelUiHost {
     const zoom = Number(style.zoom ?? 1);
     frame.style.zoom = Number.isFinite(zoom) && zoom > 0 ? String(zoom) : '1';
     const radius = Number(entry.radius ?? 0);
-    frame.style.borderRadius = Number.isFinite(radius) && radius > 0
+    view.clip.style.borderRadius = Number.isFinite(radius) && radius > 0
       ? `${radius}px`
       : '';
-    frame.style.background = style.transparent === true ? 'transparent' : '';
+    view.clip.style.background = style.transparent === true ? 'transparent' : '';
   }
 
   draw(commands, width, height, damage) {

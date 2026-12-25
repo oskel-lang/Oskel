@@ -46,7 +46,10 @@ may change between minor versions.
   `std.ui.browser.frame` prints. `ui.webviews(commands, width, height)` answers
   the visible rectangle of each view, clipped by every `Scroll` and clamped to
   the viewport, and a view the clip hides entirely is absent from the answer,
-  which is how a host learns to remove the frame it embedded. The widget paints
+  which is how a host learns to remove the frame it embedded. Each entry also
+  carries the widget's own box, because a clipped view is cropped and not
+  resized: the page keeps its layout and the host translates it inside the
+  visible rectangle, so a scroll never reflows the document. The widget paints
   its own background, a one-pixel frame and an optional placeholder underneath,
   so a host with no page engine still shows a labelled box instead of an empty
   area, and it swallows the pointer without being activatable or focusable. It
