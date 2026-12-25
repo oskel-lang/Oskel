@@ -126,6 +126,35 @@ elseif(CASE STREQUAL "policy")
               --policy "${WORK_DIR}/deny_strlen.policy")
   expect_contains(deny_extern "strlen" "${deny_extern_ERR}")
 
+  # A rule may end in `*`, which matches every name with that prefix: a
+  # `default deny` policy that permits one subsystem states it in one line
+  # rather than one line per symbol. The precedence is unchanged -- an explicit
+  # deny beats an allow -- and a `*` anywhere else is a usage error, so a rule
+  # means one of exactly two things.
+  file(WRITE "${WORK_DIR}/allow_glob.policy" "default deny\nallow extern str*\n")
+  file(WRITE "${WORK_DIR}/deny_glob.policy" "default allow\ndeny extern str*\n")
+  file(WRITE "${WORK_DIR}/allow_and_deny_glob.policy"
+       "default deny\nallow extern str*\ndeny extern strlen\n")
+  file(WRITE "${WORK_DIR}/mid_star.policy" "default deny\nallow extern str*len\n")
+
+  expect_exit(allow_glob 0 "${OSKELV_EXE}" "${extern_IMAGE}"
+              --policy "${WORK_DIR}/allow_glob.policy")
+  expect_exit(deny_glob 77 "${OSKELV_EXE}" "${extern_IMAGE}"
+              --policy "${WORK_DIR}/deny_glob.policy")
+  expect_contains(deny_glob "strlen" "${deny_glob_ERR}")
+  expect_exit(deny_beats_glob 77 "${OSKELV_EXE}" "${extern_IMAGE}"
+              --policy "${WORK_DIR}/allow_and_deny_glob.policy")
+  expect_contains(deny_beats_glob "strlen" "${deny_beats_glob_ERR}")
+  # A glob that matches nothing refuses nothing, which is why the `default deny`
+  # still refuses the symbol the fixture declares.
+  file(WRITE "${WORK_DIR}/unrelated_glob.policy" "default deny\nallow extern oskel_*\n")
+  expect_exit(unrelated_glob 77 "${OSKELV_EXE}" "${extern_IMAGE}"
+              --policy "${WORK_DIR}/unrelated_glob.policy")
+  expect_contains(unrelated_glob "strlen" "${unrelated_glob_ERR}")
+  expect_exit(mid_star 64 "${OSKELV_EXE}" "${extern_IMAGE}"
+              --policy "${WORK_DIR}/mid_star.policy")
+  expect_contains(mid_star "middle" "${mid_star_ERR}")
+
   # A deny-all policy still accepts an image with nothing to deny: the default
   # is a rule about what is declared, not a blanket refusal.
   expect_exit(deny_all_clean 0 "${OSKELV_EXE}" "${clean_IMAGE}"
