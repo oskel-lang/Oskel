@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "compiler.h"
+#include "definite.h"
 #include "frontend/diagnostic.h"
 #include "frontend/lexer.h"
 #include "frontend/parser.h"
@@ -2978,6 +2979,110 @@ void testOverrideAnnotation() {
 
 }  // namespace
 
+
+// The definite-assignment check (BACKLOG §6 item 72): a register or local cell
+// read before every path wrote it is a defect the engines turn into a stale
+// value -- the AOT image reads whatever the frame slot held -- so the compiler
+// reports it instead of emitting code that runs differently on the two.
+void testDefiniteAssignment() {
+  const auto chunk = [](std::vector<Instruction> code, int registers, int locals, int params) {
+    Bytecode proto;
+    proto.name = "definite";
+    proto.code = std::move(code);
+    proto.numRegisters = registers;
+    proto.numLocals = locals;
+    proto.numParams = params;
+    return proto;
+  };
+  const auto instruction = [](OpCode op, int a, int b, int c = 0) {
+    Instruction in;
+    in.op = op;
+    in.a = a;
+    in.b = b;
+    in.c = c;
+    in.line = 3;
+    in.col = 5;
+    return in;
+  };
+
+  // A program whose every operand is written first is clean.
+  {
+    const Bytecode proto = chunk({instruction(OpCode::LOADK, 0, 0),
+                                  instruction(OpCode::MOVE, 1, 0),
+                                  instruction(OpCode::RETURN, 1, 0)},
+                                 2, 0, 0);
+    definite::Report report;
+    assert(!definite::check(proto, report));
+  }
+  // Reading a register no instruction wrote is reported with its position.
+  {
+    const Bytecode proto = chunk({instruction(OpCode::MOVE, 1, 2),
+                                  instruction(OpCode::RETURN, 1, 0)},
+                                 3, 0, 0);
+    definite::Report report;
+    assert(definite::check(proto, report));
+    assert(report.kind == definite::Kind::Unwritten);
+    assert(report.reg == 2);
+    assert(report.pc == 0);
+    assert(report.line == 3);
+    assert(report.proto == "definite");
+  }
+  // A parameter is written by the frame before the body runs, so reading it is
+  // not a read of an unwritten register.
+  {
+    const Bytecode proto = chunk({instruction(OpCode::RETURN, 0, 0)}, 1, 0, 1);
+    definite::Report report;
+    assert(!definite::check(proto, report));
+  }
+  // A join keeps only what every path wrote: one arm writing R1 is not enough.
+  {
+    std::vector<Instruction> code = {
+        instruction(OpCode::LOADK, 0, 0),               // R0 = cond
+        instruction(OpCode::JMP_IF_FALSE, 0, 0),        // -> 4
+        instruction(OpCode::LOADK, 1, 1),               // R1 written here only
+        instruction(OpCode::JMP, 0, 0),                 // -> 5
+        instruction(OpCode::LOADK, 0, 0),               // the other arm: R1 stale
+        instruction(OpCode::RETURN, 1, 0),
+    };
+    code[1].jump = 4;
+    code[3].jump = 5;
+    const Bytecode proto = chunk(std::move(code), 2, 0, 0);
+    definite::Report report;
+    assert(definite::check(proto, report));
+    assert(report.kind == definite::Kind::Unwritten);
+    assert(report.reg == 1);
+    assert(report.pc == 5);
+  }
+  // A local cell is read before it was declared.
+  {
+    Bytecode proto = chunk({instruction(OpCode::GETLOCAL, 0, 0)}, 1, 1, 0);
+    definite::Report report;
+    assert(definite::check(proto, report));
+    assert(report.kind == definite::Kind::Unwritten);
+    assert(report.local == 0);
+  }
+  // A register past the frame is the caller's stack: the emitted code sizes the
+  // frame from `numRegisters`, so the operand addresses someone else's slot.
+  {
+    const Bytecode proto = chunk({instruction(OpCode::RETURN, 4, 0)}, 2, 0, 0);
+    definite::Report report;
+    assert(definite::check(proto, report));
+    assert(report.kind == definite::Kind::OutsideFrame);
+    assert(report.reg == 4);
+  }
+  // `checkAll` reports one entry per proto that has a violation.
+  {
+    Bytecode root = chunk({instruction(OpCode::HALT, 0, 0)}, 0, 0, 0);
+    auto child = std::make_shared<Bytecode>(chunk({instruction(OpCode::MOVE, 1, 3)}, 4, 0, 0));
+    child->name = "child";
+    root.children.push_back(child);
+    const std::vector<definite::Report> reports = definite::checkAll(root);
+    assert(reports.size() == 1);
+    assert(reports[0].proto == "child");
+    assert(reports[0].reg == 3);
+  }
+}
+
 int main() {
   testMapEntryIsAVariant();
   testLambdaBodyIsAlwaysABlock();
@@ -3082,6 +3187,7 @@ int main() {
   testStrictTypesRequiresAnnotations();
   testStrictIsTheDefault();
   testLocalTypesAreScopeAware();
+  testDefiniteAssignment();
 
   std::puts("compiler tests passed");
   return 0;

@@ -10,10 +10,37 @@
 
 #include "core/errors.h"
 #include "core/util.h"
+#include "definite.h"
 #include "ffi_types.h"
 #include "native/methods.h"
 
 namespace {
+
+/**
+ * Runs the definite-assignment check over a finished chunk and reports the
+ * first violation as an internal error.
+ *
+ * A body that reads a register no path wrote is not a program any engine can
+ * run: the frame slot holds whatever the previous frame left there, so the VM
+ * reads a stale value and an image reads arena bytes the collector recycled
+ * (BACKLOG §6 item 72). The check runs on every compilation, so a construct
+ * that emits such a read fails here -- with its position -- instead of turning
+ * into an intermittent crash in a built binary.
+ */
+Bytecode checkedChunk(Bytecode chunk) {
+  definite::Report report;
+  if (definite::check(chunk, report)) {
+    const std::string what = report.reg >= 0 ? "register " + std::to_string(report.reg)
+                                             : "local " + std::to_string(report.local);
+    const std::string why = report.kind == definite::Kind::OutsideFrame
+                                ? " is outside the frame"
+                                : " is read before it is written";
+    throw CompileError("internal compiler error: " + what + why + " (in '" + report.proto +
+                           "', instruction " + std::to_string(report.pc) + ")",
+                       report.line, report.col, diag::kInternal);
+  }
+  return chunk;
+}
 
 // Throws a compile error with the position of the current node.
 [[noreturn]] void fail(const std::string& message, int line, int col,
@@ -2758,7 +2785,7 @@ void Compiler::clearSession() {
 Bytecode Compiler::compile(const StmtPtr& program) {
   clearSession();
   resetChunk();
-  return compileTopLevelBody(program);
+  return checkedChunk(compileTopLevelBody(program));
 }
 
 std::vector<std::string> Compiler::loadedModulePaths() const {
@@ -3063,7 +3090,7 @@ Bytecode Compiler::compileLoaded(const StmtPtr& program, ImportLoader loader,
   entryPoint_ = false;
   try {
     resetChunk(name);
-    Bytecode result = compileTopLevelBody(program);
+    Bytecode result = checkedChunk(compileTopLevelBody(program));
     importLoader_ = std::move(savedLoader);
     entryPoint_ = savedEntryPoint;
     return result;
@@ -3117,7 +3144,7 @@ Bytecode Compiler::compileReplEntry(const StmtPtr& program) {
           closeOpenLocalTypes();
           bc_.numRegisters = maxReg_;
           bc_.numLocals = maxLocal_;
-          return std::move(bc_);
+          return checkedChunk(std::move(bc_));
         }
       }
       compileStmt(*child);
@@ -3129,7 +3156,7 @@ Bytecode Compiler::compileReplEntry(const StmtPtr& program) {
   closeOpenLocalTypes();
   bc_.numRegisters = maxReg_;
   bc_.numLocals = maxLocal_;
-  return std::move(bc_);
+  return checkedChunk(std::move(bc_));
 }
 
 Bytecode compileProgram(const StmtPtr& program) { return Compiler{}.compile(program); }
@@ -8094,8 +8121,19 @@ int Compiler::emitSuspend(int futureReg, int resultReg, bool isYield, int line, 
   // `locals[j]` is local `j + 1`. Building them from index 0 grows the array,
   // which is the only way `SETTABLE` appends.
   emit(OpCode::NEWTABLE, arrReg, 0, 0);
+  // A register the body has *allocated* but no instruction has written holds
+  // nothing: spilling it copies whatever the stack frame held -- a stale
+  // pointer, an arena byte the collector recycled -- into a map the collector
+  // then scans. It is dead on this path (a read is preceded by a write), so it
+  // travels as nil and the array stays dense.
+  const std::vector<bool> written = definite::everWritten(bc_, currentOffset());
   for (int i = asyncScratchBase_ + kAsyncScratchCount, j = 0; i < point.regCount; ++i, ++j) {
     emit(OpCode::LOADK, idxReg, addConstant(Value(static_cast<std::int64_t>(j))));
+    if (static_cast<std::size_t>(i) >= written.size() || !written[static_cast<std::size_t>(i)]) {
+      emit(OpCode::LOADK, tmpReg, addConstant(Value()));
+      emit(OpCode::SETTABLE, tmpReg, arrReg, idxReg);
+      continue;
+    }
     emit(OpCode::SETTABLE, i, arrReg, idxReg);
   }
   emit(OpCode::SETTABLE, arrReg, frameReg, -addString("regs") - 1);
