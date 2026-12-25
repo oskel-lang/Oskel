@@ -51,48 +51,6 @@ which one it is running on.
 
 ## Classes
 
-### `Sink`
-
-What a reconciliation asks of the platform: the bridge, or a recorder.
-
-**Methods**
-
-#### `create(): any`
-
-Creates an empty, hidden view and answers its handle (`nil` on failure).
-
-#### `load(handle: any, source: string, mode: int, scripts: bool, transparent: bool, zoom: double): void`
-
-#### `place(handle: any, x: int, y: int, w: int, h: int, contentX: int, contentY: int, contentW: int, contentH: int, radius: int): void`
-
-#### `show(handle: any, shown: bool): void`
-
-#### `destroy(handle: any): void`
-
-### `Slot`
-
-What one position in the list currently holds, between two frames.
-
-**Fields**
-
-- `handle: any`
-- `source: string`
-- `mode: int`
-- `scripts: bool`
-- `transparent: bool`
-- `zoom: double`
-- `scale: double`
-- `x: int`
-- `y: int`
-- `w: int`
-- `h: int`
-- `contentX: int`
-- `contentY: int`
-- `contentW: int`
-- `contentH: int`
-- `radius: int`
-- `shown: bool`
-
 ### `NativeSink`
 
 The platform sink: every call is one `oskel_webview_*` bridge call.
@@ -100,8 +58,6 @@ The platform sink: every call is one `oskel_webview_*` bridge call.
 **Methods**
 
 #### `create(): any`
-
-Creates an empty, hidden view and answers its handle (`nil` on failure).
 
 #### `load(handle: any, source: string, mode: int, scripts: bool, transparent: bool, zoom: double): void`
 
@@ -190,21 +146,31 @@ How many page loads the engine performed, a probe for the window test.
 
 How many views are still loading, a probe for the window test.
 
-### `sync(sink: Sink, slots: array, entries: array, originX: int, originY: int, scale: double): array`
-
-Applies one frame of `ui.webviews` to `slots` through `sink` and answers the
-slots the next frame starts from. `originX`/`originY` are the window's
-position on screen and `scale` its pixel ratio, which is what turns the
-display list's window coordinates into the screen coordinates a native view
-is positioned in.
-
-The zoom handed to the sink is the one the program asked for: how much a
-layout pixel is worth on this display is the backend's business (X11 draws
-the page in the window's own pixels, Cocoa in points, Win32 in pixels the
-toolkit scales itself), so a pixel-ratio change is a `scale` the backend is
-told about, not a zoom the engine multiplies in.
-
 ## Constants and variables
+
+### `Sink`
+
+let
+
+### `Slot`
+
+let
+
+### `sync`
+
+let
+
+### `kModeUrl`
+
+let
+
+### `kModeFile`
+
+let
+
+### `kModeHtml`
+
+let
 
 ### `kWindowX11`
 
@@ -215,18 +181,6 @@ const
 const
 
 ### `kWindowCocoa`
-
-const
-
-### `kModeUrl`
-
-const
-
-### `kModeFile`
-
-const
-
-### `kModeHtml`
 
 const
 
