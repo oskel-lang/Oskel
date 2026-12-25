@@ -49,9 +49,20 @@
  *   engine.frame(ui.webviews(commands, 800, 600), originX, originY, 800, 600, 1.0);
  */
 
+import std.internal.webview_engine as engine;
+
 // Capture the builtins a program-level global could shadow.
 let _cstring = cstring;
 let _cstr = cstr;
+
+// The reconciliation is bridge-free and lives in its own module; these keep
+// `import std.internal.webview as webview` answering everything it always did.
+let Sink = engine.Sink;
+let Slot = engine.Slot;
+let sync = engine.sync;
+let kModeUrl = engine.kModeUrl;
+let kModeFile = engine.kModeFile;
+let kModeHtml = engine.kModeHtml;
 
 extern "C" {
   fn oskel_webview_available(): int32;
@@ -80,11 +91,6 @@ extern "C" {
 const kWindowX11 = 1;
 const kWindowWin32 = 2;
 const kWindowCocoa = 3;
-
-// The `webview` command's mode codes, the same `size` slot a host reads.
-const kModeUrl = 0;
-const kModeFile = 1;
-const kModeHtml = 2;
 
 /** Whether this machine can embed a page; `false` keeps the placeholder. */
 fn available(): bool {
@@ -118,167 +124,8 @@ fn loading(): int {
   return oskel_webview_loading();
 }
 
-/** What a reconciliation asks of the platform: the bridge, or a recorder. */
-class Sink {
-  /** Creates an empty, hidden view and answers its handle (`nil` on failure). */
-  fn create(): any {
-    return nil;
-  }
-
-  fn load(handle: any, source: string, mode: int, scripts: bool,
-  transparent: bool, zoom: double): void {
-    _ = handle;
-    _ = source;
-    _ = mode;
-    _ = scripts;
-    _ = transparent;
-    _ = zoom;
-  }
-
-  fn place(handle: any, x: int, y: int, w: int, h: int, contentX: int,
-  contentY: int, contentW: int, contentH: int, radius: int): void {
-    _ = handle;
-    _ = x;
-    _ = y;
-    _ = w;
-    _ = h;
-    _ = contentX;
-    _ = contentY;
-    _ = contentW;
-    _ = contentH;
-    _ = radius;
-  }
-
-  fn show(handle: any, shown: bool): void {
-    _ = handle;
-    _ = shown;
-  }
-
-  fn destroy(handle: any): void {
-    _ = handle;
-  }
-}
-
-/** What one position in the list currently holds, between two frames. */
-class Slot {
-  handle: any = nil;
-  source: string = "";
-  mode: int = -1;
-  scripts: bool = false;
-  transparent: bool = false;
-  zoom: double = 0.0;
-  scale: double = 0.0;
-  x: int = 0;
-  y: int = 0;
-  w: int = 0;
-  h: int = 0;
-  contentX: int = 0;
-  contentY: int = 0;
-  contentW: int = 0;
-  contentH: int = 0;
-  radius: int = 0;
-  shown: bool = false;
-}
-
-/**
- * Applies one frame of `ui.webviews` to `slots` through `sink` and answers the
- * slots the next frame starts from. `originX`/`originY` are the window's
- * position on screen and `scale` its pixel ratio, which is what turns the
- * display list's window coordinates into the screen coordinates a native view
- * is positioned in.
- *
- * The zoom handed to the sink is the one the program asked for: how much a
- * layout pixel is worth on this display is the backend's business (X11 draws
- * the page in the window's own pixels, Cocoa in points, Win32 in pixels the
- * toolkit scales itself), so a pixel-ratio change is a `scale` the backend is
- * told about, not a zoom the engine multiplies in.
- */
-@MustUse
-fn sync(sink: Sink, slots: array, entries: array, originX: int, originY: int,
-scale: double): array {
-  var wanted = 0;
-  for entry in entries {
-    while (len(slots) <= wanted) {
-      slots.push(Slot());
-    }
-    let slot = slots[wanted];
-    let x = originX + int(entry.x * scale);
-    let y = originY + int(entry.y * scale);
-    let w = int(entry.w * scale);
-    let h = int(entry.h * scale);
-    let contentX = originX + int(entry.cx * scale);
-    let contentY = originY + int(entry.cy * scale);
-    let contentW = int(entry.cw * scale);
-    let contentH = int(entry.ch * scale);
-    let radius = int(entry.radius * scale);
-    let scripts = entry.style.scripts == true;
-    let transparent = entry.style.transparent == true;
-    let zoom = _zoomOf(entry.style);
-    if (slot.handle == nil) {
-      slot.handle = sink.create();
-      slot.mode = -1;
-    }
-    if (slot.handle != nil) {
-      if (slot.mode != entry.size || slot.source != entry.text ||
-      slot.scripts != scripts || slot.transparent != transparent ||
-      slot.zoom != zoom || slot.scale != scale) {
-        sink.load(slot.handle, entry.text, entry.size, scripts, transparent, zoom);
-        slot.source = entry.text;
-        slot.mode = entry.size;
-        slot.scripts = scripts;
-        slot.transparent = transparent;
-        slot.zoom = zoom;
-        slot.scale = scale;
-      }
-      if (slot.x != x || slot.y != y || slot.w != w || slot.h != h ||
-      slot.contentX != contentX || slot.contentY != contentY ||
-      slot.contentW != contentW || slot.contentH != contentH ||
-      slot.radius != radius) {
-        sink.place(slot.handle, x, y, w, h, contentX, contentY, contentW, contentH, radius);
-        slot.x = x;
-        slot.y = y;
-        slot.w = w;
-        slot.h = h;
-        slot.contentX = contentX;
-        slot.contentY = contentY;
-        slot.contentW = contentW;
-        slot.contentH = contentH;
-        slot.radius = radius;
-      }
-      if (!slot.shown) {
-        sink.show(slot.handle, true);
-        slot.shown = true;
-      }
-    }
-    wanted++;
-  }
-  while (len(slots) > wanted) {
-    let stale = slots.pop();
-    if (stale.handle != nil) {
-      sink.show(stale.handle, false);
-      sink.destroy(stale.handle);
-    }
-  }
-  return slots;
-}
-
-fn _zoomOf(style: any): double {
-  if (style == nil) {
-    return 1.0;
-  }
-  let zoom = style.zoom;
-  if (zoom == nil) {
-    return 1.0;
-  }
-  let value = double(zoom);
-  if (value <= 0.0) {
-    return 1.0;
-  }
-  return value;
-}
-
 /** The platform sink: every call is one `oskel_webview_*` bridge call. */
-class NativeSink extends Sink {
+class NativeSink extends engine.Sink {
   fn create(): any {
     return oskel_webview_create();
   }

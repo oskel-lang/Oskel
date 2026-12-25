@@ -1,0 +1,205 @@
+/**
+ * Internal standard library: the reconciliation behind `std.ui.webview.WebView`,
+ * with no bridge in it.
+ *
+ * The widget is a hole in the display list: it emits one `webview` command and
+ * `ui.webviews` answers the entries a host has to embed, each with the visible
+ * rectangle (`x`/`y`/`w`/`h`) and the widget's own box (`cx`/`cy`/`cw`/`ch`).
+ * This module turns that answer into the calls a *sink* makes, once per frame:
+ *
+ *   - an entry that is new to the list creates a view and loads its page;
+ *   - a changed source, mode or policy reloads that page in the view it
+ *     already has;
+ *   - a changed rectangle moves the view, and a clipped one is cropped, not
+ *     resized: the page keeps `cw` by `ch` and is offset by `cx - x`/`cy - y`
+ *     inside the visible rectangle;
+ *   - an entry the list no longer carries is hidden and destroyed. A view the
+ *     clip hides entirely never reaches the list, so that is also how a host
+ *     learns to take it down.
+ *
+ * The policy lives here, in Oskel, because it is the same everywhere: the
+ * browser host (`hosts/wasm/oskel_ui.mjs`), a native window and a test sink
+ * behave alike. A *sink* is the only platform-specific half, and it is a class
+ * the caller supplies.
+ *
+ * ## Why this is not in `std.internal.webview`
+ *
+ * That module declares the `oskel_webview_*` bridge with `extern "C"`, and a
+ * declaration is bound when the module is imported: on a host whose bundle the
+ * engine cannot load, importing it fails with "symbol '...' was not found in
+ * the host" before a line of it runs. The reconciliation needs no bridge at
+ * all, so it lives where a program (and a test) can use it without one; the
+ * bridge module imports this one and re-exports it, so `std.internal.webview`
+ * keeps the whole surface it always had. It is also what keeps the patch of a
+ * sink exercisable on a machine with no window server, which is what the
+ * parity fixture needs.
+ *
+ * A view floats above the display list: a native child view is above the
+ * canvas, exactly as the browser host's `<div>` is above the page. The escapes
+ * stay what they are -- `withVisible(false)` drops the entry, and a view the
+ * clip hides is taken down on the host side too.
+ */
+
+// The `webview` command's mode codes, the same `size` slot a host reads.
+const kModeUrl = 0;
+const kModeFile = 1;
+const kModeHtml = 2;
+
+/** What a reconciliation asks of the platform: the bridge, or a recorder. */
+class Sink {
+  /** Creates an empty, hidden view and answers its handle (`nil` on failure). */
+  fn create(): any {
+    return nil;
+  }
+
+  fn load(handle: any, source: string, mode: int, scripts: bool,
+  transparent: bool, zoom: double): void {
+    _ = handle;
+    _ = source;
+    _ = mode;
+    _ = scripts;
+    _ = transparent;
+    _ = zoom;
+  }
+
+  fn place(handle: any, x: int, y: int, w: int, h: int, contentX: int,
+  contentY: int, contentW: int, contentH: int, radius: int): void {
+    _ = handle;
+    _ = x;
+    _ = y;
+    _ = w;
+    _ = h;
+    _ = contentX;
+    _ = contentY;
+    _ = contentW;
+    _ = contentH;
+    _ = radius;
+  }
+
+  fn show(handle: any, shown: bool): void {
+    _ = handle;
+    _ = shown;
+  }
+
+  fn destroy(handle: any): void {
+    _ = handle;
+  }
+}
+
+/** What one position in the list currently holds, between two frames. */
+class Slot {
+  handle: any = nil;
+  source: string = "";
+  mode: int = -1;
+  scripts: bool = false;
+  transparent: bool = false;
+  zoom: double = 0.0;
+  scale: double = 0.0;
+  x: int = 0;
+  y: int = 0;
+  w: int = 0;
+  h: int = 0;
+  contentX: int = 0;
+  contentY: int = 0;
+  contentW: int = 0;
+  contentH: int = 0;
+  radius: int = 0;
+  shown: bool = false;
+}
+
+/**
+ * Applies one frame of `ui.webviews` to `slots` through `sink` and answers the
+ * slots the next frame starts from. `originX`/`originY` are the window's
+ * position on screen and `scale` its pixel ratio, which is what turns the
+ * display list's window coordinates into the screen coordinates a native view
+ * is positioned in.
+ *
+ * The zoom handed to the sink is the one the program asked for: how much a
+ * layout pixel is worth on this display is the backend's business (X11 draws
+ * the page in the window's own pixels, Cocoa in points, Win32 in pixels the
+ * toolkit scales itself), so a pixel-ratio change is a `scale` the backend is
+ * told about, not a zoom the engine multiplies in.
+ */
+@MustUse
+fn sync(sink: Sink, slots: array, entries: array, originX: int, originY: int,
+scale: double): array {
+  var wanted = 0;
+  for entry in entries {
+    while (len(slots) <= wanted) {
+      slots.push(Slot());
+    }
+    let slot = slots[wanted];
+    let x = originX + int(entry.x * scale);
+    let y = originY + int(entry.y * scale);
+    let w = int(entry.w * scale);
+    let h = int(entry.h * scale);
+    let contentX = originX + int(entry.cx * scale);
+    let contentY = originY + int(entry.cy * scale);
+    let contentW = int(entry.cw * scale);
+    let contentH = int(entry.ch * scale);
+    let radius = int(entry.radius * scale);
+    let scripts = entry.style.scripts == true;
+    let transparent = entry.style.transparent == true;
+    let zoom = _zoomOf(entry.style);
+    if (slot.handle == nil) {
+      slot.handle = sink.create();
+      slot.mode = -1;
+    }
+    if (slot.handle != nil) {
+      if (slot.mode != entry.size || slot.source != entry.text ||
+      slot.scripts != scripts || slot.transparent != transparent ||
+      slot.zoom != zoom || slot.scale != scale) {
+        sink.load(slot.handle, entry.text, entry.size, scripts, transparent, zoom);
+        slot.source = entry.text;
+        slot.mode = entry.size;
+        slot.scripts = scripts;
+        slot.transparent = transparent;
+        slot.zoom = zoom;
+        slot.scale = scale;
+      }
+      if (slot.x != x || slot.y != y || slot.w != w || slot.h != h ||
+      slot.contentX != contentX || slot.contentY != contentY ||
+      slot.contentW != contentW || slot.contentH != contentH ||
+      slot.radius != radius) {
+        sink.place(slot.handle, x, y, w, h, contentX, contentY, contentW, contentH, radius);
+        slot.x = x;
+        slot.y = y;
+        slot.w = w;
+        slot.h = h;
+        slot.contentX = contentX;
+        slot.contentY = contentY;
+        slot.contentW = contentW;
+        slot.contentH = contentH;
+        slot.radius = radius;
+      }
+      if (!slot.shown) {
+        sink.show(slot.handle, true);
+        slot.shown = true;
+      }
+    }
+    wanted++;
+  }
+  while (len(slots) > wanted) {
+    let stale = slots.pop();
+    if (stale.handle != nil) {
+      sink.show(stale.handle, false);
+      sink.destroy(stale.handle);
+    }
+  }
+  return slots;
+}
+
+fn _zoomOf(style: any): double {
+  if (style == nil) {
+    return 1.0;
+  }
+  let zoom = style.zoom;
+  if (zoom == nil) {
+    return 1.0;
+  }
+  let value = double(zoom);
+  if (value <= 0.0) {
+    return 1.0;
+  }
+  return value;
+}

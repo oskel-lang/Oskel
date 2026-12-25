@@ -8,7 +8,10 @@
 // reloads in the view it already has), one the clip crops, one policy change,
 // the window moving on screen, and the entries a frame no longer carries (which
 // are hidden and destroyed, in paint order).
-import std.internal.webview as webview;
+// The reconciliation needs no bridge, so this fixture runs on a host whose
+// bundle is absent as well as on one that has it: the module it imports has no
+// `extern "C"` block to bind at import time.
+import std.internal.webview_engine as webview;
 
 class Recorder extends webview.Sink {
   log: array = [];
@@ -68,7 +71,7 @@ originY: int, scale: double): array {
 let recorder = Recorder();
 var slots = [];
 
-print("available ${webview.available()}");
+print("modes ${webview.kModeUrl},${webview.kModeFile},${webview.kModeHtml}");
 
 // One view appears: created, loaded, placed, shown.
 slots = frame(recorder, slots,

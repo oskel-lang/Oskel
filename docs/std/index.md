@@ -106,6 +106,7 @@
 - [std.internal.sqlite_bindings](std.internal.sqlite_bindings.md)
 - [std.internal.tls](std.internal.tls.md) — Internal standard library: TLS over OpenSSL.
 - [std.internal.webview](std.internal.webview.md) — Internal standard library: the native page engine behind `std.ui.webview.WebView`.
+- [std.internal.webview_engine](std.internal.webview_engine.md) — Internal standard library: the reconciliation behind `std.ui.webview.WebView`, with no bridge in it.
 - [std.io](std.io.md) — In-memory text streams.
 - [std.io.StringReader](std.io.StringReader.md) — `std.io.StringReader` is a class module: one file, one public class.
 - [std.io.StringWriter](std.io.StringWriter.md) — `std.io.StringWriter` is a class module: one file, one public class.

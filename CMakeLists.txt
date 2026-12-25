@@ -281,8 +281,18 @@ target_compile_options(oskel_frontend PRIVATE ${OSKEL_WARNINGS})
 # running from a checkout, and beside the executable after `cmake --install`.
 set(OSKEL_UI_BUILD_DIR "${CMAKE_CURRENT_BINARY_DIR}/ui")
 set(OSKEL_TLS_BUILD_DIR "${CMAKE_CURRENT_BINARY_DIR}/tls")
+# A multi-configuration generator (Visual Studio, Xcode, Ninja Multi-Config)
+# appends the configuration to an output directory it does not treat as
+# per-config, so the build tree carries the bundle twice: `ui/` from
+# `LIBRARY_OUTPUT_DIRECTORY` and `ui/Release/` from the per-config properties.
+# Both spellings are baked in, because the engine cannot know at run time which
+# one this build produced -- and the Windows runner found only the second, so
+# `oskel_webview.dll` was never loaded and every program importing
+# `std.internal.webview` died at import with "symbol 'oskel_webview_available'
+# was not found in the host".
 target_compile_definitions(oskel_frontend PRIVATE
   OSKEL_UI_LIBDIR_BUILD="${OSKEL_UI_BUILD_DIR}"
+  OSKEL_UI_LIBDIR_BUILD_CONFIG="${OSKEL_UI_BUILD_DIR}/$<CONFIG>"
   OSKEL_TLS_LIBDIR_BUILD="${OSKEL_TLS_BUILD_DIR}")
 # `Platform::lookupSymbol` resolves `extern "C"` declarations with `dlsym`
 # (PHASE 6.6). Empty on platforms that fold libdl into libc (glibc 2.34+,
