@@ -1020,8 +1020,7 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
         // program that embeds a page needs it copied whether or not the widget
         // layer is folded in.
         const bool toolkitBeside = usesUi && !staticUi;
-        if (linkStatus == 0 && target.os == Os::Windows &&
-            (toolkitBeside || host.webview)) {
+        if (linkStatus == 0 && target.os == Os::Windows && (toolkitBeside || host.webview)) {
           copyUiRuntimeBeside(output, toolkitBeside, toolkitBeside || host.webview);
         }
         if (linkStatus == 0 && host.tls && target.os == Os::Windows) {
