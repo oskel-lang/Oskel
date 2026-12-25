@@ -1706,6 +1706,20 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `tests/native_build_arena_reuse.oskl`, the `gc-stress-slow` fixtures and
     `docs/phase14-arena-design.md` are the shapes to extend.
 
+**The docs check stopped being a witness (2026-12-25).** `std_docs` rendered
+    `docs/std` with the hosted image, so every intermittent fault of this item
+    surfaced as "docs are stale" on a docs tree that was correct, and the item
+    cost the failure message its meaning. The check now renders through the
+    interpreter (`oskel tools/oskeldoc/src/oskeldoc/main.oskl --out … std`):
+    the two engines produce the same bytes, which is what the check compares and
+    what `oskeldoc.end_to_end` still pins for the image. The item's witnesses
+    are therefore `oskel.build_hosted_http_server` and
+    `oskel.build_hosted_http_tls`, and the `lldb` crash trace moved to
+    `tests/run_oskeldoc_case.cmake`, where the image is exercised. Nothing about
+    the defect changed: it is an arena/frame read of memory the program never
+    wrote, it needs a whole program, and it is still what the macOS half of this
+    item is about.
+
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
 3. **[P2]** `Range::length` saturates to `INT64_MAX`; `toArray` then fails for

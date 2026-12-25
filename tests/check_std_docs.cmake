@@ -7,52 +7,36 @@
 # The input is the relative `std` from the repository root: `oskeldoc` names a
 # module from its path (`std/math.oskl` -> `std.math`), and an absolute path
 # keeps only the base name, which would rename every page.
+#
+# It renders with the **interpreter**, not with the hosted image the package
+# ships. The two produce the same bytes (`oskeldoc.end_to_end` is the image's
+# own test, and this test compared them before the split), and the image is an
+# x86-64 hosted binary: on the Intel macOS runner it faulted intermittently
+# while rendering the whole tree (BACKLOG §6 item 72, ~2 runs in 12), which made
+# this test report a docs problem the docs did not have and cost the failure
+# message its meaning. Item 72 is an engine defect with its own witnesses
+# (`oskel.build_hosted_http_server`, `oskel.build_hosted_http_tls`), and the
+# tool's image keeps its end-to-end; a test about whether a page is current
+# must not be the third one to notice.
 
-if(NOT DEFINED OSKELDOC_EXE OR NOT DEFINED OSKEL_EXE OR NOT DEFINED ROOT
-   OR NOT DEFINED WORK_DIR)
-  message(FATAL_ERROR "OSKELDOC_EXE, OSKEL_EXE, ROOT and WORK_DIR are required")
+if(NOT DEFINED OSKEL_EXE OR NOT DEFINED ROOT OR NOT DEFINED WORK_DIR)
+  message(FATAL_ERROR "OSKEL_EXE, ROOT and WORK_DIR are required")
 endif()
-# `oskeldoc` asks `oskel` for every module's model; the installed tool finds it
-# on PATH, a test process names the engine the build produced.
-set(ENV{OSKEL} "${OSKEL_EXE}")
 get_filename_component(ROOT_ABS "${ROOT}" ABSOLUTE)
+# `oskeldoc` asks `oskel` for every module's model, and the interpreter needs
+# the tool's own modules; both are named here rather than left to the caller,
+# because a CTest process inherits neither.
+set(ENV{OSKEL} "${OSKEL_EXE}")
+set(ENV{OSKEL_MODULE_ROOT} "${ROOT_ABS}/tools/oskeldoc/src")
 
 file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
 execute_process(
-  COMMAND "${OSKELDOC_EXE}" --out "${WORK_DIR}" std
+  COMMAND "${OSKEL_EXE}" tools/oskeldoc/src/oskeldoc/main.oskl
+          --out "${WORK_DIR}" std
   WORKING_DIRECTORY "${ROOT_ABS}"
   RESULT_VARIABLE rc OUTPUT_QUIET ERROR_VARIABLE err)
 if(NOT rc EQUAL 0)
-  # `oskeldoc` is a hosted AOT image, and on the macOS x86-64 runner it faults
-  # before it renders a page (BACKLOG item 72). The crash is not reproducible on
-  # Linux, so the next run needs the macOS stack: `lldb` stops at the fault and
-  # prints every frame, which is what names the emitted helper and the frame.
-  find_program(LLDB_EXECUTABLE lldb)
-  if(APPLE AND LLDB_EXECUTABLE)
-    file(MAKE_DIRECTORY "${WORK_DIR}/lldb")
-    # The fault is intermittent, so a single `lldb` run usually exits 0 and
-    # prints an empty trace, which reads like a fix. Retry until the process
-    # actually stops, and say plainly when it never does: the run then needs the
-    # runner's own report, which a crash leaves in DiagnosticReports.
-    foreach(attempt RANGE 1 5)
-      execute_process(
-        COMMAND "${LLDB_EXECUTABLE}" -b -o run -o "thread backtrace all" -o quit
-                -- "${OSKELDOC_EXE}" --out "${WORK_DIR}/lldb" std
-        WORKING_DIRECTORY "${ROOT_ABS}"
-        RESULT_VARIABLE lldb_rc OUTPUT_VARIABLE lldb_out ERROR_VARIABLE lldb_err)
-      if(lldb_out MATCHES "stop reason")
-        message(FATAL_ERROR
-          "oskeldoc --out failed (${rc}): ${err}\n"
-          "--- lldb, attempt ${attempt} of 5 ---\n${lldb_out}\n${lldb_err}")
-      endif()
-    endforeach()
-    message(FATAL_ERROR
-      "oskeldoc --out failed (${rc}): ${err}\n"
-      "the fault did not reproduce in 5 lldb runs (each exited 0), so it is "
-      "intermittent; the crash report is the reliable trace:\n"
-      "  tail -200 ~/Library/Logs/DiagnosticReports/oskeldoc-*.ips")
-  endif()
   message(FATAL_ERROR "oskeldoc --out failed (${rc}): ${err}")
 endif()
 
