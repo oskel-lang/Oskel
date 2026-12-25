@@ -1585,6 +1585,50 @@ numbers are stable and never reused.
 
 ### 20. Tooling and project
 
+
+74. **[P1] A `WebView` embeds a real page on every platform the window ships
+    for.** All three engines are in `bindings/webview/webview_shim.c`, behind
+    the one contract `std/internal/webview.oskl` drives from `ui.webviews` once
+    per frame, and `std.ui` and the display list are unchanged by any of them:
+    - **Linux**: WebKitGTK 4.1 through `dlopen` (GTK3 + WebKitGTK), a
+      `GtkWindow` positioned over the SDL window's X11 id, cropped by a
+      `GtkScrolledWindow` adjustment.
+    - **Windows**: WebView2, reached through the Evergreen runtime's loader
+      (`LoadLibraryW("WebView2Loader.dll")`, then the version directory the
+      runtime's own client key names) and driven through COM with the four
+      interfaces the engine needs declared locally -- the bridge is built
+      without the SDK. The controller is a child of the SDL window's `HWND`,
+      `put_Bounds` lays the page out in the widget's box and a window region on
+      the controller's own window crops it. Creation is asynchronous, so the
+      environment and controller calls are waited on by pumping the message
+      loop the runtime needs anyway.
+    - **macOS**: `WKWebView` in an `NSView` container added to the window's
+      `contentView`, every message an `objc_msgSend` cast to the signature it
+      declares -- the bridge is C and links neither AppKit nor WebKit. The
+      container clips, so the crop is the container's frame; the page zoom is
+      `setPageZoom:` where the OS has it.
+
+    Every backend is DPI-correct through one call the window loop makes once a
+    frame (`oskel_webview_window`: origin, client size and pixel ratio), because
+    `oskel_webview_place` already carries the eight register-sized values the
+    FFI accepts. `oskel_webview_test`'s recording sink and
+    `native_build_webview` pin the reconciliation, and
+    `oskel.build_hosted_webview_window` is the toolkit half on all three
+    platforms: a real window, a real embedding, the VM and the hosted image
+    printing the same facts, and a machine with no display or no toolkit
+    printing the same "engine 0" the VM does. The three refusals
+    (freestanding, WebAssembly and `--linker own`) are unchanged.
+
+    The engines were written from the published headers rather than by
+    guesswork -- the COM vtable order from `WebView2.h` (SDK 1.0.622) and the
+    selectors from WebKit's documentation -- and both branches are compiled on
+    every host with a cross toolchain as part of the same change, which is all
+    that can be checked without a Windows or macOS machine. Runtime evidence
+    there comes from the CI matrix: `windows-latest` has the Evergreen runtime
+    preinstalled and `macos-15-intel` has WebKit in the system, so
+    `oskel.build_hosted_webview_window` runs the real code path on both.
+    (closed).
+
 - #55 — Every `tools/*.py` development script is Oskel; `std.os.process`
   gained `spawnProcess`/`spawnArgs`, `isAlive`, `wait` and `terminate`, and
   `tools/capture_browser_screenshot` is an `oskelp` project over

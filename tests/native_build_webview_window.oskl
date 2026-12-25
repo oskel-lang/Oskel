@@ -1,0 +1,106 @@
+// A page in a real window, on whatever this machine can do.
+//
+// The recording sink proves the reconciliation -- when a view appears, moves,
+// reloads or retires -- but it cannot prove that a toolkit accepts the calls the
+// bridge makes. This fixture is the other half: it opens a window, anchors the
+// engine to the native handle behind it, embeds one inline document and pumps
+// frames, so a wrong vtable slot (WebView2), a wrong message signature (WKWebView)
+// or a missing toolkit shows up as a crash or a page that never loads.
+//
+// Every line it prints is a fact both engines must agree on, and each is
+// answered the same way when the machine cannot embed anything: a headless
+// Linux runner with no X display, a Windows runner without the WebView2 runtime
+// and a macOS runner without a window session all print the same shape. What the
+// fixture refuses to print is anything timed -- whether a page has *finished*
+// loading is the engine's business, not the contract's.
+import std.internal.sdl as sdl;
+import std.internal.webview as webview;
+
+const kWidth: int = 480;
+const kHeight: int = 320;
+const kDocument: string = "<html><body style='margin:0;background:#123456'>" +
+"<h1 style='color:#fff;font:24px sans-serif'>oskel page</h1></body></html>";
+
+/** The native window behind the SDL window, as the window loop reads it. */
+fn nativeWindow(window: ptr): array {
+  let x11 = sdl.x11Window(window);
+  if (x11 != nil) {
+    return [webview.kWindowX11, intToPtr(int(x11))];
+  }
+  let win32 = sdl.win32Window(window);
+  if (win32 != nil) {
+    return [webview.kWindowWin32, win32];
+  }
+  let cocoa = sdl.cocoaWindow(window);
+  if (cocoa != nil) {
+    return [webview.kWindowCocoa, cocoa];
+  }
+  return [];
+}
+
+/** The one entry `ui.webviews` answers for a view that fills the window. */
+fn entry(): map {
+  return {
+    "x": 16, "y": 16, "w": 320, "h": 200,
+    "cx": 16, "cy": 16, "cw": 320, "ch": 200,
+    "text": kDocument, "size": 2, "radius": 6,
+    "style": {"scripts": false, "sandbox": true, "transparent": false, "zoom": 1.0},
+  };
+}
+
+fn pump(window: ptr): void {
+  let event = sdl.eventBuffer();
+  var guard = 0;
+  while (guard < 64 && sdl.SDL_PollEvent(event)) {
+    guard = guard + 1;
+  }
+}
+
+fn main(): void {
+  print("engine ${webview.available()}");
+  if (!sdl.initVideo()) {
+    print("video 0");
+    return;
+  }
+  defer {
+    sdl.quit();
+  }
+  let window = sdl.SDL_CreateWindow("oskel webview", kWidth, kHeight,
+  sdl.SDL_WINDOW_RESIZABLE | sdl.SDL_WINDOW_HIGH_PIXEL_DENSITY);
+  if (window == nil) {
+    print("window 0");
+    return;
+  }
+  defer {
+    sdl.SDL_DestroyWindow(window);
+  }
+  let anchor = nativeWindow(window);
+  print("anchor ${len(anchor)}");
+
+  let pages = webview.Engine(webview.NativeSink());
+  var attached = false;
+  if (len(anchor) == 2) {
+    attached = pages.attach(anchor[0], anchor[1], 1.0);
+  }
+  print("attached ${attached}");
+  let position = sdl.windowPosition(window);
+  for i in 0..30 {
+    pump(window);
+    pages.frame([entry()], position[0], position[1], kWidth, kHeight, 1.0);
+    sdl.SDL_Delay(10);
+  }
+  print("views ${webview.views()}");
+  print("loads ${webview.loads()}");
+
+  // The list losing the view is what takes it down; the engine must end with no
+  // view at all, which is the check that nothing leaked a toolkit window.
+  pages.frame([], position[0], position[1], kWidth, kHeight, 1.0);
+  print("views-after-drop ${webview.views()}");
+
+  // A second view proves the engine starts a fresh one rather than reusing the
+  // handle it just retired.
+  pages.frame([entry()], position[0], position[1], kWidth, kHeight, 1.0);
+  print("views-reopened ${webview.views()}");
+  pages.close();
+  print("views-closed ${webview.views()}");
+}

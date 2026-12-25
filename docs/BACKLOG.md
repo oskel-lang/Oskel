@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
-| 20 | Tooling and project | 0 | 1 | 4 | 1 | 33 | 6 |
-| | **Total** | **0** | **10** | **27** | **15** | **230** | **52** |
+| 20 | Tooling and project | 0 | 0 | 4 | 1 | 34 | 5 |
+| | **Total** | **0** | **9** | **27** | **15** | **231** | **51** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1871,42 +1871,3 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     and `share/*/src` can be deleted. The `macos-latest` arm64 runner keeps
     building and running the engine; it is not a reason to leave the fallback
     in place on Linux or Windows.
-
-74. **[P1] A `WebView` embeds a real page on macOS and Windows.** The Linux
-    half landed: `std.internal.webview` is the window's page engine --
-    `bindings/webview/webview_shim.c` (WebKitGTK 4.1 through `dlopen`, the
-    bundled `liboskel_webview`) embeds a `GtkWindow` over the SDL window's X11
-    handle, `std/internal/skia_window.oskl` drives it from `ui.webviews` once per
-    frame, `std.ui` and the display list are unchanged, and
-    `native_build_webview` / `webview_shim_test` / the three refusals pin it.
-    What remains is the other two engines, behind the same
-    `oskel_webview_create/load/place/content/show/destroy` contract:
-    - **macOS**: `WKWebView` through the Objective-C runtime (or a small C++
-      shim), added to the window's `contentView` with a frame in points derived
-      from the pixel rectangle `SDL_GetWindowPosition`/
-      `SDL_GetWindowProperties("SDL.window.cocoa.window")` give; the view is
-      layer-backed, so it floats above the canvas the same way the GTK window
-      does locally.
-    - **Windows**: WebView2 (`ICoreWebView2Controller::put_Bounds` on the
-      `SDL.window.win32.hwnd`), which needs a COM vtable and
-      `CreateCoreWebView2EnvironmentWithOptions`; hide/show is
-      `put_IsVisible`, so the destroy path stays what it is.
-    Both refuse today with their own message
-    (`oskel_webview_available()` answers 0 and says which platform is
-    missing), and `webview_shim_test` pins that refusal on every runner.
-    Unblocks with a runner that has a window server *and* the toolkit's
-    development files installed in CI: `macos-15-intel` can serve the first
-    (WebKit is part of the system) once a test drives a real window under a
-    login session, and WebView2 needs the Evergreen runtime preinstalled on
-    `windows-latest` plus a network-free test page. Do not write either engine
-    blind: the shim's contract is small, but an `objc_msgSend` sent with the
-    wrong signature or a wrong COM vtable index is a crash in the window loop,
-    not a compile error, and neither can be verified from Linux.
-
-    The browser host's two rules carry over unchanged, and the Linux engine
-    already follows them: the page floats above everything the display list
-    paints, so an overlay cannot cover it (`withVisible(false)` is the escape
-    hatch, not a solution), and a view the clip hides entirely has to be hidden
-    on the host side too, which is why the rectangle list drops it instead of
-    answering a zero-sized one.
-

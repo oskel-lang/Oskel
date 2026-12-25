@@ -34,15 +34,20 @@ The module is hosted-only. Using a function loads the bridge, and the
 compiler records the `oskel_webview_*` externs as a host requirement: a
 freestanding, bare-metal or WebAssembly destination refuses the build by
 name (a page engine needs a window, a toolkit and a host). The toolkit
-itself is optional at run time: without WebKitGTK the engine answers
+itself is optional at run time: without it the engine answers
 `available() == false`, says why, and the widget's frame and placeholder
-stay visible.
+stay visible. There is one backend per platform, chosen by the handle the
+window publishes: WebKitGTK 4.1 on Linux (a `GtkWindow` over the X11 id),
+WebView2 on Windows (`ICoreWebView2Controller` on the `HWND`) and
+`WKWebView` on macOS (an `NSView` container in the content view). The
+reconciliation above is the same on all three, so a program does not know
+which one it is running on.
 
   import std.internal.webview as webview;
 
   let engine = webview.Engine(webview.NativeSink());
   engine.attach(webview.kWindowX11, nativeWindow, 1.0);
-  engine.frame(ui.webviews(commands, 800, 600), originX, originY, 1.0);
+  engine.frame(ui.webviews(commands, 800, 600), originX, originY, 800, 600, 1.0);
 
 ## Classes
 
@@ -76,6 +81,7 @@ What one position in the list currently holds, between two frames.
 - `scripts: bool`
 - `transparent: bool`
 - `zoom: double`
+- `scale: double`
 - `x: int`
 - `y: int`
 - `w: int`
@@ -143,11 +149,13 @@ Anchors the engine to the window behind the frame: `kind` says which handle
 `scale` the window's pixel ratio. Answers `false` when this machine has no
 engine, which is what keeps the widget's placeholder visible.
 
-#### `frame(entries: array, originX: int, originY: int, scale: double): void`
+#### `frame(entries: array, originX: int, originY: int, width: int, height: int, scale: double): void`
 
-Applies one frame: positions, loads and retires the views the list names,
-then pumps the toolkit once. `originX`/`originY` are the window's position
-on screen, so a moved window moves its pages with it.
+Applies one frame: tells the backend where the window is, positions, loads
+and retires the views the list names, then pumps the toolkit once.
+`originX`/`originY` are the window's position on screen, so a moved window
+moves its pages with it, and `width`/`height` its client area in pixels,
+which is the frame a child view is placed inside.
 
 #### `close(): void`
 
@@ -190,6 +198,12 @@ position on screen and `scale` its pixel ratio, which is what turns the
 display list's window coordinates into the screen coordinates a native view
 is positioned in.
 
+The zoom handed to the sink is the one the program asked for: how much a
+layout pixel is worth on this display is the backend's business (X11 draws
+the page in the window's own pixels, Cocoa in points, Win32 in pixels the
+toolkit scales itself), so a pixel-ratio change is a `scale` the backend is
+told about, not a zoom the engine multiplies in.
+
 ## Constants and variables
 
 ### `kWindowX11`
@@ -223,6 +237,8 @@ const
 ### `oskel_webview_reason(): cstring`
 
 ### `oskel_webview_open(nativeWindow: ptr, kind: int32): int32`
+
+### `oskel_webview_window(originX: int32, originY: int32, width: int32, height: int32, scale: double): void`
 
 ### `oskel_webview_pump(): void`
 

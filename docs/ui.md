@@ -576,7 +576,7 @@ answer to the page engine, `std.internal.webview`:
 if (pages.active()) {
   let origin = sdl.windowPosition(window);
   pages.frame(ui.webviews(target.lastCommands, viewWidth, viewHeight), origin[0],
-  origin[1], target.scale);
+  origin[1], viewWidth, viewHeight, target.scale);
 }
 ```
 
@@ -597,18 +597,30 @@ is what the page is laid out in, so a clipped view is *cropped, not resized*: a
 layout. The page floats above the display list, because a native child view is
 above the canvas -- the same rule the browser host's `<iframe>` follows -- so an
 overlay cannot cover it; `withVisible(false)` drops the entry instead. On a
-high-density window every coordinate is scaled by the window's pixel ratio and
-the page zoom is multiplied by it, so the document's layout is unchanged.
+high-density window every coordinate is scaled by the window's pixel ratio, and
+the backend applies that ratio where its toolkit needs it (WebKitGTK, which is
+not told about the display scale, multiplies the page zoom by it; WebView2 and
+`WKWebView` are DPI-aware and would scale twice), so the document's layout is
+unchanged.
 
 The engine is a backend, never part of `std.ui`: `std.ui` and the widget stay
 portable and headless, and the display list is the same on every host. The
-toolkit is optional at build and run time -- the bundled
-`liboskel_webview` resolves GTK3 and WebKitGTK through `dlopen` and, when they
-are missing, answers "unavailable" with a reason and the widget's placeholder
-stays visible, exactly as before. Linux is the platform with a page engine today
-(WebKitGTK 4.1); on macOS and Windows the bridge refuses with the platform's own
-message and the gap is `docs/BACKLOG.md` §20 item 74, so a program keeps its
-placeholder there instead of failing.
+toolkit is optional at build and run time -- the bundled `liboskel_webview`
+resolves its toolkit through `dlopen`/`LoadLibrary`/the Objective-C runtime and,
+when it is missing, answers "unavailable" with a reason and the widget's
+placeholder stays visible, exactly as before. There is one backend per platform:
+
+| Platform | Toolkit | The page is a child of the window | Cropping |
+| --- | --- | --- | --- |
+| Linux | WebKitGTK 4.1 (`gtk_window_set_transient_for`-less `GtkWindow` over the X11 id) | no, a top-level window positioned on screen | a `GtkScrolledWindow` adjustment moves the page |
+| Windows | WebView2 (`ICoreWebView2Controller` on the `HWND`) | yes, the controller's own window | a window region over that child |
+| macOS | `WKWebView` in the content view | yes, an `NSView` container | the container clips its subview |
+
+Each backend positions the crop from the same two rectangles, so a page behaves
+the same way everywhere: it is laid out in the widget's box and the visible
+rectangle crops it rather than reflowing it. None of them is a dependency of the
+build or of the release: the bridge opens the toolkit it finds and the widget
+keeps its placeholder when it finds none.
 
 On an installed SDK the engine loads the bundled libraries itself:
 
@@ -1531,11 +1543,16 @@ build.
   which removes the entry from `ui.webviews`. A view a `Scroll` cuts is cropped
   and not resized: the page is laid out in the widget's box, so scrolling does
   not reflow the document. The SDL3 window embeds a native view per visible
-  `webview` command (WebKitGTK on Linux); on macOS and Windows it has no page
-  engine yet, so it paints the frame and the placeholder and the gap is
-  `docs/BACKLOG.md` §20 item 74. Without the toolkit -- a machine with no
-  WebKitGTK, or a process with no display -- the window keeps the placeholder
-  too, and `std.internal.webview.available()` says why. The widget never opens a
+  `webview` command on every platform it ships for: WebKitGTK 4.1 on Linux,
+  WebView2 on Windows and `WKWebView` on macOS. Without the toolkit -- a machine
+  with no WebKitGTK, no WebView2 runtime or a macOS older than `WKWebView`, or a
+  process with no window server -- the window keeps the placeholder too, and
+  `std.internal.webview.available()` says why. Two things are platform specific
+  and do not translate: a page with `withTransparent(true)` is transparent on
+  Linux and macOS but opaque on Windows, because making a WebView2 page
+  transparent needs a newer controller interface the engine does not bind; and
+  the Windows engine keeps its WebView2 browser profile under the user's
+  `%LOCALAPPDATA%\oskel\webview`, which is created on first use. The widget never opens a
   page, resolves a URL or runs script itself: the host decides, which is why
   `withScripts(false)` and `withSandbox(true)` are the defaults -- a page the
   program did not write is untrusted input.
@@ -1708,6 +1725,7 @@ build.
 | `sdl.bindings` / `oskel.build_hosted_sdl` | The SDL3 bindings, including the clipboard round-trip, run headless in the VM and in the hosted AOT image. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
 | `native_build_ui_webview` / `oskel.build_binary_ui_webview` / `oskel.build_wasm_ui_webview` | The `WebView` widget: the `webview` command it emits (box, source, mode, `radius`, policy), the visible and content rectangles `ui.webviews` answers for it, the crop a `Scroll` produces, `withVisible(false)`, and the frame and placeholder it paints underneath. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
+| `oskel.build_hosted_webview_window` | The page engine's toolkit half, on a real window: it opens one, anchors the engine to the native handle behind it, embeds an inline document, pumps frames and takes the view down, so a wrong WebView2 vtable slot or a wrong `objc_msgSend` signature is a crash here and not in a user's program. The VM and the hosted image print the same facts, and a machine with no display or no toolkit prints the same "engine 0"/"video 0" the VM does. |
 | `native_build_webview` / `oskel.build_binary_webview` / `oskel.build_webview_*_error` / `oskelc.oskc_webview_requirement` | The page engine's reconciliation, through a recording sink: a view appears (create, load, place, show), a frame that changes nothing costs no call, a moved window moves it, a clip crops it without resizing the page, a changed source reloads in the view it already has, a second view keeps its own handle in paint order, a view the list drops is hidden and destroyed, and a pixel ratio scales the geometry and the zoom together. The VM and the hosted image must print the same operations, and the freestanding, WebAssembly and own-linker destinations refuse the module by name with exit 65 -- from the source and from a `.oskc`. |
 | `webview_shim_test` | The bridge on its own, where no toolkit exists: `available()` answers the flag, an unavailable engine says why, and every entry point takes a null view, because the loop calls it once per frame whether or not a page can be embedded. It is also the macOS and Windows evidence for their half of the feature. |
 | `native_build_ui_input_wrap` / `oskel.build_binary_ui_input_wrap` / `oskel.build_wasm_ui_input_wrap` | `Input` soft-wraps a long row at its last space or at a character boundary for one long word; `lineTexts` keeps every source index, Home/End and Up/Down follow the visual rows, and a selection crossing a wrap boundary paints one rectangle per row. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |

@@ -19,7 +19,10 @@
 //
 // Coordinates are device pixels. The caller (`std/internal/webview.oskl`)
 // computes absolute screen rectangles from the window origin and the display
-// list, so the bridge only moves, sizes and crops.
+// list, so the bridge only moves, sizes and crops. A backend whose view is a
+// *child* of the window (Win32, Cocoa) subtracts the window origin that
+// `oskel_webview_window` reports; one that owns a top-level window of its own
+// (X11) uses the screen rectangle as it stands.
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -50,6 +53,23 @@ const char* oskel_webview_reason(void);
  */
 int oskel_webview_open(void* native_window, int kind);
 
+/**
+ * Reports where the frame's window is and how big it is. The window loop calls
+ * it once per frame, before `oskel_webview_place`: `origin_x`/`origin_y` are the
+ * window's position on screen (device pixels), `width`/`height` its client area
+ * and `scale` its pixel ratio (device pixels per layout point, 1.0 on a
+ * standard-density display).
+ *
+ * It is one global call rather than extra arguments on `oskel_webview_place`
+ * because that function already carries the eight register-sized values the
+ * Oskel FFI accepts. Each backend takes what it needs: X11 adds the origin to
+ * the screen rectangle, Cocoa subtracts it and divides by `scale` (an `NSView`
+ * frame is in points, with the origin at the bottom-left), Win32 subtracts it
+ * and keeps pixels, and only X11 multiplies the page zoom by `scale` -- the
+ * toolkits that are DPI-aware themselves would scale twice.
+ */
+void oskel_webview_window(int origin_x, int origin_y, int width, int height, double scale);
+
 /** Pumps one toolkit iteration. The window loop calls it once per frame. */
 void oskel_webview_pump(void);
 
@@ -59,17 +79,19 @@ OskelWebview* oskel_webview_create(void);
 /**
  * Loads `source` in `view`. `mode` is the command's `size`: 0 a URL, 1 a file,
  * 2 an inline document. `scripts` allows the page to run script, `transparent`
- * makes the page background transparent and `zoom` is the page scale (1.0 is
- * the document's own). A view that is already showing that source is left
- * alone, so a program that does not navigate costs no reload. Answers 1 when
- * the page was (re)loaded.
+ * makes the page background transparent and `zoom` is the page scale the
+ * program asked for (1.0 is the document's own; the backend applies the
+ * window's pixel ratio where its toolkit needs it). A view that is already
+ * showing that source is left alone, so a program that does not navigate costs
+ * no reload. Answers 1 when the page was (re)loaded.
  */
 int oskel_webview_load(OskelWebview* view, const char* source, int mode, int scripts,
                        int transparent, double zoom);
 
 /**
  * Positions the view. `x`/`y`/`w`/`h` are the visible rectangle in screen
- * pixels and `content_w`/`content_h` the widget's own box, which is what the
+ * pixels (a child view subtracts the window origin `oskel_webview_window`
+ * reported) and `content_w`/`content_h` the widget's own box, which is what the
  * page is laid out in. A clipped view is cropped, not resized: the page keeps
  * `content_w` by `content_h` and is offset inside the visible rectangle by
  * `oskel_webview_content`. `radius` rounds the corners; 0 is a plain
