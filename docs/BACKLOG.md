@@ -1917,10 +1917,27 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     cannot read a value out of the page or hand one in. The three pieces that
     make the bridge Oskel's rather than a wrapper over three toolkits go
     together. (a) An API marshalled as the **value model**, not as JSON text:
-    `nil`, `bool`, `int`, `double`, `string`, an array and a map (a class
-    instance keeping its class) crossing in both directions through one table,
-    so a program reads a page value with the code it uses on any other value and
-    `std.json` stays the module for documents rather than for IPC. (b) A
+    `nil`, `bool`, `int`, `double`, `string`, an array and a map crossing in both
+    directions through one table, so a program reads a page value with the code
+    it uses on any other value and `std.json` stays the module for documents
+    rather than for IPC. **The wire has landed**:
+    `std.internal.webview_wire` encodes one value as a version byte and a tag per
+    value (`nil`/`false`/`true` a tag alone, `int` eight bytes two's
+    complement, `double` a binary64, `string` a `u32` byte length and its UTF-8,
+    `array` a count, `map` a count and string-keyed pairs), all big-endian, with
+    a map's keys sorted so one value has one encoding; it is a `std.mem.Buffer`
+    because `Value` cannot cross an `extern "C"` boundary and the three engines
+    do not share a representation, and `tryDecode` is total with a byte offset in
+    every error. What a round trip does *not* keep is stated in the module: a
+    `float` arrives as a `double` (the engine widens it anyway), a class instance
+    arrives as a plain map (carrying the class needs a way to build an instance
+    from a name, which the runtime has not), a `function`/`ptr`/`cstring`/
+    `range`/`error` is refused by name, and an `int` past 2^53 loses precision
+    on the JavaScript side, not on the wire. What remains of (a) is the bridge
+    itself: `oskel.call`/`oskel.expose` over the wire, script injection on the
+    three toolkits, and the host's own decoder. A toolkit may convert to JSON, a
+    `GVariant` or an `NSDictionary` between its own layers -- that is not this
+    contract. (b) A
     capability policy a checker can read: `withScripts(false)` and
     `withSandbox(true)` are runtime fields of a command map, so `oskelv
     --policy` refuses an image that *reaches* the engine -- its `needs` subject

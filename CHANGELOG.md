@@ -126,6 +126,26 @@ may change between minor versions.
   passing `-D`.
 
 ### Added
+- **A binary channel between a program and the script in its `WebView`, with no
+  JSON in it.** `std.internal.webview_wire` encodes one value as a version byte
+  and one tag per value -- `nil`/`false`/`true` a tag alone, `int` eight bytes
+  two's complement, `double` a binary64, `string` a `u32` byte length and its
+  UTF-8, `array` a count, `map` a count and string-keyed pairs -- all
+  big-endian, with a map's keys sorted so one value has exactly one encoding.
+  The message travels in a `std.mem.Buffer` rather than as a runtime `Value`,
+  which cannot cross an `extern "C"` boundary and has no representation the VM,
+  the AOT backend and WebAssembly share. An `int` carries one of two tags: `3`
+  when a JavaScript number holds it exactly (magnitude at most 2^53) and `8`
+  when it does not, so the host presents the second as a `BigInt` instead of
+  rounding it -- the payload is the same eight bytes and a reader accepts both
+  under either tag, so the tag is advice and not a second encoding.
+  `tryDecode` is total, checks every length against the bytes the buffer still
+  holds before using it, and names the byte in every error; `decode` raises the
+  same message. The module states what a round trip does not keep: a `float`
+  arrives as a `double`, a class instance as a plain map, and a
+  `function`/`ptr`/`cstring`/`range`/`error` is refused by name. It is pure Oskel over `std.bytes` and `std.mem`, so the
+  three engines agree by construction; `tests/native_build_webview_wire.oskl`
+  pins every tag byte for byte on the VM, a native image and a module.
 - **`std.ctype` is the one home for ASCII character classification.**
   `isAsciiDigit`, `isAsciiUpper`, `isAsciiLower`, `isAsciiAlpha`,
   `isAsciiAlphaNum`, `isAsciiHexDigit`, `isAsciiSpace` (the C `isspace` set),
