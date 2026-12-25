@@ -104,6 +104,22 @@
 
 ### `renderTexture(renderer: ptr, texture: ptr): bool`
 
+### `x11Window(window: ptr): any`
+
+Returns the X11 window id behind `window`, or `nil`.
+
+### `win32Window(window: ptr): ptr`
+
+Returns the Win32 `HWND` behind `window`, or `nil`.
+
+### `cocoaWindow(window: ptr): ptr`
+
+Returns the Cocoa `NSWindow*` behind `window`, or `nil`.
+
+### `windowPosition(window: ptr): array`
+
+Returns the window's position on screen in pixels, as `[x, y]`.
+
 ## Constants and variables
 
 ### `SDL_INIT_VIDEO`
@@ -405,6 +421,14 @@ const
 ### `SDL_GetWindowSize(window: ptr, w: ptr, h: ptr): bool`
 
 ### `SDL_GetWindowSizeInPixels(window: ptr, w: ptr, h: ptr): bool`
+
+### `SDL_GetWindowPosition(window: ptr, x: ptr, y: ptr): bool`
+
+### `SDL_GetWindowProperties(window: ptr): uint32`
+
+### `SDL_GetPointerProperty(props: uint32, name: cstring, default_value: ptr): ptr`
+
+### `SDL_GetNumberProperty(props: uint32, name: cstring, default_value: int64): int64`
 
 ### `SDL_CreateSurface(width: int32, height: int32, format: uint32): ptr`
 

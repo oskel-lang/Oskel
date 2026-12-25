@@ -64,6 +64,10 @@ extern "C" {
   fn SDL_SetWindowPosition(window: ptr, x: int32, y: int32): bool;
   fn SDL_GetWindowSize(window: ptr, w: ptr, h: ptr): bool;
   fn SDL_GetWindowSizeInPixels(window: ptr, w: ptr, h: ptr): bool;
+  fn SDL_GetWindowPosition(window: ptr, x: ptr, y: ptr): bool;
+  fn SDL_GetWindowProperties(window: ptr): uint32;
+  fn SDL_GetPointerProperty(props: uint32, name: cstring, default_value: ptr): ptr;
+  fn SDL_GetNumberProperty(props: uint32, name: cstring, default_value: int64): int64;
   fn SDL_CreateSurface(width: int32, height: int32, format: uint32): ptr;
   fn SDL_DestroySurface(surface: ptr): void;
   fn SDL_ReadSurfacePixel(surface: ptr, x: int32, y: int32, r: ptr, g: ptr, b: ptr, a: ptr): bool;
@@ -515,4 +519,52 @@ pixels: ptr, pitch: int): bool {
 
 fn renderTexture(renderer: ptr, texture: ptr): bool {
   return SDL_RenderTexture(renderer, texture, nil, nil);
+}
+
+// The native window behind the SDL window, per platform. `SDL3` publishes it as
+// a property of the window (`SDL_GetWindowProperties`), and only the driver that
+// created the window fills its own in: X11 a window id, Windows an `HWND`,
+// macOS an `NSWindow*`. A backend that has to embed a native view -- the page
+// engine of `std.internal.webview` -- anchors it to this handle, so a driver
+// with no native window (the dummy driver, Wayland) answers `nil` and the
+// widget keeps its placeholder.
+/** Returns the X11 window id behind `window`, or `nil`. */
+fn x11Window(window: ptr): any {
+  let props = SDL_GetWindowProperties(window);
+  if (props == 0) {
+    return nil;
+  }
+  let id = SDL_GetNumberProperty(props, "SDL.window.x11.window", 0);
+  if (id == 0) {
+    return nil;
+  }
+  return id;
+}
+
+/** Returns the Win32 `HWND` behind `window`, or `nil`. */
+fn win32Window(window: ptr): ptr {
+  let props = SDL_GetWindowProperties(window);
+  if (props == 0) {
+    return nil;
+  }
+  return SDL_GetPointerProperty(props, "SDL.window.win32.hwnd", nil);
+}
+
+/** Returns the Cocoa `NSWindow*` behind `window`, or `nil`. */
+fn cocoaWindow(window: ptr): ptr {
+  let props = SDL_GetWindowProperties(window);
+  if (props == 0) {
+    return nil;
+  }
+  return SDL_GetPointerProperty(props, "SDL.window.cocoa.window", nil);
+}
+
+/** Returns the window's position on screen in pixels, as `[x, y]`. */
+fn windowPosition(window: ptr): array {
+  let x = buffer(4);
+  let y = buffer(4);
+  if (!SDL_GetWindowPosition(window, x, y)) {
+    return [0, 0];
+  }
+  return [loadS32(x, 0), loadS32(y, 0)];
 }
