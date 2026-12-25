@@ -83,6 +83,12 @@ std::vector<std::string> candidateDirectories() {
   }
   // Last, because an installed binary still carries the build path it was
   // compiled with; the installation beside the executable must win.
+#ifdef OSKEL_UI_LIBDIR_BUILD_CONFIG
+  // A multi-configuration generator builds into `ui/Release`, while the
+  // property the bundle is configured with names `ui`; ask for the
+  // configuration directory first, because that is where the file is.
+  add(OSKEL_UI_LIBDIR_BUILD_CONFIG);
+#endif
 #ifdef OSKEL_UI_LIBDIR_BUILD
   add(OSKEL_UI_LIBDIR_BUILD);
 #endif
