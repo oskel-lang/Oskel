@@ -26,9 +26,10 @@ window loop uses. An application exports a frame and an event function:
 modifier bits are stable because both sides ship together.
 
 `frame` prints three kinds of line: `@@frame <json>` with the display list,
-`@@webviews <json>` with the visible rectangle of every `WebView` (the host
-positions one `<iframe>` per entry, because a canvas cannot paint a page),
-and `@@ime <json>` with the focused field's caret area.
+`@@webviews <json>` with the visible rectangle and the content box of every
+`WebView` (the host positions one clipped `<iframe>` per entry, because a
+canvas cannot paint a page, and crops the page rather than resizing it), and
+`@@ime <json>` with the focused field's caret area.
 
 ## Functions
 

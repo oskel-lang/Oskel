@@ -898,8 +898,16 @@ fn commandsReused(root: any): array {
 // instead of each intersecting rectangles their own way. A view the clip hid
 // entirely is absent from the answer, which is what tells a host to remove it.
 //
+// Each entry carries two rectangles. `x`/`y`/`w`/`h` is the part on screen --
+// where the host clips. `cx`/`cy`/`cw`/`ch` is the widget's own box, which is
+// what the page is laid out in: a clipped view is cropped, not resized, so a
+// scrolled page keeps its layout and the host translates it by
+// `(cx - x, cy - y)` inside the visible rectangle. Sizing the page to the
+// intersection instead would reflow it on every scroll step, which is why the
+// two are reported rather than one.
+//
 //   let pages = ui.webviews(ui.commands(root), width, height);
-/** Returns the visible rectangle of every web view in `commands`. */
+/** Returns the visible rectangle and the content box of every web view. */
 @MustUse
 fn webviews(commands: array, width: int, height: int): array {
   return internal.webviewRects(commands, width, height);

@@ -708,11 +708,18 @@ keyboard and composition events to the codes above, follows `ResizeObserver`,
 and renders on demand, coalescing a burst of events into one animation frame. It
 also writes Ctrl+C/Ctrl+X text to `navigator.clipboard` and sends Ctrl+V
 through the text protocol. A `webview` command is the one thing it cannot draw:
-the host keeps an absolutely positioned layer over the canvas, one `<iframe>`
-per entry of the `@@webviews` line, and applies the entry's box (scaled with the
-canvas), its `radius`, its zoom and its sandbox there. The page therefore floats
-above the canvas, so an overlay the display list paints cannot cover it -- a
-program that must cover one hides the widget. Pass `imeElement` with a focused
+the host keeps an absolutely positioned layer over the canvas, one clipping
+`<div>` per entry of the `@@webviews` line with an `<iframe>` inside it, and
+applies the entry's `radius` to the wrapper and its zoom and sandbox to the
+page. The two rectangles in an entry are what makes a scrolled view behave: the
+`<div>` sits at the visible rectangle (`x`/`y`/`w`/`h`, scaled with the canvas)
+and cuts the page, which is laid out in the widget's own box
+(`cx`/`cy`/`cw`/`ch`) and offset by `cx - x`/`cy - y` inside it. Sizing the
+page to the visible rectangle instead would reflow the document on every scroll
+step, so a partially visible view is cropped, exactly as the canvas clips every
+other command. The page therefore floats above the canvas, so an overlay the
+display list paints cannot cover it -- a program that must cover one hides the
+widget. Pass `imeElement` with a focused
 hidden input when
 the page needs IME candidate windows; the host focuses it on pointer down and
 listens for composition there. A frame computes the same damage rectangle as
@@ -777,7 +784,7 @@ they are not part of the public API and are not documented for users.
 | `ui.findById(root, id)` | return the widget whose `withId(id)` set `id`, or `nil`; the walk covers `children`, `child`, `overlay` and `menuBar` |
 | `ui.find(root, predicate)` / `ui.findAll(root, kind)` | return every widget matching a predicate or a `type()` name |
 | `ui.scrollIntoView(root, target)` | move every ancestor `Scroll` so `target` is visible, inner first; true when an offset changed, so lay the tree out again |
-| `ui.webviews(commands, width, height)` | the visible rectangle of every `webview` command, in paint order, with its `text` (source), `size` (mode), `radius` and `style`: the command's box intersected with the clip stack active at that point and clamped to the viewport. A view the clip hid entirely is absent, which is what tells a host to remove the frame it embedded. This is the one implementation both hosts read |
+| `ui.webviews(commands, width, height)` | the visible rectangle of every `webview` command, in paint order, with its `text` (source), `size` (mode), `radius` and `style`. Two rectangles travel per entry: `x`/`y`/`w`/`h` is the command's box intersected with the clip stack active at that point and clamped to the viewport -- where the host clips -- and `cx`/`cy`/`cw`/`ch` is the widget's own box, which is what the page is laid out in. A clipped view is cropped, not resized, so a scrolled page keeps its layout and the host translates it by `cx - x`/`cy - y`. A view the clip hid entirely is absent, which is what tells a host to remove the frame it embedded. This is the one implementation both hosts read |
 
 ## Widgets
 
@@ -1457,10 +1464,12 @@ build.
 ## Limits
 
 - A `WebView` is a hole, not a painting: the display list names its box and the
-  host fills it. The browser host layers one `<iframe>` over the canvas, so the
-  page floats above everything the display list paints -- an overlay cannot
-  cover it, and a program that must cover one calls `withVisible(false)`, which
-  removes the entry from `ui.webviews`. The SDL3 window has no page engine yet,
+  host fills it. The browser host layers one clipped `<iframe>` over the canvas,
+  so the page floats above everything the display list paints -- an overlay
+  cannot cover it, and a program that must cover one calls `withVisible(false)`,
+  which removes the entry from `ui.webviews`. A view a `Scroll` cuts is cropped
+  and not resized: the page is laid out in the widget's box, so scrolling does
+  not reflow the document. The SDL3 window has no page engine yet,
   so it paints the frame and the placeholder; the widget still lays out, hit
   tests and reports its visible rectangle there. The widget never opens a page,
   resolves a URL or runs script itself: the host decides, which is why
