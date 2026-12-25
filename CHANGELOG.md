@@ -94,6 +94,15 @@ may change between minor versions.
   `std.strings`' Unicode White_Space.
 
 ### Fixed
+- **The macOS page-engine branch compiles again, and a Linux job can see it.**
+  The WKWebView `file` branch called `stringByDeletingLastPathComponent` through
+  the two-argument message send (`id_id`) although the selector takes none, so
+  `webview_shim.c` failed to compile on macOS while every Linux and Windows job
+  stayed green -- that branch is only compiled where the platform macro is
+  defined. The call is the zero-argument `id` now, and the new
+  `oskel.webview_platform_branches` test type-checks the branch on any POSIX
+  host with `-D__APPLE__ -fsyntax-only`, because it is plain C over `dlfcn.h`
+  and needs no Apple header. Planting the old call back fails the test.
 - **The async splitter no longer spills registers no path wrote.** A suspension
   point saved every *allocated* register (`point.regCount = nextReg_`), the
   `yield` expression's own result register included, so it copied the frame's

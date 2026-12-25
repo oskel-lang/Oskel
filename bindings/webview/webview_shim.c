@@ -1764,7 +1764,7 @@ int oskel_webview_load(OskelWebview* view, const char* source, int mode, int scr
         const char* slash = strrchr(text, '/');
         ObjcId base = create_string(slash != NULL ? text : ".");
         ObjcId parent =
-            base != NULL ? rt.id_id(base, rt.sel("stringByDeletingLastPathComponent")) : NULL;
+            base != NULL ? rt.id(base, rt.sel("stringByDeletingLastPathComponent")) : NULL;
         ObjcId directory = parent != NULL
                                ? rt.id_id(rt.get_class("NSURL"), rt.sel("fileURLWithPath:"), parent)
                                : NULL;

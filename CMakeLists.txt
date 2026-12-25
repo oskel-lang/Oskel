@@ -664,6 +664,17 @@ if(OSKEL_ENABLE_WEBVIEW)
     LIBRARY DESTINATION lib/oskel/ui
     RUNTIME DESTINATION lib/oskel/ui
     ARCHIVE DESTINATION lib/oskel/ui)
+  # One backend compiles per platform, so the macOS branch is invisible to a
+  # Linux or Windows job. It is plain C over `dlfcn.h`, which lets a POSIX host
+  # type-check it with `-D__APPLE__`; Windows has no `dlfcn.h` and skips.
+  if(NOT WIN32)
+    add_test(NAME oskel.webview_platform_branches
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_CC=${CMAKE_C_COMPILER}"
+        "-DOSKEL_SHIM=${CMAKE_CURRENT_SOURCE_DIR}/bindings/webview/webview_shim.c"
+        "-DOSKEL_INCLUDE=${CMAKE_CURRENT_SOURCE_DIR}/bindings/webview"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_webview_branches.cmake")
+  endif()
   message(STATUS "webview: std.internal.webview enabled (lib/oskel/ui)")
 endif()
 
