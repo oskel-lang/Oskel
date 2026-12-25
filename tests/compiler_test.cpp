@@ -2979,7 +2979,6 @@ void testOverrideAnnotation() {
 
 }  // namespace
 
-
 // The definite-assignment check (BACKLOG §6 item 72): a register or local cell
 // read before every path wrote it is a defect the engines turn into a stale
 // value -- the AOT image reads whatever the frame slot held -- so the compiler
@@ -3007,8 +3006,7 @@ void testDefiniteAssignment() {
 
   // A program whose every operand is written first is clean.
   {
-    const Bytecode proto = chunk({instruction(OpCode::LOADK, 0, 0),
-                                  instruction(OpCode::MOVE, 1, 0),
+    const Bytecode proto = chunk({instruction(OpCode::LOADK, 0, 0), instruction(OpCode::MOVE, 1, 0),
                                   instruction(OpCode::RETURN, 1, 0)},
                                  2, 0, 0);
     definite::Report report;
@@ -3016,9 +3014,8 @@ void testDefiniteAssignment() {
   }
   // Reading a register no instruction wrote is reported with its position.
   {
-    const Bytecode proto = chunk({instruction(OpCode::MOVE, 1, 2),
-                                  instruction(OpCode::RETURN, 1, 0)},
-                                 3, 0, 0);
+    const Bytecode proto =
+        chunk({instruction(OpCode::MOVE, 1, 2), instruction(OpCode::RETURN, 1, 0)}, 3, 0, 0);
     definite::Report report;
     assert(definite::check(proto, report));
     assert(report.kind == definite::Kind::Unwritten);
@@ -3037,11 +3034,11 @@ void testDefiniteAssignment() {
   // A join keeps only what every path wrote: one arm writing R1 is not enough.
   {
     std::vector<Instruction> code = {
-        instruction(OpCode::LOADK, 0, 0),               // R0 = cond
-        instruction(OpCode::JMP_IF_FALSE, 0, 0),        // -> 4
-        instruction(OpCode::LOADK, 1, 1),               // R1 written here only
-        instruction(OpCode::JMP, 0, 0),                 // -> 5
-        instruction(OpCode::LOADK, 0, 0),               // the other arm: R1 stale
+        instruction(OpCode::LOADK, 0, 0),         // R0 = cond
+        instruction(OpCode::JMP_IF_FALSE, 0, 0),  // -> 4
+        instruction(OpCode::LOADK, 1, 1),         // R1 written here only
+        instruction(OpCode::JMP, 0, 0),           // -> 5
+        instruction(OpCode::LOADK, 0, 0),         // the other arm: R1 stale
         instruction(OpCode::RETURN, 1, 0),
     };
     code[1].jump = 4;
