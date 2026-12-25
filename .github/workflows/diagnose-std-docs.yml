@@ -13,12 +13,21 @@
 name: Diagnose std_docs
 
 on:
+  # A branch-only file is not registered for `workflow_dispatch` until it exists
+  # on the default branch, so the bench also listens on the branch it is built
+  # for. Both it and this file go away with the item.
+  push:
+    branches: ["fix/std-docs-render-with-vm"]
   workflow_dispatch:
     inputs:
       iterations:
         description: "renders of the whole tree per job"
         required: false
         default: "20"
+      asan_iterations:
+        description: "renders under ASan (slow; one is enough when it hits)"
+        required: false
+        default: "8"
 
 concurrency:
   group: diagnose-std-docs-${{ github.ref }}
@@ -51,7 +60,7 @@ jobs:
           export OSKEL="$PWD/build/oskel"
           export OSKEL_MODULE_ROOT="$PWD/tools/oskeldoc/src"
           tool=( "$OSKEL" tools/oskeldoc/src/oskeldoc/main.oskl --verbose )
-          iterations=${{ github.event.inputs.iterations }}
+          iterations=${{ github.event.inputs.iterations || '20' }}
           died=0
           for i in $(seq 1 "$iterations"); do
             out="$RUNNER_TEMP/out-$i"
@@ -133,7 +142,7 @@ jobs:
           export OSKEL="$PWD/build-asan/oskel"
           export OSKEL_MODULE_ROOT="$PWD/tools/oskeldoc/src"
           tool=( "$OSKEL" tools/oskeldoc/src/oskeldoc/main.oskl --verbose )
-          iterations=${{ github.event.inputs.iterations }}
+          iterations=${{ github.event.inputs.asan_iterations || '8' }}
           for i in $(seq 1 "$iterations"); do
             rm -rf "$RUNNER_TEMP/asan-out"
             "${tool[@]}" --out "$RUNNER_TEMP/asan-out" std \
