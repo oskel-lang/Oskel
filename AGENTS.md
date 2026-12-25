@@ -4469,6 +4469,15 @@ not a partial delivery; do not merge it and plan to port it later.
 - A platform-specific code path (a Windows API, a macOS framework, a Linux
   syscall) gets a test on that platform in the same change. "It compiles
   elsewhere" is not evidence that it works there.
+- **A `#if` branch that only its own platform compiles is a branch nobody
+  reviews.** `bindings/webview/webview_shim.c` carries three backends in one
+  file, and the WKWebView one kept a two-argument message send for a
+  zero-argument selector through a whole pull request: Linux and Windows compile
+  the other branches and stayed green, and only the macOS job could see it. When
+  a file is split by platform macro, type-check the branches the host does not
+  compile -- `oskel.webview_platform_branches` does it for that file with
+  `-D__APPLE__ -fsyntax-only`, which works because the branch is plain C over
+  `dlfcn.h`. Plant the violation and watch the check fail before trusting it.
 - If a target genuinely cannot host the capability, the feature must **fail
   cleanly** there with a dedicated message and the documented exit code, and a
   fixture must pin that failure. It must never be silently absent or fall back

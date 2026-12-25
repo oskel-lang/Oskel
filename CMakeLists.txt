@@ -664,6 +664,17 @@ if(OSKEL_ENABLE_WEBVIEW)
     LIBRARY DESTINATION lib/oskel/ui
     RUNTIME DESTINATION lib/oskel/ui
     ARCHIVE DESTINATION lib/oskel/ui)
+  # One backend compiles per platform, so the macOS branch is invisible to a
+  # Linux or Windows job. It is plain C over `dlfcn.h`, which lets a POSIX host
+  # type-check it with `-D__APPLE__`; Windows has no `dlfcn.h` and skips.
+  if(NOT WIN32)
+    add_test(NAME oskel.webview_platform_branches
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_CC=${CMAKE_C_COMPILER}"
+        "-DOSKEL_SHIM=${CMAKE_CURRENT_SOURCE_DIR}/bindings/webview/webview_shim.c"
+        "-DOSKEL_INCLUDE=${CMAKE_CURRENT_SOURCE_DIR}/bindings/webview"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_webview_branches.cmake")
+  endif()
   message(STATUS "webview: std.internal.webview enabled (lib/oskel/ui)")
 endif()
 
@@ -4467,7 +4478,7 @@ if(BUILD_TESTING)
     # terminal styling -- are plain Oskel over the portable primitive surface,
     # so each fixture must build to a native binary and agree with the VM byte
     # for byte.
-    foreach(std_module cli ctype database glob hash http image ini log net rand regex semver stats terminal typed_map_keys url uuid fmt yaml iter event template time)
+    foreach(std_module cli ctype database glob hash http image ini log net rand regex semver stats terminal typed_map_keys url uuid fmt yaml iter event template time webview_wire)
       add_test(NAME oskel.build_binary_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -5754,7 +5765,7 @@ if(BUILD_TESTING)
       151_imported_struct 154_unicode_whitespace 158_std_collection_advanced 159_override
       160_std_collection_containers 161_std_collection_aliases member_builtin_surface statement_terminator native_build_memsize
       163_std_skip_list 164_std_navigable 165_std_tree_multimap 166_std_collection_extras 167_std_table_trie_set native_build_arm64 native_build_upvalue_capture
-      168_builtin_aliases 169_array_reverse_unshift ir_emitter_scalar
+      168_builtin_aliases 169_array_reverse_unshift ir_emitter_scalar native_build_webview_wire
       ir_emitter_collections ir_emitter_closures ir_emitter_variadic
       ir_emitter_runtime ir_emitter_registers
       173_entry_point native_build_entry_point_script native_build_entry_point_explicit
@@ -8080,7 +8091,7 @@ endif()
 
     # The same application stdlib fixtures on the module: each must agree with
     # the VM, so the three engines share one set of expectations.
-    foreach(std_module cli ctype database glob hash http image ini log net rand regex semver stats terminal typed_map_keys url uuid fmt yaml iter event template time)
+    foreach(std_module cli ctype database glob hash http image ini log net rand regex semver stats terminal typed_map_keys url uuid fmt yaml iter event template time webview_wire)
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"
