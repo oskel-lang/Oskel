@@ -1,0 +1,145 @@
+/**
+ * The token model of the self-hosted front end (PHASE 17).
+ *
+ * A token carries what the compiler reads from it: where it starts, which kind
+ * it is, the source text that produced it and the literal it stands for. The
+ * kind names are the C++ lexer's enumerator spellings (`Int`, `LParen`,
+ * `PlusPlus`); `tests/check_token_kinds.cmake` compares `kTokenKinds` and
+ * `kKeywords` with `src/frontend/lexer.h` and `tokenKindName`, so a token added
+ * to one side cannot be forgotten on the other.
+ *
+ * A decoded literal is an **array of bytes**, not a string: a `\xNN` escape can
+ * name a byte that is not valid UTF-8, and an Oskel string always is. The dump
+ * and, later, the compiler's string construction read the bytes.
+ */
+
+// The kind names, in the order of the `Tok` enum in `src/frontend/lexer.h`.
+let kTokenKinds: array = [
+"Int", "Double", "Float", "Str", "Ident",
+"Var", "Let", "Const", "Fn", "Async", "Await", "Spawn", "Yield",
+"If", "Else", "While", "Do", "For", "In", "Break", "Continue", "Return",
+"Import", "Switch", "Match", "Case", "Default", "Defer",
+"Struct", "Class", "Extends", "Super", "Interface", "Trait", "Implements",
+"Enum", "Native", "Export", "Extern", "Asm", "Try", "Catch",
+"True", "False", "Nil", "At",
+"LParen", "RParen", "LBrace", "RBrace", "LBracket", "RBracket",
+"Comma", "Dot", "DotDot", "DotDotEq", "Ellipsis", "Colon", "Semicolon",
+"Question", "QuestionDot", "QuestionQuestion", "QuestionQuestionEq", "Arrow",
+"Plus", "PlusPlus", "Minus", "MinusMinus", "Star", "Slash", "Percent", "StarStar",
+"Eq", "EqEq", "Bang", "BangEq", "BangBang",
+"Lt", "LtEq", "Gt", "GtEq", "AmpAmp", "AmpAmpEq", "PipePipe", "PipePipeEq",
+"Amp", "Pipe", "Caret", "Tilde", "Shl", "Shr",
+"PlusEq", "MinusEq", "StarEq", "SlashEq", "PercentEq", "StarStarEq",
+"AmpEq", "PipeEq", "CaretEq", "ShlEq", "ShrEq",
+"Eof",
+];
+
+// The keyword spellings, mapped to the kind each one lexes to. The spellings
+// are the keys of `kKeywords` in `src/frontend/lexer.cpp`.
+let kKeywords: map = {
+  "let": "Let",
+  "var": "Var",
+  "const": "Const",
+  "fn": "Fn",
+  "async": "Async",
+  "await": "Await",
+  "spawn": "Spawn",
+  "yield": "Yield",
+  "if": "If",
+  "else": "Else",
+  "while": "While",
+  "do": "Do",
+  "for": "For",
+  "in": "In",
+  "break": "Break",
+  "continue": "Continue",
+  "return": "Return",
+  "import": "Import",
+  "switch": "Switch",
+  "match": "Match",
+  "case": "Case",
+  "default": "Default",
+  "defer": "Defer",
+  "struct": "Struct",
+  "class": "Class",
+  "extends": "Extends",
+  "super": "Super",
+  "interface": "Interface",
+  "trait": "Trait",
+  "implements": "Implements",
+  "enum": "Enum",
+  "native": "Native",
+  "export": "Export",
+  "extern": "Extern",
+  "asm": "Asm",
+  "try": "Try",
+  "catch": "Catch",
+  "true": "True",
+  "false": "False",
+  "nil": "Nil",
+};
+
+/**
+ * One piece of a string literal: decoded text or the source of an interpolated
+ * `${ ... }` expression.
+ *
+ * `bytes` is the decoded content, which for a literal may be a byte a `\xNN`
+ * escape named. `line`/`col` are where the piece starts in the source.
+ */
+class Part {
+  isExpr: bool;
+  bytes: array;
+  line: int;
+  col: int;
+
+  fn init(isExpr: bool, bytes: array, line: int, col: int) {
+    self.isExpr = isExpr;
+    self.bytes = bytes;
+    self.line = line;
+    self.col = col;
+  }
+}
+
+/**
+ * One lexed token.
+ *
+ * `lexeme` is the source text of the token exactly as written, which is empty
+ * for a string literal (the parts describe what it decodes to). `intValue` and
+ * `neg` are the integer literal and its `2^63` marker; `bits` is the binary64
+ * (or binary32, zero-extended) pattern of a `Double`/`Float` literal.
+ */
+class Token {
+  kind: string;
+  lexeme: string;
+  line: int;
+  col: int;
+  intValue: int;
+  neg: bool;
+  bits: int;
+  parts: array;
+  doc: string;
+  docLine: int;
+  docCol: int;
+  fileDoc: string;
+  fileDocLine: int;
+  fileDocCol: int;
+  fileDocEndLine: int;
+
+  fn init(kind: string, lexeme: string, line: int, col: int) {
+    self.kind = kind;
+    self.lexeme = lexeme;
+    self.line = line;
+    self.col = col;
+    self.intValue = 0;
+    self.neg = false;
+    self.bits = 0;
+    self.parts = [];
+    self.doc = "";
+    self.docLine = 0;
+    self.docCol = 0;
+    self.fileDoc = "";
+    self.fileDocLine = 0;
+    self.fileDocCol = 0;
+    self.fileDocEndLine = 0;
+  }
+}
