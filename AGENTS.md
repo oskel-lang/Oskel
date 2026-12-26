@@ -521,8 +521,13 @@ what is not true rather than reporting it as a caveat:
   and freestanding rejection loops read their names from
   `namesOf<Family>()`, and `tests/check_builtin_catalogue.cmake` (CTest
   `builtin_catalogue`) verifies that the VM and the x86-64 backend implement
-  every name and the WebAssembly backend exactly `Core` + `Files` -- and that no
-  engine has a name the table does not declare.
+  every name, the WebAssembly backend exactly `Core` + `Files` and the arm64
+  backend `Core` + `Errno` except the pair its exception list names -- and that
+  no engine has a name the table does not declare. The arm64 names are read out
+  of the `plan.<x>Slot = slotFor("<name>")` lines of
+  `src/frontend/native/arm64_lower.cpp` plus its `kMathNames` table, so seeding
+  a builtin in the lowering is what puts it on the list; an exception that stops
+  being one fails the suite, the same discipline the VM-only list follows.
 - **The runtime's text has one owner: `include/native/messages.h`.** A runtime
   error is observable through `pcall`, so the three engines must word the same
   failure identically -- and the AOT wording must start with the VM's. The
@@ -2456,9 +2461,15 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   which truncated every `map`/`reduce` whose callback built a string (the loop
   state was overwritten), so it now saves the pair. `sort`/`sorted`/`sum` are
   lowered like every other method (§6 items 50 and 56, closed), as are the
-  type-tagged map *method* keys; what remains is the struct/callback/variadic
-  half of the extern thunk (item 30) and the quadratic bulk-string rendering
-  (item 70); the `-r` merge itself works -- `linkRelocatableMachO` re-emits
+  type-tagged map *method* keys. The `Core` builtin catalogue is bound too,
+  including `arch`, `memSize`, `clock`, `exit`, `write`, `eprint` and `input`
+  (the last one over a `read(2)` line reader, so a line arrives without its
+  newline and a partial line before the end of the input is the answer);
+  `random`/`seed` are the pair still missing (§6 item 75), and a `pcall`-caught
+  arity failure loses the `, got N` tail (§6 item 76). What remains of the
+  larger surface is the struct/callback/variadic half of the extern thunk
+  (item 30) and the quadratic bulk-string rendering (item 70); the `-r` merge
+  itself works -- `linkRelocatableMachO` re-emits
   each relocation with the type, the pcrel bit and the length the input
   carried, so a `BRANCH26`, a `PAGE21`/`PAGEOFF12` pair or an `UNSIGNED` word
   survives unchanged, and `testArm64Relocatable` links a merged object into an
@@ -2467,7 +2478,26 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   x86-64 parity list so its expectations are checked on every runner, and
   `arm64_runtime_test`'s execution half pins the builtins, the extern thunks
   and the container rendering (values and failure texts) on an Apple Silicon
-  host.
+  host. `random()`/`seed()` are lowered too, and the stream is the VM's draw for
+  draw (`oskel.build_arm64_linux_random` runs `tests/native_build_random.oskl`
+  under `qemu-aarch64`): `mt19937_64` is four helpers -- `oskel_random_seed`,
+  `oskel_random_twist`, `oskel_random_next` and the state getter -- plus the two
+  builtin bodies, and the state is the standard's `uint64_t[312]` and a cursor,
+  2504 bytes, so it is a C-heap block whose pointer is cached in the hidden
+  `$randomState` global, reserved only when the chunk reads one of the two names
+  (the allocator import is pushed only then, so every other image keeps its
+  table, its imports and its bytes). Two rules, each a fault first: `x22` is the
+  globals base and is never scratch, and the getter answers the *pointer* -- a
+  draw is the getter followed by `random_next`, and folding the two made every
+  draw read the same block, so the values repeated and `seed(n)` had no effect.
+  `udiv`/`msub` give `next() % span`, `mul` gives the low 64 bits the seeding and
+  the tempering need, and the 0-argument form is `(next() >> 11)` over 2^53
+  through `scvtf`/`fdiv`. An arity failure a `pcall` handler catches keeps its
+  `, got N` tail: `emitArityFail` builds the whole sentence on the catch path
+  (`strFromBuf`, `concat` and `intStr` over the `, got ` fragment, interned as an
+  `AotString` only for a program that can catch) and writes the tail itself on
+  the path that exits, so a builtin's guard, a method's and a user function's
+  prologue all report the count.
   `print`/`str` of an array or a map answers the whole text as one
   `AotString` from `oskel_repr`, so the two share it: a string is *quoted*
   inside a container (the VM's `repr` form) and bare at the top level

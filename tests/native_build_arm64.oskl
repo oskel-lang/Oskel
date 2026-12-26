@@ -481,6 +481,18 @@ print(nested.ok, type(nested.value), nested.value.ok, nested.value.error.message
 // process sink instead of a stale handler.
 let again = pcall(() => [1, 2, 3].length);
 print(again.ok, again.value);
+// An argument-count failure is a runtime error too, and the caught value carries
+// the count: the sink writes `, got N` itself, so a handler would otherwise see
+// only the fixed prefix (BACKLOG section 6 item 76).
+print(pcall(() => len()).error);
+print(pcall(() => len(1, 2)).error);
+print(pcall(() => exit(1, 2)).error);
+print(pcall(() => chr()).error);
+fn pcTwo(a: int, b: int): int {
+  return a + b;
+}
+let pcTwoRef = pcTwo;
+print(pcall(() => pcTwoRef(1)).error);
 
 // The bound-method surface: a fused call stays a direct call, and the four
 // receivers answer their whole vocabulary. A map method takes a type-tagged key
@@ -522,3 +534,18 @@ print("12 34".parseIntAtByte(3), "+7".parseIntAtByte(0), "0.5".parseDoubleAtByte
 // Host information builtins: the wall clock and the destination's OS name.
 print(type(time()), time() > 0);
 print(type(platform()), platform() == "macos" || platform() == "linux");
+
+// The host-information builtins the lowering binds as a group: the machine name,
+// the physical memory, the monotonic clock and the two stream writers. Every
+// answer differs per machine, so the fixture asserts the type and a property
+// that holds on any host rather than the value itself.
+print(type(arch()), len(arch()) > 0);
+print(type(memSize()), memSize() > 0);
+print(type(clock()), clock() >= 0.0);
+write(1, "write", "builtin");
+print("");
+print(type(eprint("to stderr")), "after eprint");
+// `exit()` carries the code it is given and stops the chunk, so it is the last
+// statement of the fixture; the harness compares the exit status with the VM's.
+exit(0);
+print("unreachable");
