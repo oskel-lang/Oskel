@@ -134,12 +134,16 @@ foreach(name IN LISTS arm64_names)
 endforeach()
 list(SORT arm64_declared)
 
-# The pair the arm64 backend does not bind yet, each named by the BACKLOG item
-# that says what unblocks it (docs/BACKLOG.md section 6). A name here is an
-# exception, so a stale one is an error below: the list may only shrink.
-set(arm64_pending "random;seed")
+# A name listed here is a builtin the destination is expected to answer and does
+# not, so the list is a hole and not a licence: a stale entry -- one the backend
+# started binding -- is an error below. It is empty now that `random`/`seed`
+# landed (BACKLOG section 6 item 75), and a regression that drops one fails here
+# by name instead of at run time on an Apple Silicon host.
+set(arm64_pending "")
 set(arm64_expected ${core} ${errno})
-list(REMOVE_ITEM arm64_expected ${arm64_pending})
+if(arm64_pending)
+  list(REMOVE_ITEM arm64_expected ${arm64_pending})
+endif()
 compare("the arm64 backend" arm64_expected arm64_declared)
 
 set(stale "")
@@ -166,4 +170,4 @@ message(STATUS
   "${catalogued_count} builtins catalogued (${core_count} core, ${files_count} files); "
   "the VM and the x86-64 backend implement all of them, the WebAssembly backend "
   "implements the ${wasm_count} core and file ones, and the arm64 backend the "
-  "core and errno ones except ${arm64_pending}")
+  "core and errno ones")

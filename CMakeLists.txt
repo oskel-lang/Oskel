@@ -2888,6 +2888,17 @@ if(BUILD_TESTING)
     # `input()` reads standard input, so it needs its own fixture and the line
     # file `native_build_input` already uses: the shared arm64 fixture would see
     # whatever stdin CTest happens to hand it.
+    # `random()`/`seed()`: the mt19937_64 stream must match the VM's draw for
+    # draw, so the x86-64 fixture is the input and only the target differs.
+    add_test(NAME oskel.build_arm64_linux_random
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_random"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_random.oskl"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     add_test(NAME oskel.build_arm64_linux_input
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_input"
