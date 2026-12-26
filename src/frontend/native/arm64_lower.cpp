@@ -15272,7 +15272,7 @@ RandomBytesCalls emitRandomBytesBuiltin(Encoder& e, const Runtime& rt, bool maco
     e.cbz(26, entropyDone);
     e.movReg(0, 27);
     e.movReg(1, 26);
-    e.movz(2, 0);  // flags = 0
+    e.movz(2, 0);                    // flags = 0
     calls.entropy = e.blExternal();  // getrandom
     e.cmpImm(0, 0);
     e.bCond(Encoder::Le, entropyFailed);
@@ -16702,8 +16702,9 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
         addStringMessage(e, blobs, "randomBytes() expects an integer count, got '");
     rt.randomBytesNegative =
         addMessage(e, blobs, native::messages::kRandomBytesNeedsANonNegativeCount);
-    rt.randomBytesCap = addMessage(e, blobs, std::string(native::messages::kRandomBytesCannotReturnMoreThan) +
-                                           " " + std::to_string(native::kMaxRandomBytes) + " bytes");
+    rt.randomBytesCap = addMessage(e, blobs,
+                                   std::string(native::messages::kRandomBytesCannotReturnMoreThan) +
+                                       " " + std::to_string(native::kMaxRandomBytes) + " bytes");
     rt.randomBytesEntropy =
         addMessage(e, blobs, native::messages::kRandomBytesNeedsAnEntropySource);
     randomBytesCalls = emitRandomBytesBuiltin(e, rt, targetPlatform == "macos");
@@ -16990,7 +16991,8 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
     externals.push_back(ExternalRef{clockCall, "clock_gettime", true, RelocKind::Branch26});
   if (globals.randomBytesSlot >= 0) {
     if (randomBytesCalls.malloc != 0)
-      externals.push_back(ExternalRef{randomBytesCalls.malloc, "malloc", true, RelocKind::Branch26});
+      externals.push_back(
+          ExternalRef{randomBytesCalls.malloc, "malloc", true, RelocKind::Branch26});
     if (randomBytesCalls.entropy != 0) {
       externals.push_back(ExternalRef{randomBytesCalls.entropy,
                                       targetPlatform == "macos" ? "arc4random_buf" : "getrandom",

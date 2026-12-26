@@ -401,7 +401,8 @@ struct AotRuntimeHandles {
    * it needs are otherwise dead weight -- and because bare metal, whose prelude
    * binds no entropy, never seeds it at all.
    */
-  CodeGen::Label randomBytesBuiltin;  // AotValue oskel_builtin_random_bytes(AotValue* args, long argc, AotClosure* self)
+  CodeGen::Label randomBytesBuiltin;  // AotValue oskel_builtin_random_bytes(AotValue* args, long
+                                      // argc, AotClosure* self)
   /**
    * `random()`/`seed()` (PHASE 7c.5b.6): the `mt19937_64` generator the hosted
    * engine uses, emitted in machine code so a native binary draws the same

@@ -206,7 +206,7 @@ int main() {
                        "kernel32.dll", "kernel32.dll", "kernel32.dll", "kernel32.dll",
                        "kernel32.dll", "kernel32.dll", "kernel32.dll", "kernel32.dll",
                        "kernel32.dll", "kernel32.dll", "kernel32.dll", "kernel32.dll",
-                       "kernel32.dll", "kernel32.dll", "msvcrt.dll", "advapi32.dll"};
+                       "kernel32.dll", "kernel32.dll", "msvcrt.dll",   "advapi32.dll"};
   static_assert(sizeof(expected) / sizeof(expected[0]) ==
                     static_cast<std::size_t>(PeImport::Count),
                 "every PeImport needs its name here");

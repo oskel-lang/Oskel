@@ -16582,10 +16582,10 @@ void emitMemSizeBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label memSiz
 // fills is a second, short-lived one. `rbx` holds the header across both
 // allocations, which is why the prelude's entropy helper must not touch it.
 void emitRandomBytesBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label alloc,
-                            CodeGen::Label fail, CodeGen::Label entropy,
-                            const DataBlob& msgArgc, const DataBlob& msgCountType,
-                            const DataBlob& msgNegative, const DataBlob& msgTooMany,
-                            const DataBlob& msgNoEntropy, const DataBlob& msgOom) {
+                            CodeGen::Label fail, CodeGen::Label entropy, const DataBlob& msgArgc,
+                            const DataBlob& msgCountType, const DataBlob& msgNegative,
+                            const DataBlob& msgTooMany, const DataBlob& msgNoEntropy,
+                            const DataBlob& msgOom) {
   constexpr std::int64_t kCount = -24;
   constexpr std::int64_t kBytes = -32;
   constexpr std::int64_t kIndex = -40;
@@ -26364,14 +26364,13 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     DataBlob msgRandomBytesArgc = addText(messages::kRandomBytesExpects1Argument);
     DataBlob msgRandomBytesType = addText(messages::kRandomBytesExpectsAnIntegerCount);
     DataBlob msgRandomBytesNegative = addText(messages::kRandomBytesNeedsANonNegativeCount);
-    DataBlob msgRandomBytesTooMany = addTextString(
-        std::string(messages::kRandomBytesCannotReturnMoreThan) + " " +
-        std::to_string(native::kMaxRandomBytes) + " bytes");
+    DataBlob msgRandomBytesTooMany =
+        addTextString(std::string(messages::kRandomBytesCannotReturnMoreThan) + " " +
+                      std::to_string(native::kMaxRandomBytes) + " bytes");
     DataBlob msgRandomBytesEntropy = addText(messages::kRandomBytesNeedsAnEntropySource);
-    emitRandomBytesBuiltin(cg, handles.randomBytesBuiltin, handles.alloc, fail,
-                           entry.entropy, msgRandomBytesArgc, msgRandomBytesType,
-                           msgRandomBytesNegative, msgRandomBytesTooMany,
-                           msgRandomBytesEntropy, msgOom);
+    emitRandomBytesBuiltin(cg, handles.randomBytesBuiltin, handles.alloc, fail, entry.entropy,
+                           msgRandomBytesArgc, msgRandomBytesType, msgRandomBytesNegative,
+                           msgRandomBytesTooMany, msgRandomBytesEntropy, msgOom);
   }
   // The explicit arena scope. Every target has a bump arena -- bare metal's is
   // the fixed `.bss` region -- so the pair is seeded unconditionally and needs
