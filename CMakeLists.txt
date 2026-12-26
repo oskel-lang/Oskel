@@ -2014,7 +2014,9 @@ if(BUILD_TESTING)
   # are the same, and the image is an x86-64 hosted binary that faulted
   # intermittently on the Intel macOS runner while rendering the whole tree
   # (BACKLOG §6 item 72), which made this test report a docs problem the docs
-  # did not have. `oskeldoc.end_to_end` is the image's own test.
+  # did not have. `oskeldoc.end_to_end` is the image's own test, and
+  # `oskeldoc.image_render` below is the witness this swap would otherwise
+  # remove.
   add_test(NAME std_docs
     COMMAND ${CMAKE_COMMAND}
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -2022,6 +2024,34 @@ if(BUILD_TESTING)
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/std-docs"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_std_docs.cmake"
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+  # The whole standard library rendered by the hosted image, repeated. Rendering
+  # it once is what `std_docs` used to do; the fault is intermittent, so one
+  # pass separates nothing, and without this test the image's only whole-tree
+  # render left the suite and a release could ship with the fault present and
+  # every job green (BACKLOG §6 item 72). Each pass also compares every page
+  # with `docs/std` -- the interpreter's output -- so it pins the byte-for-byte
+  # agreement the swap above relies on.
+  #
+  # `-DOSKEL_DOC_RENDER_REPEATS=<n>` (or `$OSKEL_DOC_RENDER_REPEATS`) raises the
+  # count for a measurement run. It is slow and the binary it runs is not
+  # instrumented, so both stress jobs skip it and the Release matrix, which is
+  # where the Intel macOS runner lives, is the one that gates.
+  set(OSKEL_DOC_RENDER_REPEATS 3 CACHE STRING
+    "Passes of the whole-tree oskeldoc image render")
+  add_test(NAME oskeldoc.image_render
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKELDOC_EXE=${oskeldoc_EXE}"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+      "-DREFERENCE=${CMAKE_CURRENT_SOURCE_DIR}/docs/std"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskeldoc-render"
+      "-DREPEATS=${OSKEL_DOC_RENDER_REPEATS}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskeldoc_render_case.cmake"
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  set_tests_properties(oskeldoc.image_render PROPERTIES
+    TIMEOUT 1800
+    LABELS "asan-slow;gc-stress-slow")
 
   add_test(NAME version_consistency_oskeldoc
     COMMAND ${CMAKE_COMMAND}
