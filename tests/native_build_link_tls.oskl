@@ -1,0 +1,19 @@
+// PHASE 10.2c: a helper object keeps its state in thread-local storage. The
+// loader copies `.tdata` out of the image (so the first read is 41, not 0),
+// zeroes the `.tbss` half (so the first read of that one is 0), and both live at
+// their own offset in the block, which is what the pair's sum proves. The VM
+// cannot resolve the symbols on its own, so `oskel.build_hosted_own_link_tls`
+// supplies the literal expected output.
+extern fn oskel_link_tls_read(): int;
+extern fn oskel_link_tls_bump(): int;
+extern fn oskel_link_tls_pair_sum(): int;
+extern fn oskel_link_tls_zero_value(): int;
+extern fn oskel_link_tls_zero_set(value: int): void;
+
+print("tdata " + str(oskel_link_tls_read()));
+print("pair " + str(oskel_link_tls_pair_sum()));
+print("bump " + str(oskel_link_tls_bump()));
+print("again " + str(oskel_link_tls_read()));
+print("tbss " + str(oskel_link_tls_zero_value()));
+oskel_link_tls_zero_set(5);
+print("after " + str(oskel_link_tls_zero_value()) + " " + str(oskel_link_tls_read()));

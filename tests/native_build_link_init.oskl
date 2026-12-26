@@ -1,0 +1,9 @@
+// PHASE 10.2c: a helper object carries a static constructor in `.init_array`
+// and a destructor in `.fini_array`. The loader must run the constructor before
+// the entry point, so `oskel_link_state_value()` answers 7 rather than 0, and
+// the destructor appends its line after this program's output. The VM cannot
+// resolve the symbols on its own, so `oskel.build_hosted_own_link_init`
+// supplies the literal expected output.
+extern "C" fn oskel_link_state_value(): int;
+
+print("init " + str(oskel_link_state_value()));
