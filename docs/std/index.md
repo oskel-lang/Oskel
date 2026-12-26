@@ -105,6 +105,7 @@
 - [std.internal.skia_window](std.internal.skia_window.md) — Internal: present a `std.ui` tree through Skia and SDL3.
 - [std.internal.sqlite_bindings](std.internal.sqlite_bindings.md)
 - [std.internal.tls](std.internal.tls.md) — Internal standard library: TLS over OpenSSL.
+- [std.internal.unicode_tables](std.internal.unicode_tables.md)
 - [std.internal.webview](std.internal.webview.md) — Internal standard library: the native page engine behind `std.ui.webview.WebView`.
 - [std.internal.webview_engine](std.internal.webview_engine.md) — Internal standard library: the reconciliation behind `std.ui.webview.WebView`, with no bridge in it.
 - [std.internal.webview_wire](std.internal.webview_wire.md) — Internal standard library: the binary channel between a program and the script in its `WebView`.
@@ -230,6 +231,7 @@
 - [std.ui.widgets.contracts](std.ui.widgets.contracts.md) — Widget contracts for `std.ui`.
 - [std.ui.widgets.internal](std.ui.widgets.internal.md) — Shared primitives and tree traversal for `std.ui`.
 - [std.ui.window](std.ui.window.md) — Public: run a `std.ui` tree in an SDL3 window, rendered by Skia.
+- [std.unicode](std.unicode.md) — Standard library: Unicode text segmentation and case mapping.
 - [std.url](std.url.md) — Standard library: URLs (RFC 3986).
 - [std.uuid](std.uuid.md) — Standard library: UUIDs.
 - [std.xml](std.xml.md) — Standard library: XML.

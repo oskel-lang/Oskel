@@ -156,10 +156,16 @@ engine rather than installed as tools:
 - `tools/backlog_dashboard` renders the priority table in `docs/BACKLOG.md`.
   CTest `backlog_dashboard` runs it with `--check`; `--write` rewrites the
   block.
-- `tools/gen_unicode_case` regenerates `include/unicode_case.h` and
-  `src/core/unicode_case.cpp` from the vendored Unicode Character Database
-  (`data/UnicodeData-15.1.0.txt` and `SpecialCasing-15.1.0.txt`). CTest
-  `unicode_case_tables` re-renders and compares.
+- `tools/gen_unicode_case` regenerates `include/unicode_case.h`,
+  `src/core/unicode_case.cpp` and `std/internal/unicode_tables.oskl` from the
+  vendored Unicode Character Database (`UnicodeData`, `SpecialCasing`,
+  `GraphemeBreakProperty`, `emoji-data`, `DerivedCoreProperties` and
+  `PropList`, all 15.1.0). The Oskel module carries the UAX #29 break classes
+  and casing properties, the canonical combining class and the full and
+  locale-specific mappings; `std.unicode` reads it. CTest
+  `unicode_case_tables` re-renders and compares, and `unicode_graphemes` /
+  `unicode_case_mapping` run the official GraphemeBreakTest and replay every
+  simple and unconditional special mapping.
 - `tools/prepare_ui_deps` builds the SDL3/Skia/OpenSSL bundle. It runs on the
   engine, and the bundle is what the engine's UI build needs, so
   `tools/prepare_ui_deps.cmake` is the command: it configures the tree, builds

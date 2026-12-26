@@ -9,6 +9,32 @@ may change between minor versions.
 
 ## [Unreleased]
 
+### Added
+- **`std.unicode`: grapheme clusters and full, locale-aware case mapping.**
+  The string methods count code points and apply the Unicode *simple* case
+  mapping, so an emoji ZWJ sequence splits under `reversed` and `"ß".upper()`
+  is `"ß"`. The new module implements the UAX #29 default extended grapheme
+  cluster boundaries (`graphemes`, `graphemeCount`, `graphemeAt`, `reverse`),
+  the full `SpecialCasing` mappings with the Greek final-sigma context
+  (`toUpper`, `toLower`) and the Turkish, Azerbaijani and Lithuanian rules
+  (`toUpperLocale`, `toLowerLocale`, with the BCP 47 tag's primary subtag
+  read). It is pure Oskel over the portable primitive surface, so the VM, an
+  AOT image and WebAssembly agree by construction. The data comes from the
+  vendored Unicode 15.1.0 UCD: `tools/gen_unicode_case` now also emits
+  `std/internal/unicode_tables.oskl` (break classes and the
+  Extended_Pictographic/InCB flags, casing properties, canonical combining
+  class and the full and locale mappings), and `unicode_case_tables` checks
+  all three files. The official `GraphemeBreakTest` runs as `unicode_graphemes`
+  (1187 cases) and `unicode_case_mapping` replays every simple and
+  unconditional special mapping (2927 code points).
+
+### Fixed
+- **A nullable return type stays tight under the formatter.** `fn f(): int? {`
+  was read as a ternary (`?` followed by an expression-start `{`), so the
+  formatter wrote `int ?` and left the ternary depth open: every following
+  parameter colon in the file took spaces (`fn g(x : array)`). The `?` before a
+  `{` is a type suffix now, and `tests/fmt` pins the shape.
+
 ### Changed
 - **A `WebView`'s sandbox is enforced instead of recorded.** `withSandbox(true)`
   was a field of the `webview` command that no backend read: the toolkit was

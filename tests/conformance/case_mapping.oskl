@@ -1,0 +1,131 @@
+// The full case mapping conformance check: for every code point the Unicode
+// Character Database gives a simple mapping, and every unconditional entry in
+// `SpecialCasing.txt`, `std.unicode.toUpper`/`toLower` must answer the full
+// mapping (the special expansion when there is one, the simple mapping
+// otherwise). The runner passes the two data files' paths as arguments.
+//
+// The conditional entries are not replayed here: they depend on context. The
+// Turkish, Azerbaijani, Lithuanian and final-sigma rules are pinned with their
+// contexts by `tests/native_build_unicode.oskl`.
+
+import std.fs;
+import std.unicode as u;
+
+if (len(args()) < 2) {
+  eprint("usage: case_mapping.oskl <UnicodeData.txt> <SpecialCasing.txt>");
+  exit(64);
+}
+
+let simpleUpper = {};
+let simpleLower = {};
+for line in fs.readLines(args()[0]) {
+  if (line == "" || line.startsWith("#")) {
+    continue;
+  }
+  let fields = line.split(";");
+  if (len(fields) < 14) {
+    continue;
+  }
+  let codePoint = int("0x" + fields[0].trim());
+  if (fields[12].trim() != "") {
+    simpleUpper[codePoint] = int("0x" + fields[12].trim());
+  }
+  if (fields[13].trim() != "") {
+    simpleLower[codePoint] = int("0x" + fields[13].trim());
+  }
+}
+
+let specialUpper = {};
+let specialLower = {};
+for line in fs.readLines(args()[1]) {
+  let body = line.split("#")[0].trim();
+  if (body == "") {
+    continue;
+  }
+  let fields = body.split(";");
+  if (len(fields) < 4) {
+    continue;
+  }
+  if (len(fields) > 4 && fields[4].trim() != "") {
+    continue;
+  }
+  let codePoint = int("0x" + fields[0].trim());
+  let lower = [];
+  for part in fields[1].trim().split(" ") {
+    if (part != "") {
+      lower.push(int("0x" + part));
+    }
+  }
+  let upper = [];
+  for part in fields[3].trim().split(" ") {
+    if (part != "") {
+      upper.push(int("0x" + part));
+    }
+  }
+  specialUpper[codePoint] = upper;
+  specialLower[codePoint] = lower;
+}
+
+let codePoints = [];
+let seen = {};
+for key in simpleUpper {
+  let codePoint = int(key);
+  if (seen[codePoint] == nil) {
+    seen[codePoint] = true;
+    codePoints.push(codePoint);
+  }
+}
+for key in simpleLower {
+  let codePoint = int(key);
+  if (seen[codePoint] == nil) {
+    seen[codePoint] = true;
+    codePoints.push(codePoint);
+  }
+}
+for key in specialUpper {
+  let codePoint = int(key);
+  if (seen[codePoint] == nil) {
+    seen[codePoint] = true;
+    codePoints.push(codePoint);
+  }
+}
+codePoints.sort((a: any, b: any) => a < b);
+
+fn render(mapping: array): string {
+  let parts = [];
+  for codePoint in mapping {
+    parts.push(chr(codePoint));
+  }
+  return parts.join("");
+}
+
+fn mappingOf(codePoint: int, special: map, simple: map): array {
+  if (special[codePoint] != nil) {
+    return special[codePoint];
+  }
+  if (simple[codePoint] != nil) {
+    return [simple[codePoint]];
+  }
+  return [codePoint];
+}
+
+var failures = 0;
+for codePoint in codePoints {
+  let text = chr(codePoint);
+  let upper = u.toUpper(text);
+  let lower = u.toLower(text);
+  let wantedUpper = render(mappingOf(codePoint, specialUpper, simpleUpper));
+  let wantedLower = render(mappingOf(codePoint, specialLower, simpleLower));
+  if (upper != wantedUpper) {
+    failures = failures + 1;
+    eprint("U+" + str(codePoint) + ": toUpper is " + repr(upper) + ", expected " + repr(wantedUpper));
+  }
+  if (lower != wantedLower) {
+    failures = failures + 1;
+    eprint("U+" + str(codePoint) + ": toLower is " + repr(lower) + ", expected " + repr(wantedLower));
+  }
+}
+print("Case mapping: " + str(len(codePoints)) + " code points, " + str(failures) + " failures");
+if (failures > 0) {
+  exit(1);
+}

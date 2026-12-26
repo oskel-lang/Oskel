@@ -1,0 +1,96 @@
+// Unicode text segmentation and case mapping: the VM/AOT/WebAssembly parity
+// fixture. Every value is printed and asserted, so the three engines must agree
+// byte for byte and a wrong answer fails on each of them.
+//
+// The cases are the UAX #29 shapes (CR LF, Hangul, prepend, spacing marks,
+// emoji ZWJ and modifier sequences, regional-indicator pairs, Indic conjuncts)
+// and the SpecialCasing shapes (full expansions, Greek final sigma, the Turkish
+// and Lithuanian rules). `tests/conformance/grapheme_break.oskl` runs the whole
+// GraphemeBreakTest file.
+
+import std.unicode as u;
+
+fn expect(name: string, actual: array, wanted: array): void {
+  print(name + " = " + str(actual));
+  assert(actual == wanted, name);
+}
+
+fn expectText(name: string, actual: string, wanted: string): void {
+  print(name + " = " + repr(actual));
+  assert(actual == wanted, name);
+}
+
+expect("graphemes.empty", u.graphemes(""), []);
+expect("graphemes.ascii", u.graphemes("abc"), ["a", "b", "c"]);
+expect("graphemes.mark", u.graphemes("a\u0301b"), ["a\u0301", "b"]);
+expect("graphemes.marks", u.graphemes("e\u0301\u0327"), ["e\u0301\u0327"]);
+expect("graphemes.crlf", u.graphemes("\r\n"), ["\r\n"]);
+expect("graphemes.controls", u.graphemes("a\rb\nc"), ["a", "\r", "b", "\n", "c"]);
+expect("graphemes.hangul", u.graphemes("\u1100\u1161\u11A8"), ["\u1100\u1161\u11A8"]);
+expect("graphemes.hangul-lv", u.graphemes("\uAC00\u11A8"), ["\uAC00\u11A8"]);
+expect("graphemes.prepend", u.graphemes("\u0600a"), ["\u0600a"]);
+expect("graphemes.spacing", u.graphemes("a\u0903b"), ["a\u0903", "b"]);
+expect("graphemes.family", u.graphemes("👨\u200D👩\u200D👧\u200D👦"),
+["👨\u200D👩\u200D👧\u200D👦"]);
+expect("graphemes.rainbow", u.graphemes("🏳\uFE0F\u200D🌈"),
+["🏳\uFE0F\u200D🌈"]);
+expect("graphemes.skin", u.graphemes("👍🏽"), ["👍🏽"]);
+expect("graphemes.flags", u.graphemes("🇺🇸🇨🇦🇯"),
+["🇺🇸", "🇨🇦", "🇯"]);
+expect("graphemes.indic", u.graphemes("\u0915\u094D\u0937"), ["\u0915\u094D\u0937"]);
+expect("graphemes.indic-extend", u.graphemes("\u0915\u0300\u094D\u0937"), ["\u0915\u0300\u094D\u0937"]);
+expect("graphemes.zwj-tail", u.graphemes("a\u200Db"), ["a\u200D", "b"]);
+expect("graphemes.keycap", u.graphemes("1\uFE0F\u20E3"), ["1\uFE0F\u20E3"]);
+
+print("count.empty = " + str(u.graphemeCount("")));
+print("count.mark = " + str(u.graphemeCount("a\u0301b")));
+print("count.family = " + str(u.graphemeCount("👨\u200D👩\u200D👧\u200D👦!")));
+assert(u.graphemeCount("") == 0, "count.empty");
+assert(u.graphemeCount("a\u0301b") == 2, "count.mark");
+assert(u.graphemeCount("👨\u200D👩\u200D👧\u200D👦!") == 2, "count.family");
+
+expectText("graphemeAt.first", u.graphemeAt("a\u0301b", 0), "a\u0301");
+expectText("graphemeAt.second", u.graphemeAt("a\u0301b", 1), "b");
+expectText("reverse.mark", u.reverse("a\u0301b"), "ba\u0301");
+expectText("reverse.family", u.reverse("👨\u200D👩\u200D👧\u200D👦!"),
+"!👨\u200D👩\u200D👧\u200D👦");
+expectText("reverse.empty", u.reverse(""), "");
+
+expectText("upper.sharp-s", u.toUpper("straße"), "STRASSE");
+expectText("upper.ligature", u.toUpper("ﬁnal"), "FINAL");
+expectText("upper.greek", u.toUpper("ΐ"), "Ι\u0308\u0301");
+expectText("upper.breve", u.toUpper("ǰ"), "J\u030C");
+expectText("upper.ascii", u.toUpper("Hello, World!"), "HELLO, WORLD!");
+expectText("lower.i-dot", u.toLower("İ"), "i\u0307");
+expectText("lower.sigma-end", u.toLower("ΟΔΟΣ"), "οδος");
+expectText("lower.sigma-alone", u.toLower("Σ"), "σ");
+expectText("lower.sigma-before-letter", u.toLower("ΟΣΑ"), "οσα");
+expectText("lower.sigma-double", u.toLower("ΣΣ"), "σς");
+expectText("lower.sigma-ignorable", u.toLower("ΟΣ\u0301"), "ος\u0301");
+expectText("lower.caron", u.toLower("Ǆ"), "ǆ");
+
+expectText("tr.lower-dotless", u.toLowerLocale("I", "tr"), "ı");
+expectText("tr.lower-i", u.toLowerLocale("İ", "tr"), "i");
+expectText("tr.upper-i", u.toUpperLocale("i", "tr"), "İ");
+expectText("tr.upper-dotless", u.toUpperLocale("ı", "tr"), "I");
+expectText("tr.word", u.toLowerLocale("DİYARBAKIR", "tr"), "diyarbakır");
+expectText("tr.after-i", u.toLowerLocale("I\u0307", "tr"), "i");
+expectText("az.lower", u.toLowerLocale("I", "az"), "ı");
+expectText("az.upper", u.toUpperLocale("i", "az"), "İ");
+expectText("lt.lower-accent", u.toLowerLocale("I\u0300", "lt"), "i\u0307\u0300");
+expectText("lt.lower-plain", u.toLowerLocale("I", "lt"), "i");
+expectText("lt.lower-precomposed", u.toLowerLocale("Ì", "lt"), "i\u0307\u0300");
+expectText("lt.upper-dot", u.toUpperLocale("i\u0307", "lt"), "I");
+expectText("locale.tag", u.toLowerLocale("I", "tr-TR"), "ı");
+expectText("locale.underscore", u.toLowerLocale("I", "tr_TR"), "ı");
+expectText("locale.case", u.toLowerLocale("I", "TR"), "ı");
+expectText("locale.unknown", u.toLowerLocale("I", "en"), "i");
+expectText("locale.empty", u.toLowerLocale("I", ""), "i");
+
+let failed = pcall(() => u.graphemeAt("ab", 5));
+print("graphemeAt.error = " + failed.error.message);
+assert(!failed.ok, "graphemeAt.error.ok");
+assert(failed.error.message == "std.unicode: grapheme index 5 out of range (length 2)", "graphemeAt.error.message");
+let negative = pcall(() => u.graphemeAt("ab", -1));
+print("graphemeAt.negative = " + negative.error.message);
+assert(negative.error.message == "std.unicode: grapheme index -1 out of range (length 2)", "graphemeAt.negative");

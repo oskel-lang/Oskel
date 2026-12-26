@@ -1,19 +1,34 @@
 /**
- * Generate `include/unicode_case.h` and `src/core/unicode_case.cpp`.
+ * Generate `include/unicode_case.h`, `src/core/unicode_case.cpp` and
+ * `std/internal/unicode_tables.oskl`.
  *
  * The simple case mapping (one code point -> one code point) of every Unicode
- * code point is compressed into constant-delta runs, so a lookup is a binary
- * search over a small table instead of a per-character branch. The source is
- * the Unicode Character Database (`data/UnicodeData-<version>.txt`, the simple
- * uppercase/lowercase fields); a mapping that expands to several code points
- * is left out and the character is returned unchanged. The two files under
- * `data/` are the Unicode Character Database for that version, vendored so a
- * regeneration needs no network:
- * `https://www.unicode.org/Public/15.1.0/ucd/UnicodeData.txt` and
- * `https://www.unicode.org/Public/15.1.0/ucd/SpecialCasing.txt`.
+ * code point is compressed into constant-delta runs for the C++ engine, so the
+ * `upper`/`lower` string methods look it up with a binary search instead of a
+ * per-character branch. The source is the Unicode Character Database
+ * (`data/UnicodeData-<version>.txt`, the simple uppercase/lowercase fields); a
+ * mapping that expands to several code points is left out and the character is
+ * returned unchanged.
+ *
+ * The Oskel module carries what the engine tables cannot: the UAX #29
+ * grapheme-cluster break class (with the Extended_Pictographic and
+ * Indic_Conjunct_Break flags), the casing properties the context rules test
+ * (`Cased`, `Case_Ignorable`, `Soft_Dotted`), the canonical combining class,
+ * and the full and locale-specific case mappings from `SpecialCasing.txt`.
+ * `std.unicode` reads it, so the module is portable and every engine agrees by
+ * construction.
+ *
+ * The files under `data/` are the Unicode Character Database for that version,
+ * vendored so a regeneration needs no network:
+ * `https://www.unicode.org/Public/15.1.0/ucd/UnicodeData.txt`,
+ * `https://www.unicode.org/Public/15.1.0/ucd/SpecialCasing.txt`,
+ * `https://www.unicode.org/Public/15.1.0/ucd/auxiliary/GraphemeBreakProperty.txt`,
+ * `https://www.unicode.org/Public/15.1.0/ucd/emoji/emoji-data.txt`,
+ * `https://www.unicode.org/Public/15.1.0/ucd/DerivedCoreProperties.txt` and
+ * `https://www.unicode.org/Public/15.1.0/ucd/PropList.txt`.
  *
  * Usage:
- *   gen_unicode_case            rewrite the header and the source
+ *   gen_unicode_case            rewrite the header, the source and the module
  *   gen_unicode_case --check    exit 1 when the committed files are stale
  */
 
@@ -24,6 +39,37 @@ import std.path as pathlib;
 const UNICODE_VERSION = "15.1.0";
 const DATA = "tools/gen_unicode_case/data/UnicodeData-" + UNICODE_VERSION + ".txt";
 const SPECIAL = "tools/gen_unicode_case/data/SpecialCasing-" + UNICODE_VERSION + ".txt";
+const GRAPHEME_DATA = "tools/gen_unicode_case/data/GraphemeBreakProperty-" + UNICODE_VERSION + ".txt";
+const EMOJI_DATA = "tools/gen_unicode_case/data/emoji-data-" + UNICODE_VERSION + ".txt";
+const CORE_DATA = "tools/gen_unicode_case/data/DerivedCoreProperties-" + UNICODE_VERSION + ".txt";
+const PROP_DATA = "tools/gen_unicode_case/data/PropList-" + UNICODE_VERSION + ".txt";
+
+// UAX #29 Grapheme_Cluster_Break values. The low byte of a grapheme table entry
+// is the class; the high bits below are the extra properties a rule tests.
+let GCB_CLASS = {
+  Other: 0,
+  CR: 1,
+  LF: 2,
+  Control: 3,
+  Extend: 4,
+  ZWJ: 5,
+  Regional_Indicator: 6,
+  Prepend: 7,
+  SpacingMark: 8,
+  L: 9,
+  V: 10,
+  T: 11,
+  LV: 12,
+  LVT: 13,
+};
+const GRAPHEME_EXTENDED_PICTOGRAPHIC = 0x100;
+let INCB_VALUE = {Consonant: 0x200, Linker: 0x400, Extend: 0x800};
+
+// The casing properties behind Table 3-17's context rules. `Cased`,
+// `Case_Ignorable` and `Soft_Dotted` are disjoint flags of one table.
+const PROPERTY_CASED = 1;
+const PROPERTY_CASE_IGNORABLE = 2;
+const PROPERTY_SOFT_DOTTED = 4;
 
 fn _root(): string {
   var candidate = dir.abspath(dir.currentDir());
@@ -260,20 +306,486 @@ uint32_t toLowerCodePoint(uint32_t codePoint) {
 ";
 }
 
+/** The `first`/`last` of one UCD line, which may spell a range. */
+fn _rangeOf(text: string): map {
+  let value = text.trim();
+  if (value.contains("..")) {
+    let parts = value.split("..");
+    return {first: int("0x" + parts[0]), last: int("0x" + parts[1])};
+  }
+  let codePoint = int("0x" + value);
+  return {first: codePoint, last: codePoint};
+}
+
+/**
+ * One record per data line: its code-point range plus the `;`-separated fields
+ * after it, with the comment stripped. Field 0 is therefore the property name
+ * on a `Property; Value` line.
+ */
+fn _records(path: string): array {
+  let root = _root();
+  let out = [];
+  for line in fs.readLines(pathlib.join(root, path)) {
+    let body = line.split("#")[0].trim();
+    if (body == "") {
+      continue;
+    }
+    let fields = body.split(";");
+    let range = _rangeOf(fields[0]);
+    let names = [];
+    var i = 1;
+    while (i < len(fields)) {
+      names.push(fields[i].trim());
+      i = i + 1;
+    }
+    out.push({first: range.first, last: range.last, fields: names});
+  }
+  return out;
+}
+
+fn _appendRange(out: array, first: int, last: int, value: int): void {
+  if (len(out) > 0 && out[len(out) - 1].value == value && out[len(out) - 1].last + 1 == first) {
+    out[len(out) - 1] = {first: out[len(out) - 1].first, last: last, value: value};
+  } else {
+    out.push({first: first, last: last, value: value});
+  }
+}
+
+/**
+ * Merge property ranges into one contiguous table over `0..0x10FFFF`. Values
+ * are bit masks, so two overlapping properties (a grapheme class and the
+ * Extended_Pictographic flag) combine with `|`; the mask removal is why an
+ * adjacent run of the same value keeps it instead of cancelling it.
+ */
+fn _combine(raw: array): array {
+  let events = [];
+  for range in raw {
+    events.push({at: range.first, delta: range.value, add: true});
+    events.push({at: range.last + 1, delta: range.value, add: false});
+  }
+  events.sort((a: any, b: any) => a.at < b.at);
+  let merged = [];
+  var value = 0;
+  var position = 0;
+  var i = 0;
+  while (i < len(events)) {
+    let at = events[i].at;
+    if (at > position) {
+      _appendRange(merged, position, at - 1, value);
+      position = at;
+    }
+    var addMask = 0;
+    var removeMask = 0;
+    while (i < len(events) && events[i].at == at) {
+      if (events[i].add) {
+        addMask = addMask | events[i].delta;
+      } else {
+        removeMask = removeMask | events[i].delta;
+      }
+      i = i + 1;
+    }
+    value = (value & (0xFFFF ^ removeMask)) | addMask;
+  }
+  if (position <= 0x10FFFF) {
+    _appendRange(merged, position, 0x10FFFF, value);
+  }
+  return merged;
+}
+
+/** The UAX #29 break class plus the Extended_Pictographic and InCB flags. */
+fn _graphemeRanges(): array {
+  let raw = [];
+  for record in _records(GRAPHEME_DATA) {
+    raw.push({first: record.first, last: record.last, value: GCB_CLASS[record.fields[0]]});
+  }
+  for record in _records(EMOJI_DATA) {
+    if (record.fields[0] == "Extended_Pictographic") {
+      raw.push({first: record.first, last: record.last, value: GRAPHEME_EXTENDED_PICTOGRAPHIC});
+    }
+  }
+  for record in _records(CORE_DATA) {
+    if (record.fields[0] == "InCB" && record.fields[1] != "None") {
+      raw.push({first: record.first, last: record.last, value: INCB_VALUE[record.fields[1]]});
+    }
+  }
+  return _combine(raw);
+}
+
+/** `Cased`, `Case_Ignorable` and `Soft_Dotted` as one flag table. */
+fn _propertyRanges(): array {
+  let raw = [];
+  for record in _records(CORE_DATA) {
+    if (record.fields[0] == "Cased") {
+      raw.push({first: record.first, last: record.last, value: PROPERTY_CASED});
+    } else if (record.fields[0] == "Case_Ignorable") {
+      raw.push({first: record.first, last: record.last, value: PROPERTY_CASE_IGNORABLE});
+    }
+  }
+  for record in _records(PROP_DATA) {
+    if (record.fields[0] == "Soft_Dotted") {
+      raw.push({first: record.first, last: record.last, value: PROPERTY_SOFT_DOTTED});
+    }
+  }
+  return _combine(raw);
+}
+
+/** The canonical combining classes UnicodeData spells, as one flag-free table. */
+fn _combiningRanges(): array {
+  let root = _root();
+  let raw = [];
+  for line in fs.readLines(pathlib.join(root, DATA)) {
+    if (line == "" || line.startsWith("#")) {
+      continue;
+    }
+    let fields = line.split(";");
+    if (len(fields) < 4) {
+      continue;
+    }
+    let combining = int(fields[3].trim());
+    if (combining == 0) {
+      continue;
+    }
+    let codePoint = int("0x" + fields[0].trim());
+    raw.push({first: codePoint, last: codePoint, value: combining});
+  }
+  return _combine(raw);
+}
+
+/** A sorted `first` table and its parallel `value` table, as Oskel consts. */
+fn _rangeTables(firstName: string, valueName: string, ranges: array): string {
+  let firsts = [];
+  let values = [];
+  for range in ranges {
+    firsts.push("0x${_hex(range.first, 4)}");
+    values.push("0x${_hex(range.value, 1)}");
+  }
+  return "let ${firstName} = [${firsts.join(", ")}];\nlet ${valueName} = [${values.join(", ")}];";
+}
+
+/** One `[codePoint, [mapping...]]` entry per full mapping, sorted by code point. */
+fn _mappingTable(name: string, mappings: map): string {
+  let codes = [];
+  for key in mappings {
+    codes.push(int(key));
+  }
+  codes.sort((a: any, b: any) => a < b);
+  let entries = [];
+  for code in codes {
+    let parts = [];
+    for mapped in mappings[code] {
+      parts.push("0x${_hex(mapped, 1)}");
+    }
+    entries.push("[0x${_hex(code, 4)}, [${parts.join(", ")}]]");
+  }
+  return "let ${name} = [${entries.join(", ")}];";
+}
+
+fn _quoted(text: string): string {
+  return "\"" + text + "\"";
+}
+
+/** `[locale, condition, codePoint, [mapping...]]` rules, in SpecialCasing order. */
+fn _localeTable(name: string, rules: array): string {
+  let entries = [];
+  for rule in rules {
+    let parts = [];
+    for mapped in rule.mapping {
+      parts.push("0x${_hex(mapped, 1)}");
+    }
+    entries.push("[${_quoted(rule.locale)}, ${_quoted(rule.condition)}, 0x${_hex(rule.code, 4)}, [${parts.join(", ")}]]");
+  }
+  return "let ${name} = [\n${entries.join(",\n")},\n];";
+}
+
+/** The context rules `std.unicode` implements (Unicode Standard Table 3-17). */
+fn _knownCondition(name: string): bool {
+  return name == "Final_Sigma" || name == "After_Soft_Dotted" || name == "After_I"
+  || name == "More_Above" || name == "Not_Before_Dot";
+}
+
+/** The full and locale-specific mappings, read from SpecialCasing with context. */
+fn _caseMappings(): map {
+  let simpleUpper = {};
+  let simpleLower = {};
+  let root = _root();
+  for line in fs.readLines(pathlib.join(root, DATA)) {
+    if (line == "" || line.startsWith("#")) {
+      continue;
+    }
+    let fields = line.split(";");
+    if (len(fields) < 14) {
+      continue;
+    }
+    let code = int("0x" + fields[0].trim());
+    if (fields[12].trim() != "") {
+      simpleUpper[code] = int("0x" + fields[12].trim());
+    }
+    if (fields[13].trim() != "") {
+      simpleLower[code] = int("0x" + fields[13].trim());
+    }
+  }
+  let records = [];
+  for line in fs.readLines(pathlib.join(root, SPECIAL)) {
+    let body = line.split("#")[0].trim();
+    if (body == "") {
+      continue;
+    }
+    let fields = body.split(";");
+    if (len(fields) < 4) {
+      continue;
+    }
+    let lower = [];
+    for part in fields[1].trim().split(" ") {
+      if (part != "") {
+        lower.push(int("0x" + part));
+      }
+    }
+    let upper = [];
+    for part in fields[3].trim().split(" ") {
+      if (part != "") {
+        upper.push(int("0x" + part));
+      }
+    }
+    let conditions = [];
+    if (len(fields) > 4) {
+      for part in fields[4].trim().split(" ") {
+        if (part != "") {
+          conditions.push(part);
+        }
+      }
+    }
+    records.push({code: int("0x" + fields[0].trim()), lower: lower, upper: upper, conditions: conditions});
+  }
+  let fullUpper = {};
+  let fullLower = {};
+  for record in records {
+    if (len(record.conditions) == 0) {
+      if (len(record.upper) > 0 && !(len(record.upper) == 1 && record.upper[0] == record.code)) {
+        fullUpper[record.code] = record.upper;
+      }
+      if (len(record.lower) > 0 && !(len(record.lower) == 1 && record.lower[0] == record.code)) {
+        fullLower[record.code] = record.lower;
+      }
+    }
+  }
+  let localeLower = [];
+  let localeUpper = [];
+  for record in records {
+    let locales = [];
+    var condition = "";
+    for token in record.conditions {
+      if (token == "tr" || token == "az" || token == "lt") {
+        locales.push(token);
+      } else {
+        if (condition != "") {
+          panic("gen_unicode_case: more than one context in a SpecialCasing condition");
+        }
+        condition = token;
+      }
+    }
+    if (condition != "" && !_knownCondition(condition)) {
+      panic("gen_unicode_case: unsupported casing condition '" + condition + "'");
+    }
+    if (len(locales) == 0) {
+      continue;
+    }
+    let defaultLower = _defaultMapping(record.code, fullLower, simpleLower);
+    let defaultUpper = _defaultMapping(record.code, fullUpper, simpleUpper);
+    for locale in locales {
+      if (!_sameMapping(record.lower, defaultLower)) {
+        localeLower.push({locale: locale, condition: condition, code: record.code, mapping: record.lower});
+      }
+      if (!_sameMapping(record.upper, defaultUpper)) {
+        localeUpper.push({locale: locale, condition: condition, code: record.code, mapping: record.upper});
+      }
+    }
+  }
+  return {
+    fullUpper: fullUpper,
+    fullLower: fullLower,
+    localeLower: localeLower,
+    localeUpper: localeUpper,
+  };
+}
+
+/** The mapping a code point takes with no locale and no context. */
+fn _defaultMapping(code: int, full: map, simple: map): array {
+  if (full[code] != nil) {
+    return full[code];
+  }
+  if (simple[code] != nil) {
+    return [simple[code]];
+  }
+  return [code];
+}
+
+fn _sameMapping(left: array, right: array): bool {
+  if (len(left) != len(right)) {
+    return false;
+  }
+  var i = 0;
+  while (i < len(left)) {
+    if (left[i] != right[i]) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn _tablesModule(): string {
+  let grapheme = _graphemeRanges();
+  let property = _propertyRanges();
+  let combining = _combiningRanges();
+  let mappings = _caseMappings();
+  let graphemeTables = _rangeTables("GRAPHEME_FIRST", "GRAPHEME_VALUE", grapheme);
+  let propertyTables = _rangeTables("PROPERTY_FIRST", "PROPERTY_VALUE", property);
+  let combiningTables = _rangeTables("COMBINING_FIRST", "COMBINING_VALUE", combining);
+  let fullUpper = _mappingTable("FULL_UPPER", mappings.fullUpper);
+  let fullLower = _mappingTable("FULL_LOWER", mappings.fullLower);
+  let localeLower = _localeTable("LOCALE_LOWER", mappings.localeLower);
+  let localeUpper = _localeTable("LOCALE_UPPER", mappings.localeUpper);
+  return "// Generated by tools/gen_unicode_case from Unicode ${UNICODE_VERSION}.
+// Do not edit by hand; regenerate the table instead.
+//
+// The data behind `std.unicode`: the UAX #29 grapheme-cluster break class (with
+// the Extended_Pictographic and Indic_Conjunct_Break flags), the casing
+// properties the context rules test, the canonical combining class, and the
+// full and locale-specific case mappings. `src/core/unicode_case.cpp` keeps the
+// simple mapping the `upper`/`lower` string methods use; this module carries
+// the parts a program needs to see, so the VM, an AOT image and WebAssembly all
+// read one source.
+
+const UNICODE_VERSION = \"${UNICODE_VERSION}\";
+
+// UAX #29 Grapheme_Cluster_Break values. The low byte of a grapheme entry is
+// the class; the high bits are the properties the rules also test.
+const GCB_OTHER = 0;
+const GCB_CR = 1;
+const GCB_LF = 2;
+const GCB_CONTROL = 3;
+const GCB_EXTEND = 4;
+const GCB_ZWJ = 5;
+const GCB_REGIONAL_INDICATOR = 6;
+const GCB_PREPEND = 7;
+const GCB_SPACING_MARK = 8;
+const GCB_L = 9;
+const GCB_V = 10;
+const GCB_T = 11;
+const GCB_LV = 12;
+const GCB_LVT = 13;
+const GRAPHEME_EXTENDED_PICTOGRAPHIC = 0x${_hex(GRAPHEME_EXTENDED_PICTOGRAPHIC, 1)};
+const GRAPHEME_INCB_CONSONANT = 0x${_hex(INCB_VALUE.Consonant, 1)};
+const GRAPHEME_INCB_LINKER = 0x${_hex(INCB_VALUE.Linker, 1)};
+const GRAPHEME_INCB_EXTEND = 0x${_hex(INCB_VALUE.Extend, 1)};
+
+// Casing properties (Unicode Standard Table 3-17).
+const PROPERTY_CASED = 0x${_hex(PROPERTY_CASED, 1)};
+const PROPERTY_CASE_IGNORABLE = 0x${_hex(PROPERTY_CASE_IGNORABLE, 1)};
+const PROPERTY_SOFT_DOTTED = 0x${_hex(PROPERTY_SOFT_DOTTED, 1)};
+
+${graphemeTables}
+
+${propertyTables}
+
+${combiningTables}
+
+/**
+ * The value of the contiguous table whose `firsts[0]` is 0: the last entry
+ * whose first code point is at or before `codePoint`.
+ */
+fn _lookup(firsts: array, values: array, codePoint: int): int {
+  var low = 0;
+  var high = len(firsts);
+  while (low + 1 < high) {
+    let mid = low + (high - low) / 2;
+    if (firsts[mid] <= codePoint) {
+      low = mid;
+    } else {
+      high = mid;
+    }
+  }
+  return values[low];
+}
+
+/** The UAX #29 break class plus the Extended_Pictographic and InCB flags. */
+@MustUse
+fn graphemeValue(codePoint: int): int {
+  return _lookup(GRAPHEME_FIRST, GRAPHEME_VALUE, codePoint);
+}
+
+/** The `Cased`, `Case_Ignorable` and `Soft_Dotted` flags of `codePoint`. */
+@MustUse
+fn propertyFlags(codePoint: int): int {
+  return _lookup(PROPERTY_FIRST, PROPERTY_VALUE, codePoint);
+}
+
+/** The canonical combining class of `codePoint` (0 for every starter). */
+@MustUse
+fn combiningClass(codePoint: int): int {
+  return _lookup(COMBINING_FIRST, COMBINING_VALUE, codePoint);
+}
+
+${fullUpper}
+
+${fullLower}
+
+/** The full uppercase expansion of `codePoint`, or `nil` when there is none. */
+@MustUse
+fn fullUpper(codePoint: int): array? {
+  return _mappingFor(FULL_UPPER, codePoint);
+}
+
+/** The full lowercase expansion of `codePoint`, or `nil` when there is none. */
+@MustUse
+fn fullLower(codePoint: int): array? {
+  return _mappingFor(FULL_LOWER, codePoint);
+}
+
+fn _mappingFor(table: array, codePoint: int): array? {
+  var low = 0;
+  var high = len(table);
+  while (low < high) {
+    let mid = low + (high - low) / 2;
+    let code = table[mid][0];
+    if (codePoint < code) {
+      high = mid;
+    } else if (codePoint > code) {
+      low = mid + 1;
+    } else {
+      return table[mid][1];
+    }
+  }
+  return nil;
+}
+
+// Locale-specific rules from SpecialCasing, `[locale, condition, code, mapping]`.
+// The condition is evaluated by `std.unicode` against the original string, and
+// an empty mapping means the character is removed (Lithuanian's dot above).
+${localeLower}
+
+${localeUpper}
+";
+}
+
 let upper = _runs(_pairs(true));
 let lower = _runs(_pairs(false));
 let root = _root();
 let header = _header();
 let source = _source(upper, lower);
+let tables = _tablesModule();
 if (len(args()) > 0 && args()[0] == "--check") {
   let headerPath = pathlib.join(root, "include/unicode_case.h");
   let sourcePath = pathlib.join(root, "src/core/unicode_case.cpp");
-  if (fs.readText(headerPath) != header || fs.readText(sourcePath) != source) {
-    eprint("gen_unicode_case: include/unicode_case.h or src/core/unicode_case.cpp is stale");
+  let tablesPath = pathlib.join(root, "std/internal/unicode_tables.oskl");
+  if (fs.readText(headerPath) != header || fs.readText(sourcePath) != source
+  || fs.readText(tablesPath) != tables) {
+    eprint("gen_unicode_case: include/unicode_case.h, src/core/unicode_case.cpp or std/internal/unicode_tables.oskl is stale");
     exit(1);
   }
 } else {
   fs.writeText(pathlib.join(root, "include/unicode_case.h"), header);
   fs.writeText(pathlib.join(root, "src/core/unicode_case.cpp"), source);
+  fs.writeText(pathlib.join(root, "std/internal/unicode_tables.oskl"), tables);
 }
 print("Unicode ${UNICODE_VERSION}: ${len(upper)} upper runs, ${len(lower)} lower runs");
