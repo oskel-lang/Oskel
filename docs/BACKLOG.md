@@ -26,8 +26,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 8 | 8 | 1 | 56 | 17 |
-| 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 8 | 8 | 1 | 58 | 17 |
+| 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 24 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 2 | 5 | 2 | 7 |
 | 10 | Errors and diagnostics (`src/core/errors.h`, `src/frontend/diagnostic.cpp`) | 0 | 0 | 1 | 0 | 5 | 1 |
@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
-| 20 | Tooling and project | 0 | 0 | 6 | 1 | 34 | 7 |
-| | **Total** | **0** | **9** | **29** | **15** | **231** | **53** |
+| 20 | Tooling and project | 0 | 0 | 5 | 1 | 34 | 6 |
+| | **Total** | **0** | **9** | **28** | **15** | **235** | **52** |
 
 <!-- backlog-dashboard:end -->
 
@@ -126,16 +126,32 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 ## 6. AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`)
 
-30. **[P1]** The own linker (PHASE 10.1/10.2/10.2b) closes one or more x86-64
-    Linux objects (and System V/GNU `ar` archives) into a dynamic ELF, and `-r`
-    combines them into a new `ET_REL`. It loads `.text*`, `.rodata*`, `.data*`
-    and `.bss*` and supports `R_X86_64_64/32/32S/PLT32/PC32/GOTPCREL*`.
-    Remaining gaps: TLS (`.tdata`/`.tbss`), C++ runtime sections
-    (`.init_array`/`.fini_array`/`.gcc_except_table`) and a copy relocation for
-    an undefined data symbol referenced with `PC32` (a C object normally
-    resolves that to its own definition; `stdout`-style libc data would need
-    it). `.eh_frame`/`.note.*`/`.comment` are ignored (not loaded). Thin
-    archives are rejected; only regular System V/GNU `ar` archives are read.
+30. **[P1]** The own linker (PHASE 10.1/10.2/10.2b/10.2c/10.2d) closes one or more
+    x86-64 Linux objects (and System V/GNU `ar` archives) into a dynamic ELF,
+    and `-r` combines them into a new `ET_REL`. It loads `.text*`, `.rodata*`,
+    `.data*`, `.bss*`, `.init_array`, `.fini_array`, `.tdata` and `.tbss` and
+    supports `R_X86_64_64/32/32S/PLT32/PC32/GOTPCREL*` and
+    `R_X86_64_TPOFF32/TPOFF64`. A C++ object links: the two arrays travel with
+    `DT_INIT_ARRAY`/`DT_FINI_ARRAY` (and their `SZ` tags) through both the
+    executable and the `-r` link, an undefined data symbol
+    (`stdout`, `environ`) referenced with `PC32` gets a copy relocation --
+    the executable defines it in `.bss` and the loader fills it with
+    `R_X86_64_COPY`, while an undefined *function* takes a PLT entry whatever
+    the reference form is -- and a `__thread` variable's block is described by
+    `PT_TLS`: every `.tdata` then every `.tbss`, with the offsets written into
+    the `%fs:` displacements and carried unchanged through `-r`.
+    Remaining gaps, and what unblocks each. Only the **local-exec** TLS model is
+    expressible, so an object built `-fPIC` (general-dynamic, an
+    `__tls_get_addr` call through `TLSGD`/`GOTTPOFF`) and an absolute reference
+    to a thread-local symbol are refused by name; the dynamic model needs
+    `DT_TLSDESC`/`__tls_get_addr` in the image and a `-fPIC` build of the
+    program. `.gcc_except_table` is only useful together with `-fexceptions`,
+    which needs `.eh_frame` loaded, a generated `.eh_frame_hdr` named by
+    `PT_GNU_EH_FRAME` (`ld` builds the binary-search table from the FDE list)
+    and the personality routine from `--link-lib stdc++`; the image has no
+    unwind path today. `.eh_frame`/`.note.*`/`.comment` are ignored
+    (not loaded); a symbol defined there is reported by name. Thin archives are
+    rejected; only regular System V/GNU `ar` archives are read.
     The macOS Mach-O / Windows PE containers are PHASE 10.3. The image is
     non-PIE (fixed `0x400000`), so PIE/ASLR is later work. The hash is SysV
     `.hash`, not `.gnu.hash` (glibc accepts both). `--link-lib` needs the dev

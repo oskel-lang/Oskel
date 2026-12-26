@@ -146,20 +146,26 @@ reports an undefined name with exit 65. A library's `DT_SONAME` becomes its
 
 Supported relocations: `R_X86_64_64`, `R_X86_64_32`, `R_X86_64_32S`,
 `R_X86_64_PLT32`, `R_X86_64_PC32`, `R_X86_64_GOTPCREL`, `R_X86_64_GOTPCRELX`
-and `R_X86_64_REX_GOTPCRELX`. `PLT32` goes to a PLT entry and `PC32` to a
-`R_X86_64_GLOB_DAT` GOT slot; a `GOTPCREL` reference to a defined symbol gets a
-local GOT slot filled at link time, one to an undefined symbol uses the dynamic
-GOT.
+and `R_X86_64_REX_GOTPCRELX`. An undefined symbol is resolved by its kind: a
+function takes a PLT entry whatever form the reference has (`PLT32` *and*
+`PC32`/absolute, since in a non-PIE image the function's address is its stub),
+and a data symbol gets a copy relocation -- the executable defines it in
+`.bss` and the loader fills it through `R_X86_64_COPY`. A `GOTPCREL` reference
+to a defined symbol gets a local GOT slot filled at link time, one to an
+undefined symbol uses the dynamic GOT.
 
 `parseObject` merges every `.text*`/`.rodata*`/`.data*`/`.bss*` section (so
 GCC's `.text.unlikely`, `.rodata.str1.1` and `.data.rel.ro` land in the right
 output section) and reads `.rela.data`/`.rela.rodata`. A relocation may name a
 `STT_SECTION` symbol, which is how a string literal or pointer table refers to
-`.rodata`; the section offset and the addend are combined. `.data`/`.bss` join
-the RW `PT_LOAD` (`p_filesz` ends before `.bss`, `p_memsz` covers it). `.tbss`/
-`.tdata`, `.init_array`/`.fini_array`, `.gcc_except_table` and `.eh_frame` are
-ignored (TLS and the C++ runtime are not supported); a symbol defined there is
-reported by name.
+`.rodata`; the section offset, the owning object's per-kind offset and the
+addend are combined. `.data`/`.bss`/`.init_array`/`.fini_array` join the RW
+`PT_LOAD` (`p_filesz` ends before `.bss`, `p_memsz` covers it), and the two
+arrays are named by `DT_INIT_ARRAY`/`DT_FINI_ARRAY` (plus their `SZ` tags), so
+a C++ object's static constructors run before the entry point and its
+destructors after the program returns. `.tbss`/`.tdata` and
+`.gcc_except_table` are ignored (TLS and C++ exceptions are not supported);
+`.eh_frame` is not loaded; a symbol defined there is reported by name.
 
 ## PE32+ (Windows)
 
@@ -270,8 +276,11 @@ lowering/link messages and never writes a mis-compiled binary.
 
 - A runnable image is x86-64 only; the arm64 container is structural until the
   arm64 emitter lands.
-- TLS and the C++ runtime are not supported on ELF; a symbol defined in an
-  ignored section is reported by name.
+- TLS and C++ exceptions are not supported on ELF: `.tdata`/`.tbss` and
+  `.gcc_except_table` are ignored, and a symbol defined in an ignored section
+  is reported by name. A C++ object whose constructors and destructors travel
+  in `.init_array`/`.fini_array` does link, and a libc data symbol it reads
+  (`stdout`, `environ`) is satisfied by a copy relocation.
 - The Mach-O executable link takes one object (use `-r` to combine several).
 - Writable data is emitted for every x86-64 object and placed by every linker:
   ELF `.data` in the RW `PT_LOAD`, COFF `.data` in a writable PE section,

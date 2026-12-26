@@ -2982,6 +2982,30 @@ if(BUILD_TESTING)
         "-DOSKEL_BUILD_MODE=hosted"
         "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    # `input()` reads standard input, so it needs its own fixture and the line
+    # file `native_build_input` already uses: the shared arm64 fixture would see
+    # whatever stdin CTest happens to hand it.
+    # `random()`/`seed()`: the mt19937_64 stream must match the VM's draw for
+    # draw, so the x86-64 fixture is the input and only the target differs.
+    add_test(NAME oskel.build_arm64_linux_random
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_random"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_random.oskl"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    add_test(NAME oskel.build_arm64_linux_input
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_input"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_input.oskl"
+        "-DOSKEL_STDIN=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_input.stdin"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
   endif()
   # The register discipline is checked on the object, not on the output: the
   # host libc decides whether a scratch register survives a call, so a fixture
@@ -4003,6 +4027,52 @@ if(BUILD_TESTING)
           "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_link_data.oskl"
           "-DOSKEL_HELPER_OBJECT=$<TARGET_OBJECTS:oskel_link_data_pic_helper>"
           "-DOSKEL_EXPECTED_OUTPUT=data ok 8 9 0 alpha beta"
+          "-DOSKEL_AR=${OSKEL_AR}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_own_multi.cmake")
+      # PHASE 10.2c: `.init_array`/`.fini_array` and a copy relocation. The
+      # helper's constructor sets a variable the program reads (so a link that
+      # drops the array prints 0) and its destructor writes a line through
+      # `stdout`, which is a libc *data* symbol and therefore exercises the
+      # copy relocation the non-PIE image needs.
+      add_library(oskel_link_init_helper OBJECT
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/link_init_helper.cpp")
+      set_target_properties(oskel_link_init_helper PROPERTIES
+        POSITION_INDEPENDENT_CODE OFF)
+      target_compile_options(oskel_link_init_helper PRIVATE -fno-pie)
+      if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+        target_compile_options(oskel_link_init_helper PRIVATE -fno-sanitize=all)
+      endif()
+      add_test(NAME oskel.build_hosted_own_link_init
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_own_link_init"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+          "-DOSKELD_EXE=$<TARGET_FILE:oskelld>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_link_init.oskl"
+          "-DOSKEL_HELPER_OBJECT=$<TARGET_OBJECTS:oskel_link_init_helper>"
+          "-DOSKEL_EXPECTED_OUTPUT=init 7\\nfini"
+          "-DOSKEL_AR=${OSKEL_AR}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_own_multi.cmake")
+      # PHASE 10.2c: the thread-local block. `PT_TLS` tells the loader what to
+      # copy and how far the block extends below the thread pointer, and the
+      # helper's variables live at three different offsets inside it.
+      add_library(oskel_link_tls_helper OBJECT
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/link_tls_helper.cpp")
+      set_target_properties(oskel_link_tls_helper PROPERTIES
+        POSITION_INDEPENDENT_CODE OFF)
+      target_compile_options(oskel_link_tls_helper PRIVATE -fno-pie)
+      if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+        target_compile_options(oskel_link_tls_helper PRIVATE -fno-sanitize=all)
+      endif()
+      add_test(NAME oskel.build_hosted_own_link_tls
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_own_link_tls"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+          "-DOSKELD_EXE=$<TARGET_FILE:oskelld>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_link_tls.oskl"
+          "-DOSKEL_HELPER_OBJECT=$<TARGET_OBJECTS:oskel_link_tls_helper>"
+          "-DOSKEL_EXPECTED_OUTPUT=tdata 41\\npair 709\\nbump 42\\nagain 42\\ntbss 0\\nafter 5 42"
           "-DOSKEL_AR=${OSKEL_AR}"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_own_multi.cmake")
       # A class-MEMORY struct (larger than two eightbytes) is stack-passed and
@@ -8775,6 +8845,16 @@ endif()
     # `native_build_link_data` binds a helper object with .data/.bss the VM
     # cannot resolve; `oskel.build_hosted_own_link_data` is the coverage.
     if(name STREQUAL "native_build_link_data")
+      continue()
+    endif()
+    # `native_build_link_init` binds a helper object whose constructor and
+    # destructor live in `.init_array`/`.fini_array`, and `native_build_link_tls`
+    # one whose state is thread-local; the VM cannot run either, so their
+    # `oskel.build_hosted_own_link_*` tests are the coverage.
+    if(name STREQUAL "native_build_link_init")
+      continue()
+    endif()
+    if(name STREQUAL "native_build_link_tls")
       continue()
     endif()
     # A struct in a C variadic's fixed prefix binds a helper the VM cannot
