@@ -30,13 +30,13 @@ expect("graphemes.hangul", u.graphemes("\u1100\u1161\u11A8"), ["\u1100\u1161\u11
 expect("graphemes.hangul-lv", u.graphemes("\uAC00\u11A8"), ["\uAC00\u11A8"]);
 expect("graphemes.prepend", u.graphemes("\u0600a"), ["\u0600a"]);
 expect("graphemes.spacing", u.graphemes("a\u0903b"), ["a\u0903", "b"]);
-expect("graphemes.family", u.graphemes("👨\u200D👩\u200D👧\u200D👦"),
-["👨\u200D👩\u200D👧\u200D👦"]);
-expect("graphemes.rainbow", u.graphemes("🏳\uFE0F\u200D🌈"),
-["🏳\uFE0F\u200D🌈"]);
-expect("graphemes.skin", u.graphemes("👍🏽"), ["👍🏽"]);
-expect("graphemes.flags", u.graphemes("🇺🇸🇨🇦🇯"),
-["🇺🇸", "🇨🇦", "🇯"]);
+expect("graphemes.family", u.graphemes("\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466"),
+["\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466"]);
+expect("graphemes.rainbow", u.graphemes("\U0001F3F3\uFE0F\u200D\U0001F308"),
+["\U0001F3F3\uFE0F\u200D\U0001F308"]);
+expect("graphemes.skin", u.graphemes("\U0001F44D\U0001F3FD"), ["\U0001F44D\U0001F3FD"]);
+expect("graphemes.flags", u.graphemes("\U0001F1FA\U0001F1F8\U0001F1E8\U0001F1E6\U0001F1EF"),
+["\U0001F1FA\U0001F1F8", "\U0001F1E8\U0001F1E6", "\U0001F1EF"]);
 expect("graphemes.indic", u.graphemes("\u0915\u094D\u0937"), ["\u0915\u094D\u0937"]);
 expect("graphemes.indic-extend", u.graphemes("\u0915\u0300\u094D\u0937"), ["\u0915\u0300\u094D\u0937"]);
 expect("graphemes.zwj-tail", u.graphemes("a\u200Db"), ["a\u200D", "b"]);
@@ -44,16 +44,16 @@ expect("graphemes.keycap", u.graphemes("1\uFE0F\u20E3"), ["1\uFE0F\u20E3"]);
 
 print("count.empty = " + str(u.graphemeCount("")));
 print("count.mark = " + str(u.graphemeCount("a\u0301b")));
-print("count.family = " + str(u.graphemeCount("👨\u200D👩\u200D👧\u200D👦!")));
+print("count.family = " + str(u.graphemeCount("\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466!")));
 assert(u.graphemeCount("") == 0, "count.empty");
 assert(u.graphemeCount("a\u0301b") == 2, "count.mark");
-assert(u.graphemeCount("👨\u200D👩\u200D👧\u200D👦!") == 2, "count.family");
+assert(u.graphemeCount("\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466!") == 2, "count.family");
 
 expectText("graphemeAt.first", u.graphemeAt("a\u0301b", 0), "a\u0301");
 expectText("graphemeAt.second", u.graphemeAt("a\u0301b", 1), "b");
 expectText("reverse.mark", u.reverse("a\u0301b"), "ba\u0301");
-expectText("reverse.family", u.reverse("👨\u200D👩\u200D👧\u200D👦!"),
-"!👨\u200D👩\u200D👧\u200D👦");
+expectText("reverse.family", u.reverse("\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466!"),
+"!\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466");
 expectText("reverse.empty", u.reverse(""), "");
 
 expectText("upper.sharp-s", u.toUpper("straße"), "STRASSE");

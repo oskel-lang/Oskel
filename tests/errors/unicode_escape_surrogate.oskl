@@ -1,0 +1,4 @@
+// expect-exit: 65
+// The eight-digit form rejects a lone surrogate for the same reason the
+// four-digit form does: it would encode as CESU-8, not UTF-8.
+let s = "\U0000D800";

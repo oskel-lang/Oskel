@@ -710,6 +710,28 @@ class Lexer {
         appendUtf8(encoded, value);
         return encoded;
       }
+      case 'U': {
+        // `\UXXXXXXXX` is the eight-digit form, so a supplementary code point
+        // (an emoji, a Deseret letter) is spellable without the raw character
+        // and without a `chr(...)` concatenation.
+        uint32_t value = 0;
+        for (int i = 0; i < 8; ++i) {
+          if (atEnd() || !std::isxdigit(static_cast<unsigned char>(peek()))) {
+            error("expected eight hexadecimal digits after '\\U'", startLine, startCol);
+          }
+          char digit = advance();
+          value = value * 16 + (isDigit(digit) ? digit - '0' : (std::tolower(digit) - 'a' + 10));
+        }
+        if (value > 0x10FFFF) {
+          error("code point in '\\U' escape is above U+10FFFF", startLine, startCol);
+        }
+        if (value >= 0xD800 && value <= 0xDFFF) {
+          error("surrogate code point in '\\U' escape is not valid UTF-8", startLine, startCol);
+        }
+        std::string encoded;
+        appendUtf8(encoded, value);
+        return encoded;
+      }
       default:
         error(std::string("unknown escape sequence '\\") + c + "'", startLine, startCol);
     }

@@ -27,6 +27,11 @@ may change between minor versions.
   all three files. The official `GraphemeBreakTest` runs as `unicode_graphemes`
   (1187 cases) and `unicode_case_mapping` replays every simple and
   unconditional special mapping (2927 code points).
+- **Eight-digit Unicode escapes.** A string literal accepts `\UXXXXXXXX`, so a
+  supplementary code point is spelled without the raw character and without a
+  `chr(...)` concatenation (`"\U0001F468"` is 👨). It is lexer-only: the
+  bytecode already carried UTF-8. The escape rejects a value above `U+10FFFF`
+  and a lone surrogate, and `\uXXXX` keeps its four-digit form.
 
 ### Fixed
 - **A nullable return type stays tight under the formatter.** `fn f(): int? {`

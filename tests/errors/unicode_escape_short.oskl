@@ -1,0 +1,4 @@
+// expect-exit: 65
+// `\U` takes exactly eight hexadecimal digits; a seven-digit value is a
+// malformed escape rather than a code point.
+let s = "\U0001F46";

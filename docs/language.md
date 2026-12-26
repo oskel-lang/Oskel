@@ -336,10 +336,13 @@ Escape sequences:
 | `\$` | Literal dollar sign |
 | `\xNN` | Hexadecimal byte (two digits) |
 | `\uXXXX` | Unicode code point (four digits, not a lone surrogate) |
+| `\UXXXXXXXX` | Unicode code point (eight digits, at most `U+10FFFF`, not a lone surrogate) |
 
-A `\uXXXX` escape must name a Unicode scalar value, so the surrogate range
+Both escapes must name a Unicode scalar value, so the surrogate range
 `U+D800`..`U+DFFF` is a compile error. Surrogate pairs are not supported; write
-the four-digit escape of the code point itself (`\uXXXX` for `U+0000`..`U+FFFF`).
+the escape of the code point itself -- `\uXXXX` for `U+0000`..`U+FFFF` and
+`\UXXXXXXXX` for a supplementary code point (`"\U0001F468"` is 👨). `\U`
+rejects a value above `U+10FFFF`.
 
 `\xNN` is a **raw byte**, not a code point: `"\xC3\xA9"` spells `é`, and a byte
 that does not form a valid sequence (`"\xFF"`) is kept as that byte. The
