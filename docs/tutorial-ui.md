@@ -227,7 +227,8 @@ Two things to change first:
 
 - [Declarative UI](ui.md) — the widget catalogue, layouts, theming, fonts and
   high-density displays, animation, accessibility and the browser host.
-- `examples/ui/gallery.oskl` — one window showing most of the widgets;
+- `examples/ui/gallery.oskl` — a sidebar catalog of the widgets, each shown
+  in its different states;
   `examples/ui/todo.oskl` — a form with a list; `examples/ui/reactive.oskl` —
   `ui.bind` and signals; `examples/ui/widgets_batch1.oskl` … `_4.oskl` — the
   widget batches, each with its screenshot.
