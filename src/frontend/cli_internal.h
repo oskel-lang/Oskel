@@ -188,6 +188,9 @@ int runBytecodeCommand(const std::vector<std::string>& arguments,
 // `@Test` functions, one per line, to stdout or to `output`. Used by `oskelp`
 // to discover tests without linking the engine; a file with no `@Test`
 // functions writes nothing and succeeds.
+int runListTestsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                        const std::string& tool, const std::string& usage);
+
 // `oskelc --dump-liveness <file.oskl>`: front-end-only, prints every proto's
 // instructions with the registers live on entry and on exit. With `withPlan`
 // it appends the register allocation those live sets produce, which is the
@@ -195,6 +198,16 @@ int runBytecodeCommand(const std::vector<std::string>& arguments,
 int runDumpLivenessCommand(const std::vector<std::string>& arguments, const std::string& argv0,
                            const std::string& tool, const std::string& usage,
                            bool withPlan = false);
+
+// `oskelc --dump-tokens <file.oskl>... [-o <out>]`: front-end-only, writes the
+// lexer's token stream in the canonical text form `docs/selfhost.md` defines.
+// It is the seam the self-hosted lexer is compared against, so it prints every
+// field the compiler reads (position, kind, lexeme, literal value, string parts,
+// doc comment) and a lex error as a `<<< ERROR:` record: exit 65 when a file
+// does not lex, 66 when it cannot be read, 74 for a write failure. Several
+// inputs let one process cover a batch, which is what the parity harness drives.
+int runDumpTokensCommand(const std::vector<std::string>& arguments, const std::string& tool,
+                         const std::string& usage);
 // `oskelc --emit-ir <file.oskl> [-o <out>]`: lifts the chunk to the AOT IR
 // (docs/aot-ir.md), verifies it and writes the dump. It lives in `cli_emit.cpp`
 // with the rest of the AOT half, so `oskel` carries no IR; a program the
@@ -212,9 +225,6 @@ int parseJsonQueryArguments(const std::vector<std::string>& arguments, const std
 // on success. `--dump-liveness` and `--emit-ir` share it.
 int compileQueryFile(const std::string& file, const std::string& argv0, const std::string& tool,
                      Bytecode& bytecode);
-
-int runListTestsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
-                        const std::string& tool, const std::string& usage);
 
 // `oskel --docs-json <file.oskl> [-o <out>]`: front-end-only. Parses the file
 // and writes the documentation model (doc comments attached to declarations)

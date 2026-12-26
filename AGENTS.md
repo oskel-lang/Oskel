@@ -4199,6 +4199,50 @@ What still couples the three trees, and what that costs:
   parity tests before deleting the C++ side, and **no second parser**: a query
   the tool needs is added to the ABI, never answered by a second grammar.
 
+## The compiler in Oskel (PHASE 17)
+
+- `compiler/` is an `oskelp` package (`oskelc`) holding the front end rewritten
+  in Oskel, one component per slice. The design note is `docs/selfhost.md`; the
+  phase table is `docs/tooling-migration.md` PHASE 17. Today it owns the
+  **lexer** and the `--dump-tokens` query, and the C++ lexer stays where it is
+  until the parser stops being C++.
+- **The seam is a component's own text form, not the C ABI.** The tools use
+  `oskel_frontend_c.h` because they are clients of the front end; a compiler
+  component is the front end, so it cannot be a client of what it replaces. Each
+  slice adds a query the C++ side already answers (`--dump-tokens` now,
+  `--dump-ast` next) and compares the two over the corpus with
+  `cmake -E compare_files`, exit status included.
+- **A slice is ported when its dump is byte-identical over the whole corpus**,
+  not when it compiles. `tests/check_lexer_parity.cmake` shards every `.oskl`
+  file in the tree (eight shards, because one command line cannot name them all
+  on Windows and the self-hosted side runs on the interpreted VM). A new
+  directory of sources is added to its roots in the same change, or the corpus
+  stops covering it silently; the run fails below 1000 files so a moved path is
+  a failure, not a vacuous pass.
+- Three tests guard the lexer and they answer different questions:
+  `selfhost_lexer_parity.1..8` (do they agree over the corpus?),
+  `selfhost_token_kinds` (`tests/check_token_kinds.cmake`: is the kind/keyword
+  vocabulary spelled twice the same?) and `selfhost_lexer_unit`
+  (`compiler/tests/lexer.oskl` on `std.test`: does each rule hold, named one by
+  one?). The unit suite is what `oskelp test` runs from `compiler/`.
+- **Read the expectation off the reference before writing it down.** Several of
+  the unit suite's first cases pinned a guess and were wrong: `@` is a
+  token (annotations), a `Str` token carries **no lexeme** (its parts do), a
+  part is bytes rather than text, a doc comment attaches to the next token even
+  across blank lines and ordinary comments, and `9223372036854775808` is stored
+  as the minimum with `neg` rather than rejected. `oskelc --dump-tokens` answers
+  each of those in a second; a test that pins a guess is worse than no test.
+- The corpus gate costs ~30 s wall on eight cores (a couple of hundred seconds
+  of interpreted CPU, at a few hundred microseconds per token) against ~1 s for
+  C++, so the shards carry the `asan-slow` and
+  `gc-stress-slow` labels and the Release jobs on the three platforms are the
+  gate. The recorded gap -- the source is read through a decoded string, so an
+  invalid UTF-8 byte is dropped instead of reported -- is BACKLOG §20 item 76,
+  with what unblocks it.
+- `OSKEL_MODULE_ROOT=compiler/src` is set **per command** by every test and by
+  the README's examples; exporting it makes every later module test fail in
+  0.01 s with a missing-module error.
+
 ## Commit authorship
 
 The author and the committer of every commit are the repository owner

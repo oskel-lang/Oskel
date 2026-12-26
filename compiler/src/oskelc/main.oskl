@@ -1,0 +1,170 @@
+/**
+ * The self-hosted front end of Oskel (PHASE 17), started as `oskelc-oskl`.
+ *
+ * PHASE 17.1/17.2 covers the lexer and the token-dump query: this program reads
+ * the same files `oskelc --dump-tokens` reads and writes the same text, which is
+ * what `tests/check_lexer_parity.cmake` compares over the corpus. Later slices
+ * add the parser, the checker and the bytecode compiler to this same command.
+ *
+ * Run it from the source tree with the project's module root:
+ *
+ *     OSKEL_MODULE_ROOT=compiler/src oskel compiler/src/oskelc/main.oskl \
+ *         --dump-tokens tests/01_basics.oskl
+ */
+
+import oskelc.dump as dump;
+import oskelc.lexer as lexer;
+import std.fs as fs;
+
+const VERSION = "0.1.0";
+
+fn _usageLines(): array {
+  let lines = [];
+  lines.push("usage:");
+  lines.push("  oskelc-oskl --dump-tokens <file.oskl>... [-o <out>]");
+  lines.push("                     write the lexer's token stream, one line per token");
+  lines.push("  oskelc-oskl -h     show this help");
+  lines.push("  oskelc-oskl -v     show the version");
+  return lines;
+}
+
+fn _usage(target: string): void {
+  for line in _usageLines() {
+    if (target == "stderr") {
+      eprint(line);
+    } else {
+      print(line);
+    }
+  }
+}
+
+/** The command line `--dump-tokens` accepts. */
+class CommandLine {
+  files: array;
+  output: string;
+  dump: bool;
+  help: bool;
+  version: bool;
+  error: string;
+
+  fn init() {
+    self.files = [];
+    self.output = "";
+    self.dump = false;
+    self.help = false;
+    self.version = false;
+    self.error = "";
+  }
+}
+
+fn _parse(arguments: array): CommandLine {
+  let parsed = CommandLine();
+  var i = 0;
+  while (i < len(arguments)) {
+    let arg = arguments[i];
+    if (arg == "-o" || arg == "--output") {
+      if (i + 1 >= len(arguments)) {
+        parsed.error = "option '${arg}' needs an argument";
+        return parsed;
+      }
+      parsed.output = arguments[i + 1];
+      i = i + 2;
+      continue;
+    }
+    if (arg == "--dump-tokens") {
+      parsed.dump = true;
+      i = i + 1;
+      continue;
+    }
+    if (arg == "-h" || arg == "--help") {
+      parsed.help = true;
+      return parsed;
+    }
+    if (arg == "-v" || arg == "--version") {
+      parsed.version = true;
+      return parsed;
+    }
+    if (len(arg) > 1 && arg[0] == "-") {
+      parsed.error = "unknown option '${arg}'";
+      return parsed;
+    }
+    parsed.files.push(arg);
+    i = i + 1;
+  }
+  return parsed;
+}
+
+// Reads a file as text, or answers nil. The engine raises when it cannot read,
+// so the probe is a `pcall`: the CLI must report the same exit code the C++
+// binary does for a missing input instead of a runtime-error trace.
+fn _readSource(path: string): any {
+  if (!fs.exists(path)) {
+    return nil;
+  }
+  let attempt = pcall(() => fs.readText(path));
+  if (!attempt.ok) {
+    return nil;
+  }
+  return attempt.value;
+}
+
+fn _run(): void {
+  let parsed = _parse(args());
+  if (parsed.help) {
+    _usage("stdout");
+    exit(0);
+  }
+  if (parsed.version) {
+    print("oskelc-oskl ${VERSION}");
+    exit(0);
+  }
+  if (parsed.error != "") {
+    eprint("oskelc-oskl: ${parsed.error}");
+    _usage("stderr");
+    exit(64);
+  }
+  if (!parsed.dump) {
+    eprint("oskelc-oskl: no command");
+    _usage("stderr");
+    exit(64);
+  }
+  if (len(parsed.files) == 0) {
+    eprint("oskelc-oskl: no input file");
+    _usage("stderr");
+    exit(64);
+  }
+
+  let lines = [];
+  var failed = false;
+  for file in parsed.files {
+    let text = _readSource(file);
+    if (text == nil) {
+      eprint("oskelc-oskl: cannot read file '${file}'");
+      exit(66);
+    }
+    lines.push("<<< FILE: " + dump.escapeText(file));
+    let result = lexer.lex(text);
+    if (!result.ok) {
+      lines.push("<<< ERROR: ${result.line}:${result.col}: " + dump.escapeText(result.message));
+      failed = true;
+      continue;
+    }
+    for line in dump.tokenLines(result.tokens) {
+      lines.push(line);
+    }
+  }
+
+  if (parsed.output != "") {
+    let text = lines.join("\n") + "\n";
+    let written = pcall(() => fs.writeText(parsed.output, text));
+    if (!written.ok) {
+      eprint("oskelc-oskl: cannot write '${parsed.output}'");
+      exit(74);
+    }
+  } else {
+    print(lines.join("\n"));
+  }
+  exit(failed ? 65 : 0);
+}
+
+_run();

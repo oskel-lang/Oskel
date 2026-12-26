@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
-| 20 | Tooling and project | 0 | 0 | 5 | 1 | 34 | 6 |
-| | **Total** | **0** | **9** | **28** | **15** | **231** | **52** |
+| 20 | Tooling and project | 0 | 0 | 6 | 1 | 34 | 7 |
+| | **Total** | **0** | **9** | **29** | **15** | **231** | **53** |
 
 <!-- backlog-dashboard:end -->
 
@@ -2057,3 +2057,20 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `withVisible(false)` as the escape -- is documented in `docs/ui.md` and is
     **not** this item: covering a page needs the compositing surface §20 item 54
     describes, not a channel.
+
+76. **[P2] The self-hosted front end reads its source through a decoded
+    string, so it cannot report an invalid UTF-8 byte.** PHASE 17.1 replaced the
+    lexer with `compiler/src/oskelc/` and `tests/check_lexer_parity.cmake`
+    compares its `--dump-tokens` text with the C++ lexer's over every `.oskl`
+    file in the tree, byte for byte, with no diff -- but both sides only agree
+    while the source is valid UTF-8. `std.fs.readText` decodes, and a byte that
+    is not part of a sequence is **dropped**: `let b = "<0xFF>";` reaches the
+    Oskel lexer as `let b = "";` and lexes, where the C++ lexer reports
+    `source is not valid UTF-8` at the byte's position (`tests/lexer_test.cpp`
+    pins the C++ half). No file in the corpus carries one, which is why the
+    differential gate is green. What unblocks it is reading the source as bytes
+    (`std.fs.readBytes`, already there) and lexing over bytes: the C++ lexer
+    works on bytes and its column counts bytes, so the port would become *more*
+    faithful, not less. That is a slice of its own because every `ord`/slice in
+    `lexer.oskl` moves from code points to bytes and the literal text has to be
+    built from a byte range.

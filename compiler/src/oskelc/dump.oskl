@@ -1,0 +1,89 @@
+/**
+ * The canonical text form of a token stream (`docs/selfhost.md`).
+ *
+ * It is what `oskelc --dump-tokens` writes and what this program must reproduce
+ * byte for byte: one line per token, fields separated by tabs, and every value
+ * escaped so the line can never break and the escaping is byte-exact. A decoded
+ * literal is escaped from its bytes, so a `\xNN` escape that names a byte above
+ * 0x7f prints as that byte instead of as a re-encoded code point.
+ */
+
+import oskelc.source as source;
+import oskelc.token as tok;
+
+/** The two-digit lowercase hexadecimal spelling of one byte. */
+fn hexByte(value: int): string {
+  let digits = "0123456789abcdef";
+  return digits[value >> 4] + digits[value & 15];
+}
+
+/**
+ * Escapes one field: printable ASCII stands for itself, a backslash, tab,
+ * newline and carriage return keep their short form, and every other byte is
+ * `\xNN`.
+ */
+fn escapeBytes(bytes: array): string {
+  let pieces = [];
+  var i = 0;
+  while (i < len(bytes)) {
+    let b = bytes[i];
+    if (b == 92) {
+      pieces.push("\\\\");
+    } else if (b == 10) {
+      pieces.push("\\n");
+    } else if (b == 9) {
+      pieces.push("\\t");
+    } else if (b == 13) {
+      pieces.push("\\r");
+    } else if (b >= 32 && b < 127) {
+      pieces.push(chr(b));
+    } else {
+      pieces.push("\\x" + hexByte(b));
+    }
+    i = i + 1;
+  }
+  return pieces.join("");
+}
+
+/** Escapes `text`, whose content is valid UTF-8, byte for byte. */
+fn escapeText(text: string): string {
+  return escapeBytes(source.utf8Bytes(text));
+}
+
+/** One token as one line, without its trailing newline. */
+fn tokenLine(token: tok.Token): string {
+  var out = "${token.line}:${token.col}\t${token.kind}\t${escapeText(token.lexeme)}";
+  if (token.kind == "Int") {
+    out = out + "\tint=${token.intValue}";
+  }
+  if (token.neg) {
+    out = out + "\tneg=1";
+  }
+  if (token.kind == "Double" || token.kind == "Float") {
+    out = out + "\tbits=${token.bits}";
+  }
+  if (len(token.parts) > 0) {
+    out = out + "\tparts=${len(token.parts)}";
+    for part in token.parts {
+      let kind = part.isExpr ? "expr" : "lit";
+      out = out + "\tpart=${kind}:${part.line}:${part.col}:${escapeBytes(part.bytes)}";
+    }
+  }
+  if (token.doc != "") {
+    out = out + "\tdoc=${token.docLine}:${token.docCol}:${escapeText(token.doc)}";
+  }
+  if (token.fileDoc != "") {
+    out = out + "\tfiledoc=${token.fileDocLine}:${token.fileDocCol}:${token.fileDocEndLine}:" +
+    escapeText(token.fileDoc);
+  }
+  return out;
+}
+
+/** The lines of a whole token stream. */
+fn tokenLines(tokens: array): array {
+  let lines = [];
+  for token in tokens {
+    lines.push(tokenLine(token));
+  }
+  return lines;
+}

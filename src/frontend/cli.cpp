@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -1047,6 +1048,109 @@ void dumpProto(const Bytecode& proto, std::string& out, bool withPlan) {
   }
 }
 
+// Escapes `text` for the token dump: printable ASCII stands for itself and
+// every other byte becomes `\xNN`, so the dump is one line per token and the
+// escaping is byte-exact. The self-hosted lexer emits the same text from its
+// own bytes; `docs/selfhost.md` is the contract.
+std::string escapeForDump(const std::string& text) {
+  static const char* kHex = "0123456789abcdef";
+  std::string out;
+  out.reserve(text.size());
+  for (const unsigned char c : text) {
+    switch (c) {
+      case '\\':
+        out += "\\\\";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\t':
+        out += "\\t";
+        break;
+      case '\r':
+        out += "\\r";
+        break;
+      default:
+        if (c >= 0x20 && c < 0x7f) {
+          out += static_cast<char>(c);
+        } else {
+          out += "\\x";
+          out += kHex[c >> 4];
+          out += kHex[c & 0xf];
+        }
+    }
+  }
+  return out;
+}
+
+// One token of `--dump-tokens`: position, kind, lexeme and the literal the token
+// carries. Tab-separated, because the escaping above removes every tab from a
+// value field.
+void appendTokenDump(const Token& token, std::string& out) {
+  out += std::to_string(token.line);
+  out += ':';
+  out += std::to_string(token.col);
+  out += '\t';
+  out += tokenKindName(token.type);
+  out += '\t';
+  out += escapeForDump(token.lexeme);
+  if (token.type == Tok::Int) {
+    out += "\tint=";
+    out += std::to_string(token.intValue);
+  }
+  if (token.intNeedsNegation) out += "\tneg=1";
+  if (token.type == Tok::Double || token.type == Tok::Float) {
+    // The bit pattern, not the decimal spelling: a `float` is dumped as its
+    // binary32 pattern (zero-extended to 64 bits) and a `double` as its
+    // binary64 pattern, which is what the self-hosted lexer can reproduce with
+    // the bit-cast builtins.
+    std::uint64_t bits = 0;
+    if (token.type == Tok::Float) {
+      const float narrowed = static_cast<float>(token.floatValue);
+      std::uint32_t raw = 0;
+      std::memcpy(&raw, &narrowed, sizeof raw);
+      bits = raw;
+    } else {
+      std::memcpy(&bits, &token.floatValue, sizeof bits);
+    }
+    out += "\tbits=";
+    out += std::to_string(static_cast<std::int64_t>(bits));
+  }
+  if (!token.parts.empty()) {
+    out += "\tparts=";
+    out += std::to_string(token.parts.size());
+    for (const TokenPart& part : token.parts) {
+      out += "\tpart=";
+      out += part.isExpr ? "expr" : "lit";
+      out += ':';
+      out += std::to_string(part.line);
+      out += ':';
+      out += std::to_string(part.col);
+      out += ':';
+      out += escapeForDump(part.text);
+    }
+  }
+  if (!token.doc.empty()) {
+    out += "\tdoc=";
+    out += std::to_string(token.docLine);
+    out += ':';
+    out += std::to_string(token.docCol);
+    out += ':';
+    out += escapeForDump(token.doc);
+  }
+  if (!token.fileDoc.empty()) {
+    out += "\tfiledoc=";
+    out += std::to_string(token.fileDocLine);
+    out += ':';
+    out += std::to_string(token.fileDocCol);
+    out += ':';
+    out += std::to_string(token.fileDocEndLine);
+    out += ':';
+    out += escapeForDump(token.fileDoc);
+  }
+  out += '\n';
+}
+
 }  // namespace
 
 // The parse and compile every front-end query shares: `<file> [-o <out>]` has
@@ -1091,6 +1195,74 @@ int compileQueryFile(const std::string& file, const std::string& argv0, const st
     return 65;
   }
   return 0;
+}
+
+int runDumpTokensCommand(const std::vector<std::string>& arguments, const std::string& tool,
+                         const std::string& usage) {
+  std::vector<std::string> files;
+  std::string output;
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    const std::string& arg = arguments[i];
+    if (arg == "-o" || arg == "--output") {
+      if (i + 1 >= arguments.size()) {
+        std::cerr << tool << ": option '" << arg << "' needs an argument\n";
+        return 64;
+      }
+      output = arguments[++i];
+      continue;
+    }
+    if (arg.size() > 1 && arg[0] == '-') {
+      std::cerr << tool << ": unknown option '" << arg << "'\n" << usage;
+      return 64;
+    }
+    files.push_back(arg);
+  }
+  if (files.empty()) {
+    std::cerr << tool << ": no input file\n" << usage;
+    return 64;
+  }
+
+  std::string dump;
+  bool failed = false;
+  // Several inputs, separated by a header line: the parity harness drives one
+  // process per batch, because a CI runner's command line cannot name the whole
+  // corpus at once (Windows stops at 32 KiB).
+  for (const std::string& file : files) {
+    dump += "<<< FILE: ";
+    dump += escapeForDump(file);
+    dump += '\n';
+    std::string source;
+    if (!readSourceFile(file, source)) {
+      std::cerr << tool << ": cannot read file '" << file << "'\n";
+      return 66;
+    }
+    try {
+      for (const Token& token : lex(source)) appendTokenDump(token, dump);
+    } catch (const CompileError& error) {
+      // The record is in the dump so the parity harness compares the message
+      // and the position, not only the exit code; the caret and the source line
+      // belong to the diagnostic printer (`--check`), not to the lexer.
+      dump += "<<< ERROR: ";
+      dump += std::to_string(error.line);
+      dump += ':';
+      dump += std::to_string(error.col);
+      dump += ": ";
+      dump += escapeForDump(error.message);
+      dump += '\n';
+      failed = true;
+    }
+  }
+
+  if (output.empty()) {
+    std::cout << dump;
+  } else {
+    const std::vector<std::uint8_t> bytes(dump.begin(), dump.end());
+    if (!writeBinaryFile(output, bytes)) {
+      std::cerr << tool << ": cannot write '" << output << "'\n";
+      return 74;
+    }
+  }
+  return failed ? 65 : 0;
 }
 
 int runDumpLivenessCommand(const std::vector<std::string>& arguments, const std::string& argv0,

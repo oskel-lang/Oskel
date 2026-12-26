@@ -2406,6 +2406,57 @@ if(BUILD_TESTING)
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/dump_liveness.cmake")
 
+  # --- The self-hosted lexer matches the C++ one (docs/selfhost.md) ---
+  #
+  # The seam PHASE 17.1 opens: `oskelc --dump-tokens` and
+  # `compiler/src/oskelc/main.oskl --dump-tokens` write the canonical token dump
+  # for every `.oskl` file in the tree, and the two dumps are compared byte for
+  # byte, exit status included. It is the gate the rest of the migration leans
+  # on, so a drift in a keyword, a literal rule, a doc comment, a position or a
+  # message is a failing test instead of a compiler the C++ half no longer
+  # describes.
+  #
+  # The corpus is sharded because the self-hosted side runs on the interpreted
+  # VM and costs a few hundred microseconds per token; `--parallel` spreads the
+  # shards over the cores. The label keeps the run out of the sanitizer and
+  # GC-stress jobs, which build the VM without optimisation and would spend the
+  # whole job on it -- the Release jobs on three platforms are the gate.
+  foreach(selfhost_shard RANGE 1 8)
+    add_test(NAME "selfhost_lexer_parity.${selfhost_shard}"
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+        "-DOSKEL_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+        "-DOSKEL_MAIN=compiler/src/oskelc/main.oskl"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/selfhost-lexer"
+        "-DSHARD=${selfhost_shard}"
+        "-DSHARDS=8"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_lexer_parity.cmake")
+    set_tests_properties("selfhost_lexer_parity.${selfhost_shard}" PROPERTIES
+      LABELS "asan-slow;gc-stress-slow" TIMEOUT 900)
+  endforeach()
+
+  # --- The self-hosted token vocabulary is the C++ one ---
+  # A kind or a keyword spelled in `compiler/src/oskelc/token.oskl` and not in
+  # `src/frontend/lexer.h`/`lexer.cpp` is a gap the parity test would report as
+  # a diff; this one names it as the vocabulary drift it is.
+  add_test(NAME selfhost_token_kinds
+    COMMAND ${CMAKE_COMMAND}
+      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_token_kinds.cmake")
+
+  # --- The self-hosted lexer's own suite ---
+  # `compiler/tests/lexer.oskl` runs on `std.test` and names each rule the
+  # corpus gate only implies: the literal ranges, the escape messages, the
+  # doc-comment attachment, the byte parts of a string, the byte-counted
+  # columns. It is fast (one VM run, no corpus), so it stays in every job.
+  add_test(NAME selfhost_lexer_unit
+    COMMAND ${CMAKE_COMMAND} -E env
+      "OSKEL_MODULE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/compiler/src"
+      $<TARGET_FILE:oskel> compiler/tests/lexer.oskl)
+  set_tests_properties(selfhost_lexer_unit PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
   # --- `oskelc --emit-ir` is the AOT IR query (docs/aot-ir.md) ---
   add_test(NAME emit_ir
     COMMAND ${CMAKE_COMMAND}
