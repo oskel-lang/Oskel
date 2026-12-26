@@ -798,6 +798,42 @@ the ones that only ever had a one-line record.
     the module, and both AOT runs carry `TIMEOUT 300` so a regression costs a
     timeout instead of a hung runner.
 
+75. **[P2] The arm64 backend did not bind `random`/`seed`.** The port landed. The
+    generator is `mt19937_64` emitted as four arm64 helpers
+    (`oskel_random_seed`, `oskel_random_twist`, `oskel_random_next` and the state
+    getter) plus the two builtin bodies, and it answers the VM's stream draw for
+    draw: `mul` gives the low 64 bits the seeding loop and the tempering need,
+    `udiv`/`msub` give `next() % span`, and the 0-argument form is
+    `(next() >> 11)` over 2^53 through `scvtf`/`fdiv`. The state is 2504 bytes in
+    a C-heap block whose pointer is cached in the hidden `$randomState` global --
+    the slot is reserved only when the chunk reads one of the two names, and the
+    allocator import is pushed only then, so every other image keeps its table,
+    its imports and its bytes. `oskel.build_arm64_linux_random` runs
+    `tests/native_build_random.oskl` for `aarch64-linux-aapcs64` under
+    `qemu-aarch64` and compares it with the VM, error paths included, and
+    `tests/check_builtin_catalogue.cmake` no longer accepts an exception for the
+    pair: its `arm64_pending` list is empty, so a `Core` builtin the destination
+    stops answering fails there by name. Two comments survived the port as rules
+    rather than as notes: `x22` is the globals base and is never scratch (using
+    it for the two-argument form faulted before it printed), and the state getter
+    answers the *pointer* -- a draw is the getter followed by `random_next`, and
+    folding the two made every draw read the same block (the values repeated and
+    the seed had no effect).
+
+76. **[P3] A `pcall`-caught arity failure lost the argument count on arm64.** The
+    uncaught path was right (`clock() expects 0 arguments, got 1`, the VM's
+    sentence with the VM's position prefix) and the caught one was the prefix
+    alone, because `emitArityFail` handed the handler record `msg`/`len` and wrote
+    `, got N` only on the path that never returns. The catch path now assembles the
+    whole sentence -- `strFromBuf(msg, len)`, then `concat` with the `, got `
+    fragment and the decimal from `intStr` -- and leaves the record with its bytes,
+    while the uncaught path keeps `x19`/`x20` (prefix and length) untouched and
+    writes the tail itself. The fragment is interned as an `AotString` only for a
+    program that can catch, so an image without `pcall` keeps its bytes, and the
+    fix is in the one shared body, which is why a builtin's guard, a method's and a
+    user function's prologue all report the count. `tests/native_build_arm64.oskl`
+    drives five of them through `pcall` and compares the text with the VM's.
+
 ### 8. GC (`src/core/gc.cpp`)
 
 5. **[P2]** `gcCollectIfNeeded` under `OSKEL_GC_STRESS` collected at
@@ -1431,6 +1467,16 @@ numbers are stable and never reused.
   the incoming stack area (class MEMORY), and `bindgen` emits the declaration
   instead of skipping it. Nested struct fields followed in PHASE 7f.18: the
   layout is recursive, so a callback, argument or return may carry one. (closed).
+
+- #75 — the arm64 backend did not bind `random`/`seed`: `mt19937_64` is emitted
+  as four arm64 helpers plus the two builtin bodies, over a 2504-byte state block
+  whose pointer lives in a hidden global, so a draw matches the VM's line for
+  line. `oskel.build_arm64_linux_random` compares the fixture under
+  `qemu-aarch64` and the catalogue check's arm64 exception list is empty.
+  (closed).
+- #76 — a `pcall`-caught arity failure lost its `, got N` tail on arm64: the catch
+  path now builds the whole sentence before it hands it to the handler record,
+  and the uncaught path keeps writing the tail itself. (closed).
 
 ### 8. GC (`src/core/gc.cpp`)
 

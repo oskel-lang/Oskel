@@ -112,8 +112,32 @@ may change between minor versions.
   `oskel.build_arm64_linux_input`), and
   `tests/check_builtin_catalogue.cmake` now reads the arm64 names out of the
   lowering and fails on the ones the backend does not seed, so this gap cannot
-  grow back silently. `random`/`seed` stay open (BACKLOG §6 item 75) and so does
-  the `pcall`-caught arity tail (item 76).
+  grow back silently.
+- **`random()` and `seed()` answer on arm64, and the stream is the VM's.** The
+  last two `Core` builtins the destination refused now have bodies: `mt19937_64`
+  is emitted as `oskel_random_seed`, `oskel_random_twist`, `oskel_random_next`
+  and a state getter (`mul` gives the low 64 bits the seeding and the tempering
+  need, `udiv`/`msub` give `next() % span`, and the no-argument form is
+  `(next() >> 11)` over 2^53 through `scvtf`/`fdiv`), so both engines apply the
+  same two reduction formulas and a draw matches line for line. The standard's
+  312 words plus a cursor are a C-heap block whose pointer is cached in a hidden
+  global, reserved only for a program that reads one of the two names -- and the
+  allocator import is pushed only then, so every other image keeps its table, its
+  imports and its bytes. `oskel.build_arm64_linux_random` runs
+  `tests/native_build_random.oskl` for `aarch64-linux-aapcs64` under
+  `qemu-aarch64` and compares it with the VM, argument errors included, and the
+  catalogue check's arm64 exception list is empty: a `Core` builtin this
+  destination stops answering now fails there by name.
+- **A `pcall`-caught arity failure keeps its argument count on arm64.** The
+  uncaught path already reported `clock() expects 0 arguments, got 1`, but the
+  caught one was the prefix alone, because the shared arity body handed the
+  handler record `msg`/`len` and wrote `, got N` only on the path that exits.
+  The catch path now assembles the whole sentence (`strFromBuf`, then `concat`
+  with the `, got ` fragment and the decimal from `intStr`) and leaves that in
+  the record, while the exiting path keeps writing the tail itself. The fix is in
+  the one shared body, so a builtin's guard, a method's and a user function's
+  prologue all report the count, and `tests/native_build_arm64.oskl` drives five
+  of them through `pcall` against the VM.
 - **The macOS page-engine branch compiles again, and a Linux job can see it.**
   The WKWebView `file` branch called `stringByDeletingLastPathComponent` through
   the two-argument message send (`id_id`) although the selector takes none, so

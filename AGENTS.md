@@ -2478,7 +2478,26 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   x86-64 parity list so its expectations are checked on every runner, and
   `arm64_runtime_test`'s execution half pins the builtins, the extern thunks
   and the container rendering (values and failure texts) on an Apple Silicon
-  host.
+  host. `random()`/`seed()` are lowered too, and the stream is the VM's draw for
+  draw (`oskel.build_arm64_linux_random` runs `tests/native_build_random.oskl`
+  under `qemu-aarch64`): `mt19937_64` is four helpers -- `oskel_random_seed`,
+  `oskel_random_twist`, `oskel_random_next` and the state getter -- plus the two
+  builtin bodies, and the state is the standard's `uint64_t[312]` and a cursor,
+  2504 bytes, so it is a C-heap block whose pointer is cached in the hidden
+  `$randomState` global, reserved only when the chunk reads one of the two names
+  (the allocator import is pushed only then, so every other image keeps its
+  table, its imports and its bytes). Two rules, each a fault first: `x22` is the
+  globals base and is never scratch, and the getter answers the *pointer* -- a
+  draw is the getter followed by `random_next`, and folding the two made every
+  draw read the same block, so the values repeated and `seed(n)` had no effect.
+  `udiv`/`msub` give `next() % span`, `mul` gives the low 64 bits the seeding and
+  the tempering need, and the 0-argument form is `(next() >> 11)` over 2^53
+  through `scvtf`/`fdiv`. An arity failure a `pcall` handler catches keeps its
+  `, got N` tail: `emitArityFail` builds the whole sentence on the catch path
+  (`strFromBuf`, `concat` and `intStr` over the `, got ` fragment, interned as an
+  `AotString` only for a program that can catch) and writes the tail itself on
+  the path that exits, so a builtin's guard, a method's and a user function's
+  prologue all report the count.
   `print`/`str` of an array or a map answers the whole text as one
   `AotString` from `oskel_repr`, so the two share it: a string is *quoted*
   inside a container (the VM's `repr` form) and bare at the top level
