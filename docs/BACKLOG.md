@@ -137,10 +137,18 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     the executable defines it in `.bss` and the loader fills it with
     `R_X86_64_COPY`, while an undefined *function* takes a PLT entry whatever
     the reference form is.
-    Remaining gaps: TLS (`.tdata`/`.tbss`) and `.gcc_except_table` (an object
-    built with `-fexceptions`). `.eh_frame`/`.note.*`/`.comment` are ignored
-    (not loaded). Thin archives are rejected; only regular System V/GNU `ar`
-    archives are read.
+    Remaining gaps, and what unblocks each. TLS (`.tdata`/`.tbss`) needs a
+    `PT_TLS` program header, the two sections placed in the RW segment, and the
+    `R_X86_64_TPOFF32`/`DTPMOD64`/`DTPOFF64` relocations -- a `__thread`
+    variable is addressed at a thread-pointer-relative offset that can only be
+    computed once the whole block's size is known, so it needs a deferred patch
+    pass. `.gcc_except_table` is only useful together with `-fexceptions`, which
+    needs `.eh_frame` loaded, a generated `.eh_frame_hdr` named by
+    `PT_GNU_EH_FRAME` (`ld` builds the binary-search table from the FDE list)
+    and the personality routine from `--link-lib stdc++`; the image has no
+    unwind path today. `.eh_frame`/`.note.*`/`.comment` are ignored
+    (not loaded); a symbol defined there is reported by name. Thin archives are
+    rejected; only regular System V/GNU `ar` archives are read.
     The macOS Mach-O / Windows PE containers are PHASE 10.3. The image is
     non-PIE (fixed `0x400000`), so PIE/ASLR is later work. The hash is SysV
     `.hash`, not `.gnu.hash` (glibc accepts both). `--link-lib` needs the dev
