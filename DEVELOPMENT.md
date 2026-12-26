@@ -2958,8 +2958,9 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   `.bss`, `p_memsz` covers it), and `-r` preserves `.data`/`.bss` and
   `.rela.data`/`.rela.rodata`, mapping an input section symbol to the output
   section symbol and moving the object's section offset into the addend.
-  `.tbss`/`.tdata`, `.gcc_except_table` and `.eh_frame` stay ignored (TLS and
-  C++ exceptions are not supported); a symbol defined there is reported by name.
+  `.tbss`/`.tdata` were ignored until 10.2c (see below), and
+  `.gcc_except_table` and `.eh_frame` still are (C++ exceptions are not
+  supported); a symbol defined there is reported by name.
 - **10.2c (done) — the C++ runtime sections and the copy relocation.**
   `.init_array`/`.fini_array` are loaded, laid out in the RW segment and named
   by `DT_INIT_ARRAY`/`DT_FINI_ARRAY` (and their `SZ` tags), so the loader runs a
@@ -2980,6 +2981,22 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   a two-object link needs for a pointer table in the second object's `.data`,
   and a `.bss` section symbol is now a valid relocation target (only its
   address is needed).
+- **10.2c (done) — the thread-local block.** `.tdata`/`.tbss` are loaded, laid
+  out contiguously in the RW segment and described by a `PT_TLS` program header
+  (`p_filesz` is the initialised half, `p_memsz` the whole block, `p_align` its
+  alignment), so the loader copies a `__thread` variable's initial value and
+  zeroes the rest. The two halves are one block because a thread-pointer offset
+  is only computable once every object's contribution is known: every `.tdata`
+  comes first, then every `.tbss` aligned to the largest of its section
+  alignments. `R_X86_64_TPOFF32`/`TPOFF64` resolve to
+  `block offset - roundUp(p_memsz, p_align)`, which is what `ld` writes into the
+  `%fs:` displacement; `-r` keeps both sections (with the `SHF_TLS` flag, and
+  `.tbss` still `SHT_NOBITS`) and their relocations, so a second link derives
+  the same block from the merged `.tdata` size, and its symbols keep
+  section-relative values. Only the local-exec model is expressible: the
+  general-dynamic model (`TLSGD`/`TLSLD`/`GOTTPOFF`, i.e. a `-fPIC` object's
+  `__tls_get_addr` call) and an absolute reference to a thread-local symbol are
+  reported by name instead of patched with an address that means something else.
 - **10.3a (done) — Windows PE.** `linkWindowsExecutable`
   (`include/native/pe_link.h`, `src/frontend/native/pe_link.cpp`) parses COFF
   `IMAGE_FILE_MACHINE_AMD64` objects, merges `.text*`/`.rdata*`/`.data*`/
