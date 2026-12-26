@@ -1,0 +1,4 @@
+// expect-exit: 65
+// A `\UXXXXXXXX` escape must name a code point inside the Unicode range. The
+// value would encode as a five-byte sequence, which no decoder accepts.
+let s = "\U00110000";

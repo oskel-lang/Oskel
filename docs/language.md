@@ -336,10 +336,13 @@ Escape sequences:
 | `\$` | Literal dollar sign |
 | `\xNN` | Hexadecimal byte (two digits) |
 | `\uXXXX` | Unicode code point (four digits, not a lone surrogate) |
+| `\UXXXXXXXX` | Unicode code point (eight digits, at most `U+10FFFF`, not a lone surrogate) |
 
-A `\uXXXX` escape must name a Unicode scalar value, so the surrogate range
+Both escapes must name a Unicode scalar value, so the surrogate range
 `U+D800`..`U+DFFF` is a compile error. Surrogate pairs are not supported; write
-the four-digit escape of the code point itself (`\uXXXX` for `U+0000`..`U+FFFF`).
+the escape of the code point itself -- `\uXXXX` for `U+0000`..`U+FFFF` and
+`\UXXXXXXXX` for a supplementary code point (`"\U0001F468"` is 👨). `\U`
+rejects a value above `U+10FFFF`.
 
 `\xNN` is a **raw byte**, not a code point: `"\xC3\xA9"` spells `é`, and a byte
 that does not form a valid sequence (`"\xFF"`) is kept as that byte. The
@@ -8052,7 +8055,18 @@ utility surface also ships `std.fmt` (template formatting), `std.yaml` (YAML
 1.2 core-schema parse and render), `std.iter` (lazy iterators), `std.event`
 (a publish/subscribe emitter), `std.template` (text templates with sections
 and filters) and `std.time` (durations, ISO 8601 parsing and monotonic clocks);
-each has a page under `docs/std`. `std.ffi`
+each has a page under `docs/std`. `std.unicode` (page
+`docs/std/std.unicode.md`) adds the two UAX #29 segmentations and the full and
+locale-aware case mappings: `graphemes`, `graphemeCount`, `graphemeAt` and
+`reverse` for extended grapheme clusters; `wordSegments`, `words` and
+`wordCount` for default word boundaries; `toUpper`, `toLower`,
+`toUpperLocale`, `toLowerLocale` and `toTitle` for case mapping. The case
+mapping fills the two gaps of the `upper`/`lower` string methods: those apply
+the simple per-code-point mapping and take no locale, so `"ß".upper()` is
+`"ß"` and a Turkish `i` cannot become `İ`; `toTitle` uses Unicode's title
+mapping, so `"ßeta"` is `"Sseta"` and `"ǆungla"` is `"ǅungla"`. Dictionary-based
+word segmentation (Thai, Lao, Khmer, Myanmar) and locale-specific titlecasing
+are documented as outside the module. `std.ffi`
 (§12.8.4) is the
 dynamic-FFI layer and is a development-engine module: a binary declares its C
 symbols in an `extern "C"` block instead. `std.io` is split into class modules

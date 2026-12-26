@@ -8,6 +8,14 @@ assertEq("nested ${"inner ${name}"}", "nested inner Oskel");
 assertEq("map ${ {a: 1}.a }", "map 1");
 assertEq("\u00e9", "é");
 assertEq("\x41", "A");
+// `\UXXXXXXXX` is the eight-digit form for a supplementary code point; it also
+// accepts the BMP (`\U00000041` is `A`).
+assertEq("\U0001F600", chr(0x1F600));
+assertEq("\U00000041", "A");
+assertEq("\U0010FFFF", chr(0x10FFFF));
+assertEq(ord("\U0001F468"), 0x1F468);
+assertEq("\U0000D7FF", "\uD7FF");
+assertEq("\U0000E000", "\uE000");
 // The scalar values on either side of the surrogate range stay valid, so both
 // the lexer and `chr` reject only U+D800..U+DFFF (see
 // tests/errors/surrogate_escape.oskl and tests/errors/chr_surrogate.oskl).

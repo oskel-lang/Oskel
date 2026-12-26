@@ -1,0 +1,771 @@
+/**
+ * Standard library: Unicode text segmentation and case mapping.
+ *
+ * Imported as `import std.unicode;` (qualified: `std.unicode.graphemes`),
+ * `import std.unicode.*;` (unqualified: `graphemes`), `import std.unicode as
+ * u;` or `import { graphemes, toUpper } from std.unicode;`.
+ *
+ * The engine's string methods count code points. A user sees *grapheme
+ * clusters*: `"e"` followed by a combining acute is one `é`, a flag is two
+ * regional indicators, and a family emoji is several pictographs joined by
+ * zero-width joiners. This module implements the default extended grapheme
+ * cluster boundaries of UAX #29 (Unicode 15.1.0), including CR LF, Hangul
+ * syllables, prepended concatenation marks, spacing marks, emoji ZWJ
+ * sequences, emoji modifiers and the Indic conjunct rule (`GB9c`), so
+ * `graphemes("👨‍👩‍👧‍👦")` is one element and `reverse` never splits a
+ * cluster.
+ *
+ * Case mapping has two gaps in the string methods. They apply the Unicode
+ * *simple* mapping, so `"ß".upper()` is `"ß"` rather than `"SS"`, and they
+ * have no locale. `toUpper`/`toLower` here apply the full mappings from
+ * `SpecialCasing.txt` (a character may expand to several, and a Greek final
+ * sigma is chosen from context), while `toUpperLocale`/`toLowerLocale` apply
+ * the locale rules Unicode publishes for Turkish (`tr`), Azerbaijani (`az`)
+ * and Lithuanian (`lt`):
+ *
+ * ```
+ * toLowerLocale("DİYARBAKIR", "tr")   // "diyarbakır"
+ * toUpperLocale("straße", "tr")       // "STRASSE"
+ * toLowerLocale("I\u0300", "lt")      // "i̇̀" (dot above retained)
+ * ```
+ *
+ * The locale is a BCP 47 tag; only its primary subtag is read
+ * (`tr-TR`, `tr_TR` and `TR` all mean `tr`), and an unknown language falls
+ * back to the root rules. The rules are the data Unicode publishes, not a
+ * CLDR tailoring: Dutch `IJ`, Greek accent removal and locale-specific
+ * titlecasing are outside this surface.
+ *
+ * Word segmentation is the other UAX #29 algorithm: `wordSegments` is the
+ * exact partition of the default word boundaries, `words` keeps the segments
+ * that contain a letter, a digit, katakana or an ideographic underscore, and
+ * `toTitle` titlecases the first cased character of each word with Unicode's
+ * title mapping. `"o'neill"` is one word and `"ßeta"` becomes `"Sseta"`.
+ * Dictionary-based segmentation (Thai, Lao, Khmer, Myanmar) is not
+ * implemented: those scripts use the default rule, which separates every
+ * character, and the module documents that rather than guessing.
+ *
+ * Everything is written over the portable primitive surface (indexing,
+ * `len`, `ord`/`chr`, `upper`/`lower`, arrays and closures), so the VM, an AOT
+ * image and WebAssembly agree byte for byte. The properties and mappings come
+ * from `std.internal.unicode_tables`, which `tools/gen_unicode_case`
+ * regenerates from the Unicode Character Database.
+ */
+
+import std.internal.unicode_tables as t;
+
+// The code points of `text`, so a boundary test reads neighbours without
+// re-indexing a UTF-8 string.
+fn _codePoints(text: string): array {
+  let out = [];
+  for c in text {
+    out.push(ord(c));
+  }
+  return out;
+}
+
+// The string a code-point range spells.
+fn _text(codePoints: array, start: int, end: int): string {
+  let parts = [];
+  var i = start;
+  while (i < end) {
+    parts.push(chr(codePoints[i]));
+    i = i + 1;
+  }
+  return parts.join("");
+}
+
+fn _isClass(value: int, cls: int): bool {
+  return (value & 0xFF) == cls;
+}
+
+fn _isCased(codePoint: int): bool {
+  return (t.propertyFlags(codePoint) & t.PROPERTY_CASED) != 0;
+}
+
+fn _isCaseIgnorable(codePoint: int): bool {
+  return (t.propertyFlags(codePoint) & t.PROPERTY_CASE_IGNORABLE) != 0;
+}
+
+fn _isSoftDotted(codePoint: int): bool {
+  return (t.propertyFlags(codePoint) & t.PROPERTY_SOFT_DOTTED) != 0;
+}
+
+// UAX #29 default extended grapheme cluster boundaries. `i` is the position of
+// the second code point of the pair under test, so the first is `i - 1`.
+fn _breaks(codePoints: array, i: int): bool {
+  let before = t.graphemeValue(codePoints[i - 1]);
+  let after = t.graphemeValue(codePoints[i]);
+  let beforeClass = before & 0xFF;
+  let afterClass = after & 0xFF;
+  if (beforeClass == t.GCB_CR && afterClass == t.GCB_LF) {
+    return false;
+  }
+  if (beforeClass == t.GCB_CONTROL || beforeClass == t.GCB_CR || beforeClass == t.GCB_LF) {
+    return true;
+  }
+  if (afterClass == t.GCB_CONTROL || afterClass == t.GCB_CR || afterClass == t.GCB_LF) {
+    return true;
+  }
+  if (beforeClass == t.GCB_L
+  && (afterClass == t.GCB_L || afterClass == t.GCB_V || afterClass == t.GCB_LV || afterClass == t.GCB_LVT)) {
+    return false;
+  }
+  if ((beforeClass == t.GCB_LV || beforeClass == t.GCB_V)
+  && (afterClass == t.GCB_V || afterClass == t.GCB_T)) {
+    return false;
+  }
+  if ((beforeClass == t.GCB_LVT || beforeClass == t.GCB_T) && afterClass == t.GCB_T) {
+    return false;
+  }
+  if (afterClass == t.GCB_EXTEND || afterClass == t.GCB_ZWJ) {
+    return false;
+  }
+  if (afterClass == t.GCB_SPACING_MARK) {
+    return false;
+  }
+  if (beforeClass == t.GCB_PREPEND) {
+    return false;
+  }
+  if ((after & t.GRAPHEME_INCB_CONSONANT) != 0) {
+    var j = i - 1;
+    var seenLinker = false;
+    while (j >= 0) {
+      let value = t.graphemeValue(codePoints[j]);
+      if ((value & (t.GRAPHEME_INCB_EXTEND | t.GRAPHEME_INCB_LINKER)) == 0) {
+        break;
+      }
+      if ((value & t.GRAPHEME_INCB_LINKER) != 0) {
+        seenLinker = true;
+      }
+      j = j - 1;
+    }
+    if (j >= 0 && (t.graphemeValue(codePoints[j]) & t.GRAPHEME_INCB_CONSONANT) != 0 && seenLinker) {
+      return false;
+    }
+  }
+  if ((after & t.GRAPHEME_EXTENDED_PICTOGRAPHIC) != 0 && beforeClass == t.GCB_ZWJ) {
+    var j = i - 2;
+    while (j >= 0 && _isClass(t.graphemeValue(codePoints[j]), t.GCB_EXTEND)) {
+      j = j - 1;
+    }
+    if (j >= 0 && (t.graphemeValue(codePoints[j]) & t.GRAPHEME_EXTENDED_PICTOGRAPHIC) != 0) {
+      return false;
+    }
+  }
+  if (beforeClass == t.GCB_REGIONAL_INDICATOR && afterClass == t.GCB_REGIONAL_INDICATOR) {
+    var count = 0;
+    var j = i - 1;
+    while (j >= 0 && _isClass(t.graphemeValue(codePoints[j]), t.GCB_REGIONAL_INDICATOR)) {
+      count = count + 1;
+      j = j - 1;
+    }
+    if (count % 2 == 1) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * The extended grapheme clusters of `text`, in order.
+ *
+ * ```
+ * graphemes("a\u0301b")        // ["a\u0301", "b"]
+ * graphemes("🇺🇸🇨🇦")           // ["🇺🇸", "🇨🇦"]
+ * graphemes("👨‍👩‍👧‍👦!")        // ["👨‍👩‍👧‍👦", "!"]
+ * graphemes("")                // []
+ * ```
+ */
+@MustUse
+fn graphemes(text: string): array {
+  let codePoints = _codePoints(text);
+  let out = [];
+  if (len(codePoints) == 0) {
+    return out;
+  }
+  var start = 0;
+  var i = 1;
+  while (i < len(codePoints)) {
+    if (_breaks(codePoints, i)) {
+      out.push(_text(codePoints, start, i));
+      start = i;
+    }
+    i = i + 1;
+  }
+  out.push(_text(codePoints, start, len(codePoints)));
+  return out;
+}
+
+/**
+ * The number of extended grapheme clusters in `text`: the length a display
+ * or a cursor would count, not `len`'s code-point count.
+ *
+ * ```
+ * graphemeCount("a\u0301b")    // 2
+ * graphemeCount("👨‍👩‍👧‍👦")      // 1
+ * ```
+ */
+@MustUse
+fn graphemeCount(text: string): int {
+  let codePoints = _codePoints(text);
+  if (len(codePoints) == 0) {
+    return 0;
+  }
+  var count = 1;
+  var i = 1;
+  while (i < len(codePoints)) {
+    if (_breaks(codePoints, i)) {
+      count = count + 1;
+    }
+    i = i + 1;
+  }
+  return count;
+}
+
+/**
+ * The grapheme cluster at `index` (zero-based).
+ *
+ * Raises a runtime error when `index` is outside `0 .. graphemeCount - 1`.
+ *
+ * ```
+ * graphemeAt("a\u0301b", 0)    // "a\u0301"
+ * ```
+ */
+@MustUse
+fn graphemeAt(text: string, index: int): string {
+  let clusters = graphemes(text);
+  if (index < 0 || index >= len(clusters)) {
+    panic("std.unicode: grapheme index " + str(index) + " out of range (length " + str(len(clusters)) + ")");
+  }
+  return clusters[index];
+}
+
+/**
+ * `text` with its grapheme clusters in reverse order.
+ *
+ * A combining mark stays with its base and an emoji sequence stays whole, so
+ * the result is the visually reversed text, unlike `reversed()`, which
+ * reverses code points.
+ *
+ * ```
+ * reverse("a\u0301b")     // "ba\u0301"
+ * reverse("👨‍👩‍👧‍👦!")      // "!👨‍👩‍👧‍👦"
+ * ```
+ */
+@MustUse
+fn reverse(text: string): string {
+  let clusters = graphemes(text);
+  let out = [];
+  var i = len(clusters) - 1;
+  while (i >= 0) {
+    out.push(clusters[i]);
+    i = i - 1;
+  }
+  return out.join("");
+}
+
+// UAX #29 default word boundaries. `i` is the position of the second code
+// point of the pair under test, so the first is `i - 1`, and the previous
+// significant code point may be further back when Extend/Format/ZWJ is between
+// them.
+fn _wordBreaks(codePoints: array, i: int): bool {
+  let beforeClass = t.wordValue(codePoints[i - 1]);
+  let afterClass = t.wordValue(codePoints[i]);
+  if (beforeClass == t.WORD_CR && afterClass == t.WORD_LF) {
+    return false;
+  }
+  if (beforeClass == t.WORD_CR || beforeClass == t.WORD_LF || beforeClass == t.WORD_NEWLINE) {
+    return true;
+  }
+  if (afterClass == t.WORD_CR || afterClass == t.WORD_LF || afterClass == t.WORD_NEWLINE) {
+    return true;
+  }
+  if (beforeClass == t.WORD_ZWJ && (t.graphemeValue(codePoints[i]) & t.GRAPHEME_EXTENDED_PICTOGRAPHIC) != 0) {
+    return false;
+  }
+  if (beforeClass == t.WORD_WSEGSPACE && afterClass == t.WORD_WSEGSPACE) {
+    return false;
+  }
+  // WB4: Extend, Format and ZWJ attach to the preceding character, unless that
+  // character is sot or a newline (WB3a already returned true there).
+  if (_isWordIgnorable(afterClass)) {
+    return false;
+  }
+  let p = _wordPrevious(codePoints, i - 1);
+  let n = _wordNext(codePoints, i + 1);
+  let previous = p < 0 ? t.WORD_OTHER : t.wordValue(codePoints[p]);
+  let next = n >= len(codePoints) ? t.WORD_OTHER : t.wordValue(codePoints[n]);
+  if (_isAHLetter(previous) && _isAHLetter(afterClass)) {
+    return false;
+  }
+  if (_isAHLetter(previous) && _isMidLetter(afterClass) && _isAHLetter(next)) {
+    return false;
+  }
+  if (_isMidLetter(previous) && _isAHLetter(afterClass)) {
+    let earlier = _wordPrevious(codePoints, p - 1);
+    if (earlier >= 0 && _isAHLetter(t.wordValue(codePoints[earlier]))) {
+      return false;
+    }
+  }
+  if (previous == t.WORD_HEBREW_LETTER && afterClass == t.WORD_SINGLE_QUOTE) {
+    return false;
+  }
+  if (previous == t.WORD_HEBREW_LETTER && afterClass == t.WORD_DOUBLE_QUOTE && next == t.WORD_HEBREW_LETTER) {
+    return false;
+  }
+  if (previous == t.WORD_DOUBLE_QUOTE && afterClass == t.WORD_HEBREW_LETTER) {
+    let earlier = _wordPrevious(codePoints, p - 1);
+    if (earlier >= 0 && t.wordValue(codePoints[earlier]) == t.WORD_HEBREW_LETTER) {
+      return false;
+    }
+  }
+  if (previous == t.WORD_NUMERIC && afterClass == t.WORD_NUMERIC) {
+    return false;
+  }
+  if (_isAHLetter(previous) && afterClass == t.WORD_NUMERIC) {
+    return false;
+  }
+  if (previous == t.WORD_NUMERIC && _isAHLetter(afterClass)) {
+    return false;
+  }
+  if (_isMidNumber(previous) && afterClass == t.WORD_NUMERIC) {
+    let earlier = _wordPrevious(codePoints, p - 1);
+    if (earlier >= 0 && t.wordValue(codePoints[earlier]) == t.WORD_NUMERIC) {
+      return false;
+    }
+  }
+  if (previous == t.WORD_NUMERIC && _isMidNumber(afterClass) && next == t.WORD_NUMERIC) {
+    return false;
+  }
+  if (previous == t.WORD_KATAKANA && afterClass == t.WORD_KATAKANA) {
+    return false;
+  }
+  if ((_isAHLetter(previous) || previous == t.WORD_NUMERIC || previous == t.WORD_KATAKANA
+  || previous == t.WORD_EXTENDNUMLET) && afterClass == t.WORD_EXTENDNUMLET) {
+    return false;
+  }
+  if (previous == t.WORD_EXTENDNUMLET && (_isAHLetter(afterClass) || afterClass == t.WORD_NUMERIC
+  || afterClass == t.WORD_KATAKANA)) {
+    return false;
+  }
+  if (previous == t.WORD_REGIONAL_INDICATOR && afterClass == t.WORD_REGIONAL_INDICATOR) {
+    var count = 0;
+    var j = p;
+    while (j >= 0) {
+      let cls = t.wordValue(codePoints[j]);
+      if (cls == t.WORD_REGIONAL_INDICATOR) {
+        count = count + 1;
+      } else if (!_isWordIgnorable(cls)) {
+        break;
+      }
+      j = j - 1;
+    }
+    if (count % 2 == 1) {
+      return false;
+    }
+  }
+  return true;
+}
+
+fn _isWordIgnorable(cls: int): bool {
+  return cls == t.WORD_EXTEND || cls == t.WORD_FORMAT || cls == t.WORD_ZWJ;
+}
+
+fn _isAHLetter(cls: int): bool {
+  return cls == t.WORD_ALETTER || cls == t.WORD_HEBREW_LETTER;
+}
+
+fn _isMidLetter(cls: int): bool {
+  return cls == t.WORD_MIDLETTER || cls == t.WORD_MIDNUMLET || cls == t.WORD_SINGLE_QUOTE;
+}
+
+fn _isMidNumber(cls: int): bool {
+  return cls == t.WORD_MIDNUM || cls == t.WORD_MIDNUMLET || cls == t.WORD_SINGLE_QUOTE;
+}
+
+// The previous significant code point at or before `from`, skipping
+// Extend/Format/ZWJ but never crossing sot or a newline (WB4's exception).
+fn _wordPrevious(codePoints: array, from: int): int {
+  var i = from;
+  while (i >= 0 && _isWordIgnorable(t.wordValue(codePoints[i]))) {
+    if (i == 0 || _isWordNewline(t.wordValue(codePoints[i - 1]))) {
+      break;
+    }
+    i = i - 1;
+  }
+  return i;
+}
+
+fn _wordNext(codePoints: array, from: int): int {
+  var i = from;
+  while (i < len(codePoints) && _isWordIgnorable(t.wordValue(codePoints[i]))) {
+    if (_isWordNewline(t.wordValue(codePoints[i - 1]))) {
+      break;
+    }
+    i = i + 1;
+  }
+  return i;
+}
+
+fn _isWordNewline(cls: int): bool {
+  return cls == t.WORD_CR || cls == t.WORD_LF || cls == t.WORD_NEWLINE;
+}
+
+fn _isWordLike(codePoints: array, start: int, end: int): bool {
+  var i = start;
+  while (i < end) {
+    let cls = t.wordValue(codePoints[i]);
+    if (cls == t.WORD_ALETTER || cls == t.WORD_HEBREW_LETTER || cls == t.WORD_NUMERIC
+    || cls == t.WORD_KATAKANA || cls == t.WORD_EXTENDNUMLET) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+/**
+ * The default UAX #29 word-boundary segments of `text`, in order. A segment
+ * may be a word, whitespace or punctuation: this is the exact partition the
+ * standard's boundary test defines, not only its words.
+ *
+ * ```
+ * wordSegments("can't stop")   // ["can't", " ", "stop"]
+ * wordSegments("")             // []
+ * ```
+ */
+@MustUse
+fn wordSegments(text: string): array {
+  let codePoints = _codePoints(text);
+  let out = [];
+  if (len(codePoints) == 0) {
+    return out;
+  }
+  var start = 0;
+  var i = 1;
+  while (i < len(codePoints)) {
+    if (_wordBreaks(codePoints, i)) {
+      out.push(_text(codePoints, start, i));
+      start = i;
+    }
+    i = i + 1;
+  }
+  out.push(_text(codePoints, start, len(codePoints)));
+  return out;
+}
+
+/**
+ * The word-like segments of `text`: the UAX #29 segments that contain a
+ * letter, a digit, katakana or an ideographic underscore. Whitespace and
+ * punctuation are skipped, so this is the word list a search or a titlecase
+ * pass wants.
+ *
+ * ```
+ * words("can't stop 3.14")     // ["can't", "stop", "3.14"]
+ * words("👨‍👩‍👧‍👦!")             // []
+ * ```
+ */
+@MustUse
+fn words(text: string): array {
+  let codePoints = _codePoints(text);
+  let out = [];
+  if (len(codePoints) == 0) {
+    return out;
+  }
+  var start = 0;
+  var i = 1;
+  while (i < len(codePoints)) {
+    if (_wordBreaks(codePoints, i)) {
+      if (_isWordLike(codePoints, start, i)) {
+        out.push(_text(codePoints, start, i));
+      }
+      start = i;
+    }
+    i = i + 1;
+  }
+  if (_isWordLike(codePoints, start, len(codePoints))) {
+    out.push(_text(codePoints, start, len(codePoints)));
+  }
+  return out;
+}
+
+/**
+ * The number of word-like segments in `text`, the count `words` returns.
+ *
+ * ```
+ * wordCount("can't stop 3.14")   // 3
+ * wordCount("!!!")               // 0
+ * ```
+ */
+@MustUse
+fn wordCount(text: string): int {
+  let codePoints = _codePoints(text);
+  if (len(codePoints) == 0) {
+    return 0;
+  }
+  var count = 0;
+  var start = 0;
+  var i = 1;
+  while (i < len(codePoints)) {
+    if (_wordBreaks(codePoints, i)) {
+      if (_isWordLike(codePoints, start, i)) {
+        count = count + 1;
+      }
+      start = i;
+    }
+    i = i + 1;
+  }
+  if (_isWordLike(codePoints, start, len(codePoints))) {
+    count = count + 1;
+  }
+  return count;
+}
+
+// The primary subtag of a BCP 47 tag, lowercased, when it is one of the
+// languages Unicode publishes case rules for; otherwise the root rules.
+fn _localeId(locale: string): string {
+  let lower = locale.lower();
+  var i = 0;
+  while (i < len(lower) && lower[i] != "-" && lower[i] != "_") {
+    i = i + 1;
+  }
+  let primary = lower[0: i];
+  if (primary == "tr" || primary == "az" || primary == "lt") {
+    return primary;
+  }
+  return "";
+}
+
+// The mapping a locale rule gives code point `i`, or nil for no rule.
+fn _localeMapping(codePoints: array, i: int, upper: bool, locale: string): array? {
+  if (locale == "") {
+    return nil;
+  }
+  let rules = upper ? t.LOCALE_UPPER : t.LOCALE_LOWER;
+  for rule in rules {
+    if (rule[0] == locale && rule[2] == codePoints[i] && _condition(rule[1], codePoints, i)) {
+      return rule[3];
+    }
+  }
+  return nil;
+}
+
+// Unicode Standard Table 3-17, evaluated on the original string. The scans walk
+// over characters of combining class neither 0 nor 230 where the definition
+// says so.
+fn _condition(name: string, codePoints: array, i: int): bool {
+  if (name == "") {
+    return true;
+  }
+  if (name == "Final_Sigma") {
+    return _finalSigma(codePoints, i);
+  }
+  if (name == "After_Soft_Dotted") {
+    var j = i - 1;
+    while (j >= 0 && t.combiningClass(codePoints[j]) != 0 && t.combiningClass(codePoints[j]) != 230) {
+      j = j - 1;
+    }
+    return j >= 0 && _isSoftDotted(codePoints[j]);
+  }
+  if (name == "After_I") {
+    var j = i - 1;
+    while (j >= 0 && t.combiningClass(codePoints[j]) != 0 && t.combiningClass(codePoints[j]) != 230) {
+      j = j - 1;
+    }
+    return j >= 0 && codePoints[j] == 0x49;
+  }
+  if (name == "More_Above") {
+    var j = i + 1;
+    while (j < len(codePoints) && t.combiningClass(codePoints[j]) != 0 && t.combiningClass(codePoints[j]) != 230) {
+      j = j + 1;
+    }
+    return j < len(codePoints) && t.combiningClass(codePoints[j]) == 230;
+  }
+  if (name == "Not_Before_Dot") {
+    var j = i + 1;
+    while (j < len(codePoints) && t.combiningClass(codePoints[j]) != 0 && t.combiningClass(codePoints[j]) != 230) {
+      j = j + 1;
+    }
+    return !(j < len(codePoints) && codePoints[j] == 0x307);
+  }
+  panic("std.unicode: unknown casing condition '" + name + "'");
+}
+
+// Final_Sigma: a cased character precedes (ignoring case-ignorable ones) and
+// no cased character follows (ignoring the same).
+fn _finalSigma(codePoints: array, i: int): bool {
+  var j = i - 1;
+  while (j >= 0 && _isCaseIgnorable(codePoints[j])) {
+    j = j - 1;
+  }
+  if (j < 0 || !_isCased(codePoints[j])) {
+    return false;
+  }
+  j = i + 1;
+  while (j < len(codePoints) && _isCaseIgnorable(codePoints[j])) {
+    j = j + 1;
+  }
+  return j >= len(codePoints) || !_isCased(codePoints[j]);
+}
+
+fn _mapCodePoint(codePoints: array, i: int, upper: bool, locale: string): string {
+  let mapping = _localeMapping(codePoints, i, upper, locale);
+  if (mapping != nil) {
+    return _text(mapping, 0, len(mapping));
+  }
+  if (!upper && codePoints[i] == 0x3A3 && _finalSigma(codePoints, i)) {
+    return "\u03C2";
+  }
+  let full = upper ? t.fullUpper(codePoints[i]) : t.fullLower(codePoints[i]);
+  if (full != nil) {
+    return _text(full, 0, len(full));
+  }
+  let character = chr(codePoints[i]);
+  if (upper) {
+    return character.upper();
+  }
+  return character.lower();
+}
+
+fn _mapCase(text: string, upper: bool, locale: string): string {
+  let codePoints = _codePoints(text);
+  let parts = [];
+  var i = 0;
+  while (i < len(codePoints)) {
+    parts.push(_mapCodePoint(codePoints, i, upper, locale));
+    i = i + 1;
+  }
+  return parts.join("");
+}
+
+/**
+ * The full Unicode uppercase mapping of `text`: a character may expand to
+ * several (`"ß"` -> `"SS"`, the `ﬁ` ligature -> `"FI"`), unlike the `upper`
+ * string method, which applies the simple one.
+ *
+ * ```
+ * toUpper("straße")     // "STRASSE"
+ * toUpper("ﬁnal")       // "FINAL"
+ * ```
+ */
+@MustUse
+fn toUpper(text: string): string {
+  return _mapCase(text, true, "");
+}
+
+/**
+ * The full Unicode lowercase mapping of `text`, including the Greek final
+ * sigma chosen from context.
+ *
+ * ```
+ * toLower("ΟΔΟΣ")       // "οδος"
+ * toLower("İ")          // "i̇" (i plus a combining dot above)
+ * ```
+ */
+@MustUse
+fn toLower(text: string): string {
+  return _mapCase(text, false, "");
+}
+
+/**
+ * `toUpper` with the case rules of `locale` (`tr`, `az` or `lt`; a BCP 47 tag
+ * is accepted and only its primary subtag is read). Every other language gets
+ * the root mapping.
+ *
+ * ```
+ * toUpperLocale("istanbul", "tr")     // "İSTANBUL"
+ * toUpperLocale("i\u0307", "lt")      // "I" (the dot is dropped)
+ * ```
+ */
+@MustUse
+fn toUpperLocale(text: string, locale: string): string {
+  return _mapCase(text, true, _localeId(locale));
+}
+
+/**
+ * `toLower` with the case rules of `locale` (`tr`, `az` or `lt`; a BCP 47 tag
+ * is accepted and only its primary subtag is read). Every other language gets
+ * the root mapping.
+ *
+ * ```
+ * toLowerLocale("DİYARBAKIR", "tr")   // "diyarbakır"
+ * toLowerLocale("I\u0300", "lt")      // "i̇̀" (the dot above is retained)
+ * ```
+ */
+@MustUse
+fn toLowerLocale(text: string, locale: string): string {
+  return _mapCase(text, false, _localeId(locale));
+}
+
+// The first cased code point gets its full title mapping (or its full uppercase
+// one, which is the same for every ordinary letter); the rest is lowercased.
+fn _titleSegment(codePoints: array, start: int, end: int): string {
+  let parts = [];
+  var seenCased = false;
+  var i = start;
+  while (i < end) {
+    let codePoint = codePoints[i];
+    if (!seenCased && _isCased(codePoint)) {
+      let title = t.fullTitle(codePoint);
+      if (title != nil) {
+        parts.push(_text(title, 0, len(title)));
+      } else {
+        let upper = t.fullUpper(codePoint);
+        if (upper != nil) {
+          parts.push(_text(upper, 0, len(upper)));
+        } else {
+          parts.push(chr(codePoint).upper());
+        }
+      }
+      seenCased = true;
+    } else {
+      parts.push(_mapCodePoint(codePoints, i, false, ""));
+    }
+    i = i + 1;
+  }
+  return parts.join("");
+}
+
+/**
+ * `text` with the first cased character of every word titlecased and the rest
+ * of each word lowercased. Words are the UAX #29 word segments, so an
+ * apostrophe stays inside `can't` and a hyphen separates two words. The title
+ * mapping is Unicode's (`"ß"` -> `"Ss"`, `"ǆ"` -> `"ǅ"`), not the uppercase
+ * one, and separators are preserved byte for byte.
+ *
+ * Locale-specific titlecasing (Dutch `IJ`, Turkish `i`) is not provided; use
+ * `toUpperLocale`/`toLowerLocale` for the locale-aware half.
+ *
+ * ```
+ * toTitle("hello wORLD")   // "Hello World"
+ * toTitle("o'neill")       // "O'neill"
+ * toTitle("ßeta")          // "Sseta"
+ * ```
+ */
+@MustUse
+fn toTitle(text: string): string {
+  let codePoints = _codePoints(text);
+  let out = [];
+  if (len(codePoints) == 0) {
+    return "";
+  }
+  var start = 0;
+  var i = 1;
+  while (i < len(codePoints)) {
+    if (_wordBreaks(codePoints, i)) {
+      if (_isWordLike(codePoints, start, i)) {
+        out.push(_titleSegment(codePoints, start, i));
+      } else {
+        out.push(_text(codePoints, start, i));
+      }
+      start = i;
+    }
+    i = i + 1;
+  }
+  if (_isWordLike(codePoints, start, len(codePoints))) {
+    out.push(_titleSegment(codePoints, start, len(codePoints)));
+  } else {
+    out.push(_text(codePoints, start, len(codePoints)));
+  }
+  return out.join("");
+}
