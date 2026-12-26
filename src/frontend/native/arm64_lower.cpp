@@ -14784,7 +14784,7 @@ std::size_t emitReadLine(Encoder& e, const Runtime& rt) {
   e.bind(loop);
   e.cmpReg(21, 20);
   e.bCond(Encoder::Cs, finish);  // the buffer is full; the rest stays for the next call
-  e.movz(0, 0);  // fd 0
+  e.movz(0, 0);                  // fd 0
   e.movReg(1, 21);
   e.movz(2, 1);
   const std::size_t readCall = e.blExternal();
@@ -16158,8 +16158,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   }
   if (globals.cSetErrnoSlot >= 0) {
     rt.cSetErrnoArity = addMessage(e, blobs, "cSetErrno() expects 1 argument");
-    rt.cSetErrnoType =
-        addStringMessage(e, blobs, "cSetErrno() expects an integer argument, got '");
+    rt.cSetErrnoType = addStringMessage(e, blobs, "cSetErrno() expects an integer argument, got '");
     cSetErrnoCall = emitCSetErrnoBuiltin(e, rt);
   }
   emitIntStr(e, rt.intStr, rt.strFromBuf);
