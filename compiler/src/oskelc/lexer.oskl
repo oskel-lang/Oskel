@@ -174,7 +174,7 @@ class Lexer {
     self.errorMessage = "";
   }
 
-  /** Records the first error; later ones describe a field a caller still reads. */
+  /** The first failure wins: a later one would report a position the recovery left. */
   fn fail(message: string, line: int, col: int): void {
     if (self.failed) {
       return;

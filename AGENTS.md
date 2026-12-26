@@ -4225,8 +4225,8 @@ What still couples the three trees, and what that costs:
   vocabulary spelled twice the same?) and `selfhost_lexer_unit`
   (`compiler/tests/lexer.oskl` on `std.test`: does each rule hold, named one by
   one?). The unit suite is what `oskelp test` runs from `compiler/`.
-- **Read the expectation off the reference before writing it down.** Eight of
-  the unit suite's first twenty cases pinned a guess and were wrong: `@` is a
+- **Read the expectation off the reference before writing it down.** Several of
+  the unit suite's first cases pinned a guess and were wrong: `@` is a
   token (annotations), a `Str` token carries **no lexeme** (its parts do), a
   part is bytes rather than text, a doc comment attaches to the next token even
   across blank lines and ordinary comments, and `9223372036854775808` is stored

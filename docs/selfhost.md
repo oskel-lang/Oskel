@@ -186,7 +186,7 @@ Three tests guard the slice, and they answer different questions:
 The last one is `compiler/tests/lexer.oskl` on `std.test`: a plain program, so
 `oskelp test` runs it from `compiler/` and CTest runs it in every job. Its
 expectations were read off `oskelc --dump-tokens` before being written down --
-a test that pins a guess is worse than no test, and eight of the first twenty
+a test that pins a guess is worse than no test, and several of the first cases
 did exactly that until each was checked against the reference.
 
 The module root is `compiler/src`, so the run needs `OSKEL_MODULE_ROOT`:
