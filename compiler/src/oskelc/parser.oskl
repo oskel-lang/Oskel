@@ -57,6 +57,47 @@ fn _failure(token: tok.Token, message: string): string {
  * is total and a truncated program reports a diagnostic instead of an index
  * error.
  */
+/** The assignment operators: a statement writes them, `++`/`--` are postfix. */
+fn _isAssignOp(kind: string): bool {
+  for name in ["Eq", "PlusEq", "MinusEq", "StarEq", "SlashEq", "PercentEq", "StarStarEq", "AmpEq",
+  "PipeEq", "CaretEq", "ShlEq", "ShrEq", "AmpAmpEq", "PipePipeEq", "QuestionQuestionEq"] {
+    if (kind == name) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** What a declaration keyword at statement position is called when refused. */
+fn _declarationRefusal(token: tok.Token): string {
+  for entry in [["Fn", "a 'fn' declaration"], ["Async", "an 'async' declaration"],
+  ["Class", "a 'class' declaration"], ["Struct", "a 'struct' declaration"],
+  ["Enum", "an 'enum' declaration"], ["Interface", "an 'interface' declaration"],
+  ["Trait", "a 'trait' declaration"], ["Import", "an 'import' declaration"],
+  ["Defer", "a 'defer' statement"], ["Switch", "a 'switch' statement"],
+  ["Match", "a 'match' statement"], ["Export", "an 'export' declaration"],
+  ["Native", "a 'native' declaration"], ["Extern", "an 'extern' declaration"],
+  ["Asm", "an 'asm' declaration"], ["At", "an attributed declaration"]] {
+    if (token.kind == entry[0]) {
+      return entry[1];
+    }
+  }
+  return "";
+}
+
+/** An assignment target is a name, an index, or a member that is not `?.`. */
+fn _isAssignable(node: ast.Node): bool {
+  if (node.kind == "MemberExpr") {
+    for entry in node.fields {
+      if (entry[0] == "safe") {
+        return !entry[1];
+      }
+    }
+    return true;
+  }
+  return node.kind == "VariableExpr" || node.kind == "IndexExpr";
+}
+
 class Parser {
   tokens: array;
   index: int;
@@ -148,19 +189,309 @@ class Parser {
     let start = self.pos(self.ahead());
     let block = ast.blockStmt(start);
     while (!self.check("Eof")) {
-      if (self.accept("Semicolon")) {
+      if (self.skipEmptyStatement()) {
         continue;
       }
-      self.parseStatement(block);
+      self.appendStatement(block);
     }
     return block;
   }
 
-  fn parseStatement(block: ast.Node): void {
-    let start = self.ahead();
+  /** A `;` in statement position is empty; a `;` right after `}` is an error. */
+  fn skipEmptyStatement(): bool {
+    if (!self.check("Semicolon")) {
+      return false;
+    }
+    let token = self.ahead();
+    if (self.index > 0 && self.tokens[self.index - 1].kind == "RBrace") {
+      return self.fail(token,
+      "';' is not allowed after '}'; a declaration or a block ends at its closing brace");
+    }
+    self.advance();
+    return true;
+  }
+
+  fn appendStatement(block: ast.Node): void {
+    ast.listChild(block, "stmt", len(block.children), self.parseStatementNode());
+  }
+
+  fn parseStatementNode(): ast.Node {
+    let token = self.ahead();
+    // `name: loop` names the loop for a labeled `break`/`continue`; only a loop
+    // may carry one, because a label is a jump target.
+    if (token.kind == "Ident" && self.peekAt(1).kind == "Colon") {
+      let label = self.advance();
+      self.advance();
+      return self.labelLoop(label, self.parseStatementNode());
+    }
+    if (token.kind == "Let" || token.kind == "Var") {
+      return self.parseVarDecl();
+    }
+    if (token.kind == "Const") {
+      return self.refuse(token, "a 'const' declaration");
+    }
+    if (token.kind == "If") {
+      self.advance();
+      return self.parseIf();
+    }
+    if (token.kind == "While") {
+      self.advance();
+      return self.parseWhile();
+    }
+    if (token.kind == "Do") {
+      self.advance();
+      return self.parseDoWhile();
+    }
+    if (token.kind == "For") {
+      self.advance();
+      return self.parseFor();
+    }
+    if (token.kind == "Break" || token.kind == "Continue") {
+      return self.parseJump();
+    }
+    if (token.kind == "Return") {
+      self.advance();
+      return self.parseReturn();
+    }
+    if (token.kind == "Case" || token.kind == "Default") {
+      panic(_failure(token, "'${token.lexeme}' is only allowed inside a 'switch'"));
+    }
+    let decl = _declarationRefusal(token);
+    if (decl != "") {
+      return self.refuse(token, decl);
+    }
+    if (self.check("LBrace")) {
+      return self.parseBlock();
+    }
     let expr = self.parseExpression();
     self.consume("Semicolon", "expected ';' after expression");
-    ast.listChild(block, "stmt", block.children.length, ast.exprStmt(self.pos(start), expr));
+    return ast.exprStmt(self.pos(token), expr);
+  }
+
+  /** The label is written before its loop and printed after the position. */
+  fn labelLoop(label: tok.Token, body: ast.Node): ast.Node {
+    var index = 0;
+    while (index < len(body.fields)) {
+      if (body.fields[index][0] == "label") {
+        if (body.fields[index][1] != "") {
+          return self.fail(label, "a loop may have only one label");
+        }
+        body.fields[index] = ["label", label.lexeme];
+        return body;
+      }
+      index = index + 1;
+    }
+    return self.fail(label, "a label must precede a loop");
+  }
+
+  /**
+   * `let`/`var` at statement position: an optional `: <type>`, an initializer
+   * `var` may omit, and the `;`. `const` is refused by its caller, because its
+   * initializer is folded at parse time.
+   */
+  fn parseVarDecl(): ast.Node {
+    let keyword = self.advance();
+    let name = self.consume("Ident", "expected a variable name");
+    let typeName = self.parseTypeAnnotation();
+    var init = nil;
+    if (self.accept("Eq")) {
+      init = self.parseExpression();
+    } else if (keyword.kind != "Var") {
+      return self.failFound(self.ahead(),
+      "'${keyword.lexeme}' declaration requires a value (use 'var' for a mutable binding)");
+    }
+    self.consume("Semicolon", "expected ';' after variable declaration");
+    let position = ast.Pos(keyword.docLine, keyword.docCol);
+    let decl = ast.letStmt(self.pos(keyword), name.lexeme, keyword.kind, typeName, keyword.doc,
+    position);
+    if (init != nil) {
+      ast.child(decl, "init", init);
+    }
+    return decl;
+  }
+
+  /** An optional `: <type>`; a nullable one keeps its `?`. */
+  fn parseTypeAnnotation(): string {
+    if (!self.accept("Colon")) {
+      return "";
+    }
+    let name = self.consume("Ident", "expected a type name");
+    var spelled = name.lexeme;
+    if (self.check("Lt")) {
+      return self.refuse(self.ahead(), "a generic type annotation");
+    }
+    if (self.accept("Question")) {
+      spelled = spelled + "?";
+    }
+    return spelled;
+  }
+
+  fn parseBody(): ast.Node {
+    if (self.check("LBrace")) {
+      return self.parseBlock();
+    }
+    // A brace-less body is one statement in a block of its own, so the AST (and
+    // the scope) is the same as the braced form.
+    let start = self.ahead();
+    let block = ast.blockStmt(self.pos(start));
+    ast.listChild(block, "stmt", 0, self.parseStatementNode());
+    return block;
+  }
+
+  fn parseBlock(): ast.Node {
+    let open = self.consume("LBrace", "expected '{'");
+    let block = ast.blockStmt(self.pos(open));
+    while (!self.check("RBrace")) {
+      if (self.check("Eof")) {
+        return self.fail(self.ahead(), "expected '}' to close the block");
+      }
+      if (self.skipEmptyStatement()) {
+        continue;
+      }
+      self.appendStatement(block);
+    }
+    self.consume("RBrace", "expected '}' to close the block");
+    return block;
+  }
+
+  fn parseIf(): ast.Node {
+    let keyword = self.previous();
+    self.consume("LParen", "expected '(' after 'if'");
+    let condition = self.parseExpression();
+    self.consume("RParen", "expected ')' after the condition");
+    let thenBranch = self.parseBody();
+    var elseBranch = nil;
+    if (self.accept("Else")) {
+      if (self.accept("If")) {
+        elseBranch = self.parseIf();
+      } else {
+        elseBranch = self.parseBody();
+      }
+    }
+    return ast.ifStmt(self.pos(keyword), condition, thenBranch, elseBranch);
+  }
+
+  fn parseWhile(): ast.Node {
+    let keyword = self.previous();
+    self.consume("LParen", "expected '(' after 'while'");
+    let condition = self.parseExpression();
+    self.consume("RParen", "expected ')' after the condition");
+    return ast.whileStmt(self.pos(keyword), condition, self.parseBody());
+  }
+
+  fn parseDoWhile(): ast.Node {
+    let keyword = self.previous();
+    let body = self.parseBlock();
+    self.consume("While", "expected 'while' after the 'do' body");
+    self.consume("LParen", "expected '(' after 'while'");
+    let condition = self.parseExpression();
+    self.consume("RParen", "expected ')' after the condition");
+    self.accept("Semicolon");
+    return ast.doWhileStmt(self.pos(keyword), body, condition);
+  }
+
+  /**
+   * `for`: `for x in xs` (a bare loop variable, an optional `k, v` pair and an
+   * optional pair of parentheses) is a `for-in`; anything else is the classic
+   * three-clause header.
+   */
+  fn parseFor(): ast.Node {
+    let keyword = self.previous();
+    if (self.checkForIn()) {
+      return self.parseForIn(keyword);
+    }
+    self.consume("LParen", "expected '(' after 'for'");
+    var init = nil;
+    if (self.check("Var") || self.check("Let") || self.check("Const")) {
+      init = self.parseVarDecl();
+    } else if (!self.accept("Semicolon")) {
+      let start = self.ahead();
+      let expr = self.parseExpression();
+      self.consume("Semicolon", "expected ';' after the for-loop initializer");
+      init = ast.exprStmt(self.pos(start), expr);
+    }
+    var condition = nil;
+    if (!self.check("Semicolon")) {
+      condition = self.parseExpression();
+    }
+    self.consume("Semicolon", "expected ';' after the for-loop condition");
+    var step = nil;
+    if (!self.check("RParen")) {
+      step = self.parseExpression();
+    }
+    self.consume("RParen", "expected ')' after the for-loop clauses");
+    return ast.forStmt(self.pos(keyword), init, condition, step, self.parseBody());
+  }
+
+  /**
+   * `( IDENT in` and `( IDENT , IDENT in` are the parenthesized `for-in`; a
+   * classic header never starts that way, so the lookahead settles it.
+   */
+  fn checkForIn(): bool {
+    if (!self.check("LParen")) {
+      return true;
+    }
+    if (self.peekAt(1).kind != "Ident") {
+      return false;
+    }
+    if (self.peekAt(2).kind == "In") {
+      return true;
+    }
+    return self.peekAt(2).kind == "Comma" && self.peekAt(3).kind == "Ident"
+    && self.peekAt(4).kind == "In";
+  }
+
+  fn parseForIn(keyword: tok.Token): ast.Node {
+    let parenthesized = self.accept("LParen");
+    let name = self.consume("Ident", "expected a loop variable or '(' after 'for'");
+    var valueName = "";
+    if (self.accept("Comma")) {
+      valueName = self.consume("Ident", "expected a second loop variable after ','").lexeme;
+    }
+    self.consume("In", "expected 'in' in the for-in loop");
+    let iterable = self.parseExpression();
+    if (parenthesized) {
+      self.consume("RParen", "expected ')' after the for-in iterable");
+    }
+    let body = self.parseBody();
+    return ast.forInStmt(self.pos(keyword), name.lexeme, valueName, iterable, body);
+  }
+
+  fn parseJump(): ast.Node {
+    let keyword = self.advance();
+    var label = "";
+    if (self.check("Ident")) {
+      label = self.advance().lexeme;
+    }
+    self.consume("Semicolon", "expected ';' after '${keyword.lexeme}'");
+    if (keyword.kind == "Break") {
+      return self.withLabel(ast.breakStmt(self.pos(keyword)), label);
+    }
+    return self.withLabel(ast.continueStmt(self.pos(keyword)), label);
+  }
+
+  fn parseReturn(): ast.Node {
+    let keyword = self.previous();
+    var value = nil;
+    if (!self.check("Semicolon")) {
+      value = self.parseExpression();
+    }
+    self.consume("Semicolon", "expected ';' after 'return'");
+    return ast.returnStmt(self.pos(keyword), value);
+  }
+
+  /** Sets a jump's label, which its builder left empty for this. */
+  fn withLabel(node: ast.Node, label: string): ast.Node {
+    node.fields[1] = ["label", label];
+    return node;
+  }
+
+  fn peekAt(ahead: int): tok.Token {
+    let index = self.index + ahead;
+    if (index >= len(self.tokens)) {
+      return self.tokens[len(self.tokens) - 1];
+    }
+    return self.tokens[index];
   }
 
   // ------------------------------------------------------------ expressions
@@ -185,7 +516,14 @@ class Parser {
 
   fn parseAssignment(): ast.Node {
     let target = self.parseTernary();
-    return target;
+    if (!_isAssignOp(self.ahead().kind)) {
+      return target;
+    }
+    let op = self.advance();
+    if (!_isAssignable(target)) {
+      return self.failFound(op, "invalid assignment target");
+    }
+    return ast.assignExpr(self.pos(op), op.kind, false, target, self.parseAssignment());
   }
 
   fn parseTernary(): ast.Node {
@@ -518,10 +856,17 @@ class Parser {
 fn parse(tokens: array): ParseResult {
   let result = ParseResult();
   let parser = Parser(tokens);
-  if (len(tokens) > 0 && tokens[0].fileDoc != "") {
+  // A doc comment a blank line separates from the first token documents the
+  // module, not that token's declaration -- so the declaration stops carrying
+  // it. An adjacent one documents the declaration.
+  if (len(tokens) > 0 && tokens[0].fileDoc != ""
+  && tokens[0].line > tokens[0].fileDocEndLine + 1) {
     result.moduleDoc = tokens[0].fileDoc;
     result.moduleDocLine = tokens[0].fileDocLine;
     result.moduleDocCol = tokens[0].fileDocCol;
+    if (tokens[0].doc == tokens[0].fileDoc) {
+      tokens[0].doc = "";
+    }
   }
   let attempt = pcall(() => parser.parseProgram());
   if (!attempt.ok) {

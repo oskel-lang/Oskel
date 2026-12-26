@@ -91,6 +91,104 @@ fn exprStmt(position: Pos, expression: Node): Node {
   return child(created, "expr", expression);
 }
 
+/**
+ * A `let`/`var` binding: the kind is the keyword's own token name, and the
+ * documentation comment is two more fields, because a declaration that carries
+ * none prints neither.
+ */
+fn letStmt(position: Pos, name: string, kind: string, typeName: string, doc: string,
+docPos: Pos): Node {
+  let created = at(node("LetStmt"), position);
+  field(created, "name", name);
+  field(created, "kind", kind);
+  field(created, "type", typeName);
+  field(created, "public", false);
+  if (doc != "") {
+    field(created, "doc", doc);
+    field(created, "docAt", docPos);
+  }
+  return created;
+}
+
+/** An assignment expression; `postfix` is the `++`/`--` form. */
+fn assignExpr(position: Pos, op: string, postfix: bool, target: Node, value: Node): Node {
+  let created = at(node("AssignExpr"), position);
+  field(created, "op", op);
+  field(created, "opAt", position);
+  field(created, "postfix", postfix);
+  child(created, "target", target);
+  return child(created, "value", value);
+}
+
+/** `if`: the `else` child is absent when there is no branch, not a hole. */
+fn ifStmt(position: Pos, condition: Node, thenBranch: Node, elseBranch: any): Node {
+  let created = at(node("IfStmt"), position);
+  child(created, "cond", condition);
+  child(created, "then", thenBranch);
+  if (elseBranch != nil) {
+    child(created, "else", elseBranch);
+  }
+  return created;
+}
+
+/** A loop's label is printed right after the position, empty when unnamed. */
+fn whileStmt(position: Pos, condition: Node, body: Node): Node {
+  let created = at(node("WhileStmt"), position);
+  field(created, "label", "");
+  child(created, "cond", condition);
+  return child(created, "body", body);
+}
+
+fn doWhileStmt(position: Pos, body: Node, condition: Node): Node {
+  let created = at(node("DoWhileStmt"), position);
+  field(created, "label", "");
+  child(created, "body", body);
+  return child(created, "cond", condition);
+}
+
+/** `for`: each clause is optional and a missing one prints nothing at all. */
+fn forStmt(position: Pos, init: any, condition: any, step: any, body: Node): Node {
+  let created = at(node("ForStmt"), position);
+  field(created, "label", "");
+  if (init != nil) {
+    child(created, "init", init);
+  }
+  if (condition != nil) {
+    child(created, "cond", condition);
+  }
+  if (step != nil) {
+    child(created, "step", step);
+  }
+  return child(created, "body", body);
+}
+
+fn forInStmt(position: Pos, name: string, valueName: string, iterable: Node, body: Node): Node {
+  let created = at(node("ForInStmt"), position);
+  field(created, "var", name);
+  field(created, "valueVar", valueName);
+  field(created, "label", "");
+  child(created, "iterable", iterable);
+  return child(created, "body", body);
+}
+
+fn breakStmt(position: Pos): Node {
+  let created = at(node("BreakStmt"), position);
+  return field(created, "label", "");
+}
+
+fn continueStmt(position: Pos): Node {
+  let created = at(node("ContinueStmt"), position);
+  return field(created, "label", "");
+}
+
+fn returnStmt(position: Pos, value: any): Node {
+  let created = at(node("ReturnStmt"), position);
+  if (value != nil) {
+    child(created, "value", value);
+  }
+  return created;
+}
+
 // --------------------------------------------------------------- expressions
 
 /** A literal, with the payload its type carries (`lit=` always prints). */

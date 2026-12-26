@@ -259,6 +259,123 @@ run(SUITE, () => {
     assertEqual(14, parsed.col);
   });
 
+  test("a binding prints its name, kind, type and whether it is public", () => {
+    assertEqual("-.stmt.0\tLetStmt\tat=1:1\tname=a\tkind=Let\ttype=\tpublic=0",
+    lineAt("let a = 1;\n", "-.stmt.0"));
+    assertEqual("-.stmt.0\tLetStmt\tat=1:1\tname=b\tkind=Var\ttype=int?\tpublic=0",
+    lineAt("var b: int? = 2;\n", "-.stmt.0"));
+    assertEqual("-.stmt.0.init\tLiteralExpr\tat=1:9\tlit=int\ti=1",
+    lineAt("let a = 1;\n", "-.stmt.0.init"));
+  });
+
+  test("a var may omit its value and a let may not", () => {
+    assertEqual(2, len(dumped("var a;\n")));
+    let parsed = failure("let a;\n");
+    assertFalse(parsed.ok);
+    assertEqual("'let' declaration requires a value (use 'var' for a mutable binding), found ';'",
+    parsed.message);
+  });
+
+  test("a doc comment directly above a declaration documents it", () => {
+    assertEqual("-.stmt.0\tLetStmt\tat=2:1\tname=a\tkind=Let\ttype=\tpublic=0\tdoc=Docs.\tdocAt=1:1",
+    lineAt("/// Docs.\nlet a = 1;\n", "-.stmt.0"));
+    let lexed = lexer.lex("/** Module. */\n\nlet a = 1;\n");
+    let parsed = parser.parse(lexed.tokens);
+    assertTrue(parsed.ok);
+    assertEqual("Module.", parsed.moduleDoc);
+    assertEqual("-.stmt.0\tLetStmt\tat=3:1\tname=a\tkind=Let\ttype=\tpublic=0",
+    dump.astLines(parsed.program)[1]);
+  });
+
+  test("an assignment is an expression that prints its operator and position", () => {
+    let text = "a = 1;\n";
+    assertEqual("-.stmt.0.expr\tAssignExpr\tat=1:3\top=Eq\topAt=1:3\tpostfix=0",
+    lineAt(text, "-.stmt.0.expr"));
+    assertEqual("-.stmt.0.expr.target\tVariableExpr\tat=1:1\tname=a",
+    lineAt(text, "-.stmt.0.expr.target"));
+    assertEqual("-.stmt.0.expr.value\tLiteralExpr\tat=1:5\tlit=int\ti=1",
+    lineAt(text, "-.stmt.0.expr.value"));
+    assertEqual("-.stmt.0.expr\tAssignExpr\tat=1:3\top=PlusEq\topAt=1:3\tpostfix=0",
+    lineAt("a += 1;\n", "-.stmt.0.expr"));
+    assertEqual("-.stmt.0.expr\tAssignExpr\tat=1:3\top=StarStarEq\topAt=1:3\tpostfix=0",
+    lineAt("a **= 2;\n", "-.stmt.0.expr"));
+  });
+
+  test("a target that cannot be written is refused where the operator sits", () => {
+    let parsed = failure("1 = 2;\n");
+    assertFalse(parsed.ok);
+    assertEqual("invalid assignment target, found '='", parsed.message);
+    assertEqual(1, parsed.line);
+    assertEqual(3, parsed.col);
+  });
+
+  test("an if prints its branches and wraps a brace-less body in a block", () => {
+    let text = "if (a) print(1); else if (b) print(2); else print(3);\n";
+    assertEqual("-.stmt.0\tIfStmt\tat=1:1", lineAt(text, "-.stmt.0"));
+    assertEqual("-.stmt.0.then\tBlockStmt\tat=1:8", lineAt(text, "-.stmt.0.then"));
+    assertEqual("-.stmt.0.else\tIfStmt\tat=1:23", lineAt(text, "-.stmt.0.else"));
+    assertEqual("-.stmt.0.else.else\tBlockStmt\tat=1:45",
+    lineAt(text, "-.stmt.0.else.else"));
+  });
+
+  test("a do-while prints its body before its condition", () => {
+    let text = "do { print(1); } while (a);\n";
+    assertEqual("-.stmt.0\tDoWhileStmt\tat=1:1\tlabel=", lineAt(text, "-.stmt.0"));
+    assertEqual("-.stmt.0.body\tBlockStmt\tat=1:4", lineAt(text, "-.stmt.0.body"));
+    assertEqual("-.stmt.0.cond\tVariableExpr\tat=1:25\tname=a", lineAt(text, "-.stmt.0.cond"));
+  });
+
+  test("a classic for carries its three clauses and their positions", () => {
+    let text = "for (var i = 0; i < 3; i = i + 1) { print(i); }\n";
+    assertEqual("-.stmt.0\tForStmt\tat=1:1\tlabel=", lineAt(text, "-.stmt.0"));
+    assertEqual("-.stmt.0.init\tLetStmt\tat=1:6\tname=i\tkind=Var\ttype=\tpublic=0",
+    lineAt(text, "-.stmt.0.init"));
+    assertEqual("-.stmt.0.cond\tBinaryExpr\tat=1:19\top=Lt\topAt=1:19",
+    lineAt(text, "-.stmt.0.cond"));
+    assertEqual("-.stmt.0.step\tAssignExpr\tat=1:26\top=Eq\topAt=1:26\tpostfix=0",
+    lineAt(text, "-.stmt.0.step"));
+    assertEqual("-.stmt.0.body\tBlockStmt\tat=1:35", lineAt(text, "-.stmt.0.body"));
+  });
+
+  test("a for with no clauses prints only its body", () => {
+    let text = "for (;;) { break; }\n";
+    assertEqual(4, len(dumped(text)));
+    assertEqual("-.stmt.0.body.stmt.0\tBreakStmt\tat=1:12\tlabel=",
+    lineAt(text, "-.stmt.0.body.stmt.0"));
+  });
+
+  test("a for-in prints both loop variables, empty when there is one", () => {
+    assertEqual("-.stmt.0\tForInStmt\tat=1:1\tvar=k\tvalueVar=v\tlabel=",
+    lineAt("for (k, v in m) { print(k); }\n", "-.stmt.0"));
+    assertEqual("-.stmt.0\tForInStmt\tat=1:1\tvar=x\tvalueVar=\tlabel=",
+    lineAt("for x in xs { print(x); }\n", "-.stmt.0"));
+    assertEqual("-.stmt.0.iterable\tVariableExpr\tat=1:14\tname=m",
+    lineAt("for (k, v in m) { print(k); }\n", "-.stmt.0.iterable"));
+  });
+
+  test("a label names its loop and a jump carries it", () => {
+    let text = "outer: while (true) { break outer; }\n";
+    assertEqual("-.stmt.0\tWhileStmt\tat=1:8\tlabel=outer", lineAt(text, "-.stmt.0"));
+    assertEqual("-.stmt.0.body.stmt.0\tBreakStmt\tat=1:23\tlabel=outer",
+    lineAt(text, "-.stmt.0.body.stmt.0"));
+    assertEqual("a loop may have only one label", failure("a: b: while (true) {}\n").message);
+    assertEqual("a label must precede a loop", failure("a: print(1);\n").message);
+  });
+
+  test("a statement block is a node, and a ';' after '}' is refused", () => {
+    assertEqual("-.stmt.0\tBlockStmt\tat=1:1", lineAt("{ print(1); }\n", "-.stmt.0"));
+    assertEqual("-.stmt.0.stmt.0\tExprStmt\tat=1:3",
+    lineAt("{ print(1); }\n", "-.stmt.0.stmt.0"));
+    let parsed = failure("{ print(1); };\n");
+    assertFalse(parsed.ok);
+    assertEqual("';' is not allowed after '}'; a declaration or a block ends at its closing brace",
+    parsed.message);
+  });
+
+  test("'case' outside a switch is reported without the found-tail", () => {
+    assertEqual("'case' is only allowed inside a 'switch'", failure("case 1:\n").message);
+  });
+
   test("a construct outside the slice is refused by name", () => {
     let slice = failure("print(xs[1:2]);\n");
     assertFalse(slice.ok);

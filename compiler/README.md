@@ -6,8 +6,9 @@ and `tests/` the suite `oskelp test` runs. `docs/selfhost.md` is the design
 note -- the seam, the gate, the corpus and the cost.
 
 Today it owns the **lexer** (`--dump-tokens`) and the first slice of the
-**parser** (`--dump-ast`: a program of expression statements, interpolated
-strings and ranges, checked against the C++ parser over the files in
+**parser** (`--dump-ast`: a program of statements -- `let`/`var`, assignment,
+`if`, the loops, jumps, blocks -- with interpolated strings and ranges in its
+expressions, checked against the C++ parser over the files in
 `tests/ast_corpus.txt`). The rest of the parser,
 the checker and the bytecode compiler are still C++; `oskelc` keeps answering
 from those until their replacement passes its own gate, and a C++ component
