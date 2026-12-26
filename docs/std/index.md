@@ -60,6 +60,7 @@
 - [std.collections.contracts](std.collections.contracts.md) — Compile-time contracts for comparator-ordered collections.
 - [std.collections.key](std.collections.key.md) — Internal key codec for the `std.collections` classes.
 - [std.compress](std.compress.md) — Standard library: DEFLATE, zlib and gzip.
+- [std.crypto](std.crypto.md) — Standard library: cryptographically secure random values.
 - [std.csv](std.csv.md) — Standard library: CSV (RFC 4180) parsing and serialization.
 - [std.ctype](std.ctype.md) — Standard library: ASCII character classification.
 - [std.database](std.database.md) — Standard library: the database API (JDBC-style).

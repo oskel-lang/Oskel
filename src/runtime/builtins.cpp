@@ -16,6 +16,7 @@
 #include "core/util.h"
 #include "ffi_marshal.h"
 #include "native/messages.h"
+#include "native/random_bytes.h"
 #include "native/methods.h"
 #include "runtime/runtime.h"
 #include "unicode_case.h"
@@ -1557,6 +1558,31 @@ void registerBuiltins(Runtime& in) {
     return Value();
   });
 
+  // Key material from the operating system's CSPRNG (`std.crypto`): `n` bytes
+  // as an array of integers in `0..255`, the same shape `std.hash` takes as
+  // input and answers as a digest. It is not `random()`: that stream is
+  // reproducible by contract, and a key, salt or nonce must not be. The AOT
+  // backend binds the same name to the target's own source (getrandom,
+  // arc4random_buf, RtlGenRandom, the host's Web Crypto) and refuses a
+  // bare-metal image, which has no entropy.
+  in.addNative("randomBytes", [](Runtime& in, Args args) -> Value {
+    need(in, "randomBytes", args, 1);
+    int64_t count = wantInt(in, "randomBytes", args[0], "count");
+    if (count < 0) in.fail(messages::kRandomBytesNeedsANonNegativeCount);
+    if (count > native::kMaxRandomBytes) {
+      in.fail(std::string(messages::kRandomBytesCannotReturnMoreThan) + " " +
+              std::to_string(native::kMaxRandomBytes) + " bytes");
+    }
+    std::vector<unsigned char> bytes(static_cast<size_t>(count));
+    if (!bytes.empty() && !in.platform().secureRandom(bytes.data(), bytes.size())) {
+      in.fail(messages::kRandomBytesNeedsAnEntropySource);
+    }
+    std::vector<Value> items;
+    items.reserve(bytes.size());
+    for (unsigned char byte : bytes) items.push_back(Value(static_cast<int64_t>(byte)));
+    return Value(makeArray(std::move(items)));
+  });
+
   in.addNative("clock", [](Runtime& in, Args args) -> Value {
     need(in, "clock", args, 0);
     auto now = std::chrono::steady_clock::now();
@@ -1598,6 +1624,32 @@ void registerBuiltins(Runtime& in) {
   in.addNative("memSize", [](Runtime& in, Args args) -> Value {
     need(in, "memSize", args, 0);
     return Value(static_cast<int64_t>(in.platform().physicalMemory()));
+  });
+
+  // `randomBytes(n)` (`std.crypto`): `n` bytes from the operating system's
+  // cryptographically secure generator, as an array of integers in `0..255`.
+  //
+  // `random()`/`seed()` are the seeded `mt19937_64` stream by contract, so a
+  // key, salt or nonce can never come from them; this is the one builtin whose
+  // answer a program may treat as unpredictable. A platform with no generator
+  // raises instead of answering zeros, which is why the failure is a runtime
+  // error and not an empty array.
+  in.addNative("randomBytes", [](Runtime& in, Args args) -> Value {
+    need(in, "randomBytes", args, 1);
+    const int64_t count = wantInt(in, "randomBytes", args[0], "count");
+    if (count < 0) in.fail(messages::kRandomBytesNeedsANonNegativeCount);
+    if (count > native::kMaxRandomBytes) {
+      in.fail(std::string(messages::kRandomBytesCannotReturnMoreThan) + " " +
+              std::to_string(native::kMaxRandomBytes) + " bytes");
+    }
+    std::vector<unsigned char> bytes(static_cast<std::size_t>(count));
+    if (!bytes.empty() && !in.platform().secureRandom(bytes.data(), bytes.size())) {
+      in.fail(messages::kRandomBytesNeedsAnEntropySource);
+    }
+    std::vector<Value> items;
+    items.reserve(bytes.size());
+    for (const unsigned char byte : bytes) items.push_back(Value(static_cast<int64_t>(byte)));
+    return Value(makeArray(std::move(items)));
   });
 
   // The explicit arena scope (BACKLOG §6 item 49): `arenaMark()` answers a

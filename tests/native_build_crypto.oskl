@@ -1,0 +1,112 @@
+// `std.crypto`: the cryptographically secure surface over `randomBytes(n)`.
+//
+// Nothing here prints a draw -- the values are unpredictable by design -- so the
+// fixture pins the contract instead: the sizes, the alphabets, the ranges, the
+// absence of modulo bias (statistically, with a bound far from any flake), and
+// the refusals, which `pcall` makes observable so the VM and the image word them
+// identically.
+
+import std.crypto;
+
+// --- the raw primitive -------------------------------------------------------
+
+print(type(std.crypto.bytes(32)));
+print(len(std.crypto.bytes(32)));
+print(len(std.crypto.bytes(0)));
+
+// --- hex and Base64 ----------------------------------------------------------
+
+let hexText = std.crypto.hex(16);
+print(len(hexText));
+var hexOk = true;
+for c in hexText {
+  if (!"0123456789abcdef".contains(c)) {
+    hexOk = false;
+  }
+}
+print(hexOk);
+
+let token = std.crypto.base64Url(24);
+print(len(token));
+var tokenOk = true;
+for c in token {
+  if (!"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".contains(c)) {
+    tokenOk = false;
+  }
+}
+print(tokenOk);
+// No padding in the URL-safe form, whatever the byte count.
+print(std.crypto.base64Url(1).contains("="));
+print(std.crypto.base64Url(2).contains("="));
+
+// --- unbiased integers -------------------------------------------------------
+
+print(std.crypto.intBelow(1));
+
+var inRange = true;
+var seen = [false, false, false, false, false, false];
+var i = 0;
+while (i < 6000) {
+  let value = std.crypto.intBelow(6);
+  if (value < 0 || value > 5) {
+    inRange = false;
+  } else {
+    seen[value] = true;
+  }
+  i += 1;
+}
+print(inRange);
+print(seen[0] && seen[1] && seen[2] && seen[3] && seen[4] && seen[5]);
+
+// A bound that does not divide the draw's range is where a plain modulo shows
+// its bias; 3 is the smallest such bound above a power of two.
+var threes = [0, 0, 0];
+i = 0;
+while (i < 3000) {
+  threes[std.crypto.intBelow(3)] += 1;
+  i += 1;
+}
+var balanced = true;
+for count in threes {
+  // Each residue is expected 1000 times; 750..1250 is over ten standard
+  // deviations, so a uniform generator never fails this and a biased one does.
+  if (count < 750 || count > 1250) {
+    balanced = false;
+  }
+}
+print(balanced);
+
+// --- picking ----------------------------------------------------------------
+
+let items = ["a", "b", "c"];
+let picked = std.crypto.pick(items);
+print(picked == "a" || picked == "b" || picked == "c");
+print(std.crypto.pick([42]));
+
+// --- constant-time comparison ------------------------------------------------
+
+print(std.crypto.equalBytes([1, 2, 3], [1, 2, 3]));
+print(std.crypto.equalBytes([1, 2, 3], [1, 2, 4]));
+print(std.crypto.equalBytes([], []));
+print(std.crypto.equalBytes([1], [1, 2]));
+
+// A key drawn once compares equal to itself and not to its neighbour.
+let key = std.crypto.bytes(32);
+print(std.crypto.equalBytes(key, key));
+let flipped = key.clone();
+flipped[31] = (flipped[31] + 1) % 256;
+print(std.crypto.equalBytes(key, flipped));
+
+// --- the refusals -----------------------------------------------------------
+
+let empty = pcall(() => std.crypto.pick([]));
+print(empty["ok"]);
+print(empty["error"]);
+
+let zeroBound = pcall(() => std.crypto.intBelow(0));
+print(zeroBound["ok"]);
+print(zeroBound["error"]);
+
+let tooMany = pcall(() => std.crypto.bytes(1024 * 1024 + 1));
+print(tooMany["ok"]);
+print(tooMany["error"]);

@@ -1,0 +1,74 @@
+// `randomBytes(n)` is the language's one CSPRNG surface: `n` bytes from the
+// operating system's generator as an array of integers in `0..255`. It is
+// deliberately separate from `random()`/`seed()`, whose `mt19937_64` stream is
+// reproducible by contract, so no fixture may print a draw -- the values are
+// unpredictable and differ between runs. What is pinned here is the contract:
+// the shape, the range, the empty case, that two draws differ, and the three
+// refusals, which `pcall` makes observable and the VM words.
+
+print(type(randomBytes(16)));
+print(len(randomBytes(16)));
+print(len(randomBytes(1)));
+print(len(randomBytes(0)));
+print(type(randomBytes(0)));
+
+// Every element is an integer in `0..255`, and the array is a fresh one.
+let bytes = randomBytes(256);
+var inRange = true;
+var sum = 0;
+for value in bytes {
+  let kind = type(value);
+  if (kind != "int") {
+    inRange = false;
+  }
+  if (value < 0 || value > 255) {
+    inRange = false;
+  }
+  sum += value;
+}
+print(inRange);
+print(sum > 0);
+print(len(bytes));
+
+// Two draws of the same size are different: a constant answer (zeros, or the
+// same buffer handed back) is exactly the failure this builtin exists to avoid.
+let first = randomBytes(32);
+let second = randomBytes(32);
+var same = true;
+for i in 0..32 {
+  if (first[i] != second[i]) {
+    same = false;
+  }
+}
+print(same);
+
+// A draw is not the `random()` stream: the two generators are separate, and a
+// seeded `random()` sequence stays reproducible while `randomBytes` does not.
+seed(7);
+let drawn = randomBytes(8);
+seed(7);
+let repeated = randomBytes(8);
+var equal = true;
+for i in 0..8 {
+  if (drawn[i] != repeated[i]) {
+    equal = false;
+  }
+}
+print(equal);
+
+// The refusals, through `pcall` so the message text is comparable.
+let negative = pcall(() => randomBytes(-1));
+print(negative["ok"]);
+print(negative["error"]);
+
+let tooMany = pcall(() => randomBytes(1024 * 1024 + 1));
+print(tooMany["ok"]);
+print(tooMany["error"]);
+
+let notAnInt = pcall(() => randomBytes("16"));
+print(notAnInt["ok"]);
+print(notAnInt["error"]);
+
+let noArgs = pcall(() => randomBytes());
+print(noArgs["ok"]);
+print(noArgs["error"]);

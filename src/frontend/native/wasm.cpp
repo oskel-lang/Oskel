@@ -18,6 +18,7 @@
 #include "core/value.h"
 #include "native/lower.h"
 #include "native/messages.h"
+#include "native/random_bytes.h"
 #include "native/methods.h"
 #include "native/value.h"
 #include "unicode_case.h"
@@ -541,7 +542,7 @@ class Func {
     uleb(body_.code, offset);
   }
   void i64Load8u(std::uint32_t offset) {
-    op(0x30);
+    op(0x31);  // i64.load8_u; 0x30 is the sign-extending `i64.load8_s`
     uleb(body_.code, 0);
     uleb(body_.code, offset);
   }
@@ -911,15 +912,14 @@ struct Runtime {
   StaticPool& pool;
 
   std::uint32_t tWrite = 0, tExit = 0, tTime = 0, tClock = 0, tFail = 0, tPcall = 0, tMathUnary = 0,
-                tMathBinary = 0, tInput = 0, tArgc = 0, tArg = 0, tMemSize = 0, tValue = 0,
-                tMethod = 0, tMember = 0, tStart = 0, tBin = 0, tFmtDouble = 0, tUn = 0,
+                tMathBinary = 0, tInput = 0, tArgc = 0, tArg = 0, tMemSize = 0, tRandomBytes = 0,
+                tValue = 0, tMethod = 0, tMember = 0, tStart = 0, tBin = 0, tFmtDouble = 0, tUn = 0,
                 tTruthy = 0, tAlloc = 0, tIter = 0, tFmtInt = 0, tNewArray = 0, tNewMap = 0,
                 tArrayPush = 0, tArrayGet = 0, tArraySet = 0, tMapFind = 0, tMapSet = 0,
                 tMapGet = 0, tMapDelete = 0, tEquals = 0, tToStrDepth = 0, tInvoke = 0,
-                tBindMethod = 0, tSleep = 0, tWaitReady = 0, tFsOpen = 0, tFsRead = 0,
-                tFsWrite = 0, tFsSeek = 0,
-                tFsClose = 0, tFsRemove = 0, tFsRename = 0, tFsMkdir = 0, tFsRmdir = 0, tFsList = 0,
-                tFsListName = 0, tFsStat = 0, tFsCwd = 0, tFsChdir = 0;
+                tBindMethod = 0, tSleep = 0, tWaitReady = 0, tFsOpen = 0, tFsRead = 0, tFsWrite = 0,
+                tFsSeek = 0, tFsClose = 0, tFsRemove = 0, tFsRename = 0, tFsMkdir = 0, tFsRmdir = 0,
+                tFsList = 0, tFsListName = 0, tFsStat = 0, tFsCwd = 0, tFsChdir = 0;
 
   // Table slot 0 is the shared method dispatcher. A method closure stores that
   // slot and its selector in `flags`; the dispatcher calls the helper.
@@ -929,7 +929,7 @@ struct Runtime {
   std::uint32_t writeImport = 0, exitImport = 0, timeImport = 0, clockImport = 0, failImport = 0,
                 pcallImport = 0, powImport = 0, sinImport = 0, cosImport = 0, tanImport = 0,
                 logImport = 0, expImport = 0, inputImport = 0, argcImport = 0, argImport = 0,
-                memSizeImport = 0, sleepImport = 0, waitReadyImport = 0;
+                memSizeImport = 0, sleepImport = 0, waitReadyImport = 0, randomBytesImport = 0;
 
   // The file surface (`std.fs`/`std.fs.dir`). Every host adapter provides it;
   // one without a file system raises a runtime error from the import, so the
@@ -977,7 +977,9 @@ struct Runtime {
                 sPtrToIntArgc = 0, sPtrToIntType = 0, sPtrToIntFreed = 0, sFreeArgc = 0,
                 sFreeType = 0, sFreeFreed = 0, sBufferTooLarge = 0, sDoubleBitsArgc = 0,
                 sDoubleBitsType = 0, sBitsDoubleArgc = 0, sBitsDoubleType = 0, sFloatBitsArgc = 0,
-                sFloatBitsType = 0, sBitsFloatArgc = 0, sBitsFloatType = 0, sOutOfMemory = 0;
+                sFloatBitsType = 0, sBitsFloatArgc = 0, sBitsFloatType = 0, sOutOfMemory = 0,
+                sRandomBytesType = 0, sRandomBytesNegative = 0, sRandomBytesCap = 0,
+                sRandomBytesEntropy = 0;
   std::uint32_t sMessage = 0, sCode = 0, sNoMember = 0, sCannotIndex = 0,
                 sStringImmutable = 0, sIndexRange = 0, sKeyValue = 0;
   std::uint32_t sInsertRange = 0, sRemoveAtRange = 0, sInsertIndex = 0, sRemoveAtIndex = 0,
@@ -1059,6 +1061,10 @@ struct Runtime {
     tArgc = m.typeFor({}, {kI32});
     tArg = m.typeFor({kI32}, {kI32});
     tMemSize = m.typeFor({}, {kI64});
+    // `randomBytes(buffer, len)` -> 1 when the host filled the buffer, 0 when it
+    // has no generator. The host only moves bytes; the module owns the checks,
+    // the array and the boxing.
+    tRandomBytes = m.typeFor({kI32, kI32}, {kI32});
     tSleep = m.typeFor({kI64}, {});
     tWaitReady = m.typeFor({kI64}, {kI32});
     tFsOpen = m.typeFor({kI32, kI32, kI32}, {kI32});
@@ -1127,6 +1133,7 @@ struct Runtime {
     argcImport = m.addImport("oskel", "argc", tArgc);
     argImport = m.addImport("oskel", "arg", tArg);
     memSizeImport = m.addImport("oskel", "memSize", tMemSize);
+    randomBytesImport = m.addImport("oskel", "randomBytes", tRandomBytes);
     sleepImport = m.addImport("oskel", "sleep", tSleep);
     waitReadyImport = m.addImport("oskel", "waitReady", tWaitReady);
     fsOpenImport = m.addImport("oskel", "fsOpen", tFsOpen);
@@ -1283,6 +1290,11 @@ struct Runtime {
     sWaitHandle = pool.addString("$wait() expects a file handle");
     sWaitClosed = pool.addString("$wait() used a closed file handle");
     sMemSizeArgc = pool.addString(messages::kMemSizeExpects0Arguments);
+    sRandomBytesType = pool.addString(messages::kRandomBytesExpectsAnIntegerCount);
+    sRandomBytesNegative = pool.addString(messages::kRandomBytesNeedsANonNegativeCount);
+    sRandomBytesCap = pool.addString(std::string(messages::kRandomBytesCannotReturnMoreThan) + " " +
+                                     std::to_string(native::kMaxRandomBytes) + " bytes");
+    sRandomBytesEntropy = pool.addString(messages::kRandomBytesNeedsAnEntropySource);
     sArenaMarkArgc = pool.addString(messages::kArenaMarkExpects0Arguments);
     sArenaReleaseArgc = pool.addString(messages::kArenaReleaseExpects1Argument);
     sArenaReleaseType = pool.addString(messages::kArenaReleaseExpectsAnIntegerArgument);
@@ -16149,6 +16161,86 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     return index;
   }
 
+  // `randomBytes(n)` (`std.crypto`): `n` bytes from the host's CSPRNG as a fresh
+  // array of integers in `0..255`. The module owns every check, the array and
+  // the boxing; the import only fills a scratch buffer, and it answers 0 where
+  // the host has no generator, so the failure is a runtime error instead of a
+  // buffer of zeros.
+  if (name == "randomBytes") {
+    std::uint32_t count = f.addLocal(kI64), buffer = f.addLocal(kI32), i = f.addLocal(kI64),
+                  arrTag = f.addLocal(kI64), arrPayload = f.addLocal(kI64);
+    arity(1);
+    argTag(0);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64Ne();
+    f.if_();
+    emitFailArgTyped(f, sRandomBytesType, 0);
+    f.end();
+    argPayload(0);
+    f.lset(count);
+    f.lget(count);
+    f.i64c(0);
+    f.i64LtS();
+    f.if_();
+    emitFailStatic(f, sRandomBytesNegative);
+    f.end();
+    f.lget(count);
+    f.i64c(static_cast<std::int64_t>(native::kMaxRandomBytes));
+    f.i64GtS();
+    f.if_();
+    emitFailStatic(f, sRandomBytesCap);
+    f.end();
+    f.lget(count);
+    f.call(newArray);
+    f.lset(arrPayload);
+    f.lset(arrTag);
+    // A zero count is an empty array: no buffer, no host call.
+    f.lget(count);
+    f.i64c(0);
+    f.i64GtS();
+    f.if_();
+    f.lget(count);
+    f.i32WrapI64();
+    f.call(alloc);
+    f.lset(buffer);
+    f.lget(buffer);
+    f.lget(count);
+    f.i32WrapI64();
+    f.call(randomBytesImport);
+    f.i32Eqz();
+    f.if_();
+    emitFailStatic(f, sRandomBytesEntropy);
+    f.end();
+    f.i64c(0);
+    f.lset(i);
+    f.block();
+    f.loop();
+    f.lget(i);
+    f.lget(count);
+    f.i64GeS();
+    f.brIf(1);
+    f.lget(arrPayload);
+    f.i32WrapI64();
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.lget(buffer);
+    f.lget(i);
+    f.i32WrapI64();
+    f.i32Add();
+    f.i64Load8u(0);
+    f.call(arrayPush);
+    f.lget(i);
+    f.i64c(1);
+    f.i64Add();
+    f.lset(i);
+    f.br(0);
+    f.end();
+    f.end();
+    f.end();
+    f.lget(arrTag);
+    f.lget(arrPayload);
+    return index;
+  }
+
   // The explicit arena scope (BACKLOG §6 item 49). The cursor is the module's
   // mutable global 0, so a mark is its value and a release writes it back. A
   // mark outside `[floor, cursor]` did not come from `arenaMark()` in this
@@ -17660,18 +17752,20 @@ constexpr std::uint32_t kNoLocal = 0xFFFFFFFFu;
 
 const std::unordered_set<std::string>& supportedBuiltins() {
   static const std::unordered_set<std::string> names = {
-      "print",        "write",    "eprint",     "len",        "type",      "str",       "$str",
-      "repr",         "int",      "float",      "double",     "bool",      "chr",       "ord",
-      "floor",        "ceil",     "round",      "sqrt",       "pow",       "sin",       "cos",
-      "tan",          "log",      "exp",        "pcall",      "assert",    "assertEq",  "panic",
-      "input",        "args",     "error",      "isError",    "$isError",  "$nonNull",  "$range",
-      "range",        "exit",     "$slice",     "$setClass",  "$wait",     "time",      "clock",
-      "platform",     "arch",     "memSize",    "random",     "seed",      "cstring",   "buffer",
-      "bufferPtrAt",  "cstr",     "cstrSource", "byteLen",    "loadByte",  "storeByte", "intToPtr",
-      "ptrToInt",     "free",     "doubleBits", "bitsDouble", "floatBits", "bitsFloat", "arenaMark",
-      "arenaRelease", "readFile", "writeFile",  "fileExists", "fsOpen",    "fsRead",    "fsWrite",
-      "fsSeek",       "fsClose",  "fsRemove",   "fsRename",   "fsMkdir",   "fsRmdir",   "fsList",
-      "fsStat",       "fsCwd",    "fsChdir",
+      "print",      "write",      "eprint",      "len",       "type",         "str",
+      "$str",       "repr",       "int",         "float",     "double",       "bool",
+      "chr",        "ord",        "floor",       "ceil",      "round",        "sqrt",
+      "pow",        "sin",        "cos",         "tan",       "log",          "exp",
+      "pcall",      "assert",     "assertEq",    "panic",     "input",        "args",
+      "error",      "isError",    "$isError",    "$nonNull",  "$range",       "range",
+      "exit",       "$slice",     "$setClass",   "$wait",     "time",         "clock",
+      "platform",   "arch",       "memSize",     "random",    "seed",         "randomBytes",
+      "cstring",    "buffer",     "bufferPtrAt", "cstr",      "cstrSource",   "byteLen",
+      "loadByte",   "storeByte",  "intToPtr",    "ptrToInt",  "free",         "doubleBits",
+      "bitsDouble", "floatBits",  "bitsFloat",   "arenaMark", "arenaRelease", "readFile",
+      "writeFile",  "fileExists", "fsOpen",      "fsRead",    "fsWrite",      "fsSeek",
+      "fsClose",    "fsRemove",   "fsRename",    "fsMkdir",   "fsRmdir",      "fsList",
+      "fsStat",     "fsCwd",      "fsChdir",
   };
   return names;
 }
@@ -17682,20 +17776,20 @@ const std::unordered_set<std::string>& supportedBuiltins() {
 // `import std.math` declares `sin`) still builds.
 const std::unordered_set<std::string>& vmBuiltinNames() {
   static const std::unordered_set<std::string> names = {
-      "print",     "write",        "eprint",     "input",      "len",       "type",
-      "str",       "$str",         "repr",       "int",        "float",     "double",
-      "bool",      "chr",          "ord",        "floor",      "ceil",      "round",
-      "sqrt",      "pow",          "sin",        "cos",        "tan",       "log",
-      "exp",       "random",       "seed",       "clock",      "time",      "platform",
-      "arch",      "memSize",      "assert",     "assertEq",   "panic",     "pcall",
-      "error",     "isError",      "$isError",   "exit",       "args",      "readFile",
-      "writeFile", "fileExists",   "fsOpen",     "fsRead",     "fsWrite",   "fsSeek",
-      "fsClose",   "fsRemove",     "fsRename",   "fsMkdir",    "fsRmdir",   "fsList",
-      "fsStat",    "fsCwd",        "fsChdir",    "range",      "$range",    "$nonNull",
-      "$slice",    "$setClass",    "$wait",      "cstring",    "buffer",    "bufferPtrAt",
-      "cstr",      "cstrSource",   "byteLen",    "loadByte",   "storeByte", "intToPtr",
-      "ptrToInt",  "free",         "doubleBits", "bitsDouble", "floatBits", "bitsFloat",
-      "arenaMark", "arenaRelease",
+      "print",       "write",     "eprint",       "input",      "len",        "type",
+      "str",         "$str",      "repr",         "int",        "float",      "double",
+      "bool",        "chr",       "ord",          "floor",      "ceil",       "round",
+      "sqrt",        "pow",       "sin",          "cos",        "tan",        "log",
+      "exp",         "random",    "seed",         "clock",      "time",       "platform",
+      "arch",        "memSize",   "assert",       "assertEq",   "panic",      "pcall",
+      "randomBytes", "error",     "isError",      "$isError",   "exit",       "args",
+      "readFile",    "writeFile", "fileExists",   "fsOpen",     "fsRead",     "fsWrite",
+      "fsSeek",      "fsClose",   "fsRemove",     "fsRename",   "fsMkdir",    "fsRmdir",
+      "fsList",      "fsStat",    "fsCwd",        "fsChdir",    "range",      "$range",
+      "$nonNull",    "$slice",    "$setClass",    "$wait",      "cstring",    "buffer",
+      "bufferPtrAt", "cstr",      "cstrSource",   "byteLen",    "loadByte",   "storeByte",
+      "intToPtr",    "ptrToInt",  "free",         "doubleBits", "bitsDouble", "floatBits",
+      "bitsFloat",   "arenaMark", "arenaRelease",
   };
   return names;
 }

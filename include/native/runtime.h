@@ -395,6 +395,15 @@ struct AotRuntimeHandles {
    */
   CodeGen::Label memSizeBuiltin;   // AotValue oskel_builtin_mem_size(AotValue* args, long argc, AotClosure* self)
   /**
+   * `randomBytes(n)` (`std.crypto`): `n` bytes from the prelude's CSPRNG
+   * (`entry.entropy`) as a fresh array of integers in `0..255`. It is emitted
+   * only for a program that reads the name, because its messages and the bytes
+   * it needs are otherwise dead weight -- and because bare metal, whose prelude
+   * binds no entropy, never seeds it at all.
+   */
+  CodeGen::Label randomBytesBuiltin;  // AotValue oskel_builtin_random_bytes(AotValue* args, long
+                                      // argc, AotClosure* self)
+  /**
    * `random()`/`seed()` (PHASE 7c.5b.6): the `mt19937_64` generator the hosted
    * engine uses, emitted in machine code so a native binary draws the same
    * sequence. The state (312 words plus a cursor) lives in the hidden

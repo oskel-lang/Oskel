@@ -14,6 +14,7 @@
 #include "native/builtin_catalogue.h"
 #include "native/lower.h"
 #include "native/messages.h"
+#include "native/random_bytes.h"
 #include "native/value.h"
 #include "platform.h"
 #include "unicode_case.h"
@@ -283,6 +284,15 @@ struct Runtime {
   Message randomOom;              // out of memory
   Message seedArity;              // seed() expects 1 argument
   Message seedType;               // seed() expects an integer argument, got '
+  // `randomBytes(n)` (`std.crypto`): `n` bytes from the platform CSPRNG as a
+  // fresh array of integers in `0..255`. It shares nothing with `random()`,
+  // whose mt19937_64 stream is reproducible by contract.
+  Encoder::Label randomBytesBody;  // randomBytes(n) builtin body
+  Message randomBytesArity;        // "randomBytes() expects 1 argument"
+  Message randomBytesType;         // "randomBytes() expects an integer count, got '"
+  Message randomBytesNegative;     // "randomBytes() needs a non-negative count"
+  Message randomBytesCap;          // "randomBytes() cannot return more than N bytes"
+  Message randomBytesEntropy;      // "randomBytes() needs an entropy source, ..."
   Encoder::Label cErrnoBody;      // cErrno() builtin body
   Message cErrnoArity;
   Encoder::Label cSetErrnoBody;  // cSetErrno(code) builtin body
@@ -754,6 +764,7 @@ struct GlobalPlan {
   int eprintSlot = -1;
   int randomSlot = -1;
   int seedSlot = -1;
+  int randomBytesSlot = -1;
   int randomStateSlot = -1;
   // The monotonic reading `clock()` subtracts from, captured at entry.
   int clockOriginSlot = -1;
@@ -14150,6 +14161,8 @@ void collectGlobalsWalk(const Bytecode& proto, GlobalPlan& plan) {
       plan.randomSlot = slotFor("random");
     else if (name == "seed")
       plan.seedSlot = slotFor("seed");
+    else if (name == "randomBytes")
+      plan.randomBytesSlot = slotFor("randomBytes");
     else if (name == "cErrno")
       plan.cErrnoSlot = slotFor("cErrno");
     else if (name == "cSetErrno")
@@ -15187,6 +15200,119 @@ struct RandomCalls {
   std::size_t stateMalloc = 0;
 };
 
+struct RandomBytesCalls {
+  std::size_t malloc = 0;
+  std::size_t entropy = 0;
+};
+
+// `randomBytes(n)` (`std.crypto`): `n` bytes from the platform CSPRNG as a fresh
+// array of integers in `0..255`.
+//
+// macOS reaches `arc4random_buf(buf, len)`, which never fails; arm64 Linux
+// reaches glibc's `getrandom(buf, len, 0)`, which may answer a short count and
+// is interruptible, so the loop asks again until the buffer is full. A failure
+// raises: answering zeros, or a shorter array, would hand a program bytes an
+// attacker can predict. Only x19-x28 carry state across the calls, because
+// x9-x17 do not survive them.
+RandomBytesCalls emitRandomBytesBuiltin(Encoder& e, const Runtime& rt, bool macos) {
+  RandomBytesCalls calls;
+  Encoder::Label arityOk = e.newLabel();
+  Encoder::Label typeOk = e.newLabel();
+  Encoder::Label nonNegative = e.newLabel();
+  Encoder::Label withinCap = e.newLabel();
+  Encoder::Label empty = e.newLabel();
+  Encoder::Label entropyLoop = e.newLabel();
+  Encoder::Label entropyDone = e.newLabel();
+  Encoder::Label fillLoop = e.newLabel();
+  Encoder::Label filled = e.newLabel();
+  Encoder::Label entropyFailed = e.newLabel();  // arm64 Linux only
+  Encoder::Label mallocFailed = e.newLabel();
+
+  e.bind(rt.randomBytesBody);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);  // args
+  e.movReg(20, 1);  // argc
+  e.cmpImm(20, 1);
+  e.bCond(Encoder::Eq, arityOk);
+  emitArityFailCall(e, rt.arityFail, rt.randomBytesArity);
+  e.bind(arityOk);
+  e.ldrUoff(9, 19, 0);  // args[0] tag
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Eq, typeOk);
+  e.ldrUoff(0, 19, 0);
+  e.ldrUoff(1, 19, 8);
+  emitTypeFail(e, rt, 0, 1, rt.randomBytesType, kGlobalsBase);
+  e.bind(typeOk);
+  e.ldrUoff(21, 19, 8);  // count
+  e.movz(9, 0);
+  e.cmpReg(21, 9);
+  e.bCond(Encoder::Ge, nonNegative);
+  emitFailCall(e, rt.fail, rt.randomBytesNegative);
+  e.bind(nonNegative);
+  e.movImm64(9, static_cast<std::uint64_t>(native::kMaxRandomBytes));
+  e.cmpReg(21, 9);
+  e.bCond(Encoder::Le, withinCap);
+  emitFailCall(e, rt.fail, rt.randomBytesCap);
+  e.bind(withinCap);
+  e.cbz(21, empty);  // zero bytes: an empty array, and no entropy needed
+  // The scratch buffer the CSPRNG fills. Its address travels in x23, the
+  // cursor in x27 and the remaining count in x26, all callee-saved.
+  e.movReg(0, 21);
+  calls.malloc = e.blExternal();
+  e.movReg(23, 0);
+  e.cbz(23, mallocFailed);  // a failed allocation must not reach the CSPRNG
+  if (macos) {
+    e.movReg(0, 23);
+    e.movReg(1, 21);
+    calls.entropy = e.blExternal();  // arc4random_buf: fills or never returns
+  } else {
+    e.movReg(27, 23);  // cursor
+    e.movReg(26, 21);  // remaining
+    e.bind(entropyLoop);
+    e.cbz(26, entropyDone);
+    e.movReg(0, 27);
+    e.movReg(1, 26);
+    e.movz(2, 0);                    // flags = 0
+    calls.entropy = e.blExternal();  // getrandom
+    e.cmpImm(0, 0);
+    e.bCond(Encoder::Le, entropyFailed);
+    e.addReg(27, 27, 0);
+    e.subReg(26, 26, 0);
+    e.b(entropyLoop);
+  }
+  e.bind(entropyDone);
+  e.bind(empty);
+  // The array, then one `arraySet` per byte; `arrayNew`/`arraySet` preserve
+  // x19-x28, so the loop state survives them.
+  e.movReg(0, 21);
+  e.bl(rt.arrayNew);
+  e.movReg(24, 0);  // array
+  e.movz(25, 0);    // index
+  e.bind(fillLoop);
+  e.cmpReg(25, 21);
+  e.bCond(Encoder::Ge, filled);
+  e.addReg(9, 23, 25);
+  e.ldrb(27, 9, 0);
+  e.movReg(0, 24);
+  e.movReg(1, 25);
+  e.movz(2, static_cast<std::uint16_t>(kTagInt));
+  e.movReg(3, 27);
+  e.bl(rt.arraySet);
+  e.addImm(25, 25, 1);
+  e.b(fillLoop);
+  e.bind(filled);
+  e.movz(0, static_cast<std::uint16_t>(kTagArray));
+  e.movReg(1, 24);
+  emitBuiltinEpilogue(e);
+  e.bind(mallocFailed);
+  emitFailCall(e, rt.fail, rt.oomText);
+  if (!macos) {
+    e.bind(entropyFailed);
+    emitFailCall(e, rt.fail, rt.randomBytesEntropy);
+  }
+  return calls;
+}
+
 // `void* oskel_random_state(void)`: the generator state, allocated and seeded on
 // first use and cached in the hidden global's payload. Answers the pointer in x0.
 RandomCalls emitRandomStateBody(Encoder& e, const Runtime& rt) {
@@ -15466,6 +15592,7 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
     if (globals.eprintSlot >= 0) ++closures;
     if (globals.randomSlot >= 0) ++closures;
     if (globals.seedSlot >= 0) ++closures;
+    if (globals.randomBytesSlot >= 0) ++closures;
     if (globals.cErrnoSlot >= 0) ++closures;
     if (globals.cSetErrnoSlot >= 0) ++closures;
 
@@ -15558,6 +15685,7 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
     if (globals.eprintSlot >= 0) seed(globals.eprintSlot, rt.eprintBody);
     if (globals.randomSlot >= 0) seed(globals.randomSlot, rt.randomBody);
     if (globals.seedSlot >= 0) seed(globals.seedSlot, rt.seedBody);
+    if (globals.randomBytesSlot >= 0) seed(globals.randomBytesSlot, rt.randomBytesBody);
     if (globals.cErrnoSlot >= 0) seed(globals.cErrnoSlot, rt.cErrnoBody);
     if (globals.cSetErrnoSlot >= 0) seed(globals.cSetErrnoSlot, rt.cSetErrnoBody);
 
@@ -15816,6 +15944,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   rt.randomSeedFn = e.newLabel();
   rt.randomBody = e.newLabel();
   rt.seedBody = e.newLabel();
+  rt.randomBytesBody = e.newLabel();
   rt.cErrnoBody = e.newLabel();
   rt.cSetErrnoBody = e.newLabel();
   rt.doubleBitsBody = e.newLabel();
@@ -16564,6 +16693,22 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
     emitRandomBuiltin(e, rt);
     emitSeedBuiltin(e, rt);
   }
+  // `randomBytes(n)` (`std.crypto`): the platform CSPRNG, one body and two
+  // externals, emitted only for a program that reads the name.
+  RandomBytesCalls randomBytesCalls;
+  if (globals.randomBytesSlot >= 0) {
+    rt.randomBytesArity = addMessage(e, blobs, native::messages::kRandomBytesExpects1Argument);
+    rt.randomBytesType =
+        addStringMessage(e, blobs, "randomBytes() expects an integer count, got '");
+    rt.randomBytesNegative =
+        addMessage(e, blobs, native::messages::kRandomBytesNeedsANonNegativeCount);
+    rt.randomBytesCap = addMessage(e, blobs,
+                                   std::string(native::messages::kRandomBytesCannotReturnMoreThan) +
+                                       " " + std::to_string(native::kMaxRandomBytes) + " bytes");
+    rt.randomBytesEntropy =
+        addMessage(e, blobs, native::messages::kRandomBytesNeedsAnEntropySource);
+    randomBytesCalls = emitRandomBytesBuiltin(e, rt, targetPlatform == "macos");
+  }
   if (globals.inputSlot >= 0) {
     rt.inputArity = addMessage(e, blobs, "input() expects between 0 and 1 arguments");
     readLineCall = emitReadLine(e, rt);
@@ -16844,6 +16989,16 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   }
   if (globals.clockSlot >= 0)
     externals.push_back(ExternalRef{clockCall, "clock_gettime", true, RelocKind::Branch26});
+  if (globals.randomBytesSlot >= 0) {
+    if (randomBytesCalls.malloc != 0)
+      externals.push_back(
+          ExternalRef{randomBytesCalls.malloc, "malloc", true, RelocKind::Branch26});
+    if (randomBytesCalls.entropy != 0) {
+      externals.push_back(ExternalRef{randomBytesCalls.entropy,
+                                      targetPlatform == "macos" ? "arc4random_buf" : "getrandom",
+                                      true, RelocKind::Branch26});
+    }
+  }
   if (globals.inputSlot >= 0)
     externals.push_back(ExternalRef{readLineCall, "read", true, RelocKind::Branch26});
   if (globals.exitSlot >= 0)

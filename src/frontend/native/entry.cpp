@@ -28,6 +28,9 @@ constexpr long kSysUnlink = 87;
 // value the runtime cannot compute from memory, and the kernel's own clock is
 // already in UTC, so no timezone handling is needed.
 constexpr long kSysTime = 201;
+// `getrandom(2)`: the kernel's CSPRNG. It is the only entropy source a
+// freestanding Linux image has, and `randomBytes()` is its one user.
+constexpr long kSysGetrandom = 318;
 // `sysinfo(2)`: the machine's memory and load averages. `memSize()` reads its
 // `totalram` field, so the value is the same one `/proc/meminfo` reports.
 constexpr long kSysSysinfo = 99;
@@ -619,6 +622,43 @@ std::uint64_t emitFreestandingRuntime(CodeGen& code, const RuntimeHandles& handl
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);
   code.retInsn();
+
+  // --- long oskel_entropy(void* buf, long len) ---
+  // `getrandom(2)`: the kernel's CSPRNG, no descriptor and no state of our own.
+  // It may answer a short count and it is interruptible, so the loop retries
+  // until the buffer is full; a negative answer that is not -EINTR means the
+  // target cannot provide entropy, and the builtin turns that into a runtime
+  // error rather than a buffer of zeros. r8/r9 carry the cursor and the
+  // remaining count, which the syscall does not clobber (it uses rcx and r11).
+  code.bind(handles.entropy);
+  {
+    CodeGen::Label loop = code.newLabel();
+    CodeGen::Label failed = code.newLabel();
+    CodeGen::Label done = code.newLabel();
+    code.movReg(X64Reg::R8, X64Reg::Rdi);
+    code.movReg(X64Reg::R9, X64Reg::Rsi);
+    code.bind(loop);
+    code.testReg(X64Reg::R9);
+    code.jcc(Jcc::Le, done);
+    code.movReg(X64Reg::Rdi, X64Reg::R8);
+    code.movReg(X64Reg::Rsi, X64Reg::R9);
+    code.xorReg(X64Reg::Rdx, X64Reg::Rdx);  // flags = 0
+    code.movImm(X64Reg::Rax, kSysGetrandom);
+    code.syscallInsn();
+    code.testReg(X64Reg::Rax);
+    code.jcc(Jcc::Le, failed);
+    code.addReg(X64Reg::R8, X64Reg::Rax);
+    code.subReg(X64Reg::R9, X64Reg::Rax);
+    code.jmp(loop);
+    code.bind(failed);
+    code.cmpImm32(X64Reg::Rax, -4);  // -EINTR: retry
+    code.jcc(Jcc::Eq, loop);
+    code.movImm(X64Reg::Rax, 1);
+    code.retInsn();
+    code.bind(done);
+    code.xorReg(X64Reg::Rax, X64Reg::Rax);
+    code.retInsn();
+  }
 
   // --- long oskel_monotonic(void) ---
   // `clock_gettime(CLOCK_MONOTONIC, &ts)` in nanoseconds. The kernel's
@@ -1311,6 +1351,31 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.bind(memUnknown);
   code.xorReg(X64Reg::Rax, X64Reg::Rax);
   code.bind(memDone);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  // --- long oskel_entropy(void* buf, long len) ---
+  // `SystemFunction036` (`RtlGenRandom`) from advapi32.dll: the kernel's
+  // CSPRNG, which fills the whole buffer or fails. The call is a Microsoft x64
+  // call -- buffer in rcx, length in rdx, 32 bytes of shadow space -- and the
+  // cursor is passed straight through in rcx, so no loop is needed. rbx/r12 are
+  // not touched; the runtime helper that calls this keeps its array there.
+  code.bind(handles.entropy);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movReg(X64Reg::Rcx, X64Reg::Rdi);  // buffer
+  code.movReg(X64Reg::Rdx, X64Reg::Rsi);  // length (ULONG, capped by the builtin)
+  callImport(code, PeImport::SystemFunction036);
+  code.movzx(X64Reg::Rax, X64Reg::Rax);  // BOOLEAN in al
+  code.testReg(X64Reg::Rax);
+  CodeGen::Label entropyDone = code.newLabel();
+  code.jcc(Jcc::Ne, entropyDone);
+  code.movImm(X64Reg::Rax, 1);
+  code.bind(entropyDone);
+  code.xorReg(X64Reg::Rdx, X64Reg::Rdx);
+  code.movReg(X64Reg::Rax, X64Reg::Rdx);  // 0 when the call answered TRUE
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);
   code.retInsn();
@@ -2018,6 +2083,61 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);
   code.retInsn();
+
+  // --- long oskel_entropy(void* buf, long len) ---
+  // Darwin's `arc4random_buf` is the system CSPRNG and never blocks or fails;
+  // Linux uses libc's `getrandom`, which may answer a short count and is
+  // interruptible, so the loop retries until the buffer is full. rbx/r12 hold
+  // the cursor and the remaining count across the libc call, which is why the
+  // helper saves them: the runtime helper that calls this keeps the array it is
+  // filling there.
+  code.bind(handles.entropy);
+  if (macos) {
+    code.push(X64Reg::Rbp);
+    code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+    code.subRegImm32(X64Reg::Rsp, 32);
+    code.callExternal("arc4random_buf");
+    code.xorReg(X64Reg::Rax, X64Reg::Rax);
+    code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+    code.pop(X64Reg::Rbp);
+    code.retInsn();
+  } else {
+    CodeGen::Label loop = code.newLabel();
+    CodeGen::Label failed = code.newLabel();
+    CodeGen::Label done = code.newLabel();
+    code.push(X64Reg::Rbp);
+    code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+    code.push(X64Reg::Rbx);
+    code.push(X64Reg::R12);
+    code.movReg(X64Reg::Rbx, X64Reg::Rdi);
+    code.movReg(X64Reg::R12, X64Reg::Rsi);
+    code.bind(loop);
+    code.testReg(X64Reg::R12);
+    code.jcc(Jcc::Le, done);
+    code.movReg(X64Reg::Rdi, X64Reg::Rbx);
+    code.movReg(X64Reg::Rsi, X64Reg::R12);
+    code.xorReg(X64Reg::Rdx, X64Reg::Rdx);
+    code.callExternal("getrandom");
+    code.testReg(X64Reg::Rax);
+    code.jcc(Jcc::Le, failed);
+    code.addReg(X64Reg::Rbx, X64Reg::Rax);
+    code.subReg(X64Reg::R12, X64Reg::Rax);
+    code.jmp(loop);
+    code.bind(failed);
+    code.cmpImm32(X64Reg::Rax, -4);  // -EINTR: retry
+    code.jcc(Jcc::Eq, loop);
+    code.movImm(X64Reg::Rax, 1);
+    CodeGen::Label out = code.newLabel();
+    code.jmp(out);
+    code.bind(done);
+    code.xorReg(X64Reg::Rax, X64Reg::Rax);
+    code.bind(out);
+    code.pop(X64Reg::R12);
+    code.pop(X64Reg::Rbx);
+    code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+    code.pop(X64Reg::Rbp);
+    code.retInsn();
+  }
 
   // --- long oskel_monotonic(void) ---
   // libc `clock_gettime(CLOCK_MONOTONIC, &ts)` in nanoseconds, the same source
@@ -2749,6 +2869,30 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
   code.bind(memUnknown);
   code.xorReg(X64Reg::Rax, X64Reg::Rax);
   code.bind(memDone);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  // --- long oskel_entropy(void* buf, long len) ---
+  // `SystemFunction036` (`RtlGenRandom`) from advapi32.dll, the same source the
+  // freestanding prelude uses: it fills the whole buffer or answers FALSE. The
+  // call is a Microsoft x64 call, so the buffer travels in rcx and the length in
+  // rdx, above 32 bytes of shadow space.
+  code.bind(handles.entropy);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.movReg(X64Reg::Rcx, X64Reg::Rdi);  // buffer
+  code.movReg(X64Reg::Rdx, X64Reg::Rsi);  // length
+  code.callExternal("SystemFunction036");
+  code.movzx(X64Reg::Rax, X64Reg::Rax);  // BOOLEAN in al
+  code.xorReg(X64Reg::Rdx, X64Reg::Rdx);
+  code.testReg(X64Reg::Rax);
+  CodeGen::Label entropyOk = code.newLabel();
+  code.jcc(Jcc::Ne, entropyOk);
+  code.movImm(X64Reg::Rdx, 1);
+  code.bind(entropyOk);
+  code.movReg(X64Reg::Rax, X64Reg::Rdx);
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);
   code.retInsn();
