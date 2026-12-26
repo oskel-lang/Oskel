@@ -239,8 +239,9 @@ Shipped:
 - [x] The declarative UI toolkit (`std.ui`) over SDL3 and Skia, and the same
   widget tree in a browser (see the two screenshots above).
 - [x] Real OS threads with `Mutex` and `Channel`, and `async`/`await`.
-- [x] Unicode text: `std.unicode` grapheme-cluster segmentation (UAX #29),
-  full and locale-aware case mapping, and `\UXXXXXXXX` string escapes.
+- [x] Unicode text: `std.unicode` grapheme-cluster and word segmentation
+  (UAX #29), full and locale-aware case mapping, titlecasing, and
+  `\UXXXXXXXX` string escapes.
 - [x] The project's own linker (`--linker own`) for ELF, PE and Mach-O.
 - [x] Package manager (`oskelp`), documentation generator (`oskeldoc`),
   linter (`oskelint`), image verifier (`oskelv`), formatter (`oskel fmt`) and

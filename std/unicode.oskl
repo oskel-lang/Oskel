@@ -33,8 +33,16 @@
  * (`tr-TR`, `tr_TR` and `TR` all mean `tr`), and an unknown language falls
  * back to the root rules. The rules are the data Unicode publishes, not a
  * CLDR tailoring: Dutch `IJ`, Greek accent removal and locale-specific
- * titlecasing are outside this surface. Titlecasing itself is not provided
- * because it needs word boundaries, which are a different UAX #29 algorithm.
+ * titlecasing are outside this surface.
+ *
+ * Word segmentation is the other UAX #29 algorithm: `wordSegments` is the
+ * exact partition of the default word boundaries, `words` keeps the segments
+ * that contain a letter, a digit, katakana or an ideographic underscore, and
+ * `toTitle` titlecases the first cased character of each word with Unicode's
+ * title mapping. `"o'neill"` is one word and `"ßeta"` becomes `"Sseta"`.
+ * Dictionary-based segmentation (Thai, Lao, Khmer, Myanmar) is not
+ * implemented: those scripts use the default rule, which separates every
+ * character, and the module documents that rather than guessing.
  *
  * Everything is written over the portable primitive surface (indexing,
  * `len`, `ord`/`chr`, `upper`/`lower`, arrays and closures), so the VM, an AOT
@@ -256,6 +264,263 @@ fn reverse(text: string): string {
   return out.join("");
 }
 
+// UAX #29 default word boundaries. `i` is the position of the second code
+// point of the pair under test, so the first is `i - 1`, and the previous
+// significant code point may be further back when Extend/Format/ZWJ is between
+// them.
+fn _wordBreaks(codePoints: array, i: int): bool {
+  let beforeClass = t.wordValue(codePoints[i - 1]);
+  let afterClass = t.wordValue(codePoints[i]);
+  if (beforeClass == t.WORD_CR && afterClass == t.WORD_LF) {
+    return false;
+  }
+  if (beforeClass == t.WORD_CR || beforeClass == t.WORD_LF || beforeClass == t.WORD_NEWLINE) {
+    return true;
+  }
+  if (afterClass == t.WORD_CR || afterClass == t.WORD_LF || afterClass == t.WORD_NEWLINE) {
+    return true;
+  }
+  if (beforeClass == t.WORD_ZWJ && (t.graphemeValue(codePoints[i]) & t.GRAPHEME_EXTENDED_PICTOGRAPHIC) != 0) {
+    return false;
+  }
+  if (beforeClass == t.WORD_WSEGSPACE && afterClass == t.WORD_WSEGSPACE) {
+    return false;
+  }
+  // WB4: Extend, Format and ZWJ attach to the preceding character, unless that
+  // character is sot or a newline (WB3a already returned true there).
+  if (_isWordIgnorable(afterClass)) {
+    return false;
+  }
+  let p = _wordPrevious(codePoints, i - 1);
+  let n = _wordNext(codePoints, i + 1);
+  let previous = p < 0 ? t.WORD_OTHER : t.wordValue(codePoints[p]);
+  let next = n >= len(codePoints) ? t.WORD_OTHER : t.wordValue(codePoints[n]);
+  if (_isAHLetter(previous) && _isAHLetter(afterClass)) {
+    return false;
+  }
+  if (_isAHLetter(previous) && _isMidLetter(afterClass) && _isAHLetter(next)) {
+    return false;
+  }
+  if (_isMidLetter(previous) && _isAHLetter(afterClass)) {
+    let earlier = _wordPrevious(codePoints, p - 1);
+    if (earlier >= 0 && _isAHLetter(t.wordValue(codePoints[earlier]))) {
+      return false;
+    }
+  }
+  if (previous == t.WORD_HEBREW_LETTER && afterClass == t.WORD_SINGLE_QUOTE) {
+    return false;
+  }
+  if (previous == t.WORD_HEBREW_LETTER && afterClass == t.WORD_DOUBLE_QUOTE && next == t.WORD_HEBREW_LETTER) {
+    return false;
+  }
+  if (previous == t.WORD_DOUBLE_QUOTE && afterClass == t.WORD_HEBREW_LETTER) {
+    let earlier = _wordPrevious(codePoints, p - 1);
+    if (earlier >= 0 && t.wordValue(codePoints[earlier]) == t.WORD_HEBREW_LETTER) {
+      return false;
+    }
+  }
+  if (previous == t.WORD_NUMERIC && afterClass == t.WORD_NUMERIC) {
+    return false;
+  }
+  if (_isAHLetter(previous) && afterClass == t.WORD_NUMERIC) {
+    return false;
+  }
+  if (previous == t.WORD_NUMERIC && _isAHLetter(afterClass)) {
+    return false;
+  }
+  if (_isMidNumber(previous) && afterClass == t.WORD_NUMERIC) {
+    let earlier = _wordPrevious(codePoints, p - 1);
+    if (earlier >= 0 && t.wordValue(codePoints[earlier]) == t.WORD_NUMERIC) {
+      return false;
+    }
+  }
+  if (previous == t.WORD_NUMERIC && _isMidNumber(afterClass) && next == t.WORD_NUMERIC) {
+    return false;
+  }
+  if (previous == t.WORD_KATAKANA && afterClass == t.WORD_KATAKANA) {
+    return false;
+  }
+  if ((_isAHLetter(previous) || previous == t.WORD_NUMERIC || previous == t.WORD_KATAKANA
+  || previous == t.WORD_EXTENDNUMLET) && afterClass == t.WORD_EXTENDNUMLET) {
+    return false;
+  }
+  if (previous == t.WORD_EXTENDNUMLET && (_isAHLetter(afterClass) || afterClass == t.WORD_NUMERIC
+  || afterClass == t.WORD_KATAKANA)) {
+    return false;
+  }
+  if (previous == t.WORD_REGIONAL_INDICATOR && afterClass == t.WORD_REGIONAL_INDICATOR) {
+    var count = 0;
+    var j = p;
+    while (j >= 0) {
+      let cls = t.wordValue(codePoints[j]);
+      if (cls == t.WORD_REGIONAL_INDICATOR) {
+        count = count + 1;
+      } else if (!_isWordIgnorable(cls)) {
+        break;
+      }
+      j = j - 1;
+    }
+    if (count % 2 == 1) {
+      return false;
+    }
+  }
+  return true;
+}
+
+fn _isWordIgnorable(cls: int): bool {
+  return cls == t.WORD_EXTEND || cls == t.WORD_FORMAT || cls == t.WORD_ZWJ;
+}
+
+fn _isAHLetter(cls: int): bool {
+  return cls == t.WORD_ALETTER || cls == t.WORD_HEBREW_LETTER;
+}
+
+fn _isMidLetter(cls: int): bool {
+  return cls == t.WORD_MIDLETTER || cls == t.WORD_MIDNUMLET || cls == t.WORD_SINGLE_QUOTE;
+}
+
+fn _isMidNumber(cls: int): bool {
+  return cls == t.WORD_MIDNUM || cls == t.WORD_MIDNUMLET || cls == t.WORD_SINGLE_QUOTE;
+}
+
+// The previous significant code point at or before `from`, skipping
+// Extend/Format/ZWJ but never crossing sot or a newline (WB4's exception).
+fn _wordPrevious(codePoints: array, from: int): int {
+  var i = from;
+  while (i >= 0 && _isWordIgnorable(t.wordValue(codePoints[i]))) {
+    if (i == 0 || _isWordNewline(t.wordValue(codePoints[i - 1]))) {
+      break;
+    }
+    i = i - 1;
+  }
+  return i;
+}
+
+fn _wordNext(codePoints: array, from: int): int {
+  var i = from;
+  while (i < len(codePoints) && _isWordIgnorable(t.wordValue(codePoints[i]))) {
+    if (_isWordNewline(t.wordValue(codePoints[i - 1]))) {
+      break;
+    }
+    i = i + 1;
+  }
+  return i;
+}
+
+fn _isWordNewline(cls: int): bool {
+  return cls == t.WORD_CR || cls == t.WORD_LF || cls == t.WORD_NEWLINE;
+}
+
+fn _isWordLike(codePoints: array, start: int, end: int): bool {
+  var i = start;
+  while (i < end) {
+    let cls = t.wordValue(codePoints[i]);
+    if (cls == t.WORD_ALETTER || cls == t.WORD_HEBREW_LETTER || cls == t.WORD_NUMERIC
+    || cls == t.WORD_KATAKANA || cls == t.WORD_EXTENDNUMLET) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+/**
+ * The default UAX #29 word-boundary segments of `text`, in order. A segment
+ * may be a word, whitespace or punctuation: this is the exact partition the
+ * standard's boundary test defines, not only its words.
+ *
+ * ```
+ * wordSegments("can't stop")   // ["can't", " ", "stop"]
+ * wordSegments("")             // []
+ * ```
+ */
+@MustUse
+fn wordSegments(text: string): array {
+  let codePoints = _codePoints(text);
+  let out = [];
+  if (len(codePoints) == 0) {
+    return out;
+  }
+  var start = 0;
+  var i = 1;
+  while (i < len(codePoints)) {
+    if (_wordBreaks(codePoints, i)) {
+      out.push(_text(codePoints, start, i));
+      start = i;
+    }
+    i = i + 1;
+  }
+  out.push(_text(codePoints, start, len(codePoints)));
+  return out;
+}
+
+/**
+ * The word-like segments of `text`: the UAX #29 segments that contain a
+ * letter, a digit, katakana or an ideographic underscore. Whitespace and
+ * punctuation are skipped, so this is the word list a search or a titlecase
+ * pass wants.
+ *
+ * ```
+ * words("can't stop 3.14")     // ["can't", "stop", "3.14"]
+ * words("👨‍👩‍👧‍👦!")             // []
+ * ```
+ */
+@MustUse
+fn words(text: string): array {
+  let codePoints = _codePoints(text);
+  let out = [];
+  if (len(codePoints) == 0) {
+    return out;
+  }
+  var start = 0;
+  var i = 1;
+  while (i < len(codePoints)) {
+    if (_wordBreaks(codePoints, i)) {
+      if (_isWordLike(codePoints, start, i)) {
+        out.push(_text(codePoints, start, i));
+      }
+      start = i;
+    }
+    i = i + 1;
+  }
+  if (_isWordLike(codePoints, start, len(codePoints))) {
+    out.push(_text(codePoints, start, len(codePoints)));
+  }
+  return out;
+}
+
+/**
+ * The number of word-like segments in `text`, the count `words` returns.
+ *
+ * ```
+ * wordCount("can't stop 3.14")   // 3
+ * wordCount("!!!")               // 0
+ * ```
+ */
+@MustUse
+fn wordCount(text: string): int {
+  let codePoints = _codePoints(text);
+  if (len(codePoints) == 0) {
+    return 0;
+  }
+  var count = 0;
+  var start = 0;
+  var i = 1;
+  while (i < len(codePoints)) {
+    if (_wordBreaks(codePoints, i)) {
+      if (_isWordLike(codePoints, start, i)) {
+        count = count + 1;
+      }
+      start = i;
+    }
+    i = i + 1;
+  }
+  if (_isWordLike(codePoints, start, len(codePoints))) {
+    count = count + 1;
+  }
+  return count;
+}
+
 // The primary subtag of a BCP 47 tag, lowercased, when it is one of the
 // languages Unicode publishes case rules for; otherwise the root rules.
 fn _localeId(locale: string): string {
@@ -430,4 +695,77 @@ fn toUpperLocale(text: string, locale: string): string {
 @MustUse
 fn toLowerLocale(text: string, locale: string): string {
   return _mapCase(text, false, _localeId(locale));
+}
+
+// The first cased code point gets its full title mapping (or its full uppercase
+// one, which is the same for every ordinary letter); the rest is lowercased.
+fn _titleSegment(codePoints: array, start: int, end: int): string {
+  let parts = [];
+  var seenCased = false;
+  var i = start;
+  while (i < end) {
+    let codePoint = codePoints[i];
+    if (!seenCased && _isCased(codePoint)) {
+      let title = t.fullTitle(codePoint);
+      if (title != nil) {
+        parts.push(_text(title, 0, len(title)));
+      } else {
+        let upper = t.fullUpper(codePoint);
+        if (upper != nil) {
+          parts.push(_text(upper, 0, len(upper)));
+        } else {
+          parts.push(chr(codePoint).upper());
+        }
+      }
+      seenCased = true;
+    } else {
+      parts.push(_mapCodePoint(codePoints, i, false, ""));
+    }
+    i = i + 1;
+  }
+  return parts.join("");
+}
+
+/**
+ * `text` with the first cased character of every word titlecased and the rest
+ * of each word lowercased. Words are the UAX #29 word segments, so an
+ * apostrophe stays inside `can't` and a hyphen separates two words. The title
+ * mapping is Unicode's (`"ß"` -> `"Ss"`, `"ǆ"` -> `"ǅ"`), not the uppercase
+ * one, and separators are preserved byte for byte.
+ *
+ * Locale-specific titlecasing (Dutch `IJ`, Turkish `i`) is not provided; use
+ * `toUpperLocale`/`toLowerLocale` for the locale-aware half.
+ *
+ * ```
+ * toTitle("hello wORLD")   // "Hello World"
+ * toTitle("o'neill")       // "O'neill"
+ * toTitle("ßeta")          // "Sseta"
+ * ```
+ */
+@MustUse
+fn toTitle(text: string): string {
+  let codePoints = _codePoints(text);
+  let out = [];
+  if (len(codePoints) == 0) {
+    return "";
+  }
+  var start = 0;
+  var i = 1;
+  while (i < len(codePoints)) {
+    if (_wordBreaks(codePoints, i)) {
+      if (_isWordLike(codePoints, start, i)) {
+        out.push(_titleSegment(codePoints, start, i));
+      } else {
+        out.push(_text(codePoints, start, i));
+      }
+      start = i;
+    }
+    i = i + 1;
+  }
+  if (_isWordLike(codePoints, start, len(codePoints))) {
+    out.push(_titleSegment(codePoints, start, len(codePoints)));
+  } else {
+    out.push(_text(codePoints, start, len(codePoints)));
+  }
+  return out.join("");
 }

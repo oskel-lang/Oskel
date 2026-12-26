@@ -8056,12 +8056,17 @@ utility surface also ships `std.fmt` (template formatting), `std.yaml` (YAML
 (a publish/subscribe emitter), `std.template` (text templates with sections
 and filters) and `std.time` (durations, ISO 8601 parsing and monotonic clocks);
 each has a page under `docs/std`. `std.unicode` (page
-`docs/std/std.unicode.md`) adds UAX #29 grapheme clusters (`graphemes`,
-`graphemeCount`, `graphemeAt`, `reverse`) and the full and locale-aware case
-mappings (`toUpper`, `toLower`, `toUpperLocale`, `toLowerLocale`), which fill
-the two gaps of the `upper`/`lower` string methods: those apply the simple
-per-code-point mapping and take no locale, so `"ß".upper()` is `"ß"` and a
-Turkish `i` cannot become `İ`. `std.ffi`
+`docs/std/std.unicode.md`) adds the two UAX #29 segmentations and the full and
+locale-aware case mappings: `graphemes`, `graphemeCount`, `graphemeAt` and
+`reverse` for extended grapheme clusters; `wordSegments`, `words` and
+`wordCount` for default word boundaries; `toUpper`, `toLower`,
+`toUpperLocale`, `toLowerLocale` and `toTitle` for case mapping. The case
+mapping fills the two gaps of the `upper`/`lower` string methods: those apply
+the simple per-code-point mapping and take no locale, so `"ß".upper()` is
+`"ß"` and a Turkish `i` cannot become `İ`; `toTitle` uses Unicode's title
+mapping, so `"ßeta"` is `"Sseta"` and `"ǆungla"` is `"ǅungla"`. Dictionary-based
+word segmentation (Thai, Lao, Khmer, Myanmar) and locale-specific titlecasing
+are documented as outside the module. `std.ffi`
 (§12.8.4) is the
 dynamic-FFI layer and is a development-engine module: a binary declares its C
 symbols in an `extern "C"` block instead. `std.io` is split into class modules

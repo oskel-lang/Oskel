@@ -6,6 +6,10 @@
 
 The UAX #29 break class plus the Extended_Pictographic and InCB flags.
 
+### `wordValue(codePoint: int): int`
+
+The UAX #29 Word_Break class of `codePoint`.
+
 ### `propertyFlags(codePoint: int): int`
 
 The `Cased`, `Case_Ignorable` and `Soft_Dotted` flags of `codePoint`.
@@ -21,6 +25,10 @@ The full uppercase expansion of `codePoint`, or `nil` when there is none.
 ### `fullLower(codePoint: int): array?`
 
 The full lowercase expansion of `codePoint`, or `nil` when there is none.
+
+### `fullTitle(codePoint: int): array?`
+
+The full titlecase expansion of `codePoint`, or `nil` when there is none.
 
 ## Constants and variables
 
@@ -100,6 +108,82 @@ const
 
 const
 
+### `WORD_ALETTER`
+
+const
+
+### `WORD_CR`
+
+const
+
+### `WORD_DOUBLE_QUOTE`
+
+const
+
+### `WORD_EXTEND`
+
+const
+
+### `WORD_EXTENDNUMLET`
+
+const
+
+### `WORD_FORMAT`
+
+const
+
+### `WORD_HEBREW_LETTER`
+
+const
+
+### `WORD_KATAKANA`
+
+const
+
+### `WORD_LF`
+
+const
+
+### `WORD_MIDLETTER`
+
+const
+
+### `WORD_MIDNUM`
+
+const
+
+### `WORD_MIDNUMLET`
+
+const
+
+### `WORD_NEWLINE`
+
+const
+
+### `WORD_NUMERIC`
+
+const
+
+### `WORD_OTHER`
+
+const
+
+### `WORD_REGIONAL_INDICATOR`
+
+const
+
+### `WORD_SINGLE_QUOTE`
+
+const
+
+### `WORD_WSEGSPACE`
+
+const
+
+### `WORD_ZWJ`
+
+const
+
 ### `PROPERTY_CASED`
 
 const
@@ -117,6 +201,14 @@ const
 let
 
 ### `GRAPHEME_VALUE`
+
+let
+
+### `WORD_FIRST`
+
+let
+
+### `WORD_VALUE`
 
 let
 
@@ -141,6 +233,10 @@ let
 let
 
 ### `FULL_LOWER`
+
+let
+
+### `FULL_TITLE`
 
 let
 

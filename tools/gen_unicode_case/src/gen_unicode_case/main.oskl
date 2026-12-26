@@ -10,19 +10,20 @@
  * mapping that expands to several code points is left out and the character is
  * returned unchanged.
  *
- * The Oskel module carries what the engine tables cannot: the UAX #29
- * grapheme-cluster break class (with the Extended_Pictographic and
+ * The Oskel module carries what the engine tables cannot: the UAX #29 grapheme
+ * and word break classes (with the grapheme Extended_Pictographic and
  * Indic_Conjunct_Break flags), the casing properties the context rules test
  * (`Cased`, `Case_Ignorable`, `Soft_Dotted`), the canonical combining class,
- * and the full and locale-specific case mappings from `SpecialCasing.txt`.
- * `std.unicode` reads it, so the module is portable and every engine agrees by
- * construction.
+ * and the full, title and locale-specific case mappings from
+ * `SpecialCasing.txt`. `std.unicode` reads it, so the module is portable and
+ * every engine agrees by construction.
  *
  * The files under `data/` are the Unicode Character Database for that version,
  * vendored so a regeneration needs no network:
  * `https://www.unicode.org/Public/15.1.0/ucd/UnicodeData.txt`,
  * `https://www.unicode.org/Public/15.1.0/ucd/SpecialCasing.txt`,
  * `https://www.unicode.org/Public/15.1.0/ucd/auxiliary/GraphemeBreakProperty.txt`,
+ * `https://www.unicode.org/Public/15.1.0/ucd/auxiliary/WordBreakProperty.txt`,
  * `https://www.unicode.org/Public/15.1.0/ucd/emoji/emoji-data.txt`,
  * `https://www.unicode.org/Public/15.1.0/ucd/DerivedCoreProperties.txt` and
  * `https://www.unicode.org/Public/15.1.0/ucd/PropList.txt`.
@@ -40,6 +41,7 @@ const UNICODE_VERSION = "15.1.0";
 const DATA = "tools/gen_unicode_case/data/UnicodeData-" + UNICODE_VERSION + ".txt";
 const SPECIAL = "tools/gen_unicode_case/data/SpecialCasing-" + UNICODE_VERSION + ".txt";
 const GRAPHEME_DATA = "tools/gen_unicode_case/data/GraphemeBreakProperty-" + UNICODE_VERSION + ".txt";
+const WORD_DATA = "tools/gen_unicode_case/data/WordBreakProperty-" + UNICODE_VERSION + ".txt";
 const EMOJI_DATA = "tools/gen_unicode_case/data/emoji-data-" + UNICODE_VERSION + ".txt";
 const CORE_DATA = "tools/gen_unicode_case/data/DerivedCoreProperties-" + UNICODE_VERSION + ".txt";
 const PROP_DATA = "tools/gen_unicode_case/data/PropList-" + UNICODE_VERSION + ".txt";
@@ -64,6 +66,30 @@ let GCB_CLASS = {
 };
 const GRAPHEME_EXTENDED_PICTOGRAPHIC = 0x100;
 let INCB_VALUE = {Consonant: 0x200, Linker: 0x400, Extend: 0x800};
+
+// UAX #29 Word_Break values. Every class is exclusive, so the value is stored
+// directly and a word range never combines with a grapheme flag.
+let WORD_CLASS = {
+  Other: 0,
+  CR: 1,
+  LF: 2,
+  Newline: 3,
+  Extend: 4,
+  Format: 5,
+  ZWJ: 6,
+  Regional_Indicator: 7,
+  Katakana: 8,
+  Hebrew_Letter: 9,
+  ALetter: 10,
+  Single_Quote: 11,
+  Double_Quote: 12,
+  MidNumLet: 13,
+  MidLetter: 14,
+  MidNum: 15,
+  Numeric: 16,
+  ExtendNumLet: 17,
+  WSegSpace: 18,
+};
 
 // The casing properties behind Table 3-17's context rules. `Cased`,
 // `Case_Ignorable` and `Soft_Dotted` are disjoint flags of one table.
@@ -136,13 +162,19 @@ fn _special(): map {
         lower.push(int("0x" + part));
       }
     }
+    let title = [];
+    for part in fields[2].trim().split(" ") {
+      if (part != "") {
+        title.push(int("0x" + part));
+      }
+    }
     let upper = [];
     for part in fields[3].trim().split(" ") {
       if (part != "") {
         upper.push(int("0x" + part));
       }
     }
-    out[int("0x" + fields[0].trim())] = {lower: lower, upper: upper};
+    out[int("0x" + fields[0].trim())] = {lower: lower, title: title, upper: upper};
   }
   return out;
 }
@@ -411,6 +443,15 @@ fn _graphemeRanges(): array {
   return _combine(raw);
 }
 
+/** The UAX #29 Word_Break class, one value per code point. */
+fn _wordRanges(): array {
+  let raw = [];
+  for record in _records(WORD_DATA) {
+    raw.push({first: record.first, last: record.last, value: WORD_CLASS[record.fields[0]]});
+  }
+  return _combine(raw);
+}
+
 /** `Cased`, `Case_Ignorable` and `Soft_Dotted` as one flag table. */
 fn _propertyRanges(): array {
   let raw = [];
@@ -449,6 +490,20 @@ fn _combiningRanges(): array {
     raw.push({first: codePoint, last: codePoint, value: combining});
   }
   return _combine(raw);
+}
+
+/** `WORD_*` constants, one per Word_Break class, sorted by name. */
+fn _wordConstants(): string {
+  let names = [];
+  for key in WORD_CLASS {
+    names.push(key);
+  }
+  names.sort((a: any, b: any) => a < b);
+  let lines = [];
+  for name in names {
+    lines.push("const WORD_${name.upper()} = ${WORD_CLASS[name]};");
+  }
+  return lines.join("\n");
 }
 
 /** A sorted `first` table and its parallel `value` table, as Oskel consts. */
@@ -507,13 +562,14 @@ fn _knownCondition(name: string): bool {
 fn _caseMappings(): map {
   let simpleUpper = {};
   let simpleLower = {};
+  let simpleTitle = {};
   let root = _root();
   for line in fs.readLines(pathlib.join(root, DATA)) {
     if (line == "" || line.startsWith("#")) {
       continue;
     }
     let fields = line.split(";");
-    if (len(fields) < 14) {
+    if (len(fields) < 15) {
       continue;
     }
     let code = int("0x" + fields[0].trim());
@@ -522,6 +578,9 @@ fn _caseMappings(): map {
     }
     if (fields[13].trim() != "") {
       simpleLower[code] = int("0x" + fields[13].trim());
+    }
+    if (fields[14].trim() != "") {
+      simpleTitle[code] = int("0x" + fields[14].trim());
     }
   }
   let records = [];
@@ -540,6 +599,12 @@ fn _caseMappings(): map {
         lower.push(int("0x" + part));
       }
     }
+    let title = [];
+    for part in fields[2].trim().split(" ") {
+      if (part != "") {
+        title.push(int("0x" + part));
+      }
+    }
     let upper = [];
     for part in fields[3].trim().split(" ") {
       if (part != "") {
@@ -554,10 +619,23 @@ fn _caseMappings(): map {
         }
       }
     }
-    records.push({code: int("0x" + fields[0].trim()), lower: lower, upper: upper, conditions: conditions});
+    records.push({code: int("0x" + fields[0].trim()), lower: lower, title: title, upper: upper, conditions: conditions});
   }
   let fullUpper = {};
   let fullLower = {};
+  let fullTitle = {};
+  // A title mapping only needs an entry when it differs from the uppercase one:
+  // `toTitle` falls back to the full uppercase mapping, so ordinary lowercase
+  // letters need no second table.
+  for code in simpleTitle {
+    var upper = simpleUpper[code];
+    if (upper == nil) {
+      upper = code;
+    }
+    if (simpleTitle[code] != upper) {
+      fullTitle[code] = [simpleTitle[code]];
+    }
+  }
   for record in records {
     if (len(record.conditions) == 0) {
       if (len(record.upper) > 0 && !(len(record.upper) == 1 && record.upper[0] == record.code)) {
@@ -565,6 +643,12 @@ fn _caseMappings(): map {
       }
       if (len(record.lower) > 0 && !(len(record.lower) == 1 && record.lower[0] == record.code)) {
         fullLower[record.code] = record.lower;
+      }
+      if (len(record.title) > 0) {
+        let current = _defaultMapping(record.code, fullTitle, simpleUpper);
+        if (!_sameMapping(record.title, current)) {
+          fullTitle[record.code] = record.title;
+        }
       }
     }
   }
@@ -603,6 +687,7 @@ fn _caseMappings(): map {
   return {
     fullUpper: fullUpper,
     fullLower: fullLower,
+    fullTitle: fullTitle,
     localeLower: localeLower,
     localeUpper: localeUpper,
   };
@@ -635,26 +720,29 @@ fn _sameMapping(left: array, right: array): bool {
 
 fn _tablesModule(): string {
   let grapheme = _graphemeRanges();
+  let word = _wordRanges();
   let property = _propertyRanges();
   let combining = _combiningRanges();
   let mappings = _caseMappings();
   let graphemeTables = _rangeTables("GRAPHEME_FIRST", "GRAPHEME_VALUE", grapheme);
+  let wordTables = _rangeTables("WORD_FIRST", "WORD_VALUE", word);
   let propertyTables = _rangeTables("PROPERTY_FIRST", "PROPERTY_VALUE", property);
   let combiningTables = _rangeTables("COMBINING_FIRST", "COMBINING_VALUE", combining);
   let fullUpper = _mappingTable("FULL_UPPER", mappings.fullUpper);
   let fullLower = _mappingTable("FULL_LOWER", mappings.fullLower);
+  let fullTitle = _mappingTable("FULL_TITLE", mappings.fullTitle);
   let localeLower = _localeTable("LOCALE_LOWER", mappings.localeLower);
   let localeUpper = _localeTable("LOCALE_UPPER", mappings.localeUpper);
+  let wordConstants = _wordConstants();
   return "// Generated by tools/gen_unicode_case from Unicode ${UNICODE_VERSION}.
 // Do not edit by hand; regenerate the table instead.
 //
-// The data behind `std.unicode`: the UAX #29 grapheme-cluster break class (with
-// the Extended_Pictographic and Indic_Conjunct_Break flags), the casing
-// properties the context rules test, the canonical combining class, and the
-// full and locale-specific case mappings. `src/core/unicode_case.cpp` keeps the
-// simple mapping the `upper`/`lower` string methods use; this module carries
-// the parts a program needs to see, so the VM, an AOT image and WebAssembly all
-// read one source.
+// The data behind `std.unicode`: the UAX #29 grapheme and word break classes,
+// the casing properties the context rules test, the canonical combining class,
+// and the full, title and locale-specific case mappings.
+// `src/core/unicode_case.cpp` keeps the simple mapping the `upper`/`lower`
+// string methods use; this module carries the parts a program needs to see, so
+// the VM, an AOT image and WebAssembly all read one source.
 
 const UNICODE_VERSION = \"${UNICODE_VERSION}\";
 
@@ -679,12 +767,17 @@ const GRAPHEME_INCB_CONSONANT = 0x${_hex(INCB_VALUE.Consonant, 1)};
 const GRAPHEME_INCB_LINKER = 0x${_hex(INCB_VALUE.Linker, 1)};
 const GRAPHEME_INCB_EXTEND = 0x${_hex(INCB_VALUE.Extend, 1)};
 
+// UAX #29 Word_Break values.
+${wordConstants}
+
 // Casing properties (Unicode Standard Table 3-17).
 const PROPERTY_CASED = 0x${_hex(PROPERTY_CASED, 1)};
 const PROPERTY_CASE_IGNORABLE = 0x${_hex(PROPERTY_CASE_IGNORABLE, 1)};
 const PROPERTY_SOFT_DOTTED = 0x${_hex(PROPERTY_SOFT_DOTTED, 1)};
 
 ${graphemeTables}
+
+${wordTables}
 
 ${propertyTables}
 
@@ -714,6 +807,12 @@ fn graphemeValue(codePoint: int): int {
   return _lookup(GRAPHEME_FIRST, GRAPHEME_VALUE, codePoint);
 }
 
+/** The UAX #29 Word_Break class of `codePoint`. */
+@MustUse
+fn wordValue(codePoint: int): int {
+  return _lookup(WORD_FIRST, WORD_VALUE, codePoint);
+}
+
 /** The `Cased`, `Case_Ignorable` and `Soft_Dotted` flags of `codePoint`. */
 @MustUse
 fn propertyFlags(codePoint: int): int {
@@ -730,6 +829,8 @@ ${fullUpper}
 
 ${fullLower}
 
+${fullTitle}
+
 /** The full uppercase expansion of `codePoint`, or `nil` when there is none. */
 @MustUse
 fn fullUpper(codePoint: int): array? {
@@ -740,6 +841,12 @@ fn fullUpper(codePoint: int): array? {
 @MustUse
 fn fullLower(codePoint: int): array? {
   return _mappingFor(FULL_LOWER, codePoint);
+}
+
+/** The full titlecase expansion of `codePoint`, or `nil` when there is none. */
+@MustUse
+fn fullTitle(codePoint: int): array? {
+  return _mappingFor(FULL_TITLE, codePoint);
 }
 
 fn _mappingFor(table: array, codePoint: int): array? {

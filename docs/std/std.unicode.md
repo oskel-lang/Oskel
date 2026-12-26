@@ -34,8 +34,16 @@ The locale is a BCP 47 tag; only its primary subtag is read
 (`tr-TR`, `tr_TR` and `TR` all mean `tr`), and an unknown language falls
 back to the root rules. The rules are the data Unicode publishes, not a
 CLDR tailoring: Dutch `IJ`, Greek accent removal and locale-specific
-titlecasing are outside this surface. Titlecasing itself is not provided
-because it needs word boundaries, which are a different UAX #29 algorithm.
+titlecasing are outside this surface.
+
+Word segmentation is the other UAX #29 algorithm: `wordSegments` is the
+exact partition of the default word boundaries, `words` keeps the segments
+that contain a letter, a digit, katakana or an ideographic underscore, and
+`toTitle` titlecases the first cased character of each word with Unicode's
+title mapping. `"o'neill"` is one word and `"ßeta"` becomes `"Sseta"`.
+Dictionary-based segmentation (Thai, Lao, Khmer, Myanmar) is not
+implemented: those scripts use the default rule, which separates every
+character, and the module documents that rather than guessing.
 
 Everything is written over the portable primitive surface (indexing,
 `len`, `ord`/`chr`, `upper`/`lower`, arrays and closures), so the VM, an AOT
@@ -89,6 +97,38 @@ reverse("a\u0301b")     // "ba\u0301"
 reverse("👨‍👩‍👧‍👦!")      // "!👨‍👩‍👧‍👦"
 ```
 
+### `wordSegments(text: string): array`
+
+The default UAX #29 word-boundary segments of `text`, in order. A segment
+may be a word, whitespace or punctuation: this is the exact partition the
+standard's boundary test defines, not only its words.
+
+```
+wordSegments("can't stop")   // ["can't", " ", "stop"]
+wordSegments("")             // []
+```
+
+### `words(text: string): array`
+
+The word-like segments of `text`: the UAX #29 segments that contain a
+letter, a digit, katakana or an ideographic underscore. Whitespace and
+punctuation are skipped, so this is the word list a search or a titlecase
+pass wants.
+
+```
+words("can't stop 3.14")     // ["can't", "stop", "3.14"]
+words("👨‍👩‍👧‍👦!")             // []
+```
+
+### `wordCount(text: string): int`
+
+The number of word-like segments in `text`, the count `words` returns.
+
+```
+wordCount("can't stop 3.14")   // 3
+wordCount("!!!")               // 0
+```
+
 ### `toUpper(text: string): string`
 
 The full Unicode uppercase mapping of `text`: a character may expand to
@@ -130,5 +170,22 @@ the root mapping.
 ```
 toLowerLocale("DİYARBAKIR", "tr")   // "diyarbakır"
 toLowerLocale("I\u0300", "lt")      // "i̇̀" (the dot above is retained)
+```
+
+### `toTitle(text: string): string`
+
+`text` with the first cased character of every word titlecased and the rest
+of each word lowercased. Words are the UAX #29 word segments, so an
+apostrophe stays inside `can't` and a hyphen separates two words. The title
+mapping is Unicode's (`"ß"` -> `"Ss"`, `"ǆ"` -> `"ǅ"`), not the uppercase
+one, and separators are preserved byte for byte.
+
+Locale-specific titlecasing (Dutch `IJ`, Turkish `i`) is not provided; use
+`toUpperLocale`/`toLowerLocale` for the locale-aware half.
+
+```
+toTitle("hello wORLD")   // "Hello World"
+toTitle("o'neill")       // "O'neill"
+toTitle("ßeta")          // "Sseta"
 ```
 

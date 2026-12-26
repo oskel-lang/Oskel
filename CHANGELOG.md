@@ -27,6 +27,16 @@ may change between minor versions.
   all three files. The official `GraphemeBreakTest` runs as `unicode_graphemes`
   (1187 cases) and `unicode_case_mapping` replays every simple and
   unconditional special mapping (2927 code points).
+- **`std.unicode`: UAX #29 word segmentation and Unicode titlecasing.**
+  `wordSegments` returns the exact default word-boundary partition,
+  `words`/`wordCount` keep the segments that contain a letter, a digit,
+  katakana or an ideographic underscore, and `toTitle` titlecases the first
+  cased character of every word with Unicode's title mapping (`"ßeta"` is
+  `"Sseta"`, `"ǆungla"` is `"ǅungla"`, `"o'neill"` is one word). The engine
+  now carries the `WordBreakProperty` table and a compact title-mapping table;
+  `unicode_words` runs the official `WordBreakTest` (1826 cases). Dictionary
+  segmentation for Thai, Lao, Khmer and Myanmar and locale-specific
+  titlecasing are documented as outside the module.
 - **Eight-digit Unicode escapes.** A string literal accepts `\UXXXXXXXX`, so a
   supplementary code point is spelled without the raw character and without a
   `chr(...)` concatenation (`"\U0001F468"` is 👨). It is lexer-only: the

@@ -2336,15 +2336,21 @@ if(BUILD_TESTING)
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
   # --- The Unicode conformance suites ---
-  # `GraphemeBreakTest` is the UAX #29 reference: every boundary the standard
-  # spells must be what `std.unicode.graphemes` answers. The case check replays
-  # the simple mappings in UnicodeData and every unconditional entry of
-  # SpecialCasing, which is what `toUpper`/`toLower` implement; the context
-  # rules are pinned by `tests/native_build_unicode.oskl`.
+  # `GraphemeBreakTest` and `WordBreakTest` are the UAX #29 references: every
+  # boundary the standards spell must be what `std.unicode.graphemes` and
+  # `std.unicode.wordSegments` answer. The case check replays the simple
+  # mappings in UnicodeData and every unconditional entry of SpecialCasing,
+  # which is what `toUpper`/`toLower` implement; the context rules are pinned by
+  # `tests/native_build_unicode.oskl`.
   add_test(NAME unicode_graphemes
     COMMAND "$<TARGET_FILE:oskel>" --no-jit
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/grapheme_break.oskl"
       "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_unicode_case/data/GraphemeBreakTest-15.1.0.txt"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  add_test(NAME unicode_words
+    COMMAND "$<TARGET_FILE:oskel>" --no-jit
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/word_break.oskl"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_unicode_case/data/WordBreakTest-15.1.0.txt"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME unicode_case_mapping
     COMMAND "$<TARGET_FILE:oskel>" --no-jit

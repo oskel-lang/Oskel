@@ -1,0 +1,57 @@
+// The UAX #29 conformance suite for word boundaries: every boundary the
+// Unicode Character Database's `WordBreakTest-15.1.0.txt` spells must be
+// exactly what `std.unicode.wordSegments` computes. The runner passes the data
+// file's path as the first argument, so the test does not depend on the working
+// directory.
+//
+// A case line is `÷ 0061 × 0062 ÷ 0020 ÷`: `÷` marks a boundary the expected
+// segmentation has and `×` joins the two code points around it. The script
+// turns each line into text, segments it, and compares the cumulative
+// code-point positions of the segments with the expected boundaries.
+
+import std.fs;
+import std.unicode as u;
+
+if (len(args()) == 0) {
+  eprint("usage: word_break.oskl <WordBreakTest.txt>");
+  exit(64);
+}
+
+let lines = fs.readLines(args()[0]);
+var cases = 0;
+var failures = 0;
+for line in lines {
+  let body = line.split("#")[0].trim();
+  if (body == "") {
+    continue;
+  }
+  let tokens = body.split();
+  let codePoints = [];
+  let boundaries = [];
+  for token in tokens {
+    if (token == "÷") {
+      boundaries.push(len(codePoints));
+    } else if (token != "×") {
+      codePoints.push(int("0x" + token));
+    }
+  }
+  var text = "";
+  for codePoint in codePoints {
+    text = text + chr(codePoint);
+  }
+  let actual = [0];
+  var position = 0;
+  for segment in u.wordSegments(text) {
+    position = position + len(segment);
+    actual.push(position);
+  }
+  if (actual != boundaries) {
+    failures = failures + 1;
+    eprint("case " + str(cases + 1) + ": expected " + str(boundaries) + ", got " + str(actual));
+  }
+  cases = cases + 1;
+}
+print("WordBreakTest: " + str(cases) + " cases, " + str(failures) + " failures");
+if (failures > 0) {
+  exit(1);
+}

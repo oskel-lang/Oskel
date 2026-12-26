@@ -3,10 +3,11 @@
 // byte for byte and a wrong answer fails on each of them.
 //
 // The cases are the UAX #29 shapes (CR LF, Hangul, prepend, spacing marks,
-// emoji ZWJ and modifier sequences, regional-indicator pairs, Indic conjuncts)
-// and the SpecialCasing shapes (full expansions, Greek final sigma, the Turkish
-// and Lithuanian rules). `tests/conformance/grapheme_break.oskl` runs the whole
-// GraphemeBreakTest file.
+// emoji ZWJ and modifier sequences, regional-indicator pairs, Indic conjuncts),
+// the word-boundary shapes (apostrophes, numbers, katakana, Hebrew quotes,
+// emoji and newlines) and the SpecialCasing shapes (full expansions, Greek
+// final sigma, the Turkish and Lithuanian rules). The conformance scripts run
+// the whole GraphemeBreakTest and WordBreakTest files.
 
 import std.unicode as u;
 
@@ -86,6 +87,38 @@ expectText("locale.underscore", u.toLowerLocale("I", "tr_TR"), "ı");
 expectText("locale.case", u.toLowerLocale("I", "TR"), "ı");
 expectText("locale.unknown", u.toLowerLocale("I", "en"), "i");
 expectText("locale.empty", u.toLowerLocale("I", ""), "i");
+
+expect("wordSegments.empty", u.wordSegments(""), []);
+expect("wordSegments.word", u.wordSegments("can't stop"), ["can't", " ", "stop"]);
+expect("wordSegments.number", u.wordSegments("3.14"), ["3.14"]);
+expect("wordSegments.hyphen", u.wordSegments("well-known"), ["well", "-", "known"]);
+expect("wordSegments.newline", u.wordSegments("a\nb"), ["a", "\n", "b"]);
+expect("wordSegments.flags", u.wordSegments("\U0001F1FA\U0001F1F8!"),
+["\U0001F1FA\U0001F1F8", "!"]);
+expect("wordSegments.hebrew", u.wordSegments("\u05D0\"\u05D1"), ["\u05D0\"\u05D1"]);
+expect("words.empty", u.words(""), []);
+expect("words.mixed", u.words("can't stop 3.14"), ["can't", "stop", "3.14"]);
+expect("words.emoji", u.words("\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466!"), []);
+expect("words.underscore", u.words("_foo_"), ["_foo_"]);
+expect("words.katakana", u.words("\u30AB\u30BF\u30AB\u30CA"), ["\u30AB\u30BF\u30AB\u30CA"]);
+print("wordCount.empty = " + str(u.wordCount("")));
+print("wordCount.mixed = " + str(u.wordCount("can't stop 3.14")));
+print("wordCount.punctuation = " + str(u.wordCount("!!!")));
+assert(u.wordCount("") == 0, "wordCount.empty");
+assert(u.wordCount("can't stop 3.14") == 3, "wordCount.mixed");
+assert(u.wordCount("!!!") == 0, "wordCount.punctuation");
+expectText("title.empty", u.toTitle(""), "");
+expectText("title.ascii", u.toTitle("hello wORLD"), "Hello World");
+expectText("title.apostrophe", u.toTitle("o'neill"), "O'neill");
+expectText("title.sharp-s", u.toTitle("ßeta"), "Sseta");
+expectText("title.ligature", u.toTitle("ﬁnal"), "Final");
+expectText("title.digraph", u.toTitle("ǆungla"), "ǅungla");
+expectText("title.hyphen", u.toTitle("well-known"), "Well-Known");
+expectText("title.number", u.toTitle("3.14 pi"), "3.14 Pi");
+expectText("title.greek", u.toTitle("ΟΔΟΣ"), "Οδος");
+expectText("title.punctuation", u.toTitle("!!! hello ???"), "!!! Hello ???");
+expectText("title.emoji", u.toTitle("\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466 hello"),
+"\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466 Hello");
 
 let failed = pcall(() => u.graphemeAt("ab", 5));
 print("graphemeAt.error = " + failed.error.message);
