@@ -1,0 +1,251 @@
+/**
+ * The source a lexer walks: the newline-normalized text and the position the
+ * compiler counts.
+ *
+ * The cursor advances one **code point** at a time, because `text[i]` and `len`
+ * are code points in Oskel, and it adds the code point's UTF-8 width to the
+ * column. `src/frontend/lexer.cpp` walks bytes, so `é` occupies two columns and
+ * a token after it starts at the same place in both lexers; `docs/selfhost.md`
+ * records that rule.
+ */
+
+// The code points the scanner compares against, so a branch reads as a
+// character instead of a magic number.
+let kTab = 9;
+let kLineFeed = 10;
+let kCarriageReturn = 13;
+let kSpace = 32;
+let kBang = 33;
+let kQuote = 34;
+let kDollar = 36;
+let kPercent = 37;
+let kAmpersand = 38;
+let kOpenParen = 40;
+let kCloseParen = 41;
+let kStar = 42;
+let kPlus = 43;
+let kComma = 44;
+let kMinus = 45;
+let kDot = 46;
+let kSlash = 47;
+let kZero = 48;
+let kNine = 57;
+let kColon = 58;
+let kSemicolon = 59;
+let kLess = 60;
+let kEquals = 61;
+let kGreater = 62;
+let kQuestion = 63;
+let kAt = 64;
+let kCapitalB = 66;
+let kCapitalE = 69;
+let kCapitalF = 70;
+let kCapitalO = 79;
+let kCapitalX = 88;
+let kOpenBracket = 91;
+let kBackslash = 92;
+let kCloseBracket = 93;
+let kCaret = 94;
+let kUnderscore = 95;
+let kSmallB = 98;
+let kSmallE = 101;
+let kSmallF = 102;
+let kSmallN = 110;
+let kSmallO = 111;
+let kSmallR = 114;
+let kSmallT = 116;
+let kSmallU = 117;
+let kSmallX = 120;
+let kOpenBrace = 123;
+let kPipe = 124;
+let kCloseBrace = 125;
+let kTilde = 126;
+
+/** The number of bytes `code` takes in UTF-8. */
+fn utf8Width(code: int): int {
+  if (code < 0x80) {
+    return 1;
+  }
+  if (code < 0x800) {
+    return 2;
+  }
+  if (code < 0x10000) {
+    return 3;
+  }
+  return 4;
+}
+
+/** Appends `code`'s UTF-8 encoding to `bytes`. */
+fn appendUtf8(bytes: array, code: int): void {
+  if (code < 0x80) {
+    bytes.push(code);
+  } else if (code < 0x800) {
+    bytes.push(0xC0 | (code >> 6));
+    bytes.push(0x80 | (code & 0x3F));
+  } else if (code < 0x10000) {
+    bytes.push(0xE0 | (code >> 12));
+    bytes.push(0x80 | ((code >> 6) & 0x3F));
+    bytes.push(0x80 | (code & 0x3F));
+  } else {
+    bytes.push(0xF0 | (code >> 18));
+    bytes.push(0x80 | ((code >> 12) & 0x3F));
+    bytes.push(0x80 | ((code >> 6) & 0x3F));
+    bytes.push(0x80 | (code & 0x3F));
+  }
+}
+
+/** The UTF-8 bytes of `text`, one entry per byte. */
+fn utf8Bytes(text: string): array {
+  let bytes = [];
+  var i = 0;
+  while (i < len(text)) {
+    appendUtf8(bytes, ord(text[i]));
+    i = i + 1;
+  }
+  return bytes;
+}
+
+/**
+ * Folds CRLF and a lone CR to LF, as the lexer does before it scans: a
+ * multi-line string literal must not carry a platform's line ending.
+ */
+fn normalizeNewlines(text: string): string {
+  if (!text.contains("\r")) {
+    return text;
+  }
+  let pieces = [];
+  var i = 0;
+  while (i < len(text)) {
+    let c = text[i];
+    if (c == "\r") {
+      pieces.push("\n");
+      if (i + 1 < len(text) && text[i + 1] == "\n") {
+        i = i + 1;
+      }
+    } else {
+      pieces.push(c);
+    }
+    i = i + 1;
+  }
+  return pieces.join("");
+}
+
+/** True for an ASCII letter or `_`: the first character of an identifier. */
+fn isIdentStart(code: int): bool {
+  if (code == kUnderscore) {
+    return true;
+  }
+  if (code >= 65 && code <= 90) {
+    return true;
+  }
+  return code >= 97 && code <= 122;
+}
+
+/** True for an ASCII letter, digit or `_`: the rest of an identifier. */
+fn isIdentPart(code: int): bool {
+  if (isIdentStart(code)) {
+    return true;
+  }
+  return code >= kZero && code <= kNine;
+}
+
+/** True for an ASCII decimal digit. */
+fn isDigit(code: int): bool {
+  return code >= kZero && code <= kNine;
+}
+
+/** True for an ASCII hexadecimal digit. */
+fn isHexDigit(code: int): bool {
+  if (isDigit(code)) {
+    return true;
+  }
+  if (code >= 65 && code <= 70) {
+    return true;
+  }
+  return code >= 97 && code <= 102;
+}
+
+/** The value of an ASCII hexadecimal digit, or -1 when it is not one. */
+fn hexValue(code: int): int {
+  if (code >= kZero && code <= kNine) {
+    return code - kZero;
+  }
+  if (code >= 65 && code <= 70) {
+    return code - 65 + 10;
+  }
+  if (code >= 97 && code <= 102) {
+    return code - 97 + 10;
+  }
+  return -1;
+}
+
+/** The value of a digit in `base`, or -1 when the character is not one. */
+fn digitValue(code: int): int {
+  return hexValue(code);
+}
+
+/**
+ * The source text and the position of the next character.
+ *
+ * `index` is a code-point index into `text`; `line` and `col` are the compiler's
+ * position, where `col` counts bytes.
+ */
+class Source {
+  text: string;
+  index: int;
+  line: int;
+  col: int;
+
+  fn init(text: string, startLine: int, startCol: int) {
+    self.text = normalizeNewlines(text);
+    self.index = 0;
+    self.line = startLine;
+    self.col = startCol;
+  }
+
+  /** True when every character has been consumed. */
+  fn atEnd(): bool {
+    return self.index >= len(self.text);
+  }
+
+  /**
+   * The code point `ahead` characters from the cursor, or -1 past the end.
+   *
+   * A caller compares it with the `k...` constants; -1 matches none of them.
+   */
+  fn peek(ahead: int): int {
+    let at = self.index + ahead;
+    if (at < 0 || at >= len(self.text)) {
+      return -1;
+    }
+    return ord(self.text[at]);
+  }
+
+  /** Consumes one character, moving the line and the byte column. */
+  fn advance(): int {
+    let code = ord(self.text[self.index]);
+    self.index = self.index + 1;
+    if (code == kLineFeed) {
+      self.line = self.line + 1;
+      self.col = 1;
+    } else {
+      self.col = self.col + utf8Width(code);
+    }
+    return code;
+  }
+
+  /** The cursor, to be handed back to `since`. */
+  fn mark(): int {
+    return self.index;
+  }
+
+  /** The source between `mark` and the cursor. */
+  fn since(mark: int): string {
+    return self.text[mark: self.index];
+  }
+
+  /** The `length` characters starting at `at`. */
+  fn slice(at: int, length: int): string {
+    return self.text[at: at + length];
+  }
+}

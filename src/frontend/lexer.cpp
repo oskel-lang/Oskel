@@ -108,6 +108,24 @@ size_t firstInvalidUtf8(const std::string& s) {
   return std::string::npos;
 }
 
+// The UTF-8 text of the code point starting at `offset`, so a lexical error
+// quotes a whole character instead of the first byte of its encoding. The
+// source was validated in the constructor, so the sequence is complete.
+std::string describeCodePoint(const std::string& source, size_t offset) {
+  if (offset >= source.size()) return {};
+  const unsigned char lead = static_cast<unsigned char>(source[offset]);
+  size_t length = 1;
+  if (lead >= 0xF0) {
+    length = 4;
+  } else if (lead >= 0xE0) {
+    length = 3;
+  } else if (lead >= 0xC0) {
+    length = 2;
+  }
+  if (offset + length > source.size()) length = 1;
+  return source.substr(offset, length);
+}
+
 class Lexer {
  public:
   Lexer(const std::string& source, int startLine, int startCol, bool internal = false)
@@ -663,6 +681,7 @@ class Lexer {
   std::string readEscape(int startLine, int startCol) {
     advance();  // backslash
     if (atEnd()) error("unterminated escape sequence", startLine, startCol);
+    const size_t escapeAt = pos_;
     char c = advance();
     switch (c) {
       case 'n':
@@ -711,7 +730,8 @@ class Lexer {
         return encoded;
       }
       default:
-        error(std::string("unknown escape sequence '\\") + c + "'", startLine, startCol);
+        error(std::string("unknown escape sequence '\\") + describeCodePoint(src_, escapeAt) + "'",
+              startLine, startCol);
     }
   }
 
@@ -881,7 +901,8 @@ class Lexer {
         break;
     }
 
-    error(std::string("unexpected character '") + c + "'", startLine, startCol);
+    error(std::string("unexpected character '") + describeCodePoint(src_, start) + "'", startLine,
+          startCol);
   }
 };
 
@@ -892,6 +913,218 @@ std::vector<std::string> keywords() {
   names.reserve(sizeof(kKeywords) / sizeof(kKeywords[0]));
   for (const auto& keyword : kKeywords) names.emplace_back(keyword.name);
   return names;
+}
+
+const char* tokenKindName(Tok type) {
+  switch (type) {
+    case Tok::Int:
+      return "Int";
+    case Tok::Double:
+      return "Double";
+    case Tok::Float:
+      return "Float";
+    case Tok::Str:
+      return "Str";
+    case Tok::Ident:
+      return "Ident";
+    case Tok::Var:
+      return "Var";
+    case Tok::Let:
+      return "Let";
+    case Tok::Const:
+      return "Const";
+    case Tok::Fn:
+      return "Fn";
+    case Tok::Async:
+      return "Async";
+    case Tok::Await:
+      return "Await";
+    case Tok::Spawn:
+      return "Spawn";
+    case Tok::Yield:
+      return "Yield";
+    case Tok::If:
+      return "If";
+    case Tok::Else:
+      return "Else";
+    case Tok::While:
+      return "While";
+    case Tok::Do:
+      return "Do";
+    case Tok::For:
+      return "For";
+    case Tok::In:
+      return "In";
+    case Tok::Break:
+      return "Break";
+    case Tok::Continue:
+      return "Continue";
+    case Tok::Return:
+      return "Return";
+    case Tok::Import:
+      return "Import";
+    case Tok::Switch:
+      return "Switch";
+    case Tok::Match:
+      return "Match";
+    case Tok::Case:
+      return "Case";
+    case Tok::Default:
+      return "Default";
+    case Tok::Defer:
+      return "Defer";
+    case Tok::Struct:
+      return "Struct";
+    case Tok::Class:
+      return "Class";
+    case Tok::Extends:
+      return "Extends";
+    case Tok::Super:
+      return "Super";
+    case Tok::Interface:
+      return "Interface";
+    case Tok::Trait:
+      return "Trait";
+    case Tok::Implements:
+      return "Implements";
+    case Tok::Enum:
+      return "Enum";
+    case Tok::Native:
+      return "Native";
+    case Tok::Export:
+      return "Export";
+    case Tok::Extern:
+      return "Extern";
+    case Tok::Asm:
+      return "Asm";
+    case Tok::Try:
+      return "Try";
+    case Tok::Catch:
+      return "Catch";
+    case Tok::True:
+      return "True";
+    case Tok::False:
+      return "False";
+    case Tok::Nil:
+      return "Nil";
+    case Tok::At:
+      return "At";
+    case Tok::LParen:
+      return "LParen";
+    case Tok::RParen:
+      return "RParen";
+    case Tok::LBrace:
+      return "LBrace";
+    case Tok::RBrace:
+      return "RBrace";
+    case Tok::LBracket:
+      return "LBracket";
+    case Tok::RBracket:
+      return "RBracket";
+    case Tok::Comma:
+      return "Comma";
+    case Tok::Dot:
+      return "Dot";
+    case Tok::DotDot:
+      return "DotDot";
+    case Tok::DotDotEq:
+      return "DotDotEq";
+    case Tok::Ellipsis:
+      return "Ellipsis";
+    case Tok::Colon:
+      return "Colon";
+    case Tok::Semicolon:
+      return "Semicolon";
+    case Tok::Question:
+      return "Question";
+    case Tok::QuestionDot:
+      return "QuestionDot";
+    case Tok::QuestionQuestion:
+      return "QuestionQuestion";
+    case Tok::QuestionQuestionEq:
+      return "QuestionQuestionEq";
+    case Tok::Arrow:
+      return "Arrow";
+    case Tok::Plus:
+      return "Plus";
+    case Tok::PlusPlus:
+      return "PlusPlus";
+    case Tok::Minus:
+      return "Minus";
+    case Tok::MinusMinus:
+      return "MinusMinus";
+    case Tok::Star:
+      return "Star";
+    case Tok::Slash:
+      return "Slash";
+    case Tok::Percent:
+      return "Percent";
+    case Tok::StarStar:
+      return "StarStar";
+    case Tok::Eq:
+      return "Eq";
+    case Tok::EqEq:
+      return "EqEq";
+    case Tok::Bang:
+      return "Bang";
+    case Tok::BangEq:
+      return "BangEq";
+    case Tok::BangBang:
+      return "BangBang";
+    case Tok::Lt:
+      return "Lt";
+    case Tok::LtEq:
+      return "LtEq";
+    case Tok::Gt:
+      return "Gt";
+    case Tok::GtEq:
+      return "GtEq";
+    case Tok::AmpAmp:
+      return "AmpAmp";
+    case Tok::AmpAmpEq:
+      return "AmpAmpEq";
+    case Tok::PipePipe:
+      return "PipePipe";
+    case Tok::PipePipeEq:
+      return "PipePipeEq";
+    case Tok::Amp:
+      return "Amp";
+    case Tok::Pipe:
+      return "Pipe";
+    case Tok::Caret:
+      return "Caret";
+    case Tok::Tilde:
+      return "Tilde";
+    case Tok::Shl:
+      return "Shl";
+    case Tok::Shr:
+      return "Shr";
+    case Tok::PlusEq:
+      return "PlusEq";
+    case Tok::MinusEq:
+      return "MinusEq";
+    case Tok::StarEq:
+      return "StarEq";
+    case Tok::SlashEq:
+      return "SlashEq";
+    case Tok::PercentEq:
+      return "PercentEq";
+    case Tok::StarStarEq:
+      return "StarStarEq";
+    case Tok::AmpEq:
+      return "AmpEq";
+    case Tok::PipeEq:
+      return "PipeEq";
+    case Tok::CaretEq:
+      return "CaretEq";
+    case Tok::ShlEq:
+      return "ShlEq";
+    case Tok::ShrEq:
+      return "ShrEq";
+    case Tok::Eof:
+      return "Eof";
+  }
+  return "Unknown";
 }
 
 std::vector<Token> lex(const std::string& source, int startLine, int startCol, bool internal) {

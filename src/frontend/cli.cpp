@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <functional>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -39,6 +41,7 @@
 #include "frontend/ast.h"
 #include "frontend/diagnostic.h"
 #include "frontend/docs.h"
+#include "frontend/dump.h"
 #include "frontend/lexer.h"
 #include "frontend/module_resolver.h"
 #include "frontend/parser.h"
@@ -1091,6 +1094,152 @@ int compileQueryFile(const std::string& file, const std::string& argv0, const st
     return 65;
   }
   return 0;
+}
+
+// The framing the two dumps share: `<file>... [-o <out>]`, a `<<< FILE:` header
+// per input, a `<<< ERROR: line:col: message` record for a file that does not
+// read, lex or parse, and the whole text to stdout or to `-o`. Several inputs
+// per process, because a CI runner's command line cannot name a whole corpus at
+// once (Windows stops at 32 KiB); one process per shard is what the parity
+// harness drives.
+//
+// `render` answers 0 with the file's lines appended to the third argument, 65
+// with a `line:col: message` record in the fourth, or 66 for a file that cannot
+// be read -- which stops the batch, because the caller asked for a file that is
+// not there rather than for a file that is wrong.
+int runDumpBatch(const std::vector<std::string>& arguments, const std::string& tool,
+                 const std::string& usage,
+                 const std::function<int(const std::string&, std::string&, std::string&)>& render) {
+  std::vector<std::string> files;
+  std::string output;
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    const std::string& arg = arguments[i];
+    if (arg == "-o" || arg == "--output") {
+      if (i + 1 >= arguments.size()) {
+        std::cerr << tool << ": option '" << arg << "' needs an argument\n";
+        return 64;
+      }
+      output = arguments[++i];
+      continue;
+    }
+    if (arg.size() > 1 && arg[0] == '-') {
+      std::cerr << tool << ": unknown option '" << arg << "'\n" << usage;
+      return 64;
+    }
+    files.push_back(arg);
+  }
+  if (files.empty()) {
+    std::cerr << tool << ": no input file\n" << usage;
+    return 64;
+  }
+
+  std::string dump;
+  bool failed = false;
+  for (const std::string& file : files) {
+    dump += "<<< FILE: ";
+    dump += dumpEscape(file);
+    dump += '\n';
+    std::string lines;
+    std::string record;
+    const int code = render(file, lines, record);
+    if (code == 66) {
+      std::cerr << tool << ": cannot read file '" << file << "'\n";
+      return 66;
+    }
+    dump += lines;
+    if (code != 0) {
+      // The record travels in the dump so a parity harness compares the message
+      // and its position, not only the exit status; the caret and the quoted
+      // source line belong to the diagnostic printer (`--check`).
+      dump += "<<< ERROR: ";
+      dump += record;
+      dump += '\n';
+      failed = true;
+    }
+  }
+
+  if (output.empty()) {
+    std::cout << dump;
+  } else {
+    const std::vector<std::uint8_t> bytes(dump.begin(), dump.end());
+    if (!writeBinaryFile(output, bytes)) {
+      std::cerr << tool << ": cannot write '" << output << "'\n";
+      return 74;
+    }
+  }
+  return failed ? 65 : 0;
+}
+
+std::string errorRecord(const CompileError& error) {
+  std::string record = std::to_string(error.line);
+  record += ':';
+  record += std::to_string(error.col);
+  record += ": ";
+  record += error.message;
+  return record;
+}
+
+int runDumpTokensCommand(const std::vector<std::string>& arguments, const std::string& tool,
+                         const std::string& usage) {
+  return runDumpBatch(arguments, tool, usage,
+                      [](const std::string& file, std::string& lines, std::string& record) {
+                        std::string source;
+                        if (!readSourceFile(file, source)) return 66;
+                        try {
+                          for (const Token& token : lex(source)) appendTokenDump(token, lines);
+                        } catch (const CompileError& error) {
+                          record = dumpEscape(errorRecord(error));
+                          return 65;
+                        }
+                        return 0;
+                      });
+}
+
+int runDumpAstCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                      const std::string& tool, const std::string& usage) {
+  // The module probes are the ones every front-end query installs, so the tree
+  // is the one the compiler parses: an imported annotation, struct or class is
+  // resolved before the dump is written.
+  return runDumpBatch(
+      arguments, tool, usage,
+      [&](const std::string& file, std::string& lines, std::string& record) {
+        std::string source;
+        if (!readSourceFile(file, source)) return 66;
+        std::vector<Token> tokens;
+        try {
+          tokens = lex(source);
+        } catch (const CompileError& error) {
+          record = dumpEscape(errorRecord(error));
+          return 65;
+        }
+        ModuleResolver resolver = resolverFor(file, argv0);
+        auto scanners = makeModuleScanners(resolver);
+        Parser parser(std::move(tokens), file);
+        StmtPtr program;
+        try {
+          installModuleProbes(parser, scanners);
+          program = parser.parseProgram();
+        } catch (const CompileError& error) {
+          record = dumpEscape(errorRecord(error));
+          return 65;
+        }
+        if (!program) return 65;
+        // The module doc is parser state, not a node of the tree, so it travels
+        // in the framing: the self-hosted parser holds it the same way, and
+        // `oskeldoc` renders it, so it cannot be left out of the comparison.
+        const DocComment& moduleDoc = parser.moduleDoc();
+        if (!moduleDoc.empty()) {
+          lines += "<<< MODULE-DOC: ";
+          lines += std::to_string(moduleDoc.line);
+          lines += ':';
+          lines += std::to_string(moduleDoc.col);
+          lines += ": ";
+          lines += dumpEscape(moduleDoc.text);
+          lines += '\n';
+        }
+        lines += astDump(*program);
+        return 0;
+      });
 }
 
 int runDumpLivenessCommand(const std::vector<std::string>& arguments, const std::string& argv0,

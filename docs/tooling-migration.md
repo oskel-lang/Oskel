@@ -119,7 +119,24 @@ runtime, so the image itself stays a plain C-ABI consumer.
 | 6 | lexer/parser/checker, component by component | C++ bootstrap | differential tests; self-hosting |
 
 Phase 6 is the compiler rewrite, not a tool migration. It is the last step and
-needs a bootstrap plan; the earlier phases do not.
+needs a bootstrap plan; the earlier phases do not. It is tracked as PHASE 17 in
+`docs/selfhost.md`, which is where the slice plan, the gate and the layout live:
+
+| Slice | Oskel owns | C++ still owns | Gate |
+| --- | --- | --- | --- |
+| 17.1 | the lexer (`compiler/src/oskelc/`) | parser, checker, compilers | `--dump-tokens` byte for byte over the corpus — **done** |
+| 17.2 | the token-dump query and the command line | `oskelc --dump-tokens` | the same gate; `selfhost_token_kinds` pins the vocabulary — **done** |
+| 17.3 | the parser and the comptime half | the checker | `--dump-ast`, then `tests/errors/` diagnostics — **open** |
+| 17.4 | the checker and the bytecode compiler | the AOT backend | image to image |
+| 17.5 | the compiler builds itself | nothing | the two bootstrap images are identical |
+
+The seam for a compiler component is its **own text form**, not the C ABI: a
+component cannot be a client of the component it replaces, and a JSON round trip
+per token would make the gate measure the ABI instead of the port. Each slice
+adds a query the C++ side can already answer (`--dump-tokens` today,
+`--dump-ast` next) and compares the two over the corpus with
+`cmake -E compare_files`; the C++ implementation is deleted only once its
+replacement passes, per the migration rules below.
 
 Phase 1 and 2 are implemented in `tools/lsp/src/oskel_lsp/main.oskl`. The server
 owns JSON-RPC, the document store, capabilities, diagnostics, formatting and
