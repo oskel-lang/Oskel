@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "native/arm64.h"
+#include "native/builtin_catalogue.h"
 #include "native/lower.h"
 #include "native/messages.h"
 #include "native/value.h"
@@ -247,6 +248,41 @@ struct Runtime {
   Encoder::Label platformBody;    // platform() builtin body
   Encoder::Label platformText;    // the target's OS name
   Message platformArity;          // "platform() expects 0 arguments"
+  Encoder::Label archBody;        // arch() builtin body
+  Encoder::Label archText;        // the target's architecture name
+  Message archArity;              // "arch() expects 0 arguments"
+  Encoder::Label memSizeBody;     // memSize() builtin body
+  Message memSizeName;            // "hw.memsize" for macOS's sysctlbyname
+  Message memSizeArity;           // "memSize() expects 0 arguments"
+  Encoder::Label clockBody;       // clock() builtin body
+  Encoder::Label monotonic;       // double oskel_monotonic(void)
+  int clockId = 1;                // CLOCK_MONOTONIC: 1 on Linux, 6 on macOS
+  Message clockArity;             // "clock() expects 0 arguments"
+  Encoder::Label inputBody;       // input() builtin body
+  Encoder::Label readLine;        // long oskel_read_line(char* buf, long cap)
+  Message inputArity;             // "input() expects between 0 and 1 arguments"
+  Encoder::Label exitBody;        // exit([code]) builtin body
+  Message exitArity;              // "exit() expects between 0 and 1 arguments"
+  Message exitType;               // "exit() expects an integer argument, got '"
+  Encoder::Label writeBody;       // write(...) builtin body
+  Encoder::Label eprintBody;      // eprint(...) builtin body
+  // `random()`/`seed()`: the mt19937_64 generator, split into the four helpers a
+  // draw needs, plus the two builtin bodies. The state is a C-heap block whose
+  // pointer is cached in the hidden `randomStateSlot` global.
+  Encoder::Label randomState;     // void* oskel_random_state(void)
+  Encoder::Label randomNext;      // uint64_t oskel_random_next(void* state)
+  Encoder::Label randomTwist;     // void oskel_random_twist(void* state)
+  Encoder::Label randomSeedFn;    // void oskel_random_seed(void* state, uint64_t seed)
+  Encoder::Label randomBody;      // random(...) builtin body
+  Encoder::Label seedBody;        // seed(...) builtin body
+  int randomStateSlot = -1;       // the hidden $randomState global, -1 when unused
+  Message randomArity;            // random() expects between 0 and 2 arguments
+  Message randomType;             // random() expects an integer argument, got '
+  Message randomHigh;             // random() bound must be positive
+  Message randomBounds;           // random() needs an upper bound greater than the lower bound
+  Message randomOom;              // out of memory
+  Message seedArity;              // seed() expects 1 argument
+  Message seedType;               // seed() expects an integer argument, got '
   Encoder::Label cErrnoBody;      // cErrno() builtin body
   Message cErrnoArity;
   Encoder::Label cSetErrnoBody;  // cSetErrno(code) builtin body
@@ -709,6 +745,18 @@ struct GlobalPlan {
   int argsSlot = -1;
   int timeSlot = -1;
   int platformSlot = -1;
+  int archSlot = -1;
+  int memSizeSlot = -1;
+  int clockSlot = -1;
+  int inputSlot = -1;
+  int exitSlot = -1;
+  int writeSlot = -1;
+  int eprintSlot = -1;
+  int randomSlot = -1;
+  int seedSlot = -1;
+  int randomStateSlot = -1;
+  // The monotonic reading `clock()` subtracts from, captured at entry.
+  int clockOriginSlot = -1;
   int cErrnoSlot = -1;
   int cSetErrnoSlot = -1;
   // The raw `(argc, argv)` `main` received, reserved only when `args` is read.
@@ -10480,7 +10528,14 @@ void emitFail(Encoder& e, const Runtime& rt) {
 // writes the fixed prefix, then `, got ` and the count in decimal, and exits 70
 // -- the wording the x86-64 backend and the VM share. `base` is the globals
 // table, or 0 from a helper that used x22 as scratch.
-void emitArityFail(Encoder& e, const Runtime& rt, const Message& got) {
+//
+// The sink writes the two halves straight to stderr, but a `pcall` handler gets
+// a *value*, so the text it receives has to be the whole sentence: the prefix,
+// `, got ` and the count assembled into one string before the catch. Building it
+// only when a handler is installed keeps the uncaught path free of the three
+// calls, and the sink's own registers (`x19`/`x20` = prefix and length) intact
+// for the branch that does not build.
+void emitArityFail(Encoder& e, const Runtime& rt, const Message& got, const Message& gotString) {
   e.bind(rt.arityFail);
   e.stpPre(29, 30, 31, -2);
   e.addImm(29, 31, 0);
@@ -10492,9 +10547,40 @@ void emitArityFail(Encoder& e, const Runtime& rt, const Message& got) {
   e.movReg(20, 1);       // len
   e.strUoff(2, 31, 16);  // argc, above the digits the writer builds into
   e.movReg(23, 3);       // globals base, 0 when the caller has none
-  // An argument-count failure is a runtime error too, so `pcall` catches it.
+  // An argument-count failure is a runtime error too, so `pcall` catches it --
+  // with the count, which the sink path appends itself.
   if (rt.pcallSlot >= 0) {
     const Encoder::Label noHandler = e.newLabel();
+    if (gotString.label.id >= 0) {
+      const Encoder::Label noTail = e.newLabel();
+      e.cbz(23, noTail);
+      e.ldrUoff(24, 23, static_cast<std::uint32_t>(kSlotSize * rt.pcallSlot + kSlotPayload));
+      e.cbz(24, noTail);
+      // prefix + ", got " + <count>, all three through `concat`, which keeps
+      // x19-x28: the base in x23 survives every call here.
+      e.movReg(0, 19);
+      e.movReg(1, 20);
+      e.bl(rt.strFromBuf);  // x0 = the prefix as an AotString
+      e.movReg(19, 0);
+      e.ldrUoff(0, 31, 16);  // argc
+      e.bl(rt.intStr);       // x0 = the count in decimal
+      e.movReg(20, 0);
+      e.adrLong(1, gotString.label);
+      e.movz(0, static_cast<std::uint16_t>(kTagStr));
+      e.movz(2, static_cast<std::uint16_t>(kTagStr));
+      e.movReg(3, 20);
+      e.bl(rt.concat);  // x1 = ", got N"
+      e.movReg(20, 1);
+      e.movReg(1, 19);
+      e.movz(0, static_cast<std::uint16_t>(kTagStr));
+      e.movz(2, static_cast<std::uint16_t>(kTagStr));
+      e.movReg(3, 20);
+      e.bl(rt.concat);  // x1 = the whole sentence
+      e.movReg(19, 1);
+      e.ldrUoff(20, 19, static_cast<std::uint32_t>(kAotStringLengthOffset));
+      e.addImm(19, 19, static_cast<std::uint32_t>(kAotStringDataOffset));
+      e.bind(noTail);
+    }
     emitPcallCatch(e, rt, noHandler);
   }
   // A chunk with no source path interns neither the prefix nor the position
@@ -14046,6 +14132,24 @@ void collectGlobalsWalk(const Bytecode& proto, GlobalPlan& plan) {
       plan.timeSlot = slotFor("time");
     else if (name == "platform")
       plan.platformSlot = slotFor("platform");
+    else if (name == "arch")
+      plan.archSlot = slotFor("arch");
+    else if (name == "memSize")
+      plan.memSizeSlot = slotFor("memSize");
+    else if (name == "clock")
+      plan.clockSlot = slotFor("clock");
+    else if (name == "input")
+      plan.inputSlot = slotFor("input");
+    else if (name == "exit")
+      plan.exitSlot = slotFor("exit");
+    else if (name == "write")
+      plan.writeSlot = slotFor("write");
+    else if (name == "eprint")
+      plan.eprintSlot = slotFor("eprint");
+    else if (name == "random")
+      plan.randomSlot = slotFor("random");
+    else if (name == "seed")
+      plan.seedSlot = slotFor("seed");
     else if (name == "cErrno")
       plan.cErrnoSlot = slotFor("cErrno");
     else if (name == "cSetErrno")
@@ -14109,9 +14213,16 @@ void checkGlobalsWalk(const Bytecode& proto, const GlobalPlan& plan) {
   for (const Instruction& ins : proto.code) {
     if (ins.op != OpCode::GETGLOBAL) continue;
     const std::string& name = nameOf(proto, ins.b);
-    if (plan.slot.find(name) == plan.slot.end()) {
-      throw LoweringError("arm64: undefined variable '" + name + "'");
+    if (plan.slot.find(name) != plan.slot.end()) continue;
+    // A name the builtin catalogue declares is a builtin the language defines,
+    // so its absence from the plan is a gap in this backend -- never the
+    // "undefined variable" that a typo produces, which is why the two are
+    // separate messages. `tests/check_builtin_catalogue.cmake` reads this
+    // backend's plan and fails when a catalogued name lands in neither place.
+    if (native::builtins::find(name) != nullptr) {
+      throw LoweringError("arm64: " + name + "() is a builtin this backend does not lower yet");
     }
+    throw LoweringError("arm64: undefined variable '" + name + "'");
   }
   for (const auto& child : proto.children) checkGlobalsWalk(*child, plan);
 }
@@ -14623,6 +14734,618 @@ void emitPlatformBuiltin(Encoder& e, const Runtime& rt) {
   emitArityFailCall(e, rt.arityFail, rt.platformArity);
 }
 
+// `arch()`: the destination's architecture name, a compile-time constant. The
+// VM answers `hostArchName()`, which spells an Apple Silicon host `aarch64`,
+// and `native::archName(Arch::Aarch64)` spells the target the same way, so an
+// image and the VM on the machine that runs it agree. ("arm64" is the CLI's
+// target spelling, not this one.)
+void emitArchBuiltin(Encoder& e, const Runtime& rt) {
+  Encoder::Label failArity = e.newLabel();
+  e.bind(rt.archBody);
+  emitBuiltinPrologue(e);
+  e.cbnz(1, failArity);
+  e.movz(0, static_cast<std::uint16_t>(kTagStr));
+  e.adrLong(1, rt.archText);
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, rt.archArity);
+}
+
+// `memSize()`: the machine's physical memory in bytes, which every destination's
+// C library can report -- `sysctlbyname("hw.memsize")` on macOS and
+// `sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGESIZE)` on Linux. One restriction
+// applies: a libc entry point takes its arguments in the Microsoft registers on
+// Windows, but arm64 is hosted on Linux and macOS only, where the AAPCS64
+// registers are the C ones.
+struct MemSizeCalls {
+  std::size_t first = 0;
+  std::size_t second = 0;  // Linux asks twice; macOS once
+};
+
+MemSizeCalls emitMemSizeBuiltin(Encoder& e, const Runtime& rt, bool macos) {
+  // glibc's `_SC_PHYS_PAGES` and `_SC_PAGESIZE`, which is what a cross-built
+  // arm64 Linux image links against.
+  constexpr std::uint32_t kScPhysPages = 85;
+  constexpr std::uint32_t kScPageSize = 30;
+  Encoder::Label failArity = e.newLabel();
+  MemSizeCalls calls;
+  e.bind(rt.memSizeBody);
+  emitBuiltinPrologue(e);
+  e.cbnz(1, failArity);
+  if (macos) {
+    // int sysctlbyname(const char* name, void* oldp, size_t* oldlenp,
+    //                  void* newp, size_t newlen)
+    e.adrLong(0, rt.memSizeName.label);
+    e.addImm(1, 31, 0);   // &value
+    e.addImm(2, 31, 16);  // &size, which the call overwrites
+    e.movImm64(9, 8);
+    e.strUoff(9, 31, 16);
+    e.movz(3, 0);
+    e.movz(4, 0);
+    calls.first = e.blExternal();
+    e.ldrUoff(1, 31, 0);
+  } else {
+    e.movz(0, kScPhysPages);
+    calls.first = e.blExternal();
+    e.movReg(19, 0);
+    e.movz(0, kScPageSize);
+    calls.second = e.blExternal();
+    e.mul(1, 19, 0);
+  }
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, rt.memSizeArity);
+  return calls;
+}
+
+// `double oskel_monotonic(void)`: seconds on the monotonic clock, in d0. Only
+// the clock's id is per destination -- CLOCK_MONOTONIC is 1 on Linux and 6 on
+// macOS -- so the reading is the same quantity on both. The sum is split
+// (`sec + nsec / 1e9`) rather than scaled once, because `sec * 1e9` in an
+// integer loses the nanoseconds on any machine that has been up for a while.
+std::size_t emitMonotonic(Encoder& e, const Runtime& rt) {
+  constexpr std::uint64_t kOneBillionBits = 0x41CDCD6500000000u;  // 1e9 as a binary64
+  e.bind(rt.monotonic);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.subImm(31, 31, 32);  // struct timespec is 16 bytes; the frame keeps 16-byte alignment
+  e.movz(0, static_cast<std::uint16_t>(rt.clockId));
+  e.addImm(1, 31, 0);
+  const std::size_t call = e.blExternal();
+  e.ldrUoff(9, 31, 0);   // tv_sec
+  e.ldrUoff(10, 31, 8);  // tv_nsec
+  e.addImm(31, 31, 32);
+  e.ldpPost(29, 30, 31, 2);
+  e.scvtf(0, 9);
+  e.scvtf(1, 10);
+  e.movImm64(11, kOneBillionBits);
+  e.fmovToFp(2, 11);
+  e.fdiv(1, 1, 2);
+  e.fadd(0, 0, 1);
+  e.ret();
+  return call;
+}
+
+// `long oskel_read_line(char* buf, long cap)`: one line of standard input
+// without its newline, or -1 at the end of the input. A partial line at the end
+// answers the bytes it read, which is what the VM's `input()` does.
+std::size_t emitReadLine(Encoder& e, const Runtime& rt) {
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label finish = e.newLabel();
+  Encoder::Label eof = e.newLabel();
+  Encoder::Label exit = e.newLabel();
+  e.bind(rt.readLine);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);  // start, end
+  e.stpPre(21, 22, 31, -2);  // the cursor, and the saved globals base
+  e.movReg(19, 0);
+  e.addReg(20, 0, 1);
+  e.movReg(21, 0);
+  e.bind(loop);
+  e.cmpReg(21, 20);
+  e.bCond(Encoder::Cs, finish);  // the buffer is full; the rest stays for the next call
+  e.movz(0, 0);                  // fd 0
+  e.movReg(1, 21);
+  e.movz(2, 1);
+  const std::size_t readCall = e.blExternal();
+  e.cmpImm(0, 1);
+  e.bCond(Encoder::Ne, eof);  // 0 or an error is the end of the input
+  e.ldrb(9, 21, 0);
+  e.cmpImm(9, 10);  // the newline, which the answer does not carry
+  e.bCond(Encoder::Eq, finish);
+  e.addImm(21, 21, 1);
+  e.b(loop);
+  e.bind(eof);
+  e.cmpReg(21, 19);
+  e.bCond(Encoder::Ne, finish);  // a partial line before the end
+  e.movn(0, 0);
+  e.b(exit);
+  e.bind(finish);
+  e.subReg(0, 21, 19);
+  e.bind(exit);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  return readCall;
+}
+
+// `input([prompt])`: the prompt through `str`, then one line of standard input
+// as a string, or `nil` at the end of it.
+void emitInputBuiltin(Encoder& e, const Runtime& rt) {
+  constexpr std::uint32_t kBufferBytes = 240;
+  Encoder::Label arityOk = e.newLabel();
+  Encoder::Label noPrompt = e.newLabel();
+  Encoder::Label eof = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(rt.inputBody);
+  emitBuiltinPrologue(e);
+  e.subImm(31, 31, 256);  // the line buffer, above the prologue's scratch slots
+  e.cmpImm(1, 1);
+  e.bCond(Encoder::Le, arityOk);
+  emitArityFailCall(e, rt.arityFail, rt.inputArity);
+  e.bind(arityOk);
+  e.cbz(1, noPrompt);
+  // The prompt is `str(args[0])`, the same rendering the VM writes. The
+  // argument window grows up from the pointer, so `args[0]` is at offset 0.
+  e.ldrUoff(10, 0, 0);
+  e.ldrUoff(11, 0, 8);
+  e.strUoff(10, 31, 0);
+  e.strUoff(11, 31, 8);
+  e.addImm(0, 31, 0);
+  e.movz(1, 1);
+  e.bl(rt.toStr);  // x1 = the AotString `str` answered
+  e.ldrUoff(2, 1, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.addImm(1, 1, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.movz(0, 1);  // stdout, written straight away like the VM's prompt
+  e.bl(rt.write);
+  e.bind(noPrompt);
+  e.addImm(0, 31, 16);
+  e.movImm64(1, kBufferBytes);
+  e.bl(rt.readLine);
+  e.movReg(19, 0);
+  e.cmpImm(0, 0);
+  e.bCond(Encoder::Lt, eof);
+  e.addImm(0, 31, 16);
+  e.movReg(1, 19);
+  e.bl(rt.strFromBuf);  // x0 = AotString*
+  e.movReg(1, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagStr));
+  e.b(done);
+  e.bind(eof);
+  e.movz(0, static_cast<std::uint16_t>(kTagNil));
+  e.movz(1, 0);
+  e.bind(done);
+  e.addImm(31, 31, 256);
+  emitBuiltinEpilogue(e);
+}
+
+// `clock()`: the monotonic reading minus the one `main` captured before the
+// chunk ran, so it answers elapsed seconds like the VM's `steady_clock` delta.
+void emitClockBuiltin(Encoder& e, const Runtime& rt, int originSlot) {
+  Encoder::Label failArity = e.newLabel();
+  e.bind(rt.clockBody);
+  emitBuiltinPrologue(e);
+  e.cbnz(1, failArity);
+  e.bl(rt.monotonic);
+  e.ldrUoff(9, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * originSlot + kSlotPayload));
+  e.fmovToFp(1, 9);
+  e.fsub(0, 0, 1);
+  e.fmovFromFp(1, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagDouble));
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, rt.clockArity);
+}
+
+// `exit([code])`: the C library's `exit`, which ends the process with the code
+// and runs the handlers a hosted program may have installed. The argument count
+// is checked before the argument is read, and a non-integer code is the VM's
+// own sentence.
+std::size_t emitExitBuiltin(Encoder& e, const Runtime& rt) {
+  Encoder::Label failArity = e.newLabel();
+  Encoder::Label failType = e.newLabel();
+  Encoder::Label haveCode = e.newLabel();
+  e.bind(rt.exitBody);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);  // args
+  e.movReg(20, 1);  // argc
+  e.cmpImm(20, 1);
+  e.bCond(Encoder::Hi, failArity);  // more than one argument
+  e.movz(21, 0);                    // the default code
+  e.cbz(20, haveCode);
+  e.ldrUoff(9, 19, 0);
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, failType);
+  e.ldrUoff(21, 19, 8);
+  e.bind(haveCode);
+  e.movReg(0, 21);
+  const std::size_t call = e.blExternal();
+  e.movz(0, static_cast<std::uint16_t>(kTagNil));
+  e.movz(1, 0);
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, rt.exitArity);
+  e.bind(failType);
+  e.ldrUoff(0, 19, 0);
+  e.ldrUoff(1, 19, 8);
+  emitTypeFail(e, rt, 0, 1, rt.exitType, kGlobalsBase);
+  return call;
+}
+
+// `write(...)`/`eprint(...)`: every argument rendered through `str` and
+// separated by one space, to `fd` -- stdout for `write`, stderr for `eprint`,
+// which also ends the line. Both are variadic in the VM and neither checks its
+// count, so `write()` writes nothing rather than failing. The window of one
+// argument is built on the frame the prologue reserved; `str` and the writer
+// both preserve x19-x28, so the loop's state survives its own calls.
+void emitWriteBuiltin(Encoder& e, const Runtime& rt, Encoder::Label body, int fd,
+                      const Message& space, const Message& newline, bool newlineAtEnd) {
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  Encoder::Label noSpace = e.newLabel();
+  e.bind(body);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);  // args
+  e.movReg(20, 1);  // argc
+  e.movz(21, 0);    // index
+  e.bind(loop);
+  e.cmpReg(21, 20);
+  e.bCond(Encoder::Ge, done);
+  e.cbz(21, noSpace);
+  e.movz(0, static_cast<std::uint16_t>(fd));
+  e.adrLong(1, space.label);
+  e.movImm64(2, space.text.size());
+  e.bl(rt.write);
+  e.bind(noSpace);
+  e.lslImm(9, 21, 4);
+  e.addReg(9, 19, 9);
+  e.ldrUoff(10, 9, 0);
+  e.strUoff(10, 31, 0);
+  e.ldrUoff(10, 9, 8);
+  e.strUoff(10, 31, 8);
+  e.addImm(0, 31, 0);  // mov x0, sp (movReg would name xzr)
+  e.movz(1, 1);
+  e.bl(rt.toStr);
+  e.movReg(9, 1);  // the AotString `str` answered
+  e.ldrUoff(2, 9, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.addImm(1, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.movz(0, static_cast<std::uint16_t>(fd));
+  e.bl(rt.write);
+  e.addImm(21, 21, 1);
+  e.b(loop);
+  e.bind(done);
+  if (newlineAtEnd) {
+    e.movz(0, static_cast<std::uint16_t>(fd));
+    e.adrLong(1, newline.label);
+    e.movImm64(2, newline.text.size());
+    e.bl(rt.write);
+  }
+  e.movz(0, static_cast<std::uint16_t>(kTagNil));
+  e.movz(1, 0);
+  emitBuiltinEpilogue(e);
+}
+
+// --- mt19937_64 in arm64 machine code (BACKLOG §6 item 75) ------------------
+//
+// `random()`/`seed()` need a generator a native binary reproduces bit for bit:
+// the fixture compares the image's output with the VM's. `std::mt19937_64` is
+// fully specified by the standard, so the stream is portable, while the
+// *distributions* are not -- which is why both engines apply the same two
+// reduction formulas (`next() >> 11` over 2^53, and `next() % span`).
+//
+// The state is the standard's `uint64_t[312]` plus a cursor: 2504 bytes, so it
+// lives in a C-heap block whose pointer is cached in the hidden `$randomState`
+// global, because an image has no writable data segment. The twist and the
+// tempering are leaves; only the state getter and the draw call another helper,
+// so those two save `x30` (and `x19` for the state across the call).
+// The standard's N and M, then the layout: the 312 words followed by the cursor.
+constexpr std::int64_t kMtWords = 312;
+constexpr std::int64_t kMtMiddleWord = 156;
+constexpr std::int64_t kMtCursorOffset = kMtWords * 8;
+constexpr std::int64_t kMtStateTotal = kMtCursorOffset + 8;
+// A native binary has no `std::random_device`, and it must not: two runs of the
+// same program would then differ. The default seed is the standard's, and a
+// program that wants a reproducible stream calls `seed(n)`.
+constexpr std::uint64_t kMtDefaultSeed = 5489ULL;
+
+// `void oskel_random_seed(void* state, uint64_t seed)`: the standard's seeding,
+// shared by the one-time init and `seed(n)`.
+void emitRandomSeedBody(Encoder& e, const Runtime& rt) {
+  Encoder::Label loop = e.newLabel();
+  e.bind(rt.randomSeedFn);
+  e.strUoff(1, 0, 0);  // s[0] = seed
+  e.movz(9, 1);        // k
+  e.movImm64(11, 6364136223846793005ULL);
+  e.movImm64(14, static_cast<std::uint64_t>(kMtWords));
+  e.bind(loop);
+  // s[k] = 6364136223846793005 * (s[k-1] ^ (s[k-1] >> 62)) + k
+  e.subImm(12, 9, 1);
+  e.lslImm(12, 12, 3);
+  e.addReg(12, 12, 0);  // &s[k-1]
+  e.ldrUoff(13, 12, 0);
+  e.lsrImm(15, 13, 62);
+  e.eorReg(13, 13, 15);
+  e.mul(13, 13, 11);
+  e.addReg(13, 13, 9);
+  e.lslImm(12, 9, 3);
+  e.addReg(12, 12, 0);  // &s[k]
+  e.strUoff(13, 12, 0);
+  e.addImm(9, 9, 1);
+  e.cmpReg(9, 14);
+  e.bCond(Encoder::Lt, loop);
+  e.strUoff(14, 0, static_cast<std::uint32_t>(kMtCursorOffset));  // the first draw twists
+  e.ret();
+}
+
+// `void oskel_random_twist(void* state)`: the standard's twist, in place.
+void emitRandomTwistBody(Encoder& e, const Runtime& rt) {
+  constexpr std::uint64_t kUpperMask = 0xFFFFFFFF80000000ULL;
+  constexpr std::uint64_t kLowerMask = 0x7FFFFFFFULL;
+  constexpr std::uint64_t kMatrixA = 0xB5026F5AA96619E9ULL;
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label successorReady = e.newLabel();
+  Encoder::Label middleReady = e.newLabel();
+  Encoder::Label noMatrix = e.newLabel();
+  e.bind(rt.randomTwist);
+  e.movReg(10, 0);  // state
+  e.movz(9, 0);     // k
+  e.movImm64(11, kUpperMask);
+  e.movImm64(12, kLowerMask);
+  e.movImm64(13, kMatrixA);
+  e.movImm64(14, static_cast<std::uint64_t>(kMtWords));
+  e.movImm64(15, static_cast<std::uint64_t>(kMtMiddleWord));
+  e.bind(loop);
+  // x = (s[k] & UM) | (s[(k+1) % N] & LM)
+  e.lslImm(16, 9, 3);
+  e.addReg(17, 10, 16);  // &s[k]
+  e.ldrUoff(0, 17, 0);
+  e.andReg(0, 0, 11);
+  e.addImm(1, 9, 1);
+  e.cmpReg(1, 14);
+  e.bCond(Encoder::Lt, successorReady);
+  e.movz(1, 0);
+  e.bind(successorReady);
+  e.lslImm(2, 1, 3);
+  e.addReg(2, 10, 2);
+  e.ldrUoff(3, 2, 0);
+  e.andReg(3, 3, 12);
+  e.orrReg(0, 0, 3);  // x
+  // xa = (x >> 1) ^ ((x & 1) ? MATRIX_A : 0)
+  e.lsrImm(4, 0, 1);
+  e.movz(5, 1);
+  e.andReg(6, 0, 5);
+  e.cbz(6, noMatrix);
+  e.eorReg(4, 4, 13);
+  e.bind(noMatrix);
+  // s[k] = s[(k+M) % N] ^ xa; k < N, so one subtraction is enough
+  e.addReg(7, 9, 15);
+  e.cmpReg(7, 14);
+  e.bCond(Encoder::Lt, middleReady);
+  e.subReg(7, 7, 14);
+  e.bind(middleReady);
+  e.lslImm(8, 7, 3);
+  e.addReg(8, 10, 8);
+  e.ldrUoff(5, 8, 0);
+  e.eorReg(5, 5, 4);
+  e.strUoff(5, 17, 0);
+  e.addImm(9, 9, 1);
+  e.cmpReg(9, 14);
+  e.bCond(Encoder::Lt, loop);
+  e.movz(9, 0);
+  e.strUoff(9, 10, static_cast<std::uint32_t>(kMtCursorOffset));
+  e.ret();
+}
+
+// `uint64_t oskel_random_next(void* state)`: one tempered draw, twisting first
+// when the cursor has run out. Answers the value in `x0`.
+void emitRandomNextBody(Encoder& e, const Runtime& rt) {
+  Encoder::Label loaded = e.newLabel();
+  e.bind(rt.randomNext);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.movReg(19, 0);
+  e.ldrUoff(9, 19, static_cast<std::uint32_t>(kMtCursorOffset));
+  e.movImm64(10, static_cast<std::uint64_t>(kMtWords));
+  e.cmpReg(9, 10);
+  e.bCond(Encoder::Lt, loaded);
+  e.movReg(0, 19);
+  e.bl(rt.randomTwist);  // resets the cursor
+  e.bind(loaded);
+  e.ldrUoff(9, 19, static_cast<std::uint32_t>(kMtCursorOffset));
+  e.lslImm(10, 9, 3);
+  e.addReg(10, 19, 10);
+  e.ldrUoff(0, 10, 0);  // y = s[cursor]
+  e.addImm(11, 9, 1);
+  e.strUoff(11, 19, static_cast<std::uint32_t>(kMtCursorOffset));
+  // Tempering, exactly as the standard states it. `x1`/`x2` are scratch and the
+  // result stays in `x0`; no call happens here, so nothing else is needed.
+  const auto temper = [&](bool shiftLeft, int shift, std::uint64_t mask) {
+    if (shiftLeft) {
+      e.lslImm(1, 0, shift);
+    } else {
+      e.lsrImm(1, 0, shift);
+    }
+    e.movImm64(2, mask);
+    e.andReg(1, 1, 2);
+    e.eorReg(0, 0, 1);
+  };
+  temper(false, 29, 0x5555555555555555ULL);
+  temper(true, 17, 0x71D67FFFEDA60000ULL);
+  temper(true, 37, 0xFFF7EEE000000000ULL);
+  e.lsrImm(1, 0, 43);  // the last step masks nothing
+  e.eorReg(0, 0, 1);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+}
+
+struct RandomCalls {
+  std::size_t stateMalloc = 0;
+};
+
+// `void* oskel_random_state(void)`: the generator state, allocated and seeded on
+// first use and cached in the hidden global's payload. Answers the pointer in x0.
+RandomCalls emitRandomStateBody(Encoder& e, const Runtime& rt) {
+  Encoder::Label haveState = e.newLabel();
+  Encoder::Label outOfMemory = e.newLabel();
+  RandomCalls calls;
+  e.bind(rt.randomState);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.ldrUoff(19, kGlobalsBase,
+            static_cast<std::uint32_t>(kSlotSize * rt.randomStateSlot + kSlotPayload));
+  e.cbnz(19, haveState);
+  e.movImm64(0, static_cast<std::uint64_t>(kMtStateTotal));
+  calls.stateMalloc = e.blExternal();
+  e.cbz(0, outOfMemory);
+  e.movReg(19, 0);
+  e.strUoff(19, kGlobalsBase,
+            static_cast<std::uint32_t>(kSlotSize * rt.randomStateSlot + kSlotPayload));
+  e.movReg(0, 19);
+  e.movImm64(1, kMtDefaultSeed);
+  e.bl(rt.randomSeedFn);
+  e.bind(haveState);
+  e.movReg(0, 19);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  e.bind(outOfMemory);
+  emitFailCall(e, rt.fail, rt.randomOom);
+  return calls;
+}
+
+// The state pointer a draw starts from: the hidden slot holds it once
+// `random()` or `seed(n)` has run, and the getter fills it on the first use.
+void emitRandomStateLoad(Encoder& e, const Runtime& rt) {
+  e.ldrUoff(0, kGlobalsBase,
+            static_cast<std::uint32_t>(kSlotSize * rt.randomStateSlot + kSlotPayload));
+  e.bl(rt.randomState);
+}
+
+// One draw: x0 = the next `uint64_t` of the stream.
+void emitRandomDraw(Encoder& e, const Runtime& rt) {
+  emitRandomStateLoad(e, rt);
+  e.bl(rt.randomNext);
+}
+
+// `random(...)`: no argument draws a double in `[0, 1)`, one draws `next() %
+// high`, two draw `low + next() % (high - low)`. The window grows up from `x0`,
+// so `args[0]` is at `+0` and `args[1]` at `+16`.
+void emitRandomBuiltin(Encoder& e, const Runtime& rt) {
+  constexpr std::uint64_t kTwoPow53 = 0x4340000000000000ULL;  // 2^53 as a binary64
+  Encoder::Label zeroArgs = e.newLabel();
+  Encoder::Label oneArg = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  Encoder::Label badHigh = e.newLabel();
+  Encoder::Label badBounds = e.newLabel();
+  Encoder::Label badArgc = e.newLabel();
+  Encoder::Label badType = e.newLabel();
+  e.bind(rt.randomBody);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);  // args
+  e.movReg(20, 1);  // argc
+  e.cmpImm(20, 2);
+  e.bCond(Encoder::Hi, badArgc);
+  e.cbz(20, zeroArgs);
+  e.cmpImm(20, 1);
+  e.bCond(Encoder::Eq, oneArg);
+
+  // --- two arguments: low = args[0], high = args[1] ---
+  e.ldrUoff(9, 19, 0);
+  e.ldrUoff(10, 19, 8);
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, badType);
+  e.ldrUoff(9, 19, 16);
+  e.ldrUoff(10, 19, 24);
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, badType);
+  // The operands live in x23/x24: x22 is the globals base, so it is never
+  // scratch, and x21 is left for the one-argument form below.
+  e.ldrUoff(23, 19, 8);   // low
+  e.ldrUoff(24, 19, 24);  // high
+  e.cmpReg(24, 23);
+  e.bCond(Encoder::Le, badBounds);
+  e.subReg(24, 24, 23);  // span
+  emitRandomDraw(e, rt);
+  e.udiv(9, 0, 24);
+  e.msub(9, 9, 24, 0);  // next() % span
+  e.addReg(9, 9, 23);   // low + the remainder
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.movReg(1, 9);
+  e.b(done);
+
+  // --- one argument: 0 <= r < high ---
+  e.bind(oneArg);
+  e.ldrUoff(9, 19, 0);
+  e.ldrUoff(10, 19, 8);
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, badType);
+  e.ldrUoff(21, 19, 8);  // high
+  e.cmpImm(21, 0);
+  e.bCond(Encoder::Le, badHigh);
+  emitRandomDraw(e, rt);
+  e.udiv(9, 0, 21);
+  e.msub(9, 9, 21, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.movReg(1, 9);
+  e.b(done);
+
+  // --- no argument: (next() >> 11) / 2^53, every value exact in a double ---
+  e.bind(zeroArgs);
+  emitRandomDraw(e, rt);
+  e.lsrImm(0, 0, 11);
+  e.scvtf(0, 0);
+  e.movImm64(9, kTwoPow53);
+  e.fmovToFp(1, 9);
+  e.fdiv(0, 0, 1);
+  e.fmovFromFp(1, 0);  // the payload is the double's bit pattern
+  e.movz(0, static_cast<std::uint16_t>(kTagDouble));
+
+  e.bind(done);
+  emitBuiltinEpilogue(e);
+  // Out of line, so the draws stay straight.
+  e.bind(badHigh);
+  emitFailCall(e, rt.fail, rt.randomHigh);
+  e.bind(badBounds);
+  emitFailCall(e, rt.fail, rt.randomBounds);
+  e.bind(badArgc);
+  e.movReg(1, 20);  // the shared helper reads the count from x1
+  emitArityFailCall(e, rt.arityFail, rt.randomArity);
+  e.bind(badType);
+  emitTypeFail(e, rt, 9, 10, rt.randomType, kGlobalsBase);
+}
+
+// `seed(n)`: reseed the generator and answer nil, the VM's contract.
+void emitSeedBuiltin(Encoder& e, const Runtime& rt) {
+  Encoder::Label badArgc = e.newLabel();
+  Encoder::Label badType = e.newLabel();
+  e.bind(rt.seedBody);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);
+  e.movReg(20, 1);
+  e.cmpImm(20, 1);
+  e.bCond(Encoder::Ne, badArgc);
+  e.ldrUoff(9, 19, 0);
+  e.ldrUoff(10, 19, 8);
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, badType);
+  emitRandomStateLoad(e, rt);  // x0 = the state
+  e.ldrUoff(1, 19, 8);         // the seed; `x19` survives the call
+  e.bl(rt.randomSeedFn);
+  e.movz(0, static_cast<std::uint16_t>(kTagNil));
+  e.movz(1, 0);
+  emitBuiltinEpilogue(e);
+  e.bind(badArgc);
+  emitArityFailCall(e, rt.arityFail, rt.seedArity);
+  e.bind(badType);
+  emitTypeFail(e, rt, 9, 10, rt.seedType, kGlobalsBase);
+}
+
 // `cErrno()`: the C library's error slot, read through its accessor. The
 // offset is returned for the image's `ExternalRef`.
 std::size_t emitCErrnoBuiltin(Encoder& e, const Runtime& rt) {
@@ -14735,6 +15458,14 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
     if (globals.argsSlot >= 0) ++closures;
     if (globals.timeSlot >= 0) ++closures;
     if (globals.platformSlot >= 0) ++closures;
+    if (globals.archSlot >= 0) ++closures;
+    if (globals.memSizeSlot >= 0) ++closures;
+    if (globals.clockSlot >= 0) ++closures;
+    if (globals.exitSlot >= 0) ++closures;
+    if (globals.writeSlot >= 0) ++closures;
+    if (globals.eprintSlot >= 0) ++closures;
+    if (globals.randomSlot >= 0) ++closures;
+    if (globals.seedSlot >= 0) ++closures;
     if (globals.cErrnoSlot >= 0) ++closures;
     if (globals.cSetErrnoSlot >= 0) ++closures;
 
@@ -14755,6 +15486,14 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
       e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * i));
       e.movz(10, 0);
       e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * i + kSlotPayload));
+    }
+    // `clock()` answers elapsed time, so the reading it subtracts is taken here,
+    // before the chunk runs -- the VM's `steady_clock` origin is the process's.
+    if (globals.clockOriginSlot >= 0) {
+      e.bl(rt.monotonic);
+      e.fmovFromFp(9, 0);
+      e.strUoff(9, kGlobalsBase,
+                static_cast<std::uint32_t>(kSlotSize * globals.clockOriginSlot + kSlotPayload));
     }
     int closureIndex = 0;
     const auto seed = [&](int slot, Encoder::Label body) {
@@ -14810,6 +15549,15 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
     if (globals.argsSlot >= 0) seed(globals.argsSlot, rt.argsBody);
     if (globals.timeSlot >= 0) seed(globals.timeSlot, rt.timeBody);
     if (globals.platformSlot >= 0) seed(globals.platformSlot, rt.platformBody);
+    if (globals.archSlot >= 0) seed(globals.archSlot, rt.archBody);
+    if (globals.memSizeSlot >= 0) seed(globals.memSizeSlot, rt.memSizeBody);
+    if (globals.clockSlot >= 0) seed(globals.clockSlot, rt.clockBody);
+    if (globals.inputSlot >= 0) seed(globals.inputSlot, rt.inputBody);
+    if (globals.exitSlot >= 0) seed(globals.exitSlot, rt.exitBody);
+    if (globals.writeSlot >= 0) seed(globals.writeSlot, rt.writeBody);
+    if (globals.eprintSlot >= 0) seed(globals.eprintSlot, rt.eprintBody);
+    if (globals.randomSlot >= 0) seed(globals.randomSlot, rt.randomBody);
+    if (globals.seedSlot >= 0) seed(globals.seedSlot, rt.seedBody);
     if (globals.cErrnoSlot >= 0) seed(globals.cErrnoSlot, rt.cErrnoBody);
     if (globals.cSetErrnoSlot >= 0) seed(globals.cSetErrnoSlot, rt.cSetErrnoBody);
 
@@ -14987,6 +15735,14 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
     globals.argsArgcSlot = globals.count++;
     globals.argsArgvSlot = globals.count++;
   }
+  // `clock()`'s origin: one hidden slot, reserved only when the program reads
+  // the name, so every other image keeps its table and its bytes.
+  if (globals.clockSlot >= 0) globals.clockOriginSlot = globals.count++;
+  // `random()`/`seed()`'s state pointer: one hidden slot, reserved only when the
+  // program reads one of the two names, so every other image keeps its table.
+  if (globals.randomSlot >= 0 || globals.seedSlot >= 0) {
+    globals.randomStateSlot = globals.count++;
+  }
   if (globals.count > kMaxFileRegisters + 1) {
     throw LoweringError("arm64: too many globals for the table");
   }
@@ -14994,6 +15750,8 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   Encoder e;
   Runtime rt;
   rt.errnoAccessor = targetPlatform == "macos" ? "__error" : "__errno_location";
+  // CLOCK_MONOTONIC: a different number in each C library, the same clock.
+  rt.clockId = targetPlatform == "macos" ? 6 : 1;
   rt.write = e.newLabel();
   rt.exit = e.newLabel();
   rt.fail = e.newLabel();
@@ -15043,6 +15801,21 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   rt.argsFrom = e.newLabel();
   rt.timeBody = e.newLabel();
   rt.platformBody = e.newLabel();
+  rt.archBody = e.newLabel();
+  rt.memSizeBody = e.newLabel();
+  rt.clockBody = e.newLabel();
+  rt.monotonic = e.newLabel();
+  rt.inputBody = e.newLabel();
+  rt.readLine = e.newLabel();
+  rt.exitBody = e.newLabel();
+  rt.writeBody = e.newLabel();
+  rt.eprintBody = e.newLabel();
+  rt.randomState = e.newLabel();
+  rt.randomNext = e.newLabel();
+  rt.randomTwist = e.newLabel();
+  rt.randomSeedFn = e.newLabel();
+  rt.randomBody = e.newLabel();
+  rt.seedBody = e.newLabel();
   rt.cErrnoBody = e.newLabel();
   rt.cSetErrnoBody = e.newLabel();
   rt.doubleBitsBody = e.newLabel();
@@ -15135,13 +15908,13 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   rt.concatExpectsArray = addMessage(e, blobs, "concat() expects an array");
   rt.mergeExpectsMap = addMessage(e, blobs, "merge() expects a map");
   rt.reduceEmpty = addMessage(e, blobs, "reduce() of an empty array needs an initial value");
-  rt.mapCallbackPrefix = addMessage(e, blobs, "map() must be a function, got '");
-  rt.filterCallbackPrefix = addMessage(e, blobs, "filter() must be a function, got '");
-  rt.eachCallbackPrefix = addMessage(e, blobs, "each() must be a function, got '");
-  rt.findCallbackPrefix = addMessage(e, blobs, "find() must be a function, got '");
-  rt.anyCallbackPrefix = addMessage(e, blobs, "any() must be a function, got '");
-  rt.allCallbackPrefix = addMessage(e, blobs, "all() must be a function, got '");
-  rt.reduceCallbackPrefix = addMessage(e, blobs, "reduce() must be a function, got '");
+  rt.mapCallbackPrefix = addStringMessage(e, blobs, "map() must be a function, got '");
+  rt.filterCallbackPrefix = addStringMessage(e, blobs, "filter() must be a function, got '");
+  rt.eachCallbackPrefix = addStringMessage(e, blobs, "each() must be a function, got '");
+  rt.findCallbackPrefix = addStringMessage(e, blobs, "find() must be a function, got '");
+  rt.anyCallbackPrefix = addStringMessage(e, blobs, "any() must be a function, got '");
+  rt.allCallbackPrefix = addStringMessage(e, blobs, "all() must be a function, got '");
+  rt.reduceCallbackPrefix = addStringMessage(e, blobs, "reduce() must be a function, got '");
   rt.sumExpectsNumbers = addMessage(e, blobs, native::messages::kSumExpectsAnArrayOfNumbers);
   rt.sortComparatorBool = addMessage(e, blobs, native::messages::kSortComparatorMustReturnABool);
   rt.indexFail = addStringMessage(e, blobs, "cannot index a value of type '");
@@ -15527,7 +16300,11 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   const std::size_t exitCall = emitExit(e, rt.exit);
   emitFail(e, rt);
   const Message got = addMessage(e, blobs, ", got ");
-  emitArityFail(e, rt, got);
+  // A `pcall` handler observes the sentence as a value, so the fragment needs an
+  // `AotString` form too -- interned only for a program that can catch.
+  const Message gotString =
+      rt.pcallSlot >= 0 ? addStringMessage(e, blobs, ", got ") : Message{};
+  emitArityFail(e, rt, got, gotString);
   emitNumericBinary(e, rt.add, rt, rt.symPlus, addOp, [](Encoder& e) { e.fadd(0, 0, 1); });
   emitNumericBinary(e, rt.sub, rt, rt.symMinus, subOp, [](Encoder& e) { e.fsub(0, 0, 1); });
   emitNumericBinary(e, rt.mul, rt, rt.symStar, mulOp, [](Encoder& e) { e.fmul(0, 0, 1); });
@@ -15735,13 +16512,70 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
     rt.platformArity = addMessage(e, blobs, "platform() expects 0 arguments");
     emitPlatformBuiltin(e, rt);
   }
+  // `arch`, `memSize`, `clock`, `exit`, `write` and `eprint`: the rest of the
+  // `Core` catalogue a hosted image can answer, one body each and only for a
+  // program that reads the name.
+  MemSizeCalls memSizeCalls;
+  std::size_t clockCall = 0;
+  std::size_t exitBuiltinCall = 0;
+  std::size_t readLineCall = 0;
+  RandomCalls randomCalls;
+  if (globals.archSlot >= 0) {
+    rt.archText = addString(e, blobs, archName(Arch::Aarch64));
+    rt.archArity = addMessage(e, blobs, "arch() expects 0 arguments");
+    emitArchBuiltin(e, rt);
+  }
+  if (globals.memSizeSlot >= 0) {
+    rt.memSizeArity = addMessage(e, blobs, native::messages::kMemSizeExpects0Arguments);
+    if (targetPlatform == "macos")
+      rt.memSizeName = addMessage(e, blobs, std::string("hw.memsize\0", 10));
+    memSizeCalls = emitMemSizeBuiltin(e, rt, targetPlatform == "macos");
+  }
+  if (globals.clockSlot >= 0) {
+    rt.clockArity = addMessage(e, blobs, "clock() expects 0 arguments");
+    clockCall = emitMonotonic(e, rt);
+    emitClockBuiltin(e, rt, globals.clockOriginSlot);
+  }
+  if (globals.exitSlot >= 0) {
+    rt.exitArity = addMessage(e, blobs, "exit() expects between 0 and 1 arguments");
+    rt.exitType = addStringMessage(e, blobs, "exit() expects an integer argument, got '");
+    exitBuiltinCall = emitExitBuiltin(e, rt);
+  }
+  if (globals.writeSlot >= 0) {
+    emitWriteBuiltin(e, rt, rt.writeBody, 1, space, newline, false);
+  }
+  if (globals.eprintSlot >= 0) {
+    emitWriteBuiltin(e, rt, rt.eprintBody, 2, space, newline, true);
+  }
+  if (globals.randomSlot >= 0 || globals.seedSlot >= 0) {
+    rt.randomStateSlot = globals.randomStateSlot;
+    rt.randomArity = addMessage(e, blobs, "random() expects between 0 and 2 arguments");
+    rt.randomType = addStringMessage(e, blobs, "random() expects an integer argument, got '");
+    rt.randomHigh = addMessage(e, blobs, native::messages::kRandomBoundMustBePositive);
+    rt.randomBounds = addMessage(
+        e, blobs, native::messages::kRandomNeedsAnUpperBoundGreaterThanTheLowerBound);
+    rt.randomOom = addMessage(e, blobs, native::messages::kOutOfMemory);
+    rt.seedArity = addMessage(e, blobs, "seed() expects 1 argument");
+    rt.seedType = addStringMessage(e, blobs, "seed() expects an integer argument, got '");
+    emitRandomSeedBody(e, rt);
+    emitRandomTwistBody(e, rt);
+    emitRandomNextBody(e, rt);
+    randomCalls = emitRandomStateBody(e, rt);
+    emitRandomBuiltin(e, rt);
+    emitSeedBuiltin(e, rt);
+  }
+  if (globals.inputSlot >= 0) {
+    rt.inputArity = addMessage(e, blobs, "input() expects between 0 and 1 arguments");
+    readLineCall = emitReadLine(e, rt);
+    emitInputBuiltin(e, rt);
+  }
   if (globals.cErrnoSlot >= 0) {
     rt.cErrnoArity = addMessage(e, blobs, "cErrno() expects 0 arguments");
     cErrnoCall = emitCErrnoBuiltin(e, rt);
   }
   if (globals.cSetErrnoSlot >= 0) {
     rt.cSetErrnoArity = addMessage(e, blobs, "cSetErrno() expects 1 argument");
-    rt.cSetErrnoType = addMessage(e, blobs, "cSetErrno() expects an integer argument, got '");
+    rt.cSetErrnoType = addStringMessage(e, blobs, "cSetErrno() expects an integer argument, got '");
     cSetErrnoCall = emitCSetErrnoBuiltin(e, rt);
   }
   emitIntStr(e, rt.intStr, rt.strFromBuf);
@@ -15981,6 +16815,10 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
       ExternalRef{strFromBufMalloc, "malloc", true, RelocKind::Branch26},
       ExternalRef{quoteMalloc, "malloc", true, RelocKind::Branch26},
   };
+  if (randomCalls.stateMalloc != 0) {
+    externals.push_back(
+        ExternalRef{randomCalls.stateMalloc, "malloc", true, RelocKind::Branch26});
+  }
   if (hasPcall) {
     externals.push_back(ExternalRef{pcallMallocs.record, "malloc", true, RelocKind::Branch26});
     externals.push_back(ExternalRef{pcallMallocs.message, "malloc", true, RelocKind::Branch26});
@@ -15990,6 +16828,26 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   }
   if (globals.timeSlot >= 0)
     externals.push_back(ExternalRef{timeCall, "time", true, RelocKind::Branch26});
+  // The six hosted builtins reach the C library: the memory size from
+  // `sysctlbyname` or `sysconf`, elapsed time from `clock_gettime`, and `exit`
+  // from the one the runtime already imports -- a second call site needs its own
+  // relocation, so the offset is recorded separately.
+  if (globals.memSizeSlot >= 0) {
+    if (memSizeCalls.first != 0) {
+      externals.push_back(ExternalRef{memSizeCalls.first,
+                                      targetPlatform == "macos" ? "sysctlbyname" : "sysconf", true,
+                                      RelocKind::Branch26});
+    }
+    if (memSizeCalls.second != 0) {
+      externals.push_back(ExternalRef{memSizeCalls.second, "sysconf", true, RelocKind::Branch26});
+    }
+  }
+  if (globals.clockSlot >= 0)
+    externals.push_back(ExternalRef{clockCall, "clock_gettime", true, RelocKind::Branch26});
+  if (globals.inputSlot >= 0)
+    externals.push_back(ExternalRef{readLineCall, "read", true, RelocKind::Branch26});
+  if (globals.exitSlot >= 0)
+    externals.push_back(ExternalRef{exitBuiltinCall, "exit", true, RelocKind::Branch26});
   if (globals.cErrnoSlot >= 0)
     externals.push_back(ExternalRef{cErrnoCall, rt.errnoAccessor, true, RelocKind::Branch26});
   if (globals.cSetErrnoSlot >= 0)
