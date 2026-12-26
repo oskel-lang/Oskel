@@ -14,6 +14,7 @@
 #include "native/dtoa.h"
 #include "native/mathlib.h"
 #include "native/messages.h"
+#include "native/random_bytes.h"
 #include "native/methods.h"
 #include "native/parse_float.h"
 #include "unicode_case.h"
@@ -16565,6 +16566,141 @@ void emitMemSizeBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label memSiz
   epilogue(cg);
 }
 
+// `AotValue oskel_builtin_random_bytes(AotValue* args, long argc, AotClosure* self)`:
+// `randomBytes(n)` (`std.crypto`), `n` bytes from the prelude's CSPRNG as a
+// fresh array of integers in `0..255`.
+//
+// It is the one builtin whose answer must never be reproducible: `random()` is
+// the seeded mt19937_64 stream by contract, so a key, salt or nonce cannot come
+// from it. The bytes come from `entry.entropy` -- `getrandom`, `arc4random_buf`,
+// `RtlGenRandom` -- and a target without one never seeds the builtin (bare
+// metal's lowering refuses the name), so the entropy failure is only reachable
+// when the OS itself refuses, and it raises rather than answering zeros.
+//
+// The array is one allocation for the header and its block, the way
+// `oskel_table_new` builds a literal (PHASE 14.16); the byte buffer the CSPRNG
+// fills is a second, short-lived one. `rbx` holds the header across both
+// allocations, which is why the prelude's entropy helper must not touch it.
+void emitRandomBytesBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label alloc,
+                            CodeGen::Label fail, CodeGen::Label entropy,
+                            const DataBlob& msgArgc, const DataBlob& msgCountType,
+                            const DataBlob& msgNegative, const DataBlob& msgTooMany,
+                            const DataBlob& msgNoEntropy, const DataBlob& msgOom) {
+  constexpr std::int64_t kCount = -24;
+  constexpr std::int64_t kBytes = -32;
+  constexpr std::int64_t kIndex = -40;
+
+  CodeGen::Label arityOk = cg.newLabel();
+  CodeGen::Label typeOk = cg.newLabel();
+  CodeGen::Label rangeOk = cg.newLabel();
+  CodeGen::Label withinCap = cg.newLabel();
+  CodeGen::Label filled = cg.newLabel();
+  CodeGen::Label loop = cg.newLabel();
+  CodeGen::Label noEntropy = cg.newLabel();
+  CodeGen::Label oom = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 32);
+
+  cg.cmpImm32(Rsi, 1);
+  cg.jcc(Jcc::Eq, arityOk);
+  emitArityFailCall(cg, msgArgc);
+
+  cg.bind(arityOk);
+  // `args[0]` is the tag at +0 and the payload at +8; the window grows
+  // *downward* from there, so `args[1]` would be at -16/-8.
+  cg.movFromMem(Rax, Rdi, 0);
+  cg.movImm(Rcx, kTagInt);
+  cg.cmpReg(Rax, Rcx);
+  cg.jcc(Jcc::Eq, typeOk);
+  cg.movFromMem(Rdx, Rdi, 8);
+  emitTypeTailFail(cg, msgCountType, Rax, Rdx);
+
+  cg.bind(typeOk);
+  cg.movFromMem(R8, Rdi, 8);
+  cg.testReg(R8);
+  cg.jcc(Jcc::Ge, rangeOk);
+  emitFailCall(cg, fail, msgNegative);
+
+  cg.bind(rangeOk);
+  cg.movImm(R9, native::kMaxRandomBytes);
+  cg.cmpReg(R8, R9);
+  cg.jcc(Jcc::Le, withinCap);
+  emitFailCall(cg, fail, msgTooMany);
+
+  cg.bind(withinCap);
+  cg.movToMem(Rbp, kCount, R8);
+  // The header and its block in one allocation, with `length`/`capacity`/`block`
+  // zeroed first so the empty case is already a complete array.
+  cg.movReg(Rdi, R8);
+  cg.shlImm8(Rdi, 4);
+  cg.addImm32(Rdi, static_cast<std::int32_t>(kAotArrayHeaderSize));
+  cg.callLabel(alloc);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movReg(Rbx, Rax);
+  cg.movImmToMem(Rbx, kTableLengthOffset, 0);
+  cg.movImmToMem(Rbx, kTableCapacityOffset, 0);
+  cg.movImmToMem(Rbx, kTableBlockOffset, 0);
+  cg.movFromMem(R8, Rbp, kCount);
+  cg.testReg(R8);
+  cg.jcc(Jcc::Eq, filled);  // zero bytes: an empty array, no entropy needed
+
+  cg.movReg(Rdi, R8);
+  cg.callLabel(alloc);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movToMem(Rbp, kBytes, Rax);
+  cg.movReg(Rdi, Rax);
+  cg.movFromMem(Rsi, Rbp, kCount);
+  cg.callLabel(entropy);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, noEntropy);
+
+  // block = header + kAotArrayHeaderSize, the same layout a literal has.
+  cg.movReg(R12, Rbx);
+  cg.addImm32(R12, static_cast<std::int32_t>(kAotArrayHeaderSize));
+  cg.movToMem(Rbx, kTableBlockOffset, R12);
+  cg.movFromMem(R8, Rbp, kCount);
+  cg.movToMem(Rbx, kTableLengthOffset, R8);
+  cg.movToMem(Rbx, kTableCapacityOffset, R8);
+  cg.movImmToMem(Rbp, kIndex, 0);
+
+  cg.bind(loop);
+  cg.movFromMem(R8, Rbp, kIndex);
+  cg.movFromMem(R9, Rbp, kCount);
+  cg.cmpReg(R8, R9);
+  cg.jcc(Jcc::Ae, filled);
+  cg.movFromMem(R10, Rbp, kBytes);
+  cg.addReg(R10, R8);
+  cg.movzxFromMem(R11, R10, 0);  // the byte, zero-extended into the payload
+  cg.movReg(R9, R8);
+  cg.shlImm8(R9, 4);
+  cg.addReg(R9, R12);
+  cg.movImmToMem(R9, 0, kTagInt);
+  cg.movToMem(R9, 8, R11);
+  cg.addImm32(R8, 1);
+  cg.movToMem(Rbp, kIndex, R8);
+  cg.jmp(loop);
+
+  cg.bind(noEntropy);
+  emitFailCall(cg, fail, msgNoEntropy);
+
+  cg.bind(oom);
+  emitFailCall(cg, fail, msgOom);
+
+  cg.bind(filled);
+  cg.movImm(Rax, kTagArray);
+  cg.movReg(Rdx, Rbx);
+  cg.addImm32(Rsp, 32);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+}
+
 // --- the C error slot (`std.clib`) -------------------------------------------
 //
 // `errno` is `#define errno (*accessor())`: there is no symbol to declare and
@@ -26221,6 +26357,22 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   // `memSize()`: every prelude binds `entry.memSize`, so the builtin is emitted
   // for every target and `lower.cpp` seeds it unconditionally.
   emitMemSizeBuiltin(cg, handles.memSizeBuiltin, entry.memSize, msgMemSizeArgc);
+  // `randomBytes()` (`std.crypto`): `n` bytes from the prelude's CSPRNG as an
+  // array of integers. Emitted only for a program that reads the name, so an
+  // image without it keeps its bytes, its data pool and its import table.
+  if (usedBuiltin("randomBytes")) {
+    DataBlob msgRandomBytesArgc = addText(messages::kRandomBytesExpects1Argument);
+    DataBlob msgRandomBytesType = addText(messages::kRandomBytesExpectsAnIntegerCount);
+    DataBlob msgRandomBytesNegative = addText(messages::kRandomBytesNeedsANonNegativeCount);
+    DataBlob msgRandomBytesTooMany = addTextString(
+        std::string(messages::kRandomBytesCannotReturnMoreThan) + " " +
+        std::to_string(native::kMaxRandomBytes) + " bytes");
+    DataBlob msgRandomBytesEntropy = addText(messages::kRandomBytesNeedsAnEntropySource);
+    emitRandomBytesBuiltin(cg, handles.randomBytesBuiltin, handles.alloc, fail,
+                           entry.entropy, msgRandomBytesArgc, msgRandomBytesType,
+                           msgRandomBytesNegative, msgRandomBytesTooMany,
+                           msgRandomBytesEntropy, msgOom);
+  }
   // The explicit arena scope. Every target has a bump arena -- bare metal's is
   // the fixed `.bss` region -- so the pair is seeded unconditionally and needs
   // no prelude handle.

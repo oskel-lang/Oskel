@@ -130,19 +130,16 @@ int main() {
         "SizeOfStackReserve matches the runtime's stack budget");
   check(read64(pe, kOh + 80) == kPeStackCommit, "SizeOfStackCommit is committed up front");
 
-  // DataDirectory[1] is the import table, inside .idata.
+  // DataDirectory[1] is the import table, inside .idata. The table holds one
+  // descriptor per DLL, not one per imported function, plus the terminator, so
+  // its size is checked against the descriptor walk below rather than against a
+  // count written out here: a hard-coded number is what made adding an import
+  // from a new library look like a linker defect.
   check(read32(pe, kOh + 112 + 8) == 0x1000, "import directory RVA is 0x1000");
-  // The import directory table holds one descriptor per DLL, not one per
-  // imported function: kernel32.dll and msvcrt.dll (`__getmainargs`), plus the
-  // terminator.
-  check(read32(pe, kOh + 112 + 12) == 3 * 20,
-        "import directory size is two descriptors + terminator");
   // DataDirectory[12] is the IAT; it must be published, not left zero. The
   // range covers every slot of every run plus each run's null terminator.
   check(read32(pe, kOh + 112 + 12 * 8) == importIatRva(PeImport::WriteFile),
         "IAT directory points at the first slot");
-  check(read32(pe, kOh + 112 + 12 * 8 + 4) == (static_cast<int>(PeImport::Count) + 2) * 8,
-        "IAT directory covers every slot");
 
   // --- Section headers ---
   // Section 1 is .idata (first, so its RVA is fixed regardless of the code size).
@@ -201,23 +198,33 @@ int main() {
                             "WaitForMultipleObjects",
                             "Sleep",
                             "GlobalMemoryStatusEx",
-                            "__getmainargs"};
+                            "__getmainargs",
+                            "SystemFunction036"};
   const char* dll[] = {"kernel32.dll", "kernel32.dll", "kernel32.dll", "kernel32.dll",
                        "kernel32.dll", "kernel32.dll", "kernel32.dll", "kernel32.dll",
                        "kernel32.dll", "kernel32.dll", "kernel32.dll", "kernel32.dll",
                        "kernel32.dll", "kernel32.dll", "kernel32.dll", "kernel32.dll",
                        "kernel32.dll", "kernel32.dll", "kernel32.dll", "kernel32.dll",
                        "kernel32.dll", "kernel32.dll", "kernel32.dll", "kernel32.dll",
-                       "kernel32.dll", "kernel32.dll", "msvcrt.dll"};
+                       "kernel32.dll", "kernel32.dll", "msvcrt.dll", "advapi32.dll"};
   static_assert(sizeof(expected) / sizeof(expected[0]) ==
                     static_cast<std::size_t>(PeImport::Count),
                 "every PeImport needs its name here");
   static_assert(sizeof(dll) / sizeof(dll[0]) == static_cast<std::size_t>(PeImport::Count),
                 "every PeImport needs its DLL here");
 
+  // The distinct libraries the table names, in the order the descriptors group
+  // them: that is how many descriptors the directory must hold.
+  const int importCount = static_cast<int>(PeImport::Count);
+  int dllCount = 0;
+  for (int i = 0; i < importCount; ++i) {
+    bool seen = false;
+    for (int j = 0; j < i; ++j) seen = seen || std::strcmp(dll[i], dll[j]) == 0;
+    if (!seen) ++dllCount;
+  }
+
   // Walk the descriptors: one per DLL, then the zero terminator. Each
   // descriptor names its own DLL and its own terminated ILT/IAT run.
-  const int importCount = static_cast<int>(PeImport::Count);
   int descriptor = 0;
   int nextImport = 0;
   while (true) {
@@ -253,9 +260,14 @@ int main() {
     }
     nextImport += index;
     ++descriptor;
-    check(descriptor <= 2, "no more descriptors than DLLs");
+    check(descriptor <= dllCount, "no more descriptors than DLLs");
   }
   check(nextImport == importCount, "every PeImport is in some descriptor's run");
+  check(read32(pe, kOh + 112 + 12) == static_cast<std::uint32_t>((descriptor + 1) * 20),
+        "import directory size is one descriptor per DLL + terminator");
+  check(read32(pe, kOh + 112 + 12 * 8 + 4) ==
+            static_cast<std::uint32_t>((importCount + descriptor) * 8),
+        "IAT directory covers every slot");
   // The import list is terminated by a zero descriptor.
   check(read32(pe, idataPtr + descriptor * 20) == 0 &&
             read32(pe, idataPtr + descriptor * 20 + 4) == 0,

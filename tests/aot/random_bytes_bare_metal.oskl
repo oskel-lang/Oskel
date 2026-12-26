@@ -1,0 +1,8 @@
+// Input for tests/build_error.cmake: a bare-metal image has no entropy source,
+// so `randomBytes()` is refused by name instead of seeded with a generator whose
+// output a program could predict (a boot has no OS CSPRNG, and a clock-seeded
+// PRNG would hand out keys an attacker can reproduce).
+fn main(): void {
+  let key = randomBytes(32);
+  print(len(key));
+}

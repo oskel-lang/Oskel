@@ -243,6 +243,22 @@ class Platform {
    * `memSize()` reports 0 rather than a wrong number.
    */
   virtual std::uint64_t physicalMemory() const = 0;
+
+  /**
+   * Fills `buffer` with `length` bytes from the operating system's
+   * cryptographically secure generator.
+   *
+   * It backs the `randomBytes(n)` builtin (`std.crypto`), which is the only
+   * source of key material, salts and nonces in the language. A platform with
+   * no such source returns `false`, and the caller raises a runtime error
+   * instead of handing the program predictable bytes.
+   *
+   * It is deliberately separate from `random()`/`seed()`, whose `mt19937_64`
+   * stream is reproducible by contract (a seeded program prints the same
+   * sequence on every engine). A reproducible generator is the wrong tool for
+   * a secret, so the two never share an implementation.
+   */
+  virtual bool secureRandom(void* /*buffer*/, std::size_t /*length*/) { return false; }
 };
 
 /**

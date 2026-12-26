@@ -2573,6 +2573,21 @@ if(BUILD_TESTING)
     endif()
   endif()
 
+  # macOS x86-64 is the third x86-64 entropy source: the hosted prelude's
+  # `arc4random_buf`, which neither the freestanding Linux image (`getrandom`)
+  # nor the Windows one (`RtlGenRandom`) reaches. The Intel runner executes it,
+  # so the Darwin path is not a branch only its own platform could compile.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_test(NAME oskel.build_hosted_crypto
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_crypto"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_crypto.oskl"
+        "-DOSKEL_BUILD_MODE=hosted"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+  endif()
+
   # --- Hosted TCP sockets (`std/internal/net.oskl` / `net.windows.oskl`) ---
   # The binding is `extern "C"` over the host, so the hosted AOT image needs a C
   # toolchain. The loopback fixture needs no external network and no thread.
@@ -2899,6 +2914,26 @@ if(BUILD_TESTING)
         "-DOSKEL_BUILD_MODE=hosted"
         "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    # `randomBytes()` reaches `getrandom` on arm64 Linux, so the two fixtures
+    # that pin its contract and the `std.crypto` layer over it run under qemu.
+    add_test(NAME oskel.build_arm64_linux_random_bytes
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_random_bytes"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_random_bytes.oskl"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    add_test(NAME oskel.build_arm64_linux_crypto
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_crypto"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_crypto.oskl"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     add_test(NAME oskel.build_arm64_linux_input
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_input"
@@ -2948,6 +2983,25 @@ if(BUILD_TESTING)
         "-DOSKEL_TARGET=aarch64-macos-aapcs64"
         "-DOSKEL_BUILD_MODE=hosted"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    # `randomBytes()` reaches `arc4random_buf` on this destination, which is the
+    # one arm64 source no Linux runner can execute: the qemu gate covers
+    # `getrandom` and this covers Darwin's.
+    add_test(NAME oskel.build_arm64_random_bytes
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_random_bytes"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_random_bytes.oskl"
+        "-DOSKEL_TARGET=aarch64-macos-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    add_test(NAME oskel.build_arm64_crypto
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_crypto"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_crypto.oskl"
+        "-DOSKEL_TARGET=aarch64-macos-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
   endif()
 
   # `export fn` (PHASE 10.5) marks a function a C caller reaches in a library
@@ -2981,6 +3035,22 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/thread_requires_vm.oskl"
         "-DEXPECTED_MESSAGE=std[.]thread requires a hosted binary"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+  endif()
+
+  # A bare-metal boot has no entropy source at all, so `randomBytes()` is
+  # refused by name there instead of being seeded with a generator whose output
+  # a program could predict: a key an attacker can reproduce is worse than no
+  # key. Every other x86-64 destination binds the prelude's entropy handle.
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_test(NAME oskel.build_random_bytes_bare_metal
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_random_bytes_bare_metal"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/random_bytes_bare_metal.oskl"
+        "-DOSKEL_TARGET=x86_64-freestanding-sysv"
+        "-DEXPECTED_MESSAGE=randomBytes[(][)] needs an entropy source"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
   endif()
 
@@ -5886,6 +5956,7 @@ if(BUILD_TESTING)
       ir_emitter_runtime ir_emitter_registers
       173_entry_point native_build_entry_point_script native_build_entry_point_explicit
       172_import_diamond
+      native_build_random_bytes native_build_crypto
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the
@@ -8207,7 +8278,7 @@ endif()
 
     # The same application stdlib fixtures on the module: each must agree with
     # the VM, so the three engines share one set of expectations.
-    foreach(std_module cli ctype database glob hash http image ini log net rand regex semver stats terminal typed_map_keys url uuid fmt yaml iter event template time)
+    foreach(std_module cli ctype crypto database glob hash http image ini log net rand random_bytes regex semver stats terminal typed_map_keys url uuid fmt yaml iter event template time)
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"

@@ -21,7 +21,8 @@ inline bool builtinKeepsNoArguments(const std::string& name) {
   static const char* const kNames[] = {
       "print",  "len",  "type",    "str",    "repr", "ord",   "chr",    "int",
       "double", "bool", "isError", "abs",    "min",  "max",   "floor",  "ceil",
-      "round",  "sqrt", "seed",    "random", "exit", "error", "assert",
+      "round",  "sqrt", "seed",    "random", "randomBytes", "exit", "error",
+      "assert",
   };
   for (const char* candidate : kNames) {
     if (name == candidate) return true;

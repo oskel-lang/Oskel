@@ -5,6 +5,7 @@
 //   write(fd, ptr, len) -> i32   exit(code)   fail(ptr, len)
 //   time() -> i64                clock() -> f64   memSize() -> i64
 //   sleep(ms)                    waitReady(handle) -> i32
+//   randomBytes(ptr, len) -> i32  1 when the buffer was filled from the CSPRNG
 //   input(promptPtr, promptLen) -> i32
 //   argc() -> i32                arg(index) -> i32
 //   pcall(args, argc, closure, result, message, cap) -> i32
@@ -62,6 +63,35 @@ function defaultSleep(ms) {
   }
 }
 
+// The platform CSPRNG: `crypto.getRandomValues` (browsers, Node >= 19,
+// workers) is the portable one. `Math.random` is deliberately not a fallback --
+// a program that asked for `randomBytes` asked for bytes an attacker cannot
+// predict. A host with neither answers 0 and the module raises.
+function defaultRandomBytes(target) {
+  const webcrypto = globalThis.crypto;
+  if (webcrypto && typeof webcrypto.getRandomValues === 'function') {
+    // `getRandomValues` refuses more than 64 KiB at a time; the module caps a
+    // call far below that, and this loop keeps the contract if the cap grows.
+    for (let offset = 0; offset < target.length; offset += 65536) {
+      webcrypto.getRandomValues(target.subarray(offset, Math.min(offset + 65536, target.length)));
+    }
+    return true;
+  }
+  try {
+    // Node's own entry point, for a runtime whose `globalThis.crypto` is the
+    // webcrypto module rather than the global.
+    const nodeCrypto = globalThis.process?.getBuiltinModule?.('node:crypto') ??
+      globalThis.process?.binding?.('crypto');
+    if (nodeCrypto && typeof nodeCrypto.randomFillSync === 'function') {
+      nodeCrypto.randomFillSync(target);
+      return true;
+    }
+  } catch (error) {
+    return false;
+  }
+  return false;
+}
+
 export function createOskelImports(options = {}) {
   const write = options.write ?? defaultWrite;
   const exit = options.exit ?? ((code) => { throw new ExitSignal(code); });
@@ -70,6 +100,11 @@ export function createOskelImports(options = {}) {
   const sleep = options.sleep ?? defaultSleep;
   const onSleep = options.onSleep;
   const memSize = options.memSize ?? (() => 0);
+  // `randomBytes()` is the only import that must never be reproducible, so the
+  // default is the platform CSPRNG and never `Math.random`. A host without one
+  // answers 0, which the module turns into a runtime error instead of handing
+  // a program predictable bytes.
+  const fillRandom = options.randomBytes ?? defaultRandomBytes;
   const math = options.math ?? Math;
   const args = options.args ?? [];
   const readLine = options.readLine ?? ((prompt) => {
@@ -203,6 +238,12 @@ export function createOskelImports(options = {}) {
       },
       memSize() {
         return BigInt(memSize());
+      },
+      randomBytes(ptr, len) {
+        const count = len >>> 0;
+        if (count === 0) return 1;
+        const view = new Uint8Array(instance.exports.memory.buffer, ptr >>> 0, count);
+        return fillRandom(view) ? 1 : 0;
       },
       input(promptPtr, promptLen) {
         const prompt = promptLen

@@ -64,6 +64,7 @@ enum class PeImport : int {
   Sleep,
   GlobalMemoryStatusEx,
   GetMainArgs,
+  SystemFunction036,
   Count,
 };
 

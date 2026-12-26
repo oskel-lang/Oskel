@@ -345,6 +345,12 @@ export async function instantiateWasiOskel(bytes, options = {}) {
     memSize() {
       return 0n;
     },
+    // `random_get` is WASI's CSPRNG: it fills linear memory directly, so the
+    // adapter hands the module's own pointer straight through and answers
+    // whether the call succeeded.
+    randomBytes(target) {
+      return wasi.wasiImport.random_get(target.byteOffset >>> 0, target.length >>> 0) === 0;
+    },
   });
 
   const { instance: wasmInstance } = await WebAssembly.instantiate(bytes, {

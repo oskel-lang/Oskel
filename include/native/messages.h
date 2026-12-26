@@ -172,6 +172,15 @@ inline constexpr const char* kRandomExpectsAnIntegerArgument =
     "random() expects an integer argument";
 inline constexpr const char* kRandomNeedsAnUpperBoundGreaterThanTheLowerBound =
     "random() needs an upper bound greater than the lower bound";
+inline constexpr const char* kRandomBytesCannotReturnMoreThan =
+    "randomBytes() cannot return more than";
+inline constexpr const char* kRandomBytesExpects1Argument = "randomBytes() expects 1 argument";
+inline constexpr const char* kRandomBytesExpectsAnIntegerCount =
+    "randomBytes() expects an integer count";
+inline constexpr const char* kRandomBytesNeedsANonNegativeCount =
+    "randomBytes() expects a non-negative count";
+inline constexpr const char* kRandomBytesNeedsAnEntropySource =
+    "randomBytes() needs an entropy source, which this platform does not provide";
 inline constexpr const char* kRangeBoundsMustBeIntegers = "range bounds must be integers";
 inline constexpr const char* kRangeIsTooLargeToConvertToAnArray =
     "range is too large to convert to an array";
