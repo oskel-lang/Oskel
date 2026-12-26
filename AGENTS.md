@@ -2000,10 +2000,34 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   in `.data.rel.ro`). A `STT_SECTION` symbol is resolved from the section kind
   and offset, with the relocation addend carrying the offset inside the
   section; `-r` maps it to the output section symbol and adds the object's
-  section offset to the addend. `.tbss`/`.tdata`, `.init_array`/`.fini_array`
-  and `.gcc_except_table` are ignored; a symbol there is a named error.
-  `STT_FILE` symbols are skipped: a C object's `STT_FILE` has `SHN_ABS` and
-  would otherwise look like a defined symbol in an unsupported section.
+  section offset to the addend. A section symbol's address is also the owning
+  object's per-kind offset (`textOffset`/`rodataOffset`/`dataOffset`/
+  `bssOffset`/...), so both paths add it -- without it a pointer table in the
+  *second* object's `.data` points into the first object's `.rodata`. `.tbss`/
+  `.tdata` and `.gcc_except_table` are ignored; a symbol there is a named
+  error. `STT_FILE` symbols are skipped: a C object's `STT_FILE` has
+  `SHN_ABS` and would otherwise look like a defined symbol in an unsupported
+  section.
+- PHASE 10.2c loads `.init_array`/`.fini_array` (section types `SHT_INIT_ARRAY`
+  14 / `SHT_FINI_ARRAY` 15) and names them with `DT_INIT_ARRAY`/`DT_FINI_ARRAY`
+  plus their `SZ` tags, so the loader runs a C++ object's static constructors
+  before the entry point and its destructors after the program returns; `-r`
+  carries both sections and their `.rela.*` into the merged object. The same
+  change resolves an *undefined* symbol **by kind**: a function takes a PLT
+  entry whatever the reference form is (in a non-PIE image its address *is* the
+  stub, as `ld` does for an absolute or PC-relative reference), while a data
+  symbol (`stdout`, `environ`, `optind`) gets a copy in `.bss` that the
+  executable *defines* in `.dynsym` and the loader fills with
+  `R_X86_64_COPY`. Pointing a `PC32` data reference at a GOT slot instead hands
+  the program the slot's address, not the variable -- `fputs(..., stdout)`
+  from a constructor crashed in `fflush` at exit. The copies live after the
+  objects' own `.bss` (reserving one never moves a symbol an object defined),
+  and `.bss` starts 16-byte aligned so a copy satisfies its natural alignment.
+  Fixtures: `tests/hosted/link_init_helper.cpp` +
+  `tests/native_build_link_init.oskl` through `oskel.build_hosted_own_link_init`
+  (the destructor writes through stdio, which exercises the copy relocation),
+  and `link_test`'s `testInitArray` pins the section types, both dynamic tag
+  pairs, the entry addresses, the copy relocation and the `-r` round trip.
 - Copy every loaded section into the image **before** applying the patches.
   The `.data` copy originally ran after the patch loop, so every `.data` pointer
   table was silently zeroed again. `.text` had the copy before the loop; the
