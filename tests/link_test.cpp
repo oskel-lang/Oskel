@@ -500,23 +500,26 @@ static void testDataSection() {
 // reference to a C library *data* symbol (`stdout`) that only a copy
 // relocation can satisfy in a non-PIE image. The emitter writes a program body,
 // not these sections, so the bytes are laid out here.
+
+// A little-endian byte writer for the hand-built fixtures below.
+struct Bytes {
+  std::vector<std::uint8_t> data;
+  void u8(std::uint8_t v) { data.push_back(v); }
+  void u16(std::uint16_t v) {
+    u8(v & 0xFF);
+    u8(v >> 8);
+  }
+  void u32(std::uint32_t v) {
+    u16(v & 0xFFFF);
+    u16(v >> 16);
+  }
+  void u64(std::uint64_t v) {
+    u32(v & 0xFFFFFFFF);
+    u32(v >> 32);
+  }
+};
+
 static std::vector<std::uint8_t> makeInitArrayObject() {
-  struct Bytes {
-    std::vector<std::uint8_t> data;
-    void u8(std::uint8_t v) { data.push_back(v); }
-    void u16(std::uint16_t v) {
-      u8(v & 0xFF);
-      u8(v >> 8);
-    }
-    void u32(std::uint32_t v) {
-      u16(v & 0xFFFF);
-      u16(v >> 16);
-    }
-    void u64(std::uint64_t v) {
-      u32(v & 0xFFFFFFFF);
-      u32(v >> 32);
-    }
-  };
   enum : std::uint16_t {
     kNull = 0,
     kText,
@@ -775,6 +778,253 @@ static void testInitArray() {
         "an image linked from the `-r` output carries the array");
 }
 
+// A hand-built object with a thread-local block: `tv` is initialised so it
+// travels in `.tdata`, `tz` is zero-initialised so it is `.tbss` only, and two
+// `mov %fs:0x0, %eax` instructions carry the `R_X86_64_TPOFF32` references the
+// linker must resolve against the thread pointer.
+static std::vector<std::uint8_t> makeTlsObject(std::uint32_t valueType = 23,
+                                               std::uint32_t zeroType = 23) {
+  enum : std::uint16_t {
+    kNull = 0,
+    kText,
+    kTdata,
+    kTbss,
+    kRelaText,
+    kSymtab,
+    kStrtab,
+    kShstrtab,
+    kCount
+  };
+  Bytes text;
+  for (const std::uint8_t byte : {0x64, 0x8B, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00}) text.u8(byte);
+  for (const std::uint8_t byte : {0x64, 0x8B, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00}) text.u8(byte);
+  text.u8(0xC3);
+  Bytes tdata;
+  tdata.u32(41);
+  Bytes tbss;  // SHT_NOBITS: the size lives in the section header.
+
+  Bytes strtab;
+  strtab.u8(0);
+  const std::uint32_t kMainName = static_cast<std::uint32_t>(strtab.data.size());
+  for (const char c : std::string("main\0", 5)) strtab.u8(static_cast<std::uint8_t>(c));
+  const std::uint32_t kValueName = static_cast<std::uint32_t>(strtab.data.size());
+  for (const char c : std::string("tv\0", 3)) strtab.u8(static_cast<std::uint8_t>(c));
+  const std::uint32_t kZeroName = static_cast<std::uint32_t>(strtab.data.size());
+  for (const char c : std::string("tz\0", 3)) strtab.u8(static_cast<std::uint8_t>(c));
+
+  Bytes relaText;
+  for (const std::uint64_t offset : {4ull, 12ull}) {
+    relaText.u64(offset);
+    relaText.u64((static_cast<std::uint64_t>(offset == 4 ? 2 : 3) << 32) |
+                 (offset == 4 ? valueType : zeroType));
+    relaText.u64(0);
+  }
+
+  Bytes symtab;
+  symtab.data.resize(24, 0);
+  auto symbol = [&](std::uint32_t name, std::uint8_t info, std::uint16_t shndx, std::uint64_t value,
+                    std::uint64_t size) {
+    symtab.u32(name);
+    symtab.u8(info);
+    symtab.u8(0);
+    symtab.u16(shndx);
+    symtab.u64(value);
+    symtab.u64(size);
+  };
+  symbol(kMainName, (1 << 4) | 2, kText, 0, text.data.size());
+  symbol(kValueName, (1 << 4) | 1, kTdata, 0, 4);
+  symbol(kZeroName, (1 << 4) | 1, kTbss, 0, 8);
+
+  Bytes shstrtab;
+  shstrtab.u8(0);
+  const std::pair<std::uint16_t, const char*> names[] = {
+      {kText, ".text"},          {kTdata, ".tdata"},   {kTbss, ".tbss"},
+      {kRelaText, ".rela.text"}, {kSymtab, ".symtab"}, {kStrtab, ".strtab"},
+      {kShstrtab, ".shstrtab"}};
+  std::uint32_t nameOffsets[kCount] = {0};
+  for (const auto& entry : names) {
+    nameOffsets[entry.first] = static_cast<std::uint32_t>(shstrtab.data.size());
+    for (const char* c = entry.second; *c != '\0'; ++c) {
+      shstrtab.u8(static_cast<std::uint8_t>(*c));
+    }
+    shstrtab.u8(0);
+  }
+
+  const Bytes* contents[kCount] = {nullptr,   &text,   &tdata,  &tbss,
+                                   &relaText, &symtab, &strtab, &shstrtab};
+  const std::uint64_t aligns[kCount] = {1, 16, 4, 8, 8, 8, 1, 1};
+  const std::uint64_t sizes[kCount] = {0,
+                                       text.data.size(),
+                                       tdata.data.size(),
+                                       8,
+                                       relaText.data.size(),
+                                       symtab.data.size(),
+                                       strtab.data.size(),
+                                       shstrtab.data.size()};
+
+  std::vector<std::uint8_t> file(64, 0);
+  std::uint64_t offsets[kCount] = {0};
+  for (std::uint16_t i = 1; i < kCount; ++i) {
+    while (file.size() % aligns[i] != 0) file.push_back(0);
+    offsets[i] = file.size();
+    file.insert(file.end(), contents[i]->data.begin(), contents[i]->data.end());
+  }
+  while (file.size() % 8 != 0) file.push_back(0);
+  const std::uint64_t shoff = file.size();
+
+  struct Header {
+    std::uint16_t index;
+    std::uint32_t type;
+    std::uint64_t flags;
+    std::uint32_t link;
+    std::uint32_t info;
+    std::uint64_t align;
+    std::uint64_t entsize;
+  };
+  const Header headers[] = {
+      {kText, 1, 0x6, 0, 0, 16, 0},       {kTdata, 1, 0x403, 0, 0, 4, 0},
+      {kTbss, 8, 0x403, 0, 0, 8, 0},      {kRelaText, 4, 0, kSymtab, kText, 8, 24},
+      {kSymtab, 2, 0, kStrtab, 1, 8, 24}, {kStrtab, 3, 0, 0, 0, 1, 0},
+      {kShstrtab, 3, 0, 0, 0, 1, 0},
+  };
+  Bytes shdrs;
+  shdrs.data.resize(64, 0);  // the null header
+  for (const Header& header : headers) {
+    shdrs.u32(nameOffsets[header.index]);
+    shdrs.u32(header.type);
+    shdrs.u64(header.flags);
+    shdrs.u64(0);
+    shdrs.u64(offsets[header.index]);
+    shdrs.u64(sizes[header.index]);
+    shdrs.u32(header.link);
+    shdrs.u32(header.info);
+    shdrs.u64(header.align);
+    shdrs.u64(header.entsize);
+  }
+  file.insert(file.end(), shdrs.data.begin(), shdrs.data.end());
+
+  file[0] = 0x7F;
+  file[1] = 'E';
+  file[2] = 'L';
+  file[3] = 'F';
+  file[4] = 2;    // ELFCLASS64
+  file[5] = 1;    // ELFDATA2LSB
+  file[6] = 1;    // EV_CURRENT
+  file[16] = 1;   // ET_REL
+  file[18] = 62;  // EM_X86_64
+  file[20] = 1;
+  for (int i = 0; i < 8; ++i) {
+    file[40 + i] = static_cast<std::uint8_t>((shoff >> (8 * i)) & 0xFF);
+  }
+  file[52] = 64;  // e_ehsize
+  file[58] = 64;  // e_shentsize
+  file[60] = static_cast<std::uint8_t>(kCount & 0xFF);
+  file[61] = static_cast<std::uint8_t>(kCount >> 8);
+  file[62] = static_cast<std::uint8_t>(kShstrtab & 0xFF);
+  file[63] = static_cast<std::uint8_t>(kShstrtab >> 8);
+  return file;
+}
+
+// A thread-local variable is addressed relative to the thread pointer, so the
+// loader has to know where the block is (`PT_TLS`) and every reference is a
+// negative displacement from the pointer. The block is `.tdata`'s initialised
+// bytes followed by `.tbss`, rounded up to the block's alignment.
+static void testTls() {
+  const std::vector<std::uint8_t> object = makeTlsObject();
+  check(!object.empty(), "an object with a thread-local block is built");
+
+  std::vector<std::uint8_t> image;
+  try {
+    image = linkHostedExecutable(std::vector<LinkInput>{{"tls.o", object}}, LinkOptions{});
+  } catch (const LinkError& error) {
+    std::printf("link error: %s\n", error.what());
+  }
+  check(!image.empty(), "the linker closes an image with a thread-local block");
+  if (image.empty()) return;
+
+  const std::vector<SectionView> sections = readSections(image);
+  const SectionView* text = findSection(sections, ".text");
+  const SectionView* tdata = findSection(sections, ".tdata");
+  const SectionView* tbss = findSection(sections, ".tbss");
+  check(tdata != nullptr && tdata->type == 1 && (tdata->flags & 0x400) != 0 && tdata->size == 4,
+        "`.tdata` is emitted as a TLS PROGBITS section");
+  check(tbss != nullptr && tbss->type == 8 && (tbss->flags & 0x400) != 0 && tbss->size == 8,
+        "`.tbss` is emitted as a TLS NOBITS section");
+  check(tdata != nullptr && read32(image, tdata->offset) == 41,
+        "the initialised half travels in the image");
+
+  // `.tdata` is four bytes and `.tbss` wants eight-byte alignment, so the
+  // zero-initialised half starts at offset 8 and the block is 16 bytes long.
+  const std::uint64_t blockSize = 16;
+  check(tbss != nullptr && tdata != nullptr && tbss->addr == tdata->addr + 8,
+        "`.tbss` follows `.tdata` at the following aligned offset");
+
+  const std::vector<PhdrView> phdrs = readPhdrs(image);
+  bool hasTls = false;
+  for (const PhdrView& phdr : phdrs) {
+    if (phdr.type != 7) continue;  // PT_TLS
+    hasTls = true;
+    check(tdata != nullptr && phdr.offset == tdata->offset && phdr.vaddr == tdata->addr,
+          "`PT_TLS` starts at `.tdata`");
+    check(phdr.filesz == 4, "`PT_TLS` copies only the initialised half");
+    check(phdr.memsz == blockSize, "`PT_TLS` covers the zero-initialised half too");
+  }
+  check(hasTls, "the image carries a `PT_TLS` segment");
+
+  // `tv` sits at block offset 0 and `tz` at 8, and the block ends at the thread
+  // pointer, so the displacements are `offset - 16`.
+  check(text != nullptr && read32(image, text->offset + 4) == static_cast<std::uint32_t>(-16),
+        "a `.tdata` reference resolves to `offset - blockSize`");
+  check(text != nullptr && read32(image, text->offset + 12) == static_cast<std::uint32_t>(-8),
+        "a `.tbss` reference resolves to its own offset in the block");
+
+  // `-r` has to keep both halves and their type flags, or a second link would
+  // place the block somewhere else and every reference would be wrong.
+  const std::vector<std::uint8_t> combined =
+      linkRelocatable(std::vector<LinkInput>{{"tls.o", object}}, LinkOptions{});
+  const std::vector<SectionView> combinedSections = readSections(combined);
+  const SectionView* combinedTdata = findSection(combinedSections, ".tdata");
+  const SectionView* combinedTbss = findSection(combinedSections, ".tbss");
+  check(combinedTdata != nullptr && (combinedTdata->flags & 0x400) != 0,
+        "-r keeps `.tdata` and its TLS flag");
+  check(combinedTbss != nullptr && combinedTbss->type == 8, "-r keeps `.tbss` as a NOBITS section");
+  check(findSection(combinedSections, ".rela.text") != nullptr,
+        "-r keeps the text relocation of a thread-local reference");
+
+  const std::vector<std::uint8_t> relinked =
+      linkHostedExecutable(std::vector<LinkInput>{{"tls.o", combined}}, LinkOptions{});
+  const std::vector<SectionView> relinkedSections = readSections(relinked);
+  const SectionView* relinkedText = findSection(relinkedSections, ".text");
+  check(relinkedText != nullptr &&
+            read32(relinked, relinkedText->offset + 4) == static_cast<std::uint32_t>(-16) &&
+            read32(relinked, relinkedText->offset + 12) == static_cast<std::uint32_t>(-8),
+        "an image linked from the `-r` output keeps the same displacements");
+
+  // A `-fPIC` object asks for the general-dynamic model and computes its offset
+  // through `__tls_get_addr`, and an absolute reference names a block offset
+  // rather than an address. Both are reported instead of mis-linked.
+  struct Rejection {
+    std::uint32_t valueType;
+    std::uint32_t zeroType;
+    const char* needle;
+    const char* what;
+  };
+  const Rejection rejections[] = {
+      {19, 23, "dynamic TLS model", "the dynamic TLS model is reported"},
+      {1, 23, "only TPOFF32/TPOFF64", "an absolute reference to a thread-local is reported"}};
+  for (const Rejection& rejection : rejections) {
+    std::string message;
+    try {
+      linkHostedExecutable(
+          std::vector<LinkInput>{{"tls.o", makeTlsObject(rejection.valueType, rejection.zeroType)}},
+          LinkOptions{});
+    } catch (const LinkError& error) {
+      message = error.what();
+    }
+    check(message.find(rejection.needle) != std::string::npos, rejection.what);
+  }
+}
+
 static void testArchive() {
   const std::vector<std::uint8_t> mainObject = makeCallingObject("helper");
   const std::vector<std::uint8_t> helperObject =
@@ -896,6 +1146,7 @@ int main() {
   testMultipleObjects();
   testDataSection();
   testInitArray();
+  testTls();
   testArchive();
   testRelocatable();
 #else
