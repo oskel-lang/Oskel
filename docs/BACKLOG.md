@@ -1803,6 +1803,17 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     is the point: a green job there now means three whole-tree renders
     completed, not that nobody looked.
 
+    **It reproduced on its first CI run** (PR #1544, `build (macos-15-intel,
+    Release, clang)`, 266.7 s of three passes): the render died, and `lldb`
+    could not stop it in three attempts -- the fault is intermittent even under
+    the debugger, which is why the harness now returns the newest crash report
+    beside the frames instead of relying on the stop. That run is also why the
+    harness must not raise from inside the trace helper: its own `FATAL_ERROR`
+    replaced the pass number and the module the render had reached, so the one
+    red run told a reader nothing. The evidence is attached to the caller's
+    message now (`--- evidence ---` after the stderr), so the next red job
+    carries the report in its log.
+
     `oskeldoc --verbose` now names each module on stderr before rendering it and
     `std_docs` passes it (through the interpreter since #1537), so the next red
     run ends on the module that died instead of on a bare signal;

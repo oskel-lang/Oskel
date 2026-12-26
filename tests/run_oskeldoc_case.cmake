@@ -23,8 +23,9 @@ file(MAKE_DIRECTORY "${WORK_DIR}")
 execute_process(COMMAND "${OSKELDOC_EXE}" "${FIXTURE}"
   RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
 if(NOT rc EQUAL 0)
-  oskeldoc_crash_trace("${OSKELDOC_EXE}" "${FIXTURE}")
-  message(FATAL_ERROR "oskeldoc failed (${rc}): ${err}")
+  oskeldoc_crash_trace(crash_trace "${OSKELDOC_EXE}" "${FIXTURE}")
+  message(FATAL_ERROR
+    "oskeldoc failed (${rc}): ${err}\n--- evidence ---\n${crash_trace}")
 endif()
 
 # `--verbose` names each module on stderr before rendering it, which is how a

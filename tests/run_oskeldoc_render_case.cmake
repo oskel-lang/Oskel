@@ -63,18 +63,21 @@ foreach(pass RANGE 1 ${REPEATS})
     WORKING_DIRECTORY "${ROOT}"
     RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
   if(NOT rc EQUAL 0)
-    # A crash is the fault this test exists for; name the module it reached.
-    oskeldoc_crash_trace("${OSKELDOC_EXE}" --verbose --out "${out_dir}" std)
+    # A crash is the fault this test exists for; name the module it reached and
+    # attach the frames, then fail once with all of it.
     string(REGEX MATCHALL "oskeldoc: rendering [A-Za-z0-9_.]+" rendered "${err}")
     list(LENGTH rendered rendered_count)
     set(last_module "none")
     if(rendered_count GREATER 0)
       list(GET rendered -1 last_module)
     endif()
+    oskeldoc_crash_trace(crash_trace "${OSKELDOC_EXE}" --verbose --out
+      "${out_dir}" std)
     message(FATAL_ERROR
       "pass ${pass} of ${REPEATS}: the image render failed (${rc}).\n"
       "last module named on stderr: ${last_module}\n"
-      "--- stderr ---\n${err}")
+      "--- stderr ---\n${err}\n"
+      "--- evidence ---\n${crash_trace}")
   endif()
 
   file(GLOB produced RELATIVE "${out_dir}" "${out_dir}/*.md")
