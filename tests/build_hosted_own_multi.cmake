@@ -44,7 +44,10 @@ set(from_compiler "${dir}/${OSKEL_TEST_NAME}-oskelc${exe_suffix}")
 file(REMOVE "${main_object}" "${combined}" "${archive}" "${own}" "${from_ld}"
      "${from_r}" "${from_ar}" "${from_host}" "${from_compiler}")
 
-set(expected "${OSKEL_EXPECTED_OUTPUT}\n")
+# A fixture whose output spans more than one line spells the break as `\n`, so
+# the value stays a single CTest argument instead of carrying a real newline.
+string(REPLACE "\\n" "\n" expected "${OSKEL_EXPECTED_OUTPUT}")
+set(expected "${expected}\n")
 
 function(oskel_multi_run binary label)
   execute_process(

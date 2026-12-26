@@ -2000,17 +2000,70 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   in `.data.rel.ro`). A `STT_SECTION` symbol is resolved from the section kind
   and offset, with the relocation addend carrying the offset inside the
   section; `-r` maps it to the output section symbol and adds the object's
-  section offset to the addend. `.tbss`/`.tdata`, `.init_array`/`.fini_array`
-  and `.gcc_except_table` are ignored; a symbol there is a named error.
-  `STT_FILE` symbols are skipped: a C object's `STT_FILE` has `SHN_ABS` and
-  would otherwise look like a defined symbol in an unsupported section.
+  section offset to the addend. A section symbol's address is also the owning
+  object's per-kind offset (`textOffset`/`rodataOffset`/`dataOffset`/
+  `bssOffset`/...), so both paths add it -- without it a pointer table in the
+  *second* object's `.data` points into the first object's `.rodata`.
+  `.gcc_except_table` is ignored; a symbol there is a named
+  error. `STT_FILE` symbols are skipped: a C object's `STT_FILE` has
+  `SHN_ABS` and would otherwise look like a defined symbol in an unsupported
+  section.
+- PHASE 10.2c loads `.init_array`/`.fini_array` (section types `SHT_INIT_ARRAY`
+  14 / `SHT_FINI_ARRAY` 15) and names them with `DT_INIT_ARRAY`/`DT_FINI_ARRAY`
+  plus their `SZ` tags, so the loader runs a C++ object's static constructors
+  before the entry point and its destructors after the program returns; `-r`
+  carries both sections and their `.rela.*` into the merged object. The same
+  change resolves an *undefined* symbol **by kind**: a function takes a PLT
+  entry whatever the reference form is (in a non-PIE image its address *is* the
+  stub, as `ld` does for an absolute or PC-relative reference), while a data
+  symbol (`stdout`, `environ`, `optind`) gets a copy in `.bss` that the
+  executable *defines* in `.dynsym` and the loader fills with
+  `R_X86_64_COPY`. Pointing a `PC32` data reference at a GOT slot instead hands
+  the program the slot's address, not the variable -- `fputs(..., stdout)`
+  from a constructor crashed in `fflush` at exit. The copies live after the
+  objects' own `.bss` (reserving one never moves a symbol an object defined),
+  and `.bss` starts 16-byte aligned so a copy satisfies its natural alignment.
+  Fixtures: `tests/hosted/link_init_helper.cpp` +
+  `tests/native_build_link_init.oskl` through `oskel.build_hosted_own_link_init`
+  (the destructor writes through stdio, which exercises the copy relocation),
+  and `link_test`'s `testInitArray` pins the section types, both dynamic tag
+  pairs, the entry addresses, the copy relocation and the `-r` round trip.
+- PHASE 10.2d loads the thread-local block. `.tdata`/`.tbss` (flags
+  `SHF_TLS` 0x400) are laid out contiguously in the RW segment and described by
+  one `PT_TLS` program header -- `p_filesz` the initialised half, `p_memsz` the
+  whole block, `p_align` its alignment -- so the loader copies a `__thread`
+  variable's value and zeroes the rest. Every object's `.tdata` comes first and
+  every `.tbss` follows, aligned to the largest of its section alignments; the
+  two halves are one block because a thread-pointer offset is only computable
+  once the whole block's size is known. `R_X86_64_TPOFF32`/`TPOFF64` resolve to
+  `block offset - roundUp(p_memsz, p_align)`, which is the value `ld` writes
+  into the `%fs:` displacement -- measured against a reference build, not
+  derived: `-p_memsz - TLS_TCB_SIZE` is the tempting formula and it is wrong
+  (the block sits *above* the thread control block, ending at the pointer). The
+  offset must come from `definition.offset`, which is block-relative, and not
+  from the section base: adding `tbssOffset` counted the block offset twice and
+  read 8 bytes past the variable. `-r` keeps both sections (`.tbss` still
+  `SHT_NOBITS`) and their relocations, and a merged object's thread-local
+  symbols keep **section**-relative values, so the second link derives the same
+  block from the merged `.tdata` size. Only the local-exec model is
+  expressible: the general-dynamic model (`TLSGD`/`TLSLD`/`GOTTPOFF`, a
+  `-fPIC` object's `__tls_get_addr` call) and an absolute reference to a
+  thread-local symbol are refused by name, never patched with an address that
+  means something else. Fixtures: `tests/hosted/link_tls_helper.cpp` +
+  `tests/native_build_link_tls.oskl` through `oskel.build_hosted_own_link_tls`
+  (one variable initialised in `.tdata`, two more and a zero-initialised
+  `.tbss` one, so a block that aliases its symbols or a wrong offset changes
+  the output), and `link_test`'s `testTls` pins the section types, `PT_TLS`,
+  both displacements, the `-r` round trip and the two refusals.
 - Copy every loaded section into the image **before** applying the patches.
   The `.data` copy originally ran after the patch loop, so every `.data` pointer
   table was silently zeroed again. `.text` had the copy before the loop; the
   `.rodata`/`.data` copy must stay there too.
-- Supported relocations are `R_X86_64_64`, `32`, `32S`, `PLT32`, `PC32` and
-  the `GOTPCREL`/`GOTPCRELX`/`REX_GOTPCRELX` family. Absolute types use
-  `S + A`; PC-relative types use `S + A - P`. A GOTPCREL reference to a defined
+- Supported relocations are `R_X86_64_64`, `32`, `32S`, `PLT32`, `PC32`, the
+  `GOTPCREL`/`GOTPCRELX`/`REX_GOTPCRELX` family and
+  `R_X86_64_TPOFF32`/`TPOFF64`. Absolute types use
+  `S + A`; PC-relative types use `S + A - P`; a thread-local one uses
+  `block offset + A - roundUp(p_memsz, p_align)`. A GOTPCREL reference to a defined
   symbol allocates a local GOT slot filled at link time; an undefined one uses
   the dynamic GOT (`GLOB_DAT`). `.bss` is `SHT_NOBITS`: it has no file bytes,
   the RW `PT_LOAD` `p_filesz` ends before it and `p_memsz` covers it, and its

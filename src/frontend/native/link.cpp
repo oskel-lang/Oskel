@@ -40,15 +40,19 @@ constexpr std::uint32_t kShtHash = 5;
 constexpr std::uint32_t kShtDynamic = 6;
 constexpr std::uint32_t kShtNobits = 8;
 constexpr std::uint32_t kShtDynsym = 11;
+constexpr std::uint32_t kShtInitArray = 14;
+constexpr std::uint32_t kShtFiniArray = 15;
 
 constexpr std::uint64_t kShfWrite = 0x1;
 constexpr std::uint64_t kShfAlloc = 0x2;
 constexpr std::uint64_t kShfExecInstr = 0x4;
+constexpr std::uint64_t kShfTls = 0x400;
 
 constexpr std::uint8_t kStbLocal = 0;
 constexpr std::uint8_t kStbGlobal = 1;
 constexpr std::uint8_t kStbWeak = 2;
 constexpr std::uint8_t kSttNotype = 0;
+constexpr std::uint8_t kSttObject = 1;
 constexpr std::uint8_t kSttSection = 3;
 constexpr std::uint8_t kSttFile = 4;
 constexpr std::uint16_t kShnUndef = 0;
@@ -58,11 +62,16 @@ constexpr std::uint16_t kShnCommon = 0xfff2;
 constexpr std::uint32_t kR_x86_64_64 = 1;
 constexpr std::uint32_t kR_x86_64Pc32 = 2;
 constexpr std::uint32_t kR_x86_64Plt32 = 4;
+constexpr std::uint32_t kR_x86_64Copy = 5;
 constexpr std::uint32_t kR_x86_64GlobDat = 6;
 constexpr std::uint32_t kR_x86_64JumpSlot = 7;
 constexpr std::uint32_t kR_x86_64GotPcRel = 9;
 constexpr std::uint32_t kR_x86_64_32 = 10;
 constexpr std::uint32_t kR_x86_64_32S = 11;
+constexpr std::uint32_t kR_x86_64DtpMod64 = 16;
+constexpr std::uint32_t kR_x86_64DtpOff64 = 17;
+constexpr std::uint32_t kR_x86_64Tpoff64 = 18;
+constexpr std::uint32_t kR_x86_64Tpoff32 = 23;
 constexpr std::uint32_t kR_x86_64GotPcRelX = 41;
 constexpr std::uint32_t kR_x86_64RexGotPcRelX = 42;
 
@@ -70,6 +79,7 @@ constexpr std::uint32_t kPtLoad = 1;
 constexpr std::uint32_t kPtDynamic = 2;
 constexpr std::uint32_t kPtInterp = 3;
 constexpr std::uint32_t kPtPhdr = 6;
+constexpr std::uint32_t kPtTls = 7;
 constexpr std::uint32_t kPtGnuStack = 0x6474e551;
 
 constexpr std::uint32_t kPfX = 1;
@@ -93,6 +103,10 @@ constexpr std::int64_t kDtPltRel = 20;
 constexpr std::int64_t kDtDebug = 21;
 constexpr std::int64_t kDtJmprel = 23;
 constexpr std::int64_t kDtBindNow = 24;
+constexpr std::int64_t kDtInitArray = 25;
+constexpr std::int64_t kDtFiniArray = 26;
+constexpr std::int64_t kDtInitArraySz = 27;
+constexpr std::int64_t kDtFiniArraySz = 28;
 constexpr std::int64_t kDtFlags = 30;
 constexpr std::uint64_t kDfBindNow = 0x8;
 
@@ -107,9 +121,12 @@ constexpr std::uint64_t kStartSize = 34;
 constexpr const char* kInterpreter = "/lib64/ld-linux-x86-64.so.2";
 
 // The loaded part of an object. Every `.text*` section becomes Text, every
-// `.rodata*` Rodata, `.data*` Data and `.bss*` Bss; anything else is ignored
-// (`.eh_frame`, `.note.*`, `.debug_*`, TLS and the C++ runtime sections).
-enum class SectionKind { Ignored, Text, Rodata, Data, Bss };
+// `.rodata*` Rodata, `.data*` Data and `.bss*` Bss; `.init_array`/`.fini_array`
+// carry the C++ static constructors and destructors, which the dynamic loader
+// runs before the entry point and after the program returns. `.tdata`/`.tbss`
+// are the thread-local block, which `PT_TLS` describes and no segment maps.
+// Anything else is ignored (`.eh_frame`, `.note.*`, `.debug_*`, `.gcc_except_table`).
+enum class SectionKind { Ignored, Text, Rodata, Data, Bss, InitArray, FiniArray, Tdata, Tbss };
 
 // A bounds-checked little-endian reader. Every offset the linker trusts comes
 // from a file it did not write, so a short or lying header is a diagnostic, not
@@ -313,7 +330,13 @@ struct ObjectFile {
   std::vector<std::uint8_t> text;
   std::vector<std::uint8_t> rodata;
   std::vector<std::uint8_t> data;
+  std::vector<std::uint8_t> initArray;
+  std::vector<std::uint8_t> finiArray;
+  std::vector<std::uint8_t> tdata;
   std::uint64_t bssSize = 0;
+  std::uint64_t tbssSize = 0;
+  std::uint64_t tdataAlign = 1;
+  std::uint64_t tbssAlign = 1;
   std::vector<ObjectSymbol> symbols;
   std::vector<Rela> relas;
   std::vector<std::string> sectionNames;
@@ -323,6 +346,10 @@ struct ObjectFile {
   std::uint64_t rodataOffset = 0;
   std::uint64_t dataOffset = 0;
   std::uint64_t bssOffset = 0;
+  std::uint64_t initArrayOffset = 0;
+  std::uint64_t finiArrayOffset = 0;
+  std::uint64_t tdataOffset = 0;
+  std::uint64_t tbssOffset = 0;
   std::unordered_map<std::string, Definition> definitions;
 };
 
@@ -337,6 +364,10 @@ SectionKind sectionKindForName(const std::string& name) {
   if (sectionNameHasPrefix(name, ".rodata")) return SectionKind::Rodata;
   if (sectionNameHasPrefix(name, ".data")) return SectionKind::Data;
   if (sectionNameHasPrefix(name, ".bss")) return SectionKind::Bss;
+  if (sectionNameHasPrefix(name, ".init_array")) return SectionKind::InitArray;
+  if (sectionNameHasPrefix(name, ".fini_array")) return SectionKind::FiniArray;
+  if (sectionNameHasPrefix(name, ".tdata")) return SectionKind::Tdata;
+  if (sectionNameHasPrefix(name, ".tbss")) return SectionKind::Tbss;
   return SectionKind::Ignored;
 }
 
@@ -389,6 +420,41 @@ ObjectFile parseObject(const std::vector<std::uint8_t>& bytes,
   std::uint64_t textSize = 0;
   std::uint64_t rodataSize = 0;
   std::uint64_t dataSize = 0;
+  std::uint64_t initArraySize = 0;
+  std::uint64_t finiArraySize = 0;
+  std::uint64_t tdataSize = 0;
+  const auto blockFor = [&](SectionKind kind) -> std::vector<std::uint8_t>& {
+    switch (kind) {
+      case SectionKind::Text:
+        return object.text;
+      case SectionKind::Rodata:
+        return object.rodata;
+      case SectionKind::InitArray:
+        return object.initArray;
+      case SectionKind::FiniArray:
+        return object.finiArray;
+      case SectionKind::Tdata:
+        return object.tdata;
+      default:
+        return object.data;
+    }
+  };
+  const auto runningSize = [&](SectionKind kind) -> std::uint64_t& {
+    switch (kind) {
+      case SectionKind::Text:
+        return textSize;
+      case SectionKind::Rodata:
+        return rodataSize;
+      case SectionKind::InitArray:
+        return initArraySize;
+      case SectionKind::FiniArray:
+        return finiArraySize;
+      case SectionKind::Tdata:
+        return tdataSize;
+      default:
+        return dataSize;
+    }
+  };
   for (const Section& section : sections) {
     const SectionKind kind = sectionKindForName(section.name);
     if (kind == SectionKind::Ignored) continue;
@@ -398,16 +464,23 @@ ObjectFile parseObject(const std::vector<std::uint8_t>& bytes,
       object.bssSize = object.sectionOffsets[section.index] + section.size;
       continue;
     }
+    if (kind == SectionKind::Tbss) {
+      object.sectionOffsets[section.index] = alignUp(object.tbssSize, section.addralign);
+      object.tbssSize = object.sectionOffsets[section.index] + section.size;
+      object.tbssAlign = std::max(object.tbssAlign, section.addralign);
+      continue;
+    }
     requireSectionInFile(section, bytes.size(), section.name);
-    std::uint64_t& size =
-        kind == SectionKind::Text ? textSize
-        : kind == SectionKind::Rodata ? rodataSize
-                                      : dataSize;
-    std::vector<std::uint8_t>& target =
-        kind == SectionKind::Text ? object.text
-        : kind == SectionKind::Rodata ? object.rodata
-                                      : object.data;
-    object.sectionOffsets[section.index] = alignUp(size, 16);
+    std::uint64_t& size = runningSize(kind);
+    std::vector<std::uint8_t>& target = blockFor(kind);
+    std::uint64_t alignment = 16;
+    if (kind == SectionKind::InitArray || kind == SectionKind::FiniArray) {
+      alignment = 8;
+    } else if (kind == SectionKind::Tdata) {
+      alignment = section.addralign;
+      object.tdataAlign = std::max(object.tdataAlign, section.addralign);
+    }
+    object.sectionOffsets[section.index] = alignUp(size, alignment);
     target.resize(object.sectionOffsets[section.index], 0);
     target.insert(target.end(),
                   bytes.begin() + static_cast<std::ptrdiff_t>(section.offset),
@@ -708,6 +781,14 @@ std::unordered_map<std::string, Definition> buildDefinitions(
         definition.offset += object.rodataOffset;
       } else if (kind == SectionKind::Data) {
         definition.offset += object.dataOffset;
+      } else if (kind == SectionKind::InitArray) {
+        definition.offset += object.initArrayOffset;
+      } else if (kind == SectionKind::FiniArray) {
+        definition.offset += object.finiArrayOffset;
+      } else if (kind == SectionKind::Tdata) {
+        definition.offset += object.tdataOffset;
+      } else if (kind == SectionKind::Tbss) {
+        definition.offset += object.tbssOffset;
       } else {
         definition.offset += object.bssOffset;
       }
@@ -756,10 +837,18 @@ std::string baseName(const std::string& path) {
   return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
+struct LibrarySymbol {
+  std::uint8_t type = kSttNotype;
+  std::uint64_t size = 0;
+};
+
 struct SharedLibrary {
   std::string fileName;
   std::string soname;
   std::unordered_set<std::string> exports;
+  // A defined data symbol needs a copy relocation in a non-PIE executable, so
+  // its type and size travel with the export list.
+  std::unordered_map<std::string, LibrarySymbol> symbols;
 };
 
 SharedLibrary loadSharedLibrary(const std::string& path) {
@@ -812,7 +901,12 @@ SharedLibrary loadSharedLibrary(const std::string& path) {
     if (nameOffset == 0 || shndx == kShnUndef || nameOffset >= dynstr->size) {
       continue;
     }
-    library.exports.insert(readCString(reader, dynstr->offset + nameOffset));
+    std::string name = readCString(reader, dynstr->offset + nameOffset);
+    library.exports.insert(name);
+    LibrarySymbol symbol;
+    symbol.type = static_cast<std::uint8_t>(reader.u8(base + 4) & 0x0F);
+    symbol.size = reader.u64(base + 16);
+    library.symbols.emplace(std::move(name), symbol);
   }
 
   if (dynamic != nullptr && dynamic->size % kDynSize == 0) {
@@ -915,6 +1009,13 @@ std::vector<std::uint8_t> linkHostedExecutable(
   std::uint64_t rodataSize = 0;
   std::uint64_t dataSize = 0;
   std::uint64_t bssSize = 0;
+  std::uint64_t initArraySize = 0;
+  std::uint64_t finiArraySize = 0;
+  std::uint64_t tdataSize = 0;
+  std::uint64_t tbssStart = 0;
+  std::uint64_t tbssSize = 0;
+  std::uint64_t tlsTdataAlign = 1;
+  std::uint64_t tlsTbssAlign = 1;
   for (ObjectFile& object : objects) {
     object.textOffset = alignUp(textSize, 16);
     textSize = object.textOffset + object.text.size();
@@ -922,9 +1023,31 @@ std::vector<std::uint8_t> linkHostedExecutable(
     rodataSize = object.rodataOffset + object.rodata.size();
     object.dataOffset = alignUp(dataSize, 16);
     dataSize = object.dataOffset + object.data.size();
+    object.initArrayOffset = alignUp(initArraySize, 8);
+    initArraySize = object.initArrayOffset + object.initArray.size();
+    object.finiArrayOffset = alignUp(finiArraySize, 8);
+    finiArraySize = object.finiArrayOffset + object.finiArray.size();
     object.bssOffset = alignUp(bssSize, 8);
     bssSize = object.bssOffset + object.bssSize;
+    object.tdataOffset = alignUp(tdataSize, object.tdataAlign);
+    tdataSize = object.tdataOffset + object.tdata.size();
+    tlsTdataAlign = std::max(tlsTdataAlign, object.tdataAlign);
+    tlsTbssAlign = std::max(tlsTbssAlign, object.tbssAlign);
   }
+  // The thread-local block is every object's `.tdata`, then its `.tbss`: the
+  // two are separate allocations, so the zero-initialised half starts where the
+  // initialised one ends.
+  tbssStart = alignUp(tdataSize, tlsTbssAlign);
+  std::uint64_t tbssCursor = tbssStart;
+  for (ObjectFile& object : objects) {
+    tbssCursor = alignUp(tbssCursor, object.tbssAlign);
+    object.tbssOffset = tbssCursor;
+    tbssCursor += object.tbssSize;
+  }
+  tbssSize = tbssCursor - tbssStart;
+  const std::uint64_t tlsAlign = std::max(tlsTdataAlign, tlsTbssAlign);
+  const std::uint64_t tlsMemSize = tbssCursor;
+  const std::uint64_t tlsTpOffset = alignUp(tlsMemSize, tlsAlign);
 
   const std::unordered_map<std::string, Definition> definitions =
       buildDefinitions(objects);
@@ -973,6 +1096,12 @@ std::vector<std::uint8_t> linkHostedExecutable(
     return type == kR_x86_64GotPcRel || type == kR_x86_64GotPcRelX ||
            type == kR_x86_64RexGotPcRelX;
   };
+  // Every thread-local relocation, local-exec included: the executable can place
+  // its own block statically, but the general and local dynamic models need
+  // `__tls_get_addr` and a GOT slot this linker does not build.
+  const auto isTlsRelocationType = [](std::uint32_t type) {
+    return type >= kR_x86_64DtpMod64 && type <= kR_x86_64Tpoff32;
+  };
   const auto isPcRelative = [](std::uint32_t type) {
     return type == kR_x86_64Pc32 || type == kR_x86_64Plt32 ||
            type == kR_x86_64GotPcRel || type == kR_x86_64GotPcRelX ||
@@ -991,11 +1120,17 @@ std::vector<std::uint8_t> linkHostedExecutable(
       const bool absolute64 = rela.type == kR_x86_64_64;
       const bool absolute32 =
           rela.type == kR_x86_64_32 || rela.type == kR_x86_64_32S;
-      if (!isPcRelative(rela.type) && !absolute64 && !absolute32) {
+      // A thread-local reference is checked in full where the patch is built:
+      // only the local-exec model resolves, and the others get their own
+      // message rather than this one.
+      const bool tls = isTlsRelocationType(rela.type);
+      if (!isPcRelative(rela.type) && !absolute64 && !absolute32 && !tls) {
         throw LinkError("unsupported relocation type " +
                         std::to_string(rela.type) + " for '" + label + "'");
       }
-      const std::uint64_t width = absolute64 ? 8 : 4;
+      const bool wide = absolute64 || rela.type == kR_x86_64Tpoff64 ||
+                        rela.type == kR_x86_64DtpMod64 || rela.type == kR_x86_64DtpOff64;
+      const std::uint64_t width = wide ? 8 : 4;
       if (rela.offset > rela.sectionSize ||
           width > rela.sectionSize - rela.offset) {
         throw LinkError("relocation for '" + label +
@@ -1013,12 +1148,29 @@ std::vector<std::uint8_t> linkHostedExecutable(
                           object.name + "'");
         }
         const SectionKind kind = object.sectionKinds[symbol.shndx];
-        if (kind == SectionKind::Ignored || kind == SectionKind::Bss) {
+        if (kind == SectionKind::Ignored) {
           throw LinkError("relocation names an unsupported section in '" +
                           object.name + "'");
         }
         definition.section = kind;
         definition.offset = object.sectionOffsets[symbol.shndx];
+        if (kind == SectionKind::Text) {
+          definition.offset += object.textOffset;
+        } else if (kind == SectionKind::Rodata) {
+          definition.offset += object.rodataOffset;
+        } else if (kind == SectionKind::Data) {
+          definition.offset += object.dataOffset;
+        } else if (kind == SectionKind::InitArray) {
+          definition.offset += object.initArrayOffset;
+        } else if (kind == SectionKind::FiniArray) {
+          definition.offset += object.finiArrayOffset;
+        } else if (kind == SectionKind::Tdata) {
+          definition.offset += object.tdataOffset;
+        } else if (kind == SectionKind::Tbss) {
+          definition.offset += object.tbssOffset;
+        } else {
+          definition.offset += object.bssOffset;
+        }
         definition.binding = kStbLocal;
         isDefined = true;
       } else {
@@ -1041,6 +1193,12 @@ std::vector<std::uint8_t> linkHostedExecutable(
         patch.writeOffset += object.textOffset + rela.sectionOffset;
       } else if (rela.section == SectionKind::Rodata) {
         patch.writeOffset += object.rodataOffset + rela.sectionOffset;
+      } else if (rela.section == SectionKind::InitArray) {
+        patch.writeOffset += object.initArrayOffset + rela.sectionOffset;
+      } else if (rela.section == SectionKind::FiniArray) {
+        patch.writeOffset += object.finiArrayOffset + rela.sectionOffset;
+      } else if (rela.section == SectionKind::Tdata) {
+        patch.writeOffset += object.tdataOffset + rela.sectionOffset;
       } else {
         patch.writeOffset += object.dataOffset + rela.sectionOffset;
       }
@@ -1055,32 +1213,17 @@ std::vector<std::uint8_t> linkHostedExecutable(
           patch.defined = true;
           patch.definition = definition;
         }
-      } else if (rela.type == kR_x86_64Plt32) {
-        addPlt(symbol.name);
-      } else if (isGotPcRel(rela.type) || rela.type == kR_x86_64Pc32) {
-        addGot(symbol.name);
-      } else {
-        throw LinkError("undefined symbol '" + symbol.name + "'");
+      }
+      if (isTlsRelocationType(rela.type) && rela.type != kR_x86_64Tpoff32 &&
+          rela.type != kR_x86_64Tpoff64) {
+        throw LinkError("object '" + object.name + "' needs the dynamic TLS model for '" +
+                        symbol.name + "'; the own linker supports the local-exec one (TPOFF32)");
       }
       patches.push_back(std::move(patch));
     }
   }
-  // `_start` calls libc's entry point, which the program itself never names.
-  addPlt("__libc_start_main");
 
-  // --- Dynamic symbols (PLT order, then GOT-only order) ---
-  std::vector<std::string> dynSymbols = pltSymbols;
-  std::unordered_map<std::string, std::uint32_t> dynIndex;
-  for (std::size_t i = 0; i < dynSymbols.size(); ++i) {
-    dynIndex.emplace(dynSymbols[i], static_cast<std::uint32_t>(i + 1));
-  }
-  for (const std::string& name : gotSymbols) {
-    if (dynIndex.count(name) != 0) continue;
-    dynIndex.emplace(name, static_cast<std::uint32_t>(dynSymbols.size() + 1));
-    dynSymbols.push_back(name);
-  }
-
-  // --- Locate the libraries and validate every undefined symbol ---
+  // --- Locate the libraries ---
   std::vector<std::string> searchPaths = options.libraryPaths;
   appendPathList(searchPaths, std::getenv("LIBRARY_PATH"));
   appendPathList(searchPaths, std::getenv("LD_LIBRARY_PATH"));
@@ -1111,19 +1254,109 @@ std::vector<std::uint8_t> linkHostedExecutable(
     extras.push_back(loadSharedLibrary(path));
   }
 
-  bool needLibm = false;
   bool libmLoaded = false;
   SharedLibrary libm;
+  const auto ensureLibm = [&]() {
+    if (libmLoaded) return;
+    libmLoaded = true;
+    const std::string path = findLibraryFile("libm.so.6", searchPaths);
+    if (!path.empty()) libm = loadSharedLibrary(path);
+  };
+  const auto librarySymbol = [&](const std::string& name) -> const LibrarySymbol* {
+    const auto own = libc.symbols.find(name);
+    if (own != libc.symbols.end()) return &own->second;
+    for (const SharedLibrary& extra : extras) {
+      const auto hit = extra.symbols.find(name);
+      if (hit != extra.symbols.end()) return &hit->second;
+    }
+    ensureLibm();
+    const auto hit = libm.symbols.find(name);
+    if (hit != libm.symbols.end()) return &hit->second;
+    return nullptr;
+  };
+
+  // --- Resolve every relocation that names an undefined symbol ---
+  //
+  // A function takes a PLT entry whatever form the reference has: in a
+  // non-PIE image the function's address *is* its stub, which is what `ld`
+  // does for an absolute or PC-relative reference too. A data symbol
+  // (`stdout`, `environ`, `optind`) cannot work that way -- the instruction
+  // reads the variable itself -- so the executable gets its own copy in
+  // `.bss` and the loader fills it before the entry point with an
+  // `R_X86_64_COPY` relocation. Defining the symbol here is what lets libc's
+  // own references resolve to that one copy.
+  struct CopySymbol {
+    std::string name;
+    std::uint64_t size = 0;
+    std::uint64_t offset = 0;  // within .bss
+  };
+  std::vector<CopySymbol> copySymbols;
+  std::unordered_map<std::string, std::size_t> copyIndex;
+  for (const Patch& patch : patches) {
+    if (patch.defined || patch.localGot) continue;
+    if (patch.type == kR_x86_64Plt32) {
+      addPlt(patch.symbol);
+      continue;
+    }
+    if (isGotPcRel(patch.type)) {
+      addGot(patch.symbol);
+      continue;
+    }
+    const LibrarySymbol* symbol = librarySymbol(patch.symbol);
+    if (symbol == nullptr) {
+      throw LinkError("undefined symbol '" + patch.symbol + "'");
+    }
+    if (symbol->type != kSttObject) {
+      addPlt(patch.symbol);
+      continue;
+    }
+    if (copyIndex.count(patch.symbol) != 0) continue;
+    copyIndex.emplace(patch.symbol, copySymbols.size());
+    CopySymbol copy;
+    copy.name = patch.symbol;
+    copy.size = symbol->size;
+    copySymbols.push_back(std::move(copy));
+  }
+
+  // The copies live past the objects' own `.bss`, so reserving them never
+  // shifts a symbol an object defined.
+  const std::uint64_t copyBase = alignUp(bssSize, 16);
+  std::uint64_t copyBytes = 0;
+  for (CopySymbol& copy : copySymbols) {
+    copyBytes = alignUp(copyBytes, 16);
+    copy.offset = copyBase + copyBytes;
+    copyBytes += std::max<std::uint64_t>(copy.size, 1);
+  }
+  if (!copySymbols.empty()) bssSize = copyBase + alignUp(copyBytes, 8);
+
+  // `_start` calls libc's entry point, which the program itself never names.
+  // It is added here, after the program's own references, so the PLT order --
+  // and with it the image bytes -- depends only on the object.
+  addPlt("__libc_start_main");
+
+  // --- Dynamic symbols (PLT order, then GOT-only order, then copies) ---
+  std::vector<std::string> dynSymbols = pltSymbols;
+  std::unordered_map<std::string, std::uint32_t> dynIndex;
+  for (std::size_t i = 0; i < dynSymbols.size(); ++i) {
+    dynIndex.emplace(dynSymbols[i], static_cast<std::uint32_t>(i + 1));
+  }
+  for (const std::string& name : gotSymbols) {
+    if (dynIndex.count(name) != 0) continue;
+    dynIndex.emplace(name, static_cast<std::uint32_t>(dynSymbols.size() + 1));
+    dynSymbols.push_back(name);
+  }
+  for (const CopySymbol& copy : copySymbols) {
+    if (dynIndex.count(copy.name) != 0) continue;
+    dynIndex.emplace(copy.name, static_cast<std::uint32_t>(dynSymbols.size() + 1));
+    dynSymbols.push_back(copy.name);
+  }
+
+  // --- Validate every dynamic symbol and decide whether libm is needed ---
+  bool needLibm = false;
   for (const std::string& name : dynSymbols) {
     if (libc.exports.count(name) != 0) continue;
-    if (!libmLoaded) {
-      const std::string path = findLibraryFile("libm.so.6", searchPaths);
-      if (!path.empty()) {
-        libm = loadSharedLibrary(path);
-        libmLoaded = true;
-      }
-    }
-    if (libmLoaded && libm.exports.count(name) != 0) {
+    ensureLibm();
+    if (libm.exports.count(name) != 0) {
       needLibm = true;
       continue;
     }
@@ -1162,17 +1395,22 @@ std::vector<std::uint8_t> linkHostedExecutable(
   const std::uint64_t bucketCount = std::max<std::uint64_t>(1, chainCount);
   const std::uint64_t hashSize = 8 + 4 * bucketCount + 4 * chainCount;
   const std::uint64_t relaPltSize = pltSymbols.size() * kRelaSize;
-  const std::uint64_t relaDynSize = gotSymbols.size() * kRelaSize;
+  const std::uint64_t relaDynSize = (gotSymbols.size() + copySymbols.size()) * kRelaSize;
   const std::uint64_t pltSize = 16 * (1 + pltSymbols.size());
   const std::uint64_t gotSize =
       8 * (3 + pltSymbols.size() + gotSymbols.size() + localGotSymbols.size());
-  const std::uint64_t dynamicEntries =
-      needed.size() + 12 + (gotSymbols.empty() ? 0 : 3);
+  const std::uint64_t dynamicEntries = needed.size() + 12 + (relaDynSize == 0 ? 0 : 3) +
+                                       (initArraySize == 0 ? 0 : 2) + (finiArraySize == 0 ? 0 : 2);
   const std::uint64_t dynamicSize = (dynamicEntries + 1) * kDynSize;
   const bool hasRodata = rodataSize != 0;
   const bool hasData = dataSize != 0;
   const bool hasBss = bssSize != 0;
-  const std::uint64_t phnum = hasRodata ? 8 : 7;
+  const bool hasInitArray = initArraySize != 0;
+  const bool hasFiniArray = finiArraySize != 0;
+  const bool hasTls = tlsMemSize != 0;
+  const bool hasTdata = tdataSize != 0;
+  const bool hasTbss = tbssSize != 0;
+  const std::uint64_t phnum = 7 + (hasRodata ? 1 : 0) + (hasTls ? 1 : 0);
 
   // --- Layout. `vaddr(offset) == kBaseAddress + offset` for every allocated
   // block, because each segment starts page-aligned with p_offset == p_vaddr -
@@ -1222,9 +1460,33 @@ std::vector<std::uint8_t> linkHostedExecutable(
     dataOff = offset;
     offset += dataSize;
   }
+  std::uint64_t initArrayOff = 0;
+  if (hasInitArray) {
+    offset = alignUp(offset, 8);
+    initArrayOff = offset;
+    offset += initArraySize;
+  }
+  std::uint64_t finiArrayOff = 0;
+  if (hasFiniArray) {
+    offset = alignUp(offset, 8);
+    finiArrayOff = offset;
+    offset += finiArraySize;
+  }
+  // `.tdata` is the thread-local block's initialised half and lives in the file;
+  // `.tbss` follows it as a hole the loader never maps, so the block's offsets
+  // stay contiguous for `TPOFF`.
+  std::uint64_t tdataOff = 0;
+  std::uint64_t tbssOff = 0;
+  if (hasTls) {
+    offset = alignUp(offset, tlsAlign);
+    tdataOff = offset;
+    offset += tdataSize;
+    tbssOff = tdataOff + tbssStart;
+    offset = tbssOff + tbssSize;
+  }
   std::uint64_t bssOff = offset;
   if (hasBss) {
-    offset = alignUp(offset, 8);
+    offset = alignUp(offset, 16);
     bssOff = offset;
   }
   const std::uint64_t rwEnd = offset;  // `.bss` occupies no file bytes
@@ -1270,7 +1532,7 @@ std::vector<std::uint8_t> linkHostedExecutable(
   const std::uint32_t relaPltSection =
       addSection(".rela.plt", kShtRela, kShfAlloc, relaPltOff, relaPltSize, 8, kRelaSize);
   std::uint32_t relaDynSection = 0;
-  if (!gotSymbols.empty()) {
+  if (relaDynSize != 0) {
     relaDynSection =
         addSection(".rela.dyn", kShtRela, kShfAlloc, relaDynOff, relaDynSize, 8, kRelaSize);
   }
@@ -1285,8 +1547,27 @@ std::vector<std::uint8_t> linkHostedExecutable(
     addSection(".data", kShtProgbits, kShfAlloc | kShfWrite, dataOff, dataSize, 16,
                0);
   }
+  std::uint32_t initArraySection = 0;
+  if (hasInitArray) {
+    initArraySection = addSection(".init_array", kShtInitArray, kShfAlloc | kShfWrite, initArrayOff,
+                                  initArraySize, 8, 8);
+  }
+  std::uint32_t finiArraySection = 0;
+  if (hasFiniArray) {
+    finiArraySection = addSection(".fini_array", kShtFiniArray, kShfAlloc | kShfWrite, finiArrayOff,
+                                  finiArraySize, 8, 8);
+  }
+  std::uint32_t bssSection = 0;
   if (hasBss) {
-    addSection(".bss", kShtNobits, kShfAlloc | kShfWrite, bssOff, bssSize, 8, 0);
+    bssSection = addSection(".bss", kShtNobits, kShfAlloc | kShfWrite, bssOff, bssSize, 16, 0);
+  }
+  if (hasTdata) {
+    addSection(".tdata", kShtProgbits, kShfAlloc | kShfWrite | kShfTls, tdataOff, tdataSize,
+               tlsTdataAlign, 0);
+  }
+  if (hasTbss) {
+    addSection(".tbss", kShtNobits, kShfAlloc | kShfWrite | kShfTls, tbssOff, tbssSize,
+               tlsTbssAlign, 0);
   }
   const std::uint32_t gotSection =
       addSection(".got.plt", kShtProgbits, kShfAlloc | kShfWrite, gotOff, gotSize, 8, 8);
@@ -1311,6 +1592,8 @@ std::vector<std::uint8_t> linkHostedExecutable(
   sections[relaPltSection].link = dynsymSection;
   sections[relaPltSection].info = gotSection;
   if (relaDynSection != 0) sections[relaDynSection].link = dynsymSection;
+  if (initArraySection != 0) sections[initArraySection].link = dynsymSection;
+  if (finiArraySection != 0) sections[finiArraySection].link = dynsymSection;
   sections[dynamicSection].link = dynstrSection;
 
   // --- Emit ---
@@ -1369,6 +1652,12 @@ std::vector<std::uint8_t> linkHostedExecutable(
        rwMemSize, kPageSize);
   phdr(kPtDynamic, kPfR | kPfW, dynamicOff, kBaseAddress + dynamicOff, dynamicSize,
        dynamicSize, 8);
+  if (hasTls) {
+    // The loader copies `p_filesz` bytes out of the mapped `.tdata` and zeroes
+    // the rest of the block, then places it relative to the thread pointer:
+    // `TPOFF` is measured from the end of the block rounded to `p_align`.
+    phdr(kPtTls, kPfR, tdataOff, kBaseAddress + tdataOff, tdataSize, tlsMemSize, tlsAlign);
+  }
   phdr(kPtGnuStack, kPfR | kPfW, 0, 0, 0, 0, 0x10);
 
   // .interp
@@ -1377,15 +1666,26 @@ std::vector<std::uint8_t> linkHostedExecutable(
   // .dynstr
   std::memcpy(out.data() + dynstrOff, dynstr.data.data(), dynstr.data.size());
 
-  // .dynsym
+  // .dynsym. A symbol with a copy relocation is defined here, in `.bss`: that
+  // is what makes libc's own reference resolve to the executable's copy.
   std::uint64_t sym = dynsymOff + kSymSize;
   for (const std::string& name : dynSymbols) {
     put32(out, sym, dynstr.offsets.at(name));
-    put8(out, sym + 4, static_cast<std::uint8_t>((kStbGlobal << 4) | kSttNotype));
-    put8(out, sym + 5, 0);
-    put16(out, sym + 6, kShnUndef);
-    put64(out, sym + 8, 0);
-    put64(out, sym + 16, 0);
+    const auto copy = copyIndex.find(name);
+    if (copy != copyIndex.end()) {
+      const CopySymbol& entry = copySymbols[copy->second];
+      put8(out, sym + 4, static_cast<std::uint8_t>((kStbGlobal << 4) | kSttObject));
+      put8(out, sym + 5, 0);
+      put16(out, sym + 6, static_cast<std::uint16_t>(bssSection));
+      put64(out, sym + 8, kBaseAddress + bssOff + entry.offset);
+      put64(out, sym + 16, entry.size);
+    } else {
+      put8(out, sym + 4, static_cast<std::uint8_t>((kStbGlobal << 4) | kSttNotype));
+      put8(out, sym + 5, 0);
+      put16(out, sym + 6, kShnUndef);
+      put64(out, sym + 8, 0);
+      put64(out, sym + 16, 0);
+    }
     sym += kSymSize;
   }
 
@@ -1428,6 +1728,13 @@ std::vector<std::uint8_t> linkHostedExecutable(
     put64(out, relaOff + 16, 0);
     relaOff += kRelaSize;
   }
+  for (const CopySymbol& copy : copySymbols) {
+    put64(out, relaOff, kBaseAddress + bssOff + copy.offset);
+    put64(out, relaOff + 8,
+          (static_cast<std::uint64_t>(dynIndex.at(copy.name)) << 32) | kR_x86_64Copy);
+    put64(out, relaOff + 16, 0);
+    relaOff += kRelaSize;
+  }
 
   // .text, .rodata and .data must be copied before the patches are applied:
   // a relocation in .data (a pointer table) would otherwise be overwritten by
@@ -1445,6 +1752,18 @@ std::vector<std::uint8_t> linkHostedExecutable(
       std::memcpy(out.data() + dataOff + object.dataOffset, object.data.data(),
                   object.data.size());
     }
+    if (hasInitArray && !object.initArray.empty()) {
+      std::memcpy(out.data() + initArrayOff + object.initArrayOffset, object.initArray.data(),
+                  object.initArray.size());
+    }
+    if (hasFiniArray && !object.finiArray.empty()) {
+      std::memcpy(out.data() + finiArrayOff + object.finiArrayOffset, object.finiArray.data(),
+                  object.finiArray.size());
+    }
+    if (hasTdata && !object.tdata.empty()) {
+      std::memcpy(out.data() + tdataOff + object.tdataOffset, object.tdata.data(),
+                  object.tdata.size());
+    }
   }
   const auto sectionBase = [&](SectionKind kind) -> std::uint64_t {
     switch (kind) {
@@ -1452,6 +1771,14 @@ std::vector<std::uint8_t> linkHostedExecutable(
       case SectionKind::Rodata: return rodataOff;
       case SectionKind::Data: return dataOff;
       case SectionKind::Bss: return bssOff;
+      case SectionKind::InitArray:
+        return initArrayOff;
+      case SectionKind::FiniArray:
+        return finiArrayOff;
+      case SectionKind::Tdata:
+        return tdataOff;
+      case SectionKind::Tbss:
+        return tbssOff;
       default: return 0;
     }
   };
@@ -1466,11 +1793,49 @@ std::vector<std::uint8_t> linkHostedExecutable(
       target = kBaseAddress + gotOff +
                8 * (3 + pltSymbols.size() + gotSymbols.size() +
                     patch.localGotIndex);
-    } else if (patch.type == kR_x86_64Plt32) {
-      target = kBaseAddress + pltOff + 16 * (1 + pltIndex.at(patch.symbol));
     } else {
-      target = kBaseAddress + gotOff +
-               8 * (3 + pltSymbols.size() + gotIndex.at(patch.symbol));
+      const auto copy = copyIndex.find(patch.symbol);
+      if (copy != copyIndex.end()) {
+        target = kBaseAddress + bssOff + copySymbols[copy->second].offset;
+      } else if (pltIndex.count(patch.symbol) != 0) {
+        target = kBaseAddress + pltOff + 16 * (1 + pltIndex.at(patch.symbol));
+      } else {
+        target = kBaseAddress + gotOff + 8 * (3 + pltSymbols.size() + gotIndex.at(patch.symbol));
+      }
+    }
+    // Only the local-exec model is expressible: an absolute or PC-relative
+    // reference to a thread-local symbol names an offset inside the block, not a
+    // process address, so it is refused instead of patched with `target`.
+    if (patch.defined &&
+        (patch.definition.section == SectionKind::Tdata ||
+         patch.definition.section == SectionKind::Tbss) &&
+        patch.type != kR_x86_64Tpoff32 && patch.type != kR_x86_64Tpoff64) {
+      throw LinkError("'" + patch.symbol +
+                      "' is thread-local; only TPOFF32/TPOFF64 (local-exec) is supported");
+    }
+    if (patch.type == kR_x86_64Tpoff32 || patch.type == kR_x86_64Tpoff64) {
+      // A thread-local symbol is addressed relative to the thread pointer, and
+      // the executable's block ends `tlsTpOffset` bytes before it (the loader
+      // places the block below the TCB). The offset is therefore the symbol's
+      // position in the block minus that rounded block size; `definition.offset`
+      // is already measured from the block's start, so no segment base enters.
+      if (!patch.defined || (patch.definition.section != SectionKind::Tdata &&
+                             patch.definition.section != SectionKind::Tbss)) {
+        throw LinkError("TLS relocation for '" + patch.symbol +
+                        "' does not name a thread-local symbol");
+      }
+      const std::int64_t value = static_cast<std::int64_t>(patch.definition.offset) + patch.addend -
+                                 static_cast<std::int64_t>(tlsTpOffset);
+      if (patch.type == kR_x86_64Tpoff64) {
+        put64(out, base + patch.writeOffset, static_cast<std::uint64_t>(value));
+        continue;
+      }
+      if (value < std::numeric_limits<std::int32_t>::min() ||
+          value > std::numeric_limits<std::int32_t>::max()) {
+        throw LinkError("TLS relocation for '" + patch.symbol + "' does not fit in 32 bits");
+      }
+      put32(out, base + patch.writeOffset, static_cast<std::uint32_t>(value));
+      continue;
     }
     if (patch.type == kR_x86_64_64) {
       put64(out, base + patch.writeOffset,
@@ -1584,10 +1949,18 @@ std::vector<std::uint8_t> linkHostedExecutable(
   dyn(kDtPltRelSz, relaPltSize);
   dyn(kDtPltRel, kDtRela);
   dyn(kDtJmprel, kBaseAddress + relaPltOff);
-  if (!gotSymbols.empty()) {
+  if (relaDynSize != 0) {
     dyn(kDtRela, kBaseAddress + relaDynOff);
     dyn(kDtRelaSz, relaDynSize);
     dyn(kDtRelaEnt, kRelaSize);
+  }
+  if (hasInitArray) {
+    dyn(kDtInitArray, kBaseAddress + initArrayOff);
+    dyn(kDtInitArraySz, initArraySize);
+  }
+  if (hasFiniArray) {
+    dyn(kDtFiniArray, kBaseAddress + finiArrayOff);
+    dyn(kDtFiniArraySz, finiArraySize);
   }
   dyn(kDtBindNow, 0);
   dyn(kDtFlags, kDfBindNow);
@@ -1635,6 +2008,13 @@ std::vector<std::uint8_t> linkRelocatable(
   std::uint64_t rodataSize = 0;
   std::uint64_t dataSize = 0;
   std::uint64_t bssSize = 0;
+  std::uint64_t initArraySize = 0;
+  std::uint64_t finiArraySize = 0;
+  std::uint64_t tdataSize = 0;
+  std::uint64_t tbssStart = 0;
+  std::uint64_t tbssSize = 0;
+  std::uint64_t tlsTdataAlign = 1;
+  std::uint64_t tlsTbssAlign = 1;
   for (ObjectFile& object : objects) {
     object.textOffset = alignUp(textSize, 16);
     textSize = object.textOffset + object.text.size();
@@ -1642,14 +2022,37 @@ std::vector<std::uint8_t> linkRelocatable(
     rodataSize = object.rodataOffset + object.rodata.size();
     object.dataOffset = alignUp(dataSize, 16);
     dataSize = object.dataOffset + object.data.size();
+    object.initArrayOffset = alignUp(initArraySize, 8);
+    initArraySize = object.initArrayOffset + object.initArray.size();
+    object.finiArrayOffset = alignUp(finiArraySize, 8);
+    finiArraySize = object.finiArrayOffset + object.finiArray.size();
     object.bssOffset = alignUp(bssSize, 8);
     bssSize = object.bssOffset + object.bssSize;
+    object.tdataOffset = alignUp(tdataSize, object.tdataAlign);
+    tdataSize = object.tdataOffset + object.tdata.size();
+    tlsTdataAlign = std::max(tlsTdataAlign, object.tdataAlign);
+    tlsTbssAlign = std::max(tlsTbssAlign, object.tbssAlign);
   }
+  tbssStart = alignUp(tdataSize, tlsTbssAlign);
+  // The symbols of the merged object carry offsets inside their own section, so
+  // the `.tbss` cursor starts at zero; where the section lands in the block is
+  // the second link's decision, derived the same way from `.tdata`'s size.
+  std::uint64_t tbssCursor = 0;
+  for (ObjectFile& object : objects) {
+    tbssCursor = alignUp(tbssCursor, object.tbssAlign);
+    object.tbssOffset = tbssCursor;
+    tbssCursor += object.tbssSize;
+  }
+  tbssSize = tbssCursor;
   buildDefinitions(objects);  // fills definitions, rejects duplicate globals
 
   const bool hasRodata = rodataSize != 0;
   const bool hasData = dataSize != 0;
   const bool hasBss = bssSize != 0;
+  const bool hasInitArray = initArraySize != 0;
+  const bool hasFiniArray = finiArraySize != 0;
+  const bool hasTdata = tdataSize != 0;
+  const bool hasTbss = tbssSize != 0;
 
   std::uint32_t sectionIndex = 1;
   const std::uint32_t textSection = sectionIndex++;
@@ -1657,8 +2060,16 @@ std::vector<std::uint8_t> linkRelocatable(
   if (hasRodata) rodataSection = sectionIndex++;
   std::uint32_t dataSection = 0;
   if (hasData) dataSection = sectionIndex++;
+  std::uint32_t initArraySection = 0;
+  if (hasInitArray) initArraySection = sectionIndex++;
+  std::uint32_t finiArraySection = 0;
+  if (hasFiniArray) finiArraySection = sectionIndex++;
   std::uint32_t bssSection = 0;
   if (hasBss) bssSection = sectionIndex++;
+  std::uint32_t tdataSection = 0;
+  if (hasTdata) tdataSection = sectionIndex++;
+  std::uint32_t tbssSection = 0;
+  if (hasTbss) tbssSection = sectionIndex++;
 
   const auto sectionIndexFor = [&](SectionKind kind) -> std::uint32_t {
     switch (kind) {
@@ -1666,6 +2077,14 @@ std::vector<std::uint8_t> linkRelocatable(
       case SectionKind::Rodata: return rodataSection;
       case SectionKind::Data: return dataSection;
       case SectionKind::Bss: return bssSection;
+      case SectionKind::InitArray:
+        return initArraySection;
+      case SectionKind::FiniArray:
+        return finiArraySection;
+      case SectionKind::Tdata:
+        return tdataSection;
+      case SectionKind::Tbss:
+        return tbssSection;
       default: return 0;
     }
   };
@@ -1685,9 +2104,9 @@ std::vector<std::uint8_t> linkRelocatable(
     symbolMap[i].assign(objects[i].symbols.size(), 0);
   }
 
-  const std::uint32_t firstLocal =
-      1 + 1 + (hasRodata ? 1u : 0u) + (hasData ? 1u : 0u) +
-      (hasBss ? 1u : 0u);
+  const std::uint32_t firstLocal = 1 + 1 + (hasRodata ? 1u : 0u) + (hasData ? 1u : 0u) +
+                                   (hasInitArray ? 1u : 0u) + (hasFiniArray ? 1u : 0u) +
+                                   (hasBss ? 1u : 0u) + (hasTdata ? 1u : 0u) + (hasTbss ? 1u : 0u);
 
   // Section symbols point at the output section with the same kind.
   for (std::size_t o = 0; o < objects.size(); ++o) {
@@ -1802,10 +2221,26 @@ std::vector<std::uint8_t> linkRelocatable(
         "", static_cast<std::uint8_t>((kStbLocal << 4) | kSttSection),
         static_cast<std::uint16_t>(dataSection), 0});
   }
+  if (hasInitArray) {
+    symbols.push_back(OutSymbol{"", static_cast<std::uint8_t>((kStbLocal << 4) | kSttSection),
+                                static_cast<std::uint16_t>(initArraySection), 0});
+  }
+  if (hasFiniArray) {
+    symbols.push_back(OutSymbol{"", static_cast<std::uint8_t>((kStbLocal << 4) | kSttSection),
+                                static_cast<std::uint16_t>(finiArraySection), 0});
+  }
   if (hasBss) {
     symbols.push_back(OutSymbol{
         "", static_cast<std::uint8_t>((kStbLocal << 4) | kSttSection),
         static_cast<std::uint16_t>(bssSection), 0});
+  }
+  if (hasTdata) {
+    symbols.push_back(OutSymbol{"", static_cast<std::uint8_t>((kStbLocal << 4) | kSttSection),
+                                static_cast<std::uint16_t>(tdataSection), 0});
+  }
+  if (hasTbss) {
+    symbols.push_back(OutSymbol{"", static_cast<std::uint8_t>((kStbLocal << 4) | kSttSection),
+                                static_cast<std::uint16_t>(tbssSection), 0});
   }
   symbols.insert(symbols.end(), locals.begin(), locals.end());
   symbols.insert(symbols.end(), globals.begin(), globals.end());
@@ -1819,6 +2254,9 @@ std::vector<std::uint8_t> linkRelocatable(
   std::vector<OutRela> textRelas;
   std::vector<OutRela> dataRelas;
   std::vector<OutRela> rodataRelas;
+  std::vector<OutRela> initArrayRelas;
+  std::vector<OutRela> finiArrayRelas;
+  std::vector<OutRela> tdataRelas;
   for (std::size_t o = 0; o < objects.size(); ++o) {
     const ObjectFile& object = objects[o];
     for (const Rela& rela : object.relas) {
@@ -1840,17 +2278,47 @@ std::vector<std::uint8_t> linkRelocatable(
         out.offset = object.textOffset + rela.sectionOffset + rela.offset;
       } else if (rela.section == SectionKind::Rodata) {
         out.offset = object.rodataOffset + rela.sectionOffset + rela.offset;
+      } else if (rela.section == SectionKind::InitArray) {
+        out.offset = object.initArrayOffset + rela.sectionOffset + rela.offset;
+      } else if (rela.section == SectionKind::FiniArray) {
+        out.offset = object.finiArrayOffset + rela.sectionOffset + rela.offset;
+      } else if (rela.section == SectionKind::Tdata) {
+        out.offset = object.tdataOffset + rela.sectionOffset + rela.offset;
       } else {
         out.offset = object.dataOffset + rela.sectionOffset + rela.offset;
       }
       if (symbol.name.empty()) {
-        out.addend +=
-            static_cast<std::int64_t>(object.sectionOffsets[symbol.shndx]);
+        std::uint64_t base = object.sectionOffsets[symbol.shndx];
+        const SectionKind kind = object.sectionKinds[symbol.shndx];
+        if (kind == SectionKind::Text) {
+          base += object.textOffset;
+        } else if (kind == SectionKind::Rodata) {
+          base += object.rodataOffset;
+        } else if (kind == SectionKind::Data) {
+          base += object.dataOffset;
+        } else if (kind == SectionKind::InitArray) {
+          base += object.initArrayOffset;
+        } else if (kind == SectionKind::FiniArray) {
+          base += object.finiArrayOffset;
+        } else if (kind == SectionKind::Tdata) {
+          base += object.tdataOffset;
+        } else if (kind == SectionKind::Tbss) {
+          base += object.tbssOffset;
+        } else if (kind == SectionKind::Bss) {
+          base += object.bssOffset;
+        }
+        out.addend += static_cast<std::int64_t>(base);
       }
       if (rela.section == SectionKind::Text) {
         textRelas.push_back(out);
       } else if (rela.section == SectionKind::Rodata) {
         rodataRelas.push_back(out);
+      } else if (rela.section == SectionKind::InitArray) {
+        initArrayRelas.push_back(out);
+      } else if (rela.section == SectionKind::FiniArray) {
+        finiArrayRelas.push_back(out);
+      } else if (rela.section == SectionKind::Tdata) {
+        tdataRelas.push_back(out);
       } else {
         dataRelas.push_back(out);
       }
@@ -1866,10 +2334,17 @@ std::vector<std::uint8_t> linkRelocatable(
   sectionNames.push_back(".text");
   if (hasRodata) sectionNames.push_back(".rodata");
   if (hasData) sectionNames.push_back(".data");
+  if (hasInitArray) sectionNames.push_back(".init_array");
+  if (hasFiniArray) sectionNames.push_back(".fini_array");
   if (hasBss) sectionNames.push_back(".bss");
+  if (hasTdata) sectionNames.push_back(".tdata");
+  if (hasTbss) sectionNames.push_back(".tbss");
   if (!textRelas.empty()) sectionNames.push_back(".rela.text");
   if (!dataRelas.empty()) sectionNames.push_back(".rela.data");
   if (!rodataRelas.empty()) sectionNames.push_back(".rela.rodata");
+  if (!initArrayRelas.empty()) sectionNames.push_back(".rela.init_array");
+  if (!finiArrayRelas.empty()) sectionNames.push_back(".rela.fini_array");
+  if (!tdataRelas.empty()) sectionNames.push_back(".rela.tdata");
   sectionNames.push_back(".symtab");
   sectionNames.push_back(".strtab");
   sectionNames.push_back(".shstrtab");
@@ -1892,9 +2367,27 @@ std::vector<std::uint8_t> linkRelocatable(
     offset += dataSize;
     offset = alignUp(offset, 16);
   }
+  std::uint64_t initArrayOff = 0;
+  if (hasInitArray) {
+    initArrayOff = offset;
+    offset += initArraySize;
+    offset = alignUp(offset, 8);
+  }
+  std::uint64_t finiArrayOff = 0;
+  if (hasFiniArray) {
+    finiArrayOff = offset;
+    offset += finiArraySize;
+    offset = alignUp(offset, 8);
+  }
   std::uint64_t bssOff = 0;
   if (hasBss) {
     bssOff = offset;
+    offset = alignUp(offset, 8);
+  }
+  std::uint64_t tdataOff = 0;
+  if (hasTdata) {
+    tdataOff = offset;
+    offset += tdataSize;
     offset = alignUp(offset, 8);
   }
   std::uint64_t relaTextOff = 0;
@@ -1915,6 +2408,24 @@ std::vector<std::uint8_t> linkRelocatable(
     offset += rodataRelas.size() * kRelaSize;
     offset = alignUp(offset, 8);
   }
+  std::uint64_t relaInitArrayOff = 0;
+  if (!initArrayRelas.empty()) {
+    relaInitArrayOff = offset;
+    offset += initArrayRelas.size() * kRelaSize;
+    offset = alignUp(offset, 8);
+  }
+  std::uint64_t relaFiniArrayOff = 0;
+  if (!finiArrayRelas.empty()) {
+    relaFiniArrayOff = offset;
+    offset += finiArrayRelas.size() * kRelaSize;
+    offset = alignUp(offset, 8);
+  }
+  std::uint64_t relaTdataOff = 0;
+  if (!tdataRelas.empty()) {
+    relaTdataOff = offset;
+    offset += tdataRelas.size() * kRelaSize;
+    offset = alignUp(offset, 8);
+  }
   const std::uint64_t symtabOff = offset;
   offset += symbols.size() * kSymSize;
   offset = alignUp(offset, 8);
@@ -1932,12 +2443,21 @@ std::vector<std::uint8_t> linkRelocatable(
   if (!dataRelas.empty()) relaDataSection = sectionIndex++;
   std::uint32_t relaRodataSection = 0;
   if (!rodataRelas.empty()) relaRodataSection = sectionIndex++;
+  std::uint32_t relaInitArraySection = 0;
+  if (!initArrayRelas.empty()) relaInitArraySection = sectionIndex++;
+  std::uint32_t relaFiniArraySection = 0;
+  if (!finiArrayRelas.empty()) relaFiniArraySection = sectionIndex++;
+  std::uint32_t relaTdataSection = 0;
+  if (!tdataRelas.empty()) relaTdataSection = sectionIndex++;
   const std::uint32_t symtabSection = sectionIndex++;
   const std::uint32_t strtabSection = sectionIndex++;
   const std::uint32_t shstrSection = sectionIndex++;
   (void)relaTextSection;
   (void)relaDataSection;
   (void)relaRodataSection;
+  (void)relaInitArraySection;
+  (void)relaFiniArraySection;
+  (void)relaTdataSection;
 
   std::vector<std::uint8_t> out(fileSize, 0);
   put8(out, 0, 0x7F);
@@ -1975,6 +2495,18 @@ std::vector<std::uint8_t> linkRelocatable(
       std::memcpy(out.data() + dataOff + object.dataOffset, object.data.data(),
                   object.data.size());
     }
+    if (hasInitArray && !object.initArray.empty()) {
+      std::memcpy(out.data() + initArrayOff + object.initArrayOffset, object.initArray.data(),
+                  object.initArray.size());
+    }
+    if (hasFiniArray && !object.finiArray.empty()) {
+      std::memcpy(out.data() + finiArrayOff + object.finiArrayOffset, object.finiArray.data(),
+                  object.finiArray.size());
+    }
+    if (hasTdata && !object.tdata.empty()) {
+      std::memcpy(out.data() + tdataOff + object.tdataOffset, object.tdata.data(),
+                  object.tdata.size());
+    }
   }
   const auto writeRelas = [&](const std::vector<OutRela>& list,
                               std::uint64_t sectionOffset) {
@@ -1989,6 +2521,9 @@ std::vector<std::uint8_t> linkRelocatable(
   writeRelas(textRelas, relaTextOff);
   writeRelas(dataRelas, relaDataOff);
   writeRelas(rodataRelas, relaRodataOff);
+  writeRelas(initArrayRelas, relaInitArrayOff);
+  writeRelas(finiArrayRelas, relaFiniArrayOff);
+  writeRelas(tdataRelas, relaTdataOff);
   for (std::size_t i = 0; i < symbols.size(); ++i) {
     const std::uint64_t base = symtabOff + i * kSymSize;
     const std::uint32_t nameOffset =
@@ -2026,9 +2561,25 @@ std::vector<std::uint8_t> linkRelocatable(
     headers.push_back({".data", kShtProgbits, kShfAlloc | kShfWrite, dataOff,
                        dataSize, 0, 0, 16, 0});
   }
+  if (hasInitArray) {
+    headers.push_back({".init_array", kShtInitArray, kShfAlloc | kShfWrite, initArrayOff,
+                       initArraySize, 0, 0, 8, 8});
+  }
+  if (hasFiniArray) {
+    headers.push_back({".fini_array", kShtFiniArray, kShfAlloc | kShfWrite, finiArrayOff,
+                       finiArraySize, 0, 0, 8, 8});
+  }
   if (hasBss) {
     headers.push_back({".bss", kShtNobits, kShfAlloc | kShfWrite, bssOff, bssSize,
                        0, 0, 8, 0});
+  }
+  if (hasTdata) {
+    headers.push_back({".tdata", kShtProgbits, kShfAlloc | kShfWrite | kShfTls, tdataOff, tdataSize,
+                       0, 0, tlsTdataAlign, 0});
+  }
+  if (hasTbss) {
+    headers.push_back({".tbss", kShtNobits, kShfAlloc | kShfWrite | kShfTls, tdataOff + tbssStart,
+                       tbssSize, 0, 0, tlsTbssAlign, 0});
   }
   if (!textRelas.empty()) {
     headers.push_back({".rela.text", kShtRela, 0, relaTextOff,
@@ -2044,6 +2595,20 @@ std::vector<std::uint8_t> linkRelocatable(
     headers.push_back({".rela.rodata", kShtRela, 0, relaRodataOff,
                        rodataRelas.size() * kRelaSize, symtabSection,
                        rodataSection, 8, kRelaSize});
+  }
+  if (!initArrayRelas.empty()) {
+    headers.push_back({".rela.init_array", kShtRela, 0, relaInitArrayOff,
+                       initArrayRelas.size() * kRelaSize, symtabSection, initArraySection, 8,
+                       kRelaSize});
+  }
+  if (!finiArrayRelas.empty()) {
+    headers.push_back({".rela.fini_array", kShtRela, 0, relaFiniArrayOff,
+                       finiArrayRelas.size() * kRelaSize, symtabSection, finiArraySection, 8,
+                       kRelaSize});
+  }
+  if (!tdataRelas.empty()) {
+    headers.push_back({".rela.tdata", kShtRela, 0, relaTdataOff, tdataRelas.size() * kRelaSize,
+                       symtabSection, tdataSection, 8, kRelaSize});
   }
   headers.push_back({".symtab", kShtSymtab, 0, symtabOff,
                      symbols.size() * kSymSize, strtabSection,
