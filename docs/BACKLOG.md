@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 8 | 8 | 1 | 56 | 17 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 8 | 9 | 2 | 56 | 19 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 2 | 5 | 2 | 7 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
 | 20 | Tooling and project | 0 | 0 | 5 | 1 | 34 | 6 |
-| | **Total** | **0** | **9** | **28** | **15** | **231** | **52** |
+| | **Total** | **0** | **9** | **29** | **16** | **231** | **54** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1838,6 +1838,43 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     a different shape: the crash report above puts its fault at address 0 with
     the global base zeroed, so it is not the read this item describes and the
     arena checker below will not find it.
+
+75. **[P2] The arm64 backend does not bind `random`/`seed`.** Every other
+    `Core` builtin is seeded (`tests/check_builtin_catalogue.cmake` reads the
+    names out of `src/frontend/native/arm64_lower.cpp` and lists this pair as
+    the only exception), so a program that draws a random number builds on the
+    VM, on x86-64 and on WebAssembly and is refused on arm64 with "global
+    'random' is read but never assigned" -- the message a typo gets. The state
+    cannot be a hidden word like `clock`'s origin: `mt19937_64` is 312 words
+    (2504 bytes), so it needs an arena block allocated when the state is first
+    used plus the index, published through globals the way x86-64's
+    `kAotRandomStateGlobal` does it (`src/frontend/native/lower.cpp`, PHASE
+    7c.5b.6). The stream has to match the VM's, and
+    `tests/native_build_random.oskl` already compares the two line for line, so
+    the slice is: port `emitRandomBuiltin`/the `seed` half to the arm64 encoder
+    (`mul` gives the low 64 bits the seeding loop and the tempering need),
+    reserve the state global only when the chunk reads one of the two names so
+    every other image keeps its bytes, and register the fixture for
+    `aarch64-linux-aapcs64` under `qemu-aarch64`. Unblocked by that port; the
+    reference implementation and its comments are the x86-64 one, and the
+    catalogue check stops accepting the exception once the names are seeded.
+
+76. **[P3] A `pcall`-caught arity failure loses the argument count on arm64.**
+    The uncaught path is right -- `clock(1)` reports `clock() expects 0
+    arguments, got 1`, the VM's sentence with the VM's position prefix -- but
+    `pcall(() => clock(1)).error` is `clock() expects 0 arguments`, because the
+    arm64 arity body hands the handler record the *prefix* (`emitArityFail`
+    stores `msg`/`len` before `emitPcallCatch`) and writes `, got N` to stderr
+    only on the path that never returns. x86-64 and the VM keep the tail through
+    `pcall` (`native_build_builtin_arity` asserts on the text, and it is why
+    that fixture exists). The fix is local: on the catch path build the full
+    text -- `strFromBuf(msg, len)`, then `concat` with `, got ` and the decimal
+    from `intStr` -- keep it in the record, and restore the prefix registers for
+    the uncaught path; the runtime bodies it needs (`rt.strFromBuf`, `rt.intStr`,
+    `rt.concat`) are already emitted for other builtins. Unblocked by that
+    change plus a line in `tests/native_build_arm64.oskl` (or a VM-parity arm64
+    fixture) that drives an arity failure through `pcall`, which is what the
+    exception list in the catalogue check would otherwise hide.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 

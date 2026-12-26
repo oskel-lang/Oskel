@@ -94,6 +94,26 @@ may change between minor versions.
   `std.strings`' Unicode White_Space.
 
 ### Fixed
+- **The arm64 image answers the host builtins it used to refuse.** `arch()`,
+  `memSize()`, `clock()`, `exit()`, `write()`, `eprint()` and `input()` were
+  read as never-assigned globals by the arm64 lowering, so a program that used
+  one built everywhere except on that destination -- and the message it got was
+  the one a typo gets. Each one is a body seeded only for a program that reads
+  the name, in the shape the x86-64 backend already emits: `arch` reports the
+  destination's machine name, `memSize` reads the physical memory (`sysctl
+  hw.memsize` on macOS, `/proc/meminfo` on Linux), `clock` is
+  `clock_gettime(CLOCK_MONOTONIC)` minus the reading `main` captured at entry,
+  `exit` carries the code and stops the chunk, `write`/`eprint` walk their
+  arguments through `str` the way `print` does, and `input` writes its prompt
+  and then reads one line with `read(2)`, answering `nil` at the end of the
+  input and the bytes it read for a partial line. `clock(1)`, `input(1, 2)` and
+  the rest report the VM's argument-count sentence, the fixture asserts the six
+  against the VM under `qemu-aarch64` (`oskel.build_arm64_linux`,
+  `oskel.build_arm64_linux_input`), and
+  `tests/check_builtin_catalogue.cmake` now reads the arm64 names out of the
+  lowering and fails on the ones the backend does not seed, so this gap cannot
+  grow back silently. `random`/`seed` stay open (BACKLOG §6 item 75) and so does
+  the `pcall`-caught arity tail (item 76).
 - **The macOS page-engine branch compiles again, and a Linux job can see it.**
   The WKWebView `file` branch called `stringByDeletingLastPathComponent` through
   the two-argument message send (`id_id`) although the selector takes none, so

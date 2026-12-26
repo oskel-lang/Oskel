@@ -521,8 +521,13 @@ what is not true rather than reporting it as a caveat:
   and freestanding rejection loops read their names from
   `namesOf<Family>()`, and `tests/check_builtin_catalogue.cmake` (CTest
   `builtin_catalogue`) verifies that the VM and the x86-64 backend implement
-  every name and the WebAssembly backend exactly `Core` + `Files` -- and that no
-  engine has a name the table does not declare.
+  every name, the WebAssembly backend exactly `Core` + `Files` and the arm64
+  backend `Core` + `Errno` except the pair its exception list names -- and that
+  no engine has a name the table does not declare. The arm64 names are read out
+  of the `plan.<x>Slot = slotFor("<name>")` lines of
+  `src/frontend/native/arm64_lower.cpp` plus its `kMathNames` table, so seeding
+  a builtin in the lowering is what puts it on the list; an exception that stops
+  being one fails the suite, the same discipline the VM-only list follows.
 - **The runtime's text has one owner: `include/native/messages.h`.** A runtime
   error is observable through `pcall`, so the three engines must word the same
   failure identically -- and the AOT wording must start with the VM's. The
@@ -2456,9 +2461,15 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   which truncated every `map`/`reduce` whose callback built a string (the loop
   state was overwritten), so it now saves the pair. `sort`/`sorted`/`sum` are
   lowered like every other method (§6 items 50 and 56, closed), as are the
-  type-tagged map *method* keys; what remains is the struct/callback/variadic
-  half of the extern thunk (item 30) and the quadratic bulk-string rendering
-  (item 70); the `-r` merge itself works -- `linkRelocatableMachO` re-emits
+  type-tagged map *method* keys. The `Core` builtin catalogue is bound too,
+  including `arch`, `memSize`, `clock`, `exit`, `write`, `eprint` and `input`
+  (the last one over a `read(2)` line reader, so a line arrives without its
+  newline and a partial line before the end of the input is the answer);
+  `random`/`seed` are the pair still missing (§6 item 75), and a `pcall`-caught
+  arity failure loses the `, got N` tail (§6 item 76). What remains of the
+  larger surface is the struct/callback/variadic half of the extern thunk
+  (item 30) and the quadratic bulk-string rendering (item 70); the `-r` merge
+  itself works -- `linkRelocatableMachO` re-emits
   each relocation with the type, the pcrel bit and the length the input
   carried, so a `BRANCH26`, a `PAGE21`/`PAGEOFF12` pair or an `UNSIGNED` word
   survives unchanged, and `testArm64Relocatable` links a merged object into an

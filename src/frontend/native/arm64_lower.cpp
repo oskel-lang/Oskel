@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "native/arm64.h"
+#include "native/builtin_catalogue.h"
 #include "native/lower.h"
 #include "native/messages.h"
 #include "native/value.h"
@@ -247,6 +248,24 @@ struct Runtime {
   Encoder::Label platformBody;    // platform() builtin body
   Encoder::Label platformText;    // the target's OS name
   Message platformArity;          // "platform() expects 0 arguments"
+  Encoder::Label archBody;        // arch() builtin body
+  Encoder::Label archText;        // the target's architecture name
+  Message archArity;              // "arch() expects 0 arguments"
+  Encoder::Label memSizeBody;     // memSize() builtin body
+  Message memSizeName;            // "hw.memsize" for macOS's sysctlbyname
+  Message memSizeArity;           // "memSize() expects 0 arguments"
+  Encoder::Label clockBody;       // clock() builtin body
+  Encoder::Label monotonic;       // double oskel_monotonic(void)
+  int clockId = 1;                // CLOCK_MONOTONIC: 1 on Linux, 6 on macOS
+  Message clockArity;             // "clock() expects 0 arguments"
+  Encoder::Label inputBody;       // input() builtin body
+  Encoder::Label readLine;        // long oskel_read_line(char* buf, long cap)
+  Message inputArity;             // "input() expects between 0 and 1 arguments"
+  Encoder::Label exitBody;        // exit([code]) builtin body
+  Message exitArity;              // "exit() expects between 0 and 1 arguments"
+  Message exitType;               // "exit() expects an integer argument, got '"
+  Encoder::Label writeBody;       // write(...) builtin body
+  Encoder::Label eprintBody;      // eprint(...) builtin body
   Encoder::Label cErrnoBody;      // cErrno() builtin body
   Message cErrnoArity;
   Encoder::Label cSetErrnoBody;  // cSetErrno(code) builtin body
@@ -709,6 +728,15 @@ struct GlobalPlan {
   int argsSlot = -1;
   int timeSlot = -1;
   int platformSlot = -1;
+  int archSlot = -1;
+  int memSizeSlot = -1;
+  int clockSlot = -1;
+  int inputSlot = -1;
+  int exitSlot = -1;
+  int writeSlot = -1;
+  int eprintSlot = -1;
+  // The monotonic reading `clock()` subtracts from, captured at entry.
+  int clockOriginSlot = -1;
   int cErrnoSlot = -1;
   int cSetErrnoSlot = -1;
   // The raw `(argc, argv)` `main` received, reserved only when `args` is read.
@@ -14046,6 +14074,20 @@ void collectGlobalsWalk(const Bytecode& proto, GlobalPlan& plan) {
       plan.timeSlot = slotFor("time");
     else if (name == "platform")
       plan.platformSlot = slotFor("platform");
+    else if (name == "arch")
+      plan.archSlot = slotFor("arch");
+    else if (name == "memSize")
+      plan.memSizeSlot = slotFor("memSize");
+    else if (name == "clock")
+      plan.clockSlot = slotFor("clock");
+    else if (name == "input")
+      plan.inputSlot = slotFor("input");
+    else if (name == "exit")
+      plan.exitSlot = slotFor("exit");
+    else if (name == "write")
+      plan.writeSlot = slotFor("write");
+    else if (name == "eprint")
+      plan.eprintSlot = slotFor("eprint");
     else if (name == "cErrno")
       plan.cErrnoSlot = slotFor("cErrno");
     else if (name == "cSetErrno")
@@ -14109,9 +14151,16 @@ void checkGlobalsWalk(const Bytecode& proto, const GlobalPlan& plan) {
   for (const Instruction& ins : proto.code) {
     if (ins.op != OpCode::GETGLOBAL) continue;
     const std::string& name = nameOf(proto, ins.b);
-    if (plan.slot.find(name) == plan.slot.end()) {
-      throw LoweringError("arm64: undefined variable '" + name + "'");
+    if (plan.slot.find(name) != plan.slot.end()) continue;
+    // A name the builtin catalogue declares is a builtin the language defines,
+    // so its absence from the plan is a gap in this backend -- never the
+    // "undefined variable" that a typo produces, which is why the two are
+    // separate messages. `tests/check_builtin_catalogue.cmake` reads this
+    // backend's plan and fails when a catalogued name lands in neither place.
+    if (native::builtins::find(name) != nullptr) {
+      throw LoweringError("arm64: " + name + "() is a builtin this backend does not lower yet");
     }
+    throw LoweringError("arm64: undefined variable '" + name + "'");
   }
   for (const auto& child : proto.children) checkGlobalsWalk(*child, plan);
 }
@@ -14623,6 +14672,300 @@ void emitPlatformBuiltin(Encoder& e, const Runtime& rt) {
   emitArityFailCall(e, rt.arityFail, rt.platformArity);
 }
 
+// `arch()`: the destination's architecture name, a compile-time constant. The
+// VM answers `hostArchName()`, which spells an Apple Silicon host `aarch64`,
+// and `native::archName(Arch::Aarch64)` spells the target the same way, so an
+// image and the VM on the machine that runs it agree. ("arm64" is the CLI's
+// target spelling, not this one.)
+void emitArchBuiltin(Encoder& e, const Runtime& rt) {
+  Encoder::Label failArity = e.newLabel();
+  e.bind(rt.archBody);
+  emitBuiltinPrologue(e);
+  e.cbnz(1, failArity);
+  e.movz(0, static_cast<std::uint16_t>(kTagStr));
+  e.adrLong(1, rt.archText);
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, rt.archArity);
+}
+
+// `memSize()`: the machine's physical memory in bytes, which every destination's
+// C library can report -- `sysctlbyname("hw.memsize")` on macOS and
+// `sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGESIZE)` on Linux. One restriction
+// applies: a libc entry point takes its arguments in the Microsoft registers on
+// Windows, but arm64 is hosted on Linux and macOS only, where the AAPCS64
+// registers are the C ones.
+struct MemSizeCalls {
+  std::size_t first = 0;
+  std::size_t second = 0;  // Linux asks twice; macOS once
+};
+
+MemSizeCalls emitMemSizeBuiltin(Encoder& e, const Runtime& rt, bool macos) {
+  // glibc's `_SC_PHYS_PAGES` and `_SC_PAGESIZE`, which is what a cross-built
+  // arm64 Linux image links against.
+  constexpr std::uint32_t kScPhysPages = 85;
+  constexpr std::uint32_t kScPageSize = 30;
+  Encoder::Label failArity = e.newLabel();
+  MemSizeCalls calls;
+  e.bind(rt.memSizeBody);
+  emitBuiltinPrologue(e);
+  e.cbnz(1, failArity);
+  if (macos) {
+    // int sysctlbyname(const char* name, void* oldp, size_t* oldlenp,
+    //                  void* newp, size_t newlen)
+    e.adrLong(0, rt.memSizeName.label);
+    e.addImm(1, 31, 0);   // &value
+    e.addImm(2, 31, 16);  // &size, which the call overwrites
+    e.movImm64(9, 8);
+    e.strUoff(9, 31, 16);
+    e.movz(3, 0);
+    e.movz(4, 0);
+    calls.first = e.blExternal();
+    e.ldrUoff(1, 31, 0);
+  } else {
+    e.movz(0, kScPhysPages);
+    calls.first = e.blExternal();
+    e.movReg(19, 0);
+    e.movz(0, kScPageSize);
+    calls.second = e.blExternal();
+    e.mul(1, 19, 0);
+  }
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, rt.memSizeArity);
+  return calls;
+}
+
+// `double oskel_monotonic(void)`: seconds on the monotonic clock, in d0. Only
+// the clock's id is per destination -- CLOCK_MONOTONIC is 1 on Linux and 6 on
+// macOS -- so the reading is the same quantity on both. The sum is split
+// (`sec + nsec / 1e9`) rather than scaled once, because `sec * 1e9` in an
+// integer loses the nanoseconds on any machine that has been up for a while.
+std::size_t emitMonotonic(Encoder& e, const Runtime& rt) {
+  constexpr std::uint64_t kOneBillionBits = 0x41CDCD6500000000u;  // 1e9 as a binary64
+  e.bind(rt.monotonic);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.subImm(31, 31, 32);  // struct timespec is 16 bytes; the frame keeps 16-byte alignment
+  e.movz(0, static_cast<std::uint16_t>(rt.clockId));
+  e.addImm(1, 31, 0);
+  const std::size_t call = e.blExternal();
+  e.ldrUoff(9, 31, 0);   // tv_sec
+  e.ldrUoff(10, 31, 8);  // tv_nsec
+  e.addImm(31, 31, 32);
+  e.ldpPost(29, 30, 31, 2);
+  e.scvtf(0, 9);
+  e.scvtf(1, 10);
+  e.movImm64(11, kOneBillionBits);
+  e.fmovToFp(2, 11);
+  e.fdiv(1, 1, 2);
+  e.fadd(0, 0, 1);
+  e.ret();
+  return call;
+}
+
+// `long oskel_read_line(char* buf, long cap)`: one line of standard input
+// without its newline, or -1 at the end of the input. A partial line at the end
+// answers the bytes it read, which is what the VM's `input()` does.
+std::size_t emitReadLine(Encoder& e, const Runtime& rt) {
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label finish = e.newLabel();
+  Encoder::Label eof = e.newLabel();
+  Encoder::Label exit = e.newLabel();
+  e.bind(rt.readLine);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);  // start, end
+  e.stpPre(21, 22, 31, -2);  // the cursor, and the saved globals base
+  e.movReg(19, 0);
+  e.addReg(20, 0, 1);
+  e.movReg(21, 0);
+  e.bind(loop);
+  e.cmpReg(21, 20);
+  e.bCond(Encoder::Cs, finish);  // the buffer is full; the rest stays for the next call
+  e.movz(0, 0);  // fd 0
+  e.movReg(1, 21);
+  e.movz(2, 1);
+  const std::size_t readCall = e.blExternal();
+  e.cmpImm(0, 1);
+  e.bCond(Encoder::Ne, eof);  // 0 or an error is the end of the input
+  e.ldrb(9, 21, 0);
+  e.cmpImm(9, 10);  // the newline, which the answer does not carry
+  e.bCond(Encoder::Eq, finish);
+  e.addImm(21, 21, 1);
+  e.b(loop);
+  e.bind(eof);
+  e.cmpReg(21, 19);
+  e.bCond(Encoder::Ne, finish);  // a partial line before the end
+  e.movn(0, 0);
+  e.b(exit);
+  e.bind(finish);
+  e.subReg(0, 21, 19);
+  e.bind(exit);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  return readCall;
+}
+
+// `input([prompt])`: the prompt through `str`, then one line of standard input
+// as a string, or `nil` at the end of it.
+void emitInputBuiltin(Encoder& e, const Runtime& rt) {
+  constexpr std::uint32_t kBufferBytes = 240;
+  Encoder::Label arityOk = e.newLabel();
+  Encoder::Label noPrompt = e.newLabel();
+  Encoder::Label eof = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(rt.inputBody);
+  emitBuiltinPrologue(e);
+  e.subImm(31, 31, 256);  // the line buffer, above the prologue's scratch slots
+  e.cmpImm(1, 1);
+  e.bCond(Encoder::Le, arityOk);
+  emitArityFailCall(e, rt.arityFail, rt.inputArity);
+  e.bind(arityOk);
+  e.cbz(1, noPrompt);
+  // The prompt is `str(args[0])`, the same rendering the VM writes. The
+  // argument window grows up from the pointer, so `args[0]` is at offset 0.
+  e.ldrUoff(10, 0, 0);
+  e.ldrUoff(11, 0, 8);
+  e.strUoff(10, 31, 0);
+  e.strUoff(11, 31, 8);
+  e.addImm(0, 31, 0);
+  e.movz(1, 1);
+  e.bl(rt.toStr);  // x1 = the AotString `str` answered
+  e.ldrUoff(2, 1, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.addImm(1, 1, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.movz(0, 1);  // stdout, written straight away like the VM's prompt
+  e.bl(rt.write);
+  e.bind(noPrompt);
+  e.addImm(0, 31, 16);
+  e.movImm64(1, kBufferBytes);
+  e.bl(rt.readLine);
+  e.movReg(19, 0);
+  e.cmpImm(0, 0);
+  e.bCond(Encoder::Lt, eof);
+  e.addImm(0, 31, 16);
+  e.movReg(1, 19);
+  e.bl(rt.strFromBuf);  // x0 = AotString*
+  e.movReg(1, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagStr));
+  e.b(done);
+  e.bind(eof);
+  e.movz(0, static_cast<std::uint16_t>(kTagNil));
+  e.movz(1, 0);
+  e.bind(done);
+  e.addImm(31, 31, 256);
+  emitBuiltinEpilogue(e);
+}
+
+// `clock()`: the monotonic reading minus the one `main` captured before the
+// chunk ran, so it answers elapsed seconds like the VM's `steady_clock` delta.
+void emitClockBuiltin(Encoder& e, const Runtime& rt, int originSlot) {
+  Encoder::Label failArity = e.newLabel();
+  e.bind(rt.clockBody);
+  emitBuiltinPrologue(e);
+  e.cbnz(1, failArity);
+  e.bl(rt.monotonic);
+  e.ldrUoff(9, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * originSlot + kSlotPayload));
+  e.fmovToFp(1, 9);
+  e.fsub(0, 0, 1);
+  e.fmovFromFp(1, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagDouble));
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, rt.clockArity);
+}
+
+// `exit([code])`: the C library's `exit`, which ends the process with the code
+// and runs the handlers a hosted program may have installed. The argument count
+// is checked before the argument is read, and a non-integer code is the VM's
+// own sentence.
+std::size_t emitExitBuiltin(Encoder& e, const Runtime& rt) {
+  Encoder::Label failArity = e.newLabel();
+  Encoder::Label failType = e.newLabel();
+  Encoder::Label haveCode = e.newLabel();
+  e.bind(rt.exitBody);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);  // args
+  e.movReg(20, 1);  // argc
+  e.cmpImm(20, 1);
+  e.bCond(Encoder::Hi, failArity);  // more than one argument
+  e.movz(21, 0);                    // the default code
+  e.cbz(20, haveCode);
+  e.ldrUoff(9, 19, 0);
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, failType);
+  e.ldrUoff(21, 19, 8);
+  e.bind(haveCode);
+  e.movReg(0, 21);
+  const std::size_t call = e.blExternal();
+  e.movz(0, static_cast<std::uint16_t>(kTagNil));
+  e.movz(1, 0);
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, rt.exitArity);
+  e.bind(failType);
+  e.ldrUoff(0, 19, 0);
+  e.ldrUoff(1, 19, 8);
+  emitTypeFail(e, rt, 0, 1, rt.exitType, kGlobalsBase);
+  return call;
+}
+
+// `write(...)`/`eprint(...)`: every argument rendered through `str` and
+// separated by one space, to `fd` -- stdout for `write`, stderr for `eprint`,
+// which also ends the line. Both are variadic in the VM and neither checks its
+// count, so `write()` writes nothing rather than failing. The window of one
+// argument is built on the frame the prologue reserved; `str` and the writer
+// both preserve x19-x28, so the loop's state survives its own calls.
+void emitWriteBuiltin(Encoder& e, const Runtime& rt, Encoder::Label body, int fd,
+                      const Message& space, const Message& newline, bool newlineAtEnd) {
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  Encoder::Label noSpace = e.newLabel();
+  e.bind(body);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);  // args
+  e.movReg(20, 1);  // argc
+  e.movz(21, 0);    // index
+  e.bind(loop);
+  e.cmpReg(21, 20);
+  e.bCond(Encoder::Ge, done);
+  e.cbz(21, noSpace);
+  e.movz(0, static_cast<std::uint16_t>(fd));
+  e.adrLong(1, space.label);
+  e.movImm64(2, space.text.size());
+  e.bl(rt.write);
+  e.bind(noSpace);
+  e.lslImm(9, 21, 4);
+  e.addReg(9, 19, 9);
+  e.ldrUoff(10, 9, 0);
+  e.strUoff(10, 31, 0);
+  e.ldrUoff(10, 9, 8);
+  e.strUoff(10, 31, 8);
+  e.addImm(0, 31, 0);  // mov x0, sp (movReg would name xzr)
+  e.movz(1, 1);
+  e.bl(rt.toStr);
+  e.movReg(9, 1);  // the AotString `str` answered
+  e.ldrUoff(2, 9, static_cast<std::uint32_t>(kAotStringLengthOffset));
+  e.addImm(1, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.movz(0, static_cast<std::uint16_t>(fd));
+  e.bl(rt.write);
+  e.addImm(21, 21, 1);
+  e.b(loop);
+  e.bind(done);
+  if (newlineAtEnd) {
+    e.movz(0, static_cast<std::uint16_t>(fd));
+    e.adrLong(1, newline.label);
+    e.movImm64(2, newline.text.size());
+    e.bl(rt.write);
+  }
+  e.movz(0, static_cast<std::uint16_t>(kTagNil));
+  e.movz(1, 0);
+  emitBuiltinEpilogue(e);
+}
+
 // `cErrno()`: the C library's error slot, read through its accessor. The
 // offset is returned for the image's `ExternalRef`.
 std::size_t emitCErrnoBuiltin(Encoder& e, const Runtime& rt) {
@@ -14735,6 +15078,12 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
     if (globals.argsSlot >= 0) ++closures;
     if (globals.timeSlot >= 0) ++closures;
     if (globals.platformSlot >= 0) ++closures;
+    if (globals.archSlot >= 0) ++closures;
+    if (globals.memSizeSlot >= 0) ++closures;
+    if (globals.clockSlot >= 0) ++closures;
+    if (globals.exitSlot >= 0) ++closures;
+    if (globals.writeSlot >= 0) ++closures;
+    if (globals.eprintSlot >= 0) ++closures;
     if (globals.cErrnoSlot >= 0) ++closures;
     if (globals.cSetErrnoSlot >= 0) ++closures;
 
@@ -14755,6 +15104,14 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
       e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * i));
       e.movz(10, 0);
       e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * i + kSlotPayload));
+    }
+    // `clock()` answers elapsed time, so the reading it subtracts is taken here,
+    // before the chunk runs -- the VM's `steady_clock` origin is the process's.
+    if (globals.clockOriginSlot >= 0) {
+      e.bl(rt.monotonic);
+      e.fmovFromFp(9, 0);
+      e.strUoff(9, kGlobalsBase,
+                static_cast<std::uint32_t>(kSlotSize * globals.clockOriginSlot + kSlotPayload));
     }
     int closureIndex = 0;
     const auto seed = [&](int slot, Encoder::Label body) {
@@ -14810,6 +15167,13 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
     if (globals.argsSlot >= 0) seed(globals.argsSlot, rt.argsBody);
     if (globals.timeSlot >= 0) seed(globals.timeSlot, rt.timeBody);
     if (globals.platformSlot >= 0) seed(globals.platformSlot, rt.platformBody);
+    if (globals.archSlot >= 0) seed(globals.archSlot, rt.archBody);
+    if (globals.memSizeSlot >= 0) seed(globals.memSizeSlot, rt.memSizeBody);
+    if (globals.clockSlot >= 0) seed(globals.clockSlot, rt.clockBody);
+    if (globals.inputSlot >= 0) seed(globals.inputSlot, rt.inputBody);
+    if (globals.exitSlot >= 0) seed(globals.exitSlot, rt.exitBody);
+    if (globals.writeSlot >= 0) seed(globals.writeSlot, rt.writeBody);
+    if (globals.eprintSlot >= 0) seed(globals.eprintSlot, rt.eprintBody);
     if (globals.cErrnoSlot >= 0) seed(globals.cErrnoSlot, rt.cErrnoBody);
     if (globals.cSetErrnoSlot >= 0) seed(globals.cSetErrnoSlot, rt.cSetErrnoBody);
 
@@ -14987,6 +15351,9 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
     globals.argsArgcSlot = globals.count++;
     globals.argsArgvSlot = globals.count++;
   }
+  // `clock()`'s origin: one hidden slot, reserved only when the program reads
+  // the name, so every other image keeps its table and its bytes.
+  if (globals.clockSlot >= 0) globals.clockOriginSlot = globals.count++;
   if (globals.count > kMaxFileRegisters + 1) {
     throw LoweringError("arm64: too many globals for the table");
   }
@@ -14994,6 +15361,8 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   Encoder e;
   Runtime rt;
   rt.errnoAccessor = targetPlatform == "macos" ? "__error" : "__errno_location";
+  // CLOCK_MONOTONIC: a different number in each C library, the same clock.
+  rt.clockId = targetPlatform == "macos" ? 6 : 1;
   rt.write = e.newLabel();
   rt.exit = e.newLabel();
   rt.fail = e.newLabel();
@@ -15043,6 +15412,15 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   rt.argsFrom = e.newLabel();
   rt.timeBody = e.newLabel();
   rt.platformBody = e.newLabel();
+  rt.archBody = e.newLabel();
+  rt.memSizeBody = e.newLabel();
+  rt.clockBody = e.newLabel();
+  rt.monotonic = e.newLabel();
+  rt.inputBody = e.newLabel();
+  rt.readLine = e.newLabel();
+  rt.exitBody = e.newLabel();
+  rt.writeBody = e.newLabel();
+  rt.eprintBody = e.newLabel();
   rt.cErrnoBody = e.newLabel();
   rt.cSetErrnoBody = e.newLabel();
   rt.doubleBitsBody = e.newLabel();
@@ -15135,13 +15513,13 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   rt.concatExpectsArray = addMessage(e, blobs, "concat() expects an array");
   rt.mergeExpectsMap = addMessage(e, blobs, "merge() expects a map");
   rt.reduceEmpty = addMessage(e, blobs, "reduce() of an empty array needs an initial value");
-  rt.mapCallbackPrefix = addMessage(e, blobs, "map() must be a function, got '");
-  rt.filterCallbackPrefix = addMessage(e, blobs, "filter() must be a function, got '");
-  rt.eachCallbackPrefix = addMessage(e, blobs, "each() must be a function, got '");
-  rt.findCallbackPrefix = addMessage(e, blobs, "find() must be a function, got '");
-  rt.anyCallbackPrefix = addMessage(e, blobs, "any() must be a function, got '");
-  rt.allCallbackPrefix = addMessage(e, blobs, "all() must be a function, got '");
-  rt.reduceCallbackPrefix = addMessage(e, blobs, "reduce() must be a function, got '");
+  rt.mapCallbackPrefix = addStringMessage(e, blobs, "map() must be a function, got '");
+  rt.filterCallbackPrefix = addStringMessage(e, blobs, "filter() must be a function, got '");
+  rt.eachCallbackPrefix = addStringMessage(e, blobs, "each() must be a function, got '");
+  rt.findCallbackPrefix = addStringMessage(e, blobs, "find() must be a function, got '");
+  rt.anyCallbackPrefix = addStringMessage(e, blobs, "any() must be a function, got '");
+  rt.allCallbackPrefix = addStringMessage(e, blobs, "all() must be a function, got '");
+  rt.reduceCallbackPrefix = addStringMessage(e, blobs, "reduce() must be a function, got '");
   rt.sumExpectsNumbers = addMessage(e, blobs, native::messages::kSumExpectsAnArrayOfNumbers);
   rt.sortComparatorBool = addMessage(e, blobs, native::messages::kSortComparatorMustReturnABool);
   rt.indexFail = addStringMessage(e, blobs, "cannot index a value of type '");
@@ -15735,13 +16113,53 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
     rt.platformArity = addMessage(e, blobs, "platform() expects 0 arguments");
     emitPlatformBuiltin(e, rt);
   }
+  // `arch`, `memSize`, `clock`, `exit`, `write` and `eprint`: the rest of the
+  // `Core` catalogue a hosted image can answer, one body each and only for a
+  // program that reads the name.
+  MemSizeCalls memSizeCalls;
+  std::size_t clockCall = 0;
+  std::size_t exitBuiltinCall = 0;
+  std::size_t readLineCall = 0;
+  if (globals.archSlot >= 0) {
+    rt.archText = addString(e, blobs, archName(Arch::Aarch64));
+    rt.archArity = addMessage(e, blobs, "arch() expects 0 arguments");
+    emitArchBuiltin(e, rt);
+  }
+  if (globals.memSizeSlot >= 0) {
+    rt.memSizeArity = addMessage(e, blobs, native::messages::kMemSizeExpects0Arguments);
+    if (targetPlatform == "macos")
+      rt.memSizeName = addMessage(e, blobs, std::string("hw.memsize\0", 10));
+    memSizeCalls = emitMemSizeBuiltin(e, rt, targetPlatform == "macos");
+  }
+  if (globals.clockSlot >= 0) {
+    rt.clockArity = addMessage(e, blobs, "clock() expects 0 arguments");
+    clockCall = emitMonotonic(e, rt);
+    emitClockBuiltin(e, rt, globals.clockOriginSlot);
+  }
+  if (globals.exitSlot >= 0) {
+    rt.exitArity = addMessage(e, blobs, "exit() expects between 0 and 1 arguments");
+    rt.exitType = addStringMessage(e, blobs, "exit() expects an integer argument, got '");
+    exitBuiltinCall = emitExitBuiltin(e, rt);
+  }
+  if (globals.writeSlot >= 0) {
+    emitWriteBuiltin(e, rt, rt.writeBody, 1, space, newline, false);
+  }
+  if (globals.eprintSlot >= 0) {
+    emitWriteBuiltin(e, rt, rt.eprintBody, 2, space, newline, true);
+  }
+  if (globals.inputSlot >= 0) {
+    rt.inputArity = addMessage(e, blobs, "input() expects between 0 and 1 arguments");
+    readLineCall = emitReadLine(e, rt);
+    emitInputBuiltin(e, rt);
+  }
   if (globals.cErrnoSlot >= 0) {
     rt.cErrnoArity = addMessage(e, blobs, "cErrno() expects 0 arguments");
     cErrnoCall = emitCErrnoBuiltin(e, rt);
   }
   if (globals.cSetErrnoSlot >= 0) {
     rt.cSetErrnoArity = addMessage(e, blobs, "cSetErrno() expects 1 argument");
-    rt.cSetErrnoType = addMessage(e, blobs, "cSetErrno() expects an integer argument, got '");
+    rt.cSetErrnoType =
+        addStringMessage(e, blobs, "cSetErrno() expects an integer argument, got '");
     cSetErrnoCall = emitCSetErrnoBuiltin(e, rt);
   }
   emitIntStr(e, rt.intStr, rt.strFromBuf);
@@ -15990,6 +16408,26 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   }
   if (globals.timeSlot >= 0)
     externals.push_back(ExternalRef{timeCall, "time", true, RelocKind::Branch26});
+  // The six hosted builtins reach the C library: the memory size from
+  // `sysctlbyname` or `sysconf`, elapsed time from `clock_gettime`, and `exit`
+  // from the one the runtime already imports -- a second call site needs its own
+  // relocation, so the offset is recorded separately.
+  if (globals.memSizeSlot >= 0) {
+    if (memSizeCalls.first != 0) {
+      externals.push_back(ExternalRef{memSizeCalls.first,
+                                      targetPlatform == "macos" ? "sysctlbyname" : "sysconf", true,
+                                      RelocKind::Branch26});
+    }
+    if (memSizeCalls.second != 0) {
+      externals.push_back(ExternalRef{memSizeCalls.second, "sysconf", true, RelocKind::Branch26});
+    }
+  }
+  if (globals.clockSlot >= 0)
+    externals.push_back(ExternalRef{clockCall, "clock_gettime", true, RelocKind::Branch26});
+  if (globals.inputSlot >= 0)
+    externals.push_back(ExternalRef{readLineCall, "read", true, RelocKind::Branch26});
+  if (globals.exitSlot >= 0)
+    externals.push_back(ExternalRef{exitBuiltinCall, "exit", true, RelocKind::Branch26});
   if (globals.cErrnoSlot >= 0)
     externals.push_back(ExternalRef{cErrnoCall, rt.errnoAccessor, true, RelocKind::Branch26});
   if (globals.cSetErrnoSlot >= 0)

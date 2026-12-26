@@ -54,6 +54,7 @@ endif()
 set(catalogued "")
 set(core "")
 set(files "")
+set(errno "")
 foreach(row IN LISTS rows)
   string(REGEX MATCH "\"([A-Za-z_][A-Za-z0-9_]*)\"" matched "${row}")
   set(name "${CMAKE_MATCH_1}")
@@ -62,6 +63,8 @@ foreach(row IN LISTS rows)
     list(APPEND core "${name}")
   elseif(row MATCHES "Family::Files")
     list(APPEND files "${name}")
+  elseif(row MATCHES "Family::Errno")
+    list(APPEND errno "${name}")
   endif()
 endforeach()
 list(SORT catalogued)
@@ -105,6 +108,52 @@ compare("the VM" catalogued vm_names)
 compare("the x86-64 backend" catalogued aot_names)
 compare("the WebAssembly backend" wasm_expected wasm_names)
 
+# The arm64 backend seeds a builtin as a closure in the globals table, one
+# `plan.<x>Slot = slotFor("<name>")` per name (plus the `kMathNames` table), and
+# it answers the `Core` family only: the hosted surfaces it does not have are a
+# build-time message on that destination instead of a seeded stub.
+set(arm64 "${ROOT}/src/frontend/native/arm64_lower.cpp")
+if(NOT EXISTS "${arm64}")
+  message(FATAL_ERROR "'${arm64}' does not exist")
+endif()
+extract(arm64_slots "plan\\.[A-Za-z]+Slot = slotFor\\(\"([A-Za-z_$][A-Za-z0-9_$]*)\"\\)" "${arm64}")
+file(READ "${arm64}" arm64_text)
+string(REGEX MATCH "kMathNames\\[\\] = \\{[^}]*\\}" math_block "${arm64_text}")
+if(NOT math_block)
+  message(FATAL_ERROR "no kMathNames table found in '${arm64}'")
+endif()
+string(REGEX MATCHALL "\"([a-z]+)\"" arm64_math "${math_block}")
+string(REGEX REPLACE "\"([a-z]+)\"" "\\1" arm64_math "${arm64_math}")
+set(arm64_names ${arm64_slots} ${arm64_math})
+list(REMOVE_DUPLICATES arm64_names)
+set(arm64_declared "")
+foreach(name IN LISTS arm64_names)
+  if(NOT name MATCHES "^\\$")
+    list(APPEND arm64_declared "${name}")
+  endif()
+endforeach()
+list(SORT arm64_declared)
+
+# The pair the arm64 backend does not bind yet, each named by the BACKLOG item
+# that says what unblocks it (docs/BACKLOG.md section 6). A name here is an
+# exception, so a stale one is an error below: the list may only shrink.
+set(arm64_pending "random;seed")
+set(arm64_expected ${core} ${errno})
+list(REMOVE_ITEM arm64_expected ${arm64_pending})
+compare("the arm64 backend" arm64_expected arm64_declared)
+
+set(stale "")
+foreach(name IN LISTS arm64_pending)
+  list(FIND arm64_declared "${name}" found)
+  if(NOT found EQUAL -1)
+    list(APPEND stale "${name}")
+  endif()
+endforeach()
+if(stale)
+  string(REPLACE ";" ", " stale "${stale}")
+  set(problems "${problems}\n  the arm64 backend implements ${stale}; the exception list must shrink" )
+endif()
+
 if(problems)
   message(FATAL_ERROR "the builtin catalogue and the engines disagree:${problems}")
 endif()
@@ -116,4 +165,5 @@ list(LENGTH wasm_names wasm_count)
 message(STATUS
   "${catalogued_count} builtins catalogued (${core_count} core, ${files_count} files); "
   "the VM and the x86-64 backend implement all of them, the WebAssembly backend "
-  "implements the ${wasm_count} core and file ones")
+  "implements the ${wasm_count} core and file ones, and the arm64 backend the "
+  "core and errno ones except ${arm64_pending}")

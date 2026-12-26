@@ -2885,6 +2885,19 @@ if(BUILD_TESTING)
         "-DOSKEL_BUILD_MODE=hosted"
         "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    # `input()` reads standard input, so it needs its own fixture and the line
+    # file `native_build_input` already uses: the shared arm64 fixture would see
+    # whatever stdin CTest happens to hand it.
+    add_test(NAME oskel.build_arm64_linux_input
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_input"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_input.oskl"
+        "-DOSKEL_STDIN=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_input.stdin"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
   endif()
   # The register discipline is checked on the object, not on the output: the
   # host libc decides whether a scratch register survives a call, so a fixture
