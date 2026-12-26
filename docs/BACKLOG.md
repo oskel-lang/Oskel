@@ -126,7 +126,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 ## 6. AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`)
 
-30. **[P1]** The own linker (PHASE 10.1/10.2/10.2b/10.2c) closes one or more
+30. **[P1]** The own linker (PHASE 10.1/10.2/10.2b/10.2c/10.2d) closes one or more
     x86-64 Linux objects (and System V/GNU `ar` archives) into a dynamic ELF,
     and `-r` combines them into a new `ET_REL`. It loads `.text*`, `.rodata*`,
     `.data*`, `.bss*`, `.init_array`, `.fini_array`, `.tdata` and `.tbss` and

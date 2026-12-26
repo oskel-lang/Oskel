@@ -2028,7 +2028,7 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   (the destructor writes through stdio, which exercises the copy relocation),
   and `link_test`'s `testInitArray` pins the section types, both dynamic tag
   pairs, the entry addresses, the copy relocation and the `-r` round trip.
-- PHASE 10.2c also loads the thread-local block. `.tdata`/`.tbss` (flags
+- PHASE 10.2d loads the thread-local block. `.tdata`/`.tbss` (flags
   `SHF_TLS` 0x400) are laid out contiguously in the RW segment and described by
   one `PT_TLS` program header -- `p_filesz` the initialised half, `p_memsz` the
   whole block, `p_align` its alignment -- so the loader copies a `__thread`

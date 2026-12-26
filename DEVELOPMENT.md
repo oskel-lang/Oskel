@@ -2958,7 +2958,7 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   `.bss`, `p_memsz` covers it), and `-r` preserves `.data`/`.bss` and
   `.rela.data`/`.rela.rodata`, mapping an input section symbol to the output
   section symbol and moving the object's section offset into the addend.
-  `.tbss`/`.tdata` were ignored until 10.2c (see below), and
+  `.tbss`/`.tdata` were ignored until 10.2d (see below), and
   `.gcc_except_table` and `.eh_frame` still are (C++ exceptions are not
   supported); a symbol defined there is reported by name.
 - **10.2c (done) — the C++ runtime sections and the copy relocation.**
@@ -2981,7 +2981,7 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   a two-object link needs for a pointer table in the second object's `.data`,
   and a `.bss` section symbol is now a valid relocation target (only its
   address is needed).
-- **10.2c (done) — the thread-local block.** `.tdata`/`.tbss` are loaded, laid
+- **10.2d (done) — the thread-local block.** `.tdata`/`.tbss` are loaded, laid
   out contiguously in the RW segment and described by a `PT_TLS` program header
   (`p_filesz` is the initialised half, `p_memsz` the whole block, `p_align` its
   alignment), so the loader copies a `__thread` variable's initial value and
