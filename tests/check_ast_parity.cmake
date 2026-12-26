@@ -38,13 +38,17 @@ foreach(relative IN LISTS listed)
   if(relative STREQUAL "")
     continue()
   endif()
+  # The list carries a header comment; it is prose, not a file name.
+  if(relative MATCHES "^#")
+    continue()
+  endif()
   if(NOT EXISTS "${OSKEL_SOURCE}/${relative}")
     message(FATAL_ERROR "check_ast_parity: '${relative}' is on the list and does not exist")
   endif()
   list(APPEND files "${OSKEL_SOURCE}/${relative}")
 endforeach()
 list(LENGTH files file_count)
-if(file_count LESS 16)
+if(file_count LESS 26)
   message(FATAL_ERROR
     "check_ast_parity: the list holds only ${file_count} files; it grows with the grammar "
     "and never shrinks")

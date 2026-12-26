@@ -187,18 +187,91 @@ run(SUITE, () => {
   // guess against the reference, and a refusal names the construct that is
   // next instead of a diff nobody can read.
 
-  test("an interpolated string is refused by name", () => {
-    let parsed = failure("print(\"a\${x}b\");\n");
-    assertFalse(parsed.ok);
-    assertEqual("an interpolated string is not ported yet", parsed.message);
-    assertEqual(1, parsed.line);
-    assertEqual(7, parsed.col);
+  test("a range carries its operator's inclusivity and both operands", () => {
+    let text = "print(0..5);\n";
+    assertEqual("-.stmt.0.expr.arg.0\tRangeExpr\tat=1:7\tinclusive=0",
+    lineAt(text, "-.stmt.0.expr.arg.0"));
+    assertEqual("-.stmt.0.expr.arg.0.start\tLiteralExpr\tat=1:7\tlit=int\ti=0",
+    lineAt(text, "-.stmt.0.expr.arg.0.start"));
+    assertEqual("-.stmt.0.expr.arg.0.end\tLiteralExpr\tat=1:10\tlit=int\ti=5",
+    lineAt(text, "-.stmt.0.expr.arg.0.end"));
+    assertEqual("-.stmt.0.expr.arg.0\tRangeExpr\tat=1:7\tinclusive=1",
+    lineAt("print(0..=5);\n", "-.stmt.0.expr.arg.0"));
   });
 
-  test("a range is refused by name", () => {
-    let parsed = failure("print(0..5);\n");
+  test("a range nests as an argument and binds looser than a sum", () => {
+    let text = "print(f(0..n + 1).count);\n";
+    assertEqual("-.stmt.0.expr.arg.0.object.arg.0\tRangeExpr\tat=1:9\tinclusive=0",
+    lineAt(text, "-.stmt.0.expr.arg.0.object.arg.0"));
+    assertEqual("-.stmt.0.expr.arg.0.object.arg.0.end\tBinaryExpr\tat=1:14\top=Plus\topAt=1:14",
+    lineAt(text, "-.stmt.0.expr.arg.0.object.arg.0.end"));
+  });
+
+  test("a chained range is refused where the second operator sits", () => {
+    let parsed = failure("print(0..1..2);\n");
     assertFalse(parsed.ok);
-    assertEqual("a range expression is not ported yet", parsed.message);
+    assertEqual("range bounds cannot be ranges (use a variable for a chained range), found '..'",
+    parsed.message);
+    assertEqual(1, parsed.line);
+    assertEqual(11, parsed.col);
+  });
+
+  test("an interpolated string keeps one part per piece, text and expression", () => {
+    let text = "print(\"a\${x}b\");\n";
+    assertEqual("-.stmt.0.expr.arg.0\tInterpExpr\tat=1:7\tparts=3",
+    lineAt(text, "-.stmt.0.expr.arg.0"));
+    assertEqual("-.stmt.0.expr.arg.0.part.0\tInterpPart\tkind=lit\tat=1:8\ttext=a",
+    lineAt(text, "-.stmt.0.expr.arg.0.part.0"));
+    assertEqual("-.stmt.0.expr.arg.0.part.1\tInterpPart\tkind=expr\tat=1:11",
+    lineAt(text, "-.stmt.0.expr.arg.0.part.1"));
+    assertEqual("-.stmt.0.expr.arg.0.part.1.expr\tVariableExpr\tat=1:11\tname=x",
+    lineAt(text, "-.stmt.0.expr.arg.0.part.1.expr"));
+    assertEqual("-.stmt.0.expr.arg.0.part.2\tInterpPart\tkind=lit\tat=1:13\ttext=b",
+    lineAt(text, "-.stmt.0.expr.arg.0.part.2"));
+  });
+
+  test("an interpolation starting or ending with an expression keeps the empty text part", () => {
+    let text = "print(\"\${f(1)}\") ;\n";
+    assertEqual("-.stmt.0.expr.arg.0\tInterpExpr\tat=1:7\tparts=2",
+    lineAt(text, "-.stmt.0.expr.arg.0"));
+    assertEqual("-.stmt.0.expr.arg.0.part.0\tInterpPart\tkind=expr\tat=1:10",
+    lineAt(text, "-.stmt.0.expr.arg.0.part.0"));
+    assertEqual("-.stmt.0.expr.arg.0.part.0.expr\tCallExpr\tat=1:11\targs=1\ttypeArgs=",
+    lineAt(text, "-.stmt.0.expr.arg.0.part.0.expr"));
+    assertEqual("-.stmt.0.expr.arg.0.part.1\tInterpPart\tkind=lit\tat=1:15\ttext=",
+    lineAt(text, "-.stmt.0.expr.arg.0.part.1"));
+  });
+
+  test("an expression piece is lexed from the position it starts at", () => {
+    let text = "print(\"x\${\n  a\n}y\");\n";
+    assertEqual("-.stmt.0.expr.arg.0.part.1.expr\tVariableExpr\tat=2:3\tname=a",
+    lineAt(text, "-.stmt.0.expr.arg.0.part.1.expr"));
+    assertEqual("-.stmt.0.expr.arg.0.part.2\tInterpPart\tkind=lit\tat=3:2\ttext=y",
+    lineAt(text, "-.stmt.0.expr.arg.0.part.2"));
+  });
+
+  test("a broken expression inside an interpolation says where it came from", () => {
+    let parsed = failure("print(\"a\${1 +}b\");\n");
+    assertFalse(parsed.ok);
+    assertEqual("in string interpolation: expected an expression, found end of input",
+    parsed.message);
+    assertEqual(1, parsed.line);
+    assertEqual(14, parsed.col);
+  });
+
+  test("a construct outside the slice is refused by name", () => {
+    let slice = failure("print(xs[1:2]);\n");
+    assertFalse(slice.ok);
+    assertEqual("a slice expression is not ported yet", slice.message);
+    let array = failure("print([1, 2]);\n");
+    assertFalse(array.ok);
+    assertEqual("an array literal is not ported yet", array.message);
+    let map = failure("print({a: 1});\n");
+    assertFalse(map.ok);
+    assertEqual("a map literal is not ported yet", map.message);
+    let lambda = failure("print(fn (x) => x);\n");
+    assertFalse(lambda.ok);
+    assertEqual("a lambda is not ported yet", lambda.message);
   });
 
   test("a missing semicolon reports the token the reference names", () => {

@@ -222,7 +222,7 @@ The gate's corpus is **curated**, in `compiler/tests/ast_corpus.txt`: the files
 the ported grammar covers today. A harness that collected the files the two
 sides happen to agree on would be a tautology, so the list is written down,
 checked to exist, and compared as a whole; it grows with the grammar and never
-shrinks. Sixteen files match today (trees up to 153 lines, doubles by bit
+shrinks. Twenty-six files match today (trees up to 153 lines, doubles by bit
 pattern, Unicode literals by byte) and nothing else is claimed.
 
 A construct the port has not reached is **refused by name**:
@@ -250,6 +250,11 @@ Three rules keep the port honest:
 - **A literal travels as its payload.** An `int` prints its value, a
   `double`/`float` its bit pattern and a string its decoded bytes, so two
   spellings of one value produce one dump.
+- **A sub-parse keeps the file's positions.** The inside of a `${ ... }` is a
+  fragment, lexed from the line and column the interpolation records, so
+  `--dump-ast` never shows a position relative to the fragment. The sub-parser
+  carries a context prefix, which is how the diagnostic reads
+  `1:14: in string interpolation: expected an expression, found end of input`.
 
 `compiler/tests/parser.oskl` (`selfhost_parser_unit`) names each rule the corpus
 only implies: the precedence chain, the position each node carries, the payload
@@ -266,7 +271,7 @@ module per job:
 | `src/oskelc/source.oskl` | the source text and the cursor (`peek`, `advance`, `slice`, line/column) |
 | `src/oskelc/lexer.oskl` | the lexer: trivia, docs, numbers, strings, identifiers, operators |
 | `src/oskelc/ast.oskl` | the tree the parser produces, and the field order each kind prints |
-| `src/oskelc/parser.oskl` | the parser: the precedence chain, statements, and the refusals |
+| `src/oskelc/parser.oskl` | the parser: the precedence chain, statements, interpolation, ranges and the refusals |
 | `src/oskelc/dump.oskl` | the `--dump-tokens` and `--dump-ast` text |
 | `src/oskelc/main.oskl` | the command line and the file loop |
 | `tests/lexer.oskl` | the lexer's suite: one case per rule |
@@ -310,11 +315,15 @@ its own dump and its own differential gate:
 - **17.3 parser/comptime** -- both sides of the seam landed and the port grows
   one grammar slice at a time. Today it parses a program of expression
   statements: literals, names, the prefix operators, the binary chain, the
-  ternary, calls, member access, indexing and grouping, over the files listed in
-  `compiler/tests/ast_corpus.txt` (16 today, and the list never shrinks). Next
-  come statements (`let`, `if`, `while`, `for`, `return`, blocks, `fn`,
-  `class`), the interpolated string and the range, then the checker's
-  diagnostics against `tests/errors/`.
+  ternary, calls, member access, indexing, grouping, **interpolated strings**
+  and **ranges**, over the files listed in `compiler/tests/ast_corpus.txt`
+  (26 today, and the list never shrinks). An interpolation is the interesting
+  one: its expression pieces are lexed and parsed on their own from the position
+  the lexer recorded, so a fragment that spans two lines keeps the position it
+  has in the file and a broken piece reports `in string interpolation: ...`.
+  Next come statements (`let`, assignment, `if`, `while`, `for`, blocks,
+  `return`), then `fn`/`class`/`import`, then the checker's diagnostics against
+  `tests/errors/`.
 - **17.4 checker/bytecode** -- `--emit` compared image to image, which is the
   point where the self-hosted compiler can compile itself.
 - **17.5 bootstrap** -- the self-hosted compiler builds itself twice and the two

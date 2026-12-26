@@ -1027,3 +1027,13 @@ class Lexer {
 fn lex(text: string): Lexed {
   return Lexer(text, 1, 1, false).run();
 }
+
+/**
+ * The same, over a fragment that starts at `line`/`col` of its file -- what the
+ * parser needs to lex the inside of an interpolation. That is the C++
+ * `lex(text, line, col)`, so an interpolated expression's positions are its
+ * own file's.
+ */
+fn lexAt(text: string, line: int, col: int): Lexed {
+  return Lexer(text, line, col, false).run();
+}

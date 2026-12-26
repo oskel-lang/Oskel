@@ -6,8 +6,9 @@ and `tests/` the suite `oskelp test` runs. `docs/selfhost.md` is the design
 note -- the seam, the gate, the corpus and the cost.
 
 Today it owns the **lexer** (`--dump-tokens`) and the first slice of the
-**parser** (`--dump-ast`: a program of expression statements, checked against
-the C++ parser over the files in `tests/ast_corpus.txt`). The rest of the parser,
+**parser** (`--dump-ast`: a program of expression statements, interpolated
+strings and ranges, checked against the C++ parser over the files in
+`tests/ast_corpus.txt`). The rest of the parser,
 the checker and the bytecode compiler are still C++; `oskelc` keeps answering
 from those until their replacement passes its own gate, and a C++ component
 stays where it is until the one below it stops being C++.
@@ -57,5 +58,5 @@ ctest -R 'selfhost_' --parallel 8
 | `src/oskelc/source.oskl` | The source text and the cursor: `peek`, `advance`, `slice`, line and column, UTF-8 helpers, newline folding. |
 | `src/oskelc/lexer.oskl` | The lexer: trivia and doc comments, numbers, strings and interpolation, identifiers, the operator table. |
 | `src/oskelc/ast.oskl` | The tree: `Node`, `Pos`, and one builder per kind in the field order the dump prints. |
-| `src/oskelc/parser.oskl` | The parser: the precedence chain, statements, and a refusal by name for what it cannot parse yet. |
+| `src/oskelc/parser.oskl` | The parser: the precedence chain, statements, interpolation, ranges, and a refusal by name for what it cannot parse yet. |
 | `src/oskelc/dump.oskl` | The canonical `--dump-tokens` and `--dump-ast` text, escaped per byte. |

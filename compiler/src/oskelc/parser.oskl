@@ -18,7 +18,9 @@
  */
 
 import oskelc.ast as ast;
+import oskelc.lexer as lexer;
 import oskelc.token as tok;
+import std.bytes as _bytes;
 
 /** What a parse produced: the tree, its module doc, or the failure. */
 class ParseResult {
@@ -58,10 +60,13 @@ fn _failure(token: tok.Token, message: string): string {
 class Parser {
   tokens: array;
   index: int;
+  /** A prefix a diagnostic carries: an interpolation says where it came from. */
+  context: string;
 
   fn init(tokens: array) {
     self.tokens = tokens;
     self.index = 0;
+    self.context = "";
   }
 
   fn peek(offset: int): tok.Token {
@@ -115,19 +120,22 @@ class Parser {
   }
 
   fn refuse(token: tok.Token, what: string): any {
-    panic(_failure(token, "${what} is not ported yet"));
+    panic(_failure(token, "${self.context}${what} is not ported yet"));
   }
 
   fn fail(token: tok.Token, message: string): any {
-    panic(_failure(token, message));
+    panic(_failure(token, "${self.context}${message}"));
+  }
+
+  fn failFound(token: tok.Token, message: string): any {
+    panic(_failure(token, "${self.context}${message}, found ${self.describe(token)}"));
   }
 
   fn consume(kind: string, message: string): tok.Token {
     if (self.check(kind)) {
       return self.advance();
     }
-    let token = self.ahead();
-    return self.fail(token, "${message}, found ${self.describe(token)}");
+    return self.failFound(self.ahead(), message);
   }
 
   fn pos(token: tok.Token): ast.Pos {
@@ -159,6 +167,20 @@ class Parser {
 
   fn parseExpression(): ast.Node {
     return self.parseAssignment();
+  }
+
+  /**
+   * The whole of a fragment: one expression, an optional `;` and nothing else.
+   * An interpolation is lexed on its own, so a trailing token is a diagnostic
+   * here and not something the enclosing statement picks up.
+   */
+  fn parseFullExpression(): ast.Node {
+    let expr = self.parseExpression();
+    self.accept("Semicolon");
+    if (!self.check("Eof")) {
+      return self.failFound(self.ahead(), "expected end of input");
+    }
+    return expr;
   }
 
   fn parseAssignment(): ast.Node {
@@ -283,7 +305,19 @@ class Parser {
     let start = self.ahead();
     let lhs = self.parseAdditive();
     if (self.check("DotDot") || self.check("DotDotEq")) {
-      return self.refuse(start, "a range expression");
+      let inclusive = self.check("DotDotEq");
+      self.advance();
+      let rhs = self.parseAdditive();
+      // A range has no operator to name its position with, so it carries where
+      // its start operand begins -- the C++ parser's choice.
+      let node = ast.rangeExpr(self.pos(start), inclusive, lhs, rhs);
+      // A second operator is a chained range, which the C++ parser refuses here
+      // rather than nesting left-associatively.
+      if (self.check("DotDot") || self.check("DotDotEq")) {
+        return self.failFound(self.ahead(),
+        "range bounds cannot be ranges (use a variable for a chained range)");
+      }
+      return node;
     }
     return lhs;
   }
@@ -361,6 +395,9 @@ class Parser {
       } else if (self.accept("LBracket")) {
         let open = self.previous();
         let first = self.parseExpression();
+        if (self.check("Colon")) {
+          return self.refuse(self.ahead(), "a slice expression");
+        }
         self.consume("RBracket", "expected ']' after the index");
         expr = ast.indexExpr(self.pos(open), expr, first);
       } else if (self.accept("Dot")) {
@@ -371,6 +408,8 @@ class Parser {
         let dot = self.previous();
         let name = self.consumeMemberName("expected a member name after '?.'");
         expr = ast.memberExpr(self.pos(dot), expr, name.lexeme, true);
+      } else if (self.check("As")) {
+        return self.refuse(self.ahead(), "a cast");
       } else if (self.check("BangBang") || self.check("PlusPlus") || self.check("MinusMinus")) {
         return self.refuse(self.ahead(), "'${self.ahead().lexeme}'");
       } else {
@@ -384,8 +423,7 @@ class Parser {
     if (self.check("Ident") || self.check("Catch")) {
       return self.advance();
     }
-    let token = self.ahead();
-    return self.fail(token, "${message}, found ${self.describe(token)}");
+    return self.failFound(self.ahead(), message);
   }
 
   fn parsePrimary(): ast.Node {
@@ -416,6 +454,18 @@ class Parser {
       self.advance();
       return ast.variableExpr(self.pos(token), token.lexeme);
     }
+    if (token.kind == "LBracket") {
+      return self.refuse(token, "an array literal");
+    }
+    if (token.kind == "LBrace") {
+      return self.refuse(token, "a map literal");
+    }
+    if (token.kind == "Fn" || token.kind == "Async") {
+      return self.refuse(token, "a lambda");
+    }
+    if (token.kind == "Match") {
+      return self.refuse(token, "a 'match' expression");
+    }
     if (self.accept("LParen")) {
       let inner = self.parseExpression();
       self.consume("RParen", "expected ')' after the expression");
@@ -424,12 +474,40 @@ class Parser {
     return self.fail(token, "expected an expression, found ${self.describe(token)}");
   }
 
-  /** A string literal, or the refusal an interpolation needs until it is ported. */
+  /**
+   * A string literal, or the parts of an interpolation: a text piece keeps its
+   * bytes, an expression piece is lexed and parsed on its own from the position
+   * the lexer recorded, so its nodes carry this file's positions.
+   */
   fn string(token: tok.Token): ast.Node {
     if (len(token.parts) == 1 && !token.parts[0].isExpr) {
       return ast.stringLiteral(self.pos(token), token.parts[0].bytes);
     }
-    return self.refuse(token, "an interpolated string");
+    let pieces = [];
+    var index = 0;
+    while (index < len(token.parts)) {
+      let piece = token.parts[index];
+      let position = ast.Pos(piece.line, piece.col);
+      if (piece.isExpr) {
+        pieces.push(ast.interpPart(position, "expr", [], self.interpolation(piece)));
+      } else {
+        pieces.push(ast.interpPart(position, "lit", piece.bytes, nil));
+      }
+      index = index + 1;
+    }
+    return ast.interpExpr(self.pos(token), pieces);
+  }
+
+  fn interpolation(piece: tok.Part): ast.Node {
+    let text = _bytes.toString(piece.bytes);
+    let lexed = lexer.lexAt(text, piece.line, piece.col);
+    if (!lexed.ok) {
+      return self.fail(tok.Token("Eof", "", lexed.line, lexed.col),
+      "in string interpolation: ${lexed.message}");
+    }
+    let nested = Parser(lexed.tokens);
+    nested.context = "in string interpolation: ";
+    return nested.parseFullExpression();
   }
 }
 

@@ -179,6 +179,14 @@ fn ternaryExpr(position: Pos, cond: Node, thenBranch: Node, elseBranch: Node): N
   return child(created, "else", elseBranch);
 }
 
+/** `start..end` / `start..=end`: `at` is where the start operand begins. */
+fn rangeExpr(position: Pos, inclusive: bool, start: Node, end: Node): Node {
+  let created = at(node("RangeExpr"), position);
+  field(created, "inclusive", inclusive);
+  child(created, "start", start);
+  return child(created, "end", end);
+}
+
 /** An interpolated string; one `InterpPart` child per piece the lexer kept. */
 fn interpExpr(position: Pos, parts: array): Node {
   let created = at(node("InterpExpr"), position);

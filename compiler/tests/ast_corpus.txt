@@ -1,3 +1,12 @@
+# The files `selfhost_ast_parity` holds the self-hosted parser to.
+#
+# Curated, not derived: a list the harness collected from whatever the two
+# parsers happen to agree on would be a tautology. It grows with the grammar --
+# a new construct adds the files that start matching -- and it never shrinks: a
+# file that leaves this list is a regression, and the gate is what says so.
+#
+# Today: a program of expression statements, interpolated strings and ranges.
+benchmarks/startup.oskl
 tests/41_float_literal_range.oskl
 tests/42_double_format.oskl
 tests/52_unicode_case.oskl
@@ -5,6 +14,15 @@ tests/aot_runtime_error.oskl
 tests/aot_runtime_error_wide.oskl
 tests/assert_eq_custom_message.oskl
 tests/assert_eq_failure.oskl
+tests/check/ok.oskl
+tests/errors/chr_surrogate.oskl
+tests/errors/float_literal_overflow.oskl
+tests/errors/float_literal_overflow_f32.oskl
+tests/errors/float_literal_underflow.oskl
+tests/errors/four_dots.oskl
+tests/errors/nesting_chain.oskl
+tests/errors/surrogate_escape.oskl
+tests/errors/undefined_variable.oskl
 tests/native_build_args_error.oskl
 tests/native_build_input.oskl
 tests/native_build_link_windows.oskl
