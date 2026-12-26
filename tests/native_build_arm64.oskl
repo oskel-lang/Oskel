@@ -481,6 +481,18 @@ print(nested.ok, type(nested.value), nested.value.ok, nested.value.error.message
 // process sink instead of a stale handler.
 let again = pcall(() => [1, 2, 3].length);
 print(again.ok, again.value);
+// An argument-count failure is a runtime error too, and the caught value carries
+// the count: the sink writes `, got N` itself, so a handler would otherwise see
+// only the fixed prefix (BACKLOG section 6 item 76).
+print(pcall(() => len()).error);
+print(pcall(() => len(1, 2)).error);
+print(pcall(() => exit(1, 2)).error);
+print(pcall(() => chr()).error);
+fn pcTwo(a: int, b: int): int {
+  return a + b;
+}
+let pcTwoRef = pcTwo;
+print(pcall(() => pcTwoRef(1)).error);
 
 // The bound-method surface: a fused call stays a direct call, and the four
 // receivers answer their whole vocabulary. A map method takes a type-tagged key

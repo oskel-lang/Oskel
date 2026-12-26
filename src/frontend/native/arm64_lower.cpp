@@ -10508,7 +10508,14 @@ void emitFail(Encoder& e, const Runtime& rt) {
 // writes the fixed prefix, then `, got ` and the count in decimal, and exits 70
 // -- the wording the x86-64 backend and the VM share. `base` is the globals
 // table, or 0 from a helper that used x22 as scratch.
-void emitArityFail(Encoder& e, const Runtime& rt, const Message& got) {
+//
+// The sink writes the two halves straight to stderr, but a `pcall` handler gets
+// a *value*, so the text it receives has to be the whole sentence: the prefix,
+// `, got ` and the count assembled into one string before the catch. Building it
+// only when a handler is installed keeps the uncaught path free of the three
+// calls, and the sink's own registers (`x19`/`x20` = prefix and length) intact
+// for the branch that does not build.
+void emitArityFail(Encoder& e, const Runtime& rt, const Message& got, const Message& gotString) {
   e.bind(rt.arityFail);
   e.stpPre(29, 30, 31, -2);
   e.addImm(29, 31, 0);
@@ -10520,9 +10527,40 @@ void emitArityFail(Encoder& e, const Runtime& rt, const Message& got) {
   e.movReg(20, 1);       // len
   e.strUoff(2, 31, 16);  // argc, above the digits the writer builds into
   e.movReg(23, 3);       // globals base, 0 when the caller has none
-  // An argument-count failure is a runtime error too, so `pcall` catches it.
+  // An argument-count failure is a runtime error too, so `pcall` catches it --
+  // with the count, which the sink path appends itself.
   if (rt.pcallSlot >= 0) {
     const Encoder::Label noHandler = e.newLabel();
+    if (gotString.label.id >= 0) {
+      const Encoder::Label noTail = e.newLabel();
+      e.cbz(23, noTail);
+      e.ldrUoff(24, 23, static_cast<std::uint32_t>(kSlotSize * rt.pcallSlot + kSlotPayload));
+      e.cbz(24, noTail);
+      // prefix + ", got " + <count>, all three through `concat`, which keeps
+      // x19-x28: the base in x23 survives every call here.
+      e.movReg(0, 19);
+      e.movReg(1, 20);
+      e.bl(rt.strFromBuf);  // x0 = the prefix as an AotString
+      e.movReg(19, 0);
+      e.ldrUoff(0, 31, 16);  // argc
+      e.bl(rt.intStr);       // x0 = the count in decimal
+      e.movReg(20, 0);
+      e.adrLong(1, gotString.label);
+      e.movz(0, static_cast<std::uint16_t>(kTagStr));
+      e.movz(2, static_cast<std::uint16_t>(kTagStr));
+      e.movReg(3, 20);
+      e.bl(rt.concat);  // x1 = ", got N"
+      e.movReg(20, 1);
+      e.movReg(1, 19);
+      e.movz(0, static_cast<std::uint16_t>(kTagStr));
+      e.movz(2, static_cast<std::uint16_t>(kTagStr));
+      e.movReg(3, 20);
+      e.bl(rt.concat);  // x1 = the whole sentence
+      e.movReg(19, 1);
+      e.ldrUoff(20, 19, static_cast<std::uint32_t>(kAotStringLengthOffset));
+      e.addImm(19, 19, static_cast<std::uint32_t>(kAotStringDataOffset));
+      e.bind(noTail);
+    }
     emitPcallCatch(e, rt, noHandler);
   }
   // A chunk with no source path interns neither the prefix nor the position
@@ -15905,7 +15943,11 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug,
   const std::size_t exitCall = emitExit(e, rt.exit);
   emitFail(e, rt);
   const Message got = addMessage(e, blobs, ", got ");
-  emitArityFail(e, rt, got);
+  // A `pcall` handler observes the sentence as a value, so the fragment needs an
+  // `AotString` form too -- interned only for a program that can catch.
+  const Message gotString =
+      rt.pcallSlot >= 0 ? addStringMessage(e, blobs, ", got ") : Message{};
+  emitArityFail(e, rt, got, gotString);
   emitNumericBinary(e, rt.add, rt, rt.symPlus, addOp, [](Encoder& e) { e.fadd(0, 0, 1); });
   emitNumericBinary(e, rt.sub, rt, rt.symMinus, subOp, [](Encoder& e) { e.fsub(0, 0, 1); });
   emitNumericBinary(e, rt.mul, rt, rt.symStar, mulOp, [](Encoder& e) { e.fmul(0, 0, 1); });
