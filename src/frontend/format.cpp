@@ -366,14 +366,18 @@ std::string formatSource(const std::string& source) {
     // `?` is the ternary operator and also the optional-type suffix (`int?`).
     // A space before it means ternary; without one, the token after it decides:
     // an expression starts a ternary branch, while `=`, `,`, `)`, `]`, `}`,
-    // `;`, `=>` or `>` continue a type. After a map/type `:` with no space the
-    // source is a type annotation, so it stays optional. A ternary's `:` then
-    // takes spaces, while a type annotation, a map key and a `case` label keep
-    // `key:` tight; the source's own spacing is the disambiguator, so the
-    // formatter never guesses from a grammar it does not have.
+    // `;`, `=>` or `>` continue a type. `{` continues a type too: the nullable
+    // return type of a function is followed by its body (`fn f(): int? {`),
+    // and reading that `{` as a ternary branch spaced the suffix and leaked the
+    // ternary depth into the next parameter list. After a map/type `:` with no
+    // space the source is a type annotation, so it stays optional. A ternary's
+    // `:` then takes spaces, while a type annotation, a map key and a `case`
+    // label keep `key:` tight; the source's own spacing is the disambiguator,
+    // so the formatter never guesses from a grammar it does not have.
     const bool ternaryQuestion =
         token.type == Tok::Question &&
-        (spaceBefore || (previous != Tok::Colon && isExpressionStart(nextType)));
+        (spaceBefore ||
+         (previous != Tok::Colon && nextType != Tok::LBrace && isExpressionStart(nextType)));
     if (ternaryQuestion) ++ternaryDepth;
     const bool ternaryColon = token.type == Tok::Colon && ternaryDepth > 0;
     if (ternaryColon) --ternaryDepth;
