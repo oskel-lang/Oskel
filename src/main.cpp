@@ -48,6 +48,8 @@ const char* kUsage =
     "  oskel --list-tests <file.oskl>  list the top-level @Test names\n"
     "  oskel --docs-json <file.oskl|.oskc> [-o <out>]  write the documentation model\n"
     "  oskel --annotations-json <file.oskl> [-o <out>]  write the annotations model\n"
+    "  oskel --dump-tokens <file.oskl>... [-o <out>]  the lexer's token stream, one line\n"
+    "                            per token (docs/selfhost.md)\n"
     "  oskel fmt <file.oskl>...    rewrite a file into the canonical layout\n"
     "                            (`--check` reports instead of writing)\n"
     "  oskel build <file.oskl>...  compile to a native binary; the arguments go\n"
@@ -553,6 +555,15 @@ int main(int argc, char **argv) {
   if (!arguments.empty() && arguments[0] == "--docs-json") {
     return runDocsCommand(std::vector<std::string>(arguments.begin() + 1, arguments.end()), argv[0],
                           "oskel", kUsage);
+  }
+
+  // `oskel --dump-tokens <file.oskl>... [-o <out>]`: the lexer's token stream,
+  // the seam the self-hosted lexer is compared against (docs/selfhost.md).
+  // Front-end only, shared with `oskelc`, which is why the parity harness can
+  // drive either binary.
+  if (!arguments.empty() && arguments[0] == "--dump-tokens") {
+    return runDumpTokensCommand(std::vector<std::string>(arguments.begin() + 1, arguments.end()),
+                                "oskel", kUsage);
   }
 
   // `oskel --annotations-json <file.oskl> [-o <out>]`: the annotations model of

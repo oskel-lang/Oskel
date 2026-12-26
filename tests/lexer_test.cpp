@@ -86,6 +86,50 @@ void testEscapedBytesAreNotSourceBytes() {
   assert(lexError("let s = \"\\xFF\";\n").message.empty());
 }
 
+// A lexical error quotes the whole character it stopped on, not the first byte
+// of its UTF-8 encoding: half a character in a diagnostic is unreadable, and
+// the self-hosted lexer builds the same text from its own code point.
+void testErrorQuotesTheWholeCharacter() {
+  const auto error = lexError("let x = \xE2\x82\xAC 1;\n");
+  assert(error.message == "unexpected character '\xE2\x82\xAC'");
+  assert(error.line == 1);
+  assert(error.col == 9);
+}
+
+// The column counts bytes, so a multi-byte character advances it by its width.
+// The self-hosted lexer (`compiler/src/oskelc/lexer.oskl`) walks code points and
+// adds the code point's UTF-8 width to reach the same number -- a token after
+// `é` starts at the same column in both, which is what
+// `tests/check_lexer_parity.cmake` compares over the corpus.
+void testColumnCountsBytesAfterMultibyteCharacter() {
+  // `let s = "` is 9 bytes, `é` is 2, `"; ` is 3: the second `let` starts at
+  // byte column 15.
+  auto tokens = lex("let s = \"\xC3\xA9\"; let y = 2;\n");
+  const Token* second = nullptr;
+  int lets = 0;
+  for (const Token& token : tokens) {
+    if (token.type == Tok::Let) {
+      lets += 1;
+      if (lets == 2) second = &token;
+    }
+  }
+  assert(second != nullptr);
+  assert(second->col == 15);
+
+  // A non-ASCII character in a comment is the same rule: the token on the next
+  // line still starts at column 1.
+  auto commented = lex("// \xF0\x9F\x98\x80\nlet x = 1;\n");
+  bool sawLet = false;
+  for (const Token& token : commented) {
+    if (token.type == Tok::Let) {
+      assert(token.line == 2);
+      assert(token.col == 1);
+      sawLet = true;
+    }
+  }
+  assert(sawLet);
+}
+
 // A string literal nested inside `${...}` may itself interpolate; the scan that
 // skips the inner string has to track the nested `${...}` or it closes the
 // outer interpolation early.
@@ -115,6 +159,8 @@ int main() {
   testTruncatedSequenceIsRejected();
   testPositionCountsLinesAndBytes();
   testEscapedBytesAreNotSourceBytes();
+  testErrorQuotesTheWholeCharacter();
+  testColumnCountsBytesAfterMultibyteCharacter();
   testNestedInterpolation();
   std::puts("lexer tests passed");
   return 0;

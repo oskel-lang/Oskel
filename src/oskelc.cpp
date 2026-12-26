@@ -26,6 +26,8 @@ const char* kUsage =
     "  oskelc --annotations-json <file.oskl> [-o <out>]  write the annotations model\n"
     "  oskelc --dump-liveness <file.oskl> [-o <out>]  registers live at each instruction\n"
     "  oskelc --dump-register-plan <file.oskl> [-o <out>]  the allocation those live sets give\n"
+    "  oskelc --dump-tokens <file.oskl>... [-o <out>]  the lexer's token stream, one line\n"
+    "                                          per token (docs/selfhost.md)\n"
     "  oskelc --emit-ir <file.oskl> [-o <out>] [--promote] [--optimize] [--slots]\n"
     "                                          the AOT IR (docs/aot-ir.md); --promote runs "
     "mem2reg, "
@@ -103,6 +105,20 @@ int main(int argc, char** argv) {
           std::vector<std::string>(arguments.begin() + static_cast<std::ptrdiff_t>(i + 1),
                                    arguments.end()),
           argv[0], "oskelc", kUsage);
+    }
+  }
+
+  // `--dump-tokens` prints the lexer's token stream: the seam the self-hosted
+  // lexer is compared against (docs/selfhost.md). The flag is removed from the
+  // arguments so `-o` and the input list may appear on either side of it.
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    if (arguments[i] == "--dump-tokens") {
+      std::vector<std::string> tokenArguments;
+      tokenArguments.reserve(arguments.size() - 1);
+      for (size_t j = 0; j < arguments.size(); ++j) {
+        if (j != i) tokenArguments.push_back(arguments[j]);
+      }
+      return runDumpTokensCommand(tokenArguments, "oskelc", kUsage);
     }
   }
 
