@@ -239,6 +239,8 @@ Shipped:
 - [x] The declarative UI toolkit (`std.ui`) over SDL3 and Skia, and the same
   widget tree in a browser (see the two screenshots above).
 - [x] Real OS threads with `Mutex` and `Channel`, and `async`/`await`.
+- [x] Unicode text: `std.unicode` grapheme-cluster segmentation (UAX #29),
+  full and locale-aware case mapping, and `\UXXXXXXXX` string escapes.
 - [x] The project's own linker (`--linker own`) for ELF, PE and Mach-O.
 - [x] Package manager (`oskelp`), documentation generator (`oskeldoc`),
   linter (`oskelint`), image verifier (`oskelv`), formatter (`oskel fmt`) and
@@ -253,7 +255,6 @@ Next:
   come. A feature that does not run on all three engines is unfinished.
 - [ ] Completing the remaining AOT targets and container work (PHASE 7/10).
 - [ ] User-defined methods on structs.
-- [ ] Better Unicode support (grapheme clusters and locale-aware case mapping).
 - [ ] More tooling: a debugger.
 
 The runtime is a register VM with reference counting and a cycle collector; the
