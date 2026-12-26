@@ -455,7 +455,6 @@ const char* oskel_webview_sandbox_gaps(void) {
 }
 
 int oskel_webview_open(void* native_window, int kind) {
-  trace("open: kind=%d window=%p", kind, native_window);
   if (g_open) return 1;
   if (kind != OSKEL_WEBVIEW_WINDOW_X11) {
     set_text(g_reason, sizeof(g_reason),
@@ -1685,7 +1684,6 @@ const char* oskel_webview_reason(void) {
 }
 
 int oskel_webview_open(void* native_window, int kind) {
-  trace("open: kind=%d window=%p", kind, native_window);
   if (g_open) return 1;
   if (kind != OSKEL_WEBVIEW_WINDOW_COCOA) {
     set_text(g_reason, sizeof(g_reason),
