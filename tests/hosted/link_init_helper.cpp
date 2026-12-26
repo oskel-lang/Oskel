@@ -24,8 +24,8 @@ void oskel_link_finish(void) {
 
 // The pointers are constant-initialised, so this object carries no C++ runtime
 // dependency: only the two arrays and the relocations that fill them.
-__attribute__((section(".init_array"), used)) static void (*const
-    oskel_link_init_entry)(void) = oskel_link_construct;
+__attribute__((section(".init_array"),
+               used)) static void (*const oskel_link_init_entry)(void) = oskel_link_construct;
 
-__attribute__((section(".fini_array"), used)) static void (*const
-    oskel_link_fini_entry)(void) = oskel_link_finish;
+__attribute__((section(".fini_array"),
+               used)) static void (*const oskel_link_fini_entry)(void) = oskel_link_finish;
