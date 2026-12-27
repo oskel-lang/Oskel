@@ -1320,8 +1320,6 @@ static void testRelocatable() {
   check(read16(archived, 16) == 1, "linkRelocatable pulls an archive member");
 }
 
-#endif  // __linux__
-
 // `.eh_frame` travels in the image, `.eh_frame_hdr` indexes it behind
 // `PT_GNU_EH_FRAME`, and `.gcc_except_table` rides with `.rodata` so the LSDA
 // pointers and their relocations survive. The header is what the unwinder
@@ -1430,6 +1428,9 @@ static void testExcept() {
           "a relinked image's first entry names the same FDE");
   }
 }
+
+#endif  // __linux__
+
 
 int main() {
   testTargets();
