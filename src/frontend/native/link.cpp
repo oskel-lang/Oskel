@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <string>
@@ -81,6 +82,7 @@ constexpr std::uint32_t kPtInterp = 3;
 constexpr std::uint32_t kPtPhdr = 6;
 constexpr std::uint32_t kPtTls = 7;
 constexpr std::uint32_t kPtGnuStack = 0x6474e551;
+constexpr std::uint32_t kPtGnuEhFrame = 0x6474e550;
 
 constexpr std::uint32_t kPfX = 1;
 constexpr std::uint32_t kPfW = 2;
@@ -126,7 +128,18 @@ constexpr const char* kInterpreter = "/lib64/ld-linux-x86-64.so.2";
 // runs before the entry point and after the program returns. `.tdata`/`.tbss`
 // are the thread-local block, which `PT_TLS` describes and no segment maps.
 // Anything else is ignored (`.eh_frame`, `.note.*`, `.debug_*`, `.gcc_except_table`).
-enum class SectionKind { Ignored, Text, Rodata, Data, Bss, InitArray, FiniArray, Tdata, Tbss };
+enum class SectionKind {
+  Ignored,
+  Text,
+  Rodata,
+  Data,
+  Bss,
+  InitArray,
+  FiniArray,
+  Tdata,
+  Tbss,
+  EhFrame
+};
 
 // A bounds-checked little-endian reader. Every offset the linker trusts comes
 // from a file it did not write, so a short or lying header is a diagnostic, not
@@ -333,6 +346,7 @@ struct ObjectFile {
   std::vector<std::uint8_t> initArray;
   std::vector<std::uint8_t> finiArray;
   std::vector<std::uint8_t> tdata;
+  std::vector<std::uint8_t> ehFrame;
   std::uint64_t bssSize = 0;
   std::uint64_t tbssSize = 0;
   std::uint64_t tdataAlign = 1;
@@ -350,6 +364,7 @@ struct ObjectFile {
   std::uint64_t finiArrayOffset = 0;
   std::uint64_t tdataOffset = 0;
   std::uint64_t tbssOffset = 0;
+  std::uint64_t ehFrameOffset = 0;
   std::unordered_map<std::string, Definition> definitions;
 };
 
@@ -368,6 +383,11 @@ SectionKind sectionKindForName(const std::string& name) {
   if (sectionNameHasPrefix(name, ".fini_array")) return SectionKind::FiniArray;
   if (sectionNameHasPrefix(name, ".tdata")) return SectionKind::Tdata;
   if (sectionNameHasPrefix(name, ".tbss")) return SectionKind::Tbss;
+  // `.eh_frame` is its own block because the executable link reads it back to
+  // build `.eh_frame_hdr`; `.gcc_except_table` is ordinary read-only data whose
+  // symbols a C++ FDE points at, so it travels with `.rodata`.
+  if (name == ".eh_frame") return SectionKind::EhFrame;
+  if (sectionNameHasPrefix(name, ".gcc_except_table")) return SectionKind::Rodata;
   return SectionKind::Ignored;
 }
 
@@ -423,6 +443,7 @@ ObjectFile parseObject(const std::vector<std::uint8_t>& bytes,
   std::uint64_t initArraySize = 0;
   std::uint64_t finiArraySize = 0;
   std::uint64_t tdataSize = 0;
+  std::uint64_t ehFrameSize = 0;
   const auto blockFor = [&](SectionKind kind) -> std::vector<std::uint8_t>& {
     switch (kind) {
       case SectionKind::Text:
@@ -435,6 +456,8 @@ ObjectFile parseObject(const std::vector<std::uint8_t>& bytes,
         return object.finiArray;
       case SectionKind::Tdata:
         return object.tdata;
+      case SectionKind::EhFrame:
+        return object.ehFrame;
       default:
         return object.data;
     }
@@ -451,6 +474,8 @@ ObjectFile parseObject(const std::vector<std::uint8_t>& bytes,
         return finiArraySize;
       case SectionKind::Tdata:
         return tdataSize;
+      case SectionKind::EhFrame:
+        return ehFrameSize;
       default:
         return dataSize;
     }
@@ -474,7 +499,8 @@ ObjectFile parseObject(const std::vector<std::uint8_t>& bytes,
     std::uint64_t& size = runningSize(kind);
     std::vector<std::uint8_t>& target = blockFor(kind);
     std::uint64_t alignment = 16;
-    if (kind == SectionKind::InitArray || kind == SectionKind::FiniArray) {
+    if (kind == SectionKind::InitArray || kind == SectionKind::FiniArray ||
+        kind == SectionKind::EhFrame) {
       alignment = 8;
     } else if (kind == SectionKind::Tdata) {
       alignment = section.addralign;
@@ -789,6 +815,8 @@ std::unordered_map<std::string, Definition> buildDefinitions(
         definition.offset += object.tdataOffset;
       } else if (kind == SectionKind::Tbss) {
         definition.offset += object.tbssOffset;
+      } else if (kind == SectionKind::EhFrame) {
+        definition.offset += object.ehFrameOffset;
       } else {
         definition.offset += object.bssOffset;
       }
@@ -845,6 +873,10 @@ struct LibrarySymbol {
 struct SharedLibrary {
   std::string fileName;
   std::string soname;
+  // The libraries this one loads itself. `libstdc++` keeps `__gxx_personality_v0`
+  // but not the unwinder, which lives in `libgcc_s`, so a symbol name is looked
+  // up in the closure and only the directly named libraries become DT_NEEDED.
+  std::vector<std::string> needed;
   std::unordered_set<std::string> exports;
   // A defined data symbol needs a copy relocation in a non-PIE executable, so
   // its type and size travel with the export list.
@@ -918,7 +950,8 @@ SharedLibrary loadSharedLibrary(const std::string& path) {
       if (tag == kDtNull) break;
       if (tag == kDtSoname && value < dynstr->size) {
         library.soname = readCString(reader, dynstr->offset + value);
-        break;
+      } else if (tag == kDtNeeded && value < dynstr->size) {
+        library.needed.push_back(readCString(reader, dynstr->offset + value));
       }
     }
   }
@@ -951,6 +984,49 @@ std::string findLibraryFile(const std::string& fileName,
   return {};
 }
 
+// `-l<name>` needs the dev symlink (`lib<name>.so`) to know the file, and a
+// program needs only the runtime file to run. A C++ toolchain keeps
+// `libstdc++.so` in its private directory, so accepting `lib<name>.so.6` is what
+// makes the commonest C++ runtime findable without teaching the linker every
+// toolchain's layout. The shortest match wins (`libstdc++.so.6` over
+// `libstdc++.so.6.0.33`) because that is the name the loader resolves.
+std::string findVersionedLibrary(const std::string& fileName,
+                                 const std::vector<std::string>& directories) {
+  const std::string prefix = fileName + ".";
+  std::string best;
+  std::size_t bestParts = 0;
+  for (const std::string& directory : directories) {
+    if (directory.empty()) continue;
+    std::error_code error;
+    std::filesystem::directory_iterator entry(directory, error);
+    if (error) continue;
+    for (; entry != std::filesystem::directory_iterator(); entry.increment(error)) {
+      if (error) break;
+      const std::string name = entry->path().filename().string();
+      if (name.size() <= prefix.size() || name.compare(0, prefix.size(), prefix) != 0) {
+        continue;
+      }
+      bool versioned = true;
+      std::size_t parts = 1;
+      for (std::size_t i = prefix.size(); i < name.size(); ++i) {
+        if (name[i] == '.') {
+          ++parts;
+        } else if (name[i] < '0' || name[i] > '9') {
+          versioned = false;
+          break;
+        }
+      }
+      if (!versioned) continue;
+      if (best.empty() || parts < bestParts ||
+          (parts == bestParts && name > std::filesystem::path(best).filename().string())) {
+        best = entry->path().string();
+        bestParts = parts;
+      }
+    }
+  }
+  return best;
+}
+
 bool isSafeLibraryName(const std::string& name) {
   if (name.empty()) return false;
   for (const char c : name) {
@@ -960,6 +1036,260 @@ bool isSafeLibraryName(const std::string& name) {
     if (!ok) return false;
   }
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// `.eh_frame` / `.eh_frame_hdr` (DWARF call frame information).
+//
+// The own linker reads the frame records twice: before the layout, only to
+// count them -- the header's size follows from the count -- and after the
+// patches, when the encoded addresses are final, to build the binary-search
+// table `PT_GNU_EH_FRAME` names. Only the compact 32-bit form and the pointer
+// encodings a C++ object actually uses are read; anything else is reported
+// rather than guessed, because a wrong table makes the unwinder mis-read a
+// frame instead of failing cleanly.
+// ---------------------------------------------------------------------------
+struct EhFrameEntry {
+  std::uint64_t initialLocation = 0;
+  std::uint64_t record = 0;  // the FDE's offset inside `.eh_frame`
+};
+
+std::uint16_t ehRead16(const std::vector<std::uint8_t>& bytes, std::size_t at) {
+  if (at + 2 > bytes.size()) throw LinkError("`.eh_frame` has a truncated record");
+  return static_cast<std::uint16_t>(bytes[at]) | static_cast<std::uint16_t>(bytes[at + 1] << 8);
+}
+
+std::uint32_t ehRead32(const std::vector<std::uint8_t>& bytes, std::size_t at) {
+  if (at + 4 > bytes.size()) throw LinkError("`.eh_frame` has a truncated record");
+  std::uint32_t value = 0;
+  for (int i = 3; i >= 0; --i) value = (value << 8) | bytes[at + static_cast<std::size_t>(i)];
+  return value;
+}
+
+std::uint64_t ehRead64(const std::vector<std::uint8_t>& bytes, std::size_t at) {
+  if (at + 8 > bytes.size()) throw LinkError("`.eh_frame` has a truncated record");
+  std::uint64_t value = 0;
+  for (int i = 7; i >= 0; --i) value = (value << 8) | bytes[at + static_cast<std::size_t>(i)];
+  return value;
+}
+
+std::uint64_t ehUleb(const std::vector<std::uint8_t>& bytes, std::size_t& at) {
+  std::uint64_t value = 0;
+  int shift = 0;
+  while (true) {
+    if (at >= bytes.size()) throw LinkError("`.eh_frame` has a truncated LEB128 value");
+    const std::uint8_t byte = bytes[at++];
+    value |= static_cast<std::uint64_t>(byte & 0x7F) << shift;
+    if ((byte & 0x80) == 0) return value;
+    shift += 7;
+    if (shift > 63) throw LinkError("`.eh_frame` has a malformed LEB128 value");
+  }
+}
+
+std::int64_t ehSleb(const std::vector<std::uint8_t>& bytes, std::size_t& at) {
+  std::int64_t value = 0;
+  int shift = 0;
+  std::uint8_t byte = 0;
+  do {
+    if (at >= bytes.size()) throw LinkError("`.eh_frame` has a truncated LEB128 value");
+    byte = bytes[at++];
+    value |= static_cast<std::int64_t>(byte & 0x7F) << shift;
+    shift += 7;
+    if (shift > 63) throw LinkError("`.eh_frame` has a malformed LEB128 value");
+  } while ((byte & 0x80) != 0);
+  if (shift < 64 && (byte & 0x40) != 0) value |= -(static_cast<std::int64_t>(1) << shift);
+  return value;
+}
+
+// Reads one encoded pointer. `fieldAddress` is the address of the field itself
+// (what `pcrel` is relative to) and `dataBase` the one `datarel` uses.
+std::uint64_t ehReadEncoded(const std::vector<std::uint8_t>& bytes, std::size_t& at,
+                            std::uint8_t encoding, std::uint64_t fieldAddress,
+                            std::uint64_t dataBase) {
+  if ((encoding & 0x80) != 0) {
+    throw LinkError(
+        "`.eh_frame` uses an indirect encoded pointer, which the own "
+        "linker does not read");
+  }
+  std::int64_t value = 0;
+  switch (encoding & 0x0F) {
+    case 0x00:  // absptr
+      value = static_cast<std::int64_t>(ehRead64(bytes, at));
+      at += 8;
+      break;
+    case 0x02:  // udata2
+      value = ehRead16(bytes, at);
+      at += 2;
+      break;
+    case 0x03:  // udata4
+      value = ehRead32(bytes, at);
+      at += 4;
+      break;
+    case 0x04:  // udata8
+      value = static_cast<std::int64_t>(ehRead64(bytes, at));
+      at += 8;
+      break;
+    case 0x0A:  // sdata2
+      value = static_cast<std::int16_t>(ehRead16(bytes, at));
+      at += 2;
+      break;
+    case 0x0B:  // sdata4
+      value = static_cast<std::int32_t>(ehRead32(bytes, at));
+      at += 4;
+      break;
+    case 0x0C:  // sdata8
+      value = static_cast<std::int64_t>(ehRead64(bytes, at));
+      at += 8;
+      break;
+    default:
+      throw LinkError("`.eh_frame` uses an encoded pointer width the own linker does not read");
+  }
+  switch (encoding & 0x70) {
+    case 0x00:
+      return static_cast<std::uint64_t>(value);
+    case 0x10:  // pcrel
+      return static_cast<std::uint64_t>(value + static_cast<std::int64_t>(fieldAddress));
+    case 0x30:  // datarel
+      return static_cast<std::uint64_t>(value + static_cast<std::int64_t>(dataBase));
+    default:
+      throw LinkError("`.eh_frame` uses a pointer encoding the own linker does not read");
+  }
+}
+
+// `address` is where the block will be mapped. It only affects the decoded
+// values, never the record structure, which is why the counting pass can pass
+// zero and ignore the results.
+std::vector<EhFrameEntry> readEhFrame(const std::vector<std::uint8_t>& bytes,
+                                      std::uint64_t address) {
+  std::vector<EhFrameEntry> entries;
+  std::unordered_map<std::size_t, std::uint8_t> encodings;  // CIE offset -> FDE encoding
+  std::size_t at = 0;
+  while (at + 4 <= bytes.size()) {
+    const std::uint32_t length = ehRead32(bytes, at);
+    if (length == 0) break;  // terminator, then padding
+    if (length == 0xFFFFFFFFu) {
+      throw LinkError("`.eh_frame` uses 64-bit DWARF, which the own linker does not read");
+    }
+    const std::size_t record = at;
+    const std::size_t end = record + 4 + length;
+    if (end > bytes.size()) throw LinkError("`.eh_frame` has a truncated record");
+    const std::uint32_t id = ehRead32(bytes, record + 4);
+    if (id == 0) {
+      // CIE: [version][augmentation\0][code align][data align][return reg], then
+      // the `z` augmentation block. Only `zR` (the FDE encoding), `zL` (the LSDA
+      // encoding), `zP` (the personality, already relocated) and `zS` (a signal
+      // frame) are read; the rest is reported by name.
+      std::size_t cursor = record + 8;
+      if (cursor >= end) throw LinkError("`.eh_frame` has a truncated CIE");
+      ++cursor;  // version
+      std::string augmentation;
+      while (cursor < end && bytes[cursor] != 0) {
+        augmentation.push_back(static_cast<char>(bytes[cursor++]));
+      }
+      if (cursor >= end) {
+        throw LinkError("`.eh_frame` has an unterminated CIE augmentation");
+      }
+      ++cursor;
+      ehUleb(bytes, cursor);  // code alignment, unused
+      ehSleb(bytes, cursor);  // data alignment, unused
+      if (cursor >= end) throw LinkError("`.eh_frame` has a truncated CIE");
+      if (bytes[record + 8] == 1) {
+        ++cursor;  // the return address register is one byte in version 1
+      } else {
+        ehUleb(bytes, cursor);
+      }
+      std::uint8_t encoding = 0x00;  // absptr
+      if (!augmentation.empty()) {
+        if (augmentation[0] != 'z') {
+          throw LinkError("`.eh_frame` uses the '" + augmentation +
+                          "' CIE augmentation, which the own linker does not read");
+        }
+        const std::uint64_t size = ehUleb(bytes, cursor);
+        const std::size_t blockEnd = cursor + static_cast<std::size_t>(size);
+        if (blockEnd > end) throw LinkError("`.eh_frame` has a malformed CIE augmentation");
+        for (std::size_t i = 1; i < augmentation.size(); ++i) {
+          const char tag = augmentation[i];
+          if (tag == 'R') {
+            if (cursor >= blockEnd) throw LinkError("`.eh_frame` has a malformed CIE augmentation");
+            encoding = bytes[cursor++];
+          } else if (tag == 'L') {
+            if (cursor >= blockEnd) throw LinkError("`.eh_frame` has a malformed CIE augmentation");
+            ++cursor;  // the LSDA encoding; the FDE data is opaque to the table
+          } else if (tag == 'P') {
+            if (cursor >= blockEnd) throw LinkError("`.eh_frame` has a malformed CIE augmentation");
+            const std::uint8_t personality = bytes[cursor++];
+            ehReadEncoded(bytes, cursor, static_cast<std::uint8_t>(personality & 0x7F),
+                          address + cursor, address);
+          } else if (tag == 'S') {
+            // A signal frame changes nothing in the table.
+          } else {
+            throw LinkError(std::string("`.eh_frame` uses the '") + tag +
+                            "' augmentation, which the own linker does not read");
+          }
+        }
+        cursor = blockEnd;
+      }
+      encodings.emplace(record, encoding);
+    } else {
+      const std::size_t cie = record + 4 - id;
+      const auto found = encodings.find(cie);
+      if (found == encodings.end()) {
+        throw LinkError("`.eh_frame` has an FDE whose CIE does not precede it");
+      }
+      std::size_t cursor = record + 8;
+      EhFrameEntry entry;
+      entry.record = record;
+      entry.initialLocation =
+          ehReadEncoded(bytes, cursor, found->second, address + cursor, address);
+      // The range shares the width, never the rebasing.
+      ehReadEncoded(bytes, cursor, static_cast<std::uint8_t>(found->second & 0x0F),
+                    address + cursor, address);
+      entries.push_back(entry);
+    }
+    at = end;
+  }
+  return entries;
+}
+
+std::vector<std::uint8_t> mergeEhFrame(const std::vector<ObjectFile>& objects, std::uint64_t size) {
+  std::vector<std::uint8_t> merged(static_cast<std::size_t>(size), 0);
+  for (const ObjectFile& object : objects) {
+    if (object.ehFrame.empty()) continue;
+    std::memcpy(merged.data() + object.ehFrameOffset, object.ehFrame.data(), object.ehFrame.size());
+  }
+  return merged;
+}
+
+// Version 1 with `pcrel|sdata4` for the frame pointer, `udata4` for the count and
+// a `datarel|sdata4` table of `(initial location, FDE address)` pairs: the same
+// shape `ld` writes, and what `_Unwind_Find_FDE` binary-searches.
+std::vector<std::uint8_t> buildEhFrameHeader(std::vector<EhFrameEntry> entries,
+                                             std::uint64_t ehFrameAddress,
+                                             std::uint64_t headerAddress) {
+  std::stable_sort(entries.begin(), entries.end(),
+                   [](const EhFrameEntry& left, const EhFrameEntry& right) {
+                     return left.initialLocation < right.initialLocation;
+                   });
+  std::vector<std::uint8_t> header(12 + 8 * entries.size(), 0);
+  header[0] = 1;     // version
+  header[1] = 0x1B;  // eh_frame_ptr_enc: DW_EH_PE_pcrel | DW_EH_PE_sdata4
+  header[2] = 0x03;  // fde_count_enc: DW_EH_PE_udata4
+  header[3] = 0x3B;  // table_enc: DW_EH_PE_datarel | DW_EH_PE_sdata4
+  const auto put32 = [&](std::size_t at, std::int64_t value) {
+    for (std::size_t byte = 0; byte < 4; ++byte) {
+      header[at + byte] = static_cast<std::uint8_t>((value >> (8 * byte)) & 0xFF);
+    }
+  };
+  put32(4,
+        static_cast<std::int64_t>(ehFrameAddress) - static_cast<std::int64_t>(headerAddress + 4));
+  put32(8, static_cast<std::int64_t>(entries.size()));
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    put32(12 + 8 * i, static_cast<std::int64_t>(entries[i].initialLocation) -
+                          static_cast<std::int64_t>(headerAddress));
+    put32(16 + 8 * i, static_cast<std::int64_t>(ehFrameAddress + entries[i].record) -
+                          static_cast<std::int64_t>(headerAddress));
+  }
+  return header;
 }
 
 }  // namespace
@@ -1033,6 +1363,11 @@ std::vector<std::uint8_t> linkHostedExecutable(
     tdataSize = object.tdataOffset + object.tdata.size();
     tlsTdataAlign = std::max(tlsTdataAlign, object.tdataAlign);
     tlsTbssAlign = std::max(tlsTbssAlign, object.tbssAlign);
+  }
+  std::uint64_t ehFrameSize = 0;
+  for (ObjectFile& object : objects) {
+    object.ehFrameOffset = alignUp(ehFrameSize, 8);
+    ehFrameSize = object.ehFrameOffset + object.ehFrame.size();
   }
   // The thread-local block is every object's `.tdata`, then its `.tbss`: the
   // two are separate allocations, so the zero-initialised half starts where the
@@ -1199,6 +1534,8 @@ std::vector<std::uint8_t> linkHostedExecutable(
         patch.writeOffset += object.finiArrayOffset + rela.sectionOffset;
       } else if (rela.section == SectionKind::Tdata) {
         patch.writeOffset += object.tdataOffset + rela.sectionOffset;
+      } else if (rela.section == SectionKind::EhFrame) {
+        patch.writeOffset += object.ehFrameOffset + rela.sectionOffset;
       } else {
         patch.writeOffset += object.dataOffset + rela.sectionOffset;
       }
@@ -1247,7 +1584,8 @@ std::vector<std::uint8_t> linkHostedExecutable(
       throw LinkError("invalid library name '" + name + "'");
     }
     const std::string fileName = "lib" + name + ".so";
-    const std::string path = findLibraryFile(fileName, searchPaths);
+    std::string path = findLibraryFile(fileName, searchPaths);
+    if (path.empty()) path = findVersionedLibrary(fileName, searchPaths);
     if (path.empty()) {
       throw LinkError("cannot find " + fileName + "; pass -L <directory>");
     }
@@ -1256,11 +1594,45 @@ std::vector<std::uint8_t> linkHostedExecutable(
 
   bool libmLoaded = false;
   SharedLibrary libm;
+
+  // The closure of libraries the image will load: `libstdc++` exports
+  // `__gxx_personality_v0` and lists `libgcc_s` in its own DT_NEEDED, so a
+  // `-lstdc++` program's `_Unwind_*` and `__cxa_*` names have to be findable
+  // without naming a second library that the loader would not need anyway.
+  // Only the lookup uses the closure; DT_NEEDED records the direct request.
+  std::vector<SharedLibrary> closure;
+  std::unordered_set<std::string> closureNames;
+  std::vector<std::string> pending;
+  const auto drainClosure = [&]() {
+    while (!pending.empty()) {
+      const std::string name = pending.back();
+      pending.pop_back();
+      if (!closureNames.insert(name).second) continue;
+      const std::string path = findLibraryFile(name, searchPaths);
+      if (path.empty()) continue;  // not a lookup source; the loader reports it
+      SharedLibrary dependency;
+      try {
+        dependency = loadSharedLibrary(path);
+      } catch (const LinkError&) {
+        continue;
+      }
+      for (const std::string& next : dependency.needed) pending.push_back(next);
+      closure.push_back(std::move(dependency));
+    }
+  };
+  for (const std::string& name : libc.needed) pending.push_back(name);
+  for (const SharedLibrary& extra : extras) {
+    for (const std::string& name : extra.needed) pending.push_back(name);
+  }
+  drainClosure();
   const auto ensureLibm = [&]() {
     if (libmLoaded) return;
     libmLoaded = true;
     const std::string path = findLibraryFile("libm.so.6", searchPaths);
-    if (!path.empty()) libm = loadSharedLibrary(path);
+    if (path.empty()) return;
+    libm = loadSharedLibrary(path);
+    for (const std::string& name : libm.needed) pending.push_back(name);
+    drainClosure();
   };
   const auto librarySymbol = [&](const std::string& name) -> const LibrarySymbol* {
     const auto own = libc.symbols.find(name);
@@ -1272,6 +1644,10 @@ std::vector<std::uint8_t> linkHostedExecutable(
     ensureLibm();
     const auto hit = libm.symbols.find(name);
     if (hit != libm.symbols.end()) return &hit->second;
+    for (const SharedLibrary& dependency : closure) {
+      const auto shared = dependency.symbols.find(name);
+      if (shared != dependency.symbols.end()) return &shared->second;
+    }
     return nullptr;
   };
 
@@ -1367,6 +1743,10 @@ std::vector<std::uint8_t> linkHostedExecutable(
         break;
       }
     }
+    for (const SharedLibrary& dependency : closure) {
+      if (found) break;
+      if (dependency.exports.count(name) != 0) found = true;
+    }
     if (!found) {
       throw LinkError("undefined symbol '" + name +
                       "' (not in libc, libm or a --link-lib library)");
@@ -1410,7 +1790,16 @@ std::vector<std::uint8_t> linkHostedExecutable(
   const bool hasTls = tlsMemSize != 0;
   const bool hasTdata = tdataSize != 0;
   const bool hasTbss = tbssSize != 0;
-  const std::uint64_t phnum = 7 + (hasRodata ? 1 : 0) + (hasTls ? 1 : 0);
+  const bool hasEhFrame = ehFrameSize != 0;
+  // `.eh_frame_hdr` is what lets the loader's unwinder find an FDE without
+  // anything registering the frame at run time, so it exists exactly when there
+  // is a `.eh_frame` to index. Its size depends only on the FDE count, which the
+  // record structure already gives; the encoded addresses are patched later.
+  const std::size_t fdeCount =
+      hasEhFrame ? readEhFrame(mergeEhFrame(objects, ehFrameSize), 0).size() : 0;
+  const std::uint64_t ehFrameHdrSize = hasEhFrame ? 12 + 8 * fdeCount : 0;
+  const bool hasRoSection = hasRodata || hasEhFrame;
+  const std::uint64_t phnum = 7 + (hasRoSection ? 1 : 0) + (hasTls ? 1 : 0) + (hasEhFrame ? 1 : 0);
 
   // --- Layout. `vaddr(offset) == kBaseAddress + offset` for every allocated
   // block, because each segment starts page-aligned with p_offset == p_vaddr -
@@ -1446,7 +1835,18 @@ std::vector<std::uint8_t> linkHostedExecutable(
 
   const std::uint64_t roStart = alignUp(rxEnd, kPageSize);
   const std::uint64_t rodataOff = roStart;
+  std::uint64_t ehFrameOff = 0;
+  std::uint64_t ehFrameHdrOff = 0;
   offset = roStart + rodataSize;
+  if (hasEhFrame) {
+    offset = alignUp(offset, 8);
+    ehFrameOff = offset;
+    offset = ehFrameOff + ehFrameSize;
+    offset = alignUp(offset, 4);
+    ehFrameHdrOff = offset;
+    offset = ehFrameHdrOff + ehFrameHdrSize;
+  }
+  const std::uint64_t roEnd = offset;
 
   const std::uint64_t rwStart = alignUp(offset, kPageSize);
   const std::uint64_t gotOff = rwStart;
@@ -1569,6 +1969,10 @@ std::vector<std::uint8_t> linkHostedExecutable(
     addSection(".tbss", kShtNobits, kShfAlloc | kShfWrite | kShfTls, tbssOff, tbssSize,
                tlsTbssAlign, 0);
   }
+  if (hasEhFrame) {
+    addSection(".eh_frame", kShtProgbits, kShfAlloc, ehFrameOff, ehFrameSize, 8, 0);
+    addSection(".eh_frame_hdr", kShtProgbits, kShfAlloc, ehFrameHdrOff, ehFrameHdrSize, 4, 0);
+  }
   const std::uint32_t gotSection =
       addSection(".got.plt", kShtProgbits, kShfAlloc | kShfWrite, gotOff, gotSize, 8, 8);
   const std::uint32_t dynamicSection = addSection(
@@ -1644,9 +2048,16 @@ std::vector<std::uint8_t> linkHostedExecutable(
   phdr(kPtLoad, kPfR, 0, kBaseAddress, readOnlyEnd, readOnlyEnd, kPageSize);
   phdr(kPtLoad, kPfR | kPfX, rxStart, kBaseAddress + rxStart, rxEnd - rxStart,
        rxEnd - rxStart, kPageSize);
-  if (hasRodata) {
-    phdr(kPtLoad, kPfR, roStart, kBaseAddress + roStart, rodataSize, rodataSize,
+  if (hasRoSection) {
+    phdr(kPtLoad, kPfR, roStart, kBaseAddress + roStart, roEnd - roStart, roEnd - roStart,
          kPageSize);
+  }
+  if (hasEhFrame) {
+    // The table names where each FDE starts, so the unwinder finds one without
+    // anything registering the frame: glibc asks this segment before falling
+    // back to a run-time registration this image never performs.
+    phdr(kPtGnuEhFrame, kPfR, ehFrameHdrOff, kBaseAddress + ehFrameHdrOff, ehFrameHdrSize,
+         ehFrameHdrSize, 8);
   }
   phdr(kPtLoad, kPfR | kPfW, rwStart, kBaseAddress + rwStart, rwEnd - rwStart,
        rwMemSize, kPageSize);
@@ -1764,6 +2175,10 @@ std::vector<std::uint8_t> linkHostedExecutable(
       std::memcpy(out.data() + tdataOff + object.tdataOffset, object.tdata.data(),
                   object.tdata.size());
     }
+    if (hasEhFrame && !object.ehFrame.empty()) {
+      std::memcpy(out.data() + ehFrameOff + object.ehFrameOffset, object.ehFrame.data(),
+                  object.ehFrame.size());
+    }
   }
   const auto sectionBase = [&](SectionKind kind) -> std::uint64_t {
     switch (kind) {
@@ -1779,6 +2194,8 @@ std::vector<std::uint8_t> linkHostedExecutable(
         return tdataOff;
       case SectionKind::Tbss:
         return tbssOff;
+      case SectionKind::EhFrame:
+        return ehFrameOff;
       default: return 0;
     }
   };
@@ -1863,6 +2280,20 @@ std::vector<std::uint8_t> linkHostedExecutable(
                       "' does not fit in 32 bits");
     }
     put32(out, base + patch.writeOffset, static_cast<std::uint32_t>(value));
+  }
+
+  if (hasEhFrame) {
+    const std::uint64_t ehFrameAddress = kBaseAddress + ehFrameOff;
+    const std::uint64_t headerAddress = kBaseAddress + ehFrameHdrOff;
+    const std::vector<std::uint8_t> frames(
+        out.begin() + static_cast<std::ptrdiff_t>(ehFrameOff),
+        out.begin() + static_cast<std::ptrdiff_t>(ehFrameOff + ehFrameSize));
+    const std::vector<std::uint8_t> header =
+        buildEhFrameHeader(readEhFrame(frames, ehFrameAddress), ehFrameAddress, headerAddress);
+    if (header.size() != ehFrameHdrSize) {
+      throw LinkError("internal: `.eh_frame_hdr` size changed after the layout");
+    }
+    std::memcpy(out.data() + ehFrameHdrOff, header.data(), header.size());
   }
 
   // .plt
@@ -2044,6 +2475,11 @@ std::vector<std::uint8_t> linkRelocatable(
     tbssCursor += object.tbssSize;
   }
   tbssSize = tbssCursor;
+  std::uint64_t ehFrameSize = 0;
+  for (ObjectFile& object : objects) {
+    object.ehFrameOffset = alignUp(ehFrameSize, 8);
+    ehFrameSize = object.ehFrameOffset + object.ehFrame.size();
+  }
   buildDefinitions(objects);  // fills definitions, rejects duplicate globals
 
   const bool hasRodata = rodataSize != 0;
@@ -2053,6 +2489,7 @@ std::vector<std::uint8_t> linkRelocatable(
   const bool hasFiniArray = finiArraySize != 0;
   const bool hasTdata = tdataSize != 0;
   const bool hasTbss = tbssSize != 0;
+  const bool hasEhFrame = ehFrameSize != 0;
 
   std::uint32_t sectionIndex = 1;
   const std::uint32_t textSection = sectionIndex++;
@@ -2070,6 +2507,8 @@ std::vector<std::uint8_t> linkRelocatable(
   if (hasTdata) tdataSection = sectionIndex++;
   std::uint32_t tbssSection = 0;
   if (hasTbss) tbssSection = sectionIndex++;
+  std::uint32_t ehFrameSection = 0;
+  if (hasEhFrame) ehFrameSection = sectionIndex++;
 
   const auto sectionIndexFor = [&](SectionKind kind) -> std::uint32_t {
     switch (kind) {
@@ -2085,6 +2524,8 @@ std::vector<std::uint8_t> linkRelocatable(
         return tdataSection;
       case SectionKind::Tbss:
         return tbssSection;
+      case SectionKind::EhFrame:
+        return ehFrameSection;
       default: return 0;
     }
   };
@@ -2106,7 +2547,8 @@ std::vector<std::uint8_t> linkRelocatable(
 
   const std::uint32_t firstLocal = 1 + 1 + (hasRodata ? 1u : 0u) + (hasData ? 1u : 0u) +
                                    (hasInitArray ? 1u : 0u) + (hasFiniArray ? 1u : 0u) +
-                                   (hasBss ? 1u : 0u) + (hasTdata ? 1u : 0u) + (hasTbss ? 1u : 0u);
+                                   (hasBss ? 1u : 0u) + (hasTdata ? 1u : 0u) + (hasTbss ? 1u : 0u) +
+                                   (hasEhFrame ? 1u : 0u);
 
   // Section symbols point at the output section with the same kind.
   for (std::size_t o = 0; o < objects.size(); ++o) {
@@ -2242,6 +2684,10 @@ std::vector<std::uint8_t> linkRelocatable(
     symbols.push_back(OutSymbol{"", static_cast<std::uint8_t>((kStbLocal << 4) | kSttSection),
                                 static_cast<std::uint16_t>(tbssSection), 0});
   }
+  if (hasEhFrame) {
+    symbols.push_back(OutSymbol{"", static_cast<std::uint8_t>((kStbLocal << 4) | kSttSection),
+                                static_cast<std::uint16_t>(ehFrameSection), 0});
+  }
   symbols.insert(symbols.end(), locals.begin(), locals.end());
   symbols.insert(symbols.end(), globals.begin(), globals.end());
 
@@ -2257,6 +2703,7 @@ std::vector<std::uint8_t> linkRelocatable(
   std::vector<OutRela> initArrayRelas;
   std::vector<OutRela> finiArrayRelas;
   std::vector<OutRela> tdataRelas;
+  std::vector<OutRela> ehFrameRelas;
   for (std::size_t o = 0; o < objects.size(); ++o) {
     const ObjectFile& object = objects[o];
     for (const Rela& rela : object.relas) {
@@ -2284,6 +2731,8 @@ std::vector<std::uint8_t> linkRelocatable(
         out.offset = object.finiArrayOffset + rela.sectionOffset + rela.offset;
       } else if (rela.section == SectionKind::Tdata) {
         out.offset = object.tdataOffset + rela.sectionOffset + rela.offset;
+      } else if (rela.section == SectionKind::EhFrame) {
+        out.offset = object.ehFrameOffset + rela.sectionOffset + rela.offset;
       } else {
         out.offset = object.dataOffset + rela.sectionOffset + rela.offset;
       }
@@ -2304,6 +2753,8 @@ std::vector<std::uint8_t> linkRelocatable(
           base += object.tdataOffset;
         } else if (kind == SectionKind::Tbss) {
           base += object.tbssOffset;
+        } else if (kind == SectionKind::EhFrame) {
+          base += object.ehFrameOffset;
         } else if (kind == SectionKind::Bss) {
           base += object.bssOffset;
         }
@@ -2319,6 +2770,8 @@ std::vector<std::uint8_t> linkRelocatable(
         finiArrayRelas.push_back(out);
       } else if (rela.section == SectionKind::Tdata) {
         tdataRelas.push_back(out);
+      } else if (rela.section == SectionKind::EhFrame) {
+        ehFrameRelas.push_back(out);
       } else {
         dataRelas.push_back(out);
       }
@@ -2339,12 +2792,14 @@ std::vector<std::uint8_t> linkRelocatable(
   if (hasBss) sectionNames.push_back(".bss");
   if (hasTdata) sectionNames.push_back(".tdata");
   if (hasTbss) sectionNames.push_back(".tbss");
+  if (hasEhFrame) sectionNames.push_back(".eh_frame");
   if (!textRelas.empty()) sectionNames.push_back(".rela.text");
   if (!dataRelas.empty()) sectionNames.push_back(".rela.data");
   if (!rodataRelas.empty()) sectionNames.push_back(".rela.rodata");
   if (!initArrayRelas.empty()) sectionNames.push_back(".rela.init_array");
   if (!finiArrayRelas.empty()) sectionNames.push_back(".rela.fini_array");
   if (!tdataRelas.empty()) sectionNames.push_back(".rela.tdata");
+  if (!ehFrameRelas.empty()) sectionNames.push_back(".rela.eh_frame");
   sectionNames.push_back(".symtab");
   sectionNames.push_back(".strtab");
   sectionNames.push_back(".shstrtab");
@@ -2390,6 +2845,12 @@ std::vector<std::uint8_t> linkRelocatable(
     offset += tdataSize;
     offset = alignUp(offset, 8);
   }
+  std::uint64_t ehFrameOff = 0;
+  if (hasEhFrame) {
+    ehFrameOff = offset;
+    offset += ehFrameSize;
+    offset = alignUp(offset, 8);
+  }
   std::uint64_t relaTextOff = 0;
   if (!textRelas.empty()) {
     relaTextOff = offset;
@@ -2426,6 +2887,12 @@ std::vector<std::uint8_t> linkRelocatable(
     offset += tdataRelas.size() * kRelaSize;
     offset = alignUp(offset, 8);
   }
+  std::uint64_t relaEhFrameOff = 0;
+  if (!ehFrameRelas.empty()) {
+    relaEhFrameOff = offset;
+    offset += ehFrameRelas.size() * kRelaSize;
+    offset = alignUp(offset, 8);
+  }
   const std::uint64_t symtabOff = offset;
   offset += symbols.size() * kSymSize;
   offset = alignUp(offset, 8);
@@ -2449,6 +2916,8 @@ std::vector<std::uint8_t> linkRelocatable(
   if (!finiArrayRelas.empty()) relaFiniArraySection = sectionIndex++;
   std::uint32_t relaTdataSection = 0;
   if (!tdataRelas.empty()) relaTdataSection = sectionIndex++;
+  std::uint32_t relaEhFrameSection = 0;
+  if (!ehFrameRelas.empty()) relaEhFrameSection = sectionIndex++;
   const std::uint32_t symtabSection = sectionIndex++;
   const std::uint32_t strtabSection = sectionIndex++;
   const std::uint32_t shstrSection = sectionIndex++;
@@ -2458,6 +2927,7 @@ std::vector<std::uint8_t> linkRelocatable(
   (void)relaInitArraySection;
   (void)relaFiniArraySection;
   (void)relaTdataSection;
+  (void)relaEhFrameSection;
 
   std::vector<std::uint8_t> out(fileSize, 0);
   put8(out, 0, 0x7F);
@@ -2507,6 +2977,10 @@ std::vector<std::uint8_t> linkRelocatable(
       std::memcpy(out.data() + tdataOff + object.tdataOffset, object.tdata.data(),
                   object.tdata.size());
     }
+    if (hasEhFrame && !object.ehFrame.empty()) {
+      std::memcpy(out.data() + ehFrameOff + object.ehFrameOffset, object.ehFrame.data(),
+                  object.ehFrame.size());
+    }
   }
   const auto writeRelas = [&](const std::vector<OutRela>& list,
                               std::uint64_t sectionOffset) {
@@ -2524,6 +2998,7 @@ std::vector<std::uint8_t> linkRelocatable(
   writeRelas(initArrayRelas, relaInitArrayOff);
   writeRelas(finiArrayRelas, relaFiniArrayOff);
   writeRelas(tdataRelas, relaTdataOff);
+  writeRelas(ehFrameRelas, relaEhFrameOff);
   for (std::size_t i = 0; i < symbols.size(); ++i) {
     const std::uint64_t base = symtabOff + i * kSymSize;
     const std::uint32_t nameOffset =
@@ -2581,6 +3056,9 @@ std::vector<std::uint8_t> linkRelocatable(
     headers.push_back({".tbss", kShtNobits, kShfAlloc | kShfWrite | kShfTls, tdataOff + tbssStart,
                        tbssSize, 0, 0, tlsTbssAlign, 0});
   }
+  if (hasEhFrame) {
+    headers.push_back({".eh_frame", kShtProgbits, kShfAlloc, ehFrameOff, ehFrameSize, 0, 0, 8, 0});
+  }
   if (!textRelas.empty()) {
     headers.push_back({".rela.text", kShtRela, 0, relaTextOff,
                        textRelas.size() * kRelaSize, symtabSection, textSection,
@@ -2609,6 +3087,11 @@ std::vector<std::uint8_t> linkRelocatable(
   if (!tdataRelas.empty()) {
     headers.push_back({".rela.tdata", kShtRela, 0, relaTdataOff, tdataRelas.size() * kRelaSize,
                        symtabSection, tdataSection, 8, kRelaSize});
+  }
+  if (!ehFrameRelas.empty()) {
+    headers.push_back({".rela.eh_frame", kShtRela, 0, relaEhFrameOff,
+                       ehFrameRelas.size() * kRelaSize, symtabSection, ehFrameSection, 8,
+                       kRelaSize});
   }
   headers.push_back({".symtab", kShtSymtab, 0, symtabOff,
                      symbols.size() * kSymSize, strtabSection,

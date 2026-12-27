@@ -36,16 +36,46 @@ endif()
 
 file(MAKE_DIRECTORY "${WORK_DIR}")
 
-# The whole corpus in one process: the AST dump is C++, so it costs about a
-# second, and a batch keeps the run to one command line on every platform.
-execute_process(
-  COMMAND "${OSKELC_EXE}" --dump-ast ${corpus}
-  OUTPUT_FILE "${WORK_DIR}/corpus.dump"
-  ERROR_VARIABLE dump_errors
-  RESULT_VARIABLE dump_status)
-if(NOT dump_status EQUAL 0 AND NOT dump_status EQUAL 65)
-  message(FATAL_ERROR "check_ast_dump: --dump-ast exited ${dump_status}\n${dump_errors}")
-endif()
+# The whole corpus at once overflows the Windows command line (`CreateProcess`
+# caps it at 32 KiB), so it is dumped in batches and the pieces are joined. The
+# status is the batch's own: any 65 makes the whole run 65, and any other
+# failure is reported with the range of files that reached it.
+set(batch_size 128)
+set(corpus_offset 0)
+set(dump_status 0)
+set(dump_errors "")
+set(batch_files)
+while(corpus_offset LESS corpus_size)
+  math(EXPR batch_count "${corpus_size} - ${corpus_offset}")
+  if(batch_count GREATER batch_size)
+    set(batch_count ${batch_size})
+  endif()
+  list(SUBLIST corpus ${corpus_offset} ${batch_count} batch)
+  math(EXPR batch_index "${corpus_offset} / ${batch_size}")
+  set(batch_file "${WORK_DIR}/corpus-${batch_index}.dump")
+  execute_process(
+    COMMAND "${OSKELC_EXE}" --dump-ast ${batch}
+    OUTPUT_FILE "${batch_file}"
+    ERROR_VARIABLE batch_errors
+    RESULT_VARIABLE batch_status)
+  if(batch_status EQUAL 65)
+    set(dump_status 65)
+  elseif(NOT batch_status EQUAL 0)
+    math(EXPR batch_last "${corpus_offset} + ${batch_count} - 1")
+    message(FATAL_ERROR
+      "check_ast_dump: --dump-ast exited ${batch_status} at files "
+      "${corpus_offset}..${batch_last}\n${batch_errors}")
+  endif()
+  string(APPEND dump_errors "${batch_errors}")
+  list(APPEND batch_files "${batch_file}")
+  math(EXPR corpus_offset "${corpus_offset} + ${batch_count}")
+endwhile()
+file(REMOVE "${WORK_DIR}/corpus.dump")
+foreach(batch_file IN LISTS batch_files)
+  file(READ "${batch_file}" batch_dump)
+  file(APPEND "${WORK_DIR}/corpus.dump" "${batch_dump}")
+  file(REMOVE "${batch_file}")
+endforeach()
 
 file(READ "${WORK_DIR}/corpus.dump" dump)
 string(LENGTH "${dump}" dump_size)

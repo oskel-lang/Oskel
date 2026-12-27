@@ -2997,6 +2997,35 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   general-dynamic model (`TLSGD`/`TLSLD`/`GOTTPOFF`, i.e. a `-fPIC` object's
   `__tls_get_addr` call) and an absolute reference to a thread-local symbol are
   reported by name instead of patched with an address that means something else.
+- **10.2e (done) — C++ exceptions (`.eh_frame`, `.gcc_except_table`).** A
+  `throw` needs four things at once and the own linker now provides all of them.
+  `.eh_frame` is loaded as read-only data (`.gcc_except_table*` merges into
+  `.rodata`, so the LSDA its FDEs point at travels with its relocations). After
+  the patches make the encodings final the linker walks the section record by
+  record -- a CIE at offset 0 whose augmentation starts with `z` and whose
+  pointer encoding is read from the byte after its augmentation length, then one
+  FDE per function with its `DW_EH_PE_pcrel|sdata4` `initial_location` and
+  `address_range` -- and emits `.eh_frame_hdr` (version 1, the
+  `pcrel|sdata4` pointer to `.eh_frame`, a `udata4` count and the sorted
+  `datarel|sdata4` `(initial location, FDE)` pairs), which `PT_GNU_EH_FRAME`
+  names. That table is the only thing `_Unwind_Find_FDE` searches, so an image
+  without it terminates on the first throw. A record the reader cannot describe
+  (64-bit DWARF, an indirect or `textrel`/`funcrel`/`aligned` encoding, an
+  augmentation other than `z`/`R`, an unwalkable length) is reported by name
+  instead of being indexed wrongly. `-r` keeps `.eh_frame` (per-object offsets,
+  like `.tdata`) and `.rela.eh_frame`, so the merged object still links.
+  Names are resolved against the **closure** of the libraries the image will
+  load -- each `--link-lib` library's `DT_NEEDED`, transitively -- because
+  `libstdc++` lists `libgcc_s` and the unwinder lives there; only the libraries
+  the command named become `DT_NEEDED`. `--link-lib` accepts the versioned
+  runtime file (`libstdc++.so.6`) as well as the dev symlink, because a C++
+  toolchain keeps `libstdc++.so` in its own private directory.
+  `tests/link_test.cpp::testExcept` builds a hand-written object with a CIE and
+  two FDEs and asserts the header's encodings, its entries and the `-r` round
+  trip; `oskel.build_hosted_own_link_except` links a real C++ object
+  (`tests/hosted/link_except_helper.cpp`) whose throw crosses two frames,
+  catches by type and rethrows, through the own link, `oskelld`, `oskelc`, `-r`
+  and the host linker, and requires all six images to print the same output.
 - **10.3a (done) — Windows PE.** `linkWindowsExecutable`
   (`include/native/pe_link.h`, `src/frontend/native/pe_link.cpp`) parses COFF
   `IMAGE_FILE_MACHINE_AMD64` objects, merges `.text*`/`.rdata*`/`.data*`/

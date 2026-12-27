@@ -2068,6 +2068,39 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   `.tbss` one, so a block that aliases its symbols or a wrong offset changes
   the output), and `link_test`'s `testTls` pins the section types, `PT_TLS`,
   both displacements, the `-r` round trip and the two refusals.
+- PHASE 10.2e makes a C++ **exception** unwind in an own-linked image, which
+  needs four things at once: the frame records (`.eh_frame`, loaded as read-only
+  data), the landing pads and their type table (`.gcc_except_table*`, merged
+  into `.rodata` so its relocations travel with it), the executable's
+  `.eh_frame_hdr`, and the unwinder itself (`libgcc_s`, through `libstdc++`'s
+  own `DT_NEEDED`). The header is generated **after** the patches, because the
+  FDEs encode their addresses relative to themselves: the linker walks
+  `.eh_frame` record by record (a CIE at offset 0 whose augmentation starts with
+  `z` and whose pointer encoding is the byte after its augmentation length, then
+  one FDE per function with a `DW_EH_PE_pcrel|sdata4` `initial_location` and an
+  `address_range`), and writes version 1 with the `pcrel|sdata4` pointer to
+  `.eh_frame`, a `udata4` count and the sorted `datarel|sdata4`
+  `(initial location, FDE)` pairs -- the table `_Unwind_Find_FDE`
+  binary-searches, so an image without it terminates on the first throw. A
+  record the reader cannot describe (64-bit DWARF, an indirect or
+  `textrel`/`funcrel`/`aligned` encoding, an augmentation other than `z`/`R`, a
+  length that does not land on the next record) is reported by name instead of
+  being indexed wrongly. `.eh_frame` is laid out per object like `.tdata`, and
+  `-r` keeps it plus `.rela.eh_frame`, so the merged object still links.
+  A dynamic symbol is resolved against the **closure** of the libraries the
+  image will load -- each `--link-lib` library's `DT_NEEDED`, transitively --
+  and only the libraries the command named become `DT_NEEDED` themselves;
+  without that, `-lstdc++` supplied `__gxx_personality_v0` but `_Unwind_Resume`
+  (in `libgcc_s`) was reported undefined. `--link-lib` also accepts the
+  versioned runtime file (`libstdc++.so.6`), because a C++ toolchain keeps the
+  `libstdc++.so` dev symlink in its own private directory, and `ld` only finds
+  it because GCC passes that directory as `-L`. Fixtures:
+  `tests/hosted/link_except_helper.cpp` + `tests/native_build_link_except.oskl`
+  through `oskel.build_hosted_own_link_except` (a throw across two frames, a
+  typed catch and a rethrow, linked six ways -- own, `oskelld`, `oskelc`, `-r`,
+  an archive and the host linker -- with byte-identical images), and
+  `link_test`'s `testExcept` pins the header's encodings and entries, the
+  `.gcc_except_table` relocation and the `-r` round trip.
 - Copy every loaded section into the image **before** applying the patches.
   The `.data` copy originally ran after the patch loop, so every `.data` pointer
   table was silently zeroed again. `.text` had the copy before the loop; the
