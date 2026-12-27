@@ -222,9 +222,10 @@ The gate's corpus is **curated**, in `compiler/tests/ast_corpus.txt`: the files
 the ported grammar covers today. A harness that collected the files the two
 sides happen to agree on would be a tautology, so the list is written down,
 checked to exist, and compared as a whole; it grows with the grammar and never
-shrinks. Eighty-two files match today (trees up to 153 lines, doubles by bit
-pattern, Unicode literals by byte, `examples/hello.oskl` and
-`examples/fizzbuzz.oskl` among them) and nothing else is claimed.
+shrinks. A hundred and fifty-three files match today (trees up to 153 lines,
+doubles by bit pattern, Unicode literals by byte; `examples/mandelbrot.oskl`,
+`benchmarks/arith.oskl` and `std/collections/key.oskl` among them) and nothing
+else is claimed.
 
 A construct the port has not reached is **refused by name**:
 
@@ -272,7 +273,7 @@ module per job:
 | `src/oskelc/source.oskl` | the source text and the cursor (`peek`, `advance`, `slice`, line/column) |
 | `src/oskelc/lexer.oskl` | the lexer: trivia, docs, numbers, strings, identifiers, operators |
 | `src/oskelc/ast.oskl` | the tree the parser produces, and the field order each kind prints |
-| `src/oskelc/parser.oskl` | the parser: the precedence chain, the statement grammar, interpolation, ranges and the refusals |
+| `src/oskelc/parser.oskl` | the parser: the precedence chain, the statement grammar, `fn` and its type grammar, interpolation, ranges and the refusals |
 | `src/oskelc/dump.oskl` | the `--dump-tokens` and `--dump-ast` text |
 | `src/oskelc/main.oskl` | the command line and the file loop |
 | `tests/lexer.oskl` | the lexer's suite: one case per rule |
@@ -320,8 +321,13 @@ its own dump and its own differential gate:
   and `;`, over expressions that cover literals, names, the prefix operators,
   the binary chain, the ternary, calls, member access, indexing, grouping,
   **interpolated strings** and **ranges**. The gate is
-  `compiler/tests/ast_corpus.txt` (82 files today, and the list never shrinks).
-  Two shapes are worth naming. An interpolation's expression pieces are lexed
+  `compiler/tests/ast_corpus.txt` (153 files today, and the list never shrinks).
+  A `fn` declaration is part of it: parameters (untyped, annotated, `rest...`),
+  the return type and the type grammar it belongs to -- a name, a nullable one,
+  a union (`int | string`, with `nil` folding into the `?`), a callback
+  signature (`fn(int, int): int`) and a type parameter of the declaration
+  being parsed -- plus the `=> expr` body, which is a block of one `return` at
+  the arrow. Three shapes are worth naming. An interpolation's expression pieces are lexed
   and parsed on their own from the position the lexer recorded, so a fragment
   that spans two lines keeps the position it has in the file and a broken piece
   reports `in string interpolation: ...`. And a doc comment is attached by the
@@ -330,8 +336,9 @@ its own dump and its own differential gate:
   documents the module, and the token stops carrying it.
   `const` is refused by name for now: its initializer is folded at parse time
   and the top-level ones are hoisted to the front of the program, which is a
-  slice of its own. Next come `const`, then `fn`/`class`/`import`, then the
-  checker's diagnostics against `tests/errors/`.
+  slice of its own, and so are attributes, `async`/`export`/`native`/`extern`
+  modifiers, `class` and `import`. Next comes `const` or the declaration
+  keyword set, then the checker's diagnostics against `tests/errors/`.
 - **17.4 checker/bytecode** -- `--emit` compared image to image, which is the
   point where the self-hosted compiler can compile itself.
 - **17.5 bootstrap** -- the self-hosted compiler builds itself twice and the two

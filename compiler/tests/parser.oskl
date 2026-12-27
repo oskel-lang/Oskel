@@ -372,6 +372,82 @@ run(SUITE, () => {
     parsed.message);
   });
 
+  test("a fn declaration prints the whole shape, its parameters and its body", () => {
+    let text = "fn add(a: int, b: int): int { return a + b; }\n";
+    assertEqual("-.stmt.0\tFnDeclStmt\tat=1:1\tname=add\tret=int\tnative=0\tmustUse=0\ttest=0" +
+    "\tcVariadic=0\tctor=0\tasync=0\tasm=0\texport=0\tpublic=0\tdeprecated=0\tforRemoval=0" +
+    "\ttypeParams=\tparent=\tancestors=\tinterfaces=", lineAt(text, "-.stmt.0"));
+    assertEqual("-.stmt.0.param.0\tParam\tname=a\ttype=int\tvariadic=0",
+    lineAt(text, "-.stmt.0.param.0"));
+    assertEqual("-.stmt.0.param.1\tParam\tname=b\ttype=int\tvariadic=0",
+    lineAt(text, "-.stmt.0.param.1"));
+    assertEqual("-.stmt.0.body\tBlockStmt\tat=1:29", lineAt(text, "-.stmt.0.body"));
+  });
+
+  test("a parameter may be untyped, and a rest... one is variadic and last", () => {
+    assertEqual("-.stmt.0.param.0\tParam\tname=name\ttype=\tvariadic=0",
+    lineAt("fn greet(name) { }\n", "-.stmt.0.param.0"));
+    assertEqual("-.stmt.0.param.0\tParam\tname=parts\ttype=string\tvariadic=1",
+    lineAt("fn v(parts: string...): int { return 0; }\n", "-.stmt.0.param.0"));
+    assertEqual("a variadic parameter must be the last one",
+    failure("fn v(parts: string..., n: int) { }\n").message);
+  });
+
+  test("a type is spelled the way the reference spells it", () => {
+    assertEqual("-.stmt.0.param.0\tParam\tname=cb\ttype=fn(int, int): int\tvariadic=0",
+    lineAt("fn f(cb: fn(int, int): int) { }\n", "-.stmt.0.param.0"));
+    assertEqual("-.stmt.0.param.0\tParam\tname=cb\ttype=fn(int, int): void\tvariadic=0",
+    lineAt("fn f(cb: fn(int, int)) { }\n", "-.stmt.0.param.0"));
+    assertEqual("-.stmt.0.param.0\tParam\tname=x\ttype=int | string\tvariadic=0",
+    lineAt("fn f(x: int | string) { }\n", "-.stmt.0.param.0"));
+    assertEqual("-.stmt.0.param.0\tParam\tname=x\ttype=int?\tvariadic=0",
+    lineAt("fn f(x: int | nil) { }\n", "-.stmt.0.param.0"));
+    assertEqual("-.stmt.0.param.0\tParam\tname=x\ttype=int?\tvariadic=0",
+    lineAt("fn f(x: int?) { }\n", "-.stmt.0.param.0"));
+    assertEqual("ret=void", lineAt("fn f(): void { }\n", "-.stmt.0").split("\t")[4]);
+  });
+
+  test("an expression body is a block of one return at the arrow", () => {
+    let text = "fn arrow(): int => 1;\n";
+    assertEqual("-.stmt.0.body\tBlockStmt\tat=1:17", lineAt(text, "-.stmt.0.body"));
+    assertEqual("-.stmt.0.body.stmt.0\tReturnStmt\tat=1:17",
+    lineAt(text, "-.stmt.0.body.stmt.0"));
+    assertEqual("-.stmt.0.body.stmt.0.value\tLiteralExpr\tat=1:20\tlit=int\ti=1",
+    lineAt(text, "-.stmt.0.body.stmt.0.value"));
+  });
+
+  test("a fn may nest in a body and carry a doc comment", () => {
+    let nested = "fn outer() { fn inner() { } }\n";
+    assertTrue(lineAt(nested, "-.stmt.0.body.stmt.0").indexOf("FnDeclStmt\tat=1:14") > 0);
+    let text = "/// Docs.\nfn f(): int { return 1; }\n";
+    let line = lineAt(text, "-.stmt.0");
+    assertTrue(line.endsWith("\tdoc=Docs.\tdocAt=1:1"));
+  });
+
+  test("a type parameter is a type name in its own declaration only", () => {
+    assertEqual("-.stmt.0.param.0\tParam\tname=x\ttype=T\tvariadic=0",
+    lineAt("fn f<T>(x: T): T { return x; }\n", "-.stmt.0.param.0"));
+    assertTrue(lineAt("fn f<T>(x: T): T { return x; }\n", "-.stmt.0")
+    .indexOf("typeParams=T") > 0);
+    assertEqual("duplicate type parameter 'T' in fn 'f'",
+    failure("fn f<T, T>(x: T) { }\n").message);
+    assertEqual("type parameter 'int' in fn 'f' conflicts with an existing type",
+    failure("fn f<int>(x: int) { }\n").message);
+    // Outside the declaration the name means nothing.
+    assertEqual("unknown type name, found 'T'", failure("fn f(x: T) { }\n").message);
+  });
+
+  test("the type grammar's own errors name the rule", () => {
+    assertEqual("unknown type name, found 'Nope'", failure("fn f(x: Nope) { }\n").message);
+    assertEqual("unknown type name, found 'std.Foo'", failure("fn f(x: std.Foo) { }\n").message);
+    assertEqual("'void' is only allowed as a return type", failure("fn f(x: void) { }\n").message);
+    assertEqual("'void' cannot be nullable", failure("fn f(): void? { }\n").message);
+    assertEqual("'void' cannot be a member of a union",
+    failure("fn f(): void | int { }\n").message);
+    assertEqual("'fn' declares a named function; write an anonymous function as a lambda: " +
+    "'x => expr' or '(a, b) => expr', found '('", failure("fn (x) { }\n").message);
+  });
+
   test("'case' outside a switch is reported without the found-tail", () => {
     assertEqual("'case' is only allowed inside a 'switch'", failure("case 1:\n").message);
   });
