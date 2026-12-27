@@ -109,6 +109,9 @@ fn astValue(value: any): string {
   if (kind == "Pos") {
     return "${value.line}:${value.col}";
   }
+  if (kind == "TypeRef") {
+    return escapeText(value.dumped());
+  }
   return escapeText(value);
 }
 

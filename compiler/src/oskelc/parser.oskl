@@ -68,9 +68,25 @@ fn _isAssignOp(kind: string): bool {
   return false;
 }
 
+/**
+ * The type names the language knows, mirroring `isKnownTypeName` in
+ * `src/frontend/ast.h`: the language's own names plus the scalar FFI vocabulary,
+ * which erases to `int` at run time but keeps a C signature readable.
+ */
+fn _isKnownTypeName(name: string): bool {
+  for known in ["nil", "bool", "int", "float", "double", "string", "error", "array", "map",
+  "function", "range", "void", "any", "Future", "ptr", "cstring", "int8", "int16", "int32",
+  "int64", "uint8", "uint16", "uint32", "uint64", "uint", "size_t"] {
+    if (name == known) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** What a declaration keyword at statement position is called when refused. */
 fn _declarationRefusal(token: tok.Token): string {
-  for entry in [["Fn", "a 'fn' declaration"], ["Async", "an 'async' declaration"],
+  for entry in [["Async", "an 'async' declaration"],
   ["Class", "a 'class' declaration"], ["Struct", "a 'struct' declaration"],
   ["Enum", "an 'enum' declaration"], ["Interface", "an 'interface' declaration"],
   ["Trait", "a 'trait' declaration"], ["Import", "an 'import' declaration"],
@@ -83,6 +99,15 @@ fn _declarationRefusal(token: tok.Token): string {
     }
   }
   return "";
+}
+
+fn _contains(names: array, wanted: string): bool {
+  for name in names {
+    if (name == wanted) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** An assignment target is a name, an index, or a member that is not `?.`. */
@@ -103,11 +128,14 @@ class Parser {
   index: int;
   /** A prefix a diagnostic carries: an interpolation says where it came from. */
   context: string;
+  /** The type parameters of the declaration being parsed (`fn f<T>`). */
+  typeParams: array;
 
   fn init(tokens: array) {
     self.tokens = tokens;
     self.index = 0;
     self.context = "";
+    self.typeParams = [];
   }
 
   fn peek(offset: int): tok.Token {
@@ -230,6 +258,9 @@ class Parser {
     if (token.kind == "Const") {
       return self.refuse(token, "a 'const' declaration");
     }
+    if (token.kind == "Fn") {
+      return self.parseFnDecl();
+    }
     if (token.kind == "If") {
       self.advance();
       return self.parseIf();
@@ -292,7 +323,7 @@ class Parser {
   fn parseVarDecl(): ast.Node {
     let keyword = self.advance();
     let name = self.consume("Ident", "expected a variable name");
-    let typeName = self.parseTypeAnnotation();
+    let typeName = self.parseTypeAnnotation(false);
     var init = nil;
     if (self.accept("Eq")) {
       init = self.parseExpression();
@@ -308,22 +339,6 @@ class Parser {
       ast.child(decl, "init", init);
     }
     return decl;
-  }
-
-  /** An optional `: <type>`; a nullable one keeps its `?`. */
-  fn parseTypeAnnotation(): string {
-    if (!self.accept("Colon")) {
-      return "";
-    }
-    let name = self.consume("Ident", "expected a type name");
-    var spelled = name.lexeme;
-    if (self.check("Lt")) {
-      return self.refuse(self.ahead(), "a generic type annotation");
-    }
-    if (self.accept("Question")) {
-      spelled = spelled + "?";
-    }
-    return spelled;
   }
 
   fn parseBody(): ast.Node {
@@ -455,6 +470,218 @@ class Parser {
     }
     let body = self.parseBody();
     return ast.forInStmt(self.pos(keyword), name.lexeme, valueName, iterable, body);
+  }
+
+  /**
+   * `fn name<T>(params): ret { ... }`, or `=> expr;` for the expression body.
+   * Attributes, `async`, `export`, `native` and `extern` are their own slices,
+   * so the caller refuses them before reaching here.
+   */
+  fn parseFnDecl(): ast.Node {
+    let keyword = self.advance();
+    if (self.check("LParen")) {
+      return self.failFound(self.ahead(),
+      "'fn' declares a named function; write an anonymous function as a lambda: 'x => expr' or " +
+      "'(a, b) => expr'");
+    }
+    let name = self.consume("Ident", "expected a function name");
+    let saved = self.typeParams;
+    self.typeParams = [];
+    let typeParams = self.parseTypeParamList("fn '${name.lexeme}'");
+    let params = self.parseParams();
+    let ret = self.parseTypeAnnotation(true);
+    var body = nil;
+    if (self.accept("Arrow")) {
+      let arrow = self.previous();
+      let isBlock = self.check("LBrace");
+      body = self.parseFunctionBody(arrow);
+      // A block body ends at its `}`, an expression body's `;` is optional.
+      if (!isBlock) {
+        self.accept("Semicolon");
+      }
+    } else {
+      body = self.parseBlock();
+    }
+    self.typeParams = saved;
+    let position = ast.Pos(keyword.docLine, keyword.docCol);
+    let decl = ast.fnDecl(self.pos(keyword), name.lexeme, ret, typeParams, keyword.doc, position);
+    for entry in params {
+      ast.listChild(decl, "param", len(decl.children), entry);
+    }
+    ast.child(decl, "body", body);
+    return decl;
+  }
+
+  /** An expression body is a block of one `return` at the arrow's position. */
+  fn parseFunctionBody(arrow: tok.Token): ast.Node {
+    if (self.check("LBrace")) {
+      return self.parseBlock();
+    }
+    let block = ast.blockStmt(self.pos(arrow));
+    let value = self.parseExpression();
+    ast.listChild(block, "stmt", 0, ast.returnStmt(self.pos(arrow), value));
+    return block;
+  }
+
+  /**
+   * The parameter list. `rest...` collects the extra arguments and must be last;
+   * the bare `...` of a C variadic is only accepted by an `extern` declaration,
+   * so here it reaches the name check and is reported there.
+   */
+  fn parseParams(): array {
+    self.consume("LParen", "expected '(' to start the parameter list");
+    let params = [];
+    if (!self.check("RParen")) {
+      while (true) {
+        if (self.check("RParen")) {
+          break;
+        }
+        let param = self.consume("Ident", "expected a parameter name");
+        var variadic = self.check("Ellipsis");
+        var type = ast.absentType();
+        if (variadic) {
+          self.advance();
+        } else {
+          type = self.parseTypeAnnotation(false);
+          if (self.accept("Ellipsis")) {
+            variadic = true;
+          }
+        }
+        params.push(ast.param(param.lexeme, type, variadic));
+        if (variadic) {
+          // A trailing comma is allowed after the variadic parameter; anything
+          // else is an error, because it must be the last one.
+          self.accept("Comma");
+          if (!self.check("RParen")) {
+            return self.fail(self.ahead(), "a variadic parameter must be the last one");
+          }
+          break;
+        }
+        if (!self.accept("Comma")) {
+          break;
+        }
+      }
+    }
+    self.consume("RParen", "expected ')' after the parameter list");
+    return params;
+  }
+
+  /**
+   * `<T, U>` after a `fn` name. The names join `self.typeParams` for the rest of
+   * the declaration, which is what makes `x: T` a type name there.
+   */
+  fn parseTypeParamList(what: string): array {
+    let params = [];
+    if (!self.accept("Lt")) {
+      return params;
+    }
+    if (self.check("Gt")) {
+      return self.fail(self.ahead(), "expected a type parameter name");
+    }
+    while (true) {
+      let name = self.consume("Ident", "expected a type parameter name");
+      if (_isKnownTypeName(name.lexeme)) {
+        return self.fail(name,
+        "type parameter '${name.lexeme}' in ${what} conflicts with an existing type");
+      }
+      if (_contains(self.typeParams, name.lexeme)) {
+        return self.fail(name, "duplicate type parameter '${name.lexeme}' in ${what}");
+      }
+      self.typeParams.push(name.lexeme);
+      params.push(name.lexeme);
+      if (!self.accept("Comma")) {
+        break;
+      }
+      if (self.check("Gt")) {
+        return self.fail(self.ahead(), "expected a type parameter name after ','");
+      }
+    }
+    if (!self.accept("Gt")) {
+      return self.failFound(self.ahead(), "expected '>' after the type parameters");
+    }
+    return params;
+  }
+
+  /** An optional `: <type>`; `void` is a return type only, so a parameter cannot. */
+  fn parseTypeAnnotation(allowVoid: bool): ast.TypeRef {
+    if (!self.accept("Colon")) {
+      return ast.absentType();
+    }
+    // A callback signature: `fn(int, int): int`. `fn` is a keyword, so it can
+    // never be read as an ordinary type name.
+    if (self.accept("Fn")) {
+      let callbackParams = [];
+      self.consume("LParen", "expected '(' after 'fn' in a callback type");
+      if (!self.check("RParen")) {
+        while (true) {
+          let paramType = self.consume("Ident", "expected a parameter type in the callback");
+          callbackParams.push(paramType.lexeme);
+          if (!self.accept("Comma")) {
+            break;
+          }
+        }
+      }
+      self.consume("RParen", "expected ')' to close the callback parameter list");
+      // A callback's return is one name, so a nullable or union annotation
+      // contributes only its primary name here -- the reference's shape.
+      let returns = self.parseTypeAnnotation(true);
+      var returnsName = returns.name;
+      if (returnsName == "") {
+        returnsName = "void";
+      }
+      return ast.callbackType(callbackParams, returnsName);
+    }
+    let type = self.parseTypeAlternative(allowVoid);
+    // A union: `T | E | ...`. `nil` folds into the nullable flag instead of
+    // becoming a member, and a repeated member is redundant, not an error.
+    let alternatives = [];
+    while (self.accept("Pipe")) {
+      if (self.accept("Nil")) {
+        type.nullable = true;
+        continue;
+      }
+      let member = self.parseTypeAlternative(false);
+      if (member.name == type.name || _contains(alternatives, member.name)) {
+        continue;
+      }
+      alternatives.push(member.name);
+    }
+    if (len(alternatives) > 0) {
+      if (type.name == "void") {
+        return self.fail(self.previous(), "'void' cannot be a member of a union");
+      }
+      return ast.unionType(type.name, alternatives, type.nullable);
+    }
+    return type;
+  }
+
+  /** One alternative: a known type or a type parameter, a `<...>`, an optional `?`. */
+  fn parseTypeAlternative(allowVoid: bool): ast.TypeRef {
+    let token = self.consume("Ident", "expected a type name after ':'");
+    var name = token.lexeme;
+    // A qualified name (`geom.Color`) is spelled whole; whether it names an enum
+    // of an imported module is the module resolver's question, not this one's.
+    while (self.check("Dot") && self.peekAt(1).kind == "Ident") {
+      self.advance();
+      name = name + "." + self.advance().lexeme;
+    }
+    if (name == "void" && !allowVoid) {
+      panic(_failure(token, "'void' is only allowed as a return type"));
+    }
+    if (self.check("Lt")) {
+      return self.refuse(self.ahead(), "a generic type application");
+    }
+    if (!_isKnownTypeName(name) && !_contains(self.typeParams, name)) {
+      panic(_failure(token, "unknown type name, found '${name}'"));
+    }
+    var nullable = false;
+    if (self.accept("Question")) {
+      nullable = true;
+    }
+    if (name == "void" && nullable) {
+      panic(_failure(token, "'void' cannot be nullable"));
+    }
+    return ast.namedType(name, nullable);
   }
 
   fn parseJump(): ast.Node {

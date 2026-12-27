@@ -38,6 +38,97 @@ class Pos {
  * a list. A child's position in the dump's path follows the same shape, which
  * is why the index is part of the entry instead of a separate list.
  */
+/**
+ * A type annotation: absent, a name (optionally nullable), a union of names or a
+ * callback signature. `dumped` is `describeType`'s text, which is what the dump
+ * prints -- an absent annotation prints nothing at all.
+ */
+class TypeRef {
+  kind: string;
+  name: string;
+  nullable: bool;
+  alternatives: array;
+  cbParams: array;
+  cbReturn: string;
+
+  fn init(kind: string) {
+    self.kind = kind;
+    self.name = "";
+    self.nullable = false;
+    self.alternatives = [];
+    self.cbParams = [];
+    self.cbReturn = "";
+  }
+
+  fn present(): bool {
+    return self.kind != "absent";
+  }
+
+  /** `int`, `string?`, `fn(int, int): void`, `(int | string)?`. */
+  fn dumped(): string {
+    if (self.kind == "absent") {
+      return "";
+    }
+    if (self.kind == "callback") {
+      var out = "fn(";
+      var index = 0;
+      while (index < len(self.cbParams)) {
+        if (index != 0) {
+          out = out + ", ";
+        }
+        out = out + self.cbParams[index];
+        index = index + 1;
+      }
+      out = out + "): ";
+      if (self.cbReturn == "") {
+        return out + "void";
+      }
+      return out + self.cbReturn;
+    }
+    var base = self.name;
+    if (self.kind == "union") {
+      for alternative in self.alternatives {
+        base = base + " | " + alternative;
+      }
+      // Parenthesised before the `?`, so `int | string | nil` is not read as
+      // `int | string?`.
+      return self.nullable ? "(${base})?" : base;
+    }
+    return self.nullable ? base + "?" : base;
+  }
+}
+
+/** No annotation: the name is unknown, never `any`. */
+fn absentType(): TypeRef {
+  return TypeRef("absent");
+}
+
+fn namedType(name: string, nullable: bool): TypeRef {
+  let created = TypeRef("named");
+  created.name = name;
+  created.nullable = nullable;
+  return created;
+}
+
+/** A union with no surviving alternative is the plain type it started from. */
+fn unionType(primary: string, alternatives: array, nullable: bool): TypeRef {
+  if (len(alternatives) == 0) {
+    return namedType(primary, nullable);
+  }
+  let created = TypeRef("union");
+  created.name = primary;
+  created.alternatives = alternatives;
+  created.nullable = nullable;
+  return created;
+}
+
+fn callbackType(params: array, returns: string): TypeRef {
+  let created = TypeRef("callback");
+  created.cbParams = params;
+  created.cbReturn = returns;
+  return created;
+}
+
 class Node {
   kind: string;
   fields: array;
@@ -85,6 +176,53 @@ fn blockStmt(position: Pos): Node {
   return at(node("BlockStmt"), position);
 }
 
+/** One declared parameter: a record, so it carries no position of its own. */
+fn param(name: string, type: TypeRef, variadic: bool): Node {
+  let created = node("Param");
+  field(created, "name", name);
+  field(created, "type", type);
+  return field(created, "variadic", variadic);
+}
+
+/**
+ * A function declaration. The shape fields a plain `fn` never fills (`native`,
+ * `ctor`, the class metadata) still print, because a field left out and a field
+ * that fell back to its default are exactly the difference a port makes.
+ */
+fn fnDecl(position: Pos, name: string, ret: TypeRef, typeParams: array, doc: string,
+docPos: Pos): Node {
+  let created = at(node("FnDeclStmt"), position);
+  field(created, "name", name);
+  field(created, "ret", ret);
+  for flagName in ["native", "mustUse", "test", "cVariadic", "ctor", "async", "asm", "export",
+  "public", "deprecated", "forRemoval"] {
+    field(created, flagName, false);
+  }
+  field(created, "typeParams", _joined(typeParams));
+  field(created, "parent", "");
+  field(created, "ancestors", "");
+  field(created, "interfaces", "");
+  if (doc != "") {
+    field(created, "doc", doc);
+    field(created, "docAt", docPos);
+  }
+  return created;
+}
+
+/** A comma-joined name list, the way the dump spells `typeParams`/`interfaces`. */
+fn _joined(names: array): string {
+  var out = "";
+  var index = 0;
+  while (index < len(names)) {
+    if (index != 0) {
+      out = out + ",";
+    }
+    out = out + names[index];
+    index = index + 1;
+  }
+  return out;
+}
+
 /** An expression in statement position, semicolon consumed by the parser. */
 fn exprStmt(position: Pos, expression: Node): Node {
   let created = at(node("ExprStmt"), position);
@@ -96,7 +234,7 @@ fn exprStmt(position: Pos, expression: Node): Node {
  * documentation comment is two more fields, because a declaration that carries
  * none prints neither.
  */
-fn letStmt(position: Pos, name: string, kind: string, typeName: string, doc: string,
+fn letStmt(position: Pos, name: string, kind: string, typeName: TypeRef, doc: string,
 docPos: Pos): Node {
   let created = at(node("LetStmt"), position);
   field(created, "name", name);
