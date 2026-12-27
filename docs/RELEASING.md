@@ -142,7 +142,7 @@ are correct.
   ```sh
   gh release view "v$VERSION" --json isPrerelease,isDraft,assets \
     -q '.isPrerelease, .isDraft, (.assets | length)'
-  gh api repos/yasmramos/Oskel/releases/latest -q '.tag_name'
+  gh api repos/oskel-lang/Oskel/releases/latest -q '.tag_name'
   ```
 
   A final release prints `false`, `false`, `11` and then its own tag.

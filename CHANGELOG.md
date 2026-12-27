@@ -7406,12 +7406,12 @@ dependencies beyond the C++ standard library.
 - The AOT backend targets `x86_64-linux-sysv`; on any other target `oskel
   build` reports the unsupported target instead of emitting bytes.
 
-[Unreleased]: https://github.com/yasmramos/Oskel/compare/v0.8.0...HEAD
-[0.8.0]: https://github.com/yasmramos/Oskel/compare/v0.7.0...v0.8.0
-[0.7.0]: https://github.com/yasmramos/Oskel/compare/v0.6.0...v0.7.0
-[0.6.0]: https://github.com/yasmramos/Oskel/compare/v0.5.0...v0.6.0
-[0.5.0]: https://github.com/yasmramos/Oskel/compare/v0.4.0...v0.5.0
-[0.4.0]: https://github.com/yasmramos/Oskel/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/yasmramos/Oskel/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/yasmramos/Oskel/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/yasmramos/Oskel/releases/tag/v0.1.0
+[Unreleased]: https://github.com/oskel-lang/Oskel/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/oskel-lang/Oskel/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/oskel-lang/Oskel/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/oskel-lang/Oskel/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/oskel-lang/Oskel/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/oskel-lang/Oskel/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/oskel-lang/Oskel/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/oskel-lang/Oskel/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/oskel-lang/Oskel/releases/tag/v0.1.0
