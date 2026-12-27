@@ -1,0 +1,15 @@
+// PHASE 10.2e: a C++ helper throws through its own frames and catches. The
+// unwinder finds the helper's FDEs through `.eh_frame_hdr`, which the own linker
+// builds and `PT_GNU_EH_FRAME` names; the landing pads and their type table live
+// in `.gcc_except_table`, which travels as read-only data. The image links
+// `libstdc++` (and, through its own DT_NEEDED, `libgcc_s`), so no symbol is
+// resolved by the host linker. The expected output is literal because the VM
+// cannot resolve these symbols, and `oskel.build_hosted_own_link_except` pins it.
+extern fn oskel_except_catch(value: int): int;
+extern fn oskel_except_typed(value: int): int;
+extern fn oskel_except_rethrow(value: int): int;
+
+print("plain " + str(oskel_except_catch(0)));
+print("caught " + str(oskel_except_catch(5)));
+print("typed " + str(oskel_except_typed(5)));
+print("rethrow " + str(oskel_except_rethrow(3)));

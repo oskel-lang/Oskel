@@ -15,7 +15,8 @@
 #
 # Expects: -DOSKEL_EXE, -DOSKEL_SCRIPT, -DOSKEL_TEST_NAME, -DOSKELD_EXE,
 # -DOSKELC_EXE, -DOSKEL_HELPER_OBJECT, -DOSKEL_EXPECTED_OUTPUT and optionally
-# -DOSKEL_AR.
+# -DOSKEL_AR and -DOSKEL_LINK_LIBS (a `;`-separated list of `--link-lib` names,
+# which a C++ helper needs for `libstdc++`).
 
 if(NOT DEFINED OSKEL_EXE OR NOT DEFINED OSKEL_SCRIPT OR NOT DEFINED OSKEL_TEST_NAME
    OR NOT DEFINED OSKELD_EXE OR NOT DEFINED OSKELC_EXE
@@ -24,6 +25,15 @@ if(NOT DEFINED OSKEL_EXE OR NOT DEFINED OSKEL_SCRIPT OR NOT DEFINED OSKEL_TEST_N
     "build_hosted_own_multi.cmake requires OSKEL_EXE, OSKEL_SCRIPT, "
     "OSKEL_TEST_NAME, OSKELD_EXE, OSKELC_EXE, OSKEL_HELPER_OBJECT and "
     "OSKEL_EXPECTED_OUTPUT")
+endif()
+
+# A library the helper needs (`stdc++`) has to reach every link, including the
+# host one, where `--link-lib` becomes `-l<name>`.
+set(link_lib_args "")
+if(DEFINED OSKEL_LINK_LIBS AND NOT OSKEL_LINK_LIBS STREQUAL "")
+  foreach(lib ${OSKEL_LINK_LIBS})
+    list(APPEND link_lib_args --link-lib "${lib}")
+  endforeach()
 endif()
 
 set(exe_suffix "")
@@ -79,7 +89,7 @@ endfunction()
 function(oskel_multi_own_build output)
   execute_process(
     COMMAND "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" --mode hosted --linker own
-            --link-object "${OSKEL_HELPER_OBJECT}" -o "${output}"
+            --link-object "${OSKEL_HELPER_OBJECT}" ${link_lib_args} -o "${output}"
     RESULT_VARIABLE build_exit
     OUTPUT_VARIABLE build_stdout
     ERROR_VARIABLE build_stderr)
@@ -106,7 +116,7 @@ endif()
 # 1. `oskelld` with two objects.
 execute_process(
   COMMAND "${OSKELD_EXE}" "${main_object}" "${OSKEL_HELPER_OBJECT}"
-          -o "${from_ld}"
+          ${link_lib_args} -o "${from_ld}"
   RESULT_VARIABLE ld_exit
   OUTPUT_VARIABLE ld_stdout
   ERROR_VARIABLE ld_stderr)
@@ -126,7 +136,7 @@ oskel_multi_compare("${own}" "${from_ld}"
 # 3. `oskelc` is the same compiler.
 execute_process(
   COMMAND "${OSKELC_EXE}" "${OSKEL_SCRIPT}" --mode hosted --linker own
-          --link-object "${OSKEL_HELPER_OBJECT}" -o "${from_compiler}"
+          --link-object "${OSKEL_HELPER_OBJECT}" ${link_lib_args} -o "${from_compiler}"
   RESULT_VARIABLE compiler_exit
   OUTPUT_VARIABLE compiler_stdout
   ERROR_VARIABLE compiler_stderr)
@@ -151,7 +161,7 @@ if(NOT reloc_exit EQUAL 0 OR NOT EXISTS "${combined}")
     "--- stderr ---\n${reloc_stderr}")
 endif()
 execute_process(
-  COMMAND "${OSKELD_EXE}" "${combined}" -o "${from_r}"
+  COMMAND "${OSKELD_EXE}" "${combined}" ${link_lib_args} -o "${from_r}"
   RESULT_VARIABLE relink_exit
   OUTPUT_VARIABLE relink_stdout
   ERROR_VARIABLE relink_stderr)
@@ -177,7 +187,7 @@ if(DEFINED OSKEL_AR AND NOT OSKEL_AR STREQUAL "")
       "--- stderr ---\n${ar_stderr}")
   endif()
   execute_process(
-    COMMAND "${OSKELD_EXE}" "${main_object}" "${archive}" -o "${from_ar}"
+    COMMAND "${OSKELD_EXE}" "${main_object}" "${archive}" ${link_lib_args} -o "${from_ar}"
     RESULT_VARIABLE ar_ld_exit
     OUTPUT_VARIABLE ar_ld_stdout
     ERROR_VARIABLE ar_ld_stderr)
@@ -194,7 +204,7 @@ endif()
 # 6. The host linker also accepts the extra object.
 execute_process(
   COMMAND "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" --mode hosted --linker host
-          --link-object "${OSKEL_HELPER_OBJECT}" -o "${from_host}"
+          --link-object "${OSKEL_HELPER_OBJECT}" ${link_lib_args} -o "${from_host}"
   RESULT_VARIABLE host_exit
   OUTPUT_VARIABLE host_stdout
   ERROR_VARIABLE host_stderr)

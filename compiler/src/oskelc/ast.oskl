@@ -176,6 +176,24 @@ fn blockStmt(position: Pos): Node {
   return at(node("BlockStmt"), position);
 }
 
+/**
+ * An import declaration: the path it names, how it binds (`Qualified`,
+ * `Wildcard` or `Selective`) and the alias or names it introduced.
+ */
+fn importStmt(position: Pos, module: string, mode: string, alias: string, names: array,
+doc: string, docPos: Pos): Node {
+  let created = at(node("ImportStmt"), position);
+  field(created, "module", module);
+  field(created, "mode", mode);
+  field(created, "alias", alias);
+  field(created, "names", _joined(names));
+  if (doc != "") {
+    field(created, "doc", doc);
+    field(created, "docAt", docPos);
+  }
+  return created;
+}
+
 /** One declared parameter: a record, so it carries no position of its own. */
 fn param(name: string, type: TypeRef, variadic: bool): Node {
   let created = node("Param");

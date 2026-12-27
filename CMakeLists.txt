@@ -2540,7 +2540,10 @@ if(BUILD_TESTING)
   # a harness that collected the files both sides happen to agree on would be a
   # tautology -- and it never shrinks: the slice ported today covers expression
   # statements, and the constructs it cannot parse are refused by name instead
-  # of approximated.
+  # of approximated. It dumps the corpus twice per file -- once per parser, one
+  # of them the interpreted self-hosted one -- so it carries `ast_dump`'s two
+  # labels and its timeout: the GC-stress job collects per safe point and this
+  # gate timed out at 1500 s the first day it ran there.
   add_test(NAME selfhost_ast_parity
     COMMAND ${CMAKE_COMMAND}
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -2549,6 +2552,8 @@ if(BUILD_TESTING)
       "-DOSKEL_MAIN=compiler/src/oskelc/main.oskl"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/selfhost-ast"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ast_parity.cmake")
+  set_tests_properties(selfhost_ast_parity PROPERTIES LABELS "asan-slow;gc-stress-slow"
+    TIMEOUT 900)
 
   # --- The self-hosted parser's own suite ---
   # `compiler/tests/parser.oskl` names each rule the parity list only implies:
@@ -3110,6 +3115,18 @@ if(BUILD_TESTING)
         "-DOSKEL_BUILD_MODE=hosted"
         "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    # `std.security` is the layer over that module and PBKDF2 is pure Oskel, so
+    # this fixture drives the arm64 lowering of the whole hashing surface the
+    # two share rather than the one builtin.
+    add_test(NAME oskel.build_arm64_linux_security
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_security"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_security.oskl"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
     add_test(NAME oskel.build_arm64_linux_input
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_input"
@@ -3175,6 +3192,14 @@ if(BUILD_TESTING)
         "-DOSKEL_TEST_NAME=oskel.build_arm64_crypto"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_crypto.oskl"
+        "-DOSKEL_TARGET=aarch64-macos-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    add_test(NAME oskel.build_arm64_security
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_security"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_security.oskl"
         "-DOSKEL_TARGET=aarch64-macos-aapcs64"
         "-DOSKEL_BUILD_MODE=hosted"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
@@ -4222,6 +4247,31 @@ if(BUILD_TESTING)
           "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_link_tls.oskl"
           "-DOSKEL_HELPER_OBJECT=$<TARGET_OBJECTS:oskel_link_tls_helper>"
           "-DOSKEL_EXPECTED_OUTPUT=tdata 41\\npair 709\\nbump 42\\nagain 42\\ntbss 0\\nafter 5 42"
+          "-DOSKEL_AR=${OSKEL_AR}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_own_multi.cmake")
+      # PHASE 10.2e: a C++ exception. The throw needs the frame records
+      # (`.eh_frame`), the table `PT_GNU_EH_FRAME` names (`.eh_frame_hdr`), the
+      # landing pads (`.gcc_except_table`) and `libstdc++`'s personality, whose
+      # own DT_NEEDED supplies the unwinder -- so the linker resolves names
+      # against the libraries the image will actually load.
+      add_library(oskel_link_except_helper OBJECT
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/link_except_helper.cpp")
+      set_target_properties(oskel_link_except_helper PROPERTIES
+        POSITION_INDEPENDENT_CODE OFF)
+      target_compile_options(oskel_link_except_helper PRIVATE -fno-pie)
+      if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+        target_compile_options(oskel_link_except_helper PRIVATE -fno-sanitize=all)
+      endif()
+      add_test(NAME oskel.build_hosted_own_link_except
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_own_link_except"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+          "-DOSKELD_EXE=$<TARGET_FILE:oskelld>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_link_except.oskl"
+          "-DOSKEL_HELPER_OBJECT=$<TARGET_OBJECTS:oskel_link_except_helper>"
+          "-DOSKEL_LINK_LIBS=stdc++"
+          "-DOSKEL_EXPECTED_OUTPUT=plain 8\\ncaught 203\\ntyped 2\\nrethrow 13"
           "-DOSKEL_AR=${OSKEL_AR}"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_own_multi.cmake")
       # A class-MEMORY struct (larger than two eightbytes) is stack-passed and
@@ -6133,6 +6183,7 @@ if(BUILD_TESTING)
       173_entry_point native_build_entry_point_script native_build_entry_point_explicit
       172_import_diamond
       native_build_random_bytes native_build_crypto native_build_security
+      native_build_dead_builtin_calls
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the
@@ -8471,9 +8522,10 @@ endif()
     # and strings, so a collection at every safe point makes its VM reference
     # run about two minutes under `OSKEL_GC_STRESS`. The harness's default
     # 60-second cap killed the fixture in the stress job (CI run 51967442324)
-    # while the same script finished in 110 s under the AOT harness. A longer
-    # cap keeps the module parity check in the stress and sanitizer jobs instead
-    # of dropping it with a `gc-stress-slow` label.
+    # while the same script finished in 110 s under the AOT harness; a 180 s
+    # cap still expired on run 52151936635, so it is 300 s. A longer cap keeps
+    # the module parity check in the stress and sanitizer jobs instead of
+    # dropping it with a `gc-stress-slow` label.
     add_test(NAME oskel.build_wasm_webview_wire
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_wasm_webview_wire"
@@ -8482,7 +8534,7 @@ endif()
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
-        "-DWASM_VM_TIMEOUT=180"
+        "-DWASM_VM_TIMEOUT=300"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
     # The media-type and cookie helpers are portable too, and `CookieJar`
@@ -9007,6 +9059,11 @@ endif()
     if(name STREQUAL "native_build_link_tls")
       continue()
     endif()
+    # `native_build_link_except` throws in a C++ helper: the frames, landing pads
+    # and `libstdc++` personality are the image's, so the VM has nothing to run.
+    if(name STREQUAL "native_build_link_except")
+      continue()
+    endif()
     # A struct in a C variadic's fixed prefix binds a helper the VM cannot
     # resolve on its own; the hosted test runs both engines with the helper
     # preloaded.
@@ -9292,12 +9349,14 @@ endif()
   # platform. `unicode_case_tables` runs the generator over every vendored UCD
   # file (several hundred thousand lines) and builds a string per line, so the
   # stress job spent its whole timeout there once the word tables were added.
+  # `selfhost_ast_parity` parses the same corpus with the Oskel parser; under
+  # a collection per safe point it outlived the 1500 s cap.
   foreach(gc_stress_slow_test IN ITEMS oskel.native_build_compress
       oskel.build_binary_compress oskel.build_wasm_compress
       oskel.142_std_compress oskel.144_std_zstd
       oskel.native_build_ui_virtual_views oskel.build_binary_ui_virtual_views
       oskel.build_wasm_ui_virtual_views std_docs backlog_numbers
-      unicode_case_tables
+      unicode_case_tables selfhost_ast_parity
       oskel.json_large)
     if(TEST "${gc_stress_slow_test}")
       set_tests_properties("${gc_stress_slow_test}" PROPERTIES LABELS "gc-stress-slow")
