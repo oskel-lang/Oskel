@@ -48,11 +48,27 @@ browser main thread, which refuses it, falls back to a clock loop.
   <https://oskel-lang.github.io/Oskel/>. `.github/workflows/pages.yml` builds
   the engine on Linux, compiles `examples/ui/browser/gallery.oskl` and
   `examples/hello.oskl` into `_site`, copies this page and the two hosts beside
-  them, and deploys it with GitHub Pages on every push to `main` that touches
-  this directory, `std/` or the engine. The page keeps the on-demand renderer,
+  them, builds the REPL with Emscripten into `_site/repl/`, and deploys it with
+  GitHub Pages on every push to `main` that touches this directory, `std/` or
+  the engine. The page keeps the on-demand renderer,
   so an idle tab does not grow the module's arena.
 
   ![The published demo](screenshots/index.png)
+
+- `repl.html` is the REPL: the engine itself compiled by Emscripten, so a
+  visitor types Oskel and the compiler and the VM run in the tab (no install,
+  no server, no second interpreter in JavaScript). It drives
+  `oskel_repl.js`/`.wasm`/`.data` from `/repl/`, which
+  `emcmake cmake -DOSKEL_WEB_REPL=ON` produces; `docs/web-repl.md` has the
+  build and the API. The page owns the prompt and the line editor (history,
+  Tab indentation, Ctrl+L), the chips run scripted entries so the multi-line
+  continuation prompt is visible, and `:quit` disables the entry.
+
+  ![The REPL in the browser](screenshots/repl.png)
+
+  Three capabilities a browser does not have are refused with a sentence
+  instead of a crash: no threads (`import std.thread`), no C library
+  (`extern "C"`) and no file system (`:load`, and only `/std` imports resolve).
 
 - `wasi.mjs` is a Node adapter that implements the streams and clocks through
   `wasi_snapshot_preview1` (`fd_write`, `clock_time_get`) and `input` through

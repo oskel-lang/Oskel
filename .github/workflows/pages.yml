@@ -49,6 +49,20 @@ jobs:
       - name: Build the engine
         run: cmake --build build --target oskel oskelc
 
+      # The REPL is the engine itself, so it is built by Emscripten rather than
+      # by `oskel build`: the compiler and the VM become the module the page
+      # drives. `build-web` is a separate tree because `EMSCRIPTEN` returns from
+      # CMakeLists.txt before the libraries, the tools and the suite.
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 7.0.5
+          actions-cache-folder: emsdk-cache
+
+      - name: Build the WebAssembly REPL
+        run: |
+          emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSKEL_WEB_REPL=ON
+          cmake --build build-web -j"$(nproc)"
+
       - name: Compile the WebAssembly demos
         run: |
           mkdir -p _site
@@ -61,12 +75,21 @@ jobs:
       - name: Assemble the site
         run: |
           cp hosts/wasm/index.html \
+             hosts/wasm/repl.html \
              hosts/wasm/browser_ui.html \
              hosts/wasm/browser.html \
              hosts/wasm/oskel_ui.mjs \
              hosts/wasm/oskel_host.mjs \
              _site/
+          # The three files travel together: the ES module, the engine and the
+          # preloaded standard library.
+          mkdir -p _site/repl
+          cp build-web/oskel_repl.js build-web/oskel_repl.wasm build-web/oskel_repl.data _site/repl/
           test -s _site/index.html
+          test -s _site/repl.html
+          test -s _site/repl/oskel_repl.js
+          test -s _site/repl/oskel_repl.wasm
+          test -s _site/repl/oskel_repl.data
           test -s _site/gallery.wasm
           test -s _site/hello.wasm
 
