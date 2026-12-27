@@ -2540,7 +2540,10 @@ if(BUILD_TESTING)
   # a harness that collected the files both sides happen to agree on would be a
   # tautology -- and it never shrinks: the slice ported today covers expression
   # statements, and the constructs it cannot parse are refused by name instead
-  # of approximated.
+  # of approximated. It dumps the corpus twice per file -- once per parser, one
+  # of them the interpreted self-hosted one -- so it carries `ast_dump`'s two
+  # labels and its timeout: the GC-stress job collects per safe point and this
+  # gate timed out at 1500 s the first day it ran there.
   add_test(NAME selfhost_ast_parity
     COMMAND ${CMAKE_COMMAND}
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -2549,6 +2552,8 @@ if(BUILD_TESTING)
       "-DOSKEL_MAIN=compiler/src/oskelc/main.oskl"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/selfhost-ast"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ast_parity.cmake")
+  set_tests_properties(selfhost_ast_parity PROPERTIES LABELS "asan-slow;gc-stress-slow"
+    TIMEOUT 900)
 
   # --- The self-hosted parser's own suite ---
   # `compiler/tests/parser.oskl` names each rule the parity list only implies:
