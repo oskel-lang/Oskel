@@ -54,6 +54,17 @@ may change between minor versions.
   parameter colon in the file took spaces (`fn g(x : array)`). The `?` before a
   `{` is a type suffix now, and `tests/fmt` pins the shape.
 
+### Fixed
+- **A builtin named only in dead code no longer stops the build.** The AOT
+  backend seeded a builtin's global from a read in *any* proto and emitted its
+  body only for a read in a *reachable* one, so a `pow` or `randomBytes` call
+  inside a function nothing calls left a slot pointing at a label nothing bound
+  and the build ended with `oskelc: codegen: finalize with unbound label
+  references`. The shape is rare in one file and ordinary in a library -- it is
+  how `std.uuid`'s move to the CSPRNG broke `examples/ledger`, which imports the
+  module for `v5` alone -- and `tests/native_build_dead_builtin_calls.oskl`
+  pins it. Only programs that previously did not build change their image.
+
 ### Security
 - **`std.uuid.v4()` no longer draws from `seed`-reproducible `random()`.** The
   version 4 UUID was built from `random(0, 256)`, the `mt19937_64` stream, and

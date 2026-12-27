@@ -3959,6 +3959,20 @@ What still couples the three trees, and what that costs:
   into `nil`; `tests/build_binary.cmake` feeds the same `OSKEL_STDIN` file to
   the VM and the image, and `native_build_input` is out of the VM glob because
   the glob would block on a terminal.
+- **A builtin whose slot is seeded must have its body emitted.**
+  `extras.usedBuiltins` is what makes `runtime.cpp` emit a gated body, and it
+  used to be collected from the reachable protos only, while the slot comes
+  from a read in *any* proto and an unreachable proto compiles to a
+  nil-returning stub. The mismatch is not a size trade, it is a build failure
+  with no useful text -- `oskelc: codegen: finalize with unbound label
+  references`, naming neither the builtin nor the function -- and it appears
+  the moment a module gains an unused helper that reads `pow`, `randomBytes` or
+  any other gated name (`std.uuid.v4` did, and `examples/ledger`, which imports
+  the module for `v5`, stopped building). The scan now visits every proto; the
+  `reachable` filter stays for `usedMethods`, whose gate is not a label.
+  `tests/native_build_dead_builtin_calls.oskl` fails on the previous lowering
+  and passes now, so plant it back and watch it die before trusting a change to
+  that loop.
 - **A native never owns its argument vector.** The VM keeps one vector per
   native call depth (`VM::nativeArgsSlot`, a `std::deque` so a deeper call never
   moves the slot a live one is reading), `CALL` refills it and `callNativeAt`
