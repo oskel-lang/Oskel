@@ -17,7 +17,7 @@ A release package needs none of these: the engine ships compiled, and
 ## Install a release
 
 Prebuilt packages are on the
-[releases page](https://github.com/yasmramos/Oskel/releases):
+[releases page](https://github.com/oskel-lang/Oskel/releases):
 
 | Platform | Asset |
 | --- | --- |

@@ -45,7 +45,7 @@ browser main thread, which refuses it, falls back to a clock loop.
   toast. `std.ui.browser` defines the event codes and maps them to the widget
   calls.
 - `index.html` is the landing page for the published demo:
-  <https://yasmramos.github.io/Oskel/>. `.github/workflows/pages.yml` builds
+  <https://oskel-lang.github.io/Oskel/>. `.github/workflows/pages.yml` builds
   the engine on Linux, compiles `examples/ui/browser/gallery.oskl` and
   `examples/hello.oskl` into `_site`, copies this page and the two hosts beside
   them, and deploys it with GitHub Pages on every push to `main` that touches

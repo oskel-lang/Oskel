@@ -205,7 +205,7 @@ Priority: optional
 Architecture: amd64
 Maintainer: Oskel contributors <noreply@example.com>
 Installed-Size: $installed_size
-Homepage: https://github.com/yasmramos/Oskel
+Homepage: https://github.com/oskel-lang/Oskel
 Description: Oskel programming language engine
  The Oskel development engine and its standard library. Oskel is a dynamic,
  general-purpose language with a Lua-style bytecode architecture.
@@ -262,7 +262,7 @@ Version:        $rpm_version
 Release:        $rpm_release
 Summary:        Oskel programming language engine
 License:        MIT
-URL:            https://github.com/yasmramos/Oskel
+URL:            https://github.com/oskel-lang/Oskel
 BuildArch:      x86_64
 
 %description
