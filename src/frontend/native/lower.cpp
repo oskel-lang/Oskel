@@ -6429,6 +6429,20 @@ void ProgramImage::seedBuiltins() {
   // its own source for (sysinfo, GlobalMemoryStatusEx, sysconf, the multiboot
   // map), so the builtin is seeded for every native target.
   builtins["memSize"] = rt.memSizeBuiltin;
+  // `randomBytes(n)` (`std.crypto`) reads the prelude's entropy handle: a raw
+  // `getrandom` syscall on freestanding Linux, `getrandom`/`arc4random_buf`
+  // through libc in the hosted modes, `RtlGenRandom` (`SystemFunction036`) on
+  // both Windows preludes. A bare-metal image has no entropy at all, so the
+  // name is *refused* there rather than seeded with a generator whose output a
+  // program could predict -- the same treatment the file builtins get.
+  const bool hasEntropy = target.os != Os::Freestanding;
+  if (hasEntropy) {
+    builtins["randomBytes"] = rt.randomBytesBuiltin;
+  } else if (unassignedRead("randomBytes")) {
+    throw LoweringError(
+        "lowering: randomBytes() needs an entropy source, which the bare-metal "
+        "target does not have (std.crypto)");
+  }
   // `args()` needs the `(argc, argv)` the process entry hands `main`, which a
   // bare-metal boot does not provide.
   if (!hasArgv && unassignedRead("args")) {

@@ -521,8 +521,13 @@ what is not true rather than reporting it as a caveat:
   and freestanding rejection loops read their names from
   `namesOf<Family>()`, and `tests/check_builtin_catalogue.cmake` (CTest
   `builtin_catalogue`) verifies that the VM and the x86-64 backend implement
-  every name and the WebAssembly backend exactly `Core` + `Files` -- and that no
-  engine has a name the table does not declare.
+  every name, the WebAssembly backend exactly `Core` + `Files` and the arm64
+  backend `Core` + `Errno` except the pair its exception list names -- and that
+  no engine has a name the table does not declare. The arm64 names are read out
+  of the `plan.<x>Slot = slotFor("<name>")` lines of
+  `src/frontend/native/arm64_lower.cpp` plus its `kMathNames` table, so seeding
+  a builtin in the lowering is what puts it on the list; an exception that stops
+  being one fails the suite, the same discipline the VM-only list follows.
 - **The runtime's text has one owner: `include/native/messages.h`.** A runtime
   error is observable through `pcall`, so the three engines must word the same
   failure identically -- and the AOT wording must start with the VM's. The
@@ -2000,17 +2005,70 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   in `.data.rel.ro`). A `STT_SECTION` symbol is resolved from the section kind
   and offset, with the relocation addend carrying the offset inside the
   section; `-r` maps it to the output section symbol and adds the object's
-  section offset to the addend. `.tbss`/`.tdata`, `.init_array`/`.fini_array`
-  and `.gcc_except_table` are ignored; a symbol there is a named error.
-  `STT_FILE` symbols are skipped: a C object's `STT_FILE` has `SHN_ABS` and
-  would otherwise look like a defined symbol in an unsupported section.
+  section offset to the addend. A section symbol's address is also the owning
+  object's per-kind offset (`textOffset`/`rodataOffset`/`dataOffset`/
+  `bssOffset`/...), so both paths add it -- without it a pointer table in the
+  *second* object's `.data` points into the first object's `.rodata`.
+  `.gcc_except_table` is ignored; a symbol there is a named
+  error. `STT_FILE` symbols are skipped: a C object's `STT_FILE` has
+  `SHN_ABS` and would otherwise look like a defined symbol in an unsupported
+  section.
+- PHASE 10.2c loads `.init_array`/`.fini_array` (section types `SHT_INIT_ARRAY`
+  14 / `SHT_FINI_ARRAY` 15) and names them with `DT_INIT_ARRAY`/`DT_FINI_ARRAY`
+  plus their `SZ` tags, so the loader runs a C++ object's static constructors
+  before the entry point and its destructors after the program returns; `-r`
+  carries both sections and their `.rela.*` into the merged object. The same
+  change resolves an *undefined* symbol **by kind**: a function takes a PLT
+  entry whatever the reference form is (in a non-PIE image its address *is* the
+  stub, as `ld` does for an absolute or PC-relative reference), while a data
+  symbol (`stdout`, `environ`, `optind`) gets a copy in `.bss` that the
+  executable *defines* in `.dynsym` and the loader fills with
+  `R_X86_64_COPY`. Pointing a `PC32` data reference at a GOT slot instead hands
+  the program the slot's address, not the variable -- `fputs(..., stdout)`
+  from a constructor crashed in `fflush` at exit. The copies live after the
+  objects' own `.bss` (reserving one never moves a symbol an object defined),
+  and `.bss` starts 16-byte aligned so a copy satisfies its natural alignment.
+  Fixtures: `tests/hosted/link_init_helper.cpp` +
+  `tests/native_build_link_init.oskl` through `oskel.build_hosted_own_link_init`
+  (the destructor writes through stdio, which exercises the copy relocation),
+  and `link_test`'s `testInitArray` pins the section types, both dynamic tag
+  pairs, the entry addresses, the copy relocation and the `-r` round trip.
+- PHASE 10.2d loads the thread-local block. `.tdata`/`.tbss` (flags
+  `SHF_TLS` 0x400) are laid out contiguously in the RW segment and described by
+  one `PT_TLS` program header -- `p_filesz` the initialised half, `p_memsz` the
+  whole block, `p_align` its alignment -- so the loader copies a `__thread`
+  variable's value and zeroes the rest. Every object's `.tdata` comes first and
+  every `.tbss` follows, aligned to the largest of its section alignments; the
+  two halves are one block because a thread-pointer offset is only computable
+  once the whole block's size is known. `R_X86_64_TPOFF32`/`TPOFF64` resolve to
+  `block offset - roundUp(p_memsz, p_align)`, which is the value `ld` writes
+  into the `%fs:` displacement -- measured against a reference build, not
+  derived: `-p_memsz - TLS_TCB_SIZE` is the tempting formula and it is wrong
+  (the block sits *above* the thread control block, ending at the pointer). The
+  offset must come from `definition.offset`, which is block-relative, and not
+  from the section base: adding `tbssOffset` counted the block offset twice and
+  read 8 bytes past the variable. `-r` keeps both sections (`.tbss` still
+  `SHT_NOBITS`) and their relocations, and a merged object's thread-local
+  symbols keep **section**-relative values, so the second link derives the same
+  block from the merged `.tdata` size. Only the local-exec model is
+  expressible: the general-dynamic model (`TLSGD`/`TLSLD`/`GOTTPOFF`, a
+  `-fPIC` object's `__tls_get_addr` call) and an absolute reference to a
+  thread-local symbol are refused by name, never patched with an address that
+  means something else. Fixtures: `tests/hosted/link_tls_helper.cpp` +
+  `tests/native_build_link_tls.oskl` through `oskel.build_hosted_own_link_tls`
+  (one variable initialised in `.tdata`, two more and a zero-initialised
+  `.tbss` one, so a block that aliases its symbols or a wrong offset changes
+  the output), and `link_test`'s `testTls` pins the section types, `PT_TLS`,
+  both displacements, the `-r` round trip and the two refusals.
 - Copy every loaded section into the image **before** applying the patches.
   The `.data` copy originally ran after the patch loop, so every `.data` pointer
   table was silently zeroed again. `.text` had the copy before the loop; the
   `.rodata`/`.data` copy must stay there too.
-- Supported relocations are `R_X86_64_64`, `32`, `32S`, `PLT32`, `PC32` and
-  the `GOTPCREL`/`GOTPCRELX`/`REX_GOTPCRELX` family. Absolute types use
-  `S + A`; PC-relative types use `S + A - P`. A GOTPCREL reference to a defined
+- Supported relocations are `R_X86_64_64`, `32`, `32S`, `PLT32`, `PC32`, the
+  `GOTPCREL`/`GOTPCRELX`/`REX_GOTPCRELX` family and
+  `R_X86_64_TPOFF32`/`TPOFF64`. Absolute types use
+  `S + A`; PC-relative types use `S + A - P`; a thread-local one uses
+  `block offset + A - roundUp(p_memsz, p_align)`. A GOTPCREL reference to a defined
   symbol allocates a local GOT slot filled at link time; an undefined one uses
   the dynamic GOT (`GLOB_DAT`). `.bss` is `SHT_NOBITS`: it has no file bytes,
   the RW `PT_LOAD` `p_filesz` ends before it and `p_memsz` covers it, and its
@@ -2456,9 +2514,15 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   which truncated every `map`/`reduce` whose callback built a string (the loop
   state was overwritten), so it now saves the pair. `sort`/`sorted`/`sum` are
   lowered like every other method (§6 items 50 and 56, closed), as are the
-  type-tagged map *method* keys; what remains is the struct/callback/variadic
-  half of the extern thunk (item 30) and the quadratic bulk-string rendering
-  (item 70); the `-r` merge itself works -- `linkRelocatableMachO` re-emits
+  type-tagged map *method* keys. The `Core` builtin catalogue is bound too,
+  including `arch`, `memSize`, `clock`, `exit`, `write`, `eprint` and `input`
+  (the last one over a `read(2)` line reader, so a line arrives without its
+  newline and a partial line before the end of the input is the answer);
+  `random`/`seed` are the pair still missing (§6 item 75), and a `pcall`-caught
+  arity failure loses the `, got N` tail (§6 item 76). What remains of the
+  larger surface is the struct/callback/variadic half of the extern thunk
+  (item 30) and the quadratic bulk-string rendering (item 70); the `-r` merge
+  itself works -- `linkRelocatableMachO` re-emits
   each relocation with the type, the pcrel bit and the length the input
   carried, so a `BRANCH26`, a `PAGE21`/`PAGEOFF12` pair or an `UNSIGNED` word
   survives unchanged, and `testArm64Relocatable` links a merged object into an
@@ -2467,7 +2531,26 @@ that keeps its `int` locals in registers, then the rule for locals itself (item
   x86-64 parity list so its expectations are checked on every runner, and
   `arm64_runtime_test`'s execution half pins the builtins, the extern thunks
   and the container rendering (values and failure texts) on an Apple Silicon
-  host.
+  host. `random()`/`seed()` are lowered too, and the stream is the VM's draw for
+  draw (`oskel.build_arm64_linux_random` runs `tests/native_build_random.oskl`
+  under `qemu-aarch64`): `mt19937_64` is four helpers -- `oskel_random_seed`,
+  `oskel_random_twist`, `oskel_random_next` and the state getter -- plus the two
+  builtin bodies, and the state is the standard's `uint64_t[312]` and a cursor,
+  2504 bytes, so it is a C-heap block whose pointer is cached in the hidden
+  `$randomState` global, reserved only when the chunk reads one of the two names
+  (the allocator import is pushed only then, so every other image keeps its
+  table, its imports and its bytes). Two rules, each a fault first: `x22` is the
+  globals base and is never scratch, and the getter answers the *pointer* -- a
+  draw is the getter followed by `random_next`, and folding the two made every
+  draw read the same block, so the values repeated and `seed(n)` had no effect.
+  `udiv`/`msub` give `next() % span`, `mul` gives the low 64 bits the seeding and
+  the tempering need, and the 0-argument form is `(next() >> 11)` over 2^53
+  through `scvtf`/`fdiv`. An arity failure a `pcall` handler catches keeps its
+  `, got N` tail: `emitArityFail` builds the whole sentence on the catch path
+  (`strFromBuf`, `concat` and `intStr` over the `, got ` fragment, interned as an
+  `AotString` only for a program that can catch) and writes the tail itself on
+  the path that exits, so a builtin's guard, a method's and a user function's
+  prologue all report the count.
   `print`/`str` of an array or a map answers the whole text as one
   `AotString` from `oskel_repr`, so the two share it: a string is *quoted*
   inside a container (the VM's `repr` form) and bare at the top level
@@ -4198,6 +4281,50 @@ What still couples the three trees, and what that costs:
   `docs/tooling-migration.md`. The rule is one active implementation at a time,
   parity tests before deleting the C++ side, and **no second parser**: a query
   the tool needs is added to the ABI, never answered by a second grammar.
+
+## The compiler in Oskel (PHASE 17)
+
+- `compiler/` is an `oskelp` package (`oskelc`) holding the front end rewritten
+  in Oskel, one component per slice. The design note is `docs/selfhost.md`; the
+  phase table is `docs/tooling-migration.md` PHASE 17. Today it owns the
+  **lexer** and the `--dump-tokens` query, and the C++ lexer stays where it is
+  until the parser stops being C++.
+- **The seam is a component's own text form, not the C ABI.** The tools use
+  `oskel_frontend_c.h` because they are clients of the front end; a compiler
+  component is the front end, so it cannot be a client of what it replaces. Each
+  slice adds a query the C++ side already answers (`--dump-tokens` now,
+  `--dump-ast` next) and compares the two over the corpus with
+  `cmake -E compare_files`, exit status included.
+- **A slice is ported when its dump is byte-identical over the whole corpus**,
+  not when it compiles. `tests/check_lexer_parity.cmake` shards every `.oskl`
+  file in the tree (eight shards, because one command line cannot name them all
+  on Windows and the self-hosted side runs on the interpreted VM). A new
+  directory of sources is added to its roots in the same change, or the corpus
+  stops covering it silently; the run fails below 1000 files so a moved path is
+  a failure, not a vacuous pass.
+- Three tests guard the lexer and they answer different questions:
+  `selfhost_lexer_parity.1..8` (do they agree over the corpus?),
+  `selfhost_token_kinds` (`tests/check_token_kinds.cmake`: is the kind/keyword
+  vocabulary spelled twice the same?) and `selfhost_lexer_unit`
+  (`compiler/tests/lexer.oskl` on `std.test`: does each rule hold, named one by
+  one?). The unit suite is what `oskelp test` runs from `compiler/`.
+- **Read the expectation off the reference before writing it down.** Several of
+  the unit suite's first cases pinned a guess and were wrong: `@` is a
+  token (annotations), a `Str` token carries **no lexeme** (its parts do), a
+  part is bytes rather than text, a doc comment attaches to the next token even
+  across blank lines and ordinary comments, and `9223372036854775808` is stored
+  as the minimum with `neg` rather than rejected. `oskelc --dump-tokens` answers
+  each of those in a second; a test that pins a guess is worse than no test.
+- The corpus gate costs ~30 s wall on eight cores (a couple of hundred seconds
+  of interpreted CPU, at a few hundred microseconds per token) against ~1 s for
+  C++, so the shards carry the `asan-slow` and
+  `gc-stress-slow` labels and the Release jobs on the three platforms are the
+  gate. The recorded gap -- the source is read through a decoded string, so an
+  invalid UTF-8 byte is dropped instead of reported -- is BACKLOG §20 item 76,
+  with what unblocks it.
+- `OSKEL_MODULE_ROOT=compiler/src` is set **per command** by every test and by
+  the README's examples; exporting it makes every later module test fail in
+  0.01 s with a missing-module error.
 
 ## Commit authorship
 

@@ -65,6 +65,23 @@ struct RuntimeHandles {
    */
   CodeGen::Label memSize;
   /**
+   * `long oskel_entropy(void* buffer, long length)`: fills `buffer` with
+   * `length` bytes from the operating system's cryptographically secure
+   * generator and answers 0, or answers a non-zero value when the target has
+   * none. It is what `randomBytes()` is written against, and it is a prelude
+   * handle because each target reaches its own source: `getrandom(2)` as a raw
+   * syscall on freestanding Linux and through libc in the hosted POSIX mode,
+   * `arc4random_buf` in the hosted macOS prelude, `RtlGenRandom`
+   * (`SystemFunction036`) on both Windows preludes. Bare metal binds nothing:
+   * `lowerToX64` refuses the builtin by name there instead of seeding a
+   * generator whose output a program could predict.
+   *
+   * It preserves every register the lowering owns -- rbx, r12 and the arena
+   * cursor/end pair in r13/r14 -- like every other prelude helper, because the
+   * runtime helper that calls it holds the array it is filling there.
+   */
+  CodeGen::Label entropy;  // long oskel_entropy(void* buffer, long length)
+  /**
    * `long oskel_monotonic(void)`: a monotonically non-decreasing nanosecond
    * counter with an arbitrary origin. `clock()` subtracts the value captured at
    * program start, so what it reports is the elapsed time and not the origin --

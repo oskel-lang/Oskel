@@ -1,6 +1,6 @@
 # Testing
 
-The suite has five layers. Each one answers a question the others cannot, and a
+The suite has six layers. Each one answers a question the others cannot, and a
 change is expected to extend the layer that owns the behaviour it touches.
 
 | Layer | Where | Question it answers |
@@ -10,10 +10,18 @@ change is expected to extend the layer that owns the behaviour it touches.
 | AOT/WASM parity | `tests/native_build_*.oskl`, `tests/build_*.cmake` | Does the compiled program print the same bytes as the VM? |
 | C++ unit tests | `tests/*_test.cpp`, `tests/unit/*.cpp` | Does a component behave at its edges? |
 | FileCheck | `tests/filecheck/*.oskl` | Is the compiler's own output (messages, JSON, formatting) stable? |
+| Self-host parity | `tests/check_*.cmake`, `compiler/tests/*.oskl` | Does the component rewritten in Oskel produce the C++ output byte for byte? |
 
 The libFuzzer harnesses and the benchmark regression are developer and
 scheduled tools, not gates on a pull request; the grammar generator's check
 (`oskel.generated_programs`) is a gate, because it only needs an interpreter.
+
+The self-host parity layer is the gate of the compiler rewrite
+(`docs/selfhost.md`): a component ported to `compiler/` is compared with the C++
+one that still runs, component by component, and the comparison is the
+component's own text form (`--dump-tokens` today). It is not a seventh way to
+test the language -- it tests that two implementations of the same front end
+agree.
 
 ## Running
 

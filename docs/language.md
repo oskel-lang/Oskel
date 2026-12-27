@@ -1,6 +1,6 @@
 # Oskel Language Reference
 
-Language version: **0.7.0**
+Language version: **0.8.0**
 
 This guide describes the syntax and semantics of Oskel as implemented by the compiler and the register-based VM included in this repository.
 
@@ -4104,6 +4104,7 @@ assertEq(sqrt(81), 9.0);
 | `random(high)` | `int` in `[0, high)`. |
 | `random(low, high)` | `int` in `[low, high)`. |
 | `seed(n)` | Reseeds the generator. |
+| `randomBytes(n)` | `n` bytes from the operating system's CSPRNG, as an array of `int`s in `0..255` (see `std.crypto` in §12.10). |
 | `clock()` | Seconds elapsed since the process started (monotonic, for timing — not a date). |
 | `time()` | Seconds since the Unix epoch, UTC, as an `int` (the wall clock; see `std.datetime` in §12.10). |
 | `platform()` | Host OS name: `"linux"`, `"windows"`, `"macos"` or `"freestanding"`. |
@@ -4118,10 +4119,26 @@ native binary reproduces the development VM's sequence exactly (the
 emitted in machine code by the AOT backend, with its 312-word state in a hidden
 global backed by the arena.
 
+`randomBytes(n)` is the other generator, and it shares nothing with the stream
+above. It asks the operating system for `n` bytes — `getrandom(2)` on Linux,
+`arc4random_buf` on macOS, `RtlGenRandom` on Windows, and the host's CSPRNG
+(`crypto.getRandomValues` or WASI's `random_get`) on WebAssembly — and answers
+them as an array of integers in `0..255`. The values are unpredictable by
+design, so two runs differ and nothing about them may be pinned by a fixture. It
+is the only surface a key, salt, nonce, session identifier or password-reset
+token may come from; `random()` is reproducible by contract and is therefore
+unfit for a secret. `randomBytes(0)` is an empty array, a count above 1 MiB is a
+runtime error (a bulk buffer belongs in `std.mem`), and a negative or
+non-integer count is a runtime error too. A bare-metal image has no entropy
+source at all, so `oskel build` refuses the name there instead of seeding a
+generator whose output a program could predict. `std.crypto` builds the
+convenient forms on top of it: `hex`, `base64Url`, `intBelow` (uniform, without
+modulo bias), `pick` and `equalBytes`.
+
 Two runs agree only after the same `seed(n)` call: the VM seeds from the
 platform's entropy source and a native binary from the standard's default seed
-(5489), because an image has no entropy source and a fixture must be
-reproducible. A program that needs a fixed stream calls `seed(n)` first.
+(5489), because the stream must be reproducible and that default is what an
+image starts from. A program that needs a fixed stream calls `seed(n)` first.
 
 The generator is one engine per **process**, not per program: a REPL, a test
 runner or any host that runs two programs in one process shares it, so a

@@ -3,6 +3,8 @@
 #include "tls_runtime.h"
 #include "ui_runtime.h"
 
+#include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -27,6 +29,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/stat.h>
+#include <sys/random.h>
 #include <unistd.h>
 #endif
 
@@ -472,6 +475,50 @@ std::uint64_t PlatformPosix::physicalMemory() const {
   long pageSize = ::sysconf(_SC_PAGE_SIZE);
   if (pages <= 0 || pageSize <= 0) return 0;
   return static_cast<std::uint64_t>(pages) * static_cast<std::uint64_t>(pageSize);
+#endif
+}
+
+// Key material from the operating system: `getrandom(2)` on Linux,
+// `arc4random_buf` on macOS (it is the system CSPRNG and never blocks),
+// `SystemFunction036` (`RtlGenRandom`) on Windows. None of them is a
+// deterministic generator, which is why `randomBytes(n)` does not reuse
+// `random()`'s mt19937_64 stream: a secret has to come from entropy the program
+// cannot reproduce. Loaded lazily on Windows so the engine keeps its import
+// list unchanged.
+bool PlatformPosix::secureRandom(void* buffer, std::size_t length) {
+  if (length == 0) return true;
+#ifdef _WIN32
+  auto* bytes = static_cast<unsigned char*>(buffer);
+  using GenRandomFn = BOOLEAN(WINAPI*)(PVOID, ULONG);
+  static GenRandomFn genRandom = [] {
+    HMODULE module = ::LoadLibraryA("advapi32.dll");
+    if (module == nullptr) return static_cast<GenRandomFn>(nullptr);
+    return reinterpret_cast<GenRandomFn>(::GetProcAddress(module, "SystemFunction036"));
+  }();
+  if (genRandom == nullptr) return false;
+  std::size_t done = 0;
+  while (done < length) {
+    const ULONG chunk = static_cast<ULONG>(std::min<std::size_t>(length - done, 0xFFFFFFFFu));
+    if (!genRandom(bytes + done, chunk)) return false;
+    done += chunk;
+  }
+  return true;
+#elif defined(__APPLE__)
+  ::arc4random_buf(buffer, length);
+  return true;
+#else
+  auto* bytes = static_cast<unsigned char*>(buffer);
+  std::size_t done = 0;
+  while (done < length) {
+    const ssize_t got = ::getrandom(bytes + done, length - done, 0);
+    if (got > 0) {
+      done += static_cast<std::size_t>(got);
+      continue;
+    }
+    if (got < 0 && errno == EINTR) continue;
+    return false;
+  }
+  return true;
 #endif
 }
 

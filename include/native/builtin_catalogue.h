@@ -20,6 +20,13 @@
 // `HostAddress` is `cstrAt`, which dereferences a raw address read out of a
 // handle -- meaningless in linear memory, where a host pointer is not an
 // address the module can read.
+//
+// `randomBytes` is `Core` because every destination has an entropy source of
+// its own: `getrandom` on Linux, `arc4random_buf` on macOS, `RtlGenRandom` on
+// Windows, the host's Web Crypto in WebAssembly. The one destination without
+// one is bare metal, whose prelude binds no entropy and whose lowering refuses
+// the name by that reason -- a per-destination gate like the file system's,
+// never a silent stream of bytes a program could predict.
 #pragma once
 
 #include <array>
@@ -36,7 +43,7 @@ struct Entry {
 };
 
 inline constexpr Entry kEntries[] = {
-    // Core (57)
+    // Core (58)
     {"arch", Family::Core},
     {"arenaMark", Family::Core},
     {"arenaRelease", Family::Core},
@@ -82,6 +89,7 @@ inline constexpr Entry kEntries[] = {
     {"print", Family::Core},
     {"ptrToInt", Family::Core},
     {"random", Family::Core},
+    {"randomBytes", Family::Core},
     {"range", Family::Core},
     {"repr", Family::Core},
     {"round", Family::Core},

@@ -66,6 +66,7 @@
 | [bindgen](bindgen.md) | Generate Oskel declarations from a C header. |
 | [C++ bridge](cxxbind.md) | Use `bindgen --cxx` to call C++ libraries from Oskel. |
 | [Tooling migration](tooling-migration.md) | Plan for moving tools from C++ to Oskel, starting with the language server. |
+| [Self-hosted front end](selfhost.md) | The compiler rewritten in Oskel: the token-dump seam, the differential gate and the slices. |
 
 ## Tracking work and releases
 

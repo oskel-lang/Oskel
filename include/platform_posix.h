@@ -52,4 +52,6 @@ class PlatformPosix final : public Platform {
   const char* libraryError() override;
 
   std::uint64_t physicalMemory() const override;
+
+  bool secureRandom(void* buffer, std::size_t length) override;
 };

@@ -247,6 +247,16 @@ std::vector<Token> lex(const std::string& source, int startLine = 1, int startCo
 std::vector<std::string> keywords();
 
 /**
+ * The canonical name of a token kind: the enumerator's own spelling (`Int`,
+ * `LParen`, `PlusPlus`).
+ *
+ * It is the vocabulary `--dump-tokens` prints and the name the self-hosted
+ * lexer uses, so the two spellings cannot drift. `tests/check_token_kinds.cmake`
+ * reads this switch and the Oskel table and compares them.
+ */
+const char* tokenKindName(Tok type);
+
+/**
  * The formatter's entry point: the same tokens, each carrying its leading
  * trivia and its raw byte range.
  *

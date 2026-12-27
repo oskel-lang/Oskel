@@ -4,7 +4,7 @@
 
 cmake_minimum_required(VERSION 3.15)
 
-project(oskel VERSION 0.7.0 LANGUAGES CXX)
+project(oskel VERSION 0.8.0 LANGUAGES CXX)
 
 # `std.thread` uses std::thread in the development VM. CMake adds -pthread where
 # the platform needs it; the AOT images do not link this target.
@@ -2431,6 +2431,103 @@ if(BUILD_TESTING)
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/dump_liveness.cmake")
 
+  # --- The self-hosted lexer matches the C++ one (docs/selfhost.md) ---
+  #
+  # The seam PHASE 17.1 opens: `oskelc --dump-tokens` and
+  # `compiler/src/oskelc/main.oskl --dump-tokens` write the canonical token dump
+  # for every `.oskl` file in the tree, and the two dumps are compared byte for
+  # byte, exit status included. It is the gate the rest of the migration leans
+  # on, so a drift in a keyword, a literal rule, a doc comment, a position or a
+  # message is a failing test instead of a compiler the C++ half no longer
+  # describes.
+  #
+  # The corpus is sharded because the self-hosted side runs on the interpreted
+  # VM and costs a few hundred microseconds per token; `--parallel` spreads the
+  # shards over the cores. The label keeps the run out of the sanitizer and
+  # GC-stress jobs, which build the VM without optimisation and would spend the
+  # whole job on it -- the Release jobs on three platforms are the gate.
+  foreach(selfhost_shard RANGE 1 8)
+    add_test(NAME "selfhost_lexer_parity.${selfhost_shard}"
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+        "-DOSKEL_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+        "-DOSKEL_MAIN=compiler/src/oskelc/main.oskl"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/selfhost-lexer"
+        "-DSHARD=${selfhost_shard}"
+        "-DSHARDS=8"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_lexer_parity.cmake")
+    set_tests_properties("selfhost_lexer_parity.${selfhost_shard}" PROPERTIES
+      LABELS "asan-slow;gc-stress-slow" TIMEOUT 900)
+  endforeach()
+
+  # --- The AST dump is a total, deterministic, hole-free reference ---
+  #
+  # PHASE 17.3's seam: `oskelc --dump-ast` is what the self-hosted parser will
+  # be compared against, so the reference is guarded on its own terms -- every
+  # `.oskl` file in the tree dumps, a file that does not parse carries one error
+  # record and exit 65, no block holds a hole (the defect that emptied
+  # interface defaults), and two runs of the same input are byte-identical.
+  # It reads the whole corpus in one process, so the two jobs that build a
+  # Debug VM skip it through the labels; the Release matrix is the gate.
+  add_test(NAME ast_dump
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+      "-DOSKEL_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/ast-dump"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ast_dump.cmake")
+  set_tests_properties(ast_dump PROPERTIES LABELS "asan-slow;gc-stress-slow" TIMEOUT 900)
+
+  # --- The self-hosted parser matches the C++ one (docs/selfhost.md) ---
+  #
+  # PHASE 17.3's gate, and it grows with the grammar: every file on
+  # `compiler/tests/ast_corpus.txt` is dumped by both parsers and compared byte
+  # for byte, exit status included. The list is curated rather than derived --
+  # a harness that collected the files both sides happen to agree on would be a
+  # tautology -- and it never shrinks: the slice ported today covers expression
+  # statements, and the constructs it cannot parse are refused by name instead
+  # of approximated.
+  add_test(NAME selfhost_ast_parity
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+      "-DOSKEL_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+      "-DOSKEL_MAIN=compiler/src/oskelc/main.oskl"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/selfhost-ast"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ast_parity.cmake")
+
+  # --- The self-hosted parser's own suite ---
+  # `compiler/tests/parser.oskl` names each rule the parity list only implies:
+  # the precedence chain, the position every node carries, the payload of a
+  # literal, and the constructs this slice refuses by name.
+  add_test(NAME selfhost_parser_unit
+    COMMAND ${CMAKE_COMMAND} -E env
+      "OSKEL_MODULE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/compiler/src"
+      $<TARGET_FILE:oskel> compiler/tests/parser.oskl)
+  set_tests_properties(selfhost_parser_unit PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+  # --- The self-hosted token vocabulary is the C++ one ---
+  # A kind or a keyword spelled in `compiler/src/oskelc/token.oskl` and not in
+  # `src/frontend/lexer.h`/`lexer.cpp` is a gap the parity test would report as
+  # a diff; this one names it as the vocabulary drift it is.
+  add_test(NAME selfhost_token_kinds
+    COMMAND ${CMAKE_COMMAND}
+      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_token_kinds.cmake")
+
+  # --- The self-hosted lexer's own suite ---
+  # `compiler/tests/lexer.oskl` runs on `std.test` and names each rule the
+  # corpus gate only implies: the literal ranges, the escape messages, the
+  # doc-comment attachment, the byte parts of a string, the byte-counted
+  # columns. It is fast (one VM run, no corpus), so it stays in every job.
+  add_test(NAME selfhost_lexer_unit
+    COMMAND ${CMAKE_COMMAND} -E env
+      "OSKEL_MODULE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/compiler/src"
+      $<TARGET_FILE:oskel> compiler/tests/lexer.oskl)
+  set_tests_properties(selfhost_lexer_unit PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
   # --- `oskelc --emit-ir` is the AOT IR query (docs/aot-ir.md) ---
   add_test(NAME emit_ir
     COMMAND ${CMAKE_COMMAND}
@@ -2596,6 +2693,21 @@ if(BUILD_TESTING)
       set_tests_properties(oskel.build_hosted_webview_window PROPERTIES
         LABELS "asan-slow" TIMEOUT 180)
     endif()
+  endif()
+
+  # macOS x86-64 is the third x86-64 entropy source: the hosted prelude's
+  # `arc4random_buf`, which neither the freestanding Linux image (`getrandom`)
+  # nor the Windows one (`RtlGenRandom`) reaches. The Intel runner executes it,
+  # so the Darwin path is not a branch only its own platform could compile.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_test(NAME oskel.build_hosted_crypto
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_crypto"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_crypto.oskl"
+        "-DOSKEL_BUILD_MODE=hosted"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
   endif()
 
   # --- Hosted TCP sockets (`std/internal/net.oskl` / `net.windows.oskl`) ---
@@ -2910,6 +3022,50 @@ if(BUILD_TESTING)
         "-DOSKEL_BUILD_MODE=hosted"
         "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    # `input()` reads standard input, so it needs its own fixture and the line
+    # file `native_build_input` already uses: the shared arm64 fixture would see
+    # whatever stdin CTest happens to hand it.
+    # `random()`/`seed()`: the mt19937_64 stream must match the VM's draw for
+    # draw, so the x86-64 fixture is the input and only the target differs.
+    add_test(NAME oskel.build_arm64_linux_random
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_random"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_random.oskl"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    # `randomBytes()` reaches `getrandom` on arm64 Linux, so the two fixtures
+    # that pin its contract and the `std.crypto` layer over it run under qemu.
+    add_test(NAME oskel.build_arm64_linux_random_bytes
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_random_bytes"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_random_bytes.oskl"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    add_test(NAME oskel.build_arm64_linux_crypto
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_crypto"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_crypto.oskl"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    add_test(NAME oskel.build_arm64_linux_input
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux_input"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_input.oskl"
+        "-DOSKEL_STDIN=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_input.stdin"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
   endif()
   # The register discipline is checked on the object, not on the output: the
   # host libc decides whether a scratch register survives a call, so a fixture
@@ -2949,6 +3105,25 @@ if(BUILD_TESTING)
         "-DOSKEL_TARGET=aarch64-macos-aapcs64"
         "-DOSKEL_BUILD_MODE=hosted"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    # `randomBytes()` reaches `arc4random_buf` on this destination, which is the
+    # one arm64 source no Linux runner can execute: the qemu gate covers
+    # `getrandom` and this covers Darwin's.
+    add_test(NAME oskel.build_arm64_random_bytes
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_random_bytes"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_random_bytes.oskl"
+        "-DOSKEL_TARGET=aarch64-macos-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    add_test(NAME oskel.build_arm64_crypto
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_crypto"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_crypto.oskl"
+        "-DOSKEL_TARGET=aarch64-macos-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
   endif()
 
   # `export fn` (PHASE 10.5) marks a function a C caller reaches in a library
@@ -2982,6 +3157,22 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/thread_requires_vm.oskl"
         "-DEXPECTED_MESSAGE=std[.]thread requires a hosted binary"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+  endif()
+
+  # A bare-metal boot has no entropy source at all, so `randomBytes()` is
+  # refused by name there instead of being seeded with a generator whose output
+  # a program could predict: a key an attacker can reproduce is worse than no
+  # key. Every other x86-64 destination binds the prelude's entropy handle.
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_test(NAME oskel.build_random_bytes_bare_metal
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_random_bytes_bare_metal"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot/random_bytes_bare_metal.oskl"
+        "-DOSKEL_TARGET=x86_64-freestanding-sysv"
+        "-DEXPECTED_MESSAGE=randomBytes[(][)] needs an entropy source"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
   endif()
 
@@ -3931,6 +4122,52 @@ if(BUILD_TESTING)
           "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_link_data.oskl"
           "-DOSKEL_HELPER_OBJECT=$<TARGET_OBJECTS:oskel_link_data_pic_helper>"
           "-DOSKEL_EXPECTED_OUTPUT=data ok 8 9 0 alpha beta"
+          "-DOSKEL_AR=${OSKEL_AR}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_own_multi.cmake")
+      # PHASE 10.2c: `.init_array`/`.fini_array` and a copy relocation. The
+      # helper's constructor sets a variable the program reads (so a link that
+      # drops the array prints 0) and its destructor writes a line through
+      # `stdout`, which is a libc *data* symbol and therefore exercises the
+      # copy relocation the non-PIE image needs.
+      add_library(oskel_link_init_helper OBJECT
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/link_init_helper.cpp")
+      set_target_properties(oskel_link_init_helper PROPERTIES
+        POSITION_INDEPENDENT_CODE OFF)
+      target_compile_options(oskel_link_init_helper PRIVATE -fno-pie)
+      if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+        target_compile_options(oskel_link_init_helper PRIVATE -fno-sanitize=all)
+      endif()
+      add_test(NAME oskel.build_hosted_own_link_init
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_own_link_init"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+          "-DOSKELD_EXE=$<TARGET_FILE:oskelld>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_link_init.oskl"
+          "-DOSKEL_HELPER_OBJECT=$<TARGET_OBJECTS:oskel_link_init_helper>"
+          "-DOSKEL_EXPECTED_OUTPUT=init 7\\nfini"
+          "-DOSKEL_AR=${OSKEL_AR}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_own_multi.cmake")
+      # PHASE 10.2c: the thread-local block. `PT_TLS` tells the loader what to
+      # copy and how far the block extends below the thread pointer, and the
+      # helper's variables live at three different offsets inside it.
+      add_library(oskel_link_tls_helper OBJECT
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/link_tls_helper.cpp")
+      set_target_properties(oskel_link_tls_helper PROPERTIES
+        POSITION_INDEPENDENT_CODE OFF)
+      target_compile_options(oskel_link_tls_helper PRIVATE -fno-pie)
+      if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+        target_compile_options(oskel_link_tls_helper PRIVATE -fno-sanitize=all)
+      endif()
+      add_test(NAME oskel.build_hosted_own_link_tls
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_own_link_tls"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+          "-DOSKELD_EXE=$<TARGET_FILE:oskelld>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_link_tls.oskl"
+          "-DOSKEL_HELPER_OBJECT=$<TARGET_OBJECTS:oskel_link_tls_helper>"
+          "-DOSKEL_EXPECTED_OUTPUT=tdata 41\\npair 709\\nbump 42\\nagain 42\\ntbss 0\\nafter 5 42"
           "-DOSKEL_AR=${OSKEL_AR}"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_own_multi.cmake")
       # A class-MEMORY struct (larger than two eightbytes) is stack-passed and
@@ -5835,12 +6072,13 @@ if(BUILD_TESTING)
       109_annotations_import 110_union_narrowing union_member_common 147_module_public 149_match 150_match_expr
       151_imported_struct 154_unicode_whitespace 158_std_collection_advanced 159_override
       160_std_collection_containers 161_std_collection_aliases member_builtin_surface statement_terminator native_build_memsize
-      163_std_skip_list 164_std_navigable 165_std_tree_multimap 166_std_collection_extras 167_std_table_trie_set native_build_arm64 native_build_upvalue_capture
+      163_std_skip_list 164_std_navigable 165_std_tree_multimap 166_std_collection_extras 167_std_table_trie_set 182_interface_default_module native_build_arm64 native_build_upvalue_capture
       168_builtin_aliases 169_array_reverse_unshift ir_emitter_scalar native_build_webview_wire native_build_unicode
       ir_emitter_collections ir_emitter_closures ir_emitter_variadic
       ir_emitter_runtime ir_emitter_registers
       173_entry_point native_build_entry_point_script native_build_entry_point_explicit
       172_import_diamond
+      native_build_random_bytes native_build_crypto
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the
@@ -8161,16 +8399,8 @@ endif()
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
     # The same application stdlib fixtures on the module: each must agree with
-    # the VM, so the three engines share one set of expectations. The VM
-    # reference run is the slow half under GC stress -- `webview_wire` builds a
-    # buffer per assertion and takes ~100 s there against ~1 s in Release -- so
-    # it gets a wider cap than the harness's 60 s default while the module run
-    # keeps it.
-    foreach(std_module cli ctype database glob hash http image ini log net rand regex semver stats terminal typed_map_keys unicode url uuid fmt yaml iter event template time webview_wire)
-      set(std_module_vm_timeout "")
-      if(std_module STREQUAL "webview_wire")
-        set(std_module_vm_timeout "-DWASM_VM_TIMEOUT=300")
-      endif()
+    # the VM, so the three engines share one set of expectations.
+    foreach(std_module cli ctype crypto database glob hash http image ini log net rand random_bytes regex semver stats terminal typed_map_keys unicode url uuid fmt yaml iter event template time)
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"
@@ -8179,9 +8409,27 @@ endif()
           "-DNODE_EXE=${OSKEL_NODE_EXE}"
           "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
           "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
-          ${std_module_vm_timeout}
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
     endforeach()
+
+    # `std.internal.webview_wire` exercises the whole wire format -- every tag,
+    # hundreds of round trips and the decode errors -- over many small buffers
+    # and strings, so a collection at every safe point makes its VM reference
+    # run about two minutes under `OSKEL_GC_STRESS`. The harness's default
+    # 60-second cap killed the fixture in the stress job (CI run 51967442324)
+    # while the same script finished in 110 s under the AOT harness. A longer
+    # cap keeps the module parity check in the stress and sanitizer jobs instead
+    # of dropping it with a `gc-stress-slow` label.
+    add_test(NAME oskel.build_wasm_webview_wire
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_webview_wire"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_webview_wire.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DWASM_VM_TIMEOUT=180"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
     # The media-type and cookie helpers are portable too, and `CookieJar`
     # uses `time()` for `Max-Age`; the module must agree with the VM.
@@ -8693,6 +8941,16 @@ endif()
     # `native_build_link_data` binds a helper object with .data/.bss the VM
     # cannot resolve; `oskel.build_hosted_own_link_data` is the coverage.
     if(name STREQUAL "native_build_link_data")
+      continue()
+    endif()
+    # `native_build_link_init` binds a helper object whose constructor and
+    # destructor live in `.init_array`/`.fini_array`, and `native_build_link_tls`
+    # one whose state is thread-local; the VM cannot run either, so their
+    # `oskel.build_hosted_own_link_*` tests are the coverage.
+    if(name STREQUAL "native_build_link_init")
+      continue()
+    endif()
+    if(name STREQUAL "native_build_link_tls")
       continue()
     endif()
     # A struct in a C variadic's fixed prefix binds a helper the VM cannot

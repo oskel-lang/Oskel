@@ -30,11 +30,11 @@ constexpr std::uint16_t kCharacteristicsRelocsStripped = 0x0001;
 
 constexpr int kImportCount = static_cast<int>(PeImport::Count);
 
-// The image imports from two DLLs: kernel32.dll for the Windows API and
+// The image imports from three DLLs: kernel32.dll for the Windows API,
 // msvcrt.dll for `__getmainargs`, which parses the process command line for
 // `args()` (the UCRT does not export it). The import directory table holds one
 // descriptor per DLL, and each DLL owns its own terminated ILT/IAT run.
-constexpr int kMaxDlls = 2;
+constexpr int kMaxDlls = 3;
 
 const char* importName(PeImport import) {
   switch (import) {
@@ -92,6 +92,8 @@ const char* importName(PeImport import) {
       return "GlobalMemoryStatusEx";
     case PeImport::GetMainArgs:
       return "__getmainargs";
+    case PeImport::SystemFunction036:
+      return "SystemFunction036";
     case PeImport::Count:
       break;
   }
@@ -100,8 +102,18 @@ const char* importName(PeImport import) {
 
 constexpr const char* kKernel32 = "kernel32.dll";
 constexpr const char* kMsvcrt = "msvcrt.dll";
+constexpr const char* kAdvapi32 = "advapi32.dll";
 
-const char* dllOf(PeImport import) { return import == PeImport::GetMainArgs ? kMsvcrt : kKernel32; }
+const char* dllOf(PeImport import) {
+  switch (import) {
+    case PeImport::GetMainArgs:
+      return kMsvcrt;
+    case PeImport::SystemFunction036:
+      return kAdvapi32;
+    default:
+      return kKernel32;
+  }
+}
 
 // RVAs of the pieces of .idata. The order in the file is the descriptors, one
 // terminated ILT run per DLL, one terminated IAT run per DLL, the hint/name

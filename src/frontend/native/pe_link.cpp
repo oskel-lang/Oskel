@@ -570,6 +570,9 @@ const char* dllForImport(const std::string& name) {
   // The UCRT does not export the legacy `__getmainargs`; the compatibility
   // `msvcrt.dll` does, and it parses the process command line the same way.
   static const std::unordered_set<std::string> msvcrt = {"__getmainargs"};
+  // The kernel CSPRNG behind `randomBytes()` lives in `advapi32.dll` as
+  // `SystemFunction036` (`RtlGenRandom`); the UCRT exports no generator.
+  static const std::unordered_set<std::string> advapi32 = {"SystemFunction036"};
   // `std.internal.net` on Windows binds the Winsock entry points by their
   // plain names. `socket`, `bind`, `listen`, `accept`, `connect`, `send`,
   // `recv`, `getsockname` and `shutdown` collide with the POSIX spellings a
@@ -582,6 +585,7 @@ const char* dllForImport(const std::string& name) {
   if (kernel.count(name) != 0) return "kernel32.dll";
   if (winsock.count(name) != 0) return "ws2_32.dll";
   if (msvcrt.count(name) != 0) return "msvcrt.dll";
+  if (advapi32.count(name) != 0) return "advapi32.dll";
   if (ucrt.count(name) != 0) return "ucrtbase.dll";
   if (!name.empty() && name[0] == '_') return "ucrtbase.dll";
   throw LinkError("undefined symbol '" + name + "' has no known import DLL");

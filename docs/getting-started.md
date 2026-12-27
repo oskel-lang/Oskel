@@ -17,7 +17,7 @@ A release package needs none of these: the engine ships compiled, and
 ## Install a release
 
 Prebuilt packages are on the
-[releases page](https://github.com/yasmramos/Oskel/releases):
+[releases page](https://github.com/oskel-lang/Oskel/releases):
 
 | Platform | Asset |
 | --- | --- |
@@ -268,7 +268,7 @@ for name in args() {
 Running `oskel` with no arguments opens the REPL:
 
 ```text
-Oskel 0.7.0 - a small scripting language written in C++
+Oskel 0.8.0 - a small scripting language written in C++
 Type :help for help, :quit to exit.
 oskel> let x = 21
 oskel> x * 2

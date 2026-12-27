@@ -1,4 +1,4 @@
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/yasmramos/Oskel)
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/oskel-lang/Oskel)
 
 # Oskel Programming Language
 
@@ -22,10 +22,10 @@ the desktop, the DOM and Canvas 2D in the browser.*
 ## Install and run
 
 **Try it first, without installing anything** — the gallery above compiled to
-WebAssembly, in the browser: <https://yasmramos.github.io/Oskel/>.
+WebAssembly, in the browser: <https://oskel-lang.github.io/Oskel/>.
 
 Linux: `.deb`/`.rpm` · Windows: `.zip`, or the setup `.exe` · macOS: the
-`.pkg` — all on the [releases page](https://github.com/yasmramos/Oskel/releases).
+`.pkg` — all on the [releases page](https://github.com/oskel-lang/Oskel/releases).
 
 ```sh
 oskel examples/hello.oskl                  # run a script on the VM
@@ -69,7 +69,7 @@ remaining gaps are in [docs/BACKLOG.md](docs/BACKLOG.md) §6).
 ```oskel
 // Variables: var is mutable, let is immutable, const is a compile-time constant
 let name = "world";
-const VERSION = "0.7.0";
+const VERSION = "0.8.0";
 
 // Functions and closures
 fn makeCounter(): fn(): int {
@@ -267,7 +267,7 @@ exceptions, FFI callbacks on arm64 — is in
 
 ## Status
 
-Version **0.7.0**. The language is functional and covered by a test suite (VM
+Version **0.8.0**. The language is functional and covered by a test suite (VM
 scripts, diagnostic fixtures, AOT/WASM parity fixtures, C++ unit tests and
 FileCheck), but it is not yet considered stable or complete: the major version
 is `0`, so the language surface and the bytecode contract may still change
@@ -296,7 +296,7 @@ between minor versions.
 ## Releases
 
 Prebuilt packages are on the
-[releases page](https://github.com/yasmramos/Oskel/releases):
+[releases page](https://github.com/oskel-lang/Oskel/releases):
 `oskel-linux-x64.tar.gz`, `.deb` and `.rpm`; `oskel-windows-x64.zip` and
 `-setup.exe`; and `oskel-macos-arm64.tar.gz`, `.pkg` and `.dmg`. Every release
 ships a `SHA256SUMS` file; verify a download with `sha256sum -c SHA256SUMS`. The

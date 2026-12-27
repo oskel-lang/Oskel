@@ -531,11 +531,15 @@ int linkHostedObject(const std::string& objectPath, const std::string& output, c
     const std::string subsystemFlags = subsystem == PeSubsystem::Windows
                                            ? " /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup"
                                            : " /SUBSYSTEM:CONSOLE";
-    command += " /Fe:" + shellQuote(output) + " /link" + subsystemFlags;
+    // `/Brepro` keeps `TimeDateStamp` a hash of the contents instead of the
+    // wall clock, so two links of the same object are byte-identical -- the
+    // property `oskelc.oskc_ui_requirement` compares, and the one a repeated
+    // build of a hosted image has to keep on every platform.
+    command += " /Fe:" + shellQuote(output) + " /link /Brepro" + subsystemFlags;
     if (staticUi) {
-      command += " msvcrt.lib libucrt.lib libvcruntime.lib kernel32.lib ws2_32.lib";
+      command += " msvcrt.lib libucrt.lib libvcruntime.lib kernel32.lib ws2_32.lib advapi32.lib";
     } else {
-      command += " libcmt.lib libucrt.lib libvcruntime.lib kernel32.lib ws2_32.lib";
+      command += " libcmt.lib libucrt.lib libvcruntime.lib kernel32.lib ws2_32.lib advapi32.lib";
     }
     for (const std::string& dir : libraryPaths) {
       command += " /LIBPATH:" + shellQuote(dir);
@@ -560,7 +564,7 @@ int linkHostedObject(const std::string& objectPath, const std::string& output, c
     if (target.arch == Arch::Aarch64 && target.os == Os::Linux) command += " -static";
     if (target.os == Os::MacOs) command += std::string(" -arch ") + machOArchFlag(target);
     if (target.os == Os::Windows) {
-      command += " -lws2_32";
+      command += " -lws2_32 -ladvapi32";
       // `-mwindows` would also select mingw's GUI CRT entry, which calls
       // `WinMain`; this backend emits `main`, so the subsystem and the console
       // CRT entry are named separately.
@@ -642,7 +646,7 @@ int linkHostedSharedObject(const std::string& objectPath, const std::string& out
     for (const std::string& name : exports) {
       command += " /EXPORT:" + shellQuote(name);
     }
-    command += " libcmt.lib libucrt.lib libvcruntime.lib kernel32.lib ws2_32.lib";
+    command += " libcmt.lib libucrt.lib libvcruntime.lib kernel32.lib ws2_32.lib advapi32.lib";
     for (const std::string& dir : libraryPaths) {
       command += " /LIBPATH:" + shellQuote(dir);
     }
@@ -680,7 +684,7 @@ int linkHostedSharedObject(const std::string& objectPath, const std::string& out
       const std::size_t dot = implib.find_last_of('.');
       if (dot != std::string::npos) implib = implib.substr(0, dot);
       command += " -Wl,--export-all-symbols -Wl,--out-implib," +
-                 shellQuote("lib" + implib + ".dll.a") + " -lws2_32";
+                 shellQuote("lib" + implib + ".dll.a") + " -lws2_32 -ladvapi32";
     }
     command += " -pthread -lm";
     for (const std::string& dir : libraryPaths) command += " -L" + shellQuote(dir);
