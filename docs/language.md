@@ -156,6 +156,7 @@ The language surface this reference documents is implemented on the development 
    - [12.43 Tar archives](#1243-tar-archives)
    - [12.44 Text encodings](#1244-text-encodings)
    - [12.45 XML](#1245-xml)
+   - [12.46 Security and secret material](#1246-security-and-secret-material)
 13. [Errors and diagnostics](#13-errors-and-diagnostics)
    - [13.1 Recovering from an error: `pcall`](#131-recovering-from-an-error-pcall)
    - [13.2 Errors as values](#132-errors-as-values)
@@ -7295,6 +7296,77 @@ let root = parse("<catalog><book id=\"b1\">Cien a&#241;os</book></catalog>");
 print(attr(child(root, "book"), "id"));   // "b1"
 print(allText(child(root, "book")));      // "Cien años"
 ```
+
+### 12.46 Security and secret material
+
+Two modules cover the values an attacker wants: `std.crypto` produces the bytes
+that cannot be predicted, and `std.security` turns them into what an application
+stores and checks.
+
+`import std.crypto;` is the language's one cryptographically secure generator.
+`randomBytes(n)` answers `n` bytes from the operating system as an array of
+`int`s in `0..255`, and the module's helpers encode them and compare them.
+
+| Function | Description |
+| --- | --- |
+| `randomBytes(n)` | `n` bytes from the OS CSPRNG, as an array of `int`s in `0..255` (the builtin, §12.4). |
+| `bytes(n)` | The builtin's array, unchanged, as the module's own entry point. |
+| `hex(n)` | `2 * n` lower-case hexadecimal characters. |
+| `base64Url(n)` | Unpadded URL-safe Base64, the form for a token in a URL, a cookie or a header. |
+| `intBelow(bound)` | A uniform integer in `[0, bound)`, by rejection sampling rather than `% bound`. |
+| `pick(items)` | A uniform element of a non-empty array. |
+| `equalBytes(a, b)` | Compares two byte arrays without an early exit. |
+
+The source per destination is `getrandom(2)` (Linux), `arc4random_buf` (macOS),
+`RtlGenRandom` (Windows) and the host's own CSPRNG in WebAssembly
+(`crypto.getRandomValues` in the Node host, `random_get` on WASI). A bare-metal
+image has no entropy source at all, so `oskel build` refuses the name there
+instead of seeding a generator whose output a program could predict.
+
+`random()` and `seed()` (§12.4) are **not** this generator: they are the
+`mt19937_64` stream, reproducible by contract, which is what makes them useful
+for a test and unfit for a secret.
+
+`import std.security;` is the layer above it.
+
+| Function | Description |
+| --- | --- |
+| `hashPassword(password, iterations)` | A salted PBKDF2-HMAC-SHA256 hash as `pbkdf2-sha256$<iterations>$<salt>$<digest>`. |
+| `verifyPassword(password, stored)` | Checks a password against that text in constant time; `false` for a malformed row, never a raise. |
+| `deriveKey(password, salt, iterations, length)` | The PBKDF2-HMAC-SHA256 primitive (RFC 8018), 1 to 1024 key bytes. |
+| `newSalt(length)` | `length` random bytes (at least 16), from `std.crypto`. |
+| `hmacVerify(key, message, tag)` | Checks an HMAC-SHA256 tag without an early exit. |
+| `constantTimeEqual(left, right)` | `std.hash.constantTimeEqual`, for a tag, a digest or a session id. |
+| `fingerprint(key)` | 16 hex characters of the key's SHA-256: the identifier to log instead of the key. |
+
+```oskl
+import std.security.*;
+
+let stored = hashPassword(password, 2000);   // write this to the database
+if (verifyPassword(attempt, stored)) { ... } // on every login
+```
+
+`verifyPassword` reads the count, the salt and the digest out of the stored
+text, so raising the work factor later never invalidates the rows already
+written, and the format is the one Django, Passlib and Werkzeug use -- a hash
+another implementation wrote in that form verifies here (the standard library's
+own fixture pins one produced by Python's `hashlib`).
+
+The cost is the constraint to plan around. One iteration is one HMAC-SHA256, and
+this engine runs it in about 100 microseconds in a native image and 1.4
+milliseconds on the development VM, so 10 000 iterations are ~1 s and ~14 s
+respectively. The OWASP figure for PBKDF2-HMAC-SHA256 (600 000) is therefore out
+of reach: pick the count that costs about a quarter of a second on the machine
+that verifies the password (~2 500 in a native image, ~175 on the VM), and treat
+a host-backed KDF as the next step for a deployment that needs the recommended
+strength. The module is pure Oskel over the portable primitive surface, so the
+VM, `oskel build` and WebAssembly produce the same values.
+
+Neither module is a vetted cryptographic library: there is no Argon2, no scrypt,
+no AES and no TLS here. What they compose -- SHA-256, HMAC-SHA256 and the
+operating system's CSPRNG -- is what the standard library already had, arranged
+so that the safe way to store a password, verify a tag or compare a token is
+also the short way.
 
 ## 13. Errors and diagnostics
 

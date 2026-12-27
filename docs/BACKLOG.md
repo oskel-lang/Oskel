@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 4 | 0 | 14 | 4 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 0 | 4 | 1 | 4 | 5 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 2 | 0 | 10 | 3 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 8 | 8 | 1 | 58 | 17 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 8 | 9 | 1 | 58 | 18 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 24 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 2 | 5 | 2 | 7 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 0 | 0 | 16 | 0 |
 | 20 | Tooling and project | 0 | 0 | 5 | 1 | 34 | 6 |
-| | **Total** | **0** | **9** | **28** | **15** | **235** | **52** |
+| | **Total** | **0** | **9** | **29** | **15** | **235** | **53** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1854,6 +1854,25 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     a different shape: the crash report above puts its fault at address 0 with
     the global base zeroed, so it is not the read this item describes and the
     arena checker below will not find it.
+
+77. **[P2] `std.security`'s password KDF is pure Oskel, so it cannot reach the
+    recommended work factor.** PBKDF2-HMAC-SHA256 measured on the reference
+    x86-64 host costs ~100 us per iteration in a native image and ~1.4 ms on
+    the development VM (`tests/native_build_security.oskl` and the module
+    comment record the numbers), which puts OWASP's 600 000 iterations at about
+    a minute and over two hours respectively. The module is honest about it --
+    it takes the count as a parameter and the docs say to size it to a quarter
+    of a second -- but a store built on it sits far below the recommendation,
+    and a language that ships a password API should not leave that gap open.
+
+    **What unblocks it:** a hosted backend for the same module, the way
+    `std.database.sqlite` and `std.internal.net` are hosted-only surfaces. The
+    release already bundles a static OpenSSL (`lib/oskel/tls`), so
+    `PKCS5_PBKDF2_HMAC` is present wherever the TLS runtime is; the work is the
+    host-requirement bit (`kOskcNeedsTls` is the precedent), the refusal for a
+    freestanding and a WebAssembly destination, the VM's `dlsym` path, and the
+    fixtures that pin both halves. Until then the pure-Oskel path stays the
+    portable one and the count stays the caller's decision.
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
 
