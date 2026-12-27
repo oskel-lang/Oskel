@@ -1,0 +1,25 @@
+// A builtin named inside a function nothing calls still has to be emitted.
+//
+// The backend seeds a builtin's global from a read in *any* proto, while its
+// body was emitted only for a read in a *reachable* one, and an unreachable
+// proto compiles to a nil-returning stub: the seeded slot was left pointing at
+// a label nothing bound and the build died with "codegen: finalize with
+// unbound label references". `pow` and `randomBytes` are two of the names the
+// scan has to see; `std.uuid.v4` is how the shape reached a real program (a
+// module helper the caller never uses).
+fn unusedMath(): double {
+  return pow(2.0, 3.0);
+}
+
+fn unusedEntropy(): array {
+  return randomBytes(4);
+}
+
+fn unusedMix(): double {
+  let bytes = unusedEntropy();
+  return unusedMath() + bytes[0];
+}
+
+fn main(): void {
+  print("dead builtin calls =", 1 + 1, len([1, 2]));
+}

@@ -6099,6 +6099,7 @@ if(BUILD_TESTING)
       173_entry_point native_build_entry_point_script native_build_entry_point_explicit
       172_import_diamond
       native_build_random_bytes native_build_crypto native_build_security
+      native_build_dead_builtin_calls
     )
     if(NOT WIN32)
       # `poll` answers a bad descriptor with zero ready descriptors, while the
