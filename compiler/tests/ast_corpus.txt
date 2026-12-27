@@ -11,6 +11,11 @@
 # ternary, calls, members, indexing, grouping, interpolated strings, ranges).
 # `const`, attributes, `class`/`struct`/`enum`/`interface`, `native`/`extern`/
 # `asm`, literals of an array or a map, slices and lambdas are still refused.
+#
+# `tests/native_build_uuid.oskl` is off the list for that last reason: its
+# `v4FromBytes([0, 1, ...])` is an array literal, which the port refuses by
+# name, so the file is a diff the gate reports as a failure rather than a
+# coverage entry. It comes back with the literal.
 benchmarks/arith.oskl
 benchmarks/fib.oskl
 benchmarks/startup.oskl
@@ -225,7 +230,6 @@ tests/native_build_terminal.oskl
 tests/native_build_ui_clipboard.oskl
 tests/native_build_unset_global.oskl
 tests/native_build_unset_global_fn.oskl
-tests/native_build_uuid.oskl
 tests/native_build_wasm_args.oskl
 tests/native_build_wasm_input.oskl
 tests/native_build_wasm_math_builtins.oskl
