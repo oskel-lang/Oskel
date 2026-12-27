@@ -925,6 +925,191 @@ static std::vector<std::uint8_t> makeTlsObject(std::uint32_t valueType = 23,
   return file;
 }
 
+// A C++ object carries three things a throw needs: `.eh_frame` describes each
+// frame, `.gcc_except_table` holds the landing pads (pointed at from the FDE),
+// and the executable's `.eh_frame_hdr` -- behind `PT_GNU_EH_FRAME` -- is the
+// index the unwinder searches. The fixture is one CIE and two FDEs whose
+// `initial_location` is a `pcrel|sdata4` relocation against `.text`, which is
+// the encoding a real object uses.
+static std::vector<std::uint8_t> makeExceptObject() {
+  enum : std::uint16_t {
+    kNull = 0,
+    kText,
+    kEhFrame,
+    kGccTable,
+    kRelaEhFrame,
+    kRelaGccTable,
+    kSymtab,
+    kStrtab,
+    kShstrtab,
+    kCount
+  };
+  Bytes text;
+  text.u8(0xC3);  // `main`
+  text.u8(0xC3);  // `helper`
+
+  // [length][id=0][version=1]["zR"][code align][data align][return reg][aug][R]
+  Bytes ehFrame;
+  ehFrame.u32(13);
+  ehFrame.u32(0);
+  ehFrame.u8(1);
+  for (const char c : std::string("zR\0", 3)) ehFrame.u8(static_cast<std::uint8_t>(c));
+  ehFrame.u8(1);
+  ehFrame.u8(0x78);  // sleb128(-8)
+  ehFrame.u8(16);
+  ehFrame.u8(1);
+  ehFrame.u8(0x1B);  // DW_EH_PE_pcrel | DW_EH_PE_sdata4
+  for (std::uint32_t fde = 0; fde < 2; ++fde) {
+    ehFrame.u32(13);
+    ehFrame.u32(21 + 17 * fde);  // distance back to the CIE
+    ehFrame.u32(0);              // initial_location, patched
+    ehFrame.u32(1);              // address_range
+    ehFrame.u8(0);               // empty augmentation
+  }
+  ehFrame.u32(0);  // terminator
+
+  Bytes gccTable;
+  gccTable.u32(0);  // a landing pad whose type entry needs a relocation
+  Bytes relaEhFrame;
+  for (const std::uint64_t offset : {25ull, 42ull}) {
+    relaEhFrame.u64(offset);
+    relaEhFrame.u64((static_cast<std::uint64_t>(1) << 32) | 2);
+    relaEhFrame.u64(offset == 25 ? 0 : 1);
+  }
+  Bytes relaGccTable;
+  relaGccTable.u64(0);
+  relaGccTable.u64((static_cast<std::uint64_t>(3) << 32) | 10);  // R_X86_64_32
+  relaGccTable.u64(0);
+
+  Bytes strtab;
+  strtab.u8(0);
+  const auto add = [&](const char* name) {
+    const std::uint32_t offset = static_cast<std::uint32_t>(strtab.data.size());
+    for (const char* c = name; *c != '\0'; ++c) strtab.u8(static_cast<std::uint8_t>(*c));
+    strtab.u8(0);
+    return offset;
+  };
+  const std::uint32_t kMainName = add("main");
+  const std::uint32_t kHelperName = add("helper");
+  const std::uint32_t kLsdaName = add("lsda");
+
+  Bytes symtab;
+  symtab.data.resize(24, 0);
+  const auto symbol = [&](std::uint32_t name, std::uint8_t info, std::uint16_t shndx,
+                          std::uint64_t value, std::uint64_t size) {
+    symtab.u32(name);
+    symtab.u8(info);
+    symtab.u8(0);
+    symtab.u16(shndx);
+    symtab.u64(value);
+    symtab.u64(size);
+  };
+  symbol(0, (0 << 4) | 3, kText, 0, 0);  // the `.text` section symbol
+  symbol(kMainName, (1 << 4) | 2, kText, 0, 1);
+  symbol(kHelperName, (1 << 4) | 2, kText, 1, 1);
+  symbol(0, (0 << 4) | 3, kEhFrame, 0, 0);
+  symbol(kLsdaName, (0 << 4) | 1, kGccTable, 0, 4);
+  symbol(0, (0 << 4) | 3, kGccTable, 0, 0);
+
+  Bytes shstrtab;
+  shstrtab.u8(0);
+  const std::pair<std::uint16_t, const char*> names[] = {{kText, ".text"},
+                                                         {kEhFrame, ".eh_frame"},
+                                                         {kGccTable, ".gcc_except_table"},
+                                                         {kRelaEhFrame, ".rela.eh_frame"},
+                                                         {kRelaGccTable, ".rela.gcc_except_table"},
+                                                         {kSymtab, ".symtab"},
+                                                         {kStrtab, ".strtab"},
+                                                         {kShstrtab, ".shstrtab"}};
+  std::uint32_t nameOffsets[kCount] = {0};
+  for (const auto& entry : names) {
+    nameOffsets[entry.first] = static_cast<std::uint32_t>(shstrtab.data.size());
+    for (const char* c = entry.second; *c != '\0'; ++c) {
+      shstrtab.u8(static_cast<std::uint8_t>(*c));
+    }
+    shstrtab.u8(0);
+  }
+
+  const Bytes* contents[kCount] = {nullptr,       &text,   &ehFrame, &gccTable, &relaEhFrame,
+                                   &relaGccTable, &symtab, &strtab,  &shstrtab};
+  const std::uint64_t aligns[kCount] = {1, 16, 8, 4, 8, 8, 8, 1, 1};
+  const std::uint64_t sizes[kCount] = {0,
+                                       text.data.size(),
+                                       ehFrame.data.size(),
+                                       gccTable.data.size(),
+                                       relaEhFrame.data.size(),
+                                       relaGccTable.data.size(),
+                                       symtab.data.size(),
+                                       strtab.data.size(),
+                                       shstrtab.data.size()};
+
+  std::vector<std::uint8_t> file(64, 0);
+  std::uint64_t offsets[kCount] = {0};
+  for (std::uint16_t i = 1; i < kCount; ++i) {
+    while (file.size() % aligns[i] != 0) file.push_back(0);
+    offsets[i] = file.size();
+    file.insert(file.end(), contents[i]->data.begin(), contents[i]->data.end());
+  }
+  while (file.size() % 8 != 0) file.push_back(0);
+  const std::uint64_t shoff = file.size();
+
+  struct Header {
+    std::uint16_t index;
+    std::uint32_t type;
+    std::uint64_t flags;
+    std::uint32_t link;
+    std::uint32_t info;
+    std::uint64_t align;
+    std::uint64_t entsize;
+  };
+  const Header headers[] = {
+      {kText, 1, 0x6, 0, 0, 16, 0},
+      {kEhFrame, 1, 0x2, 0, 0, 8, 0},
+      {kGccTable, 1, 0x2, 0, 0, 4, 0},
+      {kRelaEhFrame, 4, 0, kSymtab, kEhFrame, 8, 24},
+      {kRelaGccTable, 4, 0, kSymtab, kGccTable, 8, 24},
+      {kSymtab, 2, 0, kStrtab, 1, 8, 24},
+      {kStrtab, 3, 0, 0, 0, 1, 0},
+      {kShstrtab, 3, 0, 0, 0, 1, 0},
+  };
+  Bytes shdrs;
+  shdrs.data.resize(64, 0);
+  for (const Header& header : headers) {
+    shdrs.u32(nameOffsets[header.index]);
+    shdrs.u32(header.type);
+    shdrs.u64(header.flags);
+    shdrs.u64(0);
+    shdrs.u64(offsets[header.index]);
+    shdrs.u64(sizes[header.index]);
+    shdrs.u32(header.link);
+    shdrs.u32(header.info);
+    shdrs.u64(header.align);
+    shdrs.u64(header.entsize);
+  }
+  file.insert(file.end(), shdrs.data.begin(), shdrs.data.end());
+
+  file[0] = 0x7F;
+  file[1] = 'E';
+  file[2] = 'L';
+  file[3] = 'F';
+  file[4] = 2;
+  file[5] = 1;
+  file[6] = 1;
+  file[16] = 1;
+  file[18] = 62;
+  file[20] = 1;
+  for (int i = 0; i < 8; ++i) {
+    file[40 + i] = static_cast<std::uint8_t>((shoff >> (8 * i)) & 0xFF);
+  }
+  file[52] = 64;
+  file[58] = 64;
+  file[60] = static_cast<std::uint8_t>(kCount & 0xFF);
+  file[61] = static_cast<std::uint8_t>(kCount >> 8);
+  file[62] = static_cast<std::uint8_t>(kShstrtab & 0xFF);
+  file[63] = static_cast<std::uint8_t>(kShstrtab >> 8);
+  return file;
+}
+
 // A thread-local variable is addressed relative to the thread pointer, so the
 // loader has to know where the block is (`PT_TLS`) and every reference is a
 // negative displacement from the pointer. The block is `.tdata`'s initialised
@@ -1137,6 +1322,115 @@ static void testRelocatable() {
 
 #endif  // __linux__
 
+// `.eh_frame` travels in the image, `.eh_frame_hdr` indexes it behind
+// `PT_GNU_EH_FRAME`, and `.gcc_except_table` rides with `.rodata` so the LSDA
+// pointers and their relocations survive. The header is what the unwinder
+// binary-searches, so its shape and its entries are asserted, not just its
+// presence.
+static void testExcept() {
+  const std::vector<std::uint8_t> object = makeExceptObject();
+  std::vector<std::uint8_t> image;
+  try {
+    image = linkHostedExecutable(std::vector<LinkInput>{{"except.o", object}}, LinkOptions{});
+  } catch (const LinkError& error) {
+    std::printf("link error: %s\n", error.what());
+  }
+  check(!image.empty(), "the linker closes an image with a C++ exception table");
+  if (image.empty()) return;
+
+  const std::vector<SectionView> sections = readSections(image);
+  const SectionView* text = findSection(sections, ".text");
+  const SectionView* ehFrame = findSection(sections, ".eh_frame");
+  const SectionView* ehFrameHdr = findSection(sections, ".eh_frame_hdr");
+  const SectionView* rodata = findSection(sections, ".rodata");
+  check(ehFrame != nullptr && (ehFrame->flags & 0x2) != 0,
+        "`.eh_frame` is emitted as allocated read-only data");
+  check(ehFrameHdr != nullptr, "the image carries a generated `.eh_frame_hdr`");
+  if (text == nullptr || ehFrame == nullptr || ehFrameHdr == nullptr) return;
+
+  // One CIE, two FDEs and the terminator: the header is 12 bytes plus one
+  // eight-byte entry per FDE.
+  check(ehFrameHdr->size == 12 + 8 * 2, "the header holds one entry per FDE");
+  check(image[ehFrameHdr->offset] == 1, "the header is version 1");
+  check(image[ehFrameHdr->offset + 1] == 0x1B && image[ehFrameHdr->offset + 2] == 0x03 &&
+            image[ehFrameHdr->offset + 3] == 0x3B,
+        "the header names `pcrel|sdata4`, `udata4` and `datarel|sdata4`");
+
+  const auto s32 = [&](std::uint64_t offset) {
+    return static_cast<std::int32_t>(read32(image, offset));
+  };
+  const std::uint64_t framePointerField = ehFrameHdr->offset + 4;
+  check(static_cast<std::uint64_t>(static_cast<std::int64_t>(ehFrameHdr->addr + 4) +
+                                   s32(framePointerField)) == ehFrame->addr,
+        "the header's frame pointer resolves to `.eh_frame`");
+  check(read32(image, ehFrameHdr->offset + 8) == 2u, "the header counts both FDEs");
+
+  // The entries are sorted by the range they describe, and each names the FDE
+  // record the unwinder then reads.
+  for (std::uint32_t i = 0; i < 2; ++i) {
+    const std::uint64_t entry = ehFrameHdr->offset + 12 + 8 * i;
+    const std::uint64_t location = ehFrameHdr->addr + static_cast<std::int64_t>(s32(entry));
+    const std::uint64_t fde = ehFrameHdr->addr + static_cast<std::int64_t>(s32(entry + 4));
+    check(location == text->addr + i, "a header entry names the frame's start address");
+    check(fde == ehFrame->addr + 17 + 17 * i, "a header entry names its FDE record");
+    check(read32(image, fde - ehFrame->addr + ehFrame->offset) == 13u,
+          "the entry's FDE record is a real record");
+  }
+
+  // `.gcc_except_table` merges into `.rodata`, and its relocation is applied:
+  // `helper` sits one byte into `.text`.
+  check(rodata != nullptr, "`.gcc_except_table` travels in `.rodata`");
+  bool lsdaResolved = false;
+  if (rodata != nullptr) {
+    for (std::uint64_t at = 0; at + 4 <= rodata->size; ++at) {
+      if (read32(image, rodata->offset + at) == text->addr + 1) lsdaResolved = true;
+    }
+  }
+  check(lsdaResolved, "a `.gcc_except_table` relocation resolves to the text address");
+
+  const std::vector<PhdrView> phdrs = readPhdrs(image);
+  bool hasEhFramePhdr = false;
+  for (const PhdrView& phdr : phdrs) {
+    if (phdr.type != 0x6474e550) continue;  // PT_GNU_EH_FRAME
+    hasEhFramePhdr = true;
+    check(phdr.offset == ehFrameHdr->offset && phdr.vaddr == ehFrameHdr->addr,
+          "`PT_GNU_EH_FRAME` points at `.eh_frame_hdr`");
+    check(phdr.filesz == ehFrameHdr->size, "`PT_GNU_EH_FRAME` covers the whole header");
+  }
+  check(hasEhFramePhdr, "the image carries a `PT_GNU_EH_FRAME` segment");
+
+  // `-r` has to keep the frames and their relocations, or a second link has no
+  // unwind information to index.
+  const std::vector<std::uint8_t> combined =
+      linkRelocatable(std::vector<LinkInput>{{"except.o", object}}, LinkOptions{});
+  const std::vector<SectionView> combinedSections = readSections(combined);
+  const SectionView* combinedFrame = findSection(combinedSections, ".eh_frame");
+  const SectionView* combinedRela = findSection(combinedSections, ".rela.eh_frame");
+  check(combinedFrame != nullptr && combinedFrame->size == ehFrame->size, "-r keeps `.eh_frame`");
+  check(combinedRela != nullptr && combinedRela->size == 2 * 24,
+        "-r keeps the two `.eh_frame` relocations");
+
+  const std::vector<std::uint8_t> relinked =
+      linkHostedExecutable(std::vector<LinkInput>{{"except.o", combined}}, LinkOptions{});
+  const std::vector<SectionView> relinkedSections = readSections(relinked);
+  const SectionView* relinkedText = findSection(relinkedSections, ".text");
+  const SectionView* relinkedFrame = findSection(relinkedSections, ".eh_frame");
+  const SectionView* relinkedHdr = findSection(relinkedSections, ".eh_frame_hdr");
+  check(relinkedText != nullptr && relinkedFrame != nullptr && relinkedHdr != nullptr,
+        "an image linked from the `-r` output regenerates the header");
+  if (relinkedText != nullptr && relinkedFrame != nullptr && relinkedHdr != nullptr) {
+    const auto relinkedS32 = [&](std::uint64_t offset) {
+      return static_cast<std::int32_t>(read32(relinked, offset));
+    };
+    check(relinkedHdr->addr + static_cast<std::int64_t>(relinkedS32(relinkedHdr->offset + 12)) ==
+              relinkedText->addr,
+          "a relinked image's first entry names the same frame");
+    check(relinkedHdr->addr + static_cast<std::int64_t>(relinkedS32(relinkedHdr->offset + 16)) ==
+              relinkedFrame->addr + 17,
+          "a relinked image's first entry names the same FDE");
+  }
+}
+
 int main() {
   testTargets();
 #ifdef __linux__
@@ -1147,6 +1441,7 @@ int main() {
   testDataSection();
   testInitArray();
   testTls();
+  testExcept();
   testArchive();
   testRelocatable();
 #else

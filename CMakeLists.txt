@@ -4170,6 +4170,31 @@ if(BUILD_TESTING)
           "-DOSKEL_EXPECTED_OUTPUT=tdata 41\\npair 709\\nbump 42\\nagain 42\\ntbss 0\\nafter 5 42"
           "-DOSKEL_AR=${OSKEL_AR}"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_own_multi.cmake")
+      # PHASE 10.2e: a C++ exception. The throw needs the frame records
+      # (`.eh_frame`), the table `PT_GNU_EH_FRAME` names (`.eh_frame_hdr`), the
+      # landing pads (`.gcc_except_table`) and `libstdc++`'s personality, whose
+      # own DT_NEEDED supplies the unwinder -- so the linker resolves names
+      # against the libraries the image will actually load.
+      add_library(oskel_link_except_helper OBJECT
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/link_except_helper.cpp")
+      set_target_properties(oskel_link_except_helper PROPERTIES
+        POSITION_INDEPENDENT_CODE OFF)
+      target_compile_options(oskel_link_except_helper PRIVATE -fno-pie)
+      if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+        target_compile_options(oskel_link_except_helper PRIVATE -fno-sanitize=all)
+      endif()
+      add_test(NAME oskel.build_hosted_own_link_except
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_own_link_except"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+          "-DOSKELD_EXE=$<TARGET_FILE:oskelld>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_link_except.oskl"
+          "-DOSKEL_HELPER_OBJECT=$<TARGET_OBJECTS:oskel_link_except_helper>"
+          "-DOSKEL_LINK_LIBS=stdc++"
+          "-DOSKEL_EXPECTED_OUTPUT=plain 8\\ncaught 203\\ntyped 2\\nrethrow 13"
+          "-DOSKEL_AR=${OSKEL_AR}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_own_multi.cmake")
       # A class-MEMORY struct (larger than two eightbytes) is stack-passed and
       # `sret`-returned, a shape no libc symbol exercises: the fixture links a
       # small C helper of its own.
@@ -8951,6 +8976,11 @@ endif()
       continue()
     endif()
     if(name STREQUAL "native_build_link_tls")
+      continue()
+    endif()
+    # `native_build_link_except` throws in a C++ helper: the frames, landing pads
+    # and `libstdc++` personality are the image's, so the VM has nothing to run.
+    if(name STREQUAL "native_build_link_except")
       continue()
     endif()
     # A struct in a C variadic's fixed prefix binds a helper the VM cannot
